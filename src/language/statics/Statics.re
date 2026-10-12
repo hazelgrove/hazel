@@ -2602,6 +2602,7 @@ and uexp_to_info_map =
       let m =
         utpat_to_info_map(
           ~at_alias_head=true,
+          ~alias_def=utyp,
           ~alias_kind=alias_body_kind,
           ~ctx,
           ~ancestors=ancestors_inclusive,
@@ -4433,6 +4434,7 @@ and utpat_to_info_map =
     (
       ~at_alias_head=false,
       ~alias_kind: option(TypKind.t)=?,
+      ~alias_def: option(Typ.t)=?,
       ~ctx,
       ~ancestors,
       utpat: TPat.t,
@@ -4471,6 +4473,7 @@ and utpat_to_info_map =
             Message.TypeAlias({
               name,
               kind,
+              def: at_alias_head ? alias_def : None,
             }),
           ),
         )
@@ -4489,6 +4492,7 @@ and utpat_to_info_map =
             Message.TypeAlias({
               name,
               kind,
+              def: at_alias_head ? alias_def : None,
             }),
           ),
         )
@@ -4498,6 +4502,7 @@ and utpat_to_info_map =
             Message.TypeAlias({
               name,
               kind: TypKind.Type,
+              def: at_alias_head ? alias_def : None,
             }),
           ),
         )
@@ -4526,6 +4531,7 @@ and utpat_to_info_map =
             Message.TypeAlias({
               name,
               kind,
+              def: at_alias_head ? alias_def : None,
             }),
           ),
         );
@@ -4577,6 +4583,7 @@ and utpat_to_info_map =
                 Message.TypeAlias({
                   name,
                   kind: head_kind,
+                  def: at_alias_head ? alias_def : None,
                 }),
               ),
             )

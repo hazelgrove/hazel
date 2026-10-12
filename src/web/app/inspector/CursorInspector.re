@@ -2696,7 +2696,10 @@ let tpat_view =
     | Some(TPatOk(Message.Empty)) =>
       div_ok([text("Fillable with a new alias")])
     | Some(TPatOk(Message.Default)) => div_ok([])
-    | Some(TPatOk(TypeAlias({name, kind}))) =>
+    | Some(TPatOk(TypeAlias({name, kind, def: Some(def)})))
+        when globals.settings.inspector_expanded =>
+      div_ok([code(name), text("="), view_type(def), ...kind_view(kind)])
+    | Some(TPatOk(TypeAlias({name, kind, _}))) =>
       div_ok([code(name), ...kind_view(kind)])
     | Some(TPatOk(TypeParameter({name, kind}))) =>
       div_ok([
