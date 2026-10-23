@@ -152,5 +152,15 @@ let tests = (
         ),
       )
     ),
+    test_case(
+      "Id.Map.key_set is an Id.Set",
+      `Quick,
+      () => {
+        let id = Id.mk();
+        let ids: Id.Set.t =
+          Id.Map.key_set(Id.Map.singleton(id, ())) |> Set.to_tree;
+        check(bool, "Id.Set.mem", true, Id.Set.mem(ids, id));
+      },
+    ),
   ],
 );
