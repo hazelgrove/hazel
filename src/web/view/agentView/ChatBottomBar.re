@@ -309,7 +309,7 @@ let view =
     switch (last_prompt_tokens_opt, context_limit_opt) {
     | (Some(n), Some(m)) when m > 0 =>
       let frac = float_of_int(n) /. float_of_int(m);
-      let bar_pct = min(100, int_of_float(Stdlib.ceil(frac *. 100.0)));
+      let bar_pct = min(100, int_of_float(Float.round_up(frac *. 100.0)));
       let pct_line = "(" ++ sprintf("%.1f%%", frac *. 100.0) ++ ")";
       (
         base_label,
