@@ -44,7 +44,9 @@ let rec unfold_constramnot = (equiv: Typ.equivalence): list(t) => {
   let Con(left_equiv, right_equiv) = equiv;
 
   switch (terms_of_equiv(equiv)) {
+  | (Projector(_, paren_ty), _)
   | (Parens(paren_ty), _) => unfold_constramnot(Con(paren_ty, right_equiv))
+  | (_, Projector(_, paren_ty))
   | (_, Parens(paren_ty)) => unfold_constramnot(Con(left_equiv, paren_ty))
   // | (Unknown({term: Hole(EmptyHole), _}), _) => []
   // | (_, Unknown({term: Hole(EmptyHole), _})) => []
@@ -85,6 +87,8 @@ let rec unfold_constramnot = (equiv: Typ.equivalence): list(t) => {
   | (ProdProjection(l1, l2), ProdProjection(r1, r2))
   | (ProdExtension(l1, l2), ProdExtension(r1, r2)) =>
     unfold_constramnot(Con(l1, r1)) @ unfold_constramnot(Con(l2, r2))
+  | (DrvQuoteTy(_), _)
+  | (Sig(_), _)
   | (Atom(_), _)
   | (Arrow(_), _)
   | (Var(_), _)

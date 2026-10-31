@@ -25,8 +25,8 @@ let tests = (
             tuple([string("Hello"), string("World")]),
             Typ.(
               prod([
-                Typ.unknown(TypeProvenance.internal()),
-                Typ.unknown(TypeProvenance.internal()),
+                Typ.unknown(Internal |> Language.Prov.anonymous),
+                Typ.unknown(Internal |> Language.Prov.anonymous),
               ])
             ),
           ),
@@ -48,13 +48,19 @@ let tests = (
           builtin_fun("string_compare"),
           asc(
             tuple([
-              asc(string("Hello"), Typ.unknown(TypeProvenance.internal())),
-              asc(string("World"), Typ.unknown(TypeProvenance.internal())),
+              asc(
+                string("Hello"),
+                Typ.unknown(Internal |> Language.Prov.anonymous),
+              ),
+              asc(
+                string("World"),
+                Typ.unknown(Internal |> Language.Prov.anonymous),
+              ),
             ]),
             Typ.(
               prod([
-                Typ.unknown(TypeProvenance.internal()),
-                Typ.unknown(TypeProvenance.internal()),
+                Typ.unknown(Internal |> Language.Prov.anonymous),
+                Typ.unknown(Internal |> Language.Prov.anonymous),
               ])
             ),
           ),

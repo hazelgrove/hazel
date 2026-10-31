@@ -166,9 +166,6 @@ let rec matches =
       | Parens(ctx) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         Parens(ctx) |> rewrap;
-      | Probe(ctx, pr) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Probe(ctx, pr) |> rewrap;
       | ListLit(ctx, ds) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         ListLit(ctx, ds) |> rewrap;
@@ -258,13 +255,12 @@ module Decompose = {
 
   module DecomposeEVMode: {
     include
-      EV_MODE with
-        type result = Result.t and type state = ref(EvaluatorState.t);
+      EV_MODE with type inner_result = Result.t and type result = Result.t;
   } = {
-    type state = ref(EvaluatorState.t);
     type requirement('a) = (Result.t, 'a);
     type requirements('a, 'b) = ('b, Result.t, Environment.t(Exp.t), 'a);
     type result = Result.t;
+    type inner_result = result;
 
     let (&&&): (Result.t, Result.t) => Result.t =
       (u, v) =>
@@ -352,12 +348,12 @@ module TakeStep = {
   module TakeStepEVMode: {
     include
       EV_MODE with
-        type result = option(DHExp.t) and type state = ref(EvaluatorState.t);
+        type inner_result = option(DHExp.t) and type result = option(DHExp.t);
   } = {
-    type state = ref(EvaluatorState.t);
     type requirement('a) = 'a;
     type requirements('a, 'b) = 'a;
     type result = option(DHExp.t);
+    type inner_result = result;
 
     // Assume that everything is either value or final as required.
     let req_final = (_, _, d) => d;
@@ -430,7 +426,13 @@ let take_step = (step: EvalObj.t) => {
   let+ next_expr = take_step(step.env, step.d_loc);
   let next_expr = {
     ...next_expr,
-    annotation: IdTagged.IdTag.{ids: step.d_loc |> IdTagged.ids},
+    annotation:
+      IdTagged.IdTag.{
+        ids: step.d_loc |> IdTagged.ids,
+        secondary: empty_secondary,
+        incomplete: [],
+        lexeme: None,
+      },
   };
   let next_expr =
     EvalCtx.compose(step.ctx, next_expr)

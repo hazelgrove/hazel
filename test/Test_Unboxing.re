@@ -203,11 +203,17 @@ let tests = (
                 asc(
                   tup_label(
                     label("j"),
-                    asc(int(1), Typ.unknown(Internal |> Prov.fresh)),
+                    asc(
+                      int(1),
+                      Typ.unknown(Internal |> Language.Prov.anonymous),
+                    ),
                   ),
-                  Typ.unknown(Internal |> Prov.fresh),
+                  Typ.unknown(Internal |> Language.Prov.anonymous),
                 ),
-                asc(int(3), Typ.unknown(Internal |> Prov.fresh)),
+                asc(
+                  int(3),
+                  Typ.unknown(Internal |> Language.Prov.anonymous),
+                ),
               ])
             );
           check(

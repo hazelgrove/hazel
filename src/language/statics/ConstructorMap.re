@@ -1,9 +1,34 @@
 open Util.OptUtil.Syntax;
 open Util;
 
+/* Secondary runs type - duplicated here from IdTagged to avoid dependency cycle.
+   Stores (before, after) pairs for round-tripping whitespace/comments. */
+[@deriving (show({with_path: false}), sexp, yojson)]
+type secondary_runs = (list(Secondary.t), list(Secondary.t));
+
+let empty_secondary: secondary_runs = ([], []);
+
+/* Annotation for variants - stores ids and secondary for round-tripping. */
+[@deriving (show({with_path: false}), sexp, yojson)]
+type variant_ann = {
+  ids: list(Id.t),
+  secondary: secondary_runs,
+};
+
+let empty_variant_ann: variant_ann = {
+  ids: [],
+  secondary: empty_secondary,
+};
+let mk_variant_ann = (~ids, ~secondary=empty_secondary, ()): variant_ann => {
+  ids,
+  secondary,
+};
+
+/* Variant now stores full annotation to preserve secondary for round-tripping.
+   Previously stored only list(Id.t), losing whitespace information. */
 [@deriving (show({with_path: false}), sexp, yojson)]
 type variant('a) =
-  | Variant(Constructor.t, list(Id.t), option('a))
+  | Variant(Constructor.t, variant_ann, option('a))
   | BadEntry('a);
 
 [@deriving (show({with_path: false}), sexp, yojson)]
@@ -64,11 +89,6 @@ let free_variables = (f, m) =>
        | _ => [],
      )
   |> List.flatten;
-
-let is_ground = is_hole =>
-  fun
-  | [BadEntry(x)] when is_hole(x) => true
-  | _ => false;
 
 /* computes all three regions of a venn diagram of two sets represented as lists */
 let venn_regions =
@@ -202,28 +222,3 @@ let get_entry = (ctr, m) =>
     | BadEntry(_) => None,
     m,
   );
-
-let has_constructor_no_args = ctr =>
-  List.exists(
-    fun
-    | Variant(ctr', _, None) when Constructor.equal(ctr, ctr') => true
-    | Variant(_) => false
-    | BadEntry(_) => false,
-  );
-
-let get_constructors =
-  List.filter_map(
-    fun
-    | Variant(ctr, _, _) => Some(ctr)
-    | BadEntry(_) => None,
-    _,
-  );
-
-let nth = (map: t('a), ctr: Constructor.t): option(int) => {
-  // TODO: use List.find_index instead, which is available for OCaml 5.1
-  let ctrs_sorted = map |> get_constructors |> List.sort(String.compare);
-  List.find_opt(
-    nth => List.nth(ctrs_sorted, nth) == ctr,
-    List.init(List.length(ctrs_sorted), Fun.id),
-  );
-};

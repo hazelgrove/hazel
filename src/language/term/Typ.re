@@ -3,8 +3,9 @@ open OptUtil.Syntax;
 
 [@deriving (show({with_path: false}), sexp, yojson, enumerate, eq)]
 type cls =
-  | Unknown(Prov.cls)
   | Atom(Atom.cls)
+  | DrvQuoteTy
+  | Unknown(Prov.cls)
   | Arrow
   | Prod
   | TupLabel
@@ -15,11 +16,13 @@ type cls =
   | Var
   | Constructor // Constructor does not exist on Typ.term it's being used here as a hack for the cursors inspector
   | Parens
+  | Projector
   | Rec
   | Poly
   | ProofOf
   | ProdProjection
-  | ProdExtension;
+  | ProdExtension
+  | Sig;
 
 include TermBase.Typ;
 
@@ -28,10 +31,15 @@ let unwrap: t => (term, term => t) = IdTagged.unwrap;
 let rep_id: t => Id.t = IdTagged.rep_id;
 
 let fresh: term => t = IdTagged.fresh;
+let fresh_atom: Atom.cls => t = cls => fresh(Atom(cls));
 /* fresh assigns a random id, whereas temp assigns Id.invalid, which
    is a lot faster, and since we so often make types and throw them away
    shortly after, it makes sense to use it. */
-let temp: term => t = IdTagged.temp;
+let temp: term => t =
+  term => {
+    term,
+    annotation: IdTagged.IdTag.temp(),
+  };
 
 let all_ids_temp = {
   let f:
@@ -41,9 +49,7 @@ let all_ids_temp = {
     (continue, exp) =>
       {
         term: exp.term,
-        annotation: {
-          ids: [Id.invalid],
-        },
+        annotation: IdTagged.IdTag.temp(),
       }
       |> continue;
   map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f);
@@ -63,15 +69,15 @@ let (replace_temp, replace_temp_exp) = {
 
 let hole = (tms: list(TermBase.Any.t)): TermBase.Typ.term =>
   switch (tms) {
-  | [] => Unknown((Hole(EmptyHole): TermBase.Prov.term) |> IdTagged.fresh)
-  | [_, ..._] =>
-    Unknown((Hole(MultiHole(tms)): TermBase.Prov.term) |> IdTagged.fresh)
+  | [] => Unknown(Hole(EmptyHole) |> Prov.fresh)
+  | [_, ..._] => Unknown(Hole(MultiHole(tms)) |> Prov.fresh)
   };
 
 let cls_of_term: Grammar.typ_term('a) => cls =
   fun
   | Unknown({term: p, _}) => Unknown(Prov.cls_of_term(p))
   | Atom(c) => Atom(c)
+  | DrvQuoteTy(_) => DrvQuoteTy
   | List(_) => List
   | Arrow(_) => Arrow
   | Var(_) => Var
@@ -80,17 +86,20 @@ let cls_of_term: Grammar.typ_term('a) => cls =
   | Label(_) => Label
   | ExplicitNonlabel => ExplicitNonlabel
   | Parens(_) => Parens
+  | Projector(_) => Projector
   | Sum(_) => Sum
   | Rec(_) => Rec
   | Poly(_) => Poly
   | ProofOf(_) => ProofOf
   | ProdProjection(_) => ProdProjection
-  | ProdExtension(_) => ProdExtension;
+  | ProdExtension(_) => ProdExtension
+  | Sig(_) => Sig;
 
 let show_cls: cls => string =
   fun
   | Unknown(p) => Prov.show_cls(p)
   | Atom(_) => "Base type"
+  | DrvQuoteTy => "Derivation-Mode Quotation Type"
   | Var => "Type variable"
   | Constructor => "Sum constructor"
   | List => "List type"
@@ -101,19 +110,23 @@ let show_cls: cls => string =
   | ExplicitNonlabel => "Explicitly unlabeled tuple item type"
   | Sum => "Sum type"
   | Parens => "Parenthesized type"
+  | Projector => "Projector type"
   | Rec => "Recursive type"
   | Poly => "Type quantifier"
   | ProofOf => "Proof type"
   | ProdProjection => "Tuple projection"
-  | ProdExtension => "Tuple extension";
+  | ProdExtension => "Tuple extension"
+  | Sig => "Signature type";
 
 let rec is_arrow = (typ: t) => {
   switch (typ.term) {
   | Parens(typ)
+  | Projector(_, typ)
   | TupLabel(_, typ) => is_arrow(typ)
   | Arrow(_) => true
   | Unknown(_)
   | Atom(_)
+  | DrvQuoteTy(_)
   | List(_)
   | Label(_)
   | ExplicitNonlabel
@@ -124,33 +137,15 @@ let rec is_arrow = (typ: t) => {
   | ProofOf(_)
   | Rec(_)
   | ProdProjection(_)
-  | ProdExtension(_) => false
+  | ProdExtension(_)
+  | Sig(_) => false
   };
 };
-
-let is_atom = (ty: t): bool =>
-  switch (ty.term) {
-  | Atom(_) => true
-  | ProofOf(_)
-  | Parens(_)
-  | TupLabel(_)
-  | Arrow(_)
-  | Unknown(_)
-  | List(_)
-  | Label(_)
-  | ExplicitNonlabel
-  | Prod(_)
-  | Var(_)
-  | Sum(_)
-  | Poly(_)
-  | Rec(_)
-  | ProdProjection(_)
-  | ProdExtension(_) => false
-  };
 
 let rec has_fun = (typ: t) =>
   switch (typ.term) {
   | Parens(typ)
+  | Projector(_, typ)
   | TupLabel(_, typ)
   | ProdProjection(typ, _) => has_fun(typ)
   | Arrow(_)
@@ -158,6 +153,7 @@ let rec has_fun = (typ: t) =>
   | ProofOf(_) => true
   | Unknown(_)
   | Atom(_)
+  | DrvQuoteTy(_)
   | Label(_)
   | ExplicitNonlabel
   | Var(_) => false
@@ -172,28 +168,8 @@ let rec has_fun = (typ: t) =>
     )
   | Prod(tys) => List.exists(has_fun, tys)
   | ProdExtension(t1, t2) => has_fun(t1) || has_fun(t2)
+  | Sig(_) => false
   };
-
-let rec is_poly = (typ: t) => {
-  switch (typ.term) {
-  | Parens(typ)
-  | TupLabel(_, typ) => is_poly(typ)
-  | Poly(_) => true
-  | ProofOf(_)
-  | Unknown(_)
-  | Atom(_)
-  | Arrow(_)
-  | List(_)
-  | Label(_)
-  | ExplicitNonlabel
-  | Prod(_)
-  | Var(_)
-  | Sum(_)
-  | Rec(_)
-  | ProdProjection(_)
-  | ProdExtension(_) => false
-  };
-};
 
 let is_void = (typ: t) =>
   switch (typ.term) {
@@ -210,6 +186,14 @@ type source = {
   ty: t,
 };
 
+let add_source =
+  List.map2((id, ty) =>
+    {
+      id,
+      ty,
+    }
+  );
+
 /* Strip location information from a list of sources */
 let of_source = List.map((source: source) => source.ty);
 
@@ -217,21 +201,15 @@ let of_source = List.map((source: source) => source.ty);
    meeting unknown types. This probably requires more thought,
    but right now TypeHole strictly predominates over Internal
    which strictly predominates over SynSwitch. */
-let meet_type_provenance =
-    (p1: Prov.t, p2: Prov.t)
-    : (TermBase.type_provenance_t, list(equivalence)) =>
+let meet_type_provenance = (p1: Prov.t, p2: Prov.t): Prov.t =>
   if (p1 == p2) {
-    (p1, []);
+    p1;
+  } else if (!Prov.is_identified(p1)) {
+    p2;
+  } else if (!Prov.is_identified(p2)) {
+    p1;
   } else {
-    let join_prov = Meet(p1, p2) |> Prov.fresh;
-    let join_hole = Unknown(join_prov) |> temp;
-    (
-      join_prov,
-      [
-        Con(Unknown(p1) |> temp, join_hole),
-        Con(Unknown(p2) |> temp, join_hole),
-      ],
-    );
+    Meet(p1, p2) |> Prov.fresh;
   };
 
 let rec match_tup_optional_label = (ty: t) =>
@@ -253,10 +231,12 @@ let rec free_vars = (~bound=[], ty: t): list(Var.t) =>
   switch (term_of(ty)) {
   | Unknown(_)
   | Atom(_)
+  | DrvQuoteTy(_)
   | Label(_)
   | ExplicitNonlabel => []
   | Var(v) => List.mem(v, bound) ? [] : [v]
-  | Parens(ty) => free_vars(~bound, ty)
+  | Parens(ty)
+  | Projector(_, ty) => free_vars(~bound, ty)
   | List(ty) => free_vars(~bound, ty)
   | ProdExtension(t1, t2)
   | Arrow(t1, t2) => free_vars(~bound, t1) @ free_vars(~bound, t2)
@@ -268,61 +248,8 @@ let rec free_vars = (~bound=[], ty: t): list(Var.t) =>
   | Poly(x, ty) =>
     free_vars(~bound=(x |> TPat.tyvar_of_utpat |> Option.to_list) @ bound, ty)
   | ProofOf(_) => []
+  | Sig(_) => []
   };
-
-let rec vars = (ty: t): list(Var.t) =>
-  switch (ty.term) {
-  | Atom(_)
-  | Unknown(_) => []
-  | Var(x) => [x]
-  | Arrow(ty1, ty2) => vars(ty1) @ vars(ty2)
-  | Prod(tys) => List.concat_map(vars, tys)
-  | Sum(sm) =>
-    List.concat_map(
-      fun
-      | ConstructorMap.BadEntry(_) => []
-      | Variant(_, _, None) => []
-      | Variant(_, _, Some(typ)) => vars(typ),
-      sm,
-    )
-  | Rec({term: Var(x), _}, ty) =>
-    /* Remove recursive type references */
-    vars(ty) |> List.filter((x': string) => x' != x)
-  | Rec(_, ty) => vars(ty)
-  | List(ty) => vars(ty)
-  | Parens(ty) => vars(ty)
-  | Poly({term: Var(x), _}, ty) =>
-    vars(ty) |> List.filter((x': string) => x' != x)
-  | Poly(_, ty) => vars(ty)
-  | ProofOf(_) => []
-  | ExplicitNonlabel
-  | Label(_) => []
-  | TupLabel(_, ty)
-  | ProdProjection(ty, _) => vars(ty)
-  | ProdExtension(ty1, ty2) => vars(ty1) @ vars(ty2)
-  };
-let rec aliases_deep = (ctx: Ctx.t, ty: t): list((string, t)) => {
-  let defs =
-    List.concat_map(
-      var =>
-        switch (Ctx.lookup_alias(ctx, var)) {
-        | Some(ty) => [(var, ty)]
-        | None => [
-            (
-              var,
-              fresh(
-                Unknown((Internal: TermBase.Prov.term) |> IdTagged.fresh),
-              ),
-            ),
-          ]
-        },
-      vars(ty),
-    )
-    |> List.sort_uniq(((x, _), (y, _)) => compare(x, y));
-  let rec_calls =
-    List.concat_map(((_, ty')) => aliases_deep(ctx, ty'), defs);
-  rec_calls @ defs;
-};
 
 let var_count = ref(0);
 let fresh_var = (var_name: string) => {
@@ -331,46 +258,12 @@ let fresh_var = (var_name: string) => {
   var_name ++ "_α" ++ string_of_int(x);
 };
 
-/* Calculates the total number of nodes (compound
-   and leaf) in the type AST. */
-let rec num_nodes = (ty: t): int => {
-  switch (ty.term) {
-  | Atom(_)
-  | Unknown(_) => 1
-  | Var(_) => 1
-  | Arrow(t1, t2) => 1 + num_nodes(t1) + num_nodes(t2)
-  | Prod(tys) =>
-    1 + List.fold_left((acc, ty) => acc + num_nodes(ty), 0, tys)
-  | Sum(sm) =>
-    1
-    + List.fold_left(
-        (acc, variant) =>
-          switch (variant) {
-          | ConstructorMap.BadEntry(_) => acc
-          | Variant(_, _, ty) =>
-            acc + Util.OptUtil.get(() => 0, Option.map(num_nodes, ty))
-          },
-        0,
-        sm,
-      )
-  | Rec(_, ty) => 1 + num_nodes(ty)
-  | List(ty) => 1 + num_nodes(ty)
-  | Parens(ty) => 1 + num_nodes(ty)
-  | Poly(_, ty) => 1 + num_nodes(ty)
-  | ExplicitNonlabel
-  | Label(_) => 1
-  | TupLabel(_, ty) => 1 + num_nodes(ty)
-  | ProofOf(_) => 10 // TODO[Matt]: this is a hack to make sure that Yes types are not counted as small
-  | ProdProjection(ty1, ty2) => 1 + num_nodes(ty1) + num_nodes(ty2)
-  | ProdExtension(ty1, ty2) => 1 + num_nodes(ty1) + num_nodes(ty2)
-  };
-};
-
 /* Number of Unknown constructors in type AST */
 let rec count_unknowns = (ty: t): int =>
   switch (ty.term) {
   | Unknown(_) => 1
   | Atom(_)
+  | DrvQuoteTy(_)
   | Var(_) => 0
   | Arrow(t1, t2) => count_unknowns(t1) + count_unknowns(t2)
   | Prod(tys) =>
@@ -388,7 +281,8 @@ let rec count_unknowns = (ty: t): int =>
     )
   | Rec(_, ty) => count_unknowns(ty)
   | List(ty) => count_unknowns(ty)
-  | Parens(ty) => count_unknowns(ty)
+  | Parens(ty)
+  | Projector(_, ty) => count_unknowns(ty)
   | Poly(_, ty) => count_unknowns(ty)
   | ProofOf(_) => 0
   | ExplicitNonlabel
@@ -396,33 +290,32 @@ let rec count_unknowns = (ty: t): int =>
   | TupLabel(_, ty) => count_unknowns(ty)
   | ProdProjection(ty1, _) => count_unknowns(ty1)
   | ProdExtension(ty1, ty2) => count_unknowns(ty1) + count_unknowns(ty2)
+  | Sig(_) => 0
   };
 
-let rec contains_sum_or_var = (ty: t): bool =>
-  switch (ty.term) {
-  | Atom(_)
-  | Unknown(_) => false
-  | Var(_)
-  | Sum(_) => true
-  | Arrow(t1, t2) => contains_sum_or_var(t1) || contains_sum_or_var(t2)
-  | Prod(tys) => List.exists(contains_sum_or_var, tys)
-  | Rec(_, ty) => contains_sum_or_var(ty)
-  | List(ty) => contains_sum_or_var(ty)
-  | Parens(ty) => contains_sum_or_var(ty)
-  | Poly(_, ty) => contains_sum_or_var(ty)
-  | ProofOf(_) => false
-  | ProdProjection(ty1, _) => contains_sum_or_var(ty1)
-  | ProdExtension(ty1, ty2) =>
-    contains_sum_or_var(ty1) || contains_sum_or_var(ty2)
-  | ExplicitNonlabel
-  | Label(_) => false
-  | TupLabel(_, ty) => contains_sum_or_var(ty)
-  };
+let contains_unknown = (ty: t): bool => count_unknowns(ty) > 0;
 
+/* Capture-avoiding substitution of `s` for `x` in `ty`.
+
+   When recursing under a type binder `Poly(tp2, body)` or `Rec(tp2, body)`
+   whose name occurs free in `s`, naive substitution would let occurrences of
+   that name introduced by substituting `s` be captured by the binder. To
+   avoid this, we alpha-rename the clashing binder to a fresh name (via
+   `fresh_var`) before recursing. The inner subst used for renaming is itself
+   capture-avoiding, so repeated collisions are handled naturally. */
 let rec subst = (s: t, x: TPat.t, ty: t): t => {
+  let avoid_capture = (tp2: TPat.t, body: t): (TPat.t, t) =>
+    switch (TPat.tyvar_of_utpat(tp2)) {
+    | Some(name) when List.mem(name, free_vars(s)) =>
+      let fresh = fresh_var(name);
+      let tp2': TPat.t = Var(fresh) |> TPat.fresh;
+      let body' = subst(Var(fresh) |> temp, tp2, body);
+      (tp2', body');
+    | _ => (tp2, body)
+    };
   switch (TPat.tyvar_of_utpat(x)) {
   | Some(str) =>
-    let (term, rewrap) = Grammar.Annotated.unwrap(ty);
+    let (term, rewrap) = Annotated.unwrap(ty);
     switch (term) {
     | Atom(_) => ty
     | Label(name) => Grammar.Label(name) |> rewrap
@@ -436,18 +329,25 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
       Sum(ConstructorMap.map(Option.map(subst(s, x)), sm)) |> rewrap
     | Poly(tp2, ty) when TPat.tyvar_of_utpat(x) == TPat.tyvar_of_utpat(tp2) =>
       Poly(tp2, ty) |> rewrap
-    | Poly(tp2, ty) => Poly(tp2, subst(s, x, ty)) |> rewrap
+    | Poly(tp2, ty) =>
+      let (tp2', ty') = avoid_capture(tp2, ty);
+      Poly(tp2', subst(s, x, ty')) |> rewrap;
     | Rec(tp2, ty) when TPat.tyvar_of_utpat(x) == TPat.tyvar_of_utpat(tp2) =>
       Rec(tp2, ty) |> rewrap
-    | Rec(tp2, ty) => Rec(tp2, subst(s, x, ty)) |> rewrap
+    | Rec(tp2, ty) =>
+      let (tp2', ty') = avoid_capture(tp2, ty);
+      Rec(tp2', subst(s, x, ty')) |> rewrap;
     | List(ty) => List(subst(s, x, ty)) |> rewrap
     | Var(y) => str == y ? s : Var(y) |> rewrap
     | Parens(ty) => Parens(subst(s, x, ty)) |> rewrap
+    | Projector(data, ty) => Projector(data, subst(s, x, ty)) |> rewrap
     | ProdProjection(t1, t2) =>
       ProdProjection(subst(s, x, t1), subst(s, x, t2)) |> rewrap
     | ProdExtension(t1, t2) =>
       ProdExtension(subst(s, x, t1), subst(s, x, t2)) |> rewrap
     | ProofOf(e) => ProofOf(e) |> rewrap
+    | Sig(_) => ty
+    | DrvQuoteTy(_) => ty
     };
   | None => ty
   };
@@ -455,8 +355,33 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
 
 let unroll = (ty: t): t =>
   switch (term_of(ty)) {
-  | Rec(tp, ty_body) => subst(ty, tp, ty_body)
+  | Rec(tp, ty_body) =>
+    switch (TPat.tyvar_of_utpat(tp)) {
+    | None => ty_body
+    | Some(_) => subst(ty, tp, ty_body)
+    }
   | _ => ty
+  };
+
+/* Unroll a Rec type until its head is not a Rec. Returns None on self-loop
+   types like `rec x -> x` where unrolling cannot make progress. Normalizes
+   the body first so that vacuous inner Recs (e.g. `rec x -> (rec ? -> x)`)
+   are recognized as the equivalent self-loop. See hazelgrove/hazel#2235,
+   #1624. */
+let rec unroll_to_non_rec = (ty: t): option(t) =>
+  switch (term_of(ty)) {
+  | Rec(tp, body) =>
+    switch (unroll_to_non_rec(body)) {
+    | None => None
+    | Some(body') =>
+      switch (TPat.tyvar_of_utpat(tp), term_of(body')) {
+      | (Some(w), Var(v)) when v == w => None
+      | _ =>
+        let (_, rewrap) = Annotated.unwrap(ty);
+        unroll_to_non_rec(unroll(Grammar.Rec(tp, body') |> rewrap));
+      }
+    }
+  | _ => Some(ty)
   };
 
 /* Type Equality: This coincides with alpha equivalence for normalized types.
@@ -518,7 +443,7 @@ let remove_duplicate_labels =
             [
               TupLabel(
                 Label(l) |> temp,
-                Unknown(Internal |> Prov.fresh) |> temp,
+                Unknown(Internal |> Prov.anonymous) |> temp,
               )
               |> temp,
               ...rev_deduplicated_types,
@@ -539,7 +464,9 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
     failwith("weak_head_normalize exceeded 1000 recursive calls");
   };
   switch (term_of(ty)) {
-  | Parens(t) => weak_head_normalize(~rec_counter=rec_counter + 1, ctx, t)
+  | Parens(t)
+  | Projector(_, t) =>
+    weak_head_normalize(~rec_counter=rec_counter + 1, ctx, t)
   | Var(x) =>
     switch (Ctx.lookup_alias(ctx, x)) {
     | Some(ty) => weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty)
@@ -559,7 +486,7 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
       | _ => None // It would be better to do this via a more direct error recovery mechanism in statics
       }
     )
-    |> Option.value(~default=Unknown(Internal |> Prov.fresh) |> rewrap);
+    |> Option.value(~default=Unknown(Internal |> Prov.anonymous) |> rewrap);
   | Prod(ts) =>
     let (_, rewrap) = unwrap(ty);
     let duplicate_labels =
@@ -579,33 +506,46 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
     | (Prod(tys1), Prod(tys2)) => product_extension(tys1, tys2) |> rewrap
     | _ =>
       // It would be better to do this via a more direct error recovery mechanism in statics
-      Unknown(Internal |> Prov.fresh) |> rewrap
+      Unknown(Internal |> Prov.anonymous) |> rewrap
     };
   | _ => ty
   };
 };
 
-let rec normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
+/* ~expand restricts which alias names get expanded (default: all). Used
+   by module lowering to expand only module-LOCAL aliases when a member
+   type escapes its scope, keeping global/builtin aliases compact. */
+let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t => {
   if (rec_counter > 1000) {
     failwith("normalize exceeded 1000 recursive calls");
   };
-  let normalize = normalize(~rec_counter=rec_counter + 1);
+  let normalize = normalize(~rec_counter=rec_counter + 1, ~expand);
   let (term, rewrap) = unwrap(ty);
   switch (term) {
-  | Var(x) =>
+  | Var(x) when expand(x) =>
     switch (Ctx.lookup_alias(ctx, x)) {
     | Some(ty) => normalize(ctx, ty)
     | None => ty
     }
+  | Var(_) => ty
   | Unknown(_)
   | Atom(_)
+  | DrvQuoteTy(_)
   | ExplicitNonlabel
   | Label(_) => ty
-  | Parens(t) => normalize(ctx, t)
+  | Parens(t)
+  | Projector(_, t) => normalize(ctx, t)
   | List(t) => List(normalize(ctx, t)) |> rewrap
   | Arrow(t1, t2) =>
     Arrow(normalize(ctx, t1), normalize(ctx, t2)) |> rewrap
-  | Prod(ts) => Prod(List.map(normalize(ctx), ts)) |> rewrap
+  | Prod(ts) =>
+    let ts = List.map(normalize(ctx), ts);
+    let duplicate_labels =
+      LabeledTuple.get_duplicate_labels(match_tup_label, ts);
+    let ts =
+      List.is_empty(duplicate_labels)
+        ? ts : remove_duplicate_labels(~duplicate_labels, ts);
+    Prod(ts) |> rewrap;
   | ProdProjection(_) => weak_head_normalize(ctx, ty) |> normalize(ctx)
   | ProdExtension(_) => weak_head_normalize(ctx, ty) |> normalize(ctx)
   | TupLabel({term: ExplicitNonlabel, _}, ty) => normalize(ctx, ty) // Drop ExplicitNonlabel in normalization
@@ -621,29 +561,226 @@ let rec normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
   | Poly(name, ty) =>
     Poly(name, normalize(Ctx.extend_dummy_tvar(ctx, name), ty)) |> rewrap
   | ProofOf(_) => ty // Todo: should we normalize this?
+  | Sig(items) =>
+    /* Desugar signature to labeled tuple type:
+       { let x : Int; let y : Bool } => (x=Int, y=Bool)
+       Type aliases (SigType) don't contribute to the exported type. */
+    let fields =
+      items
+      |> List.filter_map((item: Sig.t) =>
+           switch (item.term) {
+           | SigLet(pat) =>
+             /* Extract name and type from pattern.
+                let x : T => name="x", typ=T
+                let x     => name="x", typ=Unknown */
+             switch (pat.term) {
+             | Asc({term: Var(name), _}, typ) =>
+               Some(
+                 TupLabel(Label(name) |> temp, normalize(ctx, typ)) |> temp,
+               )
+             | Var(name) =>
+               Some(
+                 TupLabel(
+                   Label(name) |> temp,
+                   Unknown(Internal |> Prov.anonymous) |> temp,
+                 )
+                 |> temp,
+               )
+             | _ => None
+             }
+           | SigType(_, _)
+           | Invalid(_)
+           | EmptyHole
+           | MultiHole(_) => None
+           }
+         );
+    switch (fields) {
+    | [] => Prod([]) |> rewrap
+    | _ => normalize(ctx, Prod(fields) |> rewrap)
+    };
+  };
+};
+
+/* Targeted Sig desugaring: Only converts Sig nodes to Prod (labeled tuples),
+   preserving Parens and everything else. Use this instead of normalize when
+   you need to desugar Sig types without stripping Parens wrappers. */
+let rec desugar_sig = (ctx: Ctx.t, ty: t): t => {
+  let (term, rewrap) = unwrap(ty);
+  switch (term) {
+  | Sig(items) =>
+    let fields =
+      items
+      |> List.filter_map((item: Sig.t) =>
+           switch (item.term) {
+           | SigLet(pat) =>
+             switch (pat.term) {
+             | Asc({term: Var(name), _}, typ) =>
+               Some(
+                 TupLabel(Label(name) |> temp, desugar_sig(ctx, typ))
+                 |> temp,
+               )
+             | Var(name) =>
+               Some(
+                 TupLabel(
+                   Label(name) |> temp,
+                   Unknown(Internal |> Prov.anonymous) |> temp,
+                 )
+                 |> temp,
+               )
+             | _ => None
+             }
+           | SigType(_, _)
+           | Invalid(_)
+           | EmptyHole
+           | MultiHole(_) => None
+           }
+         );
+    switch (fields) {
+    | [] => Prod([]) |> rewrap
+    | _ => Prod(fields) |> rewrap
+    };
+  | Parens(t) => Parens(desugar_sig(ctx, t)) |> rewrap
+  | Projector(_, t) => desugar_sig(ctx, t)
+  | Arrow(t1, t2) =>
+    Arrow(desugar_sig(ctx, t1), desugar_sig(ctx, t2)) |> rewrap
+  | Prod(ts) => Prod(List.map(desugar_sig(ctx), ts)) |> rewrap
+  | List(t) => List(desugar_sig(ctx, t)) |> rewrap
+  | TupLabel(label, ty) =>
+    TupLabel(desugar_sig(ctx, label), desugar_sig(ctx, ty)) |> rewrap
+  | _ => ty
   };
 };
 
 /* Lattice meet on types. This was called 'join' in the 2019 Hazelnut live paper,
    but we're now calling it 'meet' to clarify that Unknown represents the top
    (least precise) element in the precision ordering: specific types dominate Unknown. */
-let rec meet =
-        (~resolve=false, ctx: Ctx.t, ty1: t, ty2: t)
-        : option((t, list(equivalence))) => {
+
+/* [has_fun] with lazy alias resolution: resolves Var heads on demand
+   instead of pre-normalizing the whole type. Rec binders shadow their
+   name, so bound occurrences don't re-expand through the outer context. */
+let has_fun_up_to_aliases = (ctx: Ctx.t, ty: t): bool => {
+  let rec go = (~depth, ctx: Ctx.t, ty: t): bool =>
+    depth > 256
+      ? false
+      : (
+        switch (term_of(ty)) {
+        | Parens(t)
+        | Projector(_, t)
+        | TupLabel(_, t)
+        | ProdProjection(t, _) => go(~depth=depth + 1, ctx, t)
+        | Arrow(_)
+        | Poly(_)
+        | ProofOf(_) => true
+        | Var(x) =>
+          switch (Ctx.lookup_alias(ctx, x)) {
+          | Some(t) => go(~depth=depth + 1, ctx, t)
+          | None => false
+          }
+        | Unknown(_)
+        | Atom(_)
+        | DrvQuoteTy(_)
+        | Label(_)
+        | Sig(_)
+        | ExplicitNonlabel => false
+        | List(t) => go(~depth=depth + 1, ctx, t)
+        | Rec(tp, t) =>
+          go(~depth=depth + 1, Ctx.extend_dummy_tvar(ctx, tp), t)
+        | Sum(sm) =>
+          List.exists(
+            fun
+            | ConstructorMap.Variant(_, _, Some(t)) =>
+              go(~depth=depth + 1, ctx, t)
+            | _ => false,
+            sm,
+          )
+        | Prod(tys) => List.exists(go(~depth=depth + 1, ctx), tys)
+        | ProdExtension(t1, t2) =>
+          go(~depth=depth + 1, ctx, t1) || go(~depth=depth + 1, ctx, t2)
+        }
+      );
+  go(~depth=0, ctx, ty);
+};
+
+/* Equality up to alias expansion, WITHOUT deep normalization: the decision
+   procedure for `fast_equal(normalize(ctx, a), normalize(ctx, b))` that
+   expands alias heads lazily, only where the comparison actually reaches
+   them (the OCaml/GHC discipline: peel one layer on demand; a compact
+   alias meeting itself or its own expansion never unrolls the body).
+   Heads are resolved with weak_head_normalize; Rec/Poly binders shadow
+   their name via a dummy tvar exactly as normalize does.
+   Two conservative divergences from the normalize-then-compare original,
+   both returning false where it might have said true (callers use the
+   result to decide ascription-wrapping/marks, where a false negative is
+   safe): alpha-differing binders are not renamed, and comparisons deeper
+   than the recursion cap report unequal rather than failing. */
+let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
+  let rec go = (~depth, ctx: Ctx.t, a: t, b: t): bool =>
+    if (depth > 256) {
+      false;
+    } else if (a === b || fast_equal(a, b)) {
+      true;
+    } else {
+      let go = go(~depth=depth + 1);
+      let head = ty => {
+        let ty = weak_head_normalize(ctx, ty);
+        switch (term_of(ty)) {
+        | Sig(_) => desugar_sig(ctx, ty)
+        | _ => ty
+        };
+      };
+      let a = head(a);
+      let b = head(b);
+      switch (term_of(a), term_of(b)) {
+      | (Var(n1), Var(n2)) => n1 == n2 /* both unresolvable in ctx */
+      | (List(x), List(y)) => go(ctx, x, y)
+      | (Arrow(x1, y1), Arrow(x2, y2)) =>
+        go(ctx, x1, x2) && go(ctx, y1, y2)
+      | (Prod(xs), Prod(ys)) =>
+        List.length(xs) == List.length(ys)
+        && List.for_all2(go(ctx), xs, ys)
+      | (TupLabel(l1, x), TupLabel(l2, y)) =>
+        fast_equal(l1, l2) && go(ctx, x, y)
+      | (Sum(xs), Sum(ys)) => ConstructorMap.equal(go(ctx), xs, ys)
+      | (Rec(tp1, x), Rec(tp2, y))
+      | (Poly(tp1, x), Poly(tp2, y)) =>
+        switch (TPat.tyvar_of_utpat(tp1), TPat.tyvar_of_utpat(tp2)) {
+        | (Some(n1), Some(n2)) when n1 == n2 =>
+          go(Ctx.extend_dummy_tvar(ctx, tp1), x, y)
+        | _ => fast_equal(a, b)
+        }
+      /* Atoms, Unknowns, Labels, and anything alias-free: fast_equal
+         already said false above, and heads are now alias-resolved, so
+         differing constructors are genuinely unequal. */
+      | _ => false
+      };
+    };
+  go(~depth=0, ctx, a, b);
+};
+
+/* Structural canonicalization WITHOUT alias expansion: desugars Sig,
+   computes tuple projections/extensions, dedups labels, strips wrapper
+   noise — but leaves every alias compact. This is the right form for
+   types EMBEDDED into elaborations (ascriptions, recorded elab_syn_ty):
+   they only need to be resolvable in ctx, and expanding them is what
+   made large-sum programs quadratically slow downstream. */
+let canonicalize = (ctx: Ctx.t, ty: t): t =>
+  normalize(~expand=_ => false, ctx, ty);
+let rec meet = (ctx: Ctx.t, ty1: t, ty2: t): option(t) => {
   let meet' = meet(ctx);
   switch (term_of(ty1), term_of(ty2)) {
-  | (_, Parens(ty2)) => meet'(ty1, ty2)
-  | (Parens(ty1), _) => meet'(ty1, ty2)
+  | (_, Parens(ty2))
+  | (_, Projector(_, ty2)) => meet'(ty1, ty2)
+  | (Parens(ty1), _)
+  | (Projector(_, ty1), _) => meet'(ty1, ty2)
   | (TupLabel({term: ExplicitNonlabel, _}, ty1'), _) => meet'(ty1', ty2)
   | (_, TupLabel({term: ExplicitNonlabel, _}, ty2')) => meet'(ty1, ty2')
   | (Unknown(p1), Unknown(p2)) =>
-    let (prov, cons) = meet_type_provenance(p1, p2);
-    Some((Unknown(prov) |> temp, cons));
-  | (Unknown(_), _) => Some((ty2, []))
-  | (_, Unknown(_)) => Some((ty1, []))
+    Some(Unknown(meet_type_provenance(p1, p2)) |> temp)
+  | (Unknown(_), _) => Some(ty2)
+  | (_, Unknown(_)) => Some(ty1)
   | (Var(n1), Var(n2)) =>
     if (n1 == n2) {
-      Some((ty1, []));
+      Some(ty1);
     } else {
       let ty1' = Ctx.lookup_alias(ctx, n1);
       let ty2' = Ctx.lookup_alias(ctx, n2);
@@ -656,12 +793,12 @@ let rec meet =
     }
   | (Var(name), _) =>
     let* ty_name = Ctx.lookup_alias(ctx, name);
-    let+ (ty_meet, cons) = meet'(ty_name, ty2);
-    (equal(ty_name, ty_meet) ? ty1 : ty_meet, cons);
+    let+ ty_meet = meet'(ty_name, ty2);
+    equal(ty_name, ty_meet) ? ty1 : ty_meet;
   | (_, Var(name)) =>
     let* ty_name = Ctx.lookup_alias(ctx, name);
-    let+ (ty_meet, cons) = meet'(ty_name, ty1);
-    (equal(ty_name, ty_meet) ? ty2 : ty_meet, cons);
+    let+ ty_meet = meet'(ty_name, ty1);
+    equal(ty_name, ty_meet) ? ty2 : ty_meet;
   /* Note: Ordering of Unknown, Var, and Rec above is load-bearing! */
   | (ProdProjection(_), _) => meet'(weak_head_normalize(ctx, ty1), ty2)
   | (_, ProdProjection(_)) => meet'(ty1, weak_head_normalize(ctx, ty2))
@@ -674,8 +811,8 @@ let rec meet =
       | Some(x2) => subst(Var(x2) |> temp, tp1, ty1)
       | None => ty1
       };
-    let+ (ty_body, cons) = meet(~resolve, ctx, ty1', ty2);
-    (Rec(tp1, ty_body) |> temp, cons);
+    let+ ty_body = meet(ctx, ty1', ty2);
+    Rec(tp1, ty_body) |> temp;
   | (Rec(_), _) => None
   | (Poly(x1, ty1), Poly(x2, ty2)) =>
     let ty1' =
@@ -684,32 +821,34 @@ let rec meet =
       | None => ty1
       };
     let ctx = Ctx.extend_dummy_tvar(ctx, x2);
-    let+ (ty_body, meet_cons) = meet(~resolve, ctx, ty1', ty2);
-    (Poly(x2, ty_body) |> temp, meet_cons);
-  /* Note for above: there is no danger of free variable capture as
-     subst itself performs capture avoiding substitution. However this
-     may generate internal type variable names that in corner cases can
-     be exposed to the user. We preserve the variable name of the
-     second type to preserve synthesized type variable names, which
-     come from user annotations. */
+    let+ ty_body = meet(ctx, ty1', ty2);
+    Poly(x2, ty_body) |> temp;
+  /* Note for above: `subst` is capture-avoiding (see its definition),
+     so renaming `x1` to `x2` via substitution is safe. In rare cases
+     where capture does trigger, `subst` generates fresh internal type
+     variable names via `fresh_var` that may be exposed to the user. We
+     preserve the variable name of the second type to preserve
+     synthesized type variable names, which come from user annotations. */
   | (Poly(_), _) => None
-  | (Atom(c1), Atom(c2)) when c1 == c2 => Some((ty1, []))
+  | (Atom(c1), Atom(c2)) when c1 == c2 => Some(ty1)
   | (Atom(_), _) => None
-  | (Label(_), Label("")) => Some((ty1, []))
-  | (Label(""), Label(_)) => Some((ty2, []))
+  | (DrvQuoteTy(d1), DrvQuoteTy(d2)) when d1 == d2 => Some(ty1)
+  | (DrvQuoteTy(_), _) => None
+  | (Label(_), Label("")) => Some(ty1)
+  | (Label(""), Label(_)) => Some(ty2)
   | (Label(name1), Label(name2))
       when LabeledTuple.match_labels(name1, name2) =>
-    Some((ty1, []))
+    Some(ty1)
   | (Label(_), _) => None
   | (Arrow(ty1, ty2), Arrow(ty1', ty2')) =>
-    let* (ty1, meet_cons1) = meet'(ty1, ty1');
-    let+ (ty2, meet_cons2) = meet'(ty2, ty2');
-    (Arrow(ty1, ty2) |> temp, meet_cons1 @ meet_cons2);
+    let* ty1 = meet'(ty1, ty1');
+    let+ ty2 = meet'(ty2, ty2');
+    Arrow(ty1, ty2) |> temp;
   | (Arrow(_), _) => None
   | (TupLabel(lab1, ty1'), TupLabel(lab2, ty2')) =>
-    let* (lab, lab_cons) = meet'(lab1, lab2);
-    let+ (ty, ty_cons) = meet'(ty1', ty2');
-    (TupLabel(lab, ty) |> temp, lab_cons @ ty_cons);
+    let* lab = meet'(lab1, lab2);
+    let+ ty = meet'(ty1', ty2');
+    TupLabel(lab, ty) |> temp;
   | (TupLabel(_), _) => None
   | (Prod(tys1), Prod(tys2)) =>
     let tys1 =
@@ -729,29 +868,25 @@ let rec meet =
       None;
     } else {
       let* tys = ListUtil.map2_opt(meet', tys1, tys2);
-      let* tys = OptUtil.sequence(tys);
-      let+ (tys, ty_cons) = Some(List.split(tys));
-      (Prod(tys) |> temp, List.flatten(ty_cons));
+      let+ tys = OptUtil.sequence(tys);
+      Prod(tys) |> temp;
     };
   | (Prod(_), _) => None
   | (Sum(sm1), Sum(sm2)) =>
-    let meet = (a, b) => {
-      let+ (meeted, _) = meet(~resolve, ctx, a, b);
-      meeted;
-    };
-    let+ sm' = ConstructorMap.meet(equal, meet, sm1, sm2);
-    (Sum(sm') |> temp, []);
+    let+ sm' = ConstructorMap.meet(equal, meet(ctx), sm1, sm2);
+    Sum(sm') |> temp;
   | (Sum(_), _) => None
   | (List(ty1), List(ty2)) =>
-    let+ (ty, ty_cons) = meet'(ty1, ty2);
-    (List(ty) |> temp, ty_cons);
+    let+ ty = meet'(ty1, ty2);
+    List(ty) |> temp;
   | (List(_), _) => None
   | (ProofOf(e1), ProofOf(e2)) =>
-    Equality.semantic.exp(e1, e2) ? Some((ty1, [])) : None
+    Equality.semantic.exp(e1, e2) ? Some(ty1) : None
   | (ProofOf(_), _) => None
   // We would prefer for this to be a sort difference and never appear in a meet.
   // These get marked in statics but that does not remove them from the utyp's propagated on parents.
   | (ExplicitNonlabel, _) => None
+  | (Sig(_), _) => None
   };
 };
 
@@ -761,10 +896,13 @@ let rec match_synswitch = (t1: t, t2: t) => {
   let (term1, rewrap1) = unwrap(t1);
   switch (term1, term_of(t2)) {
   | (Parens(t1), _) => Parens(match_synswitch(t1, t2)) |> rewrap1
+  | (Projector(data, t1), _) =>
+    Projector(data, match_synswitch(t1, t2)) |> rewrap1
   | (Unknown({term: SynSwitch, _}), _) => t2
   // These cases can't have a synswitch inside
   | (Unknown(_), _)
   | (Atom(_), _)
+  | (DrvQuoteTy(_), _)
   | (Label(_), _)
   | (ExplicitNonlabel, _)
   | (Var(_), _)
@@ -794,24 +932,16 @@ let rec match_synswitch = (t1: t, t2: t) => {
   // HACK[Matt]: The only possible poly is `Poly Syn -> Syn`
   | (Poly(_), Poly(_)) => t2
   | (Poly(_), _) => t1
+  | (Sig(_), _) => t1
   };
 };
 
-let meet_all =
-    (~empty: t, ctx: Ctx.t, ts: list(t)): option((t, list(equivalence))) => {
-  let+ (ty, cons) =
-    List.fold_left(
-      (acc: option((t, list(list(equivalence)))), ty: t) => {
-        let* (acc_ty, acc_cons) = acc;
-        let+ (meet_ty, meet_cons) = meet(ctx, ty, acc_ty);
-        (meet_ty, [meet_cons, ...acc_cons]);
-      },
-      Some((empty, [])),
-      ts,
-    );
-
-  (ty, List.flatten(cons));
-};
+let meet_all = (~empty: t, ctx: Ctx.t, ts: list(t)): option(t) =>
+  List.fold_left(
+    (acc, ty) => OptUtil.and_then(meet(ctx, ty), acc),
+    Some(empty),
+    ts,
+  );
 
 let is_consistent = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
   meet(ctx, ty1, ty2) != None;
@@ -825,254 +955,9 @@ let is_more_precise = (ctx: Ctx.t, ty1: t, ty2: t): bool => {
   let met = meet(ctx, ty1, ty2);
   switch (met) {
   | None => false
-  | Some((met, _)) => Equality.semantic.typ(met, ty1)
+  | Some(met) => Equality.semantic.typ(met, ty1)
   };
 };
-
-let matched_arrow_of_prov = ({term: t, annotation}: Prov.t, ty: t) => {
-  let left_arr =
-    Unknown({
-      term: LArrow(t),
-      annotation,
-    })
-    |> temp;
-  let right_arr =
-    Unknown({
-      term: RArrow(t),
-      annotation,
-    })
-    |> temp;
-  (left_arr, right_arr, [Con(ty, Arrow(left_arr, right_arr) |> temp)]);
-};
-
-let rec matched_arrow_strict = (ctx, ty) =>
-  switch (term_of(weak_head_normalize(ctx, ty))) {
-  | Parens(ty) => matched_arrow_strict(ctx, ty)
-  | Arrow(ty_in, ty_out) => Some((ty_in, ty_out, []))
-  | Unknown({term: SynSwitch, _} as prov) =>
-    Some(matched_arrow_of_prov(prov, ty))
-  | _ => None
-  };
-
-let matched_arrow = (ctx, ty) => {
-  switch (matched_arrow_strict(ctx, ty)) {
-  | Some(v) => v
-  | None =>
-    switch (term_of(weak_head_normalize(ctx, ty))) {
-    | Unknown({term: t, annotation}) =>
-      matched_arrow_of_prov(
-        {
-          term: t,
-          annotation,
-        },
-        ty,
-      )
-    | _ =>
-      let prov = (Internal: TermBase.Prov.term) |> IdTagged.temp;
-      matched_arrow_of_prov(prov, ty);
-    }
-  };
-};
-
-let matched_poly_of_prov = ({term, annotation}: Prov.t, ty) => {
-  let r_forall =
-    Unknown({
-      term: RForall(term),
-      annotation,
-    })
-    |> temp;
-  (
-    None,
-    r_forall,
-    [
-      Con(
-        ty,
-        Poly(Unknown(Hole(EmptyHole) |> Prov.fresh) |> TPat.fresh, r_forall)
-        |> temp,
-      ),
-    ],
-  );
-};
-
-let rec matched_poly_strict = (ctx, ty) =>
-  switch (term_of(weak_head_normalize(ctx, ty))) {
-  | Parens(ty) => matched_poly_strict(ctx, ty)
-  | Poly(t, ty) => Some((Some(t), ty, []))
-  | Unknown({term: SynSwitch, annotation}) =>
-    Some(
-      matched_poly_of_prov(
-        {
-          term: SynSwitch,
-          annotation,
-        },
-        ty,
-      ),
-    )
-  | _ => None
-  };
-
-let matched_poly = (ctx, ty) => {
-  switch (matched_poly_strict(ctx, ty)) {
-  | Some(r) => r
-  | None =>
-    let prov =
-      switch (term_of(weak_head_normalize(ctx, ty))) {
-      | Unknown(prov) => prov
-      | _ => Internal |> Prov.fresh
-      };
-    matched_poly_of_prov(prov, ty);
-  };
-};
-
-let rec get_labels = (ctx, ty): list(option(string)) => {
-  let ty = weak_head_normalize(ctx, ty);
-  switch (term_of(ty)) {
-  | Parens(ty) => get_labels(ctx, ty)
-  | Prod(tys) => List.map(x => Option.map(fst, match_tup_label(x)), tys)
-  | _ => []
-  };
-};
-
-// TODO: (THI) document
-let matched_prod_of_prov =
-    ({term, annotation}: TermBase.type_provenance_t, es, ty) => {
-  let prod_provs =
-    List.init(List.length(es), n =>
-      Unknown({
-        term: NProduct(n, term),
-        annotation,
-      })
-      |> temp
-    );
-  (prod_provs, [Con(ty, Prod(prod_provs) |> temp)]);
-};
-
-let rec matched_prod_strict:
-  type a.
-    (Ctx.t, list(a), a => option((string, a)), t, (string, a) => a) =>
-    (list(a), option(list(t)), list(equivalence)) =
-  (ctx: Ctx.t, es, get_label_es, ty: t, constructor) => {
-    switch (term_of(weak_head_normalize(ctx, ty))) {
-    | Parens(ty) =>
-      matched_prod_strict(ctx, es, get_label_es, ty, constructor)
-    | Prod(tys: list(t)) =>
-      if (List.length(es) != List.length(tys)) {
-        (es, None, []);
-      } else {
-        (
-          LabeledTuple.rearrange(
-            match_tup_label,
-            get_label_es,
-            tys,
-            es,
-            constructor,
-          ),
-          Some(tys),
-          [],
-        );
-      }
-    | Unknown({term: SynSwitch, _} as p) =>
-      let (provs, constraints) = matched_prod_of_prov(p, es, ty);
-      (es, Some(provs), constraints);
-    | _ => (es, None, [])
-    };
-  };
-
-let matched_prod = (ctx, es, get_label_es, ty, constructor) => {
-  let (es, tys_opt, constraints) =
-    matched_prod_strict(ctx, es, get_label_es, ty, constructor);
-  let (a, constraints') =
-    switch (tys_opt) {
-    | Some(p) => (p, constraints)
-    | None =>
-      switch (term_of(weak_head_normalize(ctx, ty))) {
-      | Unknown(p) => matched_prod_of_prov(p, es, ty)
-      | _ =>
-        let prov = Internal |> Prov.fresh;
-        matched_prod_of_prov(prov, es, ty);
-      }
-    };
-  (es, a, constraints');
-};
-
-// TODO: (THI) document
-let matched_list_hole_of_prov =
-    ({term, annotation}: TermBase.type_provenance_t, ty) => {
-  let list_ty =
-    Unknown({
-      term: MList(term),
-      annotation,
-    })
-    |> temp;
-  (list_ty, [Con(ty, List(list_ty) |> temp)]);
-};
-
-let rec matched_list_strict = (ctx, ty) =>
-  switch (term_of(weak_head_normalize(ctx, ty))) {
-  | Parens(ty) => matched_list_strict(ctx, ty)
-  | List(ty) => (Some(ty), [])
-  | Unknown(prov) when prov.term == SynSwitch =>
-    let (list_ty, constraints) = matched_list_hole_of_prov(prov, ty);
-    (Some(list_ty), constraints);
-  | _ => (None, [])
-  };
-
-let matched_list_strict_without_constraints = (ctx, ty) =>
-  switch (matched_list_strict(ctx, ty)) {
-  | (Some(ty), _) => Some(ty)
-  | (None, _) => None
-  };
-
-let matched_list = (ctx, ty) => {
-  let (list_ty_opt, constraints) = matched_list_strict(ctx, ty);
-  let (list_ty, constraints') =
-    switch (list_ty_opt) {
-    | Some(list_ty) => (list_ty, constraints)
-    | None =>
-      switch (term_of(weak_head_normalize(ctx, ty))) {
-      | Unknown(prov) => matched_list_hole_of_prov(prov, ty)
-      | _ =>
-        let prov = Internal |> Prov.fresh;
-        matched_list_hole_of_prov(prov, ty);
-      }
-    };
-
-  (list_ty, constraints');
-  // |> Option.value(~default=Unknown(Internal |> Prov.fresh) |> temp);
-};
-
-// TODO: (THI) does this need constraints and special provenances?
-let rec matched_args_strict = (ctx, ty, arity): Either.t('a, int) => {
-  switch (term_of(weak_head_normalize(ctx, ty))) {
-  | Parens(ty) => matched_args_strict(ctx, ty, arity)
-  | Prod(tys) when List.length(tys) == arity => L(tys)
-  | Prod(tys) => R(List.length(tys))
-  | _ when arity == 1 => L([ty])
-  | Unknown(_) =>
-    L(List.init(arity, _ => Unknown(Internal |> Prov.fresh) |> temp))
-  | _ => R(1)
-  };
-};
-
-let matched_label = (ctx, ty): option((t, t, list(equivalence))) =>
-  switch (term_of(weak_head_normalize(ctx, ty))) {
-  | TupLabel({term: Label(ml), _}, ty) => Some((Label(ml) |> temp, ty, []))
-  | Unknown({term: t, annotation}) when t == SynSwitch =>
-    let label =
-      Unknown({
-        term: TupLabel(t),
-        annotation,
-      })
-      |> temp;
-    let arg =
-      Unknown({
-        term: TupLabelArg(t),
-        annotation,
-      })
-      |> temp;
-    Some((label, arg, [Con(ty, TupLabel(label, arg) |> temp)]));
-  | _ => None
-  };
 
 let rec get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
   let ty = weak_head_normalize(ctx, ty);
@@ -1107,26 +992,7 @@ let rec get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
   };
 };
 
-let rec is_syn = (ty: t): bool =>
-  switch (ty |> term_of) {
-  | TupLabel(_, x)
-  | Parens(x) => is_syn(x)
-  | Unknown(p) => is_prov_syn(p |> Prov.term_of)
-  | Atom(_)
-  | Label(_)
-  | Var(_)
-  | Rec(_)
-  | Poly(_)
-  | ProofOf(_)
-  | List(_)
-  | Arrow(_)
-  | Prod(_)
-  | Sum(_) => false
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | ExplicitNonlabel => false
-  }
-and is_prov_syn = (prov: Prov.term): bool => {
+let rec is_prov_syn = (prov: Prov.term): bool => {
   switch (prov) {
   | LArrow(p)
   | RArrow(p)
@@ -1144,11 +1010,36 @@ and is_prov_syn = (prov: Prov.term): bool => {
   };
 };
 
+let rec is_syn = (ty: t): bool =>
+  switch (ty |> term_of) {
+  | TupLabel(_, x)
+  | Parens(x)
+  | Projector(_, x) => is_syn(x)
+  | Unknown(p) => is_prov_syn(p.term)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | Var(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | List(_)
+  | Arrow(_)
+  | Prod(_)
+  | Sum(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | ExplicitNonlabel
+  | Sig(_) => false
+  };
+
 let rec is_ana_atom = (ty: t) =>
   switch (ty |> term_of) {
   | TupLabel(_, x)
-  | Parens(x) => is_ana_atom(x)
+  | Parens(x)
+  | Projector(_, x) => is_ana_atom(x)
   | Atom(a) => Some(a)
+  | DrvQuoteTy(_)
   | Unknown(_)
   | ExplicitNonlabel
   | Label(_)
@@ -1161,18 +1052,21 @@ let rec is_ana_atom = (ty: t) =>
   | Prod(_)
   | ProdProjection(_)
   | ProdExtension(_)
-  | Sum(_) => None
+  | Sum(_)
+  | Sig(_) => None
   };
 
 let rec is_syn_plus = (ty: t): bool =>
   switch (ty |> term_of) {
   | TupLabel(_, x)
-  | Parens(x) => is_syn_plus(x)
-  | Unknown(p) => is_prov_syn(p |> Prov.term_of)
+  | Parens(x)
+  | Projector(_, x) => is_syn_plus(x)
+  | Unknown(p) => is_prov_syn(p.term)
   | Arrow(t1, t2) => is_syn(t1) && is_syn_plus(t2)
   | Poly(_, t) => is_syn(t)
   | ProofOf(_)
   | Atom(_)
+  | DrvQuoteTy(_)
   | ExplicitNonlabel
   | Label(_)
   | Var(_)
@@ -1181,17 +1075,30 @@ let rec is_syn_plus = (ty: t): bool =>
   | Prod(_)
   | Sum(_)
   | ProdProjection(_)
-  | ProdExtension(_) => false
+  | ProdExtension(_)
+  | Sig(_) => false
+  };
+
+let rec is_arrow_like = (ty: t): bool =>
+  switch (term_of(ty)) {
+  | Unknown(_) => true
+  | Arrow(_, _) => true
+  | Poly(_, t) => is_arrow_like(t)
+  | Parens(t)
+  | Projector(_, t) => is_arrow_like(t)
+  | _ => false
   };
 
 /* Does the type require parentheses when on the left of an arrow for printing? */
 let rec needs_parens = (ty: t): bool =>
   switch (term_of(ty)) {
-  | Parens(ty) => needs_parens(ty)
+  | Parens(ty)
+  | Projector(_, ty) => needs_parens(ty)
   | Unknown(_)
   | Atom(_)
   | ExplicitNonlabel
   | Label(_)
+  | DrvQuoteTy(_)
   | List(_) /* is already wrapped in [] */
   | ProofOf(_)
   | Var(_) => false
@@ -1203,6 +1110,7 @@ let rec needs_parens = (ty: t): bool =>
   | Arrow(_, _)
   | Prod(_)
   | Sum(_) => true /* disambiguate between (A + B) -> C and A + (B -> C) */
+  | Sig(_) => false /* already wrapped in {} */
   };
 
 let pretty_print_tvar = (tv: TPat.t): string =>
@@ -1214,12 +1122,14 @@ let pretty_print_tvar = (tv: TPat.t): string =>
 /* Essentially recreates web/view/Type.re's view_ty but with string output */
 let rec pretty_print = (ty: t): string =>
   switch (term_of(ty)) {
-  | Parens(ty) => pretty_print(ty)
+  | Parens(ty)
+  | Projector(_, ty) => pretty_print(ty)
   | Unknown(_) => "?"
   | Atom(Int) => "Int"
   | Atom(Float) => "Float"
   | Atom(Bool) => "Bool"
   | Atom(String) => "String"
+  | DrvQuoteTy(d) => DrvSort.to_string(d)
   | Atom(Nat) => "Nat"
   | Atom(SInt) => "SInt"
   | Var(tvar) => tvar
@@ -1257,6 +1167,33 @@ let rec pretty_print = (ty: t): string =>
   | Poly(tv, t) =>
     "poly " ++ pretty_print_tvar(tv) ++ " -> " ++ pretty_print(t)
   | ProofOf(_e) => "yes <e> indeed"
+  | Sig(items) =>
+    let sig_item_str = (item: Sig.t) =>
+      switch (item.term) {
+      | SigLet(p) =>
+        "let "
+        ++ (
+          switch (IdTagged.term_of(p)) {
+          | Var(x) => x
+          | Asc(p', t) =>
+            (
+              switch (IdTagged.term_of(p')) {
+              | Var(x) => x
+              | _ => "?"
+              }
+            )
+            ++ " : "
+            ++ pretty_print(t)
+          | _ => "?"
+          }
+        )
+      | SigType(tp, t) =>
+        "type " ++ pretty_print_tvar(tp) ++ " = " ++ pretty_print(t)
+      | EmptyHole => "?"
+      | Invalid(s) => s
+      | MultiHole(_) => "?"
+      };
+    "{ " ++ String.concat("; ", List.map(sig_item_str, items)) ++ " }";
   }
 and ctr_pretty_print =
   fun
@@ -1278,3 +1215,230 @@ and paren_pretty_print = typ =>
  * @return A product type representing the combination of the input types
  */
 let to_product = (tys: list(t)): t => TempGrammar.Typ.(prod(tys));
+
+/* Every syntax id in a type, including the variant_ann ids on Sum
+   constructors. Provenance ids name inference metadata, not printed tokens. */
+let all_ids = (ty: t): list(Id.t) => {
+  let ids = ref([]);
+  /* Clear metadata IDs in a copy, rather than subtracting them from the
+     result: a provenance is allowed to share its source node's ID. Only a
+     multihole prints children from its provenance. */
+  let syntax_only =
+    map_term(
+      ~f_prov=
+        (continue, p) => {
+          let p =
+            switch (p.term) {
+            | Hole(MultiHole(_)) => continue(p)
+            | _ => {
+                ...p,
+                term: Internal,
+              }
+            };
+          {
+            ...p,
+            annotation: {
+              ...p.annotation,
+              ids: [],
+            },
+          };
+        },
+      ty,
+    );
+  let _ =
+    Grammar.map_typ_annotation(
+      (annotation: IdTagged.IdTag.t) => {
+        ids := annotation.ids @ ids^;
+        annotation;
+      },
+      syntax_only,
+    );
+  let rec collect_ann_ids = (ty: t) => {
+    switch (term_of(ty)) {
+    | Sum(variants) =>
+      List.iter(
+        fun
+        | ConstructorMap.Variant(_, ann, opt) => {
+            ids := ann.ids @ ids^;
+            Option.iter(collect_ann_ids, opt);
+          }
+        | BadEntry(t) => collect_ann_ids(t),
+        variants,
+      )
+    | Arrow(t1, t2)
+    | TupLabel(t1, t2)
+    | ProdExtension(t1, t2)
+    | ProdProjection(t1, t2) =>
+      collect_ann_ids(t1);
+      collect_ann_ids(t2);
+    | List(t)
+    | Parens(t)
+    | Projector(_, t)
+    | Rec(_, t)
+    | Poly(_, t) => collect_ann_ids(t)
+    | Prod(ts) => List.iter(collect_ann_ids, ts)
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | Var(_)
+    | ProofOf(_)
+    | Sig(_) => ()
+    };
+  };
+  collect_ann_ids(ty);
+  ids^;
+};
+
+/* Every id in one constructor variant. */
+let variant_all_ids = (v: ConstructorMap.variant(t)): list(Id.t) =>
+  switch (v) {
+  | Variant(_, ann, Some(t)) => ann.ids @ all_ids(t)
+  | Variant(_, ann, None) => ann.ids
+  | BadEntry(t) => all_ids(t)
+  };
+
+/* The ids of the nodes of [ty'] that [ty] does not account for -- what has
+   to be marked to show how [ty'] differs. Ids in either type must be
+   distinct, or the result names the wrong nodes.
+
+   [expanded_aliases] names the aliases already expanded on the way here, so
+   a cycle through the context (`type A = (B) in type B = (A)`) stops rather
+   than expanding forever. Only the arms that see the same position again --
+   alias expansion and the nodes that carry no meaning of their own -- thread
+   it; descending into a component starts over. */
+let rec diff =
+        (
+          ~ctx: option(Ctx.t)=?,
+          ~expanded_aliases: list(string)=[],
+          ty: t,
+          ty': t,
+        )
+        : list(Id.t) => {
+  let get_ids = () => all_ids(ty');
+  let expand = name =>
+    if (List.exists(String.equal(name), expanded_aliases)) {
+      None;
+    } else {
+      ctx |> Option.map(Ctx.lookup_alias(_, name)) |> Option.join;
+    };
+  switch (term_of(ty), term_of(ty')) {
+  | (Parens(t1), _) => diff(~ctx?, ~expanded_aliases, t1, ty')
+  | (_, Projector(_, t2)) => diff(~ctx?, ~expanded_aliases, ty, t2)
+  | (Projector(_, t1), _) => diff(~ctx?, ~expanded_aliases, t1, ty')
+  /* Parens carry no meaning of their own, so they take the verdict of the
+     node they wrap: marked when that node is itself replaced, unmarked when
+     it merely contains something that changed. `(Int, ?)` vs `(Int, String)`
+     leaves the parens alone -- still the same tuple, one component differs --
+     while `?` vs `(a=Int)` marks them, the tuple being wholly new. */
+  | (_, Parens(t2)) =>
+    let inner = diff(~ctx?, ~expanded_aliases, ty, t2);
+    let wrapped_replaced =
+      IdTagged.ids(t2) |> List.exists(id => List.mem(id, inner));
+    wrapped_replaced ? IdTagged.ids(ty') @ inner : inner;
+  /* Runtime knowing less than statics is not something runtime supplied:
+     `?` on the right is unmarked whatever stands on the left. */
+  | (_, Unknown(_)) => []
+  | (Unknown(_), _) => get_ids()
+  | (Atom(c1), Atom(c2)) when c1 == c2 => []
+  | (Atom(_), _) => get_ids()
+  | (DrvQuoteTy(d1), DrvQuoteTy(d2)) when d1 == d2 => []
+  | (DrvQuoteTy(_), _) => get_ids()
+  | (Label(l1), Label(l2)) when l1 == l2 => []
+  | (Label(_), _) => get_ids()
+  | (ExplicitNonlabel, ExplicitNonlabel) => []
+  | (ExplicitNonlabel, _) => get_ids()
+  | (Var(v1), Var(v2)) when v1 == v2 => []
+  | (Var(name), _) =>
+    switch (expand(name)) {
+    | Some(expanded) =>
+      diff(
+        ~ctx?,
+        ~expanded_aliases=[name, ...expanded_aliases],
+        expanded,
+        ty',
+      )
+    | None => get_ids()
+    }
+  /* An alias prints as one token carrying the Var node's own ids, so the
+     expansion decides only WHETHER it differs; the ids returned are the
+     Var's, and the verdict is all-or-nothing. */
+  | (_, Var(name)) =>
+    switch (expand(name)) {
+    | Some(expanded) =>
+      diff(
+        ~ctx?,
+        ~expanded_aliases=[name, ...expanded_aliases],
+        ty,
+        expanded,
+      )
+      == []
+        ? [] : get_ids()
+    | None => get_ids()
+    }
+  | (Rec(tp1, t1), Rec(tp2, t2)) when Equality.syntactic.tpat(tp1, tp2) =>
+    diff(~ctx?, t1, t2)
+  | (Rec(_), _) => get_ids()
+  | (Poly(tp1, t1), Poly(tp2, t2)) when Equality.syntactic.tpat(tp1, tp2) =>
+    diff(~ctx?, t1, t2)
+  | (Poly(_), _) => get_ids()
+  | (ProofOf(e1), ProofOf(e2)) =>
+    Equality.syntactic.exp(e1, e2) ? [] : get_ids()
+  | (ProofOf(_), _) => get_ids()
+  | (Arrow(t1a, t1b), Arrow(t2a, t2b)) =>
+    diff(~ctx?, t1a, t2a) @ diff(~ctx?, t1b, t2b)
+  | (Arrow(_), _) => get_ids()
+  | (Prod(tys1), Prod(tys2)) when List.length(tys1) == List.length(tys2) =>
+    List.map2(diff(~ctx?), tys1, tys2) |> List.concat
+  | (Prod(_), _) => get_ids()
+  | (TupLabel(l1, t1), TupLabel(l2, t2)) =>
+    diff(~ctx?, l1, l2) @ diff(~ctx?, t1, t2)
+  | (TupLabel(_, _), _) => get_ids()
+  | (List(t1), List(t2)) => diff(~ctx?, t1, t2)
+  | (List(_), _) => get_ids()
+  | (ProdProjection(t1, t2), ProdProjection(t1', t2')) =>
+    diff(~ctx?, t1, t1') @ diff(~ctx?, t2, t2')
+  | (ProdProjection(_, _), _) => get_ids()
+  | (ProdExtension(t1, t2), ProdExtension(t1', t2')) =>
+    diff(~ctx?, t1, t1') @ diff(~ctx?, t2, t2')
+  | (ProdExtension(_, _), _) => get_ids()
+  | (Sum(sm1), Sum(sm2)) =>
+    let (inter, left, right) =
+      ConstructorMap.venn_regions(
+        ConstructorMap.same_constructor(fast_equal),
+        sm1,
+        sm2,
+      );
+    if (left != []) {
+      /* A constructor missing on the right makes the whole Sum different. */
+      get_ids();
+    } else {
+      let matched_ids =
+        List.concat_map(
+          ((v1, v2)) =>
+            switch (v1, v2) {
+            | (
+                ConstructorMap.Variant(_, _, Some(t1)),
+                ConstructorMap.Variant(_, _, Some(t2)),
+              ) =>
+              diff(~ctx?, t1, t2)
+            | (
+                ConstructorMap.Variant(_, _, None),
+                ConstructorMap.Variant(_, _, None),
+              ) =>
+              []
+            | (ConstructorMap.BadEntry(t1), ConstructorMap.BadEntry(t2)) =>
+              diff(~ctx?, t1, t2)
+            | (_, v2) => variant_all_ids(v2)
+            },
+          inter,
+        );
+      let right_ids = List.concat_map(variant_all_ids, right);
+      matched_ids @ right_ids;
+    };
+  | (Sum(_), _) => get_ids()
+  | (Sig(_), Sig(_)) when fast_equal(ty, ty') => []
+  | (Sig(_), _) => get_ids()
+  };
+};

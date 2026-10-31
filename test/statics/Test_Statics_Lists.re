@@ -2,7 +2,6 @@ open Test_Statics_Prelude;
 open FTemp;
 open Alcotest;
 open Typ;
-open TypeProvenance;
 
 let tests = (
   "Statics.Lists",
@@ -10,11 +9,11 @@ let tests = (
     test_case("A @ A", `Quick, () => {
       annotated_tree_test(
         "A @ A",
-        list(unknown(internal())),
+        list(unknown(Internal |> Language.Prov.anonymous)),
         FIError.Exp.(
           let a =
             constructor(
-              ~ann=Some(Exp(Common(NoType(FreeConstructor("A"))))),
+              ~ann=Some(Marks([FreeConstructor("A")])),
               "A",
               None,
             );
@@ -25,9 +24,9 @@ let tests = (
     test_case("Free variable list concatenation", `Quick, () => {
       annotated_tree_test(
         "a @ a",
-        list(unknown(internal())),
+        list(unknown(Internal |> Language.Prov.anonymous)),
         FIError.Exp.(
-          let a = var(~ann=Some(Exp(FreeVariable("a"))), "a");
+          let a = var(~ann=Some(Marks([Free("a")])), "a");
           list_concat(a, a)
         ),
       )
@@ -40,6 +39,12 @@ let tests = (
       "list cons consistent tail",
       {|1::[2]|},
       Some(list(int())),
+    ),
+    /* Marks are left unconstrained here: the missing mark is #2305. */
+    synthesizes(
+      "list of inconsistent types synthesizes a list of unknown (#1716)",
+      {|[1, ""]|},
+      Some(list(unknown(Internal |> Language.Prov.anonymous))),
     ),
   ],
 );

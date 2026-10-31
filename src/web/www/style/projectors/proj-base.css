@@ -10,7 +10,11 @@
 @import "proj-checkbox.css";
 @import "proj-slider.css";
 @import "proj-livelit.css";
+@import "proj-table.css";
+@import "proj-table-probe.css";
 @import "proj-csv.css";
+@import "proj-keybinding.css";
+@import "proj-color.css";
 
 /* Default projector styles */
 
@@ -19,26 +23,34 @@
   display: flex;
   justify-content: center;
   align-items: center;
-  color: var(--BR2);
+  color: var(--text-muted);
   z-index: var(--projector-z);
+}
+
+.refractors .projector.probe.indicated {
+  z-index: 11;
+}
+/* Elevate probe stacking context when table/rich-probe modal is open */
+.refractors .projector.probe.indicated:has(.modal-backdrop) {
+  z-index: var(--modal-back-z);
 }
 
 .projector > svg {
   z-index: var(--projector-underlay-z);
 }
 
-.projector.indicated {
+.projectors .projector.indicated {
   z-index: var(--projector-indicated-z);
 }
 
 .projector.error:not(.selected) > svg path {
   stroke-dasharray: 1, 1;
-  stroke: var(--R1);
+  stroke: var(--border-error);
   stroke-width: 0.75px;
   fill: var(--error-hole-fill);
 }
 
-.projector:hover {
+.projectors .projector:hover {
   z-index: var(--projector-hover-z);
 }
 
@@ -46,9 +58,14 @@
   z-index: var(--projector-z);
 }
 
-.projectors .overlays .projector {
+.code-editor:not(.selected) .refractors .overlays {
+  display: none;
+}
+
+.projectors .overlays .projector,
+.refractors .overlays .projector {
   pointer-events: none;
-  z-index: var(--projector-overlay-z);
+  /* z-index: var(--projector-overlay-z); */
 }
 
 .projector > svg {

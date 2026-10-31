@@ -1,33 +1,8 @@
 /* Probe Projector */
-:root {
-  --code-text: var(--token-exp);
-  --live-env-bkg: var(--T3);
-
-  --num-closures: var(--Y1);
-  --num-closures-indicated: var(--R1);
-
-  --exp-ap: hsl(265, 75%, 80%);
-  --pat-ap: hsl(220, 75%, 80%);
-
-  --exp-indicated: var(--G0);
-  --pat-indicated: var(--PAT);
-  --exp-ap-indicated: var(--TYP);
-
-  --exp-base: hsl(120, 40%, 85%);
-  --pat-base: hsl(170, 40%, 85%);
-
-  --exp-shadow: oklch(0.55 0.15 150);
-  --pat-shadow: oklch(0.5 0.1 245);
-  --exp-ap-shadow: oklch(0.5 0.1 300);
-
-  --exp-cell: hsl(115, 30%, 70%);
-  --pat-cell: hsl(165, 30%, 70%);
-}
-
 /* Turn off caret when text projector is focused */
 /* TODO: Generalize this logic to other projectors */
-.code-deco:has(~ .projectors .projector.probe *:focus) #caret .caret-path {
-  fill: #0000;
+.code-deco:has(~ .refractors *:focus) #caret .caret-path {
+  fill: transparent;
 }
 
 /* BACKING */
@@ -50,8 +25,79 @@
   fill: var(--pat-indicated);
   filter: drop-shadow(0.7px 0.7px 0px var(--pat-shadow));
 }
-.projector.probe:has(.ap.pinned) > svg {
-  /* fill: var(--exp-ap-indicated); */
+/* .projector.probe:has(.ap.pinned) > svg {
+  fill: var(--exp-ap-indicated);
+} */
+
+/* REFRACTORS */
+
+.refractors .projector.probe.indicated.Exp > svg {
+  fill: var(--exp-base);
+}
+.refractors .projector.probe.indicated.Pat > svg {
+  fill: var(--pat-base);
+}
+.refractors .base .projector.probe {
+  pointer-events: none;
+}
+.refractors .base .projector.probe .live-offside {
+  pointer-events: all;
+}
+
+.refractors .base .projector.probe > svg {
+  display: none;
+}
+.code-deco .refractors svg path.child-line {
+  stroke: var(--border-success) !important;
+}
+/* Kind-based colors for refractor arms: probe = green, type = purple */
+.code-deco .refractors svg path.child-line.probe {
+  stroke: var(--border-success) !important;
+}
+.code-deco .refractors svg path.child-line.statics {
+  stroke: var(--statics-arm) !important;
+}
+.code-deco .refractors svg path.child-line.repl {
+  stroke: var(--border-strong) !important;
+  /* stroke-dasharray: 0.5 2.5; */
+  opacity: 0.25;
+}
+.code-deco .refractors svg path.child-line.repl-indicated {
+  stroke: var(--border-success) !important;
+  stroke-dasharray: none;
+}
+
+.code-deco .refractors svg.shard path {
+  fill: var(--exp-base) !important;
+}
+
+.code-deco .refractors svg.shard.refractor-indicated path {
+  opacity: 0.4;
+}
+
+.code-deco .refractors svg.shard.indicated {
+  filter: drop-shadow(var(--off-x) var(--off-y) var(--blur) var(--shadow-success));
+}
+
+.refractors .projector.probe .sample .code {
+  line-height: 1.41;
+}
+
+.refractors svg:has(.child-line) {
+  z-index: 2;
+}
+
+.refractors .child-line {
+  /* To make it align to shard shadows */
+  translate: 0 0.02px;
+}
+
+.indication-refractored svg.shard.indicated > path {
+  fill: var(--exp-base);
+}
+
+.indication-refractored.statics svg.shard.indicated > path {
+  fill: var(--main-base);
 }
 
 /* INLINE VIEW */
@@ -59,6 +105,8 @@
 .projector.probe .main {
   font-family: var(--code-font);
   font-size: var(--base-font-size);
+  line-height: var(--line-height);
+  white-space: pre;
   color: var(--code-text);
   display: flex;
   flex-direction: row;
@@ -69,9 +117,9 @@
 }
 .projector.probe.indicated:not(.selected):not(.error) .main,
 .cell-item:not(.selected):not(.error) .projector.probe.indicated .main {
-  color: white;
+  color: var(--text-inverse);
 }
-.projector.probe .main:focus {
+.projector.probe .live-offside:focus {
   outline: none;
 }
 
@@ -105,78 +153,65 @@
   filter: invert(1);
 }
 
-/* OVERLAY VIEW */
-
-.overlays .projector.probe .num-closures {
+/* --count-gap stacks on top of the .sample-groups flex gap (5px) */
+.live-offside .num-samples {
   pointer-events: auto;
-  position: absolute;
-  right: -0.55em;
-  top: -0.3em;
-  transform-origin: top right;
-  scale: 0.6;
-  color: oklch(1 0 0);
-  font-family: var(--ui-font);
+  align-self: center;
+  box-sizing: border-box;
   display: flex;
+  align-items: center;
   justify-content: center;
-  border-radius: 2em;
-  font-size: 0.7em;
-  padding: 0.3em;
-  min-width: 1.2em;
-  --original-bg: inherit;
-  background-color: var(--original-bg);
-}
-.overlays .projector.probe.Exp .num-closures {
-  --original-bg: var(--exp-indicated);
-}
-.overlays .projector.probe.Pat .num-closures {
-  --original-bg: var(--pat-indicated);
-}
-.overlays .projector.probe.error:not(.selected) .num-closures {
-  --original-bg: var(--R1);
-}
-.overlays .projector.probe.selected .num-closures {
-  --original-bg: var(--num-closures);
-  color: black;
+  height: 1.35em;
+  min-width: 1.35em;
+  padding: 0 0.3em;
+  border-radius: 1em;
+  font-family: var(--ui-font);
+  font-size: 0.5em;
+  line-height: 1;
+  background-color: var(--exp-base);
+  color: var(--exp-shadow);
 }
 
-@keyframes blink-probe-caret {
-  from,
-  to {
-    background-color: var(--R1);
-  }
-
-  50% {
-    background-color: var(--original-bg);
-  }
-}
-.overlays .projector.probe.indicated.Right .num-closures {
-  /* Commented out for now due to desync problem */
-  /* animation: 1s blink-probe-caret step-end infinite; */
-  background-color: var(--num-closures-indicated) !important;
+.projector.probe.indicated .live-offside .num-samples {
+  background-color: var(--surface-error);
+  color: var(--text-inverse);
 }
 
-.overlays .projector.probe.selected:not(.indicated) .num-closures {
-  color: var(--STONE);
+.below-wrapper .live-offside .num-samples {
+  position: absolute;
+  top: 6px;
+  left: 2px;
+  align-self: auto;
+  margin: 0;
 }
 
-.overlays .projector.probe .pin {
+.live-offside .pin {
   pointer-events: auto;
   position: absolute;
-  left: -0.9em;
-  top: -0.2em;
+  left: -0.85em;
+  top: -0.4em;
   height: 1.3em;
   width: 1.3em;
   border-radius: 1em;
-  filter: invert(1);
-  background: url(../../img/noun-pinned-1560993.svg) #33ffff;
+  background: url(../../img/noun-pinned-1560993.svg) var(--surface-error);
   background-size: 70%;
   background-position: center;
   background-repeat: no-repeat;
   transform-origin: top right;
   scale: 0.6;
 }
-.overlays .projector.probe .pin {
-  background-color: oklch(0.8 0.18 201.83);
+
+.live-offside .pin-enclosing {
+  pointer-events: auto;
+  position: absolute;
+  left: -0.43em;
+  top: -0.15em;
+  height: 0.7em;
+  width: 0.7em;
+  border-radius: 1em;
+  background: var(--surface-error);
+  transform-origin: top right;
+  scale: 0.6;
 }
 
 /* OFFSIDE VIEW */
@@ -195,431 +230,812 @@
   display: none;
 }
 
-.projector.probe .live-equals {
-  font-weight: 800;
-  opacity: 80%;
-}
-.projector.probe.Exp .live-equals {
-  color: var(--exp-base);
-}
-.projector.probe.Pat .live-equals {
-  color: var(--pat-base);
-}
-.projector.probe.indicated .live-equals {
-  opacity: 100%;
-}
-.projector.probe.Exp.indicated .live-equals {
-  color: var(--exp-indicated);
-}
-.projector.probe.Pat.indicated .live-equals {
-  color: var(--pat-indicated);
-}
-
-.projector.probe .live-offside .nav-bar {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 2px;
+/* gutter-absolute so samples start at column 0 (decorations depend on it) */
+.live-offside .nav-bar {
   position: absolute;
-  left: -1.75em;
-  top: 0.35em;
+  left: -1.85em;
+  top: -0.13em;
+  width: 1.7em;
+  height: 1.8em;
+  pointer-events: none;
+  overflow: visible;
 }
 
-.projector.probe .live-offside .ellipsis {
+.live-offside .nav-bar .visual {
+  fill: var(--exp-base);
+  pointer-events: none;
+}
+
+.live-offside .nav-bar .hit {
+  fill: transparent;
+  pointer-events: all;
   cursor: pointer;
 }
-.projector.probe .live-offside .ellipsis {
-  color: var(--exp-base);
+
+/* declared before the hover rule so hover wins the specificity tie */
+.live-offside.drawer-mode .nav-bar .drawer-mode-toggle .visual {
+  fill: var(--exp-indicated);
 }
-/* .projector.probe.Pat .live-offside .ellipsis {
-  color: var(--pat-base);
-} */
+
+/* target classes, not g:hover, so a wrapping <g> won't redden the whole control */
+.live-offside .nav-bar .nav-left:hover .visual,
+.live-offside .nav-bar .nav-right:hover .visual,
+.live-offside .nav-bar .drawer-mode-toggle:hover .visual {
+  fill: var(--text-error);
+}
+
+/* stays clickable to swallow the click (blocks fallthrough to the editor below) */
+.live-offside .nav-bar .nav-left.disabled .visual,
+.live-offside .nav-bar .nav-right.disabled .visual {
+  opacity: 0.4;
+}
+.live-offside .nav-bar .nav-left.disabled .hit,
+.live-offside .nav-bar .nav-right.disabled .hit {
+  cursor: default;
+}
+
+.live-offside .ellipsis {
+  cursor: pointer;
+}
+.live-offside .ellipsis {
+  color: var(--sample-off-text);
+}
+
 .projector.probe.indicated .live-offside .ellipsis {
   color: var(--exp-indicated);
 }
-/* .projector.probe.indicated.Pat .live-offside .ellipsis {
-  color: var(--pat-indicated);
-} */
-.projector.probe .live-offside .ellipsis:hover {
+
+.live-offside .ellipsis:hover {
   /* filter: brightness(1.2) saturate(2); */
   scale: 1.4;
 }
 
-.projector.probe .live-offside .closure-groups {
+.live-offside .sample-groups {
   display: flex;
   flex-direction: row;
-  gap: 2px;
+  gap: 5px;
 }
 
-.projector.probe .closure-group {
+.live-offside .sample-group {
   display: flex;
   gap: 2px;
   align-items: center;
 }
 
-.projector.probe .closure-group:not(:last-child)::after {
+.live-offside .sample-group:not(:last-child)::after {
   content: "•";
   font-size: 0.4em;
   margin: -1px;
 }
-.projector.probe .closure-group:not(:last-child)::after {
+.live-offside .sample-group:not(:last-child)::after {
   color: var(--exp-indicated);
 }
-/* .projector.probe.Pat .closure-group:not(:last-child)::after {
-  color: var(--pat-indicated);
+
+.live-offside .value {
+  cursor: pointer;
+  padding: 0 0.1em;
+  border-bottom-color: var(--bottom-border-clr);
+  border-radius: 0.05em 0.05em 0.05em 0.2em;
+  transition: box-shadow 0.1s ease-in-out;
+}
+
+/* .live-offside .sample .code {
+  line-height: initial;
 } */
 
-.projector.probe .value {
-  cursor: pointer;
-}
-
-.projector.probe .closure .code {
-  line-height: initial;
-}
-
-/* .projector.probe .closure:first-child .value:hover .code-text {
+/* .projector.probe .sample:first-child .value:hover .code-text {
   cursor: col-resize;
 } */
 
-/* TOKEN BKG */
-.projector.probe .closure {
-  border-radius: 0.05em 0.05em 0.05em 0.2em;
-  transition: scale 0.1s ease-in-out, transform 0.1s ease-in-out,
-    translate 0.1s ease-in-out, border 0.1s ease-in-out,
-    box-shadow 0.1s ease-in-out, top 0.1s ease-in-out;
-  background-color: var(--bkg);
-  border-bottom-color: var(--bottom-border-clr);
-}
-.projector.probe .closure {
-  --bottom-border-clr: var(--exp-shadow);
+/* TOKEN BKG. Layout lives on .sample; visual fills live on .value (so
+ * they don't bleed into the context-menu when it flows in-line). */
+.live-offside .sample {
+  position: relative;
+  --bottom-border-clr: none;
   --bkg: var(--exp-base);
-}
-/* .projector.probe.Pat .closure {
-  --bottom-border-clr: var(--pat-shadow);
-  --bkg: var(--pat-base);
-} */
-.projector.probe .closure:has(.value.indet) {
-  /* background-color: var(--R0) !important;
-  --below-shadow: var(--R2);
-  --bottom-border-clr: var(--R2);
-  --inner-shadow: #f59393 !important; */
-  background-color: oklch(0.87 0 0) !important;
-  --below-shadow: oklch(0.46 0 0);
-  --bottom-border-clr: oklch(0.4 0 0);
-  --inner-shadow: #a2a2a2 !important;
-}
-.projector.probe .closure:has(.value.cursor-callee) {
-  --below-shadow: var(--exp-ap-indicated);
-}
-.projector.probe .closure:has(.value.cursor-caller) {
-  --caller-accent: var(--exp-ap-indicated);
-  --bottom-border-clr: var(--caller-accent);
-  --bkg: var(--exp-ap-indicated);
-}
-.projector.probe .closure:has(.value.cursor-caller):not(:hover) {
-  outline-width: 1px;
-  outline-style: solid;
-  outline-color: var(--caller-accent);
-}
-.projector.probe .closure:has(.value.cursor-unrelated),
-.projector.probe .closure:has(.value.cursor-callee.indirect) {
-  filter: contrast(0.32) brightness(1.51) saturate(0.7);
+  --num-levels: 7;
+  --base: 0;
+  transition:
+    scale 0.1s ease-in-out,
+    transform 0.1s ease-in-out,
+    translate 0.1s ease-in-out,
+    top 0.1s ease-in-out;
 }
 
-.projector.probe .closure:has(.value.cursor-unrelated.level0) {
-  --bottom-border-clr: #73e1a3;
+.live-offside .sample:has(.value.unrelated.depth-same) {
+  --bottom-border-clr: var(--sample-neutral-shadow);
 }
-/* .projector.probe.Pat .closure:has(.value.cursor-unrelated.level0) {
-  --bottom-border-clr: #73c1e1;
-} */
 
-.projector.probe .closure:has(.value.above) {
-  --below-shadow: oklch(0.9 0.07 300);
-  --inner-shadow: #551da0;
+/* Color layer: background colors + coordinated depth shadow from scheme */
+.live-offside .sample:has(.value.related-after),
+.live-offside .sample:has(.value.tangent-after) {
+  --depth-shadow: var(--sample-below-shadow);
+  --bottom-border-clr: var(--sample-below-shadow);
+}
+.live-offside .sample:has(.value.related-after) .value,
+.live-offside .sample:has(.value.tangent-after) .value {
+  background-color: var(--sample-below-bg);
+}
+.live-offside .sample:has(.value.related-before),
+.live-offside .sample:has(.value.tangent-before) {
+  --depth-shadow: var(--sample-above-shadow);
+  --bottom-border-clr: var(--sample-above-shadow);
+}
+.live-offside .sample:has(.value.related-before) .value,
+.live-offside .sample:has(.value.tangent-before) .value {
+  background-color: var(--sample-above-bg);
+}
+.live-offside .sample:has(.value.off-focus) {
+  --depth-shadow: var(--sample-off-shadow);
+  --bottom-border-clr: var(--sample-off-shadow);
+}
+.live-offside .sample:has(.value.off-focus) .value {
+  background-color: var(--sample-off-bg);
+}
+.live-offside .sample:has(.value.focus) {
+  --depth-shadow: var(--exp-shadow);
+  --bottom-border-clr: var(--exp-shadow);
+}
+/* Structural layer: depth effects from call stack (colors from --depth-shadow).
+ * Layout transforms (top/translate/height) stay on .sample so the whole
+ * sample (including its context menu) moves together; visual box-shadow
+ * and border edges live on .value so they don't wrap the menu. */
+.live-offside.Many .sample:has(.value.depth-above) {
+  position: relative;
+  top: -3.5px;
+}
+.live-offside.Many .value.depth-above {
+  box-shadow: 0 3.5px 0 var(--depth-shadow);
   border-bottom-width: 1px;
   border-bottom-style: solid;
 }
-.projector.probe .closure:has(.value.above.indirect) {
-  --bkg: oklch(0.4 0.18 300);
-  box-shadow: inset 24px 25px 0 var(--inner-shadow);
-  filter: drop-shadow(0 5.25px 0 var(--below-shadow));
+.live-offside.Many .sample:has(.value.depth-below) {
+  translate: 0 3px;
+  height: calc(1.45em - 4.25px);
 }
-.projector.probe .closure:has(.value.above.direct.L1) {
-  --bkg: oklch(0.7 0.18 300);
-  box-shadow: inset 1.5px 1.5px 0 var(--inner-shadow);
-  filter: drop-shadow(0 1.5px 0 var(--below-shadow));
-}
-.projector.probe .closure:has(.value.above.indirect.L2) {
-  --bkg: oklch(0.66 0.18 300);
-  box-shadow: inset 3px 3px 0 var(--inner-shadow);
-  filter: drop-shadow(0 2.25px 0 var(--below-shadow));
-}
-.projector.probe .closure:has(.value.above.indirect.L3) {
-  --bkg: oklch(0.62 0.18 300);
-  box-shadow: inset 6px 6px 0 var(--inner-shadow);
-  filter: drop-shadow(0 3px 0 var(--below-shadow));
-}
-.projector.probe .closure:has(.value.above.indirect.L4) {
-  --bkg: oklch(0.58 0.18 300);
-  box-shadow: inset 9px 9px 0 var(--inner-shadow);
-  filter: drop-shadow(0 3.75px 0 var(--below-shadow));
-}
-.projector.probe .closure:has(.value.above.indirect.L5) {
-  --bkg: oklch(0.54 0.18 300);
-  box-shadow: inset 14px 14px 0 var(--inner-shadow);
-  filter: drop-shadow(0 4.5px 0 var(--below-shadow));
-}
-.projector.probe .closure:has(.value.above.indirect.L6) {
-  --bkg: oklch(0.5 0.18 300);
-  box-shadow: inset 18px 18px 0 var(--inner-shadow);
-  filter: drop-shadow(0 5.25px 0 var(--below-shadow));
+.live-offside.Many .value.depth-below {
+  box-shadow:
+    0px -0.75px 0 var(--depth-shadow),
+    0px -1.5px 0 var(--depth-shadow),
+    0px -2.25px 0 var(--depth-shadow),
+    0px -3px 0 var(--depth-shadow);
 }
 
-.projector.probe .closure {
-  --below-shadow: #00c17d;
-}
-/* .projector.probe.Pat .closure {
-  --below-shadow: #00aec1;
-} */
-
-.projector.probe .closure:has(.value.above) {
-  top: -3.5px;
-  box-shadow: 0 3.5px 0 #d0cab7bb;
-  position: relative;
-  border-bottom-style: solid;
-}
-.projector.probe .closure:has(.value.above.L1) {
+.live-offside.Many .sample:has(.value.depth-above.depth-1) {
   top: -1.5px;
-  box-shadow: 0 1.5px 0 #d0cab7bb;
 }
-.projector.probe .closure:has(.value.below) {
+.live-offside.Many .value.depth-above.depth-1 {
+  box-shadow: 0 1.5px 0 var(--depth-shadow);
+}
+.sample:has(.value.depth-below) {
   position: relative;
-  border-top: 1px solid var(--pat-shadow);
-  /* border-bottom: none; */
+}
+.value.depth-below {
   border-radius: 0.05em 0.2em 0.05em 0.2em;
   border: none;
-  translate: 0 3px;
-  box-shadow: 0px -0.75px 0 var(--below-shadow),
-    0px -1.5px 0 var(--below-shadow), 0px -2.25px 0 var(--below-shadow),
-    0px -3px 0 var(--below-shadow);
-  height: calc(1.45em - 4.25px);
-  overflow: hidden;
+  /* overflow: hidden; */
+}
+.live-offside.Many
+  .sample:has(.value.unrelated:not(.depth-above):not(.depth-below))
+  .value {
+  background-color: var(--sample-off-bg);
 }
 
-.projector.probe .closure:has(.value.above.L2) {
+.live-offside.Many .sample:has(.value.depth-above.depth-2) {
   top: -2.5px;
-  box-shadow: 0 2.5px 0 #d0cab7bb;
 }
-.projector.probe .closure:has(.value.below.L1) {
-  border: none;
+.live-offside.Many .value.depth-above.depth-2 {
+  box-shadow: 0 2.5px 0 var(--depth-shadow);
+}
+.live-offside.Many .sample:has(.value.depth-below.depth-1) {
   translate: 0 0.75px;
-  box-shadow: 0px -0.75px 0 var(--below-shadow);
-  border: none;
   height: calc(1.45em - 2px);
 }
-
-.projector.probe .closure:has(.value.below.L2) {
+.live-offside.Many .value.depth-below.depth-1 {
   border: none;
+  box-shadow: 0px -0.75px 0 var(--depth-shadow);
+}
+
+.live-offside.Many .sample:has(.value.depth-below.depth-2) {
   translate: 0 1.5px;
-  box-shadow: 0px -0.75px 0 var(--below-shadow),
-    0px -1.5px 0 var(--below-shadow);
   height: calc(1.45em - 2.75px);
 }
-
-.projector.probe .closure:has(.value.below.L3) {
+.live-offside.Many .value.depth-below.depth-2 {
   border: none;
-  translate: 0 2.25px;
-  box-shadow: 0px -0.75px 0 var(--below-shadow),
-    0px -1.5px 0 var(--below-shadow), 0px -2.25px 0 var(--below-shadow);
-  height: calc(1.45em - 3.5px);
+  box-shadow:
+    0px -0.75px 0 var(--depth-shadow),
+    0px -1.5px 0 var(--depth-shadow);
 }
 
-.projector.probe .closure:has(.value.below.L4) {
+.live-offside.Many .sample:has(.value.depth-below.depth-3) {
+  translate: 0 2.25px;
+  height: calc(1.45em - 3.5px);
+}
+.live-offside.Many .value.depth-below.depth-3 {
   border: none;
+  box-shadow:
+    0px -0.75px 0 var(--depth-shadow),
+    0px -1.5px 0 var(--depth-shadow),
+    0px -2.25px 0 var(--depth-shadow);
+}
+
+.live-offside.Many .sample:has(.value.depth-below.depth-4) {
   translate: 0 3px;
-  box-shadow: 0px -0.75px 0 var(--below-shadow),
-    0px -1.5px 0 var(--below-shadow), 0px -2.25px 0 var(--below-shadow),
-    0px -3px 0 var(--below-shadow);
   height: calc(1.45em - 4.25px);
+}
+.live-offside.Many .value.depth-below.depth-4 {
+  border: none;
+  box-shadow:
+    0px -0.75px 0 var(--depth-shadow),
+    0px -1.5px 0 var(--depth-shadow),
+    0px -2.25px 0 var(--depth-shadow),
+    0px -3px 0 var(--depth-shadow);
+}
+
+/* The one-row depth-below clamps above assume a text chip. A chip
+ * holding rich content (cards: up to inline_rows_cap rows) keeps its
+ * natural height. Clamped, the sample-group's align-items:center put
+ * the ~1-row box a third of the way down the group, so its overflowing
+ * content sat a full row below its unclamped (depth-same/above)
+ * neighbours and jumped as the focus moved. The translate stays: that
+ * IS the stagger. Placed after the depth-N rules to outrank them. */
+.live-offside.Many .sample:has(.value.depth-below):has(.value-rich) {
+  height: auto;
 }
 
 /* TOKEN BKG INDICATED + HOVER */
-.projector.probe.indicated .closure:has(.value.cursor-unrelated) {
+.projector.probe.indicated .Many.sample:has(.value.unrelated),
+.projector.probe.indicated .Many.sample:has(.value.tangent-before),
+.projector.probe.indicated .Many.sample:has(.value.tangent-after),
+.projector.probe.indicated .Many.sample:has(.value.off-focus) {
   filter: contrast(0.5) brightness(1.32) saturate(0.7);
 }
-.projector.probe.indicated .closure:has(.value.cursor) {
-  background: white;
-  outline-width: 1.5px;
-  outline-style: solid;
-  border: none;
+
+@keyframes flash-border {
+  0%,
+  50% {
+    border-bottom-color: var(--border-error);
+  }
+  51%,
+  100% {
+    border-bottom-color: transparent;
+  }
+}
+.projector.probe:not(.indicated) .sample:hover .value {
+  outline: 1px dotted var(--border-error);
+  animation: flash-border 1s infinite;
 }
 
-.projector.probe .closure:hover,
-.projector.probe.indicated .closure:has(.value.cursor) {
-  outline-color: var(--exp-indicated);
+.live-offside .sample:has(.value.focus) .value {
+  background-color: var(--bkg);
 }
-.projector.probe.indicated:has(*:focus) .closure:has(.value.cursor) {
-  outline-color: var(--R1);
+
+/* Fallback style for when above/below are turned off */
+.live-offside.Single .sample .value {
+  background-color: var(--sample-neutral-bg);
 }
-/* .projector.probe.indicated.Pat .closure:has(.value.cursor),
-.projector.probe.Pat .closure:hover {
-  outline-color: var(--pat-indicated);
-} */
-.projector.probe.indicated .closure:has(.value.cursor.ap),
-.projector.probe.Exp .closure:has(.value.ap):hover {
-  /* outline-color: var(--exp-ap-indicated); */
+
+.projector.probe.indicated
+  .live-offside:focus
+  .sample:has(.value.focus)
+  .value {
+  outline: 1.5px solid var(--border-error);
+  background-color: var(--sample-focus-keyboard-bg);
 }
-.projector.probe .closure:hover {
+.projector.probe.indicated .live-offside .sample:has(.value.focus) .value {
+  outline: 1.5px solid var(--border-success);
+}
+
+/* inset on `.value` (outline-offset doesn't inherit) to clear the drawer/cell clippers */
+.below-wrapper .live-offside .sample:has(.value.focus) .value {
+  outline-offset: -1.5px;
+}
+
+.live-offside .sample:hover {
   z-index: var(--projector-indicated-z);
-  position: relative;
-  outline-width: 1.5px;
-  outline-style: solid;
+  /* position: relative; */
+  /* outline-width: 1.5px;
+  outline-style: solid; */
   /* outline-offset: -0.1px; */
-  position: relative;
-  filter: drop-shadow(1.5px 3px 0 #95876452) !important;
+  /* filter: drop-shadow(1.5px 3px 0 #95876452) !important; */
 }
 
-.projector.probe .closure {
-  --num-levels: 7;
-  --base: 0;
-  --init: calc(0.18 * (var(--num-levels) - var(--base)) / var(--num-levels));
-  --first-scale: calc(1 + var(--init));
-  --second-scale: calc(1 + (var(--init) * 2 / 3));
-  --third-scale: calc(1 + (var(--init) * 1 / 3));
-}
-.projector.probe .closure:has(.s0) {
+.live-offside .sample:has(.s0) {
   --base: 0;
 }
-.projector.probe .closure:has(.s1) {
+.live-offside .sample:has(.s1) {
   --base: 1;
 }
-.projector.probe .closure:has(.s2) {
+.live-offside .sample:has(.s2) {
   --base: 2;
 }
-.projector.probe .closure:has(.s3) {
+.live-offside .sample:has(.s3) {
   --base: 3;
 }
-.projector.probe .closure:has(.s4) {
+.live-offside .sample:has(.s4) {
   --base: 4;
 }
-.projector.probe .closure:has(.s5) {
+.live-offside .sample:has(.s5) {
   --base: 5;
 }
-.projector.probe .closure:has(.s6) {
+.live-offside .sample:has(.s6) {
   --base: 6;
 }
-.projector.probe .closure:has(.extra) {
+.live-offside .sample:has(.extra) {
   --base: 7;
-}
-.projector.probe .closure:hover {
-  scale: var(--first-scale);
-}
-.projector.probe .closure:hover + .closure,
-.projector.probe .closure:has(+ .closure:hover) {
-  scale: var(--second-scale);
-}
-.projector.probe .closure:hover + * + .closure,
-.projector.probe .closure:has(+ * + .closure:hover) {
-  scale: var(--third-scale);
 }
 
 /* TOKENS */
 
-.projector.probe .value.indet .code-text .token {
-  /* color: var(--R2) !important; */
-  color: white;
-  filter: none !important;
-}
-
-.projector.probe .value.indet.cursor .code-text .token {
-  color: grey;
-}
-
-.projector.probe .value.cursor .code-text .token {
-  color: var(--exp-indicated);
-}
-/* .projector.probe.Pat .value.cursor .code-text .token {
-  color: var(--pat-indicated);
+/* .live-offside .value.indet.focus .code-text .token {
+  color: var(--frame-2) !important;
 } */
 
-.projector.probe .value.cursor-unrelated .code-text .token,
-.projector.probe .value.cursor-caller .code-text .token {
-  /* filter: invert(1) brightness(10); */
-  color: white;
-}
-.projector.probe .value.cursor-callee.indirect .code-text .token {
-  color: white;
-}
-.projector.probe .value.cursor-callee.direct .code-text .token {
-  color: var(--exp-ap-indicated);
-}
-
-.projector.probe .value .token.explicit-hole {
-  color: white;
+.live-offside .value .token.explicit-hole {
+  color: var(--text-inverse);
   text-shadow: none;
 }
 
-/* LIVE ENV */
-
-.projector.probe .live-env {
-  background-color: var(--live-env-bkg);
-  border-radius: 0 0.2em 0.2em 0.2em;
-  padding: 0.2em;
+.live-offside .sample .code-text:after {
+  /* Might have to disable this for multiline display to work */
   display: none;
-  position: absolute;
-  /* top: 1.4em; */
-  left: 3px;
-  scale: 0.86;
-  transform-origin: top left;
+}
+.indicated .live-offside .value.focus .code-text .token {
+  color: var(--sample-focus-text);
 }
 
-.projector.probe .live-env .live-env-entry {
+.live-offside .value.focus .code-text .token {
+  color: var(--exp-indicated);
+}
+
+.live-offside.Many .value.unrelated .code-text .token {
+  color: var(--sample-off-text);
+  opacity: 0.7;
+}
+.live-offside.Many .value.tangent-before .code-text .token {
+  color: var(--sample-above-text);
+  opacity: 0.7;
+}
+.live-offside.Many .value.tangent-after .code-text .token {
+  color: var(--sample-below-text);
+  opacity: 0.7;
+}
+.live-offside.Single .value.unrelated .code-text .token {
+  color: var(--sample-neutral-text);
+}
+/* Faded text for tangent (unrelated but directional) samples */
+.live-offside.Single .value.tangent-before .code-text .token {
+  color: var(--sample-above-text);
+}
+.live-offside.Single .value.tangent-after .code-text .token {
+  color: var(--sample-below-text);
+}
+.live-offside.Many .value.off-focus .code-text .token {
+  color: var(--sample-off-text);
+  opacity: 0.7;
+}
+.live-offside.Single .value.off-focus .code-text .token {
+  color: var(--sample-off-text);
+}
+/* Saturated text for related (caller/callee) samples */
+.live-offside.Many .value.related-before .code-text .token,
+.live-offside.Single .value.related-before .code-text .token {
+  color: var(--sample-above-related-text);
+}
+.live-offside.Many .value.related-after .code-text .token,
+.live-offside.Single .value.related-after .code-text .token {
+  color: var(--text-pat);
+}
+
+/* .live-offside.Many .sample:has(.value.cursor-unrelated) .code-text .token {
+  color: white;
+} */
+
+.context-actions {
+  display: flex;
+  flex-direction: row;
+  gap: 0.6em;
+  padding: 0.2em 0.5em;
+}
+
+.no-env .context-actions {
+  padding: 0.3em 0.4em;
+}
+.no-env .action-item {
+  padding: 0.15em 0.4em;
+}
+
+.action-item {
+  cursor: pointer;
+  user-select: none !important;
+  display: flex;
+  align-items: center;
+  border-radius: 1em;
+  width: fit-content;
+  padding: 0 0.3em;
+  gap: 0.1em;
+  color: var(--text-strong);
+  white-space: nowrap;
+}
+
+.action-item:hover {
+  background-color: var(--surface-sunken);
+}
+
+.action-item .shortcut {
+  margin-left: 0.3em;
+  padding: 0 0.3em;
+  font-size: 0.8em;
+  opacity: 0.5;
+  background-color: var(--surface-raised);
+  border-radius: 0.2em;
+}
+
+.action-item.pinned .pin-icon,
+.action-item:hover .pin-icon {
+  background-color: var(--surface-error);
+}
+
+.action-item .pin-icon {
+  height: 1.3em;
+  width: 1.3em;
+  border-radius: 1em;
+  background: url(../../img/noun-pinned-1560993.svg) var(--surface-error);
+  background-size: 70%;
+  background-position: center;
+  background-repeat: no-repeat;
+  scale: 0.75;
+}
+
+.sample-context-menu .action-item.rich-probe-action .table-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 1.3em;
+  width: 1.3em;
+  border-radius: 1em;
+  background-color: var(--surface-label);
+  scale: 0.75;
+}
+
+.sample-context-menu .action-item.rich-probe-action .table-badge svg {
+  width: 70%;
+  height: 70%;
+}
+
+.sample-context-menu .action-item.rich-probe-action .table-badge svg path {
+  fill: var(--text-inverse);
+}
+
+.live-offside .live-env {
+  padding: 0.2em 0.55em;
+  background-color: var(--live-env-bkg);
+}
+
+/* below-line drawer stripe; negative margin + padding align it flush to the cell edges */
+.below-wrapper {
+  pointer-events: auto;
+  background-color: var(--surface-raised);
+  /* border-box is global, so min-width is the outer width (padding included) */
+  min-width: var(--main-scroll-width, 100ch);
+  width: max-content;
+  margin-left: -1em;
+  padding-left: 1em;
+  padding-right: 1em;
+  border: 1px solid var(--probe-drawer-edge);
+  border-width: 1px 0 0px 0;
+  /* cap at 15 lines (matches DrawerHeight.max_rows) */
+  max-height: calc(15 * var(--line-height) * 1em);
+  overflow: hidden auto;
+}
+
+/* Persistent-when-overflowing scrollbar (Chromium/Safari). NB: setting
+ * scrollbar-width/color here would make Chromium ignore these rules and
+ * auto-hide the bar entirely. */
+.below-wrapper::-webkit-scrollbar {
+  width: 8px;
+}
+
+.below-wrapper::-webkit-scrollbar-thumb {
+  background-color: var(--surface-shard-strong);
+  border-radius: 4px;
+}
+
+/* Firefox has no ::-webkit-* support; color its (overlay) scrollbar. */
+@supports (-moz-appearance: none) {
+  .below-wrapper {
+    scrollbar-width: thin;
+    scrollbar-color: var(--surface-shard-strong) transparent;
+  }
+}
+
+/* Scroll affordance. The stripe spans the pane's full scroll width, so
+ * the native scrollbar at its right edge is usually off-screen. Instead,
+ * pin a fade to the scrollport bottom (sticky both axes: `bottom` against
+ * the wrapper's own vertical scroll, `left` against the pane's horizontal
+ * scroll) while more content is below. The wrapper's scroll listener
+ * (JsUtil.sync_at_bottom_class) maintains .at-bottom; `drawer-overflow`
+ * is set by ProbeProj when content exceeds the drawer cap. */
+.below-wrapper:has(.drawer-overflow)::after {
+  content: "";
+  display: block;
+  position: sticky;
+  bottom: 0;
+  left: 0;
+  width: 100vw;
+  height: 22px;
+  margin-top: -22px;
+  background: linear-gradient(transparent, var(--probe-drawer-fade));
+  pointer-events: none;
+  z-index: calc(var(--projector-z) + 5);
+}
+
+.below-wrapper.at-bottom::after {
+  display: none;
+}
+
+/* --- Rich (table) view replacing the drawer's sample view --- */
+
+.below-wrapper .rich-drawer {
+  position: relative;
+}
+
+/* Zebra rows alternate with the code background color; the inline modal's
+ * drop shadow keeps a background-colored last row from blending into the
+ * page, but the drawer has no shadow — close the table with a
+ * zebra-colored bottom edge instead. */
+.below-wrapper .rich-drawer table.table {
+  border-bottom: 1px solid var(--df-zebra-bg);
+}
+
+/* Reserved rows match content exactly when the rich view fits, so nothing
+ * scrolls; release the clip so the table's column menus can escape the
+ * stripe. `.overflowing` (content taller than the cap) keeps the clip to
+ * stay scrollable — menus there have room within the 15-row stripe. */
+.below-wrapper:has(.rich-drawer:not(.overflowing)) {
+  overflow: visible;
+}
+
+/* Keep headers in view while a tall rich drawer scrolls (sticks to the
+ * scroll container, .below-wrapper). */
+.below-wrapper .rich-drawer.overflowing .table th {
+  position: sticky;
+  top: 0;
+}
+
+.below-wrapper .rich-drawer .rich-drawer-close {
+  position: absolute;
+  top: 0;
+  right: -18px;
+  width: 16px;
+  height: 16px;
+  line-height: 14px;
+  text-align: center;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+  z-index: calc(var(--projector-z) + 10);
+}
+
+.below-wrapper .rich-drawer .rich-drawer-close:hover {
+  color: var(--text-error);
+}
+
+/* line-numbers zero .code-editor padding-left, so keep the stripe at col 0 */
+.has-line-numbers .below-wrapper {
+  margin-left: 0;
+  padding-left: 0;
+}
+
+/* Tutorial/Exercises slide cells are narrower than the pane (#main has
+ * 1.5em side paddings), so the stripe's pane-width minimum would spill
+ * past the cell edge; subtract the paddings. Do NOT cap with overflow-x
+ * on the cell instead: that clips wide drawer content with no way to
+ * scroll. Wide drawers extend rightward via `width: max-content`. */
+#main.Tutorial .below-wrapper,
+#main.Exercises .below-wrapper {
+  min-width: calc(var(--main-scroll-width, 100ch) - 3em);
+}
+
+/* Drawer-mode overrides for .live-offside: cells can be many rows tall, so
+ * top-align everything (vs the inline baseline/center) and bump gaps ~2x. */
+.below-wrapper .live-offside,
+.below-wrapper .live-offside .sample-group {
+  align-items: flex-start;
+}
+
+.below-wrapper .live-offside {
+  gap: 12px;
+}
+
+.below-wrapper .live-offside .sample-groups {
+  gap: 10px;
+}
+
+.below-wrapper .live-offside .sample-group {
+  gap: 4px;
+}
+
+/* In drawer mode the nav-bar lives in the INLINE (offside) slot — NOT
+ * in the drawer below — so the controls stay at end-of-line and don't
+ * visually jump when toggling modes. The drawer slot has samples only.
+ * The chevron's up-arrow orientation is achieved by an SVG-internal
+ * scale(1,-1) transform on a wrapping <g> (see nav_bar_view), not by
+ * CSS — so no override is needed here. */
+
+/* Many-mode depth-stacking hardcodes a one-row .sample height (right for
+ * inline cells); release it + the translate in drawer mode so multi-row
+ * cells aren't clamped. */
+.below-wrapper .live-offside.Many .sample:has(.value.depth-above),
+.below-wrapper .live-offside.Many .sample:has(.value.depth-below) {
+  height: auto;
+  top: auto;
+  translate: none;
+}
+
+/* --- Inner: call display section --- */
+
+.call-display {
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  padding: 0.2em 0.55em;
+  background-color: var(--live-env-bkg);
+  font-family: var(--code-font);
+  font-size: var(--base-font-size);
+  color: var(--text-info);
+  white-space: nowrap;
+}
+
+.call-display .paren {
+  font-weight: bold;
+}
+
+/* Multiline call display for tuple arguments */
+.call-display.multiline {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.call-display .call-header {
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+}
+
+.call-display .call-arg-row {
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  padding-left: 1em;
+}
+
+/* --- Inner: environment section --- */
+
+.live-env {
+  padding: 0.2em 0.55em;
+  background-color: var(--live-env-bkg);
+}
+
+.live-env .live-env-entry {
   display: flex;
   flex-direction: row;
   white-space: pre;
   align-items: baseline;
-  color: var(--GB0);
+  color: var(--text-info);
   font-family: var(--code-font);
   font-size: var(--base-font-size);
 }
 
-.projector.probe.indicated .closure:hover .live-env {
+/* --- Inner: dividers between sections (structural, not chrome-specific) --- */
+
+.context-actions + .call-display,
+.context-actions + .environment-section .live-env,
+.call-display + .environment-section .live-env {
+  border-top: 0.6px solid var(--border-strong);
+}
+
+/* --- Dropdown chrome: hover-triggered, absolute-positioned, hidden by default --- */
+
+.live-offside .sample-context-menu {
+  border-radius: 0 0.2em 0.2em 0.2em;
+  background-color: var(--surface-shard);
+  display: none;
+  position: absolute;
+  left: 3px;
+  transform-origin: top left;
+  border-bottom: 1px solid var(--border-default);
+}
+
+/* Show the sample context menu purely via the JS-managed dropdown-active
+ * class (set by ProbeProj when open_dropdown matches this sample). Opened by
+ * alt-click on the sample (or '/' on the focused sample) and dismissed
+ * context-menu-style by SampleMenuListener. Hover-to-open was removed. */
+.live-offside .sample-context-menu.dropdown-active {
   display: block;
 }
-.projector.probe.indicated .closure:hover .live-env:empty {
+.live-offside .sample-context-menu.dropdown-active:empty {
   display: none;
 }
 
-.projector.probe .nav-arrow {
-  width: 10px;
-  height: 13px;
-  color: var(--exp-indicated);
-  background: url(../../img/noun-arrow-3130579.svg);
-  background-size: cover;
-  color: var(--NONE);
-}
-.projector.probe .nav-arrow:not(.disabled) {
-  cursor: pointer;
-}
-.projector.probe .nav-arrow:last-child {
-  transform: rotate(180deg);
-}
-.projector.probe .nav-arrow {
-  filter: invert(1) brightness(0.7) sepia(1) hue-rotate(61deg) saturate(0.6);
-}
-.projector.probe.Pat .nav-arrow {
-  filter: invert(1) brightness(0.7) sepia(1) hue-rotate(141deg) saturate(0.6);
+/* Drawer-mode dropdowns are promoted to position:fixed (FloatingElement)
+ * to escape `.below-wrapper`'s overflow clip; the fixed inline style wins
+ * over the absolute rule above. Lift above the code it now floats over. */
+.live-offside .sample-context-menu.floating-fixed {
+  z-index: var(--context-menu-z);
 }
 
-.projector.probe:not(.indicated) .nav-arrow {
+/* Sticky ('/') mode: show the dropdown for the focal sample of the offside
+ * you're keyboard-controlling. `.sticky` is set whenever sticky mode is on;
+ * `:focus` narrows to the one offside that has keyboard focus, and
+ * `.value.focus` to its single focal (red-outlined) sample — so exactly one
+ * dropdown shows, and it follows arrow-key navigation. */
+.live-offside.sticky:focus
+  .sample:has(.value.focus)
+  .sample-context-menu:not(:empty) {
+  display: block;
+}
+
+/* Nav-bar (the consolidated SVG control) is only visible when the
+ * probe is indicated — matches the previous nav-arrow precedent.
+ * The `.hit` rects must be included explicitly: they set
+ * `pointer-events: all`, which re-enables them on the descendant even
+ * when the parent `.nav-bar` is `pointer-events: none` (per spec). So
+ * without this, the bar stays clickable while invisible. */
+.projector.probe:not(.indicated) .nav-bar,
+.projector.probe:not(.indicated) .nav-bar .hit {
   pointer-events: none;
   opacity: 0% !important;
 }
 
-.projector.probe .nav-arrow.disabled {
-  opacity: 15%;
+/* Indicator explaining why no samples are shown */
+.empty-status {
+  cursor: pointer;
+  filter: sepia(1);
+  /* scale: 0.8; */
+}
+.empty-status.no-samples {
+  cursor: default;
 }
 
-.projector.probe .nav-arrow:not(.disabled):hover {
-  filter: brightness(1.05) saturate(1.05);
+/* Animated spinner while waiting for evaluation */
+.empty-status.evaluating {
+  cursor: wait;
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* rich content embedded in a sample chip: inert, so the chip's own
+   interactions (dropdown, capture, dbl-click toggle) stay in charge */
+/* a chip holding rich content centers it as a flex box — as an inline
+   box the content rode the text BASELINE, leaving the descender gap
+   under the card (0-1px above, ~3px below) */
+.value:has(.value-rich) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.value .value-rich {
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* a little breathing room inside the sample backing */
+  padding: 1px;
+}
+
+.value .value-rich .projector {
+  position: static;
+  display: inline-block;
 }

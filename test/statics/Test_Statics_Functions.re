@@ -2,7 +2,6 @@ open Alcotest;
 open Test_Statics_Prelude;
 open FTemp;
 open Typ;
-open TypeProvenance;
 
 let tests = (
   "Statics.Functions",
@@ -10,7 +9,9 @@ let tests = (
     fully_consistent_typecheck(
       "Function with unknown param",
       "fun x -> 4 + 5",
-      Some(Typ.(arrow(unknown(internal()), int()))),
+      Some(
+        Typ.(arrow(unknown(Internal |> Language.Prov.anonymous), int())),
+      ),
     ),
     fully_consistent_typecheck(
       "Function with known param",
@@ -21,7 +22,15 @@ let tests = (
       "Function with labeled param",
       "fun (a=x) -> 4",
       Some(
-        arrow(prod([tup_label(label("a"), unknown(internal()))]), int()),
+        arrow(
+          prod([
+            tup_label(
+              label("a"),
+              unknown(Internal |> Language.Prov.anonymous),
+            ),
+          ]),
+          int(),
+        ),
       ),
     ),
     fully_consistent_typecheck(
@@ -59,27 +68,30 @@ let tests = (
       {|?(1, _, _)|},
       Some(
         arrow(
-          prod([unknown(internal()), unknown(internal())]),
-          unknown(internal()),
+          prod([
+            unknown(Internal |> Language.Prov.anonymous),
+            unknown(Internal |> Language.Prov.anonymous),
+          ]),
+          unknown(Internal |> Language.Prov.anonymous),
         ),
       ),
     ),
     test_case("Wrong number of deferrals", `Quick, () =>
       annotated_tree_test(
         {|string_sub(_, _, 2, 3)|},
-        unknown(internal()),
+        unknown(Internal |> Language.Prov.anonymous),
         FIError.Exp.(
           deferred_ap(
             ~ann=
               Some(
-                Exp(
-                  BadPartialAp(
+                Marks([
+                  IsBadPartialAp(
                     ArityMismatch({
                       expected: 3,
                       actual: 4,
                     }),
                   ),
-                ),
+                ]),
               ),
             var("string_sub"),
             [deferral(InAp), deferral(InAp), int(2), int(3)],
@@ -91,8 +103,11 @@ let tests = (
       annotated_tree_test(
         {|(? : (? -> ?))(1, _, _)|},
         arrow(
-          prod([unknown(internal()), unknown(internal())]),
-          unknown(internal()),
+          prod([
+            unknown(Internal |> Language.Prov.anonymous),
+            unknown(Internal |> Language.Prov.anonymous),
+          ]),
+          unknown(Internal |> Language.Prov.anonymous),
         ),
         FIError.(
           Exp.(
@@ -100,11 +115,9 @@ let tests = (
               asc(
                 empty_hole(),
                 Typ.(
-                  TypeProvenance.(
-                    arrow(
-                      unknown(hole(EmptyHole)),
-                      unknown(hole(EmptyHole)),
-                    )
+                  arrow(
+                    unknown(FIError.TypeProvenance.hole(EmptyHole)),
+                    unknown(FIError.TypeProvenance.hole(EmptyHole)),
                   )
                 ),
               ),
@@ -122,7 +135,7 @@ let tests = (
           bin_op(
             Int(Plus),
             int(1),
-            deferral(~ann=Some(Exp(UnusedDeferral)), OutsideAp),
+            deferral(~ann=Some(Marks([IsDeferral(OutsideAp)])), OutsideAp),
           )
         ),
       )

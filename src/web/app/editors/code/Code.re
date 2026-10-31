@@ -6,6 +6,13 @@ open Util.WebUtil;
 
 /* Helpers for rendering code text with holes and syntax highlighting */
 
+let is_ref = (token: string, sort: Sort.t) =>
+  sort != Pat
+  && sort != TPat
+  && !Token.is_keyword(token)
+  && !Token.is_base_typ(token)
+  && Token.is_typ_var(token);
+
 let of_delim' =
   Core.Memo.general(
     ~cache_size_bound=10000,
@@ -17,6 +24,7 @@ let of_delim' =
       is_in_buffer: bool,
       is_complete: bool,
       is_infix_var: bool,
+      font_metrics: FontMetrics.t,
     ): t => {
       let base_cls =
         switch (token) {
@@ -25,14 +33,30 @@ let of_delim' =
         | _ when Token.is_llm_hole(token) => "llm-waiting"
         | _ when Token.is_explicit_hole(token) => "explicit-hole"
         | _ when Token.is_string(token) => "string-lit"
-        | _ when is_infix_var => "Any" /* Budget error deco */
-        | _ => Sort.to_string(sort)
+        /* operator-in-progress (`=` toward `=>`): an obligation
+           mid-entry, not an inconsistency — same color as other
+           incomplete delimiters (was error-red via "Any") */
+        | _ when is_infix_var => "incomplete"
+        | _ => Sort.class_of(sort)
         };
       let plurality = plurality == 1 ? "mono" : "poly";
       let in_buffer = is_in_buffer ? ["in-parsed-buffer"] : [];
+      let var_class = is_ref(token, sort) ? ["ref"] : [];
+      let keyword_class = Token.is_keyword(token) ? ["keyword"] : [];
       span(
-        ~attrs=[Attr.classes(["token", base_cls, plurality] @ in_buffer)],
-        [Node.text(token)],
+        ~attrs=[
+          Attr.classes(
+            ["token", base_cls, plurality]
+            @ in_buffer
+            @ var_class
+            @ keyword_class,
+          ),
+        ],
+        /* Wide clusters (emoji, CJK) need an explicit cell so the glyph
+           occupies the two columns Measured gave it. Pure ASCII -- nearly
+           every token -- skips straight to a text node. */
+        Unicode.is_simple_ascii(token)
+          ? [text(token)] : GraphemeView.render(~font_metrics, token),
       );
     },
   );
@@ -42,18 +66,35 @@ let secondary_text =
     span_c(cls, [text(str)])
   );
 
+/* Comments are measured in columns like any other text, so a comment with a
+   wide cluster needs the same explicit cells as a token. */
+let comment_text = (~font_metrics: FontMetrics.t, cls, str) =>
+  Unicode.is_simple_ascii(str)
+    ? secondary_text(cls, str)
+    : span_c(cls, GraphemeView.render(~font_metrics, str));
+
 let whitespace_token =
   Core.Memo.general(~cache_size_bound=10000, (row, col) =>
     String.make(row, '\n') ++ String.make(col, ' ')
   );
 
+/* The extra classes a tile carries, by id. */
+let no_classes = (_: Id.t) => [];
+
 let view =
     (
+      ~classes=no_classes,
       ~measured: Measured.t,
       ~settings: Settings.Model.t,
       ~shape_map: ProjectorCore.Shape.Map.t,
+      ~refractor_rows: Id.Map.t(_),
       ~font_metrics: FontMetrics.t,
       ~term_data: TermData.t,
+      /* `refine_sort` lets the caller refine a tile's syntactic mold-out sort
+         using information unavailable at this purely syntactic layer (e.g.
+         statics refining `Drv(Exp)` to `Drv(Jdmt)`/`Drv(Ctx)`/`Drv(Prop)`).
+         The default leaves the mold sort unchanged. */
+      ~refine_sort: (Id.t, Sort.t) => Sort.t=(_, sort) => sort,
       ~buffer_ids: list(Id.t),
       segment: Segment.t,
     ) => {
@@ -72,30 +113,40 @@ let view =
   let lb_icon = settings.secondary_icons ? "⏎" : "";
   let ws_icon = settings.secondary_icons ? "·" : " ";
 
-  let is_consistent = (t: Tile.t) =>
+  let sort = (t: Tile.t): Sort.t => refine_sort(t.id, Tile.mold(t).out);
+
+  let is_consistent = (sort: Sort.t, t: Tile.t) =>
     switch (Id.Map.find_opt(t.id, term_data)) {
     | None => true
     | Some(data) =>
-      switch (t.mold.out, data.sort) {
+      switch (sort, data.sort) {
       | (Any, _)
       | (_, Any) => true
       | (Rul, Exp) => true
       | (Exp, Rul) => true
-      | _ => t.mold.out == data.sort
+      /* All Drv(_) sub-sorts (Jdmt/Ctx/Prop/Exp) are treated as mutually
+         consistent for highlighting purposes. term_data carries the sort
+         the parser assigned (always the collapsed Drv(Exp) for these), so
+         strict sort equality with the statics-refined sort would spuriously
+         flag judgments/contexts/propositions as inconsistent. */
+      | (Drv(_), _) => true
+      | _ => sort == data.sort
       }
     };
 
-  let of_delim = (t: Piece.tile, i: int): t =>
+  let of_delim = (t: Piece.tile, i: int): t => {
+    let sort = sort(t);
     of_delim'(
-      List.nth(t.label, i),
-      List.length(t.label),
-      t.mold.out,
-      is_consistent(t),
+      Tile.token(t, i),
+      Tile.arity(t),
+      sort,
+      is_consistent(sort, t),
       List.mem(t.id, buffer_ids),
       Tile.is_complete(t),
-      Mold.is_infix_op(t.mold)
-      && Form.is_infix_delimiter_op_prefix(List.nth(t.label, i)),
+      Piece.is_infix_delimiter_op_prefix(Tile(t)),
+      font_metrics,
     );
+  };
 
   let measure_of = p => Measured.find_p(~msg="Text", p, measured);
 
@@ -108,29 +159,62 @@ let view =
     | Whitespace(str) when str == Token.space => Node.text(ws_icon)
     | Whitespace(_) => failwith("Code: Unrecognized Secondary")
     | Comment(str) when List.mem(secondary.id, buffer_ids) =>
-      secondary_text("in-unparsed-buffer", str)
-    | Comment(str) => secondary_text("comment", str)
+      comment_text(~font_metrics, "in-unparsed-buffer", str)
+    | Comment(str) => comment_text(~font_metrics, "comment", str)
     };
 
   let of_projector = (pr: Base.projector) => {
-    let indent = measure_of(Projector(pr)).last.col;
-    let size = DeferredLinebreaks.of_projector(pr, shape_map);
-    let token = whitespace_token(size.row, size.row == 0 ? size.col : indent);
-    Node.text(token);
+    /* Read-only viewers (e.g. agent context) pass an empty shape map; folds
+       would render as invisible whitespace. Show the standard fold glyph. */
+    switch (pr.kind) {
+    | ProjectorCore.Kind.Fold when Id.Map.is_empty(shape_map) =>
+      span(
+        ~attrs=[Attr.classes(["token", "fold-projector", "mono"])],
+        [text({|⋱|})],
+      )
+    | _ =>
+      let indent = measure_of(Projector(pr)).last.col;
+      let size = DeferredLinebreaks.of_projector(pr, shape_map);
+      let token =
+        whitespace_token(size.row, size.row == 0 ? size.col : indent);
+      Node.text(token);
+    };
   };
 
   let rec of_segment = (seg: Segment.t): list(Node.t) =>
     List.concat_map(
       fun
-      | Piece.Tile(t) =>
-        Aba.mk(t.shards, t.children)
-        |> Aba.join(i => [of_delim(t, i)], of_segment)
-        |> List.concat
+      | Piece.Tile(t) => {
+          /* fold_left (not Aba.join, which folds right-to-left) so DeferredLinebreaks
+           * side effects fire in document order, matching Measured.of_segment */
+          let nodes =
+            Aba.fold_left(
+              i => [of_delim(t, i)],
+              (acc, seg, i) => acc @ of_segment(seg) @ [of_delim(t, i)],
+              Aba.mk(t.shards, t.children),
+            );
+          let _ =
+            switch (Id.Map.find_opt(t.id, refractor_rows)) {
+            | Some(n) =>
+              DeferredLinebreaks.update(n) |> ignore;
+              ();
+            | None => ()
+            };
+          switch (classes(t.id)) {
+          | [] => nodes
+          | clss => [span(~attrs=[Attr.classes(clss)], nodes)]
+          };
+        }
       | Grout(g) => [of_grout(g)]
       | Secondary(s) => [of_secondary(s)]
       | Projector(pr) => [of_projector(pr)],
       seg,
     );
 
-  of_segment(segment);
+  /* Trailing filler: a text layer ending in a linebreak gets no
+     final line box from HTML, so an empty last line left the editor
+     one row short (caret overhanging into the result area). The
+     zero-width space forces the line box and is invisible (and
+     harmless mid-line) otherwise. */
+  of_segment(segment) @ [Node.text("\xe2\x80\x8b")];
 };

@@ -74,8 +74,6 @@ module Update = {
       root,
     };
   };
-
-  let can_undo = StepperBase.Stepper.can_undo;
 };
 
 module Focus = {
@@ -84,13 +82,12 @@ module Focus = {
 
   open Cursor;
 
-  let get_cursor_info = (~focus: t, model: Model.t): cursor(Update.t) => {
-    let+ ci = StepperBase.Stepper.get_cursor_info(~focus, model.root);
+  let get_cursor_info =
+      (~inject, ~focus: t, model: Model.t): cursor(Update.t) => {
+    let+ ci =
+      StepperBase.Stepper.get_cursor_info(~inject, ~focus, model.root);
     ci;
   };
-
-  let handle_key_event = (~focus: t, ~event, model: Model.t) =>
-    StepperBase.Stepper.handle_key_event(~focus, ~event, model.root);
 };
 
 module View = {
@@ -109,21 +106,21 @@ module View = {
         model: Model.t,
       ) => {
     let settings_modal =
-      globals.settings.core.evaluation.show_settings
+      is_toplevel && globals.settings.core.evaluation.show_settings
         ? SettingsModal.view(
             ~inject=u => globals.inject_global(Set(u)),
             globals.settings.core.evaluation,
           )
         : [];
-    StepperBase.Stepper.view(
-      ~globals,
-      ~take_focus=f => signal(MakeActive(f)),
-      ~hide_stepper=signal(HideStepper),
-      ~inject=u => inject(u),
-      ~is_toplevel,
-      ~focus=selected,
-      model.root,
-    )
-    @ settings_modal;
+    settings_modal
+    @ StepperBase.Stepper.view(
+        ~globals,
+        ~take_focus=f => signal(MakeActive(f)),
+        ~hide_stepper=signal(HideStepper),
+        ~inject=u => inject(u),
+        ~is_toplevel,
+        ~focus=selected,
+        model.root,
+      );
   };
 };

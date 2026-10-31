@@ -27,8 +27,9 @@ module M: Projector = {
     };
   };
 
-  let dynamics = false;
+  let elaborate_syntax = false;
   let focusable = Focusable.non;
+  let error = (_, _): option(ProjectorBase.error) => None;
 
   let nav_bar_view = local => {
     let nav_arrow = (offset: int): Node.t =>
@@ -66,7 +67,7 @@ module M: Projector = {
     let typ = display_ty(model, info.inference) |> totalize_ty;
     div([
       // ~attrs=[Attr.classes(["type-cell"])],
-      Typ(typ) |> utility.term_to_seg |> view_seg(Sort.Typ),
+      Typ(typ) |> utility.term_to_seg(~inline=true) |> view_seg(Sort.Typ),
     ]);
   };
 
@@ -80,8 +81,12 @@ module M: Projector = {
           | Single(_) => 1
           | Many(inf) => List.length(Lazy.force(inf))
           };
-        let next_typ_index = (i + offset) mod num_tys;
-        Typ(next_typ_index <= 0 ? num_tys : next_typ_index);
+        if (num_tys == 0) {
+          Typ(0);
+        } else {
+          let next_typ_index = (i + offset) mod num_tys;
+          Typ(next_typ_index <= 0 ? num_tys : next_typ_index);
+        };
       | None => Typ(0)
       }
     };
@@ -98,7 +103,7 @@ module M: Projector = {
       (has_single_type(info) ? 1 : 3)
       + String.length(
           Typ(display_ty(model, info.inference) |> totalize_ty)
-          |> info.utility.term_to_seg
+          |> info.utility.term_to_seg(~inline=true)
           |> info.utility.seg_to_string,
         ),
     );
@@ -115,5 +120,7 @@ module M: Projector = {
         ),
       offside: None,
       overlay: None,
+      below: None,
+      error: false,
     };
 };

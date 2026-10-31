@@ -8,59 +8,186 @@ type t = {
   info_map: Statics.Map.t,
   inference_map: Inference.TypSolutionMap.t,
   error_ids: list(Id.t),
+  warning_ids: list(Id.t),
+  completion: option(MakeTerm.completion_snapshot),
+  targets: Sample.targets /* Maps expr/pat IDs to capture specs for sampling */
 };
 
 let empty: t = {
   term: {
-    annotation: {
-      ids: [Id.invalid],
-    },
     term: Tuple([]),
+    annotation: IdTagged.IdTag.temp(),
   },
   elaborated: {
-    annotation: {
-      ids: [Id.invalid],
-    },
     term: Tuple([]),
+    annotation: IdTagged.IdTag.temp(),
   },
   info_map: Id.Map.empty,
   inference_map: Inference.TypSolutionMap.empty,
   error_ids: [],
+  warning_ids: [],
+  completion: None,
+  targets: Sample.no_targets,
 };
-
-let elaborate =
-  Core.Memo.general(~cache_size_bound=1000, Elaborator.uexp_elab);
 
 let dh_err = (error: string): DHExp.t => Var(error) |> DHExp.fresh;
 
-let init_from_term = (~settings, ~is_dynamic_term, ~ctx=?, ~ana=?, term): t => {
+/* Predicate for whether a term should be probed when ProbeAll is on.
+ * Currently const true - probes all expressions / patterns */
+let should_probe = (info: Info.t): bool =>
+  switch (info) {
+  | InfoExp(_)
+  | InfoPat(_) => true
+  | _ => false
+  };
+
+/* Collect all expression and pattern IDs from info_map that pass the should_probe predicate. */
+let all_probeable_ids = (info_map: Statics.Map.t): Id.Map.t(unit) =>
+  Id.Map.fold(
+    (id, info, acc) => should_probe(info) ? Id.Map.add(id, (), acc) : acc,
+    info_map,
+    Id.Map.empty,
+  );
+
+/* Compute targets from probe_ids. For each ID, determine whether it's
+ * an expression or pattern target, then look up the appropriate refs to capture.
+ * When probe_all is enabled, we target everything in info_map that passes
+ * should_probe, ignoring the passed probe_ids (which are a subset anyway). */
+let compute_targets =
+    (
+      ~settings: CoreSettings.t,
+      ~info_map: Statics.Map.t,
+      ~probe_ids: Id.Map.t(unit),
+    )
+    : Sample.targets => {
+  let effective_probe_ids =
+    settings.probe_all ? all_probeable_ids(info_map) : probe_ids;
+  /* AMBIENT sites (probe_all, not an explicit probe) capture no
+     environment: only the probe context menu displays it, and a
+     sample's env copy of the enclosing bindings was ~80% of the
+     retained memory (each of a site's samples ships its own copy of
+     every bound list and view). Explicit probes keep their env. */
+  let ambient = id => settings.probe_all && !Id.Map.mem(id, probe_ids);
+  Id.Map.fold(
+    (id, (), acc) => {
+      let refs =
+        switch (Statics.Map.lookup_exp(id, info_map)) {
+        | Some(_) when ambient(id) => []
+        | Some(_) => Statics.Map.refs_in(info_map, id)
+        | None =>
+          switch (Statics.Map.lookup_pat(id, info_map)) {
+          | Some(_) when ambient(id) => []
+          | Some(_) => Statics.Map.bound_in(info_map, id)
+          | None => []
+          }
+        };
+      let spec: Sample.capture_spec = {refs: refs};
+      Id.Map.add(id, spec, acc);
+    },
+    effective_probe_ids,
+    Id.Map.empty,
+  );
+};
+
+/* Extract probe IDs directly from zipper's refractors (manuals + ephemerals).
+ * Map values to unit since we only need the IDs as keys. */
+let probe_ids_of_zipper = (z: Zipper.t): Id.Map.t(unit) =>
+  Id.Map.union(
+    (_, _, _) => Some(),
+    Id.Map.map(_ => (), Id.Map.of_list(z.refractors.manuals)),
+    Id.Map.map(_ => (), z.refractors.multis.ephemerals),
+  );
+
+let init_from_term =
+    (
+      ~settings,
+      ~is_dynamic_term,
+      ~ctx=?,
+      ~ana=?,
+      ~probe_ids=Id.Map.empty,
+      term,
+    )
+    : t => {
   let ctx_init =
     Option.value(
       ~default=Builtins.ctx_init(is_dynamic_term ? None : Some(Int)),
       ctx,
     );
-  let (info_map, inference_map) =
-    Statics.mk(~ana?, settings, ctx_init, term);
+  let (info_map, elaborated) =
+    Statics.mk(~ana?, ~probe_ids, settings, ctx_init, term);
+  let inference_map = Inference.of_info_map(info_map);
   let error_ids = Statics.Map.error_ids(info_map);
+  let warning_ids = Statics.Map.warning_ids(info_map);
   let elaborated =
     switch () {
     | _ when !settings.statics => dh_err("Statics disabled")
     | _ when !settings.dynamics && !settings.elaborate =>
       dh_err("Dynamics & Elaboration disabled")
-    | _ =>
-      switch (elaborate(info_map, term)) {
-      | DoesNotElaborate => dh_err("Elaboration returns None")
-      | Elaborates(d, _) => d
-      }
+    | _ => elaborated
     };
+  let targets = compute_targets(~settings, ~info_map, ~probe_ids);
   {
     term,
     elaborated,
     info_map,
     inference_map,
     error_ids,
+    warning_ids,
+    completion: None,
+    targets,
   };
 };
+
+/* Recompute only `targets` from the zipper's current refractors, reusing the
+ * existing info_map. Cheap: O(|probe_ids|) fold. Used at the end of
+ * Editor.Update.calculate to pick up refractor changes made by probe
+ * effects (collision cleanup, auto-probe regen), without redoing statics. */
+let with_targets = (~settings: CoreSettings.t, z: Zipper.t, s: t): t => {
+  let probe_ids = probe_ids_of_zipper(z);
+  let targets = compute_targets(~settings, ~info_map=s.info_map, ~probe_ids);
+  {
+    ...s,
+    targets,
+  };
+};
+
+/* Small handoff cache for top-level agent edits. Compare the actual syntax,
+   settings and probe IDs: IDs alone do not establish freshness. Full syntax
+   deliberately includes whitespace, which can affect incomplete terms. */
+type cache_entry = {
+  settings: CoreSettings.t,
+  source: Segment.t,
+  probes: Id.Map.t(unit),
+  statics: t,
+};
+let last_inits: ref(list(cache_entry)) = ref([]);
+let offered: ref(list(cache_entry)) = ref([]);
+let entry = (~settings, z: Zipper.t, statics: t): cache_entry => {
+  settings,
+  source: Zipper.unselect_and_zip(~erase_buffer=true, z),
+  probes: probe_ids_of_zipper(z),
+  statics,
+};
+let matches = (~settings, z: Zipper.t, e: cache_entry): bool =>
+  settings == e.settings
+  && Id.Map.equal((==), probe_ids_of_zipper(z), e.probes)
+  && compare(Zipper.unselect_and_zip(~erase_buffer=true, z), e.source) == 0;
+let remember = e =>
+  last_inits := [e, ...List.filteri((i, _) => i < 5, last_inits^)];
+let offer = (~settings, z: Zipper.t, st: t): unit => {
+  let e = entry(~settings, z, st);
+  offered := [e, ...List.filteri((i, _) => i < 3, offered^)];
+  remember(e);
+};
+let offered_for = (~settings, z: Zipper.t): option(t) =>
+  List.find_opt(matches(~settings, z), offered^)
+  |> Option.map(e => e.statics);
+let for_zipper = (~settings, z: Zipper.t, st: t): option(t) =>
+  List.find_opt(
+    e => e.statics.info_map === st.info_map && matches(~settings, z, e),
+    last_inits^,
+  )
+  |> Option.map(_ => st);
 
 let init =
     (
@@ -68,12 +195,38 @@ let init =
       ~is_dynamic_term,
       ~stitch,
       ~ctx=?,
+      ~root,
       ~ana=?,
       z: Zipper.t,
     )
     : t => {
-  let term = MakeTerm.from_zip_for_sem(z).term |> stitch;
-  init_from_term(~settings, ~ctx?, ~is_dynamic_term, ~ana?, term);
+  let (make_term_result, completion) =
+    MakeTerm.from_zip_for_sem_with_completion(z, ~root);
+  let term = make_term_result.term |> stitch;
+  let probe_ids = probe_ids_of_zipper(z);
+
+  let st = {
+    ...
+      init_from_term(
+        ~settings,
+        ~ctx?,
+        ~is_dynamic_term,
+        ~ana?,
+        ~probe_ids,
+        term,
+      ),
+    completion: Some(completion),
+  };
+  /* The agent's handoff is only valid for the ordinary, unstitched Exp
+     editor. Contextual/analysis editors compute their own statics. */
+  if (!is_dynamic_term
+      && root == Sort.Exp
+      && ctx == None
+      && ana == None
+      && term === make_term_result.term) {
+    remember(entry(~settings, z, st));
+  };
+  st;
 };
 
 let init =
@@ -81,9 +234,11 @@ let init =
       ~settings: CoreSettings.t,
       ~is_dynamic_term,
       ~stitch,
+      ~root,
       ~ctx=?,
       ~ana=?,
       z: Zipper.t,
     ) =>
   settings.statics
-    ? init(~settings, ~stitch, ~ctx?, ~is_dynamic_term, ~ana?, z) : empty;
+    ? init(~settings, ~stitch, ~ctx?, ~is_dynamic_term, ~root, ~ana?, z)
+    : empty;

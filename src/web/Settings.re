@@ -1,5 +1,13 @@
 open Util;
 
+module CompletionDisplay = {
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type t =
+    | Quiver
+    | Flag
+    | Hidden;
+};
+
 module Model = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t = {
@@ -10,9 +18,26 @@ module Model = {
     context_inspector: bool,
     instructor_mode: bool,
     benchmark: bool,
+    show_log_panel: bool,
+    show_debug_panel: bool,
     explainThis: ExplainThisModel.Settings.t,
-    assistant: AssistantSettings.t,
     sidebar: SidebarModel.Settings.t,
+    [@sexp.default false]
+    quiver_flagpole: bool,
+    quiver: bool, /* Show completion visualization (quiver arrows) */
+    autoprobe_mode: Haz3lcore.AutoProbe.t,
+    agent_globals: AgentGlobals.Model.t,
+    line_numbers: bool,
+    relative_line_numbers: bool,
+    cap_undo_stack: bool,
+    show_row_lines: bool,
+    show_incremental_deco: bool,
+    /* Shortcut overrides derived from the Shortcuts config slide: a
+       ContextualAction label to its resolved hotkey, or None for an action
+       the config leaves Unbound. Applied when the command palette is built
+       (NinjaKeys.initialize), so it survives palette rebuilds and reloads. */
+    shortcut_overrides: list((string, option(string))),
+    simple_indication: bool,
   };
 
   let init = {
@@ -23,56 +48,79 @@ module Model = {
       elaborate: false,
       assist: true,
       dynamics: true,
+      probe_all: false,
+      auto_reindent: true,
+      format_shortcut: Language.CoreSettings.FormatShortcut.Spaces,
+      indentation_ux: true,
       flip_animations: true,
+      display_warnings: true,
+      selection_chunkiness: false,
       evaluation: {
         show_case_clauses: true,
         show_fn_bodies: false,
         show_fixpoints: false,
         show_ascription_steps: false,
+        show_ascriptions: false,
+        show_case_steps: false,
         show_lookup_steps: false,
         show_stepper_filters: false,
         stepper_history: false,
         show_settings: false,
         show_hidden_steps: false,
         enable_proof: false,
+        project_tables: false,
       },
     },
     async_evaluation: false,
     context_inspector: false,
     instructor_mode: false,
     benchmark: false,
+    show_log_panel: false,
+    show_debug_panel: false,
     explainThis: {
       show: true,
       show_feedback: false,
       highlight: NoHighlight,
     },
-    assistant: {
-      mode: CodeSuggestion,
-      ongoing_chat: false,
-      show_history: false,
-      show_api_key: false,
-    },
     sidebar: {
-      panel: LanguageDocumentation,
+      panel: TaskReference,
       show: true,
+      problems: {
+        collapsed: [],
+        collapsed_editors: [],
+        flat: false,
+        expanded: [],
+      },
+      debug_show_raw: false,
+      /* Nothing is expanded until the user opens it, so the panel starts
+         scannable and no benchmarking or per-frame instrumentation runs (each
+         collector is gated on its section being expanded). */
+      debug_expanded: [],
+      /* Only the active encoding (Marshal) is benchmarked by default; Direct
+         and Sexp start unchecked. */
+      worker_encodings: [WorkerServer.Marshal],
+      settings_folded: ["Stepper", "Developer"],
     },
+    quiver_flagpole: false,
+    quiver: true, /* On by default (andrew 2026-07-09) */
+    autoprobe_mode: Off,
+    agent_globals: AgentGlobals.init(),
+    line_numbers: false,
+    relative_line_numbers: false,
+    cap_undo_stack: false,
+    show_row_lines: false,
+    show_incremental_deco: false,
+    shortcut_overrides: [],
+    simple_indication: false,
   };
 
-  let fix_instructor_mode = settings =>
-    if (settings.instructor_mode && !ExerciseSettings.show_instructor) {
-      {
-        ...settings,
-        instructor_mode: false,
-      };
-    } else {
-      settings;
-    };
+  /* Keep the persisted fields compatible with existing preferences, while
+     presenting one mutually exclusive display choice to the user. */
+  let completion_display = (settings: t): CompletionDisplay.t =>
+    !settings.quiver ? Hidden : settings.quiver_flagpole ? Flag : Quiver;
 
   [@deriving (show({with_path: false}), sexp, yojson)]
   type persistent = t;
-
-  let persist = x => x;
-  let unpersist = fix_instructor_mode;
 };
 
 module Store =
@@ -92,11 +140,14 @@ module Update = {
     | ShowCaseClauses
     | ShowFnBodies
     | ShowAscriptionSteps
+    | ShowAscriptions
+    | ShowCaseSteps
     | ShowFixpoints
     | ShowLookups
     | ShowFilters
     | ShowSettings
-    | ShowHiddenSteps;
+    | ShowHiddenSteps
+    | ProjectTables;
 
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t =
@@ -104,23 +155,33 @@ module Update = {
     | SecondaryIcons
     | Statics
     | Dynamics
+    | ProbeAll
+    | AutoReindent
+    | FormatShortcut(Language.CoreSettings.FormatShortcut.t)
+    | SelectionChunkiness
     | Assist
     | Elaborate
     | Benchmark
     | ContextInspector
     | InstructorMode
+    | ShowLogPanel
+    | ShowDebugPanel
     | Evaluation(evaluation)
     | Sidebar(SidebarModel.Settings.action)
     | ExplainThis(ExplainThisModel.Settings.action)
-    | Assistant(AssistantSettings.action)
-    | FlipAnimations;
-
-  let can_undo = (action: t) => {
-    switch (action) {
-    | Evaluation(ShowSettings) => false
-    | _ => true
-    };
-  };
+    | DisplayWarnings
+    | FlipAnimations
+    | CompletionDisplay(CompletionDisplay.t)
+    | AutoprobeMode
+    | SetAutoprobe(Haz3lcore.AutoProbe.t)
+    | SampleStickyInPlace
+    | ToggleLineNumbers
+    | ToggleRelativeLineNumbers
+    | CapUndoStack
+    | ShowRowLines
+    | ShowIncrementalDeco
+    | SetShortcutOverrides(list((string, option(string))))
+    | SimpleIndication;
 
   let update = (~action, ~settings: Model.t): Updated.t(Model.t) => {
     (
@@ -150,6 +211,37 @@ module Update = {
             dynamics: !settings.core.dynamics,
           },
         }
+      | ProbeAll => {
+          ...settings,
+          core: {
+            ...settings.core,
+            /* Turning on probe_all requires dynamics to be on */
+            dynamics: !settings.core.probe_all || settings.core.dynamics,
+            statics: !settings.core.probe_all || settings.core.statics,
+            probe_all: !settings.core.probe_all,
+          },
+        }
+      | AutoReindent => {
+          ...settings,
+          core: {
+            ...settings.core,
+            auto_reindent: !settings.core.auto_reindent,
+          },
+        }
+      | FormatShortcut(fs) => {
+          ...settings,
+          core: {
+            ...settings.core,
+            format_shortcut: fs,
+          },
+        }
+      | SelectionChunkiness => {
+          ...settings,
+          core: {
+            ...settings.core,
+            selection_chunkiness: !settings.core.selection_chunkiness,
+          },
+        }
       | Assist => {
           ...settings,
           core: {
@@ -163,6 +255,13 @@ module Update = {
           core: {
             ...settings.core,
             flip_animations: !settings.core.flip_animations,
+          },
+        }
+      | DisplayWarnings => {
+          ...settings,
+          core: {
+            ...settings.core,
+            display_warnings: !settings.core.display_warnings,
           },
         }
       | Evaluation(u) =>
@@ -181,6 +280,10 @@ module Update = {
               ...evaluation,
               enable_proof: !evaluation.enable_proof,
             }
+          | ProjectTables => {
+              ...evaluation,
+              project_tables: !evaluation.project_tables,
+            }
           | ShowCaseClauses => {
               ...evaluation,
               show_case_clauses: !evaluation.show_case_clauses,
@@ -192,6 +295,14 @@ module Update = {
           | ShowAscriptionSteps => {
               ...evaluation,
               show_ascription_steps: !evaluation.show_ascription_steps,
+            }
+          | ShowAscriptions => {
+              ...evaluation,
+              show_ascriptions: !evaluation.show_ascriptions,
+            }
+          | ShowCaseSteps => {
+              ...evaluation,
+              show_case_steps: !evaluation.show_case_steps,
             }
           | ShowFixpoints => {
               ...evaluation,
@@ -231,12 +342,84 @@ module Update = {
       | Sidebar(SwitchPanel(windowToSwitchTo)) => {
           ...settings,
           sidebar: {
+            ...settings.sidebar,
             show:
               !settings.sidebar.show
                 ? true
                 : settings.sidebar.panel == windowToSwitchTo ? false : true,
             panel: windowToSwitchTo,
           },
+        }
+      | Sidebar(Problems(ToggleCollapsed(label, cat))) => {
+          ...settings,
+          sidebar: {
+            ...settings.sidebar,
+            problems:
+              SidebarModel.Settings.toggle_collapsed(
+                label,
+                cat,
+                settings.sidebar.problems,
+              ),
+          },
+        }
+      | Sidebar(Problems(ToggleEditorCollapsed(label))) => {
+          ...settings,
+          sidebar: {
+            ...settings.sidebar,
+            problems:
+              SidebarModel.Settings.toggle_editor_collapsed(
+                label,
+                settings.sidebar.problems,
+              ),
+          },
+        }
+      | Sidebar(Problems(ToggleFlat)) => {
+          ...settings,
+          sidebar: {
+            ...settings.sidebar,
+            problems: {
+              ...settings.sidebar.problems,
+              flat: !settings.sidebar.problems.flat,
+            },
+          },
+        }
+      | Sidebar(Problems(ToggleExpanded(id))) => {
+          ...settings,
+          sidebar: {
+            ...settings.sidebar,
+            problems:
+              SidebarModel.Settings.toggle_expanded(
+                id,
+                settings.sidebar.problems,
+              ),
+          },
+        }
+      | Sidebar(ToggleDebugRaw) => {
+          ...settings,
+          sidebar: {
+            ...settings.sidebar,
+            debug_show_raw: !settings.sidebar.debug_show_raw,
+          },
+        }
+      | Sidebar(ToggleDebugExpanded(key)) => {
+          ...settings,
+          sidebar:
+            SidebarModel.Settings.toggle_debug_expanded(
+              key,
+              settings.sidebar,
+            ),
+        }
+      | Sidebar(ToggleWorkerEncoding(e)) => {
+          ...settings,
+          sidebar: SidebarModel.Settings.toggle_encoding(e, settings.sidebar),
+        }
+      | Sidebar(ToggleSettingsFolded(name)) => {
+          ...settings,
+          sidebar:
+            SidebarModel.Settings.toggle_settings_folded(
+              name,
+              settings.sidebar,
+            ),
         }
       | ExplainThis(ToggleShowFeedback) => {
           ...settings,
@@ -263,36 +446,14 @@ module Update = {
           ...settings,
           explainThis,
         };
-      | Assistant(u) =>
-        switch (u) {
-        | UpdateChatStatus => {
-            ...settings,
-            assistant: {
-              ...settings.assistant,
-              ongoing_chat: !settings.assistant.ongoing_chat,
-            },
-          }
-        | SwitchMode(mode) => {
-            ...settings,
-            assistant: {
-              ...settings.assistant,
-              mode,
-            },
-          }
-        | ToggleHistory => {
-            ...settings,
-            assistant: {
-              ...settings.assistant,
-              show_history: !settings.assistant.show_history,
-            },
-          }
-        | ToggleAPIKeyVisibility => {
-            ...settings,
-            assistant: {
-              ...settings.assistant,
-              show_api_key: !settings.assistant.show_api_key,
-            },
-          }
+      | ShowLogPanel => {
+          ...settings,
+          show_log_panel:
+            !settings.show_log_panel && ExerciseSettings.show_instructor,
+        }
+      | ShowDebugPanel => {
+          ...settings,
+          show_debug_panel: !settings.show_debug_panel,
         }
       | Benchmark => {
           ...settings,
@@ -314,9 +475,75 @@ module Update = {
           ...settings, //TODO[Matt]: Make sure instructor mode actually makes prelude read-only
           instructor_mode: !settings.instructor_mode,
         }
+      | CompletionDisplay(mode) => {
+          ...settings,
+          quiver: mode != CompletionDisplay.Hidden,
+          quiver_flagpole: mode == CompletionDisplay.Flag,
+        }
+      | AutoprobeMode =>
+        /* User-facing controls cycle Off<->All; Caret remains an internal
+         * mode and is not exposed by the sidebar. */
+        {
+          ...settings,
+          autoprobe_mode:
+            Haz3lcore.AutoProbe.(
+              switch (settings.autoprobe_mode) {
+              | Off => All
+              | Caret
+              | All => Off
+              }
+            ),
+        }
+      | SetAutoprobe(mode) => {
+          ...settings,
+          autoprobe_mode: mode,
+        }
+      | SampleStickyInPlace =>
+        /* '/' toggles sticky */
+        Haz3lcore.ProbeProj.Settings.(
+          {
+            set_sticky(! sticky^);
+            settings;
+          }
+        )
+      | ToggleLineNumbers => {
+          ...settings,
+          line_numbers: !settings.line_numbers,
+        }
+      | ToggleRelativeLineNumbers => {
+          ...settings,
+          relative_line_numbers: !settings.relative_line_numbers,
+        }
+      | CapUndoStack => {
+          ...settings,
+          cap_undo_stack: !settings.cap_undo_stack,
+        }
+      | ShowRowLines => {
+          ...settings,
+          show_row_lines: !settings.show_row_lines,
+        }
+      | ShowIncrementalDeco => {
+          ...settings,
+          show_incremental_deco: !settings.show_incremental_deco,
+        }
+      | SetShortcutOverrides(overrides) => {
+          ...settings,
+          shortcut_overrides: overrides,
+        }
+      | SimpleIndication => {
+          ...settings,
+          simple_indication: !settings.simple_indication,
+        }
       }
     )
-    |> Updated.return(~scroll_active=false);
+    |> Updated.return(
+         ~scroll=Never,
+         ~historic=
+           switch (action) {
+           | Evaluation(ShowSettings) => false
+           | _ => true
+           },
+       );
   };
 };
 

@@ -23,6 +23,8 @@ let rec solution_typ_replace_tpat =
   let (unwrapped_typ, rewrap_typ) = Typ.unwrap(typ);
   switch (unwrapped_typ) {
   | Unknown(_) as u => u |> rewrap_typ
+  | DrvQuoteTy(_) as atom
+  | Sig(_) as atom
   | Atom(_) as atom => atom |> rewrap_typ
   | List(t) =>
     List(solution_typ_replace_tpat(prov, t, sol_tpat)) |> rewrap_typ
@@ -51,6 +53,7 @@ let rec solution_typ_replace_tpat =
       solution_typ_replace_tpat(prov, ty, sol_tpat),
     )
     |> rewrap_typ
+  | Projector(_, term)
   | Parens(term) => solution_typ_replace_tpat(prov, term, sol_tpat)
   | Rec(pat, body) =>
     Rec(pat, solution_typ_replace_tpat(prov, body, sol_tpat)) |> rewrap_typ
@@ -83,6 +86,8 @@ let rec solution_typ_replace_typ =
   switch (unwrapped_typ) {
   | Unknown(q) when prov == StringProv.of_prov(q) => sol_typ
   | Unknown(_) as u => u |> rewrap_typ
+  | DrvQuoteTy(_) as atom
+  | Sig(_) as atom
   | Atom(_) as atom => atom |> rewrap_typ
   | List(t) => List(solution_typ_replace_typ(prov, t, sol_typ)) |> rewrap_typ
   | Poly(pat, body) =>
@@ -101,6 +106,7 @@ let rec solution_typ_replace_typ =
       solution_typ_replace_typ(prov, ty, sol_typ),
     )
     |> rewrap_typ
+  | Projector(_, term)
   | Parens(term) => solution_typ_replace_typ(prov, term, sol_typ)
   | Rec(pat, body) =>
     Rec(pat, solution_typ_replace_typ(prov, body, sol_typ)) |> rewrap_typ
@@ -172,13 +178,13 @@ let rec solution_substitute_var =
           sol: Solution.TypSolution.t,
           sub_with: Solution.TypSolution.t,
         ) => {
-  print_endline(sol |> Solution.TypSolution.show);
-  List.iter(tyvar => print_endline(tyvar |> TPat.show), tvars);
   let solution_substitute_var = solution_substitute_var(statics_map);
 
   let (unwrapped_sol, rewrap_sol) = IdTagged.unwrap(sol);
   switch (unwrapped_sol) {
   | Unknown(_) as u => u |> rewrap_sol
+  | DrvQuoteTy(_) as atom
+  | Sig(_) as atom
   | Atom(_) as atom => atom |> rewrap_sol
   | List(t) =>
     List(solution_substitute_var(tvars, t, sub_with)) |> rewrap_sol
@@ -199,7 +205,6 @@ let rec solution_substitute_var =
   | Sum(_) as sum => sum |> rewrap_sol
   | Var(_) as v =>
     let var_id = IdTagged.rep_id(sol);
-    Uuidm.to_string(var_id) |> print_endline;
     switch (StaticsBase.Map.lookup(var_id, statics_map)) {
     | Some(info) =>
       switch (info) {
@@ -219,15 +224,10 @@ let rec solution_substitute_var =
             tvars,
           );
 
-        print_endline(substitute |> string_of_bool);
         substitute ? sol : v |> rewrap_sol;
-      | _ =>
-        print_endline("cooked two");
-        v |> rewrap_sol;
+      | _ => v |> rewrap_sol
       }
-    | None =>
-      print_endline("cooked one");
-      v |> rewrap_sol;
+    | None => v |> rewrap_sol
     };
   | Prod(args) =>
     Prod(
@@ -580,5 +580,23 @@ let go =
     // print_endline("go2");
     // print_endline(string_of_int(List.length(StringMap.to_list(m))));
     // print_endline(string_of_prov_map(m));
+  );
+};
+
+/* Projector measurement and rendering consult the same statics map. Cache by
+   identity so both share a solution without hashing the entire map.
+   Only the four most recent maps are retained. */
+let of_info_map = {
+  let recent = ref([]);
+  (m: StaticsBase.Map.t) => (
+    switch (List.find_opt(((old, _)) => old === m, recent^)) {
+    | Some((_, solution)) => solution
+    | None =>
+      let solution =
+        InferenceConstraints.has_holes(m)
+          ? go(InferenceConstraints.of_info_map(m), m) : TypSolutionMap.empty;
+      recent := [(m, solution), ...List.filteri((i, _) => i < 3, recent^)];
+      solution;
+    }: TypSolutionMap.t
   );
 };

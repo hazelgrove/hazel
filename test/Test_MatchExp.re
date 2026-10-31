@@ -1,7 +1,7 @@
 open Alcotest;
 
 let parse_exp = (s: string) => {
-  switch (Haz3lcore.Parser.to_term(s)) {
+  switch (Haz3lcore.Parser.to_term(s, ~root=Exp)) {
   | Some(e) => e
   | None => Alcotest.fail("Failed to parse expression: " ++ s)
   };
@@ -51,7 +51,7 @@ let match_check =
 open Language.IdTagged.FreshGrammar;
 open Exp;
 
-let hole_typ = Typ.unknown(Internal |> Language.Prov.fresh);
+let hole_typ = Typ.unknown(Internal |> Language.Prov.anonymous);
 
 let tests = [
   (

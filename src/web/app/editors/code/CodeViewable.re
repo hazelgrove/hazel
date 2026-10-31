@@ -10,8 +10,10 @@ let view =
       ~measured,
       ~term_data,
       ~buffer_ids,
-      ~segment,
       ~shape_map,
+      ~refractor_rows,
+      ~refine_sort: (Id.t, Sort.t) => Sort.t=(_, sort) => sort,
+      segment,
     )
     : Node.t => {
   let code =
@@ -19,8 +21,10 @@ let view =
       ~measured,
       ~settings=globals.settings,
       ~shape_map,
+      ~refractor_rows,
       ~font_metrics=globals.font_metrics,
       ~term_data,
+      ~refine_sort,
       ~buffer_ids,
       segment,
     );
@@ -29,19 +33,21 @@ let view =
 
 let view_segment = (~globals: Globals.t, segment: Segment.t) => {
   let shape_map = ProjectorCore.Shape.Map.empty; // assume no projectors
+  let refractor_rows = Id.Map.empty; //assume no refractors
   let term_data = TermData.empty; //assume no indication/selection decoratinos
   view(
     ~globals,
-    ~measured=Measured.of_segment(segment, shape_map),
+    ~measured=Measured.of_segment(segment, shape_map, refractor_rows),
     ~term_data,
     ~buffer_ids=[],
-    ~segment,
     ~shape_map,
+    ~refractor_rows,
+    segment,
   );
 };
 
 let view_typ = (~globals: Globals.t, ~settings, typ: Language.Typ.t) =>
-  typ |> ExpToSegment.typ_to_segment(~settings) |> view_segment(~globals);
+  typ |> TypToSegment.typ_to_segment(~settings) |> view_segment(~globals);
 
 let view_any = (~globals: Globals.t, ~settings, any: Language.Any.t) =>
   any |> ExpToSegment.any_to_segment(~settings) |> view_segment(~globals);

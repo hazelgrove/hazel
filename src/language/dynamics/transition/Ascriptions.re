@@ -6,7 +6,27 @@
 
  Ascriptions should be propagated inside of expressions when consistent.
  e.g. [1, 2] : [Int] -> [1 : Int, 2 : Int]
+
+ ID PRESERVATION FOR PROBES:
+ When an ascription transition transforms an expression, we preserve the original
+ expression's ID. This is critical for the probe system, which tracks expressions
+ by ID in probe_map.
+
+ The general principle: any case that returns Some(...) should preserve the ID of
+ the expression being ascribed (`e` from the outer `Asc(e, t)` pattern). We do this
+ either by returning `Some(e)` directly, or by using `IdTagged.fast_copy(DHExp.rep_id(e), ...)`
+ when constructing a new expression structure.
  */
+/* Whether pushing an ascription through a list's or tuple's parts gave
+   back the very same parts. Then the value already had the type -- plain
+   data, well typed, no function to wrap -- and the push gives the value
+   itself rather than a copy of it: no new nodes, and the same objects for
+   anything downstream that keeps values by identity. Only a recursive
+   push (transition_multiple) can give a part back unchanged; a stepwise
+   one wraps each part in a new ascription. */
+let unchanged = (ds: list(DHExp.t), ds': list(DHExp.t)): bool =>
+  List.for_all2((d, d') => d === d', ds, ds');
+
 let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   let recur = (d: DHExp.t): DHExp.t =>
     if (recursive) {
@@ -17,53 +37,66 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   switch (DHExp.term_of(d)) {
   | Asc(e, t) =>
     switch (DHExp.term_of(e), Typ.term_of(Typ.unroll(t))) {
-    | (Asc(e, t'), t)
+    | (Asc(e', t'), _)
         // This is only necessary because sometimes we add two ascriptions and aren't marking it as a non-value
-        when
-          Typ.is_consistent(
-            Ctx.empty,
-            Typ.unroll(t |> Typ.temp),
-            Typ.unroll(t'),
-          ) =>
-      switch (
-        Typ.meet(Ctx.empty, Typ.unroll(t |> Typ.temp), Typ.unroll(t'))
-      ) {
-      | Some((t, _)) => Some(recur(Asc(e, t) |> DHExp.fresh))
+        when Typ.is_consistent(Ctx.empty, Typ.unroll(t), Typ.unroll(t')) =>
+      switch (Typ.meet(Ctx.empty, Typ.unroll(t), Typ.unroll(t'))) {
+      | Some(t) =>
+        Some(
+          recur(
+            IdTagged.fast_copy(DHExp.rep_id(e), Asc(e', t) |> DHExp.fresh),
+          ),
+        )
       | None => None //TODO  This is an impossible case since we checked consistency
       }
-    | (e, Parens(t)) =>
-      // This is an impossible case since types should be normalized before coming to transitions
-      transition(~recursive, Asc(e |> DHExp.fresh, t) |> DHExp.fresh)
+    | (_, Parens(t)) =>
+      /* An impossible case: types are normalized before they come to
+         transitions. e as it is, not a fresh copy: its id is kept, as
+         everywhere here, and an e that already has the type comes back
+         as itself. */
+      transition(~recursive, Asc(e, t) |> DHExp.fresh)
     | (Closure(ce, d), t) =>
       transition(~recursive, Asc(d, t |> Typ.fresh) |> DHExp.fresh)
       |> Option.map(d => Closure(ce, d) |> DHExp.fresh)
-    | (Fun(p, e, t, v), Arrow(t1, t2)) =>
+    | (Fun(p, body, closure_ty, name), Arrow(t1, t2)) =>
       Some(
-        IdTagged.FreshGrammar.(
-          Exp.(fn(Pat.(asc(p, t1)), asc(e, t2), t, v))
+        IdTagged.fast_copy(
+          DHExp.rep_id(e),
+          IdTagged.FreshGrammar.(
+            Exp.(fn(Pat.(asc(p, t1)), asc(body, t2), closure_ty, name))
+          ),
         ),
       )
-    | (TupLabel({term: ExplicitNonlabel, _}, e), _) =>
-      Some(recur(Asc(e, t) |> DHExp.fresh))
-    | (TupLabel(l, e), TupLabel(_l2, t)) =>
+    | (TupLabel({term: ExplicitNonlabel, _}, inner), _) =>
+      Some(recur(Asc(inner, t) |> DHExp.fresh))
+    | (TupLabel(l, inner), TupLabel(_l2, inner_ty)) =>
       // TODO Figure out what to do if the labels don't match
-      Some(TupLabel(l, recur(Asc(e, t) |> DHExp.fresh)) |> DHExp.fresh)
+      let inner' = recur(Asc(inner, inner_ty) |> DHExp.fresh);
+      inner' === inner
+        ? Some(e)
+        : Some(
+            IdTagged.fast_copy(
+              DHExp.rep_id(e),
+              TupLabel(l, inner') |> DHExp.fresh,
+            ),
+          );
     | (Tuple(es), Prod(tys)) when List.length(es) == List.length(tys) =>
-      Some(
-        Tuple(
-          List.map2((e, ty) => recur(Asc(e, ty) |> DHExp.fresh), es, tys),
-        )
-        |> DHExp.fresh,
-      )
+      let es' =
+        List.map2((e, ty) => recur(Asc(e, ty) |> DHExp.fresh), es, tys);
+      unchanged(es, es')
+        ? Some(e)
+        : Some(
+            IdTagged.fast_copy(DHExp.rep_id(e), Tuple(es') |> DHExp.fresh),
+          );
     | (_, Unknown(_)) => Some(e)
-    | (Atom(value) as d, Atom(typ)) =>
+    | (Atom(value), Atom(typ)) =>
       switch (value, typ) {
       | (Int(_), Int)
       | (String(_), String)
       | (Nat(_), Nat)
       | (Float(_), Float)
       | (SInt(_), SInt)
-      | (Bool(_), Bool) => Some(d |> Exp.fresh)
+      | (Bool(_), Bool) => Some(e)
       | (Int(_), _)
       | (String(_), _)
       | (Nat(_), _)
@@ -72,51 +105,68 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       | (Bool(_), _) => None
       }
     | (ListLit(ds), List(ty)) =>
-      Some(
-        ListLit(List.map(d => recur(Asc(d, ty) |> DHExp.fresh), ds))
-        |> DHExp.fresh,
-      )
+      let ds' = List.map(d => recur(Asc(d, ty) |> DHExp.fresh), ds);
+      unchanged(ds, ds')
+        ? Some(e)
+        : Some(
+            IdTagged.fast_copy(
+              DHExp.rep_id(e),
+              ListLit(ds') |> DHExp.fresh,
+            ),
+          );
     | (Cons(d1, d2), List(ty)) =>
-      Some(
-        Cons(
-          recur(Asc(d1, ty) |> DHExp.fresh),
-          recur(Asc(d2, t) |> DHExp.fresh),
-        )
-        |> DHExp.fresh,
-      )
-    | (TypFun(tp, e, v), Poly(tp', t')) =>
+      let d1' = recur(Asc(d1, ty) |> DHExp.fresh);
+      let d2' = recur(Asc(d2, t) |> DHExp.fresh);
+      d1' === d1 && d2' === d2
+        ? Some(e)
+        : Some(
+            IdTagged.fast_copy(
+              DHExp.rep_id(e),
+              Cons(d1', d2') |> DHExp.fresh,
+            ),
+          );
+    | (TypFun(tp, body, name), Poly(tp', t')) =>
       let new_ty: Typ.t =
         switch (TPat.tyvar_of_utpat(tp)) {
         | Some(tyvar) => Var(tyvar) |> Typ.temp
         | None => Unknown(Internal |> Prov.fresh) |> Typ.temp
         };
       Some(
-        TypFun(
-          tp,
-          recur(Asc(e, Typ.subst(new_ty, tp', t')) |> DHExp.fresh),
-          v,
-        )
-        |> DHExp.fresh,
+        IdTagged.fast_copy(
+          DHExp.rep_id(e),
+          TypFun(
+            tp,
+            recur(Asc(body, Typ.subst(new_ty, tp', t')) |> DHExp.fresh),
+            name,
+          )
+          |> DHExp.fresh,
+        ),
       );
-    | (If(e, e1, e2), t) =>
+    | (If(cond, e1, e2), _) =>
       Some(
-        If(
-          recur(e),
-          recur(Asc(e1, t |> Typ.temp) |> DHExp.fresh),
-          recur(Asc(e2, t |> Typ.temp) |> DHExp.fresh),
-        )
-        |> DHExp.fresh,
+        IdTagged.fast_copy(
+          DHExp.rep_id(e),
+          If(
+            recur(cond),
+            recur(Asc(e1, t) |> DHExp.fresh),
+            recur(Asc(e2, t) |> DHExp.fresh),
+          )
+          |> DHExp.fresh,
+        ),
       )
-    | (Match(e, rules), t) =>
+    | (Match(scrut, rules), _) =>
       Some(
-        Match(
-          e,
-          List.map(
-            ((p, e)) => (p, Asc(e, t |> Typ.temp) |> DHExp.fresh),
-            rules,
-          ),
-        )
-        |> DHExp.fresh,
+        IdTagged.fast_copy(
+          DHExp.rep_id(e),
+          Match(
+            scrut,
+            List.map(
+              ((p, body)) => (p, Asc(body, t) |> DHExp.fresh),
+              rules,
+            ),
+          )
+          |> DHExp.fresh,
+        ),
       )
     | (
         Ap(
@@ -131,10 +181,15 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       let entry = ConstructorMap.get_entry(c, m);
       switch (entry) {
       | Some(Some(t')) =>
-        Some(
-          Ap(Forward, con, recur(Asc(payload, t') |> DHExp.fresh))
-          |> DHExp.fresh,
-        )
+        let payload' = recur(Asc(payload, t') |> DHExp.fresh);
+        payload' === payload
+          ? Some(e)
+          : Some(
+              IdTagged.fast_copy(
+                DHExp.rep_id(e),
+                Ap(Forward, con, payload') |> DHExp.fresh,
+              ),
+            );
       | Some(None)
       | None => None
       };
@@ -142,7 +197,9 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         when Typ.is_consistent(Ctx.empty, Typ.unroll(t), t' |> Typ.temp) =>
       Some(e)
     | (ProofObject(e1), ProofOf(e2)) when Exp.fast_equal(e1, e2) =>
-      Some(ProofObject(e1) |> DHExp.fresh)
+      Some(
+        IdTagged.fast_copy(DHExp.rep_id(e), ProofObject(e1) |> DHExp.fresh),
+      )
     | (Test(_), Prod([])) => Some(e)
     // These are non-value cases we're handling to process ascriptions as early as possible
     | (BinOp(bin_op, _, _), _) =>
@@ -177,18 +234,43 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       }
     | (ListConcat(d1, d2), List(_)) =>
       Some(
-        ListConcat(
-          recur(Asc(d1, t) |> DHExp.fresh),
-          recur(Asc(d2, t) |> DHExp.fresh),
-        )
-        |> DHExp.fresh,
+        IdTagged.fast_copy(
+          DHExp.rep_id(e),
+          ListConcat(
+            recur(Asc(d1, t) |> DHExp.fresh),
+            recur(Asc(d2, t) |> DHExp.fresh),
+          )
+          |> DHExp.fresh,
+        ),
       )
     | (Let(p, e1, e2), _) =>
-      Some(Let(p, e1, Asc(e2, t) |> DHExp.fresh) |> DHExp.fresh)
+      Some(
+        IdTagged.fast_copy(
+          DHExp.rep_id(e),
+          Let(p, e1, Asc(e2, t) |> DHExp.fresh) |> DHExp.fresh,
+        ),
+      )
     | (Seq(e1, e2), _) =>
-      Some(Seq(e1, Asc(e2, t) |> DHExp.fresh) |> DHExp.fresh)
-    | (Parens(e), _) =>
-      Some(Parens(Asc(e, t) |> DHExp.fresh) |> DHExp.fresh)
+      Some(
+        IdTagged.fast_copy(
+          DHExp.rep_id(e),
+          Seq(e1, Asc(e2, t) |> DHExp.fresh) |> DHExp.fresh,
+        ),
+      )
+    | (Parens(pe), _) =>
+      Some(
+        IdTagged.fast_copy(
+          DHExp.rep_id(e),
+          Parens(Asc(pe, t) |> DHExp.fresh) |> DHExp.fresh,
+        ),
+      )
+    | (Projector(data, pe), _) =>
+      Some(
+        IdTagged.fast_copy(
+          DHExp.rep_id(e),
+          Projector(data, Asc(pe, t) |> DHExp.fresh) |> DHExp.fresh,
+        ),
+      )
     // We _could_ do this, but it would be a bit weird
     | (Use(_), _) // I'm scaredto do Use because the type-directed literals might make this look weird in the stepper
     | (BuiltinFun(_), _)
@@ -213,12 +295,12 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (DeferredAp(_), _)
     | (Deferral(_), _)
     | (LivelitName(_), _)
-    | (Probe(_, _), _)
     | (TupleExtension(_, _), _)
+    | (ListConcat(_), _) => None
     // These are handled above and must have the wrong type
     | (Atom(_), _)
+    | (DrvQuote(_), _)
     | (ListLit(_), _)
-    | (ListConcat(_), _)
     | (TupLabel(_), _)
     | (Tuple(_), _)
     | (Fun(_), _)
@@ -227,7 +309,9 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (HintedTest(_), _)
     | (Cons(_), _)
     | (ProofObject(_), _)
-    | (Constructor(_), _) => None
+    | (Constructor(_), _)
+    | (Module(_), _)
+    | (ModuleExp(_), _) => None
     }
   | _ => None
   };

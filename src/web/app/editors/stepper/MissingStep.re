@@ -40,12 +40,6 @@ module Model = {
     open_box: NoneOpen,
     cached_env: Calc.Pending,
   };
-  let get_selected_exp = (m: t): Exp.t =>
-    m.selected_exp
-    |> Calc.saved_to_option
-    |> Option.join
-    |> OptUtil.get(() => EmptyHole |> Exp.fresh);
-
   [@deriving (show({with_path: false}), sexp, yojson)]
   type persistent = unit;
 
@@ -78,14 +72,17 @@ module Update = {
         ...model,
         open_box,
       }
-      |> Updated.return_quiet;
+      |> Updated.return_quiet(~logged=true);
     | (ProposeRewrite, _) =>
       let open_box =
         switch (model.open_box) {
         | NoneOpen
         | AxiomsOpen(_) =>
           Model.RewritesOpen({
-            editor: CodeEditable.Model.mk(Editor.Model.mk(Zipper.init())),
+            editor:
+              CodeEditable.Model.mk(
+                Editor.Model.mk(Zipper.init(), ~root=Exp),
+              ),
             cached_exp: Calc.Pending,
             cached_result: None,
           })
@@ -95,7 +92,7 @@ module Update = {
         ...model,
         open_box,
       }
-      |> Updated.return_quiet(~recalculate=true);
+      |> Updated.return_quiet(~recalculate=true, ~logged=true);
     | (RewriteEditorAction(action), RewritesOpen({editor, _} as r)) =>
       let* new_editor = CodeEditable.Update.update(~settings, action, editor);
       Model.{
@@ -106,7 +103,7 @@ module Update = {
             editor: new_editor,
           }),
       };
-    | (RewriteEditorAction(_), _) => model |> Updated.return_quiet
+    | (RewriteEditorAction(_), _) => model |> Updated.raise_invalid_action
     | (UpdateResult(result), RewritesOpen(r)) =>
       Model.{
         ...model,
@@ -116,25 +113,15 @@ module Update = {
             cached_result: Some(result),
           }),
       }
-      |> Updated.return_quiet
-    | (UpdateResult(_), _) => model |> Updated.return_quiet
+      |> Updated.return_quiet(~logged=true)
+    | (UpdateResult(_), _) => model |> Updated.raise_invalid_action
     | (AxiomBoxAction(action), AxiomsOpen(m)) =>
       let* updated = AxiomsBox.Update.update(~settings, action, m);
       Model.{
         ...model,
         open_box: Model.AxiomsOpen(updated),
       };
-    | (AxiomBoxAction(_), _) => model |> Updated.return_quiet
-    };
-  };
-
-  let can_undo = (action: t): bool => {
-    switch (action) {
-    | ToggleAxioms
-    | ProposeRewrite
-    | UpdateResult(_)
-    | RewriteEditorAction(_)
-    | AxiomBoxAction(_) => false
+    | (AxiomBoxAction(_), _) => model |> Updated.raise_invalid_action
     };
   };
 
@@ -162,16 +149,19 @@ module Update = {
       // hacky way to get a currently-selected id
       {
         let editor: CodeSelectable.Model.t = editor |> Calc.get_value;
-        try({
-          let zipper = editor.editor.state.zipper;
-          let selection = zipper.selection.content;
-          let skel = Segment.skel(selection);
-          let root = Skel.root(skel);
-          let idx = Aba.first_a(root);
-          let piece = List.nth(selection, idx);
-          let id = Piece.id(piece);
-          Some(id);
-        }) {
+        try(
+          {
+            open OptUtil.Syntax;
+            let zipper = editor.editor.state.zipper;
+            let* id =
+              TermData.get_root_id_using_ranges(
+                zipper.selection.content,
+                editor.editor.syntax.term_data,
+                editor.editor.syntax.measured,
+              );
+            Some(id);
+          }
+        ) {
         | _ => None
         };
       }
@@ -248,7 +238,7 @@ module Update = {
         // Extract an exp from the editor
         let cached_exp =
           Calc.set(
-            ~eq=Exp.fast_equal,
+            ~eq=Exp.fast_equal_with_lexemes,
             CodeEditable.Model.get_statics(editor).elaborated,
             cached_exp,
           );
@@ -298,29 +288,22 @@ module Selection = {
     | RewriteEditor(CodeEditable.Selection.t)
     | AxiomBoxSelection(AxiomsBox.Selection.t);
 
-  let get_cursor_info = (~selection: t, model: Model.t): cursor(Update.t) => {
+  let get_cursor_info =
+      (~inject, ~selection: t, model: Model.t): cursor(Update.t) => {
     switch (selection, model.open_box) {
     | (RewriteEditor(selection), RewritesOpen({editor, _})) =>
-      let+ ci = CodeEditable.Selection.get_cursor_info(~selection, editor);
+      let+ ci =
+        CodeEditable.Selection.get_cursor_info(
+          ~inject=a => inject(Update.RewriteEditorAction(a)),
+          ~selection,
+          editor,
+        );
       Update.RewriteEditorAction(ci);
     | (RewriteEditor(_), _) => empty
     | (AxiomBoxSelection(selection), AxiomsOpen(m)) =>
       let+ ci = AxiomsBox.Selection.get_cursor_info(~selection, m);
       Update.AxiomBoxAction(ci);
     | (AxiomBoxSelection(_), _) => empty
-    };
-  };
-
-  let handle_key_event = (~selection: t, ~event, ~model: Model.t) => {
-    switch (selection, model.open_box) {
-    | (RewriteEditor(selection), RewritesOpen({editor, _})) =>
-      CodeEditable.Selection.handle_key_event(~selection, editor, event)
-      |> Option.map(x => Update.RewriteEditorAction(x))
-    | (RewriteEditor(_), _) => None
-    | (AxiomBoxSelection(selection), AxiomsOpen(m)) =>
-      AxiomsBox.Selection.handle_key_event(~selection, m, event)
-      |> Option.map(x => Update.AxiomBoxAction(x))
-    | (AxiomBoxSelection(_), _) => None
     };
   };
 };
@@ -353,7 +336,7 @@ module View = {
         get_left(
           Int.min(
             current_left,
-            Measured.Rows.find(row, measured.rows).indent,
+            Measured.Rows.find(row, measured.rows).content_start,
           ),
           row + 1,
           final_row,
@@ -615,12 +598,19 @@ module View = {
                                 fun
                                 | MakeActive =>
                                   signal(MakeActive(RewriteEditor())),
-                              ~inject=x => inject(RewriteEditorAction(x)),
-                              ~selected=
-                                switch (selected) {
-                                | Some(RewriteEditor ()) => true
-                                | _ => false
-                                },
+                              ~edit_mode=
+                                EditMode.Editable({
+                                  inject: x =>
+                                    inject(RewriteEditorAction(x)),
+                                  escape: _ => Ui_effect.Ignore,
+                                  take_focus: _ => Ui_effect.Ignore,
+                                  focus:
+                                    switch (selected) {
+                                    | Some(RewriteEditor ()) => Some()
+                                    | _ => None
+                                    },
+                                }),
+                              ~dynamics=Dynamics.Map.empty,
                               editor,
                             ),
                           ],

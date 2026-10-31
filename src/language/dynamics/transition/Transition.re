@@ -132,6 +132,61 @@ type step_kind =
   | RemoveUse
   | RemoveParens;
 
+/* Whether a step interprets the user's program (Proper) or performs
+   implementation bookkeeping that the surface semantics treats as
+   invisible (Administrative). Administrative steps with `may_delegate`
+   can rebuild a redex under its own id (rewrap here; fast_copy in
+   Ascriptions), re-evaluating user syntax as a CONTINUATION of its
+   enclosing observation span rather than a fresh event (at most one
+   open span per (id, call-stack) key — see
+   Evaluator.eval_3_record_probe_sample).
+
+   Distinct from should_hide_step_kind below: that is a display
+   preference (e.g. Conditional is hideable but Proper); provenance is
+   semantics. Kind granularity: a kind can cover several rules, so
+   may_delegate marks kinds ANY of whose rules can produce same-id
+   re-evaluation. */
+[@deriving (show({with_path: false}), sexp, yojson)]
+type provenance =
+  | Proper
+  | Administrative({may_delegate: bool});
+
+let provenance_of_kind: step_kind => provenance =
+  fun
+  | InvalidStep
+  | VarLookup
+  | Seq
+  | LetBind(_)
+  | TheoremBind
+  | UpdateTest
+  | TypFunAp
+  | FunAp
+  | DeferredAp
+  | BuiltinAp(_)
+  | UnOp(_)
+  | BinOp(_)
+  | Dot
+  | Conditional(_)
+  | Projection
+  | TupleExtension
+  | ListCons
+  | ListConcat
+  | CaseApply
+  | FixUnwrap
+  | RemoveTypeAlias
+  | RemoveUse => Proper
+  | WrapClosure
+  | FixClosure
+  | CompleteClosure
+  | CompleteFilter
+  | BuiltinWrap
+  | MarkIncomparable
+  | RecordTheorem
+  | RemoveParens => Administrative({may_delegate: false})
+  | Ascription
+  | AscriptionTypAp
+  | AscriptionAp => Administrative({may_delegate: true});
+
 type rule =
   | Step({
       expr: DHExp.t,
@@ -155,17 +210,17 @@ let (let-unbox) = ((request, v), f) => {
   f(result);
 };
 module type EV_MODE = {
-  type state;
   type result;
+  type inner_result;
   type requirement('a);
   type requirements('a, 'b);
 
   let req_final:
-    (DHExp.t => result, EvalCtx.t => EvalCtx.t, DHExp.t) =>
+    (DHExp.t => inner_result, EvalCtx.t => EvalCtx.t, DHExp.t) =>
     requirement(DHExp.t);
   let req_all_final:
     (
-      DHExp.t => result,
+      DHExp.t => inner_result,
       (EvalCtx.t, (list(DHExp.t), list(DHExp.t))) => EvalCtx.t,
       list(DHExp.t)
     ) =>
@@ -184,7 +239,13 @@ module Transition = (EV: EV_MODE) => {
   open IdTagged.FreshGrammar.Exp;
 
   /* Helper function to wrap a closure around an expression. Required for functions, but also for
-     things like if-then-else expressions where the scrutinee is indet, and for hole closures */
+     things like if-then-else expressions where the scrutinee is indet, and for hole closures.
+
+     is_value: true because the Closure-wrapped expression is already fully evaluated
+     (all requirements were resolved by req_final). Re-evaluating it would redundantly
+     traverse sub-expressions, which (a) is wasteful and (b) causes spurious probe samples
+     when indeterminate return values from recursive calls are re-traversed at wrong call
+     stack depths. See Test_Evaluator_Probes "Recursive indet" tests. */
   let wrap_closure_when_done = (~in_closure, expr, env, r: rule) =>
     switch (in_closure, r) {
     | (_, Step(_)) => r
@@ -193,12 +254,197 @@ module Transition = (EV: EV_MODE) => {
         expr: closure(env, expr),
         side_effects: [],
         kind: WrapClosure,
-        is_value: false,
+        is_value: true,
       })
     | (Some(f), Constructor | Indet | Value) =>
       f();
       r;
     };
+
+  /* Extract function name from a function expression (including closures).
+     Used to record the name in the call stack for better debugging. */
+  let rec get_fn_name_from_expr = (d: DHExp.t): option(string) =>
+    switch (d.term) {
+    | Closure(_, e) => get_fn_name_from_expr(e)
+    | Fun(_, _, _, name) => name
+    | TypFun(_, _, name) => name
+    | DeferredAp(d3, _) => get_fn_name_from_expr(d3)
+    | BuiltinFun(name) => Some(name)
+    | _ => Exp.get_fn_name(d)
+    };
+
+  /* Extract the definition-site ID from a function expression (including closures).
+     Used to enable jump-to-definition from the closure cursor bar even when the
+     app_id comes from built-in internal code (not in user's info_map). */
+  let rec get_fn_def_id_from_expr = (d: DHExp.t): option(Id.t) =>
+    switch (d.term) {
+    | Closure(_, e) => get_fn_def_id_from_expr(e)
+    | Fun(_)
+    | TypFun(_) => Some(DHExp.rep_id(d))
+    | DeferredAp(d3, _) => get_fn_def_id_from_expr(d3)
+    | BuiltinFun(_) => None
+    | _ => Exp.get_fn_def_id(d)
+    };
+
+  /* Transition for derivation terms is much narrower than for Hazel
+     expressions: it is limited to (1) resolving variable references and
+     (2) context [cons]/[concat] operations. Everything else is left as-is. */
+
+  let drv_transition = (env, d: t): t => {
+    let rec go_exp = exp => {
+      let (term, rewrap) = Drv.Exp.unwrap(exp);
+      let term: Drv.Exp.term =
+        switch (term) {
+        | Hole(s) => Hole(s)
+        | Var(x) => Var(x)
+        | Quote(x) =>
+          switch (Environment.lookup(env, x)) {
+          | Some(d) =>
+            switch (DHExp.term_of(d)) {
+            | DrvQuote(Exp({term, _}), _) => term
+            | _ => Hole(AbbrNotDrvTerm)
+            }
+          | None => Hole(AbbrNotFound)
+          }
+        | Parens(e) => Drv.Exp.term_of(go_exp(e))
+        | Val(e) => Val(go_exp(e))
+        | Eval(e1, e2) => Eval(go_exp(e1), go_exp(e2))
+        | Entail(ctx, p) => Entail(go_exp(ctx), go_exp(p))
+        | Consistent(t1, t2) => Consistent(go_typ(t1), go_typ(t2))
+        | MatchedArrow(t1, t2) => MatchedArrow(go_typ(t1), go_typ(t2))
+        | MatchedProd(t1, t2) => MatchedProd(go_typ(t1), go_typ(t2))
+        | MatchedSum(t1, t2) => MatchedSum(go_typ(t1), go_typ(t2))
+        | Ctx(es) => Ctx(List.map(go_exp, es))
+        | Cons(p, ctx) =>
+          switch (Drv.Exp.term_of(go_exp(ctx))) {
+          | Ctx(es) => Ctx(Drv.Exp.cons_ctx(es, go_exp(p)))
+          | _ => Cons(p, ctx)
+          }
+        | Concat(e1, e2) =>
+          switch (
+            Drv.Exp.term_of(go_exp(e1)),
+            Drv.Exp.term_of(go_exp(e2)),
+          ) {
+          | (Ctx(es1), Ctx(es2)) =>
+            Ctx(List.fold_left(Drv.Exp.cons_ctx, es2, es1))
+          | _ => Concat(go_exp(e1), go_exp(e2))
+          }
+        | Type(t) => Type(go_typ(t))
+        | HasType(e, t) => HasType(go_exp(e), go_typ(t))
+        | Syn(e, t) => Syn(go_exp(e), go_typ(t))
+        | Ana(e, t) => Ana(go_exp(e), go_typ(t))
+        | And(p1, p2) => And(go_exp(p1), go_exp(p2))
+        | Or(p1, p2) => Or(go_exp(p1), go_exp(p2))
+        | Impl(p1, p2) => Impl(go_exp(p1), go_exp(p2))
+        | Truth => Truth
+        | Falsity => Falsity
+        | NumLit(n) => NumLit(n)
+        | Neg(e) => Neg(go_exp(e))
+        | BinOp(op, e1, e2) => BinOp(op, go_exp(e1), go_exp(e2))
+        | True => True
+        | False => False
+        | If(e1, e2, e3) => If(go_exp(e1), go_exp(e2), go_exp(e3))
+        | Let(x, e1, e2) => Let(go_pat(x), go_exp(e1), go_exp(e2))
+        | Fix(x, e) => Fix(go_pat(x), go_exp(e))
+        | Fun(x, e) => Fun(go_pat(x), go_exp(e))
+        | Ap(e1, e2) => Ap(go_exp(e1), go_exp(e2))
+        | Tuple(es) => Tuple(List.map(go_exp, es))
+        | Pair(e1, e2) => Pair(go_exp(e1), go_exp(e2))
+        | Triv => Triv
+        | PrjL(e) => PrjL(go_exp(e))
+        | PrjR(e) => PrjR(go_exp(e))
+        | InjL(e) => InjL(go_exp(e))
+        | InjR(e) => InjR(go_exp(e))
+        | Case(e, x, e1, y, e2) =>
+          Case(go_exp(e), go_pat(x), go_exp(e1), go_pat(y), go_exp(e2))
+        | Roll(e) => Roll(go_exp(e))
+        | Unroll(e) => Unroll(go_exp(e))
+        | ExpHole => ExpHole
+        };
+      term |> rewrap;
+    }
+    and go_typ = typ => {
+      let (term, rewrap) = Drv.Typ.unwrap(typ);
+      let term: Drv.Typ.term =
+        switch (term) {
+        | Hole(s) => Hole(s)
+        | Quote(x) =>
+          switch (Environment.lookup(env, x)) {
+          | Some(d) =>
+            switch (DHExp.term_of(d)) {
+            | DrvQuote(Typ({term, _}), _) => term
+            | _ => Hole(AbbrNotDrvTerm)
+            }
+          | None => Hole(AbbrNotFound)
+          }
+        | Num => Num
+        | Bool => Bool
+        | Arrow(t1, t2) => Arrow(go_typ(t1), go_typ(t2))
+        | Prod(t1, t2) => Prod(go_typ(t1), go_typ(t2))
+        | Unit => Unit
+        | Sum(t1, t2) => Sum(go_typ(t1), go_typ(t2))
+        | Var(x) => Var(x)
+        | Rec(x, t) => Rec(x, go_typ(t))
+        | Parens(t) => Drv.Typ.term_of(go_typ(t))
+        | TypHole => TypHole
+        };
+      term |> rewrap;
+    }
+    and go_pat = pat => {
+      let (term, rewrap) = Drv.Pat.unwrap(pat);
+      let term: Drv.Pat.term =
+        switch (term) {
+        | Hole(s) => Hole(s)
+        | Quote(x) =>
+          switch (Environment.lookup(env, x)) {
+          | Some(d) =>
+            switch (DHExp.term_of(d)) {
+            | DrvQuote(Pat({term, _}), _) => term
+            | _ => Hole(AbbrNotDrvTerm)
+            }
+          | None => Hole(AbbrNotFound)
+          }
+        | Var(x) => Var(x)
+        | Cast(p, t) => Cast(go_pat(p), go_typ(t))
+        | InjL(p) => InjL(go_pat(p))
+        | InjR(p) => InjR(go_pat(p))
+        | Pair(p1, p2) => Pair(go_pat(p1), go_pat(p2))
+        | Parens(p) => Drv.Pat.term_of(go_pat(p))
+        };
+      term |> rewrap;
+    }
+    and go_tpat = tpat => {
+      let (term, rewrap) = Drv.TPat.unwrap(tpat);
+      let term: Drv.TPat.term =
+        switch (term) {
+        | Hole(s) => Hole(s)
+        | Quote(x) =>
+          switch (Environment.lookup(env, x)) {
+          | Some(d) =>
+            switch (DHExp.term_of(d)) {
+            | DrvQuote(TPat({term, _}), _) => term
+            | _ => Hole(AbbrNotDrvTerm)
+            }
+          | None => Hole(AbbrNotFound)
+          }
+        | Var(x) => Var(x)
+        };
+      term |> rewrap;
+    };
+    let (term, rewrap) = IdTagged.unwrap(d);
+    let term: term =
+      switch (term) {
+      | DrvQuote(drv, s) =>
+        switch (drv) {
+        | Exp(e) => DrvQuote(Exp(go_exp(e)), s)
+        | Typ(t) => DrvQuote(Typ(go_typ(t)), s)
+        | Pat(p) => DrvQuote(Pat(go_pat(p)), s)
+        | TPat(t) => DrvQuote(TPat(go_tpat(t)), s)
+        }
+      | _ => term
+      };
+    term |> rewrap;
+  };
 
   /* Note[Matt]: For IDs, I'm currently using a fresh id
      if anything about the current node changes, if only its
@@ -207,11 +453,13 @@ module Transition = (EV: EV_MODE) => {
   let transition =
       (
         req:
-          (~in_closure: unit => unit=?, Environment.t(Exp.t), DHExp.t) => 'a,
+          (~in_closure: unit => unit=?, Environment.t(Exp.t), DHExp.t) =>
+          EV.inner_result,
         ~mode: [
            | `Substitution
            | `Environment
          ],
+        ~targets: Sample.targets=Sample.no_targets,
         ~in_closure=?,
         env: Environment.t(Exp.t), // Environment is empty in substitution mode
         d,
@@ -224,6 +472,8 @@ module Transition = (EV: EV_MODE) => {
         term,
         ids: [rep_id(d)],
       });
+    let generated = term =>
+      Id.Map.is_empty(targets) ? Exp.temp(term) : Exp.fresh(term);
 
     let (let.wrap_closure) = ((env, d'), f: unit => rule) =>
       switch (mode) {
@@ -233,7 +483,7 @@ module Transition = (EV: EV_MODE) => {
 
     let subst_env = (env, d) =>
       switch (mode) {
-      | `Environment => Closure(env, d) |> fresh
+      | `Environment => generated(Closure(env, d))
       | `Substitution => d |> Substitution.in_exp(env)
       };
 
@@ -280,7 +530,7 @@ module Transition = (EV: EV_MODE) => {
       and. d1' =
         req_final(req(env), d1 => Let1(dp, d1, d2) |> wrap_ctx, d1);
       let.wrap_closure _ = (env, Let(dp, d1', d2) |> rewrap);
-      let {matches, closures} = matches(dp, d1');
+      let {matches, samples} = matches(targets, dp, d1');
       let matches_str = {
         switch (matches) {
         | IndetMatch
@@ -297,19 +547,32 @@ module Transition = (EV: EV_MODE) => {
         let env' = Environment.add_bindings(env, env');
         Step({
           expr: subst_env(env', d2),
-          side_effects: [RecordPatProbes(closures)],
+          side_effects: [
+            RecordPatMatch({
+              pat: dp,
+              rhs: d1,
+              samples,
+            }),
+          ],
           kind: LetBind(matches_str),
           is_value: false,
         });
       };
 
-    | Theorem({term: Var(n), _}, e, d1) =>
+    | Theorem({term: Var(n), _} as dp, e, d1) =>
       let. _ = otherwise(env, d);
       let e' = Substitution.in_exp(env, e);
-      let env' = Environment.extend(env, (n, ProofObject(e') |> Exp.fresh));
+      let env' = Environment.extend(env, (n, generated(ProofObject(e'))));
       Step({
         expr: subst_env(env', d1),
-        side_effects: [RecordTheorem(DHExp.rep_id(d), n, env, e')],
+        side_effects: [
+          RecordTheorem(DHExp.rep_id(d), n, env, e'),
+          RecordPatMatch({
+            pat: dp,
+            rhs: e,
+            samples: [],
+          }),
+        ],
         kind: TheoremBind,
         is_value: false,
       });
@@ -366,7 +629,13 @@ module Transition = (EV: EV_MODE) => {
       let env'' = Environment.add_bindings(env, env');
       Step({
         expr: subst_env(env'', d1),
-        side_effects: [],
+        side_effects: [
+          RecordPatMatch({
+            pat: dp,
+            rhs: d1,
+            samples: [],
+          }),
+        ],
         kind: FixUnwrap,
         is_value: false,
       });
@@ -406,7 +675,7 @@ module Transition = (EV: EV_MODE) => {
         | _ => "No hint available."
         };
       Step({
-        expr: Tuple([]) |> fresh,
+        expr: generated(Tuple([])),
         side_effects: [
           RecordTest({
             exp: d,
@@ -458,19 +727,28 @@ module Transition = (EV: EV_MODE) => {
       switch (d1'.term) {
       | Asc(d1'', {term: Arrow(t1, t2), _}) =>
         Step({
+          /* inner Ap reuses this redex's id (rewrap, not fresh) so the call
+             keeps identity through the cast — probes/step-into still resolve */
           expr:
-            Asc(Ap(Forward, d1'', Asc(d2', t1) |> fresh) |> fresh, t2)
-            |> fresh,
+            generated(
+              Asc(
+                Ap(Forward, d1'', generated(Asc(d2', t1))) |> rewrap,
+                t2,
+              ),
+            ),
           side_effects: [],
           kind: Ascription,
           is_value: false,
         })
       | _ =>
+        /* Extract function name and def ID before unboxing (unboxing discards them) */
+        let fn_name = get_fn_name_from_expr(d1');
+        let fn_def_id = get_fn_def_id_from_expr(d1');
         let-unbox unboxed_fun = (Fun, d1');
         switch (unboxed_fun) {
         | Constructor(_) => Constructor
         | FunEnv(dp, d3, replacement_env) =>
-          let matches = matches(dp, d2');
+          let matches = matches(targets, dp, d2');
           switch (matches.matches) {
           | IndetMatch
           | DoesNotMatch => Indet
@@ -479,15 +757,21 @@ module Transition = (EV: EV_MODE) => {
             Step({
               expr: subst_env(env'', d3),
               side_effects: [
-                RecordPatProbes(matches.closures),
-                RecordStackFrame,
+                RecordStackFrame(fn_name, Some(d2'), fn_def_id),
+                /* Use pre-req_final `d2` so dirty propagation walks the
+                 * source tree's stable ids (cache entries live at those). */
+                RecordPatMatch({
+                  pat: dp,
+                  rhs: d2,
+                  samples: matches.samples,
+                }),
               ],
               kind: FunAp,
               is_value: false,
             });
           };
         | FunNoEnv(dp, d3) when mode == `Substitution =>
-          let matches = matches(dp, d2');
+          let matches = matches(targets, dp, d2');
           switch (matches.matches) {
           | IndetMatch
           | DoesNotMatch => Indet
@@ -499,8 +783,12 @@ module Transition = (EV: EV_MODE) => {
                   d3,
                 ),
               side_effects: [
-                RecordPatProbes(matches.closures),
-                RecordStackFrame,
+                RecordStackFrame(fn_name, Some(d2'), fn_def_id),
+                RecordPatMatch({
+                  pat: dp,
+                  rhs: d2,
+                  samples: matches.samples,
+                }),
               ],
               kind: FunAp,
               is_value: false,
@@ -508,26 +796,41 @@ module Transition = (EV: EV_MODE) => {
           };
         | FunNoEnv(_) => Indet
         | BuiltinFun(ident) =>
-          let builtin =
-            VarMap.lookup(Builtins.forms_init, ident)
-            |> OptUtil.get(() => {
-                 /* This exception should never be raised because there is
-                    no way for the user to create a BuiltinFun. They are all
-                    inserted into the context before evaluation. */
-                 raise(
-                   EvaluatorError.Exception(InvalidBuiltin(ident)),
-                 )
-               });
-          switch (builtin(d2')) {
-          | Some(expr) =>
+          if (ident == "print") {
+            /* Println for probes study */
             Step({
-              expr,
-              side_effects: [],
+              expr: tuple([]),
+              side_effects: [
+                RecordStackFrame(Some(ident), Some(d2'), None),
+                RecordPrint(d2'),
+              ],
               kind: BuiltinAp(ident),
-              is_value: false,
-            })
-          | None => Indet
-          };
+              is_value: true,
+            });
+          } else {
+            let builtin =
+              VarMap.lookup(Builtins.forms_init, ident)
+              |> OptUtil.get(() => {
+                   /* This exception should never be raised because there is
+                      no way for the user to create a BuiltinFun. They are all
+                      inserted into the context before evaluation. */
+                   raise(
+                     EvaluatorError.Exception(InvalidBuiltin(ident)),
+                   )
+                 });
+            switch (builtin(d2')) {
+            | Some(expr) =>
+              Step({
+                expr,
+                side_effects: [
+                  RecordStackFrame(Some(ident), Some(d2'), None),
+                ],
+                kind: BuiltinAp(ident),
+                is_value: false,
+              })
+            | None => Indet
+            };
+          }
         | DeferredAp(d3, d4s) =>
           let n_args =
             List.length(
@@ -567,7 +870,9 @@ module Transition = (EV: EV_MODE) => {
                 | _ => tuple(new_args)
                 },
               ),
-            side_effects: [],
+            /* record a call frame (carries fn_def_id) so a probe on a
+               partial-app call still gets args/step-into/jump-to-def */
+            side_effects: [RecordStackFrame(fn_name, Some(d2'), fn_def_id)],
             kind: DeferredAp,
             is_value: false,
           });
@@ -584,6 +889,19 @@ module Transition = (EV: EV_MODE) => {
     | BuiltinFun(_) =>
       let. _ = otherwise(env, d);
       Constructor;
+    | DrvQuote(_) =>
+      let. _ = otherwise(env, d);
+      let d' = drv_transition(env, d);
+      if (DHExp.fast_equal(d, d')) {
+        Constructor;
+      } else {
+        Step({
+          expr: d',
+          side_effects: [],
+          kind: CompleteClosure,
+          is_value: true,
+        });
+      };
     | If(c, d1, d2) =>
       let. _ = otherwise(env, c => If(c, d1, d2) |> rewrap)
       and. c' = req_final(req(env), c => If1(c, d1, d2) |> wrap_ctx, c);
@@ -598,9 +916,6 @@ module Transition = (EV: EV_MODE) => {
         kind: Conditional(b),
         is_value: false,
       });
-    | UnOp(Meta(Unquote), _) =>
-      let. _ = otherwise(env, d);
-      Indet;
     | UnOp(op, d1) =>
       let. _ = otherwise(env, d1 => UnOp(op, d1) |> rewrap)
       and. d1' = req_final(req(env), d1 => UnOp(op, d1) |> wrap_ctx, d1);
@@ -612,7 +927,7 @@ module Transition = (EV: EV_MODE) => {
           switch (f(n)) {
           | Either.L(return_value) =>
             // operator was successful
-            Atom(Atom.repack(out_ty, return_value)) |> Exp.fresh
+            generated(Atom(Atom.repack(out_ty, return_value)))
           | Either.R(error) =>
             // e.g. divide by zero
             dynamic_error_hole(UnOp(op, d1) |> rewrap, error)
@@ -673,14 +988,14 @@ module Transition = (EV: EV_MODE) => {
           | None => Indet
           | Some(true) =>
             Step({
-              expr: Atom(Bool(poly_op == Equals)) |> fresh,
+              expr: generated(Atom(Bool(poly_op == Equals))),
               side_effects: [],
               kind: BinOp(op),
               is_value: true,
             })
           | Some(false) =>
             Step({
-              expr: Atom(Bool(poly_op != Equals)) |> fresh,
+              expr: generated(Atom(Bool(poly_op != Equals))),
               side_effects: [],
               kind: BinOp(op),
               is_value: false,
@@ -694,7 +1009,7 @@ module Transition = (EV: EV_MODE) => {
           switch (f(n1, n2)) {
           | Either.L(return_value) =>
             // operator was successful
-            Atom(Atom.repack(out_ty, return_value)) |> Exp.fresh
+            generated(Atom(Atom.repack(out_ty, return_value)))
           | Either.R(error) =>
             // e.g. divide by zero
             dynamic_error_hole(BinOp(op, d1, d2) |> rewrap, error)
@@ -733,7 +1048,11 @@ module Transition = (EV: EV_MODE) => {
                 expr: exp,
                 side_effects: [],
                 kind: Dot,
-                is_value: false,
+                /* d1 is req_final so all tuple elements are already values.
+                   Must be true to avoid re-entering evaluate on the projected
+                   value, which would trigger duplicate probe samples when the
+                   value carries a probe target ID. */
+                is_value: true,
               })
             | _ => Indet
             };
@@ -746,13 +1065,13 @@ module Transition = (EV: EV_MODE) => {
                   expr: d,
                   side_effects: [],
                   kind: Dot,
-                  is_value: false,
+                  is_value: true,
                 })
               : Indet
           | ListLit(ds) =>
             let mapped =
-              List.map(d => Dot(d, lab |> Exp.fresh) |> Exp.fresh, ds);
-            let ls = ListLit(mapped) |> Exp.fresh;
+              List.map(d => generated(Dot(d, generated(lab))), ds);
+            let ls = generated(ListLit(mapped));
             Step({
               expr: ls,
               side_effects: [],
@@ -843,30 +1162,39 @@ module Transition = (EV: EV_MODE) => {
       Constructor;
     | Match(d1, rules) =>
       let. _ = otherwise(env, d1 => Match(d1, rules) |> rewrap)
-      and. d1 =
+      and. d1' =
         req_final(req(env), d1 => MatchScrut(d1, rules) |> wrap_ctx, d1);
       let rec next_rule = (
         fun
         | [] => None
         | [(dp, d2), ...rules] => {
-            let matches = matches(dp, d1);
+            let matches = matches(targets, dp, d1');
             switch (matches.matches) {
-            | Matches(env') => Some((env', d2, matches.closures))
+            | Matches(env') => Some((dp, env', d2, matches.samples))
             | DoesNotMatch => next_rule(rules)
             | IndetMatch => None
             };
           }
       );
       switch (next_rule(rules)) {
-      | Some((env', d2, closures)) =>
+      | Some((dp, env', d2, samples)) =>
         Step({
           expr: subst_env(Environment.add_bindings(env, env'), d2),
-          side_effects: [RecordPatProbes(closures)],
+          /* Use the pre-req_final scrutinee `d1` (not `d1'`) so dirty
+           * propagation walks its stable source ids, which carry cache
+           * entries. */
+          side_effects: [
+            RecordPatMatch({
+              pat: dp,
+              rhs: d1,
+              samples,
+            }),
+          ],
           kind: CaseApply,
           is_value: false,
         })
       | None =>
-        let.wrap_closure _ = (env, Match(d1, rules) |> rewrap);
+        let.wrap_closure _ = (env, Match(d1', rules) |> rewrap);
         Indet;
       };
     | Closure(env', d) =>
@@ -921,12 +1249,19 @@ module Transition = (EV: EV_MODE) => {
         let. _ = otherwise(env, d => Asc(d, t) |> rewrap)
         and. d' = req_final(req(env), d => Asc(d, t) |> wrap_ctx, d');
         switch (Ascriptions.transition(Asc(d', t) |> rewrap)) {
-        | Some(d) =>
+        | Some(_) =>
+          /* Use transition_multiple to fully resolve all Asc layers in one
+           * step, and is_value: true to prevent re-evaluation. This is critical
+           * because d' was already fully evaluated by req_final above — probes
+           * inside d' have already fired. Without this, the distributed Asc
+           * wrappers would cause sub-expressions to be re-evaluated, hitting
+           * probe targets a second time with a different (shorter) call_stack,
+           * producing duplicate samples that bypass dedup. */
           Step({
-            expr: d,
+            expr: Ascriptions.transition_multiple(Asc(d', t) |> rewrap),
             side_effects: [],
             kind: Ascription,
-            is_value: false,
+            is_value: true,
           })
         | None => Constructor
         };
@@ -934,21 +1269,19 @@ module Transition = (EV: EV_MODE) => {
     | Undefined =>
       let. _ = otherwise(env, d);
       Indet;
-    | Probe(d'', pr) =>
-      /* When evaluated, a probe adds a dynamics info entry
-       * reflecting the evaluation of the contained expression */
-      let. _ = otherwise(env, d => Probe(d, pr) |> rewrap)
-      and. d' = req_final(req(env), d => Probe(d, pr) |> wrap_ctx, d'');
+    | Parens(d') =>
+      let. _ = otherwise(env, d);
       Step({
         expr: d',
-        side_effects: [RecordExpProbe(pr)],
+        side_effects: [],
         kind: RemoveParens,
         is_value: false,
       });
-    | Parens(d) =>
+    /* TODO: May want a distinct RemoveProjector step kind later for stepper clarity */
+    | Projector(_, d') =>
       let. _ = otherwise(env, d);
       Step({
-        expr: d,
+        expr: d',
         side_effects: [],
         kind: RemoveParens,
         is_value: false,
@@ -978,6 +1311,14 @@ module Transition = (EV: EV_MODE) => {
         kind: CompleteFilter,
         is_value: true,
       });
+    // Modules should be expanded before reaching dynamics (Phase 1.3)
+    | Module(_) =>
+      let. _ = otherwise(env, d);
+      Indet;
+    // ModuleExp should be expanded to Let before reaching dynamics
+    | ModuleExp(_) =>
+      let. _ = otherwise(env, d);
+      Indet;
     };
   };
 };
@@ -997,8 +1338,8 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | UnOp(_)
   | ListCons
   | ListConcat
-  | TupleExtension
-  | CaseApply
+  | TupleExtension => false
+  | CaseApply => !settings.show_case_steps
   | Projection // TODO(Matt): We don't want to show projection to the user
   | Conditional(_)
   | RemoveTypeAlias
@@ -1044,7 +1385,6 @@ let stepper_justification: step_kind => string =
   | BinOp(
       Float(LessThan | LessThanOrEqual | GreaterThan | GreaterThanOrEqual),
     ) => "comparison"
-  | BinOp(String(Equals))
   | BinOp(Float(Equals | NotEquals))
   | BinOp(Poly(Equals | NotEquals)) => "check equality"
   | BinOp(String(Concat)) => "string manipulation"
@@ -1069,5 +1409,4 @@ let stepper_justification: step_kind => string =
   | RemoveParens => "remove parentheses"
   | Dot => "Labeled tuple access"
   | TupleExtension => "Tuple extension"
-  | MarkIncomparable => "mark equality as incomparable"
-  | UnOp(Meta(Unquote)) => failwith("INVALID STEP");
+  | MarkIncomparable => "mark equality as incomparable";

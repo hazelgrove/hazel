@@ -43,6 +43,7 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
       | Atom(Float) => float(2.)
       | Atom(String) => string("hello")
       | Atom(Nat) => nat(Bigint.one)
+      | DrvQuote => drv_exp(DrvGrammar.placeholder(), DrvSort.Jdmt)
       | ListLit => list_lit([])
       | Constructor => constructor("A", None)
       | Fun => fn(Pat.var("x"), var("x"), None, None)
@@ -64,14 +65,20 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
       | TyAlias =>
         ty_alias(
           TPat.empty_hole(),
-          Typ.unknown(TypeProvenance.hole(EmptyHole)),
+          Typ.unknown(Grammar.UnitGrammar.TypeProvenance.hole(EmptyHole)),
           empty_hole(),
         )
       | Use =>
-        use(Typ.unknown(TypeProvenance.hole(EmptyHole)), empty_hole())
+        use(
+          Typ.unknown(Grammar.UnitGrammar.TypeProvenance.hole(EmptyHole)),
+          empty_hole(),
+        )
       | Ap => ap(Forward, empty_hole(), empty_hole())
       | TypAp =>
-        typ_ap(empty_hole(), Typ.unknown(TypeProvenance.hole(EmptyHole)))
+        typ_ap(
+          empty_hole(),
+          Typ.unknown(Grammar.UnitGrammar.TypeProvenance.hole(EmptyHole)),
+        )
       | DeferredAp => deferred_ap(empty_hole(), [empty_hole()])
       | If => if_(empty_hole(), empty_hole(), empty_hole())
       | Seq => seq(empty_hole(), empty_hole())
@@ -79,13 +86,8 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
       | HintedTest => hinted_test(empty_hole(), empty_hole())
       | Filter =>
         filter(StepperFilter.residue(0, (Step, One)), empty_hole())
-      | Closure =>
-        module M = {
-          include VarBstMap.Ordered;
-        };
-        closure(Environment.empty, empty_hole());
+      | Closure => closure(Environment.empty, empty_hole())
       | Parens => parens(empty_hole())
-      | Probe => probe(empty_hole(), Probe.empty)
       | Cons => cons(empty_hole(), empty_hole())
       | UnOp(op) => un_op(op, empty_hole())
       | BinOp(op) => bin_op(op, empty_hole(), empty_hole())
@@ -93,6 +95,16 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
       | Match => match(empty_hole(), [])
       | Asc => asc(empty_hole(), Typ.string())
       | ListConcat => list_concat(empty_hole(), empty_hole())
+      | Projector =>
+        projector(
+          {
+            kind: Fold,
+            model: "",
+          },
+          empty_hole(),
+        )
+      | Module => module_([Mod.empty_hole()])
+      | ModuleExp => module_exp(MPat.var("M"), empty_hole(), empty_hole())
       }
     )
   );
@@ -119,17 +131,25 @@ let sample_pattern = (cls_pat: Pat.cls): Grammar.UnitGrammar.pat => {
       | Label => label("label")
       | TupLabel => tup_label(label("label"), empty_hole())
       | Parens => parens(empty_hole())
-      | Probe => probe(empty_hole(), Probe.empty)
-      | Ap => ap(empty_hole(), empty_hole())
+      | ApCons => ap(constructor("A", None), empty_hole())
+      | ApFunc => ap(empty_hole(), empty_hole())
       | Asc => asc(empty_hole(), Typ.string())
       | Wild => wild()
       | ExplicitNonlabel => explicit_non_label()
+      | Projector =>
+        projector(
+          {
+            kind: Fold,
+            model: "",
+          },
+          empty_hole(),
+        )
       }
     )
   );
 };
 
-let sample_prov = (cls_prov: Prov.cls): Grammar.UnitGrammar.typ_prov => {
+let sample_prov = (cls_prov: Language.Prov.cls): Grammar.UnitGrammar.typ_prov => {
   Grammar.UnitGrammar.(
     TypeProvenance.(
       Typ.(
@@ -161,6 +181,16 @@ let sample_type = (cls_typ: Typ.cls): Grammar.UnitGrammar.typ => {
       Typ.(
         switch (cls_typ) {
         | Unknown(p) => unknown(sample_prov(p))
+        | DrvQuoteTy => drv_typ(DrvSort.Jdmt)
+        | Projector =>
+          projector(
+            {
+              kind: Fold,
+              model: "",
+            },
+            empty_hole(),
+          )
+        | Sig => assert(false)
         | Atom(Bool) => bool()
         | Atom(Int) => int()
         | Atom(SInt) => sint()
@@ -226,13 +256,18 @@ let tests = (
         let cls_testable =
           testable(Fmt.using(Exp.show_cls, Fmt.string), Exp.equal_cls);
         List.iter(
-          cls =>
-            check(
-              cls_testable,
-              Exp.show_cls(cls) ++ " Equivalency",
-              cls,
-              Exp.cls_of_term(sample_expression(cls).term),
-            ),
+          (cls: Exp.cls) =>
+            switch (cls) {
+            | Projector // Excluding projectors from cls
+            | Parens => () // Parens and projectors are transparent (return inner cls)
+            | _ =>
+              check(
+                cls_testable,
+                Exp.show_cls(cls) ++ " Equivalency",
+                cls,
+                Exp.cls_of_term(sample_expression(cls).term),
+              )
+            },
           exp_classes,
         );
       },
@@ -266,7 +301,8 @@ let tests = (
         List.iter(
           (cls: Typ.cls) => {
             switch (cls) {
-            | Constructor => ()
+            | Constructor
+            | Sig => ()
             | _ =>
               check(
                 cls_testable,

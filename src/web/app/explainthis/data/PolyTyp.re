@@ -2,25 +2,27 @@ open Haz3lcore;
 open Example;
 open ExplainThisForm;
 
-let _tpat = tpat("t_var");
-let _typ_arg = typ("ty_arg");
+let tpat = tpat("t_var");
+let typ_arg = typ("ty_arg");
 let poly_typ_coloring_ids =
     (~tpat_id: Id.t, ~tbody_id: Id.t): list((Id.t, Id.t)) => [
-  (Piece.id(_tpat), tpat_id),
-  (Piece.id(_typ_arg), tbody_id),
+  (Piece.id(tpat), tpat_id),
+  (Piece.id(typ_arg), tbody_id),
 ];
-let poly_typ: form = {
-  let explanation = "This poly type classifies polymorphic values varying over [*type variable*](%s) with [*instantiated type*](%s).";
-  {
-    id: PolyTyp,
-    syntactic_form: [mk_poly([[space(), _tpat, space()]]), _typ_arg],
-    expandable_id: Some((Piece.id(_tpat), [_typ_arg])),
-    explanation,
-    examples: [],
-  };
+let poly_typ_form = [mk_poly([[space(), tpat, space()]]), typ_arg];
+let poly_typ = (~tpat_id: Id.t, ~tbody_id: Id.t): form => {
+  id: PolyTyp,
+  syntactic_form: poly_typ_form,
+  colorings: poly_typ_coloring_ids(~tpat_id, ~tbody_id),
+  expandable_id: Some((Piece.id(tpat), [typ_arg])),
+  explanation:
+    Printf.sprintf(
+      "This poly type classifies polymorphic values varying over [*type variable*](%s) with [*instantiated type*](%s).",
+      Id.to_string(tpat_id),
+      Id.to_string(tbody_id),
+    ),
+  examples: [],
 };
 
-let poly: group = {
-  id: PolyTyp,
-  forms: [poly_typ],
-};
+let poly = (~tpat_id: Id.t, ~tbody_id: Id.t): group =>
+  singleton(poly_typ(~tpat_id, ~tbody_id));

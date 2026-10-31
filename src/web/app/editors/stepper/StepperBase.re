@@ -173,20 +173,9 @@ module rec StepKind: {
           AlgebriteStep(_),
           _,
         ) =>
-        model |> Updated.return_quiet
+        model |> Updated.raise_invalid_action
       }
     );
-  };
-
-  let can_undo = (a: action): bool => {
-    switch (a) {
-    | SingleStep(action) => SingleStep.can_undo(action)
-    | InductionStep(action) => InductionStep.can_undo(action)
-    | ForallStep(action) => ForallStep.can_undo(action)
-    | MissingStep(action) => MissingStep.Update.can_undo(action)
-    | AxiomStep(action) => AxiomStep.can_undo(action)
-    | AlgebriteStep(action) => AlgebriteStep.can_undo(action)
-    };
   };
 
   let rec calculate =
@@ -333,27 +322,56 @@ module rec StepKind: {
       (AlgebriteStep(m): model, h, e, v);
     };
 
-  let get_cursor_info = (~focus: focus, model: model) =>
+  let get_cursor_info = (~inject, ~focus: focus, model: model) =>
     Cursor.(
       switch (focus, model) {
       | (SingleStep(focus), SingleStep(model)) =>
-        let+ focus_info = SingleStep.get_cursor_info(~focus, model);
+        let+ focus_info =
+          SingleStep.get_cursor_info(
+            ~inject=x => inject(SingleStep(x): action),
+            ~focus,
+            model,
+          );
         (SingleStep(focus_info): action);
       | (InductionStep(focus), InductionStep(model)) =>
-        let+ focus_info = InductionStep.get_cursor_info(~focus, model);
+        let+ focus_info =
+          InductionStep.get_cursor_info(
+            ~inject=x => inject(InductionStep(x): action),
+            ~focus,
+            model,
+          );
         (InductionStep(focus_info): action);
       | (ForallStep(focus), ForallStep(model)) =>
-        let+ focus_info = ForallStep.get_cursor_info(~focus, model);
+        let+ focus_info =
+          ForallStep.get_cursor_info(
+            ~inject=x => inject(ForallStep(x): action),
+            ~focus,
+            model,
+          );
         (ForallStep(focus_info): action);
       | (MissingStep(selection), MissingStep(model)) =>
         let+ focus_info =
-          MissingStep.Selection.get_cursor_info(~selection, model);
+          MissingStep.Selection.get_cursor_info(
+            ~inject=x => inject(MissingStep(x): action),
+            ~selection,
+            model,
+          );
         (MissingStep(focus_info): action);
       | (AxiomStep(focus), AxiomStep(model)) =>
-        let+ focus_info = AxiomStep.get_cursor_info(~focus, model);
+        let+ focus_info =
+          AxiomStep.get_cursor_info(
+            ~inject=x => inject(AxiomStep(x): action),
+            ~focus,
+            model,
+          );
         (AxiomStep(focus_info): action);
       | (AlgebriteStep(focus), AlgebriteStep(model)) =>
-        let+ focus_info = AlgebriteStep.get_cursor_info(~focus, model);
+        let+ focus_info =
+          AlgebriteStep.get_cursor_info(
+            ~inject=x => inject(AlgebriteStep(x): action),
+            ~focus,
+            model,
+          );
         (AlgebriteStep(focus_info): action);
       | (
           SingleStep(_) | InductionStep(_) | ForallStep(_) | MissingStep(_) |
@@ -363,36 +381,6 @@ module rec StepKind: {
         ) => Cursor.empty
       }
     );
-
-  let handle_key_event =
-      (~focus: focus, ~event: Key.t, model: model): option(action) =>
-    switch (focus, model) {
-    | (SingleStep(focus), SingleStep(model)) =>
-      SingleStep.handle_key_event(~focus, ~event, model)
-      |> Option.map((x): action => SingleStep(x))
-    | (InductionStep(focus), InductionStep(model)) =>
-      InductionStep.handle_key_event(~focus, ~event, model)
-      |> Option.map((x): action => InductionStep(x))
-    | (ForallStep(focus), ForallStep(model)) =>
-      ForallStep.handle_key_event(~focus, ~event, model)
-      |> Option.map((x): action => ForallStep(x))
-    | (MissingStep(selection), MissingStep(model)) =>
-      MissingStep.Selection.handle_key_event(~selection, ~event, ~model)
-      |> Option.map((x): action => MissingStep(x))
-    | (AxiomStep(focus), AxiomStep(model)) =>
-      AxiomStep.handle_key_event(~focus, ~event, model)
-      |> Option.map((x): action => AxiomStep(x))
-    | (AlgebriteStep(focus), AlgebriteStep(model)) =>
-      AlgebriteStep.handle_key_event(~focus, ~event, model)
-      |> Option.map((x): action => AlgebriteStep(x))
-    | (
-        SingleStep(_) | InductionStep(_) | ForallStep(_) | MissingStep(_) |
-        AxiomStep(_) |
-        AlgebriteStep(_),
-        _,
-      ) =>
-      None
-    };
 
   let view_content =
       (
@@ -632,7 +620,7 @@ and Stepper: {
       switch (action, model.step_kind, model.next_step) {
       | (EditorAction(ea), _, _) =>
         switch (model.editor) {
-        | Calc.Pending => model |> return_quiet
+        | Calc.Pending => model |> raise_invalid_action
         | Calc.Calculated(editor) =>
           let* new_editor =
             CodeSelectable.Update.update(~settings, ea, editor);
@@ -647,7 +635,7 @@ and Stepper: {
           ...model,
           next_step: Some(new_next_step),
         };
-      | (NextStep(_), _, None) => model |> return_quiet
+      | (NextStep(_), _, None) => model |> raise_invalid_action
       | (RemoveStep, _, _) =>
         {
           ...model,
@@ -675,23 +663,23 @@ and Stepper: {
               }),
           }
           |> return
-        | None => model |> return_quiet
+        | None => model |> raise_invalid_action
         };
-      | (StepForward(_), _, _) => model |> return_quiet
+      | (StepForward(_), _, _) => model |> raise_invalid_action
       | (AddInduction(exp), MissingStep(_), _) =>
         {
           ...model,
           step_kind: InductionStep(InductionStep.init(~exp?, ())),
         }
         |> return
-      | (AddInduction(_), _, _) => model |> return_quiet
+      | (AddInduction(_), _, _) => model |> raise_invalid_action
       | (AddForall, MissingStep(_), _) =>
         {
           ...model,
           step_kind: ForallStep(ForallStep.init(init)),
         }
         |> return
-      | (AddForall, _, _) => model |> return_quiet
+      | (AddForall, _, _) => model |> raise_invalid_action
       | (
           AddAxiomStep(name, at_idx, at_exp, direction, equality),
           MissingStep(_),
@@ -710,7 +698,7 @@ and Stepper: {
             }),
         }
         |> return
-      | (AddAxiomStep(_, _, _, _, _), _, _) => model |> return_quiet
+      | (AddAxiomStep(_, _, _, _, _), _, _) => model |> raise_invalid_action
       | (AddAlgebriteStep(at_idx, at_exp, with_exp), MissingStep(_), _) =>
         {
           ...model,
@@ -723,7 +711,7 @@ and Stepper: {
             }),
         }
         |> return
-      | (AddAlgebriteStep(_, _, _), _, _) => model |> return_quiet
+      | (AddAlgebriteStep(_, _, _), _, _) => model |> raise_invalid_action
       | (StepKindAction(sk_action), _, _) =>
         let* new_step_kind =
           StepKind.update(~settings, sk_action, model.step_kind);
@@ -733,20 +721,6 @@ and Stepper: {
         };
       }
     );
-  };
-
-  let rec can_undo = (a: step_action): bool => {
-    switch (a) {
-    | EditorAction(action) => CodeSelectable.Update.can_undo(action)
-    | NextStep(next) => can_undo(next)
-    | RemoveStep => true
-    | StepForward(_) => true
-    | AddInduction(_) => true
-    | AddForall => true
-    | AddAxiomStep(_) => true
-    | AddAlgebriteStep(_) => true
-    | StepKindAction(action) => StepKind.can_undo(action)
-    };
   };
 
   let rec calculate =
@@ -773,7 +747,7 @@ and Stepper: {
         and.calc expr = expr
         and.calc _ctx = ctx
         and.calc _ana = ana;
-        expr |> CodeWithStatics.Model.mk_from_exp(~settings);
+        expr |> CodeWithStatics.Model.mk_from_exp(~settings, ~root=Exp);
       };
     let info_map =
       info_map
@@ -827,12 +801,20 @@ and Stepper: {
         };
       };
 
-    // TODO: Make editor calculation more incremental
+    /* re-analyze a step's editor only when it, or what it shows, changed:
+       every step re-analyzed on every pass made each click cost the whole
+       trace's statics, several times over */
+    let is_edited =
+      Calc.is_new(editor)
+      || Calc.is_new(expr)
+      || Calc.is_new(settings)
+      || Calc.is_new(ctx)
+      || Calc.is_new(ana);
     let editor =
       CodeSelectable.Update.calculate(
         ~is_dynamic_term=true,
         ~settings=Calc.get_value(settings),
-        ~is_edited=true,
+        ~is_edited,
         ~ctx=Calc.get_value(ctx) |> SemanticCtx.get_ctx,
         ~dynamics=Dynamics.Map.empty,
         ~ana=Calc.get_value(ana),
@@ -857,47 +839,37 @@ and Stepper: {
   };
 
   let rec get_cursor_info =
-          (~focus: step_focus, model: step_model): Cursor.cursor(step_action) => {
+          (~inject, ~focus: step_focus, model: step_model)
+          : Cursor.cursor(step_action) => {
     Cursor.(
       switch (focus, model.step_kind, model.next_step) {
       | (StepKindFocus(sk), skm, _) =>
-        let+ ci = StepKind.get_cursor_info(~focus=sk, skm);
+        let+ ci =
+          StepKind.get_cursor_info(
+            ~inject=x => inject(StepKindAction(x)),
+            ~focus=sk,
+            skm,
+          );
         StepKindAction(ci);
       | (Here(a), _, _) =>
         let+ ci =
           StepperEditor.Selection.get_cursor_info(
+            ~inject=x => inject(EditorAction(x)),
             ~selection=a,
             model.editor |> Calc.get_saved_exc(~print="Step editor selection"),
           );
         EditorAction(ci);
       | (Next(a), _, Some(next_step)) =>
-        let+ ci = get_cursor_info(~focus=a, next_step);
+        let+ ci =
+          get_cursor_info(
+            ~inject=x => inject(NextStep(x): action),
+            ~focus=a,
+            next_step,
+          );
         NextStep(ci);
       | (Next(_), _, None) => Cursor.empty
       }
     );
-  };
-
-  let rec handle_key_event =
-          (~focus: step_focus, ~event: Key.t, model: step_model)
-          : option(step_action) => {
-    switch (focus, model.step_kind, model.next_step) {
-    | (StepKindFocus(sk), skm, _) =>
-      StepKind.handle_key_event(~focus=sk, ~event, skm)
-      |> Option.map((x): step_action => StepKindAction(x))
-    | (Here(a), _, _) =>
-      StepperEditor.Selection.handle_key_event(
-        ~selection=a,
-        model.editor |> Calc.get_saved_exc(~print="Step editor selection"),
-        event,
-      )
-      |> Option.map((x): step_action => EditorAction(x))
-    | (Next(a), _, Some(next_step)) =>
-      next_step
-      |> handle_key_event(~focus=a, ~event)
-      |> Option.map((x): step_action => NextStep(x))
-    | _ => None
-    };
   };
 
   let rec view_step =

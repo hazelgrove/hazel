@@ -17,6 +17,7 @@ module Model = {
       editor,
       statics: CachedStatics.empty,
       dynamics: Language.Dynamics.Map.empty,
+      context_menu: None,
     },
     result: EvalResult.Model.init,
   };
@@ -31,13 +32,16 @@ module Model = {
     result: model.result |> EvalResult.Model.persist,
   };
 
-  let unpersist = (~settings as _, {editor, result}: persistent): t => {
-    editor: {
-      editor: editor |> PersistentZipper.unpersist |> Editor.Model.mk,
-      statics: CachedStatics.empty,
-      dynamics: Language.Dynamics.Map.empty,
-    },
+  let unpersist = (~settings as _=?, {editor, result}: persistent): t => {
+    editor: CodeEditable.Model.unpersist(editor),
     result: EvalResult.Model.unpersist(result),
+  };
+
+  /* A cell holding a slide's stored source, with an un-run result.
+     Slide sources are text-backed zippers (see PersistentZipper). */
+  let from_persistent_zipper = (~root, zipper: PersistentZipper.t): persistent => {
+    editor: zipper |> Editor.Model.mk_persistent(~root),
+    result: EvalResult.Model.init |> EvalResult.Model.persist,
   };
 
   let to_string = (model: t) => model.editor |> CodeEditable.Model.to_string;
@@ -51,13 +55,6 @@ module Update = {
     | MainEditor(CodeEditable.Update.t)
     | ResultAction(EvalResult.Update.t);
 
-  let can_undo = (action: t) => {
-    switch (action) {
-    | MainEditor(action) => CodeEditable.Update.can_undo(action)
-    | ResultAction(action) => EvalResult.Update.can_undo(action)
-    };
-  };
-
   let update = (~settings, action, model: Model.t) => {
     switch (action) {
     | MainEditor(action) =>
@@ -68,7 +65,7 @@ module Update = {
         editor,
       };
     | ResultAction(action) =>
-      let* result =
+      let updated =
         EvalResult.Update.update(
           ~settings={
             ...settings,
@@ -80,9 +77,18 @@ module Update = {
           action,
           model.result,
         );
+      /* If the editor has pending_probe_cursor, force recalculation so
+         resolve_pending_probe_cursor can run with the new dynamics */
+      let needs_recalc =
+        model.editor.editor.state.zipper.refractors.pending_probe_cursor
+        != None;
       {
-        ...model,
-        result,
+        ...updated,
+        recalculate: updated.recalculate || needs_recalc,
+        model: {
+          ...model,
+          result: updated.model,
+        },
       };
     };
   };
@@ -90,21 +96,31 @@ module Update = {
   let calculate =
       (
         ~settings,
+        ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
         ~is_edited,
+        ~statics_mode=StaticsMode.Normal,
         ~queue_worker,
         ~stitch,
+        ~ana=?,
         {editor, result}: Model.t,
       )
       : Model.t => {
+    /* First pass: calculate editor with current dynamics (may be stale) */
     let editor =
       CodeEditable.Update.calculate(
         ~settings,
+        ~autoprobe_mode,
         ~is_edited,
+        ~statics_mode,
         ~stitch,
+        ~ana?,
         ~dynamics=EvalResult.Model.dynamics(result),
         ~is_dynamic_term=false,
         editor,
       );
+    /* Save probe results reference before result calculation */
+    let probes_before = EvalResult.Model.probe_results(result);
+    /* Calculate result (may produce new dynamics from worker) */
     let result =
       EvalResult.Update.calculate(
         ~settings={
@@ -116,6 +132,39 @@ module Update = {
         editor |> CodeEditable.Model.get_statics,
         result,
       );
+    /* Detect if dynamics changed (ensures cursor aligns with render-time dynamics).
+     * Compare inner maps, not Option wrappers (Option.map creates new Some each call) */
+    let probes_after = EvalResult.Model.probe_results(result);
+    let dynamics_changed =
+      switch (probes_before, probes_after) {
+      | (None, None) => false
+      | (Some(a), Some(b)) => a !== b
+      | _ => true
+      };
+    /* Second pass: if there's a pending focus, pending_probe_cursor waiting
+       for dynamics, or dynamics changed since the first pass */
+    let has_pending_focus =
+      editor.editor.state.zipper.refractors.sample_focus.pending_focus != None;
+    let has_pending_cursor =
+      editor.editor.state.zipper.refractors.pending_probe_cursor != None;
+    let needs_second_pass =
+      has_pending_focus || has_pending_cursor || dynamics_changed;
+    let editor =
+      if (needs_second_pass) {
+        /* Pass autoprobe_mode to second pass to avoid clear_autoprobe removing the probe */
+        CodeEditable.Update.calculate(
+          ~settings,
+          ~autoprobe_mode,
+          ~is_edited=false, /* Not an edit, just resolving pending focus/cursor */
+          ~stitch,
+          ~ana?,
+          ~dynamics=EvalResult.Model.dynamics(result),
+          ~is_dynamic_term=false,
+          editor,
+        );
+      } else {
+        editor;
+      };
     {
       editor,
       result,
@@ -130,32 +179,26 @@ module Selection = {
     | MainEditor
     | Result(EvalResult.Selection.t);
 
-  let get_cursor_info = (~selection, model: Model.t): cursor(Update.t) => {
+  let get_cursor_info =
+      (~inject: Update.t => Ui_effect.t(unit), ~selection, model: Model.t)
+      : cursor(Update.t) => {
     switch (selection) {
     | MainEditor =>
       let+ ci =
-        CodeEditable.Selection.get_cursor_info(~selection=(), model.editor);
+        CodeEditable.Selection.get_cursor_info(
+          ~inject=a => inject(MainEditor(a)),
+          ~selection=(),
+          model.editor,
+        );
       Update.MainEditor(ci);
     | Result(selection) =>
       let+ ci =
-        EvalResult.Selection.get_cursor_info(~selection, model.result);
+        EvalResult.Selection.get_cursor_info(
+          ~inject=a => inject(ResultAction(a)),
+          ~selection,
+          model.result,
+        );
       Update.ResultAction(ci);
-    };
-  };
-
-  let handle_key_event =
-      (~selection, ~event, model: Model.t): option(Update.t) => {
-    switch (selection) {
-    | MainEditor =>
-      CodeEditable.Selection.handle_key_event(
-        ~selection=(),
-        model.editor,
-        event,
-      )
-      |> Option.map(x => Update.MainEditor(x))
-    | Result(selection) =>
-      EvalResult.Selection.handle_key_event(~selection, model.result, ~event)
-      |> Option.map(x => Update.ResultAction(x))
     };
   };
 
@@ -178,6 +221,9 @@ module View = {
         ~caption: option(Node.t)=?,
         ~result_kind=?,
         ~locked=false,
+        ~lines=false,
+        /* opt out for cells that are not the viewport-culling scope */
+        ~cull=true,
         model: Model.t,
       ) => {
     let (footer, overlays) =
@@ -222,12 +268,22 @@ module View = {
               ? _ => Ui_effect.Ignore
               : fun
                 | MakeActive => signal(MakeActive(MainEditor)),
-          ~inject=
+          ~edit_mode=
             locked
-              ? _ => Ui_effect.Ignore
-              : (action => inject(MainEditor(action))),
-          ~selected=selected == Some(MainEditor),
+              ? EditMode.ReadOnly
+              : Editable({
+                  inject: action => inject(MainEditor(action)),
+                  escape: _ => Ui_effect.Ignore,
+                  take_focus: _ => Ui_effect.Ignore,
+                  focus: selected == Some(MainEditor) ? Some() : None,
+                }),
           ~overlays=overlays(model.editor.editor),
+          ~lines,
+          ~cull,
+          ~dynamics=EvalResult.Model.dynamics(model.result),
+          ~predicted_reuse=EvalResult.Model.predicted_reuse(model.result),
+          ~pending_eval_ids=EvalResult.Model.pending_eval_ids(model.result),
+          ~show_active_eval=EvalResult.Model.eval_is_pending(model.result),
           model.editor,
         ),
       ]

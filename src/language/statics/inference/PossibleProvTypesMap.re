@@ -16,6 +16,8 @@ module TypInfo: TermInfo with type t := Typ.t = {
     switch (typ |> Typ.term_of) {
     | Unknown(p) when Prov.is_identified(p) && include_prov(p) => [p]
     | Unknown(_) => []
+    | DrvQuoteTy(_)
+    | Sig(_)
     | Atom(_) => []
     | Arrow(t1, t2) => provs_in_term(t1) @ provs_in_term(t2)
     | Prod(args) => List.map(t => provs_in_term(t), args) |> List.flatten
@@ -23,6 +25,7 @@ module TypInfo: TermInfo with type t := Typ.t = {
     | TupLabel(label, arg) => provs_in_term(label) @ provs_in_term(arg)
     | List(elt) => provs_in_term(elt)
     | Sum(_) => []
+    | Projector(_, term)
     | Parens(term) => provs_in_term(term)
     | Rec(_, ty) => provs_in_term(ty)
     | Poly(_, ty) => provs_in_term(ty)
@@ -38,7 +41,7 @@ module TypInfo: TermInfo with type t := Typ.t = {
 module TPatInfo: TermInfo with type t := TPat.t = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t = TPat.t;
-  let rec provs_in_term = (include_prov: Prov.t => bool, tpat: t) => {
+  let provs_in_term = (include_prov: Prov.t => bool, tpat: t) => {
     switch (tpat |> IdTagged.term_of) {
     | Unknown(p) when Prov.is_identified(p) && include_prov(p) => [p]
     | Unknown(_) => []

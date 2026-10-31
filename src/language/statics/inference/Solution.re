@@ -11,7 +11,7 @@ module type SolutionBase = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type term;
   [@deriving (show({with_path: false}), sexp, yojson)]
-  type t = Grammar.Annotated.t(term, IdTagged.IdTag.t);
+  type t = Annotated.t(term, IdTagged.IdTag.t);
 
   let term_of: t => term;
   let temp: term => t;
@@ -49,7 +49,7 @@ module TPatSolution: {
     | Var(string)
     | Multi(list(t))
   [@deriving (show({with_path: false}), sexp, yojson)]
-  and t = Grammar.Annotated.t(term, IdTagged.IdTag.t);
+  and t = Annotated.t(term, IdTagged.IdTag.t);
   include
     SolutionBase with module SolType = TPat with type term := term with
       type t := t;
@@ -60,7 +60,7 @@ module TPatSolution: {
     | Unknown(Prov.t)
     | Var(string)
     | Multi(list(t))
-  and t = Grammar.Annotated.t(term, IdTagged.IdTag.t);
+  and t = Annotated.t(term, IdTagged.IdTag.t);
 
   let term_of = IdTagged.term_of;
   let temp = IdTagged.temp;
@@ -162,6 +162,8 @@ module TypSolution: {
   type term =
     | Unknown(Prov.t)
     | Atom(Atom.cls)
+    | DrvQuoteTy(DrvSort.t)
+    | Sig(list(TermBase.Sig.t))
     | List(t)
     | Arrow(t, t)
     | Sum(ConstructorMap.t(Typ.t))
@@ -177,7 +179,7 @@ module TypSolution: {
     | ProdExtension(t, t)
     | Multi(list(t))
   [@deriving (show({with_path: false}), sexp, yojson)]
-  and t = Grammar.Annotated.t(term, IdTagged.IdTag.t);
+  and t = Annotated.t(term, IdTagged.IdTag.t);
   include
     SolutionBase with module SolType = Typ with type term := term with
       type t := t;
@@ -199,6 +201,8 @@ module TypSolution: {
   type term =
     | Unknown(Prov.t)
     | Atom(Atom.cls)
+    | DrvQuoteTy(DrvSort.t)
+    | Sig(list(TermBase.Sig.t))
     | List(t)
     | Arrow(t, t)
     | Sum(ConstructorMap.t(Typ.t))
@@ -213,7 +217,7 @@ module TypSolution: {
     | ProdProjection(t, t)
     | ProdExtension(t, t)
     | Multi(list(t))
-  and t = Grammar.Annotated.t(term, IdTagged.IdTag.t);
+  and t = Annotated.t(term, IdTagged.IdTag.t);
 
   module Set = PossibleSolutionSet.Make(Typ);
 
@@ -226,6 +230,8 @@ module TypSolution: {
     (
       switch (unwrapped_sol) {
       | Unknown(p) => Unknown(p)
+      | DrvQuoteTy(s) => DrvQuoteTy(s)
+      | Sig(s) => Sig(s)
       | Atom(a) => Atom(a)
       | Arrow(s1, s2) => Arrow(to_term(s1), to_term(s2))
       | Multi(_) => Unknown(Hole(EmptyHole) |> Prov.anonymous)
@@ -252,6 +258,8 @@ module TypSolution: {
     switch (sol |> term_of) {
     | Unknown(p) when Prov.is_identified(p) => [p]
     | Unknown(_) => []
+    | DrvQuoteTy(_)
+    | Sig(_)
     | Atom(_) => []
     | ProdExtension(t1, t2) => all_provs_of(t1) @ all_provs_of(t2)
     | ProdProjection(t1, t2) => all_provs_of(t1) @ all_provs_of(t2)
@@ -277,6 +285,8 @@ module TypSolution: {
     switch (unwrapped_sol) {
     | Unknown(_)
     | Multi(_) => Unknown(Hole(EmptyHole) |> Prov.anonymous) |> rewrap
+    | DrvQuoteTy(_)
+    | Sig(_)
     | Atom(_)
     | Sum(_)
     | List(_)
@@ -298,6 +308,8 @@ module TypSolution: {
     let (unwrapped_typ, rewrap): (TermBase.typ_term, term => t) =
       IdTagged.unwrap(typ);
     switch (unwrapped_typ) {
+    | DrvQuoteTy(s) => DrvQuoteTy(s) |> rewrap
+    | Sig(s) => Sig(s) |> rewrap
     | Atom(t) => Atom(t) |> rewrap
     | Unknown(u) => Unknown(u) |> rewrap
     | Sum(s) => Sum(s) |> rewrap
@@ -312,6 +324,7 @@ module TypSolution: {
     | Label(s) => Label(s) |> rewrap
     | TupLabel(l, t) => TupLabel(of_sol_term(l), of_sol_term(t)) |> rewrap
     | Var(v) => Var(v) |> rewrap
+    | Projector(_, term)
     | Parens(term) => of_sol_term(term)
     | Arrow(t1, t2) => Arrow(of_sol_term(t1), of_sol_term(t2)) |> rewrap
     | ProdProjection(t1, t2) =>
@@ -336,6 +349,8 @@ module TypSolution: {
     | ProdProjection(ty1, ty2)
     | Arrow(ty1, ty2) =>
       has_multiple_solutions(ty1) || has_multiple_solutions(ty2)
+    | DrvQuoteTy(_)
+    | Sig(_)
     | Atom(_) => false
     | Var(_) => false
     | Unknown(_) => false
@@ -389,6 +404,8 @@ module TypSolution: {
         t1 => List.map(t2 => {Arrow(t1, t2) |> Typ.temp}, t2_tys),
         t1_tys,
       );
+    | DrvQuoteTy(s) => [DrvQuoteTy(s) |> Typ.temp]
+    | Sig(s) => [Sig(s) |> Typ.temp]
     | Atom(a) => [Atom(a) |> Typ.temp]
     | Var(v) => [Var(v) |> Typ.temp]
     | Unknown(p) => [Unknown(p) |> Typ.temp]
@@ -462,6 +479,8 @@ module TypSolution: {
     | Multi(ss) =>
       let (ss', changed) = fold_solutions(ss);
       (Multi(List.rev(ss')) |> rewrap, changed);
+    | DrvQuoteTy(_)
+    | Sig(_)
     | Atom(_) => (sol, false)
     | Sum(_) => (sol, false)
     | Var(_) => (sol, false)
@@ -512,6 +531,8 @@ module TypSolution: {
     | Multi(ss) =>
       let (ss', changed) = fold_solutions(ss);
       (Multi(List.rev(ss')) |> rewrap, changed);
+    | DrvQuoteTy(_)
+    | Sig(_)
     | Atom(_)
     | Sum(_)
     | Var(_)
@@ -573,9 +594,7 @@ module TypSolution: {
     | (Unknown({term: Hole(CycleHole), _}) as s, t) =>
       Multi([s |> rewrap_sol, of_sol_term(t |> rewrap_typ)]) |> temp
     | (Unknown(p), t) when !Prov.is_identified(p) =>
-      print_endline("beans");
-      print_endline(typ |> Typ.rep_id |> Uuidm.to_string);
-      of_sol_term(t |> rewrap_typ);
+      of_sol_term(t |> rewrap_typ)
     | (s, Unknown(p)) when !Prov.is_identified(p) => s |> rewrap_sol
     | (Unknown(_) as s, _) => s |> rewrap_sol
     | (_, Unknown(_) as t) => of_sol_term(t |> rewrap_typ)
@@ -627,6 +646,8 @@ module TypSolution: {
       |> rewrap_sol
     | (Multi(ss), t) =>
       Multi(ss @ [of_sol_term(t |> rewrap_typ)]) |> rewrap_sol // TODO: compress possibilities
+    | (DrvQuoteTy(_) as s, t)
+    | (Sig(_) as s, t)
     | (Atom(_) as s, t)
     | (List(_) as s, t)
     | (ExplicitNonlabel as s, t)

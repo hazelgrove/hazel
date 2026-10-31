@@ -5,6 +5,19 @@ open Bonsai.Let_syntax;
 
 let scroll_to_caret = ref(true);
 
+/* Per-slide scroll memory for tutorial mode. Each slide remembers where the
+   user last left it; revisiting a slide restores that scroll position, while
+   a slide that's never been scrolled opens at the top. */
+let slide_scrolls: ref(list((int, float))) = ref([]);
+let pending_scroll_restore: ref(option(float)) = ref(None);
+
+/* The current tutorial slide index, if the app is in tutorial mode. */
+let tutorial_slide = (m: CrashHandling.Model.t): option(int) =>
+  switch (m.model.current.current.editors) {
+  | Editors.Model.Tutorial(tm) => Some(tm.current)
+  | _ => None
+  };
+
 let restart_caret_animation = () =>
   // necessary to trigger reflow
   // <https://css-tricks.com/restart-css-animation/>
@@ -17,51 +30,84 @@ let restart_caret_animation = () =>
   | _ => ()
   };
 
+/* Seed the culling range on the first frame it's needed, so culling activates
+   on load rather than only after the first scroll. Reads the DOM only while
+   visible_rows is None, so it adds no per-frame layout. */
+let seed_visible_rows =
+    (model: CrashHandling.Model.t, ~dispatch: Page.Update.t => unit): unit => {
+  let page = model.model.current.current;
+  let needed =
+    Editors.Model.supports_viewport_culling(page.editors)
+    && page.globals.settings.autoprobe_mode != Haz3lcore.AutoProbe.Off
+    && Option.is_none(page.globals.visible_rows);
+  if (needed) {
+    switch (JsUtil.code_viewport_geometry()) {
+    | None => ()
+    | Some((scroll_top, client_height)) =>
+      dispatch(
+        Page.Update.Globals(
+          UpdateVisibleRows(
+            Globals.VisibleRows.compute(
+              ~scroll_top,
+              ~client_height,
+              ~row_height=page.globals.font_metrics.row_height,
+              (),
+            ),
+          ),
+        ),
+      )
+    };
+  };
+};
+
 let apply =
     (
-      model: History.Model.t,
-      action: History.Update.t,
+      model: CrashHandling.Model.t,
+      action: CrashHandling.Update.t,
       ~schedule_action,
       ~schedule_autosave,
     )
-    : History.Model.t => {
+    : CrashHandling.Model.t => {
   restart_caret_animation();
 
   /* This function is split into two phases, update and calculate.
      The intention is that eventually, the calculate phase will be
      done automatically by incremental calculation. */
   // ---------- UPDATE PHASE ----------
-  let updated: Updated.t(History.Model.t) =
-    try(
-      History.Update.update(
-        ~import_log=Log.import,
-        ~get_log_and=Log.get_and,
-        ~schedule_action,
-        action,
-        model,
-      )
-    ) {
-    | Haz3lcore.Action.Failure.Exception(t) =>
-      Printf.printf(
-        "ERROR: Action.Failure: %s\n",
-        t |> Haz3lcore.Action.Failure.show,
-      );
-      model |> Updated.return_quiet;
-    | exc =>
-      Printf.printf(
-        "ERROR: Exception during apply: %s\n",
-        Printexc.to_string(exc),
-      );
-      model |> Updated.return_quiet;
-    };
+  let updated: Updated.t(CrashHandling.Model.t) =
+    CrashHandling.Update.update(
+      ~import_log=Log.import,
+      ~get_log_and=Log.get_and,
+      ~schedule_action,
+      action,
+      model,
+    );
+  /* which actions count as edits (each one costs a statics/eval recompute):
+     the perf journal names them */
+  if (updated.is_edit) {
+    /* the action's constructor path, two levels deep, off its sexp */
+    let rec head = (depth: int, sx: Sexplib.Sexp.t): string =>
+      switch (sx) {
+      | Sexplib.Sexp.Atom(a) => a
+      | Sexplib.Sexp.List([Sexplib.Sexp.Atom(a), inner, ..._]) when depth > 0 =>
+        a ++ "/" ++ head(depth - 1, inner)
+      | Sexplib.Sexp.List([Sexplib.Sexp.Atom(a), ..._]) => a
+      | _ => "?"
+      };
+    Util.PerfTimer.record(
+      "edit-action/" ++ head(2, CrashHandling.Update.sexp_of_t(action)),
+      0.,
+    );
+  };
   // ---------- CALCULATE PHASE ----------
   let model' =
-    updated.model
-    |> History.Update.calculate(
-         ~schedule_action,
-         ~is_edited=updated.is_edit,
-         ~dynamics=true,
-       );
+    CrashHandling.Update.calculate(
+      ~schedule_action,
+      ~is_edited=updated.is_edit,
+      ~dynamics=true,
+      model,
+      updated.model,
+    );
 
   if (updated.is_edit) {
     schedule_autosave(
@@ -76,18 +122,41 @@ let apply =
       ),
     );
   };
-  if (updated.scroll_active) {
-    scroll_to_caret := true;
+  /* Runs before the re-render, so caret_in_view sees the layout the user is
+     looking at, not the one this action is about to make. */
+  switch (updated.scroll) {
+  | Updated.Always => scroll_to_caret := true
+  | IfCaretVisible when JsUtil.caret_in_view() => scroll_to_caret := true
+  | IfCaretVisible
+  | Never => ()
+  };
+  /* When the tutorial slide changes, stash the outgoing slide's scroll
+     position and queue a restore of the incoming slide's saved position
+     (the top, for slides that have never been scrolled). The restore takes
+     precedence over scroll-to-caret so a fresh slide opens at its prompt. */
+  switch (tutorial_slide(model), tutorial_slide(updated.model)) {
+  | (Some(prev), Some(next)) when prev != next =>
+    slide_scrolls :=
+      [
+        (prev, JsUtil.main_scroll_top()),
+        ...List.remove_assoc(prev, slide_scrolls^),
+      ];
+    pending_scroll_restore :=
+      Some(
+        List.assoc_opt(next, slide_scrolls^) |> Option.value(~default=0.),
+      );
+    scroll_to_caret := false;
+  | _ => ()
   };
   model';
 };
 
-let start = {
+let start = default_model => {
   let%sub save_scheduler = BonsaiUtil.Alarm.alarm;
   let%sub (app_model, app_inject) =
     Bonsai.state_machine1(
-      (module History.Model),
-      (module History.Update),
+      (module CrashHandling.Model),
+      (module CrashHandling.Update),
       ~apply_action=
         (~inject, ~schedule_event, input) => {
           let schedule_action = x => schedule_event(inject(x));
@@ -99,13 +168,7 @@ let start = {
             };
           apply(~schedule_action, ~schedule_autosave);
         },
-      ~default_model=
-        History.Model.init()
-        |> History.Update.calculate(
-             ~schedule_action=_ => (),
-             ~is_edited=true,
-             ~dynamics=false,
-           ),
+      ~default_model,
       save_scheduler,
     );
 
@@ -113,6 +176,22 @@ let start = {
   let save_effect =
     Bonsai.Value.map(~f=g => g(Page.Update.Save), app_inject);
   let%sub () = BonsaiUtil.Alarm.listen(save_scheduler, ~event=save_effect);
+
+  let replay_effect = {
+    let%map app_inject = app_inject
+    and model = app_model;
+    Ui_effect.Many(
+      model.model.replay_toggle
+        ? [app_inject(Page.Update.Globals(Log(NextLog)))] : [],
+    );
+  };
+
+  let%sub () =
+    Bonsai.Clock.every(
+      ~when_to_start_next_effect=`Wait_period_after_previous_effect_finishes_blocking,
+      Core.Time_ns.Span.of_sec(0.1),
+      replay_effect,
+    );
 
   // Update font metrics on resize
   let%sub size =
@@ -133,6 +212,10 @@ let start = {
       ~callback=
         app_inject
         |> Bonsai.Value.map(~f=(i, rect: BonsaiUtil.SizeObserver.Size.t) => {
+             JsUtil.set_css_custom_property(
+               "--row-height-px",
+               Printf.sprintf("%fpx", rect.height),
+             );
              i(
                Page.Update.Globals(
                  SetFontMetrics({
@@ -140,22 +223,41 @@ let start = {
                    col_width: rect.width,
                  }),
                ),
-             )
+             );
            }),
     );
 
   // Other Initialization
   let on_startup = (schedule_action, ()): unit => {
+    /* Identify non-dev builds in the page title */
+    if (!BuildMeta.is_clean_dev) {
+      Dom_html.document##.title := Js.string("hazel · " ++ BuildMeta.label);
+    };
     Os.is_mac :=
       Dom_html.window##.navigator##.platform##toUpperCase##indexOf(
         Js.string("MAC"),
       )
       >= 0;
-    NinjaKeys.initialize(Shortcut.options(schedule_action));
-    JsUtil.focus_clipboard_shim();
-    schedule_action(
-      Assistant(AssistantUpdate.ChatAction(FilterLoadingMessages)),
-    );
+    JsUtil.focus_page();
+    JsUtil.install_text_selection_guards();
+    Haz3lcore.FocusEffect.install_press_tracking();
+    /* Re-measure font metrics on zoom (DPR change). ResizeObserver
+     * doesn't fire on zoom because CSS-level dimensions don't change,
+     * but getBoundingClientRect returns different values due to
+     * device-pixel rounding at different zoom levels. */
+    JsUtil.on_dpr_change(() => {
+      let (col_width, row_height) = JsUtil.font_metrics_from_specimen();
+      schedule_action(
+        Page.Update.Globals(
+          SetFontMetrics({
+            row_height,
+            col_width,
+          }),
+        ),
+      );
+    });
+    // Sync log count from database
+    Log.sync_count();
   };
   let%sub () =
     BonsaiUtil.OnStartup.on_startup(
@@ -175,7 +277,8 @@ let start = {
 
   // Triggers after every update
   let after_display = {
-    let%map model = app_model;
+    let%map model = app_model
+    and app_inject = app_inject;
     Bonsai.Effect.of_sync_fun(
       () => {
         if (scroll_to_caret.contents) {
@@ -184,7 +287,51 @@ let start = {
         } else {
           ();
         };
-        model.current.globals.settings.core.statics ? Animation.go() : ();
+        /* restore the incoming tutorial slide's remembered scroll position */
+        switch (pending_scroll_restore^) {
+        | Some(target) =>
+          pending_scroll_restore := None;
+          JsUtil.set_main_scroll_top(target);
+        | None => ()
+        };
+        /* Handle scheduled probe focus from step-into (see FocusEffect) */
+        let _ = Haz3lcore.FocusEffect.execute();
+        /* restore probe focus dropped by vdom reorder moves */
+        Haz3lcore.FocusEffect.keep_focus();
+        /* Scroll-compensate when focus bar appears/disappears */
+        JsUtil.setup_focus_bar_scroll_compensation();
+        /* Update floating elements (probe menus) to viewport coordinates */
+        FloatingElement.setup_scroll_listener();
+        FloatingElement.update_all();
+        let editor =
+          Page.Update.get_editor(model.model.current.current).editor;
+        let zipper = editor.state.zipper;
+        let measured = editor.syntax.measured;
+        let font_metrics = model.model.current.current.globals.font_metrics;
+        ScrollWidth.update(
+          ~measured,
+          ~refractor_rows=editor.syntax.refractor_rows,
+          ~sample_focus=zipper.refractors.sample_focus,
+          ~font_metrics,
+          ~visible_rows=model.model.current.current.globals.visible_rows,
+        );
+        RefractorShift.update(
+          ~editor_key=
+            Editors.Model.editor_key(model.model.current.current.editors),
+          ~font_metrics,
+          ~refractor_rows=editor.syntax.refractor_rows,
+          ~measured,
+          zipper,
+        );
+        /* stagger multi-row offside displays clear of code and of each
+           other (top-down priority, first-fit), per code container */
+        ProbeStagger.update(~font_metrics);
+        SampleAnchor.consume();
+        seed_visible_rows(model, ~dispatch=a =>
+          app_inject(a) |> Bonsai.Effect.Expert.handle
+        );
+        model.model.current.current.globals.settings.core.statics
+          ? Animation.go() : ();
       },
       (),
     );
@@ -194,10 +341,49 @@ let start = {
   // View function
   let%arr app_model = app_model
   and app_inject = app_inject;
-  History.View.view(app_model, ~inject=app_inject, ~get_log_and=Log.get_and);
+  try(
+    CrashHandling.View.view(
+      ~get_log_and=Log.get_and,
+      ~inject=app_inject,
+      app_model,
+    )
+  ) {
+  | exc =>
+    print_endline(
+      "ERROR: Exception during view: " ++ Printexc.to_string(exc),
+    );
+    WebUtil.Node.div(
+      ~attrs=[WebUtil.Attr.id("page")],
+      [WebUtil.Node.text("An error occurred.")],
+    );
+  };
 };
+
+CoverageExport.install();
 
 switch (JsUtil.Fragment.get_current()) {
 | Some("debug") => DebugMode.go()
-| _ => Bonsai_web.Start.start(start, ~bind_to_element_with_id="container")
+| _ =>
+  /* Load all IndexedDB data, then construct model and start Bonsai.
+     The hazelnut loading spinner (in index.html) stays visible until
+     Bonsai renders its first frame. */
+  HazelDB.kv_load_all(_pairs => {
+    /* The user's theme, before the first frame and whatever mode they are
+       in. The inline script in index.html has already themed the loading
+       screen from the same cache; this validates it and fills a miss. */
+    ConfigurationMode.apply_theme_at_startup();
+    let model = CrashHandling.Model.load();
+    let default_model =
+      CrashHandling.Update.calculate(
+        ~schedule_action=_ => (),
+        ~is_edited=true,
+        ~dynamics=false,
+        model,
+        model,
+      );
+    Bonsai_web.Start.start(
+      start(default_model),
+      ~bind_to_element_with_id="container",
+    );
+  })
 };
