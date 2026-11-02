@@ -63,7 +63,6 @@ let prn = sprintf;
 
 let core_mark_string =
     (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
-  let ana = Statics.ana_skip_explicit_nonlabel(ana);
   let expectation = (ana: Typ.t, syn: Typ.t) =>
     switch (
       LabeledTupleStaticsHelpers.shape_mismatch_message(ctx, ~ana, ~syn)

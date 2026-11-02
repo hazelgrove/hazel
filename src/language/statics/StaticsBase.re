@@ -326,14 +326,6 @@ let patch_syn_tys_exp = (m: Map.t, e: Exp.t, new_syn_ty: Typ.t): Map.t =>
   | _ => m
   };
 
-/* Strip TupLabel(ExplicitNonlabel, _) wrappers on expectation. */
-let rec ana_skip_explicit_nonlabel = (ty_ana: Typ.t): Typ.t =>
-  switch (ty_ana.term) {
-  | TupLabel({term: ExplicitNonlabel, _}, ana_inner) =>
-    ana_skip_explicit_nonlabel(ana_inner)
-  | _ => ty_ana
-  };
-
 /* Whether a list whose elements do not meet, so that it synthesizes
    `syn_no_meet`, is marked for it. In synthesis it is: nothing else gives
    its elements a type. Against an expectation its elements were each checked
@@ -341,19 +333,18 @@ let rec ana_skip_explicit_nonlabel = (ty_ana: Typ.t): Typ.t =>
    expectation is not a list, and the mark says the list does not fit. */
 let should_emit_nomeet_mark =
     (ctx: Ctx.t, ana: Typ.t, syn_no_meet: Typ.t): bool => {
-  let ana = ana_skip_explicit_nonlabel(ana);
   switch (ana.term) {
   | Unknown(SynSwitch) => true
   | _ =>
     Option.is_none(
-      Typ.meet(ctx, ana, ana_skip_explicit_nonlabel(syn_no_meet)),
+      Typ.meet(ctx, ana, syn_no_meet),
     )
   };
 };
 
 let syn_ana_ok_common =
     (ctx: Ctx.t, ty_ana: Typ.t, syn_ty: Typ.t): Message.ok_common => {
-  let ana = ana_skip_explicit_nonlabel(ty_ana);
+  let ana = ty_ana;
   switch (ana.term) {
   | Unknown(SynSwitch) => Message.Syn(syn_ty)
   | _ =>
@@ -379,8 +370,8 @@ let syn_ana_ok_common =
 
 let expectation_mismatch_mark =
     (ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t): option(Mark.t) => {
-  let ana' = ana_skip_explicit_nonlabel(ana);
-  let syn' = ana_skip_explicit_nonlabel(elab_syn_ty);
+  let ana' = ana;
+  let syn' = elab_syn_ty;
   switch (ana'.term) {
   | Unknown(SynSwitch) => None
   | _ =>
