@@ -3533,7 +3533,7 @@ let label_sort_tests = {
           find_tiles_by_label(["+"], Zipper.zip(z))
           |> List.map(~f=(t: Tile.t) => t.id);
         switch (MakeTerm.from_zip_for_sem(z, ~root=Exp).term.term) {
-        | Parens({term: Tuple([{term: TupLabel(label, _), _}]), _}) =>
+        | Parens({term: Tuple([Labeled(_, label, _)]), _}) =>
           check(
             list(testable(Fmt.of_to_string(Id.to_string), Id.equal)),
             "label ids",
@@ -3554,24 +3554,11 @@ let label_sort_tests = {
         | Parens({
             term:
               Tuple([
-                {
-                  term:
-                    TupLabel(
-                      {
-                        term:
-                          MultiHole([
-                            Label({
-                              term:
-                                MultiHole([Exp({term: MultiHole(_), _})]),
-                              _,
-                            }),
-                          ]),
-                        _,
-                      },
-                      _,
-                    ),
+                Labeled(
                   _,
-                },
+                  {term: MultiHole([Exp({term: MultiHole(_), _})]), _},
+                  _,
+                ),
               ]),
             _,
           }) =>
