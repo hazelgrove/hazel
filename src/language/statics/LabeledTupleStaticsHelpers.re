@@ -1,45 +1,13 @@
-/* Shared helpers for labeled tuple statics logic.
-   These factor out the duplicated patterns in the Exp and Pat Tuple/TupLabel cases. */
+/* Labeled tuple statics shared by the Exp and Pat tuple cases. */
 
 module Map = StaticsBase.Map;
 module Info = StaticsBase.Info;
-
-let decompose_label_mode = (ctx: Ctx.t, ana: Typ.t): (Typ.t, Typ.t) =>
-  switch (MatchedTyp.label(ctx, ana)) {
-  | Some((labmode, val_mode)) => (labmode, val_mode)
-  | _ => (Unknown(SynSwitch) |> Typ.temp, Unknown(Internal) |> Typ.temp)
-  };
 
 /* A tuple entry's expected type, without the field's label */
 let value_ana = (ctx: Ctx.t, ana: Typ.t): Typ.t =>
   switch (MatchedTyp.label(ctx, ana)) {
   | Some((_, value_ana)) => value_ana
   | None => ana
-  };
-
-/* Validate a label name against expected/duplicate label lists.
-   Returns (elab_syn_ty, marks, is_invalid) for the label itself. */
-let validate_label_name =
-    (
-      ~name: string,
-      ~expected_labels: option(list(string)),
-      ~duplicate_labels: list(string),
-    )
-    : (Typ.t, list(Mark.t), bool) =>
-  switch (expected_labels) {
-  | Some(expected) when !List.mem(expected, name, ~equal=String.equal) => (
-      SynTy.unknown_internal(),
-      [Mark.InvalidLabel(name, expected)],
-      true,
-    )
-  | _ =>
-    List.mem(duplicate_labels, name, ~equal=String.equal)
-      ? (
-        Label(name) |> Typ.temp,
-        [Mark.DuplicateLabel(name, Label(name) |> Typ.temp)],
-        false,
-      )
-      : (Label(name) |> Typ.temp, [], false)
   };
 
 /* A tuple entry's label: the errors on it, and the label type its entry
@@ -335,7 +303,7 @@ let apply_inferred_label_exp =
       ...info,
       inferred_label,
     };
-    let m = Map.add_info(IdTagged.ids(info.user_term), InfoExp(info), m);
+    let m = Map.add_info(Exp.info_ids(info.user_term), InfoExp(info), m);
     (info, m);
   | None => (info, m)
   };
@@ -349,7 +317,7 @@ let apply_inferred_label_pat =
       ...info,
       inferred_label,
     };
-    let m = Map.add_info(IdTagged.ids(info.user_term), InfoPat(info), m);
+    let m = Map.add_info(Pat.info_ids(info.user_term), InfoPat(info), m);
     (info, m);
   | None => (info, m)
   };
