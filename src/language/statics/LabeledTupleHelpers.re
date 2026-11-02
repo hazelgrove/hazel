@@ -14,27 +14,28 @@ let align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t => {
     let normalized = Typ.weak_head_normalize(ctx, expected_ty);
     switch (Typ.term_of(MatchedTyp.head_of_whnf(ctx, normalized))) {
     | Prod(tys) =>
-      let align_entry = (expected_entry, exp_entry) =>
+      let align_entry = (expected_entry, entry: TupleEntry.t(Exp.t)) =>
         switch (Typ.match_tup_label(expected_entry)) {
         | Some((label, inner_ty)) =>
-          switch (Exp.match_tup_label(exp_entry)) {
-          | Some((label', inner_exp)) when String.equal(label, label') =>
-            TupLabel(Label(label) |> Exp.fresh, align(inner_ty, inner_exp))
-            |> Exp.fresh
+          switch (TupleEntry.label_name(entry)) {
+          | Some(label') when String.equal(label, label') =>
+            TupleEntry.map(align(inner_ty), entry)
           | _ =>
-            TupLabel(Label(label) |> Exp.fresh, align(inner_ty, exp_entry))
-            |> Exp.fresh
+            TupleEntry.labeled(
+              label,
+              align(inner_ty, TupleEntry.value(entry)),
+            )
           }
-        | None => align(expected_entry, exp_entry)
+        | None => TupleEntry.map(align(expected_entry), entry)
         };
       switch (exp.term) {
       | Parens(inner) => Ok(align(expected_ty, inner))
       | Tuple(ds) =>
         let arranged =
           LabeledTuple.rearrange(
-            Typ.match_tup_label, Exp.match_tup_label, tys, ds, (label, body) => {
-            TupLabel(Label(label) |> Exp.fresh, body) |> Exp.fresh
-          });
+            Typ.match_tup_label, TupleEntry.get_label, tys, ds, (label, entry) =>
+            TupleEntry.labeled(label, TupleEntry.value(entry))
+          );
         let arranged =
           List.length(tys) == List.length(arranged)
             ? List.map2_exn(tys, arranged, ~f=align_entry) : arranged;
@@ -50,28 +51,13 @@ let align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t => {
       | _ =>
         switch (tys) {
         | [ty] =>
-          switch (Typ.match_tup_label(ty), Exp.match_tup_label(exp)) {
-          | (Some((label, inner_ty)), Some((label', inner_exp)))
-              when String.equal(label, label') =>
-            Ok(
-              Tuple([
-                TupLabel(
-                  Label(label) |> Exp.fresh,
-                  align(inner_ty, inner_exp),
-                )
-                |> Exp.fresh,
-              ])
-              |> Exp.fresh,
-            )
-          | (Some((label, inner_ty)), _) =>
+          switch (Typ.match_tup_label(ty)) {
+          | Some((label, inner_ty)) =>
             /* Implicit wrapping keeps the same expression. Unwind to the
                first visit to the repeated type so wrappers outside the
                cycle can still be added. */
             let wrap = inner =>
-              Tuple([
-                TupLabel(Label(label) |> Exp.fresh, inner) |> Exp.fresh,
-              ])
-              |> Exp.fresh;
+              Tuple([TupleEntry.labeled(label, inner)]) |> Exp.fresh;
             switch (Typ.term_of(normalized)) {
             | Rec(_) when List.exists(seen, ~f=Typ.equal(normalized)) =>
               Error(normalized)
@@ -100,7 +86,7 @@ let align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t => {
             | ProdExtension(_)
             | Sig(_) => go(seen, inner_ty, exp) |> Result.map(~f=wrap)
             };
-          | _ => Ok(exp)
+          | None => Ok(exp)
           }
         | _ => Ok(exp)
         }
@@ -119,16 +105,20 @@ let rec is_aligned_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): bool =>
     | Parens(_) => false
     | Tuple(ds) =>
       List.length(tys) == List.length(ds)
-      && List.for_all2_exn(tys, ds, ~f=(expected_entry, exp_entry) =>
-           switch (Typ.match_tup_label(expected_entry)) {
-           | Some((label, inner_ty)) =>
-             switch (Exp.match_tup_label(exp_entry)) {
-             | Some((label', inner_exp)) when String.equal(label, label') =>
-               is_aligned_exp(ctx, inner_ty, inner_exp)
-             | _ => false
-             }
-           | None => is_aligned_exp(ctx, expected_entry, exp_entry)
-           }
+      && List.for_all2(
+           (expected_entry, entry) =>
+             switch (Typ.match_tup_label(expected_entry)) {
+             | Some((label, inner_ty)) =>
+               switch (TupleEntry.label_name(entry)) {
+               | Some(label') when label == label' =>
+                 is_aligned_exp(ctx, inner_ty, TupleEntry.value(entry))
+               | _ => false
+               }
+             | None =>
+               is_aligned_exp(ctx, expected_entry, TupleEntry.value(entry))
+             },
+           tys,
+           ds,
          )
     | _ => false
     }
