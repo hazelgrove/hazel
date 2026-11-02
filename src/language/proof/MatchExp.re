@@ -260,8 +260,8 @@ let rec match_exp =
       List.zip_exn(rs1, rs2),
     );
   | (Match(_, _), _) => None
-  | (Label(l1), Label(l2)) when String.equal(l1, l2) => Some(ctx)
-  | (Label(_), _) => None
+  | (LabelLit(l1), LabelLit(l2)) when String.equal(l1, l2) => Some(ctx)
+  | (LabelLit(_), _) => None
   | (Dot(e1, l1), Dot(e2, l2)) when known_to_agree(Label.agree(l1, l2)) =>
     match_exp(alphas, ctx, e1, e2)
   | (Dot(_, _), _) => None
