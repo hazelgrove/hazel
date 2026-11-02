@@ -12,9 +12,7 @@ type cls =
   | Internal
   | Arrow
   | Prod
-  | TupLabel
   | Label
-  | ExplicitNonlabel
   | Sum
   | List
   | Var
@@ -115,9 +113,7 @@ let cls_of_term: Grammar.typ_term('a) => cls =
   | Arrow(_) => Arrow
   | Var(_) => Var
   | Prod(_) => Prod
-  | TupLabel(_) => TupLabel
   | Label(_) => Label
-  | ExplicitNonlabel => ExplicitNonlabel
   | Parens(_) => Parens
   | Projector(_) => Projector
   | Sum(_) => Sum
@@ -142,9 +138,7 @@ let show_cls: cls => string =
   | List => "List type"
   | Arrow => "Function type"
   | Prod => "Tuple type"
-  | TupLabel => "Tuple item type"
   | Label => "Label"
-  | ExplicitNonlabel => "Explicitly unlabeled tuple item type"
   | Sum => "Sum type"
   | Parens => "Parenthesized type"
   | Projector => "Projector type"
@@ -158,15 +152,13 @@ let show_cls: cls => string =
 let rec is_arrow = (typ: t) => {
   switch (typ.term) {
   | Parens(typ)
-  | Projector(_, typ)
-  | TupLabel(_, typ) => is_arrow(typ)
+  | Projector(_, typ) => is_arrow(typ)
   | Arrow(_) => true
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
   | List(_)
   | Label(_)
-  | ExplicitNonlabel
   | Prod(_)
   | Var(_)
   | Sum(_)
@@ -183,7 +175,6 @@ let rec has_fun = (typ: t) =>
   switch (typ.term) {
   | Parens(typ)
   | Projector(_, typ)
-  | TupLabel(_, typ)
   | ProdProjection(typ, _) => has_fun(typ)
   | Arrow(_)
   | Poly(_)
@@ -192,7 +183,6 @@ let rec has_fun = (typ: t) =>
   | Atom(_)
   | DrvQuoteTy(_)
   | Label(_)
-  | ExplicitNonlabel
   | Var(_) => false
   | List(t) => has_fun(t)
   | Rec(_, t) => has_fun(t)
@@ -204,7 +194,7 @@ let rec has_fun = (typ: t) =>
         | _ => false,
       sm,
     )
-  | Prod(tys) => List.exists(~f=has_fun, tys)
+  | Prod(tys) => List.exists(entry => has_fun(TupleEntry.value(entry)), tys)
   | ProdExtension(t1, t2) => has_fun(t1) || has_fun(t2)
   | Sig(_) => false
   };
@@ -270,9 +260,7 @@ let rec strip_wrappers = (ty: t): t =>
   | Arrow(_)
   | Sum(_)
   | Prod(_)
-  | ExplicitNonlabel
   | Label(_)
-  | TupLabel(_)
   | Rec(_)
   | Poly(_)
   | ProofOf(_)
@@ -281,47 +269,51 @@ let rec strip_wrappers = (ty: t): t =>
   | Sig(_) => ty
   };
 
-let rec match_tup_optional_label = (ty: t) =>
-  switch (term_of(ty)) {
-  | Parens(ty)
-  | Projector(_, ty) => match_tup_optional_label(ty)
-  | TupLabel(label, t') =>
-    switch (term_of(strip_wrappers(label))) {
-    | Label(name) => Some((Some(name), t'))
-    | Unknown(_) => Some((None, t'))
+/* A product entry that is labeled or may be: its label if known, and its
+   type. An unknown entry or one with an unknown label may be labeled. */
+let match_tup_optional_label =
+    (entry: TupleEntry.t(t)): option((option(LabeledTuple.label), t)) =>
+  switch (entry) {
+  | Labeled(_, {term: Label(name), _}, t) => Some((Some(name), t))
+  | Labeled(_, {term: EmptyHole | Invalid(_) | MultiHole(_), _}, t) =>
+    Some((None, t))
+  | Labeled(_, {term: ExplicitNonlabel, _}, _) => None
+  | Unlabeled(t) =>
+    switch (term_of(strip_wrappers(t))) {
+    | Unknown(_) => Some((None, strip_wrappers(t)))
     | _ => None
     }
-  | Unknown(_) => Some((None, ty))
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Var(_)
-  | List(_)
-  | Arrow(_)
-  | Sum(_)
-  | Prod(_)
-  | ExplicitNonlabel
-  | Label(_)
-  | Rec(_)
-  | Poly(_)
-  | ProofOf(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | Sig(_) => None
   };
-let match_tup_label = ty => {
-  switch (match_tup_optional_label(ty)) {
+/* A product entry's label and type, if it is labeled */
+let match_tup_label =
+    (entry: TupleEntry.t(t)): option((LabeledTuple.label, t)) =>
+  switch (match_tup_optional_label(entry)) {
   | Some((Some(name), t')) => Some((name, t'))
   | _ => None
   };
-};
+/* match_tup_label in the shape LabeledTuple's helpers take */
+let get_label =
+    (entry: TupleEntry.t(t))
+    : option((LabeledTuple.label, TupleEntry.t(t))) =>
+  match_tup_label(entry) |> Option.map(((name, _)) => (name, entry));
+/* The ids ty's statics info is stored under: a product also owns its
+   entries' `=` tiles */
+let info_ids = (ty: t): list(Id.t) =>
+  switch (ty.term) {
+  | Prod(entries) => IdTagged.ids(ty) @ TupleEntry.eq_ids(entries)
+  | _ => IdTagged.ids(ty)
+  };
+
+/* A product entry labeled by statics rather than written by the user */
+let labeled_entry = (name: LabeledTuple.label, ty: t): TupleEntry.t(t) =>
+  Labeled(IdTagged.IdTag.temp(), Label.temp(Label(name)), ty);
 
 let rec free_vars = (~bound=[], ty: t): list(TyVar.t) =>
   switch (term_of(ty)) {
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
-  | Label(_)
-  | ExplicitNonlabel => []
+  | Label(_) => []
   | Var(v) => List.mem(bound, v, ~equal=TyVar.equal) ? [] : [v]
   | Parens(ty)
   | Projector(_, ty) => free_vars(~bound, ty)
@@ -329,9 +321,12 @@ let rec free_vars = (~bound=[], ty: t): list(TyVar.t) =>
   | ProdExtension(t1, t2)
   | Arrow(t1, t2) => free_vars(~bound, t1) @ free_vars(~bound, t2)
   | Sum(sm) => ConstructorMap.free_variables(free_vars(~bound), sm)
-  | Prod(tys) => List.concat_map(~f=free_vars(~bound), tys)
+  | Prod(tys) =>
+    List.concat_map(
+      entry => free_vars(~bound, TupleEntry.value(entry)),
+      tys,
+    )
   | ProdProjection(t1, _) => free_vars(~bound, t1)
-  | TupLabel(_, ty) => free_vars(~bound, ty)
   | Rec(x, ty)
   | Poly(x, ty) =>
     free_vars(~bound=(x |> TPat.tyvar_of_utpat |> Option.to_list) @ bound, ty)
@@ -348,7 +343,11 @@ let rec count_unknowns = (ty: t): int =>
   | Var(_) => 0
   | Arrow(t1, t2) => count_unknowns(t1) + count_unknowns(t2)
   | Prod(tys) =>
-    List.fold_left(~f=(acc, ty) => acc + count_unknowns(ty), ~init=0, tys)
+    List.fold_left(
+      (acc, entry) => acc + count_unknowns(TupleEntry.value(entry)),
+      0,
+      tys,
+    )
   | Sum(sm) =>
     List.fold_left(
       ~f=
@@ -368,9 +367,7 @@ let rec count_unknowns = (ty: t): int =>
   | Projector(_, ty) => count_unknowns(ty)
   | Poly(_, ty) => count_unknowns(ty)
   | ProofOf(_) => 0
-  | ExplicitNonlabel
   | Label(_) => 0
-  | TupLabel(_, ty) => count_unknowns(ty)
   | ProdProjection(ty1, _) => count_unknowns(ty1)
   | ProdExtension(ty1, ty2) => count_unknowns(ty1) + count_unknowns(ty2)
   | Sig(_) => 0
@@ -400,12 +397,11 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
     switch (term) {
     | Atom(_) => ty
     | Label(name) => Grammar.Label(name) |> rewrap
-    | ExplicitNonlabel => ExplicitNonlabel |> rewrap
     | Unknown(prov) => Unknown(prov) |> rewrap
     | Arrow(ty1, ty2) =>
       Arrow(subst(s, x, ty1), subst(s, x, ty2)) |> rewrap
-    | Prod(tys) => Prod(List.map(~f=subst(s, x), tys)) |> rewrap
-    | TupLabel(label, ty) => TupLabel(label, subst(s, x, ty)) |> rewrap
+    | Prod(tys) =>
+      Prod(List.map(TupleEntry.map(subst(s, x)), tys)) |> rewrap
     | Sum(sm) =>
       Sum(ConstructorMap.map(Option.map(~f=subst(s, x)), sm)) |> rewrap
     | Poly(tp2, ty)
@@ -434,8 +430,7 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
     | Var(y) => TyVar.equal(str, y) ? s : Var(y) |> rewrap
     | Parens(ty) => Parens(subst(s, x, ty)) |> rewrap
     | Projector(data, ty) => Projector(data, subst(s, x, ty)) |> rewrap
-    | ProdProjection(t1, t2) =>
-      ProdProjection(subst(s, x, t1), subst(s, x, t2)) |> rewrap
+    | ProdProjection(t, l) => ProdProjection(subst(s, x, t), l) |> rewrap
     | ProdExtension(t1, t2) =>
       ProdExtension(subst(s, x, t1), subst(s, x, t2)) |> rewrap
     | ProofOf(e) => ProofOf(e) |> rewrap
@@ -450,8 +445,7 @@ let non_contractive = (ty: t): option(TPat.t) => {
   let rec go = (bound: list((TyVar.t, TPat.t)), ty: t): option(TPat.t) =>
     switch (term_of(ty)) {
     | Parens(ty)
-    | Projector(_, ty)
-    | TupLabel({term: ExplicitNonlabel, _}, ty) => go(bound, ty)
+    | Projector(_, ty) => go(bound, ty)
     | Rec(tp, body) =>
       let named =
         TPat.tyvar_of_utpat(tp)
@@ -466,9 +460,7 @@ let non_contractive = (ty: t): option(TPat.t) => {
     | Arrow(_)
     | Sum(_)
     | Prod(_)
-    | ExplicitNonlabel
     | Label(_)
-    | TupLabel(_)
     | Poly(_)
     | ProofOf(_)
     | ProdProjection(_)
@@ -1367,9 +1359,7 @@ let rec unroll = (ty: t): option(t) =>
   | Arrow(_)
   | Sum(_)
   | Prod(_)
-  | ExplicitNonlabel
   | Label(_)
-  | TupLabel(_)
   | Parens(_)
   | Projector(_)
   | Poly(_)
@@ -1384,64 +1374,53 @@ let fast_equal_with_annotations = Equality.semantic_with_annotations.typ;
 let equal = (t1: t, t2: t): bool => Equality.syntactic.typ(t1, t2);
 let equal_with_annotations = Equality.syntactic_with_annotations.typ;
 
-let project_type = (tys: list(t), label: string): option(t) =>
-  List.find_map(tys, ~f=ty =>
-    switch (match_tup_label(ty)) {
-    | Some((l, ty)) when String.equal(l, label) => Some(ty)
-    | _ => None
-    }
+let project_type = (tys: list(TupleEntry.t(t)), label: string): option(t) =>
+  LabeledTuple.find_label(get_label, tys, label)
+  |> Option.map(TupleEntry.value);
+
+let product_extension =
+    (tys1: list(TupleEntry.t(t)), tys2: list(TupleEntry.t(t))): term => {
+  /* Entries without a well-formed label, such as a hole label, are kept
+     whole and in place */
+  let keyed = (entry: TupleEntry.t(t)) => (
+    TupleEntry.label_name(entry),
+    entry,
   );
-
-let product_extension = (tys1: list(t), tys2: list(t)): term => {
-  let get_lv = (t: t) => {
-    switch (match_tup_label(t)) {
-    | Some((l, t)) => (Some(l), t)
-    | None => (None, t)
-    };
-  };
-
-  let new_tys =
-    LabeledTuple.extension(
-      List.map(~f=get_lv, tys1),
-      List.map(~f=get_lv, tys2),
-    )
-    |> List.map(~f=((l, ty)) =>
-         switch (l) {
-         | Some(l) => TupLabel(fresh(Label(l)), ty) |> temp
-         | None => ty
-         }
-       );
-  Prod(new_tys);
+  Prod(
+    LabeledTuple.extension(List.map(keyed, tys1), List.map(keyed, tys2))
+    |> List.map(snd),
+  );
 };
 
 let remove_duplicate_labels =
-    (~duplicate_labels: list(LabeledTuple.label), tys: list(t)): list(t) => {
+    (
+      ~duplicate_labels: list(LabeledTuple.label),
+      tys: list(TupleEntry.t(t)),
+    )
+    : list(TupleEntry.t(t)) => {
   let (_, rev_deduplicated) =
     List.fold_left(
-      ~f=
-        ((seen_duplicates, rev_deduplicated_types), ty) => {
-          let tup_label = match_tup_label(ty);
-          switch (tup_label) {
-          | Some((l, _))
-              when
-                List.mem(duplicate_labels, l, ~equal=String.equal)
-                && List.mem(seen_duplicates, l, ~equal=String.equal) => (
-              seen_duplicates,
-              rev_deduplicated_types,
-            )
-          | Some((l, _))
-              when List.mem(duplicate_labels, l, ~equal=String.equal) => (
-              [l, ...seen_duplicates],
-              [
-                TupLabel(Label(l) |> temp, Unknown(Internal) |> temp) |> temp,
-                ...rev_deduplicated_types,
-              ],
-            )
-          | Some(_) => (seen_duplicates, [ty, ...rev_deduplicated_types])
-          | None => (seen_duplicates, [ty, ...rev_deduplicated_types])
-          };
-        },
-      ~init=([], []),
+      ((seen_duplicates, rev_deduplicated_types), ty) => {
+        let tup_label = match_tup_label(ty);
+        switch (tup_label) {
+        | Some((l, _))
+            when
+              List.mem(l, duplicate_labels) && List.mem(l, seen_duplicates) => (
+            seen_duplicates,
+            rev_deduplicated_types,
+          )
+        | Some((l, _)) when List.mem(l, duplicate_labels) => (
+            [l, ...seen_duplicates],
+            [
+              labeled_entry(l, Unknown(Internal) |> temp),
+              ...rev_deduplicated_types,
+            ],
+          )
+        | Some(_) => (seen_duplicates, [ty, ...rev_deduplicated_types])
+        | None => (seen_duplicates, [ty, ...rev_deduplicated_types])
+        };
+      },
+      ([], []),
       tys,
     );
   List.rev(rev_deduplicated);
@@ -1464,8 +1443,6 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
     | Some(ty) => weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty)
     | None => ty
     }
-  | TupLabel({term: ExplicitNonlabel, _}, ty) =>
-    weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty)
   | ProdProjection(ty, label) =>
     let (_, rewrap) = unwrap(ty);
 
@@ -1481,8 +1458,7 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
     |> Option.value(~default=Unknown(Internal) |> rewrap);
   | Prod(ts) =>
     let (_, rewrap) = unwrap(ty);
-    let duplicate_labels =
-      LabeledTuple.get_duplicate_labels(match_tup_label, ts);
+    let duplicate_labels = LabeledTuple.get_duplicate_labels(get_label, ts);
     if (List.is_empty(duplicate_labels)) {
       ty;
     } else {
@@ -1561,7 +1537,6 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
-  | ExplicitNonlabel
   | Label(_) => ty
   | Parens(t)
   | Projector(_, t) => normalize(ctx, t)
@@ -1569,18 +1544,22 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
   | Arrow(t1, t2) =>
     Arrow(normalize(ctx, t1), normalize(ctx, t2)) |> rewrap
   | Prod(ts) =>
-    let ts = List.map(~f=normalize(ctx), ts);
-    let duplicate_labels =
-      LabeledTuple.get_duplicate_labels(match_tup_label, ts);
+    /* an explicitly unlabeled entry is an unlabeled one */
+    let ts =
+      List.map(
+        fun
+        | Grammar.Labeled(_, {term: ExplicitNonlabel, _}, t) =>
+          Grammar.Unlabeled(normalize(ctx, t))
+        | entry => TupleEntry.map(normalize(ctx), entry),
+        ts,
+      );
+    let duplicate_labels = LabeledTuple.get_duplicate_labels(get_label, ts);
     let ts =
       List.is_empty(duplicate_labels)
         ? ts : remove_duplicate_labels(~duplicate_labels, ts);
     Prod(ts) |> rewrap;
   | ProdProjection(_) => weak_head_normalize(ctx, ty) |> normalize(ctx)
   | ProdExtension(_) => weak_head_normalize(ctx, ty) |> normalize(ctx)
-  | TupLabel({term: ExplicitNonlabel, _}, ty) => normalize(ctx, ty) // Drop ExplicitNonlabel in normalization
-  | TupLabel(label, ty) =>
-    TupLabel(normalize(ctx, label), normalize(ctx, ty)) |> rewrap
   | Sum(ts) =>
     Sum(ConstructorMap.map(Option.map(~f=normalize(ctx)), ts)) |> rewrap
   | Rec(tpat, ty) =>
@@ -1606,15 +1585,14 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
                 let x : T => name="x", typ=T
                 let x     => name="x", typ=Unknown */
              sig_let_field(pat)
-             |> Option.map(~f=((name, typ)) =>
-                  TupLabel(
-                    Label(name) |> temp,
+             |> Option.map(((name, typ)) =>
+                  labeled_entry(
+                    name,
                     switch (typ) {
                     | Some(typ) => normalize(ctx, typ)
                     | None => Unknown(Internal) |> temp
                     },
                   )
-                  |> temp
                 )
            | SigType(_, _)
            | Invalid(_)
@@ -1639,15 +1617,14 @@ let rec desugar_sig = (ctx: Ctx.t, ty: t): t => {
            switch (item.term) {
            | SigLet(pat) =>
              sig_let_field(pat)
-             |> Option.map(~f=((name, typ)) =>
-                  TupLabel(
-                    Label(name) |> temp,
+             |> Option.map(((name, typ)) =>
+                  labeled_entry(
+                    name,
                     switch (typ) {
                     | Some(typ) => desugar_sig(ctx, typ)
                     | None => Unknown(Internal) |> temp
                     },
                   )
-                  |> temp
                 )
            | SigType(_, _)
            | Invalid(_)
@@ -1663,10 +1640,9 @@ let rec desugar_sig = (ctx: Ctx.t, ty: t): t => {
   | Projector(_, t) => desugar_sig(ctx, t)
   | Arrow(t1, t2) =>
     Arrow(desugar_sig(ctx, t1), desugar_sig(ctx, t2)) |> rewrap
-  | Prod(ts) => Prod(List.map(~f=desugar_sig(ctx), ts)) |> rewrap
+  | Prod(ts) =>
+    Prod(List.map(TupleEntry.map(desugar_sig(ctx)), ts)) |> rewrap
   | List(t) => List(desugar_sig(ctx, t)) |> rewrap
-  | TupLabel(label, ty) =>
-    TupLabel(desugar_sig(ctx, label), desugar_sig(ctx, ty)) |> rewrap
   | Sum(sm) =>
     Sum(ConstructorMap.map(Option.map(~f=desugar_sig(ctx)), sm)) |> rewrap
   | Rec(tpat, t) => Rec(tpat, desugar_sig(ctx, t)) |> rewrap
@@ -1679,7 +1655,6 @@ let rec desugar_sig = (ctx: Ctx.t, ty: t): t => {
   | Atom(_)
   | DrvQuoteTy(_)
   | Var(_)
-  | ExplicitNonlabel
   | Label(_)
   | ProofOf(_) => ty
   };
@@ -1697,7 +1672,6 @@ let has_fun_up_to_aliases = (ctx: Ctx.t, ty: t): bool => {
         switch (term_of(ty)) {
         | Parens(t)
         | Projector(_, t)
-        | TupLabel(_, t)
         | ProdProjection(t, _) => go(~depth=depth + 1, ctx, t)
         | Arrow(_)
         | Poly(_)
@@ -1711,8 +1685,7 @@ let has_fun_up_to_aliases = (ctx: Ctx.t, ty: t): bool => {
         | Atom(_)
         | DrvQuoteTy(_)
         | Label(_)
-        | Sig(_)
-        | ExplicitNonlabel => false
+        | Sig(_) => false
         | List(t) => go(~depth=depth + 1, ctx, t)
         | Rec(tp, t) =>
           let (ctx, _, t) = under_binder(ctx, tp, t);
@@ -1726,7 +1699,11 @@ let has_fun_up_to_aliases = (ctx: Ctx.t, ty: t): bool => {
               | _ => false,
             sm,
           )
-        | Prod(tys) => List.exists(~f=go(~depth=depth + 1, ctx), tys)
+        | Prod(tys) =>
+          List.exists(
+            entry => go(~depth=depth + 1, ctx, TupleEntry.value(entry)),
+            tys,
+          )
         | ProdExtension(t1, t2) =>
           go(~depth=depth + 1, ctx, t1) || go(~depth=depth + 1, ctx, t2)
         }
@@ -1758,9 +1735,17 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
         go(ctx, x1, x2) && go(ctx, y1, y2)
       | (Prod(xs), Prod(ys)) =>
         List.length(xs) == List.length(ys)
-        && List.for_all2_exn(xs, ys, ~f=go(ctx))
-      | (TupLabel(l1, x), TupLabel(l2, y)) =>
-        fast_equal(l1, l2) && go(ctx, x, y)
+        && List.for_all2(
+             (x, y) =>
+               Option.equal(
+                 String.equal,
+                 TupleEntry.label_name(x),
+                 TupleEntry.label_name(y),
+               )
+               && go(ctx, TupleEntry.value(x), TupleEntry.value(y)),
+             xs,
+             ys,
+           )
       | (Sum(xs), Sum(ys)) => ConstructorMap.equal(go(ctx), xs, ys)
       | (Rec(tp1, x), Rec(tp2, y))
       | (Poly(tp1, x), Poly(tp2, y)) =>
@@ -1795,6 +1780,25 @@ let recursive_def = (tpat: TPat.t, def: t): alias_def =>
 let canonicalize = (ctx: Ctx.t, ty: t): t =>
   normalize(~expand=_ => false, ctx, ty);
 
+/* The meet of two product labels; an unknown label meets any label */
+let meet_label = (l1: Label.t, l2: Label.t): option(Label.t) =>
+  switch (l1.term, l2.term) {
+  | (Label(n1), Label(n2)) =>
+    LabeledTuple.equal_label(n1, n2) ? Some(l1) : None
+  | (EmptyHole | Invalid(_) | MultiHole(_), _) => Some(l2)
+  | (_, EmptyHole | Invalid(_) | MultiHole(_)) => Some(l1)
+  | (ExplicitNonlabel, ExplicitNonlabel) => Some(l1)
+  | (ExplicitNonlabel | Label(_), _) => None
+  };
+
+/* an explicitly unlabeled entry is an unlabeled one */
+let unlabel_explicit = (entry: TupleEntry.t(t)): TupleEntry.t(t) =>
+  switch (entry) {
+  | Labeled(_, {term: ExplicitNonlabel, _}, t) => Unlabeled(t)
+  | Labeled(_)
+  | Unlabeled(_) => entry
+  };
+
 let rec meet =
         (~seen: list((t, t))=[], ctx: Ctx.t, ty1: t, ty2: t): option(t) => {
   let meet' = meet(~seen, ctx);
@@ -1817,13 +1821,26 @@ let rec meet =
       let+ ty_meet = meet_unrolled(~seen=[(ty_rec, ty), ...seen], ty_rec');
       equal(ty_rec', ty_meet) ? ty_rec : ty_meet;
     };
+  /* entries meet in place: products are not reordered by label here */
+  let meet_entry = (e1, e2): option(TupleEntry.t(t)) =>
+    switch (unlabel_explicit(e1), unlabel_explicit(e2)) {
+    | (Labeled(eq, l1, t1), Labeled(_, l2, t2)) =>
+      let* l = meet_label(l1, l2);
+      let+ t = meet'(t1, t2);
+      Grammar.Labeled(eq, l, t);
+    | (Unlabeled(t1), Unlabeled(t2)) =>
+      let+ t = meet'(t1, t2);
+      Grammar.Unlabeled(t);
+    | (Unlabeled({term: Unknown(_), _}), Labeled(_) as e)
+    | (Labeled(_) as e, Unlabeled({term: Unknown(_), _})) => Some(e)
+    | (Labeled(_), Unlabeled(_))
+    | (Unlabeled(_), Labeled(_)) => None
+    };
   switch (term_of(ty1), term_of(ty2)) {
   | (_, Parens(ty2))
   | (_, Projector(_, ty2)) => meet'(ty1, ty2)
   | (Parens(ty1), _)
   | (Projector(_, ty1), _) => meet'(ty1, ty2)
-  | (TupLabel({term: ExplicitNonlabel, _}, ty1'), _) => meet'(ty1', ty2)
-  | (_, TupLabel({term: ExplicitNonlabel, _}, ty2')) => meet'(ty1, ty2')
   | (Unknown(p1), Unknown(p2)) =>
     Some(Unknown(meet_type_provenance(p1, p2)) |> temp)
   | (Unknown(_), _) => Some(ty2)
@@ -1882,29 +1899,17 @@ let rec meet =
     let+ ty2 = meet'(ty2, ty2');
     Arrow(ty1, ty2) |> temp;
   | (Arrow(_), _) => None
-  | (TupLabel(lab1, ty1'), TupLabel(lab2, ty2')) =>
-    let* lab = meet'(lab1, lab2);
-    let+ ty = meet'(ty1', ty2');
-    TupLabel(lab, ty) |> temp;
-  | (TupLabel(_), _) => None
   | (Prod(tys1), Prod(tys2)) =>
-    let tys1 =
+    let dedup = tys =>
       remove_duplicate_labels(
-        ~duplicate_labels=
-          LabeledTuple.get_duplicate_labels(match_tup_label, tys1),
-        tys1,
+        ~duplicate_labels=LabeledTuple.get_duplicate_labels(get_label, tys),
+        tys,
       );
-    let tys2 =
-      remove_duplicate_labels(
-        ~duplicate_labels=
-          LabeledTuple.get_duplicate_labels(match_tup_label, tys2),
-        tys2,
-      );
-
+    let (tys1, tys2) = (dedup(tys1), dedup(tys2));
     if (List.length(tys1) != List.length(tys2)) {
       None;
     } else {
-      let* tys = ListUtil.map2_opt(meet', tys1, tys2);
+      let* tys = ListUtil.map2_opt(meet_entry, tys1, tys2);
       let+ tys = OptUtil.sequence(tys);
       Prod(tys) |> temp;
     };
@@ -1920,9 +1925,6 @@ let rec meet =
   | (ProofOf(e1), ProofOf(e2)) =>
     Equality.semantic.exp(e1, e2) ? Some(ty1) : None
   | (ProofOf(_), _) => None
-  // We would prefer for this to be a sort difference and never appear in a meet.
-  // These get marked in statics but that does not remove them from the utyp's propagated on parents.
-  | (ExplicitNonlabel, _) => None
   | (Sig(_), _) => None
   };
 };
@@ -1939,7 +1941,6 @@ let rec match_synswitch = (t1: t, t2: t) => {
   | (Atom(_), _)
   | (DrvQuoteTy(_), _)
   | (Label(_), _)
-  | (ExplicitNonlabel, _)
   | (Var(_), _)
   | (Rec(_), _)
   | (ProofOf(_), _)
@@ -1952,13 +1953,24 @@ let rec match_synswitch = (t1: t, t2: t) => {
     Arrow(match_synswitch(ty1, ty1'), match_synswitch(ty2, ty2')) |> rewrap1
   | (Arrow(_), _) => t1
   | (Prod(tys1), Prod(tys2)) when List.length(tys1) == List.length(tys2) =>
-    let tys = List.map2_exn(tys1, tys2, ~f=match_synswitch);
-    Prod(tys) |> rewrap1;
+    /* an unknown label takes t2's */
+    let match_entry = (e1: TupleEntry.t(t), e2: TupleEntry.t(t)) =>
+      switch (e1, e2) {
+      | (
+          Labeled(eq, {term: EmptyHole | Invalid(_) | MultiHole(_), _}, ty1),
+          Labeled(_, l2, ty2),
+        ) =>
+        Grammar.Labeled(eq, l2, match_synswitch(ty1, ty2))
+      | (Labeled(eq, l1, ty1), Labeled(_, _, ty2)) =>
+        Labeled(eq, l1, match_synswitch(ty1, ty2))
+      | (Unlabeled(ty1), Unlabeled(ty2)) =>
+        Unlabeled(match_synswitch(ty1, ty2))
+      | (Unlabeled({term: Unknown(SynSwitch), _}), Labeled(_)) => e2
+      | (Unlabeled(_), Labeled(_))
+      | (Labeled(_), Unlabeled(_)) => e1
+      };
+    Prod(List.map2(match_entry, tys1, tys2)) |> rewrap1;
   | (Prod(_), _) => t1
-  | (TupLabel(label1, ty1), TupLabel(label2, ty2)) =>
-    TupLabel(match_synswitch(label1, label2), match_synswitch(ty1, ty2))
-    |> rewrap1
-  | (TupLabel(_, _), _) => t1
   | (Sum(sm1), Sum(sm2)) =>
     let sm' =
       ConstructorMap.match_synswitch(match_synswitch, equal, sm1, sm2);
@@ -2009,9 +2021,7 @@ let rec get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
       | List(_)
       | Arrow(_)
       | Prod(_)
-      | ExplicitNonlabel
       | Label(_)
-      | TupLabel(_)
       | Parens(_)
       | Projector(_)
       | Rec(_)
@@ -2028,7 +2038,6 @@ let rec get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
 
 let rec is_syn = (ty: t): bool =>
   switch (ty |> term_of) {
-  | TupLabel(_, x)
   | Parens(x)
   | Projector(_, x) => is_syn(x)
   | Unknown(SynSwitch) => true
@@ -2046,19 +2055,16 @@ let rec is_syn = (ty: t): bool =>
   | Sum(_)
   | ProdProjection(_)
   | ProdExtension(_)
-  | ExplicitNonlabel
   | Sig(_) => false
   };
 
 let rec is_ana_atom = (ty: t) =>
   switch (ty |> term_of) {
-  | TupLabel(_, x)
   | Parens(x)
   | Projector(_, x) => is_ana_atom(x)
   | Atom(a) => Some(a)
   | DrvQuoteTy(_)
   | Unknown(_)
-  | ExplicitNonlabel
   | Label(_)
   | Var(_)
   | Rec(_)
@@ -2075,7 +2081,6 @@ let rec is_ana_atom = (ty: t) =>
 
 let rec is_syn_plus = (ty: t): bool =>
   switch (ty |> term_of) {
-  | TupLabel(_, x)
   | Parens(x)
   | Projector(_, x) => is_syn_plus(x)
   | Unknown(SynSwitch) => true
@@ -2085,7 +2090,6 @@ let rec is_syn_plus = (ty: t): bool =>
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
-  | ExplicitNonlabel
   | Label(_)
   | Var(_)
   | Rec(_)
@@ -2114,7 +2118,6 @@ let rec needs_parens = (ty: t): bool =>
   | Projector(_, ty) => needs_parens(ty)
   | Unknown(_)
   | Atom(_)
-  | ExplicitNonlabel
   | Label(_)
   | DrvQuoteTy(_)
   | List(_) /* is already wrapped in [] */
@@ -2122,7 +2125,6 @@ let rec needs_parens = (ty: t): bool =>
   | Var(_) => false
   | ProdProjection(_, _)
   | ProdExtension(_, _)
-  | TupLabel(_, _)
   | Rec(_, _)
   | Poly(_, _)
   | Arrow(_, _)
@@ -2170,18 +2172,16 @@ let rec print_written = (ty: t): string =>
   | Prod([t0, ...ts]) =>
     "("
     ++ List.fold_left(
-         ~f=(acc, t) => acc ++ ", " ++ print_written(t),
-         ~init=print_written(t0),
+         ~f=(acc, t) => acc ++ ", " ++ print_written_entry(t),
+         ~init=print_written_entry(t0),
          ts,
        )
     ++ ")"
   | ProdProjection(t, label) =>
-    print_written(t) ++ "." ++ print_written(label)
+    print_written(t) ++ "." ++ print_written_label(label)
   | ProdExtension(t, label) =>
     print_written(t) ++ " + " ++ print_written(label)
   | Label(name) => name
-  | ExplicitNonlabel => "_"
-  | TupLabel(label, t) => print_written(label) ++ "=" ++ print_written(t)
   | Rec(tv, t) =>
     "rec " ++ pretty_print_tvar(tv) ++ " -> " ++ print_written(t)
   | Poly(tv, t) =>
@@ -2228,6 +2228,19 @@ and paren_pretty_print = typ =>
     "(" ++ print_written(typ) ++ ")";
   } else {
     print_written(typ);
+  }
+and print_written_label = (l: Label.t): string =>
+  switch (l.term) {
+  | Label(name) => name
+  | ExplicitNonlabel => "_"
+  | Invalid(s) => s
+  | EmptyHole
+  | MultiHole(_) => "?"
+  }
+and print_written_entry = (entry: TupleEntry.t(t)): string =>
+  switch (entry) {
+  | Labeled(_, l, t) => print_written_label(l) ++ "=" ++ print_written(t)
+  | Unlabeled(t) => print_written(t)
   };
 
 let pretty_print = (ty: t): string => print_written(written_apart(ty));
@@ -2259,22 +2272,31 @@ let all_ids = (ty: t): list(Id.t) => {
         variants,
       )
     | Arrow(t1, t2)
-    | TupLabel(t1, t2)
-    | ProdExtension(t1, t2)
-    | ProdProjection(t1, t2) =>
+    | ProdExtension(t1, t2) =>
       collect_ann_ids(t1);
       collect_ann_ids(t2);
+    | ProdProjection(t, l) =>
+      collect_ann_ids(t);
+      ids := Label.ids(l) @ ids^;
     | List(t)
     | Parens(t)
     | Projector(_, t)
     | Rec(_, t)
     | Poly(_, t) => collect_ann_ids(t)
-    | Prod(ts) => List.iter(~f=collect_ann_ids, ts)
+    | Prod(ts) =>
+      List.iter(
+        fun
+        | Grammar.Labeled(_, l, t) => {
+            ids := Label.ids(l) @ ids^;
+            collect_ann_ids(t);
+          }
+        | Unlabeled(t) => collect_ann_ids(t),
+        ts,
+      )
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
     | Label(_)
-    | ExplicitNonlabel
     | Var(_)
     | ProofOf(_)
     | Sig(_) => ()
@@ -2332,8 +2354,6 @@ let rec diff =
   | (DrvQuoteTy(_), _) => get_ids()
   | (Label(l1), Label(l2)) when String.equal(l1, l2) => []
   | (Label(_), _) => get_ids()
-  | (ExplicitNonlabel, ExplicitNonlabel) => []
-  | (ExplicitNonlabel, _) => get_ids()
   | (Var(v1), Var(v2)) when TyVar.equal(v1, v2) => []
   | (Var(name), _) =>
     switch (expand(name)) {
@@ -2376,15 +2396,37 @@ let rec diff =
     diff(~ctx?, t1a, t2a) @ diff(~ctx?, t1b, t2b)
   | (Arrow(_), _) => get_ids()
   | (Prod(tys1), Prod(tys2)) when List.length(tys1) == List.length(tys2) =>
-    List.map2_exn(tys1, tys2, ~f=diff(~ctx?)) |> List.concat
+    List.map2(
+      (e1, e2) => {
+        let label_ids =
+          switch (e1) {
+          | Grammar.Labeled(_, l, _)
+              when
+                !
+                  Option.equal(
+                    String.equal,
+                    TupleEntry.label_name(e1),
+                    TupleEntry.label_name(e2),
+                  ) =>
+            Label.ids(l)
+          | Labeled(_)
+          | Unlabeled(_) => []
+          };
+        label_ids @ diff(~ctx?, TupleEntry.value(e1), TupleEntry.value(e2));
+      },
+      tys1,
+      tys2,
+    )
+    |> List.concat
   | (Prod(_), _) => get_ids()
-  | (TupLabel(l1, t1), TupLabel(l2, t2)) =>
-    diff(~ctx?, l1, l2) @ diff(~ctx?, t1, t2)
-  | (TupLabel(_, _), _) => get_ids()
   | (List(t1), List(t2)) => diff(~ctx?, t1, t2)
   | (List(_), _) => get_ids()
-  | (ProdProjection(t1, t2), ProdProjection(t1', t2')) =>
-    diff(~ctx?, t1, t1') @ diff(~ctx?, t2, t2')
+  | (ProdProjection(t1, l1), ProdProjection(t2, l2)) =>
+    diff(~ctx?, t1, t2)
+    @ (
+      Option.equal(String.equal, Label.name(l1), Label.name(l2))
+        ? [] : Label.ids(l1)
+    )
   | (ProdProjection(_, _), _) => get_ids()
   | (ProdExtension(t1, t2), ProdExtension(t1', t2')) =>
     diff(~ctx?, t1, t1') @ diff(~ctx?, t2, t2')
