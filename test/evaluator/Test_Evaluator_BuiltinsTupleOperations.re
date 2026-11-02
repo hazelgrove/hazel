@@ -189,7 +189,7 @@ filter@<(label=String, value=Bool)>(fun a,b ->b, lvs).label|};
                 builtin_fun("from_lvs"),
                 list_lit([
                   asc(
-                    tuple([tup_label(label("x"), int(1))]),
+                    tuple_entries([labeled("x", int(1))]),
                     Typ.(
                       prod([
                         tup_label(label("label"), string()),

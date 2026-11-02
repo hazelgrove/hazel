@@ -1126,7 +1126,8 @@ let get_arg_var_info =
     switch (arg.term) {
     | Var(name) => [Some(name)]
     | Parens(inner) => [extract_var(inner)]
-    | Tuple(elements) => List.map(~f=extract_var, elements)
+    | Tuple(elements) =>
+      List.map(entry => extract_var(TupleEntry.value(entry)), elements)
     | _ => [None]
     }
   | _ => []
@@ -1192,17 +1193,21 @@ let sample_call_display =
         let num_elems = List.length(elements);
         let arg_rows =
           List.mapi(
-            ~f=
-              (i, elem) =>
-                arg_row(
-                  ~var_info=
-                    switch (List.nth(arg_var_info, i)) {
-                    | Some(v) => v
-                    | None => None
-                    },
-                  ~is_last=i == num_elems - 1,
-                  render_exp(elem),
+            (i, elem) =>
+              arg_row(
+                ~var_info=
+                  switch (List.nth_opt(arg_var_info, i)) {
+                  | Some(v) => v
+                  | None => None
+                  },
+                ~is_last=i == num_elems - 1,
+                render_exp(
+                  switch (elem) {
+                  | Language.Grammar.Unlabeled(v) => v
+                  | Labeled(_) => Exp.fresh(Tuple([elem]))
+                  },
                 ),
+              ),
             elements,
           );
         [
