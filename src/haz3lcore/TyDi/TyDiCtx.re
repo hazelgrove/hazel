@@ -280,9 +280,10 @@ let suggest_lookahead_variable =
       @ bound_constructor_aps(x => Exp(Common(x)), ty, ctx);
     switch (ana |> Typ.term_of) {
     | List(ty) =>
-      List.map(~f=restrategize(" )::"), exp_aps(ty))
-      @ List.map(~f=restrategize("::"), exp_refs(ty))
-    | Prod([ty, ...tys]) =>
+      List.map(restrategize(" )::"), exp_aps(ty))
+      @ List.map(restrategize("::"), exp_refs(ty))
+    | Prod([entry, ...tys]) =>
+      let ty = TupleEntry.value(entry);
       let commas =
         List.init(List.length(tys), ~f=_ => ",") |> String.concat(~sep=" ");
       List.map(~f=restrategize(" )" ++ commas), exp_aps(ty))
@@ -306,9 +307,10 @@ let suggest_lookahead_variable =
     let pat_aps = ty => bound_constructor_aps(x => Pat(Common(x)), ty, ctx);
     switch (ana |> Typ.term_of) {
     | List(ty) =>
-      List.map(~f=restrategize(" )::"), pat_aps(ty))
-      @ List.map(~f=restrategize("::"), pat_refs(ty))
-    | Prod([ty, ...tys]) =>
+      List.map(restrategize(" )::"), pat_aps(ty))
+      @ List.map(restrategize("::"), pat_refs(ty))
+    | Prod([entry, ...tys]) =>
+      let ty = TupleEntry.value(entry);
       let commas =
         List.init(List.length(tys), ~f=_ => ",") |> String.concat(~sep=" ");
       List.map(~f=restrategize(" )" ++ commas), pat_aps(ty))
