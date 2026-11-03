@@ -913,6 +913,23 @@ let test_pbt_regression_unit_pat_dup_label_dh_let = () => {
   );
 };
 
+/* The edit changes the list's element type, and so the cast on the `if`,
+ * but not the `if` itself: reusing the `if` must not bring back the old
+ * cast. */
+let test_cast_pushed_into_if_is_not_reused_stale = () => {
+  let exp1 = parse_exp("[proof_object 0 end, if ? then ? else ?]");
+  let exp2 = replace_int_lit(~from=0, ~to_=1, exp1);
+  let (r_fresh, _, _) = eval_incr(exp2);
+  let (_, _, incr_prev) = eval_incr(exp1);
+  let (r_incr, _, _) = eval_incr(~prev=incr_prev, exp2);
+  check(
+    dhexp_typ,
+    "Incremental eval of edited matches fresh eval of edited",
+    r_fresh,
+    r_incr,
+  );
+};
+
 /* Cross-module incremental reuse / UI tinting: when we edit a literal
  * inside module `a`, the unrelated module `c` should be visibly frozen
  * — every surface tile inside `c` should appear in the editor's
@@ -1860,16 +1877,10 @@ module Counterexamples = {
         "(0, proof_object 0 end:: (let `a` = y in ?))",
       )
     ),
-    /* A cast pushed into a `let` keeps the `let`'s id, so the cache serves
-       the old cast after an edit changes only the cast's type.
-       TODO(#2829): expect agreement (`testable_core_exp`) once a pushed-in
-       cast gets its own id. */
-    test_case(
-      "A cast pushed into a module-let is served stale from the cache",
-      `Quick,
-      () =>
+    /* An edit that changes only the cast's type must not get the old cast
+       back from the cache. */
+    test_case("Incremental: a cast pushed into a module-let", `Quick, () =>
       Test_Evaluator_Oracles.incremental_agrees(
-        ~testable=neg(Test_Evaluator_Oracles.testable_core_exp),
         ~literal_index=0,
         "(0, (module ? = _ in ()):proof_of 0 end)",
       )
@@ -2080,6 +2091,11 @@ let tests = (
       "Reuse provenance distinguishes pattern projection shapes",
       `Quick,
       test_reuse_provenance_distinguishes_pattern_shapes,
+    ),
+    test_case(
+      "CAST: a cast pushed into an `if` is not reused stale after an edit",
+      `Quick,
+      test_cast_pushed_into_if_is_not_reused_stale,
     ),
     test_case(
       "BUILTIN: string_length(\"hello\") reuses after unrelated _=55 edit",
