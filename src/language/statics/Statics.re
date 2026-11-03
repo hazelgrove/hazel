@@ -4160,6 +4160,14 @@ and label_to_info_map =
           m,
           tms,
         );
+      /* A term where a label belongs, e.g. `x + y` left of `=`, is marked
+         on its own tiles */
+      let m =
+        List.fold_left(
+          (m, tm) => append_mark_any(m, tm, [BadLabel(tm)]),
+          m,
+          tms,
+        );
       (CoCtx.union(co_ctxs), [IsMulti], m);
     };
   let info =
@@ -4171,7 +4179,15 @@ and label_to_info_map =
       marks: marks @ context_marks,
       dot_labels,
     });
-  (co_ctx, add_info(IdTagged.ids(l), info, m));
+  switch (l.term) {
+  /* The multihole shares the ids of the term it holds, whose info owns
+     those tiles and carries the BadLabel */
+  | MultiHole(_) => (co_ctx, add_missing_info(IdTagged.ids(l), info, m))
+  | Label(_)
+  | ExplicitNonlabel
+  | EmptyHole
+  | Invalid(_) => (co_ctx, add_info(IdTagged.ids(l), info, m))
+  };
 };
 
 let mk =
