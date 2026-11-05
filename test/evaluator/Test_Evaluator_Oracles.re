@@ -46,7 +46,7 @@ let evaluator_stepper_consistency =
     : consistency => {
   let evaluator_limit = 1000 * step_limit;
   switch (
-    Evaluator.evaluate_and_limit(
+    Evaluator.Limited.evaluate(
       ~env=Builtins.env_init,
       ~step_limit=evaluator_limit,
       elaborated_exp,
@@ -140,7 +140,7 @@ let statics_and_elab = (exp: Exp.t): (Statics.Map.t, Exp.t) =>
 
 let eval_limited =
     (~prev=IncrEval.empty, ~eval_info, ~step_limit, elab: Exp.t) =>
-  Evaluator.evaluate_and_limit(
+  Evaluator.Limited.evaluate(
     ~step_limit,
     ~prev,
     ~eval_info,
@@ -242,7 +242,7 @@ let check_confluence = (~name, mk_uexp) =>
     () => {
       let elab = elaborate(mk_uexp());
       switch (
-        Evaluator.evaluate_and_limit(
+        Evaluator.Limited.evaluate(
           ~env=Builtins.env_init,
           ~step_limit=1000,
           elab,
@@ -267,7 +267,7 @@ let check_evaluates = (~name, mk_uexp) =>
     `Quick,
     () => {
       let _ =
-        Evaluator.evaluate_and_limit(
+        Evaluator.Limited.evaluate(
           ~env=Builtins.env_init,
           ~step_limit=10000,
           elaborate(mk_uexp()),
