@@ -300,7 +300,7 @@ let filter_stepper_filter_variables = (ctx: t): t => {
 /* Whether a type variable is written as a base type's name. */
 let is_base_typ = (x: TyVar.t): bool =>
   Option.exists(TyVar.as_written(x), ~f=name =>
-    List.exists(~f=String.equal(name), Token.base_typs)
+    List.mem(Token.base_typs, name, ~equal=String.equal)
   );
 
 let empty_pre_elaboration = {
