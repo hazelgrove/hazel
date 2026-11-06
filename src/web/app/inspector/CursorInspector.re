@@ -146,7 +146,7 @@ let view_type =
   ];
   let after_tag = tag => [span_c("binder-tag", [text(tag)])];
   let extras = (tile: Id.t): option(Code.extras) =>
-    switch (Id.Map.find_opt(tile, vars)) {
+    switch (Id.Map.find(vars, tile)) {
     | Some({site: None, tag: None, _})
     | None => None
     | Some({site, tag, _}) =>

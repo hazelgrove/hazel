@@ -497,7 +497,7 @@ let printed_vars = (~ctx=?, typ: Typ.t): list((string, string)) => {
       typ,
     );
   List.filter_map(token_tiles(segment), ~f=((id, token)) =>
-    Id.Map.find_opt(id, shown)
+    Id.Map.find(shown, id)
     |> Option.map(~f=({written, tag, _}: Typ.shown_var) =>
          (token, written ++ Option.value(tag, ~default=""))
        )

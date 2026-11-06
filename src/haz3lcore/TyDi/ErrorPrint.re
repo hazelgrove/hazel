@@ -39,7 +39,7 @@ module Print = {
     let tagged: ZipperBase.MapPiece.updater =
       fun
       | Tile(t) as piece =>
-        switch (Id.Map.find_opt(t.id, shown)) {
+        switch (Id.Map.find(shown, t.id)) {
         | Some({written, tag: Some(tag), _}) =>
           let (form, sort) = Form.classify_label(t.sort, [written ++ tag]);
           [
