@@ -172,7 +172,10 @@ let maybe_start_compaction =
             ),
           ),
         ]
-        @ List.filter_map(~f=Message.Utils.api_message_of_message, dialogue)
+        @ List.filter_map(
+            ~f=(m: Message.Model.t) => m.api_message,
+            dialogue,
+          )
         @ [
           OpenRouter.Message.Utils.mk_user_msg(
             "[Compaction: current Hazel program / workbench snapshot]\n\n"
