@@ -15,27 +15,12 @@ let has_same_labels: (option((label, 'a)), option((label, 'b))) => bool =
     };
   };
 
-// returns a pair containing a list of option(label) and a list of 'a
-// if 'a is a tuplabel, extracts the label but keeps the tuplabel together
-let separate_and_keep_labels:
+// The label of each element, or None for an unlabeled one.
+let get_labels:
   'a 'b.
-  ('a => option((label, 'b)), list('a)) =>
-  (list(option(label)), list('a))
+  ('a => option((label, 'b)), list('a)) => list(option(label))
  =
-  (get_label, es) => {
-    let results =
-      List.fold_left(
-        ~f=
-          ((ls, ns), e) =>
-            switch (get_label(e)) {
-            | Some((s1, _)) => (ls @ [Some(s1)], ns @ [e])
-            | None => (ls @ [None], ns @ [e])
-            },
-        ~init=([], []),
-        es,
-      );
-    results;
-  };
+  (get_label, es) => List.map(es, ~f=e => Option.map(get_label(e), ~f=fst));
 
 // Keeps the labels in x that exist in y. Maintains the order from x.
 let intersect = (xs: list(label), ys: list(label)) => {
@@ -67,10 +52,7 @@ let get_duplicate_labels:
   ('a => option((label, 'b)), list('a)) => list(label)
  =
   (get_label, es) => {
-    separate_and_keep_labels(get_label, es)
-    |> fst
-    |> List.filter_opt
-    |> get_duplicate_labels_base;
+    get_labels(get_label, es) |> List.filter_opt |> get_duplicate_labels_base;
   };
 
 /**
@@ -174,9 +156,8 @@ let rearrange:
       l2;
     } else {
       // TODO: Error handling in case of bad arguments
-      let l1' = fst(separate_and_keep_labels(get_label1, l1));
-      let (l2_labels, l2_vals) = separate_and_keep_labels(get_label2, l2);
-      let l2' = List.zip_exn(l2_labels, l2_vals);
+      let l1' = get_labels(get_label1, l1);
+      let l2' = List.zip_exn(get_labels(get_label2, l2), l2);
       let l2_reordered = rearrange_base(l1', l2');
       List.map(
         ~f=
