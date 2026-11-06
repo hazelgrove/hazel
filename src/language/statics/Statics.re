@@ -239,13 +239,11 @@ and uexp_to_info_map =
       | Some(m) => marks @ [m]
       };
     let message =
-      OptUtil.get(
-        () =>
-          switch (ana) {
-          | {term: Unknown(SynSwitch), _} => Message.Exp(Default)
-          | _ => Message.Exp(Common(syn_ana_ok_common(ctx, ana, syn_ty)))
-          },
-        message,
+      Option.value_or_thunk(message, ~default=() =>
+        switch (ana) {
+        | {term: Unknown(SynSwitch), _} => Message.Exp(Default)
+        | _ => Message.Exp(Common(syn_ana_ok_common(ctx, ana, syn_ty)))
+        }
       );
     let cls = Cls.Exp(Exp.cls_of_term(uexp.term));
     /* The rule's elab syn type, unless it fails ana (marked here): then ana,
@@ -1089,7 +1087,7 @@ and uexp_to_info_map =
                 List.map2_exn(matched, tys, ~f=((_, e), ty) =>
                   unexpected(e) ? own_label_on(e, ty) : Some(ty)
                 )
-                |> OptUtil.sequence
+                |> Option.all
                 |> Option.map(~f=tys => (matched, tys))
               | (_, None) => None
               };

@@ -28,7 +28,7 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
   | [] => false
   | [first_char, ..._] as chars =>
     let z = Zipper.destroy_selection(z);
-    let last_char = Util.ListUtil.last(chars);
+    let last_char = List.last_exn(chars);
     let left =
       Option.exists(Zipper.neighbor_token(Left, z), ~f=t =>
         Token.is_potential_token(Token.append(t, first_char))
