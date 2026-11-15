@@ -355,10 +355,10 @@ let developer = (~globals: Globals.t): section => {
         "Show horizontal lines between each row of code",
       ),
       toggle(
-        "Incremental reuse",
+        "Eval progress",
         globals.settings.show_incremental_deco,
-        ShowIncrementalDeco,
-        "Show incremental evaluator cache hits",
+        ShowPendingEval,
+        "Highlight code pending re-evaluation after edits",
       ),
       toggle(
         "Debug sidebar",
