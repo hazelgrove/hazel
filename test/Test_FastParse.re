@@ -88,6 +88,70 @@ let semantic = (name, txt) =>
     },
   );
 
+/* typed key by key at the caret (¦) of a loaded program: each `(` typed
+   is a paren */
+let parens_typed_in = (name, marked, typed) =>
+  test_case(
+    name ++ " (typed in place)",
+    `Quick,
+    () => {
+      let z =
+        Test_Editing.perform(
+          Test_TabDispatch.padding_zipper(marked),
+          List.map(c => Action.Insert(c), Token.to_list(typed)),
+        );
+      let rec lone = seg =>
+        List.exists(
+          (p: Piece.t) =>
+            switch (p) {
+            | Tile(t) =>
+              Tile.label(t) == ["("] || List.exists(lone, t.children)
+            | _ => false
+            },
+          seg,
+        );
+      check(
+        bool,
+        "a `(` without its paren form",
+        false,
+        lone(Zipper.unselect_and_zip(z)),
+      );
+    },
+  );
+
+/* typed key by key at the caret (¦) of a loaded program: the editor reads
+   the result as it reads the same text loaded whole */
+let typed_in = (name, marked, typed) =>
+  test_case(
+    name ++ " (typed in place)",
+    `Quick,
+    () => {
+      let z =
+        Test_Editing.perform(
+          Test_TabDispatch.padding_zipper(marked),
+          List.map(c => Action.Insert(c), Token.to_list(typed)),
+        );
+      let loaded =
+        Util.StringUtil.plain_split(marked, "¦") |> String.concat(typed);
+      check(
+        bool,
+        "MakeTerm reads the typed and loaded text identically: " ++ name,
+        true,
+        Language.Equality.(
+          equality({
+            ...syntactic_settings,
+            ignore_parens: false,
+          }).
+            exp
+        )(
+          MakeTerm.go(Zipper.unselect_and_zip(z)).term,
+          MakeTerm.go(Option.get(Parser.to_segment(loaded, ~root=Exp))).
+            term,
+        ),
+      );
+    },
+  );
+
 let rejected = (name, txt) =>
   test_case(name ++ " (falls back)", `Quick, () => {
     check(
@@ -97,6 +161,34 @@ let rejected = (name, txt) =>
       FastParse.of_text(~root=Exp, txt) == None,
     )
   });
+
+/* a segment's structure, ids aside: tiles' forms, molds and shards,
+   grout shapes, secondaries' contents */
+let rec shape = (seg: Segment.t): string =>
+  String.concat(
+    "",
+    List.map(
+      (p: Piece.t) =>
+        switch (p) {
+        | Tile(t) =>
+          "<"
+          ++ Form.show(t.form)
+          ++ ":"
+          ++ Mold.show(Tile.mold(t))
+          ++ ":"
+          ++ String.concat(",", List.map(string_of_int, t.shards))
+          ++ String.concat(
+               "",
+               List.map(c => "[" ++ shape(c) ++ "]", t.children),
+             )
+          ++ ">"
+        | Grout(g) => Grout.show_shape(g.shape)
+        | Secondary(w) => Language.Secondary.show_secondary_content(w.content)
+        | Projector(pr) => "P" ++ shape([pr.syntax])
+        },
+      seg,
+    ),
+  );
 
 let tests = (
   "FastParse",
@@ -185,6 +277,42 @@ let tests = (
       "type T = (Int, Bool) in let x : T = (1, true) in x",
     ),
     semantic("module with members", "let m = { let a = 1; let b = 2 } in m"),
+    semantic(
+      "a module's last member a hole",
+      "let m = {\n  let a = 1;\n  ?\n} in m",
+    ),
+    semantic(
+      "a member destructuring a labeled tuple",
+      "let m = {\n  let (a, b=c) = (1, b=2)\n} in m",
+    ),
+    test_case(
+      "the typing parser's pieces end at a member's `;`",
+      `Quick,
+      () => {
+        let name = "a_name_long_enough_that_the_typing_parser_splits_its_text_after_it";
+        let src =
+          "let f = fun x ->\n  let "
+          ++ name
+          ++ " = x + 1 in\n  let b = "
+          ++ name
+          ++ " + 2 in\n  b;\nf(1)";
+        let members =
+          List.filter(
+            (p: Piece.t) =>
+              switch (p) {
+              | Tile(t) => Tile.label(t) == ["let", "="]
+              | _ => false
+              },
+            Option.get(Parser.to_segment(src, ~root=Mod)),
+          );
+        check(int, "members", 1, List.length(members));
+      },
+    ),
+    typed_in(
+      "a case among a module's members",
+      "let m = {\n  let a = 1;\n  ¦\n} in m",
+      "case a | _ => 1 end",
+    ),
     semantic("case with ctor pats", "case a | Down(x, y) => x | Up => 0 end"),
     rejected("unbalanced brace", "let m = { let a = 1 in m"),
     test_case("projector trigger materializes", `Quick, () => {
@@ -368,8 +496,8 @@ let tests = (
           text,
           PersistentZipper.persist(z).backup_text,
         );
-        /* the doc-slide unchanged-check compares this print against the
-           stored text minus its final newline (ScratchMode.persist) */
+        /* the config-slide unchanged-check compares this print against
+           the stored text minus its final newline (ConfigurationMode) */
         let seg = Zipper.unselect_and_zip(z);
         check(
           string,

@@ -1,0 +1,891 @@
+open Alcotest;
+open Haz3lcore;
+open Language;
+
+/* completion in module members (CanonicalCompletion's member boundaries):
+   an unfinished member ends at the next member line, as an unfinished
+   definition does at the top level, and gets the `;` a definition gets
+   its `in` from */
+
+let settings = CoreSettings.on;
+
+/* [a] applied as the editor applies it; a refused action leaves [z] */
+let perform = (~root: Sort.t, z: Zipper.t, a: Action.t): Zipper.t => {
+  let statics =
+    CachedStatics.init_from_term(
+      ~settings,
+      ~is_dynamic_term=true,
+      MakeTerm.from_zip_for_sem(z, ~root).term,
+    );
+  switch (
+    Perform.go(
+      ~settings,
+      ~statics,
+      ~syntax=CachedSyntax.init(z),
+      ~root,
+      a,
+      {
+        zipper: z,
+        col_target: None,
+      },
+    )
+  ) {
+  | Ok(z) => z
+  | Error(_) => z
+  };
+};
+
+/* [src] read, with the caret at the end of its line [line] */
+let at_line = (~root: Sort.t, src: string, line: string): Zipper.t => {
+  let rec row = (k, ls) =>
+    switch (ls) {
+    | [] => fail("no line: " ++ line)
+    | [l, ..._] when l == line => k
+    | [_, ...ls] => row(k + 1, ls)
+    };
+  perform(
+    ~root,
+    Zipper.unzip(CorpusUtil.seg_of(~root, src)),
+    Move(
+      Point(
+        {
+          row: row(0, String.split_on_char('\n', src)),
+          col: String.length(line),
+        },
+        None,
+      ),
+    ),
+  );
+};
+
+/* the program after each key of a new line typed at [z] */
+let type_line = (~root: Sort.t, z: Zipper.t, keys: string): list(Zipper.t) =>
+  String.fold_left(
+    ((z, acc), c) => {
+      let z = perform(~root, z, Insert(String.make(1, c)));
+      (z, [z, ...acc]);
+    },
+    (z, []),
+    "\n" ++ keys,
+  )
+  |> snd
+  |> List.rev;
+
+let text = (z: Zipper.t): string =>
+  Printer.of_segment(
+    ~holes="?",
+    ~concave_holes="~",
+    Zipper.unselect_and_zip(~erase_buffer=true, z),
+  );
+
+/* ---- the Modules slide's shapes ---- */
+
+let counter = "module Counter = {\n  let start = 0;\n  let next = start + 1;\n  let after = next + 1\n} in\nCounter.after";
+
+/* a member that is a let chain, between plain members */
+let chained = "module H = {\n  let x = 1;\n  let a = 1 in\n  let b = a + x in\n  a + b;\n  let z = 4\n} in\nH.z + H.x";
+
+/* what each unfinished member reads as: completed on its own line, ended
+   with its `;` (printing drops it), the members below it kept */
+let sibling_keys = [
+  ("`let q`", "let q", "let q = ?;"),
+  ("`let q =` (finished, its definition empty)", "let q =", "let q = ?;"),
+  ("a trailing operator", "let q = 1 +", "let q = 1 + ?;"),
+  ("`fun x` missing `->`", "let q = fun x", "let q = fun x -> ?;"),
+  (
+    "`if` missing `else`",
+    "let q = if true then 1",
+    "let q = if true then 1 else ?;",
+  ),
+  (
+    "`if` missing `then`",
+    "let q = if true",
+    "let q = if true then ? else ?;",
+  ),
+  (
+    "`case` missing `end`",
+    "let q = case 1 | 1 => 2",
+    "let q = case 1 | 1 => 2 end;",
+  ),
+  ("`[` missing `]`", "let q = [1, 2", "let q = [1, 2];"),
+  ("`type T` missing `=`", "type T", "type T = ?;"),
+  ("`module N` missing `=`", "module N", "module N = ?;"),
+  ("`test` missing `end`", "test 1 == 1", "test 1 == 1 end;"),
+];
+
+/* the completed program's third line: a member typed after Counter's
+   first */
+let completed_line = (z: Zipper.t): string =>
+  switch (
+    String.split_on_char(
+      '\n',
+      Printer.of_segment(
+        ~holes="?",
+        ~concave_holes="~",
+        CanonicalCompletion.complete_items(
+          ~sort=Exp,
+          MakeTerm.semantic_source(z),
+        ).
+          completed_seg,
+      ),
+    )
+  ) {
+  | [_, _, line, ..._] => line
+  | lines => String.concat(" / ", lines)
+  };
+
+let sibling = ((name, keys, expect), ()) => {
+  let z0 = at_line(~root=Exp, counter, "  let start = 0;");
+  let z = Util.ListUtil.last(type_line(~root=Exp, z0, keys));
+  /* spacing aside: the printer glues synthesized delimiters */
+  let squash = s => String.concat("", String.split_on_char(' ', s));
+  check(
+    string,
+    name ++ ": completed",
+    squash(expect),
+    squash(completed_line(z)),
+  );
+};
+
+/* a new link typed into a let-chain member is the chain's: its open `in`
+   takes the line below as its body, as at the top level */
+let chain_link = () => {
+  let z0 = at_line(~root=Exp, chained, "  let a = 1 in");
+  let z = Util.ListUtil.last(type_line(~root=Exp, z0, "let c = 2"));
+  let seg = MakeTerm.semantic_source(z);
+  let done_ = CanonicalCompletion.complete_items(~sort=Exp, seg);
+  check(
+    bool,
+    "the link's `in` synthesized, no `;`",
+    true,
+    List.length(done_.shard_records) == 1,
+  );
+};
+
+/* ---- a member started on its module's `{` line counts as indented at
+   the module's member level, where Enter indents its own-line members: a
+   member line below, at-or-left of it, ends it as it ends a member on a
+   line of its own, and a line indented past it continues it. The syntax
+   parse's cut follows ---- */
+
+let brace_line = (name, (root, src, lines), ()) => {
+  let typed = src =>
+    switch (CorpusUtil.typed_seg(~root, src)) {
+    | Some(seg) => seg
+    | None => fail("untypeable: " ++ src)
+    };
+  let seg = typed(src);
+  let completed =
+    Printer.of_segment(
+      ~holes="?",
+      ~concave_holes="~",
+      CanonicalCompletion.complete_items(~sort=root, seg).completed_seg,
+    );
+  let squash = s => String.concat("", String.split_on_char(' ', s));
+  check(
+    list(string),
+    name ++ ": completed",
+    lines,
+    Util.ListUtil.take(
+      List.length(lines),
+      List.map(squash, String.split_on_char('\n', completed)),
+    ),
+  );
+  /* the member's slice in the syntax parse: its own lines */
+  let top = ItemSpans.top(~ends=Read, ~root, seg);
+  let members = Option.get(ItemSpans.children(top, 0));
+  check(
+    int,
+    name ++ ": the syntax parse's member ends with its lines",
+    List.length(lines),
+    List.length(
+      String.split_on_char(
+        '\n',
+        String.trim(CorpusUtil.text_of(ItemSpans.slice(members, 0))),
+      ),
+    ),
+  );
+};
+
+let brace_line_cases = [
+  (
+    "at a Mod root",
+    (
+      Sort.Mod,
+      "module M = {let q = (1\n  let next = 1;\n  let after = 2\n};\nM.next",
+      ["moduleM={letq=(1);"],
+    ),
+  ),
+  (
+    "in an expression",
+    (
+      Sort.Exp,
+      "module M = {let q = (1\n  let next = 1;\n  let after = 2\n} in\nM.next",
+      ["moduleM={letq=(1);"],
+    ),
+  ),
+  (
+    "a line past the member level continues it",
+    (
+      Sort.Mod,
+      "module M = {let q = (1 +\n    2\n  let next = 1\n};\nM.next",
+      ["moduleM={letq=(1+", "2);"],
+    ),
+  ),
+  (
+    "a line past its start column continues it",
+    (
+      Sort.Mod,
+      "module M = {let q = (1 +\n               2\n  let next = 1\n};\nM.next",
+      ["moduleM={letq=(1+", "2);"],
+    ),
+  ),
+];
+
+/* a nested module started on the outer `{` line, its `}` deleted: its
+   members below, at its member level, stay its own, as when it starts a
+   line of its own; the outer module's next member line ends it */
+let brace_nested = () => {
+  let root = Sort.Mod;
+  let deleted = (src: string) => {
+    let z0 = Zipper.unzip(CorpusUtil.seg_of(~root, src));
+    switch (ModHarness.point_of(~off=3, src, "  };")) {
+    | Some(pt) =>
+      List.fold_left(
+        perform(~root),
+        z0,
+        [
+          Action.Move(Point(pt, None)),
+          Action.Destruct(Local(Left, ByChar)),
+        ],
+      )
+    | None => fail("no `}`")
+    };
+  };
+  let on_brace =
+    deleted(
+      "module M = {module N = {let a = 1;\n    let b = 2\n  };\n  let c = 3\n};\nM.c",
+    );
+  /* N's `}` closes after b, before the `;` */
+  let completed =
+    Printer.of_segment(
+      ~holes="?",
+      ~concave_holes="~",
+      CanonicalCompletion.complete_items(
+        ~sort=root,
+        MakeTerm.semantic_source(on_brace),
+      ).
+        completed_seg,
+    );
+  check(
+    list(string),
+    "completed",
+    ["module M = {module N = {let a = 1;", "let b = 2}", ";", "let c = 3"],
+    Util.ListUtil.take(
+      4,
+      List.map(String.trim, String.split_on_char('\n', completed)),
+    ),
+  );
+  /* the syntax parse cuts M's members alike: N through its `;`, then c */
+  let top =
+    ItemSpans.top(~ends=Read, ~root, Zipper.unselect_and_zip(on_brace));
+  let members = Option.get(ItemSpans.children(top, 0));
+  check(
+    list(string),
+    "the syntax parse's members",
+    ["module N = {let a = 1; let b = 2 ;", "let c = 3"],
+    List.map(
+      s =>
+        String.concat(
+          " ",
+          List.filter(
+            l => l != "",
+            List.map(
+              String.trim,
+              String.split_on_char('\n', CorpusUtil.text_of(s)),
+            ),
+          ),
+        ),
+      ItemSpans.slices(members),
+    ),
+  );
+};
+
+/* a module's members at a Mod root */
+let counter_members = "let start = 0;\nlet next = start + 1;\nlet after = next + 1";
+
+/* ---- deletion round-trips: each delimiter of a member, deleted as the
+   editor deletes it, completes back to the program ---- */
+
+let rec tokens = (seg: Segment.t): list(string) =>
+  List.concat_map(
+    (p: Piece.t) =>
+      switch (p) {
+      | Secondary(_)
+      | Grout(_)
+      | Projector(_) => []
+      | Tile(t) =>
+        let rec weave = (ls, chs) =>
+          switch (ls, chs) {
+          | ([], _) => []
+          | ([l, ...ls], []) => [l, ...weave(ls, [])]
+          | ([l, ...ls], [c, ...chs]) =>
+            [l, ...tokens(c)] @ weave(ls, chs)
+          };
+        weave(Tile.effective_label(t), t.children);
+      },
+    seg,
+  );
+
+/* every shard of every multi-token tile: its token and the point after
+   it */
+let targets = (syntax: CachedSyntax.t): list((Token.t, Util.Point.t)) => {
+  let acc = ref([]);
+  let rec walk = (sg: Segment.t) =>
+    List.iter(
+      (p: Piece.t) =>
+        switch (p) {
+        | Tile(t) =>
+          List.iter(walk, t.children);
+          if (Tile.arity(t) > 1) {
+            switch (Measured.find_shards(~msg="sweep", t, syntax.measured)) {
+            | shards =>
+              List.iter(
+                ((i, m: Measured.measurement)) =>
+                  acc := [(Tile.token(t, i), m.last), ...acc^],
+                shards,
+              )
+            | exception _ => ()
+            };
+          };
+        | _ => ()
+        },
+      sg,
+    );
+  walk(syntax.segment);
+  List.rev(acc^);
+};
+
+/* the deletion left the original tokens less the deleted one (or its
+   prefix): else the edit itself merged tokens, which no completion of
+   the visible state can undo */
+let evidence_intact =
+    (~replacement: option(string), original, mutated, tok): bool => {
+  let rec go = (pre, rest) =>
+    switch (rest) {
+    | [] => false
+    | [x, ...tl] =>
+      x == tok
+      && List.rev_append(
+           pre,
+           switch (replacement) {
+           | None => tl
+           | Some(r) => [r, ...tl]
+           },
+         )
+      == mutated
+      || go([x, ...pre], tl)
+    };
+  go([], original);
+};
+
+type outcome = {
+  restored: int,
+  destroyed: int,
+  total: int,
+  misses: list(string),
+};
+
+/* delete each delimiter (whole, or ~prefix_only its last char), complete
+   at the root as statics reads it, compare tokens */
+let sweep = (~root: Sort.t, ~prefix_only=false, seg: Segment.t): outcome => {
+  let settings = Test_Editing.default_settings;
+  let z0 = Zipper.unzip(seg);
+  let syntax = CachedSyntax.init(z0);
+  let original = tokens(seg);
+  let act = (z, a) =>
+    Option.bind(z, z =>
+      switch (
+        Perform.go(
+          ~settings,
+          ~statics=CachedStatics.empty,
+          ~syntax,
+          ~root,
+          a,
+          {
+            zipper: z,
+            col_target: None,
+          },
+        )
+      ) {
+      | Ok(z) => Some(z)
+      | Error(_) => None
+      | exception _ => None
+      }
+    );
+  targets(syntax)
+  |> List.filter(((tok, _)) => !prefix_only || Token.length(tok) > 1)
+  |> List.fold_left(
+       (o, (tok, pt: Util.Point.t)) => {
+         let k = prefix_only ? 1 : Token.length(tok);
+         let acts =
+           [Action.Move(Point(pt, None))]
+           @ List.init(k, _ => Action.Destruct(Local(Left, ByChar)));
+         let where = Printf.sprintf("%s at %d:%d", tok, pt.row, pt.col);
+         switch (List.fold_left(act, Some(z0), acts)) {
+         | None => {
+             ...o,
+             total: o.total + 1,
+             misses: ["INAPPLICABLE " ++ where, ...o.misses],
+           }
+         | Some(z) =>
+           let seg = MakeTerm.semantic_source(z);
+           let replacement =
+             prefix_only
+               ? Some(String.sub(tok, 0, Token.length(tok) - 1)) : None;
+           if (!evidence_intact(~replacement, original, tokens(seg), tok)) {
+             {
+               ...o,
+               destroyed: o.destroyed + 1,
+               total: o.total + 1,
+             };
+           } else {
+             let got =
+               tokens(
+                 CanonicalCompletion.complete_items(~sort=root, seg).
+                   completed_seg,
+               );
+             got == original
+               ? {
+                 ...o,
+                 restored: o.restored + 1,
+                 total: o.total + 1,
+               }
+               : {
+                 ...o,
+                 total: o.total + 1,
+                 misses: ["MISS " ++ where, ...o.misses],
+               };
+           };
+         };
+       },
+       {
+         restored: 0,
+         destroyed: 0,
+         total: 0,
+         misses: [],
+       },
+     );
+};
+
+let show = (o: outcome) =>
+  Printf.sprintf("%d/%d/%d", o.restored, o.destroyed, o.total);
+
+/* every delimiter kind a member holds */
+let kinds = "module M = {\n  type T = Int;\n  let f = fun x -> x + 1;\n  let g = if true then 1 else 2;\n  let h = (1, 2);\n  let l = [1, 2];\n  test 1 == 1 end;\n  let c = case 1 | 1 => 2 | _ => 3 end;\n  module N = {\n    let a = 1;\n    let b = 2\n  };\n  let k = let a = 1 in a + 1;\n  let a = 1 in\n  let b = a + 2 in\n  a + b;\n  let z = 0\n} in\nM.z";
+
+let kinds_members = "type T = Int;\nlet f = fun x -> x + 1;\nlet g = if true then 1 else 2;\nlet h = (1, 2);\nlet l = [1, 2];\ntest 1 == 1 end;\nlet c = case 1 | 1 => 2 | _ => 3 end;\nmodule N = {\n  let a = 1;\n  let b = 2\n};\nlet k = let a = 1 in a + 1;\nlet a = 1 in\nlet b = a + 2 in\na + b;\nlet z = 0";
+
+/* a module laid out as the standard library's are: multi-line members,
+   blank lines between them, comments */
+let option_shaped = "module Option = {\n  # the type #\n  type t = None + Some(?);\n\n  let map : (Option, ? -> ?) -> ? = fun (opt, f) ->\n    case opt\n    | None => None\n    | Some(x) => Some(f(x))\n    end;\n\n  let to_list : Option -> [?] = fun opt ->\n    if opt == None then [] else [1]\n};\nOption.to_list(None)";
+
+/* the same definitions as a let-in chain: the control */
+let option_chain = "# the type #\ntype t = None + Some(?) in\n\nlet map : (Option, ? -> ?) -> ? = fun (opt, f) ->\n  case opt\n  | None => None\n  | Some(x) => Some(f(x))\n  end in\n\nlet to_list : Option -> [?] = fun opt ->\n  if opt == None then [] else [1] in\nto_list(None)";
+
+let option_members = "# the type #\ntype t = None + Some(?);\n\nlet map : (Option, ? -> ?) -> ? = fun (opt, f) ->\n  case opt\n  | None => None\n  | Some(x) => Some(f(x))\n  end;\n\nlet to_list : Option -> [?] = fun opt ->\n  if opt == None then [] else [1]";
+
+/* (name, root, program, full, prefix): restored/destroyed/total, pinned.
+   `kinds` misses `h`'s `=`: `let h (1, 2)` reads as an ap-pattern, as at
+   the top level (CompletionScoreboard's tuple-list). Under Modules II it
+   also misses the `in` of the let-chain member's first link: `let a = 1`
+   is a finished member form, so completion parts it from `let b …` with a
+   member separator instead of restoring the `in`. The library-style
+   module misses what its let-in control misses (a type annotation's `(`,
+   `)` or `[`, and `typ` for `type`): general, not member structure */
+let round_trip_pins = [
+  ("in a module", Sort.Exp, kinds, "53/0/55", "29/0/30"),
+  ("at a Mod root", Sort.Mod, kinds_members, "48/0/50", "27/0/28"),
+  (
+    "in a library-style module",
+    Sort.Mod,
+    option_shaped,
+    "32/5/41",
+    "14/0/15",
+  ),
+  ("library-style members", Sort.Mod, option_members, "27/4/35", "13/0/14"),
+  (
+    "library-style let-in control",
+    Sort.Exp,
+    option_chain,
+    "31/5/40",
+    "16/0/17",
+  ),
+];
+
+/* a member's deleted `case` restores inside its definition, as a let-in
+   definition's does: multi-line exactly; on one line at the definition's
+   start, never before the member's `let` */
+let case_deleted = ((name, src, at, expect), ()) => {
+  let root = Sort.Mod;
+  let z0 = Zipper.unzip(CorpusUtil.seg_of(~root, src));
+  let z =
+    List.fold_left(
+      perform(~root),
+      z0,
+      [Action.Move(Point(at, None))]
+      @ List.init(4, _ => Action.Destruct(Local(Left, ByChar))),
+    );
+  let got =
+    Printer.of_segment(
+      ~holes="?",
+      ~concave_holes="~",
+      CanonicalCompletion.complete_items(
+        ~sort=root,
+        MakeTerm.semantic_source(z),
+      ).
+        completed_seg,
+    );
+  let squash = s =>
+    String.concat("", String.split_on_char(' ', s))
+    |> String.split_on_char('\n')
+    |> String.concat("");
+  check(string, name, squash(expect), squash(got));
+};
+
+let round_trip = ((name, root, src, full, prefix), ()) => {
+  let seg = CorpusUtil.seg_of(~root, src);
+  let f = sweep(~root, seg);
+  let p = sweep(~root, ~prefix_only=true, seg);
+  List.iter(print_endline, List.rev(f.misses) @ List.rev(p.misses));
+  print_endline(
+    Printf.sprintf("SCORE %s: full %s, prefix %s", name, show(f), show(p)),
+  );
+  check(
+    string,
+    name,
+    Printf.sprintf("full %s, prefix %s", full, prefix),
+    Printf.sprintf("full %s, prefix %s", show(f), show(p)),
+  );
+};
+
+/* ---- a finished level reads as written: layout never ends a finished
+   member, as it never ends a finished definition at the top level ---- */
+
+let as_written = [
+  (
+    "a definition on the line below, at the member's indentation",
+    Sort.Exp,
+    "module M = {\n  let f =\n  fun x -> x;\n  let g = f(1)\n} in\nM.g",
+  ),
+  ("an operator ending a line", Sort.Mod, "let total = 1 +\n2;\ntotal"),
+  (
+    "a sum type's variants below it",
+    Sort.Mod,
+    "type T =\n+ A\n+ B;\nlet t : T = A;\nt",
+  ),
+  /* MenhirFuzz's case: the fuzz broke the line before the sum's `+` */
+  (
+    "a sum, its line broken, ending a module",
+    Sort.Exp,
+    "let m = ({ type U = (); type V =\n+ Gx }) in [1]",
+  ),
+];
+
+let reads_as_written = ((name, root, src), ()) => {
+  let seg = CorpusUtil.seg_of(~root, src);
+  let done_ = CanonicalCompletion.complete_items(~sort=root, seg);
+  let print = Printer.of_segment(~holes="?", ~concave_holes="~");
+  check(
+    int,
+    name ++ ": nothing synthesized",
+    0,
+    List.length(done_.shard_records),
+  );
+  check(
+    string,
+    name ++ ": as written",
+    print(seg),
+    print(done_.completed_seg),
+  );
+  if (root == Sort.Exp) {
+    check(
+      bool,
+      name ++ ": MakeTerm agrees with Menhir",
+      true,
+      switch (
+        Test_MenhirFuzz.make_term_parse(src),
+        Test_MenhirFuzz.menhir_parse(src),
+      ) {
+      | (Some(mk), Some(mh)) => Test_MenhirFuzz.equal_terms(mk, mh)
+      | _ => false
+      },
+    );
+  };
+};
+
+/* ---- the chips read as semantics does: the display's completion reads
+   a program's top level at its root, members an unclosed module literal
+   spills into it aside ---- */
+
+let display_cases = [
+  (
+    "a module typed into a let-in chain",
+    Sort.Exp,
+    "let start = 0 in\nlet next = start + 1 in\nnext",
+    "let start = 0 in",
+    "module N = { let z = 2 } in",
+  ),
+  (
+    "a member typed at a Mod root",
+    Sort.Mod,
+    counter_members,
+    "let start = 0;",
+    "let q = (1 + 2",
+  ),
+  (
+    "a module typed at a Mod root",
+    Sort.Mod,
+    counter_members,
+    "let start = 0;",
+    "module N = { let z = 2 };",
+  ),
+];
+
+let display_agrees = ((name, root, src, after, keys), ()) =>
+  List.iteri(
+    (k, z) => {
+      let source = MakeTerm.semantic_source(z);
+      check(
+        list(string),
+        Printf.sprintf("%s, key %d (%S)", name, k, text(z)),
+        tokens(fst(MakeTerm.semantic_segment(~root, source))),
+        tokens(CanonicalCompletion.for_editor(~root, source).completed_seg),
+      );
+    },
+    type_line(~root, at_line(~root, src, after), keys),
+  );
+
+/* the caret's chips, as the quiver draws them, at the end of [line]: read
+   at the editor's [root], which the code alone doesn't tell when the top
+   holds no member-level tile */
+let chips_after = ((root, src, line, expect), ()) =>
+  check(
+    string,
+    Sort.show(root) ++ ": " ++ String.escaped(src),
+    expect,
+    CompletionQuery.chips_at_caret(~root, at_line(~root, src, line))
+    |> List.map((i: CanonicalCompletion.insertion) =>
+         String.concat(
+           " ",
+           List.map(
+             (d: CanonicalCompletion.delimiter_info) => d.text,
+             i.delimiters,
+           ),
+         )
+       )
+    |> String.concat(" | "),
+  );
+
+let chip_cases = [
+  (Sort.Mod, "f(1\nlet y = 2", "f(1", ") ;"),
+  (Sort.Exp, "f(1\nlet y = 2", "f(1", ")"),
+  (Sort.Mod, "test 1 ==\nlet y = 2", "test 1 ==", "end ;"),
+];
+
+/* ---- the corpus sweep, behind HAZEL_COMPLETION_SWEEP=1 (minutes):
+   every delimiter of mega-mod-1k, the Modules slide and mega-1k ---- */
+
+let corpus_sweep = () =>
+  if (Sys.getenv_opt("HAZEL_COMPLETION_SWEEP") == Some("1")) {
+    let slide =
+      switch (
+        CorpusUtil.read_file("hazel-programs/docs/reference/modules.hz"),
+        CorpusUtil.read_file("../hazel-programs/docs/reference/modules.hz"),
+      ) {
+      | (Some(s), _)
+      | (None, Some(s)) => s
+      | (None, None) => fail("no Modules slide")
+      };
+    List.iter(
+      ((name, root, seg)) => {
+        let f = sweep(~root, seg);
+        let p = sweep(~root, ~prefix_only=true, seg);
+        List.iter(
+          m => print_endline(name ++ " " ++ m),
+          List.rev(f.misses) @ List.rev(p.misses),
+        );
+        print_endline(
+          Printf.sprintf(
+            "SWEEP %s: full %s, prefix %s",
+            name,
+            show(f),
+            show(p),
+          ),
+        );
+      },
+      [
+        (
+          "mega-mod-1k",
+          Sort.Mod,
+          CorpusUtil.mega_seg(~root=Mod, "mega-mod-1k.hz"),
+        ),
+        ("modules slide", Sort.Exp, CorpusUtil.seg_of(slide)),
+        ("mega-1k", Sort.Exp, CorpusUtil.mega_seg("mega-1k.hz")),
+      ],
+    );
+  };
+
+let lines = (z: Zipper.t): list(string) =>
+  List.map(String.trim, String.split_on_char('\n', text(z)));
+
+let continues = ((name, root, src, after, keys), ()) => {
+  let zs = type_line(~root, at_line(~root, src, after), keys);
+  List.iteri(
+    (k, z) =>
+      check(
+        list(string),
+        Printf.sprintf("%s, key %d (%S): no new member", name, k, text(z)),
+        [],
+        List.filter(l => String.length(l) > 0 && l.[0] == '~', lines(z)),
+      ),
+    zs,
+  );
+};
+
+let continues_cases = [
+  ("an operator", Sort.Exp, counter, "  let after = next + 1", "+ 2"),
+  (
+    "an operator at a Mod root",
+    Sort.Mod,
+    counter_members,
+    "let after = next + 1",
+    "+ 2",
+  ),
+  (
+    "`then` and `else` at a Mod root",
+    Sort.Mod,
+    "let a = 1;\nlet x = if a == 1",
+    "let x = if a == 1",
+    "then 2\nelse 3;",
+  ),
+  (
+    "`then` and `else` in a module",
+    Sort.Exp,
+    "module M = {\n  let a = 1;\n  let x = if a == 1\n} in\nM.x",
+    "  let x = if a == 1",
+    "then 2\nelse 3",
+  ),
+];
+
+/* a line indented past the member continues it: the `let` there is an
+   expression's, its `in` synthesized, no member */
+let member_head_deeper = () => {
+  let z0 = at_line(~root=Exp, counter, "  let after = next + 1");
+  let z = Util.ListUtil.last(type_line(~root=Exp, z0, "  let z = 1"));
+  check(
+    bool,
+    "its `in` synthesized",
+    true,
+    CanonicalCompletion.complete_items(
+      ~sort=Exp,
+      MakeTerm.semantic_source(z),
+    ).
+      shard_records
+    != [],
+  );
+};
+
+let tests = (
+  "ModuleCompletion",
+  List.map(
+    ((name, _, _) as c) =>
+      test_case("unfinished member: " ++ name, `Quick, sibling(c)),
+    sibling_keys,
+  )
+  @ [test_case("a new let-chain link", `Quick, chain_link)]
+  @ List.map(
+      ((name, _, _, _, _) as c) =>
+        test_case(
+          "continues the member above: " ++ name,
+          `Quick,
+          continues(c),
+        ),
+      continues_cases,
+    )
+  @ [
+    test_case(
+      "a member head on a line past its member",
+      `Quick,
+      member_head_deeper,
+    ),
+  ]
+  @ List.map(
+      ((name, c)) =>
+        test_case(
+          "a member on the `{` line: " ++ name,
+          `Quick,
+          brace_line(name, c),
+        ),
+      brace_line_cases,
+    )
+  @ [
+    test_case(
+      "a module on the outer `{` line, its `}` deleted",
+      `Quick,
+      brace_nested,
+    ),
+  ]
+  @ List.map(
+      ((name, _, _, _, _) as c) =>
+        test_case("deletion round-trips " ++ name, `Quick, round_trip(c)),
+      round_trip_pins,
+    )
+  @ List.map(
+      ((name, _, _, _) as c) =>
+        test_case("a deleted `case`: " ++ name, `Quick, case_deleted(c)),
+      [
+        (
+          "multi-line",
+          "let f = fun x ->\n  case x\n  | 1 => 2\n  | _ => 3\n  end;\nlet g = 1;\ng",
+          Util.Point.mk(~row=1, ~col=6),
+          "let f = fun x ->\n  case x\n  | 1 => 2\n  | _ => 3\n  end;\nlet g = 1;\ng",
+        ),
+        (
+          "one line",
+          "let f = fun x -> case x | 1 => 2 | _ => 3 end;\nlet g = 1;\ng",
+          Util.Point.mk(~row=0, ~col=21),
+          "let f = case fun x -> x | 1 => 2 | _ => 3 end;\nlet g = 1;\ng",
+        ),
+      ],
+    )
+  @ List.map(
+      ((name, _, _) as c) =>
+        test_case("reads as written: " ++ name, `Quick, reads_as_written(c)),
+      as_written,
+    )
+  @ List.map(
+      ((name, _, _, _, _) as c) =>
+        test_case(
+          "the display reads as semantics: " ++ name,
+          `Quick,
+          display_agrees(c),
+        ),
+      display_cases,
+    )
+  @ List.map(
+      ((root, src, _, _) as c) =>
+        test_case(
+          "the chips read at the editor's root: "
+          ++ Sort.show(root)
+          ++ " "
+          ++ String.escaped(src),
+          `Quick,
+          chips_after(c),
+        ),
+      chip_cases,
+    )
+  @ [
+    test_case("corpus sweep (HAZEL_COMPLETION_SWEEP=1)", `Slow, corpus_sweep),
+  ],
+);

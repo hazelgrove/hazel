@@ -117,7 +117,13 @@ module Update = {
                the quiver draws at the caret), whether or not an inline
                buffer is showing (buffers only appear on edits; the
                chip is always live) */
-            switch (CompletionQuery.tab_action(z)) {
+            switch (
+              CompletionQuery.tab_action(
+                ~root=model.editor.root,
+                ~seg=Zipper.unselect_and_zip(~erase_buffer=true, z),
+                z,
+              )
+            ) {
             | Some(a) => a
             | None =>
               Zipper.can_put_down(z)
@@ -160,6 +166,7 @@ module Selection = {
       implied_hole:
         Lazy.from_fun(() =>
           ImpliedHole.at_caret(
+            ~root=model.editor.root,
             ~statics=model.statics,
             model.editor.state.zipper,
           )
@@ -416,20 +423,21 @@ module View = {
   let deco =
       (
         ~expand_selection=false,
+        ~root: Sort.t,
         ~syntax: CachedSyntax.t,
         ~info_map: Language.Statics.Map.t,
         ~globals: Globals.t,
         ~on_apply: option(Id.t => Ui_effect.t(unit))=None,
         z: Zipper.t,
       ) => {
-    /* one flatten + one completion shared by every completion-aware
-       decoration; lazy so healthy-code renders with quiver off never
-       pay them */
+    /* one segment + one completion shared by every completion-aware
+       decoration (the frame's segment: the inspector's and statics' too);
+       lazy so healthy-code renders with quiver off never pay them */
     let engine_seg =
       Lazy.from_fun(() => Zipper.unselect_and_zip(~erase_buffer=true, z));
     let completion =
       Lazy.from_fun(() =>
-        CanonicalCompletion.for_editor(Lazy.force(engine_seg))
+        CanonicalCompletion.for_editor(~root, Lazy.force(engine_seg))
       );
     [
       CaretDec.view(
@@ -473,9 +481,14 @@ module View = {
       globals.settings.quiver
         ? [
           QuiverDec.view(
+            ~root,
             ~flagpole=globals.settings.quiver_flagpole,
             ~head_padding=
-              CompletionQuery.chip_at_caret(~seg=Lazy.force(engine_seg), z)
+              CompletionQuery.chip_at_caret(
+                ~root,
+                ~seg=Lazy.force(engine_seg),
+                z,
+              )
               |> Option.bind(_, (i: CanonicalCompletion.insertion) =>
                    List.nth_opt(i.delimiters, 0)
                  )
@@ -501,7 +514,11 @@ module View = {
                 : None,
             /* the caret's chips — the same query Tab dispatches */
             ~owned=
-              CompletionQuery.chips_at_caret(~seg=Lazy.force(engine_seg), z),
+              CompletionQuery.chips_at_caret(
+                ~root,
+                ~seg=Lazy.force(engine_seg),
+                z,
+              ),
             Lazy.force(engine_seg),
           ),
         ]
@@ -631,6 +648,7 @@ module View = {
       selected
         ? deco(
             ~expand_selection?,
+            ~root=model.editor.root,
             ~syntax=model.editor.syntax,
             ~info_map=model.statics.info_map,
             ~globals,
@@ -642,7 +660,11 @@ module View = {
             Arms.Refractors.all(
               ~font_metrics=globals.font_metrics,
               ~syntax=model.editor.syntax,
-              ~completion=Arms.lazy_completion(model.editor.state.zipper),
+              ~completion=
+                Arms.lazy_completion(
+                  ~root=model.editor.root,
+                  model.editor.state.zipper,
+                ),
               model.editor.state.zipper,
             ),
           ]
@@ -718,7 +740,6 @@ module View = {
         signal(MakeActive),
         globals.font_metrics,
         ~core_settings=globals.settings.core,
-        ~visible?,
         ProjectorView.Model.mk(
           ~syntax=model.editor.syntax,
           ~indicated=Indicated.for_decoration(zipper),
@@ -731,9 +752,6 @@ module View = {
         model.editor.syntax.projector_list,
       );
     ProjectorView.ViewCache.log_frame();
-    /* The nut-menu setting paints ReusePass predictions (frozen tint). Pending
-     * evaluation highlights are transient progress feedback, so keep them on
-     * while the worker is running. */
     let incr_eval_overlay =
       switch (
         predicted_reuse,

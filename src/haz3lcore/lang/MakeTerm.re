@@ -119,7 +119,8 @@ let is_sig_seq = is_nary(Any.is_sig, is_semi_form);
    Non-Mod children (from broken parse states during editing) are wrapped as
    module items to isolate breakage — valid items keep their statics. A
    wrapped expression shares its ids with the item (a stray child's gets
-   one derived from it), so two parses of the same pieces agree */
+   one derived from it), so the member keeps its outline row across
+   parses */
 let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
   switch (m.term) {
   | MultiHole(kids) =>
@@ -2039,6 +2040,44 @@ let go =
      and every edit mints a new segment; a frame needs only a few */
   Core.Memo.general(~cache_size_bound=8, go_impl(~masks=Id.Map.empty));
 
+/* a Mod-rooted editor's Module wrapper: statics/elab reuse and DefStatics'
+   per-document slot key on its id, so it is derived from the first item's
+   (stable per document, distinct across documents) */
+let empty_mod_wrap_id: Id.t = Id.mk();
+let wrap_module = (items: list(Mod.t)): Exp.t => {
+  let id =
+    switch (items) {
+    | [first, ..._] => Id.derive(~salt="module-root", Mod.rep_id(first))
+    | [] => empty_mod_wrap_id
+    };
+  IdTagged.fast_copy(id, Exp.fresh(Module(items)));
+};
+
+/* monolithic parse of a Mod-rooted segment, which [go] would misparse at
+   Exp: the parity reference and go_incr's fallback */
+let go_mod_root_impl =
+    (~masks: Id.Map.t(IdTagged.IdTag.incomplete_mask)=Id.Map.empty, seg) =>
+  fresh(
+    ~masks,
+    seg,
+    () => {
+      let items =
+        switch (go_s(Sort.Mod, skel_of(~sort=Mod, seg), seg)) {
+        | Mod(m) => flatten_mod(m)
+        | _ => []
+        };
+      consolidate_adopted();
+      let term = wrap_module(items);
+      {
+        term,
+        term_data: term_data^,
+        terms: TermMap.add_all(term.annotation.ids, Exp(term), map^),
+        projectors: projectors^,
+        projector_list: projector_list^,
+      };
+    },
+  );
+
 let for_projection =
   /* Returns Nul() unless segment represents a well-structured term in isolation.
    * This means that the term is complete, modulo non-empty holes and sort errors.
@@ -2115,17 +2154,31 @@ let semantic_source = (z: Zipper.t): Segment.t =>
   |> Zipper.clear_unparsed_buffer
   |> Zipper.unselect_and_zip(~erase_buffer=true);
 
+/* the segment semantics sees, with its provenance masks: completed per
+   item, so complete items keep their pieces */
+let semantic_segment =
+    (~root: Sort.t, seg: Segment.t)
+    : (Segment.t, Id.Map.t(IdTagged.IdTag.incomplete_mask)) => {
+  let result = CanonicalCompletion.complete_items(~sort=root, seg);
+  (
+    result.completed_seg,
+    CanonicalCompletion.masks_of_records(result.shard_records),
+  );
+};
+
 let from_zip_for_sem_with_completion = (z: Zipper.t, ~root: Sort.t) => {
   /* Semantic terms come from the canonical completion of the visible
    * segment (caret-independent, provenance-recorded), replacing the
-   * old caret-sensitive missing-shard dump. The ~root parameter matches the
-   * dev signature; completion is invoked at Exp. */
-  let _ = root;
+   * old caret-sensitive missing-shard dump. A Mod root completes and
+   * reads as a member list; every other root at Exp. */
   let seg = semantic_source(z);
-  let result = CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
+  let sort = root == Sort.Mod ? Sort.Mod : Sort.Exp;
+  let result = CanonicalCompletion.complete_segment_deep(~sort, seg);
   let masks = CanonicalCompletion.masks_of_records(result.shard_records);
   (
-    go_impl(~masks, result.completed_seg),
+    sort == Sort.Mod
+      ? go_mod_root_impl(~masks, result.completed_seg)
+      : go_impl(~masks, result.completed_seg),
     {
       source: seg,
       completed: result.completed_seg,
