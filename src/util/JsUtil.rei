@@ -42,7 +42,13 @@ let find_ancestor_with_class:
 let adjust_scroll:
   (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), float) => unit;
 let caret_in_view: unit => bool;
-let scroll_cursor_into_view_if_needed: unit => unit;
+let connected: Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) => bool;
+let find_scroll_container_cached:
+  Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) =>
+  option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element));
+let by_class:
+  (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), string) =>
+  Js_of_ocaml.Js.t(Js_of_ocaml.Dom.nodeList(Js_of_ocaml.Dom_html.element));
 let main_scroll_top: unit => float;
 let set_main_scroll_top: float => unit;
 module Fragment: {
@@ -55,7 +61,6 @@ let releasePointerCapture:
 let hasPointerCapture:
   (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), int) => bool;
 let set_css_custom_property: (string, string) => unit;
-let update_main_scroll_width: unit => unit;
 let sync_at_bottom_class:
   Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.event) => unit;
 /** `delay(ms, f)` runs `f` after `ms` milliseconds. */

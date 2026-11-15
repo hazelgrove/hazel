@@ -283,7 +283,7 @@ let start = default_model => {
       () => {
         if (scroll_to_caret.contents) {
           scroll_to_caret := false;
-          JsUtil.scroll_cursor_into_view_if_needed();
+          CaretReveal.reveal();
         } else {
           ();
         };
