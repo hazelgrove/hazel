@@ -53,6 +53,32 @@ let tests = [
     "ImpliedHole",
     [
       example(let_input, "Int"),
+      test_case(
+        "a moved caret or an unparsed buffer reads the zipper",
+        `Quick,
+        () => {
+          let z = zipper("let x : Int = 1¦ \nlet y = 2 in y");
+          let syntax = CachedSyntax.init(~root=Exp, z);
+          let moved =
+            Test_Editing.perform(z, [Move(Local(Right, ByChar))]);
+          check(
+            bool,
+            "moved",
+            true,
+            CachedSyntax.semantic_source(moved, syntax) == None,
+          );
+          let buffered = {
+            ...z,
+            selection: Selection.mk_buffer(Unparsed, []),
+          };
+          check(
+            bool,
+            "unparsed buffer",
+            true,
+            CachedSyntax.semantic_source(buffered, syntax) == None,
+          );
+        },
+      ),
       example("let x = ¦\nlet y = 2 in y", "?"),
       example("let f(x : Int) : Bool = ¦\nlet y = 2 in y", "Bool"),
       example("let f : Int -> Bool = fun x ->¦", "Bool"),
