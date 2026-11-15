@@ -25,11 +25,12 @@ let frame = (z: Zipper.t): (CachedSyntax.t, CachedStatics.t) => {
   let source = CachedSyntax.semantic_source(z, syntax);
   check(bool, "the syntax's segment is current", true, source != None);
   let statics =
-    CachedStatics.init(
+    CachedStatics.init_compositional(
       ~settings,
       ~stitch=Fun.id,
-      ~is_dynamic_term=false,
       ~root=Exp,
+      ~shared=syntax.t_cache,
+      ~source?,
       z,
     );
   (syntax, statics);
@@ -175,6 +176,32 @@ let snapshot_case =
             | p => [p],
           ),
         ),
+      );
+    },
+  );
+
+let inspector_case = (input, expected) =>
+  test_case(
+    "inspector: " ++ String.escaped(input),
+    `Quick,
+    () => {
+      let z = zipper(input);
+      let (syntax, statics) = frame(z);
+      let (info, n) =
+        misses(() => ImpliedHole.at_caret(~root=Exp, ~syntax, ~statics, z));
+      check(int, "no misses on the frame's segment", 0, n);
+      check(string, "implied hole", expected, expected_type(info));
+      /* the zipper's own zip misses: the counter sees a re-zip */
+      let (info', n') =
+        misses(() => ImpliedHole.at_caret(~root=Exp, ~statics, z));
+      check(bool, "a fresh zip misses", true, n' > 0);
+      let id = Option.map(Language.Info.id_of);
+      check(bool, "the same hole", true, id(info) == id(info'));
+      check(
+        string,
+        "same information",
+        expected_type(info),
+        expected_type(info'),
       );
     },
   );
@@ -342,6 +369,8 @@ let tests = [
     "FrameCompletion",
     [zips_agree_case, ...engine_seg_cases]
     @ [
+      inspector_case("(let x : Int = ¦\nlet y = 2 in y)", "Int"),
+      inspector_case("(let f(x : Int) : Bool = ¦\nlet y = 2 in y)", "Bool"),
       snapshot_case,
       tydi_case("(if 1 < 2 then 3 el¦ 4)", ["else"]),
       tab_case("(let x = 1¦\nx)", "(let x = 1 in|\nx)"),

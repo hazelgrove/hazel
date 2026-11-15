@@ -53,6 +53,17 @@ type checked_items = {
   probe_targets: SubexpProbeTargets.t,
 };
 
+/* One item of a module checked alone, as the whole module checks it
+   (DefStatics' per-member analysis): the module's declared type names and
+   the signature's expectations, the names the item exports, and a hole
+   standing for the items after it. */
+type mod_segment = {
+  seg_declared: list(Var.t),
+  seg_expected: list(Sig.member),
+  seg_exported: list(Var.t),
+  seg_tail: Exp.t,
+};
+
 let rec any_to_info_map =
         (
           ~ctx: Ctx.t,
@@ -237,6 +248,7 @@ and uexp_to_info_map =
       ~is_in_filter=false,
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
+      ~segment: option(mod_segment)=None,
       uexp: Exp.t,
       m: Map.t,
     )
@@ -2739,14 +2751,26 @@ and uexp_to_info_map =
         )
       };
     | Module(items) =>
-      let ana_items = Typ.as_sig(ctx, ana) |> Option.map(ClosedSig.items);
-      let declared = ModuleHelpers.declared_type_names(items);
+      let ana_items =
+        switch (segment) {
+        | None => Typ.as_sig(ctx, ana) |> Option.map(ClosedSig.items)
+        | Some(_) => None
+        };
+      let declared =
+        switch (segment) {
+        | None => ModuleHelpers.declared_type_names(items)
+        | Some(s) => s.seg_declared
+        };
       let expected =
-        Option.fold(
-          ~none=[],
-          ~some=ModuleHelpers.expected_members(~ctx, ~declared),
-          ana_items,
-        );
+        switch (segment) {
+        | None =>
+          Option.fold(
+            ~none=[],
+            ~some=ModuleHelpers.expected_members(~ctx, ~declared),
+            ana_items,
+          )
+        | Some(s) => s.seg_expected
+        };
       /* The exported signature is closed: the body's own type names are
          expanded in it. */
       let export = (ctx, ty) =>
@@ -2775,8 +2799,12 @@ and uexp_to_info_map =
         )
         |> fst;
       let exported_by = (item: Mod.t): list(Var.t) =>
-        Id.Map.find_opt(Mod.rep_id(item), exports)
-        |> Option.value(~default=[]);
+        switch (segment) {
+        | None =>
+          Id.Map.find_opt(Mod.rep_id(item), exports)
+          |> Option.value(~default=[])
+        | Some(s) => s.seg_exported
+        };
       let add_item =
           (~ctx, ~marks=[], ~ty, ~co_ctx, ~scope_co_ctx, item: Mod.t, m) =>
         add_info(
@@ -2899,17 +2927,25 @@ and uexp_to_info_map =
       let rec go_items =
               (~ctx, items: list(Mod.t), m): (checked_items, Map.t) =>
         switch (items) {
-        | [] => (
+        | [] =>
+          let (co_ctx, m) =
+            switch (segment) {
+            | None => (CoCtx.empty, m)
+            | Some(s) =>
+              let (tail, _, m) = go(~ctx, ~ana=syn, s.seg_tail, m);
+              (tail.co_ctx, m);
+            };
+          (
             {
               items: [],
               members: [],
               checked: [],
               mismatched_types: [],
-              co_ctx: CoCtx.empty,
+              co_ctx,
               probe_targets: SubexpProbeTargets.empty,
             },
             m,
-          )
+          );
         | [item, ...rest] =>
           let go_rest = (~ctx, m) => go_items(~ctx, rest, m);
           let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
@@ -4928,41 +4964,44 @@ and mpat_to_info_map =
   };
 };
 
-let mk =
-  Core.Memo.general(
-    ~cache_size_bound=1000,
-    ((ana, ctx, e, probe_ids)) => {
-      let (_, elab, m) =
-        uexp_to_info_map(
-          ~ana,
-          ~ctx,
-          ~ancestors=[],
-          ~probe_ids,
-          e,
-          Id.Map.empty,
-        );
-      /* Some syntax nodes carry multiple equivalent ids (e.g. shard ids).
-         Ensure they all resolve to the same info entry for cursor features. */
-      let m_ref = ref(m);
-      let _ =
-        Grammar.map_exp_annotation(
-          ({ids, _}: IdTagged.IdTag.t) => {
-            let info_opt =
-              List.find_map(id => Id.Map.find_opt(id, m_ref^), ids);
-            switch (info_opt) {
-            | Some(info) => m_ref := add_missing_info(ids, info, m_ref^)
-            | None => ()
-            };
-            ();
-          },
-          e,
-        );
-      (m_ref^, elab);
-    },
-  );
+let mk_impl = (~segment=None, (ana, ctx, e, probe_ids)) => {
+  let (_, elab, m) =
+    uexp_to_info_map(
+      ~ana,
+      ~ctx,
+      ~ancestors=[],
+      ~probe_ids,
+      ~segment,
+      e,
+      Id.Map.empty,
+    );
+  /* Some syntax nodes carry multiple equivalent ids (e.g. shard ids).
+     Ensure they all resolve to the same info entry for cursor features. */
+  let m_ref = ref(m);
+  let _ =
+    Grammar.map_exp_annotation(
+      ({ids, _}: IdTagged.IdTag.t) => {
+        let info_opt = List.find_map(id => Id.Map.find_opt(id, m_ref^), ids);
+        switch (info_opt) {
+        | Some(info) => m_ref := add_missing_info(ids, info, m_ref^)
+        | None => ()
+        };
+        ();
+      },
+      e,
+    );
+  (m_ref^, elab);
+};
 
 let mk =
+  Core.Memo.general(~cache_size_bound=1000, key =>
+    mk_impl(~segment=None, key)
+  );
+
+/* [f], or nothing with statics off */
+let statics_gated =
     (
+      f,
       ~ana=Typ.temp(Unknown(SynSwitch)),
       ~probe_ids=Id.Map.empty,
       core: CoreSettings.t,
@@ -4970,4 +5009,23 @@ let mk =
       exp,
     ) =>
   core.statics
-    ? mk((ana, ctx, exp, probe_ids)) : (Id.Map.empty, Exp.fresh(Tuple([])));
+    ? f((ana, ctx, exp, probe_ids)) : (Id.Map.empty, Exp.fresh(Tuple([])));
+
+/* bypasses the memo, for callers that cache for themselves: per-item
+   calls would churn its small LRU */
+let mk_unmemoized = statics_gated(mk_impl(~segment=None));
+
+/* [module_], a module literal of one item, checked as [segment] says its
+   item is checked in its whole module (mod_segment), unmemoized */
+let mk_segment =
+    (
+      ~probe_ids=Id.Map.empty,
+      core: CoreSettings.t,
+      ctx,
+      ~segment: mod_segment,
+      module_: Exp.t,
+    ) =>
+  core.statics
+    ? mk_impl(~segment=Some(segment), (syn, ctx, module_, probe_ids))
+    : (Id.Map.empty, Exp.fresh(Tuple([])));
+let mk = statics_gated(mk);

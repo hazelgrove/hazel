@@ -238,3 +238,92 @@ let init =
   settings.statics
     ? init(~settings, ~stitch, ~ctx?, ~is_dynamic_term, ~root, ~ana?, z)
     : empty;
+
+/* statics of [term] from its DefStatics run; [elaborated] stands in for
+   the grafted elaboration */
+let of_def_statics =
+    (
+      ~settings: CoreSettings.t,
+      ~probe_ids,
+      ~elaborated=?,
+      term: Exp.t,
+      ds: DefStatics.t,
+    )
+    : t => {
+  term,
+  elaborated:
+    switch (elaborated) {
+    | Some(e) => e
+    | None =>
+      switch (DefStatics.whole_elab(ds)) {
+      | Some(elab) => elab
+      | None => dh_err("Compositional elaboration gap")
+      }
+    },
+  info_map: ds.merged,
+  error_ids: DefStatics.all_error_ids(ds),
+  warning_ids: DefStatics.all_warning_ids(ds),
+  targets: compute_targets(~settings, ~info_map=ds.merged, ~probe_ids),
+  completion: None,
+};
+
+/* per-item statics via DefStatics: an edit re-analyzes only the dirty
+   set, and no whole-program recursion runs (it can overflow the browser
+   stack). takes a term so callers holding a segment skip the zipper */
+let init_compositional_term =
+    (~settings: CoreSettings.t, ~probe_ids, term: Exp.t): t => {
+  let ds = DefStatics.calc_auto(~settings, ~probe_ids, term);
+  of_def_statics(
+    ~settings,
+    ~probe_ids,
+    ~elaborated=?
+      !settings.dynamics && !settings.elaborate
+        ? Some(dh_err("Dynamics & Elaboration disabled")) : None,
+    term,
+    ds,
+  );
+};
+
+/* [shared]: the editor's parse cache, whose item parses stand in for
+   parsing the same pieces again; [source]: [z]'s semantic source as the
+   pieces it parsed (CachedSyntax.semantic_source) */
+let init_compositional =
+    (
+      ~settings: CoreSettings.t,
+      ~stitch,
+      ~root,
+      ~probe_ids=?,
+      ~shared=?,
+      ~source=?,
+      z: Zipper.t,
+    )
+    : t =>
+  if (!settings.statics) {
+    empty;
+  } else if (root != Sort.Exp && root != Sort.Mod) {
+    init(~settings, ~is_dynamic_term=false, ~stitch, ~root, z);
+  } else {
+    /* semantics reads the caret-independent canonical completion */
+    let source =
+      switch (source) {
+      | Some(seg) => seg
+      | None => MakeTerm.semantic_source(z)
+      };
+    let (seg, term) = MakeTerm.semantic_parse(~root, ~shared?, source);
+    let term = stitch(term);
+    /* stacked cells pass the union of their zippers' probes */
+    let probe_ids =
+      switch (probe_ids) {
+      | Some(p) => p
+      | None => probe_ids_of_zipper(z)
+      };
+    {
+      ...init_compositional_term(~settings, ~probe_ids, term),
+      /* what was typechecked, for the inspector's implied hole */
+      completion:
+        Some({
+          source,
+          completed: seg,
+        }),
+    };
+  };

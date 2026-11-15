@@ -46,9 +46,7 @@ module Map = {
   let refs_in = (m: t, id: Id.t): Binding.s =>
     switch (lookup(id, m)) {
     | Some(InfoExp({co_ctx, ctx, _})) =>
-      co_ctx
-      |> Util.VarMap.to_list
-      |> List.map(((n, _)) => Ctx.binding_of(ctx, n))
+      co_ctx |> CoCtx.names |> List.map(n => Ctx.binding_of(ctx, n))
     | _ => []
     };
 
@@ -175,9 +173,10 @@ module Map = {
     | None => None
     };
 
+  /* all of [id]'s ancestors (Info.ancestors) */
   let ancestors_of = (id: Id.t, m: t): list(Id.t) =>
     switch (lookup(id, m)) {
-    | Some(info) => Info.ancestors_of(info)
+    | Some(info) => Info.ancestors(~info_map=m, info)
     | None => []
     };
 };

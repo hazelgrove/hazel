@@ -1180,13 +1180,7 @@ let unclosed_format = () => {
 let render = (~root: Sort.t, z: Zipper.t): unit => {
   let globals = Web.Globals.Model.init();
   let statics =
-    CachedStatics.init(
-      ~settings,
-      ~stitch=Fun.id,
-      ~is_dynamic_term=false,
-      ~root,
-      z,
-    );
+    CachedStatics.init_compositional(~settings, ~stitch=Fun.id, ~root, z);
   let model =
     Web.CodeWithStatics.Model.mk(~statics, Editor.Model.mk(~root, z));
   ignore(Web.CodeWithStatics.View.view(~globals, model));

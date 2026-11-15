@@ -2980,10 +2980,9 @@ let select_term = (~root, ~n, init: string): string => {
     };
   let z = Zipper.unzip(CorpusUtil.seg_of(~root, before ++ after));
   let statics =
-    CachedStatics.init(
+    CachedStatics.init_compositional(
       ~settings=default_settings,
       ~stitch=Fun.id,
-      ~is_dynamic_term=false,
       ~root,
       z,
     );

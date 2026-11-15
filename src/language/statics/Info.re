@@ -238,6 +238,9 @@ let ctx_of: t => Ctx.t =
   | InfoMPat({ctx, _})
   | Secondary({ctx, _}) => ctx;
 
+/* the ancestors [info] records: all of them from a whole-program
+   analysis, but under DefStatics only those up to its item's root (whose
+   own are its parent in the item chain). [ancestors] has them all */
 let ancestors_of: t => ancestors =
   fun
   | InfoDrv(drv) => DrvInfo.ancestors_of(drv)
@@ -264,6 +267,40 @@ let id_of: t => Id.t =
   | InfoSig({id, _})
   | InfoMPat({id, _}) => id
   | Secondary(s) => s.id;
+
+/* [info]'s ancestors, innermost first, as a whole-program analysis lists
+   them: where the recorded ones end at an item's root, that root's go on
+   (its parent, the item above it or what holds its chain), and so on up.
+   an id listed twice in a row (a `module` binding above its body, a
+   function definition's) counts once */
+let ancestors = (~info_map: Id.Map.t(t), info: t): ancestors => {
+  /* [hops] bounds a cycle, which only an inconsistent map could have */
+  let rec go = (segs, hops, seg) =>
+    switch (ListUtil.last_opt(seg)) {
+    | Some(root) when hops > 0 =>
+      switch (Option.map(ancestors_of, Id.Map.find_opt(root, info_map))) {
+      | Some([_, ..._] as above) => go([seg, ...segs], hops - 1, above)
+      | _ => [seg, ...segs]
+      }
+    | _ => [seg, ...segs]
+    };
+  let rec repeats =
+    fun
+    | [a, b, ..._] when Id.equal(a, b) => true
+    | [_, ...rest] => repeats(rest)
+    | [] => false;
+  let rec dedup =
+    fun
+    | [a, b, ...rest] when Id.equal(a, b) => dedup([b, ...rest])
+    | [a, ...rest] => [a, ...dedup(rest)]
+    | [] => [];
+  let all =
+    switch (go([], 100_000, ancestors_of(info))) {
+    | [whole] => whole
+    | segs => List.concat(List.rev(segs))
+    };
+  repeats(all) ? dedup(all) : all;
+};
 
 let marks_of: t => list(Mark.t) =
   fun
