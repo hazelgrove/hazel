@@ -197,8 +197,9 @@ module Model = {
         ~elaborated: option(Language.Exp.t),
         ~error_ids: list(Id.t),
         ~warning_ids: list(Id.t),
+        ~selection_ids: list(Id.t),
       ) => {
-    let {projectors, term_data, selection_ids, _}: CachedSyntax.t = syntax;
+    let {projectors, term_data, _}: CachedSyntax.t = syntax;
     let measured = CachedSyntax.measured(syntax);
     /* Where the editor shows each error and warning. A projector hides its
        syntax, so a problem anywhere in it, projectors it folds included, is
