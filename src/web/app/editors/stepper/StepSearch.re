@@ -31,7 +31,7 @@ open Poly;
  * `(x + 0) + (x + 0)` to `x + (x + 0)` does on the first `x + 0`, still
  * acts on the part the user chose.
  * A rule can rewrite most goals somehow (`rewriteleft not_not` turns any
- * boolean `b` into `!!b`), so a rule's step is kept only if it shrinks
+ * boolean `b` into `!(!b)`), so a rule's step is kept only if it shrinks
  * that part; a `step`, which may unfold a definition first, is kept
  * either way.
  *

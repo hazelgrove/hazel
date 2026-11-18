@@ -1895,14 +1895,14 @@ let clippable_guard_tests = {
         "coverage",
         /* If this drifts, re-make the `clippable_sort` decision (pinned
            by the next test) rather than bumping the number. An Exp
-           frontier is vacuous (68 of 105 labels carry an Exp mold),
+           frontier is vacuous (69 of 106 labels carry an Exp mold),
            while Pat, Typ and TPat stay narrow. Pat counts negative
            literal patterns; Typ and TPat count the
            symbolic delimiter-prefix backup molds
            (Form.symbolic_delim_prefixes = `-`, `=`), which mold at all
            four sorts. All four also count the proof's one-token `step`,
            which as a bare word takes the atomic molds. */
-        "Exp 68/104 | Pat 10/104 | Typ 15/104 | TPat 5/104 | Rul 1/104",
+        "Exp 69/105 | Pat 10/105 | Typ 15/105 | TPat 5/105 | Rul 1/105",
         table,
       )
     ),
