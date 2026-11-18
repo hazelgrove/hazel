@@ -119,6 +119,7 @@ let fold = (env: Environment.t(Exp.t), e: Exp.t): Exp.t => {
     | TupleExtension(_)
     | Asc(_)
     | Module(_)
+    | Standard(_)
     | ModuleExp(_)
     | Projector(_) => None
     };

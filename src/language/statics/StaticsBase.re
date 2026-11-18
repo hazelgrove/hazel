@@ -524,6 +524,7 @@ let rec without_inserted_ascription = (d: Exp.t): Exp.t =>
     | Asc(_)
     | Module(_)
     | Wildcard(_)
+    | Standard(_)
     | ModuleExp(_) => d
     };
   };

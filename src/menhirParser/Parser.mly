@@ -95,6 +95,7 @@ open AST
 %token L_AND
 %token L_OR
 %token L_NOT
+%token STANDARD
 (*bitwise ops*)
 %token COMMA
 %token COLON
@@ -204,7 +205,7 @@ open AST
 %right  CONS
 
 %left PLUS MINUS PLUS_FLOAT MINUS_FLOAT TUPLE_EXTENSION
-%left DIVIDE TIMES TIMES_FLOAT DIVIDE_FLOAT L_NOT
+%left DIVIDE TIMES TIMES_FLOAT DIVIDE_FLOAT L_NOT STANDARD
 
 %right POWER POWER_FLOAT
 %nonassoc UMINUS   /* Unary minus (prefix) */
@@ -583,6 +584,7 @@ tpat:
 unExp:
     | MINUS; e = exp {UnOp(Int(Minus), e)} %prec UMINUS
     | L_NOT; e = exp {UnOp(Bool(Not), e)}
+    | STANDARD; e = exp {Standard(e)}
 
 tupExpEntry:
     | e = exp {e}

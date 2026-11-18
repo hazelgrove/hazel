@@ -736,6 +736,7 @@ module Beta = {
       | Parens(_)
       | Projector(_)
       | Asc(_)
+      | Standard(_)
       | Module(_)
       | ModuleExp(_) => None
       };
