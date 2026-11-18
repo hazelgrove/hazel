@@ -1897,12 +1897,12 @@ let clippable_guard_tests = {
            by the next test) rather than bumping the number. An Exp
            frontier is vacuous (68 of 103 labels carry an Exp mold),
            while Pat, Typ and TPat stay narrow. Pat counts negative
-           literal patterns; Typ and TPat count the
-           symbolic delimiter-prefix backup molds
+           literal patterns and addition patterns (`m + 1`); Typ and TPat
+           count the symbolic delimiter-prefix backup molds
            (Form.symbolic_delim_prefixes = `-`, `=`), which mold at all
            four sorts. All four also count the proof's one-token `step`,
            which as a bare word takes the atomic molds. */
-        "Exp 68/103 | Pat 10/103 | Typ 15/103 | TPat 5/103 | Rul 1/103",
+        "Exp 68/103 | Pat 11/103 | Typ 15/103 | TPat 5/103 | Rul 1/103",
         table,
       )
     ),

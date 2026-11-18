@@ -47,6 +47,7 @@ let tests =
     Test_HypothesisNaming.tests,
     Test_FloatEquality.tests,
     Test_Equiv_Inductions.tests,
+    Test_AddPattern.tests,
     Test_ListFoldLibrary.tests,
     Test_Focus.tests,
     Test_FullBeta.tests,
