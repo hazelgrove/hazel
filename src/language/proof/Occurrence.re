@@ -71,6 +71,7 @@ let rec in_source_order = (~stop: Exp.t => bool, e: Exp.t): list(Exp.t) => {
     | Parens(a)
     | Projector(_, a)
     | UnOp(_, a)
+    | Standard(a)
     | Asc(a, _) => [a]
     | TupLabel(a, b)
     | Dot(a, b)
@@ -346,6 +347,7 @@ let binders = (id: Id.t, e: Exp.t): list(Pat.t) => {
       | Asc(_)
       | Module(_)
       | ModuleExp(_)
+      | Standard(_)
       | Parens(_)
       | Projector(_) => List.find_map(~f=go(outer), children(e))
       };
