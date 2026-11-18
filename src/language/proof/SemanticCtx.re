@@ -148,6 +148,10 @@ let bind_pattern = (pat: Pat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) => {
       let* hd = var_entries(hd, elem);
       let+ tl = var_entries(tl, List(elem) |> Typ.temp);
       hd @ tl;
+    | Add(p1, p2) =>
+      let* l1 = var_entries(p1, unlabelled);
+      let+ l2 = var_entries(p2, unlabelled);
+      l1 @ l2;
     | ListLit(ps) =>
       let* elem = MatchedTyp.list_strict(ctx, unlabelled);
       let+ entries =
