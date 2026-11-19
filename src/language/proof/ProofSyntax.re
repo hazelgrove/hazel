@@ -63,6 +63,7 @@ let rec pat_to_name = (p: Pat.t): option(Var.t) =>
   | Label(_)
   | TupLabel(_)
   | Add(_)
+  | Standard(_)
   | Ap(_) => None
   };
 
@@ -95,6 +96,7 @@ let rec pattern_bindings =
   | Label(_)
   | TupLabel(_)
   | Add(_)
+  | Standard(_)
   | Ap(_) => None
   };
 
