@@ -6,8 +6,7 @@ open IdTagged.FreshGrammar;
 /* A module whose single item is `let <p> = 1`. */
 let mod_with = p => Exp.module_([Mod.mod_let(p, Exp.int(1))]);
 /* The pattern `(l=x)`. */
-let label_pat = (l, x) =>
-  Pat.tuple([Pat.tup_label(Pat.label(l), Pat.var(x))]);
+let label_pat = (l, x) => Pat.tuple_entries([Pat.labeled(l, Pat.var(x))]);
 
 let tests = (
   "Equality",
@@ -42,8 +41,8 @@ let tests = (
           );
         };
         let nonlabel = () =>
-          Pat.tuple([
-            Pat.tup_label(Pat.explicit_non_label(), Pat.var("x")),
+          Pat.tuple_entries([
+            Pat.labeled'(Label.explicit_non_label(), Pat.var("x")),
           ]);
         both(
           "(a=x) vs (b=x)",
