@@ -167,7 +167,8 @@ let bind_pattern = (pat: Pat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) => {
     | Invalid(_)
     | MultiHole(_) => Some([])
     | Parens(p)
-    | Projector(_, p) => var_entries(p, unlabelled)
+    | Projector(_, p)
+    | Standard(p, _) => var_entries(p, unlabelled)
     | Atom(c) =>
       Typ.equal(unlabelled, Atom(Atom.cls_of_t(c)) |> Typ.temp)
         ? Some([]) : None
