@@ -158,6 +158,7 @@ let exp_mark_to_string =
   | Free(name) => "Variable " ++ name ++ " is not bound"
   | FreeHypothesis(name) => "Hypothesis " ++ name ++ " is not in scope"
   | AxiomSlotNotHypothesis(_) => "Axiom slot must reference a hypothesis by name"
+  | StandardFactOutsideForall => "Only a proof's forall step can name its binder's standardness fact"
   | InexhaustiveMatch(_) => "Match is not exhaustive"
   | IsDeferral(InAp) => "(internal)"
   | IsDeferral(_) => "Unused deferral"

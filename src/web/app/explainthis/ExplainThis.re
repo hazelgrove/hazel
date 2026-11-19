@@ -1077,7 +1077,8 @@ let decide =
         | Label(_)
         | ExplicitNonlabel
         | Projector(_)
-        | Asc(_) => NoDoc // Shouldn't get hit?
+        | Asc(_)
+        | Standard(_) => NoDoc // Shouldn't get hit?
         };
       | Label(name) => get_message(LabelTerm.labels(name))
       | TupLabel(l, e) =>
@@ -1274,7 +1275,8 @@ let decide =
         | Invalid(_) => NoDoc // Shouldn't get hit
         | Parens(_)
         | Projector(_)
-        | Asc(_) => NoDoc // Shouldn't get hit?
+        | Asc(_)
+        | Standard(_) => NoDoc // Shouldn't get hit?
         };
       | Theorem(pat, thm, pf, body) =>
         let pat_id = IdTagged.rep_id(pat);
@@ -1571,6 +1573,10 @@ let decide =
       let typ_id = IdTagged.rep_id(typ);
       get_message(TypAnnPat.typann(~pat_id, ~typ_id));
     | Invalid(_) => Prose("Not a valid pattern")
+    | Standard(_) =>
+      Prose(
+        "In a proof's `forall` step, `x !! h` introduces `x` and names `h` the fact that it is standard, `!!x`.",
+      )
     | Parens(_)
     | Projector(_) =>
       // Shouldn't be hit?
