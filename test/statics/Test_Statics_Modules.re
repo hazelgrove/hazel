@@ -217,7 +217,7 @@ let test_sig_type_argument =
     {|let f = typfun A -> fun x : A -> x in
 let m : { let y : Int } = { let y = 1 } in
 f@<{ let y : Int }>(m)|},
-    Some(prod([tup_label(label("y"), int())])),
+    Some(prod_entries([labeled("y", int())])),
   );
 
 /* ===== TYPE ERROR TESTS ===== */
