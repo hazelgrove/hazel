@@ -885,6 +885,7 @@ and Pat: {
       |> multi_hole
     | AtomPat(c) => basic(c)
     | AscPat(p, t) => asc(of_menhir_ast(p), Typ.of_menhir_ast(t))
+    | StandardPat(p, h) => standard(of_menhir_ast(p), of_menhir_ast(h))
     | VarPat(x) => var(x)
     | ConstructorPat(x, ty) =>
       constructor(x, Option.map(~f=Option.map(~f=Typ.of_menhir_ast), ty))
@@ -932,6 +933,7 @@ and Pat: {
       )
       |> Option.value_or_thunk(~default=BinHoleChain.unsupported)
     | Asc(p, t) => AscPat(of_core(p), Typ.of_core(t))
+    | Standard(p, h) => StandardPat(of_core(p), of_core(h))
     | Parens(p) => ParenPat(of_core(p))
     | Label(s) => LabelPat(s)
     | ExplicitNonlabel => ExplicitNonlabel
@@ -965,6 +967,7 @@ and Hyp: {
     | TuplePat(_)
     | ConsPat(_)
     | AddPat(_)
+    | StandardPat(_)
     | ListPat(_)
     | ApPat(_)
     | TupLabelPat(_)
