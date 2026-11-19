@@ -752,8 +752,10 @@ let unshadow_tests = {
           let (beside, under) = (Id.mk(), Id.mk());
           let ty =
             Prod([
-              var_at(beside, t),
-              poly_at(Id.mk(), renamed("T", 1), var_at(under, t)),
+              Unlabeled(var_at(beside, t)),
+              Unlabeled(
+                poly_at(Id.mk(), renamed("T", 1), var_at(under, t)),
+              ),
             ])
             |> Typ.temp;
           check(
@@ -774,7 +776,10 @@ let unshadow_tests = {
             |> Ctx.extend_tvar(_, abstract(renamed("T", 1)));
           let (use_renamed, use_t) = (Id.mk(), Id.mk());
           let ty =
-            Prod([var_at(use_renamed, renamed("T", 1)), var_at(use_t, t)])
+            Prod([
+              Unlabeled(var_at(use_renamed, renamed("T", 1))),
+              Unlabeled(var_at(use_t, t)),
+            ])
             |> Typ.temp;
           check(
             list(option(string)),
@@ -812,9 +817,11 @@ let unshadow_tests = {
           let (use_t, use_b, use_u) = (Id.mk(), Id.mk(), Id.mk());
           let ty =
             Prod([
-              var_at(use_t, t),
-              var_at(use_b, written("B")),
-              poly_at(inner, written("U"), var_at(use_u, written("U"))),
+              Unlabeled(var_at(use_t, t)),
+              Unlabeled(var_at(use_b, written("B"))),
+              Unlabeled(
+                poly_at(inner, written("U"), var_at(use_u, written("U"))),
+              ),
             ])
             |> Typ.temp;
           check(
@@ -835,7 +842,10 @@ let unshadow_tests = {
             |> Ctx.extend_tvar(_, abstract(~id=inner, renamed("T", 1)));
           let (use_t, use_renamed) = (Id.mk(), Id.mk());
           let ty =
-            Prod([var_at(use_t, t), var_at(use_renamed, renamed("T", 1))])
+            Prod([
+              Unlabeled(var_at(use_t, t)),
+              Unlabeled(var_at(use_renamed, renamed("T", 1))),
+            ])
             |> Typ.temp;
           check(
             list(option(testable_id)),
@@ -860,7 +870,10 @@ let unshadow_tests = {
           let (first, second) = (Id.mk(), Id.mk());
           let (use_first, use_second) = (Id.mk(), Id.mk());
           let ty =
-            Prod([sibling(first, use_first), sibling(second, use_second)])
+            Prod([
+              Unlabeled(sibling(first, use_first)),
+              Unlabeled(sibling(second, use_second)),
+            ])
             |> Typ.temp;
           check(
             list(option(testable_id)),
@@ -889,8 +902,8 @@ let unshadow_tests = {
               ~ctx=twice_shadowed,
               [use_first, use_second],
               Prod([
-                var_at(use_first, t),
-                var_at(use_second, renamed("T", 1)),
+                Unlabeled(var_at(use_first, t)),
+                Unlabeled(var_at(use_second, renamed("T", 1))),
               ])
               |> Typ.temp,
             ),
@@ -948,7 +961,6 @@ let unshadow_tests = {
           | Unknown(_)
           | Atom(_)
           | DrvQuoteTy(_)
-          | ExplicitNonlabel
           | Label(_)
           | ProofOf(_)
           | Var(_)
@@ -956,7 +968,6 @@ let unshadow_tests = {
           | Parens(_)
           | Projector(_)
           | List(_)
-          | TupLabel(_)
           | ProdProjection(_)
           | ProdExtension(_)
           | Arrow(_)
@@ -978,7 +989,9 @@ let unshadow_tests = {
               poly_at(Id.mk(), renamed("T", 1), var_at(use, t)),
             )
             |> Typ.temp;
-          let ty = Prod([lost(first), lost(second)]) |> Typ.temp;
+          let ty =
+            Prod([Unlabeled(lost(first)), Unlabeled(lost(second))])
+            |> Typ.temp;
           check(
             list(option(testable_id)),
             "no sites",
@@ -1140,13 +1153,11 @@ let references = (ty: Typ.t): list(reference) => {
       )
     | Atom(_)
     | DrvQuoteTy(_)
-    | ExplicitNonlabel
     | Label(_)
     | ProofOf(_)
     | Parens(_)
     | Projector(_)
     | List(_)
-    | TupLabel(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | Sum(_)
