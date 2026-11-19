@@ -507,9 +507,7 @@ let forget_tokens = (ty: t): t =>
         | Arrow(_)
         | Sum(_)
         | Prod(_)
-        | ExplicitNonlabel
         | Label(_)
-        | TupLabel(_)
         | Parens(_)
         | Projector(_)
         | Rec(_)
@@ -712,7 +710,6 @@ let rec resolve_vars = (ctx: Ctx.t, ty: t): t =>
         /* Leaves: no type variables in them. */
         | Atom(_)
         | DrvQuoteTy(_)
-        | ExplicitNonlabel
         | Label(_) => ty
         /* A multihole may hold types. */
         | Unknown(_)
@@ -720,7 +717,6 @@ let rec resolve_vars = (ctx: Ctx.t, ty: t): t =>
         | Arrow(_)
         | Sum(_)
         | Prod(_)
-        | TupLabel(_)
         | Parens(_)
         | Projector(_)
         | ProdProjection(_)
@@ -827,7 +823,6 @@ let show_vars_in =
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
-    | ExplicitNonlabel
     | Label(_)
     | ProofOf(_) => []
     | Rec(tp, body)
@@ -836,12 +831,14 @@ let show_vars_in =
     | Parens(ty)
     | Projector(_, ty)
     | List(ty)
-    | TupLabel(_, ty)
     | ProdProjection(ty, _) => occurrences(ctx, ty)
     | ProdExtension(t1, t2)
     | Arrow(t1, t2) => occurrences(ctx, t1) @ occurrences(ctx, t2)
     | Sum(sm) => ConstructorMap.free_variables(occurrences(ctx), sm)
-    | Prod(tys) => List.concat_map(tys, ~f=occurrences(ctx))
+    | Prod(tys) =>
+      List.concat_map(tys, ~f=entry =>
+        occurrences(ctx, TupleEntry.value(entry))
+      )
     | Sig(items) =>
       let members =
         List.filter_map(items, ~f=(item: TermBase.Sig.t) =>
@@ -978,7 +975,6 @@ let var_of = (ty: t): option(TyVar.t) =>
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
-  | ExplicitNonlabel
   | Label(_)
   | ProofOf(_)
   | Rec(_)
@@ -986,7 +982,6 @@ let var_of = (ty: t): option(TyVar.t) =>
   | Parens(_)
   | Projector(_)
   | List(_)
-  | TupLabel(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Arrow(_)
@@ -1026,7 +1021,6 @@ let rec past_ctrs =
       | Unknown(_)
       | Atom(_)
       | DrvQuoteTy(_)
-      | ExplicitNonlabel
       | Label(_)
       | ProofOf(_)
       | Rec(_)
@@ -1034,7 +1028,6 @@ let rec past_ctrs =
       | Parens(_)
       | Projector(_)
       | List(_)
-      | TupLabel(_)
       | ProdProjection(_)
       | ProdExtension(_)
       | Arrow(_)
@@ -1111,13 +1104,11 @@ let written_apart_by =
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
-    | ExplicitNonlabel
     | Label(_)
     | ProofOf(_)
     | Parens(_)
     | Projector(_)
     | List(_)
-    | TupLabel(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | Arrow(_)
