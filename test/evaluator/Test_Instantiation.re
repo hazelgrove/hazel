@@ -16,8 +16,9 @@ open Poly;
  * named binder of the (quantified) in-scope fact is eliminated and the
  * instantiated fact is what moves into the goal.
  *
- * The supplied expression's domain conditions become obligations, as a
- * matched one's do. */
+ * The instantiation gate applies to the supplied expression as it does
+ * to a matched one: possible divergence is refused, domain conditions
+ * become obligations. */
 
 let one_line = (s: string): string =>
   String.map(~f=c => c == '\n' ? ' ' : c, s);
@@ -49,6 +50,10 @@ let check_has_obligation = (msg, needle: string, pm, proof) => {
    cited fact need not be proven to be cited. */
 
 let prelude = "let f = fun x -> x + 1 in ";
+
+/* A general-recursive function the standardness routine can't judge:
+   the recursive call's argument is arithmetic, not a strict subterm. */
+let diverger = "let bad = fun x -> bad(x + 1) in ";
 
 let lem = "theorem lem = forall n: Int -> n == 1 ==> f(2) == 3 proof ? in ";
 
@@ -137,6 +142,26 @@ let test_axiom_with_unknown_var = () => {
 };
 
 /* --- The gates apply to the supplied expression ------------------------- */
+
+/* A supplied expression the standardness routine can't judge, one that
+   calls a non-structural fix, leaves `!!e` to prove. */
+let test_axiom_with_divergent_is_left_to_prove = () => {
+  let (pm, proof, obs) =
+    obligations_named(
+      "g",
+      prelude
+      ++ diverger
+      ++ lem
+      ++ "theorem g = f(2) == 3 proof at f(2) do rewrite lem with n = bad(1) end end in g",
+    );
+  check_mark_free("nothing is refused", pm, proof);
+  Alcotest.check(
+    Alcotest.list(Alcotest.string),
+    "the instantiation's standardness is left to prove",
+    ["!! bad(1)"],
+    standardness_goals(obs),
+  );
+};
 
 /* A domain error is an obligation: instantiating at `6 / d` incurs
    `d != 0` through the ordinary scan. */
@@ -242,6 +267,25 @@ let test_revert_with_unknown_binder = () => {
   };
 };
 
+/* The gates apply here too. */
+let test_revert_with_divergent_is_left_to_prove = () => {
+  let (pm, proof, obs) =
+    obligations_named(
+      "g",
+      prelude
+      ++ diverger
+      ++ quantified
+      ++ "theorem g = f(2) == 3 proof revert p with n = bad(1) => ? in g",
+    );
+  check_mark_free("nothing is refused", pm, proof);
+  Alcotest.check(
+    Alcotest.list(Alcotest.string),
+    "the instantiation's standardness is left to prove",
+    ["!! bad(1)"],
+    standardness_goals(obs),
+  );
+};
+
 /* --- Every binder assigned ----------------------------------------------
 
    `z`'s binder `n` occurs only on its right-hand side, so citing it at a
@@ -326,6 +370,11 @@ let tests = (
       test_axiom_with_unknown_var,
     ),
     test_case(
+      "gate: a divergent instantiation is left to prove",
+      `Quick,
+      test_axiom_with_divergent_is_left_to_prove,
+    ),
+    test_case(
       "gate: domain condition becomes an obligation",
       `Quick,
       test_axiom_with_domain_condition,
@@ -349,6 +398,11 @@ let tests = (
       "revert+with: non-quantified binder is marked",
       `Quick,
       test_revert_with_unknown_binder,
+    ),
+    test_case(
+      "revert+with: a divergent instantiation is left to prove",
+      `Quick,
+      test_revert_with_divergent_is_left_to_prove,
     ),
     test_case(
       "a binder only in the conclusion must be assigned",

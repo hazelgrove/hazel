@@ -55,6 +55,11 @@ type t =
   /* Algebrite: Float-typed rewrites are refused, because the CAS's field
    * laws are false for IEEE floats. */
   | FloatAlgebrite
+  /* Algebrite: the goal mentions a function's parameter under the `fun`
+   * that binds it, which may stand for an unfinished computation
+   * (`SemanticCtx.unevaluated`). The CAS's laws hold only for values:
+   * `x - x == 0` is false when `x` diverges. */
+  | AlgebraUnevaluated({var: string})
   /* Algebrite: the CAS finds the goal and the replacement different. */
   | AlgebraDiffers
   /* Algebrite: the step is outside what the CAS verifies (Int or Nat

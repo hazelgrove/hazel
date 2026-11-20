@@ -1436,6 +1436,7 @@ module View = {
       | Definedness => ("÷", "definedness")
       | Premise => ("⇒", "premise")
       | Citation => ("↗", "unfinished theorem")
+      | Standardness => ("!!", "standardness")
       };
 
     let dot = (~toggle: Ui_effect.t(unit), ob: Obligation.t) => {

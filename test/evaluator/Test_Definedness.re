@@ -4,10 +4,13 @@ open Test_Evaluator_Prelude;
 open Test_ProofMap.Harness;
 open Poly;
 
-/* Definedness gates.
+/* Definedness conditions.
  *
- * The domain scan (DomainConditions.re) turns partial-primitive
- * applications into ordinary boolean obligations. */
+ * A cited rule's instantiations and a split's computed scrutinee have
+ * to be standard. The standardness routine reduces that to the domain
+ * conditions of the partial primitives in them, ordinary boolean
+ * obligations, or else leaves `!!e` to prove. The built-in `refl` needs
+ * only the domain conditions (DomainConditions.re). */
 
 let check_count = (msg, expected, obs) =>
   Alcotest.check(Alcotest.int, msg, expected, List.length(obs));
@@ -64,7 +67,7 @@ let test_parenthesized_binder_still_peels = () => {
 /* --- Instantiations that need nothing ------------------------------- */
 
 /* The common instantiations, a quantified variable or a sum of them,
- * emit no obligations. */
+ * emit no marks and no obligations. */
 let test_instantiation_exemption_var = () => {
   let src = {|theorem t = forall x -> x == x proof at x == x do rewrite refl end end in t|};
   let (pm, proof, obs) = obligations(src);
@@ -89,31 +92,51 @@ let test_instantiation_exemption_total_ops = () => {
   );
 };
 
-/* A recursive call inside an eval step is fine: eval steps preserve
- * denotation and have no gates. */
-let test_recursive_call_in_eval_step_ungated = () => {
-  let src = {|let f = fun n -> if n > 0 then f(n - 1) else 0 in theorem t = f(1) == 0 proof at f(1) do step end in t|};
-  let (_, _, obs) = obligations(src);
-  check_count("eval step incurs no obligations", 0, obs);
+/* --- Standardness left to prove ---------------------------------------- */
+
+/* Instantiating at a call of a general-recursive function leaves its
+ * standardness to prove. */
+let test_divergent_instantiation_left_to_prove = () => {
+  let src =
+    refl_lemma
+    ++ {|let f = fun n -> if n > 0 then f(n - 1) else 0 in theorem t = f(1) == f(1) proof at f(1) == f(1) do rewrite same end end in t|};
+  let (pm, proof, obs) = obligations_named("t", src);
+  check_mark_free("nothing is refused", pm, proof);
+  Alcotest.check(
+    Alcotest.list(Alcotest.string),
+    "f(1)'s standardness is left to prove",
+    ["!! f(1)"],
+    standardness_goals(obs),
+  );
 };
 
-/* --- Split / induction domain conditions ------------------------------ */
+/* The same recursive call inside an eval step is fine: eval steps
+ * preserve denotation and have no gates. */
+let test_recursive_call_in_eval_step_ungated = () => {
+  let src = {|let f = fun n -> if n > 0 then f(n - 1) else 0 in theorem t = f(1) == 0 proof at f(1) do step end in t|};
+  let (pm, proof, obs) = obligations(src);
+  check_count("eval step incurs no obligations", 0, obs);
+  check_mark_free("no mark on an eval step", pm, proof);
+};
+
+/* --- Split / induction gate -------------------------------------------- */
 
 /* Structural induction on a bare quantified variable emits nothing. The
  * binder is annotated: an unannotated binder is refused separately, for
  * having an unknown scrutinee type (tests below). */
 let test_induction_bare_variable_no_gate = () => {
   let src = {|theorem t = forall b: Bool -> b == b proof induction b | true => at true == true do rewrite refl end end | false => at false == false do rewrite refl end end end in t|};
-  let (_, _, obs) = obligations(src);
+  let (pm, proof, obs) = obligations(src);
   check_count("bare-variable induction emits zero obligations", 0, obs);
+  check_mark_free("no marks", pm, proof);
 };
 
-/* A computed bool scrutinee (split) is domain-scanned: splitting on
+/* A computed bool scrutinee has to be standard: splitting on
  * `x / y == 1` emits `y != 0` on the induction node, path-insensitively,
  * before any branch is entered. */
 let test_split_computed_scrutinee_emits_condition = () => {
-  let src = {|theorem t = forall x -> forall y -> x / y == x / y proof induction x / y == 1 | true => ? | false => ? end in t|};
-  let (_, _, obs) = obligations(src);
+  let src = {|theorem t = forall x: Int -> forall y: Int -> x / y == x / y proof induction x / y == 1 | true => ? | false => ? end in t|};
+  let (pm, proof, obs) = obligations(src);
   check_count("split emits the denominator condition", 1, obs);
   switch (obs) {
   | [ob] =>
@@ -126,6 +149,21 @@ let test_split_computed_scrutinee_emits_condition = () => {
     );
   | _ => ()
   };
+  check_mark_free("nothing is refused", pm, proof);
+};
+
+/* A computed scrutinee that calls a non-structural recursive function
+ * leaves its standardness to prove. */
+let test_split_divergent_scrutinee_left_to_prove = () => {
+  let src = {|let f = fun n -> if n > 0 then f(n - 1) else 0 in theorem t = forall x -> x == x proof induction f(1) == 0 | true => ? | false => ? end in t|};
+  let (pm, proof, obs) = obligations(src);
+  check_mark_free("nothing is refused", pm, proof);
+  Alcotest.check(
+    Alcotest.list(Alcotest.string),
+    "the scrutinee's standardness is left to prove",
+    ["!! (f(1) == 0)"],
+    standardness_goals(obs),
+  );
 };
 
 /* --- Induction exhaustiveness: the scrutinee's type must be known ----- */
@@ -331,7 +369,7 @@ let test_algebrite_float_refused = () => {
 /* --- Float division is total ----------------------------------------- */
 
 /* Float division is IEEE-total: `1. /. 0.` is the value infinity.
- * Instantiating at it emits no obligation. */
+ * Instantiating at it emits no obligation and no refusal. */
 let test_float_division_is_total = () => {
   let src = {|theorem t = 1. /. 0. == 1. /. 0. proof at 1. /. 0. == 1. /. 0. do rewrite refl end end in t|};
   let (pm, proof, obs) = obligations(src);
@@ -487,12 +525,17 @@ let tests = (
       test_instantiation_exemption_total_ops,
     ),
     test_case(
+      "a recursive-call instantiation is left to prove",
+      `Quick,
+      test_divergent_instantiation_left_to_prove,
+    ),
+    test_case(
       "recursive call inside an eval step is ungated",
       `Quick,
       test_recursive_call_in_eval_step_ungated,
     ),
     test_case(
-      "bare-variable induction emits no obligations",
+      "bare-variable induction emits no gate traffic",
       `Quick,
       test_induction_bare_variable_no_gate,
     ),
@@ -500,6 +543,11 @@ let tests = (
       "bool split on a computed scrutinee emits its domain condition",
       `Quick,
       test_split_computed_scrutinee_emits_condition,
+    ),
+    test_case(
+      "a bool split on a divergent scrutinee is left to prove",
+      `Quick,
+      test_split_divergent_scrutinee_left_to_prove,
     ),
     test_case(
       "induction on a comparison missing the false case does not certify",
@@ -547,7 +595,7 @@ let tests = (
       test_algebrite_float_refused,
     ),
     test_case(
-      "float division is IEEE-total: no obligation",
+      "float division is IEEE-total: no obligation, no refusal",
       `Quick,
       test_float_division_is_total,
     ),
