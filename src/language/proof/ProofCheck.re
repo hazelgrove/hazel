@@ -282,26 +282,68 @@ let is_hole = (e: Exp.t): bool =>
   | _ => false
   };
 
-/* Domain errors (err) can be stated as booleans: the domain scan's
- * conditions of the instantiations an axiom or lemma step's match bound
- * are incurred as ordinary obligations. Eval steps have no gates: they
- * preserve denotation. Common instantiations (x := y, x := 2,
- * x := a + b) scan to nothing. */
-let instantiation_conditions =
-    (instantiations: list((Var.t, Exp.t))): list(Exp.t) =>
-  instantiations
-  |> List.concat_map(~f=((_, e)) => DomainConditions.scan(e))
-  |> DomainConditions.dedup;
+/* Where a step needs a term to be standard: an instantiation of a
+ * cited rule's binder, since quantifiers range over standard values, and
+ * a split's computed scrutinee, so that its case equation is an
+ * equation between values. The standardness routine reduces `!!e` to
+ * the conditions it holds under, `b != 0` for `a / b`, which the step
+ * incurs as Definedness obligations. Where it can't, `!!e` itself is
+ * the obligation. Eval steps need nothing: they preserve denotation. */
+module Gate = {
+  /* The conditions under which every one of `es` is standard, and the
+   * `!!e` goals left for those the routine can't judge. */
+  let standard =
+      (~ctx: SemanticCtx.t, es: list(Exp.t)): (list(Exp.t), list(Exp.t)) => {
+    let verdicts =
+      List.map(
+        ~f=
+          e =>
+            switch (
+              Standardness.check(
+                ~ctx=SemanticCtx.get_ctx(ctx),
+                ~env=SemanticCtx.get_env(ctx),
+                ~is_standard=SemanticCtx.is_standard(ctx),
+                e,
+              )
+            ) {
+            | Standard(conditions) => (conditions, [])
+            | Unknown(_) => (
+                [],
+                [Exp.replace_all_ids(Exp.fresh(Standard(e)))],
+              )
+            },
+        es,
+      );
+    (
+      DomainConditions.dedup(List.concat_map(~f=fst, verdicts)),
+      DomainConditions.dedup(List.concat_map(~f=snd, verdicts)),
+    );
+  };
 
-/* A split's scrutinee is scanned the same way, and its conditions are
- * obligations of the split. A bare variable scans to nothing. */
-let scrutinee_conditions =
-    (~step: step_fn, ~ctx: SemanticCtx.t, ~origin: Id.t, scrut: Exp.t)
-    : list(Obligation.t) =>
-  DomainConditions.scan(scrut)
-  |> List.map(
-       ~f=Discharge.obligation(~step, ~ctx, ~origin, ~kind=Definedness),
-     );
+  let obligations =
+      (
+        ~step: step_fn,
+        ~ctx: SemanticCtx.t,
+        ~origin: Id.t,
+        (conditions, goals): (list(Exp.t), list(Exp.t)),
+      )
+      : list(Obligation.t) =>
+    List.map(
+      ~f=Discharge.obligation(~step, ~ctx, ~origin, ~kind=Definedness),
+      conditions,
+    )
+    @ List.map(
+        ~f=Discharge.obligation(~step, ~ctx, ~origin, ~kind=Standardness),
+        goals,
+      );
+
+  /* A scrutinee still to fill in is unfinished, and needs nothing yet. */
+  let scrutinee =
+      (~step: step_fn, ~ctx: SemanticCtx.t, ~origin: Id.t, scrut: Exp.t)
+      : list(Obligation.t) =>
+    is_hole(scrut)
+      ? [] : obligations(~step, ~ctx, ~origin, standard(~ctx, [scrut]));
+};
 
 // Binders
 
@@ -374,8 +416,7 @@ let rewritten = (outgoing: Exp.t): step_result => {
 module Axiom = {
   /* The rewritten goal, with the rule's assumptions instantiated by the
    * match (the conditions the step incurs as obligations) and the
-   * metavariable instantiations the match bound (for
-   * `instantiation_conditions`).
+   * metavariable instantiations the match bound (for `Gate.standard`).
    *
    * Every binder of the rule must be assigned, by the match or by a
    * `with <var> = <exp>` clause (`~instantiation`), or the step is
@@ -464,8 +505,8 @@ module Axiom = {
     };
   };
 
-  /* The step as written: the rule's instantiated assumptions and the
-   * instantiations' domain conditions are its obligations. */
+  /* The step as written: the rule's instantiated assumptions, and what
+   * its instantiations need to be standard, are its obligations. */
   let check =
       (
         ~step: step_fn,
@@ -508,23 +549,36 @@ module Axiom = {
       };
     let* (out, conditions, instantiations) =
       apply(~statics, ~ctx, ~direction, ~equality, ~instantiation, goal);
-    /* A condition that is both a premise and a domain condition is
-     * shown once, as the premise the rule states. */
+    let cited = Ctx.lookup_theorem(SemanticCtx.get_ctx(ctx), equality);
+    let is_refl =
+      switch (cited) {
+      | Some({prop: Some(_), _}) => false
+      | Some({prop: None, _})
+      | None => String.equal(equality, "refl")
+      };
+    let instantiations = List.map(~f=snd, instantiations);
+    /* The built-in `refl` holds at every term, so its instantiations
+     * needn't be standard. Their domain conditions are still incurred,
+     * the ones a partial term like `8 / z` incurs everywhere else. */
+    let (domain_conditions, standardness) =
+      is_refl
+        ? (
+          DomainConditions.dedup(
+            List.concat_map(~f=DomainConditions.scan, instantiations),
+          ),
+          [],
+        )
+        : Gate.standard(~ctx, instantiations);
+    /* A condition that is both a premise and a domain condition is shown
+     * once, as the premise the rule states. */
     let premises = DomainConditions.dedup(conditions);
     let domain_conditions =
-      instantiation_conditions(instantiations)
-      |> List.filter(~f=c => !List.exists(~f=Exp.fast_equal(c), premises));
-    let obligations =
-      List.map(
-        ~f=Discharge.obligation(~step, ~ctx, ~origin, ~kind=Premise),
-        premises,
-      )
-      @ List.map(
-          ~f=Discharge.obligation(~step, ~ctx, ~origin, ~kind=Definedness),
-          domain_conditions,
-        );
+      List.filter(
+        ~f=c => !List.exists(~f=Exp.fast_equal(c), premises),
+        domain_conditions,
+      );
     let citation =
-      switch (Ctx.lookup_theorem(SemanticCtx.get_ctx(ctx), equality)) {
+      switch (cited) {
       | Some({id, prop: Some(statement), _})
           when Poly.equal(SemanticCtx.verdict(ctx, id), Some(Unfinished)) => [
           Discharge.obligation(
@@ -538,7 +592,20 @@ module Axiom = {
       | Some(_)
       | None => []
       };
-    Ok((rewritten(out), obligations @ citation));
+    Ok((
+      rewritten(out),
+      List.map(
+        ~f=Discharge.obligation(~step, ~ctx, ~origin, ~kind=Premise),
+        premises,
+      )
+      @ Gate.obligations(
+          ~step,
+          ~ctx,
+          ~origin,
+          (domain_conditions, standardness),
+        )
+      @ citation,
+    ));
   };
 };
 
@@ -684,8 +751,19 @@ module Algebrite = {
       )
       |> List.map(~f=obligation(~kind=Definedness));
     let rewritten = rewritten(Exp.replace_all_ids(replacement));
+    let unevaluated =
+      switch (SemanticCtx.unevaluated_in(ctx, goal)) {
+      | Some(_) as found => found
+      | None => SemanticCtx.unevaluated_in(ctx, replacement)
+      };
     if (is_float(goal) || is_float(replacement)) {
       Error(ProofMark.FloatAlgebrite);
+    } else if (Option.is_some(unevaluated)) {
+      Error(
+        ProofMark.AlgebraUnevaluated({
+          var: Option.value(unevaluated, ~default=""),
+        }),
+      );
     } else {
       switch (verify(~statics, ~ctx, goal, replacement)) {
       | Equal => Ok((rewritten, domain_conditions()))
@@ -1055,7 +1133,23 @@ and check_subgoal =
  * `forall`, a `let` body, a case arm). In the body each variable they
  * bind is fresh and arbitrary: it is bound to itself in the env and the
  * facts that mention its name are dropped, since they are about an
- * outer variable of that name.
+ * outer variable of that name. Rewriting under a binder is then sound
+ * when the body's steps hold for everything the variable can stand for
+ * there:
+ *   - a `forall`'s variable ranges over standard values, so it is
+ *     standard;
+ *   - a `fun`'s or `fix`'s isn't, whatever its type. β contracts a
+ *     lambda at any argument, so the parameter may stand for a term that
+ *     isn't standard, and it is marked unevaluated. Otherwise
+ *     `(fun x -> x - x)(loop(0))` would rewrite to `0` under the lambda
+ *     and, by β, `loop(0) - loop(0) == 0`;
+ *   - a `let`'s and a case arm's are standard when the routine judges
+ *     what they destructure standard with no conditions.
+ * A step that needs an unevaluated variable standard (a split, an
+ * instantiation) leaves a `!!` condition, and `algebra` refuses it.
+ * Steps that hold at any term (`refl`, `step`, β) stay free. So two
+ * functions are shown equal only by steps that hold at every term; there
+ * is no pointwise proof.
  *
  * A selector with no such occurrence is marked, the goal passes through,
  * and the body is checked with no goal. */
@@ -1099,12 +1193,29 @@ and check_focus =
       ),
     );
   | (Some(_), Some((goal, target))) =>
-    let binders = Occurrence.binders(Exp.rep_id(target), goal);
+    let unknown = Typ.fresh(Unknown(Internal));
+    let typ_of = (e: Exp.t) =>
+      statics.typ(Exp.rep_id(e)) |> Option.value(~default=unknown);
+    let standard_outright = (ctx, e) =>
+      switch (Gate.standard(~ctx, [e])) {
+      | ([], []) => true
+      | _ => false
+      };
+    let open_binder = (ctx, (p, source): (Pat.t, Occurrence.binder_source)) => {
+      let (ty, standard) =
+        switch (source) {
+        | Quantified => (unknown, true)
+        | Parameter => (unknown, false)
+        | Destructures(e) => (typ_of(e), standard_outright(ctx, e))
+        };
+      let ctx = bind(ctx, p, ty);
+      standard ? ctx : SemanticCtx.mark_unevaluated(Pat.bound_vars(p), ctx);
+    };
     let body_ctx =
       List.fold_left(
-        ~f=(ctx, p: Pat.t) => bind(ctx, p, Typ.fresh(Unknown(Internal))),
+        ~f=open_binder,
         ~init=ctx,
-        binders,
+        Occurrence.binders(Exp.rep_id(target), goal),
       );
     let (out_body, m) =
       check(~step, ~statics, ~ctx=body_ctx, Some(target), body);
@@ -1431,11 +1542,10 @@ and check_generalize = (~step, ~statics, ~ctx, ~id, incoming, e, body) => {
  * (e.g. a `case_eq`) until the antecedent evaluates to `false`, and
  * `false ==> G` evaluates to `true`.
  *
- * With `with x = v`, the antecedent is the fact instantiated at `v`.
- * Sound for the same reason, with `v`'s domain conditions incurred as a
- * matched instantiation's are at an axiom step: `forall x -> F(x)` holds
- * in this scope, so `F(v)` does, so `F(v) ==> G` denotes what `G`
- * denotes.
+ * With `with x = v`, the antecedent is the fact instantiated at `v`,
+ * and the step needs `v` standard, as an axiom step needs its
+ * instantiations: `forall x -> F(x)` holds in this scope, so `F(v)` does
+ * for a standard `v`, so `F(v) ==> G` denotes what `G` denotes.
  *
  * The fact is found by `cited_fact`, so the cited expression must name
  * it as it stands. A failure marks the step and passes the goal
@@ -1449,16 +1559,18 @@ and check_revert =
       |> Result.of_option(
            ~error=ProofMark.RevertFactNotQuantified({var: "?"}),
          );
-    let* instantiated =
+    let+ instantiated =
       ProofRule.instantiate_binder(x, inst, fact)
       |> Result.of_option(~error=ProofMark.RevertFactNotQuantified({var: x}));
-    Ok((
+    (
       instantiated,
-      List.map(
-        ~f=Discharge.obligation(~step, ~ctx, ~origin=id, ~kind=Definedness),
-        instantiation_conditions([(x, inst)]),
+      Gate.obligations(
+        ~step,
+        ~ctx,
+        ~origin=id,
+        Gate.standard(~ctx, [inst]),
       ),
-    ));
+    );
   };
   let fail = mark =>
     pass_through(~step, ~statics, ~ctx, ~id, ~marks=[mark], incoming, body);
@@ -1530,6 +1642,8 @@ and check_alias = (~step, ~statics, ~ctx, ~id, incoming, x, e, body) => {
  * standing for it: replacing `scrut` throughout the goal is the same
  * substitution, and with no case equation and no fact about `scrut` in
  * scope, nothing ties a case's pattern back to `scrut`'s actual value.
+ * Either way `scrut` has to be standard (`Gate.scrutinee`), as a
+ * quantified variable is.
  *
  * Exhaustiveness here is stricter than the edit-time check in the
  * statics: a column whose type is `Unknown` is refused rather than
@@ -1548,8 +1662,7 @@ and check_split =
     )
     : (option(Exp.t), ProofMap.t) => {
   let tyctx = SemanticCtx.get_ctx(ctx);
-  let scrutinee_obligations =
-    scrutinee_conditions(~step, ~ctx, ~origin=id, scrut);
+  let gate_obligations = Gate.scrutinee(~step, ~ctx, ~origin=id, scrut);
   let scrut_id = Exp.rep_id(scrut);
   /* The statics record the scrutinee's type when elaborating the
    * theorem. When they leave the type unknown, it is read off the
@@ -1716,7 +1829,7 @@ and check_split =
     record(
       ~ctx,
       ~marks,
-      ~obligations=scrutinee_obligations,
+      ~obligations=gate_obligations,
       id,
       incoming,
       outgoing,

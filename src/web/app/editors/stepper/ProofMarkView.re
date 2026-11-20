@@ -118,6 +118,13 @@ let message =
   | FloatAlgebrite => [
       text("Algebraic rewrites are refused on float-typed expressions."),
     ]
+  | AlgebraUnevaluated({var}) => [
+      text(
+        "`"
+        ++ var
+        ++ "` is a function's parameter here. It may stand for an unfinished computation, so algebra can't treat it as a number. State the fact for each argument instead, as `forall x -> f(x) == g(x)`.",
+      ),
+    ]
   | AlgebraDiffers => [text("Algebra finds these are not equal.")]
   | AlgebraUnverified => [
       text(

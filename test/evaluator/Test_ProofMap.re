@@ -178,6 +178,11 @@ module Harness = {
     | None => false
     };
 
+  /* A lemma that does what `refl` does, for citing where the citation
+   * should need its instantiation standard: the built-in `refl` holds at
+   * every term, so it doesn't. */
+  let refl_lemma = {|theorem same = forall y -> (y == y) == true proof at y == y do rewrite refl end end; rewrite refl end in |};
+
   /* Runs `src`, returning the proof map and its first theorem's proof. */
   let run = (src: string): (ProofMap.t, Proof.t) => {
     let (state, _, elab) = src |> parse_exp |> eval_with_proof;
@@ -192,6 +197,12 @@ module Harness = {
   /* `run`, with the obligations recorded in the proof. */
   let obligations = (src: string): (ProofMap.t, Proof.t, list(Obligation.t)) => {
     let (pm, proof) = run(src);
+    (pm, proof, ProofMap.obligations_of_proof(pm, proof));
+  };
+
+  let obligations_named =
+      (name: string, src: string): (ProofMap.t, Proof.t, list(Obligation.t)) => {
+    let (pm, proof) = run_named(name, src);
     (pm, proof, ProofMap.obligations_of_proof(pm, proof));
   };
 
@@ -222,6 +233,12 @@ module Harness = {
     ++ " ["
     ++ Obligation.show_discharge(ob.discharge)
     ++ "]";
+
+  /* The `!!e` goals among `obs`, printed. */
+  let standardness_goals = (obs: list(Obligation.t)): list(string) =>
+    obs
+    |> List.filter(~f=(ob: Obligation.t) => ob.kind == Standardness)
+    |> List.map(~f=(ob: Obligation.t) => print_exp(ob.goal));
 
   /* Each step of `proof` with its incoming and outgoing goals, marks and
    * obligations, indented by nesting, for failure messages. */
@@ -1565,9 +1582,36 @@ let test_refl_at_nan = () => {
   check_status("false stays false", ProofMap.Refuted, pm, proof);
 };
 
+/* A split whose scrutinee is still a hole, as the Strategy tab writes
+ * it, is unfinished, and needs nothing of the hole. */
+let test_hole_scrutinee_needs_nothing = () =>
+  List.iter(
+    ~f=
+      split => {
+        let (_, _, obs) =
+          obligations(
+            "theorem t = forall xs: [Int] -> xs == xs proof "
+            ++ split
+            ++ " ? end in t",
+          );
+        Alcotest.check(
+          Alcotest.list(Alcotest.string),
+          split ++ " ?",
+          [],
+          List.map(~f=show_obligation, obs),
+        );
+      },
+    ["induction", "cases"],
+  );
+
 let tests = (
   "Evaluator.ProofMap",
   [
+    test_case(
+      "a split on a hole needs nothing of it",
+      `Quick,
+      test_hole_scrutinee_needs_nothing,
+    ),
     test_case(
       "a forall step renames the goal's binder",
       `Quick,

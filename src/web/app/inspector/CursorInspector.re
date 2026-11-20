@@ -55,6 +55,46 @@ let ctx_toggle = (~globals: Globals.t): Node.t =>
     //[text("Γ")],
   );
 
+/* Whether the expression at the cursor is standard, by the proof
+ * checker's own routine, `Standardness.check`. It is computed for the
+ * cursor only, since statics doesn't track standardness. The elaborated
+ * term is checked, where a recursive `let` is the `FixF` the routine
+ * looks for. A variable other than a builtin reads as standard: the
+ * checker treats variables as quantified binders. */
+let standardness_badge = (ci: Info.t): list(Node.t) =>
+  switch (ci) {
+  | InfoExp(info) =>
+    let (cls, icon, tooltip) =
+      switch (
+        Standardness.check(
+          ~ctx=info.ctx,
+          ~env=Builtins.env_init,
+          ~is_standard=
+            x => Option.is_none(Environment.lookup(Builtins.env_init, x)),
+          info.elab_term,
+        )
+      ) {
+      | Standard([]) => ("standard", Icons.circle_with_check, "standard")
+      | Standard(_) => (
+          "standard",
+          Icons.circle_with_check,
+          "standard where its domain conditions hold",
+        )
+      | Unknown(reason) => (
+          "not-standard",
+          Icons.circle_with_no_check,
+          reason,
+        )
+      };
+    [
+      div(
+        ~attrs=[clss(["standardness", cls]), Attr.title(tooltip)],
+        [icon],
+      ),
+    ];
+  | _ => []
+  };
+
 /* A proof step with checker marks is styled like a term with a type
  * error. */
 let has_proof_error = (ci: Info.t, proof_map: ProofMap.t): bool =>
@@ -98,6 +138,7 @@ let term_view =
       ),
     ],
     [ctx_toggle(~globals)]
+    @ standardness_badge(ci)
     @ [
       div(~attrs=[clss(["term-tag"])], [text(sort_text)]),
       div(~attrs=[clss(["divider"])], [text("/")]),
