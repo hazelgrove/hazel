@@ -114,12 +114,101 @@ let check =
     | Unknown(_) => None
     | _ => Some(t)
     };
+  /* A definition's value, closed. Evaluation leaves a recursive function
+   * unrolled once: a lambda whose own calls are its fixpoint, inlined.
+   * That fixpoint is the definition. The statics name a recursive
+   * function `f+`, and its fixpoint's lambda has the same name. */
+  let definition_value = (x: Var.t): option(Exp.t) =>
+    Definitions.unfold(env, x)
+    |> Option.map(~f=(value: Exp.t) =>
+         switch (Exp.term_of(value)) {
+         | Fun(_, body, _, Some(name))
+             when
+               String.length(name) > 0
+               && Char.equal(name.[String.length(name) - 1], '+') =>
+           let rec lambda_name = (e: Exp.t) =>
+             switch (Exp.term_of(e)) {
+             | Parens(e)
+             | Asc(e, _) => lambda_name(e)
+             | Fun(_, _, _, name) => name
+             | _ => None
+             };
+           let found = ref(None);
+           let _: Exp.t =
+             Exp.map_term(
+               ~f_exp=
+                 (continue, e) =>
+                   switch (Exp.term_of(e)) {
+                   | FixF(_, f, _)
+                       when
+                         Option.is_none(found^)
+                         && Option.equal(
+                              String.equal,
+                              lambda_name(f),
+                              Some(name),
+                            ) =>
+                     found := Some(e);
+                     e;
+                   | _ => continue(e)
+                   },
+               body,
+             );
+           Option.value(~default=value, found^);
+         | _ => value
+         }
+       );
   let ctx_type = (x: Var.t): option(Typ.t) =>
     Ctx.lookup_var(ctx, x)
     |> Option.map(~f=(entry: Ctx.var_entry) =>
          Typ.normalize(ctx, entry.typ)
        )
     |> Option.bind(~f=known);
+  let within = (scope: scope, names: list(Var.t), types) => {
+    bound: names @ scope.bound,
+    types:
+      types
+      @ List.filter(
+          ~f=((x, _)) => !List.mem(names, x, ~equal=String.equal),
+          scope.types,
+        ),
+  };
+  /* The types a pattern's variables get from matching a value of type
+   * `t`, where the routine can see them. */
+  let rec pattern_types = (p: Pat.t, t: option(Typ.t)) =>
+    switch (Pat.term_of(p), t) {
+    | (Var(x), Some(t)) => [(x, t)]
+    | (Parens(p) | Standard(p, _), _) => pattern_types(p, t)
+    | (Asc(p, a), _) => pattern_types(p, known(Typ.normalize(ctx, a)))
+    | (Cons(h, rest), Some(t)) =>
+      switch (Typ.term_of(t)) {
+      | List(elem) =>
+        pattern_types(h, Some(elem)) @ pattern_types(rest, Some(t))
+      | _ => []
+      }
+    | (ListLit(ps), Some(t)) =>
+      switch (Typ.term_of(t)) {
+      | List(elem) =>
+        List.concat_map(~f=p => pattern_types(p, Some(elem)), ps)
+      | _ => []
+      }
+    | (Tuple(ps), Some(t)) =>
+      switch (Typ.term_of(t)) {
+      | Prod(ts) when List.length(ps) == List.length(ts) =>
+        List.concat(
+          List.map2_exn(~f=(p, t) => pattern_types(p, Some(t)), ps, ts),
+        )
+      | _ => []
+      }
+    | _ => []
+    };
+  /* The type all of `ts` are, if they are known and agree. Branches of a
+   * `case` or `if` can differ in a type the statics leave unknown. */
+  let agreed = (ts: list(option(Typ.t))): option(Typ.t) =>
+    switch (OptUtil.sequence(ts)) {
+    | Some([t, ...rest]) when List.for_all(~f=Typ.fast_equal(t), rest) =>
+      Some(t)
+    | _ => None
+    };
   /* The type of `e`, where its binders, literals and operators show it,
    * not the statics' type at a node: that is the type the node is
    * analysed against, which an operand of unknown type takes without
@@ -166,7 +255,15 @@ let check =
     | UnOp(SInt(Minus), _) => Some(Typ.temp(Atom(SInt)))
     | UnOp(Nat(Minus), _) => Some(Typ.temp(Atom(Nat)))
     | UnOp(Float(Minus), _) => Some(Typ.temp(Atom(Float)))
-    | If(_, a, _) => type_of(scope, a)
+    | If(_, a, b) => agreed([type_of(scope, a), type_of(scope, b)])
+    | Match(scrut, rules) => agreed(arm_types(scope, scrut, rules))
+    | Fun(p, body, t, _) =>
+      switch (ProofSyntax.pat_to_name(p), Option.bind(t, ~f=known)) {
+      | (Some(x), Some(t)) =>
+        type_of(within(scope, [x], [(x, t)]), body)
+        |> Option.map(~f=cod => Typ.temp(Arrow(t, cod)))
+      | _ => None
+      }
     | Tuple(es) =>
       List.map(~f=type_of(scope), es)
       |> OptUtil.sequence
@@ -180,50 +277,24 @@ let check =
       | _ => None
       }
     | _ => None
-    };
+    }
+  and arm_types = (scope, scrut, rules) => {
+    let scrut_ty = type_of(scope, scrut);
+    List.map(
+      ~f=
+        ((p, rhs)) =>
+          type_of(
+            within(scope, Pat.bound_vars(p), pattern_types(p, scrut_ty)),
+            rhs,
+          ),
+      rules,
+    );
+  };
   /* `==` errors on functions. A theorem's statement may compare them, as a
    * proposition, and a side of a type the routine can't see is taken to
    * hold none. */
   let may_hold_fun = (scope, e) =>
     Option.exists(type_of(scope, e), ~f=Typ.may_have_fun(ctx));
-  let within = (scope: scope, names: list(Var.t), types) => {
-    bound: names @ scope.bound,
-    types:
-      types
-      @ List.filter(
-          ~f=((x, _)) => !List.mem(names, x, ~equal=String.equal),
-          scope.types,
-        ),
-  };
-  /* The types a pattern's variables get from matching a value of type
-   * `t`, where the routine can see them. */
-  let rec pattern_types = (p: Pat.t, t: option(Typ.t)) =>
-    switch (Pat.term_of(p), t) {
-    | (Var(x), Some(t)) => [(x, t)]
-    | (Parens(p) | Standard(p, _), _) => pattern_types(p, t)
-    | (Asc(p, a), _) => pattern_types(p, known(Typ.normalize(ctx, a)))
-    | (Cons(h, rest), Some(t)) =>
-      switch (Typ.term_of(t)) {
-      | List(elem) =>
-        pattern_types(h, Some(elem)) @ pattern_types(rest, Some(t))
-      | _ => []
-      }
-    | (ListLit(ps), Some(t)) =>
-      switch (Typ.term_of(t)) {
-      | List(elem) =>
-        List.concat_map(~f=p => pattern_types(p, Some(elem)), ps)
-      | _ => []
-      }
-    | (Tuple(ps), Some(t)) =>
-      switch (Typ.term_of(t)) {
-      | Prod(ts) when List.length(ps) == List.length(ts) =>
-        List.concat(
-          List.map2_exn(~f=(p, t) => pattern_types(p, Some(t)), ps, ts),
-        )
-      | _ => []
-      }
-    | _ => []
-    };
   let mentions = (names, condition) => Exp.occurs_free_any(names, condition);
   /* Conditions under a binder of `names` hold only for some values of
    * them, so they can't be lifted out. */
@@ -452,8 +523,9 @@ let check =
     /* A lambda's conditions take the argument; any other definition is
      * judged as a whole. */
     | Var(x) when Definitions.is_definition(env, x) =>
-      switch (Definitions.unfold(env, x)) {
-      | Some({term: Fun(_), _} as value) => apply(scope, value, arg)
+      switch (definition_value(x)) {
+      | Some({term: Fun(_) | BuiltinFun(_), _} as value) =>
+        apply(scope, value, arg)
       | Some(_)
       | None => definition(x)
       }
@@ -468,7 +540,7 @@ let check =
     | Some(verdict) => verdict
     | None =>
       let verdict =
-        switch (Definitions.unfold(env, x)) {
+        switch (definition_value(x)) {
         | Some(value) =>
           go(
             {
