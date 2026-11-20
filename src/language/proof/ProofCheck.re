@@ -506,25 +506,16 @@ module Axiom = {
     let* (out, conditions, instantiations) =
       apply(~statics, ~ctx, ~direction, ~equality, ~instantiation, goal);
     let cited = Ctx.lookup_theorem(SemanticCtx.get_ctx(ctx), equality);
-    let is_refl =
+    let holds_at_every_term =
       switch (cited) {
       | Some({prop: Some(_), _}) => false
       | Some({prop: None, _})
-      | None => String.equal(equality, "refl")
+      | None =>
+        List.mem(Axioms.hold_at_every_term, equality, ~equal=String.equal)
       };
-    let instantiations = List.map(~f=snd, instantiations);
-    /* The built-in `refl` holds at every term, so its instantiations
-     * needn't be standard. Their domain conditions are still incurred,
-     * the ones a partial term like `8 / z` incurs everywhere else. */
     let (domain_conditions, standardness) =
-      is_refl
-        ? (
-          DomainConditions.dedup(
-            List.concat_map(~f=DomainConditions.scan, instantiations),
-          ),
-          [],
-        )
-        : Gate.standard(~ctx, instantiations);
+      holds_at_every_term
+        ? ([], []) : Gate.standard(~ctx, List.map(~f=snd, instantiations));
     /* A condition that is both a premise and a domain condition is shown
      * once, as the premise the rule states. */
     let premises = DomainConditions.dedup(conditions);
