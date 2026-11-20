@@ -420,3 +420,33 @@
 #page .binding-link:hover {
   text-decoration: underline;
 }
+
+/* Standardness badge — tiny icon next to Γ in the ci-header, expression
+   cursors only. Mirrors .gamma sizing but is non-interactive (it is a
+   readout, not a toggle) and slightly smaller so it stays quiet. */
+
+#cursor-inspector .standardness {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  width: 1.4em;
+  cursor: default;
+}
+
+#cursor-inspector .standardness svg {
+  scale: 0.44;
+  fill: var(--cell-active);
+  opacity: 0.55;
+}
+
+#cursor-inspector .standardness:hover svg {
+  opacity: 1;
+}
+
+#cursor-inspector .standardness.not-standard svg {
+  opacity: 0.35;
+}
+
+#cursor-inspector .standardness.not-standard:hover svg {
+  opacity: 0.8;
+}
