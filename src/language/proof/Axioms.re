@@ -196,6 +196,10 @@ let hold_at_every_term = [
 let axioms: list((string, Exp.t)) = [
   /* Reflexivity of equality. */
   ("refl", forall("x", eq(eq(var("x"), var("x")), tt))),
+  /* Closes a goal `!!e`. Its instantiation has to be standard, as any
+   * rule's does, so it holds exactly where the routine, a fact or closed
+   * evaluation shows `!!e`, and leaves `!!e` to prove otherwise. */
+  ("standard", forall("x", Exp.fresh(Standard(var("x"))))),
   /* Definition of implication. */
   ("impl_def", foralls(["a", "b"], eq(a ==>> b, neg(a) ||| b))),
   /* Commutativity and associativity of `&&` and `||`. */
