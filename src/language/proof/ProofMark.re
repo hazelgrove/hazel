@@ -52,14 +52,6 @@ type t =
   /* Revert: a `with` clause was supplied but the in-scope fact has no
    * `forall` to eliminate. */
   | RevertFactNotQuantified({var: string})
-  /* Axiom / revert: a metavariable instantiation could not be shown
-   * structurally total (Totality.check). Divergence is ⊥, which no
-   * boolean obligation can rule out. `var` is the rule metavariable whose
-   * instantiation failed. */
-  | PossiblyDivergentInstantiation({
-      equality: string,
-      var: string,
-    })
   /* Algebrite: Float-typed rewrites are refused, because the CAS's field
    * laws are false for IEEE floats. */
   | FloatAlgebrite
@@ -109,12 +101,7 @@ type t =
    * doesn't guess a type from the patterns. Distinct from
    * `InductionNotExhaustive` because the remedy is to annotate the
    * binder, not to add a case. */
-  | InductionScrutineeUntyped
-  /* Induction/split: a computed scrutinee (bool split) could not be
-   * shown structurally total, as for `PossiblyDivergentInstantiation`.
-   * Structural induction on a bare quantified variable never carries
-   * this mark. */
-  | PossiblyDivergentScrutinee;
+  | InductionScrutineeUntyped;
 
 let compare = (a: t, b: t): int =>
   Int.compare(Variants.to_rank(a), Variants.to_rank(b));

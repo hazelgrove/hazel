@@ -26,14 +26,16 @@ let check_status = (~theorem="t", expected, src) => {
   );
 };
 
+/* A step that needs a term standard isn't refused: it leaves `!!e`
+ * pending, and the theorem then rests on it (`ProvenModulo`). */
 let check_not_proven = (~theorem="t", src) => {
   let (pm, proof) = run_named(theorem, src);
   let status = status_of(theorem, src);
   Alcotest.check(
     Alcotest.bool,
     "not proven, got " ++ status ++ "\n" ++ dump(pm, proof),
-    true,
-    String.equal(status, "Incomplete") || String.equal(status, "Refuted"),
+    false,
+    String.equal(status, "Proven"),
   );
 };
 

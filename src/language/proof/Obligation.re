@@ -31,7 +31,11 @@ type kind =
   | Premise
   /* A cited theorem whose proof isn't finished: the step rests on its
    * statement. */
-  | Citation;
+  | Citation
+  /* `!!e` for a term the step needs to be standard (a cited rule's
+   * instantiation, a split's scrutinee) that the standardness routine
+   * can't reduce to conditions. */
+  | Standardness;
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type t = {
