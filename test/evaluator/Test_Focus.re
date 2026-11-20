@@ -90,7 +90,7 @@ let test_obligations_belong_to_the_inner_step = () => {
   let (pm, proof) =
     run_named(
       "t",
-      "theorem t = forall y -> forall z -> (y / z == y / z) == true proof at y / z == y / z do rewrite refl end end; ? in t",
+      "theorem t = forall y: Int -> forall z: Int -> (y / z > 0 || true) == true proof at y / z > 0 || true do rewrite or_true end end; ? in t",
     );
   let focus = head(proof);
   let obligations = p =>
