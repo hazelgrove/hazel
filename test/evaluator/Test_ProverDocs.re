@@ -66,9 +66,52 @@ let slide = (file, expected: list((string, string))) =>
     },
   );
 
+/* The standardness slide's circles: closed by evaluation, open, and
+ * discharged by a fact. */
+let test_standardness_conditions = () => {
+  let (state, _, elab) =
+    read_slide("prover-standardness.hz") |> parse_exp |> eval_with_proof;
+  let pm = EvaluatorState.get_proof_map(state);
+  let conditions = name =>
+    ProofMap.obligations_of_proof(pm, proof_of_named(name, elab))
+    |> List.map(~f=(ob: Obligation.t) =>
+         print_exp(ob.goal)
+         ++ " by "
+         ++ (
+           switch (Obligation.remote_fact(ob)) {
+           | Some((fact, _)) => fact
+           | None => Obligation.show_discharge(ob.discharge)
+           }
+         )
+       );
+  check(
+    list(string),
+    "parse_ok",
+    [{|!! int_of_string("3") by Evaluated|}],
+    conditions("parse_ok"),
+  );
+  check(
+    list(string),
+    "parse_open",
+    [{|!! int_of_string("x") by Pending|}],
+    conditions("parse_open"),
+  );
+  check(
+    list(string),
+    "div_ok",
+    ["z > 0 by pos", "z != 0 by nz"],
+    conditions("div_ok"),
+  );
+};
+
 let tests = (
   "ProverDocs",
   [
+    test_case(
+      "the standardness slide's circles: closed, open, discharged",
+      `Quick,
+      test_standardness_conditions,
+    ),
     slide(
       "prover-theorems.hz",
       [
@@ -89,6 +132,15 @@ let tests = (
         ("plus_zero", "proven"),
         ("stays_open", "incomplete · 1 open"),
         ("discharged", "proven"),
+      ],
+    ),
+    slide(
+      "prover-standardness.hz",
+      [
+        ("parse_ok", "proven"),
+        ("parse_open", "incomplete · 1 open"),
+        ("length_std", "proven"),
+        ("div_ok", "proven"),
       ],
     ),
     slide(
