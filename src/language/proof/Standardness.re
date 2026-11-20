@@ -100,6 +100,7 @@ let check =
     : verdict => {
   open Result.Syntax;
   let definitions = Stdlib.Hashtbl.create(8);
+  let definition_types = Stdlib.Hashtbl.create(8);
   let is_builtin = (x: Var.t): bool =>
     Option.is_some(Environment.lookup(Builtins.env_init, x));
   let known = (t: Typ.t): option(Typ.t) =>
@@ -192,20 +193,100 @@ let check =
         )
       | _ => []
       }
+    | (Tuple(ps), None) =>
+      List.concat_map(~f=p => pattern_types(p, None), ps)
+    | (Add(p1, p2), Some(_)) => pattern_types(p1, t) @ pattern_types(p2, t)
+    | (Ap(ctr, arg), Some(t)) =>
+      switch (Pat.term_of(ctr)) {
+      | Constructor(c, _) =>
+        switch (
+          Option.bind(Typ.get_sum_constructors(ctx, t), ~f=ctrs =>
+            ConstructorMap.get_entry(c, ctrs)
+          )
+        ) {
+        | Some(Some(payload)) => pattern_types(arg, Some(payload))
+        | Some(None)
+        | None => []
+        }
+      | _ => []
+      }
     | _ => []
     };
-  /* The type all of `ts` are, if they are known and agree. Branches of a
-   * `case` or `if` can differ in a type the statics leave unknown. */
-  let agreed = (ts: list(option(Typ.t))): option(Typ.t) =>
-    switch (OptUtil.sequence(ts)) {
-    | Some([t, ...rest]) when List.for_all(~f=Typ.fast_equal(t), rest) =>
-      Some(t)
+  /* The type a pattern's ascriptions give the values it matches. */
+  let rec pattern_type = (p: Pat.t): option(Typ.t) =>
+    switch (Pat.term_of(p)) {
+    | Parens(p)
+    | Standard(p, _) => pattern_type(p)
+    | Asc(_, a) => known(Typ.normalize(ctx, a))
+    | Tuple(ps) =>
+      ps
+      |> List.map(~f=pattern_type)
+      |> OptUtil.sequence
+      |> Option.map(~f=ts => Typ.temp(Prod(ts)))
     | _ => None
     };
-  /* The type of `e`, where its binders, literals and operators show it,
-   * not the statics' type at a node: that is the type the node is
-   * analysed against, which an operand of unknown type takes without
-   * being one. */
+  /* The type a lambda's parameter `p` declares: its ascriptions', which
+   * elaboration writes out in full, or else the lambda's own parameter
+   * type `t`, which can name an alias. */
+  let domain = (p: Pat.t, t: option(Typ.t)) =>
+    switch (pattern_type(p)) {
+    | Some(_) as d => d
+    | None => Option.bind(t, ~f=known)
+    };
+  let rec is_nil = (e: Exp.t) =>
+    switch (Exp.term_of(e)) {
+    | Parens(e) => is_nil(e)
+    | ListLit([]) => true
+    | _ => false
+    };
+  /* The type all the branches `arms` have, if they are known and agree.
+   * Branches of a `case` or `if` can differ in a type the statics leave
+   * unknown. A `[]` branch agrees with any list type. */
+  let agreed = (arms: list((Exp.t, option(Typ.t)))): option(Typ.t) => {
+    let typed = List.filter(~f=((e, _)) => !is_nil(e), arms);
+    switch (OptUtil.sequence(List.map(~f=snd, typed))) {
+    | Some([t, ...rest]) when List.for_all(~f=Typ.fast_equal(t), rest) =>
+      switch (Typ.term_of(t)) {
+      | List(_) => Some(t)
+      | _ when List.length(typed) == List.length(arms) => Some(t)
+      | _ => None
+      }
+    | _ => None
+    };
+  };
+  let rec lambda = (f: Exp.t) =>
+    switch (Exp.term_of(f)) {
+    | Parens(f)
+    | Asc(f, _) => lambda(f)
+    | Fun(param, body, t, name) => Some((param, body, t, name))
+    | _ => None
+    };
+  let empty = {
+    bound: [],
+    types: [],
+  };
+  /* The scope of a recursive function's body, applied to an argument of
+   * type `at`, with result type `cod`. */
+  let fix_scope = (~at, ~cod, self: Pat.t, param: Pat.t) => {
+    let unknown = Typ.temp(Unknown(Internal));
+    let self_type =
+      Typ.temp(
+        Arrow(
+          Option.value(~default=unknown, at),
+          Option.value(~default=unknown, cod),
+        ),
+      );
+    within(
+      empty,
+      Pat.bound_vars(self) @ Pat.bound_vars(param),
+      List.map(~f=name => (name, self_type), Pat.bound_vars(self))
+      @ pattern_types(param, at),
+    );
+  };
+  /* The type of `e`, where its binders, ascriptions, literals, operators
+   * and the constructor types elaboration leaves in values show it, not
+   * the statics' type at a node: that is the type the node is analysed
+   * against, which an operand of unknown type takes without being one. */
   let rec type_of = (scope: scope, e: Exp.t): option(Typ.t) =>
     switch (Exp.term_of(e)) {
     | Parens(e)
@@ -216,6 +297,7 @@ let check =
       switch (List.Assoc.find(scope.types, x, ~equal=String.equal)) {
       | Some(_) as t => t
       | None when List.mem(scope.bound, x, ~equal=String.equal) => None
+      | None when Definitions.is_definition(env, x) => definition_type(x)
       | None => ctx_type(x)
       }
     | BinOp(Int(Plus | Minus | Times | Power | Divide), _, _) =>
@@ -248,14 +330,42 @@ let check =
     | UnOp(SInt(Minus), _) => Some(Typ.temp(Atom(SInt)))
     | UnOp(Nat(Minus), _) => Some(Typ.temp(Atom(Nat)))
     | UnOp(Float(Minus), _) => Some(Typ.temp(Atom(Float)))
-    | If(_, a, b) => agreed([type_of(scope, a), type_of(scope, b)])
+    | If(_, a, b) =>
+      agreed([(a, type_of(scope, a)), (b, type_of(scope, b))])
     | Match(scrut, rules) => agreed(arm_types(scope, scrut, rules))
+    | Constructor(_, Some(Some(t))) => known(t)
     | Fun(p, body, t, _) =>
-      switch (ProofSyntax.pat_to_name(p), Option.bind(t, ~f=known)) {
-      | (Some(x), Some(t)) =>
-        type_of(within(scope, [x], [(x, t)]), body)
-        |> Option.map(~f=cod => Typ.temp(Arrow(t, cod)))
-      | _ => None
+      switch (domain(p, t)) {
+      | Some(dom) =>
+        type_of(
+          within(scope, Pat.bound_vars(p), pattern_types(p, Some(dom))),
+          body,
+        )
+        |> Option.map(~f=cod => Typ.temp(Arrow(dom, cod)))
+      | None => None
+      }
+    | FixF(self, f, _) =>
+      switch (lambda(f)) {
+      | Some((param, body, t, _)) =>
+        switch (domain(param, t)) {
+        | Some(dom) =>
+          fix_result(~declared=None, ~at=Some(dom), self, param, body)
+          |> Option.map(~f=cod => Typ.temp(Arrow(dom, cod)))
+        | None => None
+        }
+      | None => None
+      }
+    | ListLit([]) => Some(Typ.temp(List(Typ.temp(Unknown(Internal)))))
+    | ListConcat(a, b) =>
+      switch (type_of(scope, a), type_of(scope, b)) {
+      | (Some(t), Some(t')) => Typ.fast_equal(t, t') ? Some(t) : None
+      | (Some(t), None)
+      | (None, Some(t)) =>
+        switch (Typ.term_of(t)) {
+        | List(_) => Some(t)
+        | _ => None
+        }
+      | (None, None) => None
       }
     | Tuple(es) =>
       List.map(~f=type_of(scope), es)
@@ -264,21 +374,94 @@ let check =
     | ListLit([e, ..._])
     | Cons(e, _) =>
       type_of(scope, e) |> Option.map(~f=t => Typ.temp(List(t)))
-    | Ap(_, f, _) =>
-      switch (Option.map(~f=Typ.term_of, type_of(scope, f))) {
-      | Some(Arrow(_, cod)) => known(cod)
-      | _ => None
-      }
+    | Ap(_, f, arg) =>
+      /* A definition applied, by its value. */
+      let f =
+        switch (Exp.term_of(f)) {
+        | Var(x)
+            when
+              !List.mem(scope.bound, x, ~equal=String.equal)
+              && !List.Assoc.mem(scope.types, x, ~equal=String.equal)
+              && Definitions.is_definition(env, x) =>
+          Option.value(~default=f, definition_value(x))
+        | _ => f
+        };
+      switch (Exp.term_of(f)) {
+      | FixF(self, f, _) =>
+        switch (lambda(f)) {
+        | Some((param, body, _, _)) =>
+          fix_result(
+            ~declared=None,
+            ~at=type_of(scope, arg),
+            self,
+            param,
+            body,
+          )
+        | None => None
+        }
+      | _ =>
+        switch (Option.map(~f=Typ.term_of, type_of(scope, f)), lambda(f)) {
+        | (Some(Arrow(_, cod)), _) => known(cod)
+        /* A lambda's result where its parameter has the argument's type. */
+        | (_, Some((p, body, _, _))) =>
+          switch (ProofSyntax.pat_to_name(p), type_of(scope, arg)) {
+          | (Some(x), Some(t)) =>
+            type_of(within(scope, [x], [(x, t)]), body)
+          | _ => None
+          }
+        | _ => None
+        }
+      };
     | _ => None
+    }
+  /* The result type of a recursive function applied to an argument of
+   * type `at`: `declared`'s, or else the one its base case gives, if
+   * every branch then gives it. */
+  and fix_result = (~declared, ~at, self, param, body): option(Typ.t) =>
+    switch (Option.map(~f=Typ.term_of, declared)) {
+    | Some(Arrow(_, cod)) when Option.is_some(known(cod)) => Some(cod)
+    | _ =>
+      let first_known = (scope, e: Exp.t) => {
+        let typed = arms =>
+          List.find_map(~f=((e, t)) => is_nil(e) ? None : t, arms);
+        switch (Exp.term_of(e)) {
+        | Match(scrut, rules) => typed(arm_types(scope, scrut, rules))
+        | If(_, a, b) =>
+          typed([(a, type_of(scope, a)), (b, type_of(scope, b))])
+        | _ => type_of(scope, e)
+        };
+      };
+      switch (first_known(fix_scope(~at, ~cod=None, self, param), body)) {
+      | Some(c) =>
+        switch (type_of(fix_scope(~at, ~cod=Some(c), self, param), body)) {
+        | Some(c') when Typ.fast_equal(c, c') => Some(c)
+        | _ => None
+        }
+      | None => None
+      };
+    }
+  /* A definition's type, by its value. */
+  and definition_type = (x: Var.t): option(Typ.t) =>
+    switch (Stdlib.Hashtbl.find_opt(definition_types, x)) {
+    | Some(t) => t
+    | None =>
+      Stdlib.Hashtbl.add(definition_types, x, None);
+      let t =
+        Option.bind(definition_value(x), ~f=value => type_of(empty, value));
+      Stdlib.Hashtbl.replace(definition_types, x, t);
+      t;
     }
   and arm_types = (scope, scrut, rules) => {
     let scrut_ty = type_of(scope, scrut);
     List.map(
       ~f=
         ((p, rhs)) =>
-          type_of(
-            within(scope, Pat.bound_vars(p), pattern_types(p, scrut_ty)),
+          (
             rhs,
+            type_of(
+              within(scope, Pat.bound_vars(p), pattern_types(p, scrut_ty)),
+              rhs,
+            ),
           ),
       rules,
     );
@@ -589,28 +772,13 @@ let check =
     | None =>
       let verdict =
         switch (definition_value(x)) {
-        | Some(value) =>
-          go(
-            {
-              bound: [],
-              types: [],
-            },
-            value,
-          )
+        | Some(value) => go(empty, value)
         | None => Error("`" ++ x ++ "` has no definition")
         };
       Stdlib.Hashtbl.add(definitions, x, verdict);
       verdict;
     };
-  switch (
-    go(
-      {
-        bound: [],
-        types: [],
-      },
-      e,
-    )
-  ) {
+  switch (go(empty, e)) {
   | Ok(conditions) => Standard(DomainConditions.dedup(conditions))
   | Error(reason) => Unknown(reason)
   };
