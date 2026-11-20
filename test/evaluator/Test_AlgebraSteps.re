@@ -234,6 +234,8 @@ let tests = (
         ),
       )
     ),
+    /* Both rules apply, so the sum unfolds, and `refl` closes it: `refl`
+       holds at every term. */
     test_case("a sum written with if unfolds at m + 1", `Quick, () =>
       check(
         string,

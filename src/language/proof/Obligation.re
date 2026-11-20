@@ -23,12 +23,20 @@ type discharge =
 /* Why a step incurs the obligation. */
 [@deriving (show({with_path: false}), sexp, yojson)]
 type kind =
+  /* A domain condition of a partial primitive in a term the step needs
+   * standard: a divisor is nonzero, an exponent is nonnegative
+   * (DomainConditions). */
+  | Definedness
   /* A cited rule's assumption, `A` of `A ==> …`, as the match
    * instantiated it; or a premise of `have`'s cut rule. */
   | Premise
   /* A cited theorem whose proof isn't finished: the step rests on its
    * statement. */
-  | Citation;
+  | Citation
+  /* `!!e` for a term the step needs to be standard (a cited rule's
+   * instantiation, a split's scrutinee) that the standardness routine
+   * can't reduce to conditions. */
+  | Standardness;
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type t = {

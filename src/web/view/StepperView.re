@@ -1433,8 +1433,10 @@ module View = {
     /* The circle's icon and the section's label. */
     let kind = (kind: Obligation.kind): (string, string) =>
       switch (kind) {
+      | Definedness => ("÷", "definedness")
       | Premise => ("⇒", "premise")
       | Citation => ("↗", "unfinished theorem")
+      | Standardness => ("!!", "standardness")
       };
 
     let dot = (~toggle: Ui_effect.t(unit), ob: Obligation.t) => {
