@@ -108,7 +108,7 @@ module IdTag = {
     lexeme,
   };
 
-  let rep_id = ({ids, _}: t) => List.hd(ids);
+  let rep_id = ({ids, _}: t) => List.hd_exn(ids);
 
   /* Display-significant, id-free projection of an annotation: lexemes
      (editing an unknown operator @@ -> @@@ changes display and
