@@ -112,7 +112,7 @@ let axiom_with = (~name_id: Id.t, ~var_id: Id.t, ~inst_id: Id.t): Simple.t => {
     ),
     explanation:
       sprintf(
-        "Uses the [*fact*](%s) as `rewrite` does, with its [*variable*](%s) set to the [*value*](%s) before matching. Write it when the variable appears only in the rule's conditions, so matching the goal can't determine it.",
+        "Uses the [*fact*](%s) as `rewrite` does, with its [*variable*](%s) set to the [*value*](%s) before matching. Write it when the variable appears only in the rule's conditions, so matching the goal can't determine it. The value's own side conditions, such as `e != 0` for a divisor, are added to this step.",
         name_id |> Id.to_string,
         var_id |> Id.to_string,
         inst_id |> Id.to_string,
@@ -169,7 +169,7 @@ let axiomrev_with = (~name_id: Id.t, ~var_id: Id.t, ~inst_id: Id.t): Simple.t =>
     ),
     explanation:
       sprintf(
-        "`rewriteleft` with the [*fact*](%s)'s [*variable*](%s) set to the [*value*](%s) before matching. Matching a rule's right side often leaves more of its variables undetermined than matching its left, so this direction needs `with` more often.",
+        "`rewriteleft` with the [*fact*](%s)'s [*variable*](%s) set to the [*value*](%s) before matching. Matching a rule's right side often leaves more of its variables undetermined than matching its left, so this direction needs `with` more often. The value is checked as for `rewrite ... with`.",
         name_id |> Id.to_string,
         var_id |> Id.to_string,
         inst_id |> Id.to_string,

@@ -13,9 +13,12 @@
  * term as some fixed value, and nothing gives it another. The danger is
  * a term that unfolds into an equation no value satisfies, like a
  * recursive `p()` that steps to `!p()`, and a law that fails at some
- * value of its type, like a division law at a zero divisor. Nothing
- * guards either. To test an axiom, try to derive `true == false`, with
- * a self-negating call like `p` above.
+ * value of its type, like a division law at a zero divisor. A rule's
+ * variables range over standard values, so a step that matches one to
+ * a term needs the term standard (`ProofCheck.Gate`): a looping call
+ * leaves `!!p()` to prove, and `a / b` needs `b != 0`. To test an axiom,
+ * try to derive `true == false`, with a self-negating call like `p`
+ * above.
  *
  * Keep the name list in sync with `Statics.initial_theorems`. */
 
