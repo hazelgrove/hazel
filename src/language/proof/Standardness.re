@@ -95,14 +95,18 @@ type scope = {
   guards: Bounds.t,
 };
 
-let check =
-    (
-      ~ctx: Ctx.t,
-      ~env: Environment.t(Exp.t),
-      ~is_standard: Var.t => bool,
-      e: Exp.t,
-    )
-    : verdict => {
+/* The routine in one context: `check` judges a term, and `type_of`
+ * gives its type where its binders, ascriptions, literals, operators and
+ * the constructor types elaboration leaves in values show it, not the
+ * statics' type at a node: that is the type the node is analysed
+ * against, which an operand of unknown type takes without being one. */
+type t = {
+  check: Exp.t => verdict,
+  type_of: Exp.t => option(Typ.t),
+};
+
+let in_context =
+    (~ctx: Ctx.t, ~env: Environment.t(Exp.t), ~is_standard: Var.t => bool): t => {
   open Result.Syntax;
   let definitions = Stdlib.Hashtbl.create(8);
   let definition_types = Stdlib.Hashtbl.create(8);
@@ -302,10 +306,7 @@ let check =
       @ pattern_types(param, at),
     );
   };
-  /* The type of `e`, where its binders, ascriptions, literals, operators
-   * and the constructor types elaboration leaves in values show it, not
-   * the statics' type at a node: that is the type the node is analysed
-   * against, which an operand of unknown type takes without being one. */
+  /* The type of `e`, where its binders, literals and operators show it. */
   let rec type_of = (scope: scope, e: Exp.t): option(Typ.t) =>
     switch (Exp.term_of(e)) {
     | Parens(e)
@@ -895,8 +896,22 @@ let check =
       Stdlib.Hashtbl.add(definitions, x, verdict);
       verdict;
     };
-  switch (go(empty, e)) {
-  | Ok(conditions) => Standard(DomainConditions.dedup(conditions))
-  | Error(reason) => Unknown(reason)
+  {
+    check: e =>
+      switch (go(empty, e)) {
+      | Ok(conditions) => Standard(DomainConditions.dedup(conditions))
+      | Error(reason) => Unknown(reason)
+      },
+    type_of: type_of(empty),
   };
 };
+
+let check =
+    (
+      ~ctx: Ctx.t,
+      ~env: Environment.t(Exp.t),
+      ~is_standard: Var.t => bool,
+      e: Exp.t,
+    )
+    : verdict =>
+  in_context(~ctx, ~env, ~is_standard).check(e);
