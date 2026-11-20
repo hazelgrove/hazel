@@ -1247,7 +1247,7 @@ and uexp_to_info_map =
         };
       };
       let labels_of = ts =>
-        List.filter_map(Typ.match_tup_label, ts) |> List.map(fst);
+        List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst);
       let dot_labels =
         switch (whnf_dot(info_e1.ty).term) {
         | Prod(ts)
@@ -1295,7 +1295,7 @@ and uexp_to_info_map =
           let (typ, label_marks) = field(ts);
           (
             typ
-            |> Option.map(typ => List(typ) |> Typ.fresh)
+            |> Option.map(~f=typ => List(typ) |> Typ.fresh)
             |> Option.value(~default=unknown),
             [],
             label_marks,
@@ -1668,19 +1668,16 @@ and uexp_to_info_map =
         | None => Arrow(syn, syn) |> Typ.temp
         };
       let (fn, fn_elab, m) = go(~ana=fn_ana, fn, m);
-      let arg_values = List.map(TupleEntry.value, args);
+      let arg_values = List.map(~f=TupleEntry.value, args);
       let m =
-        List.fold_left(
-          (m, arg) =>
-            switch (arg) {
-            | Grammar.Labeled(_, l, _) =>
-              snd(
-                label_to_info_map(~ctx, ~ancestors=ancestors_inclusive, l, m),
-              )
-            | Unlabeled(_) => m
-            },
-          m,
-          args,
+        List.fold(args, ~init=m, ~f=(m, arg) =>
+          switch (arg) {
+          | Grammar.Labeled(_, l, _) =>
+            snd(
+              label_to_info_map(~ctx, ~ancestors=ancestors_inclusive, l, m),
+            )
+          | Unlabeled(_) => m
+          }
         );
 
       switch (custom_statics) {
@@ -1705,11 +1702,11 @@ and uexp_to_info_map =
         let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
         let num_args = List.length(args);
         switch (MatchedTyp.args(ctx, ty_in, num_args)) {
-        | L(ty_ins) =>
+        | Ok(ty_ins) =>
           let ((args_infos, args_elabs), m) =
             map_m_go(
               m,
-              List.map(LabeledTupleStaticsHelpers.value_ana(ctx), ty_ins),
+              List.map(~f=LabeledTupleStaticsHelpers.value_ana(ctx), ty_ins),
               arg_values,
             );
           let arg_co_ctx =
@@ -1719,9 +1716,9 @@ and uexp_to_info_map =
               List.map(~f=Info.exp_probe_targets, args_infos),
             );
           let ty_in' =
-            List.combine(ty_ins, arg_values)
-            |> List.filter(((_, e)) => Exp.is_deferral(e))
-            |> List.map(fst)
+            List.zip_exn(ty_ins, arg_values)
+            |> List.filter(~f=((_, e)) => Exp.is_deferral(e))
+            |> List.map(~f=fst)
             |> (
               fun
               | [x] => x
@@ -1743,13 +1740,14 @@ and uexp_to_info_map =
           );
         | Error(expected) =>
           let ty_ins =
-            List.init(num_args, _ => Unknown(Internal) |> Typ.temp);
+            List.init(num_args, ~f=_ => Unknown(Internal) |> Typ.temp);
           let ((arg_infos, args_elabs), m) =
             map_m_go(m, ty_ins, arg_values);
-          let arg_co_ctx = CoCtx.union(List.map(Info.exp_co_ctx, arg_infos));
+          let arg_co_ctx =
+            CoCtx.union(List.map(~f=Info.exp_co_ctx, arg_infos));
           let arg_probe_targets =
             SubexpProbeTargets.union_all(
-              List.map(Info.exp_probe_targets, arg_infos),
+              List.map(~f=Info.exp_probe_targets, arg_infos),
             );
           add(
             ~elab_term=
@@ -4466,10 +4464,8 @@ and label_to_info_map =
       /* A term where a label belongs, e.g. `x + y` left of `=`, is marked
          on its own tiles */
       let m =
-        List.fold_left(
-          (m, tm) => append_mark_any(m, tm, [BadLabel(tm)]),
-          m,
-          tms,
+        List.fold(tms, ~init=m, ~f=(m, tm) =>
+          append_mark_any(m, tm, [BadLabel(tm)])
         );
       (CoCtx.union(co_ctxs), [IsMulti], m);
     };
