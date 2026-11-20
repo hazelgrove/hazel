@@ -277,31 +277,46 @@ let rec at_same_position =
       : None;
   };
 
+/* What a binder of the goal binds its variables to. */
+type binder_source =
+  /* A `forall`: any value of the type. */
+  | Quantified
+  /* A `fun` or `fix`: whatever the function is applied to, which under
+   * β may be an unfinished computation. A `fix`'s own name is a
+   * function that may loop. */
+  | Parameter
+  /* A `let`'s definition, or a case's scrutinee, which the pattern
+   * destructures. */
+  | Destructures(Exp.t);
+
 /* The patterns binding variables around the node with id `id` in `e`,
- * outermost first: the parameters of the
+ * outermost first, with what each binds to: the parameters of the
  * `fun`s, `fix`es and `forall`s it is inside, the patterns of the
  * `let`s whose body it is in, and of the case arms it is in. Empty if
  * `id` isn't in `e`. */
-let binders = (id: Id.t, e: Exp.t): list(Pat.t) => {
+let binders = (id: Id.t, e: Exp.t): list((Pat.t, binder_source)) => {
   let rec go = (outer, e: Exp.t) =>
     if (Id.equal(Exp.rep_id(e), id)) {
       Some(List.rev(outer));
     } else {
-      let under = p => go([p, ...outer]);
+      let under = (p, source) => go([(p, source), ...outer]);
       switch (Exp.term_of(e)) {
       | Fun(p, _, _, _)
-      | FixF(p, _, _) => List.find_map(~f=under(p), children(e))
-      | Forall(p, _) => List.find_map(~f=under(p), children(e))
+      | FixF(p, _, _) => List.find_map(~f=under(p, Parameter), children(e))
+      | Forall(p, _) => List.find_map(~f=under(p, Quantified), children(e))
       | Let(p, def, body) =>
         switch (go(outer, def)) {
         | Some(_) as found => found
-        | None => under(p, body)
+        | None => under(p, Destructures(def), body)
         }
       | Match(scrut, rules) =>
         switch (go(outer, scrut)) {
         | Some(_) as found => found
         | None =>
-          List.find_map(~f=((p, branch)) => under(p, branch), rules)
+          List.find_map(
+            ~f=((p, branch)) => under(p, Destructures(scrut), branch),
+            rules,
+          )
         }
       | _ => List.find_map(~f=go(outer), children(e))
       };
