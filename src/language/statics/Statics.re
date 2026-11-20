@@ -3467,7 +3467,8 @@ and upat_to_info_map =
       let (e, _, m) = go(~ana=syn, ~ctx, upat, m);
 
       switch (Typ.weak_head_normalize(ctx, e.ty).term) {
-      | Prod([Labeled(_, {term: Label(l2), _}, _)]) when l1 == l2 =>
+      | Prod([Labeled(_, {term: Label(l2), _}, _)])
+          when String.equal(l1, l2) =>
         default_case()
       | Unknown(_) =>
         /* Unknown type could be a singleton labeled tuple. Only elaborate
@@ -3707,14 +3708,17 @@ and resolved_utyp_to_info_map =
     let duplicate_labels =
       LabeledTuple.get_duplicate_labels(Typ.get_label, ts);
     let m =
-      List.fold_left(
-        (m, entry: TupleEntry.t(Typ.t)) => {
+      List.fold(
+        ts,
+        ~init=m,
+        ~f=(m, entry: TupleEntry.t(Typ.t)) => {
           let m =
             switch (entry) {
             | Labeled(_, l, _) =>
               let marks =
                 switch (Label.name(l)) {
-                | Some(name) when List.mem(name, duplicate_labels) => [
+                | Some(name)
+                    when List.mem(duplicate_labels, name, ~equal=String.equal) => [
                     Mark.DuplicateLabel(name, Label(name) |> Typ.temp),
                   ]
                 | _ => []
@@ -3731,20 +3735,21 @@ and resolved_utyp_to_info_map =
             };
           go(TupleEntry.value(entry), m) |> snd;
         },
-        m,
-        ts,
       );
     add(m);
   | ProdProjection(t, label) =>
     let labels =
       switch (Typ.weak_head_normalize(ctx, t).term) {
       | Prod(ts) =>
-        Some(List.filter_map(Typ.match_tup_label, ts) |> List.map(fst))
+        Some(
+          List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst),
+        )
       | _ => None
       };
     let marks =
       switch (labels, label.term) {
-      | (Some(labels), Label(name)) when !List.mem(name, labels) => [
+      | (Some(labels), Label(name))
+          when !List.mem(labels, name, ~equal=String.equal) => [
           Mark.InvalidLabel(name, labels),
         ]
       | _ => []
