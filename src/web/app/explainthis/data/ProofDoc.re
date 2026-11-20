@@ -81,7 +81,7 @@ let axiom = (~name_id: Id.t): Simple.t => {
     abstract: ([mk_axiom([slot(nm)])], [(Piece.id(nm), name_id)]),
     explanation:
       sprintf(
-        "Uses the [*fact*](%s) — a theorem, a builtin rule, or a fact in scope such as an `assume`'s or a `have`'s, `case_eq` or `ih_t` — as a rule: on a goal that matches its left side, replaces the goal with its right side; inside an `at`, rewrites just the focused part. A fact that is a proposition `P` rather than an equation reads as `P == true`, so it rewrites `P` to `true`. A name means the nearest fact with that name; `alias` reaches one that a nearer fact hides. A rule with `==>` conditions adds them as side conditions of this step. Add `with x = e` when matching can't determine one of the rule's variables.",
+        "Uses the [*fact*](%s) — a theorem, a builtin rule, or a fact in scope such as an `assume`'s or a `have`'s, `case_eq` or `ih_t` — as a rule: on a goal that matches its left side, replaces the goal with its right side; inside an `at`, rewrites just the focused part. A fact that is a proposition `P` rather than an equation reads as `P == true`, so it rewrites `P` to `true`. A name means the nearest fact with that name; `alias` reaches one that a nearer fact hides. A rule with `==>` conditions adds them as side conditions of this step. So does the value each of the rule's variables is set to: it must be standard (`!!e`: it has a value, and a function among its parts gives one on every standard argument). That usually needs nothing, and otherwise adds what it needs, such as `b != 0` for `a / b`, or `!!e` itself. The builtin `refl` holds at every term and needs nothing. Add `with x = e` when matching can't determine one of the rule's variables.",
         name_id |> Id.to_string,
       ),
     examples: [
@@ -112,7 +112,7 @@ let axiom_with = (~name_id: Id.t, ~var_id: Id.t, ~inst_id: Id.t): Simple.t => {
     ),
     explanation:
       sprintf(
-        "Uses the [*fact*](%s) as `rewrite` does, with its [*variable*](%s) set to the [*value*](%s) before matching. Write it when the variable appears only in the rule's conditions, so matching the goal can't determine it. The value's own side conditions, such as `e != 0` for a divisor, are added to this step.",
+        "Uses the [*fact*](%s) as `rewrite` does, with its [*variable*](%s) set to the [*value*](%s) before matching. Write it when the variable appears only in the rule's conditions, so matching the goal can't determine it. The value must be standard, as for `rewrite`: what that needs, such as `e != 0` for a divisor, is added to this step.",
         name_id |> Id.to_string,
         var_id |> Id.to_string,
         inst_id |> Id.to_string,
@@ -200,7 +200,7 @@ let algebra = (~with_id: Id.t): Simple.t => {
     ),
     explanation:
       sprintf(
-        "Replaces the goal, or the focused part inside an `at`, with the [*replacement*](%s), and checks with computer algebra that the two are equal. It checks Int and Nat arithmetic (`+`, `-`, `*`, and powers by a number) over variables of that type; a step it can't check is refused, not taken on trust. On Float terms the step is refused too: the field laws don't hold for floating point.",
+        "Replaces the goal, or the focused part inside an `at`, with the [*replacement*](%s), and checks with computer algebra that the two are equal. It checks Int and Nat arithmetic (`+`, `-`, `*`, and powers by a number) over variables of that type. A part that isn't arithmetic, such as a call `f(x)`, is an unknown, and must be standard: the step adds what that needs. A step it can't check is refused, not taken on trust. On Float terms the step is refused too: the field laws don't hold for floating point.",
         with_id |> Id.to_string,
       ),
     examples: [
@@ -244,7 +244,7 @@ let focus = (~selector_id: Id.t, ~body_id: Id.t): Simple.t => {
     ),
     explanation:
       sprintf(
-        "Focuses on the first part of the goal that matches the [*selector*](%s), or another with `index n`, counting matches from 0 left to right, and runs the [*steps*](%s) on that part alone. Their result goes back into the goal in its place. In the selector, `$e` matches any expression, `$v` any value and `$x` any variable. It can match under a `fun`, a `forall`, a `let` body or a case arm, and facts about an outer variable of the same name don't apply there. A `forall`'s variable is an unknown value, as under `forall x =>`. A `fun`'s parameter may stand for an unfinished computation, so `algebra`, `cases` and citing a theorem at it are refused there: state facts about functions for each argument, as `forall x -> f(x) == g(x)`. The steps' side conditions are their own.",
+        "Focuses on the first part of the goal that matches the [*selector*](%s), or another with `index n`, counting matches from 0 left to right, and runs the [*steps*](%s) on that part alone. Their result goes back into the goal in its place. In the selector, `$e` matches any expression, `$v` any value and `$x` any variable. It can match under a `fun`, a `forall`, a `let` body or a case arm, and facts about an outer variable of the same name don't apply there. A `forall`'s variable is an unknown standard value, as under `forall x =>`. A `fun`'s parameter may stand for an unfinished computation, so it isn't standard: `algebra` on it is refused, and `cases` or citing a theorem at it leaves `!!x` open. State facts about functions for each argument, as `forall x -> f(x) == g(x)`. A `let`'s variable is standard when the term it names is, and a case arm's when the scrutinee is. The steps' side conditions are their own.",
         selector_id |> Id.to_string,
         body_id |> Id.to_string,
       ),
@@ -278,7 +278,7 @@ let cases = (~scrut_id: Id.t): Simple.t => {
     ),
     explanation:
       sprintf(
-        "Splits the goal into one case per pattern of the [*expression*](%s), which can be any expression. In each case the expression is replaced by the pattern in the goal, and the fact `case_eq` states `expression == pattern`. The patterns must cover the expression's type, and its type must be known; a split with no cases covers only a type with no values. Cases give no `ih_` facts: for those, use `induction`. A nested split's `case_eq` hides the outer one: write `alias h = case_eq =>` at the top of a case to keep its equation available as `h` in splits nested inside.",
+        "Splits the goal into one case per pattern of the [*expression*](%s), which can be any expression. In each case the expression is replaced by the pattern in the goal, and the fact `case_eq` states `expression == pattern`. The patterns must cover the expression's type, its type must be known, and a computed expression must be standard, a side condition of this step; a split with no cases covers only a type with no values. Cases give no `ih_` facts: for those, use `induction`. A nested split's `case_eq` hides the outer one: write `alias h = case_eq =>` at the top of a case to keep its equation available as `h` in splits nested inside.",
         scrut_id |> Id.to_string,
       ),
     examples: [
@@ -309,7 +309,7 @@ let induction = (~scrut_id: Id.t): Simple.t => {
     ),
     explanation:
       sprintf(
-        "Splits the goal into one case per pattern of the [*expression*](%s), as `cases` does, and in each case adds a fact for every variable of the expression's own type, named after it: `ih_t` for a tail `t`. That fact is the goal with the variable in place of the expression. The patterns must cover the type. A computed expression is first replaced by a fresh variable, so there is no `case_eq`, and facts that mention the expression leave scope in the cases: `revert` a fact before the induction to keep it. Write `generalize` first to get `ih_` facts that are `forall`s, which can be used at other values. An `ih_` fact hides an outer one of the same name; `alias` keeps the outer one.",
+        "Splits the goal into one case per pattern of the [*expression*](%s), as `cases` does, and in each case adds a fact for every variable of the expression's own type, named after it: `ih_t` for a tail `t`. That fact is the goal with the variable in place of the expression. The patterns must cover the type, and a computed expression must be standard. It is first replaced by a fresh variable, so there is no `case_eq`, and facts that mention the expression leave scope in the cases: `revert` a fact before the induction to keep it. Write `generalize` first to get `ih_` facts that are `forall`s, which can be used at other values. An `ih_` fact hides an outer one of the same name; `alias` keeps the outer one.",
         scrut_id |> Id.to_string,
       ),
     examples: [
@@ -338,7 +338,7 @@ let forall_step = (~pat_id: Id.t, ~body_id: Id.t): Simple.t => {
     ),
     explanation:
       sprintf(
-        "Names the [*variable*](%s) of a `forall` goal; the [*rest of the proof*](%s) proves the body for it, an unknown value. A theorem's outer `forall`s are named for you, so this is for a `forall` a later goal starts with, such as after `assume` or `generalize`.",
+        "Names the [*variable*](%s) of a `forall` goal; the [*rest of the proof*](%s) proves the body for it, an unknown value. A theorem's outer `forall`s are named for you, so this is for a `forall` a later goal starts with, such as after `assume` or `generalize`. The variable ranges over standard values; write `forall (x : T !! h) =>` to have that as a fact named `h`, `!!x`.",
         pat_id |> Id.to_string,
         body_id |> Id.to_string,
       ),
@@ -370,7 +370,7 @@ let assume = (~name_id: Id.t, ~exp_id: Id.t, ~body_id: Id.t): Simple.t => {
     ),
     explanation:
       sprintf(
-        "On a goal `P ==> Q` whose `P` is the [*proposition*](%s), removes `P` from the goal and makes it a fact, under the [*name*](%s), for the [*rest of the proof*](%s), which proves `Q`. On any other goal the step is refused; `have` adds a fact to any goal. A nested `assume` with the same name hides this one: give it another name to keep both available. The name is only for the proof: it names a fact, not a value.",
+        "On a goal `P ==> Q` whose `P` is the [*proposition*](%s), removes `P` from the goal and makes it a fact, under the [*name*](%s), for the [*rest of the proof*](%s), which proves `Q`. `P` must be standard, a side condition of this step that the proof can leave for later; for a comparison of typed values it usually needs nothing. On any other goal the step is refused; `have` adds a fact to any goal. A nested `assume` with the same name hides this one: give it another name to keep both available. The name is only for the proof: it names a fact, not a value.",
         exp_id |> Id.to_string,
         name_id |> Id.to_string,
         body_id |> Id.to_string,
@@ -463,7 +463,7 @@ let revert_with =
     ),
     explanation:
       sprintf(
-        "Moves one instance of the [*fact*](%s) into the goal: the fact must be a `forall` over the [*variable*](%s), which is set to the [*value*](%s), and the [*rest of the proof*](%s) gets that instance as an antecedent. The value's side conditions are added here. This is how a `forall` fact, such as an `ih_` fact after `generalize`, is used at a value other than its own.",
+        "Moves one instance of the [*fact*](%s) into the goal: the fact must be a `forall` over the [*variable*](%s), which is set to the [*value*](%s), and the [*rest of the proof*](%s) gets that instance as an antecedent. The value must be standard, and what that needs is added here. This is how a `forall` fact, such as an `ih_` fact after `generalize`, is used at a value other than its own.",
         exp_id |> Id.to_string,
         var_id |> Id.to_string,
         inst_id |> Id.to_string,
