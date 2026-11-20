@@ -16,6 +16,23 @@ let pop_delim () =
 let semi_token () =
   match !delim_stack with '{' :: _ -> MOD_SEMI | _ -> SEMI_COLON
 
+(* The prover's keywords. Matching them as separate rules overflows
+   ocamllex's transition table, so `identifier` looks them up instead.
+   The parser's `name` rule accepts most of them as names too; a word added
+   here needs an arm there. `step` is not a keyword: the parser reads it as
+   a proof step from an IDENT. *)
+let prover_keywords : (string, token) Stdlib.Hashtbl.t =
+  let t = Stdlib.Hashtbl.create 32 in
+  List.iter ~f:(fun (k, v) -> Stdlib.Hashtbl.replace t k v)
+    [ ("theorem", THEOREM); ("proof", PROOF); ("forall", FORALL);
+      ("assume", ASSUME);
+      ("generalize", GENERALIZE); ("have", HAVE); ("revert", REVERT);
+      ("cases", CASES); ("induction", INDUCTION);
+      ("alias", ALIAS); ("rewrite", REWRITE); ("rewriteleft", REWRITELEFT);
+      ("algebra", ALGEBRA); ("with", WITH);
+      ("at", AT); ("index", INDEX); ("do", DO) ];
+  t
+
 let advance_line lexbuf =
   let pos = lexbuf.lex_curr_p in
   let pos' = { pos with
@@ -66,11 +83,13 @@ let whitespace = [' ' '\t']+
    of lexing as a name. The editor's regexes work on decoded codepoints, so
    malformed bytes were never a name there either.
 
-   The implicit-hole marker `¿` (c2 bf) is subtracted for the same reason:
-   the editor puts it in neither class, so it is always its own token there,
-   and the QUESTION rule below must win over `identifier` even when the
-   marker abuts a name (`x¿`). Without the subtraction the fast path would
-   lex that as one IDENT and silently disagree with the editor.
+   The hole markers are subtracted for the same reason: the implicit-hole
+   marker `¿` (c2 bf) and the operator-hole marker `⧖` (e2 a7 96). The
+   editor puts them in neither class, so each is always its own token
+   there, and the QUESTION and CONCAVE_HOLE rules below must win over
+   `identifier` even when a marker abuts a name (`x¿`, `x⧖y`). Without
+   the subtraction the fast path would lex that as one IDENT and silently
+   disagree with the editor.
 
    Known divergences, all rooted in the same limitation: ocamllex cannot
    test the case of a multi-byte character, so a name starting with a
@@ -84,16 +103,20 @@ let utf8_2 = ['\195'-'\223'] cont | '\194' (cont # ['\191'])
 let utf8_4 = ['\240'-'\244'] cont cont cont
 let utf8_3 =
     (['\224'-'\239'] # ['\226']) cont cont
-  | '\226' (cont # ['\136' '\137' '\138']) cont
+  | '\226' (cont # ['\136' '\137' '\138' '\167']) cont
   | '\226' '\136' (cont # ['\136'])
   | '\226' '\137' (cont # ['\160' '\174' '\175'])
   | '\226' '\138' (cont # ['\134'])
+  | '\226' '\167' (cont # ['\150'])
 let nonascii = utf8_2 | utf8_3 | utf8_4
 let name_start = ['a'-'z' '_'] | nonascii
 let name_rest = ['a'-'z' 'A'-'Z' '0'-'9' '_'] | nonascii
 (* `'` continues a variable but not a constructor, as in the editor. *)
 let var_rest = name_rest | '\''
 let identifier = name_start var_rest*
+(* `$e`, `$x`: the metavariables of focus selectors, which the editor reads
+   as ordinary variables. Either case may follow the `$`. *)
+let metavariable = '$' (name_start | ['A'-'Z']) var_rest*
 let constructor_ident = ['A'-'Z'] name_rest*
 let sexp_string = '`' [^'`']* '`'
 let ints = ['0'-'9']+
@@ -140,6 +163,7 @@ rule token =
     | "..." { TUPLE_EXTENSION }
     | "." { DOT }
     (* Poly ops*)
+    | "==>" { IMPLIES }
     | "==" { DOUBLE_EQUAL }
     | "!=" { NOT_EQUAL }
     (* Int ops*)
@@ -200,6 +224,7 @@ rule token =
     | "@" {AT_SYMBOL}
     | "?" {QUESTION}
     | "\xc2\xbf" {QUESTION} (* ¿ implicit-hole marker (TextRoundtrip) *)
+    | "\xe2\xa7\x96" {CONCAVE_HOLE} (* ⧖ concave-grout marker: an OPERATOR hole *)
     | "_" {WILD}
     | "use" {USE}
     | "fix" {FIX}
@@ -214,7 +239,11 @@ rule token =
     | "named_fun" {NAMED_FUN}
     | "poly" {POLY}
     | "rec" {REC}
-    | identifier as i { IDENT(i) }
+    | metavariable as i { IDENT(i) }
+    | identifier as i
+      { match Stdlib.Hashtbl.find_opt prover_keywords i with
+        | Some t -> t
+        | None -> IDENT(i) }
     | constructor_ident as i { CONSTRUCTOR_IDENT(i)}
     | eof { EOF }
     | _ { raise (Failure ("Lex error: unknown char: '" ^ Lexing.lexeme lexbuf ^ "'")) }

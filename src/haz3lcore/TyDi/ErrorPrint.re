@@ -18,13 +18,20 @@ module Print = {
     Printer.of_segment(~holes, ~caret=None, segment);
   };
 
+  /* User-written terms: an empty hole is shown as nothing. */
   let term = (term: Any.t): string => {
     let settings =
       ExpToSegment.Settings.of_core(~inline=false, CoreSettings.off);
     term |> ExpToSegment.any_to_pretty(~settings) |> seg(~holes="");
   };
 
-  let typ = (ty: Typ.t): string => term(Typ(ty));
+  /* Types in messages go through the editor's own type printer (parenthesized
+     tuples, etc.); an unknown type or type hole is shown as "?". */
+  let typ = (ty: Typ.t): string => {
+    let settings =
+      ExpToSegment.Settings.of_core(~inline=false, CoreSettings.off);
+    TypToSegment.typ_to_segment(~settings, ty) |> seg(~holes="?");
+  };
 };
 
 let prn = sprintf;
@@ -93,6 +100,8 @@ let exp_mark_to_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   let common_from_core = () => core_mark_string(ctx, ana, m);
   switch (m) {
   | Free(name) => "Variable " ++ name ++ " is not bound"
+  | FreeHypothesis(name) => "Hypothesis " ++ name ++ " is not in scope"
+  | AxiomSlotNotHypothesis(_) => "Axiom slot must reference a hypothesis by name"
   | InexhaustiveMatch(_) => "Match is not exhaustive"
   | IsDeferral(InAp) => "(internal)"
   | IsDeferral(_) => "Unused deferral"
@@ -265,6 +274,7 @@ let term_string_of: Info.t => string =
   | InfoMod({user_term, _}) => Print.term(Mod(user_term))
   | InfoSig({user_term, _}) => Print.term(Sig(user_term))
   | InfoMPat({user_term, _}) => Print.term(MPat(user_term))
+  | InfoProof({user_term, _}) => Print.term(Proof(user_term))
   | Secondary(_) => failwith("ChatLSP: term_string_of: Secondary");
 
 let all = (info_map: Statics.Map.t): list(string) => {

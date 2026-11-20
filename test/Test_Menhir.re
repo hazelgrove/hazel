@@ -111,6 +111,30 @@ let menhir_roundtrip_test = (name: string, source: string) =>
     },
   );
 
+/* Compares menhir ASTs directly. Used to check `Conversion.Exp.of_core`,
+   the core -> menhir-AST direction, which `menhir_matches` never
+   exercises. */
+let ast_check =
+  (testable(Fmt.using(AST.show_exp, Fmt.string)))(AST.equal_exp)
+  |> Alcotest.check;
+
+/* Round-trip through the other direction: take the segment parser's core
+   term for `src`, render it back to a menhir AST with `of_core`, and
+   require it to equal what menhir parses from the same text. */
+let of_core_renders_test = (name: string, src: string) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let core = make_term_parse(src);
+      ast_check(
+        "of_core(MakeTerm parse) matches menhir parse",
+        Interface.parse_program(src),
+        Conversion.Exp.of_core(Grammar.map_exp_annotation(_ => false, core)),
+      );
+    },
+  );
+
 let menhir_maketerm_equivalent_test =
     (~speed_level=`Quick, name: string, actual: string) =>
   test_case(name, speed_level, () => {
@@ -281,6 +305,207 @@ let qcheck_menhir_serialized_equivalent_test =
       };
     },
   );
+
+/* Concave-grout marker (`⧖`) parity. The editor side loads through
+   MarkerParse.of_text, which strips the marker to real grout — the
+   state a persisted document actually reaches (kept as a marker TILE,
+   as Parser.to_zipper leaves it, a chain nests to the right instead of
+   flattening). One divergence class is deliberately unpinned here: a
+   hole right after a pattern's annotation (`let x : Int ⧖ y`). Menhir
+   puts the hole inside the type, which gives the editor's molding
+   (`y` a type); MakeTerm reads that segment as a pattern-level hole
+   with the ascription on its left and the type on its right. The
+   loaded segment, which is what persists, is the same either way;
+   TextRoundtrip.EditedGrout pins its sorts. */
+let marker_term_parse = (s: string) =>
+  strip_wrap(
+    Haz3lcore.MakeTerm.from_zip_for_sem(
+      Option.value_exn(Haz3lcore.MarkerParse.of_text(s, ~root=Exp)),
+      ~root=Exp,
+    ).
+      term,
+  );
+let concave_marker_equivalent_test = (name: string, actual: string) =>
+  test_case(name, `Quick, () => {
+    alco_check(
+      "Menhir parse matches MakeTerm parse (marker load path)",
+      marker_term_parse(actual),
+      Grammar.map_exp_annotation(
+        _: IdTagged.IdTag.t => IdTagged.IdTag.temp(),
+        Conversion.Exp.of_menhir_ast(Interface.parse_program(actual)),
+      ),
+    )
+  });
+
+let h = "\xe2\xa7\x96";
+let concave_marker_tests = [
+  /* Exp: looser than every operator, tighter than `;` and the
+     structural bodies (Precedence.concave_grout = 34) */
+  concave_marker_equivalent_test(
+    "exp: among operators",
+    "1 + 2 " ++ h ++ " 3 * 4",
+  ),
+  concave_marker_equivalent_test(
+    "exp: after ||",
+    "true || false " ++ h ++ " true",
+  ),
+  concave_marker_equivalent_test("exp: seq absorbs", "1; 2 " ++ h ++ " 3"),
+  concave_marker_equivalent_test(
+    "exp: let body absorbs",
+    "let x = 1 in x " ++ h ++ " 2",
+  ),
+  concave_marker_equivalent_test(
+    "exp: fun body absorbs",
+    "fun x -> x " ++ h ++ " 1",
+  ),
+  concave_marker_equivalent_test(
+    "exp: else absorbs",
+    "if true then 1 else 2 " ++ h ++ " 3",
+  ),
+  concave_marker_equivalent_test(
+    "exp: ascription tighter",
+    "1 " ++ h ++ " 2 : Int",
+  ),
+  concave_marker_equivalent_test(
+    "exp: ascription then hole",
+    "1 : Int " ++ h ++ " 2",
+  ),
+  concave_marker_equivalent_test("exp: in a tuple", "(1 " ++ h ++ " 2, 3)"),
+  concave_marker_equivalent_test(
+    "exp: rule body absorbs",
+    "case 1 | 1 => 2 " ++ h ++ " 3 end",
+  ),
+  concave_marker_equivalent_test(
+    "exp: chain is flat",
+    "1 " ++ h ++ " 2 " ++ h ++ " 3",
+  ),
+  concave_marker_equivalent_test(
+    "exp: chain of four",
+    "1 " ++ h ++ " 2 " ++ h ++ " 3 " ++ h ++ " 4",
+  ),
+  concave_marker_equivalent_test(
+    "exp: chain in let body",
+    "let x = 1 in x " ++ h ++ " 2 " ++ h ++ " 3",
+  ),
+  /* Pat (base-type keywords are constructor patterns, as in exp) */
+  concave_marker_equivalent_test("pat: let", "let x " ++ h ++ " y = 1 in 2"),
+  concave_marker_equivalent_test(
+    "pat: keyword constructor",
+    "let Bool = 1 in 2",
+  ),
+  /* An unparenthesized `x : Int ⧖ Bool` is the unpinned class above.
+     Parenthesizing the ascription pins the pattern-level reading on
+     both sides. A literal on the right is a pattern on both sides. */
+  concave_marker_equivalent_test(
+    "pat: parenthesized ascription, keyword constructor right",
+    "let (x : Int) " ++ h ++ " Bool = 1 in 2",
+  ),
+  concave_marker_equivalent_test(
+    "pat: parenthesized ascribed arrow, keyword constructor right",
+    "let (x : Int -> Bool) " ++ h ++ " String = 1 in 2",
+  ),
+  concave_marker_equivalent_test(
+    "pat: parenthesized annotated fun parameter, keyword constructor right",
+    "fun (x : Int) " ++ h ++ " Bool -> x",
+  ),
+  concave_marker_equivalent_test(
+    "pat: parenthesized annotated fun parameter, variable right",
+    "fun (x : Int) " ++ h ++ " y -> x",
+  ),
+  concave_marker_equivalent_test(
+    "pat: literal right of a type annotation (let)",
+    "let x : Int " ++ h ++ " 1 = 1 in 2",
+  ),
+  concave_marker_equivalent_test(
+    "pat: literal right of a type annotation (fun parameter)",
+    "fun x : Int " ++ h ++ " 1 -> 2",
+  ),
+  concave_marker_equivalent_test(
+    "pat: fun parameter, keyword constructor right",
+    "fun x " ++ h ++ " Bool -> x",
+  ),
+  concave_marker_equivalent_test(
+    "pat: cons tighter",
+    "let x :: y " ++ h ++ " z = 1 in 2",
+  ),
+  concave_marker_equivalent_test(
+    "pat: chain is flat",
+    "let x " ++ h ++ " y " ++ h ++ " z = 1 in 2",
+  ),
+  concave_marker_equivalent_test(
+    "pat: fun parameter",
+    "fun x " ++ h ++ " y -> 1",
+  ),
+  concave_marker_equivalent_test(
+    "pat: case rule",
+    "case 1 | x " ++ h ++ " y => 2 end",
+  ),
+  concave_marker_equivalent_test(
+    "pat: list element",
+    "let [x " ++ h ++ " y] = 1 in 2",
+  ),
+  /* Typ: arrows and sums are tighter, binder bodies absorb */
+  concave_marker_equivalent_test(
+    "typ: alias",
+    "type t = Int " ++ h ++ " Bool in 2",
+  ),
+  concave_marker_equivalent_test(
+    "typ: arrow tighter (left)",
+    "type t = Int -> Bool " ++ h ++ " String in 2",
+  ),
+  concave_marker_equivalent_test(
+    "typ: arrow tighter (right)",
+    "type t = Int " ++ h ++ " Bool -> String in 2",
+  ),
+  concave_marker_equivalent_test(
+    "typ: sum tighter",
+    "type t = A + B " ++ h ++ " C in 2",
+  ),
+  concave_marker_equivalent_test(
+    "typ: poly body absorbs",
+    "type t = poly a -> a " ++ h ++ " Int in 2",
+  ),
+  concave_marker_equivalent_test(
+    "typ: chain is flat",
+    "type t = Int " ++ h ++ " Bool " ++ h ++ " String in 2",
+  ),
+  concave_marker_equivalent_test(
+    "typ: in parens under arrow",
+    "let x : (Int " ++ h ++ " Bool) -> Int = 1 in 2",
+  ),
+  concave_marker_equivalent_test(
+    "typ: in a tuple type",
+    "let x : (Int " ++ h ++ " Bool, Int) = 1 in 2",
+  ),
+  /* TPat */
+  concave_marker_equivalent_test(
+    "tpat: alias binder",
+    "type a " ++ h ++ " b = Int in 2",
+  ),
+  concave_marker_equivalent_test(
+    "tpat: poly binder",
+    "let f : poly a " ++ h ++ " b -> Int = 1 in 2",
+  ),
+];
+
+/* Proof keywords that are ordinary names outside proof syntax. */
+let soft_proof_keywords = [
+  "proof",
+  "assume",
+  "generalize",
+  "have",
+  "revert",
+  "cases",
+  "induction",
+  "alias",
+  "rewrite",
+  "rewriteleft",
+  "algebra",
+  "with",
+  "at",
+  "index",
+  "do",
+];
 
 let tests =
   Fresh.(
@@ -523,6 +748,11 @@ let tests =
         "times and divide precendence",
         bin_op(Int(Divide), bin_op(Int(Times), int(1), int(2)), int(3)),
         "1 * 2 / 3",
+      ),
+      menhir_only_test(
+        "Less than a negative, unspaced",
+        bin_op(Int(LessThan), var("x"), un_op(Int(Minus), int(1))),
+        "x<-1",
       ),
       full_parser_test(
         "plus and minus precendence",
@@ -1081,7 +1311,297 @@ let ex5 = list_of_mylist(x) in
         Fresh.Exp.(dot(var("m"), label("X"))),
         {|m.X|},
       ),
+      /* ===================================================================
+         Prover syntax
+         =================================================================== */
+      /* --- `==>` : right-associative, one level looser than `||` ------- */
+      full_parser_test(
+        "Implies",
+        bin_op(Bool(Implies), var("a"), var("b")),
+        "a ==> b",
+      ),
+      full_parser_test(
+        "Implies is right associative",
+        bin_op(
+          Bool(Implies),
+          var("a"),
+          bin_op(Bool(Implies), var("b"), var("c")),
+        ),
+        "a ==> b ==> c",
+      ),
+      full_parser_test(
+        "Implies binds looser than equality",
+        bin_op(
+          Bool(Implies),
+          bin_op(Poly(Equals), var("a"), var("b")),
+          bin_op(Poly(Equals), var("c"), var("d")),
+        ),
+        "a == b ==> c == d",
+      ),
+      full_parser_test(
+        "Implies binds looser than disjunction",
+        bin_op(
+          Bool(Implies),
+          bin_op(Bool(Or), var("a"), var("b")),
+          bin_op(Bool(Or), var("c"), var("d")),
+        ),
+        "a || b ==> c || d",
+      ),
+      full_parser_test(
+        "Conjunction binds tighter than implies",
+        bin_op(
+          Bool(Implies),
+          bin_op(Bool(And), var("a"), var("b")),
+          var("c"),
+        ),
+        "a && b ==> c",
+      ),
+      /* --- `forall` ---------------------------------------------------- */
+      full_parser_test(
+        "Forall",
+        forall(Pat.var("x"), bin_op(Poly(Equals), var("x"), var("x"))),
+        "forall x -> x == x",
+      ),
+      full_parser_test(
+        "Forall with ascribed binder",
+        forall(
+          Pat.asc(Pat.var("n"), Typ.int()),
+          bin_op(Poly(Equals), var("n"), int(0)),
+        ),
+        "forall n : Int -> n == 0",
+      ),
+      /* The body extends across `==>`: fun_ (37) is looser than impl (34). */
+      full_parser_test(
+        "Forall body swallows implications",
+        forall(
+          Pat.asc(Pat.var("n"), Typ.int()),
+          bin_op(
+            Bool(Implies),
+            bin_op(Poly(Equals), var("n"), int(0)),
+            bin_op(Poly(Equals), var("n"), int(1)),
+          ),
+        ),
+        "forall n : Int -> n == 0 ==> n == 1",
+      ),
+      /* --- proof prefix forms ------------------------------------------ */
+      menhir_maketerm_equivalent_test(
+        "Theorem with an empty-hole proof",
+        "theorem t = forall x -> x == x proof ? in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Proof assume",
+        "theorem t = forall n : Int -> n == 0 ==> n == 0 proof assume h = n == 0 => ? in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Proof revert",
+        "theorem t = forall n : Int -> n == 0 ==> 1 == 1 proof assume h = n == 0 => revert n == 0 => ? in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Proof generalize",
+        "theorem t = forall n : Int -> n == n proof forall n => generalize n => ? in t",
+      ),
+      /* `assume h = e => a; b` puts the whole sequence in the body: the prefix
+         forms sit at fun_ (37), looser than the proof `;` at semi (35). */
+      menhir_maketerm_equivalent_test(
+        "Proof prefix binds looser than proof sequencing",
+        "theorem t = forall x -> x == x proof assume h = x == x => ?; ? in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Proof rewrite step",
+        "theorem t = forall x -> x == x proof at x == x do rewrite refl end end in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Proof rewriteleft step",
+        "theorem t = forall x -> x == x proof at x == x do rewriteleft refl end end in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Proof rewriteleft step with an instantiation",
+        "theorem t = forall x -> x == x proof at x == x do rewriteleft refl with x = 1 end end in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Proof eval step",
+        "theorem t = 1 + 1 == 2 proof at 1 + 1 do step end in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Proof algebra step",
+        "theorem t = 1 + 1 == 2 proof at 1 + 1 do algebra 2 end end in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Proof step at the root",
+        "theorem t = 2 == 2 proof step in t",
+      ),
+      /* `step` is a proof step only where a step goes. */
+      menhir_maketerm_equivalent_test(
+        "A function named step, focused on and stepped",
+        "let step = fun x -> x in theorem t = step(1) == 1 proof at step(1) do step end; step in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Proof focus at an occurrence, with two steps",
+        "theorem t = (1 + 1) * (1 + 1) == 4 proof at 1 + 1 index 1 do step; algebra 2 end end in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Proof induction",
+        "theorem t = forall n : Int -> n == n proof induction n | 0 => ? | m => ? end in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Parenthesized proof",
+        "theorem t = 1 == 1 proof (step) in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Parenthesized chain as the left of a `;`",
+        "theorem t = 1 == 1 proof (step; assume h = 1 == 1 => ?); step in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Focus selector with a metavariable",
+        "let rev = fun xs -> xs in theorem t = rev([]) == [] proof at $e([]) do step end; rewrite refl end in t",
+      ),
+      /* --- full prover programs (from test/evaluator) ------------------ */
+      /* Test_Revert.ex_falso_src */
+      menhir_maketerm_equivalent_test(
+        "Full program: ex falso via assume/revert",
+        "theorem t = forall n: Int -> n == 0 ==> n == 1 ==> false proof assume h0 = n == 0 => assume h = n == 1 => revert n == 1 => at n do rewrite h0 end end; at 0 == 1 do step end; at false ==> false do step end in t",
+      ),
+      /* Test_Revert.adt_ih_src: ADT induction with a reverted IH. */
+      menhir_maketerm_equivalent_test(
+        "Full program: ADT induction with a reverted IH",
+        "type Nt = +Z+S(Nt) in let pos = fun e -> case e | Z => true | S(b) => true end in theorem t = forall e: Nt -> pos(e) proof induction e | Z => at pos(Z) do step end | S(b) => revert pos(b) => at pos(b) do rewrite ih_b end end; at true ==> pos(S(b)) do step end; at pos(S(b)) do step end end in t",
+      ),
+      /* --- hypothesis naming -------------------------------------------
+         The menhir grammar's naming productions must agree with the
+         tile-level forms, so these compare the two parsers directly. */
+      menhir_maketerm_equivalent_test(
+        "assume <name> = ...",
+        "theorem t = forall n: Int -> n == 1 ==> n == n proof assume h = n == 1 => at n do rewrite h end end; ? in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "cases",
+        "theorem t = forall n: Int -> n == n proof cases n > 0 | true => at n > 0 do rewrite case_eq end end | false => ? end in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "alias <name> = <fact>",
+        "theorem t = forall n: Int -> n == 1 ==> n == n proof assume hn = n == 1 => alias h = hn => at n do rewrite h end end; ? in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "alias with a spelled-out proposition",
+        "theorem t = forall n: Int -> n == 1 ==> n == n proof assume hn = n == 1 => alias h = n == 1 => at n do rewrite h end end; ? in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "have <name> = ...",
+        "theorem t = 1 == 1 proof have h = 1 == 1 proof ? => rewrite h end in t",
+      ),
+      /* Every `have` names its fact: the unnamed form is gone from both
+         parsers. The editor reads old text with one as a broken proof:
+         an incomplete named `have` whose name slot holds the old
+         proposition as broken pieces, so it names no fact. */
+      test_case(
+        "the unnamed have no longer parses",
+        `Quick,
+        () => {
+          let src = "theorem t = 1 == 1 proof have 1 == 1 proof ? => ? in t";
+          Alcotest.check(
+            Alcotest.bool,
+            "the text parser rejects it",
+            true,
+            switch (Interface.parse_program(src)) {
+            | _ => false
+            | exception _ => true
+            },
+          );
+          Alcotest.check(
+            Alcotest.bool,
+            "the editor reads a have that names no fact",
+            true,
+            switch (make_term_parse(src).term) {
+            | Theorem(_, _, {term: Have(_, name, _, _), _}, _) =>
+              Option.is_none(Language.Pat.get_var(name))
+            | Theorem(_) => true
+            | _ => false
+            },
+          );
+        },
+      ),
+      /* Plain `cases` keeps parsing identically with an `assume` in a
+         case body. */
+      menhir_maketerm_equivalent_test(
+        "plain cases with an assume in a case body",
+        "theorem t = forall n: Int -> n == n proof cases n > 0 | true => assume h = n == 1 => ? | false => ? end in t",
+      ),
+      /* --- core -> menhir AST (Conversion.of_core) ---------------------- */
+      of_core_renders_test("of_core: implies", "a ==> b ==> c"),
+      of_core_renders_test(
+        "of_core: theorem with assume/revert",
+        "theorem t = forall n : Int -> n == 0 ==> 1 == 1 proof assume h = n == 0 => revert n == 0 => ? in t",
+      ),
+      of_core_renders_test(
+        "of_core: proof steps",
+        "theorem t = 1 + 1 == 2 proof at 1 + 1 do step end; at 1 + 1 do algebra 2 end end; at 2 == 2 do rewrite refl end end in t",
+      ),
+      of_core_renders_test(
+        "of_core: rewrite steps in both directions",
+        "theorem t = 1 == 1 proof at 1 do rewrite h end end; at 1 do rewriteleft h with x = 1 end end; rewriteleft refl end in t",
+      ),
+      of_core_renders_test(
+        "of_core: a focus with an index",
+        "theorem t = 1 + 1 == 1 + 1 proof at 1 + 1 index 1 do step end; ? in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "a focus with an index, counting from 0",
+        "theorem t = (1 + 1) * (1 + 1) == 4 proof at 1 + 1 index 1 do step end; at 1 + 1 index 0 do step end; ? in t",
+      ),
+      /* `from` was the focus's keyword; it is an ordinary name now. */
+      menhir_maketerm_equivalent_test(
+        "`from` is an ordinary name",
+        "let from = 1 in (fun (from, x) -> (from = from, x))(from, 2)",
+      ),
+      of_core_renders_test(
+        "of_core: parenthesized proof",
+        "theorem t = 1 == 1 proof (step; assume h = 1 == 1 => ?); step in t",
+      ),
+      of_core_renders_test(
+        "of_core: named assume and have",
+        "theorem t = forall n : Int -> n == 1 ==> n == n proof assume h = n == 1 => have k = n == 1 proof ? => ? in t",
+      ),
+      of_core_renders_test(
+        "of_core: proof induction and generalize",
+        "theorem t = forall n : Int -> n == n proof forall n => generalize n => induction n | 0 => ? | m => ? end in t",
+      ),
       QCheck_alcotest.to_alcotest(qcheck_menhir_maketerm_equivalent_test),
       QCheck_alcotest.to_alcotest(qcheck_menhir_serialized_equivalent_test),
+      ...List.concat_map(
+           ~f=
+             w =>
+               [
+                 menhir_only_test(
+                   "Proof keyword as a variable: " ++ w,
+                   let_(
+                     Pat.var(w),
+                     int(1),
+                     ap(
+                       Forward,
+                       fn(Pat.var(w), var(w), None, None),
+                       var(w),
+                     ),
+                   ),
+                   sprintf("let %s = 1 in (fun %s -> %s)(%s)", w, w, w, w),
+                 ),
+                 menhir_maketerm_equivalent_test(
+                   "Proof keyword as a name, label and tuple binder: " ++ w,
+                   sprintf(
+                     "let %s = 1 in (fun (%s, x) -> (%s = %s, x))(%s, 2)",
+                     w,
+                     w,
+                     w,
+                     w,
+                     w,
+                   ),
+                 ),
+               ],
+           soft_proof_keywords,
+         ),
     ],
   );
+
+let concave_marker_group = (
+  "MenhirParser.ConcaveMarker",
+  concave_marker_tests,
+);

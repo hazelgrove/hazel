@@ -24,7 +24,8 @@ type op_bin_float =
 [@deriving (show({with_path: false}), sexp, qcheck, eq)]
 type op_bin_bool =
   | And
-  | Or;
+  | Or
+  | Implies;
 
 [@deriving (show({with_path: false}), sexp, qcheck, eq)]
 type op_bin_int =
@@ -77,6 +78,7 @@ type typ_provenance =
 type tpat =
   | InvalidTPat(string)
   | EmptyHoleTPat
+  | BinHoleTPat(tpat, tpat) /* concave grout (the `⧖` marker) */
   | VarTPat(string);
 
 [@deriving (show({with_path: false}), sexp, eq)]
@@ -94,11 +96,11 @@ type typ =
   | TupleType(list(typ))
   | ArrayType(typ)
   | ArrowType(typ, typ)
+  | BinHoleTyp(typ, typ) /* concave grout (the `⧖` marker) */
   | TypVar(string)
   | InvalidTyp(string)
   | PolyType(tpat, typ)
   | RecType(tpat, typ)
-  | ProofOfType(exp)
   | LabelType(string)
   | ExplicitNonlabel
   | TupLabelType(typ, typ)
@@ -115,6 +117,7 @@ and pat =
   | ParenPat(pat)
   | AscPat(pat, typ)
   | EmptyHolePat
+  | BinHolePat(pat, pat) /* concave grout (the `⧖` marker) */
   | WildPat
   | AtomPat(Language.Atom.t)
   | VarPat(string)
@@ -140,8 +143,7 @@ and exp =
   | BinExp(exp, bin_op, exp)
   | UnOp(op_un, exp)
   | Let(pat, exp, exp)
-  | Theorem(pat, exp, exp)
-  | ProofObject(exp)
+  | Theorem(pat, exp, proof, exp)
   | Fun(pat, exp, option(string))
   | ForallExp(pat, exp)
   | CaseExp(exp, list((pat, exp)))
@@ -154,6 +156,7 @@ and exp =
   | FixF(pat, exp)
   | Asc(exp, typ)
   | EmptyHole
+  | BinHole(exp, exp) /* concave grout: an operator hole (the `⧖` marker) */
   | Filter(filter_action, exp, exp)
   | BuiltinFun(string)
   | Undefined
@@ -174,6 +177,47 @@ and exp =
   | TupleExtension(exp, exp)
   | Module(list(mod_item))
   | ModuleExp(pat, exp, exp)
+
+/* The proof sort (`proof_term` in Grammar.re). Like the tiles, the
+   `with` and named variants are separate constructors, and `AxiomStep`'s
+   direction is encoded by the two ProofAxiom* constructors:
+   `rewrite` applies its equality left-to-right (Direction.Right),
+   `rewriteleft` right-to-left (Direction.Left). */
+and proof =
+  | EmptyHoleProof
+  | ProofSeq(proof, proof)
+  | ParenProof(proof)
+  | ProofForall(pat, proof)
+  /* `assume <name> = <exp> => <proof>`: hypothesize <exp> as the fact
+     <name>. */
+  | ProofAssumeNamed(pat, exp, proof)
+  /* `alias <name> = <fact> => <proof>`: give a known fact a second name,
+     so it stays citable after its own name is shadowed. */
+  | ProofAlias(pat, exp, proof)
+  | ProofGeneralize(exp, proof)
+  | ProofRevert(exp, proof)
+  /* The extra (var, exp) pair is the `with <var> = <exp>` clause. */
+  | ProofRevertWith(exp, exp, exp, proof)
+  /* `have <name> = <exp> proof <subproof> => <body>`: the fact's name,
+     the asserted proposition, its proof, and the body it is a hypothesis
+     for. */
+  | ProofHaveNamed(pat, exp, proof, proof)
+  /* `rewrite <equality> end` */
+  | ProofAxiom(exp)
+  | ProofAxiomRev(exp)
+  /* (equality, var, instantiation): `rewrite <equality> with <var> = <exp>
+     end`. */
+  | ProofAxiomWith(exp, exp, exp)
+  | ProofAxiomRevWith(exp, exp, exp)
+  /* `algebra <replacement> end` */
+  | ProofAlgebrite(exp)
+  | ProofEval
+  /* `at <selector> [index <n>] do <proof> end`, <n> counting from 0 */
+  | ProofFocus(option(int), exp, proof)
+  /* `cases <scrut> | <pat> => <proof> ... end` */
+  | ProofCases(exp, list((pat, proof)))
+  /* `induction <scrut> | <pat> => <proof> ... end` */
+  | ProofInduction(exp, list((pat, proof)))
 
 and mod_item =
   | ModItemLet(pat, exp)
@@ -355,6 +399,10 @@ let gen_label: QCheck.Gen.t(string) = gen_ident(~minimal_idents=false);
  *
  * This function is currently used for property tests between MakeTerm and the Menhir parser,
  * so it's not currently set up to generate every possible expression.
+ * It does not generate concave grout (BinHole and friends): ExpToSegment
+ * parenthesizes a MultiHole's operands without regard to the hole's
+ * precedence, so `(if a then b else c) ⧖ d` prints without its parens
+ * and reparses with the hole in the else branch.
  */
 let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
   open QCheck.Gen;
@@ -854,7 +902,7 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
             let* shrunk = shrink_pat(p);
             return(Let(shrunk, e1, e2));
           }
-        | Theorem(p, e1, e2) =>
+        | Theorem(p, e1, pf, e2) =>
           of_list([e1, e2])
           <+> (
             switch (pat_typ_opt(p)) {
@@ -864,19 +912,16 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
           )
           <+> {
             let* shrunk = shrink_exp(e1);
-            return(Theorem(p, shrunk, e2));
+            return(Theorem(p, shrunk, pf, e2));
           }
           <+> {
             let* shrunk = shrink_exp(e2);
-            return(Theorem(p, e1, shrunk));
+            return(Theorem(p, e1, pf, shrunk));
           }
           <+> {
             let* shrunk = shrink_pat(p);
-            return(Theorem(shrunk, e1, e2));
+            return(Theorem(shrunk, e1, pf, e2));
           }
-        | ProofObject(t) =>
-          let* shrunk = shrink_exp(t);
-          return(ProofObject(shrunk));
         | ForallExp(pat, e) =>
           return(e)
           <+> (
@@ -1177,6 +1222,7 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
         | Undefined
         | InvalidExp(_)
         | LivelitName(_)
+        | BinHole(_) /* not generated; see gen_exp_sized */
         | Module(_) => Iter.empty
         }
       )
@@ -1282,6 +1328,7 @@ and shrink_pat: QCheck.Shrink.t(pat) =
         | InvalidPat(_)
         | IndicationPat(_)
         | WildPat
+        | BinHolePat(_) /* not generated; see gen_exp_sized */
         | EmptyHolePat => Iter.empty
         }
       )
@@ -1360,9 +1407,6 @@ and shrink_typ: QCheck.Shrink.t(typ) =
             return(RecType(tpat, shrunk));
           }
         | ExplicitNonlabel => return(ExplicitNonlabel: typ)
-        | ProofOfType(e) =>
-          let* shrunk = shrink_exp(e);
-          return(ProofOfType(shrunk));
         | LabelType(x) =>
           shrink_non_empty_string(x) >|= ((x: string) => LabelType(x))
         | TupLabelType(t1, t2) =>
@@ -1405,6 +1449,7 @@ and shrink_typ: QCheck.Shrink.t(typ) =
         | IndicationTyp(_)
         | UnknownType(_)
         | InvalidTyp(_)
+        | BinHoleTyp(_) /* not generated; see gen_exp_sized */
         | Sig(_) => Iter.empty
         }
       )

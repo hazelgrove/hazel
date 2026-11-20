@@ -21,6 +21,15 @@
   --eval-recalc-visual-delay: 180ms;
 
 
+  /* ── Layout ───────────────────────────────────────────────────────── */
+  /* The exercise score badge in the top bar's right corner, and the room the
+     build info leaves for it. Both elements are at 0.7em, so these ems agree;
+     the width fits scores up to "10.0 / 10.0 pts" (a slightly wider one
+     only eats into the build info's own padding). */
+  --corner-score-width: 8.5em;
+  --corner-score-margin: 0.5em;
+
+
   /* ── Z-STACK ──────────────────────────────────────────────────────── */
 
   /* BELOW CODE LEVEL */
@@ -60,4 +69,45 @@
   /* HACKS */
   --modal-back-z: 100;
   --modal-z: 101;
+
+  /* ── Prover colors ────────────────────────────────────────────────── */
+
+  /* TODO: give these roles in the Colors slide (colors.hz, then
+     BuiltinsColorScheme.role_groups and ColorConfiguration.aliases) and
+     delete them here. Until then they are the light scheme's values in
+     every scheme. */
+
+  /* Stepper per-row status, drawn on the step's lozenge: red for a broken
+     step, a lighter red, dotted, for one waiting on a broken step above. */
+  --step-indicator-broken: var(--border-error);
+  --step-indicator-blocked: oklch(75% 0.16 30);
+
+  /* A step's block: dark sections for the goals a step creates, mid-tone
+     ones for its side conditions. */
+  --stepper-arm: var(--ci-icon-bkg);
+  --stepper-arm-text: var(--light-page-color);
+  /* A split's dark section while cases are missing: the arm colour
+     turned to a broken step's red. */
+  --stepper-arm-missing: color-mix(in srgb, var(--step-indicator-broken) 70%, var(--stepper-arm));
+  --stepper-condition: oklch(78% 0.045 90);
+  --stepper-condition-text: oklch(33% 0.04 90);
+  /* Every step's lozenge: the shape a step with an error already has
+     (`.has-popup`), in the arm colour. */
+  --stepper-lozenge-border: color-mix(in srgb, var(--ci-icon-bkg) 70%, var(--cell-result));
+  --stepper-lozenge-bkg: color-mix(in srgb, var(--ci-icon-bkg) 12%, var(--cell-result));
+  /* A status lozenge's fill is opaque, mixed into the stepper's own
+     background, so it reads the same on a row's line and on a block's
+     dark top edge. */
+  --stepper-lozenge-broken-bkg: color-mix(in srgb, var(--step-indicator-broken) 12%, var(--cell-result));
+  --stepper-lozenge-blocked-bkg: color-mix(in srgb, var(--step-indicator-blocked) 12%, var(--cell-result));
+
+  /* Proof sort */
+  --token-proof: oklch(55% 0.17 150);
+  --token-prul: var(--token-proof);
+  --shard-caret-proof: oklch(from var(--token-proof) 95% calc(c/4) h);
+  --shard-proof: var(--shard-caret-proof);
+  --shard-lines-proof: oklch(from var(--token-proof) 80% calc(c/2) h);
+  --shard-prul: var(--shard-proof);
+  --shard-caret-prul: var(--shard-caret-proof);
+  --shard-lines-prul: var(--shard-lines-proof);
 }

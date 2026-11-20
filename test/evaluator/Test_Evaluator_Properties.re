@@ -115,49 +115,37 @@ let check_evaluator_stepper_consistent =
     }
   };
 
-/* Disabled: fails on any seed that draws a duplicate binder — known bug
-   https://github.com/hazelgrove/hazel/issues/2128 (dup #2372). The test below
-   pins that counterexample and goes red once it is fixed. */
-let qcheck_stepper_confluence_disabled =
-  test_case(
-    "Evaluator and stepper are consistent (disabled, #2128)", `Quick, () => {
-    [@warning "-21"]
-    {
-      Alcotest.skip();
-      ignore(
-        QCheck_alcotest.to_alcotest(
-          QCheck.Test.make(
-            ~name="Evaluator and stepper are consistent",
-            ~count=1000,
-            QCheck_Util.arb_exp(~minimal_idents=true, 10),
-            uexp => {
-              check_evaluator_stepper_consistent(
-                ~step_limit=100,
-                ~testable=testable_core_exp,
-                ~msg="Small step reduction and big step reduction are equal",
-                ~require_comparison=false,
-                uexp,
-              );
-              true;
-            },
-          ),
-        ),
+let qcheck_stepper_confluence_test =
+  QCheck.Test.make(
+    ~name="Evaluator and stepper are consistent",
+    ~count=1000,
+    QCheck_Util.arb_exp(~minimal_idents=true, 10),
+    uexp => {
+      check_evaluator_stepper_consistent(
+        ~step_limit=100,
+        ~testable=testable_core_exp,
+        ~msg="Small step reduction and big step reduction are equal",
+        ~require_comparison=false,
+        uexp,
       );
-    }
-  });
+      true;
+    },
+  );
 
-let stepper_confluence_known_bug_test =
-  test_case(
-    "Known bug #2128: evaluator and stepper disagree on a duplicate binder",
-    `Quick,
-    () =>
-    check_evaluator_stepper_consistent(
-      ~step_limit=100,
-      ~testable=neg(testable_core_exp),
-      ~msg=
-        "#2128 looks fixed: re-enable `Evaluator and stepper are consistent`, delete this test",
-      ~require_comparison=true,
-      parse_exp("fun (x::x) -> x"),
+/* Counterexamples from #2128 and #2372: a pattern that binds a name twice.
+   The stepper's substitution once renamed the second binder (x::x became
+   x::x') and the evaluator didn't. */
+let duplicate_binder_tests =
+  List.map(["fun (x::x) -> x", "let y::y = () in y"], ~f=src =>
+    test_case(
+      "Evaluator and stepper agree on a duplicate binder: " ++ src, `Quick, () =>
+      check_evaluator_stepper_consistent(
+        ~step_limit=100,
+        ~testable=testable_core_exp,
+        ~msg="Small step reduction and big step reduction are equal",
+        ~require_comparison=true,
+        parse_exp(src),
+      )
     )
   );
 
@@ -895,8 +883,7 @@ let tests = (
     yielding_streaming_current_state_test,
     yielding_streaming_current_id_invalid_race_test,
     QCheck_alcotest.to_alcotest(qcheck_evaluator_does_not_crash_test),
-    qcheck_stepper_confluence_disabled,
-    stepper_confluence_known_bug_test,
+    QCheck_alcotest.to_alcotest(qcheck_stepper_confluence_test),
     QCheck_alcotest.to_alcotest(qcheck_pattern_equivalence_test),
     qcheck_incremental_matches_fresh_after_edit_disabled,
     QCheck_alcotest.to_alcotest(qcheck_incremental_matches_fresh_for_values),
@@ -911,5 +898,6 @@ let tests = (
       }
     }),
   ]
+  @ duplicate_binder_tests
   @ incremental_recursive_lets_tests,
 );

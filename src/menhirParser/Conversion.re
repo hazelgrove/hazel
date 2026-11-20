@@ -92,6 +92,7 @@ module Operators = {
         switch (op_bool) {
         | And => And
         | Or => Or
+        | Implies => Implies
         },
       )
     | String(op_string) =>
@@ -167,6 +168,7 @@ module Operators = {
     switch (op) {
     | And => And
     | Or => Or
+    | Implies => Implies
     };
   };
 
@@ -205,6 +207,50 @@ let rec mpat_of_pat = (p: IndicatedG.pat): Language.Grammar.mpat_t(bool) => {
   | Parens(inner) => mpat_of_pat(inner)
   | _ => IndicatedG.MPat.empty_hole()
   };
+};
+
+/* Concave grout (the `⧖` operator-hole marker). Menhir parses a chain
+   `a ⧖ b ⧖ c` left-nested; the term has ONE flat MultiHole (MakeTerm
+   parity: `1 ⧖ 2 ⧖ 3` zips to a single hole), so conversion flattens
+   the chain, and a MultiHole whose items are all of one sort prints
+   back as a chain. Mixed-sort MultiHoles have no textual spelling and
+   stay unsupported. One helper per direction, shared by every sort. */
+module BinHoleChain = {
+  /* left-nested AST chain -> its converted operands, in order */
+  let flatten =
+      (
+        ~split: 'ast => option(('ast, 'ast)),
+        ~conv: 'ast => 'term,
+        ast: 'ast,
+      )
+      : list('term) => {
+    let rec go = (ast, acc) =>
+      switch (split(ast)) {
+      | Some((l, r)) => go(l, [conv(r), ...acc])
+      | None => [conv(ast), ...acc]
+      };
+    go(ast, []);
+  };
+
+  /* MultiHole items, all of the sort [project] accepts -> left-nested
+     AST chain */
+  let of_items =
+      (
+        ~project: Language.Grammar.any_t('a) => option('term),
+        ~conv: 'term => 'ast,
+        ~mk: ('ast, 'ast) => 'ast,
+        items: list(Language.Grammar.any_t('a)),
+      )
+      : 'ast =>
+    switch (Option.all(List.map(~f=project, items))) {
+    | Some([x1, x2, ...rest]) =>
+      List.fold_left(
+        ~f=(acc, x) => mk(acc, conv(x)),
+        ~init=mk(conv(x1), conv(x2)),
+        rest,
+      )
+    | _ => raise(Failure("MultiHole not supported"))
+    };
 };
 
 module rec Exp: {
@@ -252,9 +298,13 @@ module rec Exp: {
       }
     | Let(p, e1, e2) =>
       let_(Pat.of_menhir_ast(p), of_menhir_ast(e1), of_menhir_ast(e2))
-    | Theorem(p, e1, e2) =>
-      theorem(Pat.of_menhir_ast(p), of_menhir_ast(e1), of_menhir_ast(e2))
-    | ProofObject(t) => proof_object(Exp.of_menhir_ast(t))
+    | Theorem(p, e1, pf, e2) =>
+      theorem(
+        Pat.of_menhir_ast(p),
+        of_menhir_ast(e1),
+        Proof.of_menhir_ast(pf),
+        of_menhir_ast(e2),
+      )
     | ForallExp(p, e) => forall(Pat.of_menhir_ast(p), of_menhir_ast(e))
     | FixF(p, e) => fix_f(Pat.of_menhir_ast(p), of_menhir_ast(e), None)
     | TypFun(t, e) =>
@@ -315,6 +365,16 @@ module rec Exp: {
       match(d_scrut, d_rules);
     | Asc(e, t) => asc(of_menhir_ast(e), Typ.of_menhir_ast(t))
     | EmptyHole => empty_hole()
+    | BinHole(_) as e =>
+      BinHoleChain.flatten(
+        ~split=
+          fun
+          | AST.BinHole(l, r) => Some((l, r))
+          | _ => None,
+        ~conv=e => Language.Grammar.Exp(of_menhir_ast(e)),
+        e,
+      )
+      |> multi_hole
     | Seq(e1, e2) => seq(of_menhir_ast(e1), of_menhir_ast(e2))
     | Test(e) => test(of_menhir_ast(e))
     | HintedTest(e, hint) =>
@@ -371,9 +431,8 @@ module rec Exp: {
     | Tuple(l) => TupleExp(List.map(~f=of_core, l))
     | TupleExtension(e1, e2) => TupleExp([of_core(e1), of_core(e2)])
     | Let(p, e1, e2) => Let(Pat.of_core(p), of_core(e1), of_core(e2))
-    | Theorem(p, e1, e2) =>
-      Theorem(Pat.of_core(p), of_core(e1), of_core(e2))
-    | ProofObject(t) => ProofObject(Exp.of_core(t))
+    | Theorem(p, e1, pf, e2) =>
+      Theorem(Pat.of_core(p), of_core(e1), Proof.of_core(pf), of_core(e2))
     | Forall(p, e) => ForallExp(Pat.of_core(p), Exp.of_core(e))
     | FixF(p, e, _) => FixF(Pat.of_core(p), of_core(e))
     | TypFun(tp, e, _) => TypFun(TPat.of_core(tp), of_core(e))
@@ -410,7 +469,16 @@ module rec Exp: {
     | Deferral(_) => Deferral
     | Filter(Residue(_), _) => raise(Failure("Residue not supported"))
     | MultiHole([Exp(e)]) => of_core(e) // unwrap single exp multi-holes. just used for label parse failure
-    | MultiHole(_) => raise(Failure("MultiHole not supported"))
+    | MultiHole(es) =>
+      BinHoleChain.of_items(
+        ~project=
+          fun
+          | Language.Grammar.Exp(e) => Some(e)
+          | _ => None,
+        ~conv=of_core,
+        ~mk=(l, r) => AST.BinHole(l, r),
+        es,
+      )
     | Closure(_) => raise(Failure("Closure not supported"))
     | Parens(e) => ParenExp(of_core(e))
     | Constructor(s, typ) =>
@@ -491,6 +559,21 @@ and Typ: {
       tup_label(of_menhir_ast(t1), of_menhir_ast(t2))
     | ArrayType(t) => list(of_menhir_ast(t))
     | ArrowType(t1, t2) => arrow(of_menhir_ast(t1), of_menhir_ast(t2))
+    | BinHoleTyp(_) as t =>
+      unknown(
+        Hole(
+          MultiHole(
+            BinHoleChain.flatten(
+              ~split=
+                fun
+                | AST.BinHoleTyp(l, r) => Some((l, r))
+                | _ => None,
+              ~conv=t => Language.Grammar.Typ(of_menhir_ast(t)),
+              t,
+            ),
+          ),
+        ),
+      )
     | ProdProjection(t1, t2) =>
       let t2 =
         switch (t2) {
@@ -521,7 +604,6 @@ and Typ: {
       sum(converted_terms);
     | PolyType(tp, t) => poly(TPat.of_menhir_ast(tp), of_menhir_ast(t))
     | RecType(tp, t) => rec_(TPat.of_menhir_ast(tp), of_menhir_ast(t))
-    | ProofOfType(e) => proof_of(Exp.of_menhir_ast(e))
     | Sig(items) => {
         annotation: false,
         term: Sig(List.map(~f=SigItem.of_menhir_ast, items)),
@@ -553,10 +635,19 @@ and Typ: {
     | Prod(ts) => TupleType(List.map(~f=of_core, ts))
     | List(t) => ArrayType(of_core(t))
     | Arrow(t1, t2) => ArrowType(of_core(t1), of_core(t2))
+    | Unknown(Hole(MultiHole(ts))) =>
+      BinHoleChain.of_items(
+        ~project=
+          fun
+          | Language.Grammar.Typ(t) => Some(t)
+          | _ => None,
+        ~conv=of_core,
+        ~mk=(l, r) => AST.BinHoleTyp(l, r),
+        ts,
+      )
     | Unknown(p) => UnknownType(of_core_type_provenance(p))
     | Poly(tp, t) => PolyType(TPat.of_core(tp), of_core(t))
     | Rec(tp, t) => RecType(TPat.of_core(tp), of_core(t))
-    | ProofOf(e) => ProofOfType(Exp.of_core(e))
     | Parens(t) => ParenTyp(of_core(t))
     | Label(s) => LabelType(s)
     | ExplicitNonlabel => (ExplicitNonlabel: AST.typ)
@@ -591,20 +682,178 @@ and TPat: {
   let of_core: IndicatedG.tpat => AST.tpat;
 } = {
   open IndicatedG.TPat;
-  let of_menhir_ast = (tpat: AST.tpat): IndicatedG.tpat => {
+  let rec of_menhir_ast = (tpat: AST.tpat): IndicatedG.tpat => {
     switch (tpat) {
     | InvalidTPat(s) => invalid(s)
     | EmptyHoleTPat => empty_hole()
+    | BinHoleTPat(_) as t =>
+      BinHoleChain.flatten(
+        ~split=
+          fun
+          | AST.BinHoleTPat(l, r) => Some((l, r))
+          | _ => None,
+        ~conv=t => Language.Grammar.TPat(of_menhir_ast(t)),
+        t,
+      )
+      |> multi_hole
     | VarTPat(s) => var(s)
     };
   };
 
-  let of_core = (tpat: IndicatedG.tpat): AST.tpat => {
+  let rec of_core = (tpat: IndicatedG.tpat): AST.tpat => {
     switch (tpat.term) {
     | EmptyHole => EmptyHoleTPat
     | Var(x) => VarTPat(x)
     | Invalid(i) => InvalidTPat(i)
-    | MultiHole(_) => raise(Failure("MultiHole not supported"))
+    | MultiHole(ts) =>
+      BinHoleChain.of_items(
+        ~project=
+          fun
+          | Language.Grammar.TPat(t) => Some(t)
+          | _ => None,
+        ~conv=of_core,
+        ~mk=(l, r) => AST.BinHoleTPat(l, r),
+        ts,
+      )
+    };
+  };
+}
+and Proof: {
+  let of_menhir_ast: AST.proof => IndicatedG.proof;
+  let of_core: IndicatedG.proof => AST.proof;
+} = {
+  open IndicatedG.Proof;
+  let rec of_menhir_ast = (pf: AST.proof): IndicatedG.proof => {
+    let inst = (v, i) => (Exp.of_menhir_ast(v), Exp.of_menhir_ast(i));
+    let axiom = (direction, ~instantiation=?, eq) =>
+      axiom_step(
+        ~direction,
+        ~equality=Exp.of_menhir_ast(eq),
+        ~instantiation,
+        (),
+      );
+    let cases =
+      List.map(~f=((p, body)) =>
+        (Pat.of_menhir_ast(p), of_menhir_ast(body))
+      );
+    switch (pf) {
+    | EmptyHoleProof => empty_hole()
+    | ProofSeq(p1, p2) => seq(of_menhir_ast(p1), of_menhir_ast(p2))
+    | ParenProof(p) => parens(of_menhir_ast(p))
+    | ProofForall(p, body) =>
+      forall(Pat.of_menhir_ast(p), of_menhir_ast(body))
+    | ProofAssumeNamed(x, e, body) =>
+      assume(
+        Pat.of_menhir_ast(x),
+        Exp.of_menhir_ast(e),
+        of_menhir_ast(body),
+      )
+    | ProofAlias(x, e, body) =>
+      alias(
+        Pat.of_menhir_ast(x),
+        Exp.of_menhir_ast(e),
+        of_menhir_ast(body),
+      )
+    | ProofGeneralize(e, body) =>
+      generalize(Exp.of_menhir_ast(e), of_menhir_ast(body))
+    | ProofRevert(e, body) =>
+      revert(Exp.of_menhir_ast(e), of_menhir_ast(body))
+    | ProofHaveNamed(x, e, sub, body) =>
+      have(
+        ~name=Pat.of_menhir_ast(x),
+        Exp.of_menhir_ast(e),
+        of_menhir_ast(sub),
+        of_menhir_ast(body),
+      )
+    | ProofRevertWith(e, v, i, body) =>
+      revert(
+        ~instantiation=Some(inst(v, i)),
+        Exp.of_menhir_ast(e),
+        of_menhir_ast(body),
+      )
+    | ProofAxiom(eq) => axiom(Util.Direction.Right, eq)
+    | ProofAxiomRev(eq) => axiom(Util.Direction.Left, eq)
+    | ProofAxiomWith(eq, v, i) =>
+      axiom(Util.Direction.Right, ~instantiation=inst(v, i), eq)
+    | ProofAxiomRevWith(eq, v, i) =>
+      axiom(Util.Direction.Left, ~instantiation=inst(v, i), eq)
+    | ProofAlgebrite(e) => algebrite_step(Exp.of_menhir_ast(e))
+    | ProofEval => eval_step()
+    | ProofFocus(index, selector, body) =>
+      focus(~index, Exp.of_menhir_ast(selector), of_menhir_ast(body))
+    | ProofCases(scrut, cs) =>
+      IndicatedG.Proof.cases(Exp.of_menhir_ast(scrut), cases(cs))
+    | ProofInduction(scrut, cs) =>
+      induction(Exp.of_menhir_ast(scrut), cases(cs))
+    };
+  };
+
+  let rec of_core = (pf: IndicatedG.proof): AST.proof => {
+    switch (pf.term) {
+    | EmptyHole => EmptyHoleProof
+    /* No menhir syntax for a broken proof term; the empty hole is the
+       closest well-formed stand-in. */
+    | Invalid(_)
+    | MultiHole(_) => EmptyHoleProof
+    | Seq(p1, p2) => ProofSeq(of_core(p1), of_core(p2))
+    | Parens(p) => ParenProof(of_core(p))
+    | Forall(p, body) => ProofForall(Pat.of_core(p), of_core(body))
+    | Assume(e, x, body) =>
+      ProofAssumeNamed(Pat.of_core(x), Exp.of_core(e), of_core(body))
+    | Alias(x, e, body) =>
+      ProofAlias(Pat.of_core(x), Exp.of_core(e), of_core(body))
+    | Generalize(e, body) => ProofGeneralize(Exp.of_core(e), of_core(body))
+    | Have(e, x, sub, body) =>
+      ProofHaveNamed(
+        Pat.of_core(x),
+        Exp.of_core(e),
+        of_core(sub),
+        of_core(body),
+      )
+    | Revert(e, None, body) => ProofRevert(Exp.of_core(e), of_core(body))
+    | Revert(e, Some((v, i)), body) =>
+      ProofRevertWith(
+        Exp.of_core(e),
+        Exp.of_core(v),
+        Exp.of_core(i),
+        of_core(body),
+      )
+    | AxiomStep({direction, equality, instantiation}) =>
+      /* `rewrite` applies the equality left-to-right, `rewriteleft`
+         right-to-left; a `with` clause picks the -With variants. */
+      let eq = Exp.of_core(equality);
+      switch (direction, instantiation) {
+      | (Right, None) => AST.ProofAxiom(eq)
+      | (Left, None) => AST.ProofAxiomRev(eq)
+      | (Right, Some((v, i))) =>
+        AST.ProofAxiomWith(eq, Exp.of_core(v), Exp.of_core(i))
+      | (Left, Some((v, i))) =>
+        AST.ProofAxiomRevWith(eq, Exp.of_core(v), Exp.of_core(i))
+      };
+    | AlgebriteStep(e) => ProofAlgebrite(Exp.of_core(e))
+    | EvalStep => ProofEval
+    | Focus({index, selector, body}) =>
+      ProofFocus(
+        Option.map(~f=Language.Annotated.term_of, index),
+        Exp.of_core(selector),
+        of_core(body),
+      )
+    | Cases(scrut, cases) =>
+      ProofCases(
+        Exp.of_core(scrut),
+        List.map(
+          ~f=((p, body)) => (Pat.of_core(p), of_core(body)),
+          cases,
+        ),
+      )
+    | Induction(scrut, cases) =>
+      ProofInduction(
+        Exp.of_core(scrut),
+        List.map(
+          ~f=((p, body)) => (Pat.of_core(p), of_core(body)),
+          cases,
+        ),
+      )
     };
   };
 }
@@ -616,6 +865,16 @@ and Pat: {
   let rec of_menhir_ast = (pat: AST.pat): IndicatedG.pat => {
     switch (pat) {
     | InvalidPat(s) => invalid(s)
+    | BinHolePat(_) as p =>
+      BinHoleChain.flatten(
+        ~split=
+          fun
+          | AST.BinHolePat(l, r) => Some((l, r))
+          | _ => None,
+        ~conv=p => Language.Grammar.Pat(of_menhir_ast(p)),
+        p,
+      )
+      |> multi_hole
     | AtomPat(c) => basic(c)
     | AscPat(p, t) => asc(of_menhir_ast(p), Typ.of_menhir_ast(t))
     | VarPat(x) => var(x)
@@ -651,7 +910,16 @@ and Pat: {
     | Ap(p1, p2) => ApPat(of_core(p1), of_core(p2))
     | EmptyHole => EmptyHolePat
     | Wild => WildPat
-    | MultiHole(_) => raise(Failure("MultiHole not supported"))
+    | MultiHole(ps) =>
+      BinHoleChain.of_items(
+        ~project=
+          fun
+          | Language.Grammar.Pat(p) => Some(p)
+          | _ => None,
+        ~conv=of_core,
+        ~mk=(l, r) => AST.BinHolePat(l, r),
+        ps,
+      )
     | Asc(p, t) => AscPat(of_core(p), Typ.of_core(t))
     | Parens(p) => ParenPat(of_core(p))
     | Label(s) => LabelPat(s)

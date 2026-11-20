@@ -34,10 +34,11 @@ let match_pattern =
         "PatternMatch ExplicitNonlabel should not show up since these are removed during elaboration",
       ),
     )
+  /* As `==` compares: the pattern `0.0` doesn't match `-0.0`. */
   | Atom(c) =>
-    let V(value, kind) = Atom.unpack(c);
+    let V(_, kind) = Atom.unpack(c);
     let* d' = Unboxing.unbox(Atom(kind), d);
-    Poly.equal(value, d') ? Matches([]) : DoesNotMatch;
+    Equality.atom(c, Atom.repack(kind, d')) ? Matches([]) : DoesNotMatch;
   | ListLit(xs) =>
     let* s' = Unboxing.unbox(ListLitn(List.length(xs)), d);
     List.map2_exn(xs, s', ~f=recur)
@@ -60,7 +61,7 @@ let match_pattern =
   | Var(x) => Matches([(x, d)])
   | Label(name) =>
     let* name' = Unboxing.unbox(Label, d);
-    LabeledTuple.match_labels(name, name') ? Matches([]) : DoesNotMatch;
+    LabeledTuple.equal_label(name, name') ? Matches([]) : DoesNotMatch;
   | TupLabel(_, x) =>
     let* x' = Unboxing.unbox(TupLabel(dp), d);
     recur(x, x');
