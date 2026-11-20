@@ -328,10 +328,11 @@ let test_unknown_element_type_still_proven = () => {
 
 /* --- Algebrite gate ----------------------------------------------------- */
 
-/* Division is outside what the CAS verifies, so a rewrite with it is
- * refused, and incurs no obligations. */
+/* A division is an unknown to the CAS (`Test_AlgebraSteps`), so a rewrite
+ * that would have to reason about it is outside what the CAS verifies:
+ * it is refused, and incurs no obligations. */
 let test_algebrite_division_refused = () => {
-  let src = {|theorem t = forall a -> forall b -> a / b == a / b proof from a / b do algebra a / b end end in t|};
+  let src = {|theorem t = forall a -> forall b -> a / b == b / a proof from a / b do algebra b / a end end in t|};
   let (pm, proof, obs) = obligations(src);
   check_count("no obligations", 0, obs);
   Alcotest.check(
