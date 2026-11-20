@@ -246,9 +246,23 @@ let with_fact = (term: string) =>
   ++ term
   ++ " do rewrite same end end in t";
 
+/* The obligations of the step citing `refl_lemma`: assuming `h` needs it
+ * standard too, which the routine can't show for a looping `f`. */
 let fact_conditions = (term: string): list(string) => {
-  let (pm, proof, obs) = obligations_named("t", with_fact(term));
+  let (pm, proof) = run_named("t", with_fact(term));
   check_mark_free("nothing is refused", pm, proof);
+  let rec cite = (p: Proof.t) =>
+    switch (p.term) {
+    | AxiomStep(_) => Some(p)
+    | _ => List.find_map(~f=cite, Proof.children(p))
+    };
+  let obs =
+    switch (
+      Option.bind(cite(proof), ~f=p => ProofMap.lookup(Proof.rep_id(p), pm))
+    ) {
+    | Some({obligations, _}) => obligations
+    | None => Alcotest.fail("no citing step")
+    };
   List.map(
     ~f=
       (ob: Obligation.t) =>
@@ -294,6 +308,87 @@ let test_fact_at_its_binder_type = () =>
     ["!! f(bs) Pending"],
     fact_conditions("f(bs)"),
   );
+
+/* --- Assuming an antecedent ------------------------------------------ */
+
+/* `assume` on `P ==> Q` needs `!!P`. The step is accepted either way, and
+ * the condition is left for later. */
+let assumed = (src: string): list(string) => {
+  let (pm, proof, obs) = obligations_named("t", src);
+  check_mark_free("assume is accepted", pm, proof);
+  List.map(~f=show_obligation, obs);
+};
+
+let test_assume_typed = () =>
+  check(
+    list(string),
+    "nothing",
+    [],
+    assumed(
+      "theorem t = forall (x : Int) -> x > 0 ==> x > 0 proof assume h = x > 0 => rewrite h end in t",
+    ),
+  );
+
+let test_assume_untyped = () =>
+  check(
+    list(string),
+    "`x` could be a function",
+    ["!! (x > 0) [Pending]"],
+    assumed(
+      "theorem t = forall x -> x > 0 ==> x > 0 proof assume h = x > 0 => rewrite h end in t",
+    ),
+  );
+
+let test_assume_nonstandard = () =>
+  check(
+    list(string),
+    "a looping antecedent",
+    ["!! l(0) [Pending]"],
+    assumed(
+      "let l = fun (u : Int) -> l(u) in theorem t = l(0) ==> l(0) proof assume h = l(0) => rewrite h end in t",
+    ),
+  );
+
+let test_assume_condition = () =>
+  check(
+    list(string),
+    "a division's condition",
+    ["y != 0 [Pending]"],
+    assumed(
+      "theorem t = forall (y : Int) -> 10 / y > 1 ==> 10 / y > 1 proof assume h = 10 / y > 1 => rewrite h end in t",
+    ),
+  );
+
+/* --- `!!e` is only ever proved true ---------------------------------- */
+
+/* `d(0)` is `d(0) + 1` if it is standard and `0` if it isn't. Were
+ * `!!d(0)` a Bool to split on, the first case would give `0 == 1`, a
+ * standard number being no successor of itself, and the second `!!d(0)`,
+ * since `d(0)` is `0` there. So a split on `!!e`, and an `assume` of it,
+ * needs `!!e` itself: the routine judges `!!e` standard only when `e`
+ * is, and nothing shows that here. */
+let self_aware = "let d = fun (u: Int) -> if !!d(u) then d(u) + 1 else 0 in ";
+
+let test_no_split_on_standardness = () => {
+  let goals = (src: string): list(string) => {
+    let (_, _, obs) = obligations_named("t", self_aware ++ src);
+    standardness_goals(obs);
+  };
+  Alcotest.check(
+    Alcotest.list(Alcotest.string),
+    "a split on `!!e` needs it",
+    ["!! (!! d(0))"],
+    goals(
+      "theorem t = 0 == 1 proof cases !!d(0) | true => ? | false => ? end in t",
+    ),
+  );
+  Alcotest.check(
+    Alcotest.list(Alcotest.string),
+    "and so does assuming it",
+    ["!! (!! d(0))"],
+    goals("theorem t = !!d(0) ==> 0 == 1 proof assume h = !!d(0) => ? in t"),
+  );
+};
 
 let tests = (
   "Evaluator.StandardInstantiation",
@@ -385,6 +480,31 @@ let tests = (
       "a fact applies only at its binder's type",
       `Quick,
       test_fact_at_its_binder_type,
+    ),
+    test_case(
+      "assuming a typed antecedent needs nothing",
+      `Quick,
+      test_assume_typed,
+    ),
+    test_case(
+      "assuming an untyped antecedent leaves !!P",
+      `Quick,
+      test_assume_untyped,
+    ),
+    test_case(
+      "assuming a looping antecedent leaves !!P",
+      `Quick,
+      test_assume_nonstandard,
+    ),
+    test_case(
+      "assuming an antecedent incurs its conditions",
+      `Quick,
+      test_assume_condition,
+    ),
+    test_case(
+      "`!!e` can't be split on or assumed for free",
+      `Quick,
+      test_no_split_on_standardness,
     ),
   ],
 );
