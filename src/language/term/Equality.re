@@ -588,7 +588,7 @@ let equality =
           /* the values bind; the labels only have to agree */
           tuple_entry(alphas_exp, alphas_typ, (_, _) => true, x, y)
             ? pat'(TupleEntry.value(x), TupleEntry.value(y))
-              |> Option.map(Alphas.combine(_, alphas))
+              |> Option.map(~f=Alphas.combine(_, alphas))
             : None,
         Alphas.empty,
         List.zip_exn(xs1, xs2),
