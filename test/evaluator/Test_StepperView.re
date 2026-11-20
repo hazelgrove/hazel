@@ -2749,6 +2749,15 @@ module Structure = {
           ["Premise", "Citation"],
           kinds_at(inv, first),
         );
+        check(
+          list(string),
+          "a term with no value the step needs standard",
+          ["Standardness"],
+          kinds_at(
+            "let loop = fun (u : Int) -> loop(u) + 1 in theorem t = 0 * loop(0) == 0 proof at 0 * loop(0) do algebra 0 end end; rewrite refl end in t",
+            first,
+          ),
+        );
       },
     ),
   ];
