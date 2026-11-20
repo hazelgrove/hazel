@@ -169,6 +169,30 @@ let standard_primitives:
   ];
 };
 
+/* The builtin rules that hold at every term, a term without a value
+ * included, so citing one needs nothing of its instantiation. No
+ * `true == false` follows from them: every other rule still needs its
+ * instantiation standard, and a fact borrowed from beside a focus is
+ * guarded by `!!`. */
+let hold_at_every_term = [
+  "refl",
+  "impl_def",
+  "and_comm",
+  "or_comm",
+  "and_assoc",
+  "or_assoc",
+  "demorgan_and",
+  "demorgan_or",
+  "and_true",
+  "and_false",
+  "or_true",
+  "or_false",
+  "not_not",
+  "impl_true",
+  "true_impl",
+  "false_impl",
+];
+
 let axioms: list((string, Exp.t)) = [
   /* Reflexivity of equality. */
   ("refl", forall("x", eq(eq(var("x"), var("x")), tt))),
