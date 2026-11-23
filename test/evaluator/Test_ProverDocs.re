@@ -124,6 +124,156 @@ let test_standardness_conditions = () => {
   );
 };
 
+/* The standardness demo slides say what each open circle asks for, and
+ * what closes the closed ones. */
+let conditions_of = (file: string, name: string): list(string) => {
+  let (state, _, elab) = read_slide(file) |> parse_exp |> eval_with_proof;
+  let pm = EvaluatorState.get_proof_map(state);
+  ProofMap.obligations_of_proof(pm, proof_of_named(name, elab))
+  |> List.map(~f=(ob: Obligation.t) =>
+       print_exp(ob.goal)
+       ++ " by "
+       ++ (
+         switch (Obligation.remote_fact(ob)) {
+         | Some((fact, _)) => fact
+         | None => Obligation.show_discharge(ob.discharge)
+         }
+       )
+     );
+};
+
+let test_standardness_demo_conditions = () => {
+  let steps = conditions_of("prover-standardness-steps.hz");
+  List.iter(
+    ~f=
+      ((name, want)) =>
+        check(list(string), name, [want ++ " by Pending"], steps(name)),
+    [
+      ("by_rule", "!! count(n)"),
+      ("by_algebra", "!! count(n)"),
+      ("by_assume", "!! (count(n) > 0)"),
+      ("by_cases", "!! (count(n) > 0)"),
+      ("in_body", "!! x"),
+    ],
+  );
+  check(list(string), "refl asks for nothing", [], steps("by_refl"));
+  check(list(string), "nor does step", [], steps("by_step"));
+  check(
+    list(string),
+    "nor a rule at the argument, once applied",
+    [],
+    steps("in_body_ok"),
+  );
+  let shown = conditions_of("prover-standardness-shown.hz");
+  check(
+    list(string),
+    "untyped",
+    ["!! (x > 0) by Pending"],
+    shown("untyped"),
+  );
+  check(list(string), "judged", [], shown("judged"));
+  check(
+    list(string),
+    "inv_open",
+    ["n != 0 by Pending"],
+    shown("inv_open"),
+  );
+  check(list(string), "inv_ok", ["n != 0 by nz"], shown("inv_ok"));
+  let proving = conditions_of("prover-standardness-proving.hz");
+  check(
+    list(string),
+    "last_open",
+    ["!! last([1, 2]) by Pending"],
+    proving("last_open"),
+  );
+  check(
+    list(string),
+    "last_two",
+    ["!! last([1, 2]) by h"],
+    proving("last_two"),
+  );
+  check(list(string), "quot", ["b != 0 by nz"], proving("quot"));
+  check(
+    list(string),
+    "last_ok",
+    ["!! last(x:: xs) by last_std"],
+    conditions_of("prover-standardness-induction.hz", "last_ok"),
+  );
+  /* A proven equation may say more than evaluation does: `beyond`
+   * equates a term that never finishes with a value, and that is
+   * intended, with nothing left to prove. What has to hold is that no
+   * term is proven equal to two different values: `bad`, which would
+   * give `0 == -1`, stays unproven. */
+  let why = conditions_of("prover-standardness-why.hz");
+  check(list(string), "beyond", [], why("beyond"));
+  check(
+    list(string),
+    "bad",
+    ["!! loop(0) by Pending", "!! loop(0) by Pending"],
+    why("bad"),
+  );
+};
+
+/* Each "your turn" on the standardness slides has an answer: the slide
+ * with `before` replaced by `after` proves the theorems named. */
+let exercise = (file, before, after, proven: list(string)) =>
+  test_case(
+    "an answer to " ++ String.concat(~sep=", ", proven),
+    `Quick,
+    () => {
+      let text = read_slide(file);
+      check(
+        bool,
+        "the slide has the exercise",
+        true,
+        contains(text, before),
+      );
+      let (state, _, elab) =
+        Str.global_substitute(Str.regexp_string(before), _ => after, text)
+        |> parse_exp
+        |> eval_with_proof;
+      let pm = EvaluatorState.get_proof_map(state);
+      List.iter(
+        ~f=
+          name =>
+            check(
+              string,
+              name,
+              "proven",
+              status(pm, proof_of_named(name, elab)),
+            ),
+        proven,
+      );
+    },
+  );
+
+let exercises = [
+  exercise(
+    "prover-standardness-shown.hz",
+    "forall a -> forall b -> a + b > 0 ==> a + b > 0",
+    "forall a: Int -> forall b: Int -> a + b > 0 ==> a + b > 0",
+    ["your_types"],
+  ),
+  exercise(
+    "prover-standardness-shown.hz",
+    "assume neg = n < 0 =>",
+    "assume neg = n < 0 => have h = n != 0 proof rewrite nonzero_of_neg end =>",
+    ["your_condition"],
+  ),
+  exercise(
+    "prover-standardness-proving.hz",
+    "have h = !!last([7, 8, 9]) proof ¿ =>",
+    "have h = !!last([7, 8, 9]) proof at last([7, 8, 9]) do step end; at last([8, 9]) do step end; at last([9]) do step end; step =>",
+    ["your_steps"],
+  ),
+  exercise(
+    "prover-standardness-induction.hz",
+    "!!penult(x :: y :: xs) proof ¿ in",
+    "!!penult(x :: y :: xs) proof generalize y => generalize x => induction xs | [] => forall x => forall y => at y :: [] do step end; at x :: [y] do step end; at penult([x, y]) do step end; rewrite standard end | z :: t => forall x => forall y => at penult(x :: y :: z :: t) do step end; rewrite ih_t end end in",
+    ["penult_std", "penult_ok"],
+  ),
+];
+
 let tests = (
   "ProverDocs",
   [
@@ -131,6 +281,11 @@ let tests = (
       "the standardness slide's circles: closed, then open",
       `Quick,
       test_standardness_conditions,
+    ),
+    test_case(
+      "the standardness demos' circles: what each asks, and what closes it",
+      `Quick,
+      test_standardness_demo_conditions,
     ),
     test_case(
       "the division slide's z != 0: open, then discharged by nz",
@@ -160,6 +315,59 @@ let tests = (
       ],
     ),
     slide(
+      "prover-standardness-steps.hz",
+      [
+        ("add_zero", "proven"),
+        ("by_rule", "incomplete · 1 open"),
+        ("by_algebra", "incomplete · 1 open"),
+        ("by_assume", "incomplete · 1 open"),
+        ("by_cases", "incomplete · 1 open"),
+        ("by_refl", "proven"),
+        ("by_step", "proven"),
+        ("in_body", "incomplete · 1 open"),
+        ("in_body_ok", "proven"),
+      ],
+    ),
+    slide(
+      "prover-standardness-shown.hz",
+      [
+        ("add_zero", "proven"),
+        ("untyped", "incomplete · 1 open"),
+        ("typed", "proven"),
+        ("judged", "proven"),
+        ("inv_open", "incomplete · 1 open"),
+        ("inv_ok", "proven"),
+        ("your_types", "incomplete · 1 open"),
+        ("your_condition", "incomplete · 1 open"),
+      ],
+    ),
+    slide(
+      "prover-standardness-proving.hz",
+      [
+        ("add_zero", "proven"),
+        ("last_open", "incomplete · 1 open"),
+        ("last_two", "proven"),
+        ("quot", "proven"),
+        ("quot_by_rule", "proven"),
+        ("any_function", "proven"),
+        ("your_steps", "incomplete · 1 open"),
+      ],
+    ),
+    slide(
+      "prover-standardness-induction.hz",
+      [
+        ("add_zero", "proven"),
+        ("last_std", "proven"),
+        ("last_ok", "proven"),
+        ("penult_std", "incomplete"),
+        ("penult_ok", "incomplete · 1 open"),
+      ],
+    ),
+    slide(
+      "prover-standardness-why.hz",
+      [("beyond", "proven"), ("bad", "incomplete · 2 open")],
+    ),
+    slide(
       "prover-reference.hz",
       [
         ("app_nil", "proven"),
@@ -173,5 +381,6 @@ let tests = (
         ("sign_le", "proven"),
       ],
     ),
-  ],
+  ]
+  @ exercises,
 );

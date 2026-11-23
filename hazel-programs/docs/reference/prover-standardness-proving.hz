@@ -1,0 +1,66 @@
+# STANDARDNESS: PROVING IT YOURSELF #
+
+# When a circle stays red, prove its condition. Click the circle #
+# and choose Prove here: it writes have h = !!e proof ? => before #
+# the step, and that fact closes the circle. What is left is a #
+# goal !!e, proved like any other. #
+
+theorem add_zero = forall a: Int -> a + 0 == a proof
+  at a + 0 do algebra a end end;
+  rewrite refl end
+in
+
+# last has no case for [], so the checker can't judge it. It #
+# doesn't run a recursive function to find out, either: only steps #
+# do that. So even this closed call leaves a circle. #
+let last = fun xs -> case xs | [x] => x | _ :: t => last(t) end in
+theorem last_open = last([1, 2]) + 0 == last([1, 2]) proof
+  at last([1, 2]) + 0 do rewrite add_zero end end;
+  rewrite refl end
+in
+
+# Inside !!e, e steps as it does in any goal. Step it to a value: #
+# !!2 then steps to true. #
+theorem last_two = last([1, 2]) + 0 == last([1, 2]) proof
+  have h = !!last([1, 2]) proof
+    at last([1, 2]) do step end;
+    at last([2]) do step end;
+    step
+  =>
+  at last([1, 2]) + 0 do rewrite add_zero end end;
+  rewrite refl end
+in
+
+# A term with variables can't be stepped to a value. The builtin #
+# rule standard closes !!e wherever the checker can show e #
+# standard, and leaves what e needs as a condition of its own: #
+# here b != 0, which the fact nz closes. #
+theorem quot = forall a: Int -> forall b: Int -> b != 0 ==> !!(a / b) proof
+  assume nz = b != 0 =>
+  rewrite standard end
+in
+
+# Each partial primitive also has a rule that states its condition: #
+# div_standard says !!(a / b) == (b != 0). #
+theorem quot_by_rule = forall a: Int -> forall b: Int -> b != 0 ==> !!(a / b) proof
+  assume nz = b != 0 =>
+  rewrite div_standard end;
+  rewrite nz end
+in
+
+# A forall's variable is standard. forall (x : T !! h) => names #
+# that fact, for a goal that is about the variable itself. #
+theorem any_function = forall f: (Int -> Int) -> !!f proof
+  generalize f =>
+  forall (f : (Int -> Int) !! hf) =>
+  rewrite hf end
+in
+
+# Your turn. In the stepper, click the write box under the goal #
+# !!last([7, 8, 9]) and press Tab until the goal reads true. #
+theorem your_steps = last([7, 8, 9]) + 0 == last([7, 8, 9]) proof
+  have h = !!last([7, 8, 9]) proof ¿ =>
+  at last([7, 8, 9]) + 0 do rewrite add_zero end end;
+  rewrite refl end
+in
+¿

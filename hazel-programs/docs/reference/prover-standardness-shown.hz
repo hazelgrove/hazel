@@ -1,0 +1,61 @@
+# STANDARDNESS: WHAT THE CHECKER SHOWS #
+
+# Most !! conditions never show up: the checker closes them from #
+# the shape of the term. It needs three things for that: types, #
+# functions it can judge, and the conditions of partial operators. #
+
+theorem add_zero = forall a: Int -> a + 0 == a proof
+  at a + 0 do algebra a end end;
+  rewrite refl end
+in
+
+# Types. With no type, x could be a function, and x > 0 need not #
+# have a value. Annotating the binder closes the circle. #
+theorem untyped = forall x -> x > 0 ==> x > 0 proof
+  assume h = x > 0 =>
+  rewrite h end
+in
+theorem typed = forall x: Int -> x > 0 ==> x > 0 proof
+  assume h = x > 0 =>
+  rewrite h end
+in
+
+# Functions. A recursive function is standard when each call is on #
+# a part of its argument, as in len, or counts a number down under #
+# a guard that bounds it below, as in fact. Change fact's guard to #
+# n == 0 and a circle appears: a negative n would never reach it. #
+let len = fun xs -> case xs | [] => 0 | _ :: t => 1 + len(t) end in
+let fact = fun (n: Int) -> if n <= 0 then 1 else n * fact(n - 1) in
+theorem judged = forall xs: [Int] -> forall n: Int -> len(xs) * fact(n) + 0 == len(xs) * fact(n) proof
+  at len(xs) * fact(n) + 0 do rewrite add_zero end end;
+  rewrite refl end
+in
+
+# Conditions. inv(0) is an error, so inv isn't standard. But the #
+# checker reads inv's code: inv(n) is standard where n != 0, and #
+# that is the condition the step gets. A fact in scope closes it. #
+let inv = fun (x: Int) -> 8 / x in
+theorem inv_open = forall n: Int -> inv(n) + 0 == inv(n) proof
+  at inv(n) + 0 do rewrite add_zero end end;
+  rewrite refl end
+in
+theorem inv_ok = forall n: Int -> n != 0 ==> inv(n) + 0 == inv(n) proof
+  assume nz = n != 0 =>
+  at inv(n) + 0 do rewrite add_zero end end;
+  rewrite refl end
+in
+
+# Your turn. Each of these has one open circle. For the first, #
+# give a and b the type Int. For the second, click the circle and #
+# choose Prove here, then prove the have it writes with the rule #
+# nonzero_of_neg. #
+theorem your_types = forall a -> forall b -> a + b > 0 ==> a + b > 0 proof
+  assume h = a + b > 0 =>
+  rewrite h end
+in
+theorem your_condition = forall n: Int -> n < 0 ==> inv(n) + 0 == inv(n) proof
+  assume neg = n < 0 =>
+  at inv(n) + 0 do rewrite add_zero end end;
+  rewrite refl end
+in
+¿
