@@ -328,25 +328,17 @@ let test_unknown_element_type_still_proven = () => {
 
 /* --- Algebra gate ------------------------------------------------------- */
 
-/* A division is an unknown to Z3 (`Test_AlgebraSteps`), so a rewrite
- * that would have to reason about it is outside what Z3 verifies: it is
- * refused, and incurs no obligations. */
-let test_algebra_division_refused = () => {
-  let src = {|theorem t = forall a -> forall b -> a / b == b / a proof at a / b do algebra b / a end end in t|};
+/* A rewrite whose sides contain division emits the denominator
+ * obligation (deduplicated across the two sides), and Z3 verifies the
+ * step where it holds. */
+let test_algebra_division_obligation = () => {
+  let src = {|theorem t = forall a -> forall b -> a / b == a / b proof at a / b do algebra a / b end end in t|};
   let (pm, proof, obs) = obligations(src);
-  check_count("no obligations", 0, obs);
-  Alcotest.check(
-    Alcotest.bool,
-    "refused as unverified",
-    true,
-    has_mark_kind(
-      pm,
-      proof,
-      fun
-      | ProofMark.AlgebraUnverified => true
-      | _ => false,
-    ),
-  );
+  check_count("one deduplicated denominator obligation", 1, obs);
+  switch (obs) {
+  | [ob] => check_exp("the condition is b != 0", "b != 0", ob.goal)
+  | _ => ()
+  };
   Alcotest.check(
     Alcotest.bool,
     "integer rewrite is not refused as float",
@@ -594,9 +586,9 @@ let tests = (
       test_unknown_element_type_still_proven,
     ),
     test_case(
-      "algebra rewrite with division is refused",
+      "algebra rewrite emits denominator obligations",
       `Quick,
-      test_algebra_division_refused,
+      test_algebra_division_obligation,
     ),
     test_case(
       "float-typed algebra rewrite is refused",
