@@ -2,11 +2,12 @@ open Alcotest;
 open Language;
 open Test_ProofMap.Harness;
 
-/* `algebra` steps, verified by Algebrite. It verifies Int arithmetic
+/* `algebra` steps, verified by Z3. It verifies Int arithmetic
  * (literals, +, −, ×, unary −, ** with a literal exponent) over variables
  * known to be Int, and Nat arithmetic (literals, +, ×, **) over variables
- * known to be Nat, and refuses a step it finds wrong or can't verify. Any
- * other Int or Nat subterm is an unknown, which the step needs standard. */
+ * known to be Nat, and refuses any step it doesn't prove, a false one
+ * included: there is no disproof. Any other Int or Nat subterm is an
+ * unknown, which the step needs standard. */
 
 let status = (name, src) => {
   let (pm, proof) = run_named(name, src);
@@ -24,17 +25,6 @@ let status = (name, src) => {
   | Refuted => "Refuted"
   | Incomplete => "Incomplete"
   };
-};
-
-let differs = (name, src) => {
-  let (pm, proof) = run_named(name, src);
-  has_mark_kind(
-    pm,
-    proof,
-    fun
-    | ProofMark.AlgebraDiffers => true
-    | _ => false,
-  );
 };
 
 let unverified = (name, src) => {
@@ -172,9 +162,9 @@ let tests = (
     test_case("a wrong Nat step is refused", `Quick, () =>
       check(
         bool,
-        "marked",
+        "refused",
         true,
-        differs(
+        unverified(
           "t",
           "use Nat in theorem t = forall x: Nat -> x + x == 3 * x proof at x + x do algebra 3 * x end end in t",
         ),
@@ -196,9 +186,9 @@ let tests = (
     test_case("a wrong step is refused", `Quick, () =>
       check(
         bool,
-        "marked",
+        "refused",
         true,
-        differs(
+        unverified(
           "t",
           "theorem t = forall x: Int -> x + x == 3 * x proof at x + x do algebra 3 * x end end in t",
         ),
@@ -207,9 +197,9 @@ let tests = (
     test_case("`i` is a variable, not the imaginary unit", `Quick, () =>
       check(
         bool,
-        "marked",
+        "refused",
         true,
-        differs(
+        unverified(
           "t",
           "theorem t = forall i: Int -> i * i + 1 == 0 proof at i * i do algebra 0 - 1 end end in t",
         ),
