@@ -62,9 +62,9 @@ type t =
   | AlgebraUnevaluated({var: string})
   /* Algebra: Z3 doesn't prove the goal equal to the replacement, so the
    * step is refused rather than taken on trust. The step may be false,
-   * take more than Z3's work limit, or be outside what Z3 verifies (Int
-   * or Nat arithmetic over variables of that type): there is no
-   * disproof, so these read the same. */
+   * take more than Z3's work limit, or be outside what Z3 reads
+   * (`ProofCheck.Algebra`): there is no disproof, so these read the
+   * same. */
   | AlgebraUnverified
   /* Focus: the goal has no match of `selector` at `index`, counting
    * matches from 0, left to right. */
