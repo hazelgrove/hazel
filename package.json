@@ -13,7 +13,7 @@
     "node": ">=22"
   },
   "dependencies": {
-    "algebrite": "^1.4.0",
+    "hazel-z3": "https://github.com/hazelgrove/hazel-z3/releases/download/v5.4.1-hazel.1/hazel-z3-5.4.1-hazel.1.tgz",
     "hotkeys-js": "^3.8.7",
     "ninja-keys": "^1.2.2"
   },
