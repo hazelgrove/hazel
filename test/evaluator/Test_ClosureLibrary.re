@@ -109,8 +109,8 @@ let theorem = (name: string, stmt: string, proof: string): string =>
  *     `| 0 => | n =>` (a literal and a catch-all,
  *     `test_pin_no_numeric_induction_hypothesis`), so the catch-all
  *     branch reproduces the original goal with no inductive hypothesis.
- *   - `algebra` doesn't close it: a boolean comparison isn't arithmetic
- *     Z3 verifies, so the step is refused
+ *   - `algebra` doesn't close it: Z3 sees no facts in scope, and it
+ *     can't read `a1`, whose binder has no type, so the step is refused
  *     (`test_algebra_leaves_the_lemma_open`). */
 let partial_proof = (antecedents: list(string), predicate: string): string =>
   List.fold_right(
@@ -345,8 +345,8 @@ let test_pin_no_numeric_induction_hypothesis = () => {
 };
 
 /* (C3) `algebra` can't prove a closure lemma. `algebra true` on
- * `a1 != 0` is a boolean comparison, not Int arithmetic Z3
- * verifies, so the step is refused. */
+ * `a1 != 0` is refused: `a1`'s binder has no type, so Z3 can't read it,
+ * and Z3 doesn't see the hypothesis `a1 > 0` anyway. */
 let test_algebra_leaves_the_lemma_open = () => {
   let (pm, proof) =
     run_named(

@@ -127,7 +127,7 @@ let message =
     ]
   | AlgebraUnverified => [
       text(
-        "Algebra can't prove these equal. It proves equations of Int and Nat arithmetic (+, -, *, and powers by a number) over variables of that type.",
+        "Algebra can't prove these equal. It proves equations between Int, Nat, Bool and String expressions (arithmetic, comparisons, &&, ||, !, if, ++ and some builtins) over variables of those types.",
       ),
     ]
   | PatternNotFound({selector, index: 0}) => [
