@@ -121,5 +121,44 @@ let tests = (
         ),
       )
     ),
+    /* 7 is 3 * 2 + 1 and -3 * -2 + 1; -7 is -4 * 2 + 1 and 4 * -2 + 1. */
+    test_case("int_mod is never negative, whatever the signs", `Quick, () =>
+      List.iter(
+        [
+          "int_mod(7, 2)",
+          "int_mod(-7, 2)",
+          "int_mod(7, -2)",
+          "int_mod(-7, -2)",
+        ],
+        ~f=parse_and_evaluate_test("1"),
+      )
+    ),
+    test_case("int_mod of a multiple is zero", `Quick, () =>
+      List.iter(
+        [
+          "int_mod(6, 3)",
+          "int_mod(-6, 3)",
+          "int_mod(6, -3)",
+          "int_mod(-6, -3)",
+        ],
+        ~f=parse_and_evaluate_test("0"),
+      )
+    ),
+    /* -1 is -1 * 5 + 4 and 1 * -5 + 4. */
+    test_case("int_mod of a negative smaller than the divisor", `Quick, () =>
+      List.iter(
+        ["int_mod(-1, 5)", "int_mod(-1, -5)"],
+        ~f=parse_and_evaluate_test("4"),
+      )
+    ),
+    test_case("int_mod by zero is a DivideByZero error", `Quick, () =>
+      switch (evaluate(elaborate(parse_exp("int_mod(7, 0)")))) {
+      | {term: DynamicErrorHole(_, DivideByZero), _} => ()
+      | d =>
+        Alcotest.fail(
+          "expected a DivideByZero error, got " ++ Language.Exp.show(d),
+        )
+      }
+    ),
   ],
 );
