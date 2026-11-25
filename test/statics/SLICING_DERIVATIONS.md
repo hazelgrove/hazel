@@ -257,6 +257,108 @@ their binder masks positionally (keep a parameter named if either side names
 it), not take one side's binder, or a join of `typfun A, ? -> …` and
 `typfun ?, B -> …` loses a parameter.
 
+### Demands through alias references and module members
+
+`alias-param-through-reference`, `alias-fixed-field-through-reference`,
+`module-member-param`, `module-member-fixed-field`, `alias-instantiated-param`
+(`Test_Statics_Slicing_ExtendedExamples.re`). Real-logic, since aliases and
+modules are outside the formalism.
+
+An alias definition that mentions another alias (`type S(X) = (a = [P(X)], …)`)
+passes the part of its own demand that lies under the reference on to that
+alias. The demand is first rewritten in terms of the referencing alias's
+parameters: where the definition has the parameter `X` and the demand is
+non-gap, the demand becomes `X`, so `P` is asked for `(x = A, y = ?)` rather
+than for the caller's instantiation `D`, which `P` cannot justify. Where the
+definition and the demand have different type formers (an alias application
+against its expansion) the definition is weak-head normalised and the walk
+retried. The same alignment runs when an annotation's instantiation is a type
+variable (`[P(X)]` inside `abs X`, queried at `Int`): the demand at that
+position is read as `X`, so the overlap keeps the binder instead of failing on
+`Int` against `X`.
+
+Arguments of an alias application receive the demand found at their
+parameter's positions in the definition, not a gap, so `S(D)` at query
+`(a = [(x = D, …)], …)` demands the name `D`.
+
+A qualified head `M.T` or `M.T(σ̄)` records its demand under the key `M.T`. At
+the binding `module M = { … }` those entries are stripped of the prefix and
+seed the slice of the module's items, so `type T` inside `M` is sliced by the
+demand exactly as a top-level alias would be, sibling references included
+(resolved in the item's own context). The module name is kept whenever a member
+is demanded. The result separates what a fixed module declares (`label`,
+`y = Float`) from what the program's own annotations chose (`x = D`).
+
+`SliceQuery.omit_typ` now descends into a type only when the query has the same
+former. Before, `[S(D)]` against an expanded record query matched children by
+count alone and could hole the alias name.
+
+### Type application schemas aligned through aliases
+
+`alias-instantiated-param`. At `e@<τ>` the function's schema is matched against
+the query to find each bound variable's demand. When the schema has an alias
+application (`[P(X)]`, `Report(Stats(Peak), R)`) where the query has the
+alias's expansion (a record, list, arrow or sum), the schema is weak-head
+normalised at that position before matching, so the demand on `X` comes from
+`P`'s parameter positions instead of being lost. Without this the instantiation
+`@<Row>` is kept as a name but `Row`'s definition is not demanded.
+
+### case-pattern-component, case-pattern-other-rules-omitted
+
+`Test_Statics_Slicing_ExtendedExamples.re`. Real-logic: the analysis slice of a
+pattern variable bound by a `case` rule. The query at the variable is lifted
+through the rule's pattern to a query on the scrutinee, and the scrutinee is
+sliced by synthesis at that query. The rule's pattern keeps its structure down
+to the focus, its body is omitted, and every other rule is omitted whole, so
+the slice is the scrutinee's annotation at the demanded component only.
+
+## Nominal types
+
+`Test_Statics_Slicing_NewType.re`. A nominal type is an alias whose body is a
+single variant named like the alias (`type T(Ā) = + T(τ)`). `Typ.is_nominal`
+recognises it; `weak_head_normalize`, `normalize` and `meet` leave `T(σ̄)`
+rigid, and constructor lookup, coverage and elaboration unfold it. The slicer
+needed no new rules: a nominal declaration is an ordinary `TyAlias` binder, so
+every entry below is the existing alias rule applied to a rigid head. The
+expectations were recorded from the engine and checked against that reading.
+
+Queries are asked at a focus inside the alias scope. At the root the type has
+escaped the binder (`Typ.subst(ty_def, T, ty_body)`), so a query written as
+`T(...)` is not in `⌊τ⌋` there and the engine raises `Incompatible_query`,
+exactly as for a structural alias.
+
+### nominal-wrap
+
+`CustomerId(3)` at query `CustomerId`. The constructor's schema justifies the
+result head on its own, so the payload is not demanded: γ needs the declaration
+head and its single tag, `+ CustomerId(?)`, and the argument is a gap. This is
+rigidity seen from the slice: the identity of a nominal value never depends on
+its representation.
+
+### nominal-unwrap-payload
+
+`case CustomerId(3) | CustomerId(n) => n end` at `Int`. The branch result is
+`n`, whose type is the payload position of the declaration, so the declaration
+is kept with `Int`; the scrutinee is a gap, since any `CustomerId` would do.
+
+### nominal-phantom-full, nominal-phantom-arg-query, nominal-phantom-head-query
+
+`total : Col(Orders, Float)`, a phantom-indexed column. The full query keeps
+the annotation and the `Orders` binder, whose body is a gap (only its name
+matters to a rigid argument). Querying `Col(?, Float)` drops `Orders` entirely,
+and `Col(?, ?)` keeps only the head. The ladder is monotone, and the arguments
+are justified positionally by the annotation, never by the definition's body,
+because a phantom parameter does not occur in it.
+
+### nominal-brand-hk-query, nominal-brand-only
+
+`three@<Eval>` with `three : poly F -> App(F, Int)`, the lightweight
+higher-kinded encoding. `App(?, Int)` is the higher-kinded query `⬜(Int)`: the
+slice keeps the `Int` of the annotation and gaps the type argument `@<?>`.
+`App(Eval, ?)` is the converse: it keeps `@<Eval>` and the binder `F` it
+instantiates, and gaps `Int`. Both are rooted prefixes of `App(Eval, Int)`, so
+the query lattice is unchanged.
+
 ## Property-harness corrections
 
 The three QCheck properties (`Test_Statics_Slicing_Properties.re`) are now run
