@@ -155,8 +155,29 @@ let type_menu_showing: ContextMenu.parts = {
   projectors: true,
 };
 
+let distinct_ids = (typ: Typ.t): Typ.t => {
+  let seen = ref(Id.Set.empty);
+  let f:
+    'a.
+    (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
+   =
+    (continue, term) => {
+      let shared =
+        List.exists(id => Id.Set.mem(id, seen^), IdTagged.ids(term));
+      let term = shared ? IdTagged.new_ids(term) : term;
+      seen :=
+        List.fold_left(
+          (set, id) => Id.Set.add(id, set),
+          seen^,
+          IdTagged.ids(term),
+        );
+      continue(term);
+    };
+  Typ.map_term(~f_typ=f, ~f_tpat=f, typ);
+};
+
 let type_editor_of_type = (~ctx=?, typ: Typ.t): (Id.t, CodeEditable.Model.t) => {
-  let typ = typ |> Typ.replace_temp |> Typ.distinct_ids;
+  let typ = typ |> Typ.replace_temp |> distinct_ids;
   let zipper =
     ExpToSegment.typ_to_segment(~settings=code_view_settings, typ)
     |> Zipper.unzip;
