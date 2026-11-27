@@ -1050,10 +1050,6 @@ let rec meet = (ctx: Ctx.t, ty1: t, ty2: t): option(t) => {
       when Equality.syntactic.typ(label1, label2) =>
     let+ base = meet'(base1, base2);
     ProdProjection(base, label1) |> temp;
-  | (ProdExtension(base1, ext1), ProdExtension(base2, ext2)) =>
-    let* base = meet'(base1, base2);
-    let+ ext = meet'(ext1, ext2);
-    ProdExtension(base, ext) |> temp;
   | (ProdProjection(_), _) => meet'(weak_head_normalize(ctx, ty1), ty2)
   | (_, ProdProjection(_)) => meet'(ty1, weak_head_normalize(ctx, ty2))
   | (ProdExtension(_), _) => meet'(weak_head_normalize(ctx, ty1), ty2)
