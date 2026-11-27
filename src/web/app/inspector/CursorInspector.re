@@ -666,31 +666,34 @@ module TypeSlicing = {
           | Synthesizing => `Syn
           | Analyzing => `Ana
           };
-        let omitted =
+        switch (
           Statics.slice(
             ~ctx=Info.ctx_of(ci),
             ~focus=Some(Info.id_of(ci)),
             ~direction,
             root_exp,
             query,
-          ).
-            omitted;
-        if (DebugConsole.slice_reconstruction_logging^) {
-          let reconstruction =
-            Language.SliceReconstruct.reconstruct(omitted, root_exp)
-            |> ExpToSegment.exp_to_segment(
-                 ~settings=ExpToSegment.Settings.editable(~inline=true),
-                 _,
-               )
-            |> Printer.of_segment(~holes="?", _);
-          print_endline(
-            "SLICE "
-            ++ (direction == `Syn ? "syn" : "ana")
-            ++ " reconstruction: "
-            ++ reconstruction,
-          );
+          )
+        ) {
+        | exception (Statics.Slice.Incompatible_query(_)) => None
+        | {omitted, _} =>
+          if (DebugConsole.slice_reconstruction_logging^) {
+            let reconstruction =
+              Language.SliceReconstruct.reconstruct(omitted, root_exp)
+              |> ExpToSegment.exp_to_segment(
+                   ~settings=ExpToSegment.Settings.editable(~inline=true),
+                   _,
+                 )
+              |> Printer.of_segment(~holes="?", _);
+            print_endline(
+              "SLICE "
+              ++ (direction == `Syn ? "syn" : "ana")
+              ++ " reconstruction: "
+              ++ reconstruction,
+            );
+          };
+          Some(Id.Set.diff(omitted, protected_ids(~info_map, ci)));
         };
-        Some(Id.Set.diff(omitted, protected_ids(~info_map, ci)));
       };
     };
 
@@ -881,21 +884,44 @@ module ProgramFolds = {
     go([], [], [], seg);
   };
 
-  let folded_suffix_start = (groups: list(Segment.t)): int => {
+  let rec deep_ids = (seg: Segment.t): list(Id.t) =>
+    List.concat_map(
+      (piece: Piece.t) =>
+        switch (piece) {
+        | Tile(t) => [
+            Piece.id(piece),
+            ...deep_ids(List.concat(t.children)),
+          ]
+        | Projector(p) => [Piece.id(piece), ...deep_ids([p.syntax])]
+        | Grout(_)
+        | Secondary(_) => [Piece.id(piece)]
+        },
+      seg,
+    );
+
+  let folded_suffix_start = (~keep: Id.Set.t, groups: list(Segment.t)): int => {
     let total = List.length(groups);
+    let collapsible = group =>
+      group_is_folded(group)
+      && !List.exists(id => Id.Set.mem(id, keep), deep_ids(group));
     let rec go = (i, start) =>
       switch (i) {
       | _ when i < 0 => start
-      | _ => List.nth(groups, i) |> group_is_folded ? go(i - 1, i) : start
+      | _ => List.nth(groups, i) |> collapsible ? go(i - 1, i) : start
       };
     go(total - 1, total);
   };
 
   let fold_tail_groups =
-      (~sort: Sort.t, starts_group: Piece.t => bool, seg: Segment.t)
+      (
+        ~keep: Id.Set.t,
+        ~sort: Sort.t,
+        starts_group: Piece.t => bool,
+        seg: Segment.t,
+      )
       : Segment.t => {
     let (prefix, groups) = split_into_groups(starts_group, seg);
-    let start = folded_suffix_start(groups);
+    let start = folded_suffix_start(~keep, groups);
     if (List.length(groups) - start < 2) {
       seg;
     } else {
@@ -935,14 +961,18 @@ module ProgramFolds = {
     };
   };
 
-  let fold_tails_piece = (piece: Piece.t): Segment.t =>
+  let fold_tails_piece = (~keep: Id.Set.t, piece: Piece.t): Segment.t =>
     switch (piece) {
     | Piece.Tile(t) when t.label == ["case", "end"] => [
         Piece.Tile({
           ...t,
           children:
             List.map(
-              fold_tail_groups(~sort=Sort.Rul, has_label(["|", "=>"])),
+              fold_tail_groups(
+                ~keep,
+                ~sort=Sort.Rul,
+                has_label(["|", "=>"]),
+              ),
               t.children,
             ),
         }),
@@ -952,7 +982,7 @@ module ProgramFolds = {
           ...t,
           children:
             List.map(
-              fold_tail_groups(~sort=Sort.Exp, has_label([","])),
+              fold_tail_groups(~keep, ~sort=Sort.Exp, has_label([","])),
               t.children,
             ),
         }),
@@ -960,10 +990,12 @@ module ProgramFolds = {
     | _ => [piece]
     };
 
-  let fold_tails = (zipper: Zipper.t): Zipper.t =>
-    ZipperBase.MapPiece.go(fold_tails_piece, zipper);
+  let fold_tails = (~keep: Id.Set.t, zipper: Zipper.t): Zipper.t =>
+    ZipperBase.MapPiece.go(fold_tails_piece(~keep), zipper);
 
-  let apply_folds = (~omitted: Id.Set.t, model: CodeEditable.Model.t): result =>
+  let apply_folds =
+      (~keep=Id.Set.empty, ~omitted: Id.Set.t, model: CodeEditable.Model.t)
+      : result =>
     if (Id.Set.is_empty(omitted)) {
       {
         model,
@@ -1108,7 +1140,7 @@ module ProgramFolds = {
       let model =
         model
         |> with_zipper(
-             fold_tails(ZipperBase.MapPiece.go(add_piece, zipper)),
+             fold_tails(~keep, ZipperBase.MapPiece.go(add_piece, zipper)),
              _,
            );
       {
@@ -1151,7 +1183,14 @@ module ProgramFolds = {
             ~fallback_ci,
             cursor_inspector,
           );
-        apply_folds(~omitted=ids, model);
+        let keep =
+          switch (
+            TypeSlicing.anchor_info(~info_map, ~fallback_ci, cursor_inspector)
+          ) {
+          | Some(ci) => Id.Set.singleton(Info.id_of(ci))
+          | None => Id.Set.empty
+          };
+        apply_folds(~keep, ~omitted=ids, model);
       | None => {
           model,
           changed: false,
