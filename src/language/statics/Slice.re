@@ -56,7 +56,8 @@ let slice =
   | Info.InfoExp({ctx, ty, ana, elab_syn_ty, _}) =>
     let asks = (actual: Typ.t) =>
       Typ.is_askable(ctx, actual, query)
-      || Typ.is_askable(ctx, Typ.weak_head_normalize(ctx, actual), query);
+      || Typ.is_askable(ctx, Typ.weak_head_normalize(ctx, actual), query)
+      || Typ.is_askable(ctx, SliceSyn.qualify_members(ctx, actual), query);
     let askable = (actual: Typ.t) => !Typ.is_gap(actual) && asks(actual);
     if (!asks(ty) && !List.exists(askable, [elab_syn_ty, ana])) {
       raise(Incompatible_query(query));

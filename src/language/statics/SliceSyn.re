@@ -461,11 +461,46 @@ let rec align_vars =
   };
 };
 
+let rec module_of = (ty: Typ.t): option(Typ.t) =>
+  switch (Typ.term_of(ty)) {
+  | Parens(inner) => module_of(inner)
+  | TypParamAp(head, _) => module_of(head)
+  | ProdProjection(m, _) => Some(m)
+  | _ => None
+  };
+
+let qualify_members = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
+  switch (module_of(ty)) {
+  | None => ty
+  | Some(m) =>
+    let member = name =>
+      (ProdProjection(m, Typ.temp(Label(name))): Typ.term) |> Typ.temp;
+    let resolves = name =>
+      !
+        Typ.fast_equal(
+          Typ.weak_head_normalize(ctx, member(name)),
+          member(name),
+        );
+    Typ.map_term(
+      ~f_typ=
+        (continue, t: Typ.t) =>
+          switch (Typ.term_of(t)) {
+          | Var(name)
+              when Ctx.lookup_alias(ctx, name) == None && resolves(name) =>
+            member(name)
+          | _ => continue(t)
+          },
+      Typ.weak_head_normalize(ctx, ty),
+    );
+  };
+
 let instantiated_overlap =
     (ctx: Ctx.t, demand: Typ.t, occurrence: Typ.t, definition: Typ.t): Typ.t =>
   switch (Typ.term_of(definition)) {
   | TypFun(_) =>
-    let unfolded = SliceQuery.whnf(ctx, occurrence);
+    let unfolded =
+      module_of(occurrence) == None
+        ? SliceQuery.whnf(ctx, occurrence) : qualify_members(ctx, occurrence);
     let abstract = name =>
       switch (Ctx.lookup_tvar(ctx, name)) {
       | Some(Abstract) => true
@@ -566,7 +601,7 @@ let qualified_name = (ty: Typ.t): option(string) =>
 let qualified_definition = (ctx: Ctx.t, ty: Typ.t): option(Typ.t) =>
   switch (Typ.term_of(Typ.weak_head_normalize(ctx, ty))) {
   | Unknown(_) => None
-  | _ => Some(Typ.weak_head_normalize(ctx, ty))
+  | _ => Some(qualify_members(ctx, ty))
   };
 
 let module_members = (gamma: Ctx.t, m: string): (Ctx.t, list(string)) => {
