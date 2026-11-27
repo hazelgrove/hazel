@@ -2164,6 +2164,12 @@ and discharge = (env: env, e: Exp.t, child: Exp.t, inner: t): t => {
     };
   };
   switch (Exp.term_of(e)) {
+  | Parens(body)
+      when is_child(body) && Id.Set.mem(Exp.rep_id(body), inner.omitted) => {
+      ...base,
+      kept: inner.kept,
+      omitted: union(base.omitted, omit_exp(e)),
+    }
   | Let(p, def, body) when is_child(body) =>
     let ps = slice_pat(env, p, ~query=gap, ~demands=inner.gamma);
     let d = syn(env, def, SliceQuery.residual(ctx, ps.phi, ps.supplied));
