@@ -650,7 +650,8 @@ let run_program = (spec: Js.Unsafe.any): Js.Unsafe.any => {
    function of one argument, $R, and runtime, the source of the object to
    pass as $R. new Function("$R", js)(eval("(" + runtime + ")")) is then
    the program's value in hazel-jit's shapes (HazelJit.re says them: a list
-   is null or {$h, $t}, a constructor {$c, $v}, a tuple whose every entry is
+   is null, a cell {$h, $t} or a segment {$a, $i} of an array (^ticket(909)),
+   a constructor {$c, $v}, a tuple whose every entry is
    labeled a plain object by its labels, any other tuple an array with its
    labels as keys too). A page can keep the two strings in a file and skip
    Hazel altogether, as hazeljs-examples' compiled.js files do.
@@ -1253,8 +1254,24 @@ module Direct = {
      for an empty list), and never passed them again */
   let $work = 0;
   const MEMO_MIN = 16;
-  const $Lin = (v, f) => { if (!Array.isArray(v)) fail(); $work += v.length; let r = null; for (let i = v.length - 1; i >= 0; i--) r = { $h: f(v[i]), $t: r }; return r; };
-  const $Lout = (v, f) => { const a = []; for (let p = v; p !== null; p = p.$t) { if (typeof p !== "object" || !("$h" in p)) fail(); a.push(f(p.$h)); } $work += a.length; return a; };
+  /* (^ticket(909)) A page's array goes in as a segment {$a, $i} of an array, never as cells: of the page's own array when
+     every element crosses as itself (a number, a string, a boolean, a record of plain values: checked, not copied), so
+     nothing is made but the segment; else of one array of the converted elements. A list comes out as an array: a
+     segment from 0 whose elements cross as themselves is its own array, given as it is (the rule for a page: neither
+     side changes it); cells, or cells ending in a segment, are read into a new one. Only a conversion that copied counts
+     toward the memo below, so a page that makes its arrays fresh each call does not pay to link them. */
+  const $Lin = (v, f) => { if (!Array.isArray(v)) fail(); const n = v.length; if (n === 0) return null;
+    let a = null; for (let i = 0; i < n; i++) { const x = v[i], y = f(x); if (a !== null) a.push(y); else if (y !== x) { a = v.slice(0, i); a.push(y); } }
+    if (a !== null) $work += n; return { $a: a === null ? v : a, $i: 0 }; };
+  const $Lout = (v, f) => { if (v === null) return [];
+    if (typeof v !== "object") fail();
+    if (v.$a !== undefined && v.$i === 0) { const s = v.$a, n = s.length; let a = null;
+      for (let i = 0; i < n; i++) { const x = s[i], y = f(x); if (a !== null) a.push(y); else if (y !== x) { a = s.slice(0, i); a.push(y); } }
+      if (a !== null) $work += n; return a === null ? s : a; }
+    const a = []; for (let p = v; p !== null;) { if (typeof p !== "object") fail();
+      if (p.$a !== undefined) { for (let i = p.$i; i < p.$a.length; i++) a.push(f(p.$a[i])); break; }
+      if (!("$h" in p)) fail(); a.push(f(p.$h)); p = p.$t; }
+    $work += a.length; return a; };
   /* (^ticket(795), ^report(63) #runs) a type's memo as links on the objects themselves, not two WeakMaps: on the games'
      own runs the WeakMaps' lookups and inserts, and the collector's work for them, were most of the jit's crossing
      (Mahjong solitaire's run: 15.4 ms through the jit with WeakMaps, 6.1 ms with links, 6.4 ms ahead of time). A page's
