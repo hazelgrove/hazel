@@ -708,7 +708,7 @@ let diff_js: Lazy.t(Js.Unsafe.any) =
      the segment from $i + 1, and the same array from the same index is the same list */
   var isList = function (x) { return Object.hasOwn(x, "$h"); };
   var H = function (x) { return x.$h; };
-  var T = function (x) { return x.$a === undefined ? x.$n : (x.$i + 1 < x.$a.length ? {$h: x.$a[x.$i + 1], $n: undefined, $a: x.$a, $i: x.$i + 1} : null); };
+  var T = function (x) { return x.$a === undefined || x.$n !== undefined ? x.$n : (x.$i + 1 < x.$a.length ? {$h: x.$a[x.$i + 1], $n: undefined, $a: x.$a, $i: x.$i + 1} : null); };   // (a segment's tail as the walk made it, if it has: the same list, the same object)
   var same = function (x, y) { return x === y || (x !== null && y !== null && x.$a !== undefined && x.$a === y.$a && x.$i === y.$i); };
   if (isList(a)) {
     if (!isList(b)) return {n: b};
