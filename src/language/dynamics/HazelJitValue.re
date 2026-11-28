@@ -291,6 +291,7 @@ let rec to_js = (v: Exp.t): Js.Unsafe.any =>
     Js.Unsafe.obj([|
       ("$a", inject(Js.array(Array.of_list(List.map(vs, ~f=to_js))))),
       ("$i", inject(Js.number_of_float(0.))),
+      ("$n", inject(Js.undefined)),
     |])
   | Cons(h, t) => cons(to_js(h), to_js(t))
   | Tuple(vs) => tuple(vs)
@@ -705,7 +706,7 @@ let diff_js: Lazy.t(Js.Unsafe.any) =
      segment from $i + 1, and the same array from the same index is the same list */
   var isList = function (x) { return Object.hasOwn(x, "$h") || Object.hasOwn(x, "$a"); };
   var H = function (x) { return x.$a === undefined ? x.$h : x.$a[x.$i]; };
-  var T = function (x) { return x.$a === undefined ? x.$t : (x.$i + 1 < x.$a.length ? {$a: x.$a, $i: x.$i + 1} : null); };
+  var T = function (x) { return x.$a === undefined ? x.$t : (x.$i + 1 < x.$a.length ? {$a: x.$a, $i: x.$i + 1, $n: undefined} : null); };
   var same = function (x, y) { return x === y || (x !== null && y !== null && x.$a !== undefined && x.$a === y.$a && x.$i === y.$i); };
   if (isList(a)) {
     if (!isList(b)) return {n: b};

@@ -109,9 +109,14 @@ module Runtime = {
      cell, so :: stays O(1); a literal, a builtin's list and a page's array are segments, so no cells are made for them
      and a page's array crosses with no copy. A cell's tail is any list, a segment included. A pattern reads a list by hd
      and tl; a segment's tail is the segment from $i + 1 (a small object, where a cell's tail is already there). */
-  seg(a) { return a.length === 0 ? null : {$a: a, $i: 0}; },
+  seg(a) { return a.length === 0 ? null : {$a: a, $i: 0, $n: undefined}; },
   hd(l) { return l.$a === undefined ? l.$h : l.$a[l.$i]; },
-  tl(l) { if (l.$a === undefined) return l.$t; const j = l.$i + 1; return j < l.$a.length ? {$a: l.$a, $i: j} : null; },
+  tl(l) { return l.$a === undefined ? l.$t : this.tls(l); },
+  /* a segment's tail, made once and kept ($n, undefined until then), so a list walked again makes nothing, as cells do:
+     a segment is a list of cells made as it is walked. Every segment has $n from the start, so all have one shape; one
+     a page froze (Hazel.development) is not kept, and its tail is made each time */
+  tls(l) { let t = l.$n; if (t === undefined) { const j = l.$i + 1; t = j < l.$a.length ? {$a: l.$a, $i: j, $n: undefined} : null;
+      if (Object.isExtensible(l)) l.$n = t; } return t; },
   /* a list's elements as an array, to read and never to change: a segment from 0, by itself, is its own array */
   arr(l) { const xs = []; for (let p = l; p !== null;) { if (p.$a !== undefined) { if (p.$i === 0 && xs.length === 0) return p.$a;
       for (let i = p.$i; i < p.$a.length; i++) xs.push(p.$a[i]); return xs; } xs.push(p.$h); p = p.$t; } return xs; },
@@ -323,7 +328,7 @@ module Runtime = {
       return g.slice(i, i + n).join(""); },
     /* a literal separator; the empty one splits into graphemes */
     string_split: ([sep, s]) => { const p = sep === "" ? Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(s), x => x.segment) : s.split(sep);
-      return p.length === 0 ? null : { $a: p, $i: 0 }; },   // (^ticket(909)) a segment
+      return p.length === 0 ? null : { $a: p, $i: 0, $n: undefined }; },   // (^ticket(909)) a segment
     string_uppercase: s => s.toUpperCase(), string_lowercase: s => s.toLowerCase(),
     string_trim: s => s.trim(),
     /* (^ticket(761), the sweep's most frequent missing builtins) as HazelString has them: a pattern a JS RegExp with the
@@ -370,7 +375,7 @@ module Runtime = {
       const stuck = () => { const e = new Error("hazel-jit: indeterminate: to_lvs"); e.$indet = "to_lvs"; throw e; };
       // (^ticket(847)) a record: its keys in order, each entry a record (label, value) too
       if (t !== null && typeof t === "object" && !Array.isArray(t)) { const es = Object.keys(t).map(k => ({ label: k.length > 1 && k[0] === "$" ? k.slice(1) : k, value: t[k] }));
-        return es.length === 0 ? null : { $a: es, $i: 0 }; }   // (^ticket(909)) a segment
+        return es.length === 0 ? null : { $a: es, $i: 0, $n: undefined }; }   // (^ticket(909)) a segment
       if (!Array.isArray(t)) stuck();
       const ls = t.map(() => null);
       for (const k of Object.keys(t)) { if (/^[0-9]+$/.test(k)) continue; const i = ls.findIndex((x, j) => x === null && t[j] === t[k]); if (i >= 0) ls[i] = k; }
@@ -378,7 +383,7 @@ module Runtime = {
       const es = [];
       for (let i = 0; i < t.length; i++) { const k = ls[i], name = k.length > 1 && k[0] === "$" ? k.slice(1) : k;
         es.push({ label: name, value: t[i] }); }
-      return es.length === 0 ? null : { $a: es, $i: 0 }; },   // (^ticket(909)) a segment
+      return es.length === 0 ? null : { $a: es, $i: 0, $n: undefined }; },   // (^ticket(909)) a segment
     omit_labels: ([t, ...ls]) => { const drop = new Set(ls.map(({ lab }) => lab)), vs = [], out = [];
       // (^ticket(847)) a record's labels are its keys; what is left, every entry labeled, is a record again
       if (t !== null && typeof t === "object" && !Array.isArray(t)) { const o = {}; let n = 0; for (const k of Object.keys(t)) if (!drop.has(k)) { o[k] = t[k]; n++; } return n ? o : []; }
@@ -837,6 +842,25 @@ let pat_is_nonlabel = (l: Pat.t): bool =>
 /* A pattern, matched against the JS value at the expression `v`: a JS test (true when it matches), and the assignments
    that bind its variables, each to a fresh variable of the scope, and the lexical environment with them. The test only
    reads `v`, so the bindings can come after it. */
+/* (^ticket(909)) a list's head and tail as a pattern reads them: in place when the list is a JS name (a cell's own fields,
+   a segment's element), else through the runtime; a segment's tail always through the runtime (tls), which keeps it */
+let list_hd = (v: string): string =>
+  is_js_name(v)
+    ? "("
+      ++ v
+      ++ ".$a === undefined ? "
+      ++ v
+      ++ ".$h : "
+      ++ v
+      ++ ".$a["
+      ++ v
+      ++ ".$i])"
+    : "$R.hd(" ++ v ++ ")";
+let list_tl = (v: string): string =>
+  is_js_name(v)
+    ? "(" ++ v ++ ".$a === undefined ? " ++ v ++ ".$t : $R.tls(" ++ v ++ "))"
+    : "$R.tl(" ++ v ++ ")";
+
 let rec pat =
         (
           st: state,
@@ -874,18 +898,18 @@ let rec pat =
       switch (ps) {
       | [] => (tests @ chk(v) @ [v ++ " === null"], binds, lex)
       | [p, ...rest] =>
-        /* (^ticket(909)) a head and a tail read through $R.hd and $R.tl, as a list is cells or a segment */
-        let (t, b, lex) = pat(st, scope, lex, p, "$R.hd(" ++ v ++ ")");
+        /* (^ticket(909)) a head and a tail read as a list is cells or a segment (list_hd, list_tl) */
+        let (t, b, lex) = pat(st, scope, lex, p, list_hd(v));
         go(
           rest,
-          "$R.tl(" ++ v ++ ")",
+          list_tl(v),
           (tests @ chk(v) @ [v ++ " !== null"] @ t, binds @ b, lex),
         );
       };
     go(ps, v, ([], [], lex));
   | Cons(ph, pt) =>
-    let (t1, b1, lex) = pat(st, scope, lex, ph, "$R.hd(" ++ v ++ ")");
-    let (t2, b2, lex) = pat(st, scope, lex, pt, "$R.tl(" ++ v ++ ")");
+    let (t1, b1, lex) = pat(st, scope, lex, ph, list_hd(v));
+    let (t2, b2, lex) = pat(st, scope, lex, pt, list_tl(v));
     (chk(v) @ [v ++ " !== null"] @ t1 @ t2, b1 @ b2, lex);
   | Tuple(ps) =>
     let (tests, binds, lex, _, positional) =
