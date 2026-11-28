@@ -213,12 +213,7 @@ let elements = (v: Js.Unsafe.any): list(Js.Unsafe.any) => {
 /* ---- into JS */
 
 let cons = (h: Js.Unsafe.any, t: Js.Unsafe.any): Js.Unsafe.any =>
-  Js.Unsafe.obj([|
-    ("$h", h),
-    ("$n", t),
-    ("$a", inject(Js.undefined)),
-    ("$i", inject(Js.number_of_float(0.))),
-  |]);
+  Js.Unsafe.obj([|("$h", h), ("$n", t)|]);
 
 /* (^ticket(769); Matthew, 2026-11-25: "arguments with holes. JIT code with holes.") What compiled code cannot hold (a
    hole, an indeterminate term such as ? + 1, a function of the interpreter's) crosses as an opaque object, {$opaque: k},

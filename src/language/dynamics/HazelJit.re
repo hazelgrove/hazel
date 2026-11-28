@@ -14,8 +14,8 @@
                             in the type's order
      another tuple          a JS array of its components; a labeled component is also a property of the array, by its
                             label, and the labels are under $R.L (Symbol.for("hazel-jit.labels"))
-     a list                (^ticket(909)) null for [], or a node of one shape, {$h, $n, $a, $i}: a cell {$h: x, $n: rest,
-                            $a: undefined, $i: 0} for a cons, so :: is O(1), or a segment {$h: $a[$i], $n, $a, $i}:
+     a list                (^ticket(909)) null for [], or a node: a cell {$h: x, $n: rest} for a cons, so :: is O(1), or a
+                            segment {$h: $a[$i], $n, $a, $i}, its head and tail where a cell has them:
                             the elements of the JS array $a from index $i on, never empty, shared and never changed; a
                             list literal, a builtin's list and a page's array are segments, made with no cells
      a constructor          {$c: name} or {$c: name, $v: payload}
@@ -105,9 +105,9 @@ let no_type_hole = (t: Typ.t): unit => {
 /* What a compiled term needs at run time, passed to the compiled function as $R (Runtime.source is its JS text). */
 module Runtime = {
   let source = {|{
-  /* (^ticket(909), ^report(71); the hybrid of ^report(54) and hazel-jit-lists, again) A list is null or a node, every node of
-     one shape, {$h, $n, $a, $i}, so a match sees one shape: a cell, {$h: x, $n: rest, $a: undefined, $i: 0}, made by ::, so
-     :: stays O(1); or a segment, the elements of the array $a from index $i on (never empty, shared, never changed), its
+  /* (^ticket(909), ^report(71); the hybrid of ^report(54) and hazel-jit-lists, again) A list is null or a node, its head in $h
+     and its tail in $n, first in every node, so a match reads both alike: a cell, {$h: x, $n: rest}, two fields as before,
+     made by ::, so :: stays O(1) and small; or a segment, {$h, $n, $a, $i}, the elements of the array $a from index $i on (never empty, shared, never changed), its
      head $h = $a[$i] set when it is made and its tail $n undefined until first read, then kept, so a segment is a list of
      cells made as it is walked and a list walked again makes nothing. A literal, a builtin's list and a page's array are
      segments, so no cells are made for them and a page's array crosses with no copy. A head is $h, always; a tail is $n,
@@ -117,7 +117,7 @@ module Runtime = {
   tl(l) { const t = l.$n; return t !== undefined ? t : this.tls(l); },
   tls(l) { const j = l.$i + 1, t = j < l.$a.length ? {$h: l.$a[j], $n: undefined, $a: l.$a, $i: j} : null;
     if (Object.isExtensible(l)) l.$n = t; return t; },
-  cons(h, t) { return {$h: h, $n: t, $a: undefined, $i: 0}; },
+  cons(h, t) { return {$h: h, $n: t}; },
   /* a list's elements as an array, to read and never to change: a segment from 0, by itself, is its own array */
   arr(l) { const xs = []; for (let p = l; p !== null;) { if (p.$a !== undefined) { if (p.$i === 0 && xs.length === 0) return p.$a;
       for (let i = p.$i; i < p.$a.length; i++) xs.push(p.$a[i]); return xs; } xs.push(p.$h); p = p.$n; } return xs; },
@@ -125,7 +125,7 @@ module Runtime = {
   len(l) { let n = 0; for (let p = l; p !== null; p = p.$n) { if (p.$a !== undefined) return n + p.$a.length - p.$i; n++; } return n; },
   /* a @ b: a's elements as cells onto b, as before (O(a), whatever b is); b by itself when a is empty, a when b is */
   append(a, b) { if (a === null) return b; if (b === null) return a; const xs = this.arr(a);
-    let r = b; for (let i = xs.length - 1; i >= 0; i--) r = {$h: xs[i], $n: r, $a: undefined, $i: 0}; return r; },
+    let r = b; for (let i = xs.length - 1; i >= 0; i--) r = {$h: xs[i], $n: r}; return r; },
   /* (^ticket(909)) the list builtins a segment answers in one step or a JS loop, where a program calls them by name
      (HazelJit's Ap of a builtin not shadowed, unchecked): each as its Hazel definition in BuiltinsList has it, the same
      answers in the same order of calls; where that definition stops with error(...), the run stops here (indet), and the
@@ -1145,8 +1145,7 @@ and exp_inner =
   | ListLit([]) => "null"
   | ListLit(es) =>
     "$R.seg([" ++ String.concat(~sep=", ", List.map(es, ~f=go)) ++ "])"
-  | Cons(h, t) =>
-    "{$h: " ++ go(h) ++ ", $n: " ++ go(t) ++ ", $a: undefined, $i: 0}"
+  | Cons(h, t) => "{$h: " ++ go(h) ++ ", $n: " ++ go(t) ++ "}"
   | ListConcat(a, b) =>
     (checked^ ? "$R.appendc(" : "$R.append(")
     ++ go(a)
