@@ -650,7 +650,7 @@ let run_program = (spec: Js.Unsafe.any): Js.Unsafe.any => {
    function of one argument, $R, and runtime, the source of the object to
    pass as $R. new Function("$R", js)(eval("(" + runtime + ")")) is then
    the program's value in hazel-jit's shapes (HazelJit.re says them: a list
-   is null, a cell {$h, $t} or a segment {$a, $i} of an array (^ticket(909)),
+   is null, a cell {$h, $n} or a segment {$h, $n, $a, $i} of an array (^ticket(909)),
    a constructor {$c, $v}, a tuple whose every entry is
    labeled a plain object by its labels, any other tuple an array with its
    labels as keys too). A page can keep the two strings in a file and skip
