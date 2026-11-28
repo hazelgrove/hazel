@@ -1262,7 +1262,7 @@ module Direct = {
      toward the memo below, so a page that makes its arrays fresh each call does not pay to link them. */
   const $Lin = (v, f) => { if (!Array.isArray(v)) fail(); const n = v.length; if (n === 0) return null;
     let a = null; for (let i = 0; i < n; i++) { const x = v[i], y = f(x); if (a !== null) a.push(y); else if (y !== x) { a = v.slice(0, i); a.push(y); } }
-    if (a !== null) $work += n; return { $a: a === null ? v : a, $i: 0, $n: undefined }; };
+    if (a !== null) $work += n; const arr = a === null ? v : a; return { $h: arr[0], $n: undefined, $a: arr, $i: 0 }; };
   const $Lout = (v, f) => { if (v === null) return [];
     if (typeof v !== "object") fail();
     if (v.$a !== undefined && v.$i === 0) { const s = v.$a, n = s.length; let a = null;
@@ -1270,7 +1270,7 @@ module Direct = {
       if (a !== null) $work += n; return a === null ? s : a; }
     const a = []; for (let p = v; p !== null;) { if (typeof p !== "object") fail();
       if (p.$a !== undefined) { for (let i = p.$i; i < p.$a.length; i++) a.push(f(p.$a[i])); break; }
-      if (!("$h" in p)) fail(); a.push(f(p.$h)); p = p.$t; }
+      if (!("$h" in p)) fail(); a.push(f(p.$h)); p = p.$n; }
     $work += a.length; return a; };
   /* (^ticket(795), ^report(63) #runs) a type's memo as links on the objects themselves, not two WeakMaps: on the games'
      own runs the WeakMaps' lookups and inserts, and the collector's work for them, were most of the jit's crossing
