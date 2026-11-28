@@ -1262,7 +1262,7 @@ module Direct = {
      toward the memo below, so a page that makes its arrays fresh each call does not pay to link them. */
   const $Lin = (v, f) => { if (!Array.isArray(v)) fail(); const n = v.length; if (n === 0) return null;
     let a = null; for (let i = 0; i < n; i++) { const x = v[i], y = f(x); if (a !== null) a.push(y); else if (y !== x) { a = v.slice(0, i); a.push(y); } }
-    if (a !== null) $work += n; return { $a: a === null ? v : a, $i: 0 }; };
+    if (a !== null) $work += n; return { $a: a === null ? v : a, $i: 0, $n: undefined }; };
   const $Lout = (v, f) => { if (v === null) return [];
     if (typeof v !== "object") fail();
     if (v.$a !== undefined && v.$i === 0) { const s = v.$a, n = s.length; let a = null;
