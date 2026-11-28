@@ -115,7 +115,12 @@ module Runtime = {
   seg(a) { return a.length === 0 ? null : {$h: a[0], $n: undefined, $a: a, $i: 0}; },
   hd(l) { return l.$h; },
   tl(l) { const t = l.$n; return t !== undefined ? t : this.tls(l); },
-  tls(l) { const j = l.$i + 1, t = j < l.$a.length ? {$h: l.$a[j], $n: undefined, $a: l.$a, $i: j} : null;
+  /* (^ticket(909), the games' bench: a walk of a fresh segment made a four-field segment at every step) a segment's tail, made
+     at its first read and kept: the next 16 elements as cells, two fields each, made in one loop, then a segment for the
+     rest; so a walk meets cells, and length and nth still skip the rest by its array */
+  tls(l) { const a = l.$a, j = l.$i + 1, n = a.length; let t = null;
+    if (j < n) { const e = j + 16 < n ? j + 16 : n; t = e < n ? {$h: a[e], $n: undefined, $a: a, $i: e} : null;
+      for (let k = e - 1; k >= j; k--) t = {$h: a[k], $n: t}; }
     if (Object.isExtensible(l)) l.$n = t; return t; },
   cons(h, t) { return {$h: h, $n: t}; },
   /* a list's elements as an array, to read and never to change: a segment from 0, by itself, is its own array */
