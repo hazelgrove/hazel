@@ -14,12 +14,13 @@
                             in the type's order
      another tuple          a JS array of its components; a labeled component is also a property of the array, by its
                             label, and the labels are under $R.L (Symbol.for("hazel-jit.labels"))
-     a list                (^ticket(909)) null for [], a cell {$h, $t} for a cons, so :: is O(1), or a segment {$a, $i}:
+     a list                (^ticket(909)) null for [], or a node of one shape, {$h, $n, $a, $i}: a cell {$h: x, $n: rest,
+                            $a: undefined, $i: 0} for a cons, so :: is O(1), or a segment {$h: $a[$i], $n, $a, $i}:
                             the elements of the JS array $a from index $i on, never empty, shared and never changed; a
                             list literal, a builtin's list and a page's array are segments, made with no cells
      a constructor          {$c: name} or {$c: name, $v: payload}
      (^ticket(847), decision 2) a record keeps a label beginning with $ under "$" ++ label (label_key), so no record has
-     the key $h, $t, $a, $i, $c or $v, and a cell, a segment or a constructor is told from a record by one key
+     the key $h, $n, $a, $i, $c or $v, and a list's node or a constructor is told from a record by one key
      a function             a JS function of one argument (a tuple argument is an array)
 
    The code is expressions all the way down: a let's (or a match's) bindings are assigned, in a comma expression, to
@@ -104,27 +105,27 @@ let no_type_hole = (t: Typ.t): unit => {
 /* What a compiled term needs at run time, passed to the compiled function as $R (Runtime.source is its JS text). */
 module Runtime = {
   let source = {|{
-  /* (^ticket(909), ^report(71); the hybrid of ^report(54) and hazel-jit-lists, again) A list is null, a cell {$h, $t}, or a
-     segment {$a, $i}, the elements of the array $a from index $i on: never empty, shared, never changed. x :: xs makes a
-     cell, so :: stays O(1); a literal, a builtin's list and a page's array are segments, so no cells are made for them
-     and a page's array crosses with no copy. A cell's tail is any list, a segment included. A pattern reads a list by hd
-     and tl; a segment's tail is the segment from $i + 1 (a small object, where a cell's tail is already there). */
-  seg(a) { return a.length === 0 ? null : {$a: a, $i: 0, $n: undefined}; },
-  hd(l) { return l.$a === undefined ? l.$h : l.$a[l.$i]; },
-  tl(l) { return l.$a === undefined ? l.$t : this.tls(l); },
-  /* a segment's tail, made once and kept ($n, undefined until then), so a list walked again makes nothing, as cells do:
-     a segment is a list of cells made as it is walked. Every segment has $n from the start, so all have one shape; one
-     a page froze (Hazel.development) is not kept, and its tail is made each time */
-  tls(l) { let t = l.$n; if (t === undefined) { const j = l.$i + 1; t = j < l.$a.length ? {$a: l.$a, $i: j, $n: undefined} : null;
-      if (Object.isExtensible(l)) l.$n = t; } return t; },
+  /* (^ticket(909), ^report(71); the hybrid of ^report(54) and hazel-jit-lists, again) A list is null or a node, every node of
+     one shape, {$h, $n, $a, $i}, so a match sees one shape: a cell, {$h: x, $n: rest, $a: undefined, $i: 0}, made by ::, so
+     :: stays O(1); or a segment, the elements of the array $a from index $i on (never empty, shared, never changed), its
+     head $h = $a[$i] set when it is made and its tail $n undefined until first read, then kept, so a segment is a list of
+     cells made as it is walked and a list walked again makes nothing. A literal, a builtin's list and a page's array are
+     segments, so no cells are made for them and a page's array crosses with no copy. A head is $h, always; a tail is $n,
+     or, for a segment not yet read, tls. */
+  seg(a) { return a.length === 0 ? null : {$h: a[0], $n: undefined, $a: a, $i: 0}; },
+  hd(l) { return l.$h; },
+  tl(l) { const t = l.$n; return t !== undefined ? t : this.tls(l); },
+  tls(l) { const j = l.$i + 1, t = j < l.$a.length ? {$h: l.$a[j], $n: undefined, $a: l.$a, $i: j} : null;
+    if (Object.isExtensible(l)) l.$n = t; return t; },
+  cons(h, t) { return {$h: h, $n: t, $a: undefined, $i: 0}; },
   /* a list's elements as an array, to read and never to change: a segment from 0, by itself, is its own array */
   arr(l) { const xs = []; for (let p = l; p !== null;) { if (p.$a !== undefined) { if (p.$i === 0 && xs.length === 0) return p.$a;
-      for (let i = p.$i; i < p.$a.length; i++) xs.push(p.$a[i]); return xs; } xs.push(p.$h); p = p.$t; } return xs; },
+      for (let i = p.$i; i < p.$a.length; i++) xs.push(p.$a[i]); return xs; } xs.push(p.$h); p = p.$n; } return xs; },
   /* a list's length: its cells counted, then its segment's at once */
-  len(l) { let n = 0; for (let p = l; p !== null; p = p.$t) { if (p.$a !== undefined) return n + p.$a.length - p.$i; n++; } return n; },
+  len(l) { let n = 0; for (let p = l; p !== null; p = p.$n) { if (p.$a !== undefined) return n + p.$a.length - p.$i; n++; } return n; },
   /* a @ b: a's elements as cells onto b, as before (O(a), whatever b is); b by itself when a is empty, a when b is */
   append(a, b) { if (a === null) return b; if (b === null) return a; const xs = this.arr(a);
-    let r = b; for (let i = xs.length - 1; i >= 0; i--) r = {$h: xs[i], $t: r}; return r; },
+    let r = b; for (let i = xs.length - 1; i >= 0; i--) r = {$h: xs[i], $n: r, $a: undefined, $i: 0}; return r; },
   /* (^ticket(909)) the list builtins a segment answers in one step or a JS loop, where a program calls them by name
      (HazelJit's Ap of a builtin not shadowed, unchecked): each as its Hazel definition in BuiltinsList has it, the same
      answers in the same order of calls; where that definition stops with error(...), the run stops here (indet), and the
@@ -132,7 +133,7 @@ module Runtime = {
   ln_length(l) { return this.len(l); },
   ln_nth(l, n) { let k = n; for (let p = l; p !== null;) { if (typeof k !== "number" || k < 0) break;
       if (p.$a !== undefined) { const j = p.$i + k; if (j < p.$a.length) return p.$a[j]; break; }
-      if (k === 0) return p.$h; k--; p = p.$t; }
+      if (k === 0) return p.$h; k--; p = p.$n; }
     this.indet("nth: index out of bounds"); },
   ln_map(l, f) { const xs = this.arr(l), out = new Array(xs.length); for (let i = 0; i < xs.length; i++) out[i] = f(xs[i]); return this.seg(out); },
   ln_filter(l, f) { const xs = this.arr(l), out = []; for (let i = 0; i < xs.length; i++) if (f(xs[i])) out.push(xs[i]); return this.seg(out); },
@@ -146,9 +147,9 @@ module Runtime = {
      an array as before (its labels as properties, and under L) */
   tup(vs, ls) { if (ls.length > 0 && ls.every(l => l !== null)) { const o = {}; for (let i = 0; i < ls.length; i++) o[ls[i]] = vs[i]; return o; }
     for (let i = 0; i < ls.length; i++) if (ls[i] !== null) vs[ls[i]] = vs[i]; vs[this.L] = ls; return vs; },
-  /* (^ticket(847)) a record: a plain object that is not a list's cell ($t) nor a constructor ($c), keys no record has
+  /* (^ticket(847)) a record: a plain object that is not a list's node ($h) nor a constructor ($c), keys no record has
      (decision 2 of ^report(54) #records-decide; Matthew, 2026-11-24: "Yes, take the leans") */
-  isrec(t) { return t !== null && typeof t === "object" && !Array.isArray(t) && !("$t" in t) && !("$a" in t) && !("$c" in t) && !("$opaque" in t); },
+  isrec(t) { return t !== null && typeof t === "object" && !Array.isArray(t) && !("$h" in t) && !("$c" in t) && !("$opaque" in t); },
   /* (^ticket(851)) a pattern by position, (a, b), met a tuple with a label at one of those positions: the statics label
      such a pattern when the matched type is labeled, so this is a type they did not know, and the interpreter binds the
      labeled entry itself (x = 5, not 5), where compiled code would read the component; so the run is the interpreter's */
@@ -160,7 +161,7 @@ module Runtime = {
     if (Array.isArray(t)) return t[k];
     if (t === null) return null;
     if (typeof t === "object" && Object.prototype.hasOwnProperty.call(t, k)) return t[k];   // (^ticket(847)) a record's field
-    if (typeof t === "object" && ("$t" in t || "$a" in t)) return this.seg(this.arr(t).map(x => this.dot(x, k)));   // (^ticket(909)) cells or a segment
+    if (typeof t === "object" && "$h" in t) return this.seg(this.arr(t).map(x => this.dot(x, k)));   // (^ticket(909)) a list
     this.indet("a projection by " + k);
   },
   /* (^ticket(761)) a tuple's labels by index, null where unlabeled, read as HazelJitValue.of_tuple reads them: each
@@ -199,7 +200,7 @@ module Runtime = {
     if (this.isrec(a)) { if (!this.isrec(b)) return false; const ka = Object.keys(a); if (ka.length !== Object.keys(b).length) return false;   // (^ticket(847))
       for (const k of ka) if (!Object.prototype.hasOwnProperty.call(b, k) || !this.eq(a[k], b[k])) return false; return true; }
     if ("$c" in a) return ("$c" in b) && a.$c === b.$c && this.eq(a.$v, b.$v);
-    if (!("$t" in b || "$a" in b)) return false;   // (^ticket(909)) two lists, each cells or a segment or both
+    if (!("$h" in b)) return false;   // (^ticket(909)) two lists, each cells or a segment or both
     const xs = this.arr(a), ys = this.arr(b);
     if (xs.length !== ys.length) return false;
     for (let i = 0; i < xs.length; i++) if (!this.eq(xs[i], ys[i])) return false;
@@ -216,13 +217,13 @@ module Runtime = {
   no(x) { this.op(x); return true; },
   deep(x) { for (;;) { if (x === null || typeof x !== "object") return;
       if (x.$opaque !== undefined) this.indet("a hole, opened");
-      if ("$t" in x && "$h" in x) { this.deep(x.$h); x = x.$t; continue; }
-      if (x.$a !== undefined) { for (let i = x.$i; i < x.$a.length; i++) this.deep(x.$a[i]); return; }   // (^ticket(909)) a segment's elements
+      if ("$h" in x) { if (x.$a !== undefined) { for (let i = x.$i; i < x.$a.length; i++) this.deep(x.$a[i]); return; }   // (^ticket(909)) a segment's elements
+        this.deep(x.$h); x = x.$n; continue; }
       if (Array.isArray(x)) { for (const y of x) this.deep(y); return; }
       for (const k in x) this.deep(x[k]); return; } },
   dp(x) { this.deep(x); return x; },
   eqc(a, b) { this.deep(a); this.deep(b); return this.eq(a, b); },
-  appendc(a, b) { for (let p = this.op(a); p !== null && p.$a === undefined; p = this.op(p.$t)) {} return this.append(a, b); },
+  appendc(a, b) { for (let p = this.op(a); p !== null && p.$a === undefined; p = this.op(p.$n)) {} return this.append(a, b); },
   bc(name) { const c = this.bcs || (this.bcs = {}); return c[name] || (c[name] = (...xs) => this.b[name](...xs.map(x => this.dp(x)))); },
   /* (^ticket(769), step 2) a hole in compiled code: one frozen opaque value for its site (HazelJit.hole_site) */
   hole(k) { const h = this.hs || (this.hs = new Map()); let o = h.get(k); if (o === undefined) { o = Object.freeze({$opaque: k}); h.set(k, o); } return o; },
@@ -299,9 +300,9 @@ module Runtime = {
           if (x.$c === "SpliceRef" && Array.isArray(x.$v) && x.$v[0] === id) return x.$v[1];
           return "$v" in x ? find(x.$v) : undefined;
         }
-        if ("$t" in x || "$a" in x) for (let p = x; p !== null;) {   // (^ticket(909)) cells, then perhaps a segment
+        if ("$h" in x) for (let p = x; p !== null;) {   // (^ticket(909)) cells, then perhaps a segment
           if (p.$a !== undefined) { for (let i = p.$i; i < p.$a.length; i++) { const r = find(p.$a[i]); if (r !== undefined) return r; } break; }
-          const r = find(p.$h); if (r !== undefined) return r; p = p.$t; }
+          const r = find(p.$h); if (r !== undefined) return r; p = p.$n; }
         return undefined;
       };
       const r = find(model);
@@ -328,7 +329,7 @@ module Runtime = {
       return g.slice(i, i + n).join(""); },
     /* a literal separator; the empty one splits into graphemes */
     string_split: ([sep, s]) => { const p = sep === "" ? Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(s), x => x.segment) : s.split(sep);
-      return p.length === 0 ? null : { $a: p, $i: 0, $n: undefined }; },   // (^ticket(909)) a segment
+      return p.length === 0 ? null : { $h: p[0], $n: undefined, $a: p, $i: 0 }; },   // (^ticket(909)) a segment
     string_uppercase: s => s.toUpperCase(), string_lowercase: s => s.toLowerCase(),
     string_trim: s => s.trim(),
     /* (^ticket(761), the sweep's most frequent missing builtins) as HazelString has them: a pattern a JS RegExp with the
@@ -344,7 +345,7 @@ module Runtime = {
       if (m.index <= 0) return 0;
       let acc = 0; for (let i = 0; i < n; i++) { acc += g[i].length; if (acc > m.index) return i; } return n;
     },
-    string_join: ([sep, xs]) => { const a = []; for (let p = xs; p !== null;) { if (p.$a !== undefined) { for (let i = p.$i; i < p.$a.length; i++) a.push(p.$a[i]); break; } a.push(p.$h); p = p.$t; } return a.join(sep); },
+    string_join: ([sep, xs]) => { const a = []; for (let p = xs; p !== null;) { if (p.$a !== undefined) { for (let i = p.$i; i < p.$a.length; i++) a.push(p.$a[i]); break; } a.push(p.$h); p = p.$n; } return a.join(sep); },
     string_escaped: s => {
       let out = "";
       for (const c of s) {
@@ -356,7 +357,7 @@ module Runtime = {
     },
     string_capitalize: s => { const g = (t => Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(t), x => x.segment))(s); return g.length ? g[0].toUpperCase() + g.slice(1).join("") : s; },
     string_uncapitalize: s => { const g = (t => Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(t), x => x.segment))(s); return g.length ? g[0].toLowerCase() + g.slice(1).join("") : s; },
-    omit_all_labels: t => Array.isArray(t) ? Array.from(t) : t !== null && typeof t === "object" && !("$t" in t) && !("$a" in t) && !("$c" in t) ? Object.values(t) : t,
+    omit_all_labels: t => Array.isArray(t) ? Array.from(t) : t !== null && typeof t === "object" && !("$h" in t) && !("$c" in t) ? Object.values(t) : t,
     /* (^ticket(761)) BuiltinsTupleOperations' label builtins: a tuple, then label literals ({lab: name}); a label the
        tuple lacks stops the run (the interpreter's projection is stuck there), as an invalid operation's does */
     project_labels: ([t, ...ls]) => ls.map(({ lab }) => { if (t === null || typeof t !== "object" || !Object.prototype.hasOwnProperty.call(t, lab)) { const e = new Error("hazel-jit: indeterminate: a projection by " + lab); e.$indet = lab; throw e; } return t[lab]; }),
@@ -365,7 +366,7 @@ module Runtime = {
     /* (^ticket(761)) from_lvs: a list of (label = String, value = v), as a tuple with those labels, in order
        (BuiltinsTupleOperations); one entry is a tuple of one, none the empty tuple */
     from_lvs: l => { const vs = [], ks = [];
-      const es = []; for (let p = l; p !== null;) { if (p.$a !== undefined) { for (let i = p.$i; i < p.$a.length; i++) es.push(p.$a[i]); break; } es.push(p.$h); p = p.$t; }
+      const es = []; for (let p = l; p !== null;) { if (p.$a !== undefined) { for (let i = p.$i; i < p.$a.length; i++) es.push(p.$a[i]); break; } es.push(p.$h); p = p.$n; }
       for (const e of es) { const k = e.label; vs.push(e.value);
         ks.push(k === "length" || k === "__proto__" || k[0] === "$" ? "$" + k : k); }
       if (ks.length) { const o = {}; ks.forEach((k, i) => { o[k] = vs[i]; }); return o; } return vs; },   // (^ticket(847)) every entry labeled: a record
@@ -375,7 +376,7 @@ module Runtime = {
       const stuck = () => { const e = new Error("hazel-jit: indeterminate: to_lvs"); e.$indet = "to_lvs"; throw e; };
       // (^ticket(847)) a record: its keys in order, each entry a record (label, value) too
       if (t !== null && typeof t === "object" && !Array.isArray(t)) { const es = Object.keys(t).map(k => ({ label: k.length > 1 && k[0] === "$" ? k.slice(1) : k, value: t[k] }));
-        return es.length === 0 ? null : { $a: es, $i: 0, $n: undefined }; }   // (^ticket(909)) a segment
+        return es.length === 0 ? null : { $h: es[0], $n: undefined, $a: es, $i: 0 }; }   // (^ticket(909)) a segment
       if (!Array.isArray(t)) stuck();
       const ls = t.map(() => null);
       for (const k of Object.keys(t)) { if (/^[0-9]+$/.test(k)) continue; const i = ls.findIndex((x, j) => x === null && t[j] === t[k]); if (i >= 0) ls[i] = k; }
@@ -383,7 +384,7 @@ module Runtime = {
       const es = [];
       for (let i = 0; i < t.length; i++) { const k = ls[i], name = k.length > 1 && k[0] === "$" ? k.slice(1) : k;
         es.push({ label: name, value: t[i] }); }
-      return es.length === 0 ? null : { $a: es, $i: 0, $n: undefined }; },   // (^ticket(909)) a segment
+      return es.length === 0 ? null : { $h: es[0], $n: undefined, $a: es, $i: 0 }; },   // (^ticket(909)) a segment
     omit_labels: ([t, ...ls]) => { const drop = new Set(ls.map(({ lab }) => lab)), vs = [], out = [];
       // (^ticket(847)) a record's labels are its keys; what is left, every entry labeled, is a record again
       if (t !== null && typeof t === "object" && !Array.isArray(t)) { const o = {}; let n = 0; for (const k of Object.keys(t)) if (!drop.has(k)) { o[k] = t[k]; n++; } return n ? o : []; }
@@ -842,23 +843,14 @@ let pat_is_nonlabel = (l: Pat.t): bool =>
 /* A pattern, matched against the JS value at the expression `v`: a JS test (true when it matches), and the assignments
    that bind its variables, each to a fresh variable of the scope, and the lexical environment with them. The test only
    reads `v`, so the bindings can come after it. */
-/* (^ticket(909)) a list's head and tail as a pattern reads them: in place when the list is a JS name (a cell's own fields,
-   a segment's element), else through the runtime; a segment's tail always through the runtime (tls), which keeps it */
+/* (^ticket(909)) a list's head and tail as a pattern reads them: every node has its head in $h, and its tail in $n once
+   made (a cell's always; a segment's after its first read, tls); in place when the list is a JS name, else through the
+   runtime */
 let list_hd = (v: string): string =>
-  is_js_name(v)
-    ? "("
-      ++ v
-      ++ ".$a === undefined ? "
-      ++ v
-      ++ ".$h : "
-      ++ v
-      ++ ".$a["
-      ++ v
-      ++ ".$i])"
-    : "$R.hd(" ++ v ++ ")";
+  is_js_name(v) ? v ++ ".$h" : "$R.hd(" ++ v ++ ")";
 let list_tl = (v: string): string =>
   is_js_name(v)
-    ? "(" ++ v ++ ".$a === undefined ? " ++ v ++ ".$t : $R.tls(" ++ v ++ "))"
+    ? "(" ++ v ++ ".$n !== undefined ? " ++ v ++ ".$n : $R.tls(" ++ v ++ "))"
     : "$R.tl(" ++ v ++ ")";
 
 let rec pat =
@@ -1153,7 +1145,8 @@ and exp_inner =
   | ListLit([]) => "null"
   | ListLit(es) =>
     "$R.seg([" ++ String.concat(~sep=", ", List.map(es, ~f=go)) ++ "])"
-  | Cons(h, t) => "{$h: " ++ go(h) ++ ", $t: " ++ go(t) ++ "}"
+  | Cons(h, t) =>
+    "{$h: " ++ go(h) ++ ", $n: " ++ go(t) ++ ", $a: undefined, $i: 0}"
   | ListConcat(a, b) =>
     (checked^ ? "$R.appendc(" : "$R.append(")
     ++ go(a)
@@ -1241,7 +1234,7 @@ and exp_inner =
   /* (^ticket(847), on trial/847-records-objects; Matthew, 2026-11-24: "A, add direct reads") e.k read in place, a record's
      own property (or a labeled array's), one load the engine caches by the record's shape, where $R.dot read it by a key it
      is given, a load no cache can follow across every label a program reads. $R.dot stays for the rest, so the answer is
-     its answer: a list (null, a cell or a segment, whose $t or $a no record has: k is never one), each element's k, as a
+     its answer: a list (null, or a node, whose $h no record has: k is never one), each element's k, as a
      table's column; and anything that is not an object holding k, the interpreter's. A label Object.prototype also has (toString, say) is never read in place: a cell or a constructor
      would find the prototype's. A term that is not a JS name is held in a variable of the function's, to read it once. */
   | Dot(e1, l) =>
@@ -1282,7 +1275,7 @@ and exp_inner =
           ++ r
           ++ " !== undefined && "
           ++ v
-          ++ ".$t === undefined ? "
+          ++ ".$h === undefined ? "
           ++ r
           ++ " : $R.dot("
           ++ v

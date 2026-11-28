@@ -170,6 +170,8 @@ let rec agree = (e: Exp.t, js: Js.Unsafe.any): option(string) => {
           List.is_empty(vs)
             ? Js.Unsafe.inject(Js.null)
             : Js.Unsafe.obj([|
+                ("$h", List.hd_exn(vs)),
+                ("$n", Js.Unsafe.inject(Js.undefined)),
                 ("$a", Js.Unsafe.inject(Js.array(Array.of_list(vs)))),
                 ("$i", Js.Unsafe.inject(Js.number_of_float(0.))),
               |]),

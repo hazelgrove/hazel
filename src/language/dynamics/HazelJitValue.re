@@ -185,14 +185,17 @@ let has = (v: Js.Unsafe.any, k: string): bool =>
   );
 let get = (v: Js.Unsafe.any, k: string): Js.Unsafe.any =>
   Js.Unsafe.get(v, k);
-/* (^ticket(909)) a list's elements: its cells' heads, then, if it ends in a segment {$a, $i}, the segment's */
+/* (^ticket(909)) a list's elements: its cells' heads, then, if it ends in a segment (a node whose $a is an array), the
+   segment's; every node is {$h, $n, $a, $i}, a cell's $a undefined */
 let elements = (v: Js.Unsafe.any): list(Js.Unsafe.any) => {
   let int = (x: Js.Unsafe.any) =>
     int_of_float(Js.float_of_number(Js.Unsafe.coerce(x)));
+  let is_undefined = (x: Js.Unsafe.any): bool =>
+    Js.Unsafe.equals(x, Js.undefined);
   let rec go = (v, acc) =>
     if (is_null(v)) {
       List.rev(acc);
-    } else if (has(v, "$a")) {
+    } else if (!is_undefined(get(v, "$a"))) {
       let a = get(v, "$a");
       List.rev_append(
         acc,
@@ -202,7 +205,7 @@ let elements = (v: Js.Unsafe.any): list(Js.Unsafe.any) => {
         ),
       );
     } else {
-      go(get(v, "$t"), [get(v, "$h"), ...acc]);
+      go(get(v, "$n"), [get(v, "$h"), ...acc]);
     };
   go(v, []);
 };
@@ -210,7 +213,12 @@ let elements = (v: Js.Unsafe.any): list(Js.Unsafe.any) => {
 /* ---- into JS */
 
 let cons = (h: Js.Unsafe.any, t: Js.Unsafe.any): Js.Unsafe.any =>
-  Js.Unsafe.obj([|("$h", h), ("$t", t)|]);
+  Js.Unsafe.obj([|
+    ("$h", h),
+    ("$n", t),
+    ("$a", inject(Js.undefined)),
+    ("$i", inject(Js.number_of_float(0.))),
+  |]);
 
 /* (^ticket(769); Matthew, 2026-11-25: "arguments with holes. JIT code with holes.") What compiled code cannot hold (a
    hole, an indeterminate term such as ? + 1, a function of the interpreter's) crosses as an opaque object, {$opaque: k},
@@ -287,11 +295,12 @@ let rec to_js = (v: Exp.t): Js.Unsafe.any =>
   | Atom(String(s)) => jstr(s)
   /* (^ticket(909)) a list literal as a segment of an array, {$a, $i}, as compiled code makes one */
   | ListLit([]) => inject(Js.null)
-  | ListLit(vs) =>
+  | ListLit([v0, ..._] as vs) =>
     Js.Unsafe.obj([|
+      ("$h", to_js(v0)),
+      ("$n", inject(Js.undefined)),
       ("$a", inject(Js.array(Array.of_list(List.map(vs, ~f=to_js))))),
       ("$i", inject(Js.number_of_float(0.))),
-      ("$n", inject(Js.undefined)),
     |])
   | Cons(h, t) => cons(to_js(h), to_js(t))
   | Tuple(vs) => tuple(vs)
@@ -532,7 +541,7 @@ let rec of_js =
       } else {
         G.Exp.constructor(name, ann);
       };
-    | "object" when has(v, "$h") || has(v, "$a") =>
+    | "object" when has(v, "$h") =>
       let elt =
         switch (Option.map(ty, ~f=(t: Typ.t) => t.term)) {
         | Some(List(t)) => Some(t)
@@ -545,7 +554,7 @@ let rec of_js =
     };
   }
 /* (^ticket(847), idea A) a plain object as a record: when the expected type is a product with every entry labeled; with
-   no type, when it is not a list's cell ($t) nor a constructor ($c), keys no record has (decision 2) */
+   no type, when it is not a list's node ($h) nor a constructor ($c), keys no record has (decision 2) */
 and is_record = (ty: option(Typ.t), v: Js.Unsafe.any): bool =>
   switch (Option.map(ty, ~f=(t: Typ.t) => t.term)) {
   | Some(Prod([_, ..._] as tys)) =>
@@ -554,9 +563,7 @@ and is_record = (ty: option(Typ.t), v: Js.Unsafe.any): bool =>
   | _ =>
     Js.to_bool(
       Js.Unsafe.fun_call(
-        Js.Unsafe.pure_js_expr(
-          {|(t => !("$t" in t) && !("$a" in t) && !("$c" in t))|},
-        ),
+        Js.Unsafe.pure_js_expr({|(t => !("$h" in t) && !("$c" in t))|}),
         [|v|],
       ),
     )
@@ -686,7 +693,7 @@ let diff_js: Lazy.t(Js.Unsafe.any) =
     return ch.length ? {t: ch} : null;
   }
   if (Array.isArray(b)) return {n: b};
-  var rec = function (t) { return !("$t" in t) && !("$a" in t) && !("$c" in t); };
+  var rec = function (t) { return !("$h" in t) && !("$c" in t); };
   // (^ticket(847)) a record: field by field, by index in its keys' order (the tuple's entries' order), as a tuple
   if (rec(a) || rec(b)) {
     if (!(rec(a) && rec(b))) return {n: b};
@@ -702,11 +709,11 @@ let diff_js: Lazy.t(Js.Unsafe.any) =
     var dc = diff(a.$v, b.$v);
     return dc === null ? null : {c: dc};
   }
-  /* (^ticket(909)) a list is a cell {$h, $t} or a segment {$a, $i} of an array, walked alike: a segment's tail is the
-     segment from $i + 1, and the same array from the same index is the same list */
-  var isList = function (x) { return Object.hasOwn(x, "$h") || Object.hasOwn(x, "$a"); };
-  var H = function (x) { return x.$a === undefined ? x.$h : x.$a[x.$i]; };
-  var T = function (x) { return x.$a === undefined ? x.$t : (x.$i + 1 < x.$a.length ? {$a: x.$a, $i: x.$i + 1, $n: undefined} : null); };
+  /* (^ticket(909)) a list's node is a cell or a segment of an array, {$h, $n, $a, $i}, walked alike: a segment's tail is
+     the segment from $i + 1, and the same array from the same index is the same list */
+  var isList = function (x) { return Object.hasOwn(x, "$h"); };
+  var H = function (x) { return x.$h; };
+  var T = function (x) { return x.$a === undefined ? x.$n : (x.$i + 1 < x.$a.length ? {$h: x.$a[x.$i + 1], $n: undefined, $a: x.$a, $i: x.$i + 1} : null); };
   var same = function (x, y) { return x === y || (x !== null && y !== null && x.$a !== undefined && x.$a === y.$a && x.$i === y.$i); };
   if (isList(a)) {
     if (!isList(b)) return {n: b};
