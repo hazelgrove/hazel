@@ -1,7 +1,8 @@
 /* hazel-jit's boundary (^ticket(694), slice 3): a Hazel value carried into the JS that compiled code works on, a JS value
    carried back as a Hazel value, and a livelit's view run that way.
 
-   Into JS (to_js): numbers, booleans and strings as JS's; a list as cons cells ({$h, $t}, null for []); a tuple as an array,
+   Into JS (to_js): numbers, booleans and strings as JS's; a list as a segment of an array ({$a, $i}, null for [];
+   ^ticket(909)), and back from cells, a segment, or cells ending in a segment; a tuple as an array,
    each labeled component also a property by its label, and one whose every component is labeled a plain object (^ticket(847));
    a constructor as {$c} or {$c, $v} (keys no record has: decision 2 of ^report(54)). A value of another form (a
    function in a model, say) is not carried: Unsupported, and the caller runs the interpreter as before.
@@ -184,6 +185,27 @@ let has = (v: Js.Unsafe.any, k: string): bool =>
   );
 let get = (v: Js.Unsafe.any, k: string): Js.Unsafe.any =>
   Js.Unsafe.get(v, k);
+/* (^ticket(909)) a list's elements: its cells' heads, then, if it ends in a segment {$a, $i}, the segment's */
+let elements = (v: Js.Unsafe.any): list(Js.Unsafe.any) => {
+  let int = (x: Js.Unsafe.any) =>
+    int_of_float(Js.float_of_number(Js.Unsafe.coerce(x)));
+  let rec go = (v, acc) =>
+    if (is_null(v)) {
+      List.rev(acc);
+    } else if (has(v, "$a")) {
+      let a = get(v, "$a");
+      List.rev_append(
+        acc,
+        List.map(
+          List.range(int(get(v, "$i")), int(get(a, "length"))), ~f=k =>
+          Js.Unsafe.get(a, k)
+        ),
+      );
+    } else {
+      go(get(v, "$t"), [get(v, "$h"), ...acc]);
+    };
+  go(v, []);
+};
 
 /* ---- into JS */
 
@@ -263,12 +285,13 @@ let rec to_js = (v: Exp.t): Js.Unsafe.any =>
                 );
   | Atom(Bool(b)) => inject(Js.bool(b))
   | Atom(String(s)) => jstr(s)
+  /* (^ticket(909)) a list literal as a segment of an array, {$a, $i}, as compiled code makes one */
+  | ListLit([]) => inject(Js.null)
   | ListLit(vs) =>
-    List.fold_right(
-      vs,
-      ~f=(v, t) => cons(to_js(v), t),
-      ~init=inject(Js.null),
-    )
+    Js.Unsafe.obj([|
+      ("$a", inject(Js.array(Array.of_list(List.map(vs, ~f=to_js))))),
+      ("$i", inject(Js.number_of_float(0.))),
+    |])
   | Cons(h, t) => cons(to_js(h), to_js(t))
   | Tuple(vs) => tuple(vs)
   | TupLabel(_) => tuple([v])
@@ -508,20 +531,15 @@ let rec of_js =
       } else {
         G.Exp.constructor(name, ann);
       };
-    | "object" when has(v, "$h") =>
+    | "object" when has(v, "$h") || has(v, "$a") =>
       let elt =
         switch (Option.map(ty, ~f=(t: Typ.t) => t.term)) {
         | Some(List(t)) => Some(t)
         | _ => None
         };
-      let rec walk = (v, acc) =>
-        is_null(v)
-          ? List.rev(acc)
-          : walk(
-              get(v, "$t"),
-              [of_js(~seen, ts, elt, get(v, "$h")), ...acc],
-            );
-      G.Exp.list_lit(walk(v, []));
+      G.Exp.list_lit(
+        List.map(elements(v), ~f=x => of_js(~seen, ts, elt, x)),
+      );
     | t => unsupported("a JS " ++ t ++ " in the answer")
     };
   }
@@ -535,7 +553,9 @@ and is_record = (ty: option(Typ.t), v: Js.Unsafe.any): bool =>
   | _ =>
     Js.to_bool(
       Js.Unsafe.fun_call(
-        Js.Unsafe.pure_js_expr({|(t => !("$t" in t) && !("$c" in t))|}),
+        Js.Unsafe.pure_js_expr(
+          {|(t => !("$t" in t) && !("$a" in t) && !("$c" in t))|},
+        ),
         [|v|],
       ),
     )
@@ -665,7 +685,7 @@ let diff_js: Lazy.t(Js.Unsafe.any) =
     return ch.length ? {t: ch} : null;
   }
   if (Array.isArray(b)) return {n: b};
-  var rec = function (t) { return !("$t" in t) && !("$c" in t); };
+  var rec = function (t) { return !("$t" in t) && !("$a" in t) && !("$c" in t); };
   // (^ticket(847)) a record: field by field, by index in its keys' order (the tuple's entries' order), as a tuple
   if (rec(a) || rec(b)) {
     if (!(rec(a) && rec(b))) return {n: b};
@@ -681,19 +701,25 @@ let diff_js: Lazy.t(Js.Unsafe.any) =
     var dc = diff(a.$v, b.$v);
     return dc === null ? null : {c: dc};
   }
-  if (Object.hasOwn(a, "$h")) {
-    if (!Object.hasOwn(b, "$h")) return {n: b};
+  /* (^ticket(909)) a list is a cell {$h, $t} or a segment {$a, $i} of an array, walked alike: a segment's tail is the
+     segment from $i + 1, and the same array from the same index is the same list */
+  var isList = function (x) { return Object.hasOwn(x, "$h") || Object.hasOwn(x, "$a"); };
+  var H = function (x) { return x.$a === undefined ? x.$h : x.$a[x.$i]; };
+  var T = function (x) { return x.$a === undefined ? x.$t : (x.$i + 1 < x.$a.length ? {$a: x.$a, $i: x.$i + 1} : null); };
+  var same = function (x, y) { return x === y || (x !== null && y !== null && x.$a !== undefined && x.$a === y.$a && x.$i === y.$i); };
+  if (isList(a)) {
+    if (!isList(b)) return {n: b};
     var ops = [], keep = 0;
     for (;;) {
-      if (a === b) break;
+      if (same(a, b)) break;
       if (a === null) { if (keep) ops.push({k: keep}); keep = 0; ops.push({a: b}); break; }
       if (b === null) { if (keep) ops.push({k: keep}); keep = 0; ops.push({cut: 1}); break; }
-      if (b.$t === a) { if (keep) ops.push({k: keep}); keep = 0; ops.push({i: b.$h}); b = b.$t; continue; }
-      if (a.$t === b) { if (keep) ops.push({k: keep}); keep = 0; ops.push({x: 1}); a = a.$t; continue; }
-      var de = diff(a.$h, b.$h);
+      if (same(T(b), a)) { if (keep) ops.push({k: keep}); keep = 0; ops.push({i: H(b)}); b = T(b); continue; }
+      if (same(T(a), b)) { if (keep) ops.push({k: keep}); keep = 0; ops.push({x: 1}); a = T(a); continue; }
+      var de = diff(H(a), H(b));
       if (de === null) keep++;
       else { if (keep) ops.push({k: keep}); keep = 0; ops.push({e: de}); }
-      a = a.$t; b = b.$t;
+      a = T(a); b = T(b);
     }
     return ops.length ? {l: ops} : null;
   }
@@ -784,13 +810,11 @@ let rec patch =
           | Some(List(t)) => Some(t)
           | _ => None
           };
-        let rec walk_js = (v, acc) =>
-          is_null(v)
-            ? acc
-            : walk_js(
-                get(v, "$t"),
-                [of_js(ts, elt, get(v, "$h")), ...acc],
-              );
+        /* (^ticket(909)) cells, a segment, or cells ending in a segment */
+        let walk_js = (v, acc) =>
+          List.fold_left(elements(v), ~init=acc, ~f=(acc, x) =>
+            [of_js(ts, elt, x), ...acc]
+          );
         /* acc: the new list's elements so far, reversed; xs: what is left of the old list */
         let rec go = (ops, xs, acc) =>
           switch (ops) {

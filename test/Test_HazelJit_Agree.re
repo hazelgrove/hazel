@@ -144,30 +144,39 @@ let rec agree = (e: Exp.t, js: Js.Unsafe.any): option(string) => {
       typeof(js) == "string" && Js.to_string(Js.Unsafe.coerce(js)) == s,
       "a string",
     )
+  /* (^ticket(909)) a list compiled is cells, a segment, or cells ending in a segment: read by its elements */
   | ListLit(es) =>
-    let rec walk = (es, v) =>
-      switch (es) {
-      | [] => want(is_null(v), "the end of a list")
-      | [e, ...rest] =>
-        is_null(v)
-          ? Some("a list shorter than " ++ Exp.show(e))
-          : (
-            switch (agree(e, get(v, "$h"))) {
-            | None => walk(rest, get(v, "$t"))
-            | d => d
-            }
-          )
-      };
-    walk(es, js);
-  | Cons(h, t) =>
-    is_null(js)
-      ? Some("[] for a cons")
-      : (
-        switch (agree(h, get(js, "$h"))) {
-        | None => agree(t, get(js, "$t"))
+    let rec walk = (es, vs) =>
+      switch (es, vs) {
+      | ([], []) => None
+      | ([], [_, ..._]) => Some("a list longer than the interpreter's")
+      | ([e, ..._], []) => Some("a list shorter than " ++ Exp.show(e))
+      | ([e, ...rest], [v, ...vs]) =>
+        switch (agree(e, v)) {
+        | None => walk(rest, vs)
         | d => d
         }
-      )
+      };
+    is_null(js) || typeof(js) == "object"
+      ? walk(es, HazelJitValue.elements(js)) : Some("a list");
+  | Cons(h, t) =>
+    switch (is_null(js) ? [] : HazelJitValue.elements(js)) {
+    | [] => Some("[] for a cons")
+    | [v, ...vs] =>
+      switch (agree(h, v)) {
+      | None =>
+        agree(
+          t,
+          List.is_empty(vs)
+            ? Js.Unsafe.inject(Js.null)
+            : Js.Unsafe.obj([|
+                ("$a", Js.Unsafe.inject(Js.array(Array.of_list(vs)))),
+                ("$i", Js.Unsafe.inject(Js.number_of_float(0.))),
+              |]),
+        )
+      | d => d
+      }
+    }
   /* (^ticket(847), idea A) every entry labeled: a record, a plain object with those keys, compared field by field */
   | Tuple([_, ..._] as es)
       when List.for_all(es, ~f=e => Option.is_some(Exp.match_tup_label(e))) =>
