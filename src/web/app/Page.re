@@ -654,15 +654,27 @@ module Update = {
           model.editors,
         );
       let editor = get_editor(model);
+      let anchor_info =
+        switch (
+          action,
+          CursorInspector.Model.anchor_id(model.cursor_inspector),
+        ) {
+        | (ExplainError, Some(id))
+            when CursorInspector.Model.has_active(model.cursor_inspector) =>
+          Language.Statics.Map.lookup(id, editor.statics.info_map)
+        | _ => None
+        };
       let toggle_info =
         switch (
+          anchor_info,
           CursorInspector.selection_root_info(
             ~info_map=editor.statics.info_map,
             editor.editor.state.zipper,
-          )
+          ),
         ) {
-        | Some(_) as ci => ci
-        | None => cursor_info.info
+        | (Some(_) as ci, _)
+        | (None, Some(_) as ci) => ci
+        | (None, None) => cursor_info.info
         };
       let updated_cursor_inspector =
         CursorInspector.Update.update(
@@ -693,6 +705,10 @@ module Update = {
           ~previous_cursor_inspector,
           model,
         );
+      if (CursorInspector.Model.has_active(previous_cursor_inspector)
+          && !CursorInspector.Model.has_active(model.cursor_inspector)) {
+        CodeWithStatics.StaticsDebounce.force_on_next := true;
+      };
       {
         ...updated_cursor_inspector,
         model,
@@ -1256,6 +1272,14 @@ module View = {
         )
       | None => None
       };
+    let alias_ctx =
+      Option.map(
+        AliasFold.body_ctx(
+          ~info_map=Update.get_editor(model).statics.info_map,
+        ),
+        cursor.info,
+      );
+    CursorInspector.fold_ctx := alias_ctx;
     let bottom_bar =
       CursorInspector.view(
         ~globals,
@@ -1357,8 +1381,14 @@ module View = {
       ),
       sidebar,
       bottom_bar,
-      CursorInspector.expanded_view(~globals, cursor),
-      ContextInspector.view(~globals, cursor.info),
+      CursorInspector.expanded_view(
+        ~globals,
+        ~model=cursor_inspector,
+        ~inject=a => inject(CursorInspector(a)),
+        ~anchor_info,
+        cursor,
+      ),
+      ContextInspector.view(~globals, ~alias_ctx?, cursor.info),
       HoverRuleSpec.view(~globals),
     ];
   };

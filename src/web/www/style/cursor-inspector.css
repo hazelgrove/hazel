@@ -357,18 +357,22 @@
   color: var(--ci-status-text);
 }
 
-.cursor-inspector .type-slot {
+.cursor-inspector .type-slot,
+#page > .ci-expanded .type-slot {
   display: inline-flex;
   align-items: center;
   gap: 0.25em;
   min-width: 0;
 }
 
-.cursor-inspector .type-slot .code-box-container {
+.cursor-inspector .type-slot .code-box-container,
+#page > .ci-expanded .type-slot .code-box-container {
   min-width: 0;
+  overflow: hidden;
 }
 
-.cursor-inspector .type-summary-editor {
+.cursor-inspector .type-summary-editor,
+#page > .ci-expanded .type-summary-editor {
   min-width: 0;
   max-width: 100%;
   overflow-x: auto;
@@ -376,7 +380,8 @@
   scrollbar-width: thin;
 }
 
-.cursor-inspector .type-summary-editor .cell-item.code-editor {
+.cursor-inspector .type-summary-editor .cell-item.code-editor,
+#page > .ci-expanded .type-summary-editor .cell-item.code-editor {
   display: block;
   flex: 0 0 auto;
   min-width: max-content;
@@ -387,24 +392,30 @@
   background: transparent;
 }
 
-.cursor-inspector .type-summary-editor .code-container {
+.cursor-inspector .type-summary-editor .code-container,
+#page > .ci-expanded .type-summary-editor .code-container {
   min-width: max-content;
   width: max-content;
 }
 
-.cursor-inspector .type-summary-editor .code {
+.cursor-inspector .type-summary-editor .code,
+#page > .ci-expanded .type-summary-editor .code {
   display: inline-block;
 }
 
-.cursor-inspector .type-summary-editor.active .cell-item.code-editor {
+.cursor-inspector .type-summary-editor.active .cell-item.code-editor,
+#page > .ci-expanded .type-summary-editor.active .cell-item.code-editor {
   outline: 1px solid var(--BR2);
 }
 
-.cursor-inspector .type-summary-editor.active .caret {
+.cursor-inspector .type-summary-editor.active .caret,
+#page > .ci-expanded .type-summary-editor.active .caret {
   visibility: visible;
 }
 
-.cursor-inspector .explain-toggle {
+.cursor-inspector .explain-toggle,
+#page > .ci-expanded .explain-toggle {
+  flex: none;
   display: inline-flex;
   width: 1.1em;
   height: 1.1em;
@@ -416,17 +427,20 @@
   background-color: var(--shard-exp);
 }
 
-.cursor-inspector .explain-toggle svg {
+.cursor-inspector .explain-toggle svg,
+#page > .ci-expanded .explain-toggle svg {
   width: 0.7em;
   height: 0.7em;
   fill: currentColor;
 }
 
-.cursor-inspector .explain-toggle:hover svg {
+.cursor-inspector .explain-toggle:hover svg,
+#page > .ci-expanded .explain-toggle:hover svg {
   animation: jello 0.6s ease 0s 1 normal forwards;
 }
 
-.cursor-inspector .explain-toggle.active {
+.cursor-inspector .explain-toggle.active,
+#page > .ci-expanded .explain-toggle.active {
   color: var(--light-page-color);
   background-color: var(--BR3);
 }
@@ -449,6 +463,12 @@
   width: 0.8em;
   height: 0.8em;
   fill: currentColor;
+}
+
+.cursor-inspector .explain-error-button.active {
+  background-color: var(--light-page-color);
+  color: var(--R1);
+  outline: 1.5px solid var(--R1);
 }
 
 .cursor-inspector .explain-error-button:hover svg {
@@ -607,6 +627,7 @@
   display: flex;
   align-items: center;
   min-width: 0;
+  flex: 0 1 auto;
 }
 #bottom-bar .ci-type-with-expand > .code-box-container {
   min-width: 0;
@@ -627,4 +648,45 @@
   align-items: flex-start;
   gap: 0.5em;
   color: var(--ci-status-text);
+}
+#page > .ci-expanded .ci-expanded-body > .ci-expanded-context {
+  display: flex;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 0;
+  margin-top: 0.4em;
+  border-top: 0.5px solid var(--menu-outline);
+}
+#page > .ci-expanded .ci-expanded-context .context-entry {
+  max-width: none;
+  white-space: normal;
+  align-items: flex-start;
+  padding: 0.15em 0.3em;
+}
+#page > .ci-expanded .ci-expanded-context .context-entry .name {
+  flex: none;
+  white-space: nowrap;
+}
+#cursor-inspector > .ci-header {
+  min-width: 0;
+  flex-shrink: 8;
+  overflow: hidden;
+}
+#bottom-bar .ci-type-with-expand,
+#bottom-bar .type-slot {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-template-columns: minmax(0, auto);
+  align-items: center;
+  min-width: min-content;
+}
+#cursor-inspector .status:has(.type-slot, .ci-type-with-expand) {
+  min-width: min-content;
+}
+#page > .ci-expanded > .cursor-inspector {
+  height: 2em;
+  flex: none;
+  background-color: var(--ui-bkg);
+  border-bottom: 0.6px solid var(--BR2);
 }

@@ -1290,6 +1290,34 @@ module Update = {
     | _ => row
     };
 
+  let explain_row = (ci: Info.t, typ: Typ.t): Model.row => {
+    let (typ_id, editor) = type_editor_of_type(~ctx=Info.ctx_of(ci), typ);
+    Model.{
+      active: true,
+      cursor_id: Model.OptionalId.SomeId(Info.id_of(ci)),
+      typ_id: Model.OptionalId.SomeId(typ_id),
+      editor: Model.EditorSlot.SomeEditor(editor),
+    };
+  };
+
+  let explaining = (model: Model.t, ci: Info.t): bool =>
+    switch (ErrorSlicing.for_info(ci)) {
+    | None => false
+    | Some((syn_query, ana_query)) =>
+      let same = (row: Model.row, typ) =>
+        row.active
+        && (
+          switch (
+            TypeSlicing.query_of_row(row),
+            TypeSlicing.query_of_row(explain_row(ci, typ)),
+          ) {
+          | (Some(current), Some(fresh)) => Typ.equal(current, fresh)
+          | _ => false
+          }
+        );
+      same(model.syn, syn_query) && same(model.ana, ana_query);
+    };
+
   let update =
       (
         ~settings: Settings.t,
@@ -1419,25 +1447,30 @@ module Update = {
       | ExplainError =>
         switch (ErrorSlicing.for_info(ci)) {
         | None => model |> Updated.return_quiet
-        | Some((syn_query, ana_query)) =>
-          let mk_row = typ => {
-            let (typ_id, editor) =
-              type_editor_of_type(~ctx=Info.ctx_of(ci), typ);
-            Model.{
-              active: true,
-              cursor_id: Model.OptionalId.SomeId(Info.id_of(ci)),
-              typ_id: Model.OptionalId.SomeId(typ_id),
-              editor: Model.EditorSlot.SomeEditor(editor),
-            };
-          };
+        | Some(_) when explaining(model, ci) =>
           {
             ...model,
-            syn: mk_row(syn_query),
-            ana: mk_row(ana_query),
+            syn: {
+              ...model.syn,
+              active: false,
+            },
+            ana: {
+              ...model.ana,
+              active: false,
+            },
+            anchor: Model.OptionalId.NoId,
+            focus_target: Model.Main,
+          }
+          |> Updated.return_quiet
+        | Some((syn_query, ana_query)) =>
+          {
+            ...model,
+            syn: explain_row(ci, syn_query),
+            ana: explain_row(ci, ana_query),
             anchor: Model.OptionalId.SomeId(Info.id_of(ci)),
             focus_target: Model.Main,
           }
-          |> Updated.return_quiet;
+          |> Updated.return_quiet
         }
       | TypeEditor(target, editor_action) =>
         let row = Model.row(target, model);
@@ -1553,11 +1586,18 @@ let expansions_shown: ref(list(string)) = ref([]);
 let bar_toggle: ref(option(Node.t)) = ref(Option.None);
 
 let print_type = (~globals, typ: Typ.t) =>
-  typ
-  |> Haz3lcore.ExpToSegment.typ_to_segment(
-       ~settings=print_settings(globals),
-     )
-  |> view_segment(~globals);
+  try(
+    typ
+    |> Haz3lcore.ExpToSegment.typ_to_segment(
+         ~settings=print_settings(globals),
+       )
+    |> view_segment(~globals)
+  ) {
+  | _ =>
+    typ
+    |> Haz3lcore.ExpToSegment.typ_to_segment(~settings=code_view_settings)
+    |> CodeViewable.view_segment(~globals)
+  };
 
 /* A type on one line, to tell whether expanding its aliases changed it */
 let type_text = (typ: Typ.t): string =>
@@ -1572,7 +1612,7 @@ let type_text = (typ: Typ.t): string =>
 let alias_expansion = (~globals: Globals.t, typ: Typ.t): list(Node.t) =>
   switch (expansion_ctx^) {
   | Some(ctx) when globals.settings.inspector_expanded =>
-    switch (Typ.normalize(ctx, typ)) {
+    switch (AliasFold.refresh(Typ.normalize(ctx, typ))) {
     | expanded =>
       let shown = type_text(expanded);
       shown == type_text(typ) || List.mem(shown, expansions_shown^)
@@ -1589,6 +1629,14 @@ let alias_expansion = (~globals: Globals.t, typ: Typ.t): list(Node.t) =>
     | exception _ => []
     }
   | _ => []
+  };
+
+let fold_ctx: ref(option(Ctx.t)) = ref(Option.None);
+
+let folded = (typ: Typ.t): Typ.t =>
+  switch (fold_ctx^) {
+  | Some(ctx) => AliasFold.fold(ctx, typ)
+  | None => typ
   };
 
 let view_type = (~globals, typ: Typ.t) => {
@@ -1676,7 +1724,7 @@ let type_slot =
           ),
         ],
       );
-    | _ => view_type(~globals, typ)
+    | _ => view_type(~globals, folded(typ))
     };
   let menu =
     switch (model.menu, row_model.editor) {
@@ -1951,7 +1999,7 @@ let common_ok_view =
       cls: Cls.t,
       ok: Message.ok_common,
     ) => {
-  let view_type = view_type(~globals);
+  let view_type = t => view_type(~globals, folded(t));
   let syn_view = Option.value(syn_view, ~default=view_type);
   let ana_view = Option.value(ana_view, ~default=view_type);
   (
@@ -2810,10 +2858,11 @@ let secondary_view = (cls: Cls.t) => div_ok([text(cls |> Cls.show)]);
 
 let explain_error_tooltip = "Explain this type error by slicing both types up to their first inconsistency.";
 
-let explain_error_button = (~inject: Update.t => Ui_effect.t(unit)) =>
+let explain_error_button =
+    (~active: bool, ~inject: Update.t => Ui_effect.t(unit)) =>
   div(
     ~attrs=[
-      clss(["explain-error-button"]),
+      clss(["explain-error-button"] @ (active ? ["active"] : [])),
       Attr.title(explain_error_tooltip),
       Attr.on_pointerdown(_ =>
         Effect.Many([Effect.Stop_propagation, inject(Update.ExplainError)])
@@ -2832,8 +2881,8 @@ let view_of_info =
     : list(Node.t) => {
   let error_button =
     switch (slicing) {
-    | Some((_, inject)) when ErrorSlicing.for_info(ci) != None => [
-        explain_error_button(~inject),
+    | Some((model, inject)) when ErrorSlicing.for_info(ci) != None => [
+        explain_error_button(~active=Update.explaining(model, ci), ~inject),
       ]
     | _ => []
     };
@@ -2953,6 +3002,8 @@ let expand_toggle = (~globals: Globals.t): Node.t => {
   );
 };
 
+let panel_secondary: ref(option(Node.t)) = ref(Option.None);
+
 let view =
     (
       ~globals: Globals.t,
@@ -2963,6 +3014,8 @@ let view =
     ) => {
   let toggle = expand_toggle(~globals);
   bar_toggle := Some(toggle);
+  panel_secondary := Option.None;
+  let expanded = globals.settings.inspector_expanded;
   /* the bar prints on one line, however the panel prints */
   let globals = {
     ...globals,
@@ -3007,7 +3060,12 @@ let view =
         anchor_ci,
       );
     let plain_bar = secondary_bar(~globals, ~model, ~fallback=ci);
-    bar_view([plain_bar, slicing_bar]);
+    if (expanded) {
+      panel_secondary := Some(plain_bar);
+      bar_view([slicing_bar]);
+    } else {
+      bar_view([plain_bar, slicing_bar]);
+    };
   | Some(ci) =>
     bar_view([
       bar_of_info(
@@ -3074,14 +3132,28 @@ let resize_grip = (): Node.t => {
    types and terms printed whole, on several lines (#2674). It follows the
    caret, and closes from the bar's toggle. */
 let expanded_view =
-    (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)): Node.t =>
+    (
+      ~globals: Globals.t,
+      ~model: Model.t,
+      ~inject: Update.t => Ui_effect.t(unit),
+      ~anchor_info: option(Info.t)=None,
+      cursor: Cursor.cursor(Editors.Update.t),
+    )
+    : Node.t =>
   switch (globals.settings.inspector_expanded, globals.settings.core.statics) {
   | (false, _)
   | (_, false) => div_empty
   | (true, true) =>
     switch (cursor.info) {
     | None => div_empty
-    | Some(ci) =>
+    | Some(cursor_ci) =>
+      let (ci, slicing) =
+        Model.has_active(model)
+          ? (
+            Option.value(anchor_info, ~default=cursor_ci),
+            (model, inject),
+          )
+          : (cursor_ci, (Model.refresh_for_info(cursor_ci, model), inject));
       /* the status -- the types, and what is wrong -- not the header,
          which the bar still shows */
       bar_toggle := Option.None;
@@ -3091,11 +3163,33 @@ let expanded_view =
         Fun.protect(
           ~finally=() => expansion_ctx := Option.None,
           () =>
-            switch (view_of_info(~globals, ci)) {
+            switch (view_of_info(~globals, ~slicing, ci)) {
             | [_term, status] => [status]
             | parts => parts
             },
         );
+      let context =
+        globals.settings.context_inspector
+          ? {
+            expansion_ctx := Some(Info.ctx_of(ci));
+            [
+              div(
+                ~attrs=[clss(["ci-expanded-context", "context-inspector"])],
+                Fun.protect(
+                  ~finally=() => expansion_ctx := Option.None,
+                  () =>
+                    ContextInspector.ctx_sorts_view(
+                      ~globals,
+                      ~alias_ctx=?fold_ctx^,
+                      ~view_term=view_type(~globals),
+                      ci,
+                    )
+                    |> List.rev,
+                ),
+              ),
+            ];
+          }
+          : [];
       let height =
         switch (panel_height^) {
         | Some(h) => [
@@ -3105,7 +3199,8 @@ let expanded_view =
         };
       div(
         ~attrs=[Attr.id("ci-expanded"), clss(["ci-expanded"]), ...height],
-        [resize_grip(), div(~attrs=[clss(["ci-expanded-body"])], status)],
+        [resize_grip(), ...Option.to_list(panel_secondary^)]
+        @ [div(~attrs=[clss(["ci-expanded-body"])], status @ context)],
       );
     }
   };

@@ -12,8 +12,15 @@ let alias_view = (s: string): Node.t =>
 
 let jump_to = entry => Globals.Update.JumpToTile(Language.Ctx.get_id(entry));
 
-let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
-  let view_type =
+let context_entry_view =
+    (
+      ~globals,
+      ~fold: Language.Typ.t => Language.Typ.t=t => t,
+      ~view_term: option(Language.Typ.t => Node.t)=?,
+      entry: Language.Ctx.entry,
+    )
+    : Node.t => {
+  let inline_view =
     CodeViewable.view_typ(
       ~globals,
       ~settings={
@@ -29,6 +36,7 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
         show_unknown_as_hole: true,
       },
     );
+  let view_type = Option.value(view_term, ~default=inline_view);
   let div_name = div(~attrs=[clss(["name"])]);
   /* Render a type alias entry as a declaration:
        `type Name(a, b) = body` for parameterized aliases,
@@ -83,7 +91,7 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
       [
         div_name([text(name)]),
         div(~attrs=[clss(["seperator"])], [text(":")]),
-        view_type(typ),
+        view_type(fold(typ)),
       ],
     )
   | TVarEntry({name, kind, _}) => div(~attrs, view_tvar_entry(name, kind))
@@ -96,7 +104,7 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
       [
         div_name([text("^" ++ name)]),
         div(~attrs=[clss(["seperator"])], [text(":")]),
-        view_type(expansion_t),
+        view_type(fold(expansion_t)),
       ],
     )
   };
@@ -115,23 +123,42 @@ let ctx_view = (~globals, ctx: Language.Ctx.t): Node.t =>
     ),
   );
 
-let ctx_sorts_view = (~globals, ci: Language.Statics.Info.t) =>
+let ctx_sorts_view =
+    (
+      ~globals,
+      ~alias_ctx: option(Language.Ctx.t)=?,
+      ~view_term=?,
+      ci: Language.Statics.Info.t,
+    ) => {
+  let fold =
+    AliasFold.fold(
+      Option.value(alias_ctx, ~default=Language.Info.ctx_of(ci)),
+    );
   Language.Info.ctx_of(ci)
   |> Language.Ctx.filter_shadowed
   |> Language.Ctx.filter_stepper_filter_variables
   |> (x => x.entries)
   |> List.rev
-  |> List.map(context_entry_view(~globals));
+  |> List.map(context_entry_view(~globals, ~fold, ~view_term?));
+};
 
-let view = (~globals: Globals.t, ci: option(Language.Statics.Info.t)): Node.t => {
+let view =
+    (
+      ~globals: Globals.t,
+      ~alias_ctx: option(Language.Ctx.t)=?,
+      ci: option(Language.Statics.Info.t),
+    )
+    : Node.t => {
   let clss =
     clss(
       ["context-inspector"]
       @ (globals.settings.context_inspector ? ["visible"] : []),
     );
+  let expanded =
+    globals.settings.inspector_expanded && globals.settings.core.statics;
   switch (ci) {
-  | Some(ci) when globals.settings.context_inspector =>
-    div(~attrs=[clss], ctx_sorts_view(~globals, ci))
+  | Some(ci) when globals.settings.context_inspector && !expanded =>
+    div(~attrs=[clss], ctx_sorts_view(~globals, ~alias_ctx?, ci))
   | _ => div([])
   };
 };
