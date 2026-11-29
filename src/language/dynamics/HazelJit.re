@@ -1388,6 +1388,37 @@ and exp_inner =
       ++ ")("
       ++ go(arg)
       ++ "))";
+    /* (^ticket(915)) peek(a, i) and size(a) of an array, the builtins' own: an indexed read, checked, and its length */
+    | (Var("peek"), _)
+        when
+          ! checked^
+          && is_builtin_name(st, lex, "peek")
+          && List.length(Option.value(literal_parts(arg), ~default=[])) == 2 =>
+      switch (literal_parts(arg)) {
+      | Some([a, i]) =>
+        let ta = fresh(st, scope, "t");
+        let ti = fresh(st, scope, "t");
+        "("
+        ++ ta
+        ++ " = "
+        ++ go(a)
+        ++ ", "
+        ++ ti
+        ++ " = "
+        ++ go(i)
+        ++ ", ("
+        ++ ti
+        ++ " >>> 0 < "
+        ++ ta
+        ++ ".length ? "
+        ++ ta
+        ++ "["
+        ++ ti
+        ++ "] : $R.oob()))";
+      | _ => unsupported("peek of other than two parts")
+      }
+    | (Var("size"), _) when ! checked^ && is_builtin_name(st, lex, "size") =>
+      "(" ++ go(arg) ++ ").length"
     /* (^ticket(915)) an action written out: a function of nothing whose body does it (action mode) */
     | (Var(x), _) when ! checked^ && is_act_name(st, lex, x) =>
       let inner = {decls: []};
