@@ -1554,7 +1554,7 @@ let bar_toggle: ref(option(Node.t)) = ref(Option.None);
 
 let print_type = (~globals, typ: Typ.t) =>
   typ
-  |> Haz3lcore.TypToSegment.typ_to_segment(
+  |> Haz3lcore.ExpToSegment.typ_to_segment(
        ~settings=print_settings(globals),
      )
   |> view_segment(~globals);
@@ -1562,7 +1562,7 @@ let print_type = (~globals, typ: Typ.t) =>
 /* A type on one line, to tell whether expanding its aliases changed it */
 let type_text = (typ: Typ.t): string =>
   typ
-  |> Haz3lcore.TypToSegment.typ_to_segment(~settings=code_view_settings)
+  |> Haz3lcore.ExpToSegment.typ_to_segment(~settings=code_view_settings)
   |> Haz3lcore.Printer.of_segment(~is_single_line=true);
 
 /* In the full view, a type that names an alias also shows what it stands
@@ -3079,7 +3079,7 @@ let expanded_view =
   | (false, _)
   | (_, false) => div_empty
   | (true, true) =>
-    switch (info_for_view(~quiver=globals.settings.quiver, cursor)) {
+    switch (cursor.info) {
     | None => div_empty
     | Some(ci) =>
       /* the status -- the types, and what is wrong -- not the header,
