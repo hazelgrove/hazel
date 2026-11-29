@@ -182,8 +182,9 @@ and arrow_domain = (t: Typ.t): option(Typ.t) =>
    defines them. A function typed on its let by an alias's name (let robot : Game -> Float = fun g -> ...) has that name as
    its parameter's type; of_js_at reads through these as through a recursive type's own name. Without them the argument
    came in untyped, each whole number an Int where a Float is declared, and the interpreter stopped on it (Snake's robot
-   in Floats: Int 1 == 1., stuck). Set when a program is run (run, run_program, jit_value) and kept by each function made
-   from its value (function_of), so a later program's do not replace them. */
+   in Floats: Int 1 == 1., stuck). Collected from the program as written: elaboration drops a type alias, keeping its body
+   (Statics' TyAlias), while a parameter's type still names it. Set when a program is run (run, run_program, jit_value)
+   and kept by each function made from its value (function_of), so a later program's do not replace them. */
 let program_aliases: ref(list((string, Typ.t))) = ref([]);
 let collect_aliases = (e: Exp.t): list((string, Typ.t)) => {
   let found = ref([]);
@@ -501,7 +502,7 @@ let run = (text: string): Js.Unsafe.any =>
     ])
   | Some(term) =>
     let (errs, elab) = analyze_term(term);
-    program_aliases := collect_aliases(elab);
+    program_aliases := collect_aliases(term);
     js_object([
       ("errors", errors_js(errs)),
       ("value", to_js(evaluate(elab))),
@@ -563,6 +564,8 @@ type program_analysis = {
   elab: Exp.t,
   /* the program's type, from the statics */
   ty: option(Typ.t),
+  /* (^ticket(912)) its type aliases, from the program as written */
+  aliases: list((string, Typ.t)),
 };
 
 /* The parts the last program was read from, so a page that calls again
@@ -588,6 +591,7 @@ let analyze_program_spec = (spec: program_spec): program_analysis => {
     program_incomplete,
     elab,
     ty: program_type(map, program.term),
+    aliases: collect_aliases(program.term),
   };
 };
 
@@ -676,7 +680,7 @@ let analyze_program = (spec: Js.Unsafe.any): Js.Unsafe.any => {
 let run_program = (spec: Js.Unsafe.any): Js.Unsafe.any => {
   let t0 = now();
   let a = analyze_program_spec(program_spec_of_js(spec));
-  program_aliases := collect_aliases(a.elab);
+  program_aliases := a.aliases;
   let value = to_js(evaluate(a.elab));
   js_object(program_fields(a, ~ms=now() -. t0) @ [("value", value)]);
 };
@@ -1630,12 +1634,13 @@ let compiled_fields =
 let jit_value =
     (
       ~ty: option(Typ.t)=?,
+      ~aliases: list((string, Typ.t)),
       elab: Exp.t,
       c: result(HazelJit.compiled, string),
     )
     : list((string, Js.Unsafe.any)) => {
   /* the interpreter's value of the program, made once, when first needed */
-  program_aliases := collect_aliases(elab);
+  program_aliases := aliases;
   let interp = lazy(evaluate(elab));
   let interpreted = why => [
     ("compiled", Js.Unsafe.inject(Js.bool(false))),
@@ -1700,7 +1705,12 @@ let jit = (text: string): Js.Unsafe.any => {
     let (map, elab) = Statics.mk(CoreSettings.on, ctx(), term);
     js_object(
       [("errors", errors_js(ErrorPrint.all(map)))]
-      @ jit_value(~ty=?program_type(map, term), elab, compile_elab(elab))
+      @ jit_value(
+          ~ty=?program_type(map, term),
+          ~aliases=collect_aliases(term),
+          elab,
+          compile_elab(elab),
+        )
       @ [ms_field(t0)],
     );
   };
@@ -1716,7 +1726,8 @@ let compile_program = (spec: Js.Unsafe.any): Js.Unsafe.any => {
 let jit_program = (spec: Js.Unsafe.any): Js.Unsafe.any => {
   let t0 = now();
   let a = analyze_program_spec(program_spec_of_js(spec));
-  let fields = jit_value(~ty=?a.ty, a.elab, compile_elab(a.elab));
+  let fields =
+    jit_value(~ty=?a.ty, ~aliases=a.aliases, a.elab, compile_elab(a.elab));
   js_object(program_fields(a, ~ms=now() -. t0) @ fields);
 };
 
@@ -1765,7 +1776,7 @@ let jit_program_saved = (spec: Js.Unsafe.any): Js.Unsafe.any => {
   let t0 = now();
   let a = analyze_program_spec(program_spec_of_js(spec));
   let c = compile_elab(a.elab);
-  let fields = jit_value(~ty=?a.ty, a.elab, c);
+  let fields = jit_value(~ty=?a.ty, ~aliases=a.aliases, a.elab, c);
   let saved =
     switch (c) {
     | Ok(cc) => [
