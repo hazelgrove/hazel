@@ -1506,6 +1506,32 @@ let tests = (
     ),
     agreement("the length builtin", "length([1, 2, 3])"),
     agreement("the map builtin", "map([1, 2, 3], fun x -> x * 2)"),
+    /* (^ticket(915), trial/915-cells) arrays, cells and actions: the interpreter's run_act and compiled code's action
+       mode give the same answers */
+    agreement(
+      "an action: a cell written, then read",
+      "let a = floats32(3) in run_act(bind(set(cell(a, 1), 2.5), fun _ -> get(cell(a, 1))))",
+    ),
+    agreement(
+      "an action: each writes a row, then a cell is read",
+      "let a = floats32(4) in run_act(bind(each(0, 4, fun i -> set(cell(a, i), float_of_int(i) *. 1.5)), fun _ -> get(cell(a, 3))))",
+    ),
+    agreement(
+      "an action: a float stored as 32 bits",
+      "let a = floats32(1) in run_act(bind(set(cell(a, 0), 0.1), fun _ -> get(cell(a, 0))))",
+    ),
+    agreement(
+      "an action: a byte wraps",
+      "let b = bytes(1) in run_act(bind(set(cell(b, 0), 300), fun _ -> get(cell(b, 0))))",
+    ),
+    agreement(
+      "an action as a value, run twice",
+      "let a = ints32(2) in let w = fun v -> set(cell(a, 0), v) in run_act(bind(w(7), fun _ -> bind(w(9), fun _ -> get(cell(a, 0)))))",
+    ),
+    agreement(
+      "an action: a let and an if inside",
+      "let a = floats32(2) in let r = run_act(bind(set(cell(a, 0), 4.), fun _ -> bind(get(cell(a, 0)), fun x -> let y = x *. 2. in if y >. 5. then set(cell(a, 1), y) else pure(())))) in peek(a, 1)",
+    ),
     agreement(
       "the fold_left builtin",
       "fold_left([1, 2, 3], fun (acc, x) -> acc + x, 10)",

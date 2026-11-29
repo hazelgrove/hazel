@@ -14,7 +14,9 @@ let builtins =
   @ List.map(~f=fn_builtin, BuiltinsBase.numeric_fns)
   @ List.map(~f=const_builtin, BuiltinsBase.numeric_constants)
   @ List.map(~f=fn_builtin, BuiltinsTupleOperations.builtins)
-  @ List.map(~f=fn_builtin, BuiltinsColor.builtins);
+  @ List.map(~f=fn_builtin, BuiltinsColor.builtins)
+  /* (^ticket(915), trial/915-cells) arrays, cells and actions */
+  @ List.map(~f=fn_builtin, BuiltinsAct.fns);
 
 let builtins =
   List.sort(
@@ -31,6 +33,8 @@ let ctx_entries =
   List.map(~f=ctx_entry_of_builtin, builtins)
   @ List.map(~f=entry => Ctx.LivelitEntry(entry), Livelit.livelits)
   @ BuiltinsADT.constructor_entries
+  /* (^ticket(915)) the abstract types of arrays, cells and actions */
+  @ BuiltinsAct.ctx_entries
   /* Product types, so they get no constructors -- just names the config
      slide can annotate with. */
   @ List.map(

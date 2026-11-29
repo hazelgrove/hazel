@@ -149,7 +149,10 @@ module Runtime = {
     for (let i = 0; i < ls.length; i++) if (ls[i] !== null) vs[ls[i]] = vs[i]; vs[this.L] = ls; return vs; },
   /* (^ticket(847)) a record: a plain object that is not a list's node ($h) nor a constructor ($c), keys no record has
      (decision 2 of ^report(54) #records-decide; Matthew, 2026-11-24: "Yes, take the leans") */
-  isrec(t) { return t !== null && typeof t === "object" && !Array.isArray(t) && !("$h" in t) && !("$c" in t) && !("$opaque" in t); },
+  isrec(t) { return t !== null && typeof t === "object" && !Array.isArray(t) && !("$h" in t) && !("$c" in t) && !("$opaque" in t) && !ArrayBuffer.isView(t) && !("$cell" in t); },
+  /* (^ticket(915)) an index out of an array's range (BuiltinsAct); an action, run: a function of nothing, called */
+  oob() { const e = new Error("hazel-jit: invalid operation: IndexOutOfBounds"); e.$invalid = "IndexOutOfBounds"; throw e; },
+  run(m) { return m(); },
   /* (^ticket(851)) a pattern by position, (a, b), met a tuple with a label at one of those positions: the statics label
      such a pattern when the matched type is labeled, so this is a type they did not know, and the interpreter binds the
      labeled entry itself (x = 5, not 5), where compiled code would read the component; so the run is the interpreter's */
@@ -416,6 +419,18 @@ module Runtime = {
     float_mod: ([a, b]) => a % b,
     to_fixed: ([x, n]) => x.toFixed(Math.min(Math.max(Number(n), 0), 20)),
     fst: p => p[0], snd: p => p[1],
+    /* (^ticket(915), trial/915-cells) arrays, cells and actions (BuiltinsAct): an action is a function of nothing, done
+       when called; action mode (act, below) compiles one written out to statements on the arrays instead */
+    floats32: n => new Float32Array(n), bytes: n => new Uint8Array(n), ints32: n => new Int32Array(n),
+    size: a => a.length,
+    peek: ([a, i]) => (i >>> 0 < a.length ? a[i] : $R.oob()),
+    cell: ([a, i]) => ({$cell: a, $i: i}),
+    get: c => () => (c.$i >>> 0 < c.$cell.length ? c.$cell[c.$i] : $R.oob()),
+    set: ([c, v]) => () => { if (!(c.$i >>> 0 < c.$cell.length)) $R.oob(); c.$cell[c.$i] = v; return []; },
+    pure: v => () => v,
+    bind: ([m, k]) => () => k(m())(),
+    each: ([i, j, f]) => () => { for (let c = i; c < j; c++) f(c)(); return []; },
+    run_act: m => m(),
     is_nan: Number.isNaN, is_finite: Number.isFinite,
     pi: Math.PI, infinity: Infinity, neg_infinity: -Infinity, nan: NaN
   }
@@ -487,6 +502,18 @@ module Runtime = {
     "snd",
     "is_nan",
     "is_finite",
+    "floats32",
+    "bytes",
+    "ints32",
+    "size",
+    "peek",
+    "cell",
+    "get",
+    "set",
+    "pure",
+    "bind",
+    "each",
+    "run_act",
   ];
   /* constants, not functions: what the builtins' environment binds them to is their value */
   let constants = ["pi", "infinity", "neg_infinity", "nan"];
@@ -1074,6 +1101,41 @@ let is_hazel_builtin = (st: state, x: string): bool =>
   | None => false
   };
 
+/* (^ticket(915), trial/915-cells: ^report(73) section 6) action mode: an action (BuiltinsAct) written out is compiled to
+   statements that do it, on the arrays themselves: get and set of cell(a, i) an indexed read and write, bind of a
+   function written out a variable and its body, each of one a for loop, if an if. What becomes of its answer: */
+type act_k =
+  | AReturn
+  | AInto(string)
+  | ADrop;
+let act_names = ["get", "set", "pure", "bind", "each"];
+/* x is the builtin of that name: no binding here shadows it */
+let is_builtin_name =
+    (st: state, lex: list((string, string)), x: string): bool =>
+  !List.Assoc.mem(lex, ~equal=String.equal, x)
+  && (
+    switch (Environment.lookup(st.env, x)) {
+    | Some(d) =>
+      switch (Exp.term_of(d)) {
+      | BuiltinFun(_) => true
+      | _ => false
+      }
+    | None => false
+    }
+  );
+let is_act_name = (st, lex, x) =>
+  List.mem(act_names, x, ~equal=String.equal) && is_builtin_name(st, lex, x);
+let decls_of = (scope: scope): string =>
+  switch (scope.decls) {
+  | [] => ""
+  | ds => "let " ++ String.concat(~sep=", ", List.rev(ds)) ++ "; "
+  };
+let is_simple_js = (js: string): bool =>
+  String.length(js) > 0
+  && String.for_all(js, ~f=c =>
+       Char.is_alphanum(c) || Char.equal(c, '_') || Char.equal(c, '$')
+     );
+
 let rec exp =
         (st: state, scope: scope, lex: list((string, string)), e: Exp.t)
         : string =>
@@ -1326,6 +1388,17 @@ and exp_inner =
       ++ ")("
       ++ go(arg)
       ++ "))";
+    /* (^ticket(915)) an action written out: a function of nothing whose body does it (action mode) */
+    | (Var(x), _) when ! checked^ && is_act_name(st, lex, x) =>
+      let inner = {decls: []};
+      let body = act(st, inner, lex, e, AReturn);
+      "(() => { " ++ decls_of(inner) ++ body ++ "})";
+    /* (^ticket(915)) run_act of an action written out: done here, in place */
+    | (Var("run_act"), _)
+        when ! checked^ && is_builtin_name(st, lex, "run_act") =>
+      let inner = {decls: []};
+      let body = act(st, inner, lex, arg, AReturn);
+      "(() => { " ++ decls_of(inner) ++ body ++ "})()";
     /* (^ticket(909)) a list builtin called by its name, the builtin's own (no binding here shadows it), with its
        arguments written out: the runtime's JS version (Runtime ln_...), which reads a segment in one step or a loop */
     | (Var(x), _)
@@ -1866,6 +1939,177 @@ and func =
 }
 /* (^ticket(853)) a term a name is bound to (by a let, a module's member, a builtin written in Hazel): a function there is
    named, and has a direct form when its parameter is a tuple pattern (func) */
+/* (^ticket(915)) action mode: the statements that do the action e (an expression of type Act), on the arrays themselves;
+   scope: the JS function they are in (a thunk's, made by exp); k: what becomes of the action's answer */
+and act =
+    (
+      st: state,
+      scope: scope,
+      lex: list((string, string)),
+      e: Exp.t,
+      k: act_k,
+    )
+    : string => {
+  let go = exp(st, scope, lex);
+  let give = (v: string): string =>
+    switch (k) {
+    | AReturn => "return " ++ v ++ "; "
+    | AInto(x) => x ++ " = " ++ v ++ "; "
+    | ADrop => v ++ "; "
+    };
+  let rec peel = (e: Exp.t): Exp.t =>
+    switch (Exp.term_of(e)) {
+    | Parens(e) => peel(e)
+    | Asc(e', t) when ! holes_ok^ =>
+      no_type_hole(t);
+      peel(e');
+    | _ => e
+    };
+  /* a JS expression as a name, so it is read once: (statements, name) */
+  let once = (js: string): (string, string) =>
+    if (is_simple_js(js)) {
+      ("", js);
+    } else {
+      let t = fresh(st, scope, "t");
+      (t ++ " = " ++ js ++ "; ", t);
+    };
+  /* cell(a, i) written out, the builtin's own */
+  let cell_parts = (c: Exp.t): option((Exp.t, Exp.t)) =>
+    switch (Exp.term_of(peel(c))) {
+    | Ap(Forward | Reverse, f, arg) =>
+      switch (Exp.term_of(peel(f)), literal_parts(arg)) {
+      | (Var("cell"), Some([a, i])) when is_builtin_name(st, lex, "cell") =>
+        Some((a, i))
+      | _ => None
+      }
+    | _ => None
+    };
+  /* the place a cell names: (statements, the array, the index) */
+  let place = (c: Exp.t): (string, string, string) =>
+    switch (cell_parts(c)) {
+    | Some((a, i)) =>
+      let (pa, va) = once(go(a));
+      let (pi, vi) = once(go(i));
+      (pa ++ pi, va, vi);
+    | None =>
+      let (pc, vc) = once(go(c));
+      (pc, vc ++ ".$cell", vc ++ ".$i");
+    };
+  let stmts = (binds: list(string)): string =>
+    String.concat(List.map(binds, ~f=b => b ++ "; "));
+  let check = (tests: list(string), what: string): string =>
+    List.is_empty(tests)
+      ? "" : "(" ++ conj(tests) ++ ") || $R.nomatch(\"" ++ what ++ "\"); ";
+  let fallback = () => give("$R.run(" ++ go(e) ++ ")");
+  let e = peel(e);
+  switch (Exp.term_of(e)) {
+  | Ap(Forward | Reverse, f, arg) =>
+    switch (Exp.term_of(peel(f))) {
+    | Var(x) when is_act_name(st, lex, x) =>
+      let ps = Option.value(literal_parts(arg), ~default=[arg]);
+      switch (x, ps) {
+      | ("pure", _) => give(go(arg))
+      | ("get", _) =>
+        let (pre, a, i) = place(arg);
+        pre
+        ++ give(
+             "("
+             ++ i
+             ++ " >>> 0 < "
+             ++ a
+             ++ ".length ? "
+             ++ a
+             ++ "["
+             ++ i
+             ++ "] : $R.oob())",
+           );
+      | ("set", [c, v]) =>
+        let (pre, a, i) = place(c);
+        let (pv, vv) = once(go(v));
+        pre
+        ++ pv
+        ++ "if (!("
+        ++ i
+        ++ " >>> 0 < "
+        ++ a
+        ++ ".length)) $R.oob(); "
+        ++ a
+        ++ "["
+        ++ i
+        ++ "] = "
+        ++ vv
+        ++ "; "
+        ++ give("[]");
+      | ("bind", [m, kf]) =>
+        let x = fresh(st, scope, "x");
+        switch (Exp.term_of(peel(kf))) {
+        | Fun(p, body, _, _) =>
+          let (tests, binds, lex') = pat(st, scope, lex, p, x);
+          act(st, scope, lex, m, AInto(x))
+          ++ check(tests, "fun")
+          ++ stmts(binds)
+          ++ act(st, scope, lex', body, k);
+        | _ =>
+          act(st, scope, lex, m, AInto(x))
+          ++ give("$R.run((" ++ go(kf) ++ ")(" ++ x ++ "))")
+        };
+      | ("each", [lo, hi, f]) =>
+        let i = fresh(st, scope, "i");
+        let n = fresh(st, scope, "n");
+        let body =
+          switch (Exp.term_of(peel(f))) {
+          | Fun(p, body, _, _) =>
+            let (tests, binds, lex') = pat(st, scope, lex, p, i);
+            check(tests, "fun")
+            ++ stmts(binds)
+            ++ act(st, scope, lex', body, ADrop);
+          | _ => "$R.run((" ++ go(f) ++ ")(" ++ i ++ ")); "
+          };
+        "for ("
+        ++ i
+        ++ " = "
+        ++ go(lo)
+        ++ ", "
+        ++ n
+        ++ " = "
+        ++ go(hi)
+        ++ "; "
+        ++ i
+        ++ " < "
+        ++ n
+        ++ "; "
+        ++ i
+        ++ "++) { "
+        ++ step
+        ++ body
+        ++ "} "
+        ++ give("[]");
+      | _ => fallback()
+      };
+    | _ => fallback()
+    }
+  | If(c, a, b) =>
+    "if ("
+    ++ opw(go(c))
+    ++ ") { "
+    ++ act(st, scope, lex, a, k)
+    ++ "} else { "
+    ++ act(st, scope, lex, b, k)
+    ++ "} "
+  | Let(p, e1, e2) =>
+    let x = fresh(st, scope, "let");
+    let v1 = named(st, scope, lex, e1);
+    let (tests, binds, lex') = pat(st, scope, lex, p, x);
+    x
+    ++ " = "
+    ++ v1
+    ++ "; "
+    ++ check(tests, "let")
+    ++ stmts(binds)
+    ++ act(st, scope, lex', e2, k);
+  | _ => fallback()
+  };
+}
 and named = (st: state, scope: scope, lex, e: Exp.t): string =>
   switch (Exp.term_of(e)) {
   | Parens(e')

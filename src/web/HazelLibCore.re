@@ -897,6 +897,10 @@ module Direct = {
         "rec " ++ name ++ "." ++ tkey([(name, name), ...recs], body)
       | _ => raise(No)
       }
+    /* (^ticket(915)) a page's typed array, an action */
+    | Var(("Floats32" | "Bytes" | "Ints32" | "Act") as name)
+        when !List.Assoc.mem(recs, ~equal=String.equal, name) =>
+      "%" ++ name
     | Var(name) =>
       List.Assoc.mem(recs, ~equal=String.equal, name)
         ? "'" ++ name : "alias " ++ name
@@ -945,7 +949,17 @@ module Direct = {
     switch (Typ.term_of(t)) {
     | Parens(t) => atom_type(t)
     | Atom(Int | Nat | SInt | Float | Bool | String) => true
+    /* (^ticket(915)) a page's typed array crosses as itself */
+    | Var("Floats32" | "Bytes" | "Ints32") => true
     | _ => false
+    };
+  /* (^ticket(915)) the JS class of a page's typed array, by its Hazel type's name */
+  let typed_array = (name: string): option(string) =>
+    switch (name) {
+    | "Floats32" => Some("Float32Array")
+    | "Bytes" => Some("Uint8Array")
+    | "Ints32" => Some("Int32Array")
+    | _ => None
     };
   let rec int_type = (t: Typ.t): bool =>
     switch (Typ.term_of(t)) {
@@ -1103,7 +1117,12 @@ module Direct = {
         switch (Stdlib.Hashtbl.find_opt(st.ts.aliases, name)) {
         | Some(t) =>
           named(st, "in alias " ++ name, x, v => inn(st, recs, t, v))
-        | None => raise(No)
+        /* (^ticket(915)) a page's typed array, as itself, its class checked */
+        | None =>
+          switch (typed_array(name)) {
+          | Some(cls) => "$TA(" ++ x ++ ", " ++ cls ++ ")"
+          | None => raise(No)
+          }
         }
       }
     | _ => raise(No)
@@ -1281,7 +1300,13 @@ module Direct = {
         switch (Stdlib.Hashtbl.find_opt(st.ts.aliases, name)) {
         | Some(t) =>
           named(st, "out alias " ++ name, y, v => out(st, recs, t, v))
-        | None => raise(No)
+        /* (^ticket(915)) a typed array as itself; an action, done: its answer as it is */
+        | None =>
+          switch (typed_array(name), name) {
+          | (Some(cls), _) => "$TA(" ++ y ++ ", " ++ cls ++ ")"
+          | (None, "Act") => "$ACT(" ++ y ++ ")"
+          | _ => raise(No)
+          }
         }
       }
     | _ => raise(No)
@@ -1297,6 +1322,9 @@ module Direct = {
   const $oI = v => typeof v === "number" ? v : typeof v === "bigint" ? Number(v) : fail();
   const $Uin = v => v == null || (Array.isArray(v) && v.length === 0) ? [] : fail();
   const $Uout = v => Array.isArray(v) && v.length === 0 ? null : fail();
+  /* (^ticket(915)) a page's typed array crosses as itself; an action coming out is done, its answer given as it is */
+  const $TA = (v, C) => v instanceof C ? v : fail();
+  const $ACT = v => typeof v === "function" ? v() : fail();
   /* (^ticket(681), from Gnome world's port, ^report(64) #fresh) the elements the lists crossing have held so far, so that the
      memo below links a page's object only for a conversion big enough to be worth it: a page that makes its data fresh each
      call (a game's step) paid more to link small lists than to convert them (a bunny's step: 1.8 us to cross, 0.23 us of it
