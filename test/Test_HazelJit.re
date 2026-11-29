@@ -1532,6 +1532,27 @@ let tests = (
       "an action: a let and an if inside",
       "let a = floats32(2) in let r = run_act(bind(set(cell(a, 0), 4.), fun _ -> bind(get(cell(a, 0)), fun x -> let y = x *. 2. in if y >. 5. then set(cell(a, 1), y) else pure(())))) in peek(a, 1)",
     ),
+    /* (trial/915-cells-types) the same, annotated with Cell(T) and Act(T): the types erased by both */
+    agreement(
+      "an action typed: a writer Float -> Act(())",
+      "let a = floats32(2) in let w : Float -> Act(()) = fun v -> set(cell(a, 0), v) in run_act(bind(w(1.5), fun _ -> get(cell(a, 0))))",
+    ),
+    agreement(
+      "an action typed: a cell annotated Cell(Float)",
+      "let a = floats32(3) in let c : Cell(Float) = cell(a, 2) in run_act(bind(set(c, 4.25), fun _ -> get(c)))",
+    ),
+    agreement(
+      "an action typed: its answer Act(Float)",
+      "let a = floats32(1) in let m : Act(Float) = bind(set(cell(a, 0), 2.), fun _ -> get(cell(a, 0))) in run_act(m) +. 1.",
+    ),
+    agreement(
+      "an action typed: a step (Int, Int) -> Act(()) in each",
+      "let a = ints32(4) in let step : (Int, Int) -> Act(()) = fun (i, v) -> set(cell(a, i), v) in let r = run_act(each(0, 4, fun i -> step(i, i * i))) in peek(a, 3)",
+    ),
+    agreement(
+      "an action typed: pure as Act(Int)",
+      "let m : Act(Int) = pure(3) in run_act(m) + 1",
+    ),
     agreement(
       "the fold_left builtin",
       "fold_left([1, 2, 3], fun (acc, x) -> acc + x, 10)",

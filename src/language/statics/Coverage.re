@@ -152,6 +152,7 @@ module Ctr = {
     | Poly(_)
     | ProdProjection(_)
     | ProdExtension(_)
+    | Named(_)
     | Var(_) => Infinite
     | Parens(_)
     | Projector(_)
@@ -427,6 +428,7 @@ module UnseenPatternList: UnseenPatternList = {
     | Poly(_)
     | ProofOf(_)
     | DrvQuoteTy(_)
+    | Named(_)
     | Var(_) => unseen_pattern
     | Parens(_)
     | Projector(_)
@@ -566,6 +568,7 @@ module UnseenPatternList: UnseenPatternList = {
     | Poly(_)
     | ProofOf(_)
     | DrvQuoteTy(_)
+    | Named(_)
     | Var(_) => cons_wild(unseen_pattern)
     | Parens(_)
     | Projector(_)
@@ -631,6 +634,7 @@ module UnseenPatternList: UnseenPatternList = {
     | Poly(_)
     | ProofOf(_)
     | DrvQuoteTy(_)
+    | Named(_)
     | Var(_) => cons_wild(unseen_pattern)
     | Parens(_)
     | Projector(_)

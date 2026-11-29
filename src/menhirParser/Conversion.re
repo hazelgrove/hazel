@@ -581,6 +581,8 @@ and Typ: {
       SumTyp(sumterms);
     /* Same as DrvQuote in the Exp case: no menhir syntax for Drv types. */
     | DrvQuoteTy(_) => raise(Failure("DrvQuoteTy not supported"))
+    /* (^ticket(915), trial/915-cells-types) no menhir syntax for Cell(T) and Act(T) yet */
+    | Named(_) => raise(Failure("Named types not supported"))
     | Projector(_, t) => of_core(t)
     | Sig(items) => Sig(List.map(~f=SigItem.of_core, items))
     };

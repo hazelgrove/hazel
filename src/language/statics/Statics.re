@@ -3927,6 +3927,9 @@ and utyp_to_info_map =
   | List(t)
   | Parens(t)
   | Projector(_, t) => add(go(t, m) |> snd)
+  /* (^ticket(915)) Cell(T), Act(T): the parameters are types; MakeTerm made this only for a name in
+     Typ.parameterized */
+  | Named(_, ts) => add(map_m(go, ts, m) |> snd)
   | Arrow(t1, t2) =>
     let m = go(t1, m) |> snd;
     let m = go(t2, m) |> snd;

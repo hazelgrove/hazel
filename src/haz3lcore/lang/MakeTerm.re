@@ -400,6 +400,21 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
       },
       Some(u),
     )
+  /* (^ticket(915), trial/915-cells-types) a constructor named as a parameterized builtin type (Cell, Act)
+     applied, parsed as Named outside the sum: back to a variant, its ids as above (typ gives the Named node
+     the ap tile's id first, then the name's, and the name's leading secondary with the ap's trailing) */
+  | {
+      term: Named(ctr, [u]),
+      annotation: {ids: [id_ap, ...ids_ctr], secondary, _},
+    } =>
+    Variant(
+      ctr,
+      {
+        ids: ids_ctr @ [id_ap],
+        secondary: to_variant_secondary(secondary),
+      },
+      Some(u),
+    )
   | t => BadEntry(t);
 
 /* The token of a single-token form (grout's pseudo-token " " excluded):
@@ -1379,6 +1394,24 @@ and typ = unsorted => {
   let t = return(ty => Typ(ty), ~lexeme, ids, term);
   switch (term) {
   | TupLabel(_) => Prod([t]) |> Typ.fresh
+  /* (^ticket(915)) Name(T): the name's token leads, so its leading secondary is the node's, with the
+     ap tile's trailing secondary (the name's token is no node of its own) */
+  | Named(_) =>
+    switch (inner_ids) {
+    | [name_id, ..._] =>
+      let (before, _) = get_secondary([name_id]);
+      let (_, after) = t.annotation.secondary;
+      let t = {
+        ...t,
+        annotation: {
+          ...t.annotation,
+          secondary: (before, after),
+        },
+      };
+      map := TermMap.add_all(ids, Typ(t), map^);
+      t;
+    | [] => t
+    }
   | _ => t
   };
 }
@@ -1476,6 +1509,29 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
           ),
         ),
       );
+    /* (^ticket(915), trial/915-cells-types) a parameterized builtin type applied, Cell(Float) or Act(()):
+       Named, with the name's ids (typ puts them after the ap tile's). In a sum, parse_sum_term reads it
+       back as a variant. A name taking n > 1 parameters reads them from a tuple of n. */
+    | ([(_id, (F(Compound(Parens | Ap)), [Typ(arg)]))], [])
+        when
+          switch (l) {
+          | Typ({term: Var(name), _}) =>
+            Option.is_some(Typ.parameterized_arity(name))
+          | _ => false
+          } =>
+      switch (l, arg.term) {
+      | (Typ({term: Var(name), annotation: {ids: name_ids, _}}), Prod(ts))
+          when
+            Option.value(~default=1, Typ.parameterized_arity(name)) > 1
+            && List.length(ts)
+            == Option.value(~default=1, Typ.parameterized_arity(name)) =>
+        adopted_ids := name_ids @ IdTagged.ids(arg) @ adopted_ids^;
+        (Named(name, ts), name_ids @ IdTagged.ids(arg));
+      | (Typ({term: Var(name), annotation: {ids: name_ids, _}}), _) =>
+        adopted_ids := name_ids @ adopted_ids^;
+        (Named(name, [arg]), name_ids);
+      | _ => ret(hole(tm))
+      }
     | _ => ret(hole(tm))
     }
   /* poly and rec have to be before sum so that they bind tighter.

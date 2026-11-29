@@ -1,8 +1,10 @@
 /* (^ticket(915), trial/915-cells: ^report(73) section 6, prototyped) Arrays a page keeps, cells that name one of their
    elements, and actions that read and write cells, in order, when run. Steps 1 and 2 of the proposal, as builtins only:
 
-   - the types are builtin names the statics hold abstract (Floats32, Bytes, Ints32, Cell, Act), consistent with
-     themselves and with ?; no parameters yet, so an element's type and an action's answer are ? (gradual);
+   - Floats32, Bytes and Ints32 are builtin names the statics hold abstract, consistent with themselves and with ?;
+     Cell(T) and Act(T) are builtin type constructors with a parameter (Typ.parameterized, the type Named), invariant
+     in it, as List (trial/915-cells-types); the builtins' own types are gradual where an array's element type or an
+     action's answer goes (an array's element type is not in its type yet);
    - here, in the interpreter, an array is a handle (the constructor %arr:N) to contents kept in [arrays]; a cell and
      each action are constructors (%Cell, %Get, %Set, %Pure, %Bind, %Each) built by the builtins, which do nothing;
      run_act does an action, a step at a time, in order;
@@ -14,6 +16,11 @@ open BuiltinsUtil;
 module Fresh = IdTagged.FreshGrammar;
 
 open Fresh.Typ;
+
+/* (^ticket(915), trial/915-cells-types) Cell(T) and Act(T) */
+let cell_of = (t: Typ.t): Typ.t => named("Cell", [t]);
+let act_of = (t: Typ.t): Typ.t => named("Act", [t]);
+let q = (): Typ.t => unknown(Internal);
 
 /* the arrays' kinds: a Float32Array, a Uint8Array, an Int32Array */
 type kind =
@@ -27,7 +34,8 @@ let arrays: Stdlib.Hashtbl.t(int, (kind, array(float))) =
   Stdlib.Hashtbl.create(16);
 let next = ref(0);
 
-let type_names = ["Floats32", "Bytes", "Ints32", "Cell", "Act"];
+/* Cell and Act are not here: they take a parameter, so they are Named types (Typ.parameterized), not names */
+let type_names = ["Floats32", "Bytes", "Ints32"];
 let ctx_entries: list(Ctx.entry) =
   List.map(type_names, ~f=name =>
     Ctx.TVarEntry({
@@ -325,42 +333,42 @@ let fns: list(fn) = [
   {
     name: "cell",
     arg: Prod([unknown(Internal), int()]),
-    ret: Var("Cell"),
+    ret: Named("Cell", [q()]),
     imp: binary((a, i) => Some(ctr("%Cell", Fresh.Exp.tuple([a, i])))),
     custom_statics: None,
   },
   {
     name: "get",
-    arg: Var("Cell"),
-    ret: Var("Act"),
+    arg: Named("Cell", [q()]),
+    ret: Named("Act", [q()]),
     imp: c => Some(ctr("%Get", c)),
     custom_statics: None,
   },
   {
     name: "set",
-    arg: Prod([var("Cell"), unknown(Internal)]),
-    ret: Var("Act"),
+    arg: Prod([cell_of(q()), unknown(Internal)]),
+    ret: Named("Act", [prod([])]),
     imp: binary((c, v) => Some(ctr("%Set", Fresh.Exp.tuple([c, v])))),
     custom_statics: None,
   },
   {
     name: "pure",
     arg: Unknown(Internal),
-    ret: Var("Act"),
+    ret: Named("Act", [q()]),
     imp: v => Some(ctr("%Pure", v)),
     custom_statics: None,
   },
   {
     name: "bind",
-    arg: Prod([var("Act"), arrow(unknown(Internal), var("Act"))]),
-    ret: Var("Act"),
+    arg: Prod([act_of(q()), arrow(unknown(Internal), act_of(q()))]),
+    ret: Named("Act", [q()]),
     imp: binary((m, k) => Some(ctr("%Bind", Fresh.Exp.tuple([m, k])))),
     custom_statics: None,
   },
   {
     name: "each",
-    arg: Prod([int(), int(), arrow(int(), var("Act"))]),
-    ret: Var("Act"),
+    arg: Prod([int(), int(), arrow(int(), act_of(q()))]),
+    ret: Named("Act", [prod([])]),
     imp: d => {
       let-unbox ds = (Tuple(3), d);
       Some(ctr("%Each", Fresh.Exp.tuple(ds)));
@@ -369,7 +377,7 @@ let fns: list(fn) = [
   },
   {
     name: "run_act",
-    arg: Var("Act"),
+    arg: Named("Act", [q()]),
     ret: Unknown(Internal),
     imp: run_step,
     custom_statics: None,
