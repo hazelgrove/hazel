@@ -583,6 +583,66 @@ let step_limit_tests = [
       ),
     )
   ),
+  /* (^ticket(911)) the step counted only where a long run can pass: a recursive function, one that calls something not
+     known where it is compiled, and the list builtins' loops */
+  test_case(
+    "a let's function calling only known ones counts no step", `Quick, () =>
+    check(
+      bool,
+      "no step in the program",
+      false,
+      String.is_substring(
+        compiled_src(
+          "let sq = fun x -> x * x in let quad = fun x -> sq(sq(x)) in quad(3)",
+        ),
+        ~substring="--$R.fuel",
+      ),
+    )
+  ),
+  test_case("a function calling its parameter counts its steps", `Quick, () =>
+    check(
+      bool,
+      "a step in apply",
+      true,
+      String.is_substring(
+        compiled_src(
+          "let apply = fun (g, x) -> g(x) in apply(fun y -> y, 1)",
+        ),
+        ~substring="--$R.fuel",
+      ),
+    )
+  ),
+  test_case("a recursive function counts its steps", `Quick, () =>
+    check(
+      bool,
+      "a step in fib",
+      true,
+      String.is_substring(compiled_src(fib_src(5)), ~substring="--$R.fuel"),
+    )
+  ),
+  test_case(
+    "a map's loop counts its elements, its function counting none", `Quick, () =>
+    switch (
+      run_js_limited(
+        HazelJit.Runtime.source,
+        compiled_src(
+          "map(["
+          ++ String.concat(~sep=", ", List.init(50, ~f=string_of_int))
+          ++ "], fun x -> x + 1)",
+        ),
+        10,
+      )
+    ) {
+    | _ => fail("ran past 10 steps")
+    | exception (Js_error.Exn(e)) =>
+      check(
+        string,
+        "the error",
+        "hazel-jit: step limit (the run's calls)",
+        Js_error.message(e),
+      )
+    }
+  ),
 ];
 
 /* (^ticket(761)) undefined compiled: List.head's empty case, say; a run that reaches it stops, for the interpreter */
