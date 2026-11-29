@@ -5575,10 +5575,12 @@ let inner_destruct_tests = [
     ~acts=mk({|abcd¦|}) @ mv_l(2) @ sel_l(2) @ [Insert("(")],
     ~goal={|(§ab¦)~cd|},
   ),
+  /* (^ticket(915)) a [ ] tile after an operand is an index, a[i], as a ( )
+     tile there is an application: no grout between ab and [ */
   test(
     ~name="Wrap char-level selection interior to a token in brackets",
     ~acts=mk({|abcd¦|}) @ mv_l(1) @ sel_l(1) @ [Insert("[")],
-    ~goal={|ab~[§c¦]~d|},
+    ~goal={|ab[§c¦]~d|},
   ),
   test(
     ~name="Wrap char-level selection interior to a token in braces",
