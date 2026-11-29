@@ -831,14 +831,18 @@ module Transition = (EV: EV_MODE) => {
                  });
             switch (builtin(d2')) {
             | Some(expr) =>
+              /* (probes) the samples a mixed-mode compiled call took, inside its frame */
+              let (samples, steps) = Builtins.take_run_time_samples();
               Step({
                 expr,
                 side_effects: [
                   RecordStackFrame(Some(ident), Some(d2'), None),
+                  ...List.is_empty(samples)
+                       ? [] : [RecordRunTimeSamples(samples, steps)],
                 ],
                 kind: BuiltinAp(ident),
                 is_value: false,
-              })
+              });
             | None => Indet
             };
           }

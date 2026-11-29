@@ -67,6 +67,17 @@ let opw = (s: string): string => checked^ ? "$R.op(" ++ s ++ ")" : s;
    its holes. */
 let holes_ok = ref(false);
 let holes_met = ref(false);
+
+/* Probes: the terms the interpreter samples (EvalInfo's targets, by syntax id), set by compile_full ~targets, for mixed
+   mode's calls (HazelJitMixed.call). A probed term compiles as $R.probe(its id, the count before, the values of the
+   variables its sample captures, the term), which keeps what the interpreter's sample keeps (Evaluator's
+   eval_3_record_probe_sample): the value, the environment, and the calls it is in, as $R.cs, pushed at each call
+   ($R.enter) and popped after ($R.leave). The count, $R.t, is the probes' own: one at a probed term's start and one at
+   its end, so each sample has a step range of its own and those inside it nest in it. Empty (the default), none of
+   this is compiled, and the code is as it was. */
+let probe_targets: ref(Sample.targets) = ref(Sample.no_targets);
+/* the probed terms being compiled, innermost first: a term elaboration wrapped keeps its id, and is probed once */
+let probing: ref(list(Id.t)) = ref([]);
 let hole_terms: Stdlib.Hashtbl.t(int, Exp.t) = Stdlib.Hashtbl.create(8);
 let hole_site = (e: Exp.t): string => {
   let k = 0 - (Stdlib.Hashtbl.length(hole_terms) + 1);
@@ -277,6 +288,15 @@ module Runtime = {
   samples: null,
   param(id, v) { const p = this.params; return p !== null && Object.prototype.hasOwnProperty.call(p, id) ? p[id] : v; },
   sample(id, v) { if (this.samples !== null) this.samples[id] = v; return v; },
+  /* (probes) probes, when set, gets each probed term's run as [its id, the count before, the count after, its value, the
+     captured variables' names and values, the calls it is in]; cs is those calls, innermost first, {i: a call's id, u:
+     the calls around it} */
+  probes: null,
+  cs: null,
+  t: 0,
+  probe(k, t0, env, v) { if (this.probes !== null) this.probes.push([k, t0, this.t++, v, env, this.cs]); return v; },
+  enter(k, v) { this.cs = {i: k, u: this.cs}; return v; },
+  leave(cs, v) { this.cs = cs; return v; },
   reach(why) { throw new Error("hazel-jit: not compiled, and reached: " + why); },
   missing(why) { const f = () => { throw new Error("hazel-jit: not compiled: " + why); }; f.$missing = why; return f; },
   /* (^ticket(853)) d: a named function's direct form, its tuple's parts as JS arguments (func), or undefined; every
@@ -1076,7 +1096,34 @@ let is_hazel_builtin = (st: state, x: string): bool =>
 
 let rec exp =
         (st: state, scope: scope, lex: list((string, string)), e: Exp.t)
-        : string =>
+        : string => {
+  let id = Exp.rep_id(e);
+  switch (Id.Map.find_opt(id, probe_targets^)) {
+  | Some(spec) when !List.mem(probing^, id, ~equal=Id.equal) =>
+    probing := [id, ...probing^];
+    let src =
+      Stdlib.Fun.protect(
+        ~finally=() => probing := List.tl_exn(probing^),
+        () => surveyed(st, scope, lex, e),
+      );
+    /* the captured variables in scope here, as name, value; a builtin's is not the program's, and is left out */
+    let env =
+      List.filter_map(spec.refs, ~f=(b: Binding.t) =>
+        List.Assoc.find(lex, ~equal=String.equal, b.name)
+        |> Option.map(~f=j => js_string(b.name) ++ ", " ++ j)
+      );
+    "$R.probe("
+    ++ js_string(Id.to_string(id))
+    ++ ", $R.t++, ["
+    ++ String.concat(~sep=", ", env)
+    ++ "], "
+    ++ src
+    ++ ")";
+  | _ => surveyed(st, scope, lex, e)
+  };
+}
+and surveyed =
+    (st: state, scope: scope, lex: list((string, string)), e: Exp.t): string =>
   switch (survey^) {
   | None => exp_inner(st, scope, lex, e)
   | Some(tbl) =>
@@ -1331,6 +1378,8 @@ and exp_inner =
     | (Var(x), _)
         when
           ! checked^
+          /* (probes) not with probes on: the builtin's own calls, compiled, keep the calls a sample is in */
+          && Id.Map.is_empty(probe_targets^)
           && !List.Assoc.mem(lex, ~equal=String.equal, x)
           && is_hazel_builtin(st, x)
           && Option.is_some(native_list_arity(x))
@@ -1351,19 +1400,37 @@ and exp_inner =
       /* (^ticket(853); Matthew, 2026-11-25: "followed by passing function arguments as JS arguments") a call with its
          tuple written out: of a function known here to have a direct form, its parts as that form's JS arguments, with
          no array; of one not known, the same if it turns out to have one ($R.c2 ...), else the tuple, as before */
-      switch (literal_parts(arg)) {
-      | None => "(" ++ go(f) ++ ")(" ++ go(arg) ++ ")"
-      | Some(es) =>
-        let fv = go(f);
-        let n = List.length(es);
-        let args = String.concat(~sep=", ", List.map(es, ~f=go));
-        switch (Stdlib.Hashtbl.find_opt(st.direct, fv)) {
-        | Some(k) when k == n => fv ++ ".$d(" ++ args ++ ")"
-        | _ when n <= 6 =>
-          "$R.c" ++ string_of_int(n) ++ "(" ++ fv ++ ", " ++ args ++ ")"
-        | _ => "(" ++ fv ++ ")([" ++ args ++ "])"
+      /* (probes) with probes on, the call is pushed on $R.cs once its argument is made, as the interpreter's stack frame
+         is (RecordStackFrame, at the application's step), and popped when it returns */
+      let probes_on = !Id.Map.is_empty(probe_targets^);
+      let enter = (v: string): string =>
+        probes_on
+          ? "$R.enter("
+            ++ js_string(Id.to_string(Exp.rep_id(e)))
+            ++ ", "
+            ++ v
+            ++ ")"
+          : v;
+      let call =
+        switch (literal_parts(arg)) {
+        | None => "(" ++ go(f) ++ ")(" ++ enter(go(arg)) ++ ")"
+        | Some(es) =>
+          let fv = go(f);
+          let n = List.length(es);
+          let vs = List.map(es, ~f=go);
+          let args =
+            String.concat(
+              ~sep=", ",
+              List.mapi(vs, ~f=(i, v) => i == n - 1 ? enter(v) : v),
+            );
+          switch (Stdlib.Hashtbl.find_opt(st.direct, fv)) {
+          | Some(k) when k == n => fv ++ ".$d(" ++ args ++ ")"
+          | _ when n <= 6 =>
+            "$R.c" ++ string_of_int(n) ++ "(" ++ fv ++ ", " ++ args ++ ")"
+          | _ => "(" ++ fv ++ ")([" ++ args ++ "])"
+          };
         };
-      }
+      probes_on ? "$R.leave($R.cs, " ++ call ++ ")" : call;
     }
   | Fun(p, body, _, _) =>
     func(st, lex, ~term=e, ~self=None, ~direct=false, p, body)
@@ -1909,6 +1976,9 @@ and tail =
     };
   let stmts = ss => String.concat(List.map(ss, ~f=s => s ++ "; "));
   switch (Exp.term_of(e)) {
+  /* (probes) with probes on, no loop: each call of itself is a call, with its own frame on $R.cs, as the interpreter's
+     is, and every term in tail position goes through exp, which probes it */
+  | _ when !Id.Map.is_empty(probe_targets^) => "return " ++ go(e) ++ ";"
   | Parens(e)
   | TypFun(_, e, _)
   | Use(_, e) => again(e)
@@ -2157,14 +2227,17 @@ let rec compile_full =
         (
           ~checked as c=false,
           ~holes=false,
+          ~targets=Sample.no_targets,
           ~env: Environment.t(Exp.t),
           e: Exp.t,
         )
         : compiled => {
   let (was, was_ok, was_met) = (checked^, holes_ok^, holes_met^);
+  let was_targets = probe_targets^;
   checked := c;
   holes_ok := holes;
   holes_met := false;
+  probe_targets := targets;
   let r =
     Stdlib.Fun.protect(
       ~finally=
@@ -2172,6 +2245,7 @@ let rec compile_full =
           checked := was;
           holes_ok := was_ok;
           holes_met := was_met;
+          probe_targets := was_targets;
         },
       () => {
         let st = {
@@ -2204,7 +2278,7 @@ let rec compile_full =
       },
     );
   /* (^ticket(769), step 2) a hole met, compiled unchecked: compiled again, checked */
-  r.holes && !c ? compile_full(~checked=true, ~holes, ~env, e) : r;
+  r.holes && !c ? compile_full(~checked=true, ~holes, ~targets, ~env, e) : r;
 };
 
 let compile = (~env: Environment.t(Exp.t), e: Exp.t): string =>

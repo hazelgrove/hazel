@@ -51,6 +51,16 @@ let forms_init: forms = List.filter_map(~f=form_of_builtin, builtins);
 let made_at_run_time: Stdlib.Hashtbl.t(string, DHExp.t => option(DHExp.t)) =
   Stdlib.Hashtbl.create(16);
 
+/* (probes) the probe samples the last such call took, each given the interpreter's call stack and step where the call
+   is, and the steps they span; Transition takes them (take_run_time_samples) as the call's step's side effect */
+let run_time_samples: ref((list((CallStack.t, int) => Sample.t), int)) =
+  ref(([], 0));
+let take_run_time_samples = () => {
+  let r = run_time_samples^;
+  run_time_samples := ([], 0);
+  r;
+};
+
 let env_init: Environment.t(Exp.t) =
   builtins
   |> List.map(~f=imp_of_builtin)
