@@ -264,6 +264,12 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (Constructor(_, Some(Some(t))), t')
         when unrolled_consistent(t, t' |> Typ.temp) =>
       Some(e)
+    /* (^ticket(915), trial/915-cells-types) a cell or an action the builtins made (an internal constructor,
+       %Cell, %Get, %Bind, ...) under Cell(T) or Act(T): the parameter is erased here, so it passes a cast
+       between consistent ones as it is */
+    | (Ap(Forward, {term: Constructor(c, _), _}, _), Named(_))
+    | (Constructor(c, _), Named(_)) when String.is_prefix(c, ~prefix="%") =>
+      Some(e)
     | (ProofObject(e1), ProofOf(e2)) when Exp.fast_equal(e1, e2) =>
       Some(
         IdTagged.fast_copy(DHExp.rep_id(e), ProofObject(e1) |> DHExp.fresh),

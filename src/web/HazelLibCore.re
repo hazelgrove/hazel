@@ -897,10 +897,25 @@ module Direct = {
         "rec " ++ name ++ "." ++ tkey([(name, name), ...recs], body)
       | _ => raise(No)
       }
-    /* (^ticket(915)) a page's typed array, an action */
-    | Var(("Floats32" | "Bytes" | "Ints32" | "Act") as name)
+    /* (^ticket(915)) a page's typed array */
+    | Var(("Floats32" | "Bytes" | "Ints32") as name)
         when !List.Assoc.mem(recs, ~equal=String.equal, name) =>
       "%" ++ name
+    /* (^ticket(915), trial/915-cells-types) Cell(T), Act(T): a ? parameter keyed as ? */
+    | Named(name, ts) =>
+      "%"
+      ++ name
+      ++ "("
+      ++ String.concat(
+           ~sep=",",
+           List.map(ts, ~f=(t: Typ.t) =>
+             switch (Typ.term_of(t)) {
+             | Unknown(_) => "?"
+             | _ => tkey(recs, t)
+             }
+           ),
+         )
+      ++ ")"
     | Var(name) =>
       List.Assoc.mem(recs, ~equal=String.equal, name)
         ? "'" ++ name : "alias " ++ name
@@ -1300,14 +1315,19 @@ module Direct = {
         switch (Stdlib.Hashtbl.find_opt(st.ts.aliases, name)) {
         | Some(t) =>
           named(st, "out alias " ++ name, y, v => out(st, recs, t, v))
-        /* (^ticket(915)) a typed array as itself; an action, done: its answer as it is */
+        /* (^ticket(915)) a typed array as itself */
         | None =>
-          switch (typed_array(name), name) {
-          | (Some(cls), _) => "$TA(" ++ y ++ ", " ++ cls ++ ")"
-          | (None, "Act") => "$ACT(" ++ y ++ ")"
-          | _ => raise(No)
+          switch (typed_array(name)) {
+          | Some(cls) => "$TA(" ++ y ++ ", " ++ cls ++ ")"
+          | None => raise(No)
           }
         }
+      }
+    /* (^ticket(915), trial/915-cells-types) an action, done: its answer converted by T, or as it is for Act(?) */
+    | Named("Act", [a]) =>
+      switch (Typ.term_of(a)) {
+      | Unknown(_) => "$ACT(" ++ y ++ ")"
+      | _ => out(st, recs, a, "$ACT(" ++ y ++ ")")
       }
     | _ => raise(No)
     };

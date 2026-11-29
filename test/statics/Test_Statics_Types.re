@@ -967,6 +967,43 @@ let tests = (
       "type T = (T, Int) in type L = + C(T) in let v : L = C(?, 2) in 0",
       Some(FTemp.Typ.int()),
     ),
+    /* (^ticket(915), trial/915-cells-types) Cell(T) and Act(T), builtin types with a parameter, invariant in it */
+    fully_consistent_typecheck(
+      "A cell annotated Cell(Float)",
+      "let c : Cell(Float) = cell(floats32(1), 0) in 1",
+      Some(FTemp.Typ.int()),
+    ),
+    fully_consistent_typecheck(
+      ~normalize=true,
+      "A Cell(Float) annotation is the variable's type",
+      "let c : Cell(Float) = cell(floats32(1), 0) in c",
+      Some(FTemp.Typ.named("Cell", [FTemp.Typ.float()])),
+    ),
+    fully_consistent_typecheck(
+      "A step's result annotated Act(())",
+      "let a = floats32(2) in let w : (Int, Float) -> Act(()) = fun (i, v) -> set(cell(a, i), v) in let m : Act(()) = bind(w(0, 1.), fun _ -> each(0, 2, fun i -> w(i, 2.))) in 1",
+      Some(FTemp.Typ.int()),
+    ),
+    inconsistent_typecheck(
+      "An Int is not an Act(Int)",
+      parse_exp("let x : Act(Int) = 3 in x"),
+    ),
+    inconsistent_typecheck(
+      "Act(Int) is not Act(Float)",
+      parse_exp("let m : Act(Int) = pure(1) in let n : Act(Float) = m in 1"),
+    ),
+    inconsistent_typecheck(
+      "A set answers (), not Int",
+      parse_exp(
+        "let a = floats32(1) in let m : Act(Int) = set(cell(a, 0), 1.) in 1",
+      ),
+    ),
+    inconsistent_typecheck(
+      "A Cell(Float) is not an Act(Float)",
+      parse_exp(
+        "let c : Cell(Float) = cell(floats32(1), 0) in let m : Act(Float) = c in 1",
+      ),
+    ),
     test_case(
       "Type parse failure",
       `Quick,

@@ -73,6 +73,8 @@ let necessary_ids: Typ.t => int =
     | Sum(tys) => max(1, List.length(tys))
     /* rep_id for the braces, then one id per `;` between items */
     | Sig(items) => max(1, List.length(items))
+    /* (^ticket(915)) the ap tile, the name's token, one id per comma */
+    | Named(_, tys) => 1 + List.length(tys)
     /* one grout id between entries */
     | Unknown(Hole(MultiHole(es))) => max(0, List.length(es) - 1)
     /* every other form prints from rep_id alone */
@@ -129,6 +131,7 @@ let rec pad_variant_anns = (ty: Typ.t): Typ.t => {
     | Arrow(t1, t2) => Arrow(pad_variant_anns(t1), pad_variant_anns(t2))
     | Prod(ts) => Prod(List.map(~f=pad_variant_anns, ts))
     | List(t) => List(pad_variant_anns(t))
+    | Named(name, ts) => Named(name, List.map(~f=pad_variant_anns, ts))
     | TupLabel(t1, t2) =>
       TupLabel(pad_variant_anns(t1), pad_variant_anns(t2))
     | Parens(t) => Parens(pad_variant_anns(t))

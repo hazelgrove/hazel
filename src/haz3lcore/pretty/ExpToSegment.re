@@ -348,6 +348,8 @@ let external_precedence_typ = (tp: Typ.t) =>
   | TupLabel(_) => Precedence.max
   | ProdProjection(_) => Precedence.dot
   | ProdExtension(_) => Precedence.ap
+  /* (^ticket(915)) Cell(T), as an application */
+  | Named(_) => Precedence.ap
   // Same goes for forms which are already surrounded
   | Parens(_)
   | Projector(_)
@@ -888,6 +890,18 @@ and parenthesize_typ =
     |> rewrap
   | List(t) =>
     List(parenthesize_typ(t) |> paren_typ_at(Precedence.min)) |> rewrap
+  | Named(name, [t]) =>
+    Named(name, [parenthesize_typ(t) |> paren_typ_at(Precedence.min)])
+    |> rewrap
+  | Named(name, ts) =>
+    Named(
+      name,
+      List.map(
+        ~f=t => parenthesize_typ(t) |> paren_typ_at(Precedence.comma),
+        ts,
+      ),
+    )
+    |> rewrap
   | Prod([]) => typ
   | Prod([t])
       when
@@ -2977,6 +2991,28 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     let id = typ |> Typ.rep_id;
     let+ t = go(t);
     wrap(typ, [mk_form(ListLit, id, [t])]);
+  | Named(name, ts) =>
+    /* (^ticket(915)) MakeTerm gives the ids: the ap tile's, the name's token, then any commas' */
+    let ids =
+      IdTagged.ids(typ) |> PadIds.pad_ids(PadIds.necessary_ids(typ));
+    let+ ts = ts |> List.map(~f=go) |> all;
+    switch (ids, ts) {
+    | ([ap_id, name_id, ...comma_ids], [t, ...ts]) =>
+      let arg =
+        t
+        @ List.concat(
+            List.map2_exn(
+              PadIds.pad_ids(List.length(ts), comma_ids), ts, ~f=(id, t) =>
+              [mk_form(Comma, id, [])] @ t
+            ),
+          );
+      wrap(
+        typ,
+        text_to_pretty(name_id, Sort.Typ, name)
+        @ [mk_form(Ap, ap_id, [arg])],
+      );
+    | _ => wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, name))
+    };
   | Prod([]) =>
     wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, Token.empty_tuple))
   | Prod([t, ...ts]) =>
