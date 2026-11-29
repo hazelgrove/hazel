@@ -2111,7 +2111,13 @@ and act =
         ++ "; "
         ++ i
         ++ "++) { "
+        /* (^ticket(915)) each's range is fixed when it starts, so the loop ends: a step counted each 1,024 turns, not each
+           turn, still lets a long one be stopped at its deadline; the body's own calls count their own */
+        ++ "if (("
+        ++ i
+        ++ " & 1023) === 0) { "
         ++ step
+        ++ "} "
         ++ body
         ++ "} "
         ++ give("[]");
