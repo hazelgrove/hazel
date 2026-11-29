@@ -319,5 +319,21 @@ let x : List(Int) = Cons(0, Cons(10, Nil)) in x|};
         );
       },
     ),
+    test_case("Case on an implicitly applied nullary constructor", `Quick, () =>
+      parse_and_evaluate_test(
+        "2",
+        {|type Option(A) = None + Some(A) in
+let f = fun c : String -> case c | "0" => Some@<Int>(1) | _ => None end in
+case f("x") | Some(d) => 1 | None => 2 end|},
+      )
+    ),
+    test_case("Case on an implicitly applied unary constructor", `Quick, () =>
+      parse_and_evaluate_test(
+        "1",
+        {|type Option(A) = None + Some(A) in
+let f = fun c : String -> case c | "0" => Some(1) | _ => None end in
+case f("0") | Some(d) => d | None => 2 end|},
+      )
+    ),
   ],
 );
