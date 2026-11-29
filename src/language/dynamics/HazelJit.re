@@ -135,9 +135,9 @@ module Runtime = {
       if (p.$a !== undefined) { const j = p.$i + k; if (j < p.$a.length) return p.$a[j]; break; }
       if (k === 0) return p.$h; k--; p = p.$n; }
     this.indet("nth: index out of bounds"); },
-  ln_map(l, f) { const xs = this.arr(l), out = new Array(xs.length); for (let i = 0; i < xs.length; i++) out[i] = f(xs[i]); return this.seg(out); },
-  ln_filter(l, f) { const xs = this.arr(l), out = []; for (let i = 0; i < xs.length; i++) if (f(xs[i])) out.push(xs[i]); return this.seg(out); },
-  ln_fold_left(l, f, acc) { const xs = this.arr(l); for (let i = 0; i < xs.length; i++) acc = this.c2(f, acc, xs[i]); return acc; },
+  ln_map(l, f) { const xs = this.arr(l), out = new Array(xs.length); this.ticks(xs.length); for (let i = 0; i < xs.length; i++) out[i] = f(xs[i]); return this.seg(out); },
+  ln_filter(l, f) { const xs = this.arr(l), out = []; this.ticks(xs.length); for (let i = 0; i < xs.length; i++) if (f(xs[i])) out.push(xs[i]); return this.seg(out); },
+  ln_fold_left(l, f, acc) { const xs = this.arr(l); this.ticks(xs.length); for (let i = 0; i < xs.length; i++) acc = this.c2(f, acc, xs[i]); return acc; },
   ln_reverse(l) { const xs = this.arr(l), out = new Array(xs.length); for (let i = 0; i < xs.length; i++) out[i] = xs[xs.length - 1 - i]; return this.seg(out); },
   /* (^ticket(851)) a labeled tuple keeps its labels by index (a key, or null where unlabeled) under this symbol, which
      Object.keys, JSON and the comparisons do not see; tup, the label builtins and HazelJitValue.tuple set it */
@@ -262,7 +262,10 @@ module Runtime = {
   /* (^ticket(763); Cyrus, 2026-11-13: "We need a way to limit compiled hazel functions that diverge --- we need a step
      limit. esp if we continue to optimize by including certain jit-compiled hazel functions into the main thread") Each
      compiled function counts its call (fuel, exact) and every 16384 calls reads the clock (deadline): a run past either
-     throws, and its caller falls back to the interpreter. None by default; a caller sets a budget for one run (limit) and
+     throws, and its caller falls back to the interpreter. (^ticket(911)) Each function that can be part of a long run: a
+     recursive one, each call and each turn of its loop; one that calls a function not known where it is compiled; and the
+     list builtins' loops, each element (ticks). A function that calls only functions known there runs its callees' steps
+     (HazelJit.step). None by default; a caller sets a budget for one run (limit) and
      takes it off after (unlimit). (Endless recursion overflows JS's stack first, a RangeError, also thrown; what the budget
      catches is a run that is finite but long, fib(45), as the interpreter's own timer does.) */
   fuel: Number.MAX_SAFE_INTEGER,
@@ -270,6 +273,9 @@ module Runtime = {
   limit(fuel, ms) { this.fuel = fuel; this.deadline = ms === null ? Infinity : performance.now() + ms; },
   unlimit() { this.fuel = Number.MAX_SAFE_INTEGER; this.deadline = Infinity; },
   out() { const e = new Error(this.fuel < 0 ? "hazel-jit: step limit (the run's calls)" : "hazel-jit: step limit (the run's time)"); e.$limit = true; throw e; },
+  /* (^ticket(911)) n steps at once, before a builtin's loop calls a function n times (ln_map ...): a function that may count
+     none of its own; the clock read when the count passes a multiple of 16384, as a function's step reads it */
+  ticks(n) { const f = this.fuel, g = f - n; this.fuel = g; if (g < 0 || (Math.floor(f / 16384) !== Math.floor(g / 16384) && performance.now() > this.deadline)) this.out(); },
   /* (^ticket(722)) a slide's run with its livelits' models as parameters: params, when set, maps a model's id to its
      value, in place of the literal the program holds; samples, when set, gets each livelit use's view answer, by its
      projector's id, as the interpreter samples it */
@@ -579,6 +585,9 @@ type state = {
      member read by its label is the member's own variable */
   record_lits: Stdlib.Hashtbl.t(string, list((string, string))),
   records: Stdlib.Hashtbl.t(string, list((string, string))),
+  /* (^ticket(911)) the JS names bound to a function compiled here (a let's, a recursive definition's, a builtin written in
+     Hazel) or to a builtin read once (builtin): a call of one is a call known here, which closes no cycle (step) */
+  known: Stdlib.Hashtbl.t(string, unit),
 };
 
 /* (^ticket(853)) where a recursive function's call of itself in tail position puts its argument: its one parameter, or,
@@ -673,6 +682,40 @@ let note_direct =
   | _ => ()
   };
 
+/* (^ticket(911)) a term that compiles to a function func makes: a function, or a recursive definition of one by a name
+   (FixF's own case, which counts its steps) */
+let rec is_named_fun = (e: Exp.t): bool =>
+  switch (Exp.term_of(e)) {
+  | Parens(e)
+  | TypFun(_, e, _)
+  | Asc(e, _) => is_named_fun(e)
+  | Fun(_) => true
+  | FixF(p, body, _) when Option.is_some(fix_name(p)) =>
+    let rec fun_of = (e: Exp.t) =>
+      switch (Exp.term_of(e)) {
+      | Parens(e)
+      | TypFun(_, e, _)
+      | Asc(e, _) => fun_of(e)
+      | Fun(_) => true
+      | _ => false
+      };
+    fun_of(body);
+  | _ => false
+  };
+/* (^ticket(911)) a name bound to such a function (p a name), in lex' as the binding compiles it, after its term: a call of
+   it, from what follows, is a call known here. Its own body did not see it so: a let's function cannot call itself, and
+   a recursive definition counts each of its steps. */
+let note_known =
+    (st: state, p: Pat.t, e: Exp.t, lex': list((string, string))): unit =>
+  switch (fix_name(p)) {
+  | Some(x) when is_named_fun(e) =>
+    switch (List.Assoc.find(lex', ~equal=String.equal, x)) {
+    | Some(j) => Stdlib.Hashtbl.replace(st.known, j, ())
+    | None => ()
+    }
+  | _ => ()
+  };
+
 /* (^ticket(853)) a name bound to a record of variables (p a name; e, through its lets and sequences, ends in such a
    record, written out in this same JS function), in lex' as the binding compiles it: a read of its member by label is the
    member's own variable. The variables are declared in this function or around it, so wherever the name is seen, they
@@ -740,6 +783,15 @@ let fresh = (st: state, scope: scope, base: string): string => {
 /* A function's body: its declarations, then its value */
 /* (^ticket(763)) the step a compiled function counts, first in its body: the runtime's fuel and deadline (Runtime.limit) */
 let step = "if (--$R.fuel < 0 || (($R.fuel & 16383) === 0 && performance.now() > $R.deadline)) $R.out(); ";
+/* (^ticket(911), Gnome world's order of things: 590,000 inner steps, each a dozen calls of px, py, cost, bit, each counting;
+   the order took 27 ms without the step against 39 with it) Counted only by a function that can be part of a long run: a
+   recursive one (each call, each turn of its loop), and one that calls something not known here (a parameter, a record's
+   member, a call's answer), which could close a cycle. The rest call only functions known here (state.known): a let's,
+   made before the caller, so such calls go back to earlier functions and form no cycle; a builtin; and the runtime's list
+   loops, which count their elements (Runtime.ticks). Every endless run passes through a counted step; a long one through
+   one in every run of calls a bounded size of the program's text. unknown_call: whether the function being compiled
+   makes such a call. */
+let unknown_call = ref(false);
 
 let body_with_decls = (scope: scope, expr: string): string =>
   switch (scope.decls) {
@@ -1319,6 +1371,7 @@ and exp_inner =
       | None => ()
       };
       last_param := None;
+      unknown_call := true;
       "$R.sample("
       ++ js_string(Id.to_string(Exp.rep_id(e)))
       ++ ", ("
@@ -1351,10 +1404,19 @@ and exp_inner =
       /* (^ticket(853); Matthew, 2026-11-25: "followed by passing function arguments as JS arguments") a call with its
          tuple written out: of a function known here to have a direct form, its parts as that form's JS arguments, with
          no array; of one not known, the same if it turns out to have one ($R.c2 ...), else the tuple, as before */
+      /* (^ticket(911)) a callee not known here makes the function being compiled count its steps (step) */
+      let note = (fv: string): string => {
+        if (!Stdlib.Hashtbl.mem(st.known, fv)) {
+          unknown_call := true;
+        };
+        fv;
+      };
       switch (literal_parts(arg)) {
-      | None => "(" ++ go(f) ++ ")(" ++ go(arg) ++ ")"
+      | None =>
+        let av = go(arg);
+        "(" ++ note(go(f)) ++ ")(" ++ av ++ ")";
       | Some(es) =>
-        let fv = go(f);
+        let fv = note(go(f));
         let n = List.length(es);
         let args = String.concat(~sep=", ", List.map(es, ~f=go));
         switch (Stdlib.Hashtbl.find_opt(st.direct, fv)) {
@@ -1363,7 +1425,7 @@ and exp_inner =
           "$R.c" ++ string_of_int(n) ++ "(" ++ fv ++ ", " ++ args ++ ")"
         | _ => "(" ++ fv ++ ")([" ++ args ++ "])"
         };
-      }
+      };
     }
   | Fun(p, body, _, _) =>
     func(st, lex, ~term=e, ~self=None, ~direct=false, p, body)
@@ -1425,6 +1487,8 @@ and exp_inner =
           | Some(ps) => Stdlib.Hashtbl.replace(st.direct, j, List.length(ps))
           | None => ()
           };
+          /* (^ticket(911)) a call of it is known: it counts its own steps */
+          Stdlib.Hashtbl.replace(st.known, j, ());
           func(st, lex', ~term=fe, ~self=Some(j), ~direct=true, fp, fbody);
         | None => exp(st, inner, lex', body)
         };
@@ -1511,6 +1575,7 @@ and exp_inner =
       };
     let (tests, binds, lex') = pat(st, scope, lex, p, tmp);
     note_direct(st, p, e1, lex');
+    note_known(st, p, e1, lex');
     note_record(st, p, e1, lex');
     let check =
       List.is_empty(tests)
@@ -1573,6 +1638,24 @@ and exp_inner =
         Option.is_some(int_const(e))
       | _ => false
       };
+    /* (^ticket(911)) a term an operator makes is a number, a string or a boolean (Int arithmetic a number or a BigInt, which
+       === compares by value): == with it is === too, as with a literal; unchecked, where no hole can stand for one */
+    let rec scalar = (e: Exp.t): bool =>
+      literal(e)
+      || (
+        switch (Exp.term_of(e)) {
+        | Parens(e) => scalar(e)
+        | BinOp(_, _, _) => true
+        | UnOp(
+            Int(Minus) | Nat(Minus) | SInt(Minus) | Float(Minus) |
+            Bool(Not),
+            _,
+          ) =>
+          true
+        | _ => false
+        }
+      );
+    let scalar = (e: Exp.t): bool => ! checked^ && scalar(e);
     let infix = o => "(" ++ a ++ " " ++ o ++ " " ++ b ++ ")";
     switch (op) {
     /* (^ticket(757)) exact, through the runtime; a number and a BigInt compare correctly as they are */
@@ -1621,12 +1704,14 @@ and exp_inner =
     | String(Concat) => infix("+")
     | Poly(Equals) when literal(ea) || literal(eb) => infix("===")
     | Poly(NotEquals) when literal(ea) || literal(eb) => infix("!==")
+    | Poly(Equals) when scalar(ea) || scalar(eb) => infix("===")
+    | Poly(NotEquals) when scalar(ea) || scalar(eb) => infix("!==")
     | Poly(Equals) =>
       (checked^ ? "$R.eqc(" : "$R.eq(") ++ a ++ ", " ++ b ++ ")"
     | Poly(NotEquals) =>
       (checked^ ? "(!$R.eqc(" : "(!$R.eq(") ++ a ++ ", " ++ b ++ "))"
     };
-  | BuiltinFun(name) => builtin(name)
+  | BuiltinFun(name) => builtin(st, name)
   | Closure(env, e) when List.is_empty(Environment.to_list(env)) => go(e)
   | Closure(_) => unsupported("a closure with its own environment")
   | Invalid(_)
@@ -1796,6 +1881,8 @@ and func =
     | Some(_) => SelfParams(params)
     | None => SelfArg(arg)
     };
+  let outer_unknown = unknown_call^;
+  unknown_call := false;
   let b =
     try(
       switch (self) {
@@ -1805,9 +1892,13 @@ and func =
     ) {
     | exn =>
       st.frames = List.tl_exn(st.frames);
+      unknown_call := outer_unknown;
       raise(exn);
     };
   st.frames = List.tl_exn(st.frames);
+  /* (^ticket(911)) counted: recursive, or calling something not known here */
+  let step = Option.is_some(self) || unknown_call^ ? step : "";
+  unknown_call := outer_unknown;
   let code =
     switch (self) {
     | None =>
@@ -1934,6 +2025,7 @@ and tail =
     let v1 = named(st, scope, lex, e1);
     let (tests, binds, lex') = pat(st, scope, lex, p, tmp);
     note_direct(st, p, e1, lex');
+    note_known(st, p, e1, lex');
     note_record(st, p, e1, lex');
     let check =
       List.is_empty(tests)
@@ -2017,6 +2109,7 @@ and module_ = (st: state, lex, items: list(Mod.t)): string => {
         /* (^ticket(853)) a stub has no direct form */
         if (compiled) {
           note_direct(st, p, e, lex');
+          note_known(st, p, e, lex');
         };
         let check =
           List.is_empty(tests)
@@ -2093,7 +2186,7 @@ and global = (st: state, x: string): string =>
         | _ => d
         };
       switch (Exp.term_of(d)) {
-      | BuiltinFun(name) => builtin(name)
+      | BuiltinFun(name) => builtin(st, name)
       | _ when List.mem(Runtime.constants, x, ~equal=String.equal) =>
         "$R.b." ++ x
       | _ =>
@@ -2111,15 +2204,22 @@ and global = (st: state, x: string): string =>
         | Some(k) => Stdlib.Hashtbl.replace(st.direct, j, k)
         | None => ()
         };
+        let outer_unknown = unknown_call^;
         let v =
           try(named(st, scope, [], d)) {
           | Unsupported(_) as exn =>
             st.frames = frames;
+            unknown_call := outer_unknown;
             Stdlib.Hashtbl.remove(st.global_names, x);
             Stdlib.Hashtbl.remove(st.direct, j);
             raise(exn);
           };
         st.frames = frames;
+        unknown_call := outer_unknown;
+        /* (^ticket(911)) known to what follows */
+        if (is_named_fun(d)) {
+          Stdlib.Hashtbl.replace(st.known, j, ());
+        };
         st.globals = [
           "const "
           ++ j
@@ -2132,12 +2232,30 @@ and global = (st: state, x: string): string =>
       };
     }
   }
-and builtin = (name: string): string =>
+and builtin = (st: state, name: string): string =>
   List.mem(Runtime.builtins, name, ~equal=String.equal)
     /* (^ticket(769)) checked: a builtin's arguments asked whole first */
     ? checked^
         ? "$R.bc(" ++ js_string(name) ++ ")"
-        : "$R.b[" ++ js_string(name) ++ "]"
+        /* (^ticket(911)) read once, before the program's code, into a constant: $R.b[name] was a lookup at each call
+           (Gnome world's order of things: floor, twice each inner step) */
+        : {
+          let key = "%builtin " ++ name;
+          switch (Stdlib.Hashtbl.find_opt(st.global_names, key)) {
+          | Some(j) => j
+          | None =>
+            st.counter = st.counter + 1;
+            let j =
+              "b$" ++ sanitize(name) ++ "$" ++ string_of_int(st.counter);
+            Stdlib.Hashtbl.add(st.global_names, key, j);
+            Stdlib.Hashtbl.replace(st.known, j, ());
+            st.globals = [
+              "const " ++ j ++ " = $R.b[" ++ js_string(name) ++ "];",
+              ...st.globals,
+            ];
+            j;
+          };
+        }
     : unsupported("the builtin " ++ name);
 
 /* An elaborated term as the source of a JS function's body, run as new Function("$R", source)(runtime): the builtins it
@@ -2187,6 +2305,7 @@ let rec compile_full =
           nullary: Stdlib.Hashtbl.create(16),
           record_lits: Stdlib.Hashtbl.create(16),
           records: Stdlib.Hashtbl.create(16),
+          known: Stdlib.Hashtbl.create(16),
         };
         let scope = {decls: []};
         let v = exp(st, scope, [], e);
