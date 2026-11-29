@@ -218,7 +218,8 @@ let rec seen = (~aliases: list((string, Typ.t)), t: Typ.t): Typ.t =>
 /* (^ticket(915)) an action's type, the builtin Act */
 let is_act = (~aliases: list((string, Typ.t)), t: Typ.t): bool =>
   switch (Typ.term_of(seen(~aliases, t))) {
-  | Var("Act") => true
+  | Var("Act")
+  | Named("Act", _) => true
   | _ => false
   };
 /* a function type's parameter and result */

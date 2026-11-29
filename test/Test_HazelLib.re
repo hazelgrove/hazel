@@ -1233,7 +1233,7 @@ total|};
           one_module(
             ~preamble=
               "type W = (a = Floats32, b = Bytes, k = Ints32, n = Int) in",
-            "let f : (W, Float) -> Act = fun (w, x) -> each(0, w.n, fun i -> bind(set(cell(w.a, i), x *. float_of_int(i)), fun _ -> bind(set(cell(w.b, i), i * 100), fun _ -> set(cell(w.k, i), 0 - i))))",
+            "let f : (W, Float) -> Act(()) = fun (w, x) -> each(0, w.n, fun i -> bind(set(cell(w.a, i), x *. float_of_int(i)), fun _ -> bind(set(cell(w.b, i), i * 100), fun _ -> set(cell(w.k, i), 0 - i))))",
           );
         let w = () =>
           js(
@@ -1273,7 +1273,7 @@ total|};
       () => {
         let spec =
           one_module(
-            "let f : (Floats32, Floats32) -> Act = fun (p, q) -> bind(set(cell(p, 0), 1.5), fun _ -> bind(get(cell(q, 0)), fun v -> set(cell(q, 1), v +. 1.)))",
+            "let f : (Floats32, Floats32) -> Act(()) = fun (p, q) -> bind(set(cell(p, 0), 1.5), fun _ -> bind(get(cell(q, 0)), fun v -> set(cell(q, 1), v +. 1.)))",
           );
         let a = js("new Float32Array(2)");
         let _ =
@@ -1341,7 +1341,7 @@ total|};
            it as an Int, holds the array by a handle and gives compiled code the page's own */
         let spec =
           one_module(
-            "let f : (Floats32, Int) -> Act = fun (a, n) -> set(cell(a, 0), float_of_int(n))",
+            "let f : (Floats32, Int) -> Act(()) = fun (a, n) -> set(cell(a, 0), float_of_int(n))",
           );
         let a = js("new Float32Array(1)");
         let _ =
