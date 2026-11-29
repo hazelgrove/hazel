@@ -178,6 +178,31 @@ and arrow_domain = (t: Typ.t): option(Typ.t) =>
   | _ => None
   };
 
+/* (^ticket(912)) The program's type aliases (type Game = ... in, a module's type members), by name, as the program being run
+   defines them. A function typed on its let by an alias's name (let robot : Game -> Float = fun g -> ...) has that name as
+   its parameter's type; of_js_at reads through these as through a recursive type's own name. Without them the argument
+   came in untyped, each whole number an Int where a Float is declared, and the interpreter stopped on it (Snake's robot
+   in Floats: Int 1 == 1., stuck). Set when a program is run (run, run_program, jit_value) and kept by each function made
+   from its value (function_of), so a later program's do not replace them. */
+let program_aliases: ref(list((string, Typ.t))) = ref([]);
+let collect_aliases = (e: Exp.t): list((string, Typ.t)) => {
+  let found = ref([]);
+  let _ =
+    Exp.map_term(
+      ~f_exp=
+        (cont, e: Exp.t) => {
+          switch (e.term) {
+          | TyAlias({term: Var(x), _}, ty, _) =>
+            found := [(x, ty), ...found^]
+          | _ => ()
+          };
+          cont(e);
+        },
+      e,
+    );
+  List.rev(found^);
+};
+
 /* A Hazel value as a JS value. */
 let rec to_js = (v: Exp.t): Js.Unsafe.any =>
   switch (v.term) {
@@ -215,11 +240,14 @@ let rec to_js = (v: Exp.t): Js.Unsafe.any =>
    several, go to Hazel, and its result comes back as a JS value. */
 and function_of = (f: Exp.t): Js.Unsafe.any => {
   let param = param_type(f);
+  let aliases = program_aliases^;
   Js.Unsafe.inject(
     Js.Unsafe.callback_with_arguments(args =>
       to_js(
         evaluate(
-          Exp.fresh(Ap(Operators.Forward, f, arg_of_js(param, args))),
+          Exp.fresh(
+            Ap(Operators.Forward, f, arg_of_js(~aliases, param, args)),
+          ),
         ),
       )
     ),
@@ -228,18 +256,26 @@ and function_of = (f: Exp.t): Js.Unsafe.any => {
 /* (^ticket(736)) A JS call's arguments as one Hazel argument, read by the
    type the function declares, if any: one argument by the whole type,
    several by the tuple's components */
-and arg_of_js = (param: option(Typ.t), args: Js.Unsafe.any_js_array): Exp.t => {
+and arg_of_js =
+    (
+      ~aliases: list((string, Typ.t)),
+      param: option(Typ.t),
+      args: Js.Unsafe.any_js_array,
+    )
+    : Exp.t => {
   let args = Array.to_list(Js.to_array(Js.Unsafe.coerce(args)));
   switch (args, param) {
   | ([], _) => Exp.fresh(Tuple([]))
-  | ([a], Some(t)) => of_js_at(~recs=[], t, a)
+  | ([a], Some(t)) => of_js_at(~recs=aliases, t, a)
   | ([a], None) => of_js(a)
   | (many, Some(t)) =>
-    switch (prod_components(t)) {
+    switch (prod_components(~aliases, t)) {
     | Some(ts) when List.length(ts) == List.length(many) =>
       Exp.fresh(
         Tuple(
-          List.map2_exn(ts, many, ~f=(t, x) => of_js_at(~recs=[], t, x)),
+          List.map2_exn(ts, many, ~f=(t, x) =>
+            of_js_at(~recs=aliases, t, x)
+          ),
         ),
       )
     | _ => Exp.fresh(Tuple(List.map(many, ~f=of_js)))
@@ -248,10 +284,17 @@ and arg_of_js = (param: option(Typ.t), args: Js.Unsafe.any_js_array): Exp.t => {
   };
 }
 /* a product type's components, under its parentheses */
-and prod_components = (t: Typ.t): option(list(Typ.t)) =>
+and prod_components =
+    (~aliases: list((string, Typ.t)), t: Typ.t): option(list(Typ.t)) =>
   switch (Typ.term_of(t)) {
-  | Parens(t) => prod_components(t)
+  | Parens(t) => prod_components(~aliases, t)
   | Prod(ts) => Some(ts)
+  /* (^ticket(912)) an alias's name, seen through */
+  | Var(name) when List.Assoc.mem(aliases, ~equal=String.equal, name) =>
+    prod_components(
+      ~aliases=List.filter(aliases, ~f=((n, _)) => !String.equal(n, name)),
+      List.Assoc.find_exn(aliases, ~equal=String.equal, name),
+    )
   | _ => None
   }
 /* A JS value as a Hazel value. */
@@ -458,6 +501,7 @@ let run = (text: string): Js.Unsafe.any =>
     ])
   | Some(term) =>
     let (errs, elab) = analyze_term(term);
+    program_aliases := collect_aliases(elab);
     js_object([
       ("errors", errors_js(errs)),
       ("value", to_js(evaluate(elab))),
@@ -632,6 +676,7 @@ let analyze_program = (spec: Js.Unsafe.any): Js.Unsafe.any => {
 let run_program = (spec: Js.Unsafe.any): Js.Unsafe.any => {
   let t0 = now();
   let a = analyze_program_spec(program_spec_of_js(spec));
+  program_aliases := collect_aliases(a.elab);
   let value = to_js(evaluate(a.elab));
   js_object(program_fields(a, ~ms=now() -. t0) @ [("value", value)]);
 };
@@ -1527,9 +1572,10 @@ and jit_function =
     | None => Option.bind(term, ~f=result_type)
     };
   /* the old way: through Hazel's values, and to the interpreter if the compiled code stops */
+  let aliases = program_aliases^;
   let slow =
     Js.Unsafe.callback_with_arguments(args => {
-      let arg = arg_of_js(param, args);
+      let arg = arg_of_js(~aliases, param, args);
       switch (
         of_jit(
           ts,
@@ -1589,6 +1635,7 @@ let jit_value =
     )
     : list((string, Js.Unsafe.any)) => {
   /* the interpreter's value of the program, made once, when first needed */
+  program_aliases := collect_aliases(elab);
   let interp = lazy(evaluate(elab));
   let interpreted = why => [
     ("compiled", Js.Unsafe.inject(Js.bool(false))),
