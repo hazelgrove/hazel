@@ -479,6 +479,20 @@ let is_pat_kid: Any.t => bool =
   | Pat(_) => true
   | _ => false;
 
+/* (^ticket(915)) l := r: set(cell(a, i), r) when l is a[i], the cell taking a[i]'s ids so that its tile still names a
+   term; else set(l, r) */
+let assign_term = (l: Exp.t, r: Exp.t): Exp.term =>
+  switch (ActSugar.cell_of_index(l)) {
+  | Some(c) =>
+    let c: Exp.t = {
+      ...c,
+      annotation: l.annotation,
+    };
+    map := TermMap.add_all(IdTagged.ids(c), Exp(c), map^);
+    ActSugar.assign(c, r);
+  | None => ActSugar.assign(l, r)
+  };
+
 let rec go_s = (s: Sort.t, skel: Skel.t, seg: Segment.t): Any.t =>
   switch (s) {
   | Drv(drv) =>
@@ -927,6 +941,9 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         | (F(Compound(Fix)), [Pat(pat)]) => FixF(pat, r, None)
         | (F(Compound(TypFun)), [TPat(tpat)]) => TypFun(tpat, r, None)
         | (F(Compound(Let)), [Pat(pat), Exp(def)]) => Let(pat, def, r)
+        /* (^ticket(915)) let p <- m in e: bind(m, fun p -> e) */
+        | (F(Compound(LetBind)), [Pat(pat), Exp(def)]) =>
+          ActSugar.let_bind(pat, def, r)
         | (F(Compound(ModuleExp)), [MPat(mp), Exp(def)]) =>
           ModuleExp(mp, def, r)
         | (F(Compound(Theorem)), [Pat(pat), Exp(thm)]) =>
@@ -1017,6 +1034,8 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         | _ => ret(Ap(Forward, l, arg))
         };
       | (F(Compound(ApExpTyp)), [Typ(ty)]) => ret(TypAp(l, ty))
+      /* (^ticket(915)) a[i]: get(cell(a, i)) */
+      | (F(Compound(Index)), [Exp(i)]) => ret(ActSugar.index(l, i))
       | _ => ret(hole(tm))
       }
     | _ => ret(hole(tm))
@@ -1073,7 +1092,10 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
           | F(Compound(LogicalAnd)) => BinOp(Bool(And), l, r)
           | F(Compound(LogicalOr)) => BinOp(Bool(Or), l, r)
           | F(Compound(Cons)) => Cons(l, r)
-          | F(Compound(CellJoin)) => Seq(l, r)
+          /* (^ticket(915)) m; e with m an action by its form: bind(m, fun _ -> e), not Seq, which drops m */
+          | F(Compound(CellJoin)) =>
+            ActSugar.is_action(l) ? ActSugar.seq_bind(l, r) : Seq(l, r)
+          | F(Compound(Assign)) => assign_term(l, r)
           | F(Compound(StringConcat)) => BinOp(String(Concat), l, r)
           | F(Compound(TupleExtension)) => TupleExtension(l, r)
           | F(Compound(TupleLabeled)) =>

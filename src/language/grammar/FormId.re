@@ -133,6 +133,11 @@ type family =
   | Impl
   | If
   | Let
+  /* (^ticket(915), trial/915-cells-syntax) the syntax of actions (^report(73) section 6, step 4): let x <- m in e, a
+     postfix index a[i] and c := v, read by MakeTerm as calls of the action builtins (Language.ActSugar) */
+  | LetBind
+  | Index
+  | Assign
   | Theorem
   | TypeAlias
   | ModBody
@@ -250,6 +255,9 @@ let label_of_family: family => Label.t =
   | Impl => ["==>"]
   | If => ["if", "then", "else"]
   | Let => ["let", "=", "in"]
+  | LetBind => ["let", "<-", "in"]
+  | Index => Token.listlit_lbl
+  | Assign => [":="]
   | Theorem => ["theorem", "=", "in"]
   | TypeAlias => ["type", "=", "in"]
   | ModBody => Token.mod_lbl

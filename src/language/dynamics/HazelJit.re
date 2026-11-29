@@ -1125,6 +1125,14 @@ let is_builtin_name =
   );
 let is_act_name = (st, lex, x) =>
   List.mem(act_names, x, ~equal=String.equal) && is_builtin_name(st, lex, x);
+/* (^ticket(915), trial/915-cells-syntax) the action builtin an application's head names: by its name, no binding here
+   shadowing it, or as the action syntax names it (BuiltinFun, Language.ActSugar) */
+let act_head = (st, lex, f: Exp.t): option(string) =>
+  switch (Exp.term_of(f)) {
+  | Var(x) when is_act_name(st, lex, x) => Some(x)
+  | BuiltinFun(x) when List.mem(act_names, x, ~equal=String.equal) => Some(x)
+  | _ => None
+  };
 let decls_of = (scope: scope): string =>
   switch (scope.decls) {
   | [] => ""
@@ -1420,7 +1428,8 @@ and exp_inner =
     | (Var("size"), _) when ! checked^ && is_builtin_name(st, lex, "size") =>
       "(" ++ go(arg) ++ ").length"
     /* (^ticket(915)) an action written out: a function of nothing whose body does it (action mode) */
-    | (Var(x), _) when ! checked^ && is_act_name(st, lex, x) =>
+    | (Var(_) | BuiltinFun(_), _)
+        when ! checked^ && Option.is_some(act_head(st, lex, f)) =>
       let inner = {decls: []};
       let body = act(st, inner, lex, e, AReturn);
       "(() => { " ++ decls_of(inner) ++ body ++ "})";
@@ -2011,6 +2020,7 @@ and act =
       switch (Exp.term_of(peel(f)), literal_parts(arg)) {
       | (Var("cell"), Some([a, i])) when is_builtin_name(st, lex, "cell") =>
         Some((a, i))
+      | (BuiltinFun("cell"), Some([a, i])) => Some((a, i))
       | _ => None
       }
     | _ => None
@@ -2035,8 +2045,8 @@ and act =
   let e = peel(e);
   switch (Exp.term_of(e)) {
   | Ap(Forward | Reverse, f, arg) =>
-    switch (Exp.term_of(peel(f))) {
-    | Var(x) when is_act_name(st, lex, x) =>
+    switch (act_head(st, lex, peel(f))) {
+    | Some(x) =>
       let ps = Option.value(literal_parts(arg), ~default=[arg]);
       switch (x, ps) {
       | ("pure", _) => give(go(arg))

@@ -1900,8 +1900,11 @@ let clippable_guard_tests = {
            backup molds (Form.symbolic_delim_prefixes = `-`, `=`) reach
            the InfixDelimiterPrefix atomic, which molds at all four
            sorts. Re-decided: both frontiers stay far from vacuous, so
-           clippable_sort stands. */
-        "Exp 67/88 | Pat 9/88 | Typ 15/88 | TPat 4/88 | Rul 1/88",
+           clippable_sort stands.
+           88 -> 90 labels, Exp 67 -> 69: the action syntax's
+           let <- in and := (^ticket(915)), Exp-only; the other
+           frontiers unchanged, so clippable_sort stands. */
+        "Exp 69/90 | Pat 9/90 | Typ 15/90 | TPat 4/90 | Rul 1/90",
         table,
       )
     ),
