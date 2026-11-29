@@ -135,7 +135,7 @@ let binding_synthesis = [
     "bind-param-option",
     "type Option(A) = None + Some(A) in Some@<Int>(1)",
     "Option(Int)",
-    "type Option(A) = ? + Some(A) in Some@<Int>(?)",
+    "type Option(A) = ? + Some(?) in Some@<Int>(?)",
   ),
   synthesis_case(
     ~focus=e => exp_var(e, "x"),
@@ -183,7 +183,7 @@ let binding_synthesis = [
     "bind-param-curried",
     "type Result(E, A) = Error(E) + Ok(A) in Ok@<String, Bool>(true)",
     "Error(?) + Ok(Bool)",
-    "type Result(?, A) = ? + Ok(A) in Ok@<?, Bool>(?)",
+    "type Result(?, A) = Error(?) + Ok(A) in Ok@<?, Bool>(?)",
   ),
 ];
 
@@ -216,7 +216,7 @@ let modules = [
     "signature-projection",
     "let m : { let x : Int; let y : Bool } = { let x = 1; let y = true } in m.x",
     "Int",
-    "let m : { let x : Int; ? } = { let x = 1; ? } in m.x",
+    "let m : { let x : Int; ? } = ? in m.x",
   ),
   synthesis_case(
     // SLICING_DERIVATIONS.md: signature-type-member
@@ -328,7 +328,7 @@ let pattern_focus = [
     "pat-ctor-shadow-ann",
     "type T1 = +A(Int) in type T2 = +A(String) in let A(x) : T1 = A(1) in 0",
     "Int",
-    "type T1 = +A(Int) in type ? = ? in let A(?) : T1 = ? in ?",
+    "type T1 = +A(Int) in type ? = ? in let A(?) : ? = ? in ?",
   ),
   analysis_case(
     ~focus=e => pat_var(e, "x"),

@@ -599,7 +599,7 @@ let tests = (
       ~focus=ctor_arg_ap_id("One"),
       ~query="None + Some(Digit)",
       ~expected=
-        "type Option = typfun A -> ? + Some(?) in type ? = ? in let ? = fun ? -> case ? | ? => ? | ? => Some(?) | ? => ? end in ?",
+        "type Option = typfun A -> None + Some(A) in type ? = ? in let ? = fun ? -> case ? | ? => ? | ? => Some(?) | ? => ? end in ?",
     ),
     case(
       ~name="gap query on focused branch keeps context",

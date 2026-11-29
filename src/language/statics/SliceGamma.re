@@ -170,3 +170,16 @@ let without_tvars = (gamma: Ctx.t, names: list(string)): Ctx.t => {
       gamma.entries,
     ),
 };
+
+let without_ctrs = (gamma: Ctx.t, names: list(string)): Ctx.t => {
+  ...gamma,
+  entries:
+    List.filter(
+      entry =>
+        switch (entry) {
+        | Ctx.ConstructorEntry({name, _}) => !List.mem(name, names)
+        | _ => true
+        },
+      gamma.entries,
+    ),
+};

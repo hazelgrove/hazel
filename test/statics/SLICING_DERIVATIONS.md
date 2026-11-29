@@ -194,17 +194,12 @@ from the body slice, which is the design this branch deliberately drops.
 focus the pattern variable `x`, query `Int`. The old expectation retained
 `type T2 = + A(String)`; the engine omits it.
 
-The constructor `A` is declared by both aliases, so something has to select
-`T1`: the pattern's annotation does, and it is retained for exactly that reason
-(this is the real-logic rule for constructor patterns — the annotation is kept
-when, and only when, the constructor is ambiguous in the context, which is what
-distinguishes this case from `pat-ctor-component`, where the annotation is
-dropped). Once `T1` is named, `T2` plays no part: it neither supplies `x`'s type
-nor affects how `A` resolves. Checked by type-checking the slice:
-`type T1 = +A(Int) in type ? = ? in let A(?) : T1 = ? in ?` elaborates with **no
-marks at all**, so the omission costs nothing. `pat-ctor-shadow-unann` (no
-annotation) is the complementary case and keeps `T2`, because there scope
-resolution is what selects the constructor.
+In the full program the annotation selects `T1` over the nearer `T2`. In the
+slice `T2` is omitted, so `A` already resolves to `T1` by scope and the
+annotation is redundant: removing it leaves `x : Int`. The minimal slice is
+`type T1 = +A(Int) in type ? = ? in let A(?) : ? = ? in ?`, the same shape as
+`pat-ctor-component`. `pat-ctor-shadow-unann` (no annotation) keeps `T2`,
+because there scope resolution through `T2` is what selects the constructor.
 
 ### signature-type-member
 
@@ -249,13 +244,30 @@ form, so the join cases were the inconsistent ones. The contrast is
 `param-result-sum-query`, where the query is the *expanded* sum
 (`Error(?) + Ok(Bool)`): justifying an expanded type does require unfolding the
 definition, so there the payload position `Ok(A)` and its binder are retained —
-the engine now distinguishes the two by whether the constructor was explicitly
-instantiated.
+the engine distinguishes the two by the form of the query: an alias-form result
+is justified by tags and arity, an expanded sum unfolds the definition, and both
+are accepted (the inspector's "Expand type alias" turns one into the other).
 
 This entry also records an engine fix: joining two alias demands must merge
 their binder masks positionally (keep a parameter named if either side names
 it), not take one side's binder, or a join of `typfun A, ? -> …` and
 `typfun ?, B -> …` loses a parameter.
+
+### bind-param-option, bind-param-curried
+
+The same two conventions, with the definition bound in the program rather than
+in the context. `bind-param-option` asks the alias form `Option(Int)` of
+`Some@<Int>(1)`, so it is `param-option-explicit` with the binding inlined: the
+retained definition is the tag and the arity, `type Option(A) = ? + Some(?)`.
+The old expectation kept the payload `Some(A)`, which nothing in an alias-form
+query demands.
+
+`bind-param-curried` asks the expanded sum `Error(?) + Ok(Bool)`. Justifying an
+expanded type unfolds the definition, and the unfolding must be at least as
+precise as the query, which names the `Error` tag: `? + Ok(Bool)` meets
+`Error(?) + Ok(Bool)` to the strictly more precise `Ok(Bool) + Error(?)`, so the
+old expectation `type Result(?, A) = ? + Ok(A)` was not a slice. The tag is
+retained with its payload holed, and the binder `E` it would mention stays `?`.
 
 ### Demands through alias references and module members
 

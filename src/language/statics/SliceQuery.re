@@ -97,14 +97,6 @@ let variant = (ctx: Ctx.t, query: Typ.t, name: string): option(Typ.t) =>
     )
   };
 
-let supplies = (ctx: Ctx.t, query: Typ.t, supplied: Typ.t): bool =>
-  is_empty(Typ.subtract(ctx, query, supplied));
-
-let residual = (ctx: Ctx.t, query: Typ.t, supplied: Typ.t): Typ.t => {
-  let left = Typ.subtract(ctx, query, supplied);
-  is_empty(left) ? gap : left;
-};
-
 let note = (id: Id.t): Id.Set.t =>
   id == Id.invalid ? Id.Set.empty : Id.Set.singleton(id);
 
@@ -126,6 +118,100 @@ let same_former = (a: Typ.t, b: Typ.t): bool =>
   | _ => false
   };
 
+let rec formers_match = (query: Typ.t, supplied: Typ.t): bool => {
+  let query = strip(query);
+  let supplied = strip(supplied);
+  is_gap(query)
+  || !is_gap(supplied)
+  && (
+    switch (Typ.children(query), Typ.children(supplied)) {
+    | ([], _) => true
+    | (queries, supplies) =>
+      same_former(query, supplied)
+      && List.length(queries) == List.length(supplies)
+      && List.for_all2(formers_match, queries, supplies)
+    }
+  );
+};
+
+let formers_supplied = (ctx: Ctx.t, query: Typ.t, supplied: Typ.t): bool =>
+  formers_match(whnf(ctx, query), whnf(ctx, supplied));
+
+let rec residual = (ctx: Ctx.t, query: Typ.t, supplied: Typ.t): Typ.t =>
+  if (is_gap(query)) {
+    gap;
+  } else if (is_gap(supplied)) {
+    query;
+  } else {
+    let flat = () => {
+      let left = Typ.subtract_uncollapsed(ctx, query, supplied);
+      !is_empty(left)
+        ? left : formers_supplied(ctx, query, supplied) ? gap : left;
+    };
+    let all_gap = List.for_all(is_gap);
+    switch (
+      Typ.term_of(whnf(ctx, query)),
+      Typ.term_of(whnf(ctx, supplied)),
+    ) {
+    | (List(q), List(s)) =>
+      let r = residual(ctx, q, s);
+      is_gap(r) ? gap : mk_list(r);
+    | (Arrow(q1, q2), Arrow(s1, s2)) =>
+      let rs = [residual(ctx, q1, s1), residual(ctx, q2, s2)];
+      all_gap(rs)
+        ? gap : Typ.temp(Arrow(List.nth(rs, 0), List.nth(rs, 1)));
+    | (TupLabel(ql, q), TupLabel(sl, s))
+        when Typ.equal(strip(ql), strip(sl)) =>
+      let r = residual(ctx, q, s);
+      is_gap(r) ? gap : Typ.temp(TupLabel(ql, r));
+    | (Prod(qs), Prod(ss)) when List.length(qs) == List.length(ss) =>
+      let rs = List.map2(residual(ctx), qs, ss);
+      all_gap(rs) ? gap : Typ.temp(Prod(rs));
+    | _ => flat()
+    };
+  };
+
+let supplies = (ctx: Ctx.t, query: Typ.t, supplied: Typ.t): bool =>
+  is_gap(residual(ctx, query, supplied));
+
+let overlap = (ctx: Ctx.t, query: Typ.t, supplied: Typ.t): Typ.t =>
+  supplies(ctx, query, supplied) ? query : Typ.overlap(ctx, query, supplied);
+
+let variant_id =
+  fun
+  | [id, ..._] => id
+  | [] => Id.invalid;
+
+let positional_variants = (a: Typ.t, b: Typ.t): bool => {
+  let names = (t: Typ.t) =>
+    switch (Typ.term_of(t)) {
+    | Sum(variants) =>
+      List.map(
+        fun
+        | ConstructorMap.Variant(name, _, _) => Some(name)
+        | ConstructorMap.BadEntry(_) => None,
+        variants,
+      )
+    | _ => []
+    };
+  let (left, right) = (names(a), names(b));
+  let sorted = l => List.sort_uniq(compare, l);
+  let named = List.filter_map(Fun.id);
+  let holed = List.mem(None, left) || List.mem(None, right);
+  let alignable_by_name =
+    List.length(left) != List.length(right)
+    && List.length(sorted(named(left))) == List.length(named(left))
+    && List.for_all(n => List.mem(Some(n), right), named(left));
+  left == right
+  || holed
+  && !alignable_by_name
+  || !holed
+  && (
+    List.length(sorted(left)) != List.length(left)
+    || sorted(left) != List.sort(compare, right)
+  );
+};
+
 let rec omit_typ = (ctx: Ctx.t, query: Typ.t, ty: Typ.t): Id.Set.t => {
   let query = strip(query);
   let query =
@@ -141,13 +227,72 @@ let rec omit_typ = (ctx: Ctx.t, query: Typ.t, ty: Typ.t): Id.Set.t => {
   | Projector(_, inner) =>
     Id.Set.union(note(Typ.rep_id(ty)), note(Typ.rep_id(inner)))
   | Sig(_) => omit_sig(ctx, query, Typ.desugar_sig(ctx, ty))
-  | TupLabel(_, value) =>
+  | TupLabel(label, value) =>
     let asked =
       switch (Typ.term_of(query)) {
       | TupLabel(_, inner) => inner
       | _ => query
       };
-    is_gap(asked) ? note(Typ.rep_id(value)) : omit_typ(ctx, asked, value);
+    let label_omitted =
+      switch (Typ.term_of(label), Typ.term_of(query)) {
+      | (Label(_), _) => Id.Set.empty
+      | _ when is_gap(query) => note(Typ.rep_id(label))
+      | (_, TupLabel({term: ExplicitNonlabel, _}, _)) =>
+        note(Typ.rep_id(label))
+      | (_, TupLabel(asked_label, _)) => omit_typ(ctx, asked_label, label)
+      | _ => Id.Set.empty
+      };
+    Id.Set.union(
+      label_omitted,
+      is_gap(asked)
+        ? note(Typ.rep_id(value)) : omit_typ(ctx, asked, value),
+    );
+  | ProdExtension(base, ext) when !is_gap(query) =>
+    switch (Typ.term_of(query)) {
+    | ProdExtension(asked_base, asked_ext) =>
+      Id.Set.union(
+        omit_typ(ctx, asked_base, base),
+        omit_typ(ctx, asked_ext, ext),
+      )
+    | _ => Id.Set.empty
+    }
+  | Sum(variants) when !is_gap(query) && !positional_variants(query, ty) =>
+    switch (Typ.term_of(query)) {
+    | Sum(asked) =>
+      let asked_payload = name =>
+        List.find_map(
+          fun
+          | ConstructorMap.Variant(n, _, payload) when n == name =>
+            Some(
+              Option.value(~default=Typ.temp(Unknown(Internal)), payload),
+            )
+          | _ => None,
+          asked,
+        );
+      List.fold_left(
+        (acc, variant) =>
+          Id.Set.union(
+            acc,
+            switch (variant) {
+            | ConstructorMap.Variant(name, ann, payload) =>
+              switch (asked_payload(name), payload) {
+              | (Some(q), Some(p)) => omit_typ(ctx, q, p)
+              | (Some(_), None) => Id.Set.empty
+              | (None, Some(p)) =>
+                Id.Set.union(
+                  note(variant_id(ann.ids)),
+                  note(Typ.rep_id(p)),
+                )
+              | (None, None) => note(variant_id(ann.ids))
+              }
+            | ConstructorMap.BadEntry(_) => Id.Set.empty
+            },
+          ),
+        Id.Set.empty,
+        variants,
+      );
+    | _ => Id.Set.empty
+    }
   | _ when is_gap(query) => note(Typ.rep_id(ty))
   | _ =>
     switch (Typ.children(ty), Typ.children(query)) {

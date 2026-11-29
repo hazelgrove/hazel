@@ -36,6 +36,15 @@ let descent = (info_map: StaticsBase.Map.t, focus: Id.t): list(Id.t) =>
     }
   };
 
+let rec has_duplicate_labels = (ty: Typ.t): bool =>
+  switch (Typ.term_of(ty)) {
+  | Prod(items)
+  | TypTuple(items) =>
+    LabeledTuple.get_duplicate_labels(Typ.match_tup_label, items) != []
+    || List.exists(has_duplicate_labels, items)
+  | _ => List.exists(has_duplicate_labels, Typ.children(ty))
+  };
+
 let slice =
     (
       ~info_map: StaticsBase.Map.t,
@@ -59,12 +68,15 @@ let slice =
       || Typ.is_askable(ctx, Typ.weak_head_normalize(ctx, actual), query)
       || Typ.is_askable(ctx, SliceSyn.qualify_members(ctx, actual), query);
     let askable = (actual: Typ.t) => !Typ.is_gap(actual) && asks(actual);
-    if (!asks(ty) && !List.exists(askable, [elab_syn_ty, ana])) {
+    if (has_duplicate_labels(query)
+        || !asks(ty)
+        && !List.exists(askable, [elab_syn_ty, ana])) {
       raise(Incompatible_query(query));
     };
     let env: SliceSyn.env = {
       info_map,
       focus: focus_id,
+      keep_focus: direction == `Ana,
     };
     let descent = focus_id == root_id ? [] : descent(info_map, focus_id);
     let r =
@@ -99,6 +111,7 @@ let slice =
         let env: SliceSyn.env = {
           info_map,
           focus: binder,
+          keep_focus: true,
         };
         let r =
           SliceSyn.focused_ana_pat(

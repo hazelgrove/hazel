@@ -1050,8 +1050,25 @@ let rec meet = (ctx: Ctx.t, ty1: t, ty2: t): option(t) => {
       when Equality.syntactic.typ(label1, label2) =>
     let+ base = meet'(base1, base2);
     ProdProjection(base, label1) |> temp;
+  | (ProdProjection(base1, label1), ProdProjection(base2, label2)) =>
+    switch (meet'(base1, base2), meet'(label1, label2)) {
+    | (Some(base), Some(label)) =>
+      Some(ProdProjection(base, label) |> temp)
+    | _ =>
+      let norm1 = weak_head_normalize(ctx, ty1);
+      let norm2 = weak_head_normalize(ctx, ty2);
+      equal(norm1, ty1) && equal(norm2, ty2) ? None : meet'(norm1, norm2);
+    }
   | (ProdProjection(_), _) => meet'(weak_head_normalize(ctx, ty1), ty2)
   | (_, ProdProjection(_)) => meet'(ty1, weak_head_normalize(ctx, ty2))
+  | (ProdExtension(base1, ext1), ProdExtension(base2, ext2)) =>
+    switch (meet'(base1, base2), meet'(ext1, ext2)) {
+    | (Some(base), Some(ext)) => Some(ProdExtension(base, ext) |> temp)
+    | _ =>
+      let norm1 = weak_head_normalize(ctx, ty1);
+      let norm2 = weak_head_normalize(ctx, ty2);
+      equal(norm1, ty1) && equal(norm2, ty2) ? None : meet'(norm1, norm2);
+    }
   | (ProdExtension(_), _) => meet'(weak_head_normalize(ctx, ty1), ty2)
   | (_, ProdExtension(_)) => meet'(ty1, weak_head_normalize(ctx, ty2))
   | (
@@ -1065,6 +1082,28 @@ let rec meet = (ctx: Ctx.t, ty1: t, ty2: t): option(t) => {
     switch (meet'(r1, r2), meet'(a1, a2)) {
     | (Some(r), Some(a)) => Some(TypParamAp(r, a) |> temp)
     | _ => meet'(unfold_one(ty1), unfold_one(ty2))
+    }
+  | (
+      TypParamAp({term: TypFun(_), _} as head1, arg1),
+      TypParamAp({term: TypFun(_), _} as head2, arg2),
+    )
+      when !Equality.syntactic.typ(head1, head2) =>
+    switch (meet'(head1, head2), meet'(arg1, arg2)) {
+    | (Some(head), Some(arg)) => Some(TypParamAp(head, arg) |> temp)
+    | _ =>
+      meet'(weak_head_normalize(ctx, ty1), weak_head_normalize(ctx, ty2))
+    }
+  | (
+      TypParamAp({term: Unknown(_), _} as head1, arg1),
+      TypParamAp(head2, arg2),
+    )
+  | (
+      TypParamAp(head1, arg1),
+      TypParamAp({term: Unknown(_), _} as head2, arg2),
+    ) =>
+    switch (meet'(head1, head2), meet'(arg1, arg2)) {
+    | (Some(head), Some(arg)) => Some(TypParamAp(head, arg) |> temp)
+    | _ => None
     }
   | (TypParamAp(head1, arg1), TypParamAp(head2, arg2))
       when Equality.syntactic.typ(head1, head2) =>
