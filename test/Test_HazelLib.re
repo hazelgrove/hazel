@@ -114,6 +114,31 @@ let error_modules = (r: Js.Unsafe.any): list(string) =>
          ? "(program)" : Js.to_string(Js.Unsafe.coerce(m));
      });
 
+/* (^ticket(915)) a JS expression's value, a page's typed arrays; and an array's elements, as JSON */
+let js = (src: string): Js.Unsafe.any => Js.Unsafe.eval_string(src);
+let contents = (a: Js.Unsafe.any): string =>
+  json(
+    Js.Unsafe.fun_call(
+      Js.Unsafe.pure_js_expr("(a => Array.from(a))"),
+      [|a|],
+    ),
+  );
+/* a program of one module M, its tail (f = M.f) */
+let one_module = (~preamble="", text: string): Js.Unsafe.any =>
+  HazelLibCore.js_object([
+    ("preamble", HazelLibCore.js_string(preamble)),
+    (
+      "modules",
+      HazelLibCore.js_array([
+        HazelLibCore.js_object([
+          ("name", HazelLibCore.js_string("M")),
+          ("text", HazelLibCore.js_string(text)),
+        ]),
+      ]),
+    ),
+    ("tail", HazelLibCore.js_string("(f = M.f)")),
+  ]);
+
 let tests = (
   "HazelLib",
   [
@@ -1197,6 +1222,134 @@ total|};
           "a test",
           Js.to_string(Js.Unsafe.coerce(field(r, "reason"))),
         );
+      },
+    ),
+    /* (^ticket(915), trial/915-cells-interp) a page's typed arrays in interpreted code, with compiled code's meaning */
+    test_case(
+      "runProgram: an action on a page's typed arrays writes them as compiled code does, and lets its handles go",
+      `Quick,
+      () => {
+        let spec =
+          one_module(
+            ~preamble=
+              "type W = (a = Floats32, b = Bytes, k = Ints32, n = Int) in",
+            "let f : (W, Float) -> Act = fun (w, x) -> each(0, w.n, fun i -> bind(set(cell(w.a, i), x *. float_of_int(i)), fun _ -> bind(set(cell(w.b, i), i * 100), fun _ -> set(cell(w.k, i), 0 - i))))",
+          );
+        let w = () =>
+          js(
+            "({a: new Float32Array(4), b: new Uint8Array(4), k: new Int32Array(4), n: 4})",
+          );
+        let all = w =>
+          List.map(["a", "b", "k"], ~f=k => contents(field(w, k)));
+        let f = field(field(HazelLibCore.run_program(spec), "value"), "f");
+        let before = Stdlib.Hashtbl.length(Language.BuiltinsAct.arrays);
+        let wi = w();
+        let answer = call(f, [wi, num(0.1)]);
+        let after = Stdlib.Hashtbl.length(Language.BuiltinsAct.arrays);
+        let wc = w();
+        let _ =
+          call(
+            field(field(HazelLibCore.jit_program(spec), "value"), "f"),
+            [wc, num(0.1)],
+          );
+        check(
+          list(string),
+          "interpreted: the floats rounded to 32 bits, the bytes wrapped",
+          [
+            "[0,0.10000000149011612,0.20000000298023224,0.30000001192092896]",
+            "[0,100,200,44]",
+            "[0,-1,-2,-3]",
+          ],
+          all(wi),
+        );
+        check(list(string), "compiled, the same", all(wi), all(wc));
+        check(string, "the action's answer", "null", json(answer));
+        check(int, "the handles let go", before, after);
+      },
+    ),
+    test_case(
+      "runProgram: a page's array passed twice is one array",
+      `Quick,
+      () => {
+        let spec =
+          one_module(
+            "let f : (Floats32, Floats32) -> Act = fun (p, q) -> bind(set(cell(p, 0), 1.5), fun _ -> bind(get(cell(q, 0)), fun v -> set(cell(q, 1), v +. 1.)))",
+          );
+        let a = js("new Float32Array(2)");
+        let _ =
+          call(
+            field(field(HazelLibCore.run_program(spec), "value"), "f"),
+            [a, a],
+          );
+        let b = js("new Float32Array(2)");
+        let _ =
+          call(
+            field(field(HazelLibCore.jit_program(spec), "value"), "f"),
+            [b, b],
+          );
+        check(string, "interpreted", "[1.5,2.5]", contents(a));
+        check(string, "compiled", "[1.5,2.5]", contents(b));
+      },
+    ),
+    test_case(
+      "run and runProgram: an array the interpreter holds comes back as a typed array; a page's own as itself",
+      `Quick,
+      () => {
+        let v =
+          value(
+            "let a = floats32(2) in run_act(bind(set(cell(a, 1), 1.5), fun _ -> pure(a)))",
+          );
+        check(
+          string,
+          "a Float32Array",
+          "[object Float32Array]",
+          Js.to_string(
+            Js.Unsafe.fun_call(
+              Js.Unsafe.pure_js_expr(
+                "(x => Object.prototype.toString.call(x))",
+              ),
+              [|v|],
+            ),
+          ),
+        );
+        check(string, "its contents", "[0,1.5]", contents(v));
+        let spec = one_module("let f : Floats32 -> Floats32 = fun a -> a");
+        let a = js("new Float32Array([1, 2])");
+        let r =
+          call(
+            field(field(HazelLibCore.run_program(spec), "value"), "f"),
+            [a],
+          );
+        check(
+          bool,
+          "the page's own",
+          true,
+          Js.to_bool(
+            Js.Unsafe.fun_call(
+              Js.Unsafe.pure_js_expr("Object.is"),
+              [|a, r|],
+            ),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "jitProgram: a call the converters do not take goes the old way, and still writes the page's array",
+      `Quick,
+      () => {
+        /* a BigInt for an Int: not a safe integer, so the converters give the call to the old way (slow), which reads
+           it as an Int, holds the array by a handle and gives compiled code the page's own */
+        let spec =
+          one_module(
+            "let f : (Floats32, Int) -> Act = fun (a, n) -> set(cell(a, 0), float_of_int(n))",
+          );
+        let a = js("new Float32Array(1)");
+        let _ =
+          call(
+            field(field(HazelLibCore.jit_program(spec), "value"), "f"),
+            [a, js("BigInt(5)")],
+          );
+        check(string, "written", "[5]", contents(a));
       },
     ),
   ],

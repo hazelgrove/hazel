@@ -251,6 +251,12 @@ let opaque_key = (v: Js.Unsafe.any): int =>
    held by negative keys in HazelJit.hole_terms */
 let holes_back = ref(false);
 
+/* (^ticket(915), trial/915-cells-interp) While a page's call goes the old way (HazelLibCore's jit_function, slow), each
+   typed array the page gave is held in the interpreter's table by a handle (BuiltinsAct), a constructor %arr:N. This
+   gives compiled code the page's own array for a handle's name, so it reads and writes it in place, as the converters
+   pass it on the fast way. None outside such a call: a handle is then a constructor, as before. */
+let page_array: ref(option(string => option(Js.Unsafe.any))) = ref(None);
+
 let rec to_js = (v: Exp.t): Js.Unsafe.any =>
   switch (Exp.term_of(v)) {
   | Parens(v) => to_js(v)
@@ -300,7 +306,11 @@ let rec to_js = (v: Exp.t): Js.Unsafe.any =>
   | Cons(h, t) => cons(to_js(h), to_js(t))
   | Tuple(vs) => tuple(vs)
   | TupLabel(_) => tuple([v])
-  | Constructor(name, _) => Js.Unsafe.obj([|("$c", jstr(name))|])
+  | Constructor(name, _) =>
+    switch (Option.bind(page_array^, ~f=find => find(name))) {
+    | Some(a) => a
+    | None => Js.Unsafe.obj([|("$c", jstr(name))|])
+    }
   | Ap(Forward, {term: Constructor(name, _), _}, arg) =>
     Js.Unsafe.obj([|("$c", jstr(name)), ("$v", to_js(arg))|])
   /* (^ticket(769)) in a mixed call, anything else is carried opaque */
