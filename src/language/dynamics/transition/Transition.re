@@ -831,7 +831,7 @@ module Transition = (EV: EV_MODE) => {
                  });
             switch (builtin(d2')) {
             | Some(expr) =>
-              /* (probes) the samples a mixed-mode compiled call took, inside its frame */
+              /* Probe samples recorded by a compiled call (mixed mode) */
               let (samples, steps) = Builtins.take_run_time_samples();
               Step({
                 expr,

@@ -19,8 +19,8 @@
 
    Not yet: a setting in the app, and anything but the evaluator tests' sweep (Test_HazelJit_Agree) and Test_HazelJit
    using it. The stepper's view of a function's calls is the interpreter's no longer once it is compiled: one call is one
-   builtin step. (probes) Its probes are kept, given rewrite ~targets: the compiled call keeps their samples, and the
-   step takes them (Builtins.run_time_samples). A type error inside a compiled function is not looked for here. */
+   builtin step. Probes still work if rewrite gets ~targets: the compiled call records their samples
+   and hands them to the interpreter. A type error inside a compiled function is not looked for here. */
 open Js_of_ocaml;
 module U = Js.Unsafe;
 
@@ -146,7 +146,7 @@ type entry = {
   checked_fn: ref(option(result(U.any, string))),
   /* (^ticket(769), step 2) a hole compiled in it: fn is checked already, and its answers may hold its holes */
   holes: bool,
-  /* (probes) the interpreter's probe targets it was compiled with (HazelJit.compile_full ~targets) */
+  /* The probes this function was compiled with */
   targets: Sample.targets,
 };
 
@@ -218,9 +218,8 @@ let checked_of = (entry: entry): result(U.any, string) =>
     r;
   };
 
-/* (probes) a run with the runtime keeping its probes' samples ($R.probes, HazelJit.probe_targets): the answer, the
-   samples as the runtime kept them, and the count they span. A unit compiled with no targets has no probes, and runs as
-   before. */
+/* Run the compiled call while collecting probe samples. Returns the answer, the raw samples,
+   and how many steps they use. With no probes, it just runs the call. */
 let with_probes = (entry: entry, run: unit => U.any): (U.any, U.any, int) =>
   if (Id.Map.is_empty(entry.targets)) {
     (run(), U.inject(Js.null), 0);
@@ -238,11 +237,11 @@ let with_probes = (entry: entry, run: unit => U.any): (U.any, U.any, int) =>
     );
   };
 
-/* (probes) the samples a run kept, each as the interpreter's sample of the same term: its value and its captured
-   variables carried back with no type to go by (a whole number is an Int), and its calls on top of the interpreter's
-   own (the call stack it is given, where the compiled call is). A captured function stays in the JS: the sample's
-   environment keeps a function opaque (Sample.Env.elide), and a builtin's name stands for it. Any that will not carry
-   back raises, and the call falls back. */
+/* Turn the raw JS samples into interpreter samples.
+   - Values are converted without type info, so a whole-number Float comes back as an Int.
+   - Each sample's call stack is placed on top of the interpreter's stack at the call.
+   - Functions in the variables are not converted (probes hide them anyway).
+   If anything fails to convert, this raises and the call falls back to the interpreter. */
 let samples_of =
     (entry: entry, kept: U.any): list((CallStack.t, int) => Sample.t) =>
   if (HazelJitValue.is_null(kept)) {
@@ -305,7 +304,7 @@ let samples_of =
    An argument holding a hole crosses with the hole opaque, and runs the checked version. */
 let call = (entry: entry, arg: Exp.t): option(Exp.t) => {
   incr(calls);
-  /* (probes) none from a call before this, which Transition did not take (a test's call, say) */
+  /* Clear any samples left over from an earlier call */
   Builtins.run_time_samples := ([], 0);
   HazelJitValue.opaque_begin();
   Stdlib.Fun.protect(~finally=HazelJitValue.opaque_end, () => {
@@ -366,8 +365,8 @@ let made = ref(0);
 
 /* The program rewritten for mixed mode, and the names compiled. The candidates are the lets at its top, and the members
    of its modules (each module's own, seen with what is in scope there); the chain compiled for each is the ones
-   accepted before it, with the type aliases among them, ending in its name. (probes) ~targets, the interpreter's probe
-   targets (EvalInfo's), are compiled in, so a compiled call keeps the samples its probes would have. */
+   accepted before it, with the type aliases among them, ending in its name. ~targets: the probes to
+   compile in, so compiled calls still record probe samples. */
 let rewrite = (~targets=Sample.no_targets, program: Exp.t): Exp.t => {
   compiled_names := [];
   not_compiled := [];

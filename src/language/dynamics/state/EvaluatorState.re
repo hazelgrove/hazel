@@ -58,7 +58,7 @@ type effect =
     })
   | RecordTheorem(Id.t, string, Environment.t(Exp.t), Exp.t)
   | RecordPrint(DHExp.t) /* Println for probes study */
-  /* (probes) a mixed-mode compiled call's probe samples (Builtins.run_time_samples), and the steps they span */
+  /* Probe samples from a compiled call (mixed mode), and how many steps they use */
   | RecordRunTimeSamples(list((CallStack.t, int) => Sample.t), int);
 
 let empty: t = {
@@ -298,9 +298,9 @@ let update =
             );
           (call_stack, record_event(state, ObsTrace.Minted(sample)));
         | RecordRunTimeSamples(samples, steps) =>
-          /* Each sample is placed from this step on, inside the call's
-           * frame (pushed before it); the count then advances past them,
-           * as for pattern samples above */
+          /* Add each sample starting at this step, inside the call's
+           * frame, then move the step count past them (like pattern
+           * samples above) */
           let step = state.step_count;
           let state =
             List.fold_left(

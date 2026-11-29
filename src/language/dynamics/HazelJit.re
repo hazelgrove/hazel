@@ -68,15 +68,14 @@ let opw = (s: string): string => checked^ ? "$R.op(" ++ s ++ ")" : s;
 let holes_ok = ref(false);
 let holes_met = ref(false);
 
-/* Probes: the terms the interpreter samples (EvalInfo's targets, by syntax id), set by compile_full ~targets, for mixed
-   mode's calls (HazelJitMixed.call). A probed term compiles as $R.probe(its id, the count before, the values of the
-   variables its sample captures, the term), which keeps what the interpreter's sample keeps (Evaluator's
-   eval_3_record_probe_sample): the value, the environment, and the calls it is in, as $R.cs, pushed at each call
-   ($R.enter) and popped after ($R.leave). The count, $R.t, is the probes' own: one at a probed term's start and one at
-   its end, so each sample has a step range of its own and those inside it nest in it. Empty (the default), none of
-   this is compiled, and the code is as it was. */
+/* Probes: the expressions to record, set by compile_full ~targets (mixed mode passes them in).
+   A probed expression compiles to $R.probe(id, start, [captured variables], expression), which records
+   the same things the interpreter records: the value, the variables, and the current call stack ($R.cs).
+   $R.t is a counter just for probes, so every sample gets its own start and end step.
+   When there are no probes (the default), the generated code is exactly the same as before. */
 let probe_targets: ref(Sample.targets) = ref(Sample.no_targets);
-/* the probed terms being compiled, innermost first: a term elaboration wrapped keeps its id, and is probed once */
+/* Probed expressions being compiled right now. Used so an expression that appears twice
+   with the same id (elaboration can wrap it) is only probed once. */
 let probing: ref(list(Id.t)) = ref([]);
 let hole_terms: Stdlib.Hashtbl.t(int, Exp.t) = Stdlib.Hashtbl.create(8);
 let hole_site = (e: Exp.t): string => {
@@ -288,9 +287,9 @@ module Runtime = {
   samples: null,
   param(id, v) { const p = this.params; return p !== null && Object.prototype.hasOwnProperty.call(p, id) ? p[id] : v; },
   sample(id, v) { if (this.samples !== null) this.samples[id] = v; return v; },
-  /* (probes) probes, when set, gets each probed term's run as [its id, the count before, the count after, its value, the
-     captured variables' names and values, the calls it is in]; cs is those calls, innermost first, {i: a call's id, u:
-     the calls around it} */
+  /* Probes. probes: when set, each probe adds [id, start, end, value, captured variables, call stack].
+     cs: the current call stack as a linked list {i: call id, u: the rest}, innermost call first.
+     t: the probe step counter. */
   probes: null,
   cs: null,
   t: 0,
@@ -1106,7 +1105,7 @@ let rec exp =
         ~finally=() => probing := List.tl_exn(probing^),
         () => surveyed(st, scope, lex, e),
       );
-    /* the captured variables in scope here, as name, value; a builtin's is not the program's, and is left out */
+    /* The captured variables, as name, value pairs. Builtins are skipped. */
     let env =
       List.filter_map(spec.refs, ~f=(b: Binding.t) =>
         List.Assoc.find(lex, ~equal=String.equal, b.name)
@@ -1378,7 +1377,7 @@ and exp_inner =
     | (Var(x), _)
         when
           ! checked^
-          /* (probes) not with probes on: the builtin's own calls, compiled, keep the calls a sample is in */
+          /* With probes on, skip the fast JS list builtins so their calls show up in the call stack */
           && Id.Map.is_empty(probe_targets^)
           && !List.Assoc.mem(lex, ~equal=String.equal, x)
           && is_hazel_builtin(st, x)
@@ -1400,8 +1399,8 @@ and exp_inner =
       /* (^ticket(853); Matthew, 2026-11-25: "followed by passing function arguments as JS arguments") a call with its
          tuple written out: of a function known here to have a direct form, its parts as that form's JS arguments, with
          no array; of one not known, the same if it turns out to have one ($R.c2 ...), else the tuple, as before */
-      /* (probes) with probes on, the call is pushed on $R.cs once its argument is made, as the interpreter's stack frame
-         is (RecordStackFrame, at the application's step), and popped when it returns */
+      /* With probes on, push this call onto the call stack after its argument is computed
+         (when the interpreter does it too), and pop it when the call returns */
       let probes_on = !Id.Map.is_empty(probe_targets^);
       let enter = (v: string): string =>
         probes_on
@@ -1976,8 +1975,8 @@ and tail =
     };
   let stmts = ss => String.concat(List.map(ss, ~f=s => s ++ "; "));
   switch (Exp.term_of(e)) {
-  /* (probes) with probes on, no loop: each call of itself is a call, with its own frame on $R.cs, as the interpreter's
-     is, and every term in tail position goes through exp, which probes it */
+  /* With probes on, don't turn recursion into a loop, so each recursive call gets its own
+     call stack entry like in the interpreter */
   | _ when !Id.Map.is_empty(probe_targets^) => "return " ++ go(e) ++ ";"
   | Parens(e)
   | TypFun(_, e, _)
