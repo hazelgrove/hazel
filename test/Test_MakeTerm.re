@@ -45,7 +45,7 @@ let tests =
         exp_check(
           let_(
             Pat.var("f"),
-            fn(Pat.var("x"), var("x"), None, None), // It seems as though the function naming happens during elaboration and not during parsing
+            fun_(Pat.var("x"), var("x"), None, None), // It seems as though the function naming happens during elaboration and not during parsing
             int(1),
           ),
           "let f = fun x -> x in 1",
@@ -55,7 +55,7 @@ let tests =
         exp_check(
           let_(
             Pat.empty_hole(),
-            fn(Pat.var("x"), empty_hole(), None, None),
+            fun_(Pat.var("x"), empty_hole(), None, None),
             empty_hole(),
           ),
           "let    = fun x ->   in  ",
@@ -221,7 +221,7 @@ let tests =
       ),
       test_case("Quoted label in pattern", `Quick, () =>
         exp_check(
-          fn(
+          fun_(
             Pat.(tuple_entries([labeled("a", empty_hole())])),
             empty_hole(),
             None,
@@ -281,16 +281,16 @@ let tests =
       ),
       test_case("Singleton unlabeled tuple", `Quick, () =>
         exp_check(
-          tuple_entries([labeled'(Label.explicit_non_label(), int(1))]),
+          tuple_entries([labeled'(Label.explicit_nonlabel(), int(1))]),
           "(_ = 1)",
         )
       ),
       test_case("Multiple unlabeled tuple entries", `Quick, () =>
         exp_check(
           tuple_entries([
-            labeled'(Label.explicit_non_label(), int(1)),
-            labeled'(Label.explicit_non_label(), int(2)),
-            labeled'(Label.explicit_non_label(), int(3)),
+            labeled'(Label.explicit_nonlabel(), int(1)),
+            labeled'(Label.explicit_nonlabel(), int(2)),
+            labeled'(Label.explicit_nonlabel(), int(3)),
           ]),
           "(_ = 1, _ = 2, _ = 3)",
         )
@@ -299,9 +299,7 @@ let tests =
         exp_check(
           asc(
             empty_hole(),
-            Typ.(
-              prod_entries([labeled'(Label.explicit_non_label(), int())])
-            ),
+            Typ.(prod_entries([labeled'(Label.explicit_nonlabel(), int())])),
           ),
           "? : (_=Int)",
         )
@@ -310,11 +308,9 @@ let tests =
         exp_check(
           let_(
             Pat.(
-              tuple_entries([
-                labeled'(Label.explicit_non_label(), var("x")),
-              ])
+              tuple_entries([labeled'(Label.explicit_nonlabel(), var("x"))])
             ),
-            tuple_entries([labeled'(Label.explicit_non_label(), int(1))]),
+            tuple_entries([labeled'(Label.explicit_nonlabel(), int(1))]),
             var("x"),
           ),
           {|let (_=x) = (_=1) in x|},

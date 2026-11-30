@@ -218,7 +218,7 @@ module rec Exp: {
   let rec of_menhir_ast = (exp: AST.exp): IndicatedG.exp => {
     switch (exp) {
     | InvalidExp(s) => invalid(s)
-    | Atom(c) => basic(c)
+    | Atom(c) => atom(c)
     | Var(x) => var(x)
     /* Grammar stores the name caret-less (MakeTerm parity) */
     | LivelitName(l) =>
@@ -262,8 +262,8 @@ module rec Exp: {
     | Fun(p, e, name_opt) =>
       switch (name_opt) {
       | Some(name_str) =>
-        fn(Pat.of_menhir_ast(p), of_menhir_ast(e), None, Some(name_str))
-      | None => fn(Pat.of_menhir_ast(p), of_menhir_ast(e), None, None)
+        fun_(Pat.of_menhir_ast(p), of_menhir_ast(e), None, Some(name_str))
+      | None => fun_(Pat.of_menhir_ast(p), of_menhir_ast(e), None, None)
       }
     | PipelineExp(e1, e2) =>
       /* e1 |> e2 reads as applying e2 to e1 (MakeTerm: Ap(Reverse, r, l)) */
@@ -362,7 +362,7 @@ module rec Exp: {
     | Label(s)
     | Constructor(s, None) => IndicatedG.Label.label(s)
     | ExplicitNonlabel
-    | Deferral => IndicatedG.Label.explicit_non_label()
+    | Deferral => IndicatedG.Label.explicit_nonlabel()
     | EmptyHole => IndicatedG.Label.empty_hole()
     | _ => IndicatedG.Label.multi_hole([Exp(of_menhir_ast(exp))])
     };
@@ -567,7 +567,7 @@ and Typ: {
     switch (typ) {
     | TypVar(s)
     | LabelType(s) => IndicatedG.Label.label(s)
-    | ExplicitNonlabel => IndicatedG.Label.explicit_non_label()
+    | ExplicitNonlabel => IndicatedG.Label.explicit_nonlabel()
     | UnknownType(EmptyHole) => IndicatedG.Label.empty_hole()
     | _ => IndicatedG.Label.multi_hole([Typ(of_menhir_ast(typ))])
     };
@@ -668,7 +668,7 @@ and Pat: {
   let rec of_menhir_ast = (pat: AST.pat): IndicatedG.pat => {
     switch (pat) {
     | InvalidPat(s) => invalid(s)
-    | AtomPat(c) => basic(c)
+    | AtomPat(c) => atom(c)
     | AscPat(p, t) => asc(of_menhir_ast(p), Typ.of_menhir_ast(t))
     | VarPat(x) => var(x)
     | ConstructorPat(x, ty) =>
@@ -705,7 +705,7 @@ and Pat: {
     | LabelPat(s)
     | ConstructorPat(s, None) => IndicatedG.Label.label(s)
     | ExplicitNonlabel
-    | WildPat => IndicatedG.Label.explicit_non_label()
+    | WildPat => IndicatedG.Label.explicit_nonlabel()
     | EmptyHolePat => IndicatedG.Label.empty_hole()
     | _ => IndicatedG.Label.multi_hole([Pat(of_menhir_ast(pat))])
     };

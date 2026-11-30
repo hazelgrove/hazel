@@ -151,12 +151,12 @@ module PlainTests = {
   // x => 4 + 5
   let f =
     Exp.(
-      fn(Pat.var("x"), bin_op(Int(Plus), int(4), int(5)), None, None)
+      fun_(Pat.var("x"), bin_op(Int(Plus), int(4), int(5)), None, None)
     );
 
   let f' =
     Exp.(
-      fn(
+      fun_(
         Pat.var("x"),
         bin_op(Int(Plus), int(4), int(5)),
         Some(Typ.unknown(Hole(EmptyHole))),
@@ -203,7 +203,7 @@ module PlainTests = {
     Exp.(
       let_(
         Pat.(asc(var("f"), Typ.arrow(Typ.int(), Typ.int()))),
-        fn(
+        fun_(
           Pat.var("x"),
           bin_op(Int(Plus), int(1), var("x")),
           None,
@@ -217,7 +217,7 @@ module PlainTests = {
     Exp.(
       let_(
         Pat.(asc(var("f"), Typ.arrow(Typ.int(), Typ.int()))),
-        fn(
+        fun_(
           Pat.var("x"),
           bin_op(Int(Plus), int(1), var("x")),
           Some(Typ.int()),
@@ -612,7 +612,7 @@ module PlainTests = {
         Exp.(
           ap(
             Forward,
-            fn(
+            fun_(
               Pat.(
                 tuple_entries([labeled("a", asc(var("x"), Typ.int()))])
               ),
@@ -635,7 +635,7 @@ module PlainTests = {
         Exp.(
           ap(
             Forward,
-            fn(
+            fun_(
               Pat.(
                 tuple_entries([labeled("a", asc(var("x"), Typ.int()))])
               ),
@@ -682,7 +682,7 @@ module PlainTests = {
         Exp.(
           ap(
             Forward,
-            fn(
+            fun_(
               Pat.(tuple_entries([labeled("a", var("x"))])),
               var("x"),
               Some(Typ.(prod_entries([labeled("a", unknown(Internal))]))),

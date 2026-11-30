@@ -206,7 +206,7 @@ module ExplicitlyUnlabeledTuples = {
                   ana:
                     parens(
                       prod_entries([
-                        labeled'(Label.explicit_non_label(), string()),
+                        labeled'(Label.explicit_nonlabel(), string()),
                       ]),
                     ),
                   syn: prod([int()]),
@@ -216,7 +216,7 @@ module ExplicitlyUnlabeledTuples = {
           );
         annotated_tree_test(
           {|(_=1) : (_=String)|},
-          prod_entries([labeled'(Label.explicit_non_label(), string())]),
+          prod_entries([labeled'(Label.explicit_nonlabel(), string())]),
           FIError.(
             Exp.(
               asc(
@@ -225,7 +225,7 @@ module ExplicitlyUnlabeledTuples = {
                   [
                     labeled'(
                       ~ann=tuple_ann,
-                      FIError.Label.explicit_non_label(),
+                      FIError.Label.explicit_nonlabel(),
                       int(
                         ~ann=
                           Some(
@@ -246,7 +246,7 @@ module ExplicitlyUnlabeledTuples = {
                 Typ.(
                   parens(
                     prod_entries([
-                      labeled'(Label.explicit_non_label(), string()),
+                      labeled'(Label.explicit_nonlabel(), string()),
                     ]),
                   )
                 ),
@@ -777,7 +777,7 @@ let tests = (
           arrow(prod_entries([labeled("a", unknown(Internal))]), int()),
           FIError.(
             Exp.(
-              fn(
+              fun_(
                 Pat.(
                   parens(
                     tuple_entries([

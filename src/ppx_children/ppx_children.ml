@@ -1,5 +1,6 @@
-(* Two derivers for a recursive group of syntax types: [@@deriving map],
-   documented below, and [@@deriving children].
+(* Derivers for a recursive group of syntax types: [@@deriving children],
+   described here, and [@@deriving map] and [@@deriving make], described
+   with their code below.
 
    The group's type declarations split into two kinds:
 
@@ -611,4 +612,197 @@ let () =
 let () =
   Deriving.add "children"
     ~str_type_decl:(Deriving.Generator.V2.make_noarg generate)
+  |> Deriving.ignore
+
+(* [@@deriving make]: smart constructors for the annotated sorts. For each
+   type N in the group marked [@make "M"], whose definition is
+   [Annotated.t(T('a), 'a)] for a variant T in the group, it generates a
+   module M with one function per constructor C of T,
+
+     c : (~ann: A.t=?, args...) => N(A.t)
+
+   named C in snake case (with a trailing _ when that is a keyword), taking
+   [()] when C has no arguments. They are generated inside
+
+     module Constructors = (A: {type t; let default: unit => t}) => ...
+
+   so a missing ~ann is A.default(). As with the other derivers here, every
+   constructor is annotated with its type, so constructor names shared
+   between sorts resolve to the right one. *)
+
+let make_module =
+  Attribute.declare "make" Attribute.Context.type_declaration
+    Ast_pattern.(single_expr_payload (estring __))
+    (fun name -> name)
+
+let keywords =
+  [
+    "and";
+    "as";
+    "assert";
+    "begin";
+    "class";
+    "constraint";
+    "do";
+    "done";
+    "downto";
+    "else";
+    "end";
+    "exception";
+    "external";
+    "false";
+    "for";
+    "fun";
+    "function";
+    "functor";
+    "if";
+    "in";
+    "include";
+    "inherit";
+    "initializer";
+    "lazy";
+    "let";
+    "match";
+    "method";
+    "module";
+    "mutable";
+    "new";
+    "nonrec";
+    "object";
+    "of";
+    "open";
+    "or";
+    "private";
+    "rec";
+    "sig";
+    "struct";
+    "then";
+    "to";
+    "true";
+    "try";
+    "type";
+    "val";
+    "virtual";
+    "when";
+    "while";
+    "with";
+    "switch";
+  ]
+
+let snake_case name =
+  let is_upper c = Char.uppercase_ascii c = c && Char.lowercase_ascii c <> c in
+  let n = String.length name in
+  let b = Buffer.create (n + 4) in
+  String.iteri
+    (fun i c ->
+      if
+        i > 0 && is_upper c
+        && ((not (is_upper name.[i - 1]))
+           || (i + 1 < n && not (is_upper name.[i + 1])))
+      then Buffer.add_char b '_';
+      Buffer.add_char b (Char.lowercase_ascii c))
+    name;
+  let s = Buffer.contents b in
+  if List.mem s keywords then s ^ "_" else s
+
+(* The variant T in [Annotated.t(T('a), 'a)]. *)
+let annotated_term ~loc td =
+  match td.ptype_manifest with
+  | Some
+      {
+        ptyp_desc =
+          Ptyp_constr
+            ( { txt = Ldot (Lident "Annotated", "t"); _ },
+              [
+                { ptyp_desc = Ptyp_constr ({ txt = Lident term; _ }, _); _ }; _;
+              ] );
+        _;
+      } ->
+      term
+  | _ ->
+      Location.raise_errorf ~loc
+        "ppx_children: [@make] needs a type defined as Annotated.t(T('a), 'a)"
+
+let generate_make ~ctxt (_rec_flag, tds) =
+  let loc = Expansion_context.Deriver.derived_item_loc ctxt in
+  let annotated name =
+    B.ptyp_constr ~loc { txt = Lident name; loc }
+      [ B.ptyp_constr ~loc { txt = Ldot (Lident "A", "t"); loc } [] ]
+  in
+  let sort td =
+    Option.map
+      (fun module_name ->
+        let node = td.ptype_name.txt in
+        let term = annotated_term ~loc:td.ptype_loc td in
+        let cds =
+          match List.find_opt (fun td -> td.ptype_name.txt = term) tds with
+          | Some { ptype_kind = Ptype_variant cds; _ } -> cds
+          | _ ->
+              Location.raise_errorf ~loc:td.ptype_loc
+                "ppx_children: [@make] needs %s to be a variant in the group"
+                term
+        in
+        let constructor cd =
+          let loc = cd.pcd_loc in
+          let tes = constructor_args ~loc cd in
+          let vars = fresh_vars ~loc "__a" tes in
+          let term_expr =
+            B.pexp_constraint ~loc
+              (B.pexp_construct ~loc
+                 { txt = Lident cd.pcd_name.txt; loc }
+                 (match vars with
+                 | [] -> None
+                 | [ (_, _, e) ] -> Some e
+                 | vars ->
+                     Some
+                       (B.pexp_tuple ~loc (List.map (fun (_, _, e) -> e) vars))))
+              (annotated term)
+          in
+          let body =
+            B.pexp_constraint ~loc
+              [%expr
+                {
+                  Annotated.term = [%e term_expr];
+                  annotation =
+                    (match ann with Some a -> a | None -> A.default ());
+                }]
+              (annotated node)
+          in
+          let params =
+            match vars with
+            | [] -> [ B.punit ~loc ]
+            | vars -> List.map (fun (_, p, _) -> p) vars
+          in
+          let fn =
+            List.fold_right
+              (fun p acc -> B.pexp_fun ~loc Nolabel None p acc)
+              params body
+          in
+          [%stri
+            let [%p B.pvar ~loc (snake_case cd.pcd_name.txt)] =
+             fun ?ann -> [%e fn]]
+        in
+        B.pstr_module ~loc
+          (B.module_binding ~loc
+             ~name:{ txt = Some module_name; loc }
+             ~expr:(B.pmod_structure ~loc (List.map constructor cds))))
+      (Attribute.get make_module td)
+  in
+  match List.filter_map sort tds with
+  | [] -> []
+  | modules ->
+      [
+        [%stri
+          module Constructors (A : sig
+            type t
+
+            val default : unit -> t
+          end) =
+            [%m
+            B.pmod_structure ~loc modules]];
+      ]
+
+let () =
+  Deriving.add "make"
+    ~str_type_decl:(Deriving.Generator.V2.make_noarg generate_make)
   |> Deriving.ignore

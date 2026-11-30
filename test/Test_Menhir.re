@@ -322,7 +322,7 @@ let tests =
       full_parser_test("Integer Literal", int(8), "8"),
       full_parser_test(
         "Fun",
-        fn(Pat.var("x"), var("x"), None, None),
+        fun_(Pat.var("x"), var("x"), None, None),
         "fun x -> x",
       ),
       /* () is an atomic pattern (editor parity); these pin positions the
@@ -570,7 +570,7 @@ let tests =
       ),
       menhir_only_test(
         "named_function",
-        fn(
+        fun_(
           Pat.var("x"),
           bin_op(Int(Plus), var("x"), int(5)),
           None,
@@ -614,7 +614,7 @@ let tests =
       ),
       full_parser_test(
         "Type Hole in arrow ascription",
-        fn(
+        fun_(
           Pat.asc(
             Pat.var("b"),
             Typ.(

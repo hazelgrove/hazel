@@ -118,7 +118,7 @@ module IntroduceExp: Introducable with type t = Exp.t = {
         | Arrow(_, _) =>
           let cursor_pat = Pat.empty_hole();
           Some((
-            fn(cursor_pat, empty_hole(), None, None),
+            fun_(cursor_pat, empty_hole(), None, None),
             List.hd_exn(cursor_pat.annotation.ids),
             false,
           ));

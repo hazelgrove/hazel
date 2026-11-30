@@ -373,7 +373,7 @@ let tests = (
                   ),
                   let_(
                     FIError.Pat.(asc(var("c"), FIError.Typ.var("T"))),
-                    fn(
+                    fun_(
                       ~ann=mismatch(t, FTemp.Typ.(arrow(int(), int()))),
                       FIError.Pat.(
                         parens(asc(var("x"), FIError.Typ.int()))
@@ -407,7 +407,7 @@ let tests = (
                 "T",
               ),
               FIError.Typ.var("T"),
-              fn(
+              fun_(
                 FIError.Pat.(parens(asc(var("x"), FIError.Typ.var("T")))),
                 parens(
                   tuple([
@@ -463,7 +463,7 @@ let tests = (
             "fun (() : rec x -> rec y -> x) -> []",
             FTemp.Typ.(arrow(rec_type, list(unknown(Internal)))),
             FIError.Exp.(
-              fn(
+              fun_(
                 FIError.Pat.(
                   asc(
                     tuple(~ann=Some(mismatch), []),
@@ -508,7 +508,7 @@ let tests = (
             "fun (() : rec x -> rec ? -> x) -> 132032.832758",
             FTemp.Typ.(arrow(rec_type, float())),
             FIError.Exp.(
-              fn(
+              fun_(
                 FIError.Pat.(
                   asc(
                     tuple(~ann=Some(mismatch), []),
@@ -620,7 +620,7 @@ let tests = (
           "Marks and warnings",
           FTemp.Typ.(arrow(loop, int())),
           FIError.Exp.(
-            fn(
+            fun_(
               FIError.Pat.(
                 parens(
                   asc(
@@ -658,7 +658,7 @@ let tests = (
           "Marks and warnings",
           FTemp.Typ.(arrow(loop, int())),
           FIError.Exp.(
-            fn(
+            fun_(
               FIError.Pat.(
                 parens(
                   asc(
@@ -699,7 +699,7 @@ let tests = (
           "Marks and warnings",
           FTemp.Typ.arrow(ty, ty),
           FIError.Exp.(
-            fn(
+            fun_(
               FIError.Pat.(
                 parens(
                   asc(
@@ -735,7 +735,7 @@ let tests = (
           "Marks and warnings",
           FTemp.Typ.arrow(ty, ty),
           FIError.Exp.(
-            fn(
+            fun_(
               FIError.Pat.(
                 parens(
                   asc(
@@ -774,7 +774,7 @@ let tests = (
           "Marks and warnings",
           FTemp.Typ.arrow(ty, ty),
           FIError.Exp.(
-            fn(
+            fun_(
               FIError.Pat.(
                 parens(
                   asc(

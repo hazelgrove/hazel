@@ -79,7 +79,7 @@ module Option = {
           Exp.(
             fix_f(
               Pat.var("option_map"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("opt"), Pat.var("f")]),
                 match(
                   var("opt"),
@@ -117,7 +117,7 @@ module Option = {
           Exp.(
             fix_f(
               Pat.var("option_bind"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("opt"), Pat.var("f")]),
                 match(
                   var("opt"),
@@ -151,7 +151,7 @@ module Option = {
           Exp.(
             fix_f(
               Pat.var("option_to_list"),
-              fn(
+              fun_(
                 Pat.var("opt"),
                 match(
                   var("opt"),

@@ -157,7 +157,7 @@ let convert_column = (column: string, conversion_fn: string): transform => {
   IdTagged.FreshGrammar.(
     Rowwise(
       Exp.(
-        fn(
+        fun_(
           Pat.var("r"),
           tuple_extension(
             var("r"),
@@ -184,7 +184,7 @@ let rename_column = (old_name: string, new_name: string): transform => {
   IdTagged.FreshGrammar.(
     Rowwise(
       Exp.(
-        fn(
+        fun_(
           Pat.var("r"),
           tuple_extension(
             ap(
@@ -210,7 +210,7 @@ let add_column = (): transform =>
   IdTagged.FreshGrammar.(
     Rowwise(
       Exp.(
-        fn(
+        fun_(
           Pat.var("r"),
           tuple_extension(
             var("r"),
@@ -227,7 +227,7 @@ let clear_column = (column: string): transform => {
   IdTagged.FreshGrammar.(
     Rowwise(
       Exp.(
-        fn(
+        fun_(
           Pat.var("r"),
           tuple_extension(
             var("r"),
@@ -245,7 +245,7 @@ let noop_column = (column: string): transform => {
   IdTagged.FreshGrammar.(
     Rowwise(
       Exp.(
-        fn(
+        fun_(
           Pat.var("r"),
           tuple_extension(
             var("r"),
@@ -269,7 +269,7 @@ let group_by_column = (column: string): transform => {
           var("group_on_key"),
           [
             deferral(InAp),
-            fn(
+            fun_(
               Pat.var("row"),
               dot(var("row"), Label.label(column)),
               None,
@@ -290,7 +290,7 @@ let filter_by_column = (op, column: string): transform => {
           var("filter"),
           [
             deferral(InAp),
-            fn(
+            fun_(
               Pat.var("row"),
               bin_op(
                 op,
@@ -315,7 +315,7 @@ let custom_filter = (): transform =>
       Exp.(
         deferred_ap(
           var("filter"),
-          [deferral(InAp), fn(Pat.var("row"), empty_hole(), None, None)],
+          [deferral(InAp), fun_(Pat.var("row"), empty_hole(), None, None)],
         )
       ),
     )
@@ -331,7 +331,7 @@ let string_match_filter = (column: string): transform =>
           var("filter"),
           [
             deferral(InAp),
-            fn(
+            fun_(
               Pat.var("row"),
               ap(
                 Forward,
@@ -358,14 +358,14 @@ let drop_nones_column = (column: string): transform => {
           var("filter_map"),
           [
             deferral(InAp),
-            fn(
+            fun_(
               Pat.var("row"),
               ap(
                 Forward,
                 var("option_map"),
                 tuple([
                   dot(var("row"), Label.label(column)),
-                  fn(
+                  fun_(
                     Pat.var("v"),
                     tuple_extension(
                       var("row"),
@@ -390,7 +390,7 @@ let provide_default_column = (column: string): transform => {
   IdTagged.FreshGrammar.(
     Rowwise(
       Exp.(
-        fn(
+        fun_(
           Pat.var("row"),
           tuple_extension(
             var("row"),
@@ -499,7 +499,7 @@ let sort_column =
             deferred_ap(
               var("sort"),
               [
-                fn(
+                fun_(
                   Pat.tuple([Pat.var("r1"), Pat.var("r2")]),
                   body,
                   None,

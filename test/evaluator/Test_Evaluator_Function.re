@@ -104,7 +104,7 @@ let tests = (
           int(5),
           let_(
             Pat.(var("f")),
-            fn(Pat.(tuple([])), var("u"), None, None),
+            fun_(Pat.(tuple([])), var("u"), None, None),
             let_(
               Pat.(var("u")),
               int(3),
@@ -118,7 +118,7 @@ let tests = (
       evaluation_test(
         "(fun x -> x)(x)",
         var("x"),
-        ap(Forward, fn(Pat.(var("x")), var("x"), None, None), var("x")),
+        ap(Forward, fun_(Pat.(var("x")), var("x"), None, None), var("x")),
       )
     ),
     test_case(
@@ -133,7 +133,7 @@ let tests = (
             typ_ap(
               typ_fun(
                 TPat.(var("T")),
-                fn(
+                fun_(
                   Pat.(asc(var("x"), Typ.var("T"))),
                   var("x"),
                   None,
@@ -197,7 +197,7 @@ Ok(Lam("yo", Var("yo"))))|},
         ap(
           Forward,
           deferred_ap(
-            fn(Pat.(var("f")), var("f"), None, None),
+            fun_(Pat.(var("f")), var("f"), None, None),
             [deferral(InAp)],
           ),
           int(42),
@@ -231,7 +231,7 @@ Ok(Lam("yo", Var("yo"))))|},
         [Some("f@<Int>")],
         fn_names(
           DHExp.assign_name_if_none(
-            parens(fn(Pat.var("x"), var("x"), None, None)),
+            parens(fun_(Pat.var("x"), var("x"), None, None)),
             Some("f@<Int>"),
           ),
         ),

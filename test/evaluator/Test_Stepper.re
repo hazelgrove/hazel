@@ -33,7 +33,7 @@ let tests = (
           full_small_step_reduction(
             ap(
               Forward,
-              fn(
+              fun_(
                 Pat.var("x"),
                 bin_op(Int(Plus), var("x"), int(1)),
                 None,

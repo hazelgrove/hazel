@@ -21,7 +21,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("length"),
-              fn(
+              fun_(
                 Pat.var("xs"),
                 match(
                   var("xs"),
@@ -63,7 +63,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("map"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("f")]),
                 match(
                   var("xs"),
@@ -108,7 +108,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("filter"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("f")]),
                 match(
                   var("xs"),
@@ -167,7 +167,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("fold_left"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("f"), Pat.var("acc")]),
                 match(
                   var("xs"),
@@ -214,14 +214,14 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("flat_map"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("f")]),
                 ap(
                   Forward,
                   var("fold_left"),
                   tuple([
                     var("xs"),
-                    fn(
+                    fun_(
                       Pat.tuple([Pat.var("acc"), Pat.var("x")]),
                       Exp.list_concat(
                         var("acc"),
@@ -260,7 +260,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("zip"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("ys")]),
                 match(
                   tuple([var("xs"), var("ys")]),
@@ -315,7 +315,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("unzip"),
-              fn(
+              fun_(
                 Pat.var("xs"),
                 match(
                   var("xs"),
@@ -363,7 +363,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("reverse"),
-              fn(
+              fun_(
                 Pat.var("xs"),
                 match(
                   var("xs"),
@@ -402,7 +402,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("take"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("n")]),
                 if_(
                   bin_op(Int(LessThanOrEqual), var("n"), int(0)),
@@ -451,7 +451,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("drop"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("n")]),
                 if_(
                   bin_op(Int(LessThanOrEqual), var("n"), int(0)),
@@ -493,7 +493,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("range"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("start"), Pat.var("stop")]),
                 if_(
                   bin_op(Int(GreaterThan), var("start"), var("stop")),
@@ -534,13 +534,13 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("enumerate"),
-              fn(
+              fun_(
                 Pat.var("xs"),
                 ap(
                   Forward,
                   fix_f(
                     Pat.var("enumerate_helper"),
-                    fn(
+                    fun_(
                       Pat.tuple([Pat.var("xs"), Pat.var("index")]),
                       match(
                         var("xs"),
@@ -595,7 +595,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("any"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("pred")]),
                 match(
                   var("xs"),
@@ -641,7 +641,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("all"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("pred")]),
                 match(
                   var("xs"),
@@ -688,7 +688,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("intersperse"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("sep")]),
                 match(
                   var("xs"),
@@ -734,7 +734,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("cons"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("x"), Pat.var("xs")]),
                 cons(var("x"), var("xs")),
                 None,
@@ -759,7 +759,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("head"),
-              fn(
+              fun_(
                 Pat.var("xs"),
                 match(
                   var("xs"),
@@ -790,7 +790,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("tail"),
-              fn(
+              fun_(
                 Pat.var("xs"),
                 match(
                   var("xs"),
@@ -821,7 +821,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("is_empty"),
-              fn(
+              fun_(
                 Pat.var("xs"),
                 match(
                   var("xs"),
@@ -852,7 +852,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("nth"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("n")]),
                 match(
                   var("xs"),
@@ -907,7 +907,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("fold_right"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("f"), Pat.var("acc")]),
                 match(
                   var("xs"),
@@ -953,7 +953,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("append"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("ys")]),
                 list_concat(var("xs"), var("ys")),
                 None,
@@ -978,7 +978,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("concat"),
-              fn(
+              fun_(
                 Pat.var("xss"),
                 match(
                   var("xss"),
@@ -1022,13 +1022,13 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("mapi"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("f")]),
                 ap(
                   Forward,
                   fix_f(
                     Pat.var("mapi_helper"),
-                    fn(
+                    fun_(
                       Pat.tuple([
                         Pat.var("xs"),
                         Pat.var("f"),
@@ -1093,13 +1093,13 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("filteri"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("f")]),
                 ap(
                   Forward,
                   fix_f(
                     Pat.var("filteri_helper"),
-                    fn(
+                    fun_(
                       Pat.tuple([
                         Pat.var("xs"),
                         Pat.var("f"),
@@ -1172,14 +1172,14 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("mem"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("x")]),
                 ap(
                   Forward,
                   var("any"),
                   tuple([
                     var("xs"),
-                    fn(
+                    fun_(
                       Pat.var("t"),
                       bin_op(Poly(Equals), var("x"), var("t")),
                       None,
@@ -1218,7 +1218,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("partition"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("pred")]),
                 match(
                   var("xs"),
@@ -1277,7 +1277,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("rev_append"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("ys")]),
                 match(
                   var("xs"),
@@ -1331,7 +1331,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("fold_left2"),
-              fn(
+              fun_(
                 Pat.tuple([
                   Pat.var("xs"),
                   Pat.var("ys"),
@@ -1406,7 +1406,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("fold_right2"),
-              fn(
+              fun_(
                 Pat.tuple([
                   Pat.var("xs"),
                   Pat.var("ys"),
@@ -1480,7 +1480,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("map2"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("ys"), Pat.var("f")]),
                 match(
                   tuple([var("xs"), var("ys")]),
@@ -1543,7 +1543,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("all2"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("ys"), Pat.var("pred")]),
                 match(
                   tuple([var("xs"), var("ys")]),
@@ -1604,7 +1604,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("any2"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("ys"), Pat.var("pred")]),
                 match(
                   tuple([var("xs"), var("ys")]),
@@ -1664,7 +1664,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("find"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("pred")]),
                 match(
                   var("xs"),
@@ -1710,7 +1710,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("take_while"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("pred")]),
                 match(
                   var("xs"),
@@ -1759,7 +1759,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("drop_while"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("pred")]),
                 match(
                   var("xs"),
@@ -1808,7 +1808,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("filter_map"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("f")]),
                 match(
                   var("xs"),
@@ -1865,7 +1865,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("nth_opt"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("n")]),
                 match(
                   var("xs"),
@@ -1914,7 +1914,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("find_opt"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("pred")]),
                 match(
                   var("xs"),
@@ -1961,13 +1961,13 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("find_index"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("pred")]),
                 ap(
                   Forward,
                   fix_f(
                     Pat.var("find_index_helper"),
-                    fn(
+                    fun_(
                       Pat.tuple([
                         Pat.var("xs"),
                         Pat.var("pred"),
@@ -2031,7 +2031,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("find_map"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("f")]),
                 match(
                   var("xs"),
@@ -2091,13 +2091,13 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("find_mapi"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("f")]),
                 ap(
                   Forward,
                   fix_f(
                     Pat.var("find_mapi_helper"),
-                    fn(
+                    fun_(
                       Pat.tuple([
                         Pat.var("xs"),
                         Pat.var("f"),
@@ -2169,13 +2169,13 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("init"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("n"), Pat.var("f")]),
                 ap(
                   Forward,
                   fix_f(
                     Pat.var("init_helper"),
-                    fn(
+                    fun_(
                       Pat.tuple([
                         Pat.var("n"),
                         Pat.var("f"),
@@ -2234,7 +2234,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("assoc"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("key")]),
                 match(
                   var("xs"),
@@ -2283,7 +2283,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("assoc_opt"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("key")]),
                 match(
                   var("xs"),
@@ -2332,7 +2332,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("mem_assoc"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("key")]),
                 match(
                   var("xs"),
@@ -2381,7 +2381,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("remove_assoc"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("key")]),
                 match(
                   var("xs"),
@@ -2445,7 +2445,7 @@ let builtins =
           Exp.(
             fix_f(
               Pat.var("partition_map"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("f")]),
                 match(
                   var("xs"),
@@ -2543,11 +2543,11 @@ let go: ([?], [?], [?]) -> [?] =
           Exp.(
             fix_f(
               Pat.var("sort"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("cmp"), Pat.var("xs")]),
                 let_(
                   Pat.var("merge"),
-                  fn(
+                  fun_(
                     Pat.tuple([
                       Pat.var("cmp"),
                       Pat.var("xs"),
@@ -2557,7 +2557,7 @@ let go: ([?], [?], [?]) -> [?] =
                       Pat.var("go"),
                       fix_f(
                         Pat.var("go"),
-                        fn(
+                        fun_(
                           Pat.tuple([
                             Pat.var("xs"),
                             Pat.var("ys"),
@@ -2660,7 +2660,7 @@ let go: ([?], [?], [?]) -> [?] =
                     Pat.var("split"),
                     fix_f(
                       Pat.var("split"),
-                      fn(
+                      fun_(
                         Pat.var("xs"),
                         match(
                           var("xs"),
@@ -2698,7 +2698,7 @@ let go: ([?], [?], [?]) -> [?] =
                       Pat.var("merge_sort"),
                       fix_f(
                         Pat.var("merge_sort"),
-                        fn(
+                        fun_(
                           Pat.var("xs"),
                           match(
                             var("xs"),
@@ -2770,7 +2770,7 @@ let go: ([?], [?], [?]) -> [?] =
           Exp.(
             fix_f(
               Pat.var("slice"),
-              fn(
+              fun_(
                 Pat.tuple([
                   Pat.var("start"),
                   Pat.var("stop"),
@@ -2810,7 +2810,7 @@ let go: ([?], [?], [?]) -> [?] =
           Exp.(
             fix_f(
               Pat.var("hd_opt"),
-              fn(
+              fun_(
                 Pat.var("xs"),
                 match(
                   var("xs"),
@@ -2844,7 +2844,7 @@ let go: ([?], [?], [?]) -> [?] =
           Exp.(
             fix_f(
               Pat.var("tl_opt"),
-              fn(
+              fun_(
                 Pat.var("xs"),
                 match(
                   var("xs"),
@@ -3004,14 +3004,14 @@ let go: ([?], [?], [?]) -> [?] =
           Exp.(
             fix_f(
               Pat.var("unique"),
-              fn(
+              fun_(
                 Pat.var("xs"),
                 ap(
                   Forward,
                   var("fold_left"),
                   tuple([
                     var("xs"),
-                    fn(
+                    fun_(
                       Pat.tuple([Pat.var("seen"), Pat.var("x")]),
                       if_(
                         ap(
@@ -3089,7 +3089,7 @@ let go: ([?], [?], [?]) -> [?] =
             var("filter"),
             tuple([
               var("table"),
-              fn(
+              fun_(
                 Pat.var("r"),
                 bin_op(
                   Bool(And),
@@ -3127,7 +3127,7 @@ let go: ([?], [?], [?]) -> [?] =
               var("map"),
               tuple([
                 var("new_cols"),
-                fn(Pat.var("col"), lvs, None, None),
+                fun_(Pat.var("col"), lvs, None, None),
               ]),
             ),
           );
@@ -3138,7 +3138,7 @@ let go: ([?], [?], [?]) -> [?] =
             var("map"),
             tuple([
               var("indices"),
-              fn(
+              fun_(
                 Pat.var("idx"),
                 tuple_extension(
                   tuple_entries([labeled("index", var("idx"))]),
@@ -3151,7 +3151,7 @@ let go: ([?], [?], [?]) -> [?] =
           );
 
         let fn =
-          fn(
+          fun_(
             Pat.tuple([
               Pat.var("table"),
               Pat.var("new_col"),
@@ -3188,7 +3188,7 @@ let go: ([?], [?], [?]) -> [?] =
           Exp.(
             fix_f(
               Pat.var("group_on_key"),
-              fn(
+              fun_(
                 Pat.tuple([Pat.var("xs"), Pat.var("f")]),
                 ap(
                   Forward,
@@ -3199,7 +3199,7 @@ let go: ([?], [?], [?]) -> [?] =
                       Pat.var("update_groups"),
                       fix_f(
                         Pat.var("update_groups"),
-                        fn(
+                        fun_(
                           Pat.tuple([
                             Pat.var("acc"),
                             Pat.var("key"),
@@ -3259,7 +3259,7 @@ let go: ([?], [?], [?]) -> [?] =
                         ),
                         None,
                       ),
-                      fn(
+                      fun_(
                         Pat.tuple([Pat.var("acc"), Pat.var("x")]),
                         ap(
                           Forward,

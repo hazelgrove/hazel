@@ -13,7 +13,7 @@ type deferral_position_t =
   | OutsideAp;
 
 /* From src/ppx_children: `children` generates map_children_* and fold_children_*, `map` generates map_* over the annotation. */
-[@deriving (show({with_path: false}), sexp, yojson, eq, children, map)]
+[@deriving (show({with_path: false}), sexp, yojson, eq, children, map, make)]
 [@children.node]
 type any_t('a) =
   | Exp(exp_t('a))
@@ -38,6 +38,7 @@ and label_term('a) =
   /* `_ = e`: an entry explicitly left unlabeled */
   | ExplicitNonlabel
 [@children.node]
+[@make "Label"]
 and label_t('a) = Annotated.t(label_term('a), 'a)
 /* An entry of a tuple. A labeled entry's annotation holds its `=` tile's
    id; the tuple, not the entry, owns that id in the statics map. */
@@ -103,6 +104,7 @@ and exp_term('a) =
   | Module(list(mod_t('a)))
   | ModuleExp(mpat_t('a), exp_t('a), exp_t('a))
 [@children.node]
+[@make "Exp"]
 and exp_t('a) = Annotated.t(exp_term('a), 'a)
 and pat_term('a) =
   | Invalid(string)
@@ -121,6 +123,7 @@ and pat_term('a) =
   | Ap(pat_t('a), pat_t('a))
   | Asc(pat_t('a), typ_t('a))
 [@children.node]
+[@make "Pat"]
 and pat_t('a) = Annotated.t(pat_term('a), 'a)
 and typ_term('a) =
   | Unknown(type_provenance('a))
@@ -145,6 +148,7 @@ and typ_term('a) =
   | ProdExtension(typ_t('a), typ_t('a))
   | Sig(list(sig_t('a)))
 [@children.node]
+[@make "Typ"]
 and typ_t('a) = Annotated.t(typ_term('a), 'a)
 and tpat_term('a) =
   | Invalid(string)
@@ -152,12 +156,14 @@ and tpat_term('a) =
   | MultiHole(list(any_t('a)))
   | Var(string)
 [@children.node]
+[@make "TPat"]
 and tpat_t('a) = Annotated.t(tpat_term('a), 'a)
 and rul_term('a) =
   | Invalid(string)
   | MultiHole(list(any_t('a)))
   | Rules(exp_t('a), list((pat_t('a), exp_t('a))))
 [@children.node]
+[@make "Rul"]
 and rul_t('a) = Annotated.t(rul_term('a), 'a)
 and mod_term('a) =
   | Invalid(string)
@@ -168,6 +174,7 @@ and mod_term('a) =
   | ModExp(exp_t('a))
   | ModuleMod(mpat_t('a), exp_t('a))
 [@children.node]
+[@make "Mod"]
 and mod_t('a) = Annotated.t(mod_term('a), 'a)
 and sig_term('a) =
   | Invalid(string)
@@ -176,6 +183,7 @@ and sig_term('a) =
   | SigLet(pat_t('a))
   | SigType(tpat_t('a), typ_t('a))
 [@children.node]
+[@make "Sig"]
 and sig_t('a) = Annotated.t(sig_term('a), 'a)
 and mpat_term('a) =
   | Invalid(string)
@@ -184,6 +192,7 @@ and mpat_term('a) =
   | Var(Var.t)
   | Asc(mpat_t('a), typ_t('a))
 [@children.node]
+[@make "MPat"]
 and mpat_t('a) = Annotated.t(mpat_term('a), 'a)
 and stepper_filter_kind_t('a) =
   | Filter(filter('a))
@@ -206,6 +215,9 @@ module type DefaultAnnotation = {
   let default_value: unit => t;
 };
 
+/* Smart constructors for terms annotated with DefaultAnnotation.t: the
+   generated ones (one per constructor, from `make`), plus shorthands for
+   literals, atom types and tuple entries. */
 module Factory = (DefaultAnnotation: DefaultAnnotation) => {
   type exp = exp_t(DefaultAnnotation.t);
   type pat = pat_t(DefaultAnnotation.t);
@@ -214,8 +226,29 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
   type typ_provenance = type_provenance(DefaultAnnotation.t);
   type mod_ = mod_t(DefaultAnnotation.t);
 
+  module C =
+    Constructors({
+      type t = DefaultAnnotation.t;
+      let default = DefaultAnnotation.default_value;
+    });
+
   let default_annotation = ann =>
     Option.value(~default=DefaultAnnotation.default_value(), ann);
+
+  module TupleEntries = {
+    /* An entry labeled with a name; ~ann is the `=` tile's */
+    let labeled =
+        (~ann=?, ~label_ann=?, name, v): tuple_entry(DefaultAnnotation.t, 'v) =>
+      Labeled(
+        default_annotation(ann),
+        C.Label.label(~ann=?label_ann, name),
+        v,
+      );
+    /* An entry with any label */
+    let labeled' = (~ann=?, l, v): tuple_entry(DefaultAnnotation.t, 'v) =>
+      Labeled(default_annotation(ann), l, v);
+  };
+
   module DrvGrammar = {
     let placeholder = (~ann=?, ()): DrvGrammar.any_t(DefaultAnnotation.t) =>
       DrvGrammar.Exp({
@@ -223,635 +256,79 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
         annotation: default_annotation(ann),
       });
   };
-  module Label = {
-    let invalid = (~ann=?, s): label_t(DefaultAnnotation.t) => {
-      term: Invalid(s),
-      annotation: default_annotation(ann),
-    };
-    let label = (~ann=?, name): label_t(DefaultAnnotation.t) => {
-      term: Label(name),
-      annotation: default_annotation(ann),
-    };
-    let explicit_non_label = (~ann=?, ()): label_t(DefaultAnnotation.t) => {
-      term: ExplicitNonlabel,
-      annotation: default_annotation(ann),
-    };
-    let empty_hole = (~ann=?, ()): label_t(DefaultAnnotation.t) => {
-      term: EmptyHole,
-      annotation: default_annotation(ann),
-    };
-    let multi_hole = (~ann=?, l): label_t(DefaultAnnotation.t) => {
-      term: MultiHole(l),
-      annotation: default_annotation(ann),
-    };
-  };
-
+  module Label = C.Label;
   module Exp = {
     type t = exp_t(DefaultAnnotation.t);
-    let invalid = (~ann=?, s): exp_t(DefaultAnnotation.t) => {
-      term: Invalid(s),
-      annotation: default_annotation(ann),
-    };
-    let empty_hole = (~ann=?, ()): exp_t(DefaultAnnotation.t) => {
-      term: EmptyHole,
-      annotation: default_annotation(ann),
-    };
-    let multi_hole = (~ann=?, l): exp_t(DefaultAnnotation.t) => {
-      term: MultiHole(l),
-      annotation: default_annotation(ann),
-    };
-    let dynamic_error_hole = (~ann=?, e, err): exp_t(DefaultAnnotation.t) => {
-      term: DynamicErrorHole(e, err),
-      annotation: default_annotation(ann),
-    };
-    let deferral = (~ann=?, pos): exp_t(DefaultAnnotation.t) => {
-      term: Deferral(pos),
-      annotation: default_annotation(ann),
-    };
-    let undefined = (~ann=?, ()): exp_t(DefaultAnnotation.t) => {
-      term: Undefined,
-      annotation: default_annotation(ann),
-    };
-    let basic = (~ann=?, c): exp_t(DefaultAnnotation.t) => {
-      term: Atom(c),
-      annotation: default_annotation(ann),
-    };
-    let bool = (~ann=?, b): exp_t(DefaultAnnotation.t) => {
-      term: Atom(Bool(b)),
-      annotation: default_annotation(ann),
-    };
-    let big_int = (~ann=?, i: Bigint.t): exp_t(DefaultAnnotation.t) => {
-      term: Atom(Int(i)),
-      annotation: default_annotation(ann),
-    };
-    let int = (~ann=?, i: Int.t): exp_t(DefaultAnnotation.t) =>
-      big_int(~ann?, Bigint.of_int(i));
-    let sint = (~ann=?, i): exp_t(DefaultAnnotation.t) => {
-      term: Atom(SInt(i)),
-      annotation: default_annotation(ann),
-    };
-    let float = (~ann=?, f): exp_t(DefaultAnnotation.t) => {
-      term: Atom(Float(f)),
-      annotation: default_annotation(ann),
-    };
-    let string = (~ann=?, s): exp_t(DefaultAnnotation.t) => {
-      term: Atom(String(s)),
-      annotation: default_annotation(ann),
-    };
-    let nat = (~ann=?, i): exp_t(DefaultAnnotation.t) => {
-      term: Atom(Nat(i)),
-      annotation: default_annotation(ann),
-    };
-    let drv_exp = (~ann=?, d, s): exp_t(DefaultAnnotation.t) => {
-      term: DrvQuote(d, s),
-      annotation: default_annotation(ann),
-    };
-    let list_lit = (~ann=?, l): exp_t(DefaultAnnotation.t) => {
-      term: ListLit(l),
-      annotation: default_annotation(ann),
-    };
-    let constructor = (~ann=?, s, t): exp_t(DefaultAnnotation.t) => {
-      term: Constructor(s, t),
-      annotation: default_annotation(ann),
-    };
-    let fn = (~ann=?, p, e, t, v): exp_t(DefaultAnnotation.t) => {
-      term: Fun(p, e, t, v),
-      annotation: default_annotation(ann),
-    };
-    let typ_fun = (~ann=?, p, e, v): exp_t(DefaultAnnotation.t) => {
-      term: TypFun(p, e, v),
-      annotation: default_annotation(ann),
-    };
+    include C.Exp;
+    let bool = (~ann=?, b) => atom(~ann?, Bool(b));
+    let big_int = (~ann=?, i) => atom(~ann?, Int(i));
+    let int = (~ann=?, i) => big_int(~ann?, Bigint.of_int(i));
+    let sint = (~ann=?, i) => atom(~ann?, SInt(i));
+    let float = (~ann=?, f) => atom(~ann?, Float(f));
+    let string = (~ann=?, s) => atom(~ann?, String(s));
+    let nat = (~ann=?, i) => atom(~ann?, Nat(i));
+    let tuple_entries = tuple;
     /* an unlabeled tuple */
-    let tuple = (~ann=?, es): exp_t(DefaultAnnotation.t) => {
-      term: Tuple(List.map(~f=e => Unlabeled(e), es)),
-      annotation: default_annotation(ann),
-    };
-    let tuple_entries = (~ann=?, entries): exp_t(DefaultAnnotation.t) => {
-      term: Tuple(entries),
-      annotation: default_annotation(ann),
-    };
-    let label_lit = (~ann=?, l): exp_t(DefaultAnnotation.t) => {
-      term: LabelLit(l),
-      annotation: default_annotation(ann),
-    };
-    /* An entry labeled with a name; ~ann is the `=` tile's */
-    let labeled =
-        (~ann=?, ~label_ann=?, name, e)
-        : tuple_entry(DefaultAnnotation.t, exp_t(DefaultAnnotation.t)) =>
-      Labeled(
-        default_annotation(ann),
-        {
-          term: Label(name),
-          annotation: default_annotation(label_ann),
-        },
-        e,
-      );
-    /* An entry with any label */
-    let labeled' =
-        (~ann=?, l, e)
-        : tuple_entry(DefaultAnnotation.t, exp_t(DefaultAnnotation.t)) =>
-      Labeled(default_annotation(ann), l, e);
-    let dot = (~ann=?, e, l): exp_t(DefaultAnnotation.t) => {
-      term: Dot(e, l),
-      annotation: default_annotation(ann),
-    };
-    let tuple_extension = (~ann=?, e1, e2): exp_t(DefaultAnnotation.t) => {
-      term: TupleExtension(e1, e2),
-      annotation: default_annotation(ann),
-    };
-    let var = (~ann=?, v): exp_t(DefaultAnnotation.t) => {
-      term: Var(v),
-      annotation: default_annotation(ann),
-    };
-    let livelit_name = (~ann=?, s): exp_t(DefaultAnnotation.t) => {
-      term: LivelitName(s),
-      annotation: default_annotation(ann),
-    };
-    let livelit_ap = (~ann=?, d, e1, e2): exp_t(DefaultAnnotation.t) => {
-      term: Ap(d, e1, e2),
-      annotation: default_annotation(ann),
-    };
-    let let_ = (~ann=?, p, e1, e2): exp_t(DefaultAnnotation.t) => {
-      term: Let(p, e1, e2),
-      annotation: default_annotation(ann),
-    };
-    let theorem = (~ann=?, p, e1, e2): exp_t(DefaultAnnotation.t) => {
-      term: Theorem(p, e1, e2),
-      annotation: default_annotation(ann),
-    };
-    let proof_object = (~ann=?, t): exp_t(DefaultAnnotation.t) => {
-      term: ProofObject(t),
-      annotation: default_annotation(ann),
-    };
-    let forall = (~ann=?, p, e): exp_t(DefaultAnnotation.t) => {
-      term: Forall(p, e),
-      annotation: default_annotation(ann),
-    };
-    let fix_f = (~ann=?, p, e, env): exp_t(DefaultAnnotation.t) => {
-      term: FixF(p, e, env),
-      annotation: default_annotation(ann),
-    };
-    let ty_alias = (~ann=?, p, t, e): exp_t(DefaultAnnotation.t) => {
-      term: TyAlias(p, t, e),
-      annotation: default_annotation(ann),
-    };
-    let use = (~ann=?, t, e): exp_t(DefaultAnnotation.t) => {
-      term: Use(t, e),
-      annotation: default_annotation(ann),
-    };
-    let ap = (~ann=?, d, e1, e2): exp_t(DefaultAnnotation.t) => {
-      term: Ap(d, e1, e2),
-      annotation: default_annotation(ann),
-    };
-    let typ_ap = (~ann=?, e, t): exp_t(DefaultAnnotation.t) => {
-      term: TypAp(e, t),
-      annotation: default_annotation(ann),
-    };
-    /* unlabeled arguments */
-    let deferred_ap = (~ann=?, e, l): exp_t(DefaultAnnotation.t) => {
-      term: DeferredAp(e, List.map(~f=e => Unlabeled(e), l)),
-      annotation: default_annotation(ann),
-    };
-    let if_ = (~ann=?, e1, e2, e3): exp_t(DefaultAnnotation.t) => {
-      term: If(e1, e2, e3),
-      annotation: default_annotation(ann),
-    };
-    let seq = (~ann=?, e1, e2): exp_t(DefaultAnnotation.t) => {
-      term: Seq(e1, e2),
-      annotation: default_annotation(ann),
-    };
-    let test = (~ann=?, e): exp_t(DefaultAnnotation.t) => {
-      term: Test(e),
-      annotation: default_annotation(ann),
-    };
-    let hinted_test = (~ann=?, e, h): exp_t(DefaultAnnotation.t) => {
-      term: HintedTest(e, h),
-      annotation: default_annotation(ann),
-    };
-    let filter = (~ann=?, k, e): exp_t(DefaultAnnotation.t) => {
-      term: Filter(k, e),
-      annotation: default_annotation(ann),
-    };
-    let closure = (~ann=?, env, e): exp_t(DefaultAnnotation.t) => {
-      term: Closure(env, e),
-      annotation: default_annotation(ann),
-    };
-    let parens = (~ann=?, e): exp_t(DefaultAnnotation.t) => {
-      term: Parens(e),
-      annotation: default_annotation(ann),
-    };
-    let projector = (~ann=?, data, e): exp_t(DefaultAnnotation.t) => {
-      term: Projector(data, e),
-      annotation: default_annotation(ann),
-    };
-    let cons = (~ann=?, e1, e2): exp_t(DefaultAnnotation.t) => {
-      term: Cons(e1, e2),
-      annotation: default_annotation(ann),
-    };
-    let list_concat = (~ann=?, e1, e2): exp_t(DefaultAnnotation.t) => {
-      term: ListConcat(e1, e2),
-      annotation: default_annotation(ann),
-    };
-    let un_op = (~ann=?, op, e): exp_t(DefaultAnnotation.t) => {
-      term: UnOp(op, e),
-      annotation: default_annotation(ann),
-    };
-    let bin_op = (~ann=?, op, e1, e2): exp_t(DefaultAnnotation.t) => {
-      term: BinOp(op, e1, e2),
-      annotation: default_annotation(ann),
-    };
-    let builtin_fun = (~ann=?, s): exp_t(DefaultAnnotation.t) => {
-      term: BuiltinFun(s),
-      annotation: default_annotation(ann),
-    };
-    let match = (~ann=?, e, l): exp_t(DefaultAnnotation.t) => {
-      term: Match(e, l),
-      annotation: default_annotation(ann),
-    };
-    let asc = (~ann=?, e, t): exp_t(DefaultAnnotation.t) => {
-      term: Asc(e, t),
-      annotation: default_annotation(ann),
-    };
-    let module_ = (~ann=?, m): exp_t(DefaultAnnotation.t) => {
-      term: Module(m),
-      annotation: default_annotation(ann),
-    };
-    let module_exp = (~ann=?, mp, def, body): exp_t(DefaultAnnotation.t) => {
-      term: ModuleExp(mp, def, body),
-      annotation: default_annotation(ann),
-    };
+    let tuple = (~ann=?, es) =>
+      tuple_entries(~ann?, List.map(~f=e => Unlabeled(e), es));
+    /* an application to unlabeled arguments, some of them deferred */
+    let deferred_ap = (~ann=?, e, args) =>
+      deferred_ap(~ann?, e, List.map(~f=e => Unlabeled(e), args));
+    include TupleEntries;
   };
   module Pat = {
-    let invalid = (~ann=?, s): pat_t(DefaultAnnotation.t) => {
-      term: Invalid(s),
-      annotation: default_annotation(ann),
-    };
-    let empty_hole = (~ann=?, ()): pat_t(DefaultAnnotation.t) => {
-      term: EmptyHole,
-      annotation: default_annotation(ann),
-    };
-    let multi_hole = (~ann=?, l): pat_t(DefaultAnnotation.t) => {
-      term: MultiHole(l),
-      annotation: default_annotation(ann),
-    };
-    let wild = (~ann=?, ()): pat_t(DefaultAnnotation.t) => {
-      term: Wild,
-      annotation: default_annotation(ann),
-    };
-    let basic = (~ann=?, c): pat_t(DefaultAnnotation.t) => {
-      term: Atom(c),
-      annotation: default_annotation(ann),
-    };
-    let big_int = (~ann=?, i): pat_t(DefaultAnnotation.t) => {
-      term: Atom(Int(i)),
-      annotation: default_annotation(ann),
-    };
-    let int = (~ann=?, i): pat_t(DefaultAnnotation.t) =>
-      big_int(~ann?, Bigint.of_int(i));
-    let sint = (~ann=?, i): pat_t(DefaultAnnotation.t) => {
-      term: Atom(SInt(i)),
-      annotation: default_annotation(ann),
-    };
-    let float = (~ann=?, f): pat_t(DefaultAnnotation.t) => {
-      term: Atom(Float(f)),
-      annotation: default_annotation(ann),
-    };
-    let bool = (~ann=?, b): pat_t(DefaultAnnotation.t) => {
-      term: Atom(Bool(b)),
-      annotation: default_annotation(ann),
-    };
-    let string = (~ann=?, s): pat_t(DefaultAnnotation.t) => {
-      term: Atom(String(s)),
-      annotation: default_annotation(ann),
-    };
-    let nat = (~ann=?, i): pat_t(DefaultAnnotation.t) => {
-      term: Atom(Nat(i)),
-      annotation: default_annotation(ann),
-    };
-    let list_lit = (~ann=?, l): pat_t(DefaultAnnotation.t) => {
-      term: ListLit(l),
-      annotation: default_annotation(ann),
-    };
-    let constructor = (~ann=?, s, t): pat_t(DefaultAnnotation.t) => {
-      term: Constructor(s, t),
-      annotation: default_annotation(ann),
-    };
-    let cons = (~ann=?, p1, p2): pat_t(DefaultAnnotation.t) => {
-      term: Cons(p1, p2),
-      annotation: default_annotation(ann),
-    };
-    let var = (~ann=?, v): pat_t(DefaultAnnotation.t) => {
-      term: Var(v),
-      annotation: default_annotation(ann),
-    };
+    include C.Pat;
+    let bool = (~ann=?, b) => atom(~ann?, Bool(b));
+    let big_int = (~ann=?, i) => atom(~ann?, Int(i));
+    let int = (~ann=?, i) => big_int(~ann?, Bigint.of_int(i));
+    let sint = (~ann=?, i) => atom(~ann?, SInt(i));
+    let float = (~ann=?, f) => atom(~ann?, Float(f));
+    let string = (~ann=?, s) => atom(~ann?, String(s));
+    let nat = (~ann=?, i) => atom(~ann?, Nat(i));
+    let tuple_entries = tuple;
     /* an unlabeled tuple */
-    let tuple = (~ann=?, ps): pat_t(DefaultAnnotation.t) => {
-      term: Tuple(List.map(~f=p => Unlabeled(p), ps)),
-      annotation: default_annotation(ann),
-    };
-    let tuple_entries = (~ann=?, entries): pat_t(DefaultAnnotation.t) => {
-      term: Tuple(entries),
-      annotation: default_annotation(ann),
-    };
-    let label = (~ann=?, l): pat_t(DefaultAnnotation.t) => {
-      term: Label(l),
-      annotation: default_annotation(ann),
-    };
-    /* An entry labeled with a name; ~ann is the `=` tile's */
-    let labeled =
-        (~ann=?, ~label_ann=?, name, p)
-        : tuple_entry(DefaultAnnotation.t, pat_t(DefaultAnnotation.t)) =>
-      Labeled(
-        default_annotation(ann),
-        {
-          term: Label(name),
-          annotation: default_annotation(label_ann),
-        },
-        p,
-      );
-    /* An entry with any label */
-    let labeled' =
-        (~ann=?, l, p)
-        : tuple_entry(DefaultAnnotation.t, pat_t(DefaultAnnotation.t)) =>
-      Labeled(default_annotation(ann), l, p);
-    let parens = (~ann=?, p): pat_t(DefaultAnnotation.t) => {
-      term: Parens(p),
-      annotation: default_annotation(ann),
-    };
-    let projector = (~ann=?, data, p): pat_t(DefaultAnnotation.t) => {
-      term: Projector(data, p),
-      annotation: default_annotation(ann),
-    };
-    let ap = (~ann=?, p1, p2): pat_t(DefaultAnnotation.t) => {
-      term: Ap(p1, p2),
-      annotation: default_annotation(ann),
-    };
-
-    let asc = (~ann=?, p, t): pat_t(DefaultAnnotation.t) => {
-      term: Asc(p, t),
-      annotation: default_annotation(ann),
-    };
+    let tuple = (~ann=?, ps) =>
+      tuple_entries(~ann?, List.map(~f=p => Unlabeled(p), ps));
+    include TupleEntries;
   };
-
   module Typ = {
-    let unknown = (~ann=?, p): typ_t(DefaultAnnotation.t) => {
-      term: Unknown(p),
-      annotation: default_annotation(ann),
-    };
-    let int = (~ann=?, ()): typ_t(DefaultAnnotation.t) => {
-      term: Atom(Int),
-      annotation: default_annotation(ann),
-    };
-    let sint = (~ann=?, ()): typ_t(DefaultAnnotation.t) => {
-      term: Atom(SInt),
-      annotation: default_annotation(ann),
-    };
-    let float = (~ann=?, ()): typ_t(DefaultAnnotation.t) => {
-      term: Atom(Float),
-      annotation: default_annotation(ann),
-    };
-    let bool = (~ann=?, ()): typ_t(DefaultAnnotation.t) => {
-      term: Atom(Bool),
-      annotation: default_annotation(ann),
-    };
-    let string = (~ann=?, ()): typ_t(DefaultAnnotation.t) => {
-      term: Atom(String),
-      annotation: default_annotation(ann),
-    };
-    let nat = (~ann=?, ()): typ_t(DefaultAnnotation.t) => {
-      term: Atom(Nat),
-      annotation: default_annotation(ann),
-    };
-    let drv_typ = (~ann=?, s): typ_t(DefaultAnnotation.t) => {
-      term: DrvQuoteTy(s),
-      annotation: default_annotation(ann),
-    };
-    let var = (~ann=?, s): typ_t(DefaultAnnotation.t) => {
-      term: Var(s),
-      annotation: default_annotation(ann),
-    };
-    let list = (~ann=?, t): typ_t(DefaultAnnotation.t) => {
-      term: List(t),
-      annotation: default_annotation(ann),
-    };
-    let arrow = (~ann=?, t1, t2): typ_t(DefaultAnnotation.t) => {
-      term: Arrow(t1, t2),
-      annotation: default_annotation(ann),
-    };
-    let sum = (~ann=?, m): typ_t(DefaultAnnotation.t) => {
-      term: Sum(m),
-      annotation: default_annotation(ann),
-    };
+    include C.Typ;
+    let int = (~ann=?, ()) => atom(~ann?, Int);
+    let sint = (~ann=?, ()) => atom(~ann?, SInt);
+    let float = (~ann=?, ()) => atom(~ann?, Float);
+    let bool = (~ann=?, ()) => atom(~ann?, Bool);
+    let string = (~ann=?, ()) => atom(~ann?, String);
+    let nat = (~ann=?, ()) => atom(~ann?, Nat);
+    let empty_hole = (~ann=?, ()) => unknown(~ann?, Hole(EmptyHole));
+    let prod_entries = prod;
     /* an unlabeled product */
-    let prod = (~ann=?, ts): typ_t(DefaultAnnotation.t) => {
-      term: Prod(List.map(~f=t => Unlabeled(t), ts)),
-      annotation: default_annotation(ann),
-    };
-    let prod_entries = (~ann=?, entries): typ_t(DefaultAnnotation.t) => {
-      term: Prod(entries),
-      annotation: default_annotation(ann),
-    };
-    /* An entry labeled with a name; ~ann is the `=` tile's */
-    let labeled =
-        (~ann=?, ~label_ann=?, name, t)
-        : tuple_entry(DefaultAnnotation.t, typ_t(DefaultAnnotation.t)) =>
-      Labeled(
-        default_annotation(ann),
-        {
-          term: Label(name),
-          annotation: default_annotation(label_ann),
-        },
-        t,
-      );
-    /* An entry with any label */
-    let labeled' =
-        (~ann=?, l, t)
-        : tuple_entry(DefaultAnnotation.t, typ_t(DefaultAnnotation.t)) =>
-      Labeled(default_annotation(ann), l, t);
-    let prod_projection = (~ann=?, t, l): typ_t(DefaultAnnotation.t) => {
-      term: ProdProjection(t, l),
-      annotation: default_annotation(ann),
-    };
-    let prod_extension = (~ann=?, t1, t2): typ_t(DefaultAnnotation.t) => {
-      term: ProdExtension(t1, t2),
-      annotation: default_annotation(ann),
-    };
-    let label = (~ann=?, l): typ_t(DefaultAnnotation.t) => {
-      term: Label(l),
-      annotation: default_annotation(ann),
-    };
-    let parens = (~ann=?, t): typ_t(DefaultAnnotation.t) => {
-      term: Parens(t),
-      annotation: default_annotation(ann),
-    };
-    let projector = (~ann=?, data, t): typ_t(DefaultAnnotation.t) => {
-      term: Projector(data, t),
-      annotation: default_annotation(ann),
-    };
-    let rec_ = (~ann=?, tp, t): typ_t(DefaultAnnotation.t) => {
-      term: Rec(tp, t),
-      annotation: default_annotation(ann),
-    };
-    let poly = (~ann=?, tp, t): typ_t(DefaultAnnotation.t) => {
-      term: Poly(tp, t),
-      annotation: default_annotation(ann),
-    };
-    let proof_of = (~ann=?, e): typ_t(DefaultAnnotation.t) => {
-      term: ProofOf(e),
-      annotation: default_annotation(ann),
-    };
-    let empty_hole = (~ann=?, ()): typ_t(DefaultAnnotation.t) => {
-      term: Unknown(Hole(EmptyHole)),
-      annotation: default_annotation(ann),
-    };
+    let prod = (~ann=?, ts) =>
+      prod_entries(~ann?, List.map(~f=t => Unlabeled(t), ts));
+    include TupleEntries;
   };
-
-  module TPat = {
-    let invalid = (~ann=?, s): tpat_t(DefaultAnnotation.t) => {
-      term: Invalid(s),
-      annotation: default_annotation(ann),
-    };
-    let empty_hole = (~ann=?, ()): tpat_t(DefaultAnnotation.t) => {
-      term: EmptyHole,
-      annotation: default_annotation(ann),
-    };
-    let multi_hole = (~ann=?, l): tpat_t(DefaultAnnotation.t) => {
-      term: MultiHole(l),
-      annotation: default_annotation(ann),
-    };
-    let var = (~ann=?, s): tpat_t(DefaultAnnotation.t) => {
-      term: Var(s),
-      annotation: default_annotation(ann),
-    };
-  };
-
-  module Rul = {
-    let rul_invalid = (~ann=?, s): rul_t(DefaultAnnotation.t) => {
-      term: Invalid(s),
-      annotation: default_annotation(ann),
-    };
-    let rul_hole = (~ann=?, l): rul_t(DefaultAnnotation.t) => {
-      term: MultiHole(l),
-      annotation: default_annotation(ann),
-    };
-    let rul_rules = (~ann=?, e, l): rul_t(DefaultAnnotation.t) => {
-      term: Rules(e, l),
-      annotation: default_annotation(ann),
-    };
-  };
-
-  module Mod = {
-    let invalid = (~ann=?, s): mod_t(DefaultAnnotation.t) => {
-      term: Invalid(s),
-      annotation: default_annotation(ann),
-    };
-    let empty_hole = (~ann=?, ()): mod_t(DefaultAnnotation.t) => {
-      term: EmptyHole,
-      annotation: default_annotation(ann),
-    };
-    let multi_hole = (~ann=?, l): mod_t(DefaultAnnotation.t) => {
-      term: MultiHole(l),
-      annotation: default_annotation(ann),
-    };
-    let mod_let = (~ann=?, p, e): mod_t(DefaultAnnotation.t) => {
-      term: ModLet(p, e),
-      annotation: default_annotation(ann),
-    };
-    let mod_type = (~ann=?, tp, t): mod_t(DefaultAnnotation.t) => {
-      term: ModType(tp, t),
-      annotation: default_annotation(ann),
-    };
-    let mod_exp = (~ann=?, e): mod_t(DefaultAnnotation.t) => {
-      term: ModExp(e),
-      annotation: default_annotation(ann),
-    };
-    let module_mod = (~ann=?, mp, e): mod_t(DefaultAnnotation.t) => {
-      term: ModuleMod(mp, e),
-      annotation: default_annotation(ann),
-    };
-  };
-
-  module Sig = {
-    let invalid = (~ann=?, s): sig_t(DefaultAnnotation.t) => {
-      term: Invalid(s),
-      annotation: default_annotation(ann),
-    };
-    let empty_hole = (~ann=?, ()): sig_t(DefaultAnnotation.t) => {
-      term: EmptyHole,
-      annotation: default_annotation(ann),
-    };
-    let multi_hole = (~ann=?, l): sig_t(DefaultAnnotation.t) => {
-      term: MultiHole(l),
-      annotation: default_annotation(ann),
-    };
-    let sig_let = (~ann=?, p): sig_t(DefaultAnnotation.t) => {
-      term: SigLet(p),
-      annotation: default_annotation(ann),
-    };
-    let sig_type = (~ann=?, tp, t): sig_t(DefaultAnnotation.t) => {
-      term: SigType(tp, t),
-      annotation: default_annotation(ann),
-    };
-  };
-
-  module MPat = {
-    let invalid = (~ann=?, s): mpat_t(DefaultAnnotation.t) => {
-      term: Invalid(s),
-      annotation: default_annotation(ann),
-    };
-    let empty_hole = (~ann=?, ()): mpat_t(DefaultAnnotation.t) => {
-      term: EmptyHole,
-      annotation: default_annotation(ann),
-    };
-    let multi_hole = (~ann=?, l): mpat_t(DefaultAnnotation.t) => {
-      term: MultiHole(l),
-      annotation: default_annotation(ann),
-    };
-    let var = (~ann=?, v): mpat_t(DefaultAnnotation.t) => {
-      term: Var(v),
-      annotation: default_annotation(ann),
-    };
-    let asc = (~ann=?, mp, t): mpat_t(DefaultAnnotation.t) => {
-      term: Asc(mp, t),
-      annotation: default_annotation(ann),
-    };
-  };
+  module TPat = C.TPat;
+  module Rul = C.Rul;
+  module Mod = C.Mod;
+  module Sig = C.Sig;
+  module MPat = C.MPat;
 
   module StepperFilter = {
-    let filter = (f): stepper_filter_kind_t(DefaultAnnotation.t) => {
-      Filter({
-        pat: map_exp_t(x => x, f.pat),
-        act: f.act,
-      });
-    };
-    let residue = (i, act): stepper_filter_kind_t(DefaultAnnotation.t) => {
+    let filter = (f): stepper_filter_kind_t(DefaultAnnotation.t) =>
+      Filter(f);
+    let residue = (i, act): stepper_filter_kind_t(DefaultAnnotation.t) =>
       Residue(i, act);
-    };
   };
 
   module TypeHole = {
-    let invalid = (s): type_hole(DefaultAnnotation.t) => {
-      Invalid(s);
-    };
-    let empty_hole = (): type_hole(DefaultAnnotation.t) => {
-      EmptyHole;
-    };
-    let multi_hole = (l): type_hole(DefaultAnnotation.t) => {
-      MultiHole(l);
-    };
+    let invalid = (s): type_hole(DefaultAnnotation.t) => Invalid(s);
+    let empty_hole = (): type_hole(DefaultAnnotation.t) => EmptyHole;
+    let multi_hole = (l): type_hole(DefaultAnnotation.t) => MultiHole(l);
   };
 
   module TypeProvenance = {
-    let syn_switch = (): type_provenance(DefaultAnnotation.t) => {
-      SynSwitch;
-    };
-    let hole = (h): type_provenance(DefaultAnnotation.t) => {
-      Hole(h);
-    };
-    let internal = (): type_provenance(DefaultAnnotation.t) => {
-      Internal;
-    };
+    let syn_switch = (): type_provenance(DefaultAnnotation.t) => SynSwitch;
+    let hole = (h): type_provenance(DefaultAnnotation.t) => Hole(h);
+    let internal = (): type_provenance(DefaultAnnotation.t) => Internal;
   };
 };
 
