@@ -614,7 +614,7 @@ let rec get_fn_name = (e: t) => {
 /* Rewrite the name of the Fun or TypFun that `e` denotes, looking through
    FixF, Parens, Projector and Asc (as get_fn_name does), so that
    `let f = (fun x -> x) in ...` names its function too. */
-let rec map_fn_name = (f: option(Var.t) => option(Var.t), e: t): t => {
+let rec map_fn_name = (f: option(FnName.t) => option(FnName.t), e: t): t => {
   let (term, rewrap) = unwrap(e);
   switch (term) {
   | Fun(p, body, t, name) => Fun(p, body, t, f(name)) |> rewrap
@@ -702,6 +702,6 @@ let find_by_id = (id: Id.t, exp: t): option(t) => {
 };
 
 /* Inject a function name into a Fun or TypFun expression. */
-let add_name = (name: option(string), exp: t): t => {
+let add_name = (name: option(FnName.t), exp: t): t => {
   map_fn_name(_ => name, exp);
 };

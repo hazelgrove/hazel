@@ -14,7 +14,8 @@ let fn_names = (d: Language.Exp.t): list(option(string)) => {
         (continue, e: Language.Exp.t) => {
           switch (e.term) {
           | Fun(_, _, _, n)
-          | TypFun(_, _, n) => names := [n, ...names^]
+          | TypFun(_, _, n) =>
+            names := [Option.map(n, ~f=Language.FnName.to_string), ...names^]
           | _ => ()
           };
           continue(e);
@@ -232,7 +233,7 @@ Ok(Lam("yo", Var("yo"))))|},
         fn_names(
           DHExp.assign_name_if_none(
             parens(fun_(Pat.var("x"), var("x"), None, None)),
-            Some("f@<Int>"),
+            Some(Language.FnName.Named("f@<Int>")),
           ),
         ),
       )

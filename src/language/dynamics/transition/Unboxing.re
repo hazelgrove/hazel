@@ -22,7 +22,7 @@ open Util;
     */
 
 type unboxed_tfun =
-  | TypFun(TPat.t, Exp.t, option(string));
+  | TypFun(TPat.t, Exp.t, option(FnName.t));
 
 [@deriving show({with_path: false})]
 type unboxed_fun =

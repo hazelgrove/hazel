@@ -2073,7 +2073,10 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let id = inner_exp |> Exp.rep_id;
     let+ p = pat_to_pretty(~settings: Settings.t, p)
     and+ e = go(e);
-    let name = Exp.get_fn_name(exp) |> Option.value(~default="anon fun");
+    let name =
+      Exp.get_fn_name(exp)
+      |> Option.map(~f=FnName.to_string)
+      |> Option.value(~default="anon fun");
     let name =
       if (settings.hide_fixpoints && String.is_suffix(~suffix="+", name)) {
         String.sub(name, ~pos=0, ~len=String.length(name) - 1);
@@ -2092,7 +2095,13 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let+ p = pat_to_pretty(~settings: Settings.t, p)
     and+ e = go(e);
     let name =
-      "<" ++ (Exp.get_fn_name(exp) |> Option.value(~default="fun")) ++ ">";
+      "<"
+      ++ (
+        Exp.get_fn_name(exp)
+        |> Option.map(~f=FnName.to_string)
+        |> Option.value(~default="fun")
+      )
+      ++ ">";
     let fix_form = [mk_form(Fix, id, [p])] @ e;
     wrap(
       exp,
@@ -2125,7 +2134,10 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       };
     let+ p = pat_to_pretty(~settings: Settings.t, p)
     and+ e = go(e);
-    let name = Exp.get_fn_name(exp) |> Option.value(~default="anon fun");
+    let name =
+      Exp.get_fn_name(exp)
+      |> Option.map(~f=FnName.to_string)
+      |> Option.value(~default="anon fun");
     let name =
       if (settings.hide_fixpoints && String.is_suffix(~suffix="+", name)) {
         String.sub(name, ~pos=0, ~len=String.length(name) - 1);
@@ -2151,7 +2163,11 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     and+ e = go(e);
     let name =
       "<"
-      ++ (Exp.get_fn_name(exp) |> Option.value(~default="anon typfun"))
+      ++ (
+        Exp.get_fn_name(exp)
+        |> Option.map(~f=FnName.to_string)
+        |> Option.value(~default="anon typfun")
+      )
       ++ ">";
     wrap(
       exp,
@@ -2221,7 +2237,13 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let+ p = pat_to_pretty(~settings: Settings.t, p)
     and+ e = go(e);
     let name =
-      "<" ++ (Exp.get_fn_name(exp) |> Option.value(~default="fun")) ++ ">";
+      "<"
+      ++ (
+        Exp.get_fn_name(exp)
+        |> Option.map(~f=FnName.to_string)
+        |> Option.value(~default="fun")
+      )
+      ++ ">";
     wrap(
       exp,
       [mk_form(Fix, id, [p])]

@@ -529,7 +529,8 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
 
     let term: Exp.term =
       switch (exp |> Exp.term_of) {
-      | Fun(_p, _e, _, Some(s)) => Invalid("<" ++ s ++ ">")
+      | Fun(_p, _e, _, Some(s)) =>
+        Invalid("<" ++ FnName.to_string(s) ++ ">")
       | Fun(_p, _e, _, None) => Invalid("<function>")
       | BuiltinFun(f) => Invalid("<" ++ f ++ ">")
       | Tuple([e]) => Tuple([abbreviate_entry(e)])

@@ -585,7 +585,7 @@ let tests =
           Pat.var("x"),
           bin_op(Int(Plus), var("x"), int(5)),
           None,
-          Some("f"),
+          Some(Language.FnName.Named("f")),
         ),
         "named_fun f x -> x + 5",
       ),

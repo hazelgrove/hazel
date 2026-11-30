@@ -301,11 +301,11 @@ module Transition = (EV: EV_MODE) => {
   let rec get_fn_name_from_expr = (d: DHExp.t): option(string) =>
     switch (d.term) {
     | Closure(_, e) => get_fn_name_from_expr(e)
-    | Fun(_, _, _, name) => name
-    | TypFun(_, _, name) => name
+    | Fun(_, _, _, name)
+    | TypFun(_, _, name) => Option.map(name, ~f=FnName.to_string)
     | DeferredAp(d3, _) => get_fn_name_from_expr(d3)
     | BuiltinFun(name) => Some(name)
-    | _ => Exp.get_fn_name(d)
+    | _ => Exp.get_fn_name(d) |> Option.map(~f=FnName.to_string)
     };
 
   /* Extract the definition-site ID from a function expression (including closures).
@@ -737,9 +737,8 @@ module Transition = (EV: EV_MODE) => {
             DHExp.assign_name_if_none(
               /* Inherit name for user clarity */
               DHExp.ty_subst(tau, utpat, tfbody),
-              Option.map(
-                ~f=x => x ++ "@<" ++ Typ.pretty_print(tau) ++ ">",
-                name,
+              Option.map(name, ~f=f =>
+                FnName.Instantiated(f, Typ.pretty_print(tau))
               ),
             ),
           side_effects: [],

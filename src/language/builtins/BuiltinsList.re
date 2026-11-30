@@ -38,7 +38,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("length+"),
+                Some(FnName.Recursive("length")),
               ),
               None,
             )
@@ -83,7 +83,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("map+"),
+                Some(FnName.Recursive("map")),
               ),
               None,
             )
@@ -136,7 +136,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("filter+"),
+                Some(FnName.Recursive("filter")),
               ),
               None,
             )
@@ -192,7 +192,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("fold_left+"),
+                Some(FnName.Recursive("fold_left")),
               ),
               None,
             )
@@ -234,7 +234,7 @@ let builtins =
                   ]),
                 ),
                 None,
-                Some("flat_map+"),
+                Some(FnName.Recursive("flat_map")),
               ),
               None,
             )
@@ -290,7 +290,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("zip+"),
+                Some(FnName.Recursive("zip")),
               ),
               None,
             )
@@ -341,7 +341,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("unzip+"),
+                Some(FnName.Recursive("unzip")),
               ),
               None,
             )
@@ -379,7 +379,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("reverse+"),
+                Some(FnName.Recursive("reverse")),
               ),
               None,
             )
@@ -429,7 +429,7 @@ let builtins =
                   ),
                 ),
                 None,
-                Some("take+"),
+                Some(FnName.Recursive("take")),
               ),
               None,
             )
@@ -475,7 +475,7 @@ let builtins =
                   ),
                 ),
                 None,
-                Some("drop+"),
+                Some(FnName.Recursive("drop")),
               ),
               None,
             )
@@ -511,7 +511,7 @@ let builtins =
                   ),
                 ),
                 None,
-                Some("range+"),
+                Some(FnName.Recursive("range")),
               ),
               None,
             )
@@ -570,7 +570,7 @@ let builtins =
                   tuple([var("xs"), int(0)]),
                 ),
                 None,
-                Some("enumerate+"),
+                Some(FnName.Recursive("enumerate")),
               ),
               None,
             )
@@ -616,7 +616,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("any+"),
+                Some(FnName.Recursive("any")),
               ),
               None,
             )
@@ -662,7 +662,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("all+"),
+                Some(FnName.Recursive("all")),
               ),
               None,
             )
@@ -712,7 +712,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("intersperse+"),
+                Some(FnName.Recursive("intersperse")),
               ),
               None,
             )
@@ -738,7 +738,7 @@ let builtins =
                 Pat.tuple([Pat.var("x"), Pat.var("xs")]),
                 cons(var("x"), var("xs")),
                 None,
-                Some("cons+"),
+                Some(FnName.Recursive("cons")),
               ),
               None,
             )
@@ -769,7 +769,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("head+"),
+                Some(FnName.Recursive("head")),
               ),
               None,
             )
@@ -800,7 +800,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("tail+"),
+                Some(FnName.Recursive("tail")),
               ),
               None,
             )
@@ -831,7 +831,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("is_empty+"),
+                Some(FnName.Recursive("is_empty")),
               ),
               None,
             )
@@ -876,7 +876,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("nth+"),
+                Some(FnName.Recursive("nth")),
               ),
               None,
             )
@@ -931,7 +931,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("fold_right+"),
+                Some(FnName.Recursive("fold_right")),
               ),
               None,
             )
@@ -957,7 +957,7 @@ let builtins =
                 Pat.tuple([Pat.var("xs"), Pat.var("ys")]),
                 list_concat(var("xs"), var("ys")),
                 None,
-                Some("append+"),
+                Some(FnName.Recursive("append")),
               ),
               None,
             )
@@ -994,7 +994,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("concat+"),
+                Some(FnName.Recursive("concat")),
               ),
               None,
             )
@@ -1067,7 +1067,7 @@ let builtins =
                   tuple([var("xs"), var("f"), int(0)]),
                 ),
                 None,
-                Some("mapi+"),
+                Some(FnName.Recursive("mapi")),
               ),
               None,
             )
@@ -1143,14 +1143,14 @@ let builtins =
                         ],
                       ),
                       None,
-                      Some("filteri_helper+"),
+                      Some(FnName.Recursive("filteri_helper")),
                     ),
                     None,
                   ),
                   tuple([var("xs"), var("f"), int(0)]),
                 ),
                 None,
-                Some("filteri+"),
+                Some(FnName.Recursive("filteri")),
               ),
               None,
             )
@@ -1188,7 +1188,7 @@ let builtins =
                   ]),
                 ),
                 None,
-                Some("mem+"),
+                Some(FnName.Recursive("mem")),
               ),
               None,
             )
@@ -1252,7 +1252,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("partition+"),
+                Some(FnName.Recursive("partition")),
               ),
               None,
             )
@@ -1294,7 +1294,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("rev_append+"),
+                Some(FnName.Recursive("rev_append")),
               ),
               None,
             )
@@ -1369,7 +1369,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("fold_left2+"),
+                Some(FnName.Recursive("fold_left2")),
               ),
               None,
             )
@@ -1448,7 +1448,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("fold_right2+"),
+                Some(FnName.Recursive("fold_right2")),
               ),
               None,
             )
@@ -1514,7 +1514,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("map2+"),
+                Some(FnName.Recursive("map2")),
               ),
               None,
             )
@@ -1575,7 +1575,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("all2+"),
+                Some(FnName.Recursive("all2")),
               ),
               None,
             )
@@ -1639,7 +1639,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("any2+"),
+                Some(FnName.Recursive("any2")),
               ),
               None,
             )
@@ -1685,7 +1685,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("find+"),
+                Some(FnName.Recursive("find")),
               ),
               None,
             )
@@ -1734,7 +1734,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("take_while+"),
+                Some(FnName.Recursive("take_while")),
               ),
               None,
             )
@@ -1780,7 +1780,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("drop_while+"),
+                Some(FnName.Recursive("drop_while")),
               ),
               None,
             )
@@ -1844,7 +1844,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("filter_map+"),
+                Some(FnName.Recursive("filter_map")),
               ),
               None,
             )
@@ -1889,7 +1889,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("nth_opt+"),
+                Some(FnName.Recursive("nth_opt")),
               ),
               None,
             )
@@ -1935,7 +1935,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("find_opt+"),
+                Some(FnName.Recursive("find_opt")),
               ),
               None,
             )
@@ -1996,14 +1996,14 @@ let builtins =
                         ],
                       ),
                       None,
-                      Some("find_index_helper+"),
+                      Some(FnName.Recursive("find_index_helper")),
                     ),
                     None,
                   ),
                   tuple([var("xs"), var("pred"), int(0)]),
                 ),
                 None,
-                Some("find_index+"),
+                Some(FnName.Recursive("find_index")),
               ),
               None,
             )
@@ -2060,7 +2060,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("find_map+"),
+                Some(FnName.Recursive("find_map")),
               ),
               None,
             )
@@ -2138,14 +2138,14 @@ let builtins =
                         ],
                       ),
                       None,
-                      Some("find_mapi_helper+"),
+                      Some(FnName.Recursive("find_mapi_helper")),
                     ),
                     None,
                   ),
                   tuple([var("xs"), var("f"), int(0)]),
                 ),
                 None,
-                Some("find_mapi+"),
+                Some(FnName.Recursive("find_mapi")),
               ),
               None,
             )
@@ -2202,14 +2202,14 @@ let builtins =
                         ),
                       ),
                       None,
-                      Some("init_helper+"),
+                      Some(FnName.Recursive("init_helper")),
                     ),
                     None,
                   ),
                   tuple([var("n"), var("f"), int(0)]),
                 ),
                 None,
-                Some("init+"),
+                Some(FnName.Recursive("init")),
               ),
               None,
             )
@@ -2258,7 +2258,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("assoc+"),
+                Some(FnName.Recursive("assoc")),
               ),
               None,
             )
@@ -2307,7 +2307,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("assoc_opt+"),
+                Some(FnName.Recursive("assoc_opt")),
               ),
               None,
             )
@@ -2356,7 +2356,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("mem_assoc+"),
+                Some(FnName.Recursive("mem_assoc")),
               ),
               None,
             )
@@ -2412,7 +2412,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("remove_assoc+"),
+                Some(FnName.Recursive("remove_assoc")),
               ),
               None,
             )
@@ -2487,7 +2487,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some("partition_map+"),
+                Some(FnName.Recursive("partition_map")),
               ),
               None,
             )
@@ -2643,7 +2643,7 @@ let go: ([?], [?], [?]) -> [?] =
                             ],
                           ),
                           None,
-                          Some("go+"),
+                          Some(FnName.Recursive("go")),
                         ),
                         None,
                       ),
@@ -2654,7 +2654,7 @@ let go: ([?], [?], [?]) -> [?] =
                       ),
                     ),
                     None,
-                    Some("merge+"),
+                    Some(FnName.Recursive("merge")),
                   ),
                   let_(
                     Pat.var("split"),
@@ -2690,7 +2690,7 @@ let go: ([?], [?], [?]) -> [?] =
                           ],
                         ),
                         None,
-                        Some("split+"),
+                        Some(FnName.Recursive("split")),
                       ),
                       None,
                     ),
@@ -2738,7 +2738,7 @@ let go: ([?], [?], [?]) -> [?] =
                             ],
                           ),
                           None,
-                          Some("merge_sort+"),
+                          Some(FnName.Recursive("merge_sort")),
                         ),
                         None,
                       ),
@@ -2747,7 +2747,7 @@ let go: ([?], [?], [?]) -> [?] =
                   ),
                 ),
                 None,
-                Some("sort+"),
+                Some(FnName.Recursive("sort")),
               ),
               None,
             )
@@ -2789,7 +2789,7 @@ let go: ([?], [?], [?]) -> [?] =
                   ]),
                 ),
                 None,
-                Some("slice+"),
+                Some(FnName.Recursive("slice")),
               ),
               None,
             )
@@ -2823,7 +2823,7 @@ let go: ([?], [?], [?]) -> [?] =
                   ],
                 ),
                 None,
-                Some("hd_opt+"),
+                Some(FnName.Recursive("hd_opt")),
               ),
               None,
             )
@@ -2857,7 +2857,7 @@ let go: ([?], [?], [?]) -> [?] =
                   ],
                 ),
                 None,
-                Some("tl_opt+"),
+                Some(FnName.Recursive("tl_opt")),
               ),
               None,
             )
@@ -3260,7 +3260,7 @@ let go: ([?], [?], [?]) -> [?] =
                             ],
                           ),
                           None,
-                          Some("update_groups+"),
+                          Some(FnName.Recursive("update_groups")),
                         ),
                         None,
                       ),
@@ -3283,7 +3283,7 @@ let go: ([?], [?], [?]) -> [?] =
                   ]),
                 ),
                 None,
-                Some("group_on_key+"),
+                Some(FnName.Recursive("group_on_key")),
               ),
               None,
             )

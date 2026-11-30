@@ -127,7 +127,7 @@ module Option = {
                   ],
                 ),
                 None,
-                Some("option_map+"),
+                Some(FnName.Recursive("option_map")),
               ),
               None,
             )
@@ -165,7 +165,7 @@ module Option = {
                   ],
                 ),
                 None,
-                Some("option_bind+"),
+                Some(FnName.Recursive("option_bind")),
               ),
               None,
             )
@@ -199,7 +199,7 @@ module Option = {
                   ],
                 ),
                 None,
-                Some("option_to_list+"),
+                Some(FnName.Recursive("option_to_list")),
               ),
               None,
             )

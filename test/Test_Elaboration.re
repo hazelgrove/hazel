@@ -221,7 +221,7 @@ module PlainTests = {
           Pat.var("x"),
           bin_op(Int(Plus), int(1), var("x")),
           Some(Typ.int()),
-          Some("f"),
+          Some(Language.FnName.Named("f")),
         ),
         int(55),
       )

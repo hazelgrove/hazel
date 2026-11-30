@@ -272,11 +272,15 @@ module rec Exp: {
     | Use(t, e) => use(Typ.of_menhir_ast(t), of_menhir_ast(e))
     | BuiltinFun(s) => builtin_fun(s)
     | Fun(p, e, name_opt) =>
-      switch (name_opt) {
-      | Some(name_str) =>
-        fun_(Pat.of_menhir_ast(p), of_menhir_ast(e), None, Some(name_str))
-      | None => fun_(Pat.of_menhir_ast(p), of_menhir_ast(e), None, None)
-      }
+      /* A recursive function's name is printed with a trailing + */
+      let name =
+        Option.map(name_opt, ~f=name =>
+          switch (String.chop_suffix(name, ~suffix="+")) {
+          | Some(x) => Language.FnName.Recursive(x)
+          | None => Named(name)
+          }
+        );
+      fun_(Pat.of_menhir_ast(p), of_menhir_ast(e), None, name);
     | PipelineExp(e1, e2) =>
       /* e1 |> e2 reads as applying e2 to e1 (MakeTerm: Ap(Reverse, r, l)) */
       ap(Language.Operators.Reverse, of_menhir_ast(e2), of_menhir_ast(e1))
@@ -451,7 +455,12 @@ module rec Exp: {
       )
     | DeferredAp(e, es) =>
       ApExp(of_core(e), TupleExp(List.map(~f=entry_of_core, es)))
-    | Fun(p, e, _, name_opt) => Fun(Pat.of_core(p), of_core(e), name_opt)
+    | Fun(p, e, _, name_opt) =>
+      Fun(
+        Pat.of_core(p),
+        of_core(e),
+        Option.map(name_opt, ~f=Language.FnName.to_string),
+      )
     | LabelLit(s) => Label(Language.LabelName.to_string(s))
     | Dot(e, l) => Dot(of_core(e), label_of_core(l))
     | Ap(Reverse, f, arg) => PipelineExp(of_core(arg), of_core(f))

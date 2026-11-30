@@ -78,7 +78,7 @@ module Unified = {
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type residue_action = FilterAction.t;
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
-  type fn_name = option(Var.t);
+  type fn_name = option(FnName.t);
 
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type fun_ty('typ) = option('typ);
