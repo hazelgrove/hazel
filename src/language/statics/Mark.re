@@ -75,9 +75,9 @@ type t =
   | BadLabel(Any.t)
   | InvalidLabel(LabeledTuple.label, list(LabeledTuple.label))
   | UnexpectedLabelSort(LabeledTuple.label)
-  | TPatShadowsType(string, tpat_shadow_src)
+  | TPatShadowsType(TypVar.t, tpat_shadow_src)
   | TPatNotAVar(tpat_var_err)
-  | TypFreeTypeVariable(string)
+  | TypFreeTypeVariable(TypVar.t)
   | TypDuplicateConstructor(Constructor.t)
   | TypWantTypeFoundAp
   | TypWantProduct(Typ.t)

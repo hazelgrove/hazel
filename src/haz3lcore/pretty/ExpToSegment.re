@@ -1948,11 +1948,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   | Constructor(c, _t) =>
     // let id = Id.mk();
     let+ e =
-      text_to_pretty(
-        exp |> Exp.rep_id,
-        Sort.Exp,
-        Language.Constructor.to_string(c),
-      );
+      text_to_pretty(exp |> Exp.rep_id, Sort.Exp, Constructor.to_string(c));
     // and+ t = typ_to_pretty(~settings: Settings.t, t);
     wrap(exp, e);
   // @ [mk_form("typeasc", id, [])]
@@ -2656,11 +2652,7 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
   | Constructor(c, _) =>
     wrap(
       pat,
-      text_to_pretty(
-        pat |> Pat.rep_id,
-        Sort.Pat,
-        Language.Constructor.to_string(c),
-      ),
+      text_to_pretty(pat |> Pat.rep_id, Sort.Pat, Constructor.to_string(c)),
     )
   | ListLit([]) =>
     wrap(pat, text_to_pretty(pat |> Pat.rep_id, Sort.Pat, Token.empty_list))
@@ -2816,7 +2808,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
           text_to_pretty(
             OptUtil.get(() => Id.mk(), ListUtil.hd_opt(ann.ids)),
             Sort.Typ,
-            Language.Constructor.to_string(c),
+            Constructor.to_string(c),
           );
         wrap_variant_secondary(ann, seg);
       }
@@ -2827,7 +2819,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
           text_to_pretty(
             OptUtil.get(() => Id.mk(), ListUtil.hd_opt(ann.ids)),
             Sort.Typ,
-            Language.Constructor.to_string(c),
+            Constructor.to_string(c),
           );
         wrap_variant_secondary(
           ann,
@@ -2902,7 +2894,11 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
           )
       };
     wrap(typ, seg);
-  | Var(v) => wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, v))
+  | Var(v) =>
+    wrap(
+      typ,
+      text_to_pretty(typ |> Typ.rep_id, Sort.Typ, TypVar.to_string(v)),
+    )
   | Atom(a) =>
     wrap(
       typ,
@@ -3146,7 +3142,11 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
           )
       };
     wrap(tpat, seg);
-  | Var(v) => wrap(tpat, text_to_pretty(tpat |> TPat.rep_id, Sort.TPat, v))
+  | Var(v) =>
+    wrap(
+      tpat,
+      text_to_pretty(tpat |> TPat.rep_id, Sort.TPat, TypVar.to_string(v)),
+    )
   };
 }
 and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {

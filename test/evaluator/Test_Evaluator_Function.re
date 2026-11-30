@@ -132,9 +132,9 @@ let tests = (
             Forward,
             typ_ap(
               typ_fun(
-                TPat.(var("T")),
+                TPat.(var(TypVar.of_literal("T"))),
                 fun_(
-                  Pat.(asc(var("x"), Typ.var("T"))),
+                  Pat.(asc(var("x"), Typ.var(TypVar.of_literal("T")))),
                   var("x"),
                   None,
                   None,

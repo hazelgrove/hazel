@@ -1649,7 +1649,13 @@ and abbreviate_typ = (typ: Typ.t): Typ.t => {
         } else {
           Atom(String);
         }
-      | Var(v) => Var(abbreviate_str(available^, v))
+      | Var(v) =>
+        let short = abbreviate_str(available^, TypVar.to_string(v));
+        /* An elided name (`…`) is no longer a type variable's name */
+        switch (TypVar.of_string(short)) {
+        | Some(v) => Var(v)
+        | None => Unknown(Hole(Invalid(short)))
+        };
       | Label(v) =>
         /* Typ has no Invalid constructor; keep as Label even when truncated.
            Backtick quoting in type abbreviations is a minor cosmetic issue. */
@@ -1860,7 +1866,12 @@ and abbreviate_tpat = (tpat: TPat.t): TPat.t =>
             ? abbreviate_string_token(~min_len=available^, str)
             : abbreviate_str(available^, str);
         Invalid(abbreviated);
-      | Var(v) => Var(abbreviate_str(available^, v))
+      | Var(v) =>
+        let short = abbreviate_str(available^, TypVar.to_string(v));
+        switch (TypVar.of_string(short)) {
+        | Some(v) => Var(v)
+        | None => Invalid(short)
+        };
       | MultiHole(things) =>
         if (available^ <= 1) {
           indet_term_tpat;

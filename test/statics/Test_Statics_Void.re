@@ -60,8 +60,16 @@ absurd(diverge())
           Exp.(
             ty_alias(
               TPat.var(
-                ~ann=Some(Marks([TPatShadowsType("Void", BaseTyp)])),
-                "Void",
+                ~ann=
+                  Some(
+                    Marks([
+                      TPatShadowsType(
+                        Language.TypVar.of_literal("Void"),
+                        BaseTyp,
+                      ),
+                    ]),
+                  ),
+                Language.TypVar.of_literal("Void"),
               ),
               Typ.(unknown(Hole(EmptyHole))),
               empty_hole(),

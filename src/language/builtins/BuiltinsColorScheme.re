@@ -35,7 +35,7 @@ open Fresh.Typ;
    concern and stays in Web.ColorConfiguration. */
 
 /* Every leaf is a ColorValue (BuiltinsADT.Color) unless stated otherwise. */
-let color = () => var("ColorValue");
+let color = () => var(TypVar.of_literal("ColorValue"));
 
 /* Every record in the contract is a labeled tuple. */
 let record = (fields: list((string, Typ.t))): Typ.t =>
@@ -234,8 +234,8 @@ let polarity_field = "is-dark";
 let contrast_field = "is-high-contrast";
 
 let scheme: list((string, Typ.t)) = [
-  ("palette", var("ColorPalette")),
-  ("roles", var("ColorRoles")),
+  ("palette", var(TypVar.of_literal("ColorPalette"))),
+  ("roles", var(TypVar.of_literal("ColorRoles"))),
   (polarity_field, bool()),
   (contrast_field, bool()),
 ];
@@ -248,18 +248,18 @@ let scheme: list((string, Typ.t)) = [
    worth -- `InspectorColors` started winning the completion for `In` ahead of
    `Int`. The groups stay anonymous inside ColorRoles; a mismatch still lands
    on the field, it just does not have a name to print. */
-let type_aliases: list((string, Typ.t)) = [
-  ("ColorSeeds", colors(seeds)),
-  ("ColorPalette", colors(palette)),
+let type_aliases: list((TypVar.t, Typ.t)) = [
+  (TypVar.of_literal("ColorSeeds"), colors(seeds)),
+  (TypVar.of_literal("ColorPalette"), colors(palette)),
   (
-    "ColorRoles",
+    TypVar.of_literal("ColorRoles"),
     record(
       List.map(~f=((g, members)) => (g, colors(members)), role_groups),
     ),
   ),
-  ("ColorScheme", record(scheme)),
+  (TypVar.of_literal("ColorScheme"), record(scheme)),
 ];
 
 /* What the Colors slide is analyzed against. The alias rather than its
    expansion, so the buffer's error message names the type. */
-let typ: Typ.t = var("ColorScheme");
+let typ: Typ.t = var(TypVar.of_literal("ColorScheme"));

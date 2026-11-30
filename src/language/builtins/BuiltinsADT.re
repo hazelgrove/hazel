@@ -212,7 +212,7 @@ module Option = {
 
 module JSON = {
   /* Self-reference for the recursive type */
-  let self: Typ.t = var("JSON");
+  let self: Typ.t = var(TypVar.of_literal("JSON"));
 
   /* type JSON =
      + Assoc([(String, JSON)])
@@ -224,7 +224,7 @@ module JSON = {
      + Null */
   let t: Typ.t =
     rec_(
-      Fresh.TPat.var("JSON"),
+      Fresh.TPat.var(TypVar.of_literal("JSON")),
       sum_type([
         (
           Constructor.of_literal("Assoc"),
@@ -264,7 +264,8 @@ module Shortcut = {
     ]);
 
   /* The chord: which modifiers are held, and the key itself. */
-  let chord_typ: Typ.t = prod([list(var("KeyMod")), string()]);
+  let chord_typ: Typ.t =
+    prod([list(var(TypVar.of_literal("KeyMod"))), string()]);
 
   /* type Shortcut = Unbound + Bound(([KeyMod], String)) */
   let typ: Typ.t =
@@ -416,7 +417,7 @@ module Shortcut = {
    * program that declares its own shadows these lexically, as usual. */
 module Color = {
   /* Self-reference: Fade wraps another color. */
-  let self: Typ.t = var("ColorValue");
+  let self: Typ.t = var(TypVar.of_literal("ColorValue"));
 
   /* type ColorValue =
      + Oklch((Float, Float, Float))   /* l 0..100, chroma, hue degrees */
@@ -425,7 +426,7 @@ module Color = {
      + Transparent */
   let typ: Typ.t =
     rec_(
-      Fresh.TPat.var("ColorValue"),
+      Fresh.TPat.var(TypVar.of_literal("ColorValue")),
       sum_type([
         (
           Constructor.of_literal("Oklch"),
@@ -778,18 +779,18 @@ module Color = {
 };
 
 // List of type aliases to add to the context
-let type_aliases: list((string, Typ.t)) = [
-  ("Ord", Ord.t),
-  ("Option", Option.t),
-  ("Either", Either.t),
-  ("JSON", JSON.t),
-  ("KeyMod", Shortcut.key_mod_typ),
-  ("Shortcut", Shortcut.typ),
-  ("ColorValue", Color.typ),
-  ("$Meta", meta_type),
+let type_aliases: list((TypVar.t, Typ.t)) = [
+  (TypVar.of_literal("Ord"), Ord.t),
+  (TypVar.of_literal("Option"), Option.t),
+  (TypVar.of_literal("Either"), Either.t),
+  (TypVar.of_literal("JSON"), JSON.t),
+  (TypVar.of_literal("KeyMod"), Shortcut.key_mod_typ),
+  (TypVar.of_literal("Shortcut"), Shortcut.typ),
+  (TypVar.of_literal("ColorValue"), Color.typ),
+  (TypVar.of_literal("$Meta"), meta_type),
 ];
 
-let create_type_alias = (name: string, typ: Typ.t): Ctx.entry =>
+let create_type_alias = (name: TypVar.t, typ: Typ.t): Ctx.entry =>
   Ctx.TVarEntry({
     name,
     id: Id.invalid,

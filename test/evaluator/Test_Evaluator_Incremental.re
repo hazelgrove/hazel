@@ -1593,9 +1593,7 @@ let test_reuse_provenance_distinguishes_pattern_shapes = () => {
     provenance(
       Pat.fresh(
         Ap(
-          Pat.fresh(
-            Constructor(Language.Constructor.of_literal("Some"), None),
-          ),
+          Pat.fresh(Constructor(Constructor.of_literal("Some"), None)),
           x(),
         ),
       ),

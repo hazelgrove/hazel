@@ -8,7 +8,7 @@ type value_export = {
 type lowered = {
   expanded: Exp.t,
   value_exports: list(value_export),
-  type_exports: list((Var.t, Typ.t)),
+  type_exports: list((TypVar.t, Typ.t)),
 };
 
 /* Collect module variable references from type annotations.
@@ -16,6 +16,7 @@ type lowered = {
    We filter to names that are expression variables (not type aliases). */
 let collect_module_refs_in_typ = (ctx: Ctx.t, id: Id.t, typ: Typ.t): CoCtx.t => {
   Typ.free_vars(typ)
+  |> List.map(~f=TypVar.to_string)
   |> List.filter_map(~f=name =>
        switch (Ctx.lookup_var(ctx, name)) {
        | Some(_) =>
@@ -189,12 +190,12 @@ let extract_ana_labels = (ana: Typ.t): list((Var.t, Typ.t)) =>
   | _ => []
   };
 
-let type_exports_type = (exports: list((Var.t, Typ.t))): Typ.t => {
+let type_exports_type = (exports: list((TypVar.t, Typ.t))): Typ.t => {
   let deduped =
     List.fold_right(
       ~f=
         ((name, ty), (seen, acc)) =>
-          if (List.mem(seen, name, ~equal=String.equal)) {
+          if (List.mem(seen, name, ~equal=TypVar.equal)) {
             (seen, acc);
           } else {
             ([name, ...seen], [(name, ty), ...acc]);
@@ -203,19 +204,24 @@ let type_exports_type = (exports: list((Var.t, Typ.t))): Typ.t => {
       exports,
     )
     |> snd;
-  Prod(deduped |> List.map(~f=((name, ty)) => Typ.labeled_entry(name, ty)))
+  Prod(
+    deduped
+    |> List.map(~f=((name, ty)) =>
+         Typ.labeled_entry(TypVar.to_string(name), ty)
+       ),
+  )
   |> Typ.temp;
 };
 
 let type_exports_alias_type =
-    (exports: list((Var.t, Typ.t))): option(Typ.t) =>
+    (exports: list((TypVar.t, Typ.t))): option(Typ.t) =>
   switch (exports) {
   | [] => None
   | _ => Some(type_exports_type(exports))
   };
 
 let rec collect_type_exports =
-        (ctx: Ctx.t, items: list(Mod.t)): list((Var.t, Typ.t)) =>
+        (ctx: Ctx.t, items: list(Mod.t)): list((TypVar.t, Typ.t)) =>
   items
   |> List.fold(
        ~f=
@@ -231,7 +237,7 @@ let rec collect_type_exports =
                    let locals = List.map(~f=fst, acc);
                    (
                      Typ.normalize(
-                       ~expand=n => List.mem(locals, n, ~equal=String.equal),
+                       ~expand=n => List.mem(locals, n, ~equal=TypVar.equal),
                        ctx,
                        typ,
                      ),
@@ -254,13 +260,17 @@ let rec collect_type_exports =
                | Module(inner_items) =>
                  collect_type_exports(ctx, inner_items)
                  |> type_exports_alias_type
-               | Var(rhs) => exports_of_name(rhs)
+               | Var(rhs) =>
+                 TypVar.of_string(rhs) |> Option.bind(~f=exports_of_name)
                | Constructor(rhs, _) =>
-                 exports_of_name(Constructor.to_string(rhs))
+                 exports_of_name(TypVar.of_constructor(rhs))
                | _ => None
                };
-             switch (mpat_names(mp), rhs_exports_ty) {
-             | ([name], Some(exports_ty)) =>
+             switch (
+               List.map(~f=TypVar.of_string, mpat_names(mp)),
+               rhs_exports_ty,
+             ) {
+             | ([Some(name)], Some(exports_ty)) =>
                let ctx =
                  Ctx.extend_alias(ctx, name, MPat.rep_id(mp), exports_ty);
                (ctx, [(name, exports_ty), ...acc]);
@@ -428,7 +438,7 @@ let reclassify_expanded_module_items =
 /* Construct module export product type from lowered value exports. */
 let module_actual_type =
     (
-      ~local_names: list(string),
+      ~local_names: list(TypVar.t),
       value_exports: list(value_export),
       m: StaticsBase.Map.t,
     )
@@ -443,7 +453,7 @@ let module_actual_type =
                 (they are unbound outside the braces); globals/builtins
                 stay compact per the type-normalization invariant. */
              Typ.normalize(
-               ~expand=n => List.mem(local_names, n, ~equal=String.equal),
+               ~expand=n => List.mem(local_names, n, ~equal=TypVar.equal),
                pat_ctx,
                ty,
              )

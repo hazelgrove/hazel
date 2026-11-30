@@ -183,7 +183,7 @@ let core_mark_err_view =
       }
     | BadLabel(label) => [text("Malformed Label: "), view_any(label)]
     | FreeConstructor(name) => [
-        code(Language.Constructor.to_string(name)),
+        code(Constructor.to_string(name)),
         text("not found"),
       ]
 
@@ -282,7 +282,7 @@ let common_warn_view = (~globals, warning: Warning.list_item): list(Node.t) =>
     ]
   | Typ(NonContractive(name)) => [
       text("Warning: Recursive type"),
-      code("rec " ++ name),
+      code("rec " ++ TypVar.to_string(name)),
       text("is defined as itself."),
     ]
   };
@@ -499,7 +499,7 @@ let typ_ok_view = (~globals, cls: Cls.t, ok: Message.ok_typ) => {
       view_type(whnormalized),
     ]
   | Variant(name, sum_ty) => [
-      view_type(Var(Language.Constructor.to_string(name)) |> Typ.fresh),
+      view_type(Var(TypVar.of_constructor(name)) |> Typ.fresh),
       text("is a sum type constuctor of type"),
       view_type(sum_ty),
     ]
@@ -538,7 +538,7 @@ let typ_mark_err_view = (~globals, m: Mark.t) => {
       label_view(name),
     ]
   | TypDuplicateConstructor(name) => [
-      view_type(Var(Language.Constructor.to_string(name)) |> Typ.fresh),
+      view_type(Var(TypVar.of_constructor(name)) |> Typ.fresh),
       text("already used in this sum"),
     ]
   | TypParseFailure => [text("Parse failure")]

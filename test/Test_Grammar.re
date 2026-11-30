@@ -42,10 +42,10 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
       | Atom(Nat) => nat(Bigint.one)
       | DrvQuote => drv_quote(DrvGrammar.placeholder(), DrvSort.Jdmt)
       | ListLit => list_lit([])
-      | Constructor =>
-        constructor(Language.Constructor.of_literal("A"), None)
+      | Constructor => constructor(Constructor.of_literal("A"), None)
       | Fun => fun_(Pat.var("x"), var("x"), None, None)
-      | TypFun => typ_fun(TPat.var("x"), empty_hole(), None)
+      | TypFun =>
+        typ_fun(TPat.var(TypVar.of_literal("x")), empty_hole(), None)
       | LabelLit => label_lit("label")
       | Tuple => tuple([])
       | TupleExtension => tuple_extension(empty_hole(), empty_hole())
@@ -112,18 +112,14 @@ let sample_pattern = (cls_pat: Pat.cls): Grammar.UnitGrammar.pat => {
       | Atom(String) => string("hello")
       | Atom(Nat) => nat(Bigint.one)
       | ListLit => list_lit([])
-      | Constructor =>
-        constructor(Language.Constructor.of_literal("A"), None)
+      | Constructor => constructor(Constructor.of_literal("A"), None)
       | Var => var("x")
       | Tuple => tuple([])
       | Cons => cons(empty_hole(), empty_hole())
       | Label => label("label")
       | Parens => parens(empty_hole())
       | ApCons =>
-        ap(
-          constructor(Language.Constructor.of_literal("A"), None),
-          empty_hole(),
-        )
+        ap(constructor(Constructor.of_literal("A"), None), empty_hole())
       | ApFunc => ap(empty_hole(), empty_hole())
       | Asc => asc(empty_hole(), Typ.string())
       | Wild => wild()
@@ -154,11 +150,13 @@ let sample_type = (cls_typ: Typ.cls): Grammar.UnitGrammar.typ => {
       | DrvQuoteTy => drv_quote_ty(DrvSort.Jdmt)
       | List => list(unknown(Hole(EmptyHole)))
       | Arrow => arrow(unknown(Hole(EmptyHole)), unknown(Hole(EmptyHole)))
-      | Var => var("x")
+      | Var => var(TypVar.of_literal("x"))
       | Prod => prod([])
       | Parens => parens(unknown(Hole(EmptyHole)))
-      | Rec => rec_(TPat.var("x"), unknown(Hole(EmptyHole)))
-      | Poly => poly(TPat.var("x"), unknown(Hole(EmptyHole)))
+      | Rec =>
+        rec_(TPat.var(TypVar.of_literal("x")), unknown(Hole(EmptyHole)))
+      | Poly =>
+        poly(TPat.var(TypVar.of_literal("x")), unknown(Hole(EmptyHole)))
       | ProofOf => proof_of(Exp.var("x"))
       | EmptyHole => unknown(Hole(EmptyHole))
       | SynSwitch => unknown(SynSwitch)
@@ -191,7 +189,7 @@ let sample_tpat = (cls_tpat: TPat.cls): Grammar.UnitGrammar.tpat => {
       switch (cls_tpat) {
       | Invalid => invalid("invalid")
       | EmptyHole => empty_hole()
-      | Var => var("x")
+      | Var => var(TypVar.of_literal("x"))
       | MultiHole => multi_hole([TPat(empty_hole()), TPat(empty_hole())])
       }
     )

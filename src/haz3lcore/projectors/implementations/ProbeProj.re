@@ -1079,7 +1079,7 @@ let get_fn_name_from_statics =
   | InfoExp({user_term: {term: Ap(_, fn_exp, _), _}, _}) =>
     switch (fn_exp.term) {
     | Var(name) => Some(name)
-    | Constructor(name, _) => Some(Language.Constructor.to_string(name))
+    | Constructor(name, _) => Some(Constructor.to_string(name))
     | Fun(_) => Some({js|λ|js})
     | BuiltinFun(name) => Some(name)
     | _ => Some("fn")

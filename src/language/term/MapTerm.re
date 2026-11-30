@@ -63,7 +63,7 @@ type callbacks = {
    (see MakeTerm.parse_sum_term) in order to visit it. */
 let constructor_var =
     (c: Constructor.t, ann: ConstructorMap.variant_ann): TermBase.Typ.t => {
-  term: Var((c :> string)),
+  term: Var(TypVar.of_constructor(c)),
   annotation: IdTagged.IdTag.mk_internal(ann.ids),
 };
 
@@ -79,7 +79,7 @@ let map_sum =
       | ConstructorMap.Variant(c, ann, t) =>
         switch (map_typ(constructor_var(c, ann))) {
         | {term: Var(name), annotation: {ids, _}} as mapped =>
-          switch (Constructor.of_string(name)) {
+          switch (Constructor.of_string(TypVar.to_string(name))) {
           | Some(c) =>
             ConstructorMap.Variant(
               c,

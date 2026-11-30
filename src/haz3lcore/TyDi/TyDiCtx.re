@@ -64,7 +64,7 @@ let bound_constructors =
       | Ctx.ConstructorEntry({typ, name, _})
           when Typ.is_consistent(ctx, ty, typ) =>
         Some({
-          content: Language.Constructor.to_string(name),
+          content: Constructor.to_string(name),
           strategy: wrap(FromCtx(typ)),
         })
       | _ => None,
@@ -103,7 +103,7 @@ let bound_constructor_aps =
             Typ.is_consistent(ctx, ty, ty_out)
             && !Typ.is_consistent(ctx, ty, ty_arr) =>
         Some({
-          content: Language.Constructor.to_string(name) ++ "(",
+          content: Constructor.to_string(name) ++ "(",
           strategy: wrap(FromCtxAp(ty_out)),
         })
       | _ => None,
@@ -191,7 +191,7 @@ let typ_context_entries = (ctx: Ctx.t): list(TyDiSuggestion.t) =>
       fun
       | Ctx.TVarEntry({kind: Singleton(_), name, _}) =>
         Some({
-          content: name,
+          content: TypVar.to_string(name),
           strategy: Typ(FromCtx),
         })
       | _ => None,

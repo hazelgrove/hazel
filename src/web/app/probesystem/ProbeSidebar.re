@@ -25,7 +25,7 @@ let legend_sample =
     syntax_id: Id.invalid,
     value:
       IdTagged.FreshGrammar.Exp.constructor(
-        Language.Constructor.of_literal(caption),
+        Constructor.of_literal(caption),
         None,
       ),
     env: Sample.Env.empty,

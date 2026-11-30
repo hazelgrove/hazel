@@ -282,13 +282,13 @@ let info_ids = (ty: t): list(Id.t) =>
 let labeled_entry = (name: LabeledTuple.label, ty: t): TupleEntry.t(t) =>
   Labeled(IdTagged.IdTag.temp(), Label.temp(Label(name)), ty);
 
-let rec free_vars = (~bound=[], ty: t): list(Var.t) =>
+let rec free_vars = (~bound=[], ty: t): list(TypVar.t) =>
   switch (term_of(ty)) {
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
   | Label(_) => []
-  | Var(v) => List.mem(bound, v, ~equal=String.equal) ? [] : [v]
+  | Var(v) => List.mem(bound, v, ~equal=TypVar.equal) ? [] : [v]
   | Parens(ty)
   | Projector(_, ty) => free_vars(~bound, ty)
   | List(ty) => free_vars(~bound, ty)
@@ -309,10 +309,10 @@ let rec free_vars = (~bound=[], ty: t): list(Var.t) =>
   };
 
 let var_count = ref(0);
-let fresh_var = (var_name: string) => {
+let fresh_var = (var_name: TypVar.t): TypVar.t => {
   let x = var_count^;
   var_count := x + 1;
-  var_name ++ "_α" ++ string_of_int(x);
+  TypVar.numbered(var_name, x);
 };
 
 /* Number of Unknown constructors in type AST */
@@ -365,7 +365,7 @@ let contains_unknown = (ty: t): bool => count_unknowns(ty) > 0;
 let rec subst = (s: t, x: TPat.t, ty: t): t => {
   let avoid_capture = (tp2: TPat.t, body: t): (TPat.t, t) =>
     switch (TPat.tyvar_of_utpat(tp2)) {
-    | Some(name) when List.mem(free_vars(s), name, ~equal=String.equal) =>
+    | Some(name) when List.mem(free_vars(s), name, ~equal=TypVar.equal) =>
       let fresh = fresh_var(name);
       let tp2': TPat.t = Var(fresh) |> TPat.fresh;
       let body' = subst(Var(fresh) |> temp, tp2, body);
@@ -389,7 +389,7 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
     | Poly(tp2, ty)
         when
           Option.equal(
-            String.equal,
+            TypVar.equal,
             TPat.tyvar_of_utpat(x),
             TPat.tyvar_of_utpat(tp2),
           ) =>
@@ -400,7 +400,7 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
     | Rec(tp2, ty)
         when
           Option.equal(
-            String.equal,
+            TypVar.equal,
             TPat.tyvar_of_utpat(x),
             TPat.tyvar_of_utpat(tp2),
           ) =>
@@ -409,7 +409,7 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
       let (tp2', ty') = avoid_capture(tp2, ty);
       Rec(tp2', subst(s, x, ty')) |> rewrap;
     | List(ty) => List(subst(s, x, ty)) |> rewrap
-    | Var(y) => String.equal(str, y) ? s : Var(y) |> rewrap
+    | Var(y) => TypVar.equal(str, y) ? s : Var(y) |> rewrap
     | Parens(ty) => Parens(subst(s, x, ty)) |> rewrap
     | Projector(data, ty) => Projector(data, subst(s, x, ty)) |> rewrap
     | ProdProjection(t, l) => ProdProjection(subst(s, x, t), l) |> rewrap
@@ -430,7 +430,7 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
    refers to: the innermost of that name, so the inner one in
    `rec x -> rec x -> x`. */
 let non_contractive = (ty: t): option(TPat.t) => {
-  let rec go = (bound: list((string, TPat.t)), ty: t): option(TPat.t) =>
+  let rec go = (bound: list((TypVar.t, TPat.t)), ty: t): option(TPat.t) =>
     switch (term_of(ty)) {
     | Parens(ty)
     | Projector(_, ty) => go(bound, ty)
@@ -440,7 +440,7 @@ let non_contractive = (ty: t): option(TPat.t) => {
         |> Option.map(~f=x => (x, tp))
         |> Option.to_list;
       go(named @ bound, body);
-    | Var(x) => List.Assoc.find(bound, x, ~equal=String.equal)
+    | Var(x) => List.Assoc.find(bound, x, ~equal=TypVar.equal)
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
@@ -884,7 +884,7 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
       let a = head(a);
       let b = head(b);
       switch (term_of(a), term_of(b)) {
-      | (Var(n1), Var(n2)) => String.equal(n1, n2) /* both unresolvable in ctx */
+      | (Var(n1), Var(n2)) => TypVar.equal(n1, n2) /* both unresolvable in ctx */
       | (List(x), List(y)) => go(ctx, x, y)
       | (Arrow(x1, y1), Arrow(x2, y2)) =>
         go(ctx, x1, x2) && go(ctx, y1, y2)
@@ -902,7 +902,7 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
       | (Rec(tp1, x), Rec(tp2, y))
       | (Poly(tp1, x), Poly(tp2, y)) =>
         switch (TPat.tyvar_of_utpat(tp1), TPat.tyvar_of_utpat(tp2)) {
-        | (Some(n1), Some(n2)) when String.equal(n1, n2) =>
+        | (Some(n1), Some(n2)) when TypVar.equal(n1, n2) =>
           go(Ctx.extend_dummy_tvar(ctx, tp1), x, y)
         | _ => fast_equal(a, b)
         }
@@ -926,8 +926,8 @@ type alias_def =
   | Plain
   | Recursive(t);
 
-let recursive_def = (name: Var.t, def: t): alias_def =>
-  List.exists(free_vars(def), ~f=String.equal(name))
+let recursive_def = (name: TypVar.t, def: t): alias_def =>
+  List.exists(free_vars(def), ~f=TypVar.equal(name))
     ? Recursive(Rec(TPat.fresh(Var(name)), def) |> temp) : Plain;
 
 /* Structural canonicalization WITHOUT alias expansion: desugars Sig,
@@ -949,10 +949,10 @@ let shared_binder =
     lazy(free_vars(~bound=Option.to_list(TPat.tyvar_of_utpat(tp)), body));
   let (free1, free2) = (free(tp1, body1), free(tp2, body2));
   let free_in = (x, free) =>
-    List.mem(Lazy.force(free), x, ~equal=String.equal);
+    List.mem(Lazy.force(free), x, ~equal=TypVar.equal);
   let rename = (x, tp, body) => subst(Var(x) |> temp, tp, body);
   switch (TPat.tyvar_of_utpat(tp1), TPat.tyvar_of_utpat(tp2)) {
-  | (Some(x1), Some(x2)) when String.equal(x1, x2) => (tp1, body1, body2) /* no renaming needed */
+  | (Some(x1), Some(x2)) when TypVar.equal(x1, x2) => (tp1, body1, body2) /* no renaming needed */
   | (_, Some(x2)) when !free_in(x2, free1) => (
       tp2,
       rename(x2, tp1, body1),
@@ -1050,7 +1050,7 @@ let rec meet =
   | (Unknown(_), _) => Some(ty2)
   | (_, Unknown(_)) => Some(ty1)
   | (Var(n1), Var(n2)) =>
-    if (String.equal(n1, n2)) {
+    if (TypVar.equal(n1, n2)) {
       Some(ty1);
     } else {
       let ty1' = Ctx.lookup_alias(ctx, n1);
@@ -1348,7 +1348,7 @@ let rec needs_parens = (ty: t): bool =>
 
 let pretty_print_tvar = (tv: TPat.t): string =>
   switch (IdTagged.term_of(tv)) {
-  | Var(x) => x
+  | Var(x) => TypVar.to_string(x)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => "?"
@@ -1367,7 +1367,7 @@ let rec pretty_print = (ty: t): string =>
   | DrvQuoteTy(d) => DrvSort.to_string(d)
   | Atom(Nat) => "Nat"
   | Atom(SInt) => "SInt"
-  | Var(tvar) => tvar
+  | Var(tvar) => TypVar.to_string(tvar)
   | List(t) => "[" ++ pretty_print(t) ++ "]"
   | Arrow(t1, t2) => paren_pretty_print(t1) ++ " -> " ++ pretty_print(t2)
   | Sum(sm) =>
@@ -1542,14 +1542,14 @@ let variant_all_ids = (v: ConstructorMap.variant(t)): list(Id.t) =>
 let rec diff =
         (
           ~ctx: option(Ctx.t)=?,
-          ~expanded_aliases: list(string)=[],
+          ~expanded_aliases: list(TypVar.t)=[],
           ty: t,
           ty': t,
         )
         : list(Id.t) => {
   let get_ids = () => all_ids(ty');
   let expand = name =>
-    if (List.exists(expanded_aliases, ~f=String.equal(name))) {
+    if (List.exists(expanded_aliases, ~f=TypVar.equal(name))) {
       None;
     } else {
       ctx |> Option.map(~f=Ctx.lookup_alias(_, name)) |> Option.join;
@@ -1579,7 +1579,7 @@ let rec diff =
   | (DrvQuoteTy(_), _) => get_ids()
   | (Label(l1), Label(l2)) when String.equal(l1, l2) => []
   | (Label(_), _) => get_ids()
-  | (Var(v1), Var(v2)) when String.equal(v1, v2) => []
+  | (Var(v1), Var(v2)) when TypVar.equal(v1, v2) => []
   | (Var(name), _) =>
     switch (expand(name)) {
     | Some(expanded) =>

@@ -112,15 +112,25 @@ let derive_typ_tests = [
     () => {
       let ctx0 = Builtins.ctx_init(Some(Int));
       let ctx =
-        Ctx.extend_alias(ctx0, "A", Id.invalid, Atom(Int) |> Typ.temp);
-      let ty = Var("A") |> Typ.temp;
+        Ctx.extend_alias(
+          ctx0,
+          TypVar.of_literal("A"),
+          Id.invalid,
+          Atom(Int) |> Typ.temp,
+        );
+      let ty = Var(TypVar.of_literal("A")) |> Typ.temp;
       let status = DeriveTypStatus.derive(ctx, TypeExpected, ty);
       check(
         typ_status_testable,
         "Alias is a type",
         (
           [],
-          Some(Message.TypeAlias("A", Typ.weak_head_normalize(ctx, ty))),
+          Some(
+            Message.TypeAlias(
+              TypVar.of_literal("A"),
+              Typ.weak_head_normalize(ctx, ty),
+            ),
+          ),
         ),
         status,
       );
@@ -131,12 +141,12 @@ let derive_typ_tests = [
     `Quick,
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Var("X") |> Typ.temp;
+      let ty = Var(TypVar.of_literal("X")) |> Typ.temp;
       let status = DeriveTypStatus.derive(ctx, TypeExpected, ty);
       check(
         typ_status_testable,
         "Free type variable",
-        ([Mark.TypFreeTypeVariable("X")], None),
+        ([Mark.TypFreeTypeVariable(TypVar.of_literal("X"))], None),
         status,
       );
     },
@@ -150,17 +160,17 @@ let derive_typ_tests = [
         Ctx.extend_tvar(
           ctx0,
           {
-            name: "T",
+            name: TypVar.of_literal("T"),
             id: Id.invalid,
             kind: Abstract,
           },
         );
-      let ty = Var("T") |> Typ.temp;
+      let ty = Var(TypVar.of_literal("T")) |> Typ.temp;
       let status = DeriveTypStatus.derive(ctx, TypeExpected, ty);
       check(
         typ_status_testable,
         "Abstract type variable",
-        ([], Some(Message.Type(Var("T") |> Typ.temp))),
+        ([], Some(Message.Type(Var(TypVar.of_literal("T")) |> Typ.temp))),
         status,
       );
     },
@@ -171,16 +181,17 @@ let derive_typ_tests = [
     `Quick,
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
-      let sum_ty = Option.value_exn(Ctx.lookup_alias(ctx, "Option"));
-      let ty = Var("Some") |> Typ.temp;
+      let sum_ty =
+        Option.value_exn(
+          Ctx.lookup_alias(ctx, TypVar.of_literal("Option")),
+        );
+      let ty = Var(TypVar.of_literal("Some")) |> Typ.temp;
       check(
         typ_status_testable,
         "Variant unique",
         (
           [],
-          Some(
-            Message.Variant(Language.Constructor.of_literal("Some"), sum_ty),
-          ),
+          Some(Message.Variant(Constructor.of_literal("Some"), sum_ty)),
         ),
         DeriveTypStatus.derive(ctx, ConstructorExpected(Unique, sum_ty), ty),
       );
@@ -189,9 +200,7 @@ let derive_typ_tests = [
         "Variant unique",
         (
           [],
-          Some(
-            Message.Variant(Language.Constructor.of_literal("Some"), sum_ty),
-          ),
+          Some(Message.Variant(Constructor.of_literal("Some"), sum_ty)),
         ),
         DeriveTypStatus.derive(ctx, VariantExpected(Unique, sum_ty), ty),
       );
@@ -202,17 +211,16 @@ let derive_typ_tests = [
     `Quick,
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
-      let sum_ty = Option.value_exn(Ctx.lookup_alias(ctx, "Option"));
-      let ty = Var("Some") |> Typ.temp;
+      let sum_ty =
+        Option.value_exn(
+          Ctx.lookup_alias(ctx, TypVar.of_literal("Option")),
+        );
+      let ty = Var(TypVar.of_literal("Some")) |> Typ.temp;
       check(
         typ_status_testable,
         "Duplicate constructor",
         (
-          [
-            Mark.TypDuplicateConstructor(
-              Language.Constructor.of_literal("Some"),
-            ),
-          ],
+          [Mark.TypDuplicateConstructor(Constructor.of_literal("Some"))],
           None,
         ),
         DeriveTypStatus.derive(
@@ -225,11 +233,7 @@ let derive_typ_tests = [
         typ_status_testable,
         "Duplicate constructor variant",
         (
-          [
-            Mark.TypDuplicateConstructor(
-              Language.Constructor.of_literal("Some"),
-            ),
-          ],
+          [Mark.TypDuplicateConstructor(Constructor.of_literal("Some"))],
           None,
         ),
         DeriveTypStatus.derive(ctx, VariantExpected(Duplicate, sum_ty), ty),
@@ -258,7 +262,10 @@ let derive_typ_tests = [
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
       let ty = Label("a") |> Typ.temp;
-      let sum_ty = Option.value_exn(Ctx.lookup_alias(ctx, "Option"));
+      let sum_ty =
+        Option.value_exn(
+          Ctx.lookup_alias(ctx, TypVar.of_literal("Option")),
+        );
       let status =
         DeriveTypStatus.derive(ctx, ConstructorExpected(Unique, sum_ty), ty);
       check(
@@ -275,7 +282,10 @@ let derive_typ_tests = [
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
       let ty = Label("a") |> Typ.temp;
-      let sum_ty = Option.value_exn(Ctx.lookup_alias(ctx, "Option"));
+      let sum_ty =
+        Option.value_exn(
+          Ctx.lookup_alias(ctx, TypVar.of_literal("Option")),
+        );
       let status =
         DeriveTypStatus.derive(ctx, VariantExpected(Unique, sum_ty), ty);
       check(
@@ -308,7 +318,10 @@ let derive_typ_tests = [
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
       let ty = Atom(Int) |> Typ.temp;
-      let sum_ty = Option.value_exn(Ctx.lookup_alias(ctx, "Option"));
+      let sum_ty =
+        Option.value_exn(
+          Ctx.lookup_alias(ctx, TypVar.of_literal("Option")),
+        );
       let status =
         DeriveTypStatus.derive(ctx, ConstructorExpected(Unique, sum_ty), ty);
       check(
@@ -343,7 +356,12 @@ let tests = (
   x : F|},
       Some(
         FTemp.(
-          Typ.(poly(TPat.var("a"), arrow(unknown(Internal), var("a"))))
+          Typ.(
+            poly(
+              TPat.var(TypVar.of_literal("a")),
+              arrow(unknown(Internal), var(TypVar.of_literal("a"))),
+            )
+          )
         ),
       ),
     ),
@@ -357,11 +375,14 @@ let tests = (
         FTemp.Typ.unknown(Internal),
         FIError.Exp.(
           ty_alias(
-            FIError.TPat.var(~ann=warned(TPat(NonContractive("y"))), "y"),
-            FIError.Typ.var("y"),
+            FIError.TPat.var(
+              ~ann=warned(TPat(NonContractive(TypVar.of_literal("y")))),
+              TypVar.of_literal("y"),
+            ),
+            FIError.Typ.var(TypVar.of_literal("y")),
             ty_alias(
               FIError.TPat.empty_hole(),
-              FIError.Typ.var("y"),
+              FIError.Typ.var(TypVar.of_literal("y")),
               empty_hole(),
             ),
           )
@@ -372,8 +393,14 @@ let tests = (
       "No value has a type defined as itself",
       `Quick,
       () => {
-        let t = FTemp.Typ.var("T");
-        let loop = FTemp.Typ.(rec_(FTemp.TPat.var("T"), var("T")));
+        let t = FTemp.Typ.var(TypVar.of_literal("T"));
+        let loop =
+          FTemp.Typ.(
+            rec_(
+              FTemp.TPat.var(TypVar.of_literal("T")),
+              var(TypVar.of_literal("T")),
+            )
+          );
         annotated_tree_test(
           ~source=
             "type T = T in let a : T = 1 in let b : T = [1] in let c : T = fun (x : Int) -> x in (a, b, c)",
@@ -382,21 +409,30 @@ let tests = (
           FIError.Exp.(
             ty_alias(
               FIError.TPat.var(
-                ~ann=warned(TPat(NonContractive("T"))),
-                "T",
+                ~ann=warned(TPat(NonContractive(TypVar.of_literal("T")))),
+                TypVar.of_literal("T"),
               ),
-              FIError.Typ.var("T"),
+              FIError.Typ.var(TypVar.of_literal("T")),
               let_(
-                FIError.Pat.(asc(var("a"), FIError.Typ.var("T"))),
+                FIError.Pat.(
+                  asc(var("a"), FIError.Typ.var(TypVar.of_literal("T")))
+                ),
                 int(~ann=mismatch(t, FTemp.Typ.int()), 1),
                 let_(
-                  FIError.Pat.(asc(var("b"), FIError.Typ.var("T"))),
+                  FIError.Pat.(
+                    asc(var("b"), FIError.Typ.var(TypVar.of_literal("T")))
+                  ),
                   list_lit(
                     ~ann=mismatch(t, FTemp.Typ.(list(int()))),
                     [int(1)],
                   ),
                   let_(
-                    FIError.Pat.(asc(var("c"), FIError.Typ.var("T"))),
+                    FIError.Pat.(
+                      asc(
+                        var("c"),
+                        FIError.Typ.var(TypVar.of_literal("T")),
+                      )
+                    ),
                     fun_(
                       ~ann=mismatch(t, FTemp.Typ.(arrow(int(), int()))),
                       FIError.Pat.(
@@ -419,7 +455,13 @@ let tests = (
       "A variable or hole of a type defined as itself is that type",
       `Quick,
       () => {
-        let loop = FTemp.Typ.(rec_(FTemp.TPat.var("T"), var("T")));
+        let loop =
+          FTemp.Typ.(
+            rec_(
+              FTemp.TPat.var(TypVar.of_literal("T")),
+              var(TypVar.of_literal("T")),
+            )
+          );
         annotated_tree_test(
           ~source="type T = T in fun (x : T) -> ((x : T), (? : T))",
           "Marks and warnings",
@@ -427,16 +469,30 @@ let tests = (
           FIError.Exp.(
             ty_alias(
               FIError.TPat.var(
-                ~ann=warned(TPat(NonContractive("T"))),
-                "T",
+                ~ann=warned(TPat(NonContractive(TypVar.of_literal("T")))),
+                TypVar.of_literal("T"),
               ),
-              FIError.Typ.var("T"),
+              FIError.Typ.var(TypVar.of_literal("T")),
               fun_(
-                FIError.Pat.(parens(asc(var("x"), FIError.Typ.var("T")))),
+                FIError.Pat.(
+                  parens(
+                    asc(var("x"), FIError.Typ.var(TypVar.of_literal("T"))),
+                  )
+                ),
                 parens(
                   tuple([
-                    parens(asc(var("x"), FIError.Typ.var("T"))),
-                    parens(asc(empty_hole(), FIError.Typ.var("T"))),
+                    parens(
+                      asc(
+                        var("x"),
+                        FIError.Typ.var(TypVar.of_literal("T")),
+                      ),
+                    ),
+                    parens(
+                      asc(
+                        empty_hole(),
+                        FIError.Typ.var(TypVar.of_literal("T")),
+                      ),
+                    ),
                   ]),
                 ),
                 None,
@@ -472,8 +528,11 @@ let tests = (
           let rec_type =
             FTemp.Typ.(
               rec_(
-                FTemp.TPat.var("x"),
-                rec_(FTemp.TPat.var("y"), var("x")),
+                FTemp.TPat.var(TypVar.of_literal("x")),
+                rec_(
+                  FTemp.TPat.var(TypVar.of_literal("y")),
+                  var(TypVar.of_literal("x")),
+                ),
               )
             );
           let mismatch =
@@ -493,9 +552,15 @@ let tests = (
                     tuple(~ann=Some(mismatch), []),
                     FIError.Typ.(
                       rec_(
-                        ~ann=warned(Typ(NonContractive("x"))),
-                        FIError.TPat.var("x"),
-                        rec_(FIError.TPat.var("y"), var("x")),
+                        ~ann=
+                          warned(
+                            Typ(NonContractive(TypVar.of_literal("x"))),
+                          ),
+                        FIError.TPat.var(TypVar.of_literal("x")),
+                        rec_(
+                          FIError.TPat.var(TypVar.of_literal("y")),
+                          var(TypVar.of_literal("x")),
+                        ),
                       )
                     ),
                   )
@@ -517,8 +582,8 @@ let tests = (
           let rec_type =
             FTemp.Typ.(
               rec_(
-                FTemp.TPat.var("x"),
-                rec_(FTemp.TPat.empty_hole(), var("x")),
+                FTemp.TPat.var(TypVar.of_literal("x")),
+                rec_(FTemp.TPat.empty_hole(), var(TypVar.of_literal("x"))),
               )
             );
           let mismatch =
@@ -538,9 +603,15 @@ let tests = (
                     tuple(~ann=Some(mismatch), []),
                     FIError.Typ.(
                       rec_(
-                        ~ann=warned(Typ(NonContractive("x"))),
-                        FIError.TPat.var("x"),
-                        rec_(FIError.TPat.empty_hole(), var("x")),
+                        ~ann=
+                          warned(
+                            Typ(NonContractive(TypVar.of_literal("x"))),
+                          ),
+                        FIError.TPat.var(TypVar.of_literal("x")),
+                        rec_(
+                          FIError.TPat.empty_hole(),
+                          var(TypVar.of_literal("x")),
+                        ),
                       )
                     ),
                   )
@@ -566,8 +637,11 @@ let tests = (
         FTemp.Typ.(
           arrow(
             rec_(
-              FTemp.TPat.var("y"),
-              arrow(var("y"), unknown(Hole(EmptyHole))),
+              FTemp.TPat.var(TypVar.of_literal("y")),
+              arrow(
+                var(TypVar.of_literal("y")),
+                unknown(Hole(EmptyHole)),
+              ),
             ),
             unknown(Internal),
           )
@@ -622,7 +696,16 @@ let tests = (
     fully_consistent_typecheck(
       "A function checks against a recursive arrow alias, recursively, and applies through it",
       "type T = Int -> T in let f : T = fun x -> f(x) in f(1)",
-      Some(FTemp.(Typ.(rec_(TPat.var("T"), arrow(int(), var("T")))))),
+      Some(
+        FTemp.(
+          Typ.(
+            rec_(
+              TPat.var(TypVar.of_literal("T")),
+              arrow(int(), var(TypVar.of_literal("T"))),
+            )
+          )
+        ),
+      ),
     ),
     fully_consistent_typecheck(
       "A labeled tuple is rearranged against a recursive alias through its unrolling",
@@ -638,7 +721,13 @@ let tests = (
       "A written self-loop is warned where it is written and meets no other type",
       `Quick,
       () => {
-        let loop = FTemp.Typ.(rec_(FTemp.TPat.var("x"), var("x")));
+        let loop =
+          FTemp.Typ.(
+            rec_(
+              FTemp.TPat.var(TypVar.of_literal("x")),
+              var(TypVar.of_literal("x")),
+            )
+          );
         annotated_tree_test(
           ~source="fun (y : rec x -> x) -> (y : Int)",
           "Marks and warnings",
@@ -651,9 +740,12 @@ let tests = (
                     var("y"),
                     FIError.Typ.(
                       rec_(
-                        ~ann=warned(Typ(NonContractive("x"))),
-                        FIError.TPat.var("x"),
-                        var("x"),
+                        ~ann=
+                          warned(
+                            Typ(NonContractive(TypVar.of_literal("x"))),
+                          ),
+                        FIError.TPat.var(TypVar.of_literal("x")),
+                        var(TypVar.of_literal("x")),
                       )
                     ),
                   ),
@@ -676,7 +768,13 @@ let tests = (
       "A self-loop in parentheses is warned and does not loop",
       `Quick,
       () => {
-        let loop = FTemp.Typ.(rec_(FTemp.TPat.var("x"), parens(var("x"))));
+        let loop =
+          FTemp.Typ.(
+            rec_(
+              FTemp.TPat.var(TypVar.of_literal("x")),
+              parens(var(TypVar.of_literal("x"))),
+            )
+          );
         annotated_tree_test(
           ~source="fun (y : rec x -> (x)) -> (y : Int)",
           "Marks and warnings",
@@ -689,9 +787,12 @@ let tests = (
                     var("y"),
                     FIError.Typ.(
                       rec_(
-                        ~ann=warned(Typ(NonContractive("x"))),
-                        FIError.TPat.var("x"),
-                        parens(var("x")),
+                        ~ann=
+                          warned(
+                            Typ(NonContractive(TypVar.of_literal("x"))),
+                          ),
+                        FIError.TPat.var(TypVar.of_literal("x")),
+                        parens(var(TypVar.of_literal("x"))),
                       )
                     ),
                   ),
@@ -716,7 +817,13 @@ let tests = (
       () => {
         let ty =
           FTemp.Typ.(
-            rec_(FTemp.TPat.var("x"), rec_(FTemp.TPat.var("y"), var("x")))
+            rec_(
+              FTemp.TPat.var(TypVar.of_literal("x")),
+              rec_(
+                FTemp.TPat.var(TypVar.of_literal("y")),
+                var(TypVar.of_literal("x")),
+              ),
+            )
           );
         annotated_tree_test(
           ~source="fun (f : rec x -> rec y -> x) -> f",
@@ -730,9 +837,15 @@ let tests = (
                     var("f"),
                     FIError.Typ.(
                       rec_(
-                        ~ann=warned(Typ(NonContractive("x"))),
-                        FIError.TPat.var("x"),
-                        rec_(FIError.TPat.var("y"), var("x")),
+                        ~ann=
+                          warned(
+                            Typ(NonContractive(TypVar.of_literal("x"))),
+                          ),
+                        FIError.TPat.var(TypVar.of_literal("x")),
+                        rec_(
+                          FIError.TPat.var(TypVar.of_literal("y")),
+                          var(TypVar.of_literal("x")),
+                        ),
                       )
                     ),
                   ),
@@ -752,7 +865,13 @@ let tests = (
       () => {
         let ty =
           FTemp.Typ.(
-            rec_(FTemp.TPat.var("x"), rec_(FTemp.TPat.var("y"), var("y")))
+            rec_(
+              FTemp.TPat.var(TypVar.of_literal("x")),
+              rec_(
+                FTemp.TPat.var(TypVar.of_literal("y")),
+                var(TypVar.of_literal("y")),
+              ),
+            )
           );
         annotated_tree_test(
           ~source="fun (f : rec x -> rec y -> y) -> f",
@@ -766,11 +885,14 @@ let tests = (
                     var("f"),
                     FIError.Typ.(
                       rec_(
-                        FIError.TPat.var("x"),
+                        FIError.TPat.var(TypVar.of_literal("x")),
                         rec_(
-                          ~ann=warned(Typ(NonContractive("y"))),
-                          FIError.TPat.var("y"),
-                          var("y"),
+                          ~ann=
+                            warned(
+                              Typ(NonContractive(TypVar.of_literal("y"))),
+                            ),
+                          FIError.TPat.var(TypVar.of_literal("y")),
+                          var(TypVar.of_literal("y")),
                         ),
                       )
                     ),
@@ -791,7 +913,13 @@ let tests = (
       () => {
         let ty =
           FTemp.Typ.(
-            rec_(FTemp.TPat.var("x"), rec_(FTemp.TPat.var("x"), var("x")))
+            rec_(
+              FTemp.TPat.var(TypVar.of_literal("x")),
+              rec_(
+                FTemp.TPat.var(TypVar.of_literal("x")),
+                var(TypVar.of_literal("x")),
+              ),
+            )
           );
         annotated_tree_test(
           ~source="fun (f : rec x -> rec x -> x) -> f",
@@ -805,11 +933,14 @@ let tests = (
                     var("f"),
                     FIError.Typ.(
                       rec_(
-                        FIError.TPat.var("x"),
+                        FIError.TPat.var(TypVar.of_literal("x")),
                         rec_(
-                          ~ann=warned(Typ(NonContractive("x"))),
-                          FIError.TPat.var("x"),
-                          var("x"),
+                          ~ann=
+                            warned(
+                              Typ(NonContractive(TypVar.of_literal("x"))),
+                            ),
+                          FIError.TPat.var(TypVar.of_literal("x")),
+                          var(TypVar.of_literal("x")),
                         ),
                       )
                     ),

@@ -33,7 +33,14 @@ let tests = (
     fully_consistent_typecheck(
       "Forall alpha equivalent in ascription",
       {|let x : poly a -> a = in (x : poly b -> b)|},
-      FTemp.Typ.(Some(poly(TPat.var("b"), var("b")))),
+      FTemp.Typ.(
+        Some(
+          poly(
+            TPat.var(Language.TypVar.of_literal("b")),
+            var(Language.TypVar.of_literal("b")),
+          ),
+        )
+      ),
     ),
     fully_consistent_typecheck(
       "Forall alpha equivalent in let",
@@ -44,7 +51,14 @@ let tests = (
     fully_consistent_typecheck(
       "typfun binder shadows a type alias, so the body's `y` is not Int (#1717)",
       {|type y = Int in typfun y -> (? : y)|},
-      FTemp.Typ.(Some(poly(TPat.var("y"), var("y")))),
+      FTemp.Typ.(
+        Some(
+          poly(
+            TPat.var(Language.TypVar.of_literal("y")),
+            var(Language.TypVar.of_literal("y")),
+          ),
+        )
+      ),
     ),
     inconsistent_typecheck(
       "Polymorphic Equality type inconsistency 1",

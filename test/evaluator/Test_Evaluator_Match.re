@@ -12,23 +12,23 @@ let tests = (
         "mismatched types",
         match(
           constructor(
-            Language.Constructor.of_literal("A"),
+            Constructor.of_literal("A"),
             Some(
               Some(
                 Typ.(
                   sum([
                     Variant(
-                      Language.Constructor.of_literal("A"),
+                      Constructor.of_literal("A"),
                       ConstructorMap.empty_variant_ann,
                       None,
                     ),
                     Variant(
-                      Language.Constructor.of_literal("B"),
+                      Constructor.of_literal("B"),
                       ConstructorMap.empty_variant_ann,
                       None,
                     ),
                     Variant(
-                      Language.Constructor.of_literal("C"),
+                      Constructor.of_literal("C"),
                       ConstructorMap.empty_variant_ann,
                       None,
                     ),
@@ -42,13 +42,13 @@ let tests = (
               Pat.(
                 asc(
                   constructor(
-                    Language.Constructor.of_literal("A"),
+                    Constructor.of_literal("A"),
                     Some(
                       Some(
                         Typ.(
                           sum([
                             Variant(
-                              Language.Constructor.of_literal("A"),
+                              Constructor.of_literal("A"),
                               ConstructorMap.empty_variant_ann,
                               None,
                             ),
@@ -60,7 +60,7 @@ let tests = (
                   Typ.(
                     sum([
                       Variant(
-                        Language.Constructor.of_literal("A"),
+                        Constructor.of_literal("A"),
                         ConstructorMap.empty_variant_ann,
                         None,
                       ),

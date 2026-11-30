@@ -262,7 +262,7 @@ module Namer = {
 
   let mk_name_from_tpat = (tpat: TermBase.TPat.t) => {
     switch (tpat.term) {
-    | Var(name)
+    | Var(name) => TypVar.to_string(name)
     | Invalid(name) => name
     | EmptyHole => "{empty type pattern hole}"
     | MultiHole(_) => "{multi type pattern hole}"

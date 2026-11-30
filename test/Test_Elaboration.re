@@ -982,14 +982,19 @@ module MenhirElaborationTests = {
 
   let typ_ap_str = "(typfun x -> 4)@<Int>";
   let typ_ap_uexp: Exp.t =
-    Exp.(typ_ap(typ_fun(TPat.var("x"), int(4), None), Typ.int()));
+    Exp.(
+      typ_ap(
+        typ_fun(TPat.var(TypVar.of_literal("x")), int(4), None),
+        Typ.int(),
+      )
+    );
 
   let typ_ap_menhir = () =>
     alco_check_menhir("Type ap test (menhir)", typ_ap_str, typ_ap_uexp);
 
   let constructor_str = "X/~";
   let constructor_uexp: Exp.t =
-    Exp.constructor(Language.Constructor.of_literal("X"), None);
+    Exp.constructor(Constructor.of_literal("X"), None);
   let constructor_menhir = () =>
     alco_check_menhir(
       "Constructor test (menhir)",
@@ -1065,7 +1070,9 @@ undef
 x
 ";
   let ty_alias_uexp: Exp.t =
-    Exp.(ty_alias(TPat.var("x"), Typ.int(), Exp.var("x")));
+    Exp.(
+      ty_alias(TPat.var(TypVar.of_literal("x")), Typ.int(), Exp.var("x"))
+    );
   let ty_alias_menhir = () =>
     alco_check_menhir(
       "Type alias test (menhir)",

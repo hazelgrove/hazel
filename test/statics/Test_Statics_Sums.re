@@ -408,7 +408,7 @@ end
           IdTagged.FreshGrammar.(
             Exp.(
               ty_alias(
-                TPat.var("A2"),
+                TPat.var(Language.TypVar.of_literal("A2")),
                 Typ.(
                   sum([
                     Variant(

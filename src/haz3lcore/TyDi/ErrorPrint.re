@@ -178,7 +178,8 @@ let pat_marks_to_string =
 
 let typ_mark_string: Mark.t => string =
   fun
-  | TypFreeTypeVariable(name) => prn("Type variable %s is not bound", name)
+  | TypFreeTypeVariable(name) =>
+    prn("Type variable %s is not bound", TypVar.to_string(name))
   | BadToken(token) => prn("\"%s\" isn't a valid type token", token)
   | TypWantConstructorFoundAp => "Expected a constructor, found application"
   | TypWantConstructorFoundType(ty) =>
@@ -187,7 +188,7 @@ let typ_mark_string: Mark.t => string =
   | TypDuplicateConstructor(name) =>
     prn(
       "Constructor %s already used in this sum",
-      Language.Constructor.to_string(name),
+      Constructor.to_string(name),
     )
   | TypParseFailure => "Parse failure"
   | InvalidLabel(name, labels) =>
@@ -204,7 +205,8 @@ let typ_mark_string: Mark.t => string =
 let tpat_mark_string: Mark.t => string =
   fun
   | TPatNotAVar(_) => "Not a valid type name" //TODO: elaborate
-  | TPatShadowsType(name, _) => "Can't shadow type " ++ name //TODO: elaborate
+  | TPatShadowsType(name, _) =>
+    "Can't shadow type " ++ TypVar.to_string(name) //TODO: elaborate
   | _ => "(static error)";
 
 let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>

@@ -70,7 +70,7 @@ let expected_type = {
           A.section_label(s),
           prod_entries(
             List.map(A.in_section(s), ~f=a =>
-              labeled(A.label(a), var("Shortcut"))
+              labeled(A.label(a), var(TypVar.of_literal("Shortcut")))
             ),
           ),
         )

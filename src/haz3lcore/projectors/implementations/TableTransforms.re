@@ -401,16 +401,13 @@ let provide_default_column = (column: string): transform => {
                   dot(var("row"), Label.label(column)),
                   [
                     (
-                      Pat.constructor(
-                        Language.Constructor.of_literal("None"),
-                        None,
-                      ),
+                      Pat.constructor(Constructor.of_literal("None"), None),
                       empty_hole(),
                     ),
                     (
                       Pat.ap(
                         Pat.constructor(
-                          Language.Constructor.of_literal("Some"),
+                          Constructor.of_literal("Some"),
                           None,
                         ),
                         Pat.var("v"),

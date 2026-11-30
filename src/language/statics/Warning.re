@@ -8,7 +8,7 @@ type warning_pat =
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type warning_typ =
   /* A type defined as itself: no value has it. */
-  | NonContractive(string);
+  | NonContractive(TypVar.t);
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type list_item =

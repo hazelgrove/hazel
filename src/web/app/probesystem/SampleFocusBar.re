@@ -47,7 +47,7 @@ let get_fn_info =
         | Some(ci) => Info.get_binding_site(ci)
         | None => None
         };
-      (Some(Language.Constructor.to_string(name)), body_id);
+      (Some(Constructor.to_string(name)), body_id);
     | Fun(_) =>
       /* Anonymous function - the fn_exp itself is the body */
       (Some({js|λ|js}), Some(fn_id))

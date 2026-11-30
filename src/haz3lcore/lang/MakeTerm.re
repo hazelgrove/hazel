@@ -363,7 +363,7 @@ let to_variant_secondary =
 let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
   fun
   | {term: Var(name), annotation: {ids, secondary, _}} as t =>
-    switch (Constructor.of_string(name)) {
+    switch (Constructor.of_string(TypVar.to_string(name))) {
     | Some(ctr) =>
       Variant(
         ctr,
@@ -396,7 +396,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
     } as t =>
     /* For constructor applications, use the inner before (constructor's leading space)
        and outer after (trailing space on the whole application) for round-tripping */
-    switch (Constructor.of_string(ctr)) {
+    switch (Constructor.of_string(TypVar.to_string(ctr))) {
     | Some(ctr) =>
       Variant(
         ctr,
@@ -475,7 +475,7 @@ let all_exp_only = (~host: Sort.t, tm: unsorted): bool =>
    potential sum-type constructor application) */
 let is_ctr_headed: Any.t => bool =
   fun
-  | Typ({term: Var(name), _}) => Token.is_ctr(name)
+  | Typ({term: Var(name), _}) => Token.is_ctr(TypVar.to_string(name))
   | _ => false;
 
 let is_exp_kid: Any.t => bool =
@@ -1397,7 +1397,11 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
         | (Some(term), _) => term
         | (_, (F(Tok("_")), [])) => Unknown(Hole(Invalid("_")))
         | (_, (F(Compound(ProofOf)), [Exp(exp)])) => ProofOf(exp)
-        | (_, (F(Tok(t)), [])) when Token.is_typ_var(t) => Var(t)
+        | (_, (F(Tok(t)), [])) when Token.is_typ_var(t) =>
+          switch (TypVar.of_string(t)) {
+          | Some(x) => Var(x)
+          | None => Unknown(Hole(Invalid(t)))
+          }
         | (_, (F(Tok(t)), [])) when Token.is_quoted_label(t) =>
           set_lexeme(t);
           Label(Token.strip_quotes(~quote=Token.label_delim, t));
@@ -1550,7 +1554,11 @@ and tpat_term: unsorted => TPat.term = {
     | ([(_id, tile)], []) =>
       ret(
         switch (tile) {
-        | (F(Tok(t)), []) when Token.is_typ_var(t) => Var(t)
+        | (F(Tok(t)), []) when Token.is_typ_var(t) =>
+          switch (TypVar.of_string(t)) {
+          | Some(x) => Var(x)
+          | None => Invalid(t)
+          }
         | (F(Tok(t)), []) when is_hole_label(t) =>
           set_lexeme(t);
           hole(tm);

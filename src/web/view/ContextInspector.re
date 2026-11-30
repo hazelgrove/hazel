@@ -51,7 +51,7 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
         clss(["context-entry", "code"]),
       ],
       [
-        div_name([alias_view(name)]),
+        div_name([alias_view(Language.TypVar.to_string(name))]),
         div(~attrs=[clss(["seperator"])], [text("::")]),
         Kind.view(~globals, kind),
       ],

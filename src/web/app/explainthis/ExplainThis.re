@@ -1075,7 +1075,7 @@ let decide =
             FunctionExp.functions_ctr(
               ~pat_id,
               ~body_id,
-              ~name=Language.Constructor.to_string(v),
+              ~name=Constructor.to_string(v),
             ),
           )
         | Invalid(_)
@@ -1276,7 +1276,7 @@ let decide =
             LetExp.lets_ctr(
               ~def_id,
               ~pat_id,
-              ~name=Language.Constructor.to_string(v),
+              ~name=Constructor.to_string(v),
               ~body_id,
             ),
           )
@@ -1324,11 +1324,7 @@ let decide =
         switch (Exp.ctr_name(x), x.term) {
         | (Some(v), _) =>
           basic(
-            AppExp.conaps(
-              ~name=Language.Constructor.to_string(v),
-              ~x_id,
-              ~arg_id,
-            ),
+            AppExp.conaps(~name=Constructor.to_string(v), ~x_id, ~arg_id),
           )
         | (None, LivelitName(_)) => basic(AppExp.livelitaps(~x_id, ~arg_id))
         | (None, _) => basic(AppExp.funaps(~x_id, ~arg_id))
@@ -1496,7 +1492,7 @@ let decide =
         let scrut_id = IdTagged.rep_id(scrut);
         get_message(CaseExp.case(~scrut_id));
       | Constructor(v, _) =>
-        get_message(TerminalExp.ctr(Language.Constructor.to_string(v)))
+        get_message(TerminalExp.ctr(Constructor.to_string(v)))
       | Module(_) => message_single(ModuleExp.single)
       | ModuleExp(_) => message_single(ModuleKeywordExp.single)
       | Projector(_, e) => get_message_exp(e.term)
@@ -1592,7 +1588,7 @@ let decide =
       | (None, None) => get_message(AppPat.funaps(~x_id, ~arg_id))
       };
     | Constructor(con, _) =>
-      get_message(TerminalPat.ctr(Language.Constructor.to_string(con)))
+      get_message(TerminalPat.ctr(Constructor.to_string(con)))
     | Asc(pat, typ) =>
       let pat_id = IdTagged.rep_id(pat);
       let typ_id = IdTagged.rep_id(typ);
@@ -1697,8 +1693,10 @@ let decide =
         };
       }
     | Var(c) when Info.typ_is_constructor_expected(typ_info) =>
-      get_message(SumTyp.sum_typ_nullary_constructor_defs(c))
-    | Var(v) => get_message(TerminalTyp.var(v))
+      get_message(
+        SumTyp.sum_typ_nullary_constructor_defs(TypVar.to_string(c)),
+      )
+    | Var(v) => get_message(TerminalTyp.var(TypVar.to_string(v)))
     | Sum(_) => get_message(SumTyp.labelled_sum_typs)
     | Unknown(Hole(Invalid(_))) => Prose("Not a type or type operator")
     | ProdProjection(_) => get_message(DotTyp.dot)
@@ -1740,7 +1738,7 @@ let decide =
     | Invalid(_) => Prose("Type names must begin with a capital letter")
     | EmptyHole => get_message(HoleTPat.empty_hole_tpats)
     | MultiHole(_) => get_message(HoleTPat.multi_hole_tpats)
-    | Var(v) => get_message(VarTPat.var_typ_pats(v))
+    | Var(v) => get_message(VarTPat.var_typ_pats(TypVar.to_string(v)))
     }
   | Some(InfoDrv({term, _})) =>
     let (syntax, msg) =

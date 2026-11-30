@@ -15,7 +15,7 @@ let rep_id: t => Id.t = IdTagged.rep_id;
 
 let fresh: term => t = IdTagged.fresh;
 
-let tyvar_of_utpat = ({term, _}: t): option(string) =>
+let tyvar_of_utpat = ({term, _}: t): option(TypVar.t) =>
   switch (term) {
   | Var(x) => Some(x)
   | Invalid(_)

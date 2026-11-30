@@ -417,10 +417,7 @@ let tests =
       ),
       menhir_only_test(
         "Constructor with a trailing emoji",
-        constructor(
-          Language.Constructor.of_literal("Foo\xf0\x9f\x98\x80"),
-          None,
-        ),
+        constructor(Constructor.of_literal("Foo\xf0\x9f\x98\x80"), None),
         "Foo\xf0\x9f\x98\x80",
       ),
       menhir_roundtrip_test(
@@ -472,42 +469,40 @@ let tests =
       ),
       menhir_only_test(
         "Constructor",
-        constructor(Language.Constructor.of_literal("A"), None),
+        constructor(Constructor.of_literal("A"), None),
         "A",
       ),
       menhir_only_test(
         "Constructor ascription",
-        asc(
-          constructor(Language.Constructor.of_literal("A"), None),
-          Typ.int(),
-        ),
+        asc(constructor(Constructor.of_literal("A"), None), Typ.int()),
         "A : Int",
       ),
       menhir_only_test(
         "Constructor of specific sum type",
-        constructor(
-          Language.Constructor.of_literal("A"),
-          Some(Some(Typ.int())),
-        ),
+        constructor(Constructor.of_literal("A"), Some(Some(Typ.int()))),
         "A ~ Int",
       ),
       // TODO Fix for the tests below
       menhir_only_test(
         "Constructor with Type Variable",
         constructor(
-          Language.Constructor.of_literal("A"),
-          Some(Some(Typ.var("T"))),
+          Constructor.of_literal("A"),
+          Some(Some(Typ.var(TypVar.of_literal("T")))),
         ),
         "A ~ T",
       ),
       full_parser_test(
         "Type Variable",
-        let_(Pat.asc(Pat.var("x"), Typ.var("T")), empty_hole(), var("x")),
+        let_(
+          Pat.asc(Pat.var("x"), Typ.var(TypVar.of_literal("T"))),
+          empty_hole(),
+          var("x"),
+        ),
         "let x : T = ? in x",
       ),
       full_parser_test(
         "Type Alias",
-        ty_alias(TPat.var("x"), Typ.int(), int(1)),
+        ty_alias(TPat.var(TypVar.of_literal("x")), Typ.int(), int(1)),
         "type x = Int in 1",
       ),
       full_parser_test(
@@ -601,17 +596,17 @@ let tests =
             Pat.var("x"),
             Typ.sum([
               Variant(
-                Language.Constructor.of_literal("A"),
+                Constructor.of_literal("A"),
                 ConstructorMap.empty_variant_ann,
                 None,
               ),
               Variant(
-                Language.Constructor.of_literal("B"),
+                Constructor.of_literal("B"),
                 ConstructorMap.empty_variant_ann,
                 None,
               ),
               Variant(
-                Language.Constructor.of_literal("C"),
+                Constructor.of_literal("C"),
                 ConstructorMap.empty_variant_ann,
                 Some(Typ.int()),
               ),
@@ -619,7 +614,7 @@ let tests =
           ),
           ap(
             Forward,
-            constructor(Language.Constructor.of_literal("C"), None),
+            constructor(Constructor.of_literal("C"), None),
             int(7),
           ),
           var("x"),

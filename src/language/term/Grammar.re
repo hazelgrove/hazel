@@ -135,7 +135,7 @@ and typ_term('a) =
   | Unknown(type_provenance('a))
   | Atom(Atom.cls)
   | DrvQuoteTy(DrvSort.t)
-  | Var(string)
+  | Var(TypVar.t)
   | List(typ_t('a))
   | Arrow(typ_t('a), typ_t('a))
   | Sum(
@@ -160,7 +160,7 @@ and tpat_term('a) =
   | Invalid(string)
   | EmptyHole
   | MultiHole(list(any_t('a)))
-  | Var(string)
+  | Var(TypVar.t)
 [@children.node]
 [@make "TPat"]
 and tpat_t('a) = Annotated.t(tpat_term('a), 'a)

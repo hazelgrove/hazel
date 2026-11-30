@@ -13,14 +13,26 @@ let meet_tests = (
         let t =
           Typ.meet(
             Builtins.ctx_init(Some(Int)),
-            Poly(Var("a") |> TPat.temp, Var("a") |> Typ.temp) |> Typ.temp,
-            Poly(Var("b") |> TPat.temp, Var("b") |> Typ.temp) |> Typ.temp,
+            Poly(
+              Var(TypVar.of_literal("a")) |> TPat.temp,
+              Var(TypVar.of_literal("a")) |> Typ.temp,
+            )
+            |> Typ.temp,
+            Poly(
+              Var(TypVar.of_literal("b")) |> TPat.temp,
+              Var(TypVar.of_literal("b")) |> Typ.temp,
+            )
+            |> Typ.temp,
           );
         check(
           option(testable(Fmt.using(Typ.show, Fmt.string), Typ.fast_equal)),
           "Type all alpha equivalent",
           Some(
-            Poly(Var("a") |> TPat.temp, Var("a") |> Typ.temp) |> Typ.temp,
+            Poly(
+              Var(TypVar.of_literal("a")) |> TPat.temp,
+              Var(TypVar.of_literal("a")) |> Typ.temp,
+            )
+            |> Typ.temp,
           ),
           t,
         );
@@ -172,8 +184,16 @@ let fast_equal_tests = (
           "Poly alpha equivalent",
           true,
           Typ.fast_equal(
-            Poly(Var("a") |> TPat.temp, Var("a") |> Typ.temp) |> Typ.temp,
-            Poly(Var("b") |> TPat.temp, Var("b") |> Typ.temp) |> Typ.temp,
+            Poly(
+              Var(TypVar.of_literal("a")) |> TPat.temp,
+              Var(TypVar.of_literal("a")) |> Typ.temp,
+            )
+            |> Typ.temp,
+            Poly(
+              Var(TypVar.of_literal("b")) |> TPat.temp,
+              Var(TypVar.of_literal("b")) |> Typ.temp,
+            )
+            |> Typ.temp,
           ),
         );
         check(
@@ -181,8 +201,16 @@ let fast_equal_tests = (
           "Poly non alpha equivalent",
           false,
           Equality.syntactic.typ(
-            Poly(Var("a") |> TPat.temp, Var("a") |> Typ.temp) |> Typ.temp,
-            Poly(Var("b") |> TPat.temp, Var("b") |> Typ.temp) |> Typ.temp,
+            Poly(
+              Var(TypVar.of_literal("a")) |> TPat.temp,
+              Var(TypVar.of_literal("a")) |> Typ.temp,
+            )
+            |> Typ.temp,
+            Poly(
+              Var(TypVar.of_literal("b")) |> TPat.temp,
+              Var(TypVar.of_literal("b")) |> Typ.temp,
+            )
+            |> Typ.temp,
           ),
         );
       },
@@ -300,7 +328,7 @@ let diff_tests = (
       () => {
         let int_typ = Typ.fresh(Atom(Atom.Int));
         let string_typ = Typ.fresh(Atom(Atom.String));
-        let var_a = Typ.fresh(Var("a"));
+        let var_a = Typ.fresh(Var(TypVar.of_literal("a")));
         let expected = [Typ.rep_id(string_typ)];
         check(
           list(testable_id),
@@ -317,8 +345,8 @@ let diff_tests = (
       "diff var different names",
       `Quick,
       () => {
-        let var1 = Typ.fresh(Var("x"));
-        let var2 = Typ.fresh(Var("y"));
+        let var1 = Typ.fresh(Var(TypVar.of_literal("x")));
+        let var2 = Typ.fresh(Var(TypVar.of_literal("y")));
         let expected = [Typ.rep_id(var2)];
         check(
           list(testable_id),
@@ -332,8 +360,8 @@ let diff_tests = (
       "Recursive types with same tpat and type",
       `Quick,
       () => {
-        let tpat_x = TPat.fresh(Var("x"));
-        let var_x = Typ.fresh(Var("x"));
+        let tpat_x = TPat.fresh(Var(TypVar.of_literal("x")));
+        let var_x = Typ.fresh(Var(TypVar.of_literal("x")));
         let rec1 = Typ.fresh(Rec(tpat_x, var_x));
         let rec2 = Typ.fresh(Rec(tpat_x, var_x));
         let expected = [];
@@ -350,9 +378,14 @@ let diff_tests = (
       `Quick,
       () => {
         let rec1 =
-          Typ.fresh(Rec(TPat.fresh(Var("x")), Typ.fresh(Var("x"))));
-        let tpat_y = TPat.fresh(Var("y"));
-        let var_y = Typ.fresh(Var("y"));
+          Typ.fresh(
+            Rec(
+              TPat.fresh(Var(TypVar.of_literal("x"))),
+              Typ.fresh(Var(TypVar.of_literal("x"))),
+            ),
+          );
+        let tpat_y = TPat.fresh(Var(TypVar.of_literal("y")));
+        let var_y = Typ.fresh(Var(TypVar.of_literal("y")));
         let rec2 = Typ.fresh(Rec(tpat_y, var_y));
 
         let expected = [
@@ -376,13 +409,13 @@ let diff_tests = (
           Ctx.extend_tvar(
             Ctx.empty,
             {
-              name: "MyList",
+              name: TypVar.of_literal("MyList"),
               id: Id.mk(),
               kind: Singleton(Typ.fresh(List(Typ.fresh(Atom(Atom.Int))))),
             },
           );
         let static_typ = Typ.fresh(List(Typ.fresh(Atom(Atom.Int))));
-        let dynamic_typ = Typ.fresh(Var("MyList"));
+        let dynamic_typ = Typ.fresh(Var(TypVar.of_literal("MyList")));
         check(
           list(testable_id),
           "alias on right expands to same type",
@@ -399,7 +432,7 @@ let diff_tests = (
           Ctx.extend_tvar(
             Ctx.empty,
             {
-              name: "Pair",
+              name: TypVar.of_literal("Pair"),
               id: Id.mk(),
               kind:
                 Singleton(
@@ -420,7 +453,7 @@ let diff_tests = (
               Unlabeled(string_typ),
             ]),
           );
-        let dynamic_typ = Typ.fresh(Var("Pair"));
+        let dynamic_typ = Typ.fresh(Var(TypVar.of_literal("Pair")));
         /* The Bool in Pair's expansion differs from String, so the alias
            differs -- but it prints as the single token `Pair`, so the ids
            are that node's, not the expansion's, which appear nowhere. */
@@ -444,7 +477,10 @@ let diff_tests = (
           list(testable_id),
           "parens around a replaced node are marked with it",
           [Typ.rep_id(dynamic_typ), Typ.rep_id(int_typ)],
-          Typ.diff(Typ.fresh(Parens(Typ.fresh(Var("a")))), dynamic_typ),
+          Typ.diff(
+            Typ.fresh(Parens(Typ.fresh(Var(TypVar.of_literal("a"))))),
+            dynamic_typ,
+          ),
         );
       },
     ),
@@ -455,8 +491,8 @@ let diff_tests = (
         /* `type A = B in type B = A` -- neither side is self-referential, so
            TyAlias wraps neither in a Rec, and nothing but expanded_aliases
            stops diff following the chain forever. */
-        let a_body = Typ.fresh(Var("B"));
-        let b_body = Typ.fresh(Var("A"));
+        let a_body = Typ.fresh(Var(TypVar.of_literal("B")));
+        let b_body = Typ.fresh(Var(TypVar.of_literal("A")));
         let extend = (ctx, name, kind) =>
           Ctx.extend_tvar(
             ctx,
@@ -468,16 +504,16 @@ let diff_tests = (
           );
         let ctx =
           Ctx.empty
-          |> extend(_, "A", Singleton(a_body))
-          |> extend(_, "B", Singleton(b_body));
+          |> extend(_, TypVar.of_literal("A"), Singleton(a_body))
+          |> extend(_, TypVar.of_literal("B"), Singleton(b_body));
         let int_typ = Typ.fresh(Atom(Atom.Int));
         check(
           list(testable_id),
           "an unexpandable alias on the left marks the whole right side",
           [Typ.rep_id(int_typ)],
-          Typ.diff(~ctx, Typ.fresh(Var("A")), int_typ),
+          Typ.diff(~ctx, Typ.fresh(Var(TypVar.of_literal("A"))), int_typ),
         );
-        let var_a = Typ.fresh(Var("A"));
+        let var_a = Typ.fresh(Var(TypVar.of_literal("A")));
         check(
           list(testable_id),
           "on the right, the alias token's own id",
@@ -505,20 +541,28 @@ let diff_tests = (
           Ctx.empty
           |> extend(
                _,
-               "A",
-               Singleton(Typ.fresh(Parens(Typ.fresh(Var("B"))))),
+               TypVar.of_literal("A"),
+               Singleton(
+                 Typ.fresh(
+                   Parens(Typ.fresh(Var(TypVar.of_literal("B")))),
+                 ),
+               ),
              )
           |> extend(
                _,
-               "B",
-               Singleton(Typ.fresh(Parens(Typ.fresh(Var("A"))))),
+               TypVar.of_literal("B"),
+               Singleton(
+                 Typ.fresh(
+                   Parens(Typ.fresh(Var(TypVar.of_literal("A")))),
+                 ),
+               ),
              );
         let int_typ = Typ.fresh(Atom(Atom.Int));
         check(
           list(testable_id),
           "an unexpandable alias on the left marks the whole right side",
           [Typ.rep_id(int_typ)],
-          Typ.diff(~ctx, Typ.fresh(Var("A")), int_typ),
+          Typ.diff(~ctx, Typ.fresh(Var(TypVar.of_literal("A"))), int_typ),
         );
       },
     ),
@@ -531,12 +575,12 @@ let diff_tests = (
           Typ.fresh(
             Sum([
               ConstructorMap.Variant(
-                Language.Constructor.of_literal("None"),
+                Constructor.of_literal("None"),
                 ann,
                 None,
               ),
               ConstructorMap.Variant(
-                Language.Constructor.of_literal("Some"),
+                Constructor.of_literal("Some"),
                 ann,
                 Some(Typ.fresh(Atom(Atom.Int))),
               ),
@@ -547,7 +591,7 @@ let diff_tests = (
           Typ.fresh(
             Sum([
               ConstructorMap.Variant(
-                Language.Constructor.of_literal("Some"),
+                Constructor.of_literal("Some"),
                 ann,
                 Some(some_int),
               ),
@@ -572,23 +616,15 @@ let diff_tests = (
         let static_typ =
           Typ.fresh(
             Sum([
-              ConstructorMap.Variant(
-                Language.Constructor.of_literal("A"),
-                ann,
-                None,
-              ),
+              ConstructorMap.Variant(Constructor.of_literal("A"), ann, None),
             ]),
           );
         let dynamic_typ =
           Typ.fresh(
             Sum([
+              ConstructorMap.Variant(Constructor.of_literal("A"), ann, None),
               ConstructorMap.Variant(
-                Language.Constructor.of_literal("A"),
-                ann,
-                None,
-              ),
-              ConstructorMap.Variant(
-                Language.Constructor.of_literal("B"),
+                Constructor.of_literal("B"),
                 ann_with_id,
                 None,
               ),
@@ -612,31 +648,15 @@ let diff_tests = (
         let static_typ =
           Typ.fresh(
             Sum([
-              ConstructorMap.Variant(
-                Language.Constructor.of_literal("A"),
-                ann,
-                None,
-              ),
-              ConstructorMap.Variant(
-                Language.Constructor.of_literal("B"),
-                ann,
-                None,
-              ),
+              ConstructorMap.Variant(Constructor.of_literal("A"), ann, None),
+              ConstructorMap.Variant(Constructor.of_literal("B"), ann, None),
             ]),
           );
         let dynamic_typ =
           Typ.fresh(
             Sum([
-              ConstructorMap.Variant(
-                Language.Constructor.of_literal("A"),
-                ann,
-                None,
-              ),
-              ConstructorMap.Variant(
-                Language.Constructor.of_literal("B"),
-                ann,
-                None,
-              ),
+              ConstructorMap.Variant(Constructor.of_literal("A"), ann, None),
+              ConstructorMap.Variant(Constructor.of_literal("B"), ann, None),
             ]),
           );
         check(
@@ -664,7 +684,12 @@ let meet_rec_binder_tests = {
   let binder_capture_cases = {
     let ctx =
       List.fold_left(["x", "b"], ~init=ctx, ~f=(ctx, name) =>
-        Ctx.extend_alias(ctx, name, Id.invalid, F.Typ.int())
+        Ctx.extend_alias(
+          ctx,
+          TypVar.of_literal(name),
+          Id.invalid,
+          F.Typ.int(),
+        )
       );
     let consistent = (name, ty1, ty2, expected) =>
       test_case(name, `Quick, () =>
@@ -681,40 +706,48 @@ let meet_rec_binder_tests = {
     [
       consistent(
         "a name free beside a hole binder is not the other's bound variable",
-        rec_("x", x => F.Typ.prod([x, F.Typ.int()])),
-        hole_rec(F.Typ.prod([F.Typ.var("x"), F.Typ.int()])),
+        rec_(TypVar.of_literal("x"), x => F.Typ.prod([x, F.Typ.int()])),
+        hole_rec(
+          F.Typ.prod([F.Typ.var(TypVar.of_literal("x")), F.Typ.int()]),
+        ),
         false,
       ),
       consistent(
         "renaming to the other binder captures no free name",
-        rec_("b", b => F.Typ.prod([b, b])),
-        rec_("a", a => F.Typ.prod([a, F.Typ.var("b")])),
+        rec_(TypVar.of_literal("b"), b => F.Typ.prod([b, b])),
+        rec_(TypVar.of_literal("a"), a =>
+          F.Typ.prod([a, F.Typ.var(TypVar.of_literal("b"))])
+        ),
         false,
       ),
       consistent(
         "a free name meets what it stands for",
-        rec_("b", b => F.Typ.prod([b, F.Typ.int()])),
-        rec_("a", a => F.Typ.prod([a, F.Typ.var("b")])),
+        rec_(TypVar.of_literal("b"), b => F.Typ.prod([b, F.Typ.int()])),
+        rec_(TypVar.of_literal("a"), a =>
+          F.Typ.prod([a, F.Typ.var(TypVar.of_literal("b"))])
+        ),
         true,
       ),
       consistent(
         "a polymorphic identity is not a function returning a free name",
-        poly("b", b => F.Typ.arrow(b, b)),
-        poly("a", a => F.Typ.arrow(a, F.Typ.var("b"))),
+        poly(TypVar.of_literal("b"), b => F.Typ.arrow(b, b)),
+        poly(TypVar.of_literal("a"), a =>
+          F.Typ.arrow(a, F.Typ.var(TypVar.of_literal("b")))
+        ),
         false,
       ),
       consistent(
         "a name free beside a hole type binder is not the other's bound variable",
-        poly("x", x => F.Typ.prod([x, F.Typ.int()])),
+        poly(TypVar.of_literal("x"), x => F.Typ.prod([x, F.Typ.int()])),
         F.Typ.poly(
           F.TPat.empty_hole(),
-          F.Typ.prod([F.Typ.var("x"), F.Typ.int()]),
+          F.Typ.prod([F.Typ.var(TypVar.of_literal("x")), F.Typ.int()]),
         ),
         false,
       ),
       consistent(
         "a polymorphic type meets a hole type binder over an unknown body",
-        poly("a", a => F.Typ.arrow(a, a)),
+        poly(TypVar.of_literal("a"), a => F.Typ.arrow(a, a)),
         F.Typ.poly(F.TPat.empty_hole(), F.Typ.unknown(Internal)),
         true,
       ),
@@ -725,14 +758,18 @@ let meet_rec_binder_tests = {
     [
       case(
         "differently named binders are the same variable",
-        rec_("a", a => F.Typ.prod([a, F.Typ.int()])),
-        rec_("b", b => F.Typ.prod([b, F.Typ.int()])),
-        Some(rec_("a", a => F.Typ.prod([a, F.Typ.int()]))),
+        rec_(TypVar.of_literal("a"), a => F.Typ.prod([a, F.Typ.int()])),
+        rec_(TypVar.of_literal("b"), b => F.Typ.prod([b, F.Typ.int()])),
+        Some(
+          rec_(TypVar.of_literal("a"), a => F.Typ.prod([a, F.Typ.int()])),
+        ),
       ),
       case(
         "a recursive occurrence is not a hole",
-        rec_("a", a => F.Typ.prod([a, F.Typ.int()])),
-        rec_("b", _ => F.Typ.prod([F.Typ.bool(), F.Typ.int()])),
+        rec_(TypVar.of_literal("a"), a => F.Typ.prod([a, F.Typ.int()])),
+        rec_(TypVar.of_literal("b"), _ =>
+          F.Typ.prod([F.Typ.bool(), F.Typ.int()])
+        ),
         None,
       ),
     ]
@@ -763,34 +800,43 @@ let recursive_def_tests = {
     [
       case(
         "a definition not mentioning the alias is plain",
-        "T",
+        TypVar.of_literal("T"),
         int_and(F.Typ.int()),
         Typ.Plain,
       ),
       case(
         "a definition mentioning the alias is recursive, as written",
-        "T",
-        int_and(F.Typ.var("T")),
+        TypVar.of_literal("T"),
+        int_and(F.Typ.var(TypVar.of_literal("T"))),
         Typ.Recursive(
-          F.Typ.rec_(F.TPat.var("T"), int_and(F.Typ.var("T"))),
+          F.Typ.rec_(
+            F.TPat.var(TypVar.of_literal("T")),
+            int_and(F.Typ.var(TypVar.of_literal("T"))),
+          ),
         ),
       ),
       case(
         "a definition mentioning the alias only through a projection is recursive, as written",
-        "M",
+        TypVar.of_literal("M"),
         F.Typ.prod_entries([
           F.Typ.labeled(
             "T",
-            F.Typ.prod_projection(F.Typ.var("M"), F.Label.label("T")),
+            F.Typ.prod_projection(
+              F.Typ.var(TypVar.of_literal("M")),
+              F.Label.label("T"),
+            ),
           ),
         ]),
         Typ.Recursive(
           F.Typ.rec_(
-            F.TPat.var("M"),
+            F.TPat.var(TypVar.of_literal("M")),
             F.Typ.prod_entries([
               F.Typ.labeled(
                 "T",
-                F.Typ.prod_projection(F.Typ.var("M"), F.Label.label("T")),
+                F.Typ.prod_projection(
+                  F.Typ.var(TypVar.of_literal("M")),
+                  F.Label.label("T"),
+                ),
               ),
             ]),
           ),
@@ -798,15 +844,25 @@ let recursive_def_tests = {
       ),
       case(
         "the alias alone is the non-contractive recursive type",
-        "T",
-        F.Typ.var("T"),
-        Typ.Recursive(F.Typ.rec_(F.TPat.var("T"), F.Typ.var("T"))),
+        TypVar.of_literal("T"),
+        F.Typ.var(TypVar.of_literal("T")),
+        Typ.Recursive(
+          F.Typ.rec_(
+            F.TPat.var(TypVar.of_literal("T")),
+            F.Typ.var(TypVar.of_literal("T")),
+          ),
+        ),
       ),
       case(
         "the alias in parentheses is the non-contractive recursive type",
-        "T",
-        F.Typ.parens(F.Typ.var("T")),
-        Typ.Recursive(F.Typ.rec_(F.TPat.var("T"), F.Typ.var("T"))),
+        TypVar.of_literal("T"),
+        F.Typ.parens(F.Typ.var(TypVar.of_literal("T"))),
+        Typ.Recursive(
+          F.Typ.rec_(
+            F.TPat.var(TypVar.of_literal("T")),
+            F.Typ.var(TypVar.of_literal("T")),
+          ),
+        ),
       ),
     ],
   );
@@ -814,9 +870,13 @@ let recursive_def_tests = {
 
 let unroll_tests = {
   module F = IdTagged.FreshGrammar;
-  let x = F.TPat.var("x");
-  let y = F.TPat.var("y");
-  let int_list = F.Typ.rec_(x, F.Typ.prod([F.Typ.int(), F.Typ.var("x")]));
+  let x = F.TPat.var(TypVar.of_literal("x"));
+  let y = F.TPat.var(TypVar.of_literal("y"));
+  let int_list =
+    F.Typ.rec_(
+      x,
+      F.Typ.prod([F.Typ.int(), F.Typ.var(TypVar.of_literal("x"))]),
+    );
   let case = (name, expected, ty) =>
     test_case(name, `Quick, () =>
       check(option(typ), name, expected, Typ.unroll(ty))
@@ -832,22 +892,28 @@ let unroll_tests = {
       case(
         "a self-loop has no unrolling",
         None,
-        F.Typ.rec_(x, F.Typ.var("x")),
+        F.Typ.rec_(x, F.Typ.var(TypVar.of_literal("x"))),
       ),
       case(
         "binders around a self-loop have no unrolling",
         None,
-        F.Typ.rec_(x, F.Typ.rec_(y, F.Typ.var("x"))),
+        F.Typ.rec_(x, F.Typ.rec_(y, F.Typ.var(TypVar.of_literal("x")))),
       ),
       case(
         "a self-loop in parentheses has no unrolling",
         None,
-        F.Typ.rec_(x, F.Typ.parens(F.Typ.var("x"))),
+        F.Typ.rec_(x, F.Typ.parens(F.Typ.var(TypVar.of_literal("x")))),
       ),
       case(
         "a self-loop under a binder with a hole has no unrolling",
         None,
-        F.Typ.rec_(x, F.Typ.rec_(F.TPat.empty_hole(), F.Typ.var("x"))),
+        F.Typ.rec_(
+          x,
+          F.Typ.rec_(
+            F.TPat.empty_hole(),
+            F.Typ.var(TypVar.of_literal("x")),
+          ),
+        ),
       ),
       case(
         "a self-loop under a projector has no unrolling",
@@ -859,20 +925,33 @@ let unroll_tests = {
               kind: Fold,
               model: "",
             },
-            F.Typ.var("x"),
+            F.Typ.var(TypVar.of_literal("x")),
           ),
         ),
       ),
       {
         let inner =
-          F.Typ.rec_(y, F.Typ.prod([F.Typ.var("x"), F.Typ.var("y")]));
-        let outer = F.Typ.rec_(x, F.Typ.prod([F.Typ.var("x"), inner]));
+          F.Typ.rec_(
+            y,
+            F.Typ.prod([
+              F.Typ.var(TypVar.of_literal("x")),
+              F.Typ.var(TypVar.of_literal("y")),
+            ]),
+          );
+        let outer =
+          F.Typ.rec_(
+            x,
+            F.Typ.prod([F.Typ.var(TypVar.of_literal("x")), inner]),
+          );
         case(
           "nested binders unroll to the first non-Rec head",
           Some(
             F.Typ.prod([
               outer,
-              F.Typ.rec_(y, F.Typ.prod([outer, F.Typ.var("y")])),
+              F.Typ.rec_(
+                y,
+                F.Typ.prod([outer, F.Typ.var(TypVar.of_literal("y"))]),
+              ),
             ]),
           ),
           F.Typ.rec_(x, inner),
@@ -885,7 +964,7 @@ let unroll_tests = {
           x,
           F.Typ.rec_(
             F.TPat.empty_hole(),
-            F.Typ.prod([F.Typ.int(), F.Typ.var("x")]),
+            F.Typ.prod([F.Typ.int(), F.Typ.var(TypVar.of_literal("x"))]),
           ),
         ),
       ),
@@ -901,11 +980,18 @@ let unroll_tests = {
 let meet_rec_tests = {
   module F = IdTagged.FreshGrammar;
   let ctx = Builtins.ctx_init(None);
-  let t = F.TPat.var("T");
+  let t = F.TPat.var(TypVar.of_literal("T"));
   let unknown = () => F.Typ.unknown(Internal);
-  let rec_prod = F.Typ.rec_(t, F.Typ.prod([F.Typ.var("T"), F.Typ.int()]));
+  let rec_prod =
+    F.Typ.rec_(
+      t,
+      F.Typ.prod([F.Typ.var(TypVar.of_literal("T")), F.Typ.int()]),
+    );
   let rec_prod_with_unknown =
-    F.Typ.rec_(t, F.Typ.prod([unknown(), F.Typ.var("T")]));
+    F.Typ.rec_(
+      t,
+      F.Typ.prod([unknown(), F.Typ.var(TypVar.of_literal("T"))]),
+    );
   let case = (name, ctx, ty1, ty2, expected) =>
     test_case(name, `Quick, () =>
       check(option(typ), name, expected, Typ.meet(ctx, ty1, ty2))
@@ -944,16 +1030,19 @@ let meet_rec_tests = {
       case(
         "a self-loop meets nothing",
         ctx,
-        F.Typ.rec_(F.TPat.var("x"), F.Typ.var("x")),
+        F.Typ.rec_(
+          F.TPat.var(TypVar.of_literal("x")),
+          F.Typ.var(TypVar.of_literal("x")),
+        ),
         F.Typ.int(),
         None,
       ),
       case(
         "through the alias name",
-        Ctx.extend_alias(ctx, "T", Id.invalid, rec_prod),
-        F.Typ.var("T"),
+        Ctx.extend_alias(ctx, TypVar.of_literal("T"), Id.invalid, rec_prod),
+        F.Typ.var(TypVar.of_literal("T")),
         F.Typ.prod([unknown(), F.Typ.int()]),
-        Some(F.Typ.var("T")),
+        Some(F.Typ.var(TypVar.of_literal("T"))),
       ),
     ],
   );
@@ -964,12 +1053,15 @@ let meet_rec_tests = {
 let meet_out_of_phase_tests = {
   module F = IdTagged.FreshGrammar;
   let ctx = Builtins.ctx_init(None);
-  let b = F.TPat.var("b");
+  let b = F.TPat.var(TypVar.of_literal("b"));
   /* rec b -> Int -> Int -> b */
   let two_step =
     F.Typ.rec_(
       b,
-      F.Typ.arrow(F.Typ.int(), F.Typ.arrow(F.Typ.int(), F.Typ.var("b"))),
+      F.Typ.arrow(
+        F.Typ.int(),
+        F.Typ.arrow(F.Typ.int(), F.Typ.var(TypVar.of_literal("b"))),
+      ),
     );
   let consistent = (name, ty1, ty2, expected) =>
     test_case(name, `Quick, () =>

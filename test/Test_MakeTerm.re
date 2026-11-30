@@ -69,7 +69,11 @@ let tests =
       ),
       test_case("Type Alias", `Quick, () =>
         exp_check(
-          ty_alias(TPat.var("x"), Typ.int(), int(1)),
+          ty_alias(
+            TPat.var(Language.TypVar.of_literal("x")),
+            Typ.int(),
+            int(1),
+          ),
           "type x = Int in 1",
         )
       ),
@@ -82,7 +86,7 @@ let tests =
         =>
           exp_check(
             ty_alias(
-              TPat.var("A2"),
+              TPat.var(Language.TypVar.of_literal("A2")),
               Typ.(
                 sum([
                   Variant(
@@ -236,7 +240,7 @@ let tests =
       test_case("Quoted label in type", `Quick, () =>
         exp_check(
           ty_alias(
-            TPat.var("t"),
+            TPat.var(Language.TypVar.of_literal("t")),
             Typ.(prod_entries([labeled("a", Typ.int())])),
             empty_hole(),
           ),
@@ -341,7 +345,10 @@ let tests =
       test_case("Module with type alias", `Quick, () =>
         exp_check(
           module_([
-            Mod.mod_type(TPat.var("T"), Typ.int()),
+            Mod.mod_type(
+              TPat.var(Language.TypVar.of_literal("T")),
+              Typ.int(),
+            ),
             Mod.mod_let(Pat.var("x"), int(1)),
           ]),
           {|{ type T = Int; let x = 1 }|},

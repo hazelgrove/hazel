@@ -1620,7 +1620,7 @@ and uexp_to_info_map =
         MatchedTyp.poly_pair_tolerant(ctx, ana);
       let (mode_body, ctx_body) =
         switch (TPat.tyvar_of_utpat(utpat)) {
-        | Some(name) when !Ctx.is_base_typ(name) =>
+        | Some(name) when !Ctx.is_base_typ(TypVar.to_string(name)) =>
           let mode_body = {
             switch (name_expected_opt) {
             | Some(name_expected) =>
@@ -1801,7 +1801,11 @@ and uexp_to_info_map =
       let p_ana_ctx =
         switch (module_items) {
         | Some(items) =>
-          switch (ModuleHelpers.single_bound_var(p)) {
+          /* A module's name, here a variable, also names its type exports */
+          switch (
+            ModuleHelpers.single_bound_var(p)
+            |> Option.bind(~f=TypVar.of_string)
+          ) {
           | Some(name) =>
             let exports_ty =
               ModuleHelpers.collect_type_exports(ctx, items)
@@ -1815,7 +1819,11 @@ and uexp_to_info_map =
           }
         | None =>
           /* Phase 1b: variable aliasing — propagate TVarEntry from RHS */
-          switch (ModuleHelpers.single_bound_var(p), def_rhs_var) {
+          switch (
+            ModuleHelpers.single_bound_var(p)
+            |> Option.bind(~f=TypVar.of_string),
+            def_rhs_var |> Option.bind(~f=TypVar.of_string),
+          ) {
           | (Some(name), Some(rhs)) =>
             switch (Ctx.lookup_tvar(ctx, rhs)) {
             | Some(Singleton(exports_ty)) =>
@@ -2222,7 +2230,7 @@ and uexp_to_info_map =
       let utyp_desugared = Typ.desugar_sig(ctx, utyp);
       let alias =
         switch (typat.term) {
-        | Var(name) when !Ctx.is_base_typ(name) =>
+        | Var(name) when !Ctx.is_base_typ(TypVar.to_string(name)) =>
           Some((name, Typ.recursive_def(name, utyp_desugared)))
         | Var(_)
         | Invalid(_)
@@ -3243,7 +3251,7 @@ and utyp_to_info_map =
     | (_, Unknown(Hole(MultiHole(_tms)))) => err(TypParseFailure)
     | (VariantExpected(uniqueness, sum_ty), Var(name))
     | (ConstructorExpected(uniqueness, sum_ty), Var(name)) =>
-      switch (Constructor.of_string(name), uniqueness) {
+      switch (Constructor.of_string(TypVar.to_string(name)), uniqueness) {
       | (None, _) => err(TypWantConstructorFoundType(utyp))
       | (Some(c), Unique) => ok(Message.Variant(c, sum_ty))
       | (Some(c), Duplicate) => err(TypDuplicateConstructor(c))
@@ -3504,11 +3512,11 @@ and utpat_to_info_map =
       (utpat: TPat.t): (list(Mark.t), option(Message.ok_tpat)) =>
     switch (utpat.term) {
     | EmptyHole => ([], Some(Message.Empty))
-    | Var(name) when Ctx.is_base_typ(name) => (
+    | Var(name) when Ctx.is_base_typ(TypVar.to_string(name)) => (
         [TPatShadowsType(name, BaseTyp)],
         None,
       )
-    | Var(name) => ([], Some(Message.Var(name)))
+    | Var(name) => ([], Some(Message.Var(TypVar.to_string(name))))
     | Invalid(_) => ([TPatNotAVar(NotCapitalized)], None)
     | MultiHole(_) => ([TPatNotAVar(Other)], None)
     };
@@ -3559,7 +3567,7 @@ and variant_to_info_map =
           ty_sum,
         ),
         {
-          term: Var(Constructor.to_string(ctr)),
+          term: Var(TypVar.of_constructor(ctr)),
           annotation: IdTagged.IdTag.mk_internal(ann.ids),
         },
         m,

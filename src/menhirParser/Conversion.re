@@ -499,6 +499,11 @@ and Typ: {
   let of_core: IndicatedG.typ => AST.typ;
 } = {
   open IndicatedG.Typ;
+  let typ_var = (s: string): IndicatedG.typ =>
+    switch (Language.TypVar.of_string(s)) {
+    | Some(x) => var(x)
+    | None => unknown(Hole(Invalid(s)))
+    };
   let rec of_menhir_ast = (typ: AST.typ): IndicatedG.typ => {
     switch (typ) {
     | InvalidTyp(s) => unknown(Hole(Invalid(s)))
@@ -514,7 +519,7 @@ and Typ: {
       | Internal => unknown(Internal)
       | EmptyHole => unknown(Hole(EmptyHole))
       }
-    | TypVar(s) => var(s)
+    | TypVar(s) => typ_var(s)
     | ParenTyp(t) => parens(of_menhir_ast(t))
     | TupleType([]) => prod([])
     | TupleType([TupLabelType(_) as tl]) =>
@@ -546,7 +551,7 @@ and Typ: {
                     ConstructorMap.mk_variant_ann(~ids=[Id.mk()], ()),
                     Option.map(~f=of_menhir_ast, typ),
                   )
-                | None => BadEntry(var(name))
+                | None => BadEntry(typ_var(name))
                 }
               | BadEntry(typ) => BadEntry(of_menhir_ast(typ))
               },
@@ -599,7 +604,7 @@ and Typ: {
     | Atom(String) => StringType
     | Atom(Bool) => BoolType
     | Atom(Nat) => NatType
-    | Var(x) => TypVar(x)
+    | Var(x) => TypVar(Language.TypVar.to_string(x))
     | Prod(ts) => TupleType(List.map(~f=entry_of_core, ts))
     | List(t) => ArrayType(of_core(t))
     | Arrow(t1, t2) => ArrowType(of_core(t1), of_core(t2))
@@ -662,14 +667,18 @@ and TPat: {
     switch (tpat) {
     | InvalidTPat(s) => invalid(s)
     | EmptyHoleTPat => empty_hole()
-    | VarTPat(s) => var(s)
+    | VarTPat(s) =>
+      switch (Language.TypVar.of_string(s)) {
+      | Some(x) => var(x)
+      | None => invalid(s)
+      }
     };
   };
 
   let of_core = (tpat: IndicatedG.tpat): AST.tpat => {
     switch (tpat.term) {
     | EmptyHole => EmptyHoleTPat
-    | Var(x) => VarTPat(x)
+    | Var(x) => VarTPat(Language.TypVar.to_string(x))
     | Invalid(i) => InvalidTPat(i)
     | MultiHole(_) => raise(Failure("MultiHole not supported"))
     };

@@ -31,7 +31,7 @@ type ctr_entry = {
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type tvar_entry = {
-  name: string,
+  name: TypVar.t,
   id: Id.t,
   kind,
 };
@@ -66,7 +66,7 @@ let extend = (ctx: t, entry): t => {
 let extend_tvar = (ctx: t, tvar_entry: tvar_entry): t =>
   extend(ctx, TVarEntry(tvar_entry));
 
-let extend_alias = (ctx: t, name: string, id: Id.t, ty: TermBase.Typ.t): t =>
+let extend_alias = (ctx: t, name: TypVar.t, id: Id.t, ty: TermBase.Typ.t): t =>
   extend_tvar(
     ctx,
     {
@@ -90,20 +90,20 @@ let extend_dummy_tvar = (ctx: t, tvar: TPat.t) =>
   | None => ctx
   };
 
-let lookup_tvar = (ctx: t, name: string): option(kind) =>
+let lookup_tvar = (ctx: t, name: TypVar.t): option(kind) =>
   List.find_map(
     ~f=
       fun
-      | TVarEntry(v) when String.equal(v.name, name) => Some(v.kind)
+      | TVarEntry(v) when TypVar.equal(v.name, name) => Some(v.kind)
       | _ => None,
     ctx.entries,
   );
 
-let lookup_tvar_id = (ctx: t, name: string): option(Id.t) =>
+let lookup_tvar_id = (ctx: t, name: TypVar.t): option(Id.t) =>
   List.find_map(
     ~f=
       fun
-      | TVarEntry(v) when String.equal(v.name, name) => Some(v.id)
+      | TVarEntry(v) when TypVar.equal(v.name, name) => Some(v.id)
       | _ => None,
     ctx.entries,
   );
@@ -163,31 +163,32 @@ let lookup_ctr = (ctx: t, name: Constructor.t): option(ctr_entry) =>
     ctx.entries,
   );
 
-let is_alias = (ctx: t, name: string): bool =>
+let is_alias = (ctx: t, name: TypVar.t): bool =>
   switch (lookup_tvar(ctx, name)) {
   | Some(Singleton(_)) => true
   | Some(Abstract)
   | None => false
   };
 
-let is_abstract = (ctx: t, name: string): bool =>
+let is_abstract = (ctx: t, name: TypVar.t): bool =>
   switch (lookup_tvar(ctx, name)) {
   | Some(Abstract) => true
   | Some(Singleton(_))
   | None => false
   };
 
-let lookup_alias = (ctx: t, name: string): option(TermBase.Typ.t) =>
+let lookup_alias = (ctx: t, name: TypVar.t): option(TermBase.Typ.t) =>
   switch (lookup_tvar(ctx, name)) {
   | Some(Singleton(ty)) => Some(ty)
   | Some(Abstract) => None
   | None =>
     Some(
-      (Unknown(Hole(Invalid(name))): TermBase.Typ.term) |> IdTagged.fresh,
+      (Unknown(Hole(Invalid(TypVar.to_string(name)))): TermBase.Typ.term)
+      |> IdTagged.fresh,
     )
   };
 
-let add_ctrs = (ctx: t, name: string, ctrs: TermBase.Typ.sum_map): t => {
+let add_ctrs = (ctx: t, name: TypVar.t, ctrs: TermBase.Typ.sum_map): t => {
   ...ctx,
   entries:
     List.filter_map(
@@ -277,14 +278,15 @@ let filter_shadowed = (ctx: t): t => {
                  ? (ctx, term_set, typ_set)
                  : ([entry, ...ctx], VarSet.add(name, term_set), typ_set)
              | ConstructorEntry({name, _}) =>
-               let name = (name :> string);
+               let name = Constructor.to_string(name);
                VarSet.mem(name, term_set)
                  ? (ctx, term_set, typ_set)
                  : ([entry, ...ctx], VarSet.add(name, term_set), typ_set);
              | TVarEntry({name, _}) =>
+               let name = TypVar.to_string(name);
                VarSet.mem(name, typ_set)
                  ? (ctx, term_set, typ_set)
-                 : ([entry, ...ctx], term_set, VarSet.add(name, typ_set))
+                 : ([entry, ...ctx], term_set, VarSet.add(name, typ_set));
              | LivelitEntry({name, _}) =>
                VarSet.mem(name, term_set)
                  ? (ctx, term_set, typ_set)
@@ -305,19 +307,14 @@ let filter_stepper_filter_variables = (ctx: t): t => {
            (ctx, entry) => {
              switch (entry) {
              | VarEntry({name, _})
-             | LivelitEntry({name, _})
+             | LivelitEntry({name, _}) =>
+               String.is_prefix(name, ~prefix="$") ? ctx : [entry, ...ctx]
              | TVarEntry({name, _}) =>
-               if (String.is_prefix(name, ~prefix="$")) {
-                 ctx;
-               } else {
-                 [entry, ...ctx];
-               }
+               String.is_prefix(TypVar.to_string(name), ~prefix="$")
+                 ? ctx : [entry, ...ctx]
              | ConstructorEntry({name, _}) =>
-               if (String.is_prefix((name :> string), ~prefix="$")) {
-                 ctx;
-               } else {
-                 [entry, ...ctx];
-               }
+               String.is_prefix(Constructor.to_string(name), ~prefix="$")
+                 ? ctx : [entry, ...ctx]
              }
            },
          ~init=[],

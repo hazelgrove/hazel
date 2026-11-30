@@ -137,13 +137,9 @@ let ann = ConstructorMap.empty_variant_ann;
 let mk_sum_none_some_unknown = () =>
   Typ.fresh(
     Sum([
+      ConstructorMap.Variant(Constructor.of_literal("None"), ann, None),
       ConstructorMap.Variant(
-        Language.Constructor.of_literal("None"),
-        ann,
-        None,
-      ),
-      ConstructorMap.Variant(
-        Language.Constructor.of_literal("Some"),
+        Constructor.of_literal("Some"),
         ann,
         Some(Typ.fresh(Unknown(Internal))),
       ),
@@ -153,13 +149,9 @@ let mk_sum_none_some_unknown = () =>
 let mk_sum_none_some_int = () =>
   Typ.fresh(
     Sum([
+      ConstructorMap.Variant(Constructor.of_literal("None"), ann, None),
       ConstructorMap.Variant(
-        Language.Constructor.of_literal("None"),
-        ann,
-        None,
-      ),
-      ConstructorMap.Variant(
-        Language.Constructor.of_literal("Some"),
+        Constructor.of_literal("Some"),
         ann,
         Some(Typ.fresh(Atom(Atom.Int))),
       ),
@@ -251,7 +243,7 @@ let alias_exact_match_test =
         Ctx.extend_tvar(
           Ctx.empty,
           {
-            name: "MyList",
+            name: TypVar.of_literal("MyList"),
             id: Id.mk(),
             kind: Singleton(typ("[Int]")),
           },
@@ -270,7 +262,7 @@ let alias_partial_diff_test =
         Ctx.extend_tvar(
           Ctx.empty,
           {
-            name: "Pair",
+            name: TypVar.of_literal("Pair"),
             id: Id.mk(),
             kind: Singleton(typ("(Int, ?)")),
           },
@@ -297,7 +289,7 @@ let sum_missing_constructor_test =
           Typ.fresh(
             Sum([
               ConstructorMap.Variant(
-                Language.Constructor.of_literal("Some"),
+                Constructor.of_literal("Some"),
                 ann,
                 Some(Typ.fresh(Atom(Atom.Int))),
               ),
@@ -318,7 +310,7 @@ let alias_on_dynamic_side_test =
         Ctx.extend_tvar(
           Ctx.empty,
           {
-            name: "MyList",
+            name: TypVar.of_literal("MyList"),
             id: Id.mk(),
             kind: Singleton(typ("[Int]")),
           },

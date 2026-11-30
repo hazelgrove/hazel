@@ -125,7 +125,7 @@ let tests = (
                   Typ.(
                     sum([
                       Variant(
-                        Language.Constructor.of_literal("Jg"),
+                        Constructor.of_literal("Jg"),
                         ConstructorMap.empty_variant_ann,
                         None,
                       ),
@@ -216,15 +216,11 @@ let tests = (
               var("x"),
               [
                 (
-                  Pat.(
-                    constructor(Language.Constructor.of_literal("A"), None)
-                  ),
+                  Pat.(constructor(Constructor.of_literal("A"), None)),
                   int(1),
                 ),
                 (
-                  Pat.(
-                    constructor(Language.Constructor.of_literal("B"), None)
-                  ),
+                  Pat.(constructor(Constructor.of_literal("B"), None)),
                   int(2),
                 ),
               ],
@@ -338,8 +334,13 @@ let tests = (
             exp_to_segment(
               IdTagged.FreshGrammar.(
                 Exp.ty_alias(
-                  TPat.(var("x")),
-                  Typ.(arrow(arrow(int(), bool()), var("x"))),
+                  TPat.(var(TypVar.of_literal("x"))),
+                  Typ.(
+                    arrow(
+                      arrow(int(), bool()),
+                      var(TypVar.of_literal("x")),
+                    )
+                  ),
                   Exp.(int(1)),
                 )
               ),
@@ -397,10 +398,7 @@ let tests = (
                 Exp.int(1),
                 [
                   (
-                    Pat.constructor(
-                      Language.Constructor.of_literal("A"),
-                      None,
-                    ),
+                    Pat.constructor(Constructor.of_literal("A"), None),
                     Exp.int(2),
                   ),
                 ],

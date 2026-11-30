@@ -175,14 +175,12 @@ let tests =
           check(
             option(exp),
             "Function",
-            Some(
-              Exp.(constructor(Language.Constructor.of_literal("A"), None)),
-            ),
+            Some(Exp.(constructor(Constructor.of_literal("A"), None))),
             introduce_expression(
               Typ.(
                 sum([
                   Variant(
-                    Language.Constructor.of_literal("A"),
+                    Constructor.of_literal("A"),
                     ConstructorMap.empty_variant_ann,
                     None,
                   ),
@@ -196,7 +194,14 @@ let tests =
             option(exp),
             "Function",
             Some(Exp.(typ_fun(TPat.empty_hole(), empty_hole(), None))),
-            introduce_expression(Typ.(poly(TPat.var("a"), var("a")))),
+            introduce_expression(
+              Typ.(
+                poly(
+                  TPat.var(TypVar.of_literal("a")),
+                  var(TypVar.of_literal("a")),
+                )
+              ),
+            ),
           )
         }),
         test_case("String", `Quick, () => {

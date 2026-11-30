@@ -658,11 +658,12 @@ let equality =
 
     // Type variables: special case depending on alpha equivalence.
     | (Var(x), Var(y)) =>
+      let (x, y) = (TypVar.to_string(x), TypVar.to_string(y));
       switch (Alphas.are_alpha_equiv(x, y, alphas_typ)) {
       | Equiv => true
       | Free => String.equal(x, y)
       | NotEquiv => false
-      }
+      };
     | (Var(_), _) => false
 
     // Holes: equal if provenance is ignored
@@ -830,9 +831,10 @@ let equality =
   and tpat = (tp1: TPat.t, tp2: TPat.t): option(Alphas.t) => {
     switch (tp1 |> Annotated.term_of, tp2 |> Annotated.term_of) {
     // Variables: special case depending on alpha equivalence.
-    | (Var(x), Var(y)) when type_alpha => Some(Alphas.singleton(x, y))
-    | (Var(x), Var(y)) when String.equal(x, y) =>
-      Some(Alphas.singleton(x, x))
+    | (Var(x), Var(y)) when type_alpha =>
+      Some(Alphas.singleton(TypVar.to_string(x), TypVar.to_string(y)))
+    | (Var(x), Var(y)) when TypVar.equal(x, y) =>
+      Some(Alphas.singleton(TypVar.to_string(x), TypVar.to_string(x)))
     | (Var(_), _) => None
 
     // Holes: equal if provenance is ignored

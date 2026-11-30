@@ -244,13 +244,16 @@ let ctx_entry_node = (~globals, entry: Ctx.entry): Node.t =>
     ctx_row(text(name ++ " :"), Some(typ_node(~globals, typ)))
   | ConstructorEntry({name, typ, _}) =>
     ctx_row(
-      text("ctor " ++ Language.Constructor.to_string(name) ++ " :"),
+      text("ctor " ++ Constructor.to_string(name) ++ " :"),
       Some(typ_node(~globals, typ)),
     )
   | TVarEntry({name, kind: Singleton(ty), _}) =>
-    ctx_row(text("type " ++ name ++ " ="), Some(typ_node(~globals, ty)))
+    ctx_row(
+      text("type " ++ TypVar.to_string(name) ++ " ="),
+      Some(typ_node(~globals, ty)),
+    )
   | TVarEntry({name, kind: Abstract, _}) =>
-    ctx_row(text("type " ++ name), None)
+    ctx_row(text("type " ++ TypVar.to_string(name)), None)
   | LivelitEntry(_) => ctx_row(text("livelit"), None)
   };
 
@@ -303,12 +306,15 @@ let ctx_entry_text = (entry: Ctx.entry): string =>
     name ++ " : " ++ typ_to_text(~settings=code_settings, typ)
   | ConstructorEntry({name, typ, _}) =>
     "ctor "
-    ++ Language.Constructor.to_string(name)
+    ++ Constructor.to_string(name)
     ++ " : "
     ++ typ_to_text(~settings=code_settings, typ)
   | TVarEntry({name, kind: Singleton(ty), _}) =>
-    "type " ++ name ++ " = " ++ typ_to_text(~settings=code_settings, ty)
-  | TVarEntry({name, kind: Abstract, _}) => "type " ++ name
+    "type "
+    ++ TypVar.to_string(name)
+    ++ " = "
+    ++ typ_to_text(~settings=code_settings, ty)
+  | TVarEntry({name, kind: Abstract, _}) => "type " ++ TypVar.to_string(name)
   | LivelitEntry(_) => "livelit"
   };
 

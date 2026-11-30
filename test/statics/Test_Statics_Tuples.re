@@ -103,7 +103,7 @@ module ProductProjection = {
         FIError.(
           Exp.(
             ty_alias(
-              TPat.var("T"),
+              TPat.var(TypVar.of_literal("T")),
               Typ.(
                 prod_entries([labeled("a", int()), Unlabeled(string())])
               ),
@@ -116,7 +116,7 @@ module ProductProjection = {
                           ExpectationMismatch({
                             ana:
                               prod_projection(
-                                var("T"),
+                                var(TypVar.of_literal("T")),
                                 FTemp.Label.label("a"),
                               ),
                             syn: string(),
@@ -126,7 +126,12 @@ module ProductProjection = {
                     ),
                   "",
                 ),
-                Typ.(prod_projection(var("T"), Label.label("a"))),
+                Typ.(
+                  prod_projection(
+                    var(TypVar.of_literal("T")),
+                    Label.label("a"),
+                  )
+                ),
               ),
             )
           )
@@ -143,7 +148,7 @@ module ProductProjection = {
           ),
           FIError.Exp.(
             ty_alias(
-              TPat.var("T"),
+              TPat.var(TypVar.of_literal("T")),
               Typ.(
                 prod_entries([labeled("a", int()), Unlabeled(string())])
               ),
@@ -151,7 +156,7 @@ module ProductProjection = {
                 int(1),
                 Typ.(
                   prod_projection(
-                    var("T"),
+                    var(TypVar.of_literal("T")),
                     Label.label(
                       ~ann=Some(Marks([Mark.InvalidLabel("b", ["a"])])),
                       "b",
