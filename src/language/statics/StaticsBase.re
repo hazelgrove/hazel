@@ -285,6 +285,10 @@ let fixed_typ = (ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t): Typ.t =>
     }
   };
 
+/* An expression's elab syn type refined by what its parent expects. */
+let refined_by_ana = (info: Info.exp): Typ.t =>
+  fixed_typ(info.ctx, info.ana, info.elab_syn_ty);
+
 /* The syn type of several things written together (list elements, branches):
    their meet. If they have none, the type they were settled to, `settled`:
    where they disagree, the disagreement is marked on whichever of them
@@ -600,7 +604,7 @@ module type ExpressionStatics = {
       ~inferred_label: option(string)=?,
       ~label_sort: bool=?,
       ~dot_labels: list(string)=?,
-      ~mismatch_marked_within: bool=?,
+      ~mark_mismatch: bool=?,
       Map.t
     ) =>
     (Info.exp, Exp.t, Map.t);

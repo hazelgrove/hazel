@@ -30,7 +30,7 @@ module Print = {
 let prn = sprintf;
 
 let core_mark_string =
-    (~cls: option(Cls.t)=?, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
+    (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   let ana = Statics.ana_skip_explicit_nonlabel(ana);
   let expectation = (ana: Typ.t, syn: Typ.t) =>
     switch (
@@ -77,10 +77,7 @@ let core_mark_string =
   | NoMeet(_, tys) when ana.term == Unknown(SynSwitch) =>
     prn(
       "Expecting %s to have consistent types but got types: %s",
-      cls
-      |> Option.value_map(~default="branches", ~f=cls =>
-           String.lowercase(Cls.elements_noun(cls))
-         ),
+      String.lowercase(Cls.elements_noun(cls)),
       List.map(~f=Print.typ, Typ.of_source(tys)) |> String.concat(~sep=", "),
     )
   | NoMeet(wrap, _tys) =>
@@ -117,8 +114,8 @@ let drv_error: DrvInfo.error => string =
     );
 
 let exp_mark_to_string =
-    (~cls: option(Cls.t)=?, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
-  let common_from_core = () => core_mark_string(~cls?, ctx, ana, m);
+    (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
+  let common_from_core = () => core_mark_string(~cls, ctx, ana, m);
   switch (m) {
   | Free(name) => "Variable " ++ name ++ " is not bound"
   | InexhaustiveMatch(_) => "Match is not exhaustive"
@@ -196,20 +193,19 @@ let exp_mark_to_string =
 };
 
 let pat_marks_to_string =
-    (~cls: option(Cls.t)=?, ctx: Ctx.t, ana: Typ.t, marks: list(Mark.t))
-    : string =>
+    (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, marks: list(Mark.t)): string =>
   switch (marks) {
   | [Redundant, ...tl] =>
     switch (Mark.highest(tl)) {
     | None => "Redundant"
     | Some(m) =>
-      core_mark_string(~cls?, ctx, ana, m) ++ "; pattern is redundant"
+      core_mark_string(~cls, ctx, ana, m) ++ "; pattern is redundant"
     }
   | [ExpectedConstructor, ..._] => "Expected a constructor"
   | _ =>
     switch (Mark.highest(marks)) {
     | None => "(static error)"
-    | Some(m) => core_mark_string(~cls?, ctx, ana, m)
+    | Some(m) => core_mark_string(~cls, ctx, ana, m)
     }
   };
 

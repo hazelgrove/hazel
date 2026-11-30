@@ -196,8 +196,17 @@ module Model = {
         ~sample_focus: Language.Sample.Focus.t,
         ~editor_active: bool,
         ~elaborated: option(Language.Exp.t),
+        ~error_ids: list(Id.t),
       ) => {
     let {projectors, measured, term_data, selection_ids, _}: CachedSyntax.t = syntax;
+    /* Where the editor shows each error. A projector hides its syntax, so
+       an error anywhere in it, projectors it folds included, is shown at
+       the projector, as next/previous problem finds it. */
+    let errors_shown_at =
+      List.filter_map(
+        error_ids,
+        ~f=ErrorSites.located(~info_map=statics, ~measured),
+      );
     List.filter_map(
       ~f=
         ((id, _)) => {
@@ -225,15 +234,7 @@ module Model = {
                 ~indicated,
                 ~selection_ids,
                 ~info,
-                /* A projector hides its syntax, so it shows an error
-                   anywhere in it, not only on the term it replaces, nor
-                   only outside the projectors it folds in turn. */
-                ~error=
-                  List.exists(
-                    Segment.ids_through_projectors(info.syntax), ~f=id =>
-                    Language.Statics.Map.lookup(id, statics)
-                    |> Option.exists(~f=Language.Info.is_error)
-                  ),
+                ~error=List.mem(errors_shown_at, id, ~equal=Id.equal),
                 ~id,
               ),
             statics_map: statics,
