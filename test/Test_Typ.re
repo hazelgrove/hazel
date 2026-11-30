@@ -1107,7 +1107,163 @@ let meet_out_of_phase_tests = {
   );
 };
 
+let ty =
+  testable(
+    Fmt.using(Ty.show(IdTagged.IdTag.pp, Exp.pp), Fmt.string),
+    Ty.equal(
+      IdTagged.IdTag.equal,
+      Grammar.equal_exp_t(IdTagged.IdTag.equal),
+    ),
+  );
+
+let to_ty_tests = {
+  module F = IdTagged.FreshGrammar;
+  let computed = (ty: Typ.t, term): Ty.t(_, _) => {
+    term,
+    annotation: ty.annotation,
+  };
+  (
+    "Typ.to_ty",
+    [
+      test_case(
+        "drops parentheses",
+        `Quick,
+        () => {
+          let int = F.Typ.int();
+          check(
+            ty,
+            "the inner type",
+            Typ.to_ty(int),
+            Typ.to_ty(F.Typ.parens(int)),
+          );
+        },
+      ),
+      test_case(
+        "a signature it was not given normalized is unknown",
+        `Quick,
+        () => {
+          let sig_ = F.Typ.sig_([]);
+          check(
+            ty,
+            "unknown",
+            computed(sig_, Unknown(Internal)),
+            Typ.to_ty(sig_),
+          );
+        },
+      ),
+      test_case(
+        "a multi-hole keeps only its kind",
+        `Quick,
+        () => {
+          let hole = F.Typ.unknown(Hole(MultiHole([Typ(F.Typ.int())])));
+          check(
+            ty,
+            "a multi-hole",
+            computed(hole, Unknown(Hole(MultiHole))),
+            Typ.to_ty(hole),
+          );
+        },
+      ),
+      test_case(
+        "an explicitly unlabeled entry is unlabeled",
+        `Quick,
+        () => {
+          let int = F.Typ.int();
+          let prod =
+            F.Typ.prod_entries([
+              Labeled(
+                IdTagged.IdTag.fresh(),
+                F.Label.explicit_nonlabel(),
+                int,
+              ),
+            ]);
+          check(
+            ty,
+            "unlabeled",
+            computed(prod, Prod([Unlabeled(Typ.to_ty(int))])),
+            Typ.to_ty(prod),
+          );
+        },
+      ),
+      test_case(
+        "a hole label has no name",
+        `Quick,
+        () => {
+          let (eq, label, int) = (
+            IdTagged.IdTag.fresh(),
+            F.Label.empty_hole(),
+            F.Typ.int(),
+          );
+          let prod = F.Typ.prod_entries([Labeled(eq, label, int)]);
+          check(
+            ty,
+            "no name",
+            computed(
+              prod,
+              Prod([
+                Labeled(
+                  eq,
+                  {
+                    term: None,
+                    annotation: label.annotation,
+                  },
+                  Typ.to_ty(int),
+                ),
+              ]),
+            ),
+            Typ.to_ty(prod),
+          );
+        },
+      ),
+      test_case(
+        "of_ty writes a hole label as an empty one",
+        `Quick,
+        () => {
+          let prod =
+            F.Typ.prod_entries([
+              Labeled(
+                IdTagged.IdTag.fresh(),
+                F.Label.invalid("1"),
+                F.Typ.int(),
+              ),
+            ]);
+          check(
+            bool,
+            "an empty label",
+            true,
+            switch (Typ.of_ty(Typ.to_ty(prod)).term) {
+            | Prod([Labeled(_, {term: EmptyHole, _}, _)]) => true
+            | _ => false
+            },
+          );
+        },
+      ),
+      QCheck_alcotest.to_alcotest(
+        ~speed_level=`Quick,
+        QCheck.Test.make(
+          ~name="to_ty reads back what of_ty writes, on normalized types",
+          ~count=500,
+          QCheck.make(QCheck_Grammar.syntax_typ(~fuel=8)),
+          s => {
+            let c =
+              Grammar.Inject.convert_typ_t(Fn.id, s)
+              |> Typ.normalize(Builtins.ctx_init(None))
+              |> Typ.to_ty;
+            Ty.equal(
+              IdTagged.IdTag.equal,
+              Grammar.equal_exp_t(IdTagged.IdTag.equal),
+              Typ.to_ty(Typ.of_ty(c)),
+              c,
+            );
+          },
+        ),
+      ),
+    ],
+  );
+};
+
 let tests = [
+  to_ty_tests,
   meet_tests,
   meet_rec_binder_tests,
   meet_rec_tests,

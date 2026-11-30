@@ -1702,3 +1702,111 @@ let rec diff =
   | (Sig(_), _) => get_ids()
   };
 };
+
+/* A written type as a computed one. Meant for a normalized type: what
+   normalize resolves (a signature, a product projection or extension)
+   becomes an unknown here, and parentheses and projectors are dropped, as
+   normalize drops them. */
+let rec to_ty = (ty: t): Ty.t(IdTagged.IdTag.t, TermBase.Exp.t) => {
+  let computed = (term: Ty.term(_, _)): Ty.t(_, _) => {
+    term,
+    annotation: ty.annotation,
+  };
+  switch (ty.term) {
+  | Parens(t)
+  | Projector(_, t) => to_ty(t)
+  | Unknown(SynSwitch) => computed(Unknown(SynSwitch))
+  | Unknown(Internal) => computed(Unknown(Internal))
+  | Unknown(Hole(EmptyHole)) => computed(Unknown(Hole(EmptyHole)))
+  | Unknown(Hole(Invalid(s))) => computed(Unknown(Hole(Invalid(s))))
+  | Unknown(Hole(MultiHole(_))) => computed(Unknown(Hole(MultiHole)))
+  | Atom(cls) => computed(Atom(cls))
+  | DrvQuoteTy(sort) => computed(DrvQuoteTy(sort))
+  | Var(x) => computed(Var(x))
+  | List(t) => computed(List(to_ty(t)))
+  | Arrow(t1, t2) => computed(Arrow(to_ty(t1), to_ty(t2)))
+  | Sum(m) => computed(Sum(ConstructorMap.map(to_ty, m)))
+  | Prod(entries) => computed(Prod(List.map(~f=entry_to_ty, entries)))
+  | Label(name) => computed(Label(name))
+  | Rec(tp, t) => computed(Rec(binder_of_tpat(tp), to_ty(t)))
+  | Poly(tp, t) => computed(Poly(binder_of_tpat(tp), to_ty(t)))
+  | ProofOf(e) => computed(ProofOf(e))
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => computed(Unknown(Internal))
+  };
+}
+and entry_to_ty =
+    (entry: TupleEntry.t(t)): Ty.entry(IdTagged.IdTag.t, TermBase.Exp.t) =>
+  switch (entry) {
+  | Labeled(_, {term: ExplicitNonlabel, _}, t)
+  | Unlabeled(t) => Unlabeled(to_ty(t))
+  | Labeled(eq, l, t) =>
+    Labeled(
+      eq,
+      {
+        term: Label.name(l),
+        annotation: l.annotation,
+      },
+      to_ty(t),
+    )
+  }
+and binder_of_tpat = (tp: TPat.t): Ty.binder(IdTagged.IdTag.t) => {
+  term: TPat.tyvar_of_utpat(tp),
+  annotation: tp.annotation,
+};
+
+/* A computed type written out. A hole keeps its kind but not its contents,
+   and a label or bound variable that was a hole comes back as an empty
+   one. */
+let rec of_ty = (ty: Ty.t(IdTagged.IdTag.t, TermBase.Exp.t)): t => {
+  let term: term =
+    switch (ty.term) {
+    | Unknown(SynSwitch) => Unknown(SynSwitch)
+    | Unknown(Internal) => Unknown(Internal)
+    | Unknown(Hole(EmptyHole)) => Unknown(Hole(EmptyHole))
+    | Unknown(Hole(Invalid(s))) => Unknown(Hole(Invalid(s)))
+    | Unknown(Hole(MultiHole)) => Unknown(Hole(MultiHole([])))
+    | Atom(cls) => Atom(cls)
+    | DrvQuoteTy(sort) => DrvQuoteTy(sort)
+    | Var(x) => Var(x)
+    | List(t) => List(of_ty(t))
+    | Arrow(t1, t2) => Arrow(of_ty(t1), of_ty(t2))
+    | Sum(m) => Sum(ConstructorMap.map(of_ty, m))
+    | Prod(entries) => Prod(List.map(~f=entry_of_ty, entries))
+    | Label(name) => Label(name)
+    | Rec(b, t) => Rec(tpat_of_binder(b), of_ty(t))
+    | Poly(b, t) => Poly(tpat_of_binder(b), of_ty(t))
+    | ProofOf(e) => ProofOf(e)
+    };
+  {
+    term,
+    annotation: ty.annotation,
+  };
+}
+and entry_of_ty =
+    (entry: Ty.entry(IdTagged.IdTag.t, TermBase.Exp.t)): TupleEntry.t(t) =>
+  switch (entry) {
+  | Unlabeled(t) => Unlabeled(of_ty(t))
+  | Labeled(eq, l, t) =>
+    Labeled(
+      eq,
+      {
+        term:
+          switch (l.term) {
+          | Some(name) => Label(name)
+          | None => EmptyHole
+          },
+        annotation: l.annotation,
+      },
+      of_ty(t),
+    )
+  }
+and tpat_of_binder = (b: Ty.binder(IdTagged.IdTag.t)): TPat.t => {
+  term:
+    switch (b.term) {
+    | Some(x) => Var(x)
+    | None => EmptyHole
+    },
+  annotation: b.annotation,
+};

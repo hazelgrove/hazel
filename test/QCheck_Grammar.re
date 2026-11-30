@@ -131,3 +131,5 @@ module Syntax =
   );
 
 let syntax_exp = (~fuel: int) => Syntax.gen_exp_t(annotation, fuel);
+
+let syntax_typ = (~fuel: int) => Syntax.gen_typ_t(annotation, fuel);
