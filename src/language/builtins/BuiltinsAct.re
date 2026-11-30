@@ -11,18 +11,17 @@
    - here, in the interpreter, an array is a handle (the constructor %arr:N) to contents kept in [arrays]; a cell and
      each action are constructors (%Cell, %Get, %Set, %Pure, %Bind, %Each) built by the builtins, which do nothing;
      run_act does an action, a step at a time, in order;
-   - a compiler to JavaScript can compile an action written out to statements on the arrays themselves, and the arrays
-     can be a host page's own typed arrays, handed over as they are (adopt, below).
+   - a host, a JavaScript program that embeds Hazel, can hand over its own arrays and records (adopt and adopt_obj,
+     below): the interpreter holds them by handles, as it holds its own.
 
-   then is a keyword, so the proposal's then is bind here.
+   (Sequencing is named bind: then is a keyword.)
 
    Two more:
 
    - a record that can be written, Obj(T): obj(r) copies the record r into the interpreter's table of objects, under a
      handle (%obj:N), as an array is held; field(o, "x") is the cell of its field x, read and written by get and set as
-     an array's element is; fields(o) is the action that reads the whole record back (a copy). Compiled, an object is a
-     plain JS object (a record is one already), obj a shallow copy of the record, so the record itself stays a value, and
-     a page's object declared Obj(T) crosses as itself;
+     an array's element is; fields(o) is the action that reads the whole record back (a copy). obj copies, so the
+     record itself stays a value;
    - a run with a scope: run_in : forall a -> (forall s -> ST(s, a)) -> a, so an array made in the run (floats32_in, of
      type Floats32In(s)) cannot be its answer: the answer's type a is chosen outside the scope of s. The actions with a
      scope are the actions above (the same constructors; ST(s, T) is Act(T) with a scope), each builtin of them given a
@@ -48,8 +47,8 @@ type kind =
   | U8
   | I32;
 
-/* the interpreter's arrays, by handle; a page's array crossing into interpreted code is copied in, and back out after
-   the action that wrote it has run, as a page's call does */
+/* the interpreter's arrays, by handle; a host's array handed to the interpreter is copied in, and back out once the
+   host's call has run */
 let arrays: Stdlib.Hashtbl.t(int, (kind, array(float))) =
   Stdlib.Hashtbl.create(16);
 let next = ref(0);
@@ -62,9 +61,9 @@ let objects: Stdlib.Hashtbl.t(int, array((string, DHExp.t))) =
 
    A run that stops leaves the store as it was. run_act writes the table in place as it steps an action, so a run that
    stops (at a hole, or an index out of bounds) would leave the writes it made before it stopped; the program evaluated
-   again once the hole is filled, on the same arrays (a page's, or a program's own that a function the page holds closes
-   over), would see them, and answer as no complete program does. So an evaluation (Evaluator.evaluate) and a page's
-   call (a page's call into a program) are each a transaction: each write in it is noted with the element's old value;
+   again once the hole is filled, on the same arrays (a host's, or a program's own that a function the host holds closes
+   over), would see them, and answer as no complete program does. So an evaluation (Evaluator.evaluate) and a host's
+   call into a program are each a transaction: each write in it is noted with the element's old value;
    when it ends, if a run in it stopped, the elements it wrote are put back, newest first, and the transaction round it
    is told it stopped too; if none did, its notes go to the transaction round it, which may yet stop. Outside one (the
    stepper; the worker's sliced evaluation, whose arrays are its own and made afresh each time) nothing is noted.
@@ -105,7 +104,7 @@ let undo = (t: transaction): unit => {
   List.iter(t.undo, ~f=f => f());
   t.undo = [];
 };
-/* the store as it was when the innermost transaction began, if a run in it stopped (before a page's arrays get the
+/* the store as it was when the innermost transaction began, if a run in it stopped (before a host's arrays get the
    table's contents back) */
 let undo_if_stopped = (): unit =>
   switch (transactions^) {
@@ -181,7 +180,7 @@ let new_array = (k: kind, n: int): DHExp.t => {
   Stdlib.Hashtbl.replace(arrays, h, (k, Array.create(~len=max(n, 0), 0.)));
   Fresh.Exp.constructor(handle_prefix ++ string_of_int(h), None);
 };
-/* an existing array's contents under a new handle (the page boundary) */
+/* an existing array's contents under a new handle: a host's array, handed over */
 let adopt = (k: kind, xs: array(float)): (int, DHExp.t) => {
   incr(touches);
   let h = next^;
@@ -198,7 +197,7 @@ let record_fields = (d: DHExp.t): option(list((string, DHExp.t))) =>
   | TupLabel(_) => Option.map(DHExp.match_tup_label(peel(d)), ~f=f => [f])
   | _ => None
   };
-/* a record's fields under a new handle: obj, and a page's object at the page boundary */
+/* a record's fields under a new handle: obj, and a host's record, handed over */
 let adopt_obj = (fs: list((string, DHExp.t))): (int, DHExp.t) => {
   let h = next^;
   next := h + 1;
@@ -229,7 +228,8 @@ let field_at =
   | None => None
   };
 
-/* a value as an array element stores it: rounded to 32 bits, or wrapped to a byte, or to 32 bits, as JS's own arrays */
+/* a value as an array element stores it: rounded to 32 bits, or wrapped to a byte, or to 32 bits, as JavaScript's
+   Float32Array, Uint8Array and Int32Array do */
 let f32 = (x: float): float =>
   Stdlib.Int32.float_of_bits(Stdlib.Int32.bits_of_float(x));
 let store = (k: kind, x: float): float =>

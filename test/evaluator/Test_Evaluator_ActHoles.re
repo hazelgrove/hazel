@@ -3,10 +3,10 @@ open Language;
 open Test_Evaluator_Prelude;
 
 /* An action that stops at a hole, and the program evaluated again with the hole
-   filled, as the editor evaluates on each edit and a page calls a function again: the store, and the answer, are the
+   filled, as the editor evaluates on each edit and a host calls a function again: the store, and the answer, are the
    complete program's. */
 
-/* an array held by a handle, as a page's crosses into the interpreter */
+/* an array held by a handle, as a host's is handed to the interpreter */
 let floats = (xs: list(float)): (int, Exp.t) =>
   BuiltinsAct.adopt(BuiltinsAct.F32, Array.of_list(xs));
 
@@ -58,7 +58,7 @@ let obj_fields = (o: Exp.t): string =>
   | _ => "(not an object: " ++ Exp.show(o) ++ ")"
   };
 
-/* the function the text is, applied to an argument, as a page's call applies one */
+/* the function the text is, applied to an argument, as a host's call applies one */
 let apply = (text: string, arg: Exp.t): Exp.t => {
   let f = evaluate(elaborate(parse_exp(text)));
   evaluate(Exp.fresh(Ap(Operators.Forward, f, arg)));

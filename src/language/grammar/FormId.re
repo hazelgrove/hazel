@@ -133,7 +133,7 @@ type family =
   | Impl
   | If
   | Let
-  /* the syntax of actions (the proposal, step 4): let x <- m in e, a
+  /* the syntax of actions: let x <- m in e, a
      postfix index a[i] and c := v, read by MakeTerm as calls of the action builtins (Language.ActSugar) */
   | LetBind
   | Index
