@@ -1616,6 +1616,15 @@ let tests = (
       "the action syntax: a set of the program's own does not change what := means",
       "let set = fun (c, v) -> pure(0) in let a = ints32(1) in run_act(a[0] := 7; a[0])",
     ),
+    agreement_fast(
+      "the action syntax, typed with Cell and Act",
+      "let f : (Cell(Float), Float) -> Act(()) = fun (c, v) -> c := v in let a = floats32(1) in run_act(let _ <- f(cell(a, 0), 1.5) in a[0])",
+    ),
+    desugars(
+      "the action syntax, typed with Cell and Act: the answer",
+      "let f : (Cell(Float), Float) -> Act(()) = fun (c, v) -> c := v in let a = floats32(1) in run_act(let _ <- f(cell(a, 0), 1.5) in a[0])",
+      "1.5",
+    ),
     desugars(
       "the action syntax is the calls written out",
       "let a = floats32(2) in run_act(a[0] := 2.5; let x <- a[0] in a[1] := x +. 1.; a[1])",

@@ -290,6 +290,28 @@ let tests =
          ascription (arrow types need parens), single-caret livelits.
          Equivalence against MakeTerm is the contract that matters. */
       menhir_maketerm_equivalent_test("multi-param fun", "fun a, b -> a + b"),
+      /* (^ticket(915)) a parameterized builtin type applied, in type position, is Named (Language.Typ.parameterized);
+         first in a sum without the leading plus, an applied constructor is still a variant */
+      menhir_maketerm_equivalent_test(
+        "parameterized builtin types: Cell(Float) -> Act(())",
+        "let f : Cell(Float) -> Act(()) = fun c -> set(c, 1.) in f",
+      ),
+      menhir_maketerm_equivalent_test(
+        "a parameterized builtin type in a parenthesized ascription",
+        "fun (c : Cell(Int)) -> get(c)",
+      ),
+      menhir_maketerm_equivalent_test(
+        "an applied constructor first in a sum without the leading plus",
+        "type T = Ctor(Int) + Other in 1",
+      ),
+      menhir_maketerm_equivalent_test(
+        "a parameterized name first in a sum without the leading plus is a variant",
+        "type T = Act(Int) + Other in 1",
+      ),
+      menhir_roundtrip_test(
+        "parameterized builtin types round-trip",
+        "let f : Cell(Float) -> Act(()) = fun c -> set(c, 1.) in f",
+      ),
       /* Gap fill 2026-08-14: ascribed unit parameter (UNIT lives at the
          funPat level, which had no ascription production). */
       menhir_maketerm_equivalent_test(

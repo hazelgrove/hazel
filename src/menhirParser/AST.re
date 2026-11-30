@@ -106,6 +106,8 @@ type typ =
   | ProdProjection(typ, typ)
   | ProdExtension(typ, typ)
   | Sig(list(sig_item))
+  /* (^ticket(915)) a parameterized builtin type applied, Cell(T) or Act(()) (Language.Typ.parameterized) */
+  | NamedType(string, list(typ))
 and sumterm =
   | Variant(string, option(typ))
   | BadEntry(typ)
@@ -1401,6 +1403,7 @@ and shrink_typ: QCheck.Shrink.t(typ) =
         | FloatType
         | BoolType
         | NatType => return(TupleType([]))
+        | NamedType(_, ts) => of_list(ts)
         | VoidType
         | IndicationTyp(_)
         | UnknownType(_)

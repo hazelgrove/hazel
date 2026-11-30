@@ -203,6 +203,19 @@ let tests = (
       "let (p, q) <- pure((1, 2)) in pure(p + q)",
     ),
     act_reprint("an assignment's parts", "(x || y)[i] := u || v"),
+    /* (^ticket(915)) the action syntax with the types Cell(T) and Act(T) */
+    verbatim(
+      "action syntax, typed",
+      "let f : (Cell(Float), Float) -> Act(()) = fun (c, v) -> c := v in\nlet a = floats32(1) in\nrun_act(let _ <- f(cell(a, 0), 1.5) in a[0])",
+    ),
+    verbatim(
+      "a module member typed Act(()), with the action syntax",
+      "let m = {\n  let w : Floats32 -> Act(()) = fun a ->\n    (let x <- a[0] in a[1] := x +. 1.; pure(()))\n} in m",
+    ),
+    semantic(
+      "parameterized builtin types",
+      "let f : Cell(Float) -> Act(()) = fun c -> set(c, 1.) in f",
+    ),
     verbatim("simple binding", "let x = 1 in x + 1"),
     verbatim(
       "multiline with comment",
