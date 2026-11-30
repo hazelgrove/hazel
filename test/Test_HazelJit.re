@@ -854,12 +854,13 @@ let mixed_tests = [
     act_hole_carried,
     ["g"],
   ),
-  /* (^ticket(915), trial/915-cells-holes) why each call above fell back, printed after the run */
+  /* (^ticket(915), trial/915-cells-holes) why each call above fell back: code compiled with a hole is checked, and stops
+     where a builtin would be given a hole (HazelJit's $R.op), before any write (CI 46336217066) */
   test_case(
-    "mixed, a hole in an action: why the calls fell back (printed after the run)",
+    "mixed, a hole in an action: each call stops where the hole is opened, before a write",
     `Quick,
     () => {
-      let lines =
+      let reasons =
         List.map(
           [
             "let g : Int -> Float = fun n -> let a = floats32(2) in let r = run_act(set(cell(a, 0), ?)) in peek(a, 0) in g(1)",
@@ -868,32 +869,28 @@ let mixed_tests = [
           ],
           ~f=src => {
             HazelJitMixed.reset_counts();
-            let elab = elaborate(parse_exp(src));
-            let expected = Test_Evaluator_Prelude.evaluate(elab);
-            let got =
-              Test_Evaluator_Prelude.evaluate(HazelJitMixed.rewrite(elab));
-            let reasons =
+            let _ =
+              Test_Evaluator_Prelude.evaluate(
+                HazelJitMixed.rewrite(elaborate(parse_exp(src))),
+              );
+            String.concat(
+              ~sep="; ",
               Stdlib.Hashtbl.fold(
                 (k, n, acc) =>
                   [k ++ " (" ++ string_of_int(n) ++ ")", ...acc],
                 HazelJitMixed.fallback_reasons,
                 [],
-              );
-            Printf.sprintf(
-              "hazel-jit mixed, a hole in an action: %s\n  the interpreter %s, mixed %s; %d calls, %d fell back: %s\n",
-              src,
-              compact(expected),
-              compact(got),
-              HazelJitMixed.calls^,
-              HazelJitMixed.fallbacks^,
-              String.concat(~sep="; ", reasons),
+              ),
             );
           },
         );
-      at_exit(() => {
-        print_string(String.concat(lines));
-        Stdlib.flush(Stdlib.stdout);
-      });
+      let stopped = "the compiled run stopped: hazel-jit: indeterminate: a hole, opened (1)";
+      check(
+        list(string),
+        "why each fell back",
+        [stopped, stopped, stopped],
+        reasons,
+      );
     },
   ),
   mixed(
