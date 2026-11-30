@@ -1694,12 +1694,14 @@ and syn_if =
         psi,
       )
     };
-  {
-    kept: true,
-    omitted: unions([omit_exp(cond), t_.omitted, f_.omitted]),
-    gamma: SliceGamma.join(ctx, t_.gamma, f_.gamma),
-    psi,
-  };
+  t_.kept || f_.kept
+    ? {
+      kept: true,
+      omitted: unions([omit_exp(cond), t_.omitted, f_.omitted]),
+      gamma: SliceGamma.join(ctx, t_.gamma, f_.gamma),
+      psi,
+    }
+    : nothing(e);
 }
 
 and syn_let =
@@ -1990,12 +1992,19 @@ and syn_match =
         )
       : (omitted, gamma, psi);
   let s = syn(env, scrut, scrut_demand);
-  {
-    kept: true,
-    omitted: union(omitted, s.omitted),
-    gamma: SliceGamma.join(ctx, gamma, s.gamma),
-    psi,
-  };
+  let arm_kept =
+    List.exists(
+      ((_, body)) => !Id.Set.mem(Exp.rep_id(body), omitted),
+      rules,
+    );
+  arm_kept || s.kept
+    ? {
+      kept: true,
+      omitted: union(omitted, s.omitted),
+      gamma: SliceGamma.join(ctx, gamma, s.gamma),
+      psi,
+    }
+    : nothing(e);
 }
 
 and syn_dot =
@@ -2249,7 +2258,12 @@ and slice_pat_form =
   | Atom(c) =>
     let elaborated = pat_syn_ty_at(env, p);
     let raw = Atom(Atom.cls_of_t(c)) |> Typ.temp;
-    plain(~supplied=Typ.fast_equal(raw, elaborated) ? elaborated : gap, ());
+    Typ.is_consistent(ctx, query, raw)
+      ? plain(
+          ~supplied=Typ.fast_equal(raw, elaborated) ? elaborated : gap,
+          (),
+        )
+      : nothing_pat(p);
   | Label(_)
   | ExplicitNonlabel => {
       kept: true,
@@ -2354,12 +2368,17 @@ and slice_pat_form =
     let t = slice_pat(env, tail, ~query, ~demands);
     let element = SliceQuery.list_elem(ctx, Typ.meet_gap(ctx, query, t.phi));
     let h = slice_pat(env, head, ~query=element, ~demands);
+    let tail_phi =
+      switch (Typ.term_of(t.phi)) {
+      | List(elem) when SliceQuery.is_gap(elem) => gap
+      | _ => t.phi
+      };
     composite(
       ~omitted=union(h.omitted, t.omitted),
       ~gamma=SliceGamma.join(ctx, h.gamma, t.gamma),
       ~phi=
         SliceQuery.is_gap(h.phi)
-          ? t.phi : Typ.meet_gap(ctx, SliceQuery.mk_list(h.phi), t.phi),
+          ? tail_phi : Typ.meet_gap(ctx, SliceQuery.mk_list(h.phi), tail_phi),
       ~supplied=
         supply_meet_all(
           ctx,
@@ -3829,9 +3848,18 @@ and ana_pat_at =
             pat_focus,
             SliceQuery.residual(ctx, ps.phi, ps.supplied),
           );
-    let d = redundant_source(ctx, def, syn(env, def, need), ps);
-    let ps =
-      pat_self_supply(env, ctx, p, need, sourced(env, def, d.psi), ps);
+    let alone = pat_self_supply(env, ctx, p, need, gap, ps);
+    let (d, ps) =
+      !SliceQuery.is_gap(need)
+      && SliceQuery.supplies(ctx, need, alone.supplied)
+        ? (nothing(def), alone)
+        : {
+          let d = redundant_source(ctx, def, syn(env, def, need), ps);
+          (
+            d,
+            pat_self_supply(env, ctx, p, need, sourced(env, def, d.psi), ps),
+          );
+        };
     (
       {
         kept: true,

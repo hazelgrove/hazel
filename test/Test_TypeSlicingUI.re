@@ -591,6 +591,69 @@ let tests = (
       },
     ),
     test_case(
+      "explain on let body shows its type",
+      `Quick,
+      () => {
+        let code = code_model("let x = 1 in x");
+        let body =
+          info_exp_id(code, e =>
+            switch (Exp.term_of(e)) {
+            | Var("x") => true
+            | _ => false
+            }
+          );
+        let ci =
+          switch (Id.Map.find_opt(body, code.statics.info_map)) {
+          | Some(ci) => ci
+          | None => fail("let body info missing")
+          };
+        let settings = {
+          ...Web.Settings.Model.init,
+          core: {
+            ...Web.Settings.Model.init.core,
+            flip_animations: false,
+          },
+        };
+        let hole_code = code_model("let x = 1 in ?");
+        let hole =
+          info_exp_id(hole_code, e =>
+            switch (Exp.term_of(e)) {
+            | EmptyHole => true
+            | _ => false
+            }
+          );
+        let hole_ci =
+          switch (Id.Map.find_opt(hole, hole_code.statics.info_map)) {
+          | Some(ci) => ci
+          | None => fail("hole info missing")
+          };
+        let typed_while_hole = {
+          ...CI.Model.refresh_row(Synthesizing, hole_ci, CI.Model.empty_row),
+          cursor_id: CI.Model.OptionalId.SomeId(body),
+        };
+        let model =
+          CI.Update.update(
+            ~settings,
+            ~cursor_info=Some(ci),
+            Toggle(Synthesizing),
+            {
+              ...CI.Model.init,
+              syn: typed_while_hole,
+            },
+          ).
+            model;
+        check(
+          string,
+          "query editor",
+          "Int",
+          switch (model.syn.editor) {
+          | CI.Model.EditorSlot.SomeEditor(editor) => render_folded(editor)
+          | CI.Model.EditorSlot.NoEditor => "<none>"
+          },
+        );
+      },
+    ),
+    test_case(
       "folding arrow type editor is stable",
       `Quick,
       () => {

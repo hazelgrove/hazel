@@ -1421,14 +1421,10 @@ module Update = {
             move_editor_to_root(
               ~settings,
               ~ctx=Info.ctx_of(ci),
-              Model.refresh_row(
-                target,
-                ci,
-                {
-                  ...row0,
-                  active: true,
-                },
-              ),
+              {
+                ...Model.refresh_row(target, ci, Model.empty_row),
+                active: true,
+              },
             );
           } else {
             {

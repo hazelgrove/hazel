@@ -353,6 +353,27 @@ let pattern_focus = [
   ),
   analysis_case(
     ~focus=e => pat_var(e, "x"),
+    "pat-cons-bad-head-tail-shape",
+    "type T = +B in let (1.5 :: [(B :: x), ?, ?]) = if true then ? else [] @ [] in 0",
+    "[?]",
+    "type ? = ? in let (? :: [(? :: ?), ?, ?]) = ? in ?",
+  ),
+  analysis_case(
+    ~focus=e => pat_var(e, "x"),
+    "pat-cons-bad-head-if-def-dropped",
+    "type T = +B in let (1.5 :: [(B :: x), ?, ?]) = if true then ? else [] @ [] in 0",
+    "[T]",
+    "type T = +B in let (? :: [(B :: ?), ?, ?]) = ? in ?",
+  ),
+  analysis_case(
+    ~focus=e => pat_var(e, "x"),
+    "pat-cons-bad-head-case-def-dropped",
+    "type T = +B in let (1.5 :: [(B :: x), ?, ?]) = case true | true => ? | false => [] @ [] end in 0",
+    "[T]",
+    "type T = +B in let (? :: [(B :: ?), ?, ?]) = ? in ?",
+  ),
+  analysis_case(
+    ~focus=e => pat_var(e, "x"),
     "pat-label",
     "let (a=x) : (a=Int) = (a=1) in 0",
     "Int",
