@@ -806,6 +806,30 @@ module Update = {
         )
       | None => color_highlights
       };
+    let code =
+      get_editor({
+        ...model,
+        editors,
+      });
+    let color_highlights =
+      switch (
+        CursorInspector.SourcePick.colors(
+          ~info_map=code.statics.info_map,
+          ~root=CursorInspector.ProgramFolds.root_exp(code),
+          ~ci=cursor_info.info,
+          model.cursor_inspector,
+        )
+      ) {
+      | [] => color_highlights
+      | picks =>
+        Some(
+          List.fold_left(
+            (map, (id, c)) => Util.Id.Map.add(id, c, map),
+            Option.value(color_highlights, ~default=Util.Id.Map.empty),
+            picks,
+          ),
+        )
+      };
     let globals = Globals.Update.calculate(color_highlights, model.globals);
     {
       ...model,
@@ -1388,7 +1412,15 @@ module View = {
         ~anchor_info,
         cursor,
       ),
-      ContextInspector.view(~globals, ~alias_ctx?, cursor.info),
+      ContextInspector.view(
+        ~globals,
+        ~alias_ctx?,
+        ~pick=
+          CursorInspector.context_pick(~model=cursor_inspector, ~inject=a =>
+            inject(CursorInspector(a))
+          ),
+        cursor.info,
+      ),
       HoverRuleSpec.view(~globals),
     ];
   };

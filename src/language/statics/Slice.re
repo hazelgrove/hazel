@@ -226,3 +226,178 @@ let focus_shell_ids = (info_map: StaticsBase.Map.t, focus: Id.t): Id.Set.t => {
   | None => Id.Set.empty
   };
 };
+
+let atom_queries = (ty: Typ.t, target: Id.t): option((Typ.t, Typ.t)) => {
+  let gaps = t => List.map(_ => gap, Typ.children(t));
+  let rec go = (t: Typ.t): option((Typ.t, Typ.t)) =>
+    switch (Typ.term_of(t)) {
+    | Parens(inner) when Typ.rep_id(t) != target => go(inner)
+    | _ when Typ.rep_id(t) == target =>
+      Typ.rebuild(t, gaps(t)) |> Option.map(shell => (shell, gap))
+    | term =>
+      let kids = Typ.children(t);
+      let name_of_payload = i =>
+        switch (term) {
+        | Sum(_) when i mod 2 == 1 => Some(i - 1)
+        | _ => None
+        };
+      let rec find = (i, rest) =>
+        switch (rest) {
+        | [] => None
+        | [kid, ...rest] =>
+          switch (go(kid)) {
+          | None => find(i + 1, rest)
+          | Some((with_atom, without_atom)) =>
+            let fill = child =>
+              Typ.rebuild(
+                t,
+                List.mapi(
+                  (j, kj) =>
+                    j == i
+                      ? child : name_of_payload(i) == Some(j) ? kj : gap,
+                  kids,
+                ),
+              );
+            switch (fill(with_atom), fill(without_atom)) {
+            | (Some(a), Some(b)) => Some((a, b))
+            | _ => None
+            };
+          }
+        };
+      find(0, kids);
+    };
+  go(ty);
+};
+
+let kept_ids = (info_map: StaticsBase.Map.t, omitted: Id.Set.t): Id.Set.t =>
+  Id.Map.fold(
+    (id, info, acc) =>
+      id == Info.id_of(info)
+      && !
+           List.exists(
+             a => Id.Set.mem(a, omitted),
+             [id, ...Info.ancestors_of(info)],
+           )
+        ? Id.Set.add(id, acc) : acc,
+    info_map,
+    Id.Set.empty,
+  );
+
+let is_relay = (info: Info.t): bool =>
+  switch (info) {
+  | InfoExp({user_term, _}) =>
+    switch (Exp.term_of(user_term)) {
+    | Var(_)
+    | Parens(_)
+    | Projector(_) => true
+    | _ => false
+    }
+  | InfoPat({user_term, _}) =>
+    switch (Pat.term_of(user_term)) {
+    | Var(_)
+    | Parens(_)
+    | Projector(_) => true
+    | _ => false
+    }
+  | InfoTyp({user_term, _}) =>
+    switch (Typ.term_of(user_term)) {
+    | Parens(_)
+    | Projector(_) => true
+    | _ => false
+    }
+  | _ => true
+  };
+
+let flow =
+    (info_map: StaticsBase.Map.t, ~source: Id.t, ~binder: Id.t): direction => {
+  let chain = id =>
+    switch (StaticsBase.Map.lookup(id, info_map)) {
+    | Some(info) => [id, ...Info.ancestors_of(info)]
+    | None => [id]
+    };
+  let from_source = chain(source);
+  let to_binder = chain(binder);
+  let under = (path, id) => List.mem(id, path);
+  let meeting = List.find_opt(under(to_binder), from_source);
+  switch (Option.bind(meeting, id => StaticsBase.Map.lookup(id, info_map))) {
+  | Some(InfoPat({user_term, _})) =>
+    switch (Pat.term_of(user_term)) {
+    | Asc(inner, _) when under(to_binder, Pat.rep_id(inner)) => `Ana
+    | _ => `Syn
+    }
+  | Some(InfoExp({user_term, _})) =>
+    switch (Exp.term_of(user_term)) {
+    | Asc(body, _) when under(to_binder, Exp.rep_id(body)) => `Ana
+    | Let(p, def, _)
+        when
+          under(from_source, Pat.rep_id(p))
+          && under(to_binder, Exp.rep_id(def)) => `Ana
+    | Ap(_, f, arg)
+        when
+          under(from_source, Exp.rep_id(f))
+          && under(to_binder, Exp.rep_id(arg)) => `Ana
+    | _ => `Syn
+    }
+  | _ => `Syn
+  };
+};
+
+let source =
+    (
+      ~info_map: StaticsBase.Map.t,
+      ~root_exp: Exp.t,
+      ~focus: Id.t,
+      ty: Typ.t,
+      target: Id.t,
+    )
+    : option((Id.t, direction)) =>
+  switch (atom_queries(ty, target)) {
+  | None => None
+  | Some((with_atom, without_atom)) =>
+    let kept = query =>
+      switch (
+        slice(
+          ~info_map,
+          ~root_exp,
+          ~focus=Some(focus),
+          ~direction=`Ana,
+          query,
+        )
+      ) {
+      | {omitted, _} => Some(kept_ids(info_map, omitted))
+      | exception (Incompatible_query(_) | Wrong_focus_sort) => None
+      };
+    switch (kept(with_atom), kept(without_atom)) {
+    | (Some(needed), Some(base)) =>
+      let candidates =
+        Id.Set.diff(needed, base)
+        |> Id.Set.elements
+        |> List.filter_map(id =>
+             switch (StaticsBase.Map.lookup(id, info_map)) {
+             | Some(info) when !is_relay(info) => Some((id, info))
+             | _ => None
+             }
+           );
+      let encloses = (outer, (_, inner)) =>
+        List.mem(outer, Info.ancestors_of(inner));
+      let leaves =
+        List.filter(
+          ((id, _)) => !List.exists(encloses(id), candidates),
+          candidates,
+        );
+      let depth = ((_, info)) => List.length(Info.ancestors_of(info));
+      List.fold_left(
+        (best, leaf) =>
+          switch (best) {
+          | Some(b) when depth(b) >= depth(leaf) => best
+          | _ => Some(leaf)
+          },
+        None,
+        leaves,
+      )
+      |> Option.map(((id, _)) =>
+           (id, flow(info_map, ~source=id, ~binder=focus))
+         );
+    | _ => None
+    };
+  };

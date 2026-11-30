@@ -62,6 +62,7 @@ let slicing_model = (~typed=false, focus: Id.t, query: string): CI.Model.t => {
   anchor: CI.Model.OptionalId.SomeId(focus),
   anchor_caret: CI.Model.NoCaret,
   focus_target: CI.Model.Main,
+  pick: CI.Model.NoPick,
 };
 
 let render_folded = (model: Web.CodeEditable.Model.t): string =>
@@ -260,6 +261,7 @@ let ana_slicing_model = (~typed=false, focus: Id.t, query: string): CI.Model.t =
   anchor: CI.Model.OptionalId.SomeId(focus),
   anchor_caret: CI.Model.NoCaret,
   focus_target: CI.Model.Main,
+  pick: CI.Model.NoPick,
 };
 
 let fold_slice_dir =

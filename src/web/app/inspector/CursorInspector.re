@@ -419,6 +419,11 @@ module Model = {
     | Caret(Id.t, Direction.t);
 
   [@deriving (show({with_path: false}), sexp, yojson)]
+  type pick =
+    | NoPick
+    | Pick(Id.t, Id.t, Typ.t);
+
+  [@deriving (show({with_path: false}), sexp, yojson)]
   type t = {
     syn: row,
     ana: row,
@@ -426,6 +431,7 @@ module Model = {
     anchor: OptionalId.t,
     anchor_caret,
     focus_target,
+    pick,
   };
 
   let empty_row = {
@@ -442,6 +448,7 @@ module Model = {
     anchor: OptionalId.NoId,
     anchor_caret: NoCaret,
     focus_target: Main,
+    pick: NoPick,
   };
 
   let set_focus_main = (model: t): t =>
@@ -1208,6 +1215,52 @@ module ProgramFolds = {
     };
 };
 
+module SourcePick = {
+  let parens_around = (info_map: Statics.Map.t, id: Id.t): list(Id.t) =>
+    switch (Option.map(Info.ancestors_of, Statics.Map.lookup(id, info_map))) {
+    | Some([parent, ..._]) =>
+      switch (Statics.Map.lookup(parent, info_map)) {
+      | Some(InfoExp({user_term: {term: Parens(_), _}, _}))
+      | Some(InfoPat({user_term: {term: Parens(_), _}, _}))
+      | Some(InfoTyp({user_term: {term: Parens(_), _}, _})) => [parent]
+      | _ => []
+      }
+    | _ => []
+    };
+
+  let colors =
+      (
+        ~info_map: Statics.Map.t,
+        ~root: option(Exp.t),
+        ~ci: option(Info.t),
+        model: Model.t,
+      )
+      : list((Id.t, string)) =>
+    switch (model.pick, root, ci) {
+    | (Model.Pick(entry, atom, typ), Some(root_exp), Some(ci)) =>
+      switch (
+        Statics.slice_source(
+          ~ctx=Info.ctx_of(ci),
+          ~focus=entry,
+          root_exp,
+          typ,
+          atom,
+        )
+      ) {
+      | Some((id, direction)) =>
+        let color =
+          switch (direction) {
+          | `Syn => "source-syn"
+          | `Ana => "source-ana"
+          };
+        List.map(id => (id, color), [id, ...parens_around(info_map, id)]);
+      | None
+      | exception _ => []
+      }
+    | _ => []
+    };
+};
+
 module Update = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t =
@@ -1217,6 +1270,7 @@ module Update = {
     | OpenMenu(TypeTarget.t, float, float)
     | Focus(TypeTarget.t)
     | Expand(TypeTarget.t, Id.t)
+    | PickSource(Id.t, Id.t, Typ.t)
     | CloseMenu;
 
   let rec mentions = (id: Id.t, ty: Typ.t): bool =>
@@ -1337,6 +1391,16 @@ module Update = {
       )
       : Updated.t(Model.t) =>
     switch (action, cursor_info) {
+    | (PickSource(entry, atom, typ), _) =>
+      {
+        ...model,
+        pick:
+          switch (model.pick) {
+          | Model.Pick(e, a, _) when Id.equal(e, entry) && Id.equal(a, atom) => Model.NoPick
+          | _ => Model.Pick(entry, atom, typ)
+          },
+      }
+      |> Updated.return_quiet(~recalculate=true)
     | (Expand(target, id), Some(ci)) =>
       let row = Model.row(target, model);
       switch (row.active, row.editor) {
@@ -1412,6 +1476,7 @@ module Update = {
         |> Updated.return_quiet
       | Toggle(_)
       | Expand(_)
+      | PickSource(_)
       | ExplainError => model |> Updated.return_quiet
       }
     | (_, None) => model |> Updated.return_quiet
@@ -1524,7 +1589,8 @@ module Update = {
           menu: Model.NoMenu,
         }
         |> Updated.return_quiet
-      | Expand(_) => model |> Updated.return_quiet
+      | Expand(_)
+      | PickSource(_) => model |> Updated.return_quiet
       };
     };
 };
@@ -3137,6 +3203,28 @@ let resize_grip = (): Node.t => {
 /* The panel over the bar, while it is open: what the bar inspects, its
    types and terms printed whole, on several lines (#2674). It follows the
    caret, and closes from the bar's toggle. */
+let context_pick =
+    (~model: Model.t, ~inject: Update.t => Ui_effect.t(unit), entry, shown)
+    : (Typ.t, Code.atom_click) => {
+  let entry_id = Ctx.get_id(entry);
+  let (rendered, picked) =
+    switch (model.pick) {
+    | Pick(e, atom, stored)
+        when Id.equal(e, entry_id) && Typ.fast_equal(stored, shown) => (
+        stored,
+        Some(atom),
+      )
+    | _ => (Exp.replace_all_ids_typ(shown), None)
+    };
+  (
+    rendered,
+    {
+      on_atom: atom => inject(PickSource(entry_id, atom, rendered)),
+      picked,
+    },
+  );
+};
+
 let expanded_view =
     (
       ~globals: Globals.t,
@@ -3188,6 +3276,7 @@ let expanded_view =
                       ~globals,
                       ~alias_ctx=?fold_ctx^,
                       ~view_term=view_type(~globals),
+                      ~pick=context_pick(~model, ~inject),
                       ci,
                     )
                     |> List.rev,

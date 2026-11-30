@@ -222,6 +222,26 @@
   fill: var(--highlight-g);
 }
 
+.highlight-code-source-syn {
+  fill: oklch(0.84 0.11 250);
+}
+
+.highlight-code-source-ana {
+  fill: oklch(0.86 0.13 145);
+}
+
+.context-entry .type-atom {
+  cursor: pointer;
+}
+
+.context-entry .type-atom:hover {
+  text-decoration: underline dotted;
+}
+
+.context-entry .type-atom.picked {
+  text-decoration: underline;
+}
+
 .section.type-slicing .slice-query {
   display: flex;
   flex-wrap: wrap;

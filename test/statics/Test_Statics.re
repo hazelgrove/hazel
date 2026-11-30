@@ -23,4 +23,5 @@ let tests =
     Test_Statics_Slicing_Properties.tests,
     Test_Statics_Slicing_Probe.tests,
     Test_Statics_Slicing_Minimality.tests,
+    Test_Statics_Slicing_Sources.tests,
   ];

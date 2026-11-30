@@ -58,6 +58,29 @@ let of_delim' =
     },
   );
 
+type atom_click = {
+  on_atom: Id.t => Ui_effect.t(unit),
+  picked: option(Id.t),
+};
+
+let atom_click: ref(option(atom_click)) = ref(Option.None);
+
+let clickable_atom = (click: atom_click, id: Id.t, node: t): t =>
+  span(
+    ~attrs=[
+      Attr.classes(
+        ["type-atom"] @ (click.picked == Some(id) ? ["picked"] : []),
+      ),
+      Attr.on_click(_ =>
+        Virtual_dom.Vdom.Effect.Many([
+          Virtual_dom.Vdom.Effect.Stop_propagation,
+          click.on_atom(id),
+        ])
+      ),
+    ],
+    [node],
+  );
+
 let secondary_text =
   Core.Memo.general(~cache_size_bound=10000, (cls, str) =>
     span_c(cls, [text(str)])
@@ -192,8 +215,15 @@ let view =
               ();
             | None => ()
             };
+          let delim =
+            switch (atom_click^) {
+            | Some(click) => (
+                i => clickable_atom(click, t.id, of_delim(t, i))
+              )
+            | None => of_delim(t)
+            };
           Aba.mk(t.shards, t.children)
-          |> Aba.join(i => [of_delim(t, i)], of_segment)
+          |> Aba.join(i => [delim(i)], of_segment)
           |> List.concat;
         }
       | Grout(g) => [of_grout(g)]

@@ -4980,3 +4980,23 @@ let slice =
     uexp_to_info_map(~ana, ~ctx, ~ancestors=[], exp, Id.Map.empty);
   slice_map(~info_map=m, ~root_exp=exp, ~focus, ~direction, query);
 };
+
+let slice_source =
+    (
+      ~ctx=Ctx.empty_pre_elaboration,
+      ~focus: Id.t,
+      exp: Exp.t,
+      ty: Typ.t,
+      target: Id.t,
+    )
+    : option((Id.t, Slice.direction)) => {
+  let (_, _, m) =
+    uexp_to_info_map(
+      ~ana=Typ.temp(Unknown(SynSwitch)),
+      ~ctx,
+      ~ancestors=[],
+      exp,
+      Id.Map.empty,
+    );
+  Slice.source(~info_map=m, ~root_exp=exp, ~focus, ty, target);
+};

@@ -520,6 +520,39 @@ let color =
   | None => []
   };
 
+let color_tile =
+    (
+      ~syntax: CachedSyntax.t,
+      ~font_metrics: FontMetrics.t,
+      clss: list(string),
+      id: Id.t,
+    ) => {
+  let rec find = (seg: Segment.t): option(Tile.t) =>
+    List.find_map(
+      fun
+      | Piece.Tile(t) when t.id == id => Some(t)
+      | Piece.Tile(t) => List.find_map(find, t.children)
+      | _ => None,
+      seg,
+    );
+  switch (Option.bind(TermData.segment(id, syntax.term_data), find)) {
+  | Some(t) =>
+    List.concat_map(
+      i =>
+        of_segment(
+          ~measured=syntax.measured,
+          ~shape_map=syntax.shape_map,
+          ~font_metrics,
+          ~shape_init=Some(Convex),
+          ~clss,
+          [Tile(Tile.shard_of(t, i))],
+        ),
+      t.shards,
+    )
+  | None => color(~syntax, ~font_metrics, clss, id)
+  };
+};
+
 let colors =
     (
       ~font_metrics: FontMetrics.t,
@@ -530,7 +563,12 @@ let colors =
     "color-highlights",
     List.concat_map(
       ((id, c)) =>
-        color(~syntax, ~font_metrics, ["highlight-code-" ++ c], id),
+        switch (c) {
+        | "source-syn"
+        | "source-ana" =>
+          color_tile(~syntax, ~font_metrics, ["highlight-code-" ++ c], id)
+        | _ => color(~syntax, ~font_metrics, ["highlight-code-" ++ c], id)
+        },
       switch (color_highlights) {
       | Some(colorMap) => ColorSteps.to_list(colorMap)
       | _ => []

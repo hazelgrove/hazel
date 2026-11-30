@@ -12,9 +12,22 @@ let alias_view = (s: string): Node.t =>
 
 let jump_to = entry => Globals.Update.JumpToTile(Language.Ctx.get_id(entry));
 
+let with_atoms = (click: option(Code.atom_click), render: unit => Node.t) =>
+  switch (click) {
+  | None => render()
+  | Some(_) =>
+    Code.atom_click := click;
+    Fun.protect(~finally=() => Code.atom_click := None, render);
+  };
+
 let context_entry_view =
     (
       ~globals,
+      ~pick:
+         option(
+           (Language.Ctx.entry, Language.Typ.t) =>
+           (Language.Typ.t, Code.atom_click),
+         )=?,
       ~fold: Language.Typ.t => Language.Typ.t=t => t,
       ~view_term: option(Language.Typ.t => Node.t)=?,
       entry: Language.Ctx.entry,
@@ -84,7 +97,22 @@ let context_entry_view =
     clss(["context-entry", "code"]),
   ];
   switch (entry) {
-  | VarEntry({name, typ, _})
+  | VarEntry({name, typ, _}) =>
+    let (shown, click) =
+      switch (pick) {
+      | Some(f) =>
+        let (shown, click) = f(entry, fold(typ));
+        (shown, Some(click));
+      | None => (fold(typ), None)
+      };
+    div(
+      ~attrs,
+      [
+        div_name([text(name)]),
+        div(~attrs=[clss(["seperator"])], [text(":")]),
+        with_atoms(click, () => view_type(shown)),
+      ],
+    );
   | ConstructorEntry({name, typ, _}) =>
     div(
       ~attrs,
@@ -128,6 +156,7 @@ let ctx_sorts_view =
       ~globals,
       ~alias_ctx: option(Language.Ctx.t)=?,
       ~view_term=?,
+      ~pick=?,
       ci: Language.Statics.Info.t,
     ) => {
   let fold =
@@ -139,13 +168,14 @@ let ctx_sorts_view =
   |> Language.Ctx.filter_stepper_filter_variables
   |> (x => x.entries)
   |> List.rev
-  |> List.map(context_entry_view(~globals, ~fold, ~view_term?));
+  |> List.map(context_entry_view(~globals, ~fold, ~view_term?, ~pick?));
 };
 
 let view =
     (
       ~globals: Globals.t,
       ~alias_ctx: option(Language.Ctx.t)=?,
+      ~pick=?,
       ci: option(Language.Statics.Info.t),
     )
     : Node.t => {
@@ -158,7 +188,7 @@ let view =
     globals.settings.inspector_expanded && globals.settings.core.statics;
   switch (ci) {
   | Some(ci) when globals.settings.context_inspector && !expanded =>
-    div(~attrs=[clss], ctx_sorts_view(~globals, ~alias_ctx?, ci))
+    div(~attrs=[clss], ctx_sorts_view(~globals, ~alias_ctx?, ~pick?, ci))
   | _ => div([])
   };
 };
