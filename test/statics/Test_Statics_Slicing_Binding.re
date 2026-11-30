@@ -288,6 +288,44 @@ let binding_analysis = [
 
 let pattern_focus = [
   analysis_case(
+    ~focus=
+      e =>
+        first(
+          "cons",
+          collect_pat_ids(
+            p =>
+              switch (Language.Pat.term_of(p)) {
+              | Language.Grammar.Cons(_) => true
+              | _ => false
+              },
+            e,
+          ),
+        ),
+    "pat-focus-sibling-dropped-int",
+    "fix [[], (6 :: (()))] -> 0",
+    "[Int]",
+    "fix [?, (?)] -> ?",
+  ),
+  analysis_case(
+    ~focus=
+      e =>
+        first(
+          "cons",
+          collect_pat_ids(
+            p =>
+              switch (Language.Pat.term_of(p)) {
+              | Language.Grammar.Cons(_) => true
+              | _ => false
+              },
+            e,
+          ),
+        ),
+    "pat-focus-sibling-dropped-gap",
+    "fix [[], (6 :: (()))] -> 0",
+    "[?]",
+    "fix [?, (?)] -> ?",
+  ),
+  analysis_case(
     ~focus=e => pat_var(e, "x"),
     "pat-ann-let",
     "let (x : Int) = 1 in 0",

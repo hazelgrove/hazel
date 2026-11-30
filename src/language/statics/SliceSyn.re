@@ -2191,14 +2191,35 @@ and slice_pat =
     (env: env, p: Pat.t, ~query: Typ.t, ~demands: Ctx.t): pat_slice =>
   switch (env.pat_demand) {
   | Some((id, demand))
-      when List.mem(id, IdTagged.ids(p)) && !SliceQuery.is_gap(demand) => {
+      when List.mem(id, IdTagged.ids(p)) && !SliceQuery.is_gap(demand) =>
+    let opaque = {
       kept: true,
       omitted: omit_pat(p),
       gamma: SliceGamma.empty,
       phi: demand,
       supplied:
         env.ascription_supplies ? ascribed_supply(env, p, demand) : gap,
-    }
+    };
+    let own =
+      env.ascription_supplies
+        ? slice_pat_form(
+            {
+              ...env,
+              pat_demand: None,
+            },
+            p,
+            ~query=demand,
+            ~demands,
+          )
+        : nothing_pat(p);
+    own.kept && !SliceQuery.is_gap(own.supplied)
+      ? {
+        ...own,
+        phi: demand,
+        supplied:
+          Typ.meet_gap(pat_ctx_at(env, p), opaque.supplied, own.supplied),
+      }
+      : opaque;
   | _ => slice_pat_form(env, p, ~query, ~demands)
   }
 
