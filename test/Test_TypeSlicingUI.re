@@ -382,9 +382,55 @@ let remove_all_unfolds_nested =
     },
   );
 
+let explain_error_folds_agreeing_parts =
+  test_case(
+    "explain error folds agreeing parts",
+    `Quick,
+    () => {
+      let code = code_model(Web.SlicingExamples.pin_parser);
+      let ci =
+        switch (
+          Id.Map.find_opt(fun_binding_id("d4", code), code.statics.info_map)
+        ) {
+        | Some(ci) => ci
+        | None => fail("fun info missing")
+        };
+      let model =
+        CI.Update.update(
+          ~settings={
+            ...Web.Settings.Model.init,
+            core: {
+              ...Web.Settings.Model.init.core,
+              flip_animations: false,
+            },
+          },
+          ~cursor_info=Some(ci),
+          ExplainError,
+          CI.Model.init,
+        ).
+          model;
+      let row_query = (row: CI.Model.row) =>
+        switch (CI.TypeSlicing.query_of_row(row)) {
+        | Some(q) => render_typ(q)
+        | None => fail("query missing")
+        };
+      check(
+        pair(string, string),
+        "queries",
+        ("? -> ? -> ?", "? -> Option(?)"),
+        (row_query(model.syn), row_query(model.ana)),
+      );
+    },
+  );
+
 let tests = (
   "TypeSlicing.UI",
-  [explain_query_keeps_aliases, remove_all_unfolds_nested, digit_parser_folds]
+  [
+    explain_error_folds_agreeing_parts,
+    explain_query_keeps_aliases,
+    remove_all_unfolds_nested,
+    digit_parser_folds,
+  ]
   @ [
     test_case(
       "pin d4 synthesis slice folds unparenthesized Some",

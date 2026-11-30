@@ -95,26 +95,29 @@ let fold = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
   | aliases =>
     Typ.map_term(
       ~f_typ=
-        (continue, t) => {
-          let t = continue(t);
-          let t =
-            switch (Typ.term_of(t)) {
-            | Parens(inner) when named(inner) || !structural(inner) => inner
-            | _ => t
-            };
-          named(t) || !structural(t)
-            ? t
-            : List.fold_left(
-                (found, alias) =>
-                  switch (found) {
-                  | Some(_) => found
-                  | None => fold_as(ctx, t, alias)
-                  },
-                None,
-                aliases,
-              )
-              |> Option.value(~default=t);
-        },
+        (continue, t) =>
+          switch (Typ.term_of(t)) {
+          | Projector(_) => t
+          | _ =>
+            let t = continue(t);
+            let t =
+              switch (Typ.term_of(t)) {
+              | Parens(inner) when named(inner) || !structural(inner) => inner
+              | _ => t
+              };
+            named(t) || !structural(t)
+              ? t
+              : List.fold_left(
+                  (found, alias) =>
+                    switch (found) {
+                    | Some(_) => found
+                    | None => fold_as(ctx, t, alias)
+                    },
+                  None,
+                  aliases,
+                )
+                |> Option.value(~default=t);
+          },
       ty,
     )
   };
