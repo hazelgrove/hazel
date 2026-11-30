@@ -1363,7 +1363,15 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
        * table-driven via BaseAtom (see Language.BaseAtom.table) */
       let base_atom =
         switch (tile) {
-        | (F(Tok(t)), []) => Language.BaseAtom.typ_term_of(t)
+        | (F(Tok(t)), []) =>
+          Language.BaseAtom.of_token(t)
+          |> Option.map(
+               ~f=
+                 fun
+                 | Language.BaseAtom.Atom(a) => (Atom(a): Typ.term)
+                 | Void => Sum([])
+                 | Drv(s) => DrvQuoteTy(s),
+             )
         | _ => None
         };
       ret(
