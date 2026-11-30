@@ -139,7 +139,7 @@ let rec strip_wrappers = (e: t): t =>
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
-  | Deferral(_)
+  | Deferral
   | Undefined
   | Atom(_)
   | DrvQuote(_)
@@ -186,7 +186,7 @@ let rec cls_of_term: type a. Grammar.exp_term(a) => cls =
   | EmptyHole => EmptyHole
   | MultiHole(_) => MultiHole
   | DynamicErrorHole(_) => DynamicErrorHole
-  | Deferral(_) => Deferral
+  | Deferral => Deferral
   | Undefined => Undefined
   | Atom(c) => Atom(Atom.cls_of_t(c))
   | DrvQuote(_) => DrvQuote
@@ -322,7 +322,7 @@ let rec is_fun = (e: t) => {
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
-  | Deferral(_)
+  | Deferral
   | Undefined
   | Atom(_)
   | DrvQuote(_)
@@ -377,7 +377,7 @@ let rec is_tuple_of_functions = (e: t) =>
     | EmptyHole
     | MultiHole(_)
     | DynamicErrorHole(_)
-    | Deferral(_)
+    | Deferral
     | Undefined
     | Atom(_)
     | DrvQuote(_)
@@ -425,7 +425,7 @@ let rec ctr_name = (e: t): option(Constructor.t) =>
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
-  | Deferral(_)
+  | Deferral
   | Undefined
   | Atom(_)
   | DrvQuote(_)
@@ -467,7 +467,7 @@ let rec ctr_name = (e: t): option(Constructor.t) =>
 
 let is_deferral = (e: t) => {
   switch (e.term) {
-  | Deferral(_) => true
+  | Deferral => true
   | _ => false
   };
 };
@@ -489,7 +489,7 @@ let rec get_num_of_functions = (e: t) =>
     | Closure(_)
     | BuiltinFun(_)
     | Asc(_)
-    | Deferral(_)
+    | Deferral
     | Undefined
     | Atom(_)
     | LabelLit(_)
@@ -573,7 +573,7 @@ let rec get_fn_name = (e: t) => {
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
-  | Deferral(_)
+  | Deferral
   | Undefined
   | Atom(_)
   | DrvQuote(_)
@@ -627,7 +627,7 @@ let rec map_fn_name = (f: option(FnName.t) => option(FnName.t), e: t): t => {
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
-  | Deferral(_)
+  | Deferral
   | Undefined
   | Atom(_)
   | DrvQuote(_)

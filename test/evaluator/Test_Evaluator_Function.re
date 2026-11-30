@@ -46,7 +46,7 @@ let tests = (
           Forward,
           deferred_ap(
             var(Var.of_literal("string_sub")),
-            [string("hello"), int(1), deferral(InAp)],
+            [string("hello"), int(1), deferral()],
           ),
           int(2),
         ),
@@ -64,10 +64,7 @@ let tests = (
         ap(Forward, empty_hole(), tuple([float(1.), bool(true), int(3)])),
         ap(
           Forward,
-          deferred_ap(
-            empty_hole(),
-            [deferral(InAp), deferral(InAp), int(3)],
-          ),
+          deferred_ap(empty_hole(), [deferral(), deferral(), int(3)]),
           tuple([float(1.), bool(true)]),
         ),
       )
@@ -218,7 +215,7 @@ Ok(Lam("yo", Var("yo"))))|},
               None,
               None,
             ),
-            [deferral(InAp)],
+            [deferral()],
           ),
           int(42),
         ),

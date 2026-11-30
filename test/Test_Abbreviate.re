@@ -491,14 +491,14 @@ let unit_cost_atom_tests = [
     "Deferral at budget 0 stays as Deferral",
     `Quick,
     () => {
-      let d: Exp.t = IdTagged.fresh(Deferral(InAp): Exp.term);
+      let d: Exp.t = IdTagged.fresh(Deferral: Exp.term);
       let result = run_abbreviation(~available=0, d);
       check(
         Alcotest.bool,
         "term is still Deferral, not ellipsis",
         true,
         switch (result.term) {
-        | Deferral(_) => true
+        | Deferral => true
         | _ => false
         },
       );

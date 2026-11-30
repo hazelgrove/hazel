@@ -832,7 +832,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
     | ([(_id, t)], []) =>
       switch (t) {
       | (F(f), []) when is_empty_tuple_form(f) => ret(Tuple([]))
-      | (F(Tok(t)), []) when Token.is_wild(t) => ret(Deferral(OutsideAp))
+      | (F(Tok(t)), []) when Token.is_wild(t) => ret(Deferral)
       | (F(Tok(t)), []) when Token.is_empty_list(t) => ret(ListLit([]))
       | (F(Tok(t)), []) when Token.is_empty_module(t) => ret(Module([]))
       | (F(Tok(t)), []) when Token.is_bool(t) =>
@@ -1044,7 +1044,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
           {
             annotation:
               IdTagged.IdTag.mk(deferral_ids, get_secondary(deferral_ids)),
-            term: Deferral(InAp),
+            term: Deferral,
           };
         };
         switch (arg.term) {

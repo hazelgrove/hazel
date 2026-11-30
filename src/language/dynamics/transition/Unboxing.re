@@ -171,7 +171,7 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
     | (
         _,
         Atom(_) | DrvQuote(_) | LabelLit(_) | Constructor(_) | BuiltinFun(_) |
-        Deferral(_) |
+        Deferral |
         DeferredAp(_) |
         ListLit(_) |
         Cons(_) |

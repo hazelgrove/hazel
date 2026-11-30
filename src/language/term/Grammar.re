@@ -7,11 +7,6 @@ type projector_data = {
   model: string,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
-type deferral_position_t =
-  | InAp
-  | OutsideAp;
-
 /* The term types of one stage (see Stage): the constructors and payloads
    that stage's terms can hold. */
 module Make = (S: Stage.S) => {
@@ -68,7 +63,9 @@ module Make = (S: Stage.S) => {
     | EmptyHole
     | MultiHole(list(any_t('a)))
     | DynamicErrorHole(exp_t('a), S.dyn_error)
-    | Deferral(deferral_position_t)
+    /* `_` as an argument: fine among a DeferredAp's arguments, an error
+       anywhere else */
+    | Deferral
     | Undefined
     | Atom(S.atom)
     | DrvQuote([@children.opaque] DrvGrammar.any_t('a), DrvSort.t)

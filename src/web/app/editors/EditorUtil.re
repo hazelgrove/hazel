@@ -21,7 +21,7 @@ let rec append_exp = (e1: Language.Exp.t, e2: Language.Exp.t): Language.Exp.t =>
   | MultiHole(_)
   | DynamicErrorHole(_)
   | Undefined
-  | Deferral(_)
+  | Deferral
   | Atom(_)
   | DrvQuote(_)
   | ListLit(_)

@@ -118,8 +118,8 @@ let rec match_exp =
       when InvalidOperationError.equal(err1, err2) =>
     match_exp(alphas, ctx, e1, e2)
   | (DynamicErrorHole(_, _), _) => None
-  | (Deferral(_), Deferral(_)) => Some(ctx)
-  | (Deferral(_), _) => None
+  | (Deferral, Deferral) => Some(ctx)
+  | (Deferral, _) => None
   | (Undefined, Undefined) => Some(ctx)
   | (Undefined, _) => None
   | (Atom(Bool(b1)), Atom(Bool(b2))) when Bool.equal(b1, b2) => Some(ctx)

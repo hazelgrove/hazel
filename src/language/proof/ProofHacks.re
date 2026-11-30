@@ -84,7 +84,7 @@ let rec exp_to_pat = (exp: Exp.t): Pat.t => {
   | EmptyHole => rewrap(EmptyHole)
   | MultiHole(xs) => rewrap(MultiHole(xs))
   /* `_` in expression position parses as a deferral */
-  | Deferral(_) => rewrap(Wild)
+  | Deferral => rewrap(Wild)
   | Atom(a) => rewrap(Atom(a))
   | ListLit(xs) => rewrap(ListLit(List.map(~f=exp_to_pat, xs)))
   | Constructor(c, t) => rewrap(Constructor(c, t))
@@ -452,7 +452,7 @@ let rec replace_exp =
         | Invalid(_)
         | MultiHole(_)
         | DynamicErrorHole(_, _)
-        | Deferral(_)
+        | Deferral
         | Atom(_)
         | DrvQuote(_, _)
         | ListLit(_)

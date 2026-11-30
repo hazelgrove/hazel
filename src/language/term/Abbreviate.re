@@ -457,7 +457,7 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
     /* Unit-cost atoms: don't replace with ellipsis (same cost, less informative) */
     switch (exp.term) {
     | EmptyHole
-    | Deferral(_) =>
+    | Deferral =>
       available := available^ - 1;
       exp;
     | _ =>
@@ -600,9 +600,9 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
           available := available^ - 2;
           Tuple([]);
         }
-      | Deferral(pos) =>
+      | Deferral =>
         available := available^ - 1;
-        Deferral(pos);
+        Deferral;
       | Undefined => wrap_or(Undefined, "undefined")
       | Atom(Bool(b)) => wrap_or(Atom(Bool(b)), string_of_bool(b))
       | Atom(Int(n) | Nat(n)) =>

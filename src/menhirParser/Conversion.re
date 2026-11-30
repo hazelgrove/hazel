@@ -241,7 +241,7 @@ module rec Exp: {
         constructor(c, Option.map(~f=Option.map(~f=Typ.of_menhir_ast), ty))
       | None => invalid(x)
       }
-    | Deferral => deferral(InAp)
+    | Deferral => deferral()
     | ListExp(l) => list_lit(List.map(~f=of_menhir_ast, l))
     | ParenExp(e) => parens(of_menhir_ast(e))
     | TupleExp([]) => tuple([])
@@ -258,7 +258,7 @@ module rec Exp: {
       | None => invalid(s)
       }
     /* a lone `_` is a deferral, as MakeTerm reads it */
-    | ExplicitNonlabel => deferral(OutsideAp)
+    | ExplicitNonlabel => deferral()
     | TupLabel(_) as tl => tuple_entries([entry_of_menhir_ast(tl)])
     | Dot(e1, e2) => dot(of_menhir_ast(e1), label_of_menhir_ast(e2))
     | Let(p, e1, e2) =>
@@ -413,7 +413,7 @@ module rec Exp: {
     | Atom(c) => Atom(c)
     | Var(x) => Var(Language.Var.to_string(x))
     | LivelitName(s) => LivelitName("^" ++ Language.LivelitName.to_string(s))
-    | Deferral(InAp) => Deferral
+    | Deferral => Deferral
     | ListLit(l) => ListExp(List.map(~f=of_core, l))
     | Tuple(l) => TupleExp(List.map(~f=entry_of_core, l))
     | TupleExtension(e1, e2) => TupleExp([of_core(e1), of_core(e2)])
@@ -454,7 +454,6 @@ module rec Exp: {
         of_core(e),
         Sexplib.Sexp.to_string(Language.InvalidOperationError.sexp_of_t(s)),
       )
-    | Deferral(_) => Deferral
     | Filter(Residue(_), _) => raise(Failure("Residue not supported"))
     | MultiHole([Exp(e)]) => of_core(e) // unwrap single exp multi-holes. just used for label parse failure
     | MultiHole(_) => raise(Failure("MultiHole not supported"))

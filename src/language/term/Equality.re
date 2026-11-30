@@ -353,8 +353,8 @@ let equality =
     // Other forms: compare.
     | (Undefined, Undefined) => true
     | (Undefined, _) => false
-    | (Deferral(pos1), Deferral(pos2)) => pos1 == pos2
-    | (Deferral(_), _) => false
+    | (Deferral, Deferral) => true
+    | (Deferral, _) => false
     | (Atom(c1), Atom(c2)) => c1 == c2
     | (Atom(_), _) => false
     | (LabelLit(l1), LabelLit(l2)) => l1 == l2

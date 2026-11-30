@@ -404,7 +404,7 @@ module ProjectLabels = {
           deferred_ap(
             var(Language.Var.of_literal("project_labels")),
             [
-              deferral(InAp),
+              deferral(),
               label_lit(Language.LabelName.of_literal("a")),
               label_lit(Language.LabelName.of_literal("b")),
             ],
@@ -427,9 +427,11 @@ module ProjectLabels = {
                 labeled(Language.LabelName.of_literal("c"), int(3)),
               ]),
               label_lit(Language.LabelName.of_literal("a")),
+              /* an Ap, not a DeferredAp, so its `_` is a stray one */
               deferral(
-                ~ann=Some(Marks([BadLabel(Exp(Exp.deferral(InAp)))])),
-                InAp,
+                ~ann=
+                  Some(Marks([IsDeferral, BadLabel(Exp(Exp.deferral()))])),
+                (),
               ),
               label_lit(Language.LabelName.of_literal("c")),
             ]),
@@ -445,7 +447,7 @@ module ProjectLabels = {
           deferred_ap(
             ~ann=Some(Marks([BuiltinError(AtLeast2Arguments)])),
             var(Language.Var.of_literal("project_labels")),
-            [deferral(InAp)],
+            [deferral()],
           )
         ),
       )
@@ -691,7 +693,7 @@ module SelectLabels = {
           deferred_ap(
             var(Language.Var.of_literal("select_labels")),
             [
-              deferral(InAp),
+              deferral(),
               label_lit(Language.LabelName.of_literal("a")),
               label_lit(Language.LabelName.of_literal("b")),
             ],
@@ -719,8 +721,9 @@ module SelectLabels = {
               ]),
               label_lit(Language.LabelName.of_literal("a")),
               deferral(
-                ~ann=Some(Marks([BadLabel(Exp(Exp.deferral(InAp)))])),
-                InAp,
+                ~ann=
+                  Some(Marks([IsDeferral, BadLabel(Exp(Exp.deferral()))])),
+                (),
               ),
               label_lit(Language.LabelName.of_literal("c")),
             ]),
@@ -736,7 +739,7 @@ module SelectLabels = {
           deferred_ap(
             ~ann=Some(Marks([BuiltinError(AtLeast2Arguments)])),
             var(Language.Var.of_literal("select_labels")),
-            [deferral(InAp)],
+            [deferral()],
           )
         ),
       )
@@ -1050,7 +1053,7 @@ module GroupByLabel = {
           deferred_ap(
             ~ann=Some(Marks([BuiltinError(Exactly2Arguments)])),
             var(Language.Var.of_literal("group_by_label")),
-            [deferral(InAp)],
+            [deferral()],
           )
         ),
       )
@@ -1063,7 +1066,7 @@ module GroupByLabel = {
           deferred_ap(
             ~ann=Some(Marks([BuiltinError(Exactly2Arguments)])),
             var(Language.Var.of_literal("group_by_label")),
-            [deferral(InAp), deferral(InAp), deferral(InAp)],
+            [deferral(), deferral(), deferral()],
           )
         ),
       )
@@ -1300,7 +1303,7 @@ module OmitLabels = {
           deferred_ap(
             var(Language.Var.of_literal("omit_labels")),
             [
-              deferral(InAp),
+              deferral(),
               label_lit(Language.LabelName.of_literal("a")),
               label_lit(Language.LabelName.of_literal("b")),
             ],
@@ -1324,8 +1327,9 @@ module OmitLabels = {
               ]),
               label_lit(Language.LabelName.of_literal("a")),
               deferral(
-                ~ann=Some(Marks([BadLabel(Exp(Exp.deferral(InAp)))])),
-                InAp,
+                ~ann=
+                  Some(Marks([IsDeferral, BadLabel(Exp(Exp.deferral()))])),
+                (),
               ),
               label_lit(Language.LabelName.of_literal("c")),
             ]),
@@ -1341,7 +1345,7 @@ module OmitLabels = {
           deferred_ap(
             ~ann=Some(Marks([BuiltinError(AtLeast2Arguments)])),
             var(Language.Var.of_literal("omit_labels")),
-            [deferral(InAp)],
+            [deferral()],
           )
         ),
       )

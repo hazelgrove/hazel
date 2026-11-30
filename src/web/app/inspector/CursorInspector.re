@@ -251,7 +251,7 @@ let core_mark_err_view =
     | Free(_)
     | FreeLivelit(_)
     | InexhaustiveMatch(_)
-    | IsDeferral(_)
+    | IsDeferral
     | IsBadPartialAp(_)
     | BuiltinError(_)
     | InvalidUseMode(_)
@@ -662,11 +662,7 @@ let exp_mark_err_view =
         view_any(example),
       ]);
     };
-  | IsDeferral(InAp) =>
-    div_err([
-      text("(internal) deferral in application is not an error mark"),
-    ])
-  | IsDeferral(_) =>
+  | IsDeferral =>
     div_err([text("Deferral must appear as a function argument")])
   | IsBadPartialAp(NoDeferredArgs) =>
     div_err([text("Expected at least one non-deferred argument")])

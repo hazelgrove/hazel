@@ -21,8 +21,6 @@ module Exp = {
   type term = Grammar.exp_term(IdTagged.IdTag.t);
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t = Grammar.exp_t(IdTagged.IdTag.t);
-  [@deriving (show({with_path: false}), sexp, yojson)]
-  type deferral_position = Grammar.deferral_position_t;
 };
 
 module Pat = {

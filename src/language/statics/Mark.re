@@ -85,7 +85,7 @@ type t =
   | TypWantConstructorFoundType(Typ.t)
   | TypWantConstructorFoundAp
   | TypParseFailure
-  | IsDeferral(Exp.deferral_position)
+  | IsDeferral
   | FreeConstructor(Constructor.t)
   | CompareFun(Typ.t)
   | NoMeet(meet_type, list(Typ.source))

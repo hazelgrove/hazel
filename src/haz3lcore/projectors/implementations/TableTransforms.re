@@ -111,9 +111,7 @@ let apply_transforms = (base: Exp.t, transforms: list(transform)): Exp.t => {
   let to_listwise = (t: transform): Exp.t =>
     switch (t) {
     | Rowwise(row_fn) =>
-      Exp.(
-        deferred_ap(var(Var.of_literal("map")), [deferral(InAp), row_fn])
-      )
+      Exp.(deferred_ap(var(Var.of_literal("map")), [deferral(), row_fn]))
     | Listwise(expr) => expr
     };
   let transformations = List.map(~f=to_listwise, transforms);
@@ -152,7 +150,7 @@ let drop_column = (column: LabelName.t): transform => {
       Exp.(
         deferred_ap(
           var(Var.of_literal("omit_labels")),
-          [deferral(InAp), label_lit(column)],
+          [deferral(), label_lit(column)],
         )
       ),
     )
@@ -280,7 +278,7 @@ let group_by_column = (column: LabelName.t): transform => {
         deferred_ap(
           var(Var.of_literal("group_on_key")),
           [
-            deferral(InAp),
+            deferral(),
             fun_(
               Pat.var(Var.of_literal("row")),
               dot(var(Var.of_literal("row")), Label.label(column)),
@@ -301,7 +299,7 @@ let filter_by_column = (op, column: LabelName.t): transform => {
         deferred_ap(
           var(Var.of_literal("filter")),
           [
-            deferral(InAp),
+            deferral(),
             fun_(
               Pat.var(Var.of_literal("row")),
               bin_op(
@@ -328,7 +326,7 @@ let custom_filter = (): transform =>
         deferred_ap(
           var(Var.of_literal("filter")),
           [
-            deferral(InAp),
+            deferral(),
             fun_(Pat.var(Var.of_literal("row")), empty_hole(), None, None),
           ],
         )
@@ -345,7 +343,7 @@ let string_match_filter = (column: LabelName.t): transform =>
         deferred_ap(
           var(Var.of_literal("filter")),
           [
-            deferral(InAp),
+            deferral(),
             fun_(
               Pat.var(Var.of_literal("row")),
               ap(
@@ -372,7 +370,7 @@ let drop_nones_column = (column: LabelName.t): transform => {
         deferred_ap(
           var(Var.of_literal("filter_map")),
           [
-            deferral(InAp),
+            deferral(),
             fun_(
               Pat.var(Var.of_literal("row")),
               ap(
@@ -477,7 +475,7 @@ let move_column =
             IdTagged.FreshGrammar.Exp.(
               deferred_ap(
                 var(Var.of_literal("select_labels")),
-                [deferral(InAp)] @ List.map(~f=label_lit, new_columns),
+                [deferral()] @ List.map(~f=label_lit, new_columns),
               )
             ),
           ),
@@ -535,7 +533,7 @@ let sort_column =
                   None,
                   None,
                 ),
-                deferral(InAp),
+                deferral(),
               ],
             )
           )

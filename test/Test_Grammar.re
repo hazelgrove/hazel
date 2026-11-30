@@ -32,7 +32,7 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
       | EmptyHole => empty_hole()
       | MultiHole => multi_hole([Exp(empty_hole()), Exp(empty_hole())])
       | DynamicErrorHole => dynamic_error_hole(empty_hole(), DivideByZero)
-      | Deferral => deferral(InAp)
+      | Deferral => deferral()
       | Undefined => undefined()
       | Atom(Bool) => bool(true)
       | Atom(Int) => int(1)

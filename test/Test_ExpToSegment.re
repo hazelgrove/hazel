@@ -249,7 +249,7 @@ let tests = (
             exp_to_segment(
               deferred_ap(
                 var(Var.of_literal("string_sub")),
-                [string("hello"), int(1), deferral(InAp)],
+                [string("hello"), int(1), deferral()],
               ),
             )
           );

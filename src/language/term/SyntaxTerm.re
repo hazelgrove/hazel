@@ -23,7 +23,7 @@ module Exp = {
     };
   let is_deferral = (e: t): bool =>
     switch (e.term) {
-    | Deferral(_) => true
+    | Deferral => true
     | _ => false
     };
 };

@@ -93,8 +93,7 @@ let exp_mark_to_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   | FreeLivelit(name) =>
     "Livelit ^" ++ LivelitName.to_string(name) ++ " is not defined"
   | InexhaustiveMatch(_) => "Match is not exhaustive"
-  | IsDeferral(InAp) => "(internal)"
-  | IsDeferral(_) => "Unused deferral"
+  | IsDeferral => "Unused deferral"
   | IsBadPartialAp(NoDeferredArgs) => "Bad partial application"
   | IsBadPartialAp(ArityMismatch(_)) => "Bad partial application"
   | BuiltinError(ArgumentMustBeTuple) => "Argument must be a tuple"

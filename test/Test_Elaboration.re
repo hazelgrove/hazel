@@ -86,7 +86,7 @@ let adt_node_ids = exp => {
     | Use(_, e)
     | ProofObject(e)
     | Closure(_, e) => go(e)
-    | Deferral(_) => ()
+    | Deferral => ()
     | Fun(_, body, _, _)
     | Forall(_, body)
     | TypFun(_, body, _)
@@ -253,14 +253,14 @@ module PlainTests = {
       Exp.(
         deferred_ap(
           var(Var.of_literal("string_sub")),
-          [string("hello"), int(1), deferral(InAp)],
+          [string("hello"), int(1), deferral()],
         )
       ),
       dhexp_of_uexp(
         Exp.(
           deferred_ap(
             var(Var.of_literal("string_sub")),
-            [string("hello"), int(1), deferral(InAp)],
+            [string("hello"), int(1), deferral()],
           )
         ),
       ),
@@ -274,7 +274,7 @@ module PlainTests = {
           Forward,
           deferred_ap(
             var(Var.of_literal("string_sub")),
-            [string("hello"), int(1), deferral(InAp)],
+            [string("hello"), int(1), deferral()],
           ),
           int(2),
         )
@@ -285,7 +285,7 @@ module PlainTests = {
             Forward,
             deferred_ap(
               var(Var.of_literal("string_sub")),
-              [string("hello"), int(1), deferral(InAp)],
+              [string("hello"), int(1), deferral()],
             ),
             int(2),
           )
@@ -299,10 +299,7 @@ module PlainTests = {
       Exp.(
         ap(
           Forward,
-          deferred_ap(
-            empty_hole(),
-            [deferral(InAp), deferral(InAp), int(3)],
-          ),
+          deferred_ap(empty_hole(), [deferral(), deferral(), int(3)]),
           tuple([float(1.), bool(true)]),
         )
       ),
@@ -310,10 +307,7 @@ module PlainTests = {
         dhexp_of_uexp(
           ap(
             Forward,
-            deferred_ap(
-              empty_hole(),
-              [deferral(InAp), deferral(InAp), int(3)],
-            ),
+            deferred_ap(empty_hole(), [deferral(), deferral(), int(3)]),
             tuple([float(1.), bool(true)]),
           ),
         )

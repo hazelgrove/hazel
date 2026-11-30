@@ -468,7 +468,7 @@ let tests =
       ),
       full_parser_test(
         "Deferred Ap",
-        deferred_ap(var(Var.of_literal("x")), [deferral(InAp)]),
+        deferred_ap(var(Var.of_literal("x")), [deferral()]),
         "x(_)",
       ),
       full_parser_test("Cons", cons(int(1), list_lit([])), "1 :: []"),

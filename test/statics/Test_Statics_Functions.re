@@ -86,7 +86,7 @@ let tests = (
                 ]),
               ),
             var(Language.Var.of_literal("string_sub")),
-            [deferral(InAp), deferral(InAp), int(2), int(3)],
+            [deferral(), deferral(), int(2), int(3)],
           )
         ),
       )
@@ -110,7 +110,7 @@ let tests = (
                   )
                 ),
               ),
-              [int(1), deferral(InAp), deferral(InAp)],
+              [int(1), deferral(), deferral()],
             )
           )
         ),
@@ -124,7 +124,7 @@ let tests = (
           bin_op(
             Int(Plus),
             int(1),
-            deferral(~ann=Some(Marks([IsDeferral(OutsideAp)])), OutsideAp),
+            deferral(~ann=Some(Marks([IsDeferral])), ()),
           )
         ),
       )

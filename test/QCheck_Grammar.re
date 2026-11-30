@@ -39,7 +39,6 @@ module Shared = {
         opt(gen_typ),
       ),
     );
-  let deferral_position_t = oneofl([Grammar.InAp, OutsideAp]);
   let drvgrammar_any_t = annotation =>
     map(
       annotation =>

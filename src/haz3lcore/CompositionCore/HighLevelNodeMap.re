@@ -94,7 +94,7 @@ module Utils = {
     | Invalid(_)
     | MultiHole(_)
     | DynamicErrorHole(_, _)
-    | Deferral(_)
+    | Deferral
     | Atom(_)
     | Constructor(_, _)
     | LivelitName(_)

@@ -318,7 +318,7 @@ let is_typable_term: option(t) => bool =
   fun
   | Some(
       InfoExp({
-        user_term: {term: Deferral(_) | LabelLit(_) | TyAlias(_), _},
+        user_term: {term: Deferral | LabelLit(_) | TyAlias(_), _},
         _,
       }),
     ) =>

@@ -252,7 +252,7 @@ let rec external_precedence = (exp: Exp.t): Precedence.t => {
   | Atom(Bool(_) | Int(_) | SInt(_) | Float(_) | String(_) | Nat(_))
   | DrvQuote(_)
   | EmptyHole
-  | Deferral(_)
+  | Deferral
   | BuiltinFun(_)
   | Undefined
   | LabelLit(_)
@@ -485,7 +485,7 @@ let rec parenthesize =
   | EmptyHole
   | LivelitName(_)
   //| Constructor(_) // Not indivisible because of the type annotation!
-  | Deferral(_)
+  | Deferral
   | BuiltinFun(_)
   | Tuple([])
   | LabelLit(_)
@@ -1955,7 +1955,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   // @ (t |> fold_if(settings.fold_cast_types));
   | ListLit([]) =>
     wrap(exp, text_to_pretty(exp |> Exp.rep_id, Sort.Exp, Token.empty_list))
-  | Deferral(_) =>
+  | Deferral =>
     wrap(exp, text_to_pretty(exp |> Exp.rep_id, Sort.Exp, Token.wild))
   | ListLit([x, ...xs]) =>
     /* ID order: [bracket_id] @ comma_ids (outer first, then adopted).

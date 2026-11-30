@@ -199,6 +199,8 @@ and uexp_to_info_map =
       ~ctx: Ctx.t,
       ~ana=syn,
       ~is_in_filter=false,
+      /* uexp is an argument of a DeferredAp, where it may be `_` */
+      ~in_ap=false,
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       uexp: Exp.t,
@@ -279,6 +281,7 @@ and uexp_to_info_map =
         ~ctx=ctx,
         ~ana=syn,
         ~is_in_filter=is_in_filter,
+        ~in_ap=false,
         ~ancestors=ancestors_inclusive,
         uexp: Exp.t,
         m: Map.t,
@@ -288,17 +291,18 @@ and uexp_to_info_map =
       ~ctx,
       ~ana,
       ~is_in_filter,
+      ~in_ap,
       ~ancestors,
       ~probe_ids,
       uexp,
       m,
     );
   };
-  let map_m_go = (m, anas, es) => {
+  let map_m_go = (~in_ap=false, m, anas, es) => {
     let (pairs, m) =
       map_m2(
         (ana, e, m) =>
-          go(~ana, e, m) |> (((e, elab, m)) => ((e, elab), m)),
+          go(~ana, ~in_ap, e, m) |> (((e, elab, m)) => ((e, elab), m)),
         anas,
         es,
         m,
@@ -466,14 +470,13 @@ and uexp_to_info_map =
         ~co_ctx=hole_co_ctx,
         m,
       )
-    | Deferral(position) =>
+    | Deferral =>
       let (marks: list(Mark.t), message: option(Message.t)) =
-        switch (position) {
-        | InAp => ([], Some(Exp(AnaDeferralConsistent(ana))))
-        | OutsideAp => ([IsDeferral(position)], None)
-        };
+        in_ap
+          ? ([], Some(Exp(AnaDeferralConsistent(ana))))
+          : ([IsDeferral], None);
       add(
-        ~elab_term=Deferral(position) |> rewrap,
+        ~elab_term=Deferral |> rewrap,
         ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
         ~marks,
         ~message?,
@@ -1494,7 +1497,15 @@ and uexp_to_info_map =
            {
              let uexp_to_info_map =
                  (~ctx, ~ana=?, ~is_in_filter=?, ~ancestors=?, exp, m) =>
-               go(~ctx, ~ana?, ~is_in_filter?, ~ancestors?, exp, m);
+               go(
+                 ~ctx,
+                 ~ana?,
+                 ~is_in_filter?,
+                 ~in_ap=true,
+                 ~ancestors?,
+                 exp,
+                 m,
+               );
              let add = add;
            }),
           m,
@@ -1506,7 +1517,7 @@ and uexp_to_info_map =
         switch (MatchedTyp.args(ctx, ty_in, num_args)) {
         | Ok(ty_ins) =>
           let ((args_infos, args_elabs), m) =
-            map_m_go(m, ty_ins, arg_values);
+            map_m_go(~in_ap=true, m, ty_ins, arg_values);
           let arg_co_ctx =
             CoCtx.union(List.map(~f=Info.exp_co_ctx, args_infos));
           let arg_probe_targets =
@@ -1540,7 +1551,7 @@ and uexp_to_info_map =
           let ty_ins =
             List.init(num_args, ~f=_ => Unknown(Internal) |> Typ.temp);
           let ((arg_infos, args_elabs), m) =
-            map_m_go(m, ty_ins, arg_values);
+            map_m_go(~in_ap=true, m, ty_ins, arg_values);
           let arg_co_ctx =
             CoCtx.union(List.map(~f=Info.exp_co_ctx, arg_infos));
           let arg_probe_targets =
