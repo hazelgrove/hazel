@@ -293,6 +293,11 @@ let rows_of: family => list(row) =
       mk_pre_c(L, P.let_, Drv(Exp), [Drv(Pat), Drv(Exp)]),
       mk_pre_c(L, P.let_, Exp, [Pat, Exp]),
     ]
+  /* (^ticket(915)) the action syntax. let ... <- ... in is not expanding: typing let still gives let = in (a let <- in
+     comes from text, FastParse); a[i] is postfix, as f(x) is to (x) */
+  | LetBind => [mk_pre_c(Non, P.let_, Exp, [Pat, Exp])]
+  | Index => [mk_post_c(LT, P.ap, Exp, [Exp])]
+  | Assign => [mk_infix(Exp, P.assign)]
   | Theorem => [mk_pre_c(L, P.let_, Exp, [Pat, Exp])]
   | TypeAlias => [mk_pre_c(L, P.let_, Exp, [TPat, Typ])]
   | ModBody => [mk_op_c(LT, Exp, [Mod]), mk_op_c(LT, Typ, [Sig])]
@@ -327,10 +332,10 @@ let defs_of_rows = (fam: family): list(def) => {
      });
 };
 
-/* Priority between families that share a label. Four labels each
- * belong to two families — ["(", ")"] to Parens/Ap, ["-"] to
- * Minus/UnaryMinus, ["+"] to Plus/SumSingle, ["|-"] to
- * Entail/UnaryEntail. Where both families have a row at the same out
+/* Priority between families that share a label. Five labels each
+ * belong to two families — ["(", ")"] to Parens/Ap, ["[", "]"] to
+ * ListLit/Index, ["-"] to Minus/UnaryMinus, ["+"] to Plus/SumSingle,
+ * ["|-"] to Entail/UnaryEntail. Where both families have a row at the same out
  * sort, classify_label stores the lower-ranked family and remold
  * offers candidates in rank order (ties keep family declaration
  * order); the intended orders are pinned in
@@ -344,6 +349,8 @@ let same_label_rank = (fam: family, out: Sort.t): int =>
   | (Parens, Drv(_)) => 2
   | (Ap, _) => 1
   | (Parens, _) => 0
+  /* ["[","]"]: ListLit over Index (as Parens over Ap) */
+  | (Index, _) => 1
   /* ["-"]: bin Minus over prefix UnaryMinus, flipped at Drv(Exp) */
   | (Minus, Exp) => 0
   | (UnaryMinus, _) => 1
@@ -371,7 +378,7 @@ let forms: list((family, def)) =
  * This category is doubly nominative in that it has proven hard
  * to derive automatically; typically these are annoying bacause
  * they have a prefix that occurs more commonly */
-let annoying_delims = ["|>", "||", "::", "!=", "!=.", "**."];
+let annoying_delims = ["|>", "||", "::", "!=", "!=.", "**.", ":="];
 let is_annoying_delim = t =>
   List.mem(annoying_delims, t, ~equal=String.equal);
 
@@ -411,11 +418,13 @@ let infix_delimiter_ops_prefixes: list(Token.t) =
  * than molding as unary minus and drawing junction grout. Stricter than
  * the alphanumeric set above: leading delimiters and the complete
  * tokens themselves are excluded, since complete symbolic operators
- * have real molds that must govern. */
+ * have real molds that must govern. Forms typing never expands (Non:
+ * Subst, Glb, LetBind) have no delimiter typed en route to smooth, so
+ * LetBind's `<-` leaves `<` as it was (^ticket(915)). */
 let symbolic_delim_prefixes: list(Token.t) =
   forms
-  |> List.filter_map(~f=((_, {label, _}: def)) =>
-       List.length(label) >= 2 ? List.tl(label) : None
+  |> List.filter_map(~f=((_, {label, expansion, _}: def)) =>
+       List.length(label) >= 2 && expansion != Non ? List.tl(label) : None
      )
   |> List.concat
   |> List.filter(~f=Token.is_potential_operator)

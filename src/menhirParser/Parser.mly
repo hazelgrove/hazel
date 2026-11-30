@@ -1,5 +1,17 @@
 %{
 open AST
+
+(* (^ticket(915), trial/915-cells-syntax) the action syntax, as calls of the action builtins named by BuiltinFun, the
+   terms MakeTerm builds from the same tiles (Language.ActSugar): let p <- m in e is bind(m, fun p -> e), a[i] is
+   get(cell(a, i)), a[i] := v is set(cell(a, i), v) and c := v set(c, v). (m; e stays Seq here: MakeTerm reads the
+   woven tile, and FastParse needs only the tokens.) *)
+let act_bind p m e = ApExp (BuiltinFun "bind", TupleExp [m; Fun (p, e, None)])
+let act_index a i = ApExp (BuiltinFun "get", ApExp (BuiltinFun "cell", TupleExp [a; i]))
+let act_assign c v =
+  match c with
+  | ApExp (BuiltinFun "get", (ApExp (BuiltinFun "cell", TupleExp [_; _]) as cell)) ->
+    ApExp (BuiltinFun "set", TupleExp [cell; v])
+  | _ -> ApExp (BuiltinFun "set", TupleExp [c; v])
 %}
 
 
@@ -116,6 +128,8 @@ open AST
 %token ELSE
 
 %token SEMI_COLON
+%token LEFT_ARROW
+%token COLON_EQUAL
 
 
 
@@ -137,7 +151,7 @@ open AST
    ';' for Seq. This only affects the modItemExp production. */
 %nonassoc MOD_ITEM_EXP
 
-%right L_OR
+%right L_OR COLON_EQUAL
 %right L_AND
 
 
@@ -156,7 +170,7 @@ open AST
 
 %nonassoc TYP_AP_SYMBOL
 
-%left OPEN_PAREN CLOSE_PAREN
+%left OPEN_PAREN CLOSE_PAREN OPEN_SQUARE_BRACKET
 %left DOT
 
 %left TILDE
@@ -476,6 +490,10 @@ exp:
     | f = exp; UNIT { ApExp(f, TupleExp([])) }
     | f = exp; OPEN_PAREN; l = label; SINGLE_EQUAL; e = exp; CLOSE_PAREN { ApExp(f, TupleExp([TupLabel(Label(l), e)])) }
     | LET; i = pat; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Let (i, e1, e2) } %prec LET_EXP
+    (* (^ticket(915)) the action syntax (act_bind, act_index, act_assign above) *)
+    | LET; i = pat; LEFT_ARROW; e1 = exp; IN; e2 = exp { act_bind i e1 e2 } %prec LET_EXP
+    | a = exp; OPEN_SQUARE_BRACKET; i = exp; CLOSE_SQUARE_BRACKET { act_index a i }
+    | c = exp; COLON_EQUAL; v = exp { act_assign c v }
     | USE; t = typ; IN; e = exp { Use(t, e) } %prec LET_EXP
     (* Bare tuples at a let: `let a, b = e in` / `let x = e1, e2 in` *)
     | LET; p1 = pat; COMMA; ps = separated_nonempty_list(COMMA, pat); SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Let (TuplePat(p1 :: ps), e1, e2) } %prec LET_EXP

@@ -99,9 +99,110 @@ let rejected = (name, txt) =>
     )
   });
 
+/* (^ticket(915), trial/915-cells-syntax) the action syntax: what MakeTerm reads a program as (Language.ActSugar.view of
+   its term), and the term printed back (ExpToSegment) read again as the same term */
+let read_fast = txt =>
+  switch (FastParse.of_text(~root=Exp, txt)) {
+  | Some(seg) => MakeTerm.go(seg).term
+  | None =>
+    fail(
+      "fast path rejected: "
+      ++ txt
+      ++ " — "
+      ++ Option.value(FastParse.bail_note^, ~default="no note"),
+    )
+  };
+let act_view = (name, txt, expected) =>
+  test_case(
+    "action syntax: " ++ name,
+    `Quick,
+    () => {
+      let kind =
+        switch (Language.ActSugar.view(read_fast(txt))) {
+        | Some(Language.ActSugar.LetBind(_)) => "LetBind"
+        | Some(Language.ActSugar.SeqBind(_)) => "SeqBind"
+        | Some(Language.ActSugar.Index(_)) => "Index"
+        | Some(Language.ActSugar.AssignIndex(_)) => "AssignIndex"
+        | Some(Language.ActSugar.Assign(_)) => "Assign"
+        | None => "none"
+        };
+      check(string, name, expected, kind);
+    },
+  );
+let act_reprint = (name, txt) =>
+  test_case(
+    "action syntax printed back: " ++ name,
+    `Quick,
+    () => {
+      let term = read_fast(txt);
+      let printed =
+        print_seg(
+          ExpToSegment.exp_to_segment(
+            ~settings=ExpToSegment.Settings.editable(~inline=true),
+            term,
+          ),
+        );
+      check(
+        bool,
+        "read back as the same term: " ++ printed,
+        true,
+        Language.Equality.(
+          equality({
+            ...syntactic_settings,
+            ignore_parens: false,
+          }).
+            exp
+        )(
+          term,
+          read_fast(printed),
+        ),
+      );
+    },
+  );
+
 let tests = (
   "FastParse",
   [
+    verbatim(
+      "action syntax: let <- in, a[i], :=, ;",
+      "let x <- a[0] in a[1] := x +. 1.; pure(())",
+    ),
+    verbatim("action syntax: an index in an index", "a[b[i] + 1] := f(c[j])"),
+    verbatim(
+      "action syntax: a pattern at <-",
+      "let (p, q) <- pure((1, 2)) in\n  pure(p + q)",
+    ),
+    act_view("let <- in is bind", "let x <- m in e", "LetBind"),
+    act_view("a[i] is get(cell(a, i))", "a[i]", "Index"),
+    act_view(
+      "a[i] := v is set(cell(a, i), v)",
+      "a[i] := v + 1",
+      "AssignIndex",
+    ),
+    act_view("c := v is set(c, v)", "c := v", "Assign"),
+    act_view("a := before ; is a bind", "a[i] := v; e", "SeqBind"),
+    act_view("a set call before ; is a bind", "set(c, 1); e", "SeqBind"),
+    act_view(
+      "a call of the program's own before ; is Seq",
+      "f(1); e",
+      "none",
+    ),
+    act_view(
+      "bind written out is not the syntax",
+      "bind(m, fun x -> e)",
+      "none",
+    ),
+    act_view("a list then an index", "[1, 2][0]", "Index"),
+    act_reprint(
+      "let <- in, a[i], :=, ;",
+      "let x <- a[0] in a[1] := x +. 1.; pure(())",
+    ),
+    act_reprint("an index in an index", "a[b[i] + 1] := f(c[j])"),
+    act_reprint(
+      "a pattern at <-",
+      "let (p, q) <- pure((1, 2)) in pure(p + q)",
+    ),
+    act_reprint("an assignment's parts", "(x || y)[i] := u || v"),
     verbatim("simple binding", "let x = 1 in x + 1"),
     verbatim(
       "multiline with comment",

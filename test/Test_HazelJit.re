@@ -17,8 +17,20 @@ let parse_exp = Test_Evaluator_Prelude.parse_exp;
 /* (the comparison, run_js and agree: Test_HazelJit_Agree, shared with the evaluator tests' sweep, ^ticket(756)) */
 include Test_HazelJit_Agree;
 
-let agrees = src => {
-  let elab = elaborate(parse_exp(src));
+/* (^ticket(915), trial/915-cells-syntax) a program read as the hazeljs library reads it: FastParse (the menhir parser,
+   its tokens woven into tiles) and MakeTerm; the action syntax (let x <- m in e, a[i], :=) comes this way */
+let parse_fast = (src: string): Exp.t =>
+  switch (Haz3lcore.FastParse.of_text(~root=Exp, src)) {
+  | Some(seg) => Haz3lcore.MakeTerm.go(seg).term
+  | None =>
+    fail(
+      "the fast parser bails: "
+      ++ Option.value(Haz3lcore.FastParse.bail_note^, ~default="no note"),
+    )
+  };
+
+let agrees_term = (term: Exp.t) => {
+  let elab = elaborate(term);
   let expected = Test_Evaluator_Prelude.evaluate(elab);
   let clip = js =>
     String.length(js) > 4000
@@ -58,7 +70,10 @@ let agrees = src => {
     }
   };
 };
+let agrees = src => agrees_term(parse_exp(src));
 let agreement = (name, src) => test_case(name, `Quick, () => agrees(src));
+let agreement_fast = (name, src) =>
+  test_case(name, `Quick, () => agrees_term(parse_fast(src)));
 
 /* (^ticket(769)) a term as text short enough to read in a CI log: its annotations gone, its spaces folded */
 let compact = (e: Exp.t): string => {
@@ -75,6 +90,24 @@ let compact = (e: Exp.t): string => {
   let s = Str.global_replace(Str.regexp_string("{ term = "), "", s);
   String.length(s) > 900 ? String.sub(s, ~pos=0, ~len=900) ++ "..." : s;
 };
+
+/* (^ticket(915), trial/915-cells-syntax) the action syntax means its calls written out: the interpreter's answers to a
+   program with it and to the same program without it (or to the answer itself) are the same */
+let desugars = (name, sugar, plain) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let a = Test_Evaluator_Prelude.evaluate(elaborate(parse_fast(sugar)));
+      let b = Test_Evaluator_Prelude.evaluate(elaborate(parse_fast(plain)));
+      check(
+        bool,
+        "with the syntax: " ++ compact(a) ++ "\nwithout: " ++ compact(b),
+        true,
+        same_value(a, b),
+      );
+    },
+  );
 
 /* (^ticket(766)) mixed mode: the program rewritten, the functions named compiled, and its answer the interpreter's alone;
    ~fell_back, whether some call went back to the interpreter */
@@ -1552,6 +1585,76 @@ let tests = (
     agreement(
       "an action typed: pure as Act(Int)",
       "let m : Act(Int) = pure(3) in run_act(m) + 1",
+    ),
+    /* (^ticket(915), trial/915-cells-syntax) the action syntax (let x <- m in e, a[i], :=, and ; after an action), read
+       as the hazeljs library reads it (parse_fast) */
+    agreement_fast(
+      "the action syntax: :=, ; after an action, let <- and a[i]",
+      "let a = floats32(2) in run_act(a[0] := 2.5; let x <- a[0] in a[1] := x +. 1.; a[1])",
+    ),
+    agreement_fast(
+      "the action syntax: each writes by :=, then a read",
+      "let a = ints32(4) in run_act(each(0, 4, fun i -> a[i] := i * 3); let s <- a[3] in pure(s))",
+    ),
+    agreement_fast(
+      "the action syntax: actions as values, bound by <-",
+      "let a = floats32(3) in let inc = fun k -> (let v <- a[k] in a[k] := v +. 1.) in run_act(let _ <- inc(0) in let _ <- inc(0) in let _ <- inc(2) in let x <- a[0] in let y <- a[2] in pure(x +. y))",
+    ),
+    agreement_fast(
+      "the action syntax: a pattern at <-",
+      "run_act(let (p, q) <- pure((1, 2)) in pure(p + q))",
+    ),
+    agreement_fast(
+      "the action syntax: c := v, c a cell",
+      "let b = bytes(2) in let c = cell(b, 1) in run_act(c := 300; get(c))",
+    ),
+    agreement_fast(
+      "the action syntax: a call of the program's own before ; is not an action by its form, and is dropped",
+      "let a = ints32(1) in let w = fun v -> a[0] := v in run_act(w(5); a[0])",
+    ),
+    agreement_fast(
+      "the action syntax: a set of the program's own does not change what := means",
+      "let set = fun (c, v) -> pure(0) in let a = ints32(1) in run_act(a[0] := 7; a[0])",
+    ),
+    desugars(
+      "the action syntax is the calls written out",
+      "let a = floats32(2) in run_act(a[0] := 2.5; let x <- a[0] in a[1] := x +. 1.; a[1])",
+      "let a = floats32(2) in run_act(bind(set(cell(a, 0), 2.5), fun _ -> bind(get(cell(a, 0)), fun x -> bind(set(cell(a, 1), x +. 1.), fun _ -> get(cell(a, 1))))))",
+    ),
+    desugars(
+      "the action syntax: the answer",
+      "let a = floats32(2) in run_act(a[0] := 2.5; let x <- a[0] in a[1] := x +. 1.; a[1])",
+      "3.5",
+    ),
+    desugars(
+      "the action syntax: each by :=, the answer",
+      "let a = ints32(4) in run_act(each(0, 4, fun i -> a[i] := i * 3); let s <- a[3] in pure(s))",
+      "9",
+    ),
+    desugars(
+      "the action syntax: actions as values, the answer",
+      "let a = floats32(3) in let inc = fun k -> (let v <- a[k] in a[k] := v +. 1.) in run_act(let _ <- inc(0) in let _ <- inc(0) in let _ <- inc(2) in let x <- a[0] in let y <- a[2] in pure(x +. y))",
+      "3.",
+    ),
+    desugars(
+      "the action syntax: a pattern at <-, the answer",
+      "run_act(let (p, q) <- pure((1, 2)) in pure(p + q))",
+      "3",
+    ),
+    desugars(
+      "the action syntax: c := v, the answer",
+      "let b = bytes(2) in let c = cell(b, 1) in run_act(c := 300; get(c))",
+      "44",
+    ),
+    desugars(
+      "the action syntax: the call before ; dropped, the answer",
+      "let a = ints32(1) in let w = fun v -> a[0] := v in run_act(w(5); a[0])",
+      "0",
+    ),
+    desugars(
+      "the action syntax: a set of the program's own, the answer",
+      "let set = fun (c, v) -> pure(0) in let a = ints32(1) in run_act(a[0] := 7; a[0])",
+      "7",
     ),
     agreement(
       "the fold_left builtin",

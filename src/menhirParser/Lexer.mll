@@ -149,6 +149,9 @@ rule token =
     | "/" { DIVIDE }
     | "**" {POWER}
     | "<" { LESS_THAN}
+    (* (^ticket(915)) the action syntax: let x <- m in e, c := v. One token each, as the editor lexes them *)
+    | "<-" { LEFT_ARROW }
+    | ":=" { COLON_EQUAL }
     | "<=" { LESS_THAN_EQUAL }
     | ">" { GREATER_THAN }
     | ">=" { GREATER_THAN_EQUAL }
