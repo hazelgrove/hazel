@@ -71,22 +71,35 @@ let objects: Stdlib.Hashtbl.t(int, array((string, DHExp.t))) =
    makes its arrays afresh and runs its actions again, rather than reuse a handle to an array the last one wrote. */
 let touches = ref(0);
 type transaction = {
-  mutable undo: list((array(float), int, float)),
+  /* (fields merged in) each write's undoing, newest first: an array's element or an object's field put back */
+  mutable undo: list(unit => unit),
   mutable stopped: bool,
 };
 let transactions: ref(list(transaction)) = ref([]);
 let note_write = (xs: array(float), i: int): unit =>
   switch (transactions^) {
-  | [t, ..._] => t.undo = [(xs, i, xs[i]), ...t.undo]
+  | [t, ..._] =>
+    let x = xs[i];
+    t.undo = [(() => xs[i] = x), ...t.undo];
   | [] => ()
   };
+/* an object's field written: noted as an array's element is, and a use of the store */
+let note_field = (fs: array((string, DHExp.t)), j: int): unit => {
+  incr(touches);
+  switch (transactions^) {
+  | [t, ..._] =>
+    let old = fs[j];
+    t.undo = [(() => fs[j] = old), ...t.undo];
+  | [] => ()
+  };
+};
 let note_stop = (): unit =>
   switch (transactions^) {
   | [t, ..._] => t.stopped = true
   | [] => ()
   };
 let undo = (t: transaction): unit => {
-  List.iter(t.undo, ~f=((xs, i, x)) => xs[i] = x);
+  List.iter(t.undo, ~f=f => f());
   t.undo = [];
 };
 /* the store as it was when the innermost transaction began, if a run in it stopped (before a page's arrays get the
@@ -308,6 +321,7 @@ let write = (c: DHExp.t, v: DHExp.t): bool =>
         /* (trial/915-cells-fields) an object's field, any value */
         switch (field_at(a, i)) {
         | Some((fs, j)) =>
+          note_field(fs, j);
           fs[j] = (fst(fs[j]), v);
           true;
         | None => false

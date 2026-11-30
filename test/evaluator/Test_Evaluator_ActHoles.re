@@ -37,6 +37,27 @@ let answer = (r: Exp.t): string =>
   | _ => Exp.show(r)
   };
 
+/* (fields merged in) an object's fields, as the interpreter's table holds them */
+let obj_fields = (o: Exp.t): string =>
+  switch (peel(o).term) {
+  | Constructor(name, _) when String.is_prefix(name, ~prefix="%obj:") =>
+    switch (Int.of_string_opt(String.drop_prefix(name, 5))) {
+    | Some(h) =>
+      switch (Stdlib.Hashtbl.find_opt(BuiltinsAct.objects, h)) {
+      | Some(fs) =>
+        String.concat(
+          ~sep=",",
+          List.map(Array.to_list(fs), ~f=((l, v)) =>
+            l ++ "=" ++ answer(v)
+          ),
+        )
+      | None => "(no object)"
+      }
+    | None => "(not a handle)"
+    }
+  | _ => "(not an object: " ++ Exp.show(o) ++ ")"
+  };
+
 /* the function the text is, applied to an argument, as a page's call applies one (HazelLibCore's function_of) */
 let apply = (text: string, arg: Exp.t): Exp.t => {
   let f = evaluate(elaborate(parse_exp(text)));
@@ -146,6 +167,25 @@ let tests = (
       inc_then("bind(set(cell(a, ?), 5.), fun _ -> get(cell(a, 0)))"),
     ),
     stopped_test("a hole for the rest of the action", inc_then("?")),
+    /* (fields merged in) a field written before the hole is put back, as an array's element is */
+    test_case(
+      "a run stopped at a hole leaves an object's fields as they were",
+      `Quick,
+      () => {
+        let o = evaluate(elaborate(parse_exp("obj((x = 0., y = 0.))")));
+        let r =
+          apply(
+            "fun o -> run_act(bind(set(field(o, \"x\"), 1.), fun _ -> set(field(o, \"y\"), ?)))",
+            o,
+          );
+        check(
+          string,
+          "stopped, the fields as they were",
+          "stopped; x=0,y=0",
+          answer(r) ++ "; " ++ obj_fields(o),
+        );
+      },
+    ),
     test_case(
       "incremental: the program filled, after it ran with the hole, answers as the complete program",
       `Quick,
