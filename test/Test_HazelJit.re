@@ -793,6 +793,94 @@ let mixed_measured_tests = [
    interpreter's run stops at the write, and the array keeps its 0 */
 let act_hole_carried = "let g : Float -> Float = fun v -> let a = floats32(1) in let r = run_act(set(cell(a, 0), v)) in peek(a, 0) in g(?)";
 
+/* (hazelgrove/hazel#2872, John's: probes in mixed mode's compiled calls) a program's probes, its functions compiled: the
+   interpreter's samples and mixed mode's the same, probe by probe and in order, each sample's value and its call stack
+   (the calls' ids), with no call falling back. The comparison #2872 reports running by hand, kept as a test (here, on
+   trial/2872-on-hazel-jit: #2872 merged into hazel-jit as restacked 11-30). Whole numbers only: a sample's value carries
+   back with no type, so a whole Float would come back an Int (#2872's known limits) */
+let mixed_probes = (name, src, names) =>
+  test_case(
+    "mixed probes: " ++ name,
+    `Quick,
+    () => {
+      let (_, elab, _, targets) =
+        Test_Evaluator_Prelude.parse_with_probes(src);
+      let samples = (e: Exp.t): list(string) => {
+        let (_, state) =
+          Evaluator.evaluate(
+            ~eval_info=EvalInfo.of_targets(targets),
+            ~env=Builtins.env_init,
+            e,
+          );
+        Sample.Map.fold(
+          (id, ss, acc) =>
+            acc
+            @ List.map(ss, ~f=(s: Sample.t) =>
+                Id.to_string(id)
+                ++ ": "
+                ++ compact(s.value)
+                ++ " in ["
+                ++ String.concat(
+                     ~sep=", ",
+                     List.map(s.call_stack, ~f=(f: CallStack.frame) =>
+                       Id.to_string(f.id)
+                     ),
+                   )
+                ++ "]"
+              ),
+          EvaluatorState.get_probes(state),
+          [],
+        );
+      };
+      let expected = samples(elab);
+      check(bool, "the interpreter records samples", true, expected != []);
+      let rewritten = HazelJitMixed.rewrite(~targets, elab);
+      check(list(string), "compiled", names, HazelJitMixed.compiled_names^);
+      let fell_before = HazelJitMixed.fallbacks^;
+      let got = samples(rewritten);
+      check(
+        int,
+        "calls fallen back to the interpreter",
+        0,
+        HazelJitMixed.fallbacks^ - fell_before,
+      );
+      check(
+        list(string),
+        "the samples, interpreted and mixed",
+        expected,
+        got,
+      );
+    },
+  );
+
+let mixed_probe_tests = [
+  mixed_probes(
+    "in a function's body",
+    "let f : Int -> Int = fun n -> ^^probe(n * 2) in f(3) + f(4)",
+    ["f"],
+  ),
+  mixed_probes(
+    "a recursive call's answer",
+    "let fact : Int -> Int = fun n -> if n == 0 then 1 else n * ^^probe(fact(n - 1)) in fact(5)",
+    ["fact"],
+  ),
+  mixed_probes(
+    "in a case, its variable captured",
+    "type T = + A(Int) + B in let f : T -> Int = fun t -> case t | A(x) => ^^probe(x + 1) | B => 0 end in f(A(2)) + f(B) + f(A(5))",
+    ["f"],
+  ),
+  mixed_probes(
+    "nested",
+    "let g : Int -> Int = fun n -> ^^probe(^^probe(n + 1) * 2) in g(1) + g(2)",
+    ["g"],
+  ),
+  mixed_probes(
+    "a local function given to another",
+    "let h : Int -> Int = fun n -> (let twice = fun k -> fun x -> k(k(x)) in twice(fun y -> ^^probe(y + n))(1)) in h(10)",
+    ["h"],
+  ),
+];
+
 let mixed_tests = [
   mixed(
     "mixed: a recursive function, its type declared",
@@ -1469,6 +1557,7 @@ let tests = (
   @ label_tests
   @ unicode_string_tests
   @ mixed_tests
+  @ mixed_probe_tests
   @ mixed_measured_tests
   @ List.map(diff_cases, ~f=diff_case)
   @ [
