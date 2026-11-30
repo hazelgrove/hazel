@@ -167,7 +167,8 @@ let tests = (
       inc_then("bind(set(cell(a, ?), 5.), fun _ -> get(cell(a, 0)))"),
     ),
     stopped_test("a hole for the rest of the action", inc_then("?")),
-    /* (fields merged in) a field written before the hole is put back, as an array's element is */
+    /* (fields merged in) a field written before the hole is put back, as an array's element is (the hole is the rest of
+       the action: a field holds any value, so a hole written into one is stored, and the run goes on) */
     test_case(
       "a run stopped at a hole leaves an object's fields as they were",
       `Quick,
@@ -175,7 +176,7 @@ let tests = (
         let o = evaluate(elaborate(parse_exp("obj((x = 0., y = 0.))")));
         let r =
           apply(
-            "fun o -> run_act(bind(set(field(o, \"x\"), 1.), fun _ -> set(field(o, \"y\"), ?)))",
+            "fun o -> run_act(bind(set(field(o, \"x\"), 1.), fun _ -> ?))",
             o,
           );
         check(
