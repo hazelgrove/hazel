@@ -11,7 +11,19 @@
    - hazel-jit (HazelJit.re) compiles an action written out to statements on the arrays themselves (action mode), and
      has the same builtins in its runtime for an action used as a value.
 
-   then is a keyword, so the proposal's then is bind here. */
+   then is a keyword, so the proposal's then is bind here.
+
+   (trial/915-cells-fields, step 5 of the proposal) Two more:
+
+   - a record that can be written, Obj(T): obj(r) copies the record r into the interpreter's table of objects, under a
+     handle (%obj:N), as an array is held; field(o, "x") is the cell of its field x, read and written by get and set as
+     an array's element is; fields(o) is the action that reads the whole record back (a copy). Compiled, an object is a
+     plain JS object (a record is one already), obj a shallow copy of the record, so the record itself stays a value, and
+     a page's object declared Obj(T) crosses as itself;
+   - a run with a scope: run_in : forall a -> (forall s -> ST(s, a)) -> a, so an array made in the run (floats32_in, of
+     type Floats32In(s)) cannot be its answer: the answer's type a is chosen outside the scope of s. The actions with a
+     scope are the actions above (the same constructors; ST(s, T) is Act(T) with a scope), each builtin of them given a
+     polymorphic type (poly_vars, quantify), its type applications erased when run (Transition's TypAp of a builtin). */
 open BuiltinsUtil;
 module Fresh = IdTagged.FreshGrammar;
 
@@ -21,6 +33,11 @@ open Fresh.Typ;
 let cell_of = (t: Typ.t): Typ.t => named("Cell", [t]);
 let act_of = (t: Typ.t): Typ.t => named("Act", [t]);
 let q = (): Typ.t => unknown(Internal);
+/* (trial/915-cells-fields) Obj(T); ST(s, T); Floats32In(s) */
+let obj_of = (t: Typ.t): Typ.t => named("Obj", [t]);
+let st_of = (s: Typ.t, t: Typ.t): Typ.t => named("ST", [s, t]);
+let floats32_in_of = (s: Typ.t): Typ.t => named("Floats32In", [s]);
+let cell_in_of = (s: Typ.t, t: Typ.t): Typ.t => named("CellIn", [s, t]);
 
 /* the arrays' kinds: a Float32Array, a Uint8Array, an Int32Array */
 type kind =
@@ -33,6 +50,10 @@ type kind =
 let arrays: Stdlib.Hashtbl.t(int, (kind, array(float))) =
   Stdlib.Hashtbl.create(16);
 let next = ref(0);
+/* (trial/915-cells-fields) the interpreter's objects, by handle (one count with the arrays', so a handle names one or
+   the other): a record's fields in order, each a label and its value, written in place by a field's cell */
+let objects: Stdlib.Hashtbl.t(int, array((string, DHExp.t))) =
+  Stdlib.Hashtbl.create(16);
 
 /* (^ticket(915), trial/915-cells-holes) The store, as an evaluation sees it.
 
@@ -121,30 +142,22 @@ let ctx_entries: list(Ctx.entry) =
   );
 
 let handle_prefix = "%arr:";
+let obj_prefix = "%obj:";
 let rec peel = (d: DHExp.t): DHExp.t =>
   switch (DHExp.term_of(d)) {
   | Asc(d, _)
   | Parens(d) => peel(d)
   | _ => d
   };
-let handle_of = (d: DHExp.t): option(int) =>
+let handle_with = (prefix: string, d: DHExp.t): option(int) =>
   switch (DHExp.term_of(peel(d))) {
-  | Constructor(name, _)
-      when
-        String.length(name) > String.length(handle_prefix)
-        && String.equal(
-             String.sub(name, ~pos=0, ~len=String.length(handle_prefix)),
-             handle_prefix,
-           ) =>
-    Int.of_string_opt(
-      String.sub(
-        name,
-        ~pos=String.length(handle_prefix),
-        ~len=String.length(name) - String.length(handle_prefix),
-      ),
-    )
+  | Constructor(name, _) =>
+    Option.bind(String.chop_prefix(name, ~prefix), ~f=Int.of_string_opt)
   | _ => None
   };
+let handle_of = (d: DHExp.t): option(int) => handle_with(handle_prefix, d);
+/* (trial/915-cells-fields) an object's handle */
+let obj_handle_of = (d: DHExp.t): option(int) => handle_with(obj_prefix, d);
 let new_array = (k: kind, n: int): DHExp.t => {
   incr(touches);
   let h = next^;
@@ -160,6 +173,45 @@ let adopt = (k: kind, xs: array(float)): (int, DHExp.t) => {
   Stdlib.Hashtbl.replace(arrays, h, (k, xs));
   (h, Fresh.Exp.constructor(handle_prefix ++ string_of_int(h), None));
 };
+
+/* (trial/915-cells-fields) a record's fields, every entry labeled: a tuple of them, or one alone */
+let record_fields = (d: DHExp.t): option(list((string, DHExp.t))) =>
+  switch (DHExp.term_of(peel(d))) {
+  | Tuple([_, ..._] as es) =>
+    Option.all(List.map(es, ~f=DHExp.match_tup_label))
+  | TupLabel(_) => Option.map(DHExp.match_tup_label(peel(d)), ~f=f => [f])
+  | _ => None
+  };
+/* a record's fields under a new handle: obj, and a page's object at the page boundary */
+let adopt_obj = (fs: list((string, DHExp.t))): (int, DHExp.t) => {
+  let h = next^;
+  next := h + 1;
+  Stdlib.Hashtbl.replace(objects, h, Array.of_list(fs));
+  (h, Fresh.Exp.constructor(obj_prefix ++ string_of_int(h), None));
+};
+/* an object's fields as a record, a copy */
+let record_of = (fs: array((string, DHExp.t))): DHExp.t =>
+  Fresh.Exp.tuple(
+    List.map(Array.to_list(fs), ~f=((l, v)) =>
+      Fresh.Exp.tup_label(Fresh.Exp.label(l), v)
+    ),
+  );
+/* the field k of the object o: its object's fields and its index there */
+let field_at =
+    (o: DHExp.t, k: DHExp.t): option((array((string, DHExp.t)), int)) =>
+  switch (obj_handle_of(o)) {
+  | Some(h) =>
+    let-unbox k = (Atom(String), k);
+    switch (Stdlib.Hashtbl.find_opt(objects, h)) {
+    | Some(fs) =>
+      Option.map(
+        Array.findi(fs, ~f=(_, (l, _)) => String.equal(l, k)), ~f=((i, _)) =>
+        (fs, i)
+      )
+    | None => None
+    };
+  | None => None
+  };
 
 /* a value as an array element stores it: rounded to 32 bits, or wrapped to a byte, or to 32 bits, as JS's own arrays */
 let f32 = (x: float): float =>
@@ -227,7 +279,12 @@ let read = (c: DHExp.t): option(DHExp.t) =>
     | [a, i] =>
       switch (at(a, i)) {
       | Some((k, xs, i)) => Some(elem(k, xs[i]))
-      | None => None
+      | None =>
+        /* (trial/915-cells-fields) an object's field */
+        switch (field_at(a, i)) {
+        | Some((fs, j)) => Some(snd(fs[j]))
+        | None => None
+        }
       }
     | _ => None
     }
@@ -247,11 +304,24 @@ let write = (c: DHExp.t, v: DHExp.t): bool =>
           true;
         | None => false
         }
-      | None => false
+      | None =>
+        /* (trial/915-cells-fields) an object's field, any value */
+        switch (field_at(a, i)) {
+        | Some((fs, j)) =>
+          fs[j] = (fst(fs[j]), v);
+          true;
+        | None => false
+        }
       }
     | _ => false
     }
   | _ => false
+  };
+
+let new_of = (k: kind, d: DHExp.t): option(DHExp.t) =>
+  switch (int_of(d)) {
+  | Some(n) => Some(new_array(k, n))
+  | None => None
   };
 
 /* each(i, j, f), unrolled one turn: f(i), then each(i + 1, j, f) */
@@ -274,6 +344,14 @@ let rec run_step = (m: DHExp.t): option(DHExp.t) =>
   switch (sum_of(m)) {
   | Some(("%Pure", v)) => Some(v)
   | Some(("%Get", c)) => read(c)
+  /* (trial/915-cells-fields) an object's fields, read; an array made in a run with a scope */
+  | Some(("%Fields", o)) =>
+    switch (obj_handle_of(o)) {
+    | Some(h) =>
+      Option.map(Stdlib.Hashtbl.find_opt(objects, h), ~f=record_of)
+    | None => None
+    }
+  | Some(("%New", n)) => new_of(F32, n)
   | Some(("%Set", t)) =>
     switch (parts(t)) {
     | [c, v] => write(c, v) ? Some(unit()) : None
@@ -302,6 +380,11 @@ let rec run_step = (m: DHExp.t): option(DHExp.t) =>
       | Some(("%Set", _)) =>
         switch (run_step(m1)) {
         | Some(_) => Some(run(ap(k, unit())))
+        | None => None
+        }
+      | Some(("%Fields" | "%New", _)) =>
+        switch (run_step(m1)) {
+        | Some(v) => Some(run(ap(k, v)))
         | None => None
         }
       | Some(("%Bind", t2)) =>
@@ -350,12 +433,6 @@ let rec run_step = (m: DHExp.t): option(DHExp.t) =>
     | _ => None
     }
   | _ => None
-  };
-
-let new_of = (k: kind, d: DHExp.t): option(DHExp.t) =>
-  switch (int_of(d)) {
-  | Some(n) => Some(new_array(k, n))
-  | None => None
   };
 
 let fns: list(fn) = [
@@ -471,4 +548,124 @@ let fns: list(fn) = [
       },
     custom_statics: None,
   },
+  {
+    /* (trial/915-cells-fields) records that can be written */
+
+    name: "obj",
+    arg: Unknown(Internal),
+    ret: Named("Obj", [q()]),
+    imp: d => Option.map(record_fields(d), ~f=fs => snd(adopt_obj(fs))),
+    custom_statics: None,
+  },
+  {
+    name: "field",
+    arg: Prod([obj_of(q()), string()]),
+    ret: Named("Cell", [q()]),
+    imp: binary((o, k) => Some(ctr("%Cell", Fresh.Exp.tuple([o, k])))),
+    custom_statics: None,
+  },
+  {
+    name: "fields",
+    arg: Named("Obj", [q()]),
+    ret: Named("Act", [q()]),
+    imp: o => Some(ctr("%Fields", o)),
+    custom_statics: None,
+  },
+  {
+    /* (trial/915-cells-fields) a run with a scope: the types here have the type variables poly_vars quantifies */
+
+    name: "run_in",
+    arg: Poly(Fresh.TPat.var("s"), st_of(var("s"), var("a"))),
+    ret: Var("a"),
+    /* the action for some scope (types are erased when run), run */
+    imp: m => Some(run(Fresh.Exp.typ_ap(m, q()))),
+    custom_statics: None,
+  },
+  {
+    name: "floats32_in",
+    arg: Atom(Int),
+    ret: Named("ST", [var("s"), floats32_in_of(var("s"))]),
+    imp: n => Some(ctr("%New", n)),
+    custom_statics: None,
+  },
+  {
+    name: "pure_in",
+    arg: Var("a"),
+    ret: Named("ST", [var("s"), var("a")]),
+    imp: v => Some(ctr("%Pure", v)),
+    custom_statics: None,
+  },
+  {
+    name: "bind_in",
+    arg:
+      Prod([
+        st_of(var("s"), var("a")),
+        arrow(var("a"), st_of(var("s"), var("b"))),
+      ]),
+    ret: Named("ST", [var("s"), var("b")]),
+    imp: binary((m, k) => Some(ctr("%Bind", Fresh.Exp.tuple([m, k])))),
+    custom_statics: None,
+  },
+  {
+    /* an action of no scope (an array made outside the run, read or written) as one of the scope s */
+
+    name: "lift_in",
+    arg: Named("Act", [var("a")]),
+    ret: Named("ST", [var("s"), var("a")]),
+    imp: m => Some(m),
+    custom_statics: None,
+  },
+  {
+    /* a cell of an array of the scope s, and its read and write: the cell's type keeps the scope, so it cannot be the
+       run's answer either (a cell made by cell, of no scope, can: cell's array is ?) */
+
+    name: "cell_in",
+    arg: Prod([floats32_in_of(var("s")), int()]),
+    ret: Named("CellIn", [var("s"), float()]),
+    imp: binary((a, i) => Some(ctr("%Cell", Fresh.Exp.tuple([a, i])))),
+    custom_statics: None,
+  },
+  {
+    name: "get_in",
+    arg: Named("CellIn", [var("s"), float()]),
+    ret: Named("ST", [var("s"), float()]),
+    imp: c => Some(ctr("%Get", c)),
+    custom_statics: None,
+  },
+  {
+    name: "set_in",
+    arg: Prod([cell_in_of(var("s"), float()), float()]),
+    ret: Named("ST", [var("s"), prod([])]),
+    imp: binary((c, v) => Some(ctr("%Set", Fresh.Exp.tuple([c, v])))),
+    custom_statics: None,
+  },
 ];
+
+/* (trial/915-cells-fields) the builtins above whose types have type variables, each quantified over them in this order
+   (forall s -> forall a -> ...): bind_in@<s>@<A>@<B>(m, k) */
+let poly_vars: list((string, list(string))) = [
+  ("run_in", ["a"]),
+  ("floats32_in", ["s"]),
+  ("pure_in", ["s", "a"]),
+  ("bind_in", ["s", "a", "b"]),
+  ("lift_in", ["s", "a"]),
+  ("cell_in", ["s"]),
+  ("get_in", ["s"]),
+  ("set_in", ["s"]),
+];
+let quantify = (entry: Ctx.entry): Ctx.entry =>
+  switch (entry) {
+  | Ctx.VarEntry({name, typ, _} as e) =>
+    switch (List.Assoc.find(poly_vars, name, ~equal=String.equal)) {
+    | Some(xs) =>
+      Ctx.VarEntry({
+        ...e,
+        typ:
+          List.fold_right(xs, ~init=typ, ~f=(x, t) =>
+            poly(Fresh.TPat.var(x), t)
+          ),
+      })
+    | None => entry
+    }
+  | _ => entry
+  };

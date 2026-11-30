@@ -81,7 +81,16 @@ let hole = (tms: list(TermBase.Any.t)): TermBase.Typ.term =>
 /* (^ticket(915), trial/915-cells-types) the builtin type constructors that take parameters, by name and
    number of parameters: Name(T) in type position, outside a sum, is Named(Name, [T]) (MakeTerm). Add a name
    here to give it the parameterized form. */
-let parameterized: list((string, int)) = [("Cell", 1), ("Act", 1)];
+let parameterized: list((string, int)) = [
+  ("Cell", 1),
+  ("Act", 1),
+  /* (trial/915-cells-fields) a record that can be written, Obj(T), T its record type; an action with a scope s,
+     ST(s, T); an array made in a scope, Floats32In(s), and a cell of one, CellIn(s, T) */
+  ("Obj", 1),
+  ("ST", 2),
+  ("Floats32In", 1),
+  ("CellIn", 2),
+];
 let parameterized_arity = (name: string): option(int) =>
   List.Assoc.find(parameterized, name, ~equal=String.equal);
 

@@ -222,6 +222,26 @@ let is_act = (~aliases: list((string, Typ.t)), t: Typ.t): bool =>
   | Named("Act", _) => true
   | _ => false
   };
+/* (trial/915-cells-fields) a record type's field, by its label; the record type T of Obj(T) */
+let field_type =
+    (~aliases: list((string, Typ.t)), t: Typ.t, l: string): option(Typ.t) => {
+  let ts =
+    switch (Typ.term_of(seen(~aliases, t))) {
+    | Prod(ts) => ts
+    | _ => [t]
+    };
+  List.find_map(ts, ~f=t =>
+    switch (Typ.match_tup_label(t)) {
+    | Some((l', t)) when String.equal(l, l') => Some(t)
+    | _ => None
+    }
+  );
+};
+let obj_type = (~aliases: list((string, Typ.t)), t: Typ.t): option(Typ.t) =>
+  switch (Typ.term_of(seen(~aliases, t))) {
+  | Named("Obj", [t]) => Some(t)
+  | _ => None
+  };
 /* a function type's parameter and result */
 let arrow_parts =
     (~aliases: list((string, Typ.t)), t: Typ.t): option((Typ.t, Typ.t)) =>
@@ -237,9 +257,12 @@ let arrow_parts =
    interpreter has run (an action to its end, answer_of), each array gets the table's contents back, element by element
    (a Float32Array's rounding is the table's already); then the handles are let go. */
 module PageArrays = {
+  /* (trial/915-cells-fields) and a page's object declared Obj(T) the same way, its fields copied into the table of
+     objects (BuiltinsAct.objects) and back: back, what copies the table's contents back into js */
   type held = {
     js: Js.Unsafe.any,
     handle: int,
+    back: unit => unit,
   };
   /* the arrays the call in progress has taken, if one is */
   let current: ref(option(ref(list(held)))) = ref(None);
@@ -304,21 +327,80 @@ module PageArrays = {
           Js.float_of_number(Js.Unsafe.get(j, i))
         );
       let (h, _) = BuiltinsAct.adopt(k, xs);
+      let back = () =>
+        switch (Stdlib.Hashtbl.find_opt(BuiltinsAct.arrays, h)) {
+        | Some((_, xs)) =>
+          let n = min(Array.length(xs), length(j));
+          for (i in 0 to n - 1) {
+            Js.Unsafe.set(j, i, Js.number_of_float(xs[i]));
+          };
+        | None => ()
+        };
       held :=
         [
           {
             js: j,
             handle: h,
+            back,
           },
           ...held^,
         ];
       handle_term(h);
     };
   };
+  /* (trial/915-cells-fields) j a page's plain object: not null, an array, a typed array */
+  let plain_object = (j: Js.Unsafe.any): bool =>
+    Js.to_bool(
+      Js.Unsafe.fun_call(
+        Js.Unsafe.js_expr(
+          "(function (v) { return v !== null && typeof v === \"object\" && !Array.isArray(v) && !ArrayBuffer.isView(v); })",
+        ),
+        [|j|],
+      ),
+    );
+  let obj_handle_term = (h: int): Exp.t =>
+    Exp.fresh(
+      Constructor(
+        BuiltinsAct.obj_prefix ++ string_of_int(h),
+        Some(Some(Typ.temp(Unknown(Internal)))),
+      ),
+    );
+  /* (trial/915-cells-fields) the page's object j, declared Obj(T), as the interpreter's handle: its fields (read, j as a
+     record of type T) copied into the table, or the handle it has already in this call; back(h) writes the table's
+     fields back into j. Not a record as read: as read. */
+  let adopt_obj =
+      (j: Js.Unsafe.any, ~read: unit => Exp.t, ~back: (int, unit) => unit)
+      : Exp.t => {
+    let held =
+      switch (current^) {
+      | Some(held) => held
+      | None => ref([])
+      };
+    switch (List.find(held^, ~f=x => Js.Unsafe.equals(x.js, j))) {
+    | Some(x) => obj_handle_term(x.handle)
+    | None =>
+      let r = read();
+      switch (BuiltinsAct.record_fields(r)) {
+      | Some(fs) =>
+        let (h, _) = BuiltinsAct.adopt_obj(fs);
+        held :=
+          [
+            {
+              js: j,
+              handle: h,
+              back: back(h),
+            },
+            ...held^,
+          ];
+        obj_handle_term(h);
+      | None => r
+      };
+    };
+  };
   let handle_of_name = (name: string): option(int) =>
-    Option.bind(
-      String.chop_prefix(name, ~prefix=BuiltinsAct.handle_prefix),
-      ~f=Int.of_string_opt,
+    List.find_map(
+      [BuiltinsAct.handle_prefix, BuiltinsAct.obj_prefix], ~f=prefix =>
+      Option.bind(String.chop_prefix(name, ~prefix), ~f=Int.of_string_opt)
     );
   let held_js = (h: int): option(Js.Unsafe.any) =>
     Option.bind(current^, ~f=held => List.find(held^, ~f=x => x.handle == h))
@@ -347,20 +429,10 @@ module PageArrays = {
       | None => None
       }
     };
-  /* the interpreter's contents back into the page's arrays */
+  /* the interpreter's contents back into the page's arrays (and objects) */
   let copy_back = (): unit =>
     switch (current^) {
-    | Some(held) =>
-      List.iter(held^, ~f=x =>
-        switch (Stdlib.Hashtbl.find_opt(BuiltinsAct.arrays, x.handle)) {
-        | Some((_, xs)) =>
-          let n = min(Array.length(xs), length(x.js));
-          for (i in 0 to n - 1) {
-            Js.Unsafe.set(x.js, i, Js.number_of_float(xs[i]));
-          };
-        | None => ()
-        }
-      )
+    | Some(held) => List.iter(held^, ~f=x => x.back())
     | None => ()
     };
   /* f(), one call from a page: the arrays it takes are let go after. (^ticket(915), trial/915-cells-holes) The call is
@@ -372,8 +444,12 @@ module PageArrays = {
     let held = ref([]);
     current := Some(held);
     let finish = () => {
-      List.iter(held^, ~f=x =>
-        Stdlib.Hashtbl.remove(BuiltinsAct.arrays, x.handle)
+      List.iter(
+        held^,
+        ~f=x => {
+          Stdlib.Hashtbl.remove(BuiltinsAct.arrays, x.handle);
+          Stdlib.Hashtbl.remove(BuiltinsAct.objects, x.handle);
+        },
       );
       current := outer;
     };
@@ -470,6 +546,31 @@ let rec to_js = (~ty: option(Typ.t)=?, v: Exp.t): Js.Unsafe.any => {
     | Some(a) => a
     | None => js_object([("hazel", js_string(DHExp.show(v)))])
     }
+  /* (trial/915-cells-fields) an object the interpreter holds by a handle: a page's own, in the call that gave it; any
+     other, a new object with its fields, each by its type in Obj(T) */
+  | Constructor(_)
+  | Asc(_) when Option.is_some(BuiltinsAct.obj_handle_of(v)) =>
+    let h = Option.value_exn(BuiltinsAct.obj_handle_of(v));
+    switch (
+      PageArrays.held_js(h),
+      Stdlib.Hashtbl.find_opt(BuiltinsAct.objects, h),
+    ) {
+    | (Some(js), _) => js
+    | (None, Some(fs)) =>
+      let rt = Option.bind(ty, ~f=obj_type(~aliases));
+      js_object(
+        List.map(Array.to_list(fs), ~f=((l, x)) =>
+          (
+            l,
+            to_js(
+              ~ty=?Option.bind(rt, ~f=t => field_type(~aliases, t, l)),
+              x,
+            ),
+          )
+        ),
+      );
+    | (None, None) => js_object([("hazel", js_string(DHExp.show(v)))])
+    };
   | Constructor(name, _) => js_object([("tag", js_string(name))])
   | Ap(_, {term: Constructor(name, _), _}, arg) =>
     js_object([("tag", js_string(name)), ("value", to_js(arg))])
@@ -664,6 +765,27 @@ and of_js_at =
   | Var(("Floats32" | "Bytes" | "Ints32") as name)
       when PageArrays.fits(name, j) =>
     PageArrays.adopt(name, j)
+  /* (trial/915-cells-fields) a page's object declared Obj(T): read as a record of T, copied into the interpreter's
+     table of objects, its handle the value; after the call, each field written back to it by its type (PageArrays) */
+  | Named("Obj", [t]) when PageArrays.plain_object(j) =>
+    let aliases = program_aliases^;
+    PageArrays.adopt_obj(
+      j,
+      ~read=() => at(t, j),
+      ~back=
+        (h, ()) =>
+          switch (Stdlib.Hashtbl.find_opt(BuiltinsAct.objects, h)) {
+          | Some(fs) =>
+            Array.iter(fs, ~f=((l, x)) =>
+              Js.Unsafe.set(
+                j,
+                Js.string(l),
+                to_js(~ty=?field_type(~aliases, t, l), x),
+              )
+            )
+          | None => ()
+          },
+    );
   | Atom(Float) when String.equal(kind, "number") =>
     Exp.fresh(Atom(Float(number())))
   | Atom(Int) when whole() =>
@@ -1242,8 +1364,9 @@ module Direct = {
     switch (Typ.term_of(t)) {
     | Parens(t) => atom_type(t)
     | Atom(Int | Nat | SInt | Float | Bool | String) => true
-    /* (^ticket(915)) a page's typed array crosses as itself */
-    | Var("Floats32" | "Bytes" | "Ints32") => true
+    /* (^ticket(915)) a page's typed array crosses as itself; (trial/915-cells-fields) and an object, Obj(T) */
+    | Var("Floats32" | "Bytes" | "Ints32")
+    | Named("Obj", _) => true
     | _ => false
     };
   /* (^ticket(915)) the JS class of a page's typed array, by its Hazel type's name */
@@ -1418,6 +1541,8 @@ module Direct = {
           }
         }
       }
+    /* (trial/915-cells-fields) a page's object declared Obj(T), as itself: compiled code writes its fields in place */
+    | Named("Obj", _) => "$OBJ(" ++ x ++ ")"
     | _ => raise(No)
     };
   /* compiled code's value y as a page's, of type t */
@@ -1607,6 +1732,8 @@ module Direct = {
       | Unknown(_) => "$ACT(" ++ y ++ ")"
       | _ => out(st, recs, a, "$ACT(" ++ y ++ ")")
       }
+    /* (trial/915-cells-fields) an object, as itself */
+    | Named("Obj", _) => "$OBJ(" ++ y ++ ")"
     | _ => raise(No)
     };
   let helpers = {|
@@ -1623,6 +1750,8 @@ module Direct = {
   /* (^ticket(915)) a page's typed array crosses as itself; an action coming out is done, its answer given as it is */
   const $TA = (v, C) => v instanceof C ? v : fail();
   const $ACT = v => typeof v === "function" ? v() : fail();
+  /* (trial/915-cells-fields) a page's object, Obj(T), crosses as itself */
+  const $OBJ = v => v !== null && typeof v === "object" && !Array.isArray(v) && !ArrayBuffer.isView(v) ? v : fail();
   /* (^ticket(681), from Gnome world's port, ^report(64) #fresh) the elements the lists crossing have held so far, so that the
      memo below links a page's object only for a conversion big enough to be worth it: a page that makes its data fresh each
      call (a game's step) paid more to link small lists than to convert them (a bunny's step: 1.8 us to cross, 0.23 us of it
@@ -1770,6 +1899,11 @@ let rec of_jit =
     );
   } else if (PageArrays.is_typed(v)) {
     /* (^ticket(915)) a typed array as itself, as the converters give one ($TA) */
+    v;
+  } else if (Option.is_some(
+               Option.bind(ty, ~f=obj_type(~aliases=program_aliases^)),
+             )) {
+    /* (trial/915-cells-fields) an object as itself, as the converters give one ($OBJ) */
     v;
   } else {
     to_js(HazelJitValue.of_js(ts, ty, v));
