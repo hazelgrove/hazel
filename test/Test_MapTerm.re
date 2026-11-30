@@ -111,7 +111,7 @@ let qcheck_map_term_continue_is_identity =
   );
 
 let tests = (
-  "TermBase",
+  "MapTerm",
   children_tests
   @ [
     QCheck_alcotest.to_alcotest(qcheck_fold_agrees_with_map_term),

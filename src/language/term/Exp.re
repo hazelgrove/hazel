@@ -48,6 +48,7 @@ type cls =
   | ModuleExp;
 
 include TermBase.Exp;
+include MapTerm.Exp;
 
 let fast_equal =
   Equality.(

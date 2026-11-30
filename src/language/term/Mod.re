@@ -9,6 +9,7 @@ type cls =
   | ModuleMod;
 
 include TermBase.Mod;
+include MapTerm.Mod;
 
 let fast_equal = Equality.syntactic.mod_;
 let equal = fast_equal;

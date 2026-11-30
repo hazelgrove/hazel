@@ -18,6 +18,7 @@ type cls =
   | Asc;
 
 include TermBase.Pat;
+include MapTerm.Pat;
 
 let fast_equal = Equality.syntactic.pat;
 let equal = fast_equal;

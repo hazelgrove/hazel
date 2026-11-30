@@ -29,7 +29,7 @@ let map = (f: 'e1 => 'e2, entry: t('e1)): t('e2) =>
 let labeled = (name: LabeledTuple.label, v: 'e): t('e) =>
   Labeled(
     IdTagged.IdTag.fresh(),
-    IdTagged.fresh(Grammar.Label(name): TermBase.label_term),
+    IdTagged.fresh(Grammar.Label(name): TermBase.Label.term),
     v,
   );
 

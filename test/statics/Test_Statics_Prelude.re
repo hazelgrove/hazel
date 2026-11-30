@@ -151,7 +151,7 @@ let parse_exp = (s: string) => {
   };
 };
 
-let annotate_static_errors = (exp: TermBase.exp_t, info_map: Statics.Map.t) => {
+let annotate_static_errors = (exp: TermBase.Exp.t, info_map: Statics.Map.t) => {
   Grammar.map_exp_t(
     ({ids, _}: IdTagged.IdTag.t) => {
       switch (Statics.Map.lookup(List.hd_exn(ids), info_map)) {
@@ -182,7 +182,7 @@ let annotated_exp: testable(Grammar.exp_t(option(issue))) =
     Grammar.equal_exp_t(Option.equal(equal_issue)),
   );
 
-let fresh = (exp: Grammar.exp_t(unit)): TermBase.exp_t => {
+let fresh = (exp: Grammar.exp_t(unit)): TermBase.Exp.t => {
   Grammar.map_exp_t(
     (_annotation): IdTagged.IdTag.t => IdTagged.IdTag.mk_internal([Id.mk()]),
     exp,

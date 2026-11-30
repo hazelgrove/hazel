@@ -7,6 +7,7 @@ type cls =
   | SigType;
 
 include TermBase.Sig;
+include MapTerm.Sig;
 
 let fresh: term => t = IdTagged.fresh;
 

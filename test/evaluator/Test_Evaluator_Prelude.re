@@ -168,8 +168,8 @@ let single_step = (exp: Exp.t) => {
 };
 
 let full_small_step_reduction =
-    (~step_limit=1000, exp: TermBase.exp_t): Evaluator.limited_result => {
-  let rec go = (~steps_counter=0, exp: TermBase.exp_t): option(Exp.t) =>
+    (~step_limit=1000, exp: TermBase.Exp.t): Evaluator.limited_result => {
+  let rec go = (~steps_counter=0, exp: TermBase.Exp.t): option(Exp.t) =>
     if (steps_counter > step_limit) {
       None;
     } else {
@@ -185,7 +185,7 @@ let full_small_step_reduction =
   };
 };
 
-let full_preservation_test = (uexp: TermBase.exp_t): unit => {
+let full_preservation_test = (uexp: TermBase.Exp.t): unit => {
   let (statics, elaborated) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), uexp);
   let ty = elaborated_type(statics, uexp);

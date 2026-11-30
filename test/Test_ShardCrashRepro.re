@@ -206,7 +206,7 @@ let replace_var =
       }
     | _ => continue(e)
     };
-  Language.TermBase.Exp.map_term(~f_exp, exp);
+  Language.MapTerm.Exp.map_term(~f_exp, exp);
 };
 
 let check_result_seg = (msg: string, result: Language.Exp.t) => {

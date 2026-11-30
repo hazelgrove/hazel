@@ -1,4 +1,5 @@
 include TermBase.Any;
+include MapTerm.Any;
 
 let fast_equal = Equality.syntactic.any;
 let equal = fast_equal;
@@ -44,7 +45,7 @@ let is_sig: t => option(TermBase.Sig.t) =
   | Sig(s) => Some(s)
   | _ => None;
 
-let rec ids: TermBase.any_t => list(Id.t) =
+let rec ids: TermBase.Any.t => list(Id.t) =
   fun
   | Exp(tm) => IdTagged.ids(tm)
   | Pat(tm) => IdTagged.ids(tm)
@@ -71,7 +72,7 @@ let rec ids: TermBase.any_t => list(Id.t) =
 // (This would change for n-tuples if we decided parentheses are necessary.)
 let rep_id =
   fun
-  | (Exp(tm): TermBase.any_t) => Exp.rep_id(tm)
+  | (Exp(tm): TermBase.Any.t) => Exp.rep_id(tm)
   | Pat(tm) => Pat.rep_id(tm)
   | Typ(tm) => Typ.rep_id(tm)
   | TPat(tm) => TPat.rep_id(tm)

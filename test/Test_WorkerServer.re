@@ -225,7 +225,7 @@ let fib_19_id = (elab: Exp.t): Id.t => {
     };
     continue(e);
   };
-  ignore(TermBase.Exp.map_term(~f_exp, elab));
+  ignore(MapTerm.Exp.map_term(~f_exp, elab));
   switch (found^) {
   | Some(id) => id
   | None => fail("no fib(19) application in the elaboration")

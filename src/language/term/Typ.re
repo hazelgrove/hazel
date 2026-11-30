@@ -27,6 +27,7 @@ type cls =
   | Sig;
 
 include TermBase.Typ;
+include MapTerm.Typ;
 
 let term_of: t => term = IdTagged.term_of;
 let unwrap: t => (term, term => t) = IdTagged.unwrap;
@@ -65,7 +66,7 @@ let (replace_temp, replace_temp_exp) = {
     (continue, exp) => IdTagged.replace_temp(exp) |> continue;
   (
     map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f),
-    TermBase.Exp.map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f),
+    MapTerm.Exp.map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f),
   );
 };
 

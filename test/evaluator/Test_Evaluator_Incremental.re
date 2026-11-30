@@ -73,7 +73,7 @@ let replace_int_lit = (~from: int, ~to_: int, ~to_id=?, exp: Exp.t): Exp.t => {
       };
     | _ => continue(e)
     };
-  TermBase.Exp.map_term(~f_exp, exp);
+  MapTerm.Exp.map_term(~f_exp, exp);
 };
 
 /* Simulates a structural edit that removes a let-wrapper while preserving
@@ -106,7 +106,7 @@ let strip_let_with_int_rhs = (~rhs_val: int, exp: Exp.t): Exp.t => {
         go(body)
       | _ => continue(e)
       };
-    TermBase.Exp.map_term(~f_exp, e);
+    MapTerm.Exp.map_term(~f_exp, e);
   };
   go(exp);
 };
@@ -281,7 +281,7 @@ let replace_first_u_plus_one = (exp: Exp.t): Exp.t => {
       | _ => continue(e)
       };
     };
-  TermBase.Exp.map_term(~f_exp, exp);
+  MapTerm.Exp.map_term(~f_exp, exp);
 };
 
 /* Shared driver for the probe-replay regression tests below. Parses `src`
@@ -639,7 +639,7 @@ in
       };
       continue(e);
     };
-    let _ = TermBase.Exp.map_term(~f_exp, exp1);
+    let _ = MapTerm.Exp.map_term(~f_exp, exp1);
     switch (found^) {
     | Some(id) => id
     | None => failwith("could not locate `f(20)` Ap node")
@@ -1312,7 +1312,7 @@ f(8)|};
       };
       continue(e);
     };
-    let _ = TermBase.Exp.map_term(~f_exp, exp1);
+    let _ = MapTerm.Exp.map_term(~f_exp, exp1);
     switch (found^) {
     | Some(id) => id
     | None => failwith("could not locate `f(8)` Ap node")
@@ -1379,7 +1379,7 @@ let test_three_run_leftmost_binop_reuses_on_run3 = () => {
       };
       continue(e);
     };
-    let _ = TermBase.Exp.map_term(~f_exp, exp1);
+    let _ = MapTerm.Exp.map_term(~f_exp, exp1);
     switch (found^) {
     | Some(id) => id
     | None => failwith("could not locate `1 + 2` BinOp")
@@ -1454,7 +1454,7 @@ let test_outer_edit_does_not_dirty_inner_shadowed_use = () => {
       };
       continue(e);
     };
-    let _ = TermBase.Exp.map_term(~f_exp, exp1);
+    let _ = MapTerm.Exp.map_term(~f_exp, exp1);
     switch (found^) {
     | Some(id) => id
     | None => failwith("could not locate body `x` Var node")
@@ -1511,7 +1511,7 @@ let test_let_rhs_becomes_hole_invalidates_body = () => {
         }
       | _ => continue(e)
       };
-    TermBase.Exp.map_term(~f_exp, exp);
+    MapTerm.Exp.map_term(~f_exp, exp);
   };
   let exp_without_hole = strip_plus_hole(exp_with_hole);
   check(
@@ -1537,7 +1537,7 @@ let test_let_rhs_becomes_hole_invalidates_body = () => {
       };
       continue(e);
     };
-    let _ = TermBase.Exp.map_term(~f_exp, exp_with_hole);
+    let _ = MapTerm.Exp.map_term(~f_exp, exp_with_hole);
     switch (found^) {
     | Some(id) => id
     | None => failwith("could not locate body `x + 1` BinOp node")
@@ -1687,7 +1687,7 @@ n|};
       };
       continue(e);
     };
-    let _ = TermBase.Exp.map_term(~f_exp, exp1);
+    let _ = MapTerm.Exp.map_term(~f_exp, exp1);
     switch (found^) {
     | Some(id) => id
     | None => failwith("could not locate `string_length(\"hello\")` Ap node")

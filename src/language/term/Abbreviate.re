@@ -14,7 +14,7 @@ open Util;
 let flat_ellipses = "…"; //"⋱"; // "┄"
 let flat_ellipses_term = () =>
   IdTagged.fresh(Invalid(flat_ellipses): Exp.term);
-let flat_ellipses_term_pat = (): TermBase.pat_t =>
+let flat_ellipses_term_pat = (): TermBase.Pat.t =>
   IdTagged.fresh(Invalid(flat_ellipses): Pat.term);
 let available = ref(0);
 

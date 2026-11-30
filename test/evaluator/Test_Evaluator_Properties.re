@@ -312,7 +312,7 @@ let collect_int_lits = (exp: Exp.t): list((Id.t, Bigint.t)) => {
     };
     continue(e);
   };
-  let _ = TermBase.Exp.map_term(~f_exp, exp);
+  let _ = MapTerm.Exp.map_term(~f_exp, exp);
   acc^;
 };
 
@@ -331,7 +331,7 @@ let replace_int_lit_by_id = (~target: Id.t, ~to_: Bigint.t, exp: Exp.t): Exp.t =
     } else {
       continue(e);
     };
-  TermBase.Exp.map_term(~f_exp, exp);
+  MapTerm.Exp.map_term(~f_exp, exp);
 };
 
 /* Same wrapper the incremental tests use — statics plus elaboration in

@@ -17,7 +17,7 @@ let builtins: list(BuiltinsUtil.fn) = [
         | LabelLit(name) =>
           let-unbox l = (ListLit, d);
           let unboxed:
-            option(list((LabeledTuple.label, list(TermBase.exp_t)))) =
+            option(list((LabeledTuple.label, list(TermBase.Exp.t)))) =
             List.map(
               ~f=
                 e => {
@@ -103,7 +103,7 @@ let builtins: list(BuiltinsUtil.fn) = [
           elem => {
             let-unbox tuple_parts = (LabeledTupleEntries, elem);
 
-            let entry = (label: TermBase.label_term, v) =>
+            let entry = (label: TermBase.Label.term, v) =>
               Grammar.Labeled(
                 IdTagged.IdTag.temp(),
                 IdTagged.fresh(label),

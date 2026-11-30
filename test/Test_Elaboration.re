@@ -1026,7 +1026,7 @@ module MenhirElaborationTests = {
     alco_check_menhir("Test failed (menhir)", test_str, test_uexp);
 
   let filter_str = "eval 1 in 0";
-  let stepper_filter_kind: TermBase.stepper_filter_kind_t =
+  let stepper_filter_kind: TermBase.StepperFilterKind.t =
     StepperFilter.(
       filter({
         pat: Exp.int(1),

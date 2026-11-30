@@ -19,7 +19,7 @@ let alco_check =
 let strip_wrap =
   Exp.map_term(
     ~f_exp=
-      (cont: TermBase.exp_t => TermBase.exp_t, e: TermBase.exp_t) =>
+      (cont: TermBase.Exp.t => TermBase.Exp.t, e: TermBase.Exp.t) =>
         switch (e.term) {
         | Parens(e) => cont(e)
         | _ => cont(e)
@@ -248,17 +248,17 @@ let qcheck_menhir_serialized_equivalent_test =
            cont replaces a node with its mapped argument WITHOUT re-running
            the callback on it — single-layer unwrapping leaves the inner
            Parens behind. */
-        let rec unwrap_exp = (e: TermBase.exp_t) =>
+        let rec unwrap_exp = (e: TermBase.Exp.t) =>
           switch (e.term) {
           | Parens(inner) => unwrap_exp(inner)
           | _ => e
           };
-        let rec unwrap_pat = (p: TermBase.pat_t) =>
+        let rec unwrap_pat = (p: TermBase.Pat.t) =>
           switch (p.term) {
           | Parens(inner) => unwrap_pat(inner)
           | _ => p
           };
-        let rec unwrap_typ = (t: TermBase.typ_t) =>
+        let rec unwrap_typ = (t: TermBase.Typ.t) =>
           switch (t.term) {
           | Parens(inner) => unwrap_typ(inner)
           | _ => t

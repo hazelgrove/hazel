@@ -65,13 +65,13 @@ let ctx_entry_of_builtin: builtin => Ctx.entry =
     });
 
 let form_of_builtin:
-  builtin => option((string, TermBase.exp_t => option(TermBase.exp_t))) =
+  builtin => option((string, TermBase.Exp.t => option(TermBase.Exp.t))) =
   fun
   | Const(_) => None
   | Fn({name, imp, _}) => Some((name, imp))
   | HazelFn(_) => None;
 
-let imp_of_builtin: builtin => (string, TermBase.exp_t) =
+let imp_of_builtin: builtin => (string, TermBase.Exp.t) =
   fun
   | Const({name, imp, _}) => (name, imp)
   | HazelFn({name, imp, _}) => (name, imp)

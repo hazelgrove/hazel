@@ -7,6 +7,7 @@ type cls =
   | Asc;
 
 include TermBase.MPat;
+include MapTerm.MPat;
 
 let fresh: term => t = IdTagged.fresh;
 

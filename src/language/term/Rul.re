@@ -1,4 +1,5 @@
 include TermBase.Rul;
+include MapTerm.Rul;
 
 [@deriving (show({with_path: false}), sexp, yojson, enumerate)]
 type cls =

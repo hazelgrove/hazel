@@ -6,6 +6,7 @@ type cls =
   | Var;
 
 include TermBase.TPat;
+include MapTerm.TPat;
 
 let fast_equal = Equality.syntactic.tpat;
 let equal = fast_equal;
@@ -13,6 +14,14 @@ let equal = fast_equal;
 let rep_id: t => Id.t = IdTagged.rep_id;
 
 let fresh: term => t = IdTagged.fresh;
+
+let tyvar_of_utpat = ({term, _}: t): option(string) =>
+  switch (term) {
+  | Var(x) => Some(x)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => None
+  };
 
 let hole = (tms: list(TermBase.Any.t)): TermBase.TPat.term =>
   switch (tms) {

@@ -273,7 +273,7 @@ let collect_user_term_ids = (exp: Language.Exp.t): Id.Set.t => {
     acc := Id.Set.add(Exp.rep_id(e), acc^);
     continue(e);
   };
-  let _ = TermBase.Exp.map_term(~f_exp, exp);
+  let _ = MapTerm.Exp.map_term(~f_exp, exp);
   acc^;
 };
 

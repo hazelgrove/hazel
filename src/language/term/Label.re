@@ -10,6 +10,7 @@ type cls =
   | ExplicitNonlabel;
 
 include TermBase.Label;
+include MapTerm.Label;
 
 let rep_id: t => Id.t = IdTagged.rep_id;
 let ids: t => list(Id.t) = IdTagged.ids;

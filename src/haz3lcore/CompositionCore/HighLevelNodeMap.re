@@ -57,7 +57,7 @@ module Utils = {
     };
   };
 
-  let child_expressions_of_exp = (term: TermBase.exp_t): list(TermBase.exp_t) => {
+  let child_expressions_of_exp = (term: TermBase.Exp.t): list(TermBase.Exp.t) => {
     /*
      Returns the child expressions within the given expression.
      */
@@ -217,7 +217,7 @@ module Namer = {
    Convert patterns to purely string names.
    */
 
-  let rec mk_name_from_pat = (pat: TermBase.pat_t) => {
+  let rec mk_name_from_pat = (pat: TermBase.Pat.t) => {
     switch (pat.term) {
     | Var(name)
     | Constructor(name, _)
@@ -260,7 +260,7 @@ module Namer = {
     };
   };
 
-  let mk_name_from_tpat = (tpat: TermBase.tpat_t) => {
+  let mk_name_from_tpat = (tpat: TermBase.TPat.t) => {
     switch (tpat.term) {
     | Var(name)
     | Invalid(name) => name

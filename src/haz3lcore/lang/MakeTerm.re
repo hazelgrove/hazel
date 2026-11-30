@@ -168,7 +168,7 @@ let is_rules = ((ts, kids): tiles): option(Aba.t(Pat.t, Exp.t)) => {
     |> List.map(
          ~f=fun
             | (_, (F(Compound(Rule)), [Pat(p)])) => Some(p)
-            | _ => None: tile => option(TermBase.pat_t),
+            | _ => None: tile => option(TermBase.Pat.t),
        )
     |> OptUtil.sequence
   and+ clauses =
@@ -176,7 +176,7 @@ let is_rules = ((ts, kids): tiles): option(Aba.t(Pat.t, Exp.t)) => {
     |> List.map(
          ~f=fun
             | Exp(clause) => Some(clause)
-            | _ => None: TermBase.any_t => option(TermBase.exp_t),
+            | _ => None: TermBase.Any.t => option(TermBase.Exp.t),
        )
     |> OptUtil.sequence;
   Aba.mk(ps, clauses);
@@ -803,7 +803,7 @@ and exp = unsorted => {
     Grammar.DrvQuote(Exp(exp), Jdmt) |> IdTagged.fresh;
   | _ =>
     let ids = ids(unsorted) @ inner_ids;
-    let e: TermBase.exp_t = return(e => Exp(e), ~lexeme, ids, term);
+    let e: TermBase.Exp.t = return(e => Exp(e), ~lexeme, ids, term);
     switch (term) {
     | Tuple(entries) => own_eq_tiles(entries, Exp(e))
     | _ => ()
