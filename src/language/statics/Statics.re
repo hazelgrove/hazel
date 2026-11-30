@@ -222,9 +222,10 @@ and uexp_to_info_map =
         ~inferred_label: option(string)=None,
         ~label_sort=false,
         ~dot_labels: list(string)=[],
-        /* The rule has marked, on parts of this node, everything that keeps
-           it from fitting ana: settle on ana without marking it again. */
-        ~mismatch_marked_within=false,
+        /* Whether a mismatch with ana is marked on this node. False where
+           the rule's own marks already say why it does not fit; it settles
+           on ana either way. */
+        ~mark_mismatch=true,
         m: Map.t,
       )
       : (Info.exp, Exp.t, Map.t) => {
@@ -232,7 +233,7 @@ and uexp_to_info_map =
     let marks =
       switch (mismatch) {
       | None => marks
-      | Some(_) when mismatch_marked_within => marks
+      | Some(_) when !mark_mismatch => marks
       /* Beside any other marks: the node settles on ana either way, so a
          mismatch left out here would be reported nowhere. */
       | Some(m) => marks @ [m]
@@ -1213,7 +1214,9 @@ and uexp_to_info_map =
         ~elab_syn_ty=elab_syn_tuple,
         ~syn_ty=syn_tuple,
         ~marks=cms_tuple,
-        ~mismatch_marked_within=fits_without_unexpected,
+        /* Its unexpected entries, each marked, may be all that keep it from
+           fitting. */
+        ~mark_mismatch=!fits_without_unexpected,
         ~co_ctx=CoCtx.union(List.map(~f=Info.exp_co_ctx, es')),
         ~probe_targets=
           SubexpProbeTargets.union_all(
@@ -1699,7 +1702,7 @@ and uexp_to_info_map =
             ~elab_term,
             ~elab_syn_ty=syn_res,
             ~marks=marks_res,
-            ~mismatch_marked_within=true,
+            ~mark_mismatch=false,
             ~co_ctx=CoCtx.empty,
             m,
           );

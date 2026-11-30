@@ -58,9 +58,8 @@ let strip_parens =
 
 let get_type_from_info = (info: info): option(Typ.t) =>
   switch (info.statics) {
-  | Some(InfoExp({elab_syn_ty, ana, ctx, _})) =>
-    /* What the table's type is known to be, its expectation included. */
-    let ty = Typ.normalize(ctx, Statics.fixed_typ(ctx, ana, elab_syn_ty));
+  | Some(InfoExp({ctx, _} as info)) =>
+    let ty = Typ.normalize(ctx, Statics.refined_by_ana(info));
     Typ.contains_unknown(ty) ? None : Some(ty);
   | _ => None
   };
