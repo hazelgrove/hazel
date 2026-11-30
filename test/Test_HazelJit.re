@@ -1682,6 +1682,14 @@ let tests = (
       "let a = floats32(2) in run_act(get(cell(a, 2)))",
     ),
     agreement(
+      "an action: a write below the range stops the run",
+      "let a = ints32(2) in run_act(set(cell(a, 0 - 1), 5))",
+    ),
+    agreement(
+      "an action: a write past the end stops the run, after a write in range",
+      "let a = ints32(2) in run_act(bind(set(cell(a, 1), 5), fun _ -> set(cell(a, 2), 6)))",
+    ),
+    agreement(
       "peek past the end stops the run",
       "let a = bytes(2) in peek(a, 2)",
     ),

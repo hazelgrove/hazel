@@ -2282,6 +2282,14 @@ and act_inner =
       | ("set" | "set_in", [c, v]) =>
         let (pre, a, i, ok) = place(c);
         let (pv, vv) = once(go(v));
+        /* ("close the speed gap") an array's element: its place tested by reading it, as a read is (above); the store's
+           own bounds check is then the read's (Gnome world's water on the runner, run 46431582854: 2.4% of the action) */
+        let ok =
+          switch (cell_parts(c)) {
+          | Some(("cell" | "cell_in", _, _)) =>
+            a ++ "[" ++ i ++ "] !== undefined"
+          | _ => ok
+          };
         pre
         ++ pv
         ++ "if (!("
