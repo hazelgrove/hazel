@@ -153,6 +153,10 @@ module Runtime = {
   /* (^ticket(915)) an index out of an array's range (BuiltinsAct); an action, run: a function of nothing, called */
   oob() { const e = new Error("hazel-jit: invalid operation: IndexOutOfBounds"); e.$invalid = "IndexOutOfBounds"; throw e; },
   run(m) { return m(); },
+  /* (trial/915-cells-fields) a field's key, as label_key keeps a label; a cell's place there: an index in range, or an
+     object's own field (a cell of field(o, k)) */
+  lk(k) { return k === "length" || k === "__proto__" || k[0] === "$" ? "$" + k : k; },
+  has(a, i) { return typeof i === "string" ? Object.prototype.hasOwnProperty.call(a, i) : i >>> 0 < a.length; },
   /* (^ticket(851)) a pattern by position, (a, b), met a tuple with a label at one of those positions: the statics label
      such a pattern when the matched type is labeled, so this is a type they did not know, and the interpreter binds the
      labeled entry itself (x = 5, not 5), where compiled code would read the component; so the run is the interpreter's */
@@ -425,12 +429,23 @@ module Runtime = {
     size: a => a.length,
     peek: ([a, i]) => (i >>> 0 < a.length ? a[i] : $R.oob()),
     cell: ([a, i]) => ({$cell: a, $i: i}),
-    get: c => () => (c.$i >>> 0 < c.$cell.length ? c.$cell[c.$i] : $R.oob()),
-    set: ([c, v]) => () => { if (!(c.$i >>> 0 < c.$cell.length)) $R.oob(); c.$cell[c.$i] = v; return []; },
+    get: c => () => ($R.has(c.$cell, c.$i) ? c.$cell[c.$i] : $R.oob()),
+    set: ([c, v]) => () => { if (!$R.has(c.$cell, c.$i)) $R.oob(); c.$cell[c.$i] = v; return []; },
     pure: v => () => v,
     bind: ([m, k]) => () => k(m())(),
     each: ([i, j, f]) => () => { for (let c = i; c < j; c++) f(c)(); return []; },
     run_act: m => m(),
+    /* (trial/915-cells-fields) a record that can be written: a plain object, obj a shallow copy of the record (so the
+       record stays a value), field its field's cell, fields a copy of it, read when the action runs */
+    obj: r => ($R.isrec(r) ? Object.assign({}, r) : $R.indet("obj of a value that is not a record")),
+    field: ([o, k]) => ({$cell: o, $i: $R.lk(k)}),
+    fields: o => () => Object.assign({}, o),
+    /* (trial/915-cells-fields) a run with a scope: its types erased, the actions above */
+    run_in: m => m(),
+    floats32_in: n => () => new Float32Array(n),
+    pure_in: v => () => v,
+    bind_in: ([m, k]) => () => k(m())(),
+    lift_in: m => m,
     is_nan: Number.isNaN, is_finite: Number.isFinite,
     pi: Math.PI, infinity: Infinity, neg_infinity: -Infinity, nan: NaN
   }
@@ -514,6 +529,14 @@ module Runtime = {
     "bind",
     "each",
     "run_act",
+    "obj",
+    "field",
+    "fields",
+    "run_in",
+    "floats32_in",
+    "pure_in",
+    "bind_in",
+    "lift_in",
   ];
   /* constants, not functions: what the builtins' environment binds them to is their value */
   let constants = ["pi", "infinity", "neg_infinity", "nan"];
@@ -1108,7 +1131,19 @@ type act_k =
   | AReturn
   | AInto(string)
   | ADrop;
-let act_names = ["get", "set", "pure", "bind", "each"];
+let act_names = [
+  "get",
+  "set",
+  "pure",
+  "bind",
+  "each",
+  /* (trial/915-cells-fields) an object's fields read; the actions with a scope */
+  "fields",
+  "floats32_in",
+  "pure_in",
+  "bind_in",
+  "lift_in",
+];
 /* x is the builtin of that name: no binding here shadows it */
 let is_builtin_name =
     (st: state, lex: list((string, string)), x: string): bool =>
@@ -1127,11 +1162,23 @@ let is_act_name = (st, lex, x) =>
   List.mem(act_names, x, ~equal=String.equal) && is_builtin_name(st, lex, x);
 /* (^ticket(915), trial/915-cells-syntax) the action builtin an application's head names: by its name, no binding here
    shadowing it, or as the action syntax names it (BuiltinFun, Language.ActSugar) */
-let act_head = (st, lex, f: Exp.t): option(string) =>
+let rec act_head = (st, lex, f: Exp.t): option(string) =>
   switch (Exp.term_of(f)) {
   | Var(x) when is_act_name(st, lex, x) => Some(x)
   | BuiltinFun(x) when List.mem(act_names, x, ~equal=String.equal) => Some(x)
+  /* (trial/915-cells-fields) one with a scope applied to types, bind_in@<s>@<A>@<B>: the types erased */
+  | TypAp(f, _)
+  | Parens(f) => act_head(st, lex, f)
   | _ => None
+  };
+/* (trial/915-cells-fields) f is the builtin run_in, applied to a type */
+let rec is_run_in = (st, lex, f: Exp.t): bool =>
+  switch (Exp.term_of(f)) {
+  | Var("run_in") => is_builtin_name(st, lex, "run_in")
+  | BuiltinFun("run_in") => true
+  | TypAp(f, _)
+  | Parens(f) => is_run_in(st, lex, f)
+  | _ => false
   };
 let decls_of = (scope: scope): string =>
   switch (scope.decls) {
@@ -1428,7 +1475,7 @@ and exp_inner =
     | (Var("size"), _) when ! checked^ && is_builtin_name(st, lex, "size") =>
       "(" ++ go(arg) ++ ").length"
     /* (^ticket(915)) an action written out: a function of nothing whose body does it (action mode) */
-    | (Var(_) | BuiltinFun(_), _)
+    | (Var(_) | BuiltinFun(_) | TypAp(_), _)
         when ! checked^ && Option.is_some(act_head(st, lex, f)) =>
       let inner = {decls: []};
       let body = act(st, inner, lex, e, AReturn);
@@ -1436,6 +1483,11 @@ and exp_inner =
     /* (^ticket(915)) run_act of an action written out: done here, in place */
     | (Var("run_act"), _)
         when ! checked^ && is_builtin_name(st, lex, "run_act") =>
+      let inner = {decls: []};
+      let body = act(st, inner, lex, arg, AReturn);
+      "(() => { " ++ decls_of(inner) ++ body ++ "})()";
+    /* (trial/915-cells-fields) run_in@<T>(typfun s -> m): m done here, in place, as run_act(m), the types erased */
+    | (TypAp(_), _) when ! checked^ && is_run_in(st, lex, f) =>
       let inner = {decls: []};
       let body = act(st, inner, lex, arg, AReturn);
       "(() => { " ++ decls_of(inner) ++ body ++ "})()";
@@ -2003,6 +2055,8 @@ and act =
     | Asc(e', t) when ! holes_ok^ =>
       no_type_hole(t);
       peel(e');
+    /* (trial/915-cells-fields) the action of a run with a scope, typfun s -> m: m, the type erased */
+    | TypFun(_, e, _) => peel(e)
     | _ => e
     };
   /* a JS expression as a name, so it is read once: (statements, name) */
@@ -2013,28 +2067,66 @@ and act =
       let t = fresh(st, scope, "t");
       (t ++ " = " ++ js ++ "; ", t);
     };
-  /* cell(a, i) written out, the builtin's own */
-  let cell_parts = (c: Exp.t): option((Exp.t, Exp.t)) =>
+  /* cell(a, i) written out, the builtin's own; (trial/915-cells-fields) or field(o, k): the builtin's name and its
+     two parts */
+  let cell_parts = (c: Exp.t): option((string, Exp.t, Exp.t)) =>
     switch (Exp.term_of(peel(c))) {
     | Ap(Forward | Reverse, f, arg) =>
       switch (Exp.term_of(peel(f)), literal_parts(arg)) {
-      | (Var("cell"), Some([a, i])) when is_builtin_name(st, lex, "cell") =>
-        Some((a, i))
-      | (BuiltinFun("cell"), Some([a, i])) => Some((a, i))
+      | (Var(("cell" | "field") as x), Some([a, i]))
+          when is_builtin_name(st, lex, x) =>
+        Some((x, a, i))
+      | (BuiltinFun(("cell" | "field") as x), Some([a, i])) =>
+        Some((x, a, i))
       | _ => None
       }
     | _ => None
     };
-  /* the place a cell names: (statements, the array, the index) */
-  let place = (c: Exp.t): (string, string, string) =>
+  /* the place a cell names: (statements, the array or object, the index or key, the test that the place is there) */
+  let place = (c: Exp.t): (string, string, string, string) =>
     switch (cell_parts(c)) {
-    | Some((a, i)) =>
+    | Some(("field", o, k)) =>
+      let (po, vo) = once(go(o));
+      switch (Exp.term_of(peel(k))) {
+      /* (trial/915-cells-fields) a field named by a literal, o["x"]: the object's own field (one Object.prototype also
+         has is asked of the object itself) */
+      | Atom(String(s)) =>
+        let key = js_string(label_key(s));
+        (
+          po,
+          vo,
+          key,
+          List.mem(object_prototype_names, s, ~equal=String.equal)
+            ? "$R.has(" ++ vo ++ ", " ++ key ++ ")"
+            : vo ++ "[" ++ key ++ "] !== undefined",
+        );
+      | _ =>
+        let (pk, vk) = once("$R.lk(" ++ go(k) ++ ")");
+        (po ++ pk, vo, vk, "$R.has(" ++ vo ++ ", " ++ vk ++ ")");
+      };
+    | Some((_, a, i)) =>
       let (pa, va) = once(go(a));
       let (pi, vi) = once(go(i));
-      (pa ++ pi, va, vi);
+      (pa ++ pi, va, vi, vi ++ " >>> 0 < " ++ va ++ ".length");
     | None =>
       let (pc, vc) = once(go(c));
-      (pc, vc ++ ".$cell", vc ++ ".$i");
+      let (a, i) = (vc ++ ".$cell", vc ++ ".$i");
+      (
+        pc,
+        a,
+        i,
+        "(typeof "
+        ++ i
+        ++ " === \"string\" ? $R.has("
+        ++ a
+        ++ ", "
+        ++ i
+        ++ ") : "
+        ++ i
+        ++ " >>> 0 < "
+        ++ a
+        ++ ".length)",
+      );
     };
   let stmts = (binds: list(string)): string =>
     String.concat(List.map(binds, ~f=b => b ++ "; "));
@@ -2049,31 +2141,23 @@ and act =
     | Some(x) =>
       let ps = Option.value(literal_parts(arg), ~default=[arg]);
       switch (x, ps) {
-      | ("pure", _) => give(go(arg))
+      | ("pure" | "pure_in", _) => give(go(arg))
+      /* (trial/915-cells-fields) an action of no scope as one with a scope: itself */
+      | ("lift_in", _) => act(st, scope, lex, arg, k)
+      /* (trial/915-cells-fields) an object's fields, a copy; an array made in a run */
+      | ("fields", _) => give("Object.assign({}, " ++ go(arg) ++ ")")
+      | ("floats32_in", _) => give("new Float32Array(" ++ go(arg) ++ ")")
       | ("get", _) =>
-        let (pre, a, i) = place(arg);
-        pre
-        ++ give(
-             "("
-             ++ i
-             ++ " >>> 0 < "
-             ++ a
-             ++ ".length ? "
-             ++ a
-             ++ "["
-             ++ i
-             ++ "] : $R.oob())",
-           );
+        let (pre, a, i, ok) = place(arg);
+        pre ++ give("(" ++ ok ++ " ? " ++ a ++ "[" ++ i ++ "] : $R.oob())");
       | ("set", [c, v]) =>
-        let (pre, a, i) = place(c);
+        let (pre, a, i, ok) = place(c);
         let (pv, vv) = once(go(v));
         pre
         ++ pv
         ++ "if (!("
-        ++ i
-        ++ " >>> 0 < "
-        ++ a
-        ++ ".length)) $R.oob(); "
+        ++ ok
+        ++ ")) $R.oob(); "
         ++ a
         ++ "["
         ++ i
@@ -2081,7 +2165,7 @@ and act =
         ++ vv
         ++ "; "
         ++ give("[]");
-      | ("bind", [m, kf]) =>
+      | ("bind" | "bind_in", [m, kf]) =>
         let x = fresh(st, scope, "x");
         switch (Exp.term_of(peel(kf))) {
         | Fun(p, body, _, _) =>

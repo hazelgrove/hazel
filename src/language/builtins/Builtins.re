@@ -30,7 +30,9 @@ let builtins =
 let _ = to_map(builtins);
 
 let ctx_entries =
-  List.map(~f=ctx_entry_of_builtin, builtins)
+  /* (^ticket(915), trial/915-cells-fields) the builtins of a polymorphic type (run_in and the actions with a scope)
+     quantified over their type variables */
+  List.map(~f=e => BuiltinsAct.quantify(ctx_entry_of_builtin(e)), builtins)
   @ List.map(~f=entry => Ctx.LivelitEntry(entry), Livelit.livelits)
   @ BuiltinsADT.constructor_entries
   /* (^ticket(915)) the abstract types of arrays, cells and actions */

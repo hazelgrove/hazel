@@ -1665,6 +1665,54 @@ let tests = (
       "let set = fun (c, v) -> pure(0) in let a = ints32(1) in run_act(a[0] := 7; a[0])",
       "7",
     ),
+    /* (trial/915-cells-fields) records that can be written: obj copies a record into the store, field(o, "x") is the
+       cell of its field x, fields(o) reads them all back; compiled, an object is a plain JS object, written in place */
+    agreement(
+      "an object: a field written, then the whole record read",
+      {|let o = obj((x = 1, y = 2.5)) in run_act(bind(set(field(o, "x"), 5), fun _ -> fields(o)))|},
+    ),
+    agreement(
+      "an object: a field read, then written from it",
+      {|let o = obj((n = 3, s = "a")) in run_act(bind(get(field(o, "n")), fun v -> bind(set(field(o, "n"), v * 2), fun _ -> get(field(o, "n")))))|},
+    ),
+    agreement(
+      "an object: the record it was made from stays a value",
+      {|let r = (x = 1, y = 2) in let o = obj(r) in let u = run_act(set(field(o, "x"), 9)) in (r.x, run_act(get(field(o, "x"))))|},
+    ),
+    agreement(
+      "an object: a field's cell as a value, each adding to it",
+      {|let o = obj((sum = 0, k = 1)) in let c = field(o, "sum") in run_act(bind(each(0, 5, fun i -> bind(get(c), fun s -> set(c, s + i))), fun _ -> fields(o)))|},
+    ),
+    agreement(
+      "an object: its field named by a string made at run time",
+      {|let o = obj((ab = 1, b = 2)) in let k = "a" ++ "b" in run_act(bind(set(field(o, k), 7), fun _ -> fields(o)))|},
+    ),
+    agreement(
+      "an object: a field it does not have stops both",
+      {|let o = obj((x = 1)) in run_act(get(field(o, "nope")))|},
+    ),
+    agreement(
+      "an object typed: Obj((x = Int, y = Float)) and its answer Act((x = Int, y = Float))",
+      {|let o : Obj((x = Int, y = Float)) = obj((x = 1, y = 2.)) in let m : Act((x = Int, y = Float)) = bind(set(field(o, "y"), 0.5), fun _ -> fields(o)) in run_act(m)|},
+    ),
+    agreement_fast(
+      "an object, with the action syntax: c := v, let <-, ;",
+      {|let o = obj((x = 1, y = 2)) in run_act(field(o, "x") := 5; let y <- get(field(o, "y")) in field(o, "y") := y + 10; fields(o))|},
+    ),
+    /* (trial/915-cells-fields) a run with a scope: run_in : forall a -> (forall s -> ST(s, a)) -> a, the actions with a
+       scope applied to types; both erase the types */
+    agreement(
+      "a run with a scope: an array made, written and read in it",
+      "run_in@<Float>(typfun s -> bind_in@<s>@<Floats32In(s)>@<Float>(floats32_in@<s>(2), fun a -> bind_in@<s>@<()>@<Float>(lift_in@<s>@<()>(set(cell(a, 1), 2.5)), fun _ -> lift_in@<s>@<Float>(get(cell(a, 1))))))",
+    ),
+    agreement(
+      "a run with a scope: an action of no scope, lifted, on an array made outside it",
+      "let b = ints32(2) in run_in@<Int>(typfun s -> bind_in@<s>@<()>@<Int>(lift_in@<s>@<()>(set(cell(b, 0), 7)), fun _ -> lift_in@<s>@<Int>(get(cell(b, 0)))))",
+    ),
+    agreement(
+      "a run with a scope: pure_in, its answer used",
+      "run_in@<Int>(typfun s -> pure_in@<s>@<Int>(3)) + 1",
+    ),
     agreement(
       "the fold_left builtin",
       "fold_left([1, 2, 3], fun (acc, x) -> acc + x, 10)",

@@ -1352,5 +1352,65 @@ total|};
         check(string, "written", "[5]", contents(a));
       },
     ),
+    /* (trial/915-cells-fields) a page's object declared Obj(T): compiled code writes its fields in place; interpreted
+       code reads it into the store of objects and writes each field back after the action */
+    test_case(
+      "runProgram and jitProgram: an action on a page's object, Obj(T), writes its fields in place",
+      `Quick,
+      () => {
+        let spec =
+          one_module(
+            {|let f : (Obj((x = Float, n = Int)), Float) -> Act(()) = fun (o, v) -> bind(get(field(o, "n")), fun n -> bind(set(field(o, "x"), v *. float_of_int(n)), fun _ -> set(field(o, "n"), n + 1)))|},
+          );
+        let before = Stdlib.Hashtbl.length(Language.BuiltinsAct.objects);
+        let oi = js("({x: 0.5, n: 3})");
+        let _ =
+          call(
+            field(field(HazelLibCore.run_program(spec), "value"), "f"),
+            [oi, num(2.)],
+          );
+        let after = Stdlib.Hashtbl.length(Language.BuiltinsAct.objects);
+        let oc = js("({x: 0.5, n: 3})");
+        let _ =
+          call(
+            field(field(HazelLibCore.jit_program(spec), "value"), "f"),
+            [oc, num(2.)],
+          );
+        check(string, "interpreted", {|{"x":6,"n":4}|}, json(oi));
+        check(string, "compiled, the same", json(oi), json(oc));
+        check(int, "the handles let go", before, after);
+      },
+    ),
+    test_case(
+      "runProgram and jitProgram: a page's object, Obj(T), comes back as itself",
+      `Quick,
+      () => {
+        let spec =
+          one_module(
+            {|let f : Obj((x = Int)) -> Obj((x = Int)) = fun o -> o|},
+          );
+        let same = (a, b) =>
+          Js.to_bool(
+            Js.Unsafe.fun_call(
+              Js.Unsafe.pure_js_expr("Object.is"),
+              [|a, b|],
+            ),
+          );
+        let oi = js("({x: 1})");
+        let ri =
+          call(
+            field(field(HazelLibCore.run_program(spec), "value"), "f"),
+            [oi],
+          );
+        let oc = js("({x: 1})");
+        let rc =
+          call(
+            field(field(HazelLibCore.jit_program(spec), "value"), "f"),
+            [oc],
+          );
+        check(bool, "interpreted", true, same(oi, ri));
+        check(bool, "compiled", true, same(oc, rc));
+      },
+    ),
   ],
 );
