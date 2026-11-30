@@ -1616,10 +1616,10 @@ let decide =
     | Var(c) when Info.typ_is_constructor_expected(typ_info) =>
       get_message(SumTyp.sum_typ_nullary_constructor_defs(c))
     | Var(v) => get_message(TerminalTyp.var(v))
-    /* */
+    /* the builtin types with a parameter (BuiltinsAct) */
     | Named("Cell", _) =>
       Prose(
-        "`Cell(T)` is the type of a cell: one element of an array a page keeps, holding a `T`. Make one with `cell(a, i)`; `get` and `set` give actions that read and write it.",
+        "`Cell(T)` is the type of a cell: one element of an array, or one field of an object, holding a `T`. Make one with `cell(a, i)`; `get` and `set` give actions that read and write it.",
       )
     | Named("Act", _) =>
       Prose(
