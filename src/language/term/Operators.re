@@ -95,6 +95,56 @@ type op_bin =
   | String(op_bin_string)
   | Poly(op_bin_poly);
 
+/* The operators as they are written. Statics re-kinds an integer
+   operator as an SInt or Nat one by its operands' type; written, all of
+   them are Int. Float negation is not written as an operator. */
+module Syntax = {
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  type op_un =
+    | Int(op_un_num)
+    | Bool(op_un_bool);
+
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  type op_bin =
+    | Int(op_bin_num)
+    | Float(op_bin_float)
+    | Bool(op_bin_bool)
+    | String(op_bin_string)
+    | Poly(op_bin_poly);
+};
+
+let op_un_of_syntax: Syntax.op_un => op_un =
+  fun
+  | Int(op) => Int(op)
+  | Bool(op) => Bool(op);
+
+/* The operator an operation is written with; None for float negation */
+let op_un_to_syntax: op_un => option(Syntax.op_un) =
+  fun
+  | Int(op)
+  | Nat(op)
+  | SInt(op) => Some(Int(op))
+  | Bool(op) => Some(Bool(op))
+  | Float(_) => None;
+
+let op_bin_of_syntax: Syntax.op_bin => op_bin =
+  fun
+  | Int(op) => Int(op)
+  | Float(op) => Float(op)
+  | Bool(op) => Bool(op)
+  | String(op) => String(op)
+  | Poly(op) => Poly(op);
+
+let op_bin_to_syntax: op_bin => Syntax.op_bin =
+  fun
+  | Int(op)
+  | Nat(op)
+  | SInt(op) => Int(op)
+  | Float(op) => Float(op)
+  | Bool(op) => Bool(op)
+  | String(op) => String(op)
+  | Poly(op) => Poly(op);
+
 /* Lift a numeric op to the cls-correct BinOp, or None for non-numeric
  * classes. */
 let numeric_bin_op = (cls: Atom.cls, op: op_bin_num): option(op_bin) =>

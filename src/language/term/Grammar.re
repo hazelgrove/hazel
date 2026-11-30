@@ -15,9 +15,20 @@ type deferral_position_t =
 /* The term types of one stage (see Stage): the constructors and payloads
    that stage's terms can hold. */
 module Make = (S: Stage.S) => {
-  /* From src/ppx_children: `children` generates map_children_* and fold_children_*, `map` generates map_* over the annotation. */
+  /* From src/ppx_children: `children` generates map_children_* and
+     fold_children_*, `map` the maps over the annotation, `make` the smart
+     constructors, and `convert` the conversion to another stage's terms. */
   [@deriving
-    (show({with_path: false}), sexp, yojson, eq, children, map, make)
+    (
+      show({with_path: false}),
+      sexp,
+      yojson,
+      eq,
+      children,
+      map,
+      make,
+      convert,
+    )
   ]
   [@children.node]
   type any_t('a) =
@@ -218,6 +229,29 @@ module Make = (S: Stage.S) => {
 /* One stage for every term, as before the term types were staged */
 module Unified = Make(Stage.Unified);
 include Unified;
+
+/* What a user writes (Stage.Syntax) */
+module Syntax = Make(Stage.Syntax);
+
+/* A written term as a Unified one: every payload it has is the same, and
+   every one statics fills in is empty. */
+module Inject =
+  Syntax.Convert(
+    Unified,
+    {
+      let atom = Atom.of_syntax;
+      let op_un = Operators.op_un_of_syntax;
+      let op_bin = Operators.op_bin_of_syntax;
+      let builtin = Nothing.unreachable_code;
+      let dyn_error = Nothing.unreachable_code;
+      let residue_action = Nothing.unreachable_code;
+      let fn_name = () => None;
+      let fun_ty = (_, ()) => None;
+      let ctr_ty = (_, ()) => None;
+      let fix_env = (_, ()) => None;
+      let closure_env = (_, n) => Nothing.unreachable_code(n);
+    },
+  );
 
 module type DefaultAnnotation = {
   type t;

@@ -806,3 +806,343 @@ let () =
   Deriving.add "make"
     ~str_type_decl:(Deriving.Generator.V2.make_noarg generate_make)
   |> Deriving.ignore
+
+(* [@@deriving convert]: conversion between two instances of a group defined
+   inside a functor over a stage. A type written [S.x] or [S.x(args)] is a
+   stage slot: S is the functor's stage parameter. Alongside the group it
+   generates
+
+     module Slots = { type x = S.x; ... };  (one per slot, with its arity)
+     module type Target = {
+       module Slots: { type x; ... };
+       (the group again, with each slot S.x read as Slots.x)
+     };
+     module Convert = (T: Target, F: { let x: ...; ... }) => {
+       let convert_T: ('a => 'b, ..., T('a, ...)) => T.T('b, ...);
+       ...
+     };
+
+   so that Make(A).Convert(Make(B), F) converts A's terms to B's: each
+   constructor to the same constructor of B, each annotation through the
+   given functions, and each slot through F (F.x : S.x => T.Slots.x, with a
+   function per parameter before the value for a slot that takes them).
+   External types are converted with their map functions, as [map] does. *)
+
+let convert_name n = "convert_" ^ n
+
+let slot_of te =
+  match te.ptyp_desc with
+  | Ptyp_constr ({ txt = Ldot (Lident "S", x); _ }, args) -> Some (x, args)
+  | _ -> None
+
+let rec collect_slots acc te =
+  let acc =
+    match slot_of te with
+    | Some (x, args) when not (List.mem_assoc x acc) ->
+        (x, List.length args) :: acc
+    | _ -> acc
+  in
+  match te.ptyp_desc with
+  | Ptyp_constr (_, args) | Ptyp_tuple args ->
+      List.fold_left collect_slots acc args
+  | _ -> acc
+
+let types_of_decl td =
+  match (td.ptype_kind, td.ptype_manifest) with
+  | Ptype_variant cds, _ ->
+      List.concat_map
+        (fun cd ->
+          match cd.pcd_args with Pcstr_tuple tes -> tes | Pcstr_record _ -> [])
+        cds
+  | Ptype_record lds, _ -> List.map (fun ld -> ld.pld_type) lds
+  | Ptype_abstract, Some te -> [ te ]
+  | _ -> []
+
+(* te with its attributes dropped and each slot S.x read as Slots.x *)
+let rec slots_to_target te =
+  let desc =
+    match te.ptyp_desc with
+    | Ptyp_constr ({ txt = Ldot (Lident "S", x); loc }, args) ->
+        Ptyp_constr
+          ( { txt = Ldot (Lident "Slots", x); loc },
+            List.map slots_to_target args )
+    | Ptyp_constr (lid, args) -> Ptyp_constr (lid, List.map slots_to_target args)
+    | Ptyp_tuple tes -> Ptyp_tuple (List.map slots_to_target tes)
+    | d -> d
+  in
+  { te with ptyp_desc = desc; ptyp_attributes = [] }
+
+let target_decl td =
+  let kind =
+    match td.ptype_kind with
+    | Ptype_variant cds ->
+        Ptype_variant
+          (List.map
+             (fun cd ->
+               {
+                 cd with
+                 pcd_attributes = [];
+                 pcd_args =
+                   (match cd.pcd_args with
+                   | Pcstr_tuple tes ->
+                       Pcstr_tuple (List.map slots_to_target tes)
+                   | Pcstr_record _ as r -> r);
+               })
+             cds)
+    | Ptype_record lds ->
+        Ptype_record
+          (List.map
+             (fun ld ->
+               {
+                 ld with
+                 pld_attributes = [];
+                 pld_type = slots_to_target ld.pld_type;
+               })
+             lds)
+    | k -> k
+  in
+  {
+    td with
+    ptype_attributes = [];
+    ptype_kind = kind;
+    ptype_manifest = Option.map slots_to_target td.ptype_manifest;
+  }
+
+let rec mentions_group members te =
+  match te.ptyp_desc with
+  | Ptyp_var _ -> true
+  | Ptyp_constr ({ txt = Lident n; _ }, _) when List.mem n members -> true
+  | Ptyp_constr ({ txt = Ldot (Lident "S", _); _ }, _) -> true
+  | Ptyp_constr (_, args) | Ptyp_tuple args ->
+      List.exists (mentions_group members) args
+  | _ -> false
+
+(* A function converting a value of type te, or None when no conversion is
+   needed. *)
+let rec convert_expr members te =
+  let loc = te.ptyp_loc in
+  if not (mentions_group members te) then None
+  else
+    Some
+      (match te.ptyp_desc with
+      | Ptyp_var v -> evar ~loc (mapper_of v)
+      | Ptyp_constr ({ txt = Ldot (Lident "S", x); _ }, args) ->
+          let f = evar ~loc ("F." ^ x) in
+          if args = [] then f
+          else B.eapply ~loc f (List.map (convert_fn members) args)
+      | Ptyp_constr ({ txt = Lident n; _ }, args) when List.mem n members ->
+          B.eapply ~loc
+            (evar ~loc (convert_name n))
+            (List.map (convert_fn members) args)
+      | Ptyp_constr ({ txt = Lident "list"; _ }, [ t ]) ->
+          [%expr Stdlib.List.map [%e convert_fn members t]]
+      | Ptyp_constr ({ txt = Lident "option"; _ }, [ t ]) ->
+          [%expr Stdlib.Option.map [%e convert_fn members t]]
+      | Ptyp_constr ({ txt = lid; _ }, args) ->
+          B.eapply ~loc
+            (B.pexp_ident ~loc { txt = map_name_of_lid ~loc lid; loc })
+            (List.map (convert_fn members) args)
+      | Ptyp_tuple tes ->
+          let vars = fresh_vars ~loc "__t" tes in
+          B.pexp_fun ~loc Nolabel None
+            (B.ppat_tuple ~loc (List.map (fun (_, p, _) -> p) vars))
+            (B.pexp_tuple ~loc
+               (List.map2
+                  (fun te (_, _, e) -> convert_arg members te e)
+                  tes vars))
+      | _ -> Location.raise_errorf ~loc "ppx_children: unsupported type")
+
+and convert_fn members te =
+  let loc = te.ptyp_loc in
+  match convert_expr members te with
+  | Some f -> f
+  | None -> [%expr fun __x -> __x]
+
+and convert_arg members te e =
+  match convert_expr members te with
+  | Some f -> B.eapply ~loc:e.pexp_loc f [ e ]
+  | None -> e
+
+let in_target ~loc name = { txt = Ldot (Lident "T", name); loc }
+
+let convert_body members td =
+  let loc = td.ptype_loc in
+  match (td.ptype_kind, td.ptype_manifest) with
+  | Ptype_variant cds, _ ->
+      let case cd =
+        let loc = cd.pcd_loc in
+        let tes = constructor_args ~loc cd in
+        let vars = fresh_vars ~loc "__a" tes in
+        let args =
+          List.map2 (fun te (_, _, e) -> convert_arg members te e) tes vars
+        in
+        B.case
+          ~lhs:
+            (construct_pattern ~loc cd.pcd_name.txt
+               (List.map (fun (_, p, _) -> p) vars))
+          ~guard:None
+          ~rhs:
+            (B.pexp_construct ~loc
+               (in_target ~loc cd.pcd_name.txt)
+               (match args with
+               | [] -> None
+               | [ a ] -> Some a
+               | args -> Some (B.pexp_tuple ~loc args)))
+      in
+      B.pexp_match ~loc [%expr __x] (List.map case cds)
+  | Ptype_record lds, _ ->
+      B.pexp_record ~loc
+        (List.map
+           (fun ld ->
+             ( in_target ~loc ld.pld_name.txt,
+               convert_arg members ld.pld_type
+                 (B.pexp_field ~loc [%expr __x]
+                    { txt = Lident ld.pld_name.txt; loc }) ))
+           lds)
+        None
+  | Ptype_abstract, Some te -> convert_arg members te [%expr __x]
+  | _ -> Location.raise_errorf ~loc "ppx_children: unsupported declaration"
+
+let generate_convert ~ctxt (_rec_flag, tds) =
+  let loc = Expansion_context.Deriver.derived_item_loc ctxt in
+  let members = List.map (fun td -> td.ptype_name.txt) tds in
+  let slots =
+    List.fold_left collect_slots [] (List.concat_map types_of_decl tds)
+    |> List.rev
+  in
+  let slot_params n = List.init n (fun i -> Printf.sprintf "p%d" i) in
+  let slot_decl ~manifest (x, n) =
+    let params = slot_params n in
+    B.type_declaration ~loc ~name:{ txt = x; loc }
+      ~params:
+        (List.map
+           (fun v -> (B.ptyp_var ~loc v, (NoVariance, NoInjectivity)))
+           params)
+      ~cstrs:[] ~kind:Ptype_abstract ~private_:Public
+      ~manifest:
+        (if manifest then
+           Some
+             (B.ptyp_constr ~loc
+                { txt = Ldot (Lident "S", x); loc }
+                (List.map (B.ptyp_var ~loc) params))
+         else None)
+  in
+  let slots_str =
+    B.pstr_module ~loc
+      (B.module_binding ~loc
+         ~name:{ txt = Some "Slots"; loc }
+         ~expr:
+           (B.pmod_structure ~loc
+              (List.map
+                 (fun s ->
+                   B.pstr_type ~loc Recursive [ slot_decl ~manifest:true s ])
+                 slots)))
+  in
+  let slots_sig =
+    B.psig_module ~loc
+      (B.module_declaration ~loc
+         ~name:{ txt = Some "Slots"; loc }
+         ~type_:
+           (B.pmty_signature ~loc
+              (List.map
+                 (fun s ->
+                   B.psig_type ~loc Recursive [ slot_decl ~manifest:false s ])
+                 slots)))
+  in
+  let target =
+    B.pstr_modtype ~loc
+      (B.module_type_declaration ~loc ~name:{ txt = "Target"; loc }
+         ~type_:
+           (Some
+              (B.pmty_signature ~loc
+                 [
+                   slots_sig;
+                   B.psig_type ~loc Recursive (List.map target_decl tds);
+                 ])))
+  in
+  let slot_fn_ty (x, n) =
+    let ps = slot_params n in
+    let qs = List.map (fun p -> p ^ "__out") ps in
+    let src =
+      B.ptyp_constr ~loc
+        { txt = Ldot (Lident "S", x); loc }
+        (List.map (B.ptyp_var ~loc) ps)
+    in
+    let dst =
+      B.ptyp_constr ~loc
+        { txt = Ldot (Ldot (Lident "T", "Slots"), x); loc }
+        (List.map (B.ptyp_var ~loc) qs)
+    in
+    List.fold_right2
+      (fun p q acc ->
+        [%type: ([%t B.ptyp_var ~loc p] -> [%t B.ptyp_var ~loc q]) -> [%t acc]])
+      ps qs [%type: [%t src] -> [%t dst]]
+  in
+  let f_sig =
+    B.pmty_signature ~loc
+      (List.map
+         (fun ((x, _) as s) ->
+           B.psig_value ~loc
+             (B.value_description ~loc ~name:{ txt = x; loc }
+                ~type_:(slot_fn_ty s) ~prim:[]))
+         slots)
+  in
+  let binding td =
+    let n = td.ptype_name.txt in
+    let params = params_of td in
+    let outs = List.map out_var params in
+    let src =
+      B.ptyp_constr ~loc { txt = Lident n; loc }
+        (List.map (B.ptyp_var ~loc) params)
+    in
+    let dst =
+      B.ptyp_constr ~loc
+        { txt = Ldot (Lident "T", n); loc }
+        (List.map (B.ptyp_var ~loc) outs)
+    in
+    let fn_ty =
+      List.fold_right2
+        (fun a b acc ->
+          [%type:
+            ([%t B.ptyp_var ~loc a] -> [%t B.ptyp_var ~loc b]) -> [%t acc]])
+        params outs [%type: [%t src] -> [%t dst]]
+    in
+    let body =
+      List.fold_right
+        (fun v acc ->
+          B.pexp_fun ~loc Nolabel None (B.pvar ~loc (mapper_of v)) acc)
+        params
+        [%expr fun __x -> [%e convert_body members td]]
+    in
+    B.value_binding ~loc
+      ~pat:
+        (B.ppat_constraint ~loc
+           (B.pvar ~loc (convert_name n))
+           (B.ptyp_poly ~loc
+              (List.map (fun v -> { txt = v; loc }) (params @ outs))
+              fn_ty))
+      ~expr:body
+  in
+  let convert =
+    B.pstr_module ~loc
+      (B.module_binding ~loc
+         ~name:{ txt = Some "Convert"; loc }
+         ~expr:
+           (B.pmod_functor ~loc
+              (Named
+                 ( { txt = Some "T"; loc },
+                   B.pmty_ident ~loc { txt = Lident "Target"; loc } ))
+              (B.pmod_functor ~loc
+                 (Named ({ txt = Some "F"; loc }, f_sig))
+                 (B.pmod_structure ~loc
+                    [
+                      [%stri [@@@ocaml.warning "-26-27-39"]];
+                      B.pstr_value ~loc Recursive (List.map binding tds);
+                    ]))))
+  in
+  [ slots_str; target; convert ]
+
+let () =
+  Deriving.add "convert"
+    ~str_type_decl:(Deriving.Generator.V2.make_noarg generate_convert)
+  |> Deriving.ignore

@@ -65,6 +65,39 @@ let cls_string_lower: cls => string =
   | Bool => "bool"
   | String => "string";
 
+/* A literal as it is written. Statics re-kinds an integer literal as an
+   SInt or a Nat by the type it is used at; written, all of them are Int. */
+module Syntax = {
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  type t =
+    | Int(Bigint.t)
+    | Float(
+        [@equal
+          (a, b) =>
+            Printf.(String.equal(sprintf("%f", a), sprintf("%f", b)))
+        ] float,
+      )
+    | Bool(bool)
+    | String(string);
+};
+
+let of_syntax: Syntax.t => t =
+  fun
+  | Int(n) => Int(n)
+  | Float(f) => Float(f)
+  | Bool(b) => Bool(b)
+  | String(s) => String(s);
+
+/* The literal a value is written as */
+let to_syntax: t => Syntax.t =
+  fun
+  | Int(n)
+  | Nat(n) => Int(n)
+  | SInt(i) => Int(Bigint.of_int(i))
+  | Float(f) => Float(f)
+  | Bool(b) => Bool(b)
+  | String(s) => String(s);
+
 /* ========== MATCHING ========== */
 
 let unbox = (type a, request: kind(a), e: t): option(a) =>

@@ -35,6 +35,7 @@ let (suite, exit_with_test_status) =
       Test_TypVar.tests,
       Test_LivelitName.tests,
       Test_LabelName.tests,
+      Test_Readback.tests,
       Test_MapTerm.tests,
       Test_FormId.tests,
       Test_Abbreviate.tests,

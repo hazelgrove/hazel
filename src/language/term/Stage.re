@@ -43,6 +43,25 @@ module type S = {
   let map_closure_env: ('a => 'b, closure_env('a)) => closure_env('b);
 };
 
+/* A payload a stage does not have: Nothing.t, with the functions the
+   derivers expect of a type. */
+module Absent = {
+  type t = Nothing.t;
+  let pp = (_: Format.formatter, n: t) => Nothing.unreachable_code(n);
+  let show = (n: t) => Nothing.unreachable_code(n);
+  let equal = (n: t, _: t) => Nothing.unreachable_code(n);
+  let sexp_of_t = Nothing.sexp_of_t;
+  let t_of_sexp = Nothing.t_of_sexp;
+  let yojson_of_t = (n: t) => Nothing.unreachable_code(n);
+  let t_of_yojson = (json: Yojson.Safe.t): t =>
+    raise(
+      Ppx_yojson_conv_lib.Yojson_conv.Of_yojson_error(
+        Failure("a stage without this payload"),
+        json,
+      ),
+    );
+};
+
 /* Every payload, as the term types had them before they were staged: one
    type for every stage. */
 module Unified = {
@@ -82,4 +101,43 @@ module Unified = {
   let show_closure_env = (pp_exp, env) =>
     Format.asprintf("%a", pp_closure_env(pp_exp), env);
   let map_closure_env = Environment.map;
+};
+
+/* The terms MakeTerm and the parsers build: what a user writes. Literals
+   and operators have only their written kinds; a function has no type or
+   name and a constructor no type until statics gives them one; a fixpoint
+   has no environment yet; builtins, dynamic errors, closures and stepper
+   residues exist only during evaluation. */
+module Syntax = {
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  type atom = Atom.Syntax.t;
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  type op_un = Operators.Syntax.op_un;
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  type op_bin = Operators.Syntax.op_bin;
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  type builtin = Absent.t;
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  type dyn_error = Absent.t;
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  type residue_action = Absent.t;
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  type fn_name = unit;
+
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  type fun_ty('typ) = unit;
+  let map_fun_ty = (_, ()) => ();
+  let fold_fun_ty = (_, (), acc) => acc;
+
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  type ctr_ty('typ) = unit;
+  let map_ctr_ty = (_, ()) => ();
+
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  type fix_env('exp) = unit;
+  let map_fix_env = (_, ()) => ();
+
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  type closure_env('exp) = Absent.t;
+  let map_closure_env = (_, n: Absent.t) => Nothing.unreachable_code(n);
 };
