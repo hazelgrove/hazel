@@ -105,8 +105,9 @@ let fill_holes = (x: float, exp: Exp.t): Exp.t => {
   TermBase.Exp.map_term(~f_exp, exp);
 };
 
-/* the incremental evaluator: the program with the hole, then with it filled, given the first run's cache. Before, the
-   array's creation and the first action were reused from the first run, so the second run saw the first's writes */
+/* the incremental evaluator: the program with the hole, then with it filled, given the first run's cache. Before
+   (CI 46335666497), the filled program answered 2, the holey run's own answer: what had not changed was reused from the
+   first run, the array's handle, the first action (not run again) and the final read */
 let test_incremental = () => {
   let src = "let a = floats32(2) in let u = run_act(bind(get(cell(a, 0)), fun x -> set(cell(a, 0), x +. 1.))) in let r = run_act(bind(get(cell(a, 0)), fun x -> bind(set(cell(a, 0), x +. 1.), fun _ -> set(cell(a, 1), ?)))) in peek(a, 0) +. peek(a, 1)";
   let holey = parse_exp(src);

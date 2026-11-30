@@ -423,10 +423,16 @@ module Runtime = {
        when called; action mode (act, below) compiles one written out to statements on the arrays instead */
     floats32: n => new Float32Array(n), bytes: n => new Uint8Array(n), ints32: n => new Int32Array(n),
     size: a => a.length,
-    peek: ([a, i]) => (i >>> 0 < a.length ? a[i] : $R.oob()),
+    /* (^ticket(915), trial/915-cells-holes) an index or a value written that is not a number (a hole, carried opaque in
+       code compiled with holes, HazelJitMixed) stops the run, as the interpreter's run stops there: before, a hole for an
+       index was index 0 (an object >>> 0), and a hole written was NaN in the array */
+    peek: ([a, i]) => { if (typeof i !== "number") throw Object.assign(new Error("hazel-jit: indeterminate: a hole for an index"), {$indet: "a hole for an index"});
+      return i >>> 0 < a.length ? a[i] : $R.oob(); },
     cell: ([a, i]) => ({$cell: a, $i: i}),
-    get: c => () => (c.$i >>> 0 < c.$cell.length ? c.$cell[c.$i] : $R.oob()),
-    set: ([c, v]) => () => { if (!(c.$i >>> 0 < c.$cell.length)) $R.oob(); c.$cell[c.$i] = v; return []; },
+    get: c => () => { if (typeof c.$i !== "number") throw Object.assign(new Error("hazel-jit: indeterminate: a hole for an index"), {$indet: "a hole for an index"});
+      return c.$i >>> 0 < c.$cell.length ? c.$cell[c.$i] : $R.oob(); },
+    set: ([c, v]) => () => { if (typeof c.$i !== "number" || typeof v !== "number") throw Object.assign(new Error("hazel-jit: indeterminate: a hole in a write"), {$indet: "a hole in a write"});
+      if (!(c.$i >>> 0 < c.$cell.length)) $R.oob(); c.$cell[c.$i] = v; return []; },
     pure: v => () => v,
     bind: ([m, k]) => () => k(m())(),
     each: ([i, j, f]) => () => { for (let c = i; c < j; c++) f(c)(); return []; },

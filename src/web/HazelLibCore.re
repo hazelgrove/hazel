@@ -363,7 +363,10 @@ module PageArrays = {
       )
     | None => ()
     };
-  /* f(), one call from a page: the arrays it takes are let go after */
+  /* f(), one call from a page: the arrays it takes are let go after. (^ticket(915), trial/915-cells-holes) The call is
+     one transaction (BuiltinsAct.transaction): if a run of an action in it stops (at a hole), every element it wrote is
+     put back, the page's arrays get back what they had (answer_of), and the arrays the program keeps are as they were,
+     so the program run again with the hole filled, on the same page state, answers as the complete program does */
   let call = (f: unit => 'a): 'a => {
     let outer = current^;
     let held = ref([]);
@@ -374,7 +377,7 @@ module PageArrays = {
       );
       current := outer;
     };
-    switch (f()) {
+    switch (BuiltinsAct.transaction(f)) {
     | v =>
       finish();
       v;
@@ -510,12 +513,15 @@ and function_of = (~ty: option(Typ.t)=?, f: Exp.t): Js.Unsafe.any => {
 /* (^ticket(915)) an interpreted call's value as a page's answer: an action (the declared result Act) run to its end
    first, by run_act, as compiled code's converters run one ($ACT); then the page's arrays the call took get the
    interpreter's contents back (PageArrays.copy_back), whatever the result's type, as compiled code writes them in
-   place */
+   place; (trial/915-cells-holes) what they had before the call, if a run in it stopped */
 and answer_of =
     (~aliases: list((string, Typ.t)), ~result: option(Typ.t), v: Exp.t)
     : Js.Unsafe.any => {
   let act = Option.exists(result, ~f=is_act(~aliases));
   let v = act ? evaluate(BuiltinsAct.run(v)) : v;
+  /* (^ticket(915), trial/915-cells-holes) a run stopped in this call: the call's writes put back first, so the page's
+     arrays get what they had */
+  BuiltinsAct.undo_if_stopped();
   PageArrays.copy_back();
   act ? to_js(v) : to_js(~ty=?result, v);
 }

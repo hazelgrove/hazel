@@ -805,6 +805,10 @@ let mixed_measured_tests = [
   ),
 ];
 
+/* (^ticket(915), trial/915-cells-holes) a hole carried into a compiled function, written by an action there: the
+   interpreter's run stops at the write, and the array keeps its 0 */
+let act_hole_carried = "let g : Float -> Float = fun v -> let a = floats32(1) in let r = run_act(set(cell(a, 0), v)) in peek(a, 0) in g(?)";
+
 let mixed_tests = [
   mixed(
     "mixed: a recursive function, its type declared",
@@ -831,8 +835,7 @@ let mixed_tests = [
      opaque: compiled code that only moves it answers with the very hole (the checked version, HazelJitMixed.checked_of);
      code that would look inside it stops, and that call is the interpreter's */
   /* (^ticket(915), trial/915-cells-holes) a hole in an action in a compiled function: the interpreter's run stops there
-     and writes nothing; compiled code stops too, and the call is the interpreter's (before, a hole written was NaN in the
-     Float32Array, and a hole for an index was index 0) */
+     and writes nothing; compiled code stops too, and the call is the interpreter's */
   mixed(
     ~fell_back=true,
     "mixed, a hole written by an action: the call stops, as the interpreter's run does",
@@ -844,6 +847,54 @@ let mixed_tests = [
     "mixed, a hole for an action's index: the call stops, as the interpreter's run does",
     "let g : Int -> Float = fun n -> let a = floats32(2) in let r = run_act(set(cell(a, ?), 2.)) in peek(a, 0) in g(1)",
     ["g"],
+  ),
+  mixed(
+    ~fell_back=true,
+    "mixed, a hole carried into an action's write: the call stops, as the interpreter's run does",
+    act_hole_carried,
+    ["g"],
+  ),
+  /* (^ticket(915), trial/915-cells-holes) why each call above fell back, printed after the run */
+  test_case(
+    "mixed, a hole in an action: why the calls fell back (printed after the run)",
+    `Quick,
+    () => {
+      let lines =
+        List.map(
+          [
+            "let g : Int -> Float = fun n -> let a = floats32(2) in let r = run_act(set(cell(a, 0), ?)) in peek(a, 0) in g(1)",
+            "let g : Int -> Float = fun n -> let a = floats32(2) in let r = run_act(set(cell(a, ?), 2.)) in peek(a, 0) in g(1)",
+            act_hole_carried,
+          ],
+          ~f=src => {
+            HazelJitMixed.reset_counts();
+            let elab = elaborate(parse_exp(src));
+            let expected = Test_Evaluator_Prelude.evaluate(elab);
+            let got =
+              Test_Evaluator_Prelude.evaluate(HazelJitMixed.rewrite(elab));
+            let reasons =
+              Stdlib.Hashtbl.fold(
+                (k, n, acc) =>
+                  [k ++ " (" ++ string_of_int(n) ++ ")", ...acc],
+                HazelJitMixed.fallback_reasons,
+                [],
+              );
+            Printf.sprintf(
+              "hazel-jit mixed, a hole in an action: %s\n  the interpreter %s, mixed %s; %d calls, %d fell back: %s\n",
+              src,
+              compact(expected),
+              compact(got),
+              HazelJitMixed.calls^,
+              HazelJitMixed.fallbacks^,
+              String.concat(~sep="; ", reasons),
+            );
+          },
+        );
+      at_exit(() => {
+        print_string(String.concat(lines));
+        Stdlib.flush(Stdlib.stdout);
+      });
+    },
   ),
   mixed(
     "mixed, a hole carried: swapped, the same hole back",

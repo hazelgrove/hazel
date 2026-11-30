@@ -34,6 +34,81 @@ let arrays: Stdlib.Hashtbl.t(int, (kind, array(float))) =
   Stdlib.Hashtbl.create(16);
 let next = ref(0);
 
+/* (^ticket(915), trial/915-cells-holes) The store, as an evaluation sees it.
+
+   A run that stops leaves the store as it was. run_act writes the table in place as it steps an action, so a run that
+   stops (at a hole, or an index out of bounds) would leave the writes it made before it stopped; the program evaluated
+   again once the hole is filled, on the same arrays (a page's, or a program's own that a function the page holds closes
+   over), would see them, and answer as no complete program does. So an evaluation (Evaluator.evaluate) and a page's
+   call (HazelLibCore's PageArrays.call) are each a transaction: each write in it is noted with the element's old value;
+   when it ends, if a run in it stopped, the elements it wrote are put back, newest first, and the transaction round it
+   is told it stopped too; if none did, its notes go to the transaction round it, which may yet stop. Outside one (the
+   stepper; the worker's sliced evaluation, whose arrays are its own and made afresh each time) nothing is noted.
+
+   touches counts every use of the table (an array made, adopted, read, written, measured): the incremental evaluator
+   keeps no result for a part of the program whose evaluation used it (Evaluator's eval_4_reuse), so the next evaluation
+   makes its arrays afresh and runs its actions again, rather than reuse a handle to an array the last one wrote. */
+let touches = ref(0);
+type transaction = {
+  mutable undo: list((array(float), int, float)),
+  mutable stopped: bool,
+};
+let transactions: ref(list(transaction)) = ref([]);
+let note_write = (xs: array(float), i: int): unit =>
+  switch (transactions^) {
+  | [t, ..._] => t.undo = [(xs, i, xs[i]), ...t.undo]
+  | [] => ()
+  };
+let note_stop = (): unit =>
+  switch (transactions^) {
+  | [t, ..._] => t.stopped = true
+  | [] => ()
+  };
+let undo = (t: transaction): unit => {
+  List.iter(t.undo, ~f=((xs, i, x)) => xs[i] = x);
+  t.undo = [];
+};
+/* the store as it was when the innermost transaction began, if a run in it stopped (before a page's arrays get the
+   table's contents back) */
+let undo_if_stopped = (): unit =>
+  switch (transactions^) {
+  | [t, ..._] when t.stopped => undo(t)
+  | _ => ()
+  };
+let transaction = (f: unit => 'a): 'a => {
+  let t = {
+    undo: [],
+    stopped: false,
+  };
+  transactions := [t, ...transactions^];
+  let close = (~failed: bool) => {
+    transactions :=
+      (
+        switch (transactions^) {
+        | [_, ...rest] => rest
+        | [] => []
+        }
+      );
+    if (failed || t.stopped) {
+      undo(t);
+      note_stop();
+    } else {
+      switch (transactions^) {
+      | [outer, ..._] => outer.undo = t.undo @ outer.undo
+      | [] => ()
+      };
+    };
+  };
+  switch (f()) {
+  | v =>
+    close(~failed=false);
+    v;
+  | exception e =>
+    close(~failed=true);
+    raise(e);
+  };
+};
+
 /* Cell and Act are not here: they take a parameter, so they are Named types (Typ.parameterized), not names */
 let type_names = ["Floats32", "Bytes", "Ints32"];
 let ctx_entries: list(Ctx.entry) =
@@ -71,6 +146,7 @@ let handle_of = (d: DHExp.t): option(int) =>
   | _ => None
   };
 let new_array = (k: kind, n: int): DHExp.t => {
+  incr(touches);
   let h = next^;
   next := h + 1;
   Stdlib.Hashtbl.replace(arrays, h, (k, Array.create(~len=max(n, 0), 0.)));
@@ -78,6 +154,7 @@ let new_array = (k: kind, n: int): DHExp.t => {
 };
 /* an existing array's contents under a new handle (the page boundary) */
 let adopt = (k: kind, xs: array(float)): (int, DHExp.t) => {
+  incr(touches);
   let h = next^;
   next := h + 1;
   Stdlib.Hashtbl.replace(arrays, h, (k, xs));
@@ -114,7 +191,8 @@ let int_of = (d: DHExp.t): option(int) => {
   let-unbox n = (Atom(Int), d);
   Some(Bigint.to_int_exn(n));
 };
-let at = (a: DHExp.t, i: DHExp.t): option((kind, array(float), int)) =>
+let at = (a: DHExp.t, i: DHExp.t): option((kind, array(float), int)) => {
+  incr(touches);
   switch (handle_of(a), int_of(i)) {
   | (Some(h), Some(i)) =>
     switch (Stdlib.Hashtbl.find_opt(arrays, h)) {
@@ -123,6 +201,7 @@ let at = (a: DHExp.t, i: DHExp.t): option((kind, array(float), int)) =>
     }
   | _ => None
   };
+};
 
 let ctr = (name: string, arg: DHExp.t): DHExp.t =>
   Fresh.Exp.ap(Forward, Fresh.Exp.constructor(name, None), arg);
@@ -163,6 +242,7 @@ let write = (c: DHExp.t, v: DHExp.t): bool =>
       | Some((k, xs, i)) =>
         switch (num(k, v)) {
         | Some(x) =>
+          note_write(xs, i);
           xs[i] = store(k, x);
           true;
         | None => false
@@ -307,10 +387,11 @@ let fns: list(fn) = [
     imp: d =>
       switch (handle_of(d)) {
       | Some(h) =>
+        incr(touches);
         switch (Stdlib.Hashtbl.find_opt(arrays, h)) {
         | Some((_, xs)) => Some(Fresh.Exp.int(Array.length(xs)))
         | None => None
-        }
+        };
       | None => None
       },
     custom_statics: None,
@@ -379,7 +460,15 @@ let fns: list(fn) = [
     name: "run_act",
     arg: Named("Act", [q()]),
     ret: Unknown(Internal),
-    imp: run_step,
+    /* (trial/915-cells-holes) a run that cannot take its next step has stopped: the transaction it is in undoes its
+       writes when it ends */
+    imp: m =>
+      switch (run_step(m)) {
+      | None =>
+        note_stop();
+        None;
+      | Some(_) as step => step
+      },
     custom_statics: None,
   },
 ];
