@@ -2322,28 +2322,44 @@ and slice_pat_form =
       };
   | ListLit(items) =>
     let element = SliceQuery.list_elem(ctx, query);
-    let first =
+    let demanded =
       List.map(
-        item => slice_pat(env, item, ~query=element, ~demands),
+        item => slice_pat(env, item, ~query=gap, ~demands).phi,
         items,
       );
-    let need =
-      Typ.meet_gap_all(ctx, List.map((r: pat_slice) => r.phi, first));
-    let (results, _) =
+    let offered =
+      List.map(
+        item => slice_pat(env, item, ~query=element, ~demands).supplied,
+        items,
+      );
+    let need = Typ.meet_gap(ctx, element, Typ.meet_gap_all(ctx, demanded));
+    let indexed =
+      List.mapi((i, item) => (i, item), items)
+      |> List.stable_sort(((i, _), (j, _)) =>
+           compare(
+             (
+               SliceQuery.is_gap(List.nth(demanded, i)),
+               SliceQuery.is_gap(List.nth(offered, i)),
+             ),
+             (
+               SliceQuery.is_gap(List.nth(demanded, j)),
+               SliceQuery.is_gap(List.nth(offered, j)),
+             ),
+           )
+         );
+    let (visited, _) =
       List.fold_left(
-        ((results, supplied), item) => {
-          let asked =
-            Typ.meet_gap(
-              ctx,
-              element,
-              SliceQuery.residual(ctx, need, supplied),
-            );
+        ((visited, supplied), (i, item)) => {
+          let asked = SliceQuery.residual(ctx, need, supplied);
           let r = slice_pat(env, item, ~query=asked, ~demands);
-          (results @ [r], Typ.meet_gap(ctx, supplied, r.supplied));
+          ([(i, r), ...visited], Typ.meet_gap(ctx, supplied, r.supplied));
         },
         ([], gap),
-        items,
+        indexed,
       );
+    let results =
+      List.sort(((i, _), (j, _)) => compare(i, j), visited)
+      |> List.map(snd);
     composite(
       ~omitted=unions(List.map((r: pat_slice) => r.omitted, results)),
       ~gamma=

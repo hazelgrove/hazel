@@ -373,6 +373,20 @@ let pattern_focus = [
     "type T = +B in let (? :: [(B :: ?), ?, ?]) = ? in ?",
   ),
   analysis_case(
+    ~focus=e => pat_var(e, "y"),
+    "pat-list-unused-sibling-dropped",
+    "type S = + B in fun [(y : (+ A)), B] -> 0",
+    "(+ ?)",
+    "type ? = ? in fun [(? : (+ ?)), ?] -> ?",
+  ),
+  analysis_case(
+    ~focus=e => pat_var(e, "y"),
+    "pat-list-unused-sibling-first-dropped",
+    "type S = + B in fun [B, (y : (+ A))] -> 0",
+    "(+ ?)",
+    "type ? = ? in fun [?, (? : (+ ?))] -> ?",
+  ),
+  analysis_case(
     ~focus=e => pat_var(e, "x"),
     "pat-label",
     "let (a=x) : (a=Int) = (a=1) in 0",
