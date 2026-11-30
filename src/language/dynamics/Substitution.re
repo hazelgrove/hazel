@@ -219,6 +219,7 @@ and in_typ = (env: Environment.t(Exp.t), typ: Typ.t) =>
         | Atom(_)
         | Var(_)
         | List(_)
+        | Named(_)
         | Arrow(_, _)
         | Sum(_)
         | Prod(_)

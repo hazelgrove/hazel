@@ -1600,6 +1600,14 @@ and abbreviate_typ = (typ: Typ.t): Typ.t => {
           available := available^ - 2; // "[]"
           List(abbreviate_typ(t));
         }
+      | Named(name, ts) =>
+        if (available^ <= String.length(name) + 2) {
+          available := available^ - 1;
+          indet_term_typ;
+        } else {
+          available := available^ - String.length(name) - 2; // "Name()"
+          Named(name, List.map(~f=abbreviate_typ, ts));
+        }
       | Arrow(t1, t2) =>
         if (available^ <= 2) {
           available := available^ - 1;

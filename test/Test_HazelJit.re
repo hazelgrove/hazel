@@ -17,8 +17,20 @@ let parse_exp = Test_Evaluator_Prelude.parse_exp;
 /* (the comparison, run_js and agree: Test_HazelJit_Agree, shared with the evaluator tests' sweep, ^ticket(756)) */
 include Test_HazelJit_Agree;
 
-let agrees = src => {
-  let elab = elaborate(parse_exp(src));
+/* (^ticket(915), trial/915-cells-syntax) a program read as the hazeljs library reads it: FastParse (the menhir parser,
+   its tokens woven into tiles) and MakeTerm; the action syntax (let x <- m in e, a[i], :=) comes this way */
+let parse_fast = (src: string): Exp.t =>
+  switch (Haz3lcore.FastParse.of_text(~root=Exp, src)) {
+  | Some(seg) => Haz3lcore.MakeTerm.go(seg).term
+  | None =>
+    fail(
+      "the fast parser bails: "
+      ++ Option.value(Haz3lcore.FastParse.bail_note^, ~default="no note"),
+    )
+  };
+
+let agrees_term = (term: Exp.t) => {
+  let elab = elaborate(term);
   let expected = Test_Evaluator_Prelude.evaluate(elab);
   let clip = js =>
     String.length(js) > 4000
@@ -58,7 +70,10 @@ let agrees = src => {
     }
   };
 };
+let agrees = src => agrees_term(parse_exp(src));
 let agreement = (name, src) => test_case(name, `Quick, () => agrees(src));
+let agreement_fast = (name, src) =>
+  test_case(name, `Quick, () => agrees_term(parse_fast(src)));
 
 /* (^ticket(769)) a term as text short enough to read in a CI log: its annotations gone, its spaces folded */
 let compact = (e: Exp.t): string => {
@@ -75,6 +90,8 @@ let compact = (e: Exp.t): string => {
   let s = Str.global_replace(Str.regexp_string("{ term = "), "", s);
   String.length(s) > 900 ? String.sub(s, ~pos=0, ~len=900) ++ "..." : s;
 };
+
+/* (the action syntax's own answers, without the jit, are Test_Evaluator_Act's, in the language's PR) */
 
 /* (^ticket(766)) mixed mode: the program rewritten, the functions named compiled, and its answer the interpreter's alone;
    ~fell_back, whether some call went back to the interpreter */
@@ -772,6 +789,10 @@ let mixed_measured_tests = [
   ),
 ];
 
+/* (^ticket(915), trial/915-cells-holes) a hole carried into a compiled function, written by an action there: the
+   interpreter's run stops at the write, and the array keeps its 0 */
+let act_hole_carried = "let g : Float -> Float = fun v -> let a = floats32(1) in let r = run_act(set(cell(a, 0), v)) in peek(a, 0) in g(?)";
+
 let mixed_tests = [
   mixed(
     "mixed: a recursive function, its type declared",
@@ -797,6 +818,65 @@ let mixed_tests = [
   /* (^ticket(769); Matthew, 2026-11-25: "arguments with holes. JIT code with holes.") a hole in the argument crosses
      opaque: compiled code that only moves it answers with the very hole (the checked version, HazelJitMixed.checked_of);
      code that would look inside it stops, and that call is the interpreter's */
+  /* (^ticket(915), trial/915-cells-holes) a hole in an action in a compiled function: the interpreter's run stops there
+     and writes nothing; compiled code stops too, and the call is the interpreter's */
+  mixed(
+    ~fell_back=true,
+    "mixed, a hole written by an action: the call stops, as the interpreter's run does",
+    "let g : Int -> Float = fun n -> let a = floats32(2) in let r = run_act(set(cell(a, 0), ?)) in peek(a, 0) in g(1)",
+    ["g"],
+  ),
+  mixed(
+    ~fell_back=true,
+    "mixed, a hole for an action's index: the call stops, as the interpreter's run does",
+    "let g : Int -> Float = fun n -> let a = floats32(2) in let r = run_act(set(cell(a, ?), 2.)) in peek(a, 0) in g(1)",
+    ["g"],
+  ),
+  mixed(
+    ~fell_back=true,
+    "mixed, a hole carried into an action's write: the call stops, as the interpreter's run does",
+    act_hole_carried,
+    ["g"],
+  ),
+  /* (^ticket(915), trial/915-cells-holes) why each call above fell back: code compiled with a hole is checked, and stops
+     where a builtin would be given a hole (HazelJit's $R.op), before any write (CI 46336217066) */
+  test_case(
+    "mixed, a hole in an action: each call stops where the hole is opened, before a write",
+    `Quick,
+    () => {
+      let reasons =
+        List.map(
+          [
+            "let g : Int -> Float = fun n -> let a = floats32(2) in let r = run_act(set(cell(a, 0), ?)) in peek(a, 0) in g(1)",
+            "let g : Int -> Float = fun n -> let a = floats32(2) in let r = run_act(set(cell(a, ?), 2.)) in peek(a, 0) in g(1)",
+            act_hole_carried,
+          ],
+          ~f=src => {
+            HazelJitMixed.reset_counts();
+            let _ =
+              Test_Evaluator_Prelude.evaluate(
+                HazelJitMixed.rewrite(elaborate(parse_exp(src))),
+              );
+            String.concat(
+              ~sep="; ",
+              Stdlib.Hashtbl.fold(
+                (k, n, acc) =>
+                  [k ++ " (" ++ string_of_int(n) ++ ")", ...acc],
+                HazelJitMixed.fallback_reasons,
+                [],
+              ),
+            );
+          },
+        );
+      let stopped = "the compiled run stopped: hazel-jit: indeterminate: a hole, opened (1)";
+      check(
+        list(string),
+        "why each fell back",
+        [stopped, stopped, stopped],
+        reasons,
+      );
+    },
+  ),
   mixed(
     "mixed, a hole carried: swapped, the same hole back",
     "let swap : (Int, Int) -> (Int, Int) = fun (a, b) -> (b, a) in swap(1, ?)",
@@ -1506,6 +1586,275 @@ let tests = (
     ),
     agreement("the length builtin", "length([1, 2, 3])"),
     agreement("the map builtin", "map([1, 2, 3], fun x -> x * 2)"),
+    /* (^ticket(915), trial/915-cells) arrays, cells and actions: the interpreter's run_act and compiled code's action
+       mode give the same answers */
+    agreement(
+      "an action: a cell written, then read",
+      "let a = floats32(3) in run_act(bind(set(cell(a, 1), 2.5), fun _ -> get(cell(a, 1))))",
+    ),
+    agreement(
+      "an action: each writes a row, then a cell is read",
+      "let a = floats32(4) in run_act(bind(each(0, 4, fun i -> set(cell(a, i), float_of_int(i) *. 1.5)), fun _ -> get(cell(a, 3))))",
+    ),
+    agreement(
+      "an action: a float stored as 32 bits",
+      "let a = floats32(1) in run_act(bind(set(cell(a, 0), 0.1), fun _ -> get(cell(a, 0))))",
+    ),
+    agreement(
+      "an action: a byte wraps",
+      "let b = bytes(1) in run_act(bind(set(cell(b, 0), 300), fun _ -> get(cell(b, 0))))",
+    ),
+    agreement(
+      "an action as a value, run twice",
+      "let a = ints32(2) in let w = fun v -> set(cell(a, 0), v) in run_act(bind(w(7), fun _ -> bind(w(9), fun _ -> get(cell(a, 0)))))",
+    ),
+    agreement(
+      "an action: a let and an if inside",
+      "let a = floats32(2) in let r = run_act(bind(set(cell(a, 0), 4.), fun _ -> bind(get(cell(a, 0)), fun x -> let y = x *. 2. in if y >. 5. then set(cell(a, 1), y) else pure(())))) in peek(a, 1)",
+    ),
+    /* (trial/915-cells-types) the same, annotated with Cell(T) and Act(T): the types erased by both */
+    agreement(
+      "an action typed: a writer Float -> Act(())",
+      "let a = floats32(2) in let w : Float -> Act(()) = fun v -> set(cell(a, 0), v) in run_act(bind(w(1.5), fun _ -> get(cell(a, 0))))",
+    ),
+    agreement(
+      "an action typed: a cell annotated Cell(Float)",
+      "let a = floats32(3) in let c : Cell(Float) = cell(a, 2) in run_act(bind(set(c, 4.25), fun _ -> get(c)))",
+    ),
+    agreement(
+      "an action typed: its answer Act(Float)",
+      "let a = floats32(1) in let m : Act(Float) = bind(set(cell(a, 0), 2.), fun _ -> get(cell(a, 0))) in run_act(m) +. 1.",
+    ),
+    agreement(
+      "an action typed: a step (Int, Int) -> Act(()) in each",
+      "let a = ints32(4) in let step : (Int, Int) -> Act(()) = fun (i, v) -> set(cell(a, i), v) in let r = run_act(each(0, 4, fun i -> step(i, i * i))) in peek(a, 3)",
+    ),
+    agreement(
+      "an action typed: pure as Act(Int)",
+      "let m : Act(Int) = pure(3) in run_act(m) + 1",
+    ),
+    /* ("close the speed gap", 2026-11-30) in an action, Int arithmetic written out (inline_ints): on numbers, past 2^53
+       to a BigInt and back, a quotient toward zero, and its errors, as the helpers' */
+    agreement(
+      "an action: Int arithmetic inline, past 2^53 and back",
+      "let a = ints32(1) in run_act(bind(get(cell(a, 0)), fun z -> let x = z + 9007199254740990 in let y = x + 5 in let w = y - 10 in pure((y, w, y * 3, w / 7, (0 - y) / 2, x * x, 7 / (z - 2), (z - 7) / 2))))",
+    ),
+    agreement(
+      "an action: Int arithmetic inline on operands held first, in order",
+      "let a = ints32(3) in run_act(bind(set(cell(a, 1), 6), fun _ -> bind(get(cell(a, 1)), fun v -> pure(((v * v) - (v + 1), (v - 2) * (v + 2), (v * 10) / (v - 3), peek(a, 1) + peek(a, 2)))))",
+    ),
+    agreement(
+      "an action: 0 times a negative is 0, not -0",
+      "let a = ints32(1) in run_act(bind(get(cell(a, 0)), fun z -> pure((1. /. float_of_int(z * (0 - 5)), 1. /. float_of_int((0 - 5) * z)))))",
+    ),
+    agreement(
+      "0 times a negative is 0, not -0, through the runtime too",
+      "let f = fun x -> x * (0 - 5) in 1. /. float_of_int(f(0))",
+    ),
+    agreement(
+      "an action: dividing by zero stops the run",
+      "let a = ints32(1) in run_act(bind(get(cell(a, 0)), fun d -> pure(7 / d)))",
+    ),
+    /* ("close the speed gap") an element read and its value tested: out of range below and above, each stops the run
+       as the interpreter's is stuck */
+    agreement(
+      "an action: a read below the range stops the run",
+      "let a = floats32(2) in run_act(get(cell(a, 0 - 1)))",
+    ),
+    agreement(
+      "an action: a read past the end stops the run",
+      "let a = floats32(2) in run_act(get(cell(a, 2)))",
+    ),
+    agreement(
+      "an action: a write below the range stops the run",
+      "let a = ints32(2) in run_act(set(cell(a, 0 - 1), 5))",
+    ),
+    agreement(
+      "an action: a write past the end stops the run, after a write in range",
+      "let a = ints32(2) in run_act(bind(set(cell(a, 1), 5), fun _ -> set(cell(a, 2), 6)))",
+    ),
+    agreement(
+      "peek past the end stops the run",
+      "let a = bytes(2) in peek(a, 2)",
+    ),
+    agreement(
+      "an action: reads in range, each kind of array",
+      "let f = floats32(2) in let b = bytes(2) in let n = ints32(2) in run_act(bind(set(cell(f, 1), 0.5), fun _ -> bind(set(cell(b, 1), 255), fun _ -> bind(set(cell(n, 1), 0 - 7), fun _ -> bind(get(cell(f, 1)), fun x -> bind(get(cell(b, 1)), fun y -> bind(get(cell(n, 1)), fun z -> pure((x, y, z, peek(f, 0), peek(n, 1))))))))))",
+    ),
+    /* ("close the speed gap") a read at an index past 2^53, a BigInt: the compiled run stops at IndexOutOfBounds (the old
+       test, i >>> 0, threw a TypeError). Compiled only: the interpreter's index there is an OCaml int, 32 bits under
+       js_of_ocaml */
+    test_case(
+      "an action: a read at an index past 2^53 stops the compiled run",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "let a = floats32(2) in run_act(get(cell(a, 9007199254740993)))",
+          "let a = bytes(2) in peek(a, 9007199254740993)",
+        ],
+        ~f=src =>
+        switch (
+          HazelJit.try_compile(
+            ~env=Builtins.env_init,
+            elaborate(parse_exp(src)),
+          )
+        ) {
+        | Error(why) => fail("not compiled: " ++ why)
+        | Ok(js) =>
+          switch (run_js(HazelJit.Runtime.source, js)) {
+          | _ => fail("read on past the end: " ++ src)
+          | exception (Js_error.Exn(e)) =>
+            check(
+              string,
+              "the error",
+              "hazel-jit: invalid operation: IndexOutOfBounds",
+              Js_error.message(e),
+            )
+          }
+        }
+      )
+    ),
+    /* ("close the speed gap") a short each written out counts no step; one over a range not written out still does */
+    test_case(
+      "an action: each over a short range written out counts no step",
+      `Quick,
+      () => {
+        let js = src =>
+          switch (
+            HazelJit.try_compile(
+              ~env=Builtins.env_init,
+              elaborate(parse_exp(src)),
+            )
+          ) {
+          | Ok(js) => js
+          | Error(why) => fail("not compiled: " ++ why)
+          };
+        check(
+          bool,
+          "a step in each(0, 4, ...)",
+          false,
+          String.is_substring(
+            js(
+              "let a = ints32(4) in run_act(each(0, 4, fun i -> set(cell(a, i), i)))",
+            ),
+            ~substring="& 1023",
+          ),
+        );
+        check(
+          bool,
+          "a step in each(0, size(a), ...)",
+          true,
+          String.is_substring(
+            js(
+              "let a = ints32(4) in run_act(each(0, size(a), fun i -> set(cell(a, i), i)))",
+            ),
+            ~substring="& 1023",
+          ),
+        );
+        check(
+          bool,
+          "Int arithmetic written out in the action",
+          true,
+          String.is_substring(
+            js(
+              "let a = ints32(4) in run_act(each(0, size(a), fun i -> set(cell(a, i), i * 3 + 1)))",
+            ),
+            ~substring=" <= 9007199254740991",
+          ),
+        );
+      },
+    ),
+    agreement(
+      "an action: each over a short range written out still runs every turn",
+      "let a = ints32(3) in run_act(bind(each(0, 3, fun i -> set(cell(a, i), i * i + 1)), fun _ -> bind(get(cell(a, 0)), fun x -> bind(get(cell(a, 2)), fun y -> pure(x + y)))))",
+    ),
+    /* (^ticket(915), trial/915-cells-syntax) the action syntax (let x <- m in e, a[i], :=, and ; after an action), read
+       as the hazeljs library reads it (parse_fast) */
+    agreement_fast(
+      "the action syntax: :=, ; after an action, let <- and a[i]",
+      "let a = floats32(2) in run_act(a[0] := 2.5; let x <- a[0] in a[1] := x +. 1.; a[1])",
+    ),
+    agreement_fast(
+      "the action syntax: each writes by :=, then a read",
+      "let a = ints32(4) in run_act(each(0, 4, fun i -> a[i] := i * 3); let s <- a[3] in pure(s))",
+    ),
+    agreement_fast(
+      "the action syntax: actions as values, bound by <-",
+      "let a = floats32(3) in let inc = fun k -> (let v <- a[k] in a[k] := v +. 1.) in run_act(let _ <- inc(0) in let _ <- inc(0) in let _ <- inc(2) in let x <- a[0] in let y <- a[2] in pure(x +. y))",
+    ),
+    agreement_fast(
+      "the action syntax: a pattern at <-",
+      "run_act(let (p, q) <- pure((1, 2)) in pure(p + q))",
+    ),
+    agreement_fast(
+      "the action syntax: c := v, c a cell",
+      "let b = bytes(2) in let c = cell(b, 1) in run_act(c := 300; get(c))",
+    ),
+    agreement_fast(
+      "the action syntax: a call of the program's own before ; is not an action by its form, and is dropped",
+      "let a = ints32(1) in let w = fun v -> a[0] := v in run_act(w(5); a[0])",
+    ),
+    agreement_fast(
+      "the action syntax: a set of the program's own does not change what := means",
+      "let set = fun (c, v) -> pure(0) in let a = ints32(1) in run_act(a[0] := 7; a[0])",
+    ),
+    agreement_fast(
+      "the action syntax, typed with Cell and Act",
+      "let f : (Cell(Float), Float) -> Act(()) = fun (c, v) -> c := v in let a = floats32(1) in run_act(let _ <- f(cell(a, 0), 1.5) in a[0])",
+    ),
+    /* (trial/915-cells-fields) records that can be written: obj copies a record into the store, field(o, "x") is the
+       cell of its field x, fields(o) reads them all back; compiled, an object is a plain JS object, written in place */
+    agreement(
+      "an object: a field written, then the whole record read",
+      {|let o = obj((x = 1, y = 2.5)) in run_act(bind(set(field(o, "x"), 5), fun _ -> fields(o)))|},
+    ),
+    agreement(
+      "an object: a field read, then written from it",
+      {|let o = obj((n = 3, s = "a")) in run_act(bind(get(field(o, "n")), fun v -> bind(set(field(o, "n"), v * 2), fun _ -> get(field(o, "n")))))|},
+    ),
+    agreement(
+      "an object: the record it was made from stays a value",
+      {|let r = (x = 1, y = 2) in let o = obj(r) in let u = run_act(set(field(o, "x"), 9)) in (r.x, run_act(get(field(o, "x"))))|},
+    ),
+    agreement(
+      "an object: a field's cell as a value, each adding to it",
+      {|let o = obj((sum = 0, k = 1)) in let c = field(o, "sum") in run_act(bind(each(0, 5, fun i -> bind(get(c), fun s -> set(c, s + i))), fun _ -> fields(o)))|},
+    ),
+    agreement(
+      "an object: its field named by a string made at run time",
+      {|let o = obj((ab = 1, b = 2)) in let k = "a" ++ "b" in run_act(bind(set(field(o, k), 7), fun _ -> fields(o)))|},
+    ),
+    agreement(
+      "an object: a field it does not have stops both",
+      {|let o = obj((x = 1)) in run_act(get(field(o, "nope")))|},
+    ),
+    agreement(
+      "an object typed: Obj((x = Int, y = Float)) and its answer Act((x = Int, y = Float))",
+      {|let o : Obj((x = Int, y = Float)) = obj((x = 1, y = 2.)) in let m : Act((x = Int, y = Float)) = bind(set(field(o, "y"), 0.5), fun _ -> fields(o)) in run_act(m)|},
+    ),
+    agreement_fast(
+      "an object, with the action syntax: c := v, let <-, ;",
+      {|let o = obj((x = 1, y = 2)) in run_act(field(o, "x") := 5; let y <- get(field(o, "y")) in field(o, "y") := y + 10; fields(o))|},
+    ),
+    /* (trial/915-cells-fields) a run with a scope: run_in : forall a -> (forall s -> ST(s, a)) -> a, the actions with a
+       scope applied to types; both erase the types */
+    agreement(
+      "a run with a scope: an array made, written and read in it",
+      "run_in@<Float>(typfun s -> bind_in@<s>@<Floats32In(s)>@<Float>(floats32_in@<s>(2), fun a -> bind_in@<s>@<()>@<Float>(lift_in@<s>@<()>(set(cell(a, 1), 2.5)), fun _ -> lift_in@<s>@<Float>(get(cell(a, 1))))))",
+    ),
+    agreement(
+      "a run with a scope: an action of no scope, lifted, on an array made outside it",
+      "let b = ints32(2) in run_in@<Int>(typfun s -> bind_in@<s>@<()>@<Int>(lift_in@<s>@<()>(set(cell(b, 0), 7)), fun _ -> lift_in@<s>@<Int>(get(cell(b, 0)))))",
+    ),
+    agreement(
+      "a run with a scope: pure_in, its answer used",
+      "run_in@<Int>(typfun s -> pure_in@<s>@<Int>(3)) + 1",
+    ),
+    agreement(
+      "a run with a scope: a cell of the scope written and read, cell_in, set_in, get_in",
+      "run_in@<Float>(typfun s -> bind_in@<s>@<Floats32In(s)>@<Float>(floats32_in@<s>(3), fun a -> bind_in@<s>@<()>@<Float>(set_in@<s>(cell_in@<s>(a, 2), 1.25), fun _ -> get_in@<s>(cell_in@<s>(a, 2)))))",
+    ),
     agreement(
       "the fold_left builtin",
       "fold_left([1, 2, 3], fun (acc, x) -> acc + x, 10)",
