@@ -551,8 +551,7 @@ let to_lvs_statics =
   open S;
   let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn_info.elab_syn_ty);
   let (arg, _, m) = uexp_to_info_map(~ctx, ~ana=ty_in, arg, m);
-  /* What the argument's type is known to be, its expectation included. */
-  let arg_ty = fixed_typ(ctx, ty_in, arg.elab_syn_ty);
+  let arg_ty = refined_by_ana(arg);
 
   switch (Typ.normalize(ctx, arg_ty).term) {
   | Prod(entries) =>
@@ -626,8 +625,7 @@ let omit_all_labels_statics =
     let (ty_in, ty_out) =
       MatchedTyp.arrow_tolerant(ctx, fn_info.elab_syn_ty);
     let (arg, _, m) = uexp_to_info_map(~ctx, ~ana=ty_in, arg, m);
-    /* What the argument's type is known to be, its expectation included. */
-    let arg_ty = fixed_typ(ctx, ty_in, arg.elab_syn_ty);
+    let arg_ty = refined_by_ana(arg);
 
     switch (Typ.normalize(ctx, arg_ty).term) {
     | Prod(entries) =>

@@ -369,9 +369,9 @@ let tuple_mark_drawn_over_parens = () => {
   );
 };
 
-/* A projector folding another sees the errors in what that one folds. */
-let error_inside_nested_fold = () => {
-  let src = {|let a = ^^fold(1 + ^^fold("s")) in a|};
+/* An error inside a fold, directly or inside a fold it folds, is shown at
+   a projector the editor draws: the one ProjectorView marks with it. */
+let error_inside_fold_located_at_projector = (src: string, ()) => {
   let z =
     switch (Haz3lcore.Parser.to_zipper(~root=Exp, src)) {
     | Some(z) => z
@@ -386,30 +386,28 @@ let error_inside_nested_fold = () => {
       ~root=Exp,
       editor.state.zipper,
     );
-  /* The outer projector is the one whose syntax holds the most ids. */
-  let folded = (p: Haz3lcore.Base.projector) =>
-    Haz3lcore.Segment.ids_through_projectors([p.syntax]);
-  let outer =
-    Haz3lcore.Id.Map.bindings(editor.syntax.projectors)
-    |> List.map(~f=snd)
-    |> List.max_elt(~compare=(a, b) =>
-         Int.compare(List.length(folded(a)), List.length(folded(b)))
-       );
-  switch (outer, statics.error_ids) {
-  | (Some(outer), [error]) =>
+  switch (statics.error_ids) {
+  | [error] =>
+    let shown =
+      Haz3lcore.ErrorSites.located(
+        ~info_map=statics.info_map,
+        ~measured=editor.syntax.measured,
+        error,
+      );
     check(
       bool,
-      "the outer projector's syntax includes the error",
+      "shown at a drawn projector",
       true,
-      List.mem(folded(outer), error, ~equal=Haz3lcore.Id.equal),
-    )
-  | (_, errors) =>
-    fail(
-      Printf.sprintf(
-        "expected a projector and one error, got %d errors",
-        List.length(errors),
-      ),
-    )
+      switch (shown) {
+      | Some(id) =>
+        Haz3lcore.Id.Map.mem(id, editor.syntax.projectors)
+        && Haz3lcore.Measured.find_opt_by_id(id, editor.syntax.measured)
+        != None
+      | None => false
+      },
+    );
+  | errors =>
+    fail(Printf.sprintf("expected one error, got %d", List.length(errors)))
   };
 };
 
@@ -653,9 +651,16 @@ let nearest_measured_id_cases = [
     tuple_mark_drawn_over_parens,
   ),
   test_case(
-    "A projector sees errors inside a projector it folds",
+    "An error inside a fold is shown at the projector",
     `Quick,
-    error_inside_nested_fold,
+    error_inside_fold_located_at_projector({|let a = ^^fold(1 + "s") in a|}),
+  ),
+  test_case(
+    "An error inside a nested fold is shown at the outer projector",
+    `Quick,
+    error_inside_fold_located_at_projector(
+      {|let a = ^^fold(1 + ^^fold("s")) in a|},
+    ),
   ),
 ];
 
