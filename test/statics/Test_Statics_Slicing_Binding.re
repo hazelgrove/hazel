@@ -291,6 +291,63 @@ let pattern_focus = [
     ~focus=
       e =>
         first(
+          "unit",
+          collect_pat_ids(
+            p =>
+              switch (Language.Pat.term_of(p)) {
+              | Language.Grammar.Tuple([]) => true
+              | _ => false
+              },
+            e,
+          ),
+        ),
+    "pat-tail-focus-holder-first-int",
+    "fix [[], (6 :: (()))] -> 0",
+    "[Int]",
+    "fix [?, (6:: (?))] -> ?",
+  ),
+  analysis_case(
+    ~focus=
+      e =>
+        first(
+          "unit",
+          collect_pat_ids(
+            p =>
+              switch (Language.Pat.term_of(p)) {
+              | Language.Grammar.Tuple([]) => true
+              | _ => false
+              },
+            e,
+          ),
+        ),
+    "pat-tail-focus-holder-first-gap",
+    "fix [[], (6 :: (()))] -> 0",
+    "[?]",
+    "fix [?, (?:: (?))] -> ?",
+  ),
+  analysis_case(
+    ~focus=
+      e =>
+        first(
+          "unit",
+          collect_pat_ids(
+            p =>
+              switch (Language.Pat.term_of(p)) {
+              | Language.Grammar.Tuple([]) => true
+              | _ => false
+              },
+            e,
+          ),
+        ),
+    "pat-tail-focus-holder-first-bare",
+    "fix [[], (6 :: ())] -> 0",
+    "[?]",
+    "fix [?, (?:: ?)] -> ?",
+  ),
+  analysis_case(
+    ~focus=
+      e =>
+        first(
           "cons",
           collect_pat_ids(
             p =>

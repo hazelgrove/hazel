@@ -2354,15 +2354,22 @@ and slice_pat_form =
         items,
       );
     let need = Typ.meet_gap(ctx, element, Typ.meet_gap_all(ctx, demanded));
+    let off_path = (item: Pat.t) =>
+      switch (env.pat_demand) {
+      | Some((id, _)) => !holds_pat(item, id)
+      | None => true
+      };
     let indexed =
       List.mapi((i, item) => (i, item), items)
-      |> List.stable_sort(((i, _), (j, _)) =>
+      |> List.stable_sort(((i, a), (j, b)) =>
            compare(
              (
+               off_path(a),
                SliceQuery.is_gap(List.nth(demanded, i)),
                SliceQuery.is_gap(List.nth(offered, i)),
              ),
              (
+               off_path(b),
                SliceQuery.is_gap(List.nth(demanded, j)),
                SliceQuery.is_gap(List.nth(offered, j)),
              ),
