@@ -9,7 +9,8 @@ let fresh_exp = (term: TermBase.Exp.term): TermBase.Exp.t =>
 /* The binder of the `let` a `module M = …` elaborates to */
 let rec module_binder = (p: TermBase.Pat.t): option(TermBase.MPat.t) =>
   switch (p.term) {
-  | Var(name) when Option.is_some(Constructor.of_string(name)) =>
+  | Var(name)
+      when Option.is_some(Constructor.of_string(Var.to_string(name))) =>
     Some({
       annotation: p.annotation,
       term: Var(name),
@@ -31,7 +32,11 @@ let f_exp = (continue, e: TermBase.Exp.t): TermBase.Exp.t => {
     term,
   };
   switch (e.term) {
-  | BuiltinFun(name) => rewrap(Var(name))
+  | BuiltinFun(name) =>
+    switch (Var.of_string(name)) {
+    | Some(x) => rewrap(Var(x))
+    | None => raise(No_syntax)
+    }
   | DynamicErrorHole(_) => raise(No_syntax)
   | Fun(p, body, Some(t), name) =>
     rewrap(
@@ -43,7 +48,7 @@ let f_exp = (continue, e: TermBase.Exp.t): TermBase.Exp.t => {
     | None => e
     }
   | Var(name) =>
-    switch (Constructor.of_string(name)) {
+    switch (Constructor.of_string(Var.to_string(name))) {
     | Some(c) => rewrap(Constructor(c, None))
     | None => e
     }

@@ -28,7 +28,8 @@ let empty: t = {
   targets: Sample.no_targets,
 };
 
-let dh_err = (error: string): DHExp.t => Var(error) |> DHExp.fresh;
+/* An error shown as its message */
+let dh_err = (error: string): DHExp.t => Invalid(error) |> DHExp.fresh;
 
 /* Predicate for whether a term should be probed when ProbeAll is on.
  * Currently const true - probes all expressions / patterns */

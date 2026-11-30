@@ -6,7 +6,7 @@ open Util;
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type t = {
   id: Id.t,
-  name: string,
+  name: Var.t,
 };
 
 /* A list of binding sites or references */
@@ -21,5 +21,5 @@ type site = {
   bound: s,
 };
 
-let variable_names = (bindings: s): list(string) =>
+let variable_names = (bindings: s): list(Var.t) =>
   List.map(~f=(b: t) => b.name, bindings);

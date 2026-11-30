@@ -67,11 +67,11 @@ let rules = [
   reads_back(
     "a builtin is the variable naming it",
     F.Exp.builtin_fun("string_length"),
-    F.Exp.var("string_length"),
+    F.Exp.var(Var.of_literal("string_length")),
   ),
   reads_back(
     "a capitalized variable is a constructor",
-    F.Exp.var("Some"),
+    F.Exp.var(Var.of_literal("Some")),
     F.Exp.constructor(Constructor.of_literal("Some"), None),
   ),
   reads_back(
@@ -91,19 +91,28 @@ let rules = [
   ),
   reads_back(
     "a function's type is an ascription on its pattern",
-    F.Exp.fun_(F.Pat.var("x"), F.Exp.var("x"), Some(F.Typ.int()), None),
     F.Exp.fun_(
-      F.Pat.asc(F.Pat.var("x"), F.Typ.int()),
-      F.Exp.var("x"),
+      F.Pat.var(Var.of_literal("x")),
+      F.Exp.var(Var.of_literal("x")),
+      Some(F.Typ.int()),
+      None,
+    ),
+    F.Exp.fun_(
+      F.Pat.asc(F.Pat.var(Var.of_literal("x")), F.Typ.int()),
+      F.Exp.var(Var.of_literal("x")),
       None,
       None,
     ),
   ),
   reads_back(
     "a module's let is its module definition",
-    F.Exp.let_(F.Pat.var("M"), F.Exp.int(1), F.Exp.var("M")),
+    F.Exp.let_(
+      F.Pat.var(Var.of_literal("M")),
+      F.Exp.int(1),
+      F.Exp.var(Var.of_literal("M")),
+    ),
     F.Exp.module_exp(
-      F.MPat.var("M"),
+      F.MPat.var(Var.of_literal("M")),
       F.Exp.int(1),
       F.Exp.constructor(Constructor.of_literal("M"), None),
     ),

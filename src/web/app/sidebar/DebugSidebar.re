@@ -241,7 +241,10 @@ let ctx_row = (label: Node.t, body: option(Node.t)): Node.t =>
 let ctx_entry_node = (~globals, entry: Ctx.entry): Node.t =>
   switch (entry) {
   | VarEntry({name, typ, _}) =>
-    ctx_row(text(name ++ " :"), Some(typ_node(~globals, typ)))
+    ctx_row(
+      text(Var.to_string(name) ++ " :"),
+      Some(typ_node(~globals, typ)),
+    )
   | ConstructorEntry({name, typ, _}) =>
     ctx_row(
       text("ctor " ++ Constructor.to_string(name) ++ " :"),
@@ -268,7 +271,7 @@ let ctx_view_rendered = (~globals, ctx: Ctx.t): Node.t =>
   };
 
 let co_ctx_entry_node =
-    (~globals, name: Var.t, entries: list(CoCtx.entry)): Node.t => {
+    (~globals, name: string, entries: list(CoCtx.entry)): Node.t => {
   let uses =
     List.map(
       ~f=
@@ -303,7 +306,7 @@ let co_ctx_view_rendered = (~globals, co_ctx: CoCtx.t): Node.t =>
 let ctx_entry_text = (entry: Ctx.entry): string =>
   switch (entry) {
   | VarEntry({name, typ, _}) =>
-    name ++ " : " ++ typ_to_text(~settings=code_settings, typ)
+    Var.to_string(name) ++ " : " ++ typ_to_text(~settings=code_settings, typ)
   | ConstructorEntry({name, typ, _}) =>
     "ctor "
     ++ Constructor.to_string(name)

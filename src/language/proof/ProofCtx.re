@@ -33,7 +33,8 @@ let of_env = (~builtins, ~ctx: Ctx.t, env: Environment.t(Exp.t)) => {
     |> List.rev
     |> List.fold(
          ~f=
-           ((seen_vars, rules), (name, exp)) =>
+           ((seen_vars, rules), (var, exp)) => {
+             let name = Var.to_string(var);
              switch (Exp.term_of(exp)) {
              | Grammar.ProofObject(e) =>
                let rule = ProofRule.exp_to_rule(e);
@@ -48,9 +49,10 @@ let of_env = (~builtins, ~ctx: Ctx.t, env: Environment.t(Exp.t)) => {
                  exp: e,
                  is_captured,
                };
-               ([name, ...seen_vars], [entry, ...rules]);
-             | _ => ([name, ...seen_vars], rules)
-             },
+               ([var, ...seen_vars], [entry, ...rules]);
+             | _ => ([var, ...seen_vars], rules)
+             };
+           },
          ~init=([], builtins),
        );
   rules;

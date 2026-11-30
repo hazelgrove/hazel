@@ -271,11 +271,11 @@ let tests = (
               Forward,
               Exp.fresh(
                 Fun(
-                  Pat.fresh(Var("x")),
+                  Pat.fresh(Var(Var.of_literal("x"))),
                   Exp.fresh(
                     BinOp(
                       Int(Plus),
-                      Exp.fresh(Var("x")),
+                      Exp.fresh(Var(Var.of_literal("x"))),
                       Exp.fresh(Atom(Int(Bigint.of_int(1)))),
                     ),
                   ),
@@ -605,7 +605,7 @@ let tests = (
         // Need to add xs to context with List type for IH generation to work
         let xs_entry: Ctx.entry =
           VarEntry({
-            name: "xs",
+            name: Var.of_literal("xs"),
             id: Id.invalid,
             typ: List(Atom(Int) |> Typ.temp) |> Typ.temp,
             custom_statics: None,
@@ -644,7 +644,9 @@ let tests = (
 
           let has_ih =
             List.exists(
-              ~f=((binding, _)) => String.equal(binding.Binding.name, "ih"),
+              ~f=
+                ((binding, _)) =>
+                  String.equal(Var.to_string(binding.Binding.name), "ih"),
               hypotheses,
             );
           check(bool, "should have 'ih' hypothesis", true, has_ih);

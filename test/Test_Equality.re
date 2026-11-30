@@ -10,8 +10,18 @@ let tests = (
       "let alpha equivalence",
       `Quick,
       () => {
-        let x1 = Exp.let_(Pat.var("x"), Exp.int(1), Exp.var("x"));
-        let x2 = Exp.let_(Pat.var("x'"), Exp.int(1), Exp.var("x'"));
+        let x1 =
+          Exp.let_(
+            Pat.var(Var.of_literal("x")),
+            Exp.int(1),
+            Exp.var(Var.of_literal("x")),
+          );
+        let x2 =
+          Exp.let_(
+            Pat.var(Var.of_literal("x'")),
+            Exp.int(1),
+            Exp.var(Var.of_literal("x'")),
+          );
         check(
           bool,
           "let x = 1 in x === let x' = 1 in x'",
@@ -26,20 +36,20 @@ let tests = (
       () => {
         let forall_string =
           Exp.forall(
-            Pat.asc(Pat.var("x"), Typ.string()),
+            Pat.asc(Pat.var(Var.of_literal("x")), Typ.string()),
             Exp.bin_op(
               Operators.Poly(Operators.Equals),
-              Exp.var("x"),
-              Exp.var("x"),
+              Exp.var(Var.of_literal("x")),
+              Exp.var(Var.of_literal("x")),
             ),
           );
         let forall_int =
           Exp.forall(
-            Pat.asc(Pat.var("x"), Typ.int()),
+            Pat.asc(Pat.var(Var.of_literal("x")), Typ.int()),
             Exp.bin_op(
               Operators.Poly(Operators.Equals),
-              Exp.var("x"),
-              Exp.var("x"),
+              Exp.var(Var.of_literal("x")),
+              Exp.var(Var.of_literal("x")),
             ),
           );
         check(
@@ -56,13 +66,13 @@ let tests = (
       () => {
         let m1 =
           Exp.module_([
-            Mod.mod_let(Pat.var("x"), Exp.int(1)),
-            Mod.mod_let(Pat.var("y"), Exp.int(2)),
+            Mod.mod_let(Pat.var(Var.of_literal("x")), Exp.int(1)),
+            Mod.mod_let(Pat.var(Var.of_literal("y")), Exp.int(2)),
           ]);
         let m2 =
           Exp.module_([
-            Mod.mod_let(Pat.var("a"), Exp.int(1)),
-            Mod.mod_let(Pat.var("b"), Exp.int(2)),
+            Mod.mod_let(Pat.var(Var.of_literal("a")), Exp.int(1)),
+            Mod.mod_let(Pat.var(Var.of_literal("b")), Exp.int(2)),
           ]);
         /* ModLet pattern names become labels, so different names
            means different modules — no alpha-renaming. */
@@ -78,8 +88,14 @@ let tests = (
       "module structural equality",
       `Quick,
       () => {
-        let m1 = Exp.module_([Mod.mod_let(Pat.var("x"), Exp.int(1))]);
-        let m2 = Exp.module_([Mod.mod_let(Pat.var("x"), Exp.int(1))]);
+        let m1 =
+          Exp.module_([
+            Mod.mod_let(Pat.var(Var.of_literal("x")), Exp.int(1)),
+          ]);
+        let m2 =
+          Exp.module_([
+            Mod.mod_let(Pat.var(Var.of_literal("x")), Exp.int(1)),
+          ]);
         check(
           bool,
           "{let x=1} === {let x=1}",
@@ -94,15 +110,25 @@ let tests = (
       () => {
         let e1 =
           Exp.module_exp(
-            MPat.var("M"),
-            Exp.module_([Mod.mod_let(Pat.var("x"), Exp.int(1))]),
-            Exp.dot(Exp.var("M"), Label.label(LabelName.of_literal("x"))),
+            MPat.var(Var.of_literal("M")),
+            Exp.module_([
+              Mod.mod_let(Pat.var(Var.of_literal("x")), Exp.int(1)),
+            ]),
+            Exp.dot(
+              Exp.var(Var.of_literal("M")),
+              Label.label(LabelName.of_literal("x")),
+            ),
           );
         let e2 =
           Exp.module_exp(
-            MPat.var("N"),
-            Exp.module_([Mod.mod_let(Pat.var("x"), Exp.int(1))]),
-            Exp.dot(Exp.var("N"), Label.label(LabelName.of_literal("x"))),
+            MPat.var(Var.of_literal("N")),
+            Exp.module_([
+              Mod.mod_let(Pat.var(Var.of_literal("x")), Exp.int(1)),
+            ]),
+            Exp.dot(
+              Exp.var(Var.of_literal("N")),
+              Label.label(LabelName.of_literal("x")),
+            ),
           );
         /* MPat supports alpha-equivalence: M and N are just binders,
            so module M = ... in M.x === module N = ... in N.x */
@@ -120,15 +146,25 @@ let tests = (
       () => {
         let e1 =
           Exp.module_exp(
-            MPat.var("M"),
-            Exp.module_([Mod.mod_let(Pat.var("x"), Exp.int(1))]),
-            Exp.dot(Exp.var("M"), Label.label(LabelName.of_literal("x"))),
+            MPat.var(Var.of_literal("M")),
+            Exp.module_([
+              Mod.mod_let(Pat.var(Var.of_literal("x")), Exp.int(1)),
+            ]),
+            Exp.dot(
+              Exp.var(Var.of_literal("M")),
+              Label.label(LabelName.of_literal("x")),
+            ),
           );
         let e2 =
           Exp.module_exp(
-            MPat.var("M"),
-            Exp.module_([Mod.mod_let(Pat.var("x"), Exp.int(1))]),
-            Exp.dot(Exp.var("M"), Label.label(LabelName.of_literal("x"))),
+            MPat.var(Var.of_literal("M")),
+            Exp.module_([
+              Mod.mod_let(Pat.var(Var.of_literal("x")), Exp.int(1)),
+            ]),
+            Exp.dot(
+              Exp.var(Var.of_literal("M")),
+              Label.label(LabelName.of_literal("x")),
+            ),
           );
         check(
           bool,

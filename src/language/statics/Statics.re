@@ -76,7 +76,7 @@ and drv_to_info_map =
     let add = info => add_info(Drv.Any.ids(drv), InfoDrv(info));
     let info = DrvInfo.derived(drv, ~ancestors, ~sort);
     let add_quote = (x, m) =>
-      switch (Ctx.lookup_var(ctx, x)) {
+      switch (Option.bind(Var.of_string(x), ~f=Ctx.lookup_var(ctx))) {
       | Some({typ: {term: DrvQuoteTy(s), _}, _}) when DrvSort.equal(sort, s) =>
         m |> add(info)
       | Some({typ: {term: Unknown(_), _}, _}) => m |> add(info)
@@ -525,10 +525,7 @@ and uexp_to_info_map =
     | LivelitName(name) =>
       let (syn_lit, marks_lit) =
         switch (Ctx.lookup_livelit(ctx, name)) {
-        | None => (
-            SynTy.unknown_internal(),
-            [Mark.Free(LivelitName.to_string(name))],
-          )
+        | None => (SynTy.unknown_internal(), [Mark.FreeLivelit(name)])
         | Some(livelit) => (livelit.expansion_t, [])
         };
       add(
@@ -688,7 +685,14 @@ and uexp_to_info_map =
           m,
         )
       };
-    | Var(("$e" | "$v") as name) when is_in_filter =>
+    | Var(name)
+        when
+          is_in_filter
+          && List.mem(
+               ["$e", "$v"],
+               Var.to_string(name),
+               ~equal=String.equal,
+             ) =>
       /* Inside a filter, the meta-variables `$e` and `$v` stand for any
          expression/value, so we synthesize to `?` without consulting the ctx. */
       add(
@@ -699,7 +703,8 @@ and uexp_to_info_map =
         m,
       )
     | Var(name) =>
-      let co_ctx = CoCtx.singleton(name, Exp.rep_id(uexp), ana);
+      let co_ctx =
+        CoCtx.singleton(Var.to_string(name), Exp.rep_id(uexp), ana);
 
       let (syn_v, marks_v) =
         switch (Ctx.lookup_var(ctx, name)) {
@@ -1039,9 +1044,13 @@ and uexp_to_info_map =
       )
     | BuiltinFun(string) =>
       let (syn_b, marks_b) =
-        switch (Ctx.lookup_var(Builtins.ctx_init(None), string)) {
-        | None => (SynTy.unknown_internal(), [Mark.Free(string)])
-        | Some(var) => (var.typ, [])
+        switch (Var.of_string(string)) {
+        | None => (SynTy.unknown_internal(), [])
+        | Some(x) =>
+          switch (Ctx.lookup_var(Builtins.ctx_init(None), x)) {
+          | None => (SynTy.unknown_internal(), [Mark.Free(x)])
+          | Some(var) => (var.typ, [])
+          }
         };
       add(
         ~elab_term=BuiltinFun(string) |> rewrap,
@@ -1224,10 +1233,11 @@ and uexp_to_info_map =
         /* If not a known constructor, try looking up as a variable.
            This supports capitalized module names like M.x where M is
            parsed as Constructor but is actually a variable binding. */
-        let name = Constructor.to_string(ctr);
+        let name = Var.of_constructor(ctr);
         switch (Ctx.lookup_var(ctx, name)) {
         | Some({typ, _}) =>
-          let co_ctx = CoCtx.singleton(name, Exp.rep_id(uexp), ana);
+          let co_ctx =
+            CoCtx.singleton(Var.to_string(name), Exp.rep_id(uexp), ana);
           let elab_term = Var(name) |> rewrap;
           let (info, _, m) =
             add(~elab_term, ~elab_syn_ty=typ, ~marks=[], ~co_ctx, m);
@@ -1716,9 +1726,8 @@ and uexp_to_info_map =
         switch (Exp.strip_wrappers(def).term) {
         | Var(v) => Some(v)
         | Constructor(v, _)
-            when
-              Option.is_some(Ctx.lookup_var(ctx, Constructor.to_string(v))) =>
-          Some(Constructor.to_string(v))
+            when Option.is_some(Ctx.lookup_var(ctx, Var.of_constructor(v))) =>
+          Some(Var.of_constructor(v))
         | _ => None
         };
       let (p_syn, _, _) =
@@ -1812,7 +1821,7 @@ and uexp_to_info_map =
           /* A module's name, here a variable, also names its type exports */
           switch (
             ModuleHelpers.single_bound_var(p)
-            |> Option.bind(~f=TypVar.of_string)
+            |> Option.bind(~f=x => TypVar.of_string(Var.to_string(x)))
           ) {
           | Some(name) =>
             let exports_ty =
@@ -1829,8 +1838,9 @@ and uexp_to_info_map =
           /* Phase 1b: variable aliasing — propagate TVarEntry from RHS */
           switch (
             ModuleHelpers.single_bound_var(p)
-            |> Option.bind(~f=TypVar.of_string),
-            def_rhs_var |> Option.bind(~f=TypVar.of_string),
+            |> Option.bind(~f=x => TypVar.of_string(Var.to_string(x))),
+            def_rhs_var
+            |> Option.bind(~f=x => TypVar.of_string(Var.to_string(x))),
           ) {
           | (Some(name), Some(rhs)) =>
             switch (Ctx.lookup_tvar(ctx, rhs)) {
@@ -2493,7 +2503,7 @@ and upat_to_info_map =
       // the co-ctx of the pattern's scope
       ~co_ctx,
       ~ancestors: Info.ancestors,
-      ~duplicate_bindings: list(string)=[],
+      ~duplicate_bindings: list(Var.t)=[],
       ~ana: Typ.t=Unknown(Internal) |> Typ.temp,
       ~under_ascription: bool=false,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
@@ -2546,7 +2556,8 @@ and upat_to_info_map =
       warnings
       @ (
         switch (user_term.term) {
-        | Var(name) when warn_unused => Warning.var_is_unused(co_ctx, name)
+        | Var(name) when warn_unused =>
+          Warning.var_is_unused(co_ctx, Var.to_string(name))
         | _ => []
         }
       );
@@ -2871,11 +2882,11 @@ and upat_to_info_map =
           custom_statics: None,
         });
 
-      List.exists(~f=l => String.equal(name, l), duplicate_bindings)
+      List.exists(~f=l => Var.equal(name, l), duplicate_bindings)
         ? {
           add(
             ~elab_syn_ty=unknown,
-            ~marks=[Mark.DuplicateVar(name, unknown)],
+            ~marks=[Mark.DuplicateVar(Var.to_string(name), unknown)],
             ~ctx=Ctx.extend(ctx, entry),
             ~constraint_=Coverage.Constraint.Truth,
             m,
@@ -3146,7 +3157,7 @@ and upat_to_info_map =
            (destructure) if the pattern is a Var whose name matches the label.
            Otherwise, the pattern should have the full tuple type. */
         switch (Pat.strip_wrappers(upat).term) {
-        | Var(name) when String.equal(name, LabelName.to_string(l1)) =>
+        | Var(name) when LabelName.equal(LabelName.of_var(name), l1) =>
           /* Pattern name matches label - this is destructuring */
           elaborate_singleton_tuple(upat, ana_ty, l1, m)
         | _ =>

@@ -308,12 +308,12 @@ let tests = (
         FIError.(
           Exp.(
             let_(
-              Pat.(var("x")),
+              Pat.(var(Var.of_literal("x"))),
               parens(tuple([int(1), int(2)])),
               let_(
                 Pat.(
                   asc(
-                    var("y"),
+                    var(Var.of_literal("y")),
                     Typ.(
                       parens(
                         prod_entries([
@@ -342,9 +342,9 @@ let tests = (
                         ])
                       ),
                     ),
-                  "x",
+                  Var.of_literal("x"),
                 ),
-                var("y"),
+                var(Var.of_literal("y")),
               ),
             )
           )
@@ -373,7 +373,7 @@ let tests = (
             let_(
               Pat.(
                 asc(
-                  var("x"),
+                  var(Var.of_literal("x")),
                   Typ.(
                     parens(
                       prod_entries([
@@ -397,7 +397,7 @@ let tests = (
                   ),
                 1,
               ),
-              var("x"),
+              var(Var.of_literal("x")),
             )
           )
         ),
@@ -671,7 +671,7 @@ let tests = (
                 asc(
                   var(
                     ~ann=Some(Warnings([Pat(UnusedVar("extra_label"))])),
-                    "extra_label",
+                    Var.of_literal("extra_label"),
                   ),
                   Typ.(
                     parens(
@@ -930,7 +930,7 @@ let tests = (
                         LabelName.of_literal("a"),
                         var(
                           ~ann=Some(Warnings([Pat(UnusedVar("a"))])),
-                          "a",
+                          Var.of_literal("a"),
                         ),
                       ),
                       labeled(
@@ -938,7 +938,7 @@ let tests = (
                         LabelName.of_literal("a"),
                         var(
                           ~ann=Some(Warnings([Pat(UnusedVar("b"))])),
-                          "b",
+                          Var.of_literal("b"),
                         ),
                       ),
                     ]),

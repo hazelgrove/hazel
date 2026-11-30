@@ -11,7 +11,7 @@ let tests = (
       evaluation_test(
         "float_of_int(1)",
         float(1.0),
-        ap(Forward, var("float_of_int"), int(1)),
+        ap(Forward, var(Var.of_literal("float_of_int")), int(1)),
       )
     ),
     test_case("Multi-arg builtin with ascription", `Quick, () =>

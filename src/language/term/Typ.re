@@ -637,11 +637,9 @@ let sig_let_field = (pat: Pat.t): option((LabelName.t, option(t))) => {
     | Asc(_) => None
     };
   switch (Pat.strip_wrappers(pat).term) {
-  | Var(name) => LabelName.of_string(name) |> Option.map(~f=l => (l, None))
+  | Var(name) => Some((LabelName.of_var(name), None))
   | Asc(p, typ) =>
-    var_of(p)
-    |> Option.bind(~f=LabelName.of_string)
-    |> Option.map(~f=l => (l, Some(typ)))
+    var_of(p) |> Option.map(~f=x => (LabelName.of_var(x), Some(typ)))
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -1413,11 +1411,11 @@ let rec pretty_print = (ty: t): string =>
         "let "
         ++ (
           switch (IdTagged.term_of(p)) {
-          | Var(x) => x
+          | Var(x) => Var.to_string(x)
           | Asc(p', t) =>
             (
               switch (IdTagged.term_of(p')) {
-              | Var(x) => x
+              | Var(x) => Var.to_string(x)
               | _ => "?"
               }
             )

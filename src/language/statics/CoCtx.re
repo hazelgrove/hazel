@@ -44,7 +44,10 @@ let mk = (ctx_before: Ctx.t, ctx_after, co_ctx: t): t => {
   let added_bindings = Ctx.added_bindings(ctx_after, ctx_before);
   VarMap.filter(
     ((name, _)) =>
-      switch (Ctx.lookup_var(added_bindings, name)) {
+      switch (
+        Var.of_string(name)
+        |> Option.bind(~f=Ctx.lookup_var(added_bindings))
+      ) {
       | None => true
       | Some(_) => false
       },
@@ -101,7 +104,7 @@ let contains_hole = (co_ctx: t): bool =>
   Option.is_some(VarMap.lookup(co_ctx, "$hole"));
 
 let has_any = (co_ctx: t, vs: list(Var.t)): bool => {
-  List.exists(~f=v => VarMap.contains(co_ctx, v), vs);
+  List.exists(~f=v => VarMap.contains(co_ctx, Var.to_string(v)), vs);
 };
 
 let of_bindings = (bindings: Binding.s): t =>
@@ -109,7 +112,7 @@ let of_bindings = (bindings: Binding.s): t =>
     ~f=
       (b: Binding.t) =>
         (
-          b.name,
+          Var.to_string(b.name),
           [
             {
               id: b.id,

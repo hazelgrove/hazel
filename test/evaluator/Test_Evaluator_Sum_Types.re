@@ -303,7 +303,7 @@ let tests = (
                 ),
               )
             ),
-            var("a"),
+            var(Var.of_literal("a")),
             int(0),
           ),
           elaborate(parse_exp("type x = + A(Float) in let A = a in 0")),

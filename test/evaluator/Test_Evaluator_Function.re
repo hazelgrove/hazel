@@ -15,7 +15,7 @@ let fn_names = (d: Language.Exp.t): list(option(string)) => {
           switch (e.term) {
           | Fun(_, _, _, n)
           | TypFun(_, _, n) =>
-            names := [Option.map(n, ~f=Language.FnName.to_string), ...names^]
+            names := [Option.map(n, ~f=FnName.to_string), ...names^]
           | _ => ()
           };
           continue(e);
@@ -45,7 +45,7 @@ let tests = (
         ap(
           Forward,
           deferred_ap(
-            var("string_sub"),
+            var(Var.of_literal("string_sub")),
             [string("hello"), int(1), deferral(InAp)],
           ),
           int(2),
@@ -101,15 +101,15 @@ let tests = (
         {|let u = 5 in let f = fun () -> u in let u = 3 in f()|},
         int(5),
         let_(
-          Pat.(var("u")),
+          Pat.(var(Var.of_literal("u"))),
           int(5),
           let_(
-            Pat.(var("f")),
-            fun_(Pat.(tuple([])), var("u"), None, None),
+            Pat.(var(Var.of_literal("f"))),
+            fun_(Pat.(tuple([])), var(Var.of_literal("u")), None, None),
             let_(
-              Pat.(var("u")),
+              Pat.(var(Var.of_literal("u"))),
               int(3),
-              ap(Forward, var("f"), tuple([])),
+              ap(Forward, var(Var.of_literal("f")), tuple([])),
             ),
           ),
         ),
@@ -118,8 +118,17 @@ let tests = (
     test_case("Unbound lookup", `Quick, () =>
       evaluation_test(
         "(fun x -> x)(x)",
-        var("x"),
-        ap(Forward, fun_(Pat.(var("x")), var("x"), None, None), var("x")),
+        var(Var.of_literal("x")),
+        ap(
+          Forward,
+          fun_(
+            Pat.(var(Var.of_literal("x"))),
+            var(Var.of_literal("x")),
+            None,
+            None,
+          ),
+          var(Var.of_literal("x")),
+        ),
       )
     ),
     test_case(
@@ -135,8 +144,13 @@ let tests = (
               typ_fun(
                 TPat.(var(TypVar.of_literal("T"))),
                 fun_(
-                  Pat.(asc(var("x"), Typ.var(TypVar.of_literal("T")))),
-                  var("x"),
+                  Pat.(
+                    asc(
+                      var(Var.of_literal("x")),
+                      Typ.var(TypVar.of_literal("T")),
+                    )
+                  ),
+                  var(Var.of_literal("x")),
                   None,
                   None,
                 ),
@@ -198,7 +212,12 @@ Ok(Lam("yo", Var("yo"))))|},
         ap(
           Forward,
           deferred_ap(
-            fun_(Pat.(var("f")), var("f"), None, None),
+            fun_(
+              Pat.(var(Var.of_literal("f"))),
+              var(Var.of_literal("f")),
+              None,
+              None,
+            ),
             [deferral(InAp)],
           ),
           int(42),
@@ -232,8 +251,15 @@ Ok(Lam("yo", Var("yo"))))|},
         [Some("f@<Int>")],
         fn_names(
           DHExp.assign_name_if_none(
-            parens(fun_(Pat.var("x"), var("x"), None, None)),
-            Some(Language.FnName.Named("f@<Int>")),
+            parens(
+              fun_(
+                Pat.var(Var.of_literal("x")),
+                var(Var.of_literal("x")),
+                None,
+                None,
+              ),
+            ),
+            Some(FnName.Instantiated(Named(Var.of_literal("f")), "Int")),
           ),
         ),
       )

@@ -1017,7 +1017,11 @@ let decide =
         | Var(var) =>
           leveled(
             ~fallback=basic,
-            FunctionExp.functions_var(~pat_id, ~body_id, ~name=var),
+            FunctionExp.functions_var(
+              ~pat_id,
+              ~body_id,
+              ~name=Var.to_string(var),
+            ),
           )
         | Tuple([Labeled(_, l, p)]) =>
           let group =
@@ -1132,7 +1136,7 @@ let decide =
           | _ => basic(TupleExp.tuples(~n))
           };
         }
-      | Var(n) => get_message(TerminalExp.var_exps(n))
+      | Var(n) => get_message(TerminalExp.var_exps(Var.to_string(n)))
       | Let(pat, def, body) =>
         let pat = bypass_parens_and_annot_pat(pat);
         let pat_id = IdTagged.rep_id(pat);
@@ -1212,7 +1216,12 @@ let decide =
         | Var(var) =>
           leveled(
             ~fallback=basic,
-            LetExp.lets_var(~def_id, ~pat_id, ~name=var, ~body_id),
+            LetExp.lets_var(
+              ~def_id,
+              ~pat_id,
+              ~name=Var.to_string(var),
+              ~body_id,
+            ),
           )
         | Tuple(entries) =>
           let elements = List.map(~f=TupleEntry.value, entries);
@@ -1537,7 +1546,7 @@ let decide =
         );
       | _ => basic(ListPat.cons(~hd_id, ~tl_id))
       };
-    | Var(v) => get_message(TerminalPat.var(v))
+    | Var(v) => get_message(TerminalPat.var(Var.to_string(v)))
     | Label(name) =>
       get_message(LabelTerm.labels(LabelName.to_string(name)))
     | Tuple(entries) =>

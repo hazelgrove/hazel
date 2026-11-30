@@ -272,8 +272,10 @@ let replace_first_u_plus_one = (exp: Exp.t): Exp.t => {
       switch (e.term) {
       | BinOp(Operators.Int(Operators.Plus), lhs, rhs) =>
         switch (lhs.term, rhs.term) {
-        | (Var("u"), Atom(Int(n)))
-            when String.equal(Bigint.to_string(n), "1") =>
+        | (Var(u), Atom(Int(n)))
+            when
+              String.equal(Var.to_string(u), "u")
+              && String.equal(Bigint.to_string(n), "1") =>
           changed := true;
           lhs;
         | _ => continue(e)
@@ -1449,7 +1451,8 @@ let test_outer_edit_does_not_dirty_inner_shadowed_use = () => {
     let found = ref(None);
     let f_exp = (continue, e: Exp.t): Exp.t => {
       switch (e.term) {
-      | Var("x") => found := Some(Exp.rep_id(e))
+      | Var(x) when String.equal(Var.to_string(x), "x") =>
+        found := Some(Exp.rep_id(e))
       | _ => ()
       };
       continue(e);
@@ -1528,8 +1531,10 @@ let test_let_rhs_becomes_hole_invalidates_body = () => {
       switch (e.term) {
       | BinOp(_, lhs, rhs) =>
         switch (lhs.term, rhs.term) {
-        | (Var("x"), Atom(Int(n)))
-            when String.equal(Bigint.to_string(n), "1") =>
+        | (Var(x), Atom(Int(n)))
+            when
+              String.equal(Var.to_string(x), "x")
+              && String.equal(Bigint.to_string(n), "1") =>
           found := Some(Exp.rep_id(e))
         | _ => ()
         }
@@ -1582,7 +1587,7 @@ let test_swap_counterexample = () => {
 
 let test_reuse_provenance_distinguishes_pattern_shapes = () => {
   let source_id = Id.mk();
-  let x = () => Pat.fresh(Var("x"));
+  let x = () => Pat.fresh(Var(Var.of_literal("x")));
   let provenance = pat =>
     IncrEval.pat_provenance(~source_id, ~flag=IncrEval.Clean, pat);
   let direct = provenance(x());

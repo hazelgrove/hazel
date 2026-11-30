@@ -125,11 +125,11 @@ let get_id: entry => Id.t =
   | TVarEntry({id, _}) => id
   | LivelitEntry({name, _}) => Id.mk_str(LivelitName.to_string(name));
 
-let lookup_var = (ctx: t, name: string): option(var_entry) =>
+let lookup_var = (ctx: t, name: Var.t): option(var_entry) =>
   List.find_map(
     ~f=
       fun
-      | VarEntry(v) when String.equal(v.name, name) => Some(v)
+      | VarEntry(v) when Var.equal(v.name, name) => Some(v)
       | _ => None,
     ctx.entries,
   );
@@ -148,8 +148,10 @@ let newest_var_or_ctr =
   List.find_map(
     ~f=
       fun
-      | VarEntry(v) when String.equal(v.name, name) => Some(`Var(v))
-      | ConstructorEntry(c) when String.equal((c.name :> string), name) =>
+      | VarEntry(v) when String.equal(Var.to_string(v.name), name) =>
+        Some(`Var(v))
+      | ConstructorEntry(c)
+          when String.equal(Constructor.to_string(c.name), name) =>
         Some(`Ctr(c))
       | _ => None,
     ctx.entries,
@@ -263,7 +265,8 @@ let added_bindings = (ctx_after: t, ctx_before: t): t => {
   };
 };
 
-module VarSet = Stdlib.Set.Make(Var);
+/* Names of every kind, as written */
+module NameSet = Stdlib.Set.Make(String);
 
 /* Removes shadowed variables from the context */
 let filter_shadowed = (ctx: t): t => {
@@ -275,27 +278,28 @@ let filter_shadowed = (ctx: t): t => {
            ((ctx, term_set, typ_set), entry) => {
              switch (entry) {
              | VarEntry({name, _}) =>
-               VarSet.mem(name, term_set)
+               let name = Var.to_string(name);
+               NameSet.mem(name, term_set)
                  ? (ctx, term_set, typ_set)
-                 : ([entry, ...ctx], VarSet.add(name, term_set), typ_set)
+                 : ([entry, ...ctx], NameSet.add(name, term_set), typ_set);
              | ConstructorEntry({name, _}) =>
                let name = Constructor.to_string(name);
-               VarSet.mem(name, term_set)
+               NameSet.mem(name, term_set)
                  ? (ctx, term_set, typ_set)
-                 : ([entry, ...ctx], VarSet.add(name, term_set), typ_set);
+                 : ([entry, ...ctx], NameSet.add(name, term_set), typ_set);
              | TVarEntry({name, _}) =>
                let name = TypVar.to_string(name);
-               VarSet.mem(name, typ_set)
+               NameSet.mem(name, typ_set)
                  ? (ctx, term_set, typ_set)
-                 : ([entry, ...ctx], term_set, VarSet.add(name, typ_set));
+                 : ([entry, ...ctx], term_set, NameSet.add(name, typ_set));
              | LivelitEntry({name, _}) =>
                let name = LivelitName.to_string(name);
-               VarSet.mem(name, term_set)
+               NameSet.mem(name, term_set)
                  ? (ctx, term_set, typ_set)
-                 : ([entry, ...ctx], VarSet.add(name, term_set), typ_set);
+                 : ([entry, ...ctx], NameSet.add(name, term_set), typ_set);
              }
            },
-         ~init=([], VarSet.empty, VarSet.empty),
+         ~init=([], NameSet.empty, NameSet.empty),
        )
     |> (((ctx, _, _)) => List.rev(ctx)),
 };
@@ -309,7 +313,8 @@ let filter_stepper_filter_variables = (ctx: t): t => {
            (ctx, entry) => {
              switch (entry) {
              | VarEntry({name, _}) =>
-               String.is_prefix(name, ~prefix="$") ? ctx : [entry, ...ctx]
+               String.is_prefix(Var.to_string(name), ~prefix="$")
+                 ? ctx : [entry, ...ctx]
              /* A livelit's name never begins with `$` */
              | LivelitEntry(_) => [entry, ...ctx]
              | TVarEntry({name, _}) =>

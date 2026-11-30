@@ -11,6 +11,6 @@ type t =
 
 let rec to_string: t => string =
   fun
-  | Named(x) => x
-  | Recursive(x) => x ++ "+"
+  | Named(x) => Var.to_string(x)
+  | Recursive(x) => Var.to_string(x) ++ "+"
   | Instantiated(f, ty) => to_string(f) ++ "@<" ++ ty ++ ">";

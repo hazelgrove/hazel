@@ -28,7 +28,7 @@ let extend = (type a, ~id=Id.mk(), env: t(a), (v: Var.t, x: a)): t(a) => {
     prev_env: env,
     cached_search_tree:
       Maps.StringMap.add(
-        v,
+        Var.to_string(v),
         x,
         switch (env) {
         | Empty => Maps.StringMap.empty
@@ -127,7 +127,7 @@ let lookup = (env: t('a), v: Var.t): option('a) => {
   switch (env) {
   | Empty => None
   | E({cached_search_tree, _}) =>
-    Maps.StringMap.find_opt(v, cached_search_tree)
+    Maps.StringMap.find_opt(Var.to_string(v), cached_search_tree)
   };
 };
 

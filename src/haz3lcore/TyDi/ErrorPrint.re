@@ -89,7 +89,9 @@ let drv_error: DrvInfo.error => string =
 let exp_mark_to_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   let common_from_core = () => core_mark_string(ctx, ana, m);
   switch (m) {
-  | Free(name) => "Variable " ++ name ++ " is not bound"
+  | Free(name) => "Variable " ++ Var.to_string(name) ++ " is not bound"
+  | FreeLivelit(name) =>
+    "Livelit ^" ++ LivelitName.to_string(name) ++ " is not defined"
   | InexhaustiveMatch(_) => "Match is not exhaustive"
   | IsDeferral(InAp) => "(internal)"
   | IsDeferral(_) => "Unused deferral"

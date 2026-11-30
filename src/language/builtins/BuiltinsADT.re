@@ -102,7 +102,7 @@ module Option = {
                | None => None
                | Some(x) => Some(f(x))
              end|},
-      name: "option_map",
+      name: Var.of_literal("option_map"),
       arg:
         Prod([
           Unlabeled(t),
@@ -113,21 +113,32 @@ module Option = {
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("option_map"),
+              Pat.var(Var.of_literal("option_map")),
               fun_(
-                Pat.tuple([Pat.var("opt"), Pat.var("f")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("opt")),
+                  Pat.var(Var.of_literal("f")),
+                ]),
                 match(
-                  var("opt"),
+                  var(Var.of_literal("opt")),
                   [
                     (pat_none, none),
                     (
-                      Pat.ap(pat_some, Pat.var("x")),
-                      ap(Forward, some, ap(Forward, var("f"), var("x"))),
+                      Pat.ap(pat_some, Pat.var(Var.of_literal("x"))),
+                      ap(
+                        Forward,
+                        some,
+                        ap(
+                          Forward,
+                          var(Var.of_literal("f")),
+                          var(Var.of_literal("x")),
+                        ),
+                      ),
                     ),
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("option_map")),
+                Some(FnName.Recursive(Var.of_literal("option_map"))),
               ),
               None,
             )
@@ -140,7 +151,7 @@ module Option = {
                | None => None
                | Some x => f(x)
              end|},
-      name: "option_bind",
+      name: Var.of_literal("option_bind"),
       arg:
         Prod([
           Unlabeled(t),
@@ -151,21 +162,28 @@ module Option = {
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("option_bind"),
+              Pat.var(Var.of_literal("option_bind")),
               fun_(
-                Pat.tuple([Pat.var("opt"), Pat.var("f")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("opt")),
+                  Pat.var(Var.of_literal("f")),
+                ]),
                 match(
-                  var("opt"),
+                  var(Var.of_literal("opt")),
                   [
                     (pat_none, none),
                     (
-                      Pat.ap(pat_some, Pat.var("x")),
-                      ap(Forward, var("f"), var("x")),
+                      Pat.ap(pat_some, Pat.var(Var.of_literal("x"))),
+                      ap(
+                        Forward,
+                        var(Var.of_literal("f")),
+                        var(Var.of_literal("x")),
+                      ),
                     ),
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("option_bind")),
+                Some(FnName.Recursive(Var.of_literal("option_bind"))),
               ),
               None,
             )
@@ -174,7 +192,7 @@ module Option = {
       },
     },
     {
-      name: "option_to_list",
+      name: Var.of_literal("option_to_list"),
       arg: t.term,
       ret: List(unknown(Internal)),
       str: {|fix option_to_list -> fun opt -> case opt
@@ -185,21 +203,21 @@ module Option = {
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("option_to_list"),
+              Pat.var(Var.of_literal("option_to_list")),
               fun_(
-                Pat.var("opt"),
+                Pat.var(Var.of_literal("opt")),
                 match(
-                  var("opt"),
+                  var(Var.of_literal("opt")),
                   [
                     (pat_none, list_lit([])),
                     (
-                      Pat.ap(pat_some, Pat.var("x")),
-                      list_lit([var("x")]),
+                      Pat.ap(pat_some, Pat.var(Var.of_literal("x"))),
+                      list_lit([var(Var.of_literal("x"))]),
                     ),
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("option_to_list")),
+                Some(FnName.Recursive(Var.of_literal("option_to_list"))),
               ),
               None,
             )
@@ -833,7 +851,7 @@ let of_atom_compare =
     : BuiltinsUtil.fn => {
   let ty = Typ.fresh_atom(Atom.cls_of_kind(kind));
   BuiltinsUtil.{
-    name,
+    name: Var.of_literal(name),
     arg: Prod([Unlabeled(ty), Unlabeled(ty)]),
     ret: Ord.t.term,
     imp:
@@ -856,7 +874,7 @@ let of_atom_compare =
  * comparator without a second pass to reverse the list. */
 let invert_ord: BuiltinsUtil.fn =
   BuiltinsUtil.{
-    name: "invert_ord",
+    name: Var.of_literal("invert_ord"),
     arg: Ord.t.term,
     ret: Ord.t.term,
     imp: d =>

@@ -25,8 +25,8 @@ module M =
     | TPat(tpat_t('a))
   and exp_term('a) =
     | Hole(type_hole('a))
-    | Quote(Var.t)
-    | Var(Var.t) // Prop / Exp
+    | Quote(string)
+    | Var(string) // Prop / Exp
     | Parens(exp_t('a)) // Jdmt / Ctxt / Prop / Exp
     | Tuple(list(exp_t('a))) // [invalid]
     // Jdmt
@@ -75,8 +75,8 @@ module M =
   and exp_t('a) = W.t(exp_term('a), 'a)
   and pat_term('a) =
     | Hole(type_hole('a))
-    | Quote(Var.t)
-    | Var(Var.t)
+    | Quote(string)
+    | Var(string)
     | Parens(pat_t('a))
     | Cast(pat_t('a), typ_t('a))
     | InjL(pat_t('a))
@@ -85,8 +85,8 @@ module M =
   and pat_t('a) = W.t(pat_term('a), 'a)
   and typ_term('a) =
     | Hole(type_hole('a))
-    | Quote(Var.t)
-    | Var(Var.t)
+    | Quote(string)
+    | Var(string)
     | Parens(typ_t('a))
     | Num
     | Bool
@@ -99,8 +99,8 @@ module M =
   and typ_t('a) = W.t(typ_term('a), 'a)
   and tpat_term('a) =
     | Hole(type_hole('a))
-    | Quote(Var.t)
-    | Var(Var.t)
+    | Quote(string)
+    | Var(string)
   and tpat_t('a) = W.t(tpat_term('a), 'a)
   and type_hole('a) =
     | AbbrNotVar

@@ -13,8 +13,13 @@ let tests = (
       "substitute variable with integer",
       `Quick,
       () => {
-        let env = Environment.of_list([("x", Exp.int(42))]);
-        let expr = Exp.tuple([Exp.var("x"), Exp.var("x")]);
+        let env =
+          Environment.of_list([(Var.of_literal("x"), Exp.int(42))]);
+        let expr =
+          Exp.tuple([
+            Exp.var(Var.of_literal("x")),
+            Exp.var(Var.of_literal("x")),
+          ]);
         let result = Substitution.in_exp(env, expr);
         check(
           exp,
@@ -30,10 +35,25 @@ let tests = (
       `Quick,
       () => {
         let env =
-          Environment.of_list([("x", Exp.var("x")), ("y", Exp.var("x"))]);
-        let expr = Exp.fun_(Pat.var("x"), Exp.var("y"), None, None);
+          Environment.of_list([
+            (Var.of_literal("x"), Exp.var(Var.of_literal("x"))),
+            (Var.of_literal("y"), Exp.var(Var.of_literal("x"))),
+          ]);
+        let expr =
+          Exp.fun_(
+            Pat.var(Var.of_literal("x")),
+            Exp.var(Var.of_literal("y")),
+            None,
+            None,
+          );
         let result = Substitution.in_exp(env, expr);
-        let expected = Exp.fun_(Pat.var("x'"), Exp.var("x"), None, None);
+        let expected =
+          Exp.fun_(
+            Pat.var(Var.of_literal("x'")),
+            Exp.var(Var.of_literal("x")),
+            None,
+            None,
+          );
         check(exp, "x -> x in fn x. x", expected, result);
       },
     ),
@@ -43,19 +63,25 @@ let tests = (
       `Quick,
       () => {
         let env =
-          Environment.of_list([("x", Exp.int(1)), ("y", Exp.int(2))]);
+          Environment.of_list([
+            (Var.of_literal("x"), Exp.int(1)),
+            (Var.of_literal("y"), Exp.int(2)),
+          ]);
         let expr =
           Exp.let_(
-            Pat.var("x"),
+            Pat.var(Var.of_literal("x")),
             Exp.int(3),
-            Exp.tuple([Exp.var("x"), Exp.var("y")]),
+            Exp.tuple([
+              Exp.var(Var.of_literal("x")),
+              Exp.var(Var.of_literal("y")),
+            ]),
           );
         let result = Substitution.in_exp(env, expr);
         let expected =
           Exp.let_(
-            Pat.var("x"),
+            Pat.var(Var.of_literal("x")),
             Exp.int(3),
-            Exp.tuple([Exp.var("x"), Exp.int(2)]),
+            Exp.tuple([Exp.var(Var.of_literal("x")), Exp.int(2)]),
           );
         check(exp, "x -> 1, y -> 2 in let x = 3 in (x, y)", expected, result);
       },
@@ -66,10 +92,23 @@ let tests = (
       `Quick,
       () => {
         let env =
-          Environment.of_list([("f", Exp.var("g")), ("g", Exp.var("h"))]);
-        let expr = Exp.fix_f(Pat.var("f"), Exp.var("f"), None);
+          Environment.of_list([
+            (Var.of_literal("f"), Exp.var(Var.of_literal("g"))),
+            (Var.of_literal("g"), Exp.var(Var.of_literal("h"))),
+          ]);
+        let expr =
+          Exp.fix_f(
+            Pat.var(Var.of_literal("f")),
+            Exp.var(Var.of_literal("f")),
+            None,
+          );
         let result = Substitution.in_exp(env, expr);
-        let expected = Exp.fix_f(Pat.var("f"), Exp.var("f"), None);
+        let expected =
+          Exp.fix_f(
+            Pat.var(Var.of_literal("f")),
+            Exp.var(Var.of_literal("f")),
+            None,
+          );
         check(exp, "f -> g, g -> h in fix f. f", expected, result);
       },
     ),
@@ -82,19 +121,19 @@ let tests = (
       "a let's definition sees the outer binding",
       `Quick,
       () => {
-        let env = Environment.of_list([("x", Exp.int(1))]);
+        let env = Environment.of_list([(Var.of_literal("x"), Exp.int(1))]);
         let expr =
           Exp.let_(
-            Pat.var("x"),
-            Exp.tuple([Exp.var("x"), Exp.int(2)]),
-            Exp.var("x"),
+            Pat.var(Var.of_literal("x")),
+            Exp.tuple([Exp.var(Var.of_literal("x")), Exp.int(2)]),
+            Exp.var(Var.of_literal("x")),
           );
         let result = Substitution.in_exp(env, expr);
         let expected =
           Exp.let_(
-            Pat.var("x"),
+            Pat.var(Var.of_literal("x")),
             Exp.tuple([Exp.int(1), Exp.int(2)]),
-            Exp.var("x"),
+            Exp.var(Var.of_literal("x")),
           );
         check(exp, "x -> 1 in let x = (x, 2) in x", expected, result);
       },

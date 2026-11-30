@@ -253,7 +253,7 @@ let get_duplicate_bindings = (pat: t) => {
   List.filter(
     ~f=
       binding => {
-        List.length(List.filter(~f=x => String.equal(x, binding), bindings))
+        List.length(List.filter(~f=x => Var.equal(x, binding), bindings))
         > 1
       },
     bindings,

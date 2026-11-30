@@ -234,7 +234,7 @@ let get_refs_to = (curr: Info.t, info_map: Id.Map.t(Info.t)): CoCtx.t => {
 
 let rec var_names_of_pat = (pat: Pat.t): list(string) => {
   switch (pat.term) {
-  | Var(name) => [name]
+  | Var(name) => [Var.to_string(name)]
   | Ap(pat1, pat2)
   | Cons(pat1, pat2) => var_names_of_pat(pat1) @ var_names_of_pat(pat2)
   | Parens(pat)
@@ -303,7 +303,7 @@ let get_refs_to_after_pattern_edit =
       switch (FunctionSugar.detect(p)) {
       | Some((f_name, _, _)) =>
         switch (Pat.term_of(f_name)) {
-        | Var(n) => Some(n)
+        | Var(n) => Some(Var.to_string(n))
         | _ => None
         }
       | None => None
@@ -365,12 +365,12 @@ let name_occurs_within =
         switch (info) {
         | InfoExp({user_term, _}) =>
           switch (Exp.term_of(user_term)) {
-          | Var(n) => String.equal(n, name)
+          | Var(n) => String.equal(Var.to_string(n), name)
           | _ => false
           }
         | InfoPat({user_term, _}) =>
           switch (Pat.term_of(user_term)) {
-          | Var(n) => String.equal(n, name)
+          | Var(n) => String.equal(Var.to_string(n), name)
           | _ => false
           }
         | _ => false

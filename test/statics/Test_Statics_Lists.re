@@ -31,7 +31,11 @@ let tests = (
         "a @ a",
         list(unknown(Internal)),
         FIError.Exp.(
-          let a = var(~ann=Some(Marks([Free("a")])), "a");
+          let a =
+            var(
+              ~ann=Some(Marks([Free(Language.Var.of_literal("a"))])),
+              Language.Var.of_literal("a"),
+            );
           list_concat(a, a)
         ),
       )

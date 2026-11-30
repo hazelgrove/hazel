@@ -71,7 +71,7 @@ module ToLvsOperation = {
                 ]),
               ),
             Forward,
-            var("to_lvs"),
+            var(Language.Var.of_literal("to_lvs")),
             tuple([int(1), int(2)]),
           )
         ),
@@ -115,7 +115,7 @@ module ToLvsOperation = {
                 ]),
               ),
             Forward,
-            var("to_lvs"),
+            var(Language.Var.of_literal("to_lvs")),
             int(1),
           )
         ),
@@ -134,7 +134,9 @@ module ToLvsOperation = {
             ),
           ]),
         ),
-        FIError.Exp.(ap(Forward, var("to_lvs"), empty_hole())),
+        FIError.Exp.(
+          ap(Forward, var(Language.Var.of_literal("to_lvs")), empty_hole())
+        ),
       )
     ),
     test_case(
@@ -150,7 +152,7 @@ module ToLvsOperation = {
         FIError.Exp.(
           ap(
             Forward,
-            var("to_lvs"),
+            var(Language.Var.of_literal("to_lvs")),
             tuple_entries([
               Unlabeled(empty_hole()),
               labeled(Language.LabelName.of_literal("b"), int(2)),
@@ -171,7 +173,7 @@ module ToLvsOperation = {
         FIError.Exp.(
           ap(
             Forward,
-            var("to_lvs"),
+            var(Language.Var.of_literal("to_lvs")),
             tuple_entries([
               labeled'(FIError.Label.empty_hole(), int(1)),
               labeled(Language.LabelName.of_literal("b"), int(2)),
@@ -193,7 +195,7 @@ module ProjectLabels = {
         FIError.Exp.(
           ap(
             Forward,
-            var("project_labels"),
+            var(Language.Var.of_literal("project_labels")),
             tuple([
               tuple_entries([
                 labeled(Language.LabelName.of_literal("a"), int(1)),
@@ -220,7 +222,7 @@ module ProjectLabels = {
         FIError.Exp.(
           ap(
             Forward,
-            var("project_labels"),
+            var(Language.Var.of_literal("project_labels")),
             tuple([
               tuple_entries([
                 labeled(Language.LabelName.of_literal("a"), int(1)),
@@ -247,7 +249,7 @@ module ProjectLabels = {
         FIError.Exp.(
           ap(
             Forward,
-            var("project_labels"),
+            var(Language.Var.of_literal("project_labels")),
             tuple([
               tuple_entries([
                 labeled(Language.LabelName.of_literal("a"), int(1)),
@@ -285,7 +287,7 @@ module ProjectLabels = {
         FIError.Exp.(
           ap(
             Forward,
-            var("project_labels"),
+            var(Language.Var.of_literal("project_labels")),
             tuple([
               int(
                 ~ann=Some(Marks([BuiltinError(ArgumentMustBeTuple)])),
@@ -307,7 +309,7 @@ module ProjectLabels = {
           ap(
             ~ann=Some(Marks([BuiltinError(AtLeast2Arguments)])),
             Forward,
-            var("project_labels"),
+            var(Language.Var.of_literal("project_labels")),
             parens(tuple([int(1), int(2), int(3)])),
           )
         ),
@@ -321,7 +323,7 @@ module ProjectLabels = {
           ap(
             ~ann=Some(Marks([BuiltinError(AtLeast2Arguments)])),
             Forward,
-            var("project_labels"),
+            var(Language.Var.of_literal("project_labels")),
             int(1),
           )
         ),
@@ -335,7 +337,7 @@ module ProjectLabels = {
           ap(
             ~ann=Some(Marks([BuiltinError(AtLeast2Arguments)])), // Has to be on the ap to show up
             Forward,
-            var("project_labels"),
+            var(Language.Var.of_literal("project_labels")),
             tuple([]),
           )
         ),
@@ -348,7 +350,7 @@ module ProjectLabels = {
         FIError.Exp.(
           ap(
             Forward,
-            var("project_labels"),
+            var(Language.Var.of_literal("project_labels")),
             tuple([
               empty_hole(),
               label_lit(Language.LabelName.of_literal("a")),
@@ -364,7 +366,7 @@ module ProjectLabels = {
         FIError.Exp.(
           ap(
             Forward,
-            var("project_labels"),
+            var(Language.Var.of_literal("project_labels")),
             tuple([
               tuple_entries([
                 labeled'(FIError.Label.empty_hole(), int(1)),
@@ -386,7 +388,7 @@ module ProjectLabels = {
           ap(
             ~ann=Some(Marks([BuiltinError(AtLeast2Arguments)])),
             Forward,
-            var("project_labels"),
+            var(Language.Var.of_literal("project_labels")),
             tuple_entries([
               labeled(Language.LabelName.of_literal("b"), int(3)),
             ]),
@@ -400,7 +402,7 @@ module ProjectLabels = {
         arrow(unknown(Internal), unknown(Internal)),
         FIError.Exp.(
           deferred_ap(
-            var("project_labels"),
+            var(Language.Var.of_literal("project_labels")),
             [
               deferral(InAp),
               label_lit(Language.LabelName.of_literal("a")),
@@ -417,7 +419,7 @@ module ProjectLabels = {
         FIError.Exp.(
           ap(
             Forward,
-            var("project_labels"),
+            var(Language.Var.of_literal("project_labels")),
             tuple([
               tuple_entries([
                 labeled(Language.LabelName.of_literal("a"), int(1)),
@@ -442,7 +444,7 @@ module ProjectLabels = {
         FIError.Exp.(
           deferred_ap(
             ~ann=Some(Marks([BuiltinError(AtLeast2Arguments)])),
-            var("project_labels"),
+            var(Language.Var.of_literal("project_labels")),
             [deferral(InAp)],
           )
         ),
@@ -463,7 +465,7 @@ module SelectLabels = {
         FIError.Exp.(
           ap(
             Forward,
-            var("select_labels"),
+            var(Language.Var.of_literal("select_labels")),
             tuple([
               tuple_entries([
                 labeled(Language.LabelName.of_literal("a"), int(1)),
@@ -488,7 +490,7 @@ module SelectLabels = {
         FIError.Exp.(
           ap(
             Forward,
-            var("select_labels"),
+            var(Language.Var.of_literal("select_labels")),
             tuple([
               tuple_entries([
                 labeled(Language.LabelName.of_literal("a"), int(1)),
@@ -514,7 +516,7 @@ module SelectLabels = {
         FIError.Exp.(
           ap(
             Forward,
-            var("select_labels"),
+            var(Language.Var.of_literal("select_labels")),
             tuple([
               tuple_entries([
                 labeled(Language.LabelName.of_literal("a"), int(1)),
@@ -540,7 +542,7 @@ module SelectLabels = {
         FIError.Exp.(
           ap(
             Forward,
-            var("select_labels"),
+            var(Language.Var.of_literal("select_labels")),
             tuple([
               tuple_entries([
                 labeled(Language.LabelName.of_literal("a"), int(1)),
@@ -562,7 +564,7 @@ module SelectLabels = {
         FIError.Exp.(
           ap(
             Forward,
-            var("select_labels"),
+            var(Language.Var.of_literal("select_labels")),
             tuple([
               tuple_entries([
                 labeled(Language.LabelName.of_literal("a"), int(1)),
@@ -600,7 +602,7 @@ module SelectLabels = {
         FIError.Exp.(
           ap(
             Forward,
-            var("select_labels"),
+            var(Language.Var.of_literal("select_labels")),
             tuple([
               int(
                 ~ann=Some(Marks([BuiltinError(ArgumentMustBeTuple)])),
@@ -621,7 +623,7 @@ module SelectLabels = {
           ap(
             ~ann=Some(Marks([BuiltinError(AtLeast2Arguments)])),
             Forward,
-            var("select_labels"),
+            var(Language.Var.of_literal("select_labels")),
             int(1),
           )
         ),
@@ -635,7 +637,7 @@ module SelectLabels = {
           ap(
             ~ann=Some(Marks([BuiltinError(AtLeast2Arguments)])),
             Forward,
-            var("select_labels"),
+            var(Language.Var.of_literal("select_labels")),
             tuple([]),
           )
         ),
@@ -648,7 +650,7 @@ module SelectLabels = {
         FIError.Exp.(
           ap(
             Forward,
-            var("select_labels"),
+            var(Language.Var.of_literal("select_labels")),
             tuple([
               empty_hole(),
               label_lit(Language.LabelName.of_literal("a")),
@@ -667,7 +669,7 @@ module SelectLabels = {
         FIError.Exp.(
           ap(
             Forward,
-            var("select_labels"),
+            var(Language.Var.of_literal("select_labels")),
             tuple([
               tuple_entries([
                 labeled'(FIError.Label.empty_hole(), int(1)),
@@ -687,7 +689,7 @@ module SelectLabels = {
         arrow(unknown(Internal), unknown(Internal)),
         FIError.Exp.(
           deferred_ap(
-            var("select_labels"),
+            var(Language.Var.of_literal("select_labels")),
             [
               deferral(InAp),
               label_lit(Language.LabelName.of_literal("a")),
@@ -708,7 +710,7 @@ module SelectLabels = {
         FIError.Exp.(
           ap(
             Forward,
-            var("select_labels"),
+            var(Language.Var.of_literal("select_labels")),
             tuple([
               tuple_entries([
                 labeled(Language.LabelName.of_literal("a"), int(1)),
@@ -733,7 +735,7 @@ module SelectLabels = {
         FIError.Exp.(
           deferred_ap(
             ~ann=Some(Marks([BuiltinError(AtLeast2Arguments)])),
-            var("select_labels"),
+            var(Language.Var.of_literal("select_labels")),
             [deferral(InAp)],
           )
         ),
@@ -761,7 +763,7 @@ module GroupByLabel = {
         FIError.Exp.(
           ap(
             Forward,
-            var("group_by_label"),
+            var(Language.Var.of_literal("group_by_label")),
             tuple([
               list_lit([
                 tuple_entries([
@@ -799,7 +801,7 @@ module GroupByLabel = {
         FIError.Exp.(
           ap(
             Forward,
-            var("group_by_label"),
+            var(Language.Var.of_literal("group_by_label")),
             tuple([
               list_lit([
                 tuple_entries([
@@ -826,7 +828,7 @@ module GroupByLabel = {
         FIError.Exp.(
           ap(
             Forward,
-            var("group_by_label"),
+            var(Language.Var.of_literal("group_by_label")),
             tuple([
               list_lit([
                 tuple_entries([
@@ -850,7 +852,7 @@ module GroupByLabel = {
         FIError.Exp.(
           ap(
             Forward,
-            var("group_by_label"),
+            var(Language.Var.of_literal("group_by_label")),
             tuple([
               int(
                 ~ann=
@@ -871,7 +873,7 @@ module GroupByLabel = {
           ap(
             ~ann=Some(Marks([BuiltinError(Exactly2Arguments)])),
             Forward,
-            var("group_by_label"),
+            var(Language.Var.of_literal("group_by_label")),
             tuple([
               list_lit([
                 tuple_entries([
@@ -916,7 +918,7 @@ module GroupByLabel = {
         FIError.Exp.(
           ap(
             Forward,
-            var("group_by_label"),
+            var(Language.Var.of_literal("group_by_label")),
             tuple([
               list_lit([
                 tuple_entries([
@@ -941,7 +943,7 @@ module GroupByLabel = {
         FIError.Exp.(
           ap(
             Forward,
-            var("group_by_label"),
+            var(Language.Var.of_literal("group_by_label")),
             tuple([
               empty_hole(),
               label_lit(Language.LabelName.of_literal("a")),
@@ -958,7 +960,7 @@ module GroupByLabel = {
           Exp.(
             ap(
               Forward,
-              var("group_by_label"),
+              var(Language.Var.of_literal("group_by_label")),
               tuple([
                 list_lit([
                   asc(
@@ -990,7 +992,7 @@ module GroupByLabel = {
           Exp.(
             ap(
               Forward,
-              var("group_by_label"),
+              var(Language.Var.of_literal("group_by_label")),
               tuple([
                 list_lit([
                   tuple_entries([
@@ -1047,7 +1049,7 @@ module GroupByLabel = {
         FIError.Exp.(
           deferred_ap(
             ~ann=Some(Marks([BuiltinError(Exactly2Arguments)])),
-            var("group_by_label"),
+            var(Language.Var.of_literal("group_by_label")),
             [deferral(InAp)],
           )
         ),
@@ -1060,7 +1062,7 @@ module GroupByLabel = {
         FIError.Exp.(
           deferred_ap(
             ~ann=Some(Marks([BuiltinError(Exactly2Arguments)])),
-            var("group_by_label"),
+            var(Language.Var.of_literal("group_by_label")),
             [deferral(InAp), deferral(InAp), deferral(InAp)],
           )
         ),
@@ -1078,7 +1080,7 @@ module OmitLabels = {
         FIError.Exp.(
           ap(
             Forward,
-            var("omit_labels"),
+            var(Language.Var.of_literal("omit_labels")),
             tuple([
               tuple_entries([
                 labeled(Language.LabelName.of_literal("a"), int(1)),
@@ -1099,7 +1101,7 @@ module OmitLabels = {
         FIError.Exp.(
           ap(
             Forward,
-            var("omit_labels"),
+            var(Language.Var.of_literal("omit_labels")),
             tuple([
               tuple_entries([
                 labeled(Language.LabelName.of_literal("a"), int(1)),
@@ -1123,7 +1125,7 @@ module OmitLabels = {
         FIError.Exp.(
           ap(
             Forward,
-            var("omit_labels"),
+            var(Language.Var.of_literal("omit_labels")),
             tuple([
               tuple_entries([
                 labeled(Language.LabelName.of_literal("a"), int(1)),
@@ -1149,7 +1151,7 @@ module OmitLabels = {
         FIError.Exp.(
           ap(
             Forward,
-            var("omit_labels"),
+            var(Language.Var.of_literal("omit_labels")),
             tuple([
               tuple_entries([
                 labeled(Language.LabelName.of_literal("a"), int(1)),
@@ -1187,7 +1189,7 @@ module OmitLabels = {
         FIError.Exp.(
           ap(
             Forward,
-            var("omit_labels"),
+            var(Language.Var.of_literal("omit_labels")),
             tuple([
               tuple_entries([
                 labeled'(FIError.Label.empty_hole(), int(1)),
@@ -1208,7 +1210,7 @@ module OmitLabels = {
         FIError.Exp.(
           ap(
             Forward,
-            var("omit_labels"),
+            var(Language.Var.of_literal("omit_labels")),
             tuple([
               int(
                 ~ann=Some(Marks([BuiltinError(ArgumentMustBeTuple)])),
@@ -1229,7 +1231,7 @@ module OmitLabels = {
           ap(
             ~ann=Some(Marks([BuiltinError(AtLeast2Arguments)])),
             Forward,
-            var("omit_labels"),
+            var(Language.Var.of_literal("omit_labels")),
             int(1),
           )
         ),
@@ -1243,7 +1245,7 @@ module OmitLabels = {
           ap(
             ~ann=Some(Marks([BuiltinError(AtLeast2Arguments)])),
             Forward,
-            var("omit_labels"),
+            var(Language.Var.of_literal("omit_labels")),
             tuple([]),
           )
         ),
@@ -1256,7 +1258,7 @@ module OmitLabels = {
         FIError.Exp.(
           ap(
             Forward,
-            var("omit_labels"),
+            var(Language.Var.of_literal("omit_labels")),
             tuple([
               empty_hole(),
               label_lit(Language.LabelName.of_literal("a")),
@@ -1272,7 +1274,7 @@ module OmitLabels = {
         FIError.Exp.(
           ap(
             Forward,
-            var("omit_labels"),
+            var(Language.Var.of_literal("omit_labels")),
             tuple([
               tuple_entries([
                 Unlabeled(int(1)),
@@ -1296,7 +1298,7 @@ module OmitLabels = {
         arrow(unknown(Internal), unknown(Internal)),
         FIError.Exp.(
           deferred_ap(
-            var("omit_labels"),
+            var(Language.Var.of_literal("omit_labels")),
             [
               deferral(InAp),
               label_lit(Language.LabelName.of_literal("a")),
@@ -1313,7 +1315,7 @@ module OmitLabels = {
         FIError.Exp.(
           ap(
             Forward,
-            var("omit_labels"),
+            var(Language.Var.of_literal("omit_labels")),
             tuple([
               tuple_entries([
                 labeled(Language.LabelName.of_literal("a"), int(1)),
@@ -1338,7 +1340,7 @@ module OmitLabels = {
         FIError.Exp.(
           deferred_ap(
             ~ann=Some(Marks([BuiltinError(AtLeast2Arguments)])),
-            var("omit_labels"),
+            var(Language.Var.of_literal("omit_labels")),
             [deferral(InAp)],
           )
         ),
@@ -1352,7 +1354,7 @@ module OmitLabels = {
           ap(
             ~ann=Some(Marks([BuiltinError(AtLeast2Arguments)])),
             Forward,
-            var("omit_labels"),
+            var(Language.Var.of_literal("omit_labels")),
             tuple([]),
           )
         ),
@@ -1386,7 +1388,11 @@ module OmitAllLabels = {
         "omit_all_labels(1, 2)",
         prod([int(), int()]),
         FIError.Exp.(
-          ap(Forward, var("omit_all_labels"), tuple([int(1), int(2)]))
+          ap(
+            Forward,
+            var(Language.Var.of_literal("omit_all_labels")),
+            tuple([int(1), int(2)]),
+          )
         ),
       )
     ),
@@ -1398,7 +1404,7 @@ module OmitAllLabels = {
           ap(
             ~ann=Some(Marks([BuiltinError(ArgumentMustBeTuple)])),
             Forward,
-            var("omit_all_labels"),
+            var(Language.Var.of_literal("omit_all_labels")),
             int(1),
           )
         ),
@@ -1411,7 +1417,13 @@ module OmitAllLabels = {
       annotated_tree_test(
         "omit_all_labels(?)",
         unknown(Internal),
-        FIError.Exp.(ap(Forward, var("omit_all_labels"), empty_hole())),
+        FIError.Exp.(
+          ap(
+            Forward,
+            var(Language.Var.of_literal("omit_all_labels")),
+            empty_hole(),
+          )
+        ),
       )
     ),
     test_case(
@@ -1422,7 +1434,7 @@ module OmitAllLabels = {
         FIError.Exp.(
           ap(
             Forward,
-            var("omit_all_labels"),
+            var(Language.Var.of_literal("omit_all_labels")),
             tuple_entries([
               labeled'(FIError.Label.empty_hole(), int(1)),
               labeled(Language.LabelName.of_literal("b"), int(2)),

@@ -12,8 +12,14 @@ let tests = (
         let pat =
           Pat.(
             tuple_entries([
-              labeled(LabelName.of_literal("var"), var("a")),
-              labeled(LabelName.of_literal("val"), var("b")),
+              labeled(
+                LabelName.of_literal("var"),
+                var(Var.of_literal("a")),
+              ),
+              labeled(
+                LabelName.of_literal("val"),
+                var(Var.of_literal("b")),
+              ),
             ])
           );
         let expression =
@@ -59,8 +65,8 @@ let tests = (
           testable(PatternMatch.pp_match_result, equal_match_result),
           "Labeled Tuple with casts",
           Matches([
-            ("b", Exp.(bool(true))),
-            ("a", Exp.(string("get_acne"))),
+            (Var.of_literal("b"), Exp.(bool(true))),
+            (Var.of_literal("a"), Exp.(string("get_acne"))),
           ]),
           matches,
         );

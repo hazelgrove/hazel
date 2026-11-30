@@ -18,7 +18,7 @@ type fn = {
 
 [@deriving (show({with_path: false}), sexp)]
 type hazel_fn = {
-  name: string,
+  name: Var.t,
   arg: Typ.term,
   ret: Typ.term,
   str: string,
@@ -68,22 +68,22 @@ let form_of_builtin:
   builtin => option((string, TermBase.Exp.t => option(TermBase.Exp.t))) =
   fun
   | Const(_) => None
-  | Fn({name, imp, _}) => Some((name, imp))
+  | Fn({name, imp, _}) => Some((Var.to_string(name), imp))
   | HazelFn(_) => None;
 
-let imp_of_builtin: builtin => (string, TermBase.Exp.t) =
+let imp_of_builtin: builtin => (Var.t, TermBase.Exp.t) =
   fun
   | Const({name, imp, _}) => (name, imp)
   | HazelFn({name, imp, _}) => (name, imp)
-  | Fn({name, _}) => (name, Fresh.Exp.builtin_fun(name));
+  | Fn({name, _}) => (name, Fresh.Exp.builtin_fun(Var.to_string(name)));
 
 let name_of_builtin: builtin => string =
   fun
   | Const({name, _})
   | Fn({name, _})
-  | HazelFn({name, _}) => name;
+  | HazelFn({name, _}) => Var.to_string(name);
 
-exception BuiltinAlreadyDefined(Var.t);
+exception BuiltinAlreadyDefined(string);
 
 // Like VarMap.extend but it fails if the name is already bound
 let extend = (map: VarMap.t_(builtin), builtin: builtin): VarMap.t_(builtin) => {
@@ -125,6 +125,7 @@ let float_op = (fn, d) => {
 };
 
 let of_atom_builtin = ((name: string, b: Atom.builtin)): builtin => {
+  let name = Var.of_literal(name);
   switch (b) {
   | OneFun(k1, k2, f) =>
     Fn({

@@ -179,7 +179,11 @@ module F = (Stepper: STEPPER) => {
         let (sem_ctx, case_eq_name) =
           switch (case_eq) {
           | Some(case_eq) =>
-            SemanticCtx.add_hypothesis(sem_ctx, "case_eq", case_eq)
+            SemanticCtx.add_hypothesis(
+              sem_ctx,
+              Var.of_literal("case_eq"),
+              case_eq,
+            )
             |> PairUtil.map_snd(Option.some)
           | None => (sem_ctx, None)
           };
@@ -207,7 +211,7 @@ module F = (Stepper: STEPPER) => {
           List.fold_left(
             ~f=
               ((acc, ihs), h) =>
-                SemanticCtx.add_hypothesis(acc, "ih", h)
+                SemanticCtx.add_hypothesis(acc, Var.of_literal("ih"), h)
                 |> PairUtil.map_snd(x => [(x, h), ...ihs]),
             ~init=(sem_ctx, []),
             inductive_hypotheses,

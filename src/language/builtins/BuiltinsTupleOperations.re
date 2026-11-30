@@ -4,7 +4,7 @@ open BuiltinsUtil;
 open Util;
 let builtins: list(BuiltinsUtil.fn) = [
   {
-    name: "group_by_label",
+    name: Var.of_literal("group_by_label"),
     arg:
       Prod([
         Unlabeled(list(unknown(Internal))),
@@ -47,7 +47,7 @@ let builtins: list(BuiltinsUtil.fn) = [
     custom_statics: Some(GroupByLabel),
   },
   {
-    name: "to_lvs",
+    name: Var.of_literal("to_lvs"),
     arg: Unknown(Internal),
     ret:
       List(
@@ -89,7 +89,7 @@ let builtins: list(BuiltinsUtil.fn) = [
     custom_statics: Some(Ctx.ToLvs),
   },
   {
-    name: "from_lvs",
+    name: Var.of_literal("from_lvs"),
     arg:
       List(
         prod_entries([
@@ -140,7 +140,7 @@ let builtins: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: "project_labels",
+    name: Var.of_literal("project_labels"),
     arg: Unknown(Internal),
     ret: Unknown(Internal),
     imp: d => {
@@ -180,7 +180,7 @@ let builtins: list(BuiltinsUtil.fn) = [
     custom_statics: Some(Ctx.ProjectLabels),
   },
   {
-    name: "select_labels",
+    name: Var.of_literal("select_labels"),
     arg: Unknown(Internal),
     ret: Unknown(Internal),
     imp: d => {
@@ -221,7 +221,7 @@ let builtins: list(BuiltinsUtil.fn) = [
     custom_statics: Some(SelectLabels),
   },
   {
-    name: "omit_labels",
+    name: Var.of_literal("omit_labels"),
     arg: Unknown(Internal),
     ret: Unknown(Internal),
     imp: d => {
@@ -270,7 +270,7 @@ let builtins: list(BuiltinsUtil.fn) = [
     custom_statics: Some(OmitLabels),
   },
   {
-    name: "omit_all_labels",
+    name: Var.of_literal("omit_all_labels"),
     arg: Unknown(Internal),
     ret: Unknown(Internal),
     imp: d => {

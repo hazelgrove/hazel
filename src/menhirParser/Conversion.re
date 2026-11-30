@@ -200,7 +200,11 @@ module Operators = {
 /* Convert an indicated Pat to an indicated MPat for module name position */
 let rec mpat_of_pat = (p: IndicatedG.pat): Language.Grammar.mpat_t(bool) => {
   switch (p.term) {
-  | Var(name) => IndicatedG.MPat.var(name)
+  | Var(name) =>
+    switch (Language.Var.of_string(Language.Var.to_string(name))) {
+    | Some(x) => IndicatedG.MPat.var(x)
+    | None => IndicatedG.MPat.invalid(Language.Var.to_string(name))
+    }
   | Asc(inner, typ) => IndicatedG.MPat.asc(mpat_of_pat(inner), typ)
   | Parens(inner) => mpat_of_pat(inner)
   | _ => IndicatedG.MPat.empty_hole()
@@ -219,7 +223,11 @@ module rec Exp: {
     switch (exp) {
     | InvalidExp(s) => invalid(s)
     | Atom(c) => atom(c)
-    | Var(x) => var(x)
+    | Var(x) =>
+      switch (Language.Var.of_string(x)) {
+      | Some(x) => var(x)
+      | None => invalid(x)
+      }
     /* Grammar stores the name caret-less (MakeTerm parity) */
     | LivelitName(l) =>
       let name = String.sub(l, ~pos=1, ~len=String.length(l) - 1);
@@ -274,10 +282,14 @@ module rec Exp: {
     | Fun(p, e, name_opt) =>
       /* A recursive function's name is printed with a trailing + */
       let name =
-        Option.map(name_opt, ~f=name =>
+        Option.bind(name_opt, ~f=name =>
           switch (String.chop_suffix(name, ~suffix="+")) {
-          | Some(x) => Language.FnName.Recursive(x)
-          | None => Named(name)
+          | Some(x) =>
+            Language.Var.of_string(x)
+            |> Option.map(~f=x => Language.FnName.Recursive(x))
+          | None =>
+            Language.Var.of_string(name)
+            |> Option.map(~f=x => Language.FnName.Named(x))
           }
         );
       fun_(Pat.of_menhir_ast(p), of_menhir_ast(e), None, name);
@@ -389,7 +401,7 @@ module rec Exp: {
 
   let rec pat_of_mpat = (mp: Language.Grammar.mpat_t(bool)): AST.pat => {
     switch (mp.term) {
-    | Var(name) => VarPat(name)
+    | Var(name) => VarPat(Language.Var.to_string(name))
     | Asc(inner, typ) => AscPat(pat_of_mpat(inner), Typ.of_core(typ))
     | _ => WildPat
     };
@@ -399,7 +411,7 @@ module rec Exp: {
     switch (exp.term) {
     | Invalid(_) => InvalidExp("Invalid")
     | Atom(c) => Atom(c)
-    | Var(x) => Var(x)
+    | Var(x) => Var(Language.Var.to_string(x))
     | LivelitName(s) => LivelitName("^" ++ Language.LivelitName.to_string(s))
     | Deferral(InAp) => Deferral
     | ListLit(l) => ListExp(List.map(~f=of_core, l))
@@ -723,7 +735,11 @@ and Pat: {
     | InvalidPat(s) => invalid(s)
     | AtomPat(c) => atom(c)
     | AscPat(p, t) => asc(of_menhir_ast(p), Typ.of_menhir_ast(t))
-    | VarPat(x) => var(x)
+    | VarPat(x) =>
+      switch (Language.Var.of_string(x)) {
+      | Some(x) => var(x)
+      | None => invalid(x)
+      }
     | ConstructorPat(x, ty) =>
       switch (Language.Constructor.of_string(x)) {
       | Some(c) =>
@@ -778,7 +794,7 @@ and Pat: {
     switch (pat.term) {
     | Invalid(_) => InvalidPat("Invalid")
     | Atom(c) => AtomPat(c)
-    | Var(x) => VarPat(x)
+    | Var(x) => VarPat(Language.Var.to_string(x))
     | Constructor(x, ty) =>
       ConstructorPat(
         Language.Constructor.to_string(x),

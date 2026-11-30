@@ -9,37 +9,37 @@ open Fresh;
 let numeric_constants =
   Fresh.Exp.[
     {
-      name: "infinity",
+      name: Var.of_literal("infinity"),
       typ: Atom(Float),
       imp: float(Float.infinity),
     },
     {
-      name: "neg_infinity",
+      name: Var.of_literal("neg_infinity"),
       typ: Atom(Float),
       imp: float(Float.neg_infinity),
     },
     {
-      name: "nan",
+      name: Var.of_literal("nan"),
       typ: Atom(Float),
       imp: float(Float.nan),
     },
     {
-      name: "epsilon_float",
+      name: Var.of_literal("epsilon_float"),
       typ: Atom(Float),
       imp: float(Stdlib.epsilon_float),
     },
     {
-      name: "pi",
+      name: Var.of_literal("pi"),
       typ: Atom(Float),
       imp: float(Float.pi),
     },
     {
-      name: "max_sint",
+      name: Var.of_literal("max_sint"),
       typ: Atom(SInt),
       imp: sint(Int.max_value),
     },
     {
-      name: "min_sint",
+      name: Var.of_literal("min_sint"),
       typ: Atom(SInt),
       imp: sint(Int.min_value),
     },
@@ -49,7 +49,7 @@ let misc_fns: list(BuiltinsUtil.fn) = [
   {
     /* Println for probes study */
 
-    name: "print",
+    name: Var.of_literal("print"),
     arg: Unknown(Internal),
     ret: Prod([]),
     imp: _ => Some(Fresh.Exp.tuple([])),
@@ -59,7 +59,7 @@ let misc_fns: list(BuiltinsUtil.fn) = [
 
 let numeric_fns: list(BuiltinsUtil.fn) = [
   {
-    name: "is_finite",
+    name: Var.of_literal("is_finite"),
     arg: Atom(Float),
     ret: Atom(Bool),
     imp: d => {
@@ -69,7 +69,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: "is_infinite",
+    name: Var.of_literal("is_infinite"),
     arg: Atom(Float),
     ret: Atom(Bool),
     imp: d => {
@@ -79,7 +79,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: "is_nan",
+    name: Var.of_literal("is_nan"),
     arg: Atom(Float),
     ret: Atom(Bool),
     imp: d => {
@@ -89,7 +89,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: "abs",
+    name: Var.of_literal("abs"),
     arg: Atom(Int),
     ret: Atom(Int),
     imp: d => {
@@ -99,98 +99,98 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: "abs_float",
+    name: Var.of_literal("abs_float"),
     arg: Atom(Float),
     ret: Atom(Float),
     imp: float_op(Stdlib.abs_float),
     custom_statics: None,
   },
   {
-    name: "ceil",
+    name: Var.of_literal("ceil"),
     arg: Atom(Float),
     ret: Atom(Float),
     imp: float_op(Stdlib.ceil),
     custom_statics: None,
   },
   {
-    name: "floor",
+    name: Var.of_literal("floor"),
     arg: Atom(Float),
     ret: Atom(Float),
     imp: float_op(Stdlib.floor),
     custom_statics: None,
   },
   {
-    name: "exp",
+    name: Var.of_literal("exp"),
     arg: Atom(Float),
     ret: Atom(Float),
     imp: float_op(Stdlib.exp),
     custom_statics: None,
   },
   {
-    name: "log",
+    name: Var.of_literal("log"),
     arg: Atom(Float),
     ret: Atom(Float),
     imp: float_op(Stdlib.log),
     custom_statics: None,
   },
   {
-    name: "log10",
+    name: Var.of_literal("log10"),
     arg: Atom(Float),
     ret: Atom(Float),
     imp: float_op(Stdlib.log10),
     custom_statics: None,
   },
   {
-    name: "sqrt",
+    name: Var.of_literal("sqrt"),
     arg: Atom(Float),
     ret: Atom(Float),
     imp: float_op(Stdlib.sqrt),
     custom_statics: None,
   },
   {
-    name: "sin",
+    name: Var.of_literal("sin"),
     arg: Atom(Float),
     ret: Atom(Float),
     imp: float_op(Stdlib.sin),
     custom_statics: None,
   },
   {
-    name: "cos",
+    name: Var.of_literal("cos"),
     arg: Atom(Float),
     ret: Atom(Float),
     imp: float_op(Stdlib.cos),
     custom_statics: None,
   },
   {
-    name: "tan",
+    name: Var.of_literal("tan"),
     arg: Atom(Float),
     ret: Atom(Float),
     imp: float_op(Stdlib.tan),
     custom_statics: None,
   },
   {
-    name: "asin",
+    name: Var.of_literal("asin"),
     arg: Atom(Float),
     ret: Atom(Float),
     imp: float_op(Stdlib.asin),
     custom_statics: None,
   },
   {
-    name: "acos",
+    name: Var.of_literal("acos"),
     arg: Atom(Float),
     ret: Atom(Float),
     imp: float_op(Stdlib.acos),
     custom_statics: None,
   },
   {
-    name: "atan",
+    name: Var.of_literal("atan"),
     arg: Atom(Float),
     ret: Atom(Float),
     imp: float_op(Stdlib.atan),
     custom_statics: None,
   },
   {
-    name: "monus",
+    name: Var.of_literal("monus"),
     arg: Prod([Unlabeled(nat()), Unlabeled(nat())]),
     ret: Atom(Nat),
     imp:
@@ -206,7 +206,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: "int_mod",
+    name: Var.of_literal("int_mod"),
     arg: Prod([Unlabeled(int()), Unlabeled(int())]),
     ret: Atom(Int),
     imp:
@@ -228,7 +228,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: "sint_mod",
+    name: Var.of_literal("sint_mod"),
     arg: Prod([Unlabeled(sint()), Unlabeled(sint())]),
     ret: Atom(SInt),
     imp:
@@ -250,7 +250,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: "nat_mod",
+    name: Var.of_literal("nat_mod"),
     arg: Prod([Unlabeled(nat()), Unlabeled(nat())]),
     ret: Atom(Nat),
     imp:
@@ -272,7 +272,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: "float_mod",
+    name: Var.of_literal("float_mod"),
     arg: Prod([Unlabeled(float()), Unlabeled(float())]),
     ret: Atom(Float),
     imp:
@@ -295,14 +295,14 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
   },
   {
     /* Rounds half away from zero, matching OCaml's Float.round. */
-    name: "round",
+    name: Var.of_literal("round"),
     arg: Atom(Float),
     ret: Atom(Float),
     imp: float_op(Stdlib.Float.round),
     custom_statics: None,
   },
   {
-    name: "float_min",
+    name: Var.of_literal("float_min"),
     arg: Prod([Unlabeled(float()), Unlabeled(float())]),
     ret: Atom(Float),
     imp:
@@ -314,7 +314,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: "float_max",
+    name: Var.of_literal("float_max"),
     arg: Prod([Unlabeled(float()), Unlabeled(float())]),
     ret: Atom(Float),
     imp:
@@ -328,7 +328,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
   {
     /* clamp(x, lo, hi). Bounds are ordered defensively so a caller passing
        them the wrong way round still gets a value inside the interval. */
-    name: "float_clamp",
+    name: Var.of_literal("float_clamp"),
     arg:
       Prod([Unlabeled(float()), Unlabeled(float()), Unlabeled(float())]),
     ret: Atom(Float),
@@ -346,7 +346,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
 
 let string_fns: list(BuiltinsUtil.fn) = [
   {
-    name: "string_length",
+    name: Var.of_literal("string_length"),
     arg: Atom(String),
     ret: Atom(Int),
     imp: d => {
@@ -356,7 +356,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: "string_trim",
+    name: Var.of_literal("string_trim"),
     arg: Atom(String),
     ret: Atom(String),
     imp: d => {
@@ -366,7 +366,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: "string_escaped",
+    name: Var.of_literal("string_escaped"),
     arg: Atom(String),
     ret: Atom(String),
     imp: d => {
@@ -376,7 +376,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: "string_unescaped",
+    name: Var.of_literal("string_unescaped"),
     arg: Atom(String),
     ret: Atom(String),
     imp: d => {
@@ -386,7 +386,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: "string_uppercase",
+    name: Var.of_literal("string_uppercase"),
     arg: Atom(String),
     ret: Atom(String),
     imp: d => {
@@ -396,7 +396,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: "string_lowercase",
+    name: Var.of_literal("string_lowercase"),
     arg: Atom(String),
     ret: Atom(String),
     imp: d => {
@@ -406,7 +406,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: "string_capitalize",
+    name: Var.of_literal("string_capitalize"),
     arg: Atom(String),
     ret: Atom(String),
     imp: d => {
@@ -416,7 +416,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: "string_uncapitalize",
+    name: Var.of_literal("string_uncapitalize"),
     arg: Atom(String),
     ret: Atom(String),
     imp: d => {
@@ -426,7 +426,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: "string_join",
+    name: Var.of_literal("string_join"),
     arg: Prod([Unlabeled(string()), Unlabeled(list(string()))]),
     ret: Atom(String),
     imp:
@@ -444,7 +444,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: "string_sub",
+    name: Var.of_literal("string_sub"),
     arg: Prod([Unlabeled(string()), Unlabeled(int()), Unlabeled(int())]),
     ret: Atom(String),
     imp:
@@ -472,7 +472,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: "string_split",
+    name: Var.of_literal("string_split"),
     arg: Prod([Unlabeled(string()), Unlabeled(string())]),
     ret: List(string()),
     imp:
@@ -487,7 +487,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: "string_match",
+    name: Var.of_literal("string_match"),
     arg: Prod([Unlabeled(string()), Unlabeled(string())]),
     ret: Atom(Bool),
     imp:
@@ -499,7 +499,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: "string_replace",
+    name: Var.of_literal("string_replace"),
     arg:
       Prod([
         Unlabeled(string()),
@@ -517,7 +517,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: "string_search",
+    name: Var.of_literal("string_search"),
     arg:
       Prod([Unlabeled(string()), Unlabeled(string()), Unlabeled(int())]),
     ret: Atom(Int),
@@ -543,7 +543,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
 
 let pair_fns: list(BuiltinsUtil.fn) = [
   {
-    name: "fst",
+    name: Var.of_literal("fst"),
     arg:
       Prod([Unlabeled(unknown(Internal)), Unlabeled(unknown(Internal))]),
     ret: Unknown(Internal),
@@ -557,7 +557,7 @@ let pair_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: "snd",
+    name: Var.of_literal("snd"),
     arg:
       Prod([Unlabeled(unknown(Internal)), Unlabeled(unknown(Internal))]),
     ret: Unknown(Internal),

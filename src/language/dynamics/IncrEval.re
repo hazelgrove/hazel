@@ -234,7 +234,7 @@ let clean_reuse_map_of_env = (env: Environment.t(Exp.t)): reuse_map =>
        ~f=
          (acc, (name, _)) =>
            Maps.StringMap.add(
-             name,
+             Var.to_string(name),
              {
                source: Id.invalid,
                path: [],
@@ -247,7 +247,7 @@ let clean_reuse_map_of_env = (env: Environment.t(Exp.t)): reuse_map =>
 
 let remove_pat_bindings = (pat: Pat.t, reuse_map: reuse_map): reuse_map =>
   List.fold_left(
-    ~f=(acc, name) => Maps.StringMap.remove(name, acc),
+    ~f=(acc, name) => Maps.StringMap.remove(Var.to_string(name), acc),
     ~init=reuse_map,
     Pat.bound_vars(pat),
   );
@@ -265,7 +265,7 @@ let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
     | Constructor(_) => []
     | Var(name) => [
         (
-          name,
+          Var.to_string(name),
           {
             source: source_id,
             path: List.rev(path),

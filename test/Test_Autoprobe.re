@@ -5,7 +5,6 @@ open Alcotest;
 open Haz3lcore;
 open Language;
 open Action;
-open Poly;
 
 let caret_char = "¦";
 
@@ -310,7 +309,7 @@ let step_into_resolution = (~fn: string, program: string): (string, string) => {
         | (Some(_), _) => acc
         | (None, Info.InfoExp({user_term: {term: Ap(_, fexpr, _), _}, _})) =>
           switch (IdTagged.term_of(fexpr)) {
-          | Var(n) when n == fn =>
+          | Var(n) when String.equal(Var.to_string(n), fn) =>
             switch (Statics.Map.lookup(IdTagged.rep_id(fexpr), info_map)) {
             | Some(ci_var) => Info.get_binding_site(ci_var)
             | None => None

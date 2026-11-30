@@ -40,7 +40,7 @@ let get_fn_info =
           | None => None
           };
         };
-      (Some(name), body_id);
+      (Some(Var.to_string(name)), body_id);
     | Constructor(name, _) =>
       let body_id =
         switch (Statics.Map.lookup(fn_id, info_map)) {
@@ -120,7 +120,12 @@ let get_definition_target =
       let base =
         String.is_suffix(n, ~suffix="+")
           ? String.sub(n, ~pos=0, ~len=String.length(n) - 1) : n;
-      Option.is_some(Environment.lookup(Builtins.env_init, base));
+      Option.is_some(
+        Option.bind(
+          Var.of_string(base),
+          ~f=Language.Environment.lookup(Language.Builtins.env_init),
+        ),
+      );
     | None => false
     };
   if (is_builtin_name) {
@@ -151,7 +156,12 @@ let get_param_target =
       let base =
         String.is_suffix(n, ~suffix="+")
           ? String.sub(n, ~pos=0, ~len=String.length(n) - 1) : n;
-      Option.is_some(Environment.lookup(Builtins.env_init, base));
+      Option.is_some(
+        Option.bind(
+          Var.of_string(base),
+          ~f=Language.Environment.lookup(Language.Builtins.env_init),
+        ),
+      );
     | None => false
     };
   if (is_builtin_name) {

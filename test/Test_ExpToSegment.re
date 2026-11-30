@@ -217,7 +217,7 @@ let tests = (
         let segment =
           exp_to_segment(
             match(
-              var("x"),
+              var(Var.of_literal("x")),
               [
                 (
                   Pat.(constructor(Constructor.of_literal("A"), None)),
@@ -248,7 +248,7 @@ let tests = (
           IdTagged.FreshGrammar.Exp.(
             exp_to_segment(
               deferred_ap(
-                var("string_sub"),
+                var(Var.of_literal("string_sub")),
                 [string("hello"), int(1), deferral(InAp)],
               ),
             )

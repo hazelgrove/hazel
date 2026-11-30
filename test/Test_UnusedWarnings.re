@@ -35,7 +35,7 @@ let theorem_binder = (input, name): Info.pat => {
       (_id, info: Info.t, acc) =>
         switch (info) {
         | InfoPat({user_term: {term: Var(n), _}, _} as p)
-            when String.equal(n, name) =>
+            when String.equal(Var.to_string(n), name) =>
           Some(p)
         | _ => acc
         },
@@ -100,7 +100,7 @@ let tests = (
           bool,
           "t is not in its own co_ctx",
           false,
-          CoCtx.has_any(t.co_ctx, ["t"]),
+          CoCtx.has_any(t.co_ctx, [Var.of_literal("t")]),
         );
       },
     ),

@@ -158,7 +158,7 @@ let build_column_menu =
         |> List.map(~f=((func, to_)) => {
              let display = Atom.show_cls(to_);
              leaf(~tooltip="Convert column values to " ++ display, display, () =>
-               apply([convert_column(h, func)])
+               apply([convert_column(h, Var.of_literal(func))])
              );
            })
       | None => []

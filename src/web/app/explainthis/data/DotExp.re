@@ -15,7 +15,7 @@ let dot_example_2 = {
   message: "Broadcasts the label 'x' across the list of labeled tuples, retrieving [1, 3] in this example.",
 };
 
-let tup = Var("e") |> Exp.fresh;
+let tup = Var(Var.of_literal("e")) |> Exp.fresh;
 let lab: TermBase.Label.t =
   IdTagged.fresh(
     Grammar.Label(LabelName.of_literal("label")): TermBase.Label.term,

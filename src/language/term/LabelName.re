@@ -22,6 +22,8 @@ let of_token = (token: string): option(t) =>
 let sanitize = (s: string): t =>
   String.filter(s, ~f=c => !(Char.equal(c, '`') || Char.equal(c, '\n')));
 
+let of_var = (x: Var.t): t => Var.to_string(x);
+
 let of_typ_var = (x: TypVar.t): t => TypVar.to_string(x);
 
 let sexp_of_t = sexp_of_string;

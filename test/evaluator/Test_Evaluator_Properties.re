@@ -176,7 +176,12 @@ let qcheck_pattern_equivalence_test =
         open IdTagged.FreshGrammar;
         open Exp;
         let first = asc(uexp, typ);
-        let second = let_(Pat.asc(Pat.var("x"), typ), uexp, var("x"));
+        let second =
+          let_(
+            Pat.asc(Pat.var(Var.of_literal("x")), typ),
+            uexp,
+            var(Var.of_literal("x")),
+          );
         let elaborated_first = elaborate(first);
         let elaborated_second = elaborate(second);
 

@@ -8,7 +8,7 @@ let free_variables =
   List.filter_map(
     ~f=
       ((name, entries)) =>
-        switch (Ctx.lookup_var(ctx, name)) {
+        switch (Option.bind(Var.of_string(name), ~f=Ctx.lookup_var(ctx))) {
         | None =>
           let meet_use_typ = CoCtx.meet(ctx, entries);
           if (Typ.is_consistent(ctx, expected_ty, meet_use_typ)) {
@@ -33,7 +33,7 @@ let bound_variables = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
       | Ctx.VarEntry({typ, name, _})
           when Typ.is_consistent(ctx, ty_expect, typ) =>
         Some({
-          content: name,
+          content: Var.to_string(name),
           strategy: Exp(Common(FromCtx(typ))),
         })
       | _ => None,
@@ -81,7 +81,7 @@ let bound_aps = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
             Typ.is_consistent(ctx, ty_expect, ty_out)
             && !Typ.is_consistent(ctx, ty_expect, ty_arr) => {
           Some({
-            content: name ++ "(",
+            content: Var.to_string(name) ++ "(",
             strategy: Exp(Common(FromCtxAp(ty_out))),
           });
         }
@@ -134,7 +134,7 @@ let bound_qualified = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
                     when Typ.is_consistent(ctx, ty_expect, field_ty) =>
                   Some({
                     content:
-                      name
+                      Var.to_string(name)
                       ++ "."
                       ++ Token.quote_label_when_necessary(
                            LabelName.to_string(label),
@@ -173,7 +173,7 @@ let bound_qualified_aps =
                       && !Typ.is_consistent(ctx, ty_expect, field_ty) =>
                   Some({
                     content:
-                      name
+                      Var.to_string(name)
                       ++ "."
                       ++ Token.quote_label_when_necessary(
                            LabelName.to_string(label),

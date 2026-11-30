@@ -111,7 +111,9 @@ let apply_transforms = (base: Exp.t, transforms: list(transform)): Exp.t => {
   let to_listwise = (t: transform): Exp.t =>
     switch (t) {
     | Rowwise(row_fn) =>
-      Exp.(deferred_ap(var("map"), [deferral(InAp), row_fn]))
+      Exp.(
+        deferred_ap(var(Var.of_literal("map")), [deferral(InAp), row_fn])
+      )
     | Listwise(expr) => expr
     };
   let transformations = List.map(~f=to_listwise, transforms);
@@ -149,7 +151,7 @@ let drop_column = (column: LabelName.t): transform => {
     Rowwise(
       Exp.(
         deferred_ap(
-          var("omit_labels"),
+          var(Var.of_literal("omit_labels")),
           [deferral(InAp), label_lit(column)],
         )
       ),
@@ -157,21 +159,21 @@ let drop_column = (column: LabelName.t): transform => {
   );
 };
 
-let convert_column = (column: LabelName.t, conversion_fn: string): transform => {
+let convert_column = (column: LabelName.t, conversion_fn: Var.t): transform => {
   IdTagged.FreshGrammar.(
     Rowwise(
       Exp.(
         fun_(
-          Pat.var("r"),
+          Pat.var(Var.of_literal("r")),
           tuple_extension(
-            var("r"),
+            var(Var.of_literal("r")),
             tuple_entries([
               labeled(
                 column,
                 ap(
                   Forward,
                   var(conversion_fn),
-                  dot(var("r"), Label.label(column)),
+                  dot(var(Var.of_literal("r")), Label.label(column)),
                 ),
               ),
             ]),
@@ -189,15 +191,18 @@ let rename_column = (old_name: LabelName.t, new_name: LabelName.t): transform =>
     Rowwise(
       Exp.(
         fun_(
-          Pat.var("r"),
+          Pat.var(Var.of_literal("r")),
           tuple_extension(
             ap(
               Forward,
-              var("omit_labels"),
-              tuple([var("r"), label_lit(old_name)]),
+              var(Var.of_literal("omit_labels")),
+              tuple([var(Var.of_literal("r")), label_lit(old_name)]),
             ),
             tuple_entries([
-              labeled(new_name, dot(var("r"), Label.label(old_name))),
+              labeled(
+                new_name,
+                dot(var(Var.of_literal("r")), Label.label(old_name)),
+              ),
             ]),
           ),
           None,
@@ -215,9 +220,9 @@ let add_column = (): transform =>
     Rowwise(
       Exp.(
         fun_(
-          Pat.var("r"),
+          Pat.var(Var.of_literal("r")),
           tuple_extension(
-            var("r"),
+            var(Var.of_literal("r")),
             tuple_entries([labeled'(Label.empty_hole(), empty_hole())]),
           ),
           None,
@@ -232,9 +237,9 @@ let clear_column = (column: LabelName.t): transform => {
     Rowwise(
       Exp.(
         fun_(
-          Pat.var("r"),
+          Pat.var(Var.of_literal("r")),
           tuple_extension(
-            var("r"),
+            var(Var.of_literal("r")),
             tuple_entries([labeled(column, empty_hole())]),
           ),
           None,
@@ -250,11 +255,14 @@ let noop_column = (column: LabelName.t): transform => {
     Rowwise(
       Exp.(
         fun_(
-          Pat.var("r"),
+          Pat.var(Var.of_literal("r")),
           tuple_extension(
-            var("r"),
+            var(Var.of_literal("r")),
             tuple_entries([
-              labeled(column, dot(var("r"), Label.label(column))),
+              labeled(
+                column,
+                dot(var(Var.of_literal("r")), Label.label(column)),
+              ),
             ]),
           ),
           None,
@@ -270,12 +278,12 @@ let group_by_column = (column: LabelName.t): transform => {
     Listwise(
       Exp.(
         deferred_ap(
-          var("group_on_key"),
+          var(Var.of_literal("group_on_key")),
           [
             deferral(InAp),
             fun_(
-              Pat.var("row"),
-              dot(var("row"), Label.label(column)),
+              Pat.var(Var.of_literal("row")),
+              dot(var(Var.of_literal("row")), Label.label(column)),
               None,
               None,
             ),
@@ -291,14 +299,14 @@ let filter_by_column = (op, column: LabelName.t): transform => {
     Listwise(
       Exp.(
         deferred_ap(
-          var("filter"),
+          var(Var.of_literal("filter")),
           [
             deferral(InAp),
             fun_(
-              Pat.var("row"),
+              Pat.var(Var.of_literal("row")),
               bin_op(
                 op,
-                dot(var("row"), Label.label(column)),
+                dot(var(Var.of_literal("row")), Label.label(column)),
                 empty_hole(),
               ),
               None,
@@ -318,8 +326,11 @@ let custom_filter = (): transform =>
     Listwise(
       Exp.(
         deferred_ap(
-          var("filter"),
-          [deferral(InAp), fun_(Pat.var("row"), empty_hole(), None, None)],
+          var(Var.of_literal("filter")),
+          [
+            deferral(InAp),
+            fun_(Pat.var(Var.of_literal("row")), empty_hole(), None, None),
+          ],
         )
       ),
     )
@@ -332,17 +343,17 @@ let string_match_filter = (column: LabelName.t): transform =>
     Listwise(
       Exp.(
         deferred_ap(
-          var("filter"),
+          var(Var.of_literal("filter")),
           [
             deferral(InAp),
             fun_(
-              Pat.var("row"),
+              Pat.var(Var.of_literal("row")),
               ap(
                 Forward,
-                var("string_match"),
+                var(Var.of_literal("string_match")),
                 tuple([
                   empty_hole(),
-                  dot(var("row"), Label.label(column)),
+                  dot(var(Var.of_literal("row")), Label.label(column)),
                 ]),
               ),
               None,
@@ -359,21 +370,23 @@ let drop_nones_column = (column: LabelName.t): transform => {
     Listwise(
       Exp.(
         deferred_ap(
-          var("filter_map"),
+          var(Var.of_literal("filter_map")),
           [
             deferral(InAp),
             fun_(
-              Pat.var("row"),
+              Pat.var(Var.of_literal("row")),
               ap(
                 Forward,
-                var("option_map"),
+                var(Var.of_literal("option_map")),
                 tuple([
-                  dot(var("row"), Label.label(column)),
+                  dot(var(Var.of_literal("row")), Label.label(column)),
                   fun_(
-                    Pat.var("v"),
+                    Pat.var(Var.of_literal("v")),
                     tuple_extension(
-                      var("row"),
-                      tuple_entries([labeled(column, var("v"))]),
+                      var(Var.of_literal("row")),
+                      tuple_entries([
+                        labeled(column, var(Var.of_literal("v"))),
+                      ]),
                     ),
                     None,
                     None,
@@ -395,14 +408,14 @@ let provide_default_column = (column: LabelName.t): transform => {
     Rowwise(
       Exp.(
         fun_(
-          Pat.var("row"),
+          Pat.var(Var.of_literal("row")),
           tuple_extension(
-            var("row"),
+            var(Var.of_literal("row")),
             tuple_entries([
               labeled(
                 column,
                 match(
-                  dot(var("row"), Label.label(column)),
+                  dot(var(Var.of_literal("row")), Label.label(column)),
                   [
                     (
                       Pat.constructor(Constructor.of_literal("None"), None),
@@ -414,9 +427,9 @@ let provide_default_column = (column: LabelName.t): transform => {
                           Constructor.of_literal("Some"),
                           None,
                         ),
-                        Pat.var("v"),
+                        Pat.var(Var.of_literal("v")),
                       ),
-                      var("v"),
+                      var(Var.of_literal("v")),
                     ),
                   ],
                 ),
@@ -463,7 +476,7 @@ let move_column =
           Rowwise(
             IdTagged.FreshGrammar.Exp.(
               deferred_ap(
-                var("select_labels"),
+                var(Var.of_literal("select_labels")),
                 [deferral(InAp)] @ List.map(~f=label_lit, new_columns),
               )
             ),
@@ -490,10 +503,10 @@ let sort_column =
         Exp.(
           ap(
             Forward,
-            var(compare_fn_name),
+            var(Var.of_literal(compare_fn_name)),
             tuple([
-              dot(var("r1"), Label.label(header)),
-              dot(var("r2"), Label.label(header)),
+              dot(var(Var.of_literal("r1")), Label.label(header)),
+              dot(var(Var.of_literal("r2")), Label.label(header)),
             ]),
           )
         )
@@ -511,10 +524,13 @@ let sort_column =
         IdTagged.FreshGrammar.(
           Exp.(
             deferred_ap(
-              var("sort"),
+              var(Var.of_literal("sort")),
               [
                 fun_(
-                  Pat.tuple([Pat.var("r1"), Pat.var("r2")]),
+                  Pat.tuple([
+                    Pat.var(Var.of_literal("r1")),
+                    Pat.var(Var.of_literal("r2")),
+                  ]),
                   body,
                   None,
                   None,

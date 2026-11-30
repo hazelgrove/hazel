@@ -70,7 +70,7 @@ module Shared = {
   let string = oneofl(["", "s", "word"]);
   let typvar_t = names(TypVar.of_literal, ["a", "T"]);
   let unit = return();
-  let var_t = oneofl(["x", "y", "f"]);
+  let var_t = names(Var.of_literal, ["x", "y", "f"]);
 };
 
 /* A fresh annotation for every node */

@@ -114,8 +114,8 @@ let collect_labels = (elements: list(TupleEntry.t(Exp.t))): list(string) =>
 let is_flat_ellipses_exp = (exp: Exp.t): bool =>
   switch (exp.term) {
   | Invalid(str)
-  | Atom(String(str))
-  | Var(str) => String.equal(str, ellipsis)
+  | Atom(String(str)) => String.equal(str, ellipsis)
+  | Var(x) => String.equal(Var.to_string(x), ellipsis)
   | Constructor(c, _) => String.equal(Constructor.to_string(c), ellipsis)
   | _ => false
   };
@@ -592,7 +592,9 @@ let module_abbreviation_tests = [
     (): unit => {
       open IdTagged.FreshGrammar;
       let original: Exp.t =
-        Exp.module_([Mod.mod_let(Pat.var("x"), Exp.int(1))]);
+        Exp.module_([
+          Mod.mod_let(Pat.var(Var.of_literal("x")), Exp.int(1)),
+        ]);
       let abbreviated: Exp.t = run_abbreviation(~available=20, original);
       switch (abbreviated.term) {
       | Module([{term: ModLet(_, _), _}]) =>
@@ -609,8 +611,8 @@ let module_abbreviation_tests = [
       open IdTagged.FreshGrammar;
       let original: Exp.t =
         Exp.module_([
-          Mod.mod_let(Pat.var("x"), Exp.int(1)),
-          Mod.mod_let(Pat.var("y"), Exp.int(2)),
+          Mod.mod_let(Pat.var(Var.of_literal("x")), Exp.int(1)),
+          Mod.mod_let(Pat.var(Var.of_literal("y")), Exp.int(2)),
         ]);
       let abbreviated: Exp.t = run_abbreviation(~available=2, original);
       check(
@@ -634,9 +636,11 @@ let module_abbreviation_tests = [
       open IdTagged.FreshGrammar;
       let original: Exp.t =
         Exp.module_exp(
-          MPat.var("M"),
-          Exp.module_([Mod.mod_let(Pat.var("x"), Exp.int(1))]),
-          Exp.var("M"),
+          MPat.var(Var.of_literal("M")),
+          Exp.module_([
+            Mod.mod_let(Pat.var(Var.of_literal("x")), Exp.int(1)),
+          ]),
+          Exp.var(Var.of_literal("M")),
         );
       let abbreviated: Exp.t = run_abbreviation(~available=30, original);
       switch (abbreviated.term) {
@@ -654,9 +658,11 @@ let module_abbreviation_tests = [
       open IdTagged.FreshGrammar;
       let original: Exp.t =
         Exp.module_exp(
-          MPat.var("M"),
-          Exp.module_([Mod.mod_let(Pat.var("x"), Exp.int(1))]),
-          Exp.var("M"),
+          MPat.var(Var.of_literal("M")),
+          Exp.module_([
+            Mod.mod_let(Pat.var(Var.of_literal("x")), Exp.int(1)),
+          ]),
+          Exp.var(Var.of_literal("M")),
         );
       let abbreviated: Exp.t = run_abbreviation(~available=3, original);
       check(
@@ -680,13 +686,15 @@ let module_abbreviation_tests = [
       let original: Exp.t =
         Exp.module_exp(
           MPat.asc(
-            MPat.var("M"),
+            MPat.var(Var.of_literal("M")),
             Typ.prod_entries([
               Typ.labeled(LabelName.of_literal("x"), Typ.int()),
             ]),
           ),
-          Exp.module_([Mod.mod_let(Pat.var("x"), Exp.int(1))]),
-          Exp.var("M"),
+          Exp.module_([
+            Mod.mod_let(Pat.var(Var.of_literal("x")), Exp.int(1)),
+          ]),
+          Exp.var(Var.of_literal("M")),
         );
       let abbreviated: Exp.t = run_abbreviation(~available=40, original);
       switch (abbreviated.term) {

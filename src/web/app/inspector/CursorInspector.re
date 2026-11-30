@@ -249,6 +249,7 @@ let core_mark_err_view =
         }
       };
     | Free(_)
+    | FreeLivelit(_)
     | InexhaustiveMatch(_)
     | IsDeferral(_)
     | IsBadPartialAp(_)
@@ -625,7 +626,9 @@ let exp_mark_err_view =
       ),
     );
   switch (m) {
-  | Free(name) => div_err([code(name), text("not found")])
+  | Free(name) => div_err([code(Var.to_string(name)), text("not found")])
+  | FreeLivelit(name) =>
+    div_err([code("^" ++ LivelitName.to_string(name)), text("not found")])
   | InexhaustiveMatch(_, inner_marks, example) =>
     let cls_str = Cls.show(cls);
     let additional =

@@ -219,7 +219,7 @@ module Namer = {
 
   let rec mk_name_from_pat = (pat: TermBase.Pat.t) => {
     switch (pat.term) {
-    | Var(name) => name
+    | Var(name) => Var.to_string(name)
     | Label(name) => LabelName.to_string(name)
     | Constructor(name, _) => Constructor.to_string(name)
     | Parens(pat)
@@ -275,7 +275,7 @@ module Namer = {
 
   let rec mk_name_from_mpat = (mp: MPat.t) => {
     switch (mp.term) {
-    | Var(name) => name
+    | Var(name) => Var.to_string(name)
     | Asc(mp_inner, _) => mk_name_from_mpat(mp_inner)
     | Invalid(name) => name
     | EmptyHole => "{empty module pattern hole}"

@@ -200,9 +200,9 @@ let replace_var =
     (~from: string, ~to_: string, exp: Language.Exp.t): Language.Exp.t => {
   let f_exp = (continue, e: Language.Exp.t): Language.Exp.t =>
     switch (e.term) {
-    | Var(x) when x == from => {
+    | Var(x) when String.equal(Language.Var.to_string(x), from) => {
         ...e,
-        term: Var(to_),
+        term: Var(Language.Var.of_literal(to_)),
       }
     | _ => continue(e)
     };

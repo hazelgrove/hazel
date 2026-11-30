@@ -18,6 +18,9 @@ let of_token: string => option(t);
 /* The label s reads as once its backticks and line breaks are dropped */
 let sanitize: string => t;
 
+/* A variable's name is a label: it holds no backtick or line break. */
+let of_var: Var.t => t;
+
 /* A type variable's name is a label: it holds no backtick or line break. */
 let of_typ_var: TypVar.t => t;
 

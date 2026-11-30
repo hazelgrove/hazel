@@ -3,25 +3,24 @@ open OptUtil.Syntax;
 open Poly;
 
 [@deriving (show({with_path: false}), sexp, yojson)]
-type match_ctx = list((string, (Typ.t, option(Exp.t))));
+type match_ctx = list((Var.t, (Typ.t, option(Exp.t))));
 
-let match_ctx_has = (ctx: match_ctx, name: string): bool =>
-  List.exists(~f=((n, (_, _))) => String.equal(n, name), ctx);
+let match_ctx_has = (ctx: match_ctx, name: Var.t): bool =>
+  List.exists(~f=((n, (_, _))) => Var.equal(n, name), ctx);
 
-type alphas = list((string, string));
+type alphas = list((Var.t, Var.t));
 
-let rec are_alpha_equiv = (alphas: alphas, x: string, y: string): bool =>
+let rec are_alpha_equiv = (alphas: alphas, x: Var.t, y: Var.t): bool =>
   switch (alphas) {
-  | [] => String.equal(x, y)
-  | [(x1, y1), ..._] when String.equal(x, x1) && String.equal(y, y1) =>
-    true
-  | [(x1, _), ..._] when String.equal(x, x1) => false
-  | [(_, y1), ..._] when String.equal(y, y1) => false
+  | [] => Var.equal(x, y)
+  | [(x1, y1), ..._] when Var.equal(x, x1) && Var.equal(y, y1) => true
+  | [(x1, _), ..._] when Var.equal(x, x1) => false
+  | [(_, y1), ..._] when Var.equal(y, y1) => false
   | [_, ...rest] => are_alpha_equiv(rest, x, y)
   };
 
-let is_in_alphas_l = (alphas: alphas, x: string): bool =>
-  List.exists(~f=((x1, _)) => String.equal(x, x1), alphas);
+let is_in_alphas_l = (alphas: alphas, x: Var.t): bool =>
+  List.exists(~f=((x1, _)) => Var.equal(x, x1), alphas);
 
 /* Match exp against another pattern exp_r.
 
@@ -73,8 +72,7 @@ let rec match_exp =
   | (_, Asc(e2, _)) => match_exp(alphas, ctx, exp_r, e2)
   /* Variables */
   | (Var(x), _) when match_ctx_has(ctx, x) && !is_in_alphas_l(alphas, x) =>
-    let (typ, assigned_exp) =
-      List.Assoc.find_exn(ctx, x, ~equal=String.equal);
+    let (typ, assigned_exp) = List.Assoc.find_exn(ctx, x, ~equal=Var.equal);
     let exp_typ = Statics.Map.ty_of(Exp.rep_id(exp), info_map);
     switch (exp_typ) {
     | Some(exp_typ)
@@ -89,7 +87,7 @@ let rec match_exp =
           List.map(
             ~f=
               ((n, (t, e))) =>
-                String.equal(n, x) ? (n, (t, Some(exp))) : (n, (t, e)),
+                Var.equal(n, x) ? (n, (t, Some(exp))) : (n, (t, e)),
             ctx,
           ),
         )
@@ -295,8 +293,8 @@ and match_pat = (pat_r: Pat.t, pat: Pat.t): option(alphas) =>
   // Note: not attempting to match multi-pattern-holes
   | (MultiHole(_), _) => None
   | (Wild, Wild) => Some([])
-  | (Wild, Var(x)) => Some([("_", x)])
-  | (Var(x), Wild) => Some([(x, "_")])
+  | (Wild, Var(x)) => Some([(Var.of_literal("_"), x)])
+  | (Var(x), Wild) => Some([(x, Var.of_literal("_"))])
   | (Wild, Tuple([]))
   | (Tuple([]), Wild) => Some([])
   | (Wild, _) => None

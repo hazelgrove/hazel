@@ -151,9 +151,13 @@ go(Var("yo"))|},
         "let x = 5 in if ? then x else x",
         if_(empty_hole(), int(5), int(5)),
         let_(
-          Pat.(var("x")),
+          Pat.(var(Var.of_literal("x"))),
           int(5),
-          if_(empty_hole(), var("x"), var("x")),
+          if_(
+            empty_hole(),
+            var(Var.of_literal("x")),
+            var(Var.of_literal("x")),
+          ),
         ),
       )
     ),

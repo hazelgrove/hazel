@@ -109,26 +109,26 @@ let color_unary = (name, f): BuiltinsUtil.fn => {
 let builtins: list(BuiltinsUtil.fn) = [
   /* Lightness in percentage POINTS, not a ratio: lighten(c, 10.) is ten
      points up the L axis. Negative darkens, so darken is the mirror. */
-  color_unary("color_lighten", (c, by) =>
+  color_unary(Var.of_literal("color_lighten"), (c, by) =>
     map_oklch(((l, ch, h)) => (l +. by, ch, h), c)
   ),
-  color_unary("color_darken", (c, by) =>
+  color_unary(Var.of_literal("color_darken"), (c, by) =>
     map_oklch(((l, ch, h)) => (l -. by, ch, h), c)
   ),
   /* Chroma is scaled, not offset — chroma ranges differ by hue, so a
      multiplier keeps a saturation change proportionate. */
-  color_unary("color_saturate", (c, by) =>
+  color_unary(Var.of_literal("color_saturate"), (c, by) =>
     map_oklch(((l, ch, h)) => (l, ch *. by, h), c)
   ),
-  color_unary("color_rotate", (c, by) =>
+  color_unary(Var.of_literal("color_rotate"), (c, by) =>
     map_oklch(((l, ch, h)) => (l, ch, h +. by), c)
   ),
   /* Sets the lightness outright, for pinning a color to a known step. */
-  color_unary("color_with_lightness", (c, l') =>
+  color_unary(Var.of_literal("color_with_lightness"), (c, l') =>
     map_oklch(((_, ch, h)) => (l', ch, h), c)
   ),
   {
-    name: "color_fade",
+    name: Var.of_literal("color_fade"),
     arg: Prod([Unlabeled(C.typ), Unlabeled(float())]),
     ret: ty,
     imp:
@@ -146,7 +146,7 @@ let builtins: list(BuiltinsUtil.fn) = [
        program place a color RELATIVE to a scheme's own background and text,
        instead of against hardcoded lightnesses that only suit one polarity. */
 
-    name: "color_lightness",
+    name: Var.of_literal("color_lightness"),
     arg: ty,
     ret: Atom(Float),
     imp: d =>
@@ -157,7 +157,7 @@ let builtins: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: "color_mix",
+    name: Var.of_literal("color_mix"),
     arg: Prod([Unlabeled(C.typ), Unlabeled(C.typ), Unlabeled(float())]),
     ret: ty,
     imp:

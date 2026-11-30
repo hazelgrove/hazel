@@ -239,7 +239,7 @@ let stitch_term = (eds: p('a)): stitched(TermItem.t) => {
 
   let wrapped_user_impl =
     Let(
-      Var("answer") |> Language.Pat.fresh,
+      Var(Language.Var.of_literal("answer")) |> Language.Pat.fresh,
       user_impl_term,
       EmptyHole |> Language.Exp.fresh,
     )

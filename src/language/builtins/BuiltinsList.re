@@ -13,32 +13,36 @@ let builtins =
                | [] => 0
                | x :: xs => 1 + length(xs)
              end|},
-      name: "length",
+      name: Var.of_literal("length"),
       arg: List(unknown(Internal)),
       ret: Atom(Int),
       imp: {
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("length"),
+              Pat.var(Var.of_literal("length")),
               fun_(
-                Pat.var("xs"),
+                Pat.var(Var.of_literal("xs")),
                 match(
-                  var("xs"),
+                  var(Var.of_literal("xs")),
                   [
                     (Pat.list_lit([]), int(0)),
                     (
-                      Pat.cons(Pat.wild(), Pat.var("xs")),
+                      Pat.cons(Pat.wild(), Pat.var(Var.of_literal("xs"))),
                       bin_op(
                         Int(Plus),
                         int(1),
-                        ap(Forward, var("length"), var("xs")),
+                        ap(
+                          Forward,
+                          var(Var.of_literal("length")),
+                          var(Var.of_literal("xs")),
+                        ),
                       ),
                     ),
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("length")),
+                Some(FnName.Recursive(Var.of_literal("length"))),
               ),
               None,
             )
@@ -51,7 +55,7 @@ let builtins =
                | [] => []
                | x :: xs => f(x) :: map(f, xs)
              end|},
-      name: "map",
+      name: Var.of_literal("map"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -62,28 +66,41 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("map"),
+              Pat.var(Var.of_literal("map")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("f")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("f")),
+                ]),
                 match(
-                  var("xs"),
+                  var(Var.of_literal("xs")),
                   [
                     (Pat.list_lit([]), list_lit([])),
                     (
-                      Pat.cons(Pat.var("x"), Pat.var("xs")),
+                      Pat.cons(
+                        Pat.var(Var.of_literal("x")),
+                        Pat.var(Var.of_literal("xs")),
+                      ),
                       cons(
-                        ap(Forward, var("f"), var("x")),
                         ap(
                           Forward,
-                          var("map"),
-                          tuple([var("xs"), var("f")]),
+                          var(Var.of_literal("f")),
+                          var(Var.of_literal("x")),
+                        ),
+                        ap(
+                          Forward,
+                          var(Var.of_literal("map")),
+                          tuple([
+                            var(Var.of_literal("xs")),
+                            var(Var.of_literal("f")),
+                          ]),
                         ),
                       ),
                     ),
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("map")),
+                Some(FnName.Recursive(Var.of_literal("map"))),
               ),
               None,
             )
@@ -96,7 +113,7 @@ let builtins =
              | [] => []
              | x :: xs => if f(x) then x :: filter(f, xs) else filter(f, xs)
            end|},
-      name: "filter",
+      name: Var.of_literal("filter"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -107,36 +124,52 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("filter"),
+              Pat.var(Var.of_literal("filter")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("f")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("f")),
+                ]),
                 match(
-                  var("xs"),
+                  var(Var.of_literal("xs")),
                   [
                     (Pat.list_lit([]), list_lit([])),
                     (
-                      Pat.cons(Pat.var("x"), Pat.var("xs")),
+                      Pat.cons(
+                        Pat.var(Var.of_literal("x")),
+                        Pat.var(Var.of_literal("xs")),
+                      ),
                       if_(
-                        ap(Forward, var("f"), var("x")),
+                        ap(
+                          Forward,
+                          var(Var.of_literal("f")),
+                          var(Var.of_literal("x")),
+                        ),
                         cons(
-                          var("x"),
+                          var(Var.of_literal("x")),
                           ap(
                             Forward,
-                            var("filter"),
-                            tuple([var("xs"), var("f")]),
+                            var(Var.of_literal("filter")),
+                            tuple([
+                              var(Var.of_literal("xs")),
+                              var(Var.of_literal("f")),
+                            ]),
                           ),
                         ),
                         ap(
                           Forward,
-                          var("filter"),
-                          tuple([var("xs"), var("f")]),
+                          var(Var.of_literal("filter")),
+                          tuple([
+                            var(Var.of_literal("xs")),
+                            var(Var.of_literal("f")),
+                          ]),
                         ),
                       ),
                     ),
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("filter")),
+                Some(FnName.Recursive(Var.of_literal("filter"))),
               ),
               None,
             )
@@ -149,7 +182,7 @@ let builtins =
              | [] => acc
              | x :: xs => fold_left(xs, f, f(acc, x))
            end|},
-      name: "fold_left",
+      name: Var.of_literal("fold_left"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -166,25 +199,35 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("fold_left"),
+              Pat.var(Var.of_literal("fold_left")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("f"), Pat.var("acc")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("f")),
+                  Pat.var(Var.of_literal("acc")),
+                ]),
                 match(
-                  var("xs"),
+                  var(Var.of_literal("xs")),
                   [
-                    (Pat.list_lit([]), var("acc")),
+                    (Pat.list_lit([]), var(Var.of_literal("acc"))),
                     (
-                      Pat.cons(Pat.var("x"), Pat.var("xs")),
+                      Pat.cons(
+                        Pat.var(Var.of_literal("x")),
+                        Pat.var(Var.of_literal("xs")),
+                      ),
                       ap(
                         Forward,
-                        var("fold_left"),
+                        var(Var.of_literal("fold_left")),
                         tuple([
-                          var("xs"),
-                          var("f"),
+                          var(Var.of_literal("xs")),
+                          var(Var.of_literal("f")),
                           ap(
                             Forward,
-                            var("f"),
-                            tuple([var("acc"), var("x")]),
+                            var(Var.of_literal("f")),
+                            tuple([
+                              var(Var.of_literal("acc")),
+                              var(Var.of_literal("x")),
+                            ]),
                           ),
                         ]),
                       ),
@@ -192,7 +235,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("fold_left")),
+                Some(FnName.Recursive(Var.of_literal("fold_left"))),
               ),
               None,
             )
@@ -202,7 +245,7 @@ let builtins =
     },
     {
       str: {|fix flat_map -> fun (xs, f) -> fold_left(xs, fun (acc,x) -> acc @ f(x), []))|},
-      name: "flat_map",
+      name: Var.of_literal("flat_map"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -213,19 +256,29 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("flat_map"),
+              Pat.var(Var.of_literal("flat_map")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("f")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("f")),
+                ]),
                 ap(
                   Forward,
-                  var("fold_left"),
+                  var(Var.of_literal("fold_left")),
                   tuple([
-                    var("xs"),
+                    var(Var.of_literal("xs")),
                     fun_(
-                      Pat.tuple([Pat.var("acc"), Pat.var("x")]),
+                      Pat.tuple([
+                        Pat.var(Var.of_literal("acc")),
+                        Pat.var(Var.of_literal("x")),
+                      ]),
                       Exp.list_concat(
-                        var("acc"),
-                        ap(Forward, var("f"), var("x")),
+                        var(Var.of_literal("acc")),
+                        ap(
+                          Forward,
+                          var(Var.of_literal("f")),
+                          var(Var.of_literal("x")),
+                        ),
                       ),
                       None,
                       None,
@@ -234,7 +287,7 @@ let builtins =
                   ]),
                 ),
                 None,
-                Some(FnName.Recursive("flat_map")),
+                Some(FnName.Recursive(Var.of_literal("flat_map"))),
               ),
               None,
             )
@@ -248,7 +301,7 @@ let builtins =
              | _, [] => []
              | (x :: xs, y :: ys) => (x,y) :: zip(xs,ys)
            end|},
-      name: "zip",
+      name: Var.of_literal("zip"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -259,11 +312,17 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("zip"),
+              Pat.var(Var.of_literal("zip")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("ys")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("ys")),
+                ]),
                 match(
-                  tuple([var("xs"), var("ys")]),
+                  tuple([
+                    var(Var.of_literal("xs")),
+                    var(Var.of_literal("ys")),
+                  ]),
                   [
                     (
                       Pat.tuple([Pat.list_lit([]), Pat.wild()]),
@@ -275,22 +334,34 @@ let builtins =
                     ),
                     (
                       Pat.tuple([
-                        Pat.cons(Pat.var("x"), Pat.var("xs")),
-                        Pat.cons(Pat.var("y"), Pat.var("ys")),
+                        Pat.cons(
+                          Pat.var(Var.of_literal("x")),
+                          Pat.var(Var.of_literal("xs")),
+                        ),
+                        Pat.cons(
+                          Pat.var(Var.of_literal("y")),
+                          Pat.var(Var.of_literal("ys")),
+                        ),
                       ]),
                       cons(
-                        tuple([var("x"), var("y")]),
+                        tuple([
+                          var(Var.of_literal("x")),
+                          var(Var.of_literal("y")),
+                        ]),
                         ap(
                           Forward,
-                          var("zip"),
-                          tuple([var("xs"), var("ys")]),
+                          var(Var.of_literal("zip")),
+                          tuple([
+                            var(Var.of_literal("xs")),
+                            var(Var.of_literal("ys")),
+                          ]),
                         ),
                       ),
                     ),
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("zip")),
+                Some(FnName.Recursive(Var.of_literal("zip"))),
               ),
               None,
             )
@@ -303,7 +374,7 @@ let builtins =
              |[]=> ([], [])
              | ((a,b) :: xs) => let (as, bs) = unzip(xs) in ((a :: as), (b ::bs))
            end|},
-      name: "unzip",
+      name: Var.of_literal("unzip"),
       arg: List(prod([unknown(Internal), unknown(Internal)])),
       ret:
         Prod([
@@ -314,11 +385,11 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("unzip"),
+              Pat.var(Var.of_literal("unzip")),
               fun_(
-                Pat.var("xs"),
+                Pat.var(Var.of_literal("xs")),
                 match(
-                  var("xs"),
+                  var(Var.of_literal("xs")),
                   [
                     (
                       Pat.list_lit([]),
@@ -326,22 +397,38 @@ let builtins =
                     ),
                     (
                       Pat.cons(
-                        Pat.tuple([Pat.var("a"), Pat.var("b")]),
-                        Pat.var("xs"),
+                        Pat.tuple([
+                          Pat.var(Var.of_literal("a")),
+                          Pat.var(Var.of_literal("b")),
+                        ]),
+                        Pat.var(Var.of_literal("xs")),
                       ),
                       let_(
-                        Pat.tuple([Pat.var("as"), Pat.var("bs")]),
-                        ap(Forward, var("unzip"), var("xs")),
+                        Pat.tuple([
+                          Pat.var(Var.of_literal("as")),
+                          Pat.var(Var.of_literal("bs")),
+                        ]),
+                        ap(
+                          Forward,
+                          var(Var.of_literal("unzip")),
+                          var(Var.of_literal("xs")),
+                        ),
                         tuple([
-                          cons(var("a"), var("as")),
-                          cons(var("b"), var("bs")),
+                          cons(
+                            var(Var.of_literal("a")),
+                            var(Var.of_literal("as")),
+                          ),
+                          cons(
+                            var(Var.of_literal("b")),
+                            var(Var.of_literal("bs")),
+                          ),
                         ]),
                       ),
                     ),
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("unzip")),
+                Some(FnName.Recursive(Var.of_literal("unzip"))),
               ),
               None,
             )
@@ -355,31 +442,38 @@ let builtins =
              | x :: xs => reverse(xs) @ [x]
            end|},
       /* Faster (possibly) than tail-rec variant in medium-length cases since @ is builtin */
-      name: "reverse",
+      name: Var.of_literal("reverse"),
       arg: List(unknown(Internal)),
       ret: List(unknown(Internal)),
       imp: {
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("reverse"),
+              Pat.var(Var.of_literal("reverse")),
               fun_(
-                Pat.var("xs"),
+                Pat.var(Var.of_literal("xs")),
                 match(
-                  var("xs"),
+                  var(Var.of_literal("xs")),
                   [
                     (Pat.list_lit([]), list_lit([])),
                     (
-                      Pat.cons(Pat.var("x"), Pat.var("xs")),
+                      Pat.cons(
+                        Pat.var(Var.of_literal("x")),
+                        Pat.var(Var.of_literal("xs")),
+                      ),
                       list_concat(
-                        ap(Forward, var("reverse"), var("xs")),
-                        list_lit([var("x")]),
+                        ap(
+                          Forward,
+                          var(Var.of_literal("reverse")),
+                          var(Var.of_literal("xs")),
+                        ),
+                        list_lit([var(Var.of_literal("x"))]),
                       ),
                     ),
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("reverse")),
+                Some(FnName.Recursive(Var.of_literal("reverse"))),
               ),
               None,
             )
@@ -394,33 +488,47 @@ let builtins =
              | [] => []
              | x :: xs => x :: take(xs, n - 1)
            end|},
-      name: "take",
+      name: Var.of_literal("take"),
       arg: Prod([Unlabeled(list(unknown(Internal))), Unlabeled(int())]),
       ret: List(unknown(Internal)),
       imp: {
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("take"),
+              Pat.var(Var.of_literal("take")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("n")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("n")),
+                ]),
                 if_(
-                  bin_op(Int(LessThanOrEqual), var("n"), int(0)),
+                  bin_op(
+                    Int(LessThanOrEqual),
+                    var(Var.of_literal("n")),
+                    int(0),
+                  ),
                   list_lit([]),
                   match(
-                    var("xs"),
+                    var(Var.of_literal("xs")),
                     [
                       (Pat.list_lit([]), list_lit([])),
                       (
-                        Pat.cons(Pat.var("x"), Pat.var("xs")),
+                        Pat.cons(
+                          Pat.var(Var.of_literal("x")),
+                          Pat.var(Var.of_literal("xs")),
+                        ),
                         cons(
-                          var("x"),
+                          var(Var.of_literal("x")),
                           ap(
                             Forward,
-                            var("take"),
+                            var(Var.of_literal("take")),
                             tuple([
-                              var("xs"),
-                              bin_op(Int(Minus), var("n"), int(1)),
+                              var(Var.of_literal("xs")),
+                              bin_op(
+                                Int(Minus),
+                                var(Var.of_literal("n")),
+                                int(1),
+                              ),
                             ]),
                           ),
                         ),
@@ -429,7 +537,7 @@ let builtins =
                   ),
                 ),
                 None,
-                Some(FnName.Recursive("take")),
+                Some(FnName.Recursive(Var.of_literal("take"))),
               ),
               None,
             )
@@ -443,31 +551,45 @@ let builtins =
              | [] => []
              | x :: xs => drop(xs, n - 1)
            end|},
-      name: "drop",
+      name: Var.of_literal("drop"),
       arg: Prod([Unlabeled(list(unknown(Internal))), Unlabeled(int())]),
       ret: List(unknown(Internal)),
       imp: {
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("drop"),
+              Pat.var(Var.of_literal("drop")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("n")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("n")),
+                ]),
                 if_(
-                  bin_op(Int(LessThanOrEqual), var("n"), int(0)),
-                  var("xs"),
+                  bin_op(
+                    Int(LessThanOrEqual),
+                    var(Var.of_literal("n")),
+                    int(0),
+                  ),
+                  var(Var.of_literal("xs")),
                   match(
-                    var("xs"),
+                    var(Var.of_literal("xs")),
                     [
                       (Pat.list_lit([]), list_lit([])),
                       (
-                        Pat.cons(Pat.var("x"), Pat.var("xs")),
+                        Pat.cons(
+                          Pat.var(Var.of_literal("x")),
+                          Pat.var(Var.of_literal("xs")),
+                        ),
                         ap(
                           Forward,
-                          var("drop"),
+                          var(Var.of_literal("drop")),
                           tuple([
-                            var("xs"),
-                            bin_op(Int(Minus), var("n"), int(1)),
+                            var(Var.of_literal("xs")),
+                            bin_op(
+                              Int(Minus),
+                              var(Var.of_literal("n")),
+                              int(1),
+                            ),
                           ]),
                         ),
                       ),
@@ -475,7 +597,7 @@ let builtins =
                   ),
                 ),
                 None,
-                Some(FnName.Recursive("drop")),
+                Some(FnName.Recursive(Var.of_literal("drop"))),
               ),
               None,
             )
@@ -485,33 +607,44 @@ let builtins =
     },
     {
       str: {|fix range -> fun (start, end) -> if start > end then [] else start :: range(start + 1, end)|},
-      name: "range",
+      name: Var.of_literal("range"),
       arg: Prod([Unlabeled(int()), Unlabeled(int())]),
       ret: List(int()),
       imp: {
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("range"),
+              Pat.var(Var.of_literal("range")),
               fun_(
-                Pat.tuple([Pat.var("start"), Pat.var("stop")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("start")),
+                  Pat.var(Var.of_literal("stop")),
+                ]),
                 if_(
-                  bin_op(Int(GreaterThan), var("start"), var("stop")),
+                  bin_op(
+                    Int(GreaterThan),
+                    var(Var.of_literal("start")),
+                    var(Var.of_literal("stop")),
+                  ),
                   list_lit([]),
                   cons(
-                    var("start"),
+                    var(Var.of_literal("start")),
                     ap(
                       Forward,
-                      var("range"),
+                      var(Var.of_literal("range")),
                       tuple([
-                        bin_op(Int(Plus), var("start"), int(1)),
-                        var("stop"),
+                        bin_op(
+                          Int(Plus),
+                          var(Var.of_literal("start")),
+                          int(1),
+                        ),
+                        var(Var.of_literal("stop")),
                       ]),
                     ),
                   ),
                 ),
                 None,
-                Some(FnName.Recursive("range")),
+                Some(FnName.Recursive(Var.of_literal("range"))),
               ),
               None,
             )
@@ -526,36 +659,49 @@ let builtins =
              | x :: xs => (index, x) :: enumerate_helper((xs, index + 1))
            end)((xs, 0))
            |},
-      name: "enumerate",
+      name: Var.of_literal("enumerate"),
       arg: List(unknown(Internal)),
       ret: List(prod([int(), unknown(Internal)])),
       imp: {
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("enumerate"),
+              Pat.var(Var.of_literal("enumerate")),
               fun_(
-                Pat.var("xs"),
+                Pat.var(Var.of_literal("xs")),
                 ap(
                   Forward,
                   fix_f(
-                    Pat.var("enumerate_helper"),
+                    Pat.var(Var.of_literal("enumerate_helper")),
                     fun_(
-                      Pat.tuple([Pat.var("xs"), Pat.var("index")]),
+                      Pat.tuple([
+                        Pat.var(Var.of_literal("xs")),
+                        Pat.var(Var.of_literal("index")),
+                      ]),
                       match(
-                        var("xs"),
+                        var(Var.of_literal("xs")),
                         [
                           (Pat.list_lit([]), list_lit([])),
                           (
-                            Pat.cons(Pat.var("x"), Pat.var("xs")),
+                            Pat.cons(
+                              Pat.var(Var.of_literal("x")),
+                              Pat.var(Var.of_literal("xs")),
+                            ),
                             cons(
-                              tuple([var("index"), var("x")]),
+                              tuple([
+                                var(Var.of_literal("index")),
+                                var(Var.of_literal("x")),
+                              ]),
                               ap(
                                 Forward,
-                                var("enumerate_helper"),
+                                var(Var.of_literal("enumerate_helper")),
                                 tuple([
-                                  var("xs"),
-                                  bin_op(Int(Plus), var("index"), int(1)),
+                                  var(Var.of_literal("xs")),
+                                  bin_op(
+                                    Int(Plus),
+                                    var(Var.of_literal("index")),
+                                    int(1),
+                                  ),
                                 ]),
                               ),
                             ),
@@ -567,10 +713,10 @@ let builtins =
                     ),
                     None,
                   ),
-                  tuple([var("xs"), int(0)]),
+                  tuple([var(Var.of_literal("xs")), int(0)]),
                 ),
                 None,
-                Some(FnName.Recursive("enumerate")),
+                Some(FnName.Recursive(Var.of_literal("enumerate"))),
               ),
               None,
             )
@@ -583,7 +729,7 @@ let builtins =
              | [] => false
              | x :: xs => if pred(x) then true else any(xs, pred)
            end|},
-      name: "any",
+      name: Var.of_literal("any"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -594,29 +740,42 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("any"),
+              Pat.var(Var.of_literal("any")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("pred")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("pred")),
+                ]),
                 match(
-                  var("xs"),
+                  var(Var.of_literal("xs")),
                   [
                     (Pat.list_lit([]), bool(false)),
                     (
-                      Pat.cons(Pat.var("x"), Pat.var("xs")),
+                      Pat.cons(
+                        Pat.var(Var.of_literal("x")),
+                        Pat.var(Var.of_literal("xs")),
+                      ),
                       if_(
-                        ap(Forward, var("pred"), var("x")),
+                        ap(
+                          Forward,
+                          var(Var.of_literal("pred")),
+                          var(Var.of_literal("x")),
+                        ),
                         bool(true),
                         ap(
                           Forward,
-                          var("any"),
-                          tuple([var("xs"), var("pred")]),
+                          var(Var.of_literal("any")),
+                          tuple([
+                            var(Var.of_literal("xs")),
+                            var(Var.of_literal("pred")),
+                          ]),
                         ),
                       ),
                     ),
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("any")),
+                Some(FnName.Recursive(Var.of_literal("any"))),
               ),
               None,
             )
@@ -629,7 +788,7 @@ let builtins =
              | [] => true
              | x :: xs => if pred(x) then all(xs, pred) else false
            end|},
-      name: "all",
+      name: Var.of_literal("all"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -640,21 +799,34 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("all"),
+              Pat.var(Var.of_literal("all")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("pred")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("pred")),
+                ]),
                 match(
-                  var("xs"),
+                  var(Var.of_literal("xs")),
                   [
                     (Pat.list_lit([]), bool(true)),
                     (
-                      Pat.cons(Pat.var("x"), Pat.var("xs")),
+                      Pat.cons(
+                        Pat.var(Var.of_literal("x")),
+                        Pat.var(Var.of_literal("xs")),
+                      ),
                       if_(
-                        ap(Forward, var("pred"), var("x")),
                         ap(
                           Forward,
-                          var("all"),
-                          tuple([var("xs"), var("pred")]),
+                          var(Var.of_literal("pred")),
+                          var(Var.of_literal("x")),
+                        ),
+                        ap(
+                          Forward,
+                          var(Var.of_literal("all")),
+                          tuple([
+                            var(Var.of_literal("xs")),
+                            var(Var.of_literal("pred")),
+                          ]),
                         ),
                         bool(false),
                       ),
@@ -662,7 +834,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("all")),
+                Some(FnName.Recursive(Var.of_literal("all"))),
               ),
               None,
             )
@@ -676,7 +848,7 @@ let builtins =
              | [x] => [x]
              | x :: xs => x :: sep :: intersperse(xs, sep)
            end|},
-      name: "intersperse",
+      name: Var.of_literal("intersperse"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -687,24 +859,36 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("intersperse"),
+              Pat.var(Var.of_literal("intersperse")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("sep")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("sep")),
+                ]),
                 match(
-                  var("xs"),
+                  var(Var.of_literal("xs")),
                   [
                     (Pat.list_lit([]), list_lit([])),
-                    (Pat.list_lit([Pat.var("x")]), list_lit([var("x")])),
                     (
-                      Pat.cons(Pat.var("x"), Pat.var("xs")),
+                      Pat.list_lit([Pat.var(Var.of_literal("x"))]),
+                      list_lit([var(Var.of_literal("x"))]),
+                    ),
+                    (
+                      Pat.cons(
+                        Pat.var(Var.of_literal("x")),
+                        Pat.var(Var.of_literal("xs")),
+                      ),
                       cons(
-                        var("x"),
+                        var(Var.of_literal("x")),
                         cons(
-                          var("sep"),
+                          var(Var.of_literal("sep")),
                           ap(
                             Forward,
-                            var("intersperse"),
-                            tuple([var("xs"), var("sep")]),
+                            var(Var.of_literal("intersperse")),
+                            tuple([
+                              var(Var.of_literal("xs")),
+                              var(Var.of_literal("sep")),
+                            ]),
                           ),
                         ),
                       ),
@@ -712,7 +896,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("intersperse")),
+                Some(FnName.Recursive(Var.of_literal("intersperse"))),
               ),
               None,
             )
@@ -722,7 +906,7 @@ let builtins =
     },
     {
       str: {|fix cons -> fun (x, xs) -> x :: xs|},
-      name: "cons",
+      name: Var.of_literal("cons"),
       arg:
         Prod([
           Unlabeled(unknown(Internal)),
@@ -733,12 +917,15 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("cons"),
+              Pat.var(Var.of_literal("cons")),
               fun_(
-                Pat.tuple([Pat.var("x"), Pat.var("xs")]),
-                cons(var("x"), var("xs")),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("x")),
+                  Pat.var(Var.of_literal("xs")),
+                ]),
+                cons(var(Var.of_literal("x")), var(Var.of_literal("xs"))),
                 None,
-                Some(FnName.Recursive("cons")),
+                Some(FnName.Recursive(Var.of_literal("cons"))),
               ),
               None,
             )
@@ -751,25 +938,28 @@ let builtins =
              | [] => error("head: empty list")
              | x :: _ => x
            end|},
-      name: "head",
+      name: Var.of_literal("head"),
       arg: List(unknown(Internal)),
       ret: Unknown(Internal),
       imp: {
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("head"),
+              Pat.var(Var.of_literal("head")),
               fun_(
-                Pat.var("xs"),
+                Pat.var(Var.of_literal("xs")),
                 match(
-                  var("xs"),
+                  var(Var.of_literal("xs")),
                   [
                     (Pat.list_lit([]), undefined()),
-                    (Pat.cons(Pat.var("x"), Pat.wild()), var("x")),
+                    (
+                      Pat.cons(Pat.var(Var.of_literal("x")), Pat.wild()),
+                      var(Var.of_literal("x")),
+                    ),
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("head")),
+                Some(FnName.Recursive(Var.of_literal("head"))),
               ),
               None,
             )
@@ -782,25 +972,28 @@ let builtins =
              | [] => error("tail: empty list")
              | _ :: xs => xs
            end|},
-      name: "tail",
+      name: Var.of_literal("tail"),
       arg: List(unknown(Internal)),
       ret: List(unknown(Internal)),
       imp: {
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("tail"),
+              Pat.var(Var.of_literal("tail")),
               fun_(
-                Pat.var("xs"),
+                Pat.var(Var.of_literal("xs")),
                 match(
-                  var("xs"),
+                  var(Var.of_literal("xs")),
                   [
                     (Pat.list_lit([]), undefined()),
-                    (Pat.cons(Pat.wild(), Pat.var("xs")), var("xs")),
+                    (
+                      Pat.cons(Pat.wild(), Pat.var(Var.of_literal("xs"))),
+                      var(Var.of_literal("xs")),
+                    ),
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("tail")),
+                Some(FnName.Recursive(Var.of_literal("tail"))),
               ),
               None,
             )
@@ -813,25 +1006,25 @@ let builtins =
              | [] => true
              | _ => false
            end|},
-      name: "is_empty",
+      name: Var.of_literal("is_empty"),
       arg: List(unknown(Internal)),
       ret: Atom(Bool),
       imp: {
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("is_empty"),
+              Pat.var(Var.of_literal("is_empty")),
               fun_(
-                Pat.var("xs"),
+                Pat.var(Var.of_literal("xs")),
                 match(
-                  var("xs"),
+                  var(Var.of_literal("xs")),
                   [
                     (Pat.list_lit([]), bool(true)),
                     (Pat.wild(), bool(false)),
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("is_empty")),
+                Some(FnName.Recursive(Var.of_literal("is_empty"))),
               ),
               None,
             )
@@ -844,31 +1037,45 @@ let builtins =
              | [] => error("nth: index out of bounds")
              | x :: xs => if n == 0 then x else nth(xs, n - 1)
            end|},
-      name: "nth",
+      name: Var.of_literal("nth"),
       arg: Prod([Unlabeled(list(unknown(Internal))), Unlabeled(int())]),
       ret: Unknown(Internal),
       imp: {
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("nth"),
+              Pat.var(Var.of_literal("nth")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("n")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("n")),
+                ]),
                 match(
-                  var("xs"),
+                  var(Var.of_literal("xs")),
                   [
                     (Pat.list_lit([]), undefined()),
                     (
-                      Pat.cons(Pat.var("x"), Pat.var("xs")),
+                      Pat.cons(
+                        Pat.var(Var.of_literal("x")),
+                        Pat.var(Var.of_literal("xs")),
+                      ),
                       if_(
-                        bin_op(Poly(Equals), var("n"), int(0)),
-                        var("x"),
+                        bin_op(
+                          Poly(Equals),
+                          var(Var.of_literal("n")),
+                          int(0),
+                        ),
+                        var(Var.of_literal("x")),
                         ap(
                           Forward,
-                          var("nth"),
+                          var(Var.of_literal("nth")),
                           tuple([
-                            var("xs"),
-                            bin_op(Int(Minus), var("n"), int(1)),
+                            var(Var.of_literal("xs")),
+                            bin_op(
+                              Int(Minus),
+                              var(Var.of_literal("n")),
+                              int(1),
+                            ),
                           ]),
                         ),
                       ),
@@ -876,7 +1083,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("nth")),
+                Some(FnName.Recursive(Var.of_literal("nth"))),
               ),
               None,
             )
@@ -889,7 +1096,7 @@ let builtins =
              | [] => acc
              | x :: xs => f(x, fold_right(xs, f, acc))
            end|},
-      name: "fold_right",
+      name: Var.of_literal("fold_right"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -906,24 +1113,35 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("fold_right"),
+              Pat.var(Var.of_literal("fold_right")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("f"), Pat.var("acc")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("f")),
+                  Pat.var(Var.of_literal("acc")),
+                ]),
                 match(
-                  var("xs"),
+                  var(Var.of_literal("xs")),
                   [
-                    (Pat.list_lit([]), var("acc")),
+                    (Pat.list_lit([]), var(Var.of_literal("acc"))),
                     (
-                      Pat.cons(Pat.var("x"), Pat.var("xs")),
+                      Pat.cons(
+                        Pat.var(Var.of_literal("x")),
+                        Pat.var(Var.of_literal("xs")),
+                      ),
                       ap(
                         Forward,
-                        var("f"),
+                        var(Var.of_literal("f")),
                         tuple([
-                          var("x"),
+                          var(Var.of_literal("x")),
                           ap(
                             Forward,
-                            var("fold_right"),
-                            tuple([var("xs"), var("f"), var("acc")]),
+                            var(Var.of_literal("fold_right")),
+                            tuple([
+                              var(Var.of_literal("xs")),
+                              var(Var.of_literal("f")),
+                              var(Var.of_literal("acc")),
+                            ]),
                           ),
                         ]),
                       ),
@@ -931,7 +1149,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("fold_right")),
+                Some(FnName.Recursive(Var.of_literal("fold_right"))),
               ),
               None,
             )
@@ -941,7 +1159,7 @@ let builtins =
     },
     {
       str: {|fix append -> fun (xs, ys) -> xs @ ys|},
-      name: "append",
+      name: Var.of_literal("append"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -952,12 +1170,18 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("append"),
+              Pat.var(Var.of_literal("append")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("ys")]),
-                list_concat(var("xs"), var("ys")),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("ys")),
+                ]),
+                list_concat(
+                  var(Var.of_literal("xs")),
+                  var(Var.of_literal("ys")),
+                ),
                 None,
-                Some(FnName.Recursive("append")),
+                Some(FnName.Recursive(Var.of_literal("append"))),
               ),
               None,
             )
@@ -970,31 +1194,38 @@ let builtins =
              | [] => []
              | xs :: xss => xs @ concat(xss)
            end|},
-      name: "concat",
+      name: Var.of_literal("concat"),
       arg: List(list(unknown(Internal))),
       ret: List(unknown(Internal)),
       imp: {
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("concat"),
+              Pat.var(Var.of_literal("concat")),
               fun_(
-                Pat.var("xss"),
+                Pat.var(Var.of_literal("xss")),
                 match(
-                  var("xss"),
+                  var(Var.of_literal("xss")),
                   [
                     (Pat.list_lit([]), list_lit([])),
                     (
-                      Pat.cons(Pat.var("xs"), Pat.var("xss")),
+                      Pat.cons(
+                        Pat.var(Var.of_literal("xs")),
+                        Pat.var(Var.of_literal("xss")),
+                      ),
                       list_concat(
-                        var("xs"),
-                        ap(Forward, var("concat"), var("xss")),
+                        var(Var.of_literal("xs")),
+                        ap(
+                          Forward,
+                          var(Var.of_literal("concat")),
+                          var(Var.of_literal("xss")),
+                        ),
                       ),
                     ),
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("concat")),
+                Some(FnName.Recursive(Var.of_literal("concat"))),
               ),
               None,
             )
@@ -1008,7 +1239,7 @@ let builtins =
              | [] => []
              | x :: xs => f(i, x) :: mapi_helper(xs, f, i + 1)
            end|},
-      name: "mapi",
+      name: Var.of_literal("mapi"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -1021,38 +1252,51 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("mapi"),
+              Pat.var(Var.of_literal("mapi")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("f")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("f")),
+                ]),
                 ap(
                   Forward,
                   fix_f(
-                    Pat.var("mapi_helper"),
+                    Pat.var(Var.of_literal("mapi_helper")),
                     fun_(
                       Pat.tuple([
-                        Pat.var("xs"),
-                        Pat.var("f"),
-                        Pat.var("i"),
+                        Pat.var(Var.of_literal("xs")),
+                        Pat.var(Var.of_literal("f")),
+                        Pat.var(Var.of_literal("i")),
                       ]),
                       match(
-                        var("xs"),
+                        var(Var.of_literal("xs")),
                         [
                           (Pat.list_lit([]), list_lit([])),
                           (
-                            Pat.cons(Pat.var("x"), Pat.var("xs")),
+                            Pat.cons(
+                              Pat.var(Var.of_literal("x")),
+                              Pat.var(Var.of_literal("xs")),
+                            ),
                             cons(
                               ap(
                                 Forward,
-                                var("f"),
-                                tuple([var("i"), var("x")]),
+                                var(Var.of_literal("f")),
+                                tuple([
+                                  var(Var.of_literal("i")),
+                                  var(Var.of_literal("x")),
+                                ]),
                               ),
                               ap(
                                 Forward,
-                                var("mapi_helper"),
+                                var(Var.of_literal("mapi_helper")),
                                 tuple([
-                                  var("xs"),
-                                  var("f"),
-                                  bin_op(Int(Plus), var("i"), int(1)),
+                                  var(Var.of_literal("xs")),
+                                  var(Var.of_literal("f")),
+                                  bin_op(
+                                    Int(Plus),
+                                    var(Var.of_literal("i")),
+                                    int(1),
+                                  ),
                                 ]),
                               ),
                             ),
@@ -1064,10 +1308,14 @@ let builtins =
                     ),
                     None,
                   ),
-                  tuple([var("xs"), var("f"), int(0)]),
+                  tuple([
+                    var(Var.of_literal("xs")),
+                    var(Var.of_literal("f")),
+                    int(0),
+                  ]),
                 ),
                 None,
-                Some(FnName.Recursive("mapi")),
+                Some(FnName.Recursive(Var.of_literal("mapi"))),
               ),
               None,
             )
@@ -1081,7 +1329,7 @@ let builtins =
              | [] => []
              | x :: xs => if f(i, x) then x :: filteri_helper(xs, f, i + 1) else filteri_helper(xs, f, i + 1)
            end|},
-      name: "filteri",
+      name: Var.of_literal("filteri"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -1092,50 +1340,67 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("filteri"),
+              Pat.var(Var.of_literal("filteri")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("f")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("f")),
+                ]),
                 ap(
                   Forward,
                   fix_f(
-                    Pat.var("filteri_helper"),
+                    Pat.var(Var.of_literal("filteri_helper")),
                     fun_(
                       Pat.tuple([
-                        Pat.var("xs"),
-                        Pat.var("f"),
-                        Pat.var("i"),
+                        Pat.var(Var.of_literal("xs")),
+                        Pat.var(Var.of_literal("f")),
+                        Pat.var(Var.of_literal("i")),
                       ]),
                       match(
-                        var("xs"),
+                        var(Var.of_literal("xs")),
                         [
                           (Pat.list_lit([]), list_lit([])),
                           (
-                            Pat.cons(Pat.var("x"), Pat.var("xs")),
+                            Pat.cons(
+                              Pat.var(Var.of_literal("x")),
+                              Pat.var(Var.of_literal("xs")),
+                            ),
                             if_(
                               ap(
                                 Forward,
-                                var("f"),
-                                tuple([var("i"), var("x")]),
+                                var(Var.of_literal("f")),
+                                tuple([
+                                  var(Var.of_literal("i")),
+                                  var(Var.of_literal("x")),
+                                ]),
                               ),
                               cons(
-                                var("x"),
+                                var(Var.of_literal("x")),
                                 ap(
                                   Forward,
-                                  var("filteri_helper"),
+                                  var(Var.of_literal("filteri_helper")),
                                   tuple([
-                                    var("xs"),
-                                    var("f"),
-                                    bin_op(Int(Plus), var("i"), int(1)),
+                                    var(Var.of_literal("xs")),
+                                    var(Var.of_literal("f")),
+                                    bin_op(
+                                      Int(Plus),
+                                      var(Var.of_literal("i")),
+                                      int(1),
+                                    ),
                                   ]),
                                 ),
                               ),
                               ap(
                                 Forward,
-                                var("filteri_helper"),
+                                var(Var.of_literal("filteri_helper")),
                                 tuple([
-                                  var("xs"),
-                                  var("f"),
-                                  bin_op(Int(Plus), var("i"), int(1)),
+                                  var(Var.of_literal("xs")),
+                                  var(Var.of_literal("f")),
+                                  bin_op(
+                                    Int(Plus),
+                                    var(Var.of_literal("i")),
+                                    int(1),
+                                  ),
                                 ]),
                               ),
                             ),
@@ -1143,14 +1408,20 @@ let builtins =
                         ],
                       ),
                       None,
-                      Some(FnName.Recursive("filteri_helper")),
+                      Some(
+                        FnName.Recursive(Var.of_literal("filteri_helper")),
+                      ),
                     ),
                     None,
                   ),
-                  tuple([var("xs"), var("f"), int(0)]),
+                  tuple([
+                    var(Var.of_literal("xs")),
+                    var(Var.of_literal("f")),
+                    int(0),
+                  ]),
                 ),
                 None,
-                Some(FnName.Recursive("filteri")),
+                Some(FnName.Recursive(Var.of_literal("filteri"))),
               ),
               None,
             )
@@ -1160,7 +1431,7 @@ let builtins =
     },
     {
       str: {|fix mem -> fun (xs, x) -> any(xs, fun t -> x == t)|},
-      name: "mem",
+      name: Var.of_literal("mem"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -1171,24 +1442,31 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("mem"),
+              Pat.var(Var.of_literal("mem")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("x")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("x")),
+                ]),
                 ap(
                   Forward,
-                  var("any"),
+                  var(Var.of_literal("any")),
                   tuple([
-                    var("xs"),
+                    var(Var.of_literal("xs")),
                     fun_(
-                      Pat.var("t"),
-                      bin_op(Poly(Equals), var("x"), var("t")),
+                      Pat.var(Var.of_literal("t")),
+                      bin_op(
+                        Poly(Equals),
+                        var(Var.of_literal("x")),
+                        var(Var.of_literal("t")),
+                      ),
                       None,
                       None,
                     ),
                   ]),
                 ),
                 None,
-                Some(FnName.Recursive("mem")),
+                Some(FnName.Recursive(Var.of_literal("mem"))),
               ),
               None,
             )
@@ -1202,7 +1480,7 @@ let builtins =
              | x :: xs => let (trues, falses) = partition(xs, pred) in
                if pred(x) then (x :: trues, falses) else (trues, x :: falses)
            end|},
-      name: "partition",
+      name: Var.of_literal("partition"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -1217,34 +1495,56 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("partition"),
+              Pat.var(Var.of_literal("partition")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("pred")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("pred")),
+                ]),
                 match(
-                  var("xs"),
+                  var(Var.of_literal("xs")),
                   [
                     (
                       Pat.list_lit([]),
                       tuple([list_lit([]), list_lit([])]),
                     ),
                     (
-                      Pat.cons(Pat.var("x"), Pat.var("xs")),
+                      Pat.cons(
+                        Pat.var(Var.of_literal("x")),
+                        Pat.var(Var.of_literal("xs")),
+                      ),
                       let_(
-                        Pat.tuple([Pat.var("trues"), Pat.var("falses")]),
+                        Pat.tuple([
+                          Pat.var(Var.of_literal("trues")),
+                          Pat.var(Var.of_literal("falses")),
+                        ]),
                         ap(
                           Forward,
-                          var("partition"),
-                          tuple([var("xs"), var("pred")]),
+                          var(Var.of_literal("partition")),
+                          tuple([
+                            var(Var.of_literal("xs")),
+                            var(Var.of_literal("pred")),
+                          ]),
                         ),
                         if_(
-                          ap(Forward, var("pred"), var("x")),
+                          ap(
+                            Forward,
+                            var(Var.of_literal("pred")),
+                            var(Var.of_literal("x")),
+                          ),
                           tuple([
-                            cons(var("x"), var("trues")),
-                            var("falses"),
+                            cons(
+                              var(Var.of_literal("x")),
+                              var(Var.of_literal("trues")),
+                            ),
+                            var(Var.of_literal("falses")),
                           ]),
                           tuple([
-                            var("trues"),
-                            cons(var("x"), var("falses")),
+                            var(Var.of_literal("trues")),
+                            cons(
+                              var(Var.of_literal("x")),
+                              var(Var.of_literal("falses")),
+                            ),
                           ]),
                         ),
                       ),
@@ -1252,7 +1552,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("partition")),
+                Some(FnName.Recursive(Var.of_literal("partition"))),
               ),
               None,
             )
@@ -1265,7 +1565,7 @@ let builtins =
              | [] => ys
              | x :: xs => rev_append(xs, x :: ys)
            end|},
-      name: "rev_append",
+      name: Var.of_literal("rev_append"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -1276,25 +1576,37 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("rev_append"),
+              Pat.var(Var.of_literal("rev_append")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("ys")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("ys")),
+                ]),
                 match(
-                  var("xs"),
+                  var(Var.of_literal("xs")),
                   [
-                    (Pat.list_lit([]), var("ys")),
+                    (Pat.list_lit([]), var(Var.of_literal("ys"))),
                     (
-                      Pat.cons(Pat.var("x"), Pat.var("xs")),
+                      Pat.cons(
+                        Pat.var(Var.of_literal("x")),
+                        Pat.var(Var.of_literal("xs")),
+                      ),
                       ap(
                         Forward,
-                        var("rev_append"),
-                        tuple([var("xs"), cons(var("x"), var("ys"))]),
+                        var(Var.of_literal("rev_append")),
+                        tuple([
+                          var(Var.of_literal("xs")),
+                          cons(
+                            var(Var.of_literal("x")),
+                            var(Var.of_literal("ys")),
+                          ),
+                        ]),
                       ),
                     ),
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("rev_append")),
+                Some(FnName.Recursive(Var.of_literal("rev_append"))),
               ),
               None,
             )
@@ -1308,7 +1620,7 @@ let builtins =
              | (_, []) => acc
              | (x :: xs, y :: ys) => fold_left2(xs, ys, f, f(acc, x, y))
            end|},
-      name: "fold_left2",
+      name: Var.of_literal("fold_left2"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -1330,38 +1642,54 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("fold_left2"),
+              Pat.var(Var.of_literal("fold_left2")),
               fun_(
                 Pat.tuple([
-                  Pat.var("xs"),
-                  Pat.var("ys"),
-                  Pat.var("f"),
-                  Pat.var("acc"),
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("ys")),
+                  Pat.var(Var.of_literal("f")),
+                  Pat.var(Var.of_literal("acc")),
                 ]),
                 match(
-                  tuple([var("xs"), var("ys")]),
+                  tuple([
+                    var(Var.of_literal("xs")),
+                    var(Var.of_literal("ys")),
+                  ]),
                   [
-                    (Pat.tuple([Pat.list_lit([]), Pat.wild()]), var("acc")),
+                    (
+                      Pat.tuple([Pat.list_lit([]), Pat.wild()]),
+                      var(Var.of_literal("acc")),
+                    ),
                     (
                       Pat.tuple([Pat.wild(), Pat.list_lit([])]),
-                      var("acc"),
+                      var(Var.of_literal("acc")),
                     ),
                     (
                       Pat.tuple([
-                        Pat.cons(Pat.var("x"), Pat.var("xs")),
-                        Pat.cons(Pat.var("y"), Pat.var("ys")),
+                        Pat.cons(
+                          Pat.var(Var.of_literal("x")),
+                          Pat.var(Var.of_literal("xs")),
+                        ),
+                        Pat.cons(
+                          Pat.var(Var.of_literal("y")),
+                          Pat.var(Var.of_literal("ys")),
+                        ),
                       ]),
                       ap(
                         Forward,
-                        var("fold_left2"),
+                        var(Var.of_literal("fold_left2")),
                         tuple([
-                          var("xs"),
-                          var("ys"),
-                          var("f"),
+                          var(Var.of_literal("xs")),
+                          var(Var.of_literal("ys")),
+                          var(Var.of_literal("f")),
                           ap(
                             Forward,
-                            var("f"),
-                            tuple([var("acc"), var("x"), var("y")]),
+                            var(Var.of_literal("f")),
+                            tuple([
+                              var(Var.of_literal("acc")),
+                              var(Var.of_literal("x")),
+                              var(Var.of_literal("y")),
+                            ]),
                           ),
                         ]),
                       ),
@@ -1369,7 +1697,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("fold_left2")),
+                Some(FnName.Recursive(Var.of_literal("fold_left2"))),
               ),
               None,
             )
@@ -1383,7 +1711,7 @@ let builtins =
              | (_, []) => acc
              | (x :: xs, y :: ys) => f(x, y, fold_right2(xs, ys, f, acc))
            end|},
-      name: "fold_right2",
+      name: Var.of_literal("fold_right2"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -1405,41 +1733,53 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("fold_right2"),
+              Pat.var(Var.of_literal("fold_right2")),
               fun_(
                 Pat.tuple([
-                  Pat.var("xs"),
-                  Pat.var("ys"),
-                  Pat.var("f"),
-                  Pat.var("acc"),
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("ys")),
+                  Pat.var(Var.of_literal("f")),
+                  Pat.var(Var.of_literal("acc")),
                 ]),
                 match(
-                  tuple([var("xs"), var("ys")]),
+                  tuple([
+                    var(Var.of_literal("xs")),
+                    var(Var.of_literal("ys")),
+                  ]),
                   [
-                    (Pat.tuple([Pat.list_lit([]), Pat.wild()]), var("acc")),
+                    (
+                      Pat.tuple([Pat.list_lit([]), Pat.wild()]),
+                      var(Var.of_literal("acc")),
+                    ),
                     (
                       Pat.tuple([Pat.wild(), Pat.list_lit([])]),
-                      var("acc"),
+                      var(Var.of_literal("acc")),
                     ),
                     (
                       Pat.tuple([
-                        Pat.cons(Pat.var("x"), Pat.var("xs")),
-                        Pat.cons(Pat.var("y"), Pat.var("ys")),
+                        Pat.cons(
+                          Pat.var(Var.of_literal("x")),
+                          Pat.var(Var.of_literal("xs")),
+                        ),
+                        Pat.cons(
+                          Pat.var(Var.of_literal("y")),
+                          Pat.var(Var.of_literal("ys")),
+                        ),
                       ]),
                       ap(
                         Forward,
-                        var("f"),
+                        var(Var.of_literal("f")),
                         tuple([
-                          var("x"),
-                          var("y"),
+                          var(Var.of_literal("x")),
+                          var(Var.of_literal("y")),
                           ap(
                             Forward,
-                            var("fold_right2"),
+                            var(Var.of_literal("fold_right2")),
                             tuple([
-                              var("xs"),
-                              var("ys"),
-                              var("f"),
-                              var("acc"),
+                              var(Var.of_literal("xs")),
+                              var(Var.of_literal("ys")),
+                              var(Var.of_literal("f")),
+                              var(Var.of_literal("acc")),
                             ]),
                           ),
                         ]),
@@ -1448,7 +1788,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("fold_right2")),
+                Some(FnName.Recursive(Var.of_literal("fold_right2"))),
               ),
               None,
             )
@@ -1462,7 +1802,7 @@ let builtins =
              | (_, []) => []
              | (x :: xs, y :: ys) => f(x, y) :: map2(xs, ys, f)
            end|},
-      name: "map2",
+      name: Var.of_literal("map2"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -1479,11 +1819,18 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("map2"),
+              Pat.var(Var.of_literal("map2")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("ys"), Pat.var("f")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("ys")),
+                  Pat.var(Var.of_literal("f")),
+                ]),
                 match(
-                  tuple([var("xs"), var("ys")]),
+                  tuple([
+                    var(Var.of_literal("xs")),
+                    var(Var.of_literal("ys")),
+                  ]),
                   [
                     (
                       Pat.tuple([Pat.list_lit([]), Pat.wild()]),
@@ -1495,26 +1842,39 @@ let builtins =
                     ),
                     (
                       Pat.tuple([
-                        Pat.cons(Pat.var("x"), Pat.var("xs")),
-                        Pat.cons(Pat.var("y"), Pat.var("ys")),
+                        Pat.cons(
+                          Pat.var(Var.of_literal("x")),
+                          Pat.var(Var.of_literal("xs")),
+                        ),
+                        Pat.cons(
+                          Pat.var(Var.of_literal("y")),
+                          Pat.var(Var.of_literal("ys")),
+                        ),
                       ]),
                       cons(
                         ap(
                           Forward,
-                          var("f"),
-                          tuple([var("x"), var("y")]),
+                          var(Var.of_literal("f")),
+                          tuple([
+                            var(Var.of_literal("x")),
+                            var(Var.of_literal("y")),
+                          ]),
                         ),
                         ap(
                           Forward,
-                          var("map2"),
-                          tuple([var("xs"), var("ys"), var("f")]),
+                          var(Var.of_literal("map2")),
+                          tuple([
+                            var(Var.of_literal("xs")),
+                            var(Var.of_literal("ys")),
+                            var(Var.of_literal("f")),
+                          ]),
                         ),
                       ),
                     ),
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("map2")),
+                Some(FnName.Recursive(Var.of_literal("map2"))),
               ),
               None,
             )
@@ -1528,7 +1888,7 @@ let builtins =
              | (_, []) => true
              | (x :: xs, y :: ys) => if pred(x, y) then all2(xs, ys, pred) else false
            end|},
-      name: "all2",
+      name: Var.of_literal("all2"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -1542,11 +1902,18 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("all2"),
+              Pat.var(Var.of_literal("all2")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("ys"), Pat.var("pred")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("ys")),
+                  Pat.var(Var.of_literal("pred")),
+                ]),
                 match(
-                  tuple([var("xs"), var("ys")]),
+                  tuple([
+                    var(Var.of_literal("xs")),
+                    var(Var.of_literal("ys")),
+                  ]),
                   [
                     (Pat.tuple([Pat.list_lit([]), Pat.wild()]), bool(true)),
                     (
@@ -1555,19 +1922,32 @@ let builtins =
                     ),
                     (
                       Pat.tuple([
-                        Pat.cons(Pat.var("x"), Pat.var("xs")),
-                        Pat.cons(Pat.var("y"), Pat.var("ys")),
+                        Pat.cons(
+                          Pat.var(Var.of_literal("x")),
+                          Pat.var(Var.of_literal("xs")),
+                        ),
+                        Pat.cons(
+                          Pat.var(Var.of_literal("y")),
+                          Pat.var(Var.of_literal("ys")),
+                        ),
                       ]),
                       if_(
                         ap(
                           Forward,
-                          var("pred"),
-                          tuple([var("x"), var("y")]),
+                          var(Var.of_literal("pred")),
+                          tuple([
+                            var(Var.of_literal("x")),
+                            var(Var.of_literal("y")),
+                          ]),
                         ),
                         ap(
                           Forward,
-                          var("all2"),
-                          tuple([var("xs"), var("ys"), var("pred")]),
+                          var(Var.of_literal("all2")),
+                          tuple([
+                            var(Var.of_literal("xs")),
+                            var(Var.of_literal("ys")),
+                            var(Var.of_literal("pred")),
+                          ]),
                         ),
                         bool(false),
                       ),
@@ -1575,7 +1955,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("all2")),
+                Some(FnName.Recursive(Var.of_literal("all2"))),
               ),
               None,
             )
@@ -1589,7 +1969,7 @@ let builtins =
              | (_, []) => false
              | (x :: xs, y :: ys) => if pred(x, y) then true else any2(xs, ys, pred)
            end|},
-      name: "any2",
+      name: Var.of_literal("any2"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -1603,11 +1983,18 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("any2"),
+              Pat.var(Var.of_literal("any2")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("ys"), Pat.var("pred")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("ys")),
+                  Pat.var(Var.of_literal("pred")),
+                ]),
                 match(
-                  tuple([var("xs"), var("ys")]),
+                  tuple([
+                    var(Var.of_literal("xs")),
+                    var(Var.of_literal("ys")),
+                  ]),
                   [
                     (
                       Pat.tuple([Pat.list_lit([]), Pat.wild()]),
@@ -1619,27 +2006,40 @@ let builtins =
                     ),
                     (
                       Pat.tuple([
-                        Pat.cons(Pat.var("x"), Pat.var("xs")),
-                        Pat.cons(Pat.var("y"), Pat.var("ys")),
+                        Pat.cons(
+                          Pat.var(Var.of_literal("x")),
+                          Pat.var(Var.of_literal("xs")),
+                        ),
+                        Pat.cons(
+                          Pat.var(Var.of_literal("y")),
+                          Pat.var(Var.of_literal("ys")),
+                        ),
                       ]),
                       if_(
                         ap(
                           Forward,
-                          var("pred"),
-                          tuple([var("x"), var("y")]),
+                          var(Var.of_literal("pred")),
+                          tuple([
+                            var(Var.of_literal("x")),
+                            var(Var.of_literal("y")),
+                          ]),
                         ),
                         bool(true),
                         ap(
                           Forward,
-                          var("any2"),
-                          tuple([var("xs"), var("ys"), var("pred")]),
+                          var(Var.of_literal("any2")),
+                          tuple([
+                            var(Var.of_literal("xs")),
+                            var(Var.of_literal("ys")),
+                            var(Var.of_literal("pred")),
+                          ]),
                         ),
                       ),
                     ),
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("any2")),
+                Some(FnName.Recursive(Var.of_literal("any2"))),
               ),
               None,
             )
@@ -1652,7 +2052,7 @@ let builtins =
              | [] => error("find: element not found")
              | x :: xs => if pred(x) then x else find(xs, pred)
            end|},
-      name: "find",
+      name: Var.of_literal("find"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -1663,29 +2063,42 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("find"),
+              Pat.var(Var.of_literal("find")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("pred")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("pred")),
+                ]),
                 match(
-                  var("xs"),
+                  var(Var.of_literal("xs")),
                   [
                     (Pat.list_lit([]), undefined()),
                     (
-                      Pat.cons(Pat.var("x"), Pat.var("xs")),
+                      Pat.cons(
+                        Pat.var(Var.of_literal("x")),
+                        Pat.var(Var.of_literal("xs")),
+                      ),
                       if_(
-                        ap(Forward, var("pred"), var("x")),
-                        var("x"),
                         ap(
                           Forward,
-                          var("find"),
-                          tuple([var("xs"), var("pred")]),
+                          var(Var.of_literal("pred")),
+                          var(Var.of_literal("x")),
+                        ),
+                        var(Var.of_literal("x")),
+                        ap(
+                          Forward,
+                          var(Var.of_literal("find")),
+                          tuple([
+                            var(Var.of_literal("xs")),
+                            var(Var.of_literal("pred")),
+                          ]),
                         ),
                       ),
                     ),
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("find")),
+                Some(FnName.Recursive(Var.of_literal("find"))),
               ),
               None,
             )
@@ -1698,7 +2111,7 @@ let builtins =
              | [] => []
              | x :: xs => if pred(x) then x :: take_while(xs, pred) else []
            end|},
-      name: "take_while",
+      name: Var.of_literal("take_while"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -1709,23 +2122,36 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("take_while"),
+              Pat.var(Var.of_literal("take_while")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("pred")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("pred")),
+                ]),
                 match(
-                  var("xs"),
+                  var(Var.of_literal("xs")),
                   [
                     (Pat.list_lit([]), list_lit([])),
                     (
-                      Pat.cons(Pat.var("x"), Pat.var("xs")),
+                      Pat.cons(
+                        Pat.var(Var.of_literal("x")),
+                        Pat.var(Var.of_literal("xs")),
+                      ),
                       if_(
-                        ap(Forward, var("pred"), var("x")),
+                        ap(
+                          Forward,
+                          var(Var.of_literal("pred")),
+                          var(Var.of_literal("x")),
+                        ),
                         cons(
-                          var("x"),
+                          var(Var.of_literal("x")),
                           ap(
                             Forward,
-                            var("take_while"),
-                            tuple([var("xs"), var("pred")]),
+                            var(Var.of_literal("take_while")),
+                            tuple([
+                              var(Var.of_literal("xs")),
+                              var(Var.of_literal("pred")),
+                            ]),
                           ),
                         ),
                         list_lit([]),
@@ -1734,7 +2160,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("take_while")),
+                Some(FnName.Recursive(Var.of_literal("take_while"))),
               ),
               None,
             )
@@ -1747,7 +2173,7 @@ let builtins =
              | [] => []
              | x :: xs => if pred(x) then drop_while(xs, pred) else xs
            end|},
-      name: "drop_while",
+      name: Var.of_literal("drop_while"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -1758,29 +2184,45 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("drop_while"),
+              Pat.var(Var.of_literal("drop_while")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("pred")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("pred")),
+                ]),
                 match(
-                  var("xs"),
+                  var(Var.of_literal("xs")),
                   [
                     (Pat.list_lit([]), list_lit([])),
                     (
-                      Pat.cons(Pat.var("x"), Pat.var("xs")),
+                      Pat.cons(
+                        Pat.var(Var.of_literal("x")),
+                        Pat.var(Var.of_literal("xs")),
+                      ),
                       if_(
-                        ap(Forward, var("pred"), var("x")),
                         ap(
                           Forward,
-                          var("drop_while"),
-                          tuple([var("xs"), var("pred")]),
+                          var(Var.of_literal("pred")),
+                          var(Var.of_literal("x")),
                         ),
-                        cons(var("x"), var("xs")),
+                        ap(
+                          Forward,
+                          var(Var.of_literal("drop_while")),
+                          tuple([
+                            var(Var.of_literal("xs")),
+                            var(Var.of_literal("pred")),
+                          ]),
+                        ),
+                        cons(
+                          var(Var.of_literal("x")),
+                          var(Var.of_literal("xs")),
+                        ),
                       ),
                     ),
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("drop_while")),
+                Some(FnName.Recursive(Var.of_literal("drop_while"))),
               ),
               None,
             )
@@ -1796,7 +2238,7 @@ let builtins =
                | Some(y) => y :: filter_map(xs, f)
              end
            end|},
-      name: "filter_map",
+      name: Var.of_literal("filter_map"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -1807,34 +2249,53 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("filter_map"),
+              Pat.var(Var.of_literal("filter_map")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("f")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("f")),
+                ]),
                 match(
-                  var("xs"),
+                  var(Var.of_literal("xs")),
                   [
                     (Pat.list_lit([]), list_lit([])),
                     (
-                      Pat.cons(Pat.var("x"), Pat.var("xs")),
+                      Pat.cons(
+                        Pat.var(Var.of_literal("x")),
+                        Pat.var(Var.of_literal("xs")),
+                      ),
                       match(
-                        ap(Forward, var("f"), var("x")),
+                        ap(
+                          Forward,
+                          var(Var.of_literal("f")),
+                          var(Var.of_literal("x")),
+                        ),
                         [
                           (
                             Option.pat_none,
                             ap(
                               Forward,
-                              var("filter_map"),
-                              tuple([var("xs"), var("f")]),
+                              var(Var.of_literal("filter_map")),
+                              tuple([
+                                var(Var.of_literal("xs")),
+                                var(Var.of_literal("f")),
+                              ]),
                             ),
                           ),
                           (
-                            Pat.ap(Option.pat_some, Pat.var("y")),
+                            Pat.ap(
+                              Option.pat_some,
+                              Pat.var(Var.of_literal("y")),
+                            ),
                             cons(
-                              var("y"),
+                              var(Var.of_literal("y")),
                               ap(
                                 Forward,
-                                var("filter_map"),
-                                tuple([var("xs"), var("f")]),
+                                var(Var.of_literal("filter_map")),
+                                tuple([
+                                  var(Var.of_literal("xs")),
+                                  var(Var.of_literal("f")),
+                                ]),
                               ),
                             ),
                           ),
@@ -1844,7 +2305,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("filter_map")),
+                Some(FnName.Recursive(Var.of_literal("filter_map"))),
               ),
               None,
             )
@@ -1857,31 +2318,45 @@ let builtins =
              | [] => None
              | x :: xs => if n == 0 then Some(x) else nth_opt(xs, n - 1)
            end|},
-      name: "nth_opt",
+      name: Var.of_literal("nth_opt"),
       arg: Prod([Unlabeled(list(unknown(Internal))), Unlabeled(int())]),
       ret: Unknown(Internal),
       imp: {
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("nth_opt"),
+              Pat.var(Var.of_literal("nth_opt")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("n")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("n")),
+                ]),
                 match(
-                  var("xs"),
+                  var(Var.of_literal("xs")),
                   [
                     (Pat.list_lit([]), Option.none),
                     (
-                      Pat.cons(Pat.var("x"), Pat.var("xs")),
+                      Pat.cons(
+                        Pat.var(Var.of_literal("x")),
+                        Pat.var(Var.of_literal("xs")),
+                      ),
                       if_(
-                        bin_op(Poly(Equals), var("n"), int(0)),
-                        ap(Forward, Option.some, var("x")),
+                        bin_op(
+                          Poly(Equals),
+                          var(Var.of_literal("n")),
+                          int(0),
+                        ),
+                        ap(Forward, Option.some, var(Var.of_literal("x"))),
                         ap(
                           Forward,
-                          var("nth_opt"),
+                          var(Var.of_literal("nth_opt")),
                           tuple([
-                            var("xs"),
-                            bin_op(Int(Minus), var("n"), int(1)),
+                            var(Var.of_literal("xs")),
+                            bin_op(
+                              Int(Minus),
+                              var(Var.of_literal("n")),
+                              int(1),
+                            ),
                           ]),
                         ),
                       ),
@@ -1889,7 +2364,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("nth_opt")),
+                Some(FnName.Recursive(Var.of_literal("nth_opt"))),
               ),
               None,
             )
@@ -1902,7 +2377,7 @@ let builtins =
              | [] => None
              | x :: xs => if pred(x) then Some(x) else find_opt(xs, pred)
            end|},
-      name: "find_opt",
+      name: Var.of_literal("find_opt"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -1913,29 +2388,42 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("find_opt"),
+              Pat.var(Var.of_literal("find_opt")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("pred")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("pred")),
+                ]),
                 match(
-                  var("xs"),
+                  var(Var.of_literal("xs")),
                   [
                     (Pat.list_lit([]), Option.none),
                     (
-                      Pat.cons(Pat.var("x"), Pat.var("xs")),
+                      Pat.cons(
+                        Pat.var(Var.of_literal("x")),
+                        Pat.var(Var.of_literal("xs")),
+                      ),
                       if_(
-                        ap(Forward, var("pred"), var("x")),
-                        ap(Forward, Option.some, var("x")),
                         ap(
                           Forward,
-                          var("find_opt"),
-                          tuple([var("xs"), var("pred")]),
+                          var(Var.of_literal("pred")),
+                          var(Var.of_literal("x")),
+                        ),
+                        ap(Forward, Option.some, var(Var.of_literal("x"))),
+                        ap(
+                          Forward,
+                          var(Var.of_literal("find_opt")),
+                          tuple([
+                            var(Var.of_literal("xs")),
+                            var(Var.of_literal("pred")),
+                          ]),
                         ),
                       ),
                     ),
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("find_opt")),
+                Some(FnName.Recursive(Var.of_literal("find_opt"))),
               ),
               None,
             )
@@ -1949,7 +2437,7 @@ let builtins =
              | [] => None
              | x :: xs => if pred(x) then Some(i) else find_index_helper(xs, pred, i + 1)
            end|},
-      name: "find_index",
+      name: Var.of_literal("find_index"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -1960,35 +2448,53 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("find_index"),
+              Pat.var(Var.of_literal("find_index")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("pred")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("pred")),
+                ]),
                 ap(
                   Forward,
                   fix_f(
-                    Pat.var("find_index_helper"),
+                    Pat.var(Var.of_literal("find_index_helper")),
                     fun_(
                       Pat.tuple([
-                        Pat.var("xs"),
-                        Pat.var("pred"),
-                        Pat.var("i"),
+                        Pat.var(Var.of_literal("xs")),
+                        Pat.var(Var.of_literal("pred")),
+                        Pat.var(Var.of_literal("i")),
                       ]),
                       match(
-                        var("xs"),
+                        var(Var.of_literal("xs")),
                         [
                           (Pat.list_lit([]), Option.none),
                           (
-                            Pat.cons(Pat.var("x"), Pat.var("xs")),
+                            Pat.cons(
+                              Pat.var(Var.of_literal("x")),
+                              Pat.var(Var.of_literal("xs")),
+                            ),
                             if_(
-                              ap(Forward, var("pred"), var("x")),
-                              ap(Forward, Option.some, var("i")),
                               ap(
                                 Forward,
-                                var("find_index_helper"),
+                                var(Var.of_literal("pred")),
+                                var(Var.of_literal("x")),
+                              ),
+                              ap(
+                                Forward,
+                                Option.some,
+                                var(Var.of_literal("i")),
+                              ),
+                              ap(
+                                Forward,
+                                var(Var.of_literal("find_index_helper")),
                                 tuple([
-                                  var("xs"),
-                                  var("pred"),
-                                  bin_op(Int(Plus), var("i"), int(1)),
+                                  var(Var.of_literal("xs")),
+                                  var(Var.of_literal("pred")),
+                                  bin_op(
+                                    Int(Plus),
+                                    var(Var.of_literal("i")),
+                                    int(1),
+                                  ),
                                 ]),
                               ),
                             ),
@@ -1996,14 +2502,22 @@ let builtins =
                         ],
                       ),
                       None,
-                      Some(FnName.Recursive("find_index_helper")),
+                      Some(
+                        FnName.Recursive(
+                          Var.of_literal("find_index_helper"),
+                        ),
+                      ),
                     ),
                     None,
                   ),
-                  tuple([var("xs"), var("pred"), int(0)]),
+                  tuple([
+                    var(Var.of_literal("xs")),
+                    var(Var.of_literal("pred")),
+                    int(0),
+                  ]),
                 ),
                 None,
-                Some(FnName.Recursive("find_index")),
+                Some(FnName.Recursive(Var.of_literal("find_index"))),
               ),
               None,
             )
@@ -2019,7 +2533,7 @@ let builtins =
                | Some(y) => Some(y)
              end
            end|},
-      name: "find_map",
+      name: Var.of_literal("find_map"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -2030,29 +2544,49 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("find_map"),
+              Pat.var(Var.of_literal("find_map")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("f")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("f")),
+                ]),
                 match(
-                  var("xs"),
+                  var(Var.of_literal("xs")),
                   [
                     (Pat.list_lit([]), Option.none),
                     (
-                      Pat.cons(Pat.var("x"), Pat.var("xs")),
+                      Pat.cons(
+                        Pat.var(Var.of_literal("x")),
+                        Pat.var(Var.of_literal("xs")),
+                      ),
                       match(
-                        ap(Forward, var("f"), var("x")),
+                        ap(
+                          Forward,
+                          var(Var.of_literal("f")),
+                          var(Var.of_literal("x")),
+                        ),
                         [
                           (
                             Option.pat_none,
                             ap(
                               Forward,
-                              var("find_map"),
-                              tuple([var("xs"), var("f")]),
+                              var(Var.of_literal("find_map")),
+                              tuple([
+                                var(Var.of_literal("xs")),
+                                var(Var.of_literal("f")),
+                              ]),
                             ),
                           ),
                           (
-                            Pat.ap(Option.pat_some, Pat.var("y")),
-                            ap(Forward, Option.some, var("y")),
+                            Pat.ap(
+                              Option.pat_some,
+                              Pat.var(Var.of_literal("y")),
+                            ),
+                            ap(
+                              Forward,
+                              Option.some,
+                              var(Var.of_literal("y")),
+                            ),
                           ),
                         ],
                       ),
@@ -2060,7 +2594,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("find_map")),
+                Some(FnName.Recursive(Var.of_literal("find_map"))),
               ),
               None,
             )
@@ -2077,7 +2611,7 @@ let builtins =
                | Some(y) => Some(y)
              end
            end|},
-      name: "find_mapi",
+      name: Var.of_literal("find_mapi"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -2090,47 +2624,67 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("find_mapi"),
+              Pat.var(Var.of_literal("find_mapi")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("f")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("f")),
+                ]),
                 ap(
                   Forward,
                   fix_f(
-                    Pat.var("find_mapi_helper"),
+                    Pat.var(Var.of_literal("find_mapi_helper")),
                     fun_(
                       Pat.tuple([
-                        Pat.var("xs"),
-                        Pat.var("f"),
-                        Pat.var("i"),
+                        Pat.var(Var.of_literal("xs")),
+                        Pat.var(Var.of_literal("f")),
+                        Pat.var(Var.of_literal("i")),
                       ]),
                       match(
-                        var("xs"),
+                        var(Var.of_literal("xs")),
                         [
                           (Pat.list_lit([]), Option.none),
                           (
-                            Pat.cons(Pat.var("x"), Pat.var("xs")),
+                            Pat.cons(
+                              Pat.var(Var.of_literal("x")),
+                              Pat.var(Var.of_literal("xs")),
+                            ),
                             match(
                               ap(
                                 Forward,
-                                var("f"),
-                                tuple([var("i"), var("x")]),
+                                var(Var.of_literal("f")),
+                                tuple([
+                                  var(Var.of_literal("i")),
+                                  var(Var.of_literal("x")),
+                                ]),
                               ),
                               [
                                 (
                                   Option.pat_none,
                                   ap(
                                     Forward,
-                                    var("find_mapi_helper"),
+                                    var(Var.of_literal("find_mapi_helper")),
                                     tuple([
-                                      var("xs"),
-                                      var("f"),
-                                      bin_op(Int(Plus), var("i"), int(1)),
+                                      var(Var.of_literal("xs")),
+                                      var(Var.of_literal("f")),
+                                      bin_op(
+                                        Int(Plus),
+                                        var(Var.of_literal("i")),
+                                        int(1),
+                                      ),
                                     ]),
                                   ),
                                 ),
                                 (
-                                  Pat.ap(Option.pat_some, Pat.var("y")),
-                                  ap(Forward, Option.some, var("y")),
+                                  Pat.ap(
+                                    Option.pat_some,
+                                    Pat.var(Var.of_literal("y")),
+                                  ),
+                                  ap(
+                                    Forward,
+                                    Option.some,
+                                    var(Var.of_literal("y")),
+                                  ),
                                 ),
                               ],
                             ),
@@ -2138,14 +2692,20 @@ let builtins =
                         ],
                       ),
                       None,
-                      Some(FnName.Recursive("find_mapi_helper")),
+                      Some(
+                        FnName.Recursive(Var.of_literal("find_mapi_helper")),
+                      ),
                     ),
                     None,
                   ),
-                  tuple([var("xs"), var("f"), int(0)]),
+                  tuple([
+                    var(Var.of_literal("xs")),
+                    var(Var.of_literal("f")),
+                    int(0),
+                  ]),
                 ),
                 None,
-                Some(FnName.Recursive("find_mapi")),
+                Some(FnName.Recursive(Var.of_literal("find_mapi"))),
               ),
               None,
             )
@@ -2157,7 +2717,7 @@ let builtins =
       str: {|fix init -> fun (n, f) -> init_helper(n, f, 0)
            fix init_helper -> fun (n, f, i) -> if i >= n then [] else f(i) :: init_helper(n, f, i + 1)
            end|},
-      name: "init",
+      name: Var.of_literal("init"),
       arg:
         Prod([
           Unlabeled(int()),
@@ -2168,48 +2728,63 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("init"),
+              Pat.var(Var.of_literal("init")),
               fun_(
-                Pat.tuple([Pat.var("n"), Pat.var("f")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("n")),
+                  Pat.var(Var.of_literal("f")),
+                ]),
                 ap(
                   Forward,
                   fix_f(
-                    Pat.var("init_helper"),
+                    Pat.var(Var.of_literal("init_helper")),
                     fun_(
                       Pat.tuple([
-                        Pat.var("n"),
-                        Pat.var("f"),
-                        Pat.var("i"),
+                        Pat.var(Var.of_literal("n")),
+                        Pat.var(Var.of_literal("f")),
+                        Pat.var(Var.of_literal("i")),
                       ]),
                       if_(
                         bin_op(
                           Int(GreaterThanOrEqual),
-                          var("i"),
-                          var("n"),
+                          var(Var.of_literal("i")),
+                          var(Var.of_literal("n")),
                         ),
                         list_lit([]),
                         cons(
-                          ap(Forward, var("f"), var("i")),
                           ap(
                             Forward,
-                            var("init_helper"),
+                            var(Var.of_literal("f")),
+                            var(Var.of_literal("i")),
+                          ),
+                          ap(
+                            Forward,
+                            var(Var.of_literal("init_helper")),
                             tuple([
-                              var("n"),
-                              var("f"),
-                              bin_op(Int(Plus), var("i"), int(1)),
+                              var(Var.of_literal("n")),
+                              var(Var.of_literal("f")),
+                              bin_op(
+                                Int(Plus),
+                                var(Var.of_literal("i")),
+                                int(1),
+                              ),
                             ]),
                           ),
                         ),
                       ),
                       None,
-                      Some(FnName.Recursive("init_helper")),
+                      Some(FnName.Recursive(Var.of_literal("init_helper"))),
                     ),
                     None,
                   ),
-                  tuple([var("n"), var("f"), int(0)]),
+                  tuple([
+                    var(Var.of_literal("n")),
+                    var(Var.of_literal("f")),
+                    int(0),
+                  ]),
                 ),
                 None,
-                Some(FnName.Recursive("init")),
+                Some(FnName.Recursive(Var.of_literal("init"))),
               ),
               None,
             )
@@ -2222,7 +2797,7 @@ let builtins =
              | [] => error("assoc: key not found")
              | (k, v) :: xs => if k == key then v else assoc(xs, key)
            end|},
-      name: "assoc",
+      name: Var.of_literal("assoc"),
       arg:
         Prod([
           Unlabeled(list(prod([unknown(Internal), unknown(Internal)]))),
@@ -2233,32 +2808,45 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("assoc"),
+              Pat.var(Var.of_literal("assoc")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("key")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("key")),
+                ]),
                 match(
-                  var("xs"),
+                  var(Var.of_literal("xs")),
                   [
                     (Pat.list_lit([]), undefined()),
                     (
                       Pat.cons(
-                        Pat.tuple([Pat.var("k"), Pat.var("v")]),
-                        Pat.var("xs"),
+                        Pat.tuple([
+                          Pat.var(Var.of_literal("k")),
+                          Pat.var(Var.of_literal("v")),
+                        ]),
+                        Pat.var(Var.of_literal("xs")),
                       ),
                       if_(
-                        bin_op(Poly(Equals), var("k"), var("key")),
-                        var("v"),
+                        bin_op(
+                          Poly(Equals),
+                          var(Var.of_literal("k")),
+                          var(Var.of_literal("key")),
+                        ),
+                        var(Var.of_literal("v")),
                         ap(
                           Forward,
-                          var("assoc"),
-                          tuple([var("xs"), var("key")]),
+                          var(Var.of_literal("assoc")),
+                          tuple([
+                            var(Var.of_literal("xs")),
+                            var(Var.of_literal("key")),
+                          ]),
                         ),
                       ),
                     ),
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("assoc")),
+                Some(FnName.Recursive(Var.of_literal("assoc"))),
               ),
               None,
             )
@@ -2271,7 +2859,7 @@ let builtins =
              | [] => None
              | (k, v) :: xs => if k == key then Some(v) else assoc_opt(xs, key)
            end|},
-      name: "assoc_opt",
+      name: Var.of_literal("assoc_opt"),
       arg:
         Prod([
           Unlabeled(list(prod([unknown(Internal), unknown(Internal)]))),
@@ -2282,32 +2870,45 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("assoc_opt"),
+              Pat.var(Var.of_literal("assoc_opt")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("key")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("key")),
+                ]),
                 match(
-                  var("xs"),
+                  var(Var.of_literal("xs")),
                   [
                     (Pat.list_lit([]), Option.none),
                     (
                       Pat.cons(
-                        Pat.tuple([Pat.var("k"), Pat.var("v")]),
-                        Pat.var("xs"),
+                        Pat.tuple([
+                          Pat.var(Var.of_literal("k")),
+                          Pat.var(Var.of_literal("v")),
+                        ]),
+                        Pat.var(Var.of_literal("xs")),
                       ),
                       if_(
-                        bin_op(Poly(Equals), var("k"), var("key")),
-                        ap(Forward, Option.some, var("v")),
+                        bin_op(
+                          Poly(Equals),
+                          var(Var.of_literal("k")),
+                          var(Var.of_literal("key")),
+                        ),
+                        ap(Forward, Option.some, var(Var.of_literal("v"))),
                         ap(
                           Forward,
-                          var("assoc_opt"),
-                          tuple([var("xs"), var("key")]),
+                          var(Var.of_literal("assoc_opt")),
+                          tuple([
+                            var(Var.of_literal("xs")),
+                            var(Var.of_literal("key")),
+                          ]),
                         ),
                       ),
                     ),
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("assoc_opt")),
+                Some(FnName.Recursive(Var.of_literal("assoc_opt"))),
               ),
               None,
             )
@@ -2320,7 +2921,7 @@ let builtins =
              | [] => false
              | (k, _) :: xs => if k == key then true else mem_assoc(xs, key)
            end|},
-      name: "mem_assoc",
+      name: Var.of_literal("mem_assoc"),
       arg:
         Prod([
           Unlabeled(list(prod([unknown(Internal), unknown(Internal)]))),
@@ -2331,32 +2932,45 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("mem_assoc"),
+              Pat.var(Var.of_literal("mem_assoc")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("key")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("key")),
+                ]),
                 match(
-                  var("xs"),
+                  var(Var.of_literal("xs")),
                   [
                     (Pat.list_lit([]), bool(false)),
                     (
                       Pat.cons(
-                        Pat.tuple([Pat.var("k"), Pat.wild()]),
-                        Pat.var("xs"),
+                        Pat.tuple([
+                          Pat.var(Var.of_literal("k")),
+                          Pat.wild(),
+                        ]),
+                        Pat.var(Var.of_literal("xs")),
                       ),
                       if_(
-                        bin_op(Poly(Equals), var("k"), var("key")),
+                        bin_op(
+                          Poly(Equals),
+                          var(Var.of_literal("k")),
+                          var(Var.of_literal("key")),
+                        ),
                         bool(true),
                         ap(
                           Forward,
-                          var("mem_assoc"),
-                          tuple([var("xs"), var("key")]),
+                          var(Var.of_literal("mem_assoc")),
+                          tuple([
+                            var(Var.of_literal("xs")),
+                            var(Var.of_literal("key")),
+                          ]),
                         ),
                       ),
                     ),
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("mem_assoc")),
+                Some(FnName.Recursive(Var.of_literal("mem_assoc"))),
               ),
               None,
             )
@@ -2369,7 +2983,7 @@ let builtins =
              | [] => []
              | (k, v) :: xs => if k == key then remove_assoc(xs, key) else (k, v) :: remove_assoc(xs, key)
            end|},
-      name: "remove_assoc",
+      name: Var.of_literal("remove_assoc"),
       arg:
         Prod([
           Unlabeled(list(prod([unknown(Internal), unknown(Internal)]))),
@@ -2380,31 +2994,50 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("remove_assoc"),
+              Pat.var(Var.of_literal("remove_assoc")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("key")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("key")),
+                ]),
                 match(
-                  var("xs"),
+                  var(Var.of_literal("xs")),
                   [
                     (Pat.list_lit([]), list_lit([])),
                     (
                       Pat.cons(
-                        Pat.tuple([Pat.var("k"), Pat.var("v")]),
-                        Pat.var("xs"),
+                        Pat.tuple([
+                          Pat.var(Var.of_literal("k")),
+                          Pat.var(Var.of_literal("v")),
+                        ]),
+                        Pat.var(Var.of_literal("xs")),
                       ),
                       if_(
-                        bin_op(Poly(Equals), var("k"), var("key")),
+                        bin_op(
+                          Poly(Equals),
+                          var(Var.of_literal("k")),
+                          var(Var.of_literal("key")),
+                        ),
                         ap(
                           Forward,
-                          var("remove_assoc"),
-                          tuple([var("xs"), var("key")]),
+                          var(Var.of_literal("remove_assoc")),
+                          tuple([
+                            var(Var.of_literal("xs")),
+                            var(Var.of_literal("key")),
+                          ]),
                         ),
                         cons(
-                          tuple([var("k"), var("v")]),
+                          tuple([
+                            var(Var.of_literal("k")),
+                            var(Var.of_literal("v")),
+                          ]),
                           ap(
                             Forward,
-                            var("remove_assoc"),
-                            tuple([var("xs"), var("key")]),
+                            var(Var.of_literal("remove_assoc")),
+                            tuple([
+                              var(Var.of_literal("xs")),
+                              var(Var.of_literal("key")),
+                            ]),
                           ),
                         ),
                       ),
@@ -2412,7 +3045,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("remove_assoc")),
+                Some(FnName.Recursive(Var.of_literal("remove_assoc"))),
               ),
               None,
             )
@@ -2429,7 +3062,7 @@ let builtins =
                | Right(y) => (lefts, y :: rights)
              end
            end|},
-      name: "partition_map",
+      name: Var.of_literal("partition_map"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -2444,40 +3077,68 @@ let builtins =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("partition_map"),
+              Pat.var(Var.of_literal("partition_map")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("f")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("f")),
+                ]),
                 match(
-                  var("xs"),
+                  var(Var.of_literal("xs")),
                   [
                     (
                       Pat.list_lit([]),
                       tuple([list_lit([]), list_lit([])]),
                     ),
                     (
-                      Pat.cons(Pat.var("x"), Pat.var("xs")),
+                      Pat.cons(
+                        Pat.var(Var.of_literal("x")),
+                        Pat.var(Var.of_literal("xs")),
+                      ),
                       let_(
-                        Pat.tuple([Pat.var("lefts"), Pat.var("rights")]),
+                        Pat.tuple([
+                          Pat.var(Var.of_literal("lefts")),
+                          Pat.var(Var.of_literal("rights")),
+                        ]),
                         ap(
                           Forward,
-                          var("partition_map"),
-                          tuple([var("xs"), var("f")]),
+                          var(Var.of_literal("partition_map")),
+                          tuple([
+                            var(Var.of_literal("xs")),
+                            var(Var.of_literal("f")),
+                          ]),
                         ),
                         match(
-                          ap(Forward, var("f"), var("x")),
+                          ap(
+                            Forward,
+                            var(Var.of_literal("f")),
+                            var(Var.of_literal("x")),
+                          ),
                           [
                             (
-                              Pat.ap(Either.pat_left, Pat.var("y")),
+                              Pat.ap(
+                                Either.pat_left,
+                                Pat.var(Var.of_literal("y")),
+                              ),
                               tuple([
-                                cons(var("y"), var("lefts")),
-                                var("rights"),
+                                cons(
+                                  var(Var.of_literal("y")),
+                                  var(Var.of_literal("lefts")),
+                                ),
+                                var(Var.of_literal("rights")),
                               ]),
                             ),
                             (
-                              Pat.ap(Either.pat_right, Pat.var("y")),
+                              Pat.ap(
+                                Either.pat_right,
+                                Pat.var(Var.of_literal("y")),
+                              ),
                               tuple([
-                                var("lefts"),
-                                cons(var("y"), var("rights")),
+                                var(Var.of_literal("lefts")),
+                                cons(
+                                  var(Var.of_literal("y")),
+                                  var(Var.of_literal("rights")),
+                                ),
                               ]),
                             ),
                           ],
@@ -2487,7 +3148,7 @@ let builtins =
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("partition_map")),
+                Some(FnName.Recursive(Var.of_literal("partition_map"))),
               ),
               None,
             )
@@ -2529,7 +3190,7 @@ let go: ([?], [?], [?]) -> [?] =
         merge(cmp, merge_sort(left), merge_sort(right))
         end in
         merge_sort(xs)|},
-      name: "sort",
+      name: Var.of_literal("sort"),
       arg:
         Prod([
           Unlabeled(
@@ -2542,74 +3203,105 @@ let go: ([?], [?], [?]) -> [?] =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("sort"),
+              Pat.var(Var.of_literal("sort")),
               fun_(
-                Pat.tuple([Pat.var("cmp"), Pat.var("xs")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("cmp")),
+                  Pat.var(Var.of_literal("xs")),
+                ]),
                 let_(
-                  Pat.var("merge"),
+                  Pat.var(Var.of_literal("merge")),
                   fun_(
                     Pat.tuple([
-                      Pat.var("cmp"),
-                      Pat.var("xs"),
-                      Pat.var("ys"),
+                      Pat.var(Var.of_literal("cmp")),
+                      Pat.var(Var.of_literal("xs")),
+                      Pat.var(Var.of_literal("ys")),
                     ]),
                     let_(
-                      Pat.var("go"),
+                      Pat.var(Var.of_literal("go")),
                       fix_f(
-                        Pat.var("go"),
+                        Pat.var(Var.of_literal("go")),
                         fun_(
                           Pat.tuple([
-                            Pat.var("xs"),
-                            Pat.var("ys"),
-                            Pat.var("acc"),
+                            Pat.var(Var.of_literal("xs")),
+                            Pat.var(Var.of_literal("ys")),
+                            Pat.var(Var.of_literal("acc")),
                           ]),
                           match(
-                            tuple([var("xs"), var("ys")]),
+                            tuple([
+                              var(Var.of_literal("xs")),
+                              var(Var.of_literal("ys")),
+                            ]),
                             [
                               (
                                 Pat.tuple([
                                   Pat.list_lit([]),
                                   Pat.list_lit([]),
                                 ]),
-                                ap(Forward, var("reverse"), var("acc")),
+                                ap(
+                                  Forward,
+                                  var(Var.of_literal("reverse")),
+                                  var(Var.of_literal("acc")),
+                                ),
                               ),
                               (
                                 Pat.tuple([Pat.list_lit([]), Pat.wild()]),
                                 ap(
                                   Forward,
-                                  var("rev_append"),
-                                  tuple([var("acc"), var("ys")]),
+                                  var(Var.of_literal("rev_append")),
+                                  tuple([
+                                    var(Var.of_literal("acc")),
+                                    var(Var.of_literal("ys")),
+                                  ]),
                                 ),
                               ),
                               (
                                 Pat.tuple([Pat.wild(), Pat.list_lit([])]),
                                 ap(
                                   Forward,
-                                  var("rev_append"),
-                                  tuple([var("acc"), var("xs")]),
+                                  var(Var.of_literal("rev_append")),
+                                  tuple([
+                                    var(Var.of_literal("acc")),
+                                    var(Var.of_literal("xs")),
+                                  ]),
                                 ),
                               ),
                               (
                                 Pat.tuple([
-                                  Pat.cons(Pat.var("x"), Pat.var("xs")),
-                                  Pat.cons(Pat.var("y"), Pat.var("ys")),
+                                  Pat.cons(
+                                    Pat.var(Var.of_literal("x")),
+                                    Pat.var(Var.of_literal("xs")),
+                                  ),
+                                  Pat.cons(
+                                    Pat.var(Var.of_literal("y")),
+                                    Pat.var(Var.of_literal("ys")),
+                                  ),
                                 ]),
                                 match(
                                   ap(
                                     Forward,
-                                    var("cmp"),
-                                    tuple([var("x"), var("y")]),
+                                    var(Var.of_literal("cmp")),
+                                    tuple([
+                                      var(Var.of_literal("x")),
+                                      var(Var.of_literal("y")),
+                                    ]),
                                   ),
                                   [
                                     (
                                       Ord.lt_pat,
                                       ap(
                                         Forward,
-                                        var("go"),
+                                        var(Var.of_literal("go")),
                                         tuple([
-                                          var("xs"),
-                                          cons(var("y"), var("ys")),
-                                          cons(var("x"), var("acc")),
+                                          var(Var.of_literal("xs")),
+                                          cons(
+                                            var(Var.of_literal("y")),
+                                            var(Var.of_literal("ys")),
+                                          ),
+                                          cons(
+                                            var(Var.of_literal("x")),
+                                            var(Var.of_literal("acc")),
+                                          ),
                                         ]),
                                       ),
                                     ),
@@ -2617,11 +3309,17 @@ let go: ([?], [?], [?]) -> [?] =
                                       Ord.eq_pat,
                                       ap(
                                         Forward,
-                                        var("go"),
+                                        var(Var.of_literal("go")),
                                         tuple([
-                                          var("xs"),
-                                          cons(var("y"), var("ys")),
-                                          cons(var("x"), var("acc")),
+                                          var(Var.of_literal("xs")),
+                                          cons(
+                                            var(Var.of_literal("y")),
+                                            var(Var.of_literal("ys")),
+                                          ),
+                                          cons(
+                                            var(Var.of_literal("x")),
+                                            var(Var.of_literal("acc")),
+                                          ),
                                         ]),
                                       ),
                                     ),
@@ -2629,11 +3327,17 @@ let go: ([?], [?], [?]) -> [?] =
                                       Ord.gt_pat,
                                       ap(
                                         Forward,
-                                        var("go"),
+                                        var(Var.of_literal("go")),
                                         tuple([
-                                          cons(var("x"), var("xs")),
-                                          var("ys"),
-                                          cons(var("y"), var("acc")),
+                                          cons(
+                                            var(Var.of_literal("x")),
+                                            var(Var.of_literal("xs")),
+                                          ),
+                                          var(Var.of_literal("ys")),
+                                          cons(
+                                            var(Var.of_literal("y")),
+                                            var(Var.of_literal("acc")),
+                                          ),
                                         ]),
                                       ),
                                     ),
@@ -2643,93 +3347,120 @@ let go: ([?], [?], [?]) -> [?] =
                             ],
                           ),
                           None,
-                          Some(FnName.Recursive("go")),
+                          Some(FnName.Recursive(Var.of_literal("go"))),
                         ),
                         None,
                       ),
                       ap(
                         Forward,
-                        var("go"),
-                        tuple([var("xs"), var("ys"), list_lit([])]),
+                        var(Var.of_literal("go")),
+                        tuple([
+                          var(Var.of_literal("xs")),
+                          var(Var.of_literal("ys")),
+                          list_lit([]),
+                        ]),
                       ),
                     ),
                     None,
-                    Some(FnName.Recursive("merge")),
+                    Some(FnName.Recursive(Var.of_literal("merge"))),
                   ),
                   let_(
-                    Pat.var("split"),
+                    Pat.var(Var.of_literal("split")),
                     fix_f(
-                      Pat.var("split"),
+                      Pat.var(Var.of_literal("split")),
                       fun_(
-                        Pat.var("xs"),
+                        Pat.var(Var.of_literal("xs")),
                         match(
-                          var("xs"),
+                          var(Var.of_literal("xs")),
                           [
                             (
                               Pat.list_lit([]),
                               tuple([list_lit([]), list_lit([])]),
                             ),
                             (
-                              Pat.list_lit([Pat.var("x")]),
-                              tuple([list_lit([var("x")]), list_lit([])]),
+                              Pat.list_lit([Pat.var(Var.of_literal("x"))]),
+                              tuple([
+                                list_lit([var(Var.of_literal("x"))]),
+                                list_lit([]),
+                              ]),
                             ),
                             (
                               Pat.cons(
-                                Pat.var("x"),
-                                Pat.cons(Pat.var("y"), Pat.var("ys")),
+                                Pat.var(Var.of_literal("x")),
+                                Pat.cons(
+                                  Pat.var(Var.of_literal("y")),
+                                  Pat.var(Var.of_literal("ys")),
+                                ),
                               ),
                               let_(
-                                Pat.tuple([Pat.var("xs"), Pat.var("ys")]),
-                                ap(Forward, var("split"), var("ys")),
+                                Pat.tuple([
+                                  Pat.var(Var.of_literal("xs")),
+                                  Pat.var(Var.of_literal("ys")),
+                                ]),
+                                ap(
+                                  Forward,
+                                  var(Var.of_literal("split")),
+                                  var(Var.of_literal("ys")),
+                                ),
                                 tuple([
-                                  cons(var("x"), var("xs")),
-                                  cons(var("y"), var("ys")),
+                                  cons(
+                                    var(Var.of_literal("x")),
+                                    var(Var.of_literal("xs")),
+                                  ),
+                                  cons(
+                                    var(Var.of_literal("y")),
+                                    var(Var.of_literal("ys")),
+                                  ),
                                 ]),
                               ),
                             ),
                           ],
                         ),
                         None,
-                        Some(FnName.Recursive("split")),
+                        Some(FnName.Recursive(Var.of_literal("split"))),
                       ),
                       None,
                     ),
                     let_(
-                      Pat.var("merge_sort"),
+                      Pat.var(Var.of_literal("merge_sort")),
                       fix_f(
-                        Pat.var("merge_sort"),
+                        Pat.var(Var.of_literal("merge_sort")),
                         fun_(
-                          Pat.var("xs"),
+                          Pat.var(Var.of_literal("xs")),
                           match(
-                            var("xs"),
+                            var(Var.of_literal("xs")),
                             [
                               (Pat.list_lit([]), list_lit([])),
                               (
-                                Pat.list_lit([Pat.var("x")]),
-                                list_lit([var("x")]),
+                                Pat.list_lit([Pat.var(Var.of_literal("x"))]),
+                                list_lit([var(Var.of_literal("x"))]),
                               ),
                               (
                                 Pat.wild(),
                                 let_(
                                   Pat.tuple([
-                                    Pat.var("left"),
-                                    Pat.var("right"),
+                                    Pat.var(Var.of_literal("left")),
+                                    Pat.var(Var.of_literal("right")),
                                   ]),
-                                  ap(Forward, var("split"), var("xs")),
                                   ap(
                                     Forward,
-                                    var("merge"),
+                                    var(Var.of_literal("split")),
+                                    var(Var.of_literal("xs")),
+                                  ),
+                                  ap(
+                                    Forward,
+                                    var(Var.of_literal("merge")),
                                     tuple([
-                                      var("cmp"),
+                                      var(Var.of_literal("cmp")),
                                       ap(
                                         Forward,
-                                        var("merge_sort"),
-                                        var("left"),
+                                        var(Var.of_literal("merge_sort")),
+                                        var(Var.of_literal("left")),
                                       ),
                                       ap(
                                         Forward,
-                                        var("merge_sort"),
-                                        var("right"),
+                                        var(Var.of_literal("merge_sort")),
+                                        var(Var.of_literal("right")),
                                       ),
                                     ]),
                                   ),
@@ -2738,16 +3469,22 @@ let go: ([?], [?], [?]) -> [?] =
                             ],
                           ),
                           None,
-                          Some(FnName.Recursive("merge_sort")),
+                          Some(
+                            FnName.Recursive(Var.of_literal("merge_sort")),
+                          ),
                         ),
                         None,
                       ),
-                      ap(Forward, var("merge_sort"), var("xs")),
+                      ap(
+                        Forward,
+                        var(Var.of_literal("merge_sort")),
+                        var(Var.of_literal("xs")),
+                      ),
                     ),
                   ),
                 ),
                 None,
-                Some(FnName.Recursive("sort")),
+                Some(FnName.Recursive(Var.of_literal("sort"))),
               ),
               None,
             )
@@ -2757,7 +3494,7 @@ let go: ([?], [?], [?]) -> [?] =
     },
     {
       str: {|fix slice -> fun (start, end, xs) -> take(drop(xs, start), end - start)|},
-      name: "slice",
+      name: Var.of_literal("slice"),
       arg:
         Prod([
           Unlabeled(int()),
@@ -2769,27 +3506,34 @@ let go: ([?], [?], [?]) -> [?] =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("slice"),
+              Pat.var(Var.of_literal("slice")),
               fun_(
                 Pat.tuple([
-                  Pat.var("start"),
-                  Pat.var("stop"),
-                  Pat.var("xs"),
+                  Pat.var(Var.of_literal("start")),
+                  Pat.var(Var.of_literal("stop")),
+                  Pat.var(Var.of_literal("xs")),
                 ]),
                 ap(
                   Forward,
-                  var("take"),
+                  var(Var.of_literal("take")),
                   tuple([
                     ap(
                       Forward,
-                      var("drop"),
-                      tuple([var("xs"), var("start")]),
+                      var(Var.of_literal("drop")),
+                      tuple([
+                        var(Var.of_literal("xs")),
+                        var(Var.of_literal("start")),
+                      ]),
                     ),
-                    bin_op(Int(Minus), var("stop"), var("start")),
+                    bin_op(
+                      Int(Minus),
+                      var(Var.of_literal("stop")),
+                      var(Var.of_literal("start")),
+                    ),
                   ]),
                 ),
                 None,
-                Some(FnName.Recursive("slice")),
+                Some(FnName.Recursive(Var.of_literal("slice"))),
               ),
               None,
             )
@@ -2802,28 +3546,28 @@ let go: ([?], [?], [?]) -> [?] =
              | [] => None
              | x :: _ => Some(x)
            end|},
-      name: "hd_opt",
+      name: Var.of_literal("hd_opt"),
       arg: List(unknown(Internal)),
       ret: Unknown(Internal),
       imp: {
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("hd_opt"),
+              Pat.var(Var.of_literal("hd_opt")),
               fun_(
-                Pat.var("xs"),
+                Pat.var(Var.of_literal("xs")),
                 match(
-                  var("xs"),
+                  var(Var.of_literal("xs")),
                   [
                     (Pat.list_lit([]), Option.none),
                     (
-                      Pat.cons(Pat.var("x"), Pat.wild()),
-                      ap(Forward, Option.some, var("x")),
+                      Pat.cons(Pat.var(Var.of_literal("x")), Pat.wild()),
+                      ap(Forward, Option.some, var(Var.of_literal("x"))),
                     ),
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("hd_opt")),
+                Some(FnName.Recursive(Var.of_literal("hd_opt"))),
               ),
               None,
             )
@@ -2836,28 +3580,28 @@ let go: ([?], [?], [?]) -> [?] =
              | [] => None
              | _ :: xs => Some(xs)
            end|},
-      name: "tl_opt",
+      name: Var.of_literal("tl_opt"),
       arg: List(unknown(Internal)),
       ret: Unknown(Internal),
       imp: {
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("tl_opt"),
+              Pat.var(Var.of_literal("tl_opt")),
               fun_(
-                Pat.var("xs"),
+                Pat.var(Var.of_literal("xs")),
                 match(
-                  var("xs"),
+                  var(Var.of_literal("xs")),
                   [
                     (Pat.list_lit([]), Option.none),
                     (
-                      Pat.cons(Pat.wild(), Pat.var("xs")),
-                      ap(Forward, Option.some, var("xs")),
+                      Pat.cons(Pat.wild(), Pat.var(Var.of_literal("xs"))),
+                      ap(Forward, Option.some, var(Var.of_literal("xs"))),
                     ),
                   ],
                 ),
                 None,
-                Some(FnName.Recursive("tl_opt")),
+                Some(FnName.Recursive(Var.of_literal("tl_opt"))),
               ),
               None,
             )
@@ -2867,7 +3611,7 @@ let go: ([?], [?], [?]) -> [?] =
     },
     {
       str: {|any|}, //alias
-      name: "contains",
+      name: Var.of_literal("contains"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -2875,30 +3619,30 @@ let go: ([?], [?], [?]) -> [?] =
         ]),
       ret: Atom(Bool),
       imp: {
-        Fresh.(Exp.(var("any")));
+        Fresh.(Exp.(var(Var.of_literal("any"))));
       },
     },
     {
       str: {|concat|}, //alias
-      name: "flatten",
+      name: Var.of_literal("flatten"),
       arg: List(list(unknown(Internal))),
       ret: List(unknown(Internal)),
       imp: {
-        Fresh.(Exp.(var("concat")));
+        Fresh.(Exp.(var(Var.of_literal("concat"))));
       },
     },
     {
       str: {|reverse|}, //alias
-      name: "rev",
+      name: Var.of_literal("rev"),
       arg: List(unknown(Internal)),
       ret: List(unknown(Internal)),
       imp: {
-        Fresh.(Exp.(var("reverse")));
+        Fresh.(Exp.(var(Var.of_literal("reverse"))));
       },
     },
     {
       str: {|any|}, //alias
-      name: "exists",
+      name: Var.of_literal("exists"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -2906,12 +3650,12 @@ let go: ([?], [?], [?]) -> [?] =
         ]),
       ret: Atom(Bool),
       imp: {
-        Fresh.(Exp.(var("any")));
+        Fresh.(Exp.(var(Var.of_literal("any"))));
       },
     },
     {
       str: {|all|}, //alias
-      name: "for_all",
+      name: Var.of_literal("for_all"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -2919,12 +3663,12 @@ let go: ([?], [?], [?]) -> [?] =
         ]),
       ret: Atom(Bool),
       imp: {
-        Fresh.(Exp.(var("all")));
+        Fresh.(Exp.(var(Var.of_literal("all"))));
       },
     },
     {
       str: {|any2|}, //alias
-      name: "exists2",
+      name: Var.of_literal("exists2"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -2935,12 +3679,12 @@ let go: ([?], [?], [?]) -> [?] =
         ]),
       ret: Atom(Bool),
       imp: {
-        Fresh.(Exp.(var("any2")));
+        Fresh.(Exp.(var(Var.of_literal("any2"))));
       },
     },
     {
       str: {|all2|}, //alias
-      name: "for_all2",
+      name: Var.of_literal("for_all2"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -2951,12 +3695,12 @@ let go: ([?], [?], [?]) -> [?] =
         ]),
       ret: Atom(Bool),
       imp: {
-        Fresh.(Exp.(var("all2")));
+        Fresh.(Exp.(var(Var.of_literal("all2"))));
       },
     },
     {
       str: {|flat_map|}, //alias
-      name: "concat_map",
+      name: Var.of_literal("concat_map"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -2964,12 +3708,12 @@ let go: ([?], [?], [?]) -> [?] =
         ]),
       ret: List(unknown(Internal)),
       imp: {
-        Fresh.(Exp.(var("flat_map")));
+        Fresh.(Exp.(var(Var.of_literal("flat_map"))));
       },
     },
     {
       str: {|unzip|}, //alias
-      name: "split",
+      name: Var.of_literal("split"),
       arg: List(prod([unknown(Internal), unknown(Internal)])),
       ret:
         Prod([
@@ -2977,12 +3721,12 @@ let go: ([?], [?], [?]) -> [?] =
           Unlabeled(list(unknown(Internal))),
         ]),
       imp: {
-        Fresh.(Exp.(var("unzip")));
+        Fresh.(Exp.(var(Var.of_literal("unzip"))));
       },
     },
     {
       str: {|zip|}, //alias
-      name: "combine",
+      name: Var.of_literal("combine"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -2990,40 +3734,49 @@ let go: ([?], [?], [?]) -> [?] =
         ]),
       ret: List(prod([unknown(Internal), unknown(Internal)])),
       imp: {
-        Fresh.(Exp.(var("zip")));
+        Fresh.(Exp.(var(Var.of_literal("zip"))));
       },
     },
     {
       str: {|fix unique -> fun xs ->
               fold_left(xs, fun (seen, x) -> if mem(seen, x) then seen else seen @ [x], [])|},
-      name: "unique",
+      name: Var.of_literal("unique"),
       arg: List(unknown(Internal)),
       ret: List(unknown(Internal)),
       imp: {
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("unique"),
+              Pat.var(Var.of_literal("unique")),
               fun_(
-                Pat.var("xs"),
+                Pat.var(Var.of_literal("xs")),
                 ap(
                   Forward,
-                  var("fold_left"),
+                  var(Var.of_literal("fold_left")),
                   tuple([
-                    var("xs"),
+                    var(Var.of_literal("xs")),
                     fun_(
-                      Pat.tuple([Pat.var("seen"), Pat.var("x")]),
+                      Pat.tuple([
+                        Pat.var(Var.of_literal("seen")),
+                        Pat.var(Var.of_literal("x")),
+                      ]),
                       if_(
                         ap(
                           Forward,
-                          var("mem"),
-                          tuple([var("seen"), var("x")]),
+                          var(Var.of_literal("mem")),
+                          tuple([
+                            var(Var.of_literal("seen")),
+                            var(Var.of_literal("x")),
+                          ]),
                         ),
-                        var("seen"),
+                        var(Var.of_literal("seen")),
                         ap(
                           Forward,
-                          var("append"),
-                          tuple([var("seen"), list_lit([var("x")])]),
+                          var(Var.of_literal("append")),
+                          tuple([
+                            var(Var.of_literal("seen")),
+                            list_lit([var(Var.of_literal("x"))]),
+                          ]),
                         ),
                       ),
                       None,
@@ -3053,7 +3806,7 @@ let go: ([?], [?], [?]) -> [?] =
                     value=filter(table, fun r -> index(r) == idx && new_col(r) == col)
                     |>value)
                 ) |> from_lvs))|hazel},
-      name: "pivot_table",
+      name: Var.of_literal("pivot_table"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -3068,17 +3821,27 @@ let go: ([?], [?], [?]) -> [?] =
         let indices =
           ap(
             Reverse,
-            var("unique"),
-            ap(Forward, var("map"), tuple([var("table"), var("index")])),
+            var(Var.of_literal("unique")),
+            ap(
+              Forward,
+              var(Var.of_literal("map")),
+              tuple([
+                var(Var.of_literal("table")),
+                var(Var.of_literal("index")),
+              ]),
+            ),
           );
         let new_cols =
           ap(
             Reverse,
-            var("unique"),
+            var(Var.of_literal("unique")),
             ap(
               Forward,
-              var("map"),
-              tuple([var("table"), var("new_col")]),
+              var(Var.of_literal("map")),
+              tuple([
+                var(Var.of_literal("table")),
+                var(Var.of_literal("new_col")),
+              ]),
             ),
           );
 
@@ -3086,22 +3849,30 @@ let go: ([?], [?], [?]) -> [?] =
         let filtered_values =
           ap(
             Forward,
-            var("filter"),
+            var(Var.of_literal("filter")),
             tuple([
-              var("table"),
+              var(Var.of_literal("table")),
               fun_(
-                Pat.var("r"),
+                Pat.var(Var.of_literal("r")),
                 bin_op(
                   Bool(And),
                   bin_op(
                     Poly(Equals),
-                    ap(Forward, var("index"), var("r")),
-                    var("idx"),
+                    ap(
+                      Forward,
+                      var(Var.of_literal("index")),
+                      var(Var.of_literal("r")),
+                    ),
+                    var(Var.of_literal("idx")),
                   ),
                   bin_op(
                     Poly(Equals),
-                    ap(Forward, var("new_col"), var("r")),
-                    var("col"),
+                    ap(
+                      Forward,
+                      var(Var.of_literal("new_col")),
+                      var(Var.of_literal("r")),
+                    ),
+                    var(Var.of_literal("col")),
                   ),
                 ),
                 None,
@@ -3114,23 +3885,26 @@ let go: ([?], [?], [?]) -> [?] =
              |>value) */
         let lvs =
           tuple_entries([
-            labeled(LabelName.of_literal("label"), var("col")),
+            labeled(
+              LabelName.of_literal("label"),
+              var(Var.of_literal("col")),
+            ),
             labeled(
               LabelName.of_literal("value"),
-              ap(Forward, var("value"), filtered_values),
+              ap(Forward, var(Var.of_literal("value")), filtered_values),
             ),
           ]);
 
         let from_lvs =
           ap(
             Reverse,
-            var("from_lvs"),
+            var(Var.of_literal("from_lvs")),
             ap(
               Forward,
-              var("map"),
+              var(Var.of_literal("map")),
               tuple([
-                var("new_cols"),
-                fun_(Pat.var("col"), lvs, None, None),
+                var(Var.of_literal("new_cols")),
+                fun_(Pat.var(Var.of_literal("col")), lvs, None, None),
               ]),
             ),
           );
@@ -3138,14 +3912,17 @@ let go: ([?], [?], [?]) -> [?] =
         let mapped =
           ap(
             Forward,
-            var("map"),
+            var(Var.of_literal("map")),
             tuple([
-              var("indices"),
+              var(Var.of_literal("indices")),
               fun_(
-                Pat.var("idx"),
+                Pat.var(Var.of_literal("idx")),
                 tuple_extension(
                   tuple_entries([
-                    labeled(LabelName.of_literal("index"), var("idx")),
+                    labeled(
+                      LabelName.of_literal("index"),
+                      var(Var.of_literal("idx")),
+                    ),
                   ]),
                   from_lvs,
                 ),
@@ -3158,20 +3935,20 @@ let go: ([?], [?], [?]) -> [?] =
         let fn =
           fun_(
             Pat.tuple([
-              Pat.var("table"),
-              Pat.var("new_col"),
-              Pat.var("index"),
-              Pat.var("value"),
+              Pat.var(Var.of_literal("table")),
+              Pat.var(Var.of_literal("new_col")),
+              Pat.var(Var.of_literal("index")),
+              Pat.var(Var.of_literal("value")),
             ]),
             let_(
-              Pat.var("indices"),
+              Pat.var(Var.of_literal("indices")),
               indices,
-              let_(Pat.var("new_cols"), new_cols, mapped),
+              let_(Pat.var(Var.of_literal("new_cols")), new_cols, mapped),
             ),
             None,
             None,
           );
-        fix_f(Pat.var("pivot_table"), fn, None);
+        fix_f(Pat.var(Var.of_literal("pivot_table")), fn, None);
       },
     },
     {
@@ -3181,7 +3958,7 @@ let go: ([?], [?], [?]) -> [?] =
           | [] => [(key, [x])]
           | (k, g) :: acc => if k == key then (k, x :: g) :: acc else (k, g) :: update_groups(acc, key, x)
           end in update_groups(acc, f(x), x), [])|},
-      name: "group_on_key",
+      name: Var.of_literal("group_on_key"),
       arg:
         Prod([
           Unlabeled(list(unknown(Internal))),
@@ -3192,66 +3969,77 @@ let go: ([?], [?], [?]) -> [?] =
         Fresh.(
           Exp.(
             fix_f(
-              Pat.var("group_on_key"),
+              Pat.var(Var.of_literal("group_on_key")),
               fun_(
-                Pat.tuple([Pat.var("xs"), Pat.var("f")]),
+                Pat.tuple([
+                  Pat.var(Var.of_literal("xs")),
+                  Pat.var(Var.of_literal("f")),
+                ]),
                 ap(
                   Forward,
-                  var("fold_left"),
+                  var(Var.of_literal("fold_left")),
                   tuple([
-                    var("xs"),
+                    var(Var.of_literal("xs")),
                     let_(
-                      Pat.var("update_groups"),
+                      Pat.var(Var.of_literal("update_groups")),
                       fix_f(
-                        Pat.var("update_groups"),
+                        Pat.var(Var.of_literal("update_groups")),
                         fun_(
                           Pat.tuple([
-                            Pat.var("acc"),
-                            Pat.var("key"),
-                            Pat.var("x"),
+                            Pat.var(Var.of_literal("acc")),
+                            Pat.var(Var.of_literal("key")),
+                            Pat.var(Var.of_literal("x")),
                           ]),
                           match(
-                            var("acc"),
+                            var(Var.of_literal("acc")),
                             [
                               (
                                 Pat.list_lit([]),
                                 list_lit([
                                   tuple([
-                                    var("key"),
-                                    list_lit([var("x")]),
+                                    var(Var.of_literal("key")),
+                                    list_lit([var(Var.of_literal("x"))]),
                                   ]),
                                 ]),
                               ),
                               (
                                 Pat.cons(
-                                  Pat.tuple([Pat.var("k"), Pat.var("g")]),
-                                  Pat.var("acc_tail"),
+                                  Pat.tuple([
+                                    Pat.var(Var.of_literal("k")),
+                                    Pat.var(Var.of_literal("g")),
+                                  ]),
+                                  Pat.var(Var.of_literal("acc_tail")),
                                 ),
                                 if_(
                                   bin_op(
                                     Poly(Equals),
-                                    var("k"),
-                                    var("key"),
+                                    var(Var.of_literal("k")),
+                                    var(Var.of_literal("key")),
                                   ),
                                   cons(
                                     tuple([
-                                      var("k"),
+                                      var(Var.of_literal("k")),
                                       list_concat(
-                                        var("g"),
-                                        list_lit([var("x")]),
+                                        var(Var.of_literal("g")),
+                                        list_lit([
+                                          var(Var.of_literal("x")),
+                                        ]),
                                       ),
                                     ]),
-                                    var("acc_tail"),
+                                    var(Var.of_literal("acc_tail")),
                                   ),
                                   cons(
-                                    tuple([var("k"), var("g")]),
+                                    tuple([
+                                      var(Var.of_literal("k")),
+                                      var(Var.of_literal("g")),
+                                    ]),
                                     ap(
                                       Forward,
-                                      var("update_groups"),
+                                      var(Var.of_literal("update_groups")),
                                       tuple([
-                                        var("acc_tail"),
-                                        var("key"),
-                                        var("x"),
+                                        var(Var.of_literal("acc_tail")),
+                                        var(Var.of_literal("key")),
+                                        var(Var.of_literal("x")),
                                       ]),
                                     ),
                                   ),
@@ -3260,19 +4048,30 @@ let go: ([?], [?], [?]) -> [?] =
                             ],
                           ),
                           None,
-                          Some(FnName.Recursive("update_groups")),
+                          Some(
+                            FnName.Recursive(
+                              Var.of_literal("update_groups"),
+                            ),
+                          ),
                         ),
                         None,
                       ),
                       fun_(
-                        Pat.tuple([Pat.var("acc"), Pat.var("x")]),
+                        Pat.tuple([
+                          Pat.var(Var.of_literal("acc")),
+                          Pat.var(Var.of_literal("x")),
+                        ]),
                         ap(
                           Forward,
-                          var("update_groups"),
+                          var(Var.of_literal("update_groups")),
                           tuple([
-                            var("acc"),
-                            ap(Forward, var("f"), var("x")),
-                            var("x"),
+                            var(Var.of_literal("acc")),
+                            ap(
+                              Forward,
+                              var(Var.of_literal("f")),
+                              var(Var.of_literal("x")),
+                            ),
+                            var(Var.of_literal("x")),
                           ]),
                         ),
                         None,
@@ -3283,7 +4082,7 @@ let go: ([?], [?], [?]) -> [?] =
                   ]),
                 ),
                 None,
-                Some(FnName.Recursive("group_on_key")),
+                Some(FnName.Recursive(Var.of_literal("group_on_key"))),
               ),
               None,
             )
@@ -3296,7 +4095,7 @@ let go: ([?], [?], [?]) -> [?] =
   |> Util.ListUtil.map_with_history((prev, curr) =>
        switch (curr.imp) {
        | {term: Var(v), _} =>
-         switch (List.find(~f=b => String.equal(b.name, v), prev)) {
+         switch (List.find(~f=b => Var.equal(b.name, v), prev)) {
          | Some(b: hazel_fn) => {
              ...curr,
              imp: b.imp,

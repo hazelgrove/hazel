@@ -123,16 +123,20 @@ module PlainTests = {
   let u2: Exp.t = Exp.empty_hole();
   let empty_hole = () => alco_check("Empty hole", u2, dhexp_of_uexp(u2));
 
-  let u3: Exp.t = Exp.(parens(var("y")));
+  let u3: Exp.t = Exp.(parens(var(Var.of_literal("y"))));
 
   let free_var = () => alco_check("free variable", u3, dhexp_of_uexp(u3));
 
   let u4: Exp.t =
     Exp.(
       let_(
-        Pat.(tuple([var("a"), var("b")])),
+        Pat.(tuple([var(Var.of_literal("a")), var(Var.of_literal("b"))])),
         tuple([int(4), int(6)]),
-        bin_op(Int(Minus), var("a"), var("b")),
+        bin_op(
+          Int(Minus),
+          var(Var.of_literal("a")),
+          var(Var.of_literal("b")),
+        ),
       )
     );
 
@@ -151,13 +155,18 @@ module PlainTests = {
   // x => 4 + 5
   let f =
     Exp.(
-      fun_(Pat.var("x"), bin_op(Int(Plus), int(4), int(5)), None, None)
+      fun_(
+        Pat.var(Var.of_literal("x")),
+        bin_op(Int(Plus), int(4), int(5)),
+        None,
+        None,
+      )
     );
 
   let f' =
     Exp.(
       fun_(
-        Pat.var("x"),
+        Pat.var(Var.of_literal("x")),
         bin_op(Int(Plus), int(4), int(5)),
         Some(Typ.unknown(Hole(EmptyHole))),
         None,
@@ -166,9 +175,9 @@ module PlainTests = {
   let unapplied_function = () =>
     alco_check("A function", f', dhexp_of_uexp(f));
 
-  let u7: Exp.t = Exp.(ap(Forward, f, var("y")));
+  let u7: Exp.t = Exp.(ap(Forward, f, var(Var.of_literal("y"))));
 
-  let d7: Exp.t = Exp.(ap(Forward, f', var("y")));
+  let d7: Exp.t = Exp.(ap(Forward, f', var(Var.of_literal("y"))));
 
   let ap_fun = () =>
     alco_check("Application of a function", d7, dhexp_of_uexp(u7));
@@ -202,10 +211,12 @@ module PlainTests = {
   let u9: Exp.t =
     Exp.(
       let_(
-        Pat.(asc(var("f"), Typ.arrow(Typ.int(), Typ.int()))),
+        Pat.(
+          asc(var(Var.of_literal("f")), Typ.arrow(Typ.int(), Typ.int()))
+        ),
         fun_(
-          Pat.var("x"),
-          bin_op(Int(Plus), int(1), var("x")),
+          Pat.var(Var.of_literal("x")),
+          bin_op(Int(Plus), int(1), var(Var.of_literal("x"))),
           None,
           None,
         ),
@@ -216,12 +227,14 @@ module PlainTests = {
   let d9: Exp.t =
     Exp.(
       let_(
-        Pat.(asc(var("f"), Typ.arrow(Typ.int(), Typ.int()))),
+        Pat.(
+          asc(var(Var.of_literal("f")), Typ.arrow(Typ.int(), Typ.int()))
+        ),
         fun_(
-          Pat.var("x"),
-          bin_op(Int(Plus), int(1), var("x")),
+          Pat.var(Var.of_literal("x")),
+          bin_op(Int(Plus), int(1), var(Var.of_literal("x"))),
           Some(Typ.int()),
-          Some(Language.FnName.Named("f")),
+          Some(FnName.Named(Var.of_literal("f"))),
         ),
         int(55),
       )
@@ -239,14 +252,14 @@ module PlainTests = {
       "string_sub(\"hello\", 1, _)",
       Exp.(
         deferred_ap(
-          var("string_sub"),
+          var(Var.of_literal("string_sub")),
           [string("hello"), int(1), deferral(InAp)],
         )
       ),
       dhexp_of_uexp(
         Exp.(
           deferred_ap(
-            var("string_sub"),
+            var(Var.of_literal("string_sub")),
             [string("hello"), int(1), deferral(InAp)],
           )
         ),
@@ -260,7 +273,7 @@ module PlainTests = {
         ap(
           Forward,
           deferred_ap(
-            var("string_sub"),
+            var(Var.of_literal("string_sub")),
             [string("hello"), int(1), deferral(InAp)],
           ),
           int(2),
@@ -271,7 +284,7 @@ module PlainTests = {
           ap(
             Forward,
             deferred_ap(
-              var("string_sub"),
+              var(Var.of_literal("string_sub")),
               [string("hello"), int(1), deferral(InAp)],
             ),
             int(2),
@@ -339,7 +352,7 @@ module PlainTests = {
     let full_labeled_tuple_program: Exp.t =
       Exp.(
         let_(
-          Pat.(asc(var("add"), typ)),
+          Pat.(asc(var(Var.of_literal("add")), typ)),
           parens(
             tuple([
               string("123 Maple St"),
@@ -348,7 +361,7 @@ module PlainTests = {
               int(48103),
             ]),
           ),
-          var("add"),
+          var(Var.of_literal("add")),
         )
       );
 
@@ -356,14 +369,14 @@ module PlainTests = {
       "Labeled Tuple label introduction",
       Exp.(
         let_(
-          Pat.(asc(var("add"), typ)),
+          Pat.(asc(var(Var.of_literal("add")), typ)),
           tuple_entries([
             labeled(LabelName.of_literal("street"), string("123 Maple St")),
             labeled(LabelName.of_literal("city"), string("Ann Arbor")),
             labeled(LabelName.of_literal("state"), string("MI")),
             labeled(LabelName.of_literal("zipcode"), int(48103)),
           ]),
-          var("add"),
+          var(Var.of_literal("add")),
         )
       ),
       dhexp_of_uexp(full_labeled_tuple_program),
@@ -395,14 +408,14 @@ module PlainTests = {
         let_(
           Pat.(
             asc(
-              var("x"),
+              var(Var.of_literal("x")),
               Typ.(
                 prod_entries([labeled(LabelName.of_literal("l"), string())])
               ),
             )
           ),
           tuple_entries([labeled(LabelName.of_literal("l"), string("a"))]),
-          var("x"),
+          var(Var.of_literal("x")),
         )
       ),
       dhexp_of_uexp(parse_exp("let x : (l=String) = \"a\" in x")),
@@ -432,7 +445,7 @@ module PlainTests = {
     let rearranged_labeled_tuple_program: Exp.t =
       Exp.(
         let_(
-          Pat.(asc(var("val"), typ)),
+          Pat.(asc(var(Var.of_literal("val")), typ)),
           parens(
             tuple_entries([
               Unlabeled(int(1)),
@@ -441,7 +454,7 @@ module PlainTests = {
               labeled(LabelName.of_literal("b"), string("a")),
             ]),
           ),
-          var("val"),
+          var(Var.of_literal("val")),
         )
       );
 
@@ -449,14 +462,14 @@ module PlainTests = {
       "Labeled Tuple rearrangement",
       Exp.(
         let_(
-          Pat.(asc(var("val"), typ)),
+          Pat.(asc(var(Var.of_literal("val")), typ)),
           tuple_entries([
             labeled(LabelName.of_literal("a"), int(1)),
             labeled(LabelName.of_literal("b"), string("a")),
             Unlabeled(float(1.0)),
             labeled(LabelName.of_literal("c"), bool(true)),
           ]),
-          var("val"),
+          var(Var.of_literal("val")),
         )
       ),
       dhexp_of_uexp(rearranged_labeled_tuple_program),
@@ -503,7 +516,13 @@ module PlainTests = {
     test_case("Inconsistent let ascription", `Quick, () =>
       alco_check(
         {|let x : String = 4  in x|},
-        Exp.(let_(Pat.(asc(var("x"), Typ.string())), int(4), var("x"))),
+        Exp.(
+          let_(
+            Pat.(asc(var(Var.of_literal("x")), Typ.string())),
+            int(4),
+            var(Var.of_literal("x")),
+          )
+        ),
         dhexp_of_uexp(parse_exp({|let x : String = 4 in x|})),
       )
     ),
@@ -555,19 +574,19 @@ module PlainTests = {
           "Singleton labeled tuple analysis adds label",
           Exp.(
             let_(
-              Pat.(asc(var("x"), typ)),
+              Pat.(asc(var(Var.of_literal("x")), typ)),
               tuple_entries([
                 labeled(LabelName.of_literal("l"), string("a")),
               ]),
-              var("x"),
+              var(Var.of_literal("x")),
             )
           ),
           dhexp_of_uexp(
             Exp.(
               let_(
-                Pat.(asc(var("x"), typ)),
+                Pat.(asc(var(Var.of_literal("x")), typ)),
                 parens(string("a")),
-                var("x"),
+                var(Var.of_literal("x")),
               )
             ),
           ),
@@ -583,7 +602,7 @@ module PlainTests = {
           let_(
             Pat.(
               asc(
-                var("x"),
+                var(Var.of_literal("x")),
                 Typ.(
                   prod_entries([
                     labeled(LabelName.of_literal("a"), string()),
@@ -594,7 +613,7 @@ module PlainTests = {
             tuple_entries([
               labeled(LabelName.of_literal("a"), string("hello")),
             ]),
-            var("x"),
+            var(Var.of_literal("x")),
           )
         ),
         dhexp_of_uexp(
@@ -610,7 +629,7 @@ module PlainTests = {
           let_(
             Pat.(
               asc(
-                var("zip_only"),
+                var(Var.of_literal("zip_only")),
                 Typ.(
                   prod_entries([
                     labeled(LabelName.of_literal("zip"), int()),
@@ -621,7 +640,7 @@ module PlainTests = {
             tuple_entries([
               labeled(LabelName.of_literal("zip"), int(12345)),
             ]),
-            var("zip_only"),
+            var(Var.of_literal("zip_only")),
           )
         ),
         dhexp_of_uexp(
@@ -653,11 +672,11 @@ module PlainTests = {
                 tuple_entries([
                   labeled(
                     LabelName.of_literal("a"),
-                    asc(var("x"), Typ.int()),
+                    asc(var(Var.of_literal("x")), Typ.int()),
                   ),
                 ])
               ),
-              var("x"),
+              var(Var.of_literal("x")),
               Some(
                 Typ.(
                   prod_entries([labeled(LabelName.of_literal("a"), int())])
@@ -685,11 +704,11 @@ module PlainTests = {
                 tuple_entries([
                   labeled(
                     LabelName.of_literal("a"),
-                    asc(var("x"), Typ.int()),
+                    asc(var(Var.of_literal("x")), Typ.int()),
                   ),
                 ])
               ),
-              var("x"),
+              var(Var.of_literal("x")),
               Some(
                 Typ.(
                   prod_entries([
@@ -712,7 +731,7 @@ module PlainTests = {
           let_(
             Pat.(
               asc(
-                var("x"),
+                var(Var.of_literal("x")),
                 Typ.(
                   prod_entries([
                     labeled(
@@ -733,7 +752,7 @@ module PlainTests = {
                 ]),
               ),
             ]),
-            var("x"),
+            var(Var.of_literal("x")),
           )
         ),
         dhexp_of_uexp(parse_exp({|let x : (b=c=String) = b="" in x|})),
@@ -751,10 +770,13 @@ module PlainTests = {
             fun_(
               Pat.(
                 tuple_entries([
-                  labeled(LabelName.of_literal("a"), var("x")),
+                  labeled(
+                    LabelName.of_literal("a"),
+                    var(Var.of_literal("x")),
+                  ),
                 ])
               ),
-              var("x"),
+              var(Var.of_literal("x")),
               Some(
                 Typ.(
                   prod_entries([
@@ -777,9 +799,9 @@ module PlainTests = {
         {|let x : (a=?) = (a=1) in x|},
         Exp.(
           let_(
-            Pat.var("x"),
+            Pat.var(Var.of_literal("x")),
             tuple_entries([labeled(LabelName.of_literal("a"), int(1))]),
-            var("x"),
+            var(Var.of_literal("x")),
           )
         ),
         DHExp.strip_ascriptions(
@@ -825,9 +847,11 @@ in 1|},
         {|{ let x = 1 } => let x = 1 in (x=x)|},
         Exp.(
           let_(
-            Pat.var("x"),
+            Pat.var(Var.of_literal("x")),
             int(1),
-            tuple_entries([labeled(LabelName.of_literal("x"), var("x"))]),
+            tuple_entries([
+              labeled(LabelName.of_literal("x"), var(Var.of_literal("x"))),
+            ]),
           )
         ),
         dhexp_of_uexp(parse_exp({|{ let x = 1 }|})),
@@ -839,14 +863,20 @@ in 1|},
         {|{ let x = 1; let y = true }|},
         Exp.(
           let_(
-            Pat.var("x"),
+            Pat.var(Var.of_literal("x")),
             int(1),
             let_(
-              Pat.var("y"),
+              Pat.var(Var.of_literal("y")),
               bool(true),
               tuple_entries([
-                labeled(LabelName.of_literal("x"), var("x")),
-                labeled(LabelName.of_literal("y"), var("y")),
+                labeled(
+                  LabelName.of_literal("x"),
+                  var(Var.of_literal("x")),
+                ),
+                labeled(
+                  LabelName.of_literal("y"),
+                  var(Var.of_literal("y")),
+                ),
               ]),
             ),
           )
@@ -965,7 +995,7 @@ module MenhirElaborationTests = {
     alco_check_menhir("Empty hole (menhir)", empty_hole_str, empty_hole_uexp);
 
   //Test for a free variable
-  let free_var_uexp: Exp.t = Exp.(parens(var("y")));
+  let free_var_uexp: Exp.t = Exp.(parens(var(Var.of_literal("y"))));
   let free_var_menhir = () =>
     alco_check_menhir(
       "Nonempty hole with free variable (menhir)",
@@ -974,7 +1004,8 @@ module MenhirElaborationTests = {
     );
 
   //Menhir test for a binary operation
-  let bin_op_uexp: Exp.t = Exp.(bin_op(Int(Plus), bool(false), var("y")));
+  let bin_op_uexp: Exp.t =
+    Exp.(bin_op(Int(Plus), bool(false), var(Var.of_literal("y"))));
 
   let bin_op_str = "false + y";
 
@@ -1043,9 +1074,13 @@ module MenhirElaborationTests = {
   let let_exp_uexp: Exp.t =
     Exp.(
       let_(
-        Pat.(tuple([var("a"), var("b")])),
+        Pat.(tuple([var(Var.of_literal("a")), var(Var.of_literal("b"))])),
         tuple([int(4), int(6)]),
-        bin_op(Int(Minus), var("a"), var("b")),
+        bin_op(
+          Int(Minus),
+          var(Var.of_literal("a")),
+          var(Var.of_literal("b")),
+        ),
       )
     );
 
@@ -1147,7 +1182,11 @@ x
 ";
   let ty_alias_uexp: Exp.t =
     Exp.(
-      ty_alias(TPat.var(TypVar.of_literal("x")), Typ.int(), Exp.var("x"))
+      ty_alias(
+        TPat.var(TypVar.of_literal("x")),
+        Typ.int(),
+        Exp.var(Var.of_literal("x")),
+      )
     );
   let ty_alias_menhir = () =>
     alco_check_menhir(
@@ -1182,7 +1221,8 @@ x
     alco_check_menhir("Sequence test (menhir)", seq_str, seq_uexp);
 
   let fixf_str = "fix x -> (1 : ?)";
-  let fixf_uexp: Exp.t = Exp.(fix_f(Pat.var("x"), int(1), None));
+  let fixf_uexp: Exp.t =
+    Exp.(fix_f(Pat.var(Var.of_literal("x")), int(1), None));
   let fixf_menhir = () =>
     alco_check_menhir("FixF test (menhir)", fixf_str, fixf_uexp);
 

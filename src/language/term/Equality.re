@@ -168,7 +168,13 @@ let equality =
      */
     | (Var(x), Var(y)) =>
       OptUtil.Syntax.(
-        switch (Alphas.are_alpha_equiv(x, y, alphas_exp)) {
+        switch (
+          Alphas.are_alpha_equiv(
+            Var.to_string(x),
+            Var.to_string(y),
+            alphas_exp,
+          )
+        ) {
         | Equiv => true
         | NotEquiv => false // At least one of the variables is bound, so ctx won't help.
         | Free =>
@@ -177,7 +183,7 @@ let equality =
             let* env1 = env1;
             let v = Environment.lookup(env1, x);
             switch (v) {
-            | Some({term: Var(v), _}) when String.equal(v, x) => None
+            | Some({term: Var(v), _}) when Var.equal(v, x) => None
             | _ => v
             };
           };
@@ -185,7 +191,7 @@ let equality =
             let* env2 = env2;
             let v = Environment.lookup(env2, y);
             switch (v) {
-            | Some({term: Var(v), _}) when String.equal(v, y) => None
+            | Some({term: Var(v), _}) when Var.equal(v, y) => None
             | _ => v
             };
           };
@@ -195,8 +201,8 @@ let equality =
           | (None, Some(v2)) => exp'(e1, v2)
           | (None, None) =>
             switch (free_var_handler) {
-            | Some(handler) => handler(alphas_exp, x, e2)
-            | None => String.equal(x, y) // If no handler, just check if they are equal.
+            | Some(handler) => handler(alphas_exp, Var.to_string(x), e2)
+            | None => Var.equal(x, y) // If no handler, just check if they are equal.
             }
           };
         }
@@ -211,7 +217,7 @@ let equality =
       | Some(v1) => exp'(v1, e2)
       | None =>
         switch (free_var_handler) {
-        | Some(handler) => handler(alphas_exp, x, e2)
+        | Some(handler) => handler(alphas_exp, Var.to_string(x), e2)
         | None => false // If no handler, just check if they are equal.
         }
       };
@@ -449,7 +455,7 @@ let equality =
     switch (p1 |> Annotated.term_of, p2 |> Annotated.term_of) {
     | (Parens(x), _) when ignore_parens => pne(x, p2)
     | (_, Parens(x)) when ignore_parens => pne(p1, x)
-    | (Var(x), Var(y)) => String.equal(x, y)
+    | (Var(x), Var(y)) => Var.equal(x, y)
     | (Wild, Wild) => true
     | (EmptyHole, EmptyHole) => true
     | (Parens(x), Parens(y)) => pne(x, y)
@@ -542,9 +548,10 @@ let equality =
     | (Asc(_), _) => None
 
     // Variables: special case depending on alpha equivalence.
-    | (Var(x), Var(y)) when exp_alpha => Some(Alphas.singleton(x, y))
-    | (Var(x), Var(y)) when String.equal(x, y) =>
-      Some(Alphas.singleton(x, x))
+    | (Var(x), Var(y)) when exp_alpha =>
+      Some(Alphas.singleton(Var.to_string(x), Var.to_string(y)))
+    | (Var(x), Var(y)) when Var.equal(x, y) =>
+      Some(Alphas.singleton(Var.to_string(x), Var.to_string(x)))
     | (Var(_), _) => None
 
     // Constructors: might ignore constructor types.
@@ -766,9 +773,10 @@ let equality =
         ? Some(Alphas.empty) : None
     | (MultiHole(_), _) => None
     /* MPat.Var supports alpha-equivalence: module names are binders */
-    | (Var(v1), Var(v2)) when exp_alpha => Some(Alphas.singleton(v1, v2))
-    | (Var(v1), Var(v2)) when String.equal(v1, v2) =>
-      Some(Alphas.singleton(v1, v1))
+    | (Var(v1), Var(v2)) when exp_alpha =>
+      Some(Alphas.singleton(Var.to_string(v1), Var.to_string(v2)))
+    | (Var(v1), Var(v2)) when Var.equal(v1, v2) =>
+      Some(Alphas.singleton(Var.to_string(v1), Var.to_string(v1)))
     | (Var(_), _) => None
     | (Asc(mp1, t1), Asc(mp2, t2)) =>
       switch (mpat(alphas_exp, alphas_typ, mp1, mp2)) {

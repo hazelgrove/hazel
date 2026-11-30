@@ -330,10 +330,7 @@ let rec replace_exp =
   };
   let restrict_blacklist = (pat: Pat.t, blacklist_vars) => {
     let bvn = pat |> Pat.bindings |> Binding.variable_names;
-    List.filter(
-      ~f=v => !List.mem(bvn, v, ~equal=String.equal),
-      blacklist_vars,
-    );
+    List.filter(~f=v => !List.mem(bvn, v, ~equal=Var.equal), blacklist_vars);
   };
 
   Exp.map_term(
@@ -446,7 +443,7 @@ let rec replace_exp =
             |> rewrap;
           }
         /* Variables: check if in blacklist */
-        | Var(x) when List.mem(blacklist_vars, x, ~equal=String.equal) =>
+        | Var(x) when List.mem(blacklist_vars, x, ~equal=Var.equal) =>
           raise(BlacklistVarFound)
         | Var(_) => continue(exp)
         /* Forms without binders: continue */

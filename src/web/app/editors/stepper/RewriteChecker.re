@@ -45,7 +45,7 @@ let rec print_exp_for_algebrite = (~name_other, exp: Exp.t): string =>
   | UnOp(Int(Minus), exp) =>
     "(" ++ "-" ++ print_exp_for_algebrite(~name_other, exp) ++ ")"
   | Parens(exp) => "(" ++ print_exp_for_algebrite(~name_other, exp) ++ ")"
-  | Var(value) => value
+  | Var(value) => Var.to_string(value)
   // TODO: think harder about weird corner cases where we'd want to ensure the types in Cast are valid
   | Asc(exp, _) => print_exp_for_algebrite(~name_other, exp)
   | _ => name_other(exp)

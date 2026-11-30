@@ -43,7 +43,13 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
       | DrvQuote => drv_quote(DrvGrammar.placeholder(), DrvSort.Jdmt)
       | ListLit => list_lit([])
       | Constructor => constructor(Constructor.of_literal("A"), None)
-      | Fun => fun_(Pat.var("x"), var("x"), None, None)
+      | Fun =>
+        fun_(
+          Pat.var(Var.of_literal("x")),
+          var(Var.of_literal("x")),
+          None,
+          None,
+        )
       | TypFun =>
         typ_fun(TPat.var(TypVar.of_literal("x")), empty_hole(), None)
       | LabelLit => label_lit(LabelName.of_literal("label"))
@@ -53,7 +59,7 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
       | LivelitName => livelit_name(LivelitName.of_literal("slider"))
       | LivelitAp =>
         ap(Forward, livelit_name(LivelitName.of_literal("slider")), int(1))
-      | Var => var("x")
+      | Var => var(Var.of_literal("x"))
       | Let => let_(Pat.empty_hole(), empty_hole(), empty_hole())
       | Theorem => theorem(Pat.empty_hole(), empty_hole(), empty_hole())
       | ProofObject => proof_object(Exp.empty_hole())
@@ -93,7 +99,12 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
           empty_hole(),
         )
       | Module => module_([Mod.empty_hole()])
-      | ModuleExp => module_exp(MPat.var("M"), empty_hole(), empty_hole())
+      | ModuleExp =>
+        module_exp(
+          MPat.var(Var.of_literal("M")),
+          empty_hole(),
+          empty_hole(),
+        )
       }
     )
   );
@@ -114,7 +125,7 @@ let sample_pattern = (cls_pat: Pat.cls): Grammar.UnitGrammar.pat => {
       | Atom(Nat) => nat(Bigint.one)
       | ListLit => list_lit([])
       | Constructor => constructor(Constructor.of_literal("A"), None)
-      | Var => var("x")
+      | Var => var(Var.of_literal("x"))
       | Tuple => tuple([])
       | Cons => cons(empty_hole(), empty_hole())
       | Label => label(LabelName.of_literal("label"))
@@ -158,7 +169,7 @@ let sample_type = (cls_typ: Typ.cls): Grammar.UnitGrammar.typ => {
         rec_(TPat.var(TypVar.of_literal("x")), unknown(Hole(EmptyHole)))
       | Poly =>
         poly(TPat.var(TypVar.of_literal("x")), unknown(Hole(EmptyHole)))
-      | ProofOf => proof_of(Exp.var("x"))
+      | ProofOf => proof_of(Exp.var(Var.of_literal("x")))
       | EmptyHole => unknown(Hole(EmptyHole))
       | SynSwitch => unknown(SynSwitch)
       | Internal => unknown(Internal)

@@ -41,7 +41,8 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
       ],
     );
   switch (entry) {
-  | VarEntry({name, typ, _}) => term_entry(name, typ)
+  | VarEntry({name, typ, _}) =>
+    term_entry(Language.Var.to_string(name), typ)
   | ConstructorEntry({name, typ, _}) =>
     term_entry(Language.Constructor.to_string(name), typ)
   | TVarEntry({name, kind, _}) =>

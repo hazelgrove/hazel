@@ -53,7 +53,13 @@ let source = {
   open Haz3lcore;
   let exp =
     IdTagged.FreshGrammar.(
-      Exp.(let_(Pat.var("shortcuts"), shortcut_theme(), var("shortcuts")))
+      Exp.(
+        let_(
+          Pat.var(Var.of_literal("shortcuts")),
+          shortcut_theme(),
+          var(Var.of_literal("shortcuts")),
+        )
+      )
     );
 
   ExpToSegment.exp_to_segment(

@@ -857,7 +857,11 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         | Some(name) => ret(LivelitName(name))
         | None => ret(hole(tm))
         }
-      | (F(Tok(t)), []) when Token.is_var(t) => ret(Var(t))
+      | (F(Tok(t)), []) when Token.is_var(t) =>
+        switch (Var.of_string(t)) {
+        | Some(x) => ret(Var(x))
+        | None => ret(hole(tm))
+        }
       | (F(Tok(t)), []) when Token.is_ctr(t) =>
         switch (Constructor.of_string(t)) {
         | Some(c) => ret(Constructor(c, ()))
@@ -1044,8 +1048,8 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
           };
         };
         switch (arg.term) {
-        | Var(l) when Token.is_livelit(l) =>
-          switch (LivelitName.of_token(l)) {
+        | Var(l) when Token.is_livelit(Var.to_string(l)) =>
+          switch (LivelitName.of_token(Var.to_string(l))) {
           | Some(name) => ret(LivelitName(name))
           | None => ret(hole(tm))
           }
@@ -1209,7 +1213,11 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
         | Some(l) => ret(Label(l))
         | None => ret(hole(tm))
         };
-      | (F(Tok(t)), []) when Token.is_var(t) => ret(Var(t))
+      | (F(Tok(t)), []) when Token.is_var(t) =>
+        switch (Var.of_string(t)) {
+        | Some(x) => ret(Var(x))
+        | None => ret(hole(tm))
+        }
       | (F(Tok(t)), []) when Token.is_wild(t) => ret(Wild)
       | (F(Tok(t)), []) when Token.is_ctr(t) =>
         switch (Constructor.of_string(t)) {
@@ -1703,7 +1711,10 @@ and mpat_term: unsorted => MPat.term = {
     switch (tiles) {
     | ([(_id, (F(Tok(t)), []))], [])
         when Token.is_var(t) || Token.is_ctr(t) =>
-      ret(Var(t))
+      switch (Var.of_string(t)) {
+      | Some(x) => ret(Var(x))
+      | None => ret(hole(tm))
+      }
     | ([(_id, (F(Tok(t)), []))], []) when is_hole_label(t) =>
       set_lexeme(t);
       ret(hole(tm));

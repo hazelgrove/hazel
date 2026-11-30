@@ -333,7 +333,9 @@ module Transition = (EV: EV_MODE) => {
         | Hole(s) => Hole(s)
         | Var(x) => Var(x)
         | Quote(x) =>
-          switch (Environment.lookup(env, x)) {
+          switch (
+            Option.bind(Var.of_string(x), ~f=x => Environment.lookup(env, x))
+          ) {
           | Some(d) =>
             switch (DHExp.term_of(d)) {
             | DrvQuote(Exp({term, _}), _) => term
@@ -404,7 +406,9 @@ module Transition = (EV: EV_MODE) => {
         switch (term) {
         | Hole(s) => Hole(s)
         | Quote(x) =>
-          switch (Environment.lookup(env, x)) {
+          switch (
+            Option.bind(Var.of_string(x), ~f=x => Environment.lookup(env, x))
+          ) {
           | Some(d) =>
             switch (DHExp.term_of(d)) {
             | DrvQuote(Typ({term, _}), _) => term
@@ -431,7 +435,9 @@ module Transition = (EV: EV_MODE) => {
         switch (term) {
         | Hole(s) => Hole(s)
         | Quote(x) =>
-          switch (Environment.lookup(env, x)) {
+          switch (
+            Option.bind(Var.of_string(x), ~f=x => Environment.lookup(env, x))
+          ) {
           | Some(d) =>
             switch (DHExp.term_of(d)) {
             | DrvQuote(Pat({term, _}), _) => term
@@ -454,7 +460,9 @@ module Transition = (EV: EV_MODE) => {
         switch (term) {
         | Hole(s) => Hole(s)
         | Quote(x) =>
-          switch (Environment.lookup(env, x)) {
+          switch (
+            Option.bind(Var.of_string(x), ~f=x => Environment.lookup(env, x))
+          ) {
           | Some(d) =>
             switch (DHExp.term_of(d)) {
             | DrvQuote(TPat({term, _}), _) => term
@@ -529,7 +537,7 @@ module Transition = (EV: EV_MODE) => {
       // | `Environment =>
       let. _ = otherwise(env, Var(x) |> rewrap);
       switch (Environment.lookup(env, x)) {
-      | Some({term: Var(y), _}) when String.equal(x, y) => Indet // Used in proof to refer to a bound variable.
+      | Some({term: Var(y), _}) when Var.equal(x, y) => Indet // Used in proof to refer to a bound variable.
       | Some(d) =>
         let is_value =
           switch (d |> Exp.term_of) {
@@ -573,7 +581,7 @@ module Transition = (EV: EV_MODE) => {
         | Matches(env) =>
           env
           |> List.rev
-          |> List.map(~f=((s, _)) => s)
+          |> List.map(~f=((s, _)) => Var.to_string(s))
           |> String.concat(~sep=", ")
         };
       };
@@ -604,7 +612,7 @@ module Transition = (EV: EV_MODE) => {
       Step({
         expr: subst_env(env', d1),
         side_effects: [
-          RecordTheorem(DHExp.rep_id(d), n, env, e'),
+          RecordTheorem(DHExp.rep_id(d), Var.to_string(n), env, e'),
           RecordPatMatch({
             pat: dp,
             rhs: e,

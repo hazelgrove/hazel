@@ -322,7 +322,12 @@ let tests =
       full_parser_test("Integer Literal", int(8), "8"),
       full_parser_test(
         "Fun",
-        fun_(Pat.var("x"), var("x"), None, None),
+        fun_(
+          Pat.var(Var.of_literal("x")),
+          var(Var.of_literal("x")),
+          None,
+          None,
+        ),
         "fun x -> x",
       ),
       /* () is an atomic pattern (editor parity); these pin positions the
@@ -375,8 +380,8 @@ let tests =
       ),
       full_parser_test("Bool Literal", bool(true), "true"),
       full_parser_test("Empty Hole", empty_hole(), "?"),
-      full_parser_test("Var", var("x"), "x"),
-      full_parser_test("Parens", parens(var("y")), "(y)"),
+      full_parser_test("Var", var(Var.of_literal("x")), "x"),
+      full_parser_test("Parens", parens(var(Var.of_literal("y"))), "(y)"),
       full_parser_test(
         "bin_op",
         bin_op(Int(Plus), int(4), int(5)),
@@ -384,35 +389,45 @@ let tests =
       ),
       full_parser_test(
         "Let",
-        let_(Fresh.Pat.var("x"), int(5), var("x")),
+        let_(
+          Fresh.Pat.var(Var.of_literal("x")),
+          int(5),
+          var(Var.of_literal("x")),
+        ),
         "let x = 5 in x",
       ),
       full_parser_test(
         "Let with an accented name",
-        let_(Fresh.Pat.var("caf\xc3\xa9"), int(5), var("caf\xc3\xa9")),
+        let_(
+          Fresh.Pat.var(Var.of_literal("caf\xc3\xa9")),
+          int(5),
+          var(Var.of_literal("caf\xc3\xa9")),
+        ),
         "let caf\xc3\xa9 = 5 in caf\xc3\xa9",
       ),
       full_parser_test(
         "Let with a CJK name",
         let_(
-          Fresh.Pat.var("\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e"),
+          Fresh.Pat.var(
+            Var.of_literal("\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e"),
+          ),
           int(5),
-          var("\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e"),
+          var(Var.of_literal("\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e")),
         ),
         "let \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e = 5 in \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e",
       ),
       full_parser_test(
         "Emoji-led name is a variable",
         let_(
-          Fresh.Pat.var("\xf0\x9f\x98\x80x"),
+          Fresh.Pat.var(Var.of_literal("\xf0\x9f\x98\x80x")),
           int(5),
-          var("\xf0\x9f\x98\x80x"),
+          var(Var.of_literal("\xf0\x9f\x98\x80x")),
         ),
         "let \xf0\x9f\x98\x80x = 5 in \xf0\x9f\x98\x80x",
       ),
       full_parser_test(
         "Operator adjacent to a Unicode name",
-        bin_op(Int(Plus), var("caf\xc3\xa9"), int(1)),
+        bin_op(Int(Plus), var(Var.of_literal("caf\xc3\xa9")), int(1)),
         "caf\xc3\xa9 + 1",
       ),
       menhir_only_test(
@@ -453,7 +468,7 @@ let tests =
       ),
       full_parser_test(
         "Deferred Ap",
-        deferred_ap(var("x"), [deferral(InAp)]),
+        deferred_ap(var(Var.of_literal("x")), [deferral(InAp)]),
         "x(_)",
       ),
       full_parser_test("Cons", cons(int(1), list_lit([])), "1 :: []"),
@@ -494,9 +509,12 @@ let tests =
       full_parser_test(
         "Type Variable",
         let_(
-          Pat.asc(Pat.var("x"), Typ.var(TypVar.of_literal("T"))),
+          Pat.asc(
+            Pat.var(Var.of_literal("x")),
+            Typ.var(TypVar.of_literal("T")),
+          ),
           empty_hole(),
-          var("x"),
+          var(Var.of_literal("x")),
         ),
         "let x : T = ? in x",
       ),
@@ -576,16 +594,20 @@ let tests =
       ),
       full_parser_test(
         "Let binding with type ascription",
-        let_(Pat.asc(Pat.var("x"), Typ.int()), int(5), var("x")),
+        let_(
+          Pat.asc(Pat.var(Var.of_literal("x")), Typ.int()),
+          int(5),
+          var(Var.of_literal("x")),
+        ),
         "let (x: Int) = 5 in x",
       ),
       menhir_only_test(
         "named_function",
         fun_(
-          Pat.var("x"),
-          bin_op(Int(Plus), var("x"), int(5)),
+          Pat.var(Var.of_literal("x")),
+          bin_op(Int(Plus), var(Var.of_literal("x")), int(5)),
           None,
-          Some(Language.FnName.Named("f")),
+          Some(FnName.Named(Var.of_literal("f"))),
         ),
         "named_fun f x -> x + 5",
       ),
@@ -593,7 +615,7 @@ let tests =
         "basic sum type",
         let_(
           Pat.asc(
-            Pat.var("x"),
+            Pat.var(Var.of_literal("x")),
             Typ.sum([
               Variant(
                 Constructor.of_literal("A"),
@@ -617,7 +639,7 @@ let tests =
             constructor(Constructor.of_literal("C"), None),
             int(7),
           ),
-          var("x"),
+          var(Var.of_literal("x")),
         ),
         "let x : +A +B +C(Int) = C(7) in x",
       ),
@@ -639,7 +661,7 @@ let tests =
         "Type Hole in arrow ascription",
         fun_(
           Pat.asc(
-            Pat.var("b"),
+            Pat.var(Var.of_literal("b")),
             Typ.(
               parens(
                 arrow(
@@ -657,7 +679,7 @@ let tests =
       ),
       full_parser_test(
         "multiargument function",
-        ap(Forward, var("f"), tuple([int(1), int(2)])),
+        ap(Forward, var(Var.of_literal("f")), tuple([int(1), int(2)])),
         "f(1, 2)",
       ),
       menhir_maketerm_equivalent_test(
@@ -1087,7 +1109,7 @@ let ex5 = list_of_mylist(x) in
           let_(
             Fresh.Pat.(
               asc(
-                var("x"),
+                var(Var.of_literal("x")),
                 Fresh.Typ.(
                   parens(
                     prod_entries([
@@ -1098,7 +1120,7 @@ let ex5 = list_of_mylist(x) in
               )
             ),
             int(1),
-            var("x"),
+            var(Var.of_literal("x")),
           )
         ),
         {|let x : (a=Int) = 1 in x|},
@@ -1106,7 +1128,12 @@ let ex5 = list_of_mylist(x) in
       /* H.2 fix: capitalized name on RHS of dot converts to label */
       menhir_only_test(
         "Capitalized name in dot RHS",
-        Fresh.Exp.(dot(var("m"), Label.label(LabelName.of_literal("X")))),
+        Fresh.Exp.(
+          dot(
+            var(Var.of_literal("m")),
+            Label.label(LabelName.of_literal("X")),
+          )
+        ),
         {|m.X|},
       ),
       QCheck_alcotest.to_alcotest(qcheck_menhir_maketerm_equivalent_test),

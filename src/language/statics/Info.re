@@ -382,7 +382,7 @@ let get_binding_site = (info: t): option(Id.t) => {
     | _ =>
       /* Fallback: capitalized names (modules) parse as Constructor
          but bind as VarEntry via the Constructor-to-Var fallback */
-      let* entry = Ctx.lookup_var(ctx, Constructor.to_string(name));
+      let* entry = Ctx.lookup_var(ctx, Var.of_constructor(name));
       Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
     }
   | InfoTyp({user_term: {term: Var(name), _}, ctx, _}) =>

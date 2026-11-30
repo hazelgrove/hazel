@@ -50,6 +50,7 @@ type tpat_var_err =
 type t =
   | BuiltinError(error_builtin)
   | Free(Var.t)
+  | FreeLivelit(LivelitName.t)
   | IsBadPartialAp(error_partial_ap)
   | InexhaustiveMatch(Typ.t, list(t), Grammar.any_t(IdTagged.IdTag.t))
   | InvalidUseMode({

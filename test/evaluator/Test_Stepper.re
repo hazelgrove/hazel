@@ -34,8 +34,8 @@ let tests = (
             ap(
               Forward,
               fun_(
-                Pat.var("x"),
-                bin_op(Int(Plus), var("x"), int(1)),
+                Pat.var(Var.of_literal("x")),
+                bin_op(Int(Plus), var(Var.of_literal("x")), int(1)),
                 None,
                 None,
               ),

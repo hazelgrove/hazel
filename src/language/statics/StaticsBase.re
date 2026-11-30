@@ -50,7 +50,9 @@ module Map = {
     | Some(InfoExp({co_ctx, ctx, _})) =>
       co_ctx
       |> Util.VarMap.to_list
-      |> List.map(~f=((n, _)) => Ctx.binding_of(ctx, n))
+      |> List.filter_map(~f=((n, _)) =>
+           Var.of_string(n) |> Option.map(~f=Ctx.binding_of(ctx))
+         )
     | _ => []
     };
 
@@ -374,7 +376,7 @@ let prepend_pat_mark =
     warnings
     @ (
       switch (info.user_term.term) {
-      | Var(name) => Warning.var_is_unused(info.co_ctx, name)
+      | Var(name) => Warning.var_is_unused(info.co_ctx, Var.to_string(name))
       | _ => []
       }
     );
@@ -414,7 +416,7 @@ let fold_patterns_with_modes =
          (
            ~ctx: Ctx.t,
            ~ana: Typ.t,
-           ~duplicate_bindings: list(string),
+           ~duplicate_bindings: list(Var.t),
            Pat.t,
            Map.t
          ) =>

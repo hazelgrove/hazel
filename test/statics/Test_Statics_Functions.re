@@ -85,7 +85,7 @@ let tests = (
                   ),
                 ]),
               ),
-            var("string_sub"),
+            var(Language.Var.of_literal("string_sub")),
             [deferral(InAp), deferral(InAp), int(2), int(3)],
           )
         ),

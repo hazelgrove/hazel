@@ -16,11 +16,19 @@ type lowered = {
    We filter to names that are expression variables (not type aliases). */
 let collect_module_refs_in_typ = (ctx: Ctx.t, id: Id.t, typ: Typ.t): CoCtx.t => {
   Typ.free_vars(typ)
-  |> List.map(~f=TypVar.to_string)
   |> List.filter_map(~f=name =>
-       switch (Ctx.lookup_var(ctx, name)) {
+       switch (
+         Var.of_string(TypVar.to_string(name))
+         |> Option.bind(~f=Ctx.lookup_var(ctx))
+       ) {
        | Some(_) =>
-         Some(CoCtx.singleton(name, id, Unknown(Internal) |> Typ.temp))
+         Some(
+           CoCtx.singleton(
+             TypVar.to_string(name),
+             id,
+             Unknown(Internal) |> Typ.temp,
+           ),
+         )
        | None => None
        }
      )
@@ -77,28 +85,28 @@ let single_bound_var = (p: Pat.t): option(Var.t) =>
 
 let rec pat_for_bound_name = (name: Var.t, pat: Pat.t): Pat.t =>
   switch (pat.term) {
-  | Var(n) when String.equal(n, name) => pat
+  | Var(n) when Var.equal(n, name) => pat
   | Asc(inner, _) => pat_for_bound_name(name, inner)
   | Tuple(entries) =>
     entries
     |> List.map(~f=TupleEntry.value)
     |> List.find(~f=p =>
-         List.mem(Pat.bound_vars(p), name, ~equal=String.equal)
+         List.mem(Pat.bound_vars(p), name, ~equal=Var.equal)
        )
     |> Option.map(~f=pat_for_bound_name(name))
     |> Option.value(~default=pat)
   | ListLit(ps) =>
     ps
     |> List.find(~f=p =>
-         List.mem(Pat.bound_vars(p), name, ~equal=String.equal)
+         List.mem(Pat.bound_vars(p), name, ~equal=Var.equal)
        )
     |> Option.map(~f=pat_for_bound_name(name))
     |> Option.value(~default=pat)
   | Cons(p1, p2)
   | Ap(p1, p2) =>
-    if (List.mem(Pat.bound_vars(p1), name, ~equal=String.equal)) {
+    if (List.mem(Pat.bound_vars(p1), name, ~equal=Var.equal)) {
       pat_for_bound_name(name, p1);
-    } else if (List.mem(Pat.bound_vars(p2), name, ~equal=String.equal)) {
+    } else if (List.mem(Pat.bound_vars(p2), name, ~equal=Var.equal)) {
       pat_for_bound_name(name, p2);
     } else {
       pat;
@@ -137,7 +145,7 @@ let value_exports = (items: list(Mod.t)): list(value_export) => {
     | [] => []
     | [item, ...rest] =>
       let later_names = collect_later_names(rest);
-      let keep = name => !List.mem(later_names, name, ~equal=String.equal);
+      let keep = name => !List.mem(later_names, name, ~equal=Var.equal);
       let exports =
         switch (item.term) {
         | ModLet(pat, _) =>
@@ -176,14 +184,10 @@ let value_exports = (items: list(Mod.t)): list(value_export) => {
 };
 
 let labeled_tuple_exp = (exports: list(value_export)): Exp.t => {
-  /* An export is named by a variable, which is always a valid label */
   let fields =
     exports
-    |> List.filter_map(~f=({name, _}) =>
-         LabelName.of_string(name)
-         |> Option.map(~f=label =>
-              TupleEntry.labeled(label, Exp.fresh(Var(name)))
-            )
+    |> List.map(~f=({name, _}) =>
+         TupleEntry.labeled(LabelName.of_var(name), Exp.fresh(Var(name)))
        );
   Exp.fresh(Tuple(fields));
 };
@@ -265,13 +269,16 @@ let rec collect_type_exports =
                  collect_type_exports(ctx, inner_items)
                  |> type_exports_alias_type
                | Var(rhs) =>
-                 TypVar.of_string(rhs) |> Option.bind(~f=exports_of_name)
+                 TypVar.of_string(Var.to_string(rhs))
+                 |> Option.bind(~f=exports_of_name)
                | Constructor(rhs, _) =>
                  exports_of_name(TypVar.of_constructor(rhs))
                | _ => None
                };
              switch (
-               List.map(~f=TypVar.of_string, mpat_names(mp)),
+               List.map(mpat_names(mp), ~f=x =>
+                 TypVar.of_string(Var.to_string(x))
+               ),
                rhs_exports_ty,
              ) {
              | ([Some(name)], Some(exports_ty)) =>
@@ -294,7 +301,8 @@ let modlet_pat = (ana_labels: list((LabelName.t, Typ.t)), pat: Pat.t): Pat.t =>
   | Var(name) =>
     switch (
       List.find_map(ana_labels, ~f=((label, ty)) =>
-        String.equal(LabelName.to_string(label), name) ? Some(ty) : None
+        String.equal(LabelName.to_string(label), Var.to_string(name))
+          ? Some(ty) : None
       )
     ) {
     | Some(expected_type) => Pat.fresh(Asc(pat, expected_type))
@@ -454,9 +462,8 @@ let module_actual_type =
     : Typ.t => {
   let fields =
     value_exports
-    |> List.filter_map(~f=({name, pat}) => {
-         open Util.OptUtil.Syntax;
-         let+ label = LabelName.of_string(name);
+    |> List.map(~f=({name, pat}) => {
+         let label = LabelName.of_var(name);
          let ty =
            switch (StaticsBase.Map.lookup_pat(Pat.rep_id(pat), m)) {
            | Some({ty, ctx: pat_ctx, _}) =>

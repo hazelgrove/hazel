@@ -871,7 +871,7 @@ let env_val =
   Node.div(
     ~attrs=[Attr.classes(["live-env-entry"])],
     [
-      Node.text(en.binding.name ++ " ≡ "),
+      Node.text(Var.to_string(en.binding.name) ++ " ≡ "),
       switch (en.value) {
       | Opaque => Node.text("Opaque")
       | Val(d) =>
@@ -1078,7 +1078,7 @@ let get_fn_name_from_statics =
   switch (statics) {
   | InfoExp({user_term: {term: Ap(_, fn_exp, _), _}, _}) =>
     switch (fn_exp.term) {
-    | Var(name) => Some(name)
+    | Var(name) => Some(Var.to_string(name))
     | Constructor(name, _) => Some(Constructor.to_string(name))
     | Fun(_) => Some({js|λ|js})
     | BuiltinFun(name) => Some(name)
@@ -1091,14 +1091,14 @@ let get_arg_var_info =
     (statics: Language.Statics.Info.t): list(option(string)) => {
   let rec extract_var = (e: Exp.t): option(string) =>
     switch (e.term) {
-    | Var(name) => Some(name)
+    | Var(name) => Some(Var.to_string(name))
     | Parens(inner) => extract_var(inner)
     | _ => None
     };
   switch (statics) {
   | InfoExp({user_term: {term: Ap(_, _, arg), _}, _}) =>
     switch (arg.term) {
-    | Var(name) => [Some(name)]
+    | Var(name) => [Some(Var.to_string(name))]
     | Parens(inner) => [extract_var(inner)]
     | Tuple(elements) =>
       List.map(~f=entry => extract_var(TupleEntry.value(entry)), elements)
@@ -1231,7 +1231,12 @@ let filtered_env_entries =
   |> ListUtil.dedup
   |> Sample.Env.remove_opaques
   |> List.filter(~f=(en: Sample.Env.entry) =>
-       !List.mem(filter_vars, en.binding.name, ~equal=String.equal)
+       !
+         List.mem(
+           filter_vars,
+           Var.to_string(en.binding.name),
+           ~equal=String.equal,
+         )
      );
 
 /* Variable bindings. filter_vars: names already shown in the call display. */

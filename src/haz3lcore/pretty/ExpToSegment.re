@@ -1990,7 +1990,8 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       p_just(form(x, xs) |> project_table_if(settings.project_tables)),
     );
   // TODO: Add optional newlines
-  | Var(v) => wrap(exp, text_to_pretty(exp |> Exp.rep_id, Sort.Exp, v))
+  | Var(v) =>
+    wrap(exp, text_to_pretty(exp |> Exp.rep_id, Sort.Exp, Var.to_string(v)))
   | BinOp(op, l, r) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
@@ -2572,7 +2573,8 @@ and mpat_to_seg = (~settings: Settings.t, mp: MPat.t): Segment.t => {
   let wrap = wrap_with_secondary(~secondary=settings.secondary);
   let content =
     switch (mp.term) {
-    | Var(name) => text_to_pretty(mp |> MPat.rep_id, Sort.MPat, name)
+    | Var(name) =>
+      text_to_pretty(mp |> MPat.rep_id, Sort.MPat, Var.to_string(name))
     | Asc(inner, typ) =>
       let inner_seg = mpat_to_seg(~settings, inner);
       let typ_seg = typ_to_pretty(~settings, typ);
@@ -2668,7 +2670,8 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
     wrap(pat, seg);
   | Wild =>
     wrap(pat, text_to_pretty(pat |> Pat.rep_id, Sort.Pat, Token.wild))
-  | Var(v) => wrap(pat, text_to_pretty(pat |> Pat.rep_id, Sort.Pat, v))
+  | Var(v) =>
+    wrap(pat, text_to_pretty(pat |> Pat.rep_id, Sort.Pat, Var.to_string(v)))
   | Atom(c) =>
     wrap(
       pat,
