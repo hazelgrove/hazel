@@ -1616,6 +1616,17 @@ let decide =
     | Var(c) when Info.typ_is_constructor_expected(typ_info) =>
       get_message(SumTyp.sum_typ_nullary_constructor_defs(c))
     | Var(v) => get_message(TerminalTyp.var(v))
+    /* the builtin types with a parameter (BuiltinsAct) */
+    | Named("Cell", _) =>
+      Prose(
+        "`Cell(T)` is the type of a cell: one element of an array, or one field of an object, holding a `T`. Make one with `cell(a, i)`; `get` and `set` give actions that read and write it.",
+      )
+    | Named("Act", _) =>
+      Prose(
+        "`Act(T)` is the type of an action answering a `T`: reads and writes of cells, done in order when the action is run (`run_act`). `pure`, `bind` and `each` build actions from others.",
+      )
+    | Named(name, _) =>
+      Prose("`" ++ name ++ "(T)` is a builtin type with a parameter.")
     | Sum(_) => get_message(SumTyp.labelled_sum_typs)
     | Unknown(Hole(Invalid(_))) => Prose("Not a type or type operator")
     | ProdProjection(_) => get_message(DotTyp.dot)

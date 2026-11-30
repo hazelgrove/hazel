@@ -74,6 +74,9 @@ let and_ = 32 |> right_associative;
 // true && _____
 // _____ || false
 let or_ = 33 |> right_associative;
+/* a[i] := _____ : a cell's write, at ||'s level (right
+   associative), so a[i] := x || y writes x || y and ; ends it */
+let assign = or_;
 
 // Derivation Mode Only
 // A /\ B \/ C ==> D
