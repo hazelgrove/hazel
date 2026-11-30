@@ -8,7 +8,8 @@ open MenhirParser;
  * This uses the generator from the menhirParser AST to produce random instances of `Exp.t`
  * for property-based testing.
  */
-let arb_exp = (~minimal_idents: bool, size: int) => {
+let arb_exp =
+    (~repair: AST.exp => AST.exp=Fun.id, ~minimal_idents: bool, size: int) => {
   let show_core_exp = exp =>
     exp
     |> ExpToSegment.exp_to_segment(
@@ -25,7 +26,7 @@ let arb_exp = (~minimal_idents: bool, size: int) => {
           |> Conversion.Exp.of_core
         },
       (menhir_exp: AST.exp) =>
-        Conversion.Exp.of_menhir_ast(menhir_exp)
+        Conversion.Exp.of_menhir_ast(repair(menhir_exp))
         |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh()),
       AST.arb_exp(~minimal_idents, size),
     );

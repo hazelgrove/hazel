@@ -369,7 +369,7 @@ let strip_parens_deep = (t: Typ.t): Typ.t =>
   );
 
 let precision_geq = (ctx: Ctx.t, ty: Typ.t, query: Typ.t): bool =>
-  switch (Typ.meet(ctx, ty, query)) {
+  switch (Typ.slice_meet(ctx, ty, query)) {
   | Some(met) =>
     Typ.fast_equal(met, ty)
     || Typ.fast_equal(strip_parens_deep(met), strip_parens_deep(ty))
@@ -428,15 +428,22 @@ type outcome =
 
 let ty_at =
     (~direction: direction, m: Statics.Map.t, id: Id.t): option(Typ.t) =>
-  switch (Statics.Map.lookup_exp(id, m)) {
-  | None => None
-  | Some(info) =>
+  switch (Statics.Map.lookup_exp(id, m), Statics.Map.lookup_pat(id, m)) {
+  | (Some(info), _) =>
     Some(
       switch (direction) {
       | `Syn => info.elab_syn_ty
       | `Ana => info.ana
       },
     )
+  | (None, Some(info)) =>
+    Some(
+      switch (direction) {
+      | `Syn => info.elab_syn_ty
+      | `Ana => info.ana
+      },
+    )
+  | (None, None) => None
   };
 
 let render_id = (id: Id.t, e: Exp.t): string =>
@@ -638,7 +645,10 @@ let check_program =
       switch (foci) {
       | Root => [whole(e)]
       | Sample(k) =>
-        let all = Array.of_list(collect_exp_ids(_ => true, e));
+        let all =
+          Array.of_list(
+            collect_exp_ids(_ => true, e) @ collect_pat_ids(_ => true, e),
+          );
         List.init(k, _ => all[Random.State.int(rand, Array.length(all))]);
       };
     List.concat_map(
@@ -829,6 +839,13 @@ let tests = (
       ~expect_minimal=true,
     ),
     property(
+      ~name="random hazel without joins: focused synthesis minimal",
+      ~direction=`Syn,
+      ~foci=Sample(3),
+      ~program=hazel_random,
+      ~expect_minimal=true,
+    ),
+    property(
       ~name="random hazel without joins: analysis minimal",
       ~direction=`Ana,
       ~foci=Sample(3),
@@ -839,6 +856,20 @@ let tests = (
       ~name="control, with if and lists: root synthesis",
       ~direction=`Syn,
       ~foci=Root,
+      ~program=typed(~flavour=WithJoins, ~depth=4),
+      ~expect_minimal=false,
+    ),
+    property(
+      ~name="control, with if and lists: focused synthesis",
+      ~direction=`Syn,
+      ~foci=Sample(3),
+      ~program=typed(~flavour=WithJoins, ~depth=4),
+      ~expect_minimal=false,
+    ),
+    property(
+      ~name="control, with if and lists: analysis",
+      ~direction=`Ana,
+      ~foci=Sample(3),
       ~program=typed(~flavour=WithJoins, ~depth=4),
       ~expect_minimal=false,
     ),

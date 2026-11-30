@@ -17,6 +17,7 @@ let atoms = [
   synthesis_case("float-lit", "1.0", "Float", "1.0"),
   synthesis_case("hole-pure", "?", "?", "?"),
   synthesis_case(
+    ~ctx=ctx_var("x", "Int"),
     ~assumptions=[("x", "Int")],
     "free-var-int",
     "x",
@@ -320,26 +321,26 @@ let functions = [
 let typaps = [
   synthesis_case(
     ~ctx=ctx_var("id", "poly A -> A -> A"),
-    ~assumptions=[("id", "poly ? -> ? -> Int")],
+    ~assumptions=[("id", "poly A -> ? -> A")],
     "implicit-poly-id-call",
-    "id(1)",
+    "id@<Int>(1)",
     "Int",
-    "id(?)",
+    "id@<Int>(?)",
   ),
   synthesis_case(
     ~ctx=ctx_var("pair", "poly A, B -> A -> B -> (A, B)"),
-    ~assumptions=[("pair", "poly ?, ? -> ? -> ? -> (Int, Bool)")],
+    ~assumptions=[("pair", "poly A, B -> ? -> ? -> (A, B)")],
     "implicit-poly-pair-call",
-    "pair(1)(true)",
+    "pair@<Int, Bool>(1)(true)",
     "(Int, Bool)",
-    "pair(?)(?)",
+    "pair@<Int, Bool>(?)(?)",
   ),
   synthesis_case(
     ~ctx=prelude_ctx("type Option(A) = None + Some(A) in"),
     ~aliases=[("Option", "typfun A -> ? + Some(?)")],
     "implicit-param-option",
     "Some(1)",
-    "Option(Int)",
+    "Option(?)",
     "Some(?)",
   ),
   synthesis_case(
@@ -488,9 +489,9 @@ let control = [
   synthesis_case(
     ~focus=ctor_arg_ap("One"),
     "match-focused-in-let-def",
-    "type Option(A) = None + Some(A) in type Digit = Zero + One in let parse_digit = fun s : String -> case s | \"0\" => Some(Zero) | \"1\" => Some(One) | _ => None end in parse_digit(\"5\")",
+    "type Option(A) = None + Some(A) in type Digit = Zero + One in let parse_digit = fun s : String -> case s | \"0\" => Some(Zero) | \"1\" => Some@<Digit>(One) | _ => None end in parse_digit(\"5\")",
     "Option(Digit)",
-    "type Option(?) = ? + Some(?) in type ? = ? in let ? = fun ? -> case ? | ? => ? | ? => Some(?) | ? => ? end in ?",
+    "type Option(A) = ? + Some(?) in type Digit = ? in let ? = fun ? -> case ? | ? => ? | ? => Some@<Digit>(?) | ? => ? end in ?",
   ),
   synthesis_case("use-nat-lit", "use Nat in 1", "Nat", "use Nat in 1"),
   synthesis_case(

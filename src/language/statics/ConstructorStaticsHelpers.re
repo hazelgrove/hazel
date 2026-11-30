@@ -163,3 +163,27 @@ let instantiation_args_for =
     }
   | _ => []
   };
+
+let implicit_instantiation =
+    (ctx: Ctx.t, ana: Typ.t, e: Exp.t): option(Exp.t) =>
+  switch (Exp.term_of(e), Typ.term_of(ana)) {
+  | (_, Poly(_)) => None
+  | (Constructor(name, None), _) =>
+    switch (Ctx.lookup_ctr(ctx, name)) {
+    | Some({typ: {term: Poly(binder, _), _}, _}) =>
+      let unknowns =
+        List.map(
+          _ => Unknown(Internal) |> Typ.fresh,
+          TPat.binders_of(binder),
+        );
+      let args =
+        switch (unknowns) {
+        | [single] => single
+        | _ => TypTuple(unknowns) |> Typ.fresh
+        };
+      let (_, rewrap) = Exp.unwrap(e);
+      Some(TypAp(Constructor(name, None) |> Exp.fresh, args) |> rewrap);
+    | _ => None
+    }
+  | _ => None
+  };

@@ -300,6 +300,25 @@ and uexp_to_info_map =
       uexp: Exp.t,
       m: Map.t,
     )
+    : (Info.exp, Exp.t, Map.t) =>
+  explicit_uexp_to_info_map(
+    ~ctx,
+    ~ana,
+    ~is_in_filter,
+    ~ancestors,
+    ConstructorStaticsHelpers.implicit_instantiation(ctx, ana, uexp)
+    |> Option.value(~default=uexp),
+    m,
+  )
+and explicit_uexp_to_info_map =
+    (
+      ~ctx: Ctx.t,
+      ~ana=syn,
+      ~is_in_filter=false,
+      ~ancestors,
+      uexp: Exp.t,
+      m: Map.t,
+    )
     : (Info.exp, Exp.t, Map.t) => {
   let ids = IdTagged.ids(uexp);
   let (term, rewrap) = Exp.unwrap(uexp);
@@ -1541,12 +1560,12 @@ and uexp_to_info_map =
              inside variants) for `DHExp.ty_comparable`.
            - Prior explicit ascriptions (`ty = Some(Some(_))`) are
              preserved as-is. */
-        let written_schema =
+        let poly_schema =
           switch (Ctx.lookup_ctr(ctx, ctr)) {
-          | Some({typ: {term: Poly(_), _} as schema, _}) => Some(schema)
+          | Some({typ: {term: Poly(_), _} as schema, _}) =>
+            Some(Typ.normalize(ctx, schema))
           | _ => None
           };
-        let poly_schema = Option.map(Typ.normalize(ctx), written_schema);
         let type_args =
           ty == None
             ? ConstructorStaticsHelpers.instantiation_args_for(ctx, ctr, ana)
@@ -1577,7 +1596,7 @@ and uexp_to_info_map =
            type is the schema's body with the args substituted —
            not the schema itself. */
         let elab_syn_ty =
-          switch (type_args, written_schema) {
+          switch (type_args, poly_schema) {
           | ([_, ..._], Some({term: Poly(binder, body), _})) =>
             let binders = TPat.binders_of(binder);
             if (List.length(binders) == List.length(type_args)) {
@@ -1589,11 +1608,9 @@ and uexp_to_info_map =
           };
         /* Manually emit ExpectationMismatch based on the clean syn_res
            (not ctor_ty), since ctor_ty has already been reconciled with ana
-           and would otherwise silently meet. An implicitly instantiated
-           constructor is checked at its instantiation, not at its schema. */
-        let checked_syn = type_args == [] ? syn_res : elab_syn_ty;
+           and would otherwise silently meet. */
         let marks_res =
-          switch (expectation_mismatch_mark(ctx, ana, checked_syn)) {
+          switch (expectation_mismatch_mark(ctx, ana, syn_res)) {
           | None => marks_res
           | Some(m) when marks_res == [] => [m]
           | Some(_) => marks_res
@@ -2257,7 +2274,8 @@ and uexp_to_info_map =
           [cons.elab_syn_ty, alt.elab_syn_ty],
           branch_ids,
         );
-      let result_ty = fixed_typ(ctx, ana, syn_if) |> Typ.all_ids_temp;
+      let result_ty =
+        fixed_typ(ctx, ana, syn_if) |> Typ.normalize(ctx) |> Typ.all_ids_temp;
       let elab =
         If(
           cond_elab,
@@ -2390,7 +2408,10 @@ and uexp_to_info_map =
           ...List.map2(CoCtx.mk(ctx), p_ctxs, e_co_ctxs),
         ]);
       /* Build elaboration with ascriptions on branch bodies */
-      let result_ty = fixed_typ(ctx, ana, syn_ty_match) |> Typ.all_ids_temp;
+      let result_ty =
+        fixed_typ(ctx, ana, syn_ty_match)
+        |> Typ.normalize(ctx)
+        |> Typ.all_ids_temp;
       let e_tys = List.map(Info.exp_ty, es);
       let es_elabs =
         List.map2(

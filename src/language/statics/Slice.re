@@ -45,6 +45,14 @@ let rec has_duplicate_labels = (ty: Typ.t): bool =>
   | _ => List.exists(has_duplicate_labels, Typ.children(ty))
   };
 
+let rec focus_annotation_aliases = (ctx: Ctx.t, p: Pat.t): Ctx.t =>
+  switch (Pat.term_of(p)) {
+  | Parens(inner)
+  | Projector(_, inner) => focus_annotation_aliases(ctx, inner)
+  | Asc(_, ann) => SliceSyn.alias_shapes(ctx, ann)
+  | _ => SliceGamma.empty
+  };
+
 let slice =
     (
       ~info_map: StaticsBase.Map.t,
@@ -77,6 +85,8 @@ let slice =
       info_map,
       focus: focus_id,
       keep_focus: direction == `Ana,
+      pat_demand: None,
+      ascription_supplies: false,
     };
     let descent = focus_id == root_id ? [] : descent(info_map, focus_id);
     let r =
@@ -89,29 +99,69 @@ let slice =
       };
     {
       omitted: r.omitted,
-      gamma: r.gamma,
+      gamma:
+        SliceGamma.join(ctx, r.gamma, SliceSyn.alias_shapes(ctx, query)),
       psi: r.psi,
       ana: direction == `Ana ? query : gap,
     };
-  | Info.InfoPat({ctx, ty, ancestors, user_term, _}) =>
+  | Info.InfoPat({ctx, ty, elab_syn_ty, ancestors, user_term, _}) =>
+    let binder =
+      List.find_opt(
+        id => StaticsBase.Map.lookup_exp(id, info_map) != None,
+        ancestors,
+      );
     switch (direction) {
-    | `Syn => raise(Wrong_focus_sort)
+    | `Syn =>
+      switch (Typ.term_of(elab_syn_ty)) {
+      | Unknown(_) => raise(Wrong_focus_sort)
+      | _ => ()
+      };
+      if (!Typ.is_askable(ctx, elab_syn_ty, query)
+          && !Typ.is_askable(ctx, ty, query)) {
+        raise(Incompatible_query(query));
+      };
+      switch (binder) {
+      | None => {
+          ...nothing(),
+          omitted: SliceSyn.omit_exp(root_exp),
+        }
+      | Some(binder) =>
+        let env: SliceSyn.env = {
+          info_map,
+          focus: binder,
+          keep_focus: false,
+          pat_demand: None,
+          ascription_supplies: false,
+        };
+        let r =
+          SliceSyn.focused_syn_pat(
+            env,
+            root_exp,
+            binder == root_id ? [] : descent(info_map, binder),
+            ~pat_focus=focus_id,
+            query,
+          );
+        {
+          omitted: r.omitted,
+          gamma:
+            SliceGamma.join(ctx, r.gamma, SliceSyn.alias_shapes(ctx, query)),
+          psi: r.psi,
+          ana: gap,
+        };
+      };
     | `Ana =>
       if (!Typ.is_askable(ctx, ty, query)) {
         raise(Incompatible_query(query));
       };
-      switch (
-        List.find_opt(
-          id => StaticsBase.Map.lookup_exp(id, info_map) != None,
-          ancestors,
-        )
-      ) {
+      switch (binder) {
       | None => nothing(~ana=query, ())
       | Some(binder) =>
         let env: SliceSyn.env = {
           info_map,
           focus: binder,
           keep_focus: true,
+          pat_demand: Some((focus_id, query)),
+          ascription_supplies: false,
         };
         let r =
           SliceSyn.focused_ana_pat(
@@ -128,12 +178,21 @@ let slice =
           );
         {
           omitted: r.omitted,
-          gamma: r.gamma,
+          gamma:
+            SliceGamma.join(
+              ctx,
+              r.gamma,
+              SliceGamma.join(
+                ctx,
+                SliceSyn.alias_shapes(ctx, query),
+                focus_annotation_aliases(ctx, user_term),
+              ),
+            ),
           psi: r.psi,
           ana: query,
         };
       };
-    }
+    };
   | _ =>
     switch (direction) {
     | `Syn => raise(Wrong_focus_sort)

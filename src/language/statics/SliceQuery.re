@@ -140,19 +140,22 @@ let formers_supplied = (ctx: Ctx.t, query: Typ.t, supplied: Typ.t): bool =>
 let rec residual = (ctx: Ctx.t, query: Typ.t, supplied: Typ.t): Typ.t =>
   if (is_gap(query)) {
     gap;
-  } else if (is_gap(supplied)) {
+  } else if (is_gap(supplied) || !Typ.is_consistent(ctx, query, supplied)) {
     query;
   } else {
     let flat = () => {
       let left = Typ.subtract_uncollapsed(ctx, query, supplied);
       !is_empty(left)
-        ? left : formers_supplied(ctx, query, supplied) ? gap : left;
+        ? left
+        : formers_supplied(ctx, query, supplied)
+            ? gap : is_gap(left) ? query : left;
     };
     let all_gap = List.for_all(is_gap);
-    switch (
-      Typ.term_of(whnf(ctx, query)),
-      Typ.term_of(whnf(ctx, supplied)),
-    ) {
+    let head = (t: Typ.t) => {
+      let w = whnf(ctx, t);
+      is_gap(w) ? strip(t) : w;
+    };
+    switch (Typ.term_of(head(query)), Typ.term_of(head(supplied))) {
     | (List(q), List(s)) =>
       let r = residual(ctx, q, s);
       is_gap(r) ? gap : mk_list(r);
@@ -160,6 +163,14 @@ let rec residual = (ctx: Ctx.t, query: Typ.t, supplied: Typ.t): Typ.t =>
       let rs = [residual(ctx, q1, s1), residual(ctx, q2, s2)];
       all_gap(rs)
         ? gap : Typ.temp(Arrow(List.nth(rs, 0), List.nth(rs, 1)));
+    | (Rec(qp, qb), Rec(sp, sb))
+        when TPat.tyvars_of(qp) == TPat.tyvars_of(sp) =>
+      let r = residual(ctx, qb, sb);
+      is_gap(r) ? gap : Typ.temp(Rec(qp, r));
+    | (ProdExtension(q1, q2), ProdExtension(s1, s2)) =>
+      let rs = [residual(ctx, q1, s1), residual(ctx, q2, s2)];
+      all_gap(rs)
+        ? gap : Typ.temp(ProdExtension(List.nth(rs, 0), List.nth(rs, 1)));
     | (TupLabel(ql, q), TupLabel(sl, s))
         when Typ.equal(strip(ql), strip(sl)) =>
       let r = residual(ctx, q, s);
@@ -167,6 +178,25 @@ let rec residual = (ctx: Ctx.t, query: Typ.t, supplied: Typ.t): Typ.t =>
     | (Prod(qs), Prod(ss)) when List.length(qs) == List.length(ss) =>
       let rs = List.map2(residual(ctx), qs, ss);
       all_gap(rs) ? gap : Typ.temp(Prod(rs));
+    | (Sum(qs), Sum(ss)) when List.length(qs) == List.length(ss) =>
+      let entry_supplied = (q: ConstructorMap.variant(Typ.t)) =>
+        switch (q) {
+        | BadEntry(_) => true
+        | Variant(name, _, payload) =>
+          List.exists(
+            (s: ConstructorMap.variant(Typ.t)) =>
+              switch (s, payload) {
+              | (Variant(other, _, None), None) => other == name
+              | (Variant(other, _, Some(sp)), Some(qp)) =>
+                other == name
+                && Typ.is_consistent(ctx, qp, sp)
+                && is_gap(residual(ctx, qp, sp))
+              | _ => false
+              },
+            ss,
+          )
+        };
+      List.for_all(entry_supplied, qs) ? gap : flat();
     | _ => flat()
     };
   };
@@ -226,7 +256,7 @@ let rec omit_typ = (ctx: Ctx.t, query: Typ.t, ty: Typ.t): Id.Set.t => {
   | Parens(inner)
   | Projector(_, inner) =>
     Id.Set.union(note(Typ.rep_id(ty)), note(Typ.rep_id(inner)))
-  | Sig(_) => omit_sig(ctx, query, Typ.desugar_sig(ctx, ty))
+  | Sig(_) => omit_sig(ctx, query, Typ.slice_desugar_sig(ctx, ty))
   | TupLabel(label, value) =>
     let asked =
       switch (Typ.term_of(query)) {

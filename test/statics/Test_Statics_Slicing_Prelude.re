@@ -308,6 +308,8 @@ let ctor_arg_ap = (name: string, e: Exp.t): Id.t =>
         | Ap(_, fn, arg) =>
           switch (Exp.term_of(fn), Exp.term_of(arg)) {
           | (Constructor(_, _), Constructor(ctor, _)) => ctor == name
+          | (TypAp({term: Constructor(_, _), _}, _), Constructor(ctor, _)) =>
+            ctor == name
           | _ => false
           }
         | _ => false

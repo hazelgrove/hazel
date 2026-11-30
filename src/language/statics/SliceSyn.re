@@ -19,6 +19,8 @@ type env = {
   info_map: StaticsBase.Map.t,
   focus: Id.t,
   keep_focus: bool,
+  pat_demand: option((Id.t, Typ.t)),
+  ascription_supplies: bool,
 };
 
 let gap = Typ.gap;
@@ -106,20 +108,6 @@ let keep = (psi: Typ.t): t => {
   psi,
 };
 
-let rec is_demandless = (ty: Typ.t): bool =>
-  SliceQuery.is_gap(ty)
-  || (
-    switch (Typ.term_of(ty)) {
-    | Prod([])
-    | TypTuple([]) => false
-    | Prod(items)
-    | TypTuple(items) => List.for_all(is_demandless, items)
-    | Parens(inner)
-    | Projector(_, inner) => is_demandless(inner)
-    | _ => false
-    }
-  );
-
 let own_psi = (env: env, e: Exp.t, r: t): Typ.t =>
   SliceQuery.overlap(ctx_at(env, e), r.psi, ty_at(env, e));
 
@@ -127,7 +115,112 @@ let own_syn_psi = (env: env, e: Exp.t, r: t): Typ.t =>
   SliceQuery.overlap(ctx_at(env, e), r.psi, syn_ty_at(env, e));
 
 let pat_keep = (~query: Typ.t, ~phi: Typ.t): bool =>
-  !is_demandless(phi) || !SliceQuery.is_gap(query);
+  !SliceQuery.is_gap(phi) || !SliceQuery.is_gap(query);
+
+let supply_meet_all = (ctx: Ctx.t, tys: list(Typ.t)): Typ.t => {
+  let rec go = (acc, tys) =>
+    switch (tys) {
+    | [] => acc
+    | [ty, ...rest] when SliceQuery.is_gap(ty) => go(acc, rest)
+    | [ty, ...rest] when SliceQuery.is_gap(acc) => go(ty, rest)
+    | [ty, ...rest] =>
+      switch (Typ.slice_meet(ctx, acc, ty)) {
+      | Some(met) => go(met, rest)
+      | None => SliceQuery.gap
+      }
+    };
+  go(SliceQuery.gap, tys);
+};
+
+let variant_query = (name: string, payload: Typ.t): Typ.t =>
+  SliceQuery.is_gap(payload)
+    ? SliceQuery.gap
+    : Typ.temp(
+        Sum([
+          ConstructorMap.Variant(
+            name,
+            ConstructorMap.mk_variant_ann(~ids=[Id.mk()], ()),
+            Some(payload),
+          ),
+          ConstructorMap.BadEntry(SliceQuery.gap),
+        ]),
+      );
+
+let name_variant =
+    (
+      ~like=SliceQuery.gap,
+      ctx: Ctx.t,
+      query: Typ.t,
+      name: string,
+      payload: option(Typ.t),
+    )
+    : Typ.t => {
+  let named =
+    ConstructorMap.Variant(
+      name,
+      ConstructorMap.mk_variant_ann(~ids=[Id.mk()], ()),
+      payload,
+    );
+  switch (Typ.term_of(SliceQuery.whnf(ctx, query))) {
+  | Sum(variants)
+      when
+        !
+          List.exists(
+            fun
+            | ConstructorMap.Variant(n, _, _) => n == name
+            | ConstructorMap.BadEntry(_) => false,
+            variants,
+          ) =>
+    let slot =
+      switch (Typ.term_of(SliceQuery.whnf(ctx, like))) {
+      | Sum(actual) when List.length(actual) == List.length(variants) =>
+        List.mapi((i, v) => (i, v), actual)
+        |> List.find_map(((i, v)) =>
+             switch (v, List.nth(variants, i)) {
+             | (ConstructorMap.Variant(n, _, _), ConstructorMap.BadEntry(_))
+                 when n == name =>
+               Some(i)
+             | _ => None
+             }
+           )
+      | _ => None
+      };
+    let (rev, placed, _) =
+      List.fold_left(
+        ((acc, placed, i), v) =>
+          switch (v) {
+          | ConstructorMap.BadEntry(_)
+              when
+                !placed
+                && (
+                  switch (slot) {
+                  | Some(j) => i == j
+                  | None => true
+                  }
+                ) => (
+              [named, ...acc],
+              true,
+              i + 1,
+            )
+          | _ => ([v, ...acc], placed, i + 1)
+          },
+        ([], false, 0),
+        variants,
+      );
+    placed ? Typ.temp(Sum(List.rev(rev))) : query;
+  | Sum(_) => query
+  | _ =>
+    SliceQuery.is_gap(query)
+      ? query
+      : Typ.temp(Sum([named, ConstructorMap.BadEntry(SliceQuery.gap)]))
+  };
+};
+
+let codomain_query = (query: Typ.t): Typ.t =>
+  switch (Typ.term_of(SliceQuery.strip(query))) {
+  | Arrow(_, codomain) => codomain
+  | _ => SliceQuery.gap
+  };
 
 let rec mentions_tvar = (names: list(string), ty: Typ.t): bool =>
   switch (Typ.term_of(ty)) {
@@ -140,6 +233,20 @@ let binders = (p: Pat.t): list(Var.t) =>
   | Some((name, _, _)) => Pat.bound_vars(name) @ Pat.bound_vars(p)
   | None => Pat.bound_vars(p)
   };
+
+let without_abstract_tvars = (gamma: Ctx.t, names: list(string)): Ctx.t => {
+  ...gamma,
+  entries:
+    List.filter(
+      entry =>
+        switch (entry) {
+        | Ctx.TVarEntry({kind: Singleton(_), _}) => true
+        | Ctx.TVarEntry({name, _}) => !List.mem(name, names)
+        | _ => true
+        },
+      gamma.entries,
+    ),
+};
 
 let peel_poly = (ty: Typ.t): (list(string), Typ.t) =>
   switch (Typ.term_of(ty)) {
@@ -972,10 +1079,19 @@ and syn_ctor = (env: env, e: Exp.t, name: string, query: Typ.t): t =>
   switch (Ctx.lookup_ctr(ctx_at(env, e), name)) {
   | None when Ctx.lookup_var(ctx_at(env, e), name) != None =>
     syn_var(env, e, name, query)
-  | None => {
-      ...syn_known_ctor(env, e, name, query),
+  | None =>
+    let r = syn_known_ctor(env, e, name, query);
+    {
+      ...r,
       gamma: SliceGamma.empty,
-    }
+      psi:
+        Typ.is_consistent(
+          ctx_at(env, e),
+          r.psi,
+          ConstructorStaticsHelpers.free_constructor_syn_ty(name),
+        )
+          ? r.psi : gap,
+    };
   | Some(_) => syn_known_ctor(env, e, name, query)
   }
 
@@ -1032,6 +1148,12 @@ and known_ctor =
     | _ => result
     };
   let body = applied ? SliceQuery.mk_arrow(payload, supplied) : supplied;
+  let own_codomain =
+    switch (Typ.term_of(schema)) {
+    | Arrow(_, out) => SliceQuery.whnf(ctx, out)
+    | _ => schema
+    };
+  let from_context = ctor_type_foreign(ctx, name, own_codomain);
   (
     ctr_demands(
       ~keep_payload=instantiated_explicitly,
@@ -1042,11 +1164,42 @@ and known_ctor =
       result,
     ),
     switch (binder) {
+    | _ when from_context => gap
     | Some(binder) => SliceQuery.mk_poly(binder, body)
     | None => body
     },
   );
 }
+
+and ctor_type_renamed = (ctx: Ctx.t, name: string, t: Typ.t): bool =>
+  switch (Ctx.lookup_ctr(ctx, name)) {
+  | Some(entry) =>
+    switch (Ctx.result_head_name_of(entry.typ)) {
+    | Some(declared) => Ctx.result_head_name_of(t) != Some(declared)
+    | None => false
+    }
+  | None => false
+  }
+
+and ctor_type_foreign = (ctx: Ctx.t, name: string, t: Typ.t): bool =>
+  switch (Typ.term_of(SliceQuery.whnf(ctx, t))) {
+  | Rec(_, body)
+  | Parens(body)
+  | Poly(_, body) => ctor_type_foreign(ctx, name, body)
+  | Sum(variants) =>
+    !
+      List.exists(
+        fun
+        | ConstructorMap.Variant(n, _, _) => n == name
+        | ConstructorMap.BadEntry(_) => false,
+        variants,
+      )
+  | Atom(_)
+  | List(_)
+  | Prod(_)
+  | Arrow(_, _) => true
+  | _ => false
+  }
 
 and instantiated = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
   switch (Typ.term_of(SliceQuery.whnf(ctx, ty))) {
@@ -1268,18 +1421,39 @@ and syn_tlam =
   {
     kept: true,
     omitted: union(b.omitted, used ? Id.Set.empty : tpat_omissions(binder)),
-    gamma: SliceGamma.without_tvars(b.gamma, names),
+    gamma: without_abstract_tvars(b.gamma, names),
     psi: SliceQuery.mk_poly(used ? binder : gap_tpat(binder), b.psi),
   };
 }
 
-and syn_fix = (env: env, _e: Exp.t, p: Pat.t, body: Exp.t, query: Typ.t): t => {
+and keep_pat_root = (p: Pat.t, ~also=Id.invalid, ps: pat_slice): pat_slice => {
+  ...ps,
+  kept: true,
+  omitted:
+    List.fold_left(
+      (acc, c) => union(acc, omit_pat(c)),
+      Id.Set.diff(ps.omitted, Id.Set.of_list([also, Pat.rep_id(p)])),
+      switch (Pat.term_of(p)) {
+      | Ap(_, arg) => [arg]
+      | _ => pat_children(p)
+      },
+    ),
+}
+
+and syn_fix = (env: env, e: Exp.t, p: Pat.t, body: Exp.t, query: Typ.t): t => {
   let ps = slice_pat(env, p, ~query, ~demands=SliceGamma.empty);
-  {
+  let ps =
+    ps.kept || SliceQuery.is_gap(query) || !SliceQuery.is_gap(ps.supplied)
+      ? ps : keep_pat_root(p, ps);
+  let r = {
     kept: true,
     omitted: union(omit_exp(body), ps.omitted),
     gamma: ps.gamma,
     psi: ps.supplied,
+  };
+  {
+    ...r,
+    psi: own_syn_psi(env, e, r),
   };
 }
 
@@ -1292,7 +1466,12 @@ and syn_tuple = (env: env, e: Exp.t, items: list(Exp.t), query: Typ.t): t => {
     kept: true,
     omitted: unions(List.map((r: t) => r.omitted, results)),
     gamma: SliceGamma.join_all(ctx, List.map((r: t) => r.gamma, results)),
-    psi: SliceQuery.mk_prod(List.map((r: t) => r.psi, results)),
+    psi:
+      switch (results) {
+      | [single] when !SliceQuery.is_gap(single.psi) =>
+        Typ.temp(Prod([single.psi]))
+      | _ => SliceQuery.mk_prod(List.map((r: t) => r.psi, results))
+      },
   };
 }
 
@@ -1374,13 +1553,21 @@ and syn_cons = (env: env, e: Exp.t, head: Exp.t, tail: Exp.t, query: Typ.t): t =
   let element = SliceQuery.list_elem(ctx, query);
   let h = syn(env, head, element);
   let supplied = SliceQuery.mk_list(own_syn_psi(env, head, h));
-  let residual = SliceQuery.residual(ctx, query, supplied);
+  let shaped =
+    Typ.is_consistent(
+      ctx,
+      SliceQuery.mk_list(syn_ty_at(env, head)),
+      syn_ty_at(env, tail),
+    );
+  let residual = shaped ? SliceQuery.residual(ctx, query, supplied) : gap;
   let tl = syn(env, tail, residual);
   {
     kept: true,
     omitted: union(h.omitted, tl.omitted),
     gamma: SliceGamma.join(ctx, h.gamma, tl.gamma),
-    psi: Typ.meet_gap(ctx, supplied, own_syn_psi(env, tail, tl)),
+    psi:
+      shaped
+        ? Typ.meet_gap(ctx, supplied, own_syn_psi(env, tail, tl)) : supplied,
   };
 }
 
@@ -1389,14 +1576,18 @@ and syn_list_concat =
   let ctx = ctx_at(env, e);
   let shape = SliceQuery.mk_list(gap);
   let demand = SliceQuery.residual(ctx, query, shape);
+  let as_list = (psi: Typ.t) =>
+    Typ.is_consistent(ctx, shape, psi) ? psi : gap;
   let l = syn(env, left, demand);
-  let residual = SliceQuery.residual(ctx, demand, l.psi);
+  let l_psi = as_list(own_syn_psi(env, left, l));
+  let residual = SliceQuery.residual(ctx, demand, l_psi);
   let r = syn(env, right, residual);
+  let r_psi = as_list(own_syn_psi(env, right, r));
   {
     kept: true,
     omitted: union(l.omitted, r.omitted),
     gamma: SliceGamma.join(ctx, l.gamma, r.gamma),
-    psi: Typ.meet_gap(ctx, shape, Typ.meet_gap(ctx, l.psi, r.psi)),
+    psi: Typ.meet_gap(ctx, shape, Typ.meet_gap(ctx, l_psi, r_psi)),
   };
 }
 
@@ -1424,7 +1615,7 @@ and explains = (ctx: Ctx.t, query: Typ.t, psi: Typ.t): bool =>
   || SliceQuery.is_empty(query)
   && !SliceQuery.is_gap(query)
   && !SliceQuery.is_gap(SliceQuery.whnf(ctx, psi))
-  && Typ.meet(ctx, query, psi) != None
+  && Typ.slice_meet(ctx, query, psi) != None
   || SliceQuery.is_empty(query)
   && !SliceQuery.is_gap(query)
   && !SliceQuery.is_gap(psi)
@@ -1448,7 +1639,12 @@ and syn_if =
       !SliceQuery.is_gap(ana_at(env, b))
       && !SliceQuery.is_gap(b_ty)
       && Typ.fast_equal(b_ty, Typ.normalize(ctx, ana_at(env, b)))
-      && explains(ctx, q, b_ty);
+      && (
+        explains(ctx, q, b_ty)
+        || !SliceQuery.is_gap(q)
+        && !SliceQuery.is_gap(SliceQuery.whnf(ctx, b_ty))
+        && Typ.slice_meet(ctx, q, b_ty) != None
+      );
     explains(ctx, q, r.psi)
       ? r
       : context_typed
@@ -1465,7 +1661,7 @@ and syn_if =
   let else_first =
     !Typ.fast_equal(then_ty, else_ty)
     && (
-      switch (Typ.meet(ctx, then_ty, else_ty)) {
+      switch (Typ.slice_meet(ctx, then_ty, else_ty)) {
       | Some(met) => Typ.fast_equal(Typ.normalize(ctx, met), else_ty)
       | None => false
       }
@@ -1571,6 +1767,7 @@ and module_members_of = (gamma: Ctx.t, p: Pat.t): (Ctx.t, list(string)) =>
 
 and syn_module_def = (env: env, def: Exp.t, query: Typ.t, members: Ctx.t): t =>
   switch (Exp.term_of(def)) {
+  | _ when SliceQuery.is_gap(query) && members.entries == [] => nothing(def)
   | Parens(inner) => syn_module_def(env, inner, query, members)
   | Module(items) when members.entries != [] =>
     syn_module(env, def, items, query, ~members)
@@ -1641,9 +1838,35 @@ and syn_ty_alias =
           definition,
         ),
       ),
-    psi: b.psi,
+    psi:
+      mentions_tvar([name], b.psi)
+        ? SliceQuery.overlap(
+            ctx,
+            query,
+            unfold_alias(env, body, name, binder, definition, b.psi),
+          )
+        : b.psi,
   };
 }
+
+and unfold_alias =
+    (
+      env: env,
+      body: Exp.t,
+      name: string,
+      binder: TPat.t,
+      definition: Typ.t,
+      ty: Typ.t,
+    )
+    : Typ.t =>
+  switch (
+    TPat.alias_head(binder),
+    Ctx.lookup_alias(ctx_at(env, body), name),
+  ) {
+  | (Some((_, [_, ..._])), Some(fn)) =>
+    Typ.subst(fn, TPat.fresh(Var(name)), ty)
+  | _ => Typ.subst(definition, binder, ty)
+  }
 
 and referenced_aliases =
     (
@@ -1723,7 +1946,7 @@ and syn_match =
                 ctx,
                 [gamma, ps.gamma, SliceGamma.without(b.gamma, binders(p))],
               ),
-              Typ.meet_gap(ctx, psi, b.psi),
+              Typ.meet_gap(ctx, psi, own_syn_psi(env, body, b)),
               Typ.meet_gap(
                 ctx,
                 scrut_demand,
@@ -1778,7 +2001,7 @@ and syn_match =
 and syn_dot =
     (env: env, e: Exp.t, receiver: Exp.t, field: Exp.t, query: Typ.t): t => {
   let ctx = ctx_at(env, e);
-  let receiver_ty = Typ.desugar_sig(ctx, ty_at(env, receiver));
+  let receiver_ty = Typ.slice_desugar_sig(ctx, ty_at(env, receiver));
   let field_name =
     switch (Exp.term_of(field)) {
     | Label(name)
@@ -1830,14 +2053,40 @@ and syn_tuple_extension =
   let right_labels = labels_of(right);
   let unlabelled =
     List.for_all(label => label == None, left_labels @ right_labels);
-  let positions =
-    SliceQuery.prod(
-      ctx,
-      query,
-      List.length(left_labels) + List.length(right_labels),
+  let right_index_of = (label: string) =>
+    List.mapi((j, l) => (j, l), right_labels)
+    |> List.filter(((_, l)) => l == Some(label))
+    |> List.rev
+    |> List.map(fst)
+    |> (
+      fun
+      | [j, ..._] => Some(j)
+      | [] => None
     );
-  let unnamed_at = index =>
-    switch (List.nth_opt(positions, index)) {
+  let left_slots =
+    List.mapi(
+      (i, label) =>
+        switch (Option.bind(label, right_index_of)) {
+        | Some(j) => `Right(j)
+        | None => `Left(i)
+        },
+      left_labels,
+    );
+  let appended =
+    List.mapi((j, label) => (j, label), right_labels)
+    |> List.filter_map(((j, label)) =>
+         switch (label) {
+         | Some(name) when List.mem(Some(name), left_labels) => None
+         | _ => Some(`Right(j))
+         }
+       );
+  let slots = left_slots @ appended;
+  let positions = SliceQuery.prod(ctx, query, List.length(slots));
+  let slot_index = slot =>
+    List.mapi((k, s) => (k, s), slots)
+    |> List.find_map(((k, s)) => s == slot ? Some(k) : None);
+  let unnamed_at = k =>
+    switch (List.nth_opt(positions, k)) {
     | Some(part) =>
       switch (Typ.term_of(SliceQuery.strip(part))) {
       | TupLabel(label, inner) when SliceQuery.is_gap(label) => inner
@@ -1845,8 +2094,8 @@ and syn_tuple_extension =
       }
     | None => gap
     };
-  let positional_at = index =>
-    switch (List.nth_opt(positions, index)) {
+  let positional_at = k =>
+    switch (List.nth_opt(positions, k)) {
     | Some(part) =>
       switch (Typ.term_of(SliceQuery.strip(part))) {
       | TupLabel(label, inner) when SliceQuery.is_gap(label) => inner
@@ -1855,59 +2104,106 @@ and syn_tuple_extension =
       }
     | None => gap
     };
-  let restrict =
-      (~overridden=[], ~offset=0, labels: list(option(string)), demand) =>
+  let part_at = (k: option(int), label: option(string)) =>
+    switch (label, k) {
+    | (Some(name), None) => SliceQuery.mk_tup_label(name, gap)
+    | (None, None) => gap
+    | (Some(name), Some(k)) =>
+      let named = SliceQuery.labelled(ctx, query, name);
+      SliceQuery.mk_tup_label(
+        name,
+        SliceQuery.is_gap(named) ? unnamed_at(k) : named,
+      );
+    | (None, Some(k)) => positional_at(k)
+    };
+  let side_query = (labels, parts) =>
     labels == []
       ? SliceQuery.is_gap(query) ? gap : SliceQuery.mk_prod([])
-      : SliceQuery.mk_prod(
-          List.mapi(
-            index =>
-              fun
-              | Some(label) when List.mem(Some(label), overridden) =>
-                SliceQuery.mk_tup_label(label, gap)
-              | Some(label) => {
-                  let named = SliceQuery.labelled(ctx, demand, label);
-                  SliceQuery.mk_tup_label(
-                    label,
-                    SliceQuery.is_gap(named)
-                      ? unnamed_at(offset + index) : named,
-                  );
-                }
-              | None => positional_at(offset + index),
-            labels,
-          ),
-        );
-  let (left_query, right_query) =
-    if (unlabelled) {
-      let parts =
-        SliceQuery.prod(
-          ctx,
-          query,
-          List.length(left_labels) + List.length(right_labels),
-        );
-      let take = (n, items) => List.filteri((i, _) => i < n, items);
-      let drop = (n, items) => List.filteri((i, _) => i >= n, items);
-      (
-        SliceQuery.mk_prod(take(List.length(left_labels), parts)),
-        SliceQuery.mk_prod(drop(List.length(left_labels), parts)),
-      );
-    } else {
-      (
-        restrict(~overridden=right_labels, left_labels, query),
-        restrict(~offset=List.length(left_labels), right_labels, query),
-      );
-    };
+      : unlabelled ? SliceQuery.mk_prod(parts) : Typ.temp(Prod(parts));
+  let left_query =
+    side_query(
+      left_labels,
+      List.mapi(
+        (i, label) =>
+          switch (List.nth(left_slots, i)) {
+          | `Right(_) => part_at(None, label)
+          | `Left(_) => part_at(slot_index(`Left(i)), label)
+          },
+        left_labels,
+      ),
+    );
+  let right_query =
+    side_query(
+      right_labels,
+      List.mapi(
+        (j, label) => part_at(slot_index(`Right(j)), label),
+        right_labels,
+      ),
+    );
   let l = syn(env, left, left_query);
   let r = syn(env, right, right_query);
+  let entries = (psi: Typ.t, labels: list(option(string))) =>
+    switch (Typ.term_of(SliceQuery.strip(psi))) {
+    | Prod(items) when List.length(items) == List.length(labels) => items
+    | TupLabel(_) when List.length(labels) == 1 => [psi]
+    | _ when List.length(labels) == 1 && !SliceQuery.is_gap(psi) => [psi]
+    | _ =>
+      List.map(
+        fun
+        | Some(name) => SliceQuery.mk_tup_label(name, gap)
+        | None => gap,
+        labels,
+      )
+    };
+  let left_entries = entries(l.psi, left_labels);
+  let right_entries = entries(r.psi, right_labels);
+  let entry = (items, index) =>
+    List.nth_opt(items, index) |> Option.value(~default=gap);
+  let psi =
+    SliceQuery.is_gap(l.psi) && SliceQuery.is_gap(r.psi)
+      ? gap
+      : SliceQuery.mk_prod(
+          List.map(
+            fun
+            | `Left(i) => entry(left_entries, i)
+            | `Right(j) => entry(right_entries, j),
+            slots,
+          ),
+        );
   {
     kept: true,
     omitted: union(l.omitted, r.omitted),
     gamma: SliceGamma.join(ctx, l.gamma, r.gamma),
-    psi: Typ.meet_gap(ctx, l.psi, r.psi),
+    psi,
   };
 }
 
 and slice_pat =
+    (env: env, p: Pat.t, ~query: Typ.t, ~demands: Ctx.t): pat_slice =>
+  switch (env.pat_demand) {
+  | Some((id, demand))
+      when List.mem(id, IdTagged.ids(p)) && !SliceQuery.is_gap(demand) => {
+      kept: true,
+      omitted: omit_pat(p),
+      gamma: SliceGamma.empty,
+      phi: demand,
+      supplied:
+        env.ascription_supplies ? ascribed_supply(env, p, demand) : gap,
+    }
+  | _ => slice_pat_form(env, p, ~query, ~demands)
+  }
+
+and ascribed_supply = (env: env, p: Pat.t, demand: Typ.t): Typ.t =>
+  switch (Pat.term_of(p)) {
+  | Parens(inner)
+  | Projector(_, inner) => ascribed_supply(env, inner, demand)
+  | Asc(_, ann) =>
+    let ctx = pat_ctx_at(env, p);
+    SliceQuery.overlap(ctx, demand, Typ.slice_desugar_sig(ctx, ann));
+  | _ => gap
+  }
+
+and slice_pat_form =
     (env: env, p: Pat.t, ~query: Typ.t, ~demands: Ctx.t): pat_slice => {
   let ctx = pat_ctx_at(env, p);
   let composite = (~omitted, ~gamma, ~phi, ~supplied) =>
@@ -1947,10 +2243,13 @@ and slice_pat =
         supplied: gap,
       };
   | Wild
-  | EmptyHole
+  | EmptyHole => nothing_pat(p)
   | Invalid(_)
   | MultiHole(_) => plain()
-  | Atom(_) => plain(~supplied=pat_syn_ty_at(env, p), ())
+  | Atom(c) =>
+    let elaborated = pat_syn_ty_at(env, p);
+    let raw = Atom(Atom.cls_of_t(c)) |> Typ.temp;
+    plain(~supplied=Typ.fast_equal(raw, elaborated) ? elaborated : gap, ());
   | Label(_)
   | ExplicitNonlabel => {
       kept: true,
@@ -1976,7 +2275,8 @@ and slice_pat =
         ),
       ~phi={
         let phis = List.map((r: pat_slice) => r.phi, results);
-        List.for_all(is_demandless, phis) ? gap : SliceQuery.mk_prod(phis);
+        List.for_all(SliceQuery.is_gap, phis)
+          ? gap : SliceQuery.mk_prod(phis);
       },
       ~supplied=
         SliceQuery.mk_prod(List.map((r: pat_slice) => r.supplied, results)),
@@ -2040,11 +2340,11 @@ and slice_pat =
       ~phi={
         let element =
           Typ.meet_gap_all(ctx, List.map((r: pat_slice) => r.phi, results));
-        is_demandless(element) ? gap : SliceQuery.mk_list(element);
+        SliceQuery.is_gap(element) ? gap : SliceQuery.mk_list(element);
       },
       ~supplied=
         SliceQuery.mk_list(
-          Typ.meet_gap_all(
+          supply_meet_all(
             ctx,
             List.map((r: pat_slice) => r.supplied, results),
           ),
@@ -2058,10 +2358,17 @@ and slice_pat =
       ~omitted=union(h.omitted, t.omitted),
       ~gamma=SliceGamma.join(ctx, h.gamma, t.gamma),
       ~phi=
-        is_demandless(h.phi)
+        SliceQuery.is_gap(h.phi)
           ? t.phi : Typ.meet_gap(ctx, SliceQuery.mk_list(h.phi), t.phi),
       ~supplied=
-        Typ.meet_gap(ctx, SliceQuery.mk_list(h.supplied), t.supplied),
+        supply_meet_all(
+          ctx,
+          [
+            SliceQuery.mk_list(h.supplied),
+            Typ.is_consistent(ctx, SliceQuery.mk_list(gap), t.supplied)
+              ? t.supplied : gap,
+          ],
+        ),
     );
   | Asc({term: Ap(head, arg), _}, ann)
       when
@@ -2104,9 +2411,9 @@ and slice_pat =
       | _ => false
       };
     let demanded =
-      is_demandless(r.phi)
+      SliceQuery.is_gap(r.phi)
       || !binds_only(inner)
-      && !Typ.is_consistent(ctx, r.phi, Typ.desugar_sig(ctx, ann))
+      && !Typ.is_consistent(ctx, r.phi, Typ.slice_desugar_sig(ctx, ann))
         ? query : Typ.meet_gap(ctx, query, r.phi);
     let rec constructed = (p: Pat.t) =>
       switch (Pat.term_of(p)) {
@@ -2117,7 +2424,7 @@ and slice_pat =
       | _ => false
       };
     let ann_query =
-      constructed(inner)
+      constructed(inner) && Typ.is_consistent(ctx, demanded, r.supplied)
         ? Typ.subtract_uncollapsed(ctx, demanded, r.supplied) : demanded;
     if (!r.kept && SliceQuery.is_gap(ann_query)) {
       nothing_pat(p);
@@ -2138,14 +2445,26 @@ and slice_pat =
           ),
         phi: r.phi,
         supplied:
-          SliceQuery.overlap(ctx, ann_query, Typ.desugar_sig(ctx, ann)),
+          SliceQuery.overlap(
+            ctx,
+            ann_query,
+            Typ.slice_desugar_sig(ctx, ann),
+          ),
       };
     };
   | Constructor(name, _) =>
     slice_ctor_pat(env, p, name, None, ~query, ~demands)
   | Ap(head, arg) =>
-    switch (Pat.term_of(head)) {
-    | Constructor(name, _) =>
+    switch (Pat.term_of(head), env.pat_demand) {
+    | (_, Some((id, demand)))
+        when List.mem(id, IdTagged.ids(head)) && !SliceQuery.is_gap(demand) => {
+        kept: true,
+        omitted: union(omit_pat(head), omit_pat(arg)),
+        gamma: SliceGamma.empty,
+        phi: codomain_query(demand),
+        supplied: gap,
+      }
+    | (Constructor(name, _), _) =>
       slice_ctor_pat(env, p, name, Some(arg), ~query, ~demands)
     | _ =>
       let h = slice_pat(env, head, ~query, ~demands);
@@ -2300,7 +2619,9 @@ and slice_applied_ctor_pat =
       Ctx.lookup_ctr(ctx, name) != None
       || SliceQuery.variant(ctx, query, name) != None
     )
-    && explains(ctx, query, pat_syn_ty_at(env, p));
+    && explains(ctx, query, pat_syn_ty_at(env, p))
+    && !ctor_type_foreign(ctx, name, pat_ty_at(env, p))
+    && !ctor_type_renamed(ctx, name, pat_ty_at(env, p));
   if (!a.kept && !supplies_shape) {
     nothing_pat(p);
   } else {
@@ -2316,8 +2637,8 @@ and slice_applied_ctor_pat =
         kept: true,
         omitted: a.omitted,
         gamma: a.gamma,
-        phi: a.phi,
-        supplied: a.supplied,
+        phi: SliceQuery.is_gap(a.phi) ? gap : variant_query(name, a.phi),
+        supplied: variant_query(name, a.supplied),
       }
     | Some((scoped, scoped_definition)) =>
       let shadowed =
@@ -2345,7 +2666,11 @@ and slice_applied_ctor_pat =
               | Sum(_) => Typ.meet_gap(ctx, payload_query, a.phi)
               | _ => a.phi
               },
-              gap,
+              switch (Typ.term_of(SliceQuery.strip(query))) {
+              | Sum(_)
+              | Poly(_) => query
+              | _ => gap
+              },
             ),
           ),
         phi: applied_alias(ctx, alias, definition, name, a.phi),
@@ -2498,6 +2823,8 @@ and alias_omissions =
       : params
         |> List.filter(name =>
              survives_in(body_omitted, name, definition)
+             || List.mem(alias_name(binder), params)
+             && constructors_applied(gamma, definition)
              || !survives_in(Id.Set.empty, name, definition)
              && constructors_demanded(gamma, definition)
            );
@@ -2548,6 +2875,28 @@ and shadowed_constructors =
     ctr => !List.mem(ctr, defined),
     defined_constructors(SliceGamma.alias_demand(gamma, name)),
   )
+
+and constructors_applied = (gamma: Ctx.t, definition: Typ.t): bool => {
+  let defined = defined_constructors(definition);
+  List.exists(
+    (entry: Ctx.entry) =>
+      switch (entry) {
+      | ConstructorEntry({name, typ, _}) when List.mem(name, defined) =>
+        let (_, schema) = peel_poly(typ);
+        let result =
+          switch (Typ.term_of(schema)) {
+          | Arrow(_, result) => result
+          | _ => schema
+          };
+        switch (Typ.term_of(SliceQuery.strip(result))) {
+        | TypParamAp(_) => true
+        | _ => false
+        };
+      | _ => false
+      },
+    gamma.entries,
+  );
+}
 
 and constructors_demanded = (gamma: Ctx.t, definition: Typ.t): bool => {
   let defined = defined_constructors(definition);
@@ -2877,7 +3226,7 @@ and discharge =
       ...base,
       omitted:
         union(base.omitted, used ? Id.Set.empty : tpat_omissions(binder)),
-      gamma: SliceGamma.without_tvars(inner.gamma, names),
+      gamma: without_abstract_tvars(inner.gamma, names),
     };
   | TyAlias(binder, definition, _) =>
     let name = alias_name(binder);
@@ -3037,7 +3386,9 @@ and discharge =
       SliceQuery.mk_prod(
         List.init(deferrals, i => i == position ? inner.psi : gap),
       );
-    let f = syn(env, fn, SliceQuery.mk_arrow(domain, gap));
+    let f =
+      SliceQuery.is_gap(inner.psi)
+        ? syn(env, fn, gap) : syn(env, fn, SliceQuery.mk_arrow(domain, gap));
     {
       kept: true,
       omitted:
@@ -3070,6 +3421,33 @@ and syn_module =
     (env: env, e: Exp.t, items: list(Mod.t), query: Typ.t, ~members: Ctx.t)
     : t => {
   let ctx = ctx_at(env, e);
+  let query =
+    switch (
+      Typ.term_of(SliceQuery.whnf(ctx, query)),
+      Typ.term_of(SliceQuery.whnf(ctx, syn_ty_at(env, e))),
+    ) {
+    | (Prod(qs), Prod(ss))
+        when
+          List.length(qs) == List.length(ss)
+          && List.for_all(
+               q => fst(SliceQuery.tup_label(ctx, q)) == None,
+               qs,
+             ) =>
+      Typ.temp(
+        Prod(
+          List.map2(
+            (q, s) =>
+              switch (SliceQuery.tup_label(ctx, s)) {
+              | (Some(label), _) => SliceQuery.mk_tup_label(label, q)
+              | (None, _) => q
+              },
+            qs,
+            ss,
+          ),
+        ),
+      )
+    | _ => query
+    };
   let member_ctrs =
     List.filter_map(
       (entry: Ctx.entry) =>
@@ -3287,13 +3665,33 @@ and ana_pat_at =
     switch (
       List.find_map(
         ((p, _)) =>
-          pat_lift(p, pat_focus, query) |> Option.map(lifted => (p, lifted)),
+          holds_pat(p, pat_focus)
+            ? Some((
+                p,
+                pat_lift(p, pat_focus, query) |> Option.value(~default=gap),
+              ))
+            : None,
         rules,
       )
     ) {
     | None => (nothing(e), gap)
     | Some((p, lifted)) =>
-      let s = syn(env, scrut, lifted);
+      let demands =
+        switch (pat_focus_var) {
+        | None => SliceGamma.empty
+        | Some(x) => SliceGamma.var(x, query)
+        };
+      let ps = slice_pat(env, p, ~query=lifted, ~demands);
+      let ctx = ctx_at(env, e);
+      let need =
+        above_asc(
+          p,
+          pat_focus,
+          SliceQuery.residual(ctx, ps.phi, ps.supplied),
+        );
+      let s = redundant_source(ctx, scrut, syn(env, scrut, need), ps);
+      let ps =
+        pat_self_supply(env, ctx, p, need, sourced(env, scrut, s.psi), ps);
       let rules_omitted =
         List.fold_left(
           (acc, (q, body)) =>
@@ -3307,14 +3705,152 @@ and ana_pat_at =
         {
           kept: true,
           omitted:
-            unions([rules_omitted, s.omitted, SliceQuery.note(pat_focus)]),
-          gamma: s.gamma,
+            unions([
+              rules_omitted,
+              SliceQuery.is_gap(query) ? ps.omitted : Id.Set.empty,
+              s.omitted,
+              SliceQuery.note(pat_focus),
+            ]),
+          gamma:
+            SliceGamma.join(
+              ctx,
+              s.gamma,
+              SliceGamma.without(ps.gamma, binders(p)),
+            ),
           psi: gap,
         },
         gap,
       );
     }
+  | (Module(items), _) =>
+    switch (
+      List.find_map(
+        (item: Mod.t) =>
+          switch (item.term) {
+          | ModLet(p, def) when holds_pat(p, pat_focus) => Some((p, def))
+          | _ => None
+          },
+        items,
+      )
+    ) {
+    | None => (nothing(e), gap)
+    | Some((p, def)) =>
+      let lifted =
+        pat_lift(p, pat_focus, query) |> Option.value(~default=gap);
+      let demands =
+        switch (pat_focus_var) {
+        | None => SliceGamma.empty
+        | Some(x) => SliceGamma.var(x, query)
+        };
+      let ctx = ctx_at(env, e);
+      switch (member_ana_label(env, e, p)) {
+      | Some(x) => (
+          discharge(
+            ~keep_binder=true,
+            env,
+            e,
+            def,
+            {
+              kept: true,
+              omitted: union(SliceQuery.note(pat_focus), omit_exp(def)),
+              gamma: SliceGamma.empty,
+              psi: gap,
+            },
+          ),
+          SliceQuery.is_gap(lifted)
+            ? gap : SliceQuery.mk_prod([SliceQuery.mk_tup_label(x, lifted)]),
+        )
+      | None =>
+        let ps =
+          slice_pat(
+            {
+              ...env,
+              ascription_supplies: true,
+            },
+            p,
+            ~query=lifted,
+            ~demands,
+          );
+        let need =
+          above_asc(
+            p,
+            pat_focus,
+            SliceQuery.residual(ctx, ps.phi, ps.supplied),
+          );
+        let d = redundant_source(ctx, def, syn(env, def, need), ps);
+        let ps =
+          pat_self_supply(env, ctx, p, need, sourced(env, def, d.psi), ps);
+        (
+          discharge(
+            ~keep_binder=true,
+            env,
+            e,
+            def,
+            {
+              kept: true,
+              omitted:
+                unions([ps.omitted, SliceQuery.note(pat_focus), d.omitted]),
+              gamma:
+                SliceGamma.join_all(
+                  ctx,
+                  [SliceGamma.without(ps.gamma, binders(p)), d.gamma],
+                ),
+              psi: gap,
+            },
+          ),
+          gap,
+        );
+      };
+    }
   | (_, None) => (nothing(e), gap)
+  | (Let(p, def, body), _) =>
+    let lifted = pat_lift(p, pat_focus, query) |> Option.value(~default=gap);
+    let demands =
+      switch (pat_focus_var) {
+      | None => SliceGamma.empty
+      | Some(x) => SliceGamma.var(x, query)
+      };
+    let ps =
+      slice_pat(
+        {
+          ...env,
+          ascription_supplies: true,
+        },
+        p,
+        ~query=lifted,
+        ~demands,
+      );
+    let ctx = ctx_at(env, e);
+    let need =
+      SliceQuery.supplies(ctx, lifted, ps.supplied)
+        ? gap
+        : above_asc(
+            p,
+            pat_focus,
+            SliceQuery.residual(ctx, ps.phi, ps.supplied),
+          );
+    let d = redundant_source(ctx, def, syn(env, def, need), ps);
+    let ps =
+      pat_self_supply(env, ctx, p, need, sourced(env, def, d.psi), ps);
+    (
+      {
+        kept: true,
+        omitted:
+          unions([
+            ps.omitted,
+            SliceQuery.note(pat_focus),
+            d.omitted,
+            omit_exp(body),
+          ]),
+        gamma:
+          SliceGamma.join_all(
+            ctx,
+            [SliceGamma.without(ps.gamma, binders(p)), d.gamma],
+          ),
+        psi: gap,
+      },
+      gap,
+    );
   | (_, Some(p)) =>
     let lifted = pat_lift(p, pat_focus, query) |> Option.value(~default=gap);
     let demands =
@@ -3322,8 +3858,20 @@ and ana_pat_at =
       | None => SliceGamma.empty
       | Some(x) => SliceGamma.var(x, query)
       };
-    let ps = slice_pat(env, p, ~query=lifted, ~demands);
+    let ps =
+      slice_pat(
+        {
+          ...env,
+          ascription_supplies: SliceQuery.is_gap(binder_above(env, e)),
+        },
+        p,
+        ~query=lifted,
+        ~demands,
+      );
     let ctx = ctx_at(env, e);
+    let need =
+      above_asc(p, pat_focus, SliceQuery.residual(ctx, ps.phi, ps.supplied));
+    let ps = pat_self_supply(env, ctx, p, need, binder_above(env, e), ps);
     (
       {
         kept: true,
@@ -3336,9 +3884,65 @@ and ana_pat_at =
         gamma: SliceGamma.without(ps.gamma, binders(p)),
         psi: gap,
       },
-      SliceQuery.supplies(ctx, lifted, ps.supplied) ? gap : lifted,
+      SliceQuery.residual(ctx, need, ps.supplied),
     );
   }
+
+and redundant_source = (ctx: Ctx.t, src: Exp.t, r: t, ps: pat_slice): t =>
+  !SliceQuery.is_gap(r.psi)
+  && !SliceQuery.is_gap(ps.supplied)
+  && SliceQuery.supplies(ctx, r.psi, ps.supplied)
+    ? nothing(src) : r
+
+and member_ana_label = (env: env, e: Exp.t, p: Pat.t): option(string) =>
+  switch (Pat.term_of(p), exp_info(env, e)) {
+  | (Var(x), Some(info))
+      when List.mem_assoc(x, ExpandModule.extract_ana_labels(info.ana)) =>
+    Some(x)
+  | _ => None
+  }
+
+and pat_self_supply =
+    (env: env, ctx: Ctx.t, p: Pat.t, need: Typ.t, above: Typ.t, ps: pat_slice)
+    : pat_slice => {
+  let rem = SliceQuery.residual(ctx, need, above);
+  if (SliceQuery.is_gap(rem)) {
+    ps;
+  } else {
+    let own =
+      slice_pat(
+        {
+          ...env,
+          pat_demand: None,
+        },
+        p,
+        ~query=rem,
+        ~demands=SliceGamma.empty,
+      );
+    own.kept
+      ? {
+        ...ps,
+        omitted: pat_merge(p, ps.omitted, own.omitted),
+        gamma: SliceGamma.join(ctx, ps.gamma, own.gamma),
+        supplied: Typ.meet_gap(ctx, ps.supplied, own.supplied),
+      }
+      : ps;
+  };
+}
+
+and sourced = (env: env, src: Exp.t, psi: Typ.t): Typ.t =>
+  SliceQuery.is_gap(syn_ty_at(env, src)) ? gap : psi
+
+and binder_above = (env: env, e: Exp.t): Typ.t => {
+  let ctx = ctx_at(env, e);
+  switch (Exp.term_of(e)) {
+  | Fun(_) =>
+    let (domain, _) = SliceQuery.arrow(ctx, ana_at(env, e));
+    domain;
+  | FixF(_) => ana_at(env, e)
+  | _ => gap
+  };
+}
 
 and focused_ana_pat =
     (
@@ -3373,12 +3977,365 @@ and ana_pat_start =
       at,
       SliceQuery.mk_arrow(unexplained, gap),
     )
+  | FixF(_, _, _)
+  | Module(_) => (at, unexplained)
   | _ => (at, gap)
   };
 }
 
-and pat_lift = (p: Pat.t, focus: Id.t, query: Typ.t): option(Typ.t) =>
+and pat_children = (p: Pat.t): list(Pat.t) =>
+  switch (Pat.term_of(p)) {
+  | ListLit(items)
+  | Tuple(items) => items
+  | Cons(a, b)
+  | TupLabel(a, b)
+  | Ap(a, b) => [a, b]
+  | Parens(inner)
+  | Projector(_, inner)
+  | Asc(inner, _) => [inner]
+  | _ => []
+  }
+
+and holds_pat = (p: Pat.t, focus: Id.t): bool =>
+  List.mem(focus, IdTagged.ids(p))
+  || List.exists(c => holds_pat(c, focus), pat_children(p))
+
+and asc_on_path = (p: Pat.t, focus: Id.t): bool =>
+  !List.mem(focus, IdTagged.ids(p))
+  && (
+    switch (Pat.term_of(p)) {
+    | Asc(inner, _) => holds_pat(inner, focus)
+    | _ =>
+      List.exists(
+        c => holds_pat(c, focus) && asc_on_path(c, focus),
+        pat_children(p),
+      )
+    }
+  )
+
+and above_asc = (p: Pat.t, focus: Id.t, demand: Typ.t): Typ.t =>
+  asc_on_path(p, focus) ? gap : demand
+
+and sub_pat = (p: Pat.t, focus: Id.t): option(Pat.t) =>
+  List.mem(focus, IdTagged.ids(p))
+    ? Some(p) : List.find_map(c => sub_pat(c, focus), pat_children(p))
+
+and pat_path_omissions =
+    (env: env, p: Pat.t, focus: Id.t, need: Typ.t): (Id.Set.t, Ctx.t) =>
   if (List.mem(focus, IdTagged.ids(p))) {
+    (Id.Set.empty, SliceGamma.empty);
+  } else {
+    let ctx = pat_ctx_at(env, p);
+    let lift = (holder: Pat.t) =>
+      SliceQuery.is_gap(need)
+        ? gap : pat_lift(holder, focus, need) |> Option.value(~default=gap);
+    let sibling_query = (c: Pat.t) =>
+      switch (Pat.term_of(p)) {
+      | ListLit(items) =>
+        switch (List.find_opt(item => holds_pat(item, focus), items)) {
+        | Some(holder) => lift(holder)
+        | None => gap
+        }
+      | Cons(head, tail) when holds_pat(head, focus) =>
+        Pat.rep_id(c) == Pat.rep_id(tail)
+          ? SliceQuery.is_gap(lift(head))
+              ? gap : SliceQuery.mk_list(lift(head))
+          : gap
+      | Cons(head, tail) when holds_pat(tail, focus) =>
+        Pat.rep_id(c) == Pat.rep_id(head)
+          ? SliceQuery.list_elem(ctx, lift(tail)) : gap
+      | _ => gap
+      };
+    let own =
+      switch (Pat.term_of(p)) {
+      | Asc(inner, ann) =>
+        let q = lift(inner);
+        SliceQuery.is_gap(q)
+          ? note(Typ.rep_id(ann)) : SliceQuery.omit_typ(ctx, q, ann);
+      | _ => Id.Set.empty
+      };
+    List.fold_left(
+      ((acc, gamma), c) =>
+        switch (Pat.term_of(c)) {
+        | Label(_) => (acc, gamma)
+        | _ when holds_pat(c, focus) =>
+          let (o, g) = pat_path_omissions(env, c, focus, need);
+          (union(acc, o), SliceGamma.join(ctx, gamma, g));
+        | _ when is_ap_head(p, c) && !SliceQuery.is_gap(need) => (
+            acc,
+            gamma,
+          )
+        | _ =>
+          let q = sibling_query(c);
+          if (SliceQuery.is_gap(q)) {
+            (union(acc, omit_pat(c)), gamma);
+          } else {
+            let r =
+              slice_pat(
+                {
+                  ...env,
+                  pat_demand: None,
+                },
+                c,
+                ~query=q,
+                ~demands=SliceGamma.empty,
+              );
+            (union(acc, r.omitted), SliceGamma.join(ctx, gamma, r.gamma));
+          };
+        },
+      (own, SliceGamma.empty),
+      pat_children(p),
+    );
+  }
+
+and pat_omitted_here = (p: Pat.t, omitted: Id.Set.t): bool =>
+  List.exists(id => Id.Set.mem(id, omitted), IdTagged.ids(p))
+
+and typ_within = (t: Typ.t, omitted: Id.Set.t): Id.Set.t =>
+  Id.Set.mem(Typ.rep_id(t), omitted)
+    ? note(Typ.rep_id(t))
+    : unions(List.map(c => typ_within(c, omitted), Typ.children(t)))
+
+and typ_merge = (t: Typ.t, a: Id.Set.t, b: Id.Set.t): Id.Set.t =>
+  switch (Id.Set.mem(Typ.rep_id(t), a), Id.Set.mem(Typ.rep_id(t), b)) {
+  | (true, true) => note(Typ.rep_id(t))
+  | (true, false) => typ_within(t, b)
+  | (false, true) => typ_within(t, a)
+  | (false, false) =>
+    unions(List.map(c => typ_merge(c, a, b), Typ.children(t)))
+  }
+
+and pat_within = (p: Pat.t, omitted: Id.Set.t): Id.Set.t =>
+  pat_omitted_here(p, omitted)
+    ? omit_pat(p)
+    : unions(
+        (
+          switch (Pat.term_of(p)) {
+          | Asc(_, ann) => [typ_within(ann, omitted)]
+          | _ => []
+          }
+        )
+        @ List.map(c => pat_within(c, omitted), pat_children(p)),
+      )
+
+and pat_merge = (p: Pat.t, a: Id.Set.t, b: Id.Set.t): Id.Set.t =>
+  switch (pat_omitted_here(p, a), pat_omitted_here(p, b)) {
+  | (true, true) => omit_pat(p)
+  | (true, false) => pat_within(p, b)
+  | (false, true) => pat_within(p, a)
+  | (false, false) =>
+    unions(
+      (
+        switch (Pat.term_of(p)) {
+        | Asc(_, ann) => [typ_merge(ann, a, b)]
+        | _ => []
+        }
+      )
+      @ List.map(c => pat_merge(c, a, b), pat_children(p)),
+    )
+  }
+
+and is_ap_head = (p: Pat.t, c: Pat.t): bool =>
+  switch (Pat.term_of(p)) {
+  | Ap(head, _) => Pat.rep_id(head) == Pat.rep_id(c)
+  | _ => false
+  }
+
+and binder_pats = (e: Exp.t): list((Pat.t, option(Exp.t))) =>
+  switch (Exp.term_of(e)) {
+  | Match(_, rules) => List.map(((p, body)) => (p, Some(body)), rules)
+  | Module(items) =>
+    List.filter_map(
+      (item: Mod.t) =>
+        switch (item.term) {
+        | ModLet(p, def) => Some((p, Some(def)))
+        | _ => None
+        },
+      items,
+    )
+  | _ =>
+    switch (pattern_of(e)) {
+    | Some(p) => [(p, None)]
+    | None => []
+    }
+  }
+
+and syn_pat_at =
+    (env: env, e: Exp.t, ~pat_focus: Id.t, query: Typ.t): (t, Typ.t) =>
+  switch (
+    List.find_opt(((p, _)) => holds_pat(p, pat_focus), binder_pats(e))
+  ) {
+  | None => (nothing(e), gap)
+  | Some((p, owned)) =>
+    let ctx = ctx_at(env, e);
+    let focus_pat = sub_pat(p, pat_focus) |> Option.value(~default=p);
+    let ps = slice_pat(env, focus_pat, ~query, ~demands=SliceGamma.empty);
+    let rooted = !ps.kept && !SliceQuery.is_gap(query);
+    let ps =
+      ps.kept
+        ? ps
+        : SliceQuery.is_gap(query)
+            ? {
+              ...ps,
+              omitted: omit_pat(focus_pat),
+            }
+            : !(
+                switch (Exp.term_of(e)) {
+                | Fun(_)
+                | FixF(_) => true
+                | _ => false
+                }
+              )
+                ? {
+                  ...ps,
+                  omitted: omit_pat(focus_pat),
+                }
+                : keep_pat_root(focus_pat, ~also=pat_focus, ps);
+    let pctx = pat_ctx_at(env, focus_pat);
+    let unscoped_ctor =
+      switch (Pat.term_of(focus_pat)) {
+      | Constructor(name, _) when Ctx.lookup_ctr(pctx, name) == None =>
+        Some((name, None))
+      | Ap({term: Constructor(name, _), _}, arg)
+          when Ctx.lookup_ctr(pctx, name) == None =>
+        Some((name, Some(arg)))
+      | _ => None
+      };
+    let rooted_ctor =
+      switch (Pat.term_of(focus_pat)) {
+      | Constructor(name, _) when rooted && ps.kept => Some((name, None))
+      | Ap({term: Constructor(name, _), _}, arg) when rooted && ps.kept =>
+        Some((name, Some(arg)))
+      | _ => unscoped_ctor
+      };
+    let ps =
+      switch (unscoped_ctor) {
+      | Some((_, arg)) when !ps.kept && !SliceQuery.is_gap(query) => {
+          ...ps,
+          kept: true,
+          omitted:
+            switch (arg) {
+            | Some(arg) => omit_pat(arg)
+            | None => Id.Set.empty
+            },
+        }
+      | _ => ps
+      };
+    let own_supply =
+      unscoped_ctor != None && asc_on_path(p, pat_focus) ? gap : ps.supplied;
+    let need =
+      SliceQuery.supplies(ctx, query, own_supply)
+        ? gap
+        : SliceQuery.formers_supplied(ctx, query, own_supply)
+          && Typ.is_consistent(ctx, query, own_supply)
+            ? SliceQuery.residual(ctx, query, own_supply) : query;
+    let need =
+      switch (rooted_ctor) {
+      | Some((name, arg)) when !SliceQuery.is_gap(need) =>
+        name_variant(
+          ~like=pat_ty_at(env, focus_pat),
+          ctx,
+          need,
+          name,
+          Option.map(_ => gap, arg),
+        )
+      | _ => need
+      };
+    let (path_omitted, path_gamma) =
+      pat_path_omissions(env, p, pat_focus, need);
+    let pat_omitted = union(path_omitted, ps.omitted);
+    let ps = {
+      ...ps,
+      gamma: SliceGamma.join(ctx, ps.gamma, path_gamma),
+    };
+    let lifted =
+      SliceQuery.is_gap(need)
+        ? gap
+        : above_asc(
+            p,
+            pat_focus,
+            pat_lift(p, pat_focus, need) |> Option.value(~default=gap),
+          );
+    let source = (src: Exp.t) => syn(env, src, lifted);
+    switch (Exp.term_of(e), owned) {
+    | (Module(_), Some(def)) =>
+      let d = source(def);
+      (
+        discharge(
+          ~keep_binder=true,
+          env,
+          e,
+          def,
+          {
+            kept: true,
+            omitted: union(pat_omitted, d.omitted),
+            gamma: SliceGamma.join(ctx, ps.gamma, d.gamma),
+            psi: gap,
+          },
+        ),
+        gap,
+      );
+    | (Match(scrut, rules), _) =>
+      let s = source(scrut);
+      (
+        {
+          kept: true,
+          omitted:
+            List.fold_left(
+              (acc, (q, body)) =>
+                Pat.rep_id(q) == Pat.rep_id(p)
+                  ? union(acc, omit_exp(body))
+                  : unions([acc, omit_pat(q), omit_exp(body)]),
+              union(pat_omitted, s.omitted),
+              rules,
+            ),
+          gamma: SliceGamma.join(ctx, ps.gamma, s.gamma),
+          psi: gap,
+        },
+        gap,
+      );
+    | (Let(_, def, body), _) =>
+      let d = source(def);
+      (
+        {
+          kept: true,
+          omitted: unions([pat_omitted, d.omitted, omit_exp(body)]),
+          gamma: SliceGamma.join(ctx, ps.gamma, d.gamma),
+          psi: gap,
+        },
+        gap,
+      );
+    | _ => (
+        {
+          kept: true,
+          omitted:
+            List.fold_left(
+              (acc, c) => union(acc, omit_exp(c)),
+              pat_omitted,
+              exp_children(e),
+            ),
+          gamma: ps.gamma,
+          psi: gap,
+        },
+        lifted,
+      )
+    };
+  }
+
+and focused_syn_pat =
+    (env: env, e: Exp.t, descent: list(Id.t), ~pat_focus: Id.t, query: Typ.t)
+    : t => {
+  let (r, _) =
+    ana_up_from(env, e, descent, at =>
+      syn_pat_at(env, at, ~pat_focus, query)
+    );
+  r;
+}
+
+and pat_lift = (p: Pat.t, focus: Id.t, query: Typ.t): option(Typ.t) =>
+  if (SliceQuery.is_gap(query)) {
+    holds_pat(p, focus) ? Some(gap) : None;
+  } else if (List.mem(focus, IdTagged.ids(p))) {
     Some(query);
   } else {
     let sub = inner => pat_lift(inner, focus, query);
@@ -3411,6 +4368,9 @@ and pat_lift = (p: Pat.t, focus: Id.t, query: Typ.t): option(Typ.t) =>
           }
         };
       go(0, items);
+    | TupLabel({term: Label(name), _} as label, _)
+        when List.mem(focus, IdTagged.ids(label)) =>
+      Some(SliceQuery.mk_tup_label(name, SliceQuery.gap))
     | TupLabel(label, inner) =>
       switch (sub(inner)) {
       | None => None
@@ -3429,6 +4389,13 @@ and pat_lift = (p: Pat.t, focus: Id.t, query: Typ.t): option(Typ.t) =>
       switch (sub(head)) {
       | Some(q) => Some(SliceQuery.mk_list(q))
       | None => sub(tail)
+      }
+    | Ap(head, _) when List.mem(focus, IdTagged.ids(head)) =>
+      Some(codomain_query(query))
+    | Ap({term: Constructor(name, _), _}, arg) =>
+      switch (sub(arg)) {
+      | Some(q) => Some(variant_query(name, q))
+      | None => None
       }
     | _ => None
     };
@@ -3682,6 +4649,24 @@ and ana_step =
     let h =
       Typ.is_consistent(ctx, syn_ty_at(env, head), element)
         ? syn(env, head, element) : nothing(head);
+    let (h, up) =
+      switch (ana_at(env, e)) {
+      | ana when SliceQuery.is_gap(ana) => (h, gap)
+      | ana =>
+        switch (Typ.term_of(SliceQuery.whnf(ctx, ana))) {
+        | List(_)
+            when
+              SliceQuery.supplies(
+                ctx,
+                demand,
+                SliceQuery.mk_list(own_syn_psi(env, head, h)),
+              ) => (
+            h,
+            gap,
+          )
+        | _ => (nothing(head), demand)
+        }
+      };
     (
       {
         kept: true,
@@ -3689,13 +4674,7 @@ and ana_step =
         gamma: SliceGamma.join(ctx, inner.gamma, h.gamma),
         psi: inner.psi,
       },
-      SliceQuery.is_gap(ana_at(env, e))
-        ? gap
-        : SliceQuery.residual(
-            ctx,
-            demand,
-            SliceQuery.mk_list(own_syn_psi(env, head, h)),
-          ),
+      up,
     );
   | ListConcat(_, _) => (shell, demand)
   | _ => locally()

@@ -251,7 +251,7 @@ module ErrorSlicing = {
 
   let rec queries =
           (ctx: Ctx.t, syn: Typ.t, ana: Typ.t): option((Typ.t, Typ.t)) =>
-    switch (Typ.meet(ctx, syn, ana)) {
+    switch (Typ.slice_meet(ctx, syn, ana)) {
     | Some(_) => None
     | exception _ => None
     | None =>
@@ -675,7 +675,11 @@ module TypeSlicing = {
             query,
           )
         ) {
-        | exception (Statics.Slice.Incompatible_query(_)) => None
+        | exception (
+                      Statics.Slice.Incompatible_query(_) |
+                      Statics.Slice.Wrong_focus_sort
+                    ) =>
+          None
         | {omitted, _} =>
           if (DebugConsole.slice_reconstruction_logging^) {
             let reconstruction =

@@ -3195,7 +3195,7 @@ let exp_to_segment =
 let typ_to_segment = (~settings: Settings.t, typ: Typ.t): Segment.t => {
   /* Desugar Sig types to labeled tuples so they display as (x=Int, y=Bool)
      instead of {sig}. Uses empty ctx since we're just displaying. */
-  let typ = Typ.desugar_sig(Ctx.empty, typ);
+  let typ = Typ.slice_desugar_sig(Ctx.empty, typ);
   let typ =
     typ
     |> parenthesize_typ(

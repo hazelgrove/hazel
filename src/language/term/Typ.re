@@ -971,6 +971,53 @@ let rec desugar_sig = (ctx: Ctx.t, ty: t): t => {
              | Asc({term: Var(name), _}, typ) =>
                Some(
                  TupLabel(Label(name) |> temp, desugar_sig(ctx, typ))
+                 |> temp,
+               )
+             | Var(name) =>
+               Some(
+                 TupLabel(Label(name) |> temp, Unknown(Internal) |> temp)
+                 |> temp,
+               )
+             | _ => None
+             }
+           | SigType(_, _)
+           | Invalid(_)
+           | EmptyHole
+           | MultiHole(_) => None
+           }
+         );
+    switch (fields) {
+    | [] => Prod([]) |> rewrap
+    | _ => Prod(fields) |> rewrap
+    };
+  | Parens(t) => Parens(desugar_sig(ctx, t)) |> rewrap
+  | Projector(_, t) => desugar_sig(ctx, t)
+  | Arrow(t1, t2) =>
+    Arrow(desugar_sig(ctx, t1), desugar_sig(ctx, t2)) |> rewrap
+  | TypParamAp(t1, t2) =>
+    TypParamAp(desugar_sig(ctx, t1), desugar_sig(ctx, t2)) |> rewrap
+  | Prod(ts) => Prod(List.map(desugar_sig(ctx), ts)) |> rewrap
+  | List(t) => List(desugar_sig(ctx, t)) |> rewrap
+  | TypFun(tp, t) => TypFun(tp, desugar_sig(ctx, t)) |> rewrap
+  | TupLabel(label, ty) =>
+    TupLabel(desugar_sig(ctx, label), desugar_sig(ctx, ty)) |> rewrap
+  | _ => ty
+  };
+};
+
+let rec slice_desugar_sig = (ctx: Ctx.t, ty: t): t => {
+  let (term, rewrap) = unwrap(ty);
+  switch (term) {
+  | Sig(items) =>
+    let fields =
+      items
+      |> List.filter_map((item: Sig.t) =>
+           switch (item.term) {
+           | SigLet(pat) =>
+             switch (pat.term) {
+             | Asc({term: Var(name), _}, typ) =>
+               Some(
+                 TupLabel(Label(name) |> temp, slice_desugar_sig(ctx, typ))
                  |> temp
                  |> IdTagged.fast_copy(IdTagged.rep_id(item)),
                )
@@ -992,17 +1039,20 @@ let rec desugar_sig = (ctx: Ctx.t, ty: t): t => {
     | [] => Prod([]) |> rewrap
     | _ => Prod(fields) |> rewrap
     };
-  | Parens(t) => Parens(desugar_sig(ctx, t)) |> rewrap
-  | Projector(data, t) => Projector(data, desugar_sig(ctx, t)) |> rewrap
+  | Parens(t) => Parens(slice_desugar_sig(ctx, t)) |> rewrap
+  | Projector(data, t) =>
+    Projector(data, slice_desugar_sig(ctx, t)) |> rewrap
   | Arrow(t1, t2) =>
-    Arrow(desugar_sig(ctx, t1), desugar_sig(ctx, t2)) |> rewrap
+    Arrow(slice_desugar_sig(ctx, t1), slice_desugar_sig(ctx, t2)) |> rewrap
   | TypParamAp(t1, t2) =>
-    TypParamAp(desugar_sig(ctx, t1), desugar_sig(ctx, t2)) |> rewrap
-  | Prod(ts) => Prod(List.map(desugar_sig(ctx), ts)) |> rewrap
-  | List(t) => List(desugar_sig(ctx, t)) |> rewrap
-  | TypFun(tp, t) => TypFun(tp, desugar_sig(ctx, t)) |> rewrap
+    TypParamAp(slice_desugar_sig(ctx, t1), slice_desugar_sig(ctx, t2))
+    |> rewrap
+  | Prod(ts) => Prod(List.map(slice_desugar_sig(ctx), ts)) |> rewrap
+  | List(t) => List(slice_desugar_sig(ctx, t)) |> rewrap
+  | TypFun(tp, t) => TypFun(tp, slice_desugar_sig(ctx, t)) |> rewrap
   | TupLabel(label, ty) =>
-    TupLabel(desugar_sig(ctx, label), desugar_sig(ctx, ty)) |> rewrap
+    TupLabel(slice_desugar_sig(ctx, label), slice_desugar_sig(ctx, ty))
+    |> rewrap
   | _ => ty
   };
 };
@@ -1046,29 +1096,8 @@ let rec meet = (ctx: Ctx.t, ty1: t, ty2: t): option(t) => {
     let+ ty_meet = meet'(ty_name, ty1);
     equal(ty_name, ty_meet) ? ty2 : ty_meet;
   /* Note: Ordering of Unknown, Var, and Rec above is load-bearing! */
-  | (ProdProjection(base1, label1), ProdProjection(base2, label2))
-      when Equality.syntactic.typ(label1, label2) =>
-    let+ base = meet'(base1, base2);
-    ProdProjection(base, label1) |> temp;
-  | (ProdProjection(base1, label1), ProdProjection(base2, label2)) =>
-    switch (meet'(base1, base2), meet'(label1, label2)) {
-    | (Some(base), Some(label)) =>
-      Some(ProdProjection(base, label) |> temp)
-    | _ =>
-      let norm1 = weak_head_normalize(ctx, ty1);
-      let norm2 = weak_head_normalize(ctx, ty2);
-      equal(norm1, ty1) && equal(norm2, ty2) ? None : meet'(norm1, norm2);
-    }
   | (ProdProjection(_), _) => meet'(weak_head_normalize(ctx, ty1), ty2)
   | (_, ProdProjection(_)) => meet'(ty1, weak_head_normalize(ctx, ty2))
-  | (ProdExtension(base1, ext1), ProdExtension(base2, ext2)) =>
-    switch (meet'(base1, base2), meet'(ext1, ext2)) {
-    | (Some(base), Some(ext)) => Some(ProdExtension(base, ext) |> temp)
-    | _ =>
-      let norm1 = weak_head_normalize(ctx, ty1);
-      let norm2 = weak_head_normalize(ctx, ty2);
-      equal(norm1, ty1) && equal(norm2, ty2) ? None : meet'(norm1, norm2);
-    }
   | (ProdExtension(_), _) => meet'(weak_head_normalize(ctx, ty1), ty2)
   | (_, ProdExtension(_)) => meet'(ty1, weak_head_normalize(ctx, ty2))
   | (
@@ -1082,35 +1111,6 @@ let rec meet = (ctx: Ctx.t, ty1: t, ty2: t): option(t) => {
     switch (meet'(r1, r2), meet'(a1, a2)) {
     | (Some(r), Some(a)) => Some(TypParamAp(r, a) |> temp)
     | _ => meet'(unfold_one(ty1), unfold_one(ty2))
-    }
-  | (
-      TypParamAp({term: TypFun(_), _} as head1, arg1),
-      TypParamAp({term: TypFun(_), _} as head2, arg2),
-    )
-      when !Equality.syntactic.typ(head1, head2) =>
-    switch (meet'(head1, head2), meet'(arg1, arg2)) {
-    | (Some(head), Some(arg)) => Some(TypParamAp(head, arg) |> temp)
-    | _ =>
-      meet'(weak_head_normalize(ctx, ty1), weak_head_normalize(ctx, ty2))
-    }
-  | (
-      TypParamAp({term: Unknown(_), _} as head1, arg1),
-      TypParamAp(head2, arg2),
-    )
-  | (
-      TypParamAp(head1, arg1),
-      TypParamAp({term: Unknown(_), _} as head2, arg2),
-    ) =>
-    switch (meet'(head1, head2), meet'(arg1, arg2)) {
-    | (Some(head), Some(arg)) => Some(TypParamAp(head, arg) |> temp)
-    | _ => None
-    }
-  | (TypParamAp(head1, arg1), TypParamAp(head2, arg2))
-      when Equality.syntactic.typ(head1, head2) =>
-    switch (meet'(arg1, arg2)) {
-    | Some(arg) => Some(TypParamAp(head1, arg) |> temp)
-    | None =>
-      meet'(weak_head_normalize(ctx, ty1), weak_head_normalize(ctx, ty2))
     }
   | (TypParamAp({term: Rec(_), _}, _), _) =>
     let unfolded = unfold_one(ty1);
@@ -1273,6 +1273,287 @@ let rec meet = (ctx: Ctx.t, ty1: t, ty2: t): option(t) => {
   };
 };
 
+let rec slice_meet = (ctx: Ctx.t, ty1: t, ty2: t): option(t) => {
+  let slice_meet' = slice_meet(ctx);
+  switch (term_of(ty1), term_of(ty2)) {
+  | (_, Parens(ty2))
+  | (_, Projector(_, ty2)) => slice_meet'(ty1, ty2)
+  | (Parens(ty1), _)
+  | (Projector(_, ty1), _) => slice_meet'(ty1, ty2)
+  | (TupLabel({term: ExplicitNonlabel, _}, ty1'), _) =>
+    slice_meet'(ty1', ty2)
+  | (_, TupLabel({term: ExplicitNonlabel, _}, ty2')) =>
+    slice_meet'(ty1, ty2')
+  | _ when Equality.syntactic.typ(ty1, ty2) => Some(ty1)
+  | (Unknown(p1), Unknown(p2)) =>
+    Some(Unknown(meet_type_provenance(p1, p2)) |> temp)
+  | (Unknown(_), _) => Some(ty2)
+  | (_, Unknown(_)) => Some(ty1)
+  | (Var(n1), Var(n2)) =>
+    if (n1 == n2) {
+      Some(ty1);
+    } else {
+      let ty1' = Ctx.lookup_alias(ctx, n1);
+      let ty2' = Ctx.lookup_alias(ctx, n2);
+      switch (ty1', ty2') {
+      | (Some(ty1), Some(ty2)) => slice_meet'(ty1, ty2)
+      | (Some(ty1), None) => slice_meet'(ty1, ty2)
+      | (None, Some(ty2)) => slice_meet'(ty1, ty2)
+      | (None, None) => None
+      };
+    }
+  | (Var(name), _) =>
+    let* ty_name = Ctx.lookup_alias(ctx, name);
+    let+ ty_meet = slice_meet'(ty_name, ty2);
+    equal(ty_name, ty_meet) ? ty1 : ty_meet;
+  | (_, Var(name)) =>
+    let* ty_name = Ctx.lookup_alias(ctx, name);
+    let+ ty_meet = slice_meet'(ty_name, ty1);
+    equal(ty_name, ty_meet) ? ty2 : ty_meet;
+  /* Note: Ordering of Unknown, Var, and Rec above is load-bearing! */
+  | (ProdProjection(base1, label1), ProdProjection(base2, label2))
+      when Equality.syntactic.typ(label1, label2) =>
+    let+ base = slice_meet'(base1, base2);
+    ProdProjection(base, label1) |> temp;
+  | (ProdProjection(base1, label1), ProdProjection(base2, label2)) =>
+    switch (slice_meet'(base1, base2), slice_meet'(label1, label2)) {
+    | (Some(base), Some(label)) =>
+      Some(ProdProjection(base, label) |> temp)
+    | _ =>
+      let norm1 = weak_head_normalize(ctx, ty1);
+      let norm2 = weak_head_normalize(ctx, ty2);
+      equal(norm1, ty1) && equal(norm2, ty2)
+        ? None : slice_meet'(norm1, norm2);
+    }
+  | (ProdProjection(_), _) =>
+    slice_meet'(weak_head_normalize(ctx, ty1), ty2)
+  | (_, ProdProjection(_)) =>
+    slice_meet'(ty1, weak_head_normalize(ctx, ty2))
+  | (ProdExtension(base1, ext1), ProdExtension(base2, ext2)) =>
+    switch (slice_meet'(base1, base2), slice_meet'(ext1, ext2)) {
+    | (Some(base), Some(ext)) => Some(ProdExtension(base, ext) |> temp)
+    | _ =>
+      let norm1 = weak_head_normalize(ctx, ty1);
+      let norm2 = weak_head_normalize(ctx, ty2);
+      equal(norm1, ty1) && equal(norm2, ty2)
+        ? None : slice_meet'(norm1, norm2);
+    }
+  | (ProdExtension(_), _) => slice_meet'(weak_head_normalize(ctx, ty1), ty2)
+  | (_, ProdExtension(_)) => slice_meet'(ty1, weak_head_normalize(ctx, ty2))
+  | (
+      TypParamAp({term: Rec(_), _} as r1, a1),
+      TypParamAp({term: Rec(_), _} as r2, a2),
+    ) =>
+    /* Higher-kinded recursive families: meet structurally. The same
+       `Rec` applied at the same argument is the same type; otherwise
+       try unfolding both sides one step and re-meeting (this catches
+       e.g. `(μX. λa. F)(Int)` ≡ `F[μX/X, Int/a]`). */
+    switch (slice_meet'(r1, r2), slice_meet'(a1, a2)) {
+    | (Some(r), Some(a)) => Some(TypParamAp(r, a) |> temp)
+    | _ => slice_meet'(unfold_one(ty1), unfold_one(ty2))
+    }
+  | (
+      TypParamAp({term: TypFun(_), _} as head1, arg1),
+      TypParamAp({term: TypFun(_), _} as head2, arg2),
+    )
+      when !Equality.syntactic.typ(head1, head2) =>
+    switch (slice_meet'(head1, head2), slice_meet'(arg1, arg2)) {
+    | (Some(head), Some(arg)) => Some(TypParamAp(head, arg) |> temp)
+    | _ =>
+      slice_meet'(
+        weak_head_normalize(ctx, ty1),
+        weak_head_normalize(ctx, ty2),
+      )
+    }
+  | (
+      TypParamAp({term: Unknown(_), _} as head1, arg1),
+      TypParamAp(head2, arg2),
+    )
+  | (
+      TypParamAp(head1, arg1),
+      TypParamAp({term: Unknown(_), _} as head2, arg2),
+    ) =>
+    switch (slice_meet'(head1, head2), slice_meet'(arg1, arg2)) {
+    | (Some(head), Some(arg)) => Some(TypParamAp(head, arg) |> temp)
+    | _ => None
+    }
+  | (TypParamAp(head1, arg1), TypParamAp(head2, arg2))
+      when Equality.syntactic.typ(head1, head2) =>
+    switch (slice_meet'(arg1, arg2)) {
+    | Some(arg) => Some(TypParamAp(head1, arg) |> temp)
+    | None =>
+      slice_meet'(
+        weak_head_normalize(ctx, ty1),
+        weak_head_normalize(ctx, ty2),
+      )
+    }
+  | (TypParamAp({term: Rec(_), _}, _), _) =>
+    let unfolded = unfold_one(ty1);
+    Equality.syntactic.typ(unfolded, ty1)
+      ? None : slice_meet'(unfolded, ty2);
+  | (_, TypParamAp({term: Rec(_), _}, _)) =>
+    let unfolded = unfold_one(ty2);
+    Equality.syntactic.typ(unfolded, ty2)
+      ? None : slice_meet'(ty1, unfolded);
+  | (TypParamAp(_), _) =>
+    let ty1_whnf = weak_head_normalize(ctx, ty1);
+    Equality.syntactic.typ(ty1_whnf, ty1)
+      ? None : slice_meet'(ty1_whnf, ty2);
+  | (_, TypParamAp(_)) =>
+    let ty2_whnf = weak_head_normalize(ctx, ty2);
+    Equality.syntactic.typ(ty2_whnf, ty2)
+      ? None : slice_meet'(ty1, ty2_whnf);
+  | (TypFun(x1, ty1), TypFun(x2, ty2)) =>
+    let ty1' =
+      switch (TPat.tyvar_of_utpat(x2)) {
+      | Some(x2) => subst(Var(x2) |> temp, x1, ty1)
+      | None => ty1
+      };
+    let ctx = Ctx.extend_dummy_tvar(ctx, x2);
+    let+ ty_body = slice_meet(ctx, ty1', ty2);
+    TypFun(x2, ty_body) |> temp;
+  | (TypFun(_), _) => None
+  | (Rec(tp1, ty1), Rec(tp2, ty2)) =>
+    let ctx = Ctx.extend_dummy_tvar(ctx, tp1);
+    let ty1' =
+      switch (TPat.tyvar_of_utpat(tp2)) {
+      | Some(x2) => subst(Var(x2) |> temp, tp1, ty1)
+      | None => ty1
+      };
+    let+ ty_body = slice_meet(ctx, ty1', ty2);
+    Rec(tp1, ty_body) |> temp;
+  | (Rec(_), _) =>
+    /* A recursive type may meet a non-recursive form via one-step
+       unrolling — e.g. `Rec(L, Sum[…, X])` meets the unrolled
+       `Sum[…, Rec(L, Sum[…, X])]`. */
+    let unfolded = unfold_one(ty1);
+    Equality.syntactic.typ(unfolded, ty1)
+      ? None : slice_meet'(unfolded, ty2);
+  | (_, Rec(_)) =>
+    let unfolded = unfold_one(ty2);
+    Equality.syntactic.typ(unfolded, ty2)
+      ? None : slice_meet'(ty1, unfolded);
+  | (Poly(x1, ty1), Poly(x2, ty2)) =>
+    /* A Poly binder is a single tpat that may itself be a `Tuple` of
+       binder elements (multi-binder forms). To meet two `Poly`s, we
+       require their binder lists to have the same arity, then
+       alpha-rename ty1's binders to the names from x2. As a special
+       case, a binder consisting entirely of holes (e.g. the
+       `Poly(EmptyHole, _)` placeholder used as the analysis target
+       for `TypAp` callees) is treated as a wildcard — it imposes no
+       constraint on the other side's arity, and the meet keeps the
+       other side's binder. */
+    let bs1 = TPat.binders_of(x1);
+    let bs2 = TPat.binders_of(x2);
+    let is_wildcard = (bs: list(TPat.t)): bool =>
+      List.for_all(
+        (b: TPat.t) =>
+          switch (b.term) {
+          | EmptyHole
+          | Invalid(_)
+          | MultiHole(_) => true
+          | _ => false
+          },
+        bs,
+      );
+    if (is_wildcard(bs1)) {
+      let ctx = Ctx.extend_dummy_tvar(ctx, x2);
+      let+ ty_body = slice_meet(ctx, ty1, ty2);
+      Poly(x2, ty_body) |> temp;
+    } else if (is_wildcard(bs2)) {
+      let ctx = Ctx.extend_dummy_tvar(ctx, x1);
+      let+ ty_body = slice_meet(ctx, ty1, ty2);
+      Poly(x1, ty_body) |> temp;
+    } else if (List.length(bs1) != List.length(bs2)) {
+      None;
+    } else {
+      let ty1' =
+        List.fold_left2(
+          (body, b1, b2) =>
+            switch (TPat.tyvar_of_utpat(b2)) {
+            | Some(name) => subst(Var(name) |> temp, b1, body)
+            | None => body
+            },
+          ty1,
+          bs1,
+          bs2,
+        );
+      let ctx = Ctx.extend_dummy_tvar(ctx, x2);
+      let+ ty_body = slice_meet(ctx, ty1', ty2);
+      Poly(x2, ty_body) |> temp;
+    };
+  /* Note for above: `subst` is capture-avoiding (see its definition),
+     so renaming `x1` to `x2` via substitution is safe. In rare cases
+     where capture does trigger, `subst` generates fresh internal type
+     variable names via `fresh_var` that may be exposed to the user. We
+     preserve the variable name of the second type to preserve
+     synthesized type variable names, which come from user annotations. */
+  | (Poly(_), _) => None
+  | (Atom(c1), Atom(c2)) when c1 == c2 => Some(ty1)
+  | (Atom(_), _) => None
+  | (DrvQuoteTy(d1), DrvQuoteTy(d2)) when d1 == d2 => Some(ty1)
+  | (DrvQuoteTy(_), _) => None
+  | (Label(_), Label("")) => Some(ty1)
+  | (Label(""), Label(_)) => Some(ty2)
+  | (Label(name1), Label(name2))
+      when LabeledTuple.match_labels(name1, name2) =>
+    Some(ty1)
+  | (Label(_), _) => None
+  | (Arrow(ty1, ty2), Arrow(ty1', ty2')) =>
+    let* ty1 = slice_meet'(ty1, ty1');
+    let+ ty2 = slice_meet'(ty2, ty2');
+    Arrow(ty1, ty2) |> temp;
+  | (Arrow(_), _) => None
+  | (TupLabel(lab1, ty1'), TupLabel(lab2, ty2')) =>
+    let* lab = slice_meet'(lab1, lab2);
+    let+ ty = slice_meet'(ty1', ty2');
+    TupLabel(lab, ty) |> temp;
+  | (TupLabel(_), _) => None
+  | (Prod(tys1), Prod(tys2)) =>
+    let tys1 =
+      remove_duplicate_labels(
+        ~duplicate_labels=
+          LabeledTuple.get_duplicate_labels(match_tup_label, tys1),
+        tys1,
+      );
+    let tys2 =
+      remove_duplicate_labels(
+        ~duplicate_labels=
+          LabeledTuple.get_duplicate_labels(match_tup_label, tys2),
+        tys2,
+      );
+
+    if (List.length(tys1) != List.length(tys2)) {
+      None;
+    } else {
+      let* tys = ListUtil.map2_opt(slice_meet', tys1, tys2);
+      let+ tys = OptUtil.sequence(tys);
+      Prod(tys) |> temp;
+    };
+  | (Prod(_), _) => None
+  | (Sum(sm1), Sum(sm2)) =>
+    let+ sm' = ConstructorMap.meet(equal, slice_meet(ctx), sm1, sm2);
+    Sum(sm') |> temp;
+  | (Sum(_), _) => None
+  | (List(ty1), List(ty2)) =>
+    let+ ty = slice_meet'(ty1, ty2);
+    List(ty) |> temp;
+  | (List(_), _) => None
+  | (ProofOf(e1), ProofOf(e2)) =>
+    Equality.semantic.exp(e1, e2) ? Some(ty1) : None
+  | (ProofOf(_), _) => None
+  | (TypTuple(ts1), TypTuple(ts2)) when List.length(ts1) == List.length(ts2) =>
+    let* tys = ListUtil.map2_opt(slice_meet', ts1, ts2);
+    let+ tys = OptUtil.sequence(tys);
+    TypTuple(tys) |> temp;
+  | (TypTuple(_), _) => None
+  // We would prefer for this to be a sort difference and never appear in a slice_meet.
+  // These get marked in statics but that does not remove them from the utyp's propagated on parents.
+  | (ExplicitNonlabel, _) => None
+  | (Sig(_), _) => None
+  };
+};
+
 /* REQUIRES NORMALIZED TYPES
    Remove synswitches from t1 by matching against t2 */
 let rec match_synswitch = (t1: t, t2: t) => {
@@ -1346,17 +1627,26 @@ let rec names_a_definition = (ctx: Ctx.t, ty: t): bool =>
   | _ => false
   };
 
-let is_askable = (ctx: Ctx.t, actual: t, query: t): bool =>
-  if (names_a_definition(ctx, actual)) {
-    names_a_definition(ctx, query)
-    && is_consistent(
-         ctx,
-         weak_head_normalize(ctx, actual),
-         weak_head_normalize(ctx, query),
-       );
-  } else {
-    is_consistent(ctx, actual, query);
+let is_slice_of = (ctx: Ctx.t, actual: t, query: t): bool =>
+  switch (slice_meet(ctx, actual, query)) {
+  | Some(met) => fast_equal(normalize(ctx, met), normalize(ctx, actual))
+  | None => false
   };
+
+let is_askable = (ctx: Ctx.t, actual: t, query: t): bool =>
+  is_slice_of(ctx, actual, query)
+  && (
+    if (names_a_definition(ctx, actual)) {
+      names_a_definition(ctx, query)
+      && is_consistent(
+           ctx,
+           weak_head_normalize(ctx, actual),
+           weak_head_normalize(ctx, query),
+         );
+    } else {
+      is_consistent(ctx, actual, query);
+    }
+  );
 
 let gap: t = temp(Unknown(Hole(EmptyHole)));
 
@@ -1573,7 +1863,7 @@ and subtract_uncollapsed = (ctx: Ctx.t, left: t, right: t): t =>
       if (!equal(left, left') || !equal(right, right')) {
         subtract(ctx, left', right');
       } else {
-        meet(ctx, left, right) == None ? left : gap;
+        slice_meet(ctx, left, right) == None ? left : gap;
       };
     };
     switch (term_of(left), term_of(right)) {
@@ -1794,7 +2084,7 @@ let meet_gap = (ctx: Ctx.t, left: t, right: t): t =>
   } else if (is_gap(right)) {
     left;
   } else {
-    meet(ctx, left, right) |> Option.value(~default=left);
+    slice_meet(ctx, left, right) |> Option.value(~default=left);
   };
 
 let meet_gap_all = (ctx: Ctx.t, tys: list(t)): t =>
