@@ -47,7 +47,7 @@ let bound_livelits = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
       | Ctx.LivelitEntry({expansion_t, name, _})
           when Typ.is_consistent(ctx, ty_expect, expansion_t) =>
         Some({
-          content: "^" ++ name,
+          content: "^" ++ LivelitName.to_string(name),
           strategy: Exp(Common(FromCtx(expansion_t))),
         })
       | _ => None,

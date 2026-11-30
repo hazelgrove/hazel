@@ -33,6 +33,7 @@ let (suite, exit_with_test_status) =
       Test_Grammar.tests,
       Test_Constructor.tests,
       Test_TypVar.tests,
+      Test_LivelitName.tests,
       Test_MapTerm.tests,
       Test_FormId.tests,
       Test_Abbreviate.tests,

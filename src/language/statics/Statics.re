@@ -525,14 +525,22 @@ and uexp_to_info_map =
     | LivelitName(name) =>
       let (syn_lit, marks_lit) =
         switch (Ctx.lookup_livelit(ctx, name)) {
-        | None => (SynTy.unknown_internal(), [Mark.Free(name)])
+        | None => (
+            SynTy.unknown_internal(),
+            [Mark.Free(LivelitName.to_string(name))],
+          )
         | Some(livelit) => (livelit.expansion_t, [])
         };
       add(
         ~elab_term=LivelitName(name) |> rewrap,
         ~elab_syn_ty=syn_lit,
         ~marks=marks_lit,
-        ~co_ctx=CoCtx.singleton(name, Exp.rep_id(uexp), ana),
+        ~co_ctx=
+          CoCtx.singleton(
+            LivelitName.to_string(name),
+            Exp.rep_id(uexp),
+            ana,
+          ),
         m,
       );
     | ListLit(es) =>

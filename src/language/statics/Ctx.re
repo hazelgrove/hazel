@@ -108,11 +108,12 @@ let lookup_tvar_id = (ctx: t, name: TypVar.t): option(Id.t) =>
     ctx.entries,
   );
 
-let lookup_livelit = (ctx: t, name: string): option(LivelitCtx.raw_livelit) =>
+let lookup_livelit =
+    (ctx: t, name: LivelitName.t): option(LivelitCtx.raw_livelit) =>
   List.find_map(
     ~f=
       fun
-      | LivelitEntry(v) when String.equal(v.name, name) => Some(v)
+      | LivelitEntry(v) when LivelitName.equal(v.name, name) => Some(v)
       | _ => None,
     ctx.entries,
   );
@@ -122,7 +123,7 @@ let get_id: entry => Id.t =
   | VarEntry({id, _})
   | ConstructorEntry({id, _})
   | TVarEntry({id, _}) => id
-  | LivelitEntry({name, _}) => Id.mk_str(name);
+  | LivelitEntry({name, _}) => Id.mk_str(LivelitName.to_string(name));
 
 let lookup_var = (ctx: t, name: string): option(var_entry) =>
   List.find_map(
@@ -288,9 +289,10 @@ let filter_shadowed = (ctx: t): t => {
                  ? (ctx, term_set, typ_set)
                  : ([entry, ...ctx], term_set, VarSet.add(name, typ_set));
              | LivelitEntry({name, _}) =>
+               let name = LivelitName.to_string(name);
                VarSet.mem(name, term_set)
                  ? (ctx, term_set, typ_set)
-                 : ([entry, ...ctx], VarSet.add(name, term_set), typ_set)
+                 : ([entry, ...ctx], VarSet.add(name, term_set), typ_set);
              }
            },
          ~init=([], VarSet.empty, VarSet.empty),
@@ -306,9 +308,10 @@ let filter_stepper_filter_variables = (ctx: t): t => {
          ~f=
            (ctx, entry) => {
              switch (entry) {
-             | VarEntry({name, _})
-             | LivelitEntry({name, _}) =>
+             | VarEntry({name, _}) =>
                String.is_prefix(name, ~prefix="$") ? ctx : [entry, ...ctx]
+             /* A livelit's name never begins with `$` */
+             | LivelitEntry(_) => [entry, ...ctx]
              | TVarEntry({name, _}) =>
                String.is_prefix(TypVar.to_string(name), ~prefix="$")
                  ? ctx : [entry, ...ctx]

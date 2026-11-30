@@ -265,7 +265,7 @@ let rec match_exp =
       when Option.equal(String.equal, Label.name(l1), Label.name(l2)) =>
     match_exp(alphas, ctx, e1, e2)
   | (Dot(_, _), _) => None
-  | (LivelitName(l1), LivelitName(l2)) when String.equal(l1, l2) =>
+  | (LivelitName(l1), LivelitName(l2)) when LivelitName.equal(l1, l2) =>
     Some(ctx)
   | (LivelitName(_), _) => None
   | (Use(t, e), Use(t2, e2)) =>

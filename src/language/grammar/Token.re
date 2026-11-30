@@ -274,13 +274,6 @@ let is_livelit =
     unicode_regexp("^\\^" ++ lowercase_start ++ name_rest_class ++ "*$"),
   );
 
-let parse_livelit = (str): string =>
-  if (length(str) > 1 && starts_with(~prefix="^", str)) {
-    rm_first(str);
-  } else {
-    "invalid form";
-  };
-
 /* Plain name; `$`-prefixed name (either case); module-qualified name. */
 let var_regexp =
   unicode_regexp(

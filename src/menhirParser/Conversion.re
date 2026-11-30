@@ -222,7 +222,11 @@ module rec Exp: {
     | Var(x) => var(x)
     /* Grammar stores the name caret-less (MakeTerm parity) */
     | LivelitName(l) =>
-      livelit_name(String.sub(l, ~pos=1, ~len=String.length(l) - 1))
+      let name = String.sub(l, ~pos=1, ~len=String.length(l) - 1);
+      switch (Language.LivelitName.of_string(name)) {
+      | Some(name) => livelit_name(name)
+      | None => invalid(l)
+      };
     | Constructor(x, ty) =>
       switch (Language.Constructor.of_string(x)) {
       | Some(c) =>
@@ -384,7 +388,7 @@ module rec Exp: {
     | Invalid(_) => InvalidExp("Invalid")
     | Atom(c) => Atom(c)
     | Var(x) => Var(x)
-    | LivelitName(s) => LivelitName("^" ++ s)
+    | LivelitName(s) => LivelitName("^" ++ Language.LivelitName.to_string(s))
     | Deferral(InAp) => Deferral
     | ListLit(l) => ListExp(List.map(~f=of_core, l))
     | Tuple(l) => TupleExp(List.map(~f=entry_of_core, l))

@@ -16,7 +16,7 @@ type send_action = action_exp => Ui_effect.t(unit);
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type raw_livelit = {
-  name: string,
+  name: LivelitName.t,
   id: Id.t,
   model_t: TermBase.Typ.t,
   model_default: model_exp,
@@ -56,7 +56,7 @@ module type BuiltinLivelit = {
 
 /* Convert a BuiltinLivelit module into a rawLivelit record */
 let raw_of_builtin = (module B: BuiltinLivelit): raw_livelit => {
-  name: B.name,
+  name: LivelitName.of_literal(B.name),
   id: Id.mk_str(B.name),
   model_t: B.hazel_model_t,
   model_default: B.model_to_hazel(B.model_default),

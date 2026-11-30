@@ -565,7 +565,12 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
         | Some(c) => Constructor(c, t)
         | None => Invalid(short)
         };
-      | LivelitName(v) => LivelitName(abbreviate_str(available^, v))
+      | LivelitName(v) =>
+        let short = abbreviate_str(available^, LivelitName.to_string(v));
+        switch (LivelitName.of_string(short)) {
+        | Some(v) => LivelitName(v)
+        | None => Invalid(short)
+        };
 
       // Other atomic cases
       | EmptyHole =>

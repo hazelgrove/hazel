@@ -64,7 +64,7 @@ type t =
   | BadLivelitModel(Typ.t)
   | BadTheorem(Typ.t)
   | IsLivelitName({
-      name: string,
+      name: LivelitName.t,
       exp_t: Typ.t,
     })
   | ExpectationMismatch({

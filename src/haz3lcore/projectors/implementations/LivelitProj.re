@@ -114,7 +114,10 @@ module M: Projector = {
 
           let list_contents = ll.view(model, action_callback);
           Node.div(
-            ~attrs=[Attr.class_(ll_name), Attr.id(Id.cls(info.id))],
+            ~attrs=[
+              Attr.class_(LivelitName.to_string(ll_name)),
+              Attr.id(Id.cls(info.id)),
+            ],
             [list_contents],
           );
         | None =>

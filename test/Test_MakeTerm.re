@@ -264,11 +264,18 @@ let tests =
         )
       }),
       test_case("Livelit name parsing", `Quick, () =>
-        exp_check(livelit_name("slider"), "^slider")
+        exp_check(
+          livelit_name(Language.LivelitName.of_literal("slider")),
+          "^slider",
+        )
       ),
       test_case("Livelit ap parsing", `Quick, () =>
         exp_check(
-          ap(Forward, livelit_name("slider"), int(50)),
+          ap(
+            Forward,
+            livelit_name(Language.LivelitName.of_literal("slider")),
+            int(50),
+          ),
           "^slider(50)",
         )
       ),

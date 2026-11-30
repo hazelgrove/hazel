@@ -503,10 +503,11 @@ let operator_tests = [
         Token.strip_quotes("\"\xf0\x9f\x98\x80\""),
       );
       check(
-        string,
-        "parse livelit",
-        "slider",
-        Token.parse_livelit("^slider"),
+        option(string),
+        "livelit name of a token",
+        Some("slider"),
+        Language.LivelitName.of_token("^slider")
+        |> Option.map(~f=Language.LivelitName.to_string),
       );
       check(
         option(string),

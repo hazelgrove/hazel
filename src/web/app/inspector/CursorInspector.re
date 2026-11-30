@@ -709,7 +709,7 @@ let exp_mark_err_view =
     | None =>
       div_err([
         text("Livelit with name"),
-        code(name),
+        code(LivelitName.to_string(name)),
         text("not found, and also, it's a livelit"),
       ])
     | Some(_) =>

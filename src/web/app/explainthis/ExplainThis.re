@@ -899,7 +899,8 @@ let decide =
           UseExp.single(~typ_id=Typ.rep_id(t), ~body_id=Exp.rep_id(e)),
         )
       | BuiltinFun(_) => Prose("Internal expression")
-      | LivelitName(n) => get_message(TerminalExp.livelit_name_exps(n))
+      | LivelitName(n) =>
+        get_message(TerminalExp.livelit_name_exps(LivelitName.to_string(n)))
       | EmptyHole => get_message(HoleExp.empty_hole_exps)
       | MultiHole(_children) => get_message(HoleExp.multi_hole_exps)
       | TyAlias(ty_pat, ty_def, _body) =>

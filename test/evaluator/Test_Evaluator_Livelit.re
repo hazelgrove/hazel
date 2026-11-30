@@ -18,11 +18,11 @@ let tests = (
           (livelit: LivelitCtx.raw_livelit) => {
             let model = livelit.model_default;
             let expected_eval =
-              switch (livelit.name) {
+              switch (LivelitName.to_string(livelit.name)) {
               | "slider" => sint(50)
               | "emotion" => string("neutral")
               | "js" => string("")
-              | _ => Alcotest.fail("Unknown Livelit " ++ livelit.name)
+              | name => Alcotest.fail("Unknown Livelit " ++ name)
               };
 
             let model_string =
@@ -34,7 +34,7 @@ let tests = (
 
             parse_and_evaluate_test(
               Printer.of_segment(exp_to_segment(expected_eval)),
-              "^" ++ livelit.name ++ model_string,
+              "^" ++ LivelitName.to_string(livelit.name) ++ model_string,
             );
           },
         Livelit.livelits,

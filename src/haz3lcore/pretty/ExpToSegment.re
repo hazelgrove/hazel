@@ -2100,7 +2100,14 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       |> fold_fun_if(settings.fold_fn_bodies, name, _, inner_exp),
     );
   | LivelitName(s) =>
-    wrap(exp, text_to_pretty(exp |> Exp.rep_id, Sort.Exp, "^" ++ s))
+    wrap(
+      exp,
+      text_to_pretty(
+        exp |> Exp.rep_id,
+        Sort.Exp,
+        "^" ++ LivelitName.to_string(s),
+      ),
+    )
   | Fun(p, e, t, _) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;

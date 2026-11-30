@@ -63,7 +63,7 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
         clss(["context-entry", "code", "livelit-entry"]),
       ],
       [
-        div_name([text("^" ++ name)]),
+        div_name([text("^" ++ Language.LivelitName.to_string(name))]),
         div(~attrs=[clss(["seperator"])], [text(":")]),
         view_type(expansion_t),
       ],

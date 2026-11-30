@@ -69,7 +69,7 @@ and exp_term('a) =
   /* A backtick label used as a value, e.g. an argument to select_labels */
   | LabelLit(string)
   | Dot(exp_t('a), label_t('a))
-  | LivelitName(string)
+  | LivelitName(LivelitName.t)
   | Var(Var.t)
   | Let(pat_t('a), exp_t('a), exp_t('a))
   | Theorem(pat_t('a), exp_t('a), exp_t('a))

@@ -847,7 +847,10 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         set_lexeme(t);
         ret(Atom(Float(float_of_string(t))));
       | (F(Tok(t)), []) when Token.is_livelit(t) =>
-        ret(LivelitName(Token.parse_livelit(t)))
+        switch (LivelitName.of_token(t)) {
+        | Some(name) => ret(LivelitName(name))
+        | None => ret(hole(tm))
+        }
       | (F(Tok(t)), []) when Token.is_var(t) => ret(Var(t))
       | (F(Tok(t)), []) when Token.is_ctr(t) =>
         switch (Constructor.of_string(t)) {
@@ -1036,7 +1039,10 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         };
         switch (arg.term) {
         | Var(l) when Token.is_livelit(l) =>
-          ret(LivelitName(Token.parse_livelit(l)))
+          switch (LivelitName.of_token(l)) {
+          | Some(name) => ret(LivelitName(name))
+          | None => ret(hole(tm))
+          }
         | _ when Exp.is_deferral(arg) =>
           ret(DeferredAp(l, [Unlabeled(use_deferral(arg))]))
         | Tuple(es)

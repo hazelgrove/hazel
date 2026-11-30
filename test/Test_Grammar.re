@@ -50,8 +50,9 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
       | Tuple => tuple([])
       | TupleExtension => tuple_extension(empty_hole(), empty_hole())
       | Dot => dot(empty_hole(), Label.empty_hole())
-      | LivelitName => livelit_name("^slider")
-      | LivelitAp => ap(Forward, livelit_name("^slider"), int(1))
+      | LivelitName => livelit_name(LivelitName.of_literal("slider"))
+      | LivelitAp =>
+        ap(Forward, livelit_name(LivelitName.of_literal("slider")), int(1))
       | Var => var("x")
       | Let => let_(Pat.empty_hole(), empty_hole(), empty_hole())
       | Theorem => theorem(Pat.empty_hole(), empty_hole(), empty_hole())

@@ -78,7 +78,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
         IsLivelitName({name: n1, exp_t: e1}),
         IsLivelitName({name: n2, exp_t: e2}),
       ) =>
-      String.equal(n1, n2) && Typ.fast_equal(e1, e2)
+      LivelitName.equal(n1, n2) && Typ.fast_equal(e1, e2)
     | (BadTrivAp(t1), BadTrivAp(t2)) => Typ.fast_equal(t1, t2)
     | (DotOperatorRequiresTuple, DotOperatorRequiresTuple) => true
     | (TupleExtensionRequiresTuples, TupleExtensionRequiresTuples) => true
