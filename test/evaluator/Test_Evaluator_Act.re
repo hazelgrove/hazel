@@ -1,4 +1,5 @@
 open Alcotest;
+open Language;
 open Test_Evaluator_Prelude;
 
 /* Mutable arrays, cells, objects and actions (BuiltinsAct), and the syntax for actions (ActSugar, made by MakeTerm):
@@ -7,6 +8,21 @@ open Test_Evaluator_Prelude;
      a[i]               get(cell(a, i))
      c := v             set(c, v), and a[i] := v is set(cell(a, i), v)
    Each program is run by the interpreter and its answer compared with the one expected. */
+
+/* A program with the syntax, read as text is read (FastParse, then MakeTerm): typing let in the editor gives let = in,
+   so let <- in comes only from text. */
+let parse_text = (s: string): Exp.t =>
+  switch (Haz3lcore.FastParse.of_text(~root=Exp, s)) {
+  | Some(seg) => Haz3lcore.MakeTerm.go(seg).term
+  | None =>
+    fail(
+      "the fast parser bails on "
+      ++ s
+      ++ ": "
+      ++ Option.value(Haz3lcore.FastParse.bail_note^, ~default="no note"),
+    )
+  };
+let run_text = (s: string): Exp.t => evaluate(elaborate(parse_text(s)));
 
 let evaluates_to = (name: string, program: string, answer: string) =>
   test_case(name, `Quick, () =>
@@ -18,14 +34,14 @@ let evaluates_to = (name: string, program: string, answer: string) =>
     )
   );
 
-/* the same answer with the syntax as with the calls written out */
+/* the same answer with the syntax as with the calls written out (or as the answer itself) */
 let desugars = (name: string, sugar: string, plain: string) =>
   test_case(name, `Quick, () =>
     check(
       dhexp_typ,
       sugar ++ "\n  against\n" ++ plain,
-      parse_and_evaluate(plain),
-      parse_and_evaluate(sugar),
+      run_text(plain),
+      run_text(sugar),
     )
   );
 
@@ -156,7 +172,7 @@ let objects = [
     {|let o : Obj((x = Int, y = Float)) = obj((x = 1, y = 2.)) in let m : Act((x = Int, y = Float)) = bind(set(field(o, "y"), 0.5), fun _ -> fields(o)) in run_act(m)|},
     "(x = 1, y = 0.5)",
   ),
-  evaluates_to(
+  desugars(
     "an object, with the action syntax",
     {|let o = obj((x = 1, y = 2)) in run_act(field(o, "x") := 5; let y <- get(field(o, "y")) in field(o, "y") := y + 10; fields(o))|},
     "(x = 5, y = 12)",
