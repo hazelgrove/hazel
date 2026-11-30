@@ -1333,6 +1333,63 @@ total|};
         );
       },
     ),
+    /* (^ticket(915), trial/915-cells-holes) an action stopped at a hole, then the program with the hole filled, on the
+       same page state, as a page runs each version of a program a person edits */
+    test_case(
+      "runProgram and jitProgram: an action stopped at a hole leaves the page's array as it was; filled, the complete program's answer and array",
+      `Quick,
+      () => {
+        let text = h =>
+          "let f : Floats32 -> Act(Float) = fun a -> bind(get(cell(a, 0)), fun x -> bind(set(cell(a, 0), x +. 1.), fun _ -> bind(set(cell(a, 1), "
+          ++ h
+          ++ "), fun _ -> get(cell(a, 0)))))";
+        let short = v => {
+          let j = json(v);
+          String.is_substring(j, ~substring="run_act") ? "stopped" : j;
+        };
+        let go = (how, h, a) =>
+          short(
+            call(
+              field(field(how(one_module(text(h))), "value"), "f"),
+              [a],
+            ),
+          );
+        let seen =
+          List.map(
+            [
+              ("runProgram", HazelLibCore.run_program),
+              ("jitProgram", HazelLibCore.jit_program),
+            ],
+            ~f=((name, how)) => {
+              let a = js("new Float32Array(2)");
+              let r1 = go(how, "?", a);
+              let s1 = contents(a);
+              let r2 = go(how, "5.", a);
+              let b = js("new Float32Array(2)");
+              let r3 = go(how, "5.", b);
+              Printf.sprintf(
+                "%s holey: %s, %s; filled: %s, %s; complete on a new array: %s, %s",
+                name,
+                r1,
+                s1,
+                r2,
+                contents(a),
+                r3,
+                contents(b),
+              );
+            },
+          );
+        check(
+          list(string),
+          "each answer, and the page's array after it",
+          [
+            "runProgram holey: stopped, [0,0]; filled: 1, [1,5]; complete on a new array: 1, [1,5]",
+            "jitProgram holey: stopped, [0,0]; filled: 1, [1,5]; complete on a new array: 1, [1,5]",
+          ],
+          seen,
+        );
+      },
+    ),
     test_case(
       "jitProgram: a call the converters do not take goes the old way, and still writes the page's array",
       `Quick,

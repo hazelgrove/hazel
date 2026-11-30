@@ -830,6 +830,21 @@ let mixed_tests = [
   /* (^ticket(769); Matthew, 2026-11-25: "arguments with holes. JIT code with holes.") a hole in the argument crosses
      opaque: compiled code that only moves it answers with the very hole (the checked version, HazelJitMixed.checked_of);
      code that would look inside it stops, and that call is the interpreter's */
+  /* (^ticket(915), trial/915-cells-holes) a hole in an action in a compiled function: the interpreter's run stops there
+     and writes nothing; compiled code stops too, and the call is the interpreter's (before, a hole written was NaN in the
+     Float32Array, and a hole for an index was index 0) */
+  mixed(
+    ~fell_back=true,
+    "mixed, a hole written by an action: the call stops, as the interpreter's run does",
+    "let g : Int -> Float = fun n -> let a = floats32(2) in let r = run_act(set(cell(a, 0), ?)) in peek(a, 0) in g(1)",
+    ["g"],
+  ),
+  mixed(
+    ~fell_back=true,
+    "mixed, a hole for an action's index: the call stops, as the interpreter's run does",
+    "let g : Int -> Float = fun n -> let a = floats32(2) in let r = run_act(set(cell(a, ?), 2.)) in peek(a, 0) in g(1)",
+    ["g"],
+  ),
   mixed(
     "mixed, a hole carried: swapped, the same hole back",
     "let swap : (Int, Int) -> (Int, Int) = fun (a, b) -> (b, a) in swap(1, ?)",
