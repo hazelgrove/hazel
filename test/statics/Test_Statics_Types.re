@@ -246,7 +246,7 @@ let derive_typ_tests = [
     `Quick,
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Label("a") |> Typ.temp;
+      let ty = Label(LabelName.of_literal("a")) |> Typ.temp;
       let status = DeriveTypStatus.derive(ctx, TypeExpected, ty);
       check(
         typ_status_testable,
@@ -261,7 +261,7 @@ let derive_typ_tests = [
     `Quick,
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Label("a") |> Typ.temp;
+      let ty = Label(LabelName.of_literal("a")) |> Typ.temp;
       let sum_ty =
         Option.value_exn(
           Ctx.lookup_alias(ctx, TypVar.of_literal("Option")),
@@ -281,7 +281,7 @@ let derive_typ_tests = [
     `Quick,
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Label("a") |> Typ.temp;
+      let ty = Label(LabelName.of_literal("a")) |> Typ.temp;
       let sum_ty =
         Option.value_exn(
           Ctx.lookup_alias(ctx, TypVar.of_literal("Option")),

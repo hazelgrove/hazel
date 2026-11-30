@@ -47,7 +47,7 @@ let table =
             Node.th([
               Node.span(
                 ~attrs=[Attr.classes(["column-label"])],
-                [Node.text(h)],
+                [Node.text(LabelName.to_string(h))],
               ),
             ]),
         headers,
@@ -100,7 +100,9 @@ module M: Projector = {
 
       let header_row_chars =
         header
-        |> List.map(~f=Unicode.Width.columns_of_string)
+        |> List.map(~f=h =>
+             Unicode.Width.columns_of_string(LabelName.to_string(h))
+           )
         |> List.fold_left(~f=(+), ~init=0);
       let widest_row_chars =
         rows

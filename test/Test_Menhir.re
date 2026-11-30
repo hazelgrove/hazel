@@ -1088,7 +1088,13 @@ let ex5 = list_of_mylist(x) in
             Fresh.Pat.(
               asc(
                 var("x"),
-                Fresh.Typ.(parens(prod_entries([labeled("a", int())]))),
+                Fresh.Typ.(
+                  parens(
+                    prod_entries([
+                      labeled(LabelName.of_literal("a"), int()),
+                    ]),
+                  )
+                ),
               )
             ),
             int(1),
@@ -1100,7 +1106,7 @@ let ex5 = list_of_mylist(x) in
       /* H.2 fix: capitalized name on RHS of dot converts to label */
       menhir_only_test(
         "Capitalized name in dot RHS",
-        Fresh.Exp.(dot(var("m"), Label.label("X"))),
+        Fresh.Exp.(dot(var("m"), Label.label(LabelName.of_literal("X")))),
         {|m.X|},
       ),
       QCheck_alcotest.to_alcotest(qcheck_menhir_maketerm_equivalent_test),

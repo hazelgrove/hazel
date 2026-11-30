@@ -16,7 +16,9 @@ let test_rearrange = (name, analyzed_types, actual_values, expected_values) =>
         list(pair(option(string), int)),
         name,
         expected_values,
-        actual,
+        List.map(actual, ~f=((l, v)) =>
+          (Option.map(l, ~f=LabelName.to_string), v)
+        ),
       );
       ();
     },
@@ -33,8 +35,8 @@ let tests = (
     ),
     test_rearrange(
       "Singleton labeled",
-      [Some("a")],
-      [(Some("a"), 1)],
+      [Some(LabelName.of_literal("a"))],
+      [(Some(LabelName.of_literal("a")), 1)],
       [(Some("a"), 1)],
     ),
     test_rearrange(
@@ -45,36 +47,64 @@ let tests = (
     ),
     test_rearrange(
       "fully labeled retains ordering",
-      [Some("a"), Some("b"), Some("c")],
-      [(Some("a"), 1), (Some("b"), 2), (Some("c"), 3)],
+      [
+        Some(LabelName.of_literal("a")),
+        Some(LabelName.of_literal("b")),
+        Some(LabelName.of_literal("c")),
+      ],
+      [
+        (Some(LabelName.of_literal("a")), 1),
+        (Some(LabelName.of_literal("b")), 2),
+        (Some(LabelName.of_literal("c")), 3),
+      ],
       [(Some("a"), 1), (Some("b"), 2), (Some("c"), 3)],
     ),
     test_rearrange(
       "Missing labels get added",
-      [Some("a"), Some("b"), Some("c")],
+      [
+        Some(LabelName.of_literal("a")),
+        Some(LabelName.of_literal("b")),
+        Some(LabelName.of_literal("c")),
+      ],
       [(None, 1), (None, 2), (None, 3)],
       [(Some("a"), 1), (Some("b"), 2), (Some("c"), 3)],
     ),
     test_rearrange(
       "Present labels get reordered",
-      [Some("a"), Some("b"), Some("c")],
-      [(Some("b"), 1), (Some("a"), 2), (Some("c"), 3)],
+      [
+        Some(LabelName.of_literal("a")),
+        Some(LabelName.of_literal("b")),
+        Some(LabelName.of_literal("c")),
+      ],
+      [
+        (Some(LabelName.of_literal("b")), 1),
+        (Some(LabelName.of_literal("a")), 2),
+        (Some(LabelName.of_literal("c")), 3),
+      ],
       [(Some("a"), 2), (Some("b"), 1), (Some("c"), 3)],
     ),
     test_rearrange(
       "Partial labels get reordered",
-      [Some("a"), Some("b"), Some("c")],
-      [(Some("b"), 1), (None, 2), (None, 3)],
+      [
+        Some(LabelName.of_literal("a")),
+        Some(LabelName.of_literal("b")),
+        Some(LabelName.of_literal("c")),
+      ],
+      [(Some(LabelName.of_literal("b")), 1), (None, 2), (None, 3)],
       [(Some("a"), 2), (Some("b"), 1), (Some("c"), 3)],
     ),
     test_rearrange(
       "Extra labels get reordered",
-      [Some("a"), Some("b"), Some("c")],
       [
-        (Some("d"), 4),
-        (Some("b"), 1),
-        (Some("a"), 2),
-        (Some("c"), 3),
+        Some(LabelName.of_literal("a")),
+        Some(LabelName.of_literal("b")),
+        Some(LabelName.of_literal("c")),
+      ],
+      [
+        (Some(LabelName.of_literal("d")), 4),
+        (Some(LabelName.of_literal("b")), 1),
+        (Some(LabelName.of_literal("a")), 2),
+        (Some(LabelName.of_literal("c")), 3),
       ],
       [
         (Some("a"), 2),
@@ -85,18 +115,24 @@ let tests = (
     ),
     test_rearrange(
       "pair labeled, unlabeled",
-      [Some("a"), None],
-      [(Some("a"), 1), (None, 2)],
+      [Some(LabelName.of_literal("a")), None],
+      [(Some(LabelName.of_literal("a")), 1), (None, 2)],
       [(Some("a"), 1), (None, 2)],
     ),
     test_rearrange(
       "Independent label sets with some overlap",
-      [Some("a"), Some("b"), None, Some("c"), None],
       [
-        (Some("d"), 4),
-        (Some("c"), 1),
-        (Some("e"), 5),
-        (Some("b"), 3),
+        Some(LabelName.of_literal("a")),
+        Some(LabelName.of_literal("b")),
+        None,
+        Some(LabelName.of_literal("c")),
+        None,
+      ],
+      [
+        (Some(LabelName.of_literal("d")), 4),
+        (Some(LabelName.of_literal("c")), 1),
+        (Some(LabelName.of_literal("e")), 5),
+        (Some(LabelName.of_literal("b")), 3),
         (None, 2),
       ],
       [
@@ -109,8 +145,11 @@ let tests = (
     ),
     test_rearrange(
       "Repeated label keeps every entry",
-      [Some("a"), Some("b")],
-      [(Some("a"), 1), (Some("a"), 2)],
+      [Some(LabelName.of_literal("a")), Some(LabelName.of_literal("b"))],
+      [
+        (Some(LabelName.of_literal("a")), 1),
+        (Some(LabelName.of_literal("a")), 2),
+      ],
       [(Some("a"), 1), (Some("b"), 2)],
     ),
     test_case(
@@ -118,9 +157,20 @@ let tests = (
       `Quick,
       () => {
         let duplicates =
-          LabeledTuple.get_duplicate_labels_base(["a", "b", "a", "c", "b"]);
+          LabeledTuple.get_duplicate_labels_base([
+            LabelName.of_literal("a"),
+            LabelName.of_literal("b"),
+            LabelName.of_literal("a"),
+            LabelName.of_literal("c"),
+            LabelName.of_literal("b"),
+          ]);
 
-        check(list(string), "duplicates", ["a", "b"], duplicates);
+        check(
+          list(string),
+          "duplicates",
+          ["a", "b"],
+          List.map(~f=LabelName.to_string, duplicates),
+        );
       },
     ),
   ],

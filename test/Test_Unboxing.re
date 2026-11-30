@@ -172,11 +172,11 @@ let tests = (
         () => {
           let actual =
             unbox(
-              TupleElementPivot("a"),
+              TupleElementPivot(LabelName.of_literal("a")),
               F.Exp.(
                 tuple_entries([
-                  labeled("a", string("aval")),
-                  labeled("b", string("bval")),
+                  labeled(LabelName.of_literal("a"), string("aval")),
+                  labeled(LabelName.of_literal("b"), string("bval")),
                 ])
               ),
             );
@@ -184,13 +184,20 @@ let tests = (
           let actual =
             switch (actual) {
             | Matches((pivot, rest)) =>
-              Matches((pivot, F.Exp.tuple_entries(rest)))
+              Matches((
+                LabelName.to_string(pivot),
+                F.Exp.tuple_entries(rest),
+              ))
             | IndetMatch => IndetMatch
             | DoesNotMatch => DoesNotMatch
             };
           let expected = (
             "aval",
-            F.Exp.(tuple_entries([labeled("b", string("bval"))])),
+            F.Exp.(
+              tuple_entries([
+                labeled(LabelName.of_literal("b"), string("bval")),
+              ])
+            ),
           );
           check(
             unboxed_testable(pair(Alcotest.string, exp)),
@@ -208,7 +215,10 @@ let tests = (
           let orig =
             Exp.(
               tuple_entries([
-                labeled("j", asc(int(1), Typ.unknown(Internal))),
+                labeled(
+                  LabelName.of_literal("j"),
+                  asc(int(1), Typ.unknown(Internal)),
+                ),
                 Unlabeled(asc(int(3), Typ.unknown(Internal))),
               ])
             );
@@ -216,7 +226,7 @@ let tests = (
             unboxed_testable(exp),
             "Dot projection of a labeled entry with a cast value",
             Matches(orig),
-            unbox(LabeledTupleProjection("j"), orig),
+            unbox(LabeledTupleProjection(LabelName.of_literal("j")), orig),
           );
         },
       ),

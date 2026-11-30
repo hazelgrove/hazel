@@ -33,10 +33,10 @@ let table_view =
 
 /* --- Table Parsing --- */
 
-type table_data = (list(option(string)), list(list(Exp.t)));
+type table_data = (list(option(LabelName.t)), list(list(Exp.t)));
 
 let extract_entry =
-    (entry: TupleEntry.t(Exp.t)): option((option(string), Exp.t)) =>
+    (entry: TupleEntry.t(Exp.t)): option((option(LabelName.t), Exp.t)) =>
   switch (entry) {
   | Labeled(_, {term: Label(l), _}, v) => Some((Some(l), v))
   | Labeled(_, {term: EmptyHole, _}, v) => Some((None, v))
@@ -81,7 +81,7 @@ let parse_table = (exp: Exp.t): option(table_data) =>
       | [h, ..._]
           when
             List.for_all(
-              ~f=List.equal(Option.equal(String.equal), h),
+              ~f=List.equal(Option.equal(LabelName.equal), h),
               headers,
             ) =>
         Some((h, rows))

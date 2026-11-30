@@ -8,7 +8,7 @@ type a =
   | CloseMenu
   | ShowMenu(int)
   | MenuAction(Util.Menu.action);
-type v = (list(option(string)), list(list(Language.Exp.t))); /* (headers, rows) */
+type v = (list(option(Language.LabelName.t)), list(list(Language.Exp.t))); /* (headers, rows) */
 
 include
   RichProbe.RichProbe with

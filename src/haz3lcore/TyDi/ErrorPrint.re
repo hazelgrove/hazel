@@ -99,12 +99,12 @@ let exp_mark_to_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   | BuiltinError(ProjectLabelsMissingLabels(labels)) =>
     prn(
       "Projected tuple does not have the following labels: %s",
-      String.concat(~sep=", ", labels),
+      String.concat(~sep=", ", List.map(~f=LabelName.to_string, labels)),
     )
   | BuiltinError(MissingLabels(labels)) =>
     prn(
       "Tuple does not have the following labels: %s",
-      String.concat(~sep=", ", labels),
+      String.concat(~sep=", ", List.map(~f=LabelName.to_string, labels)),
     )
   | BuiltinError(ToLvsMissingLabelsOnTuple(ty)) =>
     prn(
@@ -194,10 +194,11 @@ let typ_mark_string: Mark.t => string =
   | InvalidLabel(name, labels) =>
     prn(
       "Label %s is not valid. Valid labels are: %s",
-      name,
-      String.concat(~sep=", ", labels),
+      LabelName.to_string(name),
+      String.concat(~sep=", ", List.map(~f=LabelName.to_string, labels)),
     )
-  | DuplicateLabel(name, _) => prn("Type %s is already defined", name)
+  | DuplicateLabel(name, _) =>
+    prn("Type %s is already defined", LabelName.to_string(name))
   | TypWantProduct(ty) =>
     prn("Expected a tuple type, found type %s", Print.typ(ty))
   | _ => "(static error)";

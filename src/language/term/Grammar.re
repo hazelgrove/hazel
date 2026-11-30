@@ -34,7 +34,7 @@ and label_term('a) =
   | Invalid(string)
   | EmptyHole
   | MultiHole(list(any_t('a)))
-  | Label(string)
+  | Label(LabelName.t)
   /* `_ = e`: an entry explicitly left unlabeled */
   | ExplicitNonlabel
 [@children.node]
@@ -67,7 +67,7 @@ and exp_term('a) =
   | TypFun(tpat_t('a), exp_t('a), option(Var.t))
   | Tuple(list(tuple_entry('a, exp_t('a))))
   /* A backtick label used as a value, e.g. an argument to select_labels */
-  | LabelLit(string)
+  | LabelLit(LabelName.t)
   | Dot(exp_t('a), label_t('a))
   | LivelitName(LivelitName.t)
   | Var(Var.t)
@@ -123,7 +123,7 @@ and pat_term('a) =
   | Cons(pat_t('a), pat_t('a))
   | Var(Var.t)
   | Tuple(list(tuple_entry('a, pat_t('a))))
-  | Label(string)
+  | Label(LabelName.t)
   | Parens(pat_t('a))
   | Projector(projector_data, pat_t('a))
   | Ap(pat_t('a), pat_t('a))
@@ -144,7 +144,7 @@ and typ_term('a) =
     )
   | Prod(list(tuple_entry('a, typ_t('a))))
   /* the type of a backtick label value */
-  | Label(string)
+  | Label(LabelName.t)
   | Parens(typ_t('a))
   | Projector(projector_data, typ_t('a))
   | Rec(tpat_t('a), typ_t('a))

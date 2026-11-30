@@ -221,7 +221,7 @@ and uexp_to_info_map =
         ~probe_targets: SubexpProbeTargets.t=SubexpProbeTargets.empty,
         ~message: option(Message.t)=?,
         ~label_inference: option(Info.label_inference(Info.exp))=None, // TODO[Matt]: combine with message
-        ~inferred_label: option(string)=None,
+        ~inferred_label: option(LabelName.t)=None,
         m: Map.t,
       )
       : (Info.exp, Exp.t, Map.t) => {
@@ -924,7 +924,7 @@ and uexp_to_info_map =
       let (inferred_es, ana_tys) =
         MatchedTyp.prod(
           ctx,
-          List.map(~f=e => (None: option(string), e), es),
+          List.map(~f=e => (None: option(LabelName.t), e), es),
           ((inferred, e)) =>
             TupleEntry.get_label(e)
             |> Option.map(~f=((label, _)) => (label, (inferred, e))),
@@ -2473,7 +2473,8 @@ and uexp_to_info_map =
     let (e, _, m) = go(~ana=syn, uexp, m);
 
     switch (Typ.weak_head_normalize(ctx, e.ty).term) {
-    | Prod([Labeled(_, {term: Label(l2), _}, _)]) when String.equal(l1, l2) =>
+    | Prod([Labeled(_, {term: Label(l2), _}, _)])
+        when LabelName.equal(l1, l2) =>
       default_case()
     | Unknown(_) => default_case() // TODO I don't know if this is correct
     | _ => autolabel_singleton_tuple(uexp, ana_ty, l1, m)
@@ -2893,7 +2894,7 @@ and upat_to_info_map =
       let (inferred_ps, modes) =
         MatchedTyp.prod(
           ctx,
-          List.map(~f=p => (None: option(string), p), ps),
+          List.map(~f=p => (None: option(LabelName.t), p), ps),
           ((inferred, p)) =>
             TupleEntry.get_label(p)
             |> Option.map(~f=((label, _)) => (label, (inferred, p))),
@@ -3134,14 +3135,14 @@ and upat_to_info_map =
 
       switch (Typ.weak_head_normalize(ctx, e.ty).term) {
       | Prod([Labeled(_, {term: Label(l2), _}, _)])
-          when String.equal(l1, l2) =>
+          when LabelName.equal(l1, l2) =>
         default_case()
       | Unknown(_) =>
         /* Unknown type could be a singleton labeled tuple. Only elaborate
            (destructure) if the pattern is a Var whose name matches the label.
            Otherwise, the pattern should have the full tuple type. */
         switch (Pat.strip_wrappers(upat).term) {
-        | Var(name) when String.equal(name, l1) =>
+        | Var(name) when String.equal(name, LabelName.to_string(l1)) =>
           /* Pattern name matches label - this is destructuring */
           elaborate_singleton_tuple(upat, ana_ty, l1, m)
         | _ =>
@@ -3345,7 +3346,8 @@ and utyp_to_info_map =
               let marks =
                 switch (Label.name(l)) {
                 | Some(name)
-                    when List.mem(duplicate_labels, name, ~equal=String.equal) => [
+                    when
+                      List.mem(duplicate_labels, name, ~equal=LabelName.equal) => [
                     Mark.DuplicateLabel(name, Label(name) |> Typ.temp),
                   ]
                 | _ => []
@@ -3376,7 +3378,7 @@ and utyp_to_info_map =
     let marks =
       switch (labels, label.term) {
       | (Some(labels), Label(name))
-          when !List.mem(labels, name, ~equal=String.equal) => [
+          when !List.mem(labels, name, ~equal=LabelName.equal) => [
           Mark.InvalidLabel(name, labels),
         ]
       | _ => []
@@ -3781,7 +3783,7 @@ and label_to_info_map =
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       ~marks as context_marks: list(Mark.t)=[],
-      ~dot_labels: list(string)=[],
+      ~dot_labels: list(LabelName.t)=[],
       l: Label.t,
       m: Map.t,
     )

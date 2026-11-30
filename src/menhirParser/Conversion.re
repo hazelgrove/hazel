@@ -244,7 +244,11 @@ module rec Exp: {
     | TupleExp(e) => tuple_entries(List.map(~f=entry_of_menhir_ast, e))
     | TupleExtension(e1, e2) =>
       tuple_extension(of_menhir_ast(e1), of_menhir_ast(e2))
-    | Label(s) => label_lit(s)
+    | Label(s) =>
+      switch (Language.LabelName.of_string(s)) {
+      | Some(l) => label_lit(l)
+      | None => invalid(s)
+      }
     /* a lone `_` is a deferral, as MakeTerm reads it */
     | ExplicitNonlabel => deferral(OutsideAp)
     | TupLabel(_) as tl => tuple_entries([entry_of_menhir_ast(tl)])
@@ -368,7 +372,11 @@ module rec Exp: {
     switch (exp) {
     | Var(s)
     | Label(s)
-    | Constructor(s, None) => IndicatedG.Label.label(s)
+    | Constructor(s, None) =>
+      switch (Language.LabelName.of_string(s)) {
+      | Some(l) => IndicatedG.Label.label(l)
+      | None => IndicatedG.Label.invalid(s)
+      }
     | ExplicitNonlabel
     | Deferral => IndicatedG.Label.explicit_nonlabel()
     | EmptyHole => IndicatedG.Label.empty_hole()
@@ -444,7 +452,7 @@ module rec Exp: {
     | DeferredAp(e, es) =>
       ApExp(of_core(e), TupleExp(List.map(~f=entry_of_core, es)))
     | Fun(p, e, _, name_opt) => Fun(Pat.of_core(p), of_core(e), name_opt)
-    | LabelLit(s) => Label(s)
+    | LabelLit(s) => Label(Language.LabelName.to_string(s))
     | Dot(e, l) => Dot(of_core(e), label_of_core(l))
     | Ap(Reverse, f, arg) => PipelineExp(of_core(arg), of_core(f))
     /* The menhir parser grammar has no syntax for derivation terms, so
@@ -465,7 +473,7 @@ module rec Exp: {
     }
   and label_of_core = (l: Language.Grammar.label_t(bool)): AST.exp =>
     switch (l.term) {
-    | Label(s) => Label(s)
+    | Label(s) => Label(Language.LabelName.to_string(s))
     | ExplicitNonlabel => ExplicitNonlabel
     | EmptyHole => EmptyHole
     | Invalid(s) => InvalidExp(s)
@@ -530,7 +538,11 @@ and Typ: {
       prod_entries([entry_of_menhir_ast(tl)])
     | TupleType([t]) => of_menhir_ast(t)
     | TupleType(ts) => prod_entries(List.map(~f=entry_of_menhir_ast, ts))
-    | LabelType(s) => label(s)
+    | LabelType(s) =>
+      switch (Language.LabelName.of_string(s)) {
+      | Some(l) => label(l)
+      | None => unknown(Hole(Invalid(s)))
+      }
     /* a lone `_` is an invalid type, as MakeTerm reads it */
     | ExplicitNonlabel => unknown(Hole(Invalid("_")))
     | TupLabelType(_) => prod_entries([entry_of_menhir_ast(typ)])
@@ -586,7 +598,11 @@ and Typ: {
   and label_of_menhir_ast = (typ: AST.typ): Language.Grammar.label_t(bool) =>
     switch (typ) {
     | TypVar(s)
-    | LabelType(s) => IndicatedG.Label.label(s)
+    | LabelType(s) =>
+      switch (Language.LabelName.of_string(s)) {
+      | Some(l) => IndicatedG.Label.label(l)
+      | None => IndicatedG.Label.invalid(s)
+      }
     | ExplicitNonlabel => IndicatedG.Label.explicit_nonlabel()
     | UnknownType(EmptyHole) => IndicatedG.Label.empty_hole()
     | _ => IndicatedG.Label.multi_hole([Typ(of_menhir_ast(typ))])
@@ -617,7 +633,7 @@ and Typ: {
     | Rec(tp, t) => RecType(TPat.of_core(tp), of_core(t))
     | ProofOf(e) => ProofOfType(Exp.of_core(e))
     | Parens(t) => ParenTyp(of_core(t))
-    | Label(s) => LabelType(s)
+    | Label(s) => LabelType(Language.LabelName.to_string(s))
     | ProdProjection(t, l) => ProdProjection(of_core(t), label_of_core(l))
     | ProdExtension(t1, t2) => ProdExtension(of_core(t1), of_core(t2))
     | Sum([]) => VoidType
@@ -654,7 +670,7 @@ and Typ: {
     }
   and label_of_core = (l: Language.Grammar.label_t(bool)): AST.typ =>
     switch (l.term) {
-    | Label(s) => LabelType(s)
+    | Label(s) => LabelType(Language.LabelName.to_string(s))
     | ExplicitNonlabel => ExplicitNonlabel
     | EmptyHole => UnknownType(EmptyHole)
     | Invalid(s) => InvalidTyp(s)
@@ -712,7 +728,11 @@ and Pat: {
     | ConsPat(p1, p2) => cons(of_menhir_ast(p1), of_menhir_ast(p2))
     | EmptyHolePat => empty_hole()
     | WildPat => wild()
-    | LabelPat(s) => label(s)
+    | LabelPat(s) =>
+      switch (Language.LabelName.of_string(s)) {
+      | Some(l) => label(l)
+      | None => invalid(s)
+      }
     | TupLabelPat(_) => tuple_entries([entry_of_menhir_ast(pat)])
     | ListPat(l) => list_lit(List.map(~f=of_menhir_ast, l))
     | IndicationPat(p) => {
@@ -735,7 +755,11 @@ and Pat: {
     switch (pat) {
     | VarPat(s)
     | LabelPat(s)
-    | ConstructorPat(s, None) => IndicatedG.Label.label(s)
+    | ConstructorPat(s, None) =>
+      switch (Language.LabelName.of_string(s)) {
+      | Some(l) => IndicatedG.Label.label(l)
+      | None => IndicatedG.Label.invalid(s)
+      }
     | ExplicitNonlabel
     | WildPat => IndicatedG.Label.explicit_nonlabel()
     | EmptyHolePat => IndicatedG.Label.empty_hole()
@@ -760,7 +784,7 @@ and Pat: {
     | MultiHole(_) => raise(Failure("MultiHole not supported"))
     | Asc(p, t) => AscPat(of_core(p), Typ.of_core(t))
     | Parens(p) => ParenPat(of_core(p))
-    | Label(s) => LabelPat(s)
+    | Label(s) => LabelPat(Language.LabelName.to_string(s))
     | Projector(_, p) => of_core(p)
     };
   }
@@ -772,7 +796,7 @@ and Pat: {
     }
   and label_of_core = (l: Language.Grammar.label_t(bool)): AST.pat =>
     switch (l.term) {
-    | Label(s) => LabelPat(s)
+    | Label(s) => LabelPat(Language.LabelName.to_string(s))
     | ExplicitNonlabel => ExplicitNonlabel
     | EmptyHole => EmptyHolePat
     | Invalid(s) => InvalidPat(s)

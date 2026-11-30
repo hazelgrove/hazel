@@ -22,7 +22,7 @@ let temp: term => t =
   };
 
 /* The label's name, if it is a well-formed one */
-let name = (l: t): option(string) =>
+let name = (l: t): option(LabelName.t) =>
   switch (l.term) {
   | Label(name) => Some(name)
   | Invalid(_)
@@ -59,7 +59,7 @@ let equal = (l1: t, l2: t): bool =>
   equal_cls(cls_of_term(l1.term), cls_of_term(l2.term))
   && (
     switch (l1.term, l2.term) {
-    | (Label(s1), Label(s2))
+    | (Label(s1), Label(s2)) => LabelName.equal(s1, s2)
     | (Invalid(s1), Invalid(s2)) => String.equal(s1, s2)
     | _ => true
     }

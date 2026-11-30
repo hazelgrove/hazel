@@ -22,7 +22,8 @@ module AbbrevBudget = {
   /* Display columns, matching the rest of the budget accounting. */
   let label_estimated_length = (~label: TermBase.Label.t): int =>
     switch (label.term) {
-    | Label(str)
+    | Label(name) =>
+      Unicode.Width.columns_of_string(LabelName.to_string(name))
     | Invalid(str) => Unicode.Width.columns_of_string(str)
     | ExplicitNonlabel => 1
     | EmptyHole
@@ -419,16 +420,17 @@ let abbreviate_str = (min_len: int, s: string): string =>
    containing non-identifier chars like "…"), keeping display cost
    equal to string length with no quoting overhead. */
 let abbreviate_label =
-    (s: string)
+    (l: LabelName.t)
     : [
-        | `Label(string)
+        | `Label(LabelName.t)
         | `Invalid(string)
       ] => {
+  let s = LabelName.to_string(l);
   let len = Unicode.Width.columns_of_string(s);
   let budget = available^;
   if (budget >= len) {
     available := available^ - len;
-    `Label(s);
+    `Label(l);
   } else {
     /* Truncated form: prefix + ellipsis, rendered as Invalid (no quoting) */
     let prefix_budget = max(0, budget - ellipsis_cost);
@@ -1665,8 +1667,12 @@ and abbreviate_typ = (typ: Typ.t): Typ.t => {
         /* Typ has no Invalid constructor; keep as Label even when truncated.
            Backtick quoting in type abbreviations is a minor cosmetic issue. */
         switch (abbreviate_label(v)) {
-        | `Label(s)
-        | `Invalid(s) => Label(s)
+        | `Label(l) => Label(l)
+        | `Invalid(s) =>
+          switch (LabelName.of_string(s)) {
+          | Some(l) => Label(l)
+          | None => Unknown(Hole(Invalid(s)))
+          }
         }
       | List(t) =>
         if (available^ <= 2) {

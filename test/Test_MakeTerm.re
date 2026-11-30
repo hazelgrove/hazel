@@ -117,7 +117,13 @@ let tests =
           let_(
             Pat.asc(
               Pat.var("x"),
-              Typ.(parens(prod_entries([labeled("l", string())]))),
+              Typ.(
+                parens(
+                  prod_entries([
+                    labeled(Language.LabelName.of_literal("l"), string()),
+                  ]),
+                )
+              ),
             ),
             parens(string("a")),
             var("x"),
@@ -129,12 +135,22 @@ let tests =
         exp_check(
           let_(
             Pat.var("x"),
-            parens(tuple_entries([labeled("l", int(32))])),
+            parens(
+              tuple_entries([
+                labeled(Language.LabelName.of_literal("l"), int(32)),
+              ]),
+            ),
             let_(
               Pat.(
                 asc(
                   var("y"),
-                  Typ.(parens(prod_entries([labeled("l", int())]))),
+                  Typ.(
+                    parens(
+                      prod_entries([
+                        labeled(Language.LabelName.of_literal("l"), int()),
+                      ]),
+                    )
+                  ),
                 )
               ),
               var("x"),
@@ -149,8 +165,8 @@ let tests =
         exp_check(
           parens(
             tuple_entries([
-              labeled("l", int(32)),
-              labeled("l2", string("")),
+              labeled(Language.LabelName.of_literal("l"), int(32)),
+              labeled(Language.LabelName.of_literal("l2"), string("")),
             ]),
           ),
           {|(l=32, l2="")|},
@@ -165,8 +181,8 @@ let tests =
                 Typ.(
                   parens(
                     prod_entries([
-                      labeled("l", int()),
-                      labeled("l2", string()),
+                      labeled(Language.LabelName.of_literal("l"), int()),
+                      labeled(Language.LabelName.of_literal("l2"), string()),
                     ]),
                   )
                 ),
@@ -174,8 +190,8 @@ let tests =
             ),
             parens(
               tuple_entries([
-                labeled("l", int(32)),
-                labeled("l2", string("")),
+                labeled(Language.LabelName.of_literal("l"), int(32)),
+                labeled(Language.LabelName.of_literal("l2"), string("")),
               ]),
             ),
             var("x"),
@@ -185,7 +201,12 @@ let tests =
       ),
       test_case("Unparenthesized labeled tuple element in list", `Quick, () => {
         exp_check(
-          list_lit([tuple_entries([labeled("l", int(32))]), int(1)]),
+          list_lit([
+            tuple_entries([
+              labeled(Language.LabelName.of_literal("l"), int(32)),
+            ]),
+            int(1),
+          ]),
           {|[l=32, 1]|},
         )
       }),
@@ -196,22 +217,47 @@ let tests =
         )
       ),
       test_case("Quoted label in tuple", `Quick, () =>
-        exp_check(tuple_entries([labeled("a", int(3))]), "(`a`=3)")
+        exp_check(
+          tuple_entries([
+            labeled(Language.LabelName.of_literal("a"), int(3)),
+          ]),
+          "(`a`=3)",
+        )
       ),
       test_case("Quoted label in projection", `Quick, () =>
-        exp_check(dot(empty_hole(), Label.label("a")), "?.`a`")
+        exp_check(
+          dot(
+            empty_hole(),
+            Label.label(Language.LabelName.of_literal("a")),
+          ),
+          "?.`a`",
+        )
       ),
       test_case(
         "Quoted label with non-alpha characters",
         `Quick,
         () => {
-          exp_check(dot(empty_hole(), Label.label("a-b_c")), "?.`a-b_c`");
           exp_check(
-            tuple_entries([labeled(" ", int(1)), labeled("", int(2))]),
+            dot(
+              empty_hole(),
+              Label.label(Language.LabelName.of_literal("a-b_c")),
+            ),
+            "?.`a-b_c`",
+          );
+          exp_check(
+            tuple_entries([
+              labeled(Language.LabelName.of_literal(" "), int(1)),
+              labeled(Language.LabelName.of_literal(""), int(2)),
+            ]),
             "(` `=1, ``=2)",
           );
           exp_check(
-            tuple_entries([labeled("multi word label", int(1))]),
+            tuple_entries([
+              labeled(
+                Language.LabelName.of_literal("multi word label"),
+                int(1),
+              ),
+            ]),
             "(`multi word label`=1)",
           );
         },
@@ -229,7 +275,11 @@ let tests =
       test_case("Quoted label in pattern", `Quick, () =>
         exp_check(
           fun_(
-            Pat.(tuple_entries([labeled("a", empty_hole())])),
+            Pat.(
+              tuple_entries([
+                labeled(Language.LabelName.of_literal("a"), empty_hole()),
+              ])
+            ),
             empty_hole(),
             None,
             None,
@@ -241,14 +291,24 @@ let tests =
         exp_check(
           ty_alias(
             TPat.var(Language.TypVar.of_literal("t")),
-            Typ.(prod_entries([labeled("a", Typ.int())])),
+            Typ.(
+              prod_entries([
+                labeled(Language.LabelName.of_literal("a"), Typ.int()),
+              ])
+            ),
             empty_hole(),
           ),
           {|type t = (`a`=Int) in ?|},
         )
       ),
       test_case("Dot projection with Quoted label", `Quick, () =>
-        exp_check(dot(empty_hole(), Label.label("a")), "? . `a`")
+        exp_check(
+          dot(
+            empty_hole(),
+            Label.label(Language.LabelName.of_literal("a")),
+          ),
+          "? . `a`",
+        )
       ),
       test_case("Scientific notation floating point", `Quick, () =>
         exp_check(float(1.2e30), "1.2e30")
@@ -258,7 +318,10 @@ let tests =
           ap(
             Forward,
             var("group_by_label"),
-            tuple([label_lit("l"), list_lit([])]),
+            tuple([
+              label_lit(Language.LabelName.of_literal("l")),
+              list_lit([]),
+            ]),
           ),
           {|group_by_label(`l`,  [])|},
         )
@@ -285,8 +348,14 @@ let tests =
             empty_hole(),
             Typ.(
               prod_extension(
-                prod_entries([labeled("a", int()), Unlabeled(string())]),
-                prod_entries([labeled("b", int()), labeled("c", float())]),
+                prod_entries([
+                  labeled(Language.LabelName.of_literal("a"), int()),
+                  Unlabeled(string()),
+                ]),
+                prod_entries([
+                  labeled(Language.LabelName.of_literal("b"), int()),
+                  labeled(Language.LabelName.of_literal("c"), float()),
+                ]),
               )
             ),
           ),
@@ -365,7 +434,7 @@ let tests =
         exp_check(
           dot(
             module_([Mod.mod_let(Pat.var("x"), int(1))]),
-            Label.label("x"),
+            Label.label(Language.LabelName.of_literal("x")),
           ),
           {|{ let x = 1 }.x|},
         )
@@ -391,7 +460,7 @@ let tests =
             module_([Mod.mod_let(Pat.var("x"), int(1))]),
             dot(
               constructor(Language.Constructor.of_literal("M"), None),
-              Label.label("x"),
+              Label.label(Language.LabelName.of_literal("x")),
             ),
           ),
           {|module M = { let x = 1 } in M.x|},
@@ -402,7 +471,7 @@ let tests =
           module_exp(
             MPat.var("m"),
             module_([Mod.mod_let(Pat.var("x"), int(1))]),
-            dot(var("m"), Label.label("x")),
+            dot(var("m"), Label.label(Language.LabelName.of_literal("x"))),
           ),
           {|module m = { let x = 1 } in m.x|},
         )

@@ -584,7 +584,8 @@ let equality =
     | (Wild, _) => None
     | (Atom(c1), Atom(c2)) when c1 == c2 => Some(Alphas.empty)
     | (Atom(_), _) => None
-    | (Label(l1), Label(l2)) when String.equal(l1, l2) => Some(Alphas.empty)
+    | (Label(l1), Label(l2)) when LabelName.equal(l1, l2) =>
+      Some(Alphas.empty)
     | (Label(_), _) => None
     | (Tuple(xs1), Tuple(xs2)) when List.length(xs1) == List.length(xs2) =>
       ListUtil.fold_left_opt(
@@ -685,7 +686,7 @@ let equality =
     // Other forms: compare.
     | (Atom(a1), Atom(a2)) => a1 == a2
     | (Atom(_), _) => false
-    | (Label(l1), Label(l2)) => String.equal(l1, l2)
+    | (Label(l1), Label(l2)) => LabelName.equal(l1, l2)
     | (Label(_), _) => false
     | (List(ty1), List(ty2)) => typ'(ty1, ty2)
     | (List(_), _) => false
@@ -814,7 +815,7 @@ let equality =
       )
       : bool => {
     switch (l1 |> Annotated.term_of, l2 |> Annotated.term_of) {
-    | (Label(s1), Label(s2)) => String.equal(s1, s2)
+    | (Label(s1), Label(s2)) => LabelName.equal(s1, s2)
     | (Label(_), _) => false
     | (ExplicitNonlabel, ExplicitNonlabel) => true
     | (ExplicitNonlabel, _) => false

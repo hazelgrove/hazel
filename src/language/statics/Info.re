@@ -130,7 +130,7 @@ type label = {
   ctx: Ctx.t,
   ancestors,
   marks: list(Mark.t),
-  dot_labels: list(string) /* Available labels when in dot-access position */
+  dot_labels: list(LabelName.t) /* Available labels when in dot-access position */
 };
 
 [@deriving (show({with_path: false}), sexp, yojson)]

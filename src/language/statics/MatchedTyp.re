@@ -65,7 +65,13 @@ let poly_pair_tolerant = (ctx, ty) =>
 /* The elements rearranged to the product's fields, and the fields */
 let rec prod_strict:
   type a.
-    (Ctx.t, list(a), a => option((string, a)), Typ.t, (string, a) => a) =>
+    (
+      Ctx.t,
+      list(a),
+      a => option((LabelName.t, a)),
+      Typ.t,
+      (LabelName.t, a) => a
+    ) =>
     (list(a), option(list(TupleEntry.t(Typ.t)))) =
   (ctx: Ctx.t, es, get_label_es, ty: Typ.t, constructor) => {
     switch (term_of(head(ctx, ty))) {

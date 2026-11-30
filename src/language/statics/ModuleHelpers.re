@@ -176,15 +176,19 @@ let value_exports = (items: list(Mod.t)): list(value_export) => {
 };
 
 let labeled_tuple_exp = (exports: list(value_export)): Exp.t => {
+  /* An export is named by a variable, which is always a valid label */
   let fields =
     exports
-    |> List.map(~f=({name, _}) =>
-         TupleEntry.labeled(name, Exp.fresh(Var(name)))
+    |> List.filter_map(~f=({name, _}) =>
+         LabelName.of_string(name)
+         |> Option.map(~f=label =>
+              TupleEntry.labeled(label, Exp.fresh(Var(name)))
+            )
        );
   Exp.fresh(Tuple(fields));
 };
 
-let extract_ana_labels = (ana: Typ.t): list((Var.t, Typ.t)) =>
+let extract_ana_labels = (ana: Typ.t): list((LabelName.t, Typ.t)) =>
   switch (Typ.strip_wrappers(ana).term) {
   | Prod(fields) => fields |> List.filter_map(~f=Typ.match_tup_label)
   | _ => []
@@ -207,7 +211,7 @@ let type_exports_type = (exports: list((TypVar.t, Typ.t))): Typ.t => {
   Prod(
     deduped
     |> List.map(~f=((name, ty)) =>
-         Typ.labeled_entry(TypVar.to_string(name), ty)
+         Typ.labeled_entry(LabelName.of_typ_var(name), ty)
        ),
   )
   |> Typ.temp;
@@ -285,10 +289,14 @@ let rec collect_type_exports =
 
 /* Funlet patterns are deliberately left unascribed: Asc(f(args), member_ty)
    would be read by FunctionSugar.detect as a RETURN-type annotation. */
-let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
+let modlet_pat = (ana_labels: list((LabelName.t, Typ.t)), pat: Pat.t): Pat.t =>
   switch (Pat.strip_wrappers(pat).term) {
   | Var(name) =>
-    switch (List.Assoc.find(ana_labels, name, ~equal=String.equal)) {
+    switch (
+      List.find_map(ana_labels, ~f=((label, ty)) =>
+        String.equal(LabelName.to_string(label), name) ? Some(ty) : None
+      )
+    ) {
     | Some(expected_type) => Pat.fresh(Asc(pat, expected_type))
     | None => pat
     }
@@ -309,7 +317,8 @@ let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
   };
 
 let wrap_item =
-    (~ana_labels: list((Var.t, Typ.t)), item: Mod.t, body: Exp.t): Exp.t =>
+    (~ana_labels: list((LabelName.t, Typ.t)), item: Mod.t, body: Exp.t)
+    : Exp.t =>
   switch (item.term) {
   | ModLet(pat, def) =>
     IdTagged.fast_copy(
@@ -445,7 +454,9 @@ let module_actual_type =
     : Typ.t => {
   let fields =
     value_exports
-    |> List.map(~f=({name, pat}) => {
+    |> List.filter_map(~f=({name, pat}) => {
+         open Util.OptUtil.Syntax;
+         let+ label = LabelName.of_string(name);
          let ty =
            switch (StaticsBase.Map.lookup_pat(Pat.rep_id(pat), m)) {
            | Some({ty, ctx: pat_ctx, _}) =>
@@ -459,7 +470,7 @@ let module_actual_type =
              )
            | None => Typ.temp(Unknown(Internal))
            };
-         Typ.labeled_entry(name, ty);
+         Typ.labeled_entry(label, ty);
        });
   Prod(fields) |> Typ.temp;
 };

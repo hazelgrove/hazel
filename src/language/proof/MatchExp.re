@@ -48,7 +48,7 @@ let rec match_exp =
     ListUtil.fold_left_opt(
       (ctx, (x, y)) =>
         Option.equal(
-          String.equal,
+          LabelName.equal,
           TupleEntry.label_name(x),
           TupleEntry.label_name(y),
         )
@@ -262,7 +262,7 @@ let rec match_exp =
   | (LabelLit(l1), LabelLit(l2)) when l1 == l2 => Some(ctx)
   | (LabelLit(_), _) => None
   | (Dot(e1, l1), Dot(e2, l2))
-      when Option.equal(String.equal, Label.name(l1), Label.name(l2)) =>
+      when Option.equal(LabelName.equal, Label.name(l1), Label.name(l2)) =>
     match_exp(alphas, ctx, e1, e2)
   | (Dot(_, _), _) => None
   | (LivelitName(l1), LivelitName(l2)) when LivelitName.equal(l1, l2) =>
@@ -338,7 +338,7 @@ and match_pat = (pat_r: Pat.t, pat: Pat.t): option(alphas) =>
     ListUtil.fold_left_opt(
       (alphas, (x, y)) =>
         Option.equal(
-          String.equal,
+          LabelName.equal,
           TupleEntry.label_name(x),
           TupleEntry.label_name(y),
         )
@@ -354,7 +354,7 @@ and match_pat = (pat_r: Pat.t, pat: Pat.t): option(alphas) =>
     let* alphas2 = match_pat(x2, y2);
     Some(alphas1 @ alphas2);
   | (Ap(_, _), _) => None
-  | (Label(l1), Label(l2)) when String.equal(l1, l2) => Some([])
+  | (Label(l1), Label(l2)) when LabelName.equal(l1, l2) => Some([])
   | (Label(_), _) => None
   }
 

@@ -27,7 +27,10 @@ let exp_of_section = (s: A.section): Exp.t => {
   IdTagged.FreshGrammar.(
     Exp.tuple_entries(
       List.map(A.in_section(s), ~f=a =>
-        Exp.labeled(A.label(a), projected_binding(A.default_binding(a)))
+        Exp.labeled(
+          LabelName.of_literal(A.label(a)),
+          projected_binding(A.default_binding(a)),
+        )
       ),
     )
   );
@@ -37,7 +40,10 @@ let shortcut_theme = (): Exp.t => {
   IdTagged.FreshGrammar.(
     Exp.tuple_entries(
       List.map(A.populated_sections, ~f=s =>
-        Exp.labeled(A.section_label(s), exp_of_section(s))
+        Exp.labeled(
+          LabelName.of_literal(A.section_label(s)),
+          exp_of_section(s),
+        )
       ),
     )
   );
@@ -67,10 +73,13 @@ let expected_type = {
     prod_entries(
       List.map(A.populated_sections, ~f=s =>
         labeled(
-          A.section_label(s),
+          LabelName.of_literal(A.section_label(s)),
           prod_entries(
             List.map(A.in_section(s), ~f=a =>
-              labeled(A.label(a), var(TypVar.of_literal("Shortcut")))
+              labeled(
+                LabelName.of_literal(A.label(a)),
+                var(TypVar.of_literal("Shortcut")),
+              )
             ),
           ),
         )
@@ -101,7 +110,10 @@ let overrides_of_value = (value: Exp.t): list((string, option(string))) =>
               S.binding_of_exp(TupleEntry.value(entry)),
             ) {
             | (Some(action_name), Some(b)) =>
-              Some((action_name, S.string_of_binding(b)))
+              Some((
+                LabelName.to_string(action_name),
+                S.string_of_binding(b),
+              ))
             | _ => None
             },
         entries_of(group),

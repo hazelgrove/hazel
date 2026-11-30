@@ -867,7 +867,8 @@ let decide =
   | Some(InfoMPat(_)) => Prose("Module name")
   | Some(InfoLabel({user_term, cls, _})) =>
     switch (user_term.term) {
-    | Label(name) => get_message(LabelTerm.labels(name))
+    | Label(name) =>
+      get_message(LabelTerm.labels(LabelName.to_string(name)))
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
@@ -1085,7 +1086,8 @@ let decide =
         | Projector(_)
         | Asc(_) => NoDoc // Shouldn't get hit?
         };
-      | LabelLit(name) => get_message(LabelTerm.labels(name))
+      | LabelLit(name) =>
+        get_message(LabelTerm.labels(LabelName.to_string(name)))
       | Dot(tup, lab) =>
         get_message(
           DotExp.dot_exp(
@@ -1536,7 +1538,8 @@ let decide =
       | _ => basic(ListPat.cons(~hd_id, ~tl_id))
       };
     | Var(v) => get_message(TerminalPat.var(v))
-    | Label(name) => get_message(LabelTerm.labels(name))
+    | Label(name) =>
+      get_message(LabelTerm.labels(LabelName.to_string(name)))
     | Tuple(entries) =>
       switch (indicated_labeled_entry(~indicated, entries)) {
       /* the cursor is on this labeled entry's `=` */
@@ -1652,7 +1655,8 @@ let decide =
         );
       | _ => basic(ArrowTyp.arrow(~arg_id, ~result_id))
       };
-    | Label(name) => get_message(LabelTerm.labels(name))
+    | Label(name) =>
+      get_message(LabelTerm.labels(LabelName.to_string(name)))
     | Prod(entries) =>
       switch (indicated_labeled_entry(~indicated, entries)) {
       /* the cursor is on this labeled entry's `=` */

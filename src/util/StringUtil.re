@@ -269,10 +269,6 @@ let sanitize_for_string_expression = (s: string): string => {
   s |> replace(regexp("\""), _, "") |> replace(regexp("\n"), _, "\\n");
 };
 
-let sanitize_for_label = (s: string): string => {
-  s |> replace(regexp("`"), _, "");
-};
-
 // AI generated function
 // checks if 'sub' is a subsequence of 's'
 // (i.e., all characters of 'sub' appear in 's' in the same order, but not necessarily consecutively)

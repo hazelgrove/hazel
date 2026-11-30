@@ -60,6 +60,7 @@ let suggest_entry_labels = (ci: Info.t): list(t) => {
     };
   let entries = (labels, strategy) =>
     labels
+    |> List.map(~f=LabelName.to_string)
     |> List.filter(~f=label =>
          String.equal(Token.quote_label_when_necessary(label), label)
        )
@@ -97,7 +98,7 @@ let suggest = (ci: Info.t, z: Zipper.t): list(t) => {
       ~f=
         label =>
           TyDiSuggestion.{
-            content: label,
+            content: LabelName.to_string(label),
             strategy: Exp(Common(FromCtx(Label(label) |> Typ.fresh))),
           },
       dot_labels,

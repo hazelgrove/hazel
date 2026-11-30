@@ -20,8 +20,8 @@ type error_partial_ap =
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type error_builtin =
   | ToLvsMissingLabelsOnTuple(Typ.t)
-  | ProjectLabelsMissingLabels(list(string))
-  | MissingLabels(list(string))
+  | ProjectLabelsMissingLabels(list(LabelName.t))
+  | MissingLabels(list(LabelName.t))
   | PivotLabelIsNotString(Typ.t)
   | ArgumentMustBeTuple
   | ArgumentMustBeListOfTuples

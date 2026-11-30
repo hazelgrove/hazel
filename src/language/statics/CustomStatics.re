@@ -23,7 +23,7 @@ let append_marks_for_term = append_mark_exp;
 let extract_labels = (entries: tuple_type) =>
   List.filter_map(~f=TupleEntry.label_name, entries);
 
-let get_tuple_label = (tuple: tuple_type, label: string): Typ.t =>
+let get_tuple_label = (tuple: tuple_type, label: LabelName.t): Typ.t =>
   TupleEntry.find(label, tuple) |> Option.value(~default=unknown);
 
 type extract_result =
@@ -124,15 +124,15 @@ let labels_to_info_map =
     (
       module S: ExpressionStatics,
       ~ctx: Ctx.t,
-      ~expected_labels: option(list(string))=?,
+      ~expected_labels: option(list(LabelName.t))=?,
       labs: list(Exp.t),
       m: Map.t,
     )
-    : (list(option(string)), Map.t) => {
+    : (list(option(LabelName.t)), Map.t) => {
   List.fold(
     labs,
     ~init=([], m),
-    ~f=((labels: list(option(string)), m: Map.t), label) => {
+    ~f=((labels: list(option(LabelName.t)), m: Map.t), label) => {
       let (lab_name, lab_info, _, m) =
         analyze_label_to_info_map((module S), ~ctx, syn, label, m);
       /* If expected_labels provided and this label isn't in the set,
@@ -140,7 +140,7 @@ let labels_to_info_map =
       let (lab_name, m) =
         switch (label.term, expected_labels, lab_name) {
         | (LabelLit(name), Some(expected), _)
-            when !List.mem(expected, name, ~equal=String.equal) =>
+            when !List.mem(expected, name, ~equal=LabelName.equal) =>
           let m =
             set_marks_exp(
               m,
@@ -276,7 +276,7 @@ let project_labels_statics =
         let val_types =
           List.map(
             ~f=
-              (optional_lab: option(string)) => {
+              (optional_lab: option(LabelName.t)) => {
                 Util.OptUtil.map2(
                   get_tuple_label,
                   labeled_tup_info,
@@ -312,7 +312,7 @@ let select_labels_statics =
     ~compute_result_type=
       (labeled_tup_info, labels) => {
         let val_types =
-          List.map(labels, ~f=(optional_lab: option(string)) => {
+          List.map(labels, ~f=(optional_lab: option(LabelName.t)) => {
             Util.OptUtil.map2(
               (a, b) => Typ.labeled_entry(b, get_tuple_label(a, b)),
               labeled_tup_info,
@@ -355,7 +355,7 @@ let omit_labels_statics =
                 entry =>
                   switch (TupleEntry.label_name(entry)) {
                   | Some(lab) =>
-                    !List.mem(labels_to_drop, lab, ~equal=String.equal)
+                    !List.mem(labels_to_drop, lab, ~equal=LabelName.equal)
                   | None => true
                   },
               labeled_tup_info,
@@ -395,7 +395,7 @@ let group_by_label_statics =
       let m =
         switch (pivot_label.term, expected_labels) {
         | (LabelLit(name), Some(expected))
-            when !List.mem(expected, name, ~equal=String.equal) =>
+            when !List.mem(expected, name, ~equal=LabelName.equal) =>
           append_mark_exp(m, pivot_label, [InvalidLabel(name, expected)])
         | _ => m
         };
@@ -433,7 +433,7 @@ let group_by_label_statics =
 
       let pivot_type =
         Util.OptUtil.map2(
-          (entries: tuple_type, label: string) =>
+          (entries: tuple_type, label: LabelName.t) =>
             TupleEntry.find(label, entries),
           row_info,
           label,
@@ -507,8 +507,8 @@ let to_lvs_statics =
           IdTagged.FreshGrammar.Typ.(
             list(
               prod_entries([
-                labeled("label", string()),
-                labeled("value", joined_typ),
+                labeled(LabelName.of_literal("label"), string()),
+                labeled(LabelName.of_literal("value"), joined_typ),
               ]),
             )
           ),
@@ -593,11 +593,11 @@ let validate_label_arguments =
     (
       module S: ExpressionStatics,
       ~ctx: Ctx.t,
-      ~expected_labels: option(list(string))=?,
+      ~expected_labels: option(list(LabelName.t))=?,
       args: list(Exp.t),
       m: Map.t,
     )
-    : (list(option(string)), Map.t) => {
+    : (list(option(LabelName.t)), Map.t) => {
   labels_to_info_map((module S), ~ctx, ~expected_labels?, args, m);
 };
 

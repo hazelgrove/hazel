@@ -67,11 +67,11 @@ in fn("hello")|},
         int(1),
         dot(
           tuple_entries([
-            labeled("a", int(1)),
-            labeled("b", int(2)),
-            labeled("c", empty_hole()),
+            labeled(LabelName.of_literal("a"), int(1)),
+            labeled(LabelName.of_literal("b"), int(2)),
+            labeled(LabelName.of_literal("c"), empty_hole()),
           ]),
-          Label.label("a"),
+          Label.label(LabelName.of_literal("a")),
         ),
       )
     ),

@@ -10,21 +10,21 @@ module Info = StaticsBase.Info;
    label is an unknown label in the type. */
 let check_label =
     (
-      ~expected_labels: option(list(string)),
-      ~duplicate_labels: list(string),
+      ~expected_labels: option(list(LabelName.t)),
+      ~duplicate_labels: list(LabelName.t),
       l: Label.t,
     )
     : (list(Mark.t), option(Label.t)) =>
   switch (l.term) {
   | Label(name) =>
     switch (expected_labels) {
-    | Some(expected) when !List.mem(expected, name, ~equal=String.equal) => (
+    | Some(expected) when !List.mem(expected, name, ~equal=LabelName.equal) => (
         [Mark.InvalidLabel(name, expected)],
         None,
       )
     | _ =>
       let marks =
-        List.mem(duplicate_labels, name, ~equal=String.equal)
+        List.mem(duplicate_labels, name, ~equal=LabelName.equal)
           ? [Mark.DuplicateLabel(name, Label(name) |> Typ.temp)] : [];
       (marks, Some(Label.temp(Label(name))));
     }
@@ -35,7 +35,8 @@ let check_label =
   };
 
 /* Compute expected labels from an analysis type. */
-let expected_labels_of_ana = (ctx: Ctx.t, ana: Typ.t): option(list(string)) =>
+let expected_labels_of_ana =
+    (ctx: Ctx.t, ana: Typ.t): option(list(LabelName.t)) =>
   switch (MatchedTyp.head(ctx, ana).term) {
   | Prod(ts) =>
     Some(
@@ -50,7 +51,7 @@ let expected_labels_of_ana = (ctx: Ctx.t, ana: Typ.t): option(list(string)) =>
 /* Apply inferred_label to an info record and update the map if needed.
    Works for both exp and pat by taking updater functions. */
 let apply_inferred_label_exp =
-    (~inferred_label: option(string), info: Info.exp, m: Map.t)
+    (~inferred_label: option(LabelName.t), info: Info.exp, m: Map.t)
     : (Info.exp, Map.t) =>
   switch (inferred_label) {
   | Some(_) =>
@@ -64,7 +65,7 @@ let apply_inferred_label_exp =
   };
 
 let apply_inferred_label_pat =
-    (~inferred_label: option(string), info: Info.pat, m: Map.t)
+    (~inferred_label: option(LabelName.t), info: Info.pat, m: Map.t)
     : (Info.pat, Map.t) =>
   switch (inferred_label) {
   | Some(_) =>

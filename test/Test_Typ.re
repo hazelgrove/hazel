@@ -47,8 +47,11 @@ let meet_tests = (
             Builtins.ctx_init(None),
             int(),
             prod_projection(
-              prod_entries([labeled("a", int()), labeled("b", bool())]),
-              IdTagged.FreshGrammar.Label.label("a"),
+              prod_entries([
+                labeled(LabelName.of_literal("a"), int()),
+                labeled(LabelName.of_literal("b"), bool()),
+              ]),
+              IdTagged.FreshGrammar.Label.label(LabelName.of_literal("a")),
             ),
           );
         check(option(typ), "Meet product projections", Some(int()), t);
@@ -64,7 +67,7 @@ let meet_tests = (
             int(),
             prod_projection(
               unknown(Internal),
-              IdTagged.FreshGrammar.Label.label("a"),
+              IdTagged.FreshGrammar.Label.label(LabelName.of_literal("a")),
             ),
           );
         check(
@@ -84,7 +87,10 @@ let meet_tests = (
             Builtins.ctx_init(None),
             int(),
             prod_projection(
-              prod_entries([labeled("a", int()), labeled("b", bool())]),
+              prod_entries([
+                labeled(LabelName.of_literal("a"), int()),
+                labeled(LabelName.of_literal("b"), bool()),
+              ]),
               IdTagged.FreshGrammar.Label.empty_hole(),
             ),
           );
@@ -105,20 +111,20 @@ let meet_tests = (
             Builtins.ctx_init(None),
             prod_extension(
               prod_entries([
-                labeled("a", int()),
+                labeled(LabelName.of_literal("a"), int()),
                 Unlabeled(bool()),
-                labeled("b", float()),
+                labeled(LabelName.of_literal("b"), float()),
               ]),
               prod_entries([
-                labeled("c", string()),
-                labeled("b", bool()),
+                labeled(LabelName.of_literal("c"), string()),
+                labeled(LabelName.of_literal("b"), bool()),
                 Unlabeled(nat()),
               ]),
             ),
             prod_entries([
               labeled'(IdTagged.FreshGrammar.Label.empty_hole(), int()),
               Unlabeled(unknown(Internal)),
-              labeled("b", unknown(Internal)),
+              labeled(LabelName.of_literal("b"), unknown(Internal)),
               Unlabeled(unknown(Internal)),
               Unlabeled(nat()),
             ]),
@@ -128,10 +134,10 @@ let meet_tests = (
           "Meet product extensions",
           Some(
             prod_entries([
-              labeled("a", int()),
+              labeled(LabelName.of_literal("a"), int()),
               Unlabeled(bool()),
-              labeled("b", bool()),
-              labeled("c", string()),
+              labeled(LabelName.of_literal("b"), bool()),
+              labeled(LabelName.of_literal("c"), string()),
               Unlabeled(nat()),
             ]),
           ),
@@ -147,12 +153,21 @@ let meet_tests = (
           Typ.meet(
             Builtins.ctx_init(None),
             prod_extension(
-              prod_entries([labeled("a", int()), labeled("b", bool())]),
-              prod_entries([Unlabeled(string()), labeled("b", float())]),
+              prod_entries([
+                labeled(LabelName.of_literal("a"), int()),
+                labeled(LabelName.of_literal("b"), bool()),
+              ]),
+              prod_entries([
+                Unlabeled(string()),
+                labeled(LabelName.of_literal("b"), float()),
+              ]),
             ),
             prod_extension(
-              prod_entries([labeled("a", int())]),
-              prod_entries([labeled("b", float()), Unlabeled(string())]),
+              prod_entries([labeled(LabelName.of_literal("a"), int())]),
+              prod_entries([
+                labeled(LabelName.of_literal("b"), float()),
+                Unlabeled(string()),
+              ]),
             ),
           );
         check(
@@ -160,8 +175,8 @@ let meet_tests = (
           "Meet product extensions",
           Some(
             prod_entries([
-              labeled("a", int()),
-              labeled("b", float()),
+              labeled(LabelName.of_literal("a"), int()),
+              labeled(LabelName.of_literal("b"), float()),
               Unlabeled(string()),
             ]),
           ),
@@ -820,10 +835,10 @@ let recursive_def_tests = {
         TypVar.of_literal("M"),
         F.Typ.prod_entries([
           F.Typ.labeled(
-            "T",
+            LabelName.of_literal("T"),
             F.Typ.prod_projection(
               F.Typ.var(TypVar.of_literal("M")),
-              F.Label.label("T"),
+              F.Label.label(LabelName.of_literal("T")),
             ),
           ),
         ]),
@@ -832,10 +847,10 @@ let recursive_def_tests = {
             F.TPat.var(TypVar.of_literal("M")),
             F.Typ.prod_entries([
               F.Typ.labeled(
-                "T",
+                LabelName.of_literal("T"),
                 F.Typ.prod_projection(
                   F.Typ.var(TypVar.of_literal("M")),
-                  F.Label.label("T"),
+                  F.Label.label(LabelName.of_literal("T")),
                 ),
               ),
             ]),

@@ -95,7 +95,7 @@ let run_abbreviation = (~available: int, exp: Exp.t): Exp.t => {
 /* abbreviated labels use Invalid */
 let label_text = (l: TermBase.Label.t): option(string) =>
   switch (l.term) {
-  | Label(name)
+  | Label(name) => Some(LabelName.to_string(name))
   | Invalid(name) => Some(name)
   | EmptyHole
   | MultiHole(_)
@@ -190,9 +190,9 @@ let structural_tests = [
       open Exp;
       let original: Exp.t =
         tuple_entries([
-          labeled("alpha", string("aaaaaaaaaaaa")),
-          labeled("beta", string("bbbbbbbbbbbb")),
-          labeled("gamma", string("cccccccccccc")),
+          labeled(LabelName.of_literal("alpha"), string("aaaaaaaaaaaa")),
+          labeled(LabelName.of_literal("beta"), string("bbbbbbbbbbbb")),
+          labeled(LabelName.of_literal("gamma"), string("cccccccccccc")),
         ]);
       /* Budget 12: shows 1 field + annotation (1*5 + 1*2 + 3 = 10 ≤ 12).
          Greedy gives first field surplus budget. */
@@ -202,7 +202,12 @@ let structural_tests = [
         check(Alcotest.int, "element count at 12", 2, List.length(elements));
         switch (List.nth_exn(elements, 0)) {
         | Labeled(_, {term: Label(name), _}, _) =>
-          check(Alcotest.string, "first label name", "alpha", name)
+          check(
+            Alcotest.string,
+            "first label name",
+            "alpha",
+            LabelName.to_string(name),
+          )
         | Labeled(_, {term: Invalid(name), _}, _) =>
           check(
             Alcotest.bool,
@@ -232,7 +237,7 @@ let structural_tests = [
       let original: Exp.t =
         tuple_entries([
           labeled(
-            "capacity",
+            LabelName.of_literal("capacity"),
             list_lit([int(1), int(2), int(3), int(4)]),
           ),
         ]);
@@ -510,9 +515,9 @@ let module_abbreviation_tests = [
       open Exp;
       let original: Exp.t =
         tuple_entries([
-          labeled("alpha", string("aaaaaaaaaaaa")),
-          labeled("beta", string("bbbbbbbbbbbb")),
-          labeled("gamma", string("cccccccccccc")),
+          labeled(LabelName.of_literal("alpha"), string("aaaaaaaaaaaa")),
+          labeled(LabelName.of_literal("beta"), string("bbbbbbbbbbbb")),
+          labeled(LabelName.of_literal("gamma"), string("cccccccccccc")),
         ]);
       let abbreviated: Exp.t = run_abbreviation(~available=24, original);
       switch (abbreviated.term) {
@@ -544,7 +549,7 @@ let module_abbreviation_tests = [
       let original: Exp.t =
         tuple_entries([
           labeled(
-            "capacity",
+            LabelName.of_literal("capacity"),
             list_lit([int(1), int(2), int(3), int(4)]),
           ),
         ]);
@@ -676,7 +681,9 @@ let module_abbreviation_tests = [
         Exp.module_exp(
           MPat.asc(
             MPat.var("M"),
-            Typ.prod_entries([Typ.labeled("x", Typ.int())]),
+            Typ.prod_entries([
+              Typ.labeled(LabelName.of_literal("x"), Typ.int()),
+            ]),
           ),
           Exp.module_([Mod.mod_let(Pat.var("x"), Exp.int(1))]),
           Exp.var("M"),

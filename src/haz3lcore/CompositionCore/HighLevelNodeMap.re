@@ -219,8 +219,8 @@ module Namer = {
 
   let rec mk_name_from_pat = (pat: TermBase.Pat.t) => {
     switch (pat.term) {
-    | Var(name)
-    | Label(name) => name
+    | Var(name) => name
+    | Label(name) => LabelName.to_string(name)
     | Constructor(name, _) => Constructor.to_string(name)
     | Parens(pat)
     | Asc(pat, _) => mk_name_from_pat(pat)
@@ -235,7 +235,11 @@ module Namer = {
                fun
                | Grammar.Labeled(_, l, pat) =>
                  "("
-                 ++ Option.value(Label.name(l), ~default="{label}")
+                 ++ (
+                   Label.name(l)
+                   |> Option.map(~f=LabelName.to_string)
+                   |> Option.value(~default="{label}")
+                 )
                  ++ " : "
                  ++ mk_name_from_pat(pat)
                  ++ ")"

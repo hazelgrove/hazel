@@ -3114,8 +3114,11 @@ let go: ([?], [?], [?]) -> [?] =
              |>value) */
         let lvs =
           tuple_entries([
-            labeled("label", var("col")),
-            labeled("value", ap(Forward, var("value"), filtered_values)),
+            labeled(LabelName.of_literal("label"), var("col")),
+            labeled(
+              LabelName.of_literal("value"),
+              ap(Forward, var("value"), filtered_values),
+            ),
           ]);
 
         let from_lvs =
@@ -3141,7 +3144,9 @@ let go: ([?], [?], [?]) -> [?] =
               fun_(
                 Pat.var("idx"),
                 tuple_extension(
-                  tuple_entries([labeled("index", var("idx"))]),
+                  tuple_entries([
+                    labeled(LabelName.of_literal("index"), var("idx")),
+                  ]),
                   from_lvs,
                 ),
                 None,

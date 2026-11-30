@@ -1,18 +1,18 @@
 open Util;
 
 [@deriving (show({with_path: false}), sexp, yojson)]
-type label = string;
+type label = LabelName.t;
 
-let equal_label = String.equal;
+let equal_label = LabelName.equal;
 
 // This function should only be used for type checking labels
 let match_labels: (label, label) => bool =
   (label1, label2) => {
-    switch (label1, label2) {
+    switch (LabelName.to_string(label1), LabelName.to_string(label2)) {
     // Empty label is a placeholder for checking any label
     | ("", _)
     | (_, "") => true
-    | (_, _) => String.equal(label1, label2)
+    | (l1, l2) => String.equal(l1, l2)
     };
   };
 
@@ -51,8 +51,8 @@ let get_duplicate_labels_base: list(label) => list(label) =
       List.fold_left(
         ~f=
           ((dupes, seen), label) =>
-            if (List.exists(~f=l => String.equal(label, l), seen)) {
-              List.exists(~f=l => String.equal(label, l), dupes)
+            if (List.exists(~f=l => LabelName.equal(label, l), seen)) {
+              List.exists(~f=l => LabelName.equal(label, l), dupes)
                 ? (dupes, seen) : (dupes @ [label], seen);
             } else {
               (dupes, seen @ [label]);
@@ -102,7 +102,7 @@ let rec rearrange_base:
         ListUtil.find_with_rest(
           ((label, b)) =>
             Option.some_if(
-              Option.equal(String.equal, label, Some(expected_label)),
+              Option.equal(LabelName.equal, label, Some(expected_label)),
               b,
             ),
           remaining,
@@ -121,7 +121,7 @@ let rec rearrange_base:
           ListUtil.split(remaining, ((label: option(label), _)) => {
             switch (label) {
             | Some(label) =>
-              !List.mem(common_labels, label, ~equal=String.equal)
+              !List.mem(common_labels, label, ~equal=LabelName.equal)
             | None => true
             }
           });
@@ -143,7 +143,7 @@ let rec rearrange_base:
         ListUtil.split(remaining, ((label: option(label), _)) => {
           switch (label) {
           | Some(label) =>
-            !List.mem(common_labels, label, ~equal=String.equal)
+            !List.mem(common_labels, label, ~equal=LabelName.equal)
           | None => true
           }
         });
@@ -204,7 +204,7 @@ let find_label: ('a => option((label, 'a)), list('a), label) => option('a) =
       ~f=
         e => {
           switch (filt(e)) {
-          | Some((s, _)) => String.equal(s, label)
+          | Some((s, _)) => LabelName.equal(s, label)
           | None => false
           }
         },
@@ -237,7 +237,7 @@ let extension =
       ~f=
         (acc, (lab, d)) =>
           switch (lab) {
-          | Some(l) => StringMap.add(l, d, acc)
+          | Some(l) => StringMap.add(LabelName.to_string(l), d, acc)
           | None => acc
           },
       ~init=StringMap.empty,
@@ -250,7 +250,7 @@ let extension =
         ((lab, d1)) =>
           switch (lab) {
           | Some(l) =>
-            switch (StringMap.find_opt(l, e2_map)) {
+            switch (StringMap.find_opt(LabelName.to_string(l), e2_map)) {
             | Some(d2) => (Some(l), d2)
             | None => (Some(l), d1)
             }
@@ -266,7 +266,8 @@ let extension =
             | Some(l) =>
               if (List.exists(
                     ~f=
-                      ((l1, _)) => Option.equal(String.equal, l1, Some(l)),
+                      ((l1, _)) =>
+                        Option.equal(LabelName.equal, l1, Some(l)),
                     e1_entries,
                   )) {
                 None;

@@ -842,7 +842,10 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         ret(Atom(String(Token.strip_quotes(t))))
       | (F(Tok(t)), []) when Token.is_quoted_label(t) =>
         set_lexeme(t);
-        ret(LabelLit(Token.strip_quotes(~quote=Token.label_delim, t)));
+        switch (LabelName.of_token(t)) {
+        | Some(l) => ret(LabelLit(l))
+        | None => ret(hole(tm))
+        };
       | (F(Tok(t)), []) when Token.is_float(t) =>
         set_lexeme(t);
         ret(Atom(Float(float_of_string(t))));
@@ -1199,7 +1202,10 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
         ret(Atom(String(Token.strip_quotes(t))))
       | (F(Tok(t)), []) when Token.is_quoted_label(t) =>
         set_lexeme(t);
-        ret(Label(Token.strip_quotes(~quote=Token.label_delim, t)));
+        switch (LabelName.of_token(t)) {
+        | Some(l) => ret(Label(l))
+        | None => ret(hole(tm))
+        };
       | (F(Tok(t)), []) when Token.is_var(t) => ret(Var(t))
       | (F(Tok(t)), []) when Token.is_wild(t) => ret(Wild)
       | (F(Tok(t)), []) when Token.is_ctr(t) =>
@@ -1410,7 +1416,10 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
           }
         | (_, (F(Tok(t)), [])) when Token.is_quoted_label(t) =>
           set_lexeme(t);
-          Label(Token.strip_quotes(~quote=Token.label_delim, t));
+          switch (LabelName.of_token(t)) {
+          | Some(l) => Label(l)
+          | None => Unknown(Hole(Invalid(t)))
+          };
         | (_, (F(Compound(Parens)), [Typ(body)])) => Parens(body)
         | (_, (F(Compound(Parens)), [kid])) =>
           /* Cross-sort parens (see the exp case) */
@@ -1752,10 +1761,16 @@ and label_term: unsorted => TermBase.Label.term = {
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, (F(Tok(t)), []))], []) when Token.is_label_name(t) =>
-      ret(Label(t))
+      switch (LabelName.of_token(t)) {
+      | Some(l) => ret(Label(l))
+      | None => ret(Invalid(t))
+      }
     | ([(_id, (F(Tok(t)), []))], []) when Token.is_quoted_label(t) =>
       set_lexeme(t);
-      ret(Label(Token.strip_quotes(~quote=Token.label_delim, t)));
+      switch (LabelName.of_token(t)) {
+      | Some(l) => ret(Label(l))
+      | None => ret(Invalid(t))
+      };
     | ([(_id, (F(Tok(t)), []))], []) when Token.is_wild(t) =>
       ret(ExplicitNonlabel)
     | ([(_id, (F(Tok(t)), []))], []) when is_hole_label(t) =>

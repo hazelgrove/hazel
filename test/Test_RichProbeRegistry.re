@@ -21,7 +21,12 @@ let mk_table = (rows: list(list((string, Exp.t)))): Exp.t =>
     list_lit(
       List.map(rows, ~f=fields =>
         parens(
-          tuple_entries(List.map(~f=((l, v)) => labeled(l, v), fields)),
+          tuple_entries(
+            List.map(
+              ~f=((l, v)) => labeled(LabelName.of_literal(l), v),
+              fields,
+            ),
+          ),
         )
       ),
     )

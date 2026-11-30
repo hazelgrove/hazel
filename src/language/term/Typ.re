@@ -493,7 +493,8 @@ let rec unroll = (ty: t): option(t) =>
 let fast_equal = Equality.semantic.typ;
 let equal = (t1: t, t2: t): bool => Equality.syntactic.typ(t1, t2);
 
-let project_type = (tys: list(TupleEntry.t(t)), label: string): option(t) =>
+let project_type =
+    (tys: list(TupleEntry.t(t)), label: LabelName.t): option(t) =>
   LabeledTuple.find_label(get_label, tys, label)
   |> Option.map(~f=TupleEntry.value);
 
@@ -540,13 +541,13 @@ let remove_duplicate_labels =
         switch (tup_label) {
         | Some((l, _))
             when
-              List.mem(duplicate_labels, l, ~equal=String.equal)
-              && List.mem(seen_duplicates, l, ~equal=String.equal) => (
+              List.mem(duplicate_labels, l, ~equal=LabelName.equal)
+              && List.mem(seen_duplicates, l, ~equal=LabelName.equal) => (
             seen_duplicates,
             rev_deduplicated_types,
           )
         | Some((l, _))
-            when List.mem(duplicate_labels, l, ~equal=String.equal) => (
+            when List.mem(duplicate_labels, l, ~equal=LabelName.equal) => (
             [l, ...seen_duplicates],
             [
               labeled_entry(l, Unknown(Internal) |> temp),
@@ -615,7 +616,8 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
    ("x", Some(T)) and `let x` gives ("x", None), looking through Parens and
    Projector on both the item and the bound variable. Other patterns
    declare no field. */
-let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
+/* The label a signature's `let` exports, and its written type */
+let sig_let_field = (pat: Pat.t): option((LabelName.t, option(t))) => {
   let var_of = (p: Pat.t): option(Var.t) =>
     switch (Pat.strip_wrappers(p).term) {
     | Var(name) => Some(name)
@@ -635,8 +637,11 @@ let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
     | Asc(_) => None
     };
   switch (Pat.strip_wrappers(pat).term) {
-  | Var(name) => Some((name, None))
-  | Asc(p, typ) => var_of(p) |> Option.map(~f=name => (name, Some(typ)))
+  | Var(name) => LabelName.of_string(name) |> Option.map(~f=l => (l, None))
+  | Asc(p, typ) =>
+    var_of(p)
+    |> Option.bind(~f=LabelName.of_string)
+    |> Option.map(~f=l => (l, Some(typ)))
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -892,7 +897,7 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
         List.length(xs) == List.length(ys)
         && List.for_all2_exn(xs, ys, ~f=(x, y) =>
              Option.equal(
-               String.equal,
+               LabelName.equal,
                TupleEntry.label_name(x),
                TupleEntry.label_name(y),
              )
@@ -984,7 +989,8 @@ let shared_binder =
 /* The meet of two product labels; an unknown label meets any label */
 let meet_label = (l1: Label.t, l2: Label.t): option(Label.t) =>
   switch (l1.term, l2.term) {
-  | (Label(""), Label(_)) => Some(l2)
+  | (Label(n1), Label(_)) when String.is_empty(LabelName.to_string(n1)) =>
+    Some(l2)
   | (Label(n1), Label(n2)) =>
     LabeledTuple.match_labels(n1, n2) ? Some(l1) : None
   | (EmptyHole | Invalid(_) | MultiHole(_), _) => Some(l2)
@@ -1094,8 +1100,10 @@ let rec meet =
   | (Atom(_), _) => None
   | (DrvQuoteTy(d1), DrvQuoteTy(d2)) when DrvSort.equal(d1, d2) => Some(ty1)
   | (DrvQuoteTy(_), _) => None
-  | (Label(_), Label("")) => Some(ty1)
-  | (Label(""), Label(_)) => Some(ty2)
+  | (Label(_), Label(l2)) when String.is_empty(LabelName.to_string(l2)) =>
+    Some(ty1)
+  | (Label(l1), Label(_)) when String.is_empty(LabelName.to_string(l1)) =>
+    Some(ty2)
   | (Label(name1), Label(name2))
       when LabeledTuple.match_labels(name1, name2) =>
     Some(ty1)
@@ -1392,7 +1400,7 @@ let rec pretty_print = (ty: t): string =>
     pretty_print(t) ++ "." ++ pretty_print_label(label)
   | ProdExtension(t, label) =>
     pretty_print(t) ++ " + " ++ pretty_print(label)
-  | Label(name) => name
+  | Label(name) => LabelName.to_string(name)
   | Rec(tv, t) =>
     "rec " ++ pretty_print_tvar(tv) ++ " -> " ++ pretty_print(t)
   | Poly(tv, t) =>
@@ -1442,7 +1450,7 @@ and paren_pretty_print = typ =>
   }
 and pretty_print_label = (l: Label.t): string =>
   switch (l.term) {
-  | Label(name) => name
+  | Label(name) => LabelName.to_string(name)
   | ExplicitNonlabel => "_"
   | Invalid(s) => s
   | EmptyHole
@@ -1577,7 +1585,7 @@ let rec diff =
   | (Atom(_), _) => get_ids()
   | (DrvQuoteTy(d1), DrvQuoteTy(d2)) when DrvSort.equal(d1, d2) => []
   | (DrvQuoteTy(_), _) => get_ids()
-  | (Label(l1), Label(l2)) when String.equal(l1, l2) => []
+  | (Label(l1), Label(l2)) when LabelName.equal(l1, l2) => []
   | (Label(_), _) => get_ids()
   | (Var(v1), Var(v2)) when TypVar.equal(v1, v2) => []
   | (Var(name), _) =>
@@ -1631,7 +1639,7 @@ let rec diff =
               when
                 !
                   Option.equal(
-                    String.equal,
+                    LabelName.equal,
                     TupleEntry.label_name(e1),
                     TupleEntry.label_name(e2),
                   ) =>
@@ -1649,7 +1657,7 @@ let rec diff =
   | (ProdProjection(t1, l1), ProdProjection(t2, l2)) =>
     diff(~ctx?, t1, t2)
     @ (
-      Option.equal(String.equal, Label.name(l1), Label.name(l2))
+      Option.equal(LabelName.equal, Label.name(l1), Label.name(l2))
         ? [] : Label.ids(l2)
     )
   | (ProdProjection(_, _), _) => get_ids()

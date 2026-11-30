@@ -12,7 +12,7 @@ type projection =
   | ConsHead
   | ConsTail
   | ConstructorArg(string)
-  | TupleLabel(option(string))
+  | TupleLabel(option(LabelName.t))
   | Ascribed;
 
 [@deriving (show({with_path: false}), sexp, yojson)]

@@ -9,7 +9,7 @@ open Poly;
 /* TableRenderer - A reusable module for rendering interactive tables with column operations */
 
 [@deriving (show({with_path: false}), sexp, yojson)]
-type v = (list(option(string)), list(list(Exp.t))); /* (headers, rows) */
+type v = (list(option(LabelName.t)), list(list(Exp.t))); /* (headers, rows) */
 
 /* Open column menu: column index + Menu state (path + selected_idx).
  * The Menu module owns the inner state — projector code never reads it. */
@@ -64,7 +64,7 @@ let submenu = (~tooltip, label, children) =>
 let build_column_menu =
     (
       info: info,
-      h: string,
+      h: LabelName.t,
       dyn_type: option(Typ.t),
       local: action => Ui_effect.t(unit),
       parent: external_action => Ui_effect.t(unit),
@@ -232,10 +232,15 @@ let build_column_menu =
       apply([drop_column(h)])
     ),
     leaf(~tooltip="Change this column's label", "Rename", () => {
-      let new_column_name = JsUtil.prompt("New column name:", h);
+      let new_column_name =
+        JsUtil.prompt("New column name:", LabelName.to_string(h));
       switch (new_column_name) {
       | None => local(CloseMenu)
-      | Some(new_name) => apply([rename_column(h, new_name)])
+      | Some(new_name) =>
+        switch (LabelName.of_string(new_name)) {
+        | Some(new_name) => apply([rename_column(h, new_name)])
+        | None => local(CloseMenu)
+        }
       };
     }),
     leaf(~tooltip="Group rows by the values in this column", "Group By", () =>
@@ -315,7 +320,7 @@ let items_for_column =
     (
       info: info,
       exp: Exp.t,
-      headers: list(option(string)),
+      headers: list(option(LabelName.t)),
       local: action => Ui_effect.t(unit),
       parent: external_action => Ui_effect.t(unit),
       col: int,
@@ -372,7 +377,7 @@ let render =
             | Some(name) => (
                 Node.span(
                   ~attrs=[Attr.classes(["column-label"])],
-                  [Node.text(name)],
+                  [Node.text(LabelName.to_string(name))],
                 ),
                 true,
               )

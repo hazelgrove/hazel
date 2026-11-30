@@ -16,5 +16,5 @@ let table_view:
 
 /* --- Table Parsing --- */
 
-type table_data = (list(option(string)), list(list(Exp.t)));
+type table_data = (list(option(LabelName.t)), list(list(Exp.t)));
 let parse_table: Exp.t => option(table_data);

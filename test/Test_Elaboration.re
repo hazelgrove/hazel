@@ -328,10 +328,10 @@ module PlainTests = {
       Typ.(
         parens(
           prod_entries([
-            labeled("street", string()),
-            labeled("city", string()),
-            labeled("state", string()),
-            labeled("zipcode", int()),
+            labeled(LabelName.of_literal("street"), string()),
+            labeled(LabelName.of_literal("city"), string()),
+            labeled(LabelName.of_literal("state"), string()),
+            labeled(LabelName.of_literal("zipcode"), int()),
           ]),
         )
       );
@@ -358,10 +358,10 @@ module PlainTests = {
         let_(
           Pat.(asc(var("add"), typ)),
           tuple_entries([
-            labeled("street", string("123 Maple St")),
-            labeled("city", string("Ann Arbor")),
-            labeled("state", string("MI")),
-            labeled("zipcode", int(48103)),
+            labeled(LabelName.of_literal("street"), string("123 Maple St")),
+            labeled(LabelName.of_literal("city"), string("Ann Arbor")),
+            labeled(LabelName.of_literal("state"), string("MI")),
+            labeled(LabelName.of_literal("zipcode"), int(48103)),
           ]),
           var("add"),
         )
@@ -374,9 +374,16 @@ module PlainTests = {
     Exp.(
       alco_check(
         "Singleton Labeled Tuple",
-        tuple_entries([labeled("label", string("a string value"))]),
+        tuple_entries([
+          labeled(LabelName.of_literal("label"), string("a string value")),
+        ]),
         dhexp_of_uexp(
-          tuple_entries([labeled("label", string("a string value"))]),
+          tuple_entries([
+            labeled(
+              LabelName.of_literal("label"),
+              string("a string value"),
+            ),
+          ]),
         ),
       )
     );
@@ -387,9 +394,14 @@ module PlainTests = {
       Exp.(
         let_(
           Pat.(
-            asc(var("x"), Typ.(prod_entries([labeled("l", string())])))
+            asc(
+              var("x"),
+              Typ.(
+                prod_entries([labeled(LabelName.of_literal("l"), string())])
+              ),
+            )
           ),
-          tuple_entries([labeled("l", string("a"))]),
+          tuple_entries([labeled(LabelName.of_literal("l"), string("a"))]),
           var("x"),
         )
       ),
@@ -410,10 +422,10 @@ module PlainTests = {
       Typ.(
         parens(
           prod_entries([
-            labeled("a", Typ.int()),
-            labeled("b", Typ.string()),
+            labeled(LabelName.of_literal("a"), Typ.int()),
+            labeled(LabelName.of_literal("b"), Typ.string()),
             Unlabeled(float()),
-            labeled("c", Typ.bool()),
+            labeled(LabelName.of_literal("c"), Typ.bool()),
           ]),
         )
       );
@@ -425,8 +437,8 @@ module PlainTests = {
             tuple_entries([
               Unlabeled(int(1)),
               Unlabeled(float(1.0)),
-              labeled("c", bool(true)),
-              labeled("b", string("a")),
+              labeled(LabelName.of_literal("c"), bool(true)),
+              labeled(LabelName.of_literal("b"), string("a")),
             ]),
           ),
           var("val"),
@@ -439,10 +451,10 @@ module PlainTests = {
         let_(
           Pat.(asc(var("val"), typ)),
           tuple_entries([
-            labeled("a", int(1)),
-            labeled("b", string("a")),
+            labeled(LabelName.of_literal("a"), int(1)),
+            labeled(LabelName.of_literal("b"), string("a")),
             Unlabeled(float(1.0)),
-            labeled("c", bool(true)),
+            labeled(LabelName.of_literal("c"), bool(true)),
           ]),
           var("val"),
         )
@@ -531,13 +543,22 @@ module PlainTests = {
       "Singleton labeled tuple analysis adds label",
       `Quick,
       () => {
-        let typ = Typ.(parens(prod_entries([labeled("l", Typ.string())])));
+        let typ =
+          Typ.(
+            parens(
+              prod_entries([
+                labeled(LabelName.of_literal("l"), Typ.string()),
+              ]),
+            )
+          );
         alco_check(
           "Singleton labeled tuple analysis adds label",
           Exp.(
             let_(
               Pat.(asc(var("x"), typ)),
-              tuple_entries([labeled("l", string("a"))]),
+              tuple_entries([
+                labeled(LabelName.of_literal("l"), string("a")),
+              ]),
               var("x"),
             )
           ),
@@ -561,9 +582,18 @@ module PlainTests = {
         Exp.(
           let_(
             Pat.(
-              asc(var("x"), Typ.(prod_entries([labeled("a", string())])))
+              asc(
+                var("x"),
+                Typ.(
+                  prod_entries([
+                    labeled(LabelName.of_literal("a"), string()),
+                  ])
+                ),
+              )
             ),
-            tuple_entries([labeled("a", string("hello"))]),
+            tuple_entries([
+              labeled(LabelName.of_literal("a"), string("hello")),
+            ]),
             var("x"),
           )
         ),
@@ -581,10 +611,16 @@ module PlainTests = {
             Pat.(
               asc(
                 var("zip_only"),
-                Typ.(prod_entries([labeled("zip", int())])),
+                Typ.(
+                  prod_entries([
+                    labeled(LabelName.of_literal("zip"), int()),
+                  ])
+                ),
               )
             ),
-            tuple_entries([labeled("zip", int(12345))]),
+            tuple_entries([
+              labeled(LabelName.of_literal("zip"), int(12345)),
+            ]),
             var("zip_only"),
           )
         ),
@@ -614,13 +650,22 @@ module PlainTests = {
             Forward,
             fun_(
               Pat.(
-                tuple_entries([labeled("a", asc(var("x"), Typ.int()))])
+                tuple_entries([
+                  labeled(
+                    LabelName.of_literal("a"),
+                    asc(var("x"), Typ.int()),
+                  ),
+                ])
               ),
               var("x"),
-              Some(Typ.(prod_entries([labeled("a", int())]))),
+              Some(
+                Typ.(
+                  prod_entries([labeled(LabelName.of_literal("a"), int())])
+                ),
+              ),
               None,
             ),
-            tuple_entries([labeled("a", int(1))]),
+            tuple_entries([labeled(LabelName.of_literal("a"), int(1))]),
           )
         ),
         dhexp_of_uexp(parse_exp({|(fun a=(x:Int) -> x)(a=1)|})),
@@ -637,13 +682,24 @@ module PlainTests = {
             Forward,
             fun_(
               Pat.(
-                tuple_entries([labeled("a", asc(var("x"), Typ.int()))])
+                tuple_entries([
+                  labeled(
+                    LabelName.of_literal("a"),
+                    asc(var("x"), Typ.int()),
+                  ),
+                ])
               ),
               var("x"),
-              Some(Typ.(prod_entries([labeled("a", Typ.int())]))),
+              Some(
+                Typ.(
+                  prod_entries([
+                    labeled(LabelName.of_literal("a"), Typ.int()),
+                  ])
+                ),
+              ),
               None,
             ),
-            tuple_entries([labeled("a", int(1))]),
+            tuple_entries([labeled(LabelName.of_literal("a"), int(1))]),
           )
         ),
         dhexp_of_uexp(parse_exp({|(fun a=(x:Int) -> x)(1)|})),
@@ -659,13 +715,23 @@ module PlainTests = {
                 var("x"),
                 Typ.(
                   prod_entries([
-                    labeled("b", prod_entries([labeled("c", string())])),
+                    labeled(
+                      LabelName.of_literal("b"),
+                      prod_entries([
+                        labeled(LabelName.of_literal("c"), string()),
+                      ]),
+                    ),
                   ])
                 ),
               )
             ),
             tuple_entries([
-              labeled("b", tuple_entries([labeled("c", string(""))])),
+              labeled(
+                LabelName.of_literal("b"),
+                tuple_entries([
+                  labeled(LabelName.of_literal("c"), string("")),
+                ]),
+              ),
             ]),
             var("x"),
           )
@@ -683,12 +749,22 @@ module PlainTests = {
           ap(
             Forward,
             fun_(
-              Pat.(tuple_entries([labeled("a", var("x"))])),
+              Pat.(
+                tuple_entries([
+                  labeled(LabelName.of_literal("a"), var("x")),
+                ])
+              ),
               var("x"),
-              Some(Typ.(prod_entries([labeled("a", unknown(Internal))]))),
+              Some(
+                Typ.(
+                  prod_entries([
+                    labeled(LabelName.of_literal("a"), unknown(Internal)),
+                  ])
+                ),
+              ),
               None,
             ),
-            tuple_entries([labeled("a", int(1))]),
+            tuple_entries([labeled(LabelName.of_literal("a"), int(1))]),
           )
         ),
         DHExp.strip_ascriptions(
@@ -702,7 +778,7 @@ module PlainTests = {
         Exp.(
           let_(
             Pat.var("x"),
-            tuple_entries([labeled("a", int(1))]),
+            tuple_entries([labeled(LabelName.of_literal("a"), int(1))]),
             var("x"),
           )
         ),
@@ -751,7 +827,7 @@ in 1|},
           let_(
             Pat.var("x"),
             int(1),
-            tuple_entries([labeled("x", var("x"))]),
+            tuple_entries([labeled(LabelName.of_literal("x"), var("x"))]),
           )
         ),
         dhexp_of_uexp(parse_exp({|{ let x = 1 }|})),
@@ -769,8 +845,8 @@ in 1|},
               Pat.var("y"),
               bool(true),
               tuple_entries([
-                labeled("x", var("x")),
-                labeled("y", var("y")),
+                labeled(LabelName.of_literal("x"), var("x")),
+                labeled(LabelName.of_literal("y"), var("y")),
               ]),
             ),
           )

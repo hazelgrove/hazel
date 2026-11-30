@@ -1100,12 +1100,12 @@ in ?|},
             IdTagged.FreshGrammar.Pat.(
               tuple_entries([
                 labeled(
-                  "x",
+                  LabelName.of_literal("x"),
                   constructor(Constructor.of_literal("D"), None),
                 ),
-                labeled("y", wild()),
+                labeled(LabelName.of_literal("y"), wild()),
                 labeled(
-                  "z",
+                  LabelName.of_literal("z"),
                   constructor(Constructor.of_literal("A"), None),
                 ),
               ])
@@ -1141,15 +1141,15 @@ in ?|},
             IdTagged.FreshGrammar.Pat.(
               tuple_entries([
                 labeled(
-                  "x",
+                  LabelName.of_literal("x"),
                   constructor(Constructor.of_literal("A"), None),
                 ),
                 labeled(
-                  "y",
+                  LabelName.of_literal("y"),
                   constructor(Constructor.of_literal("E"), None),
                 ),
                 labeled(
-                  "z",
+                  LabelName.of_literal("z"),
                   constructor(Constructor.of_literal("B"), None),
                 ),
               ])
@@ -1203,8 +1203,16 @@ let labeled_tuple_additional_error = {
                           Unlabeled(list_lit([])),
                           labeled(
                             ~ann=tuple_ann,
-                            ~label_ann=Some(Marks([InvalidLabel("a", [])])),
-                            "a",
+                            ~label_ann=
+                              Some(
+                                Marks([
+                                  InvalidLabel(
+                                    LabelName.of_literal("a"),
+                                    [],
+                                  ),
+                                ]),
+                              ),
+                            LabelName.of_literal("a"),
                             empty_hole(),
                           ),
                         ],

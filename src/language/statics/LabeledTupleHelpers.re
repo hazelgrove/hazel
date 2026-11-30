@@ -11,7 +11,7 @@ let rec align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t =>
       switch (Typ.match_tup_label(expected_entry)) {
       | Some((label, inner_ty)) =>
         switch (TupleEntry.label_name(entry)) {
-        | Some(label') when String.equal(label, label') =>
+        | Some(label') when LabelName.equal(label, label') =>
           TupleEntry.map(align_exp(ctx, inner_ty), entry)
         | _ =>
           TupleEntry.labeled(
@@ -72,7 +72,7 @@ let rec is_aligned_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): bool =>
            switch (Typ.match_tup_label(expected_entry)) {
            | Some((label, inner_ty)) =>
              switch (TupleEntry.label_name(entry)) {
-             | Some(label') when String.equal(label, label') =>
+             | Some(label') when LabelName.equal(label, label') =>
                is_aligned_exp(ctx, inner_ty, TupleEntry.value(entry))
              | _ => false
              }
@@ -103,7 +103,7 @@ let derive_label_inference_info = (original_labels, new_labels) => {
             List.mem(
               List.filter_map(~f=Fn.id, original_labels),
               l,
-              ~equal=String.equal,
+              ~equal=LabelName.equal,
             ),
       List.filter_map(~f=Fn.id, new_labels),
     );
@@ -112,9 +112,9 @@ let derive_label_inference_info = (original_labels, new_labels) => {
       List.equal(
         (a, b) => {
           switch (a, b) {
-          | (Some(a), Some(b)) => String.equal(a, b)
+          | (Some(a), Some(b)) => LabelName.equal(a, b)
           | (Some(a), None) =>
-            List.mem(introduced_labels, a, ~equal=String.equal)
+            List.mem(introduced_labels, a, ~equal=LabelName.equal)
           | (None, Some(_)) => false
           | (None, None) => true
           }

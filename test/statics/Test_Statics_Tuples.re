@@ -10,11 +10,11 @@ module TupleExtension = {
       {|(a=0, 1, b=2) ... (a=1, 3, c=4)|},
       Some(
         prod_entries([
-          labeled("a", int()),
+          labeled(LabelName.of_literal("a"), int()),
           Unlabeled(int()),
-          labeled("b", int()),
+          labeled(LabelName.of_literal("b"), int()),
           Unlabeled(int()),
-          labeled("c", int()),
+          labeled(LabelName.of_literal("c"), int()),
         ]),
       ),
     ),
@@ -28,11 +28,11 @@ module TupleExtension = {
         p ... d|},
       Some(
         prod_entries([
-          labeled("name", string()),
-          labeled("age", int()),
-          labeled("year", int()),
-          labeled("month", int()),
-          labeled("day", int()),
+          labeled(LabelName.of_literal("name"), string()),
+          labeled(LabelName.of_literal("age"), int()),
+          labeled(LabelName.of_literal("year"), int()),
+          labeled(LabelName.of_literal("month"), int()),
+          labeled(LabelName.of_literal("day"), int()),
         ]),
       ),
     ),
@@ -86,8 +86,11 @@ module ProductProjection = {
       {|type T = (a=Int, String) in 1 : T.a |},
       Some(
         prod_projection(
-          prod_entries([labeled("a", int()), Unlabeled(string())]),
-          Label.label("a"),
+          prod_entries([
+            labeled(LabelName.of_literal("a"), int()),
+            Unlabeled(string()),
+          ]),
+          Label.label(LabelName.of_literal("a")),
         ),
       ),
     ),
@@ -96,8 +99,11 @@ module ProductProjection = {
         {|type T = (a=Int, String) in "" : T.a |},
         Typ.(
           prod_projection(
-            prod_entries([labeled("a", int()), Unlabeled(string())]),
-            Label.label("a"),
+            prod_entries([
+              labeled(LabelName.of_literal("a"), int()),
+              Unlabeled(string()),
+            ]),
+            Label.label(LabelName.of_literal("a")),
           )
         ),
         FIError.(
@@ -105,7 +111,10 @@ module ProductProjection = {
             ty_alias(
               TPat.var(TypVar.of_literal("T")),
               Typ.(
-                prod_entries([labeled("a", int()), Unlabeled(string())])
+                prod_entries([
+                  labeled(LabelName.of_literal("a"), int()),
+                  Unlabeled(string()),
+                ])
               ),
               asc(
                 string(
@@ -117,7 +126,7 @@ module ProductProjection = {
                             ana:
                               prod_projection(
                                 var(TypVar.of_literal("T")),
-                                FTemp.Label.label("a"),
+                                FTemp.Label.label(LabelName.of_literal("a")),
                               ),
                             syn: string(),
                           }),
@@ -129,7 +138,7 @@ module ProductProjection = {
                 Typ.(
                   prod_projection(
                     var(TypVar.of_literal("T")),
-                    Label.label("a"),
+                    Label.label(LabelName.of_literal("a")),
                   )
                 ),
               ),
@@ -143,14 +152,20 @@ module ProductProjection = {
         annotated_tree_test(
           {|type T = (a=Int, String) in 1 : T.b |},
           prod_projection(
-            prod_entries([labeled("a", int()), Unlabeled(string())]),
-            IdTagged.FreshGrammar.Label.label("b"),
+            prod_entries([
+              labeled(LabelName.of_literal("a"), int()),
+              Unlabeled(string()),
+            ]),
+            IdTagged.FreshGrammar.Label.label(LabelName.of_literal("b")),
           ),
           FIError.Exp.(
             ty_alias(
               TPat.var(TypVar.of_literal("T")),
               Typ.(
-                prod_entries([labeled("a", int()), Unlabeled(string())])
+                prod_entries([
+                  labeled(LabelName.of_literal("a"), int()),
+                  Unlabeled(string()),
+                ])
               ),
               asc(
                 int(1),
@@ -158,8 +173,16 @@ module ProductProjection = {
                   prod_projection(
                     var(TypVar.of_literal("T")),
                     Label.label(
-                      ~ann=Some(Marks([Mark.InvalidLabel("b", ["a"])])),
-                      "b",
+                      ~ann=
+                        Some(
+                          Marks([
+                            Mark.InvalidLabel(
+                              LabelName.of_literal("b"),
+                              [LabelName.of_literal("a")],
+                            ),
+                          ]),
+                        ),
+                      LabelName.of_literal("b"),
                     ),
                   )
                 ),
@@ -278,7 +301,10 @@ let tests = (
       () => {
       annotated_tree_test(
         "let x = (1, 2) in let y : (a=Int, b=Int) = x in y",
-        Typ.prod_entries([labeled("a", int()), labeled("b", int())]),
+        Typ.prod_entries([
+          labeled(LabelName.of_literal("a"), int()),
+          labeled(LabelName.of_literal("b"), int()),
+        ]),
         FIError.(
           Exp.(
             let_(
@@ -291,8 +317,8 @@ let tests = (
                     Typ.(
                       parens(
                         prod_entries([
-                          labeled("a", int()),
-                          labeled("b", int()),
+                          labeled(LabelName.of_literal("a"), int()),
+                          labeled(LabelName.of_literal("b"), int()),
                         ]),
                       )
                     ),
@@ -307,8 +333,8 @@ let tests = (
                             ana:
                               parens(
                                 prod_entries([
-                                  labeled("a", int()),
-                                  labeled("b", int()),
+                                  labeled(LabelName.of_literal("a"), int()),
+                                  labeled(LabelName.of_literal("b"), int()),
                                 ]),
                               ),
                             syn: prod([int(), int()]),
@@ -328,12 +354,12 @@ let tests = (
     fully_consistent_typecheck(
       "Assigning labeled tuple to variable",
       "let x = (l=32) in let y : (l=Int) = x in y",
-      Some(prod_entries([labeled("l", int())])),
+      Some(prod_entries([labeled(LabelName.of_literal("l"), int())])),
     ),
     fully_consistent_typecheck(
       "Singleton Labeled Tuple ascription in let",
       "let x : (l=String) = (\"a\") in x",
-      Some(prod_entries([labeled("l", string())])),
+      Some(prod_entries([labeled(LabelName.of_literal("l"), string())])),
     ),
     test_case(
       "Singleton Labeled Tuple ascription in let with wrong type should fail",
@@ -341,14 +367,20 @@ let tests = (
       () => {
       annotated_tree_test(
         "let x : (l=String) = 1 in x",
-        prod_entries([labeled("l", string())]),
+        prod_entries([labeled(LabelName.of_literal("l"), string())]),
         FIError.(
           Exp.(
             let_(
               Pat.(
                 asc(
                   var("x"),
-                  Typ.(parens(prod_entries([labeled("l", string())]))),
+                  Typ.(
+                    parens(
+                      prod_entries([
+                        labeled(LabelName.of_literal("l"), string()),
+                      ]),
+                    )
+                  ),
                 )
               ),
               int(
@@ -374,18 +406,26 @@ let tests = (
     fully_consistent_typecheck(
       "Singleton Labeled Tuple with specified label",
       "let x : (l=String) = (l=\"a\") in x",
-      Some(prod_entries([labeled("l", string())])),
+      Some(prod_entries([labeled(LabelName.of_literal("l"), string())])),
     ),
     fully_consistent_typecheck(
       "Labeled tuple with multiple labels",
       {|(l=32, l2="")|},
-      Some(prod_entries([labeled("l", int()), labeled("l2", string())])),
+      Some(
+        prod_entries([
+          labeled(LabelName.of_literal("l"), int()),
+          labeled(LabelName.of_literal("l2"), string()),
+        ]),
+      ),
     ),
     fully_consistent_typecheck(
       "Let statement that adds labels during elaboration",
       {|let x : (name=String, age=Int)= ("Bob", 20) in x|},
       Some(
-        prod_entries([labeled("name", string()), labeled("age", int())]),
+        prod_entries([
+          labeled(LabelName.of_literal("name"), string()),
+          labeled(LabelName.of_literal("age"), int()),
+        ]),
       ),
     ),
     fully_consistent_typecheck(
@@ -393,7 +433,12 @@ let tests = (
       {|let y : (l=(l=Int)) = (l=1) in y|},
       Some(
         prod_entries([
-          labeled("l", parens(prod_entries([labeled("l", int())]))),
+          labeled(
+            LabelName.of_literal("l"),
+            parens(
+              prod_entries([labeled(LabelName.of_literal("l"), int())]),
+            ),
+          ),
         ]),
       ),
     ),
@@ -405,14 +450,21 @@ let tests = (
     fully_consistent_typecheck(
       "Singleton labeled argument let with unknown type",
       {|let x : (a=?) = (a=1) in x|},
-      Some(prod_entries([labeled("a", unknown(Hole(EmptyHole)))])),
+      Some(
+        prod_entries([
+          labeled(LabelName.of_literal("a"), unknown(Hole(EmptyHole))),
+        ]),
+      ),
     ),
     fully_consistent_typecheck(
       "nested different singleton labeled arguments",
       {|let x : (b=c=String) = b="" in x|},
       Some(
         prod_entries([
-          labeled("b", prod_entries([labeled("c", string())])),
+          labeled(
+            LabelName.of_literal("b"),
+            prod_entries([labeled(LabelName.of_literal("c"), string())]),
+          ),
         ]),
       ),
     ),
@@ -422,11 +474,16 @@ let tests = (
       Some(
         prod_entries([
           labeled(
-            "a",
+            LabelName.of_literal("a"),
             prod_entries([
               labeled(
-                "b",
-                prod_entries([labeled("c", unknown(Hole(EmptyHole)))]),
+                LabelName.of_literal("b"),
+                prod_entries([
+                  labeled(
+                    LabelName.of_literal("c"),
+                    unknown(Hole(EmptyHole)),
+                  ),
+                ]),
               ),
             ]),
           ),
@@ -452,8 +509,8 @@ let tests = (
       annotated_tree_test(
         {|(1, 1.2, z="hello") : (a=Int, b=Float, String)|},
         prod_entries([
-          labeled("a", int()),
-          labeled("b", float()),
+          labeled(LabelName.of_literal("a"), int()),
+          labeled(LabelName.of_literal("b"), float()),
           Unlabeled(string()),
         ]),
         FIError.(
@@ -465,8 +522,18 @@ let tests = (
                   Unlabeled(float(1.2)),
                   labeled(
                     ~label_ann=
-                      Some(Marks([InvalidLabel("z", ["a", "b"])])),
-                    "z",
+                      Some(
+                        Marks([
+                          InvalidLabel(
+                            LabelName.of_literal("z"),
+                            [
+                              LabelName.of_literal("a"),
+                              LabelName.of_literal("b"),
+                            ],
+                          ),
+                        ]),
+                      ),
+                    LabelName.of_literal("z"),
                     string("hello"),
                   ),
                 ]),
@@ -474,8 +541,8 @@ let tests = (
               Typ.(
                 parens(
                   prod_entries([
-                    labeled("a", int()),
-                    labeled("b", float()),
+                    labeled(LabelName.of_literal("a"), int()),
+                    labeled(LabelName.of_literal("b"), float()),
                     Unlabeled(string()),
                   ]),
                 )
@@ -490,16 +557,33 @@ let tests = (
       `Quick,
       () => {
         let label_error: option(issue) =
-          Some(Marks([DuplicateLabel("a", FTemp.Typ.label("a"))]));
+          Some(
+            Marks([
+              DuplicateLabel(
+                LabelName.of_literal("a"),
+                FTemp.Typ.label(LabelName.of_literal("a")),
+              ),
+            ]),
+          );
         annotated_tree_test(
           {|(a="hello", a=3)|},
-          prod_entries([labeled("a", unknown(Internal))]),
+          prod_entries([
+            labeled(LabelName.of_literal("a"), unknown(Internal)),
+          ]),
           FIError.(
             Exp.(
               parens(
                 tuple_entries([
-                  labeled(~label_ann=label_error, "a", string("hello")),
-                  labeled(~label_ann=label_error, "a", int(3)),
+                  labeled(
+                    ~label_ann=label_error,
+                    LabelName.of_literal("a"),
+                    string("hello"),
+                  ),
+                  labeled(
+                    ~label_ann=label_error,
+                    LabelName.of_literal("a"),
+                    int(3),
+                  ),
                 ]),
               )
             )
@@ -556,7 +640,7 @@ let tests = (
         {|(1="hello", a=3)|},
         prod_entries([
           labeled'(IdTagged.FreshGrammar.Label.empty_hole(), string()),
-          labeled("a", int()),
+          labeled(LabelName.of_literal("a"), int()),
         ]),
         FIError.(
           Exp.(
@@ -569,7 +653,7 @@ let tests = (
                   ),
                   string("hello"),
                 ),
-                labeled("a", int(3)),
+                labeled(LabelName.of_literal("a"), int(3)),
               ]),
             )
           )
@@ -593,7 +677,7 @@ let tests = (
                     parens(
                       prod_entries([
                         Unlabeled(int()),
-                        labeled("a", string()),
+                        labeled(LabelName.of_literal("a"), string()),
                       ]),
                     )
                   ),
@@ -602,11 +686,19 @@ let tests = (
               parens(
                 tuple_entries([
                   labeled(
-                    ~label_ann=Some(Marks([InvalidLabel("c", ["a"])])),
-                    "c",
+                    ~label_ann=
+                      Some(
+                        Marks([
+                          InvalidLabel(
+                            LabelName.of_literal("c"),
+                            [LabelName.of_literal("a")],
+                          ),
+                        ]),
+                      ),
+                    LabelName.of_literal("c"),
                     int(1),
                   ),
-                  labeled("a", string("hello")),
+                  labeled(LabelName.of_literal("a"), string("hello")),
                 ]),
               ),
               bool(true),
@@ -627,7 +719,10 @@ let tests = (
                 ana: FTemp.Typ.int(),
                 syn:
                   FTemp.Typ.(
-                    prod_entries([labeled("a", int()), labeled("b", int())])
+                    prod_entries([
+                      labeled(LabelName.of_literal("a"), int()),
+                      labeled(LabelName.of_literal("b"), int()),
+                    ])
                   ),
               }),
             ]),
@@ -643,8 +738,16 @@ let tests = (
                   tuple_entries(
                     ~ann=tuple_ann,
                     [
-                      labeled(~ann=tuple_ann, "a", int(1)),
-                      labeled(~ann=tuple_ann, "b", int(2)),
+                      labeled(
+                        ~ann=tuple_ann,
+                        LabelName.of_literal("a"),
+                        int(1),
+                      ),
+                      labeled(
+                        ~ann=tuple_ann,
+                        LabelName.of_literal("b"),
+                        int(2),
+                      ),
                     ],
                   ),
                 ),
@@ -708,7 +811,13 @@ let tests = (
         unknown(Internal),
         FIError.(
           Exp.(
-            label_lit(~ann=Some(Marks([UnexpectedLabelSort("a")])), "a")
+            label_lit(
+              ~ann=
+                Some(
+                  Marks([UnexpectedLabelSort(LabelName.of_literal("a"))]),
+                ),
+              LabelName.of_literal("a"),
+            )
           )
         ),
       )
@@ -720,7 +829,13 @@ let tests = (
         FIError.(
           Exp.(
             let_(
-              Pat.label(~ann=Some(Marks([UnexpectedLabelSort("a")])), "a"),
+              Pat.label(
+                ~ann=
+                  Some(
+                    Marks([UnexpectedLabelSort(LabelName.of_literal("a"))]),
+                  ),
+                LabelName.of_literal("a"),
+              ),
               int(1),
               int(2),
             )
@@ -743,10 +858,22 @@ let tests = (
       `Quick,
       () => {
         let duplicate_a_label_exp_ann: option(issue) =
-          Some(Marks([DuplicateLabel("a", FTemp.Typ.label("a"))]));
+          Some(
+            Marks([
+              DuplicateLabel(
+                LabelName.of_literal("a"),
+                FTemp.Typ.label(LabelName.of_literal("a")),
+              ),
+            ]),
+          );
         annotated_tree_test(
           {|((a=1,a=2), 3)|},
-          prod([prod_entries([labeled("a", unknown(Internal))]), int()]),
+          prod([
+            prod_entries([
+              labeled(LabelName.of_literal("a"), unknown(Internal)),
+            ]),
+            int(),
+          ]),
           FIError.(
             Exp.(
               tuple([
@@ -754,12 +881,12 @@ let tests = (
                   tuple_entries([
                     labeled(
                       ~label_ann=duplicate_a_label_exp_ann,
-                      "a",
+                      LabelName.of_literal("a"),
                       int(1),
                     ),
                     labeled(
                       ~label_ann=duplicate_a_label_exp_ann,
-                      "a",
+                      LabelName.of_literal("a"),
                       int(2),
                     ),
                   ]),
@@ -776,10 +903,22 @@ let tests = (
       `Quick,
       () => {
         let duplicate_a_label_pat_ann: option(issue) =
-          Some(Marks([DuplicateLabel("a", FTemp.Typ.label("a"))]));
+          Some(
+            Marks([
+              DuplicateLabel(
+                LabelName.of_literal("a"),
+                FTemp.Typ.label(LabelName.of_literal("a")),
+              ),
+            ]),
+          );
         annotated_tree_test(
           {|fun (a=a, a=b) -> 1|},
-          arrow(prod_entries([labeled("a", unknown(Internal))]), int()),
+          arrow(
+            prod_entries([
+              labeled(LabelName.of_literal("a"), unknown(Internal)),
+            ]),
+            int(),
+          ),
           FIError.(
             Exp.(
               fun_(
@@ -788,7 +927,7 @@ let tests = (
                     tuple_entries([
                       labeled(
                         ~label_ann=duplicate_a_label_pat_ann,
-                        "a",
+                        LabelName.of_literal("a"),
                         var(
                           ~ann=Some(Warnings([Pat(UnusedVar("a"))])),
                           "a",
@@ -796,7 +935,7 @@ let tests = (
                       ),
                       labeled(
                         ~label_ann=duplicate_a_label_pat_ann,
-                        "a",
+                        LabelName.of_literal("a"),
                         var(
                           ~ann=Some(Warnings([Pat(UnusedVar("b"))])),
                           "b",
@@ -819,18 +958,38 @@ let tests = (
       `Quick,
       () => {
         let duplicate_a: option(issue) =
-          Some(Marks([DuplicateLabel("a", FTemp.Typ.label("a"))]));
+          Some(
+            Marks([
+              DuplicateLabel(
+                LabelName.of_literal("a"),
+                FTemp.Typ.label(LabelName.of_literal("a")),
+              ),
+            ]),
+          );
         annotated_tree_test(
           "(a=?) : (a=Int, a=String)",
-          Typ.prod_entries([labeled("a", int()), labeled("a", string())]),
+          Typ.prod_entries([
+            labeled(LabelName.of_literal("a"), int()),
+            labeled(LabelName.of_literal("a"), string()),
+          ]),
           FIError.(
             Exp.(
               asc(
-                tuple_entries([labeled("a", empty_hole())]),
+                tuple_entries([
+                  labeled(LabelName.of_literal("a"), empty_hole()),
+                ]),
                 Typ.(
                   prod_entries([
-                    labeled(~label_ann=duplicate_a, "a", int()),
-                    labeled(~label_ann=duplicate_a, "a", string()),
+                    labeled(
+                      ~label_ann=duplicate_a,
+                      LabelName.of_literal("a"),
+                      int(),
+                    ),
+                    labeled(
+                      ~label_ann=duplicate_a,
+                      LabelName.of_literal("a"),
+                      string(),
+                    ),
                   ])
                 ),
               )
@@ -844,12 +1003,19 @@ let tests = (
       `Quick,
       () => {
         let duplicate_a: option(issue) =
-          Some(Marks([DuplicateLabel("a", FTemp.Typ.label("a"))]));
+          Some(
+            Marks([
+              DuplicateLabel(
+                LabelName.of_literal("a"),
+                FTemp.Typ.label(LabelName.of_literal("a")),
+              ),
+            ]),
+          );
         annotated_tree_test(
           "? : (a=Int, a=String, Float)",
           Typ.prod_entries([
-            labeled("a", int()),
-            labeled("a", string()),
+            labeled(LabelName.of_literal("a"), int()),
+            labeled(LabelName.of_literal("a"), string()),
             Unlabeled(float()),
           ]),
           FIError.(
@@ -858,8 +1024,16 @@ let tests = (
                 empty_hole(),
                 Typ.(
                   prod_entries([
-                    labeled(~label_ann=duplicate_a, "a", int()),
-                    labeled(~label_ann=duplicate_a, "a", string()),
+                    labeled(
+                      ~label_ann=duplicate_a,
+                      LabelName.of_literal("a"),
+                      int(),
+                    ),
+                    labeled(
+                      ~label_ann=duplicate_a,
+                      LabelName.of_literal("a"),
+                      string(),
+                    ),
                     Unlabeled(float()),
                   ])
                 ),

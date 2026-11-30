@@ -35,7 +35,12 @@ let mk_table = (rows: list(list((string, Exp.t)))): Exp.t =>
     list_lit(
       List.map(rows, ~f=fields =>
         parens(
-          tuple_entries(List.map(~f=((l, v)) => labeled(l, v), fields)),
+          tuple_entries(
+            List.map(
+              ~f=((l, v)) => labeled(LabelName.of_literal(l), v),
+              fields,
+            ),
+          ),
         )
       ),
     )
@@ -61,7 +66,7 @@ let parse_table_tests = {
             list(option(string)),
             "headers",
             [Some("x"), Some("y")],
-            headers,
+            List.map(~f=Option.map(~f=LabelName.to_string), headers),
           );
           check(int, "row count", 2, List.length(rows));
           check(
@@ -135,7 +140,7 @@ let parse_table_tests = {
             list(option(string)),
             "headers",
             [Some("name"), Some("age")],
-            headers,
+            List.map(~f=Option.map(~f=LabelName.to_string), headers),
           );
           check(int, "row count", 1, List.length(rows));
         | None => fail("Expected Some table data")
@@ -150,13 +155,18 @@ let parse_table_tests = {
 let transform_tests = [
   test_case("drop_column", `Quick, () =>
     assert_transforms(
-      [TableTransforms.drop_column("col")],
+      [TableTransforms.drop_column(LabelName.of_literal("col"))],
       {|table |> map(_, omit_labels(_, `col`))|},
     )
   ),
   test_case("rename_column", `Quick, () =>
     assert_transforms(
-      [TableTransforms.rename_column("old_col", "new_col")],
+      [
+        TableTransforms.rename_column(
+          LabelName.of_literal("old_col"),
+          LabelName.of_literal("new_col"),
+        ),
+      ],
       {|table |> map(_, fun r -> (omit_labels(r, `old_col`)) ... (new_col=r.old_col))|},
     )
   ),
@@ -168,31 +178,41 @@ let transform_tests = [
   ),
   test_case("convert_column", `Quick, () =>
     assert_transforms(
-      [TableTransforms.convert_column("price", "string_of_int")],
+      [
+        TableTransforms.convert_column(
+          LabelName.of_literal("price"),
+          "string_of_int",
+        ),
+      ],
       {|table |> map(_, fun r -> r ... (price=string_of_int(r.price)))|},
     )
   ),
   test_case("clear_column", `Quick, () =>
     assert_transforms(
-      [TableTransforms.clear_column("col")],
+      [TableTransforms.clear_column(LabelName.of_literal("col"))],
       {|table |> map(_, fun r -> r ... (col=?))|},
     )
   ),
   test_case("noop_column", `Quick, () =>
     assert_transforms(
-      [TableTransforms.noop_column("col")],
+      [TableTransforms.noop_column(LabelName.of_literal("col"))],
       {|table |> map(_, fun r -> r ... (col=r.col))|},
     )
   ),
   test_case("group_by_column", `Quick, () =>
     assert_transforms(
-      [TableTransforms.group_by_column("category")],
+      [TableTransforms.group_by_column(LabelName.of_literal("category"))],
       {|table |> group_on_key(_, fun row -> row.category)|},
     )
   ),
   test_case("filter_by_column (equals)", `Quick, () =>
     assert_transforms(
-      [TableTransforms.filter_by_column(Poly(Equals), "score")],
+      [
+        TableTransforms.filter_by_column(
+          Poly(Equals),
+          LabelName.of_literal("score"),
+        ),
+      ],
       {|table |> filter(_, fun row -> row.score == ?)|},
     )
   ),
@@ -204,19 +224,23 @@ let transform_tests = [
   ),
   test_case("string_match_filter", `Quick, () =>
     assert_transforms(
-      [TableTransforms.string_match_filter("name")],
+      [TableTransforms.string_match_filter(LabelName.of_literal("name"))],
       {|table |> filter(_, fun row -> string_match(?, row.name))|},
     )
   ),
   test_case("drop_nones_column", `Quick, () =>
     assert_transforms(
-      [TableTransforms.drop_nones_column("optional_col")],
+      [
+        TableTransforms.drop_nones_column(
+          LabelName.of_literal("optional_col"),
+        ),
+      ],
       {|table |> filter_map(_, fun row -> option_map(row.optional_col, fun v -> row ... (optional_col=v)))|},
     )
   ),
   test_case("provide_default_column", `Quick, () =>
     assert_transforms(
-      [TableTransforms.provide_default_column("opt")],
+      [TableTransforms.provide_default_column(LabelName.of_literal("opt"))],
       {|table |> map(_, fun row -> row ... (opt=case row.opt | None => ?| Some(v) => v end))|},
     )
   ),
@@ -230,7 +254,13 @@ let sort_tests = [
     `Quick,
     () => {
       let int_ty = Typ.fresh(Atom(Int));
-      switch (TableTransforms.sort_column(Some(int_ty), "age", false)) {
+      switch (
+        TableTransforms.sort_column(
+          Some(int_ty),
+          LabelName.of_literal("age"),
+          false,
+        )
+      ) {
       | Some(transforms) =>
         assert_transforms(
           transforms,
@@ -245,7 +275,13 @@ let sort_tests = [
     `Quick,
     () => {
       let int_ty = Typ.fresh(Atom(Int));
-      switch (TableTransforms.sort_column(Some(int_ty), "age", true)) {
+      switch (
+        TableTransforms.sort_column(
+          Some(int_ty),
+          LabelName.of_literal("age"),
+          true,
+        )
+      ) {
       | Some(transforms) =>
         assert_transforms(
           transforms,
@@ -260,7 +296,13 @@ let sort_tests = [
     `Quick,
     () => {
       let float_ty = Typ.fresh(Atom(Float));
-      switch (TableTransforms.sort_column(Some(float_ty), "price", false)) {
+      switch (
+        TableTransforms.sort_column(
+          Some(float_ty),
+          LabelName.of_literal("price"),
+          false,
+        )
+      ) {
       | Some(transforms) =>
         assert_transforms(
           transforms,
@@ -280,7 +322,11 @@ let sort_tests = [
         "no sort for Bool",
         true,
         Option.is_none(
-          TableTransforms.sort_column(Some(bool_ty), "flag", false),
+          TableTransforms.sort_column(
+            Some(bool_ty),
+            LabelName.of_literal("flag"),
+            false,
+          ),
         ),
       );
     },
@@ -290,7 +336,13 @@ let sort_tests = [
       bool,
       "no sort without type",
       true,
-      Option.is_none(TableTransforms.sort_column(None, "col", false)),
+      Option.is_none(
+        TableTransforms.sort_column(
+          None,
+          LabelName.of_literal("col"),
+          false,
+        ),
+      ),
     )
   ),
 ];
@@ -299,7 +351,14 @@ let sort_tests = [
 
 let mk_list_ty = (cols: list((string, Typ.t))) =>
   IdTagged.FreshGrammar.Typ.(
-    list(prod_entries(List.map(~f=((l, t)) => labeled(l, t), cols)))
+    list(
+      prod_entries(
+        List.map(
+          ~f=((l, t)) => labeled(LabelName.of_literal(l), t),
+          cols,
+        ),
+      ),
+    )
   );
 
 let type_utility_tests = {
@@ -310,7 +369,12 @@ let type_utility_tests = {
       `Quick,
       () => {
         let ty = mk_list_ty([("x", T.int()), ("y", T.float())]);
-        switch (TableTransforms.get_column_type_from_ty(ty, "y")) {
+        switch (
+          TableTransforms.get_column_type_from_ty(
+            ty,
+            LabelName.of_literal("y"),
+          )
+        ) {
         | Some(col_ty) =>
           check(
             bool,
@@ -334,7 +398,12 @@ let type_utility_tests = {
           bool,
           "missing col",
           true,
-          Option.is_none(TableTransforms.get_column_type_from_ty(ty, "z")),
+          Option.is_none(
+            TableTransforms.get_column_type_from_ty(
+              ty,
+              LabelName.of_literal("z"),
+            ),
+          ),
         );
       },
     ),
@@ -347,7 +416,12 @@ let type_utility_tests = {
           bool,
           "non-list",
           true,
-          Option.is_none(TableTransforms.get_column_type_from_ty(ty, "x")),
+          Option.is_none(
+            TableTransforms.get_column_type_from_ty(
+              ty,
+              LabelName.of_literal("x"),
+            ),
+          ),
         );
       },
     ),
@@ -359,7 +433,12 @@ let type_utility_tests = {
           mk_list_ty([("a", T.int()), ("b", T.string()), ("c", T.bool())]);
         switch (TableTransforms.get_columns(ty)) {
         | Some(cols) =>
-          check(list(string), "column names", ["a", "b", "c"], cols)
+          check(
+            list(string),
+            "column names",
+            ["a", "b", "c"],
+            List.map(~f=LabelName.to_string, cols),
+          )
         | None => fail("Expected Some columns")
         };
       },
@@ -381,54 +460,86 @@ let type_utility_tests = {
       "can_move_column: boundary checks",
       `Quick,
       () => {
-        let cols = Some(["a", "b", "c"]);
+        let cols = Some(List.map(~f=LabelName.of_literal, ["a", "b", "c"]));
         check(
           bool,
           "a cannot move left",
           false,
-          TableTransforms.can_move_column(cols, "a", true),
+          TableTransforms.can_move_column(
+            cols,
+            LabelName.of_literal("a"),
+            true,
+          ),
         );
         check(
           bool,
           "a can move right",
           true,
-          TableTransforms.can_move_column(cols, "a", false),
+          TableTransforms.can_move_column(
+            cols,
+            LabelName.of_literal("a"),
+            false,
+          ),
         );
         check(
           bool,
           "c can move left",
           true,
-          TableTransforms.can_move_column(cols, "c", true),
+          TableTransforms.can_move_column(
+            cols,
+            LabelName.of_literal("c"),
+            true,
+          ),
         );
         check(
           bool,
           "c cannot move right",
           false,
-          TableTransforms.can_move_column(cols, "c", false),
+          TableTransforms.can_move_column(
+            cols,
+            LabelName.of_literal("c"),
+            false,
+          ),
         );
         check(
           bool,
           "b can move left",
           true,
-          TableTransforms.can_move_column(cols, "b", true),
+          TableTransforms.can_move_column(
+            cols,
+            LabelName.of_literal("b"),
+            true,
+          ),
         );
         check(
           bool,
           "b can move right",
           true,
-          TableTransforms.can_move_column(cols, "b", false),
+          TableTransforms.can_move_column(
+            cols,
+            LabelName.of_literal("b"),
+            false,
+          ),
         );
         check(
           bool,
           "unknown col cannot move",
           false,
-          TableTransforms.can_move_column(cols, "z", true),
+          TableTransforms.can_move_column(
+            cols,
+            LabelName.of_literal("z"),
+            true,
+          ),
         );
         check(
           bool,
           "None columns cannot move",
           false,
-          TableTransforms.can_move_column(None, "a", true),
+          TableTransforms.can_move_column(
+            None,
+            LabelName.of_literal("a"),
+            true,
+          ),
         );
       },
     ),
@@ -442,7 +553,13 @@ let type_utility_tests = {
             ("b", T.float()),
             ("c", T.string()),
           ]);
-        switch (TableTransforms.move_column(Some(ty), "b", true)) {
+        switch (
+          TableTransforms.move_column(
+            Some(ty),
+            LabelName.of_literal("b"),
+            true,
+          )
+        ) {
         | Some(t) =>
           assert_transforms(
             [t],
@@ -461,13 +578,25 @@ let type_utility_tests = {
           bool,
           "a cannot move left",
           true,
-          Option.is_none(TableTransforms.move_column(Some(ty), "a", true)),
+          Option.is_none(
+            TableTransforms.move_column(
+              Some(ty),
+              LabelName.of_literal("a"),
+              true,
+            ),
+          ),
         );
         check(
           bool,
           "b cannot move right",
           true,
-          Option.is_none(TableTransforms.move_column(Some(ty), "b", false)),
+          Option.is_none(
+            TableTransforms.move_column(
+              Some(ty),
+              LabelName.of_literal("b"),
+              false,
+            ),
+          ),
         );
       },
     ),

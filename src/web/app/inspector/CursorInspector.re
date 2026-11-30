@@ -20,10 +20,16 @@ let colon_prefix = show_type_colon => show_type_colon ? [text(":")] : [];
 let code = (code: string): Node.t =>
   div(~attrs=[clss(["code"])], [text(code)]);
 
-let label_view = (label: string): Node.t =>
+let label_view = (label: LabelName.t): Node.t =>
   div(
     ~attrs=[clss(["code"])],
-    [text(Haz3lcore.Token.quote_label_when_necessary(label))],
+    [
+      text(
+        Haz3lcore.Token.quote_label_when_necessary(
+          LabelName.to_string(label),
+        ),
+      ),
+    ],
   );
 
 let cls_view = (ci: Info.t): Node.t => {
@@ -143,9 +149,9 @@ let core_mark_err_view =
   let expectation_view = (~ana: Typ.t, ~syn: Typ.t) =>
     switch (syn.term, ana.term) {
     | (Label(syn_l), Label(an_label)) => [
-        code(syn_l),
+        code(LabelName.to_string(syn_l)),
         text("but expected label"),
-        code(an_label),
+        code(LabelName.to_string(an_label)),
       ]
     | _ =>
       colon_prefix(show_type_colon)
@@ -163,12 +169,18 @@ let core_mark_err_view =
       @ (
         switch (introduced_labels) {
         | [] => []
-        | [a] => [text("after automatically added label "), code(a)]
+        | [a] => [
+            text("after automatically added label "),
+            code(LabelName.to_string(a)),
+          ]
         | _ => [
             text("after automatically added labels "),
             ...ListUtil.join(
                  text(","),
-                 List.map(~f=code, introduced_labels),
+                 List.map(
+                   ~f=l => code(LabelName.to_string(l)),
+                   introduced_labels,
+                 ),
                ),
           ]
         }
@@ -198,7 +210,10 @@ let core_mark_err_view =
           text("Invalid label: "),
           label_view(name),
           text(" is not part of the expected labels: "),
-          ...List.map(~f=code, expected_labels),
+          ...List.map(
+               ~f=l => code(LabelName.to_string(l)),
+               expected_labels,
+             ),
         ]
       }
     | UnexpectedLabelSort(name) => [
@@ -374,7 +389,10 @@ let common_ok_view =
     | (_, Ana(Consistent({ana, syn, _}))) =>
       (
         switch (syn.term) {
-        | Label(l) => [code(l), text(" is a valid label")]
+        | Label(l) => [
+            code(LabelName.to_string(l)),
+            text(" is a valid label"),
+          ]
         | _ =>
           colon_prefix(show_type_colon)
           @ [view_type(syn), text("consistent with expected type")]
@@ -434,7 +452,7 @@ let underdetermined_typ_view =
       text("Cannot project label "),
       label_view(label),
       text(". Valid labels are: "),
-      ...List.map(~f=code, labels),
+      ...List.map(~f=l => code(LabelName.to_string(l)), labels),
     ]
   | ProdProjectionBadArgs({product, label}) =>
     let product_error =
@@ -530,7 +548,12 @@ let typ_mark_err_view = (~globals, m: Mark.t) => {
         text("Member "),
         label_view(name),
         text(" not found. Available: "),
-        text(String.concat(~sep=", ", expected_labels)),
+        text(
+          String.concat(
+            ~sep=", ",
+            List.map(~f=LabelName.to_string, expected_labels),
+          ),
+        ),
       ]
     }
   | DuplicateLabel(name, _) => [
@@ -551,7 +574,7 @@ let typ_mark_err_view = (~globals, m: Mark.t) => {
 };
 
 let rec automatic_inserted_labels_exp =
-        (info: option(Info.exp)): list(string) =>
+        (info: option(Info.exp)): list(LabelName.t) =>
   switch (Option.bind(info, ~f=i => i.label_inference)) {
   | Some(MultiLabelInference({introduced_labels, _})) => introduced_labels
   | Some(SingletonLabelInference({label, pre_labeled_info})) =>
@@ -560,7 +583,7 @@ let rec automatic_inserted_labels_exp =
   };
 
 let rec automatic_inserted_labels_pat =
-        (info: option(Info.pat)): list(string) =>
+        (info: option(Info.pat)): list(LabelName.t) =>
   switch (Option.bind(info, ~f=i => i.label_inference)) {
   | Some(MultiLabelInference({introduced_labels, _})) => introduced_labels
   | Some(SingletonLabelInference({label, pre_labeled_info})) =>
@@ -1063,7 +1086,7 @@ let label_info_view = ({user_term, cls, marks, dot_labels, _}: Info.label) =>
       text("Invalid label: "),
       label_view(name),
       text(" is not part of the expected labels: "),
-      ...List.map(expected, ~f=code),
+      ...List.map(expected, ~f=l => code(LabelName.to_string(l))),
     ])
   | Some(DuplicateLabel(name, _)) =>
     div_err([text("Duplicate Label:"), label_view(name)])

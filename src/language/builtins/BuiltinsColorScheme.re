@@ -39,7 +39,9 @@ let color = () => var(TypVar.of_literal("ColorValue"));
 
 /* Every record in the contract is a labeled tuple. */
 let record = (fields: list((string, Typ.t))): Typ.t =>
-  prod_entries(List.map(~f=((n, t)) => labeled(n, t), fields));
+  prod_entries(
+    List.map(~f=((n, t)) => labeled(LabelName.of_literal(n), t), fields),
+  );
 
 let colors = (names: list(string)): Typ.t =>
   record(List.map(~f=n => (n, color()), names));

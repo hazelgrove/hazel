@@ -34,7 +34,7 @@ type unboxed_fun =
 
 type unbox_request('a) =
   | Atom(Atom.kind('a)): unbox_request('a)
-  | Label: unbox_request(string)
+  | Label: unbox_request(LabelName.t)
   | Tuple(int): unbox_request(list(DHExp.t))
   | TupleEntries(int): unbox_request(list(TupleEntry.t(DHExp.t)))
   | ListLit: unbox_request(list(DHExp.t)) // Unboxes to a known length list LITERAL. Not all list final forms land in this category (e.g. Cons: 1 :: ?)
@@ -87,15 +87,15 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
       }
     | (LabeledTupleProjection(_), ListLit(_)) => Matches(expr)
     | (TupleElementPivot(l), Tuple(ds)) =>
-      let found_pivot: option((string, list(TupleEntry.t(Exp.t)))) =
+      let found_pivot: option((LabelName.t, list(TupleEntry.t(Exp.t)))) =
         ListUtil.find_with_rest(
           entry =>
             switch (
               TupleEntry.label_name(entry),
               DHExp.strip_ascriptions(TupleEntry.value(entry)).term,
             ) {
-            | (Some(name), Atom(String(e))) when String.equal(name, l) =>
-              Some(e)
+            | (Some(name), Atom(String(e))) when LabelName.equal(name, l) =>
+              LabelName.of_string(e)
             | _ => None
             },
           ds,

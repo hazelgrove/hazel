@@ -423,12 +423,15 @@ let label_inference_str = (li: option(Info.label_inference(_))): string =>
   switch (li) {
   | None => "None"
   | Some(SingletonLabelInference({label, _})) =>
-    "SingletonLabelInference(" ++ label ++ ")"
+    "SingletonLabelInference(" ++ LabelName.to_string(label) ++ ")"
   | Some(MultiLabelInference({reordered, introduced_labels})) =>
     sprintf(
       "MultiLabelInference(reordered=%b, introduced=[%s])",
       reordered,
-      String.concat(~sep=", ", introduced_labels),
+      String.concat(
+        ~sep=", ",
+        List.map(~f=LabelName.to_string, introduced_labels),
+      ),
     )
   };
 
@@ -453,7 +456,9 @@ let exp_view = (~globals, ~raw, info: Info.exp): list(Node.t) =>
       ),
       field_str(
         "inferred_label",
-        Option.value(info.inferred_label, ~default="None"),
+        info.inferred_label
+        |> Option.map(~f=LabelName.to_string)
+        |> Option.value(~default="None"),
       ),
     ]
   );
@@ -480,7 +485,9 @@ let pat_view = (~globals, ~raw, info: Info.pat): list(Node.t) =>
       ),
       field_str(
         "inferred_label",
-        Option.value(info.inferred_label, ~default="None"),
+        info.inferred_label
+        |> Option.map(~f=LabelName.to_string)
+        |> Option.value(~default="None"),
       ),
     ]
   );
@@ -562,7 +569,12 @@ let label_view = (~globals, ~raw, l: Info.label): list(Node.t) =>
       field_str("marks", marks_str(l.marks)),
       field_str(
         "dot_labels",
-        "[" ++ String.concat(~sep=", ", l.dot_labels) ++ "]",
+        "["
+        ++ String.concat(
+             ~sep=", ",
+             List.map(~f=LabelName.to_string, l.dot_labels),
+           )
+        ++ "]",
       ),
       field_str("ancestors", ancestors_str(l.ancestors)),
       field_ctx(~globals, ~raw, "ctx", l.ctx),

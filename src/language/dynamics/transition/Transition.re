@@ -1078,7 +1078,7 @@ module Transition = (EV: EV_MODE) => {
             let projected =
               List.filter_map(ds, ~f=entry =>
                 Option.equal(
-                  String.equal,
+                  LabelName.equal,
                   TupleEntry.label_name(entry),
                   Some(name),
                 )

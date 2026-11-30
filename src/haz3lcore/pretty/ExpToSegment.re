@@ -2183,7 +2183,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
         ~label_only_position=false,
         ~lexeme=settings.use_literal_lexemes ? exp.annotation.lexeme : None,
         Sort.Exp,
-        Token.label_quote(l),
+        Token.label_quote(LabelName.to_string(l)),
         exp |> Exp.rep_id,
       ),
     )
@@ -2723,7 +2723,11 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
       text_to_pretty(
         pat |> Pat.rep_id,
         Sort.Pat,
-        quoted_label_lexeme(~settings, pat.annotation, l),
+        quoted_label_lexeme(
+          ~settings,
+          pat.annotation,
+          LabelName.to_string(l),
+        ),
       ),
     )
   | Parens(p) =>
@@ -2945,7 +2949,11 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
       text_to_pretty(
         typ |> Typ.rep_id,
         Sort.Typ,
-        quoted_label_lexeme(~settings, typ.annotation, l),
+        quoted_label_lexeme(
+          ~settings,
+          typ.annotation,
+          LabelName.to_string(l),
+        ),
       ),
     )
   | ProdProjection(t, l) =>
@@ -3250,7 +3258,7 @@ and label_to_seg = (~settings: Settings.t, l: Label.t): Segment.t => {
         ~label_only_position=true,
         ~lexeme=settings.use_literal_lexemes ? l.annotation.lexeme : None,
         Sort.Label,
-        name,
+        LabelName.to_string(name),
         id,
       )
     | ExplicitNonlabel => text_to_pretty(id, Sort.Label, Token.wild)

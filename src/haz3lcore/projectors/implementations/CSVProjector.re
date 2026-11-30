@@ -40,7 +40,7 @@ module M: Projector = {
                   ~f=
                     ((header: string, value: string)) =>
                       Exp.labeled(
-                        StringUtil.sanitize_for_label(header),
+                        Language.LabelName.sanitize(header),
                         Exp.string(
                           StringUtil.sanitize_for_string_expression(value),
                         ),

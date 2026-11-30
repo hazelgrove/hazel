@@ -7,7 +7,7 @@ type transform =
   | Listwise(Exp.t);
 
 /* Type utilities for column operations */
-let get_column_type_from_ty = (ty: Typ.t, column: string) => {
+let get_column_type_from_ty = (ty: Typ.t, column: LabelName.t) => {
   switch (ty.term) {
   | List({term: Prod(tys), _}) =>
     List.find_map(
@@ -15,7 +15,7 @@ let get_column_type_from_ty = (ty: Typ.t, column: string) => {
         ty => {
           open OptUtil.Syntax;
           let* (label, value_ty) = Typ.match_tup_label(ty);
-          if (String.equal(label, column)) {
+          if (LabelName.equal(label, column)) {
             Some(value_ty);
           } else {
             None;
@@ -27,7 +27,7 @@ let get_column_type_from_ty = (ty: Typ.t, column: string) => {
   };
 };
 
-let get_columns = (ty: Typ.t): option(list(string)) => {
+let get_columns = (ty: Typ.t): option(list(LabelName.t)) => {
   switch (ty.term) {
   | List({term: Prod(tys), _}) =>
     OptUtil.traverse(
@@ -81,11 +81,15 @@ let get_dynamic_type = (exp: Exp.t): option(Typ.t) => {
 };
 
 let can_move_column =
-    (columns_opt: option(list(string)), column: string, left: bool) =>
+    (
+      columns_opt: option(list(LabelName.t)),
+      column: LabelName.t,
+      left: bool,
+    ) =>
   switch (columns_opt) {
   | Some(columns) =>
     switch (
-      List.findi(columns, ~f=(_, x) => String.equal(x, column))
+      List.findi(columns, ~f=(_, x) => LabelName.equal(x, column))
       |> Option.map(~f=fst)
     ) {
     | Some(idx) => left ? idx > 0 : idx < List.length(columns) - 1
@@ -140,7 +144,7 @@ let to_segment =
 };
 
 /* Column transformation operations */
-let drop_column = (column: string): transform => {
+let drop_column = (column: LabelName.t): transform => {
   IdTagged.FreshGrammar.(
     Rowwise(
       Exp.(
@@ -153,7 +157,7 @@ let drop_column = (column: string): transform => {
   );
 };
 
-let convert_column = (column: string, conversion_fn: string): transform => {
+let convert_column = (column: LabelName.t, conversion_fn: string): transform => {
   IdTagged.FreshGrammar.(
     Rowwise(
       Exp.(
@@ -180,7 +184,7 @@ let convert_column = (column: string, conversion_fn: string): transform => {
   );
 };
 
-let rename_column = (old_name: string, new_name: string): transform => {
+let rename_column = (old_name: LabelName.t, new_name: LabelName.t): transform => {
   IdTagged.FreshGrammar.(
     Rowwise(
       Exp.(
@@ -223,7 +227,7 @@ let add_column = (): transform =>
     )
   );
 
-let clear_column = (column: string): transform => {
+let clear_column = (column: LabelName.t): transform => {
   IdTagged.FreshGrammar.(
     Rowwise(
       Exp.(
@@ -241,7 +245,7 @@ let clear_column = (column: string): transform => {
   );
 };
 
-let noop_column = (column: string): transform => {
+let noop_column = (column: LabelName.t): transform => {
   IdTagged.FreshGrammar.(
     Rowwise(
       Exp.(
@@ -261,7 +265,7 @@ let noop_column = (column: string): transform => {
   );
 };
 
-let group_by_column = (column: string): transform => {
+let group_by_column = (column: LabelName.t): transform => {
   IdTagged.FreshGrammar.(
     Listwise(
       Exp.(
@@ -282,7 +286,7 @@ let group_by_column = (column: string): transform => {
   );
 };
 
-let filter_by_column = (op, column: string): transform => {
+let filter_by_column = (op, column: LabelName.t): transform => {
   IdTagged.FreshGrammar.(
     Listwise(
       Exp.(
@@ -323,7 +327,7 @@ let custom_filter = (): transform =>
 
 /* String-specific filter: keeps rows whose column matches a regex pattern.
  * The pattern is an empty hole; the user fills it in. */
-let string_match_filter = (column: string): transform =>
+let string_match_filter = (column: LabelName.t): transform =>
   IdTagged.FreshGrammar.(
     Listwise(
       Exp.(
@@ -350,7 +354,7 @@ let string_match_filter = (column: string): transform =>
     )
   );
 
-let drop_nones_column = (column: string): transform => {
+let drop_nones_column = (column: LabelName.t): transform => {
   IdTagged.FreshGrammar.(
     Listwise(
       Exp.(
@@ -386,7 +390,7 @@ let drop_nones_column = (column: string): transform => {
   );
 };
 
-let provide_default_column = (column: string): transform => {
+let provide_default_column = (column: LabelName.t): transform => {
   IdTagged.FreshGrammar.(
     Rowwise(
       Exp.(
@@ -428,12 +432,13 @@ let provide_default_column = (column: string): transform => {
 };
 
 let move_column =
-    (dyn_type: option(Typ.t), column: string, left: bool): option(transform) => {
+    (dyn_type: option(Typ.t), column: LabelName.t, left: bool)
+    : option(transform) => {
   let columns_opt = Option.bind(dyn_type, ~f=get_columns);
   switch (columns_opt) {
   | Some(columns) =>
     let idx_opt =
-      List.findi(columns, ~f=(_, x) => String.equal(x, column))
+      List.findi(columns, ~f=(_, x) => LabelName.equal(x, column))
       |> Option.map(~f=fst);
     switch (idx_opt) {
     | Some(idx) =>
@@ -472,7 +477,7 @@ let move_column =
 };
 
 let sort_column =
-    (column_type: option(Typ.t), header: string, descending: bool)
+    (column_type: option(Typ.t), header: LabelName.t, descending: bool)
     : option(list(transform)) => {
   let compare_fn =
     Option.bind(column_type, ~f=atom_cls_of_typ)

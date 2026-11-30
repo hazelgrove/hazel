@@ -12,8 +12,8 @@ let tests = (
         let pat =
           Pat.(
             tuple_entries([
-              labeled("var", var("a")),
-              labeled("val", var("b")),
+              labeled(LabelName.of_literal("var"), var("a")),
+              labeled(LabelName.of_literal("val"), var("b")),
             ])
           );
         let expression =
@@ -21,15 +21,18 @@ let tests = (
             asc(
               tuple_entries([
                 labeled(
-                  "var",
+                  LabelName.of_literal("var"),
                   asc(string("get_acne"), Typ.unknown(Internal)),
                 ),
-                labeled("val", asc(bool(true), Typ.unknown(Internal))),
+                labeled(
+                  LabelName.of_literal("val"),
+                  asc(bool(true), Typ.unknown(Internal)),
+                ),
               ]),
               Typ.(
                 prod_entries([
-                  labeled("var", unknown(SynSwitch)),
-                  labeled("val", unknown(SynSwitch)),
+                  labeled(LabelName.of_literal("var"), unknown(SynSwitch)),
+                  labeled(LabelName.of_literal("val"), unknown(SynSwitch)),
                 ])
               ),
             )

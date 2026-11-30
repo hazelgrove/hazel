@@ -46,7 +46,7 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
       | Fun => fun_(Pat.var("x"), var("x"), None, None)
       | TypFun =>
         typ_fun(TPat.var(TypVar.of_literal("x")), empty_hole(), None)
-      | LabelLit => label_lit("label")
+      | LabelLit => label_lit(LabelName.of_literal("label"))
       | Tuple => tuple([])
       | TupleExtension => tuple_extension(empty_hole(), empty_hole())
       | Dot => dot(empty_hole(), Label.empty_hole())
@@ -117,7 +117,7 @@ let sample_pattern = (cls_pat: Pat.cls): Grammar.UnitGrammar.pat => {
       | Var => var("x")
       | Tuple => tuple([])
       | Cons => cons(empty_hole(), empty_hole())
-      | Label => label("label")
+      | Label => label(LabelName.of_literal("label"))
       | Parens => parens(empty_hole())
       | ApCons =>
         ap(constructor(Constructor.of_literal("A"), None), empty_hole())
@@ -162,7 +162,7 @@ let sample_type = (cls_typ: Typ.cls): Grammar.UnitGrammar.typ => {
       | EmptyHole => unknown(Hole(EmptyHole))
       | SynSwitch => unknown(SynSwitch)
       | Internal => unknown(Internal)
-      | Label => label("label")
+      | Label => label(LabelName.of_literal("label"))
       | MultiHole => unknown(Hole(MultiHole([])))
       | Sum => sum([])
       | ProdProjection =>

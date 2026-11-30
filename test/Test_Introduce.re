@@ -144,9 +144,17 @@ let tests =
             check(
               option(exp),
               "Singleton",
-              Some(Exp.(tuple_entries([labeled("l", empty_hole())]))),
+              Some(
+                Exp.(
+                  tuple_entries([
+                    labeled(LabelName.of_literal("l"), empty_hole()),
+                  ])
+                ),
+              ),
               introduce_expression(
-                Typ.(prod_entries([labeled("l", int())])),
+                Typ.(
+                  prod_entries([labeled(LabelName.of_literal("l"), int())])
+                ),
               ),
             );
             check(
@@ -155,16 +163,16 @@ let tests =
               Some(
                 Exp.(
                   tuple_entries([
-                    labeled("l", empty_hole()),
-                    labeled("l2", empty_hole()),
+                    labeled(LabelName.of_literal("l"), empty_hole()),
+                    labeled(LabelName.of_literal("l2"), empty_hole()),
                   ])
                 ),
               ),
               introduce_expression(
                 Typ.(
                   prod_entries([
-                    labeled("l", int()),
-                    labeled("l2", string()),
+                    labeled(LabelName.of_literal("l"), int()),
+                    labeled(LabelName.of_literal("l2"), string()),
                   ])
                 ),
               ),
@@ -226,12 +234,21 @@ let tests =
           () => {
             let duplicate_prod =
               Typ.(
-                prod_entries([labeled("a", int()), labeled("a", string())])
+                prod_entries([
+                  labeled(LabelName.of_literal("a"), int()),
+                  labeled(LabelName.of_literal("a"), string()),
+                ])
               );
             check(
               option(exp),
               "Duplicate labels should introduce single label",
-              Some(Exp.(tuple_entries([labeled("a", empty_hole())]))),
+              Some(
+                Exp.(
+                  tuple_entries([
+                    labeled(LabelName.of_literal("a"), empty_hole()),
+                  ])
+                ),
+              ),
               introduce_expression(duplicate_prod),
             );
           },

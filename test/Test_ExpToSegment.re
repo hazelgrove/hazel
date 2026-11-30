@@ -185,7 +185,11 @@ let tests = (
           option(segment),
           "Singleton Labeled",
           Parser.to_segment("(x=1)", ~root=Exp),
-          Some(exp_to_segment(tuple_entries([labeled("x", int(1))]))),
+          Some(
+            exp_to_segment(
+              tuple_entries([labeled(LabelName.of_literal("x"), int(1))]),
+            ),
+          ),
         );
         equivalent_to_make_term({|(x=1, y=2)|});
       },

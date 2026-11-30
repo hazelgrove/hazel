@@ -469,7 +469,7 @@ module type ExpressionStatics = {
       ~probe_targets: SubexpProbeTargets.t=?,
       ~message: Message.t=?,
       ~label_inference: option(Info.label_inference(Info.exp))=?, // TODO[Matt]: combine with message
-      ~inferred_label: option(string)=?,
+      ~inferred_label: option(LabelName.t)=?,
       Map.t
     ) =>
     (Info.exp, Exp.t, Map.t);

@@ -54,7 +54,6 @@ let levenshtein_list_distance: (list(string), list(string)) => int;
     Hazel string literal. */
 let sanitize_for_string_expression: string => string;
 /** Drops backticks. */
-let sanitize_for_label: string => string;
 /** `subseq_search(s, sub)`: whether `sub`'s characters appear in `s` in
     order, not necessarily adjacent. Case-insensitive; spaces in `sub` are
     ignored. */
