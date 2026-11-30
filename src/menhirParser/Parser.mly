@@ -1,5 +1,30 @@
 %{
 open AST
+
+(* the action syntax, as calls of the action builtins named by BuiltinFun, the
+   terms MakeTerm builds from the same tiles (Language.ActSugar): let p <- m in e is bind(m, fun p -> e), a[i] is
+   get(cell(a, i)), a[i] := v is set(cell(a, i), v) and c := v set(c, v). (m; e stays Seq here: MakeTerm reads the
+   woven tile, and FastParse needs only the tokens.) *)
+let act_bind p m e = ApExp (BuiltinFun "bind", TupleExp [m; Fun (p, e, None)])
+let act_index a i = ApExp (BuiltinFun "get", ApExp (BuiltinFun "cell", TupleExp [a; i]))
+let act_assign c v =
+  match c with
+  | ApExp (BuiltinFun "get", (ApExp (BuiltinFun "cell", TupleExp [_; _]) as cell)) ->
+    ApExp (BuiltinFun "set", TupleExp [cell; v])
+  | _ -> ApExp (BuiltinFun "set", TupleExp [c; v])
+
+(* Name(T) in type position, outside a sum, is the Named type when Name is a parameterized builtin type
+   (Language.Typ.parameterized: Cell, Act), as MakeTerm reads it; with n > 1 parameters, Name(T1, ..., Tn). Any other
+   name so applied, not in a sum, is no type here (as before: the parse fails and FastParse falls back). *)
+let named_typ c ts =
+  match Language.Typ.parameterized_arity c with
+  | Some _ -> NamedType (c, ts)
+  | None -> raise (Failure ("not a parameterized type: " ^ c))
+let named_typ_n c ts =
+  let unlabeled = List.for_all ts ~f:(function TupLabelType _ -> false | _ -> true) in
+  match Language.Typ.parameterized_arity c with
+  | Some n when n = List.length ts && unlabeled -> NamedType (c, ts)
+  | _ -> raise (Failure ("not a parameterized type of that many parameters: " ^ c))
 %}
 
 
@@ -116,6 +141,8 @@ open AST
 %token ELSE
 
 %token SEMI_COLON
+%token LEFT_ARROW
+%token COLON_EQUAL
 
 
 
@@ -137,7 +164,7 @@ open AST
    ';' for Seq. This only affects the modItemExp production. */
 %nonassoc MOD_ITEM_EXP
 
-%right L_OR
+%right L_OR COLON_EQUAL
 %right L_AND
 
 
@@ -156,7 +183,7 @@ open AST
 
 %nonassoc TYP_AP_SYMBOL
 
-%left OPEN_PAREN CLOSE_PAREN
+%left OPEN_PAREN CLOSE_PAREN OPEN_SQUARE_BRACKET
 %left DOT
 
 %left TILDE
@@ -250,6 +277,10 @@ sumTyp:
     
 typ:
     | c = CONSTRUCTOR_IDENT { TypVar(c) }
+    (* Cell(T), Act(()) (named_typ above). %prec SUM_TYP, below PLUS: followed by +, C(T) is the
+       first variant of a sum without the leading plus, as before *)
+    | c = CONSTRUCTOR_IDENT; OPEN_PAREN; t = typ; CLOSE_PAREN { named_typ c [t] } %prec SUM_TYP
+    | c = CONSTRUCTOR_IDENT; OPEN_PAREN; hd = tupTypeEntry; COMMA; tl = separated_list(COMMA, tupTypeEntry); CLOSE_PAREN { named_typ_n c (hd :: tl) } %prec SUM_TYP
     | c = IDENT { TypVar(c) }
     | T_TYP; s = STRING { InvalidTyp(s) }
     | PROJECTOR_INVOKE; OPEN_PAREN; t = typ; CLOSE_PAREN; { t }
@@ -476,6 +507,10 @@ exp:
     | f = exp; UNIT { ApExp(f, TupleExp([])) }
     | f = exp; OPEN_PAREN; l = label; SINGLE_EQUAL; e = exp; CLOSE_PAREN { ApExp(f, TupleExp([TupLabel(Label(l), e)])) }
     | LET; i = pat; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Let (i, e1, e2) } %prec LET_EXP
+    (* the action syntax (act_bind, act_index, act_assign above) *)
+    | LET; i = pat; LEFT_ARROW; e1 = exp; IN; e2 = exp { act_bind i e1 e2 } %prec LET_EXP
+    | a = exp; OPEN_SQUARE_BRACKET; i = exp; CLOSE_SQUARE_BRACKET { act_index a i }
+    | c = exp; COLON_EQUAL; v = exp { act_assign c v }
     | USE; t = typ; IN; e = exp { Use(t, e) } %prec LET_EXP
     (* Bare tuples at a let: `let a, b = e in` / `let x = e1, e2 in` *)
     | LET; p1 = pat; COMMA; ps = separated_nonempty_list(COMMA, pat); SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Let (TuplePat(p1 :: ps), e1, e2) } %prec LET_EXP

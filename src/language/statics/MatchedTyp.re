@@ -21,6 +21,7 @@ let head = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
   | DrvQuoteTy(_)
   | Var(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Sum(_)
   | Prod(_)
