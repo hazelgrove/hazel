@@ -8,12 +8,17 @@ let free_variables =
   List.filter_map(
     ~f=
       ((name, entries)) =>
-        switch (Option.bind(Var.of_string(name), ~f=Ctx.lookup_var(ctx))) {
+        switch (
+          Option.bind(
+            Var.of_string(Language.Var.to_string(name)),
+            ~f=Ctx.lookup_var(ctx),
+          )
+        ) {
         | None =>
           let meet_use_typ = CoCtx.meet(ctx, entries);
           if (Typ.is_consistent(ctx, expected_ty, meet_use_typ)) {
             Some({
-              content: name,
+              content: Language.Var.to_string(name),
               strategy: Pat(FromCoCtx(meet_use_typ)),
             });
           } else {

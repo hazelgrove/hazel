@@ -49,10 +49,8 @@ module Map = {
     switch (lookup(id, m)) {
     | Some(InfoExp({co_ctx, ctx, _})) =>
       co_ctx
-      |> Util.VarMap.to_list
-      |> List.filter_map(~f=((n, _)) =>
-           Var.of_string(n) |> Option.map(~f=Ctx.binding_of(ctx))
-         )
+      |> VarMap.to_list
+      |> List.map(~f=((n, _)) => Ctx.binding_of(ctx, n))
     | _ => []
     };
 
@@ -376,7 +374,7 @@ let prepend_pat_mark =
     warnings
     @ (
       switch (info.user_term.term) {
-      | Var(name) => Warning.var_is_unused(info.co_ctx, Var.to_string(name))
+      | Var(name) => Warning.var_is_unused(info.co_ctx, name)
       | _ => []
       }
     );

@@ -17,18 +17,10 @@ type lowered = {
 let collect_module_refs_in_typ = (ctx: Ctx.t, id: Id.t, typ: Typ.t): CoCtx.t => {
   Typ.free_vars(typ)
   |> List.filter_map(~f=name =>
-       switch (
-         Var.of_string(TypVar.to_string(name))
-         |> Option.bind(~f=Ctx.lookup_var(ctx))
-       ) {
-       | Some(_) =>
-         Some(
-           CoCtx.singleton(
-             TypVar.to_string(name),
-             id,
-             Unknown(Internal) |> Typ.temp,
-           ),
-         )
+       switch (Var.of_string(TypVar.to_string(name))) {
+       | Some(x) when Option.is_some(Ctx.lookup_var(ctx, x)) =>
+         Some(CoCtx.singleton(x, id, Unknown(Internal) |> Typ.temp))
+       | Some(_)
        | None => None
        }
      )

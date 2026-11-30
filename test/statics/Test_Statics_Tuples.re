@@ -670,7 +670,16 @@ let tests = (
               Pat.(
                 asc(
                   var(
-                    ~ann=Some(Warnings([Pat(UnusedVar("extra_label"))])),
+                    ~ann=
+                      Some(
+                        Warnings([
+                          Pat(
+                            UnusedVar(
+                              Language.Var.of_literal("extra_label"),
+                            ),
+                          ),
+                        ]),
+                      ),
                     Var.of_literal("extra_label"),
                   ),
                   Typ.(
@@ -929,7 +938,14 @@ let tests = (
                         ~label_ann=duplicate_a_label_pat_ann,
                         LabelName.of_literal("a"),
                         var(
-                          ~ann=Some(Warnings([Pat(UnusedVar("a"))])),
+                          ~ann=
+                            Some(
+                              Warnings([
+                                Pat(
+                                  UnusedVar(Language.Var.of_literal("a")),
+                                ),
+                              ]),
+                            ),
                           Var.of_literal("a"),
                         ),
                       ),
@@ -937,7 +953,14 @@ let tests = (
                         ~label_ann=duplicate_a_label_pat_ann,
                         LabelName.of_literal("a"),
                         var(
-                          ~ann=Some(Warnings([Pat(UnusedVar("b"))])),
+                          ~ann=
+                            Some(
+                              Warnings([
+                                Pat(
+                                  UnusedVar(Language.Var.of_literal("b")),
+                                ),
+                              ]),
+                            ),
                           Var.of_literal("b"),
                         ),
                       ),

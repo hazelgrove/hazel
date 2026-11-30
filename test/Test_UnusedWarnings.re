@@ -7,7 +7,7 @@ let unused_warnings = (s: Statics.Map.t): list(string) =>
   Id.Map.fold(
     (_id, info: Info.t, acc) =>
       switch (Info.warnings_of(info)) {
-      | [Pat(UnusedVar(name))] => [name, ...acc]
+      | [Pat(UnusedVar(name))] => [Var.to_string(name), ...acc]
       | _ => acc
       },
     s,

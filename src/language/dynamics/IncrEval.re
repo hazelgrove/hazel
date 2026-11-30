@@ -186,8 +186,8 @@ let equal_reuse_map = (a: reuse_map, b: reuse_map): bool =>
 
 /* `$hole` is a statics-only sentinel for unused-variable warnings. It is not
  * a runtime dependency, so it should not participate in reuse provenance. */
-let is_runtime_dependency = (name: string): bool =>
-  !String.equal(name, "$hole");
+let is_runtime_dependency = (name: Var.t): bool =>
+  !Var.equal(name, CoCtx.hole);
 
 let restrict_to_co_ctx = (reuse_map: reuse_map, co_ctx: CoCtx.t): reuse_map =>
   List.fold_left(
@@ -196,8 +196,9 @@ let restrict_to_co_ctx = (reuse_map: reuse_map, co_ctx: CoCtx.t): reuse_map =>
         if (!is_runtime_dependency(name)) {
           projected;
         } else {
-          switch (Maps.StringMap.find_opt(name, reuse_map)) {
-          | Some(prov) => Maps.StringMap.add(name, prov, projected)
+          switch (Maps.StringMap.find_opt(Var.to_string(name), reuse_map)) {
+          | Some(prov) =>
+            Maps.StringMap.add(Var.to_string(name), prov, projected)
           | None => projected
           };
         },
@@ -216,8 +217,9 @@ let reuse_map_for_co_ctx =
           switch (acc) {
           | None => None
           | Some(projected) =>
-            switch (Maps.StringMap.find_opt(name, reuse_map)) {
-            | Some(prov) => Some(Maps.StringMap.add(name, prov, projected))
+            switch (Maps.StringMap.find_opt(Var.to_string(name), reuse_map)) {
+            | Some(prov) =>
+              Some(Maps.StringMap.add(Var.to_string(name), prov, projected))
             | None => None
             }
           };

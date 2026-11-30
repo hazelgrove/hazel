@@ -288,7 +288,7 @@ let common_warn_view = (~globals, warning: Warning.list_item): list(Node.t) =>
   switch (warning) {
   | Pat(UnusedVar(name)) => [
       text("Warning: Variable"),
-      code(name),
+      code(Language.Var.to_string(name)),
       text("is unused."),
     ]
   | TPat(NonContractive(name)) => [

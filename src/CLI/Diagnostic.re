@@ -45,7 +45,8 @@ let suffix_from_column = (line: string, start_col: int): string =>
 
 let warning_string = (item: Language.Warning.list_item): string =>
   switch (item) {
-  | Pat(UnusedVar(name)) => "unused variable: " ++ name
+  | Pat(UnusedVar(name)) =>
+    "unused variable: " ++ Language.Var.to_string(name)
   | TPat(NonContractive(name)) =>
     "type " ++ Language.TypVar.to_string(name) ++ " is defined as itself"
   | Typ(NonContractive(name)) =>

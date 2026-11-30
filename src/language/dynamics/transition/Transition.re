@@ -858,7 +858,10 @@ module Transition = (EV: EV_MODE) => {
             });
           } else {
             let builtin =
-              VarMap.lookup(Builtins.forms_init, ident)
+              Option.bind(
+                Var.of_string(ident),
+                ~f=VarMap.lookup(Builtins.forms_init),
+              )
               |> OptUtil.get(() => {
                    /* This exception should never be raised because there is
                       no way for the user to create a BuiltinFun. They are all

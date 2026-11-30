@@ -44,10 +44,7 @@ let mk = (ctx_before: Ctx.t, ctx_after, co_ctx: t): t => {
   let added_bindings = Ctx.added_bindings(ctx_after, ctx_before);
   VarMap.filter(
     ((name, _)) =>
-      switch (
-        Var.of_string(name)
-        |> Option.bind(~f=Ctx.lookup_var(added_bindings))
-      ) {
+      switch (Ctx.lookup_var(added_bindings, name)) {
       | None => true
       | Some(_) => false
       },
@@ -100,11 +97,15 @@ let meet: (Ctx.t, list(entry)) => Typ.t =
     };
   };
 
+/* A co-context records a hole in its scope as a use of this name, which no
+   binding has */
+let hole: Var.t = Var.of_literal("$hole");
+
 let contains_hole = (co_ctx: t): bool =>
-  Option.is_some(VarMap.lookup(co_ctx, "$hole"));
+  Option.is_some(VarMap.lookup(co_ctx, hole));
 
 let has_any = (co_ctx: t, vs: list(Var.t)): bool => {
-  List.exists(~f=v => VarMap.contains(co_ctx, Var.to_string(v)), vs);
+  List.exists(~f=v => VarMap.contains(co_ctx, v), vs);
 };
 
 let of_bindings = (bindings: Binding.s): t =>
@@ -112,7 +113,7 @@ let of_bindings = (bindings: Binding.s): t =>
     ~f=
       (b: Binding.t) =>
         (
-          Var.to_string(b.name),
+          b.name,
           [
             {
               id: b.id,

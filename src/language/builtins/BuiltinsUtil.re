@@ -65,10 +65,10 @@ let ctx_entry_of_builtin: builtin => Ctx.entry =
     });
 
 let form_of_builtin:
-  builtin => option((string, TermBase.Exp.t => option(TermBase.Exp.t))) =
+  builtin => option((Var.t, TermBase.Exp.t => option(TermBase.Exp.t))) =
   fun
   | Const(_) => None
-  | Fn({name, imp, _}) => Some((Var.to_string(name), imp))
+  | Fn({name, imp, _}) => Some((name, imp))
   | HazelFn(_) => None;
 
 let imp_of_builtin: builtin => (Var.t, TermBase.Exp.t) =
@@ -77,11 +77,11 @@ let imp_of_builtin: builtin => (Var.t, TermBase.Exp.t) =
   | HazelFn({name, imp, _}) => (name, imp)
   | Fn({name, _}) => (name, Fresh.Exp.builtin_fun(Var.to_string(name)));
 
-let name_of_builtin: builtin => string =
+let name_of_builtin: builtin => Var.t =
   fun
   | Const({name, _})
   | Fn({name, _})
-  | HazelFn({name, _}) => Var.to_string(name);
+  | HazelFn({name, _}) => name;
 
 exception BuiltinAlreadyDefined(string);
 
@@ -89,7 +89,7 @@ exception BuiltinAlreadyDefined(string);
 let extend = (map: VarMap.t_(builtin), builtin: builtin): VarMap.t_(builtin) => {
   let name = name_of_builtin(builtin);
   if (VarMap.contains(map, name)) {
-    raise(BuiltinAlreadyDefined(name));
+    raise(BuiltinAlreadyDefined(Var.to_string(name)));
   } else {
     VarMap.extend(map, (name, builtin));
   };

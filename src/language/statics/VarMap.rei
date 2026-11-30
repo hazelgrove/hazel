@@ -7,15 +7,15 @@
    `to_list`, which is what makes this a scope stack instead of a map. */
 
 [@deriving (show({with_path: false}), sexp, yojson)]
-type t_('a) = list((string, 'a));
+type t_('a) = list((Var.t, 'a));
 let empty: t_('a);
-let extend: (t_('a), (string, 'a)) => t_('a);
+let extend: (t_('a), (Var.t, 'a)) => t_('a);
 /** The most recent binding of the name. */
-let lookup: (t_('a), string) => option('a);
-let contains: (t_('a), string) => bool;
-let filter: (((string, 'a)) => bool, t_('a)) => t_('a);
+let lookup: (t_('a), Var.t) => option('a);
+let contains: (t_('a), Var.t) => bool;
+let filter: (((Var.t, 'a)) => bool, t_('a)) => t_('a);
 /** Newest binding first, shadowed bindings included. */
-let to_list: t_('a) => list((string, 'a));
+let to_list: t_('a) => list((Var.t, 'a));
 /** Applies the function to the most recent binding of the name only; the
     shadowed ones are left as they were. Unbound names are a no-op. */
-let update: (t_('a), string, 'a => 'a) => t_('a);
+let update: (t_('a), Var.t, 'a => 'a) => t_('a);

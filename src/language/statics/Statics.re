@@ -364,7 +364,7 @@ and uexp_to_info_map =
   // warning logic.
   let hole_co_ctx =
     CoCtx.singleton(
-      "$hole",
+      CoCtx.hole,
       Exp.rep_id(uexp),
       Unknown(Internal) |> Typ.temp,
     );
@@ -533,11 +533,10 @@ and uexp_to_info_map =
         ~elab_syn_ty=syn_lit,
         ~marks=marks_lit,
         ~co_ctx=
-          CoCtx.singleton(
-            LivelitName.to_string(name),
-            Exp.rep_id(uexp),
-            ana,
-          ),
+          switch (Var.of_string(LivelitName.to_string(name))) {
+          | Some(x) => CoCtx.singleton(x, Exp.rep_id(uexp), ana)
+          | None => CoCtx.empty
+          },
         m,
       );
     | ListLit(es) =>
@@ -703,8 +702,7 @@ and uexp_to_info_map =
         m,
       )
     | Var(name) =>
-      let co_ctx =
-        CoCtx.singleton(Var.to_string(name), Exp.rep_id(uexp), ana);
+      let co_ctx = CoCtx.singleton(name, Exp.rep_id(uexp), ana);
 
       let (syn_v, marks_v) =
         switch (Ctx.lookup_var(ctx, name)) {
@@ -1236,8 +1234,7 @@ and uexp_to_info_map =
         let name = Var.of_constructor(ctr);
         switch (Ctx.lookup_var(ctx, name)) {
         | Some({typ, _}) =>
-          let co_ctx =
-            CoCtx.singleton(Var.to_string(name), Exp.rep_id(uexp), ana);
+          let co_ctx = CoCtx.singleton(name, Exp.rep_id(uexp), ana);
           let elab_term = Var(name) |> rewrap;
           let (info, _, m) =
             add(~elab_term, ~elab_syn_ty=typ, ~marks=[], ~co_ctx, m);
@@ -2556,8 +2553,7 @@ and upat_to_info_map =
       warnings
       @ (
         switch (user_term.term) {
-        | Var(name) when warn_unused =>
-          Warning.var_is_unused(co_ctx, Var.to_string(name))
+        | Var(name) when warn_unused => Warning.var_is_unused(co_ctx, name)
         | _ => []
         }
       );
@@ -3731,7 +3727,7 @@ and sig_to_info_map =
   | SigLet(p) =>
     let hole_co_ctx =
       CoCtx.singleton(
-        "$hole",
+        CoCtx.hole,
         IdTagged.rep_id(s_term),
         Unknown(Internal) |> Typ.temp,
       );

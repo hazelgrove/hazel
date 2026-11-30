@@ -20,7 +20,7 @@ let builtins =
   List.sort(
     ~compare=
       (a: builtin, b: builtin) =>
-        String.compare(name_of_builtin(b), name_of_builtin(a)),
+        Var.compare(name_of_builtin(b), name_of_builtin(a)),
     builtins,
   );
 

@@ -2,7 +2,7 @@ open Util;
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type warning_pat =
-  | UnusedVar(string);
+  | UnusedVar(Var.t);
 //  | ShadowedVar(string, string)
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
@@ -39,8 +39,8 @@ let rec_type = (binder: TPat.t, ty): list(list_item) =>
   | (Some(_) | None, Some(_) | None) => []
   };
 
-let var_is_unused = (co_ctx, name): list(list_item) =>
-  String.is_prefix(name, ~prefix="_")
+let var_is_unused = (co_ctx, name: Var.t): list(list_item) =>
+  String.is_prefix(Var.to_string(name), ~prefix="_")
   || CoCtx.contains_hole(co_ctx)
   || Option.is_some(VarMap.lookup(co_ctx, name))
     ? [] : [Pat(UnusedVar(name))];

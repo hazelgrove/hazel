@@ -322,13 +322,21 @@ let get_refs_to_after_pattern_edit =
         switch (exp_to_info(def)) {
         | InfoExp({co_ctx, _}) =>
           VarMap.filter(
-            ((n, _)) => List.mem(old_names, n, ~equal=Poly.equal),
+            ((n, _)) =>
+              List.mem(
+                old_names,
+                Language.Var.to_string(n),
+                ~equal=Poly.equal,
+              ),
             co_ctx,
           )
         | _ => []
         };
       let body_refs =
-        VarMap.filter(((n, _)) => String.equal(n, head_name), body_coctx);
+        VarMap.filter(
+          ((n, _)) => String.equal(Language.Var.to_string(n), head_name),
+          body_coctx,
+        );
       def_refs @ body_refs;
     | _ =>
       VarMap.filter(
@@ -391,7 +399,7 @@ let update_use_sites_of_var =
     ~f=
       (acc_z, (var_name, entries)) =>
         // Only update variables that match the old_name
-        if (String.equal(var_name, old_name)) {
+        if (String.equal(Language.Var.to_string(var_name), old_name)) {
           // Iterate through all entries (IDs) for this variable
           List.fold_left(
             ~f=

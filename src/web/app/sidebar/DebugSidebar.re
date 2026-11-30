@@ -295,7 +295,13 @@ let co_ctx_view_rendered = (~globals, co_ctx: CoCtx.t): Node.t =>
     div(
       ~attrs=[clss(["debug-coctx"])],
       List.map(
-        ~f=((name, entries)) => co_ctx_entry_node(~globals, name, entries),
+        ~f=
+          ((name, entries)) =>
+            co_ctx_entry_node(
+              ~globals,
+              Language.Var.to_string(name),
+              entries,
+            ),
         co_ctx,
       ),
     )
@@ -336,7 +342,7 @@ let co_ctx_to_text = (co_ctx: CoCtx.t): string =>
       List.map(
         ~f=
           ((name, entries)) =>
-            name
+            Language.Var.to_string(name)
             ++ String.concat(
                  ~sep="",
                  List.map(
