@@ -176,6 +176,11 @@ let distinct_ids = (typ: Typ.t): Typ.t => {
   Typ.map_term(~f_typ=f, ~f_tpat=f, typ);
 };
 
+let folded_query = (ci: Info.t, typ: Typ.t): Typ.t => {
+  ...AliasFold.fold(Info.ctx_of(ci), typ),
+  annotation: typ.annotation,
+};
+
 let type_editor_of_type = (~ctx=?, typ: Typ.t): (Id.t, CodeEditable.Model.t) => {
   let typ = typ |> Typ.replace_temp |> distinct_ids;
   let zipper =
@@ -493,7 +498,7 @@ module Model = {
             ) => row
       | _ =>
         let (typ_id, editor) =
-          type_editor_of_type(~ctx=Info.ctx_of(ci), typ);
+          type_editor_of_type(~ctx=Info.ctx_of(ci), folded_query(ci, typ));
         {
           ...row,
           cursor_id: OptionalId.SomeId(cursor_id),
@@ -806,12 +811,12 @@ module ProgramFolds = {
 
   let remove_all = (model: CodeEditable.Model.t): result => {
     let changed = ref(false);
-    let remove_piece = (piece: Piece.t): Segment.t =>
+    let rec remove_piece = (piece: Piece.t): Segment.t =>
       switch (piece) {
       | Piece.Projector({kind, syntax, _})
           when kind == ProjectorCore.Kind.Fold =>
         changed := true;
-        Piece.unparenthesize(syntax);
+        Piece.unparenthesize(syntax) |> List.concat_map(remove_piece);
       | _ => [piece]
       };
     {
@@ -1295,7 +1300,8 @@ module Update = {
     };
 
   let explain_row = (ci: Info.t, typ: Typ.t): Model.row => {
-    let (typ_id, editor) = type_editor_of_type(~ctx=Info.ctx_of(ci), typ);
+    let (typ_id, editor) =
+      type_editor_of_type(~ctx=Info.ctx_of(ci), folded_query(ci, typ));
     Model.{
       active: true,
       cursor_id: Model.OptionalId.SomeId(Info.id_of(ci)),

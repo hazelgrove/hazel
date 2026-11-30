@@ -328,9 +328,63 @@ let digit_parser_folds =
     },
   );
 
+let explain_query_keeps_aliases =
+  test_case(
+    "explain query on parse_digit keeps alias names",
+    `Quick,
+    () => {
+      let code = code_model(digit_parser_src);
+      let ci =
+        code.statics.info_map
+        |> Id.Map.bindings
+        |> List.find_map(((_, ci)) =>
+             switch (ci) {
+             | Info.InfoPat({user_term, _})
+                 when Pat.bound_vars(user_term) == ["parse_digit"] =>
+               Some(ci)
+             | _ => None
+             }
+           )
+        |> Option.get;
+      let row = CI.Model.refresh_row(Analyzing, ci, CI.Model.empty_row);
+      let rendered =
+        switch (row.editor) {
+        | CI.Model.EditorSlot.SomeEditor(editor) => render_folded(editor)
+        | _ => fail("no query editor")
+        };
+      check(string, "query", "String -> Option(Digit)", rendered);
+    },
+  );
+
+let remove_all_unfolds_nested =
+  test_case(
+    "exiting slicing removes folds nested in slice folds",
+    `Quick,
+    () => {
+      let code = code_model("1 + 2");
+      let fold = seg =>
+        switch (ProjectorPerform.init(ProjectorCore.Kind.Fold, seg)) {
+        | Some(piece) => [piece]
+        | None => fail("could not fold")
+        };
+      let nested =
+        code.editor.state.zipper |> Zipper.unselect_and_zip |> fold |> fold;
+      let folded = {
+        ...code,
+        editor: Editor.Model.mk(Zipper.unzip(nested), ~root=Exp),
+      };
+      check(
+        string,
+        "unfolded",
+        "1 + 2",
+        render_folded(CI.ProgramFolds.remove_all(folded).model),
+      );
+    },
+  );
+
 let tests = (
   "TypeSlicing.UI",
-  [digit_parser_folds]
+  [explain_query_keeps_aliases, remove_all_unfolds_nested, digit_parser_folds]
   @ [
     test_case(
       "pin d4 synthesis slice folds unparenthesized Some",
