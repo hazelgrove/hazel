@@ -427,18 +427,21 @@ module Runtime = {
        when called; action mode (act, below) compiles one written out to statements on the arrays instead */
     floats32: n => new Float32Array(n), bytes: n => new Uint8Array(n), ints32: n => new Int32Array(n),
     size: a => a.length,
-    peek: ([a, i]) => (i >>> 0 < a.length ? a[i] : $R.oob()),
+    /* (trial/915-cells-fields) the builtins here are given no $R (new Function("$R", ...) binds it in compiled code
+       only), so each says what it needs: the index or field there, else IndexOutOfBounds */
+    peek: ([a, i]) => { if (i >>> 0 < a.length) return a[i]; const e = new Error("hazel-jit: invalid operation: IndexOutOfBounds"); e.$invalid = "IndexOutOfBounds"; throw e; },
     cell: ([a, i]) => ({$cell: a, $i: i}),
-    get: c => () => ($R.has(c.$cell, c.$i) ? c.$cell[c.$i] : $R.oob()),
-    set: ([c, v]) => () => { if (!$R.has(c.$cell, c.$i)) $R.oob(); c.$cell[c.$i] = v; return []; },
+    get: c => () => { const a = c.$cell, i = c.$i; if (typeof i === "string" ? Object.prototype.hasOwnProperty.call(a, i) : i >>> 0 < a.length) return a[i]; const e = new Error("hazel-jit: invalid operation: IndexOutOfBounds"); e.$invalid = "IndexOutOfBounds"; throw e; },
+    set: ([c, v]) => () => { const a = c.$cell, i = c.$i; if (!(typeof i === "string" ? Object.prototype.hasOwnProperty.call(a, i) : i >>> 0 < a.length)) { const e = new Error("hazel-jit: invalid operation: IndexOutOfBounds"); e.$invalid = "IndexOutOfBounds"; throw e; } a[i] = v; return []; },
     pure: v => () => v,
     bind: ([m, k]) => () => k(m())(),
     each: ([i, j, f]) => () => { for (let c = i; c < j; c++) f(c)(); return []; },
     run_act: m => m(),
     /* (trial/915-cells-fields) a record that can be written: a plain object, obj a shallow copy of the record (so the
        record stays a value), field its field's cell, fields a copy of it, read when the action runs */
-    obj: r => ($R.isrec(r) ? Object.assign({}, r) : $R.indet("obj of a value that is not a record")),
-    field: ([o, k]) => ({$cell: o, $i: $R.lk(k)}),
+    obj: r => { if (r !== null && typeof r === "object" && !Array.isArray(r) && !("$h" in r) && !("$c" in r) && !("$opaque" in r) && !ArrayBuffer.isView(r) && !("$cell" in r)) return Object.assign({}, r);
+      const e = new Error("hazel-jit: indeterminate: obj of a value that is not a record"); e.$indet = "obj"; throw e; },
+    field: ([o, k]) => ({$cell: o, $i: k === "length" || k === "__proto__" || k[0] === "$" ? "$" + k : k}),
     fields: o => () => Object.assign({}, o),
     /* (trial/915-cells-fields) a run with a scope: its types erased, the actions above */
     run_in: m => m(),
@@ -447,8 +450,8 @@ module Runtime = {
     bind_in: ([m, k]) => () => k(m())(),
     lift_in: m => m,
     cell_in: ([a, i]) => ({$cell: a, $i: i}),
-    get_in: c => () => ($R.has(c.$cell, c.$i) ? c.$cell[c.$i] : $R.oob()),
-    set_in: ([c, v]) => () => { if (!$R.has(c.$cell, c.$i)) $R.oob(); c.$cell[c.$i] = v; return []; },
+    get_in: c => () => { const a = c.$cell, i = c.$i; if (typeof i === "string" ? Object.prototype.hasOwnProperty.call(a, i) : i >>> 0 < a.length) return a[i]; const e = new Error("hazel-jit: invalid operation: IndexOutOfBounds"); e.$invalid = "IndexOutOfBounds"; throw e; },
+    set_in: ([c, v]) => () => { const a = c.$cell, i = c.$i; if (!(typeof i === "string" ? Object.prototype.hasOwnProperty.call(a, i) : i >>> 0 < a.length)) { const e = new Error("hazel-jit: invalid operation: IndexOutOfBounds"); e.$invalid = "IndexOutOfBounds"; throw e; } a[i] = v; return []; },
     is_nan: Number.isNaN, is_finite: Number.isFinite,
     pi: Math.PI, infinity: Infinity, neg_infinity: -Infinity, nan: NaN
   }
