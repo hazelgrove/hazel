@@ -37,6 +37,7 @@ let q = (): Typ.t => unknown(Internal);
 let obj_of = (t: Typ.t): Typ.t => named("Obj", [t]);
 let st_of = (s: Typ.t, t: Typ.t): Typ.t => named("ST", [s, t]);
 let floats32_in_of = (s: Typ.t): Typ.t => named("Floats32In", [s]);
+let cell_in_of = (s: Typ.t, t: Typ.t): Typ.t => named("CellIn", [s, t]);
 
 /* the arrays' kinds: a Float32Array, a Uint8Array, an Int32Array */
 type kind =
@@ -520,9 +521,33 @@ let fns: list(fn) = [
     /* an action of no scope (an array made outside the run, read or written) as one of the scope s */
 
     name: "lift_in",
-    arg: act_of(var("a")),
+    arg: Named("Act", [var("a")]),
     ret: Named("ST", [var("s"), var("a")]),
     imp: m => Some(m),
+    custom_statics: None,
+  },
+  {
+    /* a cell of an array of the scope s, and its read and write: the cell's type keeps the scope, so it cannot be the
+       run's answer either (a cell made by cell, of no scope, can: cell's array is ?) */
+
+    name: "cell_in",
+    arg: Prod([floats32_in_of(var("s")), int()]),
+    ret: Named("CellIn", [var("s"), float()]),
+    imp: binary((a, i) => Some(ctr("%Cell", Fresh.Exp.tuple([a, i])))),
+    custom_statics: None,
+  },
+  {
+    name: "get_in",
+    arg: Named("CellIn", [var("s"), float()]),
+    ret: Named("ST", [var("s"), float()]),
+    imp: c => Some(ctr("%Get", c)),
+    custom_statics: None,
+  },
+  {
+    name: "set_in",
+    arg: Prod([cell_in_of(var("s"), float()), float()]),
+    ret: Named("ST", [var("s"), prod([])]),
+    imp: binary((c, v) => Some(ctr("%Set", Fresh.Exp.tuple([c, v])))),
     custom_statics: None,
   },
 ];
@@ -535,6 +560,9 @@ let poly_vars: list((string, list(string))) = [
   ("pure_in", ["s", "a"]),
   ("bind_in", ["s", "a", "b"]),
   ("lift_in", ["s", "a"]),
+  ("cell_in", ["s"]),
+  ("get_in", ["s"]),
+  ("set_in", ["s"]),
 ];
 let quantify = (entry: Ctx.entry): Ctx.entry =>
   switch (entry) {

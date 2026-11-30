@@ -1714,6 +1714,10 @@ let tests = (
       "run_in@<Int>(typfun s -> pure_in@<s>@<Int>(3)) + 1",
     ),
     agreement(
+      "a run with a scope: a cell of the scope written and read, cell_in, set_in, get_in",
+      "run_in@<Float>(typfun s -> bind_in@<s>@<Floats32In(s)>@<Float>(floats32_in@<s>(3), fun a -> bind_in@<s>@<()>@<Float>(set_in@<s>(cell_in@<s>(a, 2), 1.25), fun _ -> get_in@<s>(cell_in@<s>(a, 2)))))",
+    ),
+    agreement(
       "the fold_left builtin",
       "fold_left([1, 2, 3], fun (acc, x) -> acc + x, 10)",
     ),

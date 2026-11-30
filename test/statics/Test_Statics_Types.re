@@ -1047,6 +1047,24 @@ let tests = (
         "typfun t -> run_in@<Float>(typfun s -> bind_in@<s>@<Floats32In(t)>@<Float>(floats32_in@<s>(2), fun a -> pure_in@<s>@<Float>(1.)))",
       ),
     ),
+    inconsistent_typecheck(
+      "A cell of the scope is not a run's answer",
+      parse_exp(
+        "run_in@<Float>(typfun s -> bind_in@<s>@<Floats32In(s)>@<CellIn(s, Float)>(floats32_in@<s>(2), fun a -> pure_in@<s>@<CellIn(s, Float)>(cell_in@<s>(a, 0))))",
+      ),
+    ),
+    inconsistent_typecheck(
+      "A cell's type cannot name the scope outside it",
+      parse_exp(
+        "run_in@<CellIn(s, Float)>(typfun s -> bind_in@<s>@<Floats32In(s)>@<CellIn(s, Float)>(floats32_in@<s>(2), fun a -> pure_in@<s>@<CellIn(s, Float)>(cell_in@<s>(a, 0))))",
+      ),
+    ),
+    fully_consistent_typecheck(
+      ~normalize=true,
+      "A cell made by cell, of no scope, of an array of the scope gets out: cell's array is ?",
+      "run_in@<Cell(Float)>(typfun s -> bind_in@<s>@<Floats32In(s)>@<Cell(Float)>(floats32_in@<s>(2), fun a -> pure_in@<s>@<Cell(Float)>(cell(a, 0))))",
+      Some(FTemp.Typ.named("Cell", [FTemp.Typ.float()])),
+    ),
     fully_consistent_typecheck(
       "The type hole lets an array out: the check is as strong as the types written",
       "let x = run_in@<?>(typfun s -> floats32_in@<s>(2)) in 1",

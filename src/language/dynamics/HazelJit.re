@@ -446,6 +446,9 @@ module Runtime = {
     pure_in: v => () => v,
     bind_in: ([m, k]) => () => k(m())(),
     lift_in: m => m,
+    cell_in: ([a, i]) => ({$cell: a, $i: i}),
+    get_in: c => () => ($R.has(c.$cell, c.$i) ? c.$cell[c.$i] : $R.oob()),
+    set_in: ([c, v]) => () => { if (!$R.has(c.$cell, c.$i)) $R.oob(); c.$cell[c.$i] = v; return []; },
     is_nan: Number.isNaN, is_finite: Number.isFinite,
     pi: Math.PI, infinity: Infinity, neg_infinity: -Infinity, nan: NaN
   }
@@ -537,6 +540,9 @@ module Runtime = {
     "pure_in",
     "bind_in",
     "lift_in",
+    "cell_in",
+    "get_in",
+    "set_in",
   ];
   /* constants, not functions: what the builtins' environment binds them to is their value */
   let constants = ["pi", "infinity", "neg_infinity", "nan"];
@@ -1143,6 +1149,8 @@ let act_names = [
   "pure_in",
   "bind_in",
   "lift_in",
+  "get_in",
+  "set_in",
 ];
 /* x is the builtin of that name: no binding here shadows it */
 let is_builtin_name =
@@ -2069,19 +2077,27 @@ and act =
     };
   /* cell(a, i) written out, the builtin's own; (trial/915-cells-fields) or field(o, k): the builtin's name and its
      two parts */
-  let cell_parts = (c: Exp.t): option((string, Exp.t, Exp.t)) =>
+  let cell_parts = (c: Exp.t): option((string, Exp.t, Exp.t)) => {
+    /* (cell_in@<s>(a, i): the type erased) */
+    let rec head = (f: Exp.t): Exp.t =>
+      switch (Exp.term_of(f)) {
+      | TypAp(f, _)
+      | Parens(f) => head(f)
+      | _ => f
+      };
     switch (Exp.term_of(peel(c))) {
     | Ap(Forward | Reverse, f, arg) =>
-      switch (Exp.term_of(peel(f)), literal_parts(arg)) {
-      | (Var(("cell" | "field") as x), Some([a, i]))
+      switch (Exp.term_of(head(f)), literal_parts(arg)) {
+      | (Var(("cell" | "field" | "cell_in") as x), Some([a, i]))
           when is_builtin_name(st, lex, x) =>
         Some((x, a, i))
-      | (BuiltinFun(("cell" | "field") as x), Some([a, i])) =>
+      | (BuiltinFun(("cell" | "field" | "cell_in") as x), Some([a, i])) =>
         Some((x, a, i))
       | _ => None
       }
     | _ => None
     };
+  };
   /* the place a cell names: (statements, the array or object, the index or key, the test that the place is there) */
   let place = (c: Exp.t): (string, string, string, string) =>
     switch (cell_parts(c)) {
@@ -2147,10 +2163,10 @@ and act =
       /* (trial/915-cells-fields) an object's fields, a copy; an array made in a run */
       | ("fields", _) => give("Object.assign({}, " ++ go(arg) ++ ")")
       | ("floats32_in", _) => give("new Float32Array(" ++ go(arg) ++ ")")
-      | ("get", _) =>
+      | ("get" | "get_in", _) =>
         let (pre, a, i, ok) = place(arg);
         pre ++ give("(" ++ ok ++ " ? " ++ a ++ "[" ++ i ++ "] : $R.oob())");
-      | ("set", [c, v]) =>
+      | ("set" | "set_in", [c, v]) =>
         let (pre, a, i, ok) = place(c);
         let (pv, vv) = once(go(v));
         pre
