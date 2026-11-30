@@ -137,8 +137,30 @@ let rec formers_match = (query: Typ.t, supplied: Typ.t): bool => {
 let formers_supplied = (ctx: Ctx.t, query: Typ.t, supplied: Typ.t): bool =>
   formers_match(whnf(ctx, query), whnf(ctx, supplied));
 
-let rec residual = (ctx: Ctx.t, query: Typ.t, supplied: Typ.t): Typ.t =>
+let rec residual =
+        (~seen=[], ctx: Ctx.t, query: Typ.t, supplied: Typ.t): Typ.t => {
+  let named = (t: Typ.t) =>
+    switch (Typ.term_of(strip(t))) {
+    | Var(name) => Some(name)
+    | _ => None
+    };
+  let pair =
+    switch (named(query), named(supplied)) {
+    | (Some(q), Some(s)) => Some((q, s))
+    | _ => None
+    };
+  let seen =
+    switch (pair) {
+    | Some(p) => [p, ...seen]
+    | None => seen
+    };
+  let residual = residual(~seen);
   if (is_gap(query)) {
+    gap;
+  } else if (switch (pair) {
+             | Some(p) => List.mem(p, List.tl(seen))
+             | None => false
+             }) {
     gap;
   } else if (is_gap(supplied) || !Typ.is_consistent(ctx, query, supplied)) {
     query;
@@ -200,6 +222,7 @@ let rec residual = (ctx: Ctx.t, query: Typ.t, supplied: Typ.t): Typ.t =>
     | _ => flat()
     };
   };
+};
 
 let supplies = (ctx: Ctx.t, query: Typ.t, supplied: Typ.t): bool =>
   is_gap(residual(ctx, query, supplied));

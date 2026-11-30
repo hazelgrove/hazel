@@ -2,6 +2,27 @@
 open Test_Statics_Slicing_Prelude;
 
 let binding_synthesis = [
+  synthesis_case(
+    ~focus=e => exp_var(e, "x"),
+    "bind-cons-tail-fix",
+    "fix(?:: x) -> x",
+    "[?]",
+    "fix (?:: x) -> x",
+  ),
+  synthesis_case(
+    ~focus=e => exp_var(e, "x"),
+    "bind-cons-tail-let",
+    "let (?:: x) = ? in x",
+    "[?]",
+    "let (?:: x) = ? in x",
+  ),
+  synthesis_case(
+    ~focus=e => exp_var(e, "x"),
+    "bind-cons-tail-fun",
+    "fun (?:: x) -> x",
+    "[?]",
+    "fun (?:: x) -> x",
+  ),
   synthesis_case("bind-var-used", "let x = 1 in x", "Int", "let x = 1 in x"),
   synthesis_case(
     "bind-var-unused",

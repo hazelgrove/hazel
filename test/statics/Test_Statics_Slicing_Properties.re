@@ -606,7 +606,64 @@ let focus_type = (direction, sort, e: Exp.t, focus: Id.t): option(Typ.t) =>
   | Some(m) => lookup_info(sort, focus, m) |> Option.map(info_ty(direction))
   };
 
-let monotonicity = ((direction, sort) as variant) =>
+let monotone_check = ((direction, sort), (e, k)): bool => {
+  let focus = focus_of(sort, e, k);
+  switch (focus_type(direction, sort, e, focus)) {
+  | None => true
+  | Some(tau) =>
+    let step = q =>
+      switch (safe_slice(~focus, ~direction, e, q)) {
+      | Some(r) => Some((q, r.omitted, omitted_cover(r.omitted, e)))
+      | None => None
+      };
+    let steps = List.filter_map(step, descending_chain(tau));
+    let rec find_violation = prev => (
+      fun
+      | [] => None
+      | [(q, omit, cover), ...rest] =>
+        switch (prev) {
+        | Some((_, _, pcover)) when !Id.Set.subset(pcover, cover) =>
+          Some((prev, q, omit, cover))
+        | _ => find_violation(Some((q, omit, cover)), rest)
+        }
+    );
+    switch (find_violation(None, steps)) {
+    | None => true
+    | Some((prev, q, _, cover)) =>
+      let pq =
+        switch (prev) {
+        | Some((pq, _, _)) => pq
+        | None => tau
+        };
+      let missing =
+        switch (prev) {
+        | Some((_, _, pcover)) => Id.Set.diff(pcover, cover)
+        | None => Id.Set.empty
+        };
+      let line = ((q, omit, cover)) =>
+        Printf.sprintf(
+          "  query %-24s raw=%-3d cover=%-3d raw_ids=[%s] cover_ids=[%s]\n      %s",
+          render_any(Typ(q)),
+          id_set_size(omit),
+          id_set_size(cover),
+          short_ids(omit),
+          short_ids(cover),
+          show_exp_src(reconstruct(omit, e)),
+        );
+      QCheck.Test.fail_reportf(
+        "omissions not monotone from precise query %s to less precise query %s\nprogram: %s\ninferred type: %s\nmissing covered ids at failing step: [%s]\nchain:\n%s",
+        render_any(Typ(pq)),
+        render_any(Typ(q)),
+        show_exp_src(e),
+        render_any(Typ(tau)),
+        short_ids(missing),
+        String.concat("\n", List.map(line, steps)),
+      );
+    };
+  };
+};
+
+let monotonicity = variant =>
   QCheck.Test.make(
     ~name=
       "omissions grow monotonically down a query chain ("
@@ -614,62 +671,7 @@ let monotonicity = ((direction, sort) as variant) =>
       ++ ")",
     ~count=3000,
     QCheck.pair(arb_exp, QCheck.small_nat),
-    timed(((e, k)) => {
-      let focus = focus_of(sort, e, k);
-      switch (focus_type(direction, sort, e, focus)) {
-      | None => true
-      | Some(tau) =>
-        let step = q =>
-          switch (safe_slice(~focus, ~direction, e, q)) {
-          | Some(r) => Some((q, r.omitted, omitted_cover(r.omitted, e)))
-          | None => None
-          };
-        let steps = List.filter_map(step, descending_chain(tau));
-        let rec find_violation = prev => (
-          fun
-          | [] => None
-          | [(q, omit, cover), ...rest] =>
-            switch (prev) {
-            | Some((_, _, pcover)) when !Id.Set.subset(pcover, cover) =>
-              Some((prev, q, omit, cover))
-            | _ => find_violation(Some((q, omit, cover)), rest)
-            }
-        );
-        switch (find_violation(None, steps)) {
-        | None => true
-        | Some((prev, q, _, cover)) =>
-          let pq =
-            switch (prev) {
-            | Some((pq, _, _)) => pq
-            | None => tau
-            };
-          let missing =
-            switch (prev) {
-            | Some((_, _, pcover)) => Id.Set.diff(pcover, cover)
-            | None => Id.Set.empty
-            };
-          let line = ((q, omit, cover)) =>
-            Printf.sprintf(
-              "  query %-24s raw=%-3d cover=%-3d raw_ids=[%s] cover_ids=[%s]\n      %s",
-              render_any(Typ(q)),
-              id_set_size(omit),
-              id_set_size(cover),
-              short_ids(omit),
-              short_ids(cover),
-              show_exp_src(reconstruct(omit, e)),
-            );
-          QCheck.Test.fail_reportf(
-            "omissions not monotone from precise query %s to less precise query %s\nprogram: %s\ninferred type: %s\nmissing covered ids at failing step: [%s]\nchain:\n%s",
-            render_any(Typ(pq)),
-            render_any(Typ(q)),
-            show_exp_src(e),
-            render_any(Typ(tau)),
-            short_ids(missing),
-            String.concat("\n", List.map(line, steps)),
-          );
-        };
-      };
-    }),
+    timed(monotone_check(variant)),
   );
 
 let focus_path = (focus: Id.t, e: Exp.t): list(Id.t) => {
@@ -726,53 +728,203 @@ let kept_ids = (omitted: Id.Set.t, e: Exp.t): list(Id.t) => {
   );
 };
 
-let pure_is_empty = ((direction, sort) as variant) =>
+let pure_check = ((direction, sort), (e, k)): bool => {
+  let focus = focus_of(sort, e, k);
+  switch (
+    safe_slice(~focus, ~direction, e, S.gap),
+    statics_map(base_ctx(), e),
+  ) {
+  | (None, _)
+  | (_, None) => true
+  | (Some(result), Some(_)) =>
+    let path = focus_path(focus, e);
+    let allowed =
+      direction == `Ana && focus != whole(e) ? [focus, ...path] : path;
+    let stray =
+      List.filter(
+        id => !List.mem(id, allowed),
+        kept_ids(result.omitted, e),
+      );
+    stray == []
+      ? true
+      : QCheck.Test.fail_reportf(
+          "pure-? slice keeps more than the focus path\nprogram: %s\nfocus: %s\nsliced: %s\nstray: %s",
+          show_exp_src(e),
+          switch (find_any(focus, e)) {
+          | Some(a) => render_any(a)
+          | None => "<root>"
+          },
+          show_exp_src(reconstruct(result.omitted, e)),
+          String.concat(
+            ", ",
+            List.map(
+              id =>
+                switch (find_any(id, e)) {
+                | Some(a) => render_any(a)
+                | None => Id.to_string(id)
+                },
+              stray,
+            ),
+          ),
+        );
+  };
+};
+
+let pure_is_empty = variant =>
   QCheck.Test.make(
     ~name=
       "pure-? slice is the bare focus path (" ++ variant_name(variant) ++ ")",
     ~count=500,
     QCheck.pair(arb_exp, QCheck.small_nat),
-    timed(((e, k)) => {
-      let focus = focus_of(sort, e, k);
+    timed(pure_check(variant)),
+  );
+
+type law =
+  | Validity
+  | Monotone
+  | Pure;
+
+let regressions = [
+  (
+    Monotone,
+    (`Ana, `Exp),
+    {|type s219443 = + A + B in fix((([]:((+ A((()))))):: [(x:(String)), 9]):: "vbosi") -> if true @ "ehy" || (fun _ -> B) then [false, ?, "yvkrygmfnieaiksajgwuairrbvjhmvulgvechqiftceknfivflnqracgdkxhicysvcvripfvnes", ?, A, 43] else (9 @ ?):: (true; (()))|},
+    4,
+    0,
+  ),
+  (
+    Monotone,
+    (`Ana, `Pat),
+    {|type s442865 = + B in let x = ? in fix((([]:((+ B((()))))):((rec y -> (poly ? -> Bool. ?)))):: [10, 1224590.885728, B, 0.000001, _, 7, ?, [], []]) -> (fix [0.000004, 95] -> - (type y = Float in (()))); [false, B, (()), [], 0, ?, ?, x]|},
+    6,
+    0,
+  ),
+  (
+    Validity,
+    (`Ana, `Pat),
+    {|type s433727 = + A + B in let x = ? in let [?, B, ?, true, ?, B, A, 7.015873, ([]:((+ B)))] = test ! ("tovvwxypykbkhqehwwviiumkcpvhnylmhtfpogunyktkxcvwnmcpnfiuzlkffwnnxykzerskrsmjrnoixiyuktkeadmwydwj", j=B, h=x, m=A, u=6) end:: (fix A(([]:: 1)) -> abs x, t433426 -> fix A -> ?) in (4087.943549:: x).A @< [[(())]] . (rec y -> (poly y -> ?)) >|},
+    67,
+    9,
+  ),
+  (
+    Validity,
+    (`Syn, `Exp),
+    {|type s47195 = + A in fix(([A(?), []]:: ((()), "iig", ?)):((+ A(String) + C46892(String) + C46893(?) + ? + B((())) + C46894 + ?))) -> (type x(y, t46890, t46891) = y in A)|},
+    2,
+    9,
+  ),
+  (
+    Validity,
+    (`Syn, `Pat),
+    {|let x = ? in case let (false:: (_:: x)) = fix ["uxxn", ?] -> (i=[], w=x, d=?) in ({ module B = []; type x(t265053, y, t265054) = Float }) | (()) => 17059.865596| ((89:: _):: (false:((+ A)))) => "mjerjdg" @< (()) > ++ test true end| false => (()) end|},
+    2,
+    7,
+  ),
+  (
+    Validity,
+    (`Syn, `Pat),
+    {|type s261808 = + B in let x = ? in ! (abs ? -> (let B = case ({ module B = ?; type x(y, t261506, t261507) = String }) | 0.001744 => true| x => B| [] => x end(([5, "oxoaleb"; (()), [], "w"])) in (true, true, i=17, v=?, n="", b=B, j=1, w=(()), d=[], a=B, s=true, t=0.531773, l261505=B)))|},
+    5,
+    5,
+  ),
+  (
+    Validity,
+    (`Syn, `Pat),
+    {|type s286198 = + A in let x = ? in ((if pause x in A then type x = Bool in 7 else (()).B) != (module A = (()) in let 91.901515 = module B = (()) in ("kl", "lvqkluhab") in ! (! A)))(((fun ((_:(Float)):: (4:: "gahlpvlhu")) -> ({}) @< String. ? >) @< [(s=[(+ A)] . [Float], (+ B), ?, Bool)] >))|},
+    2,
+    9,
+  ),
+  (
+    Validity,
+    (`Syn, `Pat),
+    {|type y = + B((+ B)) in fun (B(B):((()))) -> []|},
+    3,
+    4,
+  ),
+  (
+    Monotone,
+    (`Syn, `Exp),
+    {|type s12819 = + Q in type x = + ? + B(x) + A((?, Float, h=(()), s=(+ A), ?)) + C12529 + C12530((())) + C12531(String) in if Q then (()) else A|},
+    80,
+    0,
+  ),
+  (
+    Pure,
+    (`Syn, `Exp),
+    {|type s353 = + A + B in let y = ? in test debug(let true = ? in ?).x; (if (()) ** (()) then module A = true in test 88 end else ((()), y)) in eval(- ([]:: A)) @< (String, ?, w=Bool) > in fun A((7:(Float))) -> [B, []] @< Bool. (+ A) > end|},
+    6,
+    0,
+  ),
+  (
+    Pure,
+    (`Ana, `Exp),
+    {|type s353 = + A + B in let y = ? in test debug(let true = ? in ?).x; (if (()) ** (()) then module A = true in test 88 end else ((()), y)) in eval(- ([]:: A)) @< (String, ?, w=Bool) > in fun A((7:(Float))) -> [B, []] @< Bool. (+ A) > end|},
+    6,
+    0,
+  ),
+  (
+    Validity,
+    (`Syn, `Exp),
+    {|type s7728 = + A in let x = ? in let y = ? in debug module B = "" in { let y = []; module B = 25; let x = 5; x; module B = 23711.717764; module A = []; module B = x; ?; type x(y, t7426) = ?; type x(t7427) = (+ A); module B = ? } in fun (()) -> if test type x(t7423, t7424, t7425) = Bool in true end then []; y else - (if [] then A else x)|},
+    7,
+    6,
+  ),
+  (
+    Validity,
+    (`Syn, `Exp),
+    {|type s4499 = + B in type x = (+ A((+ A)) + B + ? + C4198((+ B))) -> (poly y, x, t4196, t4197 -> (rec ? -> (()) -> String).x) in abs y -> test pause(test 2251224.431684 * false end, (()) @< Float >) in B end|},
+    4,
+    2,
+  ),
+  (
+    Validity,
+    (`Syn, `Exp),
+    {|type s3961 = + A in let x = ? in (fix [0, ?, 5, (())] -> (()).y)((test module B = ? in (debug [] in "dsyx") @ (eval "nmfkilr" in A) end))|},
+    7,
+    2,
+  ),
+  (
+    Monotone,
+    (`Ana, `Pat),
+    {|type s53271 = + A in let y = ? in test - test ? > (let (_:: A((6:(Float)))) = test module A = ? in ([]:: 313629.880169, 5) end in (test 2 end, a=y, p="wvoq", 0.000025)) end end|},
+    2,
+    0,
+  ),
+];
+
+let regression = ((law, variant, src, k, j)) =>
+  Alcotest.test_case(
+    variant_name(variant) ++ " " ++ src,
+    `Quick,
+    () => {
+      let e = parse_exp(src);
+      let checked = () =>
+        tally_of(variant_name(variant), "checked, focus present")
+        + tally_of(variant_name(variant), "checked, focus absent");
+      let before = checked();
+      let snapshot = Hashtbl.copy(tally);
+      let outcomes = () =>
+        Hashtbl.fold(
+          ((_, outcome) as key, n, acc) =>
+            n > Option.value(~default=0, Hashtbl.find_opt(snapshot, key))
+              ? [outcome, ...acc] : acc,
+          tally,
+          [],
+        )
+        |> String.concat(", ");
       switch (
-        safe_slice(~focus, ~direction, e, S.gap),
-        statics_map(base_ctx(), e),
+        switch (law) {
+        | Validity =>
+          validity_check(variant, (e, k, j)) && checked() > before
+        | Monotone => monotone_check(variant, (e, k))
+        | Pure => pure_check(variant, (e, k))
+        }
       ) {
-      | (None, _)
-      | (_, None) => true
-      | (Some(result), Some(_)) =>
-        let path = focus_path(focus, e);
-        let allowed =
-          direction == `Ana && focus != whole(e) ? [focus, ...path] : path;
-        let stray =
-          List.filter(
-            id => !List.mem(id, allowed),
-            kept_ids(result.omitted, e),
-          );
-        stray == []
-          ? true
-          : QCheck.Test.fail_reportf(
-              "pure-? slice keeps more than the focus path\nprogram: %s\nfocus: %s\nsliced: %s\nstray: %s",
-              show_exp_src(e),
-              switch (find_any(focus, e)) {
-              | Some(a) => render_any(a)
-              | None => "<root>"
-              },
-              show_exp_src(reconstruct(result.omitted, e)),
-              String.concat(
-                ", ",
-                List.map(
-                  id =>
-                    switch (find_any(id, e)) {
-                    | Some(a) => render_any(a)
-                    | None => Id.to_string(id)
-                    },
-                  stray,
-                ),
-              ),
-            );
+      | true => ()
+      | false => Alcotest.fail("regression case was skipped: " ++ outcomes())
+      | exception e => Alcotest.fail(Printexc.to_string(e))
       };
-    }),
+    },
   );
 
 let tests = (
@@ -790,5 +942,6 @@ let tests = (
         variants,
       ),
     )
+  @ List.map(regression, regressions)
   @ [validity_coverage],
 );
