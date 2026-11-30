@@ -797,7 +797,8 @@ let act_hole_carried = "let g : Float -> Float = fun v -> let a = floats32(1) in
    interpreter's samples and mixed mode's the same, probe by probe and in order, each sample's value and its call stack
    (the calls' ids), with no call falling back. The comparison #2872 reports running by hand, kept as a test (here, on
    trial/2872-on-hazel-jit: #2872 merged into hazel-jit as restacked 11-30). Whole numbers only: a sample's value carries
-   back with no type, so a whole Float would come back an Int (#2872's known limits) */
+   back with no type, so a whole Float would come back an Int (#2872's known limits). Values printed as the probe tests
+   print them: a value that is a literal from the program text carries its whitespace, which Exp.show would print */
 let mixed_probes = (name, src, names) =>
   test_case(
     "mixed probes: " ++ name,
@@ -818,7 +819,7 @@ let mixed_probes = (name, src, names) =>
             @ List.map(ss, ~f=(s: Sample.t) =>
                 Id.to_string(id)
                 ++ ": "
-                ++ compact(s.value)
+                ++ Test_Evaluator_Probes.format_sample_value(s.value)
                 ++ " in ["
                 ++ String.concat(
                      ~sep=", ",
