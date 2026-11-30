@@ -299,13 +299,15 @@ let tiles_data =
       tile: Tile.t,
     ) => {
   let msg = "Arms.tiles_data";
-  let id = Language.Any.rep_id(Id.Map.find(tile.id, terms));
+  let id = Language.SyntaxTerm.Any.rep_id(Id.Map.find(tile.id, terms));
   let of_tile = (id: Id.t) => {
     open OptUtil.Syntax;
     let+ tile = TermData.root_tile(id, term_data);
     (id, Tile.mold(tile), Measured.find_shards(~msg, tile, measured));
   };
-  Id.Map.find(id, terms) |> Language.Any.ids |> List.filter_map(~f=of_tile);
+  Id.Map.find(id, terms)
+  |> Language.SyntaxTerm.Any.ids
+  |> List.filter_map(~f=of_tile);
 };
 
 let term =
@@ -320,7 +322,7 @@ let term =
       tile: Tile.t,
     )
     : list(Node.t) => {
-  let id = Language.Any.rep_id(Id.Map.find(tile.id, terms));
+  let id = Language.SyntaxTerm.Any.rep_id(Id.Map.find(tile.id, terms));
   let any_term = Id.Map.find(id, terms);
 
   /* Module decoration: semicolons render as lone shards (no arms),
@@ -466,7 +468,10 @@ let term_range = (~syntax: CachedSyntax.t, p: Piece.t) => {
   | Grout(_)
   | Projector(_)
   | Tile(_) =>
-    let id = Language.Any.rep_id(Id.Map.find(Piece.id(p), syntax.terms));
+    let id =
+      Language.SyntaxTerm.Any.rep_id(
+        Id.Map.find(Piece.id(p), syntax.terms),
+      );
     TermData.extreme_measures(id, syntax.term_data, syntax.measured);
   };
 };
@@ -672,7 +677,9 @@ module Indicated = {
     | _ when z.selection.content != [] => []
     | Some({piece: p, _}) when !Piece.is_infix_delimiter_op_prefix(p) =>
       let rep_id =
-        Language.Any.rep_id(Id.Map.find(Piece.id(p), syntax.terms));
+        Language.SyntaxTerm.Any.rep_id(
+          Id.Map.find(Piece.id(p), syntax.terms),
+        );
       switch (
         term_range(~syntax, p),
         TermData.root_piece(rep_id, syntax.term_data),

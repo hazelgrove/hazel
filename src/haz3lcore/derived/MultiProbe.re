@@ -150,10 +150,11 @@ type row_context = {
   hole_only: bool,
 };
 
-let get_term = (id: Id.t, terms: TermMap.t): option(Language.Any.t) =>
+let get_term =
+    (id: Id.t, terms: TermMap.t): option(Language.SyntaxTerm.Any.t) =>
   Id.Map.find_opt(id, terms);
 
-let term_is_hole = (term: Language.Any.t): bool =>
+let term_is_hole = (term: Language.SyntaxTerm.Any.t): bool =>
   switch (term) {
   | Exp({term: EmptyHole | MultiHole(_), _})
   | Pat({term: EmptyHole | MultiHole(_), _})
@@ -162,7 +163,7 @@ let term_is_hole = (term: Language.Any.t): bool =>
   | _ => false
   };
 
-let term_is_parens = (term: Language.Any.t): bool =>
+let term_is_parens = (term: Language.SyntaxTerm.Any.t): bool =>
   switch (term) {
   | Exp({term: Parens(_), _})
   | Pat({term: Parens(_), _})
@@ -170,27 +171,27 @@ let term_is_parens = (term: Language.Any.t): bool =>
   | _ => false
   };
 
-let term_is_tuple = (term: Language.Any.t): bool =>
+let term_is_tuple = (term: Language.SyntaxTerm.Any.t): bool =>
   switch (term) {
   | Exp({term: Tuple(_), _})
   | Pat({term: Tuple(_), _}) => true
   | _ => false
   };
 
-let term_is_list_literal = (term: Language.Any.t): bool =>
+let term_is_list_literal = (term: Language.SyntaxTerm.Any.t): bool =>
   switch (term) {
   | Exp({term: ListLit(_), _})
   | Pat({term: ListLit(_), _}) => true
   | _ => false
   };
 
-let term_is_if = (term: Language.Any.t): bool =>
+let term_is_if = (term: Language.SyntaxTerm.Any.t): bool =>
   switch (term) {
   | Exp({term: If(_, _, _), _}) => true
   | _ => false
   };
 
-let term_is_let = (term: Language.Any.t): bool =>
+let term_is_let = (term: Language.SyntaxTerm.Any.t): bool =>
   switch (term) {
   | Exp({term: Let(_, _, _), _}) => true
   | _ => false
@@ -202,13 +203,13 @@ let term_is_let = (term: Language.Any.t): bool =>
  * instead (which appears as a separate candidate on the same line).
  * ModExp (bare expression in module body) is excluded — it wraps
  * an expression that does have a value. */
-let term_is_mod_declaration = (term: Language.Any.t): bool =>
+let term_is_mod_declaration = (term: Language.SyntaxTerm.Any.t): bool =>
   switch (term) {
   | Mod({term: ModLet(_, _) | ModType(_, _) | ModuleMod(_, _), _}) => true
   | _ => false
   };
 
-let let_body_is_hole = (term: Language.Any.t): bool =>
+let let_body_is_hole = (term: Language.SyntaxTerm.Any.t): bool =>
   switch (term) {
   | Exp({term: Let(_, _, body), _}) => term_is_hole(Exp(body))
   | _ => false
@@ -234,8 +235,12 @@ let term_end_position =
   };
 
 let rec collect_row_terms =
-        (ids: list(Id.t), terms: TermMap.t, acc: list(Language.Any.t))
-        : list(Language.Any.t) =>
+        (
+          ids: list(Id.t),
+          terms: TermMap.t,
+          acc: list(Language.SyntaxTerm.Any.t),
+        )
+        : list(Language.SyntaxTerm.Any.t) =>
   switch (ids) {
   | [] => List.rev(acc)
   | [id, ...rest] =>
@@ -642,7 +647,10 @@ let update_state_with_candidate =
   switch (Id.Map.find_opt(candidate_id, env.terms)) {
   | Some(Pat(pat)) =>
     let binding_ids =
-      collect_pattern_binding_ids(Language.Pat.bindings(pat), []);
+      collect_pattern_binding_ids(
+        Language.Pat.bindings(Language.SyntaxTerm.Pat.inject(pat)),
+        [],
+      );
     {seen_patterns: binding_ids @ state.seen_patterns};
   | _ => state
   };
@@ -699,7 +707,7 @@ let rec select_rows =
  * the sample lookup will fail. This ensures we always use the rep_id. */
 let normalize_to_rep_id = (id: Id.t, terms: TermMap.t): Id.t =>
   switch (Id.Map.find_opt(id, terms)) {
-  | Some(term) => Language.Any.rep_id(term)
+  | Some(term) => Language.SyntaxTerm.Any.rep_id(term)
   | None => id
   };
 

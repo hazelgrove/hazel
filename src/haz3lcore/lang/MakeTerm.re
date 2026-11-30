@@ -13,6 +13,7 @@ open Poly;
 
 open Util;
 open Language;
+open SyntaxTerm;
 
 /* The dispatch payload of a root piece is its stored form id, with
  * TokInfix collapsed to Tok: the backup-infix bit is mold-only, the
@@ -65,8 +66,10 @@ type unsorted =
   | Post(Any.t, tiles)
   | Bin(Any.t, tiles, Any.t);
 
+/* term is the written term as statics takes it (Unified); terms holds the
+   written terms themselves. */
 type t = {
-  term: Exp.t,
+  term: Language.Exp.t,
   terms: TermMap.t,
   term_data: TermData.t,
   projectors: Id.Map.t(Piece.projector),
@@ -120,15 +123,15 @@ let is_sig_seq = is_nary(Any.is_sig, is_semi_form);
    during parsing and need to be flattened into a proper list for Module(items).
    Non-Mod children (from broken parse states during editing) are wrapped as
    module items to isolate breakage — valid items keep their statics. */
-let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
+let rec flatten_mod = (m: Mod.t): list(Mod.t) =>
   switch (m.term) {
   | MultiHole(kids) =>
     kids
     |> List.map(
          ~f=
            fun
-           | Grammar.Mod(m) => flatten_mod(m)
-           | Grammar.Exp(e) => [Mod.fresh(ModExp(e))]
+           | G.Mod(m) => flatten_mod(m)
+           | G.Exp(e) => [Mod.fresh(ModExp(e))]
            | other => [Mod.fresh(ModExp(Exp.fresh(MultiHole([other]))))],
        )
     |> List.concat
@@ -144,14 +147,14 @@ let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
    Signature sequences (from semicolons) are stored as MultiHole([Sig(s1), Sig(s2)])
    during parsing and need to be flattened into a proper list for Sig(items).
    Non-Sig children are wrapped to isolate breakage, matching flatten_mod. */
-let rec flatten_sig = (s: TermBase.Sig.t): list(TermBase.Sig.t) =>
+let rec flatten_sig = (s: Sig.t): list(Sig.t) =>
   switch (s.term) {
   | MultiHole(kids) =>
     kids
     |> List.map(
          ~f=
            fun
-           | (Grammar.Sig(s): TermBase.Any.t) => flatten_sig(s)
+           | (G.Sig(s): Any.t) => flatten_sig(s)
            | other => [Sig.fresh(MultiHole([other]))],
        )
     |> List.concat
@@ -168,7 +171,7 @@ let is_rules = ((ts, kids): tiles): option(Aba.t(Pat.t, Exp.t)) => {
     |> List.map(
          ~f=fun
             | (_, (F(Compound(Rule)), [Pat(p)])) => Some(p)
-            | _ => None: tile => option(TermBase.Pat.t),
+            | _ => None: tile => option(Pat.t),
        )
     |> OptUtil.sequence
   and+ clauses =
@@ -176,7 +179,7 @@ let is_rules = ((ts, kids): tiles): option(Aba.t(Pat.t, Exp.t)) => {
     |> List.map(
          ~f=fun
             | Exp(clause) => Some(clause)
-            | _ => None: TermBase.Any.t => option(TermBase.Exp.t),
+            | _ => None: Any.t => option(Exp.t),
        )
     |> OptUtil.sequence;
   Aba.mk(ps, clauses);
@@ -188,7 +191,7 @@ let is_drv_rules = ((ts, kids): tiles): option(Aba.t(Drv.Pat.t, Drv.Exp.t)) => {
     |> List.map(
          ~f=
            fun
-           | (_, (F(Compound(Rule)), [Grammar.Drv(Pat(p))])) => Some(p)
+           | (_, (F(Compound(Rule)), [G.Drv(Pat(p))])) => Some(p)
            | _ => None,
        )
     |> OptUtil.sequence
@@ -197,7 +200,7 @@ let is_drv_rules = ((ts, kids): tiles): option(Aba.t(Drv.Pat.t, Drv.Exp.t)) => {
     |> List.map(
          ~f=
            fun
-           | Grammar.Drv(Exp(clause)) => Some(clause)
+           | G.Drv(Exp(clause)) => Some(clause)
            | _ => None,
        )
     |> OptUtil.sequence;
@@ -808,10 +811,10 @@ and exp = unsorted => {
     let (term, inner_ids) = drv_exp_term(unsorted);
     let ids = ids(unsorted) @ inner_ids;
     let exp = return(e => Drv(Exp(e)), ids, term);
-    Grammar.DrvQuote(Exp(exp), Jdmt) |> IdTagged.fresh;
+    G.DrvQuote(Exp(exp), Jdmt) |> IdTagged.fresh;
   | _ =>
     let ids = ids(unsorted) @ inner_ids;
-    let e: TermBase.Exp.t = return(e => Exp(e), ~lexeme, ids, term);
+    let e: Exp.t = return(e => Exp(e), ~lexeme, ids, term);
     switch (term) {
     | Tuple(entries) => own_eq_tiles(entries, Exp(e))
     | _ => ()
@@ -857,7 +860,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
       | (F(Tok(t)), []) when Token.is_var(t) => ret(Var(t))
       | (F(Tok(t)), []) when Token.is_ctr(t) =>
         switch (Constructor.of_string(t)) {
-        | Some(c) => ret(Constructor(c, None))
+        | Some(c) => ret(Constructor(c, ()))
         | None => ret(hole(tm))
         }
       | (F(Compound(ModBody)), [Mod(body)]) =>
@@ -963,10 +966,10 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         switch (t) {
         | (F(Compound(UnaryMinus)), []) => UnOp(Int(Minus), r)
         | (F(Compound(Not)), []) => UnOp(Bool(Not), r)
-        | (F(Compound(Fun)), [Pat(pat)]) => Fun(pat, r, None, None)
+        | (F(Compound(Fun)), [Pat(pat)]) => Fun(pat, r, (), ())
         | (F(Compound(Forall)), [Pat(pat)]) => Forall(pat, r)
-        | (F(Compound(Fix)), [Pat(pat)]) => FixF(pat, r, None)
-        | (F(Compound(TypFun)), [TPat(tpat)]) => TypFun(tpat, r, None)
+        | (F(Compound(Fix)), [Pat(pat)]) => FixF(pat, r, ())
+        | (F(Compound(TypFun)), [TPat(tpat)]) => TypFun(tpat, r, ())
         | (F(Compound(Let)), [Pat(pat), Exp(def)]) => Let(pat, def, r)
         | (F(Compound(ModuleExp)), [MPat(mp), Exp(def)]) =>
           ModuleExp(mp, def, r)
@@ -1093,7 +1096,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
              /* a labeled entry carries over its singleton tuple's
                 annotation, the `=` tile's */
              | {term: Tuple([Labeled(_, l, v)]), annotation} =>
-               Grammar.Labeled(annotation, l, v)
+               G.Labeled(annotation, l, v)
              | _ => Unlabeled(child)
              }
            );
@@ -1210,7 +1213,7 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
       | (F(Tok(t)), []) when Token.is_wild(t) => ret(Wild)
       | (F(Tok(t)), []) when Token.is_ctr(t) =>
         switch (Constructor.of_string(t)) {
-        | Some(c) => ret(Constructor(c, None))
+        | Some(c) => ret(Constructor(c, ()))
         | None => ret(hole(tm))
         }
       | (F(Compound(Parens)), [Pat(body)]) => ret(Parens(body))
@@ -1296,7 +1299,7 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
              switch (child) {
              /* as in exp_term */
              | {term: Tuple([Labeled(_, l, v)]), annotation} =>
-               Grammar.Labeled(annotation, l, v)
+               G.Labeled(annotation, l, v)
              | _ => Unlabeled(child)
              }
            );
@@ -1520,7 +1523,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
              switch (child) {
              /* as in exp_term */
              | {term: Prod([Labeled(_, l, v)]), annotation} =>
-               Grammar.Labeled(annotation, l, v)
+               G.Labeled(annotation, l, v)
              | _ => Unlabeled(child)
              }
            );
@@ -1594,8 +1597,8 @@ and mod_ = unsorted => {
   let ids = ids(unsorted);
   return(m => Mod(m), ~lexeme, ids, term);
 }
-and mod_term: unsorted => TermBase.Mod.term = {
-  let ret = (term: TermBase.Mod.term) => term;
+and mod_term: unsorted => Mod.term = {
+  let ret = (term: Mod.term) => term;
   let hole = unsorted => Mod.hole(kids_of_unsorted(unsorted));
   fun
   | Op(tiles) as tm =>
@@ -1623,9 +1626,9 @@ and mod_term: unsorted => TermBase.Mod.term = {
     | Some(between_kids) =>
       /* Flatten all mod items into MultiHole, like tuples flatten into Tuple */
       let all_items =
-        [Grammar.Mod(m1)]
-        @ List.map(~f=m => Grammar.Mod(m), between_kids)
-        @ [Grammar.Mod(m2)];
+        [G.Mod(m1)]
+        @ List.map(~f=m => G.Mod(m), between_kids)
+        @ [G.Mod(m2)];
       ret(MultiHole(all_items));
     | None => ret(hole(Bin(Mod(m1), tiles, Mod(m2))))
     }
@@ -1650,8 +1653,8 @@ and sig_ = unsorted => {
   let ids = ids(unsorted);
   return(s => Sig(s), ~lexeme, ids, term);
 }
-and sig_term: unsorted => TermBase.Sig.term = {
-  let ret = (term: TermBase.Sig.term) => term;
+and sig_term: unsorted => Sig.term = {
+  let ret = (term: Sig.term) => term;
   let hole = unsorted => Sig.hole(kids_of_unsorted(unsorted));
   fun
   | Op(tiles) as tm =>
@@ -1670,7 +1673,7 @@ and sig_term: unsorted => TermBase.Sig.term = {
   | Bin(Sig(s1), tiles, Sig(s2)) =>
     switch (is_sig_seq(tiles)) {
     | Some(between_kids) =>
-      let sig_to_any = (s): TermBase.Any.t => Grammar.Sig(s);
+      let sig_to_any = (s): Any.t => G.Sig(s);
       let all_items =
         [sig_to_any(s1)]
         @ List.map(~f=sig_to_any, between_kids)
@@ -1692,8 +1695,8 @@ and mpat = unsorted => {
   let ids = ids(unsorted);
   return(mp => MPat(mp), ~lexeme, ids, term);
 }
-and mpat_term: unsorted => TermBase.MPat.term = {
-  let ret = (term: TermBase.MPat.term) => term;
+and mpat_term: unsorted => MPat.term = {
+  let ret = (term: MPat.term) => term;
   let hole = unsorted => MPat.hole(kids_of_unsorted(unsorted));
   fun
   | Op(tiles) as tm =>
@@ -1721,10 +1724,7 @@ and label = (root: Sort.t, unsorted) =>
   | Some(any) =>
     /* The tiles belong to the term they form, which prints them back; the
        label around it shares that term's ids and is not in the syntax */
-    IdTagged.mk_internal(
-      Any.ids(any),
-      Grammar.MultiHole([any]): TermBase.Label.term,
-    )
+    IdTagged.mk_internal(Any.ids(any), G.MultiHole([any]): Label.term)
   | None =>
     let term = label_term(unsorted);
     let lexeme = take_lexeme();
@@ -1754,8 +1754,8 @@ and non_label = (root: Sort.t, unsorted): option(Any.t) =>
     | Any => None
     }
   }
-and label_term: unsorted => TermBase.Label.term = {
-  let ret = (term: TermBase.Label.term) => term;
+and label_term: unsorted => Label.term = {
+  let ret = (term: Label.term) => term;
   let hole = unsorted => Label.hole(kids_of_unsorted(unsorted));
   fun
   | Op(tiles) as tm =>
@@ -1832,8 +1832,8 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
       };
       let wrapped =
         switch (inner) {
-        | Grammar.Exp(e) =>
-          Grammar.Exp({
+        | G.Exp(e) =>
+          G.Exp({
             term: Projector(projector_data, e),
             annotation:
               IdTagged.IdTag.mk(
@@ -1842,8 +1842,8 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
                 get_secondary([id]),
               ),
           })
-        | Grammar.Pat(p) =>
-          Grammar.Pat({
+        | G.Pat(p) =>
+          G.Pat({
             term: Projector(projector_data, p),
             annotation:
               IdTagged.IdTag.mk(
@@ -1852,8 +1852,8 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
                 get_secondary([id]),
               ),
           })
-        | Grammar.Typ(t) =>
-          Grammar.Typ({
+        | G.Typ(t) =>
+          G.Typ({
             term: Projector(projector_data, t),
             annotation:
               IdTagged.IdTag.mk(
@@ -1925,7 +1925,7 @@ let consolidate_adopted = (): unit => {
        switch (Id.Map.find_opt(id, map^)) {
        | None => ()
        | Some(term) =>
-         let rep = Language.Any.rep_id(term);
+         let rep = Any.rep_id(term);
          switch (
            Id.Map.find_opt(rep, term_data^),
            Id.Map.find_opt(id, term_data^),
@@ -1971,7 +1971,7 @@ let go_impl =
   let term = exp(unsorted(Exp, Segment.skel(seg), seg));
   consolidate_adopted();
   {
-    term,
+    term: Exp.inject(term),
     term_data: term_data^,
     terms: map^,
     projectors: projectors^,
@@ -2000,48 +2000,51 @@ let for_projection =
       | skel =>
         let sort = Segment.sort_of(skel, seg);
         let unsorted = unsorted(sort, skel, seg);
-        switch (sort) {
-        | Drv(_) =>
-          switch (drv_exp(unsorted)) {
-          | {term: Tuple(_), _} => None
-          | _ => Some(Grammar.Drv(Exp(drv_exp(unsorted))))
+        (
+          switch (sort) {
+          | Drv(_) =>
+            switch (drv_exp(unsorted)) {
+            | {term: Tuple(_), _} => None
+            | _ => Some(G.Drv(Exp(drv_exp(unsorted))))
+            }
+          | Exp =>
+            switch (exp(unsorted)) {
+            | {term: Tuple(_), _} => None
+            | _ => Some(G.Exp(exp(unsorted)))
+            }
+          | Pat =>
+            switch (pat(unsorted)) {
+            | {term: Tuple(_), _} => None
+            | _ => Some(Pat(pat(unsorted)))
+            }
+          | Typ =>
+            switch (typ(unsorted)) {
+            | {term: Prod(_), _} => None
+            | _ => Some(Typ(typ(unsorted)))
+            }
+          | TPat =>
+            switch (tpat(unsorted)) {
+            | _ => Some(TPat(tpat(unsorted)))
+            }
+          /* Rul case below prevents returning pseudo-terms
+           * consisting of case scrutinee + rule(s) */
+          | Rul => None
+          | Mod => Some(Mod(mod_(unsorted)))
+          | Sig => Some(Sig(sig_(unsorted)))
+          | MPat => Some(MPat(mpat(unsorted)))
+          | Label => Some(Label(label(sort, unsorted)))
+          /* Default unresolved sort to Exp, matching go_s above.
+           * Reject bare Tuple(_) for the same reason as the Exp
+           * branch: at top level it isn't well-structured in
+           * isolation. */
+          | Any =>
+            switch (exp(unsorted)) {
+            | {term: Tuple(_), _} => None
+            | e => Some(G.Exp(e))
+            }
           }
-        | Exp =>
-          switch (exp(unsorted)) {
-          | {term: Tuple(_), _} => None
-          | _ => Some(Grammar.Exp(exp(unsorted)))
-          }
-        | Pat =>
-          switch (pat(unsorted)) {
-          | {term: Tuple(_), _} => None
-          | _ => Some(Pat(pat(unsorted)))
-          }
-        | Typ =>
-          switch (typ(unsorted)) {
-          | {term: Prod(_), _} => None
-          | _ => Some(Typ(typ(unsorted)))
-          }
-        | TPat =>
-          switch (tpat(unsorted)) {
-          | _ => Some(TPat(tpat(unsorted)))
-          }
-        /* Rul case below prevents returning pseudo-terms
-         * consisting of case scrutinee + rule(s) */
-        | Rul => None
-        | Mod => Some(Mod(mod_(unsorted)))
-        | Sig => Some(Sig(sig_(unsorted)))
-        | MPat => Some(MPat(mpat(unsorted)))
-        | Label => Some(Label(label(sort, unsorted)))
-        /* Default unresolved sort to Exp, matching go_s above.
-         * Reject bare Tuple(_) for the same reason as the Exp
-         * branch: at top level it isn't well-structured in
-         * isolation. */
-        | Any =>
-          switch (exp(unsorted)) {
-          | {term: Tuple(_), _} => None
-          | e => Some(Grammar.Exp(e))
-          }
-        };
+        )
+        |> Option.map(~f=Any.inject);
       };
     }
   );

@@ -3389,7 +3389,7 @@ let label_sort_tests = {
          switch (Id.Map.find_opt(t.id, syntax.terms)) {
          | Some(Label(_)) => ()
          | Some(any) =>
-           fail("label tile's term is " ++ Language.Any.show(any))
+           fail("label tile's term is " ++ Language.SyntaxTerm.Any.show(any))
          | None => fail("label tile has no term")
          };
        });
@@ -3487,7 +3487,7 @@ let label_sort_tests = {
                  switch (Id.Map.find_opt(t.id, syntax.terms)) {
                  | Some(Exp(_)) => ()
                  | Some(any) =>
-                   fail(text ++ ": term is " ++ Language.Any.show(any))
+                   fail(text ++ ": term is " ++ Language.SyntaxTerm.show_any(any))
                  | None => fail(text ++ ": no term")
                  };
                },
