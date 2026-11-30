@@ -12,209 +12,212 @@ type deferral_position_t =
   | InAp
   | OutsideAp;
 
-/* From src/ppx_children: `children` generates map_children_* and fold_children_*, `map` generates map_* over the annotation. */
-[@deriving (show({with_path: false}), sexp, yojson, eq, children, map, make)]
-[@children.node]
-type any_t('a) =
-  | Exp(exp_t('a))
-  | Pat(pat_t('a))
-  | Typ(typ_t('a))
-  | TPat(tpat_t('a))
-  | Rul(rul_t('a))
-  | Drv([@children.opaque] DrvGrammar.any_t('a))
-  | Mod(mod_t('a))
-  | Sig(sig_t('a))
-  | MPat(mpat_t('a))
-  | Label(label_t('a))
-  | Any(unit)
-/* A tuple entry's label, or the field named on the right of a dot.
-   Declared before the sort terms so their constructors of the same name
-   (Label, ExplicitNonlabel, ...) stay the default when the type is unknown. */
-and label_term('a) =
-  | Invalid(string)
-  | EmptyHole
-  | MultiHole(list(any_t('a)))
-  | Label(LabelName.t)
-  /* `_ = e`: an entry explicitly left unlabeled */
-  | ExplicitNonlabel
-[@children.node]
-[@make "Label"]
-and label_t('a) = Annotated.t(label_term('a), 'a)
-/* An entry of a tuple. A labeled entry's annotation holds its `=` tile's
-   id; the tuple, not the entry, owns that id in the statics map. */
-and tuple_entry('a, 'e) =
-  | Labeled('a, label_t('a), 'e)
-  | Unlabeled('e)
-and exp_term('a) =
-  | Invalid(string)
-  | EmptyHole
-  | MultiHole(list(any_t('a)))
-  | DynamicErrorHole(exp_t('a), InvalidOperationError.t)
-  | Deferral(deferral_position_t)
-  | Undefined
-  | Atom(Atom.t)
-  | DrvQuote([@children.opaque] DrvGrammar.any_t('a), DrvSort.t)
-  | ListLit(list(exp_t('a)))
-  /* The type double-option field of this constructor is required to assign the correct
-     statics to constructors after evaluation. In dynamic expressions `Some(None)` means
-     that it is a free constructor, while Some(Some(t)) means it has type t. In user expressions
-     this field is None.*/
-  | Constructor(
-      Constructor.t,
-      [@children.opaque] option(option(typ_t('a))),
-    )
-  | Fun(pat_t('a), exp_t('a), option(typ_t('a)), option(Var.t)) // typ_t field is only used to display types in results
-  | TypFun(tpat_t('a), exp_t('a), option(Var.t))
-  | Tuple(list(tuple_entry('a, exp_t('a))))
-  /* A backtick label used as a value, e.g. an argument to select_labels */
-  | LabelLit(LabelName.t)
-  | Dot(exp_t('a), label_t('a))
-  | LivelitName(LivelitName.t)
-  | Var(Var.t)
-  | Let(pat_t('a), exp_t('a), exp_t('a))
-  | Theorem(pat_t('a), exp_t('a), exp_t('a))
-  | ProofObject(exp_t('a))
-  | Forall(pat_t('a), exp_t('a))
-  | FixF(
-      pat_t('a),
-      exp_t('a),
-      [@children.opaque] option(Environment.t(exp_t('a))),
-    )
-  | TyAlias(tpat_t('a), typ_t('a), exp_t('a))
-  | Use(typ_t('a), exp_t('a))
-  | Ap(Operators.ap_direction, exp_t('a), exp_t('a))
-  | TypAp(exp_t('a), typ_t('a))
-  | DeferredAp(exp_t('a), list(tuple_entry('a, exp_t('a))))
-  | If(exp_t('a), exp_t('a), exp_t('a))
-  | Seq(exp_t('a), exp_t('a))
-  | Test(exp_t('a))
-  | HintedTest(exp_t('a), exp_t('a))
-  | Filter(stepper_filter_kind_t('a), exp_t('a))
-  | Closure(
-      [@show.opaque] [@children.opaque] Environment.t(exp_t('a)),
-      exp_t('a),
-    )
-  | Parens(exp_t('a)) // (
-  | Projector(projector_data, exp_t('a))
-  | Cons(exp_t('a), exp_t('a))
-  | ListConcat(exp_t('a), exp_t('a))
-  | UnOp(Operators.op_un, exp_t('a))
-  | BinOp(Operators.op_bin, exp_t('a), exp_t('a))
-  | BuiltinFun(string)
-  | Match(exp_t('a), list((pat_t('a), exp_t('a))))
-  | TupleExtension(exp_t('a), exp_t('a))
-  | Asc(exp_t('a), typ_t('a))
-  | Module(list(mod_t('a)))
-  | ModuleExp(mpat_t('a), exp_t('a), exp_t('a))
-[@children.node]
-[@make "Exp"]
-and exp_t('a) = Annotated.t(exp_term('a), 'a)
-and pat_term('a) =
-  | Invalid(string)
-  | EmptyHole
-  | MultiHole(list(any_t('a)))
-  | Wild
-  | Atom(Atom.t)
-  | ListLit(list(pat_t('a)))
-  | Constructor(
-      Constructor.t,
-      [@children.opaque] option(option(typ_t('a))),
-    ) // see comment on constructor expressions
-  | Cons(pat_t('a), pat_t('a))
-  | Var(Var.t)
-  | Tuple(list(tuple_entry('a, pat_t('a))))
-  | Label(LabelName.t)
-  | Parens(pat_t('a))
-  | Projector(projector_data, pat_t('a))
-  | Ap(pat_t('a), pat_t('a))
-  | Asc(pat_t('a), typ_t('a))
-[@children.node]
-[@make "Pat"]
-and pat_t('a) = Annotated.t(pat_term('a), 'a)
-and typ_term('a) =
-  | Unknown(type_provenance('a))
-  | Atom(Atom.cls)
-  | DrvQuoteTy(DrvSort.t)
-  | Var(TypVar.t)
-  | List(typ_t('a))
-  | Arrow(typ_t('a), typ_t('a))
-  | Sum(
-      [@children.container (ConstructorMap.map, ConstructorMap.fold)]
-      ConstructorMap.t(typ_t('a)),
-    )
-  | Prod(list(tuple_entry('a, typ_t('a))))
-  /* the type of a backtick label value */
-  | Label(LabelName.t)
-  | Parens(typ_t('a))
-  | Projector(projector_data, typ_t('a))
-  | Rec(tpat_t('a), typ_t('a))
-  | Poly(tpat_t('a), typ_t('a))
-  | ProofOf(exp_t('a))
-  | ProdProjection(typ_t('a), label_t('a))
-  | ProdExtension(typ_t('a), typ_t('a))
-  | Sig(list(sig_t('a)))
-[@children.node]
-[@make "Typ"]
-and typ_t('a) = Annotated.t(typ_term('a), 'a)
-and tpat_term('a) =
-  | Invalid(string)
-  | EmptyHole
-  | MultiHole(list(any_t('a)))
-  | Var(TypVar.t)
-[@children.node]
-[@make "TPat"]
-and tpat_t('a) = Annotated.t(tpat_term('a), 'a)
-and rul_term('a) =
-  | Invalid(string)
-  | MultiHole(list(any_t('a)))
-  | Rules(exp_t('a), list((pat_t('a), exp_t('a))))
-[@children.node]
-[@make "Rul"]
-and rul_t('a) = Annotated.t(rul_term('a), 'a)
-and mod_term('a) =
-  | Invalid(string)
-  | EmptyHole
-  | MultiHole(list(any_t('a)))
-  | ModLet(pat_t('a), exp_t('a))
-  | ModType(tpat_t('a), typ_t('a))
-  | ModExp(exp_t('a))
-  | ModuleMod(mpat_t('a), exp_t('a))
-[@children.node]
-[@make "Mod"]
-and mod_t('a) = Annotated.t(mod_term('a), 'a)
-and sig_term('a) =
-  | Invalid(string)
-  | EmptyHole
-  | MultiHole(list(any_t('a)))
-  | SigLet(pat_t('a))
-  | SigType(tpat_t('a), typ_t('a))
-[@children.node]
-[@make "Sig"]
-and sig_t('a) = Annotated.t(sig_term('a), 'a)
-and mpat_term('a) =
-  | Invalid(string)
-  | EmptyHole
-  | MultiHole(list(any_t('a)))
-  | Var(Var.t)
-  | Asc(mpat_t('a), typ_t('a))
-[@children.node]
-[@make "MPat"]
-and mpat_t('a) = Annotated.t(mpat_term('a), 'a)
-and stepper_filter_kind_t('a) =
-  | Filter(filter('a))
-  | Residue(int, FilterAction.t)
-and type_hole('a) =
-  | Invalid(string)
-  | EmptyHole
-  | MultiHole(list(any_t('a)))
-and type_provenance('a) =
-  | SynSwitch
-  | Hole(type_hole('a))
-  | Internal
-and filter('a) = {
-  pat: exp_t('a),
-  act: FilterAction.t,
+/* The term types of one stage (see Stage): the constructors and payloads
+   that stage's terms can hold. */
+module Make = (S: Stage.S) => {
+  /* From src/ppx_children: `children` generates map_children_* and fold_children_*, `map` generates map_* over the annotation. */
+  [@deriving
+    (show({with_path: false}), sexp, yojson, eq, children, map, make)
+  ]
+  [@children.node]
+  type any_t('a) =
+    | Exp(exp_t('a))
+    | Pat(pat_t('a))
+    | Typ(typ_t('a))
+    | TPat(tpat_t('a))
+    | Rul(rul_t('a))
+    | Drv([@children.opaque] DrvGrammar.any_t('a))
+    | Mod(mod_t('a))
+    | Sig(sig_t('a))
+    | MPat(mpat_t('a))
+    | Label(label_t('a))
+    | Any(unit)
+  /* A tuple entry's label, or the field named on the right of a dot.
+     Declared before the sort terms so their constructors of the same name
+     (Label, ExplicitNonlabel, ...) stay the default when the type is unknown. */
+  and label_term('a) =
+    | Invalid(string)
+    | EmptyHole
+    | MultiHole(list(any_t('a)))
+    | Label(LabelName.t)
+    /* `_ = e`: an entry explicitly left unlabeled */
+    | ExplicitNonlabel
+  [@children.node]
+  [@make "Label"]
+  and label_t('a) = Annotated.t(label_term('a), 'a)
+  /* An entry of a tuple. A labeled entry's annotation holds its `=` tile's
+     id; the tuple, not the entry, owns that id in the statics map. */
+  and tuple_entry('a, 'e) =
+    | Labeled('a, label_t('a), 'e)
+    | Unlabeled('e)
+  and exp_term('a) =
+    | Invalid(string)
+    | EmptyHole
+    | MultiHole(list(any_t('a)))
+    | DynamicErrorHole(exp_t('a), S.dyn_error)
+    | Deferral(deferral_position_t)
+    | Undefined
+    | Atom(S.atom)
+    | DrvQuote([@children.opaque] DrvGrammar.any_t('a), DrvSort.t)
+    | ListLit(list(exp_t('a)))
+    /* The type double-option field of this constructor is required to assign the correct
+       statics to constructors after evaluation. In dynamic expressions `Some(None)` means
+       that it is a free constructor, while Some(Some(t)) means it has type t. In user expressions
+       this field is None.*/
+    | Constructor(Constructor.t, [@children.opaque] S.ctr_ty(typ_t('a)))
+    | Fun(
+        pat_t('a),
+        exp_t('a),
+        [@children.container (S.map_fun_ty, S.fold_fun_ty)]
+        S.fun_ty(typ_t('a)),
+        S.fn_name,
+      )
+    | TypFun(tpat_t('a), exp_t('a), S.fn_name)
+    | Tuple(list(tuple_entry('a, exp_t('a))))
+    /* A backtick label used as a value, e.g. an argument to select_labels */
+    | LabelLit(LabelName.t)
+    | Dot(exp_t('a), label_t('a))
+    | LivelitName(LivelitName.t)
+    | Var(Var.t)
+    | Let(pat_t('a), exp_t('a), exp_t('a))
+    | Theorem(pat_t('a), exp_t('a), exp_t('a))
+    | ProofObject(exp_t('a))
+    | Forall(pat_t('a), exp_t('a))
+    | FixF(pat_t('a), exp_t('a), [@children.opaque] S.fix_env(exp_t('a)))
+    | TyAlias(tpat_t('a), typ_t('a), exp_t('a))
+    | Use(typ_t('a), exp_t('a))
+    | Ap(Operators.ap_direction, exp_t('a), exp_t('a))
+    | TypAp(exp_t('a), typ_t('a))
+    | DeferredAp(exp_t('a), list(tuple_entry('a, exp_t('a))))
+    | If(exp_t('a), exp_t('a), exp_t('a))
+    | Seq(exp_t('a), exp_t('a))
+    | Test(exp_t('a))
+    | HintedTest(exp_t('a), exp_t('a))
+    | Filter(stepper_filter_kind_t('a), exp_t('a))
+    | Closure([@children.opaque] S.closure_env(exp_t('a)), exp_t('a))
+    | Parens(exp_t('a)) // (
+    | Projector(projector_data, exp_t('a))
+    | Cons(exp_t('a), exp_t('a))
+    | ListConcat(exp_t('a), exp_t('a))
+    | UnOp(S.op_un, exp_t('a))
+    | BinOp(S.op_bin, exp_t('a), exp_t('a))
+    | BuiltinFun(S.builtin)
+    | Match(exp_t('a), list((pat_t('a), exp_t('a))))
+    | TupleExtension(exp_t('a), exp_t('a))
+    | Asc(exp_t('a), typ_t('a))
+    | Module(list(mod_t('a)))
+    | ModuleExp(mpat_t('a), exp_t('a), exp_t('a))
+  [@children.node]
+  [@make "Exp"]
+  and exp_t('a) = Annotated.t(exp_term('a), 'a)
+  and pat_term('a) =
+    | Invalid(string)
+    | EmptyHole
+    | MultiHole(list(any_t('a)))
+    | Wild
+    | Atom(S.atom)
+    | ListLit(list(pat_t('a)))
+    | Constructor(Constructor.t, [@children.opaque] S.ctr_ty(typ_t('a))) // see comment on constructor expressions
+    | Cons(pat_t('a), pat_t('a))
+    | Var(Var.t)
+    | Tuple(list(tuple_entry('a, pat_t('a))))
+    | Label(LabelName.t)
+    | Parens(pat_t('a))
+    | Projector(projector_data, pat_t('a))
+    | Ap(pat_t('a), pat_t('a))
+    | Asc(pat_t('a), typ_t('a))
+  [@children.node]
+  [@make "Pat"]
+  and pat_t('a) = Annotated.t(pat_term('a), 'a)
+  and typ_term('a) =
+    | Unknown(type_provenance('a))
+    | Atom(Atom.cls)
+    | DrvQuoteTy(DrvSort.t)
+    | Var(TypVar.t)
+    | List(typ_t('a))
+    | Arrow(typ_t('a), typ_t('a))
+    | Sum(
+        [@children.container (ConstructorMap.map, ConstructorMap.fold)]
+        ConstructorMap.t(typ_t('a)),
+      )
+    | Prod(list(tuple_entry('a, typ_t('a))))
+    /* the type of a backtick label value */
+    | Label(LabelName.t)
+    | Parens(typ_t('a))
+    | Projector(projector_data, typ_t('a))
+    | Rec(tpat_t('a), typ_t('a))
+    | Poly(tpat_t('a), typ_t('a))
+    | ProofOf(exp_t('a))
+    | ProdProjection(typ_t('a), label_t('a))
+    | ProdExtension(typ_t('a), typ_t('a))
+    | Sig(list(sig_t('a)))
+  [@children.node]
+  [@make "Typ"]
+  and typ_t('a) = Annotated.t(typ_term('a), 'a)
+  and tpat_term('a) =
+    | Invalid(string)
+    | EmptyHole
+    | MultiHole(list(any_t('a)))
+    | Var(TypVar.t)
+  [@children.node]
+  [@make "TPat"]
+  and tpat_t('a) = Annotated.t(tpat_term('a), 'a)
+  and rul_term('a) =
+    | Invalid(string)
+    | MultiHole(list(any_t('a)))
+    | Rules(exp_t('a), list((pat_t('a), exp_t('a))))
+  [@children.node]
+  [@make "Rul"]
+  and rul_t('a) = Annotated.t(rul_term('a), 'a)
+  and mod_term('a) =
+    | Invalid(string)
+    | EmptyHole
+    | MultiHole(list(any_t('a)))
+    | ModLet(pat_t('a), exp_t('a))
+    | ModType(tpat_t('a), typ_t('a))
+    | ModExp(exp_t('a))
+    | ModuleMod(mpat_t('a), exp_t('a))
+  [@children.node]
+  [@make "Mod"]
+  and mod_t('a) = Annotated.t(mod_term('a), 'a)
+  and sig_term('a) =
+    | Invalid(string)
+    | EmptyHole
+    | MultiHole(list(any_t('a)))
+    | SigLet(pat_t('a))
+    | SigType(tpat_t('a), typ_t('a))
+  [@children.node]
+  [@make "Sig"]
+  and sig_t('a) = Annotated.t(sig_term('a), 'a)
+  and mpat_term('a) =
+    | Invalid(string)
+    | EmptyHole
+    | MultiHole(list(any_t('a)))
+    | Var(Var.t)
+    | Asc(mpat_t('a), typ_t('a))
+  [@children.node]
+  [@make "MPat"]
+  and mpat_t('a) = Annotated.t(mpat_term('a), 'a)
+  and stepper_filter_kind_t('a) =
+    | Filter(filter('a))
+    | Residue(int, S.residue_action)
+  and type_hole('a) =
+    | Invalid(string)
+    | EmptyHole
+    | MultiHole(list(any_t('a)))
+  and type_provenance('a) =
+    | SynSwitch
+    | Hole(type_hole('a))
+    | Internal
+  and filter('a) = {
+    pat: exp_t('a),
+    act: FilterAction.t,
+  };
 };
+
+/* One stage for every term, as before the term types were staged */
+module Unified = Make(Stage.Unified);
+include Unified;
 
 module type DefaultAnnotation = {
   type t;
