@@ -1649,6 +1649,134 @@ let tests = (
       "an action typed: pure as Act(Int)",
       "let m : Act(Int) = pure(3) in run_act(m) + 1",
     ),
+    /* ("close the speed gap", 2026-11-30) in an action, Int arithmetic written out (inline_ints): on numbers, past 2^53
+       to a BigInt and back, a quotient toward zero, and its errors, as the helpers' */
+    agreement(
+      "an action: Int arithmetic inline, past 2^53 and back",
+      "let a = ints32(1) in run_act(bind(get(cell(a, 0)), fun z -> let x = z + 9007199254740990 in let y = x + 5 in let w = y - 10 in pure((y, w, y * 3, w / 7, (0 - y) / 2, x * x, 7 / (z - 2), (z - 7) / 2))))",
+    ),
+    agreement(
+      "an action: Int arithmetic inline on operands held first, in order",
+      "let a = ints32(3) in run_act(bind(set(cell(a, 1), 6), fun _ -> bind(get(cell(a, 1)), fun v -> pure(((v * v) - (v + 1), (v - 2) * (v + 2), (v * 10) / (v - 3), peek(a, 1) + peek(a, 2)))))",
+    ),
+    agreement(
+      "an action: 0 times a negative is 0, not -0",
+      "let a = ints32(1) in run_act(bind(get(cell(a, 0)), fun z -> pure((1. /. float_of_int(z * (0 - 5)), 1. /. float_of_int((0 - 5) * z)))))",
+    ),
+    agreement(
+      "0 times a negative is 0, not -0, through the runtime too",
+      "let f = fun x -> x * (0 - 5) in 1. /. float_of_int(f(0))",
+    ),
+    agreement(
+      "an action: dividing by zero stops the run",
+      "let a = ints32(1) in run_act(bind(get(cell(a, 0)), fun d -> pure(7 / d)))",
+    ),
+    /* ("close the speed gap") an element read and its value tested: out of range below and above, each stops the run
+       as the interpreter's is stuck */
+    agreement(
+      "an action: a read below the range stops the run",
+      "let a = floats32(2) in run_act(get(cell(a, 0 - 1)))",
+    ),
+    agreement(
+      "an action: a read past the end stops the run",
+      "let a = floats32(2) in run_act(get(cell(a, 2)))",
+    ),
+    agreement(
+      "peek past the end stops the run",
+      "let a = bytes(2) in peek(a, 2)",
+    ),
+    agreement(
+      "an action: reads in range, each kind of array",
+      "let f = floats32(2) in let b = bytes(2) in let n = ints32(2) in run_act(bind(set(cell(f, 1), 0.5), fun _ -> bind(set(cell(b, 1), 255), fun _ -> bind(set(cell(n, 1), 0 - 7), fun _ -> bind(get(cell(f, 1)), fun x -> bind(get(cell(b, 1)), fun y -> bind(get(cell(n, 1)), fun z -> pure((x, y, z, peek(f, 0), peek(n, 1))))))))))",
+    ),
+    /* ("close the speed gap") a read at an index past 2^53, a BigInt: the compiled run stops at IndexOutOfBounds (the old
+       test, i >>> 0, threw a TypeError). Compiled only: the interpreter's index there is an OCaml int, 32 bits under
+       js_of_ocaml */
+    test_case(
+      "an action: a read at an index past 2^53 stops the compiled run",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "let a = floats32(2) in run_act(get(cell(a, 9007199254740993)))",
+          "let a = bytes(2) in peek(a, 9007199254740993)",
+        ],
+        ~f=src =>
+        switch (
+          HazelJit.try_compile(
+            ~env=Builtins.env_init,
+            elaborate(parse_exp(src)),
+          )
+        ) {
+        | Error(why) => fail("not compiled: " ++ why)
+        | Ok(js) =>
+          switch (run_js(HazelJit.Runtime.source, js)) {
+          | _ => fail("read on past the end: " ++ src)
+          | exception (Js_error.Exn(e)) =>
+            check(
+              string,
+              "the error",
+              "hazel-jit: invalid operation: IndexOutOfBounds",
+              Js_error.message(e),
+            )
+          }
+        }
+      )
+    ),
+    /* ("close the speed gap") a short each written out counts no step; one over a range not written out still does */
+    test_case(
+      "an action: each over a short range written out counts no step",
+      `Quick,
+      () => {
+        let js = src =>
+          switch (
+            HazelJit.try_compile(
+              ~env=Builtins.env_init,
+              elaborate(parse_exp(src)),
+            )
+          ) {
+          | Ok(js) => js
+          | Error(why) => fail("not compiled: " ++ why)
+          };
+        check(
+          bool,
+          "a step in each(0, 4, ...)",
+          false,
+          String.is_substring(
+            js(
+              "let a = ints32(4) in run_act(each(0, 4, fun i -> set(cell(a, i), i)))",
+            ),
+            ~substring="& 1023",
+          ),
+        );
+        check(
+          bool,
+          "a step in each(0, size(a), ...)",
+          true,
+          String.is_substring(
+            js(
+              "let a = ints32(4) in run_act(each(0, size(a), fun i -> set(cell(a, i), i)))",
+            ),
+            ~substring="& 1023",
+          ),
+        );
+        check(
+          bool,
+          "Int arithmetic written out in the action",
+          true,
+          String.is_substring(
+            js(
+              "let a = ints32(4) in run_act(each(0, size(a), fun i -> set(cell(a, i), i * 3 + 1)))",
+            ),
+            ~substring=" <= 9007199254740991",
+          ),
+        );
+      },
+    ),
+    agreement(
+      "an action: each over a short range written out still runs every turn",
+      "let a = ints32(3) in run_act(bind(each(0, 3, fun i -> set(cell(a, i), i * i + 1)), fun _ -> bind(get(cell(a, 0)), fun x -> bind(get(cell(a, 2)), fun y -> pure(x + y)))))",
+    ),
     /* (^ticket(915), trial/915-cells-syntax) the action syntax (let x <- m in e, a[i], :=, and ; after an action), read
        as the hazeljs library reads it (parse_fast) */
     agreement_fast(

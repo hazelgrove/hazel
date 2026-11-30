@@ -65,6 +65,11 @@ let opw = (s: string): string => checked^ ? "$R.op(" ++ s ++ ")" : s;
    mixed mode); everywhere else a hole is Unsupported, as the rule of 2026-11-13 had it. A multihole and an error hole stay
    the interpreter's, since each keeps its environment. A unit with a hole in it is compiled checked: its own code may meet
    its holes. */
+/* ("close the speed gap", 2026-11-30) set while action mode compiles (act): Int's + - * and / on two JS numbers done in
+   the compiled code itself, the runtime's helper called only for a BigInt or past 2^53 (Gnome world's water as one action,
+   on the runner: the helpers' calls were the most of what it cost over the page's loop, and called through the runtime a
+   page shares among its programs they cost more again) */
+let inline_ints = ref(false);
 let holes_ok = ref(false);
 let holes_met = ref(false);
 let hole_terms: Stdlib.Hashtbl.t(int, Exp.t) = Stdlib.Hashtbl.create(8);
@@ -240,7 +245,7 @@ module Runtime = {
   inorm(r) { return r <= 9007199254740991n && r >= -9007199254740991n ? Number(r) : r; },
   iadd(a, b) { if (typeof a === "number" && typeof b === "number") { const r = a + b; if (r <= 9007199254740991 && r >= -9007199254740991) return r; } return this.inorm(BigInt(a) + BigInt(b)); },
   isub(a, b) { if (typeof a === "number" && typeof b === "number") { const r = a - b; if (r <= 9007199254740991 && r >= -9007199254740991) return r; } return this.inorm(BigInt(a) - BigInt(b)); },
-  imul(a, b) { if (typeof a === "number" && typeof b === "number") { const r = a * b; if (r <= 9007199254740991 && r >= -9007199254740991) return r; } return this.inorm(BigInt(a) * BigInt(b)); },
+  imul(a, b) { if (typeof a === "number" && typeof b === "number") { const r = a * b + 0; if (r <= 9007199254740991 && r >= -9007199254740991) return r; } return this.inorm(BigInt(a) * BigInt(b)); },
   ineg(a) { return typeof a === "number" ? (a === 0 ? 0 : -a) : this.inorm(-a); },
   /* toward zero, as Bigint's and BigInt's. (^ticket(891)) Math.trunc(a / b) is exact for safe integers: the quotient's rounding
      error is under |a / b| 2^-53, and a quotient that is not whole lies 1 / |b| or more from a whole number, so it cannot round to
@@ -1461,26 +1466,18 @@ and exp_inner =
           && is_builtin_name(st, lex, "peek")
           && List.length(Option.value(literal_parts(arg), ~default=[])) == 2 =>
       switch (literal_parts(arg)) {
+      /* ("close the speed gap") the element read and its value tested, as an action's get of a cell (act) */
       | Some([a, i]) =>
-        let ta = fresh(st, scope, "t");
-        let ti = fresh(st, scope, "t");
-        "("
-        ++ ta
-        ++ " = "
+        let t = fresh(st, scope, "t");
+        "(("
+        ++ t
+        ++ " = ("
         ++ go(a)
-        ++ ", "
-        ++ ti
-        ++ " = "
+        ++ ")["
         ++ go(i)
-        ++ ", ("
-        ++ ti
-        ++ " >>> 0 < "
-        ++ ta
-        ++ ".length ? "
-        ++ ta
-        ++ "["
-        ++ ti
-        ++ "] : $R.oob()))";
+        ++ "]) !== undefined ? "
+        ++ t
+        ++ " : $R.oob())";
       | _ => unsupported("peek of other than two parts")
       }
     | (Var("size"), _) when ! checked^ && is_builtin_name(st, lex, "size") =>
@@ -1755,7 +1752,81 @@ and exp_inner =
     | Int(op)
     | Nat(op) =>
       let call = f => "$R." ++ f ++ "(" ++ a ++ ", " ++ b ++ ")";
+      /* ("close the speed gap", inline_ints) the helper's own test written out: two JS numbers and a result that is a
+         safe integer, the result; else the helper, which makes a BigInt. An operand written out as a safe integer is
+         known to be a number; one that is not a name or a literal is held in a variable first, so each is evaluated once,
+         in order. A product is + 0, as 0 times a negative is -0 to JS and 0 to Hazel; a quotient toward zero, + 0 too
+         (the helper's idiv), its divisor tested for 0 unless written out */
+      let fast = (o: string, f: string): string => {
+        let known = (e: Exp.t) =>
+          switch (int_const(e)) {
+          | Some(n) => safe_int(n)
+          | None => false
+          };
+        let held = (e: Exp.t, js: string): (string, string) =>
+          if (is_simple_js(js) || known(e)) {
+            ("", js);
+          } else {
+            let t = fresh(st, scope, "t");
+            (t ++ " = " ++ js ++ ", ", t);
+          };
+        let (pa, va) = held(ea, a);
+        let (pb, vb) = held(eb, b);
+        let number = (e, v) =>
+          known(e) ? [] : ["typeof " ++ v ++ " === \"number\""];
+        let tests = number(ea, va) @ number(eb, vb);
+        let slow = "$R." ++ f ++ "(" ++ va ++ ", " ++ vb ++ ")";
+        switch (o) {
+        | "/" =>
+          let nonzero =
+            switch (int_const(eb)) {
+            | Some(n) => safe_int(n) && !Bigint.equal(n, Bigint.zero)
+            | None => false
+            };
+          let tests = tests @ (nonzero ? [] : [vb ++ " !== 0"]);
+          let q = "Math.trunc(" ++ va ++ " / " ++ vb ++ ") + 0";
+          "("
+          ++ pa
+          ++ pb
+          ++ (
+            List.is_empty(tests)
+              ? q : conj(tests) ++ " ? " ++ q ++ " : " ++ slow
+          )
+          ++ ")";
+        | _ =>
+          let r = fresh(st, scope, "t");
+          "("
+          ++ pa
+          ++ pb
+          ++ conj(
+               tests
+               @ [
+                 "("
+                 ++ r
+                 ++ " = "
+                 ++ va
+                 ++ " "
+                 ++ o
+                 ++ " "
+                 ++ vb
+                 ++ (String.equal(o, "*") ? " + 0" : "")
+                 ++ ") <= 9007199254740991",
+                 r ++ " >= -9007199254740991",
+               ],
+             )
+          ++ " ? "
+          ++ r
+          ++ " : "
+          ++ slow
+          ++ ")";
+        };
+      };
+      let fast_on = inline_ints^ && ! checked^;
       switch (op) {
+      | Plus when fast_on => fast("+", "iadd")
+      | Minus when fast_on => fast("-", "isub")
+      | Times when fast_on => fast("*", "imul")
+      | Divide when fast_on => fast("/", "idiv")
       | Plus => call("iadd")
       | Minus => call("isub")
       | Times => call("imul")
@@ -2053,6 +2124,26 @@ and act =
       k: act_k,
     )
     : string => {
+  let was = inline_ints^;
+  inline_ints := true;
+  switch (act_inner(st, scope, lex, e, k)) {
+  | js =>
+    inline_ints := was;
+    js;
+  | exception exn =>
+    inline_ints := was;
+    raise(exn);
+  };
+}
+and act_inner =
+    (
+      st: state,
+      scope: scope,
+      lex: list((string, string)),
+      e: Exp.t,
+      k: act_k,
+    )
+    : string => {
   let go = exp(st, scope, lex);
   let give = (v: string): string =>
     switch (k) {
@@ -2166,9 +2257,28 @@ and act =
       /* (trial/915-cells-fields) an object's fields, a copy; an array made in a run */
       | ("fields", _) => give("Object.assign({}, " ++ go(arg) ++ ")")
       | ("floats32_in", _) => give("new Float32Array(" ++ go(arg) ++ ")")
+      /* ("close the speed gap", 2026-11-30) an array's element read and its value tested, not its index: a typed array
+         reads undefined only out of range (and for an Int past 2^53, a BigInt, whose key is no index), so the value says
+         what the index's test said; the load's own bounds check is the only one left */
       | ("get" | "get_in", _) =>
-        let (pre, a, i, ok) = place(arg);
-        pre ++ give("(" ++ ok ++ " ? " ++ a ++ "[" ++ i ++ "] : $R.oob())");
+        switch (cell_parts(arg)) {
+        | Some(("cell" | "cell_in", a, i)) =>
+          let t = fresh(st, scope, "t");
+          give(
+            "(("
+            ++ t
+            ++ " = ("
+            ++ go(a)
+            ++ ")["
+            ++ go(i)
+            ++ "]) !== undefined ? "
+            ++ t
+            ++ " : $R.oob())",
+          );
+        | _ =>
+          let (pre, a, i, ok) = place(arg);
+          pre ++ give("(" ++ ok ++ " ? " ++ a ++ "[" ++ i ++ "] : $R.oob())");
+        }
       | ("set" | "set_in", [c, v]) =>
         let (pre, a, i, ok) = place(c);
         let (pv, vv) = once(go(v));
@@ -2209,6 +2319,15 @@ and act =
             ++ act(st, scope, lex', body, ADrop);
           | _ => "$R.run((" ++ go(f) ++ ")(" ++ i ++ ")); "
           };
+        /* ("close the speed gap") a range written out of 1,024 numbers or fewer: the loop's turns are as many as written,
+           like its body written out that many times, so it counts no step of its own (each(0, 2, ...): a step each
+           time it began, as its first turn is 0) */
+        let short =
+          switch (int_const(lo), int_const(hi)) {
+          | (Some(l), Some(h)) =>
+            Bigint.compare(Bigint.(-)(h, l), Bigint.of_int(1024)) <= 0
+          | _ => false
+          };
         "for ("
         ++ i
         ++ " = "
@@ -2226,11 +2345,7 @@ and act =
         ++ "++) { "
         /* (^ticket(915)) each's range is fixed when it starts, so the loop ends: a step counted each 1,024 turns, not each
            turn, still lets a long one be stopped at its deadline; the body's own calls count their own */
-        ++ "if (("
-        ++ i
-        ++ " & 1023) === 0) { "
-        ++ step
-        ++ "} "
+        ++ (short ? "" : "if ((" ++ i ++ " & 1023) === 0) { " ++ step ++ "} ")
         ++ body
         ++ "} "
         ++ give("[]");
