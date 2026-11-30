@@ -29,8 +29,8 @@ let marked_with = (name, program, expected) =>
 let marked_once = (name, program, message) =>
   marked_with(name, program, [message]);
 
-/* Exactly one node of any sort is marked, and its message is `message`. */
-let one_mark_anywhere = (name, program, message) =>
+/* The marked nodes of any sort have the messages `expected`, in any order. */
+let marks_anywhere = (name, program, expected) =>
   test_case(
     name,
     `Quick,
@@ -39,15 +39,20 @@ let one_mark_anywhere = (name, program, message) =>
       check(
         list(string),
         "messages",
-        [message],
+        List.sort(~compare=String.compare, expected),
         Statics.Map.error_ids(map)
         |> List.filter_map(~f=id => Statics.Map.lookup(id, map))
         |> List.map(~f=(info: Info.t) =>
              Haz3lcore.ErrorPrint.string_of_marks(info, Info.marks_of(info))
-           ),
+           )
+        |> List.sort(~compare=String.compare),
       );
     },
   );
+
+/* Exactly one node of any sort is marked, and its message is `message`. */
+let one_mark_anywhere = (name, program, message) =>
+  marks_anywhere(name, program, [message]);
 
 /* No node is marked. */
 let unmarked = (name, program) =>
@@ -328,6 +333,27 @@ let tests = (
       "A list pattern does not repeat the mark of an element",
       {|case [1] | [1, "s"] => 0 | _ => 1 end|},
       "Expecting type Int but got inconsistent type String",
+    ),
+    one_mark_anywhere(
+      "An unexpected label in a tuple pattern is marked on its entry only",
+      "let f : (a=Int, b=Int) -> Int = fun (a=x, b=y, c=z) -> x in f",
+      "Unexpected label c; expecting labels a, b",
+    ),
+    marks_anywhere(
+      "A tuple pattern's other entries are still checked against their labels' types",
+      {|let f : (a=Int, b=Int) -> Int = fun (a=x, b="s", c=z) -> x in f|},
+      [
+        "Expecting type Int but got inconsistent type String",
+        "Unexpected label c; expecting labels a, b",
+      ],
+    ),
+    marks_anywhere(
+      "A tuple pattern also missing a label is marked for its shape",
+      "let f : (a=Int, b=Int) -> Int = fun (a=x, c=z) -> x in f",
+      [
+        "Expecting a tuple of 2 elements with labels a, b but got 2 elements with labels a, c; missing label b; unexpected label c",
+        "Unexpected label c; expecting labels a, b",
+      ],
     ),
     types_of(
       "A function's syn type keeps its body's error",
