@@ -65,6 +65,11 @@ let opw = (s: string): string => checked^ ? "$R.op(" ++ s ++ ")" : s;
    mixed mode); everywhere else a hole is Unsupported, as the rule of 2026-11-13 had it. A multihole and an error hole stay
    the interpreter's, since each keeps its environment. A unit with a hole in it is compiled checked: its own code may meet
    its holes. */
+/* ("close the speed gap", 2026-11-30) set while action mode compiles (act): Int's + - * and / on two JS numbers done in
+   the compiled code itself, the runtime's helper called only for a BigInt or past 2^53 (Gnome world's water as one action,
+   on the runner: the helpers' calls were the most of what it cost over the page's loop, and called through the runtime a
+   page shares among its programs they cost more again) */
+let inline_ints = ref(false);
 let holes_ok = ref(false);
 let holes_met = ref(false);
 let hole_terms: Stdlib.Hashtbl.t(int, Exp.t) = Stdlib.Hashtbl.create(8);
@@ -149,7 +154,14 @@ module Runtime = {
     for (let i = 0; i < ls.length; i++) if (ls[i] !== null) vs[ls[i]] = vs[i]; vs[this.L] = ls; return vs; },
   /* (^ticket(847)) a record: a plain object that is not a list's node ($h) nor a constructor ($c), keys no record has
      (decision 2 of ^report(54) #records-decide; Matthew, 2026-11-24: "Yes, take the leans") */
-  isrec(t) { return t !== null && typeof t === "object" && !Array.isArray(t) && !("$h" in t) && !("$c" in t) && !("$opaque" in t); },
+  isrec(t) { return t !== null && typeof t === "object" && !Array.isArray(t) && !("$h" in t) && !("$c" in t) && !("$opaque" in t) && !ArrayBuffer.isView(t) && !("$cell" in t); },
+  /* (^ticket(915)) an index out of an array's range (BuiltinsAct); an action, run: a function of nothing, called */
+  oob() { const e = new Error("hazel-jit: invalid operation: IndexOutOfBounds"); e.$invalid = "IndexOutOfBounds"; throw e; },
+  run(m) { return m(); },
+  /* (trial/915-cells-fields) a field's key, as label_key keeps a label; a cell's place there: an index in range, or an
+     object's own field (a cell of field(o, k)) */
+  lk(k) { return k === "length" || k === "__proto__" || k[0] === "$" ? "$" + k : k; },
+  has(a, i) { return typeof i === "string" ? Object.prototype.hasOwnProperty.call(a, i) : i >>> 0 < a.length; },
   /* (^ticket(851)) a pattern by position, (a, b), met a tuple with a label at one of those positions: the statics label
      such a pattern when the matched type is labeled, so this is a type they did not know, and the interpreter binds the
      labeled entry itself (x = 5, not 5), where compiled code would read the component; so the run is the interpreter's */
@@ -233,7 +245,7 @@ module Runtime = {
   inorm(r) { return r <= 9007199254740991n && r >= -9007199254740991n ? Number(r) : r; },
   iadd(a, b) { if (typeof a === "number" && typeof b === "number") { const r = a + b; if (r <= 9007199254740991 && r >= -9007199254740991) return r; } return this.inorm(BigInt(a) + BigInt(b)); },
   isub(a, b) { if (typeof a === "number" && typeof b === "number") { const r = a - b; if (r <= 9007199254740991 && r >= -9007199254740991) return r; } return this.inorm(BigInt(a) - BigInt(b)); },
-  imul(a, b) { if (typeof a === "number" && typeof b === "number") { const r = a * b; if (r <= 9007199254740991 && r >= -9007199254740991) return r; } return this.inorm(BigInt(a) * BigInt(b)); },
+  imul(a, b) { if (typeof a === "number" && typeof b === "number") { const r = a * b + 0; if (r <= 9007199254740991 && r >= -9007199254740991) return r; } return this.inorm(BigInt(a) * BigInt(b)); },
   ineg(a) { return typeof a === "number" ? (a === 0 ? 0 : -a) : this.inorm(-a); },
   /* toward zero, as Bigint's and BigInt's. (^ticket(891)) Math.trunc(a / b) is exact for safe integers: the quotient's rounding
      error is under |a / b| 2^-53, and a quotient that is not whole lies 1 / |b| or more from a whole number, so it cannot round to
@@ -416,6 +428,35 @@ module Runtime = {
     float_mod: ([a, b]) => a % b,
     to_fixed: ([x, n]) => x.toFixed(Math.min(Math.max(Number(n), 0), 20)),
     fst: p => p[0], snd: p => p[1],
+    /* (^ticket(915), trial/915-cells) arrays, cells and actions (BuiltinsAct): an action is a function of nothing, done
+       when called; action mode (act, below) compiles one written out to statements on the arrays instead */
+    floats32: n => new Float32Array(n), bytes: n => new Uint8Array(n), ints32: n => new Int32Array(n),
+    size: a => a.length,
+    /* (trial/915-cells-fields) the builtins here are given no $R (new Function("$R", ...) binds it in compiled code
+       only), so each says what it needs: the index or field there, else IndexOutOfBounds */
+    peek: ([a, i]) => { if (i >>> 0 < a.length) return a[i]; const e = new Error("hazel-jit: invalid operation: IndexOutOfBounds"); e.$invalid = "IndexOutOfBounds"; throw e; },
+    cell: ([a, i]) => ({$cell: a, $i: i}),
+    get: c => () => { const a = c.$cell, i = c.$i; if (typeof i === "string" ? Object.prototype.hasOwnProperty.call(a, i) : i >>> 0 < a.length) return a[i]; const e = new Error("hazel-jit: invalid operation: IndexOutOfBounds"); e.$invalid = "IndexOutOfBounds"; throw e; },
+    set: ([c, v]) => () => { const a = c.$cell, i = c.$i; if (!(typeof i === "string" ? Object.prototype.hasOwnProperty.call(a, i) : i >>> 0 < a.length)) { const e = new Error("hazel-jit: invalid operation: IndexOutOfBounds"); e.$invalid = "IndexOutOfBounds"; throw e; } a[i] = v; return []; },
+    pure: v => () => v,
+    bind: ([m, k]) => () => k(m())(),
+    each: ([i, j, f]) => () => { for (let c = i; c < j; c++) f(c)(); return []; },
+    run_act: m => m(),
+    /* (trial/915-cells-fields) a record that can be written: a plain object, obj a shallow copy of the record (so the
+       record stays a value), field its field's cell, fields a copy of it, read when the action runs */
+    obj: r => { if (r !== null && typeof r === "object" && !Array.isArray(r) && !("$h" in r) && !("$c" in r) && !("$opaque" in r) && !ArrayBuffer.isView(r) && !("$cell" in r)) return Object.assign({}, r);
+      const e = new Error("hazel-jit: indeterminate: obj of a value that is not a record"); e.$indet = "obj"; throw e; },
+    field: ([o, k]) => ({$cell: o, $i: k === "length" || k === "__proto__" || k[0] === "$" ? "$" + k : k}),
+    fields: o => () => Object.assign({}, o),
+    /* (trial/915-cells-fields) a run with a scope: its types erased, the actions above */
+    run_in: m => m(),
+    floats32_in: n => () => new Float32Array(n),
+    pure_in: v => () => v,
+    bind_in: ([m, k]) => () => k(m())(),
+    lift_in: m => m,
+    cell_in: ([a, i]) => ({$cell: a, $i: i}),
+    get_in: c => () => { const a = c.$cell, i = c.$i; if (typeof i === "string" ? Object.prototype.hasOwnProperty.call(a, i) : i >>> 0 < a.length) return a[i]; const e = new Error("hazel-jit: invalid operation: IndexOutOfBounds"); e.$invalid = "IndexOutOfBounds"; throw e; },
+    set_in: ([c, v]) => () => { const a = c.$cell, i = c.$i; if (!(typeof i === "string" ? Object.prototype.hasOwnProperty.call(a, i) : i >>> 0 < a.length)) { const e = new Error("hazel-jit: invalid operation: IndexOutOfBounds"); e.$invalid = "IndexOutOfBounds"; throw e; } a[i] = v; return []; },
     is_nan: Number.isNaN, is_finite: Number.isFinite,
     pi: Math.PI, infinity: Infinity, neg_infinity: -Infinity, nan: NaN
   }
@@ -487,6 +528,29 @@ module Runtime = {
     "snd",
     "is_nan",
     "is_finite",
+    "floats32",
+    "bytes",
+    "ints32",
+    "size",
+    "peek",
+    "cell",
+    "get",
+    "set",
+    "pure",
+    "bind",
+    "each",
+    "run_act",
+    "obj",
+    "field",
+    "fields",
+    "run_in",
+    "floats32_in",
+    "pure_in",
+    "bind_in",
+    "lift_in",
+    "cell_in",
+    "get_in",
+    "set_in",
   ];
   /* constants, not functions: what the builtins' environment binds them to is their value */
   let constants = ["pi", "infinity", "neg_infinity", "nan"];
@@ -1074,6 +1138,75 @@ let is_hazel_builtin = (st: state, x: string): bool =>
   | None => false
   };
 
+/* (^ticket(915), trial/915-cells: ^report(73) section 6) action mode: an action (BuiltinsAct) written out is compiled to
+   statements that do it, on the arrays themselves: get and set of cell(a, i) an indexed read and write, bind of a
+   function written out a variable and its body, each of one a for loop, if an if. What becomes of its answer: */
+type act_k =
+  | AReturn
+  | AInto(string)
+  | ADrop;
+let act_names = [
+  "get",
+  "set",
+  "pure",
+  "bind",
+  "each",
+  /* (trial/915-cells-fields) an object's fields read; the actions with a scope */
+  "fields",
+  "floats32_in",
+  "pure_in",
+  "bind_in",
+  "lift_in",
+  "get_in",
+  "set_in",
+];
+/* x is the builtin of that name: no binding here shadows it */
+let is_builtin_name =
+    (st: state, lex: list((string, string)), x: string): bool =>
+  !List.Assoc.mem(lex, ~equal=String.equal, x)
+  && (
+    switch (Environment.lookup(st.env, x)) {
+    | Some(d) =>
+      switch (Exp.term_of(d)) {
+      | BuiltinFun(_) => true
+      | _ => false
+      }
+    | None => false
+    }
+  );
+let is_act_name = (st, lex, x) =>
+  List.mem(act_names, x, ~equal=String.equal) && is_builtin_name(st, lex, x);
+/* (^ticket(915), trial/915-cells-syntax) the action builtin an application's head names: by its name, no binding here
+   shadowing it, or as the action syntax names it (BuiltinFun, Language.ActSugar) */
+let rec act_head = (st, lex, f: Exp.t): option(string) =>
+  switch (Exp.term_of(f)) {
+  | Var(x) when is_act_name(st, lex, x) => Some(x)
+  | BuiltinFun(x) when List.mem(act_names, x, ~equal=String.equal) => Some(x)
+  /* (trial/915-cells-fields) one with a scope applied to types, bind_in@<s>@<A>@<B>: the types erased */
+  | TypAp(f, _)
+  | Parens(f) => act_head(st, lex, f)
+  | _ => None
+  };
+/* (trial/915-cells-fields) f is the builtin run_in, applied to a type */
+let rec is_run_in = (st, lex, f: Exp.t): bool =>
+  switch (Exp.term_of(f)) {
+  | Var("run_in") => is_builtin_name(st, lex, "run_in")
+  | BuiltinFun("run_in") => true
+  | TypAp(f, _)
+  | Parens(f) => is_run_in(st, lex, f)
+  | _ => false
+  };
+let decls_of = (scope: scope): string =>
+  switch (scope.decls) {
+  | [] => ""
+  | ds => "let " ++ String.concat(~sep=", ", List.rev(ds)) ++ "; "
+  };
+let is_simple_js = (js: string): bool =>
+  String.length(js) > 0
+  && String.for_all(js, ~f=c =>
+       Char.is_alphanum(c) || Char.equal(c, '_') || Char.equal(c, '$')
+     );
+
 let rec exp =
         (st: state, scope: scope, lex: list((string, string)), e: Exp.t)
         : string =>
@@ -1326,6 +1459,46 @@ and exp_inner =
       ++ ")("
       ++ go(arg)
       ++ "))";
+    /* (^ticket(915)) peek(a, i) and size(a) of an array, the builtins' own: an indexed read, checked, and its length */
+    | (Var("peek"), _)
+        when
+          ! checked^
+          && is_builtin_name(st, lex, "peek")
+          && List.length(Option.value(literal_parts(arg), ~default=[])) == 2 =>
+      switch (literal_parts(arg)) {
+      /* ("close the speed gap") the element read and its value tested, as an action's get of a cell (act) */
+      | Some([a, i]) =>
+        let t = fresh(st, scope, "t");
+        "(("
+        ++ t
+        ++ " = ("
+        ++ go(a)
+        ++ ")["
+        ++ go(i)
+        ++ "]) !== undefined ? "
+        ++ t
+        ++ " : $R.oob())";
+      | _ => unsupported("peek of other than two parts")
+      }
+    | (Var("size"), _) when ! checked^ && is_builtin_name(st, lex, "size") =>
+      "(" ++ go(arg) ++ ").length"
+    /* (^ticket(915)) an action written out: a function of nothing whose body does it (action mode) */
+    | (Var(_) | BuiltinFun(_) | TypAp(_), _)
+        when ! checked^ && Option.is_some(act_head(st, lex, f)) =>
+      let inner = {decls: []};
+      let body = act(st, inner, lex, e, AReturn);
+      "(() => { " ++ decls_of(inner) ++ body ++ "})";
+    /* (^ticket(915)) run_act of an action written out: done here, in place */
+    | (Var("run_act"), _)
+        when ! checked^ && is_builtin_name(st, lex, "run_act") =>
+      let inner = {decls: []};
+      let body = act(st, inner, lex, arg, AReturn);
+      "(() => { " ++ decls_of(inner) ++ body ++ "})()";
+    /* (trial/915-cells-fields) run_in@<T>(typfun s -> m): m done here, in place, as run_act(m), the types erased */
+    | (TypAp(_), _) when ! checked^ && is_run_in(st, lex, f) =>
+      let inner = {decls: []};
+      let body = act(st, inner, lex, arg, AReturn);
+      "(() => { " ++ decls_of(inner) ++ body ++ "})()";
     /* (^ticket(909)) a list builtin called by its name, the builtin's own (no binding here shadows it), with its
        arguments written out: the runtime's JS version (Runtime ln_...), which reads a segment in one step or a loop */
     | (Var(x), _)
@@ -1579,7 +1752,81 @@ and exp_inner =
     | Int(op)
     | Nat(op) =>
       let call = f => "$R." ++ f ++ "(" ++ a ++ ", " ++ b ++ ")";
+      /* ("close the speed gap", inline_ints) the helper's own test written out: two JS numbers and a result that is a
+         safe integer, the result; else the helper, which makes a BigInt. An operand written out as a safe integer is
+         known to be a number; one that is not a name or a literal is held in a variable first, so each is evaluated once,
+         in order. A product is + 0, as 0 times a negative is -0 to JS and 0 to Hazel; a quotient toward zero, + 0 too
+         (the helper's idiv), its divisor tested for 0 unless written out */
+      let fast = (o: string, f: string): string => {
+        let known = (e: Exp.t) =>
+          switch (int_const(e)) {
+          | Some(n) => safe_int(n)
+          | None => false
+          };
+        let held = (e: Exp.t, js: string): (string, string) =>
+          if (is_simple_js(js) || known(e)) {
+            ("", js);
+          } else {
+            let t = fresh(st, scope, "t");
+            (t ++ " = " ++ js ++ ", ", t);
+          };
+        let (pa, va) = held(ea, a);
+        let (pb, vb) = held(eb, b);
+        let number = (e, v) =>
+          known(e) ? [] : ["typeof " ++ v ++ " === \"number\""];
+        let tests = number(ea, va) @ number(eb, vb);
+        let slow = "$R." ++ f ++ "(" ++ va ++ ", " ++ vb ++ ")";
+        switch (o) {
+        | "/" =>
+          let nonzero =
+            switch (int_const(eb)) {
+            | Some(n) => safe_int(n) && !Bigint.equal(n, Bigint.zero)
+            | None => false
+            };
+          let tests = tests @ (nonzero ? [] : [vb ++ " !== 0"]);
+          let q = "Math.trunc(" ++ va ++ " / " ++ vb ++ ") + 0";
+          "("
+          ++ pa
+          ++ pb
+          ++ (
+            List.is_empty(tests)
+              ? q : conj(tests) ++ " ? " ++ q ++ " : " ++ slow
+          )
+          ++ ")";
+        | _ =>
+          let r = fresh(st, scope, "t");
+          "("
+          ++ pa
+          ++ pb
+          ++ conj(
+               tests
+               @ [
+                 "("
+                 ++ r
+                 ++ " = "
+                 ++ va
+                 ++ " "
+                 ++ o
+                 ++ " "
+                 ++ vb
+                 ++ (String.equal(o, "*") ? " + 0" : "")
+                 ++ ") <= 9007199254740991",
+                 r ++ " >= -9007199254740991",
+               ],
+             )
+          ++ " ? "
+          ++ r
+          ++ " : "
+          ++ slow
+          ++ ")";
+        };
+      };
+      let fast_on = inline_ints^ && ! checked^;
       switch (op) {
+      | Plus when fast_on => fast("+", "iadd")
+      | Minus when fast_on => fast("-", "isub")
+      | Times when fast_on => fast("*", "imul")
+      | Divide when fast_on => fast("/", "idiv")
       | Plus => call("iadd")
       | Minus => call("isub")
       | Times => call("imul")
@@ -1866,6 +2113,276 @@ and func =
 }
 /* (^ticket(853)) a term a name is bound to (by a let, a module's member, a builtin written in Hazel): a function there is
    named, and has a direct form when its parameter is a tuple pattern (func) */
+/* (^ticket(915)) action mode: the statements that do the action e (an expression of type Act), on the arrays themselves;
+   scope: the JS function they are in (a thunk's, made by exp); k: what becomes of the action's answer */
+and act =
+    (
+      st: state,
+      scope: scope,
+      lex: list((string, string)),
+      e: Exp.t,
+      k: act_k,
+    )
+    : string => {
+  let was = inline_ints^;
+  inline_ints := true;
+  switch (act_inner(st, scope, lex, e, k)) {
+  | js =>
+    inline_ints := was;
+    js;
+  | exception exn =>
+    inline_ints := was;
+    raise(exn);
+  };
+}
+and act_inner =
+    (
+      st: state,
+      scope: scope,
+      lex: list((string, string)),
+      e: Exp.t,
+      k: act_k,
+    )
+    : string => {
+  let go = exp(st, scope, lex);
+  let give = (v: string): string =>
+    switch (k) {
+    | AReturn => "return " ++ v ++ "; "
+    | AInto(x) => x ++ " = " ++ v ++ "; "
+    | ADrop => v ++ "; "
+    };
+  let rec peel = (e: Exp.t): Exp.t =>
+    switch (Exp.term_of(e)) {
+    | Parens(e) => peel(e)
+    | Asc(e', t) when ! holes_ok^ =>
+      no_type_hole(t);
+      peel(e');
+    /* (trial/915-cells-fields) the action of a run with a scope, typfun s -> m: m, the type erased */
+    | TypFun(_, e, _) => peel(e)
+    | _ => e
+    };
+  /* a JS expression as a name, so it is read once: (statements, name) */
+  let once = (js: string): (string, string) =>
+    if (is_simple_js(js)) {
+      ("", js);
+    } else {
+      let t = fresh(st, scope, "t");
+      (t ++ " = " ++ js ++ "; ", t);
+    };
+  /* cell(a, i) written out, the builtin's own; (trial/915-cells-fields) or field(o, k): the builtin's name and its
+     two parts */
+  let cell_parts = (c: Exp.t): option((string, Exp.t, Exp.t)) => {
+    /* (cell_in@<s>(a, i): the type erased) */
+    let rec head = (f: Exp.t): Exp.t =>
+      switch (Exp.term_of(f)) {
+      | TypAp(f, _)
+      | Parens(f) => head(f)
+      | _ => f
+      };
+    switch (Exp.term_of(peel(c))) {
+    | Ap(Forward | Reverse, f, arg) =>
+      switch (Exp.term_of(head(f)), literal_parts(arg)) {
+      | (Var(("cell" | "field" | "cell_in") as x), Some([a, i]))
+          when is_builtin_name(st, lex, x) =>
+        Some((x, a, i))
+      | (BuiltinFun(("cell" | "field" | "cell_in") as x), Some([a, i])) =>
+        Some((x, a, i))
+      | _ => None
+      }
+    | _ => None
+    };
+  };
+  /* the place a cell names: (statements, the array or object, the index or key, the test that the place is there) */
+  let place = (c: Exp.t): (string, string, string, string) =>
+    switch (cell_parts(c)) {
+    | Some(("field", o, k)) =>
+      let (po, vo) = once(go(o));
+      switch (Exp.term_of(peel(k))) {
+      /* (trial/915-cells-fields) a field named by a literal, o["x"]: the object's own field (one Object.prototype also
+         has is asked of the object itself) */
+      | Atom(String(s)) =>
+        let key = js_string(label_key(s));
+        (
+          po,
+          vo,
+          key,
+          List.mem(object_prototype_names, s, ~equal=String.equal)
+            ? "$R.has(" ++ vo ++ ", " ++ key ++ ")"
+            : vo ++ "[" ++ key ++ "] !== undefined",
+        );
+      | _ =>
+        let (pk, vk) = once("$R.lk(" ++ go(k) ++ ")");
+        (po ++ pk, vo, vk, "$R.has(" ++ vo ++ ", " ++ vk ++ ")");
+      };
+    | Some((_, a, i)) =>
+      let (pa, va) = once(go(a));
+      let (pi, vi) = once(go(i));
+      (pa ++ pi, va, vi, vi ++ " >>> 0 < " ++ va ++ ".length");
+    | None =>
+      let (pc, vc) = once(go(c));
+      let (a, i) = (vc ++ ".$cell", vc ++ ".$i");
+      (
+        pc,
+        a,
+        i,
+        "(typeof "
+        ++ i
+        ++ " === \"string\" ? $R.has("
+        ++ a
+        ++ ", "
+        ++ i
+        ++ ") : "
+        ++ i
+        ++ " >>> 0 < "
+        ++ a
+        ++ ".length)",
+      );
+    };
+  let stmts = (binds: list(string)): string =>
+    String.concat(List.map(binds, ~f=b => b ++ "; "));
+  let check = (tests: list(string), what: string): string =>
+    List.is_empty(tests)
+      ? "" : "(" ++ conj(tests) ++ ") || $R.nomatch(\"" ++ what ++ "\"); ";
+  let fallback = () => give("$R.run(" ++ go(e) ++ ")");
+  let e = peel(e);
+  switch (Exp.term_of(e)) {
+  | Ap(Forward | Reverse, f, arg) =>
+    switch (act_head(st, lex, peel(f))) {
+    | Some(x) =>
+      let ps = Option.value(literal_parts(arg), ~default=[arg]);
+      switch (x, ps) {
+      | ("pure" | "pure_in", _) => give(go(arg))
+      /* (trial/915-cells-fields) an action of no scope as one with a scope: itself */
+      | ("lift_in", _) => act(st, scope, lex, arg, k)
+      /* (trial/915-cells-fields) an object's fields, a copy; an array made in a run */
+      | ("fields", _) => give("Object.assign({}, " ++ go(arg) ++ ")")
+      | ("floats32_in", _) => give("new Float32Array(" ++ go(arg) ++ ")")
+      /* ("close the speed gap", 2026-11-30) an array's element read and its value tested, not its index: a typed array
+         reads undefined only out of range (and for an Int past 2^53, a BigInt, whose key is no index), so the value says
+         what the index's test said; the load's own bounds check is the only one left */
+      | ("get" | "get_in", _) =>
+        switch (cell_parts(arg)) {
+        | Some(("cell" | "cell_in", a, i)) =>
+          let t = fresh(st, scope, "t");
+          give(
+            "(("
+            ++ t
+            ++ " = ("
+            ++ go(a)
+            ++ ")["
+            ++ go(i)
+            ++ "]) !== undefined ? "
+            ++ t
+            ++ " : $R.oob())",
+          );
+        | _ =>
+          let (pre, a, i, ok) = place(arg);
+          pre ++ give("(" ++ ok ++ " ? " ++ a ++ "[" ++ i ++ "] : $R.oob())");
+        }
+      | ("set" | "set_in", [c, v]) =>
+        let (pre, a, i, ok) = place(c);
+        let (pv, vv) = once(go(v));
+        /* ("close the speed gap") an array's element: its place tested by reading it, as a read is (above); the store's
+           own bounds check is then the read's (Gnome world's water on the runner, run 46431582854: 2.4% of the action) */
+        let ok =
+          switch (cell_parts(c)) {
+          | Some(("cell" | "cell_in", _, _)) =>
+            a ++ "[" ++ i ++ "] !== undefined"
+          | _ => ok
+          };
+        pre
+        ++ pv
+        ++ "if (!("
+        ++ ok
+        ++ ")) $R.oob(); "
+        ++ a
+        ++ "["
+        ++ i
+        ++ "] = "
+        ++ vv
+        ++ "; "
+        ++ give("[]");
+      | ("bind" | "bind_in", [m, kf]) =>
+        let x = fresh(st, scope, "x");
+        switch (Exp.term_of(peel(kf))) {
+        | Fun(p, body, _, _) =>
+          let (tests, binds, lex') = pat(st, scope, lex, p, x);
+          act(st, scope, lex, m, AInto(x))
+          ++ check(tests, "fun")
+          ++ stmts(binds)
+          ++ act(st, scope, lex', body, k);
+        | _ =>
+          act(st, scope, lex, m, AInto(x))
+          ++ give("$R.run((" ++ go(kf) ++ ")(" ++ x ++ "))")
+        };
+      | ("each", [lo, hi, f]) =>
+        let i = fresh(st, scope, "i");
+        let n = fresh(st, scope, "n");
+        let body =
+          switch (Exp.term_of(peel(f))) {
+          | Fun(p, body, _, _) =>
+            let (tests, binds, lex') = pat(st, scope, lex, p, i);
+            check(tests, "fun")
+            ++ stmts(binds)
+            ++ act(st, scope, lex', body, ADrop);
+          | _ => "$R.run((" ++ go(f) ++ ")(" ++ i ++ ")); "
+          };
+        /* ("close the speed gap") a range written out of 1,024 numbers or fewer: the loop's turns are as many as written,
+           like its body written out that many times, so it counts no step of its own (each(0, 2, ...): a step each
+           time it began, as its first turn is 0) */
+        let short =
+          switch (int_const(lo), int_const(hi)) {
+          | (Some(l), Some(h)) =>
+            Bigint.compare(Bigint.(-)(h, l), Bigint.of_int(1024)) <= 0
+          | _ => false
+          };
+        "for ("
+        ++ i
+        ++ " = "
+        ++ go(lo)
+        ++ ", "
+        ++ n
+        ++ " = "
+        ++ go(hi)
+        ++ "; "
+        ++ i
+        ++ " < "
+        ++ n
+        ++ "; "
+        ++ i
+        ++ "++) { "
+        /* (^ticket(915)) each's range is fixed when it starts, so the loop ends: a step counted each 1,024 turns, not each
+           turn, still lets a long one be stopped at its deadline; the body's own calls count their own */
+        ++ (short ? "" : "if ((" ++ i ++ " & 1023) === 0) { " ++ step ++ "} ")
+        ++ body
+        ++ "} "
+        ++ give("[]");
+      | _ => fallback()
+      };
+    | _ => fallback()
+    }
+  | If(c, a, b) =>
+    "if ("
+    ++ opw(go(c))
+    ++ ") { "
+    ++ act(st, scope, lex, a, k)
+    ++ "} else { "
+    ++ act(st, scope, lex, b, k)
+    ++ "} "
+  | Let(p, e1, e2) =>
+    let x = fresh(st, scope, "let");
+    let v1 = named(st, scope, lex, e1);
+    let (tests, binds, lex') = pat(st, scope, lex, p, x);
+    x
+    ++ " = "
+    ++ v1
+    ++ "; "
+    ++ check(tests, "let")
+    ++ stmts(binds)
+    ++ act(st, scope, lex', e2, k);
+  | _ => fallback()
+  };
+}
 and named = (st: state, scope: scope, lex, e: Exp.t): string =>
   switch (Exp.term_of(e)) {
   | Parens(e')
