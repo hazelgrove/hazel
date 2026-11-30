@@ -118,4 +118,44 @@ let rules = [
   ),
 ];
 
-let tests = ("Readback", List.map(~f=round_trip, programs) @ rules);
+/* Typ is one type for every stage until it is split into the written and
+   the computed type, so a generated written type can hold the unknowns
+   statics makes, which read back as holes. */
+let unknowns_as_holes =
+  MapTerm.Exp.map_term(~f_typ=(continue, t: Typ.t) => {
+    let t: Typ.t = continue(t);
+    switch (t.term) {
+    | Unknown(SynSwitch | Internal) => {
+        ...t,
+        term: Unknown(Hole(EmptyHole)),
+      }
+    | _ => t
+    };
+  });
+
+let generated_round_trip =
+  QCheck_alcotest.to_alcotest(
+    ~speed_level=`Quick,
+    QCheck.Test.make(
+      ~name="Readback.exp inverts Inject on generated written terms",
+      ~count=200,
+      QCheck.make(QCheck_Grammar.syntax_exp(~fuel=8)),
+      s => {
+        let e = inject(s);
+        switch (Readback.exp(e)) {
+        | Some(s) =>
+          Grammar.equal_exp_t(
+            IdTagged.IdTag.equal,
+            inject(s),
+            unknowns_as_holes(e),
+          )
+        | None => false
+        };
+      },
+    ),
+  );
+
+let tests = (
+  "Readback",
+  List.map(~f=round_trip, programs) @ rules @ [generated_round_trip],
+);

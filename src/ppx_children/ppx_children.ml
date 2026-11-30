@@ -1146,3 +1146,316 @@ let () =
   Deriving.add "convert"
     ~str_type_decl:(Deriving.Generator.V2.make_noarg generate_convert)
   |> Deriving.ignore
+
+(* [@@deriving gen]: random generators for a group defined inside a functor
+   over a stage, without depending on a generator library. It generates
+
+     module Gen = (G: { generator interface }, E: { external generators }) => {
+       let gen_T: (G.t('a), ..., int) => G.t(T('a, ...));
+       ...
+     };
+
+   gen_T takes a generator per type parameter and a fuel: each recursive
+   argument gets half the fuel, and at no fuel only constructors with no
+   argument from the group are chosen (all of them, when there are none).
+   E has a generator for each external type the group uses, named after its
+   path in snake case (Atom.cls is E.atom_cls), as a function of its
+   parameters' generators; and for each stage slot S.x an
+   E.slot_x : option(...), None leaving out every constructor that holds
+   one, as a stage without that payload must. *)
+
+let gen_name n = "gen_" ^ n
+let fuel_var = "__fuel"
+
+let external_name lid =
+  String.concat "_" (Longident.flatten_exn lid) |> String.lowercase_ascii
+
+let rec mentions_member members te =
+  match te.ptyp_desc with
+  | Ptyp_constr ({ txt = Lident n; _ }, _) when List.mem n members -> true
+  | Ptyp_constr (_, args) | Ptyp_tuple args ->
+      List.exists (mentions_member members) args
+  | _ -> false
+
+let rec mentions_slot te =
+  match te.ptyp_desc with
+  | Ptyp_constr ({ txt = Ldot (Lident "S", _); _ }, _) -> true
+  | Ptyp_constr (_, args) | Ptyp_tuple args -> List.exists mentions_slot args
+  | _ -> false
+
+(* A generator of te, of type G.t(te); te holds no slot. *)
+let rec gen_always members te =
+  let loc = te.ptyp_loc in
+  match te.ptyp_desc with
+  | Ptyp_var v -> evar ~loc (mapper_of v)
+  | Ptyp_constr ({ txt = Lident n; _ }, args) when List.mem n members ->
+      B.eapply ~loc
+        (evar ~loc (gen_name n))
+        (List.map (gen_always members) args
+        @ [ [%expr Stdlib.( / ) [%e evar ~loc fuel_var] 2] ])
+  | Ptyp_constr ({ txt = Lident "list"; _ }, [ t ]) ->
+      [%expr G.list_size (G.int_bound 3) [%e gen_always members t]]
+  | Ptyp_constr ({ txt = Lident "option"; _ }, [ t ]) ->
+      [%expr
+        G.frequency
+          [
+            (1, G.return None);
+            (3, G.map (fun __x -> Some __x) [%e gen_always members t]);
+          ]]
+  | Ptyp_constr ({ txt = Ldot (Lident "S", _); _ }, _) ->
+      Location.raise_errorf ~loc
+        "ppx_children: a stage slot may not be inside another type here"
+  | Ptyp_constr ({ txt = lid; _ }, args) ->
+      let e = evar ~loc ("E." ^ external_name lid) in
+      if args = [] then e
+      else B.eapply ~loc e (List.map (gen_always members) args)
+  | Ptyp_tuple tes ->
+      let vars = fresh_vars ~loc "__t" tes in
+      List.fold_right2
+        (fun te (_, p, _) acc ->
+          [%expr G.bind [%e gen_always members te] (fun [%p p] -> [%e acc])])
+        tes vars
+        [%expr
+          G.return [%e B.pexp_tuple ~loc (List.map (fun (_, _, e) -> e) vars)]]
+  | _ -> Location.raise_errorf ~loc "ppx_children: unsupported type"
+
+let gen_body members td =
+  let loc = td.ptype_loc in
+  match (td.ptype_kind, td.ptype_manifest) with
+  | Ptype_variant cds, _ ->
+      let entry cd =
+        let loc = cd.pcd_loc in
+        let tes = constructor_args ~loc cd in
+        let vars = fresh_vars ~loc "__a" tes in
+        let leaf = not (List.exists (mentions_member members) tes) in
+        let built =
+          B.pexp_constraint ~loc
+            (B.pexp_construct ~loc
+               { txt = Lident cd.pcd_name.txt; loc }
+               (match vars with
+               | [] -> None
+               | [ (_, _, e) ] -> Some e
+               | vars ->
+                   Some (B.pexp_tuple ~loc (List.map (fun (_, _, e) -> e) vars))))
+            (B.ptyp_constr ~loc
+               { txt = Lident td.ptype_name.txt; loc }
+               (List.map (fun _ -> B.ptyp_any ~loc) td.ptype_params))
+        in
+        (* a slot's generator is checked first, since a stage may leave it
+           out; the others are built only when the constructor is chosen,
+           so that building a generator does not recurse *)
+        let gvars = fresh_vars ~loc "__g" tes in
+        let slot_args =
+          List.filter_map
+            (fun (te, (_, p, _)) ->
+              match te.ptyp_desc with
+              | Ptyp_constr ({ txt = Ldot (Lident "S", x); _ }, _) ->
+                  Some (evar ~loc ("E.slot_" ^ x), [%pat? Some [%p p]])
+              | _ -> None)
+            (List.combine tes gvars)
+        in
+        let gen_of_vars =
+          List.fold_right2
+            (fun (te, (_, _, g)) (_, p, _) acc ->
+              let gen =
+                match te.ptyp_desc with
+                | Ptyp_constr ({ txt = Ldot (Lident "S", _); _ }, args) ->
+                    if args = [] then g
+                    else B.eapply ~loc g (List.map (gen_always members) args)
+                | _ -> gen_always members te
+              in
+              [%expr G.bind [%e gen] (fun [%p p] -> [%e acc])])
+            (List.combine tes gvars) vars
+            [%expr G.return [%e built]]
+        in
+        let body =
+          [%expr Some ([%e B.ebool ~loc leaf], fun () -> [%e gen_of_vars])]
+        in
+        match slot_args with
+        | [] -> body
+        | [ (g, p) ] ->
+            [%expr match [%e g] with [%p p] -> [%e body] | _ -> None]
+        | args ->
+            B.pexp_match ~loc
+              (B.pexp_tuple ~loc (List.map fst args))
+              [
+                B.case
+                  ~lhs:(B.ppat_tuple ~loc (List.map snd args))
+                  ~guard:None ~rhs:body;
+                B.case ~lhs:[%pat? _] ~guard:None ~rhs:[%expr None];
+              ]
+      in
+      [%expr
+        let __all =
+          Stdlib.List.filter_map
+            (fun __x -> __x)
+            [%e B.elist ~loc (List.map entry cds)]
+        in
+        let __leaves = Stdlib.List.filter (fun (__leaf, _) -> __leaf) __all in
+        let __pick =
+          if
+            Stdlib.( <= ) [%e evar ~loc fuel_var] 0
+            && not (Stdlib.List.is_empty __leaves)
+          then __leaves
+          else __all
+        in
+        G.bind
+          (G.frequency
+             (Stdlib.List.map (fun (_, __th) -> (1, G.return __th)) __pick))
+          (fun __th -> __th ())]
+  | Ptype_record lds, _ ->
+      let vars = fresh_vars ~loc "__r" lds in
+      List.fold_right2
+        (fun ld (_, p, _) acc ->
+          [%expr
+            G.bind [%e gen_always members ld.pld_type] (fun [%p p] -> [%e acc])])
+        lds vars
+        [%expr
+          G.return
+            [%e
+              B.pexp_constraint ~loc
+                (B.pexp_record ~loc
+                   (List.map2
+                      (fun ld (_, _, e) ->
+                        ({ txt = Lident ld.pld_name.txt; loc }, e))
+                      lds vars)
+                   None)
+                (B.ptyp_constr ~loc
+                   { txt = Lident td.ptype_name.txt; loc }
+                   (List.map (fun _ -> B.ptyp_any ~loc) td.ptype_params))]]
+  | Ptype_abstract, Some te ->
+      (* a node's manifest: its term gets the same fuel *)
+      let rec same_fuel te =
+        match te.ptyp_desc with
+        | Ptyp_constr ({ txt = Lident n; loc }, args) when List.mem n members ->
+            B.eapply ~loc
+              (evar ~loc (gen_name n))
+              (List.map (gen_always members) args @ [ evar ~loc fuel_var ])
+        | Ptyp_constr ({ txt = lid; loc }, args) ->
+            B.eapply ~loc
+              (evar ~loc ("E." ^ external_name lid))
+              (List.map same_fuel args)
+        | _ -> gen_always members te
+      in
+      same_fuel te
+  | _ -> Location.raise_errorf ~loc "ppx_children: unsupported declaration"
+
+let rec collect_externals members acc te =
+  match te.ptyp_desc with
+  | Ptyp_constr ({ txt = Lident n; _ }, args) when List.mem n members ->
+      List.fold_left (collect_externals members) acc args
+  | Ptyp_constr ({ txt = Lident ("list" | "option"); _ }, [ t ]) ->
+      collect_externals members acc t
+  | Ptyp_constr ({ txt = Ldot (Lident "S", _); _ }, args) ->
+      List.fold_left (collect_externals members) acc args
+  | Ptyp_constr ({ txt = lid; _ }, args) ->
+      let name = external_name lid in
+      let acc =
+        if List.mem_assoc name acc then acc
+        else (name, (lid, List.length args)) :: acc
+      in
+      List.fold_left (collect_externals members) acc args
+  | Ptyp_tuple tes -> List.fold_left (collect_externals members) acc tes
+  | _ -> acc
+
+let generate_gen ~ctxt (_rec_flag, tds) =
+  let loc = Expansion_context.Deriver.derived_item_loc ctxt in
+  let members = List.map (fun td -> td.ptype_name.txt) tds in
+  let all_types = List.concat_map types_of_decl tds in
+  let externals =
+    List.fold_left (collect_externals members) [] all_types |> List.rev
+  in
+  let slots = List.fold_left collect_slots [] all_types |> List.rev in
+  let g t = [%type: [%t t] G.t] in
+  let params n = List.init n (fun i -> Printf.sprintf "p%d" i) in
+  let fn_of_params ps result =
+    List.fold_right
+      (fun p acc -> [%type: [%t g (B.ptyp_var ~loc p)] -> [%t acc]])
+      ps result
+  in
+  let ext_sig =
+    List.map
+      (fun (name, (lid, n)) ->
+        let ps = params n in
+        B.psig_value ~loc
+          (B.value_description ~loc ~name:{ txt = name; loc }
+             ~type_:
+               (fn_of_params ps
+                  (g
+                     (B.ptyp_constr ~loc { txt = lid; loc }
+                        (List.map (B.ptyp_var ~loc) ps))))
+             ~prim:[]))
+      externals
+    @ List.map
+        (fun (x, n) ->
+          let ps = params n in
+          B.psig_value ~loc
+            (B.value_description ~loc
+               ~name:{ txt = "slot_" ^ x; loc }
+               ~type_:
+                 [%type:
+                   [%t
+                     fn_of_params ps
+                       (g
+                          (B.ptyp_constr ~loc
+                             { txt = Ldot (Lident "S", x); loc }
+                             (List.map (B.ptyp_var ~loc) ps)))]
+                   option]
+               ~prim:[]))
+        slots
+  in
+  let gen_sig =
+    [%sigi: [@@@ocaml.warning "-32"]]
+    :: [%sigi: type 'a t]
+    :: List.map
+         (fun s -> s)
+         [
+           [%sigi: val return : 'a -> 'a t];
+           [%sigi: val map : ('a -> 'b) -> 'a t -> 'b t];
+           [%sigi: val bind : 'a t -> ('a -> 'b t) -> 'b t];
+           [%sigi: val frequency : (int * 'a t) list -> 'a t];
+           [%sigi: val list_size : int t -> 'a t -> 'a list t];
+           [%sigi: val int_bound : int -> int t];
+         ]
+  in
+  let binding td =
+    let n = td.ptype_name.txt in
+    let ps = params_of td in
+    let ty =
+      B.ptyp_constr ~loc { txt = Lident n; loc } (List.map (B.ptyp_var ~loc) ps)
+    in
+    let fn_ty = fn_of_params ps [%type: int -> [%t g ty]] in
+    let body =
+      List.fold_right
+        (fun v acc ->
+          B.pexp_fun ~loc Nolabel None (B.pvar ~loc (mapper_of v)) acc)
+        ps
+        (B.pexp_fun ~loc Nolabel None (B.pvar ~loc fuel_var)
+           (gen_body members td))
+    in
+    B.value_binding ~loc
+      ~pat:
+        (B.ppat_constraint ~loc
+           (B.pvar ~loc (gen_name n))
+           (B.ptyp_poly ~loc (List.map (fun v -> { txt = v; loc }) ps) fn_ty))
+      ~expr:body
+  in
+  [
+    B.pstr_module ~loc
+      (B.module_binding ~loc ~name:{ txt = Some "Gen"; loc }
+         ~expr:
+           (B.pmod_functor ~loc
+              (Named ({ txt = Some "G"; loc }, B.pmty_signature ~loc gen_sig))
+              (B.pmod_functor ~loc
+                 (Named ({ txt = Some "E"; loc }, B.pmty_signature ~loc ext_sig))
+                 (B.pmod_structure ~loc
+                    [
+                      [%stri [@@@ocaml.warning "-26-27-39"]];
+                      B.pstr_value ~loc Recursive (List.map binding tds);
+                    ]))));
+  ]
+
+let () =
+  Deriving.add "gen"
+    ~str_type_decl:(Deriving.Generator.V2.make_noarg generate_gen)
+  |> Deriving.ignore

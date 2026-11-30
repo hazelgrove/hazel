@@ -17,7 +17,8 @@ type deferral_position_t =
 module Make = (S: Stage.S) => {
   /* From src/ppx_children: `children` generates map_children_* and
      fold_children_*, `map` the maps over the annotation, `make` the smart
-     constructors, and `convert` the conversion to another stage's terms. */
+     constructors, `convert` the conversion to another stage's terms, and
+     `gen` random generators. */
   [@deriving
     (
       show({with_path: false}),
@@ -28,6 +29,7 @@ module Make = (S: Stage.S) => {
       map,
       make,
       convert,
+      gen,
     )
   ]
   [@children.node]
