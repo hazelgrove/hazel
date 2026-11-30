@@ -42,12 +42,12 @@ let match_pattern =
     let* m_xs = recur(xs, xs');
     Matches(m_x @ m_xs);
   | Constructor(ctr, _) =>
-    let* () = Unboxing.unbox(SumNoArg(ctr), d);
+    let* () = Unboxing.unbox(SumNoArg(Constructor.to_string(ctr)), d);
     Matches([]);
   | Ap(c, p2) =>
     switch (Pat.ctr_name(c)) {
     | Some(ctr) =>
-      let* d2 = Unboxing.unbox(SumWithArg(ctr), d);
+      let* d2 = Unboxing.unbox(SumWithArg(Constructor.to_string(ctr)), d);
       recur(p2, d2);
     | None => IndetMatch
     }

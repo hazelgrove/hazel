@@ -1947,7 +1947,12 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   // TODO: Make sure types are correct
   | Constructor(c, _t) =>
     // let id = Id.mk();
-    let+ e = text_to_pretty(exp |> Exp.rep_id, Sort.Exp, c);
+    let+ e =
+      text_to_pretty(
+        exp |> Exp.rep_id,
+        Sort.Exp,
+        Language.Constructor.to_string(c),
+      );
     // and+ t = typ_to_pretty(~settings: Settings.t, t);
     wrap(exp, e);
   // @ [mk_form("typeasc", id, [])]
@@ -2649,7 +2654,14 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
       ),
     )
   | Constructor(c, _) =>
-    wrap(pat, text_to_pretty(pat |> Pat.rep_id, Sort.Pat, c))
+    wrap(
+      pat,
+      text_to_pretty(
+        pat |> Pat.rep_id,
+        Sort.Pat,
+        Language.Constructor.to_string(c),
+      ),
+    )
   | ListLit([]) =>
     wrap(pat, text_to_pretty(pat |> Pat.rep_id, Sort.Pat, Token.empty_list))
   | ListLit([x, ...xs]) =>
@@ -2804,7 +2816,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
           text_to_pretty(
             OptUtil.get(() => Id.mk(), ListUtil.hd_opt(ann.ids)),
             Sort.Typ,
-            c,
+            Language.Constructor.to_string(c),
           );
         wrap_variant_secondary(ann, seg);
       }
@@ -2815,7 +2827,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
           text_to_pretty(
             OptUtil.get(() => Id.mk(), ListUtil.hd_opt(ann.ids)),
             Sort.Typ,
-            c,
+            Language.Constructor.to_string(c),
           );
         wrap_variant_secondary(
           ann,

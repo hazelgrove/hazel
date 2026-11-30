@@ -320,14 +320,20 @@ let rec poly_equal = (d1, d2): option(bool) => {
       ds2,
     )
   | (Tuple(_), _) => None
-  | (Constructor(c1, _), Constructor(c2, _)) => Some(String.equal(c1, c2))
+  | (Constructor(c1, _), Constructor(c2, _)) =>
+    Some(
+      String.equal(Constructor.to_string(c1), Constructor.to_string(c2)),
+    )
   // Note: Only Constructor Ap is comparable
   | (
       Ap(_, {term: Constructor(c1, _), _}, d1),
       Ap(_, {term: Constructor(c2, _), _}, d2),
     ) =>
     let* d_eq = poly_equal(d1, d2);
-    Some(String.equal(c1, c2) && d_eq);
+    Some(
+      String.equal(Constructor.to_string(c1), Constructor.to_string(c2))
+      && d_eq,
+    );
   | (Constructor(_), Ap(_, {term: Constructor(_), _}, _))
   | (Ap(_, {term: Constructor(_), _}, _), Constructor(_)) => Some(false)
   | (Ap(_), _) => None

@@ -41,7 +41,10 @@ let rec exp_to_card = (term: Exp.t): option(card) =>
   | Tuple([t1, t2]) =>
     switch (TupleEntry.value(t1).term, TupleEntry.value(t2).term) {
     | (Constructor(suit, _), Constructor(rank, _)) =>
-      switch (string_to_suit(suit), string_to_rank(rank)) {
+      switch (
+        string_to_suit(Language.Constructor.to_string(suit)),
+        string_to_rank(Language.Constructor.to_string(rank)),
+      ) {
       | (Some(s), Some(r)) => Some((s, r))
       | _ => None
       }
@@ -56,14 +59,14 @@ let rec pat_to_card = (term: Pat.t): option(card) =>
   | Tuple([p1, p2]) =>
     switch (TupleEntry.value(p1).term, TupleEntry.value(p2).term) {
     | (Constructor(suit, _), Constructor(rank, _)) =>
-      let* s = string_to_suit(suit);
-      let* r = string_to_rank(rank);
+      let* s = string_to_suit(Language.Constructor.to_string(suit));
+      let* r = string_to_rank(Language.Constructor.to_string(rank));
       Some((s, r));
     | (Constructor(suit, _), Wild) =>
-      let* s = string_to_suit(suit);
+      let* s = string_to_suit(Language.Constructor.to_string(suit));
       Some((s, UnknownR));
     | (Wild, Constructor(rank, _)) =>
-      let* r = string_to_rank(rank);
+      let* r = string_to_rank(Language.Constructor.to_string(rank));
       Some((UnknownS, r));
     | (Wild, Wild) => Some((UnknownS, UnknownR))
     | _ => None
@@ -99,8 +102,14 @@ open IdTagged.FreshGrammar;
 let card_to_exp = ((suit, rank): card): exp =>
   Exp.parens(
     Exp.tuple([
-      Exp.constructor(Sexplib.Sexp.to_string(sexp_of_suit(suit)), None),
-      Exp.constructor(Sexplib.Sexp.to_string(sexp_of_rank(rank)), None),
+      Exp.constructor(
+        Constructor.of_literal(Sexplib.Sexp.to_string(sexp_of_suit(suit))),
+        None,
+      ),
+      Exp.constructor(
+        Constructor.of_literal(Sexplib.Sexp.to_string(sexp_of_rank(rank))),
+        None,
+      ),
     ]),
   );
 
@@ -110,12 +119,22 @@ let card_to_pat = ((suit, rank): card): pat =>
       switch (suit) {
       | UnknownS => Pat.wild()
       | _ =>
-        Pat.constructor(Sexplib.Sexp.to_string(sexp_of_suit(suit)), None)
+        Pat.constructor(
+          Constructor.of_literal(
+            Sexplib.Sexp.to_string(sexp_of_suit(suit)),
+          ),
+          None,
+        )
       },
       switch (rank) {
       | UnknownR => Pat.wild()
       | _ =>
-        Pat.constructor(Sexplib.Sexp.to_string(sexp_of_rank(rank)), None)
+        Pat.constructor(
+          Constructor.of_literal(
+            Sexplib.Sexp.to_string(sexp_of_rank(rank)),
+          ),
+          None,
+        )
       },
     ]),
   );

@@ -72,7 +72,8 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
   (request, expr) => {
     switch (request, DHExp.term_of(expr)) {
     /* $e and $v could have any type, but are indet */
-    | (_, Constructor(c, _)) when String.is_prefix(c, ~prefix="$") =>
+    | (_, Constructor(c, _))
+        when String.is_prefix(Constructor.to_string(c), ~prefix="$") =>
       IndetMatch
 
     /* proofs can also have any type, but are indet */
@@ -143,17 +144,18 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
     /* Sum constructors can be either sum constructors or sum constructors
        applied to some value  */
     | (SumNoArg(name1), Constructor(name2, _))
-        when String.equal(name1, name2) =>
+        when String.equal(name1, Constructor.to_string(name2)) =>
       Matches()
     | (SumNoArg(_), Constructor(_)) => DoesNotMatch
     | (SumNoArg(_), Ap(_, {term: Constructor(_), _}, _)) => DoesNotMatch
     | (SumWithArg(_), Constructor(_)) => DoesNotMatch
     | (SumWithArg(name1), Ap(_, {term: Constructor(name2, _), _}, d3))
-        when String.equal(name1, name2) =>
+        when String.equal(name1, Constructor.to_string(name2)) =>
       Matches(d3)
     | (SumWithArg(_), Ap(_, {term: Constructor(_), _}, _)) => DoesNotMatch
     /* Function-like things can look like the following when values */
-    | (Fun, Constructor(name, _)) => Matches(Constructor(name)) // Perhaps we should check if the constructor actually is a function?
+    | (Fun, Constructor(name, _)) =>
+      Matches(Constructor(Constructor.to_string(name))) // Perhaps we should check if the constructor actually is a function?
     | (Fun, Closure(env', {term: Fun(dp, d3, _, _), _})) =>
       Matches(FunEnv(dp, d3, env'))
     | (Fun, Fun(dp, d3, _, _)) => Matches(FunNoEnv(dp, d3))

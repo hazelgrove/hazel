@@ -557,7 +557,14 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
         | `Label(s) => LabelLit(s)
         | `Invalid(s) => Invalid(s)
         }
-      | Constructor(c, t) => Constructor(abbreviate_str(available^, c), t)
+      | Constructor(c, t) =>
+        let short = abbreviate_str(available^, Constructor.to_string(c));
+        /* An elided name (`…`) is no longer a constructor name; it is
+           shown as the text it is */
+        switch (Constructor.of_string(short)) {
+        | Some(c) => Constructor(c, t)
+        | None => Invalid(short)
+        };
       | LivelitName(v) => LivelitName(abbreviate_str(available^, v))
 
       // Other atomic cases

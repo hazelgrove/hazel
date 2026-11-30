@@ -220,8 +220,8 @@ module Namer = {
   let rec mk_name_from_pat = (pat: TermBase.Pat.t) => {
     switch (pat.term) {
     | Var(name)
-    | Constructor(name, _)
     | Label(name) => name
+    | Constructor(name, _) => Constructor.to_string(name)
     | Parens(pat)
     | Asc(pat, _) => mk_name_from_pat(pat)
     | Cons(pat1, pat2) =>

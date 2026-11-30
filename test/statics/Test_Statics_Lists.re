@@ -13,8 +13,13 @@ let tests = (
         FIError.Exp.(
           let a =
             constructor(
-              ~ann=Some(Marks([FreeConstructor("A")])),
-              "A",
+              ~ann=
+                Some(
+                  Marks([
+                    FreeConstructor(Language.Constructor.of_literal("A")),
+                  ]),
+                ),
+              Language.Constructor.of_literal("A"),
               None,
             );
           list_concat(a, a)

@@ -400,9 +400,21 @@ let provide_default_column = (column: string): transform => {
                 match(
                   dot(var("row"), Label.label(column)),
                   [
-                    (Pat.constructor("None", None), empty_hole()),
                     (
-                      Pat.ap(Pat.constructor("Some", None), Pat.var("v")),
+                      Pat.constructor(
+                        Language.Constructor.of_literal("None"),
+                        None,
+                      ),
+                      empty_hole(),
+                    ),
+                    (
+                      Pat.ap(
+                        Pat.constructor(
+                          Language.Constructor.of_literal("Some"),
+                          None,
+                        ),
+                        Pat.var("v"),
+                      ),
                       var("v"),
                     ),
                   ],

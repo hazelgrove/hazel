@@ -23,7 +23,11 @@ let legend_sample =
   let sample: Sample.t = {
     id: 0,
     syntax_id: Id.invalid,
-    value: IdTagged.FreshGrammar.Exp.constructor(caption, None),
+    value:
+      IdTagged.FreshGrammar.Exp.constructor(
+        Language.Constructor.of_literal(caption),
+        None,
+      ),
     env: Sample.Env.empty,
     call_stack: sample_stack,
     args: None,

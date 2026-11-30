@@ -185,7 +185,10 @@ let typ_mark_string: Mark.t => string =
     prn("Expected a constructor, found type %s", Print.typ(ty))
   | TypWantTypeFoundAp => "Constructor application must be in sum"
   | TypDuplicateConstructor(name) =>
-    prn("Constructor %s already used in this sum", name)
+    prn(
+      "Constructor %s already used in this sum",
+      Language.Constructor.to_string(name),
+    )
   | TypParseFailure => "Parse failure"
   | InvalidLabel(name, labels) =>
     prn(

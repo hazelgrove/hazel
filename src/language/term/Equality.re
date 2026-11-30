@@ -147,11 +147,17 @@ let equality =
     | (_, Filter(_, x)) when ignore_filters => exp'(e1, x)
 
     // Expression Wildcards:
-    | (Constructor("$v", _), _) when Option.is_some(use_expr_wildcards) =>
+    | (Constructor(c, _), _)
+        when
+          Constructor.equal(c, Constructor.filter_any_value)
+          && Option.is_some(use_expr_wildcards) =>
       let check_value = Option.value_exn(use_expr_wildcards);
       check_value(Option.value(env2, ~default=Environment.empty), e2);
     | (EmptyHole, _) when Option.is_some(use_expr_wildcards) => true
-    | (Constructor("$e", _), _) when Option.is_some(use_expr_wildcards) =>
+    | (Constructor(c, _), _)
+        when
+          Constructor.equal(c, Constructor.filter_any_exp)
+          && Option.is_some(use_expr_wildcards) =>
       true
 
     /* These variable cases are quite complicated because they account for a lot of concerns.
@@ -314,12 +320,12 @@ let equality =
 
     // Constructors: might ignore constructor types.
     | (Constructor(c1, _), Constructor(c2, _)) when ignore_constructor_types =>
-      String.equal(c1, c2)
+      Constructor.equal(c1, c2)
     | (Constructor(c1, Some(Some(ty1))), Constructor(c2, Some(Some(ty2)))) =>
-      String.equal(c1, c2) && typ'(ty1, ty2)
+      Constructor.equal(c1, c2) && typ'(ty1, ty2)
     | (Constructor(c1, Some(None)), Constructor(c2, Some(None)))
     | (Constructor(c1, None), Constructor(c2, None)) =>
-      String.equal(c1, c2)
+      Constructor.equal(c1, c2)
     | (Constructor(_), _) => false
 
     // Holes: equal if provenance is ignored
@@ -543,14 +549,15 @@ let equality =
 
     // Constructors: might ignore constructor types.
     | (Constructor(c1, _), Constructor(c2, _))
-        when ignore_constructor_types && String.equal(c1, c2) =>
+        when ignore_constructor_types && Constructor.equal(c1, c2) =>
       Some(Alphas.empty)
     | (Constructor(c1, Some(Some(ty1))), Constructor(c2, Some(Some(ty2))))
-        when String.equal(c1, c2) && typ(alphas_exp, alphas_typ, ty1, ty2) =>
+        when
+          Constructor.equal(c1, c2) && typ(alphas_exp, alphas_typ, ty1, ty2) =>
       Some(Alphas.empty)
     | (Constructor(c1, Some(None)), Constructor(c2, Some(None)))
     | (Constructor(c1, None), Constructor(c2, None))
-        when String.equal(c1, c2) =>
+        when Constructor.equal(c1, c2) =>
       Some(Alphas.empty)
     | (Constructor(_, _), _) => None
 

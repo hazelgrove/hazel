@@ -2,7 +2,7 @@ open BuiltinsUtil;
 module Fresh = IdTagged.FreshGrammar;
 open Fresh.Typ;
 
-let sum_type = (variants: list((string, option(Typ.t)))): Typ.t =>
+let sum_type = (variants: list((Constructor.t, option(Typ.t)))): Typ.t =>
   variants
   |> List.map(~f=((name, typ_opt)) =>
        ConstructorMap.Variant(
@@ -13,53 +13,88 @@ let sum_type = (variants: list((string, option(Typ.t)))): Typ.t =>
      )
   |> sum;
 
-let meta_type: Typ.t = sum_type([("$e", None), ("$v", None)]);
+let meta_type: Typ.t =
+  sum_type([
+    (Constructor.filter_any_exp, None),
+    (Constructor.filter_any_value, None),
+  ]);
 
 module Ord = {
-  let t: Typ.t = sum_type([("Lt", None), ("Eq", None), ("Gt", None)]);
+  let t: Typ.t =
+    sum_type([
+      (Constructor.of_literal("Lt"), None),
+      (Constructor.of_literal("Eq"), None),
+      (Constructor.of_literal("Gt"), None),
+    ]);
 
   open IdTagged.FreshGrammar;
-  let lt = Exp.constructor("Lt", Some(Some(t)));
-  let eq = Exp.constructor("Eq", Some(Some(t)));
-  let gt = Exp.constructor("Gt", Some(Some(t)));
-  let lt_pat = Pat.constructor("Lt", Some(Some(t)));
-  let eq_pat = Pat.constructor("Eq", Some(Some(t)));
-  let gt_pat = Pat.constructor("Gt", Some(Some(t)));
+  let lt = Exp.constructor(Constructor.of_literal("Lt"), Some(Some(t)));
+  let eq = Exp.constructor(Constructor.of_literal("Eq"), Some(Some(t)));
+  let gt = Exp.constructor(Constructor.of_literal("Gt"), Some(Some(t)));
+  let lt_pat =
+    Pat.constructor(Constructor.of_literal("Lt"), Some(Some(t)));
+  let eq_pat =
+    Pat.constructor(Constructor.of_literal("Eq"), Some(Some(t)));
+  let gt_pat =
+    Pat.constructor(Constructor.of_literal("Gt"), Some(Some(t)));
 };
 
 module Either = {
   let t: Typ.t =
     sum_type([
-      ("Left", Some(Unknown(Internal) |> Typ.fresh)),
-      ("Right", Some(Unknown(Internal) |> Typ.fresh)),
+      (
+        Constructor.of_literal("Left"),
+        Some(Unknown(Internal) |> Typ.fresh),
+      ),
+      (
+        Constructor.of_literal("Right"),
+        Some(Unknown(Internal) |> Typ.fresh),
+      ),
     ]);
 
   open IdTagged.FreshGrammar;
   let pat_left =
-    Pat.constructor("Left", Some(Some(arrow(unknown(SynSwitch), t))));
+    Pat.constructor(
+      Constructor.of_literal("Left"),
+      Some(Some(arrow(unknown(SynSwitch), t))),
+    );
   let pat_right =
-    Pat.constructor("Right", Some(Some(arrow(unknown(SynSwitch), t))));
+    Pat.constructor(
+      Constructor.of_literal("Right"),
+      Some(Some(arrow(unknown(SynSwitch), t))),
+    );
 };
 
 module Option = {
   let t: Typ.t =
     sum_type([
-      ("None", None),
-      ("Some", Some(Unknown(Internal) |> Typ.fresh)),
+      (Constructor.of_literal("None"), None),
+      (
+        Constructor.of_literal("Some"),
+        Some(Unknown(Internal) |> Typ.fresh),
+      ),
     ]);
 
   open IdTagged.FreshGrammar;
 
   // Confirm that we want the type on the constructors for both expressions and patterns
-  let none = Exp.constructor("None", Some(Some(t)));
+  let none =
+    Exp.constructor(Constructor.of_literal("None"), Some(Some(t)));
 
   let some =
-    Exp.constructor("Some", Some(Some(arrow(unknown(SynSwitch), t))));
+    Exp.constructor(
+      Constructor.of_literal("Some"),
+      Some(Some(arrow(unknown(SynSwitch), t))),
+    );
 
-  let pat_none = Pat.constructor("None", Some(Some(t)));
+  let pat_none =
+    Pat.constructor(Constructor.of_literal("None"), Some(Some(t)));
 
   let pat_some =
-    Pat.constructor("Some", Some(Some(arrow(unknown(SynSwitch), t))));
+    Pat.constructor(
+      Constructor.of_literal("Some"),
+      Some(Some(arrow(unknown(SynSwitch), t))),
+    );
 
   let builtins: list(hazel_fn) = [
     {
@@ -191,13 +226,16 @@ module JSON = {
     rec_(
       Fresh.TPat.var("JSON"),
       sum_type([
-        ("Assoc", Some(list(prod([string(), self])))),
-        ("Bool", Some(bool())),
-        ("Float", Some(float())),
-        ("Int", Some(int())),
-        ("List", Some(list(self))),
-        ("String", Some(string())),
-        ("Null", None),
+        (
+          Constructor.of_literal("Assoc"),
+          Some(list(prod([string(), self]))),
+        ),
+        (Constructor.of_literal("Bool"), Some(bool())),
+        (Constructor.of_literal("Float"), Some(float())),
+        (Constructor.of_literal("Int"), Some(int())),
+        (Constructor.of_literal("List"), Some(list(self))),
+        (Constructor.of_literal("String"), Some(string())),
+        (Constructor.of_literal("Null"), None),
       ]),
     );
 };
@@ -219,10 +257,10 @@ module Shortcut = {
   /* type KeyMod = Meta + Ctrl + Shift + Alt */
   let key_mod_typ: Typ.t =
     sum_type([
-      ("Meta", None),
-      ("Ctrl", None),
-      ("Shift", None),
-      ("Alt", None),
+      (Constructor.of_literal("Meta"), None),
+      (Constructor.of_literal("Ctrl"), None),
+      (Constructor.of_literal("Shift"), None),
+      (Constructor.of_literal("Alt"), None),
     ]);
 
   /* The chord: which modifiers are held, and the key itself. */
@@ -230,7 +268,10 @@ module Shortcut = {
 
   /* type Shortcut = Unbound + Bound(([KeyMod], String)) */
   let typ: Typ.t =
-    sum_type([("Unbound", None), ("Bound", Some(chord_typ))]);
+    sum_type([
+      (Constructor.of_literal("Unbound"), None),
+      (Constructor.of_literal("Bound"), Some(chord_typ)),
+    ]);
 
   /* ---- The OCaml mirror, plus the encoding between the two ----
 
@@ -273,7 +314,10 @@ module Shortcut = {
      Highlight.of_tile fails at render. Unannotated, exactly as a
      constructor the user typed would parse. */
   let ctr = (name: string): Exp.t =>
-    IdTagged.FreshGrammar.Exp.constructor(name, None);
+    IdTagged.FreshGrammar.Exp.constructor(
+      Constructor.of_literal(name),
+      None,
+    );
 
   let exp_of_key_mod = (m: key_mod): Exp.t => ctr(name_of_key_mod(m));
 
@@ -383,10 +427,13 @@ module Color = {
     rec_(
       Fresh.TPat.var("ColorValue"),
       sum_type([
-        ("Oklch", Some(prod([float(), float(), float()]))),
-        ("Fade", Some(prod([self, float()]))),
-        ("Rgb", Some(prod([int(), int(), int()]))),
-        ("Transparent", None),
+        (
+          Constructor.of_literal("Oklch"),
+          Some(prod([float(), float(), float()])),
+        ),
+        (Constructor.of_literal("Fade"), Some(prod([self, float()]))),
+        (Constructor.of_literal("Rgb"), Some(prod([int(), int(), int()]))),
+        (Constructor.of_literal("Transparent"), None),
       ]),
     );
 
@@ -408,7 +455,10 @@ module Color = {
      id at call time, and a shared constructor collapses every occurrence into
      one tile, crashing Highlight.of_tile. */
   let ctr = (name: string): Exp.t =>
-    IdTagged.FreshGrammar.Exp.constructor(name, None);
+    IdTagged.FreshGrammar.Exp.constructor(
+      Constructor.of_literal(name),
+      None,
+    );
 
   let rec exp_of: t => Exp.t =
     fun
@@ -810,9 +860,13 @@ let invert_ord: BuiltinsUtil.fn =
     ret: Ord.t.term,
     imp: d =>
       switch (DHExp.term_of(d)) {
-      | Constructor("Lt", _) => Some(Ord.gt)
-      | Constructor("Gt", _) => Some(Ord.lt)
-      | Constructor("Eq", _) => Some(Ord.eq)
+      | Constructor(c, _) =>
+        switch (Constructor.to_string(c)) {
+        | "Lt" => Some(Ord.gt)
+        | "Gt" => Some(Ord.lt)
+        | "Eq" => Some(Ord.eq)
+        | _ => None
+        }
       | _ => None
       },
     custom_statics: None,

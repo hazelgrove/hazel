@@ -17,7 +17,8 @@ module Constraint = {
     | SInt(int)
     | Float(float)
     | String(string)
-    | Ap(Constructor.t, option(t))
+    /* The head is a constructor name, or nil, cons, true or false */
+    | Ap(string, option(t))
     | Tuple(list(t));
 
   let nil = Ap("nil", None);
@@ -37,10 +38,10 @@ module Constraint = {
 
 module Ctr = {
   module M = {
-    // Ctrs are Constructors equipped with arities and a status.
+    /* A constraint head (see Ap above) with its arity. */
     [@deriving (show({with_path: false}), sexp, yojson)]
     type t = {
-      ctr: Constructor.t,
+      ctr: string,
       num_args: int,
       string_key: string,
     };
@@ -117,9 +118,9 @@ module Ctr = {
              ~f=
                fun
                | ConstructorMap.Variant(ctr, _, None) =>
-                 Some((mk(ctr, 0), []))
+                 Some((mk(Constructor.to_string(ctr), 0), []))
                | Variant(ctr, _, Some(arg_ty)) =>
-                 Some((mk(ctr, 1), [arg_ty]))
+                 Some((mk(Constructor.to_string(ctr), 1), [arg_ty]))
                | BadEntry(_) => None,
            )
         |> Map.of_list,
@@ -309,7 +310,12 @@ module UnseenPatternList: UnseenPatternList = {
       cons_pat_t(wild(), unseen_pattern)
     | Sum(_)
     | Rec(_) =>
-      let pat_ctr = constructor(ctr.ctr, None);
+      /* A sum's heads are its constructor names */
+      let pat_ctr =
+        switch (Constructor.of_string(ctr.ctr)) {
+        | Some(c) => constructor(c, None)
+        | None => wild()
+        };
       if (Ctr.num_args_of(ctr) == 0) {
         cons_pat_t(pat_ctr, unseen_pattern);
       } else {

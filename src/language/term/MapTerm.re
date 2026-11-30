@@ -61,8 +61,9 @@ type callbacks = {
 /* Traversals show each of a sum's constructor names as a Var node, so that
    id renaming passes reach it: we turn a variant back into its original term
    (see MakeTerm.parse_sum_term) in order to visit it. */
-let constructor_var = (c, ann: ConstructorMap.variant_ann): TermBase.Typ.t => {
-  term: Var(c),
+let constructor_var =
+    (c: Constructor.t, ann: ConstructorMap.variant_ann): TermBase.Typ.t => {
+  term: Var((c :> string)),
   annotation: IdTagged.IdTag.mk_internal(ann.ids),
 };
 
@@ -77,15 +78,19 @@ let map_sum =
       fun
       | ConstructorMap.Variant(c, ann, t) =>
         switch (map_typ(constructor_var(c, ann))) {
-        | {term: Var(c), annotation: {ids, _}} =>
-          ConstructorMap.Variant(
-            c,
-            {
-              ids,
-              secondary: ann.secondary,
-            },
-            Option.map(~f=map_typ, t),
-          )
+        | {term: Var(name), annotation: {ids, _}} as mapped =>
+          switch (Constructor.of_string(name)) {
+          | Some(c) =>
+            ConstructorMap.Variant(
+              c,
+              {
+                ids,
+                secondary: ann.secondary,
+              },
+              Option.map(~f=map_typ, t),
+            )
+          | None => BadEntry(mapped)
+          }
         | t => BadEntry(map_typ(t))
         }
       | ConstructorMap.BadEntry(t) => ConstructorMap.BadEntry(map_typ(t)),

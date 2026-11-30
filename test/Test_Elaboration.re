@@ -988,7 +988,8 @@ module MenhirElaborationTests = {
     alco_check_menhir("Type ap test (menhir)", typ_ap_str, typ_ap_uexp);
 
   let constructor_str = "X/~";
-  let constructor_uexp: Exp.t = Exp.constructor("X", None);
+  let constructor_uexp: Exp.t =
+    Exp.constructor(Language.Constructor.of_literal("X"), None);
   let constructor_menhir = () =>
     alco_check_menhir(
       "Constructor test (menhir)",

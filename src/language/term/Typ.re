@@ -1430,9 +1430,9 @@ let rec pretty_print = (ty: t): string =>
   }
 and ctr_pretty_print =
   fun
-  | ConstructorMap.Variant(ctr, _, None) => ctr
+  | ConstructorMap.Variant(ctr, _, None) => Constructor.to_string(ctr)
   | ConstructorMap.Variant(ctr, _, Some(t)) =>
-    ctr ++ "(" ++ pretty_print(t) ++ ")"
+    Constructor.to_string(ctr) ++ "(" ++ pretty_print(t) ++ ")"
   | ConstructorMap.BadEntry(_) => "?"
 and paren_pretty_print = typ =>
   if (needs_parens(typ)) {

@@ -11,14 +11,26 @@ let tests = (
       evaluation_test(
         {|A :(+A +B +C)|},
         constructor(
-          "A",
+          Language.Constructor.of_literal("A"),
           Some(
             Some(
               Typ.(
                 sum([
-                  Variant("A", ConstructorMap.empty_variant_ann, None),
-                  Variant("B", ConstructorMap.empty_variant_ann, None),
-                  Variant("C", ConstructorMap.empty_variant_ann, None),
+                  Variant(
+                    Language.Constructor.of_literal("A"),
+                    ConstructorMap.empty_variant_ann,
+                    None,
+                  ),
+                  Variant(
+                    Language.Constructor.of_literal("B"),
+                    ConstructorMap.empty_variant_ann,
+                    None,
+                  ),
+                  Variant(
+                    Language.Constructor.of_literal("C"),
+                    ConstructorMap.empty_variant_ann,
+                    None,
+                  ),
                 ])
               ),
             ),
@@ -34,13 +46,21 @@ let tests = (
         evaluation_test(
           {|A : (+A +B) : (+A + ?)|},
           constructor(
-            "A",
+            Language.Constructor.of_literal("A"),
             Some(
               Some(
                 Typ.(
                   sum([
-                    Variant("A", ConstructorMap.empty_variant_ann, None),
-                    Variant("B", ConstructorMap.empty_variant_ann, None),
+                    Variant(
+                      Language.Constructor.of_literal("A"),
+                      ConstructorMap.empty_variant_ann,
+                      None,
+                    ),
+                    Variant(
+                      Language.Constructor.of_literal("B"),
+                      ConstructorMap.empty_variant_ann,
+                      None,
+                    ),
                   ])
                 ),
               ),
@@ -56,7 +76,7 @@ let tests = (
               TPat.var("X"),
               Typ.sum([
                 Variant(
-                  "A",
+                  Language.Constructor.of_literal("A"),
                   ConstructorMap.empty_variant_ann,
                   Some(Typ.var("X")),
                 ),
@@ -75,13 +95,21 @@ let tests = (
         {|A : (+A +B) : (+A +C)|},
         asc(
           constructor(
-            "A",
+            Language.Constructor.of_literal("A"),
             Some(
               Some(
                 Typ.(
                   sum([
-                    Variant("A", ConstructorMap.empty_variant_ann, None),
-                    Variant("B", ConstructorMap.empty_variant_ann, None),
+                    Variant(
+                      Language.Constructor.of_literal("A"),
+                      ConstructorMap.empty_variant_ann,
+                      None,
+                    ),
+                    Variant(
+                      Language.Constructor.of_literal("B"),
+                      ConstructorMap.empty_variant_ann,
+                      None,
+                    ),
                   ])
                 ),
               ),
@@ -89,8 +117,16 @@ let tests = (
           ),
           Typ.(
             sum([
-              Variant("A", ConstructorMap.empty_variant_ann, None),
-              Variant("C", ConstructorMap.empty_variant_ann, None),
+              Variant(
+                Language.Constructor.of_literal("A"),
+                ConstructorMap.empty_variant_ann,
+                None,
+              ),
+              Variant(
+                Language.Constructor.of_literal("C"),
+                ConstructorMap.empty_variant_ann,
+                None,
+              ),
             ])
           ),
         ),
@@ -103,11 +139,15 @@ let tests = (
         let_(
           Pat.(
             constructor(
-              "T",
+              Language.Constructor.of_literal("T"),
               Some(
                 Some(
                   Typ.sum([
-                    Variant("T", ConstructorMap.empty_variant_ann, None),
+                    Variant(
+                      Language.Constructor.of_literal("T"),
+                      ConstructorMap.empty_variant_ann,
+                      None,
+                    ),
                     BadEntry(Typ.unknown(Internal)),
                   ]),
                 ),
@@ -118,7 +158,13 @@ let tests = (
           empty_hole(),
         ),
         elaborate(
-          let_(Pat.(constructor("T", Some(None))), int(1), empty_hole()),
+          let_(
+            Pat.(
+              constructor(Language.Constructor.of_literal("T"), Some(None))
+            ),
+            int(1),
+            empty_hole(),
+          ),
         ),
       )
     }),
@@ -132,7 +178,7 @@ let tests = (
             Pat.(
               asc(
                 constructor(
-                  "B",
+                  Language.Constructor.of_literal("B"),
                   Some(
                     Some(
                       Typ.(
@@ -140,7 +186,7 @@ let tests = (
                           unknown(Hole(EmptyHole)),
                           sum([
                             Variant(
-                              "B",
+                              Language.Constructor.of_literal("B"),
                               ConstructorMap.empty_variant_ann,
                               Some(unknown(Hole(EmptyHole))),
                             ),
@@ -153,7 +199,7 @@ let tests = (
                 Typ.(
                   sum([
                     Variant(
-                      "B",
+                      Language.Constructor.of_literal("B"),
                       ConstructorMap.empty_variant_ann,
                       Some(unknown(Hole(EmptyHole))),
                     ),
@@ -170,7 +216,10 @@ let tests = (
           "Indet when unboxing constructor as list",
           let_(
             Pat.list_lit([]),
-            constructor("On", Some(Some(Typ.(list(unknown(SynSwitch)))))), // This type on the constructor can't be right
+            constructor(
+              Language.Constructor.of_literal("On"),
+              Some(Some(Typ.(list(unknown(SynSwitch))))),
+            ), // This type on the constructor can't be right
             empty_hole(),
           ),
           elaborate(parse_exp("type g = + On in let [] = On in")),
@@ -179,7 +228,10 @@ let tests = (
           "Indet when unboxing constructor as cons",
           let_(
             Pat.(cons(wild(), list_lit([]))),
-            constructor("B", Some(Some(Typ.(list(unknown(SynSwitch)))))), // This type on the constructor can't be right
+            constructor(
+              Language.Constructor.of_literal("B"),
+              Some(Some(Typ.(list(unknown(SynSwitch))))),
+            ), // This type on the constructor can't be right
             empty_hole(),
           ),
           elaborate(parse_exp("let (_:: []) = type y = + B in B in ?")),
@@ -187,9 +239,15 @@ let tests = (
         evaluation_test(
           "Indet when unboxing constructor as bool",
           if_(
-            constructor("B", Some(Some(Typ.bool()))),
+            constructor(
+              Language.Constructor.of_literal("B"),
+              Some(Some(Typ.bool())),
+            ),
             asc(bool(false), Typ.unknown(SynSwitch)),
-            asc(constructor("A", Some(None)), Typ.unknown(SynSwitch)),
+            asc(
+              constructor(Language.Constructor.of_literal("A"), Some(None)),
+              Typ.unknown(SynSwitch),
+            ),
           ),
           elaborate(
             parse_exp("type y = + B(Float) in if B then false else A"),
@@ -199,7 +257,10 @@ let tests = (
           "Indet when unboxing constructor as tuple",
           let_(
             Pat.tuple([]),
-            constructor("A", Some(Some(Typ.(prod([]))))),
+            constructor(
+              Language.Constructor.of_literal("A"),
+              Some(Some(Typ.(prod([])))),
+            ),
             empty_hole(),
           ),
           elaborate(parse_exp("let () = type x = + A in A in ?")),
@@ -209,7 +270,7 @@ let tests = (
           "Indet when unboxing constructor as typfun",
           typ_ap(
             constructor(
-              "B",
+              Language.Constructor.of_literal("B"),
               Some(
                 Some(Typ.(poly(TPat.empty_hole(), unknown(SynSwitch)))),
               ),
@@ -225,7 +286,7 @@ let tests = (
           let_(
             Pat.(
               constructor(
-                "A",
+                Language.Constructor.of_literal("A"),
                 Some(
                   Some(
                     Typ.(
@@ -233,7 +294,7 @@ let tests = (
                         float(),
                         sum([
                           Variant(
-                            "A",
+                            Language.Constructor.of_literal("A"),
                             ConstructorMap.empty_variant_ann,
                             Some(float()),
                           ),
@@ -254,13 +315,22 @@ let tests = (
           bin_op(
             String(Concat),
             string(""),
-            constructor("A", Some(Some(Typ.string()))),
+            constructor(
+              Language.Constructor.of_literal("A"),
+              Some(Some(Typ.string())),
+            ),
           ),
           elaborate(parse_exp({|type y = + A in ""++A|})),
         );
         evaluation_test(
           "Indet when unboxing constructor as int",
-          un_op(Int(Minus), constructor("A", Some(Some(Typ.int())))),
+          un_op(
+            Int(Minus),
+            constructor(
+              Language.Constructor.of_literal("A"),
+              Some(Some(Typ.int())),
+            ),
+          ),
           elaborate(parse_exp("type y = + A in -A")),
         );
       },

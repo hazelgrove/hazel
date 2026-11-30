@@ -59,7 +59,10 @@ and exp_term('a) =
      statics to constructors after evaluation. In dynamic expressions `Some(None)` means
      that it is a free constructor, while Some(Some(t)) means it has type t. In user expressions
      this field is None.*/
-  | Constructor(string, [@children.opaque] option(option(typ_t('a))))
+  | Constructor(
+      Constructor.t,
+      [@children.opaque] option(option(typ_t('a))),
+    )
   | Fun(pat_t('a), exp_t('a), option(typ_t('a)), option(Var.t)) // typ_t field is only used to display types in results
   | TypFun(tpat_t('a), exp_t('a), option(Var.t))
   | Tuple(list(tuple_entry('a, exp_t('a))))
@@ -113,7 +116,10 @@ and pat_term('a) =
   | Wild
   | Atom(Atom.t)
   | ListLit(list(pat_t('a)))
-  | Constructor(string, [@children.opaque] option(option(typ_t('a)))) // see comment on constructor expressions
+  | Constructor(
+      Constructor.t,
+      [@children.opaque] option(option(typ_t('a))),
+    ) // see comment on constructor expressions
   | Cons(pat_t('a), pat_t('a))
   | Var(Var.t)
   | Tuple(list(tuple_entry('a, pat_t('a))))

@@ -137,9 +137,13 @@ let ann = ConstructorMap.empty_variant_ann;
 let mk_sum_none_some_unknown = () =>
   Typ.fresh(
     Sum([
-      ConstructorMap.Variant("None", ann, None),
       ConstructorMap.Variant(
-        "Some",
+        Language.Constructor.of_literal("None"),
+        ann,
+        None,
+      ),
+      ConstructorMap.Variant(
+        Language.Constructor.of_literal("Some"),
         ann,
         Some(Typ.fresh(Unknown(Internal))),
       ),
@@ -149,8 +153,16 @@ let mk_sum_none_some_unknown = () =>
 let mk_sum_none_some_int = () =>
   Typ.fresh(
     Sum([
-      ConstructorMap.Variant("None", ann, None),
-      ConstructorMap.Variant("Some", ann, Some(Typ.fresh(Atom(Atom.Int)))),
+      ConstructorMap.Variant(
+        Language.Constructor.of_literal("None"),
+        ann,
+        None,
+      ),
+      ConstructorMap.Variant(
+        Language.Constructor.of_literal("Some"),
+        ann,
+        Some(Typ.fresh(Atom(Atom.Int))),
+      ),
     ]),
   );
 
@@ -285,7 +297,7 @@ let sum_missing_constructor_test =
           Typ.fresh(
             Sum([
               ConstructorMap.Variant(
-                "Some",
+                Language.Constructor.of_literal("Some"),
                 ann,
                 Some(Typ.fresh(Atom(Atom.Int))),
               ),

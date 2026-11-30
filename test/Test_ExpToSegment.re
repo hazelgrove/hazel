@@ -124,7 +124,11 @@ let tests = (
                   list_lit([]),
                   Typ.(
                     sum([
-                      Variant("Jg", ConstructorMap.empty_variant_ann, None),
+                      Variant(
+                        Language.Constructor.of_literal("Jg"),
+                        ConstructorMap.empty_variant_ann,
+                        None,
+                      ),
                     ])
                   ),
                 )
@@ -211,8 +215,18 @@ let tests = (
             match(
               var("x"),
               [
-                (Pat.(constructor("A", None)), int(1)),
-                (Pat.(constructor("B", None)), int(2)),
+                (
+                  Pat.(
+                    constructor(Language.Constructor.of_literal("A"), None)
+                  ),
+                  int(1),
+                ),
+                (
+                  Pat.(
+                    constructor(Language.Constructor.of_literal("B"), None)
+                  ),
+                  int(2),
+                ),
               ],
             ),
           );
@@ -381,7 +395,15 @@ let tests = (
             IdTagged.fresh(
               Grammar.Rules(
                 Exp.int(1),
-                [(Pat.constructor("A", None), Exp.int(2))],
+                [
+                  (
+                    Pat.constructor(
+                      Language.Constructor.of_literal("A"),
+                      None,
+                    ),
+                    Exp.int(2),
+                  ),
+                ],
               ),
             )
           );

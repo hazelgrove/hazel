@@ -1072,7 +1072,11 @@ let decide =
         | Constructor(v, _) =>
           leveled(
             ~fallback=basic,
-            FunctionExp.functions_ctr(~pat_id, ~body_id, ~name=v),
+            FunctionExp.functions_ctr(
+              ~pat_id,
+              ~body_id,
+              ~name=Language.Constructor.to_string(v),
+            ),
           )
         | Invalid(_)
         | Parens(_)
@@ -1269,7 +1273,12 @@ let decide =
         | Constructor(v, _) =>
           leveled(
             ~fallback=basic,
-            LetExp.lets_ctr(~def_id, ~pat_id, ~name=v, ~body_id),
+            LetExp.lets_ctr(
+              ~def_id,
+              ~pat_id,
+              ~name=Language.Constructor.to_string(v),
+              ~body_id,
+            ),
           )
         | Label(_)
         | Invalid(_) => NoDoc // Shouldn't get hit
@@ -1313,7 +1322,14 @@ let decide =
         let arg_id = IdTagged.rep_id(arg);
         let basic = group => get_message(group);
         switch (Exp.ctr_name(x), x.term) {
-        | (Some(v), _) => basic(AppExp.conaps(~name=v, ~x_id, ~arg_id))
+        | (Some(v), _) =>
+          basic(
+            AppExp.conaps(
+              ~name=Language.Constructor.to_string(v),
+              ~x_id,
+              ~arg_id,
+            ),
+          )
         | (None, LivelitName(_)) => basic(AppExp.livelitaps(~x_id, ~arg_id))
         | (None, _) => basic(AppExp.funaps(~x_id, ~arg_id))
         };
@@ -1479,7 +1495,8 @@ let decide =
       | Match(scrut, _rules) =>
         let scrut_id = IdTagged.rep_id(scrut);
         get_message(CaseExp.case(~scrut_id));
-      | Constructor(v, _) => get_message(TerminalExp.ctr(v))
+      | Constructor(v, _) =>
+        get_message(TerminalExp.ctr(Language.Constructor.to_string(v)))
       | Module(_) => message_single(ModuleExp.single)
       | ModuleExp(_) => message_single(ModuleKeywordExp.single)
       | Projector(_, e) => get_message_exp(e.term)
@@ -1574,7 +1591,8 @@ let decide =
         )
       | (None, None) => get_message(AppPat.funaps(~x_id, ~arg_id))
       };
-    | Constructor(con, _) => get_message(TerminalPat.ctr(con))
+    | Constructor(con, _) =>
+      get_message(TerminalPat.ctr(Language.Constructor.to_string(con)))
     | Asc(pat, typ) =>
       let pat_id = IdTagged.rep_id(pat);
       let typ_id = IdTagged.rep_id(typ);

@@ -4,6 +4,9 @@ open Grammar;
 
 type livelit_name = string;
 
+/* The constructor of every livelit's action type */
+let set_model_ctr = Constructor.of_literal("SetModel");
+
 // referenced in docs/livelits.md
 module Slider: BuiltinLivelit = {
   let name = "slider";
@@ -46,7 +49,7 @@ module Slider: BuiltinLivelit = {
   let hazel_action_t: TermBase.Typ.t =
     Sum([
       Variant(
-        "SetModel",
+        set_model_ctr,
         ConstructorMap.mk_variant_ann(~ids=[], ()),
         Some(Atom(Int) |> Typ.fresh),
       ),
@@ -58,7 +61,7 @@ module Slider: BuiltinLivelit = {
       | SetModel(n) =>
         Ap(
           Forward,
-          Constructor("SetModel", Some(Some(Atom(Int) |> Typ.fresh)))
+          Constructor(set_model_ctr, Some(Some(Atom(Int) |> Typ.fresh)))
           |> DHExp.fresh,
           Atom(Int(n)) |> DHExp.fresh,
         )
@@ -67,11 +70,8 @@ module Slider: BuiltinLivelit = {
   let action_from_hazel: action_exp => option(action_t) =
     (action: action_exp) => {
       switch (action.term) {
-      | Ap(
-          Forward,
-          {term: Constructor("SetModel", _), _},
-          {term: Atom(Int(n)), _},
-        ) =>
+      | Ap(Forward, {term: Constructor(c, _), _}, {term: Atom(Int(n)), _})
+          when Constructor.equal(c, set_model_ctr) =>
         Some(SetModel(n))
       | _ => None
       };
@@ -158,7 +158,7 @@ module Emotion: BuiltinLivelit = {
   let hazel_action_t: TermBase.Typ.t =
     Sum([
       Variant(
-        "SetModel",
+        set_model_ctr,
         ConstructorMap.mk_variant_ann(~ids=[], ()),
         Some(Atom(Int) |> Typ.fresh),
       ),
@@ -171,7 +171,7 @@ module Emotion: BuiltinLivelit = {
       | SetModel(n) =>
         Ap(
           Forward,
-          Constructor("SetModel", Some(Some(Atom(Int) |> Typ.fresh)))
+          Constructor(set_model_ctr, Some(Some(Atom(Int) |> Typ.fresh)))
           |> DHExp.fresh,
           Atom(Int(n)) |> DHExp.fresh,
         )
@@ -181,11 +181,8 @@ module Emotion: BuiltinLivelit = {
   let action_from_hazel: action_exp => option(action_t) =
     (action: action_exp) =>
       switch (action.term) {
-      | Ap(
-          Forward,
-          {term: Constructor("SetModel", _), _},
-          {term: Atom(Int(n)), _},
-        ) =>
+      | Ap(Forward, {term: Constructor(c, _), _}, {term: Atom(Int(n)), _})
+          when Constructor.equal(c, set_model_ctr) =>
         Some(SetModel(n))
       | _ => None
       };
@@ -340,7 +337,7 @@ module Js: BuiltinLivelit = {
   let hazel_action_t: TermBase.Typ.t =
     Sum([
       Variant(
-        "SetModel",
+        set_model_ctr,
         ConstructorMap.mk_variant_ann(~ids=[], ()),
         Some(
           Prod([
@@ -368,7 +365,7 @@ module Js: BuiltinLivelit = {
         Ap(
           Forward,
           Constructor(
-            "SetModel",
+            set_model_ctr,
             Some(
               Some(
                 Prod([
@@ -391,7 +388,7 @@ module Js: BuiltinLivelit = {
       switch (expr.term) {
       | Ap(
           Forward,
-          {term: Constructor("SetModel", _), _},
+          {term: Constructor(c, _), _},
           {
             term:
               Tuple([
@@ -400,7 +397,8 @@ module Js: BuiltinLivelit = {
               ]),
             _,
           },
-        ) =>
+        )
+          when Constructor.equal(c, set_model_ctr) =>
         Some(
           SetModel({
             code,

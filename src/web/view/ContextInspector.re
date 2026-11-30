@@ -28,9 +28,7 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
       },
     );
   let div_name = div(~attrs=[clss(["name"])]);
-  switch (entry) {
-  | VarEntry({name, typ, _})
-  | ConstructorEntry({name, typ, _}) =>
+  let term_entry = (name, typ) =>
     div(
       ~attrs=[
         Attr.on_click(_ => globals.inject_global(jump_to(entry))),
@@ -41,7 +39,11 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
         div(~attrs=[clss(["seperator"])], [text(":")]),
         view_type(typ),
       ],
-    )
+    );
+  switch (entry) {
+  | VarEntry({name, typ, _}) => term_entry(name, typ)
+  | ConstructorEntry({name, typ, _}) =>
+    term_entry(Language.Constructor.to_string(name), typ)
   | TVarEntry({name, kind, _}) =>
     div(
       ~attrs=[

@@ -23,6 +23,13 @@ type var_entry = {
 };
 
 [@deriving (show({with_path: false}), sexp, yojson)]
+type ctr_entry = {
+  name: Constructor.t,
+  id: Id.t,
+  typ: TermBase.Typ.t,
+};
+
+[@deriving (show({with_path: false}), sexp, yojson)]
 type tvar_entry = {
   name: string,
   id: Id.t,
@@ -36,7 +43,7 @@ type node_or_list =
 [@deriving (show({with_path: false}), sexp, yojson)]
 type entry =
   | VarEntry(var_entry)
-  | ConstructorEntry(var_entry)
+  | ConstructorEntry(ctr_entry)
   | TVarEntry(tvar_entry)
   | LivelitEntry(LivelitCtx.raw_livelit);
 
@@ -134,23 +141,24 @@ let newest_var_or_ctr =
     : option(
         [
           | `Var(var_entry)
-          | `Ctr(var_entry)
+          | `Ctr(ctr_entry)
         ],
       ) =>
   List.find_map(
     ~f=
       fun
       | VarEntry(v) when String.equal(v.name, name) => Some(`Var(v))
-      | ConstructorEntry(c) when String.equal(c.name, name) => Some(`Ctr(c))
+      | ConstructorEntry(c) when String.equal((c.name :> string), name) =>
+        Some(`Ctr(c))
       | _ => None,
     ctx.entries,
   );
 
-let lookup_ctr = (ctx: t, name: string): option(var_entry) =>
+let lookup_ctr = (ctx: t, name: Constructor.t): option(ctr_entry) =>
   List.find_map(
     ~f=
       fun
-      | ConstructorEntry(t) when String.equal(t.name, name) => Some(t)
+      | ConstructorEntry(t) when Constructor.equal(t.name, name) => Some(t)
       | _ => None,
     ctx.entries,
   );
@@ -203,7 +211,6 @@ let add_ctrs = (ctx: t, name: string, ctrs: TermBase.Typ.sum_map): t => {
                     )
                     |> IdTagged.fresh
                   },
-                custom_statics: None,
               }),
             );
           }
@@ -265,11 +272,15 @@ let filter_shadowed = (ctx: t): t => {
          ~f=
            ((ctx, term_set, typ_set), entry) => {
              switch (entry) {
-             | VarEntry({name, _})
-             | ConstructorEntry({name, _}) =>
+             | VarEntry({name, _}) =>
                VarSet.mem(name, term_set)
                  ? (ctx, term_set, typ_set)
                  : ([entry, ...ctx], VarSet.add(name, term_set), typ_set)
+             | ConstructorEntry({name, _}) =>
+               let name = (name :> string);
+               VarSet.mem(name, term_set)
+                 ? (ctx, term_set, typ_set)
+                 : ([entry, ...ctx], VarSet.add(name, term_set), typ_set);
              | TVarEntry({name, _}) =>
                VarSet.mem(name, typ_set)
                  ? (ctx, term_set, typ_set)
@@ -294,10 +305,15 @@ let filter_stepper_filter_variables = (ctx: t): t => {
            (ctx, entry) => {
              switch (entry) {
              | VarEntry({name, _})
-             | ConstructorEntry({name, _})
              | LivelitEntry({name, _})
              | TVarEntry({name, _}) =>
                if (String.is_prefix(name, ~prefix="$")) {
+                 ctx;
+               } else {
+                 [entry, ...ctx];
+               }
+             | ConstructorEntry({name, _}) =>
+               if (String.is_prefix((name :> string), ~prefix="$")) {
                  ctx;
                } else {
                  [entry, ...ctx];

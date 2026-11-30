@@ -244,17 +244,19 @@ let rec collect_type_exports =
              | _ => (ctx, acc)
              }
            | ModuleMod(mp, def) =>
+             let exports_of_name = name =>
+               switch (Ctx.lookup_tvar(ctx, name)) {
+               | Some(Singleton(exports_ty)) => Some(exports_ty)
+               | _ => None
+               };
              let rhs_exports_ty =
                switch (Exp.strip_wrappers(def).term) {
                | Module(inner_items) =>
                  collect_type_exports(ctx, inner_items)
                  |> type_exports_alias_type
-               | Var(rhs)
+               | Var(rhs) => exports_of_name(rhs)
                | Constructor(rhs, _) =>
-                 switch (Ctx.lookup_tvar(ctx, rhs)) {
-                 | Some(Singleton(exports_ty)) => Some(exports_ty)
-                 | _ => None
-                 }
+                 exports_of_name(Constructor.to_string(rhs))
                | _ => None
                };
              switch (mpat_names(mp), rhs_exports_ty) {

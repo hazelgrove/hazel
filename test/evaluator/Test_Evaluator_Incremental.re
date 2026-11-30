@@ -1590,7 +1590,16 @@ let test_reuse_provenance_distinguishes_pattern_shapes = () => {
   let list = provenance(Pat.fresh(ListLit([x()])));
   let cons = provenance(Pat.fresh(Cons(x(), Pat.fresh(Wild))));
   let some =
-    provenance(Pat.fresh(Ap(Pat.fresh(Constructor("Some", None)), x())));
+    provenance(
+      Pat.fresh(
+        Ap(
+          Pat.fresh(
+            Constructor(Language.Constructor.of_literal("Some"), None),
+          ),
+          x(),
+        ),
+      ),
+    );
   check(
     bool,
     "Constructor payload provenance differs from direct binding",

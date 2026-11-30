@@ -62,7 +62,10 @@ let tests =
         )
       ),
       test_case("Constructor", `Quick, () =>
-        exp_check(constructor("A", None), "A")
+        exp_check(
+          constructor(Language.Constructor.of_literal("A"), None),
+          "A",
+        )
       ),
       test_case("Type Alias", `Quick, () =>
         exp_check(
@@ -83,7 +86,7 @@ let tests =
               Typ.(
                 sum([
                   Variant(
-                    "A",
+                    Language.Constructor.of_literal("A"),
                     Language.ConstructorMap.mk_variant_ann(
                       ~ids=[Util.Id.mk()],
                       (),
@@ -91,7 +94,7 @@ let tests =
                     None,
                   ),
                   Variant(
-                    "A",
+                    Language.Constructor.of_literal("A"),
                     Language.ConstructorMap.mk_variant_ann(
                       ~ids=[Util.Id.mk()],
                       (),
@@ -372,7 +375,10 @@ let tests =
           module_exp(
             MPat.var("M"),
             module_([Mod.mod_let(Pat.var("x"), int(1))]),
-            dot(constructor("M", None), Label.label("x")),
+            dot(
+              constructor(Language.Constructor.of_literal("M"), None),
+              Label.label("x"),
+            ),
           ),
           {|module M = { let x = 1 } in M.x|},
         )

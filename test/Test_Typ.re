@@ -530,9 +530,13 @@ let diff_tests = (
         let static_typ =
           Typ.fresh(
             Sum([
-              ConstructorMap.Variant("None", ann, None),
               ConstructorMap.Variant(
-                "Some",
+                Language.Constructor.of_literal("None"),
+                ann,
+                None,
+              ),
+              ConstructorMap.Variant(
+                Language.Constructor.of_literal("Some"),
                 ann,
                 Some(Typ.fresh(Atom(Atom.Int))),
               ),
@@ -541,7 +545,13 @@ let diff_tests = (
         let some_int = Typ.fresh(Atom(Atom.Int));
         let dynamic_typ =
           Typ.fresh(
-            Sum([ConstructorMap.Variant("Some", ann, Some(some_int))]),
+            Sum([
+              ConstructorMap.Variant(
+                Language.Constructor.of_literal("Some"),
+                ann,
+                Some(some_int),
+              ),
+            ]),
           );
         let result = Typ.diff(static_typ, dynamic_typ);
         /* A constructor missing on the right makes the whole Sum different. */
@@ -560,12 +570,28 @@ let diff_tests = (
         let ann = ConstructorMap.empty_variant_ann;
         let ann_with_id = ConstructorMap.mk_variant_ann(~ids=[Id.mk()], ());
         let static_typ =
-          Typ.fresh(Sum([ConstructorMap.Variant("A", ann, None)]));
+          Typ.fresh(
+            Sum([
+              ConstructorMap.Variant(
+                Language.Constructor.of_literal("A"),
+                ann,
+                None,
+              ),
+            ]),
+          );
         let dynamic_typ =
           Typ.fresh(
             Sum([
-              ConstructorMap.Variant("A", ann, None),
-              ConstructorMap.Variant("B", ann_with_id, None),
+              ConstructorMap.Variant(
+                Language.Constructor.of_literal("A"),
+                ann,
+                None,
+              ),
+              ConstructorMap.Variant(
+                Language.Constructor.of_literal("B"),
+                ann_with_id,
+                None,
+              ),
             ]),
           );
         let result = Typ.diff(static_typ, dynamic_typ);
@@ -586,15 +612,31 @@ let diff_tests = (
         let static_typ =
           Typ.fresh(
             Sum([
-              ConstructorMap.Variant("A", ann, None),
-              ConstructorMap.Variant("B", ann, None),
+              ConstructorMap.Variant(
+                Language.Constructor.of_literal("A"),
+                ann,
+                None,
+              ),
+              ConstructorMap.Variant(
+                Language.Constructor.of_literal("B"),
+                ann,
+                None,
+              ),
             ]),
           );
         let dynamic_typ =
           Typ.fresh(
             Sum([
-              ConstructorMap.Variant("A", ann, None),
-              ConstructorMap.Variant("B", ann, None),
+              ConstructorMap.Variant(
+                Language.Constructor.of_literal("A"),
+                ann,
+                None,
+              ),
+              ConstructorMap.Variant(
+                Language.Constructor.of_literal("B"),
+                ann,
+                None,
+              ),
             ]),
           );
         check(

@@ -176,13 +176,23 @@ let derive_typ_tests = [
       check(
         typ_status_testable,
         "Variant unique",
-        ([], Some(Message.Variant("Some", sum_ty))),
+        (
+          [],
+          Some(
+            Message.Variant(Language.Constructor.of_literal("Some"), sum_ty),
+          ),
+        ),
         DeriveTypStatus.derive(ctx, ConstructorExpected(Unique, sum_ty), ty),
       );
       check(
         typ_status_testable,
         "Variant unique",
-        ([], Some(Message.Variant("Some", sum_ty))),
+        (
+          [],
+          Some(
+            Message.Variant(Language.Constructor.of_literal("Some"), sum_ty),
+          ),
+        ),
         DeriveTypStatus.derive(ctx, VariantExpected(Unique, sum_ty), ty),
       );
     },
@@ -197,7 +207,14 @@ let derive_typ_tests = [
       check(
         typ_status_testable,
         "Duplicate constructor",
-        ([Mark.TypDuplicateConstructor("Some")], None),
+        (
+          [
+            Mark.TypDuplicateConstructor(
+              Language.Constructor.of_literal("Some"),
+            ),
+          ],
+          None,
+        ),
         DeriveTypStatus.derive(
           ctx,
           ConstructorExpected(Duplicate, sum_ty),
@@ -207,7 +224,14 @@ let derive_typ_tests = [
       check(
         typ_status_testable,
         "Duplicate constructor variant",
-        ([Mark.TypDuplicateConstructor("Some")], None),
+        (
+          [
+            Mark.TypDuplicateConstructor(
+              Language.Constructor.of_literal("Some"),
+            ),
+          ],
+          None,
+        ),
         DeriveTypStatus.derive(ctx, VariantExpected(Duplicate, sum_ty), ty),
       );
     },

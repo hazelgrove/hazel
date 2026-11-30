@@ -115,8 +115,8 @@ let is_flat_ellipses_exp = (exp: Exp.t): bool =>
   switch (exp.term) {
   | Invalid(str)
   | Atom(String(str))
-  | Constructor(str, _)
   | Var(str) => String.equal(str, ellipsis)
+  | Constructor(c, _) => String.equal(Constructor.to_string(c), ellipsis)
   | _ => false
   };
 

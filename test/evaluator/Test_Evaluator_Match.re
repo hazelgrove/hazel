@@ -12,14 +12,26 @@ let tests = (
         "mismatched types",
         match(
           constructor(
-            "A",
+            Language.Constructor.of_literal("A"),
             Some(
               Some(
                 Typ.(
                   sum([
-                    Variant("A", ConstructorMap.empty_variant_ann, None),
-                    Variant("B", ConstructorMap.empty_variant_ann, None),
-                    Variant("C", ConstructorMap.empty_variant_ann, None),
+                    Variant(
+                      Language.Constructor.of_literal("A"),
+                      ConstructorMap.empty_variant_ann,
+                      None,
+                    ),
+                    Variant(
+                      Language.Constructor.of_literal("B"),
+                      ConstructorMap.empty_variant_ann,
+                      None,
+                    ),
+                    Variant(
+                      Language.Constructor.of_literal("C"),
+                      ConstructorMap.empty_variant_ann,
+                      None,
+                    ),
                   ])
                 ),
               ),
@@ -30,13 +42,13 @@ let tests = (
               Pat.(
                 asc(
                   constructor(
-                    "A",
+                    Language.Constructor.of_literal("A"),
                     Some(
                       Some(
                         Typ.(
                           sum([
                             Variant(
-                              "A",
+                              Language.Constructor.of_literal("A"),
                               ConstructorMap.empty_variant_ann,
                               None,
                             ),
@@ -47,7 +59,11 @@ let tests = (
                   ),
                   Typ.(
                     sum([
-                      Variant("A", ConstructorMap.empty_variant_ann, None),
+                      Variant(
+                        Language.Constructor.of_literal("A"),
+                        ConstructorMap.empty_variant_ann,
+                        None,
+                      ),
                     ])
                   ),
                 )

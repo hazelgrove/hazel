@@ -175,7 +175,10 @@ in ?|},
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
-              ap(constructor("Leaf", None), wild())
+              ap(
+                constructor(Language.Constructor.of_literal("Leaf"), None),
+                wild(),
+              )
             ),
           ),
         ),
@@ -828,7 +831,10 @@ end}}} in ?
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
-              tuple([wild(), constructor("Jack", None)])
+              tuple([
+                wild(),
+                constructor(Language.Constructor.of_literal("Jack"), None),
+              ])
             ),
           ),
         ),
@@ -853,7 +859,11 @@ let x : Rank = ? in
         InexhaustiveMatch(
           FTemp.Typ.unknown(Internal),
           [],
-          Grammar.Pat(IdTagged.FreshGrammar.Pat.(constructor("Jack", None))),
+          Grammar.Pat(
+            IdTagged.FreshGrammar.Pat.(
+              constructor(Language.Constructor.of_literal("Jack"), None)
+            ),
+          ),
         ),
       ]),
     ],
@@ -876,7 +886,11 @@ let f = {{{fun Ace -> ?}}} in
         InexhaustiveMatch(
           FTemp.Typ.unknown(Internal),
           [],
-          Grammar.Pat(IdTagged.FreshGrammar.Pat.(constructor("Jack", None))),
+          Grammar.Pat(
+            IdTagged.FreshGrammar.Pat.(
+              constructor(Language.Constructor.of_literal("Jack"), None)
+            ),
+          ),
         ),
       ]),
     ],
@@ -904,7 +918,10 @@ in ?|},
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
-              ap(constructor("Node", None), cons(wild(), list_lit([])))
+              ap(
+                constructor(Language.Constructor.of_literal("Node"), None),
+                cons(wild(), list_lit([])),
+              )
             ),
           ),
         ),
@@ -1004,7 +1021,10 @@ in ?|},
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
-              ap(constructor("Node", None), wild())
+              ap(
+                constructor(Language.Constructor.of_literal("Node"), None),
+                wild(),
+              )
             ),
           ),
         ),
@@ -1031,7 +1051,10 @@ in ?|},
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
-              ap(constructor("Node", None), wild())
+              ap(
+                constructor(Language.Constructor.of_literal("Node"), None),
+                wild(),
+              )
             ),
           ),
         ),
@@ -1085,9 +1108,15 @@ in ?|},
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
               tuple_entries([
-                labeled("x", constructor("D", None)),
+                labeled(
+                  "x",
+                  constructor(Language.Constructor.of_literal("D"), None),
+                ),
                 labeled("y", wild()),
-                labeled("z", constructor("A", None)),
+                labeled(
+                  "z",
+                  constructor(Language.Constructor.of_literal("A"), None),
+                ),
               ])
             ),
           ),
@@ -1120,9 +1149,18 @@ in ?|},
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
               tuple_entries([
-                labeled("x", constructor("A", None)),
-                labeled("y", constructor("E", None)),
-                labeled("z", constructor("B", None)),
+                labeled(
+                  "x",
+                  constructor(Language.Constructor.of_literal("A"), None),
+                ),
+                labeled(
+                  "y",
+                  constructor(Language.Constructor.of_literal("E"), None),
+                ),
+                labeled(
+                  "z",
+                  constructor(Language.Constructor.of_literal("B"), None),
+                ),
               ])
             ),
           ),

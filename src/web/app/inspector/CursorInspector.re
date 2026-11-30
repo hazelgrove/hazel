@@ -182,7 +182,10 @@ let core_mark_err_view =
       | Other => [text(sprintf("\"%s\" isn't a valid token", token))]
       }
     | BadLabel(label) => [text("Malformed Label: "), view_any(label)]
-    | FreeConstructor(name) => [code(name), text("not found")]
+    | FreeConstructor(name) => [
+        code(Language.Constructor.to_string(name)),
+        text("not found"),
+      ]
 
     | InvalidLabel(name, expected_labels) =>
       switch (expected_labels) {
@@ -496,7 +499,7 @@ let typ_ok_view = (~globals, cls: Cls.t, ok: Message.ok_typ) => {
       view_type(whnormalized),
     ]
   | Variant(name, sum_ty) => [
-      view_type(Var(name) |> Typ.fresh),
+      view_type(Var(Language.Constructor.to_string(name)) |> Typ.fresh),
       text("is a sum type constuctor of type"),
       view_type(sum_ty),
     ]
@@ -535,7 +538,7 @@ let typ_mark_err_view = (~globals, m: Mark.t) => {
       label_view(name),
     ]
   | TypDuplicateConstructor(name) => [
-      view_type(Var(name) |> Typ.fresh),
+      view_type(Var(Language.Constructor.to_string(name)) |> Typ.fresh),
       text("already used in this sum"),
     ]
   | TypParseFailure => [text("Parse failure")]

@@ -8,7 +8,7 @@ module JsonADT = {
   module Fresh = Language.IdTagged.FreshGrammar;
 
   let ctr = (name: string): Language.Exp.t =>
-    Fresh.Exp.constructor(name, None);
+    Fresh.Exp.constructor(Constructor.of_literal(name), None);
 
   let ap_ctr = (name: string, arg: Language.Exp.t): Language.Exp.t =>
     Fresh.Exp.ap(Forward, ctr(name), arg);
@@ -64,17 +64,18 @@ module JsonADT = {
           (exp: Language.Exp.t): result(Yojson.Safe.t, string) => {
     let exp = strip_wrappers(exp);
     switch (Exp.term_of(exp)) {
-    | Constructor("Null", _) => Ok(`Null)
+    | Constructor(c, _) when String.equal(Constructor.to_string(c), "Null") =>
+      Ok(`Null)
     | Ap(_, fn_exp, arg) =>
       let fn_exp = strip_wrappers(fn_exp);
       let arg = strip_wrappers(arg);
-      switch (Exp.term_of(fn_exp)) {
-      | Constructor("Bool", _) =>
+      switch (Exp.ctr_name(fn_exp) |> Option.map(~f=Constructor.to_string)) {
+      | Some("Bool") =>
         switch (Exp.term_of(arg)) {
         | Atom(Bool(b)) => Ok(`Bool(b))
         | _ => Error("JsonADT: Bool expects a boolean literal")
         }
-      | Constructor("Int", _) =>
+      | Some("Int") =>
         switch (Exp.term_of(arg)) {
         | Atom(Int(i)) =>
           switch (Bigint.to_int(i)) {
@@ -96,7 +97,7 @@ module JsonADT = {
           };
         | _ => Error("JsonADT: Int expects an integer literal")
         }
-      | Constructor("Float", _) =>
+      | Some("Float") =>
         switch (Exp.term_of(arg)) {
         | Atom(Float(f)) => Ok(`Float(f))
         | _ =>
@@ -104,12 +105,12 @@ module JsonADT = {
             "JsonADT: Float expects float literal, got: " ++ cls_name(arg),
           )
         }
-      | Constructor("String", _) =>
+      | Some("String") =>
         switch (Exp.term_of(arg)) {
         | Atom(String(s)) => Ok(`String(StringUtil.unescape_linebreaks(s)))
         | _ => Error("JsonADT: String expects a string literal")
         }
-      | Constructor("List", _) =>
+      | Some("List") =>
         switch (Exp.term_of(arg)) {
         | ListLit(elements) =>
           elements
@@ -118,7 +119,7 @@ module JsonADT = {
           |> Result.map(~f=json_elems => `List(json_elems))
         | _ => Error("JsonADT: List expects a list literal")
         }
-      | Constructor("Assoc", _) =>
+      | Some("Assoc") =>
         switch (Exp.term_of(arg)) {
         | ListLit(elements) =>
           elements

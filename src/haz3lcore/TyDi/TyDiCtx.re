@@ -64,7 +64,7 @@ let bound_constructors =
       | Ctx.ConstructorEntry({typ, name, _})
           when Typ.is_consistent(ctx, ty, typ) =>
         Some({
-          content: name,
+          content: Language.Constructor.to_string(name),
           strategy: wrap(FromCtx(typ)),
         })
       | _ => None,
@@ -103,7 +103,7 @@ let bound_constructor_aps =
             Typ.is_consistent(ctx, ty, ty_out)
             && !Typ.is_consistent(ctx, ty, ty_arr) =>
         Some({
-          content: name ++ "(",
+          content: Language.Constructor.to_string(name) ++ "(",
           strategy: wrap(FromCtxAp(ty_out)),
         })
       | _ => None,

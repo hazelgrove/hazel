@@ -526,7 +526,7 @@ let wrap_filter =
         pat: {
           term:
             Constructor(
-              "$e",
+              Language.Constructor.filter_any_exp,
               Some(Some(Unknown(Internal) |> Language.Typ.fresh)),
             ),
           annotation: Language.IdTagged.IdTag.fresh(),

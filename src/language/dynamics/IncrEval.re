@@ -278,7 +278,8 @@ let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
     | Asc(p, _) => go([Ascribed, ...path], p)
     | Ap(ctr, p) =>
       switch (Pat.ctr_name(ctr)) {
-      | Some(name) => go([ConstructorArg(name), ...path], p)
+      | Some(name) =>
+        go([ConstructorArg(Constructor.to_string(name)), ...path], p)
       | None => go(path, p)
       }
     | Tuple(ps) =>

@@ -145,7 +145,9 @@ let rec match_exp =
       List.zip_exn(xs, ys),
     )
   | (ListLit(_), _) => None
-  | (Constructor(c1, _), Constructor(c2, _)) when String.equal(c1, c2) =>
+  | (Constructor(c1, _), Constructor(c2, _))
+      when
+        String.equal(Constructor.to_string(c1), Constructor.to_string(c2)) =>
     Some(ctx)
   | (Constructor(_, _), _) => None
   | (Fun(p1, e1, _, _), Fun(p2, e2, _, _)) =>
@@ -322,7 +324,9 @@ and match_pat = (pat_r: Pat.t, pat: Pat.t): option(alphas) =>
       List.zip_exn(xs, ys),
     )
   | (ListLit(_), _) => None
-  | (Constructor(c1, _), Constructor(c2, _)) when String.equal(c1, c2) =>
+  | (Constructor(c1, _), Constructor(c2, _))
+      when
+        String.equal(Constructor.to_string(c1), Constructor.to_string(c2)) =>
     Some([])
   | (Constructor(_, _), _) => None
   | (Cons(x1, x2), Cons(y1, y2)) =>

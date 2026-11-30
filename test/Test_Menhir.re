@@ -417,7 +417,10 @@ let tests =
       ),
       menhir_only_test(
         "Constructor with a trailing emoji",
-        constructor("Foo\xf0\x9f\x98\x80", None),
+        constructor(
+          Language.Constructor.of_literal("Foo\xf0\x9f\x98\x80"),
+          None,
+        ),
         "Foo\xf0\x9f\x98\x80",
       ),
       menhir_roundtrip_test(
@@ -467,21 +470,34 @@ let tests =
         "all base types parse (incl. SInt/Nat)",
         "(1 : Int, 1 : SInt, 1 : Nat, 1.0 : Float, true : Bool, \"s\" : String)",
       ),
-      menhir_only_test("Constructor", constructor("A", None), "A"),
+      menhir_only_test(
+        "Constructor",
+        constructor(Language.Constructor.of_literal("A"), None),
+        "A",
+      ),
       menhir_only_test(
         "Constructor ascription",
-        asc(constructor("A", None), Typ.int()),
+        asc(
+          constructor(Language.Constructor.of_literal("A"), None),
+          Typ.int(),
+        ),
         "A : Int",
       ),
       menhir_only_test(
         "Constructor of specific sum type",
-        constructor("A", Some(Some(Typ.int()))),
+        constructor(
+          Language.Constructor.of_literal("A"),
+          Some(Some(Typ.int())),
+        ),
         "A ~ Int",
       ),
       // TODO Fix for the tests below
       menhir_only_test(
         "Constructor with Type Variable",
-        constructor("A", Some(Some(Typ.var("T")))),
+        constructor(
+          Language.Constructor.of_literal("A"),
+          Some(Some(Typ.var("T"))),
+        ),
         "A ~ T",
       ),
       full_parser_test(
@@ -584,16 +600,28 @@ let tests =
           Pat.asc(
             Pat.var("x"),
             Typ.sum([
-              Variant("A", ConstructorMap.empty_variant_ann, None),
-              Variant("B", ConstructorMap.empty_variant_ann, None),
               Variant(
-                "C",
+                Language.Constructor.of_literal("A"),
+                ConstructorMap.empty_variant_ann,
+                None,
+              ),
+              Variant(
+                Language.Constructor.of_literal("B"),
+                ConstructorMap.empty_variant_ann,
+                None,
+              ),
+              Variant(
+                Language.Constructor.of_literal("C"),
                 ConstructorMap.empty_variant_ann,
                 Some(Typ.int()),
               ),
             ]),
           ),
-          ap(Forward, constructor("C", None), int(7)),
+          ap(
+            Forward,
+            constructor(Language.Constructor.of_literal("C"), None),
+            int(7),
+          ),
           var("x"),
         ),
         "let x : +A +B +C(Int) = C(7) in x",

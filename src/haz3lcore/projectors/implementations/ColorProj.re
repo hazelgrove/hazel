@@ -120,20 +120,18 @@ module M: Projector = {
   let literal_of = (e: Language.Exp.t): option(literal) =>
     switch (unparen(e).term) {
     | Ap(Forward, ctr, arg) =>
-      switch (unparen(ctr).term, unparen(arg).term) {
-      | (
-          Constructor("Oklch", _),
-          Tuple([Unlabeled(l), Unlabeled(c), Unlabeled(h)]),
-        ) =>
+      switch (
+        Language.Exp.ctr_name(ctr)
+        |> Option.map(~f=Language.Constructor.to_string),
+        unparen(arg).term,
+      ) {
+      | (Some("Oklch"), Tuple([Unlabeled(l), Unlabeled(c), Unlabeled(h)])) =>
         switch (unparen(l).term, unparen(c).term, unparen(h).term) {
         | (Atom(Float(l)), Atom(Float(c)), Atom(Float(h))) =>
           Some(LOklch(l, c, h))
         | _ => None
         }
-      | (
-          Constructor("Rgb", _),
-          Tuple([Unlabeled(r), Unlabeled(g), Unlabeled(b)]),
-        ) =>
+      | (Some("Rgb"), Tuple([Unlabeled(r), Unlabeled(g), Unlabeled(b)])) =>
         switch (unparen(r).term, unparen(g).term, unparen(b).term) {
         | (Atom(Int(r)), Atom(Int(g)), Atom(Int(b))) =>
           switch (byte_of(r), byte_of(g), byte_of(b)) {

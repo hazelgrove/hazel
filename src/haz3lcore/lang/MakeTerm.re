@@ -362,15 +362,19 @@ let to_variant_secondary =
 
 let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
   fun
-  | {term: Var(ctr), annotation: {ids, secondary, _}} =>
-    Variant(
-      ctr,
-      {
-        ids,
-        secondary: to_variant_secondary(secondary),
-      },
-      None,
-    )
+  | {term: Var(name), annotation: {ids, secondary, _}} as t =>
+    switch (Constructor.of_string(name)) {
+    | Some(ctr) =>
+      Variant(
+        ctr,
+        {
+          ids,
+          secondary: to_variant_secondary(secondary),
+        },
+        None,
+      )
+    | None => BadEntry(t)
+    }
   /* Constructor applications in sum type definitions are implemented as having type sort;
      until they are reimplemented as their own sort, we must prevent these from being parsed
      into types, where they can go on to mess with statics. Thus we let them fall through to
@@ -389,17 +393,21 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
           ),
         ),
       annotation: {ids: ids_ap, secondary: (_, outer_after), _},
-    } =>
+    } as t =>
     /* For constructor applications, use the inner before (constructor's leading space)
        and outer after (trailing space on the whole application) for round-tripping */
-    Variant(
-      ctr,
-      {
-        ids: ids_ctr @ ids_ap,
-        secondary: (inner_before, outer_after),
-      },
-      Some(u),
-    )
+    switch (Constructor.of_string(ctr)) {
+    | Some(ctr) =>
+      Variant(
+        ctr,
+        {
+          ids: ids_ctr @ ids_ap,
+          secondary: (inner_before, outer_after),
+        },
+        Some(u),
+      )
+    | None => BadEntry(t)
+    }
   | t => BadEntry(t);
 
 /* The token of a single-token form (grout's pseudo-token " " excluded):
@@ -841,7 +849,11 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
       | (F(Tok(t)), []) when Token.is_livelit(t) =>
         ret(LivelitName(Token.parse_livelit(t)))
       | (F(Tok(t)), []) when Token.is_var(t) => ret(Var(t))
-      | (F(Tok(t)), []) when Token.is_ctr(t) => ret(Constructor(t, None))
+      | (F(Tok(t)), []) when Token.is_ctr(t) =>
+        switch (Constructor.of_string(t)) {
+        | Some(c) => ret(Constructor(c, None))
+        | None => ret(hole(tm))
+        }
       | (F(Compound(ModBody)), [Mod(body)]) =>
         /* ModBody absorption: inner Mod's semicolon IDs become part of Module.
            With flat Skel (ModSeq is chainable), body.annotation.ids contains
@@ -1184,7 +1196,11 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
         ret(Label(Token.strip_quotes(~quote=Token.label_delim, t)));
       | (F(Tok(t)), []) when Token.is_var(t) => ret(Var(t))
       | (F(Tok(t)), []) when Token.is_wild(t) => ret(Wild)
-      | (F(Tok(t)), []) when Token.is_ctr(t) => ret(Constructor(t, None))
+      | (F(Tok(t)), []) when Token.is_ctr(t) =>
+        switch (Constructor.of_string(t)) {
+        | Some(c) => ret(Constructor(c, None))
+        | None => ret(hole(tm))
+        }
       | (F(Compound(Parens)), [Pat(body)]) => ret(Parens(body))
       | (F(Compound(Parens)), [kid]) =>
         /* Cross-sort parens (see the exp case) */

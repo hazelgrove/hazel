@@ -224,7 +224,11 @@ module rec Exp: {
     | LivelitName(l) =>
       livelit_name(String.sub(l, ~pos=1, ~len=String.length(l) - 1))
     | Constructor(x, ty) =>
-      constructor(x, Option.map(~f=Option.map(~f=Typ.of_menhir_ast), ty))
+      switch (Language.Constructor.of_string(x)) {
+      | Some(c) =>
+        constructor(c, Option.map(~f=Option.map(~f=Typ.of_menhir_ast), ty))
+      | None => invalid(x)
+      }
     | Deferral => deferral(InAp)
     | ListExp(l) => list_lit(List.map(~f=of_menhir_ast, l))
     | ParenExp(e) => parens(of_menhir_ast(e))
@@ -429,7 +433,10 @@ module rec Exp: {
     | Closure(_) => raise(Failure("Closure not supported"))
     | Parens(e) => ParenExp(of_core(e))
     | Constructor(s, typ) =>
-      Constructor(s, Option.map(~f=Option.map(~f=Typ.of_core), typ))
+      Constructor(
+        Language.Constructor.to_string(s),
+        Option.map(~f=Option.map(~f=Typ.of_core), typ),
+      )
     | DeferredAp(e, es) =>
       ApExp(of_core(e), TupleExp(List.map(~f=entry_of_core, es)))
     | Fun(p, e, _, name_opt) => Fun(Pat.of_core(p), of_core(e), name_opt)
@@ -532,11 +539,15 @@ and Typ: {
             (sumterm: AST.sumterm): ConstructorMap.variant(IndicatedG.typ) =>
               switch (sumterm) {
               | Variant(name, typ) =>
-                Variant(
-                  name,
-                  ConstructorMap.mk_variant_ann(~ids=[Id.mk()], ()),
-                  Option.map(~f=of_menhir_ast, typ),
-                )
+                switch (Constructor.of_string(name)) {
+                | Some(c) =>
+                  Variant(
+                    c,
+                    ConstructorMap.mk_variant_ann(~ids=[Id.mk()], ()),
+                    Option.map(~f=of_menhir_ast, typ),
+                  )
+                | None => BadEntry(var(name))
+                }
               | BadEntry(typ) => BadEntry(of_menhir_ast(typ))
               },
           sumterms,
@@ -607,9 +618,13 @@ and Typ: {
           ~f=
             (variant: Language.ConstructorMap.variant(IndicatedG.typ)): AST.sumterm => {
               switch (variant) {
-              | Variant(name, _, None) => Variant(name, None)
+              | Variant(name, _, None) =>
+                Variant(Language.Constructor.to_string(name), None)
               | Variant(name, _, Some(t)) =>
-                Variant(name, Some(of_core(t)))
+                Variant(
+                  Language.Constructor.to_string(name),
+                  Some(of_core(t)),
+                )
               | BadEntry(t) => BadEntry(of_core(t))
               }
             },
@@ -672,7 +687,11 @@ and Pat: {
     | AscPat(p, t) => asc(of_menhir_ast(p), Typ.of_menhir_ast(t))
     | VarPat(x) => var(x)
     | ConstructorPat(x, ty) =>
-      constructor(x, Option.map(~f=Option.map(~f=Typ.of_menhir_ast), ty))
+      switch (Language.Constructor.of_string(x)) {
+      | Some(c) =>
+        constructor(c, Option.map(~f=Option.map(~f=Typ.of_menhir_ast), ty))
+      | None => invalid(x)
+      }
     | TuplePat(pats) =>
       tuple_entries(List.map(~f=entry_of_menhir_ast, pats))
     | ParenPat(p) => parens(of_menhir_ast(p))
@@ -715,7 +734,10 @@ and Pat: {
     | Atom(c) => AtomPat(c)
     | Var(x) => VarPat(x)
     | Constructor(x, ty) =>
-      ConstructorPat(x, Option.map(~f=Option.map(~f=Typ.of_core), ty))
+      ConstructorPat(
+        Language.Constructor.to_string(x),
+        Option.map(~f=Option.map(~f=Typ.of_core), ty),
+      )
     | Tuple(l) => TuplePat(List.map(~f=entry_of_core, l))
     | Cons(p1, p2) => ConsPat(of_core(p1), of_core(p2))
     | ListLit(l) => ListPat(List.map(~f=of_core, l))

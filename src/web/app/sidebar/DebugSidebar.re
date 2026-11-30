@@ -243,7 +243,10 @@ let ctx_entry_node = (~globals, entry: Ctx.entry): Node.t =>
   | VarEntry({name, typ, _}) =>
     ctx_row(text(name ++ " :"), Some(typ_node(~globals, typ)))
   | ConstructorEntry({name, typ, _}) =>
-    ctx_row(text("ctor " ++ name ++ " :"), Some(typ_node(~globals, typ)))
+    ctx_row(
+      text("ctor " ++ Language.Constructor.to_string(name) ++ " :"),
+      Some(typ_node(~globals, typ)),
+    )
   | TVarEntry({name, kind: Singleton(ty), _}) =>
     ctx_row(text("type " ++ name ++ " ="), Some(typ_node(~globals, ty)))
   | TVarEntry({name, kind: Abstract, _}) =>
@@ -299,7 +302,10 @@ let ctx_entry_text = (entry: Ctx.entry): string =>
   | VarEntry({name, typ, _}) =>
     name ++ " : " ++ typ_to_text(~settings=code_settings, typ)
   | ConstructorEntry({name, typ, _}) =>
-    "ctor " ++ name ++ " : " ++ typ_to_text(~settings=code_settings, typ)
+    "ctor "
+    ++ Language.Constructor.to_string(name)
+    ++ " : "
+    ++ typ_to_text(~settings=code_settings, typ)
   | TVarEntry({name, kind: Singleton(ty), _}) =>
     "type " ++ name ++ " = " ++ typ_to_text(~settings=code_settings, ty)
   | TVarEntry({name, kind: Abstract, _}) => "type " ++ name

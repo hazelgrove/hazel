@@ -412,12 +412,12 @@ end
                 Typ.(
                   sum([
                     Variant(
-                      "A",
+                      Language.Constructor.of_literal("A"),
                       ConstructorMap.mk_variant_ann(~ids=[id1], ()),
                       None,
                     ),
                     Variant(
-                      "A",
+                      Language.Constructor.of_literal("A"),
                       ConstructorMap.mk_variant_ann(~ids=[id2], ()),
                       None,
                     ),
@@ -436,7 +436,11 @@ end
           check(
             testable_issue,
             "duplicate constructor present",
-            Marks([Mark.TypDuplicateConstructor("A")]),
+            Marks([
+              Mark.TypDuplicateConstructor(
+                Language.Constructor.of_literal("A"),
+              ),
+            ]),
             error,
           )
         );

@@ -175,10 +175,18 @@ let tests =
           check(
             option(exp),
             "Function",
-            Some(Exp.(constructor("A", None))),
+            Some(
+              Exp.(constructor(Language.Constructor.of_literal("A"), None)),
+            ),
             introduce_expression(
               Typ.(
-                sum([Variant("A", ConstructorMap.empty_variant_ann, None)])
+                sum([
+                  Variant(
+                    Language.Constructor.of_literal("A"),
+                    ConstructorMap.empty_variant_ann,
+                    None,
+                  ),
+                ])
               ),
             ),
           )

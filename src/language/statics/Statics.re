@@ -1206,16 +1206,17 @@ and uexp_to_info_map =
          which was bound later. Resolve like every other name: the most
          recent binding of that name wins, whichever kind it is. */
       let shadowing_var =
-        switch (ty, Ctx.newest_var_or_ctr(ctx, ctr)) {
+        switch (ty, Ctx.newest_var_or_ctr(ctx, Constructor.to_string(ctr))) {
         | (None, Some(`Var(v))) => Some(v)
         | _ => None
         };
       switch (marks_res, shadowing_var) {
-      | ([FreeConstructor(name)], _)
-      | (_, Some({name, _})) =>
+      | ([FreeConstructor(_)], _)
+      | (_, Some(_)) =>
         /* If not a known constructor, try looking up as a variable.
            This supports capitalized module names like M.x where M is
            parsed as Constructor but is actually a variable binding. */
+        let name = Constructor.to_string(ctr);
         switch (Ctx.lookup_var(ctx, name)) {
         | Some({typ, _}) =>
           let co_ctx = CoCtx.singleton(name, Exp.rep_id(uexp), ana);
@@ -1241,7 +1242,7 @@ and uexp_to_info_map =
             ~co_ctx=CoCtx.empty,
             m,
           );
-        }
+        };
       | _ =>
         let ctor_ty = fixed_typ(ctx, ana, syn_res) |> Typ.normalize(ctx);
         let elab_term = Constructor(ctr, Some(Some(ctor_ty))) |> rewrap;
@@ -1706,8 +1707,10 @@ and uexp_to_info_map =
       let def_rhs_var =
         switch (Exp.strip_wrappers(def).term) {
         | Var(v) => Some(v)
-        | Constructor(v, _) when Option.is_some(Ctx.lookup_var(ctx, v)) =>
-          Some(v)
+        | Constructor(v, _)
+            when
+              Option.is_some(Ctx.lookup_var(ctx, Constructor.to_string(v))) =>
+          Some(Constructor.to_string(v))
         | _ => None
         };
       let (p_syn, _, _) =
@@ -3045,7 +3048,8 @@ and upat_to_info_map =
         ~elab_syn_ty=syn_ctr,
         ~marks=cms_ctr,
         ~ctx,
-        ~constraint_=Coverage.Constraint.Ap(ctr, None),
+        ~constraint_=
+          Coverage.Constraint.Ap(Constructor.to_string(ctr), None),
         m,
       );
     | Ap(fn, arg) =>
@@ -3064,7 +3068,11 @@ and upat_to_info_map =
       let (arg, arg_elab, m) = go(~ctx, ~ana=ty_in, arg, m);
       let constraint_ =
         switch (ctr) {
-        | Some(ctr) => Coverage.Constraint.Ap(ctr, Some(arg.constraint_))
+        | Some(ctr) =>
+          Coverage.Constraint.Ap(
+            Constructor.to_string(ctr),
+            Some(arg.constraint_),
+          )
         | None => Coverage.Constraint.Hole(None)
         };
       add(
@@ -3233,12 +3241,13 @@ and utyp_to_info_map =
       }
     | (_, Unknown(Hole(EmptyHole))) => ok(Message.Type(utyp))
     | (_, Unknown(Hole(MultiHole(_tms)))) => err(TypParseFailure)
-    | (VariantExpected(Unique, sum_ty), Var(name))
-    | (ConstructorExpected(Unique, sum_ty), Var(name)) =>
-      ok(Message.Variant(name, sum_ty))
-    | (VariantExpected(Duplicate, _), Var(name))
-    | (ConstructorExpected(Duplicate, _), Var(name)) =>
-      err(TypDuplicateConstructor(name))
+    | (VariantExpected(uniqueness, sum_ty), Var(name))
+    | (ConstructorExpected(uniqueness, sum_ty), Var(name)) =>
+      switch (Constructor.of_string(name), uniqueness) {
+      | (None, _) => err(TypWantConstructorFoundType(utyp))
+      | (Some(c), Unique) => ok(Message.Variant(c, sum_ty))
+      | (Some(c), Duplicate) => err(TypDuplicateConstructor(c))
+      }
     | (TypeExpected, Var(name)) =>
       switch (Ctx.is_alias(ctx, name)) {
       | false =>
@@ -3546,11 +3555,11 @@ and variant_to_info_map =
     let m =
       go(
         ConstructorExpected(
-          List.mem(ctrs, ctr, ~equal=String.equal) ? Duplicate : Unique,
+          List.mem(ctrs, ctr, ~equal=Constructor.equal) ? Duplicate : Unique,
           ty_sum,
         ),
         {
-          term: Var(ctr),
+          term: Var(Constructor.to_string(ctr)),
           annotation: IdTagged.IdTag.mk_internal(ann.ids),
         },
         m,

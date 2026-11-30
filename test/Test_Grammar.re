@@ -42,7 +42,8 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
       | Atom(Nat) => nat(Bigint.one)
       | DrvQuote => drv_quote(DrvGrammar.placeholder(), DrvSort.Jdmt)
       | ListLit => list_lit([])
-      | Constructor => constructor("A", None)
+      | Constructor =>
+        constructor(Language.Constructor.of_literal("A"), None)
       | Fun => fun_(Pat.var("x"), var("x"), None, None)
       | TypFun => typ_fun(TPat.var("x"), empty_hole(), None)
       | LabelLit => label_lit("label")
@@ -111,13 +112,18 @@ let sample_pattern = (cls_pat: Pat.cls): Grammar.UnitGrammar.pat => {
       | Atom(String) => string("hello")
       | Atom(Nat) => nat(Bigint.one)
       | ListLit => list_lit([])
-      | Constructor => constructor("A", None)
+      | Constructor =>
+        constructor(Language.Constructor.of_literal("A"), None)
       | Var => var("x")
       | Tuple => tuple([])
       | Cons => cons(empty_hole(), empty_hole())
       | Label => label("label")
       | Parens => parens(empty_hole())
-      | ApCons => ap(constructor("A", None), empty_hole())
+      | ApCons =>
+        ap(
+          constructor(Language.Constructor.of_literal("A"), None),
+          empty_hole(),
+        )
       | ApFunc => ap(empty_hole(), empty_hole())
       | Asc => asc(empty_hole(), Typ.string())
       | Wild => wild()
