@@ -58,11 +58,11 @@ let tests = (
             | Some(seg) =>
               let exp = MakeTerm.go(seg).term;
               for (literal_index in 0 to edits_per_program - 1) {
-                Test_Evaluator_Properties.check_incremental_against_fresh_after_edit(
+                Test_Evaluator_Oracles.check_incremental_against_fresh_after_edit(
                   ~step_limit=200000,
                   ~compared,
                   ~literal_index,
-                  ~testable=Test_Evaluator_Properties.testable_core_exp,
+                  ~testable=Test_Evaluator_Oracles.testable_core_exp,
                   ~msg=
                     Printf.sprintf(
                       "%s, literal %d: incremental and fresh agree",

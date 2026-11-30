@@ -480,6 +480,29 @@ module Scoping = {
     );
 };
 
+/* Substitution reached through evaluation. */
+module DuringEvaluation = {
+  open Language;
+  open Test_Evaluator_Oracles;
+
+  /* A `Fun` whose annotation slot holds a `Sig` type: only surface ascriptions
+     go through desugar_sig, so substitution met a SigLet pattern inside a type.
+     Printed as ``fun B -> `a` ``, which hides the annotation. */
+  let repro_sig_annotated_fun_subst =
+    check_evaluates(~name="Sig-annotated Fun substitution", () =>
+      IdTagged.FreshGrammar.(
+        Exp.fn(
+          Pat.var("x"),
+          Exp.int(1),
+          Some(Language.Typ.fresh(Sig([Sig.sig_let(Pat.var("y"))]))),
+          None,
+        )
+      )
+    );
+
+  let tests = [repro_sig_annotated_fun_subst];
+};
+
 let tests = (
   "Substitution",
   [
@@ -977,5 +1000,6 @@ let tests = (
     QCheck_alcotest.to_alcotest(Rules.property),
     QCheck_alcotest.to_alcotest(Scoping.property),
     Scoping.renames_often,
-  ],
+  ]
+  @ DuringEvaluation.tests,
 );

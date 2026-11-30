@@ -488,3 +488,183 @@ let tests =
          ),
     ],
   );
+
+/* Reading text with errors in it: what the editor and the CLI make of it,
+   with nothing printed (or the print only checked for crashing). */
+module InvalidText = {
+  open Haz3lcore;
+  open Language;
+  open ReadBack;
+
+  let tests = (
+    "MakeTerm: invalid text",
+    [
+      /* Typed text the parser completes into a paren around a case rule. */
+      test_case("An unclosed paren before a case rule reads", `Quick, () =>
+        List.iter(
+          ["case x ( | a => 1 end", "case x (\n| a => 1 end"], ~f=text =>
+          check(
+            bool,
+            "read " ++ text,
+            true,
+            Option.is_some(Typed.read(text)),
+          )
+        )
+      ),
+      /* Completing a rule's `=>` turns the gap after its pattern from a
+         juxtaposition into the rule's body: the grout there changes shape, or
+         the rules have no operand between them (Skel.push_output raised). */
+      test_case(
+        "Unfinished case rules after an unclosed paren read", `Quick, () =>
+        List.iter(
+          ["case (\n| _\n| end", "case ( => 1\n| _\n| end"],
+          ~f=text => {
+            let term = Typed.read(text);
+            check(bool, "read " ++ text, true, Option.is_some(term));
+            let term = Option.value_exn(term);
+            /* something is missing from each, so of printing only that it
+               doesn't crash and that a reprint reads is checked */
+            check(bool, "incomplete " ++ text, true, is_incomplete(term));
+            check(bool, "prints " ++ text, true, print_reads_back(term));
+          },
+        )
+      ),
+      /* A word that starts a keyword (`th` of `then`) is no operator of an
+         expression: after an ascription's type it joins what is around it
+         at the type's sort, as before, so what follows it is read as a
+         type. */
+      test_case("A keyword's prefix after an ascription's type", `Quick, () =>
+        check(
+          bool,
+          "what follows `th` in 1 : Int th x is a type",
+          true,
+          switch (Option.value_exn(Typed.read("1 : Int th x")).term) {
+          | MultiHole([_, Typ(_)]) => true
+          | _ => false
+          },
+        )
+      ),
+      /* An unknown operator after a declaration's name joins the name to
+         what follows it, so the declaration is of a hole and `a` is not
+         declared, where a space leaves `let a` an item of its own. */
+      test_case(
+        "An unknown operator after a declaration's name",
+        `Quick,
+        () => {
+          let items = (text: string): list(Sig.term) =>
+            switch (Option.value_exn(Typed.read(text)).term) {
+            | Asc(_, {term: Sig(items), _}) =>
+              List.map(items, ~f=(item: Sig.t) => item.term)
+            | _ => []
+            };
+          check(
+            bool,
+            "joined by an operator",
+            true,
+            switch (items("1 : { let a !!! let b }")) {
+            | [SigLet({term: MultiHole(_), _})] => true
+            | _ => false
+            },
+          );
+          check(
+            bool,
+            "joined by a space",
+            true,
+            switch (items("1 : { let a let b }")) {
+            | [SigLet({term: Var("a"), _}), MultiHole(_)] => true
+            | _ => false
+            },
+          );
+        },
+      ),
+      /* A signature that is one hole (an operator's, or an expression's form
+         stranded there) keeps that hole's ids for the hole: the ids a
+         signature takes from its body are its `;`s. */
+      test_case("A one-hole signature shares no id with its hole", `Quick, () =>
+        List.iter(
+          [
+            "1 : { x !!! y }",
+            "1 : { if a then b else c }",
+            "1 : { let a !!! let b }",
+          ],
+          ~f=text => {
+            let term = Option.value_exn(Typed.read(text));
+            let of_sigs = ref([]);
+            let of_others = ref([]);
+            let other = (continue, x) => {
+              of_others := IdTagged.ids(x) @ of_others^;
+              continue(x);
+            };
+            let _ =
+              Exp.map_term(
+                ~f_typ=
+                  (continue, t) => {
+                    switch (t.term) {
+                    | Sig(_) => of_sigs := IdTagged.ids(t) @ of_sigs^
+                    | _ => of_others := IdTagged.ids(t) @ of_others^
+                    };
+                    continue(t);
+                  },
+                ~f_exp=other,
+                ~f_pat=other,
+                ~f_sig=other,
+                term,
+              );
+            check(
+              bool,
+              "a signature in " ++ text,
+              false,
+              List.is_empty(of_sigs^),
+            );
+            check(
+              bool,
+              text,
+              false,
+              List.exists(of_sigs^, ~f=id =>
+                List.mem(of_others^, id, ~equal=Id.equal)
+              ),
+            );
+          },
+        )
+      ),
+      /* Known bugs in reading text (#2856): each test holds the current
+         behaviour and goes red once the bug is fixed. */
+      test_case(
+        "Known bug (#2856): a keyword joining a hole pairs with an enclosing form",
+        `Quick,
+        () =>
+        check(
+          bool,
+          "the hole reads back whole",
+          false,
+          !
+            is_incomplete(
+              Option.value_exn(Typed.read("let _ = (1 in 2) in 3")),
+            ),
+        )
+      ),
+      /* The parser splits long text into pieces parsed separately; `...`
+         after the 100th character still extends the ascribed type. */
+      test_case("Long ascribed type with an extension", `Quick, () =>
+        check(
+          bool,
+          "parses as an ascription",
+          true,
+          switch (
+            Parser.to_term(
+              "x:("
+              ++ String.concat(~sep=" + ", List.init(14, ~f=_ => "Bool"))
+              ++ ") ... B",
+              ~root=Exp,
+            )
+          ) {
+          | Some({term: Asc(_), _}) => true
+          | _ => false
+          },
+        )
+      ),
+    ],
+  );
+};
+
+let invalid_text_tests = InvalidText.tests;

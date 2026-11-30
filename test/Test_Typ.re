@@ -967,6 +967,66 @@ let meet_out_of_phase_tests = {
   );
 };
 
+/* A rec whose binder its body never uses is its body. */
+module UnusedRecBinder = {
+  open Language;
+  open Alcotest;
+
+  /* A `rec` whose binder its body never uses is its body, so a step that
+     sees through it (`_ : (rec x -> ?)` to `_`, type `?`) preserves the
+     type. Preservation used to exclude such types. */
+  let preservation_rec_unused_binder =
+    test_case(
+      "`?` is as precise as `rec x -> ?`",
+      `Quick,
+      () => {
+        let unknown = () => Typ.fresh(Unknown(Internal));
+        let vacuous = (binder: TPat.term) =>
+          Typ.fresh(Rec(TPat.fresh(binder), unknown()));
+        List.iter(
+          [
+            ("rec x -> ?", vacuous(Var("x"))),
+            ("rec ? -> ?", vacuous(EmptyHole)),
+          ],
+          ~f=((name, ty)) => {
+            check(
+              bool,
+              "? is as precise as " ++ name,
+              true,
+              Typ.is_more_precise(Ctx.empty, unknown(), ty),
+            );
+            check(
+              bool,
+              name ++ " is as precise as ?",
+              true,
+              Typ.is_more_precise(Ctx.empty, ty, unknown()),
+            );
+          },
+        );
+        /* A binder the body uses stays: Int is not one unrolling of it. */
+        check(
+          bool,
+          "Int is as precise as rec x -> (Int, x)",
+          false,
+          Typ.is_more_precise(
+            Ctx.empty,
+            Typ.fresh(Atom(Int)),
+            Typ.fresh(
+              Rec(
+                TPat.fresh(Var("x")),
+                Typ.fresh(
+                  Prod([Typ.fresh(Atom(Int)), Typ.fresh(Var("x"))]),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+
+  let tests = [preservation_rec_unused_binder];
+};
+
 /* `is_more_precise` asks whether the meet of two types is the first of them.
    `meet` resolves aliases, projections and wrapper noise as it recurses, so
    its answer comes back normalized; the comparison has to be made in that
@@ -1055,7 +1115,8 @@ let is_more_precise_tests = (
         );
       },
     ),
-  ],
+  ]
+  @ UnusedRecBinder.tests,
 );
 
 let tests = [

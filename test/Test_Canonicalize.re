@@ -314,8 +314,8 @@ let tests = (
                 || Char.equal(c, ')')
               )
             );
-          let before = Test_ExpToSegment.defensive_print(e);
-          let after = Test_ExpToSegment.defensive_print(Canonicalize.exp(e));
+          let before = ReadBack.defensive_print(e);
+          let after = ReadBack.defensive_print(Canonicalize.exp(e));
           String.equal(tokens(before), tokens(after))
           || QCheck.Test.fail_reportf("%s became %s", before, after);
         },

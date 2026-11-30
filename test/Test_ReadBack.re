@@ -1,0 +1,971 @@
+/* Reading text and printing what was read: the print reads back as the
+   same term, and holds still. The reader and the printer together decide
+   these. Printer-only tests are in Test_ExpToSegment, reader-only ones in
+   Test_MakeTerm, and elaborated or stepped terms in
+   Test_Evaluator_ReadBack. */
+
+open Alcotest;
+open Haz3lcore;
+open Language;
+open ReadBack;
+
+let arb_typed_invalid_forms =
+  QCheck.Test.make(
+    ~name="ReadBack: typed invalid input prints stably and reads back",
+    ~count=200,
+    QCheck.pair(
+      QCheck_Util.arb_exp_full(~minimal_idents=true, ~size=20, 5),
+      QCheck.small_nat,
+    ),
+    ((exp, seed)) => {
+      let text = Typed.text(seed, exp);
+      switch (Typed.read(text)) {
+      /* The reader turns an exception into None. */
+      | None => QCheck.Test.fail_reportf("Typed text doesn't read: %s", text)
+      | Some(term) =>
+        /* Statics must not crash on it either; its known failure doesn't
+           keep the term from being printed. */
+        switch (
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term)
+        ) {
+        | _ => ()
+        | exception e when QCheck_Util.is_alias_loop(e) => ()
+        };
+        print_reads_back(~typed=text, term);
+      };
+    },
+  );
+
+let valid_input_tests = (
+  "ReadBack: valid input",
+  [
+    /* A bare labeled argument of a partial application is an argument,
+       not a one-field record: `f(a=1, _)` prints back as written. */
+    test_case({|Labeled argument to a partial application|}, `Quick, () =>
+      switch (Parser.to_term({|f(a=1, _)|}, ~root=Exp)) {
+      | Some(term) =>
+        check(
+          string,
+          {|Defensive print|},
+          {|f(a=1, _)|},
+          ExpToSegment.exp_to_segment(
+            ~settings=ExpToSegment.Settings.editable(~inline=true),
+            term,
+          )
+          |> Printer.of_segment(~holes="?"),
+        )
+      | None => Alcotest.fail({|Failed to parse|})
+      }
+    ),
+    /* A hint that could start with `test` takes parens, a literal one none,
+       and printing must not add a layer to a hint that already has one. */
+    test_case(
+      {|Hint stays put through print-parse cycles|},
+      `Quick,
+      () => {
+        let print = s =>
+          switch (Parser.to_term(s, ~root=Exp)) {
+          | Some(term) =>
+            ExpToSegment.exp_to_segment(
+              ~settings=ExpToSegment.Settings.editable(~inline=true),
+              term,
+            )
+            |> Printer.of_segment(~holes="?")
+          | None => Alcotest.fail("Failed to parse " ++ s)
+          };
+        let once = print({|hint "x" test true end|});
+        check(string, {|First print|}, {|hint "x" test true end|}, once);
+        check(string, {|Second print|}, once, print(once));
+        let nested = print({|hint (test 1 end) test true end|});
+        check(
+          string,
+          {|Hint starting with test|},
+          {|hint (test 1 end) test true end|},
+          nested,
+        );
+        check(string, {|Its second print|}, nested, print(nested));
+      },
+    ),
+    /* A module item's pattern goes through the pattern parenthesizer twice
+       (once for the module, once when it is printed), which must not add a
+       layer each time. */
+    test_case(
+      {|Module item ascription stays put through print-parse cycles|},
+      `Quick,
+      () => {
+        let print = s =>
+          switch (Parser.to_term(s, ~root=Exp)) {
+          | Some(term) =>
+            ExpToSegment.exp_to_segment(
+              ~settings=ExpToSegment.Settings.editable(~inline=true),
+              term,
+            )
+            |> Printer.of_segment(~holes="?")
+          | None => Alcotest.fail("Failed to parse " ++ s)
+          };
+        let once = print({|{ let x : Int = 1 }|});
+        check(string, {|First print|}, {|{ let x:(Int) = 1 }|}, once);
+        check(string, {|Second print|}, once, print(once));
+      },
+    ),
+    /* A constructor's argument is already inside the constructor's parens,
+       so a labeled one isn't wrapped again. */
+    test_case(
+      {|Labeled constructor argument|},
+      `Quick,
+      () => {
+        let print = s =>
+          switch (Parser.to_term(s, ~root=Exp)) {
+          | Some(term) =>
+            ExpToSegment.exp_to_segment(
+              ~settings=ExpToSegment.Settings.editable(~inline=true),
+              term,
+            )
+            |> Printer.of_segment(~holes="?")
+          | None => Alcotest.fail("Failed to parse " ++ s)
+          };
+        let once = print({|type T = + A(a=Int) + B(a=Int, b=Bool) in 1|});
+        check(
+          bool,
+          {|Arguments printed as written: |} ++ once,
+          true,
+          Str.string_match(
+            Str.regexp(".*A(a=Int) \\+ B(a=Int, b=Bool)"),
+            once,
+            0,
+          ),
+        );
+      },
+    ),
+    /* A sum is parenthesized in a type alias's definition; inside those
+       parens it isn't wrapped again. */
+    test_case(
+      {|Type alias sum stays put through print-parse cycles|},
+      `Quick,
+      () => {
+        let print = s =>
+          switch (Parser.to_term(s, ~root=Exp)) {
+          | Some(term) =>
+            ExpToSegment.exp_to_segment(
+              ~settings=ExpToSegment.Settings.editable(~inline=true),
+              term,
+            )
+            |> Printer.of_segment(~holes="?")
+          | None => Alcotest.fail("Failed to parse " ++ s)
+          };
+        let once = print({|type T = + A + B(Int) in 1|});
+        check(string, {|Second print|}, once, print(once));
+      },
+    ),
+    defensive_print_stable_test(
+      "Module literal as a module's definition",
+      "module M = { let x = 1 } in M",
+    ),
+    defensive_print_stable_test(
+      "Parenthesized module literal",
+      "module M = ({ let x = 1 }) in M",
+    ),
+    defensive_print_stable_test(
+      "Module literal as a module item",
+      "module M = { module N = { let y = 1 }; let x = 1 } in M",
+    ),
+    test_case("A last item holding a `;` keeps its parens", `Quick, () =>
+      check(
+        option(string),
+        "reprinted",
+        Some("module M = { let x = (1; 2) } in M"),
+        defensive_reprint("module M = { let x = (1; 2) } in M"),
+      )
+    ),
+    defensive_print_stable_test(
+      "A sum with a constructor application first",
+      "type T = + A(Int) + B in 1",
+    ),
+    test_case("Long type extension reprints as it reads", `Quick, () =>
+      check(
+        bool,
+        "the poly keeps its spacing",
+        true,
+        switch (
+          defensive_reprint(
+            "x:("
+            ++ String.concat(~sep=" + ", List.init(14, ~f=_ => "Bool"))
+            ++ ") ... (poly ? -> ())",
+          )
+        ) {
+        | Some(text) =>
+          String.is_substring(text, ~substring="(poly ? -> ())")
+        | None => false
+        },
+      )
+    ),
+    test_case(
+      "Constructor application outside a sum keeps its parens", `Quick, () =>
+      check(
+        option(string),
+        "printed",
+        Some("1:(A(y))"),
+        defensive_reprint("1:A(y)"),
+      )
+    ),
+  ],
+);
+
+let invalid_input_tests = (
+  "ReadBack: invalid input",
+  [
+    defensive_print_stable_test(
+      "Multihole as a module item's definition",
+      "module M = { let x = 1 2 } in M",
+    ),
+    defensive_print_stable_test("Non-label after a dot", "x. ($_$)"),
+    defensive_print_stable_test(
+      "Parenthesized multihole pattern in a let",
+      "let (x y) = 1 in 2",
+    ),
+    defensive_print_stable_test(
+      "Parenthesized multihole pattern in a fun",
+      "fun (x y) -> 1",
+    ),
+    defensive_print_stable_test(
+      "Parenthesized multihole pattern in a case rule",
+      "case 1 | (x y) => 2 end",
+    ),
+    defensive_print_stable_test(
+      "Multihole pattern in a let",
+      "let x y = 1 in 2",
+    ),
+    defensive_print_stable_test(
+      "Multihole pattern in a module let",
+      "module M = { let x y = 1 } in 2",
+    ),
+    test_case("A module's last item takes no parens", `Quick, () =>
+      check(
+        option(string),
+        "reprinted",
+        Some("module M = { x !!! y } in 2"),
+        defensive_reprint("module M = { x !!! y } in 2"),
+      )
+    ),
+    test_case("An operator item followed by another", `Quick, () =>
+      check(
+        option(string),
+        "reprinted",
+        Some("module M = { x !!! y; 3 } in 2"),
+        defensive_reprint("module M = { x !!! y; 3 } in 2"),
+      )
+    ),
+    /* #2754's form parses with crossed braces; the parens printed for it
+       must still nest with the delimiters around them. */
+    test_case(
+      "Parens nest in a module missing a brace",
+      `Quick,
+      () => {
+        let nests = text => {
+          let closer = c =>
+            switch (c) {
+            | ')' => Some('(')
+            | '}' => Some('{')
+            | ']' => Some('[')
+            | _ => None
+            };
+          let rec go = (stack, chars) =>
+            switch (chars, stack) {
+            | ([], _) => true
+            | ([('(' | '{' | '[') as c, ...rest], _) =>
+              go([c, ...stack], rest)
+            | ([c, ...rest], [top, ...below]) =>
+              switch (closer(c)) {
+              | Some(o) when Char.equal(o, top) => go(below, rest)
+              | Some(_) => false
+              | None => go(stack, rest)
+              }
+            | ([_, ...rest], []) => go(stack, rest)
+            };
+          go([], String.to_list(text));
+        };
+        check(
+          option(bool),
+          "delimiters nest",
+          Some(true),
+          defensive_reprint("module M = { let x = 1 in x; 2 } in 2")
+          |> Option.map(~f=nests),
+        );
+      },
+    ),
+    /* Typed text missing delimiters prints back as typed, up to spacing,
+       and stays that way: the holes that stand in for a missing
+       delimiter's operands aren't printed, or they read back as part of
+       the operand before them (`let y` became `let (y ? ?) ? ?`). */
+    test_case("Incomplete forms reprint as typed", `Quick, () =>
+      List.iter(
+        ~f=
+          text => {
+            let unspaced = String.filter(~f=c => !Char.equal(c, ' '));
+            let once = defensive_reprint(text);
+            check(
+              option(string),
+              "reprinted: " ++ text,
+              Some(unspaced(text)),
+              Option.map(~f=unspaced, once),
+            );
+            check(
+              option(string),
+              "reprinted again: " ++ text,
+              once,
+              Option.bind(~f=defensive_reprint, once),
+            );
+          },
+        [
+          "let y",
+          "let y = 1",
+          "let y in 2",
+          "fun x",
+          "if 1",
+          "if 1 then 2",
+          "type t",
+          "type t = Int",
+          "module M",
+          "case 1 | x",
+          "module M = { let y } in M",
+          "module M = { let _; let y } in M",
+          "case 1",
+        ],
+      )
+    ),
+    /* While its `)` is still to be typed, a sum's constructor application
+       is still a variant, and printing doesn't supply the `)`. */
+    test_case(
+      "A constructor with an unclosed argument stays a variant", `Quick, () =>
+      List.iter(
+        ~f=
+          text => {
+            let has_variant_a = (ts: list(ConstructorMap.variant(Typ.t))) =>
+              List.exists(ts, ~f=v =>
+                switch (v) {
+                | Variant("A", _, Some(_)) => true
+                | Variant(_)
+                | BadEntry(_) => false
+                }
+              );
+            switch (Parser.to_term(text, ~root=Exp)) {
+            | Some({term: TyAlias(_, {term: Sum(ts), _}, _), _})
+                when has_variant_a(ts) =>
+              ()
+            | Some(e) => Alcotest.fail("A isn't a variant: " ++ Exp.show(e))
+            | None => Alcotest.fail("didn't parse: " ++ text)
+            };
+            /* Parens printing adds come in pairs; an invented `)` would
+               change the balance. */
+            let unclosed = t =>
+              String.count(t, ~f=Char.equal('('))
+              - String.count(t, ~f=Char.equal(')'));
+            check(
+              option(int),
+              "unclosed parens: " ++ text,
+              Some(unclosed(text)),
+              defensive_reprint(text) |> Option.map(~f=unclosed),
+            );
+          },
+        ["type T = + A(Int + B in 1", "type T = B + A(Int in 1"],
+      )
+    ),
+    /* Parens after another piece read back as a postfix `(…)`, so they
+       print next to it: `(A x)(x x)`, not `(A x) (x x)`. */
+    test_case(
+      "Juxtaposed parenthesized pieces",
+      `Quick,
+      () => {
+        let var = (x): Any.t => Typ(Typ.fresh(Var(x)));
+        let hole = pieces => Typ.fresh(Unknown(Hole(MultiHole(pieces))));
+        let ty =
+          hole([
+            Typ(hole([var("A"), var("x")])),
+            Typ(hole([var("x"), var("x")])),
+          ]);
+        let text =
+          defensive_print(Exp.fresh(Asc(Exp.fresh(EmptyHole), ty)));
+        check(
+          option(string),
+          "reprinted",
+          Some(text),
+          defensive_reprint(text),
+        );
+      },
+    ),
+    /* Grout binds loosest, so a piece after another needs no parens, and
+       parens there would read back as an application of the piece before
+       it (`f(x + 1)`). */
+    test_case("Juxtaposed pieces read back as the same term", `Quick, () =>
+      List.iter(
+        ~f=
+          text => {
+            let term = Option.value_exn(Parser.to_term(text, ~root=Exp));
+            let printed = defensive_print(term);
+            check(
+              bool,
+              text ++ " reprinted as " ++ printed,
+              true,
+              Canonicalize.roundtrip_eq.exp(
+                term,
+                Option.value_exn(Parser.to_term(printed, ~root=Exp)),
+              ),
+            );
+          },
+        ["f x + 1", "let x y :: z = 1 in 2", "f fun x -> x", "f x y"],
+      )
+    ),
+    /* A hole as a module binder prints its pieces, not a bare `?`. */
+    test_case("A hole as a module binder reads back", `Quick, () =>
+      List.iter(
+        ["module B x = 1 in 2"],
+        ~f=text => {
+          let term = Option.value_exn(Typed.read(text));
+          check(bool, text, true, print_reads_back(term));
+        },
+      )
+    ),
+    test_case(
+      "An ascription in a hole keeps the next piece out of its type",
+      `Quick,
+      () => {
+        let piece = (text): Any.t =>
+          Exp(Option.value_exn(Typed.read(text)));
+        let hole =
+          Exp.fresh(
+            MultiHole([piece("x:[Bool]"), piece("[1, 2]")]): Exp.term,
+          );
+        check(bool, defensive_print(hole), true, print_reads_back(hole));
+        /* A piece whose last operand is the ascription ends in the type
+           too. */
+        List.iter(
+          ["():: x:[Bool]", "fun y -> x:[Bool]", "- x:[Bool]"],
+          ~f=first => {
+            let hole =
+              Exp.fresh(
+                MultiHole([piece(first), piece("[1, 2]")]): Exp.term,
+              );
+            check(
+              bool,
+              defensive_print(hole),
+              true,
+              print_reads_back(hole),
+            );
+          },
+        );
+      },
+    ),
+    /* A hole of one piece inside parens is already enclosed: parens of its
+       own would grow by a pair on each reprint. */
+    defensive_print_stable_test(
+      "An expression form in parens where a type goes",
+      "1 : (if a then b else c)",
+    ),
+    defensive_print_stable_test(
+      "An expression form in parens where a pattern goes",
+      "fun (if a then b else c) -> 1",
+    ),
+    /* An operator whose operand is still to be typed, or a token no sort
+       has a form for, doesn't change the sort of what follows it: the text
+       reads the same with the missing operand written as `?`. */
+    test_case(
+      "What follows a missing operand or an unknown token keeps its sort",
+      `Quick,
+      () => {
+        List.iter(
+          [
+            "fun (a !!! = _) -> 1",
+            "fun (a + = _) -> 1",
+            "fun (x :: = y) -> 1",
+            "theorem (_ !!! = _, _) = x in x",
+            "1 : !!! (poly\ny -> Int)",
+            "fun x : Int !!! Bool -> x",
+            "case x | A !!! B => 1 end",
+          ],
+          ~f=text =>
+          check(
+            bool,
+            text,
+            true,
+            print_reads_back(Option.value_exn(Typed.read(text))),
+          )
+        );
+        List.iter(
+          [
+            ("fun (a !!! = _) -> 1", "fun (a !!! ? = _) -> 1"),
+            ("fun (a + = _) -> 1", "fun (a + ? = _) -> 1"),
+            ("1 : !!! (poly y -> Int)", "1 : ? !!! (poly y -> Int)"),
+          ],
+          ~f=((implicit, written)) =>
+          check(
+            bool,
+            implicit ++ " reads as " ++ written,
+            true,
+            Canonicalize.roundtrip_eq.exp(
+              holes_as_text(Option.value_exn(Typed.read(implicit))),
+              holes_as_text(Option.value_exn(Typed.read(written))),
+            ),
+          )
+        );
+      },
+    ),
+    /* A `-` after an ascription's type subtracts, whatever follows it and
+       whether or not parens enclose it: read as the start of an `->` it
+       took a token no sort has a form for into the type, and a variable
+       only outside parens. */
+    test_case("A minus after an ascription's type subtracts", `Quick, () =>
+      List.iter(
+        [
+          "(1 : Int - o^o)",
+          "1 : Int - o^o",
+          "x\n... (_ :\nString - o^o)",
+          "(1 : Int - y)",
+          "1 : Int -",
+        ],
+        ~f=text => {
+          let term = Option.value_exn(Typed.read(text));
+          check(
+            bool,
+            "a subtraction from an ascription in " ++ text,
+            true,
+            {
+              let found = ref(false);
+              let _ =
+                Exp.map_term(
+                  ~f_exp=
+                    (continue, e) => {
+                      switch (e.term) {
+                      | BinOp(Int(Minus), {term: Asc(_), _}, _) =>
+                        found := true
+                      | _ => ()
+                      };
+                      continue(e);
+                    },
+                  term,
+                );
+              found^;
+            },
+          );
+          check(bool, text, true, print_reads_back(term));
+        },
+      )
+    ),
+    /* The carve-out has_split_piece makes. The stray `w` leaves `SInt`
+       outside the ascription's type; the hole joining the item and `SInt`
+       is split so that `x` still binds, and `SInt`, a type, is an item of
+       its own, which the print writes after a `;`, where it reads as the
+       constructor. */
+    test_case(
+      "Known gap: a type split out of a module item",
+      `Quick,
+      () => {
+        let items = (text: string): list(Mod.term) =>
+          switch (Option.value_exn(Typed.read(text)).term) {
+          | Module(items) => List.map(items, ~f=(item: Mod.t) => item.term)
+          | _ => []
+          };
+        let typed = "{ let x = 9 : w SInt }";
+        check(
+          bool,
+          "the type is an item of its own",
+          true,
+          switch (items(typed)) {
+          | [ModLet(_), ModExp({term: MultiHole([Typ(_)]), _})] => true
+          | _ => false
+          },
+        );
+        let printed = Option.value_exn(reprint(typed));
+        check(string, "its print", "{ let x = 9:w; SInt }", printed);
+        check(
+          bool,
+          "the print reads back with the type as an expression",
+          true,
+          switch (items(printed)) {
+          | [ModLet(_), ModExp({term: Constructor("SInt", _), _})] => true
+          | _ => false
+          },
+        );
+      },
+    ),
+    /* An operator the grammar doesn't know stays in the text whatever the
+       sorts of its operands (an expression hole before it and a type after
+       it, in `use !!! rec …`). */
+    test_case("An unknown operator keeps its token", `Quick, () =>
+      List.iter(
+        [
+          "use !!! rec y -> 7 Nat in ()",
+          "use !!! Int in ()",
+          "1 : !!! Int",
+          "1 : Int !!! Bool",
+          "x : y !!! 1",
+          "type a !!! b = Int in 1",
+          "1 : (poly ? !!! -> ())",
+        ],
+        ~f=text => {
+          check(
+            bool,
+            "the !!! survives in " ++ text,
+            true,
+            Option.value_map(
+              reprint(text),
+              ~default=false,
+              ~f=String.is_substring(~substring="!!!"),
+            ),
+          );
+          check(
+            bool,
+            text,
+            true,
+            print_reads_back(Option.value_exn(Typed.read(text))),
+          );
+        },
+      )
+    ),
+    /* Among a module's or a signature's items too, and in a module's name:
+       a hole made of an operator is one item, where one of juxtaposed
+       pieces is split into items (`{ let w x }` in a signature), which
+       read back as the pieces. */
+    test_case("An unknown operator among items keeps its token", `Quick, () => {
+      List.iter(
+        [
+          ("1 : { a !!! b; let x }", "a !!! b; let x"),
+          ("1 : { let a; !!! b }", "!!! b"),
+          ("1 : { a; b !!! c; d }", "a; b !!! c; d"),
+          ("1 : { truetype\n? =\nFloat; let x }", "? = Float"),
+          ("{ module M !!! N = 1 }", "M !!! N"),
+          ("{ module !!! N = 1 }", "!!! N"),
+          ("{ type t = Int !!! let b = 2 }", "Int !!! "),
+          ("1 : { let w x }", "let w; x"),
+          ("{ module B = w ? }", "module B = w; ?"),
+          ("{ let x = 1 ^w^ }", "let x = 1; ^w^"),
+          ("{ type !!! ^_^ = SInt\n? }", "!!! ^_^ = SInt; ?"),
+        ],
+        ~f=((text, kept)) => {
+          check(
+            bool,
+            kept ++ " survives in " ++ text,
+            true,
+            Option.value_map(
+              reprint(text),
+              ~default=false,
+              ~f=String.is_substring(~substring=kept),
+            ),
+          );
+          check(
+            bool,
+            text,
+            true,
+            print_reads_back(Option.value_exn(Typed.read(text))),
+          );
+        },
+      )
+    }),
+    /* An expression's form among a signature's items stays whole, with its
+       keyword, instead of leaving its operands behind as items. */
+    test_case(
+      "An expression's let among signature items keeps its keyword", `Quick, () =>
+      List.iter(
+        [
+          "type T = {\n let _; w\n let\ny;\n type x = Float\n} in 1",
+          "type T = { let ?; w type\nx = ?; let _ } in 1",
+        ],
+        ~f=text => {
+          let keywords = t =>
+            List.length(
+              String.substr_index_all(t, ~may_overlap=false, ~pattern="let "),
+            )
+            + List.length(
+                String.substr_index_all(
+                  t,
+                  ~may_overlap=false,
+                  ~pattern="type ",
+                ),
+              );
+          check(
+            option(int),
+            "keywords in the reprint of " ++ text,
+            Some(keywords(String.tr(text, ~target='\n', ~replacement=' '))),
+            Option.map(reprint(text), ~f=keywords),
+          );
+        },
+      )
+    ),
+    /* The pieces of a hole can group otherwise on a second read, spaced
+       otherwise: `rec  ?` as two pieces after `true`, which no type starts
+       with, and `rec ?` as a type's once the hole is in parens. */
+    test_case(
+      "A hole regrouped on its second read is spaced otherwise",
+      `Quick,
+      () => {
+        let term = Option.value_exn(Typed.read("1 : true(rec ? -> Int)"));
+        check(bool, "reads back", true, print_reads_back(term));
+        /* The difference print_reads_back lets by (single_spaced). Goes red
+           once the first print is the fixed point, and the allowance with
+           it. */
+        let first = defensive_print(term);
+        check(
+          bool,
+          "the first print has the grout's space: " ++ first,
+          true,
+          String.is_substring(first, ~substring="rec  ?"),
+        );
+        check(
+          option(bool),
+          "the reprint has one",
+          Some(false),
+          Option.map(
+            reprint(first),
+            ~f=String.is_substring(~substring="rec  ?"),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "A type pattern hole spaces its pieces evenly",
+      `Quick,
+      () => {
+        check(
+          option(string),
+          "reprint",
+          Some("type x  y  z = Int in 2"),
+          reprint("type x y z = Int in 2"),
+        );
+        let once = reprint("{ type ?    ^o^  Nat w ?:Bool");
+        check(bool, "a module item reads", true, Option.is_some(once));
+        check(
+          option(string),
+          "a module item reprints as itself",
+          once,
+          Option.bind(~f=reprint, once),
+        );
+      },
+    ),
+    test_case("A list in a type hole reprints as itself", `Quick, () =>
+      check(
+        option(string),
+        "reprint",
+        Some("x:(b || [1, 2])"),
+        reprint("x:(b || [1, 2])"),
+      )
+    ),
+    test_case(
+      "An unknown operator before a label's = stays between its operands",
+      `Quick,
+      () => {
+        let once = reprint("let (a w ? = _, b=1) = y in 2");
+        check(
+          bool,
+          Option.value(once, ~default="none"),
+          true,
+          Option.value_map(
+            once,
+            ~default=false,
+            ~f=String.is_substring(~substring="a w ?"),
+          ),
+        );
+        check(
+          option(string),
+          "a reprint holds still",
+          once,
+          Option.bind(~f=reprint, once),
+        );
+      },
+    ),
+    /* An operator no form has binds tightest when read, so an operand
+       that isn't one token takes parens. */
+    test_case(
+      "An unknown operator's operands",
+      `Quick,
+      () => {
+        let unparenthesized = (e: Exp.t): Exp.t =>
+          Exp.map_term(
+            ~f_exp=
+              (continue, e) =>
+                switch (e.term) {
+                | Parens(inner) => continue(inner)
+                | _ => continue(e)
+                },
+            ~f_pat=
+              (continue, p) =>
+                switch (p.term) {
+                | Parens(inner) => continue(inner)
+                | _ => continue(p)
+                },
+            ~f_typ=
+              (continue, t) =>
+                switch (t.term) {
+                | Parens(inner) => continue(inner)
+                | _ => continue(t)
+                },
+            e,
+          );
+        List.iter(
+          [
+            "(1 + x) !!! 2",
+            "1 !!! (x + 2)",
+            "(f(x)) !!! (y.a)",
+            "(- x) !!! 1",
+            /* a type's and a pattern's operands likewise */
+            "1 : (Int -> Bool) !!! Int",
+            "1 : Int !!! (Bool -> Int)",
+            "1 : ([Int] -> Bool) !!! (+ A + B)",
+            "let (x :: y) !!! z = 1 in 2",
+            "let z !!! (x :: y) = 1 in 2",
+            "fun (C(x) !!! (y : Int)) -> 1",
+          ],
+          ~f=text => {
+            let term = unparenthesized(Option.value_exn(Typed.read(text)));
+            check(bool, text, true, print_reads_back(term));
+          },
+        );
+        List.iter(
+          [
+            "1 + (x !!! 2)",
+            "x !!! y",
+            "(x !!! y)(z)",
+            "1 !!! - x",
+            "1 !!! ! y",
+          ],
+          ~f=text =>
+          check(option(string), text, Some(text), reprint(text))
+        );
+        /* A prefix operator on the right ends a type as it stands, and
+           wouldn't inside parens. */
+        check(
+          bool,
+          "(^_^:Int !!!; ! ^y)",
+          true,
+          print_reads_back(
+            Option.value_exn(Typed.read("(^_^:Int !!!; ! ^y)")),
+          ),
+        );
+      },
+    ),
+    /* A type hole joined by an operator is no constructor application. */
+    test_case("An unknown operator in a sum keeps its token", `Quick, () =>
+      List.iter(
+        ["type T = + A !!! (Int) + B in 1"],
+        ~f=text => {
+          check(
+            bool,
+            "the !!! survives in " ++ text,
+            true,
+            Option.value_map(
+              reprint(text),
+              ~default=false,
+              ~f=String.is_substring(~substring="!!!"),
+            ),
+          );
+          check(
+            bool,
+            text,
+            true,
+            print_reads_back(Option.value_exn(Typed.read(text))),
+          );
+        },
+      )
+    ),
+    /* `->` joins the hole at its own precedence, tighter than `+`. */
+    test_case("A hole joined by a known operator reads back", `Quick, () =>
+      List.iter(["w ? -> 1 + 2"], ~f=text =>
+        check(
+          bool,
+          text,
+          true,
+          print_reads_back(Option.value_exn(Typed.read(text))),
+        )
+      )
+    ),
+    /* An atomic value after `.` parses as a one-piece hole; it needs no
+       parens, or each reprint adds a pair. A projection stays as it is. */
+    test_case("An atomic value after a dot", `Quick, () =>
+      List.iter(["(). ()", {|"s" . "s"|}, "$_$ .A", "x. ($_$)"], ~f=text =>
+        check(option(string), text, Some(text), reprint(text))
+      )
+    ),
+    test_case(
+      "Known bug (#2856): a hole's piece opening with a paren reads as an argument",
+      `Quick,
+      () => {
+        let piece = (text): Any.t =>
+          Exp(Option.value_exn(Typed.read(text)));
+        let hole =
+          Exp.fresh(MultiHole([piece("w"), piece("(1, 2)")]): Exp.term);
+        check(
+          bool,
+          "the hole reads back",
+          false,
+          {
+            let text = defensive_print(hole);
+            Option.equal(String.equal, Some(text), reprint(text));
+          },
+        );
+      },
+    ),
+    /* A word after a type pattern's piece joins it as an operator the
+       grammar doesn't know, and prints back as one. */
+    test_case("A word joining a type pattern's pieces survives", `Quick, () =>
+      check(
+        bool,
+        "the w survives",
+        true,
+        Option.value_map(
+          reprint("{ type ? x Nat w }"),
+          ~default=false,
+          ~f=String.is_substring(~substring=" w "),
+        ),
+      )
+    ),
+    test_case(
+      "Known bug (#2856): a case rule in an unclosed paren", `Quick, () =>
+      check(
+        bool,
+        "the rule keeps its =>",
+        false,
+        Option.value_map(
+          reprint("case x ( | a => 1 end"),
+          ~default=false,
+          ~f=String.is_substring(~substring="=>"),
+        ),
+      )
+    ),
+    test_case(
+      "Parens don't grow around an unclosed paren in a type",
+      `Quick,
+      () => {
+        let once = reprint("fun o^o:(?)  (Bool)(debug(x in ^x) w ?");
+        check(
+          bool,
+          "a reprint holds still",
+          true,
+          Option.is_some(once)
+          && Option.equal(String.equal, once, Option.bind(~f=reprint, once)),
+        );
+      },
+    ),
+    test_case(
+      "Multihole pattern in a signature item",
+      `Quick,
+      () => {
+        let var = (x): Any.t => Pat(Pat.fresh(Var(x)));
+        let sig_let =
+          Sig.fresh(SigLet(Pat.fresh(MultiHole([var("x"), var("y")]))));
+        let text =
+          defensive_print(
+            Exp.fresh(
+              Asc(Exp.fresh(EmptyHole), Typ.fresh(Sig([sig_let]))),
+            ),
+          );
+        check(
+          option(string),
+          "reprinted",
+          Some(text),
+          defensive_reprint(text),
+        );
+      },
+    ),
+    QCheck_alcotest.to_alcotest(~speed_level=`Slow, arb_typed_invalid_forms),
+  ],
+);
+
+let tests = [valid_input_tests, invalid_input_tests];

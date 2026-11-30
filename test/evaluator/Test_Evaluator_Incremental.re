@@ -1788,6 +1788,93 @@ let test_list_annotation_edit = () => {
   );
 };
 
+/* Programs where incremental and fresh evaluation once disagreed, found by the incremental-evaluation property. */
+module Counterexamples = {
+  open Language;
+  open Test_Evaluator_Prelude;
+  open Alcotest;
+  open Test_Evaluator_Oracles;
+
+  /* #2457: editing the discarded literal must not leave `x` free in the stuck
+     residual. Fresh and incremental both close it over `x = ()`. */
+  let incremental_literal_edit_regression_test =
+    test_case(
+      "Incremental eval agrees with fresh eval on a stuck let after a literal edit (#2457)",
+      `Quick,
+      () =>
+      check_incremental_against_fresh_after_edit(
+        ~literal_index=0,
+        ~testable=testable_core_exp,
+        ~msg="#2457: incremental and fresh disagree on the stuck residual",
+        ~require_comparison=true,
+        parse_exp("{ let x = (); let _ = 4; let true = A }"),
+      )
+    );
+
+  /* #2462: a function reused from the cache comes back with its closure, so
+     the call goes on after a literal edit rather than sticking at
+     `(fun x -> ?)(1)`. */
+  let incremental_reused_function_regression_test =
+    test_case(
+      "Incremental eval agrees with fresh eval when a function is reused (#2462)",
+      `Quick,
+      () =>
+      check_incremental_against_fresh_after_edit(
+        ~literal_index=0,
+        ~testable=testable_core_exp,
+        ~msg="#2462: incremental and fresh disagree on a reused function",
+        ~require_comparison=true,
+        parse_exp("(let ? = a in fun x -> ?)(0)"),
+      )
+    );
+
+  /* ExplicitNonlabel under a module let, through the incremental evaluator. */
+  let repro_explicit_nonlabel_incremental =
+    test_case(
+      "ExplicitNonlabel incremental eval",
+      `Quick,
+      () => {
+        let uexp = parse_exp("(0, case ({ let _ = _ }) | _ => 0 end)");
+        let (info_map, elab) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), uexp);
+        let eval_info =
+          EvalInfo.of_info_map(
+            ~probe_all=CoreSettings.on.probe_all,
+            ~targets=Id.Map.empty,
+            info_map,
+          );
+        let _ = eval_limited(~eval_info, ~step_limit=10000, elab);
+        ();
+      },
+    );
+
+  let tests = [
+    repro_explicit_nonlabel_incremental,
+    incremental_literal_edit_regression_test,
+    incremental_reused_function_regression_test,
+    /* A cast pushed into a cons tail's `let`: passes since the survey's fixes
+       (seed 36); kept as a regression test. */
+    test_case(
+      "Incremental: a cast pushed into a let in a cons tail", `Quick, () =>
+      incremental_agrees(
+        ~literal_index=0,
+        "(0, proof_object 0 end:: (let `a` = y in ?))",
+      )
+    ),
+    /* Known bug: a cast pushed into a `let` keeps the `let`'s id, so the cache
+       serves the old cast after an edit changes only the cast's type. Pinned
+       with the disagreement; goes red once fixed (#2829 fixes it). */
+    test_case(
+      "Known bug: a cast pushed into a module-let is cached", `Quick, () =>
+      incremental_agrees(
+        ~testable=neg(testable_core_exp),
+        ~literal_index=0,
+        "(0, (module ? = _ in ()):proof_of 0 end)",
+      )
+    ),
+  ];
+};
+
 let tests = (
   "Evaluator.Incremental",
   [
@@ -1997,5 +2084,6 @@ let tests = (
       `Quick,
       test_builtin_call_reuses_after_unrelated_edit,
     ),
-  ],
+  ]
+  @ Counterexamples.tests,
 );
