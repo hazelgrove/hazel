@@ -18,8 +18,9 @@
    Evaluation has no effects, so running a call again is safe.
 
    Not yet: a setting in the app, and anything but the evaluator tests' sweep (Test_HazelJit_Agree) and Test_HazelJit
-   using it. A function's own probes, and the stepper's view of its calls, are the interpreter's no longer once it is
-   compiled: one call is one builtin step. A type error inside a compiled function is not looked for here. */
+   using it. The stepper's view of a function's calls is the interpreter's no longer once it is compiled: one call is one
+   builtin step. Probes still work if rewrite gets ~targets: the compiled call records their samples
+   and hands them to the interpreter. A type error inside a compiled function is not looked for here. */
 open Js_of_ocaml;
 module U = Js.Unsafe;
 
@@ -145,6 +146,8 @@ type entry = {
   checked_fn: ref(option(result(U.any, string))),
   /* (^ticket(769), step 2) a hole compiled in it: fn is checked already, and its answers may hold its holes */
   holes: bool,
+  /* The probes this function was compiled with */
+  targets: Sample.targets,
 };
 
 /* (^ticket(769)) Casts as the interpreter makes them, by its own cast step (Ascriptions), so that a hole, or a stuck
@@ -198,6 +201,7 @@ let checked_of = (entry: entry): result(U.any, string) =>
         HazelJit.compile_full(
           ~checked=true,
           ~holes=true,
+          ~targets=entry.targets,
           ~env=Builtins.env_init,
           entry.unit_,
         )
@@ -214,10 +218,94 @@ let checked_of = (entry: entry): result(U.any, string) =>
     r;
   };
 
+/* Run the compiled call while collecting probe samples. Returns the answer, the raw samples,
+   and how many steps they use. With no probes, it just runs the call. */
+let with_probes = (entry: entry, run: unit => U.any): (U.any, U.any, int) =>
+  if (Id.Map.is_empty(entry.targets)) {
+    (run(), U.inject(Js.null), 0);
+  } else {
+    let r = Lazy.force(HazelJitValue.runtime);
+    U.set(r, "probes", U.inject(Js.array([||])));
+    U.set(r, "cs", U.inject(Js.null));
+    U.set(r, "t", U.inject(0));
+    Stdlib.Fun.protect(
+      ~finally=() => U.set(r, "probes", U.inject(Js.null)),
+      () => {
+        let v = run();
+        (v, U.get(r, "probes"), HazelJitValue.int_of(U.get(r, "t")));
+      },
+    );
+  };
+
+/* Turn the raw JS samples into interpreter samples.
+   - Values are converted without type info, so a whole-number Float comes back as an Int.
+   - Each sample's call stack is placed on top of the interpreter's stack at the call.
+   - Functions in the variables are not converted (probes hide them anyway).
+   If anything fails to convert, this raises and the call falls back to the interpreter. */
+let samples_of =
+    (entry: entry, kept: U.any): list((CallStack.t, int) => Sample.t) =>
+  if (HazelJitValue.is_null(kept)) {
+    [];
+  } else {
+    let id_of = (v: U.any): Id.t =>
+      Option.value_exn(Id.of_string(Js.to_string(U.coerce(v))));
+    let back = (v: U.any): Exp.t =>
+      String.equal(HazelJitValue.typeof(v), "function")
+        ? Exp.fresh(BuiltinFun("%jit-opaque"))
+        : HazelJitValue.of_js(entry.ts, None, v);
+    let rec calls = (cs: U.any): CallStack.t =>
+      HazelJitValue.is_null(cs)
+        ? []
+        : [
+          CallStack.{
+            id: id_of(U.get(cs, "i")),
+            name: None,
+            fn_def_id: None,
+          },
+          ...calls(U.get(cs, "u")),
+        ];
+    List.map(
+      HazelJitValue.js_list(kept),
+      ~f=s => {
+        let at = U.get(s, _);
+        let id = id_of(at(0));
+        let (t0, t1) = (
+          HazelJitValue.int_of(at(1)),
+          HazelJitValue.int_of(at(2)),
+        );
+        let value = back(at(3));
+        let rec env = (vs: list(U.any)): Environment.t(Exp.t) =>
+          switch (vs) {
+          | [x, v, ...rest] =>
+            Environment.extend(
+              env(rest),
+              (Js.to_string(U.coerce(x)), back(v)),
+            )
+          | _ => Environment.empty
+          };
+        let env = env(HazelJitValue.js_list(at(4)));
+        let stack = calls(at(5));
+        let spec = Id.Map.find(id, entry.targets);
+        (call_stack: CallStack.t, step: int) =>
+          Sample.mk(
+            ~step_start=step + t0,
+            ~step_end=step + t1,
+            id,
+            value,
+            env,
+            stack @ call_stack,
+            spec,
+          );
+      },
+    );
+  };
+
 /* the compiled function applied: into JS, run, back by the declared result type; or the interpreter's own closure. (^ticket(769))
    An argument holding a hole crosses with the hole opaque, and runs the checked version. */
 let call = (entry: entry, arg: Exp.t): option(Exp.t) => {
   incr(calls);
+  /* Clear any samples left over from an earlier call */
+  Builtins.run_time_samples := ([], 0);
   HazelJitValue.opaque_begin();
   Stdlib.Fun.protect(~finally=HazelJitValue.opaque_end, () => {
     switch (HazelJitValue.to_js(arg)) {
@@ -241,21 +329,29 @@ let call = (entry: entry, arg: Exp.t): option(Exp.t) => {
         if (holes) {
           incr(hole_calls);
         };
-        switch (with_budget(() => U.fun_call(fn, [|js_arg|]))) {
+        switch (
+          with_probes(entry, () =>
+            with_budget(() => U.fun_call(fn, [|js_arg|]))
+          )
+        ) {
         | exception exn =>
           let m = HazelJitValue.message(exn);
           let why =
             String.length(m) > 40
               ? String.sub(m, ~pos=0, ~len=40) ++ "..." : m;
           fall_back("the compiled run stopped: " ++ why, entry, arg);
-        | v =>
+        | (v, kept, steps) =>
           HazelJitValue.holes_back := entry.holes;
-          switch (HazelJitValue.of_js(entry.ts, Some(entry.result), v)) {
+          switch (
+            HazelJitValue.of_js(entry.ts, Some(entry.result), v),
+            samples_of(entry, kept),
+          ) {
           | exception _ =>
             HazelJitValue.holes_back := false;
             fall_back("an answer that does not carry back", entry, arg);
-          | e =>
+          | (e, samples) =>
             HazelJitValue.holes_back := false;
+            Builtins.run_time_samples := (samples, steps);
             /* (^ticket(769)) an answer that may hold a hole, cast to the declared result type as the interpreter casts it */
             Some(holes || entry.holes ? cast_all(e, entry.result) : e);
           };
@@ -269,8 +365,9 @@ let made = ref(0);
 
 /* The program rewritten for mixed mode, and the names compiled. The candidates are the lets at its top, and the members
    of its modules (each module's own, seen with what is in scope there); the chain compiled for each is the ones
-   accepted before it, with the type aliases among them, ending in its name. */
-let rewrite = (program: Exp.t): Exp.t => {
+   accepted before it, with the type aliases among them, ending in its name. ~targets: the probes to
+   compile in, so compiled calls still record probe samples. */
+let rewrite = (~targets=Sample.no_targets, program: Exp.t): Exp.t => {
   compiled_names := [];
   not_compiled := [];
   Stdlib.Hashtbl.reset(Builtins.made_at_run_time);
@@ -284,7 +381,12 @@ let rewrite = (program: Exp.t): Exp.t => {
     | (Some(f), Some((param, result, fn_type)), true) =>
       let unit = Exp.fresh(Let(p, def, Exp.fresh(Var(f)))) |> unit_for;
       switch (
-        HazelJit.compile_full(~holes=true, ~env=Builtins.env_init, unit)
+        HazelJit.compile_full(
+          ~holes=true,
+          ~targets,
+          ~env=Builtins.env_init,
+          unit,
+        )
       ) {
       | exception (HazelJit.Unsupported(why)) =>
         not_compiled := [(f, why), ...not_compiled^];
@@ -312,6 +414,7 @@ let rewrite = (program: Exp.t): Exp.t => {
             /* (^ticket(769), step 2) a unit with a hole is compiled checked already (HazelJit.compile_full) */
             checked_fn: ref(c.holes ? Some(Ok(fn)) : None),
             holes: c.holes,
+            targets,
           };
           let compiled_name = "%jit:" ++ f ++ ":" ++ n;
           let keep_name = "%jit-keep:" ++ f ++ ":" ++ n;
