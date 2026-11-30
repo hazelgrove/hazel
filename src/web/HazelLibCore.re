@@ -204,8 +204,302 @@ let collect_aliases = (e: Exp.t): list((string, Typ.t)) => {
   List.rev(found^);
 };
 
-/* A Hazel value as a JS value. */
-let rec to_js = (v: Exp.t): Js.Unsafe.any =>
+/* (^ticket(915)) a type seen through its parentheses and the program's aliases (each name once, so a cycle ends) */
+let rec seen = (~aliases: list((string, Typ.t)), t: Typ.t): Typ.t =>
+  switch (Typ.term_of(t)) {
+  | Parens(t) => seen(~aliases, t)
+  | Var(name) when List.Assoc.mem(aliases, ~equal=String.equal, name) =>
+    seen(
+      ~aliases=List.filter(aliases, ~f=((n, _)) => !String.equal(n, name)),
+      List.Assoc.find_exn(aliases, ~equal=String.equal, name),
+    )
+  | _ => t
+  };
+/* (^ticket(915)) an action's type, the builtin Act */
+let is_act = (~aliases: list((string, Typ.t)), t: Typ.t): bool =>
+  switch (Typ.term_of(seen(~aliases, t))) {
+  | Var("Act")
+  | Named("Act", _) => true
+  | _ => false
+  };
+/* (trial/915-cells-fields) a record type's field, by its label; the record type T of Obj(T) */
+let field_type =
+    (~aliases: list((string, Typ.t)), t: Typ.t, l: string): option(Typ.t) => {
+  let ts =
+    switch (Typ.term_of(seen(~aliases, t))) {
+    | Prod(ts) => ts
+    | _ => [t]
+    };
+  List.find_map(ts, ~f=t =>
+    switch (Typ.match_tup_label(t)) {
+    | Some((l', t)) when String.equal(l, l') => Some(t)
+    | _ => None
+    }
+  );
+};
+let obj_type = (~aliases: list((string, Typ.t)), t: Typ.t): option(Typ.t) =>
+  switch (Typ.term_of(seen(~aliases, t))) {
+  | Named("Obj", [t]) => Some(t)
+  | _ => None
+  };
+/* a function type's parameter and result */
+let arrow_parts =
+    (~aliases: list((string, Typ.t)), t: Typ.t): option((Typ.t, Typ.t)) =>
+  switch (Typ.term_of(seen(~aliases, t))) {
+  | Arrow(a, b) => Some((a, b))
+  | _ => None
+  };
+
+/* (^ticket(915), trial/915-cells-interp) A page's typed arrays in interpreted code, with the meaning compiled code gives
+   them (where a page's Float32Array, Uint8Array or Int32Array crosses as itself, HazelLibCore.Direct's $TA). For one call
+   from a page (call): each array where the declared type has Floats32, Bytes or Ints32 is copied into the interpreter's
+   table (BuiltinsAct.arrays) and its handle (%arr:N) passed, one handle for an array passed twice; after the
+   interpreter has run (an action to its end, answer_of), each array gets the table's contents back, element by element
+   (a Float32Array's rounding is the table's already); then the handles are let go. */
+module PageArrays = {
+  /* (trial/915-cells-fields) and a page's object declared Obj(T) the same way, its fields copied into the table of
+     objects (BuiltinsAct.objects) and back: back, what copies the table's contents back into js */
+  type held = {
+    js: Js.Unsafe.any,
+    handle: int,
+    back: unit => unit,
+  };
+  /* the arrays the call in progress has taken, if one is */
+  let current: ref(option(ref(list(held)))) = ref(None);
+  let class_of = (k: BuiltinsAct.kind): string =>
+    switch (k) {
+    | BuiltinsAct.F32 => "Float32Array"
+    | BuiltinsAct.U8 => "Uint8Array"
+    | BuiltinsAct.I32 => "Int32Array"
+    };
+  let kind_of = (type_name: string): option(BuiltinsAct.kind) =>
+    switch (type_name) {
+    | "Floats32" => Some(BuiltinsAct.F32)
+    | "Bytes" => Some(BuiltinsAct.U8)
+    | "Ints32" => Some(BuiltinsAct.I32)
+    | _ => None
+    };
+  let instance = (j: Js.Unsafe.any, cls: string): bool =>
+    Js.to_bool(
+      Js.Unsafe.fun_call(
+        Js.Unsafe.js_expr(
+          "(function (v, c) { return v instanceof globalThis[c]; })",
+        ),
+        [|j, Js.Unsafe.inject(Js.string(cls))|],
+      ),
+    );
+  /* j a typed array of the kind the type names */
+  let fits = (type_name: string, j: Js.Unsafe.any): bool =>
+    switch (kind_of(type_name)) {
+    | Some(k) => instance(j, class_of(k))
+    | None => false
+    };
+  /* a typed array of one of the three kinds, as compiled code gives one back */
+  let is_typed = (j: Js.Unsafe.any): bool =>
+    List.exists([BuiltinsAct.F32, BuiltinsAct.U8, BuiltinsAct.I32], ~f=k =>
+      instance(j, class_of(k))
+    );
+  let length = (j: Js.Unsafe.any): int =>
+    int_of_float(Js.float_of_number(Js.Unsafe.get(j, "length")));
+  let handle_term = (h: int): Exp.t =>
+    /* the unknown type, as a page's constructor has (of_js): an ascription to Floats32 is then consistent and goes */
+    Exp.fresh(
+      Constructor(
+        BuiltinsAct.handle_prefix ++ string_of_int(h),
+        Some(Some(Typ.temp(Unknown(Internal)))),
+      ),
+    );
+  /* the page's array j, of the type named, as the interpreter's handle: a copy of it in the table, or the handle it has
+     already in this call */
+  let adopt = (type_name: string, j: Js.Unsafe.any): Exp.t => {
+    let held =
+      switch (current^) {
+      | Some(held) => held
+      /* (outside a call: in the table, and kept there) */
+      | None => ref([])
+      };
+    switch (List.find(held^, ~f=x => Js.Unsafe.equals(x.js, j))) {
+    | Some(x) => handle_term(x.handle)
+    | None =>
+      let k = Option.value_exn(kind_of(type_name));
+      let xs =
+        Array.init(length(j), ~f=i =>
+          Js.float_of_number(Js.Unsafe.get(j, i))
+        );
+      let (h, _) = BuiltinsAct.adopt(k, xs);
+      let back = () =>
+        switch (Stdlib.Hashtbl.find_opt(BuiltinsAct.arrays, h)) {
+        | Some((_, xs)) =>
+          let n = min(Array.length(xs), length(j));
+          for (i in 0 to n - 1) {
+            Js.Unsafe.set(j, i, Js.number_of_float(xs[i]));
+          };
+        | None => ()
+        };
+      held :=
+        [
+          {
+            js: j,
+            handle: h,
+            back,
+          },
+          ...held^,
+        ];
+      handle_term(h);
+    };
+  };
+  /* (trial/915-cells-fields) j a page's plain object: not null, an array, a typed array */
+  let plain_object = (j: Js.Unsafe.any): bool =>
+    Js.to_bool(
+      Js.Unsafe.fun_call(
+        Js.Unsafe.js_expr(
+          "(function (v) { return v !== null && typeof v === \"object\" && !Array.isArray(v) && !ArrayBuffer.isView(v); })",
+        ),
+        [|j|],
+      ),
+    );
+  let obj_handle_term = (h: int): Exp.t =>
+    Exp.fresh(
+      Constructor(
+        BuiltinsAct.obj_prefix ++ string_of_int(h),
+        Some(Some(Typ.temp(Unknown(Internal)))),
+      ),
+    );
+  /* (trial/915-cells-fields) the page's object j, declared Obj(T), as the interpreter's handle: its fields (read, j as a
+     record of type T) copied into the table, or the handle it has already in this call; back(h) writes the table's
+     fields back into j. Not a record as read: as read. */
+  let adopt_obj =
+      (j: Js.Unsafe.any, ~read: unit => Exp.t, ~back: (int, unit) => unit)
+      : Exp.t => {
+    let held =
+      switch (current^) {
+      | Some(held) => held
+      | None => ref([])
+      };
+    switch (List.find(held^, ~f=x => Js.Unsafe.equals(x.js, j))) {
+    | Some(x) => obj_handle_term(x.handle)
+    | None =>
+      let r = read();
+      switch (BuiltinsAct.record_fields(r)) {
+      | Some(fs) =>
+        let (h, _) = BuiltinsAct.adopt_obj(fs);
+        held :=
+          [
+            {
+              js: j,
+              handle: h,
+              back: back(h),
+            },
+            ...held^,
+          ];
+        obj_handle_term(h);
+      | None => r
+      };
+    };
+  };
+  let handle_of_name = (name: string): option(int) =>
+    List.find_map(
+      [BuiltinsAct.handle_prefix, BuiltinsAct.obj_prefix], ~f=prefix =>
+      Option.bind(String.chop_prefix(name, ~prefix), ~f=Int.of_string_opt)
+    );
+  let held_js = (h: int): option(Js.Unsafe.any) =>
+    Option.bind(current^, ~f=held => List.find(held^, ~f=x => x.handle == h))
+    |> Option.map(~f=x => x.js);
+  /* a handle as a page's array: in a call, one the page gave is its own (after copy_back); any other a new typed array
+     with the table's contents */
+  let out = (h: int): option(Js.Unsafe.any) =>
+    switch (held_js(h)) {
+    | Some(js) => Some(js)
+    | None =>
+      switch (Stdlib.Hashtbl.find_opt(BuiltinsAct.arrays, h)) {
+      | Some((k, xs)) =>
+        let a =
+          Js.Unsafe.new_obj(
+            Js.Unsafe.get(Js.Unsafe.global, class_of(k)),
+            [|
+              Js.Unsafe.inject(
+                Js.number_of_float(float_of_int(Array.length(xs))),
+              ),
+            |],
+          );
+        Array.iteri(xs, ~f=(i, x) =>
+          Js.Unsafe.set(a, i, Js.number_of_float(x))
+        );
+        Some(a);
+      | None => None
+      }
+    };
+  /* the interpreter's contents back into the page's arrays (and objects) */
+  let copy_back = (): unit =>
+    switch (current^) {
+    | Some(held) => List.iter(held^, ~f=x => x.back())
+    | None => ()
+    };
+  /* f(), one call from a page: the arrays it takes are let go after. (^ticket(915), trial/915-cells-holes) The call is
+     one transaction (BuiltinsAct.transaction): if a run of an action in it stops (at a hole), every element it wrote is
+     put back, the page's arrays get back what they had (answer_of), and the arrays the program keeps are as they were,
+     so the program run again with the hole filled, on the same page state, answers as the complete program does */
+  let call = (f: unit => 'a): 'a => {
+    let outer = current^;
+    let held = ref([]);
+    current := Some(held);
+    let finish = () => {
+      List.iter(
+        held^,
+        ~f=x => {
+          Stdlib.Hashtbl.remove(BuiltinsAct.arrays, x.handle);
+          Stdlib.Hashtbl.remove(BuiltinsAct.objects, x.handle);
+        },
+      );
+      current := outer;
+    };
+    switch (BuiltinsAct.transaction(f)) {
+    | v =>
+      finish();
+      v;
+    | exception e =>
+      finish();
+      raise(e);
+    };
+  };
+  /* a call's argument as compiled code's value (the old way, jit_function's slow): a handle the page's own array
+     (HazelJitValue.page_array), so compiled code writes it in place */
+  let to_compiled = (arg: Exp.t): Js.Unsafe.any => {
+    let outer = HazelJitValue.page_array^;
+    HazelJitValue.page_array :=
+      Some(name => Option.bind(handle_of_name(name), ~f=held_js));
+    switch (HazelJitValue.to_js(arg)) {
+    | v =>
+      HazelJitValue.page_array := outer;
+      v;
+    | exception e =>
+      HazelJitValue.page_array := outer;
+      raise(e);
+    };
+  };
+};
+
+/* A Hazel value as a JS value. ty: its type, where the statics give one (a program's value), so that a function in it
+   has its declared parameter and result (function_of). */
+let rec to_js = (~ty: option(Typ.t)=?, v: Exp.t): Js.Unsafe.any => {
+  let aliases = program_aliases^;
+  /* (^ticket(915)) a component's type, by its label, where ty is a labeled tuple's */
+  let field_ty = (l: string): option(Typ.t) =>
+    switch (Option.map(ty, ~f=seen(~aliases))) {
+    | None => None
+    | Some(t) =>
+      let ts =
+        switch (Typ.term_of(t)) {
+        | Prod(ts) => ts
+        | _ => [t]
+        };
+      List.find_map(ts, ~f=t =>
+        switch (Typ.match_tup_label(t)) {
+        | Some((l', t)) when String.equal(l, l') => Some(t)
+        | _ => None
+        }
+      );
+    };
   switch (v.term) {
   | Atom(Int(b))
   | Atom(Nat(b)) => number_of_bigint(b)
@@ -213,46 +507,124 @@ let rec to_js = (v: Exp.t): Js.Unsafe.any =>
   | Atom(Float(f)) => Js.Unsafe.inject(Js.number_of_float(f))
   | Atom(Bool(b)) => Js.Unsafe.inject(Js.bool(b))
   | Atom(String(s)) => js_string(s)
-  | ListLit(xs) => js_array(List.map(xs, ~f=to_js))
+  | ListLit(xs) =>
+    let el =
+      Option.bind(ty, ~f=t =>
+        switch (Typ.term_of(seen(~aliases, t))) {
+        | List(t) => Some(t)
+        | _ => None
+        }
+      );
+    js_array(List.map(xs, ~f=x => to_js(~ty=?el, x)));
   | Tuple([]) => Js.Unsafe.inject(Js.null)
   | Tuple(xs) =>
     let labeled =
       List.filter_map(xs, ~f=(x: Exp.t) =>
         switch (x.term) {
-        | TupLabel({term: Label(l), _}, v) => Some((l, to_js(v)))
+        | TupLabel({term: Label(l), _}, v) =>
+          Some((l, to_js(~ty=?field_ty(l), v)))
         | _ => None
         }
       );
     List.length(labeled) == List.length(xs)
-      ? js_object(labeled) : js_array(List.map(xs, ~f=to_js));
+      ? js_object(labeled)
+      : js_array(
+          switch (Option.bind(ty, ~f=prod_components(~aliases))) {
+          | Some(ts) when List.length(ts) == List.length(xs) =>
+            List.map2_exn(ts, xs, ~f=(t, x) => to_js(~ty=t, x))
+          | _ => List.map(xs, ~f=x => to_js(x))
+          },
+        );
   /* a labeled tuple of one field */
-  | TupLabel({term: Label(l), _}, x) => js_object([(l, to_js(x))])
+  | TupLabel({term: Label(l), _}, x) =>
+    js_object([(l, to_js(~ty=?field_ty(l), x))])
+  /* (^ticket(915)) an array the interpreter holds by a handle: a page's own, in the call that gave it; any other, a
+     new typed array with its contents */
+  | Constructor(_)
+  | Asc(_) when Option.is_some(BuiltinsAct.handle_of(v)) =>
+    switch (Option.bind(BuiltinsAct.handle_of(v), ~f=PageArrays.out)) {
+    | Some(a) => a
+    | None => js_object([("hazel", js_string(DHExp.show(v)))])
+    }
+  /* (trial/915-cells-fields) an object the interpreter holds by a handle: a page's own, in the call that gave it; any
+     other, a new object with its fields, each by its type in Obj(T) */
+  | Constructor(_)
+  | Asc(_) when Option.is_some(BuiltinsAct.obj_handle_of(v)) =>
+    let h = Option.value_exn(BuiltinsAct.obj_handle_of(v));
+    switch (
+      PageArrays.held_js(h),
+      Stdlib.Hashtbl.find_opt(BuiltinsAct.objects, h),
+    ) {
+    | (Some(js), _) => js
+    | (None, Some(fs)) =>
+      let rt = Option.bind(ty, ~f=obj_type(~aliases));
+      js_object(
+        List.map(Array.to_list(fs), ~f=((l, x)) =>
+          (
+            l,
+            to_js(
+              ~ty=?Option.bind(rt, ~f=t => field_type(~aliases, t, l)),
+              x,
+            ),
+          )
+        ),
+      );
+    | (None, None) => js_object([("hazel", js_string(DHExp.show(v)))])
+    };
   | Constructor(name, _) => js_object([("tag", js_string(name))])
   | Ap(_, {term: Constructor(name, _), _}, arg) =>
     js_object([("tag", js_string(name)), ("value", to_js(arg))])
-  | Parens(e) => to_js(e)
+  | Parens(e) => to_js(~ty?, e)
   | Fun(_)
   | FixF(_)
   | Closure(_)
-  | BuiltinFun(_) => function_of(v)
+  | BuiltinFun(_) => function_of(~ty?, v)
   | _ => js_object([("hazel", js_string(DHExp.show(v)))])
-  }
+  };
+}
 /* A Hazel function as a JS function: its arguments, one or a tuple of
-   several, go to Hazel, and its result comes back as a JS value. */
-and function_of = (f: Exp.t): Js.Unsafe.any => {
-  let param = param_type(f);
+   several, go to Hazel, and its result comes back as a JS value. ty: its
+   declared type, if known, for its parameter where the function's own
+   term has none, and for its result (answer_of) */
+and function_of = (~ty: option(Typ.t)=?, f: Exp.t): Js.Unsafe.any => {
   let aliases = program_aliases^;
+  let declared = Option.bind(ty, ~f=arrow_parts(~aliases));
+  let param =
+    switch (param_type(f)) {
+    | Some(t) => Some(t)
+    | None => Option.map(declared, ~f=fst)
+    };
+  let result = Option.map(declared, ~f=snd);
   Js.Unsafe.inject(
     Js.Unsafe.callback_with_arguments(args =>
-      to_js(
-        evaluate(
-          Exp.fresh(
-            Ap(Operators.Forward, f, arg_of_js(~aliases, param, args)),
+      PageArrays.call(() =>
+        answer_of(
+          ~aliases,
+          ~result,
+          evaluate(
+            Exp.fresh(
+              Ap(Operators.Forward, f, arg_of_js(~aliases, param, args)),
+            ),
           ),
-        ),
+        )
       )
     ),
   );
+}
+/* (^ticket(915)) an interpreted call's value as a page's answer: an action (the declared result Act) run to its end
+   first, by run_act, as compiled code's converters run one ($ACT); then the page's arrays the call took get the
+   interpreter's contents back (PageArrays.copy_back), whatever the result's type, as compiled code writes them in
+   place; (trial/915-cells-holes) what they had before the call, if a run in it stopped */
+and answer_of =
+    (~aliases: list((string, Typ.t)), ~result: option(Typ.t), v: Exp.t)
+    : Js.Unsafe.any => {
+  let act = Option.exists(result, ~f=is_act(~aliases));
+  let v = act ? evaluate(BuiltinsAct.run(v)) : v;
+  /* (^ticket(915), trial/915-cells-holes) a run stopped in this call: the call's writes put back first, so the page's
+     arrays get what they had */
+  BuiltinsAct.undo_if_stopped();
+  PageArrays.copy_back();
+  act ? to_js(v) : to_js(~ty=?result, v);
 }
 /* (^ticket(736)) A JS call's arguments as one Hazel argument, read by the
    type the function declares, if any: one argument by the whole type,
@@ -388,6 +760,32 @@ and of_js_at =
     }
   | Var(name) when List.Assoc.mem(recs, ~equal=String.equal, name) =>
     at(List.Assoc.find_exn(recs, ~equal=String.equal, name), j)
+  /* (^ticket(915)) a page's typed array of the kind declared: copied into the interpreter's table, its handle the value
+     (PageArrays); of another kind, or not one, read as before */
+  | Var(("Floats32" | "Bytes" | "Ints32") as name)
+      when PageArrays.fits(name, j) =>
+    PageArrays.adopt(name, j)
+  /* (trial/915-cells-fields) a page's object declared Obj(T): read as a record of T, copied into the interpreter's
+     table of objects, its handle the value; after the call, each field written back to it by its type (PageArrays) */
+  | Named("Obj", [t]) when PageArrays.plain_object(j) =>
+    let aliases = program_aliases^;
+    PageArrays.adopt_obj(
+      j,
+      ~read=() => at(t, j),
+      ~back=
+        (h, ()) =>
+          switch (Stdlib.Hashtbl.find_opt(BuiltinsAct.objects, h)) {
+          | Some(fs) =>
+            Array.iter(fs, ~f=((l, x)) =>
+              Js.Unsafe.set(
+                j,
+                Js.string(l),
+                to_js(~ty=?field_type(~aliases, t, l), x),
+              )
+            )
+          | None => ()
+          },
+    );
   | Atom(Float) when String.equal(kind, "number") =>
     Exp.fresh(Atom(Float(number())))
   | Atom(Int) when whole() =>
@@ -501,11 +899,12 @@ let run = (text: string): Js.Unsafe.any =>
       ("value", Js.Unsafe.inject(Js.undefined)),
     ])
   | Some(term) =>
-    let (errs, elab) = analyze_term(term);
+    let (map, elab) = Statics.mk(CoreSettings.on, ctx(), term);
     program_aliases := collect_aliases(term);
     js_object([
-      ("errors", errors_js(errs)),
-      ("value", to_js(evaluate(elab))),
+      ("errors", errors_js(ErrorPrint.all(map))),
+      /* (^ticket(915)) by the program's type: a function's declared result, an action run (answer_of) */
+      ("value", to_js(~ty=?program_type(map, term), evaluate(elab))),
     ]);
   };
 
@@ -681,7 +1080,8 @@ let run_program = (spec: Js.Unsafe.any): Js.Unsafe.any => {
   let t0 = now();
   let a = analyze_program_spec(program_spec_of_js(spec));
   program_aliases := a.aliases;
-  let value = to_js(evaluate(a.elab));
+  /* (^ticket(915)) by the program's type: a function's declared result, an action run (answer_of) */
+  let value = to_js(~ty=?a.ty, evaluate(a.elab));
   js_object(program_fields(a, ~ms=now() -. t0) @ [("value", value)]);
 };
 
@@ -897,6 +1297,25 @@ module Direct = {
         "rec " ++ name ++ "." ++ tkey([(name, name), ...recs], body)
       | _ => raise(No)
       }
+    /* (^ticket(915)) a page's typed array */
+    | Var(("Floats32" | "Bytes" | "Ints32") as name)
+        when !List.Assoc.mem(recs, ~equal=String.equal, name) =>
+      "%" ++ name
+    /* (^ticket(915), trial/915-cells-types) Cell(T), Act(T): a ? parameter keyed as ? */
+    | Named(name, ts) =>
+      "%"
+      ++ name
+      ++ "("
+      ++ String.concat(
+           ~sep=",",
+           List.map(ts, ~f=(t: Typ.t) =>
+             switch (Typ.term_of(t)) {
+             | Unknown(_) => "?"
+             | _ => tkey(recs, t)
+             }
+           ),
+         )
+      ++ ")"
     | Var(name) =>
       List.Assoc.mem(recs, ~equal=String.equal, name)
         ? "'" ++ name : "alias " ++ name
@@ -945,7 +1364,18 @@ module Direct = {
     switch (Typ.term_of(t)) {
     | Parens(t) => atom_type(t)
     | Atom(Int | Nat | SInt | Float | Bool | String) => true
+    /* (^ticket(915)) a page's typed array crosses as itself; (trial/915-cells-fields) and an object, Obj(T) */
+    | Var("Floats32" | "Bytes" | "Ints32")
+    | Named("Obj", _) => true
     | _ => false
+    };
+  /* (^ticket(915)) the JS class of a page's typed array, by its Hazel type's name */
+  let typed_array = (name: string): option(string) =>
+    switch (name) {
+    | "Floats32" => Some("Float32Array")
+    | "Bytes" => Some("Uint8Array")
+    | "Ints32" => Some("Int32Array")
+    | _ => None
     };
   let rec int_type = (t: Typ.t): bool =>
     switch (Typ.term_of(t)) {
@@ -1103,9 +1533,16 @@ module Direct = {
         switch (Stdlib.Hashtbl.find_opt(st.ts.aliases, name)) {
         | Some(t) =>
           named(st, "in alias " ++ name, x, v => inn(st, recs, t, v))
-        | None => raise(No)
+        /* (^ticket(915)) a page's typed array, as itself, its class checked */
+        | None =>
+          switch (typed_array(name)) {
+          | Some(cls) => "$TA(" ++ x ++ ", " ++ cls ++ ")"
+          | None => raise(No)
+          }
         }
       }
+    /* (trial/915-cells-fields) a page's object declared Obj(T), as itself: compiled code writes its fields in place */
+    | Named("Obj", _) => "$OBJ(" ++ x ++ ")"
     | _ => raise(No)
     };
   /* compiled code's value y as a page's, of type t */
@@ -1281,9 +1718,22 @@ module Direct = {
         switch (Stdlib.Hashtbl.find_opt(st.ts.aliases, name)) {
         | Some(t) =>
           named(st, "out alias " ++ name, y, v => out(st, recs, t, v))
-        | None => raise(No)
+        /* (^ticket(915)) a typed array as itself */
+        | None =>
+          switch (typed_array(name)) {
+          | Some(cls) => "$TA(" ++ y ++ ", " ++ cls ++ ")"
+          | None => raise(No)
+          }
         }
       }
+    /* (^ticket(915), trial/915-cells-types) an action, done: its answer converted by T, or as it is for Act(?) */
+    | Named("Act", [a]) =>
+      switch (Typ.term_of(a)) {
+      | Unknown(_) => "$ACT(" ++ y ++ ")"
+      | _ => out(st, recs, a, "$ACT(" ++ y ++ ")")
+      }
+    /* (trial/915-cells-fields) an object, as itself */
+    | Named("Obj", _) => "$OBJ(" ++ y ++ ")"
     | _ => raise(No)
     };
   let helpers = {|
@@ -1297,6 +1747,11 @@ module Direct = {
   const $oI = v => typeof v === "number" ? v : typeof v === "bigint" ? Number(v) : fail();
   const $Uin = v => v == null || (Array.isArray(v) && v.length === 0) ? [] : fail();
   const $Uout = v => Array.isArray(v) && v.length === 0 ? null : fail();
+  /* (^ticket(915)) a page's typed array crosses as itself; an action coming out is done, its answer given as it is */
+  const $TA = (v, C) => v instanceof C ? v : fail();
+  const $ACT = v => typeof v === "function" ? v() : fail();
+  /* (trial/915-cells-fields) a page's object, Obj(T), crosses as itself */
+  const $OBJ = v => v !== null && typeof v === "object" && !Array.isArray(v) && !ArrayBuffer.isView(v) ? v : fail();
   /* (^ticket(681), from Gnome world's port, ^report(64) #fresh) the elements the lists crossing have held so far, so that the
      memo below links a page's object only for a conversion big enough to be worth it: a page that makes its data fresh each
      call (a game's step) paid more to link small lists than to convert them (a bunny's step: 1.8 us to cross, 0.23 us of it
@@ -1442,6 +1897,14 @@ let rec of_jit =
       ty,
       v,
     );
+  } else if (PageArrays.is_typed(v)) {
+    /* (^ticket(915)) a typed array as itself, as the converters give one ($TA) */
+    v;
+  } else if (Option.is_some(
+               Option.bind(ty, ~f=obj_type(~aliases=program_aliases^)),
+             )) {
+    /* (trial/915-cells-fields) an object as itself, as the converters give one ($OBJ) */
+    v;
   } else {
     to_js(HazelJitValue.of_js(ts, ty, v));
   }
@@ -1575,36 +2038,54 @@ and jit_function =
     | Some((_, b)) => Some(b)
     | None => Option.bind(term, ~f=result_type)
     };
-  /* the old way: through Hazel's values, and to the interpreter if the compiled code stops */
+  /* the old way: through Hazel's values, and to the interpreter if the compiled code stops. (^ticket(915)) A page's
+     typed arrays the call takes are held by handles for the interpreter (PageArrays), while compiled code is given the
+     page's own; an action the call answers (a declared result Act) is run, compiled code's as $ACT runs it, the
+     interpreter's by run_act (answer_of) */
   let aliases = program_aliases^;
+  let act = Option.exists(result, ~f=is_act(~aliases));
   let slow =
-    Js.Unsafe.callback_with_arguments(args => {
-      let arg = arg_of_js(~aliases, param, args);
-      switch (
-        of_jit(
-          ts,
-          result,
-          Js.Unsafe.fun_call(f, [|HazelJitValue.to_js(arg)|]),
-        )
-      ) {
-      | v => v
-      | exception _ when Option.is_some(interp) =>
-        let g = Lazy.force(Option.value_exn(interp));
-        to_js(evaluate(Exp.fresh(Ap(Operators.Forward, g, arg))));
-      | exception stopped =>
-        switch (HazelJitValue.of_js(ts, None, f)) {
-        | g => to_js(evaluate(Exp.fresh(Ap(Operators.Forward, g, arg))))
-        | exception not_made =>
-          failwith(
-            "hazel-jit: the compiled call stopped ("
-            ++ HazelJitValue.message(stopped)
-            ++ "), and the interpreter could not be given its function ("
-            ++ HazelJitValue.message(not_made)
-            ++ ")",
-          )
-        }
-      };
-    });
+    Js.Unsafe.callback_with_arguments(args =>
+      PageArrays.call(() => {
+        let arg = arg_of_js(~aliases, param, args);
+        let interpreted = (g: Exp.t) =>
+          answer_of(
+            ~aliases,
+            ~result,
+            evaluate(Exp.fresh(Ap(Operators.Forward, g, arg))),
+          );
+        switch (
+          {
+            let r = Js.Unsafe.fun_call(f, [|PageArrays.to_compiled(arg)|]);
+            act
+              ? of_jit(
+                  ts,
+                  None,
+                  String.equal(HazelJitValue.typeof(r), "function")
+                    ? Js.Unsafe.fun_call(r, [||])
+                    : failwith("hazel-jit: an action that is not one"),
+                )
+              : of_jit(ts, result, r);
+          }
+        ) {
+        | v => v
+        | exception _ when Option.is_some(interp) =>
+          interpreted(Lazy.force(Option.value_exn(interp)))
+        | exception stopped =>
+          switch (HazelJitValue.of_js(ts, None, f)) {
+          | g => interpreted(g)
+          | exception not_made =>
+            failwith(
+              "hazel-jit: the compiled call stopped ("
+              ++ HazelJitValue.message(stopped)
+              ++ "), and the interpreter could not be given its function ("
+              ++ HazelJitValue.message(not_made)
+              ++ ")",
+            )
+          }
+        };
+      })
+    );
   /* (^report(54)) the converters by type, where the types say enough; the old way for any call they cannot take */
   switch (Direct.source(ts, param, result)) {
   | Some(src) =>
@@ -1645,7 +2126,7 @@ let jit_value =
   let interpreted = why => [
     ("compiled", Js.Unsafe.inject(Js.bool(false))),
     ("reason", js_string(why)),
-    ("value", to_js(Lazy.force(interp))),
+    ("value", to_js(~ty?, Lazy.force(interp))),
   ];
   switch (c) {
   | Error(why) => interpreted(why)
