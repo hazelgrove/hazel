@@ -200,6 +200,16 @@ let rec remold = (~shape=Nib.Shape.concave(), seg: t, s: Sort.t) =>
    and the regrout after this remold removes it. */
 and remold_operand =
     (sort: Sort.t, shape: Nib.Shape.t, t: Tile.t, rest: t): option(Tile.t) => {
+  let as_label =
+    labels_operand(shape, rest) ? remold_tile(Label, shape, t) : None;
+  switch (as_label) {
+  | Some(_) => as_label
+  | None => remold_tile(sort, shape, t)
+  };
+}
+/* Whether an operand with `shape` to its left and `rest` to its right is a
+   tuple label: a labeled-tuple `=` follows and takes it */
+and labels_operand = (shape: Nib.Shape.t, rest: t): bool => {
   let rec precedes_tuple_label_eq =
     fun
     | [Piece.Secondary(_) | Piece.Grout(_), ...tl] =>
@@ -207,20 +217,34 @@ and remold_operand =
     | [Piece.Tile(t), ..._] => Tile.has_label_of(t, TupleLabeled)
     | [Piece.Projector(_), ..._]
     | [] => false;
-  let eq_takes_operand =
-    switch (shape) {
-    | Concave(left) =>
-      Precedence.right_takes_operand(~left, ~right=Precedence.lab)
-    | Convex => false
-    };
-  let as_label =
-    eq_takes_operand && precedes_tuple_label_eq(rest)
-      ? remold_tile(Label, shape, t) : None;
-  switch (as_label) {
-  | Some(_) => as_label
-  | None => remold_tile(sort, shape, t)
+  switch (shape) {
+  | Concave(left) =>
+    Precedence.right_takes_operand(~left, ~right=Precedence.lab)
+    && precedes_tuple_label_eq(rest)
+  | Convex => false
   };
 }
+/* Whether a Label-molded tile in `seg` has lost what made it a label: a
+   `.` before it or a labeled-tuple `=` after it, as when typing `>` turns
+   the `=` of `| A =` into the rule's `=>`. `left` is the nib of the tile
+   before, as remolding sees it. */
+and has_stale_label = (~left: option(Nib.t)=None, seg: t): bool =>
+  switch (seg) {
+  | [] => false
+  | [Secondary(_) | Grout(_), ...tl] => has_stale_label(~left, tl)
+  | [Projector(_), ...tl] => has_stale_label(tl)
+  | [Tile(t), ...tl] =>
+    let stale =
+      Tile.mold(t).out == Label
+      && (
+        switch (left) {
+        | Some({sort: Label, shape: Concave(_)}) => false
+        | Some({shape, _}) => !labels_operand(shape, tl)
+        | None => !labels_operand(Nib.Shape.concave(), tl)
+        }
+      );
+    stale || has_stale_label(~left=Some(snd(Tile.nibs(t))), tl);
+  }
 /* A label is a single operand: mold the first piece as a Label and hand
    back the rest. */
 and remold_label_uni = (shape, seg: t): (t, Nib.Shape.t, t) =>
@@ -265,18 +289,13 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
     };
   let remolded_mold = Tile.mold(remolded);
   let orig_mold = Tile.mold(t);
-  /* A Label mold depends on the `=` or `.` beside it, which an edit can
-     absorb into another form (`=` into a rule's `=>`) without changing
-     this child's sort, so a child holding one is always remolded. */
-  let has_label_tile =
-    List.exists(
-      ~f=
-        fun
-        | Piece.Tile(t) => Tile.mold(t).out == Sort.Label
-        | Secondary(_)
-        | Grout(_)
-        | Projector(_) => false,
-    );
+  /* An edit can absorb a labeled-tuple `=` into a shard (`| A =` into
+     `| A =>`, `let x =`) without changing the sort of the child before it,
+     leaving a label there stale. Only a shard spelled with a leading `=`
+     can have been one, and the child before it is a binder, so this looks
+     into few, small children rather than every child on every edit. */
+  let may_hold_stale_label = (r: int) =>
+    String.is_prefix(List.nth_exn(Tile.label(remolded), r), ~prefix="=");
   let children =
     List.fold_right(
       ~f=
@@ -287,7 +306,8 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
                 && (
                   List.nth_exn(remolded_mold.in_, l)
                   != List.nth_exn(orig_mold.in_, l)
-                  || has_label_tile(child)
+                  || may_hold_stale_label(r)
+                  && has_stale_label(child)
                 )) {
               remold(child, List.nth_exn(remolded_mold.in_, l));
             } else {
