@@ -304,7 +304,7 @@ module Update = {
                 ~settings,
                 ~program,
                 ~checking,
-                StepperRows.chain(~proof_map, proof),
+                StepperRows.chain(~proof_map, ~blocks=stepper.blocks, proof),
                 stepper,
               );
             (
