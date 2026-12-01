@@ -1269,10 +1269,11 @@ let leading_witness_roundtrip_tests = [
       let result =
         CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
       let masks = CanonicalCompletion.masks_of_records(result.shard_records);
-      let term =
-        MakeTerm.go_impl(~masks, result.completed_seg).term
-        |> Language.SyntaxTerm.Exp.inject;
-      let seg2 = Test_ExpToSegment.exp_to_segment_roundtrip(term);
+      let term = MakeTerm.go_impl(~masks, result.completed_seg).term;
+      let seg2 =
+        Test_ExpToSegment.exp_to_segment_roundtrip(
+          Language.SyntaxTerm.Exp.inject(term),
+        );
       check(string_testable, "buffer", "typ~ T = Int in 2", print_seg(seg));
       check(
         string_testable,
@@ -1437,9 +1438,7 @@ let ordering_tests = [
    Editor.calculate's exact call. */
 let probe_tydi = (acts: list(Action.t)): string => {
   let z = Test_Editing.perform(Zipper.init(), acts);
-  let term =
-    MakeTerm.from_zip_for_sem(z, ~root=Exp).term
-    |> Language.SyntaxTerm.Exp.inject;
+  let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
   let statics =
     CachedStatics.init_from_term(
       ~settings=Test_Editing.default_settings,

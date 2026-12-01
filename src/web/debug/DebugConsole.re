@@ -15,7 +15,7 @@ let print =
   switch (key) {
   | "F1" => zipper |> Zipper.show |> print
   | "F2" => zipper |> Zipper.unselect_and_zip |> Segment.show |> print
-  | "F3" => term |> Language.Exp.show |> print
+  | "F3" => term |> Language.SyntaxTerm.Exp.show |> print
   | "F4" => map |> Language.Statics.Map.show |> print
   | "F5" when settings.core.dynamics =>
     let env_init = Language.Builtins.env_init;

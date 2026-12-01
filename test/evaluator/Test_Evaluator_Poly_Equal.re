@@ -91,7 +91,7 @@ let tests = (
         evaluation_test(
           "Indet Variables in sum constructors",
           ~ignore_constructor_types=true,
-          parse_exp("C(x) == C(x)"),
+          Language.SyntaxTerm.Exp.inject(parse_exp("C(x) == C(x)")),
           elaborate(parse_exp("type T = +C(Int) in C(x) == C(x)")),
         );
       },

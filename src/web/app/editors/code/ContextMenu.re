@@ -263,7 +263,8 @@ module Projectors = {
         MakeTerm.for_projection(Piece.unparenthesize(syntax))
       | _ =>
         let* info = Indicated.ci_of(z, info_map);
-        Language.Info.any_of(info);
+        Language.Info.any_of(info)
+        |> Option.map(~f=Language.SyntaxTerm.Any.inject);
       }
     | [Projector({syntax, _})] =>
       MakeTerm.for_projection(Piece.unparenthesize(syntax))

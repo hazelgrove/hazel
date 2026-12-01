@@ -40,7 +40,7 @@ type underdetermined_typ =
   | ProdProjectionMissingLabel(LabeledTuple.label, list(LabeledTuple.label))
   | ProdProjectionBadArgs({
       product: option(Ty.t),
-      label: option(Label.t),
+      label: option(SyntaxTerm.Label.t),
     });
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
@@ -48,7 +48,7 @@ type ok_typ =
   | Variant(Constructor.t, Ty.t)
   | TypeAlias(TypVar.t, Ty.t)
   | WHNormalizedTo({
-      unnormalized: Typ.t,
+      unnormalized: SyntaxTerm.Typ.t,
       whnormalized: Ty.t,
     })
   | Type(Ty.t)

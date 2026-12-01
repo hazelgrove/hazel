@@ -9,11 +9,7 @@ let typed_with_ci = (code: string): (Zipper.t, option(Info.t)) => {
   let z = Test_Editing.perform(Zipper.init(), actions);
   let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
   let (info_map, _) =
-    Statics.mk(
-      CoreSettings.on,
-      Builtins.ctx_init(Some(Int)),
-      Language.SyntaxTerm.Exp.inject(term),
-    );
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   (z, Indicated.ci_for_completion(z, info_map));
 };
 
@@ -711,11 +707,7 @@ let ci_sort = (code: string): option(Sort.t) => {
   let z = Test_Editing.perform(Zipper.init(), actions);
   let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
   let (info_map, _) =
-    Statics.mk(
-      CoreSettings.on,
-      Builtins.ctx_init(Some(Int)),
-      Language.SyntaxTerm.Exp.inject(term),
-    );
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   switch (Indicated.ci_of(z, info_map)) {
   | Some(ci) => Some(Info.sort_of(ci))
   | None => None

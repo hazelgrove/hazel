@@ -12,9 +12,7 @@ let zipper_of = (source: PersistentZipper.t): Zipper.t =>
   PersistentZipper.unpersist(source, ~root=Exp);
 
 let statics = (~ana: Typ.t, source: PersistentZipper.t) => {
-  let term =
-    MakeTerm.from_zip_for_sem(zipper_of(source), ~root=Exp).term
-    |> Language.SyntaxTerm.Exp.inject;
+  let term = MakeTerm.from_zip_for_sem(zipper_of(source), ~root=Exp).term;
   let ctx = Builtins.ctx_init(Some(Int));
   Statics.mk(~ana=Typ.compute(ctx, ana), CoreSettings.on, ctx, term);
 };

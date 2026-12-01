@@ -70,7 +70,7 @@ let has_errors =
         MenhirParser.Conversion.Exp.get_indicated_ids(indicated_exp);
 
       print_endline("Parsed expression: " ++ Exp.show(e));
-      let s = statics(e);
+      let s = statics(Language.Readback.exp(e) |> Option.value_exn);
       let errors_map = collect_errors(s) |> issue_map_of_marks_map;
       let actual_errors =
         switch (actual_errors_filter) {
@@ -1310,10 +1310,7 @@ let exhaustive_bools_with_wilds =
 let regression_2074_tuplabel_emptyhole_label =
   test_case(
     "TupLabel with EmptyHole label in let-binding doesn't crash", `Quick, () =>
-    switch (
-      Haz3lcore.Parser.to_term("let (?=?) = 1 in 1", ~root=Exp)
-      |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
-    ) {
+    switch (Haz3lcore.Parser.to_term("let (?=?) = 1 in 1", ~root=Exp)) {
     | None => Alcotest.fail("parse failed")
     | Some(term) =>
       let _ = statics(term);

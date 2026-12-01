@@ -162,12 +162,16 @@ let tests = (
  * -id producer. These cases mirror the UI sequence: eval, id-preserving
  * rename of a bound var use-site to an unbound name, re-eval with ~prev. */
 
+/* These cases edit programs as Unified terms */
+let parse_exp = s =>
+  Language.SyntaxTerm.Exp.inject(Test_Evaluator_Prelude.parse_exp(s));
+
 let statics_and_elab_with =
     (~settings: Language.CoreSettings.t, exp: Language.Exp.t) =>
   Language.Statics.mk(
     settings,
     Language.Builtins.ctx_init(Some(Language.Operators.default_mode)),
-    exp,
+    Language.Readback.exp(exp) |> Option.value_exn,
   );
 
 let eval_incr_with =

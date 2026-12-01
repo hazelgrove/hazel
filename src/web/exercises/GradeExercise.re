@@ -8,7 +8,7 @@ type report = {
   overall: Grading.score,
 };
 
-let evaluate_term = (term: Exp.t): option(Exp.t) => {
+let evaluate_term = (term: SyntaxTerm.Exp.t): option(Exp.t) => {
   let evaluated =
     term
     |> CachedStatics.init_from_term(~settings, ~is_dynamic_term=false)

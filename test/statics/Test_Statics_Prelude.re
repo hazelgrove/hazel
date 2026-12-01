@@ -54,7 +54,8 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
     | (DuplicateVar(n1, t1), DuplicateVar(n2, t2)) =>
       String.equal(n1, n2) && Ty.fast_equal(t1, t2)
     | (BadToken(s1), BadToken(s2)) => String.equal(s1, s2)
-    | (BadLabel(a1), BadLabel(a2)) => Any.fast_equal(a1, a2)
+    | (BadLabel(a1), BadLabel(a2)) =>
+      Any.fast_equal(SyntaxTerm.Any.inject(a1), SyntaxTerm.Any.inject(a2))
     | (InvalidLabel(l1, ls1), InvalidLabel(l2, ls2)) =>
       l1 == l2 && ls1 == ls2
     | (UnexpectedLabelSort(l1), UnexpectedLabelSort(l2)) => l1 == l2
@@ -65,7 +66,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
         ExpectationMismatch({ana: a2, ana_written: w2, syn: s2}),
       ) =>
       Ty.fast_equal(a1, a2)
-      && Option.equal(Typ.equal, w1, w2)
+      && Option.equal(SyntaxTerm.Typ.equal, w1, w2)
       && Ty.fast_equal(s1, s2)
     | (Free(v1), Free(v2)) => Var.equal(v1, v2)
     | (InexhaustiveMatch(ty1, ms1, ex1), InexhaustiveMatch(ty2, ms2, ex2)) =>
@@ -151,10 +152,7 @@ let collect_errors = (map: Statics.Map.t): errors_map =>
   );
 
 let parse_exp = (s: string) => {
-  switch (
-    Haz3lcore.Parser.to_term(s, ~root=Exp)
-    |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
-  ) {
+  switch (Haz3lcore.Parser.to_term(s, ~root=Exp)) {
   | Some(e) => e
   | None => Alcotest.fail("Failed to parse expression: " ++ s)
   };
@@ -229,17 +227,17 @@ let annotated_tree_test =
         syntax_exp,
         "Parse of " ++ source,
         syntax,
-        Grammar.map_exp_t(_ => (), term),
+        Grammar.map_exp_t(_ => (), SyntaxTerm.Exp.inject(term)),
       );
       term;
-    | None => fresh(syntax)
+    | None => Readback.exp(fresh(syntax)) |> Option.value_exn
     };
   let s = statics(term);
   Alcotest.check(
     annotated_exp,
     name,
     expected_error_tree,
-    annotate_static_errors(term, s),
+    annotate_static_errors(Language.SyntaxTerm.Exp.inject(term), s),
   );
   Alcotest.check(
     testable_typ,

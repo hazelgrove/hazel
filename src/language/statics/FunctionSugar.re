@@ -1,4 +1,5 @@
-open Grammar;
+open StaticsTerms;
+open Grammar.Syntax;
 
 /* Function-definition syntactic sugar for `let`-bindings.
 
@@ -78,7 +79,7 @@ let detect = (pat: Pat.t): option((Pat.t, list(Pat.t), option(Typ.t))) => {
 
 /* Build the desugared expression:
 
-       Let(f_name, Fun(args, (def : ret_ty)?, None, None), body)
+       Let(f_name, Fun(args, (def : ret_ty)?), body)
 
    The outer `Let` is produced via `Exp.unwrap` on the surface `Let`,
    which preserves its ids and secondary (formatting) so that statics
@@ -108,7 +109,7 @@ let rewrite =
       args,
       ~f=
         (args, body) =>
-          (Fun(args, body, None, None): Exp.term)
+          (Fun(args, body, (), ()): Exp.term)
           |> IdTagged.fresh_deterministic(Pat.rep_id(args)),
       ~init=def_in_fun,
     );
@@ -148,7 +149,7 @@ let add_binder_infos =
         Info.InfoPat({
           ...binder_info,
           user_term: pat,
-          elab_term: pat,
+          elab_term: Pat.inject(pat),
         }),
         m,
       );

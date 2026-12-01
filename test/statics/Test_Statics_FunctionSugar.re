@@ -37,7 +37,7 @@ let info_map_preserves_ids = (name, src) =>
       let exp = parse_exp(src);
       let m = statics(exp);
       let missing =
-        collect_ids(exp)
+        collect_ids(Language.SyntaxTerm.Exp.inject(exp))
         |> List.filter(~f=id =>
              !Id.equal(id, Id.invalid)
              && Option.is_none(Statics.Map.lookup(id, m))
@@ -73,7 +73,8 @@ let binder_info_shape = (name, src, expected_arrow) =>
     () => {
       let exp = parse_exp(src);
       let m = statics(exp);
-      let (asc_id_opt, ap_id) = binder_wrapper_ids(exp);
+      let (asc_id_opt, ap_id) =
+        binder_wrapper_ids(Language.SyntaxTerm.Exp.inject(exp));
       let check_at = (~label, id) =>
         switch (Statics.Map.lookup(id, m)) {
         | Some(InfoPat({cls, ty, ana, _})) =>

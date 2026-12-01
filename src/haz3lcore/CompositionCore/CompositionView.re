@@ -23,11 +23,11 @@ module Local = {
     let get_individual_ids_of_let = (term: Info.t): (Id.t, Id.t, Id.t) => {
       switch (term) {
       | InfoExp({user_term: term, _}) =>
-        switch (Exp.term_of(term)) {
+        switch (IdTagged.term_of(term)) {
         | Let(pat, def, body) => (
-            Pat.rep_id(pat),
-            Exp.rep_id(def),
-            Exp.rep_id(body),
+            IdTagged.rep_id(pat),
+            IdTagged.rep_id(def),
+            IdTagged.rep_id(body),
           )
         // We won't fold/abstract away type definitions, so no need for this helper to handle them yet
         | _ => (Id.invalid, Id.invalid, Id.invalid)

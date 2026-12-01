@@ -447,10 +447,15 @@ let label_inference_str = (li: option(Info.label_inference(_))): string =>
 let exp_view = (~globals, ~raw, info: Info.exp): list(Node.t) =>
   section(~globals, "InfoExp", () =>
     [
-      field_str("id", id_str(Exp.rep_id(info.user_term))),
+      field_str("id", id_str(IdTagged.rep_id(info.user_term))),
       field_str("cls", Cls.show(info.cls)),
       field_str("ancestors", ancestors_str(info.ancestors)),
-      field_any(~globals, ~raw, "user_term", Exp(info.user_term)),
+      field_any(
+        ~globals,
+        ~raw,
+        "user_term",
+        SyntaxTerm.Any.inject(Exp(info.user_term)),
+      ),
       field_any(~globals, ~raw, "elab_term", Exp(info.elab_term)),
       field_typ(~globals, ~raw, "ana", info.ana),
       field_typ(~globals, ~raw, "elab_syn_ty", info.elab_syn_ty),
@@ -475,10 +480,15 @@ let exp_view = (~globals, ~raw, info: Info.exp): list(Node.t) =>
 let pat_view = (~globals, ~raw, info: Info.pat): list(Node.t) =>
   section(~globals, "InfoPat", () =>
     [
-      field_str("id", id_str(Pat.rep_id(info.user_term))),
+      field_str("id", id_str(IdTagged.rep_id(info.user_term))),
       field_str("cls", Cls.show(info.cls)),
       field_str("ancestors", ancestors_str(info.ancestors)),
-      field_any(~globals, ~raw, "user_term", Pat(info.user_term)),
+      field_any(
+        ~globals,
+        ~raw,
+        "user_term",
+        SyntaxTerm.Any.inject(Pat(info.user_term)),
+      ),
       field_any(~globals, ~raw, "elab_term", Pat(info.elab_term)),
       field_typ(~globals, ~raw, "ana", info.ana),
       field_typ(~globals, ~raw, "elab_syn_ty", info.elab_syn_ty),
@@ -504,10 +514,15 @@ let pat_view = (~globals, ~raw, info: Info.pat): list(Node.t) =>
 let typ_view = (~globals, ~raw, info: Info.typ): list(Node.t) =>
   section(~globals, "InfoTyp", () =>
     [
-      field_str("id", id_str(Typ.rep_id(info.user_term))),
+      field_str("id", id_str(IdTagged.rep_id(info.user_term))),
       field_str("cls", Cls.show(info.cls)),
       field_str("ancestors", ancestors_str(info.ancestors)),
-      field_any(~globals, ~raw, "user_term", Typ(info.user_term)),
+      field_any(
+        ~globals,
+        ~raw,
+        "user_term",
+        SyntaxTerm.Any.inject(Typ(info.user_term)),
+      ),
       field_str("expects", TypExpectation.show(info.expects)),
       field_str("marks", marks_str(info.marks)),
       field_str("warnings", warnings_str(info.warnings)),
@@ -518,10 +533,15 @@ let typ_view = (~globals, ~raw, info: Info.typ): list(Node.t) =>
 let tpat_view = (~globals, ~raw, info: Info.tpat): list(Node.t) =>
   section(~globals, "InfoTPat", () =>
     [
-      field_str("id", id_str(TPat.rep_id(info.user_term))),
+      field_str("id", id_str(IdTagged.rep_id(info.user_term))),
       field_str("cls", Cls.show(info.cls)),
       field_str("ancestors", ancestors_str(info.ancestors)),
-      field_any(~globals, ~raw, "user_term", TPat(info.user_term)),
+      field_any(
+        ~globals,
+        ~raw,
+        "user_term",
+        SyntaxTerm.Any.inject(TPat(info.user_term)),
+      ),
       field_str("marks", marks_str(info.marks)),
       field_str("warnings", warnings_str(info.warnings)),
       field_ctx(~globals, ~raw, "ctx", info.ctx),
@@ -573,7 +593,7 @@ let mpat_view = (~globals, ~raw, m: Info.mpat): list(Node.t) =>
 let label_view = (~globals, ~raw, l: Info.label): list(Node.t) =>
   section(~globals, "InfoLabel", () =>
     [
-      field_str("id", id_str(Label.rep_id(l.user_term))),
+      field_str("id", id_str(IdTagged.rep_id(l.user_term))),
       field_str("cls", Cls.show(l.cls)),
       field_str("marks", marks_str(l.marks)),
       field_str(

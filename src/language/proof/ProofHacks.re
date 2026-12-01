@@ -72,9 +72,10 @@ let replace_exp_id = (id: Id.t, exp: Exp.t, new_exp: Exp.t) =>
     exp,
   );
 
-let rec exp_to_pat = (exp: Exp.t): Pat.t => {
-  let term = exp |> Exp.term_of;
-  let rewrap: Pat.term => Pat.t =
+/* A written expression read as the pattern it spells */
+let rec exp_to_pat = (exp: SyntaxTerm.Exp.t): SyntaxTerm.Pat.t => {
+  let term = exp |> IdTagged.term_of;
+  let rewrap: SyntaxTerm.Pat.term => SyntaxTerm.Pat.t =
     term => {
       term,
       annotation: exp.annotation,
@@ -90,7 +91,8 @@ let rec exp_to_pat = (exp: Exp.t): Pat.t => {
   | Constructor(c, t) => rewrap(Constructor(c, t))
   | Cons(e1, e2) => rewrap(Cons(exp_to_pat(e1), exp_to_pat(e2)))
   | Var(x) => rewrap(Var(x))
-  | Tuple(xs) => rewrap(Tuple(List.map(~f=TupleEntry.map(exp_to_pat), xs)))
+  | Tuple(xs) =>
+    rewrap(Tuple(List.map(~f=SyntaxTerm.TupleEntry.map(exp_to_pat), xs)))
   | LabelLit(l) => rewrap(Label(l))
   | Parens(e) => rewrap(Parens(exp_to_pat(e)))
   | Projector(data, e) => rewrap(Projector(data, exp_to_pat(e)))
@@ -125,7 +127,7 @@ let rec exp_to_pat = (exp: Exp.t): Pat.t => {
   | Match(_)
   | TupleExtension(_)
   | Module(_)
-  | ModuleExp(_) => MultiHole([Exp(exp)]) |> Pat.fresh
+  | ModuleExp(_) => MultiHole([Exp(exp)]) |> SyntaxTerm.Pat.fresh
   };
 };
 
@@ -155,12 +157,21 @@ let rec pat_to_exp = (pat: Pat.t): Exp.t => {
   };
 };
 
-let add_wrapping_function = (~typ=?, pat: Pat.t): Exp.t => {
-  Fun(pat, EmptyHole |> Exp.fresh, typ, None) |> Exp.fresh;
-};
+/* `fun (pat : typ) -> ?`: statics on it checks the pattern against the type */
+let add_wrapping_function =
+    (~typ: SyntaxTerm.Typ.t, pat: SyntaxTerm.Pat.t): SyntaxTerm.Exp.t =>
+  Fun(
+    Asc(pat, typ) |> SyntaxTerm.Pat.fresh,
+    EmptyHole |> SyntaxTerm.Exp.fresh,
+    (),
+    (),
+  )
+  |> SyntaxTerm.Exp.fresh;
 
+/* The elaborated pattern of add_wrapping_function's function */
 let rec remove_wrapping_function = (exp: Exp.t): Pat.t => {
   switch (exp |> Exp.term_of) {
+  | Fun({term: Asc(p, _), _}, _, _, _) => p
   | Fun(p, _, _, _) => p
   | Asc(e, _) => remove_wrapping_function(e) // see https://github.com/hazelgrove/hazel/issues/1586
   | _ => MultiHole([Exp(exp)]) |> Pat.fresh
@@ -540,11 +551,12 @@ let find_refls = (~info_map, ~env, e) => {
   refls^;
 };
 
-let strip_theorems = (exp: Exp.t): Exp.t => {
-  Exp.map_term(
+/* The written program without its theorems */
+let strip_theorems = (exp: SyntaxTerm.Exp.t): SyntaxTerm.Exp.t => {
+  SyntaxTerm.Exp.map_term(
     ~f_exp=
       (cont, exp) => {
-        switch (exp |> Exp.term_of) {
+        switch (exp |> IdTagged.term_of) {
         | Theorem(_, _, e2) => cont(e2)
         | _ => cont(exp)
         }

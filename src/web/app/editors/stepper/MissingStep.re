@@ -187,7 +187,7 @@ module Update = {
           |> SemanticCtx.get_env
           |> Environment.to_list
           |> List.filter_map(~f=((name, exp)) =>
-               switch (Exp.term_of(exp)) {
+               switch (IdTagged.term_of(exp)) {
                | Grammar.ProofObject(e) => Some((Var.to_string(name), e))
                | _ => None
                }
@@ -219,7 +219,7 @@ module Update = {
         |> List.filter(~f=e =>
              !
                List.exists(
-                 ~f=s => e |> Exp.rep_id == EvaluatorStep.get_step_id(s),
+                 ~f=s => e |> IdTagged.rep_id == EvaluatorStep.get_step_id(s),
                  next_steps,
                )
            );
@@ -410,7 +410,7 @@ module View = {
             )
             |> List.map(~f=step => step |> EvaluatorStep.get_step_id),
             ~f=(_, x) =>
-            x == (selected_exp |> Exp.rep_id)
+            x == (selected_exp |> IdTagged.rep_id)
           )
           |> Option.map(~f=fst)
         | None => None
@@ -424,9 +424,9 @@ module View = {
           List.findi(
             model.refls
             |> Calc.get_saved_exc(~print="refls")
-            |> List.map(~f=refl => refl |> Exp.rep_id),
+            |> List.map(~f=refl => refl |> IdTagged.rep_id),
             ~f=(_, x) =>
-            x == (selected_exp |> Exp.rep_id)
+            x == (selected_exp |> IdTagged.rep_id)
           )
           |> Option.map(~f=fst)
         | None => None

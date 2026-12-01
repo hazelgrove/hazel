@@ -3,6 +3,10 @@ open Language;
 open Haz3lcore;
 open Test_Evaluator_Prelude;
 
+/* These tests edit and compare programs as Unified terms; statics reads
+   them back as written */
+let parse_exp = s => SyntaxTerm.Exp.inject(parse_exp(s));
+
 /* Tests for the incremental evaluator. Exercises the three key mechanisms:
  * reuse when the elaboration is unchanged, invalidation when a co-ctx
  * dependency is dirtied, and replay of captured probe samples.
@@ -35,7 +39,7 @@ let statics_and_elab = (exp: Exp.t): (Statics.Map.t, Exp.t) =>
   Statics.mk(
     CoreSettings.on,
     Builtins.ctx_init(Some(Operators.default_mode)),
-    exp,
+    Readback.exp(exp) |> Option.value_exn,
   );
 
 /* Run the incremental evaluator end-to-end, returning the evaluated Exp.t,

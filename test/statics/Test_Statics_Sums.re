@@ -429,7 +429,7 @@ end
           );
 
         let error =
-          errors(statics(exp))
+          errors(statics(Language.Readback.exp(exp) |> Option.value_exn))
           |> (l => List.Assoc.find_exn(l, id2, ~equal=Poly.equal))
           |> (ms => Marks(ms));
         Alcotest.(

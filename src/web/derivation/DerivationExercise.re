@@ -397,7 +397,7 @@ let transition: transitionary_spec => spec =
 
 module TermItem = {
   type t = {
-    term: Language.Exp.t,
+    term: Language.SyntaxTerm.Exp.t,
     editor: Editor.t,
   };
 };
@@ -457,10 +457,8 @@ let wrap = (term, editor: Editor.t): TermItem.t => {
   editor,
 };
 
-/* The editor's term, as statics reads it */
-let term_of = (editor: Editor.t): Language.Exp.t =>
-  MakeTerm.from_zip_for_sem(editor.state.zipper, ~root=editor.root).term
-  |> Language.SyntaxTerm.Exp.inject;
+let term_of = (editor: Editor.t): Language.SyntaxTerm.Exp.t =>
+  MakeTerm.from_zip_for_sem(editor.state.zipper, ~root=editor.root).term;
 
 let stitch_term = (eds: p('a)): stitched(TermItem.t) => {
   let prelude_term = eds.prelude |> term_of;

@@ -28,7 +28,7 @@ let rec target_subterm_ids =
       /* Function-sugar keeps params in the binder, so anchor the args pattern too. */
       switch (FunctionSugar.detect(pat)) {
       | Some((_f_name, args, _ret_ty)) =>
-        def_targets @ List.map(args, ~f=Pat.rep_id)
+        def_targets @ List.map(args, ~f=IdTagged.rep_id)
       | None => def_targets
       };
     };
@@ -63,7 +63,7 @@ let rec target_subterm_ids =
   | info when !Info.is_typable_term(info) => []
   /* rep_id: multi-tile forms (tuples, lists, case) must match between probe_map and the evaluator. */
   | Some(InfoExp({user_term, _})) => [IdTagged.rep_id(user_term)]
-  | Some(InfoPat({user_term, _})) => [Pat.rep_id(user_term)]
+  | Some(InfoPat({user_term, _})) => [IdTagged.rep_id(user_term)]
   | _ => [id]
   };
 

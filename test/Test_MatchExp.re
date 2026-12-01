@@ -1,10 +1,7 @@
 open Alcotest;
 
 let parse_exp = (s: string) => {
-  switch (
-    Haz3lcore.Parser.to_term(s, ~root=Exp)
-    |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
-  ) {
+  switch (Haz3lcore.Parser.to_term(s, ~root=Exp)) {
   | Some(e) => e
   | None => Alcotest.fail("Failed to parse expression: " ++ s)
   };
@@ -46,8 +43,8 @@ let match_check =
       ~alphas,
       ~exp_env=Language.Environment.empty,
       ~exp_r_ctx=ctx_in,
-      exp_r',
-      exp',
+      Language.SyntaxTerm.Exp.inject(exp_r'),
+      Language.SyntaxTerm.Exp.inject(exp'),
     ),
   );
 };

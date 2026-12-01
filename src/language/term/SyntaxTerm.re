@@ -22,19 +22,37 @@ module Typ = {
             Stage.Syntax,
             {
               let proof_exp = Exp.inject;
+              /* A proof type comes from a written type, so its expression
+                 always reads back */
+              let proof_of_exp = e =>
+                Readback.exp(e) |> Option.value_exn(~message="proof type");
             },
           );
   let inject: t => TermBase.Typ.t = Grammar.Inject.convert_typ_t(Fn.id);
+  /* Syntactic equality, as the Unified type's */
+  let equal = (t1: t, t2: t): bool => Typ.equal(inject(t1), inject(t2));
 };
-module TPat = TPat.Make(Stage.Syntax);
+module TPat = {
+  include TPat.Make(Stage.Syntax);
+  let inject: t => TermBase.TPat.t = Grammar.Inject.convert_tpat_t(Fn.id);
+};
 module Mod = Mod.Make(Stage.Syntax);
 module Sig = Sig.Make(Stage.Syntax);
 module MPat = MPat.Make(Stage.Syntax);
-module Label = Label.Make(Stage.Syntax);
+module Label = {
+  include Label.Make(Stage.Syntax);
+  let inject: t => TermBase.Label.t = Grammar.Inject.convert_label_t(Fn.id);
+  let equal = (l1: t, l2: t): bool => Label.equal(inject(l1), inject(l2));
+};
 module Rul = Rul.Make(Stage.Syntax);
 
 /* A written tuple's entry (see TupleEntry) */
-module TupleEntry = TupleEntry.Make(Stage.Syntax);
+module TupleEntry = {
+  include TupleEntry.Make(Stage.Syntax);
+  /* The entry, its label injected and its value through [f] */
+  let inject = (f: 'e1 => 'e2, entry: t('e1)): TupleEntry.t('e2) =>
+    Grammar.Inject.convert_tuple_entry(Fn.id, f, entry);
+};
 
 module Any = {
   include Any.Make(Stage.Syntax);

@@ -25,7 +25,7 @@ let get_fn_info =
     : (option(string), option(Id.t)) =>
   switch (Statics.Map.lookup(app_id, info_map)) {
   | Some(InfoExp({user_term: {term: Ap(_, fn_exp, _), _}, _})) =>
-    let fn_id = Exp.rep_id(fn_exp);
+    let fn_id = IdTagged.rep_id(fn_exp);
     switch (fn_exp.term) {
     | Var(name) =>
       /* Look up binding site for the variable.
@@ -51,9 +51,7 @@ let get_fn_info =
     | Fun(_) =>
       /* Anonymous function - the fn_exp itself is the body */
       (Some({js|λ|js}), Some(fn_id))
-    | BuiltinFun(name) =>
-      /* Built-in functions have no user-visible body */
-      (Some(name), None)
+    | BuiltinFun(builtin) => Nothing.unreachable_code(builtin)
     | _ => (Some("fn"), None)
     };
   | _ => (None, None)
@@ -180,7 +178,7 @@ let get_param_target =
     | Some(fn_id) =>
       switch (Statics.Map.lookup(fn_id, info_map)) {
       | Some(InfoExp({user_term: {term: Fun(pat, _, _, _), _}, _})) =>
-        Some(Pat.rep_id(pat))
+        Some(IdTagged.rep_id(pat))
       | _ => None
       }
     };

@@ -23,14 +23,16 @@ let table = IdTagged.FreshGrammar.Exp.var(Var.of_literal("table"));
 let assert_transforms = (transforms, expected_str) => {
   let result = TableTransforms.apply_transforms(table, transforms);
   let expected =
-    switch (
-      Parser.to_term(expected_str, ~root=Sort.Exp)
-      |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
-    ) {
+    switch (Parser.to_term(expected_str, ~root=Sort.Exp)) {
     | Some(exp) => exp
     | None => fail("Failed to parse expected: " ++ expected_str)
     };
-  check(testable_exp, expected_str, expected, result);
+  check(
+    testable_exp,
+    expected_str,
+    Language.SyntaxTerm.Exp.inject(expected),
+    result,
+  );
 };
 
 let mk_table = (rows: list(list((string, Exp.t)))): Exp.t =>

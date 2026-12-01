@@ -125,25 +125,26 @@ let derive_label_inference_info = (original_labels, new_labels) => {
   });
 };
 
-/* Lift a pattern into a singleton labeled tuple and preserve original status. */
+/* Lift a pattern into a singleton labeled tuple and preserve original status:
+   the written pattern is rewritten, and its rewrite analyzed. */
 let autolabel_singleton_pat =
     (
       ~analyze_original,
       ~analyze_elaborated,
       ~store_info,
-      upat: Pat.t,
+      upat: SyntaxTerm.Pat.t,
       ~inner_ty,
       ~ana,
       ~label,
       m,
     ) => {
-  let (term, rewrap) = Pat.unwrap(upat);
-  let original_pattern = Pat.fresh(term);
+  let (term, rewrap) = SyntaxTerm.Pat.unwrap(upat);
+  let original_pattern = SyntaxTerm.Pat.fresh(term);
   let (original_info: Info.pat, _, m) =
     analyze_original(~ana=inner_ty, original_pattern, m);
-  let elaborated_pat =
-    rewrap(Tuple([TupleEntry.labeled(label, original_pattern)]));
-  let (info: Info.pat, _, m) = analyze_elaborated(~ana, elaborated_pat, m);
+  let rewritten =
+    rewrap(Tuple([SyntaxTerm.TupleEntry.labeled(label, original_pattern)]));
+  let (info: Info.pat, elab, m) = analyze_elaborated(~ana, rewritten, m);
   let info = {
     ...info,
     message: original_info.message,
@@ -155,5 +156,5 @@ let autolabel_singleton_pat =
         }),
       ),
   };
-  (info, elaborated_pat, store_info(elaborated_pat, info, m));
+  (info, elab, store_info(rewritten, info, m));
 };

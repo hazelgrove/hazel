@@ -446,7 +446,7 @@ module Focus = {
   let cur_var_ap = (info: Info.t): option(Id.t) =>
     switch (info) {
     | InfoExp({user_term: {term: Ap(_, {term: Var(_), _}, _), _} as ap, _}) =>
-      Some(Exp.rep_id(ap))
+      Some(IdTagged.rep_id(ap))
     | _ => None
     };
 

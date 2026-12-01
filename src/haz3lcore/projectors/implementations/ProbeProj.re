@@ -1081,7 +1081,7 @@ let get_fn_name_from_statics =
     | Var(name) => Some(Var.to_string(name))
     | Constructor(name, _) => Some(Constructor.to_string(name))
     | Fun(_) => Some({js|λ|js})
-    | BuiltinFun(name) => Some(name)
+    | BuiltinFun(builtin) => Nothing.unreachable_code(builtin)
     | _ => Some("fn")
     }
   | _ => None
@@ -1089,7 +1089,7 @@ let get_fn_name_from_statics =
 
 let get_arg_var_info =
     (statics: Language.Statics.Info.t): list(option(string)) => {
-  let rec extract_var = (e: Exp.t): option(string) =>
+  let rec extract_var = (e: SyntaxTerm.Exp.t): option(string) =>
     switch (e.term) {
     | Var(name) => Some(Var.to_string(name))
     | Parens(inner) => extract_var(inner)
@@ -1101,7 +1101,10 @@ let get_arg_var_info =
     | Var(name) => [Some(Var.to_string(name))]
     | Parens(inner) => [extract_var(inner)]
     | Tuple(elements) =>
-      List.map(~f=entry => extract_var(TupleEntry.value(entry)), elements)
+      List.map(
+        ~f=entry => extract_var(SyntaxTerm.TupleEntry.value(entry)),
+        elements,
+      )
     | _ => [None]
     }
   | _ => []

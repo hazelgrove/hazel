@@ -131,9 +131,8 @@ module Typ = {
       switch (Parser.to_term(token, ~root=Exp)) {
       | None => None
       | Some(term) =>
-        let term = SyntaxTerm.Exp.inject(term);
         let (info_map, _) = Statics.mk(CoreSettings.on, Ctx.empty, term);
-        switch (Id.Map.find_opt(Exp.rep_id(term), info_map)) {
+        switch (Id.Map.find_opt(IdTagged.rep_id(term), info_map)) {
         | Some(InfoExp({ty, _})) => Some(normalize_unknowns(ty))
         | _ => None
         };

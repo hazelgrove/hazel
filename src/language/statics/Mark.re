@@ -74,11 +74,11 @@ type t =
          Computing a type resolves what the user wrote (a projection [T.a]
          becomes the field's type), so messages print this instead of [ana]
          to show the expectation the way it was written. */
-      ana_written: option(Typ.t),
+      ana_written: option(SyntaxTerm.Typ.t),
       syn: Ty.t,
     })
   | BadToken(string)
-  | BadLabel(Any.t)
+  | BadLabel(SyntaxTerm.any)
   | InvalidLabel(LabeledTuple.label, list(LabeledTuple.label))
   | UnexpectedLabelSort(LabeledTuple.label)
   | TPatShadowsType(TypVar.t, tpat_shadow_src)

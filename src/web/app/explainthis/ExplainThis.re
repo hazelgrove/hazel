@@ -864,7 +864,7 @@ let decide =
     }
   | Some(InfoMPat(_)) => Prose("Module name")
   | Some(InfoLabel({user_term, cls, _})) =>
-    switch (user_term.term) {
+    switch (SyntaxTerm.Label.inject(user_term).term) {
     | Label(name) =>
       get_message(LabelTerm.labels(LabelName.to_string(name)))
     | Invalid(_)
@@ -879,7 +879,8 @@ let decide =
   | Some(InfoExp({cls: Mod(ModuleMod), _})) =>
     message_single(ModuleKeywordDecl.single)
   | Some(InfoExp({cls: Mod(_), _})) => Prose("Module item")
-  | Some(InfoExp({user_term: term, _})) =>
+  | Some(InfoExp({user_term, _})) =>
+    let term = SyntaxTerm.Exp.inject(user_term);
     let rec get_message_exp = (term): decision =>
       switch ((term: Exp.term)) {
       | DrvQuote(_) =>
@@ -895,7 +896,10 @@ let decide =
         get_message(AscExp.ascriptions(~exp_id, ~typ_id));
       | Use(t, e) =>
         message_single(
-          UseExp.single(~typ_id=Typ.rep_id(t), ~body_id=Exp.rep_id(e)),
+          UseExp.single(
+            ~typ_id=IdTagged.rep_id(t),
+            ~body_id=IdTagged.rep_id(e),
+          ),
         )
       | BuiltinFun(_) => Prose("Internal expression")
       | LivelitName(n) =>
@@ -1024,8 +1028,8 @@ let decide =
         | Tuple([Labeled(_, l, p)]) =>
           let group =
             FunctionExp.functions_tuplabel(
-              ~label_id=Label.rep_id(l),
-              ~label_pat_id=Pat.rep_id(p),
+              ~label_id=IdTagged.rep_id(l),
+              ~label_pat_id=IdTagged.rep_id(p),
               ~pat_id,
               ~body_id,
             );
@@ -1093,8 +1097,8 @@ let decide =
       | Dot(tup, lab) =>
         get_message(
           DotExp.dot_exp(
-            ~lab_id=Label.rep_id(lab),
-            ~tup_id=Exp.rep_id(tup),
+            ~lab_id=IdTagged.rep_id(lab),
+            ~tup_id=IdTagged.rep_id(tup),
           ),
         )
       | Tuple(entries) =>
@@ -1103,8 +1107,8 @@ let decide =
         | Some((l, e)) =>
           get_message(
             TupLabelExp.labeled_exps(
-              ~label_id=Label.rep_id(l),
-              ~exp_id=Exp.rep_id(e),
+              ~label_id=IdTagged.rep_id(l),
+              ~exp_id=IdTagged.rep_id(e),
             ),
           )
         | None =>
@@ -1311,15 +1315,15 @@ let decide =
       | FixF(pat, body, _) =>
         message_single(
           FixFExp.single(
-            ~pat_id=Pat.rep_id(pat),
-            ~body_id=Exp.rep_id(body),
+            ~pat_id=IdTagged.rep_id(pat),
+            ~body_id=IdTagged.rep_id(body),
           ),
         )
       | Ap(Reverse, arg, fn) =>
         message_single(
           PipelineExp.single(
-            ~arg_id=Exp.rep_id(arg),
-            ~fn_id=Exp.rep_id(fn),
+            ~arg_id=IdTagged.rep_id(arg),
+            ~fn_id=IdTagged.rep_id(fn),
           ),
         )
       | TypAp(f, typ) =>
@@ -1389,29 +1393,29 @@ let decide =
       | Filter(Filter({act: (Step, One), pat}), body) =>
         message_single(
           FilterExp.filter_pause(
-            ~p_id=Exp.rep_id(pat),
-            ~body_id=Exp.rep_id(body),
+            ~p_id=IdTagged.rep_id(pat),
+            ~body_id=IdTagged.rep_id(body),
           ),
         )
       | Filter(Filter({act: (Step, All), pat}), body) =>
         message_single(
           FilterExp.filter_debug(
-            ~p_id=Exp.rep_id(pat),
-            ~body_id=Exp.rep_id(body),
+            ~p_id=IdTagged.rep_id(pat),
+            ~body_id=IdTagged.rep_id(body),
           ),
         )
       | Filter(Filter({act: (Eval, All), pat}), body) =>
         message_single(
           FilterExp.filter_eval(
-            ~p_id=Exp.rep_id(pat),
-            ~body_id=Exp.rep_id(body),
+            ~p_id=IdTagged.rep_id(pat),
+            ~body_id=IdTagged.rep_id(body),
           ),
         )
       | Filter(Filter({act: (Eval, One), pat}), body) =>
         message_single(
           FilterExp.filter_hide(
-            ~p_id=Exp.rep_id(pat),
-            ~body_id=Exp.rep_id(body),
+            ~p_id=IdTagged.rep_id(pat),
+            ~body_id=IdTagged.rep_id(body),
           ),
         )
       | Filter(_) => Prose("Internal expression")
@@ -1508,7 +1512,8 @@ let decide =
       | Projector(_, e) => get_message_exp(e.term)
       };
     get_message_exp(term.term);
-  | Some(InfoPat({user_term: term, _})) =>
+  | Some(InfoPat({user_term, _})) =>
+    let term = SyntaxTerm.Pat.inject(user_term);
     switch (bypass_parens_pat(term).term) {
     | EmptyHole => get_message(HolePat.empty_hole)
     | MultiHole(_) => get_message(HolePat.multi_hole)
@@ -1553,8 +1558,8 @@ let decide =
       | Some((l, p)) =>
         get_message(
           TupLabelPat.labeled_pats(
-            ~label_id=Label.rep_id(l),
-            ~pat_id=Pat.rep_id(p),
+            ~label_id=IdTagged.rep_id(l),
+            ~pat_id=IdTagged.rep_id(p),
           ),
         )
       | None =>
@@ -1609,8 +1614,9 @@ let decide =
     | Projector(_) =>
       // Shouldn't be hit?
       NoDoc
-    }
-  | Some(InfoTyp({user_term: term, _} as typ_info)) =>
+    };
+  | Some(InfoTyp({user_term, _} as typ_info)) =>
+    let term = SyntaxTerm.Typ.inject(user_term);
     let typ = bypass_parens_typ(term);
     switch (typ.term) {
     | _ when Ty.is_void(Typ.compute(typ_info.ctx, typ)) =>
@@ -1671,8 +1677,8 @@ let decide =
       | Some((l, t)) =>
         get_message(
           TupLabelTyp.labeled_typs(
-            ~label_id=Label.rep_id(l),
-            ~typ_id=Typ.rep_id(t),
+            ~label_id=IdTagged.rep_id(l),
+            ~typ_id=IdTagged.rep_id(t),
           ),
         )
       | None =>
@@ -1747,7 +1753,7 @@ let decide =
       )
     };
   | Some(InfoTPat(info)) =>
-    switch (info.user_term.term) {
+    switch (SyntaxTerm.TPat.inject(info.user_term).term) {
     | Invalid(_) => Prose("Type names must begin with a capital letter")
     | EmptyHole => get_message(HoleTPat.empty_hole_tpats)
     | MultiHole(_) => get_message(HoleTPat.multi_hole_tpats)

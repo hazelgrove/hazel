@@ -6,10 +6,7 @@ open Haz3lcore;
    selection */
 
 let elab = (s: string): Language.Exp.t =>
-  switch (
-    Parser.to_term(s, ~root=Language.Sort.Exp)
-    |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
-  ) {
+  switch (Parser.to_term(s, ~root=Language.Sort.Exp)) {
   | Some(u) =>
     let (_, elab) =
       Language.Statics.mk(

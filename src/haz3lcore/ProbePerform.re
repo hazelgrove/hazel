@@ -498,7 +498,7 @@ let function_sugar_param_anchors =
           /* Anchor params only when def_id is THIS let's def (the fn body); if it's the `in` body (a call site) the params are someone else's. Stop at the first let either way. */
           if (Id.equal(def_id, IdTagged.rep_id(def))) {
             switch (FunctionSugar.detect(pat)) {
-            | Some((_, args, _)) => Some(List.map(args, ~f=Pat.rep_id))
+            | Some((_, args, _)) => Some(List.map(args, ~f=IdTagged.rep_id))
             | None => None
             };
           } else {

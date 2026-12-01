@@ -9,7 +9,7 @@ let tests = (
       check(
         dhexp_typ,
         "[1, 2]",
-        parse_exp("[1, 2]"),
+        Language.SyntaxTerm.Exp.inject(parse_exp("[1, 2]")),
         parse_and_evaluate({|[(a=1, b=false), (a=2, b=true)].a|}),
       )
     ),
@@ -17,7 +17,9 @@ let tests = (
       check(
         dhexp_typ,
         {|group_by_label([(l="a", j=1, 3), (l="b", j=2, 9), (l="c", j=3, 9)], `l`)|},
-        parse_exp({|a=[(j=1, 3)], b=[(j=2, 9)], c=[(j=3, 9)]|}),
+        Language.SyntaxTerm.Exp.inject(
+          parse_exp({|a=[(j=1, 3)], b=[(j=2, 9)], c=[(j=3, 9)]|}),
+        ),
         parse_and_evaluate(
           {|group_by_label([(l="a", j=1, 3), (l="b", j=2, 9), (l="c", j=3, 9)], `l`)|},
         ),
@@ -27,7 +29,7 @@ let tests = (
       check(
         dhexp_typ,
         {|group_by_label([(l="a", j=1, 3), (l="b", j=2, 9), (l="c", j=3, 9)], `l`).a|},
-        parse_exp({|[(j=1, 3)]|}),
+        Language.SyntaxTerm.Exp.inject(parse_exp({|[(j=1, 3)]|})),
         parse_and_evaluate(
           {|group_by_label([(l="a", j=1, 3), (l="b", j=2, 9), (l="c", j=3, 9)], `l`).a|},
         ),
@@ -38,7 +40,7 @@ let tests = (
       check(
         dhexp_typ,
         {|group_by_label([(l="a", j=1, 3), (l="b", j=2, 9), (l="c", j=3, 9)], `l`)|},
-        parse_exp({|[1]|}),
+        Language.SyntaxTerm.Exp.inject(parse_exp({|[1]|})),
         parse_and_evaluate(
           {|group_by_label([(l="a", j=1, 3), (l="b", j=2, 9), (l="c", j=3, 9)], `l`).a.j|},
         ),
@@ -48,7 +50,7 @@ let tests = (
       check(
         dhexp_typ,
         {|let i = [(l="a", j=1, 3)] in group_by_label(i, `l`).a|},
-        parse_exp({|[(j=1, 3)]|}),
+        Language.SyntaxTerm.Exp.inject(parse_exp({|[(j=1, 3)]|})),
         parse_and_evaluate(
           {|let i = [(l="a", j=1, 3)] in group_by_label(i, `l`).a|},
         ),
@@ -59,8 +61,10 @@ let tests = (
       check(
         dhexp_typ,
         {|group_by_label([(l="a", 1, true), (l="b", 2, true), (l="c", 3, true), (l="a", 4, true)], `l`)|},
-        parse_exp(
-          {|(a=[(1, true), (4, true)], b=[(2, true)], c=[(3, true)])|},
+        Language.SyntaxTerm.Exp.inject(
+          parse_exp(
+            {|(a=[(1, true), (4, true)], b=[(2, true)], c=[(3, true)])|},
+          ),
         ),
         parse_and_evaluate(
           {|group_by_label([(l="a", 1, true), (l="b", 2, true), (l="c", 3, true), (l="a", 4, true)], `l`)|},
@@ -71,11 +75,13 @@ let tests = (
       check(
         dhexp_typ,
         {|to_lvs(quiz1=12, quiz2=8, quiz3=9, quiz4=77)|},
-        parse_exp(
-          {|[(label="quiz1", value=12),
+        Language.SyntaxTerm.Exp.inject(
+          parse_exp(
+            {|[(label="quiz1", value=12),
              (label="quiz2", value=8),
              (label="quiz3", value=9),
              (label="quiz4", value=77)]|},
+          ),
         ),
         parse_and_evaluate({|to_lvs(quiz1=12, quiz2=8, quiz3=9, quiz4=77)|}),
       )
@@ -91,7 +97,7 @@ let tests = (
         check(
           dhexp_typ,
           program,
-          parse_exp({|true|}),
+          Language.SyntaxTerm.Exp.inject(parse_exp({|true|})),
           parse_and_evaluate(program),
         );
       },
@@ -107,7 +113,9 @@ let tests = (
         check(
           dhexp_typ,
           program,
-          parse_exp({|(label="a", value=true)|}),
+          Language.SyntaxTerm.Exp.inject(
+            parse_exp({|(label="a", value=true)|}),
+          ),
           parse_and_evaluate(program),
         );
       },
@@ -130,7 +138,9 @@ filter@<(label=String, value=Bool)>(fun a,b ->b, lvs).label|};
         check(
           dhexp_typ,
           program,
-          parse_exp({|["get_acne", "green"]|}),
+          Language.SyntaxTerm.Exp.inject(
+            parse_exp({|["get_acne", "green"]|}),
+          ),
           parse_and_evaluate(program),
         );
       },
@@ -143,7 +153,7 @@ filter@<(label=String, value=Bool)>(fun a,b ->b, lvs).label|};
         check(
           dhexp_typ,
           program,
-          parse_exp({|(col=3)|}),
+          Language.SyntaxTerm.Exp.inject(parse_exp({|(col=3)|})),
           parse_and_evaluate(program),
         );
       },
@@ -156,7 +166,7 @@ filter@<(label=String, value=Bool)>(fun a,b ->b, lvs).label|};
         check(
           dhexp_typ,
           program,
-          parse_exp({|(col1=3, col2=true)|}),
+          Language.SyntaxTerm.Exp.inject(parse_exp({|(col1=3, col2=true)|})),
           parse_and_evaluate(program),
         );
       },
@@ -169,7 +179,7 @@ filter@<(label=String, value=Bool)>(fun a,b ->b, lvs).label|};
         check(
           dhexp_typ,
           program,
-          parse_exp({|()|}),
+          Language.SyntaxTerm.Exp.inject(parse_exp({|()|})),
           parse_and_evaluate(program),
         );
       },
@@ -207,7 +217,9 @@ filter@<(label=String, value=Bool)>(fun a,b ->b, lvs).label|};
         check(
           dhexp_typ,
           program,
-          parse_exp({|(col1=3, col2=true, ?=5)|}),
+          Language.SyntaxTerm.Exp.inject(
+            parse_exp({|(col1=3, col2=true, ?=5)|}),
+          ),
           parse_and_evaluate(program),
         );
       },
@@ -220,7 +232,7 @@ filter@<(label=String, value=Bool)>(fun a,b ->b, lvs).label|};
         check(
           dhexp_typ,
           program,
-          parse_exp({|(_=1)|}),
+          Language.SyntaxTerm.Exp.inject(parse_exp({|(_=1)|})),
           parse_and_evaluate(program),
         );
       },
@@ -233,7 +245,7 @@ filter@<(label=String, value=Bool)>(fun a,b ->b, lvs).label|};
         check(
           dhexp_typ,
           program,
-          parse_exp({|(_=2)|}),
+          Language.SyntaxTerm.Exp.inject(parse_exp({|(_=2)|})),
           parse_and_evaluate(program),
         );
       },
@@ -246,7 +258,7 @@ filter@<(label=String, value=Bool)>(fun a,b ->b, lvs).label|};
         check(
           dhexp_typ,
           program,
-          parse_exp({|(_=1)|}),
+          Language.SyntaxTerm.Exp.inject(parse_exp({|(_=1)|})),
           parse_and_evaluate(program),
         );
       },

@@ -31,7 +31,7 @@ let qcheck_explainthis_does_not_crash =
        itself does not raise for any sub-term it is asked to document. The
        color map is harvested too, since that is where the explanation's
        markdown is parsed. */
-    switch (statics(exp)) {
+    switch (statics(Readback.exp(exp) |> Option.value_exn)) {
     | exception _ => true
     | info_map =>
       Id.Map.iter(
@@ -54,10 +54,7 @@ let qcheck_explainthis_does_not_crash =
    op rather than the user term's (always-Int) op. */
 let unop_label = (program: string): option(string) => {
   let exp =
-    switch (
-      Haz3lcore.Parser.to_term(program, ~root=Exp)
-      |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
-    ) {
+    switch (Haz3lcore.Parser.to_term(program, ~root=Exp)) {
     | Some(e) => e
     | None => Alcotest.fail("Failed to parse expression: " ++ program)
     };
@@ -116,7 +113,7 @@ let canonical_id = (info_map, id: Id.t): string =>
   switch (Id.Map.find_opt(id, info_map)) {
   | Some(info) =>
     switch (Info.any_of(info)) {
-    | Some(any) => print_any(any)
+    | Some(any) => print_any(SyntaxTerm.Any.inject(any))
     | None => "<secondary>"
     }
   | None => "<unmapped>"
@@ -176,10 +173,7 @@ let fingerprint_of_info = (info_map, info: Info.t): list(string) =>
   };
 
 let info_map_of = (src: string) =>
-  switch (
-    Haz3lcore.Parser.to_term(src, ~root=Exp)
-    |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
-  ) {
+  switch (Haz3lcore.Parser.to_term(src, ~root=Exp)) {
   | Some(e) => statics(e)
   | None => failwith("corpus entry failed to parse: " ++ src)
   };
@@ -191,7 +185,7 @@ let doc_fingerprint = (src: string): string => {
       switch (Info.any_of(info)) {
       | None => acc /* Secondary — no doc */
       | Some(any) =>
-        let cursor = print_any(any);
+        let cursor = print_any(SyntaxTerm.Any.inject(any));
         List.map(
           ~f=l => cursor ++ " => " ++ l,
           fingerprint_of_info(info_map, info),
@@ -812,7 +806,7 @@ let labeled_entry_group = (~indicate: list(Id.t) => option(Id.t)): string => {
     switch (
       ET.decide(
         ~docs,
-        ~indicated=indicate(TupleEntry.eq_ids(entries)),
+        ~indicated=indicate(SyntaxTerm.TupleEntry.eq_ids(entries)),
         Some(info),
       )
     ) {

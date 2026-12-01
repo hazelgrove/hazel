@@ -50,11 +50,8 @@ let response_of_exp = (e: Exp.t): WorkerServer.ServerMessage.t =>
   });
 
 let parse = (s: string): Exp.t =>
-  switch (
-    Haz3lcore.Parser.to_term(s, ~root=Exp)
-    |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
-  ) {
-  | Some(e) => e
+  switch (Haz3lcore.Parser.to_term(s, ~root=Exp)) {
+  | Some(e) => SyntaxTerm.Exp.inject(e)
   | None => fail("Failed to parse: " ++ s)
   };
 
@@ -244,7 +241,7 @@ let test_expensive_small_program_reuses = (): test_case(_) =>
     `Quick,
     () => {
       let exp1 = Test_Evaluator_Prelude.parse_exp(fib_src);
-      let (_, req1) = request(exp1);
+      let (_, req1) = request(Language.SyntaxTerm.Exp.inject(exp1));
       check(
         bool,
         "small enough that the size gate alone would skip incremental",
@@ -252,7 +249,7 @@ let test_expensive_small_program_reuses = (): test_case(_) =>
         Id.Map.cardinal(req1.eval_info_map.statics)
         < WorkerServer.incremental_min_statics,
       );
-      let (plan1, incr1) = run(exp1);
+      let (plan1, incr1) = run(Language.SyntaxTerm.Exp.inject(exp1));
       check(
         bool,
         "cold run has nothing to reuse",
@@ -271,7 +268,7 @@ let test_expensive_small_program_reuses = (): test_case(_) =>
         cold_steps >= WorkerServer.incremental_min_prev_steps,
       );
 
-      let exp2 = set_addend(2, exp1);
+      let exp2 = set_addend(2, Language.SyntaxTerm.Exp.inject(exp1));
       let (_, req2) = request(~prev=incr1, exp2);
       let fib_id = fib_19_id(req2.expr);
       let (plan2, incr2) = run(~prev=incr1, exp2);
@@ -304,14 +301,14 @@ let test_cheap_small_program_skips_prepass = (): test_case(_) =>
         Test_Evaluator_Prelude.parse_exp(
           "let x = 1 + 2 in let y = x + 10 in y + 7",
         );
-      let (_, incr1) = run(exp1);
+      let (_, incr1) = run(Language.SyntaxTerm.Exp.inject(exp1));
       check(
         bool,
         "the cold run left a cache",
         false,
         IncrEval.is_empty(incr1),
       );
-      let exp2 = set_addend(2, exp1);
+      let exp2 = set_addend(2, Language.SyntaxTerm.Exp.inject(exp1));
       check(
         bool,
         "the cache has something reusable for the edit",

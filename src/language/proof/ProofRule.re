@@ -121,18 +121,15 @@ let is_active = (~info_map, ~env, rule: t, exp: Exp.t): bool =>
   | _ => false
   };
 
-let get_coctx = (ctx: Ctx.t, ana: Ty.t, rule: t): CoCtx.t => {
+let get_coctx = (ctx: Ctx.t, rule: t): CoCtx.t => {
   let full_ctx = List.fold_left(~f=Ctx.extend, ~init=ctx, rule.bindings);
   let c_exp = conclusion_exp(rule);
-  /* TODO[Matt]: using full statics here feels a little overblown
-     especially given we need to fake some settings to it, perhaps
-     discuss with Andrew */
-  let (statics, _) = Statics.mk(~ana, CoreSettings.on, full_ctx, c_exp);
-  let root_id = Exp.rep_id(c_exp);
+  /* The conclusion is an internal term: its free variables are what its
+     type assignment records */
   let inner_coctx =
-    switch (Statics.Map.lookup_exp(root_id, statics)) {
-    | Some(exp) => Info.exp_co_ctx(exp)
-    | None => []
-    };
+    InternalTyping.co_ctx_of(
+      Exp.rep_id(c_exp),
+      InternalTyping.mk(full_ctx, c_exp),
+    );
   CoCtx.mk(ctx, full_ctx, inner_coctx);
 };

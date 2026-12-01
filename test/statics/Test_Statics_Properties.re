@@ -22,7 +22,7 @@ let qcheck_statics_does_not_crash =
     ~count=10000,
     QCheck_Util.arb_exp(~minimal_idents=true, 50),
     exp => {
-    switch (statics(exp)) {
+    switch (statics(Language.Readback.exp(exp) |> Option.value_exn)) {
     | _m => true
     | exception Stack_overflow => true // TODO https://github.com/hazelgrove/hazel/issues/1622
     | exception (Failure(f) as e) =>
@@ -62,7 +62,7 @@ let check_no_violations =
       exp: Language.Exp.t,
     )
     : unit =>
-  switch (safe_statics(exp)) {
+  switch (safe_statics(Language.Readback.exp(exp) |> Option.value_exn)) {
   | `Skip => ()
   | `Ok(info_map, _elab) =>
     Alcotest.(
@@ -88,13 +88,13 @@ let elab_type_of =
 /* Property: running statics on the elaborated expression yields the same type
    as the original expression. */
 let check_elaboration_preserves_type = (exp: Language.Exp.t): unit =>
-  switch (safe_statics(exp)) {
+  switch (safe_statics(Language.Readback.exp(exp) |> Option.value_exn)) {
   | `Skip => ()
   | `Ok(m_user, elab) =>
     switch (elab_type_of(m_user, exp)) {
     | None => ()
     | Some(user_ty) =>
-      switch (safe_statics(elab)) {
+      switch (safe_statics(Language.Readback.exp(elab) |> Option.value_exn)) {
       | `Skip => ()
       | `Ok(m_elab, _) =>
         switch (elab_type_of(m_elab, elab)) {
@@ -186,7 +186,12 @@ let differing_subs =
             | Some((recorded_ty, ctx, elab_term)) =>
               let parent_ty =
                 recorded_ty |> Ty.normalize(ctx) |> Ty.all_ids_temp;
-              switch (safe_statics(~ctx, elab_term)) {
+              switch (
+                safe_statics(
+                  ~ctx,
+                  Language.Readback.exp(elab_term) |> Option.value_exn,
+                )
+              ) {
               | `Skip => ()
               | `Ok(m_elab, _) =>
                 switch (

@@ -11,10 +11,7 @@ open Alcotest;
 open Haz3lcore;
 
 let parse_exp = (s: string) =>
-  switch (
-    Parser.to_term(s, ~root=Language.Sort.Exp)
-    |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
-  ) {
+  switch (Parser.to_term(s, ~root=Language.Sort.Exp)) {
   | Some(e) => e
   | None => Alcotest.fail("Failed to parse expression: " ++ s)
   };

@@ -33,7 +33,7 @@ type label_inference('a) =
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type exp = {
-  user_term: Exp.t, /* The term under consideration */
+  user_term: SyntaxTerm.Exp.t, /* The term under consideration */
   elab_term: Exp.t,
   ancestors, /* Ascending list of containing term ids */
   ctx: Ctx.t, /* Typing context for the term */
@@ -52,7 +52,7 @@ type exp = {
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type pat = {
-  user_term: Pat.t,
+  user_term: SyntaxTerm.Pat.t,
   elab_term: Pat.t,
   ancestors,
   ctx: Ctx.t,
@@ -72,7 +72,7 @@ type pat = {
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type typ = {
-  user_term: Typ.t,
+  user_term: SyntaxTerm.Typ.t,
   ancestors,
   ctx: Ctx.t,
   expects: TypExpectation.t,
@@ -84,7 +84,7 @@ type typ = {
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type tpat = {
-  user_term: TPat.t,
+  user_term: SyntaxTerm.TPat.t,
   ancestors,
   ctx: Ctx.t,
   cls: Cls.t,
@@ -96,7 +96,7 @@ type tpat = {
 [@deriving (show({with_path: false}), sexp, yojson)]
 type mod_ = {
   id: Id.t,
-  user_term: Mod.t,
+  user_term: SyntaxTerm.Mod.t,
   cls: Cls.t,
   sort: Sort.t,
   ctx: Ctx.t,
@@ -106,7 +106,7 @@ type mod_ = {
 [@deriving (show({with_path: false}), sexp, yojson)]
 type sig_ = {
   id: Id.t,
-  user_term: Sig.t,
+  user_term: SyntaxTerm.Sig.t,
   cls: Cls.t,
   sort: Sort.t,
   ctx: Ctx.t,
@@ -116,7 +116,7 @@ type sig_ = {
 [@deriving (show({with_path: false}), sexp, yojson)]
 type mpat = {
   id: Id.t,
-  user_term: MPat.t,
+  user_term: SyntaxTerm.MPat.t,
   cls: Cls.t,
   sort: Sort.t,
   ctx: Ctx.t,
@@ -125,7 +125,7 @@ type mpat = {
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type label = {
-  user_term: Label.t,
+  user_term: SyntaxTerm.Label.t,
   cls: Cls.t,
   ctx: Ctx.t,
   ancestors,
@@ -219,7 +219,7 @@ let cls_label = (info: t): string =>
   | (cls, _) => Cls.show(cls)
   };
 
-let any_of: t => option(Any.t) =
+let any_of: t => option(SyntaxTerm.any) =
   fun
   | InfoDrv({term, _}) => Some(Drv(term))
   | InfoExp({user_term, _}) => Some(Exp(user_term))
@@ -264,14 +264,14 @@ let parent_id_of: t => option(Id.t) =
 let id_of: t => Id.t =
   fun
   | InfoDrv(drv) => DrvInfo.id_of(drv)
-  | InfoExp(i) => Exp.rep_id(i.user_term)
-  | InfoPat(i) => Pat.rep_id(i.user_term)
-  | InfoTyp(i) => Typ.rep_id(i.user_term)
-  | InfoTPat(i) => TPat.rep_id(i.user_term)
+  | InfoExp(i) => IdTagged.rep_id(i.user_term)
+  | InfoPat(i) => IdTagged.rep_id(i.user_term)
+  | InfoTyp(i) => IdTagged.rep_id(i.user_term)
+  | InfoTPat(i) => IdTagged.rep_id(i.user_term)
   | InfoMod({id, _})
   | InfoSig({id, _})
   | InfoMPat({id, _}) => id
-  | InfoLabel(i) => Label.rep_id(i.user_term)
+  | InfoLabel(i) => IdTagged.rep_id(i.user_term)
   | Secondary(s) => s.id;
 
 let marks_of: t => list(Mark.t) =

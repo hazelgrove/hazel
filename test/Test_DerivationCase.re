@@ -264,11 +264,8 @@ let prettyprint_exp = (exp: Language.Exp.t): unit => {
    editor uses via EvalResult.re → CodeWithStatics.mk_from_exp → ExpToSegment. */
 let test_prettyprint_incomplete_case = () => {
   let input = "case 0 | [] => 0 | ";
-  switch (
-    Parser.to_term(input, ~root=Exp)
-    |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
-  ) {
-  | Some(exp) => prettyprint_exp(exp)
+  switch (Parser.to_term(input, ~root=Exp)) {
+  | Some(exp) => prettyprint_exp(Language.SyntaxTerm.Exp.inject(exp))
   | None => Alcotest.fail("Failed to parse: " ++ input)
   };
   check(bool, "no crash", true, true);
@@ -276,11 +273,8 @@ let test_prettyprint_incomplete_case = () => {
 
 let test_prettyprint_complete_case = () => {
   let input = "case 0 | [] => 0 | _ => 1 end";
-  switch (
-    Parser.to_term(input, ~root=Exp)
-    |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
-  ) {
-  | Some(exp) => prettyprint_exp(exp)
+  switch (Parser.to_term(input, ~root=Exp)) {
+  | Some(exp) => prettyprint_exp(Language.SyntaxTerm.Exp.inject(exp))
   | None => Alcotest.fail("Failed to parse: " ++ input)
   };
   check(bool, "no crash", true, true);
@@ -291,13 +285,12 @@ let test_prettyprint_complete_case = () => {
    was designed for. */
 let test_prettyprint_single_id_match = () => {
   let input = "case 0 | [] => 0 | _ => 1 end";
-  switch (
-    Parser.to_term(input, ~root=Exp)
-    |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
-  ) {
+  switch (Parser.to_term(input, ~root=Exp)) {
   | Some(exp) =>
-    let rep = Exp.rep_id(exp);
-    prettyprint_exp(IdTagged.fast_copy(rep, exp));
+    let rep = Exp.rep_id(Language.SyntaxTerm.Exp.inject(exp));
+    prettyprint_exp(
+      Language.SyntaxTerm.Exp.inject(IdTagged.fast_copy(rep, exp)),
+    );
   | None => Alcotest.fail("Failed to parse: " ++ input)
   };
   check(bool, "no crash with single-id Match", true, true);
@@ -309,14 +302,15 @@ let test_prettyprint_single_id_match = () => {
    assertion in Tile.reassemble. */
 let test_prettyprint_duplicate_ids_match = () => {
   let input = "case 0 | [] => 0 | _ => 1 end";
-  switch (
-    Parser.to_term(input, ~root=Exp)
-    |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
-  ) {
+  switch (Parser.to_term(input, ~root=Exp)) {
   | Some(exp) =>
-    let rep = Exp.rep_id(exp);
+    let rep = Exp.rep_id(Language.SyntaxTerm.Exp.inject(exp));
     let (term, _) = IdTagged.unwrap(exp);
-    prettyprint_exp(IdTagged.mk_internal([rep, rep, rep], term));
+    prettyprint_exp(
+      Language.SyntaxTerm.Exp.inject(
+        IdTagged.mk_internal([rep, rep, rep], term),
+      ),
+    );
   | None => Alcotest.fail("Failed to parse: " ++ input)
   };
   check(bool, "no crash with duplicate-id Match", true, true);
@@ -327,11 +321,8 @@ let test_prettyprint_duplicate_ids_match = () => {
    the same kind of id collision during pretty-printing. */
 let test_prettyprint_drv_case = () => {
   let input = "case x | A => 1 | B => 2 end";
-  switch (
-    Parser.to_term(input, ~root=Drv(Exp))
-    |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
-  ) {
-  | Some(exp) => prettyprint_exp(exp)
+  switch (Parser.to_term(input, ~root=Drv(Exp))) {
+  | Some(exp) => prettyprint_exp(Language.SyntaxTerm.Exp.inject(exp))
   | None => Alcotest.fail("Failed to parse: " ++ input)
   };
   check(bool, "no crash pretty-printing Drv case", true, true);

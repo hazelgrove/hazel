@@ -1,4 +1,6 @@
 open Util;
+/* The info map's terms are the user's */
+module Exp = SyntaxTerm.Exp;
 
 /* Which expression ids the UI should mark as pending incremental
  * (re)evaluation: the top-level "leaf" expressions — not inside a function,
@@ -17,7 +19,7 @@ let is_inside_function = (info_map: StaticsBase.Map.t, info: Info.t) =>
   |> List.exists(~f=ancestor_id =>
        switch (Id.Map.find_opt(ancestor_id, info_map)) {
        | Some(Info.InfoExp({user_term, _})) =>
-         switch (Exp.term_of(user_term)) {
+         switch (SyntaxTerm.Exp.term_of(user_term)) {
          | Fun(_)
          | TypFun(_) => true
          | _ => false

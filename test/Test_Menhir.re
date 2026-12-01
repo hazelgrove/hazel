@@ -42,12 +42,13 @@ let strip_wrap =
 // Existing recovering parser
 let make_term_parse = (s: string) =>
   strip_wrap(
-    Haz3lcore.MakeTerm.from_zip_for_sem(
-      Option.value_exn(Haz3lcore.Parser.to_zipper(s, ~root=Exp)),
-      ~root=Exp,
-    ).
-      term
-    |> Language.SyntaxTerm.Exp.inject,
+    Language.SyntaxTerm.Exp.inject(
+      Haz3lcore.MakeTerm.from_zip_for_sem(
+        Option.value_exn(Haz3lcore.Parser.to_zipper(s, ~root=Exp)),
+        ~root=Exp,
+      ).
+        term,
+    ),
   );
 
 let menhir_matches = (exp: Exp.t, actual: string) =>

@@ -103,7 +103,7 @@ module F =
       |> {
         let.calc exp = exp
         and.calc ctx = ctx;
-        switch (exp |> Exp.term_of) {
+        switch (exp |> IdTagged.term_of) {
         | Fun(p, d1, t, _) =>
           /* the argument's type, from the function's */
           let t =
@@ -134,7 +134,7 @@ module F =
       |> {
         let.calc last = last
         and.calc exp = exp;
-        switch (exp |> Exp.term_of) {
+        switch (exp |> IdTagged.term_of) {
         | Fun(p, _, t, n) => DHExp.fresh(Fun(p, last, t, n))
         | _ =>
           DHExp.fresh(

@@ -1,5 +1,8 @@
-let rec append_exp = (e1: Language.Exp.t, e2: Language.Exp.t): Language.Exp.t => {
-  let mk = (term, e1): Language.Exp.t => {
+/* e1 followed by e2: e2 at the end of e1's chain of bindings and sequences */
+let rec append_exp =
+        (e1: Language.SyntaxTerm.Exp.t, e2: Language.SyntaxTerm.Exp.t)
+        : Language.SyntaxTerm.Exp.t => {
+  let mk = (term, e1): Language.SyntaxTerm.Exp.t => {
     term,
     annotation:
       Language.IdTagged.IdTag.mk(
@@ -7,7 +10,7 @@ let rec append_exp = (e1: Language.Exp.t, e2: Language.Exp.t): Language.Exp.t =>
         Language.IdTagged.IdTag.empty_secondary,
       ),
   };
-  let mk_fresh = (term): Language.Exp.t => {
+  let mk_fresh = (term): Language.SyntaxTerm.Exp.t => {
     term,
     annotation:
       Language.IdTagged.IdTag.mk(

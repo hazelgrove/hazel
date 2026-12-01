@@ -1,5 +1,6 @@
 /* Labeled tuple statics shared by the Exp and Pat tuple cases. */
 
+open StaticsTerms;
 module Map = StaticsBase.Map;
 module Info = StaticsBase.Info;
 

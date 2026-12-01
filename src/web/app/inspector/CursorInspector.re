@@ -147,7 +147,7 @@ let core_mark_err_view =
   let view_type = view_type(~globals);
   let view_any = view_any(~globals);
   let expectation_view =
-      (~ana: Ty.t, ~ana_written: option(Typ.t), ~syn: Ty.t) =>
+      (~ana: Ty.t, ~ana_written: option(SyntaxTerm.Typ.t), ~syn: Ty.t) =>
     switch (syn.term, ana.term) {
     | (Label(syn_l), Label(an_label)) => [
         code(LabelName.to_string(syn_l)),
@@ -161,7 +161,7 @@ let core_mark_err_view =
         text("inconsistent with expected type"),
         (
           switch (ana_written) {
-          | Some(written) => view_any(Typ(written))
+          | Some(written) => view_any(Typ(SyntaxTerm.Typ.inject(written)))
           | None => view_type(ana)
           }
         )
@@ -200,7 +200,10 @@ let core_mark_err_view =
       | BadInt => [text("Integer is too large or too small")]
       | Other => [text(sprintf("\"%s\" isn't a valid token", token))]
       }
-    | BadLabel(label) => [text("Malformed Label: "), view_any(label)]
+    | BadLabel(label) => [
+        text("Malformed Label: "),
+        view_any(SyntaxTerm.Any.inject(label)),
+      ]
     | FreeConstructor(name) => [
         code(Constructor.to_string(name)),
         text("not found"),
@@ -520,7 +523,7 @@ let typ_ok_view = (~globals, cls: Cls.t, ok: Message.ok_typ) => {
       view_type(ty_lookup),
     ]
   | WHNormalizedTo({unnormalized, whnormalized}) => [
-      view_any(~globals, Typ(unnormalized)),
+      view_any(~globals, Typ(SyntaxTerm.Typ.inject(unnormalized))),
       text("is equal to"),
       view_type(whnormalized),
     ]

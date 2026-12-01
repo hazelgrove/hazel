@@ -478,6 +478,31 @@ module Make = (S: Stage.S) => {
       | DrvQuote(_) => None
       };
     };
+
+  /* The term with fresh ids, as a copy of it needs */
+  let (replace_all_ids, replace_all_ids_typ) = {
+    let f:
+      'a.
+      (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
+     =
+      (continue, exp) =>
+        {
+          ...exp,
+          annotation: {
+            /* fresh ids; keep the lexeme (hole flavor, unknown-op tokens)
+               so re-idded results still display faithfully. Secondary and
+               shard provenance stay dropped: display of results is
+               AutoFormat and the tile-id references are invalidated. */
+            ...IdTagged.IdTag.mk_internal([Id.mk()]),
+            lexeme: exp.annotation.lexeme,
+          },
+        }
+        |> continue;
+    (
+      map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f),
+      MT.Typ.map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f),
+    );
+  };
 };
 
 include Make(Stage.Unified);
@@ -536,30 +561,6 @@ let temp: term => t =
     term,
     annotation: IdTagged.IdTag.temp(),
   };
-let (replace_all_ids, replace_all_ids_typ) = {
-  let f:
-    'a.
-    (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
-   =
-    (continue, exp) =>
-      {
-        ...exp,
-        annotation: {
-          /* fresh ids; keep the lexeme (hole flavor, unknown-op tokens)
-             so re-idded results still display faithfully. Secondary and
-             shard provenance stay dropped: display of results is
-             AutoFormat and the tile-id references are invalidated. */
-          ...IdTagged.IdTag.mk_internal([Id.mk()]),
-          lexeme: exp.annotation.lexeme,
-        },
-      }
-      |> continue;
-  (
-    map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f),
-    Typ.map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f),
-  );
-};
-
 let unfix = (e: t, p: Pat.t) => {
   switch (e.term) {
   | FixF(p1, e1, _) =>

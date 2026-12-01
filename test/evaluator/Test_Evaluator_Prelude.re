@@ -43,10 +43,7 @@ let evaluation_test =
   );
 
 let parse_exp = (s: string) => {
-  switch (
-    Haz3lcore.Parser.to_term(s, ~root=Exp)
-    |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
-  ) {
+  switch (Haz3lcore.Parser.to_term(s, ~root=Exp)) {
   | Some(e) => e
   | None => Alcotest.fail("Failed to parse expression: " ++ s)
   };
@@ -87,12 +84,12 @@ let targets_of_zipper =
 
 /* Parse code with probes (^^probe syntax), elaborate it, and build targets */
 let parse_with_probes =
-    (s: string): (Exp.t, Exp.t, Statics.Map.t, Sample.targets) => {
+    (s: string): (SyntaxTerm.Exp.t, Exp.t, Statics.Map.t, Sample.targets) => {
   switch (Haz3lcore.Parser.to_zipper(~root=Exp, s)) {
   | None => Alcotest.fail("Failed to parse expression: " ++ s)
   | Some(z) =>
     let make_term_result = Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
-    let term = Language.SyntaxTerm.Exp.inject(make_term_result.term);
+    let term = make_term_result.term;
     /* Build statics map for refs lookup and evaluation */
     let (info_map, elaborated) =
       Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
@@ -107,8 +104,8 @@ let elaborate = u => {
   elab;
 };
 
-let elaborated_type = (info_map: Statics.Map.t, exp: Exp.t): Ty.t =>
-  switch (Statics.Map.lookup_exp(Exp.rep_id(exp), info_map)) {
+let elaborated_type = (info_map: Statics.Map.t, exp: SyntaxTerm.Exp.t): Ty.t =>
+  switch (Statics.Map.lookup_exp(IdTagged.rep_id(exp), info_map)) {
   | Some({ana, ty, ctx, _}) =>
     Ty.match_synswitch(ana, ty) |> Ty.normalize(ctx) |> Ty.all_ids_temp
   | None =>
@@ -138,7 +135,7 @@ let parse_and_evaluate_test =
     ~ignore_constructor_types?,
     ~ignore_dynamic_errors?,
     Option.value(~default=expected ++ " == " ++ actual, msg),
-    parse_exp(expected),
+    SyntaxTerm.Exp.inject(parse_exp(expected)),
     elaborate(parse_exp(actual)),
   );
 
@@ -188,26 +185,15 @@ let full_small_step_reduction =
   };
 };
 
-let full_preservation_test = (uexp: TermBase.Exp.t): unit => {
+let full_preservation_test = (uexp: SyntaxTerm.Exp.t): unit => {
   let (statics, elaborated) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), uexp);
   let ty = elaborated_type(statics, uexp);
 
   let (evaluated, _) =
     Evaluator.evaluate(~env=Builtins.env_init, elaborated);
-  let (new_statics, _) =
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), evaluated);
-
-  let new_ty =
-    switch (
-      Statics.Map.ty_of(evaluated.annotation.ids |> List.hd_exn, new_statics)
-    ) {
-    | Some(ty) => ty
-    | None =>
-      Alcotest.fail(
-        "Preservation check failed: No type information found for evaluated expression",
-      )
-    };
+  /* An evaluated term is typed by its type assignment */
+  let new_ty = InternalTyping.ty(Builtins.ctx_init(Some(Int)), evaluated);
 
   if (Ty.is_consistent(Ctx.empty, new_ty, ty)) {
     ();

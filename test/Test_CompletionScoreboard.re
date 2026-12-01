@@ -106,9 +106,7 @@ let targets = (z: Zipper.t): list((Token.t, Point.t)) => {
    inapplicable rather than failing the suite */
 let perform_soft = (z: Zipper.t, acts: list(Action.t)): option(Zipper.t) => {
   let step = (z: Zipper.t, a: Action.t) => {
-    let term =
-      MakeTerm.from_zip_for_sem(z, ~root=Exp).term
-      |> Language.SyntaxTerm.Exp.inject;
+    let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
     let statics =
       CachedStatics.init_from_term(~settings, ~is_dynamic_term=true, term);
     switch (

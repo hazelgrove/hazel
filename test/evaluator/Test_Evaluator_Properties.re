@@ -12,7 +12,11 @@ let qcheck_evaluator_does_not_crash_test =
     switch (
       {
         let (_, elab) =
-          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+          Statics.mk(
+            CoreSettings.on,
+            Builtins.ctx_init(Some(Int)),
+            Language.Readback.exp(exp) |> Option.value_exn,
+          );
         elab;
       }
     ) {
@@ -69,7 +73,11 @@ let check_evaluator_stepper_consistent =
   switch (
     {
       let (_, elab) =
-        Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), uexp);
+        Statics.mk(
+          CoreSettings.on,
+          Builtins.ctx_init(Some(Int)),
+          Language.Readback.exp(uexp) |> Option.value_exn,
+        );
       elab;
     }
   ) {
@@ -157,7 +165,7 @@ let stepper_confluence_known_bug_test =
       ~msg=
         "#2128 looks fixed: re-enable `Evaluator and stepper are consistent`, delete this test",
       ~require_comparison=true,
-      parse_exp("fun (x::x) -> x"),
+      Language.SyntaxTerm.Exp.inject(parse_exp("fun (x::x) -> x")),
     )
   );
 
@@ -182,8 +190,10 @@ let qcheck_pattern_equivalence_test =
             uexp,
             var(Var.of_literal("x")),
           );
-        let elaborated_first = elaborate(first);
-        let elaborated_second = elaborate(second);
+        let elaborated_first =
+          elaborate(Language.Readback.exp(first) |> Option.value_exn);
+        let elaborated_second =
+          elaborate(Language.Readback.exp(second) |> Option.value_exn);
 
         let evaluated_first =
           Evaluator.evaluate_and_limit(
@@ -243,8 +253,16 @@ let qcheck_preservation_test =
       switch (
         {
           let (statics, elab) =
-            Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), uexp);
-          let ty = elaborated_type(statics, uexp);
+            Statics.mk(
+              CoreSettings.on,
+              Builtins.ctx_init(Some(Int)),
+              Language.Readback.exp(uexp) |> Option.value_exn,
+            );
+          let ty =
+            elaborated_type(
+              statics,
+              Language.Readback.exp(uexp) |> Option.value_exn,
+            );
           let stepped = single_step(elab);
           (stepped, ty);
         }
@@ -256,7 +274,7 @@ let qcheck_preservation_test =
               Statics.mk(
                 CoreSettings.on,
                 Builtins.ctx_init(Some(Int)),
-                next,
+                Language.Readback.exp(next) |> Option.value_exn,
               );
             Statics.Map.ty_of(next.annotation.ids |> List.hd_exn, statics);
           }
@@ -342,7 +360,11 @@ let replace_int_lit_by_id = (~target: Id.t, ~to_: Bigint.t, exp: Exp.t): Exp.t =
 /* Same wrapper the incremental tests use — statics plus elaboration in
  * one call, so both sides of the equation see identical elab terms. */
 let statics_and_elab = (exp: Exp.t): (Statics.Map.t, Exp.t) =>
-  Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+  Statics.mk(
+    CoreSettings.on,
+    Builtins.ctx_init(Some(Int)),
+    Language.Readback.exp(exp) |> Option.value_exn,
+  );
 
 let eval_limited =
     (~prev=IncrEval.empty, ~eval_info, ~step_limit, elab: Exp.t) =>
@@ -568,7 +590,7 @@ let incremental_recursive_lets_tests =
         [(17, 23, 3), (17, 5, 4), (41, 23, 4), (41, 5, 3)],
         ~f=((a, b, c)) => {
           let exp = parse_exp(fill(template, a, b, c));
-          let lits = collect_int_lits(exp);
+          let lits = collect_int_lits(Language.SyntaxTerm.Exp.inject(exp));
           List.iter([a, b, c], ~f=v =>
             switch (
               List.findi(lits, ~f=(_, (_, n)) =>
@@ -587,7 +609,7 @@ let incremental_recursive_lets_tests =
                     v,
                   ),
                 ~require_comparison=true,
-                exp,
+                Language.SyntaxTerm.Exp.inject(exp),
               )
             | None =>
               failf("no literal %d in %s", v, fill(template, a, b, c))
@@ -609,7 +631,9 @@ let incremental_literal_edit_known_bug_test =
       ~msg=
         "#2457 looks fixed: re-enable `Incremental eval agrees with fresh eval after a literal edit`, delete this test",
       ~require_comparison=true,
-      parse_exp("{ let x = (); let _ = 4; let true = A }"),
+      Language.SyntaxTerm.Exp.inject(
+        parse_exp("{ let x = (); let _ = 4; let true = A }"),
+      ),
     )
   );
 

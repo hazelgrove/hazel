@@ -22,9 +22,7 @@ let settings = CoreSettings.on;
 
 let apply = (z: Zipper.t, a: Action.t): Zipper.t => {
   let go = (a: Action.t, z: Zipper.t) => {
-    let term =
-      MakeTerm.from_zip_for_sem(z, ~root=Exp).term
-      |> Language.SyntaxTerm.Exp.inject;
+    let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
     let statics =
       CachedStatics.init_from_term(~settings, ~is_dynamic_term=true, term);
     Perform.go(
@@ -103,10 +101,11 @@ let print_g =
 let roundtrips = (seg: Segment.t): bool => {
   let result = CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
   let masks = CanonicalCompletion.masks_of_records(result.shard_records);
-  let term =
-    MakeTerm.go_impl(~masks, result.completed_seg).term
-    |> Language.SyntaxTerm.Exp.inject;
-  let seg2 = Test_ExpToSegment.exp_to_segment_roundtrip(term);
+  let term = MakeTerm.go_impl(~masks, result.completed_seg).term;
+  let seg2 =
+    Test_ExpToSegment.exp_to_segment_roundtrip(
+      Language.SyntaxTerm.Exp.inject(term),
+    );
   let ok =
     Segment.deep_tile_complete(result.completed_seg)
     && String.equal(print_g(seg), print_g(seg2))

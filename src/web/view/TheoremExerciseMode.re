@@ -302,22 +302,19 @@ module Update = {
         model.cells.prelude.editor.editor.state.zipper,
         ~root=Exp,
       ).
-        term
-      |> Language.SyntaxTerm.Exp.inject;
+        term;
     let just_lemmas_term =
       MakeTerm.from_zip_for_sem(
         model.cells.lemmas.editor.editor.state.zipper,
         ~root=Exp,
       ).
-        term
-      |> Language.SyntaxTerm.Exp.inject;
+        term;
     let just_theorem_term =
       MakeTerm.from_zip_for_sem(
         model.cells.theorem.editor.editor.state.zipper,
         ~root=Exp,
       ).
-        term
-      |> Language.SyntaxTerm.Exp.inject;
+        term;
 
     let stitched_scratch =
       EditorUtil.append_exp(just_prelude_term, just_lemmas_term);
@@ -327,7 +324,7 @@ module Update = {
            _,
            just_prelude_term
            |> Language.ProofHacks.strip_theorems
-           |> Language.Exp.replace_all_ids,
+           |> Language.SyntaxTerm.Exp.replace_all_ids,
          )
       |> EditorUtil.append_exp(_, just_theorem_term);
 

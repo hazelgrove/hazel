@@ -1,4 +1,5 @@
 open Util.OptUtil.Syntax;
+open StaticsTerms;
 module Info = Info;
 
 module Map = {
@@ -56,7 +57,7 @@ module Map = {
 
   let bound_in = (m: t, id: Id.t): Binding.s =>
     switch (lookup(id, m)) {
-    | Some(InfoPat({user_term, _})) => Pat.bindings(user_term)
+    | Some(InfoPat({user_term, _})) => SyntaxTerm.Pat.bindings(user_term)
     | _ => []
     };
 
@@ -107,7 +108,7 @@ module Map = {
     lookup(parent_id, map);
   };
 
-  let parent_term_of = (map: t, id: Id.t): option(Any.t) => {
+  let parent_term_of = (map: t, id: Id.t): option(SyntaxTerm.any) => {
     let* ci = parent_ci_of(map, id);
     Info.any_of(ci);
   };
@@ -391,7 +392,7 @@ let prepend_pat_mark =
 };
 
 /* Add an ascription wrapper if the types differ after normalization. */
-let fresh_ascription = (ctx: Ctx.t, d: Exp.t, t: Ty.t, t': option(Ty.t)) =>
+let fresh_ascription = (ctx: Ctx.t, d: Elab.Exp.t, t: Ty.t, t': option(Ty.t)) =>
   switch (t') {
   | Some({term: Unknown(Internal), _}) => d
   /* Settle the common case before resolving anything: equal types
@@ -399,7 +400,7 @@ let fresh_ascription = (ctx: Ctx.t, d: Exp.t, t: Ty.t, t': option(Ty.t)) =>
      alias on both sides first. */
   | Some(ty) when Ty.fast_equal(ty, t) => d
   | Some(ty) when !Ty.equal_up_to_aliases(ctx, ty, t) =>
-    IdTagged.FreshGrammar.Exp.asc(d, Typ.of_ty(ty))
+    IdTagged.FreshGrammar.Exp.asc(d, Elab.Typ.of_ty(ty))
   | _ => d
   };
 
@@ -414,7 +415,7 @@ let fold_patterns_with_modes =
            Pat.t,
            Map.t
          ) =>
-         (Info.pat, Pat.t, Map.t),
+         (Info.pat, Elab.Pat.t, Map.t),
       ~ctx: Ctx.t,
       ~duplicate_bindings=[],
       ps: list(Pat.t),
@@ -450,11 +451,11 @@ module type ExpressionStatics = {
       Exp.t,
       Map.t
     ) =>
-    (Info.exp, Exp.t, Map.t);
+    (Info.exp, Elab.Exp.t, Map.t);
   let add:
     (
       ~user_term: Exp.t=?,
-      ~elab_term: Exp.t,
+      ~elab_term: Elab.Exp.t,
       ~elab_syn_ty: Ty.t,
       ~marks: list(Mark.t)=?,
       ~warnings: list(Warning.list_item)=?,
@@ -468,5 +469,5 @@ module type ExpressionStatics = {
       ~inferred_label: option(LabelName.t)=?,
       Map.t
     ) =>
-    (Info.exp, Exp.t, Map.t);
+    (Info.exp, Elab.Exp.t, Map.t);
 };

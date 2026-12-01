@@ -1,13 +1,15 @@
 open Util;
 open Language;
 open Language.Statics;
+/* The info map's terms are the user's */
+open Language.StaticsTerms;
 open OptUtil.Syntax;
 open Poly;
 
 module Utils = {
   let exp_to_info = (term: Exp.t, info_map: Id.Map.t(Info.t)): Info.t => {
     // Helper function
-    let e = Exp.rep_id(term);
+    let e = IdTagged.rep_id(term);
     Id.Map.find(e, info_map);
   };
 
@@ -20,7 +22,7 @@ module Utils = {
 
   let pat_to_info = (term: Pat.t, info_map: Id.Map.t(Info.t)): Info.t => {
     // Helper function
-    let e = Pat.rep_id(term);
+    let e = IdTagged.rep_id(term);
     Id.Map.find(e, info_map);
   };
 
@@ -33,7 +35,7 @@ module Utils = {
 
   let tpat_to_info = (term: TPat.t, info_map: Id.Map.t(Info.t)): Info.t => {
     // Helper function
-    let e = TPat.rep_id(term);
+    let e = IdTagged.rep_id(term);
     Id.Map.find(e, info_map);
   };
 
@@ -46,7 +48,7 @@ module Utils = {
 
   let typ_to_info = (term: Typ.t, info_map: Id.Map.t(Info.t)): Info.t => {
     // Helper function
-    let e = Typ.rep_id(term);
+    let e = IdTagged.rep_id(term);
     Id.Map.find(e, info_map);
   };
 
@@ -57,11 +59,11 @@ module Utils = {
     };
   };
 
-  let child_expressions_of_exp = (term: TermBase.Exp.t): list(TermBase.Exp.t) => {
+  let child_expressions_of_exp = (term: Exp.t): list(Exp.t) => {
     /*
      Returns the child expressions within the given expression.
      */
-    switch (Exp.term_of(term)) {
+    switch (IdTagged.term_of(term)) {
     | Fun(_, e, _, _)
     | UnOp(_, e)
     | Test(e)
@@ -115,7 +117,7 @@ module Utils = {
     let initial_nominee =
       switch (start_point) {
       | InfoExp({user_term: term, _}) =>
-        switch (Exp.term_of(term)) {
+        switch (IdTagged.term_of(term)) {
         | Let(_) => Some(start_point) // if it is a let binding, then this term is a nominee
         | TyAlias(_) => Some(start_point) // if it is a type binding, then this term is a nominee
         | ModuleExp(_) => Some(start_point) // if it is a module binding, then this term is a nominee
@@ -136,11 +138,11 @@ module Utils = {
         let nominee =
           switch (candidate) {
           | InfoExp({user_term: term, _}) =>
-            switch (Exp.term_of(term)) {
+            switch (IdTagged.term_of(term)) {
             | Let(pat, def, body) =>
-              let pat_id = Pat.rep_id(pat);
-              let def_id = Exp.rep_id(def);
-              let body_id = Exp.rep_id(body);
+              let pat_id = IdTagged.rep_id(pat);
+              let def_id = IdTagged.rep_id(def);
+              let body_id = IdTagged.rep_id(body);
               /* Fn-sugar lets desugar to Let(f, Fun(args, def), body) in
                  statics, so the ancestor chain reaches this Let via the
                  synthetic Fun wrapper rather than pat/def/body directly;
@@ -157,9 +159,9 @@ module Utils = {
                 nominee;
               };
             | TyAlias(tpat, tdef, body) =>
-              let tpat_id = TPat.rep_id(tpat);
-              let tdef_id = Typ.rep_id(tdef);
-              let body_id = Exp.rep_id(body);
+              let tpat_id = IdTagged.rep_id(tpat);
+              let tdef_id = IdTagged.rep_id(tdef);
+              let body_id = IdTagged.rep_id(body);
               if (Id.equal(tdef_id, Info.id_of(departure_point))
                   || Id.equal(body_id, Info.id_of(departure_point))
                   || Id.equal(tpat_id, Info.id_of(departure_point))) {
@@ -168,9 +170,9 @@ module Utils = {
                 nominee;
               };
             | ModuleExp(mp, def, body) =>
-              let mp_id = MPat.rep_id(mp);
-              let def_id = Exp.rep_id(def);
-              let body_id = Exp.rep_id(body);
+              let mp_id = IdTagged.rep_id(mp);
+              let def_id = IdTagged.rep_id(def);
+              let body_id = IdTagged.rep_id(body);
               if (Id.equal(def_id, Info.id_of(departure_point))
                   || Id.equal(body_id, Info.id_of(departure_point))
                   || Id.equal(mp_id, Info.id_of(departure_point))) {
@@ -217,7 +219,7 @@ module Namer = {
    Convert patterns to purely string names.
    */
 
-  let rec mk_name_from_pat = (pat: TermBase.Pat.t) => {
+  let rec mk_name_from_pat = (pat: Pat.t) => {
     switch (pat.term) {
     | Var(name) => Var.to_string(name)
     | Label(name) => LabelName.to_string(name)
@@ -233,7 +235,7 @@ module Namer = {
            List.map(
              ~f=
                fun
-               | Grammar.Labeled(_, l, pat) =>
+               | Labeled(_, l, pat) =>
                  "("
                  ++ (
                    Label.name(l)
@@ -264,7 +266,7 @@ module Namer = {
     };
   };
 
-  let mk_name_from_tpat = (tpat: TermBase.TPat.t) => {
+  let mk_name_from_tpat = (tpat: TPat.t) => {
     switch (tpat.term) {
     | Var(name) => TypVar.to_string(name)
     | Invalid(name) => name
@@ -286,7 +288,7 @@ module Namer = {
   let mk_name = (info: Info.t): string => {
     switch (info) {
     | InfoExp({user_term: term, _}) =>
-      switch (Exp.term_of(term)) {
+      switch (IdTagged.term_of(term)) {
       | Let(pat, _, _) => mk_name_from_pat(pat)
       | TyAlias(tpat, _, _) => mk_name_from_tpat(tpat)
       | ModuleExp(mp, _, _) => mk_name_from_mpat(mp)
@@ -494,7 +496,7 @@ let rec build_children =
 
   switch (candidate) {
   | InfoExp({user_term: term, _}) =>
-    switch (Exp.term_of(term)) {
+    switch (IdTagged.term_of(term)) {
     | Let(_, def, body) =>
       // Add this node to the node map
       let new_path = path @ [Info.id_of(candidate)];
@@ -538,7 +540,7 @@ let rec build_children =
       switch (items) {
       | [] => node_map
       | [first, ..._] =>
-        switch (Id.Map.find_opt(Mod.rep_id(first), info_map)) {
+        switch (Id.Map.find_opt(IdTagged.rep_id(first), info_map)) {
         | Some(wrapper_info) =>
           build_children(wrapper_info, path, node_map, info_map)
         | None => node_map
@@ -709,10 +711,10 @@ let binding_id_to_syntax_projector_target_id =
   | Some(node) =>
     switch (node.info) {
     | InfoExp({user_term: term, _}) =>
-      switch (Exp.term_of(term)) {
-      | Let(_, def, _) => Some(Exp.rep_id(def))
-      | TyAlias(_, typ, _) => Some(Typ.rep_id(typ))
-      | ModuleExp(_, def, _) => Some(Exp.rep_id(def))
+      switch (IdTagged.term_of(term)) {
+      | Let(_, def, _) => Some(IdTagged.rep_id(def))
+      | TyAlias(_, typ, _) => Some(IdTagged.rep_id(typ))
+      | ModuleExp(_, def, _) => Some(IdTagged.rep_id(def))
       | _ => None
       }
     | _ => None

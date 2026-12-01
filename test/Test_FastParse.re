@@ -59,14 +59,12 @@ let semantic = (name, txt) =>
     () => {
       let fast_term =
         switch (FastParse.of_text(~root=Exp, txt)) {
-        | Some(seg) =>
-          Some(MakeTerm.go(seg).term |> Language.SyntaxTerm.Exp.inject)
+        | Some(seg) => Some(MakeTerm.go(seg).term)
         | None => None
         };
       let slow_term =
         switch (Parser.to_segment(txt, ~root=Exp)) {
-        | Some(seg) =>
-          Some(MakeTerm.go(seg).term |> Language.SyntaxTerm.Exp.inject)
+        | Some(seg) => Some(MakeTerm.go(seg).term)
         | None => None
         };
       switch (fast_term, slow_term) {
@@ -82,8 +80,8 @@ let semantic = (name, txt) =>
             }).
               exp
           )(
-            f,
-            s,
+            Language.SyntaxTerm.Exp.inject(f),
+            Language.SyntaxTerm.Exp.inject(s),
           ),
         )
       | _ => fail("a parser rejected: " ++ name)

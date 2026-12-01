@@ -56,24 +56,12 @@ let ctr_ana_typ =
 };
 
 let syn_marks_ctr =
-    (ctx: Ctx.t, name: Constructor.t, ana: Ty.t, ty: option(option(Ty.t)))
-    : (Ty.t, list(Mark.t)) =>
-  switch (ty) {
-  | Some(Some(ty)) => (ty, [])
-  | Some(None) => (
-      free_constructor_syn_ty(name),
-      [Mark.FreeConstructor(name)],
-    )
+    (ctx: Ctx.t, name: Constructor.t, ana: Ty.t): (Ty.t, list(Mark.t)) =>
+  switch (ctr_ana_typ(ctx, ana, name)) {
+  | Some(ty) => (ty, [])
   | None =>
-    switch (ctr_ana_typ(ctx, ana, name)) {
-    | Some(ty) => (ty, [])
-    | None =>
-      switch (Ctx.lookup_ctr(ctx, name)) {
-      | Some({typ, _}) => (typ, [])
-      | None => (
-          free_constructor_syn_ty(name),
-          [Mark.FreeConstructor(name)],
-        )
-      }
+    switch (Ctx.lookup_ctr(ctx, name)) {
+    | Some({typ, _}) => (typ, [])
+    | None => (free_constructor_syn_ty(name), [Mark.FreeConstructor(name)])
     }
   };

@@ -158,11 +158,14 @@ let tests = (
           empty_hole(),
         ),
         elaborate(
-          let_(
-            Pat.(constructor(Constructor.of_literal("T"), Some(None))),
-            int(1),
-            empty_hole(),
-          ),
+          Language.Readback.exp(
+            let_(
+              Pat.(constructor(Constructor.of_literal("T"), Some(None))),
+              int(1),
+              empty_hole(),
+            ),
+          )
+          |> Option.value_exn,
         ),
       )
     }),

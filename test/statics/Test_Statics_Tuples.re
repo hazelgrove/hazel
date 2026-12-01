@@ -126,12 +126,15 @@ module ProductProjection = {
                             ana: computed(int()),
                             ana_written:
                               Some(
-                                prod_projection(
-                                  var(TypVar.of_literal("T")),
-                                  FTemp.Label.label(
-                                    LabelName.of_literal("a"),
+                                Language.Readback.typ(
+                                  prod_projection(
+                                    var(TypVar.of_literal("T")),
+                                    FTemp.Label.label(
+                                      LabelName.of_literal("a"),
+                                    ),
                                   ),
-                                ),
+                                )
+                                |> Option.value_exn,
                               ),
                             syn: computed(string()),
                           }),
@@ -246,11 +249,14 @@ module ExplicitlyUnlabeledTuples = {
                     ),
                   ana_written:
                     Some(
-                      parens(
-                        prod_entries([
-                          labeled'(Label.explicit_nonlabel(), string()),
-                        ]),
-                      ),
+                      Language.Readback.typ(
+                        parens(
+                          prod_entries([
+                            labeled'(Label.explicit_nonlabel(), string()),
+                          ]),
+                        ),
+                      )
+                      |> Option.value_exn,
                     ),
                   syn: computed(prod([int()])),
                 }),
@@ -752,7 +758,10 @@ let tests = (
             Marks([
               ExpectationMismatch({
                 ana: computed(FTemp.Typ.int()),
-                ana_written: Some(FTemp.Typ.int()),
+                ana_written:
+                  Some(
+                    Language.Readback.typ(FTemp.Typ.int()) |> Option.value_exn,
+                  ),
                 syn:
                   computed(
                     FTemp.Typ.(

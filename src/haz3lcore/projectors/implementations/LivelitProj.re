@@ -23,7 +23,7 @@ module M: Projector = {
           }),
         ),
       ) =>
-      Some((llname, model, ctx))
+      Some((llname, SyntaxTerm.Exp.inject(model), ctx))
     | Some(
         Internal({
           term:

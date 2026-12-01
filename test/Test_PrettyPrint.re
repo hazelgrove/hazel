@@ -23,12 +23,9 @@ let segmentize =
 let format =
     (~width=80, ~settings=PrettySegment.default_settings, input: string)
     : string => {
-  switch (
-    Parser.to_term(input, ~root=Exp)
-    |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
-  ) {
+  switch (Parser.to_term(input, ~root=Exp)) {
   | Some(exp) =>
-    let segment = segmentize(exp);
+    let segment = segmentize(Language.SyntaxTerm.Exp.inject(exp));
     let pretty = PrettySegment.prettify(~width, ~settings, segment);
     /* No ~indent: PrettySegment now emits real whitespace for indent. */
     Printer.of_segment(~holes="?", pretty)

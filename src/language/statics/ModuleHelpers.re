@@ -1,5 +1,6 @@
 /* Module-related helper functions used during statics/elaboration. */
 
+open StaticsTerms;
 type value_export = {
   name: Var.t,
   pat: Pat.t,
@@ -372,8 +373,8 @@ let lower = (~ctx: Ctx.t, ~ana: option(Ty.t)=?, items: list(Mod.t)): lowered => 
 
 /* Recursively strip ascription annotations from module patterns
    in let/tyalias expressions. */
-let rec strip_module_sig_pats = (exp: Exp.t): Exp.t => {
-  let (term, rewrap) = Exp.unwrap(exp);
+let rec strip_module_sig_pats = (exp: Elab.Exp.t): Elab.Exp.t => {
+  let (term, rewrap) = Elab.Exp.unwrap(exp);
   switch (term) {
   | Let({term: Asc(p, _), _}, def, body) =>
     Let(
@@ -395,8 +396,8 @@ let rec strip_module_sig_pats = (exp: Exp.t): Exp.t => {
   | _ => exp
   };
 }
-and strip_module_sig_pats_in_pat = (pat: Pat.t): Pat.t => {
-  let (term, rewrap) = Pat.unwrap(pat);
+and strip_module_sig_pats_in_pat = (pat: Elab.Pat.t): Elab.Pat.t => {
+  let (term, rewrap) = Elab.Pat.unwrap(pat);
   switch (term) {
   | Asc(inner, _) => strip_module_sig_pats_in_pat(inner)
   | Parens(inner) => Parens(strip_module_sig_pats_in_pat(inner)) |> rewrap
@@ -406,8 +407,8 @@ and strip_module_sig_pats_in_pat = (pat: Pat.t): Pat.t => {
 
 /* Restores a module body's ID when it's been lost during tuple elaboration.
    Walks nested Let/TyAlias/Parens until a Tuple is found, then copies the ID. */
-let rec restore_module_body_id = (~id, exp: Exp.t): Exp.t => {
-  let (term, rewrap) = Exp.unwrap(exp);
+let rec restore_module_body_id = (~id, exp: Elab.Exp.t): Elab.Exp.t => {
+  let (term, rewrap) = Elab.Exp.unwrap(exp);
   switch (term) {
   | Let(p, def, body) =>
     Let(p, def, restore_module_body_id(~id, body)) |> rewrap
@@ -475,14 +476,16 @@ let module_actual_type =
 };
 
 /* Post-process expanded module elaboration to hide expansion-only wrappers. */
-let module_elab = (~module_exp_id: Id.t, expanded_elab: Exp.t): Exp.t =>
+let module_elab =
+    (~module_exp_id: Id.t, expanded_elab: Elab.Exp.t): Elab.Exp.t =>
   expanded_elab
   |> strip_module_sig_pats
   |> restore_module_body_id(~id=module_exp_id);
 
 /* Rebuild ModuleExp elaboration with direct def elaboration preserved. */
-let moduleexp_elab = (~def_elab_direct: Exp.t, expanded_elab: Exp.t): Exp.t => {
-  let (expanded_term, expanded_rewrap) = Exp.unwrap(expanded_elab);
+let moduleexp_elab =
+    (~def_elab_direct: Elab.Exp.t, expanded_elab: Elab.Exp.t): Elab.Exp.t => {
+  let (expanded_term, expanded_rewrap) = Elab.Exp.unwrap(expanded_elab);
   switch (expanded_term) {
   | Let(p_elab, _, body_elab) =>
     Let(strip_module_sig_pats_in_pat(p_elab), def_elab_direct, body_elab)

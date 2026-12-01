@@ -57,9 +57,12 @@ module Make =
        (
          S: Stage.S with type ty('typ) = 'typ,
          /* A proof type's expression as a computed type holds it */
+         /* A proof type's expression as a computed type holds it, and back */
          P: {
            let proof_exp:
              Grammar.Make(S).exp_t(IdTagged.IdTag.t) => TermBase.Exp.t;
+           let proof_of_exp:
+             TermBase.Exp.t => Grammar.Make(S).exp_t(IdTagged.IdTag.t);
          },
        ) => {
   module G = Grammar.Make(S);
@@ -383,12 +386,67 @@ module Make =
           ),
         )
       : Plain;
+
+  /* A computed type written out, as an elaborated term or a lowered module
+     holds it */
+  let rec of_ty = (ty: Ty.t): t => {
+    let term: term =
+      switch (ty.term) {
+      | Unknown(SynSwitch) => Unknown(SynSwitch)
+      | Unknown(Internal) => Unknown(Internal)
+      | Unknown(Hole(EmptyHole)) => Unknown(Hole(EmptyHole))
+      | Unknown(Hole(Invalid(s))) => Unknown(Hole(Invalid(s)))
+      | Unknown(Hole(MultiHole)) => Unknown(Hole(MultiHole([])))
+      | Atom(cls) => Atom(cls)
+      | DrvQuoteTy(sort) => DrvQuoteTy(sort)
+      | Var(x) => Var(x)
+      | List(t) => List(of_ty(t))
+      | Arrow(t1, t2) => Arrow(of_ty(t1), of_ty(t2))
+      | Sum(m) => Sum(ConstructorMap.map(of_ty, m))
+      | Prod(entries) => Prod(List.map(~f=entry_of_ty, entries))
+      | Label(name) => Label(name)
+      | Rec(b, t) => Rec(tpat_of_binder(b), of_ty(t))
+      | Poly(b, t) => Poly(tpat_of_binder(b), of_ty(t))
+      | ProofOf(e) => ProofOf(P.proof_of_exp(e))
+      };
+    {
+      term,
+      annotation: ty.annotation,
+    };
+  }
+  and entry_of_ty = (entry: Ty.entry): TupleEntry.t(t) =>
+    switch (entry) {
+    | Unlabeled(t) => Unlabeled(of_ty(t))
+    | Labeled(eq, l, t) =>
+      Labeled(
+        eq,
+        {
+          term:
+            switch (l.term) {
+            | Some(name) => Label(name)
+            | None => EmptyHole
+            },
+          annotation: l.annotation,
+        },
+        of_ty(t),
+      )
+    }
+  and tpat_of_binder = (b: Ty.binder): TPat.t => {
+    term:
+      switch (b.term) {
+      | Some(x) => Var(x)
+      | None => EmptyHole
+      },
+    annotation: b.annotation,
+  };
+  /* Every id in a type, including the variant_ann ids on Sum constructors. */
 };
 
 include Make(
           Stage.Unified,
           {
             let proof_exp = Fn.id;
+            let proof_of_exp = Fn.id;
           },
         );
 
@@ -480,58 +538,6 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
 /* A computed type written out. A hole keeps its kind but not its contents,
    and a label or bound variable that was a hole comes back as an empty
    one. */
-let rec of_ty = (ty: Ty.t): t => {
-  let term: term =
-    switch (ty.term) {
-    | Unknown(SynSwitch) => Unknown(SynSwitch)
-    | Unknown(Internal) => Unknown(Internal)
-    | Unknown(Hole(EmptyHole)) => Unknown(Hole(EmptyHole))
-    | Unknown(Hole(Invalid(s))) => Unknown(Hole(Invalid(s)))
-    | Unknown(Hole(MultiHole)) => Unknown(Hole(MultiHole([])))
-    | Atom(cls) => Atom(cls)
-    | DrvQuoteTy(sort) => DrvQuoteTy(sort)
-    | Var(x) => Var(x)
-    | List(t) => List(of_ty(t))
-    | Arrow(t1, t2) => Arrow(of_ty(t1), of_ty(t2))
-    | Sum(m) => Sum(ConstructorMap.map(of_ty, m))
-    | Prod(entries) => Prod(List.map(~f=entry_of_ty, entries))
-    | Label(name) => Label(name)
-    | Rec(b, t) => Rec(tpat_of_binder(b), of_ty(t))
-    | Poly(b, t) => Poly(tpat_of_binder(b), of_ty(t))
-    | ProofOf(e) => ProofOf(e)
-    };
-  {
-    term,
-    annotation: ty.annotation,
-  };
-}
-and entry_of_ty = (entry: Ty.entry): TupleEntry.t(t) =>
-  switch (entry) {
-  | Unlabeled(t) => Unlabeled(of_ty(t))
-  | Labeled(eq, l, t) =>
-    Labeled(
-      eq,
-      {
-        term:
-          switch (l.term) {
-          | Some(name) => Label(name)
-          | None => EmptyHole
-          },
-        annotation: l.annotation,
-      },
-      of_ty(t),
-    )
-  }
-and tpat_of_binder = (b: Ty.binder): TPat.t => {
-  term:
-    switch (b.term) {
-    | Some(x) => Var(x)
-    | None => EmptyHole
-    },
-  annotation: b.annotation,
-};
-
-/* Every id in a type, including the variant_ann ids on Sum constructors. */
 let all_ids = (ty: t): list(Id.t) => {
   let ids = ref([]);
   let _ =

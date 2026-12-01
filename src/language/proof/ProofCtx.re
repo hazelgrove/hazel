@@ -39,8 +39,7 @@ let of_env = (~builtins, ~ctx: Ctx.t, env: Environment.t(Exp.t)) => {
              | Grammar.ProofObject(e) =>
                let rule = ProofRule.exp_to_rule(e);
                let typ = ProofRule.rule_to_typ(rule);
-               let coctx =
-                 ProofRule.get_coctx(ctx, Ty.temp(Atom(Bool)), rule);
+               let coctx = ProofRule.get_coctx(ctx, rule);
                let is_captured = CoCtx.has_any(coctx, seen_vars);
                let entry = {
                  name,

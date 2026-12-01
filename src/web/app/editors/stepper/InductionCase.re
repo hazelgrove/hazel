@@ -111,12 +111,9 @@ module F = (Stepper: STEPPER) => {
         ~stitch=
           x =>
             x
-            |> SyntaxTerm.Exp.inject
             |> ProofHacks.exp_to_pat
             |> ProofHacks.add_wrapping_function(
-                 ~typ=
-                   Ty.arrow(Calc.get_value(scrut_ty), Ty.unknown(Internal))
-                   |> Typ.of_ty,
+                 ~typ=SyntaxTerm.Typ.of_ty(Calc.get_value(scrut_ty)),
                ),
         ~is_dynamic_term=true,
         model.pattern,
@@ -249,7 +246,7 @@ module F = (Stepper: STEPPER) => {
         let statics = CodeWithStatics.Model.get_statics(pattern);
         let* info_pat =
           Statics.Map.lookup_pat(
-            elab_pattern |> Calc.get_value |> Pat.rep_id,
+            elab_pattern |> Calc.get_value |> IdTagged.rep_id,
             statics.info_map,
           );
         Some(Info.pat_constraint(info_pat));

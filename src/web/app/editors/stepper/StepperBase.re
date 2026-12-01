@@ -901,7 +901,7 @@ and Stepper: {
               |> Calc.get_saved_exc(~print="SingleStep")
               |> EvaluatorStep.get_step_id,
             ]
-          | AxiomStep(m) => [m.at_exp |> Exp.rep_id]
+          | AxiomStep(m) => [m.at_exp |> IdTagged.rep_id]
           | _ => []
           };
         let next_steps =
@@ -928,7 +928,7 @@ and Stepper: {
           | MissingStep(m) when globals.settings.core.evaluation.enable_proof =>
             m.refls
             |> Calc.get_saved_exc(~print="refls")
-            |> List.map(~f=Exp.rep_id)
+            |> List.map(~f=IdTagged.rep_id)
           | _ => []
           };
         let editor =
@@ -965,7 +965,7 @@ and Stepper: {
               | Some(Here(_)) => true
               | _ => false
               },
-            ~selected_id=selected_exp |> Option.map(~f=Exp.rep_id),
+            ~selected_id=selected_exp |> Option.map(~f=IdTagged.rep_id),
             ~overlays=
               switch (model.step_kind) {
               | MissingStep(m)

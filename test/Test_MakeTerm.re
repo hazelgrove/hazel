@@ -11,16 +11,18 @@ let exp_typ =
   );
 
 let parse_exp = (s: string) => {
-  switch (
-    Haz3lcore.Parser.to_term(s, ~root=Exp)
-    |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
-  ) {
+  switch (Haz3lcore.Parser.to_term(s, ~root=Exp)) {
   | Some(e) => e
   | None => Alcotest.fail("Failed to parse expression: " ++ s)
   };
 };
 let exp_check = (expected, actual) =>
-  check(exp_typ, actual, expected, parse_exp(actual));
+  check(
+    exp_typ,
+    actual,
+    expected,
+    Language.SyntaxTerm.Exp.inject(parse_exp(actual)),
+  );
 
 let tests =
   Fresh.(

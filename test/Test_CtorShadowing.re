@@ -12,9 +12,7 @@ let error_count = (code: string): int =>
   switch (Parser.to_zipper(~root=Exp, code)) {
   | None => fail("parse failed: " ++ code)
   | Some(z) =>
-    let term =
-      MakeTerm.from_zip_for_sem(z, ~root=Exp).term
-      |> Language.SyntaxTerm.Exp.inject;
+    let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
     let (info_map, _) =
       Statics.mk(
         CoreSettings.on,

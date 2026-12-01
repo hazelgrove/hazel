@@ -57,9 +57,7 @@ let derive = (~settings: Language.CoreSettings.t, z: Zipper.t): derived => {
             || Segment.equal(last.source, Lazy.force(source))
           ) => last
     | _ =>
-      let term =
-        MakeTerm.from_zip_for_sem(z, ~root=Exp).term
-        |> Language.SyntaxTerm.Exp.inject;
+      let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
       {
         source: Lazy.force(source),
         statics:
@@ -5603,9 +5601,7 @@ let drag_to_zero_width_tests = [
    the `]` across the end-of-line linebreak. */
 let def_kind = (src: string): string => {
   let z = mk(src) |> perform(Zipper.init());
-  let term =
-    MakeTerm.from_zip_for_sem(z, ~root=Exp).term
-    |> Language.SyntaxTerm.Exp.inject;
+  let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
   switch (Language.IdTagged.term_of(term)) {
   | Let(_, def, _) =>
     switch (Language.IdTagged.term_of(def)) {

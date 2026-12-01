@@ -4,10 +4,7 @@
 open Alcotest;
 
 let parse_exp = (s: string) => {
-  switch (
-    Haz3lcore.Parser.to_term(s, ~root=Exp)
-    |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
-  ) {
+  switch (Haz3lcore.Parser.to_term(s, ~root=Exp)) {
   | Some(e) => e
   | None => Alcotest.fail("Failed to parse expression: " ++ s)
   };
@@ -24,7 +21,11 @@ let tests = (
               Alcotest.bool,
               src,
               true,
-              switch (Language.ProofRule.exp_to_rule(parse_exp(src))) {
+              switch (
+                Language.ProofRule.exp_to_rule(
+                  Language.SyntaxTerm.Exp.inject(parse_exp(src)),
+                )
+              ) {
               | {conclusion: Equality(_), _} => true
               | {conclusion: Other(_), _} => false
               },
@@ -52,11 +53,14 @@ let tests = (
               Alcotest.bool,
               src
               ++ " gives "
-              ++ Language.Pat.show(converted)
+              ++ Language.SyntaxTerm.Pat.show(converted)
               ++ " not "
-              ++ Language.Pat.show(pat),
+              ++ Language.SyntaxTerm.Pat.show(pat),
               true,
-              Language.Pat.fast_equal(converted, pat),
+              Language.Pat.fast_equal(
+                Language.SyntaxTerm.Pat.inject(converted),
+                Language.SyntaxTerm.Pat.inject(pat),
+              ),
             );
           },
         ["_", "(a=x, _)", "^^fold(x)", "Some((x, _))"],
@@ -84,7 +88,7 @@ let tests = (
               };
             let t =
               switch (
-                Language.Statics.Map.ty_of(Language.Pat.rep_id(pat), m)
+                Language.Statics.Map.ty_of(Language.IdTagged.rep_id(pat), m)
               ) {
               | Some(t) => t
               | None => fail("no type for pattern: " ++ src)
@@ -94,7 +98,11 @@ let tests = (
               pat_src,
               1,
               List.length(
-                Language.ProofHacks.get_inductive_hypotheses(m, t, pat),
+                Language.ProofHacks.get_inductive_hypotheses(
+                  m,
+                  t,
+                  Language.SyntaxTerm.Pat.inject(pat),
+                ),
               ),
             );
           },

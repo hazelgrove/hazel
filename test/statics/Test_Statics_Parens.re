@@ -9,7 +9,7 @@ let tests = (
       `Quick,
       () => {
         let exp = parse_exp("(if true then 1 else \"\")");
-        let cls = Language.Exp.cls_of_term(exp.term);
+        let cls = Language.SyntaxTerm.Exp.cls_of_term(exp.term);
         check(
           string,
           "cls should be If, not Parens",
@@ -45,7 +45,9 @@ let tests = (
               string,
               src,
               "Constructor application",
-              Language.Pat.show_cls(Language.Pat.cls_of_term(pat.term)),
+              Language.Pat.show_cls(
+                Language.SyntaxTerm.Pat.cls_of_term(pat.term),
+              ),
             );
           },
         ["Some(x)", "(Some)(x)", "^^fold(Some)(x)"],

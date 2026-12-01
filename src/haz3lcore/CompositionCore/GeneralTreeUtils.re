@@ -1,6 +1,8 @@
 open Util;
 open Language;
 open Language.Statics;
+/* The info map's terms are the user's */
+open Language.StaticsTerms;
 open HighLevelNodeMap.Utils;
 
 let subtree_of =
@@ -15,16 +17,16 @@ let subtree_of =
   let map =
     switch (info) {
     | InfoExp({user_term: term, _}) =>
-      switch (Exp.term_of(term)) {
+      switch (IdTagged.term_of(term)) {
       | Let(pat, def, body) when Option.is_some(FunctionSugar.detect(pat)) =>
         /* The surface f(args) binder is only a function definition in
            its enclosing let. Rechecking it as a standalone pattern
            incorrectly demands that f be a constructor. Reuse the
            authoritative statics for the requested surface subtrees. */
         let roots =
-          (of_pat ? [Pat.rep_id(pat)] : [])
-          @ (of_def ? [Exp.rep_id(def)] : [])
-          @ (of_body ? [Exp.rep_id(body)] : []);
+          (of_pat ? [IdTagged.rep_id(pat)] : [])
+          @ (of_def ? [IdTagged.rep_id(def)] : [])
+          @ (of_body ? [IdTagged.rep_id(body)] : []);
         Id.Map.filter(
           (id, child) =>
             List.mem(roots, id, ~equal=Id.equal)
@@ -201,7 +203,7 @@ let get_refs_to = (curr: Info.t, info_map: Id.Map.t(Info.t)): CoCtx.t => {
   | InfoExp(info) =>
     let entire_coctx = info.co_ctx;
     let body_coctx =
-      switch (Exp.term_of(info.user_term)) {
+      switch (IdTagged.term_of(info.user_term)) {
       | Let(_, _, body)
       | TyAlias(_, _, body)
       | ModuleExp(_, _, body) =>
@@ -273,7 +275,7 @@ let get_refs_to_after_pattern_edit =
   | (InfoExp(pre_let), InfoExp(term_after)) =>
     let entire_coctx = pre_let.co_ctx;
     let body_coctx =
-      switch (Exp.term_of(term_after.user_term)) {
+      switch (IdTagged.term_of(term_after.user_term)) {
       | Let(_, _, body)
       | TyAlias(_, _, body)
       | ModuleExp(_, _, body) =>
@@ -302,15 +304,15 @@ let get_refs_to_after_pattern_edit =
     let sugar_head_name = (p: Pat.t): option(string) =>
       switch (FunctionSugar.detect(p)) {
       | Some((f_name, _, _)) =>
-        switch (Pat.term_of(f_name)) {
+        switch (IdTagged.term_of(f_name)) {
         | Var(n) => Some(Var.to_string(n))
         | _ => None
         }
       | None => None
       };
     switch (
-      Exp.term_of(pre_let.user_term),
-      Exp.term_of(term_after.user_term),
+      IdTagged.term_of(pre_let.user_term),
+      IdTagged.term_of(term_after.user_term),
     ) {
     | (Let(p_old, _, _), Let(p_new, def, _))
         when
@@ -372,12 +374,12 @@ let name_occurs_within =
       && (
         switch (info) {
         | InfoExp({user_term, _}) =>
-          switch (Exp.term_of(user_term)) {
+          switch (IdTagged.term_of(user_term)) {
           | Var(n) => String.equal(Var.to_string(n), name)
           | _ => false
           }
         | InfoPat({user_term, _}) =>
-          switch (Pat.term_of(user_term)) {
+          switch (IdTagged.term_of(user_term)) {
           | Var(n) => String.equal(Var.to_string(n), name)
           | _ => false
           }

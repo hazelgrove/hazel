@@ -29,24 +29,24 @@ module Local = {
        */
       switch (node.info) {
       | InfoExp({user_term: term, _}) =>
-        switch (Exp.term_of(term)) {
+        switch (IdTagged.term_of(term)) {
         | Let(pat, def, body) =>
           switch (inner_term) {
-          | Pat => Pat.rep_id(pat)
-          | Def => Exp.rep_id(def)
-          | Body => Exp.rep_id(body)
+          | Pat => IdTagged.rep_id(pat)
+          | Def => IdTagged.rep_id(def)
+          | Body => IdTagged.rep_id(body)
           }
         | TyAlias(tpat, tdef, body) =>
           switch (inner_term) {
-          | Pat => TPat.rep_id(tpat)
-          | Def => Typ.rep_id(tdef)
-          | Body => Exp.rep_id(body)
+          | Pat => IdTagged.rep_id(tpat)
+          | Def => IdTagged.rep_id(tdef)
+          | Body => IdTagged.rep_id(body)
           }
         | ModuleExp(mp, def, body) =>
           switch (inner_term) {
-          | Pat => MPat.rep_id(mp)
-          | Def => Exp.rep_id(def)
-          | Body => Exp.rep_id(body)
+          | Pat => IdTagged.rep_id(mp)
+          | Def => IdTagged.rep_id(def)
+          | Body => IdTagged.rep_id(body)
           }
         | _ =>
           raise(
@@ -1659,8 +1659,7 @@ module Public = {
         Statics.mk(
           settings,
           Builtins.ctx_init(Some(Operators.default_mode)),
-          MakeTerm.from_zip_for_sem(z, ~root=Exp).term
-          |> SyntaxTerm.Exp.inject,
+          MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
         ),
       )
     );

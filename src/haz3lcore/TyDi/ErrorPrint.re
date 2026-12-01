@@ -50,7 +50,7 @@ let core_mark_string = (ctx: Ctx.t, ana: Ty.t, m: Mark.t): string => {
   | ExpectationMismatch({ana, ana_written: None, syn}) =>
     expectation(Print.typ(ana), syn)
   | ExpectationMismatch({ana_written: Some(written), syn, _}) =>
-    expectation(Print.term(Typ(written)), syn)
+    expectation(Print.term(Typ(SyntaxTerm.Typ.inject(written))), syn)
   | NoMeet(PolyEq, tys)
   | NoMeet(_, tys) when ana.term == Unknown(SynSwitch) =>
     prn(
@@ -251,17 +251,20 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
 let format_error = (term, error) =>
   prn("Error in term:\n  %s\nNature of error: %s", term, error);
 
+/* The written term, printed (the printer takes Unified terms) */
 let term_string_of: Info.t => string =
   fun
   | InfoDrv({term, _}) => Print.term(Drv(term))
-  | InfoExp({user_term, _}) => Print.term(Exp(user_term))
-  | InfoPat({user_term, _}) => Print.term(Pat(user_term))
-  | InfoTyp({user_term, _}) => Print.term(Typ(user_term))
-  | InfoTPat({user_term, _}) => Print.term(TPat(user_term))
-  | InfoMod({user_term, _}) => Print.term(Mod(user_term))
-  | InfoSig({user_term, _}) => Print.term(Sig(user_term))
-  | InfoMPat({user_term, _}) => Print.term(MPat(user_term))
-  | InfoLabel({user_term, _}) => Print.term(Label(user_term))
+  | (
+      InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
+      InfoSig(_) |
+      InfoMPat(_) |
+      InfoLabel(_)
+    ) as info =>
+    Info.any_of(info)
+    |> Option.value_exn
+    |> SyntaxTerm.Any.inject
+    |> Print.term
   | Secondary(_) => failwith("ChatLSP: term_string_of: Secondary");
 
 let all = (info_map: Statics.Map.t): list(string) => {

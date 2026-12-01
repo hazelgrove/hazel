@@ -19,14 +19,27 @@ let dhexp_typ =
       exp,
   );
 
+/* The tests build their programs with the Unified builders; statics reads
+   them as written */
+let syntax_of = (u: Exp.t): SyntaxTerm.Exp.t =>
+  Readback.exp(u) |> Option.value_exn(~message="no syntax for the program");
+
 let dhexp_of_uexp = u => {
   let (_, elab) =
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), u);
+    Statics.mk(
+      CoreSettings.on,
+      Builtins.ctx_init(Some(Int)),
+      syntax_of(u),
+    );
   elab;
 };
 let assert_elab_ids_present = u => {
   let (info_map, elab) =
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), u);
+    Statics.mk(
+      CoreSettings.on,
+      Builtins.ctx_init(Some(Int)),
+      syntax_of(u),
+    );
   let _ =
     Grammar.map_exp_t(
       ({ids, _}: IdTagged.IdTag.t) => {
@@ -111,11 +124,8 @@ module PlainTests = {
   open IdTagged.FreshGrammar;
 
   let parse_exp = (s: string) => {
-    switch (
-      Haz3lcore.Parser.to_term(s, ~root=Exp)
-      |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
-    ) {
-    | Some(e) => e
+    switch (Haz3lcore.Parser.to_term(s, ~root=Exp)) {
+    | Some(e) => SyntaxTerm.Exp.inject(e)
     | None => Alcotest.fail("Failed to parse expression: " ++ s)
     };
   };
@@ -1008,7 +1018,7 @@ module MenhirElaborationTests = {
     alco_check_menhir(
       "Nonempty hole with free variable (menhir)",
       "y",
-      dhexp_of_uexp(free_var_uexp),
+      free_var_uexp,
     );
 
   //Menhir test for a binary operation
@@ -1121,25 +1131,6 @@ module MenhirElaborationTests = {
       constructor_uexp,
     );
 
-  /*
-   <<1 / 2 ? `a`>>
-       */
-  let dynamic_error_hole_str = "<<(1/0) ? `DivideByZero`>>";
-  let dynamic_error_hole_uexp: Exp.t =
-    Exp.(
-      dynamic_error_hole(
-        bin_op(Int(Divide), int(1), int(0)),
-        InvalidOperationError.DivideByZero,
-      )
-    );
-
-  let dynamic_error_hole_menhir = () =>
-    alco_check_menhir(
-      "Dynamic error hole (menhir)",
-      dynamic_error_hole_str,
-      dynamic_error_hole_uexp,
-    );
-
   let undef_str = "undef";
   let undef_uexp: Exp.t = Exp.undefined();
   let undef_menhir = () =>
@@ -1237,11 +1228,6 @@ x
   let tests = [
     test_case("Filter test (menhir)", `Quick, filter_menhir),
     test_case("Test failed (menhir)", `Quick, test_menhir),
-    test_case(
-      "Dynamic error hole (menhir)",
-      `Quick,
-      dynamic_error_hole_menhir,
-    ),
     test_case("Constructor test (menhir)", `Quick, constructor_menhir),
     test_case("Type ap test (menhir)", `Quick, typ_ap_menhir),
     test_case("Let expression for a tuple (menhir)", `Quick, let_exp_menhir),

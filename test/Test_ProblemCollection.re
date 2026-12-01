@@ -247,10 +247,9 @@ let nearest_measured_id_inside_fold = () => {
 
   /* Find the inner literal `3`, on its own line of the folded body. */
   let exp =
-    Haz3lcore.MakeTerm.from_zip_for_sem(editor.state.zipper, ~root=Exp).term
-    |> Language.SyntaxTerm.Exp.inject;
+    Haz3lcore.MakeTerm.from_zip_for_sem(editor.state.zipper, ~root=Exp).term;
   let inner_id =
-    switch (find_int_id(3, exp)) {
+    switch (find_int_id(3, Language.SyntaxTerm.Exp.inject(exp))) {
     | Some(id) => id
     | None => fail("inner literal 3 not found in Exp tree")
     };
@@ -268,7 +267,12 @@ let nearest_measured_id_inside_fold = () => {
   /* Look the resolved id up in the Exp tree and assert the node there
      is a Fold projector. */
   let resolved_exp =
-    switch (Language.ProofHacks.find_exp_id(resolved, exp)) {
+    switch (
+      Language.ProofHacks.find_exp_id(
+        resolved,
+        Language.SyntaxTerm.Exp.inject(exp),
+      )
+    ) {
     | Some(e) => e
     | None => fail("resolved id not found in Exp tree")
     };

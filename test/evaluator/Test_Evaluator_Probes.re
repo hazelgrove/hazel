@@ -61,11 +61,7 @@ let get_samples_by_line = (code: string): IntMap.t(list(string)) => {
     let MakeTerm.{term, term_data, _} =
       MakeTerm.from_zip_for_sem(z, ~root=Exp);
     let (info_map, elaborated) =
-      Statics.mk(
-        CoreSettings.on,
-        Builtins.ctx_init(Some(Int)),
-        Language.SyntaxTerm.Exp.inject(term),
-      );
+      Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
     let targets = Test_Evaluator_Prelude.targets_of_zipper(z, info_map);
 
     let (_, state) =

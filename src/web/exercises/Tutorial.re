@@ -179,7 +179,7 @@ let is_editable = (pos, ~instructor_mode) => {
 
 module TermItem = {
   type t = {
-    term: Language.Exp.t,
+    term: Language.SyntaxTerm.Exp.t,
     editor: Editor.t,
   };
 };
@@ -227,10 +227,8 @@ let wrap = (term, editor: Editor.t): TermItem.t => {
   editor,
 };
 
-/* The editor's term, as statics reads it */
-let term_of = (editor: Editor.t): Language.Exp.t =>
-  MakeTerm.from_zip_for_sem(editor.state.zipper, ~root=editor.root).term
-  |> Language.SyntaxTerm.Exp.inject;
+let term_of = (editor: Editor.t): Language.SyntaxTerm.Exp.t =>
+  MakeTerm.from_zip_for_sem(editor.state.zipper, ~root=editor.root).term;
 
 let stitch_term = (eds: p('a)): stitched(TermItem.t) => {
   ();
@@ -241,11 +239,11 @@ let stitch_term = (eds: p('a)): stitched(TermItem.t) => {
 
   let wrapped_user_impl =
     Let(
-      Var(Language.Var.of_literal("answer")) |> Language.Pat.fresh,
+      Var(Language.Var.of_literal("answer")) |> Language.SyntaxTerm.Pat.fresh,
       user_impl_term,
-      EmptyHole |> Language.Exp.fresh,
+      EmptyHole |> Language.SyntaxTerm.Exp.fresh,
     )
-    |> Language.Exp.fresh;
+    |> Language.SyntaxTerm.Exp.fresh;
 
   let hidden_tests_term =
     eds.wrapper

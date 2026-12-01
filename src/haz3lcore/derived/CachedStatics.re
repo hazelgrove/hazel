@@ -3,7 +3,8 @@ open Language;
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type t = {
-  term: Exp.t,
+  /* The term statics read: what the editor holds, perhaps stitched */
+  term: SyntaxTerm.Exp.t,
   elaborated: Exp.t,
   info_map: Statics.Map.t,
   error_ids: list(Id.t),
@@ -192,7 +193,7 @@ let init =
       ~is_dynamic_term,
       /* The term statics reads, built from the editor's; by default the
          editor's own */
-      ~stitch: option(SyntaxTerm.Exp.t => Exp.t)=?,
+      ~stitch: option(SyntaxTerm.Exp.t => SyntaxTerm.Exp.t)=?,
       ~ctx=?,
       ~root,
       ~ana=?,
@@ -204,7 +205,7 @@ let init =
   let term =
     switch (stitch) {
     | Some(stitch) => stitch(make_term_result.term)
-    | None => SyntaxTerm.Exp.inject(make_term_result.term)
+    | None => make_term_result.term
     };
   let probe_ids = probe_ids_of_zipper(z);
 

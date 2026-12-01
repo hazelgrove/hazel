@@ -48,7 +48,7 @@ module JsonADT = {
   /* Recursively strip evaluation wrappers (Parens, Closure, etc.)
      to get to the underlying value term. */
   let rec strip_wrappers = (exp: Language.Exp.t): Language.Exp.t =>
-    switch (Exp.term_of(exp)) {
+    switch (IdTagged.term_of(exp)) {
     | Parens(inner)
     | Closure(_, inner)
     | Filter(_, inner)
@@ -58,12 +58,12 @@ module JsonADT = {
     };
 
   let cls_name = (exp: Language.Exp.t): string =>
-    Exp.show_cls(Exp.cls_of_term(Exp.term_of(exp)));
+    Exp.show_cls(Exp.cls_of_term(IdTagged.term_of(exp)));
 
   let rec exp_to_yojson =
           (exp: Language.Exp.t): result(Yojson.Safe.t, string) => {
     let exp = strip_wrappers(exp);
-    switch (Exp.term_of(exp)) {
+    switch (IdTagged.term_of(exp)) {
     | Constructor(c, _) when String.equal(Constructor.to_string(c), "Null") =>
       Ok(`Null)
     | Ap(_, fn_exp, arg) =>
@@ -71,12 +71,12 @@ module JsonADT = {
       let arg = strip_wrappers(arg);
       switch (Exp.ctr_name(fn_exp) |> Option.map(~f=Constructor.to_string)) {
       | Some("Bool") =>
-        switch (Exp.term_of(arg)) {
+        switch (IdTagged.term_of(arg)) {
         | Atom(Bool(b)) => Ok(`Bool(b))
         | _ => Error("JsonADT: Bool expects a boolean literal")
         }
       | Some("Int") =>
-        switch (Exp.term_of(arg)) {
+        switch (IdTagged.term_of(arg)) {
         | Atom(Int(i)) =>
           switch (Bigint.to_int(i)) {
           | Some(n) => Ok(`Int(n))
@@ -87,7 +87,7 @@ module JsonADT = {
             neg_arg,
           ) =>
           let neg_arg = strip_wrappers(neg_arg);
-          switch (Exp.term_of(neg_arg)) {
+          switch (IdTagged.term_of(neg_arg)) {
           | Atom(Int(i)) =>
             switch (Bigint.to_int(i)) {
             | Some(n) => Ok(`Int(- n))
@@ -98,7 +98,7 @@ module JsonADT = {
         | _ => Error("JsonADT: Int expects an integer literal")
         }
       | Some("Float") =>
-        switch (Exp.term_of(arg)) {
+        switch (IdTagged.term_of(arg)) {
         | Atom(Float(f)) => Ok(`Float(f))
         | _ =>
           Error(
@@ -106,12 +106,12 @@ module JsonADT = {
           )
         }
       | Some("String") =>
-        switch (Exp.term_of(arg)) {
+        switch (IdTagged.term_of(arg)) {
         | Atom(String(s)) => Ok(`String(StringUtil.unescape_linebreaks(s)))
         | _ => Error("JsonADT: String expects a string literal")
         }
       | Some("List") =>
-        switch (Exp.term_of(arg)) {
+        switch (IdTagged.term_of(arg)) {
         | ListLit(elements) =>
           elements
           |> List.map(~f=exp_to_yojson)
@@ -120,7 +120,7 @@ module JsonADT = {
         | _ => Error("JsonADT: List expects a list literal")
         }
       | Some("Assoc") =>
-        switch (Exp.term_of(arg)) {
+        switch (IdTagged.term_of(arg)) {
         | ListLit(elements) =>
           elements
           |> List.map(~f=convert_assoc_pair)
@@ -137,10 +137,10 @@ module JsonADT = {
   and convert_assoc_pair =
       (pair_exp: Language.Exp.t): result((string, Yojson.Safe.t), string) => {
     let pair_exp = strip_wrappers(pair_exp);
-    switch (Exp.term_of(pair_exp)) {
+    switch (IdTagged.term_of(pair_exp)) {
     | Tuple([Unlabeled(key_exp), Unlabeled(val_exp)]) =>
       let key_exp = strip_wrappers(key_exp);
-      switch (Exp.term_of(key_exp)) {
+      switch (IdTagged.term_of(key_exp)) {
       | Atom(String(k)) =>
         switch (exp_to_yojson(val_exp)) {
         | Ok(v) => Ok((k, v))

@@ -3,11 +3,8 @@ open Language;
 
 let ctx = Builtins.ctx_init(Some(Int));
 
-let parse = (code: string): Exp.t =>
-  switch (
-    Haz3lcore.Parser.to_term(code, ~root=Exp)
-    |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
-  ) {
+let parse = (code: string): SyntaxTerm.Exp.t =>
+  switch (Haz3lcore.Parser.to_term(code, ~root=Exp)) {
   | Some(e) => e
   | None => failf("did not parse: %s", code)
   };
@@ -16,7 +13,7 @@ let parse = (code: string): Exp.t =>
 let elaborate = (code: string): (Exp.t, Ty.t) => {
   let e = parse(code);
   let (info_map, elab) = Statics.mk(CoreSettings.on, ctx, e);
-  switch (Statics.Map.ty_of(Exp.rep_id(e), info_map)) {
+  switch (Statics.Map.ty_of(IdTagged.rep_id(e), info_map)) {
   | Some(ty) => (elab, ty)
   | None => failf("no statics for: %s", code)
   };
@@ -131,7 +128,7 @@ let tests = (
             Environment.empty,
             (Var.of_literal("y"), IdTagged.FreshGrammar.Exp.string("s")),
           );
-        let body = parse("y");
+        let body = SyntaxTerm.Exp.inject(parse("y"));
         let closure = Exp.fresh(Closure(env, body));
         check_ty("y", "String", InternalTyping.ty(ctx, closure));
       },

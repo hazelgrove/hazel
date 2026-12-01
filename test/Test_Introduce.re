@@ -49,7 +49,7 @@ let introduction_test = (before: string, expected: string) => {
       Statics.mk(
         CoreSettings.on,
         Builtins.ctx_init(Some(Operators.default_mode)),
-        SyntaxTerm.Exp.inject(exp),
+        exp,
       );
     let+ zip = Introduce.introduce(Indicated.ci_of(zip, statics), zip);
     Printer.of_zipper(~holes="?", zip);

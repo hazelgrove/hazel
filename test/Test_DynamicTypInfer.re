@@ -17,11 +17,7 @@ let evaluate_probes = (code: string): (Sample.Map.t, Statics.Map.t) => {
         Id.Map.map(_ => (), z.refractors.multis.ephemerals),
       );
     let (info_map, elaborated) =
-      Statics.mk(
-        CoreSettings.on,
-        Builtins.ctx_init(Some(Int)),
-        Language.SyntaxTerm.Exp.inject(term),
-      );
+      Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
     let targets: Sample.targets =
       Id.Map.fold(
         (id, (), acc) => {

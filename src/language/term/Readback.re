@@ -104,3 +104,21 @@ let exp =
   | e => Some(e)
   | exception No_syntax => None
   };
+
+let typ =
+    (t: TermBase.Typ.t): option(Grammar.Syntax.typ_t(IdTagged.IdTag.t)) =>
+  switch (
+    MapTerm.Typ.map_term(~f_exp, ~f_typ, t) |> ToSyntax.convert_typ_t(Fn.id)
+  ) {
+  | t => Some(t)
+  | exception No_syntax => None
+  };
+
+let pat =
+    (p: TermBase.Pat.t): option(Grammar.Syntax.pat_t(IdTagged.IdTag.t)) =>
+  switch (
+    MapTerm.Pat.map_term(~f_exp, ~f_typ, p) |> ToSyntax.convert_pat_t(Fn.id)
+  ) {
+  | p => Some(p)
+  | exception No_syntax => None
+  };

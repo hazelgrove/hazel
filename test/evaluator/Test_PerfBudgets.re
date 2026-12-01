@@ -2,6 +2,9 @@ open Alcotest;
 open Language;
 open Test_Evaluator_Prelude;
 
+/* Programs are edited and compared as Unified terms */
+let parse_exp = s => SyntaxTerm.Exp.inject(parse_exp(s));
+
 /* Performance budgets: the work an evaluation does, counted and held to a
    budget, so that CI fails on a performance regression.
 

@@ -16,7 +16,7 @@ let custom_statics_deferred_ap:
     Ctx.custom_statics,
     (module StaticsBase.ExpressionStatics),
     StaticsBase.Map.t,
-    list(Exp.t),
+    list(SyntaxTerm.Exp.t),
     ~elab_term: Exp.t
   ) =>
   (Info.exp, Exp.t, StaticsBase.Map.t);
@@ -30,6 +30,6 @@ let custom_statics_ap:
     ~ancestors: list(Id.t),
     ~ctx: Ctx.t,
     StaticsBase.Map.t,
-    Exp.t
+    SyntaxTerm.Exp.t
   ) =>
   (Info.exp, Exp.t, StaticsBase.Map.t);

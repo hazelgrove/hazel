@@ -20,9 +20,7 @@ let parse_to_zipper = (s: string): option(Haz3lcore.Zipper.t) =>
 
 let parse_program = (s: string) =>
   switch (parse_to_zipper(s)) {
-  | Some(z) =>
-    Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term
-    |> Language.SyntaxTerm.Exp.inject
+  | Some(z) => Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term
   | None => failwith("Failed to parse expression: " ++ s)
   };
 
@@ -81,9 +79,7 @@ let analyze_hazel =
     /* Get segment and term */
     let segment =
       Haz3lcore.Zipper.unselect_and_zip(~erase_buffer=true, zipper);
-    let term =
-      Haz3lcore.MakeTerm.from_zip_for_sem(zipper, ~root=Exp).term
-      |> Language.SyntaxTerm.Exp.inject;
+    let term = Haz3lcore.MakeTerm.from_zip_for_sem(zipper, ~root=Exp).term;
 
     /* Compute measured positions */
     let measured =
@@ -289,9 +285,7 @@ let test_hazel =
     /* Get segment and term */
     let segment =
       Haz3lcore.Zipper.unselect_and_zip(~erase_buffer=true, zipper);
-    let term =
-      Haz3lcore.MakeTerm.from_zip_for_sem(zipper, ~root=Exp).term
-      |> Language.SyntaxTerm.Exp.inject;
+    let term = Haz3lcore.MakeTerm.from_zip_for_sem(zipper, ~root=Exp).term;
 
     /* Compute measured positions for source text extraction */
     let measured =
@@ -351,7 +345,7 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
     let make_term_result =
       Haz3lcore.MakeTerm.from_zip_for_sem(zipper, ~root=Exp);
     open Language;
-    let term = SyntaxTerm.Exp.inject(make_term_result.term);
+    let term = make_term_result.term;
 
     /* Probe ids up front — statics needs them too, since instrumentation
        (e.g. the livelit view fold-in) happens during elaboration */

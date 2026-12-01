@@ -56,8 +56,7 @@ let tests = (
             switch (FastParse.of_text(~root=Exp, src)) {
             | None => ()
             | Some(seg) =>
-              let exp =
-                MakeTerm.go(seg).term |> Language.SyntaxTerm.Exp.inject;
+              let exp = MakeTerm.go(seg).term;
               for (literal_index in 0 to edits_per_program - 1) {
                 Test_Evaluator_Properties.check_incremental_against_fresh_after_edit(
                   ~values_only=true,
@@ -72,7 +71,7 @@ let tests = (
                       literal_index,
                     ),
                   ~require_comparison=false,
-                  exp,
+                  Language.SyntaxTerm.Exp.inject(exp),
                 );
               };
             };

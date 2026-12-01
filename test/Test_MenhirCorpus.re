@@ -95,8 +95,7 @@ let check_file = (path: string): unit => {
   let txt = read_file(path) |> ParsedCorpus.normalize;
   let mk =
     switch (ParsedCorpus.to_segment(~root=Exp, txt)) {
-    | Some(seg) =>
-      Some(MakeTerm.go(seg).term |> Language.SyntaxTerm.Exp.inject)
+    | Some(seg) => Some(MakeTerm.go(seg).term)
     | None => None
     };
   let mh =
@@ -115,7 +114,12 @@ let check_file = (path: string): unit => {
   switch (mk, mh, gap) {
   | (_, _, Some(_reason)) => () /* known gap: tolerated, tracked above */
   | (Some(mk), Ok(mh), None) =>
-    check(bool, "menhir == maketerm: " ++ path, true, equal_terms(mk, mh))
+    check(
+      bool,
+      "menhir == maketerm: " ++ path,
+      true,
+      equal_terms(Language.SyntaxTerm.Exp.inject(mk), mh),
+    )
   | (Some(_), Error(err), None) =>
     fail("menhir rejects " ++ path ++ ": " ++ err)
   | (None, _, None) => () /* editor parser rejects it too; out of scope */

@@ -209,7 +209,7 @@ module F =
         Substitution.in_exp(env, raw);
       };
     let scrut_statics = CodeEditable.Model.get_statics(scrut);
-    let scrut_rep_id = Exp.rep_id(scrut_statics.elaborated);
+    let scrut_rep_id = IdTagged.rep_id(scrut_statics.elaborated);
     let scrut_ty = {
       let self_ty =
         switch (Statics.Map.ty_of(scrut_rep_id, scrut_statics.info_map)) {

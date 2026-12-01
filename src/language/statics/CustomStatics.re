@@ -1,3 +1,4 @@
+open StaticsTerms;
 open StaticsBase;
 
 // TODO[Matt]: I'm not sure I've gotten elaboration right on here.
@@ -13,7 +14,8 @@ let syn = Unknown(SynSwitch) |> Ty.temp;
    term's id; a fresh id here would cause the lookup to miss and probes
    on builtin calls would never fire. */
 let mk_builtin_ap_elab =
-    (~annotation: IdTagged.IdTag.t, fn_info: Info.exp, arg_elab: Exp.t): Exp.t => {
+    (~annotation: IdTagged.IdTag.t, fn_info: Info.exp, arg_elab: Elab.Exp.t)
+    : Elab.Exp.t => {
   term: Ap(Forward, fn_info.elab_term, arg_elab),
   annotation,
 };
@@ -220,7 +222,7 @@ let handle_tuple_operation =
             probe_targets: SubexpProbeTargets.empty,
             ancestors,
             user_term: arg,
-            elab_term: arg,
+            elab_term: Exp.inject(arg),
             label_inference: None,
             inferred_label: None,
           }),
@@ -418,7 +420,7 @@ let group_by_label_statics =
             probe_targets: SubexpProbeTargets.empty,
             ancestors,
             user_term: arg,
-            elab_term: arg,
+            elab_term: Exp.inject(arg),
             label_inference: None,
             inferred_label: None,
           }),

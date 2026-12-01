@@ -31,7 +31,7 @@ module DeriveTypStatus = {
         ~ctx,
         ~expects,
         ~ancestors=[],
-        ty,
+        Language.Readback.typ(ty) |> Option.value_exn,
         Statics.Map.empty,
       );
     switch (Statics.Map.lookup_typ(Typ.rep_id(ty), m)) {
@@ -794,7 +794,9 @@ let tests = (
                   var(
                     ~ann=
                       mismatch(
-                        ~ana_written=FTemp.Typ.int(),
+                        ~ana_written=
+                          Language.Readback.typ(FTemp.Typ.int())
+                          |> Option.value_exn,
                         computed(FTemp.Typ.int()),
                         computed(loop),
                       ),
@@ -849,7 +851,9 @@ let tests = (
                   var(
                     ~ann=
                       mismatch(
-                        ~ana_written=FTemp.Typ.int(),
+                        ~ana_written=
+                          Language.Readback.typ(FTemp.Typ.int())
+                          |> Option.value_exn,
                         computed(FTemp.Typ.int()),
                         computed(loop),
                       ),

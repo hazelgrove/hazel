@@ -20,16 +20,14 @@ let parse_drv_exp = (code: string): Drv.Exp.t => {
   switch (Parser.to_zipper(~root=Drv(Exp), code)) {
   | None => Alcotest.failf("Parser.to_zipper failed for %S", code)
   | Some(z) =>
-    let term =
-      MakeTerm.from_zip_for_sem(z, ~root=Drv(Exp)).term
-      |> Language.SyntaxTerm.Exp.inject;
+    let term = MakeTerm.from_zip_for_sem(z, ~root=Drv(Exp)).term;
     switch (IdTagged.term_of(term)) {
     | DrvQuote(Exp(d), _) => d
     | _ =>
       Alcotest.failf(
         "expected DrvQuote(Exp(_), _) for %S, got %s",
         code,
-        Exp.show(term),
+        Exp.show(Language.SyntaxTerm.Exp.inject(term)),
       )
     };
   };
