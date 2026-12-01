@@ -481,6 +481,7 @@ and Exp: {
             proof_map_term(pf),
             exp_map_term(e2),
           )
+        | Explore(e, pf) => Explore(exp_map_term(e), proof_map_term(pf))
         | Forall(p, e) => Forall(pat_map_term(p), exp_map_term(e))
         | FixF(p, e, env) => FixF(pat_map_term(p), exp_map_term(e), env)
         | TyAlias(tp, t, e) =>

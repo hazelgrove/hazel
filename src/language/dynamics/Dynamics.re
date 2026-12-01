@@ -53,6 +53,9 @@ module Map = {
 type t = {
   probe_map: Sample.Map.t,
   test_results: TestResults.t,
+  /* The theorems evaluation reached, by id, with their names, envs and
+   * statements; and its explores, named `explore` (a keyword, so no
+   * theorem's name), with their expressions. */
   theorems: list((Id.t, string, Environment.t(Exp.t), Exp.t)),
   proof_map: ProofMap.t,
 };
