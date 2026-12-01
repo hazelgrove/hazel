@@ -1438,6 +1438,28 @@ total|};
         check(int, "the handles let go", before, after);
       },
     ),
+    /* (trial/908-call) a page's object's methods called by compiled code, as actions, in order: two arguments (a tuple),
+       one, none (its answer ()) */
+    test_case(
+      "jitProgram: call(o, m, args) calls a page's object's method when the action runs",
+      `Quick,
+      () => {
+        let spec =
+          one_module(
+            {|let f : (Obj((n = Float)), Float) -> Act(()) = fun (o, k) -> bind(call(o, "add", (k, 2)), fun _ -> bind(call(o, "bump", ()), fun _ -> bind(call(o, "add", k), fun r -> set(field(o, "last"), r))))|},
+          );
+        let o =
+          js(
+            "({n: 1, last: 0, add(a, b = 1) { this.n += a * b; return this.n; }, bump() { this.n++; }})",
+          );
+        let _ =
+          call(
+            field(field(HazelLibCore.jit_program(spec), "value"), "f"),
+            [o, num(3.)],
+          );
+        check(string, "called in order", {|{"n":11,"last":11}|}, json(o));
+      },
+    ),
     test_case(
       "runProgram and jitProgram: a page's object, Obj(T), comes back as itself",
       `Quick,

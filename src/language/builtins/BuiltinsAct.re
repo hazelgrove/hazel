@@ -589,6 +589,16 @@ let fns: list(fn) = [
     custom_statics: None,
   },
   {
+    /* (trial/908-call) a host's method called, as an action: call(o, "m", args) does o.m(...args) when run, args a
+       tuple (each part an argument), () (none) or one value; its answer the method's. A host's object only: here, in
+       the interpreter, it has no host to call, and stays as it is */
+    name: "call",
+    arg: Prod([q(), string(), q()]),
+    ret: Named("Act", [q()]),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
     /* a run with a scope: the types here have the type variables poly_vars quantifies */
 
     name: "run_in",

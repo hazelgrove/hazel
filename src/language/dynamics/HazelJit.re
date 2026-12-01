@@ -219,6 +219,9 @@ module Runtime = {
     return true;
   },
   nomatch(where) { throw new Error("hazel-jit: no pattern matched in " + where); },
+  /* (trial/908-call) a host method's answer: () where it gives none; and a call's arguments made elsewhere */
+  unit(r) { return r === undefined ? [] : r; },
+  args(a) { return Array.isArray(a) ? a : [a]; },
   /* (^ticket(769); Matthew, 2026-11-25: "arguments with holes. JIT code with holes.") A hole, or any value the interpreter
      has that compiled code cannot hold, is carried as an opaque object, {$opaque: k} (HazelJitValue.to_js): compiled code
      may store it, pass it and return it, never open it. A function's checked version (HazelJit.checked) asks these where it
@@ -448,6 +451,9 @@ module Runtime = {
       const e = new Error("hazel-jit: indeterminate: obj of a value that is not a record"); e.$indet = "obj"; throw e; },
     field: ([o, k]) => ({$cell: o, $i: k === "length" || k === "__proto__" || k[0] === "$" ? "$" + k : k}),
     fields: o => () => Object.assign({}, o),
+    /* (trial/908-call) a host's method called when the action runs: args a tuple (an array), () (none) or one value */
+    call: ([o, k, a]) => () => { const f = o == null ? undefined : o[k]; if (typeof f !== "function") { const e = new Error("hazel-jit: invalid operation: no method " + k); e.$invalid = "NoMethod"; throw e; }
+      const r = f.apply(o, Array.isArray(a) ? a : [a]); return r === undefined ? [] : r; },
     /* (trial/915-cells-fields) a run with a scope: its types erased, the actions above */
     run_in: m => m(),
     floats32_in: n => () => new Float32Array(n),
@@ -543,6 +549,7 @@ module Runtime = {
     "obj",
     "field",
     "fields",
+    "call",
     "run_in",
     "floats32_in",
     "pure_in",
@@ -1153,6 +1160,8 @@ let act_names = [
   "each",
   /* (trial/915-cells-fields) an object's fields read; the actions with a scope */
   "fields",
+  /* (trial/908-call) a host's method called */
+  "call",
   "floats32_in",
   "pure_in",
   "bind_in",
@@ -2256,6 +2265,22 @@ and act_inner =
       | ("lift_in", _) => act(st, scope, lex, arg, k)
       /* (trial/915-cells-fields) an object's fields, a copy; an array made in a run */
       | ("fields", _) => give("Object.assign({}, " ++ go(arg) ++ ")")
+      /* (trial/908-call) a host's method called, o[k](...): a tuple written out spread into its arguments, () none,
+         else one value (an array, a tuple made elsewhere, spread when the call runs); the answer () when the method
+         gives none, but where it is dropped */
+      | ("call", [o, key, a]) =>
+        let args =
+          switch (literal_parts(a), Exp.term_of(peel(a))) {
+          | (Some(parts), _) =>
+            String.concat(~sep=", ", List.map(parts, ~f=go))
+          | (None, Tuple([])) => ""
+          | (None, _) => "...$R.args(" ++ go(a) ++ ")"
+          };
+        let callee = "(" ++ go(o) ++ ")[" ++ go(key) ++ "](" ++ args ++ ")";
+        switch (k) {
+        | ADrop => callee ++ "; "
+        | _ => give("$R.unit(" ++ callee ++ ")")
+        };
       | ("floats32_in", _) => give("new Float32Array(" ++ go(arg) ++ ")")
       /* ("close the speed gap", 2026-11-30) an array's element read and its value tested, not its index: a typed array
          reads undefined only out of range (and for an Int past 2^53, a BigInt, whose key is no index), so the value says
