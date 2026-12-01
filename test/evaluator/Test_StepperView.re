@@ -3367,6 +3367,50 @@ module Writing = {
       },
     ),
     test_case(
+      "Focus opens a block whose box keeps what the row's box held",
+      `Quick,
+      () => {
+        let w = mk("theorem t = (1 + 1) * (2 + 0) == 4 proof ? in t");
+        let w = {
+          ...w,
+          f: type_(w.f, "2"),
+        };
+        let row = box_row(w.f);
+        let from = Fixture.goal(w.f, row);
+        let node =
+          Occurrence.in_source_order(~stop=_ => false, from.written)
+          |> List.find_exn(~f=e => print(e) == "2 + 0");
+        let target = Option.value_exn(Picker.Goal.target(from, node));
+        let written =
+          Proof.fresh(
+            Picker.Terms.focus(
+              ~selector=target.selector,
+              ~index=target.index,
+              Proof.fresh(EmptyHole),
+            ),
+          );
+        let next = Option.value_exn(Stepper.Focus.after_write([written]));
+        let w = {
+          ...w,
+          f: Fixture.act(w.f, (row.key, FocusedHere(next))),
+        };
+        let w = write(w, Picker.Patches.write(row, written));
+        let block =
+          List.find_exn(~f=(r: Rows.t) => r.key == next, Fixture.all(w.f));
+        check(string, "the block's goal", "(2 + 0)", goal(block));
+        check(
+          string,
+          "its box has the text",
+          "2",
+          switch (Fixture.local(w.f, block).box) {
+          | Some(box) =>
+            Printer.of_zipper(~holes="?", box.editor.editor.state.zipper)
+          | None => Alcotest.fail("no box in the block")
+          },
+        );
+      },
+    ),
+    test_case(
       "after each Tab, focus goes to the box where the proof goes on",
       `Quick,
       () => {
