@@ -322,22 +322,31 @@ module rec Exp: {
       /* e1 |> e2 reads as applying e2 to e1 (MakeTerm: Ap(Reverse, r, l)) */
       ap(Language.Operators.Reverse, of_menhir_ast(e2), of_menhir_ast(e1))
     | ApExp(e1, args) =>
-      /* A bare `_` argument, or `_` as a tuple field, is a DeferredAp.
-         `f((_))` is not: MakeTerm does not peel parens in Exp.is_deferral. */
-      let of_ap_arg = (a: AST.exp): IndicatedG.exp =>
+      /* A `_` argument, or `_` as a tuple field, makes a DeferredAp, as
+         MakeTerm reads `f(_)`. ExplicitNonlabel prints as `_`, and a
+         one-field TupleExp, an IndicationExp and a DynamicErrorHole print
+         nothing of their own. `f((_))` is no DeferredAp: MakeTerm does not
+         peel parens in Exp.is_deferral. */
+      let rec is_underscore = (a: AST.exp): bool =>
         switch (a) {
-        | Deferral => deferral(InAp)
-        | _ => of_menhir_ast(a)
+        | Deferral
+        | ExplicitNonlabel => true
+        | TupleExp([a])
+        | IndicationExp(a)
+        | DynamicErrorHole(a, _) => is_underscore(a)
+        | _ => false
         };
+      let of_ap_arg = (a: AST.exp): IndicatedG.exp =>
+        is_underscore(a)
+          ? {
+            ...of_menhir_ast(a),
+            term: Deferral(InAp),
+          }
+          : of_menhir_ast(a);
       switch (args) {
-      | Deferral => deferred_ap(of_menhir_ast(e1), [deferral(InAp)])
-      | TupleExp([Deferral]) =>
-        ap(
-          Language.Operators.Forward,
-          of_menhir_ast(e1),
-          of_menhir_ast(args),
-        )
-      | TupleExp(l) when List.mem(l, AST.Deferral, ~equal=Poly.equal) =>
+      | _ when is_underscore(args) =>
+        deferred_ap(of_menhir_ast(e1), [of_ap_arg(args)])
+      | TupleExp([_, _, ..._] as l) when List.exists(~f=is_underscore, l) =>
         deferred_ap(of_menhir_ast(e1), List.map(~f=of_ap_arg, l))
       | _ =>
         ap(
@@ -842,12 +851,21 @@ and ModItem: {
       mod_let(Pat.of_menhir_ast(p), Exp.of_menhir_ast(e))
     | ModItemType(tp, t) =>
       mod_type(TPat.of_menhir_ast(tp), Typ.of_menhir_ast(t))
-    /* MakeTerm parses a bare `?` module item as Mod.EmptyHole, not ModExp(?). */
-    | ModItemExp(EmptyHole) => empty_hole()
-    /* An invalid token in module position stays Mod.Invalid (not ModExp), as
-       in MakeTerm. */
-    | ModItemExp(InvalidExp(s)) => invalid(s)
-    | ModItemExp(e) => mod_exp(Exp.of_menhir_ast(e))
+    | ModItemExp(e) =>
+      /* MakeTerm reads a module item that is a `?` or an invalid token as a
+         Mod-sorted hole, not an expression. A DynamicErrorHole or an
+         IndicationExp around it doesn't print. */
+      let rec unwrapped = (e: AST.exp): AST.exp =>
+        switch (e) {
+        | DynamicErrorHole(e, _)
+        | IndicationExp(e) => unwrapped(e)
+        | _ => e
+        };
+      switch (unwrapped(e)) {
+      | EmptyHole => empty_hole()
+      | InvalidExp(s) => invalid(s)
+      | _ => mod_exp(Exp.of_menhir_ast(e))
+      };
     | ModItemModule(mp, e) =>
       module_mod(MPat.of_menhir_ast(mp), Exp.of_menhir_ast(e))
     };

@@ -364,10 +364,7 @@ let qcheck_dynamic_ids_are_emitted =
   QCheck.Test.make(
     ~name="every dynamic id appears in the printed segment",
     ~count=300,
-    QCheck.pair(
-      QCheck_Util.arb_typ(~minimal_idents=false, 12),
-      QCheck_Util.arb_typ(~minimal_idents=false, 12),
-    ),
+    QCheck.pair(QCheck_Util.arb_typ_full(), QCheck_Util.arb_typ_full()),
     ((static_typ, dynamic_typ)) => {
       let {dynamic_ids, emitted, _} =
         dynamic_ids_and_printed(~static_typ, ~dynamic_typ);
@@ -381,12 +378,18 @@ let qcheck_fully_dynamic_colours_everything =
   QCheck.Test.make(
     ~name="a wholly runtime-derived type has every tile green",
     ~count=300,
-    QCheck_Util.arb_typ(~minimal_idents=false, 12),
+    QCheck_Util.arb_typ_full(),
     dynamic_typ => {
       /* Only meaningful when runtime refined something: if the dynamic type
-         is itself unknown, nothing was learned and nothing should be green. */
+         is itself unknown, nothing was learned and nothing should be green.
+         Parens carry no meaning of their own, so look through them. */
+      let rec unparens = (t: Typ.t) =>
+        switch (Typ.term_of(t)) {
+        | Parens(t) => unparens(t)
+        | _ => t
+        };
       QCheck.assume(
-        switch (Typ.term_of(dynamic_typ)) {
+        switch (Typ.term_of(unparens(dynamic_typ))) {
         | Unknown(_) => false
         | _ => true
         },
@@ -405,7 +408,7 @@ let qcheck_identical_colours_nothing =
   QCheck.Test.make(
     ~name="a type identical to the static one dynamic_ids nothing",
     ~count=300,
-    QCheck_Util.arb_typ(~minimal_idents=false, 12),
+    QCheck_Util.arb_typ_full(),
     typ => {
       let {dynamic_ids, _} =
         dynamic_ids_and_printed(~static_typ=typ, ~dynamic_typ=typ);
@@ -421,7 +424,7 @@ let qcheck_prepared_ids_are_sufficient =
   QCheck.Test.make(
     ~name="a prepared type carries every id printing it consumes",
     ~count=500,
-    QCheck_Util.arb_typ(~minimal_idents=false, 20),
+    QCheck_Util.arb_typ_full(),
     typ =>
     TypToSegment.ids_sufficient(~settings, typ)
   );
@@ -467,16 +470,62 @@ let count_tests =
       },
     ),
   ];
+/* A labeled singleton prints as its field, so the Prod's ids have to land
+   on the parens the printer adds around it, or they colour nothing. */
+let labeled_singleton_ids_emitted =
+  test_case(
+    "labeled singleton's ids are emitted",
+    `Quick,
+    () => {
+      let {dynamic_ids, emitted, _} =
+        dynamic_ids_and_printed(
+          ~static_typ=IdTagged.FreshGrammar.Typ.prod([]),
+          ~dynamic_typ=
+            IdTagged.FreshGrammar.Typ.(
+              prod([tup_label(explicit_non_label(), string())])
+            ),
+        );
+      check(bool, "subset", true, Id.Set.subset(dynamic_ids, emitted));
+    },
+  );
+
+/* A bad sum entry `+ (_=T)` keeps its parens, and they carry the singleton
+   Prod's ids. */
+let labeled_singleton_sum_entry_ids_emitted =
+  test_case(
+    "labeled singleton sum entry's ids are emitted",
+    `Quick,
+    () => {
+      let {dynamic_ids, emitted, _} =
+        dynamic_ids_and_printed(
+          ~static_typ=IdTagged.FreshGrammar.Typ.prod([]),
+          ~dynamic_typ=
+            Typ.fresh(
+              Sum([
+                ConstructorMap.BadEntry(
+                  IdTagged.FreshGrammar.Typ.(
+                    prod([tup_label(explicit_non_label(), var("t"))])
+                  ),
+                ),
+              ]),
+            ),
+        );
+      check(bool, "subset", true, Id.Set.subset(dynamic_ids, emitted));
+    },
+  );
+
 let tests = [
   ("TypToSegment.Regions", region_tests),
   (
     "TypToSegment.Ids",
     count_tests
     @ [
+      labeled_singleton_ids_emitted,
       QCheck_alcotest.to_alcotest(qcheck_dynamic_ids_are_emitted),
       QCheck_alcotest.to_alcotest(qcheck_fully_dynamic_colours_everything),
       QCheck_alcotest.to_alcotest(qcheck_identical_colours_nothing),
       QCheck_alcotest.to_alcotest(qcheck_prepared_ids_are_sufficient),
+      labeled_singleton_sum_entry_ids_emitted,
     ],
   ),
 ];
