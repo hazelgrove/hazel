@@ -1750,8 +1750,7 @@ and label_term: unsorted => TermBase.Label.term = {
   fun
   | Op(tiles) as tm =>
     switch (tiles) {
-    | ([(_id, (F(Tok(t)), []))], [])
-        when Token.is_var(t) || Token.is_ctr(t) =>
+    | ([(_id, (F(Tok(t)), []))], []) when Token.is_label_name(t) =>
       ret(Label(t))
     | ([(_id, (F(Tok(t)), []))], []) when Token.is_quoted_label(t) =>
       set_lexeme(t);

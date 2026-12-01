@@ -804,7 +804,7 @@ let equality =
       )
       : bool => {
     switch (l1 |> Annotated.term_of, l2 |> Annotated.term_of) {
-    | (Label(s1), Label(s2)) => s1 == s2
+    | (Label(s1), Label(s2)) => String.equal(s1, s2)
     | (Label(_), _) => false
     | (ExplicitNonlabel, ExplicitNonlabel) => true
     | (ExplicitNonlabel, _) => false
