@@ -808,6 +808,20 @@ let fresh = (st: state, scope: scope, base: string): string => {
   name;
 };
 
+/* (^ticket(922)) a builtin that is exactly one of JavaScript's own functions (Runtime's string_of_int is n => String(n)), written
+   as that function, not looked up in the builtins' table: a colour's text in Gnome world's birds, made at every write, went
+   through the table three times */
+let native_builtin = (name: string): option(string) =>
+  switch (name) {
+  | "string_of_int"
+  | "string_of_sint"
+  | "string_of_nat"
+  | "string_of_bool" => Some("String")
+  | "float_of_int"
+  | "float_of_nat" => Some("Number")
+  | _ => None
+  };
+
 /* A function's body: its declarations, then its value */
 /* (^ticket(763)) the step a compiled function counts, first in its body: the runtime's fuel and deadline (Runtime.limit) */
 let step = "if (--$R.fuel < 0 || (($R.fuel & 16383) === 0 && performance.now() > $R.deadline)) $R.out(); ";
@@ -2681,7 +2695,12 @@ and builtin = (name: string): string =>
     /* (^ticket(769)) checked: a builtin's arguments asked whole first */
     ? checked^
         ? "$R.bc(" ++ js_string(name) ++ ")"
-        : "$R.b[" ++ js_string(name) ++ "]"
+        : (
+          switch (native_builtin(name)) {
+          | Some(js) => js
+          | None => "$R.b[" ++ js_string(name) ++ "]"
+          }
+        )
     : unsupported("the builtin " ++ name);
 
 /* An elaborated term as the source of a JS function's body, run as new Function("$R", source)(runtime): the builtins it
