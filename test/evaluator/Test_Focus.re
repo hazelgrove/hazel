@@ -508,9 +508,129 @@ let test_a_run_proves_a_theorem = () => {
   check_proven("proven", pm, proof);
 };
 
+/* A focus on one side of a connective gets the other side as `given`
+ * (`ProofCheck.Given`). */
+
+let proven = (pm, proof) =>
+  Poly.equal(ProofMap.full_status_of_proof(pm, proof), ProofMap.Proven);
+
+/* Substituting one equation of a system into another. `x` is a
+ * quantified variable, so `x == 3` is standard outright and `given` is
+ * the equation itself: no conditions. */
+let test_given_substitutes_an_equation = () => {
+  let (pm, proof) =
+    run_named(
+      "t",
+      "theorem t = forall x: Int -> forall y: Int -> (x == 3 && y == x + 1) == (x == 3 && y == 4) proof at x + 1 do at x do rewrite given end end; step end; rewrite refl end in t",
+    );
+  check_mark_free("rewriting with `given`", pm, proof);
+  check_proven("with nothing left over", pm, proof);
+};
+
+/* A conjunction beside the focus gives a fact per conjunct, however the
+ * system is bracketed. */
+let test_given_splits_a_conjunction = () => {
+  let (pm, proof) =
+    run_named(
+      "t",
+      "theorem t = forall x: Int -> forall y: Int -> forall z: Int -> ((x == 3 && y == 4) && z == x + y) == ((x == 3 && y == 4) && z == 7) proof at x + y do at x do rewrite given1 end end; at y do rewrite given2 end end; step end; rewrite refl end in t",
+    );
+  check_mark_free("`given1` and `given2`", pm, proof);
+  check_proven("with nothing left over", pm, proof);
+};
+
+/* Unguarded, `given` would prove `true == false`: assuming the
+ * self-negating `p(0)` turns `true` into `false`, so `p(0) && true`
+ * would equal `p(0) && false`, and `and_true` and `and_false` make that
+ * `p(0) == false`. Guarded, each use leaves `!!p(0)`, which nothing
+ * discharges. Likewise with `p(0)` on the right. */
+let test_given_is_guarded = () => {
+  let attack = (statement, selector) => {
+    let (pm, proof) =
+      run_named(
+        "t",
+        "let p = fun (n: Int) -> !p(n) in theorem t = "
+        ++ statement
+        ++ " proof at "
+        ++ selector
+        ++ " do rewriteleft given end; step; at p(0) do rewrite given end end; step end; rewrite refl end in t",
+      );
+    check(
+      bool,
+      statement ++ " is not proved\n" ++ dump(pm, proof),
+      false,
+      proven(pm, proof),
+    );
+    check(
+      bool,
+      statement ++ ": each use of `given` leaves `!!p(0)`",
+      true,
+      List.length(
+        without_citations(ProofMap.obligations_of_proof(pm, proof)),
+      )
+      > 0,
+    );
+  };
+  attack("(p(0) && true) == (p(0) && false)", "true");
+  attack("(true && p(0)) == (false && p(0))", "true");
+};
+
+/* An `if`'s branches get its condition with no guard: both sides of the
+ * rewrite take the same branch. */
+let test_if_branch_is_unguarded = () => {
+  let (pm, proof) =
+    run_named(
+      "t",
+      "let q = fun (n: Int) -> q(n) in theorem t = (if q(0) then q(0) else false) == (if q(0) then true else false) proof at q(0) index 1 do rewrite given end end; rewrite refl end in t",
+    );
+  check_mark_free("rewriting with the condition", pm, proof);
+  check_proven("with nothing left over", pm, proof);
+};
+
+/* A side that mentions a variable bound between it and the focus is
+ * about another variable of that name. */
+let test_given_skips_a_captured_side = () => {
+  let (pm, proof) =
+    run_named(
+      "t",
+      "theorem t = forall x: Int -> (x == 3 && (fun x: Int -> x) == (fun y: Int -> y)) == true proof at x index 1 do rewrite given end end; ? in t",
+    );
+  check(
+    bool,
+    "the lambda's `x` gets no `given`\n" ++ dump(pm, proof),
+    true,
+    has(_ => true, pm, proof),
+  );
+};
+
 let tests = (
   "Evaluator.Focus",
   [
+    test_case(
+      "given substitutes an equation of a system",
+      `Quick,
+      test_given_substitutes_an_equation,
+    ),
+    test_case(
+      "given splits a conjunction",
+      `Quick,
+      test_given_splits_a_conjunction,
+    ),
+    test_case(
+      "given is guarded, so true == false is not proved",
+      `Quick,
+      test_given_is_guarded,
+    ),
+    test_case(
+      "an if branch gets its condition unguarded",
+      `Quick,
+      test_if_branch_is_unguarded,
+    ),
+    test_case(
+      "given skips a side about a captured variable",
+      `Quick,
+      test_given_skips_a_captured_side,
+    ),
     test_case(
       "step contracts a focused redex whatever its argument",
       `Quick,
