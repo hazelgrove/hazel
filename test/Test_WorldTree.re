@@ -283,7 +283,7 @@ let summary = () => {
 let corpus = () => {
   let library = Test_World.library();
   let slides = CorpusUtil.slide_corpus();
-  let doc = "hazel-programs/world/documentation/";
+  let doc = CorpusUtil.programs_dir() ++ "/world/documentation/";
   let loaded = [doc ++ "basic-reference.hz", doc ++ "tables.hz"];
   let place = path => {
     let name = Stdlib.Filename.remove_extension(Filename.basename(path));

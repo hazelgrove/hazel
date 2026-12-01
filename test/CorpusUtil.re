@@ -20,6 +20,11 @@ let read_file = (path: string): option(string) =>
 let bench_enabled =
   Poly.equal(Stdlib.Sys.getenv_opt("HAZEL_BENCH"), Some("1"));
 
+/* hazel-programs, from either directory */
+let programs_dir = (): string =>
+  Stdlib.Sys.file_exists("hazel-programs")
+    ? "hazel-programs" : "../hazel-programs";
+
 /* the perf corpora: the world tree's Documentation › Perf slides */
 let mega_path = (name: string): string => {
   let path = "hazel-programs/world/documentation/perf/" ++ name;
@@ -123,10 +128,7 @@ let slide_corpus = (): list((string, Sort.t, string)) => {
          })
     | exception _ => []
     };
-  let root =
-    Stdlib.Sys.file_exists("hazel-programs")
-      ? "hazel-programs" : "../hazel-programs";
-  find(~in_world=false, ~top=false, root)
+  find(~in_world=false, ~top=false, programs_dir())
   |> List.sort(~compare)
   |> List.filter_map(~f=((path, sort)) =>
        Option.map(
