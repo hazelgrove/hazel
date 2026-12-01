@@ -111,10 +111,7 @@ module Stacks = {
     let (chain, shunted) = pop_chain(stacks.shunted);
     switch (prec, shapes_of_chain(~sort, chain)) {
     | (Some(prec), Some((_, Concave(prec'))))
-        when
-          Precedence.compare(prec', prec) < 0
-          || Precedence.compare(prec', prec) == 0
-          && Precedence.associativity(prec') != Some(Left) => stacks
+        when Precedence.right_takes_operand(~left=prec', ~right=prec) => stacks
     | (_, None) => stacks
     | (_, Some((l, r))) =>
       let is = List.map(~f=fst, chain);

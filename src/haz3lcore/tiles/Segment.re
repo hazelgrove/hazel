@@ -193,17 +193,25 @@ let rec remold = (~shape=Nib.Shape.concave(), seg: t, s: Sort.t) =>
   }
 /* Remolding runs left to right, but a tuple label is only known to be one
    once the `=` after it is seen: look one piece ahead and mold the operand
-   as a Label when a labeled-tuple `=` follows. */
+   as a Label when a labeled-tuple `=` follows and takes the operand from
+   what is to its left (`shape`), as in `(x = 1)` but not `(y + x = 1)`. */
 and remold_operand =
-    (sort: Sort.t, shape, t: Tile.t, rest: t): option(Tile.t) => {
+    (sort: Sort.t, shape: Nib.Shape.t, t: Tile.t, rest: t): option(Tile.t) => {
   let rec precedes_tuple_label_eq =
     fun
     | [Piece.Secondary(_), ...tl] => precedes_tuple_label_eq(tl)
     | [Piece.Tile(t), ..._] => Tile.has_label_of(t, TupleLabeled)
     | [Piece.Grout(_) | Piece.Projector(_), ..._]
     | [] => false;
+  let eq_takes_operand =
+    switch (shape) {
+    | Concave(left) =>
+      Precedence.right_takes_operand(~left, ~right=Precedence.lab)
+    | Convex => false
+    };
   let as_label =
-    precedes_tuple_label_eq(rest) ? remold_tile(Label, shape, t) : None;
+    eq_takes_operand && precedes_tuple_label_eq(rest)
+      ? remold_tile(Label, shape, t) : None;
   switch (as_label) {
   | Some(_) => as_label
   | None => remold_tile(sort, shape, t)
