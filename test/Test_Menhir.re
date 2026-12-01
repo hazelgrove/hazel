@@ -2,20 +2,6 @@ open MenhirParser;
 open Alcotest;
 open Language;
 module Fresh = IdTagged.FreshGrammar;
-let alco_check =
-  (testable(Fmt.using(Exp.show, Fmt.string)))(
-    // This is syntactic with ignore_wrappers=true
-    Equality.(
-      equality({
-        ...syntactic_settings,
-        ignore_parens: true,
-        ignore_projectors: true,
-      })
-    ).
-      exp,
-  )
-  |> Alcotest.check;
-
 let strip_wrap =
   Exp.map_term(
     ~f_exp=
@@ -38,6 +24,14 @@ let strip_wrap =
         },
     _,
   );
+
+/* Two parses, or two conversions, compared as they are: neither side is
+   rewritten, so where the parsers disagree, this does too. */
+let same_term = (e1: Exp.t, e2: Exp.t): bool =>
+  Equality.printed.exp(strip_wrap(e1), strip_wrap(e2));
+
+let alco_check =
+  (testable(Fmt.using(Exp.show, Fmt.string)))(same_term) |> Alcotest.check;
 
 // Existing recovering parser
 let make_term_parse = (s: string) =>
@@ -62,9 +56,57 @@ let menhir_matches = (exp: Exp.t, actual: string) =>
 let menhir_only_test = (name: string, exp: Exp.t, actual: string) =>
   test_case(name, `Quick, () => {menhir_matches(exp, actual)});
 
-let skip_menhir_maketerm_equivalent_test =
-    (~speed_level=`Quick, name: string, _actual: string) =>
-  test_case(name, speed_level, () => {Alcotest.skip()});
+/* A known disagreement between the parsers: goes red once they agree. */
+let parsers_disagree_test = (name: string, actual: string) =>
+  test_case(name, `Quick, () =>
+    check(
+      bool,
+      "the parsers agree",
+      false,
+      same_term(
+        make_term_parse(actual),
+        Grammar.map_exp_annotation(
+          _: IdTagged.IdTag.t => IdTagged.IdTag.temp(),
+          Conversion.Exp.of_menhir_ast(Interface.parse_program(actual)),
+        ),
+      ),
+    )
+  );
+
+/* A known disagreement, with what each parser reads the text as (written
+   with the parens that make both agree). Goes red once either reading
+   changes. */
+let parsers_read_test =
+    (name: string, ~text: string, ~editor: string, ~menhir: string) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let menhir_parse = (s: string): Exp.t =>
+        Grammar.map_exp_annotation(
+          _: IdTagged.IdTag.t => IdTagged.IdTag.temp(),
+          Conversion.Exp.of_menhir_ast(Interface.parse_program(s)),
+        );
+      check(
+        bool,
+        "the editor reads it as " ++ editor,
+        true,
+        same_term(make_term_parse(text), make_term_parse(editor)),
+      );
+      check(
+        bool,
+        "Menhir reads it as " ++ menhir,
+        true,
+        same_term(menhir_parse(text), menhir_parse(menhir)),
+      );
+      check(
+        bool,
+        "the two readings are the same term",
+        false,
+        same_term(make_term_parse(text), menhir_parse(text)),
+      );
+    },
+  );
 
 let full_parser_test = (name: string, exp: Exp.t, actual: string) =>
   test_case(
@@ -124,11 +166,39 @@ let menhir_maketerm_equivalent_test =
     )
   });
 
-/**
- * QCheck Test to check the equivalence of the Menhir and MakeTerm parsing.
- * We generate an expression, convert it to the core representation, convert it to a segment,
- * serialize it, parse it with MakeTerm, and parse it with Menhir.
- */
+/* Deterministic version of qcheck_menhir_maketerm_equivalent_test: print a
+   generator term the way the PBT does, then require both parsers to agree on
+   the printed text. Use this for counterexamples whose bug is in the printing
+   (e.g. missing defensive parens), which a parse-only test can't reach. */
+let menhir_maketerm_print_equivalent_test = (name: string, exp: AST.exp) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let core =
+        Grammar.map_exp_annotation(
+          _ => IdTagged.IdTag.fresh(),
+          Conversion.Exp.of_menhir_ast(exp),
+        );
+      let serialized =
+        Haz3lcore.Printer.of_segment(
+          ~holes="?",
+          Haz3lcore.ExpToSegment.(
+            exp_to_segment(~settings=Settings.editable(~inline=true), core)
+          ),
+        );
+      alco_check(
+        "Menhir and MakeTerm agree on printed form: " ++ serialized,
+        make_term_parse(serialized),
+        Grammar.map_exp_annotation(
+          _: IdTagged.IdTag.t => IdTagged.IdTag.temp(),
+          Conversion.Exp.of_menhir_ast(Interface.parse_program(serialized)),
+        ),
+      );
+    },
+  );
+
+/* Menhir and MakeTerm read the same printed term the same way. */
 let qcheck_menhir_maketerm_equivalent_test =
   QCheck.Test.make(
     ~name="Menhir and maketerm are equivalent",
@@ -141,22 +211,13 @@ let qcheck_menhir_maketerm_equivalent_test =
         );
 
       let serialized = Haz3lcore.Printer.of_segment(~holes="?", segment);
-      let make_term_parsed = make_term_parse(serialized);
-
       switch (
         {
+          let make_term_parsed = make_term_parse(serialized);
           let menhir_parsed = Interface.parse_program(serialized);
           let menhir_parsed_converted =
             Conversion.Exp.of_menhir_ast(menhir_parsed);
-
-          Equality.(
-            equality({
-              ...syntactic_settings,
-              ignore_parens: true,
-              ignore_projectors: true,
-            })
-          ).
-            exp(
+          same_term(
             make_term_parsed,
             Grammar.map_exp_annotation(
               _ => IdTagged.IdTag.fresh(),
@@ -166,18 +227,9 @@ let qcheck_menhir_maketerm_equivalent_test =
         }
       ) {
       | true => true
-      | false =>
-        print_endline("Mismatch on: " ++ serialized);
-        false;
-      | exception (Failure(msg)) =>
-        print_endline("Error: " ++ msg);
-        print_endline("Serialized: " ++ serialized);
-        /* Menhir grammar gap: bare sums with hole entries
-           (`? + Lka(X)`). The id-faithful printer emits the bare form
-           for single-id (evaluator-built) sums; tylr parses it back,
-           menhir does not. */
-        String.equal(msg, "Sum type has non-unique constructors")
-        || String.is_prefix(~prefix="Exception MenhirParser", msg);
+      | false => QCheck.Test.fail_reportf("Mismatch on: %s", serialized)
+      | exception e =>
+        QCheck.Test.fail_reportf("%s on: %s", Exn.to_string(e), serialized)
       };
     },
   );
@@ -464,415 +516,510 @@ let concave_marker_tests = [
   ),
 ];
 
-let tests =
+/* Deterministic version of the "Menhir through ExpToSegment and back"
+   pipeline for single generator terms (see qcheck_menhir_serialized_equivalent_test). */
+let menhir_ast_roundtrip_test = (name: string, exp: AST.exp) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let to_core = e =>
+        Grammar.map_exp_annotation(
+          _ => IdTagged.IdTag.fresh(),
+          Conversion.Exp.of_menhir_ast(e),
+        );
+      let core = to_core(exp);
+      let serialized =
+        Haz3lcore.Printer.of_segment(
+          ~holes="?",
+          Haz3lcore.ExpToSegment.exp_to_segment(
+            ~settings={
+              secondary: AutoFormat,
+              parenthesization: Defensive,
+              label_format: QuoteWhenNecessary,
+              inline: true,
+              fold_case_clauses: false,
+              fold_fn_bodies: `NoFold,
+              show_ascriptions: true,
+              hide_fixpoints: false,
+              show_filters: true,
+              show_unknown_as_hole: true,
+              use_literal_lexemes: true,
+              hole_tiles: false,
+              project_tables: false,
+            },
+            core,
+          ),
+        );
+      let parsed_core = to_core(Interface.parse_program(serialized));
+      if (!Equality.printed.exp(core, parsed_core)) {
+        Alcotest.fail(
+          "round-trip mismatch on `"
+          ++ serialized
+          ++ "`\ngenerated:\n"
+          ++ Exp.show(core)
+          ++ "\nreparsed:\n"
+          ++ Exp.show(parsed_core),
+        );
+      };
+    },
+  );
+
+/* What both parsers read, Menhir alone, and what a printed term reads back as,
+   for the three suites at the end of the file. */
+let (parse_cases, agreement_cases, read_back_cases) =
   Fresh.(
-    "MenhirParser",
-    Exp.[
-      /* Grammar gap fills 2026-08-06: multi-param fun, fun-level type
-         ascription (arrow types need parens), single-caret livelits.
-         Equivalence against MakeTerm is the contract that matters. */
-      menhir_maketerm_equivalent_test("multi-param fun", "fun a, b -> a + b"),
-      /* Gap fill 2026-08-14: ascribed unit parameter (UNIT lives at the
-         funPat level, which had no ascription production). */
-      menhir_maketerm_equivalent_test(
-        "ascribed unit fun param",
-        "fun () : () -> 1",
-      ),
-      menhir_maketerm_equivalent_test(
-        "ascribed unit fun param, parenthesized type",
-        "fun () : (()) -> 2",
-      ),
-      menhir_maketerm_equivalent_test(
-        "multi-param fun three",
-        "fun nodes, x, y -> nodes + x + y",
-      ),
-      menhir_maketerm_equivalent_test(
-        "fun with tuple ascription",
-        "fun (m, a) : (Int, Bool) -> m",
-      ),
-      menhir_maketerm_equivalent_test(
-        "fun with bare ascription",
-        "fun a : Int -> a",
-      ),
-      menhir_maketerm_equivalent_test(
-        "fun with parenthesized arrow ascription",
-        "fun f : (Int -> Int) -> f(1)",
-      ),
-      menhir_maketerm_equivalent_test(
-        "multi-param fun with ascription",
-        "fun a, b : (Int, Int) -> a",
-      ),
-      full_parser_test("Integer Literal", int(8), "8"),
-      full_parser_test(
-        "Fun",
-        fn(Pat.var("x"), var("x"), None, None),
-        "fun x -> x",
-      ),
-      /* () is an atomic pattern (editor parity); these pin positions the
-         old hand-split grammar missed (MenhirFuzz seed-42 found the
-         cons-chain one; the comma-element one fell out of the general fix) */
-      menhir_maketerm_equivalent_test(
-        "Unit as fun comma-element (first)",
-        "fun (), x -> x",
-      ),
-      menhir_maketerm_equivalent_test(
-        "Unit as fun comma-element (last)",
-        "fun x, () -> x",
-      ),
-      menhir_maketerm_equivalent_test(
-        "Unit constructor argument pattern",
-        "case A(()) | A(()) => 1 end",
-      ),
-      menhir_maketerm_equivalent_test(
-        "Unit as fun cons-pattern tail",
-        "fun x :: () -> 1",
-      ),
-      menhir_maketerm_equivalent_test(
-        "Unit as fun cons-pattern head",
-        "fun () :: y -> 1",
-      ),
-      menhir_maketerm_equivalent_test(
-        "Unit cons unit fun parameter",
-        "fun () :: () -> 1",
-      ),
-      menhir_maketerm_equivalent_test(
-        "Hole cons unit fun parameter (fuzz counterexample)",
-        "fun ?:: () -> case 6.904152 end",
-      ),
-      menhir_maketerm_equivalent_test(
-        "Unit mid cons chain",
-        "fun x :: () :: y -> 1",
-      ),
-      /* PRE-EXISTING divergence (not the UNIT gap): on an ascribed cons
-         chain MakeTerm binds : to the last ELEMENT (Cons(x, Asc(y, T)))
-         while funAscElem ascribes the whole chain. Surfaced while
-         pinning the UNIT fix; needs its own decision. */
-      skip_menhir_maketerm_equivalent_test(
-        "Ascribed cons-chain parameter (element vs chain binding)",
-        "fun x :: y : [T] -> 1",
-      ),
-      full_parser_test(
-        "String Literal",
-        string("Hello World"),
-        {|"Hello World"|},
-      ),
-      full_parser_test("Bool Literal", bool(true), "true"),
-      full_parser_test("Empty Hole", empty_hole(), "?"),
-      full_parser_test("Var", var("x"), "x"),
-      full_parser_test("Parens", parens(var("y")), "(y)"),
-      full_parser_test(
-        "bin_op",
-        bin_op(Int(Plus), int(4), int(5)),
-        "4 + 5",
-      ),
-      full_parser_test(
-        "Let",
-        let_(Fresh.Pat.var("x"), int(5), var("x")),
-        "let x = 5 in x",
-      ),
-      full_parser_test(
-        "Let with an accented name",
-        let_(Fresh.Pat.var("caf\xc3\xa9"), int(5), var("caf\xc3\xa9")),
-        "let caf\xc3\xa9 = 5 in caf\xc3\xa9",
-      ),
-      full_parser_test(
-        "Let with a CJK name",
-        let_(
-          Fresh.Pat.var("\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e"),
-          int(5),
-          var("\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e"),
+    Exp.(
+      [
+        full_parser_test("Integer Literal", int(8), "8"),
+        full_parser_test(
+          "Fun",
+          fn(Pat.var("x"), var("x"), None, None),
+          "fun x -> x",
         ),
-        "let \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e = 5 in \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e",
-      ),
-      full_parser_test(
-        "Emoji-led name is a variable",
-        let_(
-          Fresh.Pat.var("\xf0\x9f\x98\x80x"),
-          int(5),
-          var("\xf0\x9f\x98\x80x"),
+        full_parser_test(
+          "String Literal",
+          string("Hello World"),
+          {|"Hello World"|},
         ),
-        "let \xf0\x9f\x98\x80x = 5 in \xf0\x9f\x98\x80x",
-      ),
-      full_parser_test(
-        "Operator adjacent to a Unicode name",
-        bin_op(Int(Plus), var("caf\xc3\xa9"), int(1)),
-        "caf\xc3\xa9 + 1",
-      ),
-      menhir_only_test(
-        "Constructor with a trailing emoji",
-        constructor("Foo\xf0\x9f\x98\x80", None),
-        "Foo\xf0\x9f\x98\x80",
-      ),
-      menhir_roundtrip_test(
-        "Accented name round-trips",
-        "let caf\xc3\xa9 = 5 in caf\xc3\xa9 + 1",
-      ),
-      /* © is a symbol, not a letter. It used to be an operator, so this
-       * split into three tokens; the ocamllex alphabet has to agree. */
-      menhir_roundtrip_test(
-        "Symbol inside a name round-trips",
-        "let a\xc2\xa9b = 5 in a\xc2\xa9b + 1",
-      ),
-      menhir_roundtrip_test(
-        "CJK name round-trips",
-        "let \xe6\x97\xa5\xe6\x9c\xac = 5 in \xe6\x97\xa5\xe6\x9c\xac + 1",
-      ),
-      full_parser_test("Tuple", tuple([int(4), int(5)]), "(4, 5)"),
-      full_parser_test(
-        "Match",
-        match(
-          int(4),
-          [(Pat.int(1), string("hello")), (Pat.wild(), string("world"))],
+        full_parser_test("Bool Literal", bool(true), "true"),
+        full_parser_test("Empty Hole", empty_hole(), "?"),
+        full_parser_test("Var", var("x"), "x"),
+        full_parser_test("Parens", parens(var("y")), "(y)"),
+        full_parser_test(
+          "bin_op",
+          bin_op(Int(Plus), int(4), int(5)),
+          "4 + 5",
         ),
-        {|case 4
+        full_parser_test(
+          "Let",
+          let_(Fresh.Pat.var("x"), int(5), var("x")),
+          "let x = 5 in x",
+        ),
+        full_parser_test(
+          "Let with an accented name",
+          let_(Fresh.Pat.var("caf\xc3\xa9"), int(5), var("caf\xc3\xa9")),
+          "let caf\xc3\xa9 = 5 in caf\xc3\xa9",
+        ),
+        full_parser_test(
+          "Let with a CJK name",
+          let_(
+            Fresh.Pat.var("\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e"),
+            int(5),
+            var("\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e"),
+          ),
+          "let \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e = 5 in \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e",
+        ),
+        full_parser_test(
+          "Emoji-led name is a variable",
+          let_(
+            Fresh.Pat.var("\xf0\x9f\x98\x80x"),
+            int(5),
+            var("\xf0\x9f\x98\x80x"),
+          ),
+          "let \xf0\x9f\x98\x80x = 5 in \xf0\x9f\x98\x80x",
+        ),
+        full_parser_test(
+          "Operator adjacent to a Unicode name",
+          bin_op(Int(Plus), var("caf\xc3\xa9"), int(1)),
+          "caf\xc3\xa9 + 1",
+        ),
+        menhir_only_test(
+          "Constructor with a trailing emoji",
+          constructor("Foo\xf0\x9f\x98\x80", None),
+          "Foo\xf0\x9f\x98\x80",
+        ),
+        full_parser_test("Tuple", tuple([int(4), int(5)]), "(4, 5)"),
+        full_parser_test(
+          "Match",
+          match(
+            int(4),
+            [
+              (Pat.int(1), string("hello")),
+              (Pat.wild(), string("world")),
+            ],
+          ),
+          {|case 4
        | 1 => "hello"
        | _ => "world"
       end|},
-      ),
-      full_parser_test(
-        "If",
-        if_(bool(true), int(8), int(6)),
-        "if true then 8 else 6",
-      ),
-      full_parser_test(
-        "Deferred Ap",
-        deferred_ap(var("x"), [deferral(InAp)]),
-        "x(_)",
-      ),
-      full_parser_test("Cons", cons(int(1), list_lit([])), "1 :: []"),
-      full_parser_test(
-        "ListLit",
-        list_lit([int(1), int(2), int(3)]),
-        "[1, 2, 3]",
-      ),
-      menhir_only_test("Unit", tuple([]), "()"),
-      menhir_maketerm_equivalent_test(
-        "all base types parse (incl. SInt/Nat)",
-        "(1 : Int, 1 : SInt, 1 : Nat, 1.0 : Float, true : Bool, \"s\" : String)",
-      ),
-      menhir_only_test("Constructor", constructor("A", None), "A"),
-      menhir_only_test(
-        "Constructor ascription",
-        asc(constructor("A", None), Typ.int()),
-        "A : Int",
-      ),
-      menhir_only_test(
-        "Constructor of specific sum type",
-        constructor("A", Some(Some(Typ.int()))),
-        "A ~ Int",
-      ),
-      // TODO Fix for the tests below
-      menhir_only_test(
-        "Constructor with Type Variable",
-        constructor("A", Some(Some(Typ.var("T")))),
-        "A ~ T",
-      ),
-      full_parser_test(
-        "Type Variable",
-        let_(Pat.asc(Pat.var("x"), Typ.var("T")), empty_hole(), var("x")),
-        "let x : T = ? in x",
-      ),
-      full_parser_test(
-        "Type Alias",
-        ty_alias(TPat.var("x"), Typ.int(), int(1)),
-        "type x = Int in 1",
-      ),
-      full_parser_test(
-        "Test",
-        test(bin_op(Poly(Equals), int(3), int(3))),
-        "test 3 == 3 end",
-      ),
-      full_parser_test(
-        "Filter",
-        filter(
-          Filter({
-            act: (Eval, All),
-            pat: int(3),
-          }),
-          int(3),
         ),
-        "eval 3 in 3" // TODO Use other filter commands
-      ),
-      full_parser_test(
-        "List Concat",
-        list_concat(
-          list_lit([int(1), int(2)]),
-          list_lit([int(3), int(4)]),
+        full_parser_test(
+          "If",
+          if_(bool(true), int(8), int(6)),
+          "if true then 8 else 6",
         ),
-        "[1, 2] @ [3, 4]",
-      ),
-      full_parser_test(
-        "times and divide precendence",
-        bin_op(Int(Divide), bin_op(Int(Times), int(1), int(2)), int(3)),
-        "1 * 2 / 3",
-      ),
-      full_parser_test(
-        "plus and minus precendence",
-        bin_op(Int(Plus), bin_op(Int(Minus), int(1), int(2)), int(3)),
-        "1 - 2 + 3",
-      ),
-      full_parser_test(
-        "Integer Ops",
-        bin_op(
-          Int(GreaterThanOrEqual),
-          bin_op(
-            Int(Minus),
-            bin_op(Int(Plus), un_op(Int(Minus), int(1)), int(2)),
-            bin_op(
-              Int(Times),
-              bin_op(Int(Divide), int(3), int(4)),
-              bin_op(Int(Power), int(5), int(6)),
-            ),
+        full_parser_test(
+          "Deferred Ap",
+          deferred_ap(var("x"), [deferral(InAp)]),
+          "x(_)",
+        ),
+        full_parser_test("Cons", cons(int(1), list_lit([])), "1 :: []"),
+        full_parser_test(
+          "ListLit",
+          list_lit([int(1), int(2), int(3)]),
+          "[1, 2, 3]",
+        ),
+        menhir_only_test("Unit", tuple([]), "()"),
+        menhir_only_test("Constructor", constructor("A", None), "A"),
+        menhir_only_test(
+          "Constructor ascription",
+          asc(constructor("A", None), Typ.int()),
+          "A : Int",
+        ),
+        menhir_only_test(
+          "Constructor of specific sum type",
+          constructor("A", Some(Some(Typ.int()))),
+          "A ~ Int",
+        ),
+        // TODO Fix for the tests below
+        menhir_only_test(
+          "Constructor with Type Variable",
+          constructor("A", Some(Some(Typ.var("T")))),
+          "A ~ T",
+        ),
+        full_parser_test(
+          "Type Variable",
+          let_(
+            Pat.asc(Pat.var("x"), Typ.var("T")),
+            empty_hole(),
+            var("x"),
           ),
-          int(8),
+          "let x : T = ? in x",
         ),
-        "-1 + 2 - 3 / 4 * 5 ** 6 >= 8",
-      ),
-      full_parser_test("Float", float(1.), "1."),
-      full_parser_test(
-        "Float Ops",
-        bin_op(
-          Float(LessThan),
-          bin_op(
-            Float(Minus),
-            float(2.),
-            bin_op(
-              Float(Times),
-              bin_op(Float(Divide), float(3.), float(4.)),
-              bin_op(Float(Power), float(5.), float(6.)),
-            ),
+        full_parser_test(
+          "Type Alias",
+          ty_alias(TPat.var("x"), Typ.int(), int(1)),
+          "type x = Int in 1",
+        ),
+        full_parser_test(
+          "Test",
+          test(bin_op(Poly(Equals), int(3), int(3))),
+          "test 3 == 3 end",
+        ),
+        full_parser_test(
+          "Filter",
+          filter(
+            Filter({
+              act: (Eval, All),
+              pat: int(3),
+            }),
+            int(3),
           ),
-          float(8.),
+          "eval 3 in 3" // TODO Use other filter commands
         ),
-        "2. -. 3. /. 4. *. 5. **. 6. <. 8.",
-      ),
-      full_parser_test(
-        "Let binding with type ascription",
-        let_(Pat.asc(Pat.var("x"), Typ.int()), int(5), var("x")),
-        "let (x: Int) = 5 in x",
-      ),
-      menhir_only_test(
-        "named_function",
-        fn(
-          Pat.var("x"),
-          bin_op(Int(Plus), var("x"), int(5)),
-          None,
-          Some("f"),
+        full_parser_test(
+          "List Concat",
+          list_concat(
+            list_lit([int(1), int(2)]),
+            list_lit([int(3), int(4)]),
+          ),
+          "[1, 2] @ [3, 4]",
         ),
-        "named_fun f x -> x + 5",
-      ),
-      full_parser_test(
-        "basic sum type",
-        let_(
-          Pat.asc(
-            Pat.var("x"),
-            Typ.sum([
-              Variant("A", ConstructorMap.empty_variant_ann, None),
-              Variant("B", ConstructorMap.empty_variant_ann, None),
-              Variant(
-                "C",
-                ConstructorMap.empty_variant_ann,
-                Some(Typ.int()),
+        full_parser_test(
+          "times and divide precendence",
+          bin_op(
+            Int(Divide),
+            bin_op(Int(Times), int(1), int(2)),
+            int(3),
+          ),
+          "1 * 2 / 3",
+        ),
+        full_parser_test(
+          "plus and minus precendence",
+          bin_op(Int(Plus), bin_op(Int(Minus), int(1), int(2)), int(3)),
+          "1 - 2 + 3",
+        ),
+        full_parser_test(
+          "Integer Ops",
+          bin_op(
+            Int(GreaterThanOrEqual),
+            bin_op(
+              Int(Minus),
+              bin_op(Int(Plus), un_op(Int(Minus), int(1)), int(2)),
+              bin_op(
+                Int(Times),
+                bin_op(Int(Divide), int(3), int(4)),
+                bin_op(Int(Power), int(5), int(6)),
               ),
-            ]),
-          ),
-          ap(Forward, constructor("C", None), int(7)),
-          var("x"),
-        ),
-        "let x : +A +B +C(Int) = C(7) in x",
-      ),
-      menhir_maketerm_equivalent_test("Fold Projector Exp", "^^fold(1)"),
-      menhir_maketerm_equivalent_test(
-        "Fold Projector Typ",
-        "type foo = ^^fold(Int) in 3",
-      ),
-      menhir_maketerm_equivalent_test(
-        "Fold Projector Pat",
-        "let ^^fold(x) = 3 in x",
-      ),
-      menhir_maketerm_equivalent_test("Empty Type Hole", "let g: ? = 7 in g"),
-      menhir_maketerm_equivalent_test(
-        "Pattern with type ascription",
-        "fun (b : Bool) -> b",
-      ),
-      full_parser_test(
-        "Type Hole in arrow ascription",
-        fn(
-          Pat.asc(
-            Pat.var("b"),
-            Typ.(
-              parens(
-                arrow(
-                  unknown(TypeProvenance.hole(EmptyHole)),
-                  unknown(TypeProvenance.hole(EmptyHole)),
-                ),
-              )
             ),
+            int(8),
           ),
-          empty_hole(),
-          None,
-          None,
+          "-1 + 2 - 3 / 4 * 5 ** 6 >= 8",
         ),
-        "fun (b : ? -> ?) -> ?",
-      ),
-      full_parser_test(
-        "multiargument function",
-        ap(Forward, var("f"), tuple([int(1), int(2)])),
-        "f(1, 2)",
-      ),
-      menhir_maketerm_equivalent_test(
-        "partial sum type",
-        "type Partial = +Ok(?) + ? in ?",
-      ),
-      menhir_maketerm_equivalent_test(
-        "Function with type variable",
-        "fun (x : a) -> x",
-      ),
-      menhir_maketerm_equivalent_test(
-        "Sequence addition precedence",
-        "1+2;3",
-      ),
-      menhir_maketerm_equivalent_test(
-        "And app precedence",
-        "exp_equal(e1, e3) && exp_equal(e2, e4)",
-      ),
-      menhir_maketerm_equivalent_test(
-        "Negation precedence with multiplication",
-        "-num*1",
-      ),
-      menhir_maketerm_equivalent_test(
-        "Concatenation association",
-        "1::2::3::[]",
-      ),
-      menhir_maketerm_equivalent_test(
-        "and less than precedence",
-        "true && 23 < int_of_float(51.00)" // TODO This looks like a bug in MakeTerm
-      ),
-      menhir_maketerm_equivalent_test("Singleton labeled tuple", {|(h = 1)|}),
-      menhir_maketerm_equivalent_test(
-        "Multi-element labeled tuple",
-        {|(a = 1, b = 2)|},
-      ),
-      menhir_maketerm_equivalent_test(
-        "Labeled tuple with float and constructor",
-        {|(g = 59.563699, p = Bjq)|},
-      ),
-      menhir_maketerm_equivalent_test(
-        "Three-element labeled tuple",
-        {|(a = 1, b = 2, c = 3)|},
-      ),
-      menhir_maketerm_equivalent_test(
-        "Labeled tuple with type alias (parenthesized)",
-        {|(a=(type i = () in 0), 0)|},
-      ),
-      menhir_maketerm_equivalent_test(
-        "Type alias standalone",
-        {|type i = () in 0|},
-      ),
-      menhir_maketerm_equivalent_test(
-        ~speed_level=`Slow,
-        "Altered Documentation Buffer: Basic Reference",
-        {|
+        full_parser_test("Float", float(1.), "1."),
+        full_parser_test(
+          "Float Ops",
+          bin_op(
+            Float(LessThan),
+            bin_op(
+              Float(Minus),
+              float(2.),
+              bin_op(
+                Float(Times),
+                bin_op(Float(Divide), float(3.), float(4.)),
+                bin_op(Float(Power), float(5.), float(6.)),
+              ),
+            ),
+            float(8.),
+          ),
+          "2. -. 3. /. 4. *. 5. **. 6. <. 8.",
+        ),
+        full_parser_test(
+          "Let binding with type ascription",
+          let_(Pat.asc(Pat.var("x"), Typ.int()), int(5), var("x")),
+          "let (x: Int) = 5 in x",
+        ),
+        menhir_only_test(
+          "named_function",
+          fn(
+            Pat.var("x"),
+            bin_op(Int(Plus), var("x"), int(5)),
+            None,
+            Some("f"),
+          ),
+          "named_fun f x -> x + 5",
+        ),
+        full_parser_test(
+          "basic sum type",
+          let_(
+            Pat.asc(
+              Pat.var("x"),
+              Typ.sum([
+                Variant("A", ConstructorMap.empty_variant_ann, None),
+                Variant("B", ConstructorMap.empty_variant_ann, None),
+                Variant(
+                  "C",
+                  ConstructorMap.empty_variant_ann,
+                  Some(Typ.int()),
+                ),
+              ]),
+            ),
+            ap(Forward, constructor("C", None), int(7)),
+            var("x"),
+          ),
+          "let x : +A +B +C(Int) = C(7) in x",
+        ),
+        full_parser_test(
+          "Type Hole in arrow ascription",
+          fn(
+            Pat.asc(
+              Pat.var("b"),
+              Typ.(
+                parens(
+                  arrow(
+                    unknown(TypeProvenance.hole(EmptyHole)),
+                    unknown(TypeProvenance.hole(EmptyHole)),
+                  ),
+                )
+              ),
+            ),
+            empty_hole(),
+            None,
+            None,
+          ),
+          "fun (b : ? -> ?) -> ?",
+        ),
+        full_parser_test(
+          "multiargument function",
+          ap(Forward, var("f"), tuple([int(1), int(2)])),
+          "f(1, 2)",
+        ),
+        /* Singleton labeled tuple type: source parens are explicit
+           (ParenTyp) and a lone labeled entry is still a product —
+           asc(x, parens(prod([a=Int]))), MakeTerm parity. */
+        menhir_only_test(
+          "Singleton labeled tuple type",
+          Fresh.Exp.(
+            let_(
+              Fresh.Pat.(
+                asc(
+                  var("x"),
+                  Fresh.Typ.(parens(prod([tup_label(label("a"), int())]))),
+                )
+              ),
+              int(1),
+              var("x"),
+            )
+          ),
+          {|let x : (a=Int) = 1 in x|},
+        ),
+        /* H.2 fix: capitalized name on RHS of dot converts to label */
+        menhir_only_test(
+          "Capitalized name in dot RHS",
+          Fresh.Exp.(dot(var("m"), label("X"))),
+          {|m.X|},
+        ),
+      ],
+      [
+        /* Grammar gap fills 2026-08-06: multi-param fun, fun-level type
+           ascription (arrow types need parens), single-caret livelits.
+           Equivalence against MakeTerm is the contract that matters. */
+        menhir_maketerm_equivalent_test(
+          "multi-param fun",
+          "fun a, b -> a + b",
+        ),
+        /* An application pattern's one labeled argument, written as the
+           printer writes it: in the application's parentheses. */
+        menhir_maketerm_equivalent_test(
+          "ap pattern with a labeled argument",
+          "case x | A(y=z) => z end",
+        ),
+        menhir_maketerm_equivalent_test(
+          "ap pattern with an explicitly unlabeled argument",
+          "case x | A(_=z) => z end",
+        ),
+        menhir_maketerm_equivalent_test(
+          "fun parameter applied to a labeled argument",
+          "fun f(y=z) -> z",
+        ),
+        /* Gap fill 2026-08-14: ascribed unit parameter (UNIT lives at the
+           funPat level, which had no ascription production). */
+        menhir_maketerm_equivalent_test(
+          "ascribed unit fun param",
+          "fun () : () -> 1",
+        ),
+        menhir_maketerm_equivalent_test(
+          "ascribed unit fun param, parenthesized type",
+          "fun () : (()) -> 2",
+        ),
+        menhir_maketerm_equivalent_test(
+          "multi-param fun three",
+          "fun nodes, x, y -> nodes + x + y",
+        ),
+        menhir_maketerm_equivalent_test(
+          "fun with tuple ascription",
+          "fun (m, a) : (Int, Bool) -> m",
+        ),
+        menhir_maketerm_equivalent_test(
+          "fun with bare ascription",
+          "fun a : Int -> a",
+        ),
+        menhir_maketerm_equivalent_test(
+          "fun with parenthesized arrow ascription",
+          "fun f : (Int -> Int) -> f(1)",
+        ),
+        menhir_maketerm_equivalent_test(
+          "multi-param fun with ascription",
+          "fun a, b : (Int, Int) -> a",
+        ),
+        /* () is an atomic pattern (editor parity); these pin positions the
+           old hand-split grammar missed (MenhirFuzz seed-42 found the
+           cons-chain one; the comma-element one fell out of the general fix) */
+        menhir_maketerm_equivalent_test(
+          "Unit as fun comma-element (first)",
+          "fun (), x -> x",
+        ),
+        menhir_maketerm_equivalent_test(
+          "Unit as fun comma-element (last)",
+          "fun x, () -> x",
+        ),
+        menhir_maketerm_equivalent_test(
+          "Unit constructor argument pattern",
+          "case A(()) | A(()) => 1 end",
+        ),
+        menhir_maketerm_equivalent_test(
+          "Unit as fun cons-pattern tail",
+          "fun x :: () -> 1",
+        ),
+        menhir_maketerm_equivalent_test(
+          "Unit as fun cons-pattern head",
+          "fun () :: y -> 1",
+        ),
+        menhir_maketerm_equivalent_test(
+          "Unit cons unit fun parameter",
+          "fun () :: () -> 1",
+        ),
+        menhir_maketerm_equivalent_test(
+          "Hole cons unit fun parameter (fuzz counterexample)",
+          "fun ?:: () -> case 6.904152 end",
+        ),
+        menhir_maketerm_equivalent_test(
+          "Unit mid cons chain",
+          "fun x :: () :: y -> 1",
+        ),
+        /* Ascription binds to the cons element in both parsers. */
+        menhir_maketerm_equivalent_test(
+          "Ascribed cons-chain parameter (element vs chain binding)",
+          "fun x :: y : [T] -> 1",
+        ),
+        menhir_maketerm_equivalent_test(
+          "all base types parse (incl. SInt/Nat)",
+          "(1 : Int, 1 : SInt, 1 : Nat, 1.0 : Float, true : Bool, \"s\" : String)",
+        ),
+        menhir_maketerm_equivalent_test("Fold Projector Exp", "^^fold(1)"),
+        menhir_maketerm_equivalent_test(
+          "Fold Projector Typ",
+          "type foo = ^^fold(Int) in 3",
+        ),
+        menhir_maketerm_equivalent_test(
+          "Fold Projector Pat",
+          "let ^^fold(x) = 3 in x",
+        ),
+        menhir_maketerm_equivalent_test(
+          "Empty Type Hole",
+          "let g: ? = 7 in g",
+        ),
+        menhir_maketerm_equivalent_test(
+          "Pattern with type ascription",
+          "fun (b : Bool) -> b",
+        ),
+        menhir_maketerm_equivalent_test(
+          "partial sum type",
+          "type Partial = +Ok(?) + ? in ?",
+        ),
+        menhir_maketerm_equivalent_test(
+          "Function with type variable",
+          "fun (x : a) -> x",
+        ),
+        menhir_maketerm_equivalent_test(
+          "Sequence addition precedence",
+          "1+2;3",
+        ),
+        menhir_maketerm_equivalent_test(
+          "And app precedence",
+          "exp_equal(e1, e3) && exp_equal(e2, e4)",
+        ),
+        menhir_maketerm_equivalent_test(
+          "Negation precedence with multiplication",
+          "-num*1",
+        ),
+        menhir_maketerm_equivalent_test(
+          "Concatenation association",
+          "1::2::3::[]",
+        ),
+        menhir_maketerm_equivalent_test(
+          "and less than precedence",
+          "true && 23 < int_of_float(51.00)" // TODO This looks like a bug in MakeTerm
+        ),
+        menhir_maketerm_equivalent_test(
+          "Singleton labeled tuple",
+          {|(h = 1)|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Multi-element labeled tuple",
+          {|(a = 1, b = 2)|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Labeled tuple with float and constructor",
+          {|(g = 59.563699, p = Bjq)|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Three-element labeled tuple",
+          {|(a = 1, b = 2, c = 3)|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Labeled tuple with type alias (parenthesized)",
+          {|(a=(type i = () in 0), 0)|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Type alias standalone",
+          {|type i = () in 0|},
+        ),
+        menhir_maketerm_equivalent_test(
+          ~speed_level=`Slow,
+          "Altered Documentation Buffer: Basic Reference",
+          {|
 let empty_hole = ? in
 
 let non_empty_hole : Int = true in
@@ -972,11 +1119,11 @@ test 2 + 2 == 5 end;
 
 2 + 2
     |},
-      ),
-      menhir_maketerm_equivalent_test(
-        ~speed_level=`Slow,
-        "Altered Documentation Buffer: Projectors",
-        {|
+        ),
+        menhir_maketerm_equivalent_test(
+          ~speed_level=`Slow,
+          "Altered Documentation Buffer: Projectors",
+          {|
 let fold = (((((((((((()))))))))))) in
 let folds: (Int -> Bool) = ? in
 let guard: Bool = true in
@@ -992,11 +1139,11 @@ let ______ = "a shift   malicious" in
 let box: Int = "malicious" in
 if true && (23 < int_of_float(51.00))
 then ______ else "its: " ++ box    |},
-      ),
-      menhir_maketerm_equivalent_test(
-        ~speed_level=`Slow,
-        "Altered Documentation Buffer: Types & Static Errors",
-        {|
+        ),
+        menhir_maketerm_equivalent_test(
+          ~speed_level=`Slow,
+          "Altered Documentation Buffer: Types & Static Errors",
+          {|
 let _ = unbound in
 let Undefined = Undefined in
 let true = 2 in
@@ -1041,11 +1188,11 @@ let _: [Int] = 1.0::[2] in
 let _: [Int] = 1::[2.0] in
 "BYE"
 |},
-      ),
-      menhir_maketerm_equivalent_test(
-        ~speed_level=`Slow,
-        "Altered Documentation Buffer: adt dynamics",
-        {|
+        ),
+        menhir_maketerm_equivalent_test(
+          ~speed_level=`Slow,
+          "Altered Documentation Buffer: adt dynamics",
+          {|
 type Exp =
   + Var(String)
   + Lam(String, Exp)
@@ -1110,12 +1257,12 @@ test result_equal(
   go(Ap(Lam("yo", Var("yo")), Lam("bro", Var("bro")))),
 Ok(Lam("bro", Var("bro")))) end
 |},
-      ),
-      menhir_maketerm_equivalent_test(
-        // Variable names are renamed due to lexing overtaking e, t, p, and tp
-        ~speed_level=`Slow,
-        "Altered Documentation Buffer: Polymorphism",
-        {|let id = typfun A -> (fun (x : A) -> x) in
+        ),
+        menhir_maketerm_equivalent_test(
+          // Variable names are renamed due to lexing overtaking e, t, p, and tp
+          ~speed_level=`Slow,
+          "Altered Documentation Buffer: Polymorphism",
+          {|let id = typfun A -> (fun (x : A) -> x) in
 let ex1 = id@<Int>(1) in
 let const : poly A -> (poly B -> (A -> B -> A)) =
 typfun A -> (typfun B -> (fun x -> fun y -> x)) in
@@ -1143,187 +1290,313 @@ end in
 let ex5 = list_of_mylist(x) in
 (ex1, ex2, ex3, ex4, ex5)
     |},
-      ),
-      // This fails because MakeTerm can't handle left to right keyword prefixes.
-      skip_menhir_maketerm_equivalent_test(
-        "Prefixed keyword parses",
-        {|let ? = ina in ?|},
-      ),
-      skip_menhir_maketerm_equivalent_test(
-        "Sum type messed up in make term",
-        {|type ? = rec ? -> + Aramj -> Bool in ?|},
-      ),
-      skip_menhir_maketerm_equivalent_test(
-        "List concat and typap",
-        {|type ? = (+ Ulog, () -> Float) in let (()) = (()) in 0.001536|},
-      ),
-      skip_menhir_maketerm_equivalent_test(
-        "Sum in product in typeap",
-        {|((fun _ -> b)) @< [(+ Kfgii, Float)] >|},
-      ),
-      skip_menhir_maketerm_equivalent_test(
-        "Non-unique constructors currently throws in equality",
-        {|type ? = ((+ ? + ?)) in []|},
-      ),
-      /* Module tests - multi-item modules use MOD_ITEM_EXP precedence
-         in Parser.mly to resolve the Seq vs module-separator ambiguity. */
-      menhir_maketerm_equivalent_test("Empty module", {|{}|}),
-      menhir_maketerm_equivalent_test(
-        "Module with single binding",
-        {|{ let x = 1 }|},
-      ),
-      menhir_maketerm_equivalent_test(
-        "Module with multiple bindings",
-        {|{ let x = 1; let y = 2 }|},
-      ),
-      menhir_maketerm_equivalent_test(
-        "Module with type alias",
-        {|{ type T = Int; let x = 1 }|},
-      ),
-      menhir_maketerm_equivalent_test(
-        "Module dot access",
-        {|{ let x = 1 }.x|},
-      ),
-      menhir_maketerm_equivalent_test(
-        "Module in let binding",
-        {|let m = { let x = 1 } in m.x|},
-      ),
-      /* Sig type tests - no semicolon ambiguity since sig items don't contain
-         expression-level semicolons. Sig appears in Typ position. */
-      menhir_maketerm_equivalent_test("Sig empty", {|let m : {} = {} in m|}),
-      menhir_maketerm_equivalent_test(
-        "Sig type annotation single member",
-        {|let m : { let x : Int } = { let x = 1 } in m|},
-      ),
-      menhir_maketerm_equivalent_test(
-        "Sig type annotation multiple members",
-        {|type S = { let x : Int; let y : Bool } in 1|},
-      ),
-      menhir_maketerm_equivalent_test(
-        "Sig with type member",
-        {|type S = { type T = Int; let x : Int } in 1|},
-      ),
-      menhir_maketerm_equivalent_test(
-        "Sig type unannotated member",
-        {|let m : { let x } = { let x = 1 } in m|},
-      ),
-      menhir_maketerm_equivalent_test(
-        "Sig annotation with single-item module",
-        {|let m : { let x : Int } = { let x = 1 } in m.x|},
-      ),
-      /* Module keyword tests */
-      menhir_maketerm_equivalent_test(
-        "Module keyword lowercase",
-        {|module m = { let x = 1 } in m.x|},
-      ),
-      menhir_maketerm_equivalent_test(
-        "Module keyword capitalized",
-        {|module M = { let x = 1; let y = 2 } in M.x|},
-      ),
-      /* Menhir produces Constructor("M") for M in M.x, MakeTerm produces Var("M") */
-      skip_menhir_maketerm_equivalent_test(
-        "Module keyword with prod annotation",
-        {|module M : (x=Int) = { let x = 1 } in M.x|},
-      ),
-      menhir_maketerm_equivalent_test(
-        "Module keyword with sig annotation",
-        {|module M : { let x : Int } = { let x = 1 } in M.x|},
-      ),
-      menhir_maketerm_equivalent_test(
-        "Module keyword in module body",
-        {|{ module Inner = { let x = 1 }; let y = Inner.x }|},
-      ),
-      /* Menhir produces Constructor("Outer") for Outer in Outer.Inner.x, MakeTerm produces Var("Outer") */
-      skip_menhir_maketerm_equivalent_test(
-        "Nested module keyword",
-        {|module Outer = { module Inner = { let x = 10 } } in Outer.Inner.x|},
-      ),
-      /* A module binder is its own sort in both parsers (MPat). */
-      full_parser_test(
-        "Module binder with ascription",
-        Fresh.Exp.(
-          module_exp(
-            Fresh.MPat.(asc(var("M"), Fresh.Typ.var("T"))),
-            int(1),
-            int(2),
-          )
         ),
-        {|module M : T = 1 in 2|},
-      ),
-      full_parser_test(
-        "Module binder with two ascriptions",
-        Fresh.Exp.(
-          module_exp(
-            Fresh.MPat.(
-              asc(asc(var("m"), Fresh.Typ.var("A")), Fresh.Typ.int())
-            ),
-            int(1),
-            int(2),
-          )
+        menhir_maketerm_equivalent_test(
+          "Prefixed keyword parses",
+          {|let ? = ina in ?|},
         ),
-        {|module m : A : Int = 1 in 2|},
-      ),
-      menhir_maketerm_equivalent_test(
-        "Module binder ascribed an arrow",
-        {|{ module F : Int -> Int = fun x -> x }|},
-      ),
-      full_parser_test(
-        "Module binder named like a base type",
-        Fresh.Exp.(module_exp(Fresh.MPat.var("Int"), int(1), int(2))),
-        {|module Int = 1 in 2|},
-      ),
-      full_parser_test(
-        "Module binder hole",
-        Fresh.Exp.(module_exp(Fresh.MPat.empty_hole(), int(1), int(2))),
-        {|module ? = 1 in 2|},
-      ),
-      full_parser_test(
-        "Module binder wildcard is invalid",
-        Fresh.Exp.(module_exp(Fresh.MPat.invalid("_"), int(1), int(2))),
-        {|module _ = 1 in 2|},
-      ),
-      full_parser_test(
-        "Module item binder hole",
-        Fresh.Exp.(
-          module_([Fresh.Mod.module_mod(Fresh.MPat.empty_hole(), int(1))])
+        menhir_maketerm_equivalent_test(
+          "Sum type messed up in make term",
+          {|type ? = rec ? -> + Aramj -> Bool in ?|},
         ),
-        {|{ module ? = 1 }|},
-      ),
-      menhir_roundtrip_test(
-        "Module binders reprint",
-        {|module M : T = { module ? = 1; module _ : Int = 2 } in module m = 3 in 4|},
-      ),
-      /* Singleton labeled tuple type: source parens are explicit
-         (ParenTyp) and a lone labeled entry is still a product —
-         asc(x, parens(prod([a=Int]))), MakeTerm parity. */
-      menhir_only_test(
-        "Singleton labeled tuple type",
-        Fresh.Exp.(
-          let_(
-            Fresh.Pat.(
-              asc(
-                var("x"),
-                Fresh.Typ.(parens(prod([tup_label(label("a"), int())]))),
-              )
-            ),
-            int(1),
-            var("x"),
-          )
+        menhir_maketerm_equivalent_test(
+          "List concat and typap",
+          {|type ? = (+ Ulog, () -> Float) in let (()) = (()) in 0.001536|},
         ),
-        {|let x : (a=Int) = 1 in x|},
-      ),
-      /* H.2 fix: capitalized name on RHS of dot converts to label */
-      menhir_only_test(
-        "Capitalized name in dot RHS",
-        Fresh.Exp.(dot(var("m"), label("X"))),
-        {|m.X|},
-      ),
-      QCheck_alcotest.to_alcotest(qcheck_menhir_maketerm_equivalent_test),
-      QCheck_alcotest.to_alcotest(qcheck_menhir_serialized_equivalent_test),
-    ],
+        menhir_maketerm_equivalent_test(
+          "Sum in product in typeap",
+          {|((fun _ -> b)) @< [(+ Kfgii, Float)] >|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Non-unique constructors currently throws in equality",
+          {|type ? = ((+ ? + ?)) in []|},
+        ),
+        menhir_maketerm_equivalent_test("Empty module", {|{}|}),
+        menhir_maketerm_equivalent_test(
+          "Module with single binding",
+          {|{ let x = 1 }|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Module with multiple bindings",
+          {|{ let x = 1; let y = 2 }|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Module with type alias",
+          {|{ type T = Int; let x = 1 }|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Module dot access",
+          {|{ let x = 1 }.x|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Module in let binding",
+          {|let m = { let x = 1 } in m.x|},
+        ),
+        /* Sig type tests - no semicolon ambiguity since sig items don't contain
+           expression-level semicolons. Sig appears in Typ position. */
+        menhir_maketerm_equivalent_test(
+          "Sig empty",
+          {|let m : {} = {} in m|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Sig type annotation single member",
+          {|let m : { let x : Int } = { let x = 1 } in m|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Sig type annotation multiple members",
+          {|type S = { let x : Int; let y : Bool } in 1|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Sig with type member",
+          {|type S = { type T = Int; let x : Int } in 1|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Sig type unannotated member",
+          {|let m : { let x } = { let x = 1 } in m|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Sig annotation with single-item module",
+          {|let m : { let x : Int } = { let x = 1 } in m.x|},
+        ),
+        /* Module keyword tests */
+        menhir_maketerm_equivalent_test(
+          "Module keyword lowercase",
+          {|module m = { let x = 1 } in m.x|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Module keyword capitalized",
+          {|module M = { let x = 1; let y = 2 } in M.x|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Module keyword with prod annotation",
+          {|module M : (x=Int) = { let x = 1 } in M.x|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Module keyword with sig annotation",
+          {|module M : { let x : Int } = { let x = 1 } in M.x|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Module keyword in module body",
+          {|{ module Inner = { let x = 1 }; let y = Inner.x }|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Nested module keyword",
+          {|module Outer = { module Inner = { let x = 10 } } in Outer.Inner.x|},
+        ),
+        /* A module binder is its own sort in both parsers (MPat). */
+        full_parser_test(
+          "Module binder with ascription",
+          Fresh.Exp.(
+            module_exp(
+              Fresh.MPat.(asc(var("M"), Fresh.Typ.var("T"))),
+              int(1),
+              int(2),
+            )
+          ),
+          {|module M : T = 1 in 2|},
+        ),
+        full_parser_test(
+          "Module binder with two ascriptions",
+          Fresh.Exp.(
+            module_exp(
+              Fresh.MPat.(
+                asc(asc(var("m"), Fresh.Typ.var("A")), Fresh.Typ.int())
+              ),
+              int(1),
+              int(2),
+            )
+          ),
+          {|module m : A : Int = 1 in 2|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Module binder ascribed an arrow",
+          {|{ module F : Int -> Int = fun x -> x }|},
+        ),
+        full_parser_test(
+          "Module binder named like a base type",
+          Fresh.Exp.(module_exp(Fresh.MPat.var("Int"), int(1), int(2))),
+          {|module Int = 1 in 2|},
+        ),
+        full_parser_test(
+          "Module binder hole",
+          Fresh.Exp.(module_exp(Fresh.MPat.empty_hole(), int(1), int(2))),
+          {|module ? = 1 in 2|},
+        ),
+        full_parser_test(
+          "Module binder wildcard is invalid",
+          Fresh.Exp.(module_exp(Fresh.MPat.invalid("_"), int(1), int(2))),
+          {|module _ = 1 in 2|},
+        ),
+        full_parser_test(
+          "Module binder face token is invalid",
+          Fresh.Exp.(
+            module_exp(Fresh.MPat.invalid("^o^"), int(1), int(2))
+          ),
+          {|module ^o^ = 1 in 2|},
+        ),
+        full_parser_test(
+          "Module item binder hole",
+          Fresh.Exp.(
+            module_([Fresh.Mod.module_mod(Fresh.MPat.empty_hole(), int(1))])
+          ),
+          {|{ module ? = 1 }|},
+        ),
+        QCheck_alcotest.to_alcotest(qcheck_menhir_maketerm_equivalent_test),
+      ],
+      [
+        menhir_roundtrip_test(
+          "Accented name round-trips",
+          "let caf\xc3\xa9 = 5 in caf\xc3\xa9 + 1",
+        ),
+        /* © is a symbol, not a letter. It used to be an operator, so this
+         * split into three tokens; the ocamllex alphabet has to agree. */
+        menhir_roundtrip_test(
+          "Symbol inside a name round-trips",
+          "let a\xc2\xa9b = 5 in a\xc2\xa9b + 1",
+        ),
+        menhir_roundtrip_test(
+          "CJK name round-trips",
+          "let \xe6\x97\xa5\xe6\x9c\xac = 5 in \xe6\x97\xa5\xe6\x9c\xac + 1",
+        ),
+        menhir_roundtrip_test(
+          "Module binders reprint",
+          {|module M : T = { module ? = 1; module _ : Int = 2 } in module m = 3 in 4|},
+        ),
+        QCheck_alcotest.to_alcotest(qcheck_menhir_serialized_equivalent_test),
+      ],
+    )
   );
 
 let concave_marker_group = (
   "MenhirParser.ConcaveMarker",
   concave_marker_tests,
 );
+
+let found_parse = [
+  /* The lexer spells out the face set itself, so check it agrees. */
+  test_case("Every invalid token example lexes as one token", `Quick, () =>
+    List.iter(
+      ~f=
+        example => {
+          Lexer.reset_delims();
+          let lexbuf = Lexing.from_string(example);
+          let first = Lexer.token(lexbuf);
+          let rest = Lexer.token(lexbuf);
+          switch (first, rest) {
+          | (Parser.INVALID(s), Parser.EOF) =>
+            check(string, example, example, s)
+          | _ => fail(example ++ " is not a single invalid token")
+          };
+        },
+      AST.invalid_token_examples,
+    )
+  ),
+  /* TupleType([TypVar]) under projection must convert like `.ident` → Label. */
+  test_case(
+    "ProdProjection TupleType([TypVar]) as Label",
+    `Quick,
+    () => {
+      open AST;
+      let wrapped = ProdProjection(VoidType, TupleType([TypVar("i")]));
+      let bare = ProdProjection(VoidType, TypVar("i"));
+      let to_core = t =>
+        Grammar.map_exp_annotation(
+          _ => IdTagged.IdTag.fresh(),
+          Conversion.Exp.of_menhir_ast(TypAp(Undefined, t)),
+        );
+      if (!same_term(to_core(wrapped), to_core(bare))) {
+        Alcotest.fail("TupleType([TypVar]) under projection should be Label");
+      };
+    },
+  ),
+  /* Singleton TupleExp([Label]) on Dot RHS must convert as Label, not MultiHole. */
+  test_case(
+    "Dot TupleExp([Label]) converts as field",
+    `Quick,
+    () => {
+      open AST;
+      let exp = Dot(TupleExp([]), TupleExp([Label("x")]));
+      let core =
+        Grammar.map_exp_annotation(
+          _ => IdTagged.IdTag.fresh(),
+          Conversion.Exp.of_menhir_ast(exp),
+        );
+      let expected =
+        Grammar.map_exp_annotation(
+          _ => IdTagged.IdTag.fresh(),
+          Conversion.Exp.of_menhir_ast(Dot(TupleExp([]), Label("x"))),
+        );
+      if (!same_term(core, expected)) {
+        Alcotest.fail("Dot TupleExp([Label]) should convert like Dot Label");
+      };
+    },
+  ),
+  /* Shrink/`~rev` must map every core typ provenance into a Menhir AST form. */
+  test_case(
+    "Conversion.Typ.of_core Unknown provenances",
+    `Quick,
+    () => {
+      open IdTagged.FreshGrammar;
+      open AST;
+      let go = (core_ty, expected) => {
+        let got =
+          Conversion.Typ.of_core(
+            Grammar.map_typ_annotation(_ => false, core_ty),
+          );
+        if (!equal_typ(got, expected)) {
+          Alcotest.fail(
+            "of_core mismatch: got "
+            ++ show_typ(got)
+            ++ " expected "
+            ++ show_typ(expected),
+          );
+        };
+      };
+      go(Typ.unknown(Hole(Invalid("o^o"))), InvalidTyp("o^o"));
+      go(Typ.unknown(SynSwitch), UnknownType(EmptyHole));
+      go(Typ.unknown(Hole(MultiHole([]))), UnknownType(EmptyHole));
+      go(Typ.unknown(Hole(EmptyHole)), UnknownType(EmptyHole));
+      go(Typ.unknown(Internal), UnknownType(Internal));
+    },
+  ),
+  /* Shrinking maps a term to the Menhir AST and back, so that must keep a
+     one-argument partial application and a tuple extension. */
+  test_case(
+    "Conversion.Exp.of_core round trip keeps f(_) and a ... b",
+    `Quick,
+    () => {
+      open IdTagged.FreshGrammar;
+      let round_trip = core =>
+        Conversion.Exp.of_menhir_ast(
+          Conversion.Exp.of_core(
+            Grammar.map_exp_annotation(_ => false, core),
+          ),
+        );
+      switch (
+        round_trip(Exp.deferred_ap(Exp.var("f"), [Exp.deferral(InAp)])).
+          term
+      ) {
+      | DeferredAp(_, [_]) => ()
+      | _ =>
+        Alcotest.fail(
+          "f(_) is not a partial application after the round trip",
+        )
+      };
+      switch (
+        round_trip(Exp.tuple_extension(Exp.var("a"), Exp.var("b"))).term
+      ) {
+      | TupleExtension(_) => ()
+      | _ =>
+        Alcotest.fail("a ... b is not a tuple extension after the round trip")
+      };
+    },
+  ),
+];
+
+let tests = [
+  /* Menhir reads the text as the term given (for full_parser_test, MakeTerm
+     too), and its lexer and Conversion on their own. */
+  ("MenhirParser", parse_cases @ found_parse),
+  ("MenhirParser: agrees with MakeTerm", agreement_cases),
+  ("MenhirParser: printed terms read back", read_back_cases),
+];
