@@ -30,9 +30,12 @@
    parameter is an error unless it says what to do:
 
    - [@children.opaque]: never look inside;
-   - [@children.container (map_f, fold_f)]: a one-parameter container, where
+   - [@children.container (map_f, fold_f)]: a container, which takes a
+     function per parameter (the identity, or a fold that skips, for a
+     parameter holding no node):
      map_f : ('x => 'x, c('x)) => c('x)
-     fold_f : (('x, 'acc) => 'acc, c('x), 'acc) => 'acc.
+     fold_f : (('x, 'acc) => 'acc, c('x), 'acc) => 'acc
+     for one parameter, and likewise for more.
 
    That error is the point: a new constructor or container can't silently
    become a leaf.
@@ -131,19 +134,23 @@ let fresh_vars ~loc prefix tes =
   List.mapi (fun i _ -> Printf.sprintf "%s%d" prefix i) tes
   |> List.map (fun v -> (v, B.pvar ~loc v, evar ~loc v))
 
-let container_arg ~loc te =
+let container_args ~loc te =
   match te.ptyp_desc with
-  | Ptyp_constr (_, [ arg ]) -> arg
+  | Ptyp_constr (_, (_ :: _ as args)) -> args
   | _ ->
       Location.raise_errorf ~loc
-        "ppx_children: [@children.container] needs a one-parameter type"
+        "ppx_children: [@children.container] needs a type with parameters"
 
 (* A function [te -> te] that maps every node under a [te]. *)
 let rec map_expr g te =
   let loc = te.ptyp_loc in
   match Attribute.get container te with
   | Some (map_f, _) ->
-      [%expr fun __x -> [%e map_f] [%e map_expr g (container_arg ~loc te)] __x]
+      B.eapply ~loc map_f
+        (List.map
+           (fun te ->
+             if has_children g te then map_expr g te else [%expr fun __y -> __y])
+           (container_args ~loc te))
   | None -> (
       match te.ptyp_desc with
       | Ptyp_constr ({ txt = Lident name; _ }, _) when is_node g name ->
@@ -182,9 +189,12 @@ let rec fold_expr g te =
   let loc = te.ptyp_loc in
   match Attribute.get container te with
   | Some (_, fold_f) ->
-      [%expr
-        fun __x __acc ->
-          [%e fold_f] [%e fold_expr g (container_arg ~loc te)] __x __acc]
+      B.eapply ~loc fold_f
+        (List.map
+           (fun te ->
+             if has_children g te then fold_expr g te
+             else [%expr fun _ __acc -> __acc])
+           (container_args ~loc te))
   | None -> (
       match te.ptyp_desc with
       | Ptyp_constr ({ txt = Lident name; _ }, _) when is_node g name ->

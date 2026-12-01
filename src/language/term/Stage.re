@@ -29,20 +29,45 @@ module type S = {
   /* The name a function is shown with */
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type fn_name;
-  /* The type an ascription or a type application carries */
+  /* The type an ascription or a type application carries. A stage's types
+     are its terms' types: written ones ('typ, the stage's typ_t('ann)), or
+     computed ones, which are TyBase.t('ann, 'exp) and hold the stage's own
+     expressions (the stage's exp_t('ann)) in proof types. */
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
-  type ty('typ);
-  let map_ty: ('a => 'b, ty('a)) => ty('b);
-  let fold_ty: (('a, 'acc) => 'acc, ty('a), 'acc) => 'acc;
+  type ty('ann, 'typ, 'exp);
+  let map_ty:
+    ('ann => 'ann2, 'typ => 'typ2, 'exp => 'exp2, ty('ann, 'typ, 'exp)) =>
+    ty('ann2, 'typ2, 'exp2);
+  let fold_ty:
+    (
+      ('ann, 'acc) => 'acc,
+      ('typ, 'acc) => 'acc,
+      ('exp, 'acc) => 'acc,
+      ty('ann, 'typ, 'exp),
+      'acc
+    ) =>
+    'acc;
   /* A function's type, once statics knows it */
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
-  type fun_ty('typ);
-  let map_fun_ty: ('a => 'b, fun_ty('a)) => fun_ty('b);
-  let fold_fun_ty: (('a, 'acc) => 'acc, fun_ty('a), 'acc) => 'acc;
+  type fun_ty('ann, 'typ, 'exp);
+  let map_fun_ty:
+    ('ann => 'ann2, 'typ => 'typ2, 'exp => 'exp2, fun_ty('ann, 'typ, 'exp)) =>
+    fun_ty('ann2, 'typ2, 'exp2);
+  let fold_fun_ty:
+    (
+      ('ann, 'acc) => 'acc,
+      ('typ, 'acc) => 'acc,
+      ('exp, 'acc) => 'acc,
+      fun_ty('ann, 'typ, 'exp),
+      'acc
+    ) =>
+    'acc;
   /* A constructor's type */
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
-  type ctr_ty('typ);
-  let map_ctr_ty: ('a => 'b, ctr_ty('a)) => ctr_ty('b);
+  type ctr_ty('ann, 'typ, 'exp);
+  let map_ctr_ty:
+    ('ann => 'ann2, 'typ => 'typ2, 'exp => 'exp2, ctr_ty('ann, 'typ, 'exp)) =>
+    ctr_ty('ann2, 'typ2, 'exp2);
   /* A fixpoint's environment */
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type fix_env('exp);
@@ -94,19 +119,19 @@ module Unified = {
   type fn_name = option(FnName.t);
 
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
-  type ty('typ) = 'typ;
-  let map_ty = (f, ty) => f(ty);
-  let fold_ty = (f, ty, acc) => f(ty, acc);
+  type ty('ann, 'typ, 'exp) = 'typ;
+  let map_ty = (_, f, _, ty) => f(ty);
+  let fold_ty = (_, f, _, ty, acc) => f(ty, acc);
 
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
-  type fun_ty('typ) = option('typ);
-  let map_fun_ty = (f, ty) => Option.map(ty, ~f);
-  let fold_fun_ty = (f, ty, acc) =>
+  type fun_ty('ann, 'typ, 'exp) = option('typ);
+  let map_fun_ty = (_, f, _, ty) => Option.map(ty, ~f);
+  let fold_fun_ty = (_, f, _, ty, acc) =>
     Option.fold(ty, ~init=acc, ~f=(acc, ty) => f(ty, acc));
 
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
-  type ctr_ty('typ) = option(option('typ));
-  let map_ctr_ty = (f, ty) => Option.map(ty, ~f=Option.map(~f));
+  type ctr_ty('ann, 'typ, 'exp) = option(option('typ));
+  let map_ctr_ty = (_, f, _, ty) => Option.map(ty, ~f=Option.map(~f));
 
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type fix_env('exp) = option(Environment.t('exp));
@@ -146,18 +171,18 @@ module Syntax = {
   type fn_name = unit;
 
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
-  type ty('typ) = 'typ;
-  let map_ty = (f, ty) => f(ty);
-  let fold_ty = (f, ty, acc) => f(ty, acc);
+  type ty('ann, 'typ, 'exp) = 'typ;
+  let map_ty = (_, f, _, ty) => f(ty);
+  let fold_ty = (_, f, _, ty, acc) => f(ty, acc);
 
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
-  type fun_ty('typ) = unit;
-  let map_fun_ty = (_, ()) => ();
-  let fold_fun_ty = (_, (), acc) => acc;
+  type fun_ty('ann, 'typ, 'exp) = unit;
+  let map_fun_ty = (_, _, _, ()) => ();
+  let fold_fun_ty = (_, _, _, (), acc) => acc;
 
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
-  type ctr_ty('typ) = unit;
-  let map_ctr_ty = (_, ()) => ();
+  type ctr_ty('ann, 'typ, 'exp) = unit;
+  let map_ctr_ty = (_, _, _, ()) => ();
 
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type fix_env('exp) = unit;

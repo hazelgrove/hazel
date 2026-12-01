@@ -74,12 +74,15 @@ module Make = (S: Stage.S) => {
        statics to constructors after evaluation. In dynamic expressions `Some(None)` means
        that it is a free constructor, while Some(Some(t)) means it has type t. In user expressions
        this field is None.*/
-    | Constructor(Constructor.t, [@children.opaque] S.ctr_ty(typ_t('a)))
+    | Constructor(
+        Constructor.t,
+        [@children.opaque] S.ctr_ty('a, typ_t('a), exp_t('a)),
+      )
     | Fun(
         pat_t('a),
         exp_t('a),
         [@children.container (S.map_fun_ty, S.fold_fun_ty)]
-        S.fun_ty(typ_t('a)),
+        S.fun_ty('a, typ_t('a), exp_t('a)),
         S.fn_name,
       )
     | TypFun(tpat_t('a), exp_t('a), S.fn_name)
@@ -99,7 +102,8 @@ module Make = (S: Stage.S) => {
     | Ap(Operators.ap_direction, exp_t('a), exp_t('a))
     | TypAp(
         exp_t('a),
-        [@children.container (S.map_ty, S.fold_ty)] S.ty(typ_t('a)),
+        [@children.container (S.map_ty, S.fold_ty)]
+        S.ty('a, typ_t('a), exp_t('a)),
       )
     | DeferredAp(exp_t('a), list(tuple_entry('a, exp_t('a))))
     | If(exp_t('a), exp_t('a), exp_t('a))
@@ -119,7 +123,8 @@ module Make = (S: Stage.S) => {
     | TupleExtension(exp_t('a), exp_t('a))
     | Asc(
         exp_t('a),
-        [@children.container (S.map_ty, S.fold_ty)] S.ty(typ_t('a)),
+        [@children.container (S.map_ty, S.fold_ty)]
+        S.ty('a, typ_t('a), exp_t('a)),
       )
     | Module(list(mod_t('a)))
     | ModuleExp(mpat_t('a), exp_t('a), exp_t('a))
@@ -133,7 +138,10 @@ module Make = (S: Stage.S) => {
     | Wild
     | Atom(S.atom)
     | ListLit(list(pat_t('a)))
-    | Constructor(Constructor.t, [@children.opaque] S.ctr_ty(typ_t('a))) // see comment on constructor expressions
+    | Constructor(
+        Constructor.t,
+        [@children.opaque] S.ctr_ty('a, typ_t('a), exp_t('a)),
+      ) // see comment on constructor expressions
     | Cons(pat_t('a), pat_t('a))
     | Var(Var.t)
     | Tuple(list(tuple_entry('a, pat_t('a))))
@@ -143,7 +151,8 @@ module Make = (S: Stage.S) => {
     | Ap(pat_t('a), pat_t('a))
     | Asc(
         pat_t('a),
-        [@children.container (S.map_ty, S.fold_ty)] S.ty(typ_t('a)),
+        [@children.container (S.map_ty, S.fold_ty)]
+        S.ty('a, typ_t('a), exp_t('a)),
       )
   [@children.node]
   [@make "Pat"]
@@ -254,9 +263,9 @@ module Inject =
       let dyn_error = Nothing.unreachable_code;
       let residue_action = Nothing.unreachable_code;
       let fn_name = () => None;
-      let ty = (f, ty) => f(ty);
-      let fun_ty = (_, ()) => None;
-      let ctr_ty = (_, ()) => None;
+      let ty = (_, f, _, ty) => f(ty);
+      let fun_ty = (_, _, _, ()) => None;
+      let ctr_ty = (_, _, _, ()) => None;
       let fix_env = (_, ()) => None;
       let closure_env = (_, n) => Nothing.unreachable_code(n);
     },

@@ -55,7 +55,7 @@ let show_cls: cls => string =
 module Make =
        /* A stage whose terms hold types as written */
        (
-         S: Stage.S with type ty('typ) = 'typ,
+         S: Stage.S with type ty('ann, 'typ, 'exp) = 'typ,
          /* A proof type's expression as a computed type holds it */
          /* A proof type's expression as a computed type holds it, and back */
          P: {
