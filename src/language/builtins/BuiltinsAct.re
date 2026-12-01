@@ -599,6 +599,18 @@ let fns: list(fn) = [
     custom_statics: None,
   },
   {
+    /* (ticket 922; Matthew, 2026-12-01: "the last 4.6% only needs a one-line adapter plus a callback builtin. Great, let's
+       prioritize that.") a function a host can call: callback(f), f taking one value (several arguments come as a tuple, none
+       as ()) to an action, is a host function that runs f's action each time it is called, and answers the action's answer
+       (none for ()). So Hazel can hand a host what calls it back later: an event's handler, a frame's, a timer's, a promise's
+       then. A host's function only: here, in the interpreter, it has no host to be called by, and stays as it is */
+    name: "callback",
+    arg: arrow(q(), act_of(q())),
+    ret: q(),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
     /* a run with a scope: the types here have the type variables poly_vars quantifies */
 
     name: "run_in",

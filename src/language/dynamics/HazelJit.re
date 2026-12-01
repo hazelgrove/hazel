@@ -451,6 +451,9 @@ module Runtime = {
       const e = new Error("hazel-jit: indeterminate: obj of a value that is not a record"); e.$indet = "obj"; throw e; },
     field: ([o, k]) => ({$cell: o, $i: k === "length" || k === "__proto__" || k[0] === "$" ? "$" + k : k}),
     fields: o => () => Object.assign({}, o),
+    /* (ticket 922) a host's function that runs a Hazel function's action each time the host calls it: one argument as it is,
+       several as a tuple, none as (); its answer the action's, none for () */
+    callback: f => (...xs) => { const m = f(xs.length === 1 ? xs[0] : xs); const r = typeof m === "function" ? m() : m; return Array.isArray(r) && r.length === 0 ? undefined : r; },
     /* (trial/908-call) a host's method called when the action runs: args a tuple (an array), () (none) or one value */
     call: ([o, k, a]) => () => { const f = o == null ? undefined : o[k]; if (typeof f !== "function") { const e = new Error("hazel-jit: invalid operation: no method " + k); e.$invalid = "NoMethod"; throw e; }
       const r = f.apply(o, Array.isArray(a) ? a : [a]); return r === undefined ? [] : r; },
@@ -550,6 +553,7 @@ module Runtime = {
     "field",
     "fields",
     "call",
+    "callback",
     "run_in",
     "floats32_in",
     "pure_in",
