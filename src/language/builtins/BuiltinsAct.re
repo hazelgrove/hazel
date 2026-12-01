@@ -606,7 +606,7 @@ let fns: list(fn) = [
        then. A host's function only: here, in the interpreter, it has no host to be called by, and stays as it is */
     name: "callback",
     arg: Arrow(q(), act_of(q())),
-    ret: q(),
+    ret: Unknown(Internal),
     imp: _ => None,
     custom_statics: None,
   },
