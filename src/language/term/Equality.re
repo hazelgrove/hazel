@@ -80,6 +80,9 @@ type settings = {
   ignore_dynamic_errors: bool,
   ignore_function_types: bool,
   ignore_constructor_types: bool,
+  /* A list literal's element type, which only an elaborated or evaluated
+     list carries. */
+  ignore_list_types: bool,
   ignore_function_names: bool,
   ignore_explicit_unlabelling: bool, // TupLabel(ExplicitNonlabel, e) ≈ e
   ignore_int_kinds: bool, // Nat, SInt and Int literals by value, their operators by operator
@@ -113,6 +116,7 @@ let equality =
         ignore_dynamic_errors,
         ignore_function_types,
         ignore_constructor_types,
+        ignore_list_types,
         ignore_function_names,
         ignore_explicit_unlabelling,
         ignore_int_kinds,
@@ -463,8 +467,10 @@ let equality =
     | (Tuple(xs1), Tuple(xs2)) when List.length(xs1) == List.length(xs2) =>
       List.equal(exp', xs1, xs2)
     | (Tuple(_), _) => false
-    | (ListLit(xs1), ListLit(xs2)) when List.length(xs1) == List.length(xs2) =>
+    | (ListLit((xs1, t1)), ListLit((xs2, t2)))
+        when List.length(xs1) == List.length(xs2) =>
       List.equal(exp', xs1, xs2)
+      && (ignore_list_types || Option.equal(typ', t1, t2))
     | (ListLit(_), _) => false
     | (Use(t1, e1), Use(t2, e2)) => typ'(t1, t2) && exp'(e1, e2)
     | (Use(_, _), _) => false
@@ -736,11 +742,10 @@ let equality =
     | (ExplicitNonlabel, ExplicitNonlabel) => Some(Alphas.empty)
     | (ExplicitNonlabel, _) => None
     | (Ap(p1, p2), Ap(p3, p4)) =>
-      open OptUtil.Syntax;
-      let* alphas1 = pat'(p1, p3);
-      let* alphas2 = pat'(p2, p4);
-      /* Arg binders shadow head binders, so `x(x)` ≈ `x(x')` in the body. */
-      Some(Alphas.combine(alphas2, alphas1));
+      /* The head names a constructor and binds nothing (Pat.bindings), so
+         two heads are equal by name; only the argument's binders may be
+         renamed. */
+      pat_names_equal(alphas_exp, alphas_typ, p1, p3) ? pat'(p2, p4) : None
     | (Ap(_, _), _) => None
     };
   }
@@ -1070,6 +1075,7 @@ let syntactic_settings = {
   ignore_ascriptions: false,
   ignore_function_types: false,
   ignore_constructor_types: false,
+  ignore_list_types: false,
   ignore_function_names: false,
   ignore_explicit_unlabelling: false,
   ignore_int_kinds: false,
@@ -1098,6 +1104,7 @@ let semantic_settings = {
   ignore_ascriptions: false,
   ignore_function_types: false,
   ignore_constructor_types: false,
+  ignore_list_types: true,
   ignore_function_names: true,
   ignore_explicit_unlabelling: true,
   ignore_int_kinds: false,
@@ -1133,6 +1140,7 @@ let printed =
     ignore_function_types: true,
     ignore_function_names: true,
     ignore_constructor_types: true,
+    ignore_list_types: true,
     ignore_explicit_unlabelling: true,
     ignore_unknown_provenance: true,
     ignore_int_kinds: true,

@@ -197,7 +197,7 @@ in [f(true), f(false)]|},
    Driven through segment_and_dynamic_ids with ProjectorInfo.utility, the
    composition the projector runs, because the ids that reach the printer
    come from statics -- which stamps every node with the same Id.invalid.
-   QCheck_Util.arb_typ mints a distinct id per node, so a generator cannot
+   QCheck_Util.arb_typ_full mints a distinct id per node, so a generator cannot
    reach this; it takes a real program. */
 let uncoloured_tiles_test = (name: string, code: string) =>
   test_case(

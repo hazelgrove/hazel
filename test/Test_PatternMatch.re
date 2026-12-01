@@ -2,6 +2,19 @@ open Alcotest;
 open Language;
 open Poly;
 
+/* Patterns met during evaluation. */
+module DuringEvaluation = {
+  open Test_Evaluator_Prelude;
+
+  /* An `_` label reaches PatternMatch, which has to know it as well as Wild. */
+  let explicit_nonlabel_evaluates =
+    check_evaluates(~name="ExplicitNonlabel in PatternMatch", () =>
+      parse_exp("{ type o^o = [String]; let _ = y; y @< _ > }")
+    );
+
+  let tests = [explicit_nonlabel_evaluates];
+};
+
 let tests = (
   "PatternMatch",
   IdTagged.FreshGrammar.[
@@ -72,5 +85,6 @@ let tests = (
         );
       },
     ),
-  ],
+  ]
+  @ DuringEvaluation.tests,
 );

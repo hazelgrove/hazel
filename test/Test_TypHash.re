@@ -158,10 +158,7 @@ let remembered_is_direct =
     QCheck.Test.make(
       ~name="the remembered consistency answer is the direct one, both ways",
       ~count=500,
-      QCheck.pair(
-        QCheck_Util.arb_typ(~minimal_idents=true, 5),
-        QCheck_Util.arb_typ(~minimal_idents=true, 5),
-      ),
+      QCheck.pair(QCheck_Util.arb_typ_full(), QCheck_Util.arb_typ_full()),
       ((a, b)) => {
         /* consistent_by_hash's question, asked with no memo */
         let direct = (x, y) =>

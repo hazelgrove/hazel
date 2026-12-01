@@ -264,6 +264,59 @@ let sample_tpat = (cls_tpat: TPat.cls): Grammar.UnitGrammar.tpat => {
   );
 };
 
+/* A runtime list's element type through saving and loading. */
+module SavedLists = {
+  open Language;
+  open Test_Evaluator_Prelude;
+  open Alcotest;
+  open Poly;
+
+  let tests = [
+    /* A saved stepper state can hold an untyped list literal,
+       `(ListLit (elements…))`. */
+    test_case(
+      "An untyped saved list literal loads",
+      `Quick,
+      () => {
+        let hole = Exp.sexp_of_t(Exp.fresh(EmptyHole));
+        let loads = (saved: Sexplib.Sexp.t, n: int) =>
+          switch (Exp.term_of_sexp(saved)) {
+          | ListLit((es, None)) => List.length(es) == n
+          | _ => false
+          };
+        check(
+          bool,
+          "[]",
+          true,
+          loads(Sexplib.Sexp.of_string("(ListLit ())"), 0),
+        );
+        check(
+          bool,
+          "[?]",
+          true,
+          loads(List([Atom("ListLit"), List([hole])]), 1),
+        );
+      },
+    ),
+    test_case(
+      "A typed list survives saving and loading",
+      `Quick,
+      () => {
+        let value = parse_and_evaluate("[] : [Int]");
+        check(
+          bool,
+          "still a list of Int",
+          true,
+          switch ((value |> Exp.sexp_of_t |> Exp.t_of_sexp).term) {
+          | ListLit(([], Some({term: Atom(Int), _}))) => true
+          | _ => false
+          },
+        );
+      },
+    ),
+  ];
+};
+
 let tests = (
   "Grammar",
   [
@@ -364,5 +417,6 @@ let tests = (
       },
     ),
     QCheck_alcotest.to_alcotest(qcheck_map_annotation_test),
-  ],
+  ]
+  @ SavedLists.tests,
 );
