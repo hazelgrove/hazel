@@ -3422,6 +3422,11 @@ let label_sort_tests = {
       "let t : (a=Int) = ? in t.a",
     ),
     typed(~token="x", ~expected=[Exp], "x==1"),
+    /* operators tighter than `=` take the operand before it */
+    typed(~token="x", ~expected=[Exp], "(y + x = 1)"),
+    typed(~token="x", ~expected=[Exp], "(-x = 1)"),
+    typed(~token="a", ~expected=[Exp], "fun x -> a = x"),
+    typed(~token="a", ~expected=[Typ], "let t : (Int -> a = Int) = ? in t"),
     /* the `=` typed on the way to `=>` briefly makes A a label */
     typed(~token="A", ~expected=[Pat], "case x | A => 1 end"),
     test_case("Deleting the = remolds the label", `Quick, () =>
