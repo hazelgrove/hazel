@@ -3463,8 +3463,26 @@ let label_sort_tests = {
         mk("x =¦ 1") @ [Destruct(Local(Left, ByChar))],
       )
     ),
-    test_case("A form left of a lone = keeps its own sort", `Quick, () =>
+    test_case(
+      "A label opening a module item",
+      `Quick,
+      () => {
+        let z = Option.value_exn(Parser.to_zipper(~root=Mod, "a = 1"));
+        check(
+          list(sort),
+          "a tile sorts",
+          [Label],
+          find_tiles_by_label(["a"], Zipper.zip(z))
+          |> List.map(~f=t => Tile.mold(t).out),
+        );
+        check_label_tiles_parse_as_labels(z);
+      },
+    ),
+    /* as an expression, or the editor shows its root tile as
+       sort-inconsistent */
+    test_case("A form left of a lone = parses at its own sort", `Quick, () =>
       [
+        ("(x + y =", ["+"]),
         ("fun x -> a = x", ["fun", "->"]),
         ("typfun a -> x = 1", ["typfun", "->"]),
       ]
@@ -3474,33 +3492,22 @@ let label_sort_tests = {
            switch (find_tiles_by_label(label, Zipper.zip(z))) {
            | [] => fail("no " ++ String.concat(label) ++ " tile in " ++ text)
            | tiles =>
-             List.iter(tiles, ~f=(t: Tile.t) =>
-               switch (Id.Map.find_opt(t.id, syntax.terms)) {
-               | Some(Exp(_)) => ()
-               | Some(any) =>
-                 fail(text ++ ": term is " ++ Language.Any.show(any))
-               | None => fail(text ++ ": no term")
-               }
-             )
-           };
-         })
-    ),
-    /* or the editor shows the root tile as sort-inconsistent */
-    test_case("A form left of a lone = parses at its mold's sort", `Quick, () =>
-      [("(x + y =", ["+"]), ("fun x -> a = x", ["fun", "->"])]
-      |> List.iter(~f=((text, label)) => {
-           let z = mk(text ++ "¦") |> perform(Zipper.init());
-           let syntax = CachedSyntax.init(z);
-           switch (find_tiles_by_label(label, Zipper.zip(z))) {
-           | [] => fail("no " ++ String.concat(label) ++ " tile in " ++ text)
-           | tiles =>
-             List.iter(tiles, ~f=(t: Tile.t) =>
-               check(
-                 sort,
-                 text ++ ": term_data sort",
-                 Tile.mold(t).out,
-                 TermData.sort(t.id, syntax.term_data),
-               )
+             List.iter(
+               tiles,
+               ~f=(t: Tile.t) => {
+                 check(
+                   sort,
+                   text ++ ": term_data sort",
+                   Tile.mold(t).out,
+                   TermData.sort(t.id, syntax.term_data),
+                 );
+                 switch (Id.Map.find_opt(t.id, syntax.terms)) {
+                 | Some(Exp(_)) => ()
+                 | Some(any) =>
+                   fail(text ++ ": term is " ++ Language.Any.show(any))
+                 | None => fail(text ++ ": no term")
+                 };
+               },
              )
            };
          })

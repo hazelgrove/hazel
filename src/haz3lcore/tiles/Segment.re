@@ -235,7 +235,7 @@ and has_stale_label = (~left: option(Nib.t)=None, seg: t): bool =>
   | [Projector(_), ...tl] => has_stale_label(tl)
   | [Tile(t), ...tl] =>
     let stale =
-      Tile.mold(t).out == Label
+      Sort.equal(Tile.mold(t).out, Label)
       && (
         switch (left) {
         | Some({sort: Label, shape: Concave(_)}) => false
@@ -295,7 +295,10 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
      can have been one, and the child before it is a binder, so this looks
      into few, small children rather than every child on every edit. */
   let may_hold_stale_label = (r: int) =>
-    String.is_prefix(List.nth_exn(Tile.label(remolded), r), ~prefix="=");
+    switch (List.nth(Tile.label(remolded), r)) {
+    | Some(shard) => String.is_prefix(shard, ~prefix="=")
+    | None => false
+    };
   let children =
     List.fold_right(
       ~f=
@@ -830,7 +833,7 @@ and remold_mod = (shape, seg: t): t =>
       switch (remold_tile(Mod, shape, t)) {
       | None =>
         /* No Mod form - try Exp since bare expressions are valid module items */
-        switch (remold_tile(Exp, shape, t)) {
+        switch (remold_operand(Exp, shape, t, tl)) {
         | None => [Tile(t), ...remold_mod(snd(Tile.shapes(t)), tl)]
         | Some(t) =>
           let (remolded, shape, rest) =
