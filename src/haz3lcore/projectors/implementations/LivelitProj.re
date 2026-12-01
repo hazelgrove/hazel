@@ -23,7 +23,7 @@ module M: Projector = {
           }),
         ),
       ) =>
-      Some((llname, SyntaxTerm.Exp.inject(model), ctx))
+      Some((llname, model, ctx))
     | Some(
         Internal({
           term:
@@ -34,7 +34,9 @@ module M: Projector = {
           _,
         }),
       ) =>
-      Some((llname, model, Builtins.ctx_init(None)))
+      /* a model is a value, so it reads back as written */
+      Readback.exp(model)
+      |> Option.map(~f=model => (llname, model, Builtins.ctx_init(None)))
     | _ => None
     };
 
@@ -66,8 +68,8 @@ module M: Projector = {
   };
 
   let replace_model_term =
-      (updated_model_term: TermBase.Exp.t, start_term: TermBase.Any.t)
-      : TermBase.Any.t =>
+      (updated_model_term: SyntaxTerm.Exp.t, start_term: SyntaxTerm.any)
+      : SyntaxTerm.any =>
     switch (start_term) {
     | Exp({term: Ap(Forward, name, _model), _} as rest) =>
       Exp({

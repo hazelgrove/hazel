@@ -58,3 +58,10 @@ module Any = {
   include Any.Make(Stage.Syntax);
   let inject: t => TermBase.Any.t = Grammar.Inject.convert_any_t(Fn.id);
 };
+
+/* Written terms with fresh ids, for code a tool writes */
+module Fresh =
+  Grammar.SyntaxFactory({
+    type t = tag;
+    let default_value = IdTagged.IdTag.fresh;
+  });

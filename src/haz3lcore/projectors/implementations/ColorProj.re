@@ -227,28 +227,32 @@ module M: Projector = {
     let same_form = Poly.equal(form_of_info(info), form_of_literal(l));
     let (v1, v2, v3) =
       switch (l) {
-      | LOklch(l, c, h) => Language.Atom.(Float(l), Float(c), Float(h))
+      | LOklch(l, c, h) =>
+        Language.Atom.Syntax.(Float(l), Float(c), Float(h))
       | LRgb(r, g, b) =>
-        Language.Atom.(
+        Language.Atom.Syntax.(
           Int(Bigint.of_int(r)),
           Int(Bigint.of_int(g)),
           Int(Bigint.of_int(b)),
         )
       };
-    let set = (e: Language.Exp.t, v): Language.Exp.t => {
+    let set = (e: Language.SyntaxTerm.Exp.t, v): Language.SyntaxTerm.Exp.t => {
       ...e,
       term: Atom(v),
     };
     /* Minted at the call site: a hoisted FreshGrammar id passes statics and
        then faults in `Highlight.of_tile` on a shard mismatch. */
     let ctr = () =>
-      C.ctr(
-        switch (l) {
-        | LOklch(_) => "Oklch"
-        | LRgb(_) => "Rgb"
-        },
+      Language.SyntaxTerm.Fresh.Exp.constructor(
+        Language.Constructor.of_literal(
+          switch (l) {
+          | LOklch(_) => "Oklch"
+          | LRgb(_) => "Rgb"
+          },
+        ),
+        (),
       );
-    let rewrite = (e: Language.Exp.t): Language.Exp.t =>
+    let rewrite = (e: Language.SyntaxTerm.Exp.t): Language.SyntaxTerm.Exp.t =>
       switch (e.term) {
       | Ap(
           d,

@@ -113,6 +113,7 @@ let build_column_menu =
         numeric_comparators
         |> List.filter_map(~f=((text, tooltip, op_num)) =>
              Operators.numeric_bin_op(cls, op_num)
+             |> Option.map(~f=Operators.op_bin_to_syntax)
              |> Option.map(~f=op =>
                   leaf(~tooltip, text, () =>
                     apply([filter_by_column(op, h)])

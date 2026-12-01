@@ -5,10 +5,10 @@ open Test_Evaluator_Prelude;
 open IdTagged.FreshGrammar;
 open Exp;
 
-let exp_to_segment =
-  ExpToSegment.(
-    exp_to_segment(~settings=Settings.of_core(~inline=true, CoreSettings.on))
-  );
+let settings = ExpToSegment.Settings.of_core(~inline=true, CoreSettings.on);
+let exp_to_segment = ExpToSegment.exp_to_segment(~settings);
+/* A model, as written */
+let written_to_segment = ExpToSegment.Syntax.exp_to_segment(~settings);
 let tests = (
   "Evaluator.Livelit",
   [
@@ -28,8 +28,9 @@ let tests = (
             let model_string =
               switch (model) {
               | {term: Tuple(_), _} =>
-                Printer.of_segment(exp_to_segment(model))
-              | _ => "(" ++ Printer.of_segment(exp_to_segment(model)) ++ ")"
+                Printer.of_segment(written_to_segment(model))
+              | _ =>
+                "(" ++ Printer.of_segment(written_to_segment(model)) ++ ")"
               };
 
             parse_and_evaluate_test(

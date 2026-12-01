@@ -19,7 +19,7 @@ module Slider: BuiltinLivelit = {
   let hazel_model_t: TermBase.Ty.t =
     Typ.compute(Ctx.empty, Typ.temp(Atom(Int)));
   let model_to_hazel: model_t => model_exp =
-    (x: model_t) => DHExp.fresh(Atom(Int(x)));
+    (x: model_t) => SyntaxTerm.Exp.fresh(Atom(Int(x)));
   let model_from_hazel: model_exp => option(model_t) =
     (x: model_exp) => {
       switch (x.term) {
@@ -118,7 +118,7 @@ module Emotion: BuiltinLivelit = {
     Typ.compute(Ctx.empty, Typ.temp(Atom(Int)));
 
   let model_to_hazel: model_t => model_exp =
-    (x: model_t) => DHExp.fresh(Atom(Int(x)));
+    (x: model_t) => SyntaxTerm.Exp.fresh(Atom(Int(x)));
 
   let model_from_hazel: model_exp => option(model_t) =
     (x: model_exp) =>
@@ -303,9 +303,11 @@ module Js: BuiltinLivelit = {
   /* Convert model to a Hazel expression. */
   let model_to_hazel: model_t => model_exp =
     (m: model_t) => {
-      let code_expr = DHExp.fresh(Atom(String(m.code)));
-      let result_expr = DHExp.fresh(Atom(String(m.result)));
-      DHExp.fresh(Tuple([Unlabeled(code_expr), Unlabeled(result_expr)]));
+      let code_expr = SyntaxTerm.Exp.fresh(Atom(String(m.code)));
+      let result_expr = SyntaxTerm.Exp.fresh(Atom(String(m.result)));
+      SyntaxTerm.Exp.fresh(
+        Tuple([Unlabeled(code_expr), Unlabeled(result_expr)]),
+      );
     };
 
   /* Convert a Hazel expression back to the model. */

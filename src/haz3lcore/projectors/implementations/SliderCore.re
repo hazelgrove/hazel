@@ -13,8 +13,8 @@ module type PARAMS = {
   let literal: string;
   /* The OCaml type of the literal being edited. */
   type t;
-  let of_atom: Language.Atom.t => option(t);
-  let to_atom: string => Language.Atom.t;
+  let of_atom: Language.Atom.Syntax.t => option(t);
+  let to_atom: string => Language.Atom.Syntax.t;
   let to_string: t => string;
 };
 
@@ -26,7 +26,7 @@ module Make = (P: PARAMS) : Projector => {
 
   let value_of = (any: Language.SyntaxTerm.any): option(P.t) =>
     switch (any) {
-    | Exp({term: Atom(a), _}) => P.of_atom(Language.Atom.of_syntax(a))
+    | Exp({term: Atom(a), _}) => P.of_atom(a)
     | _ => None
     };
 

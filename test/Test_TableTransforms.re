@@ -3,9 +3,9 @@ open Haz3lcore;
 open Language;
 open Poly;
 
+/* Transforms are written code */
 let testable_exp =
-  testable(
-    Fmt.using(Exp.show, Fmt.string),
+  testable(Fmt.using(SyntaxTerm.Exp.show, Fmt.string), (e1, e2) =>
     Equality.(
       equality({
         ...syntactic_settings,
@@ -13,12 +13,15 @@ let testable_exp =
         ignore_projectors: true,
         ignore_function_names: true,
       }).
-        exp
-    ),
+        exp(
+        SyntaxTerm.Exp.inject(e1),
+        SyntaxTerm.Exp.inject(e2),
+      )
+    )
   );
 
 /* Stand-in base expression: transforms are applied to this */
-let table = IdTagged.FreshGrammar.Exp.var(Var.of_literal("table"));
+let table = SyntaxTerm.Fresh.Exp.var(Var.of_literal("table"));
 
 let assert_transforms = (transforms, expected_str) => {
   let result = TableTransforms.apply_transforms(table, transforms);
@@ -27,12 +30,7 @@ let assert_transforms = (transforms, expected_str) => {
     | Some(exp) => exp
     | None => fail("Failed to parse expected: " ++ expected_str)
     };
-  check(
-    testable_exp,
-    expected_str,
-    Language.SyntaxTerm.Exp.inject(expected),
-    result,
-  );
+  check(testable_exp, expected_str, expected, result);
 };
 
 let mk_table = (rows: list(list((string, Exp.t)))): Exp.t =>

@@ -29,12 +29,12 @@ module M: Projector = {
     };
   };
   let put = (info, rows: CsvUtil.csv_data): Base.segment => {
-    let exp: Language.Exp.term =
+    let exp: Language.SyntaxTerm.Exp.term =
       switch (rows) {
       | CsvUtil.WithHeaders(rows) =>
         ListLit(
           List.map(rows, ~f=(row: list((string, string))) =>
-            Language.IdTagged.FreshGrammar.(
+            Language.SyntaxTerm.Fresh.(
               Exp.tuple_entries(
                 List.map(
                   ~f=
@@ -56,7 +56,7 @@ module M: Projector = {
           List.map(
             ~f=
               (row: list(string)) =>
-                Language.IdTagged.FreshGrammar.Exp.(
+                Language.SyntaxTerm.Fresh.Exp.(
                   tuple(
                     List.map(
                       ~f=

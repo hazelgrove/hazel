@@ -61,8 +61,9 @@ let refractor_of_invoke_token =
   (kind, Option.bind(opt, ~f=refractor_model_of_opt(kind)));
 };
 
+/* Prints code to write in */
 let exp_to_seg =
-  ExpToSegment.exp_to_segment(
+  ExpToSegment.Syntax.exp_to_segment(
     ~settings=
       ExpToSegment.Settings.of_core(~inline=true, Language.CoreSettings.on),
   );

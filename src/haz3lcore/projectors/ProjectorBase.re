@@ -32,8 +32,10 @@ type external_action =
 type utility = {
   /* Read a segment as the term it writes */
   seg_to_term: Base.segment => option(SyntaxTerm.any),
-  /* Convert a term to a segment */
+  /* Print an internal term (a value, an elaborated term) */
   term_to_seg: (~inline: bool, Any.t) => Base.segment,
+  /* Print written code */
+  written_to_seg: (~inline: bool, SyntaxTerm.any) => Base.segment,
   /* Convert a type to a segment, reporting the ids of the tokens that
    * [against] does not account for -- for a projector that colours the parts
    * of a type some other type did not supply. The two come together because
@@ -42,12 +44,13 @@ type utility = {
     (~inline: bool, ~ctx: Ctx.t, ~against: Ty.t, Ty.t) =>
     (Base.segment, Id.Set.t),
   seg_to_string: Base.segment => string,
-  /* Lifts term->term functions to syntax->syntax. This will
+  /* Lifts a rewrite of written terms to syntax->syntax. This will
    * proactively attempt to parenthesize resulting non-single
    * piece terms. As such, sorts that do not have parentheses
    * (currently all degenerate cases) will throw an error */
   lift_syntax:
-    (~inline: bool, Any.t => Any.t, Base.segment) => option(Base.segment),
+    (~inline: bool, SyntaxTerm.any => SyntaxTerm.any, Base.segment) =>
+    option(Base.segment),
 };
 
 module Focusable = {

@@ -20,6 +20,8 @@ let utility: ProjectorBase.utility = {
   let seg_to_term = MakeTerm.for_projection;
   let term_to_seg = (inline, any) =>
     ExpToSegment.any_to_segment(~settings=seg_settings(~inline), any);
+  let written_to_seg = (inline, any) =>
+    ExpToSegment.Syntax.any_to_segment(~settings=seg_settings(~inline), any);
   let typ_to_seg_with_diff_ids = (inline, ctx, against, typ) =>
     TypToSegment.typ_to_segment_with_diff_ids(
       ~settings=seg_settings(~inline),
@@ -28,13 +30,12 @@ let utility: ProjectorBase.utility = {
       typ,
     );
   let lift_syntax =
-      (inline, fn: Any.t => Any.t, seg: Base.segment): option(Base.segment) => {
+      (inline, fn: SyntaxTerm.any => SyntaxTerm.any, seg: Base.segment)
+      : option(Base.segment) => {
     switch (seg |> seg_to_term) {
     | None => None
     | Some(s) =>
-      /* The rewrites are over the Unified terms, as the terms they build
-         are: written code has no builders of its own yet */
-      let result = s |> SyntaxTerm.Any.inject |> fn |> term_to_seg(inline);
+      let result = s |> fn |> written_to_seg(inline);
       /* When not inline (projector syntax rewrites like table operations),
          append a trailing newline so the expression doesn't extend to
          the edge of the screen, leaving room for probe values */
@@ -55,6 +56,7 @@ let utility: ProjectorBase.utility = {
   let seg_to_string = Printer.of_segment(~holes="?", ~indent="");
   {
     term_to_seg: (~inline, any) => term_to_seg(inline, any),
+    written_to_seg: (~inline, any) => written_to_seg(inline, any),
     typ_to_seg_with_diff_ids: (~inline, ~ctx, ~against, typ) =>
       typ_to_seg_with_diff_ids(inline, ctx, against, typ),
     seg_to_term,

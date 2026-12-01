@@ -1281,7 +1281,7 @@ and uexp_to_info_map =
           let (arg, arg_elab, m) = go(~ana=model_t, arg, m);
 
           // try to expand
-          switch (expand(Exp.inject(arg.user_term))) {
+          switch (expand(arg.user_term)) {
           | Some(expanded) =>
             let (info, elab, m) =
               add(

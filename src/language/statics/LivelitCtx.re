@@ -6,7 +6,7 @@ type model_state = {
 };
 
 [@deriving (show({with_path: false}), sexp, yojson)]
-type model_exp = TermBase.Exp.t /* of type model_t */;
+type model_exp = Grammar.Syntax.exp_t(IdTagged.IdTag.t) /* of type model_t, as written */;
 [@deriving (show({with_path: false}), sexp, yojson)]
 type expansion_exp = TermBase.Exp.t /* of type expansion_t */;
 [@deriving (show({with_path: false}), sexp, yojson)]

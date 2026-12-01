@@ -7,6 +7,11 @@ type projector_data = {
   model: string,
 };
 
+module type DefaultAnnotation = {
+  type t;
+  let default_value: unit => t;
+};
+
 /* The term types of one stage (see Stage): the constructors and payloads
    that stage's terms can hold. */
 module Make = (S: Stage.S) => {
@@ -241,6 +246,130 @@ module Make = (S: Stage.S) => {
     pat: exp_t('a),
     act: FilterAction.t,
   };
+
+  /* Smart constructors for terms annotated with DefaultAnnotation.t: the
+     generated ones (one per constructor, from `make`), plus shorthands for
+     literals, atom types and tuple entries. */
+  module Factory =
+         (
+           DefaultAnnotation: DefaultAnnotation,
+           /* The stage's literals */
+           L: {
+             let bool: bool => S.atom;
+             let int: Bigint.t => S.atom;
+             let float: float => S.atom;
+             let string: string => S.atom;
+           },
+         ) => {
+    type exp = exp_t(DefaultAnnotation.t);
+    type pat = pat_t(DefaultAnnotation.t);
+    type typ = typ_t(DefaultAnnotation.t);
+    type tpat = tpat_t(DefaultAnnotation.t);
+    type typ_provenance = type_provenance(DefaultAnnotation.t);
+    type mod_ = mod_t(DefaultAnnotation.t);
+
+    module C =
+      Constructors({
+        type t = DefaultAnnotation.t;
+        let default = DefaultAnnotation.default_value;
+      });
+
+    let default_annotation = ann =>
+      Option.value(~default=DefaultAnnotation.default_value(), ann);
+
+    module TupleEntries = {
+      /* An entry labeled with a name; ~ann is the `=` tile's */
+      let labeled =
+          (~ann=?, ~label_ann=?, name, v)
+          : tuple_entry(DefaultAnnotation.t, 'v) =>
+        Labeled(
+          default_annotation(ann),
+          C.Label.label(~ann=?label_ann, name),
+          v,
+        );
+      /* An entry with any label */
+      let labeled' = (~ann=?, l, v): tuple_entry(DefaultAnnotation.t, 'v) =>
+        Labeled(default_annotation(ann), l, v);
+    };
+
+    module DrvGrammar = {
+      let placeholder = (~ann=?, ()): DrvGrammar.any_t(DefaultAnnotation.t) =>
+        DrvGrammar.Exp({
+          term: DrvGrammar.Hole(Invalid("place_holder")),
+          annotation: default_annotation(ann),
+        });
+    };
+    module Label = C.Label;
+    module Exp = {
+      type t = exp_t(DefaultAnnotation.t);
+      include C.Exp;
+      let bool = (~ann=?, b) => atom(~ann?, L.bool(b));
+      let big_int = (~ann=?, i) => atom(~ann?, L.int(i));
+      let int = (~ann=?, i) => big_int(~ann?, Bigint.of_int(i));
+      let float = (~ann=?, f) => atom(~ann?, L.float(f));
+      let string = (~ann=?, s) => atom(~ann?, L.string(s));
+      let tuple_entries = tuple;
+      /* an unlabeled tuple */
+      let tuple = (~ann=?, es) =>
+        tuple_entries(~ann?, List.map(~f=e => Unlabeled(e), es));
+      /* an application to unlabeled arguments, some of them deferred */
+      let deferred_ap = (~ann=?, e, args) =>
+        deferred_ap(~ann?, e, List.map(~f=e => Unlabeled(e), args));
+      include TupleEntries;
+    };
+    module Pat = {
+      include C.Pat;
+      let bool = (~ann=?, b) => atom(~ann?, L.bool(b));
+      let big_int = (~ann=?, i) => atom(~ann?, L.int(i));
+      let int = (~ann=?, i) => big_int(~ann?, Bigint.of_int(i));
+      let float = (~ann=?, f) => atom(~ann?, L.float(f));
+      let string = (~ann=?, s) => atom(~ann?, L.string(s));
+      let tuple_entries = tuple;
+      /* an unlabeled tuple */
+      let tuple = (~ann=?, ps) =>
+        tuple_entries(~ann?, List.map(~f=p => Unlabeled(p), ps));
+      include TupleEntries;
+    };
+    module Typ = {
+      include C.Typ;
+      let int = (~ann=?, ()) => atom(~ann?, Int);
+      let sint = (~ann=?, ()) => atom(~ann?, SInt);
+      let float = (~ann=?, ()) => atom(~ann?, Float);
+      let bool = (~ann=?, ()) => atom(~ann?, Bool);
+      let string = (~ann=?, ()) => atom(~ann?, String);
+      let nat = (~ann=?, ()) => atom(~ann?, Nat);
+      let empty_hole = (~ann=?, ()) => unknown(~ann?, Hole(EmptyHole));
+      let prod_entries = prod;
+      /* an unlabeled product */
+      let prod = (~ann=?, ts) =>
+        prod_entries(~ann?, List.map(~f=t => Unlabeled(t), ts));
+      include TupleEntries;
+    };
+    module TPat = C.TPat;
+    module Rul = C.Rul;
+    module Mod = C.Mod;
+    module Sig = C.Sig;
+    module MPat = C.MPat;
+
+    module StepperFilter = {
+      let filter = (f): stepper_filter_kind_t(DefaultAnnotation.t) =>
+        Filter(f);
+      let residue = (i, act): stepper_filter_kind_t(DefaultAnnotation.t) =>
+        Residue(i, act);
+    };
+
+    module TypeHole = {
+      let invalid = (s): type_hole(DefaultAnnotation.t) => Invalid(s);
+      let empty_hole = (): type_hole(DefaultAnnotation.t) => EmptyHole;
+      let multi_hole = (l): type_hole(DefaultAnnotation.t) => MultiHole(l);
+    };
+
+    module TypeProvenance = {
+      let syn_switch = (): type_provenance(DefaultAnnotation.t) => SynSwitch;
+      let hole = (h): type_provenance(DefaultAnnotation.t) => Hole(h);
+      let internal = (): type_provenance(DefaultAnnotation.t) => Internal;
+    };
+  };
 };
 
 /* One stage for every term, as before the term types were staged */
@@ -271,127 +400,46 @@ module Inject =
     },
   );
 
-module type DefaultAnnotation = {
-  type t;
-  let default_value: unit => t;
-};
-
-/* Smart constructors for terms annotated with DefaultAnnotation.t: the
-   generated ones (one per constructor, from `make`), plus shorthands for
-   literals, atom types and tuple entries. */
+/* Unified's smart constructors, with its SInt and Nat literals too */
 module Factory = (DefaultAnnotation: DefaultAnnotation) => {
-  type exp = exp_t(DefaultAnnotation.t);
-  type pat = pat_t(DefaultAnnotation.t);
-  type typ = typ_t(DefaultAnnotation.t);
-  type tpat = tpat_t(DefaultAnnotation.t);
-  type typ_provenance = type_provenance(DefaultAnnotation.t);
-  type mod_ = mod_t(DefaultAnnotation.t);
-
-  module C =
-    Constructors({
-      type t = DefaultAnnotation.t;
-      let default = DefaultAnnotation.default_value;
-    });
-
-  let default_annotation = ann =>
-    Option.value(~default=DefaultAnnotation.default_value(), ann);
-
-  module TupleEntries = {
-    /* An entry labeled with a name; ~ann is the `=` tile's */
-    let labeled =
-        (~ann=?, ~label_ann=?, name, v): tuple_entry(DefaultAnnotation.t, 'v) =>
-      Labeled(
-        default_annotation(ann),
-        C.Label.label(~ann=?label_ann, name),
-        v,
-      );
-    /* An entry with any label */
-    let labeled' = (~ann=?, l, v): tuple_entry(DefaultAnnotation.t, 'v) =>
-      Labeled(default_annotation(ann), l, v);
-  };
-
-  module DrvGrammar = {
-    let placeholder = (~ann=?, ()): DrvGrammar.any_t(DefaultAnnotation.t) =>
-      DrvGrammar.Exp({
-        term: DrvGrammar.Hole(Invalid("place_holder")),
-        annotation: default_annotation(ann),
-      });
-  };
-  module Label = C.Label;
+  module F =
+    Unified.Factory(
+      DefaultAnnotation,
+      {
+        let bool = (b): Atom.t => Bool(b);
+        let int = (i): Atom.t => Int(i);
+        let float = (f): Atom.t => Float(f);
+        let string = (s): Atom.t => String(s);
+      },
+    );
+  include (
+            F:
+               (module type of F) with
+                module Exp := F.Exp and module Pat := F.Pat
+          );
   module Exp = {
-    type t = exp_t(DefaultAnnotation.t);
-    include C.Exp;
-    let bool = (~ann=?, b) => atom(~ann?, Bool(b));
-    let big_int = (~ann=?, i) => atom(~ann?, Int(i));
-    let int = (~ann=?, i) => big_int(~ann?, Bigint.of_int(i));
+    include F.Exp;
     let sint = (~ann=?, i) => atom(~ann?, SInt(i));
-    let float = (~ann=?, f) => atom(~ann?, Float(f));
-    let string = (~ann=?, s) => atom(~ann?, String(s));
     let nat = (~ann=?, i) => atom(~ann?, Nat(i));
-    let tuple_entries = tuple;
-    /* an unlabeled tuple */
-    let tuple = (~ann=?, es) =>
-      tuple_entries(~ann?, List.map(~f=e => Unlabeled(e), es));
-    /* an application to unlabeled arguments, some of them deferred */
-    let deferred_ap = (~ann=?, e, args) =>
-      deferred_ap(~ann?, e, List.map(~f=e => Unlabeled(e), args));
-    include TupleEntries;
   };
   module Pat = {
-    include C.Pat;
-    let bool = (~ann=?, b) => atom(~ann?, Bool(b));
-    let big_int = (~ann=?, i) => atom(~ann?, Int(i));
-    let int = (~ann=?, i) => big_int(~ann?, Bigint.of_int(i));
+    include F.Pat;
     let sint = (~ann=?, i) => atom(~ann?, SInt(i));
-    let float = (~ann=?, f) => atom(~ann?, Float(f));
-    let string = (~ann=?, s) => atom(~ann?, String(s));
     let nat = (~ann=?, i) => atom(~ann?, Nat(i));
-    let tuple_entries = tuple;
-    /* an unlabeled tuple */
-    let tuple = (~ann=?, ps) =>
-      tuple_entries(~ann?, List.map(~f=p => Unlabeled(p), ps));
-    include TupleEntries;
-  };
-  module Typ = {
-    include C.Typ;
-    let int = (~ann=?, ()) => atom(~ann?, Int);
-    let sint = (~ann=?, ()) => atom(~ann?, SInt);
-    let float = (~ann=?, ()) => atom(~ann?, Float);
-    let bool = (~ann=?, ()) => atom(~ann?, Bool);
-    let string = (~ann=?, ()) => atom(~ann?, String);
-    let nat = (~ann=?, ()) => atom(~ann?, Nat);
-    let empty_hole = (~ann=?, ()) => unknown(~ann?, Hole(EmptyHole));
-    let prod_entries = prod;
-    /* an unlabeled product */
-    let prod = (~ann=?, ts) =>
-      prod_entries(~ann?, List.map(~f=t => Unlabeled(t), ts));
-    include TupleEntries;
-  };
-  module TPat = C.TPat;
-  module Rul = C.Rul;
-  module Mod = C.Mod;
-  module Sig = C.Sig;
-  module MPat = C.MPat;
-
-  module StepperFilter = {
-    let filter = (f): stepper_filter_kind_t(DefaultAnnotation.t) =>
-      Filter(f);
-    let residue = (i, act): stepper_filter_kind_t(DefaultAnnotation.t) =>
-      Residue(i, act);
-  };
-
-  module TypeHole = {
-    let invalid = (s): type_hole(DefaultAnnotation.t) => Invalid(s);
-    let empty_hole = (): type_hole(DefaultAnnotation.t) => EmptyHole;
-    let multi_hole = (l): type_hole(DefaultAnnotation.t) => MultiHole(l);
-  };
-
-  module TypeProvenance = {
-    let syn_switch = (): type_provenance(DefaultAnnotation.t) => SynSwitch;
-    let hole = (h): type_provenance(DefaultAnnotation.t) => Hole(h);
-    let internal = (): type_provenance(DefaultAnnotation.t) => Internal;
   };
 };
+
+/* Smart constructors for written terms */
+module SyntaxFactory = (DefaultAnnotation: DefaultAnnotation) =>
+  Syntax.Factory(
+    DefaultAnnotation,
+    {
+      let bool = (b): Atom.Syntax.t => Bool(b);
+      let int = (i): Atom.Syntax.t => Int(i);
+      let float = (f): Atom.Syntax.t => Float(f);
+      let string = (s): Atom.Syntax.t => String(s);
+    },
+  );
 
 module UnitGrammar =
   Factory({

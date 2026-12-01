@@ -107,18 +107,19 @@ module Read = (S: Stage.S) => {
 include Read(Stage.Unified);
 module Written = Read(Stage.Syntax);
 
-open IdTagged.FreshGrammar;
+/* Cards written as code */
+open SyntaxTerm.Fresh;
 
 let card_to_exp = ((suit, rank): card): exp =>
   Exp.parens(
     Exp.tuple([
       Exp.constructor(
         Constructor.of_literal(Sexplib.Sexp.to_string(sexp_of_suit(suit))),
-        None,
+        (),
       ),
       Exp.constructor(
         Constructor.of_literal(Sexplib.Sexp.to_string(sexp_of_rank(rank))),
-        None,
+        (),
       ),
     ]),
   );
@@ -133,7 +134,7 @@ let card_to_pat = ((suit, rank): card): pat =>
           Constructor.of_literal(
             Sexplib.Sexp.to_string(sexp_of_suit(suit)),
           ),
-          None,
+          (),
         )
       },
       switch (rank) {
@@ -143,7 +144,7 @@ let card_to_pat = ((suit, rank): card): pat =>
           Constructor.of_literal(
             Sexplib.Sexp.to_string(sexp_of_rank(rank)),
           ),
-          None,
+          (),
         )
       },
     ]),
@@ -161,7 +162,7 @@ let collection_to_pat = (collection: collection): pat =>
   | Hand(hand) => Pat.list_lit(List.map(~f=card_to_pat, hand))
   };
 
-let state_to_any = ((sort, collection): state): Any.t =>
+let state_to_any = ((sort, collection): state): SyntaxTerm.any =>
   switch (sort) {
   | Exp => Exp(collection_to_exp(collection))
   | Pat => Pat(collection_to_pat(collection))
