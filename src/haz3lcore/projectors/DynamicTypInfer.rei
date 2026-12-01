@@ -2,7 +2,7 @@
    from the values the probe sampled.
 
    Samples are evaluated terms, so a type is read off each one by
-   ValueTyping and the results are met. The result is only ever
+   InternalTyping and the results are met. The result is only ever
    as precise as the values that happened to flow through: it describes what
    was seen, not what the expression can produce. */
 

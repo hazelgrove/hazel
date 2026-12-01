@@ -1,7 +1,7 @@
 open Language;
 
 let type_of_sample = (~ctx: Ctx.t, sample: Sample.t): Ty.t =>
-  ValueTyping.ty(ctx, sample.value);
+  InternalTyping.ty(ctx, sample.value);
 
 let dynamic_typ_of_samples =
     (~ctx: Ctx.t, samples: list(Sample.t)): option(Ty.t) =>
