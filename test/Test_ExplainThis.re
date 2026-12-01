@@ -25,14 +25,14 @@ let qcheck_explainthis_does_not_crash =
   QCheck.Test.make(
     ~name="ExplainThis.decide does not crash",
     ~count=1000,
-    QCheck_Util.arb_exp(~minimal_idents=true, 12),
+    QCheck_Util.arb_exp_full(),
     exp => {
-    /* Statics failures are out of scope; we only assert that ExplainThis
-       itself does not raise for any sub-term it is asked to document. The
-       color map is harvested too, since that is where the explanation's
-       markdown is parsed. */
+    /* ExplainThis must not raise for any sub-term it is asked to document.
+       The color map is harvested too, since that is where the explanation's
+       markdown is parsed. Statics' one known failure (the alias loop,
+       #2570) is let by; anything else it raises fails here too. */
     switch (statics(exp)) {
-    | exception _ => true
+    | exception e when QCheck_Util.is_alias_loop(e) => true
     | info_map =>
       Id.Map.iter(
         (_id, info: Info.t) => {
@@ -196,8 +196,9 @@ let doc_fingerprint = (src: string): string => {
 };
 
 /* Each entry is chosen so that its root, plus the sub-terms it contains,
-   exercise a doc form the refactor touches. Hand-written because
-   AST.gen_exp_sized cannot produce Asc, SInt/Nat, module forms or pipelines. */
+   exercise a distinct doc form. Hand-written so the golden output
+   stays deterministic; the full-syntax generator drives the crash-freedom
+   property above instead. */
 let corpus = [
   ("fun-var", "fun x -> x"),
   ("fun-parens-var", "fun (x) -> x"),
@@ -761,10 +762,37 @@ let golden_case = ((name, src)) =>
     },
   );
 
+/* An SInt literal pattern's doc formats the value with `%d`; its let/fun
+   templates must match, or Scanf.format_from_string raises. */
+let get_all_docs = uexp => {
+  let info_map = statics(uexp);
+  Id.Map.iter(
+    (_id, info: Info.t) => {
+      let _ = ET.decide(~docs, Some(info));
+      ();
+    },
+    info_map,
+  );
+};
+
+let sint_pattern_docs =
+  Alcotest.test_case(
+    "An SInt literal pattern has docs",
+    `Quick,
+    () => {
+      open IdTagged.FreshGrammar;
+      get_all_docs(
+        Exp.let_(Pat.sint(0), Exp.empty_hole(), Exp.list_lit([])),
+      );
+      get_all_docs(Exp.fn(Pat.sint(0), Exp.list_lit([]), None, None));
+    },
+  );
+
 let tests = (
   "ExplainThis",
   [
     QCheck_alcotest.to_alcotest(qcheck_explainthis_does_not_crash),
+    sint_pattern_docs,
     Alcotest.test_case("negation labels re-kind by class", `Quick, () =>
       negation_labels()
     ),

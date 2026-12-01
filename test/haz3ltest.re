@@ -54,6 +54,7 @@ let (suite, exit_with_test_status) =
     @ Test_AgentControlFlow.tests
     @ [Test_AgentUX.tests]
     @ Test_ExpToSegment.all
+    @ Test_ReadBack.tests
     @ Test_Typ.tests
     @ Test_Statics.tests
     @ Test_Elaboration.tests
@@ -103,6 +104,7 @@ let (suite, exit_with_test_status) =
       Test_ObsTraceShadow.tests,
       Test_ObsBench.tests,
       Test_Ascriptions.tests,
+      Test_ValueChecker.tests,
       Test_PerfBudgets.tests,
     ]
     @ [Test_GradingReport.tests]

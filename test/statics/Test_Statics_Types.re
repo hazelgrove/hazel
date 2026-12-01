@@ -466,6 +466,68 @@ let mismatch = (ana, syn) =>
     ]),
   );
 
+/* A theorem's proof checks against a `proof_of` the user writes for the
+   same proposition. `proof_of` quotes the proposition as written, on both
+   sides, so the two meet even where elaboration rewrites the
+   proposition: an application, Float negation, `use Float`, an inferred
+   label, a recursive `let`. A different proposition doesn't meet it. */
+let proof_of_tests = {
+  let static_errors = (src: string) =>
+    List.map(~f=snd, errors(statics(parse_exp(src))));
+  let matches = (name: string, ~around=(s: string) => s, proposition: string) =>
+    test_case(
+      "A proof matches its proof_of: " ++ name,
+      `Quick,
+      () => {
+        let src =
+          around(
+            "theorem t = "
+            ++ proposition
+            ++ " in (t : proof_of "
+            ++ proposition
+            ++ " end)",
+          );
+        check(
+          int,
+          "static errors in " ++ src,
+          0,
+          List.length(static_errors(src)),
+        );
+      },
+    );
+  [
+    matches("an application", "(fun x -> x)(1) == 1"),
+    matches(
+      "Float negation",
+      ~around=s => "let x : Float = 1.0 in " ++ s,
+      "-x <. 0.0",
+    ),
+    matches("use Float", ~around=s => "use Float in " ++ s, "-1 < 0"),
+    matches(
+      "an inferred label",
+      ~around=s => "let f : (a=Int) -> Int = fun p -> p.a in " ++ s,
+      "f(1) == 1",
+    ),
+    matches(
+      "a recursive let",
+      "(let f = fun n -> if n == 0 then 0 else f(n - 1) in f(2)) == 0",
+    ),
+    test_case(
+      "A proof doesn't match another proposition's proof_of",
+      `Quick,
+      () => {
+        let src = "theorem t = 1 == 1 in (t : proof_of 2 == 2 end)";
+        check(
+          bool,
+          "static errors in " ++ src,
+          false,
+          List.is_empty(static_errors(src)),
+        );
+      },
+    ),
+  ];
+};
+
 let tests = (
   "Statics.Types",
   [
@@ -597,6 +659,25 @@ let tests = (
         ignore(statics(parse_exp("type y = x in type x = y in (1 : y)")))
       )
     ),
+    /* Properties skip terms that hit this loop
+       (QCheck_Util.skip_alias_loop). When this goes red, delete that.
+       TODO(#2570): resolve an alias that reaches itself through a module. */
+    test_case(
+      "Statics loops on an alias that reaches itself through a module",
+      `Quick,
+      () =>
+      Alcotest.match_raises(
+        "statics",
+        fun
+        | Failure(msg) =>
+          String.is_suffix(msg, ~suffix="exceeded 1000 recursive calls")
+        | _ => false,
+        () =>
+        ignore(
+          statics(parse_exp("{ type y = x; module x = y; type z = x }")),
+        )
+      )
+    ),
     test_case(
       // https://github.com/hazelgrove/hazel/issues/1624
 
@@ -687,9 +768,13 @@ let tests = (
           );
         },
       ),
-    skip_known_bug(
-      "all_ctrs_of_type called with a non-normalized type", // https://github.com/hazelgrove/hazel/issues/1626
-      {|fun (?: (Float((+ A(Bool))))) -> ""|},
+    test_case(
+      "Statics checks a type applied to a sum in a pattern's ascription",
+      `Quick,
+      () => {
+        let _ = statics(parse_exp({|fun (?: (Float((+ A(Bool))))) -> ""|}));
+        ();
+      },
     ),
     // These overflowed Typ.normalize and raised Not_found respectively, so
     // reaching a type at all is the regression being pinned.
@@ -967,6 +1052,25 @@ let tests = (
       "type T = (T, Int) in type L = + C(T) in let v : L = C(?, 2) in 0",
       Some(FTemp.Typ.int()),
     ),
+    /* A theorem's binder may sit in parens; it binds the proof all the same. */
+    test_case(
+      "A parenthesized theorem binder has no error",
+      `Quick,
+      () => {
+        let (m, _) =
+          Statics.mk(
+            CoreSettings.on,
+            Builtins.ctx_init(Some(Int)),
+            parse_exp("theorem (x) = true in 1"),
+          );
+        check(
+          int,
+          "static errors",
+          0,
+          List.length(Statics.Map.error_ids(m)),
+        );
+      },
+    ),
     test_case(
       "Type parse failure",
       `Quick,
@@ -985,6 +1089,78 @@ let tests = (
         );
       },
     ),
+    /* The stepper's context describes the elaborated program; a term typed
+       against it in a rewrite editor still gets its negation decided. */
+    test_case(
+      "A negation typed in a stepper editor is re-kinded",
+      `Quick,
+      () => {
+        let ctx =
+          SemanticCtx.of_ctx_and_env(
+            Builtins.ctx_init(None),
+            Builtins.env_init,
+          )
+          |> SemanticCtx.ctx_for_new_term;
+        let (m, _) =
+          Statics.mk(
+            CoreSettings.on,
+            ctx,
+            parse_exp("let x : Float = 1.0 in -x"),
+          );
+        check(
+          int,
+          "static errors",
+          0,
+          List.length(Statics.Map.error_ids(m)),
+        );
+      },
+    ),
+    /* A context that already has a use mode keeps it: the theorem list
+       builds its context from the program's, which `use Float` sets. */
+    test_case(
+      "A stepper editor keeps the program's use mode",
+      `Quick,
+      () => {
+        let ctx =
+          SemanticCtx.of_ctx_and_env(
+            Ctx.set_use_mode(Builtins.ctx_init(None), Some(Float)),
+            Builtins.env_init,
+          )
+          |> SemanticCtx.ctx_for_new_term;
+        check(
+          bool,
+          "use mode is Float",
+          true,
+          switch (ctx.use_mode) {
+          | Some(Float) => true
+          | _ => false
+          },
+        );
+      },
+    ),
+    /* Boolean negation is never re-kinded, so checking it mustn't peek at
+       its operand: each `!` would double the work. */
+    test_case(
+      "Nested boolean negation checks in linear time",
+      `Quick,
+      () => {
+        let exp =
+          parse_exp(
+            "if "
+            ++ String.concat(~sep="", List.init(24, ~f=_ => "! "))
+            ++ "true then 1 else 2",
+          );
+        let (m, _) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+        check(
+          int,
+          "static errors",
+          0,
+          List.length(Statics.Map.error_ids(m)),
+        );
+      },
+    ),
   ]
+  @ proof_of_tests
   @ derive_typ_tests,
 );

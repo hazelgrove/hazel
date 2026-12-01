@@ -232,10 +232,7 @@ let diff_tests = (
   [
     QCheck_alcotest.to_alcotest(
       QCheck.Test.make(
-        ~name="diff identity",
-        ~count=1000,
-        QCheck_Util.arb_typ(~minimal_idents=true, 7),
-        typ =>
+        ~name="diff identity", ~count=1000, QCheck_Util.arb_typ_full(), typ =>
         List.is_empty(Typ.diff(typ, typ))
       ),
     ),
@@ -998,11 +995,160 @@ let meet_out_of_phase_tests = {
   );
 };
 
+/* A rec whose binder its body never uses is its body. */
+module UnusedRecBinder = {
+  /* A `rec` whose binder its body never uses is its body, so a step that
+     sees through it (`_ : (rec x -> ?)` to `_`, type `?`) preserves the
+     type. */
+  let preservation_rec_unused_binder =
+    test_case(
+      "`?` is as precise as `rec x -> ?`",
+      `Quick,
+      () => {
+        let unknown = () => Typ.fresh(Unknown(Internal));
+        let vacuous = (binder: TPat.term) =>
+          Typ.fresh(Rec(TPat.fresh(binder), unknown()));
+        List.iter(
+          [
+            ("rec x -> ?", vacuous(Var("x"))),
+            ("rec ? -> ?", vacuous(EmptyHole)),
+          ],
+          ~f=((name, ty)) => {
+            check(
+              bool,
+              "? is as precise as " ++ name,
+              true,
+              Typ.is_more_precise(Ctx.empty, unknown(), ty),
+            );
+            check(
+              bool,
+              name ++ " is as precise as ?",
+              true,
+              Typ.is_more_precise(Ctx.empty, ty, unknown()),
+            );
+          },
+        );
+        /* A binder the body uses stays: Int is not one unrolling of it. */
+        check(
+          bool,
+          "Int is as precise as rec x -> (Int, x)",
+          false,
+          Typ.is_more_precise(
+            Ctx.empty,
+            Typ.fresh(Atom(Int)),
+            Typ.fresh(
+              Rec(
+                TPat.fresh(Var("x")),
+                Typ.fresh(
+                  Prod([Typ.fresh(Atom(Int)), Typ.fresh(Var("x"))]),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+
+  let tests = [preservation_rec_unused_binder];
+};
+
+/* `is_more_precise` asks whether the meet of two types is the first of them.
+   `meet` resolves aliases, projections and wrapper noise as it recurses, so
+   its answer comes back normalized; the comparison has to be made in that
+   same form. These pin the cases where a raw comparison says a type is not
+   more precise than itself. */
+let is_more_precise_tests = (
+  "Typ.is_more_precise",
+  IdTagged.FreshGrammar.Typ.[
+    test_case(
+      "a type is more precise than itself",
+      `Quick,
+      () => {
+        let ctx = Builtins.ctx_init(None);
+        check(
+          Alcotest.bool,
+          "int",
+          true,
+          Typ.is_more_precise(ctx, int(), int()),
+        );
+        let labeled = () => prod([tup_label(label("a"), int())]);
+        check(
+          Alcotest.bool,
+          "labeled tuple",
+          true,
+          Typ.is_more_precise(ctx, labeled(), labeled()),
+        );
+      },
+    ),
+    test_case(
+      "a parenthesized type is as precise as its body",
+      `Quick,
+      () => {
+        let ctx = Builtins.ctx_init(None);
+        check(
+          Alcotest.bool,
+          "(Int) vs Int",
+          true,
+          Typ.is_more_precise(ctx, parens(int()), int()),
+        );
+        check(
+          Alcotest.bool,
+          "Int vs (Int)",
+          true,
+          Typ.is_more_precise(ctx, int(), parens(int())),
+        );
+      },
+    ),
+    test_case(
+      "an alias is as precise as what it expands to",
+      `Quick,
+      () => {
+        let ctx =
+          Ctx.extend_alias(Builtins.ctx_init(None), "T", Id.mk(), int());
+        check(
+          Alcotest.bool,
+          "alias vs its expansion",
+          true,
+          Typ.is_more_precise(ctx, var("T"), int()),
+        );
+        check(
+          Alcotest.bool,
+          "expansion vs its alias",
+          true,
+          Typ.is_more_precise(ctx, int(), var("T")),
+        );
+      },
+    ),
+    test_case(
+      "a narrower type is more precise",
+      `Quick,
+      () => {
+        let ctx = Builtins.ctx_init(None);
+        let unknown = () => Typ.fresh(Unknown(Internal));
+        check(
+          Alcotest.bool,
+          "Int vs ?",
+          true,
+          Typ.is_more_precise(ctx, int(), unknown()),
+        );
+        check(
+          Alcotest.bool,
+          "? vs Int",
+          false,
+          Typ.is_more_precise(ctx, unknown(), int()),
+        );
+      },
+    ),
+  ]
+  @ UnusedRecBinder.tests,
+);
+
 let tests = [
   meet_tests,
   meet_rec_binder_tests,
   meet_rec_tests,
   meet_out_of_phase_tests,
+  is_more_precise_tests,
   fast_equal_tests,
   diff_tests,
   recursive_def_tests,

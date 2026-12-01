@@ -393,19 +393,28 @@ let prepend_pat_mark =
   };
 };
 
+/* An elaborated term carries no alias, a builtin one included: the
+   runtime reads its types with no context to look one up in, and a cast
+   to a name it can't resolve acts as `?`, so `Some(1) : Option` would
+   match no `Some(y)`. Types elaboration inserts go through here. */
+let elab_typ = (ctx: Ctx.t, ty: Typ.t): Typ.t => Typ.normalize(ctx, ty);
+
 /* Add an ascription wrapper if the types differ after normalization. */
 let fresh_ascription = (ctx: Ctx.t, d: Exp.t, t: Typ.t, t': option(Typ.t)) => {
-  IdTagged.FreshGrammar.Exp.(
-    switch (t') {
-    | Some({term: Unknown(Internal), _}) => d
-    /* Settle the common case before resolving anything: equal types
-       need no ascription, and comparing normalized forms expands every
-       alias on both sides first. */
-    | Some(ty) when Typ.fast_equal(ty, t) => d
-    | Some(ty) when !Typ.equal_up_to_aliases(ctx, ty, t) => asc(d, ty)
-    | _ => d
-    }
-  );
+  switch (t') {
+  | Some({term: Unknown(Internal), _}) => d
+  /* Settle the common case before resolving anything: equal types
+     need no ascription, and comparing normalized forms expands every
+     alias on both sides first. */
+  | Some(ty) when Typ.fast_equal(ty, t) => d
+  | Some(ty) when !Typ.equal_up_to_aliases(ctx, ty, t) =>
+    IdTagged.derived(
+      ~salt="elab-ascription",
+      Exp.rep_id(d),
+      Asc(d, elab_typ(ctx, ty)): Exp.term,
+    )
+  | _ => d
+  };
 };
 
 /* Fold patterns with expected modes using the provided analyzer callback. */

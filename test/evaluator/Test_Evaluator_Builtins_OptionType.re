@@ -65,5 +65,32 @@ let tests = (
     test_case("option_to_list with None", `Quick, () => {
       parse_and_evaluate_test({|[]|}, {|option_to_list(None)|})
     }),
+    /* A value of type `?` meeting `Option` gets a cast elaboration inserts.
+       The runtime reads its type with no context, so it must be `Option`
+       expanded: a bare `Option` would match no `Some(y)`. */
+    test_case("A ? value cast to Option in a branch matches Some", `Quick, () => {
+      parse_and_evaluate_test(
+        {|1|},
+        {|let x : ? = Some(1) in
+          case (if true then x else None) | Some(y) => y | _ => 0 end|},
+      )
+    }),
+    test_case(
+      "A ? value cast to Option in a list literal matches Some", `Quick, () => {
+      parse_and_evaluate_test(
+        {|1|},
+        {|let x : ? = Some(1) in
+          case [x, None] | [Some(y), _] => y | _ => 0 end|},
+      )
+    }),
+    test_case(
+      "A ? value cast to Option by a type application matches Some", `Quick, () => {
+      parse_and_evaluate_test(
+        {|2|},
+        {|let id = typfun A -> fun (a : A) -> a in
+          let x : ? = Some(2) in
+          case id@<Option>(x) | Some(y) => y | _ => 0 end|},
+      )
+    }),
   ],
 );
