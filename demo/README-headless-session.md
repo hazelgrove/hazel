@@ -1,5 +1,18 @@
 # Headless session protocol
 
+For a room driver, run the reviewed JS artifact without entering Dune or
+waiting for its build lock:
+
+```sh
+./hazel --built headless-session room.hz ops.ndjson
+```
+
+`--built` refuses with exit 66 when the artifact is absent. Developers omit
+it to build before running; that build is bounded to 180 seconds by default
+(`HAZEL_BUILD_TIMEOUT_SECONDS` overrides it) and recommends `--built` when it
+fails or times out. `HAZEL_CLI_JS_TARGET` can name a released/pinned artifact
+outside the working tree.
+
 The protocol consumes one NDJSON command per line while retaining editor state
 and a monotonically increasing revision **for that process invocation only**.
 Each new `headless-session` invocation reparses the room at revision 0. A durable
