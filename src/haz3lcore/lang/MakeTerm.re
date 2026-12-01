@@ -567,7 +567,15 @@ let rec go_s = (s: Sort.t, skel: Skel.t, seg: Segment.t): Any.t =>
   | Sig => Sig(sig_(unsorted(Sig, skel, seg)))
   | MPat => MPat(mpat(unsorted(MPat, skel, seg)))
   | Label =>
-    Label(label(Segment.sort_of(skel, seg), unsorted(Label, skel, seg)))
+    /* Parse at the root tile's own sort, which is Label only for a real
+       label: `x + y` left of a lone `=` stays an Exp and is not shown as
+       misplaced. An unresolved root defaults to Exp, as below. */
+    let root =
+      switch (Segment.sort_of(skel, seg)) {
+      | Any => Sort.Exp
+      | sort => sort
+      };
+    Label(label(root, unsorted(root, skel, seg)));
   | Any =>
     let sort = Segment.sort_of(skel, seg);
     if (sort == Any) {
