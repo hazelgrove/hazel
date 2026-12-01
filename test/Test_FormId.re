@@ -17,7 +17,7 @@ let sort_testable: testable(Sort.t) =
 let family_testable: testable(Form.family) =
   testable(Fmt.using(Form.show_family, Fmt.string), Form.equal_family);
 
-/* All sorts, including Drv sorts. (Sort.all omits Mod/Sig/MPat.) */
+/* All sorts, including Drv sorts. (Sort.all omits Mod/Sig/MPat/Label.) */
 let all_sorts: list(Sort.t) =
   [Sort.Any, Pat, Typ, TPat, Rul, Exp, Mod, Sig, MPat, Label]
   @ List.map(~f=s => Sort.Drv(s), Language.DrvSort.all);

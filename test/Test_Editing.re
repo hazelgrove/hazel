@@ -3475,6 +3475,26 @@ let label_sort_tests = {
            };
          })
     ),
+    /* or the editor shows the root tile as sort-inconsistent */
+    test_case("A form left of a lone = parses at its mold's sort", `Quick, () =>
+      [("(x + y =", ["+"]), ("fun x -> a = x", ["fun", "->"])]
+      |> List.iter(~f=((text, label)) => {
+           let z = mk(text ++ "¦") |> perform(Zipper.init());
+           let syntax = CachedSyntax.init(z);
+           switch (find_tiles_by_label(label, Zipper.zip(z))) {
+           | [] => fail("no " ++ String.concat(label) ++ " tile in " ++ text)
+           | tiles =>
+             List.iter(tiles, ~f=(t: Tile.t) =>
+               check(
+                 sort,
+                 text ++ ": term_data sort",
+                 Tile.mold(t).out,
+                 TermData.sort(t.id, syntax.term_data),
+               )
+             )
+           };
+         })
+    ),
     /* so the label's errors land on tiles, and on the same ids each parse */
     test_case(
       "A malformed label has the ids of the term it holds",
@@ -3493,6 +3513,42 @@ let label_sort_tests = {
             Language.IdTagged.ids(label),
           )
         | _ => fail("not a parenthesized labeled tuple")
+        };
+      },
+    ),
+    /* rather than its operands, which drops the grout between them */
+    test_case(
+      "A missing operator in a label is held as one term",
+      `Quick,
+      () => {
+        let z = mk("(x y = 1)¦") |> perform(Zipper.init());
+        switch (MakeTerm.from_zip_for_sem(z, ~root=Exp).term.term) {
+        | Parens({
+            term:
+              Tuple([
+                {
+                  term:
+                    TupLabel(
+                      {
+                        term:
+                          MultiHole([
+                            Label({
+                              term:
+                                MultiHole([Exp({term: MultiHole(_), _})]),
+                              _,
+                            }),
+                          ]),
+                        _,
+                      },
+                      _,
+                    ),
+                  _,
+                },
+              ]),
+            _,
+          }) =>
+          ()
+        | term => fail("label is " ++ Language.Exp.show_term(term))
         };
       },
     ),
