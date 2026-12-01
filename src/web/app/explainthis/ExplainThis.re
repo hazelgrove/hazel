@@ -495,45 +495,78 @@ let example_view =
     ];
 };
 
-/* Curried function-definition sugar `f(x)(y)…` as `(f, [x, y, …])`: Some only
-   when there are at least two argument groups. */
-let curried_spine = (pat: Pat.t): option((Pat.t, list(Pat.t))) => {
-  let rec go = (p: Pat.t, args) =>
-    switch (p.term) {
-    | Ap(fn, arg) => go(fn, [arg, ...args])
-    | _ => (p, args)
+/* The term helpers the explanations use, over a stage's terms */
+module OverStage = (S: Stage.S) => {
+  module G = Grammar.Make(S);
+  type pat = G.pat_t(IdTagged.IdTag.t);
+  type typ = G.typ_t(IdTagged.IdTag.t);
+
+  /* Curried function-definition sugar `f(x)(y)…` as `(f, [x, y, …])`: Some
+     only when there are at least two argument groups. */
+  let curried_spine = (pat: pat): option((pat, list(pat))) => {
+    let rec go = (p: pat, args) =>
+      switch (p.term) {
+      | Ap(fn, arg) => go(fn, [arg, ...args])
+      | _ => (p, args)
+      };
+    switch (go(pat, [])) {
+    | (head, [_, _, ..._] as args) => Some((head, args))
+    | _ => None
     };
-  switch (go(pat, [])) {
-  | (head, [_, _, ..._] as args) => Some((head, args))
-  | _ => None
   };
-};
 
-let rec bypass_parens_and_annot_pat = (pat: Pat.t) => {
-  switch (pat.term) {
-  | Parens(p)
-  | Asc(p, _) => bypass_parens_and_annot_pat(p)
-  | _ => pat
+  let rec bypass_parens_and_annot_pat = (pat: pat) => {
+    switch (pat.term) {
+    | Parens(p)
+    | Asc(p, _) => bypass_parens_and_annot_pat(p)
+    | _ => pat
+    };
   };
-};
 
-let rec bypass_parens_pat = (pat: Pat.t) => {
-  switch (pat.term) {
-  | Parens(p) => bypass_parens_pat(p)
-  | _ => pat
+  let rec bypass_parens_pat = (pat: pat) => {
+    switch (pat.term) {
+    | Parens(p) => bypass_parens_pat(p)
+    | _ => pat
+    };
   };
+
+  let rec bypass_parens_typ = (typ: typ) => {
+    switch (typ.term) {
+    | Parens(t) => bypass_parens_typ(t)
+    | _ => typ
+    };
+  };
+
+  /* The labeled entry whose `=` tile is indicated. The `=` belongs to its
+     tuple, so the tuple's info is what the cursor finds; a singleton's `=` is
+     the tuple's only tile. */
+  let indicated_labeled_entry =
+      (
+        ~indicated: option(Id.t),
+        entries: list(G.tuple_entry(IdTagged.IdTag.t, 'v)),
+      )
+      : option((G.label_t(IdTagged.IdTag.t), 'v)) =>
+    switch (entries) {
+    | [Labeled(_, l, v)] => Some((l, v))
+    | _ =>
+      List.find_map(
+        ~f=
+          (entry: G.tuple_entry(IdTagged.IdTag.t, 'v)) =>
+            switch (entry, indicated) {
+            | (Labeled(eq, l, v), Some(id))
+                when List.exists(~f=Id.equal(id), eq.ids) =>
+              Some((l, v))
+            | (Labeled(_) | Unlabeled(_), _) => None
+            },
+        entries,
+      )
+    };
 };
+module Written = OverStage(Stage.Syntax);
 
 /* Representative id of the nth element of a tuple/list child sequence. */
 let nth_rep_id = (elements, n) =>
   IdTagged.rep_id(List.nth_exn(elements, n));
-
-let rec bypass_parens_typ = (typ: Typ.t) => {
-  switch (typ.term) {
-  | Parens(t) => bypass_parens_typ(t)
-  | _ => typ
-  };
-};
 
 /* The doc decision for one term: which group the cursor dispatched to, which of
    its forms is selected, that form's filled explanation, and the
@@ -752,28 +785,6 @@ let get_color_map_deduction =
     )
   );
 
-/* The labeled entry whose `=` tile is indicated. The `=` belongs to its
-   tuple, so the tuple's info is what the cursor finds; a singleton's `=` is
-   the tuple's only tile. */
-let indicated_labeled_entry =
-    (~indicated: option(Id.t), entries: list(TupleEntry.t('v)))
-    : option((Label.t, 'v)) =>
-  switch (entries) {
-  | [Labeled(_, l, v)] => Some((l, v))
-  | _ =>
-    List.find_map(
-      ~f=
-        (entry: TupleEntry.t('v)) =>
-          switch (entry, indicated) {
-          | (Labeled(eq, l, v), Some(id))
-              when List.exists(~f=Id.equal(id), eq.ids) =>
-            Some((l, v))
-          | (Labeled(_) | Unlabeled(_), _) => None
-          },
-      entries,
-    )
-  };
-
 let decide =
     (
       ~docs: ExplainThisModel.t,
@@ -848,744 +859,806 @@ let decide =
     };
   };
 
-  /* An expression or pattern is explained by its form: a written one
-     injected, an evaluated one as it is */
-  let explain_exp = (term: Exp.t): decision => {
-    let rec get_message_exp = (term): decision =>
-      switch ((term: Exp.term)) {
-      | DrvQuote(_) =>
-        Markdown(
-          "A derivation-mode quotation embeds a derivation-mode term into a regular expression. There are 5 forms of quotation:\n1) `of_jdmt`\n2) `of_ctx`\n3) `of_prop`\n4) `of_alfa_exp`\n5) `of_alfa_typ`",
-        )
-      | Invalid(_) => Prose("Not a valid expression")
-      | DynamicErrorHole(_)
-      | Closure(_) => Prose("Internal expression")
-      | Asc(e, t) =>
-        let exp_id = IdTagged.rep_id(e);
-        let typ_id = IdTagged.rep_id(t);
-        get_message(AscExp.ascriptions(~exp_id, ~typ_id));
-      | Use(t, e) =>
-        message_single(
-          UseExp.single(
-            ~typ_id=IdTagged.rep_id(t),
-            ~body_id=IdTagged.rep_id(e),
-          ),
-        )
-      | BuiltinFun(_) => Prose("Internal expression")
-      | LivelitName(n) =>
-        get_message(TerminalExp.livelit_name_exps(LivelitName.to_string(n)))
-      | EmptyHole => get_message(HoleExp.empty_hole_exps)
-      | MultiHole(_children) => get_message(HoleExp.multi_hole_exps)
-      | TyAlias(ty_pat, ty_def, _body) =>
-        let tpat_id = IdTagged.rep_id(ty_pat);
-        let def_id = IdTagged.rep_id(ty_def);
-        get_message(TyAliasExp.tyalias_exps(~tpat_id, ~def_id));
-      | Undefined => get_message(UndefinedExp.undefined_exps)
-      | Deferral => get_message(TerminalExp.deferral_exps)
-      | Atom(Bool(b)) => get_message(TerminalExp.bool_exps(b))
-      | Atom(Int(i)) => get_message(TerminalExp.int_exps(i))
-      | Atom(SInt(i)) => get_message(TerminalExp.sint_exps(i))
-      | Atom(Float(f)) => get_message(TerminalExp.float_exps(f))
-      | Atom(String(s)) => get_message(TerminalExp.string_exps(s))
-      | Atom(Nat(i)) => get_message(TerminalExp.nat_exps(i))
-      | ListLit(terms) =>
-        get_message(ListExp.listlits(~n=List.length(terms)))
-      | TypFun(tpat, body, _) =>
-        let tpat_id = IdTagged.rep_id(tpat);
-        let body_id = IdTagged.rep_id(body);
-        /* TODO: More could be done here probably for different patterns. */
-        get_message(TypFunctionExp.type_functions_basic(~tpat_id, ~body_id));
-      | Fun(pat, body, _, _) =>
-        /* The generic fallback form describes the *unbypassed* pattern, while
-           the specific forms below describe the pattern with parens and
-           annotations stripped. These ids differ for e.g. `fun (x) -> x`. */
-        let unbypassed_pat_id = IdTagged.rep_id(pat);
-        let basic = group => {
-          let body_id = IdTagged.rep_id(body);
+  /* An expression or pattern is explained by its form, a written one and an
+     internal one alike: a literal or an operator as the kinds every stage's
+     are among */
+  module Explain =
+         (
+           S: Stage.S,
+           P: {
+             /* The id of a type a term carries */
+             let ty_id:
+               S.ty(
+                 IdTagged.IdTag.t,
+                 Grammar.Make(S).typ_t(IdTagged.IdTag.t),
+                 Grammar.Make(S).exp_t(IdTagged.IdTag.t),
+               ) =>
+               Id.t;
+           },
+         ) => {
+    include OverStage(S);
+    module Exp = Exp.Make(S);
+    module Pat = Pat.Make(S);
+    module TupleEntry = TupleEntry.Make(S);
+    let explain_exp = (term: Exp.t): decision => {
+      let rec get_message_exp = (term): decision =>
+        switch ((term: Exp.term)) {
+        | DrvQuote(_) =>
+          Markdown(
+            "A derivation-mode quotation embeds a derivation-mode term into a regular expression. There are 5 forms of quotation:\n1) `of_jdmt`\n2) `of_ctx`\n3) `of_prop`\n4) `of_alfa_exp`\n5) `of_alfa_typ`",
+          )
+        | Invalid(_) => Prose("Not a valid expression")
+        | DynamicErrorHole(_)
+        | Closure(_) => Prose("Internal expression")
+        | Asc(e, t) =>
+          let exp_id = IdTagged.rep_id(e);
+          let typ_id = P.ty_id(t);
+          get_message(AscExp.ascriptions(~exp_id, ~typ_id));
+        | Use(t, e) =>
+          message_single(
+            UseExp.single(
+              ~typ_id=IdTagged.rep_id(t),
+              ~body_id=IdTagged.rep_id(e),
+            ),
+          )
+        | BuiltinFun(_) => Prose("Internal expression")
+        | LivelitName(n) =>
           get_message(
-            ~colorings=
-              FunctionExp.function_exp_coloring_ids(
-                ~pat_id=unbypassed_pat_id,
-                ~body_id,
-              ),
-            ~explanation=
-              FunctionExp.function_exp_explanation(
-                ~pat_id=unbypassed_pat_id,
-                ~body_id,
-              ),
-            group,
+            TerminalExp.livelit_name_exps(LivelitName.to_string(n)),
+          )
+        | EmptyHole => get_message(HoleExp.empty_hole_exps)
+        | MultiHole(_children) => get_message(HoleExp.multi_hole_exps)
+        | TyAlias(ty_pat, ty_def, _body) =>
+          let tpat_id = IdTagged.rep_id(ty_pat);
+          let def_id = IdTagged.rep_id(ty_def);
+          get_message(TyAliasExp.tyalias_exps(~tpat_id, ~def_id));
+        | Undefined => get_message(UndefinedExp.undefined_exps)
+        | Deferral => get_message(TerminalExp.deferral_exps)
+        | Atom(a) =>
+          switch (S.unified_atom(a)) {
+          | Bool(b) => get_message(TerminalExp.bool_exps(b))
+          | Int(i) => get_message(TerminalExp.int_exps(i))
+          | SInt(i) => get_message(TerminalExp.sint_exps(i))
+          | Float(f) => get_message(TerminalExp.float_exps(f))
+          | String(s) => get_message(TerminalExp.string_exps(s))
+          | Nat(i) => get_message(TerminalExp.nat_exps(i))
+          }
+        | ListLit(terms) =>
+          get_message(ListExp.listlits(~n=List.length(terms)))
+        | TypFun(tpat, body, _) =>
+          let tpat_id = IdTagged.rep_id(tpat);
+          let body_id = IdTagged.rep_id(body);
+          /* TODO: More could be done here probably for different patterns. */
+          get_message(
+            TypFunctionExp.type_functions_basic(~tpat_id, ~body_id),
           );
-        };
-        let pat = bypass_parens_and_annot_pat(pat);
-        let pat_id = IdTagged.rep_id(pat);
-        let body_id = IdTagged.rep_id(body);
-        switch (pat.term) {
-        | EmptyHole =>
-          leveled(
-            ~fallback=basic,
-            FunctionExp.functions_empty_hole(~pat_id, ~body_id),
-          )
-        | MultiHole(_) =>
-          leveled(
-            ~fallback=basic,
-            FunctionExp.functions_multi_hole(~pat_id, ~body_id),
-          )
-        | Wild =>
-          leveled(
-            ~fallback=basic,
-            FunctionExp.functions_wild(~pat_id, ~body_id),
-          )
-        | Atom(SInt(i)) =>
-          leveled(
-            ~fallback=basic,
-            FunctionExp.functions_sint(~pat_id, ~body_id, ~i),
-          )
-        | Atom(Int(i) | Nat(i)) =>
-          leveled(
-            ~fallback=basic,
-            FunctionExp.functions_int(~pat_id, ~body_id, ~i),
-          )
-        | Atom(Float(f)) =>
-          leveled(
-            ~fallback=basic,
-            FunctionExp.functions_float(~pat_id, ~body_id, ~f),
-          )
-        | Atom(Bool(b)) =>
-          leveled(
-            ~fallback=basic,
-            FunctionExp.functions_bool(~pat_id, ~body_id, ~b),
-          )
-        | Atom(String(s)) =>
-          leveled(
-            ~fallback=basic,
-            FunctionExp.functions_str(~pat_id, ~body_id, ~s),
-          )
-        | Tuple([]) =>
-          leveled(
-            ~fallback=basic,
-            FunctionExp.functions_triv(~pat_id, ~body_id),
-          )
-        | ListLit(elements) =>
-          List.is_empty(elements)
-            ? leveled(
+        | Fun(pat, body, _, _) =>
+          /* The generic fallback form describes the *unbypassed* pattern, while
+             the specific forms below describe the pattern with parens and
+             annotations stripped. These ids differ for e.g. `fun (x) -> x`. */
+          let unbypassed_pat_id = IdTagged.rep_id(pat);
+          let basic = group => {
+            let body_id = IdTagged.rep_id(body);
+            get_message(
+              ~colorings=
+                FunctionExp.function_exp_coloring_ids(
+                  ~pat_id=unbypassed_pat_id,
+                  ~body_id,
+                ),
+              ~explanation=
+                FunctionExp.function_exp_explanation(
+                  ~pat_id=unbypassed_pat_id,
+                  ~body_id,
+                ),
+              group,
+            );
+          };
+          let pat = bypass_parens_and_annot_pat(pat);
+          let pat_id = IdTagged.rep_id(pat);
+          let body_id = IdTagged.rep_id(body);
+          switch (pat.term) {
+          | EmptyHole =>
+            leveled(
+              ~fallback=basic,
+              FunctionExp.functions_empty_hole(~pat_id, ~body_id),
+            )
+          | MultiHole(_) =>
+            leveled(
+              ~fallback=basic,
+              FunctionExp.functions_multi_hole(~pat_id, ~body_id),
+            )
+          | Wild =>
+            leveled(
+              ~fallback=basic,
+              FunctionExp.functions_wild(~pat_id, ~body_id),
+            )
+          | Atom(a) =>
+            switch (S.unified_atom(a)) {
+            | SInt(i) =>
+              leveled(
                 ~fallback=basic,
-                FunctionExp.functions_listnil(~pat_id, ~body_id),
+                FunctionExp.functions_sint(~pat_id, ~body_id, ~i),
               )
-            : leveled(
+            | Int(i)
+            | Nat(i) =>
+              leveled(
                 ~fallback=basic,
-                FunctionExp.functions_listlit(
+                FunctionExp.functions_int(~pat_id, ~body_id, ~i),
+              )
+            | Float(f) =>
+              leveled(
+                ~fallback=basic,
+                FunctionExp.functions_float(~pat_id, ~body_id, ~f),
+              )
+            | Bool(b) =>
+              leveled(
+                ~fallback=basic,
+                FunctionExp.functions_bool(~pat_id, ~body_id, ~b),
+              )
+            | String(s) =>
+              leveled(
+                ~fallback=basic,
+                FunctionExp.functions_str(~pat_id, ~body_id, ~s),
+              )
+            }
+          | Tuple([]) =>
+            leveled(
+              ~fallback=basic,
+              FunctionExp.functions_triv(~pat_id, ~body_id),
+            )
+          | ListLit(elements) =>
+            List.is_empty(elements)
+              ? leveled(
+                  ~fallback=basic,
+                  FunctionExp.functions_listnil(~pat_id, ~body_id),
+                )
+              : leveled(
+                  ~fallback=basic,
+                  FunctionExp.functions_listlit(
+                    ~pat_id,
+                    ~body_id,
+                    ~n=List.length(elements),
+                  ),
+                )
+          | Cons(hd, tl) =>
+            let hd_id = IdTagged.rep_id(hd);
+            let tl_id = IdTagged.rep_id(tl);
+            leveled(
+              ~fallback=basic,
+              FunctionExp.functions_cons(~hd_id, ~tl_id, ~pat_id, ~body_id),
+            );
+          | Var(var) =>
+            leveled(
+              ~fallback=basic,
+              FunctionExp.functions_var(
+                ~pat_id,
+                ~body_id,
+                ~name=Var.to_string(var),
+              ),
+            )
+          | Tuple([Labeled(_, l, p)]) =>
+            let group =
+              FunctionExp.functions_tuplabel(
+                ~label_id=IdTagged.rep_id(l),
+                ~label_pat_id=IdTagged.rep_id(p),
+                ~pat_id,
+                ~body_id,
+              );
+            leveled(~fallback=basic, group);
+          | Tuple(entries) =>
+            let elements = List.map(~f=TupleEntry.value, entries);
+            let n = List.length(elements);
+            switch (n) {
+            | 2 =>
+              let pat1_id = nth_rep_id(elements, 0);
+              let pat2_id = nth_rep_id(elements, 1);
+              let group =
+                FunctionExp.functions_tuple2(
+                  ~pat1_id,
+                  ~pat2_id,
                   ~pat_id,
                   ~body_id,
-                  ~n=List.length(elements),
-                ),
+                  ~n,
+                );
+              leveled(~fallback=basic, group);
+            | 3 =>
+              let pat1_id = nth_rep_id(elements, 0);
+              let pat2_id = nth_rep_id(elements, 1);
+              let pat3_id = nth_rep_id(elements, 2);
+              let group =
+                FunctionExp.functions_tuple3(
+                  ~pat1_id,
+                  ~pat2_id,
+                  ~pat3_id,
+                  ~pat_id,
+                  ~body_id,
+                  ~n,
+                );
+              leveled(~fallback=basic, group);
+            | _ =>
+              leveled(
+                ~fallback=basic,
+                FunctionExp.functions_tuple(~pat_id, ~body_id, ~n),
               )
-        | Cons(hd, tl) =>
-          let hd_id = IdTagged.rep_id(hd);
-          let tl_id = IdTagged.rep_id(tl);
-          leveled(
-            ~fallback=basic,
-            FunctionExp.functions_cons(~hd_id, ~tl_id, ~pat_id, ~body_id),
-          );
-        | Var(var) =>
-          leveled(
-            ~fallback=basic,
-            FunctionExp.functions_var(
-              ~pat_id,
-              ~body_id,
-              ~name=Var.to_string(var),
-            ),
-          )
-        | Tuple([Labeled(_, l, p)]) =>
-          let group =
-            FunctionExp.functions_tuplabel(
-              ~label_id=IdTagged.rep_id(l),
-              ~label_pat_id=IdTagged.rep_id(p),
-              ~pat_id,
-              ~body_id,
-            );
-          leveled(~fallback=basic, group);
-        | Tuple(entries) =>
-          let elements = List.map(~f=TupleEntry.value, entries);
-          let n = List.length(elements);
-          switch (n) {
-          | 2 =>
-            let pat1_id = nth_rep_id(elements, 0);
-            let pat2_id = nth_rep_id(elements, 1);
-            let group =
-              FunctionExp.functions_tuple2(
-                ~pat1_id,
-                ~pat2_id,
-                ~pat_id,
-                ~body_id,
-                ~n,
-              );
-            leveled(~fallback=basic, group);
-          | 3 =>
-            let pat1_id = nth_rep_id(elements, 0);
-            let pat2_id = nth_rep_id(elements, 1);
-            let pat3_id = nth_rep_id(elements, 2);
-            let group =
-              FunctionExp.functions_tuple3(
-                ~pat1_id,
-                ~pat2_id,
-                ~pat3_id,
-                ~pat_id,
-                ~body_id,
-                ~n,
-              );
-            leveled(~fallback=basic, group);
-          | _ =>
+            };
+          | Ap(con, arg) =>
+            let con_id = IdTagged.rep_id(con);
+            let arg_id = IdTagged.rep_id(arg);
             leveled(
               ~fallback=basic,
-              FunctionExp.functions_tuple(~pat_id, ~body_id, ~n),
+              FunctionExp.functions_ap(~con_id, ~arg_id, ~pat_id, ~body_id),
+            );
+          | Constructor(v, _) =>
+            leveled(
+              ~fallback=basic,
+              FunctionExp.functions_ctr(
+                ~pat_id,
+                ~body_id,
+                ~name=Constructor.to_string(v),
+              ),
             )
+          | Invalid(_)
+          | Parens(_)
+          | Label(_)
+          | Projector(_)
+          | Asc(_) => NoDoc // Shouldn't get hit?
           };
-        | Ap(con, arg) =>
-          let con_id = IdTagged.rep_id(con);
-          let arg_id = IdTagged.rep_id(arg);
-          leveled(
-            ~fallback=basic,
-            FunctionExp.functions_ap(~con_id, ~arg_id, ~pat_id, ~body_id),
-          );
-        | Constructor(v, _) =>
-          leveled(
-            ~fallback=basic,
-            FunctionExp.functions_ctr(
-              ~pat_id,
-              ~body_id,
-              ~name=Constructor.to_string(v),
-            ),
-          )
-        | Invalid(_)
-        | Parens(_)
-        | Label(_)
-        | Projector(_)
-        | Asc(_) => NoDoc // Shouldn't get hit?
-        };
-      | LabelLit(name) =>
-        get_message(LabelTerm.labels(LabelName.to_string(name)))
-      | Dot(tup, lab) =>
-        get_message(
-          DotExp.dot_exp(
-            ~lab_id=IdTagged.rep_id(lab),
-            ~tup_id=IdTagged.rep_id(tup),
-          ),
-        )
-      | Tuple(entries) =>
-        switch (indicated_labeled_entry(~indicated, entries)) {
-        /* the cursor is on this labeled entry's `=` */
-        | Some((l, e)) =>
+        | LabelLit(name) =>
+          get_message(LabelTerm.labels(LabelName.to_string(name)))
+        | Dot(tup, lab) =>
           get_message(
-            TupLabelExp.labeled_exps(
-              ~label_id=IdTagged.rep_id(l),
-              ~exp_id=IdTagged.rep_id(e),
+            DotExp.dot_exp(
+              ~lab_id=IdTagged.rep_id(lab),
+              ~tup_id=IdTagged.rep_id(tup),
             ),
           )
-        | None =>
-          let terms = List.map(~f=TupleEntry.value, entries);
-          let n = List.length(terms);
+        | Tuple(entries) =>
+          switch (indicated_labeled_entry(~indicated, entries)) {
+          /* the cursor is on this labeled entry's `=` */
+          | Some((l, e)) =>
+            get_message(
+              TupLabelExp.labeled_exps(
+                ~label_id=IdTagged.rep_id(l),
+                ~exp_id=IdTagged.rep_id(e),
+              ),
+            )
+          | None =>
+            let terms = List.map(~f=TupleEntry.value, entries);
+            let n = List.length(terms);
+            let basic = group =>
+              get_message(
+                ~explanation=TupleExp.tuple_exp_explanation(~n),
+                group,
+              );
+            switch (n) {
+            | 2 =>
+              let exp1_id = nth_rep_id(terms, 0);
+              let exp2_id = nth_rep_id(terms, 1);
+              leveled(
+                ~fallback=basic,
+                TupleExp.tuples2(~exp1_id, ~exp2_id, ~n),
+              );
+            | 3 =>
+              let exp1_id = nth_rep_id(terms, 0);
+              let exp2_id = nth_rep_id(terms, 1);
+              let exp3_id = nth_rep_id(terms, 2);
+              leveled(
+                ~fallback=basic,
+                TupleExp.tuples3(~exp1_id, ~exp2_id, ~exp3_id, ~n),
+              );
+            | _ => basic(TupleExp.tuples(~n))
+            };
+          }
+        | Var(n) => get_message(TerminalExp.var_exps(Var.to_string(n)))
+        | Let(pat, def, body) =>
+          let pat = bypass_parens_and_annot_pat(pat);
+          let pat_id = IdTagged.rep_id(pat);
+          let def_id = IdTagged.rep_id(def);
+          let body_id = IdTagged.rep_id(body);
           let basic = group =>
             get_message(
-              ~explanation=TupleExp.tuple_exp_explanation(~n),
+              ~colorings=LetExp.let_base_exp_coloring_ids(~pat_id, ~def_id),
+              ~explanation=LetExp.let_base_exp_explanation(~def_id, ~pat_id),
               group,
             );
-          switch (n) {
-          | 2 =>
-            let exp1_id = nth_rep_id(terms, 0);
-            let exp2_id = nth_rep_id(terms, 1);
+          switch (pat.term) {
+          /* TODO The coloring for the syntactic form is sometimes wrong when
+             switching between forms and specificity levels... maybe a Safari
+             issue... */
+          | EmptyHole =>
+            leveled(~fallback=basic, LetExp.lets_emptyhole(~def_id, ~pat_id))
+          | MultiHole(_) =>
+            leveled(~fallback=basic, LetExp.lets_multihole(~def_id, ~pat_id))
+          | Wild =>
             leveled(
               ~fallback=basic,
-              TupleExp.tuples2(~exp1_id, ~exp2_id, ~n),
-            );
-          | 3 =>
-            let exp1_id = nth_rep_id(terms, 0);
-            let exp2_id = nth_rep_id(terms, 1);
-            let exp3_id = nth_rep_id(terms, 2);
-            leveled(
-              ~fallback=basic,
-              TupleExp.tuples3(~exp1_id, ~exp2_id, ~exp3_id, ~n),
-            );
-          | _ => basic(TupleExp.tuples(~n))
-          };
-        }
-      | Var(n) => get_message(TerminalExp.var_exps(Var.to_string(n)))
-      | Let(pat, def, body) =>
-        let pat = bypass_parens_and_annot_pat(pat);
-        let pat_id = IdTagged.rep_id(pat);
-        let def_id = IdTagged.rep_id(def);
-        let body_id = IdTagged.rep_id(body);
-        let basic = group =>
-          get_message(
-            ~colorings=LetExp.let_base_exp_coloring_ids(~pat_id, ~def_id),
-            ~explanation=LetExp.let_base_exp_explanation(~def_id, ~pat_id),
-            group,
-          );
-        switch (pat.term) {
-        /* TODO The coloring for the syntactic form is sometimes wrong when
-           switching between forms and specificity levels... maybe a Safari
-           issue... */
-        | EmptyHole =>
-          leveled(~fallback=basic, LetExp.lets_emptyhole(~def_id, ~pat_id))
-        | MultiHole(_) =>
-          leveled(~fallback=basic, LetExp.lets_multihole(~def_id, ~pat_id))
-        | Wild =>
-          leveled(
-            ~fallback=basic,
-            LetExp.lets_wild(~def_id, ~pat_id, ~body_id),
-          )
-        | Atom(Int(i) | Nat(i)) =>
-          leveled(
-            ~fallback=basic,
-            LetExp.lets_int(~def_id, ~pat_id, ~i, ~body_id),
-          )
-        | Atom(SInt(i)) =>
-          leveled(
-            ~fallback=basic,
-            LetExp.lets_sint(~def_id, ~pat_id, ~i, ~body_id),
-          )
-        // TODO Make sure everywhere printing the float literal print it prettier
-        | Atom(Float(f)) =>
-          leveled(
-            ~fallback=basic,
-            LetExp.lets_float(~def_id, ~pat_id, ~f, ~body_id),
-          )
-        | Atom(Bool(b)) =>
-          leveled(
-            ~fallback=basic,
-            LetExp.lets_bool(~def_id, ~pat_id, ~b, ~body_id),
-          )
-        | Atom(String(s)) =>
-          leveled(
-            ~fallback=basic,
-            LetExp.lets_str(~def_id, ~pat_id, ~s, ~body_id),
-          )
-        | Tuple([]) =>
-          leveled(
-            ~fallback=basic,
-            LetExp.lets_triv(~def_id, ~pat_id, ~body_id),
-          )
-        | ListLit(elements) =>
-          List.is_empty(elements)
-            ? leveled(
+              LetExp.lets_wild(~def_id, ~pat_id, ~body_id),
+            )
+          | Atom(a) =>
+            switch (S.unified_atom(a)) {
+            | Int(i)
+            | Nat(i) =>
+              leveled(
                 ~fallback=basic,
-                LetExp.lets_listnil(~def_id, ~pat_id, ~body_id),
+                LetExp.lets_int(~def_id, ~pat_id, ~i, ~body_id),
               )
-            : leveled(
+            | SInt(i) =>
+              leveled(
                 ~fallback=basic,
-                LetExp.lets_listlit(
+                LetExp.lets_sint(~def_id, ~pat_id, ~i, ~body_id),
+              )
+            // TODO Make sure everywhere printing the float literal print it prettier
+            | Float(f) =>
+              leveled(
+                ~fallback=basic,
+                LetExp.lets_float(~def_id, ~pat_id, ~f, ~body_id),
+              )
+            | Bool(b) =>
+              leveled(
+                ~fallback=basic,
+                LetExp.lets_bool(~def_id, ~pat_id, ~b, ~body_id),
+              )
+            | String(s) =>
+              leveled(
+                ~fallback=basic,
+                LetExp.lets_str(~def_id, ~pat_id, ~s, ~body_id),
+              )
+            }
+          | Tuple([]) =>
+            leveled(
+              ~fallback=basic,
+              LetExp.lets_triv(~def_id, ~pat_id, ~body_id),
+            )
+          | ListLit(elements) =>
+            List.is_empty(elements)
+              ? leveled(
+                  ~fallback=basic,
+                  LetExp.lets_listnil(~def_id, ~pat_id, ~body_id),
+                )
+              : leveled(
+                  ~fallback=basic,
+                  LetExp.lets_listlit(
+                    ~def_id,
+                    ~pat_id,
+                    ~n=List.length(elements),
+                  ),
+                )
+          | Cons(hd, tl) =>
+            let hd_id = IdTagged.rep_id(hd);
+            let tl_id = IdTagged.rep_id(tl);
+            leveled(
+              ~fallback=basic,
+              LetExp.lets_cons(~def_id, ~hd_id, ~tl_id, ~pat_id),
+            );
+          | Var(var) =>
+            leveled(
+              ~fallback=basic,
+              LetExp.lets_var(
+                ~def_id,
+                ~pat_id,
+                ~name=Var.to_string(var),
+                ~body_id,
+              ),
+            )
+          | Tuple(entries) =>
+            let elements = List.map(~f=TupleEntry.value, entries);
+            let n = List.length(elements);
+            /* The middle level describes the tuple generically, so unlike the
+               other fallbacks it substitutes its own explanation. */
+            let tuple_level = group =>
+              get_message(
+                ~colorings=
+                  LetExp.let_tuple_exp_coloring_ids(~pat_id, ~def_id),
+                ~explanation=
+                  LetExp.let_tuple_exp_explanation(~def_id, ~pat_id, ~n),
+                group,
+              );
+
+            switch (n) {
+            | 2 =>
+              let pat1_id = nth_rep_id(elements, 0);
+              let pat2_id = nth_rep_id(elements, 1);
+              leveled(
+                ~fallback=basic,
+                LetExp.lets_tuple2(~def_id, ~pat1_id, ~pat2_id, ~pat_id, ~n),
+              );
+            | 3 =>
+              let pat1_id = nth_rep_id(elements, 0);
+              let pat2_id = nth_rep_id(elements, 1);
+              let pat3_id = nth_rep_id(elements, 2);
+              // TODO Syntactic form can go off page - so can examples - but can scroll, just can't see bottom scroll bar
+              leveled(
+                ~fallback=basic,
+                LetExp.lets_tuple3(
                   ~def_id,
+                  ~pat1_id,
+                  ~pat2_id,
+                  ~pat3_id,
                   ~pat_id,
-                  ~n=List.length(elements),
+                  ~n,
                 ),
-              )
+              );
+            | _ =>
+              let group = LetExp.lets_tuple(~def_id, ~pat_id, ~n);
+              at_specific_level(group) ? tuple_level(group) : basic(group);
+            };
+          | Ap(x, arg) =>
+            let x_id = IdTagged.rep_id(x);
+            let arg_id = IdTagged.rep_id(arg);
+            let lets_ap =
+              switch (Pat.ctr_name(x), curried_spine(pat)) {
+              | (Some(_), _) =>
+                LetExp.lets_conap(~def_id, ~x_id, ~arg_id, ~pat_id)
+              | (None, Some((head, args))) =>
+                LetExp.lets_curried_funap(
+                  ~def_id,
+                  ~x_id=IdTagged.rep_id(head),
+                  ~arg_ids=List.map(args, ~f=IdTagged.rep_id),
+                  ~pat_id,
+                )
+              | (None, None) =>
+                LetExp.lets_funap(~def_id, ~x_id, ~arg_id, ~pat_id)
+              };
+            leveled(~fallback=basic, lets_ap);
+          | Constructor(v, _) =>
+            leveled(
+              ~fallback=basic,
+              LetExp.lets_ctr(
+                ~def_id,
+                ~pat_id,
+                ~name=Constructor.to_string(v),
+                ~body_id,
+              ),
+            )
+          | Label(_)
+          | Invalid(_) => NoDoc // Shouldn't get hit
+          | Parens(_)
+          | Projector(_)
+          | Asc(_) => NoDoc // Shouldn't get hit?
+          };
+        | Theorem(pat, thm, body) =>
+          let pat_id = IdTagged.rep_id(pat);
+          let thm_id = IdTagged.rep_id(thm);
+          let body_id = IdTagged.rep_id(body);
+          get_message(TheoremExp.tests(~pat_id, ~thm_id, ~body_id));
+        | ProofObject(exp) =>
+          let typ_id = IdTagged.rep_id(exp);
+          get_message(ProofObjectExp.proof_of_exps(~typ_id));
+        | Forall(pat, typ) =>
+          let pat_id = IdTagged.rep_id(pat);
+          let body_id = IdTagged.rep_id(typ);
+          get_message(ForallExp.forall(~pat_id, ~body_id));
+        | FixF(pat, body, _) =>
+          message_single(
+            FixFExp.single(
+              ~pat_id=IdTagged.rep_id(pat),
+              ~body_id=IdTagged.rep_id(body),
+            ),
+          )
+        | Ap(Reverse, arg, fn) =>
+          message_single(
+            PipelineExp.single(
+              ~arg_id=IdTagged.rep_id(arg),
+              ~fn_id=IdTagged.rep_id(fn),
+            ),
+          )
+        | TypAp(f, typ) =>
+          let f_id = IdTagged.rep_id(f);
+          let typ_id = P.ty_id(typ);
+          get_message(TypAppExp.typfunaps(~f_id, ~typ_id));
+
+        | Ap(Forward, x, arg) =>
+          let x_id = IdTagged.rep_id(x);
+          let arg_id = IdTagged.rep_id(arg);
+          let basic = group => get_message(group);
+          switch (Exp.ctr_name(x), x.term) {
+          | (Some(v), _) =>
+            basic(
+              AppExp.conaps(~name=Constructor.to_string(v), ~x_id, ~arg_id),
+            )
+          | (None, LivelitName(_)) =>
+            basic(AppExp.livelitaps(~x_id, ~arg_id))
+          | (None, _) => basic(AppExp.funaps(~x_id, ~arg_id))
+          };
+        | DeferredAp(x, args) =>
+          let args = List.map(~f=TupleEntry.value, args);
+          let x_id = IdTagged.rep_id(x);
+          let supplied_id = Id.mk();
+          let deferred_id = {
+            let deferral = List.find_exn(args, ~f=Exp.is_deferral);
+            IdTagged.rep_id(deferral);
+          };
+          /* Unlike every other branch, this one hand-builds its color map rather
+             than deriving it from the explanation's links, so it rides along on
+             the decision. Only the code highlighter reads it; the sidebar renders
+             this doc exactly like any other. */
+          let color_map = {
+            let color_fn = List.nth_exn(ColorSteps.child_colors, 0);
+            let color_supplied = List.nth_exn(ColorSteps.child_colors, 1);
+            let color_deferred = List.nth_exn(ColorSteps.child_colors, 2);
+            let add = (mapping, arg: Exp.t) => {
+              let arg_id = IdTagged.rep_id(arg);
+              Haz3lcore.Id.Map.add(
+                arg_id,
+                Exp.is_deferral(arg) ? color_deferred : color_supplied,
+                mapping,
+              );
+            };
+            let mapping = Haz3lcore.Id.Map.singleton(x_id, color_fn);
+            let mapping = List.fold_left(~f=add, ~init=mapping, args);
+            (mapping, List.length(args) + 1);
+          };
+          switch (
+            get_message(
+              AppExp.deferredaps(~x_id, ~supplied_id, ~deferred_id),
+            )
+          ) {
+          | Doc(doc) =>
+            Doc({
+              ...doc,
+              color_map: Some(color_map),
+            })
+          | other => other
+          };
+        | If(cond, then_, else_) =>
+          let cond_id = IdTagged.rep_id(cond);
+          let then_id = IdTagged.rep_id(then_);
+          let else_id = IdTagged.rep_id(else_);
+          get_message(IfExp.ifs(~cond_id, ~then_id, ~else_id));
+        | Seq(left, right) =>
+          let exp1_id = IdTagged.rep_id(left);
+          let exp2_id = IdTagged.rep_id(right);
+          get_message(SeqExp.seqs(~exp1_id, ~exp2_id));
+        | Filter(Filter({act: (Step, One), pat}), body) =>
+          message_single(
+            FilterExp.filter_pause(
+              ~p_id=IdTagged.rep_id(pat),
+              ~body_id=IdTagged.rep_id(body),
+            ),
+          )
+        | Filter(Filter({act: (Step, All), pat}), body) =>
+          message_single(
+            FilterExp.filter_debug(
+              ~p_id=IdTagged.rep_id(pat),
+              ~body_id=IdTagged.rep_id(body),
+            ),
+          )
+        | Filter(Filter({act: (Eval, All), pat}), body) =>
+          message_single(
+            FilterExp.filter_eval(
+              ~p_id=IdTagged.rep_id(pat),
+              ~body_id=IdTagged.rep_id(body),
+            ),
+          )
+        | Filter(Filter({act: (Eval, One), pat}), body) =>
+          message_single(
+            FilterExp.filter_hide(
+              ~p_id=IdTagged.rep_id(pat),
+              ~body_id=IdTagged.rep_id(body),
+            ),
+          )
+        | Filter(_) => Prose("Internal expression")
+        | Test(body) =>
+          let body_id = IdTagged.rep_id(body);
+          get_message(TestExp.tests(~body_id));
+        | Parens(term) => get_message_exp(term.term) // No Special message?
+        | HintedTest(body, hint) =>
+          let hint_id = IdTagged.rep_id(hint);
+          let body_id = IdTagged.rep_id(body);
+          get_message(HintedTestExp.tests(~hint_id, ~body_id));
         | Cons(hd, tl) =>
           let hd_id = IdTagged.rep_id(hd);
           let tl_id = IdTagged.rep_id(tl);
-          leveled(
-            ~fallback=basic,
-            LetExp.lets_cons(~def_id, ~hd_id, ~tl_id, ~pat_id),
-          );
-        | Var(var) =>
-          leveled(
-            ~fallback=basic,
-            LetExp.lets_var(
-              ~def_id,
-              ~pat_id,
-              ~name=Var.to_string(var),
-              ~body_id,
-            ),
-          )
-        | Tuple(entries) =>
-          let elements = List.map(~f=TupleEntry.value, entries);
-          let n = List.length(elements);
-          /* The middle level describes the tuple generically, so unlike the
-             other fallbacks it substitutes its own explanation. */
-          let tuple_level = group =>
-            get_message(
-              ~colorings=LetExp.let_tuple_exp_coloring_ids(~pat_id, ~def_id),
-              ~explanation=
-                LetExp.let_tuple_exp_explanation(~def_id, ~pat_id, ~n),
-              group,
-            );
-
-          switch (n) {
-          | 2 =>
-            let pat1_id = nth_rep_id(elements, 0);
-            let pat2_id = nth_rep_id(elements, 1);
-            leveled(
-              ~fallback=basic,
-              LetExp.lets_tuple2(~def_id, ~pat1_id, ~pat2_id, ~pat_id, ~n),
-            );
-          | 3 =>
-            let pat1_id = nth_rep_id(elements, 0);
-            let pat2_id = nth_rep_id(elements, 1);
-            let pat3_id = nth_rep_id(elements, 2);
-            // TODO Syntactic form can go off page - so can examples - but can scroll, just can't see bottom scroll bar
-            leveled(
-              ~fallback=basic,
-              LetExp.lets_tuple3(
-                ~def_id,
-                ~pat1_id,
-                ~pat2_id,
-                ~pat3_id,
-                ~pat_id,
-                ~n,
-              ),
-            );
-          | _ =>
-            let group = LetExp.lets_tuple(~def_id, ~pat_id, ~n);
-            at_specific_level(group) ? tuple_level(group) : basic(group);
-          };
-        | Ap(x, arg) =>
+          get_message(ListExp.listcons(~hd_id, ~tl_id));
+        | TupleExtension(x, y) =>
           let x_id = IdTagged.rep_id(x);
-          let arg_id = IdTagged.rep_id(arg);
-          let lets_ap =
-            switch (Pat.ctr_name(x), curried_spine(pat)) {
-            | (Some(_), _) =>
-              LetExp.lets_conap(~def_id, ~x_id, ~arg_id, ~pat_id)
-            | (None, Some((head, args))) =>
-              LetExp.lets_curried_funap(
-                ~def_id,
-                ~x_id=IdTagged.rep_id(head),
-                ~arg_ids=List.map(args, ~f=IdTagged.rep_id),
-                ~pat_id,
-              )
-            | (None, None) =>
-              LetExp.lets_funap(~def_id, ~x_id, ~arg_id, ~pat_id)
+          let y_id = IdTagged.rep_id(y);
+          get_message(TupleExp.tuple_extensions(~x_id, ~y_id));
+        | ListConcat(xs, ys) =>
+          let xs_id = IdTagged.rep_id(xs);
+          let ys_id = IdTagged.rep_id(ys);
+          get_message(ListExp.listconcats(~xs_id, ~ys_id));
+        | UnOp(op, exp) =>
+          switch (S.unified_op_un(op)) {
+          | Bool(Not) =>
+            let exp_id = IdTagged.rep_id(exp);
+            get_message(OpExp.bool_un_not(~exp_id));
+          | Float(Minus) // TODO[Matt]: finish
+          | SInt(Minus)
+          | Nat(Minus)
+          | Int(Minus) =>
+            let exp_id = IdTagged.rep_id(exp);
+            get_message(OpExp.int_un_minus(~exp_id));
+          }
+        | BinOp(op, left, right) =>
+          open OpExp;
+          let group =
+            switch (S.unified_op_bin(op)) {
+            | Nat(Plus)
+            | SInt(Plus)
+            | Int(Plus) => int_plus
+            | Nat(Minus)
+            | SInt(Minus)
+            | Int(Minus) => int_minus
+            | Nat(Times)
+            | SInt(Times)
+            | Int(Times) => int_times
+            | Nat(Power)
+            | SInt(Power)
+            | Int(Power) => int_power
+            | Nat(Divide)
+            | SInt(Divide)
+            | Int(Divide) => int_divide
+            | Nat(LessThan)
+            | SInt(LessThan)
+            | Int(LessThan) => int_less_than
+            | Nat(LessThanOrEqual)
+            | SInt(LessThanOrEqual)
+            | Int(LessThanOrEqual) => int_less_than_equal
+            | Nat(GreaterThan)
+            | SInt(GreaterThan)
+            | Int(GreaterThan) => int_greater_than
+            | Nat(GreaterThanOrEqual)
+            | SInt(GreaterThanOrEqual)
+            | Int(GreaterThanOrEqual) => int_greater_than_equal
+            | Float(Plus) => float_plus
+            | Float(Minus) => float_minus
+            | Float(Times) => float_times
+            | Float(Power) => float_power
+            | Float(Divide) => float_divide
+            | Float(LessThan) => float_less_than
+            | Float(LessThanOrEqual) => float_less_than_equal
+            | Float(GreaterThan) => float_greater_than
+            | Float(GreaterThanOrEqual) => float_greater_than_equal
+            | Float(Equals) => float_equal
+            | Float(NotEquals) => float_not_equal
+            | Bool(And) => bool_and
+            | Bool(Or) => bool_or
+            | String(Concat) => string_concat
+            | Poly(Equals) => poly_equal
+            | Poly(NotEquals) => poly_not_equal
             };
-          leveled(~fallback=basic, lets_ap);
+          let left_id = IdTagged.rep_id(left);
+          let right_id = IdTagged.rep_id(right);
+          get_message(group(~left_id, ~right_id));
+        | Match(scrut, _rules) =>
+          let scrut_id = IdTagged.rep_id(scrut);
+          get_message(CaseExp.case(~scrut_id));
         | Constructor(v, _) =>
-          leveled(
-            ~fallback=basic,
-            LetExp.lets_ctr(
-              ~def_id,
-              ~pat_id,
-              ~name=Constructor.to_string(v),
-              ~body_id,
-            ),
-          )
-        | Label(_)
-        | Invalid(_) => NoDoc // Shouldn't get hit
-        | Parens(_)
-        | Projector(_)
-        | Asc(_) => NoDoc // Shouldn't get hit?
+          get_message(TerminalExp.ctr(Constructor.to_string(v)))
+        | Module(_) => message_single(ModuleExp.single)
+        | ModuleExp(_) => message_single(ModuleKeywordExp.single)
+        | Projector(_, e) => get_message_exp(e.term)
         };
-      | Theorem(pat, thm, body) =>
-        let pat_id = IdTagged.rep_id(pat);
-        let thm_id = IdTagged.rep_id(thm);
-        let body_id = IdTagged.rep_id(body);
-        get_message(TheoremExp.tests(~pat_id, ~thm_id, ~body_id));
-      | ProofObject(exp) =>
-        let typ_id = IdTagged.rep_id(exp);
-        get_message(ProofObjectExp.proof_of_exps(~typ_id));
-      | Forall(pat, typ) =>
-        let pat_id = IdTagged.rep_id(pat);
-        let body_id = IdTagged.rep_id(typ);
-        get_message(ForallExp.forall(~pat_id, ~body_id));
-      | FixF(pat, body, _) =>
-        message_single(
-          FixFExp.single(
-            ~pat_id=IdTagged.rep_id(pat),
-            ~body_id=IdTagged.rep_id(body),
-          ),
-        )
-      | Ap(Reverse, arg, fn) =>
-        message_single(
-          PipelineExp.single(
-            ~arg_id=IdTagged.rep_id(arg),
-            ~fn_id=IdTagged.rep_id(fn),
-          ),
-        )
-      | TypAp(f, typ) =>
-        let f_id = IdTagged.rep_id(f);
-        let typ_id = IdTagged.rep_id(typ);
-        get_message(TypAppExp.typfunaps(~f_id, ~typ_id));
-
-      | Ap(Forward, x, arg) =>
-        let x_id = IdTagged.rep_id(x);
-        let arg_id = IdTagged.rep_id(arg);
-        let basic = group => get_message(group);
-        switch (Exp.ctr_name(x), x.term) {
-        | (Some(v), _) =>
-          basic(
-            AppExp.conaps(~name=Constructor.to_string(v), ~x_id, ~arg_id),
-          )
-        | (None, LivelitName(_)) => basic(AppExp.livelitaps(~x_id, ~arg_id))
-        | (None, _) => basic(AppExp.funaps(~x_id, ~arg_id))
-        };
-      | DeferredAp(x, args) =>
-        let args = List.map(~f=TupleEntry.value, args);
-        let x_id = IdTagged.rep_id(x);
-        let supplied_id = Id.mk();
-        let deferred_id = {
-          let deferral = List.find_exn(args, ~f=Exp.is_deferral);
-          IdTagged.rep_id(deferral);
-        };
-        /* Unlike every other branch, this one hand-builds its color map rather
-           than deriving it from the explanation's links, so it rides along on
-           the decision. Only the code highlighter reads it; the sidebar renders
-           this doc exactly like any other. */
-        let color_map = {
-          let color_fn = List.nth_exn(ColorSteps.child_colors, 0);
-          let color_supplied = List.nth_exn(ColorSteps.child_colors, 1);
-          let color_deferred = List.nth_exn(ColorSteps.child_colors, 2);
-          let add = (mapping, arg: Exp.t) => {
-            let arg_id = IdTagged.rep_id(arg);
-            Haz3lcore.Id.Map.add(
-              arg_id,
-              Exp.is_deferral(arg) ? color_deferred : color_supplied,
-              mapping,
-            );
-          };
-          let mapping = Haz3lcore.Id.Map.singleton(x_id, color_fn);
-          let mapping = List.fold_left(~f=add, ~init=mapping, args);
-          (mapping, List.length(args) + 1);
-        };
-        switch (
-          get_message(AppExp.deferredaps(~x_id, ~supplied_id, ~deferred_id))
-        ) {
-        | Doc(doc) =>
-          Doc({
-            ...doc,
-            color_map: Some(color_map),
-          })
-        | other => other
-        };
-      | If(cond, then_, else_) =>
-        let cond_id = IdTagged.rep_id(cond);
-        let then_id = IdTagged.rep_id(then_);
-        let else_id = IdTagged.rep_id(else_);
-        get_message(IfExp.ifs(~cond_id, ~then_id, ~else_id));
-      | Seq(left, right) =>
-        let exp1_id = IdTagged.rep_id(left);
-        let exp2_id = IdTagged.rep_id(right);
-        get_message(SeqExp.seqs(~exp1_id, ~exp2_id));
-      | Filter(Filter({act: (Step, One), pat}), body) =>
-        message_single(
-          FilterExp.filter_pause(
-            ~p_id=IdTagged.rep_id(pat),
-            ~body_id=IdTagged.rep_id(body),
-          ),
-        )
-      | Filter(Filter({act: (Step, All), pat}), body) =>
-        message_single(
-          FilterExp.filter_debug(
-            ~p_id=IdTagged.rep_id(pat),
-            ~body_id=IdTagged.rep_id(body),
-          ),
-        )
-      | Filter(Filter({act: (Eval, All), pat}), body) =>
-        message_single(
-          FilterExp.filter_eval(
-            ~p_id=IdTagged.rep_id(pat),
-            ~body_id=IdTagged.rep_id(body),
-          ),
-        )
-      | Filter(Filter({act: (Eval, One), pat}), body) =>
-        message_single(
-          FilterExp.filter_hide(
-            ~p_id=IdTagged.rep_id(pat),
-            ~body_id=IdTagged.rep_id(body),
-          ),
-        )
-      | Filter(_) => Prose("Internal expression")
-      | Test(body) =>
-        let body_id = IdTagged.rep_id(body);
-        get_message(TestExp.tests(~body_id));
-      | Parens(term) => get_message_exp(term.term) // No Special message?
-      | HintedTest(body, hint) =>
-        let hint_id = IdTagged.rep_id(hint);
-        let body_id = IdTagged.rep_id(body);
-        get_message(HintedTestExp.tests(~hint_id, ~body_id));
+      get_message_exp(term.term);
+    };
+    let explain_pat = (term: Pat.t): decision => {
+      switch (bypass_parens_pat(term).term) {
+      | EmptyHole => get_message(HolePat.empty_hole)
+      | MultiHole(_) => get_message(HolePat.multi_hole)
+      | Wild => get_message(TerminalPat.wild)
+      | Atom(a) =>
+        switch (S.unified_atom(a)) {
+        | Int(i)
+        | Nat(i) => get_message(TerminalPat.intlit(i))
+        | SInt(i) => get_message(TerminalPat.sintlit(i))
+        | Float(f) => get_message(TerminalPat.floatlit(f))
+        | Bool(b) => get_message(TerminalPat.boollit(b))
+        | String(s) => get_message(TerminalPat.strlit(s))
+        }
+      | Tuple([]) => get_message(TerminalPat.triv)
+      | ListLit(elements) =>
+        if (List.is_empty(elements)) {
+          get_message(ListPat.listnil);
+        } else {
+          get_message(ListPat.listlit(~n=List.length(elements)));
+        }
       | Cons(hd, tl) =>
         let hd_id = IdTagged.rep_id(hd);
         let tl_id = IdTagged.rep_id(tl);
-        get_message(ListExp.listcons(~hd_id, ~tl_id));
-      | TupleExtension(x, y) =>
-        let x_id = IdTagged.rep_id(x);
-        let y_id = IdTagged.rep_id(y);
-        get_message(TupleExp.tuple_extensions(~x_id, ~y_id));
-      | ListConcat(xs, ys) =>
-        let xs_id = IdTagged.rep_id(xs);
-        let ys_id = IdTagged.rep_id(ys);
-        get_message(ListExp.listconcats(~xs_id, ~ys_id));
-      | UnOp(op, exp) =>
-        switch (op) {
-        | Bool(Not) =>
-          let exp_id = IdTagged.rep_id(exp);
-          get_message(OpExp.bool_un_not(~exp_id));
-        | Float(Minus) // TODO[Matt]: finish
-        | SInt(Minus)
-        | Nat(Minus)
-        | Int(Minus) =>
-          let exp_id = IdTagged.rep_id(exp);
-          get_message(OpExp.int_un_minus(~exp_id));
-        }
-      | BinOp(op, left, right) =>
-        open OpExp;
-        let group =
-          switch (op) {
-          | Nat(Plus)
-          | SInt(Plus)
-          | Int(Plus) => int_plus
-          | Nat(Minus)
-          | SInt(Minus)
-          | Int(Minus) => int_minus
-          | Nat(Times)
-          | SInt(Times)
-          | Int(Times) => int_times
-          | Nat(Power)
-          | SInt(Power)
-          | Int(Power) => int_power
-          | Nat(Divide)
-          | SInt(Divide)
-          | Int(Divide) => int_divide
-          | Nat(LessThan)
-          | SInt(LessThan)
-          | Int(LessThan) => int_less_than
-          | Nat(LessThanOrEqual)
-          | SInt(LessThanOrEqual)
-          | Int(LessThanOrEqual) => int_less_than_equal
-          | Nat(GreaterThan)
-          | SInt(GreaterThan)
-          | Int(GreaterThan) => int_greater_than
-          | Nat(GreaterThanOrEqual)
-          | SInt(GreaterThanOrEqual)
-          | Int(GreaterThanOrEqual) => int_greater_than_equal
-          | Float(Plus) => float_plus
-          | Float(Minus) => float_minus
-          | Float(Times) => float_times
-          | Float(Power) => float_power
-          | Float(Divide) => float_divide
-          | Float(LessThan) => float_less_than
-          | Float(LessThanOrEqual) => float_less_than_equal
-          | Float(GreaterThan) => float_greater_than
-          | Float(GreaterThanOrEqual) => float_greater_than_equal
-          | Float(Equals) => float_equal
-          | Float(NotEquals) => float_not_equal
-          | Bool(And) => bool_and
-          | Bool(Or) => bool_or
-          | String(Concat) => string_concat
-          | Poly(Equals) => poly_equal
-          | Poly(NotEquals) => poly_not_equal
-          };
-        let left_id = IdTagged.rep_id(left);
-        let right_id = IdTagged.rep_id(right);
-        get_message(group(~left_id, ~right_id));
-      | Match(scrut, _rules) =>
-        let scrut_id = IdTagged.rep_id(scrut);
-        get_message(CaseExp.case(~scrut_id));
-      | Constructor(v, _) =>
-        get_message(TerminalExp.ctr(Constructor.to_string(v)))
-      | Module(_) => message_single(ModuleExp.single)
-      | ModuleExp(_) => message_single(ModuleKeywordExp.single)
-      | Projector(_, e) => get_message_exp(e.term)
-      };
-    get_message_exp(term.term);
-  };
-  let explain_pat = (term: Pat.t): decision => {
-    switch (bypass_parens_pat(term).term) {
-    | EmptyHole => get_message(HolePat.empty_hole)
-    | MultiHole(_) => get_message(HolePat.multi_hole)
-    | Wild => get_message(TerminalPat.wild)
-    | Atom(Int(i) | Nat(i)) => get_message(TerminalPat.intlit(i))
-    | Atom(SInt(i)) => get_message(TerminalPat.sintlit(i))
-    | Atom(Float(f)) => get_message(TerminalPat.floatlit(f))
-    | Atom(Bool(b)) => get_message(TerminalPat.boollit(b))
-    | Atom(String(s)) => get_message(TerminalPat.strlit(s))
-    | Tuple([]) => get_message(TerminalPat.triv)
-    | ListLit(elements) =>
-      if (List.is_empty(elements)) {
-        get_message(ListPat.listnil);
-      } else {
-        get_message(ListPat.listlit(~n=List.length(elements)));
-      }
-    | Cons(hd, tl) =>
-      let hd_id = IdTagged.rep_id(hd);
-      let tl_id = IdTagged.rep_id(tl);
-      let basic = doc =>
-        get_message(
-          ~colorings=ListPat.cons_base_pat_coloring_ids(~hd_id, ~tl_id),
-          ~explanation=ListPat.cons_base_pat_explanation(~hd_id, ~tl_id),
-          doc,
-        );
-      switch (tl.term) {
-      | Cons(hd2, tl2) =>
-        let hd2_id = IdTagged.rep_id(hd2);
-        let tl2_id = IdTagged.rep_id(tl2);
-        leveled(
-          ~fallback=basic,
-          ListPat.cons2(~fst_id=hd_id, ~snd_id=hd2_id, ~tl_id=tl2_id, ~hd_id),
-        );
-      | _ => basic(ListPat.cons(~hd_id, ~tl_id))
-      };
-    | Var(v) => get_message(TerminalPat.var(Var.to_string(v)))
-    | Label(name) =>
-      get_message(LabelTerm.labels(LabelName.to_string(name)))
-    | Tuple(entries) =>
-      switch (indicated_labeled_entry(~indicated, entries)) {
-      /* the cursor is on this labeled entry's `=` */
-      | Some((l, p)) =>
-        get_message(
-          TupLabelPat.labeled_pats(
-            ~label_id=IdTagged.rep_id(l),
-            ~pat_id=IdTagged.rep_id(p),
-          ),
-        )
-      | None =>
-        let elements = List.map(~f=TupleEntry.value, entries);
-        let n = List.length(elements);
-        let basic = group =>
+        let basic = doc =>
           get_message(
-            ~explanation=TuplePat.tuple_pat_explanation(~n),
-            group,
+            ~colorings=ListPat.cons_base_pat_coloring_ids(~hd_id, ~tl_id),
+            ~explanation=ListPat.cons_base_pat_explanation(~hd_id, ~tl_id),
+            doc,
           );
-        switch (n) {
-        | 2 =>
-          let elem1_id = nth_rep_id(elements, 0);
-          let elem2_id = nth_rep_id(elements, 1);
+        switch (tl.term) {
+        | Cons(hd2, tl2) =>
+          let hd2_id = IdTagged.rep_id(hd2);
+          let tl2_id = IdTagged.rep_id(tl2);
           leveled(
             ~fallback=basic,
-            TuplePat.tuple2(~elem1_id, ~elem2_id, ~n),
+            ListPat.cons2(
+              ~fst_id=hd_id,
+              ~snd_id=hd2_id,
+              ~tl_id=tl2_id,
+              ~hd_id,
+            ),
           );
-        | 3 =>
-          let elem1_id = nth_rep_id(elements, 0);
-          let elem2_id = nth_rep_id(elements, 1);
-          let elem3_id = nth_rep_id(elements, 2);
-          leveled(
-            ~fallback=basic,
-            TuplePat.tuple3(~elem1_id, ~elem2_id, ~elem3_id, ~n),
-          );
-        | _ => basic(TuplePat.tuple(~n))
+        | _ => basic(ListPat.cons(~hd_id, ~tl_id))
         };
-      }
-    | Ap(x, arg) =>
-      let x_id = IdTagged.rep_id(x);
-      let arg_id = IdTagged.rep_id(arg);
-      switch (Pat.ctr_name(x), curried_spine(bypass_parens_pat(term))) {
-      | (Some(_), _) => get_message(AppPat.conaps(~x_id, ~arg_id))
-      | (None, Some((head, args))) =>
-        get_message(
-          AppPat.curried_funaps(
-            ~x_id=IdTagged.rep_id(head),
-            ~arg_ids=List.map(args, ~f=IdTagged.rep_id),
-          ),
-        )
-      | (None, None) => get_message(AppPat.funaps(~x_id, ~arg_id))
+      | Var(v) => get_message(TerminalPat.var(Var.to_string(v)))
+      | Label(name) =>
+        get_message(LabelTerm.labels(LabelName.to_string(name)))
+      | Tuple(entries) =>
+        switch (indicated_labeled_entry(~indicated, entries)) {
+        /* the cursor is on this labeled entry's `=` */
+        | Some((l, p)) =>
+          get_message(
+            TupLabelPat.labeled_pats(
+              ~label_id=IdTagged.rep_id(l),
+              ~pat_id=IdTagged.rep_id(p),
+            ),
+          )
+        | None =>
+          let elements = List.map(~f=TupleEntry.value, entries);
+          let n = List.length(elements);
+          let basic = group =>
+            get_message(
+              ~explanation=TuplePat.tuple_pat_explanation(~n),
+              group,
+            );
+          switch (n) {
+          | 2 =>
+            let elem1_id = nth_rep_id(elements, 0);
+            let elem2_id = nth_rep_id(elements, 1);
+            leveled(
+              ~fallback=basic,
+              TuplePat.tuple2(~elem1_id, ~elem2_id, ~n),
+            );
+          | 3 =>
+            let elem1_id = nth_rep_id(elements, 0);
+            let elem2_id = nth_rep_id(elements, 1);
+            let elem3_id = nth_rep_id(elements, 2);
+            leveled(
+              ~fallback=basic,
+              TuplePat.tuple3(~elem1_id, ~elem2_id, ~elem3_id, ~n),
+            );
+          | _ => basic(TuplePat.tuple(~n))
+          };
+        }
+      | Ap(x, arg) =>
+        let x_id = IdTagged.rep_id(x);
+        let arg_id = IdTagged.rep_id(arg);
+        switch (Pat.ctr_name(x), curried_spine(bypass_parens_pat(term))) {
+        | (Some(_), _) => get_message(AppPat.conaps(~x_id, ~arg_id))
+        | (None, Some((head, args))) =>
+          get_message(
+            AppPat.curried_funaps(
+              ~x_id=IdTagged.rep_id(head),
+              ~arg_ids=List.map(args, ~f=IdTagged.rep_id),
+            ),
+          )
+        | (None, None) => get_message(AppPat.funaps(~x_id, ~arg_id))
+        };
+      | Constructor(con, _) =>
+        get_message(TerminalPat.ctr(Constructor.to_string(con)))
+      | Asc(pat, typ) =>
+        let pat_id = IdTagged.rep_id(pat);
+        let typ_id = P.ty_id(typ);
+        get_message(TypAnnPat.typann(~pat_id, ~typ_id));
+      | Invalid(_) => Prose("Not a valid pattern")
+      | Parens(_)
+      | Projector(_) =>
+        // Shouldn't be hit?
+        NoDoc
       };
-    | Constructor(con, _) =>
-      get_message(TerminalPat.ctr(Constructor.to_string(con)))
-    | Asc(pat, typ) =>
-      let pat_id = IdTagged.rep_id(pat);
-      let typ_id = IdTagged.rep_id(typ);
-      get_message(TypAnnPat.typann(~pat_id, ~typ_id));
-    | Invalid(_) => Prose("Not a valid pattern")
-    | Parens(_)
-    | Projector(_) =>
-      // Shouldn't be hit?
-      NoDoc
     };
   };
+  module ExplainWritten =
+    Explain(
+      Stage.Syntax,
+      {
+        let ty_id = IdTagged.rep_id;
+      },
+    );
+  module ExplainInternal =
+    Explain(
+      Stage.Unified,
+      {
+        let ty_id = IdTagged.rep_id;
+      },
+    );
 
   let decide_written = (info: option(Statics.Info.t)): decision =>
     switch (info) {
@@ -1604,7 +1677,7 @@ let decide =
       }
     | Some(InfoMPat(_)) => Prose("Module name")
     | Some(InfoLabel({user_term, cls, _})) =>
-      switch (SyntaxTerm.Label.inject(user_term).term) {
+      switch (user_term.term) {
       | Label(name) =>
         get_message(LabelTerm.labels(LabelName.to_string(name)))
       | Invalid(_)
@@ -1619,15 +1692,12 @@ let decide =
     | Some(InfoExp({cls: Mod(ModuleMod), _})) =>
       message_single(ModuleKeywordDecl.single)
     | Some(InfoExp({cls: Mod(_), _})) => Prose("Module item")
-    | Some(InfoExp({user_term, _})) =>
-      explain_exp(SyntaxTerm.Exp.inject(user_term))
-    | Some(InfoPat({user_term, _})) =>
-      explain_pat(SyntaxTerm.Pat.inject(user_term))
+    | Some(InfoExp({user_term, _})) => ExplainWritten.explain_exp(user_term)
+    | Some(InfoPat({user_term, _})) => ExplainWritten.explain_pat(user_term)
     | Some(InfoTyp({user_term, _} as typ_info)) =>
-      let term = SyntaxTerm.Typ.inject(user_term);
-      let typ = bypass_parens_typ(term);
+      let typ = Written.bypass_parens_typ(user_term);
       switch (typ.term) {
-      | _ when Ty.is_void(Typ.compute(typ_info.ctx, typ)) =>
+      | _ when Ty.is_void(SyntaxTerm.Typ.compute(typ_info.ctx, typ)) =>
         get_message(TerminalTyp.void)
       | Unknown(SynSwitch)
       | Unknown(Internal)
@@ -1680,7 +1750,7 @@ let decide =
       | Label(name) =>
         get_message(LabelTerm.labels(LabelName.to_string(name)))
       | Prod(entries) =>
-        switch (indicated_labeled_entry(~indicated, entries)) {
+        switch (Written.indicated_labeled_entry(~indicated, entries)) {
         /* the cursor is on this labeled entry's `=` */
         | Some((l, t)) =>
           get_message(
@@ -1690,7 +1760,7 @@ let decide =
             ),
           )
         | None =>
-          let elements = List.map(~f=TupleEntry.value, entries);
+          let elements = List.map(~f=SyntaxTerm.TupleEntry.value, entries);
           let n = List.length(elements);
           let basic = group =>
             get_message(
@@ -1761,7 +1831,7 @@ let decide =
         )
       };
     | Some(InfoTPat(info)) =>
-      switch (SyntaxTerm.TPat.inject(info.user_term).term) {
+      switch (info.user_term.term) {
       | Invalid(_) => Prose("Type names must begin with a capital letter")
       | EmptyHole => get_message(HoleTPat.empty_hole_tpats)
       | MultiHole(_) => get_message(HoleTPat.multi_hole_tpats)
@@ -1787,8 +1857,8 @@ let decide =
     | None => NoDoc
     };
   switch (info) {
-  | Some(Internal({term: Exp(d), _})) => explain_exp(d)
-  | Some(Internal({term: Pat(p), _})) => explain_pat(p)
+  | Some(Internal({term: Exp(d), _})) => ExplainInternal.explain_exp(d)
+  | Some(Internal({term: Pat(p), _})) => ExplainInternal.explain_pat(p)
   | Some(Written(info)) => decide_written(Some(info))
   | None => decide_written(None)
   };
