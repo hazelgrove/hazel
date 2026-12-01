@@ -1,14 +1,7 @@
 open Haz3lcore;
 open Language;
-/* What is known of the term at the cursor. A term a user wrote has statics'
-   info; an evaluated term, in an editor showing a result or a step, has its
-   type from InternalTyping. */
-type term_info =
-  | Written(Info.t)
-  | Internal(InternalTyping.info);
-
 type cursor('update) = {
-  info: option(term_info),
+  info: option(TermInfo.t),
   /* Used only by the bottom inspector; ordinary indication still supplies
      context, navigation, explanations, and sidebars. Lazy when quiver is off. */
   implied_hole: Lazy.t(option(Info.t)),
@@ -70,17 +63,13 @@ let (let+) = (cursor, f) => map(f, cursor);
 /* The info at the cursor of an editor showing an evaluated term, from its
    type assignment */
 let internal_info =
-    (typing: InternalTyping.t, z: Zipper.t): option(term_info) =>
+    (typing: InternalTyping.t, z: Zipper.t): option(TermInfo.t) =>
   Indicated.for_decoration(z)
   |> Option.bind(~f=({piece, _}: Indicated.piece) =>
        Id.Map.find_opt(Piece.id(piece), typing)
      )
-  |> Option.map(~f=info => Internal(info));
+  |> Option.map(~f=info => TermInfo.Internal(info));
 
 /* Statics' info at the cursor: none for an evaluated term */
 let written_info = (cursor: cursor('update)): option(Info.t) =>
-  switch (cursor.info) {
-  | Some(Written(info)) => Some(info)
-  | Some(Internal(_))
-  | None => None
-  };
+  Option.bind(cursor.info, ~f=TermInfo.written);

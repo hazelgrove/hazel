@@ -38,6 +38,7 @@ let exp_show =
     {
       editor,
       statics,
+      internal: None,
       dynamics: Dynamics.Map.empty,
       context_menu: None,
     },
@@ -72,6 +73,7 @@ let test_show =
       {
         editor,
         statics: CachedStatics.empty,
+        internal: None,
         dynamics: Dynamics.Map.empty,
         context_menu: None,
       },

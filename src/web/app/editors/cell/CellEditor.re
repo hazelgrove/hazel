@@ -17,6 +17,7 @@ module Model = {
     editor: {
       editor,
       statics: CachedStatics.empty,
+      internal: None,
       dynamics: Language.Dynamics.Map.empty,
       context_menu: None,
     },

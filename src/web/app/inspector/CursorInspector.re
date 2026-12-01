@@ -1156,8 +1156,7 @@ let projector_error_inspector =
   );
 
 let info_for_view =
-    (~quiver: bool, cursor: Cursor.cursor('action))
-    : option(Cursor.term_info) =>
+    (~quiver: bool, cursor: Cursor.cursor('action)): option(TermInfo.t) =>
   switch (
     quiver && !cursor.editor_read_only
       ? Lazy.force(cursor.implied_hole) : None

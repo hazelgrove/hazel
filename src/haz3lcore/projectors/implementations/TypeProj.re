@@ -178,7 +178,9 @@ module M: Projector = {
 
   let update = (model, info, a: action) => {
     let has_expected =
-      Option.bind(info.statics, ~f=expected_ty) |> Option.is_some;
+      Option.bind(info.term_info, ~f=TermInfo.written)
+      |> Option.bind(~f=expected_ty)
+      |> Option.is_some;
     switch (a, model) {
     | (ToggleDisplay, Expected) => if (has_expected) {Self} else {Dynamic}
     | (ToggleDisplay, Self) => Dynamic
@@ -201,9 +203,20 @@ module M: Projector = {
               Attr.classes(["offside"]),
               Attr.on_double_click(_ => local(ToggleDisplay)),
             ],
-            switch (info.statics) {
+            switch (info.term_info) {
             | None => [unavailable_view()]
-            | Some(statics) =>
+            /* An evaluated term has one type, read off it, and no
+               expectation to compare it to */
+            | Some(Internal({ty, _})) => [
+                mode_view("⇒", "Type of the evaluated term"),
+                typ_view(
+                  OfTyp(ty),
+                  info.utility,
+                  view_seg,
+                  ~ctx=Builtins.ctx_init(None),
+                ),
+              ]
+            | Some(Written(statics)) =>
               let {glyph, description, content} =
                 reading(~samples=samples_of(info), model, statics);
               [

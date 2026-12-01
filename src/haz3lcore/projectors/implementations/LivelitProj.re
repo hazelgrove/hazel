@@ -9,16 +9,32 @@ module M: Projector = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type action = unit;
 
-  let get_model = (info: info) =>
-    switch (info.statics) {
+  /* The livelit applied, its model, and the scope its name is in. An
+     evaluated term has no statics; its livelits are the builtin ones. */
+  let applied = (info: info) =>
+    switch (info.term_info) {
     | Some(
-        InfoExp({
-          user_term:
-            {term: Ap(_dir, {term: LivelitName(llname), _}, model), _},
+        Written(
+          InfoExp({
+            user_term:
+              {term: Ap(_dir, {term: LivelitName(llname), _}, model), _},
+            ctx,
+            _,
+          }),
+        ),
+      ) =>
+      Some((llname, model, ctx))
+    | Some(
+        Internal({
+          term:
+            Exp({
+              term: Ap(_dir, {term: LivelitName(llname), _}, model),
+              _,
+            }),
           _,
         }),
       ) =>
-      Some((llname, model))
+      Some((llname, model, Builtins.ctx_init(None)))
     | _ => None
     };
 
@@ -34,16 +50,16 @@ module M: Projector = {
     };
 
   let placeholder = (_model, info) => {
-    switch (get_model(info), info.statics) {
-    | (Some((llname, _)), Some(InfoExp(exp))) =>
+    switch (applied(info)) {
+    | Some((llname, _, ctx)) =>
       /* Get the livelit size */
-      switch (Ctx.lookup_livelit(exp.ctx, llname)) {
+      switch (Ctx.lookup_livelit(ctx, llname)) {
       | Some(ll) => ll.size
       | None =>
         /* Default size */
         ProjectorCore.Shape.inline(32)
       }
-    | _ =>
+    | None =>
       /* Default size */
       ProjectorCore.Shape.inline(32)
     };
@@ -81,15 +97,9 @@ module M: Projector = {
   let error = (_, _): option(ProjectorBase.error) => None;
 
   let view = ({info, parent, _}: View.args(model, action)) => {
-    let ctx =
-      switch (info.statics) {
-      | Some(InfoExp(exp)) => exp.ctx
-      | _ => Ctx.empty
-      };
-
     let node =
-      switch (get_model(info)) {
-      | Some((ll_name, model)) =>
+      switch (applied(info)) {
+      | Some((ll_name, model, ctx)) =>
         let ll = Ctx.lookup_livelit(ctx, ll_name);
 
         switch (ll) {

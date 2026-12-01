@@ -45,7 +45,7 @@ let mk_data =
       ~refractors: Zipper.Refractor.Map.t,
       ~syntax: CachedSyntax.t,
       ~indicated: option(Indicated.piece),
-      ~statics: Language.Statics.Map.t,
+      ~term_infos: Language.TermInfo.Map.t,
       ~dynamics: Language.Dynamics.Map.t,
       ~sample_focus: Language.Sample.Focus.t,
       ~editor_active: bool,
@@ -84,7 +84,7 @@ let mk_data =
          ProjectorInfo.mk_info(
            p,
            ~sample_focus,
-           ~statics,
+           ~term_infos,
            ~dynamics,
            ~elaborated=None,
          );
@@ -108,7 +108,7 @@ let mk_data =
              ~info,
              ~id,
            ),
-         statics_map: statics,
+         term_infos,
          dynamics_map: dynamics,
          sample_focus,
          elaborated: None,

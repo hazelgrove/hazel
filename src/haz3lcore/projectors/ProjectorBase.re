@@ -89,10 +89,11 @@ type info = {
    * is a single piece representing a complete term, but
    * this may be relaxed in the future. */
   syntax: Base.segment,
-  /* Static information about the syntax including type
-   * information. Statics may be disabled by the user;
-   * this case (None) must be handled by projector authors */
-  statics: option(Language.Statics.Info.t),
+  /* What is known of the syntax, including its type: statics' info for
+   * written syntax, InternalTyping's for an evaluated term shown in a result
+   * or a step. Statics may be disabled by the user; this case (None) must be
+   * handled by projector authors */
+  term_info: option(Language.TermInfo.t),
   /* Dynamic information about the syntax including
    * live values of the syntax. Dynamics may be
    * disabled by the user; this case (None) must be

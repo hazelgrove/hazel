@@ -37,7 +37,7 @@ type t = {
   /* Inputs last used to compute shape_map/projector_errors/measured.
    * Kept so `calculate` can detect when statics changed and refresh
    * shapes automatically — callers don't need to plumb that signal. */
-  shape_info_map: Language.Statics.Map.t,
+  shape_term_infos: Language.TermInfo.Map.t,
   shape_dyn_map: Language.Dynamics.Map.t,
   shape_elaborated: option(Language.Exp.t),
 };
@@ -68,7 +68,7 @@ let mk_refractor_rows =
     (
       z: Zipper.t,
       term_data: TermData.t,
-      info_map,
+      term_infos,
       dyn_map,
       ~elaborated: option(Language.Exp.t),
     )
@@ -87,7 +87,7 @@ let mk_refractor_rows =
         ProjectorInfo.mk_info(
           p,
           ~sample_focus=z.refractors.sample_focus,
-          ~statics=info_map,
+          ~term_infos,
           ~dynamics=dyn_map,
           ~elaborated,
         );
@@ -105,7 +105,7 @@ let mk_refractor_rows =
   );
 };
 
-let mk = (~info_map, ~dyn_map, ~elaborated=None, z): t => {
+let mk = (~term_infos, ~dyn_map, ~elaborated=None, z): t => {
   let segment = Zipper.unselect_and_zip(z);
   let MakeTerm.{term: _, terms, projectors, projector_list, term_data} =
     MakeTerm.go(segment);
@@ -113,12 +113,12 @@ let mk = (~info_map, ~dyn_map, ~elaborated=None, z): t => {
     ProjectorInfo.ShapeMapSemantics.mk(
       projectors,
       z.refractors,
-      info_map,
+      term_infos,
       dyn_map,
       ~elaborated,
     );
   let refractor_rows =
-    mk_refractor_rows(z, term_data, info_map, dyn_map, ~elaborated);
+    mk_refractor_rows(z, term_data, term_infos, dyn_map, ~elaborated);
   let measured =
     Measured.of_segment(segment, projector_shapes, refractor_rows);
   {
@@ -136,14 +136,14 @@ let mk = (~info_map, ~dyn_map, ~elaborated=None, z): t => {
     cached_ephemerals: z.refractors.multis.ephemerals,
     projector_errors,
     missing_shards: Segment.global_missing_shards(segment),
-    shape_info_map: info_map,
+    shape_term_infos: term_infos,
     shape_dyn_map: dyn_map,
     shape_elaborated: elaborated,
   };
 };
 
 let init = (z: Zipper.t) =>
-  mk(z, ~info_map=Id.Map.empty, ~dyn_map=Id.Map.empty);
+  mk(z, ~term_infos=Language.TermInfo.Map.empty, ~dyn_map=Id.Map.empty);
 
 let mark_old: t => t =
   old => {
@@ -154,17 +154,17 @@ let mark_old: t => t =
 /* statics or refractor model changed but the segment didn't: reuse
  * segment/term_data, recompute only the shape-derived fields. */
 let refresh_shapes =
-    (z: Zipper.t, info_map, dyn_map, ~elaborated=None, old: t) => {
+    (z: Zipper.t, term_infos, dyn_map, ~elaborated=None, old: t) => {
   let (shape_map, projector_errors) =
     ProjectorInfo.ShapeMapSemantics.mk(
       old.projectors,
       z.refractors,
-      info_map,
+      term_infos,
       dyn_map,
       ~elaborated,
     );
   let refractor_rows =
-    mk_refractor_rows(z, old.term_data, info_map, dyn_map, ~elaborated);
+    mk_refractor_rows(z, old.term_data, term_infos, dyn_map, ~elaborated);
   let refractor_rows =
     Id.Map.equal((==), refractor_rows, old.refractor_rows)
       ? old.refractor_rows : refractor_rows;
@@ -177,7 +177,7 @@ let refresh_shapes =
     measured,
     cached_manuals: z.refractors.manuals,
     cached_ephemerals: z.refractors.multis.ephemerals,
-    shape_info_map: info_map,
+    shape_term_infos: term_infos,
     shape_dyn_map: dyn_map,
     shape_elaborated: elaborated,
   };
@@ -193,17 +193,17 @@ let elaborated_phys_eq =
   | _ => false
   };
 
-let calculate = (z: Zipper.t, info_map, dyn_map, ~elaborated=None, old: t) => {
+let calculate = (z: Zipper.t, term_infos, dyn_map, ~elaborated=None, old: t) => {
   let refractor_inputs_changed =
     !phys_equal(z.refractors.manuals, old.cached_manuals)
     || !phys_equal(z.refractors.multis.ephemerals, old.cached_ephemerals);
   if (old.old) {
-    mk(z, ~info_map, ~dyn_map, ~elaborated);
-  } else if (!phys_equal(info_map, old.shape_info_map)
+    mk(z, ~term_infos, ~dyn_map, ~elaborated);
+  } else if (!Language.TermInfo.Map.same(term_infos, old.shape_term_infos)
              || !phys_equal(dyn_map, old.shape_dyn_map)
              || !elaborated_phys_eq(elaborated, old.shape_elaborated)
              || refractor_inputs_changed) {
-    refresh_shapes(z, info_map, dyn_map, ~elaborated, old);
+    refresh_shapes(z, term_infos, dyn_map, ~elaborated, old);
   } else {
     let selection_ids = Selection.selection_ids(z.selection);
     List.equal(Id.equal, selection_ids, old.selection_ids)

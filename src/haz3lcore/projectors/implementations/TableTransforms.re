@@ -56,13 +56,17 @@ let strip_parens =
     }
   );
 
-let get_type_from_info = (info: info): option(Ty.t) =>
-  switch (info.statics) {
-  | Some(InfoExp({ty, ctx, _})) =>
+let get_type_from_info = (info: info): option(Ty.t) => {
+  let known = (ctx, ty) => {
     let ty = Ty.normalize(ctx, ty);
     Ty.contains_unknown(ty) ? None : Some(ty);
+  };
+  switch (info.term_info) {
+  | Some(Written(InfoExp({ty, ctx, _}))) => known(ctx, ty)
+  | Some(Internal({ty, _})) => known(Builtins.ctx_init(None), ty)
   | _ => None
   };
+};
 
 /* The type of a sampled value, which is an evaluated term */
 let get_dynamic_type = (exp: Exp.t): Ty.t =>

@@ -610,7 +610,7 @@ let type_utility_tests = {
 let mk_info = (elaborated: option(Exp.t)): ProjectorBase.info => {
   id: Id.invalid,
   syntax: [],
-  statics: None,
+  term_info: None,
   dynamics: None,
   elaborated,
   utility: ProjectorInfo.utility,

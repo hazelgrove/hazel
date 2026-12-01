@@ -16,7 +16,6 @@ module Model = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type shown = {
     value: Exp.t,
-    typing: InternalTyping.t,
     editor: CodeSelectable.Model.t,
   };
 
@@ -462,7 +461,6 @@ module Update = {
               Some(
                 Model.{
                   value: exp,
-                  typing: InternalTyping.mk(Builtins.ctx_init(None), exp),
                   editor:
                     exp
                     |> CodeSelectable.Model.mk_from_exp(~settings, ~root=Exp),
@@ -484,6 +482,11 @@ module Update = {
                    CodeSelectable.Update.calculate_internal(
                      ~settings=settings |> Calc.get_value,
                      ~is_edited=is_edited || result_changed,
+                     ~typing=
+                       InternalTyping.mk(
+                         Builtins.ctx_init(None),
+                         shown.value,
+                       ),
                      shown.editor,
                    ),
                }
@@ -552,20 +555,12 @@ module Selection = {
       (~inject, ~selection: t, mr: Model.t): cursor(Update.t) =>
     switch (selection, mr.display) {
     | (Evaluation(selection), Evaluation(Calculated(Some(shown)))) =>
-      let ci =
+      let+ ci =
         CodeSelectable.Selection.get_cursor_info(
           ~inject=x => inject(Update.EvalEditorAction(x)),
           ~selection,
           shown.editor,
         );
-      let+ ci = {
-        ...ci,
-        info:
-          Cursor.internal_info(
-            shown.typing,
-            shown.editor.editor.state.zipper,
-          ),
-      };
       Update.EvalEditorAction(ci);
     | (Stepper(focus), Stepper(s)) =>
       let+ ci =

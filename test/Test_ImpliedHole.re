@@ -213,7 +213,7 @@ let tests = [
           let statics = checked(z);
           let normal =
             Indicated.ci_of(z, statics.info_map)
-            |> Option.map(~f=info => Cursor.Written(info));
+            |> Option.map(~f=info => Language.TermInfo.Written(info));
           let cursor: Cursor.cursor(unit) = {
             ...Cursor.empty,
             info: normal,
@@ -229,7 +229,7 @@ let tests = [
             |> Option.bind(
                  ~f=
                    fun
-                   | Cursor.Written(info) => Some(info)
+                   | Language.TermInfo.Written(info) => Some(info)
                    | Internal(_) => None,
                )
             |> expected_type,

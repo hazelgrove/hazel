@@ -391,6 +391,7 @@ module Update = {
                 editor: {
                   editor,
                   statics: cell.editor.statics,
+                  internal: None,
                   dynamics: cell.editor.dynamics,
                   context_menu: cell.editor.context_menu,
                 },

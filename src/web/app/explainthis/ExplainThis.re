@@ -1842,6 +1842,7 @@ let view_doc =
         {
           editor,
           statics: CachedStatics.empty,
+          internal: None,
           dynamics: Dynamics.Map.empty,
           context_menu: None,
         },

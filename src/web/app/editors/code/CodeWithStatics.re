@@ -1,3 +1,4 @@
+open Util;
 open Util.WebUtil;
 open Haz3lcore;
 open Poly;
@@ -21,6 +22,10 @@ module Model = {
     editor: Editor.t,
     context_menu: context_menu_state,
     statics: CachedStatics.t,
+    /* For an editor showing an evaluated term (a result or a step): its
+       type assignment. Statics reads only what users write, so such an
+       editor's statics is empty. */
+    internal: option(Language.InternalTyping.t),
     dynamics: Language.Dynamics.Map.t,
   };
 
@@ -35,9 +40,17 @@ module Model = {
       ) => {
     editor,
     statics,
+    internal: None,
     dynamics,
     context_menu: None,
   };
+
+  /* The infos the editor's terms have, by id */
+  let term_infos = (model: t): Language.TermInfo.Map.t =>
+    switch (model.internal) {
+    | Some(typing) => Internal(typing)
+    | None => Statics(model.statics.info_map)
+    };
 
   let mk_from_exp =
       (
@@ -59,8 +72,13 @@ module Model = {
 
   let get_cursor_info = (model: t): Cursor.cursor(Action.t) => {
     info:
-      Indicated.ci_of(model.editor.state.zipper, model.statics.info_map)
-      |> Option.map(~f=info => Cursor.Written(info)),
+      switch (model.internal) {
+      | Some(typing) =>
+        Cursor.internal_info(typing, model.editor.state.zipper)
+      | None =>
+        Indicated.ci_of(model.editor.state.zipper, model.statics.info_map)
+        |> Option.map(~f=info => Language.TermInfo.Written(info))
+      },
     implied_hole: Lazy.from_val(None),
     indicated_piece:
       Indicated.for_decoration(model.editor.state.zipper)
@@ -249,21 +267,24 @@ module Update = {
     {
       editor,
       statics,
+      internal: None,
       dynamics,
       context_menu,
     };
   };
 
-  /* An editor showing an evaluated term. Statics reads what a user writes,
-     so none is computed; the term's types come from InternalTyping
-     (Cursor.internal_info). */
-  let calculate_internal = (~settings, ~is_edited, model: Model.t): Model.t => {
+  /* An editor showing an evaluated term, typed by [typing]. Statics reads
+     what a user writes, so none is computed. */
+  let calculate_internal =
+      (~settings, ~is_edited, ~typing, model: Model.t): Model.t => {
     ...model,
+    internal: Some(typing),
     editor:
       Editor.Update.calculate(
         ~settings,
         ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
         ~is_edited,
+        ~internal=typing,
         model.statics,
         model.dynamics,
         model.editor,

@@ -125,7 +125,7 @@ module Update = {
              to click or move down to dismiss a completion.*/
           CachedSyntax.calculate(
             state.zipper,
-            old_statics.info_map,
+            Statics(old_statics.info_map),
             old_dynamics,
             ~elaborated=Some(old_statics.elaborated),
             syntax,
@@ -189,11 +189,18 @@ module Update = {
         ~settings: Language.CoreSettings.t,
         ~autoprobe_mode: AutoProbe.t,
         ~is_edited,
+        /* For an editor showing an evaluated term, which has no statics */
+        ~internal: option(InternalTyping.t)=?,
         statics: CachedStatics.t,
         new_dynamics: Dynamics.Map.t,
         {syntax, state, root}: Model.t,
       )
       : Model.t => {
+    let term_infos: TermInfo.Map.t =
+      switch (internal) {
+      | Some(typing) => Internal(typing)
+      | None => Statics(statics.info_map)
+      };
     /* 1. Recalculate the autocomplete buffer if necessary.
      * Uses ci_for_completion (which prefers the left-neighbor tile,
      * falling back to ci_of) so that the automatic post-edit buffer
@@ -218,7 +225,7 @@ module Update = {
       PerfTimer.time("editor-syntax", () =>
         CachedSyntax.calculate(
           zipper,
-          statics.info_map,
+          term_infos,
           new_dynamics,
           ~elaborated=Some(statics.elaborated),
           syntax,

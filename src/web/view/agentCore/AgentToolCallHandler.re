@@ -157,6 +157,7 @@ let update =
         CodeWithStatics.Model.{
           editor: updated_editor,
           statics: editor.statics,
+          internal: None,
           dynamics: editor.dynamics,
           context_menu: editor.context_menu,
         },

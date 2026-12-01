@@ -65,14 +65,14 @@ let mk_info =
     (
       p: Piece.projector,
       ~sample_focus: Sample.Focus.t,
-      ~statics: Statics.Map.t,
+      ~term_infos: TermInfo.Map.t,
       ~dynamics: Dynamics.Map.t,
       ~elaborated: option(Exp.t),
     )
     : ProjectorBase.info => {
   id: p.id,
   syntax: Piece.unparenthesize(p.syntax),
-  statics: Statics.Map.lookup(p.id, statics),
+  term_info: TermInfo.Map.lookup(p.id, term_infos),
   dynamics:
     switch (Dynamics.Map.lookup(p.id, dynamics)) {
     | Some(samples) =>
@@ -114,14 +114,14 @@ module ShapeMapSemantics = {
   let from_semantics =
       (
         sample_focus: Language.Sample.Focus.t,
-        statics: Statics.Map.t,
+        term_infos: TermInfo.Map.t,
         dynamics: Dynamics.Map.t,
         ~elaborated: option(Exp.t),
         p: Base.projector,
       )
       : (ProjectorCore.Shape.t, option(ProjectorBase.error)) => {
     let (module P) = ProjectorInit.to_module(p.kind);
-    let info = mk_info(p, ~sample_focus, ~statics, ~dynamics, ~elaborated);
+    let info = mk_info(p, ~sample_focus, ~term_infos, ~dynamics, ~elaborated);
     (P.placeholder(p.model, info), P.error(p.model, info));
   };
 
@@ -129,7 +129,7 @@ module ShapeMapSemantics = {
       (
         proj_map: Id.Map.t(Base.projector),
         refractors: ZipperBase.Refractor.t,
-        statics: Statics.Map.t,
+        term_infos: TermInfo.Map.t,
         dynamics: Dynamics.Map.t,
         ~elaborated: option(Exp.t),
       )
@@ -138,7 +138,7 @@ module ShapeMapSemantics = {
       Id.Map.map(
         from_semantics(
           refractors.sample_focus,
-          statics,
+          term_infos,
           dynamics,
           ~elaborated,
         ),

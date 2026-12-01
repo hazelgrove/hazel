@@ -816,6 +816,7 @@ and Stepper: {
       CodeSelectable.Update.calculate_internal(
         ~settings=Calc.get_value(settings),
         ~is_edited,
+        ~typing=Calc.get_value(info_map),
         Calc.get_value(editor),
       );
 
@@ -849,22 +850,12 @@ and Stepper: {
           );
         StepKindAction(ci);
       | (Here(a), _, _) =>
-        let editor =
-          model.editor |> Calc.get_saved_exc(~print="Step editor selection");
-        let ci =
+        let+ ci =
           StepperEditor.Selection.get_cursor_info(
             ~inject=x => inject(EditorAction(x)),
             ~selection=a,
-            editor,
+            model.editor |> Calc.get_saved_exc(~print="Step editor selection"),
           );
-        let+ ci = {
-          ...ci,
-          info:
-            Cursor.internal_info(
-              model.typing |> Calc.get_saved_exc(~print="Step typing"),
-              editor.editor.state.zipper,
-            ),
-        };
         EditorAction(ci);
       | (Next(a), _, Some(next_step)) =>
         let+ ci =

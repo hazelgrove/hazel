@@ -37,6 +37,7 @@ module Update = {
           Model.{
             editor,
             statics: model.statics,
+            internal: model.internal,
             dynamics: model.dynamics,
             context_menu: None,
           }
@@ -709,7 +710,7 @@ module View = {
           ),
         ~syntax=model.editor.syntax,
         ~indicated=Indicated.for_decoration(zipper),
-        ~statics=model.statics.info_map,
+        ~term_infos=Model.term_infos(model),
         ~dynamics,
         ~sample_focus=zipper.refractors.sample_focus,
         ~editor_active=selected,
@@ -742,7 +743,7 @@ module View = {
         ProjectorView.Model.mk(
           ~syntax=model.editor.syntax,
           ~indicated=Indicated.for_decoration(zipper),
-          ~statics=model.statics.info_map,
+          ~term_infos=Model.term_infos(model),
           ~dynamics,
           ~sample_focus=zipper.refractors.sample_focus,
           ~editor_active=selected,

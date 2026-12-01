@@ -458,6 +458,7 @@ module Update = {
             editor: {
               editor,
               statics: cell.editor.statics,
+              internal: None,
               dynamics: EvalResult.Model.dynamics(cell.result),
               context_menu: cell.editor.context_menu,
             },
@@ -837,6 +838,7 @@ module View = {
       editor: {
         editor: editor.editor.editor,
         statics: editor.editor.statics,
+        internal: None,
         dynamics: Language.Dynamics.Map.empty,
         context_menu: editor.editor.context_menu,
       },

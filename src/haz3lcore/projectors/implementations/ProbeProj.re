@@ -384,7 +384,7 @@ module DrawerHeight = {
 
   /* Uncapped content height in rows. */
   let content_rows = (info: info): int =>
-    switch (info.dynamics, info.statics) {
+    switch (info.dynamics, Option.bind(info.term_info, ~f=TermInfo.written)) {
     | (Some(dynamics), Some(statics)) =>
       let settings = Settings.s^;
       let ap_id = Sample.Focus.cur_var_ap(statics);
@@ -1864,7 +1864,7 @@ let prepare_offside =
       ~model: probe_model,
     )
     : option(offside_data) =>
-  switch (info.dynamics, info.statics) {
+  switch (info.dynamics, Option.bind(info.term_info, ~f=TermInfo.written)) {
   | (Some(dynamics), Some(statics)) =>
     let id = info.id;
     let ap_id = Sample.Focus.cur_var_ap(statics);
@@ -2129,7 +2129,7 @@ let live_offside_view =
 };
 
 let get_current = (~settings, info: info) => {
-  switch (info.dynamics, info.statics) {
+  switch (info.dynamics, Option.bind(info.term_info, ~f=TermInfo.written)) {
   | (Some(di), Some(statics)) =>
     let ap_id = Sample.Focus.cur_var_ap(statics);
     switch (Dynamics.Info.most_aligned_sample(ap_id, di)) {
@@ -2211,7 +2211,7 @@ let rich_drawer_view =
  * the indicated value. */
 let rich_drawer_rows = (model: probe_model, info: info): option(int) => {
   let sort =
-    switch (info.statics) {
+    switch (Option.bind(info.term_info, ~f=TermInfo.written)) {
     | Some(statics) => Language.Statics.Info.sort_of(statics)
     | None => Sort.Exp
     };

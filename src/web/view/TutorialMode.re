@@ -240,6 +240,7 @@ module Update = {
             editor: {
               editor,
               statics: cell.editor.statics,
+              internal: None,
               dynamics: EvalResult.Model.dynamics(cell.result),
               context_menu: cell.editor.context_menu,
             },

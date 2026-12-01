@@ -18,7 +18,7 @@ let offside_offset = 4; /* Num characters offset to the right of the end of the 
  * multiple editors calling into the same cache without thrashing. */
 module ViewCache = {
   type entry = {
-    statics_map: Language.Statics.Map.t,
+    term_infos: Language.TermInfo.Map.t,
     dynamics_map: Language.Dynamics.Map.t,
     sample_focus: Language.Sample.Focus.t,
     elaborated: option(Language.Exp.t),
@@ -33,7 +33,7 @@ module ViewCache = {
   let lookup =
       (
         id,
-        ~statics_map,
+        ~term_infos,
         ~dynamics_map,
         ~sample_focus,
         ~elaborated,
@@ -45,7 +45,7 @@ module ViewCache = {
     switch (Stdlib.Hashtbl.find_opt(cache, id)) {
     | Some(e)
         when
-          phys_equal(e.statics_map, statics_map)
+          Language.TermInfo.Map.same(e.term_infos, term_infos)
           && phys_equal(e.dynamics_map, dynamics_map)
           && Language.Sample.Focus.equal(e.sample_focus, sample_focus)
           && CachedSyntax.elaborated_phys_eq(e.elaborated, elaborated)
@@ -60,7 +60,7 @@ module ViewCache = {
   let store =
       (
         id,
-        ~statics_map,
+        ~term_infos,
         ~dynamics_map,
         ~sample_focus,
         ~elaborated,
@@ -73,7 +73,7 @@ module ViewCache = {
       cache,
       id,
       {
-        statics_map,
+        term_infos,
         dynamics_map,
         sample_focus,
         elaborated,
@@ -132,7 +132,7 @@ module Model = {
      * editor elaborated Exp.t that P.view() may consume via info.elaborated;
      * it must participate in the cache key since info.elaborated is derived
      * from it. Refractors pass None. */
-    statics_map: Language.Statics.Map.t,
+    term_infos: Language.TermInfo.Map.t,
     dynamics_map: Language.Dynamics.Map.t,
     sample_focus: Language.Sample.Focus.t,
     elaborated: option(Language.Exp.t),
@@ -177,10 +177,12 @@ module Model = {
       : status => {
     sort,
     error:
-      Option.map(~f=Language.Info.is_error, info.statics)
+      Option.bind(info.term_info, ~f=Language.TermInfo.written)
+      |> Option.map(~f=Language.Info.is_error)
       |> Option.value(~default=false),
     warning:
-      Option.map(~f=Language.Info.is_warning, info.statics)
+      Option.bind(info.term_info, ~f=Language.TermInfo.written)
+      |> Option.map(~f=Language.Info.is_warning)
       |> Option.value(~default=false),
     kind: p.kind,
     indication: editor_active ? indication(indicated, id) : None,
@@ -192,7 +194,7 @@ module Model = {
       (
         ~syntax: CachedSyntax.t,
         ~indicated: option(Indicated.piece),
-        ~statics: Language.Statics.Map.t,
+        ~term_infos: Language.TermInfo.Map.t,
         ~dynamics: Language.Dynamics.Map.t,
         ~sample_focus: Language.Sample.Focus.t,
         ~editor_active: bool,
@@ -208,7 +210,7 @@ module Model = {
             ProjectorInfo.mk_info(
               p,
               ~sample_focus,
-              ~statics,
+              ~term_infos,
               ~dynamics,
               ~elaborated,
             );
@@ -228,7 +230,7 @@ module Model = {
                 ~info,
                 ~id,
               ),
-            statics_map: statics,
+            term_infos,
             dynamics_map: dynamics,
             sample_focus,
             elaborated,
@@ -472,23 +474,14 @@ let mk_view =
       inject: Action.t => Ui_effect.t(unit),
       font_metrics: FontMetrics.t,
       ~core_settings: Language.CoreSettings.t,
-      {
-        p,
-        info,
-        status,
-        statics_map,
-        dynamics_map,
-        sample_focus,
-        elaborated,
-        _,
-      }: Model.projector_data,
+      {p, info, status, term_infos, dynamics_map, sample_focus, elaborated, _}: Model.projector_data,
       projector_list: list(Id.t),
     )
     : View.t =>
   switch (
     ViewCache.lookup(
       p.id,
-      ~statics_map,
+      ~term_infos,
       ~dynamics_map,
       ~sample_focus,
       ~elaborated,
@@ -551,7 +544,7 @@ let mk_view =
       });
     ViewCache.store(
       p.id,
-      ~statics_map,
+      ~term_infos,
       ~dynamics_map,
       ~sample_focus,
       ~elaborated,
