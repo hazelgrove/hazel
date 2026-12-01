@@ -232,7 +232,16 @@ and has_stale_label = (~left: option(Nib.t)=None, seg: t): bool =>
   switch (seg) {
   | [] => false
   | [Secondary(_) | Grout(_), ...tl] => has_stale_label(~left, tl)
-  | [Projector(_), ...tl] => has_stale_label(tl)
+  | [Projector(p), ...tl] =>
+    /* A projector has no sort of its own */
+    has_stale_label(
+      ~left=
+        Some({
+          shape: snd(ProjectorCore.shapes(p)),
+          sort: Any,
+        }),
+      tl,
+    )
   | [Tile(t), ...tl] =>
     let stale =
       Sort.equal(Tile.mold(t).out, Label)
