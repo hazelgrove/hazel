@@ -88,6 +88,7 @@ module ToSyntax =
       let dyn_error = _ => raise(No_syntax);
       let residue_action = _ => raise(No_syntax);
       let fn_name = _ => ();
+      let ty = (f, ty) => f(ty);
       let fun_ty = (_, _) => ();
       let ctr_ty = (_, _) => ();
       let fix_env = (_, _) => ();

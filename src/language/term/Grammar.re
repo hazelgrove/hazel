@@ -97,7 +97,10 @@ module Make = (S: Stage.S) => {
     | TyAlias(tpat_t('a), typ_t('a), exp_t('a))
     | Use(typ_t('a), exp_t('a))
     | Ap(Operators.ap_direction, exp_t('a), exp_t('a))
-    | TypAp(exp_t('a), typ_t('a))
+    | TypAp(
+        exp_t('a),
+        [@children.container (S.map_ty, S.fold_ty)] S.ty(typ_t('a)),
+      )
     | DeferredAp(exp_t('a), list(tuple_entry('a, exp_t('a))))
     | If(exp_t('a), exp_t('a), exp_t('a))
     | Seq(exp_t('a), exp_t('a))
@@ -114,7 +117,10 @@ module Make = (S: Stage.S) => {
     | BuiltinFun(S.builtin)
     | Match(exp_t('a), list((pat_t('a), exp_t('a))))
     | TupleExtension(exp_t('a), exp_t('a))
-    | Asc(exp_t('a), typ_t('a))
+    | Asc(
+        exp_t('a),
+        [@children.container (S.map_ty, S.fold_ty)] S.ty(typ_t('a)),
+      )
     | Module(list(mod_t('a)))
     | ModuleExp(mpat_t('a), exp_t('a), exp_t('a))
   [@children.node]
@@ -135,7 +141,10 @@ module Make = (S: Stage.S) => {
     | Parens(pat_t('a))
     | Projector(projector_data, pat_t('a))
     | Ap(pat_t('a), pat_t('a))
-    | Asc(pat_t('a), typ_t('a))
+    | Asc(
+        pat_t('a),
+        [@children.container (S.map_ty, S.fold_ty)] S.ty(typ_t('a)),
+      )
   [@children.node]
   [@make "Pat"]
   and pat_t('a) = Annotated.t(pat_term('a), 'a)
@@ -245,6 +254,7 @@ module Inject =
       let dyn_error = Nothing.unreachable_code;
       let residue_action = Nothing.unreachable_code;
       let fn_name = () => None;
+      let ty = (f, ty) => f(ty);
       let fun_ty = (_, ()) => None;
       let ctr_ty = (_, ()) => None;
       let fix_env = (_, ()) => None;

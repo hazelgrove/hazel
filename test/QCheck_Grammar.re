@@ -123,6 +123,7 @@ module Syntax =
       let slot_dyn_error = None;
       let slot_residue_action = None;
       let slot_fn_name = Some(return());
+      let slot_ty = Some(Fn.id);
       let slot_fun_ty = Some(_ => return());
       let slot_ctr_ty = Some(_ => return());
       let slot_fix_env = Some(_ => return());

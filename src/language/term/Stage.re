@@ -24,6 +24,11 @@ module type S = {
   /* The name a function is shown with */
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type fn_name;
+  /* The type an ascription or a type application carries */
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  type ty('typ);
+  let map_ty: ('a => 'b, ty('a)) => ty('b);
+  let fold_ty: (('a, 'acc) => 'acc, ty('a), 'acc) => 'acc;
   /* A function's argument type */
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type fun_ty('typ);
@@ -81,6 +86,11 @@ module Unified = {
   type fn_name = option(FnName.t);
 
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  type ty('typ) = 'typ;
+  let map_ty = (f, ty) => f(ty);
+  let fold_ty = (f, ty, acc) => f(ty, acc);
+
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type fun_ty('typ) = option('typ);
   let map_fun_ty = (f, ty) => Option.map(ty, ~f);
   let fold_fun_ty = (f, ty, acc) =>
@@ -123,6 +133,11 @@ module Syntax = {
   type residue_action = Absent.t;
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type fn_name = unit;
+
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  type ty('typ) = 'typ;
+  let map_ty = (f, ty) => f(ty);
+  let fold_ty = (f, ty, acc) => f(ty, acc);
 
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type fun_ty('typ) = unit;
