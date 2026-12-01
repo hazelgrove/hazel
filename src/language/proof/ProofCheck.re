@@ -1295,6 +1295,7 @@ module Beta = {
       | Projector(_)
       | Asc(_)
       | Standard(_)
+      | Explore(_)
       | Module(_)
       | ModuleExp(_) => None
       };

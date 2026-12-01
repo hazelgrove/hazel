@@ -120,6 +120,7 @@ let fold = (env: Environment.t(Exp.t), e: Exp.t): Exp.t => {
     | Asc(_)
     | Module(_)
     | Standard(_)
+    | Explore(_)
     | ModuleExp(_)
     | Projector(_) => None
     };

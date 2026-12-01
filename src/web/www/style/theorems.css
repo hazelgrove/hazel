@@ -20,6 +20,32 @@
     gap: 0.4em;
 }
 
+/* An explore's exports, in its header: each replaces the explore with
+ * other source (`Theorems.Export`). Styled as `.theorem-status` pills. */
+.theorem-export {
+  height: 1.7em;
+  display: flex;
+  align-items: center;
+  padding: 0 1em 0 1em;
+  font: inherit;
+  font-size: 0.7em;
+  border-radius: 1.08em;
+  border: 1px solid var(--cell-result-text);
+  background-color: transparent;
+  color: var(--cell-result-text);
+  cursor: pointer;
+}
+
+.theorem-export:hover:not(.unavailable) {
+  background-color: var(--surface-shard-strong);
+}
+
+.theorem-export.unavailable {
+  border-style: dashed;
+  opacity: 0.6;
+  cursor: default;
+}
+
 .theorem-status {
   height: 1.7em;
   display: flex;

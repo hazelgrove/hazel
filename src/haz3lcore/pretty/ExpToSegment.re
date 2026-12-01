@@ -269,6 +269,7 @@ let rec external_precedence = (exp: Exp.t): Precedence.t => {
   | Test(_)
   | HintedTest(_)
   | Module(_)
+  | Explore(_)
   | Match(_) => Precedence.max
 
   | Asc(_) => Precedence.asc
@@ -732,6 +733,17 @@ let rec parenthesize =
     |> rewrap
   | Asc(e, _) => parenthesize(e) // skip ascription if not showing
   | Test(e) => Test(parenthesize(e)) |> rewrap
+  | Explore(e, pf) =>
+    Explore(
+      parenthesize(e),
+      parenthesize_proof(
+        ~parenthesization,
+        ~show_ascriptions,
+        ~show_filters,
+        pf,
+      ),
+    )
+    |> rewrap
   | HintedTest(e, hint) => HintedTest(parenthesize(e), hint) |> rewrap
   | Parens(e) => Parens(parenthesize(~already_paren=true, e)) |> rewrap
   | Projector(data, e) => Projector(data, parenthesize(e)) |> rewrap
@@ -2573,6 +2585,17 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let id = exp |> Exp.rep_id;
     let+ e = go(e);
     wrap(exp, [mk_form(Test, id, [e])]);
+  /* Without steps, the `proof` is left out: an `explore <exp> end` has
+   * an empty hole for its steps (`Proof.explore_hole`). */
+  | Explore(e, {term: EmptyHole, _}) =>
+    let id = exp |> Exp.rep_id;
+    let+ e = go(e);
+    wrap(exp, [mk_form(Explore, id, [e])]);
+  | Explore(e, pf) =>
+    let id = exp |> Exp.rep_id;
+    let+ e = go(e)
+    and+ pf = proof_to_pretty(~settings: Settings.t, pf);
+    wrap(exp, [mk_form(ExploreProof, id, [e, pf])]);
   | HintedTest(e, hint) =>
     let id = exp |> Exp.rep_id;
     let* hint = go(hint)

@@ -24,7 +24,7 @@ let semi_token () =
 let prover_keywords : (string, token) Stdlib.Hashtbl.t =
   let t = Stdlib.Hashtbl.create 32 in
   List.iter ~f:(fun (k, v) -> Stdlib.Hashtbl.replace t k v)
-    [ ("theorem", THEOREM); ("proof", PROOF); ("forall", FORALL);
+    [ ("theorem", THEOREM); ("explore", EXPLORE); ("proof", PROOF); ("forall", FORALL);
       ("assume", ASSUME);
       ("generalize", GENERALIZE); ("have", HAVE); ("revert", REVERT);
       ("cases", CASES); ("induction", INDUCTION);

@@ -109,6 +109,7 @@ module Utils = {
     | Var(_)
     | Module(_) => []
     | ModuleExp(_, def, body) => [def, body]
+    | Explore(e, _) => [e]
     | DrvQuote(_) => []
     };
   };
