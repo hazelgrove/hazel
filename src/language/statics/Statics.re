@@ -2445,7 +2445,7 @@ and uexp_to_info_map =
           let def_elab =
             def_elab
             |> Exp.add_name(Option.map(~f=s => s ++ "+", Pat.get_var(p)));
-          /* Give the fixpoint the function's surface id (which IS in
+          /* Give the fixpoint the function's surface id (which is in
            * info_map, so it gets a cache entry), and give the inner Fun a
            * derived id (which isn't in info_map, but that's fine — the
            * FixF's cache entry subsumes it). This makes the function->closure
@@ -2455,10 +2455,43 @@ and uexp_to_info_map =
            * introduced into the cached closure value. */
           let fun_id = Exp.rep_id(def_elab);
           let def_elab = IdTagged.fresh_deterministic(fun_id, def_elab.term);
+          /* `fix` types itself from its binder, so an unannotated
+             `let f = fun _ -> f` would elaborate to a fixpoint that
+             re-checks as `?`. Annotate the binder with the type the name is
+             bound at, as `let f : ? -> ? = …` already gets, and cast the
+             body as the FixF case does, so re-checking the fixpoint gives it
+             back unchanged. */
+          let p_fix =
+            switch (Pat.term_of(p_elab)) {
+            | Asc(_) => p_elab
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_)
+            | Wild
+            | ExplicitNonlabel
+            | Atom(_)
+            | ListLit(_)
+            | Constructor(_)
+            | Cons(_)
+            | Var(_)
+            | Tuple(_)
+            | Label(_)
+            | TupLabel(_)
+            | Parens(_)
+            | Projector(_)
+            | Ap(_) =>
+              IdTagged.derived(
+                ~salt="fixf-binder-ascription",
+                Pat.rep_id(p_elab),
+                Asc(p_elab, elab_typ(ctx, ty_p_ana)): Pat.term,
+              )
+            };
+          let def_elab =
+            ascribe(ctx, def_elab, def.elab_syn_ty, Some(ty_p_ana));
           let fixf =
             IdTagged.mk_internal(
               [fun_id],
-              FixF(p_elab, def_elab, None): Exp.term,
+              FixF(p_fix, def_elab, None): Exp.term,
             );
           /* The InfoExp at fun_id was written when `go` traversed the
            * surface Fun above; its co_ctx contains the Fun's free vars,
@@ -2474,9 +2507,19 @@ and uexp_to_info_map =
             | Some(Info.InfoExp(info)) =>
               add_info(
                 [fun_id],
+                /* The program has the FixF at this id, so record it (and the
+                   type it synthesizes, its binder's: the one the binder is
+                   ascribed, or the one written in for it above) as the
+                   elab_term too: evaluation and the cache see the FixF. */
                 Info.InfoExp({
                   ...info,
                   co_ctx: CoCtx.mk(ctx, p_ana.ctx, info.co_ctx),
+                  elab_term: fixf,
+                  elab_syn_ty:
+                    switch (Pat.term_of(p_elab)) {
+                    | Asc(_) => p_ana.elab_syn_ty
+                    | _ => ty_p_ana
+                    },
                 }),
                 m,
               )
@@ -2613,8 +2656,8 @@ and uexp_to_info_map =
       let (p'', p_elab, m) =
         go_pat(~is_synswitch=false, ~co_ctx=e'.co_ctx, ~ana, p, m);
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
-      let elab_term =
-        FixF(p_elab, Asc(e_elab, p'.ty) |> Exp.fresh, env) |> rewrap;
+      let body_elab = ascribe(ctx, e_elab, e'.elab_syn_ty, Some(p'.ty));
+      let elab_term = FixF(p_elab, body_elab, env) |> rewrap;
       add(
         ~elab_term,
         ~elab_syn_ty=p'.elab_syn_ty,
