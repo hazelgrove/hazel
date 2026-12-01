@@ -2275,7 +2275,7 @@ module M: Projector = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type action = a;
 
-  let init = (any: Any.t) => {
+  let init = (any: SyntaxTerm.any) => {
     switch (any) {
     | Exp(_)
     | Pat(_) => Some(init_model)

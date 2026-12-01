@@ -32,7 +32,9 @@ let utility: ProjectorBase.utility = {
     switch (seg |> seg_to_term) {
     | None => None
     | Some(s) =>
-      let result = s |> fn |> term_to_seg(inline);
+      /* The rewrites are over the Unified terms, as the terms they build
+         are: written code has no builders of its own yet */
+      let result = s |> SyntaxTerm.Any.inject |> fn |> term_to_seg(inline);
       /* When not inline (projector syntax rewrites like table operations),
          append a trailing newline so the expression doesn't extend to
          the edge of the screen, leaving room for probe values */

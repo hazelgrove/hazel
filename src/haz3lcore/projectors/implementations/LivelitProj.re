@@ -38,7 +38,7 @@ module M: Projector = {
     | _ => None
     };
 
-  let init = (any: Language.Any.t) =>
+  let init = (any: Language.SyntaxTerm.any) =>
     switch (any) {
     | Exp({term: Ap(_dir, {term: LivelitName(_), _}, _), _})
     | Exp({

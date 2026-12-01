@@ -50,8 +50,13 @@ let init =
   | (Some(_) as result, _) => result
   | (None, Some(Exp(exp))) when P.elaborate_syntax =>
     let* elab_exp =
-      Language.Exp.find_by_id(Language.Exp.rep_id(exp), elaborated);
-    let+ model_str = P.init(Exp(elab_exp));
+      Language.Exp.find_by_id(
+        Language.SyntaxTerm.Exp.rep_id(exp),
+        elaborated,
+      );
+    /* as the syntax that prints as it */
+    let* written = Language.Readback.exp(elab_exp);
+    let+ model_str = P.init(Exp(written));
     Base.Projector(ProjectorCore.mk(kind, orig_piece, model_str));
   | (None, _) => None
   };

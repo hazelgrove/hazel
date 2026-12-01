@@ -22,7 +22,7 @@ module M: Projector = {
     | ToggleHeaders
     | Reset;
 
-  let init = (a: Language.Any.t): option(model) => {
+  let init = (a: Language.SyntaxTerm.any): option(model) => {
     switch (a) {
     | Exp({term: ListLit([]), _}) => Some(NoFile) // No file selected
     | _ => None

@@ -95,7 +95,7 @@ let typ = (src: string): Typ.t =>
     Parser.to_segment(src, ~root=Typ)
     |> Option.map(~f=MakeTerm.for_projection)
   ) {
-  | Some(Some(Typ(t))) => t
+  | Some(Some(Typ(t))) => SyntaxTerm.Typ.inject(t)
   | _ => Alcotest.failf("could not parse the type `%s`", src)
   };
 

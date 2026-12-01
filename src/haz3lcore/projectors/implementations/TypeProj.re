@@ -38,7 +38,7 @@ module M: Projector = {
   type action =
     | ToggleDisplay;
 
-  let init = (any: Any.t): option(model) => {
+  let init = (any: SyntaxTerm.any): option(model) => {
     switch (any) {
     | Exp(_)
     | Pat(_) => Some(Expected)

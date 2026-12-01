@@ -625,7 +625,9 @@ let table_proj_error_tests = {
   module G = IdTagged.FreshGrammar.Exp;
   let good_table = mk_table([[("x", G.int(1))], [("x", G.int(2))]]);
   let model =
-    switch (TableProj.M.init(Exp(good_table))) {
+    switch (
+      TableProj.M.init(Exp(Readback.exp(good_table) |> Option.value_exn))
+    ) {
     | Some(m) => m
     | None => fail("TableProj.init should succeed on a valid table")
     };

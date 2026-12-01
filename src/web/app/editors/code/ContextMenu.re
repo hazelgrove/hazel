@@ -263,8 +263,7 @@ module Projectors = {
         MakeTerm.for_projection(Piece.unparenthesize(syntax))
       | _ =>
         let* info = Indicated.ci_of(z, info_map);
-        Language.Info.any_of(info)
-        |> Option.map(~f=Language.SyntaxTerm.Any.inject);
+        Language.Info.any_of(info);
       }
     | [Projector({syntax, _})] =>
       MakeTerm.for_projection(Piece.unparenthesize(syntax))
@@ -287,13 +286,11 @@ module Projectors = {
       if (P.elaborate_syntax) {
         switch (term) {
         | Exp(exp) =>
-          let term_id = Language.Exp.rep_id(exp);
-          switch (Language.Exp.find_by_id(term_id, elaborated)) {
-          | Some(elab_exp) =>
-            let+ _ = P.init(Exp(elab_exp));
-            kind;
-          | None => None
-          };
+          let term_id = Language.SyntaxTerm.Exp.rep_id(exp);
+          let* elab_exp = Language.Exp.find_by_id(term_id, elaborated);
+          let* written = Language.Readback.exp(elab_exp);
+          let+ _ = P.init(Exp(written));
+          kind;
         | _ => None
         };
       } else {

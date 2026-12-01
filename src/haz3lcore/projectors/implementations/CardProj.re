@@ -49,7 +49,8 @@ module SyntaxTerm = {
       info.syntax,
     );
 
-  let get_opt = (any: Any.t): option(state) => CardSyntax.any_to_state(any);
+  let get_opt = (any: Language.SyntaxTerm.any): option(state) =>
+    CardSyntax.Written.any_to_state(any);
 
   let get = (info: info): state =>
     switch (info.syntax |> info.utility.seg_to_term) {
@@ -69,7 +70,7 @@ module SyntaxTerm = {
     switch (
       info.syntax
       |> info.utility.seg_to_term
-      |> OptUtil.and_then(CardSyntax.any_to_state)
+      |> OptUtil.and_then(CardSyntax.Written.any_to_state)
     ) {
     | None => 0
     | Some((_, Card(_)))
@@ -278,7 +279,7 @@ module M: Projector = {
   let focusable = Focusable.non;
   let elaborate_syntax = false;
 
-  let init = (info: TermBase.Any.t): option(model) =>
+  let init = (info: Language.SyntaxTerm.any): option(model) =>
     Option.is_some(SyntaxTerm.get_opt(info)) ? Some({mode: Show}) : None;
 
   let placeholder = (_, info): ProjectorCore.Shape.t => {

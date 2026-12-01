@@ -10,7 +10,7 @@ let typ = (src: string): Typ.t =>
     Haz3lcore.Parser.to_segment(src, ~root=Typ)
     |> Option.map(~f=Haz3lcore.MakeTerm.for_projection)
   ) {
-  | Some(Some(Typ(t))) => t
+  | Some(Some(Typ(t))) => SyntaxTerm.Typ.inject(t)
   | _ => failf("could not parse the type `%s`", src)
   };
 

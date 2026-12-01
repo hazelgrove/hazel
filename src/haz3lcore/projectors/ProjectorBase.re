@@ -30,8 +30,8 @@ type external_action =
  * provided here to resolve cyclic dependency issues */
 [@deriving (show({with_path: false}), sexp, yojson)]
 type utility = {
-  /* Convert a segment to a term */
-  seg_to_term: Base.segment => option(Any.t),
+  /* Read a segment as the term it writes */
+  seg_to_term: Base.segment => option(SyntaxTerm.any),
   /* Convert a term to a segment */
   term_to_seg: (~inline: bool, Any.t) => Base.segment,
   /* Convert a type to a segment, reporting the ids of the tokens that
@@ -204,9 +204,9 @@ module type Projector = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type action;
   /* Init should return None if the projector doesn't want
-   * to handle the provided term. Otherwise, it should
+   * to handle the provided term, as written. Otherwise, it should
    * return the desired initial state of the model. */
-  let init: Any.t => option(model);
+  let init: SyntaxTerm.any => option(model);
   /* Does this projector have some notion of internal
    * positions, whose handling should override the editor
    * caret & keyboard handlers? If so, provide handlers

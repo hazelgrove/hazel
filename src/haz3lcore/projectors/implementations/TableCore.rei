@@ -16,5 +16,16 @@ let table_view:
 
 /* --- Table Parsing --- */
 
+/* An elaborated or evaluated table: a list of tuples whose entries all have
+   the same labels */
 type table_data = (list(option(LabelName.t)), list(list(Exp.t)));
 let parse_table: Exp.t => option(table_data);
+
+/* A written one */
+module Written: {
+  type table_data = (
+    list(option(LabelName.t)),
+    list(list(SyntaxTerm.Exp.t)),
+  );
+  let parse_table: SyntaxTerm.Exp.t => option(table_data);
+};

@@ -6,27 +6,22 @@ open TableCore;
 
 let error_message = "Elaborated syntax is not a table: list of labeled tuples with consistent labels.";
 
-let table_of =
-    (any: Any.t): option((list(LabeledTuple.label), list(list(Exp.t)))) =>
-  switch (any) {
-  | Exp(exp) =>
-    parse_table(exp)
-    |> Option.bind(_, ~f=((headers, rows)) =>
-         OptUtil.traverse(Fn.id, headers) |> Option.map(~f=hs => (hs, rows))
-       )
-  | _ => None
-  };
+/* The table's labels, when every column has one */
+let labeled = ((headers, rows)) =>
+  OptUtil.traverse(Fn.id, headers) |> Option.map(~f=hs => (hs, rows));
 
+/* The table is rendered from the internal term at it: the elaborated one in
+   an editor of written code, the evaluated one in a result */
 let get =
-    (info: info): option((list(LabeledTuple.label), list(list(Exp.t)))) =>
-  switch (info.elaborated) {
-  | Some(elab_exp) => table_of(Exp(elab_exp))
-  | None =>
-    switch (info.syntax |> info.utility.seg_to_term) {
-    | Some(s) => table_of(s)
-    | None => None
-    }
-  };
+    (info: info): option((list(LabeledTuple.label), list(list(Exp.t)))) => {
+  let internal =
+    switch (info.elaborated, info.term_info) {
+    | (Some(elab_exp), _) => Some(elab_exp)
+    | (None, Some(Internal({term: Exp(d), _}))) => Some(d)
+    | (None, Some(Internal({term: Pat(_), _}) | Written(_)) | None) => None
+    };
+  Option.bind(internal, ~f=exp => Option.bind(parse_table(exp), ~f=labeled));
+};
 
 let table =
     (
@@ -61,10 +56,12 @@ module M: Projector = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type action = unit;
 
-  let init = (any: Any.t) =>
-    switch (table_of(any)) {
-    | Some(_) => Some()
-    | None => None
+  let init = (any: SyntaxTerm.any) =>
+    switch (any) {
+    | Exp(exp) =>
+      Option.bind(Written.parse_table(exp), ~f=labeled)
+      |> Option.map(~f=_ => ())
+    | _ => None
     };
 
   let focusable =

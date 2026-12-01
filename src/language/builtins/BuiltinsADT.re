@@ -390,6 +390,36 @@ module Shortcut = {
       }
     };
 
+  /* A binding as written: `Unbound`, or `Bound` applied to a list of key
+     modifiers and the key, under any parentheses */
+  let binding_of_written = (e: SyntaxTerm.Exp.t): option(binding) => {
+    let rec unparen = (e: SyntaxTerm.Exp.t) =>
+      switch (e.term) {
+      | Parens(e) => unparen(e)
+      | _ => e
+      };
+    let ctr_is = (name, e) =>
+      switch (SyntaxTerm.Exp.ctr_name(e)) {
+      | Some(c) => String.equal(Constructor.to_string(c), name)
+      | None => false
+      };
+    let key_mod = e =>
+      List.find(all_key_mods, ~f=m => ctr_is(name_of_key_mod(m), e));
+    switch (unparen(e).term) {
+    | Ap(Forward, f, arg) when ctr_is("Bound", f) =>
+      switch (unparen(arg).term) {
+      | Tuple([Unlabeled(mods), Unlabeled(key)]) =>
+        switch (unparen(mods).term, unparen(key).term) {
+        | (ListLit(ms), Atom(String(k))) =>
+          Some(Bound(List.filter_map(~f=key_mod, ms), k))
+        | _ => None
+        }
+      | _ => None
+      }
+    | _ => ctr_is("Unbound", e) ? Some(Unbound) : None
+    };
+  };
+
   /* ---- Resolution: the ONLY place the platform is consulted ---- */
 
   let string_of_key_mod = (m: key_mod): string =>

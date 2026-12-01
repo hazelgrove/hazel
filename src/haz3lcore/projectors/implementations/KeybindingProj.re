@@ -57,13 +57,13 @@ module M: Projector = {
     | Captured(S.binding)
     | Finish;
 
-  let binding_of = (any: Language.Any.t): option(S.binding) =>
+  let binding_of = (any: Language.SyntaxTerm.any): option(S.binding) =>
     switch (any) {
-    | Exp(e) => S.binding_of_exp(e)
+    | Exp(e) => S.binding_of_written(e)
     | _ => None
     };
 
-  let init = (any: Language.Any.t) =>
+  let init = (any: Language.SyntaxTerm.any) =>
     switch (binding_of(any)) {
     | Some(b) =>
       Some({

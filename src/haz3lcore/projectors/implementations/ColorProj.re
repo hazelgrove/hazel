@@ -98,7 +98,7 @@ module M: Projector = {
 
   /* --- reading and writing the literal --- */
 
-  let rec unparen = (e: Language.Exp.t): Language.Exp.t =>
+  let rec unparen = (e: Language.SyntaxTerm.Exp.t): Language.SyntaxTerm.Exp.t =>
     switch (e.term) {
     | Parens(inner) => unparen(inner)
     | _ => e
@@ -117,11 +117,11 @@ module M: Projector = {
 
   let byte_of = (v): option(int) => Bigint.to_int(v);
 
-  let literal_of = (e: Language.Exp.t): option(literal) =>
+  let literal_of = (e: Language.SyntaxTerm.Exp.t): option(literal) =>
     switch (unparen(e).term) {
     | Ap(Forward, ctr, arg) =>
       switch (
-        Language.Exp.ctr_name(ctr)
+        Language.SyntaxTerm.Exp.ctr_name(ctr)
         |> Option.map(~f=Language.Constructor.to_string),
         unparen(arg).term,
       ) {
@@ -145,7 +145,7 @@ module M: Projector = {
     | _ => None
     };
 
-  let literal_of_any = (any: Language.Any.t): option(literal) =>
+  let literal_of_any = (any: Language.SyntaxTerm.any): option(literal) =>
     switch (any) {
     | Exp(e) => literal_of(e)
     | _ => None
@@ -171,7 +171,7 @@ module M: Projector = {
     | None => AsOklch
     };
 
-  let init = (any: Language.Any.t) =>
+  let init = (any: Language.SyntaxTerm.any) =>
     switch (literal_of_any(any)) {
     | Some(_) => Some(init_model)
     | None => None

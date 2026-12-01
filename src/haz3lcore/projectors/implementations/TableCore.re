@@ -33,61 +33,93 @@ let table_view =
 
 /* --- Table Parsing --- */
 
-type table_data = (list(option(LabelName.t)), list(list(Exp.t)));
+/* A table at a stage: a list of tuples whose entries all have the same
+   labels. P peels what can wrap a row. */
+module Parse =
+       (
+         S: Stage.S,
+         P: {
+           let normalize_row:
+             Grammar.Make(S).exp_t(IdTagged.IdTag.t) =>
+             Grammar.Make(S).exp_t(IdTagged.IdTag.t);
+         },
+       ) => {
+  type exp = Grammar.Make(S).exp_t(IdTagged.IdTag.t);
+  type table_data = (list(option(LabelName.t)), list(list(exp)));
 
-let extract_entry =
-    (entry: TupleEntry.t(Exp.t)): option((option(LabelName.t), Exp.t)) =>
-  switch (entry) {
-  | Labeled(_, {term: Label(l), _}, v) => Some((Some(l), v))
-  | Labeled(_, {term: EmptyHole, _}, v) => Some((None, v))
-  | Labeled(_, {term: Invalid(_) | MultiHole(_) | ExplicitNonlabel, _}, _)
-  | Unlabeled(_) => None
-  };
-
-/* Peel Parens and push outer Asc wrappers into the tuple so labeled
- * entries surface in their normal shape. Revisit if elaboration changes
- * how it adds ascriptions to list rows. */
-let rec normalize_row = (e: Exp.t): Exp.t =>
-  switch (e.term) {
-  | Parens(inner) => normalize_row(inner)
-  | Asc(_, _) =>
-    let stepped = Ascriptions.transition_multiple(e);
-    phys_equal(stepped, e) ? e : normalize_row(stepped);
-  | _ => e
-  };
-
-let parse_table = (exp: Exp.t): option(table_data) =>
-  switch (exp.term) {
-  | ListLit(es) =>
-    let data =
-      List.map(
-        ~f=
-          (e: Exp.t) =>
-            switch (normalize_row(e).term) {
-            | Tuple(ds) =>
-              OptUtil.traverse(extract_entry, ds)
-              |> Option.map(~f=List.unzip)
-            | _ => None
-            },
-        es,
-      );
-
-    let data_opt = OptUtil.sequence(data);
-    switch (data_opt) {
-    | Some(data) =>
-      let (headers, rows) = List.unzip(data);
-      switch (headers) {
-      | [] => None
-      | [h, ..._]
-          when
-            List.for_all(
-              ~f=List.equal(Option.equal(LabelName.equal), h),
-              headers,
-            ) =>
-        Some((h, rows))
-      | _ => None
-      };
-    | None => None
+  let extract_entry =
+      (entry: Grammar.Make(S).tuple_entry(IdTagged.IdTag.t, exp))
+      : option((option(LabelName.t), exp)) =>
+    switch (entry) {
+    | Labeled(_, {term: Label(l), _}, v) => Some((Some(l), v))
+    | Labeled(_, {term: EmptyHole, _}, v) => Some((None, v))
+    | Labeled(_, {term: Invalid(_) | MultiHole(_) | ExplicitNonlabel, _}, _)
+    | Unlabeled(_) => None
     };
-  | _ => None
-  };
+
+  let parse_table = (exp: exp): option(table_data) =>
+    switch (exp.term) {
+    | ListLit(es) =>
+      let data =
+        List.map(
+          ~f=
+            (e: exp) =>
+              switch (P.normalize_row(e).term) {
+              | Tuple(ds) =>
+                OptUtil.traverse(extract_entry, ds)
+                |> Option.map(~f=List.unzip)
+              | _ => None
+              },
+          es,
+        );
+
+      let data_opt = OptUtil.sequence(data);
+      switch (data_opt) {
+      | Some(data) =>
+        let (headers, rows) = List.unzip(data);
+        switch (headers) {
+        | [] => None
+        | [h, ..._]
+            when
+              List.for_all(
+                ~f=List.equal(Option.equal(LabelName.equal), h),
+                headers,
+              ) =>
+          Some((h, rows))
+        | _ => None
+        };
+      | None => None
+      };
+    | _ => None
+    };
+};
+
+/* An elaborated or evaluated table. Peel Parens and push outer Asc wrappers
+ * into the tuple so labeled entries surface in their normal shape. Revisit
+ * if elaboration changes how it adds ascriptions to list rows. */
+include Parse(
+          Stage.Unified,
+          {
+            let rec normalize_row = (e: Exp.t): Exp.t =>
+              switch (e.term) {
+              | Parens(inner) => normalize_row(inner)
+              | Asc(_, _) =>
+                let stepped = Ascriptions.transition_multiple(e);
+                phys_equal(stepped, e) ? e : normalize_row(stepped);
+              | _ => e
+              };
+          },
+        );
+
+/* A written table, whose rows only parentheses wrap */
+module Written =
+  Parse(
+    Stage.Syntax,
+    {
+      let rec normalize_row = (e: SyntaxTerm.Exp.t): SyntaxTerm.Exp.t =>
+        switch (e.term) {
+        | Parens(inner) => normalize_row(inner)
+        | _ => e
+        };
+    },
+  );

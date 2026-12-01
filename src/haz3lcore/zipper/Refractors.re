@@ -103,7 +103,13 @@ let mk_entry = (~model=?, kind: ProjectorCore.Kind.t): entry => {
     |> OptUtil.get(
          () => {
            /* Create dummy syntax just to get the initial model string */
-           P.init(Exp(Language.IdTagged.FreshGrammar.Exp.tuple([])))
+           P.init(
+             Exp(
+               Language.IdTagged.fresh(
+                 Tuple([]): Language.SyntaxTerm.Exp.term,
+               ),
+             ),
+           )
            |> OptUtil.get_or_fail("Refractor.mk_entry")
          },
          _,

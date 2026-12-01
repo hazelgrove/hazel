@@ -24,13 +24,13 @@ module Make = (P: PARAMS) : Projector => {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type action = unit;
 
-  let value_of = (any: Language.Any.t): option(P.t) =>
+  let value_of = (any: Language.SyntaxTerm.any): option(P.t) =>
     switch (any) {
-    | Exp({term: Atom(a), _}) => P.of_atom(a)
+    | Exp({term: Atom(a), _}) => P.of_atom(Language.Atom.of_syntax(a))
     | _ => None
     };
 
-  let init = (any: Language.Any.t) =>
+  let init = (any: Language.SyntaxTerm.any) =>
     switch (value_of(any)) {
     | Some(_) => Some()
     | None => None

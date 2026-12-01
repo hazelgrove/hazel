@@ -2011,51 +2011,48 @@ let for_projection =
       | skel =>
         let sort = Segment.sort_of(skel, seg);
         let unsorted = unsorted(sort, skel, seg);
-        (
-          switch (sort) {
-          | Drv(_) =>
-            switch (drv_exp(unsorted)) {
-            | {term: Tuple(_), _} => None
-            | _ => Some(G.Drv(Exp(drv_exp(unsorted))))
-            }
-          | Exp =>
-            switch (exp(unsorted)) {
-            | {term: Tuple(_), _} => None
-            | _ => Some(G.Exp(exp(unsorted)))
-            }
-          | Pat =>
-            switch (pat(unsorted)) {
-            | {term: Tuple(_), _} => None
-            | _ => Some(Pat(pat(unsorted)))
-            }
-          | Typ =>
-            switch (typ(unsorted)) {
-            | {term: Prod(_), _} => None
-            | _ => Some(Typ(typ(unsorted)))
-            }
-          | TPat =>
-            switch (tpat(unsorted)) {
-            | _ => Some(TPat(tpat(unsorted)))
-            }
-          /* Rul case below prevents returning pseudo-terms
-           * consisting of case scrutinee + rule(s) */
-          | Rul => None
-          | Mod => Some(Mod(mod_(unsorted)))
-          | Sig => Some(Sig(sig_(unsorted)))
-          | MPat => Some(MPat(mpat(unsorted)))
-          | Label => Some(Label(label(sort, unsorted)))
-          /* Default unresolved sort to Exp, matching go_s above.
-           * Reject bare Tuple(_) for the same reason as the Exp
-           * branch: at top level it isn't well-structured in
-           * isolation. */
-          | Any =>
-            switch (exp(unsorted)) {
-            | {term: Tuple(_), _} => None
-            | e => Some(G.Exp(e))
-            }
+        switch (sort) {
+        | Drv(_) =>
+          switch (drv_exp(unsorted)) {
+          | {term: Tuple(_), _} => None
+          | _ => Some(G.Drv(Exp(drv_exp(unsorted))))
           }
-        )
-        |> Option.map(~f=Any.inject);
+        | Exp =>
+          switch (exp(unsorted)) {
+          | {term: Tuple(_), _} => None
+          | _ => Some(G.Exp(exp(unsorted)))
+          }
+        | Pat =>
+          switch (pat(unsorted)) {
+          | {term: Tuple(_), _} => None
+          | _ => Some(Pat(pat(unsorted)))
+          }
+        | Typ =>
+          switch (typ(unsorted)) {
+          | {term: Prod(_), _} => None
+          | _ => Some(Typ(typ(unsorted)))
+          }
+        | TPat =>
+          switch (tpat(unsorted)) {
+          | _ => Some(TPat(tpat(unsorted)))
+          }
+        /* Rul case below prevents returning pseudo-terms
+         * consisting of case scrutinee + rule(s) */
+        | Rul => None
+        | Mod => Some(Mod(mod_(unsorted)))
+        | Sig => Some(Sig(sig_(unsorted)))
+        | MPat => Some(MPat(mpat(unsorted)))
+        | Label => Some(Label(label(sort, unsorted)))
+        /* Default unresolved sort to Exp, matching go_s above.
+         * Reject bare Tuple(_) for the same reason as the Exp
+         * branch: at top level it isn't well-structured in
+         * isolation. */
+        | Any =>
+          switch (exp(unsorted)) {
+          | {term: Tuple(_), _} => None
+          | e => Some(G.Exp(e))
+          }
+        };
       };
     }
   );

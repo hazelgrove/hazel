@@ -22,7 +22,7 @@ let to_module = (kind: ProjectorCore.Kind.t): (module Cooked) =>
   };
 
 let init =
-    (kind: ProjectorCore.Kind.t, syntax: syntax, any: Language.Any.t)
+    (kind: ProjectorCore.Kind.t, syntax: syntax, any: Language.SyntaxTerm.any)
     : option(syntax) => {
   let (module P) = to_module(kind);
   switch (P.init(any)) {
@@ -32,23 +32,9 @@ let init =
 };
 
 let init_or_noop =
-    (kind: ProjectorCore.Kind.t, syntax: syntax, any: Language.Any.t): syntax =>
+    (kind: ProjectorCore.Kind.t, syntax: syntax, any: Language.SyntaxTerm.any)
+    : syntax =>
   switch (init(kind, syntax, any)) {
   | Some(pr) => pr
   | None => syntax
   };
-
-let init_or_noop_from_str =
-    (
-      kind: ProjectorCore.Kind.t,
-      syntax: syntax,
-      any: Language.Any.t,
-      model_str: string,
-    )
-    : syntax => {
-  let (module P) = to_module(kind);
-  switch (P.init(any)) {
-  | None => syntax
-  | Some(_) => Projector(ProjectorCore.mk(kind, syntax, model_str))
-  };
-};
