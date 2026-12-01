@@ -46,7 +46,8 @@ let make_term_parse = (s: string) =>
       Option.value_exn(Haz3lcore.Parser.to_zipper(s, ~root=Exp)),
       ~root=Exp,
     ).
-      term,
+      term
+    |> Language.SyntaxTerm.Exp.inject,
   );
 
 let menhir_matches = (exp: Exp.t, actual: string) =>

@@ -111,6 +111,7 @@ module F = (Stepper: STEPPER) => {
         ~stitch=
           x =>
             x
+            |> SyntaxTerm.Exp.inject
             |> ProofHacks.exp_to_pat
             |> ProofHacks.add_wrapping_function(
                  ~typ=

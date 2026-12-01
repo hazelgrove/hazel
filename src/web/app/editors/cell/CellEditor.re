@@ -103,7 +103,7 @@ module Update = {
         ~is_edited,
         ~statics_mode=StaticsMode.Normal,
         ~queue_worker,
-        ~stitch,
+        ~stitch=?,
         ~ana=?,
         {editor, result}: Model.t,
       )
@@ -115,7 +115,7 @@ module Update = {
         ~autoprobe_mode,
         ~is_edited,
         ~statics_mode,
-        ~stitch,
+        ~stitch?,
         ~ana?,
         ~dynamics=EvalResult.Model.dynamics(result),
         ~is_dynamic_term=false,
@@ -163,7 +163,7 @@ module Update = {
           ~settings,
           ~autoprobe_mode,
           ~is_edited=false, /* Not an edit, just resolving pending focus/cursor */
-          ~stitch,
+          ~stitch?,
           ~ana?,
           ~dynamics=EvalResult.Model.dynamics(result),
           ~is_dynamic_term=false,

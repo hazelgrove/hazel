@@ -16,6 +16,7 @@ module Exp = {
   type t = G.exp_t(tag);
   let inject: t => TermBase.Exp.t = Grammar.Inject.convert_exp_t(Fn.id);
   let fresh: term => t = IdTagged.fresh;
+  let rep_id: t => Id.t = IdTagged.rep_id;
   let hole = (tms: list(any)): term =>
     switch (tms) {
     | [] => EmptyHole

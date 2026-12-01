@@ -299,7 +299,7 @@ let splice_paste = (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => 
   Zipper.rescan_reassemble(Left, z, ~root);
 };
 
-let to_term = (s: string, ~root): option(Language.Exp.t) => {
+let to_term = (s: string, ~root): option(Language.SyntaxTerm.Exp.t) => {
   let+ seg = to_segment(s, ~root);
   let z = Zipper.unzip(seg);
   MakeTerm.from_zip_for_sem(z, ~root).term;

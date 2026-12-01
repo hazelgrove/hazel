@@ -3,7 +3,9 @@ open Haz3lcore;
 open Language;
 
 let parse = (src: string): Exp.t =>
-  Parser.to_term(src, ~root=Exp) |> Option.value_exn;
+  Parser.to_term(src, ~root=Exp)
+  |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
+  |> Option.value_exn;
 
 let describe = (x: Any.t): string =>
   switch (x) {

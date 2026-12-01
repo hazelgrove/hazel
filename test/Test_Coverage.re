@@ -1310,7 +1310,10 @@ let exhaustive_bools_with_wilds =
 let regression_2074_tuplabel_emptyhole_label =
   test_case(
     "TupLabel with EmptyHole label in let-binding doesn't crash", `Quick, () =>
-    switch (Haz3lcore.Parser.to_term("let (?=?) = 1 in 1", ~root=Exp)) {
+    switch (
+      Haz3lcore.Parser.to_term("let (?=?) = 1 in 1", ~root=Exp)
+      |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
+    ) {
     | None => Alcotest.fail("parse failed")
     | Some(term) =>
       let _ = statics(term);

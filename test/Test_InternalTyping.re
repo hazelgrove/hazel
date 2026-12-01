@@ -4,7 +4,10 @@ open Language;
 let ctx = Builtins.ctx_init(Some(Int));
 
 let parse = (code: string): Exp.t =>
-  switch (Haz3lcore.Parser.to_term(code, ~root=Exp)) {
+  switch (
+    Haz3lcore.Parser.to_term(code, ~root=Exp)
+    |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
+  ) {
   | Some(e) => e
   | None => failf("did not parse: %s", code)
   };

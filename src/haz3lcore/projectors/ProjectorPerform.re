@@ -249,7 +249,7 @@ let go =
               ~root,
             ).
               term
-            |> Language.Exp.rep_id;
+            |> Language.SyntaxTerm.Exp.rep_id;
           switch (do_replace()) {
           | Some(z) =>
             let z =

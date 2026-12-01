@@ -71,7 +71,11 @@ let fuzz_whitespace = (choices: array(int), s: string): string => {
 
 let make_term_parse = (s: string): option(Exp.t) =>
   switch (Parser.to_zipper(s, ~root=Exp)) {
-  | Some(z) => Some(MakeTerm.from_zip_for_sem(z, ~root=Exp).term)
+  | Some(z) =>
+    Some(
+      MakeTerm.from_zip_for_sem(z, ~root=Exp).term
+      |> Language.SyntaxTerm.Exp.inject,
+    )
   | None => None
   };
 

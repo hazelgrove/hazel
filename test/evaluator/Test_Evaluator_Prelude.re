@@ -43,7 +43,10 @@ let evaluation_test =
   );
 
 let parse_exp = (s: string) => {
-  switch (Haz3lcore.Parser.to_term(s, ~root=Exp)) {
+  switch (
+    Haz3lcore.Parser.to_term(s, ~root=Exp)
+    |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
+  ) {
   | Some(e) => e
   | None => Alcotest.fail("Failed to parse expression: " ++ s)
   };
@@ -89,7 +92,7 @@ let parse_with_probes =
   | None => Alcotest.fail("Failed to parse expression: " ++ s)
   | Some(z) =>
     let make_term_result = Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
-    let term = make_term_result.term;
+    let term = Language.SyntaxTerm.Exp.inject(make_term_result.term);
     /* Build statics map for refs lookup and evaluation */
     let (info_map, elaborated) =
       Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);

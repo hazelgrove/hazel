@@ -52,8 +52,9 @@ let doc_slide_reparses = ((name, slide: CellEditor.Model.persistent)) => {
             }).
               exp
           )(
-            MakeTerm.go(fast_segment).term,
-            MakeTerm.go(reparsed_segment).term,
+            MakeTerm.go(fast_segment).term |> Language.SyntaxTerm.Exp.inject,
+            MakeTerm.go(reparsed_segment).term
+            |> Language.SyntaxTerm.Exp.inject,
           ),
         )
       };

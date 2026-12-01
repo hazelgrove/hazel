@@ -191,7 +191,6 @@ module F =
         ~ctx=Calc.get_value(ctx).ctx,
         ~dynamics=Dynamics.Map.empty,
         ~is_edited=true,
-        ~stitch=x => x,
         ~is_dynamic_term=true,
         scrut,
       );

@@ -190,7 +190,9 @@ let init =
     (
       ~settings: CoreSettings.t,
       ~is_dynamic_term,
-      ~stitch,
+      /* The term statics reads, built from the editor's; by default the
+         editor's own */
+      ~stitch: option(SyntaxTerm.Exp.t => Exp.t)=?,
       ~ctx=?,
       ~root,
       ~ana=?,
@@ -199,7 +201,11 @@ let init =
     : t => {
   let (make_term_result, completion) =
     MakeTerm.from_zip_for_sem_with_completion(z, ~root);
-  let term = make_term_result.term |> stitch;
+  let term =
+    switch (stitch) {
+    | Some(stitch) => stitch(make_term_result.term)
+    | None => SyntaxTerm.Exp.inject(make_term_result.term)
+    };
   let probe_ids = probe_ids_of_zipper(z);
 
   let st = {
@@ -220,7 +226,7 @@ let init =
       && Sort.equal(root, Sort.Exp)
       && Option.is_none(ctx)
       && Option.is_none(ana)
-      && phys_equal(term, make_term_result.term)) {
+      && Option.is_none(stitch)) {
     remember(entry(~settings, z, st));
   };
   st;
@@ -230,12 +236,12 @@ let init =
     (
       ~settings: CoreSettings.t,
       ~is_dynamic_term,
-      ~stitch,
+      ~stitch=?,
       ~root,
       ~ctx=?,
       ~ana=?,
       z: Zipper.t,
     ) =>
   settings.statics
-    ? init(~settings, ~stitch, ~ctx?, ~is_dynamic_term, ~root, ~ana?, z)
+    ? init(~settings, ~stitch?, ~ctx?, ~is_dynamic_term, ~root, ~ana?, z)
     : empty;

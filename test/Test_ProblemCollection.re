@@ -16,7 +16,6 @@ let from_string =
       Haz3lcore.CachedStatics.init(
         ~settings=Language.CoreSettings.on,
         ~is_dynamic_term=false,
-        ~stitch=Fn.id,
         ~root=Exp,
         editor.state.zipper,
       );
@@ -151,7 +150,6 @@ let source_from_string = (s: string): ProblemCollection.editor_source =>
       Haz3lcore.CachedStatics.init(
         ~settings=Language.CoreSettings.on,
         ~is_dynamic_term=false,
-        ~stitch=Fn.id,
         ~root=Exp,
         editor.state.zipper,
       );
@@ -237,7 +235,6 @@ let nearest_measured_id_inside_fold = () => {
     Haz3lcore.CachedStatics.init(
       ~settings=Language.CoreSettings.on,
       ~is_dynamic_term=false,
-      ~stitch=Fn.id,
       ~root=Exp,
       editor.state.zipper,
     );
@@ -250,7 +247,8 @@ let nearest_measured_id_inside_fold = () => {
 
   /* Find the inner literal `3`, on its own line of the folded body. */
   let exp =
-    Haz3lcore.MakeTerm.from_zip_for_sem(editor.state.zipper, ~root=Exp).term;
+    Haz3lcore.MakeTerm.from_zip_for_sem(editor.state.zipper, ~root=Exp).term
+    |> Language.SyntaxTerm.Exp.inject;
   let inner_id =
     switch (find_int_id(3, exp)) {
     | Some(id) => id

@@ -26,7 +26,10 @@ let render_exp = (exp: Exp.t): string => {
 };
 
 let parse = (src: string): Exp.t =>
-  switch (Parser.to_term(src, ~root=Exp)) {
+  switch (
+    Parser.to_term(src, ~root=Exp)
+    |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
+  ) {
   | Some(term) => term
   | None => failwith("Failed to parse: " ++ src)
   };

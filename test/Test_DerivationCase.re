@@ -21,15 +21,12 @@ let default_settings = {
 let init_model = (~root, z: Zipper.t): Editor.Model.t =>
   Editor.Model.mk(z, ~root);
 
-let stitch = (x: Language.Exp.t): Language.Exp.t => x;
-
 let update_once =
     (~settings, a: Action.t, model: Editor.Model.t): Editor.Model.t => {
   let old_statics =
     CachedStatics.init(
       ~settings,
       ~is_dynamic_term=true,
-      ~stitch,
       ~root=model.root,
       model.state.zipper,
     );
@@ -49,7 +46,6 @@ let update_once =
     CachedStatics.init(
       ~settings,
       ~is_dynamic_term=true,
-      ~stitch,
       ~root=model.root,
       model.state.zipper,
     );
@@ -268,7 +264,10 @@ let prettyprint_exp = (exp: Language.Exp.t): unit => {
    editor uses via EvalResult.re → CodeWithStatics.mk_from_exp → ExpToSegment. */
 let test_prettyprint_incomplete_case = () => {
   let input = "case 0 | [] => 0 | ";
-  switch (Parser.to_term(input, ~root=Exp)) {
+  switch (
+    Parser.to_term(input, ~root=Exp)
+    |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
+  ) {
   | Some(exp) => prettyprint_exp(exp)
   | None => Alcotest.fail("Failed to parse: " ++ input)
   };
@@ -277,7 +276,10 @@ let test_prettyprint_incomplete_case = () => {
 
 let test_prettyprint_complete_case = () => {
   let input = "case 0 | [] => 0 | _ => 1 end";
-  switch (Parser.to_term(input, ~root=Exp)) {
+  switch (
+    Parser.to_term(input, ~root=Exp)
+    |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
+  ) {
   | Some(exp) => prettyprint_exp(exp)
   | None => Alcotest.fail("Failed to parse: " ++ input)
   };
@@ -289,7 +291,10 @@ let test_prettyprint_complete_case = () => {
    was designed for. */
 let test_prettyprint_single_id_match = () => {
   let input = "case 0 | [] => 0 | _ => 1 end";
-  switch (Parser.to_term(input, ~root=Exp)) {
+  switch (
+    Parser.to_term(input, ~root=Exp)
+    |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
+  ) {
   | Some(exp) =>
     let rep = Exp.rep_id(exp);
     prettyprint_exp(IdTagged.fast_copy(rep, exp));
@@ -304,7 +309,10 @@ let test_prettyprint_single_id_match = () => {
    assertion in Tile.reassemble. */
 let test_prettyprint_duplicate_ids_match = () => {
   let input = "case 0 | [] => 0 | _ => 1 end";
-  switch (Parser.to_term(input, ~root=Exp)) {
+  switch (
+    Parser.to_term(input, ~root=Exp)
+    |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
+  ) {
   | Some(exp) =>
     let rep = Exp.rep_id(exp);
     let (term, _) = IdTagged.unwrap(exp);
@@ -319,7 +327,10 @@ let test_prettyprint_duplicate_ids_match = () => {
    the same kind of id collision during pretty-printing. */
 let test_prettyprint_drv_case = () => {
   let input = "case x | A => 1 | B => 2 end";
-  switch (Parser.to_term(input, ~root=Drv(Exp))) {
+  switch (
+    Parser.to_term(input, ~root=Drv(Exp))
+    |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
+  ) {
   | Some(exp) => prettyprint_exp(exp)
   | None => Alcotest.fail("Failed to parse: " ++ input)
   };

@@ -85,7 +85,6 @@ let tests = (
         let st =
           CachedStatics.init(
             ~settings=CoreSettings.on,
-            ~stitch=x => x,
             ~root=Exp,
             ~is_dynamic_term=false,
             z,
@@ -104,7 +103,6 @@ let tests = (
             },
             ~is_edited=true,
             ~statics_mode=Force,
-            ~stitch=x => x,
             ~dynamics=Language.Dynamics.Map.empty,
             ~is_dynamic_term=false,
             m,
@@ -147,7 +145,6 @@ let tests = (
             ~is_edited=true,
             ~statics_mode=Force,
             ~queue_worker=None,
-            ~stitch=x => x,
             ce,
           );
         check(
@@ -191,7 +188,6 @@ let tests = (
             ~is_edited=true,
             ~statics_mode,
             ~queue_worker=Some(r => requests := [r, ...requests^]),
-            ~stitch=x => x,
             {
               ...ce,
               editor,
@@ -227,7 +223,6 @@ let tests = (
         let st =
           CachedStatics.init(
             ~settings=CoreSettings.on,
-            ~stitch=x => x,
             ~root=Exp,
             ~is_dynamic_term=false,
             z,
@@ -257,7 +252,6 @@ let tests = (
             ~settings=CoreSettings.on,
             ~is_edited=true,
             ~statics_mode=Force,
-            ~stitch=x => x,
             ~dynamics=Language.Dynamics.Map.empty,
             ~is_dynamic_term=false,
             m,
@@ -289,7 +283,6 @@ let tests = (
         let statics =
           CachedStatics.init(
             ~settings=CoreSettings.on,
-            ~stitch=x => x,
             ~root=Exp,
             ~is_dynamic_term=false,
             z,
@@ -337,7 +330,6 @@ let tests = (
             ~is_edited=true,
             ~statics_mode=Force,
             ~queue_worker=None,
-            ~stitch=x => x,
             ce,
           );
         let saved_budget = AgentSend.max_eval_wait_attempts^;

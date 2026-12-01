@@ -306,6 +306,7 @@ let check_probe_samples_survive_edit =
   | None => failwith(parse_fail)
   | Some(z) =>
     let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+    let term = Language.SyntaxTerm.Exp.inject(term);
     let (info_map1, _) = statics_and_elab(term);
     let targets1 = targets_of_zipper(z, info_map1);
     let (_, state1) = eval_with_targets(~term, ~targets=targets1, ());
@@ -1751,7 +1752,8 @@ let lexeme_edit_test =
         );
       let exp1 =
         switch (Haz3lcore.Parser.to_segment("let y = 1 @@ 2 in y", ~root=Exp)) {
-        | Some(seg) => Haz3lcore.MakeTerm.go(seg).term
+        | Some(seg) =>
+          Haz3lcore.MakeTerm.go(seg).term |> Language.SyntaxTerm.Exp.inject
         | None => Alcotest.fail("parse failed")
         };
       let (r1, _, incr1) = eval_incr(exp1);

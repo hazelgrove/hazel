@@ -492,7 +492,6 @@ module Update = {
             ~f=Language.Typ.compute(Language.Ctx.empty),
           ),
         ~queue_worker,
-        ~stitch=x => x,
         ed,
       );
     let dispatch = (_key, action) =>

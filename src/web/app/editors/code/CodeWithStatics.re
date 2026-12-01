@@ -173,7 +173,7 @@ module Update = {
         ~is_edited,
         ~statics_mode: StaticsMode.t=Normal,
         ~ctx=?,
-        ~stitch,
+        ~stitch=?,
         ~dynamics: Language.Dynamics.Map.t,
         ~is_dynamic_term,
         ~ana=?,
@@ -199,17 +199,17 @@ module Update = {
       switch (
         ctx == None
         && ana == None
+        && Option.is_none(stitch)
         && !is_dynamic_term
         && editor.root == Sort.Exp
           ? CachedStatics.offered_for(~settings, editor.state.zipper) : None
       ) {
-      | Some(st) when phys_equal(stitch(st.term), st.term) => st
-      | Some(_)
+      | Some(st) => st
       | None =>
         PerfMetrics.time_statics(() =>
           CachedStatics.init(
             ~settings,
-            ~stitch,
+            ~stitch?,
             ~ctx?,
             ~ana?,
             ~is_dynamic_term,

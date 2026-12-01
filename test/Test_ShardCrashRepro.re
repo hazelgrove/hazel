@@ -582,7 +582,10 @@ let action_fidelity_case = (msg: string, edit_actions: list(Action.t)) => {
           let step_msg = msg ++ " after " ++ Action.show(a);
           check_zipper(step_msg, z');
           /* Live-editor-style recompute: probe_all eval threading prev. */
-          switch (MakeTerm.from_zip_for_sem(z', ~root=Exp).term) {
+          switch (
+            MakeTerm.from_zip_for_sem(z', ~root=Exp).term
+            |> Language.SyntaxTerm.Exp.inject
+          ) {
           | exp =>
             switch (eval_incr_probes(~settings, ~prev=prev^, exp)) {
             | (_, samples, incr) =>

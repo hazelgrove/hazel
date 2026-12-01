@@ -1659,7 +1659,8 @@ module Public = {
         Statics.mk(
           settings,
           Builtins.ctx_init(Some(Operators.default_mode)),
-          MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
+          MakeTerm.from_zip_for_sem(z, ~root=Exp).term
+          |> SyntaxTerm.Exp.inject,
         ),
       )
     );
@@ -1687,7 +1688,6 @@ module Public = {
               CachedStatics.init(
                 ~settings,
                 ~is_dynamic_term=false,
-                ~stitch=x => x,
                 ~root=Sort.Exp,
                 z,
               );

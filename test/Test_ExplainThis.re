@@ -54,7 +54,10 @@ let qcheck_explainthis_does_not_crash =
    op rather than the user term's (always-Int) op. */
 let unop_label = (program: string): option(string) => {
   let exp =
-    switch (Haz3lcore.Parser.to_term(program, ~root=Exp)) {
+    switch (
+      Haz3lcore.Parser.to_term(program, ~root=Exp)
+      |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
+    ) {
     | Some(e) => e
     | None => Alcotest.fail("Failed to parse expression: " ++ program)
     };
@@ -173,7 +176,10 @@ let fingerprint_of_info = (info_map, info: Info.t): list(string) =>
   };
 
 let info_map_of = (src: string) =>
-  switch (Haz3lcore.Parser.to_term(src, ~root=Exp)) {
+  switch (
+    Haz3lcore.Parser.to_term(src, ~root=Exp)
+    |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
+  ) {
   | Some(e) => statics(e)
   | None => failwith("corpus entry failed to parse: " ++ src)
   };

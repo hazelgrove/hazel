@@ -191,7 +191,6 @@ let update =
         CachedStatics.init(
           ~settings=settings.core,
           ~is_dynamic_term=false,
-          ~stitch=x => x,
           ~root=Exp,
           z,
         )

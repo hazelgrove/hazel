@@ -35,7 +35,7 @@ let introduction_test = (before: string, expected: string) => {
     let* zip = Parser.to_zipper(before, ~root=Exp);
     let MakeTerm.{term: exp, term_data, _} =
       MakeTerm.from_zip_for_sem(zip, ~root=Exp);
-    let* hole_id = find_hole_id(exp);
+    let* hole_id = find_hole_id(Language.SyntaxTerm.Exp.inject(exp));
     let* zip = Move.jump_to_side_of_id(Left, zip, hole_id);
     let* zip = Move.local(ByToken, Right, zip); // To get on the hole itself
     let* zip =
@@ -49,7 +49,7 @@ let introduction_test = (before: string, expected: string) => {
       Statics.mk(
         CoreSettings.on,
         Builtins.ctx_init(Some(Operators.default_mode)),
-        exp,
+        SyntaxTerm.Exp.inject(exp),
       );
     let+ zip = Introduce.introduce(Indicated.ci_of(zip, statics), zip);
     Printer.of_zipper(~holes="?", zip);

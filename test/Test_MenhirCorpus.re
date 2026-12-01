@@ -95,7 +95,8 @@ let check_file = (path: string): unit => {
   let txt = read_file(path) |> ParsedCorpus.normalize;
   let mk =
     switch (ParsedCorpus.to_segment(~root=Exp, txt)) {
-    | Some(seg) => Some(MakeTerm.go(seg).term)
+    | Some(seg) =>
+      Some(MakeTerm.go(seg).term |> Language.SyntaxTerm.Exp.inject)
     | None => None
     };
   let mh =

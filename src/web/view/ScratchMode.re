@@ -1030,7 +1030,6 @@ module Update = {
           ~is_edited,
           ~statics_mode,
           ~queue_worker,
-          ~stitch=x => x,
           editor,
         );
       let dispatch = (_key, action) =>

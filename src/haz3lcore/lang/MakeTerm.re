@@ -69,7 +69,7 @@ type unsorted =
 /* term is the written term as statics takes it (Unified); terms holds the
    written terms themselves. */
 type t = {
-  term: Language.Exp.t,
+  term: Language.SyntaxTerm.Exp.t,
   terms: TermMap.t,
   term_data: TermData.t,
   projectors: Id.Map.t(Piece.projector),
@@ -1982,7 +1982,7 @@ let go_impl =
   let term = exp(unsorted(Exp, Segment.skel(seg), seg));
   consolidate_adopted();
   {
-    term: Exp.inject(term),
+    term,
     term_data: term_data^,
     terms: map^,
     projectors: projectors^,

@@ -457,8 +457,10 @@ let wrap = (term, editor: Editor.t): TermItem.t => {
   editor,
 };
 
+/* The editor's term, as statics reads it */
 let term_of = (editor: Editor.t): Language.Exp.t =>
-  MakeTerm.from_zip_for_sem(editor.state.zipper, ~root=editor.root).term;
+  MakeTerm.from_zip_for_sem(editor.state.zipper, ~root=editor.root).term
+  |> Language.SyntaxTerm.Exp.inject;
 
 let stitch_term = (eds: p('a)): stitched(TermItem.t) => {
   let prelude_term = eds.prelude |> term_of;

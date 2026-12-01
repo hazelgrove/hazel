@@ -59,7 +59,11 @@ let probed_str = (z: Zipper.t): string => {
   let root_segment = Zipper.unselect_and_zip(z);
   let MakeTerm.{term, _} = MakeTerm.go(root_segment);
   let (info_map, _) =
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+    Statics.mk(
+      CoreSettings.on,
+      Builtins.ctx_init(Some(Int)),
+      Language.SyntaxTerm.Exp.inject(term),
+    );
   switch (AutoProbePerform.current_toplevel_def(info_map, z)) {
   | None => "<none>"
   | Some(id) =>
@@ -96,7 +100,11 @@ let param_anchor_str = (z: Zipper.t): string => {
   let root_segment = Zipper.unselect_and_zip(z);
   let MakeTerm.{term, _} = MakeTerm.go(root_segment);
   let (info_map, _) =
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+    Statics.mk(
+      CoreSettings.on,
+      Builtins.ctx_init(Some(Int)),
+      Language.SyntaxTerm.Exp.inject(term),
+    );
   switch (AutoProbePerform.current_toplevel_def(info_map, z)) {
   | None => "<no def>"
   | Some(def_id) =>
@@ -304,7 +312,11 @@ let step_into_resolution = (~fn: string, program: string): (string, string) => {
   let root_segment = Zipper.unselect_and_zip(zipper);
   let MakeTerm.{term, _} = MakeTerm.go(root_segment);
   let (info_map, _) =
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+    Statics.mk(
+      CoreSettings.on,
+      Builtins.ctx_init(Some(Int)),
+      Language.SyntaxTerm.Exp.inject(term),
+    );
   let syntax =
     CachedSyntax.mk(
       ~term_infos=Statics(info_map),
@@ -415,7 +427,11 @@ let all_probed_strs = (program: string): list(string) => {
   let root_segment = Zipper.unselect_and_zip(zipper);
   let MakeTerm.{term, _} = MakeTerm.go(root_segment);
   let (info_map, _) =
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+    Statics.mk(
+      CoreSettings.on,
+      Builtins.ctx_init(Some(Int)),
+      Language.SyntaxTerm.Exp.inject(term),
+    );
   let syntax =
     CachedSyntax.mk(
       ~term_infos=Statics(info_map),

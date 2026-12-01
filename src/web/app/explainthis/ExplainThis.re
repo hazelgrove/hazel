@@ -260,7 +260,6 @@ let mk_translation_doc =
                     |> CellEditor.Update.calculate(
                          ~settings,
                          ~is_edited=true,
-                         ~stitch=x => x,
                          ~queue_worker=None,
                        ),
                   );
@@ -479,7 +478,6 @@ let example_view =
                       |> CellEditor.Update.calculate(
                            ~settings=globals.settings.core,
                            ~is_edited=true,
-                           ~stitch=x => x,
                            ~queue_worker=None,
                          );
                     },

@@ -8,13 +8,7 @@ let settings = {
 };
 let zipper = Test_TabDispatch.padding_zipper;
 let checked = z =>
-  CachedStatics.init(
-    ~settings,
-    ~is_dynamic_term=true,
-    ~stitch=Fn.id,
-    ~root=Exp,
-    z,
-  );
+  CachedStatics.init(~settings, ~is_dynamic_term=true, ~root=Exp, z);
 
 let expected_type = info =>
   switch (info) {
@@ -180,7 +174,6 @@ let tests = [
               ~settings,
               ~is_edited,
               ~statics_mode,
-              ~stitch=Fn.id,
               ~dynamics=Language.Dynamics.Map.empty,
               ~is_dynamic_term=true,
               model,

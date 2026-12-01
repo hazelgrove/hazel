@@ -57,7 +57,9 @@ let derive = (~settings: Language.CoreSettings.t, z: Zipper.t): derived => {
             || Segment.equal(last.source, Lazy.force(source))
           ) => last
     | _ =>
-      let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+      let term =
+        MakeTerm.from_zip_for_sem(z, ~root=Exp).term
+        |> Language.SyntaxTerm.Exp.inject;
       {
         source: Lazy.force(source),
         statics:
@@ -4163,7 +4165,6 @@ let wrap_calculate_test = [
       let _statics =
         CachedStatics.init(
           ~settings=Language.CoreSettings.on,
-          ~stitch=x => x,
           ~is_dynamic_term=false,
           z,
         );
@@ -5602,7 +5603,9 @@ let drag_to_zero_width_tests = [
    the `]` across the end-of-line linebreak. */
 let def_kind = (src: string): string => {
   let z = mk(src) |> perform(Zipper.init());
-  let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  let term =
+    MakeTerm.from_zip_for_sem(z, ~root=Exp).term
+    |> Language.SyntaxTerm.Exp.inject;
   switch (Language.IdTagged.term_of(term)) {
   | Let(_, def, _) =>
     switch (Language.IdTagged.term_of(def)) {

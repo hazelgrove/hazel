@@ -23,7 +23,10 @@ let segmentize =
 let format =
     (~width=80, ~settings=PrettySegment.default_settings, input: string)
     : string => {
-  switch (Parser.to_term(input, ~root=Exp)) {
+  switch (
+    Parser.to_term(input, ~root=Exp)
+    |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
+  ) {
   | Some(exp) =>
     let segment = segmentize(exp);
     let pretty = PrettySegment.prettify(~width, ~settings, segment);

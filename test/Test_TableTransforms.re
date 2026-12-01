@@ -23,7 +23,10 @@ let table = IdTagged.FreshGrammar.Exp.var(Var.of_literal("table"));
 let assert_transforms = (transforms, expected_str) => {
   let result = TableTransforms.apply_transforms(table, transforms);
   let expected =
-    switch (Parser.to_term(expected_str, ~root=Sort.Exp)) {
+    switch (
+      Parser.to_term(expected_str, ~root=Sort.Exp)
+      |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
+    ) {
     | Some(exp) => exp
     | None => fail("Failed to parse expected: " ++ expected_str)
     };

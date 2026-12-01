@@ -18,7 +18,8 @@ let mk_statics = (z: Zipper.t): StaticsBase.Map.t =>
     Statics.mk(
       CoreSettings.on,
       Builtins.ctx_init(Some(Operators.default_mode)),
-      MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
+      MakeTerm.from_zip_for_sem(z, ~root=Exp).term
+      |> Language.SyntaxTerm.Exp.inject,
     ),
   );
 

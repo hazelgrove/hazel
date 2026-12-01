@@ -50,7 +50,10 @@ let response_of_exp = (e: Exp.t): WorkerServer.ServerMessage.t =>
   });
 
 let parse = (s: string): Exp.t =>
-  switch (Haz3lcore.Parser.to_term(s, ~root=Exp)) {
+  switch (
+    Haz3lcore.Parser.to_term(s, ~root=Exp)
+    |> Option.map(~f=Language.SyntaxTerm.Exp.inject)
+  ) {
   | Some(e) => e
   | None => fail("Failed to parse: " ++ s)
   };

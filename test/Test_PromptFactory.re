@@ -15,7 +15,8 @@ let statics_errors = (z: Zipper.t): list(string) =>
     Statics.mk(
       CoreSettings.on,
       Builtins.ctx_init(Some(Operators.default_mode)),
-      MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
+      MakeTerm.from_zip_for_sem(z, ~root=Exp).term
+      |> Language.SyntaxTerm.Exp.inject,
     ),
   )
   |> ErrorPrint.all;
