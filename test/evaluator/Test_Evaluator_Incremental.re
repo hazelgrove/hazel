@@ -1788,6 +1788,95 @@ let test_list_annotation_edit = () => {
   );
 };
 
+/* Programs on which incremental and fresh evaluation must agree. */
+module Counterexamples = {
+  /* Editing the discarded literal must not leave `x` free in the stuck
+     residual. Fresh and incremental both close it over `x = ()`. */
+  let incremental_literal_edit_regression_test =
+    test_case(
+      "Incremental eval agrees with fresh eval on a stuck let after a literal edit",
+      `Quick,
+      () =>
+      Test_Evaluator_Oracles.check_incremental_against_fresh_after_edit(
+        ~literal_index=0,
+        ~testable=Test_Evaluator_Oracles.testable_core_exp,
+        ~msg="incremental and fresh disagree on the stuck residual",
+        ~require_comparison=true,
+        parse_exp("{ let x = (); let _ = 4; let true = A }"),
+      )
+    );
+
+  /* A function reused from the cache comes back with its closure, so
+     the call goes on after a literal edit rather than sticking at
+     `(fun x -> ?)(1)`. */
+  let incremental_reused_function_regression_test =
+    test_case(
+      "Incremental eval agrees with fresh eval when a function is reused",
+      `Quick,
+      () =>
+      Test_Evaluator_Oracles.check_incremental_against_fresh_after_edit(
+        ~literal_index=0,
+        ~testable=Test_Evaluator_Oracles.testable_core_exp,
+        ~msg="incremental and fresh disagree on a reused function",
+        ~require_comparison=true,
+        parse_exp("(let ? = a in fun x -> ?)(0)"),
+      )
+    );
+
+  /* ExplicitNonlabel under a module let, through the incremental evaluator. */
+  let explicit_nonlabel_under_module_let_evaluates =
+    test_case(
+      "Incremental eval finishes on an ExplicitNonlabel under a module let",
+      `Quick,
+      () => {
+        let uexp = parse_exp("(0, case ({ let _ = _ }) | _ => 0 end)");
+        let (info_map, elab) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), uexp);
+        let eval_info =
+          EvalInfo.of_info_map(
+            ~probe_all=CoreSettings.on.probe_all,
+            ~targets=Id.Map.empty,
+            info_map,
+          );
+        let _ =
+          Test_Evaluator_Oracles.eval_limited(
+            ~eval_info,
+            ~step_limit=10000,
+            elab,
+          );
+        ();
+      },
+    );
+
+  let tests = [
+    explicit_nonlabel_under_module_let_evaluates,
+    incremental_literal_edit_regression_test,
+    incremental_reused_function_regression_test,
+    /* A cast pushed into a cons tail's `let`. */
+    test_case(
+      "Incremental: a cast pushed into a let in a cons tail", `Quick, () =>
+      Test_Evaluator_Oracles.incremental_agrees(
+        ~literal_index=0,
+        "(0, proof_object 0 end:: (let `a` = y in ?))",
+      )
+    ),
+    /* A cast pushed into a `let` keeps the `let`'s id, so the cache serves
+       the old cast after an edit changes only the cast's type.
+       TODO(#2829): expect agreement (`testable_core_exp`) once a pushed-in
+       cast gets its own id. */
+    test_case(
+      "A cast pushed into a module-let is served stale from the cache",
+      `Quick,
+      () =>
+      Test_Evaluator_Oracles.incremental_agrees(
+        ~testable=neg(Test_Evaluator_Oracles.testable_core_exp),
+        ~literal_index=0,
+        "(0, (module ? = _ in ()):proof_of 0 end)",
+      )
+    ),
+  ];
+};
+
 let tests = (
   "Evaluator.Incremental",
   [
@@ -1997,5 +2086,6 @@ let tests = (
       `Quick,
       test_builtin_call_reuses_after_unrelated_edit,
     ),
-  ],
+  ]
+  @ Counterexamples.tests,
 );
