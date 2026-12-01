@@ -3446,6 +3446,14 @@ let label_sort_tests = {
     typed(~token="a", ~expected=[Typ], "let t : (Int -> a = Int) = ? in t"),
     /* the `=` typed on the way to `=>` briefly makes A a label */
     typed(~token="A", ~expected=[Pat], "case x | A => 1 end"),
+    test_case("Deleting what took the operand remolds the label", `Quick, () =>
+      check_sorts(
+        ~token="x",
+        ~expected=[Label],
+        mk("(x + y¦=1)")
+        @ List.init(3, ~f=_ => Action.Destruct(Local(Left, ByChar))),
+      )
+    ),
     test_case("Deleting the = remolds the label", `Quick, () =>
       check_sorts(
         ~token="x",
