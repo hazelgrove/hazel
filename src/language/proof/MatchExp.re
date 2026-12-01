@@ -189,6 +189,9 @@ let rec match_exp =
     let* ctx = match_exp(alphas, ctx, e3, e4);
     match_exp(alphas' @ alphas, ctx, e1, e2);
   | (Theorem(_), _) => None
+  | (Explore(e1, _pf1), Explore(e2, _pf2)) =>
+    match_exp(alphas, ctx, e1, e2)
+  | (Explore(_), _) => None
   | (FixF(p1, e1, _), FixF(p2, e2, _)) =>
     let* alphas' = match_pat(p1, p2);
     match_exp(alphas' @ alphas, ctx, e1, e2);

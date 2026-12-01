@@ -104,6 +104,7 @@ type step_kind =
   | LetBind(string)
   | TheoremBind
   | RecordTheorem
+  | RecordExplore
   | WrapClosure
   | FixUnwrap
   | FixClosure
@@ -184,6 +185,7 @@ let provenance_of_kind: step_kind => provenance =
   | BuiltinWrap
   | MarkIncomparable
   | RecordTheorem
+  | RecordExplore
   | RemoveParens => Administrative({may_delegate: false})
   | Ascription
   | AscriptionTypAp
@@ -313,6 +315,7 @@ let rec standard_reduct = (v: DHExp.t): option(DHExp.t) => {
   | Var(_)
   | Let(_)
   | Theorem(_)
+  | Explore(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -691,6 +694,25 @@ module Transition = (EV: EV_MODE) => {
     | Theorem(_) =>
       let. _ = otherwise(env, d);
       Indet;
+    | Explore(e, _pf) =>
+      let. _ = otherwise(env, d);
+      /* An explore is for its stepper, which `Theorems.re` draws from
+         the recorded expression, as it does a theorem's; its steps are
+         checked with the theorems' proofs (`Evaluator.Proofs`). As a
+         program it is `()`. */
+      Step({
+        expr: Tuple([]) |> DHExp.fresh,
+        side_effects: [
+          RecordTheorem(
+            DHExp.rep_id(d),
+            "explore",
+            env,
+            Substitution.in_exp(env, e),
+          ),
+        ],
+        kind: RecordExplore,
+        is_value: false,
+      });
     // Note[Matt]: we could make this spin, but for now it's indet
     | Forall(_) =>
       let. _ = otherwise(env, d);
@@ -1531,6 +1553,7 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | FixClosure
   | MarkIncomparable
   | RecordTheorem
+  | RecordExplore
   | RemoveParens => true;
 
 let stepper_justification: step_kind => string =
@@ -1538,6 +1561,7 @@ let stepper_justification: step_kind => string =
   | LetBind(s) => "substitution for " ++ s
   | TheoremBind => "theorem substitution"
   | RecordTheorem => "record theorem"
+  | RecordExplore => "record explore"
   | Seq => "sequence"
   | FixUnwrap => "unroll fixpoint"
   | UpdateTest => "update test"

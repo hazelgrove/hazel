@@ -58,6 +58,7 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
       | LivelitAp => livelit_ap(Forward, livelit_name("^slider"), int(1))
       | Var => var("x")
       | Let => let_(Pat.empty_hole(), empty_hole(), empty_hole())
+      | Explore => explore(empty_hole(), Proof.empty_hole())
       | Theorem =>
         theorem(
           Pat.empty_hole(),
