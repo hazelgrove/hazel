@@ -26,66 +26,6 @@ type cls =
   | ProdExtension
   | Sig;
 
-include TermBase.Typ;
-include MapTerm.Typ;
-
-let term_of: t => term = IdTagged.term_of;
-let unwrap: t => (term, term => t) = IdTagged.unwrap;
-let rep_id: t => Id.t = IdTagged.rep_id;
-
-let fresh: term => t = IdTagged.fresh;
-let fresh_atom: Atom.cls => t = cls => fresh(Atom(cls));
-/* fresh assigns a random id, whereas temp assigns Id.invalid, which
-   is a lot faster, and since we so often make types and throw them away
-   shortly after, it makes sense to use it. */
-let temp: term => t =
-  term => {
-    term,
-    annotation: IdTagged.IdTag.temp(),
-  };
-
-let (replace_temp, replace_temp_exp) = {
-  let f:
-    'a.
-    (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
-   =
-    (continue, exp) => IdTagged.replace_temp(exp) |> continue;
-  (
-    map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f),
-    MapTerm.Exp.map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f),
-  );
-};
-
-let hole = (tms: list(TermBase.Any.t)): TermBase.Typ.term =>
-  switch (tms) {
-  | [] => Unknown(Hole(EmptyHole))
-  | [_, ..._] => Unknown(Hole(MultiHole(tms)))
-  };
-
-let cls_of_term: Grammar.typ_term('a) => cls =
-  fun
-  | Unknown(Hole(Invalid(_))) => Invalid
-  | Unknown(Hole(EmptyHole)) => EmptyHole
-  | Unknown(Hole(MultiHole(_))) => MultiHole
-  | Unknown(SynSwitch) => SynSwitch
-  | Unknown(Internal) => Internal
-  | Atom(c) => Atom(c)
-  | DrvQuoteTy(_) => DrvQuoteTy
-  | List(_) => List
-  | Arrow(_) => Arrow
-  | Var(_) => Var
-  | Prod(_) => Prod
-  | Label(_) => Label
-  | Parens(_) => Parens
-  | Projector(_) => Projector
-  | Sum(_) => Sum
-  | Rec(_) => Rec
-  | Poly(_) => Poly
-  | ProofOf(_) => ProofOf
-  | ProdProjection(_) => ProdProjection
-  | ProdExtension(_) => ProdExtension
-  | Sig(_) => Sig;
-
 let show_cls: cls => string =
   fun
   | Invalid => "Invalid type"
@@ -111,30 +51,114 @@ let show_cls: cls => string =
   | ProdExtension => "Tuple extension"
   | Sig => "Signature type";
 
-/* The ids ty's statics info is stored under: a product also owns its
-   entries' `=` tiles */
-let info_ids = (ty: t): list(Id.t) =>
-  switch (ty.term) {
-  | Prod(entries) => IdTagged.ids(ty) @ TupleEntry.eq_ids(entries)
-  | _ => IdTagged.ids(ty)
-  };
+/* Typ's helpers over a stage's terms */
+module Make =
+       /* A stage whose terms hold types as written */
+       (
+         S: Stage.S with type ty('typ) = 'typ,
+         /* A proof type's expression as a computed type holds it */
+         P: {
+           let proof_exp:
+             Grammar.Make(S).exp_t(IdTagged.IdTag.t) => TermBase.Exp.t;
+         },
+       ) => {
+  module G = Grammar.Make(S);
+  module TB = TermBase.Make(S);
+  module MT = MapTerm.Make(S);
+  module TupleEntry = TupleEntry.Make(S);
+  module Label = Label.Make(S);
+  module Pat = Pat.Make(S);
+  module TPat = TPat.Make(S);
+  module Sig = Sig.Make(S);
 
-/* Written equality, ids aside */
-let equal = (t1: t, t2: t): bool => Equality.syntactic.typ(t1, t2);
+  include TB.Typ;
+  include MT.Typ;
 
-/* A product entry labeled by statics rather than written by the user */
-let labeled_entry = (name: LabelName.t, ty: t): TupleEntry.t(t) =>
-  Labeled(IdTagged.IdTag.temp(), Label.temp(Label(name)), ty);
+  let term_of: t => term = IdTagged.term_of;
+  let unwrap: t => (term, term => t) = IdTagged.unwrap;
+  let rep_id: t => Id.t = IdTagged.rep_id;
 
-/* The field a signature's `let` item declares: `let x : T` gives
-   ("x", Some(T)) and `let x` gives ("x", None), looking through Parens and
-   Projector on both the item and the bound variable. Other patterns
-   declare no field. */
-/* The label a signature's `let` exports, and its written type */
-let sig_let_field = (pat: Pat.t): option((LabelName.t, option(t))) => {
-  let var_of = (p: Pat.t): option(Var.t) =>
-    switch (Pat.strip_wrappers(p).term) {
-    | Var(name) => Some(name)
+  let fresh: term => t = IdTagged.fresh;
+  let fresh_atom: Atom.cls => t = cls => fresh(Atom(cls));
+  /* fresh assigns a random id, whereas temp assigns Id.invalid, which
+     is a lot faster, and since we so often make types and throw them away
+     shortly after, it makes sense to use it. */
+  let temp: term => t =
+    term => {
+      term,
+      annotation: IdTagged.IdTag.temp(),
+    };
+
+  let hole = (tms: list(TB.Any.t)): TB.Typ.term =>
+    switch (tms) {
+    | [] => Unknown(Hole(EmptyHole))
+    | [_, ..._] => Unknown(Hole(MultiHole(tms)))
+    };
+
+  let cls_of_term: G.typ_term('a) => cls =
+    fun
+    | Unknown(Hole(Invalid(_))) => Invalid
+    | Unknown(Hole(EmptyHole)) => EmptyHole
+    | Unknown(Hole(MultiHole(_))) => MultiHole
+    | Unknown(SynSwitch) => SynSwitch
+    | Unknown(Internal) => Internal
+    | Atom(c) => Atom(c)
+    | DrvQuoteTy(_) => DrvQuoteTy
+    | List(_) => List
+    | Arrow(_) => Arrow
+    | Var(_) => Var
+    | Prod(_) => Prod
+    | Label(_) => Label
+    | Parens(_) => Parens
+    | Projector(_) => Projector
+    | Sum(_) => Sum
+    | Rec(_) => Rec
+    | Poly(_) => Poly
+    | ProofOf(_) => ProofOf
+    | ProdProjection(_) => ProdProjection
+    | ProdExtension(_) => ProdExtension
+    | Sig(_) => Sig;
+
+  /* The ids ty's statics info is stored under: a product also owns its
+     entries' `=` tiles */
+  let info_ids = (ty: t): list(Id.t) =>
+    switch (ty.term) {
+    | Prod(entries) => IdTagged.ids(ty) @ TupleEntry.eq_ids(entries)
+    | _ => IdTagged.ids(ty)
+    };
+
+  /* A product entry labeled by statics rather than written by the user */
+  let labeled_entry = (name: LabelName.t, ty: t): TupleEntry.t(t) =>
+    Labeled(IdTagged.IdTag.temp(), Label.temp(Label(name)), ty);
+
+  /* The field a signature's `let` item declares: `let x : T` gives
+     ("x", Some(T)) and `let x` gives ("x", None), looking through Parens and
+     Projector on both the item and the bound variable. Other patterns
+     declare no field. */
+  /* The label a signature's `let` exports, and its written type */
+  let sig_let_field = (pat: Pat.t): option((LabelName.t, option(t))) => {
+    let var_of = (p: Pat.t): option(Var.t) =>
+      switch (Pat.strip_wrappers(p).term) {
+      | Var(name) => Some(name)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | Wild
+      | Atom(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Cons(_)
+      | Tuple(_)
+      | Label(_)
+      | Parens(_)
+      | Projector(_)
+      | Ap(_)
+      | Asc(_) => None
+      };
+    switch (Pat.strip_wrappers(pat).term) {
+    | Var(name) => Some((LabelName.of_var(name), None))
+    | Asc(p, typ) =>
+      var_of(p) |> Option.map(~f=x => (LabelName.of_var(x), Some(typ)))
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
@@ -147,113 +171,241 @@ let sig_let_field = (pat: Pat.t): option((LabelName.t, option(t))) => {
     | Label(_)
     | Parens(_)
     | Projector(_)
-    | Ap(_)
-    | Asc(_) => None
+    | Ap(_) => None
     };
-  switch (Pat.strip_wrappers(pat).term) {
-  | Var(name) => Some((LabelName.of_var(name), None))
-  | Asc(p, typ) =>
-    var_of(p) |> Option.map(~f=x => (LabelName.of_var(x), Some(typ)))
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | Wild
-  | Atom(_)
-  | ListLit(_)
-  | Constructor(_)
-  | Cons(_)
-  | Tuple(_)
-  | Label(_)
-  | Parens(_)
-  | Projector(_)
-  | Ap(_) => None
   };
-};
 
-/* Targeted Sig desugaring: Only converts Sig nodes to Prod (labeled tuples),
-   preserving Parens and everything else. Use this instead of normalize when
-   you need to desugar Sig types without stripping Parens wrappers. */
-let rec desugar_sig = (ctx: Ctx.t, ty: t): t => {
-  let (term, rewrap) = unwrap(ty);
-  switch (term) {
-  | Sig(items) =>
-    let fields =
-      items
-      |> List.filter_map(~f=(item: Sig.t) =>
-           switch (item.term) {
-           | SigLet(pat) =>
-             sig_let_field(pat)
-             |> Option.map(~f=((name, typ)) =>
-                  labeled_entry(
-                    name,
-                    switch (typ) {
-                    | Some(typ) => desugar_sig(ctx, typ)
-                    | None => Unknown(Internal) |> temp
-                    },
+  /* Targeted Sig desugaring: Only converts Sig nodes to Prod (labeled tuples),
+     preserving Parens and everything else. Use this instead of normalize when
+     you need to desugar Sig types without stripping Parens wrappers. */
+  let rec desugar_sig = (ctx: Ctx.t, ty: t): t => {
+    let (term, rewrap) = unwrap(ty);
+    switch (term) {
+    | Sig(items) =>
+      let fields =
+        items
+        |> List.filter_map(~f=(item: Sig.t) =>
+             switch (item.term) {
+             | SigLet(pat) =>
+               sig_let_field(pat)
+               |> Option.map(~f=((name, typ)) =>
+                    labeled_entry(
+                      name,
+                      switch (typ) {
+                      | Some(typ) => desugar_sig(ctx, typ)
+                      | None => Unknown(Internal) |> temp
+                      },
+                    )
                   )
-                )
-           | SigType(_, _)
-           | Invalid(_)
-           | EmptyHole
-           | MultiHole(_) => None
-           }
-         );
-    switch (fields) {
-    | [] => Prod([]) |> rewrap
-    | _ => Prod(fields) |> rewrap
+             | SigType(_, _)
+             | Invalid(_)
+             | EmptyHole
+             | MultiHole(_) => None
+             }
+           );
+      switch (fields) {
+      | [] => Prod([]) |> rewrap
+      | _ => Prod(fields) |> rewrap
+      };
+    | Parens(t) => Parens(desugar_sig(ctx, t)) |> rewrap
+    | Projector(_, t) => desugar_sig(ctx, t)
+    | Arrow(t1, t2) =>
+      Arrow(desugar_sig(ctx, t1), desugar_sig(ctx, t2)) |> rewrap
+    | Prod(ts) =>
+      Prod(List.map(~f=TupleEntry.map(desugar_sig(ctx)), ts)) |> rewrap
+    | List(t) => List(desugar_sig(ctx, t)) |> rewrap
+    | Sum(sm) =>
+      Sum(
+        ConstructorMap.map_variant_args(
+          Option.map(~f=desugar_sig(ctx)),
+          sm,
+        ),
+      )
+      |> rewrap
+    | Rec(tpat, t) => Rec(tpat, desugar_sig(ctx, t)) |> rewrap
+    | Poly(tpat, t) => Poly(tpat, desugar_sig(ctx, t)) |> rewrap
+    | ProdProjection(t, label) =>
+      ProdProjection(desugar_sig(ctx, t), label) |> rewrap
+    | ProdExtension(t1, t2) =>
+      ProdExtension(desugar_sig(ctx, t1), desugar_sig(ctx, t2)) |> rewrap
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | Label(_)
+    | ProofOf(_) => ty
     };
-  | Parens(t) => Parens(desugar_sig(ctx, t)) |> rewrap
-  | Projector(_, t) => desugar_sig(ctx, t)
-  | Arrow(t1, t2) =>
-    Arrow(desugar_sig(ctx, t1), desugar_sig(ctx, t2)) |> rewrap
-  | Prod(ts) =>
-    Prod(List.map(~f=TupleEntry.map(desugar_sig(ctx)), ts)) |> rewrap
-  | List(t) => List(desugar_sig(ctx, t)) |> rewrap
-  | Sum(sm) =>
-    Sum(
-      ConstructorMap.map_variant_args(Option.map(~f=desugar_sig(ctx)), sm),
-    )
-    |> rewrap
-  | Rec(tpat, t) => Rec(tpat, desugar_sig(ctx, t)) |> rewrap
-  | Poly(tpat, t) => Poly(tpat, desugar_sig(ctx, t)) |> rewrap
-  | ProdProjection(t, label) =>
-    ProdProjection(desugar_sig(ctx, t), label) |> rewrap
-  | ProdExtension(t1, t2) =>
-    ProdExtension(desugar_sig(ctx, t1), desugar_sig(ctx, t2)) |> rewrap
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Var(_)
-  | Label(_)
-  | ProofOf(_) => ty
   };
+
+  let rec free_vars = (~bound=[], ty: t): list(TypVar.t) =>
+    switch (term_of(ty)) {
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Label(_) => []
+    | Var(v) => List.mem(bound, v, ~equal=TypVar.equal) ? [] : [v]
+    | Parens(ty)
+    | Projector(_, ty) => free_vars(~bound, ty)
+    | List(ty) => free_vars(~bound, ty)
+    | ProdExtension(t1, t2)
+    | Arrow(t1, t2) => free_vars(~bound, t1) @ free_vars(~bound, t2)
+    | Sum(sm) => ConstructorMap.free_variables(free_vars(~bound), sm)
+    | Prod(tys) =>
+      List.concat_map(
+        ~f=entry => free_vars(~bound, TupleEntry.value(entry)),
+        tys,
+      )
+    | ProdProjection(t1, _) => free_vars(~bound, t1)
+    | Rec(x, ty)
+    | Poly(x, ty) =>
+      free_vars(
+        ~bound=(x |> TPat.tyvar_of_utpat |> Option.to_list) @ bound,
+        ty,
+      )
+    | ProofOf(_) => []
+    | Sig(_) => []
+    };
+
+  /* The type [ty] stands for in [ctx]. Parentheses and projectors are
+     dropped, a signature becomes the product of its `let`s, and a product
+     projection or extension is resolved, looking through the aliases at its
+     operands' heads. Other aliases stay as written. */
+  let rec compute = (ctx: Ctx.t, ty: t): Ty.t => {
+    let computed = (term: Ty.term): Ty.t => {
+      term,
+      annotation: ty.annotation,
+    };
+    let product = (t: t) =>
+      switch (Ty.weak_head_normalize(ctx, compute(ctx, t)).term) {
+      | Prod(entries) => Some(entries)
+      | _ => None
+      };
+    switch (ty.term) {
+    | Parens(t)
+    | Projector(_, t) => compute(ctx, t)
+    | Unknown(SynSwitch) => computed(Unknown(SynSwitch))
+    | Unknown(Internal) => computed(Unknown(Internal))
+    | Unknown(Hole(EmptyHole)) => computed(Unknown(Hole(EmptyHole)))
+    | Unknown(Hole(Invalid(s))) => computed(Unknown(Hole(Invalid(s))))
+    | Unknown(Hole(MultiHole(_))) => computed(Unknown(Hole(MultiHole)))
+    | Atom(cls) => computed(Atom(cls))
+    | DrvQuoteTy(sort) => computed(DrvQuoteTy(sort))
+    | Var(x) => computed(Var(x))
+    | List(t) => computed(List(compute(ctx, t)))
+    | Arrow(t1, t2) => computed(Arrow(compute(ctx, t1), compute(ctx, t2)))
+    | Sum(m) => computed(Sum(ConstructorMap.map(compute(ctx), m)))
+    | Prod(entries) =>
+      computed(Prod(List.map(~f=compute_entry(ctx), entries)))
+    | Label(name) => computed(Label(name))
+    | Rec(tp, t) =>
+      let x = TPat.tyvar_of_utpat(tp);
+      computed(
+        Rec(binder_of_tpat(tp), compute(Ctx.extend_dummy_tvar(ctx, x), t)),
+      );
+    | Poly(tp, t) =>
+      let x = TPat.tyvar_of_utpat(tp);
+      computed(
+        Poly(
+          binder_of_tpat(tp),
+          compute(Ctx.extend_dummy_tvar(ctx, x), t),
+        ),
+      );
+    | ProofOf(e) => computed(ProofOf(P.proof_exp(e)))
+    | ProdProjection(t, label) =>
+      let projected = {
+        let* entries = product(t);
+        let* name = Label.name(label);
+        Ty.find_entry(name, entries);
+      };
+      Option.value(projected, ~default=computed(Unknown(Internal)));
+    | ProdExtension(t1, t2) =>
+      switch (product(t1), product(t2)) {
+      | (Some(entries1), Some(entries2)) =>
+        computed(Ty.product_extension(entries1, entries2))
+      | _ => computed(Unknown(Internal))
+      }
+    | Sig(items) =>
+      let field = (item: Sig.t) =>
+        switch (item.term) {
+        | SigLet(pat) =>
+          sig_let_field(pat)
+          |> Option.map(~f=((name, typ)) =>
+               Ty.labeled_entry(
+                 name,
+                 switch (typ) {
+                 | Some(typ) => compute(ctx, typ)
+                 | None => Ty.unknown(Internal)
+                 },
+               )
+             )
+        | SigType(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_) => None
+        };
+      computed(Prod(List.filter_map(~f=field, items)));
+    };
+  }
+  and compute_entry = (ctx: Ctx.t, entry: TupleEntry.t(t)): Ty.entry =>
+    switch (entry) {
+    | Labeled(_, {term: ExplicitNonlabel, _}, t)
+    | Unlabeled(t) => Unlabeled(compute(ctx, t))
+    | Labeled(eq, l, t) =>
+      Labeled(
+        eq,
+        {
+          term: Label.name(l),
+          annotation: l.annotation,
+        },
+        compute(ctx, t),
+      )
+    }
+  and binder_of_tpat = (tp: TPat.t): Ty.binder => {
+    term: TPat.tyvar_of_utpat(tp),
+    annotation: tp.annotation,
+  };
+
+  /* Whether a type alias [name] is recursive, read off its written
+     definition [def]: Recursive(`rec name -> def`), computed with [name]
+     bound, when [def] mentions [name] (through a projection `name.T` too), and
+     Plain otherwise. `type T = T` is Recursive, with the non-contractive
+     `rec T -> T`. Only [def]'s own free variables are read, so a definition
+     reaching [name] through another alias, as in `type y = x in type x = y`,
+     is Plain. */
+  let recursive_def = (ctx: Ctx.t, name: TypVar.t, def: t): Ty.alias_def =>
+    List.exists(free_vars(def), ~f=TypVar.equal(name))
+      ? Recursive(
+          Ty.temp(
+            Rec(
+              Ty.binder(name),
+              compute(Ctx.extend_dummy_tvar(ctx, Some(name)), def),
+            ),
+          ),
+        )
+      : Plain;
 };
 
-let rec free_vars = (~bound=[], ty: t): list(TypVar.t) =>
-  switch (term_of(ty)) {
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Label(_) => []
-  | Var(v) => List.mem(bound, v, ~equal=TypVar.equal) ? [] : [v]
-  | Parens(ty)
-  | Projector(_, ty) => free_vars(~bound, ty)
-  | List(ty) => free_vars(~bound, ty)
-  | ProdExtension(t1, t2)
-  | Arrow(t1, t2) => free_vars(~bound, t1) @ free_vars(~bound, t2)
-  | Sum(sm) => ConstructorMap.free_variables(free_vars(~bound), sm)
-  | Prod(tys) =>
-    List.concat_map(
-      ~f=entry => free_vars(~bound, TupleEntry.value(entry)),
-      tys,
-    )
-  | ProdProjection(t1, _) => free_vars(~bound, t1)
-  | Rec(x, ty)
-  | Poly(x, ty) =>
-    free_vars(~bound=(x |> TPat.tyvar_of_utpat |> Option.to_list) @ bound, ty)
-  | ProofOf(_) => []
-  | Sig(_) => []
-  };
+include Make(
+          Stage.Unified,
+          {
+            let proof_exp = Fn.id;
+          },
+        );
+
+let (replace_temp, replace_temp_exp) = {
+  let f:
+    'a.
+    (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
+   =
+    (continue, exp) => IdTagged.replace_temp(exp) |> continue;
+  (
+    map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f),
+    MapTerm.Exp.map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f),
+  );
+};
+
+/* Written equality, ids aside */
+let equal = (t1: t, t2: t): bool => Equality.syntactic.typ(t1, t2);
 
 /* Capture-avoiding substitution of `s` for `x` in the written type `ty`,
    for the types elaborated terms still hold.
@@ -325,102 +477,6 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
   };
 };
 
-/* The type [ty] stands for in [ctx]. Parentheses and projectors are
-   dropped, a signature becomes the product of its `let`s, and a product
-   projection or extension is resolved, looking through the aliases at its
-   operands' heads. Other aliases stay as written. */
-let rec compute = (ctx: Ctx.t, ty: t): Ty.t => {
-  let computed = (term: Ty.term): Ty.t => {
-    term,
-    annotation: ty.annotation,
-  };
-  let product = (t: t) =>
-    switch (Ty.weak_head_normalize(ctx, compute(ctx, t)).term) {
-    | Prod(entries) => Some(entries)
-    | _ => None
-    };
-  switch (ty.term) {
-  | Parens(t)
-  | Projector(_, t) => compute(ctx, t)
-  | Unknown(SynSwitch) => computed(Unknown(SynSwitch))
-  | Unknown(Internal) => computed(Unknown(Internal))
-  | Unknown(Hole(EmptyHole)) => computed(Unknown(Hole(EmptyHole)))
-  | Unknown(Hole(Invalid(s))) => computed(Unknown(Hole(Invalid(s))))
-  | Unknown(Hole(MultiHole(_))) => computed(Unknown(Hole(MultiHole)))
-  | Atom(cls) => computed(Atom(cls))
-  | DrvQuoteTy(sort) => computed(DrvQuoteTy(sort))
-  | Var(x) => computed(Var(x))
-  | List(t) => computed(List(compute(ctx, t)))
-  | Arrow(t1, t2) => computed(Arrow(compute(ctx, t1), compute(ctx, t2)))
-  | Sum(m) => computed(Sum(ConstructorMap.map(compute(ctx), m)))
-  | Prod(entries) =>
-    computed(Prod(List.map(~f=compute_entry(ctx), entries)))
-  | Label(name) => computed(Label(name))
-  | Rec(tp, t) =>
-    let x = TPat.tyvar_of_utpat(tp);
-    computed(
-      Rec(binder_of_tpat(tp), compute(Ctx.extend_dummy_tvar(ctx, x), t)),
-    );
-  | Poly(tp, t) =>
-    let x = TPat.tyvar_of_utpat(tp);
-    computed(
-      Poly(binder_of_tpat(tp), compute(Ctx.extend_dummy_tvar(ctx, x), t)),
-    );
-  | ProofOf(e) => computed(ProofOf(e))
-  | ProdProjection(t, label) =>
-    let projected = {
-      let* entries = product(t);
-      let* name = Label.name(label);
-      Ty.find_entry(name, entries);
-    };
-    Option.value(projected, ~default=computed(Unknown(Internal)));
-  | ProdExtension(t1, t2) =>
-    switch (product(t1), product(t2)) {
-    | (Some(entries1), Some(entries2)) =>
-      computed(Ty.product_extension(entries1, entries2))
-    | _ => computed(Unknown(Internal))
-    }
-  | Sig(items) =>
-    let field = (item: Sig.t) =>
-      switch (item.term) {
-      | SigLet(pat) =>
-        sig_let_field(pat)
-        |> Option.map(~f=((name, typ)) =>
-             Ty.labeled_entry(
-               name,
-               switch (typ) {
-               | Some(typ) => compute(ctx, typ)
-               | None => Ty.unknown(Internal)
-               },
-             )
-           )
-      | SigType(_)
-      | Invalid(_)
-      | EmptyHole
-      | MultiHole(_) => None
-      };
-    computed(Prod(List.filter_map(~f=field, items)));
-  };
-}
-and compute_entry = (ctx: Ctx.t, entry: TupleEntry.t(t)): Ty.entry =>
-  switch (entry) {
-  | Labeled(_, {term: ExplicitNonlabel, _}, t)
-  | Unlabeled(t) => Unlabeled(compute(ctx, t))
-  | Labeled(eq, l, t) =>
-    Labeled(
-      eq,
-      {
-        term: Label.name(l),
-        annotation: l.annotation,
-      },
-      compute(ctx, t),
-    )
-  }
-and binder_of_tpat = (tp: TPat.t): Ty.binder => {
-  term: TPat.tyvar_of_utpat(tp),
-  annotation: tp.annotation,
-};
-
 /* A computed type written out. A hole keeps its kind but not its contents,
    and a label or bound variable that was a hole comes back as an empty
    one. */
@@ -474,25 +530,6 @@ and tpat_of_binder = (b: Ty.binder): TPat.t => {
     },
   annotation: b.annotation,
 };
-
-/* Whether a type alias [name] is recursive, read off its written
-   definition [def]: Recursive(`rec name -> def`), computed with [name]
-   bound, when [def] mentions [name] (through a projection `name.T` too), and
-   Plain otherwise. `type T = T` is Recursive, with the non-contractive
-   `rec T -> T`. Only [def]'s own free variables are read, so a definition
-   reaching [name] through another alias, as in `type y = x in type x = y`,
-   is Plain. */
-let recursive_def = (ctx: Ctx.t, name: TypVar.t, def: t): Ty.alias_def =>
-  List.exists(free_vars(def), ~f=TypVar.equal(name))
-    ? Recursive(
-        Ty.temp(
-          Rec(
-            Ty.binder(name),
-            compute(Ctx.extend_dummy_tvar(ctx, Some(name)), def),
-          ),
-        ),
-      )
-    : Plain;
 
 /* Every id in a type, including the variant_ann ids on Sum constructors. */
 let all_ids = (ty: t): list(Id.t) => {

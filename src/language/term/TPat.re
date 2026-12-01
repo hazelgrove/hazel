@@ -5,43 +5,52 @@ type cls =
   | MultiHole
   | Var;
 
-include TermBase.TPat;
-include MapTerm.TPat;
-
-let fast_equal = Equality.syntactic.tpat;
-let equal = fast_equal;
-
-let rep_id: t => Id.t = IdTagged.rep_id;
-
-let fresh: term => t = IdTagged.fresh;
-
-let tyvar_of_utpat = ({term, _}: t): option(TypVar.t) =>
-  switch (term) {
-  | Var(x) => Some(x)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_) => None
-  };
-
-let hole = (tms: list(TermBase.Any.t)): TermBase.TPat.term =>
-  switch (tms) {
-  | [] => EmptyHole
-  | [_, ..._] => MultiHole(tms)
-  };
-
-let cls_of_term: Grammar.tpat_term('a) => cls =
-  fun
-  | Invalid(_) => Invalid
-  | EmptyHole => EmptyHole
-  | MultiHole(_) => MultiHole
-  | Var(_) => Var;
-
 let show_cls: cls => string =
   fun
   | Invalid => "Invalid type alias"
   | MultiHole => "Broken type alias"
   | EmptyHole => "Type alias hole"
   | Var => "Type alias";
+
+/* TPat's helpers over a stage's terms */
+module Make = (S: Stage.S) => {
+  module G = Grammar.Make(S);
+  module TB = TermBase.Make(S);
+  module MT = MapTerm.Make(S);
+
+  include TB.TPat;
+  include MT.TPat;
+
+  let rep_id: t => Id.t = IdTagged.rep_id;
+
+  let fresh: term => t = IdTagged.fresh;
+
+  let tyvar_of_utpat = ({term, _}: t): option(TypVar.t) =>
+    switch (term) {
+    | Var(x) => Some(x)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => None
+    };
+
+  let hole = (tms: list(TB.Any.t)): TB.TPat.term =>
+    switch (tms) {
+    | [] => EmptyHole
+    | [_, ..._] => MultiHole(tms)
+    };
+
+  let cls_of_term: G.tpat_term('a) => cls =
+    fun
+    | Invalid(_) => Invalid
+    | EmptyHole => EmptyHole
+    | MultiHole(_) => MultiHole
+    | Var(_) => Var;
+};
+
+include Make(Stage.Unified);
+
+let fast_equal = Equality.syntactic.tpat;
+let equal = fast_equal;
 
 let temp: term => t =
   term => {

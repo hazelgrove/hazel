@@ -6,27 +6,6 @@ type cls =
   | SigLet
   | SigType;
 
-include TermBase.Sig;
-include MapTerm.Sig;
-
-let fresh: term => t = IdTagged.fresh;
-
-let rep_id: t => Id.t = IdTagged.rep_id;
-
-let hole = (tms: list(TermBase.Any.t)): TermBase.Sig.term =>
-  switch (tms) {
-  | [] => EmptyHole
-  | [_, ..._] => MultiHole(tms)
-  };
-
-let cls_of_term: Grammar.sig_term('a) => cls =
-  fun
-  | Invalid(_) => Invalid
-  | EmptyHole => EmptyHole
-  | MultiHole(_) => MultiHole
-  | SigLet(_) => SigLet
-  | SigType(_, _) => SigType;
-
 let show_cls: cls => string =
   fun
   | Invalid => "Invalid signature"
@@ -34,6 +13,36 @@ let show_cls: cls => string =
   | EmptyHole => "Signature hole"
   | SigLet => "Let declaration"
   | SigType => "Type declaration";
+
+/* Sig's helpers over a stage's terms */
+module Make = (S: Stage.S) => {
+  module G = Grammar.Make(S);
+  module TB = TermBase.Make(S);
+  module MT = MapTerm.Make(S);
+
+  include TB.Sig;
+  include MT.Sig;
+
+  let fresh: term => t = IdTagged.fresh;
+
+  let rep_id: t => Id.t = IdTagged.rep_id;
+
+  let hole = (tms: list(TB.Any.t)): TB.Sig.term =>
+    switch (tms) {
+    | [] => EmptyHole
+    | [_, ..._] => MultiHole(tms)
+    };
+
+  let cls_of_term: G.sig_term('a) => cls =
+    fun
+    | Invalid(_) => Invalid
+    | EmptyHole => EmptyHole
+    | MultiHole(_) => MultiHole
+    | SigLet(_) => SigLet
+    | SigType(_, _) => SigType;
+};
+
+include Make(Stage.Unified);
 
 let temp: term => t =
   term => {

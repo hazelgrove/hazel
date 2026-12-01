@@ -9,41 +9,49 @@ type cls =
   | Label
   | ExplicitNonlabel;
 
-include TermBase.Label;
-include MapTerm.Label;
+/* Label's helpers over a stage's terms */
+module Make = (S: Stage.S) => {
+  module TB = TermBase.Make(S);
+  module MT = MapTerm.Make(S);
+  module G = Grammar.Make(S);
+  include TB.Label;
+  include MT.Label;
 
-let rep_id: t => Id.t = IdTagged.rep_id;
-let ids: t => list(Id.t) = IdTagged.ids;
+  let rep_id: t => Id.t = IdTagged.rep_id;
+  let ids: t => list(Id.t) = IdTagged.ids;
 
-let temp: term => t =
-  term => {
-    term,
-    annotation: IdTagged.IdTag.temp(),
-  };
+  let temp: term => t =
+    term => {
+      term,
+      annotation: IdTagged.IdTag.temp(),
+    };
 
-/* The label's name, if it is a well-formed one */
-let name = (l: t): option(LabelName.t) =>
-  switch (l.term) {
-  | Label(name) => Some(name)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | ExplicitNonlabel => None
-  };
+  /* The label's name, if it is a well-formed one */
+  let name = (l: t): option(LabelName.t) =>
+    switch (l.term) {
+    | Label(name) => Some(name)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | ExplicitNonlabel => None
+    };
 
-let hole = (tms: list(TermBase.Any.t)): term =>
-  switch (tms) {
-  | [] => EmptyHole
-  | [_, ..._] => MultiHole(tms)
-  };
+  let hole = (tms: list(TB.Any.t)): term =>
+    switch (tms) {
+    | [] => EmptyHole
+    | [_, ..._] => MultiHole(tms)
+    };
 
-let cls_of_term: Grammar.label_term('a) => cls =
-  fun
-  | Invalid(_) => Invalid
-  | EmptyHole => EmptyHole
-  | MultiHole(_) => MultiHole
-  | Label(_) => Label
-  | ExplicitNonlabel => ExplicitNonlabel;
+  let cls_of_term: G.label_term('a) => cls =
+    fun
+    | Invalid(_) => Invalid
+    | EmptyHole => EmptyHole
+    | MultiHole(_) => MultiHole
+    | Label(_) => Label
+    | ExplicitNonlabel => ExplicitNonlabel;
+};
+
+include Make(Stage.Unified);
 
 let show_cls: cls => string =
   fun

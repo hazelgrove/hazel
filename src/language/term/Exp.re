@@ -47,8 +47,440 @@ type cls =
   | Module
   | ModuleExp;
 
-include TermBase.Exp;
-include MapTerm.Exp;
+let show_cls: cls => string =
+  fun
+  | Invalid => "Invalid expression"
+  | MultiHole => "Broken expression"
+  | EmptyHole => "Expression hole"
+  | DynamicErrorHole => "Dynamic error hole"
+  | Deferral => "Deferral"
+  | Undefined => "Undefined expression"
+  | Atom(Int) => "Number literal"
+  | Atom(Float) => "Float literal"
+  | Atom(Bool) => "Boolean literal"
+  | Atom(String) => "String literal"
+  | Atom(Nat) => "Natural number literal"
+  | Atom(SInt) => "System integer literal"
+  | DrvQuote => "Derivation-Mode Quotation"
+  | ListLit => "List literal"
+  | Constructor => "Constructor"
+  | Fun => "Function literal"
+  | TypFun => "Type Function Literal"
+  | Tuple => "Tuple literal"
+  | LabelLit => "Label literal"
+  | TupleExtension => "Tuple Extension"
+  | Dot => "Dot operator"
+  | Var => "Variable reference"
+  | Let => "Let expression"
+  | Theorem => "Theorem expression"
+  | ProofObject => "Proof placeholder"
+  | Forall => "Forall expression"
+  | FixF => "Fixpoint operator"
+  | TyAlias => "Type Alias definition"
+  | Use => "Specify number format to use"
+  | Ap => "Application"
+  | TypAp => "Type application"
+  | DeferredAp => "Partial Application"
+  | If => "If expression"
+  | Seq => "Sequence expression"
+  | Test => "Test"
+  | HintedTest => "Hinted Test"
+  | Filter => "Filter"
+  | Closure => "Closure"
+  | Parens => "Parenthesized expression"
+  | Cons => "Cons"
+  | ListConcat => "List Concatenation"
+  | BinOp(op) => Operators.show_binop(op)
+  | UnOp(op) => Operators.show_unop(op)
+  | BuiltinFun => "Built-in Function"
+  | Match => "Case expression"
+  | LivelitName => "Livelit name"
+  | LivelitAp => "Livelit application"
+  | Projector => "Projector"
+  | Asc => "Type ascription expression"
+  | Module => "Module expression"
+  | ModuleExp => "Module definition";
+
+/* Exp's helpers over a stage's terms */
+module Make = (S: Stage.S) => {
+  module G = Grammar.Make(S);
+  module TB = TermBase.Make(S);
+  module MT = MapTerm.Make(S);
+  module TupleEntry = TupleEntry.Make(S);
+  module Label = Label.Make(S);
+
+  include TB.Exp;
+  include MT.Exp;
+
+  let fresh: term => t = IdTagged.fresh;
+
+  let hole = (tms: list(TB.Any.t)): term =>
+    switch (tms) {
+    | [] => EmptyHole
+    | [_, ..._] => MultiHole(tms)
+    };
+
+  let rep_id: t => Id.t = IdTagged.rep_id;
+  let term_of: t => term = IdTagged.term_of;
+  let unwrap: t => (term, term => t) = IdTagged.unwrap;
+
+  let strip_projectors =
+    map_term(
+      ~f_exp=
+        (continue, exp) =>
+          switch (term_of(exp)) {
+          | Projector(_, e) => continue(e)
+          | _ => continue(exp)
+          },
+      _,
+    );
+
+  /* Parens and Projector are transparent: elaboration keeps both, so code
+     that inspects the head or shape of an expression must look through them.
+     Asc is NOT stripped here; whether an ascription is transparent depends on
+     the call site. */
+  let rec strip_wrappers = (e: t): t =>
+    switch (e.term) {
+    | Parens(e)
+    | Projector(_, e) => strip_wrappers(e)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_)
+    | ModuleExp(_) => e
+    };
+
+  let rec cls_of_term: type a. G.exp_term(a) => cls =
+    fun
+    | Invalid(_) => Invalid
+    | EmptyHole => EmptyHole
+    | MultiHole(_) => MultiHole
+    | DynamicErrorHole(_) => DynamicErrorHole
+    | Deferral => Deferral
+    | Undefined => Undefined
+    | Atom(c) => Atom(S.atom_cls(c))
+    | DrvQuote(_) => DrvQuote
+    | ListLit(_) => ListLit
+    | Constructor(_) => Constructor
+    | Fun(_) => Fun
+    | TypFun(_) => TypFun
+    | Tuple(_) => Tuple
+    | TupleExtension(_) => TupleExtension
+    | LabelLit(_) => LabelLit
+    | Dot(_) => Dot
+    | Var(_) => Var
+    | Let(_) => Let
+    | Theorem(_) => Theorem
+    | ProofObject(_) => ProofObject
+    | Forall(_) => Forall
+    | FixF(_) => FixF
+    | TyAlias(_) => TyAlias
+    | Use(_) => Use
+    | Ap(_, e1, _) =>
+      switch (e1.term) {
+      | LivelitName(_) => LivelitAp
+      | _ => Ap
+      }
+    | TypAp(_) => TypAp
+    | DeferredAp(_) => DeferredAp
+    | If(_) => If
+    | Seq(_) => Seq
+    | Test(_) => Test
+    | HintedTest(_) => HintedTest
+    | Filter(_) => Filter
+    | Closure(_) => Closure
+    | Parens(e) => cls_of_term(e.term)
+    // We're bypassing projectors from cls because they're breaking cursor inspector messages.
+    // Future work could be to specialize projectors in the cursor inspector.
+    | Projector(_, e) => cls_of_term(e.term)
+    | Cons(_) => Cons
+    | ListConcat(_) => ListConcat
+    | UnOp(op, _) => UnOp(S.unified_op_un(op))
+    | BinOp(op, _, _) => BinOp(S.unified_op_bin(op))
+    | BuiltinFun(_) => BuiltinFun
+    | Match(_) => Match
+    | LivelitName(_) => LivelitName
+    | Asc(_) => Asc
+    | Module(_) => Module
+    | ModuleExp(_) => ModuleExp;
+
+  /* The ids e's statics info is stored under: a tuple also owns its
+     entries' `=` tiles, as it owns its commas */
+  let info_ids = (e: t): list(Id.t) =>
+    switch (e.term) {
+    | Tuple(entries) => IdTagged.ids(e) @ TupleEntry.eq_ids(entries)
+    | _ => IdTagged.ids(e)
+    };
+
+  /* The entry of tuple e named by the label l */
+  let dot_entry = (e: t, l: TB.Label.t): option(t) =>
+    switch (strip_wrappers(e).term, l.term) {
+    | (Tuple(entries), Label(name)) => TupleEntry.find(name, entries)
+    | _ => None
+    };
+
+  // Typfun should be treated as a function here as this is only used to
+  // determine when to allow for recursive definitions in a let binding.
+  let rec is_fun = (e: t) => {
+    switch (e.term) {
+    | Parens(e)
+    | Projector(_, e) => is_fun(e)
+    | Asc(e, _) => is_fun(e)
+    | TypFun(_)
+    | Fun(_)
+    | BuiltinFun(_) => true
+    | Dot(e, l) =>
+      switch (dot_entry(e, l)) {
+      | Some(exp) => is_fun(exp)
+      | None => false
+      }
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | LabelLit(_)
+    | ListLit(_)
+    | Tuple(_)
+    | TupleExtension(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Cons(_)
+    | ListConcat(_)
+    | Closure(_)
+    | UnOp(_)
+    | BinOp(_)
+    | Match(_)
+    | LivelitName(_)
+    | Constructor(_)
+    | Module(_)
+    | ModuleExp(_) => false
+    };
+  };
+
+  let rec is_tuple_of_functions = (e: t) =>
+    is_fun(e)
+    || (
+      switch (e.term) {
+      | Asc(e, _)
+      | Parens(e)
+      | Projector(_, e) => is_tuple_of_functions(e)
+      | Tuple(es) =>
+        es |> List.for_all(~f=entry => is_fun(TupleEntry.value(entry)))
+      | Dot(e, l) =>
+        switch (dot_entry(e, l)) {
+        | Some(exp) => is_tuple_of_functions(exp)
+        | None => false
+        }
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | DynamicErrorHole(_)
+      | Deferral
+      | Undefined
+      | Atom(_)
+      | DrvQuote(_)
+      | LabelLit(_)
+      | ListLit(_)
+      | TupleExtension(_)
+      | Fun(_)
+      | TypFun(_)
+      | Closure(_)
+      | BuiltinFun(_)
+      | Var(_)
+      | Let(_)
+      | Theorem(_)
+      | ProofObject(_)
+      | Forall(_)
+      | FixF(_)
+      | TyAlias(_)
+      | Use(_)
+      | Ap(_)
+      | TypAp(_)
+      | DeferredAp(_)
+      | If(_)
+      | Seq(_)
+      | Test(_)
+      | HintedTest(_)
+      | Filter(_)
+      | Cons(_)
+      | ListConcat(_)
+      | UnOp(_)
+      | BinOp(_)
+      | Match(_)
+      | LivelitName(_)
+      | Constructor(_)
+      | Module(_)
+      | ModuleExp(_) => false
+      }
+    );
+
+  let rec ctr_name = (e: t): option(Constructor.t) =>
+    switch (e.term) {
+    | Constructor(name, _) => Some(name)
+    | Parens(e)
+    | Projector(_, e) => ctr_name(e)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_)
+    | ModuleExp(_) => None
+    };
+
+  let is_deferral = (e: t) => {
+    switch (e.term) {
+    | Deferral => true
+    | _ => false
+    };
+  };
+
+  let rec get_num_of_functions = (e: t) =>
+    if (is_fun(e)) {
+      Some(1);
+    } else {
+      switch (e.term) {
+      | Parens(e)
+      | Projector(_, e)
+      | Dot(e, _) => get_num_of_functions(e)
+      | Tuple(es) => is_tuple_of_functions(e) ? Some(List.length(es)) : None
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | DynamicErrorHole(_)
+      | FixF(_)
+      | Closure(_)
+      | BuiltinFun(_)
+      | Asc(_)
+      | Deferral
+      | Undefined
+      | Atom(_)
+      | LabelLit(_)
+      | ListLit(_)
+      | TupleExtension(_)
+      | Fun(_)
+      | TypFun(_)
+      | Var(_)
+      | Let(_)
+      | Theorem(_)
+      | ProofObject(_)
+      | Forall(_)
+      | Filter(_)
+      | TyAlias(_)
+      | Use(_)
+      | Ap(_)
+      | TypAp(_)
+      | DeferredAp(_)
+      | If(_)
+      | Seq(_)
+      | Test(_)
+      | HintedTest(_)
+      | Cons(_)
+      | ListConcat(_)
+      | UnOp(_)
+      | BinOp(_)
+      | Match(_)
+      | LivelitName(_)
+      | Constructor(_)
+      | Module(_)
+      | ModuleExp(_)
+      | DrvQuote(_) => None
+      };
+    };
+};
+
+include Make(Stage.Unified);
 
 let fast_equal =
   Equality.(
@@ -104,427 +536,6 @@ let temp: term => t =
     term,
     annotation: IdTagged.IdTag.temp(),
   };
-let fresh: term => t = IdTagged.fresh;
-
-let hole = (tms: list(TermBase.Any.t)): term =>
-  switch (tms) {
-  | [] => EmptyHole
-  | [_, ..._] => MultiHole(tms)
-  };
-
-let rep_id: t => Id.t = IdTagged.rep_id;
-let term_of: t => term = IdTagged.term_of;
-let unwrap: t => (term, term => t) = IdTagged.unwrap;
-
-let strip_projectors =
-  map_term(
-    ~f_exp=
-      (continue, exp) =>
-        switch (term_of(exp)) {
-        | Projector(_, e) => continue(e)
-        | _ => continue(exp)
-        },
-    _,
-  );
-
-/* Parens and Projector are transparent: elaboration keeps both, so code
-   that inspects the head or shape of an expression must look through them.
-   Asc is NOT stripped here; whether an ascription is transparent depends on
-   the call site. */
-let rec strip_wrappers = (e: t): t =>
-  switch (e.term) {
-  | Parens(e)
-  | Projector(_, e) => strip_wrappers(e)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | DynamicErrorHole(_)
-  | Deferral
-  | Undefined
-  | Atom(_)
-  | DrvQuote(_)
-  | ListLit(_)
-  | Constructor(_)
-  | Fun(_)
-  | TypFun(_)
-  | Tuple(_)
-  | LabelLit(_)
-  | Dot(_)
-  | LivelitName(_)
-  | Var(_)
-  | Let(_)
-  | Theorem(_)
-  | ProofObject(_)
-  | Forall(_)
-  | FixF(_)
-  | TyAlias(_)
-  | Use(_)
-  | Ap(_)
-  | TypAp(_)
-  | DeferredAp(_)
-  | If(_)
-  | Seq(_)
-  | Test(_)
-  | HintedTest(_)
-  | Filter(_)
-  | Closure(_)
-  | Cons(_)
-  | ListConcat(_)
-  | UnOp(_)
-  | BinOp(_)
-  | BuiltinFun(_)
-  | Match(_)
-  | TupleExtension(_)
-  | Asc(_)
-  | Module(_)
-  | ModuleExp(_) => e
-  };
-
-let rec cls_of_term: type a. Grammar.exp_term(a) => cls =
-  fun
-  | Invalid(_) => Invalid
-  | EmptyHole => EmptyHole
-  | MultiHole(_) => MultiHole
-  | DynamicErrorHole(_) => DynamicErrorHole
-  | Deferral => Deferral
-  | Undefined => Undefined
-  | Atom(c) => Atom(Atom.cls_of_t(c))
-  | DrvQuote(_) => DrvQuote
-  | ListLit(_) => ListLit
-  | Constructor(_) => Constructor
-  | Fun(_) => Fun
-  | TypFun(_) => TypFun
-  | Tuple(_) => Tuple
-  | TupleExtension(_) => TupleExtension
-  | LabelLit(_) => LabelLit
-  | Dot(_) => Dot
-  | Var(_) => Var
-  | Let(_) => Let
-  | Theorem(_) => Theorem
-  | ProofObject(_) => ProofObject
-  | Forall(_) => Forall
-  | FixF(_) => FixF
-  | TyAlias(_) => TyAlias
-  | Use(_) => Use
-  | Ap(_, e1, _) =>
-    switch (e1.term) {
-    | LivelitName(_) => LivelitAp
-    | _ => Ap
-    }
-  | TypAp(_) => TypAp
-  | DeferredAp(_) => DeferredAp
-  | If(_) => If
-  | Seq(_) => Seq
-  | Test(_) => Test
-  | HintedTest(_) => HintedTest
-  | Filter(_) => Filter
-  | Closure(_) => Closure
-  | Parens(e) => cls_of_term(e.term)
-  // We're bypassing projectors from cls because they're breaking cursor inspector messages.
-  // Future work could be to specialize projectors in the cursor inspector.
-  | Projector(_, e) => cls_of_term(e.term)
-  | Cons(_) => Cons
-  | ListConcat(_) => ListConcat
-  | UnOp(op, _) => UnOp(op)
-  | BinOp(op, _, _) => BinOp(op)
-  | BuiltinFun(_) => BuiltinFun
-  | Match(_) => Match
-  | LivelitName(_) => LivelitName
-  | Asc(_) => Asc
-  | Module(_) => Module
-  | ModuleExp(_) => ModuleExp;
-
-let show_cls: cls => string =
-  fun
-  | Invalid => "Invalid expression"
-  | MultiHole => "Broken expression"
-  | EmptyHole => "Expression hole"
-  | DynamicErrorHole => "Dynamic error hole"
-  | Deferral => "Deferral"
-  | Undefined => "Undefined expression"
-  | Atom(Int) => "Number literal"
-  | Atom(Float) => "Float literal"
-  | Atom(Bool) => "Boolean literal"
-  | Atom(String) => "String literal"
-  | Atom(Nat) => "Natural number literal"
-  | Atom(SInt) => "System integer literal"
-  | DrvQuote => "Derivation-Mode Quotation"
-  | ListLit => "List literal"
-  | Constructor => "Constructor"
-  | Fun => "Function literal"
-  | TypFun => "Type Function Literal"
-  | Tuple => "Tuple literal"
-  | LabelLit => "Label literal"
-  | TupleExtension => "Tuple Extension"
-  | Dot => "Dot operator"
-  | Var => "Variable reference"
-  | Let => "Let expression"
-  | Theorem => "Theorem expression"
-  | ProofObject => "Proof placeholder"
-  | Forall => "Forall expression"
-  | FixF => "Fixpoint operator"
-  | TyAlias => "Type Alias definition"
-  | Use => "Specify number format to use"
-  | Ap => "Application"
-  | TypAp => "Type application"
-  | DeferredAp => "Partial Application"
-  | If => "If expression"
-  | Seq => "Sequence expression"
-  | Test => "Test"
-  | HintedTest => "Hinted Test"
-  | Filter => "Filter"
-  | Closure => "Closure"
-  | Parens => "Parenthesized expression"
-  | Cons => "Cons"
-  | ListConcat => "List Concatenation"
-  | BinOp(op) => Operators.show_binop(op)
-  | UnOp(op) => Operators.show_unop(op)
-  | BuiltinFun => "Built-in Function"
-  | Match => "Case expression"
-  | LivelitName => "Livelit name"
-  | LivelitAp => "Livelit application"
-  | Projector => "Projector"
-  | Asc => "Type ascription expression"
-  | Module => "Module expression"
-  | ModuleExp => "Module definition";
-
-/* The ids e's statics info is stored under: a tuple also owns its
-   entries' `=` tiles, as it owns its commas */
-let info_ids = (e: t): list(Id.t) =>
-  switch (e.term) {
-  | Tuple(entries) => IdTagged.ids(e) @ TupleEntry.eq_ids(entries)
-  | _ => IdTagged.ids(e)
-  };
-
-/* The entry of tuple e named by the label l */
-let dot_entry = (e: t, l: TermBase.Label.t): option(t) =>
-  switch (strip_wrappers(e).term, l.term) {
-  | (Tuple(entries), Label(name)) => TupleEntry.find(name, entries)
-  | _ => None
-  };
-
-// Typfun should be treated as a function here as this is only used to
-// determine when to allow for recursive definitions in a let binding.
-let rec is_fun = (e: t) => {
-  switch (e.term) {
-  | Parens(e)
-  | Projector(_, e) => is_fun(e)
-  | Asc(e, _) => is_fun(e)
-  | TypFun(_)
-  | Fun(_)
-  | BuiltinFun(_) => true
-  | Dot(e, l) =>
-    switch (dot_entry(e, l)) {
-    | Some(exp) => is_fun(exp)
-    | None => false
-    }
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | DynamicErrorHole(_)
-  | Deferral
-  | Undefined
-  | Atom(_)
-  | DrvQuote(_)
-  | LabelLit(_)
-  | ListLit(_)
-  | Tuple(_)
-  | TupleExtension(_)
-  | Var(_)
-  | Let(_)
-  | Theorem(_)
-  | ProofObject(_)
-  | Forall(_)
-  | FixF(_)
-  | TyAlias(_)
-  | Use(_)
-  | Ap(_)
-  | TypAp(_)
-  | DeferredAp(_)
-  | If(_)
-  | Seq(_)
-  | Test(_)
-  | HintedTest(_)
-  | Filter(_)
-  | Cons(_)
-  | ListConcat(_)
-  | Closure(_)
-  | UnOp(_)
-  | BinOp(_)
-  | Match(_)
-  | LivelitName(_)
-  | Constructor(_)
-  | Module(_)
-  | ModuleExp(_) => false
-  };
-};
-
-let rec is_tuple_of_functions = (e: t) =>
-  is_fun(e)
-  || (
-    switch (e.term) {
-    | Asc(e, _)
-    | Parens(e)
-    | Projector(_, e) => is_tuple_of_functions(e)
-    | Tuple(es) =>
-      es |> List.for_all(~f=entry => is_fun(TupleEntry.value(entry)))
-    | Dot(e, l) =>
-      switch (dot_entry(e, l)) {
-      | Some(exp) => is_tuple_of_functions(exp)
-      | None => false
-      }
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | DynamicErrorHole(_)
-    | Deferral
-    | Undefined
-    | Atom(_)
-    | DrvQuote(_)
-    | LabelLit(_)
-    | ListLit(_)
-    | TupleExtension(_)
-    | Fun(_)
-    | TypFun(_)
-    | Closure(_)
-    | BuiltinFun(_)
-    | Var(_)
-    | Let(_)
-    | Theorem(_)
-    | ProofObject(_)
-    | Forall(_)
-    | FixF(_)
-    | TyAlias(_)
-    | Use(_)
-    | Ap(_)
-    | TypAp(_)
-    | DeferredAp(_)
-    | If(_)
-    | Seq(_)
-    | Test(_)
-    | HintedTest(_)
-    | Filter(_)
-    | Cons(_)
-    | ListConcat(_)
-    | UnOp(_)
-    | BinOp(_)
-    | Match(_)
-    | LivelitName(_)
-    | Constructor(_)
-    | Module(_)
-    | ModuleExp(_) => false
-    }
-  );
-
-let rec ctr_name = (e: t): option(Constructor.t) =>
-  switch (e.term) {
-  | Constructor(name, _) => Some(name)
-  | Parens(e)
-  | Projector(_, e) => ctr_name(e)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | DynamicErrorHole(_)
-  | Deferral
-  | Undefined
-  | Atom(_)
-  | DrvQuote(_)
-  | ListLit(_)
-  | Fun(_)
-  | TypFun(_)
-  | Tuple(_)
-  | LabelLit(_)
-  | Dot(_)
-  | LivelitName(_)
-  | Var(_)
-  | Let(_)
-  | Theorem(_)
-  | ProofObject(_)
-  | Forall(_)
-  | FixF(_)
-  | TyAlias(_)
-  | Use(_)
-  | Ap(_)
-  | TypAp(_)
-  | DeferredAp(_)
-  | If(_)
-  | Seq(_)
-  | Test(_)
-  | HintedTest(_)
-  | Filter(_)
-  | Closure(_)
-  | Cons(_)
-  | ListConcat(_)
-  | UnOp(_)
-  | BinOp(_)
-  | BuiltinFun(_)
-  | Match(_)
-  | TupleExtension(_)
-  | Asc(_)
-  | Module(_)
-  | ModuleExp(_) => None
-  };
-
-let is_deferral = (e: t) => {
-  switch (e.term) {
-  | Deferral => true
-  | _ => false
-  };
-};
-
-let rec get_num_of_functions = (e: t) =>
-  if (is_fun(e)) {
-    Some(1);
-  } else {
-    switch (e.term) {
-    | Parens(e)
-    | Projector(_, e)
-    | Dot(e, _) => get_num_of_functions(e)
-    | Tuple(es) => is_tuple_of_functions(e) ? Some(List.length(es)) : None
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | DynamicErrorHole(_)
-    | FixF(_)
-    | Closure(_)
-    | BuiltinFun(_)
-    | Asc(_)
-    | Deferral
-    | Undefined
-    | Atom(_)
-    | LabelLit(_)
-    | ListLit(_)
-    | TupleExtension(_)
-    | Fun(_)
-    | TypFun(_)
-    | Var(_)
-    | Let(_)
-    | Theorem(_)
-    | ProofObject(_)
-    | Forall(_)
-    | Filter(_)
-    | TyAlias(_)
-    | Use(_)
-    | Ap(_)
-    | TypAp(_)
-    | DeferredAp(_)
-    | If(_)
-    | Seq(_)
-    | Test(_)
-    | HintedTest(_)
-    | Cons(_)
-    | ListConcat(_)
-    | UnOp(_)
-    | BinOp(_)
-    | Match(_)
-    | LivelitName(_)
-    | Constructor(_)
-    | Module(_)
-    | ModuleExp(_)
-    | DrvQuote(_) => None
-    };
-  };
-
 let (replace_all_ids, replace_all_ids_typ) = {
   let f:
     'a.
