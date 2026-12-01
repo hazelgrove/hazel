@@ -309,6 +309,9 @@ let capitalized_name_regexp =
   unicode_regexp("^" ++ uppercase_start ++ name_rest_class ++ "*$");
 let is_ctr = unicode_match(capitalized_name_regexp);
 
+/* A tuple or projection label written without quotes */
+let is_label_name = t => is_var(t) || is_ctr(t);
+
 /* Keywords pass is_var but cannot lex as an identifier in label position,
    so they need the quotes too (#2512). */
 let quote_label_when_necessary = (l: string): string =>
