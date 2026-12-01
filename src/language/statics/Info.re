@@ -73,6 +73,8 @@ type pat = {
 [@deriving (show({with_path: false}), sexp, yojson)]
 type typ = {
   user_term: SyntaxTerm.Typ.t,
+  /* What is written, with the expressions in it elaborated */
+  elab_term: Typ.t,
   ancestors,
   ctx: Ctx.t,
   expects: TypExpectation.t,

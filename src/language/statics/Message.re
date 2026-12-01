@@ -40,7 +40,8 @@ type underdetermined_typ =
   | ProdProjectionMissingLabel(LabeledTuple.label, list(LabeledTuple.label))
   | ProdProjectionBadArgs({
       product: option(Ty.t),
-      label: option(SyntaxTerm.Label.t),
+      /* the label, elaborated: its shape is what is wrong */
+      label: option(Label.t),
     });
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]

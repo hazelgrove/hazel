@@ -105,7 +105,7 @@ let subtree_of =
                 tpat,
                 Statics.Map.empty,
               )
-              |> snd
+              |> (((_, _, m)) => m)
             : Statics.Map.empty;
         let tpat_map =
           of_def
@@ -115,7 +115,7 @@ let subtree_of =
                 tdef,
                 tpat_map,
               )
-              |> snd
+              |> (((_, _, m)) => m)
             : tpat_map;
 
         let body_map =

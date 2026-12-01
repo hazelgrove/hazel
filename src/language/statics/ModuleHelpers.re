@@ -221,8 +221,14 @@ let type_exports_alias_type =
   | _ => Some(type_exports_type(exports))
   };
 
+/* [elaborate] is statics' elaboration of a written type in a context */
 let rec collect_type_exports =
-        (ctx: Ctx.t, items: list(Mod.t)): list((TypVar.t, Ty.t)) =>
+        (
+          ~elaborate: (Ctx.t, Typ.t) => Elab.Typ.t,
+          ctx: Ctx.t,
+          items: list(Mod.t),
+        )
+        : list((TypVar.t, Ty.t)) =>
   items
   |> List.fold(
        ~f=
@@ -231,11 +237,12 @@ let rec collect_type_exports =
            | ModType(tpat, typ) =>
              switch (tpat.term) {
              | Var(name) =>
+               let typ = elaborate(ctx, typ);
                let (resolved, alias_ty) =
-                 switch (Typ.recursive_def(ctx, name, typ)) {
+                 switch (Elab.Typ.recursive_def(ctx, name, typ)) {
                  | Ty.Recursive(ty_rec) => (ty_rec, ty_rec)
                  | Ty.Plain =>
-                   let typ = Typ.compute(ctx, typ);
+                   let typ = Elab.Typ.compute(ctx, typ);
                    let locals = List.map(~f=fst, acc);
                    (
                      Ty.normalize(
@@ -260,7 +267,7 @@ let rec collect_type_exports =
              let rhs_exports_ty =
                switch (Exp.strip_wrappers(def).term) {
                | Module(inner_items) =>
-                 collect_type_exports(ctx, inner_items)
+                 collect_type_exports(~elaborate, ctx, inner_items)
                  |> type_exports_alias_type
                | Var(rhs) =>
                  TypVar.of_string(Var.to_string(rhs))
@@ -352,7 +359,14 @@ let wrap_item =
     Exp.fresh(Let(Pat.fresh(Wild), e, body));
   };
 
-let lower = (~ctx: Ctx.t, ~ana: option(Ty.t)=?, items: list(Mod.t)): lowered => {
+let lower =
+    (
+      ~elaborate: (Ctx.t, Typ.t) => Elab.Typ.t,
+      ~ctx: Ctx.t,
+      ~ana: option(Ty.t)=?,
+      items: list(Mod.t),
+    )
+    : lowered => {
   let ana_labels =
     switch (ana) {
     | Some(ana) => extract_ana_labels(ana)
@@ -367,7 +381,7 @@ let lower = (~ctx: Ctx.t, ~ana: option(Ty.t)=?, items: list(Mod.t)): lowered => 
         items,
       ),
     value_exports,
-    type_exports: collect_type_exports(ctx, items),
+    type_exports: collect_type_exports(~elaborate, ctx, items),
   };
 };
 

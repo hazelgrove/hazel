@@ -21,9 +21,8 @@ module Typ = {
   include Typ.Make(
             Stage.Syntax,
             {
-              let proof_exp = Exp.inject;
-              /* A proof type comes from a written type, so its expression
-                 always reads back */
+              /* A proof type's proposition is an elaborated expression,
+                 never a value only evaluation makes, so it reads back */
               let proof_of_exp = e =>
                 Readback.exp(e) |> Option.value_exn(~message="proof type");
             },

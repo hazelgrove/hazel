@@ -1697,7 +1697,7 @@ let decide =
     | Some(InfoTyp({user_term, _} as typ_info)) =>
       let typ = Written.bypass_parens_typ(user_term);
       switch (typ.term) {
-      | _ when Ty.is_void(SyntaxTerm.Typ.compute(typ_info.ctx, typ)) =>
+      | _ when Ty.is_void(Typ.compute(typ_info.ctx, typ_info.elab_term)) =>
         get_message(TerminalTyp.void)
       | Unknown(SynSwitch)
       | Unknown(Internal)

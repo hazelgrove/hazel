@@ -56,11 +56,8 @@ module Make =
        /* A stage whose terms hold types as written */
        (
          S: Stage.S with type ty('ann, 'typ, 'exp) = 'typ,
-         /* A proof type's expression as a computed type holds it */
-         /* A proof type's expression as a computed type holds it, and back */
+         /* A proof type's expression, from the one a computed type holds */
          P: {
-           let proof_exp:
-             Grammar.Make(S).exp_t(IdTagged.IdTag.t) => TermBase.Exp.t;
            let proof_of_exp:
              TermBase.Exp.t => Grammar.Make(S).exp_t(IdTagged.IdTag.t);
          },
@@ -269,123 +266,10 @@ module Make =
     | Sig(_) => []
     };
 
-  /* The type [ty] stands for in [ctx]. Parentheses and projectors are
-     dropped, a signature becomes the product of its `let`s, and a product
-     projection or extension is resolved, looking through the aliases at its
-     operands' heads. Other aliases stay as written. */
-  let rec compute = (ctx: Ctx.t, ty: t): Ty.t => {
-    let computed = (term: Ty.term): Ty.t => {
-      term,
-      annotation: ty.annotation,
-    };
-    let product = (t: t) =>
-      switch (Ty.weak_head_normalize(ctx, compute(ctx, t)).term) {
-      | Prod(entries) => Some(entries)
-      | _ => None
-      };
-    switch (ty.term) {
-    | Parens(t)
-    | Projector(_, t) => compute(ctx, t)
-    | Unknown(SynSwitch) => computed(Unknown(SynSwitch))
-    | Unknown(Internal) => computed(Unknown(Internal))
-    | Unknown(Hole(EmptyHole)) => computed(Unknown(Hole(EmptyHole)))
-    | Unknown(Hole(Invalid(s))) => computed(Unknown(Hole(Invalid(s))))
-    | Unknown(Hole(MultiHole(_))) => computed(Unknown(Hole(MultiHole)))
-    | Atom(cls) => computed(Atom(cls))
-    | DrvQuoteTy(sort) => computed(DrvQuoteTy(sort))
-    | Var(x) => computed(Var(x))
-    | List(t) => computed(List(compute(ctx, t)))
-    | Arrow(t1, t2) => computed(Arrow(compute(ctx, t1), compute(ctx, t2)))
-    | Sum(m) => computed(Sum(ConstructorMap.map(compute(ctx), m)))
-    | Prod(entries) =>
-      computed(Prod(List.map(~f=compute_entry(ctx), entries)))
-    | Label(name) => computed(Label(name))
-    | Rec(tp, t) =>
-      let x = TPat.tyvar_of_utpat(tp);
-      computed(
-        Rec(binder_of_tpat(tp), compute(Ctx.extend_dummy_tvar(ctx, x), t)),
-      );
-    | Poly(tp, t) =>
-      let x = TPat.tyvar_of_utpat(tp);
-      computed(
-        Poly(
-          binder_of_tpat(tp),
-          compute(Ctx.extend_dummy_tvar(ctx, x), t),
-        ),
-      );
-    | ProofOf(e) => computed(ProofOf(P.proof_exp(e)))
-    | ProdProjection(t, label) =>
-      let projected = {
-        let* entries = product(t);
-        let* name = Label.name(label);
-        Ty.find_entry(name, entries);
-      };
-      Option.value(projected, ~default=computed(Unknown(Internal)));
-    | ProdExtension(t1, t2) =>
-      switch (product(t1), product(t2)) {
-      | (Some(entries1), Some(entries2)) =>
-        computed(Ty.product_extension(entries1, entries2))
-      | _ => computed(Unknown(Internal))
-      }
-    | Sig(items) =>
-      let field = (item: Sig.t) =>
-        switch (item.term) {
-        | SigLet(pat) =>
-          sig_let_field(pat)
-          |> Option.map(~f=((name, typ)) =>
-               Ty.labeled_entry(
-                 name,
-                 switch (typ) {
-                 | Some(typ) => compute(ctx, typ)
-                 | None => Ty.unknown(Internal)
-                 },
-               )
-             )
-        | SigType(_)
-        | Invalid(_)
-        | EmptyHole
-        | MultiHole(_) => None
-        };
-      computed(Prod(List.filter_map(~f=field, items)));
-    };
-  }
-  and compute_entry = (ctx: Ctx.t, entry: TupleEntry.t(t)): Ty.entry =>
-    switch (entry) {
-    | Labeled(_, {term: ExplicitNonlabel, _}, t)
-    | Unlabeled(t) => Unlabeled(compute(ctx, t))
-    | Labeled(eq, l, t) =>
-      Labeled(
-        eq,
-        {
-          term: Label.name(l),
-          annotation: l.annotation,
-        },
-        compute(ctx, t),
-      )
-    }
-  and binder_of_tpat = (tp: TPat.t): Ty.binder => {
+  let binder_of_tpat = (tp: TPat.t): Ty.binder => {
     term: TPat.tyvar_of_utpat(tp),
     annotation: tp.annotation,
   };
-
-  /* Whether a type alias [name] is recursive, read off its written
-     definition [def]: Recursive(`rec name -> def`), computed with [name]
-     bound, when [def] mentions [name] (through a projection `name.T` too), and
-     Plain otherwise. `type T = T` is Recursive, with the non-contractive
-     `rec T -> T`. Only [def]'s own free variables are read, so a definition
-     reaching [name] through another alias, as in `type y = x in type x = y`,
-     is Plain. */
-  let recursive_def = (ctx: Ctx.t, name: TypVar.t, def: t): Ty.alias_def =>
-    List.exists(free_vars(def), ~f=TypVar.equal(name))
-      ? Recursive(
-          Ty.temp(
-            Rec(
-              Ty.binder(name),
-              compute(Ctx.extend_dummy_tvar(ctx, Some(name)), def),
-            ),
-          ),
-        )
-      : Plain;
 
   /* A computed type written out, as an elaborated term or a lowered module
      holds it */
@@ -445,10 +329,121 @@ module Make =
 include Make(
           Stage.Unified,
           {
-            let proof_exp = Fn.id;
             let proof_of_exp = Fn.id;
           },
         );
+
+/* The type an elaborated type [ty] stands for in [ctx] (a written one is
+   elaborated first, by statics, since a proof type's proposition is). Parentheses and projectors are
+   dropped, a signature becomes the product of its `let`s, and a product
+   projection or extension is resolved, looking through the aliases at its
+   operands' heads. Other aliases stay as written. */
+let rec compute = (ctx: Ctx.t, ty: t): Ty.t => {
+  let computed = (term: Ty.term): Ty.t => {
+    term,
+    annotation: ty.annotation,
+  };
+  let product = (t: t) =>
+    switch (Ty.weak_head_normalize(ctx, compute(ctx, t)).term) {
+    | Prod(entries) => Some(entries)
+    | _ => None
+    };
+  switch (ty.term) {
+  | Parens(t)
+  | Projector(_, t) => compute(ctx, t)
+  | Unknown(SynSwitch) => computed(Unknown(SynSwitch))
+  | Unknown(Internal) => computed(Unknown(Internal))
+  | Unknown(Hole(EmptyHole)) => computed(Unknown(Hole(EmptyHole)))
+  | Unknown(Hole(Invalid(s))) => computed(Unknown(Hole(Invalid(s))))
+  | Unknown(Hole(MultiHole(_))) => computed(Unknown(Hole(MultiHole)))
+  | Atom(cls) => computed(Atom(cls))
+  | DrvQuoteTy(sort) => computed(DrvQuoteTy(sort))
+  | Var(x) => computed(Var(x))
+  | List(t) => computed(List(compute(ctx, t)))
+  | Arrow(t1, t2) => computed(Arrow(compute(ctx, t1), compute(ctx, t2)))
+  | Sum(m) => computed(Sum(ConstructorMap.map(compute(ctx), m)))
+  | Prod(entries) =>
+    computed(Prod(List.map(~f=compute_entry(ctx), entries)))
+  | Label(name) => computed(Label(name))
+  | Rec(tp, t) =>
+    let x = TPat.tyvar_of_utpat(tp);
+    computed(
+      Rec(binder_of_tpat(tp), compute(Ctx.extend_dummy_tvar(ctx, x), t)),
+    );
+  | Poly(tp, t) =>
+    let x = TPat.tyvar_of_utpat(tp);
+    computed(
+      Poly(binder_of_tpat(tp), compute(Ctx.extend_dummy_tvar(ctx, x), t)),
+    );
+  | ProofOf(e) => computed(ProofOf(e))
+  | ProdProjection(t, label) =>
+    let projected = {
+      let* entries = product(t);
+      let* name = Label.name(label);
+      Ty.find_entry(name, entries);
+    };
+    Option.value(projected, ~default=computed(Unknown(Internal)));
+  | ProdExtension(t1, t2) =>
+    switch (product(t1), product(t2)) {
+    | (Some(entries1), Some(entries2)) =>
+      computed(Ty.product_extension(entries1, entries2))
+    | _ => computed(Unknown(Internal))
+    }
+  | Sig(items) =>
+    let field = (item: Sig.t) =>
+      switch (item.term) {
+      | SigLet(pat) =>
+        sig_let_field(pat)
+        |> Option.map(~f=((name, typ)) =>
+             Ty.labeled_entry(
+               name,
+               switch (typ) {
+               | Some(typ) => compute(ctx, typ)
+               | None => Ty.unknown(Internal)
+               },
+             )
+           )
+      | SigType(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) => None
+      };
+    computed(Prod(List.filter_map(~f=field, items)));
+  };
+}
+and compute_entry = (ctx: Ctx.t, entry: TupleEntry.t(t)): Ty.entry =>
+  switch (entry) {
+  | Labeled(_, {term: ExplicitNonlabel, _}, t)
+  | Unlabeled(t) => Unlabeled(compute(ctx, t))
+  | Labeled(eq, l, t) =>
+    Labeled(
+      eq,
+      {
+        term: Label.name(l),
+        annotation: l.annotation,
+      },
+      compute(ctx, t),
+    )
+  };
+
+/* Whether a type alias [name] is recursive, read off its written
+   definition [def]: Recursive(`rec name -> def`), computed with [name]
+   bound, when [def] mentions [name] (through a projection `name.T` too), and
+   Plain otherwise. `type T = T` is Recursive, with the non-contractive
+   `rec T -> T`. Only [def]'s own free variables are read, so a definition
+   reaching [name] through another alias, as in `type y = x in type x = y`,
+   is Plain. */
+let recursive_def = (ctx: Ctx.t, name: TypVar.t, def: t): Ty.alias_def =>
+  List.exists(free_vars(def), ~f=TypVar.equal(name))
+    ? Recursive(
+        Ty.temp(
+          Rec(
+            Ty.binder(name),
+            compute(Ctx.extend_dummy_tvar(ctx, Some(name)), def),
+          ),
+        ),
+      )
+    : Plain;
 
 let (replace_temp, replace_temp_exp) = {
   let f:

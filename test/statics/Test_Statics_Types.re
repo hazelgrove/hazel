@@ -26,7 +26,7 @@ module DeriveTypStatus = {
     m1 == m2 && o1 == o2;
 
   let derive = (ctx: Ctx.t, expects: TypExpectation.t, ty: Typ.t) => {
-    let (_, m) =
+    let (_, _, m) =
       Statics.utyp_to_info_map(
         ~ctx,
         ~expects,

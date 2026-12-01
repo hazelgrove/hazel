@@ -10,6 +10,11 @@ module Elab = {
   module Any = Any;
   module Label = Label;
   module TupleEntry = TupleEntry;
+  module TPat = TPat;
+  module Rul = Rul;
+  module Mod = Mod;
+  module Sig = Sig;
+  module MPat = MPat;
 };
 
 module Exp = SyntaxTerm.Exp;
