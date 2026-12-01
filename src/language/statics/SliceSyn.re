@@ -1709,17 +1709,24 @@ and syn_if =
         Typ.normalize(ctx, ty_at(env, b)),
         Typ.normalize(ctx, fixed),
       );
+  let joined_by_ana =
+    !SliceQuery.is_gap(query)
+    && !SliceQuery.is_gap(ana_at(env, e))
+    && (t_.kept || f_.kept)
+    && !Typ.is_consistent(ctx, syn_ty_at(env, then_), syn_ty_at(env, else_));
   let witness =
-    SliceQuery.is_gap(ana_at(env, e))
-    || SliceQuery.is_gap(SliceQuery.residual(ctx, query, psi))
-      ? None : List.find_opt(differs, [then_, else_]);
+    joined_by_ana
+      ? Some(then_)
+      : SliceQuery.is_gap(ana_at(env, e))
+        || SliceQuery.is_gap(SliceQuery.residual(ctx, query, psi))
+          ? None : List.find_opt(differs, [then_, else_]);
   let (t_, f_, psi) =
     switch (witness) {
     | None => (t_, f_, psi)
     | Some(_) => (
         witness_branch(env, then_),
         witness_branch(env, else_),
-        psi,
+        joined_by_ana ? gap : psi,
       )
     };
   t_.kept || f_.kept
@@ -2260,6 +2267,11 @@ and slice_pat =
     own.kept
     && !SliceQuery.is_gap(own.supplied)
     && Typ.is_consistent(pat_ctx_at(env, p), demand, own.supplied)
+    && Typ.is_consistent(
+         pat_ctx_at(env, p),
+         pat_ty_at(env, p),
+         own.supplied,
+       )
       ? {
         ...own,
         phi: demand,
@@ -4860,6 +4872,36 @@ and ana_step =
     )
   | FixF(p, body, _) when is_child(body) =>
     let ps = slice_pat(env, p, ~query=demand, ~demands=inner.gamma);
+    let rec head_asc = (q: Pat.t) =>
+      switch (Pat.term_of(q)) {
+      | Parens(q) => head_asc(q)
+      | Asc(inner_pat, ann) => Some((inner_pat, ann))
+      | _ => None
+      };
+    let ps =
+      switch (head_asc(p)) {
+      | Some((inner_pat, ann))
+          when
+            !SliceQuery.is_gap(demand)
+            && !SliceQuery.supplies(ctx, demand, ps.supplied)
+            && fits_query(ctx, demand, Typ.slice_desugar_sig(ctx, ann)) =>
+        let r = slice_pat(env, inner_pat, ~query=gap, ~demands=inner.gamma);
+        let omitted_ann = SliceQuery.omit_typ(ctx, demand, ann);
+        {
+          kept: true,
+          omitted: union(r.omitted, omitted_ann),
+          gamma:
+            SliceGamma.join(
+              ctx,
+              r.gamma,
+              alias_demands(ctx, ~omitted=omitted_ann, demand, ann),
+            ),
+          phi: r.phi,
+          supplied:
+            SliceQuery.overlap(ctx, demand, Typ.slice_desugar_sig(ctx, ann)),
+        };
+      | _ => ps
+      };
     (
       {
         kept: true,

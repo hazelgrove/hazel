@@ -981,6 +981,55 @@ let regressions = [
     2,
     0,
   ),
+  (
+    Validity,
+    (`Syn, `Exp),
+    {|(type y = String in if false then false else []) @< (+ B(String)) >|},
+    1,
+    0,
+  ),
+  (
+    Validity,
+    (`Syn, `Exp),
+    {|let x = ? in ((fun "nlh" -> (()); ?) @ ({}) +. 9; (type y(x) = String. (rec x -> String) in if x then (()) else [])).B|},
+    3,
+    60,
+  ),
+  (
+    Validity,
+    (`Syn, `Exp),
+    {|type x = ? in test ! - (module A = "hyxopkusbwmthrgvqekxrmxicoxrhvihxccnzhhf" in if "vd" then fun 23 -> A else (())) @< x > ==. 0.000003 end|},
+    7,
+    2,
+  ),
+  (
+    Validity,
+    (`Syn, `Exp),
+    {|type s70313 = + A + B in let x = ? in (if (if [] then B else B).y then (120149.927245 -. []).B else if let 7 = (()) in true then ({}) else if (()) then A else x) @< [?] . ((()).Float) -> (+ ? + B(?) + C70011(String) + C70012(String)) ... (+ A(Float) + C70006(Float) + B(?) + C70007((+ A)) + ? + C70008 + C70009((())) + C70010((())) + ?) >|},
+    3,
+    6,
+  ),
+  (
+    Validity,
+    (`Ana, `Exp),
+    {|type y = ? in abs ? -> (abs x -> test (fix(7:(Bool)) -> (module B = (()) in fix true -> 27042.945337)) @< y > end).B|},
+    11,
+    6,
+  ),
+  (
+    Validity,
+    (`Ana, `Pat),
+    {|type y = ? in abs ? -> (abs x -> test (fix(7:(Bool)) -> (module B = (()) in fix true -> 27042.945337)) @< y > end).B|},
+    4,
+    6,
+  ),
+  (
+    Monotone,
+    (`Ana, `Pat),
+    {|type x = ? in type s516560 = + A in fun ((["stbbz", x, y, A]:((rec ? -> (()) -> Float))):(x)) -> ({ module B = ?; type x = String; type x = Bool; "hnxgcgqfrssmexv"; module A = (()); let y = false; let x = 0.000279; module B = 4 }) >. (w=[], b=A, u=(type y(x, t516559) = (()).Float in x @ 0.000003))|},
+    39,
+    0,
+  ),
 ];
 
 let regression = ((law, variant, src, k, j)) =>
