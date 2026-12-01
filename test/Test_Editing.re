@@ -3429,6 +3429,8 @@ let label_sort_tests = {
     typed(~token="a", ~expected=[Typ], "let t : (Int -> a = Int) = ? in t"),
     /* the `=` typed on the way to `=>` briefly makes A a label */
     typed(~token="A", ~expected=[Pat], "case x | A => 1 end"),
+    /* the `=` of `let` is a shard as soon as it is typed */
+    typed(~token="y", ~expected=[Pat, Exp], "let y = 1 in y"),
     test_case("Deleting what took the operand remolds the label", `Quick, () =>
       check_sorts(
         ~token="x",
