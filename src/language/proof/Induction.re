@@ -232,6 +232,7 @@ let replace =
               ),
             )
             |> rewrap
+          | Explore(_) => continue(exp)
           | Forall(p, e) =>
             if (is_bound(p)) {
               check_capture(exp, restrict_blacklist(p, blacklist_vars));

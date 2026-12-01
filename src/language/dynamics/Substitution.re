@@ -113,6 +113,7 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         // A theorem's name is in the theorem namespace and binds no variable
         | Theorem(p, e1, pf, e2) =>
           Theorem(p, go(avoid, env, e1), pf, go(avoid, env, e2)) |> rewrap
+        | Explore(e, pf) => Explore(go(avoid, env, e), pf) |> rewrap
         | Forall(pat, e) =>
           let (env', pat') = in_pat(avoid, env, env, pat);
           Forall(pat', go(avoid, env', e)) |> rewrap;

@@ -2181,6 +2181,9 @@ module View = {
         ~inject: Update.t => Ui_effect.t(unit),
         ~selected: option(Focus.t),
         ~is_toplevel: bool,
+        /* Whether the proof's chains aim at `true`, as a theorem's do. An
+         * explore's steps have no goal to reach. */
+        ~aims_at_true: bool=true,
         /* Writes a patch into the proof text. */
         ~edit_syntax: Picker.Patches.patch => Ui_effect.t(unit),
         /* The editor holding the proof text, which the sub-editors splice
@@ -2501,7 +2504,7 @@ module View = {
     let rec chain =
             (
               ~top=false,
-              ~target=!is_toplevel,
+              ~target=!is_toplevel && aims_at_true,
               ~unreached=false,
               rows: list(Rows.t),
             )
