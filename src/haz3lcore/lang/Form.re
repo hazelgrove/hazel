@@ -222,6 +222,8 @@ let rows_of: family => list(row) =
   | Case => [mk_op_c(L, Exp, [Rul]), mk_op_c(L, Drv(Exp), [Drv(Exp)])]
   | Test => [mk_op_c(L, Exp, [Exp])]
   | HintedTest => [mk_op_c(L, Exp, [Exp, Exp])]
+  | Explore => [mk_op_c(L, Exp, [Exp])]
+  | ExploreProof => [mk_op_c(L, Exp, [Exp, Proof])]
   | Fun => [
       mk_pre_c(L, P.fun_, Exp, [Pat]),
       mk_pre_c(L, P.fun_, Drv(Exp), [Drv(Pat)]),
@@ -417,7 +419,7 @@ let infix_delimiter_ops_prefixes: list(Token.t) =
           make common short variables (`a`, `d`, `w`, `p`) mold as
           operators in broken buffers outside proofs. */
        | _ when form.mold.out == Proof || form.mold.out == PRul => None
-       | _ when fam == Theorem => None
+       | _ when fam == Theorem || fam == ExploreProof => None
        /* Only NON-leading delimiters contribute prefixes. A
           non-leading delimiter (the `in` of a let) is typed in infix
           position, where the backup infix mold smooths entry. A

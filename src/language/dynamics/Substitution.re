@@ -72,6 +72,7 @@ let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) =>
         // A theorem's name is in the theorem namespace and binds no variable
         | Theorem(p, e1, pf, e2) =>
           Theorem(p, in_exp(env, e1), pf, in_exp(env, e2)) |> rewrap
+        | Explore(e, pf) => Explore(in_exp(env, e), pf) |> rewrap
         | Forall(pat, e) =>
           let (env', pat') = in_pat(env, env, pat);
           Forall(pat', in_exp(env', e)) |> rewrap;

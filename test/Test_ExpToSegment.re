@@ -929,6 +929,10 @@ in f(42)|},
     roundtrip_test({|FPower: extra spaces|}, {|2.000000  **.  3.000000|}),
     /* Test expressions (test ... end) */
     roundtrip_test({|Test: simple|}, {|test true end|}),
+    /* Explore expressions, with and without steps */
+    roundtrip_test({|Explore: simple|}, {|explore 1 + 2 end|}),
+    roundtrip_test({|Explore: spaced|}, {|explore  1 + 2  end|}),
+    roundtrip_test({|Explore: steps|}, {|explore 1 + 2 proof step end|}),
     roundtrip_test({|Test: with expression|}, {|test 1 == 1 end|}),
     roundtrip_test({|Test: spaced|}, {|test  true  end|}),
     roundtrip_test({|Test: multiline|}, {|test

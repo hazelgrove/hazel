@@ -1248,6 +1248,13 @@ let decide =
         let proof_id = IdTagged.rep_id(pf);
         let body_id = IdTagged.rep_id(body);
         get_message(TheoremExp.tests(~pat_id, ~thm_id, ~proof_id, ~body_id));
+      | Explore(e, pf) =>
+        get_message(
+          ExploreExp.tests(
+            ~exp_id=IdTagged.rep_id(e),
+            ~proof_id=IdTagged.rep_id(pf),
+          ),
+        )
       | Forall(pat, typ) =>
         let pat_id = IdTagged.rep_id(pat);
         let body_id = IdTagged.rep_id(typ);

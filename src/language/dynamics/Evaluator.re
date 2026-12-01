@@ -188,6 +188,46 @@ module Proofs = {
     check_proof(~statics, ~ctx, ~goal, proof);
   };
 
+  /* An explore's steps checked in `scope`, from its expression, with no
+   * goal to reach. The expression's free variables that evaluation didn't
+   * bind are the ones the statics assumed (`Statics.explore_to_info_map`):
+   * they enter the steps' context as a `forall`'s variables do. */
+  let check_explore =
+      (
+        ~statics: ProofStatics.t,
+        ~scope: SemanticCtx.t,
+        ~env: Environment.t(Exp.t),
+        e: Exp.t,
+        proof,
+      )
+      : ProofMap.t => {
+    let assumed =
+      statics.co_ctx(Exp.rep_id(e))
+      |> Option.value(~default=Util.VarMap.empty)
+      |> Util.VarMap.to_list
+      |> List.filter_map(~f=((name, entries: list(CoCtx.entry))) =>
+           switch (Environment.lookup(env, name), entries) {
+           | (Some(_), _)
+           | (None, []) => None
+           | (None, [use, ..._]) =>
+             Some((
+               name,
+               statics.typ(use.id)
+               |> Option.value(~default=Typ.fresh(Unknown(Internal))),
+             ))
+           }
+         );
+    let ctx =
+      List.fold_left(
+        ~f=
+          (ctx, (name, ty)) =>
+            ProofCheck.bind(ctx, Pat.fresh(Var(name)), ty),
+        ~init=scope,
+        assumed,
+      );
+    check_proof(~statics, ~ctx, ~goal=e, proof);
+  };
+
   /* The proofs of the theorems evaluation reached, checked in the order it
    * reached them, each knowing the verdicts of the theorems before it, so
    * a proof that cites one can tell whether it rests on a refuted or
@@ -255,6 +295,42 @@ module Proofs = {
           [(Pat.rep_id(p), verdict), ...verdicts],
           checks,
         );
+      /* Recorded with the theorems, in the order evaluation reached it.
+       * An explore has no statement, so no verdict. */
+      | Some({term: Explore(e, proof), _} as explore) =>
+        let namespace =
+          statics.namespace(id)
+          |> Option.value(~default=ProofStatics.empty_namespace);
+        let verdicts_in_scope =
+          List.filter_map(
+            ~f=
+              (entry: Ctx.theorem_entry) =>
+                List.Assoc.find(verdicts, entry.id, ~equal=Id.equal)
+                |> Option.map(~f=v => (entry.id, v)),
+            namespace.theorems,
+          );
+        let input = Id.Map.find_opt(id, inputs);
+        let key =
+          IncrEval.CheckedProofs.key(
+            ~namespace,
+            ~verdicts=verdicts_in_scope,
+            explore,
+          );
+        let checked =
+          switch (IncrEval.CheckedProofs.find(~prev, ~input, id, key)) {
+          | Some(proof_map) => proof_map
+          | None =>
+            let scope = TheoremNamespace.scope(~env, ~verdicts, namespace);
+            check_explore(~statics, ~scope, ~env, e, proof);
+          };
+        let checks =
+          switch (
+            IncrEval.CheckedProofs.entry(~prev, ~input, id, key, checked)
+          ) {
+          | Some(entry) => Id.Map.add(id, entry, checks)
+          | None => checks
+          };
+        (ProofMap.union(proof_map, checked), verdicts, checks);
       | _ => (proof_map, verdicts, checks)
       };
     let (proof_map, _, checks) =
@@ -308,7 +384,8 @@ let rec evaluate =
   /* What a theorem's check depends on in the env, for reusing it once
    * evaluation is done (`Proofs.check_theorems`). */
   switch (exp.term) {
-  | Theorem(_) =>
+  | Theorem(_)
+  | Explore(_) =>
     theorem_inputs :=
       Id.Map.add(
         expr_id,

@@ -220,6 +220,7 @@ let replace =
               ),
             )
             |> rewrap
+          | Explore(_) => continue(exp)
           | Theorem(p, e1, pf, e2) =>
             if (is_bound(p)) {
               check_capture(exp, restrict_blacklist(p, blacklist_vars));

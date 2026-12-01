@@ -24,6 +24,18 @@ let fresh: term => t = IdTagged.fresh;
 
 let rep_id: t => Id.t = IdTagged.rep_id;
 
+/* The steps of an `explore <exp> end` written without `proof <steps>`:
+ * an empty hole whose id is derived from the explore's, so that it is the
+ * same on every parse. Writing a step there writes the `proof`. */
+let explore_hole_id: Id.t => Id.t = Id.derive(~salt="explore-proof");
+let explore_hole = (explore_id: Id.t): t =>
+  IdTagged.mk_internal([explore_hole_id(explore_id)], EmptyHole: term);
+let is_explore_hole = (~explore_id: Id.t, p: t): bool =>
+  switch (p.term) {
+  | EmptyHole => Id.equal(rep_id(p), explore_hole_id(explore_id))
+  | _ => false
+  };
+
 let hole = (tms: list(TermBase.Any.t)): TermBase.Proof.term =>
   switch (tms) {
   | [] => EmptyHole

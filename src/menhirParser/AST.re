@@ -143,6 +143,8 @@ and exp =
   | Standard(exp)
   | Let(pat, exp, exp)
   | Theorem(pat, exp, proof, exp)
+  /* `explore e end`, or `explore e proof <steps> end`. */
+  | Explore(exp, option(proof))
   | Fun(pat, exp, option(string))
   | ForallExp(pat, exp)
   | CaseExp(exp, list((pat, exp)))
@@ -1105,6 +1107,12 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
           <+> {
             let* shrunk = shrink_exp(e);
             return(Test(shrunk));
+          }
+        | Explore(e, pf) =>
+          return(e)
+          <+> {
+            let* shrunk = shrink_exp(e);
+            return(Explore(shrunk, pf));
           }
         | HintedTest(e1, e2) =>
           {

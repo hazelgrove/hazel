@@ -101,6 +101,7 @@ type example_id =
   | TupleExtension3
   | Let(let_examples)
   | Theorem
+  | Explore
   | Forall
   | Yes
   | UseExp1
@@ -242,6 +243,7 @@ type form_id =
   | LetExp(pat_sub_form_id)
   | FixExp(pat_sub_form_id)
   | TheoremExp
+  | ExploreExp
   | TypFunApExp
   | FunApExp
   | ConApExp

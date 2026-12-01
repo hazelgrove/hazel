@@ -1011,6 +1011,7 @@ let in_context =
     | Dot(_)
     | LivelitName(_)
     | Theorem(_)
+    | Explore(_)
     | TyAlias(_)
     | Use(_)
     | Ap(Reverse, _, _)

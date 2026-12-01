@@ -2,8 +2,9 @@ open Util;
 open Language;
 open Poly;
 
-/* The theorems of a cell, each with its stepper. The
- * theorems and their proof map come from the last completed evaluation,
+/* The theorems of a cell, each with its stepper, and its explores
+ * (`explore <exp> end`), each a stepper on its expression with no goal to
+ * reach; below, "theorems" covers both. The theorems and their proof map come from the last completed evaluation,
  * checked with the statics of its request. Their proofs' syntax is read
  * from the current statics, so a step just written has its row (and its
  * sub-editors, which take focus) at once; it shows a goal once a check
@@ -23,7 +24,13 @@ let with_proof_settings = (settings: CoreSettings.t): CoreSettings.t => {
 
 module Model = {
   [@deriving (show({with_path: false}), sexp, yojson)]
+  type kind =
+    | Theorem
+    | Explore;
+
+  [@deriving (show({with_path: false}), sexp, yojson)]
   type theorem = {
+    kind,
     name: string,
     /* The proof as written; a hole when there is none. */
     proof: Proof.t,
@@ -65,7 +72,10 @@ module Model = {
 
   let get_score = (model: t): option((float, float)) => {
     let thms =
-      List.filter(~f=((_, thm)) => thm.stale == None, theorems(model));
+      List.filter(
+        ~f=((_, thm)) => thm.stale == None && thm.kind == Theorem,
+        theorems(model),
+      );
     /* Only a proof with nothing unproven scores. One relying on an
      * unfinished lemma doesn't: the lemma could state the theorem itself. */
     let proven =
@@ -242,7 +252,19 @@ module Update = {
               info_map: checked_statics.info_map,
               typing:
                 Statics.Map.lookup_exp(id, checked_statics.info_map)
-                |> Option.map(~f=(info: Info.exp) => info.ctx)
+                |> Option.map(~f=(info: Info.exp) =>
+                     switch (info.elab_term.term) {
+                     /* Its steps are typed where its assumptions are. */
+                     | Explore(e, _) =>
+                       Statics.Map.lookup_exp(
+                         Exp.rep_id(e),
+                         checked_statics.info_map,
+                       )
+                       |> Option.map(~f=(e: Info.exp) => e.ctx)
+                       |> Option.value(~default=info.ctx)
+                     | _ => info.ctx
+                     }
+                   )
                 |> Option.value(~default=Ctx.empty),
             }
           };
@@ -263,7 +285,15 @@ module Update = {
             |> Option.map(~f=(info: Info.exp) => Exp.term_of(info.user_term)),
             Id.Map.find_opt(id, model.thm_map),
           ) {
-          | (Some(Theorem(_, _, proof, _)), last) =>
+          | (
+              Some((Theorem(_, _, proof, _) | Explore(_, proof)) as term),
+              last,
+            ) =>
+            let kind: Model.kind =
+              switch (term) {
+              | Explore(_) => Explore
+              | _ => Theorem
+              };
             let stepper =
               switch (last) {
               | Some(thm) => thm.stepper
@@ -281,6 +311,7 @@ module Update = {
             (
               id,
               Model.{
+                kind,
                 name,
                 proof,
                 program,
@@ -292,6 +323,7 @@ module Update = {
           | (_, None) => (
               id,
               Model.{
+                kind: String.equal(name, "explore") ? Explore : Theorem,
                 name,
                 proof: Proof.fresh(EmptyHole),
                 program: program(id),
@@ -300,6 +332,7 @@ module Update = {
               },
             )
           };
+        /* `explore` is a keyword, so no theorem has its name. */
         let reached = List.rev_map(~f=theorem, dynamics.theorems);
         /* A theorem the evaluation didn't reach, after a typo above it,
          * stays while it is still in the program. */
@@ -350,6 +383,134 @@ module Focus = {
     };
 };
 
+/* What an explore can be turned into: source that replaces it in the
+ * program. Each export is a button in the explore's header. */
+module Export = {
+  /* The steps without their unfinished holes. */
+  let rec without_holes = (p: Proof.t): option(Proof.t) =>
+    switch (p.term) {
+    | EmptyHole => None
+    | Seq(p1, p2) =>
+      switch (without_holes(p1), without_holes(p2)) {
+      | (Some(p1), Some(p2)) =>
+        Some({
+          ...p,
+          term: Seq(p1, p2),
+        })
+      | (Some(p), None)
+      | (None, Some(p)) => Some(p)
+      | (None, None) => None
+      }
+    | _ => Some(p)
+    };
+
+  /* A theorem name not in scope at the explore. */
+  let fresh_name = (ctx: Ctx.t): string => {
+    let taken = name => Option.is_some(Ctx.lookup_theorem(ctx, name));
+    let rec go = n => {
+      let name = "explored_" ++ Int.to_string(n);
+      taken(name) ? go(n + 1) : name;
+    };
+    taken("explored") ? go(2) : "explored";
+  };
+
+  /* `explore <exp> proof <steps> end` as the theorem
+   * `theorem <name> = forall <x> -> <exp> == <landed> proof from <exp> do
+   * <steps> end; rewrite refl end in <rest>`, where <landed> is where the
+   * steps got to, the `forall`s bind the variables the explore assumed,
+   * and <rest> is what followed the explore after a `;`. None while there
+   * are no steps, or the steps have errors. */
+  let theorem =
+      (~info_map: Statics.Map.t, ~proof_map: ProofMap.t, explore_id: Id.t)
+      : option(Haz3lcore.EditorTransform.patch) => {
+    open OptUtil.Syntax;
+    let* info = Statics.Map.lookup_exp(explore_id, info_map);
+    let* (e, steps) =
+      switch (info.user_term.term) {
+      | Explore(e, steps) => Some((e, steps))
+      | _ => None
+      };
+    let* () = OptUtil.some_if(ProofMap.proof_is_clean(proof_map, steps), ());
+    let* landed =
+      ProofMap.lookup(Proof.rep_id(steps), proof_map)
+      |> Option.bind(~f=(entry: ProofMap.entry) => entry.outgoing);
+    let* steps = without_holes(steps);
+    /* The variables the explore assumed are bound by it (`Statics`). */
+    let assumed =
+      Statics.Map.lookup_exp(Exp.rep_id(e), info_map)
+      |> Option.map(~f=(e: Info.exp) => Ctx.get_var_entries(e.ctx))
+      |> Option.value(~default=[])
+      |> List.filter(~f=(entry: Ctx.var_entry) =>
+           Id.equal(entry.id, explore_id)
+         )
+      |> List.rev;
+    let statement =
+      List.fold_right(
+        ~f=
+          (entry: Ctx.var_entry, body) => {
+            let x = Pat.fresh(Var(entry.name));
+            /* A type the explore's uses don't fix is left out. */
+            let binder =
+              switch (Typ.term_of(entry.typ)) {
+              | Unknown(_) => x
+              | _ => Pat.fresh(Asc(x, entry.typ))
+              };
+            Exp.fresh(Forall(binder, body));
+          },
+        ~init=
+          Exp.fresh(BinOp(Poly(Equals), e, landed |> Exp.replace_all_ids)),
+        assumed,
+      );
+    let proof =
+      Proof.fresh(
+        Seq(
+          Proof.fresh(
+            Focus({
+              ordinal: None,
+              selector: e |> Exp.replace_all_ids,
+              body: steps,
+            }),
+          ),
+          Proof.fresh(
+            AxiomStep({
+              direction: Right,
+              equality: Exp.fresh(Var("refl")),
+              instantiation: None,
+            }),
+          ),
+        ),
+      );
+    /* What follows the explore after a `;` becomes the theorem's body. */
+    let (target_id, body) =
+      switch (
+        info.ancestors
+        |> List.hd
+        |> Option.bind(~f=id => Statics.Map.lookup_exp(id, info_map))
+      ) {
+      | Some({user_term: {term: Seq(l, r), _} as seq, _})
+          when Id.equal(Exp.rep_id(l), explore_id) => (
+          Exp.rep_id(seq),
+          r,
+        )
+      | Some(_)
+      | None => (explore_id, Exp.fresh(EmptyHole))
+      };
+    Some(
+      Haz3lcore.EditorTransform.mk_patch(
+        ~target_id,
+        Exp.fresh(
+          Theorem(
+            Pat.fresh(Var(fresh_name(info.ctx))),
+            statement,
+            proof,
+            body,
+          ),
+        ),
+      ),
+    );
+  };
+};
+
 module View = {
   open WebUtil;
 
@@ -390,7 +551,7 @@ module View = {
       settings: stepper_settings(globals.settings),
     };
     let theorem =
-        ((id, {name, proof, program, stepper, stale}: Model.theorem)) => {
+        ((id, {kind, name, proof, program, stepper, stale}: Model.theorem)) => {
       let proof_map = Option.value(~default=model.proof_map, stale);
       /* A stale stepper is for reading: its proof may not be where it was
        * in the program. */
@@ -468,6 +629,45 @@ module View = {
             },
           ],
         );
+      /* An explore's header has its exports instead of a status: it has
+       * no goal to reach. */
+      let header =
+        switch (kind) {
+        | Theorem => header
+        | Explore =>
+          let export = (~label, ~title, ~unavailable, patch) =>
+            Node.button(
+              ~attrs=
+                switch (patch) {
+                | Some(patch) when stale == None => [
+                    Attr.classes(["theorem-export"]),
+                    Attr.title(title),
+                    Attr.on_click(_ => edit_syntax(patch)),
+                  ]
+                | Some(_)
+                | None => [
+                    Attr.classes(["theorem-export", "unavailable"]),
+                    Attr.title(unavailable),
+                    Attr.disabled,
+                  ]
+                },
+              [Node.text(label)],
+            );
+          div_c(
+            "theorem-header",
+            [
+              Node.strong([Node.text("Explore")]),
+              export(
+                ~label="make theorem",
+                ~title=
+                  "Replace this explore with a theorem: the expression equals where the steps got to, with the steps as its proof.",
+                ~unavailable=
+                  "Take a step without errors first: the theorem states where the steps got to.",
+                Export.theorem(~info_map=model.info_map, ~proof_map, id),
+              ),
+            ],
+          );
+        };
       let stepper =
         StepperView.View.view(
           ~globals,
@@ -483,6 +683,7 @@ module View = {
             | _ => None
             },
           ~is_toplevel=false,
+          ~aims_at_true=kind == Theorem,
           ~edit_syntax,
           ~backing=main_editor,
           ~info_map=model.info_map,

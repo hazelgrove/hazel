@@ -783,6 +783,12 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
           ~make_term=e' => Test(e'),
           e,
         )
+      | Explore(e, pf) =>
+        handle_unary(
+          ~cost=12, // "explore " + " end"
+          ~make_term=e' => Explore(e', pf),
+          e,
+        )
       | HintedTest(e, hint) =>
         handle_op_indet(
           ~cost=15, // "hint " + " test " + " end"

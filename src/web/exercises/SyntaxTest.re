@@ -86,6 +86,7 @@ let rec find_fn = (name: string, uexp: Exp.t, l: list(Exp.t)): list(Exp.t) => {
   | TyAlias(_, _, u1)
   | Use(_, u1)
   | Test(u1)
+  | Explore(u1, _)
   | HintedTest(u1, _)
   | Closure(_, u1)
   | Filter(_, u1) => l |> find_fn(name, u1)
@@ -239,6 +240,7 @@ let rec var_mention = (name: string, uexp: Exp.t): bool => {
   | TypFun(_, u, _)
   | TypAp(u, _)
   | Test(u)
+  | Explore(u, _)
   | HintedTest(u, _)
   | Parens(u)
   | Projector(_, u)
@@ -337,6 +339,7 @@ let rec var_applied = (name: string, uexp: Exp.t): bool => {
     || var_applied(name, thm)
   | TypFun(_, u, _)
   | Test(u)
+  | Explore(u, _)
   | HintedTest(u, _)
   | Parens(u)
   | Projector(_, u)
@@ -467,6 +470,7 @@ let rec tail_check = (name: string, uexp: Exp.t): bool => {
         l,
       )
   | Test(_) => false
+  | Explore(_) => false
   | HintedTest(_) => false
   | TyAlias(_, _, u)
   | Use(_, u)

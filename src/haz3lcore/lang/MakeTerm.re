@@ -905,6 +905,10 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         | term => ret(ListLit([term]))
         }
       | (F(Compound(Test)), [Exp(test)]) => ret(Test(test))
+      | (F(Compound(Explore)), [Exp(e)]) =>
+        ret(Explore(e, Proof.explore_hole(_id)))
+      | (F(Compound(ExploreProof)), [Exp(e), Proof(pf)]) =>
+        ret(Explore(e, pf))
       | (F(Compound(HintedTest)), [Exp(hint), Exp(test)]) =>
         ret(HintedTest(test, hint))
       | (F(Compound(Case)), [Rul({term, annotation: {ids, _}})]) =>

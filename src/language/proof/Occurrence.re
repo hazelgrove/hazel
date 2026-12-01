@@ -99,6 +99,7 @@ let rec in_source_order = (~stop: Exp.t => bool, e: Exp.t): list(Exp.t) => {
     | MultiHole(_)
     | DrvQuote(_)
     | Theorem(_)
+    | Explore(_)
     | Module(_)
     | ModuleExp(_) => children(e)
     };

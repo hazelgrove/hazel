@@ -306,6 +306,10 @@ let equality =
       | None => false
       }
     | (Theorem(_, _, _, _), _) => false
+    | (Explore(e1, pf1), Explore(e2, pf2)) =>
+      exp(alphas_exp, alphas_typ, e1, e2)
+      && proof(alphas_exp, alphas_typ, pf1, pf2)
+    | (Explore(_, _), _) => false
 
     // Forms with type binders
     | (TypFun(tp1, e1, _), TypFun(tp2, e2, _)) =>

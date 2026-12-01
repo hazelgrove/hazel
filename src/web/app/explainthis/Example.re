@@ -99,6 +99,7 @@ let mk_eval = mk_tile(FilterEval, Exp);
 let mk_pause = mk_tile(FilterPause, Exp);
 let mk_debug = mk_tile(FilterDebug, Exp);
 let mk_theorem = mk_tile(Theorem, Exp);
+let mk_explore_proof = mk_tile(ExploreProof, Exp);
 let mk_forall = mk_tile(Forall, Exp);
 let proof_seq = () => mk_monotile(CellJoin, Proof);
 let mk_proof_forall = mk_tile(ProofForall, Proof);
