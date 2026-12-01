@@ -9,7 +9,7 @@ let parse_exp = (s: string) => {
 
 let match_check =
     (
-      ~info_map=Language.Statics.Map.empty,
+      ~info_map: Language.InternalTyping.t=Language.Id.Map.empty,
       ~alphas=[],
       ~ctx_in=[],
       exp_r,

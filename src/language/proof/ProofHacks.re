@@ -295,7 +295,7 @@ exception BlacklistVarFound;
    The coctx is used to prevent capture inside binders. */
 let rec replace_exp =
         (
-          info_map: Statics.Map.t,
+          info_map: InternalTyping.t,
           replace,
           replace_coctx,
           with_exp,
@@ -319,12 +319,10 @@ let rec replace_exp =
       in_exp,
     );
   let uses_blacklist_var = (exp: Exp.t, blacklist_vars) => {
-    let coctx =
-      switch (Statics.Map.lookup_exp(Exp.rep_id(exp), info_map)) {
-      | Some({co_ctx, _}) => co_ctx
-      | None => CoCtx.empty
-      };
-    CoCtx.has_any(coctx, blacklist_vars);
+    CoCtx.has_any(
+      InternalTyping.co_ctx_of(Exp.rep_id(exp), info_map),
+      blacklist_vars,
+    );
   };
   let restrict_blacklist = (pat: Pat.t, blacklist_vars) => {
     let bvn = pat |> Pat.bindings |> Binding.variable_names;

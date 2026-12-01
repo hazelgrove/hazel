@@ -28,7 +28,7 @@ and step_model = {
   // Calculated
   hidden: Calc.saved(bool),
   proof_validity: Calc.saved(option(bool)),
-  editor_info_map: Calc.saved(Statics.Map.t),
+  editor_info_map: Calc.saved(InternalTyping.t),
 };
 
 let init_step = {
@@ -186,7 +186,7 @@ module rec StepKind: {
             ~exp: Calc.t(Exp.t),
             ~ctx: Calc.t(SemanticCtx.t),
             ~editor: Calc.t(CodeSelectable.Model.t),
-            ~info_map: Calc.t(Statics.Map.t),
+            ~info_map: Calc.t(InternalTyping.t),
             ~ana,
             model: model,
           ) =>
@@ -753,8 +753,9 @@ and Stepper: {
     let info_map =
       info_map
       |> {
-        let.calc editor: CodeSelectable.Model.t = editor;
-        editor.statics.info_map;
+        let.calc expr = expr
+        and.calc ctx = ctx;
+        InternalTyping.mk(SemanticCtx.get_ctx(ctx), expr);
       };
     let (step_kind, hidden, next_expr, inner_validity) =
       StepKind.calculate(

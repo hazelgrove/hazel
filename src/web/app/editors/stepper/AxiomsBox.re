@@ -36,7 +36,7 @@ module Update = {
 
   let calculate =
       (
-        ~info_map: Calc.t(Statics.Map.t),
+        ~info_map: Calc.t(InternalTyping.t),
         ~ctx: Calc.t(SemanticCtx.t),
         ~selected_exp: Calc.t(option(Exp.t)),
         model: Model.t,

@@ -99,7 +99,7 @@ module F = (Stepper: STEPPER) => {
         ~scrut_ty: Calc.t(Ty.t),
         ~exp: Calc.t(Exp.t),
         ~ctx: Calc.t(SemanticCtx.t),
-        ~info_map: Calc.t(Statics.Map.t),
+        ~info_map: Calc.t(InternalTyping.t),
         ~ana: Calc.t(Ty.t),
         model: model,
       ) => {

@@ -34,7 +34,7 @@ let is_in_alphas_l = (alphas: alphas, x: Var.t): bool =>
 
 let rec match_exp =
         (
-          ~info_map: Statics.Map.t,
+          ~info_map: InternalTyping.t,
           alphas: alphas,
           ctx: match_ctx,
           exp_r: Exp.t,
@@ -73,7 +73,7 @@ let rec match_exp =
   /* Variables */
   | (Var(x), _) when match_ctx_has(ctx, x) && !is_in_alphas_l(alphas, x) =>
     let (typ, assigned_exp) = List.Assoc.find_exn(ctx, x, ~equal=Var.equal);
-    let exp_typ = Statics.Map.ty_of(Exp.rep_id(exp), info_map);
+    let exp_typ = InternalTyping.ty_of(Exp.rep_id(exp), info_map);
     switch (exp_typ) {
     | Some(exp_typ)
         when {

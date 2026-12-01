@@ -24,7 +24,7 @@ module type STEP = {
       ~exp: Calc.t(Exp.t),
       ~ctx: Calc.t(SemanticCtx.t),
       ~editor: Calc.t(CodeSelectable.Model.t),
-      ~info_map: Calc.t(Statics.Map.t),
+      ~info_map: Calc.t(InternalTyping.t),
       ~ana: Calc.t(Ty.t),
       model
     ) =>
