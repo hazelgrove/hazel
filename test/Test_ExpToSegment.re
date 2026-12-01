@@ -721,6 +721,7 @@ let roundtrip_tests = (
     roundtrip_test({|Label: backticked dot|}, {|x.`a`|}),
     roundtrip_test({|Label: backticked pat|}, {|fun (`a`=x) -> x|}),
     roundtrip_test({|Label: backticked typ|}, {|1 : (`a`=Int)|}),
+    roundtrip_test({|Label: an expression|}, {|(x + y = 1)|}),
     /* Unknown infix operators survive as MultiHole + op lexeme */
     roundtrip_test({|Unknown op|}, {|1 @@@ 2|}),
     roundtrip_test({|Unknown op: chained|}, {|1 @@@ 2 @@@ 3|}),
