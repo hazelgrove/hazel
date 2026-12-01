@@ -3,25 +3,7 @@ open Haz3lcore;
 open Language;
 open Base;
 open EditingPrelude;
-
-let exp_to_segment_settings: ExpToSegment.Settings.t = {
-  secondary: AutoFormat,
-  parenthesization: Defensive,
-  label_format: QuoteWhenNecessary,
-  inline: true,
-  fold_case_clauses: false,
-  fold_fn_bodies: `NoFold,
-  hide_fixpoints: false,
-  show_ascriptions: true,
-  show_filters: true,
-  show_unknown_as_hole: true,
-  use_literal_lexemes: true,
-  hole_tiles: false,
-  project_tables: false,
-};
-
-let exp_to_segment =
-  ExpToSegment.exp_to_segment(~settings=exp_to_segment_settings);
+open ReadBack;
 
 let equivalent_to_make_term = (serialized: string) => {
   switch (
@@ -146,14 +128,7 @@ let tests = (
         );
       },
     ),
-    test_case(
-      "Negative ints",
-      `Quick,
-      () => {
-        let _ = Alcotest.skip(); // TODO: Fix negative ints
-        equivalent_to_make_term("-1");
-      },
-    ),
+    test_case("Negative ints", `Quick, () => {equivalent_to_make_term("-1")}),
     test_case(
       "Empty Ids on ExpToSegment constructor",
       `Quick,
@@ -230,12 +205,72 @@ let tests = (
         equivalent_to_make_term({|(x=1, y=2)|});
       },
     ),
+    /* A hole made of one unknown operator keeps it in every sort. */
+    test_case(
+      "An unknown operator survives printing in every sort", `Quick, () =>
+      List.iter(
+        ~f=
+          text => {
+            let printed =
+              print_seg(
+                exp_to_segment(
+                  Option.value_exn(Parser.to_term(text, ~root=Exp)),
+                ),
+              );
+            check(
+              bool,
+              text ++ " ⟶ " ++ printed,
+              true,
+              String.is_substring(printed, ~substring="!!!"),
+            );
+          },
+        [
+          "type a !!! b = Int in 1",
+          "{ module M !!! N = 1 }",
+          "1 : { a !!! b; let x }",
+        ],
+      )
+    ),
     test_case("Labels in types with single quotes", `Quick, () => {
       equivalent_to_make_term({|type t = (``=Int, ab=String) in 7|})
     }),
     test_case("Labels in  patterns with single quotes", `Quick, () => {
       equivalent_to_make_term({|fun (``=a, ab=_) -> 3|})
     }),
+    /* A name after `.` that isn't a label keeps its parens, and the `let`
+       elaboration makes of a module binding prints as one. */
+    test_case("A projection of a variable keeps its parens", `Quick, () =>
+      check(
+        string,
+        "t.(x)",
+        "t. (x)",
+        print_seg(
+          exp_to_segment(
+            IdTagged.FreshGrammar.Exp.(dot(var("t"), var("x"))),
+          ),
+        ),
+      )
+    ),
+    test_case(
+      "An elaborated module binding prints as one",
+      `Quick,
+      () => {
+        let printed =
+          print_seg(
+            exp_to_segment(
+              Test_Evaluator_Prelude.(
+                elaborate(parse_exp("module M = 1 in M"))
+              ),
+            ),
+          );
+        check(
+          bool,
+          printed,
+          true,
+          String.is_prefix(printed, ~prefix="module M"),
+        );
+      },
+    ),
     test_case("Function call with label arguments", `Quick, () => {
       equivalent_to_make_term({|omit_labels((a=1), `a`)|})
     }),
@@ -379,6 +414,24 @@ let tests = (
         );
       },
     ),
+    /* A form missing a delimiter prints no holes for that delimiter's
+       operands. */
+    test_case("An incomplete form reprints as typed", `Quick, () =>
+      List.iter(
+        ~f=
+          text => {
+            let squeeze = s => String.filter(s, ~f=c => !Char.equal(c, ' '));
+            let printed =
+              print_seg(
+                exp_to_segment(
+                  Option.value_exn(Parser.to_term(text, ~root=Exp)),
+                ),
+              );
+            check(string, text, squeeze(text), squeeze(printed));
+          },
+        ["let y", "if 1 then 2", "type t = Int"],
+      )
+    ),
     test_case("Unit type", `Quick, () => {
       check(
         string,
@@ -499,12 +552,7 @@ let tests = (
             IdTagged.FreshGrammar.Exp.(un_op(Float(Minus), float(3.14))),
           );
         let serialized = print_seg(seg);
-        check(
-          string,
-          "Float negation text",
-          "0.000000 -. 3.140000",
-          serialized,
-        );
+        check(string, "Float negation text", "0.0 -. 3.14", serialized);
         /* Verify round-trip: segment → term → segment preserves float minus */
         switch (MakeTerm.for_projection(seg)) {
         | Some(Exp({term: BinOp(Float(Minus), _, _), _})) => ()
@@ -517,7 +565,7 @@ let tests = (
       check(
         string,
         "",
-        {|1.230000 . 4.560000|},
+        {|1.23 . 4.56|},
         print_seg(
           exp_to_segment(
             IdTagged.FreshGrammar.Exp.(dot(float(1.23), float(4.56))),
@@ -1008,6 +1056,19 @@ end|}),
     roundtrip_test({|Module: bare exp item|}, {|{ 1 }|}),
     roundtrip_test({|Module: bare exp items|}, {|{ 1; 2 }|}),
     roundtrip_test({|Module: let then bare exp|}, {|{ let x = 1; x }|}),
+    /* The item's expression run ends at the invalid token; the `:` after
+       it still leads into a type. */
+    roundtrip_test(
+      {|Module: ascription after an invalid token|},
+      {|{ let x = ^w^:Void }|},
+    ),
+    roundtrip_test({|Module: ascribed bare exp item|}, {|{ 1; x:Int; 2 }|}),
+    roundtrip_test({|Module: hole binder|}, {|{ module ? = 1 }|}),
+    roundtrip_test({|Module expression: hole binder|}, {|module ? = 1 in 2|}),
+    roundtrip_test(
+      {|Module expression: ascribed hole binder|},
+      {|module ?:Int = 1 in 2|},
+    ),
     roundtrip_test(
       {|Module: with type alias|},
       {|{ type T = Int; let x = 1 }|},
@@ -1074,11 +1135,6 @@ end|}),
    - QuoteWhenNecessary: Only adds backticks for non-identifiers (original behavior)
    - AlwaysQuote: Always adds backticks to labels (for round-tripping)
 
-   === KNOWN LIMITATIONS ===
-
-   - Float literals: normalized to full precision (2.0 becomes 2.000000)
-     This is done upstream in the parser/lexer.
-
    ============================================================================ */
 
 /* Tests for forms that previously had defensive parenthesization issues.
@@ -1097,6 +1153,51 @@ let roundtrip_defensive_paren_tests = (
        The type-level construct is `poly` (type poly tpat -> typ). */
     /* Nested rec/poly types */
     roundtrip_test({|Nested rec types|}, {|1 : rec t -> rec u -> (t, u)|}),
+    /* Menhir reads a labeled type only in parens, after a module binder as
+       after a pattern. */
+    test_case(
+      "Module binder ascribed a labeled type",
+      `Quick,
+      () => {
+        module Fresh = IdTagged.FreshGrammar;
+        let exp =
+          Fresh.Exp.(
+            module_exp(
+              Fresh.MPat.(
+                asc(var("M"), Fresh.Typ.(tup_label(label("a"), int())))
+              ),
+              int(1),
+              int(2),
+            )
+          );
+        let printed = print_seg(exp_to_segment(exp));
+        check(string, "printed", {|module M:(a=Int) = 1 in 2|}, printed);
+        let menhir =
+          MenhirParser.Interface.parse_program(printed)
+          |> MenhirParser.Conversion.Exp.of_menhir_ast
+          |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh());
+        switch (Parser.to_term(printed, ~root=Exp)) {
+        | Some(make_term) =>
+          check(
+            bool,
+            "Menhir reads it as MakeTerm does",
+            true,
+            Equality.(
+              equality({
+                ...syntactic_settings,
+                ignore_parens: true,
+                ignore_projectors: true,
+              })
+            ).
+              exp(
+              make_term,
+              menhir,
+            ),
+          )
+        | None => Alcotest.fail("MakeTerm did not parse " ++ printed)
+        };
+      },
+    ),
   ],
 );
 
@@ -1628,7 +1729,7 @@ let arb_segment_fixpoint =
   QCheck.Test.make(
     ~name="ExpToSegment: PreserveExact segment fixpoint on generated exps",
     ~count=50,
-    QCheck_Util.arb_exp(~minimal_idents=true, 5),
+    QCheck_Util.arb_exp_full(),
     exp => {
       let text =
         exp
@@ -1638,7 +1739,9 @@ let arb_segment_fixpoint =
            )
         |> Printer.of_segment(~holes="?", ~refractors=[], _);
       switch (Parser.to_segment(text, ~root=Exp)) {
-      | None => true /* unparseable render: out of scope for P2 */
+      /* The reader turns an exception into None. */
+      | None =>
+        QCheck.Test.fail_reportf("Printed text doesn't read: %s", text)
       | Some(seg) =>
         let term = MakeTerm.go(seg).term;
         let seg2 = exp_to_segment_roundtrip(term);
@@ -1694,10 +1797,7 @@ let arb_perturbed_fixpoint =
     ~name=
       "ExpToSegment: secondary-perturbed segment fixpoint on generated exps",
     ~count=50,
-    QCheck.pair(
-      QCheck_Util.arb_exp(~minimal_idents=true, 5),
-      QCheck.small_nat,
-    ),
+    QCheck.pair(QCheck_Util.arb_exp_full(), QCheck.small_nat),
     ((exp, seed)) => {
       let text =
         exp
@@ -1708,21 +1808,394 @@ let arb_perturbed_fixpoint =
         |> Printer.of_segment(~holes="?", ~refractors=[], _);
       let text = perturb_spaces(seed, text);
       switch (Parser.to_segment(text, ~root=Exp)) {
-      | None => true
+      | None =>
+        QCheck.Test.fail_reportf("Printed text doesn't read: %s", text)
       | Some(seg) =>
         let term = MakeTerm.go(seg).term;
         let seg2 = exp_to_segment_roundtrip(term);
-        String.equal(print_seg(seg), print_seg(seg2))
-        && List.equal(String.equal, tile_ids(seg), tile_ids(seg2))
-        && Segment.equiv_mod_grout(seg, seg2)
+        let holds = (what: string, held: bool) =>
+          held
+          || QCheck.Test.fail_reportf(
+               "%s differ.\nRead: %s\nPrinted back: %s",
+               what,
+               print_seg(seg),
+               print_seg(seg2),
+             );
+        holds("The texts", String.equal(print_seg(seg), print_seg(seg2)))
+        && holds(
+             "The tile ids",
+             List.equal(String.equal, tile_ids(seg), tile_ids(seg2)),
+           )
+        && holds("The segments", Segment.equiv_mod_grout(seg, seg2))
         /* P3 closure: reparsing the print gives the same term */
-        && Language.Exp.fast_equal_with_annotations(
-             term,
-             MakeTerm.go(seg2).term,
+        && holds(
+             "The terms read from the two",
+             Language.Exp.fast_equal_with_annotations(
+               term,
+               MakeTerm.go(seg2).term,
+             ),
            );
       };
     },
   );
+
+let defensive_paren_tests = (
+  "ExpToSegment: Defensive parenthesization",
+  [
+    /* With ascriptions hidden, a labeled field under a cast prints as the
+       field itself: inside a tuple it needs no parens of its own, and alone
+       it is a one-field tuple, not `(_=(a=1))`. */
+    test_case(
+      {|Hidden cast on a labeled field|},
+      `Quick,
+      () => {
+        let print = (any: Any.t) =>
+          ExpToSegment.any_to_segment(
+            ~settings={
+              ...ExpToSegment.Settings.editable(~inline=true),
+              show_ascriptions: false,
+            },
+            any,
+          )
+          |> Printer.of_segment(~holes="?");
+        module F = IdTagged.FreshGrammar;
+        check(
+          string,
+          {|Expression|},
+          {|(x=1, b=2)|},
+          print(
+            Exp(
+              F.Exp.tuple([
+                F.Exp.asc(
+                  F.Exp.tup_label(F.Exp.label("x"), F.Exp.int(1)),
+                  F.Typ.prod([
+                    F.Typ.tup_label(F.Typ.label("y"), F.Typ.int()),
+                  ]),
+                ),
+                F.Exp.tup_label(F.Exp.label("b"), F.Exp.int(2)),
+              ]),
+            ),
+          ),
+        );
+        check(
+          string,
+          {|Pattern|},
+          {|(x=a, b=c)|},
+          print(
+            Pat(
+              F.Pat.tuple([
+                F.Pat.asc(
+                  F.Pat.tup_label(F.Pat.label("x"), F.Pat.var("a")),
+                  F.Typ.int(),
+                ),
+                F.Pat.tup_label(F.Pat.label("b"), F.Pat.var("c")),
+              ]),
+            ),
+          ),
+        );
+        check(
+          string,
+          {|One-field expression|},
+          {|(a=1)|},
+          print(
+            Exp(
+              F.Exp.tuple([
+                F.Exp.asc(
+                  F.Exp.tup_label(F.Exp.label("a"), F.Exp.int(1)),
+                  F.Typ.prod([
+                    F.Typ.tup_label(F.Typ.label("a"), F.Typ.int()),
+                  ]),
+                ),
+              ]),
+            ),
+          ),
+        );
+        check(
+          string,
+          {|One-field pattern|},
+          {|(a=x)|},
+          print(
+            Pat(
+              F.Pat.tuple([
+                F.Pat.asc(
+                  F.Pat.tup_label(F.Pat.label("a"), F.Pat.var("x")),
+                  F.Typ.int(),
+                ),
+              ]),
+            ),
+          ),
+        );
+      },
+    ),
+    /* A module item printed on its own (an error message's term) gets the
+       same parens as inside its module. */
+    test_case(
+      {|A bare module item keeps its expression's parens|},
+      `Quick,
+      () => {
+        module F = IdTagged.FreshGrammar;
+        let item =
+          F.Mod.mod_let(
+            F.Pat.var("x"),
+            F.Exp.bin_op(
+              Int(Times),
+              F.Exp.bin_op(Int(Plus), F.Exp.int(1), F.Exp.int(2)),
+              F.Exp.int(3),
+            ),
+          );
+        let printed =
+          ExpToSegment.any_to_segment(
+            ~settings=ExpToSegment.Settings.editable(~inline=true),
+            Mod(item),
+          )
+          |> Printer.of_segment(~holes="?");
+        check(string, {|Printed|}, {|let x = (1 + 2) * 3|}, printed);
+        switch (Parser.to_term("{ " ++ printed ++ " }", ~root=Exp)) {
+        | Some(parsed) =>
+          check(
+            bool,
+            {|Parses back to the item|},
+            true,
+            Exp.fast_equal(parsed, F.Exp.module_([item])),
+          )
+        | None => Alcotest.fail("Failed to parse " ++ printed)
+        };
+      },
+    ),
+    /* A field that is itself a one-field tuple keeps its own parens:
+       `((a=Int), Int)` and `(a=Int, Int)` are different types. */
+    test_case(
+      {|Nested one-field tuples keep their parens|},
+      `Quick,
+      () => {
+        let print = (any: Any.t) =>
+          ExpToSegment.any_to_segment(
+            ~settings=ExpToSegment.Settings.editable(~inline=true),
+            any,
+          )
+          |> Printer.of_segment(~holes="?");
+        module F = IdTagged.FreshGrammar;
+        check(
+          string,
+          {|Expression|},
+          {|((_=1), 2)|},
+          print(
+            Exp(F.Exp.tuple([F.Exp.tuple([F.Exp.int(1)]), F.Exp.int(2)])),
+          ),
+        );
+        check(
+          string,
+          {|Singleton expression|},
+          {|(_=(1, 2))|},
+          print(
+            Exp(F.Exp.tuple([F.Exp.tuple([F.Exp.int(1), F.Exp.int(2)])])),
+          ),
+        );
+        check(
+          string,
+          {|Type|},
+          {|((a=Int), Int)|},
+          print(
+            Typ(
+              F.Typ.prod([
+                F.Typ.prod([
+                  F.Typ.tup_label(F.Typ.label("a"), F.Typ.int()),
+                ]),
+                F.Typ.int(),
+              ]),
+            ),
+          ),
+        );
+        check(
+          string,
+          {|Pattern|},
+          {|((_=x), y)|},
+          print(
+            Pat(
+              F.Pat.tuple([
+                F.Pat.tuple([
+                  F.Pat.tup_label(
+                    F.Pat.explicit_non_label(),
+                    F.Pat.var("x"),
+                  ),
+                ]),
+                F.Pat.var("y"),
+              ]),
+            ),
+          ),
+        );
+      },
+    ),
+    /* A program is one long run of top-level pieces; stripping a missing
+       delimiter's shards walks it without a stack frame per piece. */
+    test_case(
+      "Stripping shards from a long program",
+      `Quick,
+      () => {
+        let n = 1_000_000;
+        let seg =
+          List.init(n, ~f=_ =>
+            Piece.Secondary(Haz3lcore.Secondary.mk_space(Id.mk()))
+          );
+        let masks =
+          Id.Map.singleton(
+            Id.mk(),
+            {
+              present: [0],
+              prefixes: [],
+            }: IdTagged.IdTag.incomplete_mask,
+          );
+        check(
+          int,
+          "pieces",
+          n,
+          List.length(ExpToSegment.strip_synthesized_shards(masks, seg)),
+        );
+      },
+    ),
+    /* A stranded prefix operator keeps its operand as a one-piece
+       multihole; with the operator it isn't atomic, so `.a` after it
+       doesn't move under the operator. */
+    test_case(
+      "A stranded prefix operator before a dot",
+      `Quick,
+      () => {
+        let one = Exp.fresh(Parens(Exp.fresh(Var("x"))));
+        let stranded = {
+          let hole = Exp.fresh(MultiHole([Exp(one)]));
+          {
+            ...hole,
+            annotation: {
+              ...hole.annotation,
+              lexeme: Some("-"),
+            },
+          };
+        };
+        check(
+          string,
+          "printed",
+          "(-(x)).a",
+          defensive_print(
+            Exp.fresh(Dot(stranded, Exp.fresh(Label("a")))),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "A function in parens shows its argument type",
+      `Quick,
+      () => {
+        let f =
+          Exp.fresh(
+            Fun(
+              Pat.fresh(Wild),
+              Exp.fresh(Atom(String("s"))),
+              Some(Typ.fresh(Unknown(SynSwitch))),
+              None,
+            ),
+          );
+        check(
+          string,
+          "printed",
+          {|(fun _:(?) -> "s")|},
+          defensive_print(Exp.fresh(Parens(f))),
+        );
+      },
+    ),
+    /* What is left of `t.(x)` once a step has taken the parens off `x`: a
+       name that is no label. Bare, it would read as the label `x`, and
+       project. */
+    test_case(
+      "A name after a dot that is not a label keeps its parens",
+      `Quick,
+      () => {
+        let names: list((Exp.term, string)) = [
+          (Var("x"), "t. (x)"),
+          (Constructor("A", None), "t. (A)"),
+          (BuiltinFun("int_of_float"), "t. (int_of_float)"),
+        ];
+        List.iter(
+          names,
+          ~f=((name, expected)) => {
+            let term =
+              Exp.fresh(Dot(Exp.fresh(Var("t")), Exp.fresh(name)));
+            check(string, "printed", expected, defensive_print(term));
+            check(
+              bool,
+              "reads back",
+              true,
+              print_reads_back(~as_written=ReadBack.as_printed, term),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
+      "A labeled field in a closure prints as a field",
+      `Quick,
+      () => {
+        let field = (l, n) =>
+          Exp.fresh(
+            TupLabel(
+              Exp.fresh(Label(l)),
+              Exp.fresh(Atom(Int(Bigint.of_int(n)))),
+            ),
+          );
+        let tuple =
+          Exp.fresh(
+            Tuple([
+              Exp.fresh(Closure(Environment.empty, field("x", 1))),
+              field("b", 2),
+            ]),
+          );
+        check(string, "printed", "(x=1, b=2)", defensive_print(tuple));
+      },
+    ),
+  ],
+);
+
+/* A recursive `let` elaborates to a fixpoint, which printing hides when
+   asked, whether or not ascriptions show. */
+let hidden_fixpoint_tests = (
+  "ExpToSegment: Hidden fixpoints",
+  List.map(
+    [true, false],
+    ~f=show_ascriptions => {
+      let name =
+        "Recursive let hides its fixpoint, ascriptions "
+        ++ (show_ascriptions ? "shown" : "hidden");
+      test_case(
+        name,
+        `Quick,
+        () => {
+          let src = "let f = fun x -> if x == 0 then 0 else f(x - 1) in f(3)";
+          let (_, elab) =
+            Statics.mk(
+              CoreSettings.on,
+              Builtins.ctx_init(Some(Int)),
+              Option.value_exn(Parser.to_term(src, ~root=Exp)),
+            );
+          let printed =
+            ExpToSegment.exp_to_segment(
+              ~settings={
+                ...exp_to_segment_settings,
+                show_ascriptions,
+                hide_fixpoints: true,
+              },
+              elab,
+            )
+            |> print_seg;
+          check(
+            bool,
+            "no fix in " ++ printed,
+            false,
+            String.is_substring(printed, ~substring="fix"),
+          );
+        },
+      );
+    },
+  ),
+);
 
 let property_tests = (
   "Round-Trip: Property",
@@ -2040,5 +2513,7 @@ let all = [
   roundtrip_larger_programs,
   roundtrip_grout_string_tests,
   roundtrip_projector_tests,
+  defensive_paren_tests,
+  hidden_fixpoint_tests,
   property_tests,
 ];
