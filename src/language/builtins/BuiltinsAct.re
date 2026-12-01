@@ -605,7 +605,7 @@ let fns: list(fn) = [
        (none for ()). So Hazel can hand a host what calls it back later: an event's handler, a frame's, a timer's, a promise's
        then. A host's function only: here, in the interpreter, it has no host to be called by, and stays as it is */
     name: "callback",
-    arg: arrow(q(), act_of(q())),
+    arg: Arrow(q(), act_of(q())),
     ret: q(),
     imp: _ => None,
     custom_statics: None,
