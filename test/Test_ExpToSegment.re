@@ -722,6 +722,27 @@ let roundtrip_tests = (
     roundtrip_test({|Label: backticked pat|}, {|fun (`a`=x) -> x|}),
     roundtrip_test({|Label: backticked typ|}, {|1 : (`a`=Int)|}),
     roundtrip_test({|Label: an expression|}, {|(x + y = 1)|}),
+    /* A `?` and a dropped hole print the same text, so count `?` tiles */
+    test_case({|Label: an explicit hole keeps its ?|}, `Quick, () =>
+      switch (Parser.to_term({|(? = 1)|}, ~root=Exp)) {
+      | Some(term) =>
+        let rec holes = (seg: Segment.t): int =>
+          List.sum(
+            (module Int),
+            seg,
+            ~f=
+              fun
+              | Piece.Tile(t) =>
+                (List.equal(String.equal, Tile.label(t), ["?"]) ? 1 : 0)
+                + List.sum((module Int), t.children, ~f=holes)
+              | Grout(_)
+              | Secondary(_)
+              | Projector(_) => 0,
+          );
+        check(int, "? tiles", 1, holes(exp_to_segment_roundtrip(term)));
+      | None => fail("Failed to parse")
+      }
+    ),
     /* Unknown infix operators survive as MultiHole + op lexeme */
     roundtrip_test({|Unknown op|}, {|1 @@@ 2|}),
     roundtrip_test({|Unknown op: chained|}, {|1 @@@ 2 @@@ 3|}),
