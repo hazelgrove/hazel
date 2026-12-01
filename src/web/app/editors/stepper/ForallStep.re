@@ -105,11 +105,15 @@ module F =
         and.calc ctx = ctx;
         switch (exp |> Exp.term_of) {
         | Fun(p, d1, t, _) =>
+          /* the argument's type, from the function's */
           let t =
-            Option.value_map(
-              t,
-              ~default=Ty.unknown(Internal),
-              ~f=Typ.compute(Ctx.empty),
+            Option.value_map(t, ~default=Ty.unknown(Internal), ~f=t =>
+              fst(
+                MatchedTyp.arrow_tolerant(
+                  Ctx.empty,
+                  Typ.compute(Ctx.empty, t),
+                ),
+              )
             );
           Some((SemanticCtx.add_from_pattern(ctx, p, t), d1));
         | _ => None

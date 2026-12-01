@@ -101,6 +101,26 @@ let basic_tests = [
     {|let f = fun x -> x + 1 in ^^probe(f)|},
     Some("? -> Int"),
   ),
+  dynamic_typ_test(
+    "A closure over a binding",
+    {|let y = 2 in let f = fun (x : Int) -> x + y in ^^probe(f)|},
+    Some("Int -> Int"),
+  ),
+  dynamic_typ_test(
+    "A builtin function",
+    {|^^probe(string_length)|},
+    Some("String -> Int"),
+  ),
+  dynamic_typ_test(
+    "A polymorphic function",
+    {|let id = typfun A -> fun (x : A) -> x in ^^probe(id)|},
+    Some("poly A -> A -> A"),
+  ),
+  dynamic_typ_test(
+    "A polymorphic function applied to a type",
+    {|let id = typfun A -> fun (x : A) -> x in ^^probe(id@<Int>)|},
+    Some("Int -> Int"),
+  ),
 ];
 
 /* === Multiple sample tests (meet behavior) === */

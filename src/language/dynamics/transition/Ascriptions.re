@@ -67,13 +67,14 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         Asc(d, Ty.fresh(t) |> Typ.of_ty) |> DHExp.fresh,
       )
       |> Option.map(~f=d => Closure(ce, d) |> DHExp.fresh)
-    | (Fun(p, body, closure_ty, name), Arrow(t1, t2)) =>
+    | (Fun(p, body, _, name), Arrow(t1, t2)) =>
+      let fun_ty = Some(Typ.of_ty(t_unrolled));
       let (t1, t2) = (Typ.of_ty(t1), Typ.of_ty(t2));
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
           IdTagged.FreshGrammar.(
-            Exp.(fun_(Pat.(asc(p, t1)), asc(body, t2), closure_ty, name))
+            Exp.(fun_(Pat.(asc(p, t1)), asc(body, t2), fun_ty, name))
           ),
         ),
       );

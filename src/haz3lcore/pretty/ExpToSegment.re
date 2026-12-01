@@ -2121,10 +2121,15 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   | Fun(p, e, t, _) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
+    /* A function's recorded type is its whole type: show its argument's */
     let p =
-      switch (t) {
-      | None => p
-      | Some(t) =>
+      switch (Option.map(t, ~f=Typ.term_of)) {
+      | None
+      | Some(Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_)) => p
+      | Some(Sum(_) | Prod(_) | Label(_) | Parens(_) | Projector(_)) => p
+      | Some(Rec(_) | Poly(_) | ProofOf(_)) => p
+      | Some(ProdProjection(_) | ProdExtension(_) | Sig(_)) => p
+      | Some(Arrow(t, _)) =>
         let t = t |> Exp.replace_all_ids_typ;
         Pat.fresh(Asc(p, t))
         |> parenthesize_pat(

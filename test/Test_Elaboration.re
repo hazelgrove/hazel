@@ -168,7 +168,7 @@ module PlainTests = {
       fun_(
         Pat.var(Var.of_literal("x")),
         bin_op(Int(Plus), int(4), int(5)),
-        Some(Typ.unknown(Hole(EmptyHole))),
+        Some(Typ.(arrow(unknown(Hole(EmptyHole)), int()))),
         None,
       )
     );
@@ -233,7 +233,7 @@ module PlainTests = {
         fun_(
           Pat.var(Var.of_literal("x")),
           bin_op(Int(Plus), int(1), var(Var.of_literal("x"))),
-          Some(Typ.int()),
+          Some(Typ.(arrow(int(), int()))),
           Some(FnName.Named(Var.of_literal("f"))),
         ),
         int(55),
@@ -673,7 +673,12 @@ module PlainTests = {
               var(Var.of_literal("x")),
               Some(
                 Typ.(
-                  prod_entries([labeled(LabelName.of_literal("a"), int())])
+                  arrow(
+                    prod_entries([
+                      labeled(LabelName.of_literal("a"), int()),
+                    ]),
+                    int(),
+                  )
                 ),
               ),
               None,
@@ -705,9 +710,12 @@ module PlainTests = {
               var(Var.of_literal("x")),
               Some(
                 Typ.(
-                  prod_entries([
-                    labeled(LabelName.of_literal("a"), Typ.int()),
-                  ])
+                  arrow(
+                    prod_entries([
+                      labeled(LabelName.of_literal("a"), Typ.int()),
+                    ]),
+                    int(),
+                  )
                 ),
               ),
               None,
@@ -773,9 +781,12 @@ module PlainTests = {
               var(Var.of_literal("x")),
               Some(
                 Typ.(
-                  prod_entries([
-                    labeled(LabelName.of_literal("a"), unknown(Internal)),
-                  ])
+                  arrow(
+                    prod_entries([
+                      labeled(LabelName.of_literal("a"), unknown(Internal)),
+                    ]),
+                    unknown(Internal),
+                  )
                 ),
               ),
               None,

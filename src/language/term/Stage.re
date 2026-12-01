@@ -29,7 +29,7 @@ module type S = {
   type ty('typ);
   let map_ty: ('a => 'b, ty('a)) => ty('b);
   let fold_ty: (('a, 'acc) => 'acc, ty('a), 'acc) => 'acc;
-  /* A function's argument type */
+  /* A function's type, once statics knows it */
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type fun_ty('typ);
   let map_fun_ty: ('a => 'b, fun_ty('a)) => fun_ty('b);

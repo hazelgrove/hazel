@@ -1608,8 +1608,12 @@ and uexp_to_info_map =
     | Fun(p, e, typ, n) =>
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
       let (mode_pat, mode_body) = MatchedTyp.arrow_tolerant(ctx, ana);
+      /* A function that records its type (an elaborated one, or the
+         stepper's wrapper around a pattern) is analyzed against it */
       let mode_pat =
-        Option.value_map(typ, ~default=mode_pat, ~f=Typ.compute(ctx));
+        Option.value_map(typ, ~default=mode_pat, ~f=t =>
+          fst(MatchedTyp.arrow_tolerant(ctx, Typ.compute(ctx, t)))
+        );
       let (p', _, _) =
         go_pat(~is_synswitch=false, ~co_ctx=CoCtx.empty, ~ana=mode_pat, p, m);
       let (e, e_elab, m) = go(~ctx=p'.ctx, ~ana=mode_body, e, m);
@@ -1639,7 +1643,7 @@ and uexp_to_info_map =
           };
         };
       let elab_term =
-        Fun(p_elab, e_elab, Some(Typ.of_ty(p.ty)), n) |> rewrap;
+        Fun(p_elab, e_elab, Some(Typ.of_ty(syn_ty_fun)), n) |> rewrap;
       add(
         ~elab_term,
         ~elab_syn_ty=syn_ty_fun,

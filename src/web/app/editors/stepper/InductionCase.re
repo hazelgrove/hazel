@@ -113,7 +113,9 @@ module F = (Stepper: STEPPER) => {
             x
             |> ProofHacks.exp_to_pat
             |> ProofHacks.add_wrapping_function(
-                 ~typ=scrut_ty |> Calc.get_value |> Typ.of_ty,
+                 ~typ=
+                   Ty.arrow(Calc.get_value(scrut_ty), Ty.unknown(Internal))
+                   |> Typ.of_ty,
                ),
         ~is_dynamic_term=true,
         model.pattern,
