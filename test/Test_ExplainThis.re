@@ -39,7 +39,11 @@ let qcheck_explainthis_does_not_crash =
           let _ =
             ET.color_map_of(
               ~globals,
-              ET.decide(~docs, ~indicated=None, Some(info)),
+              ET.decide(
+                ~docs,
+                ~indicated=None,
+                Some(TermInfo.Written(info)),
+              ),
             );
           ();
         },
@@ -122,7 +126,7 @@ let canonical_id = (info_map, id: Id.t): string =>
 /* Only a `Doc` decision names a group and a form; prose and derivation terms
    carry no colorings to characterize. */
 let doc_of = (~docs, info: Info.t): option(ET.doc) =>
-  switch (ET.decide(~docs, ~indicated=None, Some(info))) {
+  switch (ET.decide(~docs, ~indicated=None, Some(TermInfo.Written(info)))) {
   | ET.Doc(d) => Some(d)
   | ET.NoDoc
   | ET.Prose(_)
@@ -807,7 +811,7 @@ let labeled_entry_group = (~indicate: list(Id.t) => option(Id.t)): string => {
       ET.decide(
         ~docs,
         ~indicated=indicate(SyntaxTerm.TupleEntry.eq_ids(entries)),
-        Some(info),
+        Some(TermInfo.Written(info)),
       )
     ) {
     | ET.Doc(d) => Web.ExplainThisForm.show_group_id(d.group.id)
@@ -832,6 +836,29 @@ let labeled_entry_docs = () => {
   );
 };
 
+/* A term in a result or a step is explained by its form, as a written one
+   is: a tuple read off an evaluated term gets the tuple's doc */
+let evaluated_term_case =
+  Alcotest.test_case(
+    "an evaluated term is explained",
+    `Quick,
+    () => {
+      let value = IdTagged.FreshGrammar.Exp.(tuple([int(1), string("a")]));
+      let typing = InternalTyping.mk(Builtins.ctx_init(None), value);
+      let info =
+        TermInfo.Internal(Id.Map.find(IdTagged.rep_id(value), typing));
+      let documented =
+        switch (ET.decide(~docs, ~indicated=None, Some(info))) {
+        | ET.Doc(_) => true
+        | ET.NoDoc
+        | ET.Prose(_)
+        | ET.Markdown(_)
+        | ET.DrvSyntax(_) => false
+        };
+      Alcotest.check(Alcotest.bool, "documented", true, documented);
+    },
+  );
+
 let tests = (
   "ExplainThis",
   [
@@ -846,6 +873,7 @@ let tests = (
     ),
     coverage_case,
     pairing_case,
+    evaluated_term_case,
     ...List.map(~f=golden_case, corpus),
   ],
 );

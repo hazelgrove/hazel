@@ -778,7 +778,7 @@ let decide =
     (
       ~docs: ExplainThisModel.t,
       ~indicated: option(Id.t),
-      info: option(Statics.Info.t),
+      info: option(TermInfo.t),
     )
     : decision => {
   let get_specificity_level = group_id =>
@@ -848,39 +848,9 @@ let decide =
     };
   };
 
-  switch (info) {
-  | Some(InfoMod({cls, _})) =>
-    switch (cls) {
-    | Mod(ModLet) => message_single(ModLetDecl.single)
-    | Mod(ModType) => message_single(ModTypeDecl.single)
-    | Mod(ModuleMod) => message_single(ModuleKeywordDecl.single)
-    | _ => Prose("Module item")
-    }
-  | Some(InfoSig({cls, _})) =>
-    switch (cls) {
-    | Sig(SigLet) => message_single(SigLetDecl.single)
-    | Sig(SigType) => message_single(SigTypeDecl.single)
-    | _ => Prose("Signature item")
-    }
-  | Some(InfoMPat(_)) => Prose("Module name")
-  | Some(InfoLabel({user_term, cls, _})) =>
-    switch (SyntaxTerm.Label.inject(user_term).term) {
-    | Label(name) =>
-      get_message(LabelTerm.labels(LabelName.to_string(name)))
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | ExplicitNonlabel => Prose(Cls.show(cls))
-    }
-  | Some(InfoExp({cls: Mod(ModLet), _})) =>
-    message_single(ModLetDecl.single)
-  | Some(InfoExp({cls: Mod(ModType), _})) =>
-    message_single(ModTypeDecl.single)
-  | Some(InfoExp({cls: Mod(ModuleMod), _})) =>
-    message_single(ModuleKeywordDecl.single)
-  | Some(InfoExp({cls: Mod(_), _})) => Prose("Module item")
-  | Some(InfoExp({user_term, _})) =>
-    let term = SyntaxTerm.Exp.inject(user_term);
+  /* An expression or pattern is explained by its form: a written one
+     injected, an evaluated one as it is */
+  let explain_exp = (term: Exp.t): decision => {
     let rec get_message_exp = (term): decision =>
       switch ((term: Exp.term)) {
       | DrvQuote(_) =>
@@ -1512,8 +1482,8 @@ let decide =
       | Projector(_, e) => get_message_exp(e.term)
       };
     get_message_exp(term.term);
-  | Some(InfoPat({user_term, _})) =>
-    let term = SyntaxTerm.Pat.inject(user_term);
+  };
+  let explain_pat = (term: Pat.t): decision => {
     switch (bypass_parens_pat(term).term) {
     | EmptyHole => get_message(HolePat.empty_hole)
     | MultiHole(_) => get_message(HolePat.multi_hole)
@@ -1615,167 +1585,212 @@ let decide =
       // Shouldn't be hit?
       NoDoc
     };
-  | Some(InfoTyp({user_term, _} as typ_info)) =>
-    let term = SyntaxTerm.Typ.inject(user_term);
-    let typ = bypass_parens_typ(term);
-    switch (typ.term) {
-    | _ when Ty.is_void(Typ.compute(typ_info.ctx, typ)) =>
-      get_message(TerminalTyp.void)
-    | Unknown(SynSwitch)
-    | Unknown(Internal)
-    | Unknown(Hole(EmptyHole)) => get_message(HoleTyp.empty_hole)
-    | Unknown(Hole(MultiHole(_))) => get_message(HoleTyp.multi_hole)
-    | Atom(Int) => get_message(TerminalTyp.int)
-    | Atom(SInt) => get_message(TerminalTyp.sint)
-    | Atom(Float) => get_message(TerminalTyp.float)
-    | Atom(Bool) => get_message(TerminalTyp.bool)
-    | Atom(String) => get_message(TerminalTyp.str)
-    | Atom(Nat) => get_message(TerminalTyp.nat)
-    | List(elem) =>
-      let elem_id = IdTagged.rep_id(elem);
-      get_message(ListTyp.list(~elem_id));
-    | Poly(tpat, typ) =>
-      let tpat_id = IdTagged.rep_id(tpat);
-      let tbody_id = IdTagged.rep_id(typ);
-      get_message(PolyTyp.poly(~tpat_id, ~tbody_id));
-    | Rec(tpat, typ) =>
-      let tpat_id = IdTagged.rep_id(tpat);
-      let tbody_id = IdTagged.rep_id(typ);
-      get_message(RecTyp.rec_(~tpat_id, ~tbody_id));
-    | ProofOf(exp) =>
-      let body_id = IdTagged.rep_id(exp);
-      get_message(ProofOfTyp.proof_of(~body_id));
-    | Arrow(arg, result) =>
-      let arg_id = IdTagged.rep_id(arg);
-      let result_id = IdTagged.rep_id(result);
-      let basic = doc =>
-        get_message(
-          ~explanation=ArrowTyp.arrow_typ_explanation(~arg_id, ~result_id),
-          doc,
-        );
-      switch (result.term) {
-      | Arrow(arg2, result2) =>
-        let arg2_id = IdTagged.rep_id(arg2);
-        let result2_id = IdTagged.rep_id(result2);
-        leveled(
-          ~fallback=basic,
-          ArrowTyp.arrow3(
-            ~arg1_id=arg_id,
-            ~arg2_id,
-            ~result_id=result2_id,
-            ~arg_id,
-            ~arrow_result_id=result_id,
-          ),
-        );
-      | _ => basic(ArrowTyp.arrow(~arg_id, ~result_id))
-      };
-    | Label(name) =>
-      get_message(LabelTerm.labels(LabelName.to_string(name)))
-    | Prod(entries) =>
-      switch (indicated_labeled_entry(~indicated, entries)) {
-      /* the cursor is on this labeled entry's `=` */
-      | Some((l, t)) =>
-        get_message(
-          TupLabelTyp.labeled_typs(
-            ~label_id=IdTagged.rep_id(l),
-            ~typ_id=IdTagged.rep_id(t),
-          ),
-        )
-      | None =>
-        let elements = List.map(~f=TupleEntry.value, entries);
-        let n = List.length(elements);
-        let basic = group =>
-          get_message(
-            ~explanation=TupleTyp.tuple_typ_explanation(~n),
-            group,
-          );
-        switch (n) {
-        /* `tuple0` has a single form, so the selected form is always
-           `tuple0_typ` — there is no other level to fall back to. */
-        | 0 => get_message(TupleTyp.tuple0)
-        | 2 =>
-          let elem1_id = nth_rep_id(elements, 0);
-          let elem2_id = nth_rep_id(elements, 1);
-          leveled(
-            ~fallback=basic,
-            TupleTyp.tuple2(~elem1_id, ~elem2_id, ~n),
-          );
-        | 3 =>
-          let elem1_id = nth_rep_id(elements, 0);
-          let elem2_id = nth_rep_id(elements, 1);
-          let elem3_id = nth_rep_id(elements, 2);
-          leveled(
-            ~fallback=basic,
-            TupleTyp.tuple3(~elem1_id, ~elem2_id, ~elem3_id, ~n),
-          );
-        | _ => basic(TupleTyp.tuple(~n))
-        };
+  };
+
+  let decide_written = (info: option(Statics.Info.t)): decision =>
+    switch (info) {
+    | Some(InfoMod({cls, _})) =>
+      switch (cls) {
+      | Mod(ModLet) => message_single(ModLetDecl.single)
+      | Mod(ModType) => message_single(ModTypeDecl.single)
+      | Mod(ModuleMod) => message_single(ModuleKeywordDecl.single)
+      | _ => Prose("Module item")
       }
-    | Var(c) when Info.typ_is_constructor_expected(typ_info) =>
-      get_message(
-        SumTyp.sum_typ_nullary_constructor_defs(TypVar.to_string(c)),
-      )
-    | Var(v) => get_message(TerminalTyp.var(TypVar.to_string(v)))
-    | Sum(_) => get_message(SumTyp.labelled_sum_typs)
-    | Unknown(Hole(Invalid(_))) => Prose("Not a type or type operator")
-    | ProdProjection(_) => get_message(DotTyp.dot)
-    | ProdExtension(_)
-    | Parens(_)
-    | Sig(_) => message_single(SigTyp.single)
-    | Projector(_) => NoDoc
-    | DrvQuoteTy(Jdmt) =>
-      Prose(
-        "`DrvJdmt` is the type of derivation-mode judgements. Quote a judgement with `of_jdmt` to embed it as an expression.",
-      )
-    | DrvQuoteTy(Ctx) =>
-      Prose(
-        "`DrvCtx` is the type of derivation-mode typing contexts, mapping ALFA variables to ALFA types. Quote a context with `of_ctx`.",
-      )
-    | DrvQuoteTy(Prop) =>
-      Prose(
-        "`DrvProp` is the type of derivation-mode propositions (e.g., equalities between ALFA terms or types). Quote a proposition with `of_prop`.",
-      )
-    | DrvQuoteTy(Exp) =>
-      Prose(
-        "`ALFAExp` is the type of ALFA expressions: terms in the object language of the derivation. Quote an ALFA expression with `of_alfa_exp`.",
-      )
-    | DrvQuoteTy(Pat) =>
-      Prose(
-        "`DrvPat` is the type of ALFA patterns, used in binding positions within ALFA expressions.",
-      )
-    | DrvQuoteTy(Typ) =>
-      Prose(
-        "`ALFATyp` is the type of ALFA types: the types of the object language of the derivation. Quote an ALFA type with `of_alfa_typ`.",
-      )
-    | DrvQuoteTy(TPat) =>
-      Prose(
-        "`DrvTPat` is the type of ALFA type patterns, used in binding positions within ALFA type abstractions.",
-      )
-    };
-  | Some(InfoTPat(info)) =>
-    switch (SyntaxTerm.TPat.inject(info.user_term).term) {
-    | Invalid(_) => Prose("Type names must begin with a capital letter")
-    | EmptyHole => get_message(HoleTPat.empty_hole_tpats)
-    | MultiHole(_) => get_message(HoleTPat.multi_hole_tpats)
-    | Var(v) => get_message(VarTPat.var_typ_pats(TypVar.to_string(v)))
-    }
-  | Some(InfoDrv({term, _})) =>
-    let (syntax, msg) =
-      switch (term) {
-      | Exp(exp) => DrvDoc.exp_form(exp)
-      | Typ(typ) => DrvDoc.typ_form(typ)
-      | Pat(pat) => DrvDoc.pat_form(pat)
-      | TPat(tpat) => DrvDoc.tpat_form(tpat)
+    | Some(InfoSig({cls, _})) =>
+      switch (cls) {
+      | Sig(SigLet) => message_single(SigLetDecl.single)
+      | Sig(SigType) => message_single(SigTypeDecl.single)
+      | _ => Prose("Signature item")
+      }
+    | Some(InfoMPat(_)) => Prose("Module name")
+    | Some(InfoLabel({user_term, cls, _})) =>
+      switch (SyntaxTerm.Label.inject(user_term).term) {
+      | Label(name) =>
+        get_message(LabelTerm.labels(LabelName.to_string(name)))
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | ExplicitNonlabel => Prose(Cls.show(cls))
+      }
+    | Some(InfoExp({cls: Mod(ModLet), _})) =>
+      message_single(ModLetDecl.single)
+    | Some(InfoExp({cls: Mod(ModType), _})) =>
+      message_single(ModTypeDecl.single)
+    | Some(InfoExp({cls: Mod(ModuleMod), _})) =>
+      message_single(ModuleKeywordDecl.single)
+    | Some(InfoExp({cls: Mod(_), _})) => Prose("Module item")
+    | Some(InfoExp({user_term, _})) =>
+      explain_exp(SyntaxTerm.Exp.inject(user_term))
+    | Some(InfoPat({user_term, _})) =>
+      explain_pat(SyntaxTerm.Pat.inject(user_term))
+    | Some(InfoTyp({user_term, _} as typ_info)) =>
+      let term = SyntaxTerm.Typ.inject(user_term);
+      let typ = bypass_parens_typ(term);
+      switch (typ.term) {
+      | _ when Ty.is_void(Typ.compute(typ_info.ctx, typ)) =>
+        get_message(TerminalTyp.void)
+      | Unknown(SynSwitch)
+      | Unknown(Internal)
+      | Unknown(Hole(EmptyHole)) => get_message(HoleTyp.empty_hole)
+      | Unknown(Hole(MultiHole(_))) => get_message(HoleTyp.multi_hole)
+      | Atom(Int) => get_message(TerminalTyp.int)
+      | Atom(SInt) => get_message(TerminalTyp.sint)
+      | Atom(Float) => get_message(TerminalTyp.float)
+      | Atom(Bool) => get_message(TerminalTyp.bool)
+      | Atom(String) => get_message(TerminalTyp.str)
+      | Atom(Nat) => get_message(TerminalTyp.nat)
+      | List(elem) =>
+        let elem_id = IdTagged.rep_id(elem);
+        get_message(ListTyp.list(~elem_id));
+      | Poly(tpat, typ) =>
+        let tpat_id = IdTagged.rep_id(tpat);
+        let tbody_id = IdTagged.rep_id(typ);
+        get_message(PolyTyp.poly(~tpat_id, ~tbody_id));
+      | Rec(tpat, typ) =>
+        let tpat_id = IdTagged.rep_id(tpat);
+        let tbody_id = IdTagged.rep_id(typ);
+        get_message(RecTyp.rec_(~tpat_id, ~tbody_id));
+      | ProofOf(exp) =>
+        let body_id = IdTagged.rep_id(exp);
+        get_message(ProofOfTyp.proof_of(~body_id));
+      | Arrow(arg, result) =>
+        let arg_id = IdTagged.rep_id(arg);
+        let result_id = IdTagged.rep_id(result);
+        let basic = doc =>
+          get_message(
+            ~explanation=ArrowTyp.arrow_typ_explanation(~arg_id, ~result_id),
+            doc,
+          );
+        switch (result.term) {
+        | Arrow(arg2, result2) =>
+          let arg2_id = IdTagged.rep_id(arg2);
+          let result2_id = IdTagged.rep_id(result2);
+          leveled(
+            ~fallback=basic,
+            ArrowTyp.arrow3(
+              ~arg1_id=arg_id,
+              ~arg2_id,
+              ~result_id=result2_id,
+              ~arg_id,
+              ~arrow_result_id=result_id,
+            ),
+          );
+        | _ => basic(ArrowTyp.arrow(~arg_id, ~result_id))
+        };
+      | Label(name) =>
+        get_message(LabelTerm.labels(LabelName.to_string(name)))
+      | Prod(entries) =>
+        switch (indicated_labeled_entry(~indicated, entries)) {
+        /* the cursor is on this labeled entry's `=` */
+        | Some((l, t)) =>
+          get_message(
+            TupLabelTyp.labeled_typs(
+              ~label_id=IdTagged.rep_id(l),
+              ~typ_id=IdTagged.rep_id(t),
+            ),
+          )
+        | None =>
+          let elements = List.map(~f=TupleEntry.value, entries);
+          let n = List.length(elements);
+          let basic = group =>
+            get_message(
+              ~explanation=TupleTyp.tuple_typ_explanation(~n),
+              group,
+            );
+          switch (n) {
+          /* `tuple0` has a single form, so the selected form is always
+             `tuple0_typ` — there is no other level to fall back to. */
+          | 0 => get_message(TupleTyp.tuple0)
+          | 2 =>
+            let elem1_id = nth_rep_id(elements, 0);
+            let elem2_id = nth_rep_id(elements, 1);
+            leveled(
+              ~fallback=basic,
+              TupleTyp.tuple2(~elem1_id, ~elem2_id, ~n),
+            );
+          | 3 =>
+            let elem1_id = nth_rep_id(elements, 0);
+            let elem2_id = nth_rep_id(elements, 1);
+            let elem3_id = nth_rep_id(elements, 2);
+            leveled(
+              ~fallback=basic,
+              TupleTyp.tuple3(~elem1_id, ~elem2_id, ~elem3_id, ~n),
+            );
+          | _ => basic(TupleTyp.tuple(~n))
+          };
+        }
+      | Var(c) when Info.typ_is_constructor_expected(typ_info) =>
+        get_message(
+          SumTyp.sum_typ_nullary_constructor_defs(TypVar.to_string(c)),
+        )
+      | Var(v) => get_message(TerminalTyp.var(TypVar.to_string(v)))
+      | Sum(_) => get_message(SumTyp.labelled_sum_typs)
+      | Unknown(Hole(Invalid(_))) => Prose("Not a type or type operator")
+      | ProdProjection(_) => get_message(DotTyp.dot)
+      | ProdExtension(_)
+      | Parens(_)
+      | Sig(_) => message_single(SigTyp.single)
+      | Projector(_) => NoDoc
+      | DrvQuoteTy(Jdmt) =>
+        Prose(
+          "`DrvJdmt` is the type of derivation-mode judgements. Quote a judgement with `of_jdmt` to embed it as an expression.",
+        )
+      | DrvQuoteTy(Ctx) =>
+        Prose(
+          "`DrvCtx` is the type of derivation-mode typing contexts, mapping ALFA variables to ALFA types. Quote a context with `of_ctx`.",
+        )
+      | DrvQuoteTy(Prop) =>
+        Prose(
+          "`DrvProp` is the type of derivation-mode propositions (e.g., equalities between ALFA terms or types). Quote a proposition with `of_prop`.",
+        )
+      | DrvQuoteTy(Exp) =>
+        Prose(
+          "`ALFAExp` is the type of ALFA expressions: terms in the object language of the derivation. Quote an ALFA expression with `of_alfa_exp`.",
+        )
+      | DrvQuoteTy(Pat) =>
+        Prose(
+          "`DrvPat` is the type of ALFA patterns, used in binding positions within ALFA expressions.",
+        )
+      | DrvQuoteTy(Typ) =>
+        Prose(
+          "`ALFATyp` is the type of ALFA types: the types of the object language of the derivation. Quote an ALFA type with `of_alfa_typ`.",
+        )
+      | DrvQuoteTy(TPat) =>
+        Prose(
+          "`DrvTPat` is the type of ALFA type patterns, used in binding positions within ALFA type abstractions.",
+        )
       };
-    DrvSyntax(syntax, msg);
-  | Some(Secondary(s)) =>
-    switch (s.cls) {
-    | Secondary(Whitespace) => Prose("A semantic void, pervading but inert")
-    | Secondary(Comment) =>
-      Prose("Comments are ignored by systems but treasured by readers")
-    | _ => Prose("No documentation available")
-    }
-  | None => NoDoc
+    | Some(InfoTPat(info)) =>
+      switch (SyntaxTerm.TPat.inject(info.user_term).term) {
+      | Invalid(_) => Prose("Type names must begin with a capital letter")
+      | EmptyHole => get_message(HoleTPat.empty_hole_tpats)
+      | MultiHole(_) => get_message(HoleTPat.multi_hole_tpats)
+      | Var(v) => get_message(VarTPat.var_typ_pats(TypVar.to_string(v)))
+      }
+    | Some(InfoDrv({term, _})) =>
+      let (syntax, msg) =
+        switch (term) {
+        | Exp(exp) => DrvDoc.exp_form(exp)
+        | Typ(typ) => DrvDoc.typ_form(typ)
+        | Pat(pat) => DrvDoc.pat_form(pat)
+        | TPat(tpat) => DrvDoc.tpat_form(tpat)
+        };
+      DrvSyntax(syntax, msg);
+    | Some(Secondary(s)) =>
+      switch (s.cls) {
+      | Secondary(Whitespace) =>
+        Prose("A semantic void, pervading but inert")
+      | Secondary(Comment) =>
+        Prose("Comments are ignored by systems but treasured by readers")
+      | _ => Prose("No documentation available")
+      }
+    | None => NoDoc
+    };
+  switch (info) {
+  | Some(Internal({term: Exp(d), _})) => explain_exp(d)
+  | Some(Internal({term: Pat(p), _})) => explain_pat(p)
+  | Some(Written(info)) => decide_written(Some(info))
+  | None => decide_written(None)
   };
 };
 
@@ -1784,7 +1799,7 @@ let view_doc =
       ~globals: Globals.t,
       ~inject,
       ~docs: ExplainThisModel.t,
-      ~info: option(Statics.Info.t),
+      ~info: option(TermInfo.t),
       decision: decision,
     )
     : (list(Node.t), (list(Node.t), ColorSteps.t), list(Node.t)) =>
@@ -1811,7 +1826,9 @@ let view_doc =
     let root =
       switch (info) {
       | None => Sort.Any
-      | Some(ci) => Info.sort_of(ci)
+      | Some(Written(ci)) => Info.sort_of(ci)
+      | Some(Internal({term: Exp(_), _})) => Sort.Exp
+      | Some(Internal({term: Pat(_), _})) => Sort.Pat
       };
     let highlights =
       colorings
@@ -1900,7 +1917,7 @@ let get_color_map =
   );
 
 type info = {
-  cursor: option(Statics.Info.t),
+  cursor: option(TermInfo.t),
   /* The indicated tile, which picks a labeled entry out of its tuple */
   indicated: option(Id.t),
   deduction: info_deduction,
@@ -1914,7 +1931,14 @@ let view =
       info: info,
     ) => {
   // This gets the info from the infomap before singleton autolabelling
-  let info_cursor = Option.map(~f=Info.pre_labeled_info, info.cursor);
+  let info_cursor =
+    Option.map(
+      info.cursor,
+      ~f=
+        fun
+        | TermInfo.Written(ci) => TermInfo.Written(Info.pre_labeled_info(ci))
+        | Internal(_) as internal => internal,
+    );
   let (syn_form, (explanation, _), example) =
     view_doc(
       ~globals,
@@ -1970,7 +1994,11 @@ let view =
         ~title=
           switch (info_cursor) {
           | None => "Whitespace or Comment"
-          | Some(info) => Info.cls_label(info)
+          | Some(Written(info)) => Info.cls_label(info)
+          | Some(Internal({term: Exp(d), _})) =>
+            Exp.show_cls(Exp.cls_of_term(d.term))
+          | Some(Internal({term: Pat(p), _})) =>
+            Pat.show_cls(Pat.cls_of_term(p.term))
           },
         syn_form @ explanation,
       ),

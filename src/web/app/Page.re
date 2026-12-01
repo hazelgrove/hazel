@@ -537,7 +537,7 @@ module Update = {
               ~globals=model.globals,
               ~explainThisModel=model.explain_this,
               ~indicated=Cursor.indicated_id(cursor_info),
-              Cursor.written_info(cursor_info),
+              cursor_info.info,
             )
           }
         );
