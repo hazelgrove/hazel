@@ -628,11 +628,10 @@ let equality =
     | (ExplicitNonlabel, ExplicitNonlabel) => Some(Alphas.empty)
     | (ExplicitNonlabel, _) => None
     | (Ap(p1, p2), Ap(p3, p4)) =>
-      open OptUtil.Syntax;
-      let* alphas1 = pat'(p1, p3);
-      let* alphas2 = pat'(p2, p4);
-      /* Arg binders shadow head binders, so `x(x)` ≈ `x(x')` in the body. */
-      Some(Alphas.combine(alphas2, alphas1));
+      /* The head names a constructor and binds nothing (Pat.bindings), so
+         two heads are equal by name; only the argument's binders may be
+         renamed. */
+      pat_names_equal(alphas_exp, alphas_typ, p1, p3) ? pat'(p2, p4) : None
     | (Ap(_, _), _) => None
     };
   }
