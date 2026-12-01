@@ -19,7 +19,7 @@ let family_testable: testable(Form.family) =
 
 /* All sorts, including Drv sorts. (Sort.all omits Mod/Sig/MPat.) */
 let all_sorts: list(Sort.t) =
-  [Sort.Any, Pat, Typ, TPat, Rul, Exp, Mod, Sig, MPat]
+  [Sort.Any, Pat, Typ, TPat, Rul, Exp, Mod, Sig, MPat, Label]
   @ List.map(~f=s => Sort.Drv(s), Language.DrvSort.all);
 
 let all_labels: list(FormLabel.t) =
