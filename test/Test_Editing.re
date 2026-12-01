@@ -3436,6 +3436,49 @@ let label_sort_tests = {
         mk("x =¦ 1") @ [Destruct(Local(Left, ByChar))],
       )
     ),
+    test_case("A form left of a lone = keeps its own sort", `Quick, () =>
+      [
+        ("fun x -> a = x", ["fun", "->"]),
+        ("typfun a -> x = 1", ["typfun", "->"]),
+      ]
+      |> List.iter(~f=((text, label)) => {
+           let z = mk(text ++ "¦") |> perform(Zipper.init());
+           let syntax = CachedSyntax.init(z);
+           switch (find_tiles_by_label(label, Zipper.zip(z))) {
+           | [] => fail("no " ++ String.concat(label) ++ " tile in " ++ text)
+           | tiles =>
+             List.iter(tiles, ~f=(t: Tile.t) =>
+               switch (Id.Map.find_opt(t.id, syntax.terms)) {
+               | Some(Exp(_)) => ()
+               | Some(any) =>
+                 fail(text ++ ": term is " ++ Language.Any.show(any))
+               | None => fail(text ++ ": no term")
+               }
+             )
+           };
+         })
+    ),
+    /* so the label's errors land on tiles, and on the same ids each parse */
+    test_case(
+      "A malformed label has the ids of the term it holds",
+      `Quick,
+      () => {
+        let z = mk("(x + y = 1)¦") |> perform(Zipper.init());
+        let plus_ids =
+          find_tiles_by_label(["+"], Zipper.zip(z))
+          |> List.map(~f=(t: Tile.t) => t.id);
+        switch (MakeTerm.from_zip_for_sem(z, ~root=Exp).term.term) {
+        | Parens({term: Tuple([{term: TupLabel(label, _), _}]), _}) =>
+          check(
+            list(testable(Fmt.of_to_string(Id.to_string), Id.equal)),
+            "label ids",
+            plus_ids,
+            Language.IdTagged.ids(label),
+          )
+        | _ => fail("not a parenthesized labeled tuple")
+        };
+      },
+    ),
   ];
 };
 

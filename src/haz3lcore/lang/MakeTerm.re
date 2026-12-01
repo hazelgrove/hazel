@@ -566,7 +566,8 @@ let rec go_s = (s: Sort.t, skel: Skel.t, seg: Segment.t): Any.t =>
   | Mod => Mod(mod_(unsorted(Mod, skel, seg))) /* Phase 1.2: proper module parsing */
   | Sig => Sig(sig_(unsorted(Sig, skel, seg)))
   | MPat => MPat(mpat(unsorted(MPat, skel, seg)))
-  | Label => Label(label(unsorted(Label, skel, seg)))
+  | Label =>
+    Label(label(Segment.sort_of(skel, seg), unsorted(Label, skel, seg)))
   | Any =>
     let sort = Segment.sort_of(skel, seg);
     if (sort == Any) {
@@ -1703,12 +1704,16 @@ and mpat_term: unsorted => TermBase.MPat.term = {
   | (Pre(_) | Post(_) | Bin(_)) as tm => ret(hole(tm));
 }
 
-and label = unsorted =>
-  switch (non_label(unsorted)) {
+/* `root` is the sort of the unsorted's own root tile */
+and label = (root: Sort.t, unsorted) =>
+  switch (non_label(root, unsorted)) {
   | Some(any) =>
     /* The tiles belong to the term they form, which prints them back; the
-       label around it is not in the syntax */
-    IdTagged.fresh(Grammar.MultiHole([any]): TermBase.Label.term)
+       label around it shares that term's ids and is not in the syntax */
+    IdTagged.mk_internal(
+      Any.ids(any),
+      Grammar.MultiHole([any]): TermBase.Label.term,
+    )
   | None =>
     let term = label_term(unsorted);
     let lexeme = take_lexeme();
@@ -1716,22 +1721,26 @@ and label = unsorted =>
     return(l => Label(l), ~lexeme, ids, term);
   }
 /* Something other than a single token in label position, such as `x + y`
-   or `[x]` left of a lone `=`, as the term of its kids' sort */
-and non_label = (unsorted): option(Any.t) =>
+   or `[x]` left of a lone `=`, as the term of its root tile's sort */
+and non_label = (root: Sort.t, unsorted): option(Any.t) =>
   switch (unsorted) {
   | Op(([(_, (F(Tok(_)), []))], [])) => None
   | _ =>
-    switch (kids_of_unsorted(unsorted)) {
-    | [Exp(_), ..._] => Some(Exp(exp(unsorted)))
-    | [Pat(_), ..._] => Some(Pat(pat(unsorted)))
-    | [Typ(_), ..._] => Some(Typ(typ(unsorted)))
-    | []
-    | [
-        TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | MPat(_) | Label(_) |
-        Any(_),
-        ..._,
-      ] =>
-      None
+    switch (root) {
+    | Exp => Some(Exp(exp(unsorted)))
+    | Pat => Some(Pat(pat(unsorted)))
+    | Typ => Some(Typ(typ(unsorted)))
+    | TPat => Some(TPat(tpat(unsorted)))
+    | Rul => Some(Rul(rul(unsorted)))
+    | Mod => Some(Mod(mod_(unsorted)))
+    | Sig => Some(Sig(sig_(unsorted)))
+    | MPat => Some(MPat(mpat(unsorted)))
+    | Drv(Jdmt | Ctx | Prop | Exp) => Some(Drv(Exp(drv_exp(unsorted))))
+    | Drv(Pat) => Some(Drv(Pat(drv_pat(unsorted))))
+    | Drv(Typ) => Some(Drv(Typ(drv_typ(unsorted))))
+    | Drv(TPat) => Some(Drv(TPat(drv_tpat(unsorted))))
+    | Label
+    | Any => None
     }
   }
 and label_term: unsorted => TermBase.Label.term = {
@@ -2006,7 +2015,7 @@ let for_projection =
         | Mod => Some(Mod(mod_(unsorted)))
         | Sig => Some(Sig(sig_(unsorted)))
         | MPat => Some(MPat(mpat(unsorted)))
-        | Label => Some(Label(label(unsorted)))
+        | Label => Some(Label(label(sort, unsorted)))
         /* Default unresolved sort to Exp, matching go_s above.
          * Reject bare Tuple(_) for the same reason as the Exp
          * branch: at top level it isn't well-structured in
