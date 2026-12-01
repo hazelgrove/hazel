@@ -9,17 +9,22 @@ open Language;
 
 let max_column_length = 12;
 
+let cell_view = (view_seg, seg) =>
+  Node.div(~attrs=[Attr.classes(["value"])], [view_seg(Sort.Exp, seg)]);
+
 let value_view = (utility: utility, view_seg, exp) => {
   let (seg, _length) =
     ProbeUtil.abbreviated_seg_of(utility, max_column_length, exp);
-
-  Node.div(~attrs=[Attr.classes(["value"])], [view_seg(Sort.Exp, seg)]);
+  cell_view(view_seg, seg);
 };
 
 /* --- Table Assembly --- */
 
 let row_cells = (utility: utility, view_seg, row: list(Exp.t)): list(Node.t) =>
   List.map(~f=e => Node.td([value_view(utility, view_seg, e)]), row);
+
+let printed_row_cells = (view_seg, row: list(Segment.t)): list(Node.t) =>
+  List.map(~f=seg => Node.td([cell_view(view_seg, seg)]), row);
 
 let table_view =
     (~header_cells: list(Node.t), ~rows: list(list(Node.t))): Node.t =>

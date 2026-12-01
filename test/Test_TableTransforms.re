@@ -671,6 +671,29 @@ let table_proj_error_tests = {
         );
       },
     ),
+    test_case(
+      "TableProj.error: None for a written table with no elaboration",
+      `Quick,
+      () => {
+        let syntax =
+          Parser.to_segment("[(x=1), (x=2)]", ~root=Sort.Exp)
+          |> Option.value_exn;
+        check(
+          bool,
+          "no error",
+          true,
+          Option.is_none(
+            TableProj.M.error(
+              model,
+              {
+                ...mk_info(None),
+                syntax,
+              },
+            ),
+          ),
+        );
+      },
+    ),
   ];
 };
 

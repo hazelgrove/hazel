@@ -10,24 +10,55 @@ let error_message = "Elaborated syntax is not a table: list of labeled tuples wi
 let labeled = ((headers, rows)) =>
   OptUtil.traverse(Fn.id, headers) |> Option.map(~f=hs => (hs, rows));
 
-/* The table is rendered from the internal term at it: the elaborated one in
-   an editor of written code, the evaluated one in a result */
-let get =
-    (info: info): option((list(LabeledTuple.label), list(list(Exp.t)))) => {
+/* A table's cells, printed, with their widths */
+type cells = list(list((Segment.t, int)));
+
+/* The table is drawn from the internal term at it: the elaborated one in an
+   editor of written code, the evaluated one in a result. Without either, as
+   when statics is off, it is drawn from what is written. */
+let get = (info: info): option((list(LabeledTuple.label), cells)) => {
   let internal =
     switch (info.elaborated, info.term_info) {
     | (Some(elab_exp), _) => Some(elab_exp)
     | (None, Some(Internal({term: Exp(d), _}))) => Some(d)
     | (None, Some(Internal({term: Pat(_), _}) | Written(_)) | None) => None
     };
-  Option.bind(internal, ~f=exp => Option.bind(parse_table(exp), ~f=labeled));
+  switch (internal, info.utility.seg_to_term(info.syntax)) {
+  | (Some(exp), _) =>
+    Option.bind(parse_table(exp), ~f=labeled)
+    |> Option.map(~f=((headers, rows)) =>
+         (
+           headers,
+           List.map(
+             rows,
+             ~f=
+               List.map(
+                 ~f=
+                   ProbeUtil.abbreviated_seg_of(
+                     info.utility,
+                     max_column_length,
+                   ),
+               ),
+           ),
+         )
+       )
+  | (None, Some(Exp(exp))) =>
+    let printed = e => {
+      let seg = info.utility.written_to_seg(~inline=true, Exp(e));
+      (seg, ProbeUtil.len_seg(info.utility, seg));
+    };
+    Option.bind(Written.parse_table(exp), ~f=labeled)
+    |> Option.map(~f=((headers, rows)) =>
+         (headers, List.map(rows, ~f=List.map(~f=printed)))
+       );
+  | (None, Some(_) | None) => None
+  };
 };
 
 let table =
     (
-      info,
       ~parent as _: external_action => Ui_effect.t(unit),
-      (headers, rows): (list(LabeledTuple.label), list(list(Exp.t))),
+      (headers, rows): (list(LabeledTuple.label), cells),
       ~view_seg: (Sort.t, Segment.t) => Node.t,
     ) =>
   table_view(
@@ -47,7 +78,10 @@ let table =
             ]),
         headers,
       ),
-    ~rows=List.map(~f=row_cells(info.utility, view_seg), rows),
+    ~rows=
+      List.map(rows, ~f=row =>
+        printed_row_cells(view_seg, List.map(~f=fst, row))
+      ),
   );
 
 module M: Projector = {
@@ -104,12 +138,7 @@ module M: Projector = {
       let widest_row_chars =
         rows
         |> List.map(~f=row =>
-             row
-             |> List.map(~f=e =>
-                  Abbreviate.abbreviate_exp(~available=max_column_length, e)
-                  |> snd
-                )
-             |> List.fold_left(~f=(+), ~init=0, _)
+             row |> List.map(~f=snd) |> List.fold_left(~f=(+), ~init=0, _)
            )
         |> List.fold_left(~f=max, ~init=0, _);
       let content_chars = max(header_row_chars, widest_row_chars);
@@ -153,7 +182,7 @@ module M: Projector = {
       View.mk(
         Node.div(
           ~attrs=[Attr.classes(["table-inner"])],
-          [table(info, ~view_seg, ~parent, data)],
+          [table(~view_seg, ~parent, data)],
         ),
       )
     };

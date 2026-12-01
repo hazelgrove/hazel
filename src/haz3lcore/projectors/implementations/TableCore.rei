@@ -11,6 +11,9 @@ let value_view: (utility, (Sort.t, Segment.t) => Node.t, Exp.t) => Node.t;
 
 let row_cells:
   (utility, (Sort.t, Segment.t) => Node.t, list(Exp.t)) => list(Node.t);
+/* A row whose cells are printed already */
+let printed_row_cells:
+  ((Sort.t, Segment.t) => Node.t, list(Segment.t)) => list(Node.t);
 let table_view:
   (~header_cells: list(Node.t), ~rows: list(list(Node.t))) => Node.t;
 
