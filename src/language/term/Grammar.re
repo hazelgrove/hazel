@@ -52,6 +52,11 @@ and exp_term('a) =
   | Var(Var.t)
   | Let(pat_t('a), exp_t('a), exp_t('a))
   | Theorem(pat_t('a), exp_t('a), proof_t('a), exp_t('a))
+  /* `explore <exp> end`: a stepper on <exp> with no target, whose steps
+   * are written as `explore <exp> proof <steps> end`. Without the
+   * `proof` the steps are an empty hole, whose id `Explore.proof_id`
+   * derives from the explore's. Evaluates to `()`. */
+  | Explore(exp_t('a), proof_t('a))
   | Forall(pat_t('a), exp_t('a))
   | FixF(pat_t('a), exp_t('a), option(Environment.t(exp_t('a))))
   | TyAlias(tpat_t('a), typ_t('a), exp_t('a))
@@ -319,6 +324,8 @@ let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
             map_proof_annotation(f, pf),
             map_exp_annotation(f, e2),
           )
+        | Explore(e, pf) =>
+          Explore(map_exp_annotation(f, e), map_proof_annotation(f, pf))
         | Forall(p, e) =>
           Forall(map_pat_annotation(f, p), map_exp_annotation(f, e))
         | FixF(p, e, _) =>
@@ -870,6 +877,10 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
     };
     let theorem = (~ann=?, p, e1, pf, e2): exp_t(DefaultAnnotation.t) => {
       term: Theorem(p, e1, pf, e2),
+      annotation: default_annotation(ann),
+    };
+    let explore = (~ann=?, e, pf): exp_t(DefaultAnnotation.t) => {
+      term: Explore(e, pf),
       annotation: default_annotation(ann),
     };
     let forall = (~ann=?, p, e): exp_t(DefaultAnnotation.t) => {

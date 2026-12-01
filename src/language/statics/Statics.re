@@ -322,6 +322,33 @@ and uexp_to_info_map =
   };
   let go_pat =
     upat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, ~probe_ids);
+  /* The proof's free variables: the uses of variables bound outside
+     it, by the binder they have at the theorem or explore (`ctx`). A proof's
+     binders and the placeholders for the names of the facts it cites are
+     other binders. Evaluation reuses a node only if its free variables
+     are unchanged, and checking the proof reads these. */
+  let proof_co_ctx = (~ctx: Ctx.t, proof: Proof.t, m: Map.t): CoCtx.t => {
+    let uses = ref([]);
+    let _: Proof.t =
+      Proof.map_term(
+        ~f_exp=
+          (continue, e) => {
+            switch (e.term, Id.Map.find_opt(IdTagged.rep_id(e), m)) {
+            | (Var(x), Some(InfoExp(info))) =>
+              switch (Ctx.lookup_var(info.ctx, x), Ctx.lookup_var(ctx, x)) {
+              | (Some(at_use), Some(at_theorem))
+                  when phys_equal(at_use, at_theorem) =>
+                uses := [info.co_ctx, ...uses^]
+              | _ => ()
+              }
+            | _ => ()
+            };
+            continue(e);
+          },
+        proof,
+      );
+    CoCtx.union(uses^);
+  };
   /* A theorem's statement, a proposition, and its proof. The proof can't
      cite the theorem it proves, but sees the variables bound by the
      statement's outer `forall`s, so a proof of `forall x -> P` reasons
@@ -363,34 +390,60 @@ and uexp_to_info_map =
         proof,
         m,
       );
-    /* The proof's free variables: the uses of variables bound outside
-       it, by the binder they have at the theorem. A proof's binders and
-       the placeholders for the names of the facts it cites are other
-       binders. Evaluation reuses a node only if its free variables are
-       unchanged, and checking the proof reads these. */
-    let proof_co_ctx = {
-      let uses = ref([]);
-      let _: Proof.t =
-        Proof.map_term(
-          ~f_exp=
-            (continue, e) => {
-              switch (e.term, Id.Map.find_opt(IdTagged.rep_id(e), m)) {
-              | (Var(x), Some(InfoExp(info))) =>
-                switch (Ctx.lookup_var(info.ctx, x), Ctx.lookup_var(ctx, x)) {
-                | (Some(at_use), Some(at_theorem))
-                    when phys_equal(at_use, at_theorem) =>
-                  uses := [info.co_ctx, ...uses^]
-                | _ => ()
-                }
-              | _ => ()
-              };
-              continue(e);
+    (stmt_info, stmt_elab, proof_elab, proof_co_ctx(~ctx, proof, m), m);
+  };
+  /* An explore's expression, and its steps. The expression's free
+     variables are assumed, at the types its uses expect, so that it can
+     be explored symbolically; they are bound for it and its steps only. */
+  let explore_to_info_map = (e: Exp.t, proof: Proof.t, m: Map.t) => {
+    let (pre, _, _) =
+      go(~in_theorem=true, ~ana=Unknown(Internal) |> Typ.temp, e, m);
+    let explore_ctx =
+      List.fold_left(
+        ~f=
+          (explore_ctx, (name, entries: list(CoCtx.entry))) =>
+            switch (Ctx.lookup_var(explore_ctx, name), entries) {
+            | (Some(_), _)
+            | (_, []) => explore_ctx
+            | (None, [_, ..._]) =>
+              Ctx.extend(
+                explore_ctx,
+                VarEntry({
+                  name,
+                  id: Exp.rep_id(uexp),
+                  typ: CoCtx.meet(ctx, entries),
+                  custom_statics: None,
+                }),
+              )
             },
-          proof,
-        );
-      CoCtx.union(uses^);
-    };
-    (stmt_info, stmt_elab, proof_elab, proof_co_ctx, m);
+        ~init=ctx,
+        VarMap.to_list(pre.co_ctx),
+      );
+    let (e_info, e_elab, m) =
+      go(
+        ~ctx=explore_ctx,
+        ~in_theorem=true,
+        ~ana=Unknown(Internal) |> Typ.temp,
+        e,
+        m,
+      );
+    let (proof_elab, m) =
+      proof_to_info_map(
+        ~ctx=explore_ctx,
+        ~ancestors=ancestors_inclusive,
+        proof,
+        m,
+      );
+    (
+      e_info,
+      e_elab,
+      proof_elab,
+      CoCtx.union([
+        CoCtx.mk(ctx, explore_ctx, e_info.co_ctx),
+        proof_co_ctx(~ctx, proof, m),
+      ]),
+      m,
+    );
   };
   /* Analyze an expression in label position. Adds info for the label
      directly (like TupLabel does for its children) and returns
@@ -1615,6 +1668,16 @@ and uexp_to_info_map =
         ~elab_syn_ty=Prod([]) |> Typ.temp,
         ~marks=[],
         ~co_ctx=e.co_ctx,
+        ~probe_targets=e.probe_targets,
+        m,
+      );
+    | Explore(e, pf) =>
+      let (e, e_elab, pf_elab, co_ctx, m) = explore_to_info_map(e, pf, m);
+      add(
+        ~elab_term=Explore(e_elab, pf_elab) |> rewrap,
+        ~elab_syn_ty=Prod([]) |> Typ.temp,
+        ~marks=[],
+        ~co_ctx,
         ~probe_targets=e.probe_targets,
         m,
       );

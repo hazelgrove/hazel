@@ -392,8 +392,8 @@ let theorem_header = (theorem: Exp.t): Exp.t =>
   | _ => theorem
   };
 
-/* The ids of each theorem in `e`, its body left to the theorems in it, in
- * a fixed order. */
+/* The ids of each theorem (and explore) in `e`, its body left to the
+ * theorems in it, in a fixed order. */
 let theorem_ids = (e: Exp.t): list(list(Id.t)) => {
   let acc = ref([]);
   let _: Exp.t =
@@ -401,7 +401,8 @@ let theorem_ids = (e: Exp.t): list(list(Id.t)) => {
       ~f_exp=
         (continue, e: Exp.t) => {
           switch (e.term) {
-          | Theorem(_) => acc := [ids_of(theorem_header(e)), ...acc^]
+          | Theorem(_)
+          | Explore(_) => acc := [ids_of(theorem_header(e)), ...acc^]
           | _ => ()
           };
           continue(e);
