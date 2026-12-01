@@ -51,3 +51,10 @@ let view_typ = (~globals: Globals.t, ~settings, typ: Language.Ty.t) =>
 
 let view_any = (~globals: Globals.t, ~settings, any: Language.Any.t) =>
   any |> ExpToSegment.any_to_segment(~settings) |> view_segment(~globals);
+
+/* A term as the user wrote it */
+let view_written =
+    (~globals: Globals.t, ~settings, any: Language.SyntaxTerm.any) =>
+  any
+  |> ExpToSegment.Syntax.any_to_segment(~settings)
+  |> view_segment(~globals);

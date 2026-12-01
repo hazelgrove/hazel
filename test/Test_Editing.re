@@ -3535,7 +3535,7 @@ let label_sort_tests = {
             _,
           }) =>
           ()
-        | term => fail("label is " ++ Language.Exp.show_term(term))
+        | term => fail("label is " ++ Language.SyntaxTerm.Exp.show_term(term))
         };
       },
     ),

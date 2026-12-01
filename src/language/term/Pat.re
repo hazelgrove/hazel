@@ -115,7 +115,7 @@ module Make = (S: Stage.S) => {
     | EmptyHole => EmptyHole
     | MultiHole(_) => MultiHole
     | Wild => Wild
-    | Atom(c) => Atom(S.atom_cls(c))
+    | Atom(c) => Atom(Atom.cls_of_t(S.unified_atom(c)))
     | ListLit(_) => ListLit
     | Constructor(_) => Constructor
     | Cons(_) => Cons

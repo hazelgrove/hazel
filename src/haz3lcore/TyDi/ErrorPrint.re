@@ -25,6 +25,13 @@ module Print = {
   };
 
   let typ = (ty: Ty.t): string => term(Typ(Typ.of_ty(ty)));
+
+  /* A term as the user wrote it */
+  let written = (term: SyntaxTerm.any): string => {
+    let settings =
+      ExpToSegment.Settings.of_core(~inline=false, CoreSettings.off);
+    term |> ExpToSegment.Syntax.any_to_pretty(~settings) |> seg(~holes="");
+  };
 };
 
 let prn = sprintf;
@@ -50,7 +57,7 @@ let core_mark_string = (ctx: Ctx.t, ana: Ty.t, m: Mark.t): string => {
   | ExpectationMismatch({ana, ana_written: None, syn}) =>
     expectation(Print.typ(ana), syn)
   | ExpectationMismatch({ana_written: Some(written), syn, _}) =>
-    expectation(Print.term(Typ(SyntaxTerm.Typ.inject(written))), syn)
+    expectation(Print.written(Typ(written)), syn)
   | NoMeet(PolyEq, tys)
   | NoMeet(_, tys) when ana.term == Unknown(SynSwitch) =>
     prn(
@@ -261,10 +268,7 @@ let term_string_of: Info.t => string =
       InfoMPat(_) |
       InfoLabel(_)
     ) as info =>
-    Info.any_of(info)
-    |> Option.value_exn
-    |> SyntaxTerm.Any.inject
-    |> Print.term
+    Info.any_of(info) |> Option.value_exn |> Print.written
   | Secondary(_) => failwith("ChatLSP: term_string_of: Secondary");
 
 let all = (info_map: Statics.Map.t): list(string) => {

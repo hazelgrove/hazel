@@ -60,24 +60,27 @@ let pad_ids =
   List.map(~f=replace, truncated);
 };
 
-let necessary_ids: Typ.t => int =
-  ty =>
-    switch (ty.term) {
-    /* "()", "Void" and "{}" print from rep_id */
-    | Prod([]) => 1
-    | Sum([]) => 1
-    | Sig([]) => 1
-    /* one id per separator */
-    | Prod(tys) => List.length(tys) - 1
-    /* one id per variant; the single-variant form prints from rep_id */
-    | Sum(tys) => max(1, List.length(tys))
-    /* rep_id for the braces, then one id per `;` between items */
-    | Sig(items) => max(1, List.length(items))
-    /* one grout id between entries */
-    | Unknown(Hole(MultiHole(es))) => max(0, List.length(es) - 1)
-    /* every other form prints from rep_id alone */
-    | _ => 1
-    };
+module Make = (S: Stage.S) => {
+  let necessary_ids: Grammar.Make(S).typ_t(IdTagged.IdTag.t) => int =
+    ty =>
+      switch (ty.term) {
+      /* "()", "Void" and "{}" print from rep_id */
+      | Prod([]) => 1
+      | Sum([]) => 1
+      | Sig([]) => 1
+      /* one id per separator */
+      | Prod(tys) => List.length(tys) - 1
+      /* one id per variant; the single-variant form prints from rep_id */
+      | Sum(tys) => max(1, List.length(tys))
+      /* rep_id for the braces, then one id per `;` between items */
+      | Sig(items) => max(1, List.length(items))
+      /* one grout id between entries */
+      | Unknown(Hole(MultiHole(es))) => max(0, List.length(es) - 1)
+      /* every other form prints from rep_id alone */
+      | _ => 1
+      };
+};
+include Make(Stage.Unified);
 
 /* Ids a printed variant consumes. */
 let necessary_variant_ann_ids: ConstructorMap.variant(Typ.t) => int =

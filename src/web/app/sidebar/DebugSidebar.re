@@ -188,37 +188,63 @@ let field_typ = (~globals, ~raw, label: string, typ: Ty.t): Node.t =>
     );
   };
 
-let field_any = (~globals, ~raw, label: string, any: Any.t): Node.t =>
+/* A term, by its derived printer when raw and as code otherwise */
+let field_term =
+    (
+      ~globals,
+      ~raw,
+      label: string,
+      ~show: unit => string,
+      ~segment: unit => Haz3lcore.Segment.t,
+    )
+    : Node.t =>
   field_collapsible(
     ~globals,
     ~copy=
       () =>
-        raw
-          ? Util.JsUtil.write_clipboard(Any.show(any))
-          : copy_segment(
-              Haz3lcore.ExpToSegment.any_to_segment(
-                ~settings=code_settings_ml,
-                any,
-              ),
-            ),
+        raw ? Util.JsUtil.write_clipboard(show()) : copy_segment(segment()),
     ~body=
       () =>
         raw
           ? pre(
               ~attrs=[clss(["debug-field-value", "raw"])],
-              [text(Any.show(any))],
+              [text(show())],
             )
           : div(
               ~attrs=[clss(["debug-field-value"])],
-              [
-                CodeViewable.view_any(
-                  ~globals,
-                  ~settings=code_settings_ml,
-                  any,
-                ),
-              ],
+              [CodeViewable.view_segment(~globals, segment())],
             ),
     label,
+  );
+
+let field_any = (~globals, ~raw, label: string, any: Any.t): Node.t =>
+  field_term(
+    ~globals,
+    ~raw,
+    label,
+    ~show=() => Any.show(any),
+    ~segment=
+      () =>
+        Haz3lcore.ExpToSegment.any_to_segment(
+          ~settings=code_settings_ml,
+          any,
+        ),
+  );
+
+/* A term as the user wrote it */
+let field_written =
+    (~globals, ~raw, label: string, any: SyntaxTerm.any): Node.t =>
+  field_term(
+    ~globals,
+    ~raw,
+    label,
+    ~show=() => SyntaxTerm.show_any(any),
+    ~segment=
+      () =>
+        Haz3lcore.ExpToSegment.Syntax.any_to_segment(
+          ~settings=code_settings_ml,
+          any,
+        ),
   );
 
 let id_str = (id: Id.t): string => Id.to_string(id);
@@ -450,12 +476,7 @@ let exp_view = (~globals, ~raw, info: Info.exp): list(Node.t) =>
       field_str("id", id_str(IdTagged.rep_id(info.user_term))),
       field_str("cls", Cls.show(info.cls)),
       field_str("ancestors", ancestors_str(info.ancestors)),
-      field_any(
-        ~globals,
-        ~raw,
-        "user_term",
-        SyntaxTerm.Any.inject(Exp(info.user_term)),
-      ),
+      field_written(~globals, ~raw, "user_term", Exp(info.user_term)),
       field_any(~globals, ~raw, "elab_term", Exp(info.elab_term)),
       field_typ(~globals, ~raw, "ana", info.ana),
       field_typ(~globals, ~raw, "elab_syn_ty", info.elab_syn_ty),
@@ -483,12 +504,7 @@ let pat_view = (~globals, ~raw, info: Info.pat): list(Node.t) =>
       field_str("id", id_str(IdTagged.rep_id(info.user_term))),
       field_str("cls", Cls.show(info.cls)),
       field_str("ancestors", ancestors_str(info.ancestors)),
-      field_any(
-        ~globals,
-        ~raw,
-        "user_term",
-        SyntaxTerm.Any.inject(Pat(info.user_term)),
-      ),
+      field_written(~globals, ~raw, "user_term", Pat(info.user_term)),
       field_any(~globals, ~raw, "elab_term", Pat(info.elab_term)),
       field_typ(~globals, ~raw, "ana", info.ana),
       field_typ(~globals, ~raw, "elab_syn_ty", info.elab_syn_ty),
@@ -517,12 +533,7 @@ let typ_view = (~globals, ~raw, info: Info.typ): list(Node.t) =>
       field_str("id", id_str(IdTagged.rep_id(info.user_term))),
       field_str("cls", Cls.show(info.cls)),
       field_str("ancestors", ancestors_str(info.ancestors)),
-      field_any(
-        ~globals,
-        ~raw,
-        "user_term",
-        SyntaxTerm.Any.inject(Typ(info.user_term)),
-      ),
+      field_written(~globals, ~raw, "user_term", Typ(info.user_term)),
       field_str("expects", TypExpectation.show(info.expects)),
       field_str("marks", marks_str(info.marks)),
       field_str("warnings", warnings_str(info.warnings)),
@@ -536,12 +547,7 @@ let tpat_view = (~globals, ~raw, info: Info.tpat): list(Node.t) =>
       field_str("id", id_str(IdTagged.rep_id(info.user_term))),
       field_str("cls", Cls.show(info.cls)),
       field_str("ancestors", ancestors_str(info.ancestors)),
-      field_any(
-        ~globals,
-        ~raw,
-        "user_term",
-        SyntaxTerm.Any.inject(TPat(info.user_term)),
-      ),
+      field_written(~globals, ~raw, "user_term", TPat(info.user_term)),
       field_str("marks", marks_str(info.marks)),
       field_str("warnings", warnings_str(info.warnings)),
       field_ctx(~globals, ~raw, "ctx", info.ctx),

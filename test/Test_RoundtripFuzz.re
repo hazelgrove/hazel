@@ -102,10 +102,7 @@ let roundtrips = (seg: Segment.t): bool => {
   let result = CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
   let masks = CanonicalCompletion.masks_of_records(result.shard_records);
   let term = MakeTerm.go_impl(~masks, result.completed_seg).term;
-  let seg2 =
-    Test_ExpToSegment.exp_to_segment_roundtrip(
-      Language.SyntaxTerm.Exp.inject(term),
-    );
+  let seg2 = Test_ExpToSegment.exp_to_segment_roundtrip(term);
   let ok =
     Segment.deep_tile_complete(result.completed_seg)
     && String.equal(print_g(seg), print_g(seg2))

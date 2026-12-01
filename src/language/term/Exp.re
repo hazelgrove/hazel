@@ -196,7 +196,7 @@ module Make = (S: Stage.S) => {
     | DynamicErrorHole(_) => DynamicErrorHole
     | Deferral => Deferral
     | Undefined => Undefined
-    | Atom(c) => Atom(S.atom_cls(c))
+    | Atom(c) => Atom(Atom.cls_of_t(S.unified_atom(c)))
     | DrvQuote(_) => DrvQuote
     | ListLit(_) => ListLit
     | Constructor(_) => Constructor

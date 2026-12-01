@@ -22,6 +22,8 @@ let exp_to_segment_settings: ExpToSegment.Settings.t = {
 
 let exp_to_segment =
   ExpToSegment.exp_to_segment(~settings=exp_to_segment_settings);
+let written_to_segment =
+  ExpToSegment.Syntax.exp_to_segment(~settings=exp_to_segment_settings);
 
 let equivalent_to_make_term = (serialized: string) => {
   switch (
@@ -35,13 +37,12 @@ let equivalent_to_make_term = (serialized: string) => {
       serialized,
       print_seg(seg),
     );
-    print_seg(exp_to_segment(Language.SyntaxTerm.Exp.inject(exp)))
-    |> print_endline;
+    print_seg(written_to_segment(exp)) |> print_endline;
     check(
       segment,
       "Make term segments equivalent: " ++ serialized,
       seg,
-      exp_to_segment(Language.SyntaxTerm.Exp.inject(exp)),
+      written_to_segment(exp),
     );
   | _ => Alcotest.fail("Failed to parse term")
   };
@@ -455,10 +456,9 @@ let tests = (
       `Quick,
       () => {
         let segment =
-          Language.SyntaxTerm.Exp.inject(
-            Parser.to_term("1 |> 2 |> 3", ~root=Exp) |> Option.value_exn,
-          )
-          |> exp_to_segment;
+          Parser.to_term("1 |> 2 |> 3", ~root=Exp)
+          |> Option.value_exn
+          |> written_to_segment;
         let serialized = print_seg(segment);
 
         check(
@@ -612,8 +612,11 @@ let exp_to_segment_roundtrip_settings: ExpToSegment.Settings.t = {
   project_tables: false,
 };
 
+/* Prints a written term */
 let exp_to_segment_roundtrip =
-  ExpToSegment.exp_to_segment(~settings=exp_to_segment_roundtrip_settings);
+  ExpToSegment.Syntax.exp_to_segment(
+    ~settings=exp_to_segment_roundtrip_settings,
+  );
 
 /* Text-only roundtrip: for forms with known segment-level infidelities
    (drv printers hardcode child sorts, e.g. Truth printed at Drv Prop where
@@ -623,10 +626,7 @@ let roundtrip_text_test = (name: string, input: string) =>
   test_case(name, `Quick, () => {
     switch (Parser.to_term(input, ~root=Exp)) {
     | Some(term) =>
-      let input2 =
-        print_seg(
-          exp_to_segment_roundtrip(Language.SyntaxTerm.Exp.inject(term)),
-        );
+      let input2 = print_seg(exp_to_segment_roundtrip(term));
       check(string, {|Round-trip text|}, input, input2);
     | None => Alcotest.fail({|Failed to parse|})
     }
@@ -644,8 +644,7 @@ let roundtrip_test = (~known_equiv_gap=false, name: string, input: string) =>
       /* term from the SAME parse — a second Parser.to_term call would
          mint fresh ids and defeat the strict equivalence check */
       let term = MakeTerm.go(seg).term;
-      let seg' =
-        exp_to_segment_roundtrip(Language.SyntaxTerm.Exp.inject(term));
+      let seg' = exp_to_segment_roundtrip(term);
       let input' = print_seg(seg');
       check(string, {|Round-trip text|}, input, input');
       check(segment, {|Round-trip segments|}, seg, seg');
@@ -685,8 +684,7 @@ let roundtrip_ids_test = (name: string, input: string) =>
     switch (Parser.to_segment(input, ~root=Exp)) {
     | Some(seg) =>
       let term = MakeTerm.go(seg).term;
-      let seg' =
-        exp_to_segment_roundtrip(Language.SyntaxTerm.Exp.inject(term));
+      let seg' = exp_to_segment_roundtrip(term);
       check(
         list(string),
         {|Round-trip tile ids|},
@@ -1371,8 +1369,7 @@ let roundtrip_grout_text_test = (name: string, input: string) =>
          inserted, not explicitly typed by users. */
       let print_seg_grout =
         Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[]);
-      let seg' =
-        exp_to_segment_roundtrip(Language.SyntaxTerm.Exp.inject(term));
+      let seg' = exp_to_segment_roundtrip(term);
       let output = print_seg_grout(seg');
       check(string, {|Round-trip text|}, input, output);
     | None => Alcotest.fail({|Failed to parse|})
@@ -1387,7 +1384,7 @@ let check_incomplete_roundtrip = (seg: Segment.t): unit => {
   let result = CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
   let masks = CanonicalCompletion.masks_of_records(result.shard_records);
   let term = MakeTerm.go_impl(~masks, result.completed_seg).term;
-  let seg2 = exp_to_segment_roundtrip(Language.SyntaxTerm.Exp.inject(term));
+  let seg2 = exp_to_segment_roundtrip(term);
   let print_g =
     Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[]);
   check(
@@ -1659,8 +1656,7 @@ let arb_segment_fixpoint =
       | None => true /* unparseable render: out of scope for P2 */
       | Some(seg) =>
         let term = MakeTerm.go(seg).term;
-        let seg2 =
-          exp_to_segment_roundtrip(Language.SyntaxTerm.Exp.inject(term));
+        let seg2 = exp_to_segment_roundtrip(term);
         String.equal(print_seg(seg), print_seg(seg2))
         && List.equal(String.equal, tile_ids(seg), tile_ids(seg2))
         && Segment.equiv_mod_grout(seg, seg2)
@@ -1730,8 +1726,7 @@ let arb_perturbed_fixpoint =
       | None => true
       | Some(seg) =>
         let term = MakeTerm.go(seg).term;
-        let seg2 =
-          exp_to_segment_roundtrip(Language.SyntaxTerm.Exp.inject(term));
+        let seg2 = exp_to_segment_roundtrip(term);
         String.equal(print_seg(seg), print_seg(seg2))
         && List.equal(String.equal, tile_ids(seg), tile_ids(seg2))
         && Segment.equiv_mod_grout(seg, seg2)

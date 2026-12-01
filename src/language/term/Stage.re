@@ -13,9 +13,9 @@ module type S = {
   type op_un;
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type op_bin;
-  /* A literal's class, and an operator as one of the kinds every stage's
-     operators are among: what the term classes the inspector shows read */
-  let atom_cls: atom => Atom.cls;
+  /* A literal and an operator as one of the kinds every stage's are among:
+     what the term classes the inspector shows, and the printer, read */
+  let unified_atom: atom => Atom.t;
   let unified_op_un: op_un => Operators.op_un;
   let unified_op_bin: op_bin => Operators.op_bin;
   /* A builtin function's name */
@@ -106,7 +106,7 @@ module Unified = {
   type op_un = Operators.op_un;
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type op_bin = Operators.op_bin;
-  let atom_cls = Atom.cls_of_t;
+  let unified_atom = Fn.id;
   let unified_op_un = Fn.id;
   let unified_op_bin = Fn.id;
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
@@ -158,7 +158,7 @@ module Syntax = {
   type op_un = Operators.Syntax.op_un;
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type op_bin = Operators.Syntax.op_bin;
-  let atom_cls = a => Atom.cls_of_t(Atom.of_syntax(a));
+  let unified_atom = Atom.of_syntax;
   let unified_op_un = Operators.op_un_of_syntax;
   let unified_op_bin = Operators.op_bin_of_syntax;
   [@deriving (show({with_path: false}), sexp, yojson, eq)]

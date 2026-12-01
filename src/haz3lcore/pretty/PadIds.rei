@@ -20,6 +20,12 @@ let pad_ids:
    from this rather than from a count of its own, so the printer and anything
    preparing ids for it cannot disagree. */
 let necessary_ids: Typ.t => int;
+/* The same, for any stage's types */
+module Make:
+  (S: Stage.S) =>
+   {
+    let necessary_ids: Grammar.Make(S).typ_t(IdTagged.IdTag.t) => int;
+  };
 
 /* Give every node the ids printing it consumes, so the printer uses these
    rather than minting its own. */
