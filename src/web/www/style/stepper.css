@@ -176,6 +176,23 @@
   border-bottom-color: var(--stepper-condition-text);
 }
 
+/* "Focus", after the tabs and set off from them: it acts, rather
+ * than shows. Not pushed to the right edge, where the preview of a
+ * highlighted step's rule is drawn. */
+.box-tab.box-focus-here {
+  padding-left: 1.1em;
+  border-left: 1px solid var(--text-muted);
+}
+
+.box-tab.box-focus-here.off {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.box-tab.box-focus-here.off:hover {
+  color: inherit;
+}
+
 /* What a tab shows under the tabs, at least as tall as the Write tab's
  * box, so switching tabs doesn't move what is below. */
 .box-body {

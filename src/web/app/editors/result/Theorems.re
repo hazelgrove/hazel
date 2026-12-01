@@ -305,7 +305,11 @@ module Update = {
                 ~settings,
                 ~program,
                 ~checking,
-                StepperRows.of_theorem(~proof_map, proof),
+                StepperRows.of_theorem(
+                  ~proof_map,
+                  ~blocks=stepper.blocks,
+                  proof,
+                ),
                 stepper,
               );
             (
