@@ -122,7 +122,7 @@ let rewrite =
    pattern -- the `Ap(f, args)` wrapper and the optional outer
    `Asc(..., ret_ty)`. Populate those entries using the info already
    computed for the function name, since both sub-trees denote the
-   same binder and share type and context with `f_name`.
+   same binder and share type, context and elaboration with `f_name`.
 
    We also copy the ana type into `ty` so that the cursor inspector
    shows the binder's type directly (e.g. `: Int -> Int`) rather than
@@ -149,7 +149,6 @@ let add_binder_infos =
         Info.InfoPat({
           ...binder_info,
           user_term: pat,
-          elab_term: Pat.inject(pat),
         }),
         m,
       );

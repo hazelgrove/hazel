@@ -124,12 +124,15 @@ let labels_to_info_map =
       labs: list(Exp.t),
       m: Map.t,
     )
-    : (list(option(LabelName.t)), Map.t) => {
+    : (list((option(LabelName.t), Elab.Exp.t)), Map.t) => {
   List.fold(
     labs,
     ~init=([], m),
-    ~f=((labels: list(option(LabelName.t)), m: Map.t), label) => {
-      let (lab_name, lab_info, _, m) =
+    ~f=(
+         (labels: list((option(LabelName.t), Elab.Exp.t)), m: Map.t),
+         label,
+       ) => {
+      let (lab_name, lab_info, lab_elab, m) =
         analyze_label_to_info_map((module S), ~ctx, syn, label, m);
       /* If expected_labels provided and this label isn't in the set,
          patch as InvalidLabel and suppress the label name */
@@ -146,7 +149,7 @@ let labels_to_info_map =
           (None, m);
         | _ => (lab_name, m)
         };
-      (labels @ [lab_name], m);
+      (labels @ [(lab_name, lab_elab)], m);
     },
   );
 };
@@ -201,7 +204,8 @@ let handle_tuple_operation =
 
       let expected_labels = Option.map(~f=extract_labels, labeled_tup_info);
       let (labels, m) =
-        labels_to_info_map((module S), ~ctx, ~expected_labels?, labs, m);
+        labels_to_info_map((module S), ~ctx, ~expected_labels?, labs, m)
+        |> (((labels, m)) => (List.map(~f=fst, labels), m));
 
       let args_typ =
         Ty.prod([tup_info.ty] @ List.map(~f=__ => unknown, labs));
@@ -222,7 +226,7 @@ let handle_tuple_operation =
             probe_targets: SubexpProbeTargets.empty,
             ancestors,
             user_term: arg,
-            elab_term: Exp.inject(arg),
+            elab_term: arg_elab,
             label_inference: None,
             inferred_label: None,
           }),
@@ -420,7 +424,7 @@ let group_by_label_statics =
             probe_targets: SubexpProbeTargets.empty,
             ancestors,
             user_term: arg,
-            elab_term: Exp.inject(arg),
+            elab_term: arg_elab,
             label_inference: None,
             inferred_label: None,
           }),
@@ -595,7 +599,7 @@ let validate_label_arguments =
       args: list(Exp.t),
       m: Map.t,
     )
-    : (list(option(LabelName.t)), Map.t) => {
+    : (list((option(LabelName.t), Elab.Exp.t)), Map.t) => {
   labels_to_info_map((module S), ~ctx, ~expected_labels?, args, m);
 };
 
@@ -604,13 +608,14 @@ let analyze_args_syn =
   map_m(
     (arg, m) =>
       S.uexp_to_info_map(~ctx, ~ana=syn, arg, m)
-      |> (((info, _, m)) => (info, m)),
+      |> (((info, elab, m)) => ((info, elab), m)),
     args,
     m,
   );
 
 let custom_statics_deferred_ap =
     (
+      ~elab_term: list(Elab.Exp.t) => Elab.Exp.t,
       ~ctx: Ctx.t,
       ~ancestors as _: list(Id.t),
       ~fn_info: Info.exp,
@@ -623,10 +628,12 @@ let custom_statics_deferred_ap =
     switch (kind, args) {
     | (ProjectLabels | SelectLabels | OmitLabels, [tup, ...labels])
         when !List.is_empty(labels) =>
-      let (tup_info, _, m) = uexp_to_info_map(~ctx, ~ana=syn, tup, m);
-      let (_, m) = validate_label_arguments((module S), ~ctx, labels, m);
+      let (tup_info, tup_elab, m) = uexp_to_info_map(~ctx, ~ana=syn, tup, m);
+      let (labels, m) =
+        validate_label_arguments((module S), ~ctx, labels, m);
 
       add(
+        ~elab_term=elab_term([tup_elab, ...List.map(~f=snd, labels)]),
         ~elab_syn_ty=Arrow(unknown, unknown) |> Ty.temp,
         ~marks=[],
         ~co_ctx=CoCtx.union([fn_info.co_ctx, tup_info.co_ctx]),
@@ -634,11 +641,13 @@ let custom_statics_deferred_ap =
       );
 
     | (GroupByLabel, [table, pivot_label]) =>
-      let (table_info, _, m) = uexp_to_info_map(~ctx, ~ana=syn, table, m);
-      let (_, m) =
+      let (table_info, table_elab, m) =
+        uexp_to_info_map(~ctx, ~ana=syn, table, m);
+      let (pivot_label, m) =
         validate_label_arguments((module S), ~ctx, [pivot_label], m);
 
       add(
+        ~elab_term=elab_term([table_elab, ...List.map(~f=snd, pivot_label)]),
         ~elab_syn_ty=unknown,
         ~marks=[],
         ~co_ctx=CoCtx.union([fn_info.co_ctx, table_info.co_ctx]),
@@ -646,9 +655,10 @@ let custom_statics_deferred_ap =
       );
 
     | (ToLvs | OmitAllLabels, [arg]) =>
-      let (arg_info, _, m) = uexp_to_info_map(~ctx, ~ana=syn, arg, m);
+      let (arg_info, arg_elab, m) = uexp_to_info_map(~ctx, ~ana=syn, arg, m);
 
       add(
+        ~elab_term=elab_term([arg_elab]),
         ~elab_syn_ty=unknown,
         ~marks=[],
         ~co_ctx=CoCtx.union([fn_info.co_ctx, arg_info.co_ctx]),
@@ -658,7 +668,8 @@ let custom_statics_deferred_ap =
     // Arity error cases
     | (ProjectLabels | SelectLabels | OmitLabels, [])
     | (ProjectLabels | SelectLabels | OmitLabels, [_]) =>
-      let (args_info, m) = analyze_args_syn((module S), ~ctx, args, m);
+      let (analyzed, m) = analyze_args_syn((module S), ~ctx, args, m);
+      let args_info = List.map(~f=fst, analyzed);
       let combined_co_ctx =
         List.fold_left(
           ~f=(acc, info) => CoCtx.union([acc, Info.exp_co_ctx(info)]),
@@ -667,6 +678,7 @@ let custom_statics_deferred_ap =
         );
 
       add(
+        ~elab_term=elab_term(List.map(~f=snd, analyzed)),
         ~elab_syn_ty=unknown,
         ~marks=[BuiltinError(AtLeast2Arguments)],
         ~co_ctx=combined_co_ctx,
@@ -676,7 +688,8 @@ let custom_statics_deferred_ap =
     | (GroupByLabel, [])
     | (GroupByLabel, [_])
     | (GroupByLabel, [_, _, ..._]) =>
-      let (args_info, m) = analyze_args_syn((module S), ~ctx, args, m);
+      let (analyzed, m) = analyze_args_syn((module S), ~ctx, args, m);
+      let args_info = List.map(~f=fst, analyzed);
       let combined_co_ctx =
         List.fold_left(
           ~f=(acc, info) => CoCtx.union([acc, Info.exp_co_ctx(info)]),
@@ -685,6 +698,7 @@ let custom_statics_deferred_ap =
         );
 
       add(
+        ~elab_term=elab_term(List.map(~f=snd, analyzed)),
         ~elab_syn_ty=unknown,
         ~marks=[BuiltinError(Exactly2Arguments)],
         ~co_ctx=combined_co_ctx,
@@ -693,7 +707,8 @@ let custom_statics_deferred_ap =
 
     // Fallback for other cases (including to_lvs/omit_all_labels with wrong arity)
     | _ =>
-      let (args_info, m) = analyze_args_syn((module S), ~ctx, args, m);
+      let (analyzed, m) = analyze_args_syn((module S), ~ctx, args, m);
+      let args_info = List.map(~f=fst, analyzed);
       let combined_co_ctx =
         List.fold_left(
           ~f=(acc, info) => CoCtx.union([acc, Info.exp_co_ctx(info)]),
@@ -707,6 +722,7 @@ let custom_statics_deferred_ap =
         |> Ty.prod;
 
       add(
+        ~elab_term=elab_term(List.map(~f=snd, analyzed)),
         ~elab_syn_ty=Arrow(ty_in', unknown) |> Ty.temp,
         ~marks=[],
         ~co_ctx=combined_co_ctx,

@@ -8,16 +8,17 @@
    Both functions take the enclosing statics as a module rather than calling
    Statics directly, because Statics is what calls them. */
 
+/* [elab_term] builds the application's elaboration from its arguments' */
 let custom_statics_deferred_ap:
   (
+    ~elab_term: list(Exp.t) => Exp.t,
     ~ctx: Ctx.t,
     ~ancestors: list(Id.t),
     ~fn_info: Info.exp,
     Ctx.custom_statics,
     (module StaticsBase.ExpressionStatics),
     StaticsBase.Map.t,
-    list(SyntaxTerm.Exp.t),
-    ~elab_term: Exp.t
+    list(SyntaxTerm.Exp.t)
   ) =>
   (Info.exp, Exp.t, StaticsBase.Map.t);
 

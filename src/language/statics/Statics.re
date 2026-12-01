@@ -54,8 +54,9 @@ let rec any_to_info_map =
   | MPat(mp_term) =>
     mpat_to_info_map(~ctx, ~ancestors, ~probe_ids, mp_term, m)
   | Label(l) =>
-    let (co_ctx, m) = label_to_info_map(~ctx, ~ancestors, ~probe_ids, l, m);
-    (co_ctx, Any.inject(any), m);
+    let (co_ctx, l_elab, m) =
+      label_to_info_map(~ctx, ~ancestors, ~probe_ids, l, m);
+    (co_ctx, Label(l_elab), m);
   | Any () => (CoCtx.empty, Any(), m)
   }
 and multi =
@@ -988,7 +989,7 @@ and uexp_to_info_map =
                     ~duplicate_labels,
                     l,
                   );
-                let (_, m) =
+                let (_, l_elab, m) =
                   label_to_info_map(
                     ~ctx,
                     ~ancestors=ancestors_inclusive,
@@ -1016,7 +1017,7 @@ and uexp_to_info_map =
                   | Label(_)
                   | Invalid(_)
                   | EmptyHole
-                  | MultiHole(_) => Labeled(eq, Label.inject(l), value_elab)
+                  | MultiHole(_) => Labeled(eq, l_elab, value_elab)
                   };
                 (entry_ty, elab, m);
               };
@@ -1125,7 +1126,7 @@ and uexp_to_info_map =
         | List({term: Unknown(_), _}) => (List(unknown) |> Ty.temp, [], [])
         | _ => (unknown, [Mark.DotOperatorRequiresTuple], [])
         };
-      let (_, m) =
+      let (_, l_elab, m) =
         label_to_info_map(
           ~ctx,
           ~ancestors=ancestors_inclusive,
@@ -1135,7 +1136,7 @@ and uexp_to_info_map =
           m,
         );
       add(
-        ~elab_term=Dot(e1_elab, Label.inject(l)) |> rewrap,
+        ~elab_term=Dot(e1_elab, l_elab) |> rewrap,
         ~elab_syn_ty,
         ~marks=dot_marks,
         ~co_ctx=info_e1.co_ctx,
@@ -1469,26 +1470,37 @@ and uexp_to_info_map =
         };
       let (fn, fn_elab, m) = go(~ana=fn_ana, fn, m);
       let arg_values = List.map(~f=TupleEntry.value, args);
-      let m =
-        List.fold(args, ~init=m, ~f=(m, arg) =>
+      /* Each argument's label, elaborated */
+      let (m, labels_elab) =
+        List.fold_map(args, ~init=m, ~f=(m, arg) =>
           switch (arg) {
-          | Labeled(_, l, _) =>
-            snd(
-              label_to_info_map(~ctx, ~ancestors=ancestors_inclusive, l, m),
-            )
-          | Unlabeled(_) => m
+          | Labeled(eq, l, _) =>
+            let (_, l_elab, m) =
+              label_to_info_map(~ctx, ~ancestors=ancestors_inclusive, l, m);
+            (m, Some((eq, l_elab)));
+          | Unlabeled(_) => (m, None)
           }
         );
+      /* The application, its arguments elaborated */
+      let elab_term = (args_elabs: list(Elab.Exp.t)): Elab.Exp.t =>
+        DeferredAp(
+          fn_elab,
+          List.map2_exn(
+            labels_elab,
+            args_elabs,
+            ~f=(label, v): Elab.TupleEntry.t(Elab.Exp.t) =>
+            switch (label) {
+            | Some((eq, l)) => Labeled(eq, l, v)
+            | None => Unlabeled(v)
+            }
+          ),
+        )
+        |> rewrap;
 
       switch (custom_statics) {
       | Some(kind) =>
         CustomStatics.custom_statics_deferred_ap(
-          ~elab_term=
-            DeferredAp(
-              fn_elab,
-              List.map(args, ~f=TupleEntry.inject(Exp.inject)),
-            )
-            |> rewrap,
+          ~elab_term,
           ~ctx,
           ~ancestors=ancestors_inclusive,
           ~fn_info=fn,
@@ -1534,14 +1546,7 @@ and uexp_to_info_map =
               | xs => Ty.prod(xs)
             );
           add(
-            ~elab_term=
-              DeferredAp(
-                fn_elab,
-                List.map2_exn(args, args_elabs, ~f=(entry, v) =>
-                  TupleEntry.inject(_ => v, entry)
-                ),
-              )
-              |> rewrap,
+            ~elab_term=elab_term(args_elabs),
             ~elab_syn_ty=Arrow(ty_in', ty_out) |> Ty.temp,
             ~marks=[],
             ~co_ctx=CoCtx.union([fn.co_ctx, arg_co_ctx]),
@@ -1564,14 +1569,7 @@ and uexp_to_info_map =
               List.map(~f=Info.exp_probe_targets, arg_infos),
             );
           add(
-            ~elab_term=
-              DeferredAp(
-                fn_elab,
-                List.map2_exn(args, args_elabs, ~f=(entry, v) =>
-                  TupleEntry.inject(_ => v, entry)
-                ),
-              )
-              |> rewrap,
+            ~elab_term=elab_term(args_elabs),
             ~elab_syn_ty=Unknown(Internal) |> Ty.temp,
             ~marks=[
               IsBadPartialAp(
@@ -2542,7 +2540,7 @@ and upat_to_info_map =
   let add =
       (
         ~user_term: Pat.t=upat,
-        ~elab_term: Elab.Pat.t=Pat.inject(user_term),
+        ~elab_term: Elab.Pat.t,
         ~ctx=ctx,
         ~co_ctx=co_ctx,
         ~ana=ana,
@@ -2688,9 +2686,10 @@ and upat_to_info_map =
   let default_case = () =>
     switch (term) {
     | MultiHole(tms) =>
-      let (_, _, m) =
+      let (_, tms_elab, m) =
         multi(~ctx, ~ancestors=ancestors_inclusive, ~probe_ids, m, tms);
       add(
+        ~elab_term=MultiHole(tms_elab) |> rewrap,
         ~elab_syn_ty=Unknown(Internal) |> Ty.temp,
         ~marks=[IsMulti],
         ~ctx,
@@ -2699,6 +2698,7 @@ and upat_to_info_map =
       );
     | Invalid(token) =>
       add(
+        ~elab_term=Invalid(token) |> rewrap,
         ~elab_syn_ty=SynTy.unknown_internal(),
         ~marks=[BadToken(token)],
         ~ctx,
@@ -2707,6 +2707,7 @@ and upat_to_info_map =
       )
     | EmptyHole =>
       add(
+        ~elab_term=EmptyHole |> rewrap,
         ~elab_syn_ty=unknown,
         ~marks=[],
         ~ctx,
@@ -2891,6 +2892,7 @@ and upat_to_info_map =
       );
     | Wild =>
       add(
+        ~elab_term=Wild |> rewrap,
         ~elab_syn_ty=unknown,
         ~marks=[],
         ~ctx,
@@ -2913,6 +2915,7 @@ and upat_to_info_map =
       List.exists(~f=l => Var.equal(name, l), duplicate_bindings)
         ? {
           add(
+            ~elab_term=Var(name) |> rewrap,
             ~elab_syn_ty=unknown,
             ~marks=[Mark.DuplicateVar(Var.to_string(name), unknown)],
             ~ctx=Ctx.extend(ctx, entry),
@@ -2921,6 +2924,7 @@ and upat_to_info_map =
           );
         }
         : add(
+            ~elab_term=Var(name) |> rewrap,
             ~elab_syn_ty=unknown,
             ~marks=[],
             ~ctx=Ctx.extend(ctx, entry),
@@ -3005,7 +3009,7 @@ and upat_to_info_map =
                     ~duplicate_labels,
                     l,
                   );
-                let (_, m) =
+                let (_, l_elab, m) =
                   label_to_info_map(
                     ~ctx,
                     ~ancestors=ancestors_inclusive,
@@ -3020,7 +3024,7 @@ and upat_to_info_map =
                   | Label(_)
                   | Invalid(_)
                   | EmptyHole
-                  | MultiHole(_) => Labeled(eq, Label.inject(l), value_elab)
+                  | MultiHole(_) => Labeled(eq, l_elab, value_elab)
                   };
                 (label_ty, elab, m);
               };
@@ -3069,6 +3073,7 @@ and upat_to_info_map =
       );
     | Label(name) =>
       add(
+        ~elab_term=Label(name) |> rewrap,
         ~elab_syn_ty=Unknown(Internal) |> Ty.temp,
         ~marks=[UnexpectedLabelSort(name)],
         ~ctx,
@@ -3406,14 +3411,16 @@ and utyp_to_info_map =
                   ]
                 | _ => []
                 };
-              label_to_info_map(
-                ~ctx,
-                ~ancestors=ancestors_inclusive,
-                ~marks,
-                l,
-                m,
-              )
-              |> snd;
+
+              let (_, _, m) =
+                label_to_info_map(
+                  ~ctx,
+                  ~ancestors=ancestors_inclusive,
+                  ~marks,
+                  l,
+                  m,
+                );
+              m;
             | Unlabeled(_) => m
             };
           go(TupleEntry.value(entry), m) |> snd;
@@ -3435,7 +3442,7 @@ and utyp_to_info_map =
         ]
       | _ => []
       };
-    let m =
+    let (_, _, m) =
       label_to_info_map(
         ~ctx,
         ~ancestors=ancestors_inclusive,
@@ -3443,8 +3450,7 @@ and utyp_to_info_map =
         ~dot_labels=Option.value(labels, ~default=[]),
         label,
         m,
-      )
-      |> snd;
+      );
     let m = go(~expects=ProductExpected, t, m) |> snd;
     add(~expects=TypeExpected, m);
   | ProdExtension(t1, t2) =>
@@ -3839,15 +3845,25 @@ and label_to_info_map =
       l: Label.t,
       m: Map.t,
     )
-    : (CoCtx.t, Map.t) => {
-  let (co_ctx, marks, m): (CoCtx.t, list(Mark.t), Map.t) =
+    : (CoCtx.t, Elab.Label.t, Map.t) => {
+  let (co_ctx, elab_term, marks, m): (
+    CoCtx.t,
+    Elab.Label.term,
+    list(Mark.t),
+    Map.t,
+  ) =
     switch (l.term) {
-    | Label(_)
-    | ExplicitNonlabel
-    | EmptyHole => (CoCtx.empty, [], m)
-    | Invalid(token) => (CoCtx.empty, [BadToken(token)], m)
+    | Label(name) => (CoCtx.empty, Label(name), [], m)
+    | ExplicitNonlabel => (CoCtx.empty, ExplicitNonlabel, [], m)
+    | EmptyHole => (CoCtx.empty, EmptyHole, [], m)
+    | Invalid(token) => (
+        CoCtx.empty,
+        Invalid(token),
+        [BadToken(token)],
+        m,
+      )
     | MultiHole(tms) =>
-      let (co_ctxs, _, m) =
+      let (co_ctxs, tms_elab, m) =
         multi(
           ~ctx,
           ~ancestors=[IdTagged.rep_id(l), ...ancestors],
@@ -3861,7 +3877,7 @@ and label_to_info_map =
         List.fold(tms, ~init=m, ~f=(m, tm) =>
           append_mark_any(m, tm, [BadLabel(tm)])
         );
-      (CoCtx.union(co_ctxs), [IsMulti], m);
+      (CoCtx.union(co_ctxs), MultiHole(tms_elab), [IsMulti], m);
     };
   let info =
     Info.InfoLabel({
@@ -3872,15 +3888,22 @@ and label_to_info_map =
       marks: marks @ context_marks,
       dot_labels,
     });
-  switch (l.term) {
-  /* The multihole shares the ids of the term it holds, whose info owns
-     those tiles and carries the BadLabel */
-  | MultiHole(_) => (co_ctx, add_missing_info(IdTagged.ids(l), info, m))
-  | Label(_)
-  | ExplicitNonlabel
-  | EmptyHole
-  | Invalid(_) => (co_ctx, add_info(IdTagged.ids(l), info, m))
-  };
+  (
+    co_ctx,
+    {
+      term: elab_term,
+      annotation: l.annotation,
+    },
+    switch (l.term) {
+    /* The multihole shares the ids of the term it holds, whose info owns
+       those tiles and carries the BadLabel */
+    | MultiHole(_) => add_missing_info(IdTagged.ids(l), info, m)
+    | Label(_)
+    | ExplicitNonlabel
+    | EmptyHole
+    | Invalid(_) => add_info(IdTagged.ids(l), info, m)
+    },
+  );
 };
 
 let mk =
