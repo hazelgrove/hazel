@@ -1095,6 +1095,90 @@ let check_rewrite =
     }
   };
 
+/* The facts a focus's body gets from the connectives around the
+ * selected occurrence (`Occurrence.context`): rewriting `B` in `A && B`,
+ * the proof may use `A`.
+ *
+ * Unconditionally that would prove `true == false`. With `p` defined so
+ * that `step` proves `p() == !p()`, assuming `p()` rewrites `false` to
+ * `!true`, `!p()`, `p()` and `true`, so `(p() && false) == (p() && true)`;
+ * `and_false` and `and_true`, which hold at any term, make that
+ * `false == p()`. The other connectives fall the same way (`false &&
+ * p()` against `true && p()` needs only `step`). So the fact is guarded:
+ * `!!A ==> A`. Citing it incurs `!!A` as a premise, and a rewrite that
+ * never cites it is plain congruence. When the routine finds `A`
+ * standard outright the guard is dropped and the fact is `A` itself.
+ *
+ * This is sound: nothing in the body proves `!!A` that the enclosing
+ * scope couldn't, and with `!!A` the rewrite holds at every value `A`
+ * can take (`false && B` and `false && B'` are both `false`). A side that
+ * isn't standard leaves the fact inert, since no step splits on `!!e`.
+ *
+ * An `if`'s condition needs no guard: a branch is rewritten with the
+ * same condition on both sides, so the two sides take the same branch,
+ * and no rule settles an `if` whose condition isn't a value.
+ *
+ * A side that is itself a conjunction (a disjunction, for a negated one)
+ * gives a fact per part, so a system `e1 && e2 && e3` gives the other
+ * two equations however it is bracketed, as `and_assoc` makes the
+ * bracketings equal. A part that mentions a variable bound between its
+ * connective and the occurrence is about another variable of that name
+ * and is dropped. */
+module Given = {
+  let facts =
+      (~ctx: SemanticCtx.t, context: list(Occurrence.context)): list(Exp.t) => {
+    let (_, sides) =
+      List.fold_right(
+        ~f=
+          (entry: Occurrence.context, (bound_below, sides)) =>
+            switch (entry) {
+            | Binder(p, _) => (Pat.bound_vars(p) @ bound_below, sides)
+            | Side(side) => (bound_below, [(side, bound_below), ...sides])
+            },
+        context,
+        ~init=([], []),
+      );
+    let rec parts = (~negated, e: Exp.t): list(Exp.t) =>
+      switch (Exp.term_of(e)) {
+      | Parens(inner) => parts(~negated, inner)
+      | BinOp(Bool(And), a, b) when !negated =>
+        parts(~negated, a) @ parts(~negated, b)
+      | BinOp(Bool(Or), a, b) when negated =>
+        parts(~negated, a) @ parts(~negated, b)
+      | _ => [e]
+      };
+    let negate = (e: Exp.t): Exp.t =>
+      switch (Exp.term_of(ProofSyntax.unwrap(e))) {
+      | UnOp(Bool(Not), inner) => inner
+      | _ => Exp.fresh(UnOp(Bool(Not), e))
+      };
+    let standard_outright = e =>
+      switch (Gate.standard(~ctx, [e])) {
+      | ([], []) => true
+      | _ => false
+      };
+    List.concat_map(
+      ~f=
+        ((side: Occurrence.side, bound_below)) =>
+          parts(~negated=side.negated, side.source)
+          |> List.filter(~f=part => !Exp.occurs_free_any(bound_below, part))
+          |> List.map(~f=part => {
+               let fact = side.negated ? negate(part) : part;
+               /* The part keeps its ids, so the statics still type it
+                * and `BoolReading` can read `p(0)` as a Bool. */
+               side.guarded && !standard_outright(part)
+                 ? Exp.fresh(
+                     BinOp(Bool(Implies), Exp.fresh(Standard(part)), fact),
+                   )
+                 : fact;
+             }),
+      sides,
+    );
+  };
+
+  let name = GivenName.name;
+};
+
 /* What each case of a split gets besides its pattern's bindings: for
  * `cases`, the case equation `scrut == pat` as `case_eq`; for
  * `induction`, the inductive hypotheses, with the facts that mention the
@@ -1295,6 +1379,10 @@ and check_subgoal =
  * functions are shown equal only by steps that hold at every term; there
  * is no pointwise proof.
  *
+ * The occurrence may also sit in one operand of `&&`, `||`, `==>` or an
+ * `if`; the body then gets the other operand as the fact `given`
+ * (`Given`).
+ *
  * A selector with no such occurrence is marked, the goal passes through,
  * and the body is checked with no goal. */
 and check_focus =
@@ -1355,11 +1443,31 @@ and check_focus =
       let ctx = bind(ctx, p, ty);
       standard ? ctx : SemanticCtx.mark_unevaluated(Pat.bound_vars(p), ctx);
     };
+    let context = Occurrence.context(Exp.rep_id(target), goal);
     let body_ctx =
       List.fold_left(
-        ~f=open_binder,
+        ~f=
+          (ctx, entry: Occurrence.context) =>
+            switch (entry) {
+            | Binder(p, source) => open_binder(ctx, (p, source))
+            | Side(_) => ctx
+            },
         ~init=ctx,
-        Occurrence.binders(Exp.rep_id(target), goal),
+        context,
+      );
+    let givens = Given.facts(~ctx=body_ctx, context);
+    let body_ctx =
+      List.foldi(
+        ~f=
+          (i, ctx, statement) =>
+            SemanticCtx.add_hypothesis(
+              ctx,
+              Given.name(~count=List.length(givens), i),
+              statement,
+            )
+            |> fst,
+        ~init=body_ctx,
+        givens,
       );
     let (out_body, m) =
       check(~step, ~statics, ~ctx=body_ctx, Some(target), body);

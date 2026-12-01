@@ -289,17 +289,49 @@ type binder_source =
    * destructures. */
   | Destructures(Exp.t);
 
-/* The patterns binding variables around the node with id `id` in `e`,
- * outermost first, with what each binds to: the parameters of the
- * `fun`s, `fix`es and `forall`s it is inside, the patterns of the
- * `let`s whose body it is in, and of the case arms it is in. Empty if
- * `id` isn't in `e`. */
-let binders = (id: Id.t, e: Exp.t): list((Pat.t, binder_source)) => {
+/* What a node's position in a goal tells a focus on it, read from the
+ * root down.
+ *
+ * `Binder`: the node is inside a binder of the goal.
+ *
+ * `Side`: the node is in one operand of a connective, and the other
+ * operand, `source`, is known while rewriting it, since the connective's
+ * value doesn't depend on the node otherwise:
+ *   - in `A && B`, `A` while rewriting `B` and `B` while rewriting `A`;
+ *   - in `A || B`, `!A` while rewriting `B` and `!B` while rewriting `A`;
+ *   - in `A ==> B`, `A` while rewriting `B` and `!B` while rewriting `A`;
+ *   - in `if c then t else e`, `c` in `t` and `!c` in `e`.
+ * `negated` says the fact is `!source`. `guarded` is false only for an
+ * `if`'s condition, which both sides of a rewrite in a branch branch on
+ * alike (see `check_focus`). */
+type side = {
+  source: Exp.t,
+  negated: bool,
+  guarded: bool,
+};
+
+type context =
+  | Binder(Pat.t, binder_source)
+  | Side(side);
+
+/* The binders and connectives around the node with id `id` in `e`,
+ * outermost first. Empty if `id` isn't in `e`. */
+let context = (id: Id.t, e: Exp.t): list(context) => {
   let rec go = (outer, e: Exp.t) =>
     if (Id.equal(Exp.rep_id(e), id)) {
       Some(List.rev(outer));
     } else {
-      let under = (p, source) => go([(p, source), ...outer]);
+      let under = (p, source) => go([Binder(p, source), ...outer]);
+      let beside = (~guarded=true, ~negated, source) =>
+        go([
+          Side({
+            source,
+            negated,
+            guarded,
+          }),
+          ...outer,
+        ]);
+      let first_found = attempts => List.find_map(~f=f => f(), attempts);
       switch (Exp.term_of(e)) {
       | Fun(p, _, _, _)
       | FixF(p, _, _) => List.find_map(~f=under(p, Parameter), children(e))
@@ -318,8 +350,43 @@ let binders = (id: Id.t, e: Exp.t): list((Pat.t, binder_source)) => {
             rules,
           )
         }
+      | BinOp(Bool(And), a, b) =>
+        first_found([
+          () => beside(~negated=false, b, a),
+          () => beside(~negated=false, a, b),
+        ])
+      | BinOp(Bool(Or), a, b) =>
+        first_found([
+          () => beside(~negated=true, b, a),
+          () => beside(~negated=true, a, b),
+        ])
+      | BinOp(Bool(Implies), a, b) =>
+        first_found([
+          () => beside(~negated=true, b, a),
+          () => beside(~negated=false, a, b),
+        ])
+      | If(c, t, f) =>
+        first_found([
+          () => go(outer, c),
+          () => beside(~guarded=false, ~negated=false, c, t),
+          () => beside(~guarded=false, ~negated=true, c, f),
+        ])
       | _ => List.find_map(~f=go(outer), children(e))
       };
     };
   go([], e) |> Option.value(~default=[]);
 };
+
+/* The patterns binding variables around the node with id `id` in `e`,
+ * outermost first, with what each binds to: the parameters of the
+ * `fun`s, `fix`es and `forall`s it is inside, the patterns of the
+ * `let`s whose body it is in, and of the case arms it is in. Empty if
+ * `id` isn't in `e`. */
+let binders = (id: Id.t, e: Exp.t): list((Pat.t, binder_source)) =>
+  List.filter_map(
+    ~f=
+      fun
+      | Binder(p, source) => Some((p, source))
+      | Side(_) => None,
+    context(id, e),
+  );
