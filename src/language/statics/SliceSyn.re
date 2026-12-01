@@ -1654,29 +1654,36 @@ and syn_if =
     )
     : t => {
   let ctx = ctx_at(env, e);
-  let branch = (b: Exp.t, q: Typ.t): t => {
+  let result = Typ.normalize(ctx, ty_at(env, e));
+  let wrapped = (b: Exp.t) =>
+    !SliceQuery.is_gap(result)
+    && !SliceQuery.is_gap(ana_at(env, e))
+    && !Typ.fast_equal(Typ.normalize(ctx, ty_at(env, b)), result);
+  let branch = (b: Exp.t, q: Typ.t): (t, Typ.t) => {
     let r = syn(env, b, q);
-    let b_ty = Typ.normalize(ctx, ty_at(env, b));
-    let context_typed =
-      !SliceQuery.is_gap(ana_at(env, b))
-      && !SliceQuery.is_gap(b_ty)
-      && Typ.fast_equal(b_ty, Typ.normalize(ctx, ana_at(env, b)))
-      && (
-        explains(ctx, q, b_ty)
-        || !SliceQuery.is_gap(q)
-        && !SliceQuery.is_gap(SliceQuery.whnf(ctx, b_ty))
-        && Typ.slice_meet(ctx, q, b_ty) != None
-      );
-    explains(ctx, q, r.psi)
-      ? r
-      : context_typed
-          ? witness_branch(env, b)
-          : {
-            kept: false,
-            omitted: omit_exp(b),
-            gamma: SliceGamma.empty,
-            psi: gap,
-          };
+    let contribution =
+      wrapped(b) ? result : Typ.normalize(ctx, syn_ty_at(env, b));
+    let supplies =
+      explains(ctx, q, contribution)
+      || wrapped(b)
+      && !SliceQuery.is_gap(q)
+      && !SliceQuery.is_gap(SliceQuery.whnf(ctx, contribution))
+      && Typ.slice_meet(ctx, q, contribution) != None;
+    wrapped(b) && supplies
+      ? (witness_branch(env, b), result)
+      : explains(ctx, q, own_syn_psi(env, b, r))
+          ? (r, own_syn_psi(env, b, r))
+          : supplies
+              ? (witness_branch(env, b), contribution)
+              : (
+                {
+                  kept: false,
+                  omitted: omit_exp(b),
+                  gamma: SliceGamma.empty,
+                  psi: gap,
+                },
+                gap,
+              );
   };
   let then_ty = Typ.normalize(ctx, ty_at(env, then_));
   let else_ty = Typ.normalize(ctx, ty_at(env, else_));
@@ -1689,12 +1696,11 @@ and syn_if =
       }
     );
   let (first, second) = else_first ? (else_, then_) : (then_, else_);
-  let first_r = branch(first, query);
-  let first_psi = own_psi(env, first, first_r);
+  let (first_r, first_psi) = branch(first, query);
   let residual =
     first_r.kept ? SliceQuery.residual(ctx, query, first_psi) : query;
-  let second_r = branch(second, residual);
-  let psi = Typ.meet_gap(ctx, first_psi, own_psi(env, second, second_r));
+  let (second_r, second_psi) = branch(second, residual);
+  let psi = Typ.meet_gap(ctx, first_psi, second_psi);
   let (t_, f_) = else_first ? (second_r, first_r) : (first_r, second_r);
   let fixed = ty_at(env, e);
   let differs = (b: Exp.t) =>
@@ -1954,7 +1960,21 @@ and syn_match =
           );
         } else {
           let b = syn(env, body, residual);
-          if (!explains(ctx, residual, b.psi)
+          let body_syn = Typ.normalize(ctx, syn_ty_at(env, body));
+          let from_ana =
+            !explains(ctx, residual, b.psi)
+            && explains(ctx, residual, body_syn)
+            && !SliceQuery.is_gap(ana_at(env, body))
+            && Typ.fast_equal(
+                 body_syn,
+                 Typ.normalize(ctx, ana_at(env, body)),
+               );
+          let (b, credited) =
+            from_ana
+              ? (witness_branch(env, body), gap)
+              : (b, own_syn_psi(env, body, b));
+          if (!from_ana
+              && !explains(ctx, residual, b.psi)
               || !Typ.is_consistent(ctx, syn_ty_at(env, body), residual)) {
             (
               unions([omitted, omit_pat(p), omit_exp(body)]),
@@ -1970,7 +1990,7 @@ and syn_match =
                 ctx,
                 [gamma, ps.gamma, SliceGamma.without(b.gamma, binders(p))],
               ),
-              Typ.meet_gap(ctx, psi, own_syn_psi(env, body, b)),
+              Typ.meet_gap(ctx, psi, credited),
               Typ.meet_gap(
                 ctx,
                 scrut_demand,
@@ -1991,7 +2011,10 @@ and syn_match =
         Typ.normalize(ctx, fixed),
       );
   let witnessed =
-    !SliceQuery.is_gap(ana_at(env, e))
+    (
+      !SliceQuery.is_gap(ana_at(env, e))
+      || SliceQuery.is_gap(Typ.normalize(ctx, fixed))
+    )
     && !SliceQuery.is_gap(SliceQuery.residual(ctx, query, psi))
     && List.exists(((_, body)) => differs(body), rules);
   let (omitted, gamma, psi) =
@@ -2244,7 +2267,56 @@ and slice_pat =
           Typ.meet_gap(pat_ctx_at(env, p), opaque.supplied, own.supplied),
       }
       : opaque;
-  | _ => slice_pat_form(env, p, ~query, ~demands)
+  | _ =>
+    switch (pat_info(env, p)) {
+    | Some({
+        label_inference: Some(SingletonLabelInference({label, _})),
+        ctx,
+        _,
+      }) =>
+      let singleton = (t: Typ.t) =>
+        switch (Typ.term_of(SliceQuery.whnf(ctx, t))) {
+        | Prod([item]) =>
+          switch (SliceQuery.tup_label(ctx, item)) {
+          | (Some(name), inner) when name == label => Some(inner)
+          | _ => None
+          }
+        | _ => None
+        };
+      let wrap = (t: Typ.t) =>
+        singleton(t) != None
+        || SliceQuery.is_gap(t)
+        && singleton(query) == None
+          ? t : Typ.temp(Prod([SliceQuery.mk_tup_label(label, t)]));
+      let r = slice_pat_form(env, p, ~query, ~demands);
+      let r =
+        switch (Pat.term_of(p)) {
+        | Var(_) when !r.kept && singleton(query) != None => {
+            ...r,
+            kept: true,
+            omitted: Id.Set.empty,
+          }
+        | _ => r
+        };
+      {
+        ...r,
+        phi: wrap(r.phi),
+      };
+    | _ => slice_pat_form(env, p, ~query, ~demands)
+    }
+  }
+
+and holds_pat_focus = (env: env, p: Pat.t): bool =>
+  switch (env.pat_demand) {
+  | Some((id, _)) =>
+    List.mem(id, IdTagged.ids(p))
+    || (
+      switch (StaticsBase.Map.lookup(id, env.info_map)) {
+      | Some(InfoPat({ancestors, _})) => List.mem(Pat.rep_id(p), ancestors)
+      | _ => false
+      }
+    )
+  | None => false
   }
 
 and fits_query = (ctx: Ctx.t, query: Typ.t, t: Typ.t): bool => {
@@ -2440,6 +2512,45 @@ and slice_pat_form =
       | Some((id, _)) => !holds_pat(item, id)
       | None => true
       };
+    let item_ty = (item: Pat.t) =>
+      switch (pat_info(env, item)) {
+      | Some({elab_syn_ty, _}) => elab_syn_ty
+      | None => gap
+      };
+    let element_ana =
+      switch (pat_info(env, p)) {
+      | Some({ana, _}) => SliceQuery.list_elem(ctx, ana)
+      | None => gap
+      };
+    let conflict = (candidates: list((int, Pat.t))) =>
+      List.find_map(
+        ((i, a)) =>
+          List.find_map(
+            ((j, b)) =>
+              i < j && !Typ.is_consistent(ctx, item_ty(a), item_ty(b))
+                ? Some([i, j]) : None,
+            candidates,
+          ),
+        candidates,
+      );
+    let witnesses =
+      !SliceQuery.is_gap(query)
+      && SliceQuery.is_gap(element_ana)
+      && !
+           List.exists2(
+             (item, off) =>
+               !off_path(item) && SliceQuery.supplies(ctx, element, off),
+             items,
+             offered,
+           )
+        ? {
+          let all = List.mapi((i, item) => (i, item), items);
+          switch (conflict(List.filter(((_, a)) => off_path(a), all))) {
+          | Some(w) => Some(w)
+          | None => conflict(all)
+          };
+        }
+        : None;
     let indexed =
       List.mapi((i, item) => (i, item), items)
       |> List.stable_sort(((i, a), (j, b)) =>
@@ -2460,7 +2571,29 @@ and slice_pat_form =
       List.fold_left(
         ((visited, supplied), (i, item)) => {
           let asked = SliceQuery.residual(ctx, need, supplied);
-          let r = slice_pat(env, item, ~query=asked, ~demands);
+          let marked =
+            switch (pat_info(env, item)) {
+            | Some({marks: [_, ..._], _}) => true
+            | _ => false
+            };
+          let r =
+            switch (witnesses) {
+            | Some(w) when off_path(item) =>
+              List.mem(i, w)
+                ? slice_pat(env, item, ~query=item_ty(item), ~demands)
+                : nothing_pat(item)
+            | Some(w) when List.mem(i, w) =>
+              slice_pat(
+                env,
+                item,
+                ~query=Typ.meet_gap(ctx, asked, item_ty(item)),
+                ~demands,
+              )
+            | _ =>
+              off_path(item) && marked
+                ? nothing_pat(item)
+                : slice_pat(env, item, ~query=asked, ~demands)
+            };
           ([(i, r), ...visited], Typ.meet_gap(ctx, supplied, r.supplied));
         },
         ([], gap),
@@ -2508,7 +2641,7 @@ and slice_pat_form =
         ctx,
         [
           SliceQuery.mk_list(h.supplied),
-          Typ.is_consistent(ctx, SliceQuery.mk_list(gap), t.supplied)
+          Typ.is_consistent(ctx, SliceQuery.mk_list(h.supplied), t.supplied)
             ? t.supplied : gap,
         ],
       );
@@ -2557,11 +2690,12 @@ and slice_pat_form =
         !SliceQuery.is_gap(query)
         && (
           switch (pat_info(env, p)) {
-          | Some({marks: [_, ..._], _}) => true
+          | Some({marks: [_, ..._], ana, _}) =>
+            !holds_pat_focus(env, inner)
+            && !fits_query(ctx, ana, Typ.slice_desugar_sig(ctx, ann))
           | _ => false
           }
-        )
-        && !fits_query(ctx, query, Typ.slice_desugar_sig(ctx, ann)) =>
+        ) =>
     let r = slice_pat(env, inner, ~query=gap, ~demands);
     r.kept
       ? {
@@ -2592,9 +2726,16 @@ and slice_pat_form =
       | Ap(head, _) => constructed(head)
       | _ => false
       };
+    let remainder = Typ.subtract_uncollapsed(ctx, demanded, r.supplied);
     let ann_query =
-      constructed(inner) && Typ.is_consistent(ctx, demanded, r.supplied)
-        ? Typ.subtract_uncollapsed(ctx, demanded, r.supplied) : demanded;
+      constructed(inner)
+      && Typ.is_consistent(ctx, demanded, r.supplied)
+      && SliceQuery.supplies(
+           ctx,
+           demanded,
+           Typ.meet_gap(ctx, remainder, r.supplied),
+         )
+        ? remainder : demanded;
     if (!r.kept && SliceQuery.is_gap(ann_query)) {
       nothing_pat(p);
     } else {
