@@ -428,11 +428,17 @@ let rec go = (ctx: Ctx.t, scope: scope, d: DHExp.t, m: t): (typed, t) => {
         },
         m,
       );
-    /* A closure's variables are its environment's values, typed when used */
+    /* A closure's variables are its environment's values, each typed once,
+       when first used */
     | Closure(env, d1) =>
+      let env_tys =
+        Environment.map(
+          v => lazy(fst(go(ctx, scope, v, Id.Map.empty)).ty),
+          env,
+        );
       let env_scope = x =>
-        switch (Environment.lookup(env, x)) {
-        | Some(v) => Some(fst(go(ctx, scope, v, Id.Map.empty)).ty)
+        switch (Environment.lookup(env_tys, x)) {
+        | Some(ty) => Some(Lazy.force(ty))
         | None => scope(x)
         };
       go'(~scope=env_scope, d1, m);

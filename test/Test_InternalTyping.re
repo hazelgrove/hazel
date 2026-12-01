@@ -133,5 +133,35 @@ let tests = (
         check_ty("y", "String", InternalTyping.ty(ctx, closure));
       },
     ),
+    /* Each use of a closure's variable used to re-type its value: this
+       took 18s before environment types were cached, 13ms after */
+    test_case(
+      "A closure's environment is typed once per variable",
+      `Quick,
+      () => {
+        module F = IdTagged.FreshGrammar;
+        let xs = F.Exp.list_lit(List.init(5000, ~f=i => F.Exp.int(i)));
+        let uses = (n, x) =>
+          List.init(n, ~f=_ => F.Exp.var(Var.of_literal(x)));
+        let with_xs =
+          Environment.extend(Environment.empty, (Var.of_literal("xs"), xs));
+        let inner =
+          Exp.fresh(Closure(with_xs, F.Exp.tuple(uses(50, "xs"))));
+        let env = Environment.extend(with_xs, (Var.of_literal("g"), inner));
+        let closure =
+          Exp.fresh(
+            Closure(env, F.Exp.tuple(uses(50, "xs") @ uses(50, "g"))),
+          );
+        let t0 = Stdlib.Sys.time();
+        let _ = InternalTyping.mk(ctx, closure);
+        let ms = (Stdlib.Sys.time() -. t0) *. 1000.;
+        check(
+          bool,
+          Printf.sprintf("typed in %.0fms", ms),
+          true,
+          Float.(ms < 1000.),
+        );
+      },
+    ),
   ],
 );
