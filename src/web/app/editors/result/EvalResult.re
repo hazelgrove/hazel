@@ -106,7 +106,11 @@ module CellStepper = {
               info_map: statics.info_map,
               typing: Ctx.empty,
             },
-            StepperRows.chain(~proof_map, proof(cell)),
+            StepperRows.chain(
+              ~proof_map,
+              ~blocks=cell.stepper.blocks,
+              proof(cell),
+            ),
             cell.stepper,
           ),
       };

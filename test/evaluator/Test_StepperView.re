@@ -57,7 +57,12 @@ module Fixture = {
         cell,
         id,
         theorem,
-        rows: Rows.of_theorem(~proof_map=theorems.proof_map, theorem.proof),
+        rows:
+          Rows.of_theorem(
+            ~proof_map=theorems.proof_map,
+            ~blocks=theorem.stepper.blocks,
+            theorem.proof,
+          ),
       }
     | None => Alcotest.fail("no theorem " ++ name)
     };
@@ -3517,6 +3522,114 @@ module Writing = {
             box(fixed.f).editor.editor.state.zipper,
           ),
         );
+      },
+    ),
+    test_case(
+      "Focus opens a block whose box keeps what the row's box held",
+      `Quick,
+      () => {
+        let w = mk("theorem t = (1 + 1) * (2 + 0) == 4 proof ? in t");
+        let w = {
+          ...w,
+          f: type_(w.f, "2"),
+        };
+        let row = box_row(w.f);
+        let from = Fixture.goal(w.f, row);
+        let node =
+          Occurrence.in_source_order(~stop=_ => false, from.written)
+          |> List.find_exn(~f=e => print(e) == "2 + 0");
+        let target = Option.value_exn(Picker.Goal.target(from, Node(node)));
+        let written =
+          Proof.fresh(
+            Picker.Terms.focus(
+              ~selector=target.selector,
+              ~index=target.index,
+              Proof.fresh(EmptyHole),
+            ),
+          );
+        let next = Option.value_exn(Stepper.Focus.after_write([written]));
+        let w = {
+          ...w,
+          f:
+            Fixture.act(
+              w.f,
+              (row.key, FocusedHere(next, Proof.rep_id(written))),
+            ),
+        };
+        let w = write(w, Picker.Patches.write(row, written));
+        let block =
+          List.find_exn(~f=(r: Rows.t) => r.key == next, Fixture.all(w.f));
+        check(string, "the block's goal", "(2 + 0)", goal(block));
+        check(
+          string,
+          "its box has the text",
+          "2",
+          switch (Fixture.local(w.f, block).box) {
+          | Some(box) =>
+            Printer.of_zipper(~holes="?", box.editor.editor.state.zipper)
+          | None => Alcotest.fail("no box in the block")
+          },
+        );
+      },
+    ),
+    test_case(
+      "a block opened with Focus stays a block once it holds one step",
+      `Quick,
+      () => {
+        let w = mk("theorem t = (1 + 1) * (2 + 0) == 4 proof ? in t");
+        let row = box_row(w.f);
+        let from = Fixture.goal(w.f, row);
+        let node =
+          Occurrence.in_source_order(~stop=_ => false, from.written)
+          |> List.find_exn(~f=e => print(e) == "2 + 0");
+        let target = Option.value_exn(Picker.Goal.target(from, Node(node)));
+        let written =
+          Proof.fresh(
+            Picker.Terms.focus(
+              ~selector=target.selector,
+              ~index=target.index,
+              Proof.fresh(EmptyHole),
+            ),
+          );
+        let next = Option.value_exn(Stepper.Focus.after_write([written]));
+        let w = {
+          ...w,
+          f:
+            Fixture.act(
+              w.f,
+              (row.key, FocusedHere(next, Proof.rep_id(written))),
+            ),
+        };
+        let w = write(w, Picker.Patches.write(row, written));
+        let hole =
+          List.find_exn(~f=(r: Rows.t) => r.key == next, Fixture.all(w.f));
+        let step = Proof.fresh(EvalStep);
+        let after = Option.value_exn(Stepper.Focus.after_write([step]));
+        let w = {
+          ...w,
+          f: Fixture.act(w.f, (hole.key, Wrote(after))),
+        };
+        let w = write(w, Picker.Patches.write(hole, step));
+        let focus =
+          List.find_exn(
+            ~f=(r: Rows.t) => r.key == (Proof.rep_id(written), Incoming),
+            Fixture.all(w.f),
+          );
+        switch (focus.kind) {
+        | Step(Focus(rows)) =>
+          check(
+            bool,
+            "the proof goes on in the block",
+            true,
+            List.exists(
+              ~f=
+                (r: Rows.t) =>
+                  r.key == after && Option.is_some(Fixture.local(w.f, r).box),
+              Rows.all(rows),
+            ),
+          )
+        | _ => Alcotest.fail("the focus is drawn as its step")
+        };
       },
     ),
     test_case(

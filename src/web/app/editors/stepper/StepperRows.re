@@ -158,11 +158,24 @@ let passes_goal_through = (step: Proof.t): bool =>
 
 /* The rows of the chain `proof`. With `open_end` off, a step can't be
  * written after the chain's last one: the chain is a focus's steps, and
- * more steps follow the focus, so a step there would go between rows. */
+ * more steps follow the focus, so a step there would go between rows.
+ *
+ * `blocks` holds the focuses drawn as a block of rows even with one step:
+ * the ones opened as a block (the stepper's "Focus"), which the program
+ * text doesn't tell apart from a step on an underlined part. */
 let rec chain =
-        (~proof_map: ProofMap.t, ~open_end=true, proof: Proof.t): list(t) => {
+        (
+          ~proof_map: ProofMap.t,
+          ~blocks: list(Id.t)=[],
+          ~open_end=true,
+          proof: Proof.t,
+        )
+        : list(t) => {
   let (step, tail) = split(proof);
   let lookup = p => ProofMap.lookup(Proof.rep_id(p), proof_map);
+  let single_step = step =>
+    List.mem(blocks, Proof.rep_id(step), ~equal=Id.equal)
+      ? None : single_step(step);
   /* A one-step focus's row is its step's: the step's marks and side
    * conditions, unless the focus itself is at fault. */
   let entry =
@@ -185,10 +198,10 @@ let rec chain =
     | Some({incoming: None, _})
     | None => None
     };
-  let nested = chain(~proof_map, ~open_end=true);
+  let nested = chain(~proof_map, ~blocks, ~open_end=true);
   /* `have` and `alias` keep their goal, so their body is the rest of this
    * chain. */
-  let rest = chain(~proof_map, ~open_end);
+  let rest = chain(~proof_map, ~blocks, ~open_end);
   let acts_on =
     switch (step.term) {
     /* The checker starts a focus's body from the occurrence it selected. */
@@ -233,7 +246,12 @@ let rec chain =
         Step(
           single_step(step) == None
             ? Focus(
-                chain(~proof_map, ~open_end=open_end && tail == None, body),
+                chain(
+                  ~proof_map,
+                  ~blocks,
+                  ~open_end=open_end && tail == None,
+                  body,
+                ),
               )
             : Leaf,
         ),
@@ -266,7 +284,10 @@ let rec chain =
     | Seq(_, _) => row(Step(Leaf))
     };
   switch (tail, row.kind) {
-  | (Some(tail), _) => [row, ...chain(~proof_map, ~open_end, tail)]
+  | (Some(tail), _) => [
+      row,
+      ...chain(~proof_map, ~blocks, ~open_end, tail),
+    ]
   /* A hole at the end already stands for "the proof continues here". */
   | (None, Hole) => [row]
   /* `have` and `alias` keep their goal, so their body's own last row is
@@ -290,7 +311,9 @@ let rec chain =
 
 /* The rows of a theorem's proof. A proof that reads Refuted can't go on,
  * as one at `true` can't, so none of its rows continues. */
-let of_theorem = (~proof_map: ProofMap.t, proof: Proof.t): list(t) => {
+let of_theorem =
+    (~proof_map: ProofMap.t, ~blocks: list(Id.t)=[], proof: Proof.t)
+    : list(t) => {
   let rec closed = (rows: list(t)): list(t) =>
     List.map(
       ~f=
@@ -325,7 +348,7 @@ let of_theorem = (~proof_map: ProofMap.t, proof: Proof.t): list(t) => {
           },
       rows,
     );
-  let rows = chain(~proof_map, proof);
+  let rows = chain(~proof_map, ~blocks, proof);
   ProofMap.full_status_of_proof(proof_map, proof) == Refuted
     ? closed(rows) : rows;
 };
@@ -459,6 +482,16 @@ let layout = (row: t, ~expanded: list(int)): layout => {
 type row = t;
 
 /* A row's status, from the marks the checker recorded for its step. */
+/* The step a one-step focus's row is drawn as. None for a focus drawn
+ * as a block, as `blocks` asks for, and for any other row. */
+let drawn_step = (row: t): option(Proof.t) =>
+  switch (row.kind) {
+  | Step(Leaf) => single_step(row.step)
+  | Step(Body(_) | Cases(_) | Premises(_) | Focus(_))
+  | Hole
+  | End => None
+  };
+
 module Status = {
   type t =
     /* Checked, with no marks. Says nothing about whether the goal is
@@ -490,7 +523,7 @@ module Status = {
           when
             Proof.args_have_hole(row.step)
             || Option.value_map(
-                 single_step(row.step),
+                 drawn_step(row),
                  ~default=false,
                  ~f=Proof.args_have_hole,
                ) =>
