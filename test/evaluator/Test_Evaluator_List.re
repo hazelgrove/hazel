@@ -39,3 +39,136 @@ let tests = (
     }),
   ],
 );
+
+/* A runtime list keeps its element type through each step, and comparisons see it. */
+module ElementTypes = {
+  open Language;
+  open Test_Evaluator_Prelude;
+  open Alcotest;
+
+  let tests = (
+    "Evaluator.List: element types",
+    [
+      /* A list carries its element type, so a list left with no elements
+         still has the type its program gave it. */
+      test_case("[] : [Int] evaluates to a value of type [Int]", `Quick, () =>
+        evaluates_to_type("[] : [Int]", List(Atom(Int) |> Typ.fresh))
+      ),
+      test_case("Consing onto a typed empty list", `Quick, () =>
+        parse_and_evaluate_test("[1]", "let xs : [Int] = [] in 1 :: xs")
+      ),
+      test_case("Matching a typed empty list against []", `Quick, () =>
+        parse_and_evaluate_test(
+          "1",
+          "case ([] : [Int]) | [] => 1 | _ => 2 end",
+        )
+      ),
+      test_case("Matching a typed empty list against a cons", `Quick, () =>
+        parse_and_evaluate_test(
+          "2",
+          "case ([] : [Int]) | x :: xs => 1 | _ => 2 end",
+        )
+      ),
+      test_case("Concatenating onto a typed empty list", `Quick, () =>
+        parse_and_evaluate_test("[1]", "([] : [Int]) @ [1]")
+      ),
+      test_case(
+        "Concatenating two typed empty lists keeps the type", `Quick, () =>
+        evaluates_to_type(
+          "([] : [Int]) @ ([] : [Int])",
+          List(Atom(Int) |> Typ.fresh),
+        )
+      ),
+      test_case("The tail of a one-element list keeps the type", `Quick, () =>
+        evaluates_to_type(
+          "case [1] | _ :: xs => xs | [] => [] end",
+          List(Atom(Int) |> Typ.fresh),
+        )
+      ),
+      test_case("A cast to [?] evaluates to the empty list", `Quick, () =>
+        parse_and_evaluate_test("[]", "[] : [?]")
+      ),
+      test_case(
+        "Matching a typed empty list of a recursive list type", `Quick, () =>
+        parse_and_evaluate_test(
+          "1",
+          "type T = rec t -> [t] in let x : T = [] in case x | [] => 1 | _ => 2 end",
+        )
+      ),
+      test_case("Stepper agrees: consing onto a typed empty list", `Quick, () =>
+        stepper_agrees("let xs : [Int] = [] in 1 :: xs")
+      ),
+      test_case("Stepper agrees: a typed empty list", `Quick, () =>
+        stepper_agrees("[] : [Int]")
+      ),
+      test_case(
+        "A projection from a typed empty list keeps its type", `Quick, () =>
+        evaluates_to_type(
+          "([] : [(a=Int)]).a",
+          List(Atom(Int) |> Typ.fresh),
+        )
+      ),
+      test_case(
+        "A projection from the tail of a list keeps its type", `Quick, () =>
+        evaluates_to_type(
+          "(case [(a=1, b=2)] | _ :: xs => xs | [] => [] end).a",
+          List(Atom(Int) |> Typ.fresh),
+        )
+      ),
+      /* A proof of `[1] == [1]` meets a `proof_of` quoting the user's `[1] == [1]`:
+         the proof's lists carry types the quoted ones don't. */
+      test_case("A proof matches its proposition up to list types", `Quick, () =>
+        parse_and_evaluate_test(
+          "true",
+          "theorem t = [1] == [1] in (fun (h : proof_of [1] == [1] end) -> true)(t)",
+        )
+      ),
+      /* Through `?`, the proof meets the `proof_of` cast at runtime: its
+         proposition's lists carry types the quoted ones don't. */
+      test_case(
+        "A proof meets its proposition's cast up to list types", `Quick, () =>
+        check(
+          bool,
+          "the cast is gone",
+          true,
+          switch (
+            parse_and_evaluate(
+              "theorem t = [1] == [1] in let u : ? = t in (fun (p : proof_of [1] == [1] end) -> p)(u)",
+            ).
+              term
+          ) {
+          | ProofObject(_) => true
+          | _ => false
+          },
+        )
+      ),
+      /* The tail of `[1]` carries `Int`; a `[]` checked against `[?]` does not.
+         They are the same term, as induction joining the cases' results needs. */
+      test_case(
+        "Equal lists reached along different paths are the same term",
+        `Quick,
+        () => {
+          let tail =
+            parse_and_evaluate("case [1] | _ :: xs => xs | [] => [] end");
+          let written = parse_and_evaluate("[] : [?]");
+          check(
+            bool,
+            "same term",
+            true,
+            Exp.fast_equal_ignoring_list_types(tail, written),
+          );
+          check(
+            bool,
+            "but a changed elaboration",
+            false,
+            Exp.fast_equal(tail, written),
+          );
+        },
+      ),
+      test_case(
+        "Stepper agrees: a projection from a typed empty list", `Quick, () =>
+        stepper_agrees("([] : [(a=Int, b=Bool)]).a")
+      ),
+    ],
+  );
+};
