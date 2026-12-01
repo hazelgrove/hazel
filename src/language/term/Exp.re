@@ -22,6 +22,7 @@ type cls =
   | Var
   | Let
   | Theorem
+  | Explore
   | Forall
   | FixF
   | TyAlias
@@ -143,6 +144,7 @@ let rec strip_wrappers = (e: t): t =>
   | If(_)
   | Seq(_)
   | Test(_)
+  | Explore(_)
   | HintedTest(_)
   | Filter(_)
   | Closure(_)
@@ -183,6 +185,7 @@ let rec cls_of_term: type a. Grammar.exp_term(a) => cls =
   | Var(_) => Var
   | Let(_) => Let
   | Theorem(_) => Theorem
+  | Explore(_) => Explore
   | Forall(_) => Forall
   | FixF(_) => FixF
   | TyAlias(_) => TyAlias
@@ -245,6 +248,7 @@ let show_cls: cls => string =
   | Var => "Variable reference"
   | Let => "Let expression"
   | Theorem => "Theorem expression"
+  | Explore => "Explore expression"
   | Forall => "Forall expression"
   | FixF => "Fixpoint operator"
   | TyAlias => "Type Alias definition"
@@ -315,6 +319,7 @@ let rec match_tup_label: t => option((LabeledTuple.label, t)) = {
     | If(_)
     | Seq(_)
     | Test(_)
+    | Explore(_)
     | HintedTest(_)
     | Filter(_)
     | Closure(_)
@@ -387,6 +392,7 @@ let rec is_fun = (e: t) => {
   | If(_)
   | Seq(_)
   | Test(_)
+  | Explore(_)
   | HintedTest(_)
   | Filter(_)
   | Cons(_)
@@ -447,6 +453,7 @@ let rec is_tuple_of_functions = (e: t) =>
     | If(_)
     | Seq(_)
     | Test(_)
+    | Explore(_)
     | HintedTest(_)
     | Filter(_)
     | Cons(_)
@@ -498,6 +505,7 @@ let rec ctr_name = (e: t): option(Constructor.t) =>
   | If(_)
   | Seq(_)
   | Test(_)
+  | Explore(_)
   | HintedTest(_)
   | Filter(_)
   | Closure(_)
@@ -580,6 +588,7 @@ let rec get_num_of_functions = (e: t) =>
     | If(_)
     | Seq(_)
     | Test(_)
+    | Explore(_)
     | HintedTest(_)
     | Cons(_)
     | ListConcat(_)
@@ -668,6 +677,7 @@ let rec get_fn_name = (e: t) => {
   | If(_)
   | Seq(_)
   | Test(_)
+  | Explore(_)
   | HintedTest(_)
   | Filter(_)
   | Closure(_)
@@ -725,6 +735,7 @@ let rec map_fn_name = (f: option(Var.t) => option(Var.t), e: t): t => {
   | If(_)
   | Seq(_)
   | Test(_)
+  | Explore(_)
   | HintedTest(_)
   | Filter(_)
   | Closure(_)
@@ -809,6 +820,7 @@ let tpat_binder = (exp: t): option(TPat.t) =>
   | Var(_)
   | Let(_)
   | Theorem(_)
+  | Explore(_)
   | Forall(_)
   | Standard(_)
   | FixF(_)
@@ -990,6 +1002,7 @@ let free_vars = (e: t): list(Var.t) => {
     | Asc(_)
     | Module(_)
     | Standard(_)
+    | Explore(_)
     | ModuleExp(_) => ignore(cont(e))
     };
     e;

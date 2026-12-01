@@ -120,10 +120,10 @@ module Rewrite = {
     result^;
   };
 
-  /* The theorem whose proof has the node `proof_id`: its id and its whole
-   * proof. */
+  /* The theorem (or explore) whose proof has the node `proof_id`: its
+   * id, its whole proof and the theorem itself. */
   let theorem_around =
-      (~proof_id: Id.t, root: Exp.t): option((Id.t, Proof.t)) => {
+      (~proof_id: Id.t, root: Exp.t): option((Id.t, Proof.t, Exp.t)) => {
     let rec has_node = (p: Proof.t): bool =>
       Id.equal(Proof.rep_id(p), proof_id)
       || List.exists(~f=has_node, Proof.children(p));
@@ -134,8 +134,9 @@ module Rewrite = {
           (cont, e) => {
             switch (e.term) {
             | Theorem(_, _, proof, _)
+            | Explore(_, proof)
                 when Option.is_none(result^) && has_node(proof) =>
-              result := Some((Exp.rep_id(e), proof))
+              result := Some((Exp.rep_id(e), proof, e))
             | _ => ()
             };
             cont(e);
@@ -233,8 +234,28 @@ module Splice = {
            * whole proof instead, which has its slot to itself. */
           let partial =
             List.exists(~f=p => !Piece.is_secondary(p), pre @ post);
+          /* A body after `let ... in` (or `theorem ... in`, ...) with
+           * nothing after it is the whole body whatever replaces it:
+           * those prefixes bind loosest. */
+          let whole_body =
+            List.for_all(~f=Piece.is_secondary, post)
+            && List.for_all(
+                 ~f=
+                   (p: Piece.t) =>
+                     switch (p) {
+                     | Tile(t) =>
+                       Tile.is_complete(t)
+                       && Option.equal(
+                            String.equal,
+                            List.last(Tile.label(t)),
+                            Some("in"),
+                          )
+                     | _ => Piece.is_secondary(p)
+                     },
+                 pre,
+               );
           let new_seg =
-            if (!partial || raw_atomic) {
+            if (!partial || raw_atomic || whole_body) {
               Some(raw);
             } else {
               switch (replacement) {
@@ -830,10 +851,15 @@ let apply_patch = (zipper: Zipper.t, patch: patch): Zipper.t => {
         );
       /* A replacement of several pieces can't be spliced in beside the
        * old node's siblings, but its theorem's whole proof can take the
-       * place of the old one. */
+       * place of the old one. The steps of an `explore <exp> end` are not
+       * in the text at all (`Proof.explore_hole`), so the explore as a
+       * whole takes the place of the old one, with its new `proof`. */
       let whole_proofs =
         switch (Rewrite.theorem_around(~proof_id=target_id, root), theorem) {
-        | (Some((_, before)), Some((_, after))) => [(before, after)]
+        | (Some((_, before, before_node)), Some((_, after, after_node))) => [
+            (Proof(before): Any.t, Proof(after): Any.t),
+            (Exp(before_node), Exp(after_node)),
+          ]
         | _ => []
         };
       CaretPreserving.transform(
@@ -844,12 +870,15 @@ let apply_patch = (zipper: Zipper.t, patch: patch): Zipper.t => {
               ~f=
                 ((before, after)) =>
                   Splice.local(
-                    ~old_node=Proof(before),
-                    ~replacement=Proof(after),
+                    ~old_node=before,
+                    ~replacement=after,
                     ~reflow=false,
                     seg,
                   ),
-              [(old, replacement), ...whole_proofs],
+              [
+                (Proof(old): Any.t, Proof(replacement): Any.t),
+                ...whole_proofs,
+              ],
             );
           let edited =
             switch (spliced) {
@@ -858,7 +887,7 @@ let apply_patch = (zipper: Zipper.t, patch: patch): Zipper.t => {
             };
           let edited =
             switch (theorem) {
-            | Some((theorem_id, _)) when reflow =>
+            | Some((theorem_id, _, _)) when reflow =>
               Reflow.proof(~theorem_id, edited)
             | _ => edited
             };

@@ -167,10 +167,17 @@ let switch_variant = (variant: Tile.t => option(Form.family), z: t): t => {
     | [Tile(t) as p, ...rest] =>
       switch (variant(t)) {
       | Some(fam) =>
+        /* The variant's own sort: a proof form's is `Proof`, an
+           explore's `Exp`. */
+        let sort =
+          switch (Form.defs_of(fam)) {
+          | [def, ..._] => def.mold.out
+          | [] => t.sort
+          };
         let t = {
           ...t,
           form: Compound(fam),
-          sort: Proof,
+          sort,
         };
         let child =
           switch (Tile.mold(t).in_) {
@@ -209,6 +216,13 @@ let index_variant = (t: Tile.t): option(Form.family) =>
   | _ => None
   };
 
+/* `explore <exp> end` and `explore <exp> proof <steps> end`. */
+let proof_variant = (t: Tile.t): option(Form.family) =>
+  switch (t.form, t.shards) {
+  | (Compound(Explore), [0]) => Some(ExploreProof)
+  | _ => None
+  };
+
 /* "index" is a prefix of names like `indexes`, so typing one passes
  * through an "index" token that switches an enclosing focus to its
  * indexed form, and the next keystroke removes that "index" shard again.
@@ -218,6 +232,13 @@ let index_variant = (t: Tile.t): option(Form.family) =>
 let plain_of_index_variant = (t: Tile.t): option(Form.family) =>
   switch (t.form, t.shards) {
   | (Compound(ProofFocusAt), [0]) => Some(ProofFocus)
+  | _ => None
+  };
+
+/* As for "index": "proof" is a prefix of names like `proofs`. */
+let plain_of_proof_variant = (t: Tile.t): option(Form.family) =>
+  switch (t.form, t.shards) {
+  | (Compound(ExploreProof), [0]) => Some(Explore)
   | _ => None
   };
 
@@ -239,6 +260,10 @@ let insert_shard =
     t == "index" && Zipper.find_missing_shard(t, z) == None
       ? switch_variant(index_variant, z)
       : switch_variant(plain_of_index_variant, z);
+  let z =
+    t == "proof" && Zipper.find_missing_shard(t, z) == None
+      ? switch_variant(proof_variant, z)
+      : switch_variant(plain_of_proof_variant, z);
   if (Zipper.find_missing_shard(t, z) != None) {
     let z = destroy_selection(z);
     let target = Zipper.find_missing_shard(t, z) |> Option.value_exn;
