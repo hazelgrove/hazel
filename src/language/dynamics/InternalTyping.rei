@@ -11,8 +11,15 @@
    [ctx] is the scope the term is typed in: the variables free in it, and
    the aliases its types may name. */
 
+/* A pattern is typed at the type it matches */
+[@deriving (show({with_path: false}), sexp, yojson)]
+type term =
+  | Exp(DHExp.t)
+  | Pat(Pat.t);
+
 [@deriving (show({with_path: false}), sexp, yojson)]
 type info = {
+  term,
   ty: Ty.t,
   /* The uses of the variables free in the term */
   co_ctx: CoCtx.t,

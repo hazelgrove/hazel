@@ -28,7 +28,7 @@ and step_model = {
   // Calculated
   hidden: Calc.saved(bool),
   proof_validity: Calc.saved(option(bool)),
-  editor_info_map: Calc.saved(InternalTyping.t),
+  typing: Calc.saved(InternalTyping.t),
 };
 
 let init_step = {
@@ -38,7 +38,7 @@ let init_step = {
   next_step: None,
   hidden: Calc.Pending,
   proof_validity: Calc.Pending,
-  editor_info_map: Calc.Pending,
+  typing: Calc.Pending,
 };
 
 [@deriving (show({with_path: false}), sexp, yojson)]
@@ -586,7 +586,7 @@ and Stepper: {
     next_step: None,
     hidden: Calc.Pending,
     proof_validity: Calc.Pending,
-    editor_info_map: Calc.Pending,
+    typing: Calc.Pending,
   };
 
   let rec persist = (model: model): persistent => {
@@ -604,7 +604,7 @@ and Stepper: {
       next_step: p.next_step |> Option.map(~f=unpersist),
       hidden: Calc.Pending,
       proof_validity: Calc.Pending,
-      editor_info_map: Calc.Pending,
+      typing: Calc.Pending,
     };
   };
 
@@ -737,7 +737,7 @@ and Stepper: {
               next_step,
               hidden,
               proof_validity,
-              editor_info_map: info_map,
+              typing: info_map,
             }: step_model,
           )
           : (step_model, Calc.t(Exp.t), Calc.t(option(bool))) => {
@@ -803,9 +803,9 @@ and Stepper: {
         };
       };
 
-    /* re-analyze a step's editor only when it, or what it shows, changed:
-       every step re-analyzed on every pass made each click cost the whole
-       trace's statics, several times over */
+    /* recalculate a step's editor only when it, or what it shows, changed:
+       every step recalculated on every pass made each click cost the whole
+       trace, several times over */
     let is_edited =
       Calc.is_new(editor)
       || Calc.is_new(expr)
@@ -813,14 +813,9 @@ and Stepper: {
       || Calc.is_new(ctx)
       || Calc.is_new(ana);
     let editor =
-      CodeSelectable.Update.calculate(
-        ~is_dynamic_term=true,
+      CodeSelectable.Update.calculate_internal(
         ~settings=Calc.get_value(settings),
         ~is_edited,
-        ~ctx=Calc.get_value(ctx) |> SemanticCtx.get_ctx,
-        ~dynamics=Dynamics.Map.empty,
-        ~ana=Calc.get_value(ana),
-        ~stitch=_ => Calc.get_value(expr),
         Calc.get_value(editor),
       );
 
@@ -833,7 +828,7 @@ and Stepper: {
         next_step,
         hidden: hidden |> Calc.save,
         proof_validity: proof_validity |> Calc.save,
-        editor_info_map: info_map |> Calc.save,
+        typing: info_map |> Calc.save,
       },
       last_expr,
       proof_validity,
@@ -854,12 +849,22 @@ and Stepper: {
           );
         StepKindAction(ci);
       | (Here(a), _, _) =>
-        let+ ci =
+        let editor =
+          model.editor |> Calc.get_saved_exc(~print="Step editor selection");
+        let ci =
           StepperEditor.Selection.get_cursor_info(
             ~inject=x => inject(EditorAction(x)),
             ~selection=a,
-            model.editor |> Calc.get_saved_exc(~print="Step editor selection"),
+            editor,
           );
+        let+ ci = {
+          ...ci,
+          info:
+            Cursor.internal_info(
+              model.typing |> Calc.get_saved_exc(~print="Step typing"),
+              editor.editor.state.zipper,
+            ),
+        };
         EditorAction(ci);
       | (Next(a), _, Some(next_step)) =>
         let+ ci =
@@ -977,8 +982,7 @@ and Stepper: {
                 MissingStep.View.view_overlay(
                   ~globals,
                   ~info_map=
-                    model.editor_info_map
-                    |> Calc.get_saved_exc(~print="info_map"),
+                    model.typing |> Calc.get_saved_exc(~print="info_map"),
                   ~inject=x => inject(StepKindAction(MissingStep(x))),
                   ~selected=
                     switch (focus) {

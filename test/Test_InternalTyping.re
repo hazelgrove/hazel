@@ -79,6 +79,27 @@ let tests = (
       },
     ),
     test_case(
+      "A binder has the type it matches",
+      `Quick,
+      () => {
+        let (elab, _) = elaborate("let (a, b) = (1, true) in a");
+        let m = InternalTyping.mk(ctx, elab);
+        let binder =
+          List.find_map(Any.subterms(Exp(elab)), ~f=any =>
+            switch (any) {
+            | Pat({term: Var(y), _} as p)
+                when String.equal(Var.to_string(y), "b") =>
+              Some(Pat.rep_id(p))
+            | _ => None
+            }
+          );
+        switch (Option.bind(binder, ~f=id => InternalTyping.ty_of(id, m))) {
+        | Some(ty) => check_ty("b", "Bool", ty)
+        | None => fail("b is untyped")
+        };
+      },
+    ),
+    test_case(
       "A binder closes its variables' uses",
       `Quick,
       () => {

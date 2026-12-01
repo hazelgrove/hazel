@@ -802,7 +802,7 @@ let view = (~globals: Globals.t, ~cursor: Cursor.cursor(_)): Node.t => {
         ~attrs=[clss(["panel-body"])],
         {
           let info_sections =
-            switch (cursor.info) {
+            switch (Cursor.written_info(cursor)) {
             | None => []
             | Some(ci) => info_view(~globals, ~raw, ci)
             };

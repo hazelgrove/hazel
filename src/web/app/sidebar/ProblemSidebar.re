@@ -276,7 +276,7 @@ let view =
     )
     : Node.t => {
   let cursor_id =
-    switch (cursor.info) {
+    switch (Cursor.written_info(cursor)) {
     | Some(ci) => Some(Language.Info.id_of(ci))
     | None => None
     };

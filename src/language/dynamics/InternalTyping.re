@@ -1,7 +1,13 @@
 open Util;
 
 [@deriving (show({with_path: false}), sexp, yojson)]
+type term =
+  | Exp(DHExp.t)
+  | Pat(Pat.t);
+
+[@deriving (show({with_path: false}), sexp, yojson)]
 type info = {
+  term,
   ty: Ty.t,
   co_ctx: CoCtx.t,
 };
@@ -36,26 +42,48 @@ let scope_of_ctx = (ctx: Ctx.t): scope =>
     Ctx.lookup_var(ctx, x)
     |> Option.map(~f=(entry: Ctx.var_entry) => entry.typ);
 
-/* The variables [p] binds, at their types when [p] matches a [ty] */
-let rec bindings = (ctx: Ctx.t, p: Pat.t, ty: Ty.t): list((Var.t, Ty.t)) =>
+/* The variables [p] binds, at their types when [p] matches a [ty], with
+   each of [p]'s nodes recorded in [m] at the type it matches */
+let rec bindings =
+        (ctx: Ctx.t, p: Pat.t, ty: Ty.t, m: t): (list((Var.t, Ty.t)), t) => {
+  let m =
+    List.fold_left(IdTagged.ids(p), ~init=m, ~f=(m, id) =>
+      Id.Map.add(
+        id,
+        {
+          term: Pat(p),
+          ty,
+          co_ctx: CoCtx.empty,
+        },
+        m,
+      )
+    );
+  let all = (pats_tys, m) =>
+    List.fold_left(
+      pats_tys,
+      ~init=([], m),
+      ~f=((bound, m), (p, ty)) => {
+        let (bound', m) = bindings(ctx, p, ty, m);
+        (bound @ bound', m);
+      },
+    );
   switch (Pat.term_of(p)) {
-  | Var(x) => [(x, ty)]
+  | Var(x) => ([(x, ty)], m)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
   | Wild
   | Atom(_)
   | Label(_)
-  | Constructor(_) => []
+  | Constructor(_) => ([], m)
   | Parens(p)
-  | Projector(_, p) => bindings(ctx, p, ty)
-  | Asc(p, t) => bindings(ctx, p, Typ.compute(ctx, t))
+  | Projector(_, p) => bindings(ctx, p, ty, m)
+  | Asc(p, t) => bindings(ctx, p, Typ.compute(ctx, t), m)
   | ListLit(ps) =>
     let elem = MatchedTyp.list_tolerant(ctx, ty);
-    List.concat_map(ps, ~f=p => bindings(ctx, p, elem));
+    all(List.map(ps, ~f=p => (p, elem)), m);
   | Cons(hd, tl) =>
-    bindings(ctx, hd, MatchedTyp.list_tolerant(ctx, ty))
-    @ bindings(ctx, tl, ty)
+    all([(hd, MatchedTyp.list_tolerant(ctx, ty)), (tl, ty)], m)
   /* Elaboration orders a tuple's entries as its type's */
   | Tuple(entries) =>
     let tys =
@@ -63,11 +91,7 @@ let rec bindings = (ctx: Ctx.t, p: Pat.t, ty: Ty.t): list((Var.t, Ty.t)) =>
       | Ok(tys) => tys
       | Error(_) => List.map(entries, ~f=_ => unknown())
       };
-    List.concat(
-      List.map2_exn(entries, tys, ~f=(entry, ty) =>
-        bindings(ctx, TupleEntry.value(entry), ty)
-      ),
-    );
+    all(List.zip_exn(List.map(entries, ~f=TupleEntry.value), tys), m);
   | Ap(ctr, arg) =>
     let payload =
       switch (Pat.term_of(ctr), Ty.get_sum_constructors(ctx, ty)) {
@@ -82,8 +106,9 @@ let rec bindings = (ctx: Ctx.t, p: Pat.t, ty: Ty.t): list((Var.t, Ty.t)) =>
         )
       | (_, _) => None
       };
-    bindings(ctx, arg, Option.value(payload, ~default=unknown()));
+    bindings(ctx, arg, Option.value(payload, ~default=unknown()), m);
   };
+};
 
 let without = (co_ctx: CoCtx.t, bound: list((Var.t, Ty.t))): CoCtx.t =>
   VarMap.filter(
@@ -97,7 +122,13 @@ let only = (ty_of_one: Ty.t => Ty.t, tys: list(Ty.t)): Ty.t =>
   | _ => unknown()
   };
 
-let rec go = (ctx: Ctx.t, scope: scope, d: DHExp.t, m: t): (info, t) => {
+/* A subterm's type and co-context; go adds the subterm */
+type typed = {
+  ty: Ty.t,
+  co_ctx: CoCtx.t,
+};
+
+let rec go = (ctx: Ctx.t, scope: scope, d: DHExp.t, m: t): (typed, t) => {
   let go' = (~scope=scope, d, m) => go(ctx, scope, d, m);
   let union = infos => CoCtx.union(List.map(infos, ~f=info => info.co_ctx));
   /* [ds] typed in this scope, and a type from theirs */
@@ -122,7 +153,7 @@ let rec go = (ctx: Ctx.t, scope: scope, d: DHExp.t, m: t): (info, t) => {
   };
   /* [body] typed with [p]'s bindings, which its co-context leaves out */
   let under = (p, p_ty, body, m) => {
-    let bound = bindings(ctx, p, p_ty);
+    let (bound, m) = bindings(ctx, p, p_ty, m);
     let (body, m) = go'(~scope=extend(scope, bound), body, m);
     (
       {
@@ -408,7 +439,15 @@ let rec go = (ctx: Ctx.t, scope: scope, d: DHExp.t, m: t): (info, t) => {
     };
   let m =
     List.fold_left(DHExp.info_ids(d), ~init=m, ~f=(m, id) =>
-      Id.Map.add(id, info, m)
+      Id.Map.add(
+        id,
+        {
+          term: Exp(d),
+          ty: info.ty,
+          co_ctx: info.co_ctx,
+        },
+        m,
+      )
     );
   (info, m);
 };

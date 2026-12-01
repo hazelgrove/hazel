@@ -52,6 +52,7 @@ module Update = {
     | TAB => None;
 
   let calculate = CodeEditable.Update.calculate;
+  let calculate_internal = CodeWithStatics.Update.calculate_internal;
 };
 
 module Selection = {

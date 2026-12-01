@@ -211,7 +211,9 @@ let tests = [
         () => {
           let z = zipper(let_input);
           let statics = checked(z);
-          let normal = Indicated.ci_of(z, statics.info_map);
+          let normal =
+            Indicated.ci_of(z, statics.info_map)
+            |> Option.map(~f=info => Cursor.Written(info));
           let cursor: Cursor.cursor(unit) = {
             ...Cursor.empty,
             info: normal,
@@ -224,6 +226,12 @@ let tests = [
             "bottom inspector",
             "Int",
             CursorInspector.info_for_view(~quiver=true, cursor)
+            |> Option.bind(
+                 ~f=
+                   fun
+                   | Cursor.Written(info) => Some(info)
+                   | Internal(_) => None,
+               )
             |> expected_type,
           );
           check(

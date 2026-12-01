@@ -537,7 +537,7 @@ module Update = {
               ~globals=model.globals,
               ~explainThisModel=model.explain_this,
               ~indicated=Cursor.indicated_id(cursor_info),
-              cursor_info.info,
+              Cursor.written_info(cursor_info),
             )
           }
         );
@@ -1018,7 +1018,7 @@ module View = {
       ),
       sidebar,
       bottom_bar,
-      ContextInspector.view(~globals, cursor.info),
+      ContextInspector.view(~globals, Cursor.written_info(cursor)),
       HoverRuleSpec.view(~globals),
     ];
   };

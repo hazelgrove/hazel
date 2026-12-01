@@ -332,7 +332,7 @@ let items_for_column =
     let dyn_type =
       switch (get_type_from_info(info)) {
       | Some(_) as ty => ty
-      | None => get_dynamic_type(exp)
+      | None => Some(get_dynamic_type(exp))
       };
     build_column_menu(info, name, dyn_type, local, parent);
   };

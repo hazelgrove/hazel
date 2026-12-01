@@ -58,7 +58,9 @@ module Model = {
   let get_statics = (model: t) => model.statics;
 
   let get_cursor_info = (model: t): Cursor.cursor(Action.t) => {
-    info: Indicated.ci_of(model.editor.state.zipper, model.statics.info_map),
+    info:
+      Indicated.ci_of(model.editor.state.zipper, model.statics.info_map)
+      |> Option.map(~f=info => Cursor.Written(info)),
     implied_hole: Lazy.from_val(None),
     indicated_piece:
       Indicated.for_decoration(model.editor.state.zipper)
@@ -250,6 +252,22 @@ module Update = {
       dynamics,
       context_menu,
     };
+  };
+
+  /* An editor showing an evaluated term. Statics reads what a user writes,
+     so none is computed; the term's types come from InternalTyping
+     (Cursor.internal_info). */
+  let calculate_internal = (~settings, ~is_edited, model: Model.t): Model.t => {
+    ...model,
+    editor:
+      Editor.Update.calculate(
+        ~settings,
+        ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
+        ~is_edited,
+        model.statics,
+        model.dynamics,
+        model.editor,
+      ),
   };
 };
 

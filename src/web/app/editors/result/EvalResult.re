@@ -11,9 +11,18 @@ open Poly;
 /* This file follows conventions in [docs/ui-architecture.md] */
 
 module Model = {
+  /* A program's value, shown in a read-only editor and typed by
+     InternalTyping: statics reads only what a user writes */
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type shown = {
+    value: Exp.t,
+    typing: InternalTyping.t,
+    editor: CodeSelectable.Model.t,
+  };
+
   [@deriving (show({with_path: false}), sexp, yojson)]
   type display =
-    | Evaluation(Calc.saved(option((Exp.t, CodeSelectable.Model.t))))
+    | Evaluation(Calc.saved(option(shown)))
     | Stepper(StepperView.Model.t);
 
   [@deriving (show({with_path: false}), sexp, yojson)]
@@ -184,12 +193,20 @@ module Update = {
     | (StepperAction(_), _) => model |> Updated.raise_invalid_action
     | (
         EvalEditorAction(a),
-        {display: Evaluation(Calculated(Some((exp, editor)))), _},
+        {display: Evaluation(Calculated(Some(shown))), _},
       ) =>
-      let* editor = CodeSelectable.Update.update(~settings, a, editor);
+      let* editor = CodeSelectable.Update.update(~settings, a, shown.editor);
       {
         ...model,
-        display: Evaluation(Calculated(Some((exp, editor)))),
+        display:
+          Evaluation(
+            Calculated(
+              Some({
+                ...shown,
+                editor,
+              }),
+            ),
+          ),
       };
     | (EvalEditorAction(_), _) => model |> Updated.raise_invalid_action
     | (TheoremsAction(action), _) =>
@@ -442,10 +459,15 @@ module Update = {
               /* Evaluation always produces an Exp-sorted value (Drv-sorted
                  subterms only appear wrapped in DrvQuote, which is itself Exp),
                  so the result editor is rooted at Exp. */
-              Some((
-                exp,
-                exp |> CodeSelectable.Model.mk_from_exp(~settings, ~root=Exp),
-              ))
+              Some(
+                Model.{
+                  value: exp,
+                  typing: InternalTyping.mk(Builtins.ctx_init(None), exp),
+                  editor:
+                    exp
+                    |> CodeSelectable.Model.mk_from_exp(~settings, ~root=Exp),
+                },
+              )
             | ResultFail(_)
             | ResultPending(_) =>
               ev_display |> Calc.get_saved_opt |> Option.join
@@ -455,18 +477,16 @@ module Update = {
         ev_calc
         |> Calc.make_new  // TODO[Matt]: Could eventually replace this by keeping track of whether the editor selection has changed
         |> Calc.map_if_new(
-             Option.map(~f=((exp, editor)) =>
-               (
-                 exp,
-                 CodeSelectable.Update.calculate(
-                   ~settings=settings |> Calc.get_value,
-                   ~is_dynamic_term=true,
-                   ~stitch=_ => exp,
-                   ~dynamics=Dynamics.Map.empty,
-                   ~is_edited=is_edited || result_changed,
-                   editor,
-                 ),
-               )
+             Option.map(~f=(shown: Model.shown) =>
+               {
+                 ...shown,
+                 editor:
+                   CodeSelectable.Update.calculate_internal(
+                     ~settings=settings |> Calc.get_value,
+                     ~is_edited=is_edited || result_changed,
+                     shown.editor,
+                   ),
+               }
              ),
            )
         |> Calc.save
@@ -531,13 +551,21 @@ module Selection = {
   let get_cursor_info =
       (~inject, ~selection: t, mr: Model.t): cursor(Update.t) =>
     switch (selection, mr.display) {
-    | (Evaluation(selection), Evaluation(Calculated(Some((_, editor))))) =>
-      let+ ci =
+    | (Evaluation(selection), Evaluation(Calculated(Some(shown)))) =>
+      let ci =
         CodeSelectable.Selection.get_cursor_info(
           ~inject=x => inject(Update.EvalEditorAction(x)),
           ~selection,
-          editor,
+          shown.editor,
         );
+      let+ ci = {
+        ...ci,
+        info:
+          Cursor.internal_info(
+            shown.typing,
+            shown.editor.editor.state.zipper,
+          ),
+      };
       Update.EvalEditorAction(ci);
     | (Stepper(focus), Stepper(s)) =>
       let+ ci =
@@ -596,9 +624,9 @@ module View = {
         ~selected,
         ~locked,
         result: ProgramResult.t(ProgramResult.inner),
-        editor: option(('a, CodeSelectable.Model.t)),
+        shown: option(Model.shown),
       ) => {
-    let editor = Option.map(~f=snd, editor);
+    let editor = Option.map(shown, ~f=(shown: Model.shown) => shown.editor);
     let code_view =
       Option.map(
         ~f=

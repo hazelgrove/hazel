@@ -64,21 +64,9 @@ let get_type_from_info = (info: info): option(Ty.t) =>
   | _ => None
   };
 
-let get_dynamic_type = (exp: Exp.t): option(Ty.t) => {
-  let (info_map, _) =
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
-  IdTagged.rep_id(exp)
-  |> Id.Map.find_opt(_, info_map)
-  |> Option.bind(
-       _,
-       ~f=
-         fun
-         | InfoExp(e) => {
-             Some(e.ty);
-           }
-         | _ => None,
-     );
-};
+/* The type of a sampled value, which is an evaluated term */
+let get_dynamic_type = (exp: Exp.t): Ty.t =>
+  InternalTyping.ty(Builtins.ctx_init(None), exp);
 
 let can_move_column =
     (

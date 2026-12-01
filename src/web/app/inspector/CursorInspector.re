@@ -1155,14 +1155,42 @@ let projector_error_inspector =
     ],
   );
 
-let info_for_view = (~quiver: bool, cursor: Cursor.cursor('action)) =>
+let info_for_view =
+    (~quiver: bool, cursor: Cursor.cursor('action))
+    : option(Cursor.term_info) =>
   switch (
     quiver && !cursor.editor_read_only
       ? Lazy.force(cursor.implied_hole) : None
   ) {
-  | Some(_) as info => info
+  | Some(info) => Some(Written(info))
   | None => cursor.info
   };
+
+/* An evaluated term, in an editor showing a result or a step: its form and
+   its type, which InternalTyping read off it. It has no statics, so no
+   expectation or errors to show. */
+let internal_view =
+    (~globals: Globals.t, {term, ty, _}: InternalTyping.info): Node.t => {
+  let (sort, cls) =
+    switch (term) {
+    | Exp(e) => (Sort.Exp, Cls.Exp(Exp.cls_of_term(e.term)))
+    | Pat(p) => (Sort.Pat, Cls.Pat(Pat.cls_of_term(p.term)))
+    };
+  div(
+    ~attrs=[Attr.id("cursor-inspector"), clss([okc])],
+    [
+      div(
+        ~attrs=[clss(["ci-header", Sort.show(sort), okc])],
+        [
+          div(~attrs=[clss(["term-tag"])], [text(Sort.to_string(sort))]),
+          div(~attrs=[clss(["divider"])], [text("/")]),
+          div(~attrs=[clss(["syntax-class"])], [text(Cls.show(cls))]),
+        ],
+      ),
+      div_ok(colon_prefix(true) @ [view_type(~globals, ty)]),
+    ],
+  );
+};
 
 let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
   let bar_view = div(~attrs=[Attr.id("bottom-bar")]);
@@ -1186,7 +1214,8 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
   switch (info_for_view(~quiver=globals.settings.quiver, cursor)) {
   | _ when !globals.settings.core.statics => div_empty
   | None => err_view("Whitespace or Comment")
-  | Some(ci) =>
+  | Some(Internal(info)) => bar_view([internal_view(~globals, info)])
+  | Some(Written(ci)) =>
     /* Show projector error instead of normal status,
      * unless there's a statics error (which takes priority) */
     switch (projector_err) {
