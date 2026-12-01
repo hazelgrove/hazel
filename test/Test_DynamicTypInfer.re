@@ -60,7 +60,7 @@ let first_probe_samples_and_ctx = (code: string): (list(Sample.t), Ctx.t) => {
 
 /* Types appear in failure messages as the projector would show them, not as
    a term dump. */
-let typ_to_string = (ty: Typ.t): string =>
+let typ_to_string = (ty: Ty.t): string =>
   TypToSegment.typ_to_segment(
     ~settings=ProjectorInfo.seg_settings(~inline=true),
     ty,
@@ -214,7 +214,7 @@ let uncoloured_tiles_test = (name: string, code: string) =>
           ~typ_to_seg_with_diff_ids=
             ProjectorInfo.utility.typ_to_seg_with_diff_ids(~inline=true),
           ~ctx,
-          ~static_typ=Typ.fresh(Unknown(Internal)),
+          ~static_typ=Typ.compute(Ctx.empty, Typ.fresh(Unknown(Internal))),
           ~dynamic_typ,
         );
       check(

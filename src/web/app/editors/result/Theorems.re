@@ -250,7 +250,7 @@ module Update = {
                      StepperView.Update.calculate(
                        ~settings,
                        ~ctx=sem_ctx,
-                       ~ana=Calc.OldValue(Typ.fresh(Atom(Bool))),
+                       ~ana=Calc.OldValue(Ty.atom(Bool)),
                        goal_exp,
                        stepper_view,
                      );

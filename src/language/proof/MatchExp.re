@@ -3,7 +3,7 @@ open OptUtil.Syntax;
 open Poly;
 
 [@deriving (show({with_path: false}), sexp, yojson)]
-type match_ctx = list((Var.t, (Typ.t, option(Exp.t))));
+type match_ctx = list((Var.t, (Ty.t, option(Exp.t))));
 
 let match_ctx_has = (ctx: match_ctx, name: Var.t): bool =>
   List.exists(~f=((n, (_, _))) => Var.equal(n, name), ctx);
@@ -77,7 +77,7 @@ let rec match_exp =
     switch (exp_typ) {
     | Some(exp_typ)
         when {
-          !Typ.is_consistent(Ctx.empty, exp_typ, typ);
+          !Ty.is_consistent(Ctx.empty, exp_typ, typ);
         } =>
       None
     | _ =>
@@ -358,7 +358,7 @@ and match_pat = (pat_r: Pat.t, pat: Pat.t): option(alphas) =>
 
 // TODO complete
 and match_typ = (typ_r: Typ.t, typ: Typ.t): option(unit) =>
-  if (Typ.fast_equal(typ_r, typ)) {
+  if (Equality.semantic.typ(typ_r, typ)) {
     Some();
   } else {
     None;

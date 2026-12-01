@@ -25,7 +25,7 @@ module type STEP = {
       ~ctx: Calc.t(SemanticCtx.t),
       ~editor: Calc.t(CodeSelectable.Model.t),
       ~info_map: Calc.t(Statics.Map.t),
-      ~ana: Calc.t(Typ.t),
+      ~ana: Calc.t(Ty.t),
       model
     ) =>
     option(
@@ -91,7 +91,7 @@ module type STEPPER = {
       ~settings: Calc.t(CoreSettings.t),
       ~exp: Calc.t(Exp.t),
       ~ctx: Calc.t(SemanticCtx.t),
-      ~ana: Calc.t(Typ.t),
+      ~ana: Calc.t(Ty.t),
       model
     ) =>
     (model, Calc.t(Exp.t), Calc.t(option(bool)) /* Truth */);

@@ -1,6 +1,6 @@
 include StaticsBase;
 
-let free_constructor_syn_ty = (name: Constructor.t): Typ.t =>
+let free_constructor_syn_ty = (name: Constructor.t): Ty.t =>
   Sum([
     ConstructorMap.Variant(
       name,
@@ -9,30 +9,30 @@ let free_constructor_syn_ty = (name: Constructor.t): Typ.t =>
     ),
     ConstructorMap.BadEntry(SynTy.unknown_internal()),
   ])
-  |> Typ.temp;
+  |> Ty.temp;
 
 let syn_marks_match =
-    (ctx: Ctx.t, tys: list(Typ.t), ids: list(Id.t)): (Typ.t, list(Mark.t)) =>
-  switch (Typ.meet_all(~empty=Unknown(Internal) |> Typ.fresh, ctx, tys)) {
+    (ctx: Ctx.t, tys: list(Ty.t), ids: list(Id.t)): (Ty.t, list(Mark.t)) =>
+  switch (Ty.meet_all(~empty=Unknown(Internal) |> Ty.fresh, ctx, tys)) {
   | None => (
       SynTy.meet_of(Id, SynTy.unknown_internal()),
-      [Mark.NoMeet(Id, Typ.add_source(ids, tys))],
+      [Mark.NoMeet(Id, Ty.add_source(ids, tys))],
     )
   | Some(ty) => (ty, [])
   };
 
 let ctr_ana_typ =
-    (ctx: Ctx.t, ty_ana: Typ.t, ctr: Constructor.t): option(Typ.t) => {
+    (ctx: Ctx.t, ty_ana: Ty.t, ctr: Constructor.t): option(Ty.t) => {
   Util.OptUtil.Syntax.(
     /* Normalize the head so an alias for an arrow (or a parenthesized
        arrow) is recognized as one. */
-    switch (Typ.term_of(Typ.weak_head_normalize(ctx, ty_ana))) {
+    switch (Ty.term_of(Ty.weak_head_normalize(ctx, ty_ana))) {
     | Arrow(_, ty_out) =>
-      let* ctrs = Typ.get_sum_constructors(ctx, ty_out);
+      let* ctrs = Ty.get_sum_constructors(ctx, ty_out);
       let* ty_entry = ConstructorMap.get_entry(ctr, ctrs);
       switch (ty_entry) {
       | None => None
-      | Some(ty_in) => Some(Arrow(ty_in, ty_out) |> Typ.temp)
+      | Some(ty_in) => Some(Arrow(ty_in, ty_out) |> Ty.temp)
       };
     | Unknown(_)
     | Atom(_)
@@ -42,27 +42,22 @@ let ctr_ana_typ =
     | Sum(_)
     | Prod(_)
     | Label(_)
-    | Parens(_)
-    | Projector(_)
     | Rec(_)
     | Poly(_)
-    | ProofOf(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | Sig(_) =>
-      let* ctrs = Typ.get_sum_constructors(ctx, ty_ana);
+    | ProofOf(_) =>
+      let* ctrs = Ty.get_sum_constructors(ctx, ty_ana);
       let+ ty_entry = ConstructorMap.get_entry(ctr, ctrs);
       switch (ty_entry) {
       | None => ty_ana
-      | Some(ty_in) => Arrow(ty_in, ty_ana) |> Typ.temp
+      | Some(ty_in) => Arrow(ty_in, ty_ana) |> Ty.temp
       };
     }
   );
 };
 
 let syn_marks_ctr =
-    (ctx: Ctx.t, name: Constructor.t, ana: Typ.t, ty: option(option(Typ.t)))
-    : (Typ.t, list(Mark.t)) =>
+    (ctx: Ctx.t, name: Constructor.t, ana: Ty.t, ty: option(option(Ty.t)))
+    : (Ty.t, list(Mark.t)) =>
   switch (ty) {
   | Some(Some(ty)) => (ty, [])
   | Some(None) => (

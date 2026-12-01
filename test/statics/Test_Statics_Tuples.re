@@ -123,12 +123,9 @@ module ProductProjection = {
                       Some(
                         Marks([
                           ExpectationMismatch({
-                            ana:
-                              prod_projection(
-                                var(TypVar.of_literal("T")),
-                                FTemp.Label.label(LabelName.of_literal("a")),
-                              ),
-                            syn: string(),
+                            /* T.a, in T's scope */
+                            ana: computed(int()),
+                            syn: computed(string()),
                           }),
                         ]),
                       )
@@ -232,12 +229,14 @@ module ExplicitlyUnlabeledTuples = {
               Marks([
                 ExpectationMismatch({
                   ana:
-                    parens(
-                      prod_entries([
-                        labeled'(Label.explicit_nonlabel(), string()),
-                      ]),
+                    computed(
+                      parens(
+                        prod_entries([
+                          labeled'(Label.explicit_nonlabel(), string()),
+                        ]),
+                      ),
                     ),
-                  syn: prod([int()]),
+                  syn: computed(prod([int()])),
                 }),
               ])
             ),
@@ -260,8 +259,8 @@ module ExplicitlyUnlabeledTuples = {
                             FTemp.Typ.(
                               Marks([
                                 ExpectationMismatch({
-                                  ana: string(),
-                                  syn: int(),
+                                  ana: computed(string()),
+                                  syn: computed(int()),
                                 }),
                               ])
                             ),
@@ -331,13 +330,21 @@ let tests = (
                         Marks([
                           ExpectationMismatch({
                             ana:
-                              parens(
-                                prod_entries([
-                                  labeled(LabelName.of_literal("a"), int()),
-                                  labeled(LabelName.of_literal("b"), int()),
-                                ]),
+                              computed(
+                                parens(
+                                  prod_entries([
+                                    labeled(
+                                      LabelName.of_literal("a"),
+                                      int(),
+                                    ),
+                                    labeled(
+                                      LabelName.of_literal("b"),
+                                      int(),
+                                    ),
+                                  ]),
+                                ),
                               ),
-                            syn: prod([int(), int()]),
+                            syn: computed(prod([int(), int()])),
                           }),
                         ])
                       ),
@@ -389,8 +396,8 @@ let tests = (
                     FTemp.Typ.(
                       Marks([
                         ExpectationMismatch({
-                          ana: string(),
-                          syn: int(),
+                          ana: computed(string()),
+                          syn: computed(int()),
                         }),
                       ])
                     ),
@@ -561,7 +568,7 @@ let tests = (
             Marks([
               DuplicateLabel(
                 LabelName.of_literal("a"),
-                FTemp.Typ.label(LabelName.of_literal("a")),
+                computed(FTemp.Typ.label(LabelName.of_literal("a"))),
               ),
             ]),
           );
@@ -725,13 +732,15 @@ let tests = (
           Some(
             Marks([
               ExpectationMismatch({
-                ana: FTemp.Typ.int(),
+                ana: computed(FTemp.Typ.int()),
                 syn:
-                  FTemp.Typ.(
-                    prod_entries([
-                      labeled(LabelName.of_literal("a"), int()),
-                      labeled(LabelName.of_literal("b"), int()),
-                    ])
+                  computed(
+                    FTemp.Typ.(
+                      prod_entries([
+                        labeled(LabelName.of_literal("a"), int()),
+                        labeled(LabelName.of_literal("b"), int()),
+                      ])
+                    ),
                   ),
               }),
             ]),
@@ -871,7 +880,7 @@ let tests = (
             Marks([
               DuplicateLabel(
                 LabelName.of_literal("a"),
-                FTemp.Typ.label(LabelName.of_literal("a")),
+                computed(FTemp.Typ.label(LabelName.of_literal("a"))),
               ),
             ]),
           );
@@ -916,7 +925,7 @@ let tests = (
             Marks([
               DuplicateLabel(
                 LabelName.of_literal("a"),
-                FTemp.Typ.label(LabelName.of_literal("a")),
+                computed(FTemp.Typ.label(LabelName.of_literal("a"))),
               ),
             ]),
           );
@@ -985,7 +994,7 @@ let tests = (
             Marks([
               DuplicateLabel(
                 LabelName.of_literal("a"),
-                FTemp.Typ.label(LabelName.of_literal("a")),
+                computed(FTemp.Typ.label(LabelName.of_literal("a"))),
               ),
             ]),
           );
@@ -1030,7 +1039,7 @@ let tests = (
             Marks([
               DuplicateLabel(
                 LabelName.of_literal("a"),
-                FTemp.Typ.label(LabelName.of_literal("a")),
+                computed(FTemp.Typ.label(LabelName.of_literal("a"))),
               ),
             ]),
           );

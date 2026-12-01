@@ -34,7 +34,9 @@ let ctx_entries =
   /* Product types, so they get no constructors -- just names the config
      slide can annotate with. */
   @ List.map(
-      ~f=((name, typ)) => BuiltinsADT.create_type_alias(name, typ),
+      ~f=
+        ((name, typ)) =>
+          BuiltinsADT.create_type_alias(name, Typ.compute(Ctx.empty, typ)),
       BuiltinsColorScheme.type_aliases,
     );
 

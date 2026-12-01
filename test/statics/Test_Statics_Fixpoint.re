@@ -16,8 +16,11 @@ let tests = (
                   Some(
                     Marks([
                       ExpectationMismatch({
-                        ana: FTemp.Typ.prod([]),
-                        syn: FTemp.Typ.list(FTemp.Typ.unknown(Internal)),
+                        ana: computed(FTemp.Typ.prod([])),
+                        syn:
+                          computed(
+                            FTemp.Typ.list(FTemp.Typ.unknown(Internal)),
+                          ),
                       }),
                     ]),
                   ),

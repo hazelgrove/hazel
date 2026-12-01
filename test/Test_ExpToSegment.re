@@ -362,7 +362,7 @@ let tests = (
         print_seg(
           TypToSegment.typ_to_segment(
             ~settings=exp_to_segment_settings,
-            IdTagged.FreshGrammar.Typ.prod([]),
+            Typ.compute(Ctx.empty, IdTagged.FreshGrammar.Typ.prod([])),
           ),
         ),
       )
@@ -375,7 +375,7 @@ let tests = (
         print_seg(
           TypToSegment.typ_to_segment(
             ~settings=exp_to_segment_settings,
-            IdTagged.FreshGrammar.Typ.sum([]),
+            Typ.compute(Ctx.empty, IdTagged.FreshGrammar.Typ.sum([])),
           ),
         ),
       )
@@ -568,7 +568,10 @@ let tests = (
         print_seg(
           TypToSegment.typ_to_segment(
             ~settings=exp_to_segment_settings,
-            IdTagged.FreshGrammar.Typ.(prod([int()])),
+            Typ.compute(
+              Ctx.empty,
+              IdTagged.FreshGrammar.Typ.(prod([int()])),
+            ),
           ),
         ),
       )

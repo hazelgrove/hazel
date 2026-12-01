@@ -3,7 +3,7 @@ open Poly;
 
 /* Predicates for checking if a type can be introduced.
    Used by ContextMenu to show/hide the Introduce action. */
-let can_introduce_exp_type = (ty: Typ.t): bool =>
+let can_introduce_exp_type = (ty: Ty.t): bool =>
   switch (ty.term) {
   | Arrow(_, _)
   | Prod(_)
@@ -14,7 +14,7 @@ let can_introduce_exp_type = (ty: Typ.t): bool =>
   | _ => false
   };
 
-let can_introduce_pat_type = (ty: Typ.t): bool =>
+let can_introduce_pat_type = (ty: Ty.t): bool =>
   switch (ty.term) {
   | Prod(_) => true
   | Sum([_]) => true /* Single-variant sum only */
@@ -37,7 +37,7 @@ module type Introducable = {
        This is useful for cases where the cursor should be placed inside of an term like inside of an empty list or string.
  *   Returns `None` if the introduction fails, meaning there is no form for that type.
  */
-  let introduce: Typ.t => option((t, Id.t, bool));
+  let introduce: Ty.t => option((t, Id.t, bool));
   let to_segment: (~settings: ExpToSegment.Settings.t, t, bool) => Segment.t;
 };
 
@@ -53,7 +53,7 @@ module IntroducePat: Introducable with type t = Pat.t = {
     };
   };
 
-  let introduce = (ty: Typ.t) =>
+  let introduce = (ty: Ty.t) =>
     (
       IdTagged.FreshGrammar.(
         Pat.(
@@ -113,7 +113,7 @@ module IntroduceExp: Introducable with type t = Exp.t = {
     | _ => false
     };
   };
-  let introduce = (ty: Typ.t) =>
+  let introduce = (ty: Ty.t) =>
     IdTagged.FreshGrammar.(
       Exp.(
         switch (ty.term) {
@@ -130,10 +130,10 @@ module IntroduceExp: Introducable with type t = Exp.t = {
             |> (exp => (exp, List.hd_exn(exp.annotation.ids), false)),
           )
         | Prod([t, ...ts]) =>
-          let tuple_entry = (t: TupleEntry.t(TermBase.Typ.t)) => {
+          let tuple_entry = (t: Ty.entry) => {
             let hole = empty_hole();
             (
-              switch (TupleEntry.label_name(t)) {
+              switch (Ty.label_name(t)) {
               | Some(l) => labeled(l, hole)
               | None => Unlabeled(hole)
               },
@@ -204,7 +204,7 @@ module IntroduceExp: Introducable with type t = Exp.t = {
 module Make =
        (I: Introducable)
        : {
-         let introduce: (Zipper.t, Typ.t, Ctx.t) => option(Zipper.t);
+         let introduce: (Zipper.t, Ty.t, Ctx.t) => option(Zipper.t);
        } => {
   let rec move_right_until_id = (id: Id.t, z: Zipper.t): Zipper.t =>
     ZipperBase.MapPiece.left_sib_has_id(z, id)
@@ -235,7 +235,7 @@ module Make =
     |> (move_left ? Util.OptUtil.replace(Move.local(ByChar, Left)) : Fn.id);
   };
 
-  let introduce = (z: Zipper.t, ty: Typ.t, ctx: Ctx.t) => {
+  let introduce = (z: Zipper.t, ty: Ty.t, ctx: Ctx.t) => {
     open Util.OptUtil.Syntax;
     let selection = z.selection.content;
     let selected_term = I.parse(selection);

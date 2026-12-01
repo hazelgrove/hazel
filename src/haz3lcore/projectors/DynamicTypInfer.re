@@ -5,7 +5,7 @@ open Language;
    use_mode cleared: a sample is an already-elaborated value, and leaving the
    source's mode set re-runs Operators.replace_literal over it, so an Int
    sample inside `use Nat` would be reported as Nat. */
-let type_of_sample = (~ctx: Ctx.t, sample: Sample.t): option(Typ.t) => {
+let type_of_sample = (~ctx: Ctx.t, sample: Sample.t): option(Ty.t) => {
   let ctx = Ctx.set_use_mode(ctx, None);
   let (info_map, _elab) = Statics.mk(CoreSettings.on, ctx, sample.value);
   IdTagged.rep_id(sample.value)
@@ -19,7 +19,7 @@ let type_of_sample = (~ctx: Ctx.t, sample: Sample.t): option(Typ.t) => {
 };
 
 let dynamic_typ_of_samples =
-    (~ctx: Ctx.t, samples: list(Sample.t)): option(Typ.t) =>
+    (~ctx: Ctx.t, samples: list(Sample.t)): option(Ty.t) =>
   switch (samples) {
   /* Nothing was observed. Meeting no types would report Unknown, which reads
      as runtime having found the type to be `?`. */
@@ -27,26 +27,26 @@ let dynamic_typ_of_samples =
   | _ =>
     Option.bind(
       List.map(~f=type_of_sample(~ctx), samples) |> Util.OptUtil.sequence,
-      ~f=Typ.meet_all(~empty=Typ.fresh(Unknown(Internal)), ctx),
+      ~f=Ty.meet_all(~empty=Ty.fresh(Unknown(Internal)), ctx),
     )
   };
 
 type typ_to_seg_with_diff_ids =
-  (~ctx: Ctx.t, ~against: Typ.t, Typ.t) => (Base.segment, Id.Set.t);
+  (~ctx: Ctx.t, ~against: Ty.t, Ty.t) => (Base.segment, Id.Set.t);
 
 let segment_and_dynamic_ids =
     (
       ~typ_to_seg_with_diff_ids: typ_to_seg_with_diff_ids,
       ~ctx: Ctx.t,
-      ~static_typ: Typ.t,
-      ~dynamic_typ: Typ.t,
+      ~static_typ: Ty.t,
+      ~dynamic_typ: Ty.t,
     )
     : (Base.segment, Id.Set.t) =>
-  /* Statics builds types with Typ.temp, so every node shares the Id.invalid
+  /* Statics builds types with Ty.temp, so every node shares the Id.invalid
      sentinel. Distinct ids are a precondition of naming printed tokens, so
      they are minted here, where the type becomes something to print. */
   typ_to_seg_with_diff_ids(
     ~ctx,
     ~against=static_typ,
-    Typ.replace_temp(dynamic_typ),
+    Ty.replace_temp(dynamic_typ),
   );

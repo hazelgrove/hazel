@@ -5,10 +5,10 @@ type t = {
   settings: ExpToSegment.Settings.t,
 };
 
-let prepare = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
+/* A computed type, written out to print */
+let prepare = (~settings: ExpToSegment.Settings.t, ty: Ty.t) => {
   typ:
-    typ
-    |> Typ.desugar_sig(Ctx.empty)
+    Typ.of_ty(ty)
     |> ExpToSegment.parenthesize_typ(
          ~parenthesization=settings.parenthesization,
          ~show_filters=settings.show_filters,
@@ -28,7 +28,7 @@ let to_segment = ({typ, settings}) =>
 let diff_ids = (~ctx=?, ~against: t, t: t) =>
   Typ.diff(~ctx?, against.typ, t.typ) |> Id.Set.of_list;
 
-let ids_sufficient = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
+let ids_sufficient = (~settings: ExpToSegment.Settings.t, typ: Ty.t) => {
   let {typ, _} = prepare(~settings, typ);
   Any.subterms(Typ(typ))
   |> List.filter_map(~f=Any.is_typ)
@@ -38,15 +38,15 @@ let ids_sufficient = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
 };
 
 let typ_to_segment =
-    (~settings: ExpToSegment.Settings.t, typ: Typ.t): Base.segment =>
+    (~settings: ExpToSegment.Settings.t, typ: Ty.t): Base.segment =>
   prepare(~settings, typ) |> to_segment;
 
 let typ_to_segment_with_diff_ids =
     (
       ~settings: ExpToSegment.Settings.t,
       ~ctx: option(Ctx.t)=?,
-      ~against: Typ.t,
-      typ: Typ.t,
+      ~against: Ty.t,
+      typ: Ty.t,
     )
     : (Base.segment, Id.Set.t) => {
   let prepared = prepare(~settings, typ);

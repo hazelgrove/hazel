@@ -19,10 +19,10 @@ type error_partial_ap =
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type error_builtin =
-  | ToLvsMissingLabelsOnTuple(Typ.t)
+  | ToLvsMissingLabelsOnTuple(Ty.t)
   | ProjectLabelsMissingLabels(list(LabelName.t))
   | MissingLabels(list(LabelName.t))
-  | PivotLabelIsNotString(Typ.t)
+  | PivotLabelIsNotString(Ty.t)
   | ArgumentMustBeTuple
   | ArgumentMustBeListOfTuples
   | AtLeast2Arguments
@@ -52,25 +52,25 @@ type t =
   | Free(Var.t)
   | FreeLivelit(LivelitName.t)
   | IsBadPartialAp(error_partial_ap)
-  | InexhaustiveMatch(Typ.t, list(t), Grammar.any_t(IdTagged.IdTag.t))
+  | InexhaustiveMatch(Ty.t, list(t), Grammar.any_t(IdTagged.IdTag.t))
   | InvalidUseMode({
-      bad_typ: Typ.t,
-      inner_typ: Typ.t,
+      bad_typ: Ty.t,
+      inner_typ: Ty.t,
     })
-  | BadTrivAp(Typ.t)
+  | BadTrivAp(Ty.t)
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(LabeledTuple.label, list(LabeledTuple.label))
   | BadOperator(string)
-  | BadLivelitModel(Typ.t)
-  | BadTheorem(Typ.t)
+  | BadLivelitModel(Ty.t)
+  | BadTheorem(Ty.t)
   | IsLivelitName({
       name: LivelitName.t,
-      exp_t: Typ.t,
+      exp_t: Ty.t,
     })
   | ExpectationMismatch({
-      ana: Typ.t,
-      syn: Typ.t,
+      ana: Ty.t,
+      syn: Ty.t,
     })
   | BadToken(string)
   | BadLabel(Any.t)
@@ -81,19 +81,19 @@ type t =
   | TypFreeTypeVariable(TypVar.t)
   | TypDuplicateConstructor(Constructor.t)
   | TypWantTypeFoundAp
-  | TypWantProduct(Typ.t)
-  | TypWantConstructorFoundType(Typ.t)
+  | TypWantProduct(Ty.t)
+  | TypWantConstructorFoundType(Ty.t)
   | TypWantConstructorFoundAp
   | TypParseFailure
   | IsDeferral
   | FreeConstructor(Constructor.t)
-  | CompareFun(Typ.t)
-  | NoMeet(meet_type, list(Typ.source))
+  | CompareFun(Ty.t)
+  | NoMeet(meet_type, list(Ty.source))
   | Redundant
   | ExpectedConstructor
   | IsMulti
-  | DuplicateLabel(LabeledTuple.label, Typ.t)
-  | DuplicateVar(string, Typ.t);
+  | DuplicateLabel(LabeledTuple.label, Ty.t)
+  | DuplicateVar(string, Ty.t);
 
 /* Declaration-order tag index, derived by ppx_variants_conv. */
 let compare = (a: t, b: t): int =>

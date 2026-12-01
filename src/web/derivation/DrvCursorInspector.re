@@ -29,7 +29,7 @@ let drv_view = (~globals, status: DrvInfo.t) => {
           project_tables: false,
         },
     );
-  let view_type = (typ: Typ.t) =>
+  let view_type = (typ: Ty.t) =>
     switch (typ.term) {
     | DrvQuoteTy(t) => text(DrvSort.to_string(t))
     | _ => view_type(typ)

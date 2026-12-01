@@ -38,8 +38,8 @@ absurd(diverge())
                     FTemp.Typ.(
                       Marks([
                         ExpectationMismatch({
-                          ana: sum([]),
-                          syn: int(),
+                          ana: computed(sum([])),
+                          syn: computed(int()),
                         }),
                       ])
                     ),

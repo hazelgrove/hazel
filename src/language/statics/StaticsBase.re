@@ -177,7 +177,7 @@ module Map = {
     | _ => None
     };
 
-  let ty_of = (id: Id.t, m: t): option(Typ.t) =>
+  let ty_of = (id: Id.t, m: t): option(Ty.t) =>
     switch (lookup(id, m)) {
     | Some(InfoExp({ty, _}))
     | Some(InfoPat({ty, _})) => Some(ty)
@@ -282,23 +282,23 @@ let map_m2 = (f, xs, ys, m: Map.t) =>
     ys,
   );
 
-let syn = Unknown(SynSwitch) |> Typ.temp;
+let syn = Unknown(SynSwitch) |> Ty.temp;
 
 /* Type after hole fixing: best type consistent with analysis expectation and
-   statics synthetic type (Typ.meet). On meet failure, prefer syn under
+   statics synthetic type (Ty.meet). On meet failure, prefer syn under
    synthesis and ana under analysis. */
-let fixed_typ = (ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t): Typ.t =>
-  switch (Typ.meet(ctx, ana, elab_syn_ty)) {
+let fixed_typ = (ctx: Ctx.t, ana: Ty.t, elab_syn_ty: Ty.t): Ty.t =>
+  switch (Ty.meet(ctx, ana, elab_syn_ty)) {
   | Some(ty) => ty
   | None =>
-    if (Typ.is_syn_plus(ana)) {
+    if (Ty.is_syn_plus(ana)) {
       elab_syn_ty;
     } else {
       ana;
     }
   };
 
-let patch_elab_syn_ty_exp = (m: Map.t, e: Exp.t, new_syn_ty: Typ.t): Map.t =>
+let patch_elab_syn_ty_exp = (m: Map.t, e: Exp.t, new_syn_ty: Ty.t): Map.t =>
   switch (Map.lookup(Exp.rep_id(e), m)) {
   | Some(Info.InfoExp(info)) =>
     Map.add_info(
@@ -313,20 +313,19 @@ let patch_elab_syn_ty_exp = (m: Map.t, e: Exp.t, new_syn_ty: Typ.t): Map.t =>
   | _ => m
   };
 
-let should_emit_nomeet_mark =
-    (ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t): bool =>
-  switch (Typ.meet(ctx, ana, elab_syn_ty)) {
+let should_emit_nomeet_mark = (ctx: Ctx.t, ana: Ty.t, elab_syn_ty: Ty.t): bool =>
+  switch (Ty.meet(ctx, ana, elab_syn_ty)) {
   | Some(_) => false
   | None => true
   };
 
 let syn_ana_ok_common =
-    (ctx: Ctx.t, ty_ana: Typ.t, elab_syn_ty: Typ.t): Message.ok_common => {
+    (ctx: Ctx.t, ty_ana: Ty.t, elab_syn_ty: Ty.t): Message.ok_common => {
   let ana = ty_ana;
   switch (ana.term) {
   | Unknown(SynSwitch) => Message.Syn(elab_syn_ty)
   | _ =>
-    switch (Typ.meet(ctx, ana, elab_syn_ty)) {
+    switch (Ty.meet(ctx, ana, elab_syn_ty)) {
     | None => Message.Syn(elab_syn_ty)
     | Some(meet) =>
       Message.Ana(
@@ -341,13 +340,13 @@ let syn_ana_ok_common =
 };
 
 let expectation_mismatch_mark =
-    (ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t): option(Mark.t) => {
+    (ctx: Ctx.t, ana: Ty.t, elab_syn_ty: Ty.t): option(Mark.t) => {
   let ana' = ana;
   let syn' = elab_syn_ty;
   switch (ana'.term) {
   | Unknown(SynSwitch) => None
   | _ =>
-    switch (Typ.meet(ctx, ana', syn')) {
+    switch (Ty.meet(ctx, ana', syn')) {
     | Some(_) => None
     | None =>
       Some(
@@ -393,19 +392,17 @@ let prepend_pat_mark =
 };
 
 /* Add an ascription wrapper if the types differ after normalization. */
-let fresh_ascription = (ctx: Ctx.t, d: Exp.t, t: Typ.t, t': option(Typ.t)) => {
-  IdTagged.FreshGrammar.Exp.(
-    switch (t') {
-    | Some({term: Unknown(Internal), _}) => d
-    /* Settle the common case before resolving anything: equal types
-       need no ascription, and comparing normalized forms expands every
-       alias on both sides first. */
-    | Some(ty) when Typ.fast_equal(ty, t) => d
-    | Some(ty) when !Typ.equal_up_to_aliases(ctx, ty, t) => asc(d, ty)
-    | _ => d
-    }
-  );
-};
+let fresh_ascription = (ctx: Ctx.t, d: Exp.t, t: Ty.t, t': option(Ty.t)) =>
+  switch (t') {
+  | Some({term: Unknown(Internal), _}) => d
+  /* Settle the common case before resolving anything: equal types
+     need no ascription, and comparing normalized forms expands every
+     alias on both sides first. */
+  | Some(ty) when Ty.fast_equal(ty, t) => d
+  | Some(ty) when !Ty.equal_up_to_aliases(ctx, ty, t) =>
+    IdTagged.FreshGrammar.Exp.asc(d, Typ.of_ty(ty))
+  | _ => d
+  };
 
 /* Fold patterns with expected modes using the provided analyzer callback. */
 let fold_patterns_with_modes =
@@ -413,7 +410,7 @@ let fold_patterns_with_modes =
       ~analyze:
          (
            ~ctx: Ctx.t,
-           ~ana: Typ.t,
+           ~ana: Ty.t,
            ~duplicate_bindings: list(Var.t),
            Pat.t,
            Map.t
@@ -448,7 +445,7 @@ module type ExpressionStatics = {
   let uexp_to_info_map:
     (
       ~ctx: Ctx.t,
-      ~ana: Typ.t=?,
+      ~ana: Ty.t=?,
       ~is_in_filter: bool=?,
       ~ancestors: Info.ancestors=?,
       Exp.t,
@@ -459,11 +456,11 @@ module type ExpressionStatics = {
     (
       ~user_term: Exp.t=?,
       ~elab_term: Exp.t,
-      ~elab_syn_ty: Typ.t,
+      ~elab_syn_ty: Ty.t,
       ~marks: list(Mark.t)=?,
       ~warnings: list(Warning.list_item)=?,
       ~ctx: Ctx.t=?,
-      ~ana: Typ.t=?,
+      ~ana: Ty.t=?,
       ~ancestors: Info.ancestors=?,
       ~co_ctx: CoCtx.t,
       ~probe_targets: SubexpProbeTargets.t=?,

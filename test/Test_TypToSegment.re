@@ -12,6 +12,9 @@ open Util;
 open Haz3lcore;
 open Language;
 
+/* A type written with the grammar's builders, computed */
+let computed = (ty: Typ.t): Ty.t => Typ.compute(Ctx.empty, ty);
+
 /* The settings the projector prints with. Testing any other configuration
    would test something the projector never runs. */
 let settings = ProjectorInfo.seg_settings(~inline=true);
@@ -105,8 +108,8 @@ let classify_regions =
     TypToSegment.typ_to_segment_with_diff_ids(
       ~settings,
       ~ctx?,
-      ~against=static_typ,
-      dynamic_typ,
+      ~against=computed(static_typ),
+      computed(dynamic_typ),
     );
   let classes = id => Id.Set.mem(id, dynamic_ids) ? ["dynamic"] : [];
   segment_fragments(classes, segment) |> group_regions;
@@ -245,7 +248,7 @@ let alias_exact_match_test =
           {
             name: TypVar.of_literal("MyList"),
             id: Id.mk(),
-            kind: Singleton(typ("[Int]")),
+            kind: Singleton(computed(typ("[Int]"))),
           },
         );
       let result = classify_regions(~ctx, typ("MyList"), typ("[Int]"));
@@ -264,7 +267,7 @@ let alias_partial_diff_test =
           {
             name: TypVar.of_literal("Pair"),
             id: Id.mk(),
-            kind: Singleton(typ("(Int, ?)")),
+            kind: Singleton(computed(typ("(Int, ?)"))),
           },
         );
       let result =
@@ -312,7 +315,7 @@ let alias_on_dynamic_side_test =
           {
             name: TypVar.of_literal("MyList"),
             id: Id.mk(),
-            kind: Singleton(typ("[Int]")),
+            kind: Singleton(computed(typ("[Int]"))),
           },
         );
       let result = classify_regions(~ctx, typ("[Int]"), typ("MyList"));
@@ -351,8 +354,8 @@ let dynamic_ids_and_printed =
   let (seg, dynamic_ids) =
     TypToSegment.typ_to_segment_with_diff_ids(
       ~settings,
-      ~against=static_typ,
-      dynamic_typ,
+      ~against=computed(static_typ),
+      computed(dynamic_typ),
     );
   {
     dynamic_ids,
@@ -427,7 +430,7 @@ let qcheck_prepared_ids_are_sufficient =
     ~count=500,
     QCheck_Util.arb_typ(~minimal_idents=false, 20),
     typ =>
-    TypToSegment.ids_sufficient(~settings, typ)
+    TypToSegment.ids_sufficient(~settings, computed(typ))
   );
 
 /* Unit pins for the id counts typ_to_pretty pads from. */

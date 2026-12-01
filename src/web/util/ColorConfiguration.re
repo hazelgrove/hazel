@@ -512,11 +512,12 @@ let vars_of_source =
   try({
     let zipper = Haz3lcore.PersistentZipper.unpersist(slide, ~root=Exp);
     let term = Haz3lcore.MakeTerm.from_zip_for_sem(zipper, ~root=Exp).term;
+    let ctx = Builtins.ctx_init(Some(Int));
     let (_, elaborated) =
       Statics.mk(
-        ~ana=expected_type,
+        ~ana=Typ.compute(ctx, expected_type),
         CoreSettings.on,
-        Builtins.ctx_init(Some(Int)),
+        ctx,
         term,
       );
     let (result, _) = Evaluator.evaluate(~env=Builtins.env_init, elaborated);

@@ -1615,7 +1615,8 @@ let decide =
   | Some(InfoTyp({user_term: term, _} as typ_info)) =>
     let typ = bypass_parens_typ(term);
     switch (typ.term) {
-    | _ when Typ.is_void(typ) => get_message(TerminalTyp.void)
+    | _ when Ty.is_void(Typ.compute(typ_info.ctx, typ)) =>
+      get_message(TerminalTyp.void)
     | Unknown(SynSwitch)
     | Unknown(Internal)
     | Unknown(Hole(EmptyHole)) => get_message(HoleTyp.empty_hole)

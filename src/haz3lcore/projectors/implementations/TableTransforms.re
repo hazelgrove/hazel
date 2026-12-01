@@ -7,14 +7,14 @@ type transform =
   | Listwise(Exp.t);
 
 /* Type utilities for column operations */
-let get_column_type_from_ty = (ty: Typ.t, column: LabelName.t) => {
+let get_column_type_from_ty = (ty: Ty.t, column: LabelName.t) => {
   switch (ty.term) {
   | List({term: Prod(tys), _}) =>
     List.find_map(
       ~f=
         ty => {
           open OptUtil.Syntax;
-          let* (label, value_ty) = Typ.match_tup_label(ty);
+          let* (label, value_ty) = Ty.match_tup_label(ty);
           if (LabelName.equal(label, column)) {
             Some(value_ty);
           } else {
@@ -27,13 +27,13 @@ let get_column_type_from_ty = (ty: Typ.t, column: LabelName.t) => {
   };
 };
 
-let get_columns = (ty: Typ.t): option(list(LabelName.t)) => {
+let get_columns = (ty: Ty.t): option(list(LabelName.t)) => {
   switch (ty.term) {
   | List({term: Prod(tys), _}) =>
     OptUtil.traverse(
       ty => {
         open OptUtil.Syntax;
-        let* (label, _value_ty) = Typ.match_tup_label(ty);
+        let* (label, _value_ty) = Ty.match_tup_label(ty);
         Some(label);
       },
       tys,
@@ -42,10 +42,10 @@ let get_columns = (ty: Typ.t): option(list(LabelName.t)) => {
   };
 };
 
-let is_option_type = (ty: Typ.t): bool => {
+let is_option_type = (ty: Ty.t): bool => {
   let ctx = Builtins.ctx_init(Some(Int));
-  Typ.is_consistent(ctx, ty, BuiltinsADT.Option.t)
-  && Typ.is_more_precise(ctx, ty, BuiltinsADT.Option.t);
+  let option = Typ.compute(Ctx.empty, BuiltinsADT.Option.t);
+  Ty.is_consistent(ctx, ty, option) && Ty.is_more_precise(ctx, ty, option);
 };
 
 let strip_parens =
@@ -56,15 +56,15 @@ let strip_parens =
     }
   );
 
-let get_type_from_info = (info: info): option(Typ.t) =>
+let get_type_from_info = (info: info): option(Ty.t) =>
   switch (info.statics) {
   | Some(InfoExp({ty, ctx, _})) =>
-    let ty = Typ.normalize(ctx, ty);
-    Typ.contains_unknown(ty) ? None : Some(ty);
+    let ty = Ty.normalize(ctx, ty);
+    Ty.contains_unknown(ty) ? None : Some(ty);
   | _ => None
   };
 
-let get_dynamic_type = (exp: Exp.t): option(Typ.t) => {
+let get_dynamic_type = (exp: Exp.t): option(Ty.t) => {
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
   IdTagged.rep_id(exp)
@@ -98,11 +98,7 @@ let can_move_column =
   | None => false
   };
 
-let atom_cls_of_typ = (ty: Typ.t): option(Atom.cls) =>
-  switch (Typ.cls_of_term(ty.term)) {
-  | Typ.Atom(cls) => Some(cls)
-  | _ => None
-  };
+let atom_cls_of_typ = (ty: Ty.t): option(Atom.cls) => Ty.is_ana_atom(ty);
 
 /* Apply a list of transforms to a base expression, producing the
  * piped result: base |> transform1 |> transform2 |> ... */
@@ -443,7 +439,7 @@ let provide_default_column = (column: LabelName.t): transform => {
 };
 
 let move_column =
-    (dyn_type: option(Typ.t), column: LabelName.t, left: bool)
+    (dyn_type: option(Ty.t), column: LabelName.t, left: bool)
     : option(transform) => {
   let columns_opt = Option.bind(dyn_type, ~f=get_columns);
   switch (columns_opt) {
@@ -488,7 +484,7 @@ let move_column =
 };
 
 let sort_column =
-    (column_type: option(Typ.t), header: LabelName.t, descending: bool)
+    (column_type: option(Ty.t), header: LabelName.t, descending: bool)
     : option(list(transform)) => {
   let compare_fn =
     Option.bind(column_type, ~f=atom_cls_of_typ)

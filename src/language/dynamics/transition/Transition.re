@@ -746,7 +746,10 @@ module Transition = (EV: EV_MODE) => {
               /* Inherit name for user clarity */
               DHExp.ty_subst(tau, utpat, tfbody),
               Option.map(name, ~f=f =>
-                FnName.Instantiated(f, Typ.pretty_print(tau))
+                FnName.Instantiated(
+                  f,
+                  Ty.pretty_print(Typ.compute(Ctx.empty, tau)),
+                )
               ),
             ),
           side_effects: [],

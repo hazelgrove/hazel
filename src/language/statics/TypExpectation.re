@@ -7,5 +7,5 @@ type status_variant =
 type t =
   | TypeExpected
   | ProductExpected
-  | ConstructorExpected(status_variant, Typ.t)
-  | VariantExpected(status_variant, Typ.t);
+  | ConstructorExpected(status_variant, Ty.t)
+  | VariantExpected(status_variant, Ty.t);

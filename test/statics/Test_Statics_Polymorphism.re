@@ -19,8 +19,8 @@ let tests = (
                 Some(
                   Marks([
                     ExpectationMismatch({
-                      ana: FTemp.Typ.int(),
-                      syn: FTemp.Typ.string(),
+                      ana: computed(FTemp.Typ.int()),
+                      syn: computed(FTemp.Typ.string()),
                     }),
                   ]),
                 ),

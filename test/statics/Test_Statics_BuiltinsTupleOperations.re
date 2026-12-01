@@ -52,19 +52,21 @@ module ToLvsOperation = {
                 Marks([
                   BuiltinError(
                     ToLvsMissingLabelsOnTuple(
-                      Typ.(
-                        list(
-                          prod_entries([
-                            labeled(
-                              Language.LabelName.of_literal("label"),
-                              string(),
-                            ),
-                            labeled(
-                              Language.LabelName.of_literal("value"),
-                              unknown(Internal),
-                            ),
-                          ]),
-                        )
+                      computed(
+                        Typ.(
+                          list(
+                            prod_entries([
+                              labeled(
+                                Language.LabelName.of_literal("label"),
+                                string(),
+                              ),
+                              labeled(
+                                Language.LabelName.of_literal("value"),
+                                unknown(Internal),
+                              ),
+                            ]),
+                          )
+                        ),
                       ),
                     ),
                   ),
@@ -96,19 +98,21 @@ module ToLvsOperation = {
                 Marks([
                   BuiltinError(
                     ToLvsMissingLabelsOnTuple(
-                      Typ.(
-                        list(
-                          prod_entries([
-                            labeled(
-                              Language.LabelName.of_literal("label"),
-                              string(),
-                            ),
-                            labeled(
-                              Language.LabelName.of_literal("value"),
-                              unknown(Internal),
-                            ),
-                          ]),
-                        )
+                      computed(
+                        Typ.(
+                          list(
+                            prod_entries([
+                              labeled(
+                                Language.LabelName.of_literal("label"),
+                                string(),
+                              ),
+                              labeled(
+                                Language.LabelName.of_literal("value"),
+                                unknown(Internal),
+                              ),
+                            ]),
+                          )
+                        ),
                       ),
                     ),
                   ),
@@ -815,7 +819,11 @@ module GroupByLabel = {
               label_lit(
                 ~ann=
                   Some(
-                    Marks([BuiltinError(PivotLabelIsNotString(Typ.int()))]),
+                    Marks([
+                      BuiltinError(
+                        PivotLabelIsNotString(computed(Typ.int())),
+                      ),
+                    ]),
                   ),
                 Language.LabelName.of_literal("a"),
               ),

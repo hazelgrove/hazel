@@ -259,12 +259,12 @@ let tests = (
     binder_info_shape(
       "binder info: Ap wrapper carries arrow type",
       "let f(x: Int, y: Int) = x + y in f(3, 4)",
-      arrow(prod([int(), int()]), int()),
+      computed(arrow(prod([int(), int()]), int())),
     ),
     binder_info_shape(
       "binder info: Asc wrapper with return type",
       "let f(x: Int, y: Int): Int = x + y in f(3, 4)",
-      arrow(prod([int(), int()]), int()),
+      computed(arrow(prod([int(), int()]), int())),
     ),
     fully_consistent_typecheck(
       "curried module member keeps its function type when a param shadows it",

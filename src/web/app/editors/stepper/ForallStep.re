@@ -92,7 +92,7 @@ module F =
         ~ctx: Calc.t(SemanticCtx.t),
         ~editor as _: Calc.t(CodeSelectable.Model.t),
         ~info_map as _,
-        ~ana: Calc.t(Typ.t),
+        ~ana: Calc.t(Ty.t),
         model: model,
       ) => {
     let {inner_exp, inner_ctx, inner_stepper, result_function} = model;
@@ -105,7 +105,12 @@ module F =
         and.calc ctx = ctx;
         switch (exp |> Exp.term_of) {
         | Fun(p, d1, t, _) =>
-          let t = OptUtil.get(() => Typ.fresh(Unknown(Internal)), t);
+          let t =
+            Option.value_map(
+              t,
+              ~default=Ty.unknown(Internal),
+              ~f=Typ.compute(Ctx.empty),
+            );
           Some((SemanticCtx.add_from_pattern(ctx, p, t), d1));
         | _ => None
         };

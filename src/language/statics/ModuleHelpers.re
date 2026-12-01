@@ -8,7 +8,7 @@ type value_export = {
 type lowered = {
   expanded: Exp.t,
   value_exports: list(value_export),
-  type_exports: list((TypVar.t, Typ.t)),
+  type_exports: list((TypVar.t, Ty.t)),
 };
 
 /* Collect module variable references from type annotations.
@@ -19,7 +19,7 @@ let collect_module_refs_in_typ = (ctx: Ctx.t, id: Id.t, typ: Typ.t): CoCtx.t => 
   |> List.filter_map(~f=name =>
        switch (Var.of_string(TypVar.to_string(name))) {
        | Some(x) when Option.is_some(Ctx.lookup_var(ctx, x)) =>
-         Some(CoCtx.singleton(x, id, Unknown(Internal) |> Typ.temp))
+         Some(CoCtx.singleton(x, id, Ty.unknown(Internal)))
        | Some(_)
        | None => None
        }
@@ -184,13 +184,13 @@ let labeled_tuple_exp = (exports: list(value_export)): Exp.t => {
   Exp.fresh(Tuple(fields));
 };
 
-let extract_ana_labels = (ana: Typ.t): list((LabelName.t, Typ.t)) =>
-  switch (Typ.strip_wrappers(ana).term) {
-  | Prod(fields) => fields |> List.filter_map(~f=Typ.match_tup_label)
+let extract_ana_labels = (ana: Ty.t): list((LabelName.t, Ty.t)) =>
+  switch (ana.term) {
+  | Prod(fields) => fields |> List.filter_map(~f=Ty.match_tup_label)
   | _ => []
   };
 
-let type_exports_type = (exports: list((TypVar.t, Typ.t))): Typ.t => {
+let type_exports_type = (exports: list((TypVar.t, Ty.t))): Ty.t => {
   let deduped =
     List.fold_right(
       ~f=
@@ -207,21 +207,21 @@ let type_exports_type = (exports: list((TypVar.t, Typ.t))): Typ.t => {
   Prod(
     deduped
     |> List.map(~f=((name, ty)) =>
-         Typ.labeled_entry(LabelName.of_typ_var(name), ty)
+         Ty.labeled_entry(LabelName.of_typ_var(name), ty)
        ),
   )
-  |> Typ.temp;
+  |> Ty.temp;
 };
 
 let type_exports_alias_type =
-    (exports: list((TypVar.t, Typ.t))): option(Typ.t) =>
+    (exports: list((TypVar.t, Ty.t))): option(Ty.t) =>
   switch (exports) {
   | [] => None
   | _ => Some(type_exports_type(exports))
   };
 
 let rec collect_type_exports =
-        (ctx: Ctx.t, items: list(Mod.t)): list((TypVar.t, Typ.t)) =>
+        (ctx: Ctx.t, items: list(Mod.t)): list((TypVar.t, Ty.t)) =>
   items
   |> List.fold(
        ~f=
@@ -231,12 +231,13 @@ let rec collect_type_exports =
              switch (tpat.term) {
              | Var(name) =>
                let (resolved, alias_ty) =
-                 switch (Typ.recursive_def(name, typ)) {
-                 | Typ.Recursive(ty_rec) => (ty_rec, ty_rec)
-                 | Typ.Plain =>
+                 switch (Typ.recursive_def(ctx, name, typ)) {
+                 | Ty.Recursive(ty_rec) => (ty_rec, ty_rec)
+                 | Ty.Plain =>
+                   let typ = Typ.compute(ctx, typ);
                    let locals = List.map(~f=fst, acc);
                    (
-                     Typ.normalize(
+                     Ty.normalize(
                        ~expand=n => List.mem(locals, n, ~equal=TypVar.equal),
                        ctx,
                        typ,
@@ -288,7 +289,7 @@ let rec collect_type_exports =
 
 /* Funlet patterns are deliberately left unascribed: Asc(f(args), member_ty)
    would be read by FunctionSugar.detect as a RETURN-type annotation. */
-let modlet_pat = (ana_labels: list((LabelName.t, Typ.t)), pat: Pat.t): Pat.t =>
+let modlet_pat = (ana_labels: list((LabelName.t, Ty.t)), pat: Pat.t): Pat.t =>
   switch (Pat.strip_wrappers(pat).term) {
   | Var(name) =>
     switch (
@@ -297,7 +298,7 @@ let modlet_pat = (ana_labels: list((LabelName.t, Typ.t)), pat: Pat.t): Pat.t =>
           ? Some(ty) : None
       )
     ) {
-    | Some(expected_type) => Pat.fresh(Asc(pat, expected_type))
+    | Some(expected_type) => Pat.fresh(Asc(pat, Typ.of_ty(expected_type)))
     | None => pat
     }
   | Invalid(_)
@@ -317,7 +318,7 @@ let modlet_pat = (ana_labels: list((LabelName.t, Typ.t)), pat: Pat.t): Pat.t =>
   };
 
 let wrap_item =
-    (~ana_labels: list((LabelName.t, Typ.t)), item: Mod.t, body: Exp.t)
+    (~ana_labels: list((LabelName.t, Ty.t)), item: Mod.t, body: Exp.t)
     : Exp.t =>
   switch (item.term) {
   | ModLet(pat, def) =>
@@ -350,8 +351,7 @@ let wrap_item =
     Exp.fresh(Let(Pat.fresh(Wild), e, body));
   };
 
-let lower =
-    (~ctx: Ctx.t, ~ana: option(Typ.t)=?, items: list(Mod.t)): lowered => {
+let lower = (~ctx: Ctx.t, ~ana: option(Ty.t)=?, items: list(Mod.t)): lowered => {
   let ana_labels =
     switch (ana) {
     | Some(ana) => extract_ana_labels(ana)
@@ -451,7 +451,7 @@ let module_actual_type =
       value_exports: list(value_export),
       m: StaticsBase.Map.t,
     )
-    : Typ.t => {
+    : Ty.t => {
   let fields =
     value_exports
     |> List.map(~f=({name, pat}) => {
@@ -462,16 +462,16 @@ let module_actual_type =
              /* Scope escape: only module-LOCAL aliases must be inlined
                 (they are unbound outside the braces); globals/builtins
                 stay compact per the type-normalization invariant. */
-             Typ.normalize(
+             Ty.normalize(
                ~expand=n => List.mem(local_names, n, ~equal=TypVar.equal),
                pat_ctx,
                ty,
              )
-           | None => Typ.temp(Unknown(Internal))
+           | None => Ty.unknown(Internal)
            };
-         Typ.labeled_entry(label, ty);
+         Ty.labeled_entry(label, ty);
        });
-  Prod(fields) |> Typ.temp;
+  Ty.temp(Prod(fields));
 };
 
 /* Post-process expanded module elaboration to hide expansion-only wrappers. */

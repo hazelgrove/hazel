@@ -1,14 +1,14 @@
 /*
    Matched type judgements (▷): extract expected shapes from types after WHNF,
    with a recursive type unrolled so that its shape is its unrolling's.
-   Prefer these over ad hoc `Typ.term_of` switches — parens, unknowns, SynSwitch.
+   Prefer these over ad hoc `Ty.term_of` switches — unknowns, SynSwitch.
  */
 
-open Typ;
+open Ty;
 
 /* [ty] in weak head normal form, a recursive type unrolled. A self-loop has
    no unrolling and stays a Rec, which has no shape. */
-let head = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
+let head = (ctx: Ctx.t, ty: Ty.t): Ty.t => {
   let ty = weak_head_normalize(ctx, ty);
   switch (term_of(ty)) {
   | Rec(_) =>
@@ -25,19 +25,13 @@ let head = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
   | Sum(_)
   | Prod(_)
   | Label(_)
-  | Parens(_)
-  | Projector(_)
   | Poly(_)
-  | ProofOf(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | Sig(_) => ty
+  | ProofOf(_) => ty
   };
 };
 
-let rec arrow = (ctx, ty) =>
+let arrow = (ctx, ty) =>
   switch (term_of(head(ctx, ty))) {
-  | Parens(ty) => arrow(ctx, ty)
   | Arrow(ty_in, ty_out) => Some((ty_in, ty_out))
   | Unknown(SynSwitch) =>
     Some((Unknown(SynSwitch) |> temp, Unknown(SynSwitch) |> temp))
@@ -50,9 +44,8 @@ let arrow_tolerant = (ctx, ty) =>
        ~default=(Unknown(Internal) |> temp, Unknown(Internal) |> temp),
      );
 
-let rec poly_pair = (ctx, ty) =>
+let poly_pair = (ctx, ty) =>
   switch (term_of(head(ctx, ty))) {
-  | Parens(ty) => poly_pair(ctx, ty)
   | Poly(t, ty) => Some((Some(t), ty))
   | Unknown(SynSwitch) => Some((None, Unknown(SynSwitch) |> temp))
   | _ => None
@@ -63,19 +56,18 @@ let poly_pair_tolerant = (ctx, ty) =>
   |> Option.value(~default=(None, Unknown(Internal) |> temp));
 
 /* The elements rearranged to the product's fields, and the fields */
-let rec prod_strict:
+let prod_strict:
   type a.
     (
       Ctx.t,
       list(a),
       a => option((LabelName.t, a)),
-      Typ.t,
+      Ty.t,
       (LabelName.t, a) => a
     ) =>
-    (list(a), option(list(TupleEntry.t(Typ.t)))) =
-  (ctx: Ctx.t, es, get_label_es, ty: Typ.t, constructor) => {
+    (list(a), option(list(Ty.entry))) =
+  (ctx: Ctx.t, es, get_label_es, ty: Ty.t, constructor) => {
     switch (term_of(head(ctx, ty))) {
-    | Parens(ty) => prod_strict(ctx, es, get_label_es, ty, constructor)
     | Prod(tys) =>
       if (List.length(es) != List.length(tys)) {
         (es, None);
@@ -95,7 +87,7 @@ let rec prod_strict:
         es,
         Some(
           List.init(List.length(es), ~f=_ =>
-            Grammar.Unlabeled(Unknown(SynSwitch) |> temp)
+            TyBase.Unlabeled(Unknown(SynSwitch) |> temp)
           ),
         ),
       )
@@ -111,15 +103,14 @@ let prod = (ctx, es, get_label_es, ty, constructor) => {
     |> Option.value(
          ~default=
            List.init(List.length(es), ~f=_ =>
-             Grammar.Unlabeled(Unknown(Internal) |> temp)
+             TyBase.Unlabeled(Unknown(Internal) |> temp)
            ),
        ),
   );
 };
 
-let rec list_strict = (ctx, ty) =>
+let list_strict = (ctx, ty) =>
   switch (term_of(head(ctx, ty))) {
-  | Parens(ty) => list_strict(ctx, ty)
   | List(ty) => Some(ty)
   | Unknown(SynSwitch) => Some(Unknown(SynSwitch) |> temp)
   | _ => None
@@ -130,11 +121,9 @@ let list_tolerant = (ctx, ty) =>
 
 /* Ok: the component types at the requested arity. Error: the arity the type
    actually has, when it disagrees. */
-let rec args = (ctx, ty, arity): result(list(Typ.t), int) => {
+let args = (ctx, ty, arity): result(list(Ty.t), int) => {
   switch (term_of(head(ctx, ty))) {
-  | Parens(ty) => args(ctx, ty, arity)
-  | Prod(tys) when List.length(tys) == arity =>
-    Ok(List.map(~f=TupleEntry.value, tys))
+  | Prod(tys) when List.length(tys) == arity => Ok(List.map(~f=value, tys))
   | Prod(tys) => Error(List.length(tys))
   | _ when arity == 1 => Ok([ty])
   | Unknown(_) => Ok(List.init(arity, ~f=_ => Unknown(Internal) |> temp))

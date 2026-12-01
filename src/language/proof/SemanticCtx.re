@@ -24,7 +24,7 @@ let of_ctx_and_env: (Ctx.t, Environment.t(Exp.t)) => t =
     env,
   };
 
-let add_entry: (t, Id.t, Var.t, Typ.t, option(Exp.t)) => t =
+let add_entry: (t, Id.t, Var.t, Ty.t, option(Exp.t)) => t =
   ({ctx, env}, id, name, typ, value) => {
     let ctx =
       Ctx.extend(
@@ -45,7 +45,7 @@ let add_entry: (t, Id.t, Var.t, Typ.t, option(Exp.t)) => t =
   };
 
 let add_entry_free_name =
-    (t: t, name: Var.t, typ: Typ.t, value: option(Exp.t)): (t, Binding.t) => {
+    (t: t, name: Var.t, typ: Ty.t, value: option(Exp.t)): (t, Binding.t) => {
   let name = free_name(t, name);
   let id = Id.mk();
   let t = add_entry(t, id, name, typ, value);
@@ -58,7 +58,7 @@ let add_entry_free_name =
   );
 };
 
-let add_from_pattern = ({ctx, env}: t, pattern: Pat.t, pat_typ: Typ.t) => {
+let add_from_pattern = ({ctx, env}: t, pattern: Pat.t, pat_typ: Ty.t) => {
   let ctx =
     ProofHacks.dhpat_extend_ctx(pattern, pat_typ, ctx)
     |> Option.value(~default=ctx);
@@ -81,7 +81,7 @@ let add_hypothesis = (t: t, name: Var.t, hyp: Exp.t): (t, Binding.t) => {
   add_entry_free_name(
     t,
     name,
-    Typ.fresh(ProofOf(hyp)),
+    Ty.fresh(ProofOf(hyp)),
     Some(Exp.fresh(ProofObject(hyp))),
   );
 };

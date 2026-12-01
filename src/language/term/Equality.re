@@ -32,6 +32,7 @@ type equality = {
   exp: (Exp.t, Exp.t) => bool,
   pat: (Pat.t, Pat.t) => bool,
   typ: (Typ.t, Typ.t) => bool,
+  ty: (TermBase.Ty.t, TermBase.Ty.t) => bool,
   tpat: (TPat.t, TPat.t) => bool,
   rul: (Rul.t, Rul.t) => bool,
   mod_: (TermBase.Mod.t, TermBase.Mod.t) => bool,
@@ -723,6 +724,71 @@ let equality =
     | (DrvQuoteTy(_), _) => false
     };
   }
+  /* A computed type: as typ, less the forms only written types have */
+  and ty =
+      (
+        alphas_exp: Alphas.t,
+        alphas_typ: Alphas.t,
+        t1: TermBase.Ty.t,
+        t2: TermBase.Ty.t,
+      )
+      : bool => {
+    let ty' = ty(alphas_exp, alphas_typ);
+    let binder = (b1: TermBase.Ty.binder, b2: TermBase.Ty.binder) =>
+      switch (b1.term, b2.term) {
+      | (Some(x), Some(y)) when type_alpha || TypVar.equal(x, y) =>
+        Some(Alphas.singleton(TypVar.to_string(x), TypVar.to_string(y)))
+      | (None, None) => Some(Alphas.empty)
+      | (Some(_) | None, _) => None
+      };
+    let under = (b1, b2, body1, body2) =>
+      switch (binder(b1, b2)) {
+      | Some(alphas_typ') =>
+        ty(alphas_exp, Alphas.combine(alphas_typ', alphas_typ), body1, body2)
+      | None => false
+      };
+    let entry = (e1: TermBase.Ty.entry, e2: TermBase.Ty.entry) =>
+      switch (e1, e2) {
+      | (Labeled(_, l1, v1), Labeled(_, l2, v2)) =>
+        Option.equal(LabelName.equal, l1.term, l2.term) && ty'(v1, v2)
+      | (Unlabeled(v1), Unlabeled(v2)) => ty'(v1, v2)
+      | (Labeled(_), Unlabeled(_))
+      | (Unlabeled(_), Labeled(_)) => false
+      };
+    switch (t1.term, t2.term) {
+    | (Rec(b1, body1), Rec(b2, body2))
+    | (Poly(b1, body1), Poly(b2, body2)) => under(b1, b2, body1, body2)
+    | (Rec(_), _)
+    | (Poly(_), _) => false
+    | (Var(x), Var(y)) =>
+      let (x, y) = (TypVar.to_string(x), TypVar.to_string(y));
+      switch (Alphas.are_alpha_equiv(x, y, alphas_typ)) {
+      | Equiv => true
+      | Free => String.equal(x, y)
+      | NotEquiv => false
+      };
+    | (Var(_), _) => false
+    | (Unknown(_), Unknown(_)) when ignore_unknown_provenance => true
+    | (Unknown(p1), Unknown(p2)) => TyBase.equal_provenance(p1, p2)
+    | (Unknown(_), _) => false
+    | (Atom(a1), Atom(a2)) => Atom.equal_cls(a1, a2)
+    | (Atom(_), _) => false
+    | (Label(l1), Label(l2)) => LabelName.equal(l1, l2)
+    | (Label(_), _) => false
+    | (List(t1), List(t2)) => ty'(t1, t2)
+    | (List(_), _) => false
+    | (Prod(es1), Prod(es2)) => List.equal(entry, es1, es2)
+    | (Prod(_), _) => false
+    | (Arrow(t11, t12), Arrow(t21, t22)) => ty'(t11, t21) && ty'(t12, t22)
+    | (Arrow(_), _) => false
+    | (Sum(m1), Sum(m2)) => ConstructorMap.equal(ty', m1, m2)
+    | (Sum(_), _) => false
+    | (ProofOf(e1), ProofOf(e2)) => exp(alphas_exp, alphas_typ, e1, e2)
+    | (ProofOf(_), _) => false
+    | (DrvQuoteTy(s1), DrvQuoteTy(s2)) => DrvSort.equal(s1, s2)
+    | (DrvQuoteTy(_), _) => false
+    };
+  }
   and sig_ =
       (
         alphas_exp: Alphas.t,
@@ -949,6 +1015,7 @@ let equality =
     pat: (p1, p2) =>
       pat(Alphas.empty, Alphas.empty, p1, p2) |> Option.is_some,
     typ: typ(Alphas.empty, Alphas.empty),
+    ty: ty(Alphas.empty, Alphas.empty),
     tpat: (tp1, tp2) => tpat(tp1, tp2) |> Option.is_some,
     rul: rul(Alphas.empty, Alphas.empty),
     mod_: (m1, m2) => mod_(Alphas.empty, Alphas.empty, m1, m2),

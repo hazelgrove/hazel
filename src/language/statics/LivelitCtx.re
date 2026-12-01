@@ -18,11 +18,11 @@ type send_action = action_exp => Ui_effect.t(unit);
 type raw_livelit = {
   name: LivelitName.t,
   id: Id.t,
-  model_t: TermBase.Typ.t,
+  model_t: TermBase.Ty.t,
   model_default: model_exp,
-  expansion_t: TermBase.Typ.t,
+  expansion_t: TermBase.Ty.t,
   expand: model_exp => option(expansion_exp),
-  action_t: TermBase.Typ.t,
+  action_t: TermBase.Ty.t,
   update: (action_exp, model_exp) => model_exp,
   view: (model_exp, send_action) => Virtual_dom.Vdom.Node.t,
   size: ProjectorShape.t,
@@ -35,16 +35,16 @@ module type BuiltinLivelit = {
   type expansion_t;
   type action_t;
 
-  let hazel_model_t: TermBase.Typ.t; /* defines model_exp type */
+  let hazel_model_t: TermBase.Ty.t; /* defines model_exp type */
   let model_to_hazel: model_t => model_exp;
   let model_from_hazel: model_exp => option(model_t);
   let model_default: model_t;
 
-  let hazel_expansion_t: TermBase.Typ.t; /* defines expansion_exp type */
+  let hazel_expansion_t: TermBase.Ty.t; /* defines expansion_exp type */
   let expand: model_t => expansion_t;
   let expand_to_hazel: expansion_t => expansion_exp;
 
-  let hazel_action_t: TermBase.Typ.t; /* defines action_exp type */
+  let hazel_action_t: TermBase.Ty.t; /* defines action_exp type */
   let action_to_hazel: action_t => action_exp;
   let action_from_hazel: action_exp => option(action_t);
 

@@ -104,10 +104,10 @@ let elaborate = u => {
   elab;
 };
 
-let elaborated_type = (info_map: Statics.Map.t, exp: Exp.t): Typ.t =>
+let elaborated_type = (info_map: Statics.Map.t, exp: Exp.t): Ty.t =>
   switch (Statics.Map.lookup_exp(Exp.rep_id(exp), info_map)) {
   | Some({ana, ty, ctx, _}) =>
-    Typ.match_synswitch(ana, ty) |> Typ.normalize(ctx) |> Typ.all_ids_temp
+    Ty.match_synswitch(ana, ty) |> Ty.normalize(ctx) |> Ty.all_ids_temp
   | None =>
     Alcotest.fail(
       "Preservation check failed: No type information found for expression",
@@ -206,14 +206,14 @@ let full_preservation_test = (uexp: TermBase.Exp.t): unit => {
       )
     };
 
-  if (Typ.is_consistent(Ctx.empty, new_ty, ty)) {
+  if (Ty.is_consistent(Ctx.empty, new_ty, ty)) {
     ();
   } else {
     Alcotest.fail(
       "Preservation check failed: "
-      ++ Typ.show(ty)
+      ++ Ty.show(ty)
       ++ " !~ "
-      ++ Typ.show(new_ty),
+      ++ Ty.show(new_ty),
     );
   };
 };

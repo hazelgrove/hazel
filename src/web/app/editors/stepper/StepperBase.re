@@ -729,7 +729,7 @@ and Stepper: {
             ~settings: Calc.t(CoreSettings.t),
             ~exp as expr: Calc.t(Exp.t),
             ~ctx: Calc.t(SemanticCtx.t),
-            ~ana: Calc.t(Typ.t),
+            ~ana: Calc.t(Ty.t),
             {
               expr: _,
               editor,

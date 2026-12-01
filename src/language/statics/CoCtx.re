@@ -30,7 +30,7 @@ open Util;
 [@deriving (show({with_path: false}), sexp, yojson)]
 type entry = {
   id: Id.t,
-  expected_ty: Typ.t,
+  expected_ty: Ty.t,
 };
 
 /* Each co-context entry is a list of the uses of a variable
@@ -86,13 +86,13 @@ let singleton = (name, id, expected_ty): t => [
   ),
 ];
 
-let meet: (Ctx.t, list(entry)) => Typ.t =
+let meet: (Ctx.t, list(entry)) => Ty.t =
   (ctx, entries) => {
     let expected_tys = List.map(~f=entry => entry.expected_ty, entries);
     switch (
-      Typ.meet_all(~empty=Unknown(Internal) |> Typ.fresh, ctx, expected_tys)
+      Ty.meet_all(~empty=Unknown(Internal) |> Ty.fresh, ctx, expected_tys)
     ) {
-    | None => Unknown(Internal) |> Typ.fresh
+    | None => Unknown(Internal) |> Ty.fresh
     | Some(ty) => ty
     };
   };
@@ -117,7 +117,7 @@ let of_bindings = (bindings: Binding.s): t =>
           [
             {
               id: b.id,
-              expected_ty: Typ.fresh(Unknown(Internal)),
+              expected_ty: Ty.fresh(Unknown(Internal)),
             },
           ],
         ),

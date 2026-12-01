@@ -171,7 +171,7 @@ in ?|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          computed(FTemp.Typ.unknown(Internal)),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -211,7 +211,7 @@ let odd_length : [Int] -> Bool =
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          computed(FTemp.Typ.unknown(Internal)),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(cons(wild(), list_lit([]))),
@@ -290,7 +290,7 @@ let list_inexhaustive_nil =
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          computed(FTemp.Typ.unknown(Internal)),
           [],
           Grammar.Pat(IdTagged.FreshGrammar.Pat.(list_lit([]))),
         ),
@@ -311,7 +311,7 @@ let list_inexhaustive_cons =
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          computed(FTemp.Typ.unknown(Internal)),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(cons(wild(), cons(wild(), wild()))),
@@ -336,7 +336,7 @@ let list_inexhaustive_cons_long =
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          computed(FTemp.Typ.unknown(Internal)),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -366,7 +366,7 @@ let list_inexhaustive_tuple_with_elt =
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          computed(FTemp.Typ.unknown(Internal)),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -391,7 +391,7 @@ let list_inexhaustive_triple =
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          computed(FTemp.Typ.unknown(Internal)),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -416,7 +416,7 @@ let list_inexhaustive_triple_elt_first =
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          computed(FTemp.Typ.unknown(Internal)),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -441,7 +441,7 @@ let list_inexhaustive_middle_quad =
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          computed(FTemp.Typ.unknown(Internal)),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -482,7 +482,7 @@ end}}}|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          computed(FTemp.Typ.unknown(Internal)),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(big_int(Bigint.of_int(0))),
@@ -504,7 +504,7 @@ end}}}|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          computed(FTemp.Typ.unknown(Internal)),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -554,7 +554,7 @@ end}}}|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          computed(FTemp.Typ.unknown(Internal)),
           [],
           Grammar.Pat(IdTagged.FreshGrammar.Pat.(float(0.0))),
         ),
@@ -574,7 +574,7 @@ end}}}|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          computed(FTemp.Typ.unknown(Internal)),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(tuple([float(1.0), wild()])),
@@ -622,7 +622,7 @@ end}}}|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          computed(FTemp.Typ.unknown(Internal)),
           [],
           Grammar.Pat(IdTagged.FreshGrammar.Pat.(string("*"))),
         ),
@@ -642,7 +642,7 @@ end}}}|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          computed(FTemp.Typ.unknown(Internal)),
           [],
           Grammar.Pat(IdTagged.FreshGrammar.Pat.(string(""))),
         ),
@@ -663,7 +663,7 @@ end}}}|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          computed(FTemp.Typ.unknown(Internal)),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(tuple([string("*"), wild()])),
@@ -714,14 +714,14 @@ end}}} in ?
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          computed(FTemp.Typ.unknown(Internal)),
           [],
           Grammar.Pat(IdTagged.FreshGrammar.Pat.(bool(true))),
         ),
       ]),
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          computed(FTemp.Typ.unknown(Internal)),
           [],
           Grammar.Pat(IdTagged.FreshGrammar.Pat.(bool(false))),
         ),
@@ -824,7 +824,7 @@ end}}} in ?
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          computed(FTemp.Typ.unknown(Internal)),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -854,7 +854,7 @@ let x : Rank = ? in
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          computed(FTemp.Typ.unknown(Internal)),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -881,7 +881,7 @@ let f = {{{fun Ace -> ?}}} in
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          computed(FTemp.Typ.unknown(Internal)),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -911,7 +911,7 @@ in ?|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          computed(FTemp.Typ.unknown(Internal)),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -1014,7 +1014,7 @@ in ?|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          computed(FTemp.Typ.unknown(Internal)),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -1041,7 +1041,7 @@ in ?|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          computed(FTemp.Typ.unknown(Internal)),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -1094,7 +1094,7 @@ in ?|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          computed(FTemp.Typ.unknown(Internal)),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -1135,7 +1135,7 @@ in ?|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          computed(FTemp.Typ.unknown(Internal)),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -1176,10 +1176,12 @@ let labeled_tuple_additional_error = {
             Marks([
               Redundant,
               ExpectationMismatch({
-                ana: FTemp.Typ.prod([]),
+                ana: computed(FTemp.Typ.prod([])),
                 syn:
-                  FTemp.Typ.(
-                    prod([list(unknown(Internal)), unknown(Internal)])
+                  computed(
+                    FTemp.Typ.(
+                      prod([list(unknown(Internal)), unknown(Internal)])
+                    ),
                   ),
               }),
             ]),

@@ -116,19 +116,17 @@ module Delims = {
  * forms) and run through Statics in an empty context; the resulting
  * term's type is the entry. */
 module Typ = {
-  let unk: Typ.t = Unknown(Internal) |> Typ.fresh;
+  let unk: Ty.t = Unknown(Internal) |> Ty.fresh;
 
   /* Consumers ignore Unknown provenance (is_consistent); normalize
    * for stable, deterministic table entries */
-  let normalize_unknowns: Typ.t => Typ.t =
-    Typ.map_term(~f_typ=(continue, ty) =>
-      switch (Typ.term_of(ty)) {
-      | Unknown(_) => Typ.temp(Unknown(Internal))
-      | _ => continue(ty)
-      }
-    );
+  let rec normalize_unknowns = (ty: Ty.t): Ty.t =>
+    switch (ty.term) {
+    | Unknown(_) => Ty.temp(Unknown(Internal))
+    | _ => TyBase.map_children(normalize_unknowns, ty)
+    };
 
-  let derive_self_ty = (token: Token.t): option(Typ.t) =>
+  let derive_self_ty = (token: Token.t): option(Ty.t) =>
     try(
       switch (Parser.to_term(token, ~root=Exp)) {
       | None => None
@@ -156,7 +154,7 @@ module Typ = {
     "proof_object" ++ leading_expander,
   ];
 
-  let derive_table = (tokens: list(Token.t)): list((Token.t, Typ.t)) =>
+  let derive_table = (tokens: list(Token.t)): list((Token.t, Ty.t)) =>
     tokens
     |> List.filter(~f=t =>
          !List.mem(deliberately_untyped, t, ~equal=String.equal)
@@ -168,14 +166,14 @@ module Typ = {
   /* Lazy: each entry runs Parser + Statics per token, which is pure
    * startup cost for the worker/CLI; forced at the suggestion call
    * sites (suggest_form). */
-  let of_const_mono_delim: Lazy.t(list((Token.t, Typ.t))) =
+  let of_const_mono_delim: Lazy.t(list((Token.t, Ty.t))) =
     lazy(
       derive_table(
         Token.sort_uniq(Delims.const_mono(Exp) @ Delims.const_mono(Pat)),
       )
     );
 
-  let of_infix_delim: Lazy.t(list((Token.t, Typ.t))) =
+  let of_infix_delim: Lazy.t(list((Token.t, Ty.t))) =
     lazy(
       derive_table(Token.sort_uniq(Delims.infix(Exp) @ Delims.infix(Pat)))
     );
@@ -184,34 +182,34 @@ module Typ = {
    * so e.g. "fun " derives Arrow(?, ?) and "[ " derives [?]. Only the
    * Exp/Pat domains matter: suggest_form consults the table only for
    * those sorts. */
-  let of_leading_delim: Lazy.t(list((Token.t, Typ.t))) =
+  let of_leading_delim: Lazy.t(list((Token.t, Ty.t))) =
     lazy(
       derive_table(
         Token.sort_uniq(Delims.leading(Exp) @ Delims.leading(Pat)),
       )
     );
 
-  let expected: Info.t => Typ.t =
+  let expected: Info.t => Ty.t =
     fun
     | InfoExp({ana, _})
     | InfoPat({ana, _}) => ana
-    | _ => Unknown(Internal) |> Typ.fresh;
+    | _ => Unknown(Internal) |> Ty.fresh;
 
   let filter_by =
       (
         ctx: Ctx.t,
-        expected_ty: Typ.t,
-        self_tys: list((Token.t, Typ.t)),
+        expected_ty: Ty.t,
+        self_tys: list((Token.t, Ty.t)),
         delims: list(string),
       )
-      : list((Token.t, Typ.t)) =>
+      : list((Token.t, Ty.t)) =>
     List.filter_map(
       ~f=
         delim =>
           switch (List.Assoc.find(self_tys, delim, ~equal=Poly.equal)) {
           | _ when Form.is_annoying_delim(delim) => None
           | None => Some((delim, unk))
-          | Some(self_ty) when Typ.is_consistent(ctx, expected_ty, self_ty) =>
+          | Some(self_ty) when Ty.is_consistent(ctx, expected_ty, self_ty) =>
             Some((delim, self_ty))
           | Some(_) => None
           },

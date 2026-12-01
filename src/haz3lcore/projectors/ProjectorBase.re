@@ -39,7 +39,7 @@ type utility = {
    * of a type some other type did not supply. The two come together because
    * the ids name nodes preparing adds, and describe that one segment. */
   typ_to_seg_with_diff_ids:
-    (~inline: bool, ~ctx: Ctx.t, ~against: Typ.t, Typ.t) =>
+    (~inline: bool, ~ctx: Ctx.t, ~against: Ty.t, Ty.t) =>
     (Base.segment, Id.Set.t),
   seg_to_string: Base.segment => string,
   /* Lifts term->term functions to syntax->syntax. This will

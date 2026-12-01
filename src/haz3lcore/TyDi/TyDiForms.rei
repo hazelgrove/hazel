@@ -19,7 +19,7 @@ module Delims: {
 
 module Typ: {
   let deliberately_untyped: list(Language.Token.t);
-  let of_const_mono_delim: Lazy.t(list((Language.Token.t, Language.Typ.t)));
-  let of_infix_delim: Lazy.t(list((Language.Token.t, Language.Typ.t)));
-  let of_leading_delim: Lazy.t(list((Language.Token.t, Language.Typ.t)));
+  let of_const_mono_delim: Lazy.t(list((Language.Token.t, Language.Ty.t)));
+  let of_infix_delim: Lazy.t(list((Language.Token.t, Language.Ty.t)));
+  let of_leading_delim: Lazy.t(list((Language.Token.t, Language.Ty.t)));
 };

@@ -2,15 +2,19 @@ open Alcotest;
 open Language;
 open Poly;
 
-let testable_typ = testable(Fmt.using(Typ.show, Fmt.string), Typ.fast_equal);
+let testable_typ = testable(Fmt.using(Ty.show, Fmt.string), Ty.fast_equal);
+
+/* An expected type, written with the grammar's builders, as statics would
+   compute it */
+let computed = (ty: Typ.t): Ty.t => Typ.compute(Ctx.empty, ty);
 
 [@deriving show({with_path: false})]
 type issue =
   | Marks(list(Mark.t))
   | Warnings(list(Warning.list_item));
 
-let source_equal = (a: Typ.source, b: Typ.source) =>
-  Id.equal(a.id, b.id) && Typ.fast_equal(a.ty, b.ty);
+let source_equal = (a: Ty.source, b: Ty.source) =>
+  Id.equal(a.id, b.id) && Ty.fast_equal(a.ty, b.ty);
 
 let equal_partial_ap = (a: Mark.error_partial_ap, b: Mark.error_partial_ap) =>
   switch (a, b) {
@@ -26,12 +30,12 @@ let equal_partial_ap = (a: Mark.error_partial_ap, b: Mark.error_partial_ap) =>
 let equal_builtin = (a: Mark.error_builtin, b: Mark.error_builtin) =>
   switch (a, b) {
   | (ToLvsMissingLabelsOnTuple(t1), ToLvsMissingLabelsOnTuple(t2)) =>
-    Typ.fast_equal(t1, t2)
+    Ty.fast_equal(t1, t2)
   | (ProjectLabelsMissingLabels(l1), ProjectLabelsMissingLabels(l2)) =>
     l1 == l2
   | (MissingLabels(l1), MissingLabels(l2)) => l1 == l2
   | (PivotLabelIsNotString(t1), PivotLabelIsNotString(t2)) =>
-    Typ.fast_equal(t1, t2)
+    Ty.fast_equal(t1, t2)
   | (ArgumentMustBeTuple, ArgumentMustBeTuple) => true
   | (ArgumentMustBeListOfTuples, ArgumentMustBeListOfTuples) => true
   | (AtLeast2Arguments, AtLeast2Arguments) => true
@@ -45,10 +49,10 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
     | (NoMeet(j1, s1), NoMeet(j2, s2)) =>
       j1 == j2 && List.equal(source_equal, s1, s2)
     | (DuplicateLabel(l1, t1), DuplicateLabel(l2, t2)) =>
-      LabelName.equal(l1, l2) && Typ.fast_equal(t1, t2)
-    | (CompareFun(t1), CompareFun(t2)) => Typ.fast_equal(t1, t2)
+      LabelName.equal(l1, l2) && Ty.fast_equal(t1, t2)
+    | (CompareFun(t1), CompareFun(t2)) => Ty.fast_equal(t1, t2)
     | (DuplicateVar(n1, t1), DuplicateVar(n2, t2)) =>
-      String.equal(n1, n2) && Typ.fast_equal(t1, t2)
+      String.equal(n1, n2) && Ty.fast_equal(t1, t2)
     | (BadToken(s1), BadToken(s2)) => String.equal(s1, s2)
     | (BadLabel(a1), BadLabel(a2)) => Any.fast_equal(a1, a2)
     | (InvalidLabel(l1, ls1), InvalidLabel(l2, ls2)) =>
@@ -60,10 +64,10 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
         ExpectationMismatch({ana: a1, syn: s1}),
         ExpectationMismatch({ana: a2, syn: s2}),
       ) =>
-      Typ.fast_equal(a1, a2) && Typ.fast_equal(s1, s2)
+      Ty.fast_equal(a1, a2) && Ty.fast_equal(s1, s2)
     | (Free(v1), Free(v2)) => Var.equal(v1, v2)
     | (InexhaustiveMatch(ty1, ms1, ex1), InexhaustiveMatch(ty2, ms2, ex2)) =>
-      Typ.fast_equal(ty1, ty2)
+      Ty.fast_equal(ty1, ty2)
       && List.equal(equal_mark, ms1, ms2)
       && Any.fast_equal(ex1, ex2)
     | (IsDeferral, IsDeferral) => true
@@ -73,29 +77,29 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
         InvalidUseMode({bad_typ: b1, inner_typ: i1}),
         InvalidUseMode({bad_typ: b2, inner_typ: i2}),
       ) =>
-      Typ.fast_equal(b1, b2) && Typ.fast_equal(i1, i2)
+      Ty.fast_equal(b1, b2) && Ty.fast_equal(i1, i2)
     | (
         IsLivelitName({name: n1, exp_t: e1}),
         IsLivelitName({name: n2, exp_t: e2}),
       ) =>
-      LivelitName.equal(n1, n2) && Typ.fast_equal(e1, e2)
-    | (BadTrivAp(t1), BadTrivAp(t2)) => Typ.fast_equal(t1, t2)
+      LivelitName.equal(n1, n2) && Ty.fast_equal(e1, e2)
+    | (BadTrivAp(t1), BadTrivAp(t2)) => Ty.fast_equal(t1, t2)
     | (DotOperatorRequiresTuple, DotOperatorRequiresTuple) => true
     | (TupleExtensionRequiresTuples, TupleExtensionRequiresTuples) => true
     | (LabelNotFound(l1, ls1), LabelNotFound(l2, ls2)) =>
       LabelName.equal(l1, l2) && ls1 == ls2
     | (BadOperator(s1), BadOperator(s2)) => String.equal(s1, s2)
-    | (BadLivelitModel(t1), BadLivelitModel(t2)) => Typ.fast_equal(t1, t2)
-    | (BadTheorem(t1), BadTheorem(t2)) => Typ.fast_equal(t1, t2)
+    | (BadLivelitModel(t1), BadLivelitModel(t2)) => Ty.fast_equal(t1, t2)
+    | (BadTheorem(t1), BadTheorem(t2)) => Ty.fast_equal(t1, t2)
     | (Redundant, Redundant) => true
     | (ExpectedConstructor, ExpectedConstructor) => true
     | (TypFreeTypeVariable(a), TypFreeTypeVariable(b)) => TypVar.equal(a, b)
     | (TypDuplicateConstructor(c1), TypDuplicateConstructor(c2)) =>
       Constructor.equal(c1, c2)
     | (TypWantTypeFoundAp, TypWantTypeFoundAp) => true
-    | (TypWantProduct(t1), TypWantProduct(t2)) => Typ.fast_equal(t1, t2)
+    | (TypWantProduct(t1), TypWantProduct(t2)) => Ty.fast_equal(t1, t2)
     | (TypWantConstructorFoundType(t1), TypWantConstructorFoundType(t2)) =>
-      Typ.fast_equal(t1, t2)
+      Ty.fast_equal(t1, t2)
     | (TypWantConstructorFoundAp, TypWantConstructorFoundAp) => true
     | (TypParseFailure, TypParseFailure) => true
     | (TPatShadowsType(s1, src1), TPatShadowsType(s2, src2)) =>
@@ -235,7 +239,7 @@ let annotated_tree_test =
   Alcotest.check(
     testable_typ,
     "Expected Type",
-    expected_type,
+    computed(expected_type),
     Option.value_exn(type_of(~static_map=s, term)),
   );
 };
@@ -263,7 +267,7 @@ let inconsistent_typecheck = (name, exp) => {
 let synthesized_type = (~normalize=false, static_map, exp) =>
   type_of(~static_map, exp)
   |> Option.map(
-       ~f=normalize ? Typ.normalize(Builtins.ctx_init(Some(Int))) : Fn.id,
+       ~f=normalize ? Ty.normalize(Builtins.ctx_init(Some(Int))) : Fn.id,
      );
 
 let fully_consistent_typecheck =
@@ -280,7 +284,7 @@ let fully_consistent_typecheck =
       Alcotest.check(
         Alcotest.option(testable_typ),
         serialized,
-        expected,
+        Option.map(expected, ~f=computed),
         synthesized_type(~normalize, s, exp),
       );
     },
@@ -298,7 +302,7 @@ let synthesizes = (~normalize=false, name, serialized, expected) =>
       Alcotest.check(
         Alcotest.option(testable_typ),
         serialized,
-        expected,
+        Option.map(expected, ~f=computed),
         synthesized_type(~normalize, statics(exp), exp),
       );
     },

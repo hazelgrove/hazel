@@ -4,7 +4,7 @@ open Util;
 type entry = {
   name: string,
   rule: ProofRule.t,
-  typ: Typ.t,
+  typ: Ty.t,
   exp: Exp.t,
   is_captured: bool,
 };
@@ -40,7 +40,7 @@ let of_env = (~builtins, ~ctx: Ctx.t, env: Environment.t(Exp.t)) => {
                let rule = ProofRule.exp_to_rule(e);
                let typ = ProofRule.rule_to_typ(rule);
                let coctx =
-                 ProofRule.get_coctx(ctx, Typ.temp(Atom(Bool)), rule);
+                 ProofRule.get_coctx(ctx, Ty.temp(Atom(Bool)), rule);
                let is_captured = CoCtx.has_any(coctx, seen_vars);
                let entry = {
                  name,

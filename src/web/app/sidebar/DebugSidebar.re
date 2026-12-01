@@ -38,7 +38,7 @@ let code_settings_ml: Haz3lcore.ExpToSegment.Settings.t = {
 /* Pretty-print a type to the text the rendered view displays, with empty
    (convex) holes shown explicitly as `?`. Used by the ctx/co_ctx copy text,
    which has no single pasteable segment to round-trip. */
-let typ_to_text = (~settings, typ: Typ.t): string =>
+let typ_to_text = (~settings, typ: Ty.t): string =>
   Haz3lcore.Printer.of_segment(
     ~holes="?",
     Haz3lcore.TypToSegment.typ_to_segment(~settings, typ),
@@ -175,9 +175,9 @@ let field_collapsible =
   );
 };
 
-let field_typ = (~globals, ~raw, label: string, typ: Typ.t): Node.t =>
+let field_typ = (~globals, ~raw, label: string, typ: Ty.t): Node.t =>
   if (raw) {
-    field_str(label, Typ.show(typ));
+    field_str(label, Ty.show(typ));
   } else {
     let seg =
       Haz3lcore.TypToSegment.typ_to_segment(~settings=code_settings_ml, typ);
@@ -223,7 +223,7 @@ let field_any = (~globals, ~raw, label: string, any: Any.t): Node.t =>
 
 let id_str = (id: Id.t): string => Id.to_string(id);
 
-let typ_node = (~globals, typ: Typ.t): Node.t =>
+let typ_node = (~globals, typ: Ty.t): Node.t =>
   CodeViewable.view_typ(~globals, ~settings=code_settings, typ);
 
 let ctx_row = (label: Node.t, body: option(Node.t)): Node.t =>
@@ -507,7 +507,7 @@ let typ_view = (~globals, ~raw, info: Info.typ): list(Node.t) =>
       field_str("id", id_str(Typ.rep_id(info.user_term))),
       field_str("cls", Cls.show(info.cls)),
       field_str("ancestors", ancestors_str(info.ancestors)),
-      field_typ(~globals, ~raw, "user_term", info.user_term),
+      field_any(~globals, ~raw, "user_term", Typ(info.user_term)),
       field_str("expects", TypExpectation.show(info.expects)),
       field_str("marks", marks_str(info.marks)),
       field_str("warnings", warnings_str(info.warnings)),

@@ -84,7 +84,7 @@ module Ctr = {
   let default_ctr = mk("_", 0);
 
   [@deriving (show({with_path: false}), sexp, yojson)]
-  type arity = list(Typ.t);
+  type arity = list(Ty.t);
 
   [@deriving (show({with_path: false}), sexp, yojson)]
   type all_ctrs =
@@ -94,18 +94,17 @@ module Ctr = {
 
   let arity_of = (ctr, all_ctrs: all_ctrs): arity =>
     switch (all_ctrs) {
-    | Unknown =>
-      List.init(ctr.num_args, ~f=_ => Unknown(Internal) |> Typ.temp)
+    | Unknown => List.init(ctr.num_args, ~f=_ => Unknown(Internal) |> Ty.temp)
     | Infinite =>
-      List.init(ctr.num_args, ~f=_ => Unknown(Internal) |> Typ.temp)
+      List.init(ctr.num_args, ~f=_ => Unknown(Internal) |> Ty.temp)
     | Finite(all_ctrs) =>
       switch (Map.find_opt(ctr, all_ctrs)) {
       | Some(arity) => arity
-      | None => List.init(ctr.num_args, ~f=_ => Unknown(Internal) |> Typ.temp)
+      | None => List.init(ctr.num_args, ~f=_ => Unknown(Internal) |> Ty.temp)
       }
     };
 
-  let rec all_ctrs_of_typ = (~rec_count=0, ty: Typ.t): all_ctrs => {
+  let rec all_ctrs_of_typ = (~rec_count=0, ty: Ty.t): all_ctrs => {
     if (rec_count > 1000) {
       failwith("Recursion limit exceeded in all_ctrs_of_typ");
     };
@@ -126,7 +125,7 @@ module Ctr = {
         |> Map.of_list,
       )
     | Rec(_) =>
-      switch (Typ.unroll(ty)) {
+      switch (Ty.unroll(ty)) {
       | None => Unknown
       | Some(ty') => all_ctrs_of_typ(ty')
       }
@@ -134,7 +133,7 @@ module Ctr = {
       Finite(
         Map.singleton(
           tuple_ctr(List.length(elts)),
-          List.map(~f=TupleEntry.value, elts),
+          List.map(~f=Ty.value, elts),
         ),
       )
     | ProofOf(_) => Infinite
@@ -144,7 +143,7 @@ module Ctr = {
           (nil_ctr, []),
           (
             cons_ctr,
-            [Prod([Unlabeled(elt_ty), Unlabeled(ty)]) |> Typ.temp],
+            [Prod([Unlabeled(elt_ty), Unlabeled(ty)]) |> Ty.temp],
           ),
         ]),
       )
@@ -158,15 +157,10 @@ module Ctr = {
     | DrvQuoteTy(_)
     | Arrow(_)
     | Poly(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
     | Var(_) => Infinite
-    | Parens(_)
-    | Projector(_)
-    | Label(_)
-    | Sig(_) =>
+    | Label(_) =>
       failwith(
-        "all_ctrs_of_type called with a non-normalized type: " ++ Typ.show(ty),
+        "all_ctrs_of_type called with a non-normalized type: " ++ Ty.show(ty),
       )
     };
   };
@@ -254,7 +248,7 @@ module type UnseenPatternList = {
 
   /* prepend the constructor to the unseen pattern list. Based on the constructor
      amd the column type, the list will be modified in different ways.*/
-  let cons_ctr: (Ctr.t, Typ.t, t) => t;
+  let cons_ctr: (Ctr.t, Ty.t, t) => t;
 
   /* Adds a wildcard with the given status to the beginning of the list*/
   let cons_wild: t => t;
@@ -262,13 +256,13 @@ module type UnseenPatternList = {
   /*
    Generate and prepend the new item to the list based on the type of the column.
    */
-  let cons_from_type: (Seen.t, Typ.t, Ctr.t, t) => t;
+  let cons_from_type: (Seen.t, Ty.t, Ctr.t, t) => t;
 
   /*
    Generate's a type's "default" constructor and adds it to the beginning of thhe
    unseen pattern list.
    */
-  let cons_type_default: (Typ.t, Ctr.t, t) => t;
+  let cons_type_default: (Ty.t, Ctr.t, t) => t;
 
   /*The unseen list as a grammatical pattern*/
   let to_pat: t => Grammar.any_t(IdTagged.IdTag.t);
@@ -298,7 +292,7 @@ module UnseenPatternList: UnseenPatternList = {
   };
 
   /* Appends any Ctr to the beginning of the unseen pattern list*/
-  let cons_ctr = (ctr: Ctr.t, col_type: Typ.t, unseen_pattern: t) => {
+  let cons_ctr = (ctr: Ctr.t, col_type: Ty.t, unseen_pattern: t) => {
     let pat_list = unseen_pattern.pat;
     let cons_pat_t = (pat, unseen_pattern) =>
       cons_pat_t(pat, unseen_pattern);
@@ -351,7 +345,7 @@ module UnseenPatternList: UnseenPatternList = {
       let entries =
         List.length(fields) == List.length(first_n)
           ? List.map2_exn(fields, first_n, ~f=(field, p) =>
-              switch (Typ.match_tup_label(field)) {
+              switch (Ty.match_tup_label(field)) {
               | Some((name, _)) => labeled(name, p)
               | None => Grammar.Unlabeled(p)
               }
@@ -436,20 +430,14 @@ module UnseenPatternList: UnseenPatternList = {
     | ProofOf(_)
     | DrvQuoteTy(_)
     | Var(_) => unseen_pattern
-    | Parens(_)
-    | Projector(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | Label(_)
-    | Sig(_) =>
+    | Label(_) =>
       failwith(
-        "prepend_ctr called with a non-normalized type: "
-        ++ Typ.show(col_type),
+        "prepend_ctr called with a non-normalized type: " ++ Ty.show(col_type),
       )
     };
   };
 
-  let cons_wild = cons_ctr(Ctr.default_ctr, Typ.temp(Unknown(Internal)));
+  let cons_wild = cons_ctr(Ctr.default_ctr, Ty.temp(Unknown(Internal)));
 
   let find_first_unseen_ctr = (seen_in_col: Seen.t, all_ctrs: Ctr.Map.t('a)) => {
     seen_in_col.seen_all_ctrs
@@ -461,7 +449,7 @@ module UnseenPatternList: UnseenPatternList = {
 
   // add a sum type constructor to the unseen pattern list
   let cons_sum =
-      (col_ctr: Ctr.t, col_type: Typ.t, new_ctr: Ctr.t, unseen_pattern: t) => {
+      (col_ctr: Ctr.t, col_type: Ty.t, new_ctr: Ctr.t, unseen_pattern: t) => {
     // handle the case where the old constructor has arguments
     // that have accumulated in the list
     // Do this by just removing them, since the args will
@@ -483,12 +471,7 @@ module UnseenPatternList: UnseenPatternList = {
      may receive additional modifications outside of just the type
      being appended. This behavior is type dependent*/
   let cons_from_type =
-      (
-        seen_in_col: Seen.t,
-        col_type: Typ.t,
-        col_ctr: Ctr.t,
-        unseen_pattern: t,
-      )
+      (seen_in_col: Seen.t, col_type: Ty.t, col_ctr: Ctr.t, unseen_pattern: t)
       : t => {
     let all_ctrs = Ctr.all_ctrs_of_typ(col_type);
     let pat_list = unseen_pattern.pat;
@@ -573,20 +556,15 @@ module UnseenPatternList: UnseenPatternList = {
     | ProofOf(_)
     | DrvQuoteTy(_)
     | Var(_) => cons_wild(unseen_pattern)
-    | Parens(_)
-    | Projector(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | Label(_)
-    | Sig(_) =>
+    | Label(_) =>
       failwith(
         "cons_from_type called with a non-normalized type: "
-        ++ Typ.show(col_type),
+        ++ Ty.show(col_type),
       )
     };
   };
 
-  let cons_type_default = (col_type: Typ.t, col_ctr: Ctr.t, unseen_pattern: t) => {
+  let cons_type_default = (col_type: Ty.t, col_ctr: Ctr.t, unseen_pattern: t) => {
     let all_ctrs = Ctr.all_ctrs_of_typ(col_type);
     let pat_list = unseen_pattern.pat;
 
@@ -636,15 +614,10 @@ module UnseenPatternList: UnseenPatternList = {
     | ProofOf(_)
     | DrvQuoteTy(_)
     | Var(_) => cons_wild(unseen_pattern)
-    | Parens(_)
-    | Projector(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | Label(_)
-    | Sig(_) =>
+    | Label(_) =>
       failwith(
         "prepend_from_type called with a non-normalized type: "
-        ++ Typ.show(col_type),
+        ++ Ty.show(col_type),
       )
     };
   };
@@ -1004,7 +977,7 @@ module type CheckMatrix = {
     redundant_rows,
   };
 
-  let check: (list(Constraint.t), Typ.t) => t;
+  let check: (list(Constraint.t), Ty.t) => t;
 };
 
 module CheckMatrix: CheckMatrix = {
@@ -1022,7 +995,7 @@ module CheckMatrix: CheckMatrix = {
       (
         ctr: Ctr.t,
         first_col_exhaustive: bool,
-        first_col_ty: Typ.t,
+        first_col_ty: Ty.t,
         seen_data: Seen.t,
       ) =>
     if (first_col_exhaustive) {
@@ -1043,7 +1016,7 @@ module CheckMatrix: CheckMatrix = {
   let extend_unseen_pat =
       (
         ctr: Ctr.t,
-        first_col_ty: Typ.t,
+        first_col_ty: Ty.t,
         seen_data: Seen.t,
         is_still_exhaustive: bool,
         first_col_exhaustive: bool,
@@ -1087,7 +1060,7 @@ module CheckMatrix: CheckMatrix = {
     };
 
   // We assume col_tys is already normalized.
-  let rec check_matrix = (m: Matrix.t, col_tys: list(Typ.t)): result => {
+  let rec check_matrix = (m: Matrix.t, col_tys: list(Ty.t)): result => {
     switch (col_tys) {
     | [] => failwith("Empty column types.")
     | [first_col_ty, ...rem_col_tys] =>
@@ -1183,7 +1156,7 @@ module CheckMatrix: CheckMatrix = {
   };
 
   // IMPORTANT: ty should already be fully normalized.
-  let check = (xis: list(Constraint.t), ty: Typ.t): t => {
+  let check = (xis: list(Constraint.t), ty: Ty.t): t => {
     let {is_exhaustive, unseen_pattern, redundant_rows} =
       check_matrix(Matrix.of_constraints(xis), [ty]);
     {

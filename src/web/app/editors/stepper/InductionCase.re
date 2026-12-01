@@ -96,11 +96,11 @@ module F = (Stepper: STEPPER) => {
         ~settings: Calc.t(CoreSettings.t),
         ~elab_scrut: Calc.t(Exp.t),
         ~scrut_co_ctx: Calc.t(CoCtx.t),
-        ~scrut_ty: Calc.t(Typ.t),
+        ~scrut_ty: Calc.t(Ty.t),
         ~exp: Calc.t(Exp.t),
         ~ctx: Calc.t(SemanticCtx.t),
         ~info_map: Calc.t(Statics.Map.t),
-        ~ana: Calc.t(Typ.t),
+        ~ana: Calc.t(Ty.t),
         model: model,
       ) => {
     let pattern =
@@ -113,7 +113,7 @@ module F = (Stepper: STEPPER) => {
             x
             |> ProofHacks.exp_to_pat
             |> ProofHacks.add_wrapping_function(
-                 ~typ=scrut_ty |> Calc.get_value,
+                 ~typ=scrut_ty |> Calc.get_value |> Typ.of_ty,
                ),
         ~is_dynamic_term=true,
         model.pattern,

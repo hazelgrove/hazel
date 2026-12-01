@@ -7,18 +7,18 @@ open Util;
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type ok_ana =
   | Consistent({
-      ana: Typ.t,
-      syn: Typ.t,
-      meet: Typ.t,
+      ana: Ty.t,
+      syn: Ty.t,
+      meet: Ty.t,
     })
   | InternallyInconsistent({
-      ana: Typ.t,
-      nomeet: list(Typ.t),
+      ana: Ty.t,
+      nomeet: list(Ty.t),
     });
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type ok_common =
-  | Syn(Typ.t)
+  | Syn(Ty.t)
   | Ana(ok_ana);
 
 /* Non-error inspector payload for expressions / patterns. Principal syn type
@@ -26,7 +26,7 @@ type ok_common =
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type exp =
   | Default
-  | AnaDeferralConsistent(Typ.t)
+  | AnaDeferralConsistent(Ty.t)
   | Common(ok_common);
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
@@ -36,22 +36,22 @@ type pat =
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type underdetermined_typ =
-  | ProdExtensionUnderdetermined(list(Typ.t))
+  | ProdExtensionUnderdetermined(list(Ty.t))
   | ProdProjectionMissingLabel(LabeledTuple.label, list(LabeledTuple.label))
   | ProdProjectionBadArgs({
-      product: option(Typ.t),
+      product: option(Ty.t),
       label: option(Label.t),
     });
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type ok_typ =
-  | Variant(Constructor.t, Typ.t)
-  | TypeAlias(TypVar.t, Typ.t)
+  | Variant(Constructor.t, Ty.t)
+  | TypeAlias(TypVar.t, Ty.t)
   | WHNormalizedTo({
       unnormalized: Typ.t,
-      whnormalized: Typ.t,
+      whnormalized: Ty.t,
     })
-  | Type(Typ.t)
+  | Type(Ty.t)
   | TypeUnderdetermined(underdetermined_typ);
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]

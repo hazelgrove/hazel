@@ -24,13 +24,13 @@ module Print = {
     term |> ExpToSegment.any_to_pretty(~settings) |> seg(~holes="");
   };
 
-  let typ = (ty: Typ.t): string => term(Typ(ty));
+  let typ = (ty: Ty.t): string => term(Typ(Typ.of_ty(ty)));
 };
 
 let prn = sprintf;
 
-let core_mark_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
-  let expectation = (ana: Typ.t, syn: Typ.t) =>
+let core_mark_string = (ctx: Ctx.t, ana: Ty.t, m: Mark.t): string => {
+  let expectation = (ana: Ty.t, syn: Ty.t) =>
     prn(
       "Expecting type %s but got inconsistent type %s",
       Print.typ(ana),
@@ -52,11 +52,11 @@ let core_mark_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   | NoMeet(_, tys) when ana.term == Unknown(SynSwitch) =>
     prn(
       "Expecting branches to have consistent types but got types: %s",
-      List.map(~f=Print.typ, Typ.of_source(tys)) |> String.concat(~sep=", "),
+      List.map(~f=Print.typ, Ty.of_source(tys)) |> String.concat(~sep=", "),
     )
   | NoMeet(wrap, _tys) =>
-    let syn: Typ.t = SynTy.meet_of(wrap, Unknown(Internal) |> Typ.temp);
-    switch (Typ.meet(ctx, ana, syn)) {
+    let syn: Ty.t = SynTy.meet_of(wrap, Unknown(Internal) |> Ty.temp);
+    switch (Ty.meet(ctx, ana, syn)) {
     | Some(_) => "(static error)"
     | None =>
       switch (ana.term, syn.term) {
@@ -86,7 +86,7 @@ let drv_error: DrvInfo.error => string =
       List.map(~f=DrvSort.to_string, actuals) |> String.concat(~sep=", "),
     );
 
-let exp_mark_to_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
+let exp_mark_to_string = (ctx: Ctx.t, ana: Ty.t, m: Mark.t): string => {
   let common_from_core = () => core_mark_string(ctx, ana, m);
   switch (m) {
   | Free(name) => "Variable " ++ Var.to_string(name) ++ " is not bound"
@@ -162,7 +162,7 @@ let exp_mark_to_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
 };
 
 let pat_marks_to_string =
-    (ctx: Ctx.t, ana: Typ.t, marks: list(Mark.t)): string =>
+    (ctx: Ctx.t, ana: Ty.t, marks: list(Mark.t)): string =>
   switch (marks) {
   | [Redundant, ...tl] =>
     switch (Mark.highest(tl)) {

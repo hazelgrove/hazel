@@ -65,7 +65,7 @@ let build_column_menu =
     (
       info: info,
       h: LabelName.t,
-      dyn_type: option(Typ.t),
+      dyn_type: option(Ty.t),
       local: action => Ui_effect.t(unit),
       parent: external_action => Ui_effect.t(unit),
     )

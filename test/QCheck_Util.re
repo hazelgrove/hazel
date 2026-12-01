@@ -42,14 +42,15 @@ let arb_exp = (~minimal_idents: bool, size: int) => {
  * failure output. The `Typ.show` deriver prints the whole IdTagged record,
  * which buries the type in annotation noise.
  */
-let show_core_typ = typ =>
-  typ
+let show_ty = ty =>
+  ty
   |> TypToSegment.typ_to_segment(
        ~settings=
          ExpToSegment.Settings.of_core(~inline=true, CoreSettings.off),
        _,
      )
   |> Printer.of_segment(~holes="?", _);
+let show_core_typ = typ => show_ty(Typ.compute(Ctx.empty, typ));
 
 let arb_typ = (~minimal_idents: bool, size: int) => {
   let arb_typ =

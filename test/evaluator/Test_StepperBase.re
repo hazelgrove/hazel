@@ -180,7 +180,7 @@ let test_calculate =
     (
       ~exp: Exp.t,
       ~ctx=Builtins.ctx_init(Some(Int)),
-      ~ana=IdTagged.FreshGrammar.Typ.int(), // Use a fresh type for ana
+      ~ana=Ty.atom(Int),
       step: StepperBase.step_model,
     )
     : (StepperBase.step_model, Calc.t(Exp.t), Calc.t(option(bool))) => {
@@ -607,7 +607,11 @@ let tests = (
           VarEntry({
             name: Var.of_literal("xs"),
             id: Id.invalid,
-            typ: List(Atom(Int) |> Typ.temp) |> Typ.temp,
+            typ:
+              Typ.compute(
+                Ctx.empty,
+                List(Atom(Int) |> Typ.temp) |> Typ.temp,
+              ),
             custom_statics: None,
           });
         let ctx_with_xs =

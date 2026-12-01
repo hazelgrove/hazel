@@ -256,7 +256,7 @@ let sort_tests = [
       let int_ty = Typ.fresh(Atom(Int));
       switch (
         TableTransforms.sort_column(
-          Some(int_ty),
+          Some(Typ.compute(Ctx.empty, int_ty)),
           LabelName.of_literal("age"),
           false,
         )
@@ -277,7 +277,7 @@ let sort_tests = [
       let int_ty = Typ.fresh(Atom(Int));
       switch (
         TableTransforms.sort_column(
-          Some(int_ty),
+          Some(Typ.compute(Ctx.empty, int_ty)),
           LabelName.of_literal("age"),
           true,
         )
@@ -298,7 +298,7 @@ let sort_tests = [
       let float_ty = Typ.fresh(Atom(Float));
       switch (
         TableTransforms.sort_column(
-          Some(float_ty),
+          Some(Typ.compute(Ctx.empty, float_ty)),
           LabelName.of_literal("price"),
           false,
         )
@@ -323,7 +323,7 @@ let sort_tests = [
         true,
         Option.is_none(
           TableTransforms.sort_column(
-            Some(bool_ty),
+            Some(Typ.compute(Ctx.empty, bool_ty)),
             LabelName.of_literal("flag"),
             false,
           ),
@@ -371,7 +371,7 @@ let type_utility_tests = {
         let ty = mk_list_ty([("x", T.int()), ("y", T.float())]);
         switch (
           TableTransforms.get_column_type_from_ty(
-            ty,
+            Typ.compute(Ctx.empty, ty),
             LabelName.of_literal("y"),
           )
         ) {
@@ -400,7 +400,7 @@ let type_utility_tests = {
           true,
           Option.is_none(
             TableTransforms.get_column_type_from_ty(
-              ty,
+              Typ.compute(Ctx.empty, ty),
               LabelName.of_literal("z"),
             ),
           ),
@@ -418,7 +418,7 @@ let type_utility_tests = {
           true,
           Option.is_none(
             TableTransforms.get_column_type_from_ty(
-              ty,
+              Typ.compute(Ctx.empty, ty),
               LabelName.of_literal("x"),
             ),
           ),
@@ -431,7 +431,7 @@ let type_utility_tests = {
       () => {
         let ty =
           mk_list_ty([("a", T.int()), ("b", T.string()), ("c", T.bool())]);
-        switch (TableTransforms.get_columns(ty)) {
+        switch (TableTransforms.get_columns(Typ.compute(Ctx.empty, ty))) {
         | Some(cols) =>
           check(
             list(string),
@@ -452,7 +452,9 @@ let type_utility_tests = {
           bool,
           "non-list",
           true,
-          Option.is_none(TableTransforms.get_columns(ty)),
+          Option.is_none(
+            TableTransforms.get_columns(Typ.compute(Ctx.empty, ty)),
+          ),
         );
       },
     ),
@@ -555,7 +557,7 @@ let type_utility_tests = {
           ]);
         switch (
           TableTransforms.move_column(
-            Some(ty),
+            Some(Typ.compute(Ctx.empty, ty)),
             LabelName.of_literal("b"),
             true,
           )
@@ -580,7 +582,7 @@ let type_utility_tests = {
           true,
           Option.is_none(
             TableTransforms.move_column(
-              Some(ty),
+              Some(Typ.compute(Ctx.empty, ty)),
               LabelName.of_literal("a"),
               true,
             ),
@@ -592,7 +594,7 @@ let type_utility_tests = {
           true,
           Option.is_none(
             TableTransforms.move_column(
-              Some(ty),
+              Some(Typ.compute(Ctx.empty, ty)),
               LabelName.of_literal("b"),
               false,
             ),

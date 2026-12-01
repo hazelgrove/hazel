@@ -84,7 +84,7 @@ let derive_typ_tests = [
       check(
         typ_status_testable,
         "Type of EmptyHole",
-        ([], Some(Message.Type(ty))),
+        ([], Some(Message.Type(computed(ty)))),
         status,
       );
     },
@@ -116,7 +116,7 @@ let derive_typ_tests = [
           ctx0,
           TypVar.of_literal("A"),
           Id.invalid,
-          Atom(Int) |> Typ.temp,
+          computed(Atom(Int) |> Typ.temp),
         );
       let ty = Var(TypVar.of_literal("A")) |> Typ.temp;
       let status = DeriveTypStatus.derive(ctx, TypeExpected, ty);
@@ -128,7 +128,7 @@ let derive_typ_tests = [
           Some(
             Message.TypeAlias(
               TypVar.of_literal("A"),
-              Typ.weak_head_normalize(ctx, ty),
+              Ty.weak_head_normalize(ctx, computed(ty)),
             ),
           ),
         ),
@@ -170,7 +170,14 @@ let derive_typ_tests = [
       check(
         typ_status_testable,
         "Abstract type variable",
-        ([], Some(Message.Type(Var(TypVar.of_literal("T")) |> Typ.temp))),
+        (
+          [],
+          Some(
+            Message.Type(
+              computed(Var(TypVar.of_literal("T")) |> Typ.temp),
+            ),
+          ),
+        ),
         status,
       );
     },
@@ -251,7 +258,7 @@ let derive_typ_tests = [
       check(
         typ_status_testable,
         "Label as type",
-        ([], Some(Message.Type(ty))),
+        ([], Some(Message.Type(computed(ty)))),
         status,
       );
     },
@@ -271,7 +278,7 @@ let derive_typ_tests = [
       check(
         typ_status_testable,
         "Label where constructor expected",
-        ([Mark.TypWantConstructorFoundType(ty)], None),
+        ([Mark.TypWantConstructorFoundType(computed(ty))], None),
         status,
       );
     },
@@ -291,7 +298,7 @@ let derive_typ_tests = [
       check(
         typ_status_testable,
         "Label where variant expected",
-        ([Mark.TypWantConstructorFoundType(ty)], None),
+        ([Mark.TypWantConstructorFoundType(computed(ty))], None),
         status,
       );
     },
@@ -307,7 +314,7 @@ let derive_typ_tests = [
       check(
         typ_status_testable,
         "Atom type ok",
-        ([], Some(Message.Type(ty))),
+        ([], Some(Message.Type(computed(ty)))),
         status,
       );
     },
@@ -327,7 +334,7 @@ let derive_typ_tests = [
       check(
         typ_status_testable,
         "Constructor expected elsewhere",
-        ([Mark.TypWantConstructorFoundType(ty)], None),
+        ([Mark.TypWantConstructorFoundType(computed(ty))], None),
         status,
       );
     },
@@ -420,7 +427,10 @@ let tests = (
                     FIError.Typ.var(TypVar.of_literal("T")),
                   )
                 ),
-                int(~ann=mismatch(t, FTemp.Typ.int()), 1),
+                int(
+                  ~ann=mismatch(computed(t), computed(FTemp.Typ.int())),
+                  1,
+                ),
                 let_(
                   FIError.Pat.(
                     asc(
@@ -429,7 +439,11 @@ let tests = (
                     )
                   ),
                   list_lit(
-                    ~ann=mismatch(t, FTemp.Typ.(list(int()))),
+                    ~ann=
+                      mismatch(
+                        computed(t),
+                        computed(FTemp.Typ.(list(int()))),
+                      ),
                     [int(1)],
                   ),
                   let_(
@@ -440,7 +454,11 @@ let tests = (
                       )
                     ),
                     fun_(
-                      ~ann=mismatch(t, FTemp.Typ.(arrow(int(), int()))),
+                      ~ann=
+                        mismatch(
+                          computed(t),
+                          computed(FTemp.Typ.(arrow(int(), int()))),
+                        ),
                       FIError.Pat.(
                         parens(
                           asc(var(Var.of_literal("x")), FIError.Typ.int()),
@@ -555,8 +573,8 @@ let tests = (
           let mismatch =
             Marks([
               ExpectationMismatch({
-                ana: rec_type,
-                syn: FTemp.Typ.prod([]),
+                ana: computed(rec_type),
+                syn: computed(FTemp.Typ.prod([])),
               }),
             ]);
           annotated_tree_test(
@@ -606,8 +624,8 @@ let tests = (
           let mismatch =
             Marks([
               ExpectationMismatch({
-                ana: rec_type,
-                syn: FTemp.Typ.prod([]),
+                ana: computed(rec_type),
+                syn: computed(FTemp.Typ.prod([])),
               }),
             ]);
           annotated_tree_test(
@@ -645,7 +663,7 @@ let tests = (
       "all_ctrs_of_type called with a non-normalized type", // https://github.com/hazelgrove/hazel/issues/1626
       {|fun (?: (Float((+ A(Bool))))) -> ""|},
     ),
-    // These overflowed Typ.normalize and raised Not_found respectively, so
+    // These overflowed Ty.normalize and raised Not_found respectively, so
     // reaching a type at all is the regression being pinned.
     synthesizes(
       "self-referential type alias in a pattern annotation (#1623)",
@@ -771,7 +789,8 @@ let tests = (
               parens(
                 asc(
                   var(
-                    ~ann=mismatch(FTemp.Typ.int(), loop),
+                    ~ann=
+                      mismatch(computed(FTemp.Typ.int()), computed(loop)),
                     Var.of_literal("y"),
                   ),
                   FIError.Typ.int(),
@@ -821,7 +840,8 @@ let tests = (
               parens(
                 asc(
                   var(
-                    ~ann=mismatch(FTemp.Typ.int(), loop),
+                    ~ann=
+                      mismatch(computed(FTemp.Typ.int()), computed(loop)),
                     Var.of_literal("y"),
                   ),
                   FIError.Typ.int(),

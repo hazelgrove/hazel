@@ -1,14 +1,14 @@
 /* Labeled tuple alignment helpers for elaboration.
-   These depend on Ctx and Typ.normalize so they live in the statics layer
+   These depend on Ctx and Ty.normalize so they live in the statics layer
    rather than in the generic LabeledTuple term utility. */
 
 /* Align an elaborated expression with an expected labeled tuple type.
    Recursively rearranges and wraps tuple elements to match the expected labels. */
-let rec align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t =>
-  switch (Typ.term_of(MatchedTyp.head(ctx, expected_ty))) {
+let rec align_exp = (ctx: Ctx.t, expected_ty: Ty.t, exp: Exp.t): Exp.t =>
+  switch (Ty.term_of(MatchedTyp.head(ctx, expected_ty))) {
   | Prod(tys) =>
     let align_entry = (expected_entry, entry: TupleEntry.t(Exp.t)) =>
-      switch (Typ.match_tup_label(expected_entry)) {
+      switch (Ty.match_tup_label(expected_entry)) {
       | Some((label, inner_ty)) =>
         switch (TupleEntry.label_name(entry)) {
         | Some(label') when LabelName.equal(label, label') =>
@@ -20,17 +20,14 @@ let rec align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t =>
           )
         }
       | None =>
-        TupleEntry.map(
-          align_exp(ctx, TupleEntry.value(expected_entry)),
-          entry,
-        )
+        TupleEntry.map(align_exp(ctx, Ty.value(expected_entry)), entry)
       };
     switch (exp.term) {
     | Parens(inner) => align_exp(ctx, expected_ty, inner)
     | Tuple(ds) =>
       let arranged =
         LabeledTuple.rearrange(
-          Typ.get_label, TupleEntry.get_label, tys, ds, (label, entry) =>
+          Ty.get_label, TupleEntry.get_label, tys, ds, (label, entry) =>
           TupleEntry.labeled(label, TupleEntry.value(entry))
         );
       let arranged =
@@ -48,7 +45,7 @@ let rec align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t =>
     | _ =>
       switch (tys) {
       | [ty] =>
-        switch (Typ.match_tup_label(ty)) {
+        switch (Ty.match_tup_label(ty)) {
         | Some((label, inner_ty)) =>
           Tuple([TupleEntry.labeled(label, align_exp(ctx, inner_ty, exp))])
           |> Exp.fresh
@@ -61,15 +58,15 @@ let rec align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t =>
   };
 
 /* Check if an elaborated expression already matches the expected labeled tuple shape. */
-let rec is_aligned_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): bool =>
-  switch (Typ.term_of(MatchedTyp.head(ctx, expected_ty))) {
+let rec is_aligned_exp = (ctx: Ctx.t, expected_ty: Ty.t, exp: Exp.t): bool =>
+  switch (Ty.term_of(MatchedTyp.head(ctx, expected_ty))) {
   | Prod(tys) =>
     switch (exp.term) {
     | Parens(_) => false
     | Tuple(ds) =>
       List.length(tys) == List.length(ds)
       && List.for_all2_exn(tys, ds, ~f=(expected_entry, entry) =>
-           switch (Typ.match_tup_label(expected_entry)) {
+           switch (Ty.match_tup_label(expected_entry)) {
            | Some((label, inner_ty)) =>
              switch (TupleEntry.label_name(entry)) {
              | Some(label') when LabelName.equal(label, label') =>
@@ -79,7 +76,7 @@ let rec is_aligned_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): bool =>
            | None =>
              is_aligned_exp(
                ctx,
-               TupleEntry.value(expected_entry),
+               Ty.value(expected_entry),
                TupleEntry.value(entry),
              )
            }
@@ -90,7 +87,7 @@ let rec is_aligned_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): bool =>
   };
 
 /* Align only when the expression is not already in the expected shape. */
-let align_exp_if_needed = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t =>
+let align_exp_if_needed = (ctx: Ctx.t, expected_ty: Ty.t, exp: Exp.t): Exp.t =>
   is_aligned_exp(ctx, expected_ty, exp)
     ? exp : align_exp(ctx, expected_ty, exp);
 

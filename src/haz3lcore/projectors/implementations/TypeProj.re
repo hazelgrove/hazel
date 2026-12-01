@@ -7,24 +7,24 @@ open Util;
 /* The expectation statics holds a term to, where it holds it to one. A term in
    synthetic position is held to none: statics writes Unknown(SynSwitch) for the
    expectation there, and that is the absence of one, not an unknown type. */
-let expected_ty = (info: Info.t): option(Typ.t) =>
+let expected_ty = (info: Info.t): option(Ty.t) =>
   switch (info) {
   | InfoExp({ana, _})
-  | InfoPat({ana, _}) => Typ.is_syn(ana) ? None : Some(ana)
+  | InfoPat({ana, _}) => Ty.is_syn(ana) ? None : Some(ana)
   | _ => None
   };
 
-let self_ty = (info: Info.t): option(Typ.t) =>
+let self_ty = (info: Info.t): option(Ty.t) =>
   switch (info) {
   | InfoExp({elab_syn_ty, _})
   | InfoPat({elab_syn_ty, _}) => Some(elab_syn_ty)
   | _ => None
   };
 
-let totalize_ty = (expected_ty: option(Typ.t)): Typ.t =>
+let totalize_ty = (expected_ty: option(Ty.t)): Ty.t =>
   switch (expected_ty) {
   | Some(expected_ty) => expected_ty
-  | None => Typ.fresh(Unknown(Internal))
+  | None => Ty.fresh(Unknown(Internal))
   };
 
 module M: Projector = {
@@ -51,13 +51,13 @@ module M: Projector = {
   let focusable = Focusable.non;
 
   /* Whether the two readings are the same type. Not (==): that compares ids
-     too, and statics builds types with Typ.temp, so two types it built
+     too, and statics builds types with Ty.temp, so two types it built
      compare equal on the Id.invalid sentinel while a written annotation --
      carrying its own tokens' ids -- never equals its synthesized twin. An
      expression with no expectation has nothing to agree with. */
   let readings_agree = (statics: Info.t): bool =>
     switch (self_ty(statics), expected_ty(statics)) {
-    | (Some(self), Some(expected)) => Typ.fast_equal(self, expected)
+    | (Some(self), Some(expected)) => Ty.fast_equal(self, expected)
     | _ => false
     };
 
@@ -68,10 +68,10 @@ module M: Projector = {
      which is not the same as its having supplied `?`. */
   type content =
     | FromRuntime({
-        dynamic: option(Typ.t),
-        static: Typ.t,
+        dynamic: option(Ty.t),
+        static: Ty.t,
       })
-    | OfTyp(Typ.t);
+    | OfTyp(Ty.t);
 
   /* The arrow, its tooltip and the content are one decision, so one cascade
      settles all three and none can drift from the others. */
@@ -155,7 +155,7 @@ module M: Projector = {
         ((id => Id.Set.mem(id, dynamic_ids) ? ["dynamic"] : []), seg);
       | OfTyp(typ) => (
           (_ => []),
-          utility.term_to_seg(~inline=true, Typ(typ)),
+          utility.term_to_seg(~inline=true, Typ(Typ.of_ty(typ))),
         )
       };
     div(

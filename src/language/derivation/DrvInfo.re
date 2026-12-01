@@ -8,7 +8,7 @@ type error =
   | BadToken(string)
   | MultiHole
   | FreeVar
-  | VarNoJoin(DrvSort.t, Typ.t) // expect, actual
+  | VarNoJoin(DrvSort.t, Ty.t) // expect, actual
   | NoJoin(DrvSort.t, list(DrvSort.t)); // expect, actuals
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]

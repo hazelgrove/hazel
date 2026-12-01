@@ -486,7 +486,11 @@ module Update = {
         ~is_edited,
         ~statics_mode,
         /* the Shortcuts slide is checked against the known action set */
-        ~ana=?Model.expected_type(config_type),
+        ~ana=?
+          Option.map(
+            Model.expected_type(config_type),
+            ~f=Language.Typ.compute(Language.Ctx.empty),
+          ),
         ~queue_worker,
         ~stitch=x => x,
         ed,

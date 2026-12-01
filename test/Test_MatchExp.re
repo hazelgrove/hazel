@@ -31,7 +31,7 @@ let match_check =
         List.for_all2_exn(
           l1, l2, ~f=((str1, (typ1, opt1)), (str2, (typ2, opt2))) =>
           Language.Var.equal(str1, str2)
-          && Language.Typ.fast_equal(typ1, typ2)
+          && Language.Ty.fast_equal(typ1, typ2)
           && Option.equal(Language.Exp.fast_equal, opt1, opt2)
         )
       ),
@@ -62,13 +62,21 @@ let tests = [
         "Match a variable",
         `Quick,
         match_check(
-          ~ctx_in=[(Language.Var.of_literal("x"), (hole_typ, None))],
+          ~ctx_in=[
+            (
+              Language.Var.of_literal("x"),
+              (Language.Typ.compute(Language.Ctx.empty, hole_typ), None),
+            ),
+          ],
           "x",
           "y",
           Some([
             (
               Language.Var.of_literal("x"),
-              (hole_typ, Some(var(Language.Var.of_literal("y")))),
+              (
+                Language.Typ.compute(Language.Ctx.empty, hole_typ),
+                Some(var(Language.Var.of_literal("y"))),
+              ),
             ),
           ]),
         ),
@@ -77,7 +85,12 @@ let tests = [
         "Doesn't resolve if different",
         `Quick,
         match_check(
-          ~ctx_in=[(Language.Var.of_literal("x"), (hole_typ, None))],
+          ~ctx_in=[
+            (
+              Language.Var.of_literal("x"),
+              (Language.Typ.compute(Language.Ctx.empty, hole_typ), None),
+            ),
+          ],
           "(x, x)",
           "(y, z)",
           None,
@@ -87,13 +100,21 @@ let tests = [
         "Does resolve if same",
         `Quick,
         match_check(
-          ~ctx_in=[(Language.Var.of_literal("x"), (hole_typ, None))],
+          ~ctx_in=[
+            (
+              Language.Var.of_literal("x"),
+              (Language.Typ.compute(Language.Ctx.empty, hole_typ), None),
+            ),
+          ],
           "(x, x)",
           "(y, y)",
           Some([
             (
               Language.Var.of_literal("x"),
-              (hole_typ, Some(var(Language.Var.of_literal("y")))),
+              (
+                Language.Typ.compute(Language.Ctx.empty, hole_typ),
+                Some(var(Language.Var.of_literal("y"))),
+              ),
             ),
           ]),
         ),
@@ -102,13 +123,21 @@ let tests = [
         "alpha equivalence",
         `Quick,
         match_check(
-          ~ctx_in=[(Language.Var.of_literal("x"), (hole_typ, None))],
+          ~ctx_in=[
+            (
+              Language.Var.of_literal("x"),
+              (Language.Typ.compute(Language.Ctx.empty, hole_typ), None),
+            ),
+          ],
           "fun u -> (x, u)",
           "fun v -> (y, v)",
           Some([
             (
               Language.Var.of_literal("x"),
-              (hole_typ, Some(var(Language.Var.of_literal("y")))),
+              (
+                Language.Typ.compute(Language.Ctx.empty, hole_typ),
+                Some(var(Language.Var.of_literal("y"))),
+              ),
             ),
           ]),
         ),
@@ -117,11 +146,22 @@ let tests = [
         "Let alpha equivalence",
         `Quick,
         match_check(
-          ~ctx_in=[(Language.Var.of_literal("x"), (hole_typ, None))],
+          ~ctx_in=[
+            (
+              Language.Var.of_literal("x"),
+              (Language.Typ.compute(Language.Ctx.empty, hole_typ), None),
+            ),
+          ],
           "let u = 1 in x",
           "let v = 1 in 5",
           Some([
-            (Language.Var.of_literal("x"), (hole_typ, Some(int(5)))),
+            (
+              Language.Var.of_literal("x"),
+              (
+                Language.Typ.compute(Language.Ctx.empty, hole_typ),
+                Some(int(5)),
+              ),
+            ),
           ]),
         ),
       ),
@@ -129,30 +169,60 @@ let tests = [
         "Shadowing",
         `Quick,
         match_check(
-          ~ctx_in=[(Language.Var.of_literal("x"), (hole_typ, None))],
+          ~ctx_in=[
+            (
+              Language.Var.of_literal("x"),
+              (Language.Typ.compute(Language.Ctx.empty, hole_typ), None),
+            ),
+          ],
           "let x = 1 in x",
           "let x = 1 in x",
-          Some([(Language.Var.of_literal("x"), (hole_typ, None))]),
+          Some([
+            (
+              Language.Var.of_literal("x"),
+              (Language.Typ.compute(Language.Ctx.empty, hole_typ), None),
+            ),
+          ]),
         ),
       ),
       test_case(
         "Shadow alpha equivalence",
         `Quick,
         match_check(
-          ~ctx_in=[(Language.Var.of_literal("x"), (hole_typ, None))],
+          ~ctx_in=[
+            (
+              Language.Var.of_literal("x"),
+              (Language.Typ.compute(Language.Ctx.empty, hole_typ), None),
+            ),
+          ],
           "let x = 1 in x",
           "let y = 1 in y",
-          Some([(Language.Var.of_literal("x"), (hole_typ, None))]),
+          Some([
+            (
+              Language.Var.of_literal("x"),
+              (Language.Typ.compute(Language.Ctx.empty, hole_typ), None),
+            ),
+          ]),
         ),
       ),
       test_case(
         "deep alpha equivalence",
         `Quick,
         match_check(
-          ~ctx_in=[(Language.Var.of_literal("x"), (hole_typ, None))],
+          ~ctx_in=[
+            (
+              Language.Var.of_literal("x"),
+              (Language.Typ.compute(Language.Ctx.empty, hole_typ), None),
+            ),
+          ],
           "fun (x,y,(z,w)) -> (x,y,z,w)",
           "fun (a,b,(c,d)) -> (a,b,c,d)",
-          Some([(Language.Var.of_literal("x"), (hole_typ, None))]),
+          Some([
+            (
+              Language.Var.of_literal("x"),
+              (Language.Typ.compute(Language.Ctx.empty, hole_typ), None),
+            ),
+          ]),
         ),
       ),
       test_case(
@@ -164,13 +234,21 @@ let tests = [
         "Nested function alpha equivalence",
         `Quick,
         match_check(
-          ~ctx_in=[(Language.Var.of_literal("x"), (hole_typ, None))],
+          ~ctx_in=[
+            (
+              Language.Var.of_literal("x"),
+              (Language.Typ.compute(Language.Ctx.empty, hole_typ), None),
+            ),
+          ],
           "fun u -> fun v -> (x, u, v)",
           "fun a -> fun b -> (y, a, b)",
           Some([
             (
               Language.Var.of_literal("x"),
-              (hole_typ, Some(var(Language.Var.of_literal("y")))),
+              (
+                Language.Typ.compute(Language.Ctx.empty, hole_typ),
+                Some(var(Language.Var.of_literal("y"))),
+              ),
             ),
           ]),
         ),
@@ -179,13 +257,21 @@ let tests = [
         "FixF alpha equivalence",
         `Quick,
         match_check(
-          ~ctx_in=[(Language.Var.of_literal("x"), (hole_typ, None))],
+          ~ctx_in=[
+            (
+              Language.Var.of_literal("x"),
+              (Language.Typ.compute(Language.Ctx.empty, hole_typ), None),
+            ),
+          ],
           "fix f -> fun n -> x",
           "fix g -> fun m -> y",
           Some([
             (
               Language.Var.of_literal("x"),
-              (hole_typ, Some(var(Language.Var.of_literal("y")))),
+              (
+                Language.Typ.compute(Language.Ctx.empty, hole_typ),
+                Some(var(Language.Var.of_literal("y"))),
+              ),
             ),
           ]),
         ),
@@ -194,13 +280,21 @@ let tests = [
         "Match expression alpha equivalence",
         `Quick,
         match_check(
-          ~ctx_in=[(Language.Var.of_literal("x"), (hole_typ, None))],
+          ~ctx_in=[
+            (
+              Language.Var.of_literal("x"),
+              (Language.Typ.compute(Language.Ctx.empty, hole_typ), None),
+            ),
+          ],
           "case z | u => (x, u) end",
           "case z | v => (y, v) end",
           Some([
             (
               Language.Var.of_literal("x"),
-              (hole_typ, Some(var(Language.Var.of_literal("y")))),
+              (
+                Language.Typ.compute(Language.Ctx.empty, hole_typ),
+                Some(var(Language.Var.of_literal("y"))),
+              ),
             ),
           ]),
         ),
@@ -209,14 +303,19 @@ let tests = [
         "Match equality with shadowing 1",
         `Quick,
         match_check(
-          ~ctx_in=[(Language.Var.of_literal("x"), (hole_typ, None))],
+          ~ctx_in=[
+            (
+              Language.Var.of_literal("x"),
+              (Language.Typ.compute(Language.Ctx.empty, hole_typ), None),
+            ),
+          ],
           "x == x",
           "[x] == [x]",
           Some([
             (
               Language.Var.of_literal("x"),
               (
-                hole_typ,
+                Language.Typ.compute(Language.Ctx.empty, hole_typ),
                 Some(list_lit([var(Language.Var.of_literal("x"))])),
               ),
             ),
@@ -227,13 +326,21 @@ let tests = [
         "Match equality with shadowing 2",
         `Quick,
         match_check(
-          ~ctx_in=[(Language.Var.of_literal("x"), (hole_typ, None))],
+          ~ctx_in=[
+            (
+              Language.Var.of_literal("x"),
+              (Language.Typ.compute(Language.Ctx.empty, hole_typ), None),
+            ),
+          ],
           "x == x",
           "x == x",
           Some([
             (
               Language.Var.of_literal("x"),
-              (hole_typ, Some(var(Language.Var.of_literal("x")))),
+              (
+                Language.Typ.compute(Language.Ctx.empty, hole_typ),
+                Some(var(Language.Var.of_literal("x"))),
+              ),
             ),
           ]),
         ),

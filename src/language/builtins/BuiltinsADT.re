@@ -808,7 +808,14 @@ let type_aliases: list((TypVar.t, Typ.t)) = [
   (TypVar.of_literal("$Meta"), meta_type),
 ];
 
-let create_type_alias = (name: TypVar.t, typ: Typ.t): Ctx.entry =>
+/* The aliases' definitions, computed: they are written with the grammar's
+   builders and mention no other alias */
+let computed_aliases: list((TypVar.t, Ty.t)) =
+  List.map(type_aliases, ~f=((name, typ)) =>
+    (name, Typ.compute(Ctx.empty, typ))
+  );
+
+let create_type_alias = (name: TypVar.t, typ: Ty.t): Ctx.entry =>
   Ctx.TVarEntry({
     name,
     id: Id.invalid,
@@ -817,7 +824,10 @@ let create_type_alias = (name: TypVar.t, typ: Typ.t): Ctx.entry =>
 
 // Convert type aliases to context entries
 let types: list(Ctx.entry) =
-  List.map(~f=((name, typ)) => create_type_alias(name, typ), type_aliases);
+  List.map(
+    ~f=((name, typ)) => create_type_alias(name, typ),
+    computed_aliases,
+  );
 
 // Add constructors for type aliases to the context
 let constructors: Ctx.t = {
@@ -825,10 +835,10 @@ let constructors: Ctx.t = {
     ~f=
       (ctx, (name, typ)) => {
         let cons_map =
-          switch (Typ.term_of(typ)) {
+          switch (Ty.term_of(typ)) {
           | Sum(cons_map) => cons_map
           | Rec(_, tbody) =>
-            switch (Typ.term_of(tbody)) {
+            switch (Ty.term_of(tbody)) {
             | Sum(cons_map) => cons_map
             | _ => failwith("Type alias must be a sum type")
             }
@@ -837,7 +847,7 @@ let constructors: Ctx.t = {
         Ctx.add_ctrs(ctx, name, cons_map);
       },
     ~init=Ctx.empty,
-    type_aliases,
+    computed_aliases,
   );
 };
 

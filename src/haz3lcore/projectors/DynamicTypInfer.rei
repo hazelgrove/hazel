@@ -12,14 +12,14 @@ open Language;
    when the sample types disagree. Statics is total, so a sample it marks
    still reports the type it recovered rather than nothing. [ctx] is the
    source context, so that user-defined types are visible. */
-let dynamic_typ_of_samples: (~ctx: Ctx.t, list(Sample.t)) => option(Typ.t);
+let dynamic_typ_of_samples: (~ctx: Ctx.t, list(Sample.t)) => option(Ty.t);
 
 /* Converting a type to a segment and naming the tokens of it that some other
    type does not account for: ProjectorBase.utility.typ_to_seg_with_diff_ids,
    injected rather than called directly because it sits downstream of the
    projectors and this module cannot name it. */
 type typ_to_seg_with_diff_ids =
-  (~ctx: Ctx.t, ~against: Typ.t, Typ.t) => (Base.segment, Id.Set.t);
+  (~ctx: Ctx.t, ~against: Ty.t, Ty.t) => (Base.segment, Id.Set.t);
 
 /* The segment to show for [dynamic_typ], and the ids of its tokens that
    [static_typ] does not account for -- the ones runtime supplied rather than
@@ -29,7 +29,7 @@ let segment_and_dynamic_ids:
   (
     ~typ_to_seg_with_diff_ids: typ_to_seg_with_diff_ids,
     ~ctx: Ctx.t,
-    ~static_typ: Typ.t,
-    ~dynamic_typ: Typ.t
+    ~static_typ: Ty.t,
+    ~dynamic_typ: Ty.t
   ) =>
   (Base.segment, Id.Set.t);

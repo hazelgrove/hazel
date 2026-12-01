@@ -127,7 +127,7 @@ let view_any = (~globals, any: Any.t) =>
   |> CodeViewable.view_any(~globals, ~settings=code_view_settings)
   |> code_box_container;
 
-let view_type = (~globals, typ: Typ.t) =>
+let view_type = (~globals, typ: Ty.t) =>
   typ
   |> CodeViewable.view_typ(~globals, ~settings=code_view_settings)
   |> code_box_container;
@@ -137,16 +137,16 @@ let core_mark_err_view =
       ~globals,
       ~show_type_colon=true,
       ~introduced_labels: list(LabeledTuple.label),
-      ~lifted_ty: option(Typ.t),
+      ~lifted_ty: option(Ty.t),
       ~inferred_label: option(LabeledTuple.label),
       ~ctx: Ctx.t,
-      ~ana: Typ.t,
+      ~ana: Ty.t,
       cls: Cls.t,
       m: Mark.t,
     ) => {
   let view_type = view_type(~globals);
   let view_any = view_any(~globals);
-  let expectation_view = (~ana: Typ.t, ~syn: Typ.t) =>
+  let expectation_view = (~ana: Ty.t, ~syn: Ty.t) =>
     switch (syn.term, ana.term) {
     | (Label(syn_l), Label(an_label)) => [
         code(LabelName.to_string(syn_l)),
@@ -235,16 +235,16 @@ let core_mark_err_view =
         text(elements_noun(cls) ++ " have inconsistent types:"),
         ...ListUtil.join(
              text(","),
-             List.map(~f=view_type, Typ.of_source(tys)),
+             List.map(~f=view_type, Ty.of_source(tys)),
            ),
       ]
     | NoMeet(wrap, _) =>
-      let syn: Typ.t = SynTy.meet_of(wrap, Unknown(Internal) |> Typ.temp);
-      switch (Typ.meet(ctx, ana, syn)) {
+      let syn: Ty.t = SynTy.meet_of(wrap, Unknown(Internal) |> Ty.temp);
+      switch (Ty.meet(ctx, ana, syn)) {
       | Some(_) => [text("Type error")]
       | None =>
         switch (ana.term, syn.term) {
-        | (Label(_), _) => [text("Malformed Label: "), view_any(Typ(syn))]
+        | (Label(_), _) => [text("Malformed Label: "), view_type(syn)]
         | _ => expectation_view(~ana, ~syn)
         }
       };
@@ -293,7 +293,7 @@ let common_warn_view = (~globals, warning: Warning.list_item): list(Node.t) =>
     ]
   | TPat(NonContractive(name)) => [
       text("Warning: Type"),
-      view_type(~globals, Var(name) |> Typ.fresh),
+      view_type(~globals, Var(name) |> Ty.fresh),
       text("is defined as itself."),
     ]
   | Typ(NonContractive(name)) => [
@@ -322,7 +322,7 @@ let common_ok_view =
       ~show_type_colon=true,
       ~reordered: bool,
       ~introduced_labels: list(LabeledTuple.label),
-      ~lifted_ty: option(Typ.t),
+      ~lifted_ty: option(Ty.t),
       ~inferred_label: option(LabeledTuple.label),
       cls: Cls.t,
       ok: Message.ok_common,
@@ -353,8 +353,7 @@ let common_ok_view =
          sugar (see FunctionSugar.re), where it denotes the function binder
          as a whole. Render it the same way as a plain variable binder. */
       colon_prefix(show_type_colon) @ [view_type(ana)]
-    | (_, Ana(Consistent({ana, syn, _})))
-        when Equality.semantic.typ(ana, syn) =>
+    | (_, Ana(Consistent({ana, syn, _}))) when Ty.fast_equal(ana, syn) =>
       switch (syn.term) {
       | Label(l) => [label_view(l), text(" is a valid label")]
       | _ =>
@@ -508,17 +507,17 @@ let typ_ok_view = (~globals, cls: Cls.t, ok: Message.ok_typ) => {
     )
 
   | TypeAlias(name, ty_lookup) => [
-      view_type(Var(name) |> Typ.fresh),
+      view_type(Var(name) |> Ty.fresh),
       text("is equal to"),
       view_type(ty_lookup),
     ]
   | WHNormalizedTo({unnormalized, whnormalized}) => [
-      view_type(unnormalized),
+      view_any(~globals, Typ(unnormalized)),
       text("is equal to"),
       view_type(whnormalized),
     ]
   | Variant(name, sum_ty) => [
-      view_type(Var(TypVar.of_constructor(name)) |> Typ.fresh),
+      view_type(Var(TypVar.of_constructor(name)) |> Ty.fresh),
       text("is a sum type constuctor of type"),
       view_type(sum_ty),
     ]
@@ -531,7 +530,7 @@ let typ_mark_err_view = (~globals, m: Mark.t) => {
   let view_type = view_type(~globals);
   switch (m) {
   | TypFreeTypeVariable(name) => [
-      view_type(Var(name) |> Typ.fresh),
+      view_type(Var(name) |> Ty.fresh),
       text("not found"),
     ]
   | BadToken(token) => [code(token), text("not a type or type operator")]
@@ -562,7 +561,7 @@ let typ_mark_err_view = (~globals, m: Mark.t) => {
       label_view(name),
     ]
   | TypDuplicateConstructor(name) => [
-      view_type(Var(TypVar.of_constructor(name)) |> Typ.fresh),
+      view_type(Var(TypVar.of_constructor(name)) |> Ty.fresh),
       text("already used in this sum"),
     ]
   | TypParseFailure => [text("Parse failure")]
@@ -633,9 +632,9 @@ let exp_mark_err_view =
     let cls_str = Cls.show(cls);
     let additional =
       switch (Mark.highest(inner_marks), ana.term) {
-      | (Some(NoMeet(PolyEq, tys)), _) => Some(Typ.of_source(tys))
+      | (Some(NoMeet(PolyEq, tys)), _) => Some(Ty.of_source(tys))
       | (Some(NoMeet(_, tys)), Unknown(SynSwitch)) =>
-        Some(Typ.of_source(tys))
+        Some(Ty.of_source(tys))
       | _ => None
       };
     switch (additional) {
@@ -720,7 +719,7 @@ let exp_mark_err_view =
       text("Function argument type"),
       view_type(ty),
       text("inconsistent with"),
-      view_type(Prod([]) |> Typ.fresh),
+      view_type(Prod([]) |> Ty.fresh),
     ])
   | TupleExtensionRequiresTuples =>
     div_err([text("Tuple extension requires tuple")])
@@ -1037,17 +1036,17 @@ let tpat_view =
       | TPatShadowsType(name, BaseTyp) =>
         div_err([
           text("Can't shadow base type"),
-          view_type(Var(name) |> Typ.fresh),
+          view_type(Var(name) |> Ty.fresh),
         ])
       | TPatShadowsType(name, TyAlias) =>
         div_err([
           text("Can't shadow existing alias"),
-          view_type(Var(name) |> Typ.fresh),
+          view_type(Var(name) |> Ty.fresh),
         ])
       | TPatShadowsType(name, TyVar) =>
         div_err([
           text("Can't shadow existing type variable"),
-          view_type(Var(name) |> Typ.fresh),
+          view_type(Var(name) |> Ty.fresh),
         ])
       | _ => div_err([text("Type pattern error")])
       }

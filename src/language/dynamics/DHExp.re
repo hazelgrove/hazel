@@ -227,7 +227,10 @@ let rec ty_comparable = (d1, d2) => {
         _,
       ),
     ) =>
-    Typ.is_consistent(Ctx.empty_post_elaboration, t1, t2) && !Typ.has_fun(t1)
+    let compute = Typ.compute(Ctx.empty_post_elaboration);
+    let t1 = compute(t1);
+    Ty.is_consistent(Ctx.empty_post_elaboration, t1, compute(t2))
+    && !Ty.has_fun(t1);
   | (Constructor(_), _) => false
   | (Ap(_), _) => false
   | (Module(_), _) => false

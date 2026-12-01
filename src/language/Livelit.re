@@ -16,7 +16,8 @@ module Slider: BuiltinLivelit = {
   type action_t =
     | SetModel(model_t);
 
-  let hazel_model_t: TermBase.Typ.t = Typ.temp(Atom(Int));
+  let hazel_model_t: TermBase.Ty.t =
+    Typ.compute(Ctx.empty, Typ.temp(Atom(Int)));
   let model_to_hazel: model_t => model_exp =
     (x: model_t) => DHExp.fresh(Atom(Int(x)));
   let model_from_hazel: model_exp => option(model_t) =
@@ -28,7 +29,8 @@ module Slider: BuiltinLivelit = {
     };
   let model_default: model_t = Bigint.of_int(50);
 
-  let hazel_expansion_t: TermBase.Typ.t = Typ.temp(Atom(Int));
+  let hazel_expansion_t: TermBase.Ty.t =
+    Typ.compute(Ctx.empty, Typ.temp(Atom(Int)));
   let expand: model_t => expansion_t =
     (x: model_t) =>
       switch (x) {
@@ -46,15 +48,18 @@ module Slider: BuiltinLivelit = {
       };
     };
 
-  let hazel_action_t: TermBase.Typ.t =
-    Sum([
-      Variant(
-        set_model_ctr,
-        ConstructorMap.mk_variant_ann(~ids=[], ()),
-        Some(Atom(Int) |> Typ.fresh),
-      ),
-    ])
-    |> Typ.fresh;
+  let hazel_action_t: TermBase.Ty.t =
+    Typ.compute(
+      Ctx.empty,
+      Sum([
+        Variant(
+          set_model_ctr,
+          ConstructorMap.mk_variant_ann(~ids=[], ()),
+          Some(Atom(Int) |> Typ.fresh),
+        ),
+      ])
+      |> Typ.fresh,
+    );
   let action_to_hazel: action_t => action_exp =
     (action: action_t) =>
       switch (action) {
@@ -109,7 +114,8 @@ module Emotion: BuiltinLivelit = {
     | SetModel(model_t);
 
   /* Hazel model type is an integer */
-  let hazel_model_t: TermBase.Typ.t = Typ.temp(Atom(Int));
+  let hazel_model_t: TermBase.Ty.t =
+    Typ.compute(Ctx.empty, Typ.temp(Atom(Int)));
 
   let model_to_hazel: model_t => model_exp =
     (x: model_t) => DHExp.fresh(Atom(Int(x)));
@@ -125,7 +131,8 @@ module Emotion: BuiltinLivelit = {
   let model_default: model_t = Bigint.of_int(50);
 
   /* Hazel expansion type is a String */
-  let hazel_expansion_t: TermBase.Typ.t = Typ.temp(Atom(String));
+  let hazel_expansion_t: TermBase.Ty.t =
+    Typ.compute(Ctx.empty, Typ.temp(Atom(String)));
 
   /* Compute the emotion based on the slider value:
      - less than 40: "sad"
@@ -155,15 +162,18 @@ module Emotion: BuiltinLivelit = {
     };
 
   /* Define the action type for Hazel */
-  let hazel_action_t: TermBase.Typ.t =
-    Sum([
-      Variant(
-        set_model_ctr,
-        ConstructorMap.mk_variant_ann(~ids=[], ()),
-        Some(Atom(Int) |> Typ.fresh),
-      ),
-    ])
-    |> Typ.fresh;
+  let hazel_action_t: TermBase.Ty.t =
+    Typ.compute(
+      Ctx.empty,
+      Sum([
+        Variant(
+          set_model_ctr,
+          ConstructorMap.mk_variant_ann(~ids=[], ()),
+          Some(Atom(Int) |> Typ.fresh),
+        ),
+      ])
+      |> Typ.fresh,
+    );
 
   let action_to_hazel: action_t => action_exp =
     (action: action_t) =>
@@ -280,12 +290,15 @@ module Js: BuiltinLivelit = {
     | SetModel(model_t);
 
   /* Model type in Hazel: a 2-tuple of strings. */
-  let hazel_model_t: TermBase.Typ.t =
-    Prod([
-      Unlabeled(Typ.temp(Atom(String))),
-      Unlabeled(Typ.temp(Atom(String))),
-    ])
-    |> Typ.fresh;
+  let hazel_model_t: TermBase.Ty.t =
+    Typ.compute(
+      Ctx.empty,
+      Prod([
+        Unlabeled(Typ.temp(Atom(String))),
+        Unlabeled(Typ.temp(Atom(String))),
+      ])
+      |> Typ.fresh,
+    );
 
   /* Convert model to a Hazel expression. */
   let model_to_hazel: model_t => model_exp =
@@ -318,7 +331,8 @@ module Js: BuiltinLivelit = {
   };
 
   /* Expansion type in Hazel: a string. */
-  let hazel_expansion_t: TermBase.Typ.t = Typ.temp(Atom(String));
+  let hazel_expansion_t: TermBase.Ty.t =
+    Typ.compute(Ctx.empty, Typ.temp(Atom(String)));
 
   /* The expansion is just the current `result`. */
   let expand: model_t => expansion_t = (m: model_t) => m.result;
@@ -334,21 +348,24 @@ module Js: BuiltinLivelit = {
       };
 
   /* Hazel action type: single variant with our product type. */
-  let hazel_action_t: TermBase.Typ.t =
-    Sum([
-      Variant(
-        set_model_ctr,
-        ConstructorMap.mk_variant_ann(~ids=[], ()),
-        Some(
-          Prod([
-            Unlabeled(Typ.temp(Atom(String))),
-            Unlabeled(Typ.temp(Atom(String))),
-          ])
-          |> Typ.fresh,
+  let hazel_action_t: TermBase.Ty.t =
+    Typ.compute(
+      Ctx.empty,
+      Sum([
+        Variant(
+          set_model_ctr,
+          ConstructorMap.mk_variant_ann(~ids=[], ()),
+          Some(
+            Prod([
+              Unlabeled(Typ.temp(Atom(String))),
+              Unlabeled(Typ.temp(Atom(String))),
+            ])
+            |> Typ.fresh,
+          ),
         ),
-      ),
-    ])
-    |> Typ.fresh;
+      ])
+      |> Typ.fresh,
+    );
 
   /* Convert action -> Hazel expression. */
   let action_to_hazel: action_t => action_exp =

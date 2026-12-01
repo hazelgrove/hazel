@@ -39,6 +39,20 @@ module Typ = {
   type sum_map = ConstructorMap.t(t);
 };
 
+/* A computed type (TyBase), at IdTag annotations */
+module Ty = {
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type term = TyBase.term(IdTagged.IdTag.t, Exp.t);
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type t = TyBase.t(IdTagged.IdTag.t, Exp.t);
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type entry = TyBase.entry(IdTagged.IdTag.t, Exp.t);
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type binder = TyBase.binder(IdTagged.IdTag.t);
+
+  type sum_map = ConstructorMap.t(t);
+};
+
 module TPat = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type term = Grammar.tpat_term(IdTagged.IdTag.t);

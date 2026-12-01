@@ -262,13 +262,13 @@ let qcheck_preservation_test =
           }
         ) {
         | Some(ty) =>
-          Typ.is_more_precise(Ctx.empty, ty, orig_ty)
+          Ty.is_more_precise(Ctx.empty, ty, orig_ty)
             ? true
             : Alcotest.fail(
                 "Preservation failed: original type "
-                ++ Typ.show(orig_ty)
+                ++ Ty.show(orig_ty)
                 ++ " is not more precise than stepped type "
-                ++ Typ.show(ty),
+                ++ Ty.show(ty),
               )
         | _ =>
           Alcotest.fail("No type information found for stepped expression")

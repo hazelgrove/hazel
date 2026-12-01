@@ -217,7 +217,7 @@ let let_body_is_hole = (term: Language.SyntaxTerm.Any.t): bool =>
 
 let has_function_type = (id: Id.t, info_map: Language.Statics.Map.t): bool =>
   Language.Statics.Map.ty_of(id, info_map)
-  |> Option.map(~f=Language.Typ.is_arrow)
+  |> Option.map(~f=Language.Ty.is_arrow)
   |> Option.value(~default=false);
 
 let term_spans_multiple_rows =

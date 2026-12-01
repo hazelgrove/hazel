@@ -17,9 +17,9 @@ type list_item =
   | Typ(warning_typ);
 
 /* The warnings for binding type alias [name] to [def]. */
-let type_binding = (name, def: Typ.alias_def): list(list_item) =>
+let type_binding = (name, def: Ty.alias_def): list(list_item) =>
   switch (def) {
-  | Recursive(ty) when Option.is_some(Typ.non_contractive(ty)) => [
+  | Recursive(ty) when Option.is_some(Ty.non_contractive(ty)) => [
       TPat(NonContractive(name)),
     ]
   | Recursive(_)
@@ -31,9 +31,9 @@ let type_binding = (name, def: Typ.alias_def): list(list_item) =>
    `rec x -> rec y -> x` on the outer type, `rec x -> rec y -> y` and
    `rec x -> rec x -> x` on the inner one. */
 let rec_type = (binder: TPat.t, ty): list(list_item) =>
-  switch (TPat.tyvar_of_utpat(binder), Typ.non_contractive(ty)) {
+  switch (TPat.tyvar_of_utpat(binder), Ty.non_contractive(ty)) {
   | (Some(name), Some(loop))
-      when Id.equal(TPat.rep_id(loop), TPat.rep_id(binder)) => [
+      when Id.equal(IdTagged.rep_id(loop), TPat.rep_id(binder)) => [
       Typ(NonContractive(name)),
     ]
   | (Some(_) | None, Some(_) | None) => []

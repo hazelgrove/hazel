@@ -11,14 +11,14 @@ type custom_statics =
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type kind =
-  | Singleton(TermBase.Typ.t)
+  | Singleton(TermBase.Ty.t)
   | Abstract;
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type var_entry = {
   name: Var.t,
   id: Id.t,
-  typ: TermBase.Typ.t,
+  typ: TermBase.Ty.t,
   custom_statics: option(custom_statics),
 };
 
@@ -26,7 +26,7 @@ type var_entry = {
 type ctr_entry = {
   name: Constructor.t,
   id: Id.t,
-  typ: TermBase.Typ.t,
+  typ: TermBase.Ty.t,
 };
 
 [@deriving (show({with_path: false}), sexp, yojson)]
@@ -66,7 +66,7 @@ let extend = (ctx: t, entry): t => {
 let extend_tvar = (ctx: t, tvar_entry: tvar_entry): t =>
   extend(ctx, TVarEntry(tvar_entry));
 
-let extend_alias = (ctx: t, name: TypVar.t, id: Id.t, ty: TermBase.Typ.t): t =>
+let extend_alias = (ctx: t, name: TypVar.t, id: Id.t, ty: TermBase.Ty.t): t =>
   extend_tvar(
     ctx,
     {
@@ -76,8 +76,9 @@ let extend_alias = (ctx: t, name: TypVar.t, id: Id.t, ty: TermBase.Typ.t): t =>
     },
   );
 
-let extend_dummy_tvar = (ctx: t, tvar: TPat.t) =>
-  switch (TPat.tyvar_of_utpat(tvar)) {
+/* Binds [name] to nothing, for a type that binds it */
+let extend_dummy_tvar = (ctx: t, name: option(TypVar.t)) =>
+  switch (name) {
   | Some(name) =>
     extend_tvar(
       ctx,
@@ -180,18 +181,18 @@ let is_abstract = (ctx: t, name: TypVar.t): bool =>
   | None => false
   };
 
-let lookup_alias = (ctx: t, name: TypVar.t): option(TermBase.Typ.t) =>
+let lookup_alias = (ctx: t, name: TypVar.t): option(TermBase.Ty.t) =>
   switch (lookup_tvar(ctx, name)) {
   | Some(Singleton(ty)) => Some(ty)
   | Some(Abstract) => None
   | None =>
     Some(
-      (Unknown(Hole(Invalid(TypVar.to_string(name)))): TermBase.Typ.term)
+      (Unknown(Hole(Invalid(TypVar.to_string(name)))): TermBase.Ty.term)
       |> IdTagged.fresh,
     )
   };
 
-let add_ctrs = (ctx: t, name: TypVar.t, ctrs: TermBase.Typ.sum_map): t => {
+let add_ctrs = (ctx: t, name: TypVar.t, ctrs: TermBase.Ty.sum_map): t => {
   ...ctx,
   entries:
     List.filter_map(
@@ -205,13 +206,13 @@ let add_ctrs = (ctx: t, name: TypVar.t, ctrs: TermBase.Typ.sum_map): t => {
                 id: ctr_id,
                 typ:
                   switch (typ) {
-                  | None => (Var(name): TermBase.Typ.term) |> IdTagged.fresh
+                  | None => (Var(name): TermBase.Ty.term) |> IdTagged.fresh
                   | Some(typ) =>
                     (
                       Arrow(
                         typ,
-                        (Var(name): TermBase.Typ.term) |> IdTagged.fresh,
-                      ): TermBase.Typ.term
+                        (Var(name): TermBase.Ty.term) |> IdTagged.fresh,
+                      ): TermBase.Ty.term
                     )
                     |> IdTagged.fresh
                   },

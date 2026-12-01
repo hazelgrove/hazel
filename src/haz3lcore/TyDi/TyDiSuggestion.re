@@ -37,9 +37,9 @@ type strategy_all =
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type strategy_common =
-  | NewForm(Language.Typ.t)
-  | FromCtx(Language.Typ.t)
-  | FromCtxAp(Language.Typ.t);
+  | NewForm(Language.Ty.t)
+  | FromCtx(Language.Ty.t)
+  | FromCtxAp(Language.Ty.t);
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type strategy_exp =
@@ -48,7 +48,7 @@ type strategy_exp =
 [@deriving (show({with_path: false}), sexp, yojson)]
 type strategy_pat =
   | Common(strategy_common)
-  | FromCoCtx(Language.Typ.t);
+  | FromCoCtx(Language.Ty.t);
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type strategy_typ =

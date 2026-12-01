@@ -283,8 +283,7 @@ let operator_tests = (
  * old manual tables; derivation must reproduce them (Unknown
  * provenances normalized to Internal). */
 
-let typ_t =
-  Alcotest.testable(Fmt.using(Typ.show, Fmt.string), Typ.fast_equal);
+let typ_t = Alcotest.testable(Fmt.using(Ty.show, Fmt.string), Ty.fast_equal);
 
 let of_infix_delim = Lazy.force(TyDiForms.Typ.of_infix_delim);
 let of_const_mono_delim = Lazy.force(TyDiForms.Typ.of_const_mono_delim);
@@ -363,7 +362,7 @@ let table_entry_test = (table, (tok, ty)) =>
     Alcotest.check(
       Alcotest.option(typ_t),
       tok,
-      Some(ty),
+      Some(Typ.compute(Ctx.empty, ty)),
       List.Assoc.find(table, tok, ~equal=String.equal),
     )
   );
@@ -410,7 +409,7 @@ let flagged_tests = (
       Alcotest.check(
         Alcotest.option(typ_t),
         "\\/",
-        Some(unk),
+        Some(Typ.compute(Ctx.empty, unk)),
         List.Assoc.find(of_infix_delim, "\\/", ~equal=String.equal),
       )
     ),
@@ -427,7 +426,12 @@ let flagged_tests = (
       Alcotest.check(
         Alcotest.option(typ_t),
         "typfun ",
-        Some(Typ.temp(Poly(TPat.temp(EmptyHole), unk))),
+        Some(
+          Typ.compute(
+            Ctx.empty,
+            Typ.temp(Poly(TPat.temp(EmptyHole), unk)),
+          ),
+        ),
         List.Assoc.find(of_leading_delim, "typfun ", ~equal=String.equal),
       )
     ),
@@ -440,7 +444,7 @@ let flagged_tests = (
         Alcotest.list(Alcotest.option(typ_t)),
         "of_*",
         List.map(
-          ~f=(s: DrvSort.t) => Some(Typ.temp(DrvQuoteTy(s))),
+          ~f=(s: DrvSort.t) => Some(Ty.temp(DrvQuoteTy(s))),
           DrvSort.[Jdmt, Ctx, Prop, Exp, Typ, Pat, TPat],
         ),
         List.map(

@@ -76,11 +76,11 @@ let check_no_violations =
   };
 
 let elab_type_of =
-    (info_map: Statics.Map.t, exp: Language.Exp.t): option(Typ.t) =>
+    (info_map: Statics.Map.t, exp: Language.Exp.t): option(Ty.t) =>
   switch (Statics.Map.lookup_exp(Exp.rep_id(exp), info_map)) {
   | Some({ana, ty, ctx, _}) =>
     Some(
-      Typ.match_synswitch(ana, ty) |> Typ.normalize(ctx) |> Typ.all_ids_temp,
+      Ty.match_synswitch(ana, ty) |> Ty.normalize(ctx) |> Ty.all_ids_temp,
     )
   | None => None
   };
@@ -146,21 +146,21 @@ let qcheck_elaboration_preserves_type_disabled =
    product type. */
 type syn_disagreement = {
   sub: Language.Exp.t,
-  parent_ty: Typ.t,
-  fresh_ty: Typ.t,
+  parent_ty: Ty.t,
+  fresh_ty: Ty.t,
 };
 
 let show_syn_disagreement = ({sub, parent_ty, fresh_ty}: syn_disagreement) =>
   Printf.sprintf(
     "%s: parent %s, fresh %s",
     QCheck_Util.show_core_exp(sub),
-    QCheck_Util.show_core_typ(parent_ty),
-    QCheck_Util.show_core_typ(fresh_ty),
+    QCheck_Util.show_ty(parent_ty),
+    QCheck_Util.show_ty(fresh_ty),
   );
 
 let syn_and_elab_of =
     (info_map: Statics.Map.t, exp: Language.Exp.t)
-    : option((Typ.t, Ctx.t, Language.Exp.t)) =>
+    : option((Ty.t, Ctx.t, Language.Exp.t)) =>
   switch (Statics.Map.lookup_exp(Exp.rep_id(exp), info_map)) {
   | Some({elab_syn_ty, ctx, elab_term, _}) =>
     Some((elab_syn_ty, ctx, elab_term))
@@ -185,7 +185,7 @@ let differing_subs =
             | None => ()
             | Some((recorded_ty, ctx, elab_term)) =>
               let parent_ty =
-                recorded_ty |> Typ.normalize(ctx) |> Typ.all_ids_temp;
+                recorded_ty |> Ty.normalize(ctx) |> Ty.all_ids_temp;
               switch (safe_statics(~ctx, elab_term)) {
               | `Skip => ()
               | `Ok(m_elab, _) =>
@@ -195,8 +195,8 @@ let differing_subs =
                 | None => ()
                 | Some({elab_syn_ty, ctx: elab_ctx, _}) =>
                   let fresh_ty =
-                    elab_syn_ty |> Typ.normalize(elab_ctx) |> Typ.all_ids_temp;
-                  if (!Typ.fast_equal(parent_ty, fresh_ty)) {
+                    elab_syn_ty |> Ty.normalize(elab_ctx) |> Ty.all_ids_temp;
+                  if (!Ty.fast_equal(parent_ty, fresh_ty)) {
                     let disagreement = {
                       sub,
                       parent_ty,

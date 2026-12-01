@@ -37,15 +37,15 @@ type exp = {
   elab_term: Exp.t,
   ancestors, /* Ascending list of containing term ids */
   ctx: Ctx.t, /* Typing context for the term */
-  ana: Typ.t, /* Parental type expectations  */
-  elab_syn_ty: Typ.t, /* Synthesized type of the elaborated expression */
+  ana: Ty.t, /* Parental type expectations  */
+  elab_syn_ty: Ty.t, /* Synthesized type of the elaborated expression */
   marks: list(Mark.t), /* Error marks from statics */
   co_ctx: CoCtx.t, /* Locally free variables */
   probe_targets: SubexpProbeTargets.t, /* Equality witness for incremental eval cache invalidation */
   cls: Cls.t, /* DERIVED: Syntax class (i.e. form name) */
   message: Message.t, /* DERIVED: non-error inspector payload (Exp only) */
   warnings: list(Warning.list_item),
-  ty: Typ.t, /* DERIVED: Type after nonempty hole fixing */
+  ty: Ty.t, /* DERIVED: Type after nonempty hole fixing */
   label_inference: option(label_inference(exp)), /* Label inference information for the tuple */
   inferred_label: option(LabeledTuple.label) /* Inferred label for an expression within the tuple */
 };
@@ -58,13 +58,13 @@ type pat = {
   ctx: Ctx.t,
   co_ctx: CoCtx.t,
   probe_targets: SubexpProbeTargets.t, /* Equality witness for incremental eval cache invalidation */
-  ana: Typ.t,
-  elab_syn_ty: Typ.t,
+  ana: Ty.t,
+  elab_syn_ty: Ty.t,
   marks: list(Mark.t),
   cls: Cls.t,
   message: Message.t, /* DERIVED: non-error inspector payload (Pat only) */
   warnings: list(Warning.list_item),
-  ty: Typ.t,
+  ty: Ty.t,
   constraint_: Coverage.Constraint.t,
   label_inference: option(label_inference(pat)),
   inferred_label: option(LabeledTuple.label),
@@ -338,7 +338,7 @@ let exp_probe_targets: exp => SubexpProbeTargets.t =
   ({probe_targets, _}) => probe_targets;
 let pat_probe_targets: pat => SubexpProbeTargets.t =
   ({probe_targets, _}) => probe_targets;
-let exp_ty: exp => Typ.t = ({ty, _}) => ty;
+let exp_ty: exp => Ty.t = ({ty, _}) => ty;
 let pat_ctx: pat => Ctx.t = ({ctx, _}) => ctx;
 let pat_constraint: pat => Coverage.Constraint.t =
   ({constraint_, _}) => constraint_;

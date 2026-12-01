@@ -39,7 +39,7 @@ let has_unknown_expectation = (ci: Info.t): bool =>
   switch (ci) {
   | InfoExp({ana, _})
   | InfoPat({ana, _}) =>
-    switch (Typ.term_of(ana)) {
+    switch (Ty.term_of(ana)) {
     | Unknown(_) => true
     | _ => false
     }
@@ -99,7 +99,7 @@ let suggest = (ci: Info.t, z: Zipper.t): list(t) => {
         label =>
           TyDiSuggestion.{
             content: LabelName.to_string(label),
-            strategy: Exp(Common(FromCtx(Label(label) |> Typ.fresh))),
+            strategy: Exp(Common(FromCtx(Label(label) |> Ty.fresh))),
           },
       dot_labels,
     )

@@ -167,9 +167,9 @@ let rec remove_wrapping_function = (exp: Exp.t): Pat.t => {
   };
 };
 
-let dhpat_extend_ctx = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) => {
+let dhpat_extend_ctx = (dhpat: DHPat.t, ty: Ty.t, ctx: Ctx.t): option(Ctx.t) => {
   let rec dhpat_var_entry =
-          (dhpat: DHPat.t, ty: Typ.t): option(list(Ctx.entry)) => {
+          (dhpat: DHPat.t, ty: Ty.t): option(list(Ctx.entry)) => {
     switch (dhpat |> Pat.term_of) {
     | Var(name) =>
       let entry =
@@ -180,27 +180,25 @@ let dhpat_extend_ctx = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) =>
           custom_statics: None,
         });
       Some([entry]);
-    | Label(name) =>
-      Typ.equal(ty, Label(name) |> Typ.temp) ? Some([]) : None
+    | Label(name) => Ty.equal(ty, Label(name) |> Ty.temp) ? Some([]) : None
     | Tuple(l1) =>
       let (l1, ts) =
         MatchedTyp.prod(ctx, l1, TupleEntry.get_label, ty, (_, entry) =>
           entry
         );
       /* an entry fits a field with no label or its own label */
-      let entry_var_entry = (entry, field: TupleEntry.t(Typ.t)) =>
-        switch (TupleEntry.label_name(entry), Typ.match_tup_label(field)) {
+      let entry_var_entry = (entry, field: Ty.entry) =>
+        switch (TupleEntry.label_name(entry), Ty.match_tup_label(field)) {
         | (Some(l), Some((l', _))) when !LabeledTuple.equal_label(l, l') =>
           None
-        | _ =>
-          dhpat_var_entry(TupleEntry.value(entry), TupleEntry.value(field))
+        | _ => dhpat_var_entry(TupleEntry.value(entry), Ty.value(field))
         };
       let* l = List.map2_exn(l1, ts, ~f=entry_var_entry) |> OptUtil.sequence;
       Some(List.concat(l));
     | Cons(dhp1, dhp2) =>
       let* t = MatchedTyp.list_strict(ctx, ty);
       let* l1 = dhpat_var_entry(dhp1, t);
-      let* l2 = dhpat_var_entry(dhp2, List(t) |> Typ.temp);
+      let* l2 = dhpat_var_entry(dhp2, List(t) |> Ty.temp);
       Some(l1 @ l2);
     | ListLit(l) =>
       let* t = MatchedTyp.list_strict(ctx, ty);
@@ -209,7 +207,7 @@ let dhpat_extend_ctx = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) =>
       Some(List.concat(l));
     | Ap(f, dhp) =>
       let* name = Pat.ctr_name(f);
-      let* ctrs = Typ.get_sum_constructors(ctx, ty);
+      let* ctrs = Ty.get_sum_constructors(ctx, ty);
       let* typ = ConstructorMap.get_entry(name, ctrs);
       let* typ' = typ;
       dhpat_var_entry(dhp, typ');
@@ -220,9 +218,9 @@ let dhpat_extend_ctx = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) =>
     | Parens(dhp)
     | Projector(_, dhp) => dhpat_var_entry(dhp, ty)
     | Atom(c) =>
-      Typ.equal(ty, Atom(Atom.cls_of_t(c)) |> Typ.temp) ? Some([]) : None
+      Ty.equal(ty, Atom(Atom.cls_of_t(c)) |> Ty.temp) ? Some([]) : None
     | Constructor(_) => Some([]) // TODO: make this stricter
-    | Asc(dhp, ty1) => dhpat_var_entry(dhp, ty1)
+    | Asc(dhp, ty1) => dhpat_var_entry(dhp, Typ.compute(ctx, ty1))
     };
   };
   let+ l = dhpat_var_entry(dhpat, ty);
@@ -236,7 +234,7 @@ let dhpat_extend_ctx = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) =>
 
 let rec get_inductive_hypotheses = (m, t, pat) => {
   switch (pat |> Pat.term_of) {
-  | _ when Typ.fast_equal(t, Typ.temp(Unknown(Internal))) => []
+  | _ when Ty.fast_equal(t, Ty.temp(Unknown(Internal))) => []
   | Invalid(_) => []
   | EmptyHole => []
   | MultiHole(_) => []
@@ -266,7 +264,7 @@ let rec get_inductive_hypotheses = (m, t, pat) => {
 and get_inductive_hypotheses_inner' = (m, t, pat) => {
   let is_correct_type =
     Statics.Map.ty_of(Pat.rep_id(pat), m)
-    |> Option.map(~f=Typ.fast_equal(t))
+    |> Option.map(~f=Ty.fast_equal(t))
     |> Option.value(~default=false);
   (is_correct_type ? [pat] : []) @ get_inductive_hypotheses(m, t, pat);
 }

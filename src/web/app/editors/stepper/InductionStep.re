@@ -15,7 +15,7 @@ type model'('stepper) = {
   // Calculated
   elab_scrut_raw: Calc.saved(Exp.t),
   elab_scrut_sub: Calc.saved(Exp.t),
-  scrut_ty: Calc.saved(Typ.t),
+  scrut_ty: Calc.saved(Ty.t),
   scrut_co_ctx: Calc.saved(CoCtx.t),
   result: Calc.saved(Exp.t),
   join_exp: Calc.saved(Exp.t),
@@ -170,7 +170,7 @@ module F =
         ~ctx: Calc.t(SemanticCtx.t),
         ~editor as _,
         ~info_map,
-        ~ana: Calc.t(Typ.t),
+        ~ana: Calc.t(Ty.t),
         model: model,
       ) => {
     let {
@@ -218,7 +218,7 @@ module F =
         | None =>
           raise(Failure("Missing type info for induction step scrutinee"))
         };
-      Calc.set(~eq=Typ.fast_equal, self_ty, scrut_ty);
+      Calc.set(~eq=Ty.fast_equal, self_ty, scrut_ty);
     };
     let scrut_co_ctx = {
       let self_co_ctx =
@@ -278,7 +278,7 @@ module F =
         Poly.equal(
           Coverage.check(
             constraints,
-            Typ.normalize(SemanticCtx.get_ctx(ctx), scrut_ty),
+            Ty.normalize(SemanticCtx.get_ctx(ctx), scrut_ty),
           ).
             exhaustiveness,
           Exhaustive,

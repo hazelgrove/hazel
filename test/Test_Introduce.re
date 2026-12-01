@@ -60,9 +60,9 @@ let introduction_test = (before: string, expected: string) => {
 
 let introduce_expression = (x: Typ.t): option(Exp.t) =>
   Haz3lcore.Introduce.IntroduceExp.introduce(
-    Typ.weak_head_normalize(
+    Ty.weak_head_normalize(
       Builtins.ctx_init(Some(Operators.default_mode)),
-      x,
+      Typ.compute(Ctx.empty, x),
     ),
   )
   |> Option.map(~f=((a, _b, _c)) => a);

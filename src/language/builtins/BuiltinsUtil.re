@@ -40,26 +40,30 @@ let fn_builtin = x => Fn(x);
 let const_builtin = x => Const(x);
 let hazel_fn_builtin = x => HazelFn(x);
 
+/* A builtin's type is written with the grammar's builders and holds no
+   aliases, so the empty context computes it */
+let computed = (ty: Typ.t): Ty.t => Typ.compute(Ctx.empty, ty);
+
 let ctx_entry_of_builtin: builtin => Ctx.entry =
   fun
   | Const({name, typ, _}) =>
     Ctx.VarEntry({
       name,
-      typ: typ |> Typ.fresh,
+      typ: typ |> Typ.fresh |> computed,
       id: Id.invalid,
       custom_statics: None,
     })
   | Fn({name, arg, ret, custom_statics, _}) =>
     Ctx.VarEntry({
       name,
-      typ: Fresh.Typ.arrow(Typ.fresh(arg), Typ.fresh(ret)),
+      typ: Fresh.Typ.arrow(Typ.fresh(arg), Typ.fresh(ret)) |> computed,
       id: Id.invalid,
       custom_statics,
     })
   | HazelFn({name, arg, ret, _}) =>
     Ctx.VarEntry({
       name,
-      typ: Fresh.Typ.arrow(Typ.fresh(arg), Typ.fresh(ret)),
+      typ: Fresh.Typ.arrow(Typ.fresh(arg), Typ.fresh(ret)) |> computed,
       id: Id.invalid,
       custom_statics: None,
     });

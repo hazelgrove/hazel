@@ -2,11 +2,11 @@ open StaticsBase;
 
 // TODO[Matt]: I'm not sure I've gotten elaboration right on here.
 
-type tuple_type = list(TupleEntry.t(Typ.t));
+type tuple_type = list(Ty.entry);
 
 // Constants and helper functions
-let unknown = Unknown(Internal) |> Typ.temp;
-let syn = Unknown(SynSwitch) |> Typ.temp;
+let unknown = Unknown(Internal) |> Ty.temp;
+let syn = Unknown(SynSwitch) |> Ty.temp;
 /* Build the elab `Ap` for a builtin call, preserving the source `Ap`'s
    annotation. The probe pipeline keys targets by the user_term ids stored
    in info_map, while the evaluator looks up those targets by the elab
@@ -21,13 +21,13 @@ let mk_builtin_ap_elab =
 let append_marks_for_term = append_mark_exp;
 
 let extract_labels = (entries: tuple_type) =>
-  List.filter_map(~f=TupleEntry.label_name, entries);
+  List.filter_map(~f=Ty.label_name, entries);
 
-let get_tuple_label = (tuple: tuple_type, label: LabelName.t): Typ.t =>
-  TupleEntry.find(label, tuple) |> Option.value(~default=unknown);
+let get_tuple_label = (tuple: tuple_type, label: LabelName.t): Ty.t =>
+  Ty.find_entry(label, tuple) |> Option.value(~default=unknown);
 
 type extract_result =
-  | Success(list(TupleEntry.t(Typ.t)))
+  | Success(list(Ty.entry))
   | Unknown // Type is unknown
   | Failure; // Type is wrong
 
@@ -44,7 +44,7 @@ let analyze_argument =
   open S;
   let (arg_info, _, m) = uexp_to_info_map(~ctx, ~ana=syn, arg, m);
 
-  switch (extract_entries(Typ.normalize(ctx, arg_info.ty))) {
+  switch (extract_entries(Ty.normalize(ctx, arg_info.ty))) {
   | Success(entries) => (Some(entries), arg_info, m)
   | Unknown => (None, arg_info, m)
   | Failure =>
@@ -90,13 +90,7 @@ let analyze_table_argument = (module S: ExpressionStatics, ~ctx, m, table) => {
 
 /* Analyze an expression in label position and mark label-sort metadata. */
 let analyze_label_to_info_map =
-    (
-      module S: ExpressionStatics,
-      ~ctx,
-      labmode: Typ.t,
-      label: Exp.t,
-      m: Map.t,
-    ) => {
+    (module S: ExpressionStatics, ~ctx, labmode: Ty.t, label: Exp.t, m: Map.t) => {
   let lab_name =
     switch (label.term) {
     | LabelLit(lab) => Some(lab)
@@ -113,7 +107,7 @@ let analyze_label_to_info_map =
          clear the mark AND patch the synthesized type so the cursor inspector
          shows Label(name) rather than Unknown(Internal). */
       let m = set_marks_exp(m, label, []);
-      patch_elab_syn_ty_exp(m, label, Label(name) |> Typ.temp);
+      patch_elab_syn_ty_exp(m, label, Label(name) |> Ty.temp);
     | EmptyHole => m
     | _ => append_mark_exp(m, label, [BadLabel(Exp(label))])
     };
@@ -208,7 +202,7 @@ let handle_tuple_operation =
         labels_to_info_map((module S), ~ctx, ~expected_labels?, labs, m);
 
       let args_typ =
-        Typ.to_product([tup_info.ty] @ List.map(~f=__ => unknown, labs));
+        Ty.prod([tup_info.ty] @ List.map(~f=__ => unknown, labs));
 
       let m =
         Map.add_info(
@@ -286,7 +280,7 @@ let project_labels_statics =
               },
             labels,
           );
-        Typ.to_product(val_types);
+        Ty.prod(val_types);
       },
     m,
     arg,
@@ -314,13 +308,13 @@ let select_labels_statics =
         let val_types =
           List.map(labels, ~f=(optional_lab: option(LabelName.t)) => {
             Util.OptUtil.map2(
-              (a, b) => Typ.labeled_entry(b, get_tuple_label(a, b)),
+              (a, b) => Ty.labeled_entry(b, get_tuple_label(a, b)),
               labeled_tup_info,
               optional_lab,
             )
-            |> Option.value(~default=Grammar.Unlabeled(unknown))
+            |> Option.value(~default=TyBase.Unlabeled(unknown))
           });
-        Prod(val_types) |> Typ.temp;
+        Prod(val_types) |> Ty.temp;
       },
     m,
     arg,
@@ -353,14 +347,14 @@ let omit_labels_statics =
             List.filter(
               ~f=
                 entry =>
-                  switch (TupleEntry.label_name(entry)) {
+                  switch (Ty.label_name(entry)) {
                   | Some(lab) =>
                     !List.mem(labels_to_drop, lab, ~equal=LabelName.equal)
                   | None => true
                   },
               labeled_tup_info,
             );
-          Prod(tys) |> Typ.temp;
+          Prod(tys) |> Ty.temp;
         };
       },
     m,
@@ -407,14 +401,14 @@ let group_by_label_statics =
             cls: Cls.Exp(Exp.cls_of_term(arg.term)),
             elab_syn_ty:
               Prod([Unlabeled(table_info.ty), Unlabeled(unknown)])
-              |> Typ.temp,
+              |> Ty.temp,
             marks: [],
             ty:
               fixed_typ(
                 ctx,
                 syn,
                 Prod([Unlabeled(table_info.ty), Unlabeled(unknown)])
-                |> Typ.temp,
+                |> Ty.temp,
               ),
             ana: syn,
             message: Message.Exp(Message.Default),
@@ -434,7 +428,7 @@ let group_by_label_statics =
       let pivot_type =
         Util.OptUtil.map2(
           (entries: tuple_type, label: LabelName.t) =>
-            TupleEntry.find(label, entries),
+            Ty.find_entry(label, entries),
           row_info,
           label,
         )
@@ -442,7 +436,7 @@ let group_by_label_statics =
 
       let m =
         switch (pivot_type) {
-        | Some(ty) when !Typ.is_consistent(ctx, ty, Typ.temp(Atom(String))) =>
+        | Some(ty) when !Ty.is_consistent(ctx, ty, Ty.temp(Atom(String))) =>
           append_marks_for_term(
             m,
             pivot_label,
@@ -486,16 +480,15 @@ let to_lvs_statics =
   let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn_info.ty);
   let (arg, _, m) = uexp_to_info_map(~ctx, ~ana=ty_in, arg, m);
 
-  switch (Typ.normalize(ctx, arg.ty).term) {
+  switch (Ty.normalize(ctx, arg.ty).term) {
   | Prod(entries) =>
-    let entries =
-      Util.OptUtil.traverse(Typ.match_tup_optional_label, entries);
+    let entries = Util.OptUtil.traverse(Ty.match_tup_optional_label, entries);
     switch (entries) {
     | Some(entries) =>
       let val_typs = List.map(~f=snd, entries);
       let joined_typ =
         Util.OptUtil.fold_left_opt(
-          (acc, t) => Typ.meet(ctx, acc, t),
+          (acc, t) => Ty.meet(ctx, acc, t),
           val_typs,
           unknown,
         )
@@ -504,13 +497,16 @@ let to_lvs_statics =
       add(
         ~elab_term=mk_builtin_ap_elab(~annotation, fn_info, arg.elab_term),
         ~elab_syn_ty=
-          IdTagged.FreshGrammar.Typ.(
-            list(
-              prod_entries([
-                labeled(LabelName.of_literal("label"), string()),
-                labeled(LabelName.of_literal("value"), joined_typ),
+          Ty.list(
+            Ty.temp(
+              Prod([
+                Ty.labeled_entry(
+                  LabelName.of_literal("label"),
+                  Ty.atom(String),
+                ),
+                Ty.labeled_entry(LabelName.of_literal("value"), joined_typ),
               ]),
-            )
+            ),
           ),
         ~marks=[],
         ~co_ctx=CoCtx.union([fn_info.co_ctx, arg.co_ctx]),
@@ -558,13 +554,13 @@ let omit_all_labels_statics =
     let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn_info.ty);
     let (arg, _, m) = uexp_to_info_map(~ctx, ~ana=ty_in, arg, m);
 
-    switch (Typ.normalize(ctx, arg.ty).term) {
+    switch (Ty.normalize(ctx, arg.ty).term) {
     | Prod(entries) =>
-      let entries = List.map(~f=TupleEntry.value, entries);
+      let entries = List.map(~f=Ty.value, entries);
 
       add(
         ~elab_term=mk_builtin_ap_elab(~annotation, fn_info, arg.elab_term),
-        ~elab_syn_ty=Typ.to_product(entries),
+        ~elab_syn_ty=Ty.prod(entries),
         ~marks=[],
         ~co_ctx=CoCtx.union([fn_info.co_ctx, arg.co_ctx]),
         m,
@@ -629,7 +625,7 @@ let custom_statics_deferred_ap =
       let (_, m) = validate_label_arguments((module S), ~ctx, labels, m);
 
       add(
-        ~elab_syn_ty=Arrow(unknown, unknown) |> Typ.temp,
+        ~elab_syn_ty=Arrow(unknown, unknown) |> Ty.temp,
         ~marks=[],
         ~co_ctx=CoCtx.union([fn_info.co_ctx, tup_info.co_ctx]),
         m,
@@ -706,10 +702,10 @@ let custom_statics_deferred_ap =
       let ty_in' =
         List.filter(~f=e => Exp.is_deferral(e), args)
         |> List.map(~f=_ => unknown)
-        |> Typ.to_product;
+        |> Ty.prod;
 
       add(
-        ~elab_syn_ty=Arrow(ty_in', unknown) |> Typ.temp,
+        ~elab_syn_ty=Arrow(ty_in', unknown) |> Ty.temp,
         ~marks=[],
         ~co_ctx=combined_co_ctx,
         m,

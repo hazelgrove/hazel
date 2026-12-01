@@ -113,7 +113,7 @@ let tests = (
           bool,
           "t : ProofOf(...)",
           true,
-          switch (Typ.term_of(t.ty)) {
+          switch (Ty.term_of(t.ty)) {
           | ProofOf(_) => true
           | _ => false
           },

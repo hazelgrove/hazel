@@ -16,7 +16,7 @@ let rec exp_to_rule = (exp: Exp.t): t =>
   switch (exp |> Exp.strip_wrappers |> Exp.term_of) {
   | Forall(p, e) =>
     let bindings' =
-      ProofHacks.dhpat_extend_ctx(p, Typ.temp(Unknown(Internal)), Ctx.empty)
+      ProofHacks.dhpat_extend_ctx(p, Ty.temp(Unknown(Internal)), Ctx.empty)
       |> Option.map(~f=(x: Ctx.t) => x.entries)
       |> OptUtil.get(() => []);
     let {bindings, conclusion} = exp_to_rule(e);
@@ -59,7 +59,10 @@ let rule_to_exp = (rule: t): Exp.t => {
       wrap_foralls(
         rs,
         Exp.fresh(
-          Forall(Pat.fresh(Asc(Pat.fresh(Var(name)), typ)), body),
+          Forall(
+            Pat.fresh(Asc(Pat.fresh(Var(name)), Typ.of_ty(typ))),
+            body,
+          ),
         ),
       )
     | [ConstructorEntry(_) | TVarEntry(_) | LivelitEntry(_), ...rs] =>
@@ -76,8 +79,8 @@ let rule_to_exp = (rule: t): Exp.t => {
   );
 };
 
-let rule_to_typ = (rule: t): Typ.t => {
-  rule |> rule_to_exp |> (x => Typ.fresh(ProofOf(x)));
+let rule_to_typ = (rule: t): Ty.t => {
+  rule |> rule_to_exp |> (x => Ty.fresh(ProofOf(x)));
 };
 
 let conclusion_exp = (rule: t): Exp.t =>
@@ -118,7 +121,7 @@ let is_active = (~info_map, ~env, rule: t, exp: Exp.t): bool =>
   | _ => false
   };
 
-let get_coctx = (ctx: Ctx.t, ana: Typ.t, rule: t): CoCtx.t => {
+let get_coctx = (ctx: Ctx.t, ana: Ty.t, rule: t): CoCtx.t => {
   let full_ctx = List.fold_left(~f=Ctx.extend, ~init=ctx, rule.bindings);
   let c_exp = conclusion_exp(rule);
   /* TODO[Matt]: using full statics here feels a little overblown

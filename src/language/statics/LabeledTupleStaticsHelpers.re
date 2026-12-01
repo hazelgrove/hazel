@@ -25,7 +25,7 @@ let check_label =
     | _ =>
       let marks =
         List.mem(duplicate_labels, name, ~equal=LabelName.equal)
-          ? [Mark.DuplicateLabel(name, Label(name) |> Typ.temp)] : [];
+          ? [Mark.DuplicateLabel(name, Label(name) |> Ty.temp)] : [];
       (marks, Some(Label.temp(Label(name))));
     }
   | ExplicitNonlabel => ([], None)
@@ -36,12 +36,12 @@ let check_label =
 
 /* Compute expected labels from an analysis type. */
 let expected_labels_of_ana =
-    (ctx: Ctx.t, ana: Typ.t): option(list(LabelName.t)) =>
+    (ctx: Ctx.t, ana: Ty.t): option(list(LabelName.t)) =>
   switch (MatchedTyp.head(ctx, ana).term) {
   | Prod(ts) =>
     Some(
       List.filter_map(
-        ~f=t => Typ.match_tup_label(t) |> Option.map(~f=fst),
+        ~f=t => Ty.match_tup_label(t) |> Option.map(~f=fst),
         ts,
       ),
     )
