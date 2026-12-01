@@ -30,10 +30,10 @@ module Print = {
 let prn = sprintf;
 
 let core_mark_string = (ctx: Ctx.t, ana: Ty.t, m: Mark.t): string => {
-  let expectation = (ana: Ty.t, syn: Ty.t) =>
+  let expectation = (ana: string, syn: Ty.t) =>
     prn(
       "Expecting type %s but got inconsistent type %s",
-      Print.typ(ana),
+      ana,
       Print.typ(syn),
     );
   switch (m) {
@@ -47,7 +47,10 @@ let core_mark_string = (ctx: Ctx.t, ana: Ty.t, m: Mark.t): string => {
   | CompareFun(ty) =>
     prn("values of type %s cannot be compared", Print.typ(ty))
   | FreeConstructor(_name) => prn("Constructor is not defined")
-  | ExpectationMismatch({ana, syn}) => expectation(ana, syn)
+  | ExpectationMismatch({ana, ana_written: None, syn}) =>
+    expectation(Print.typ(ana), syn)
+  | ExpectationMismatch({ana_written: Some(written), syn, _}) =>
+    expectation(Print.term(Typ(written)), syn)
   | NoMeet(PolyEq, tys)
   | NoMeet(_, tys) when ana.term == Unknown(SynSwitch) =>
     prn(
@@ -61,7 +64,7 @@ let core_mark_string = (ctx: Ctx.t, ana: Ty.t, m: Mark.t): string => {
     | None =>
       switch (ana.term, syn.term) {
       | (Label(_), _) => "Invalid label"
-      | _ => expectation(ana, syn)
+      | _ => expectation(Print.typ(ana), syn)
       }
     };
   | _ => "(static error)"

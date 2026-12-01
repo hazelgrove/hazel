@@ -123,8 +123,16 @@ module ProductProjection = {
                       Some(
                         Marks([
                           ExpectationMismatch({
-                            /* T.a, in T's scope */
                             ana: computed(int()),
+                            ana_written:
+                              Some(
+                                prod_projection(
+                                  var(TypVar.of_literal("T")),
+                                  FTemp.Label.label(
+                                    LabelName.of_literal("a"),
+                                  ),
+                                ),
+                              ),
                             syn: computed(string()),
                           }),
                         ]),
@@ -236,6 +244,14 @@ module ExplicitlyUnlabeledTuples = {
                         ]),
                       ),
                     ),
+                  ana_written:
+                    Some(
+                      parens(
+                        prod_entries([
+                          labeled'(Label.explicit_nonlabel(), string()),
+                        ]),
+                      ),
+                    ),
                   syn: computed(prod([int()])),
                 }),
               ])
@@ -260,6 +276,7 @@ module ExplicitlyUnlabeledTuples = {
                               Marks([
                                 ExpectationMismatch({
                                   ana: computed(string()),
+                                  ana_written: None,
                                   syn: computed(int()),
                                 }),
                               ])
@@ -344,6 +361,7 @@ let tests = (
                                   ]),
                                 ),
                               ),
+                            ana_written: None,
                             syn: computed(prod([int(), int()])),
                           }),
                         ])
@@ -397,6 +415,7 @@ let tests = (
                       Marks([
                         ExpectationMismatch({
                           ana: computed(string()),
+                          ana_written: None,
                           syn: computed(int()),
                         }),
                       ])
@@ -733,6 +752,7 @@ let tests = (
             Marks([
               ExpectationMismatch({
                 ana: computed(FTemp.Typ.int()),
+                ana_written: Some(FTemp.Typ.int()),
                 syn:
                   computed(
                     FTemp.Typ.(

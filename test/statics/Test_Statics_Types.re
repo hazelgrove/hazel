@@ -342,11 +342,12 @@ let derive_typ_tests = [
 ];
 
 let warned = item => Some(Warnings([item]));
-let mismatch = (ana, syn) =>
+let mismatch = (~ana_written=?, ana, syn) =>
   Some(
     Marks([
       ExpectationMismatch({
         ana,
+        ana_written,
         syn,
       }),
     ]),
@@ -574,6 +575,7 @@ let tests = (
             Marks([
               ExpectationMismatch({
                 ana: computed(rec_type),
+                ana_written: None,
                 syn: computed(FTemp.Typ.prod([])),
               }),
             ]);
@@ -625,6 +627,7 @@ let tests = (
             Marks([
               ExpectationMismatch({
                 ana: computed(rec_type),
+                ana_written: None,
                 syn: computed(FTemp.Typ.prod([])),
               }),
             ]);
@@ -790,7 +793,11 @@ let tests = (
                 asc(
                   var(
                     ~ann=
-                      mismatch(computed(FTemp.Typ.int()), computed(loop)),
+                      mismatch(
+                        ~ana_written=FTemp.Typ.int(),
+                        computed(FTemp.Typ.int()),
+                        computed(loop),
+                      ),
                     Var.of_literal("y"),
                   ),
                   FIError.Typ.int(),
@@ -841,7 +848,11 @@ let tests = (
                 asc(
                   var(
                     ~ann=
-                      mismatch(computed(FTemp.Typ.int()), computed(loop)),
+                      mismatch(
+                        ~ana_written=FTemp.Typ.int(),
+                        computed(FTemp.Typ.int()),
+                        computed(loop),
+                      ),
                     Var.of_literal("y"),
                   ),
                   FIError.Typ.int(),

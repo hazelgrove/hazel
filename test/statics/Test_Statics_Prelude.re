@@ -61,10 +61,12 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
     | (IsMulti, IsMulti) => true
     | (FreeConstructor(c1), FreeConstructor(c2)) => Constructor.equal(c1, c2)
     | (
-        ExpectationMismatch({ana: a1, syn: s1}),
-        ExpectationMismatch({ana: a2, syn: s2}),
+        ExpectationMismatch({ana: a1, ana_written: w1, syn: s1}),
+        ExpectationMismatch({ana: a2, ana_written: w2, syn: s2}),
       ) =>
-      Ty.fast_equal(a1, a2) && Ty.fast_equal(s1, s2)
+      Ty.fast_equal(a1, a2)
+      && Option.equal(Typ.equal, w1, w2)
+      && Ty.fast_equal(s1, s2)
     | (Free(v1), Free(v2)) => Var.equal(v1, v2)
     | (InexhaustiveMatch(ty1, ms1, ex1), InexhaustiveMatch(ty2, ms2, ex2)) =>
       Ty.fast_equal(ty1, ty2)

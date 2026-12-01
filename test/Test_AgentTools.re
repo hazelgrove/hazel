@@ -3252,6 +3252,27 @@ let error_print_tests = (
       },
     ),
     test_case(
+      "an ascription's mismatch names the type as written",
+      `Quick,
+      () => {
+        let z = mk_zipper({|type T = (a=Int, String) in "" : T.a|});
+        let errors = ErrorPrint.all(mk_statics(z));
+        check(
+          bool,
+          "expects T.a, not Int",
+          true,
+          List.exists(
+            ~f=
+              String.is_substring(
+                ~substring=
+                  "Expecting type T.a but got inconsistent type String",
+              ),
+            errors,
+          ),
+        );
+      },
+    ),
+    test_case(
       "unbound variable produces errors",
       `Quick,
       () => {

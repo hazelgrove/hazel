@@ -20,6 +20,7 @@ let tests = (
                   Marks([
                     ExpectationMismatch({
                       ana: computed(FTemp.Typ.int()),
+                      ana_written: None,
                       syn: computed(FTemp.Typ.string()),
                     }),
                   ]),

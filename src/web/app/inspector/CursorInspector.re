@@ -146,7 +146,8 @@ let core_mark_err_view =
     ) => {
   let view_type = view_type(~globals);
   let view_any = view_any(~globals);
-  let expectation_view = (~ana: Ty.t, ~syn: Ty.t) =>
+  let expectation_view =
+      (~ana: Ty.t, ~ana_written: option(Typ.t), ~syn: Ty.t) =>
     switch (syn.term, ana.term) {
     | (Label(syn_l), Label(an_label)) => [
         code(LabelName.to_string(syn_l)),
@@ -158,7 +159,13 @@ let core_mark_err_view =
       @ [
         view_type(syn) |> code_box_container,
         text("inconsistent with expected type"),
-        view_type(ana) |> code_box_container,
+        (
+          switch (ana_written) {
+          | Some(written) => view_any(Typ(written))
+          | None => view_type(ana)
+          }
+        )
+        |> code_box_container,
       ]
       @ (
         switch (lifted_ty) {
@@ -229,7 +236,8 @@ let core_mark_err_view =
         label_view(name),
       ]
     | CompareFun(ty) => [text("values cannot be compared:"), view_type(ty)]
-    | ExpectationMismatch({ana, syn}) => expectation_view(~ana, ~syn)
+    | ExpectationMismatch({ana, ana_written, syn}) =>
+      expectation_view(~ana, ~ana_written, ~syn)
     | NoMeet(PolyEq, tys)
     | NoMeet(_, tys) when ana.term == Unknown(SynSwitch) => [
         text(elements_noun(cls) ++ " have inconsistent types:"),
@@ -245,7 +253,7 @@ let core_mark_err_view =
       | None =>
         switch (ana.term, syn.term) {
         | (Label(_), _) => [text("Malformed Label: "), view_type(syn)]
-        | _ => expectation_view(~ana, ~syn)
+        | _ => expectation_view(~ana, ~ana_written=None, ~syn)
         }
       };
     | Free(_)

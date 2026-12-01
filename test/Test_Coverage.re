@@ -1177,6 +1177,7 @@ let labeled_tuple_additional_error = {
               Redundant,
               ExpectationMismatch({
                 ana: computed(FTemp.Typ.prod([])),
+                ana_written: None,
                 syn:
                   computed(
                     FTemp.Typ.(

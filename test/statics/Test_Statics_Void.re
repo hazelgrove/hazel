@@ -39,6 +39,7 @@ absurd(diverge())
                       Marks([
                         ExpectationMismatch({
                           ana: computed(sum([])),
+                          ana_written: None,
                           syn: computed(int()),
                         }),
                       ])

@@ -70,6 +70,11 @@ type t =
     })
   | ExpectationMismatch({
       ana: Ty.t,
+      /* The annotation [ana] was computed from, when it came from one.
+         Computing a type resolves what the user wrote (a projection [T.a]
+         becomes the field's type), so messages print this instead of [ana]
+         to show the expectation the way it was written. */
+      ana_written: option(Typ.t),
       syn: Ty.t,
     })
   | BadToken(string)

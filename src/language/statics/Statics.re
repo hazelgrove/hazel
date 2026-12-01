@@ -198,6 +198,9 @@ and uexp_to_info_map =
     (
       ~ctx: Ctx.t,
       ~ana=syn,
+      /* The annotation [ana] was computed from, if any; see
+         Mark.ExpectationMismatch */
+      ~ana_written: option(Typ.t)=?,
       ~is_in_filter=false,
       /* uexp is an argument of a DeferredAp, where it may be `_` */
       ~in_ap=false,
@@ -228,7 +231,7 @@ and uexp_to_info_map =
       )
       : (Info.exp, Exp.t, Map.t) => {
     let marks =
-      switch (expectation_mismatch_mark(ctx, ana, elab_syn_ty)) {
+      switch (expectation_mismatch_mark(~ana_written?, ctx, ana, elab_syn_ty)) {
       | None => marks
       | Some(m) when List.is_empty(marks) => [m] // TODO: we should probably eventually add this on top of existing marks
       | Some(_) => marks
@@ -280,6 +283,7 @@ and uexp_to_info_map =
       (
         ~ctx=ctx,
         ~ana=syn,
+        ~ana_written=?,
         ~is_in_filter=is_in_filter,
         ~in_ap=false,
         ~ancestors=ancestors_inclusive,
@@ -290,6 +294,7 @@ and uexp_to_info_map =
     uexp_to_info_map(
       ~ctx,
       ~ana,
+      ~ana_written?,
       ~is_in_filter,
       ~in_ap,
       ~ancestors,
@@ -442,7 +447,8 @@ and uexp_to_info_map =
     | Asc(e, t2) =>
       let (t, m) = go_typ(t2, ~expects=TypExpectation.TypeExpected, m);
       let t_ty = Typ.compute(ctx, t.user_term);
-      let (e, e_elab, m) = go(~ana=t_ty, ~ctx=t.ctx, e, m);
+      let (e, e_elab, m) =
+        go(~ana=t_ty, ~ana_written=t.user_term, ~ctx=t.ctx, e, m);
       let typ_refs =
         ModuleHelpers.collect_module_refs_in_typ(ctx, Typ.rep_id(t2), t2);
       add(
@@ -728,7 +734,7 @@ and uexp_to_info_map =
         m,
       );
     | Parens(e) =>
-      let (e, e_elab, m) = go(~ana, e, m);
+      let (e, e_elab, m) = go(~ana, ~ana_written?, e, m);
       add(
         ~elab_term=Parens(e_elab) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,
@@ -738,7 +744,7 @@ and uexp_to_info_map =
         m,
       );
     | Projector(data, e) =>
-      let (e, e_elab, m) = go(~ana, e, m);
+      let (e, e_elab, m) = go(~ana, ~ana_written?, e, m);
       add(
         ~elab_term=Projector(data, e_elab) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,

@@ -340,24 +340,23 @@ let syn_ana_ok_common =
 };
 
 let expectation_mismatch_mark =
-    (ctx: Ctx.t, ana: Ty.t, elab_syn_ty: Ty.t): option(Mark.t) => {
-  let ana' = ana;
-  let syn' = elab_syn_ty;
-  switch (ana'.term) {
+    (~ana_written=?, ctx: Ctx.t, ana: Ty.t, elab_syn_ty: Ty.t)
+    : option(Mark.t) =>
+  switch (ana.term) {
   | Unknown(SynSwitch) => None
   | _ =>
-    switch (Ty.meet(ctx, ana', syn')) {
+    switch (Ty.meet(ctx, ana, elab_syn_ty)) {
     | Some(_) => None
     | None =>
       Some(
         Mark.ExpectationMismatch({
-          ana: ana',
-          syn: syn',
+          ana,
+          ana_written,
+          syn: elab_syn_ty,
         }),
       )
     }
   };
-};
 
 /* Lightweight pat update: prepend a mark and update dependent fields. */
 let prepend_pat_mark =

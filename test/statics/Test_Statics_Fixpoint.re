@@ -17,6 +17,7 @@ let tests = (
                     Marks([
                       ExpectationMismatch({
                         ana: computed(FTemp.Typ.prod([])),
+                        ana_written: None,
                         syn:
                           computed(
                             FTemp.Typ.list(FTemp.Typ.unknown(Internal)),
