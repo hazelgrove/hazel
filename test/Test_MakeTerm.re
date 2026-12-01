@@ -28,6 +28,25 @@ let tests =
         exp_check(float(2.000000), "2.000000")
       ),
       test_case("Empty Hole", `Quick, () => exp_check(empty_hole(), "?")),
+      /* A token no sort reads ends no run: the items around it keep an
+       * expression's sorts, and `;` inside parens stays a sequence. */
+      test_case(
+        "Unknown token starts a module item: applied to a type", `Quick, () =>
+        exp_check(
+          module_([
+            Mod.mod_exp(int(1)),
+            Mod.mod_exp(parse_exp({|^w^ @< (^_^) >|})),
+            Mod.mod_exp(int(2)),
+          ]),
+          {|{ 1; ^w^ @< (^_^) >; 2 }|},
+        )
+      ),
+      test_case("Parenthesized sequence as a module item", `Quick, () =>
+        exp_check(
+          module_([Mod.mod_exp(parse_exp({|(9; 8)|}))]),
+          {|{ (9; 8) }|},
+        )
+      ),
       test_case("Free Variable", `Quick, () => exp_check(var("x"), "x")),
       test_case("Parenthesized Expression", `Quick, () =>
         exp_check(parens(int(0)), "(0)")
