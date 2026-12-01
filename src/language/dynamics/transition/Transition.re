@@ -1181,7 +1181,7 @@ module Transition = (EV: EV_MODE) => {
         fun
         | [] => None
         | [(dp, d2), ...rules] => {
-            let matches = matches(targets, dp, d1');
+            let matches = matches(~arm=true, targets, dp, d1');
             switch (matches.matches) {
             | Matches(env') => Some((dp, env', d2, matches.samples))
             | DoesNotMatch => next_rule(rules)
