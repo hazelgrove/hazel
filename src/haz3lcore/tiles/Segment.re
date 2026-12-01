@@ -194,14 +194,18 @@ let rec remold = (~shape=Nib.Shape.concave(), seg: t, s: Sort.t) =>
 /* Remolding runs left to right, but a tuple label is only known to be one
    once the `=` after it is seen: look one piece ahead and mold the operand
    as a Label when a labeled-tuple `=` follows and takes the operand from
-   what is to its left (`shape`), as in `(x = 1)` but not `(y + x = 1)`. */
+   what is to its left (`shape`), as in `(x = 1)` but not `(y + x = 1)`.
+   Grout is looked past too: between an operand and an infix `=` it can
+   only be left over from an edit, as in deleting `+ y` from `(x + y=1)`,
+   and the regrout after this remold removes it. */
 and remold_operand =
     (sort: Sort.t, shape: Nib.Shape.t, t: Tile.t, rest: t): option(Tile.t) => {
   let rec precedes_tuple_label_eq =
     fun
-    | [Piece.Secondary(_), ...tl] => precedes_tuple_label_eq(tl)
+    | [Piece.Secondary(_) | Piece.Grout(_), ...tl] =>
+      precedes_tuple_label_eq(tl)
     | [Piece.Tile(t), ..._] => Tile.has_label_of(t, TupleLabeled)
-    | [Piece.Grout(_) | Piece.Projector(_), ..._]
+    | [Piece.Projector(_), ..._]
     | [] => false;
   let eq_takes_operand =
     switch (shape) {
