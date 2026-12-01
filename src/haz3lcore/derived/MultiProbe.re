@@ -647,10 +647,7 @@ let update_state_with_candidate =
   switch (Id.Map.find_opt(candidate_id, env.terms)) {
   | Some(Pat(pat)) =>
     let binding_ids =
-      collect_pattern_binding_ids(
-        Language.Pat.bindings(Language.SyntaxTerm.Pat.inject(pat)),
-        [],
-      );
+      collect_pattern_binding_ids(Language.SyntaxTerm.Pat.bindings(pat), []);
     {seen_patterns: binding_ids @ state.seen_patterns};
   | _ => state
   };

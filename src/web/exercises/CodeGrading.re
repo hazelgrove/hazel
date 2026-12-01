@@ -640,11 +640,7 @@ module SyntaxReport = {
     let predicates =
       List.map(~f=((_, p)) => SyntaxTest.predicate_fn(p), tests);
     let hints = List.map(~f=((h, _)) => h, tests);
-    let syntax_results =
-      SyntaxTest.check(
-        Language.SyntaxTerm.Exp.inject(user_impl_term),
-        predicates,
-      );
+    let syntax_results = SyntaxTest.check(user_impl_term, predicates);
 
     {
       hinted_results:

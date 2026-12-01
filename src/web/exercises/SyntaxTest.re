@@ -1,5 +1,11 @@
 open Language;
 open Util;
+/* The tests read the user's code as written */
+module Exp = SyntaxTerm.Exp;
+module Pat = SyntaxTerm.Pat;
+module MPat = SyntaxTerm.MPat;
+module TupleEntry = SyntaxTerm.TupleEntry;
+module Mod = SyntaxTerm.Mod;
 
 /*
   These are the syntax test functions used for the syntax validation

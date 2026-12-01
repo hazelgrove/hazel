@@ -23,8 +23,8 @@ let can_introduce_pat_type = (ty: Ty.t): bool =>
 
 module type Introducable = {
   type t;
-  let parse: Segment.t => t;
-  let is_hole: t => bool;
+  /* Whether the selection is an empty hole: only a hole is replaced */
+  let selects_hole: Segment.t => bool;
 
   /**
  * Introduces a new term of the specified type.
@@ -43,15 +43,13 @@ module type Introducable = {
 
 module IntroducePat: Introducable with type t = Pat.t = {
   type t = Pat.t;
-  let parse = selection =>
-    MakeTerm.(pat(unsorted(Pat, Segment.skel(selection), selection)))
-    |> SyntaxTerm.Pat.inject;
-  let is_hole = (pat: Pat.t) => {
-    switch (pat.term) {
+  let selects_hole = selection =>
+    switch (
+      MakeTerm.(pat(unsorted(Pat, Segment.skel(selection), selection))).term
+    ) {
     | EmptyHole => true
     | _ => false
     };
-  };
 
   let introduce = (ty: Ty.t) =>
     (
@@ -104,15 +102,13 @@ module IntroducePat: Introducable with type t = Pat.t = {
 
 module IntroduceExp: Introducable with type t = Exp.t = {
   type t = Exp.t;
-  let parse = selection =>
-    MakeTerm.(exp(unsorted(Exp, Segment.skel(selection), selection)))
-    |> SyntaxTerm.Exp.inject;
-  let is_hole = (exp: Exp.t) => {
-    switch (exp.term) {
+  let selects_hole = selection =>
+    switch (
+      MakeTerm.(exp(unsorted(Exp, Segment.skel(selection), selection))).term
+    ) {
     | EmptyHole => true
     | _ => false
     };
-  };
   let introduce = (ty: Ty.t) =>
     IdTagged.FreshGrammar.(
       Exp.(
@@ -237,11 +233,7 @@ module Make =
 
   let introduce = (z: Zipper.t, ty: Ty.t, ctx: Ctx.t) => {
     open Util.OptUtil.Syntax;
-    let selection = z.selection.content;
-    let selected_term = I.parse(selection);
-
-    // This is to prevent replacing an pattern that is not an empty hole
-    let* _ = I.is_hole(selected_term) ? Some() : None;
+    let* _ = I.selects_hole(z.selection.content) ? Some() : None;
 
     let+ (term, id, move_left) = I.introduce(MatchedTyp.head(ctx, ty));
 
