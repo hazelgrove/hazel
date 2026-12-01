@@ -2217,7 +2217,9 @@ and act_inner =
           key,
           List.mem(object_prototype_names, s, ~equal=String.equal)
             ? "$R.has(" ++ vo ++ ", " ++ key ++ ")"
-            : vo ++ "[" ++ key ++ "] !== undefined",
+            /* (trial/908-call) asked with in, not by reading it: a host's object may answer a read by a getter that does
+               work (a canvas's fillStyle writes its colour out as text), on every write of a field */
+            : "(" ++ key ++ " in " ++ vo ++ ")",
         );
       | _ =>
         let (pk, vk) = once("$R.lk(" ++ go(k) ++ ")");
