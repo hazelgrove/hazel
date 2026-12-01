@@ -201,6 +201,7 @@ module BoolReading = {
     | Let(_)
     | Theorem(_)
     | Forall(_)
+    | Explore(_)
     | FixF(_)
     | TyAlias(_)
     | Use(_)

@@ -105,6 +105,7 @@ let rec in_source_order = (~stop: Exp.t => bool, e: Exp.t): list(Exp.t) => {
     | MultiHole(_)
     | DrvQuote(_)
     | Theorem(_)
+    | Explore(_)
     | Module(_)
     | ModuleExp(_) => children(e)
     };
@@ -775,6 +776,7 @@ let binders = (id: Id.t, e: Exp.t): list((Pat.t, binder_source)) => {
       | Module(_)
       | ModuleExp(_)
       | Standard(_)
+      | Explore(_)
       | Parens(_)
       | Projector(_) => List.find_map(~f=go(outer), children(e))
       };
