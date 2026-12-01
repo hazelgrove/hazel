@@ -1,6 +1,19 @@
 open Alcotest;
 open Test_Evaluator_Prelude;
 
+/* A list builtin's result keeps the type the program declares. */
+module DeclaredTypes = {
+  open Language;
+  open Alcotest;
+  open Test_Evaluator_Oracles;
+
+  let tests = [
+    test_case("An empty range keeps its declared type", `Quick, () =>
+      evaluates_to_type("range(1, 0)", List(Atom(Int) |> Typ.fresh))
+    ),
+  ];
+};
+
 let tests = (
   "Evaluator.ListBuiltins",
   [
@@ -449,5 +462,6 @@ let tests = (
 |},
       )
     ),
-  ],
+  ]
+  @ DeclaredTypes.tests,
 );
