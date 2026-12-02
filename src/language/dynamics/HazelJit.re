@@ -467,6 +467,7 @@ module Runtime = {
        globals and its new, a field that may be missing or null, a copy with fields changed, numbers and strings as JavaScript's */
     try_act: ([m, d]) => () => { try { return m(); } catch (e) { if (e && e.$invalid) throw e; return d; } },
     try_catch: ([m, h]) => () => { try { return m(); } catch (e) { if (e && e.$invalid) throw e; const r = h(String((e && e.message) || e)); return typeof r === "function" ? r() : r; } },
+    try_finally: ([m, f]) => () => { try { return m(); } finally { const r = f; if (typeof r === "function") r(); } },
     host: name => () => globalThis[name],
     construct: ([c, a]) => () => Reflect.construct(c, Array.isArray(a) ? a : [a]),
     defined: ([o, k]) => () => o != null && o[k] !== undefined && o[k] !== null,
@@ -579,6 +580,7 @@ module Runtime = {
     "callback",
     "try_act",
     "try_catch",
+    "try_finally",
     "host",
     "construct",
     "defined",
