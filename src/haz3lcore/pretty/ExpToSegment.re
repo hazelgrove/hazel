@@ -104,14 +104,15 @@ module Settings = {
    With AutoFormat: return content unchanged (heuristic spacing applies elsewhere). */
 let wrap_with_secondary =
     (
+      ~as_written: 'w => IdTag.written,
       ~secondary: Settings.secondary_handling,
-      term: IdTagged.t('a),
+      term: Annotated.t('a, IdTag.tag('w)),
       content: Segment.t,
     )
     : Segment.t =>
   switch (secondary) {
   | PreserveExact =>
-    let (before, after) = term.annotation.secondary;
+    let (before, after) = as_written(term.annotation.written).secondary;
     /* Always emit stored secondary, even if empty ([] @ content @ [] = content) */
     secondary_to_segment(before) @ content @ secondary_to_segment(after);
   | AutoFormat => content
@@ -121,7 +122,7 @@ let wrap_with_secondary =
    single-token terms (IdTag.lexeme). Use it verbatim only when it still
    denotes the term's value — terms rebuilt with stale annotations must
    never misprint. */
-let hole_lexeme = (ann: IdTagged.IdTag.t): option(string) =>
+let hole_lexeme = (ann: IdTag.tag(_)): option(string) =>
   switch (ann.lexeme) {
   | Some(l)
       when
@@ -132,7 +133,7 @@ let hole_lexeme = (ann: IdTagged.IdTag.t): option(string) =>
   | _ => None
   };
 
-let op_lexeme = (ann: IdTagged.IdTag.t): option(string) =>
+let op_lexeme = (ann: IdTag.tag(_)): option(string) =>
   switch (ann.lexeme) {
   | Some(l)
       when
@@ -197,7 +198,7 @@ let pre_op_tile = (id, sort, op): Piece.t =>
   );
 
 let quoted_label_lexeme =
-    (~settings: Settings.t, ann: IdTagged.IdTag.t, label: string): string =>
+    (~settings: Settings.t, ann: IdTag.tag(_), label: string): string =>
   switch (settings.use_literal_lexemes ? ann.lexeme : None) {
   | Some(l)
       when
@@ -207,7 +208,7 @@ let quoted_label_lexeme =
   };
 
 let atom_lexeme =
-    (~settings: Settings.t, ann: IdTagged.IdTag.t, c: Atom.t): string => {
+    (~settings: Settings.t, ann: IdTag.tag(_), c: Atom.t): string => {
   let canonical = Atom.to_literal(c);
   switch (settings.use_literal_lexemes ? ann.lexeme : None) {
   | Some(l) =>
@@ -247,39 +248,51 @@ module Make =
            let builtin: S.builtin => string;
            /* The name a function is shown with */
            let fn_name:
-             Grammar.Make(S).exp_t(IdTagged.IdTag.t) => option(FnName.t);
+             Grammar.Make(S).exp_t(IdTag.tag(S.Tag.w)) => option(FnName.t);
            /* [e] bound to [p], without the fixpoint elaboration wraps a
               recursive function in */
            let unfix:
              (
-               Grammar.Make(S).exp_t(IdTagged.IdTag.t),
-               Grammar.Make(S).pat_t(IdTagged.IdTag.t)
+               Grammar.Make(S).exp_t(IdTag.tag(S.Tag.w)),
+               Grammar.Make(S).pat_t(IdTag.tag(S.Tag.w))
              ) =>
-             Grammar.Make(S).exp_t(IdTagged.IdTag.t);
+             Grammar.Make(S).exp_t(IdTag.tag(S.Tag.w));
            /* A type the terms carry, as written */
            let ty:
              S.ty(
-               IdTagged.IdTag.t,
-               Grammar.Make(S).typ_t(IdTagged.IdTag.t),
-               Grammar.Make(S).exp_t(IdTagged.IdTag.t),
+               IdTag.tag(S.Tag.w),
+               Grammar.Make(S).typ_t(IdTag.tag(S.Tag.w)),
+               Grammar.Make(S).exp_t(IdTag.tag(S.Tag.w)),
              ) =>
-             Grammar.Make(S).typ_t(IdTagged.IdTag.t);
+             Grammar.Make(S).typ_t(IdTag.tag(S.Tag.w));
            /* A function's parameter type, from the function's type */
            let param_ty:
              S.fun_ty(
-               IdTagged.IdTag.t,
-               Grammar.Make(S).typ_t(IdTagged.IdTag.t),
-               Grammar.Make(S).exp_t(IdTagged.IdTag.t),
+               IdTag.tag(S.Tag.w),
+               Grammar.Make(S).typ_t(IdTag.tag(S.Tag.w)),
+               Grammar.Make(S).exp_t(IdTag.tag(S.Tag.w)),
              ) =>
              option(
                S.ty(
-                 IdTagged.IdTag.t,
-                 Grammar.Make(S).typ_t(IdTagged.IdTag.t),
-                 Grammar.Make(S).exp_t(IdTagged.IdTag.t),
+                 IdTag.tag(S.Tag.w),
+                 Grammar.Make(S).typ_t(IdTag.tag(S.Tag.w)),
+                 Grammar.Make(S).exp_t(IdTag.tag(S.Tag.w)),
                ),
              );
          },
        ) => {
+  module Tagged = IdTagged.Make(S.Tag);
+  /* Derivation terms at the stage's tag */
+  module Drv = DrvTerm.Make(S.Tag);
+  module DrvTermBase = Drv.DrvTermBase;
+  /* A term's formatting, as its stage has it */
+  let wrap_with_secondary = (~secondary, term, content) =>
+    wrap_with_secondary(
+      ~as_written=S.Tag.as_written,
+      ~secondary,
+      term,
+      content,
+    );
   module G = Grammar.Make(S);
   open G;
   module TB = TermBase.Make(S);
@@ -293,7 +306,7 @@ module Make =
     let rep_id: t => Id.t = IdTagged.rep_id;
     let term_of: t => term = IdTagged.term_of;
     let unwrap: t => (term, term => t) = IdTagged.unwrap;
-    let fresh: term => t = IdTagged.fresh;
+    let fresh: term => t = Tagged.fresh;
   };
   module TPat = TPat.Make(S);
   module Rul = Rul.Make(S);
@@ -605,7 +618,7 @@ module Make =
       let inner =
         Tuple([
           Labeled(
-            IdTagged.IdTag.mk_internal(IdTagged.ids(exp)),
+            Tagged.Tag.mk_internal(IdTagged.ids(exp)),
             Label.temp(ExplicitNonlabel),
             parenthesize(e) |> paren_at(Precedence.comma),
           ),
@@ -949,7 +962,7 @@ module Make =
       let inner =
         Prod([
           Labeled(
-            IdTagged.IdTag.mk_internal(IdTagged.ids(typ)),
+            Tagged.Tag.mk_internal(IdTagged.ids(typ)),
             Label.temp(ExplicitNonlabel),
             parenthesize_typ(t) |> paren_typ_at(Precedence.comma),
           ),
@@ -3584,12 +3597,12 @@ module Make =
   let collect_shard_masks =
       (any: Any.t): Id.Map.t(IdTagged.IdTag.incomplete_mask) => {
     let acc = ref(Id.Map.empty);
-    let record = (ann: IdTagged.IdTag.t) =>
+    let record = (ann: IdTag.tag(S.Tag.w)) =>
       List.iter(
         ~f=((id, mask)) => acc := Id.Map.add(id, mask, acc^),
-        ann.incomplete,
+        S.Tag.as_written(ann.written).incomplete,
       );
-    let f = (continue, t: IdTagged.t(_)) => {
+    let f = (continue, t: Annotated.t(_, IdTag.tag(S.Tag.w))) => {
       record(t.annotation);
       continue(t);
     };
@@ -3846,7 +3859,7 @@ include Make(
             let param_ty = (ty: option(Ty.t)) =>
               switch (Option.map(ty, ~f=Ty.term_of)) {
               | Some(Arrow(t, _)) =>
-                Some(TyBase.map_ann(_ => IdTagged.IdTag.fresh(), t))
+                Some(TyBase.map_ann(_ => IdTag.Internal.fresh(), t))
               | None
               | Some(
                   Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) |

@@ -45,10 +45,10 @@ let rec any_to_info_map =
   | Typ(ty) =>
     let (_, elab, m) = utyp_to_info_map(~ctx, ~ancestors, ty, m);
     (CoCtx.empty, Typ(elab), m);
-  /* A derivation term is the same at every stage */
+  /* A derivation term is the same at every stage, but for its tags */
   | Drv(drv) =>
     let m = drv_to_info_map(drv, m, ~ctx, ~ancestors, ~sort=Jdmt);
-    (CoCtx.empty, Drv(drv), m);
+    (CoCtx.empty, Drv(DrvGrammar.map_any_t(IdTag.Internal.of_tag, drv)), m);
   | Rul(r) => rul_to_info_map(~ctx, ~ancestors, ~probe_ids, r, m)
   | Mod(m_term) =>
     let (co_ctx, elab, m) =
@@ -226,7 +226,7 @@ and uexp_to_info_map =
   /* An elaborated node, at the written one's ids */
   let rewrap = (term: Elab.Exp.term): Elab.Exp.t => {
     term,
-    annotation: uexp.annotation,
+    annotation: IdTag.Internal.of_tag(uexp.annotation),
   };
   let add =
       (
@@ -512,7 +512,9 @@ and uexp_to_info_map =
       let m =
         drv_to_info_map(term, m, ~ctx, ~ancestors=ancestors_inclusive, ~sort);
       add(
-        ~elab_term=DrvQuote(term, sort) |> rewrap,
+        ~elab_term=
+          DrvQuote(DrvGrammar.map_any_t(IdTag.Internal.of_tag, term), sort)
+          |> rewrap,
         ~elab_syn_ty=DrvQuoteTy(sort) |> Ty.temp,
         ~marks=[],
         ~co_ctx=CoCtx.empty,
@@ -1010,10 +1012,10 @@ and uexp_to_info_map =
                   switch (label_ty) {
                   | Some(l) =>
                     Labeled(
-                      IdTagged.IdTag.temp(),
+                      IdTag.Internal.temp(),
                       {
                         term: Label.name(l),
-                        annotation: l.annotation,
+                        annotation: IdTag.Internal.of_tag(l.annotation),
                       },
                       value_ty,
                     )
@@ -1026,7 +1028,8 @@ and uexp_to_info_map =
                   | Label(_)
                   | Invalid(_)
                   | EmptyHole
-                  | MultiHole(_) => Labeled(eq, l_elab, value_elab)
+                  | MultiHole(_) =>
+                    Labeled(IdTag.Internal.of_tag(eq), l_elab, value_elab)
                   };
                 (entry_ty, elab, m);
               };
@@ -1421,7 +1424,7 @@ and uexp_to_info_map =
     | TypAp(fn, utyp) =>
       let hole_binder: Ty.binder = {
         term: None,
-        annotation: IdTagged.IdTag.fresh(),
+        annotation: IdTag.Internal.fresh(),
       };
       let typfn_ana = Poly(hole_binder, syn) |> Ty.temp;
       let (fn, fn_elab, m) = go(~ana=typfn_ana, fn, m);
@@ -1497,7 +1500,7 @@ and uexp_to_info_map =
             args_elabs,
             ~f=(label, v): Elab.TupleEntry.t(Elab.Exp.t) =>
             switch (label) {
-            | Some((eq, l)) => Labeled(eq, l, v)
+            | Some((eq, l)) => Labeled(IdTag.Internal.of_tag(eq), l, v)
             | None => Unlabeled(v)
             }
           ),
@@ -1933,9 +1936,10 @@ and uexp_to_info_map =
            * before the FixF unwrap, so no fresh substitution ids are
            * introduced into the cached closure value. */
           let fun_id = IdTagged.rep_id(def_elab);
-          let def_elab = IdTagged.fresh_deterministic(fun_id, def_elab.term);
+          let def_elab =
+            IdTagged.Internal.fresh_deterministic(fun_id, def_elab.term);
           let fixf =
-            IdTagged.mk_internal(
+            IdTagged.Internal.mk_internal(
               [fun_id],
               FixF(p_elab, def_elab, None): Elab.Exp.term,
             );
@@ -2545,7 +2549,7 @@ and upat_to_info_map =
   /* An elaborated node, at the written one's ids */
   let rewrap = (term: Elab.Pat.term): Elab.Pat.t => {
     term,
-    annotation: upat.annotation,
+    annotation: IdTag.Internal.of_tag(upat.annotation),
   };
   let ancestors_inclusive = [IdTagged.rep_id(upat)] @ ancestors;
   let add =
@@ -3035,7 +3039,8 @@ and upat_to_info_map =
                   | Label(_)
                   | Invalid(_)
                   | EmptyHole
-                  | MultiHole(_) => Labeled(eq, l_elab, value_elab)
+                  | MultiHole(_) =>
+                    Labeled(IdTag.Internal.of_tag(eq), l_elab, value_elab)
                   };
                 (label_ty, elab, m);
               };
@@ -3043,10 +3048,10 @@ and upat_to_info_map =
               switch (label_ty) {
               | Some(l) =>
                 Labeled(
-                  IdTagged.IdTag.temp(),
+                  IdTag.Internal.temp(),
                   {
                     term: Label.name(l),
-                    annotation: l.annotation,
+                    annotation: IdTag.Internal.of_tag(l.annotation),
                   },
                   value_ty,
                 )
@@ -3238,7 +3243,7 @@ and utyp_to_info_map =
   let term = IdTagged.term_of(utyp);
   let rewrap = (term: Elab.Typ.term): Elab.Typ.t => {
     term,
-    annotation: utyp.annotation,
+    annotation: IdTag.Internal.of_tag(utyp.annotation),
   };
   /* Its checks read the elaboration; a message names the type as written */
   let rec status_for_node =
@@ -3448,7 +3453,7 @@ and utyp_to_info_map =
                 m,
               );
             let entry: Elab.TupleEntry.t(Elab.Typ.t) =
-              Labeled(eq, l_elab, value_elab);
+              Labeled(IdTag.Internal.of_tag(eq), l_elab, value_elab);
             (m, entry);
           | Unlabeled(_) =>
             let entry: Elab.TupleEntry.t(Elab.Typ.t) = Unlabeled(value_elab);
@@ -3657,7 +3662,7 @@ and utpat_to_info_map =
     };
     let elab: Elab.TPat.t = {
       term,
-      annotation: utpat.annotation,
+      annotation: IdTag.Internal.of_tag(utpat.annotation),
     };
     (info, elab, add_info(ids, InfoTPat(info), m));
   };
@@ -3742,7 +3747,7 @@ and rul_to_info_map =
       CoCtx.union(co_ctxs),
       Rul({
         term: MultiHole(tms_elab),
-        annotation: r.annotation,
+        annotation: IdTag.Internal.of_tag(r.annotation),
       }),
       m,
     );
@@ -3750,7 +3755,7 @@ and rul_to_info_map =
       CoCtx.empty,
       Rul({
         term: Invalid(token),
-        annotation: r.annotation,
+        annotation: IdTag.Internal.of_tag(r.annotation),
       }),
       m,
     )
@@ -3783,7 +3788,7 @@ and mod_to_info_map =
     );
   let elab = (term: Elab.Mod.term): Elab.Mod.t => {
     term,
-    annotation: m_term.annotation,
+    annotation: IdTag.Internal.of_tag(m_term.annotation),
   };
   let go_exp = (e, m) =>
     uexp_to_info_map(~ctx, ~ancestors, ~probe_ids, e, m);
@@ -3849,7 +3854,7 @@ and sig_to_info_map =
     );
   let elab = (term: Elab.Sig.term): Elab.Sig.t => {
     term,
-    annotation: s_term.annotation,
+    annotation: IdTag.Internal.of_tag(s_term.annotation),
   };
   switch (s_term.term) {
   | Invalid(token) => (CoCtx.empty, elab(Invalid(token)), add_sig_info(m))
@@ -3907,7 +3912,7 @@ and mpat_to_info_map =
     );
   let elab = (term: Elab.MPat.term): Elab.MPat.t => {
     term,
-    annotation: mp_term.annotation,
+    annotation: IdTag.Internal.of_tag(mp_term.annotation),
   };
   switch (mp_term.term) {
   | Invalid(token) => (
@@ -3986,7 +3991,7 @@ and label_to_info_map =
     co_ctx,
     {
       term: elab_term,
-      annotation: l.annotation,
+      annotation: IdTag.Internal.of_tag(l.annotation),
     },
     switch (l.term) {
     /* The multihole shares the ids of the term it holds, whose info owns

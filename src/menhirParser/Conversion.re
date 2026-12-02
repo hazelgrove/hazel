@@ -492,12 +492,7 @@ module rec Exp: {
           if (indicated) {
             Dynarray.add_last(indicated_ids, id);
           };
-          {
-            ids: [id],
-            secondary: IdTagged.IdTag.empty_secondary,
-            incomplete: [],
-            lexeme: None,
-          };
+          IdTag.mk_internal([id]);
         },
         indicated_exp,
       );

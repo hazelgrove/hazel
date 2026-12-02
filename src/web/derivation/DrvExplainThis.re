@@ -8,7 +8,7 @@ let exp_show =
   let editor =
     Editor.Model.mk(
       syntax
-      |> ExpToSegment.drv_exp_to_pretty(
+      |> ExpToSegment.Syntax.drv_exp_to_pretty(
            ~settings=
              ExpToSegment.Settings.of_core(
                ~inline=true,
@@ -57,7 +57,9 @@ let test_show =
   | _ =>
     let editor =
       Editor.Model.mk(
-        test |> ExpToSegment.drv_formula_to_pretty(_, Jdmt) |> Zipper.unzip,
+        test
+        |> ExpToSegment.Syntax.drv_formula_to_pretty(_, Jdmt)
+        |> Zipper.unzip,
         ~root=Drv(Jdmt),
       );
     let highlight_deco = [

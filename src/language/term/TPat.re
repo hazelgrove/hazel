@@ -14,6 +14,7 @@ let show_cls: cls => string =
 
 /* TPat's helpers over a stage's terms */
 module Make = (S: Stage.S) => {
+  module Tagged = IdTagged.Make(S.Tag);
   module G = Grammar.Make(S);
   module TB = TermBase.Make(S);
   module MT = MapTerm.Make(S);
@@ -23,7 +24,7 @@ module Make = (S: Stage.S) => {
 
   let rep_id: t => Id.t = IdTagged.rep_id;
 
-  let fresh: term => t = IdTagged.fresh;
+  let fresh: term => t = Tagged.fresh;
 
   let tyvar_of_utpat = ({term, _}: t): option(TypVar.t) =>
     switch (term) {
@@ -55,5 +56,5 @@ let equal = fast_equal;
 let temp: term => t =
   term => {
     term,
-    annotation: IdTagged.IdTag.temp(),
+    annotation: IdTag.Internal.temp(),
   };

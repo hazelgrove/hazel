@@ -365,7 +365,7 @@ let to_variant_secondary =
 
 let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
   fun
-  | {term: Var(name), annotation: {ids, secondary, _}} as t =>
+  | {term: Var(name), annotation: {ids, written: {secondary, _}, _}} as t =>
     switch (Constructor.of_string(TypVar.to_string(name))) {
     | Some(ctr) =>
       Variant(
@@ -389,13 +389,19 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
             MultiHole([
               Typ({
                 term: Var(ctr),
-                annotation: {ids: ids_ctr, secondary: (inner_before, _), _},
+                annotation:
+                  {
+                    ids: ids_ctr,
+                    written: {secondary: (inner_before, _), _},
+                    _,
+                  },
               }),
               Typ(u),
             ]),
           ),
         ),
-      annotation: {ids: ids_ap, secondary: (_, outer_after), _},
+      annotation:
+        {ids: ids_ap, written: {secondary: (_, outer_after), _}, _},
     } as t =>
     /* For constructor applications, use the inner before (constructor's leading space)
        and outer after (trailing space on the whole application) for round-tripping */
@@ -1269,12 +1275,7 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
           Ap(
             l,
             {
-              annotation: {
-                ids: [Id.nullary_ap_flag],
-                secondary: ([], []),
-                incomplete: [],
-                lexeme: None,
-              },
+              annotation: IdTag.mk_internal([Id.nullary_ap_flag]),
               term: Tuple([]),
             },
           )
@@ -1476,10 +1477,12 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
             MultiHole([
               Typ(t),
               Typ({
-                annotation: {
-                  ...IdTagged.IdTag.mk_internal([id]),
-                  incomplete: get_incomplete([id]),
-                },
+                annotation:
+                  IdTag.mk(
+                    ~incomplete=get_incomplete([id]),
+                    [id],
+                    IdTag.empty_secondary,
+                  ),
                 term: Parens(arg),
               }),
             ]),

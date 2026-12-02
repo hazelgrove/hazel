@@ -55,14 +55,8 @@ let type_equivalent_to_make_term = (type_serialized: string) => {
 
 module TempGrammar =
   Grammar.Factory({
-    type t = IdTagged.IdTag.t;
-    let default_value: unit => IdTagged.IdTag.t =
-      () => {
-        ids: [Id.invalid],
-        secondary: IdTagged.IdTag.empty_secondary,
-        incomplete: [],
-        lexeme: None,
-      };
+    type t = IdTag.internal;
+    let default_value = IdTag.Internal.temp;
   });
 let tests = (
   "ExpToSegment",
@@ -439,7 +433,7 @@ let tests = (
            destroying the rules' content */
         let rul: Language.Rul.t =
           IdTagged.FreshGrammar.(
-            IdTagged.fresh(
+            IdTagged.Internal.fresh(
               Grammar.Rules(
                 Exp.int(1),
                 [
@@ -471,7 +465,7 @@ let tests = (
         /* The completed root should be a Let whose annotation records
            the let tile with originally-present shards [0, 1] */
         let found =
-          term.annotation.incomplete
+          term.annotation.written.incomplete
           |> List.exists(~f=((_, mask: IdTagged.IdTag.incomplete_mask)) =>
                List.equal(Int.equal, mask.present, [0, 1])
              );

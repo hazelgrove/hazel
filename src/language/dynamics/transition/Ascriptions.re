@@ -53,7 +53,10 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       let* t' = Ty.unroll(t');
       let+ t = Ty.meet(Ctx.empty, t_unrolled, t');
       recur(
-        IdTagged.fast_copy(DHExp.rep_id(e), Asc(e', t) |> DHExp.fresh),
+        IdTagged.Internal.fast_copy(
+          DHExp.rep_id(e),
+          Asc(e', t) |> DHExp.fresh,
+        ),
       );
     | (Closure(ce, d), t) =>
       transition(~recursive, Asc(d, Ty.fresh(t)) |> DHExp.fresh)
@@ -62,7 +65,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       let fun_ty = Some(t_unrolled);
       let (t1, t2) = (t1, t2);
       Some(
-        IdTagged.fast_copy(
+        IdTagged.Internal.fast_copy(
           DHExp.rep_id(e),
           IdTagged.FreshGrammar.(
             Exp.(fun_(Pat.(asc(p, t1)), asc(body, t2), fun_ty, name))
@@ -84,7 +87,10 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       )
         ? Some(e)
         : Some(
-            IdTagged.fast_copy(DHExp.rep_id(e), Tuple(es') |> DHExp.fresh),
+            IdTagged.Internal.fast_copy(
+              DHExp.rep_id(e),
+              Tuple(es') |> DHExp.fresh,
+            ),
           );
     | (_, Unknown(_)) => Some(e)
     | (Atom(value), Atom(typ)) =>
@@ -108,7 +114,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       unchanged(ds, ds')
         ? Some(e)
         : Some(
-            IdTagged.fast_copy(
+            IdTagged.Internal.fast_copy(
               DHExp.rep_id(e),
               ListLit(ds') |> DHExp.fresh,
             ),
@@ -119,7 +125,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       phys_equal(d1', d1) && phys_equal(d2', d2)
         ? Some(e)
         : Some(
-            IdTagged.fast_copy(
+            IdTagged.Internal.fast_copy(
               DHExp.rep_id(e),
               Cons(d1', d2') |> DHExp.fresh,
             ),
@@ -136,7 +142,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         | None => t'
         };
       Some(
-        IdTagged.fast_copy(
+        IdTagged.Internal.fast_copy(
           DHExp.rep_id(e),
           TypFun(tp, recur(Asc(body, t') |> DHExp.fresh), name)
           |> DHExp.fresh,
@@ -144,7 +150,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       );
     | (If(cond, e1, e2), _) =>
       Some(
-        IdTagged.fast_copy(
+        IdTagged.Internal.fast_copy(
           DHExp.rep_id(e),
           If(
             recur(cond),
@@ -156,7 +162,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       )
     | (Match(scrut, rules), _) =>
       Some(
-        IdTagged.fast_copy(
+        IdTagged.Internal.fast_copy(
           DHExp.rep_id(e),
           Match(
             scrut,
@@ -184,7 +190,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         phys_equal(payload', payload)
           ? Some(e)
           : Some(
-              IdTagged.fast_copy(
+              IdTagged.Internal.fast_copy(
                 DHExp.rep_id(e),
                 Ap(Forward, con, payload') |> DHExp.fresh,
               ),
@@ -197,7 +203,10 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       Some(e)
     | (ProofObject(e1), ProofOf(e2)) when Exp.fast_equal(e1, e2) =>
       Some(
-        IdTagged.fast_copy(DHExp.rep_id(e), ProofObject(e1) |> DHExp.fresh),
+        IdTagged.Internal.fast_copy(
+          DHExp.rep_id(e),
+          ProofObject(e1) |> DHExp.fresh,
+        ),
       )
     | (Test(_), Prod([])) => Some(e)
     // These are non-value cases we're handling to process ascriptions as early as possible
@@ -233,7 +242,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       }
     | (ListConcat(d1, d2), List(_)) =>
       Some(
-        IdTagged.fast_copy(
+        IdTagged.Internal.fast_copy(
           DHExp.rep_id(e),
           ListConcat(
             recur(Asc(d1, t) |> DHExp.fresh),
@@ -244,28 +253,28 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       )
     | (Let(p, e1, e2), _) =>
       Some(
-        IdTagged.fast_copy(
+        IdTagged.Internal.fast_copy(
           DHExp.rep_id(e),
           Let(p, e1, Asc(e2, t) |> DHExp.fresh) |> DHExp.fresh,
         ),
       )
     | (Seq(e1, e2), _) =>
       Some(
-        IdTagged.fast_copy(
+        IdTagged.Internal.fast_copy(
           DHExp.rep_id(e),
           Seq(e1, Asc(e2, t) |> DHExp.fresh) |> DHExp.fresh,
         ),
       )
     | (Parens(pe), _) =>
       Some(
-        IdTagged.fast_copy(
+        IdTagged.Internal.fast_copy(
           DHExp.rep_id(e),
           Parens(Asc(pe, t) |> DHExp.fresh) |> DHExp.fresh,
         ),
       )
     | (Projector(data, pe), _) =>
       Some(
-        IdTagged.fast_copy(
+        IdTagged.Internal.fast_copy(
           DHExp.rep_id(e),
           Projector(data, Asc(pe, t) |> DHExp.fresh) |> DHExp.fresh,
         ),

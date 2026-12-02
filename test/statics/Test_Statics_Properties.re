@@ -76,7 +76,8 @@ let check_no_violations =
   };
 
 let elab_type_of =
-    (info_map: Statics.Map.t, exp: IdTagged.t(_)): option(Ty.t) =>
+    (info_map: Statics.Map.t, exp: Annotated.t(_, IdTag.tag(_)))
+    : option(Ty.t) =>
   switch (Statics.Map.lookup_exp(IdTagged.rep_id(exp), info_map)) {
   | Some({ana, ty, ctx, _}) =>
     Some(

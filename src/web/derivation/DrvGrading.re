@@ -42,13 +42,15 @@ module ProofTree = {
   and res = deduction(result(Drv.Exp.t, ExternalError.t));
 
   /* Extract the derivation conclusion from an evaluator result, which wraps
-     it as a [DrvQuote(Exp(_), _)] if parsing succeeded. */
+     it as a [DrvQuote(Exp(_), _)] if parsing succeeded, read back as
+     written. */
   let conclusion_of_result =
       (result: option(Exp.t)): result(Drv.Exp.t, ExternalError.t) => {
     switch (result) {
     | Some(e) =>
       switch (IdTagged.term_of(e)) {
-      | DrvQuote(Exp(d), _) => Ok(d)
+      | DrvQuote(Exp(d), _) =>
+        Ok(DrvGrammar.map_exp_t(IdTag.Written.of_tag, d))
       | _ => Error(NotAJudgment)
       }
     | None => Error(NoResult)

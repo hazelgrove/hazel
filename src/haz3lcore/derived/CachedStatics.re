@@ -20,7 +20,7 @@ let empty: t = {
   },
   elaborated: {
     term: Tuple([]),
-    annotation: IdTagged.IdTag.temp(),
+    annotation: IdTag.Internal.temp(),
   },
   info_map: Id.Map.empty,
   error_ids: [],

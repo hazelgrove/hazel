@@ -17,7 +17,7 @@ let dot_example_2 = {
 
 let tup = Var(Var.of_literal("e")) |> Exp.fresh;
 let lab: TermBase.Label.t =
-  IdTagged.fresh(
+  IdTagged.Internal.fresh(
     Grammar.Label(LabelName.of_literal("label")): TermBase.Label.term,
   );
 

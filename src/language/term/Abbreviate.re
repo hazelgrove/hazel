@@ -13,9 +13,9 @@ open Util;
 
 let flat_ellipses = "…"; //"⋱"; // "┄"
 let flat_ellipses_term = () =>
-  IdTagged.fresh(Invalid(flat_ellipses): Exp.term);
+  IdTagged.Internal.fresh(Invalid(flat_ellipses): Exp.term);
 let flat_ellipses_term_pat = (): TermBase.Pat.t =>
-  IdTagged.fresh(Invalid(flat_ellipses): Pat.term);
+  IdTagged.Internal.fresh(Invalid(flat_ellipses): Pat.term);
 let available = ref(0);
 
 module AbbrevBudget = {
@@ -96,7 +96,7 @@ module AbbrevSequence = {
     1 + 1 + String.length(string_of_int(remaining));
 
   let count_annotation_term = (remaining: int): Exp.t =>
-    IdTagged.fresh(
+    IdTagged.Internal.fresh(
       Invalid(flat_ellipses ++ "+" ++ string_of_int(remaining)): Exp.term,
     );
 

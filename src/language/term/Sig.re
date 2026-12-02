@@ -16,6 +16,7 @@ let show_cls: cls => string =
 
 /* Sig's helpers over a stage's terms */
 module Make = (S: Stage.S) => {
+  module Tagged = IdTagged.Make(S.Tag);
   module G = Grammar.Make(S);
   module TB = TermBase.Make(S);
   module MT = MapTerm.Make(S);
@@ -23,7 +24,7 @@ module Make = (S: Stage.S) => {
   include TB.Sig;
   include MT.Sig;
 
-  let fresh: term => t = IdTagged.fresh;
+  let fresh: term => t = Tagged.fresh;
 
   let rep_id: t => Id.t = IdTagged.rep_id;
 
@@ -47,5 +48,5 @@ include Make(Stage.Internal);
 let temp: term => t =
   term => {
     term,
-    annotation: IdTagged.IdTag.temp(),
+    annotation: IdTag.Internal.temp(),
   };

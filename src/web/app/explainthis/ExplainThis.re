@@ -497,9 +497,10 @@ let example_view =
 
 /* The term helpers the explanations use, over a stage's terms */
 module OverStage = (S: Stage.S) => {
+  module Tagged = IdTagged.Make(S.Tag);
   module G = Grammar.Make(S);
-  type pat = G.pat_t(IdTagged.IdTag.t);
-  type typ = G.typ_t(IdTagged.IdTag.t);
+  type pat = G.pat_t(IdTag.tag(S.Tag.w));
+  type typ = G.typ_t(IdTag.tag(S.Tag.w));
 
   /* Curried function-definition sugar `f(x)(y)…` as `(f, [x, y, …])`: Some
      only when there are at least two argument groups. */
@@ -543,15 +544,15 @@ module OverStage = (S: Stage.S) => {
   let indicated_labeled_entry =
       (
         ~indicated: option(Id.t),
-        entries: list(G.tuple_entry(IdTagged.IdTag.t, 'v)),
+        entries: list(G.tuple_entry(IdTag.tag(S.Tag.w), 'v)),
       )
-      : option((G.label_t(IdTagged.IdTag.t), 'v)) =>
+      : option((G.label_t(IdTag.tag(S.Tag.w)), 'v)) =>
     switch (entries) {
     | [Labeled(_, l, v)] => Some((l, v))
     | _ =>
       List.find_map(
         ~f=
-          (entry: G.tuple_entry(IdTagged.IdTag.t, 'v)) =>
+          (entry: G.tuple_entry(IdTag.tag(S.Tag.w), 'v)) =>
             switch (entry, indicated) {
             | (Labeled(eq, l, v), Some(id))
                 when List.exists(~f=Id.equal(id), eq.ids) =>
@@ -673,7 +674,7 @@ let decide_deduction =
           Printf.sprintf(
             "Matched terms failed the test (hidden premise): %s",
             test
-            |> ExpToSegment.drv_formula_to_pretty(_, DrvSort.Jdmt)
+            |> ExpToSegment.Syntax.drv_formula_to_pretty(_, DrvSort.Jdmt)
             |> List.map(
                  ~f=
                    Base.map_piece(~f_piece=(cont, piece) => {
@@ -869,9 +870,9 @@ let decide =
              /* The id of a type a term carries */
              let ty_id:
                S.ty(
-                 IdTagged.IdTag.t,
-                 Grammar.Make(S).typ_t(IdTagged.IdTag.t),
-                 Grammar.Make(S).exp_t(IdTagged.IdTag.t),
+                 IdTag.tag(S.Tag.w),
+                 Grammar.Make(S).typ_t(IdTag.tag(S.Tag.w)),
+                 Grammar.Make(S).exp_t(IdTag.tag(S.Tag.w)),
                ) =>
                Id.t;
            },

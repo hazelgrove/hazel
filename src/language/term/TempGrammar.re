@@ -1,5 +1,5 @@
 open IdTagged;
 include Grammar.Factory({
-  type t = IdTag.t;
-  let default_value = (): IdTag.t => IdTag.temp();
+  type t = IdTag.internal;
+  let default_value = IdTag.Internal.temp;
 });

@@ -35,7 +35,7 @@ let assert_elab_ids_present = (s: SyntaxTerm.Exp.t) => {
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), s);
   let _ =
     Grammar.map_exp_t(
-      ({ids, _}: IdTagged.IdTag.t) => {
+      ({ids, _}: IdTag.internal) => {
         if (Id.equal(List.hd_exn(ids), Id.invalid)) {
           Alcotest.fail(
             "Invalid elaborated id in expression: " ++ Exp.show(elab),

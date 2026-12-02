@@ -1,12 +1,13 @@
 /* An entry of a tuple: a value, labeled or not (Grammar.tuple_entry). */
 
 module Make = (S: Stage.S) => {
+  module Tagged = IdTagged.Make(S.Tag);
   module G = Grammar.Make(S);
   module TB = TermBase.Make(S);
   module L = Label.Make(S);
 
   [@deriving (show({with_path: false}), sexp, yojson)]
-  type t('e) = G.tuple_entry(IdTagged.IdTag.t, 'e);
+  type t('e) = G.tuple_entry(IdTag.tag(S.Tag.w), 'e);
 
   let value: t('e) => 'e =
     fun
@@ -33,8 +34,8 @@ module Make = (S: Stage.S) => {
      the user: its ids are fresh, so nothing in the syntax points at them. */
   let labeled = (name: LabeledTuple.label, v: 'e): t('e) =>
     Labeled(
-      IdTagged.IdTag.fresh(),
-      IdTagged.fresh(G.Label(name): TB.Label.term),
+      Tagged.Tag.fresh(),
+      Tagged.fresh(G.Label(name): TB.Label.term),
       v,
     );
 
@@ -46,7 +47,7 @@ module Make = (S: Stage.S) => {
     List.concat_map(
       ~f=
         fun
-        | G.Labeled(eq: IdTagged.IdTag.t, _, _) => eq.ids
+        | G.Labeled(eq: IdTag.tag(S.Tag.w), _, _) => eq.ids
         | Unlabeled(_) => [],
       entries,
     );

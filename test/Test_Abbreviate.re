@@ -492,7 +492,7 @@ let unit_cost_atom_tests = [
     "Deferral at budget 0 stays as Deferral",
     `Quick,
     () => {
-      let d: Exp.t = IdTagged.fresh(Deferral: Exp.term);
+      let d: Exp.t = IdTagged.Internal.fresh(Deferral: Exp.term);
       let result = run_abbreviation(~available=0, d);
       check(
         Alcotest.bool,

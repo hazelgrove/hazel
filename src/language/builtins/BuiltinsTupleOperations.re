@@ -59,11 +59,11 @@ let builtins: list(BuiltinsUtil.fn) = [
     imp: (e: DHExp.t) => {
       open OptUtil.Syntax;
       let-unbox entries:
-        list((option(LabelName.t), Grammar.exp_t(IdTagged.IdTag.t))) = (
+        list((option(LabelName.t), Grammar.exp_t(IdTag.internal))) = (
         LabeledTupleEntries,
         e,
       );
-      let* entries: list((LabelName.t, Grammar.exp_t(IdTagged.IdTag.t))) =
+      let* entries: list((LabelName.t, Grammar.exp_t(IdTag.internal))) =
         OptUtil.traverse(
           fun
           | (Some(name), e) => Some((name, e))
@@ -108,8 +108,8 @@ let builtins: list(BuiltinsUtil.fn) = [
 
             let entry = (label: TermBase.Label.term, v) =>
               Grammar.Labeled(
-                IdTagged.IdTag.temp(),
-                IdTagged.fresh(label),
+                IdTag.Internal.temp(),
+                IdTagged.Internal.fresh(label),
                 v,
               );
             switch (

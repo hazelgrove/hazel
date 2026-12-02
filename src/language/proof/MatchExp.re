@@ -204,7 +204,7 @@ let rec match_exp =
     match_entries(alphas, ctx, es1, es2);
   | (DeferredAp(_, _), _) => None
   | (DrvQuote(e1, _), DrvQuote(e2, _))
-      when DrvTermBase.Any.eq(e1, e2, ~skip_hole=false) =>
+      when DrvTermBase.Internal.Any.eq(e1, e2, ~skip_hole=false) =>
     Some(ctx)
   | (DrvQuote(_), _) => None
   | (If(e1, e2, e3), If(e4, e5, e6)) =>

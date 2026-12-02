@@ -45,15 +45,16 @@ module Parse =
          S: Stage.S,
          P: {
            let normalize_row:
-             Grammar.Make(S).exp_t(IdTagged.IdTag.t) =>
-             Grammar.Make(S).exp_t(IdTagged.IdTag.t);
+             Grammar.Make(S).exp_t(IdTag.tag(S.Tag.w)) =>
+             Grammar.Make(S).exp_t(IdTag.tag(S.Tag.w));
          },
        ) => {
-  type exp = Grammar.Make(S).exp_t(IdTagged.IdTag.t);
+  module Tagged = IdTagged.Make(S.Tag);
+  type exp = Grammar.Make(S).exp_t(IdTag.tag(S.Tag.w));
   type table_data = (list(option(LabelName.t)), list(list(exp)));
 
   let extract_entry =
-      (entry: Grammar.Make(S).tuple_entry(IdTagged.IdTag.t, exp))
+      (entry: Grammar.Make(S).tuple_entry(IdTag.tag(S.Tag.w), exp))
       : option((option(LabelName.t), exp)) =>
     switch (entry) {
     | Labeled(_, {term: Label(l), _}, v) => Some((Some(l), v))

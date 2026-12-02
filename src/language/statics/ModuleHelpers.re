@@ -429,7 +429,7 @@ let rec restore_module_body_id = (~id, exp: Elab.Exp.t): Elab.Exp.t => {
   | TyAlias(tpat, typ, body) =>
     TyAlias(tpat, typ, restore_module_body_id(~id, body)) |> rewrap
   | Parens(inner) => Parens(restore_module_body_id(~id, inner)) |> rewrap
-  | Tuple(_) => IdTagged.fast_copy(id, exp)
+  | Tuple(_) => IdTagged.Internal.fast_copy(id, exp)
   | _ => exp
   };
 };

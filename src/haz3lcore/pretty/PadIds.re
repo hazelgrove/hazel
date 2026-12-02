@@ -61,7 +61,8 @@ let pad_ids =
 };
 
 module Make = (S: Stage.S) => {
-  let necessary_ids: Grammar.Make(S).typ_t(IdTagged.IdTag.t) => int =
+  module Tagged = IdTagged.Make(S.Tag);
+  let necessary_ids: Grammar.Make(S).typ_t(IdTag.tag(S.Tag.w)) => int =
     ty =>
       switch (ty.term) {
       /* "()", "Void" and "{}" print from rep_id */

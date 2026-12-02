@@ -11,6 +11,7 @@ type cls =
 
 /* Label's helpers over a stage's terms */
 module Make = (S: Stage.S) => {
+  module Tagged = IdTagged.Make(S.Tag);
   module TB = TermBase.Make(S);
   module MT = MapTerm.Make(S);
   module G = Grammar.Make(S);
@@ -23,7 +24,7 @@ module Make = (S: Stage.S) => {
   let temp: term => t =
     term => {
       term,
-      annotation: IdTagged.IdTag.temp(),
+      annotation: Tagged.Tag.temp(),
     };
 
   /* The label's name, if it is a well-formed one */

@@ -862,8 +862,8 @@ let equality =
       Alphas.t,
       Alphas.t,
       ('e, 'e) => bool,
-      Grammar.tuple_entry(IdTagged.IdTag.t, 'e),
-      Grammar.tuple_entry(IdTagged.IdTag.t, 'e)
+      Grammar.tuple_entry(IdTag.internal, 'e),
+      Grammar.tuple_entry(IdTag.internal, 'e)
     ) =>
     bool
    =

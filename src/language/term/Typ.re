@@ -59,9 +59,10 @@ module Make =
          /* A proof type's expression, from the one a computed type holds */
          P: {
            let proof_of_exp:
-             TermBase.Exp.t => Grammar.Make(S).exp_t(IdTagged.IdTag.t);
+             TermBase.Exp.t => Grammar.Make(S).exp_t(IdTag.tag(S.Tag.w));
          },
        ) => {
+  module Tagged = IdTagged.Make(S.Tag);
   module G = Grammar.Make(S);
   module TB = TermBase.Make(S);
   module MT = MapTerm.Make(S);
@@ -78,7 +79,7 @@ module Make =
   let unwrap: t => (term, term => t) = IdTagged.unwrap;
   let rep_id: t => Id.t = IdTagged.rep_id;
 
-  let fresh: term => t = IdTagged.fresh;
+  let fresh: term => t = Tagged.fresh;
   let fresh_atom: Atom.cls => t = cls => fresh(Atom(cls));
   /* fresh assigns a random id, whereas temp assigns Id.invalid, which
      is a lot faster, and since we so often make types and throw them away
@@ -86,7 +87,7 @@ module Make =
   let temp: term => t =
     term => {
       term,
-      annotation: IdTagged.IdTag.temp(),
+      annotation: Tagged.Tag.temp(),
     };
 
   let hole = (tms: list(TB.Any.t)): TB.Typ.term =>
@@ -129,7 +130,7 @@ module Make =
 
   /* A product entry labeled by statics rather than written by the user */
   let labeled_entry = (name: LabelName.t, ty: t): TupleEntry.t(t) =>
-    Labeled(IdTagged.IdTag.temp(), Label.temp(Label(name)), ty);
+    Labeled(Tagged.Tag.temp(), Label.temp(Label(name)), ty);
 
   /* The field a signature's `let` item declares: `let x : T` gives
      ("x", Some(T)) and `let x` gives ("x", None), looking through Parens and
@@ -140,7 +141,7 @@ module Make =
   let sig_let_field =
       (pat: Pat.t)
       : option(
-          (LabelName.t, option(S.ty(IdTagged.IdTag.t, t, Pat.MT.exp))),
+          (LabelName.t, option(S.ty(IdTag.tag(S.Tag.w), t, Pat.MT.exp))),
         ) => {
     let var_of = (p: Pat.t): option(Var.t) =>
       switch (Pat.strip_wrappers(p).term) {
@@ -211,12 +212,13 @@ module Make =
 
   let binder_of_tpat = (tp: TPat.t): Ty.binder => {
     term: TPat.tyvar_of_utpat(tp),
-    annotation: tp.annotation,
+    annotation: IdTag.Internal.of_tag(tp.annotation),
   };
 
   /* A computed type written out, as an elaborated term or a lowered module
      holds it */
-  let of_ty: Ty.t => t = G.typ_of_ty(~exp=P.proof_of_exp);
+  let of_ty = (ty: Ty.t): t =>
+    G.typ_of_ty(~exp=P.proof_of_exp, TyBase.map_ann(Tagged.Tag.of_tag, ty));
   /* Every id in a type, including the variant_ann ids on Sum constructors. */
 };
 
@@ -343,7 +345,11 @@ let recursive_def = (ctx: Ctx.t, name: TypVar.t, def: t): Ty.alias_def =>
 let (replace_temp, replace_temp_exp) = {
   let f:
     'a.
-    (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
+    (
+      Annotated.t('a, IdTag.internal) => Annotated.t('a, IdTag.internal),
+      Annotated.t('a, IdTag.internal)
+    ) =>
+    Annotated.t('a, IdTag.internal)
    =
     (continue, exp) => IdTagged.replace_temp(exp) |> continue;
   (
@@ -432,7 +438,7 @@ let all_ids = (ty: t): list(Id.t) => {
   let ids = ref([]);
   let _ =
     Grammar.map_typ_t(
-      (t: IdTagged.IdTag.t) => {
+      (t: IdTag.internal) => {
         ids := t.ids @ ids^;
         t;
       },

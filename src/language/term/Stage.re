@@ -7,6 +7,8 @@ open Util;
    environments, stepper residues). A stage leaves a payload out by making
    its type Nothing.t, which leaves the constructor carrying it out too. */
 module type S = {
+  /* What a term's tag has beyond its ids and spelling */
+  module Tag: IdTag.Stage;
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type atom;
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
@@ -101,6 +103,7 @@ module Absent = {
    operators of every kind, types computed, builtins, dynamic errors,
    closures and stepper residues. */
 module Internal = {
+  module Tag = IdTag.InternalStage;
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type atom = Atom.t;
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
@@ -158,6 +161,7 @@ module Internal = {
    has no environment yet; builtins, dynamic errors, closures and stepper
    residues exist only during evaluation. */
 module Syntax = {
+  module Tag = IdTag.WrittenStage;
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type atom = Atom.Syntax.t;
   [@deriving (show({with_path: false}), sexp, yojson, eq)]

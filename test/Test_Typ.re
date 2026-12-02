@@ -1219,8 +1219,8 @@ let ty_with_ids =
   testable(
     Fmt.using(Ty.show, Fmt.string),
     TyBase.equal(
-      IdTagged.IdTag.equal,
-      Grammar.equal_exp_t(IdTagged.IdTag.equal),
+      IdTag.equal_internal,
+      Grammar.equal_exp_t(IdTag.equal_internal),
     ),
   );
 
@@ -1280,7 +1280,7 @@ let compute_tests = {
           let prod =
             F.Typ.prod_entries([
               Labeled(
-                IdTagged.IdTag.fresh(),
+                IdTag.Internal.fresh(),
                 F.Label.explicit_nonlabel(),
                 int,
               ),
@@ -1302,7 +1302,10 @@ let compute_tests = {
             F.Label.empty_hole(),
             F.Typ.int(),
           );
-          let prod = F.Typ.prod_entries([Labeled(eq, label, int)]);
+          let prod =
+            F.Typ.prod_entries([
+              Labeled(IdTag.Internal.of_tag(eq), label, int),
+            ]);
           check(
             ty_with_ids,
             "no name",
@@ -1310,7 +1313,7 @@ let compute_tests = {
               prod,
               Prod([
                 Labeled(
-                  eq,
+                  IdTag.Internal.of_tag(eq),
                   {
                     term: None,
                     annotation: label.annotation,
@@ -1330,7 +1333,7 @@ let compute_tests = {
           let prod =
             F.Typ.prod_entries([
               Labeled(
-                IdTagged.IdTag.fresh(),
+                IdTag.Internal.fresh(),
                 F.Label.invalid("1"),
                 F.Typ.int(),
               ),
@@ -1356,8 +1359,8 @@ let compute_tests = {
             let ctx = Builtins.ctx_init(None);
             let c = Typ.compute(ctx, Statics.elaborate_typ(ctx, s));
             TyBase.equal(
-              IdTagged.IdTag.equal,
-              Grammar.equal_exp_t(IdTagged.IdTag.equal),
+              IdTag.equal_internal,
+              Grammar.equal_exp_t(IdTag.equal_internal),
               Typ.compute(ctx, Typ.of_ty(c)),
               c,
             );

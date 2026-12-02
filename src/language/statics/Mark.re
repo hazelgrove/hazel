@@ -52,7 +52,7 @@ type t =
   | Free(Var.t)
   | FreeLivelit(LivelitName.t)
   | IsBadPartialAp(error_partial_ap)
-  | InexhaustiveMatch(Ty.t, list(t), Grammar.any_t(IdTagged.IdTag.t))
+  | InexhaustiveMatch(Ty.t, list(t), Grammar.any_t(IdTag.internal))
   | InvalidUseMode({
       bad_typ: Ty.t,
       inner_typ: Ty.t,

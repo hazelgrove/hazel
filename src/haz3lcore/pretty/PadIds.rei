@@ -24,7 +24,7 @@ let necessary_ids: Typ.t => int;
 module Make:
   (S: Stage.S) =>
    {
-    let necessary_ids: Grammar.Make(S).typ_t(IdTagged.IdTag.t) => int;
+    let necessary_ids: Grammar.Make(S).typ_t(IdTag.tag(S.Tag.w)) => int;
   };
 
 /* Give every node the ids printing it consumes, so the printer uses these

@@ -103,6 +103,7 @@ let show_cls: cls => string =
 
 /* Exp's helpers over a stage's terms */
 module Make = (S: Stage.S) => {
+  module Tagged = IdTagged.Make(S.Tag);
   module G = Grammar.Make(S);
   module TB = TermBase.Make(S);
   module MT = MapTerm.Make(S);
@@ -112,7 +113,7 @@ module Make = (S: Stage.S) => {
   include TB.Exp;
   include MT.Exp;
 
-  let fresh: term => t = IdTagged.fresh;
+  let fresh: term => t = Tagged.fresh;
 
   let hole = (tms: list(TB.Any.t)): term =>
     switch (tms) {
@@ -483,7 +484,11 @@ module Make = (S: Stage.S) => {
   let (replace_all_ids, replace_all_ids_typ) = {
     let f:
       'a.
-      (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
+      (
+        Annotated.t('a, TB.tag) => Annotated.t('a, TB.tag),
+        Annotated.t('a, TB.tag)
+      ) =>
+      Annotated.t('a, TB.tag)
      =
       (continue, exp) =>
         {
@@ -493,7 +498,7 @@ module Make = (S: Stage.S) => {
                so re-idded results still display faithfully. Secondary and
                shard provenance stay dropped: display of results is
                AutoFormat and the tile-id references are invalidated. */
-            ...IdTagged.IdTag.mk_internal([Id.mk()]),
+            ...Tagged.Tag.mk_internal([Id.mk()]),
             lexeme: exp.annotation.lexeme,
           },
         }
@@ -524,7 +529,7 @@ let equal = fast_equal;
    display and stuck-application semantics but not term structure. */
 let lexeme_trace = (e: t): list(option(string)) => {
   let acc = ref([]);
-  let f = (continue, t: IdTagged.t(_)) => {
+  let f = (continue, t: Annotated.t(_, IdTag.internal)) => {
     acc := [t.annotation.lexeme, ...acc^];
     continue(t);
   };
@@ -559,7 +564,7 @@ let fast_equal_with_lexemes = (a: t, b: t): bool =>
 let temp: term => t =
   term => {
     term,
-    annotation: IdTagged.IdTag.temp(),
+    annotation: IdTag.Internal.temp(),
   };
 let unfix = (e: t, p: Pat.t) => {
   switch (e.term) {

@@ -20,12 +20,12 @@ module Make = (S: Stage.S) => {
     fun
     | Typ(t) => Some(t)
     | _ => None;
-  let is_drv_exp: t => option(DrvTermBase.Exp.t) =
+  let is_drv_exp: t => option(DrvGrammar.exp_t(TB.tag)) =
     fun
     | Drv(Exp(e)) => Some(e)
     | _ => None;
 
-  let drv_hole = (tms: list(TB.Any.t)): DrvTermBase.type_hole =>
+  let drv_hole = (tms: list(TB.Any.t)): DrvGrammar.type_hole(TB.tag) =>
     tms
     |> List.filter_map(
          ~f=
@@ -81,7 +81,7 @@ module Make = (S: Stage.S) => {
     | Typ(tm) => IdTagged.rep_id(tm)
     | TPat(tm) => IdTagged.rep_id(tm)
     | Rul(tm) => Rul.rep_id(~any_ids=ids, tm)
-    | Drv(tm) => Drv.Any.rep_id(tm)
+    | Drv(tm) => List.hd_exn(Drv.Any.ids(tm))
     | Mod(tm) => IdTagged.rep_id(tm)
     | Sig(tm) => IdTagged.rep_id(tm)
     | MPat(tm) => IdTagged.rep_id(tm)

@@ -17,10 +17,11 @@ let string_to_rank = (s: string): option(rank) =>
 
 /* Cards read off a term at a stage: what is written, or a value */
 module Read = (S: Stage.S) => {
+  module Tagged = IdTagged.Make(S.Tag);
   module G = Grammar.Make(S);
   module TupleEntry = TupleEntry.Make(S);
-  type exp = G.exp_t(IdTagged.IdTag.t);
-  type pat = G.pat_t(IdTagged.IdTag.t);
+  type exp = G.exp_t(IdTag.tag(S.Tag.w));
+  type pat = G.pat_t(IdTag.tag(S.Tag.w));
 
   let rec strip_wraps_exp = (e: exp): exp =>
     switch (e.term) {
@@ -81,7 +82,7 @@ module Read = (S: Stage.S) => {
     | _ => None
     };
 
-  let any_to_state = (term: G.any_t(IdTagged.IdTag.t)): option(state) =>
+  let any_to_state = (term: G.any_t(IdTag.tag(S.Tag.w))): option(state) =>
     switch (term) {
     | Exp(term) =>
       switch (strip_wraps_exp(term).term) {

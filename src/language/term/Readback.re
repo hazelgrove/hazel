@@ -4,7 +4,7 @@ open Util;
 exception No_syntax;
 
 let fresh_exp = (term: TermBase.Exp.term): TermBase.Exp.t =>
-  IdTagged.fresh(term);
+  IdTagged.Internal.fresh(term);
 
 /* The binder of the `let` a `module M = …` elaborates to */
 let rec module_binder = (p: TermBase.Pat.t): option(TermBase.MPat.t) =>
@@ -40,7 +40,12 @@ let f_exp = (continue, e: TermBase.Exp.t): TermBase.Exp.t => {
   | DynamicErrorHole(_) => raise(No_syntax)
   | Fun(p, body, Some(t), name) =>
     rewrap(
-      Fun(IdTagged.fresh(Asc(p, t): TermBase.Pat.term), body, None, name),
+      Fun(
+        IdTagged.Internal.fresh(Asc(p, t): TermBase.Pat.term),
+        body,
+        None,
+        name,
+      ),
     )
   | Let(p, def, body) =>
     switch (module_binder(p)) {
@@ -114,7 +119,8 @@ module ToSyntax =
 let exp =
     (e: TermBase.Exp.t): option(Grammar.Syntax.exp_t(IdTagged.IdTag.t)) =>
   switch (
-    MapTerm.Exp.map_term(~f_exp, ~f_typ, e) |> ToSyntax.convert_exp_t(Fn.id)
+    MapTerm.Exp.map_term(~f_exp, ~f_typ, e)
+    |> ToSyntax.convert_exp_t(IdTag.Written.of_tag)
   ) {
   | e => Some(e)
   | exception No_syntax => None
@@ -123,7 +129,8 @@ let exp =
 let typ =
     (t: TermBase.Typ.t): option(Grammar.Syntax.typ_t(IdTagged.IdTag.t)) =>
   switch (
-    MapTerm.Typ.map_term(~f_exp, ~f_typ, t) |> ToSyntax.convert_typ_t(Fn.id)
+    MapTerm.Typ.map_term(~f_exp, ~f_typ, t)
+    |> ToSyntax.convert_typ_t(IdTag.Written.of_tag)
   ) {
   | t => Some(t)
   | exception No_syntax => None
@@ -132,7 +139,8 @@ let typ =
 let pat =
     (p: TermBase.Pat.t): option(Grammar.Syntax.pat_t(IdTagged.IdTag.t)) =>
   switch (
-    MapTerm.Pat.map_term(~f_exp, ~f_typ, p) |> ToSyntax.convert_pat_t(Fn.id)
+    MapTerm.Pat.map_term(~f_exp, ~f_typ, p)
+    |> ToSyntax.convert_pat_t(IdTag.Written.of_tag)
   ) {
   | p => Some(p)
   | exception No_syntax => None

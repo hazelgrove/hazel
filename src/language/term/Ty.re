@@ -11,13 +11,13 @@ let term_of: t => term = IdTagged.term_of;
 
 let fresh = (term: term): t => {
   term,
-  annotation: IdTagged.IdTag.fresh(),
+  annotation: IdTag.Internal.fresh(),
 };
 /* temp assigns Id.invalid rather than a random id, which is much faster;
    most types are made and thrown away shortly after. */
 let temp = (term: term): t => {
   term,
-  annotation: IdTagged.IdTag.temp(),
+  annotation: IdTag.Internal.temp(),
 };
 let rewrap = (ty: t, term: term): t => {
   ...ty,
@@ -33,7 +33,7 @@ let prod = (ts: list(t)): t =>
 let var = (x: TypVar.t): t => temp(Var(x));
 let binder = (x: TypVar.t): binder => {
   term: Some(x),
-  annotation: IdTagged.IdTag.fresh(),
+  annotation: IdTag.Internal.fresh(),
 };
 
 [@deriving (show({with_path: false}), sexp, yojson)]
@@ -96,10 +96,10 @@ let get_label = (entry: entry): option((LabelName.t, entry)) =>
 /* A product entry labeled by statics rather than written by the user */
 let labeled_entry = (name: LabelName.t, ty: t): entry =>
   Labeled(
-    IdTagged.IdTag.temp(),
+    IdTag.Internal.temp(),
     {
       term: Some(name),
-      annotation: IdTagged.IdTag.temp(),
+      annotation: IdTag.Internal.temp(),
     },
     ty,
   );
@@ -891,12 +891,12 @@ and pretty_print_entry = (entry: entry): string =>
 
 /* [ty] with every id replaced by a temporary one */
 let all_ids_temp = (ty: t): t =>
-  TyBase.map_ann(_ => IdTagged.IdTag.temp(), ty);
+  TyBase.map_ann(_ => IdTag.Internal.temp(), ty);
 
 /* [ty] with each temporary id replaced by a fresh one */
 let replace_temp = (ty: t): t =>
   TyBase.map_ann(
-    (ann: IdTagged.IdTag.t) =>
+    (ann: IdTag.internal) =>
       List.equal(Id.equal, ann.ids, [Id.invalid])
         ? {
           ...ann,

@@ -327,8 +327,8 @@ module Transition = (EV: EV_MODE) => {
 
   let drv_transition = (env, d: t): t => {
     let rec go_exp = exp => {
-      let (term, rewrap) = Drv.Exp.unwrap(exp);
-      let term: Drv.Exp.term =
+      let (term, rewrap) = Drv.Internal.Exp.unwrap(exp);
+      let term: Drv.Internal.Exp.term =
         switch (term) {
         | Hole(s) => Hole(s)
         | Var(x) => Var(x)
@@ -343,7 +343,7 @@ module Transition = (EV: EV_MODE) => {
             }
           | None => Hole(AbbrNotFound)
           }
-        | Parens(e) => Drv.Exp.term_of(go_exp(e))
+        | Parens(e) => Drv.Internal.Exp.term_of(go_exp(e))
         | Val(e) => Val(go_exp(e))
         | Eval(e1, e2) => Eval(go_exp(e1), go_exp(e2))
         | Entail(ctx, p) => Entail(go_exp(ctx), go_exp(p))
@@ -353,17 +353,17 @@ module Transition = (EV: EV_MODE) => {
         | MatchedSum(t1, t2) => MatchedSum(go_typ(t1), go_typ(t2))
         | Ctx(es) => Ctx(List.map(~f=go_exp, es))
         | Cons(p, ctx) =>
-          switch (Drv.Exp.term_of(go_exp(ctx))) {
-          | Ctx(es) => Ctx(Drv.Exp.cons_ctx(es, go_exp(p)))
+          switch (Drv.Internal.Exp.term_of(go_exp(ctx))) {
+          | Ctx(es) => Ctx(Drv.Internal.Exp.cons_ctx(es, go_exp(p)))
           | _ => Cons(p, ctx)
           }
         | Concat(e1, e2) =>
           switch (
-            Drv.Exp.term_of(go_exp(e1)),
-            Drv.Exp.term_of(go_exp(e2)),
+            Drv.Internal.Exp.term_of(go_exp(e1)),
+            Drv.Internal.Exp.term_of(go_exp(e2)),
           ) {
           | (Ctx(es1), Ctx(es2)) =>
-            Ctx(List.fold_left(~f=Drv.Exp.cons_ctx, ~init=es2, es1))
+            Ctx(List.fold_left(~f=Drv.Internal.Exp.cons_ctx, ~init=es2, es1))
           | _ => Concat(go_exp(e1), go_exp(e2))
           }
         | Type(t) => Type(go_typ(t))
@@ -401,8 +401,8 @@ module Transition = (EV: EV_MODE) => {
       term |> rewrap;
     }
     and go_typ = typ => {
-      let (term, rewrap) = Drv.Typ.unwrap(typ);
-      let term: Drv.Typ.term =
+      let (term, rewrap) = Drv.Internal.Typ.unwrap(typ);
+      let term: Drv.Internal.Typ.term =
         switch (term) {
         | Hole(s) => Hole(s)
         | Quote(x) =>
@@ -424,14 +424,14 @@ module Transition = (EV: EV_MODE) => {
         | Sum(t1, t2) => Sum(go_typ(t1), go_typ(t2))
         | Var(x) => Var(x)
         | Rec(x, t) => Rec(x, go_typ(t))
-        | Parens(t) => Drv.Typ.term_of(go_typ(t))
+        | Parens(t) => Drv.Internal.Typ.term_of(go_typ(t))
         | TypHole => TypHole
         };
       term |> rewrap;
     }
     and go_pat = pat => {
-      let (term, rewrap) = Drv.Pat.unwrap(pat);
-      let term: Drv.Pat.term =
+      let (term, rewrap) = Drv.Internal.Pat.unwrap(pat);
+      let term: Drv.Internal.Pat.term =
         switch (term) {
         | Hole(s) => Hole(s)
         | Quote(x) =>
@@ -450,13 +450,13 @@ module Transition = (EV: EV_MODE) => {
         | InjL(p) => InjL(go_pat(p))
         | InjR(p) => InjR(go_pat(p))
         | Pair(p1, p2) => Pair(go_pat(p1), go_pat(p2))
-        | Parens(p) => Drv.Pat.term_of(go_pat(p))
+        | Parens(p) => Drv.Internal.Pat.term_of(go_pat(p))
         };
       term |> rewrap;
     }
     and go_tpat = tpat => {
-      let (term, rewrap) = Drv.TPat.unwrap(tpat);
-      let term: Drv.TPat.term =
+      let (term, rewrap) = Drv.Internal.TPat.unwrap(tpat);
+      let term: Drv.Internal.TPat.term =
         switch (term) {
         | Hole(s) => Hole(s)
         | Quote(x) =>
@@ -1147,7 +1147,7 @@ module Transition = (EV: EV_MODE) => {
       let-unbox e1_entries = (LabeledTupleEntries, e1');
       let-unbox e2_entries = (LabeledTupleEntries, e2');
 
-      let tuple: Grammar.exp_t(IdTagged.IdTag.t) =
+      let tuple: Grammar.exp_t(IdTag.internal) =
         tuple_entries(
           List.map(
             LabeledTuple.extension(e1_entries, e2_entries), ~f=((lab, d)) =>

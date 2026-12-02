@@ -261,7 +261,7 @@ let format_error = (term, error) =>
 /* The written term, printed */
 let term_string_of: Info.t => string =
   fun
-  | InfoDrv({term, _}) => Print.term(Drv(term))
+  | InfoDrv({term, _}) => Print.written(Drv(term))
   | (
       InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
       InfoSig(_) |

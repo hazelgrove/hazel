@@ -17,7 +17,7 @@ let mk_builtin_ap_elab =
     (~annotation: IdTagged.IdTag.t, fn_info: Info.exp, arg_elab: Elab.Exp.t)
     : Elab.Exp.t => {
   term: Ap(Forward, fn_info.elab_term, arg_elab),
-  annotation,
+  annotation: IdTag.Internal.of_tag(annotation),
 };
 
 let append_marks_for_term = append_mark_exp;

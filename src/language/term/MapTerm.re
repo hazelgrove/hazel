@@ -8,6 +8,7 @@
 module type S = MapTermIntf.S;
 
 module Make = (S: Stage.S) => {
+  module Tagged = IdTagged.Make(S.Tag);
   module Grammar = Grammar.Make(S);
   module TermBase = TermBase.Make(S);
 
@@ -57,8 +58,8 @@ module Make = (S: Stage.S) => {
     ) =>
     't;
 
-  type mapper = Grammar.children_map(IdTagged.IdTag.t);
-  type folder('acc) = Grammar.children_fold(IdTagged.IdTag.t, 'acc);
+  type mapper = Grammar.children_map(IdTag.tag(S.Tag.w));
+  type folder('acc) = Grammar.children_fold(IdTag.tag(S.Tag.w), 'acc);
 
   /* map_term's arguments, one per sort. */
   type callbacks = {
@@ -91,7 +92,7 @@ module Make = (S: Stage.S) => {
   let constructor_var =
       (c: Constructor.t, ann: ConstructorMap.variant_ann): TermBase.Typ.t => {
     term: Var(TypVar.of_constructor(c)),
-    annotation: IdTagged.IdTag.mk_internal(ann.ids),
+    annotation: Tagged.Tag.mk_internal(ann.ids),
   };
 
   let map_sum =

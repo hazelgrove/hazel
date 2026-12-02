@@ -11,9 +11,9 @@ open OptUtil.Syntax;
 include Exp;
 
 let term_of: t => term = IdTagged.term_of;
-let fast_copy: (Id.t, t) => t = IdTagged.fast_copy;
+let fast_copy: (Id.t, t) => t = IdTagged.Internal.fast_copy;
 
-let mk = (ids, term): t => IdTagged.mk_internal(ids, term);
+let mk = (ids, term): t => IdTagged.Internal.mk_internal(ids, term);
 
 // Also strips static error holes - kinda like unelaboration
 let rec strip_ascriptions =
@@ -326,7 +326,7 @@ let rec poly_equal = (d1, d2): option(bool) => {
     |> Option.some
   | (Atom(_), _) => None
   | (DrvQuote(d1, _), DrvQuote(d2, _)) =>
-    Drv.Any.eq(d1, d2, ~skip_hole=false) |> Option.some
+    Drv.Internal.Any.eq(d1, d2, ~skip_hole=false) |> Option.some
   | (DrvQuote(_, _), _) => None
   | (LabelLit(l1), LabelLit(l2)) =>
     LabelName.equal(l1, l2) ? Some(true) : None

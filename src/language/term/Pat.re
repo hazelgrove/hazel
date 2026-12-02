@@ -43,6 +43,7 @@ let show_cls: cls => string =
 
 /* Pat's helpers over a stage's terms */
 module Make = (S: Stage.S) => {
+  module Tagged = IdTagged.Make(S.Tag);
   module G = Grammar.Make(S);
   module TB = TermBase.Make(S);
   module MT = MapTerm.Make(S);
@@ -59,7 +60,7 @@ module Make = (S: Stage.S) => {
 
   let unwrap: t => (term, term => t) = IdTagged.unwrap;
 
-  let fresh: term => t = IdTagged.fresh;
+  let fresh: term => t = Tagged.fresh;
 
   let hole = (tms: list(TB.Any.t)): TB.Pat.term =>
     switch (tms) {
