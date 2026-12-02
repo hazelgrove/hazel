@@ -33,6 +33,44 @@ let check_fix_binders = (msg, e) =>
 let tests = (
   "Evaluator.Fixpoints",
   [
+    /* The binder's ascription is how the fixpoint re-checks at its own type,
+       so the copies an unroll makes keep it. */
+    test_case(
+      "An unrolled fixpoint keeps its binder's ascription",
+      `Quick,
+      () => {
+        let bare = ref(0);
+        let ascribed = ref(0);
+        let rec go = (n, e: Language.Exp.t) => {
+          let _ =
+            Language.Exp.map_term(
+              ~f_exp=
+                (continue, e: Language.Exp.t) => {
+                  switch (e.term) {
+                  | FixF({term: Var(_), _}, _, _) => bare := bare^ + 1
+                  | FixF({term: Asc(_), _}, _, _) =>
+                    ascribed := ascribed^ + 1
+                  | _ => ()
+                  };
+                  continue(e);
+                },
+              e,
+            );
+          switch (n < 10 ? single_step(e) : None) {
+          | Some(e) => go(n + 1, e)
+          | None => ()
+          };
+        };
+        go(0, elaborate(parse_exp("let f = fun _ -> f in f(1)")));
+        check(int, "fixpoints with a bare binder", 0, bare^);
+        check(
+          bool,
+          "fixpoints with an ascribed binder were seen",
+          true,
+          ascribed^ > 0,
+        );
+      },
+    ),
     /* A recursive call runs under the function's own environment, not the
        caller's: the inner `y = 100` must not reach the body's `y`. */
     test_case(
