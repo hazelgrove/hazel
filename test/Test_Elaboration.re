@@ -123,6 +123,8 @@ let alco_check = dhexp_typ |> Alcotest.check;
 
 module PlainTests = {
   open IdTagged.FreshGrammar;
+  /* Programs as written, for statics to read */
+  module W = SyntaxTerm.Fresh;
 
   let parse_exp = (s: string) => {
     switch (Haz3lcore.Parser.to_term(s, ~root=Exp)) {
@@ -245,23 +247,17 @@ module PlainTests = {
       dhexp_of_uexp(u8),
     );
 
-  let u9: Exp.t =
-    Exp.(
+  let int_to_int = W.Typ.(arrow(int(), int()));
+
+  let u9: SyntaxTerm.Exp.t =
+    W.Exp.(
       let_(
-        Pat.(
-          asc(
-            var(Var.of_literal("f")),
-            Language.Typ.compute(
-              Language.Ctx.empty,
-              Typ.arrow(Typ.int(), Typ.int()),
-            ),
-          )
-        ),
+        W.Pat.(asc(var(Var.of_literal("f")), int_to_int)),
         fun_(
-          Pat.var(Var.of_literal("x")),
+          W.Pat.var(Var.of_literal("x")),
           bin_op(Int(Plus), int(1), var(Var.of_literal("x"))),
-          None,
-          None,
+          (),
+          (),
         ),
         int(55),
       )
@@ -273,21 +269,13 @@ module PlainTests = {
         Pat.(
           asc(
             var(Var.of_literal("f")),
-            Language.Typ.compute(
-              Language.Ctx.empty,
-              Typ.arrow(Typ.int(), Typ.int()),
-            ),
+            Test_Statics_Prelude.computed(int_to_int),
           )
         ),
         fun_(
           Pat.var(Var.of_literal("x")),
           bin_op(Int(Plus), int(1), var(Var.of_literal("x"))),
-          Some(
-            Language.Typ.compute(
-              Language.Ctx.empty,
-              Typ.(arrow(int(), int())),
-            ),
-          ),
+          Some(Test_Statics_Prelude.computed(int_to_int)),
           Some(FnName.Named(Var.of_literal("f"))),
         ),
         int(55),
@@ -298,7 +286,7 @@ module PlainTests = {
     alco_check(
       "Let expression for function which is not recursive",
       d9,
-      dhexp_of_uexp(u9),
+      elaborate(u9),
     );
 
   let deferral = () =>
@@ -386,7 +374,7 @@ module PlainTests = {
    */
   let elaborated_labeled_tuple = () => {
     let typ =
-      Typ.(
+      W.Typ.(
         parens(
           prod_entries([
             labeled(LabelName.of_literal("street"), string()),
@@ -397,15 +385,10 @@ module PlainTests = {
         )
       );
 
-    let full_labeled_tuple_program: Exp.t =
-      Exp.(
+    let full_labeled_tuple_program: SyntaxTerm.Exp.t =
+      W.Exp.(
         let_(
-          Pat.(
-            asc(
-              var(Var.of_literal("add")),
-              Language.Typ.compute(Language.Ctx.empty, typ),
-            )
-          ),
+          W.Pat.(asc(var(Var.of_literal("add")), typ)),
           parens(
             tuple([
               string("123 Maple St"),
@@ -425,7 +408,7 @@ module PlainTests = {
           Pat.(
             asc(
               var(Var.of_literal("add")),
-              Language.Typ.compute(Language.Ctx.empty, typ),
+              Test_Statics_Prelude.computed(typ),
             )
           ),
           tuple_entries([
@@ -437,7 +420,7 @@ module PlainTests = {
           var(Var.of_literal("add")),
         )
       ),
-      dhexp_of_uexp(full_labeled_tuple_program),
+      elaborate(full_labeled_tuple_program),
     );
   };
 
@@ -495,25 +478,20 @@ module PlainTests = {
      */
   let rearranged_labeled_tuple = () => {
     let typ =
-      Typ.(
+      W.Typ.(
         parens(
           prod_entries([
-            labeled(LabelName.of_literal("a"), Typ.int()),
-            labeled(LabelName.of_literal("b"), Typ.string()),
+            labeled(LabelName.of_literal("a"), int()),
+            labeled(LabelName.of_literal("b"), string()),
             Unlabeled(float()),
-            labeled(LabelName.of_literal("c"), Typ.bool()),
+            labeled(LabelName.of_literal("c"), bool()),
           ]),
         )
       );
-    let rearranged_labeled_tuple_program: Exp.t =
-      Exp.(
+    let rearranged_labeled_tuple_program: SyntaxTerm.Exp.t =
+      W.Exp.(
         let_(
-          Pat.(
-            asc(
-              var(Var.of_literal("val")),
-              Language.Typ.compute(Language.Ctx.empty, typ),
-            )
-          ),
+          W.Pat.(asc(var(Var.of_literal("val")), typ)),
           parens(
             tuple_entries([
               Unlabeled(int(1)),
@@ -533,7 +511,7 @@ module PlainTests = {
           Pat.(
             asc(
               var(Var.of_literal("val")),
-              Language.Typ.compute(Language.Ctx.empty, typ),
+              Test_Statics_Prelude.computed(typ),
             )
           ),
           tuple_entries([
@@ -545,7 +523,7 @@ module PlainTests = {
           var(Var.of_literal("val")),
         )
       ),
-      dhexp_of_uexp(rearranged_labeled_tuple_program),
+      elaborate(rearranged_labeled_tuple_program),
     );
   };
 
@@ -642,11 +620,9 @@ module PlainTests = {
       `Quick,
       () => {
         let typ =
-          Typ.(
+          W.Typ.(
             parens(
-              prod_entries([
-                labeled(LabelName.of_literal("l"), Typ.string()),
-              ]),
+              prod_entries([labeled(LabelName.of_literal("l"), string())]),
             )
           );
         alco_check(
@@ -656,7 +632,7 @@ module PlainTests = {
               Pat.(
                 asc(
                   var(Var.of_literal("x")),
-                  Language.Typ.compute(Language.Ctx.empty, typ),
+                  Test_Statics_Prelude.computed(typ),
                 )
               ),
               tuple_entries([
@@ -665,15 +641,10 @@ module PlainTests = {
               var(Var.of_literal("x")),
             )
           ),
-          dhexp_of_uexp(
-            Exp.(
+          elaborate(
+            W.Exp.(
               let_(
-                Pat.(
-                  asc(
-                    var(Var.of_literal("x")),
-                    Language.Typ.compute(Language.Ctx.empty, typ),
-                  )
-                ),
+                W.Pat.(asc(var(Var.of_literal("x")), typ)),
                 parens(string("a")),
                 var(Var.of_literal("x")),
               )
