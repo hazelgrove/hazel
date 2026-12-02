@@ -159,15 +159,28 @@ let value_exports = (items: list(Mod.t)): list(value_export) => {
   go(items);
 };
 
-let labeled_tuple_exp = (exports: list(value_export)): Exp.t => {
+/* The export record has no source position, so its ids are derived from
+   the module's: the same on every statics run, so the incremental cache
+   can hit them, and distinct from the module's own id. A later item's
+   binding of a name shadows the earlier export, but one item can bind a
+   name twice (`let (x, x) = …`), so each field's ids carry its position
+   as well as its name. */
+let labeled_tuple_exp =
+    (~module_id: Id.t, exports: list(value_export)): Exp.t => {
+  let mk = (salt, term: Exp.term): Exp.t =>
+    IdTagged.derived(~salt="module-export:" ++ salt, module_id, term);
   let fields =
     exports
-    |> List.map(~f=({name, _}) =>
-         Exp.fresh(
-           TupLabel(Exp.fresh(Label(name)), Exp.fresh(Var(name))),
-         )
-       );
-  Exp.fresh(Tuple(fields));
+    |> List.mapi(~f=(i, {name, _}) => {
+         let at = string_of_int(i) ++ ":" ++ name;
+         Exp.labeled_field(
+           ~salt="module-export:field:" ++ at,
+           ~source=module_id,
+           name,
+           mk("var:" ++ at, Var(name)),
+         );
+       });
+  mk("record", Tuple(fields));
 };
 
 let extract_ana_labels = (ana: Typ.t): list((Var.t, Typ.t)) =>
@@ -286,7 +299,12 @@ let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
   switch (Pat.strip_wrappers(pat).term) {
   | Var(name) =>
     switch (List.Assoc.find(ana_labels, name, ~equal=String.equal)) {
-    | Some(expected_type) => Pat.fresh(Asc(pat, expected_type))
+    | Some(expected_type) =>
+      IdTagged.derived(
+        ~salt="module-item-signature",
+        Pat.rep_id(pat),
+        Asc(pat, expected_type): Pat.term,
+      )
     | None => pat
     }
   | Ap(_) =>
@@ -333,40 +351,47 @@ let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
   | Asc(_) => pat
   };
 
-let wrap_item =
-    (~ana_labels: list((Var.t, Typ.t)), item: Mod.t, body: Exp.t): Exp.t =>
+/* The id of the `let` an item lowers to. A binding item's wrapper takes the
+   item's id. An expression or hole item is its expression, which already has
+   the item's ids, so its wrapper takes an id derived from them instead: on
+   the item's id, the wrapper's info would replace the expression's type and
+   errors. */
+let wrapper_id = (item: Mod.t): Id.t =>
   switch (item.term) {
-  | ModLet(pat, def) =>
-    IdTagged.fast_copy(
-      Mod.rep_id(item),
-      Exp.fresh(Let(modlet_pat(ana_labels, pat), def, body)),
-    )
-  | ModType(tpat, typ) =>
-    IdTagged.fast_copy(
-      Mod.rep_id(item),
-      Exp.fresh(TyAlias(tpat, typ, body)),
-    )
-  | ModExp(e) => Exp.fresh(Let(Pat.fresh(Wild), e, body))
-  | ModuleMod(mp, def) =>
-    IdTagged.fast_copy(
-      Mod.rep_id(item),
-      Exp.fresh(Let(mpat_to_pat(mp), def, body)),
-    )
-  | EmptyHole =>
-    let e: Exp.t =
-      IdTagged.fast_copy(Mod.rep_id(item), Exp.fresh(EmptyHole));
-    Exp.fresh(Let(Pat.fresh(Wild), e, body));
-  | Invalid(s) =>
-    let e: Exp.t =
-      IdTagged.fast_copy(Mod.rep_id(item), Exp.fresh(Invalid(s)));
-    Exp.fresh(Let(Pat.fresh(Wild), e, body));
-  | MultiHole(es) =>
-    let e: Exp.t =
-      IdTagged.fast_copy(Mod.rep_id(item), Exp.fresh(MultiHole(es)));
-    Exp.fresh(Let(Pat.fresh(Wild), e, body));
+  | ModLet(_)
+  | ModType(_)
+  | ModuleMod(_) => Mod.rep_id(item)
+  | ModExp(_)
+  | EmptyHole
+  | Invalid(_)
+  | MultiHole(_) => Id.derive(~salt="module-item-wrapper", Mod.rep_id(item))
   };
 
-let lower = (~ana: option(Typ.t)=?, items: list(Mod.t)): lowered => {
+let wrap_item =
+    (~ana_labels: list((Var.t, Typ.t)), item: Mod.t, body: Exp.t): Exp.t => {
+  let wrap = (term: Exp.term) =>
+    IdTagged.fast_copy(wrapper_id(item), Exp.fresh(term));
+  let item_exp = (term: Exp.term) =>
+    IdTagged.fast_copy(Mod.rep_id(item), Exp.fresh(term));
+  let wild =
+    IdTagged.derived(
+      ~salt="module-item-wild",
+      Mod.rep_id(item),
+      Wild: Pat.term,
+    );
+  switch (item.term) {
+  | ModLet(pat, def) => wrap(Let(modlet_pat(ana_labels, pat), def, body))
+  | ModType(tpat, typ) => wrap(TyAlias(tpat, typ, body))
+  | ModExp(e) => wrap(Let(wild, e, body))
+  | ModuleMod(mp, def) => wrap(Let(mpat_to_pat(mp), def, body))
+  | EmptyHole => wrap(Let(wild, item_exp(EmptyHole), body))
+  | Invalid(s) => wrap(Let(wild, item_exp(Invalid(s)), body))
+  | MultiHole(es) => wrap(Let(wild, item_exp(MultiHole(es)), body))
+  };
+};
+
+let lower =
+    (~ana: option(Typ.t)=?, ~module_id: Id.t, items: list(Mod.t)): lowered => {
   let ana_labels =
     switch (ana) {
     | Some(ana) => extract_ana_labels(ana)
@@ -377,7 +402,7 @@ let lower = (~ana: option(Typ.t)=?, items: list(Mod.t)): lowered => {
     expanded:
       List.fold_right(
         ~f=wrap_item(~ana_labels),
-        ~init=labeled_tuple_exp(value_exports),
+        ~init=labeled_tuple_exp(~module_id, value_exports),
         items,
       ),
     value_exports,
@@ -436,7 +461,7 @@ let rec restore_module_body_id = (~id, exp: Exp.t): Exp.t => {
 /* Rewrite InfoExp cls for expanded module items to keep cursor inspector labels. */
 let reclassify_expanded_module_items =
     (items: list(Mod.t), m: StaticsBase.Map.t) =>
-  List.fold_left(
+  List.fold(
     ~f=
       (m, item: Mod.t) => {
         let ids = IdTagged.ids(item);
