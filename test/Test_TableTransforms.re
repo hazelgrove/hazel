@@ -11,7 +11,7 @@ let testable_exp =
   );
 
 /* Stand-in base expression: transforms are applied to this */
-let table = SyntaxTerm.Fresh.Exp.var(Var.of_literal("table"));
+let table = SyntaxTerm.Fresh.Exp.var(WrittenVar.of_literal("table"));
 
 let assert_transforms = (transforms, expected_str) => {
   let result = TableTransforms.apply_transforms(table, transforms);
@@ -174,7 +174,7 @@ let transform_tests = [
       [
         TableTransforms.convert_column(
           LabelName.of_literal("price"),
-          Var.of_literal("string_of_int"),
+          WrittenVar.of_literal("string_of_int"),
         ),
       ],
       {|table |> map(_, fun r -> r ... (price=string_of_int(r.price)))|},

@@ -18,7 +18,7 @@ let find_var_refs =
     (id, info: Info.t, acc) =>
       switch (info) {
       | InfoExp({user_term: {term: Var(n), _}, _})
-          when String.equal(Var.to_string(n), name) => [
+          when String.equal(Language.WrittenVar.to_string(n), name) => [
           (id, info),
           ...acc,
         ]
@@ -39,7 +39,7 @@ let find_var_binding =
       | None =>
         switch (info) {
         | InfoPat({user_term: {term: Var(n), _}, _})
-            when String.equal(Var.to_string(n), name) =>
+            when String.equal(Language.WrittenVar.to_string(n), name) =>
           Some((id, info))
         | _ => None
         }
@@ -229,7 +229,9 @@ let test_shadowing =
           (id, info: Info.t, acc) =>
             switch (info) {
             | InfoPat({user_term: {term: Var(x), _}, _})
-                when String.equal(Var.to_string(x), "x") && has_id(ids, id) => [
+                when
+                  String.equal(Language.WrittenVar.to_string(x), "x")
+                  && has_id(ids, id) => [
                 id,
                 ...acc,
               ]

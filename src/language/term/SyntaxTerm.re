@@ -16,6 +16,19 @@ let ids_aside = (_: tag, _: tag) => true;
 module Exp = {
   include Exp.Make(Stage.Syntax);
   let equal = G.equal_exp_t(ids_aside);
+  /* A bound name, referred to as written: a capitalized name, which binds
+     a module, is a constructor, which statics resolves to the module */
+  let reference = (name: Var.t): t =>
+    fresh(
+      switch (
+        WrittenVar.of_var(name),
+        Constructor.of_string(Var.to_string(name)),
+      ) {
+      | (Some(x), _) => Var(x)
+      | (None, Some(c)) => Constructor(c, ())
+      | (None, None) => Invalid(Var.to_string(name))
+      },
+    );
 };
 module Pat = {
   include Pat.Make(Stage.Syntax);

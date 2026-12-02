@@ -1,8 +1,9 @@
 /* A variable's name: a name Token.is_var accepts (including a
    module-qualified `M.x`, but not a filter's meta-variable, MetaVar), or a
-   capitalized name, which names a module (statics binds `module M = …` as a variable
-   until it has a form of its own), either with primes after it, as
-   next_name adds when renaming apart. */
+   capitalized name, which names a module (a module pattern's, and the
+   variable statics binds a module to), either with primes after it, as
+   next_name adds when renaming apart. A written expression's or pattern's
+   variable is never capitalized: WrittenVar. */
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type t = pri string;

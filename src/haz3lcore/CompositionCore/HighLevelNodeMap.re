@@ -222,7 +222,7 @@ module Namer = {
 
   let rec mk_name_from_pat = (pat: Pat.t) => {
     switch (pat.term) {
-    | Var(name) => Var.to_string(name)
+    | Var(name) => Language.WrittenVar.to_string(name)
     | Label(name) => LabelName.to_string(name)
     | Constructor(name, _) => Constructor.to_string(name)
     | Parens(pat)

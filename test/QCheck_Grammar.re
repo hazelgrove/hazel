@@ -129,6 +129,7 @@ module Syntax =
       let slot_ctr_ty = Some((_, _, _) => return());
       let slot_fix_env = Some(_ => return());
       let slot_closure_env = None;
+      let slot_var = Some(names(WrittenVar.of_literal, ["x", "y", "f"]));
       /* An argument `_` is a deferral, so another expression is drawn */
       let slot_ap_arg =
         Some(

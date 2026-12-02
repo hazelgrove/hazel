@@ -374,7 +374,8 @@ let prepend_pat_mark =
     warnings
     @ (
       switch (info.user_term.term) {
-      | Var(name) => Warning.var_is_unused(info.co_ctx, name)
+      | Var(name) =>
+        Warning.var_is_unused(info.co_ctx, WrittenVar.to_var(name))
       | _ => []
       }
     );

@@ -35,7 +35,7 @@ let theorem_binder = (input, name): Info.pat => {
       (_id, info: Info.t, acc) =>
         switch (info) {
         | InfoPat({user_term: {term: Var(n), _}, _} as p)
-            when String.equal(Var.to_string(n), name) =>
+            when String.equal(Language.WrittenVar.to_string(n), name) =>
           Some(p)
         | _ => acc
         },

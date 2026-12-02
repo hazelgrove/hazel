@@ -2100,7 +2100,11 @@ module Make =
     | Var(v) =>
       wrap(
         exp,
-        text_to_pretty(exp |> Exp.rep_id, Sort.Exp, Var.to_string(v)),
+        text_to_pretty(
+          exp |> Exp.rep_id,
+          Sort.Exp,
+          Var.to_string(S.var_name(v)),
+        ),
       )
     | BinOp(op, l, r) =>
       // TODO: Add optional newlines
@@ -2816,7 +2820,11 @@ module Make =
     | Var(v) =>
       wrap(
         pat,
-        text_to_pretty(pat |> Pat.rep_id, Sort.Pat, Var.to_string(v)),
+        text_to_pretty(
+          pat |> Pat.rep_id,
+          Sort.Pat,
+          Var.to_string(S.var_name(v)),
+        ),
       )
     | Atom(c) =>
       wrap(

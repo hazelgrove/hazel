@@ -133,7 +133,7 @@ module Make = (S: Stage.S) => {
     | Parens(pat)
     | Projector(_, pat)
     | Asc(pat, _) => is_var(pat)
-    | Var(v) => Some(v)
+    | Var(v) => Some(S.var_name(v))
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
@@ -240,7 +240,7 @@ module Make = (S: Stage.S) => {
     | Projector(_, y) => bindings(y)
     | Var(name) => [
         {
-          name,
+          name: S.var_name(name),
           id: rep_id(dp),
         },
       ]

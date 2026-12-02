@@ -252,10 +252,10 @@ module PlainTests = {
   let u9: SyntaxTerm.Exp.t =
     W.Exp.(
       let_(
-        W.Pat.(asc(var(Var.of_literal("f")), int_to_int)),
+        W.Pat.(asc(var(WrittenVar.of_literal("f")), int_to_int)),
         fun_(
-          W.Pat.var(Var.of_literal("x")),
-          bin_op(Int(Plus), int(1), var(Var.of_literal("x"))),
+          W.Pat.var(WrittenVar.of_literal("x")),
+          bin_op(Int(Plus), int(1), var(WrittenVar.of_literal("x"))),
           (),
           (),
         ),
@@ -388,7 +388,7 @@ module PlainTests = {
     let full_labeled_tuple_program: SyntaxTerm.Exp.t =
       W.Exp.(
         let_(
-          W.Pat.(asc(var(Var.of_literal("add")), typ)),
+          W.Pat.(asc(var(WrittenVar.of_literal("add")), typ)),
           parens(
             tuple([
               string("123 Maple St"),
@@ -397,7 +397,7 @@ module PlainTests = {
               int(48103),
             ]),
           ),
-          var(Var.of_literal("add")),
+          var(WrittenVar.of_literal("add")),
         )
       );
 
@@ -491,7 +491,7 @@ module PlainTests = {
     let rearranged_labeled_tuple_program: SyntaxTerm.Exp.t =
       W.Exp.(
         let_(
-          W.Pat.(asc(var(Var.of_literal("val")), typ)),
+          W.Pat.(asc(var(WrittenVar.of_literal("val")), typ)),
           parens(
             tuple_entries([
               Unlabeled(int(1)),
@@ -500,7 +500,7 @@ module PlainTests = {
               labeled(LabelName.of_literal("b"), string("a")),
             ]),
           ),
-          var(Var.of_literal("val")),
+          var(WrittenVar.of_literal("val")),
         )
       );
 
@@ -644,9 +644,9 @@ module PlainTests = {
           elaborate(
             W.Exp.(
               let_(
-                W.Pat.(asc(var(Var.of_literal("x")), typ)),
+                W.Pat.(asc(var(WrittenVar.of_literal("x")), typ)),
                 parens(string("a")),
-                var(Var.of_literal("x")),
+                var(WrittenVar.of_literal("x")),
               )
             ),
           ),

@@ -145,7 +145,7 @@ module Make =
         ) => {
     let var_of = (p: Pat.t): option(Var.t) =>
       switch (Pat.strip_wrappers(p).term) {
-      | Var(name) => Some(name)
+      | Var(name) => Some(S.var_name(name))
       | Invalid(_)
       | EmptyHole
       | MultiHole(_)
@@ -162,7 +162,7 @@ module Make =
       | Asc(_) => None
       };
     switch (Pat.strip_wrappers(pat).term) {
-    | Var(name) => Some((LabelName.of_var(name), None))
+    | Var(name) => Some((LabelName.of_var(S.var_name(name)), None))
     | Asc(p, typ) =>
       var_of(p) |> Option.map(~f=x => (LabelName.of_var(x), Some(typ)))
     | Invalid(_)

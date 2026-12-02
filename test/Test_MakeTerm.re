@@ -31,7 +31,7 @@ let tests =
       ),
       test_case("Empty Hole", `Quick, () => exp_check(empty_hole(), "?")),
       test_case("Free Variable", `Quick, () =>
-        exp_check(var(Language.Var.of_literal("x")), "x")
+        exp_check(var(Language.WrittenVar.of_literal("x")), "x")
       ),
       test_case("Parenthesized Expression", `Quick, () =>
         exp_check(parens(int(0)), "(0)")
@@ -42,9 +42,9 @@ let tests =
       test_case("Let Expression", `Quick, () =>
         exp_check(
           let_(
-            Pat.var(Language.Var.of_literal("x")),
+            Pat.var(Language.WrittenVar.of_literal("x")),
             int(1),
-            var(Language.Var.of_literal("x")),
+            var(Language.WrittenVar.of_literal("x")),
           ),
           "let x = 1 in x",
         )
@@ -53,8 +53,8 @@ let tests =
         exp_check(
           ap(
             Forward,
-            var(Language.Var.of_literal("f")),
-            var(Language.Var.of_literal("x")),
+            var(Language.WrittenVar.of_literal("f")),
+            var(Language.WrittenVar.of_literal("x")),
           ),
           "f(x)",
         )
@@ -62,10 +62,10 @@ let tests =
       test_case("Named Function Definition", `Quick, () =>
         exp_check(
           let_(
-            Pat.var(Language.Var.of_literal("f")),
+            Pat.var(Language.WrittenVar.of_literal("f")),
             fun_(
-              Pat.var(Language.Var.of_literal("x")),
-              var(Language.Var.of_literal("x")),
+              Pat.var(Language.WrittenVar.of_literal("x")),
+              var(Language.WrittenVar.of_literal("x")),
               (),
               (),
             ), // It seems as though the function naming happens during elaboration and not during parsing
@@ -79,7 +79,7 @@ let tests =
           let_(
             Pat.empty_hole(),
             fun_(
-              Pat.var(Language.Var.of_literal("x")),
+              Pat.var(Language.WrittenVar.of_literal("x")),
               empty_hole(),
               (),
               (),
@@ -144,7 +144,7 @@ let tests =
         exp_check(
           let_(
             Pat.asc(
-              Pat.var(Language.Var.of_literal("x")),
+              Pat.var(Language.WrittenVar.of_literal("x")),
               Typ.(
                 parens(
                   prod_entries([
@@ -154,7 +154,7 @@ let tests =
               ),
             ),
             parens(string("a")),
-            var(Language.Var.of_literal("x")),
+            var(Language.WrittenVar.of_literal("x")),
           ),
           "let x : (l=String) = (\"a\") in x",
         )
@@ -162,7 +162,7 @@ let tests =
       test_case("Assigning labeled tuple to variable", `Quick, () =>
         exp_check(
           let_(
-            Pat.var(Language.Var.of_literal("x")),
+            Pat.var(Language.WrittenVar.of_literal("x")),
             parens(
               tuple_entries([
                 labeled(Language.LabelName.of_literal("l"), int(32)),
@@ -171,7 +171,7 @@ let tests =
             let_(
               Pat.(
                 asc(
-                  var(Language.Var.of_literal("y")),
+                  var(Language.WrittenVar.of_literal("y")),
                   Typ.(
                     parens(
                       prod_entries([
@@ -181,8 +181,8 @@ let tests =
                   ),
                 )
               ),
-              var(Language.Var.of_literal("x")),
-              var(Language.Var.of_literal("y")),
+              var(Language.WrittenVar.of_literal("x")),
+              var(Language.WrittenVar.of_literal("y")),
             ),
           ),
           "let x = (l=32) in
@@ -205,7 +205,7 @@ let tests =
           let_(
             Pat.(
               asc(
-                var(Language.Var.of_literal("x")),
+                var(Language.WrittenVar.of_literal("x")),
                 Typ.(
                   parens(
                     prod_entries([
@@ -222,7 +222,7 @@ let tests =
                 labeled(Language.LabelName.of_literal("l2"), string("")),
               ]),
             ),
-            var(Language.Var.of_literal("x")),
+            var(Language.WrittenVar.of_literal("x")),
           ),
           {|let x : (l=Int, l2=String) = (l=32, l2="") in x|},
         )
@@ -297,7 +297,7 @@ let tests =
             tuple([]),
             ap(
               Forward,
-              var(Language.Var.of_literal("from_lvs")),
+              var(Language.WrittenVar.of_literal("from_lvs")),
               list_lit([]),
             ),
           ),
@@ -349,7 +349,7 @@ let tests =
         exp_check(
           ap(
             Forward,
-            var(Language.Var.of_literal("group_by_label")),
+            var(Language.WrittenVar.of_literal("group_by_label")),
             tuple([
               label_lit(Language.LabelName.of_literal("l")),
               list_lit([]),
@@ -426,12 +426,12 @@ let tests =
               tuple_entries([
                 labeled'(
                   Label.explicit_nonlabel(),
-                  var(Language.Var.of_literal("x")),
+                  var(Language.WrittenVar.of_literal("x")),
                 ),
               ])
             ),
             tuple_entries([labeled'(Label.explicit_nonlabel(), int(1))]),
-            var(Language.Var.of_literal("x")),
+            var(Language.WrittenVar.of_literal("x")),
           ),
           {|let (_=x) = (_=1) in x|},
         )
@@ -443,7 +443,10 @@ let tests =
       test_case("Module with single let binding", `Quick, () =>
         exp_check(
           module_([
-            Mod.mod_let(Pat.var(Language.Var.of_literal("x")), int(1)),
+            Mod.mod_let(
+              Pat.var(Language.WrittenVar.of_literal("x")),
+              int(1),
+            ),
           ]),
           {|{ let x = 1 }|},
         )
@@ -451,8 +454,14 @@ let tests =
       test_case("Module with multiple bindings", `Quick, () =>
         exp_check(
           module_([
-            Mod.mod_let(Pat.var(Language.Var.of_literal("x")), int(1)),
-            Mod.mod_let(Pat.var(Language.Var.of_literal("y")), int(2)),
+            Mod.mod_let(
+              Pat.var(Language.WrittenVar.of_literal("x")),
+              int(1),
+            ),
+            Mod.mod_let(
+              Pat.var(Language.WrittenVar.of_literal("y")),
+              int(2),
+            ),
           ]),
           {|{ let x = 1; let y = 2 }|},
         )
@@ -464,7 +473,10 @@ let tests =
               TPat.var(Language.TypVar.of_literal("T")),
               Typ.int(),
             ),
-            Mod.mod_let(Pat.var(Language.Var.of_literal("x")), int(1)),
+            Mod.mod_let(
+              Pat.var(Language.WrittenVar.of_literal("x")),
+              int(1),
+            ),
           ]),
           {|{ type T = Int; let x = 1 }|},
         )
@@ -473,7 +485,10 @@ let tests =
         exp_check(
           dot(
             module_([
-              Mod.mod_let(Pat.var(Language.Var.of_literal("x")), int(1)),
+              Mod.mod_let(
+                Pat.var(Language.WrittenVar.of_literal("x")),
+                int(1),
+              ),
             ]),
             Label.label(Language.LabelName.of_literal("x")),
           ),
@@ -484,9 +499,12 @@ let tests =
         exp_check(
           module_([
             Mod.mod_let(
-              Pat.var(Language.Var.of_literal("m")),
+              Pat.var(Language.WrittenVar.of_literal("m")),
               module_([
-                Mod.mod_let(Pat.var(Language.Var.of_literal("y")), int(1)),
+                Mod.mod_let(
+                  Pat.var(Language.WrittenVar.of_literal("y")),
+                  int(1),
+                ),
               ]),
             ),
           ]),
@@ -501,7 +519,10 @@ let tests =
           module_exp(
             MPat.var(Language.Var.of_literal("M")),
             module_([
-              Mod.mod_let(Pat.var(Language.Var.of_literal("x")), int(1)),
+              Mod.mod_let(
+                Pat.var(Language.WrittenVar.of_literal("x")),
+                int(1),
+              ),
             ]),
             dot(
               constructor(Language.Constructor.of_literal("M"), ()),
@@ -516,10 +537,13 @@ let tests =
           module_exp(
             MPat.var(Language.Var.of_literal("m")),
             module_([
-              Mod.mod_let(Pat.var(Language.Var.of_literal("x")), int(1)),
+              Mod.mod_let(
+                Pat.var(Language.WrittenVar.of_literal("x")),
+                int(1),
+              ),
             ]),
             dot(
-              var(Language.Var.of_literal("m")),
+              var(Language.WrittenVar.of_literal("m")),
               Label.label(Language.LabelName.of_literal("x")),
             ),
           ),

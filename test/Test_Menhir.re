@@ -317,8 +317,8 @@ let tests =
       full_parser_test(
         "Fun",
         fun_(
-          Pat.var(Var.of_literal("x")),
-          var(Var.of_literal("x")),
+          Pat.var(WrittenVar.of_literal("x")),
+          var(WrittenVar.of_literal("x")),
           (),
           (),
         ),
@@ -374,8 +374,12 @@ let tests =
       ),
       full_parser_test("Bool Literal", bool(true), "true"),
       full_parser_test("Empty Hole", empty_hole(), "?"),
-      full_parser_test("Var", var(Var.of_literal("x")), "x"),
-      full_parser_test("Parens", parens(var(Var.of_literal("y"))), "(y)"),
+      full_parser_test("Var", var(WrittenVar.of_literal("x")), "x"),
+      full_parser_test(
+        "Parens",
+        parens(var(WrittenVar.of_literal("y"))),
+        "(y)",
+      ),
       full_parser_test(
         "bin_op",
         bin_op(Int(Plus), int(4), int(5)),
@@ -384,18 +388,18 @@ let tests =
       full_parser_test(
         "Let",
         let_(
-          Fresh.Pat.var(Var.of_literal("x")),
+          Fresh.Pat.var(WrittenVar.of_literal("x")),
           int(5),
-          var(Var.of_literal("x")),
+          var(WrittenVar.of_literal("x")),
         ),
         "let x = 5 in x",
       ),
       full_parser_test(
         "Let with an accented name",
         let_(
-          Fresh.Pat.var(Var.of_literal("caf\xc3\xa9")),
+          Fresh.Pat.var(WrittenVar.of_literal("caf\xc3\xa9")),
           int(5),
-          var(Var.of_literal("caf\xc3\xa9")),
+          var(WrittenVar.of_literal("caf\xc3\xa9")),
         ),
         "let caf\xc3\xa9 = 5 in caf\xc3\xa9",
       ),
@@ -403,25 +407,29 @@ let tests =
         "Let with a CJK name",
         let_(
           Fresh.Pat.var(
-            Var.of_literal("\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e"),
+            WrittenVar.of_literal("\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e"),
           ),
           int(5),
-          var(Var.of_literal("\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e")),
+          var(WrittenVar.of_literal("\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e")),
         ),
         "let \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e = 5 in \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e",
       ),
       full_parser_test(
         "Emoji-led name is a variable",
         let_(
-          Fresh.Pat.var(Var.of_literal("\xf0\x9f\x98\x80x")),
+          Fresh.Pat.var(WrittenVar.of_literal("\xf0\x9f\x98\x80x")),
           int(5),
-          var(Var.of_literal("\xf0\x9f\x98\x80x")),
+          var(WrittenVar.of_literal("\xf0\x9f\x98\x80x")),
         ),
         "let \xf0\x9f\x98\x80x = 5 in \xf0\x9f\x98\x80x",
       ),
       full_parser_test(
         "Operator adjacent to a Unicode name",
-        bin_op(Int(Plus), var(Var.of_literal("caf\xc3\xa9")), int(1)),
+        bin_op(
+          Int(Plus),
+          var(WrittenVar.of_literal("caf\xc3\xa9")),
+          int(1),
+        ),
         "caf\xc3\xa9 + 1",
       ),
       menhir_only_test(
@@ -462,7 +470,7 @@ let tests =
       ),
       full_parser_test(
         "Deferred Ap",
-        deferred_ap(var(Var.of_literal("x")), [deferral()]),
+        deferred_ap(var(WrittenVar.of_literal("x")), [deferral()]),
         "x(_)",
       ),
       full_parser_test("Cons", cons(int(1), list_lit([])), "1 :: []"),
@@ -501,11 +509,11 @@ let tests =
         "Type Variable",
         let_(
           Pat.asc(
-            Pat.var(Var.of_literal("x")),
+            Pat.var(WrittenVar.of_literal("x")),
             Typ.var(TypVar.of_literal("T")),
           ),
           empty_hole(),
-          var(Var.of_literal("x")),
+          var(WrittenVar.of_literal("x")),
         ),
         "let x : T = ? in x",
       ),
@@ -586,17 +594,17 @@ let tests =
       full_parser_test(
         "Let binding with type ascription",
         let_(
-          Pat.asc(Pat.var(Var.of_literal("x")), Typ.int()),
+          Pat.asc(Pat.var(WrittenVar.of_literal("x")), Typ.int()),
           int(5),
-          var(Var.of_literal("x")),
+          var(WrittenVar.of_literal("x")),
         ),
         "let (x: Int) = 5 in x",
       ),
       menhir_only_test(
         "named_function",
         fun_(
-          Pat.var(Var.of_literal("x")),
-          bin_op(Int(Plus), var(Var.of_literal("x")), int(5)),
+          Pat.var(WrittenVar.of_literal("x")),
+          bin_op(Int(Plus), var(WrittenVar.of_literal("x")), int(5)),
           (),
           (),
         ),
@@ -606,7 +614,7 @@ let tests =
         "basic sum type",
         let_(
           Pat.asc(
-            Pat.var(Var.of_literal("x")),
+            Pat.var(WrittenVar.of_literal("x")),
             Typ.sum([
               Variant(
                 Constructor.of_literal("A"),
@@ -630,7 +638,7 @@ let tests =
             constructor(Constructor.of_literal("C"), ()),
             int(7),
           ),
-          var(Var.of_literal("x")),
+          var(WrittenVar.of_literal("x")),
         ),
         "let x : +A +B +C(Int) = C(7) in x",
       ),
@@ -652,7 +660,7 @@ let tests =
         "Type Hole in arrow ascription",
         fun_(
           Pat.asc(
-            Pat.var(Var.of_literal("b")),
+            Pat.var(WrittenVar.of_literal("b")),
             Typ.(
               parens(
                 arrow(
@@ -670,7 +678,11 @@ let tests =
       ),
       full_parser_test(
         "multiargument function",
-        ap(Forward, var(Var.of_literal("f")), tuple([int(1), int(2)])),
+        ap(
+          Forward,
+          var(WrittenVar.of_literal("f")),
+          tuple([int(1), int(2)]),
+        ),
         "f(1, 2)",
       ),
       menhir_maketerm_equivalent_test(
@@ -1100,7 +1112,7 @@ let ex5 = list_of_mylist(x) in
           let_(
             Fresh.Pat.(
               asc(
-                var(Var.of_literal("x")),
+                var(WrittenVar.of_literal("x")),
                 Fresh.Typ.(
                   parens(
                     prod_entries([
@@ -1111,7 +1123,7 @@ let ex5 = list_of_mylist(x) in
               )
             ),
             int(1),
-            var(Var.of_literal("x")),
+            var(WrittenVar.of_literal("x")),
           )
         ),
         {|let x : (a=Int) = 1 in x|},
@@ -1121,7 +1133,7 @@ let ex5 = list_of_mylist(x) in
         "Capitalized name in dot RHS",
         Fresh.Exp.(
           dot(
-            var(Var.of_literal("m")),
+            var(WrittenVar.of_literal("m")),
             Label.label(LabelName.of_literal("X")),
           )
         ),

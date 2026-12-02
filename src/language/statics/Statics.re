@@ -719,15 +719,23 @@ and uexp_to_info_map =
         )
       };
     | Var(name) =>
-      let co_ctx = CoCtx.singleton(name, IdTagged.rep_id(uexp), ana);
+      let co_ctx =
+        CoCtx.singleton(
+          WrittenVar.to_var(name),
+          IdTagged.rep_id(uexp),
+          ana,
+        );
 
       let (syn_v, marks_v) =
-        switch (Ctx.lookup_var(ctx, name)) {
-        | None => (SynTy.unknown_internal(), [Mark.Free(name)])
+        switch (Ctx.lookup_var(ctx, WrittenVar.to_var(name))) {
+        | None => (
+            SynTy.unknown_internal(),
+            [Mark.Free(WrittenVar.to_var(name))],
+          )
         | Some(var) => (var.typ, [])
         };
       add(
-        ~elab_term=Var(name) |> rewrap,
+        ~elab_term=Var(WrittenVar.to_var(name)) |> rewrap,
         ~elab_syn_ty=syn_v,
         ~marks=marks_v,
         ~co_ctx,
@@ -1345,7 +1353,7 @@ and uexp_to_info_map =
         let custom_statics =
           switch (Exp.strip_wrappers(fn).term) {
           | Var(v) =>
-            Ctx.lookup_var(ctx, v)
+            Ctx.lookup_var(ctx, WrittenVar.to_var(v))
             |> Option.bind(_, ~f=(e: Ctx.var_entry) => e.custom_statics)
           | _ => None
           };
@@ -1451,7 +1459,7 @@ and uexp_to_info_map =
       let custom_statics =
         switch (Exp.strip_wrappers(fn).term) {
         | Var(v) =>
-          Ctx.lookup_var(ctx, v)
+          Ctx.lookup_var(ctx, WrittenVar.to_var(v))
           |> Option.bind(_, ~f=(e: Ctx.var_entry) => e.custom_statics)
         | _ => None
         };
@@ -1862,14 +1870,18 @@ and uexp_to_info_map =
           let def_elab =
             LabeledTupleHelpers.align_exp_if_needed(ctx, p_syn.ty, def_elab)
             |> Elab.Exp.add_name(
-                 Option.map(Pat.get_var(p), ~f=x => FnName.Named(x)),
+                 Option.map(Pat.get_var(p), ~f=x =>
+                   FnName.Named(WrittenVar.to_var(x))
+                 ),
                );
           (Let(p_elab, def_elab, body_elab) |> rewrap, m);
         } else {
           let def_elab =
             LabeledTupleHelpers.align_exp_if_needed(ctx, p_syn.ty, def_elab)
             |> Elab.Exp.add_name(
-                 Option.map(Pat.get_var(p), ~f=x => FnName.Recursive(x)),
+                 Option.map(Pat.get_var(p), ~f=x =>
+                   FnName.Recursive(WrittenVar.to_var(x))
+                 ),
                );
           /* Give the fixpoint the function's surface id (which IS in
            * info_map, so it gets a cache entry), and give the inner Fun a
@@ -2552,7 +2564,8 @@ and upat_to_info_map =
       warnings
       @ (
         switch (user_term.term) {
-        | Var(name) when warn_unused => Warning.var_is_unused(co_ctx, name)
+        | Var(name) when warn_unused =>
+          Warning.var_is_unused(co_ctx, WrittenVar.to_var(name))
         | _ => []
         }
       );
@@ -2879,25 +2892,28 @@ and upat_to_info_map =
       let ctx_typ = fixed_typ(ctx, ana, Unknown(Internal) |> Ty.temp);
       let entry =
         Ctx.VarEntry({
-          name,
+          name: WrittenVar.to_var(name),
           id: IdTagged.rep_id(upat),
           typ: ctx_typ,
           custom_statics: None,
         });
 
-      List.exists(~f=l => Var.equal(name, l), duplicate_bindings)
+      List.exists(
+        ~f=l => Var.equal(WrittenVar.to_var(name), l),
+        duplicate_bindings,
+      )
         ? {
           add(
-            ~elab_term=Var(name) |> rewrap,
+            ~elab_term=Var(WrittenVar.to_var(name)) |> rewrap,
             ~elab_syn_ty=unknown,
-            ~marks=[Mark.DuplicateVar(Var.to_string(name), unknown)],
+            ~marks=[Mark.DuplicateVar(WrittenVar.to_string(name), unknown)],
             ~ctx=Ctx.extend(ctx, entry),
             ~constraint_=Coverage.Constraint.Truth,
             m,
           );
         }
         : add(
-            ~elab_term=Var(name) |> rewrap,
+            ~elab_term=Var(WrittenVar.to_var(name)) |> rewrap,
             ~elab_syn_ty=unknown,
             ~marks=[],
             ~ctx=Ctx.extend(ctx, entry),
@@ -3166,7 +3182,9 @@ and upat_to_info_map =
            (destructure) if the pattern is a Var whose name matches the label.
            Otherwise, the pattern should have the full tuple type. */
         switch (Pat.strip_wrappers(upat).term) {
-        | Var(name) when LabelName.equal(LabelName.of_var(name), l1) =>
+        | Var(name)
+            when
+              LabelName.equal(LabelName.of_var(WrittenVar.to_var(name)), l1) =>
           /* Pattern name matches label - this is destructuring */
           elaborate_singleton_tuple(upat, ana_ty, l1, m)
         | _ =>

@@ -197,10 +197,13 @@ module Operators = {
 let rec mpat_of_pat =
         (p: IndicatedG.pat): Language.Grammar.Syntax.mpat_t(bool) => {
   switch (p.term) {
-  | Var(name) =>
-    switch (Language.Var.of_string(Language.Var.to_string(name))) {
+  | Var(name) => IndicatedG.MPat.var(Language.WrittenVar.to_var(name))
+  /* A capitalized name is no written variable, so a pattern keeps it as
+     text; a module's name is one */
+  | Invalid(s) =>
+    switch (Language.Var.of_string(s)) {
     | Some(x) => IndicatedG.MPat.var(x)
-    | None => IndicatedG.MPat.invalid(Language.Var.to_string(name))
+    | None => IndicatedG.MPat.invalid(s)
     }
   | Asc(inner, typ) => IndicatedG.MPat.asc(mpat_of_pat(inner), typ)
   | Parens(inner) => mpat_of_pat(inner)
@@ -221,7 +224,10 @@ module rec Exp: {
     | InvalidExp(s) => invalid(s)
     | Atom(c) => atom(c)
     | Var(x) =>
-      switch (Language.MetaVar.of_string(x), Language.Var.of_string(x)) {
+      switch (
+        Language.MetaVar.of_string(x),
+        Language.WrittenVar.of_string(x),
+      ) {
       | (Some(m), _) => meta_var(m)
       | (None, Some(x)) => var(x)
       | (None, None) => invalid(x)
@@ -279,7 +285,7 @@ module rec Exp: {
     /* Evaluation's forms are written as what writes them: a builtin as the
        variable naming it; a function's name is an elaborated term's */
     | BuiltinFun(s) =>
-      switch (Language.Var.of_string(s)) {
+      switch (Language.WrittenVar.of_string(s)) {
       | Some(x) => var(x)
       | None => invalid(s)
       }
@@ -401,7 +407,7 @@ module rec Exp: {
     switch (exp.term) {
     | Invalid(_) => InvalidExp("Invalid")
     | Atom(c) => Atom(c)
-    | Var(x) => Var(Language.Var.to_string(x))
+    | Var(x) => Var(Language.WrittenVar.to_string(x))
     | LivelitName(s) => LivelitName("^" ++ Language.LivelitName.to_string(s))
     | MetaVar(m) => Var(Language.MetaVar.to_string(m))
     | Deferral => Deferral
@@ -716,7 +722,7 @@ and Pat: {
     | AtomPat(c) => atom(c)
     | AscPat(p, t) => asc(of_menhir_ast(p), Typ.of_menhir_ast(t))
     | VarPat(x) =>
-      switch (Language.Var.of_string(x)) {
+      switch (Language.WrittenVar.of_string(x)) {
       | Some(x) => var(x)
       | None => invalid(x)
       }
@@ -776,7 +782,7 @@ and Pat: {
     switch (pat.term) {
     | Invalid(_) => InvalidPat("Invalid")
     | Atom(c) => AtomPat(c)
-    | Var(x) => VarPat(Language.Var.to_string(x))
+    | Var(x) => VarPat(Language.WrittenVar.to_string(x))
     | Constructor(x, ()) =>
       ConstructorPat(Language.Constructor.to_string(x), None)
     | Tuple(l) => TuplePat(List.map(~f=entry_of_core, l))

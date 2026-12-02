@@ -31,7 +31,12 @@ absurd(diverge())
         FIError.(
           Exp.(
             let_(
-              Pat.(asc(var(Language.Var.of_literal("v")), Typ.(sum([])))),
+              Pat.(
+                asc(
+                  var(Language.WrittenVar.of_literal("v")),
+                  Typ.(sum([])),
+                )
+              ),
               int(
                 ~ann=
                   Some(
@@ -47,7 +52,7 @@ absurd(diverge())
                   ),
                 1,
               ),
-              var(Language.Var.of_literal("v")),
+              var(Language.WrittenVar.of_literal("v")),
             )
           )
         ),

@@ -424,7 +424,7 @@ let tests = (
               let_(
                 FIError.Pat.(
                   asc(
-                    var(Var.of_literal("a")),
+                    var(WrittenVar.of_literal("a")),
                     FIError.Typ.var(TypVar.of_literal("T")),
                   )
                 ),
@@ -435,7 +435,7 @@ let tests = (
                 let_(
                   FIError.Pat.(
                     asc(
-                      var(Var.of_literal("b")),
+                      var(WrittenVar.of_literal("b")),
                       FIError.Typ.var(TypVar.of_literal("T")),
                     )
                   ),
@@ -450,7 +450,7 @@ let tests = (
                   let_(
                     FIError.Pat.(
                       asc(
-                        var(Var.of_literal("c")),
+                        var(WrittenVar.of_literal("c")),
                         FIError.Typ.var(TypVar.of_literal("T")),
                       )
                     ),
@@ -462,18 +462,21 @@ let tests = (
                         ),
                       FIError.Pat.(
                         parens(
-                          asc(var(Var.of_literal("x")), FIError.Typ.int()),
+                          asc(
+                            var(WrittenVar.of_literal("x")),
+                            FIError.Typ.int(),
+                          ),
                         )
                       ),
-                      var(Var.of_literal("x")),
+                      var(WrittenVar.of_literal("x")),
                       (),
                       (),
                     ),
                     parens(
                       tuple([
-                        var(Var.of_literal("a")),
-                        var(Var.of_literal("b")),
-                        var(Var.of_literal("c")),
+                        var(WrittenVar.of_literal("a")),
+                        var(WrittenVar.of_literal("b")),
+                        var(WrittenVar.of_literal("c")),
                       ]),
                     ),
                   ),
@@ -510,7 +513,7 @@ let tests = (
                 FIError.Pat.(
                   parens(
                     asc(
-                      var(Var.of_literal("x")),
+                      var(WrittenVar.of_literal("x")),
                       FIError.Typ.var(TypVar.of_literal("T")),
                     ),
                   )
@@ -519,7 +522,7 @@ let tests = (
                   tuple([
                     parens(
                       asc(
-                        var(Var.of_literal("x")),
+                        var(WrittenVar.of_literal("x")),
                         FIError.Typ.var(TypVar.of_literal("T")),
                       ),
                     ),
@@ -775,7 +778,7 @@ let tests = (
               FIError.Pat.(
                 parens(
                   asc(
-                    var(Var.of_literal("y")),
+                    var(WrittenVar.of_literal("y")),
                     FIError.Typ.(
                       rec_(
                         ~ann=
@@ -798,7 +801,7 @@ let tests = (
                         computed(FTemp.Typ.int()),
                         computed(loop),
                       ),
-                    Var.of_literal("y"),
+                    WrittenVar.of_literal("y"),
                   ),
                   FIError.Typ.int(),
                 ),
@@ -830,7 +833,7 @@ let tests = (
               FIError.Pat.(
                 parens(
                   asc(
-                    var(Var.of_literal("y")),
+                    var(WrittenVar.of_literal("y")),
                     FIError.Typ.(
                       rec_(
                         ~ann=
@@ -853,7 +856,7 @@ let tests = (
                         computed(FTemp.Typ.int()),
                         computed(loop),
                       ),
-                    Var.of_literal("y"),
+                    WrittenVar.of_literal("y"),
                   ),
                   FIError.Typ.int(),
                 ),
@@ -888,7 +891,7 @@ let tests = (
               FIError.Pat.(
                 parens(
                   asc(
-                    var(Var.of_literal("f")),
+                    var(WrittenVar.of_literal("f")),
                     FIError.Typ.(
                       rec_(
                         ~ann=
@@ -905,7 +908,7 @@ let tests = (
                   ),
                 )
               ),
-              var(Var.of_literal("f")),
+              var(WrittenVar.of_literal("f")),
               (),
               (),
             )
@@ -936,7 +939,7 @@ let tests = (
               FIError.Pat.(
                 parens(
                   asc(
-                    var(Var.of_literal("f")),
+                    var(WrittenVar.of_literal("f")),
                     FIError.Typ.(
                       rec_(
                         FIError.TPat.var(TypVar.of_literal("x")),
@@ -953,7 +956,7 @@ let tests = (
                   ),
                 )
               ),
-              var(Var.of_literal("f")),
+              var(WrittenVar.of_literal("f")),
               (),
               (),
             )
@@ -984,7 +987,7 @@ let tests = (
               FIError.Pat.(
                 parens(
                   asc(
-                    var(Var.of_literal("f")),
+                    var(WrittenVar.of_literal("f")),
                     FIError.Typ.(
                       rec_(
                         FIError.TPat.var(TypVar.of_literal("x")),
@@ -1001,7 +1004,7 @@ let tests = (
                   ),
                 )
               ),
-              var(Var.of_literal("f")),
+              var(WrittenVar.of_literal("f")),
               (),
               (),
             )

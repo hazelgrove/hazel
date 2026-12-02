@@ -85,7 +85,7 @@ let tests = (
                   ),
                 ]),
               ),
-            var(Language.Var.of_literal("string_sub")),
+            var(Language.WrittenVar.of_literal("string_sub")),
             [deferral(), deferral(), int(2), int(3)],
           )
         ),
@@ -141,8 +141,8 @@ let tests = (
             Reverse,
             parens(
               fun_(
-                FIError.Pat.var(Language.Var.of_literal("x")),
-                var(Language.Var.of_literal("x")),
+                FIError.Pat.var(Language.WrittenVar.of_literal("x")),
+                var(Language.WrittenVar.of_literal("x")),
                 (),
                 (),
               ),

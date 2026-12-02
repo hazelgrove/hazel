@@ -378,7 +378,7 @@ let projector_kind_of = (info: t): option(ProjectorKind.t) =>
 let get_binding_site = (info: t): option(Id.t) => {
   switch (info) {
   | InfoExp({user_term: {term: Var(name), _}, ctx, _}) =>
-    let* entry = Ctx.lookup_var(ctx, name);
+    let* entry = Ctx.lookup_var(ctx, WrittenVar.to_var(name));
     Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
   | InfoExp({user_term: {term: Constructor(name, _), _}, ctx, _})
   | InfoPat({user_term: {term: Constructor(name, _), _}, ctx, _}) =>

@@ -939,14 +939,14 @@ let can_step_into = (statics: Language.Statics.Info.t, sample: Sample.t): bool =
     Environment.lookup(Builtins.env_init, name) != None;
   let static_ok =
     switch (fn_var_name) {
-    | Some(name) => !is_builtin(name)
+    | Some(name) => !is_builtin(Language.WrittenVar.to_var(name))
     | None => false
     };
   /* Suppress the dynamic offer for direct builtin call sites: their fn_def_id
      points to library code with nowhere to step. */
   let static_fn_is_builtin =
     switch (fn_var_name) {
-    | Some(name) => is_builtin(name)
+    | Some(name) => is_builtin(Language.WrittenVar.to_var(name))
     | None => false
     };
   let dynamic_ok =
@@ -1078,7 +1078,7 @@ let get_fn_name_from_statics =
   switch (statics) {
   | InfoExp({user_term: {term: Ap(_, fn_exp, _), _}, _}) =>
     switch (fn_exp.term) {
-    | Var(name) => Some(Var.to_string(name))
+    | Var(name) => Some(Language.WrittenVar.to_string(name))
     | Constructor(name, _) => Some(Constructor.to_string(name))
     | Fun(_) => Some({js|λ|js})
     | BuiltinFun(builtin) => Nothing.unreachable_code(builtin)
@@ -1091,14 +1091,14 @@ let get_arg_var_info =
     (statics: Language.Statics.Info.t): list(option(string)) => {
   let rec extract_var = (e: SyntaxTerm.Exp.t): option(string) =>
     switch (e.term) {
-    | Var(name) => Some(Var.to_string(name))
+    | Var(name) => Some(Language.WrittenVar.to_string(name))
     | Parens(inner) => extract_var(inner)
     | _ => None
     };
   switch (statics) {
   | InfoExp({user_term: {term: Ap(_, _, arg), _}, _}) =>
     switch (Language.ApArg.exp(arg).term) {
-    | Var(name) => [Some(Var.to_string(name))]
+    | Var(name) => [Some(Language.WrittenVar.to_string(name))]
     | Parens(inner) => [extract_var(inner)]
     | Tuple(elements) =>
       List.map(

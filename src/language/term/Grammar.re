@@ -99,7 +99,7 @@ module Make = (S: Stage.S) => {
     | LabelLit(LabelName.t)
     | Dot(exp_t('a), label_t('a))
     | LivelitName(LivelitName.t)
-    | Var(Var.t)
+    | Var(S.var)
     | Let(pat_t('a), exp_t('a), exp_t('a))
     | Theorem(pat_t('a), exp_t('a), exp_t('a))
     | ProofObject(exp_t('a))
@@ -156,7 +156,7 @@ module Make = (S: Stage.S) => {
         [@children.opaque] S.ctr_ty('a, typ_t('a), exp_t('a)),
       ) // see comment on constructor expressions
     | Cons(pat_t('a), pat_t('a))
-    | Var(Var.t)
+    | Var(S.var)
     | Tuple(list(tuple_entry('a, pat_t('a))))
     | Label(LabelName.t)
     | Parens(pat_t('a))

@@ -38,7 +38,7 @@ let rec find_in_let =
   | (_, Projector(_, ue)) => find_in_let(name, upat, ue, l)
   | (Asc(up, _), _) => find_in_let(name, up, def, l)
   | (Var(x), Fun(_)) =>
-    String.equal(Var.to_string(x), name) ? [def, ...l] : l
+    String.equal(Language.WrittenVar.to_string(x), name) ? [def, ...l] : l
   | (Tuple(pl), Tuple(ul)) =>
     if (List.length(pl) != List.length(ul)) {
       l;
@@ -152,7 +152,7 @@ let rec find_fn = (name: string, uexp: Exp.t, l: list(Exp.t)): list(Exp.t) => {
  */
 let rec var_mention_upat = (name: string, upat: Pat.t): bool => {
   switch (upat.term) {
-  | Var(x) => String.equal(Var.to_string(x), name)
+  | Var(x) => String.equal(Language.WrittenVar.to_string(x), name)
   | EmptyHole
   | Wild
   | Invalid(_)
@@ -191,7 +191,7 @@ let rec var_mention_mpat = (name: string, mp: MPat.t): bool => {
  */
 let rec var_mention = (name: string, uexp: Exp.t): bool => {
   switch (uexp.term) {
-  | Var(x) => String.equal(Var.to_string(x), name)
+  | Var(x) => String.equal(Language.WrittenVar.to_string(x), name)
   | EmptyHole
   | Invalid(_)
   | MultiHole(_)
@@ -349,7 +349,8 @@ let rec var_applied = (name: string, uexp: Exp.t): bool => {
   | Filter(_, u) => var_applied(name, u)
   | TypAp(u, _) =>
     switch (u.term) {
-    | Var(x) => String.equal(Var.to_string(x), name) ? true : false
+    | Var(x) =>
+      String.equal(Language.WrittenVar.to_string(x), name) ? true : false
     | _ => var_applied(name, u)
     }
   | DynamicErrorHole(_) => false
@@ -361,13 +362,14 @@ let rec var_applied = (name: string, uexp: Exp.t): bool => {
     let u2 = ApArg.exp(arg);
     switch (u1.term) {
     | Var(x) =>
-      String.equal(Var.to_string(x), name) ? true : var_applied(name, u2)
+      String.equal(Language.WrittenVar.to_string(x), name)
+        ? true : var_applied(name, u2)
     | _ => var_applied(name, u1) || var_applied(name, u2)
     };
   | DeferredAp(u1, us) =>
     switch (u1.term) {
     | Var(x) =>
-      String.equal(Var.to_string(x), name)
+      String.equal(Language.WrittenVar.to_string(x), name)
         ? true
         : List.exists(~f=u => var_applied(name, TupleEntry.value(u)), us)
     | _ => List.exists(~f=u => var_applied(name, TupleEntry.value(u)), us)

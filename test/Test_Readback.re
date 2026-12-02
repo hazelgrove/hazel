@@ -60,7 +60,7 @@ let rules = [
   reads_back(
     "a builtin is the variable naming it",
     F.Exp.builtin_fun("string_length"),
-    W.Exp.var(Var.of_literal("string_length")),
+    W.Exp.var(WrittenVar.of_literal("string_length")),
   ),
   reads_back(
     "a capitalized variable is a constructor",
@@ -91,8 +91,8 @@ let rules = [
       None,
     ),
     W.Exp.fun_(
-      W.Pat.asc(W.Pat.var(Var.of_literal("x")), W.Typ.int()),
-      W.Exp.var(Var.of_literal("x")),
+      W.Pat.asc(W.Pat.var(WrittenVar.of_literal("x")), W.Typ.int()),
+      W.Exp.var(WrittenVar.of_literal("x")),
       (),
       (),
     ),

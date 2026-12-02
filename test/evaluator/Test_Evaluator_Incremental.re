@@ -276,7 +276,7 @@ let replace_first_u_plus_one = (exp: W.t): W.t => {
         switch (lhs.term, rhs.term) {
         | (Var(u), Atom(Int(n)))
             when
-              String.equal(Var.to_string(u), "u")
+              String.equal(Language.WrittenVar.to_string(u), "u")
               && String.equal(Bigint.to_string(n), "1") =>
           changed := true;
           lhs;
@@ -1508,7 +1508,7 @@ let test_outer_edit_does_not_dirty_inner_shadowed_use = () => {
     let found = ref(None);
     let f_exp = (continue, e: W.t): W.t => {
       switch (e.term) {
-      | Var(x) when String.equal(Var.to_string(x), "x") =>
+      | Var(x) when String.equal(Language.WrittenVar.to_string(x), "x") =>
         found := Some(IdTagged.rep_id(e))
       | _ => ()
       };
@@ -1595,7 +1595,7 @@ let test_let_rhs_becomes_hole_invalidates_body = () => {
         switch (lhs.term, rhs.term) {
         | (Var(x), Atom(Int(n)))
             when
-              String.equal(Var.to_string(x), "x")
+              String.equal(Language.WrittenVar.to_string(x), "x")
               && String.equal(Bigint.to_string(n), "1") =>
           found := Some(IdTagged.rep_id(e))
         | _ => ()

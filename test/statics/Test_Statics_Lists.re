@@ -34,7 +34,7 @@ let tests = (
           let a =
             var(
               ~ann=Some(Marks([Free(Language.Var.of_literal("a"))])),
-              Language.Var.of_literal("a"),
+              Language.WrittenVar.of_literal("a"),
             );
           list_concat(a, a)
         ),

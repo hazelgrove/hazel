@@ -83,7 +83,7 @@ let single_bound_var = (p: Pat.t): option(Var.t) =>
 
 let rec pat_for_bound_name = (name: Var.t, pat: Pat.t): Pat.t =>
   switch (pat.term) {
-  | Var(n) when Var.equal(n, name) => pat
+  | Var(n) when Var.equal(WrittenVar.to_var(n), name) => pat
   | Asc(inner, _) => pat_for_bound_name(name, inner)
   | Tuple(entries) =>
     entries
@@ -188,7 +188,7 @@ let labeled_tuple_exp = (exports: list(value_export)): Exp.t => {
   let fields =
     exports
     |> List.map(~f=({name, _}) =>
-         TupleEntry.labeled(LabelName.of_var(name), Exp.fresh(Var(name)))
+         TupleEntry.labeled(LabelName.of_var(name), Exp.reference(name))
        );
   Exp.fresh(Tuple(fields));
 };
@@ -278,7 +278,7 @@ let rec collect_type_exports =
                  collect_type_exports(~elaborate, ctx, inner_items)
                  |> type_exports_alias_type
                | Var(rhs) =>
-                 TypVar.of_string(Var.to_string(rhs))
+                 TypVar.of_string(WrittenVar.to_string(rhs))
                  |> Option.bind(~f=exports_of_name)
                | Constructor(rhs, _) =>
                  exports_of_name(TypVar.of_constructor(rhs))
@@ -310,7 +310,7 @@ let modlet_pat = (ana_labels: list((LabelName.t, Ty.t)), pat: Pat.t): Pat.t =>
   | Var(name) =>
     switch (
       List.find_map(ana_labels, ~f=((label, ty)) =>
-        String.equal(LabelName.to_string(label), Var.to_string(name))
+        String.equal(LabelName.to_string(label), WrittenVar.to_string(name))
           ? Some(ty) : None
       )
     ) {
@@ -394,7 +394,7 @@ let extend_type_exports =
     switch (Exp.strip_wrappers(def).term) {
     | Module(items) =>
       collect_type_exports(~elaborate, ctx, items) |> type_exports_alias_type
-    | Var(x) => named_module_exports(x)
+    | Var(x) => named_module_exports(WrittenVar.to_var(x))
     | Constructor(c, _)
         when Option.is_some(Ctx.lookup_var(ctx, Var.of_constructor(c))) =>
       named_module_exports(Var.of_constructor(c))

@@ -32,7 +32,12 @@ let get_fn_info =
        * Skip for built-in names: their FixF patterns create context entries
        * with fresh IDs that aren't navigable tiles in the user's zipper. */
       let body_id: option(Id.t) =
-        if (Option.is_some(Environment.lookup(Builtins.env_init, name))) {
+        if (Option.is_some(
+              Environment.lookup(
+                Builtins.env_init,
+                Language.WrittenVar.to_var(name),
+              ),
+            )) {
           None;
         } else {
           switch (Statics.Map.lookup(fn_id, info_map)) {
@@ -40,7 +45,7 @@ let get_fn_info =
           | None => None
           };
         };
-      (Some(Var.to_string(name)), body_id);
+      (Some(Language.WrittenVar.to_string(name)), body_id);
     | Constructor(name, _) =>
       let body_id =
         switch (Statics.Map.lookup(fn_id, info_map)) {

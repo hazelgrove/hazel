@@ -324,12 +324,12 @@ let tests = (
         FIError.(
           Exp.(
             let_(
-              Pat.(var(Var.of_literal("x"))),
+              Pat.(var(WrittenVar.of_literal("x"))),
               parens(tuple([int(1), int(2)])),
               let_(
                 Pat.(
                   asc(
-                    var(Var.of_literal("y")),
+                    var(WrittenVar.of_literal("y")),
                     Typ.(
                       parens(
                         prod_entries([
@@ -367,9 +367,9 @@ let tests = (
                         ])
                       ),
                     ),
-                  Var.of_literal("x"),
+                  WrittenVar.of_literal("x"),
                 ),
-                var(Var.of_literal("y")),
+                var(WrittenVar.of_literal("y")),
               ),
             )
           )
@@ -398,7 +398,7 @@ let tests = (
             let_(
               Pat.(
                 asc(
-                  var(Var.of_literal("x")),
+                  var(WrittenVar.of_literal("x")),
                   Typ.(
                     parens(
                       prod_entries([
@@ -423,7 +423,7 @@ let tests = (
                   ),
                 1,
               ),
-              var(Var.of_literal("x")),
+              var(WrittenVar.of_literal("x")),
             )
           )
         ),
@@ -706,7 +706,7 @@ let tests = (
                           ),
                         ]),
                       ),
-                    Var.of_literal("extra_label"),
+                    WrittenVar.of_literal("extra_label"),
                   ),
                   Typ.(
                     parens(
@@ -975,7 +975,7 @@ let tests = (
                                 ),
                               ]),
                             ),
-                          Var.of_literal("a"),
+                          WrittenVar.of_literal("a"),
                         ),
                       ),
                       labeled(
@@ -990,7 +990,7 @@ let tests = (
                                 ),
                               ]),
                             ),
-                          Var.of_literal("b"),
+                          WrittenVar.of_literal("b"),
                         ),
                       ),
                     ]),

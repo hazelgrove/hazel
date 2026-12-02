@@ -205,9 +205,9 @@ let replace_var =
   let f_exp =
       (continue, e: Language.SyntaxTerm.Exp.t): Language.SyntaxTerm.Exp.t =>
     switch (e.term) {
-    | Var(x) when String.equal(Language.Var.to_string(x), from) => {
+    | Var(x) when String.equal(Language.WrittenVar.to_string(x), from) => {
         ...e,
-        term: Var(Language.Var.of_literal(to_)),
+        term: Var(Language.WrittenVar.of_literal(to_)),
       }
     | _ => continue(e)
     };

@@ -78,6 +78,10 @@ module type S = {
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type closure_env('exp);
   let map_closure_env: ('a => 'b, closure_env('a)) => closure_env('b);
+  /* An expression's or pattern's variable */
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  type var;
+  let var_name: var => Var.t;
   /* An application's argument */
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type ap_arg('exp);
@@ -160,6 +164,12 @@ module Internal = {
     Format.asprintf("%a", pp_closure_env(pp_exp), env);
   let map_closure_env = Environment.map;
 
+  /* Any variable's name: elaboration binds a module as a capitalized
+     variable */
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  type var = Var.t;
+  let var_name = Fn.id;
+
   /* Any expression: an evaluated application's argument is whatever was
      substituted there */
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
@@ -215,6 +225,11 @@ module Syntax = {
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type closure_env('exp) = Absent.t;
   let map_closure_env = (_, n: Absent.t) => Nothing.unreachable_code(n);
+
+  /* Not capitalized: written, that is a constructor or a module */
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  type var = WrittenVar.t;
+  let var_name = WrittenVar.to_var;
 
   /* Not a stray `_`, which as an argument is a deferral */
   [@deriving (show({with_path: false}), sexp, yojson, eq)]

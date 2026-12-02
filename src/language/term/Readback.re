@@ -93,6 +93,12 @@ module ToSyntax =
     Grammar.Syntax,
     {
       let atom = Atom.to_syntax;
+      /* A capitalized variable binds a module: read back as one, above */
+      let var = x =>
+        switch (WrittenVar.of_var(x)) {
+        | Some(x) => x
+        | None => raise(No_syntax)
+        };
       let op_un = op =>
         switch (Operators.op_un_to_syntax(op)) {
         | Some(op) => op

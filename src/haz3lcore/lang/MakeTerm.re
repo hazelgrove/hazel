@@ -864,7 +864,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         | None => ret(hole(tm))
         }
       | (F(Tok(t)), []) when Token.is_var(t) =>
-        switch (MetaVar.of_string(t), Var.of_string(t)) {
+        switch (MetaVar.of_string(t), WrittenVar.of_string(t)) {
         | (Some(m), _) => ret(MetaVar(m))
         | (None, Some(x)) => ret(Var(x))
         | (None, None) => ret(hole(tm))
@@ -1055,8 +1055,8 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
           };
         };
         switch (arg.term) {
-        | Var(l) when Token.is_livelit(Var.to_string(l)) =>
-          switch (LivelitName.of_token(Var.to_string(l))) {
+        | Var(l) when Token.is_livelit(Language.WrittenVar.to_string(l)) =>
+          switch (LivelitName.of_token(Language.WrittenVar.to_string(l))) {
           | Some(name) => ret(LivelitName(name))
           | None => ret(hole(tm))
           }
@@ -1221,7 +1221,7 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
         | None => ret(hole(tm))
         };
       | (F(Tok(t)), []) when Token.is_var(t) =>
-        switch (Var.of_string(t)) {
+        switch (WrittenVar.of_string(t)) {
         | Some(x) => ret(Var(x))
         | None => ret(hole(tm))
         }

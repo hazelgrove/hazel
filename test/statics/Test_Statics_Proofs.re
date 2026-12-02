@@ -9,7 +9,7 @@ let binder_ty = (input, name): Ty.t => {
       (_id, info: Info.t, acc) =>
         switch (info) {
         | InfoPat({user_term: {term: Var(n), _}, ty, _})
-            when String.equal(Var.to_string(n), name) =>
+            when String.equal(Language.WrittenVar.to_string(n), name) =>
           Some(ty)
         | _ => acc
         },
