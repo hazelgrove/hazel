@@ -37,6 +37,15 @@ let names_function_test = (name, src, expected) =>
 let tests = (
   "Evaluator.Functions",
   [
+    /* An elaborated negation keeps its kind when a step re-checks it. */
+    test_case("Preservation: - undefined:Float:?_?", `Quick, () =>
+      Test_Evaluator_Oracles.one_step_preserves("- undefined:Float:?_?")
+    ),
+    test_case("Preservation: negating a case that yields a float", `Quick, () =>
+      Test_Evaluator_Oracles.one_step_preserves(
+        "- case _ | ? => 1.5| ? => proof_object x end end",
+      )
+    ),
     test_case("Function deferral", `Quick, () =>
       evaluation_test(
         "string_sub(\"hello\", 1, _)(2)",
