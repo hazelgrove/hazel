@@ -2,6 +2,18 @@ open Alcotest;
 open Language;
 open Test_Evaluator_Prelude;
 
+/* A tuple operation's result keeps the type the program declares. */
+module DeclaredTypes = {
+  open Alcotest;
+  open Test_Evaluator_Oracles;
+
+  let tests = [
+    test_case("to_lvs of an empty tuple keeps its declared type", `Quick, () =>
+      keeps_its_type("to_lvs(())")
+    ),
+  ];
+};
+
 let tests = (
   "Evaluator.BuiltinsTupleOperations",
   [
@@ -248,5 +260,6 @@ filter@<(label=String, value=Bool)>(fun a,b ->b, lvs).label|};
       },
     ),
     /* Module dot projection tests are in Test_Evaluator_Modules */
-  ],
+  ]
+  @ DeclaredTypes.tests,
 );
