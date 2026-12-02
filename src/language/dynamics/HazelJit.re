@@ -219,6 +219,9 @@ module Runtime = {
     return true;
   },
   nomatch(where) { throw new Error("hazel-jit: no pattern matched in " + where); },
+  /* a host method's answer: () where it gives none; and a call's arguments made elsewhere */
+  unit(r) { return r === undefined ? [] : r; },
+  args(a) { return Array.isArray(a) ? a : [a]; },
   /* (^ticket(769); Matthew, 2026-11-25: "arguments with holes. JIT code with holes.") A hole, or any value the interpreter
      has that compiled code cannot hold, is carried as an opaque object, {$opaque: k} (HazelJitValue.to_js): compiled code
      may store it, pass it and return it, never open it. A function's checked version (HazelJit.checked) asks these where it
@@ -458,6 +461,12 @@ module Runtime = {
       const e = new Error("hazel-jit: indeterminate: obj of a value that is not a record"); e.$indet = "obj"; throw e; },
     field: ([o, k]) => ({$cell: o, $i: k === "length" || k === "__proto__" || k[0] === "$" ? "$" + k : k}),
     fields: o => () => Object.assign({}, o),
+    /* a host's function that runs a Hazel function's action each time the host calls it: one argument as it is,
+       several as a tuple, none as (); its answer the action's, none for () */
+    callback: f => (...xs) => { const m = f(xs.length === 1 ? xs[0] : xs); const r = typeof m === "function" ? m() : m; return Array.isArray(r) && r.length === 0 ? undefined : r; },
+    /* a host's method called when the action runs: args a tuple (an array), () (none) or one value */
+    call: ([o, k, a]) => () => { const f = o == null ? undefined : o[k]; if (typeof f !== "function") { const e = new Error("hazel-jit: invalid operation: no method " + k); e.$invalid = "NoMethod"; throw e; }
+      const r = f.apply(o, Array.isArray(a) ? a : [a]); return r === undefined ? [] : r; },
     /* (trial/915-cells-fields) a run with a scope: its types erased, the actions above */
     run_in: m => m(),
     floats32_in: n => () => new Float32Array(n),
@@ -554,6 +563,8 @@ module Runtime = {
     "obj",
     "field",
     "fields",
+    "call",
+    "callback",
     "run_in",
     "floats32_in",
     "pure_in",
@@ -811,6 +822,20 @@ let fresh = (st: state, scope: scope, base: string): string => {
   scope.decls = [name, ...scope.decls];
   name;
 };
+
+/* a builtin that is exactly one of JavaScript's own functions (Runtime's string_of_int is n => String(n)), written
+   as that function, not looked up in the builtins' table: a number made into text at every write in a hot loop went
+   through the table three times */
+let native_builtin = (name: string): option(string) =>
+  switch (name) {
+  | "string_of_int"
+  | "string_of_sint"
+  | "string_of_nat"
+  | "string_of_bool" => Some("String")
+  | "float_of_int"
+  | "float_of_nat" => Some("Number")
+  | _ => None
+  };
 
 /* A function's body: its declarations, then its value */
 /* (^ticket(763)) the step a compiled function counts, first in its body: the runtime's fuel and deadline (Runtime.limit) */
@@ -1164,6 +1189,8 @@ let act_names = [
   "each",
   /* (trial/915-cells-fields) an object's fields read; the actions with a scope */
   "fields",
+  /* a host's method called */
+  "call",
   "floats32_in",
   "pure_in",
   "bind_in",
@@ -2219,7 +2246,9 @@ and act_inner =
           key,
           List.mem(object_prototype_names, s, ~equal=String.equal)
             ? "$R.has(" ++ vo ++ ", " ++ key ++ ")"
-            : vo ++ "[" ++ key ++ "] !== undefined",
+            /* asked with in, not by reading it: a host's object may answer a read by a getter that does
+               work (a canvas's fillStyle writes its colour out as text), on every write of a field */
+            : "(" ++ key ++ " in " ++ vo ++ ")",
         );
       | _ =>
         let (pk, vk) = once("$R.lk(" ++ go(k) ++ ")");
@@ -2267,6 +2296,22 @@ and act_inner =
       | ("lift_in", _) => act(st, scope, lex, arg, k)
       /* (trial/915-cells-fields) an object's fields, a copy; an array made in a run */
       | ("fields", _) => give("Object.assign({}, " ++ go(arg) ++ ")")
+      /* a host's method called, o[k](...): a tuple written out spread into its arguments, () none,
+         else one value (an array, a tuple made elsewhere, spread when the call runs); the answer () when the method
+         gives none, but where it is dropped */
+      | ("call", [o, key, a]) =>
+        let args =
+          switch (literal_parts(a), Exp.term_of(peel(a))) {
+          | (Some(parts), _) =>
+            String.concat(~sep=", ", List.map(parts, ~f=go))
+          | (None, Tuple([])) => ""
+          | (None, _) => "...$R.args(" ++ go(a) ++ ")"
+          };
+        let callee = "(" ++ go(o) ++ ")[" ++ go(key) ++ "](" ++ args ++ ")";
+        switch (k) {
+        | ADrop => callee ++ "; "
+        | _ => give("$R.unit(" ++ callee ++ ")")
+        };
       | ("floats32_in", _) => give("new Float32Array(" ++ go(arg) ++ ")")
       /* ("close the speed gap", 2026-11-30) an array's element read and its value tested, not its index: a typed array
          reads undefined only out of range (and for an Int past 2^53, a BigInt, whose key is no index), so the value says
@@ -2665,7 +2710,12 @@ and builtin = (name: string): string =>
     /* (^ticket(769)) checked: a builtin's arguments asked whole first */
     ? checked^
         ? "$R.bc(" ++ js_string(name) ++ ")"
-        : "$R.b[" ++ js_string(name) ++ "]"
+        : (
+          switch (native_builtin(name)) {
+          | Some(js) => js
+          | None => "$R.b[" ++ js_string(name) ++ "]"
+          }
+        )
     : unsupported("the builtin " ++ name);
 
 /* An elaborated term as the source of a JS function's body, run as new Function("$R", source)(runtime): the builtins it

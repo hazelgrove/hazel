@@ -1438,6 +1438,51 @@ total|};
         check(int, "the handles let go", before, after);
       },
     ),
+    /* a page's object's methods called by compiled code, as actions, in order: two arguments (a tuple),
+       one, none (its answer ()) */
+    test_case(
+      "jitProgram: call(o, m, args) calls a page's object's method when the action runs",
+      `Quick,
+      () => {
+        let spec =
+          one_module(
+            {|let f : (Obj((n = Float)), Float) -> Act(()) = fun (o, k) -> bind(call(o, "add", (k, 2)), fun _ -> bind(call(o, "bump", ()), fun _ -> bind(call(o, "add", k), fun r -> set(field(o, "last"), r))))|},
+          );
+        let o =
+          js(
+            "({n: 1, last: 0, add(a, b = 1) { this.n += a * b; return this.n; }, bump() { this.n++; }})",
+          );
+        let _ =
+          call(
+            field(field(HazelLibCore.jit_program(spec), "value"), "f"),
+            [o, num(3.)],
+          );
+        check(string, "called in order", {|{"n":11,"last":11}|}, json(o));
+      },
+    ),
+    /* a Hazel function handed to a page's object as a callback, through call; the page calls it back, twice, with
+       no adapter of its own, and each call runs the action */
+    test_case(
+      "jitProgram: callback(f) is a function the page calls, which runs f's action each time",
+      `Quick,
+      () => {
+        let spec =
+          one_module(
+            {|let tick : (Obj((n = Float)), Float) -> Act(()) = fun (o, dt) -> bind(get(field(o, "n")), fun n -> set(field(o, "n"), n +. dt));
+let f : Obj((n = Float)) -> Act(()) = fun o -> call(o, "every", callback(fun dt -> tick(o, dt)))|},
+          );
+        let o = js("({n: 1, cbs: [], every(g) { this.cbs.push(g); }})");
+        let _ =
+          call(
+            field(field(HazelLibCore.jit_program(spec), "value"), "f"),
+            [o],
+          );
+        let _ =
+          js("(o => { o.cbs[0](0.5); o.cbs[0](0.25); })")
+          |> (g => Js.Unsafe.fun_call(g, [|o|]));
+        check(string, "called back twice", {|1.75|}, json(field(o, "n")));
+      },
+    ),
     test_case(
       "runProgram and jitProgram: a page's object, Obj(T), comes back as itself",
       `Quick,

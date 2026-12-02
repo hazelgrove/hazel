@@ -589,6 +589,27 @@ let fns: list(fn) = [
     custom_statics: None,
   },
   {
+    /* a host's method called, as an action: call(o, "m", args) does o.m(...args) when run, args a
+       tuple (each part an argument), () (none) or one value; its answer the method's. A host's object only: here, in
+       the interpreter, it has no host to call, and stays as it is */
+    name: "call",
+    arg: Prod([q(), string(), q()]),
+    ret: Named("Act", [q()]),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    /* a function a host can call: callback(f), f taking one value (several arguments come as a tuple, none
+       as ()) to an action, is a host function that runs f's action each time it is called, and answers the action's answer
+       (none for ()). So Hazel can hand a host what calls it back later: an event's handler, a frame's, a timer's, a promise's
+       then. A host's function only: here, in the interpreter, it has no host to be called by, and stays as it is */
+    name: "callback",
+    arg: Arrow(q(), act_of(q())),
+    ret: Unknown(Internal),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
     /* a run with a scope: the types here have the type variables poly_vars quantifies */
 
     name: "run_in",
