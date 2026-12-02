@@ -230,6 +230,32 @@ let tests = (
         equivalent_to_make_term({|(x=1, y=2)|});
       },
     ),
+    /* A hole made of one unknown operator keeps it in every sort. */
+    test_case(
+      "An unknown operator survives printing in every sort", `Quick, () =>
+      List.iter(
+        ~f=
+          text => {
+            let printed =
+              print_seg(
+                exp_to_segment(
+                  Option.value_exn(Parser.to_term(text, ~root=Exp)),
+                ),
+              );
+            check(
+              bool,
+              text ++ " ⟶ " ++ printed,
+              true,
+              String.is_substring(printed, ~substring="!!!"),
+            );
+          },
+        [
+          "type a !!! b = Int in 1",
+          "{ module M !!! N = 1 }",
+          "1 : { a !!! b; let x }",
+        ],
+      )
+    ),
     test_case("Labels in types with single quotes", `Quick, () => {
       equivalent_to_make_term({|type t = (``=Int, ab=String) in 7|})
     }),
