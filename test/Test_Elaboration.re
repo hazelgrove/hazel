@@ -466,6 +466,19 @@ module PlainTests = {
     });
   let tests = [
     test_case("Single integer", `Quick, single_integer),
+    /* A quoted label binds as a variable does: coverage treats its `Label`
+       type as no sum. */
+    test_case(
+      "A quoted-label fix as a case scrutinee elaborates",
+      `Quick,
+      () => {
+        let _ =
+          dhexp_of_uexp(
+            Test_Evaluator_Prelude.parse_exp("case fix `a` -> () end"),
+          );
+        ();
+      },
+    ),
     test_case("Empty hole", `Quick, empty_hole),
     test_case("Free variable", `Quick, free_var),
     test_case("Let expression", `Quick, let_exp),
@@ -874,6 +887,15 @@ in 1|},
           true;
         }
       }),
+    ),
+    test_case(
+      "A quoted label as a let binder elaborates",
+      `Quick,
+      () => {
+        let uexp = parse_exp({|case (()) | _ => [(let `a` = x in x)] end|});
+        let _ = dhexp_of_uexp(uexp);
+        ();
+      },
     ),
   ];
 };
