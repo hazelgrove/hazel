@@ -3033,13 +3033,12 @@ and uexp_to_info_map =
          using the expanded body's type, which ana would settle. */
       let actual_ty =
         ModuleHelpers.module_actual_type(~ctx, lowered.value_exports, m);
-      let module_elab =
-        ModuleHelpers.module_elab(
-          ~module_exp_id=Exp.rep_id(uexp),
-          expanded_elab,
-        );
       add(
-        ~elab_term=module_elab,
+        ~elab_term=
+          ModuleHelpers.module_body_with_id(
+            ~id=Exp.rep_id(uexp),
+            expanded_elab,
+          ),
         ~elab_syn_ty=actual_ty,
         ~marks=[],
         ~co_ctx=expanded_info.co_ctx,
@@ -4156,7 +4155,10 @@ and upat_to_info_map =
       let (p, p_elab, m) =
         go(~ctx, ~under_ascription=true, ~ana=ann_ty, p, m);
       add(
-        ~elab_term=Asc(p_elab, Typ.normalize(ctx, ann.user_term)) |> rewrap,
+        ~elab_term=
+          ModuleHelpers.is_signature_ascription(~inner=p.user_term, upat)
+            ? p_elab
+            : Asc(p_elab, Typ.normalize(ctx, ann.user_term)) |> rewrap,
         ~elab_syn_ty=ann_ty,
         ~marks=[],
         ~ctx=p.ctx,
