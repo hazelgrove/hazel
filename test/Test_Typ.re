@@ -15,7 +15,9 @@ let meet_tests = (
       `Quick,
       () => {
         let labeled_int = l =>
-          computed(prod_entries([labeled(LabelName.of_literal(l), int())]));
+          computed(
+            prod_entries([labeled(LabelName.of_literal(l), int())]),
+          );
         check(
           Alcotest.bool,
           "`` and a",
