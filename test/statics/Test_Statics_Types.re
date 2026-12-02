@@ -466,6 +466,68 @@ let mismatch = (ana, syn) =>
     ]),
   );
 
+/* A theorem's proof checks against a `proof_of` the user writes for the
+   same proposition. `proof_of` quotes the proposition as written, on both
+   sides, so the two meet even where elaboration rewrites the
+   proposition: an application, Float negation, `use Float`, an inferred
+   label, a recursive `let`. A different proposition doesn't meet it. */
+let proof_of_tests = {
+  let static_errors = (src: string) =>
+    List.map(~f=snd, errors(statics(parse_exp(src))));
+  let matches = (name: string, ~around=(s: string) => s, proposition: string) =>
+    test_case(
+      "A proof matches its proof_of: " ++ name,
+      `Quick,
+      () => {
+        let src =
+          around(
+            "theorem t = "
+            ++ proposition
+            ++ " in (t : proof_of "
+            ++ proposition
+            ++ " end)",
+          );
+        check(
+          int,
+          "static errors in " ++ src,
+          0,
+          List.length(static_errors(src)),
+        );
+      },
+    );
+  [
+    matches("an application", "(fun x -> x)(1) == 1"),
+    matches(
+      "Float negation",
+      ~around=s => "let x : Float = 1.0 in " ++ s,
+      "-x <. 0.0",
+    ),
+    matches("use Float", ~around=s => "use Float in " ++ s, "-1 < 0"),
+    matches(
+      "an inferred label",
+      ~around=s => "let f : (a=Int) -> Int = fun p -> p.a in " ++ s,
+      "f(1) == 1",
+    ),
+    matches(
+      "a recursive let",
+      "(let f = fun n -> if n == 0 then 0 else f(n - 1) in f(2)) == 0",
+    ),
+    test_case(
+      "A proof doesn't match another proposition's proof_of",
+      `Quick,
+      () => {
+        let src = "theorem t = 1 == 1 in (t : proof_of 2 == 2 end)";
+        check(
+          bool,
+          "static errors in " ++ src,
+          false,
+          List.is_empty(static_errors(src)),
+        );
+      },
+    ),
+  ];
+};
+
 let tests = (
   "Statics.Types",
   [
@@ -967,6 +1029,25 @@ let tests = (
       "type T = (T, Int) in type L = + C(T) in let v : L = C(?, 2) in 0",
       Some(FTemp.Typ.int()),
     ),
+    /* A theorem's binder may sit in parens; it binds the proof all the same. */
+    test_case(
+      "A parenthesized theorem binder has no error",
+      `Quick,
+      () => {
+        let (m, _) =
+          Statics.mk(
+            CoreSettings.on,
+            Builtins.ctx_init(Some(Int)),
+            parse_exp("theorem (x) = true in 1"),
+          );
+        check(
+          int,
+          "static errors",
+          0,
+          List.length(Statics.Map.error_ids(m)),
+        );
+      },
+    ),
     test_case(
       "Type parse failure",
       `Quick,
@@ -986,5 +1067,6 @@ let tests = (
       },
     ),
   ]
+  @ proof_of_tests
   @ derive_typ_tests,
 );
