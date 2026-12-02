@@ -146,14 +146,7 @@ let tests = (
         );
       },
     ),
-    test_case(
-      "Negative ints",
-      `Quick,
-      () => {
-        let _ = Alcotest.skip(); // TODO: Fix negative ints
-        equivalent_to_make_term("-1");
-      },
-    ),
+    test_case("Negative ints", `Quick, () => {equivalent_to_make_term("-1")}),
     test_case(
       "Empty Ids on ExpToSegment constructor",
       `Quick,
