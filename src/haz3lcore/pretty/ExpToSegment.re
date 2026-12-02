@@ -881,10 +881,17 @@ let rec parenthesize =
       switch (l.term) {
       | MultiHole([Exp({term: Parens(_) | Tuple([]) | Atom(_), _})])
           when Option.is_none(op_lexeme(l.annotation)) => l
-      | Label(_)
+      /* A name that is not a label (what is left of `t.(x)` once a step
+         has taken the parens off `x`) keeps parens: bare, it would read as
+         the label of that name, and project. */
       | Var(_)
       | BuiltinFun(_)
-      | Constructor(_)
+      | Constructor(_) =>
+        switch (parenthesization) {
+        | Defensive => Parens(l) |> Exp.fresh
+        | Structural => l
+        }
+      | Label(_)
       | EmptyHole
       | Parens(_)
       | Tuple([])
@@ -2614,6 +2621,27 @@ let hole_pieces =
   };
 };
 
+/* The module name a `let` pattern binds when it is a capitalized variable,
+   with the type it is ascribed (`module M : T = …` elaborates to
+   `let M : T = …`). */
+let rec module_binder = (p: Pat.t): option(MPat.t) =>
+  switch (p.term) {
+  | Var(name) when Token.is_ctr(name) =>
+    Some({
+      annotation: p.annotation,
+      term: Var(name),
+    })
+  | Asc(inner, t) =>
+    module_binder(inner)
+    |> Option.map(~f=(inner: MPat.t): MPat.t =>
+         {
+           annotation: p.annotation,
+           term: Asc(inner, t),
+         }
+       )
+  | _ => None
+  };
+
 /* Assumes parentheses have already been added as necessary. */
 let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   let go = (~inline=settings.inline) =>
@@ -2986,16 +3014,29 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       | _ => go(l)
       };
     wrap(exp, e @ [mk_form(Dot, exp |> Exp.rep_id, [])] @ l);
+  /* Elaboration turns `module M = e in body` into a `let` binding the
+     variable `M`, which `let M` can't write: it reads as a constructor. */
   | Let(p, e1, e2) =>
-    // TODO: Add optional newlines
-    let id = exp |> Exp.rep_id;
-    // This step undoes the adding of fixpoints that happens in elaboration.
-    let e1 = settings.hide_fixpoints ? Exp.unfix(e1, p) : e1;
-    let+ p = pat_to_pretty(~settings: Settings.t, p)
-    and+ e1 = go(e1)
-    and+ e2 = go(e2);
-    let e2 = settings.inline ? e2 : [Secondary(mk_newline(Id.mk()))] @ e2;
-    wrap(exp, [mk_form(Let, id, [p, e1])] @ e2);
+    switch (module_binder(p)) {
+    | Some(m) =>
+      exp_to_pretty(
+        ~settings,
+        {
+          ...exp,
+          term: ModuleExp(m, e1, e2),
+        },
+      )
+    | None =>
+      // TODO: Add optional newlines
+      let id = exp |> Exp.rep_id;
+      // This step undoes the adding of fixpoints that happens in elaboration.
+      let e1 = settings.hide_fixpoints ? Exp.unfix(e1, p) : e1;
+      let+ p = pat_to_pretty(~settings: Settings.t, p)
+      and+ e1 = go(e1)
+      and+ e2 = go(e2);
+      let e2 = settings.inline ? e2 : [Secondary(mk_newline(Id.mk()))] @ e2;
+      wrap(exp, [mk_form(Let, id, [p, e1])] @ e2);
+    }
   | Theorem(p, thm, e) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
