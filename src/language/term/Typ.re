@@ -221,7 +221,7 @@ module Make =
 };
 
 include Make(
-          Stage.Unified,
+          Stage.Internal,
           {
             let proof_of_exp = Fn.id;
           },

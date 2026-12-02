@@ -48,7 +48,7 @@ module Make = (S: Stage.S) => {
     | ModuleMod(_) => ModuleMod;
 };
 
-include Make(Stage.Unified);
+include Make(Stage.Internal);
 
 let fast_equal = Equality.syntactic.mod_;
 let equal = fast_equal;

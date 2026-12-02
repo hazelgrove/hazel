@@ -115,7 +115,7 @@ module Make = (S: Stage.S) => {
     | EmptyHole => EmptyHole
     | MultiHole(_) => MultiHole
     | Wild => Wild
-    | Atom(c) => Atom(Atom.cls_of_t(S.unified_atom(c)))
+    | Atom(c) => Atom(Atom.cls_of_t(S.internal_atom(c)))
     | ListLit(_) => ListLit
     | Constructor(_) => Constructor
     | Cons(_) => Cons
@@ -266,7 +266,7 @@ module Make = (S: Stage.S) => {
   };
 };
 
-include Make(Stage.Unified);
+include Make(Stage.Internal);
 
 let fast_equal = Equality.syntactic.pat;
 let equal = fast_equal;

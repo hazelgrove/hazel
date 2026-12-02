@@ -915,7 +915,7 @@ let decide =
         | Undefined => get_message(UndefinedExp.undefined_exps)
         | Deferral => get_message(TerminalExp.deferral_exps)
         | Atom(a) =>
-          switch (S.unified_atom(a)) {
+          switch (S.internal_atom(a)) {
           | Bool(b) => get_message(TerminalExp.bool_exps(b))
           | Int(i) => get_message(TerminalExp.int_exps(i))
           | SInt(i) => get_message(TerminalExp.sint_exps(i))
@@ -973,7 +973,7 @@ let decide =
               FunctionExp.functions_wild(~pat_id, ~body_id),
             )
           | Atom(a) =>
-            switch (S.unified_atom(a)) {
+            switch (S.internal_atom(a)) {
             | SInt(i) =>
               leveled(
                 ~fallback=basic,
@@ -1175,7 +1175,7 @@ let decide =
               LetExp.lets_wild(~def_id, ~pat_id, ~body_id),
             )
           | Atom(a) =>
-            switch (S.unified_atom(a)) {
+            switch (S.internal_atom(a)) {
             | Int(i)
             | Nat(i) =>
               leveled(
@@ -1459,7 +1459,7 @@ let decide =
           let ys_id = IdTagged.rep_id(ys);
           get_message(ListExp.listconcats(~xs_id, ~ys_id));
         | UnOp(op, exp) =>
-          switch (S.unified_op_un(op)) {
+          switch (S.internal_op_un(op)) {
           | Bool(Not) =>
             let exp_id = IdTagged.rep_id(exp);
             get_message(OpExp.bool_un_not(~exp_id));
@@ -1473,7 +1473,7 @@ let decide =
         | BinOp(op, left, right) =>
           open OpExp;
           let group =
-            switch (S.unified_op_bin(op)) {
+            switch (S.internal_op_bin(op)) {
             | Nat(Plus)
             | SInt(Plus)
             | Int(Plus) => int_plus
@@ -1538,7 +1538,7 @@ let decide =
       | MultiHole(_) => get_message(HolePat.multi_hole)
       | Wild => get_message(TerminalPat.wild)
       | Atom(a) =>
-        switch (S.unified_atom(a)) {
+        switch (S.internal_atom(a)) {
         | Int(i)
         | Nat(i) => get_message(TerminalPat.intlit(i))
         | SInt(i) => get_message(TerminalPat.sintlit(i))
@@ -1654,7 +1654,7 @@ let decide =
     );
   module ExplainInternal =
     Explain(
-      Stage.Unified,
+      Stage.Internal,
       {
         let ty_id = IdTagged.rep_id;
       },

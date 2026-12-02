@@ -15,9 +15,9 @@ module type S = {
   type op_bin;
   /* A literal and an operator as one of the kinds every stage's are among:
      what the term classes the inspector shows, and the printer, read */
-  let unified_atom: atom => Atom.t;
-  let unified_op_un: op_un => Operators.op_un;
-  let unified_op_bin: op_bin => Operators.op_bin;
+  let internal_atom: atom => Atom.t;
+  let internal_op_un: op_un => Operators.op_un;
+  let internal_op_bin: op_bin => Operators.op_bin;
   /* A builtin function's name */
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type builtin;
@@ -97,18 +97,19 @@ module Absent = {
     );
 };
 
-/* Every payload, as the term types had them before they were staged: one
-   type for every stage. */
-module Unified = {
+/* The terms statics elaborates and the evaluator runs: literals and
+   operators of every kind, types computed, builtins, dynamic errors,
+   closures and stepper residues. */
+module Internal = {
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type atom = Atom.t;
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type op_un = Operators.op_un;
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type op_bin = Operators.op_bin;
-  let unified_atom = Fn.id;
-  let unified_op_un = Fn.id;
-  let unified_op_bin = Fn.id;
+  let internal_atom = Fn.id;
+  let internal_op_un = Fn.id;
+  let internal_op_bin = Fn.id;
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type builtin = string;
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
@@ -163,9 +164,9 @@ module Syntax = {
   type op_un = Operators.Syntax.op_un;
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type op_bin = Operators.Syntax.op_bin;
-  let unified_atom = Atom.of_syntax;
-  let unified_op_un = Operators.op_un_of_syntax;
-  let unified_op_bin = Operators.op_bin_of_syntax;
+  let internal_atom = Atom.of_syntax;
+  let internal_op_un = Operators.op_un_of_syntax;
+  let internal_op_bin = Operators.op_bin_of_syntax;
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type builtin = Absent.t;
   [@deriving (show({with_path: false}), sexp, yojson, eq)]

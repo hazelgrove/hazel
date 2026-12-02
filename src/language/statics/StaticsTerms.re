@@ -1,6 +1,6 @@
 /* The term sorts statics works with. It reads what a user writes, so a
    statics file that opens this sees the written sorts (SyntaxTerm) under
-   the usual names; the elaboration it builds is of the Unified sorts, in
+   the usual names; the elaboration it builds is of the Internal sorts, in
    Elab. */
 
 module Elab = {

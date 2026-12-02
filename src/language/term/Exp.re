@@ -196,7 +196,7 @@ module Make = (S: Stage.S) => {
     | DynamicErrorHole(_) => DynamicErrorHole
     | Deferral => Deferral
     | Undefined => Undefined
-    | Atom(c) => Atom(Atom.cls_of_t(S.unified_atom(c)))
+    | Atom(c) => Atom(Atom.cls_of_t(S.internal_atom(c)))
     | DrvQuote(_) => DrvQuote
     | ListLit(_) => ListLit
     | Constructor(_) => Constructor
@@ -233,8 +233,8 @@ module Make = (S: Stage.S) => {
     | Projector(_, e) => cls_of_term(e.term)
     | Cons(_) => Cons
     | ListConcat(_) => ListConcat
-    | UnOp(op, _) => UnOp(S.unified_op_un(op))
-    | BinOp(op, _, _) => BinOp(S.unified_op_bin(op))
+    | UnOp(op, _) => UnOp(S.internal_op_un(op))
+    | BinOp(op, _, _) => BinOp(S.internal_op_bin(op))
     | BuiltinFun(_) => BuiltinFun
     | Match(_) => Match
     | LivelitName(_) => LivelitName
@@ -505,7 +505,7 @@ module Make = (S: Stage.S) => {
   };
 };
 
-include Make(Stage.Unified);
+include Make(Stage.Internal);
 
 let fast_equal =
   Equality.(

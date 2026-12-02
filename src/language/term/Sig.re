@@ -42,7 +42,7 @@ module Make = (S: Stage.S) => {
     | SigType(_, _) => SigType;
 };
 
-include Make(Stage.Unified);
+include Make(Stage.Internal);
 
 let temp: term => t =
   term => {

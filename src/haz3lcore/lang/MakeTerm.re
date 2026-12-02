@@ -66,8 +66,8 @@ type unsorted =
   | Post(Any.t, tiles)
   | Bin(Any.t, tiles, Any.t);
 
-/* term is the written term as statics takes it (Unified); terms holds the
-   written terms themselves. */
+/* term is the written program, as statics reads it; terms holds its written
+   subterms by id */
 type t = {
   term: Language.SyntaxTerm.Exp.t,
   terms: TermMap.t,

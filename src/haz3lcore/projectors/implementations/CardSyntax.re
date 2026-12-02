@@ -104,7 +104,7 @@ module Read = (S: Stage.S) => {
     | _ => None
     };
 };
-include Read(Stage.Unified);
+include Read(Stage.Internal);
 module Written = Read(Stage.Syntax);
 
 /* Cards written as code */

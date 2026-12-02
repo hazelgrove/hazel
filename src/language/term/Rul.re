@@ -31,4 +31,4 @@ module Make = (S: Stage.S) => {
     };
 };
 
-include Make(Stage.Unified);
+include Make(Stage.Internal);

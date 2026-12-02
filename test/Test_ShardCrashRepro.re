@@ -162,7 +162,6 @@ let tests = (
  * -id producer. These cases mirror the UI sequence: eval, id-preserving
  * rename of a bound var use-site to an unbound name, re-eval with ~prev. */
 
-/* These cases edit programs as Unified terms */
 /* Programs are edited as written, as the editor does */
 let parse_exp = Test_Evaluator_Prelude.parse_exp;
 

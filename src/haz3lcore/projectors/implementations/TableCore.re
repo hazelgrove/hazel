@@ -103,7 +103,7 @@ module Parse =
  * into the tuple so labeled entries surface in their normal shape. Revisit
  * if elaboration changes how it adds ascriptions to list rows. */
 include Parse(
-          Stage.Unified,
+          Stage.Internal,
           {
             let rec normalize_row = (e: Exp.t): Exp.t =>
               switch (e.term) {

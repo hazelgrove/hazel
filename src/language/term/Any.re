@@ -89,7 +89,7 @@ module Make = (S: Stage.S) => {
     | Any () => raise(Invalid_argument("Term.rep_id"));
 };
 
-include Make(Stage.Unified);
+include Make(Stage.Internal);
 
 let fast_equal = Equality.syntactic.any;
 let equal = fast_equal;

@@ -56,4 +56,4 @@ module Make = (S: Stage.S) => {
     List.map2_exn(entries, vs, ~f=(entry, v) => map(_ => v, entry));
 };
 
-include Make(Stage.Unified);
+include Make(Stage.Internal);

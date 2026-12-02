@@ -19,8 +19,8 @@ let dhexp_typ =
       exp,
   );
 
-/* The tests build their programs with the Unified builders; statics reads
-   them as written */
+/* The tests build their programs with the internal builders; statics reads
+   them back as written */
 let syntax_of = (u: Exp.t): SyntaxTerm.Exp.t =>
   Readback.exp(u) |> Option.value_exn(~message="no syntax for the program");
 
@@ -118,7 +118,7 @@ module AdtIds = (S: Stage.S) => {
   };
 };
 module WrittenAdtIds = AdtIds(Stage.Syntax);
-module ElabAdtIds = AdtIds(Stage.Unified);
+module ElabAdtIds = AdtIds(Stage.Internal);
 let alco_check = dhexp_typ |> Alcotest.check;
 
 module PlainTests = {

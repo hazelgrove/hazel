@@ -51,7 +51,7 @@ module Make = (S: Stage.S) => {
     | ExplicitNonlabel => ExplicitNonlabel;
 };
 
-include Make(Stage.Unified);
+include Make(Stage.Internal);
 
 let show_cls: cls => string =
   fun

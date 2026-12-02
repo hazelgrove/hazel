@@ -80,7 +80,7 @@ module Make = (S: Stage.S) => {
       | _ => 1
       };
 };
-include Make(Stage.Unified);
+include Make(Stage.Internal);
 
 /* Ids a printed variant consumes. */
 let necessary_variant_ann_ids: ConstructorMap.variant(Typ.t) => int =

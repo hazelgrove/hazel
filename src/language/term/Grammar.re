@@ -434,16 +434,16 @@ module Make = (S: Stage.S) => {
 };
 
 /* One stage for every term, as before the term types were staged */
-module Unified = Make(Stage.Unified);
-include Unified;
+module Internal = Make(Stage.Internal);
+include Internal;
 
 /* What a user writes (Stage.Syntax) */
 module Syntax = Make(Stage.Syntax);
 
-/* Unified's smart constructors, with its SInt and Nat literals too */
+/* Internal's smart constructors, with its SInt and Nat literals too */
 module Factory = (DefaultAnnotation: DefaultAnnotation) => {
   module F =
-    Unified.Factory(
+    Internal.Factory(
       DefaultAnnotation,
       {
         let bool = (b): Atom.t => Bool(b);

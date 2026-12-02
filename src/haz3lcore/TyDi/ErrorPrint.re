@@ -258,7 +258,7 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
 let format_error = (term, error) =>
   prn("Error in term:\n  %s\nNature of error: %s", term, error);
 
-/* The written term, printed (the printer takes Unified terms) */
+/* The written term, printed */
 let term_string_of: Info.t => string =
   fun
   | InfoDrv({term, _}) => Print.term(Drv(term))

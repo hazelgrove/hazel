@@ -34,7 +34,7 @@ let programs = [
   "rec x -> x",
 ];
 
-/* A Unified term reads back as [expected] */
+/* An internal term reads back as [expected] */
 let reads_back = (name, term: Exp.t, expected: SyntaxTerm.Exp.t) =>
   test_case("Readback.exp: " ++ name, `Quick, () =>
     check(

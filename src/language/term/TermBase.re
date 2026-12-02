@@ -2,7 +2,7 @@
    module per sort. They are defined in Grammar.re, and the traversals over
    them are in MapTerm.re. They are all in one file because the sorts are
    mutually recursive: Exp.re, Pat.re, ... include these and add their own
-   functions. The top level is the Unified stage's. */
+   functions. The top level is the Internal stage's. */
 
 module Make = (S: Stage.S) => {
   module G = Grammar.Make(S);
@@ -90,17 +90,17 @@ module Make = (S: Stage.S) => {
   };
 };
 
-module Unified = Make(Stage.Unified);
-include Unified;
+module Internal = Make(Stage.Internal);
+include Internal;
 
 /* A computed type (TyBase), at IdTag annotations */
 module Ty = {
   [@deriving (show({with_path: false}), sexp, yojson)]
-  type term = TyBase.term(IdTagged.IdTag.t, Unified.Exp.t);
+  type term = TyBase.term(IdTagged.IdTag.t, Internal.Exp.t);
   [@deriving (show({with_path: false}), sexp, yojson)]
-  type t = TyBase.t(IdTagged.IdTag.t, Unified.Exp.t);
+  type t = TyBase.t(IdTagged.IdTag.t, Internal.Exp.t);
   [@deriving (show({with_path: false}), sexp, yojson)]
-  type entry = TyBase.entry(IdTagged.IdTag.t, Unified.Exp.t);
+  type entry = TyBase.entry(IdTagged.IdTag.t, Internal.Exp.t);
   [@deriving (show({with_path: false}), sexp, yojson)]
   type binder = TyBase.binder(IdTagged.IdTag.t);
 

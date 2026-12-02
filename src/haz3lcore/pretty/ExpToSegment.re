@@ -315,7 +315,7 @@ module Make =
     | DynamicErrorHole(x, _) => external_precedence(x)
 
     // Binary operations are handled in Precedence.re
-    | BinOp(op, _, _) => Precedence.of_bin_op(S.unified_op_bin(op))
+    | BinOp(op, _, _) => Precedence.of_bin_op(S.internal_op_bin(op))
 
     // Indivisible forms never need parentheses around them
     | Var(_)
@@ -344,7 +344,7 @@ module Make =
     | DeferredAp(_)
     | TypAp(_) => Precedence.ap
     | UnOp(op, _) =>
-      switch (S.unified_op_un(op)) {
+      switch (S.internal_op_un(op)) {
       | Bool(Not) => Precedence.not_
       | Int(Minus)
       | Nat(Minus)
@@ -757,7 +757,7 @@ module Make =
       |> rewrap
     | UnOp(op, e) =>
       let at =
-        switch (S.unified_op_un(op)) {
+        switch (S.internal_op_un(op)) {
         | Bool(Not) => Precedence.not_
         /* printed as 0. -. e (see exp_to_pretty) */
         | Float(Minus) => Precedence.plus
@@ -767,7 +767,7 @@ module Make =
         };
       UnOp(op, parenthesize(e) |> paren_at(at)) |> rewrap;
     | BinOp(op, e1, e2) =>
-      let prec = Precedence.of_bin_op(S.unified_op_bin(op));
+      let prec = Precedence.of_bin_op(S.internal_op_bin(op));
       (
         switch (Precedence.associativity(prec)) {
         | Some(Left)
@@ -1998,7 +1998,7 @@ module Make =
         text_to_pretty(
           exp |> Exp.rep_id,
           Sort.Exp,
-          atom_lexeme(~settings, exp.annotation, S.unified_atom(c)),
+          atom_lexeme(~settings, exp.annotation, S.internal_atom(c)),
         ),
       )
     | DrvQuote(d, sort) =>
@@ -2080,7 +2080,7 @@ module Make =
       let (form, sort) =
         Form.classify_label(
           Sort.Exp,
-          [Form.bin_op_to_string(S.unified_op_bin(op))],
+          [Form.bin_op_to_string(S.internal_op_bin(op))],
         );
       wrap(
         exp,
@@ -2483,7 +2483,7 @@ module Make =
     | UnOp(op, e) =>
       let id = exp |> Exp.rep_id;
       let+ e = go(e);
-      switch (S.unified_op_un(op)) {
+      switch (S.internal_op_un(op)) {
       | Bool(Not) => wrap(exp, [mk_form(Not, id, [])] @ e)
       | Int(Minus)
       | Nat(Minus)
@@ -2789,7 +2789,7 @@ module Make =
         text_to_pretty(
           pat |> Pat.rep_id,
           Sort.Pat,
-          atom_lexeme(~settings, pat.annotation, S.unified_atom(c)),
+          atom_lexeme(~settings, pat.annotation, S.internal_atom(c)),
         ),
       )
     | Constructor(c, _) =>
@@ -3831,7 +3831,7 @@ module Make =
 };
 
 include Make(
-          Stage.Unified,
+          Stage.Internal,
           {
             let builtin = Fn.id;
             let fn_name = Exp.get_fn_name;
