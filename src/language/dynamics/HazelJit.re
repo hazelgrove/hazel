@@ -323,6 +323,16 @@ module Runtime = {
     },
     string_of_int: n => String(n), string_of_sint: n => String(n), string_of_nat: n => String(n),
     string_of_bool: b => String(b),
+    /* OCaml's string_of_float as js_of_ocaml runs it (the interpreter in the browser): %.12g by caml_format_float's own steps
+       (JavaScript's toExponential and toFixed, so its roundings), the sign apart, then a dot if all is digits ("3." for 3) */
+    string_of_float: x0 => { let x = x0, s; const neg = x < 0 || (x === 0 && 1 / x === -Infinity); if (neg) x = -x;
+      if (Number.isNaN(x)) s = "nan"; else if (!Number.isFinite(x)) s = "inf";
+      else { const prec = 12; s = x.toExponential(prec - 1); const j = s.indexOf("e"), exp = +s.slice(j + 1);
+        if (exp < -4 || x >= 1e21 || x.toFixed(0).length > prec) { let i = j - 1; while (s.charAt(i) === "0") i--; if (s.charAt(i) === ".") i--;
+          s = s.slice(0, i + 1) + s.slice(j); i = s.length; if (s.charAt(i - 3) === "e") s = s.slice(0, i - 1) + "0" + s.slice(i - 1); }
+        else { let p = prec; if (exp < 0) { p -= exp + 1; s = x.toFixed(p); } else while ((s = x.toFixed(p)).length > prec + 1) p--;
+          if (p) { let i = s.length - 1; while (s.charAt(i) === "0") i--; if (s.charAt(i) === ".") i--; s = s.slice(0, i + 1); } } }
+      if (neg) s = "-" + s; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); if (!(c === 45 || (c >= 48 && c <= 57))) return s; } return s + "."; },
     float_of_int: n => Number(n), float_of_sint: n => n, float_of_nat: n => Number(n),
     int_of_float: f => { if (!Number.isFinite(f)) throw new Error("hazel-jit: invalid operation: int_of_float"); const t = Math.trunc(f); return Number.isSafeInteger(t) ? t : BigInt(t); },
     /* (^ticket(758)) into an SInt only what fits in 32 bits, as Atom.convert: else IntegerTooBig */
@@ -468,6 +478,7 @@ module Runtime = {
     "string_of_sint",
     "string_of_nat",
     "string_of_bool",
+    "string_of_float",
     "float_of_int",
     "float_of_sint",
     "float_of_nat",
