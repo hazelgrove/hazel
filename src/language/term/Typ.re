@@ -370,7 +370,7 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
     switch (TPat.tyvar_of_utpat(tp2)) {
     | Some(name) when List.mem(free_vars(s), name, ~equal=String.equal) =>
       let fresh = fresh_var(name);
-      let tp2': TPat.t = Var(fresh) |> TPat.fresh;
+      let tp2': TPat.t = Var(fresh) |> TPat.temp;
       let body' = subst(Var(fresh) |> temp, tp2, body);
       (tp2', body');
     | _ => (tp2, body)
@@ -525,7 +525,7 @@ let product_extension = (tys1: list(t), tys2: list(t)): term => {
     )
     |> List.map(~f=((l, ty)) =>
          switch (l) {
-         | Some(l) => TupLabel(fresh(Label(l)), ty) |> temp
+         | Some(l) => TupLabel(temp(Label(l)), ty) |> temp
          | None => ty
          }
        );
@@ -939,7 +939,7 @@ type alias_def =
 
 let recursive_def = (name: Var.t, def: t): alias_def =>
   List.exists(free_vars(def), ~f=String.equal(name))
-    ? Recursive(Rec(TPat.fresh(Var(name)), def) |> temp) : Plain;
+    ? Recursive(Rec(TPat.temp(Var(name)), def) |> temp) : Plain;
 
 /* Structural canonicalization WITHOUT alias expansion: desugars Sig,
    computes tuple projections/extensions, dedups labels, strips wrapper
@@ -982,7 +982,7 @@ let shared_binder =
       free_in(x', free1) || free_in(x', free2) ? fresh() : x';
     };
     let fresh_name = fresh();
-    let fresh_tp = Var(fresh_name) |> TPat.fresh;
+    let fresh_tp = Var(fresh_name) |> TPat.temp;
     (
       fresh_tp,
       rename(fresh_name, tp1, body1),
@@ -1121,6 +1121,7 @@ let rec meet =
   | (ProofOf(_), _) => None
   // We would prefer for this to be a sort difference and never appear in a meet.
   // These get marked in statics but that does not remove them from the utyp's propagated on parents.
+  | (ExplicitNonlabel, ExplicitNonlabel) => Some(ty1)
   | (ExplicitNonlabel, _) => None
   | (Sig(_), _) => None
   };

@@ -329,6 +329,14 @@ let qcheck_elab_term_ids_in_user_term_disabled =
 let tests = (
   "Statics.Properties",
   [
+    /* `fix` types itself from its binder, so the fixpoint a recursive
+       `let` elaborates to must carry the function's type there. */
+    Alcotest.test_case(
+      "A recursive let's fixpoint re-checks at the function's type", `Quick, () =>
+      check_elaboration_preserves_type(
+        parse_exp("let f = fun x -> f(x) in f"),
+      )
+    ),
     QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
     qcheck_elaboration_preserves_type_disabled,
     qcheck_subexp_synthesis_agrees_disabled,
