@@ -609,9 +609,10 @@ let fns: list(fn) = [
     imp: _ => None,
     custom_statics: None,
   },
-  /* (ticket 924-930, ^report(82); Matthew, 2026-12-02: "Work on those features") what the host's last code waits on. Each a host's
-     only: here, in the interpreter, there is no host, and each stays as it is */
   {
+    /* (ticket 924-930, ^report(82); Matthew, 2026-12-02: "Work on those features") what the host's last code waits on. Each a host's
+       only: here, in the interpreter, there is no host, and each stays as it is */
+
     /* (ticket 926) try_act(m, d): run the action m; if a host's call in it throws (not one of hazel-jit's own invalid
        operations, which still propagate), answer d instead */
     name: "try_act",
