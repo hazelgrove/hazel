@@ -339,7 +339,13 @@ module View = {
         ~font_metrics=globals.font_metrics,
         ~syntax=model.editor.syntax,
         ~completion,
-        model.statics.error_ids,
+        /* An evaluated term has no statics; its errors are failing casts */
+        model.statics.error_ids
+        @ Option.value_map(
+            model.internal,
+            ~default=[],
+            ~f=Language.InternalTyping.failed_casts,
+          ),
       );
     let warning_ids =
       globals.settings.core.display_warnings ? model.statics.warning_ids : [];

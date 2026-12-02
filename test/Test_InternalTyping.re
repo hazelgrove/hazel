@@ -66,6 +66,54 @@ let tests = (
       "A polymorphic function applied to a type",
       "let id = typfun A -> fun (y : A) -> y in id@<Bool>",
     ),
+    test_case("A well-typed program's result has no failing casts", `Quick, () =>
+      List.iter(
+        [
+          {|type Shape = + Circle(Float) + Rect(Float, Float) in
+let area : Shape -> Float = fun s -> case s
+  | Circle(r) => 3.14 *. r *. r
+  | Rect(w, h) => w *. h end in
+(area(Rect(2., 3.)), (Circle(1.) : Shape), [Circle(2.)])|},
+          "let id = typfun A -> fun (y : A) -> y in (id@<Int>(1), id@<Bool>)",
+          {|let f : (a=Int, b=String) -> Int = fun (a=x, b=_) -> x in f((a=1, b="s"))|},
+          "let rec_len : [Int] -> Int = fun xs -> case xs | [] => 0 | _ :: t => 1 + rec_len(t) end in rec_len([1, 2])",
+          "module M = { let k : Int = 7 } in M.k",
+          "type T = rec X -> + Leaf(Int) + Node(X, X) in Node(Leaf(1), Leaf(2))",
+          "let f = fun x -> x in f(1)",
+        ],
+        ~f=code => {
+          let result = Test_Evaluator_Prelude.parse_and_evaluate(code);
+          check(
+            list(Alcotest.testable(Id.pp, Id.equal)),
+            code,
+            [],
+            InternalTyping.failed_casts(InternalTyping.mk(ctx, result)),
+          );
+        },
+      )
+    ),
+    test_case(
+      "A failing cast in a result is reported at what it casts",
+      `Quick,
+      () => {
+        let result =
+          Test_Evaluator_Prelude.parse_and_evaluate({|(1 : Int, "s" : Int)|});
+        let strings =
+          List.filter_map(Any.subterms(Exp(result)), ~f=any =>
+            switch (any) {
+            | Exp({term: Atom(String(_)), _} as e) => Some(Exp.rep_id(e))
+            | _ => None
+            }
+          );
+        check(int, "the result has the string", 1, List.length(strings));
+        check(
+          list(Alcotest.testable(Id.pp, Id.equal)),
+          "the string, not the int",
+          strings,
+          InternalTyping.failed_casts(InternalTyping.mk(ctx, result)),
+        );
+      },
+    ),
     test_case(
       "A variable has its binder's type",
       `Quick,

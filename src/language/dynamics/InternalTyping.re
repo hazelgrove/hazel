@@ -10,6 +10,7 @@ type info = {
   term,
   ty: Ty.t,
   co_ctx: CoCtx.t,
+  failed_cast: option(Ty.t),
 };
 
 [@deriving (show({with_path: false}), sexp, yojson)]
@@ -17,6 +18,22 @@ type t = Id.Map.t(info);
 
 let ty_of = (id: Id.t, m: t): option(Ty.t) =>
   Id.Map.find_opt(id, m) |> Option.map(~f=info => info.ty);
+
+/* The terms a failing cast casts, each by its representative id */
+let failed_casts = (m: t): list(Id.t) =>
+  Id.Map.fold(
+    (id, info, ids) =>
+      switch (info) {
+      | {failed_cast: Some(_), term: Exp(d), _}
+          when Id.equal(id, DHExp.rep_id(d)) => [
+          id,
+          ...ids,
+        ]
+      | {failed_cast: Some(_) | None, _} => ids
+      },
+    m,
+    [],
+  );
 
 let co_ctx_of = (id: Id.t, m: t): CoCtx.t =>
   Id.Map.find_opt(id, m)
@@ -54,6 +71,7 @@ let rec bindings =
           term: Pat(p),
           ty,
           co_ctx: CoCtx.empty,
+          failed_cast: None,
         },
         m,
       )
@@ -321,8 +339,33 @@ let rec go = (ctx: Ctx.t, scope: scope, d: DHExp.t, m: t): (typed, t) => {
         [d1, d2],
         m,
       )
-    /* What statics recorded: the type a cast casts to */
-    | Asc(d1, t) => of_children(_ => t, [d1], m)
+    /* What statics recorded: the type a cast casts to. The cast fails
+       when its operand's type is inconsistent with it, as the evaluator
+       decides (Ascriptions). */
+    | Asc(d1, t) =>
+      let (operand, m) = go'(d1, m);
+      let m =
+        Ty.is_consistent(Ctx.empty, operand.ty, t)
+          ? m
+          : List.fold_left(DHExp.info_ids(d1), ~init=m, ~f=(m, id) =>
+              Id.Map.update(
+                id,
+                Option.map(~f=info =>
+                  {
+                    ...info,
+                    failed_cast: Some(t),
+                  }
+                ),
+                m,
+              )
+            );
+      (
+        {
+          ty: t,
+          co_ctx: operand.co_ctx,
+        },
+        m,
+      );
     | Parens(d1)
     | Projector(_, d1)
     | DynamicErrorHole(d1, _)
@@ -450,6 +493,7 @@ let rec go = (ctx: Ctx.t, scope: scope, d: DHExp.t, m: t): (typed, t) => {
           term: Exp(d),
           ty: info.ty,
           co_ctx: info.co_ctx,
+          failed_cast: None,
         },
         m,
       )

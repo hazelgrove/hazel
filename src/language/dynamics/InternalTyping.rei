@@ -23,6 +23,9 @@ type info = {
   ty: Ty.t,
   /* The uses of the variables free in the term */
   co_ctx: CoCtx.t,
+  /* The type a failing cast casts the term to: one its own type is
+     inconsistent with */
+  failed_cast: option(Ty.t),
 };
 
 /* The info of every subterm, by each of its ids */
@@ -35,6 +38,9 @@ let mk: (Ctx.t, DHExp.t) => t;
 let ty: (Ctx.t, DHExp.t) => Ty.t;
 
 let ty_of: (Id.t, t) => option(Ty.t);
+
+/* The terms a failing cast casts, each by its representative id */
+let failed_casts: t => list(Id.t);
 
 /* Empty for an id the map does not have */
 let co_ctx_of: (Id.t, t) => CoCtx.t;
