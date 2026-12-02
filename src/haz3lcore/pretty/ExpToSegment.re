@@ -56,7 +56,7 @@ module Settings = {
        used by FastParse so a source `?` lands as the tile the typing parser
        would make, keeping explicit `?` holes distinct from Grout
        (whose text serialization is the `¿` marker). A recorded hole
-       lexeme still wins: it IS the source spelling. */
+       lexeme still wins: it is the source spelling. */
     hole_tiles: bool,
   };
 
@@ -259,6 +259,8 @@ let rec external_precedence = (exp: Exp.t): Precedence.t => {
   | Label(_)
   | Constructor(_)
   | LivelitName(_)
+  /* Treated as atomic for paren_at inside `(a=1, b=2)` so fields don't get
+     extra parens. Bare `a=e` still needs wrapping — see parenthesize TupLabel. */
   | TupLabel(_) => Precedence.max
 
   // Same goes for forms which are already surrounded
@@ -315,6 +317,7 @@ let external_precedence_pat = (dp: Pat.t) =>
   | Atom(Bool(_) | Int(_) | SInt(_) | Float(_) | String(_) | Nat(_))
   | Constructor(_)
   | Label(_)
+  /* Atomic inside `(a=p, b=q)`; bare labeled pats wrap in parenthesize_pat. */
   | TupLabel(_) => Precedence.max
 
   // Same goes for forms which are already surrounded
@@ -344,8 +347,10 @@ let external_precedence_typ = (tp: Typ.t) =>
   | Atom(_)
   | DrvQuoteTy(_)
   | Label(_)
-  | ExplicitNonlabel
-  | TupLabel(_) => Precedence.max
+  | ExplicitNonlabel => Precedence.max
+  /* Surface form is `label=type` (infix `=`), not atomic. Needs parens under
+     projection: `T . (a=U)`. Tighter than comma so bare in products. */
+  | TupLabel(_) => Precedence.lab
   | ProdProjection(_) => Precedence.dot
   | ProdExtension(_) => Precedence.ap
   // Same goes for forms which are already surrounded
@@ -460,6 +465,26 @@ let paren_typ_assoc_at =
       ? Typ.fresh(Parens(typ)) : typ
   };
 
+/* Whether a `test` is written somewhere in e. */
+let contains_test = (e: Exp.t): bool => {
+  exception Found;
+  switch (
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) =>
+          switch (e.term) {
+          | Test(_)
+          | HintedTest(_) => raise(Found)
+          | _ => continue(e)
+          },
+      e,
+    )
+  ) {
+  | _ => false
+  | exception Found => true
+  };
+};
+
 /* Whether some part of e is missing a delimiter. Parens around it can't
    nest with the delimiter it has: `(module M = { … ) }`. */
 let has_incomplete = (e: Exp.t): bool => {
@@ -497,6 +522,19 @@ let rec parenthesize =
   let paren_typ_at = paren_typ_at(~parenthesization);
   /* For tuples: with Structural, don't auto-wrap in parens */
   let should_auto_wrap_tuple = parenthesization == Defensive;
+  /* Menhir reads a tuple or a labeled field (`a=1`) only inside parens, so
+     one takes its own unless a parent (a tuple, parens, an application's
+     arguments) already encloses it. */
+  let enclosed = inner =>
+    already_paren || !should_auto_wrap_tuple
+      ? inner : Parens(inner) |> Exp.fresh;
+  /* A field `lab=e` inside a tuple's or an application's `(…)` needs no
+     parens of its own. */
+  let prints_as_tup_label = (e: Exp.t) =>
+    switch (e.term) {
+    | TupLabel(_) => true
+    | _ => false
+    };
   let (term, rewrap) = Exp.unwrap(exp);
   switch (term) {
   // Indivisible forms dont' change
@@ -514,9 +552,9 @@ let rec parenthesize =
   | Label(_)
   | Undefined => exp
 
-  // Forms that currently need to stripped before outputting
+  /* any_to_segment removes these before parenthesizing. */
   | Closure(_, x)
-  | DynamicErrorHole(x, _) => parenthesize(x)
+  | DynamicErrorHole(x, _) => parenthesize(~already_paren, x)
   | Filter(Filter({pat, act}), x) =>
     Filter(
       Filter({
@@ -526,7 +564,7 @@ let rec parenthesize =
       parenthesize(x),
     )
     |> rewrap
-  | Filter(Residue(_), x) => x |> parenthesize
+  | Filter(Residue(_), x) => x |> parenthesize(~already_paren)
   // Other forms
   | Constructor(c, t) =>
     Constructor(
@@ -551,12 +589,7 @@ let rec parenthesize =
   | TypFun(tp, e, n) =>
     TypFun(tp, parenthesize(e) |> paren_assoc_at(Precedence.fun_), n)
     |> rewrap
-  | Tuple([e])
-      when
-        switch (e.term) {
-        | TupLabel(_) => false
-        | _ => true
-        } =>
+  | Tuple([e]) when !prints_as_tup_label(e) =>
     // Single-element tuples are printed as (_ = e)
     let inner =
       TupLabel(
@@ -565,27 +598,30 @@ let rec parenthesize =
       )
       |> rewrap;
 
-    if (already_paren || !should_auto_wrap_tuple) {
-      inner;
-    } else {
-      Parens(inner) |> Exp.fresh;
-    };
+    enclosed(inner);
   | Tuple(es) =>
+    /* Fields are already inside `(…)` when we auto-wrap, so a labeled field
+       doesn't become `((a=1), (b=2))`. A field that is itself a tuple still
+       needs its own parens. */
     let inner =
       Tuple(
         es
-        |> List.map(~f=parenthesize)
+        |> List.map(~f=e =>
+             parenthesize(~already_paren=prints_as_tup_label(e), e)
+           )
         |> List.map(~f=paren_at(Precedence.comma)),
       )
       |> rewrap;
 
-    if (already_paren || !should_auto_wrap_tuple) {
-      inner;
-    } else {
-      Parens(inner) |> Exp.fresh;
-    };
+    enclosed(inner);
   | TupLabel(l, e) =>
-    TupLabel(l, parenthesize(e) |> paren_at(Precedence.comma)) |> rewrap
+    let inner =
+      TupLabel(
+        parenthesize(l) |> paren_at(Precedence.comma),
+        parenthesize(e) |> paren_at(Precedence.comma),
+      )
+      |> rewrap;
+    enclosed(inner);
   | Dot(e, l) =>
     Dot(
       parenthesize(e) |> paren_at(Precedence.dot),
@@ -664,8 +700,12 @@ let rec parenthesize =
   | DeferredAp(e, es) =>
     DeferredAp(
       parenthesize(e) |> paren_assoc_at(Precedence.ap),
+      /* Already inside the application's `(…)`: a labeled argument
+         wrapped again would read as a one-field record. */
       es
-      |> List.map(~f=parenthesize)
+      |> List.map(~f=e =>
+           parenthesize(~already_paren=prints_as_tup_label(e), e)
+         )
       |> List.map(~f=paren_at(Precedence.comma)),
     )
     |> rewrap
@@ -688,13 +728,24 @@ let rec parenthesize =
       parenthesize_typ(t) |> paren_typ_at(Precedence.asc),
     )
     |> rewrap
-  | Asc(e, _) => parenthesize(e) // skip ascription if not showing
+  | Asc(e, _) => parenthesize(~already_paren, e) // skip ascription if not showing
   | Test(e) => Test(parenthesize(e) |> paren_at(Precedence.min)) |> rewrap
   | HintedTest(e, hint) =>
-    HintedTest(parenthesize(e) |> paren_at(Precedence.min), hint) |> rewrap
-  | Parens(e) =>
-    Parens(parenthesize(~already_paren=true, e) |> paren_at(Precedence.min))
-    |> rewrap
+    /* A hint with a `test` of its own in it is parenthesized: otherwise
+       that `test` completes HintedTest's own `test` shard during LTR insert
+       instead of expanding a nested Test. Any other hint prints as
+       written. */
+    let hint = parenthesize(hint);
+    HintedTest(
+      parenthesize(e) |> paren_at(Precedence.min),
+      switch (hint.term) {
+      | Parens(_) => hint
+      | _ when contains_test(hint) => paren_at(Precedence.max, hint)
+      | _ => hint
+      },
+    )
+    |> rewrap;
+  | Parens(e) => Parens(parenthesize(~already_paren=true, e)) |> rewrap
   | Projector(data, e) =>
     Projector(data, parenthesize(e) |> paren_at(Precedence.min)) |> rewrap
   | Cons(e1, e2) =>
@@ -782,7 +833,12 @@ let rec parenthesize =
     |> rewrap
   | ModuleExp(mp, def, body) =>
     ModuleExp(
-      mp,
+      parenthesize_mpat(
+        ~parenthesization,
+        ~show_filters,
+        ~show_ascriptions,
+        mp,
+      ),
       parenthesize(def) |> paren_at(Precedence.min),
       parenthesize(body) |> paren_assoc_at(Precedence.let_),
     )
@@ -857,7 +913,16 @@ and parenthesize_mod_item =
         |> paren_pat_at(~parenthesization, Precedence.min),
         payload(e),
       )
-    | ModuleMod(mp, e) => ModuleMod(mp, payload(e))
+    | ModuleMod(mp, e) =>
+      ModuleMod(
+        parenthesize_mpat(
+          ~parenthesization,
+          ~show_filters,
+          ~show_ascriptions,
+          mp,
+        ),
+        payload(e),
+      )
     | ModExp(e) => ModExp(payload(~bare=true, e))
     | ModType(tp, t) =>
       ModType(
@@ -907,6 +972,15 @@ and parenthesize_pat =
   let paren_pat_assoc_at = paren_pat_assoc_at(~parenthesization);
   let paren_typ_at = paren_typ_at(~parenthesization);
   let should_auto_wrap_tuple = parenthesization == Defensive;
+  /* As for expressions. */
+  let enclosed = inner =>
+    already_paren || !should_auto_wrap_tuple
+      ? inner : Parens(inner) |> Pat.fresh;
+  let prints_as_tup_label = (p: Pat.t) =>
+    switch (p.term) {
+    | TupLabel(_) => true
+    | _ => false
+    };
   let (term, rewrap) = Pat.unwrap(pat);
   switch (term) {
   // Indivisible forms dont' change
@@ -920,12 +994,7 @@ and parenthesize_pat =
   // Other forms
   | Wild => pat
   | ExplicitNonlabel => pat
-  | Parens(p) =>
-    Parens(
-      parenthesize_pat(~already_paren=true, p)
-      |> paren_pat_at(Precedence.min),
-    )
-    |> rewrap
+  | Parens(p) => Parens(parenthesize_pat(~already_paren=true, p)) |> rewrap
   | Projector(data, p) =>
     Projector(data, parenthesize_pat(p) |> paren_pat_at(Precedence.min))
     |> rewrap
@@ -935,20 +1004,32 @@ and parenthesize_pat =
       parenthesize_pat(p2) |> paren_pat_assoc_at(Precedence.cons),
     )
     |> rewrap
+  | Tuple([p]) when !prints_as_tup_label(p) =>
+    /* Match exp: single-element tuples print as (_=p). */
+    let inner =
+      TupLabel(
+        ExplicitNonlabel |> Pat.fresh,
+        parenthesize_pat(p) |> paren_pat_at(Precedence.comma),
+      )
+      |> rewrap;
+    enclosed(inner);
   | Tuple(ps) =>
     let inner =
       Tuple(
         ps
-        |> List.map(~f=parenthesize_pat)
+        |> List.map(~f=p =>
+             parenthesize_pat(~already_paren=prints_as_tup_label(p), p)
+           )
         |> List.map(~f=paren_pat_at(Precedence.comma)),
       )
       |> rewrap;
-    already_paren || !should_auto_wrap_tuple
-      ? inner : Parens(inner) |> Pat.fresh;
+    enclosed(inner);
   | Label(_) => pat
   | TupLabel(l, p) =>
-    TupLabel(l, parenthesize_pat(p) |> paren_pat_at(Precedence.comma))
-    |> rewrap
+    let inner =
+      TupLabel(l, parenthesize_pat(p) |> paren_pat_at(Precedence.comma))
+      |> rewrap;
+    enclosed(inner);
   | ListLit(ps) =>
     ListLit(
       ps
@@ -977,12 +1058,19 @@ and parenthesize_pat =
     )
     |> rewrap
   | Asc(p, t) when show_ascriptions =>
+    /* Always paren the type, to get the arrows right. `paren_typ_at(max)`
+       wraps anything, even a `Parens`, so one that already has them is left
+       alone: a module item's pattern comes through here twice. */
+    let t = parenthesize_typ(t);
     Asc(
       parenthesize_pat(p) |> paren_pat_assoc_at(Precedence.asc),
-      parenthesize_typ(t) |> paren_typ_at(Precedence.max) // Hack[Matt]: always add parens to get the arrows right
+      switch (t.term) {
+      | Parens(_) => t
+      | _ => paren_typ_at(Precedence.max, t)
+      },
     )
-    |> rewrap
-  | Asc(p, _) => parenthesize_pat(p) // skip ascription if not showing
+    |> rewrap;
+  | Asc(p, _) => parenthesize_pat(~already_paren, p) // skip ascription if not showing
   };
 }
 
@@ -1001,11 +1089,20 @@ and parenthesize_typ =
   let paren_typ_assoc_at = paren_typ_assoc_at(~parenthesization);
   let paren_at = paren_at(~parenthesization);
   let should_auto_wrap_tuple = parenthesization == Defensive;
+  /* As for expressions. */
+  let enclosed = inner =>
+    already_paren || !should_auto_wrap_tuple
+      ? inner : Parens(inner) |> Typ.fresh;
   let (term, rewrap) = Typ.unwrap(typ);
   switch (term) {
+  /* An invalid face is an Exp-sorted tile: bare in a type it drags the
+     type around it out of Typ sort (`^w^ -> Int`, `Void -> ^_^ ... T`,
+     `+^w^`). In parens it is a type wherever it sits. */
+  | Unknown(Hole(Invalid(_))) =>
+    already_paren || parenthesization != Defensive
+      ? typ : Parens(typ) |> Typ.fresh
   // Indivisible forms dont' change
   | Var(_)
-  | Unknown(Hole(Invalid(_)))
   | Unknown(Internal)
   | Unknown(SynSwitch)
   | Unknown(Hole(EmptyHole))
@@ -1013,15 +1110,16 @@ and parenthesize_typ =
   | DrvQuoteTy(_) => typ
 
   // Other forms
-  | Parens(t) =>
-    Parens(
-      parenthesize_typ(~already_paren=true, t)
-      |> paren_typ_at(Precedence.min),
-    )
-    |> rewrap
+  /* The content is already enclosed, so it isn't wrapped again: a sum,
+     which is wrapped wherever it is an operand, would gain a layer on each
+     print. */
+  | Parens(t) => Parens(parenthesize_typ(~already_paren=true, t)) |> rewrap
   | Projector(data, t) =>
     Projector(data, parenthesize_typ(t) |> paren_typ_at(Precedence.min))
     |> rewrap
+  /* A tuple or labeled element keeps parens of its own, `[(Int, String)]`:
+     both parsers read it bare too, but bare it looks like a list of two
+     types. */
   | List(t) =>
     List(parenthesize_typ(t) |> paren_typ_at(Precedence.min)) |> rewrap
   | Prod([]) => typ
@@ -1039,36 +1137,55 @@ and parenthesize_typ =
       )
       |> rewrap;
 
-    if (already_paren || !should_auto_wrap_tuple) {
-      inner;
-    } else {
-      Parens(inner) |> Typ.fresh;
-    };
+    enclosed(inner);
+  | Prod([{term: TupLabel(_), _} as field]) =>
+    /* A labeled singleton prints as its field alone, so no tile would carry
+       the Prod's ids. Print it as the parenthesized field MakeTerm parses
+       `(a=T)` back to, the parens taking the Prod's ids; inside parens that
+       are already there the Prod has nothing to print as. */
+    let field =
+      parenthesize_typ(~already_paren=true, field)
+      |> paren_typ_at(Precedence.comma);
+    already_paren || !should_auto_wrap_tuple
+      ? field : Parens(field) |> rewrap;
   | Prod(ts) =>
     let inner =
       Prod(
         ts
-        |> List.map(~f=parenthesize_typ)
+        |> List.map(~f=(t: Typ.t) =>
+             switch (t.term) {
+             /* Inside the tuple's parens an invalid face is a type. */
+             | TupLabel(_)
+             | Unknown(Hole(Invalid(_))) =>
+               parenthesize_typ(~already_paren=true, t)
+             | _ => parenthesize_typ(t)
+             }
+           )
         |> List.map(~f=paren_typ_at(Precedence.comma)),
       )
       |> rewrap;
-    already_paren || !should_auto_wrap_tuple
-      ? inner : Parens(inner) |> Typ.fresh;
+    enclosed(inner);
   | ExplicitNonlabel => typ
   | Label(_) => typ
   | TupLabel(l, t) =>
-    TupLabel(l, parenthesize_typ(t) |> paren_typ_at(Precedence.type_prod))
-    |> rewrap
+    let inner =
+      TupLabel(l, parenthesize_typ(t) |> paren_typ_at(Precedence.type_prod))
+      |> rewrap;
+    enclosed(inner);
   | ProdProjection(t1, t2) =>
+    /* The two parsers order `.` and `->` oppositely, so parenthesize both
+       sides at type_arrow and an arrow gets parens either way. */
     ProdProjection(
-      parenthesize_typ(t1) |> paren_typ_at(Precedence.dot),
-      parenthesize_typ(t2) |> paren_typ_at(Precedence.dot),
+      parenthesize_typ(t1) |> paren_typ_at(Precedence.type_arrow),
+      parenthesize_typ(t2) |> paren_typ_at(Precedence.type_arrow),
     )
     |> rewrap
   | ProdExtension(t1, t2) =>
+    /* `...` is right-associative in both parsers, so parenthesize like Arrow:
+       same-prec parens on the left keep `(A ... B) ... C` round-tripping. */
     ProdExtension(
-      parenthesize_typ(t1) |> paren_typ_assoc_at(Precedence.plus),
-      parenthesize_typ(t2) |> paren_typ_at(Precedence.plus),
+      parenthesize_typ(t1) |> paren_typ_at(Precedence.ap),
+      parenthesize_typ(t2) |> paren_typ_assoc_at(Precedence.ap),
     )
     |> rewrap
   | Rec(tp, t) =>
@@ -1097,13 +1214,27 @@ and parenthesize_typ =
     |> rewrap
   | Sum(ts) =>
     /* A payload is printed as its constructor's argument, in the
-       application's parentheses */
+       application's parentheses, so a labeled or tuple argument isn't
+       wrapped again. Bad entries take parens, so `+ (_=T)` keeps its parens
+       and, on them, the Prod's ids. */
     Sum(
-      ConstructorMap.map(
-        ts =>
-          ts
-          |> Option.map(~f=parenthesize_typ(~already_paren=true))
-          |> Option.map(~f=paren_typ_at(Precedence.min)),
+      List.map(
+        ~f=
+          fun
+          | ConstructorMap.Variant(c, ann, Some(t)) =>
+            ConstructorMap.Variant(
+              c,
+              ann,
+              Some(
+                parenthesize_typ(~already_paren=true, t)
+                |> paren_typ_at(Precedence.min),
+              ),
+            )
+          | Variant(_, _, None) as v => v
+          | BadEntry(t) =>
+            BadEntry(
+              parenthesize_typ(t) |> paren_typ_at(Precedence.type_plus),
+            ),
         ts,
       ),
     )
@@ -1161,6 +1292,57 @@ and parenthesize_typ =
   };
 }
 
+and parenthesize_mpat =
+    (
+      ~parenthesization: Settings.parenthesization,
+      ~show_filters: bool,
+      ~show_ascriptions: bool,
+      mp: MPat.t,
+    )
+    : MPat.t => {
+  let (term, rewrap: MPat.term => MPat.t) = IdTagged.unwrap(mp);
+  switch (term) {
+  | Var(_)
+  | Invalid(_)
+  | EmptyHole => mp
+  | MultiHole(xs) =>
+    MultiHole(
+      List.map(
+        ~f=
+          parenthesize_any(
+            ~parenthesization,
+            ~show_ascriptions,
+            ~show_filters,
+          ),
+        xs,
+      ),
+    )
+    |> rewrap
+  /* Always paren the type, as for a pattern's: Menhir reads a labeled type
+     (`a=T`) only in parens. One that has them already keeps them. */
+  | Asc(inner, t) =>
+    let t =
+      parenthesize_typ(
+        ~parenthesization,
+        ~show_filters,
+        ~show_ascriptions,
+        t,
+      );
+    Asc(
+      parenthesize_mpat(
+        ~parenthesization,
+        ~show_filters,
+        ~show_ascriptions,
+        inner,
+      ),
+      switch (t.term) {
+      | Parens(_) => t
+      | _ => paren_typ_at(~parenthesization, Precedence.max, t)
+      },
+    )
+    |> rewrap;
+  };
+}
 and parenthesize_tpat =
     (
       ~parenthesization: Settings.parenthesization,
@@ -1314,12 +1496,20 @@ and parenthesize_any =
         item,
       ),
     )
-  /* Parenthesization for Drv, Sig, MPat, and Any is not yet defined.
+  | MPat(mp) =>
+    MPat(
+      parenthesize_mpat(
+        ~parenthesization,
+        ~show_ascriptions,
+        ~show_filters,
+        mp,
+      ),
+    )
+  /* Parenthesization for Drv, Sig, and Any is not yet defined.
      Pretty-printing produces the term as-is; this is sound (never adds
      invalid parens) but may omit disambiguating parens in nested contexts. */
   | Drv(_) => any
   | Sig(_) => any
-  | MPat(_) => any
   | Any(_) => any
   };
 
@@ -2065,9 +2255,7 @@ let rec drv_formula_to_pretty: type a. (RuleFormula.t(a), DrvSort.t) => pretty =
     };
   };
 
-/* We assume that parentheses have already been added as necessary, and
-      that the expression has no Closures or DynamicErrorHoles
-   */
+/* Assumes parentheses have already been added as necessary. */
 let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   let go = (~inline=settings.inline) =>
     exp_to_pretty(
@@ -2082,9 +2270,10 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   let mk_form = (~sort=Sort.Exp, fam, id, children) =>
     mk_form(~secondary=settings.secondary, ~sort, fam, id, children);
   switch (exp |> Exp.term_of) {
-  // Assume these have been removed by the parenthesizer
-  | DynamicErrorHole(_)
-  | Filter(Residue(_), _) => failwith("printing these not implemented yet")
+  /* Runtime-only wrappers; parenthesize should already have removed these.
+     Strip rather than fail so printing can't abort. */
+  | DynamicErrorHole(e, _)
+  | Filter(Residue(_), e) => go(e)
   | Filter(Filter({pat, act}), e) =>
     let id = exp |> Exp.rep_id;
     let* p = go(pat);
@@ -3891,27 +4080,32 @@ let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
   go_seg(seg);
 };
 
-let exp_to_segment =
-    (~already_paren=false, ~settings: Settings.t, exp: Exp.t): Segment.t => {
-  let exp =
-    exp
-    |> parenthesize(
-         ~parenthesization=settings.parenthesization,
-         ~already_paren,
-         ~show_filters=settings.show_filters,
-         ~show_ascriptions=settings.show_ascriptions,
-       );
-  let p = exp_to_pretty(~settings, exp);
-  p
-  |> PrettySegment.select
-  |> strip_if_incomplete(Exp(exp))
-  |> uniquify_repeated_tiles;
-};
-
 let any_to_segment =
     (~already_paren=false, ~settings: Settings.t, any: Any.t): Segment.t => {
+  /* Forms evaluation adds that print as their child (a closure, a dynamic
+     error hole, a filter's residue, and an ascription when ascriptions are
+     hidden) go first, so no paren rule has to look through them. */
+  let hidden_asc = !settings.show_ascriptions;
+  let f_exp = (continue: Exp.t => Exp.t, e: Exp.t) => {
+    let e = continue(e);
+    switch (e.term) {
+    | Closure(_, x)
+    | DynamicErrorHole(x, _)
+    | Filter(Residue(_), x) => x
+    | Asc(x, _) when hidden_asc => x
+    | _ => e
+    };
+  };
+  let f_pat = (continue: Pat.t => Pat.t, p: Pat.t) => {
+    let p = continue(p);
+    switch (p.term) {
+    | Asc(x, _) when hidden_asc => x
+    | _ => p
+    };
+  };
   let any =
     any
+    |> Any.map_term(~f_exp, ~f_pat)
     |> parenthesize_any(
          ~parenthesization=settings.parenthesization,
          ~already_paren,
@@ -3924,3 +4118,7 @@ let any_to_segment =
   |> strip_if_incomplete(any)
   |> uniquify_repeated_tiles;
 };
+
+let exp_to_segment =
+    (~already_paren=false, ~settings: Settings.t, exp: Exp.t): Segment.t =>
+  any_to_segment(~already_paren, ~settings, Exp(exp));
