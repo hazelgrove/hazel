@@ -6,6 +6,26 @@ open IdTagged.FreshGrammar;
 let tests = (
   "Equality",
   [
+    /* A module item's pattern compares form by form, labels included. */
+    test_case(
+      "A module's labeled let binder equals itself",
+      `Quick,
+      () => {
+        let m =
+          Exp.module_([
+            Mod.mod_let(
+              Pat.tuple([Pat.tup_label(Pat.label("a"), Pat.var("x"))]),
+              Exp.int(1),
+            ),
+          ]);
+        check(
+          bool,
+          "{ let (a=x) = 1 } === itself",
+          true,
+          Equality.semantic.exp(m, m),
+        );
+      },
+    ),
     test_case(
       "let alpha equivalence",
       `Quick,
