@@ -63,6 +63,7 @@ let (suite, exit_with_test_status) =
     @ Test_Statics.tests
     @ Test_Elaboration.tests
     @ [Test_InternalTyping.tests]
+    @ [Test_FilterMatcher.tests]
     @ Test_Evaluator.tests
     @ Test_Editing.tests
     @ Test_TypToSegment.tests

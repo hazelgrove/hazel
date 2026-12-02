@@ -221,9 +221,10 @@ module rec Exp: {
     | InvalidExp(s) => invalid(s)
     | Atom(c) => atom(c)
     | Var(x) =>
-      switch (Language.Var.of_string(x)) {
-      | Some(x) => var(x)
-      | None => invalid(x)
+      switch (Language.MetaVar.of_string(x), Language.Var.of_string(x)) {
+      | (Some(m), _) => meta_var(m)
+      | (None, Some(x)) => var(x)
+      | (None, None) => invalid(x)
       }
     /* Grammar stores the name caret-less (MakeTerm parity) */
     | LivelitName(l) =>
@@ -402,6 +403,7 @@ module rec Exp: {
     | Atom(c) => Atom(c)
     | Var(x) => Var(Language.Var.to_string(x))
     | LivelitName(s) => LivelitName("^" ++ Language.LivelitName.to_string(s))
+    | MetaVar(m) => Var(Language.MetaVar.to_string(m))
     | Deferral => Deferral
     | ListLit(l) => ListExp(List.map(~f=of_core, l))
     | Tuple(l) => TupleExp(List.map(~f=entry_of_core, l))

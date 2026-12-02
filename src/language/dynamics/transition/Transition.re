@@ -928,6 +928,7 @@ module Transition = (EV: EV_MODE) => {
           });
         };
       };
+    | MetaVar(_)
     | Deferral =>
       let. _ = otherwise(env, d);
       Indet;

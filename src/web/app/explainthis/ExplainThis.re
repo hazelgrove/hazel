@@ -913,6 +913,7 @@ let decide =
           let tpat_id = IdTagged.rep_id(ty_pat);
           let def_id = IdTagged.rep_id(ty_def);
           get_message(TyAliasExp.tyalias_exps(~tpat_id, ~def_id));
+        | MetaVar(_) => get_message(TerminalExp.meta_var_exps)
         | Undefined => get_message(UndefinedExp.undefined_exps)
         | Deferral => get_message(TerminalExp.deferral_exps)
         | Atom(a) =>

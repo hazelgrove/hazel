@@ -130,6 +130,7 @@ let ty_subst = (s: Ty.t, tpat: TPat.t, exp: t): t => {
           | If(_)
           | EmptyHole
           | Invalid(_)
+          | MetaVar(_)
           | Undefined
           | Constructor(_)
           | Var(_)
@@ -166,6 +167,7 @@ let rec ty_comparable = (d1, d2) => {
   | (EmptyHole, _)
   | (MultiHole(_), _)
   | (DynamicErrorHole(_), _)
+  | (MetaVar(_), _)
   | (Deferral, _)
   | (DeferredAp(_), _)
   | (Undefined, _)
@@ -267,6 +269,7 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (EmptyHole, _)
   | (MultiHole(_), _)
   | (DynamicErrorHole(_), _)
+  | (MetaVar(_), _)
   | (Deferral, _)
   | (DeferredAp(_), _)
   | (Undefined, _)

@@ -81,6 +81,7 @@ type numeric_bin_op_examples =
 type example_id =
   | RecTyp
   | Deferral
+  | MetaVar
   | List(list_examples)
   | TypFun(typfun_examples)
   | Fun(fun_examples)
@@ -201,6 +202,7 @@ type form_id =
   | TrivExp
   | UndefinedExp
   | DeferralExp
+  | MetaVarExp
   | BoolExp
   | IntExp
   | SIntExp

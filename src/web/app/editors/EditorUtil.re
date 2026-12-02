@@ -23,6 +23,7 @@ let rec append_exp =
   | Invalid(_)
   | MultiHole(_)
   | DynamicErrorHole(_)
+  | MetaVar(_)
   | Undefined
   | Deferral
   | Atom(_)

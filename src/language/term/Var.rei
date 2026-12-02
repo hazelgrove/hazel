@@ -1,6 +1,6 @@
-/* A variable's name: a name Token.is_var accepts (including the filter
-   meta-variables `$e`/`$v` and a module-qualified `M.x`), or a capitalized
-   name, which names a module (statics binds `module M = …` as a variable
+/* A variable's name: a name Token.is_var accepts (including a
+   module-qualified `M.x`, but not a filter's meta-variable, MetaVar), or a
+   capitalized name, which names a module (statics binds `module M = …` as a variable
    until it has a form of its own), either with primes after it, as
    next_name adds when renaming apart. */
 

@@ -150,18 +150,11 @@ let equality =
     | (_, Filter(_, x)) when ignore_filters => exp'(e1, x)
 
     // Expression Wildcards:
-    | (Constructor(c, _), _)
-        when
-          Constructor.equal(c, Constructor.filter_any_value)
-          && Option.is_some(use_expr_wildcards) =>
+    | (MetaVar(AnyValue), _) when Option.is_some(use_expr_wildcards) =>
       let check_value = Option.value_exn(use_expr_wildcards);
       check_value(Option.value(env2, ~default=Environment.empty), e2);
     | (EmptyHole, _) when Option.is_some(use_expr_wildcards) => true
-    | (Constructor(c, _), _)
-        when
-          Constructor.equal(c, Constructor.filter_any_exp)
-          && Option.is_some(use_expr_wildcards) =>
-      true
+    | (MetaVar(AnyExp), _) when Option.is_some(use_expr_wildcards) => true
 
     /* These variable cases are quite complicated because they account for a lot of concerns.
         * 1. Alpha equivalence :  if either of the variables are bound, we need to check if they are alpha equivalent.
@@ -447,6 +440,8 @@ let equality =
     | (ModuleExp(_, _, _), _) => false
     | (DrvQuote(d1, s1), DrvQuote(d2, s2)) => s1 == s2 && d1 == d2
     | (DrvQuote(_, _), _) => false
+    | (MetaVar(m1), MetaVar(m2)) => MetaVar.equal(m1, m2)
+    | (MetaVar(_), _) => false
     };
   }
   /* Compare patterns with literal variable names (no alpha-renaming).

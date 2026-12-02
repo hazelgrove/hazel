@@ -85,6 +85,7 @@ let rec exp_to_pat = (exp: SyntaxTerm.Exp.t): SyntaxTerm.Pat.t => {
   | EmptyHole => rewrap(EmptyHole)
   | MultiHole(xs) => rewrap(MultiHole(xs))
   /* `_` in expression position parses as a deferral */
+  | MetaVar(_)
   | Deferral => rewrap(Wild)
   | Atom(a) => rewrap(Atom(a))
   | ListLit(xs) => rewrap(ListLit(List.map(~f=exp_to_pat, xs)))
@@ -456,6 +457,7 @@ let rec replace_exp =
         | Var(_) => continue(exp)
         /* Forms without binders: continue */
         | EmptyHole
+        | MetaVar(_)
         | Undefined
         | Invalid(_)
         | MultiHole(_)

@@ -72,9 +72,7 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
   (request, expr) => {
     switch (request, DHExp.term_of(expr)) {
     /* $e and $v could have any type, but are indet */
-    | (_, Constructor(c, _))
-        when String.is_prefix(Constructor.to_string(c), ~prefix="$") =>
-      IndetMatch
+    | (_, MetaVar(_)) => IndetMatch
 
     /* proofs can also have any type, but are indet */
     | (_, ProofObject(_)) => IndetMatch

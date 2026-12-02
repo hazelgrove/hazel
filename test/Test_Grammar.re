@@ -36,6 +36,7 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
       | MultiHole => multi_hole([Exp(empty_hole()), Exp(empty_hole())])
       | DynamicErrorHole => dynamic_error_hole(empty_hole(), DivideByZero)
       | Deferral => deferral()
+      | MetaVar => meta_var(AnyExp)
       | Undefined => undefined()
       | Atom(Bool) => bool(true)
       | Atom(Int) => int(1)

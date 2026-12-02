@@ -91,6 +91,7 @@ type t =
   | TypWantConstructorFoundAp
   | TypParseFailure
   | IsDeferral
+  | IsMetaVar
   | FreeConstructor(Constructor.t)
   | CompareFun(Ty.t)
   | NoMeet(meet_type, list(Ty.source))

@@ -487,6 +487,16 @@ and uexp_to_info_map =
         ~co_ctx=hole_co_ctx,
         m,
       )
+    | MetaVar(meta_var) =>
+      /* A filter's pattern matches any expression or value there, whatever
+         its type */
+      add(
+        ~elab_term=MetaVar(meta_var) |> rewrap,
+        ~elab_syn_ty=Unknown(Internal) |> Ty.temp,
+        ~marks=is_in_filter ? [] : [IsMetaVar],
+        ~co_ctx=CoCtx.empty,
+        m,
+      )
     | Deferral =>
       let (marks: list(Mark.t), message: option(Message.t)) =
         in_ap
@@ -708,23 +718,6 @@ and uexp_to_info_map =
           m,
         )
       };
-    | Var(name)
-        when
-          is_in_filter
-          && List.mem(
-               ["$e", "$v"],
-               Var.to_string(name),
-               ~equal=String.equal,
-             ) =>
-      /* Inside a filter, the meta-variables `$e` and `$v` stand for any
-         expression/value, so we synthesize to `?` without consulting the ctx. */
-      add(
-        ~elab_term=Var(name) |> rewrap,
-        ~elab_syn_ty=Unknown(Internal) |> Ty.temp,
-        ~marks=[],
-        ~co_ctx=CoCtx.empty,
-        m,
-      )
     | Var(name) =>
       let co_ctx = CoCtx.singleton(name, IdTagged.rep_id(uexp), ana);
 

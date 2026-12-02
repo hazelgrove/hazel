@@ -13,12 +13,6 @@ let sum_type = (variants: list((Constructor.t, option(Typ.t)))): Typ.t =>
      )
   |> sum;
 
-let meta_type: Typ.t =
-  sum_type([
-    (Constructor.filter_any_exp, None),
-    (Constructor.filter_any_value, None),
-  ]);
-
 module Ord = {
   let t: Typ.t =
     sum_type([
@@ -844,7 +838,6 @@ let type_aliases: list((TypVar.t, Typ.t)) = [
   (TypVar.of_literal("KeyMod"), Shortcut.key_mod_typ),
   (TypVar.of_literal("Shortcut"), Shortcut.typ),
   (TypVar.of_literal("ColorValue"), Color.typ),
-  (TypVar.of_literal("$Meta"), meta_type),
 ];
 
 /* The aliases' definitions, computed: they are written with the grammar's

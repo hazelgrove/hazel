@@ -336,6 +336,7 @@ module Make =
     | Atom(_)
     | DrvQuote(_)
     | EmptyHole
+    | MetaVar(_)
     | Deferral
     | BuiltinFun(_)
     | Undefined
@@ -575,6 +576,7 @@ module Make =
     | EmptyHole
     | LivelitName(_)
     //| Constructor(_) // Not indivisible because of the type annotation!
+    | MetaVar(_)
     | Deferral
     | BuiltinFun(_)
     | Tuple([])
@@ -2013,6 +2015,11 @@ module Make =
               ])
         };
       wrap(exp, seg);
+    | MetaVar(m) =>
+      wrap(
+        exp,
+        text_to_pretty(exp |> Exp.rep_id, Sort.Exp, MetaVar.to_string(m)),
+      )
     | Undefined =>
       wrap(exp, text_to_pretty(exp |> Exp.rep_id, Sort.Exp, Token.undefined))
     | Atom(c) =>

@@ -5,6 +5,7 @@ type cls =
   | MultiHole
   | DynamicErrorHole
   | Deferral
+  | MetaVar
   | Undefined
   | Atom(Atom.cls)
   | DrvQuote
@@ -54,6 +55,7 @@ let show_cls: cls => string =
   | EmptyHole => "Expression hole"
   | DynamicErrorHole => "Dynamic error hole"
   | Deferral => "Deferral"
+  | MetaVar => "Filter meta-variable"
   | Undefined => "Undefined expression"
   | Atom(Int) => "Number literal"
   | Atom(Float) => "Float literal"
@@ -148,6 +150,7 @@ module Make = (S: Stage.S) => {
     | EmptyHole
     | MultiHole(_)
     | DynamicErrorHole(_)
+    | MetaVar(_)
     | Deferral
     | Undefined
     | Atom(_)
@@ -195,6 +198,7 @@ module Make = (S: Stage.S) => {
     | EmptyHole => EmptyHole
     | MultiHole(_) => MultiHole
     | DynamicErrorHole(_) => DynamicErrorHole
+    | MetaVar(_) => MetaVar
     | Deferral => Deferral
     | Undefined => Undefined
     | Atom(c) => Atom(Atom.cls_of_t(S.internal_atom(c)))
@@ -277,6 +281,7 @@ module Make = (S: Stage.S) => {
     | EmptyHole
     | MultiHole(_)
     | DynamicErrorHole(_)
+    | MetaVar(_)
     | Deferral
     | Undefined
     | Atom(_)
@@ -332,6 +337,7 @@ module Make = (S: Stage.S) => {
       | EmptyHole
       | MultiHole(_)
       | DynamicErrorHole(_)
+      | MetaVar(_)
       | Deferral
       | Undefined
       | Atom(_)
@@ -380,6 +386,7 @@ module Make = (S: Stage.S) => {
     | EmptyHole
     | MultiHole(_)
     | DynamicErrorHole(_)
+    | MetaVar(_)
     | Deferral
     | Undefined
     | Atom(_)
@@ -439,6 +446,7 @@ module Make = (S: Stage.S) => {
       | Closure(_)
       | BuiltinFun(_)
       | Asc(_)
+      | MetaVar(_)
       | Deferral
       | Undefined
       | Atom(_)
@@ -585,6 +593,7 @@ let rec get_fn_name = (e: t) => {
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
+  | MetaVar(_)
   | Deferral
   | Undefined
   | Atom(_)
@@ -639,6 +648,7 @@ let rec map_fn_name = (f: option(FnName.t) => option(FnName.t), e: t): t => {
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
+  | MetaVar(_)
   | Deferral
   | Undefined
   | Atom(_)

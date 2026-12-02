@@ -13,13 +13,6 @@ let of_string: string => option(t);
    builtins catch. */
 let of_literal: string => t;
 
-/* `$e` and `$v`: in a stepper filter's pattern they match any expression
-   and any value. Statics gives them the variants of a sum type of their
-   own, so they are constructors there, though no user can write one as a
-   constructor. */
-let filter_any_exp: t;
-let filter_any_value: t;
-
 let to_string: t => string;
 
 let equal: (t, t) => bool;

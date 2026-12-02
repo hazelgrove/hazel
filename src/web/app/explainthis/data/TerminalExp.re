@@ -26,6 +26,24 @@ let deferral_exps: group = {
   forms: [deferral_exp],
 };
 
+let meta_var_exp_ex = {
+  sub_id: MetaVar,
+  term: mk_example("pause $e in\nlet x = 1 in\nx + 2"),
+  message: "The filter pause $e in pauses the stepper at every step: $e matches any expression.",
+};
+let meta_var_exp: form = {
+  id: MetaVarExp,
+  syntactic_form: [exp("$e")],
+  colorings: [],
+  expandable_id: None,
+  explanation: "In a stepper filter's pattern, `$e` matches any expression and `$v` any value.",
+  examples: [meta_var_exp_ex],
+};
+let meta_var_exps: group = {
+  id: MetaVarExp,
+  forms: [meta_var_exp],
+};
+
 let bool_exp = (b: bool): form => {
   id: BoolExp,
   syntactic_form: [exp(b |> string_of_bool)],

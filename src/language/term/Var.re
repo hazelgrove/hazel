@@ -7,6 +7,7 @@ let of_string = (s: string): option(t) => {
   let unprimed = String.rstrip(s, ~drop=c => Char.equal(c, '\''));
   !String.is_empty(unprimed)
   && (Token.is_var(unprimed) || Token.is_ctr(unprimed))
+  && Option.is_none(MetaVar.of_string(s))
     ? Some(s) : None;
 };
 

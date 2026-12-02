@@ -525,7 +525,7 @@ let wrap_filter =
       Filter({
         act: Language.FilterAction.(act, One),
         pat: {
-          term: Constructor(Language.Constructor.filter_any_exp, ()),
+          term: MetaVar(AnyExp),
           annotation: Language.IdTagged.IdTag.fresh(),
         },
       }),

@@ -216,6 +216,7 @@ let rec go = (ctx: Ctx.t, scope: scope, d: DHExp.t, m: t): (typed, t) => {
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
+    | MetaVar(_)
     | Deferral
     | Undefined
     | LivelitName(_)

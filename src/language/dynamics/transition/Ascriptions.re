@@ -292,6 +292,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (EmptyHole, _)
     | (DynamicErrorHole(_), _)
     | (Dot(_), _)
+    | (MetaVar(_), _)
     | (Undefined, _)
     | (Invalid(_), _)
     | (MultiHole(_), _)

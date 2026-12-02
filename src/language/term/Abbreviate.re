@@ -600,6 +600,9 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
           available := available^ - 2;
           Tuple([]);
         }
+      | MetaVar(m) =>
+        available := available^ - 1;
+        MetaVar(m);
       | Deferral =>
         available := available^ - 1;
         Deferral;

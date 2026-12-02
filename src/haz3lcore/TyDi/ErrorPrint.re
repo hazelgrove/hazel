@@ -104,6 +104,7 @@ let exp_mark_to_string = (ctx: Ctx.t, ana: Ty.t, m: Mark.t): string => {
     "Livelit ^" ++ LivelitName.to_string(name) ++ " is not defined"
   | InexhaustiveMatch(_) => "Match is not exhaustive"
   | IsDeferral => "Unused deferral"
+  | IsMetaVar => "Meta-variable outside a filter"
   | IsBadPartialAp(NoDeferredArgs) => "Bad partial application"
   | IsBadPartialAp(ArityMismatch(_)) => "Bad partial application"
   | BuiltinError(ArgumentMustBeTuple) => "Argument must be a tuple"

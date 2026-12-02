@@ -67,6 +67,7 @@ module Shared = {
       oneofl(ProjectorKind.all),
     );
   let string = oneofl(["", "s", "word"]);
+  let metavar_t = oneofl(MetaVar.all);
   let typvar_t = names(TypVar.of_literal, ["a", "T"]);
   let unit = return();
   let var_t = names(Var.of_literal, ["x", "y", "f"]);

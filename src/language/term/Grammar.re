@@ -71,6 +71,9 @@ module Make = (S: Stage.S) => {
     /* `_` as an argument: fine among a DeferredAp's arguments, an error
        anywhere else */
     | Deferral
+    /* `$e` or `$v`: fine in a stepper filter's pattern, an error anywhere
+       else */
+    | MetaVar(MetaVar.t)
     | Undefined
     | Atom(S.atom)
     | DrvQuote([@children.opaque] DrvGrammar.any_t('a), DrvSort.t)

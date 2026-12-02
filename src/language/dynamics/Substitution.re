@@ -81,6 +81,7 @@ let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) =>
         | EmptyHole
         | MultiHole(_)
         | DynamicErrorHole(_)
+        | MetaVar(_)
         | Deferral
         | Atom(_)
         | DrvQuote(_)

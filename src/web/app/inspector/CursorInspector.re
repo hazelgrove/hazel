@@ -265,6 +265,7 @@ let core_mark_err_view =
     | FreeLivelit(_)
     | InexhaustiveMatch(_)
     | IsDeferral
+    | IsMetaVar
     | IsBadPartialAp(_)
     | BuiltinError(_)
     | InvalidUseMode(_)
@@ -676,6 +677,8 @@ let exp_mark_err_view =
     };
   | IsDeferral =>
     div_err([text("Deferral must appear as a function argument")])
+  | IsMetaVar =>
+    div_err([text("A meta-variable must appear in a filter's pattern")])
   | IsBadPartialAp(NoDeferredArgs) =>
     div_err([text("Expected at least one non-deferred argument")])
   | IsBadPartialAp(ArityMismatch({expected, actual})) =>

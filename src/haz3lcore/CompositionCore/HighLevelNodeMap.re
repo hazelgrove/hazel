@@ -92,6 +92,7 @@ module Utils = {
     | BuiltinFun(_)
     | LabelLit(_)
     | EmptyHole
+    | MetaVar(_)
     | Undefined
     | Invalid(_)
     | MultiHole(_)

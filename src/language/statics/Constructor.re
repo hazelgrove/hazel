@@ -30,9 +30,6 @@ let t_of_yojson = (json: Yojson.Safe.t): t =>
     )
   };
 
-let filter_any_exp = "$e";
-let filter_any_value = "$v";
-
 let to_string = (c: t): string => c;
 
 let equal = String.equal;

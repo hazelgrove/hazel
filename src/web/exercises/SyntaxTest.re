@@ -131,6 +131,7 @@ let rec find_fn = (name: string, uexp: Exp.t, l: list(Exp.t)): list(Exp.t) => {
   | ModuleExp(_, def, body) =>
     l |> find_fn(name, def) |> find_fn(name, body)
   | EmptyHole
+  | MetaVar(_)
   | Deferral
   | Invalid(_)
   | MultiHole(_)
@@ -198,6 +199,7 @@ let rec var_mention = (name: string, uexp: Exp.t): bool => {
   | LabelLit(_)
   | DrvQuote(_)
   | Constructor(_)
+  | MetaVar(_)
   | Undefined
   | LivelitName(_)
   | Deferral => false
@@ -294,6 +296,7 @@ let rec var_applied = (name: string, uexp: Exp.t): bool => {
   | LabelLit(_)
   | DrvQuote(_)
   | Constructor(_)
+  | MetaVar(_)
   | Undefined
   | LivelitName(_)
   | Deferral => false
@@ -414,6 +417,7 @@ let is_recursive = (name: string, uexp: Exp.t): bool => {
 let rec tail_check = (name: string, uexp: Exp.t): bool => {
   switch (uexp.term) {
   | EmptyHole
+  | MetaVar(_)
   | Deferral
   | Invalid(_)
   | MultiHole(_)

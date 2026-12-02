@@ -21,7 +21,7 @@ let next_name_property =
     QCheck.Test.make(
       ~name="Var.next_name keeps a variable's name a variable's name",
       ~count=100,
-      QCheck.(pair(oneofl(["x", "f1", "M", "$v", "M.x"]), int_bound(3))),
+      QCheck.(pair(oneofl(["x", "f1", "M", "$x", "M.x"]), int_bound(3))),
       ((base, n)) => {
         let x =
           List.fold(
@@ -37,7 +37,8 @@ let next_name_property =
 
 let tests = (
   "Var",
-  List.map(~f=accepts, ["x", "x'", "M", "$v", "M.x"])
-  @ List.map(~f=rejects, ["", "1x", "true", "_", "+"])
+  List.map(~f=accepts, ["x", "x'", "M", "$x", "M.x"])
+  /* `$e` and `$v` are a filter's meta-variables, not variables */
+  @ List.map(~f=rejects, ["", "1x", "true", "_", "+", "$e", "$v"])
   @ [next_name_property],
 );

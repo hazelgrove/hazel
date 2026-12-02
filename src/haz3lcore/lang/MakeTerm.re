@@ -864,9 +864,10 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         | None => ret(hole(tm))
         }
       | (F(Tok(t)), []) when Token.is_var(t) =>
-        switch (Var.of_string(t)) {
-        | Some(x) => ret(Var(x))
-        | None => ret(hole(tm))
+        switch (MetaVar.of_string(t), Var.of_string(t)) {
+        | (Some(m), _) => ret(MetaVar(m))
+        | (None, Some(x)) => ret(Var(x))
+        | (None, None) => ret(hole(tm))
         }
       | (F(Tok(t)), []) when Token.is_ctr(t) =>
         switch (Constructor.of_string(t)) {
