@@ -1164,7 +1164,57 @@ x
   ];
 };
 
+/* Elaborations the runtime can use as they are. */
+module RuntimeSafeElaboration = {
+  open Language;
+  open Test_Evaluator_Prelude;
+  open Alcotest;
+  open Test_Evaluator_Oracles;
+
+  /* A BuiltinFun with an unknown name elaborates to Invalid, so applying it
+     doesn't raise. No surface syntax reaches this. */
+  let unknown_builtin_ap_evaluates =
+    check_evaluates(~name="unknown BuiltinFun application", () =>
+      IdTagged.FreshGrammar.(
+        Exp.ap(Forward, Exp.builtin_fun("x"), Exp.empty_hole())
+      )
+    );
+
+  let tests = [
+    unknown_builtin_ap_evaluates,
+    /* Elaboration puts types where the runtime reads them without a context,
+       so it expands every user alias: `[v]` checked against `[T]` carries
+       and casts to `+ A(Int) + B`, not `T`. */
+    test_case(
+      "An elaborated list carries no user alias",
+      `Quick,
+      () => {
+        let e =
+          elaborate(
+            parse_exp(
+              "type T = + A(Int) + B in let v : ? = A(3) in let xs : [T] = [v] in xs",
+            ),
+          );
+        let found = ref([]);
+        let _ =
+          Exp.map_term(
+            ~f_typ=
+              (cont, t: Typ.t) => {
+                switch (t.term) {
+                | Var("T") => found := ["T", ...found^]
+                | _ => ()
+                };
+                cont(t);
+              },
+            e,
+          );
+        check(list(string), "user aliases in the elaboration", [], found^);
+      },
+    ),
+  ];
+};
+
 let tests = [
-  ("Elaboration tests", PlainTests.tests),
+  ("Elaboration tests", PlainTests.tests @ RuntimeSafeElaboration.tests),
   ("Menhir elaboration tests", MenhirElaborationTests.tests),
 ];
