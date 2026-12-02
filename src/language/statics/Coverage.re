@@ -8,6 +8,52 @@ open Util;
 open Util.Sets;
 open Util.Maps;
 
+/* What a pattern is headed by */
+module Head = {
+  /* A constructor-like pattern's */
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type ap =
+    | Ctr(Constructor.t)
+    | Nil
+    | Cons
+    | Bool(bool);
+
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type t =
+    | Ap(ap)
+    | Tuple
+    | Int(Bigint.t)
+    | SInt(int)
+    | Float(float)
+    | String(string)
+    /* The values no head seen covers, which a wildcard covers */
+    | Unseen;
+
+  let rank =
+    fun
+    | Ap(Ctr(_)) => 0
+    | Ap(Nil) => 1
+    | Ap(Cons) => 2
+    | Ap(Bool(_)) => 3
+    | Tuple => 4
+    | Int(_) => 5
+    | SInt(_) => 6
+    | Float(_) => 7
+    | String(_) => 8
+    | Unseen => 9;
+
+  let compare = (h1: t, h2: t): int =>
+    switch (h1, h2) {
+    | (Ap(Ctr(c1)), Ap(Ctr(c2))) => Constructor.compare(c1, c2)
+    | (Ap(Bool(b1)), Ap(Bool(b2))) => Bool.compare(b1, b2)
+    | (Int(n1), Int(n2)) => Bigint.compare(n1, n2)
+    | (SInt(n1), SInt(n2)) => Int.compare(n1, n2)
+    | (Float(x1), Float(x2)) => Float.compare(x1, x2)
+    | (String(s1), String(s2)) => String.compare(s1, s2)
+    | (_, _) => Int.compare(rank(h1), rank(h2))
+    };
+};
+
 module Constraint = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t =
@@ -17,15 +63,14 @@ module Constraint = {
     | SInt(int)
     | Float(float)
     | String(string)
-    /* The head is a constructor name, or nil, cons, true or false */
-    | Ap(string, option(t))
+    | Ap(Head.ap, option(t))
     | Tuple(list(t));
 
-  let nil = Ap("nil", None);
-  let cons = (hd, tl) => Ap("cons", Some(Tuple([hd, tl])));
+  let nil = Ap(Nil, None);
+  let cons = (hd, tl) => Ap(Cons, Some(Tuple([hd, tl])));
 
-  let true_ = Ap(Token.true_, None);
-  let false_ = Ap(Token.false_, None);
+  let true_ = Ap(Bool(true), None);
+  let false_ = Ap(Bool(false), None);
 
   /* A constraint that matches any value of its type: coverage checking
      (and the type normalization it requires) is skippable. */
@@ -38,50 +83,43 @@ module Constraint = {
 
 module Ctr = {
   module M = {
-    /* A constraint head (see Ap above) with its arity. */
+    /* A head with its arity */
     [@deriving (show({with_path: false}), sexp, yojson)]
     type t = {
-      ctr: string,
+      head: Head.t,
       num_args: int,
-      string_key: string,
     };
 
-    let compare =
-        (
-          {ctr: _, num_args: _, string_key: string_key1},
-          {ctr: _, num_args: _, string_key: string_key2},
-        ) =>
-      String.compare(string_key1, string_key2);
+    let compare = (c1: t, c2: t): int =>
+      switch (Int.compare(c1.num_args, c2.num_args)) {
+      | 0 => Head.compare(c1.head, c2.head)
+      | c => c
+      };
   };
 
   include M;
   module Map = MapUtil.Make(M);
   module Set = Stdlib.Set.Make(M);
 
-  let mk = (ctr, num_args) => {
-    let string_key = string_of_int(num_args) ++ "~" ++ ctr;
-    {
-      ctr,
-      num_args,
-      string_key,
-    };
+  let mk = (head, num_args) => {
+    head,
+    num_args,
   };
   let num_args_of = (ctr: t): int => ctr.num_args;
 
-  // Ctrs for primitive types
-  // Names here should not be anotherwise valid sum type constructor names.
-  let of_int = n => mk(Bigint.to_string(n), 0);
-  let of_sint = n => mk(string_of_int(n), 0);
-  let of_float = x => mk(string_of_float(x), 0);
-  let of_string = s => mk("\"" ++ s, 0); // don't need closing quote, just need to distinguish from others
-  let tuple_ctr = n => mk("tuple", n);
-  let nil_ctr = mk("nil", 0);
-  let cons_ctr = mk("cons", 1);
-  let true_ctr = mk(Token.true_, 0);
-  let false_ctr = mk(Token.false_, 0);
+  let of_int = n => mk(Int(n), 0);
+  let of_sint = n => mk(SInt(n), 0);
+  let of_float = x => mk(Float(x), 0);
+  let of_string = s => mk(String(s), 0);
+  let tuple_ctr = n => mk(Tuple, n);
+  let nil_ctr = mk(Ap(Nil), 0);
+  let cons_ctr = mk(Ap(Cons), 1);
+  let true_ctr = mk(Ap(Bool(true)), 0);
+  let false_ctr = mk(Ap(Bool(false)), 0);
 
-  // used when not all constructors have been seen to handle the unseen cases when a wildcard appears
-  let default_ctr = mk("_", 0);
+  /* The unseen values, when not every head has been seen and a wildcard
+     appears */
+  let default_ctr = mk(Unseen, 0);
 
   [@deriving (show({with_path: false}), sexp, yojson)]
   type arity = list(Ty.t);
@@ -117,9 +155,9 @@ module Ctr = {
              ~f=
                fun
                | ConstructorMap.Variant(ctr, _, None) =>
-                 Some((mk(Constructor.to_string(ctr), 0), []))
+                 Some((mk(Ap(Ctr(ctr)), 0), []))
                | Variant(ctr, _, Some(arg_ty)) =>
-                 Some((mk(Constructor.to_string(ctr), 1), [arg_ty]))
+                 Some((mk(Ap(Ctr(ctr)), 1), [arg_ty]))
                | BadEntry(_) => None,
            )
         |> Map.of_list,
@@ -306,9 +344,9 @@ module UnseenPatternList: UnseenPatternList = {
     | Rec(_) =>
       /* A sum's heads are its constructor names */
       let pat_ctr =
-        switch (Constructor.of_string(ctr.ctr)) {
-        | Some(c) => constructor(c, None)
-        | None => wild()
+        switch (ctr.head) {
+        | Ap(Ctr(c)) => constructor(c, None)
+        | _ => wild()
         };
       if (Ctr.num_args_of(ctr) == 0) {
         cons_pat_t(pat_ctr, unseen_pattern);
@@ -353,9 +391,9 @@ module UnseenPatternList: UnseenPatternList = {
           : List.map(~f=p => Grammar.Unlabeled(p), first_n);
       cons_pat_t(tuple_entries(entries), {pat: tl});
     | List(_) =>
-      switch (ctr.ctr) {
-      | "nil" => cons_pat_t(list_lit([]), unseen_pattern)
-      | "cons" =>
+      switch (ctr.head) {
+      | Ap(Nil) => cons_pat_t(list_lit([]), unseen_pattern)
+      | Ap(Cons) =>
         switch (pat_list) {
         | [] => cons_pat_t(cons(wild(), wild()), unseen_pattern) // this shouldn't happen
         | [hd, ...tl] =>
@@ -375,53 +413,49 @@ module UnseenPatternList: UnseenPatternList = {
       }
     | Atom(Bool) =>
       let boolTyp =
-        switch (ctr.ctr) {
-        | s when String.equal(s, Token.true_) => bool(true)
-        | s when String.equal(s, Token.false_) => bool(false)
+        switch (ctr.head) {
+        | Ap(Bool(b)) => bool(b)
         | _ => wild()
         };
       cons_pat_t(boolTyp, unseen_pattern);
     | Unknown(_) => cons_pat_t(wild(), unseen_pattern)
     | Atom(Int) =>
       cons_pat_t(
-        // while the user is perfroming actions, parse errors can occur.
-        // this just inserts a wildcard instead of that happens.
-        try(big_int(Bigint.of_string(ctr.ctr))) {
+        switch (ctr.head) {
+        | Int(n) => big_int(n)
         | _ => wild()
         },
         unseen_pattern,
       )
     | Atom(SInt) =>
       cons_pat_t(
-        try(sint(int_of_string(ctr.ctr))) {
+        switch (ctr.head) {
+        | SInt(n) => sint(n)
         | _ => wild()
         },
         unseen_pattern,
       )
     | Atom(Float) =>
       cons_pat_t(
-        try(float(float_of_string(ctr.ctr))) {
+        switch (ctr.head) {
+        | Float(x) => float(x)
         | _ => wild()
         },
         unseen_pattern,
       )
     | Atom(Nat) =>
       cons_pat_t(
-        try(nat(Bigint.of_string(ctr.ctr))) {
+        switch (ctr.head) {
+        | Int(n) => nat(n)
         | _ => wild()
         },
         unseen_pattern,
       )
     | Atom(String) =>
       cons_pat_t(
-        // treat any string wildcard as a normal wildcard
-        if (Ctr.compare(ctr, Ctr.default_ctr) == 0) {
-          wild();
-        } else {
-          // ctr has a " as the first character
-          string(
-            String.sub(ctr.ctr, ~pos=1, ~len=String.length(ctr.ctr) - 1),
-          );
+        switch (ctr.head) {
+        | String(str) => string(str)
+        | _ => wild()
         },
         unseen_pattern,
       )
@@ -726,7 +760,7 @@ module Submatrices = {
       | [Ap(c, arg), ..._] =>
         let ctr =
           Ctr.mk(
-            c,
+            Ap(c),
             switch (arg) {
             | Some(_) => 1
             | None => 0
@@ -877,8 +911,8 @@ module Submatrices = {
         | [Ap(c, arg), ...cols] =>
           let (ctr, cols') =
             switch (arg) {
-            | Some(cons) => (Ctr.mk(c, 1), add_col(cols, cons))
-            | None => (Ctr.mk(c, 0), cols)
+            | Some(cons) => (Ctr.mk(Ap(c), 1), add_col(cols, cons))
+            | None => (Ctr.mk(Ap(c), 0), cols)
             };
           {
             ...submatrices,

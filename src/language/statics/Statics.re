@@ -3136,8 +3136,7 @@ and upat_to_info_map =
         ~elab_syn_ty=syn_ctr,
         ~marks=cms_ctr,
         ~ctx,
-        ~constraint_=
-          Coverage.Constraint.Ap(Constructor.to_string(ctr), None),
+        ~constraint_=Coverage.Constraint.Ap(Ctr(ctr), None),
         m,
       );
     | Ap(fn, arg) =>
@@ -3157,10 +3156,7 @@ and upat_to_info_map =
       let constraint_ =
         switch (ctr) {
         | Some(ctr) =>
-          Coverage.Constraint.Ap(
-            Constructor.to_string(ctr),
-            Some(arg.constraint_),
-          )
+          Coverage.Constraint.Ap(Ctr(ctr), Some(arg.constraint_))
         | None => Coverage.Constraint.Hole(None)
         };
       add(
