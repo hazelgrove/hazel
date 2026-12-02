@@ -456,6 +456,7 @@ module Runtime = {
     /* (tickets 926-930, ^report(82)) what the host's last code waits on: a host's exception caught (not hazel-jit's own), the host's
        globals and its new, a field that may be missing or null, a copy with fields changed, numbers and strings as JavaScript's */
     try_act: ([m, d]) => () => { try { return m(); } catch (e) { if (e && e.$invalid) throw e; return d; } },
+    try_catch: ([m, h]) => () => { try { return m(); } catch (e) { if (e && e.$invalid) throw e; const r = h(String((e && e.message) || e)); return typeof r === "function" ? r() : r; } },
     host: name => () => globalThis[name],
     construct: ([c, a]) => () => Reflect.construct(c, Array.isArray(a) ? a : [a]),
     defined: ([o, k]) => () => o != null && o[k] !== undefined && o[k] !== null,
@@ -566,6 +567,7 @@ module Runtime = {
     "call",
     "callback",
     "try_act",
+    "try_catch",
     "host",
     "construct",
     "defined",
