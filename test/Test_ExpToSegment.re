@@ -1110,6 +1110,51 @@ let roundtrip_defensive_paren_tests = (
        The type-level construct is `poly` (type poly tpat -> typ). */
     /* Nested rec/poly types */
     roundtrip_test({|Nested rec types|}, {|1 : rec t -> rec u -> (t, u)|}),
+    /* Menhir reads a labeled type only in parens, after a module binder as
+       after a pattern. */
+    test_case(
+      "Module binder ascribed a labeled type",
+      `Quick,
+      () => {
+        module Fresh = IdTagged.FreshGrammar;
+        let exp =
+          Fresh.Exp.(
+            module_exp(
+              Fresh.MPat.(
+                asc(var("M"), Fresh.Typ.(tup_label(label("a"), int())))
+              ),
+              int(1),
+              int(2),
+            )
+          );
+        let printed = print_seg(exp_to_segment(exp));
+        check(string, "printed", {|module M:(a=Int) = 1 in 2|}, printed);
+        let menhir =
+          MenhirParser.Interface.parse_program(printed)
+          |> MenhirParser.Conversion.Exp.of_menhir_ast
+          |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh());
+        switch (Parser.to_term(printed, ~root=Exp)) {
+        | Some(make_term) =>
+          check(
+            bool,
+            "Menhir reads it as MakeTerm does",
+            true,
+            Equality.(
+              equality({
+                ...syntactic_settings,
+                ignore_parens: true,
+                ignore_projectors: true,
+              })
+            ).
+              exp(
+              make_term,
+              menhir,
+            ),
+          )
+        | None => Alcotest.fail("MakeTerm did not parse " ++ printed)
+        };
+      },
+    ),
   ],
 );
 
