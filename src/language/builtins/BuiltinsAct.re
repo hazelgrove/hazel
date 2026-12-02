@@ -617,7 +617,7 @@ let fns: list(fn) = [
        operations, which still propagate), answer d instead */
     name: "try_act",
     arg: Prod([act_of(q()), q()]),
-    ret: act_of(q()),
+    ret: Named("Act", [q()]),
     imp: _ => None,
     custom_statics: None,
   },
@@ -625,7 +625,7 @@ let fns: list(fn) = [
     /* (ticket 927) host(name): the host's global of that name (Array, Map, Proxy, ...), as an action */
     name: "host",
     arg: string(),
-    ret: act_of(q()),
+    ret: Named("Act", [q()]),
     imp: _ => None,
     custom_statics: None,
   },
@@ -633,7 +633,7 @@ let fns: list(fn) = [
     /* (ticket 927) construct(c, args): JavaScript's new c(...args), args a tuple, () or one value, as an action */
     name: "construct",
     arg: Prod([q(), q()]),
-    ret: act_of(q()),
+    ret: Named("Act", [q()]),
     imp: _ => None,
     custom_statics: None,
   },
@@ -641,7 +641,7 @@ let fns: list(fn) = [
     /* (ticket 929) defined(o, "f"): whether o has the field f, neither missing nor null */
     name: "defined",
     arg: Prod([q(), string()]),
-    ret: act_of(bool()),
+    ret: Named("Act", [bool()]),
     imp: _ => None,
     custom_statics: None,
   },
@@ -649,7 +649,7 @@ let fns: list(fn) = [
     /* (ticket 929) field_or(o, "f", d): o's field f, or d where it is missing or null */
     name: "field_or",
     arg: Prod([q(), string(), q()]),
-    ret: act_of(q()),
+    ret: Named("Act", [q()]),
     imp: _ => None,
     custom_statics: None,
   },
@@ -657,7 +657,7 @@ let fns: list(fn) = [
     /* (ticket 930) obj_with(o, r): a new object, o's fields and r's over them ({...o, ...r}) */
     name: "obj_with",
     arg: Prod([q(), q()]),
-    ret: act_of(q()),
+    ret: Named("Act", [q()]),
     imp: _ => None,
     custom_statics: None,
   },
