@@ -543,6 +543,23 @@ module PlainTests = {
     ),
     test_case("An unapplied function", `Quick, unapplied_function),
     test_case("Application of function on free variable", `Quick, ap_fun),
+    test_case(
+      "A traversal visits a module inside a filter",
+      `Quick,
+      () => {
+        let visited = ref(0);
+        let _ =
+          Language.Exp.map_term(
+            ~f_mod=
+              (continue, m) => {
+                visited := visited^ + 1;
+                continue(m);
+              },
+            Test_Evaluator_Prelude.parse_exp("pause { let x = 1 } in 0"),
+          );
+        check(bool, "module items visited", true, visited^ > 0);
+      },
+    ),
     test_case("Inconsistent case statement", `Quick, inconsistent_case),
     test_case("Let expression for a function", `Quick, let_fun),
     test_case(
