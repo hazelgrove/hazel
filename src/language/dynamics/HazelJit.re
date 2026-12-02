@@ -463,6 +463,17 @@ module Runtime = {
     fields: o => () => Object.assign({}, o),
     /* a host's function that runs a Hazel function's action each time the host calls it: one argument as it is,
        several as a tuple, none as (); its answer the action's, none for () */
+    /* (tickets 926-930, ^report(82)) what the host's last code waits on: a host's exception caught (not hazel-jit's own), the host's
+       globals and its new, a field that may be missing or null, a copy with fields changed, numbers and strings as JavaScript's */
+    try_act: ([m, d]) => () => { try { return m(); } catch (e) { if (e && e.$invalid) throw e; return d; } },
+    host: name => () => globalThis[name],
+    construct: ([c, a]) => () => Reflect.construct(c, Array.isArray(a) ? a : [a]),
+    defined: ([o, k]) => () => o != null && o[k] !== undefined && o[k] !== null,
+    field_or: ([o, k, d]) => () => { const v = o == null ? undefined : o[k]; return v === undefined || v === null ? d : v; },
+    obj_with: ([o, r]) => () => Object.assign({}, o, r),
+    js_string: x => String(x),
+    js_number: s => Number(s),
+    to_fixed: ([x, n]) => x.toFixed(n),
     callback: f => (...xs) => { const m = f(xs.length === 1 ? xs[0] : xs); const r = typeof m === "function" ? m() : m; return Array.isArray(r) && r.length === 0 ? undefined : r; },
     /* a host's method called when the action runs: args a tuple (an array), () (none) or one value */
     call: ([o, k, a]) => () => { const f = o == null ? undefined : o[k]; if (typeof f !== "function") { const e = new Error("hazel-jit: invalid operation: no method " + k); e.$invalid = "NoMethod"; throw e; }
@@ -565,6 +576,15 @@ module Runtime = {
     "fields",
     "call",
     "callback",
+    "try_act",
+    "host",
+    "construct",
+    "defined",
+    "field_or",
+    "obj_with",
+    "js_string",
+    "js_number",
+    "to_fixed",
     "run_in",
     "floats32_in",
     "pure_in",

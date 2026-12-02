@@ -609,6 +609,79 @@ let fns: list(fn) = [
     imp: _ => None,
     custom_statics: None,
   },
+  /* (ticket 924-930, ^report(82); Matthew, 2026-12-02: "Work on those features") what the host's last code waits on. Each a host's
+     only: here, in the interpreter, there is no host, and each stays as it is */
+  {
+    /* (ticket 926) try_act(m, d): run the action m; if a host's call in it throws (not one of hazel-jit's own invalid
+       operations, which still propagate), answer d instead */
+    name: "try_act",
+    arg: Prod([act_of(q()), q()]),
+    ret: act_of(q()),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    /* (ticket 927) host(name): the host's global of that name (Array, Map, Proxy, ...), as an action */
+    name: "host",
+    arg: string(),
+    ret: act_of(q()),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    /* (ticket 927) construct(c, args): JavaScript's new c(...args), args a tuple, () or one value, as an action */
+    name: "construct",
+    arg: Prod([q(), q()]),
+    ret: act_of(q()),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    /* (ticket 929) defined(o, "f"): whether o has the field f, neither missing nor null */
+    name: "defined",
+    arg: Prod([q(), string()]),
+    ret: act_of(bool()),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    /* (ticket 929) field_or(o, "f", d): o's field f, or d where it is missing or null */
+    name: "field_or",
+    arg: Prod([q(), string(), q()]),
+    ret: act_of(q()),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    /* (ticket 930) obj_with(o, r): a new object, o's fields and r's over them ({...o, ...r}) */
+    name: "obj_with",
+    arg: Prod([q(), q()]),
+    ret: act_of(q()),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    /* (ticket 928) js_string(x): JavaScript's String(x); js_number(s): its Number(s) (hex with 0x); to_fixed(x, n): x.toFixed(n) */
+    name: "js_string",
+    arg: float(),
+    ret: string(),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    name: "js_number",
+    arg: string(),
+    ret: float(),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    name: "to_fixed",
+    arg: Prod([float(), int()]),
+    ret: string(),
+    imp: _ => None,
+    custom_statics: None,
+  },
   {
     /* a run with a scope: the types here have the type variables poly_vars quantifies */
 
