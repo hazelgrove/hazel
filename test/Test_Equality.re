@@ -3,9 +3,124 @@ open Alcotest;
 open Language;
 open IdTagged.FreshGrammar;
 
+/* Two terms that differ only in something printing loses are equal under
+   `printed` and not under `syntactic`. */
+let printing_loses = (msg, equal: Equality.equality => bool) => {
+  check(bool, msg ++ " under printed", true, equal(Equality.printed));
+  check(bool, msg ++ " under syntactic", false, equal(Equality.syntactic));
+};
+
 let tests = (
   "Equality",
   [
+    test_case(
+      "Printed: Nat, SInt and Int literals and operators are equal",
+      `Quick,
+      () => {
+        let one_plus_one = (op: Operators.op_bin, one) =>
+          Exp.bin_op(op, one, Exp.int(1));
+        printing_loses("1 as a Nat ≈ 1 as an Int", eq =>
+          eq.exp(Exp.nat(Bigint.of_int(1)), Exp.int(1))
+        );
+        printing_loses("1 as an SInt ≈ 1 as an Int", eq =>
+          eq.exp(Exp.sint(1), Exp.int(1))
+        );
+        printing_loses("Nat + ≈ Int +", eq =>
+          eq.exp(
+            one_plus_one(Nat(Plus), Exp.int(1)),
+            one_plus_one(Int(Plus), Exp.int(1)),
+          )
+        );
+        printing_loses("SInt - ≈ Int -", eq =>
+          eq.exp(
+            Exp.un_op(SInt(Minus), Exp.int(1)),
+            Exp.un_op(Int(Minus), Exp.int(1)),
+          )
+        );
+        printing_loses("pattern 1 as a Nat ≈ 1 as an Int", eq =>
+          eq.pat(Pat.nat(Bigint.of_int(1)), Pat.int(1))
+        );
+      },
+    ),
+    test_case("Printed: a builtin equals the variable of its name", `Quick, () =>
+      printing_loses("BuiltinFun(sin) ≈ sin", eq =>
+        eq.exp(Exp.builtin_fun("sin"), Exp.var("sin"))
+      )
+    ),
+    test_case(
+      "Printed: an explicit nonlabel equals an underscore",
+      `Quick,
+      () => {
+        let nonlabel = Language.Exp.fresh(ExplicitNonlabel);
+        printing_loses("ExplicitNonlabel ≈ Deferral", eq =>
+          eq.exp(nonlabel, Exp.deferral(OutsideAp))
+        );
+        printing_loses("pattern ExplicitNonlabel ≈ Wild", eq =>
+          eq.pat(Language.Pat.fresh(ExplicitNonlabel), Pat.wild())
+        );
+      },
+    ),
+    test_case(
+      "Printed: a bare labeled field equals its one-tuple",
+      `Quick,
+      () => {
+        printing_loses("a=1 ≈ (a=1)", eq => {
+          let field = Exp.tup_label(Exp.label("a"), Exp.int(1));
+          eq.exp(field, Exp.tuple([field]));
+        });
+        printing_loses("pattern a=x ≈ (a=x)", eq => {
+          let field = Pat.tup_label(Pat.label("a"), Pat.var("x"));
+          eq.pat(field, Pat.tuple([field]));
+        });
+        printing_loses("type a=Int ≈ (a=Int)", eq => {
+          let field = Typ.tup_label(Typ.label("a"), Typ.int());
+          eq.typ(field, Typ.prod([field]));
+        });
+        printing_loses("type _=() ≈ (_=())", eq => {
+          let field =
+            Typ.tup_label(
+              Language.Typ.fresh(ExplicitNonlabel),
+              Typ.prod([]),
+            );
+          eq.typ(field, Typ.prod([field]));
+        });
+      },
+    ),
+    test_case(
+      "Printed: a pattern's unlabeled field equals its `_=` form", `Quick, () =>
+      printing_loses("pattern (_=x, y) ≈ (x, y)", eq =>
+        eq.pat(
+          Pat.tuple([
+            Pat.tup_label(
+              Language.Pat.fresh(ExplicitNonlabel),
+              Pat.var("x"),
+            ),
+            Pat.var("y"),
+          ]),
+          Pat.tuple([Pat.var("x"), Pat.var("y")]),
+        )
+      )
+    ),
+    test_case(
+      "Printed: a sum's bad entry of a name equals the variant", `Quick, () =>
+      printing_loses("+ a as a bad entry ≈ + a as a variant", eq =>
+        eq.typ(
+          Typ.sum([BadEntry(Typ.var("a"))]),
+          Typ.sum([Variant("a", ConstructorMap.empty_variant_ann, None)]),
+        )
+      )
+    ),
+    test_case(
+      "Printed: an internal unknown type in a module type item is a hole",
+      `Quick,
+      () => {
+        let module_of = unknown =>
+          Exp.module_([Mod.mod_type(TPat.var("T"), Typ.unknown(unknown))]);
+        printing_loses("{ type T = <internal> } ≈ { type T = ? }", eq =>
+          eq.exp(module_of(Internal), module_of(Hole(EmptyHole)))
+        );
+      },
+    ),
     /* A module item's pattern compares form by form, labels included. */
     test_case(
       "A module's labeled let binder equals itself",

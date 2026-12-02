@@ -83,6 +83,11 @@ type settings = {
   ignore_constructor_types: bool,
   ignore_function_names: bool,
   ignore_explicit_unlabelling: bool, // TupLabel(ExplicitNonlabel, e) ≈ e
+  ignore_int_kinds: bool, // Nat, SInt and Int literals by value, their operators by operator
+  builtins_as_vars: bool, // BuiltinFun(f) ≈ Var(f)
+  nonlabel_as_underscore: bool, // ExplicitNonlabel ≈ Deferral(_) in an expression, ≈ Wild in a pattern
+  labeled_field_as_tuple: bool, // a bare `a=e` ≈ its one-tuple `(a=e)`
+  sum_var_as_variant: bool, // `+ a` as BadEntry(Var(a)) ≈ Variant(a)
   closures_by_id: bool, /* Currently "false" option is not implemented.
                            compares closures by their IDs to save time
                            traversing through massive closures */
@@ -111,6 +116,11 @@ let equality =
         ignore_constructor_types,
         ignore_function_names,
         ignore_explicit_unlabelling,
+        ignore_int_kinds,
+        builtins_as_vars,
+        nonlabel_as_underscore,
+        labeled_field_as_tuple,
+        sum_var_as_variant,
         closures_by_id,
         ignore_filters,
         ignore_unknown_provenance,
@@ -126,6 +136,64 @@ let equality =
     failwith("full closure equality has not been implemented yet");
   } else {
     ();
+  };
+
+  let atom = (a: Atom.t): Atom.t =>
+    switch (a) {
+    | Nat(n) when ignore_int_kinds => Int(n)
+    | SInt(n) when ignore_int_kinds => Int(Bigint.of_int(n))
+    | Int(_)
+    | SInt(_)
+    | Nat(_)
+    | Float(_)
+    | Bool(_)
+    | String(_) => a
+    };
+  let un_op = (op: Operators.op_un): Operators.op_un =>
+    switch (op) {
+    | Nat(o)
+    | SInt(o) when ignore_int_kinds => Int(o)
+    | Int(_)
+    | Nat(_)
+    | SInt(_)
+    | Float(_)
+    | Bool(_) => op
+    };
+  let bin_op = (op: Operators.op_bin): Operators.op_bin =>
+    switch (op) {
+    | Nat(o)
+    | SInt(o) when ignore_int_kinds => Int(o)
+    | Int(_)
+    | SInt(_)
+    | Nat(_)
+    | Float(_)
+    | Bool(_)
+    | String(_)
+    | Poly(_) => op
+    };
+  let sum_variants = (variants: ConstructorMap.t(Typ.t)) => {
+    let rec bare_var = (t: Typ.t) =>
+      switch (t.term) {
+      | Var(name) => Some(name)
+      | Parens(t) when ignore_parens => bare_var(t)
+      | Projector(_, t) when ignore_projectors => bare_var(t)
+      | _ => None
+      };
+    let variant = (v: ConstructorMap.variant(Typ.t)) =>
+      switch (v) {
+      | BadEntry(t) =>
+        switch (bare_var(t)) {
+        | Some(name) =>
+          ConstructorMap.Variant(
+            name,
+            ConstructorMap.mk_variant_ann(~ids=IdTagged.ids(t), ()),
+            None,
+          )
+        | None => v
+        }
+      | Variant(_) => v
+      };
+    sum_var_as_variant ? List.map(~f=variant, variants) : variants;
   };
 
   let rec exp =
@@ -148,6 +216,18 @@ let equality =
     | (_, Asc(x, _)) when ignore_ascriptions => exp'(e1, x)
     | (Filter(_, x), _) when ignore_filters => exp'(x, e2)
     | (_, Filter(_, x)) when ignore_filters => exp'(e1, x)
+    | (Tuple([{term: TupLabel(_), _} as field]), TupLabel(_))
+        when labeled_field_as_tuple =>
+      exp'(field, e2)
+    | (TupLabel(_), Tuple([{term: TupLabel(_), _} as field]))
+        when labeled_field_as_tuple =>
+      exp'(e1, field)
+    | (
+        TupLabel({term: ExplicitNonlabel, _}, e1),
+        TupLabel({term: ExplicitNonlabel, _}, e2),
+      )
+        when ignore_explicit_unlabelling =>
+      exp'(e1, e2)
     | (TupLabel({term: ExplicitNonlabel, _}, e1), _)
         when ignore_explicit_unlabelling =>
       exp'(e1, e2)
@@ -169,6 +249,8 @@ let equality =
         * 3. Free variable handler:  if the variable on the left is free, we give it to the free variable handler
         *    which is used by match_exp to handle matching variables.
      */
+    | (BuiltinFun(f), Var(x))
+    | (Var(x), BuiltinFun(f)) when builtins_as_vars => String.equal(f, x)
     | (Var(x), Var(y)) =>
       OptUtil.Syntax.(
         switch (Alphas.are_alpha_equiv(x, y, alphas_exp)) {
@@ -350,9 +432,11 @@ let equality =
     // Other forms: compare.
     | (Undefined, Undefined) => true
     | (Undefined, _) => false
+    | (ExplicitNonlabel, Deferral(_))
+    | (Deferral(_), ExplicitNonlabel) when nonlabel_as_underscore => true
     | (Deferral(pos1), Deferral(pos2)) => pos1 == pos2
     | (Deferral(_), _) => false
-    | (Atom(c1), Atom(c2)) => c1 == c2
+    | (Atom(c1), Atom(c2)) => atom(c1) == atom(c2)
     | (Atom(_), _) => false
     | (Label(l1), Label(l2)) => String.equal(l1, l2)
     | (Label(_), _) => false
@@ -395,10 +479,11 @@ let equality =
     | (TupleExtension(e1, e2), TupleExtension(e1', e2')) =>
       exp'(e1, e1') && exp'(e2, e2')
     | (TupleExtension(_), _) => false
-    | (UnOp(op1, e1), UnOp(op2, e2)) => op1 == op2 && exp'(e1, e2)
+    | (UnOp(op1, e1), UnOp(op2, e2)) =>
+      un_op(op1) == un_op(op2) && exp'(e1, e2)
     | (UnOp(_, _), _) => false
     | (BinOp(op1, e11, e12), BinOp(op2, e21, e22)) =>
-      op1 == op2 && exp'(e11, e21) && exp'(e12, e22)
+      bin_op(op1) == bin_op(op2) && exp'(e11, e21) && exp'(e12, e22)
     | (BinOp(_, _, _), _) => false
     | (BuiltinFun(f1), BuiltinFun(f2)) => String.equal(f1, f2)
     | (BuiltinFun(_), _) => false
@@ -458,8 +543,28 @@ let equality =
     | (_, Parens(x)) when ignore_parens => pne(p1, x)
     | (Projector(_, x), _) when ignore_projectors => pne(x, p2)
     | (_, Projector(_, x)) when ignore_projectors => pne(p1, x)
+    | (
+        TupLabel({term: ExplicitNonlabel, _}, x),
+        TupLabel({term: ExplicitNonlabel, _}, y),
+      )
+        when ignore_explicit_unlabelling =>
+      pne(x, y)
+    | (Tuple([{term: TupLabel(_), _} as field]), TupLabel(_))
+        when labeled_field_as_tuple =>
+      pne(field, p2)
+    | (TupLabel(_), Tuple([{term: TupLabel(_), _} as field]))
+        when labeled_field_as_tuple =>
+      pne(p1, field)
+    | (TupLabel({term: ExplicitNonlabel, _}, x), _)
+        when ignore_explicit_unlabelling =>
+      pne(x, p2)
+    | (_, TupLabel({term: ExplicitNonlabel, _}, x))
+        when ignore_explicit_unlabelling =>
+      pne(p1, x)
     | (Var(x), Var(y)) => String.equal(x, y)
     | (Wild, Wild) => true
+    | (ExplicitNonlabel, Wild)
+    | (Wild, ExplicitNonlabel) when nonlabel_as_underscore => true
     | (ExplicitNonlabel, ExplicitNonlabel) => true
     | (EmptyHole, EmptyHole) => true
     | (
@@ -485,7 +590,7 @@ let equality =
        without these, identical literal/list/cons member patterns
        compared unequal (reflexivity bug caught by the Menhir/MakeTerm
        equivalence property). */
-    | (Atom(c1), Atom(c2)) => c1 == c2
+    | (Atom(c1), Atom(c2)) => atom(c1) == atom(c2)
     | (Cons(h1, t1), Cons(h2, t2)) => pne(h1, h2) && pne(t1, t2)
     | (ListLit(ps1), ListLit(ps2)) =>
       List.length(ps1) == List.length(ps2)
@@ -546,6 +651,24 @@ let equality =
     | (_, Projector(_, x)) when ignore_projectors => pat'(p1, x)
     | (Asc(x, _), _) when ignore_ascriptions => pat'(x, p2)
     | (_, Asc(x, _)) when ignore_ascriptions => pat'(p1, x)
+    | (
+        TupLabel({term: ExplicitNonlabel, _}, x),
+        TupLabel({term: ExplicitNonlabel, _}, y),
+      )
+        when ignore_explicit_unlabelling =>
+      pat'(x, y)
+    | (Tuple([{term: TupLabel(_), _} as field]), TupLabel(_))
+        when labeled_field_as_tuple =>
+      pat'(field, p2)
+    | (TupLabel(_), Tuple([{term: TupLabel(_), _} as field]))
+        when labeled_field_as_tuple =>
+      pat'(p1, field)
+    | (TupLabel({term: ExplicitNonlabel, _}, x), _)
+        when ignore_explicit_unlabelling =>
+      pat'(x, p2)
+    | (_, TupLabel({term: ExplicitNonlabel, _}, x))
+        when ignore_explicit_unlabelling =>
+      pat'(p1, x)
 
     // Wrappers otherwise: compare.
     | (Parens(x), Parens(y)) => pat'(x, y)
@@ -598,9 +721,12 @@ let equality =
     | (MultiHole(_), _) => None
 
     // Other forms
+    | (ExplicitNonlabel, Wild)
+    | (Wild, ExplicitNonlabel) when nonlabel_as_underscore =>
+      Some(Alphas.empty)
     | (Wild, Wild) => Some(Alphas.empty)
     | (Wild, _) => None
-    | (Atom(c1), Atom(c2)) when c1 == c2 => Some(Alphas.empty)
+    | (Atom(c1), Atom(c2)) when atom(c1) == atom(c2) => Some(Alphas.empty)
     | (Atom(_), _) => None
     | (Label(l1), Label(l2)) when String.equal(l1, l2) => Some(Alphas.empty)
     | (Label(_), _) => None
@@ -656,6 +782,18 @@ let equality =
     | (_, Parens(x)) when ignore_parens => typ'(t1, x)
     | (Projector(_, x), _) when ignore_projectors => typ'(x, t2)
     | (_, Projector(_, x)) when ignore_projectors => typ'(t1, x)
+    | (Prod([{term: TupLabel(_), _} as field]), TupLabel(_))
+        when labeled_field_as_tuple =>
+      typ'(field, t2)
+    | (TupLabel(_), Prod([{term: TupLabel(_), _} as field]))
+        when labeled_field_as_tuple =>
+      typ'(t1, field)
+    | (
+        TupLabel({term: ExplicitNonlabel, _}, t1),
+        TupLabel({term: ExplicitNonlabel, _}, t2),
+      )
+        when ignore_explicit_unlabelling =>
+      typ'(t1, t2)
     | (TupLabel({term: ExplicitNonlabel, _}, t1), _)
         when ignore_explicit_unlabelling =>
       typ'(t1, t2)
@@ -725,7 +863,11 @@ let equality =
     | (Arrow(_, _), _) => false
     | (Sum(variants1), Sum(variants2)) =>
       /* Does not normalize the types. */
-      ConstructorMap.equal(typ', variants1, variants2)
+      ConstructorMap.equal(
+        typ',
+        sum_variants(variants1),
+        sum_variants(variants2),
+      )
     | (Sum(_), _) => false
     | (TupLabel(label1, t1'), TupLabel(label2, t2')) =>
       typ'(label1, label2) && typ'(t1', t2')
@@ -943,6 +1085,11 @@ let syntactic_settings = {
   ignore_constructor_types: false,
   ignore_function_names: false,
   ignore_explicit_unlabelling: false,
+  ignore_int_kinds: false,
+  builtins_as_vars: false,
+  nonlabel_as_underscore: false,
+  labeled_field_as_tuple: false,
+  sum_var_as_variant: false,
   closures_by_id: true,
   ignore_filters: false,
   ignore_unknown_provenance: false,
@@ -966,6 +1113,11 @@ let semantic_settings = {
   ignore_constructor_types: false,
   ignore_function_names: true,
   ignore_explicit_unlabelling: true,
+  ignore_int_kinds: false,
+  builtins_as_vars: false,
+  nonlabel_as_underscore: false,
+  labeled_field_as_tuple: false,
+  sum_var_as_variant: false,
   closures_by_id: true, // Ideally substitute all closures before using semantic equality
   ignore_filters: true,
   ignore_unknown_provenance: true,
@@ -982,4 +1134,23 @@ let ignoring_ascriptions =
   equality({
     ...semantic_settings,
     ignore_ascriptions: true,
+  });
+
+/* Equal up to what printing a term and reading it back loses. */
+let printed =
+  equality({
+    ...syntactic_settings,
+    ignore_parens: true,
+    ignore_projectors: true,
+    ignore_dynamic_errors: true,
+    ignore_function_types: true,
+    ignore_function_names: true,
+    ignore_constructor_types: true,
+    ignore_explicit_unlabelling: true,
+    ignore_unknown_provenance: true,
+    ignore_int_kinds: true,
+    builtins_as_vars: true,
+    nonlabel_as_underscore: true,
+    labeled_field_as_tuple: true,
+    sum_var_as_variant: true,
   });
