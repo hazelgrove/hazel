@@ -498,14 +498,16 @@ module SyntaxFactory = (DefaultAnnotation: DefaultAnnotation) => {
   module Exp = {
     include F.Exp;
     /* An application's argument as written. As an argument, `_` is a
-       deferral, so a stray one is held in parentheses, where it is not. */
+       deferral, so a stray one is held in parentheses, where it is not.
+       The parentheses are not written, so they share the `_`'s tag: what
+       statics reports of them is shown at the `_`. */
     let arg = (e: F.exp): ApArg.t(F.exp) => {
       let is_deferral = Syntax.is_deferral;
       switch (ApArg.of_exp(~is_deferral, e)) {
       | Some(arg) => arg
       | None =>
         Option.value_exn(
-          ApArg.of_exp(~is_deferral, parens(e)),
+          ApArg.of_exp(~is_deferral, parens(~ann=e.annotation, e)),
           ~message="a parenthesized term is not a deferral",
         )
       };
