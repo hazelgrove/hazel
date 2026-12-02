@@ -1008,6 +1008,19 @@ end|}),
     roundtrip_test({|Module: bare exp item|}, {|{ 1 }|}),
     roundtrip_test({|Module: bare exp items|}, {|{ 1; 2 }|}),
     roundtrip_test({|Module: let then bare exp|}, {|{ let x = 1; x }|}),
+    /* The item's expression run ends at the invalid token; the `:` after
+       it still leads into a type. */
+    roundtrip_test(
+      {|Module: ascription after an invalid token|},
+      {|{ let x = ^w^:Void }|},
+    ),
+    roundtrip_test({|Module: ascribed bare exp item|}, {|{ 1; x:Int; 2 }|}),
+    roundtrip_test({|Module: hole binder|}, {|{ module ? = 1 }|}),
+    roundtrip_test({|Module expression: hole binder|}, {|module ? = 1 in 2|}),
+    roundtrip_test(
+      {|Module expression: ascribed hole binder|},
+      {|module ?:Int = 1 in 2|},
+    ),
     roundtrip_test(
       {|Module: with type alias|},
       {|{ type T = Int; let x = 1 }|},
