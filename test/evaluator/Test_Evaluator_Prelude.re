@@ -135,7 +135,7 @@ let parse_and_evaluate_test =
     ~ignore_constructor_types?,
     ~ignore_dynamic_errors?,
     Option.value(~default=expected ++ " == " ++ actual, msg),
-    SyntaxTerm.Exp.inject(parse_exp(expected)),
+    elaborate(parse_exp(expected)),
     elaborate(parse_exp(actual)),
   );
 

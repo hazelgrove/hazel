@@ -3,9 +3,8 @@ open Language;
 open Haz3lcore;
 open Test_Evaluator_Prelude;
 
-/* These tests edit and compare programs as Unified terms; statics reads
-   them back as written */
-let parse_exp = s => SyntaxTerm.Exp.inject(parse_exp(s));
+/* These tests edit programs as written, as the editor does */
+module W = SyntaxTerm.Exp;
 
 /* Tests for the incremental evaluator. Exercises the three key mechanisms:
  * reuse when the elaboration is unchanged, invalidation when a co-ctx
@@ -35,18 +34,18 @@ let parse_exp = s => SyntaxTerm.Exp.inject(parse_exp(s));
 /* Statics.mk now returns the info_map AND the elaborated expression
  * together (Elaborator.re was merged into statics on dev), so we always
  * grab both at once. */
-let statics_and_elab = (exp: Exp.t): (Statics.Map.t, Exp.t) =>
+let statics_and_elab = (exp: W.t): (Statics.Map.t, Exp.t) =>
   Statics.mk(
     CoreSettings.on,
     Builtins.ctx_init(Some(Operators.default_mode)),
-    Readback.exp(exp) |> Option.value_exn,
+    exp,
   );
 
 /* Run the incremental evaluator end-to-end, returning the evaluated Exp.t,
  * final EvaluatorState, and resulting incr_eval map (for test-readability we
  * surface the incr map separately even though it also lives in state). */
 let eval_incr =
-    (~prev: EvaluatorState.incr_eval=IncrEval.empty, exp: Exp.t)
+    (~prev: EvaluatorState.incr_eval=IncrEval.empty, exp: W.t)
     : (Exp.t, EvaluatorState.t, EvaluatorState.incr_eval) => {
   let (info_map, elab) = statics_and_elab(exp);
   let eval_info =
@@ -65,19 +64,19 @@ let eval_incr =
  * edited leaf itself — only the payload integer changes, the id stays).
  * This simulates a single-token text edit as the Zipper would produce it,
  * which is the only way to exercise true incremental reuse in tests. */
-let replace_int_lit = (~from: int, ~to_: int, ~to_id=?, exp: Exp.t): Exp.t => {
-  let f_exp = (continue, e: Exp.t): Exp.t =>
+let replace_int_lit = (~from: int, ~to_: int, ~to_id=?, exp: W.t): W.t => {
+  let f_exp = (continue, e: W.t): W.t =>
     switch (e.term) {
     | Atom(Int(n))
         when String.equal(Bigint.to_string(n), Stdlib.string_of_int(from)) =>
-      let new_term: Exp.term = Atom(Int(Bigint.of_int(to_)));
+      let new_term: W.term = Atom(Int(Bigint.of_int(to_)));
       {
         annotation: Option.value(~default=e.annotation, to_id),
         term: new_term,
       };
     | _ => continue(e)
     };
-  MapTerm.Exp.map_term(~f_exp, exp);
+  W.map_term(~f_exp, exp);
 };
 
 /* Simulates a structural edit that removes a let-wrapper while preserving
@@ -93,9 +92,9 @@ let replace_int_lit = (~from: int, ~to_: int, ~to_id=?, exp: Exp.t): Exp.t => {
  *
  * The "added" direction is just: parse the WITH-wrapper version, derive the
  * WITHOUT-wrapper version by stripping, then run prev=without, curr=with. */
-let strip_let_with_int_rhs = (~rhs_val: int, exp: Exp.t): Exp.t => {
-  let rec go = (e: Exp.t): Exp.t => {
-    let f_exp = (continue, e: Exp.t): Exp.t =>
+let strip_let_with_int_rhs = (~rhs_val: int, exp: W.t): W.t => {
+  let rec go = (e: W.t): W.t => {
+    let f_exp = (continue, e: W.t): W.t =>
       switch (e.term) {
       | Let(_, def, body)
           when
@@ -110,7 +109,7 @@ let strip_let_with_int_rhs = (~rhs_val: int, exp: Exp.t): Exp.t => {
         go(body)
       | _ => continue(e)
       };
-    MapTerm.Exp.map_term(~f_exp, e);
+    W.map_term(~f_exp, e);
   };
   go(exp);
 };
@@ -136,7 +135,7 @@ let eval_info_of_statics = info_map =>
   );
 
 let reuse_plan =
-    (~prev: EvaluatorState.incr_eval=IncrEval.empty, exp: Exp.t)
+    (~prev: EvaluatorState.incr_eval=IncrEval.empty, exp: W.t)
     : EvaluatorState.incr_eval => {
   let (info_map, elab) = statics_and_elab(exp);
   let eval_info = eval_info_of_statics(info_map);
@@ -149,8 +148,7 @@ let has_reuse = (ack_incr: EvaluatorState.incr_eval): bool =>
 let directly_reused = (id: Id.t, ack_incr: EvaluatorState.incr_eval): bool =>
   Id.Map.mem(id, ack_incr.entries);
 
-let frozen_ids_for =
-    (~prev: EvaluatorState.incr_eval, exp: Exp.t): list(Id.t) =>
+let frozen_ids_for = (~prev: EvaluatorState.incr_eval, exp: W.t): list(Id.t) =>
   IncrEval.frozen_ids(~incr=reuse_plan(~prev, exp));
 
 /* Run eval_incr AND compute the reuse plan for the same (~prev, exp) pair in
@@ -188,7 +186,7 @@ let test_streaming_plan_reuses_root_without_descending = () => {
   let eval_info = eval_info_of_statics(info_map);
   let stream =
     ReusePass.reuse_pass(~prev, ~eval_info, ~env=Builtins.env_init, elab);
-  let root_id = Exp.rep_id(elab);
+  let root_id = IdTagged.rep_id(elab);
   check(
     bool,
     "streaming plan records reusable root",
@@ -212,7 +210,7 @@ let test_streaming_plan_omits_misses_and_keeps_children = () => {
   let eval_info = eval_info_of_statics(info_map);
   let stream =
     ReusePass.reuse_pass(~prev, ~eval_info, ~env=Builtins.env_init, elab);
-  let root_id = Exp.rep_id(elab);
+  let root_id = IdTagged.rep_id(elab);
   check(
     bool,
     "streaming plan omits root cache miss",
@@ -240,7 +238,7 @@ let test_materialize_stream_state_marks_reused_entries = () => {
       IncrEval.outbox_of_completed(stream),
       elab,
     );
-  let root_id = Exp.rep_id(elab);
+  let root_id = IdTagged.rep_id(elab);
   check(
     bool,
     "materialized stream preserves root entry",
@@ -267,14 +265,14 @@ let eval_with_targets =
   Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, elab);
 };
 
-let replace_first_u_plus_one = (exp: Exp.t): Exp.t => {
+let replace_first_u_plus_one = (exp: W.t): W.t => {
   let changed = ref(false);
-  let f_exp = (continue, e: Exp.t): Exp.t =>
+  let f_exp = (continue, e: W.t): W.t =>
     if (changed^) {
       continue(e);
     } else {
       switch (e.term) {
-      | BinOp(Operators.Int(Operators.Plus), lhs, rhs) =>
+      | BinOp(Int(Plus), lhs, rhs) =>
         switch (lhs.term, rhs.term) {
         | (Var(u), Atom(Int(n)))
             when
@@ -287,7 +285,7 @@ let replace_first_u_plus_one = (exp: Exp.t): Exp.t => {
       | _ => continue(e)
       };
     };
-  MapTerm.Exp.map_term(~f_exp, exp);
+  W.map_term(~f_exp, exp);
 };
 
 /* Shared driver for the probe-replay regression tests below. Parses `src`
@@ -301,7 +299,7 @@ let check_probe_samples_survive_edit =
     (
       ~src: string,
       ~parse_fail: string,
-      ~edit: Exp.t => Exp.t,
+      ~edit: W.t => W.t,
       ~count_msg: string,
       ~targets_msg: string,
       (),
@@ -310,7 +308,6 @@ let check_probe_samples_survive_edit =
   | None => failwith(parse_fail)
   | Some(z) =>
     let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
-    let term = Language.SyntaxTerm.Exp.inject(term);
     let (info_map1, _) = statics_and_elab(term);
     let targets1 = targets_of_zipper(z, info_map1);
     let (_, state1) = eval_with_targets(~term, ~targets=targets1, ());
@@ -439,14 +436,14 @@ let test_partial_reuse_after_edit = () => {
     bool,
     "replace_int_lit actually changed the expression",
     true,
-    !Exp.fast_equal(exp1, exp2),
+    !W.equal(exp1, exp2),
   );
   let (_, _, incr1) = eval_incr(exp1);
   let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
   check(
     dhexp_typ,
     "Edit to z's rhs produces updated result",
-    parse_exp("213"),
+    elaborate(parse_exp("213")),
     r2,
   );
   /* Unchanged `x` and `y` RHSes must reuse. If reuse never fires we're
@@ -482,11 +479,16 @@ let test_dirty_propagates_to_downstream_sum = () => {
   let exp2 = replace_int_lit(~from=77, ~to_=2, exp1);
   let (r1, _, incr1) = eval_incr(exp1);
   let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
-  check(dhexp_typ, "First run sum = 5 + 77 = 82", parse_exp("82"), r1);
+  check(
+    dhexp_typ,
+    "First run sum = 5 + 77 = 82",
+    elaborate(parse_exp("82")),
+    r1,
+  );
   check(
     dhexp_typ,
     "After editing b, sum reflects new b (not stale cache)",
-    parse_exp("7"),
+    elaborate(parse_exp("7")),
     r2,
   );
   /* Sanity: the second run should still reuse SOMETHING (`a`'s rhs
@@ -528,12 +530,22 @@ let test_rhs_edit_after_body_edit_invalidates_body = () => {
   let (r1, _, incr1) = eval_incr(exp1);
   let (r2, _, incr2, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
   let (r3, _, _, plan3) = eval_incr_with_plan(~prev=incr2, exp3);
-  check(dhexp_typ, "Run 1: 5 + 77 + 88 = 170", parse_exp("170"), r1);
-  check(dhexp_typ, "Run 2: 5 + 77 + 99 = 181", parse_exp("181"), r2);
+  check(
+    dhexp_typ,
+    "Run 1: 5 + 77 + 88 = 170",
+    elaborate(parse_exp("170")),
+    r1,
+  );
+  check(
+    dhexp_typ,
+    "Run 2: 5 + 77 + 99 = 181",
+    elaborate(parse_exp("181")),
+    r2,
+  );
   check(
     dhexp_typ,
     "Run 3: 5 + 2 + 99 = 106 (NOT the stale 181)",
-    parse_exp("106"),
+    elaborate(parse_exp("106")),
     r3,
   );
   /* The "disjoint id spaces" failure mode would produce the correct
@@ -573,11 +585,11 @@ let test_function_body_edit_invalidates_apps = () => {
   let exp2 = replace_int_lit(~from=9, ~to_=3, exp1);
   let (r1, _, incr1) = eval_incr(exp1);
   let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
-  check(dhexp_typ, "Run 1: 45 + 90 = 135", parse_exp("135"), r1);
+  check(dhexp_typ, "Run 1: 45 + 90 = 135", elaborate(parse_exp("135")), r1);
   check(
     dhexp_typ,
     "Run 2 after body edit: 15 + 30 = 45",
-    parse_exp("45"),
+    elaborate(parse_exp("45")),
     r2,
   );
   /* Literals 5 and 10 at the call sites are unchanged — they should reuse. */
@@ -599,11 +611,11 @@ let test_function_arg_edit_reuses_other_calls = () => {
   let exp2 = replace_int_lit(~from=7, ~to_=100, exp1);
   let (r1, _, incr1) = eval_incr(exp1);
   let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
-  check(dhexp_typ, "Run 1: 14 + 22 = 36", parse_exp("36"), r1);
+  check(dhexp_typ, "Run 1: 14 + 22 = 36", elaborate(parse_exp("36")), r1);
   check(
     dhexp_typ,
     "Run 2 after first-arg edit: 200 + 22 = 222",
-    parse_exp("222"),
+    elaborate(parse_exp("222")),
     r2,
   );
   check(bool, "Second run reuses some entries", true, has_reuse(plan2));
@@ -630,23 +642,23 @@ in
     bool,
     "replace_int_lit actually changed the expression",
     true,
-    !Exp.fast_equal(exp1, exp2),
+    !W.equal(exp1, exp2),
   );
   let f20_id = {
     let found = ref(None);
-    let f_exp = (continue, e: Exp.t): Exp.t => {
+    let f_exp = (continue, e: W.t): W.t => {
       switch (e.term) {
       | Ap(_, _, arg) =>
         switch (arg.term) {
         | Atom(Int(n)) when String.equal(Bigint.to_string(n), "20") =>
-          found := Some(Exp.rep_id(e))
+          found := Some(IdTagged.rep_id(e))
         | _ => ()
         }
       | _ => ()
       };
       continue(e);
     };
-    let _ = MapTerm.Exp.map_term(~f_exp, exp1);
+    let _ = W.map_term(~f_exp, exp1);
     switch (found^) {
     | Some(id) => id
     | None => failwith("could not locate `f(20)` Ap node")
@@ -673,11 +685,16 @@ let test_if_untaken_branch_edit_reuses = () => {
   let exp2 = replace_int_lit(~from=77, ~to_=999, exp1);
   let (r1, _, incr1) = eval_incr(exp1);
   let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
-  check(dhexp_typ, "Run 1: taken branch = 42", parse_exp("42"), r1);
+  check(
+    dhexp_typ,
+    "Run 1: taken branch = 42",
+    elaborate(parse_exp("42")),
+    r1,
+  );
   check(
     dhexp_typ,
     "Run 2 after untaken-branch edit: still 42",
-    parse_exp("42"),
+    elaborate(parse_exp("42")),
     r2,
   );
   check(
@@ -699,7 +716,7 @@ let test_if_taken_branch_edit_updates = () => {
   check(
     dhexp_typ,
     "Run 2 after taken-branch edit: 13 (not stale 42)",
-    parse_exp("13"),
+    elaborate(parse_exp("13")),
     r2,
   );
   check(
@@ -719,11 +736,16 @@ let test_match_untaken_arm_edit_reuses = () => {
   let exp2 = replace_int_lit(~from=22, ~to_=333, exp1);
   let (r1, _, incr1) = eval_incr(exp1);
   let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
-  check(dhexp_typ, "Run 1: matched 0 -> 11", parse_exp("11"), r1);
+  check(
+    dhexp_typ,
+    "Run 1: matched 0 -> 11",
+    elaborate(parse_exp("11")),
+    r1,
+  );
   check(
     dhexp_typ,
     "Run 2 after untaken-arm edit: still 11",
-    parse_exp("11"),
+    elaborate(parse_exp("11")),
     r2,
   );
   check(
@@ -744,7 +766,7 @@ let test_match_taken_arm_edit_updates = () => {
   check(
     dhexp_typ,
     "Run 2 after taken-arm edit: 555 (not stale 11)",
-    parse_exp("555"),
+    elaborate(parse_exp("555")),
     r2,
   );
 };
@@ -757,11 +779,16 @@ let test_tuple_literal_edit_updates = () => {
   let exp2 = replace_int_lit(~from=20, ~to_=200, exp1);
   let (r1, _, _) = eval_incr(exp1);
   let (r2, _, _) = eval_incr(exp2);
-  check(dhexp_typ, "Run 1: x = (10, 20, 30)", parse_exp("(10, 20, 30)"), r1);
+  check(
+    dhexp_typ,
+    "Run 1: x = (10, 20, 30)",
+    elaborate(parse_exp("(10, 20, 30)")),
+    r1,
+  );
   check(
     dhexp_typ,
     "Run 2 after editing tuple middle: x = (10, 200, 30)",
-    parse_exp("(10, 200, 30)"),
+    elaborate(parse_exp("(10, 200, 30)")),
     r2,
   );
 };
@@ -774,11 +801,16 @@ let test_tuple_destructuring_edit_updates = () => {
   let exp2 = replace_int_lit(~from=20, ~to_=200, exp1);
   let (r1, _, incr1) = eval_incr(exp1);
   let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
-  check(dhexp_typ, "Run 1: 10 + 20 + 30 = 60", parse_exp("60"), r1);
+  check(
+    dhexp_typ,
+    "Run 1: 10 + 20 + 30 = 60",
+    elaborate(parse_exp("60")),
+    r1,
+  );
   check(
     dhexp_typ,
     "Run 2 after editing tuple middle: 10 + 200 + 30 = 240",
-    parse_exp("240"),
+    elaborate(parse_exp("240")),
     r2,
   );
   check(bool, "Second run reuses some entries", true, has_reuse(plan2));
@@ -793,11 +825,16 @@ let test_list_literal_element_edit_updates = () => {
   let exp2 = replace_int_lit(~from=8, ~to_=88, exp1);
   let (r1, _, incr1) = eval_incr(exp1);
   let (r2, _, _) = eval_incr(~prev=incr1, exp2);
-  check(dhexp_typ, "Run 1: length [7, 8, 9] = 3", parse_exp("3"), r1);
+  check(
+    dhexp_typ,
+    "Run 1: length [7, 8, 9] = 3",
+    elaborate(parse_exp("3")),
+    r1,
+  );
   check(
     dhexp_typ,
     "Run 2 after element edit: length still 3",
-    parse_exp("3"),
+    elaborate(parse_exp("3")),
     r2,
   );
 };
@@ -817,11 +854,11 @@ let test_shadowing_inner_let_edit = () => {
   let exp2 = replace_int_lit(~from=7, ~to_=77, exp1);
   let (r1, _, incr1) = eval_incr(exp1);
   let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
-  check(dhexp_typ, "Run 1: 10 + 7 = 17", parse_exp("17"), r1);
+  check(dhexp_typ, "Run 1: 10 + 7 = 17", elaborate(parse_exp("17")), r1);
   check(
     dhexp_typ,
     "Run 2 after inner-x edit: 10 + 77 = 87",
-    parse_exp("87"),
+    elaborate(parse_exp("87")),
     r2,
   );
   check(bool, "Shadowing still allows reuse", true, has_reuse(plan2));
@@ -841,7 +878,7 @@ let test_function_body_is_deferred = () => {
   let src = "let f = fun x -> x + 1 in f(5) + f(5)";
   let exp = parse_exp(src);
   let (r, _, incr) = eval_incr(exp);
-  check(dhexp_typ, "f(5) + f(5) = 12", parse_exp("12"), r);
+  check(dhexp_typ, "f(5) + f(5) = 12", elaborate(parse_exp("12")), r);
   check(
     bool,
     "Entries recorded for non-deferred positions",
@@ -907,7 +944,7 @@ let test_pbt_regression_unit_pat_dup_label_dh_let = () => {
     bool,
     "replace_int_lit actually changed the expression",
     true,
-    !Exp.fast_equal(exp1, exp2),
+    !W.equal(exp1, exp2),
   );
   let (r_fresh, _, _) = eval_incr(exp2);
   let (_, _, incr_prev) = eval_incr(exp1);
@@ -964,10 +1001,10 @@ let c = {
     bool,
     "replace_int_lit actually changed the expression",
     true,
-    !Exp.fast_equal(exp1, exp2),
+    !W.equal(exp1, exp2),
   );
   /* Locate module c's RHS — the third top-level `let` (after fib, a). */
-  let rec find_c_rhs = (depth, e: Exp.t): option(Exp.t) =>
+  let rec find_c_rhs = (depth, e: W.t): option(W.t) =>
     switch (e.term) {
     | Let(_, rhs, _) when depth == 2 => Some(rhs)
     | Let(_, _, body) => find_c_rhs(depth + 1, body)
@@ -990,9 +1027,9 @@ let c = {
       | [_first, ...rest] =>
         List.filter_map(
           ~f=
-            (item: Mod.t) =>
+            (item: SyntaxTerm.Mod.t) =>
               switch (item.term) {
-              | ModLet(_, _) => Some(Mod.rep_id(item))
+              | ModLet(_, _) => Some(IdTagged.rep_id(item))
               | _ => None
               },
           rest,
@@ -1051,7 +1088,7 @@ let test_tuple_elab_gives_distinct_tuplabel_ids = () => {
     };
   let ids =
     List.map(
-      ~f=entry => Exp.rep_id(TupleEntry.value(entry)),
+      ~f=entry => IdTagged.rep_id(TupleEntry.value(entry)),
       rhs_tuple_elts,
     );
   check(
@@ -1118,15 +1155,15 @@ let test_diag_module_in_unchanged_rhs_tuple_lands_in_frozen = () => {
     bool,
     "replace_int_lit actually changed the expression",
     true,
-    !Exp.fast_equal(exp1, exp2),
+    !W.equal(exp1, exp2),
   );
-  let rec find_let_x_rhs = (e: Exp.t): option(Exp.t) =>
+  let rec find_let_x_rhs = (e: W.t): option(W.t) =>
     switch (e.term) {
     | Let(_, rhs, _) => Some(rhs)
     | Parens(inner) => find_let_x_rhs(inner)
     | _ => None
     };
-  let rec unwrap_parens = (e: Exp.t): Exp.t =>
+  let rec unwrap_parens = (e: W.t): W.t =>
     switch (e.term) {
     | Parens(inner) => unwrap_parens(inner)
     | _ => e
@@ -1142,15 +1179,15 @@ let test_diag_module_in_unchanged_rhs_tuple_lands_in_frozen = () => {
     | Tuple([Unlabeled(fst), Unlabeled(snd)]) =>
       let module_id =
         switch (unwrap_parens(fst).term) {
-        | Module(_) => Exp.rep_id(unwrap_parens(fst))
+        | Module(_) => IdTagged.rep_id(unwrap_parens(fst))
         | _ => failwith("first slot is not a Module")
         };
       let zero_id =
         switch (unwrap_parens(snd).term) {
-        | Atom(Int(_)) => Exp.rep_id(unwrap_parens(snd))
+        | Atom(Int(_)) => IdTagged.rep_id(unwrap_parens(snd))
         | _ => failwith("second slot is not an Atom")
         };
-      (Exp.rep_id(rhs_inner), module_id, zero_id);
+      (IdTagged.rep_id(rhs_inner), module_id, zero_id);
     | _ => failwith("rhs inner is not a 2-tuple")
     };
   let (_, _, incr1) = eval_incr(exp1);
@@ -1212,15 +1249,20 @@ let test_delete_inner_let_uncovers_outer_binding = () => {
     bool,
     "strip_let_with_int_rhs actually changed the expression",
     true,
-    !Exp.fast_equal(exp_with, exp_without),
+    !W.equal(exp_with, exp_without),
   );
   let (r1, _, incr1) = eval_incr(exp_with);
   let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp_without);
-  check(dhexp_typ, "Run 1: inner x=1 wins, x+x = 2", parse_exp("2"), r1);
+  check(
+    dhexp_typ,
+    "Run 1: inner x=1 wins, x+x = 2",
+    elaborate(parse_exp("2")),
+    r1,
+  );
   check(
     dhexp_typ,
     "Run 2 after deleting inner Let: outer x=10 wins, x+x = 20",
-    parse_exp("20"),
+    elaborate(parse_exp("20")),
     r2,
   );
   check(
@@ -1249,11 +1291,16 @@ let test_add_inner_let_shadows_outer_binding = () => {
   let exp_without = strip_let_with_int_rhs(~rhs_val=1, exp_with);
   let (r1, _, incr1) = eval_incr(exp_without);
   let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp_with);
-  check(dhexp_typ, "Run 1: only outer x=10, x+x = 20", parse_exp("20"), r1);
+  check(
+    dhexp_typ,
+    "Run 1: only outer x=10, x+x = 20",
+    elaborate(parse_exp("20")),
+    r1,
+  );
   check(
     dhexp_typ,
     "Run 2 after adding inner Let: inner x=1 shadows, x+x = 2",
-    parse_exp("2"),
+    elaborate(parse_exp("2")),
     r2,
   );
   check(
@@ -1299,7 +1346,7 @@ f(8)|};
     bool,
     "replace_int_lit actually changed the expression",
     true,
-    !Exp.fast_equal(exp1, exp2),
+    !W.equal(exp1, exp2),
   );
   /* The `f(8)` Ap is the top-level call; its argument is Atom(Int(8)).
    * The recursive call inside f's body is `f(n - 1)`, which has a BinOp
@@ -1307,19 +1354,19 @@ f(8)|};
    * the top-level Ap. */
   let f8_id = {
     let found = ref(None);
-    let f_exp = (continue, e: Exp.t): Exp.t => {
+    let f_exp = (continue, e: W.t): W.t => {
       switch (e.term) {
       | Ap(_, _, arg) =>
         switch (arg.term) {
         | Atom(Int(n)) when String.equal(Bigint.to_string(n), "8") =>
-          found := Some(Exp.rep_id(e))
+          found := Some(IdTagged.rep_id(e))
         | _ => ()
         }
       | _ => ()
       };
       continue(e);
     };
-    let _ = MapTerm.Exp.map_term(~f_exp, exp1);
+    let _ = W.map_term(~f_exp, exp1);
     switch (found^) {
     | Some(id) => id
     | None => failwith("could not locate `f(8)` Ap node")
@@ -1327,8 +1374,13 @@ f(8)|};
   };
   let (r1, _, incr1) = eval_incr(exp1);
   let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
-  check(dhexp_typ, "Run 1: f(8) = 1", parse_exp("1"), r1);
-  check(dhexp_typ, "Run 2: f(8) = 1 (unchanged)", parse_exp("1"), r2);
+  check(dhexp_typ, "Run 1: f(8) = 1", elaborate(parse_exp("1")), r1);
+  check(
+    dhexp_typ,
+    "Run 2: f(8) = 1 (unchanged)",
+    elaborate(parse_exp("1")),
+    r2,
+  );
   check(
     bool,
     "Run 2 reuses something (sanity, not a from-scratch run)",
@@ -1371,7 +1423,7 @@ let test_three_run_leftmost_binop_reuses_on_run3 = () => {
    * being Atom(Int) literals 1 and 2. */
   let plus_1_2_id = {
     let found = ref(None);
-    let f_exp = (continue, e: Exp.t): Exp.t => {
+    let f_exp = (continue, e: W.t): W.t => {
       switch (e.term) {
       | BinOp(_, lhs, rhs) =>
         switch (lhs.term, rhs.term) {
@@ -1379,14 +1431,14 @@ let test_three_run_leftmost_binop_reuses_on_run3 = () => {
             when
               String.equal(Bigint.to_string(a), "1")
               && String.equal(Bigint.to_string(b), "2") =>
-          found := Some(Exp.rep_id(e))
+          found := Some(IdTagged.rep_id(e))
         | _ => ()
         }
       | _ => ()
       };
       continue(e);
     };
-    let _ = MapTerm.Exp.map_term(~f_exp, exp1);
+    let _ = W.map_term(~f_exp, exp1);
     switch (found^) {
     | Some(id) => id
     | None => failwith("could not locate `1 + 2` BinOp")
@@ -1395,9 +1447,9 @@ let test_three_run_leftmost_binop_reuses_on_run3 = () => {
   let (r1, _, incr1) = eval_incr(exp1);
   let (r2, _, incr2) = eval_incr(~prev=incr1, exp2);
   let (r3, _, _, plan3) = eval_incr_with_plan(~prev=incr2, exp3);
-  check(dhexp_typ, "Run 1: 1+2+3+4 = 10", parse_exp("10"), r1);
-  check(dhexp_typ, "Run 2: 1+2+3+5 = 11", parse_exp("11"), r2);
-  check(dhexp_typ, "Run 3: 1+2+4+5 = 12", parse_exp("12"), r3);
+  check(dhexp_typ, "Run 1: 1+2+3+4 = 10", elaborate(parse_exp("10")), r1);
+  check(dhexp_typ, "Run 2: 1+2+3+5 = 11", elaborate(parse_exp("11")), r2);
+  check(dhexp_typ, "Run 3: 1+2+4+5 = 12", elaborate(parse_exp("12")), r3);
   /* Sanity: on run 2, `(1+2)+3` is unchanged from run 1, so it should be
    * reused — short-circuiting the descent. That means `1+2` itself is
    * NOT directly visited on run 2 (its parent's reuse subsumed it), but
@@ -1454,15 +1506,15 @@ let test_outer_edit_does_not_dirty_inner_shadowed_use = () => {
    * Exp.Var("x") in the source (the let pats are Pats, not Exps). */
   let body_x_id = {
     let found = ref(None);
-    let f_exp = (continue, e: Exp.t): Exp.t => {
+    let f_exp = (continue, e: W.t): W.t => {
       switch (e.term) {
       | Var(x) when String.equal(Var.to_string(x), "x") =>
-        found := Some(Exp.rep_id(e))
+        found := Some(IdTagged.rep_id(e))
       | _ => ()
       };
       continue(e);
     };
-    let _ = MapTerm.Exp.map_term(~f_exp, exp1);
+    let _ = W.map_term(~f_exp, exp1);
     switch (found^) {
     | Some(id) => id
     | None => failwith("could not locate body `x` Var node")
@@ -1470,11 +1522,16 @@ let test_outer_edit_does_not_dirty_inner_shadowed_use = () => {
   };
   let (r1, _, incr1) = eval_incr(exp1);
   let (r2, _, _) = eval_incr(~prev=incr1, exp2);
-  check(dhexp_typ, "Run 1: inner x=4 wins, x = 4", parse_exp("4"), r1);
+  check(
+    dhexp_typ,
+    "Run 1: inner x=4 wins, x = 4",
+    elaborate(parse_exp("4")),
+    r1,
+  );
   check(
     dhexp_typ,
     "Run 2 after outer x=5->6: still 4 (inner shadows outer)",
-    parse_exp("4"),
+    elaborate(parse_exp("4")),
     r2,
   );
   /* The body `x` is not recalculated. It's either directly in `reused`
@@ -1509,8 +1566,8 @@ let test_let_rhs_becomes_hole_invalidates_body = () => {
   /* Derive the without-hole version by finding the BinOp(Plus, 4, ?) and
    * replacing it with just its left operand (4). Preserves all surrounding
    * ids including the body `x + 1`. */
-  let strip_plus_hole = (exp: Exp.t): Exp.t => {
-    let f_exp = (continue, e: Exp.t): Exp.t =>
+  let strip_plus_hole = (exp: W.t): W.t => {
+    let f_exp = (continue, e: W.t): W.t =>
       switch (e.term) {
       | BinOp(_, lhs, rhs) =>
         switch (rhs.term) {
@@ -1519,20 +1576,20 @@ let test_let_rhs_becomes_hole_invalidates_body = () => {
         }
       | _ => continue(e)
       };
-    MapTerm.Exp.map_term(~f_exp, exp);
+    W.map_term(~f_exp, exp);
   };
   let exp_without_hole = strip_plus_hole(exp_with_hole);
   check(
     bool,
     "strip_plus_hole actually changed the expression",
     true,
-    !Exp.fast_equal(exp_with_hole, exp_without_hole),
+    !W.equal(exp_with_hole, exp_without_hole),
   );
   /* Locate the body `x + 1` BinOp id — its lhs is Var("x") and rhs is
    * Atom(Int(1)). */
   let body_id = {
     let found = ref(None);
-    let f_exp = (continue, e: Exp.t): Exp.t => {
+    let f_exp = (continue, e: W.t): W.t => {
       switch (e.term) {
       | BinOp(_, lhs, rhs) =>
         switch (lhs.term, rhs.term) {
@@ -1540,14 +1597,14 @@ let test_let_rhs_becomes_hole_invalidates_body = () => {
             when
               String.equal(Var.to_string(x), "x")
               && String.equal(Bigint.to_string(n), "1") =>
-          found := Some(Exp.rep_id(e))
+          found := Some(IdTagged.rep_id(e))
         | _ => ()
         }
       | _ => ()
       };
       continue(e);
     };
-    let _ = MapTerm.Exp.map_term(~f_exp, exp_with_hole);
+    let _ = W.map_term(~f_exp, exp_with_hole);
     switch (found^) {
     | Some(id) => id
     | None => failwith("could not locate body `x + 1` BinOp node")
@@ -1557,7 +1614,12 @@ let test_let_rhs_becomes_hole_invalidates_body = () => {
   let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp_with_hole);
   print_endline("DIAG r1 = " ++ Exp.show(r1));
   print_endline("DIAG r2 = " ++ Exp.show(r2));
-  check(dhexp_typ, "Run 1: x = 4, x + 1 = 5", parse_exp("5"), r1);
+  check(
+    dhexp_typ,
+    "Run 1: x = 4, x + 1 = 5",
+    elaborate(parse_exp("5")),
+    r1,
+  );
   check(
     bool,
     "Run 2 result differs from Run 1 (x is now a hole, body shouldn't be 5)",
@@ -1587,7 +1649,12 @@ let test_swap_counterexample = () => {
   let (_, _, incr1) = eval_incr(exp1);
   let (r2, _, _) = eval_incr(~prev=incr1, exp2);
   // check value is correct after swap
-  check(dhexp_typ, "Run 1: inner x=2 wins, x = 2", parse_exp("4"), r2);
+  check(
+    dhexp_typ,
+    "Run 1: inner x=2 wins, x = 2",
+    elaborate(parse_exp("4")),
+    r2,
+  );
 };
 
 let test_reuse_provenance_distinguishes_pattern_shapes = () => {
@@ -1688,23 +1755,23 @@ n|};
     bool,
     "replace_int_lit actually changed the expression",
     true,
-    !Exp.fast_equal(exp1, exp2),
+    !W.equal(exp1, exp2),
   );
   /* Locate the `string_length("hello")` Ap by its string-literal argument. */
   let builtin_ap_id = {
     let found = ref(None);
-    let f_exp = (continue, e: Exp.t): Exp.t => {
+    let f_exp = (continue, e: W.t): W.t => {
       switch (e.term) {
       | Ap(_, _, arg) =>
         switch (arg.term) {
-        | Atom(String("hello")) => found := Some(Exp.rep_id(e))
+        | Atom(String("hello")) => found := Some(IdTagged.rep_id(e))
         | _ => ()
         }
       | _ => ()
       };
       continue(e);
     };
-    let _ = MapTerm.Exp.map_term(~f_exp, exp1);
+    let _ = W.map_term(~f_exp, exp1);
     switch (found^) {
     | Some(id) => id
     | None => failwith("could not locate `string_length(\"hello\")` Ap node")
@@ -1715,10 +1782,15 @@ n|};
   check(
     dhexp_typ,
     "Run 1: string_length(\"hello\") = 5",
-    parse_exp("5"),
+    elaborate(parse_exp("5")),
     r1,
   );
-  check(dhexp_typ, "Run 2: result unchanged = 5", parse_exp("5"), r2);
+  check(
+    dhexp_typ,
+    "Run 2: result unchanged = 5",
+    elaborate(parse_exp("5")),
+    r2,
+  );
   /* The bug we're pinning: without seeding the reuse_map from env, the
    * builtin name in the Ap's co_ctx forces a permanent cache miss here. */
   check(
@@ -1737,10 +1809,10 @@ let lexeme_edit_test =
     "lexeme-only edit invalidates reuse",
     `Quick,
     () => {
-      let replace_lexeme = (from: string, to_: string, e: Exp.t): Exp.t =>
-        Exp.map_term(
+      let replace_lexeme = (from: string, to_: string, e: W.t): W.t =>
+        W.map_term(
           ~f_exp=
-            (continue, t: Exp.t) =>
+            (continue, t: W.t) =>
               continue(
                 Option.equal(String.equal, t.annotation.lexeme, Some(from))
                   ? {
@@ -1756,8 +1828,7 @@ let lexeme_edit_test =
         );
       let exp1 =
         switch (Haz3lcore.Parser.to_segment("let y = 1 @@ 2 in y", ~root=Exp)) {
-        | Some(seg) =>
-          Haz3lcore.MakeTerm.go(seg).term |> Language.SyntaxTerm.Exp.inject
+        | Some(seg) => Haz3lcore.MakeTerm.go(seg).term
         | None => Alcotest.fail("parse failed")
         };
       let (r1, _, incr1) = eval_incr(exp1);

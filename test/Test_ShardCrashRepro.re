@@ -163,8 +163,7 @@ let tests = (
  * rename of a bound var use-site to an unbound name, re-eval with ~prev. */
 
 /* These cases edit programs as Unified terms */
-let parse_exp = s =>
-  Language.SyntaxTerm.Exp.inject(Test_Evaluator_Prelude.parse_exp(s));
+let parse_exp = s => elaborate(Test_Evaluator_Prelude.parse_exp(s));
 
 let statics_and_elab_with =
     (~settings: Language.CoreSettings.t, exp: Language.Exp.t) =>

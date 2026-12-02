@@ -79,13 +79,10 @@ let read_file = (path: string): string => {
    Projector-unwrap half of the old bundled flag). ignore_projectors
    because the menhir grammar erases ^^triggers, so its terms never carry
    the Projector wrappers MakeTerm produces for them. */
-let equal_terms =
-  Equality.(
-    equality({
-      ...syntactic_settings,
-      ignore_projectors: true,
-    }).
-      exp
+let equal_terms = (e1, e2) =>
+  SyntaxTerm.Exp.equal(
+    SyntaxTerm.Exp.strip_projectors(e1),
+    SyntaxTerm.Exp.strip_projectors(e2),
   );
 
 let check_file = (path: string): unit => {
@@ -102,7 +99,7 @@ let check_file = (path: string): unit => {
     switch (MenhirParser.Interface.parse_program(txt)) {
     | ast =>
       Ok(
-        Grammar.map_exp_t(
+        Grammar.Syntax.map_exp_t(
           _ => IdTagged.IdTag.fresh(),
           MenhirParser.Conversion.Exp.of_menhir_ast(ast),
         ),
@@ -114,12 +111,7 @@ let check_file = (path: string): unit => {
   switch (mk, mh, gap) {
   | (_, _, Some(_reason)) => () /* known gap: tolerated, tracked above */
   | (Some(mk), Ok(mh), None) =>
-    check(
-      bool,
-      "menhir == maketerm: " ++ path,
-      true,
-      equal_terms(Language.SyntaxTerm.Exp.inject(mk), mh),
-    )
+    check(bool, "menhir == maketerm: " ++ path, true, equal_terms(mk, mh))
   | (Some(_), Error(err), None) =>
     fail("menhir rejects " ++ path ++ ": " ++ err)
   | (None, _, None) => () /* editor parser rejects it too; out of scope */

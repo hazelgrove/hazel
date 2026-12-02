@@ -22,7 +22,7 @@ let qcheck_statics_does_not_crash =
     ~count=10000,
     QCheck_Util.arb_exp(~minimal_idents=true, 50),
     exp => {
-    switch (statics(Language.Readback.exp(exp) |> Option.value_exn)) {
+    switch (statics(exp)) {
     | _m => true
     | exception Stack_overflow => true // TODO https://github.com/hazelgrove/hazel/issues/1622
     | exception (Failure(f) as e) =>
@@ -56,13 +56,13 @@ let safe_statics = (~ctx=?, exp) => {
    Programs statics cannot process are skipped, as in `safe_statics`. */
 let check_no_violations =
     (
-      ~violations: (Statics.Map.t, Language.Exp.t) => list('a),
+      ~violations: (Statics.Map.t, SyntaxTerm.Exp.t) => list('a),
       ~show: 'a => string,
       ~msg: string,
-      exp: Language.Exp.t,
+      exp: SyntaxTerm.Exp.t,
     )
     : unit =>
-  switch (safe_statics(Language.Readback.exp(exp) |> Option.value_exn)) {
+  switch (safe_statics(exp)) {
   | `Skip => ()
   | `Ok(info_map, _elab) =>
     Alcotest.(
@@ -76,8 +76,8 @@ let check_no_violations =
   };
 
 let elab_type_of =
-    (info_map: Statics.Map.t, exp: Language.Exp.t): option(Ty.t) =>
-  switch (Statics.Map.lookup_exp(Exp.rep_id(exp), info_map)) {
+    (info_map: Statics.Map.t, exp: IdTagged.t(_)): option(Ty.t) =>
+  switch (Statics.Map.lookup_exp(IdTagged.rep_id(exp), info_map)) {
   | Some({ana, ty, ctx, _}) =>
     Some(
       Ty.match_synswitch(ana, ty) |> Ty.normalize(ctx) |> Ty.all_ids_temp,
@@ -87,8 +87,8 @@ let elab_type_of =
 
 /* Property: running statics on the elaborated expression yields the same type
    as the original expression. */
-let check_elaboration_preserves_type = (exp: Language.Exp.t): unit =>
-  switch (safe_statics(Language.Readback.exp(exp) |> Option.value_exn)) {
+let check_elaboration_preserves_type = (exp: SyntaxTerm.Exp.t): unit =>
+  switch (safe_statics(exp)) {
   | `Skip => ()
   | `Ok(m_user, elab) =>
     switch (elab_type_of(m_user, exp)) {
@@ -145,7 +145,7 @@ let qcheck_elaboration_preserves_type_disabled =
    Bare labels are skipped: a bare label has no type outside its enclosing
    product type. */
 type syn_disagreement = {
-  sub: Language.Exp.t,
+  sub: SyntaxTerm.Exp.t,
   parent_ty: Ty.t,
   fresh_ty: Ty.t,
 };
@@ -159,25 +159,25 @@ let show_syn_disagreement = ({sub, parent_ty, fresh_ty}: syn_disagreement) =>
   );
 
 let syn_and_elab_of =
-    (info_map: Statics.Map.t, exp: Language.Exp.t)
-    : option((Ty.t, Ctx.t, Language.Exp.t)) =>
-  switch (Statics.Map.lookup_exp(Exp.rep_id(exp), info_map)) {
+    (info_map: Statics.Map.t, exp: SyntaxTerm.Exp.t)
+    : option((Ty.t, Ctx.t, Exp.t)) =>
+  switch (Statics.Map.lookup_exp(IdTagged.rep_id(exp), info_map)) {
   | Some({elab_syn_ty, ctx, elab_term, _}) =>
     Some((elab_syn_ty, ctx, elab_term))
   | None => None
   };
 
-let is_bare_label = (e: Language.Exp.t): bool =>
-  switch (Exp.term_of(e)) {
+let is_bare_label = (e: SyntaxTerm.Exp.t): bool =>
+  switch (IdTagged.term_of(e)) {
   | LabelLit(_) => true
   | _ => false
   };
 
 let differing_subs =
-    (info_map: Statics.Map.t, exp: Language.Exp.t): list(syn_disagreement) => {
+    (info_map: Statics.Map.t, exp: SyntaxTerm.Exp.t): list(syn_disagreement) => {
   let results = ref([]);
   let _ =
-    Exp.map_term(
+    SyntaxTerm.Exp.map_term(
       ~f_exp=
         (cont, sub) => {
           if (!is_bare_label(sub)) {
@@ -195,7 +195,7 @@ let differing_subs =
               | `Skip => ()
               | `Ok(m_elab, _) =>
                 switch (
-                  Statics.Map.lookup_exp(Exp.rep_id(elab_term), m_elab)
+                  Statics.Map.lookup_exp(IdTagged.rep_id(elab_term), m_elab)
                 ) {
                 | None => ()
                 | Some({elab_syn_ty, ctx: elab_ctx, _}) =>
@@ -272,24 +272,24 @@ let show_elab_id_mismatch = ({info_id, elab_id}: elab_id_mismatch) =>
     Id.to_string(elab_id),
   );
 
-let collect_user_term_ids = (exp: Language.Exp.t): Id.Set.t => {
+let collect_user_term_ids = (exp: SyntaxTerm.Exp.t): Id.Set.t => {
   let acc = ref(Id.Set.empty);
-  let f_exp = (continue, e: Language.Exp.t): Language.Exp.t => {
-    acc := Id.Set.add(Exp.rep_id(e), acc^);
+  let f_exp = (continue, e: SyntaxTerm.Exp.t): SyntaxTerm.Exp.t => {
+    acc := Id.Set.add(IdTagged.rep_id(e), acc^);
     continue(e);
   };
-  let _ = MapTerm.Exp.map_term(~f_exp, exp);
+  let _ = SyntaxTerm.Exp.map_term(~f_exp, exp);
   acc^;
 };
 
 let elab_ids_outside_user_term =
-    (info_map: Statics.Map.t, exp: Language.Exp.t): list(elab_id_mismatch) => {
+    (info_map: Statics.Map.t, exp: SyntaxTerm.Exp.t): list(elab_id_mismatch) => {
   let user_ids = collect_user_term_ids(exp);
   Id.Map.fold(
     (info_id, info, acc) =>
       switch (info) {
       | Info.InfoExp({elab_term, _}) =>
-        let elab_id = Exp.rep_id(elab_term);
+        let elab_id = IdTagged.rep_id(elab_term);
         let mismatch = {
           info_id,
           elab_id,

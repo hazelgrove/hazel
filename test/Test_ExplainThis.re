@@ -31,7 +31,7 @@ let qcheck_explainthis_does_not_crash =
        itself does not raise for any sub-term it is asked to document. The
        color map is harvested too, since that is where the explanation's
        markdown is parsed. */
-    switch (statics(Readback.exp(exp) |> Option.value_exn)) {
+    switch (statics(exp)) {
     | exception _ => true
     | info_map =>
       Id.Map.iter(

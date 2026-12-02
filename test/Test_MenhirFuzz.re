@@ -7,9 +7,9 @@ open Language;
    run (outside string literals) with a random alternative, and require the
    two parsers to still agree. */
 
-let print_core = (exp: Exp.t): string =>
+let print_core = (exp: SyntaxTerm.Exp.t): string =>
   exp
-  |> ExpToSegment.exp_to_segment(
+  |> ExpToSegment.Syntax.exp_to_segment(
        ~settings=ExpToSegment.Settings.editable(~inline=true),
        _,
      )
@@ -69,22 +69,17 @@ let fuzz_whitespace = (choices: array(int), s: string): string => {
   Stdlib.Buffer.contents(buf);
 };
 
-let make_term_parse = (s: string): option(Exp.t) =>
+let make_term_parse = (s: string): option(SyntaxTerm.Exp.t) =>
   switch (Parser.to_zipper(s, ~root=Exp)) {
-  | Some(z) =>
-    Some(
-      Language.SyntaxTerm.Exp.inject(
-        MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
-      ),
-    )
+  | Some(z) => Some(MakeTerm.from_zip_for_sem(z, ~root=Exp).term)
   | None => None
   };
 
-let menhir_parse = (s: string): option(Exp.t) =>
+let menhir_parse = (s: string): option(SyntaxTerm.Exp.t) =>
   switch (MenhirParser.Interface.parse_program(s)) {
   | ast =>
     Some(
-      Grammar.map_exp_t(
+      Grammar.Syntax.map_exp_t(
         _ => IdTagged.IdTag.fresh(),
         MenhirParser.Conversion.Exp.of_menhir_ast(ast),
       ),
@@ -92,15 +87,7 @@ let menhir_parse = (s: string): option(Exp.t) =>
   | exception _ => None
   };
 
-let equal_terms =
-  Equality.(
-    equality({
-      ...syntactic_settings,
-      ignore_parens: true,
-      ignore_projectors: true,
-    }).
-      exp
-  );
+let equal_terms = Test_Menhir.equal_written;
 
 let arb_fuzzed = {
   open QCheck;

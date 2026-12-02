@@ -1639,6 +1639,12 @@ let roundtrip_projector_tests = (
    the identity on it: text always; tile ids only for hole-free renders
    (explicit-hole tiles print back as grout — audit class A4, hole
    flavor not yet in terms). */
+/* Written terms that are the same, lexemes included, ids aside */
+let same_with_lexemes =
+  Grammar.Syntax.equal_exp_t((a: IdTagged.IdTag.t, b: IdTagged.IdTag.t) =>
+    Option.equal(String.equal, a.lexeme, b.lexeme)
+  );
+
 let arb_segment_fixpoint =
   QCheck.Test.make(
     ~name="ExpToSegment: PreserveExact segment fixpoint on generated exps",
@@ -1647,7 +1653,7 @@ let arb_segment_fixpoint =
     exp => {
       let text =
         exp
-        |> ExpToSegment.exp_to_segment(
+        |> ExpToSegment.Syntax.exp_to_segment(
              ~settings=ExpToSegment.Settings.editable(~inline=true),
              _,
            )
@@ -1661,10 +1667,7 @@ let arb_segment_fixpoint =
         && List.equal(String.equal, tile_ids(seg), tile_ids(seg2))
         && Segment.equiv_mod_grout(seg, seg2)
         /* P3 closure: reparsing the print gives the same term */
-        && Language.Exp.fast_equal_with_lexemes(
-             Language.SyntaxTerm.Exp.inject(term),
-             Language.SyntaxTerm.Exp.inject(MakeTerm.go(seg2).term),
-           );
+        && same_with_lexemes(term, MakeTerm.go(seg2).term);
       };
     },
   );
@@ -1716,7 +1719,7 @@ let arb_perturbed_fixpoint =
     ((exp, seed)) => {
       let text =
         exp
-        |> ExpToSegment.exp_to_segment(
+        |> ExpToSegment.Syntax.exp_to_segment(
              ~settings=ExpToSegment.Settings.editable(~inline=true),
              _,
            )
@@ -1731,10 +1734,7 @@ let arb_perturbed_fixpoint =
         && List.equal(String.equal, tile_ids(seg), tile_ids(seg2))
         && Segment.equiv_mod_grout(seg, seg2)
         /* P3 closure: reparsing the print gives the same term */
-        && Language.Exp.fast_equal_with_lexemes(
-             Language.SyntaxTerm.Exp.inject(term),
-             Language.SyntaxTerm.Exp.inject(MakeTerm.go(seg2).term),
-           );
+        && same_with_lexemes(term, MakeTerm.go(seg2).term);
       };
     },
   );

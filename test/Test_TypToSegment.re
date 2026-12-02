@@ -372,8 +372,8 @@ let qcheck_dynamic_ids_are_emitted =
     ~name="every dynamic id appears in the printed segment",
     ~count=300,
     QCheck.pair(
-      QCheck_Util.arb_typ(~minimal_idents=false, 12),
-      QCheck_Util.arb_typ(~minimal_idents=false, 12),
+      QCheck_Util.arb_elab_typ(~minimal_idents=false, 12),
+      QCheck_Util.arb_elab_typ(~minimal_idents=false, 12),
     ),
     ((static_typ, dynamic_typ)) => {
       let {dynamic_ids, emitted, _} =
@@ -388,7 +388,7 @@ let qcheck_fully_dynamic_colours_everything =
   QCheck.Test.make(
     ~name="a wholly runtime-derived type has every tile green",
     ~count=300,
-    QCheck_Util.arb_typ(~minimal_idents=false, 12),
+    QCheck_Util.arb_elab_typ(~minimal_idents=false, 12),
     dynamic_typ => {
       /* Only meaningful when runtime refined something: if the dynamic type
          is itself unknown, nothing was learned and nothing should be green. */
@@ -412,7 +412,7 @@ let qcheck_identical_colours_nothing =
   QCheck.Test.make(
     ~name="a type identical to the static one dynamic_ids nothing",
     ~count=300,
-    QCheck_Util.arb_typ(~minimal_idents=false, 12),
+    QCheck_Util.arb_elab_typ(~minimal_idents=false, 12),
     typ => {
       let {dynamic_ids, _} =
         dynamic_ids_and_printed(~static_typ=typ, ~dynamic_typ=typ);
@@ -428,7 +428,7 @@ let qcheck_prepared_ids_are_sufficient =
   QCheck.Test.make(
     ~name="a prepared type carries every id printing it consumes",
     ~count=500,
-    QCheck_Util.arb_typ(~minimal_idents=false, 20),
+    QCheck_Util.arb_elab_typ(~minimal_idents=false, 20),
     typ =>
     TypToSegment.ids_sufficient(~settings, computed(typ))
   );

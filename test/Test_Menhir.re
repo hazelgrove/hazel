@@ -2,60 +2,57 @@ open MenhirParser;
 open Alcotest;
 open Language;
 module Fresh = IdTagged.FreshGrammar;
-let alco_check =
-  (testable(Fmt.using(Exp.show, Fmt.string)))(
-    // This is syntactic with ignore_wrappers=true
-    Equality.(
-      equality({
-        ...syntactic_settings,
-        ignore_parens: true,
-        ignore_projectors: true,
-      })
-    ).
-      exp,
-  )
-  |> Alcotest.check;
-
+/* Parses are compared as written terms, parentheses and projectors aside */
 let strip_wrap =
-  Exp.map_term(
+  SyntaxTerm.Exp.map_term(
     ~f_exp=
-      (cont: TermBase.Exp.t => TermBase.Exp.t, e: TermBase.Exp.t) =>
+      (cont, e: SyntaxTerm.Exp.t) =>
         switch (e.term) {
-        | Parens(e) => cont(e)
+        | Parens(e)
+        | Projector(_, e) => cont(e)
         | _ => cont(e)
         },
     ~f_pat=
-      (cont, e) =>
+      (cont, e: SyntaxTerm.Pat.t) =>
         switch (e.term) {
-        | Parens(e) => cont(e)
+        | Parens(e)
+        | Projector(_, e) => cont(e)
         | _ => cont(e)
         },
     ~f_typ=
-      (cont, e) =>
+      (cont, e: SyntaxTerm.Typ.t) =>
         switch (e.term) {
-        | Parens(e) => cont(e)
+        | Parens(e)
+        | Projector(_, e) => cont(e)
         | _ => cont(e)
         },
     _,
   );
+let equal_written = (e1, e2) =>
+  SyntaxTerm.Exp.equal(strip_wrap(e1), strip_wrap(e2));
+let alco_check =
+  testable(Fmt.using(SyntaxTerm.Exp.show, Fmt.string), equal_written)
+  |> Alcotest.check;
+
+/* An expected parse, built with the Unified term builders, as written */
+let written = (exp: Exp.t): SyntaxTerm.Exp.t =>
+  Readback.exp(exp) |> Option.value_exn;
 
 // Existing recovering parser
 let make_term_parse = (s: string) =>
   strip_wrap(
-    Language.SyntaxTerm.Exp.inject(
-      Haz3lcore.MakeTerm.from_zip_for_sem(
-        Option.value_exn(Haz3lcore.Parser.to_zipper(s, ~root=Exp)),
-        ~root=Exp,
-      ).
-        term,
-    ),
+    Haz3lcore.MakeTerm.from_zip_for_sem(
+      Option.value_exn(Haz3lcore.Parser.to_zipper(s, ~root=Exp)),
+      ~root=Exp,
+    ).
+      term,
   );
 
 let menhir_matches = (exp: Exp.t, actual: string) =>
   alco_check(
     "menhir matches expected parse",
-    exp,
-    Grammar.map_exp_t(
+    written(exp),
+    Grammar.Syntax.map_exp_t(
       _: IdTagged.IdTag.t => IdTagged.IdTag.temp(),
       Conversion.Exp.of_menhir_ast(Interface.parse_program(actual)),
     ),
@@ -75,7 +72,7 @@ let full_parser_test = (name: string, exp: Exp.t, actual: string) =>
     () => {
       alco_check(
         "expected parse matches MakeTerm parse",
-        exp,
+        written(exp),
         make_term_parse(actual),
       );
       menhir_matches(exp, actual);
@@ -89,9 +86,9 @@ let print_exp = exp =>
   Haz3lcore.Printer.of_segment(
     ~holes="?",
     Haz3lcore.ExpToSegment.(
-      exp_to_segment(
+      Syntax.exp_to_segment(
         ~settings=Settings.editable(~inline=true),
-        Grammar.map_exp_t(_ => IdTagged.IdTag.fresh(), exp),
+        Grammar.Syntax.map_exp_t(_ => IdTagged.IdTag.fresh(), exp),
       )
     ),
   );
@@ -119,7 +116,7 @@ let menhir_maketerm_equivalent_test =
     alco_check(
       "Menhir parse matches MakeTerm parse",
       make_term_parse(actual),
-      Grammar.map_exp_t(
+      Grammar.Syntax.map_exp_t(
         _: IdTagged.IdTag.t => IdTagged.IdTag.temp(),
         Conversion.Exp.of_menhir_ast(Interface.parse_program(actual)),
       ),
@@ -139,7 +136,10 @@ let qcheck_menhir_maketerm_equivalent_test =
     core_exp => {
       let segment =
         Haz3lcore.ExpToSegment.(
-          exp_to_segment(~settings=Settings.editable(~inline=true), core_exp)
+          Syntax.exp_to_segment(
+            ~settings=Settings.editable(~inline=true),
+            core_exp,
+          )
         );
 
       let serialized = Haz3lcore.Printer.of_segment(~holes="?", segment);
@@ -151,18 +151,13 @@ let qcheck_menhir_maketerm_equivalent_test =
           let menhir_parsed_converted =
             Conversion.Exp.of_menhir_ast(menhir_parsed);
 
-          Equality.(
-            equality({
-              ...syntactic_settings,
-              ignore_parens: true,
-              ignore_projectors: true,
-            })
-          ).
-            exp(
+          SyntaxTerm.Exp.equal(
             make_term_parsed,
-            Grammar.map_exp_t(
-              _ => IdTagged.IdTag.fresh(),
-              menhir_parsed_converted,
+            strip_wrap(
+              Grammar.Syntax.map_exp_t(
+                _ => IdTagged.IdTag.fresh(),
+                menhir_parsed_converted,
+              ),
             ),
           );
         }
@@ -204,9 +199,10 @@ let qcheck_menhir_serialized_equivalent_test =
     AST.arb_exp(7),
     exp => {
       let unit_exp = Conversion.Exp.of_menhir_ast(exp);
-      let core_exp = Grammar.map_exp_t(_ => IdTagged.IdTag.fresh(), unit_exp);
+      let core_exp =
+        Grammar.Syntax.map_exp_t(_ => IdTagged.IdTag.fresh(), unit_exp);
       let segment =
-        Haz3lcore.ExpToSegment.exp_to_segment(
+        Haz3lcore.ExpToSegment.Syntax.exp_to_segment(
           ~settings={
             secondary: AutoFormat,
             parenthesization: Defensive,
@@ -250,23 +246,23 @@ let qcheck_menhir_serialized_equivalent_test =
            cont replaces a node with its mapped argument WITHOUT re-running
            the callback on it — single-layer unwrapping leaves the inner
            Parens behind. */
-        let rec unwrap_exp = (e: TermBase.Exp.t) =>
+        let rec unwrap_exp = (e: SyntaxTerm.Exp.t) =>
           switch (e.term) {
           | Parens(inner) => unwrap_exp(inner)
           | _ => e
           };
-        let rec unwrap_pat = (p: TermBase.Pat.t) =>
+        let rec unwrap_pat = (p: SyntaxTerm.Pat.t) =>
           switch (p.term) {
           | Parens(inner) => unwrap_pat(inner)
           | _ => p
           };
-        let rec unwrap_typ = (t: TermBase.Typ.t) =>
+        let rec unwrap_typ = (t: SyntaxTerm.Typ.t) =>
           switch (t.term) {
           | Parens(inner) => unwrap_typ(inner)
           | _ => t
           };
         let strip_parens =
-          Exp.map_term(
+          SyntaxTerm.Exp.map_term(
             ~f_exp=(cont, e) => cont(unwrap_exp(e)),
             ~f_pat=(cont, p) => cont(unwrap_pat(p)),
             ~f_typ=(cont, t) => cont(unwrap_typ(t)),
@@ -274,9 +270,9 @@ let qcheck_menhir_serialized_equivalent_test =
           );
         let normalize = exp =>
           Conversion.Exp.of_menhir_ast(exp)
-          |> Grammar.map_exp_t(_ => IdTagged.IdTag.temp())
+          |> Grammar.Syntax.map_exp_t(_ => IdTagged.IdTag.temp())
           |> strip_parens
-          |> Grammar.map_exp_t(_ => false)
+          |> Grammar.Syntax.map_exp_t(_ => false)
           |> Conversion.Exp.of_core;
         AST.equal_exp(normalize(menhir_parsed), normalize(exp));
       };

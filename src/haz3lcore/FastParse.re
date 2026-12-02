@@ -488,7 +488,7 @@ let attempt =
       None;
     | ast =>
       let term =
-        Language.Grammar.map_exp_t(
+        Language.Grammar.Syntax.map_exp_t(
           _ => Language.IdTagged.IdTag.fresh(),
           MenhirParser.Conversion.Exp.of_menhir_ast(ast),
         );
@@ -501,7 +501,7 @@ let attempt =
              MarkerParse marker, lexed like ?) becomes Grout in zip */
           hole_tiles: true,
         };
-      switch (ExpToSegment.exp_to_segment(~settings, term)) {
+      switch (ExpToSegment.Syntax.exp_to_segment(~settings, term)) {
       | exception _ => None
       | seg =>
         switch (weave(~materialize, ~collect_refractors, tokens, seg)) {

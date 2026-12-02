@@ -49,9 +49,10 @@ let response_of_exp = (e: Exp.t): WorkerServer.ServerMessage.t =>
     eval_time,
   });
 
+/* A program's elaboration, as a response carries it */
 let parse = (s: string): Exp.t =>
   switch (Haz3lcore.Parser.to_term(s, ~root=Exp)) {
-  | Some(e) => SyntaxTerm.Exp.inject(e)
+  | Some(e) => Test_Evaluator_Prelude.elaborate(e)
   | None => fail("Failed to parse: " ++ s)
   };
 
@@ -154,7 +155,7 @@ let test_span_yojson = (): test_case(_) =>
  * re-parsing would mint fresh ids and nothing could be reused regardless of
  * the gate. */
 let request =
-    (~prev=IncrEval.empty, exp: Exp.t)
+    (~prev=IncrEval.empty, exp: SyntaxTerm.Exp.t)
     : (WorkerServer.key, WorkerServer.Request.value) => {
   let (info_map, elab) = Test_Evaluator_Incremental.statics_and_elab(exp);
   (
@@ -169,7 +170,7 @@ let request =
 };
 
 /* The worker's reuse plan for a request, and the cache its evaluation leaves. */
-let run = (~prev=?, exp: Exp.t) => {
+let run = (~prev=?, exp: SyntaxTerm.Exp.t) => {
   let item = request(~prev?, exp);
   let (_, plan) = WorkerServer.predict_reuse_for_request(item);
   switch (WorkerServer.evaluate_sync(snd(item))) {
@@ -181,8 +182,8 @@ let run = (~prev=?, exp: Exp.t) => {
 /* Id-preserving edit of the program's top-level `_ + n`: only the addend
  * literal's payload changes, every id stays (the zipper keeps the ids of
  * untouched tokens; this keeps even the edited one). */
-let set_addend = (n: int, exp: Exp.t): Exp.t => {
-  let rec go = (e: Exp.t): Exp.t =>
+let set_addend = (n: int, exp: SyntaxTerm.Exp.t): SyntaxTerm.Exp.t => {
+  let rec go = (e: SyntaxTerm.Exp.t): SyntaxTerm.Exp.t =>
     switch (e.term) {
     | Let(p, def, body) => {
         ...e,
@@ -241,7 +242,7 @@ let test_expensive_small_program_reuses = (): test_case(_) =>
     `Quick,
     () => {
       let exp1 = Test_Evaluator_Prelude.parse_exp(fib_src);
-      let (_, req1) = request(Language.SyntaxTerm.Exp.inject(exp1));
+      let (_, req1) = request(exp1);
       check(
         bool,
         "small enough that the size gate alone would skip incremental",
@@ -249,7 +250,7 @@ let test_expensive_small_program_reuses = (): test_case(_) =>
         Id.Map.cardinal(req1.eval_info_map.statics)
         < WorkerServer.incremental_min_statics,
       );
-      let (plan1, incr1) = run(Language.SyntaxTerm.Exp.inject(exp1));
+      let (plan1, incr1) = run(exp1);
       check(
         bool,
         "cold run has nothing to reuse",
@@ -268,7 +269,7 @@ let test_expensive_small_program_reuses = (): test_case(_) =>
         cold_steps >= WorkerServer.incremental_min_prev_steps,
       );
 
-      let exp2 = set_addend(2, Language.SyntaxTerm.Exp.inject(exp1));
+      let exp2 = set_addend(2, exp1);
       let (_, req2) = request(~prev=incr1, exp2);
       let fib_id = fib_19_id(req2.expr);
       let (plan2, incr2) = run(~prev=incr1, exp2);
@@ -301,14 +302,14 @@ let test_cheap_small_program_skips_prepass = (): test_case(_) =>
         Test_Evaluator_Prelude.parse_exp(
           "let x = 1 + 2 in let y = x + 10 in y + 7",
         );
-      let (_, incr1) = run(Language.SyntaxTerm.Exp.inject(exp1));
+      let (_, incr1) = run(exp1);
       check(
         bool,
         "the cold run left a cache",
         false,
         IncrEval.is_empty(incr1),
       );
-      let exp2 = set_addend(2, Language.SyntaxTerm.Exp.inject(exp1));
+      let exp2 = set_addend(2, exp1);
       check(
         bool,
         "the cache has something reusable for the edit",

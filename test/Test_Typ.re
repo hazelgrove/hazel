@@ -276,7 +276,7 @@ let diff_tests = (
       QCheck.Test.make(
         ~name="diff identity",
         ~count=1000,
-        QCheck_Util.arb_typ(~minimal_idents=true, 7),
+        QCheck_Util.arb_elab_typ(~minimal_idents=true, 7),
         typ =>
         List.is_empty(Typ.diff(typ, typ))
       ),

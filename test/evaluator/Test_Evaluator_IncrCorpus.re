@@ -71,7 +71,7 @@ let tests = (
                       literal_index,
                     ),
                   ~require_comparison=false,
-                  Language.SyntaxTerm.Exp.inject(exp),
+                  exp,
                 );
               };
             };

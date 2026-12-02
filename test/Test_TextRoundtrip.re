@@ -189,9 +189,9 @@ let sole_hole_cases = [
  * `QCheck_Util.arb_exp` uses for `show`), then parse it. Going through
  * the parser canonicalizes the segment so the fixed-point check is
  * apples-to-apples. */
-let render_exp_as_text = (exp: Language.Exp.t): string =>
+let render_exp_as_text = (exp: Language.SyntaxTerm.Exp.t): string =>
   exp
-  |> ExpToSegment.exp_to_segment(
+  |> ExpToSegment.Syntax.exp_to_segment(
        ~settings=ExpToSegment.Settings.editable(~inline=true),
        _,
      )

@@ -24,15 +24,12 @@ let dhexp_typ =
 let syntax_of = (u: Exp.t): SyntaxTerm.Exp.t =>
   Readback.exp(u) |> Option.value_exn(~message="no syntax for the program");
 
-let dhexp_of_uexp = u => {
+let elaborate = (s: SyntaxTerm.Exp.t) => {
   let (_, elab) =
-    Statics.mk(
-      CoreSettings.on,
-      Builtins.ctx_init(Some(Int)),
-      syntax_of(u),
-    );
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), s);
   elab;
 };
+let dhexp_of_uexp = u => elaborate(syntax_of(u));
 let assert_elab_ids_present = u => {
   let (info_map, elab) =
     Statics.mk(
@@ -964,7 +961,7 @@ in 1|},
         ~count=10000,
         QCheck_Util.arb_exp(~minimal_idents=true, 50),
         exp => {
-        switch (dhexp_of_uexp(exp)) {
+        switch (elaborate(exp)) {
         | _ => true
         | exception (Failure(msg) as e) =>
           switch (msg) {
@@ -994,16 +991,18 @@ module MenhirElaborationTests = {
   //uexp = tested
   open IdTagged.FreshGrammar;
 
+  /* The elaboration of [uexp], read back as written, is [dhexp]: the menhir
+     parser reads text as written terms */
   let alco_check_menhir = (name: string, dhexp: string, uexp: Exp.t) =>
-    alco_check(
+    Test_Menhir.alco_check(
       name,
-      Grammar.map_exp_t(
+      Grammar.Syntax.map_exp_t(
         _ => IdTagged.IdTag.fresh(),
         MenhirParser.Conversion.Exp.of_menhir_ast(
           MenhirParser.Interface.parse_program(dhexp),
         ),
       ),
-      dhexp_of_uexp(uexp),
+      Readback.exp(dhexp_of_uexp(uexp)) |> Option.value_exn,
     );
 
   //Test for an empty hole

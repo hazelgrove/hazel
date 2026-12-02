@@ -9,13 +9,18 @@ type tag = IdTagged.IdTag.t;
 [@deriving (show({with_path: false}), sexp, yojson)]
 type any = G.any_t(tag);
 
+/* Written terms are equal when they are the same but for their ids */
+let ids_aside = (_: tag, _: tag) => true;
+
 module Exp = {
   include Exp.Make(Stage.Syntax);
   let inject: t => TermBase.Exp.t = Grammar.Inject.convert_exp_t(Fn.id);
+  let equal = G.equal_exp_t(ids_aside);
 };
 module Pat = {
   include Pat.Make(Stage.Syntax);
   let inject: t => TermBase.Pat.t = Grammar.Inject.convert_pat_t(Fn.id);
+  let equal = G.equal_pat_t(ids_aside);
 };
 module Typ = {
   include Typ.Make(
@@ -28,8 +33,7 @@ module Typ = {
             },
           );
   let inject: t => TermBase.Typ.t = Grammar.Inject.convert_typ_t(Fn.id);
-  /* Syntactic equality, as the Unified type's */
-  let equal = (t1: t, t2: t): bool => Typ.equal(inject(t1), inject(t2));
+  let equal = G.equal_typ_t(ids_aside);
 };
 module TPat = {
   include TPat.Make(Stage.Syntax);
@@ -41,7 +45,7 @@ module MPat = MPat.Make(Stage.Syntax);
 module Label = {
   include Label.Make(Stage.Syntax);
   let inject: t => TermBase.Label.t = Grammar.Inject.convert_label_t(Fn.id);
-  let equal = (l1: t, l2: t): bool => Label.equal(inject(l1), inject(l2));
+  let equal = G.equal_label_t(ids_aside);
 };
 module Rul = Rul.Make(Stage.Syntax);
 
@@ -56,6 +60,7 @@ module TupleEntry = {
 module Any = {
   include Any.Make(Stage.Syntax);
   let inject: t => TermBase.Any.t = Grammar.Inject.convert_any_t(Fn.id);
+  let equal = G.equal_any_t(ids_aside);
 };
 
 /* Written terms with fresh ids, for code a tool writes */

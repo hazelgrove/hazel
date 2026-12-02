@@ -116,7 +116,7 @@ and pat =
   | AscPat(pat, typ)
   | EmptyHolePat
   | WildPat
-  | AtomPat(Language.Atom.t)
+  | AtomPat(Language.Atom.Syntax.t)
   | VarPat(string)
   | ConstructorPat(string, option(option(typ)))
   | TuplePat(list(pat))
@@ -131,7 +131,7 @@ and pat =
 
 and exp =
   | ParenExp(exp)
-  | Atom(Language.Atom.t)
+  | Atom(Language.Atom.Syntax.t)
   | Var(string)
   | LivelitName(string) /* lexeme with the leading caret */
   | Constructor(string, option(option(typ)))
@@ -783,14 +783,7 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
             | String(s) =>
               Shrink.string(s) >|= ((s: string) => Atom(String(s)))
             | Bool(b) => Shrink.bool(b) >|= ((b: bool) => Atom(Bool(b)))
-            | Nat(n) =>
-              if (Bigint.(<)(n, Bigint.of_int(2))) {
-                Iter.empty;
-              } else {
-                return(Atom(Nat(Bigint.(/)(n, Bigint.of_int(2)))));
-              }
-            | SInt(i) => Shrink.int(i) >|= ((i: int) => Atom(SInt(i)))
-            | _ => Iter.empty
+            | Float(_) => Iter.empty
             }
           )
         | Var(x) =>
@@ -1201,14 +1194,7 @@ and shrink_pat: QCheck.Shrink.t(pat) =
             | String(s) =>
               Shrink.string(s) >|= ((s: string) => AtomPat(String(s)))
             | Bool(b) => Shrink.bool(b) >|= ((b: bool) => AtomPat(Bool(b)))
-            | Nat(n) =>
-              if (Bigint.(<)(n, Bigint.of_int(2))) {
-                Iter.empty;
-              } else {
-                return(AtomPat(Nat(Bigint.(/)(n, Bigint.of_int(2)))));
-              }
-            | SInt(i) => Shrink.int(i) >|= ((i: int) => AtomPat(SInt(i)))
-            | _ => Iter.empty
+            | Float(_) => Iter.empty
             }
           )
         | VarPat(x) =>

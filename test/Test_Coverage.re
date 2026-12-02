@@ -64,13 +64,13 @@ let has_errors =
     `Quick,
     () => {
       print_endline("yet to parse indicated exp");
-      let indicated_exp: Grammar.exp_t(bool) = parse_menhir(exp);
+      let indicated_exp: Grammar.Syntax.exp_t(bool) = parse_menhir(exp);
       print_endline("parsed indicated exp");
       let (e, ids) =
         MenhirParser.Conversion.Exp.get_indicated_ids(indicated_exp);
 
-      print_endline("Parsed expression: " ++ Exp.show(e));
-      let s = statics(Language.Readback.exp(e) |> Option.value_exn);
+      print_endline("Parsed expression: " ++ SyntaxTerm.Exp.show(e));
+      let s = statics(e);
       let errors_map = collect_errors(s) |> issue_map_of_marks_map;
       let actual_errors =
         switch (actual_errors_filter) {

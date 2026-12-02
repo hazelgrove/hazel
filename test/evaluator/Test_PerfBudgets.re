@@ -2,9 +2,6 @@ open Alcotest;
 open Language;
 open Test_Evaluator_Prelude;
 
-/* Programs are edited and compared as Unified terms */
-let parse_exp = s => SyntaxTerm.Exp.inject(parse_exp(s));
-
 /* Performance budgets: the work an evaluation does, counted and held to a
    budget, so that CI fails on a performance regression.
 
@@ -26,7 +23,7 @@ let replace_int_lit = Test_Evaluator_Incremental.replace_int_lit;
 /* Evaluate as the eval worker does, with the incremental cache of a
    previous run if there is one: the result, the cache, and the work. */
 let work =
-    (~prev: EvaluatorState.incr_eval=IncrEval.empty, exp: Exp.t)
+    (~prev: EvaluatorState.incr_eval=IncrEval.empty, exp: SyntaxTerm.Exp.t)
     : (Exp.t, EvaluatorState.incr_eval, int) => {
   let (info_map, elab) = statics_and_elab(exp);
   let eval_info =
@@ -108,7 +105,12 @@ total + k|},
 
 let cold_test = () => {
   let (result, _, steps) = work(parse_exp(program(~rounds=3, ~fib=10)));
-  check(dhexp_typ, "the program's value", parse_exp("6085"), result);
+  check(
+    dhexp_typ,
+    "the program's value",
+    elaborate(parse_exp("6085")),
+    result,
+  );
   /* 206,834 steps on 2026-10-12 */
   within_budget("cold run", ~budget=227_000, steps);
 };
@@ -123,7 +125,12 @@ let edit_test = () => {
   let (_, prev, cold) = work(exp);
   let edited = replace_int_lit(~from=1000, ~to_=2000, exp);
   let (result, _, steps) = work(~prev, edited);
-  check(dhexp_typ, "the edited program's value", parse_exp("7085"), result);
+  check(
+    dhexp_typ,
+    "the edited program's value",
+    elaborate(parse_exp("7085")),
+    result,
+  );
   /* 378 steps on 2026-10-12: `total` reused */
   within_budget("re-run after an edit", ~budget=420, steps);
   /* whatever the budgets, an edit like this costs a small part of a run */

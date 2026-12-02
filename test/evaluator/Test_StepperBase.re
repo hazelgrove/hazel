@@ -80,9 +80,9 @@ module InductionCaseHelpers = {
       Editor.Model.mk(
         ~root=Exp,
         Zipper.unzip(
-          ExpToSegment.exp_to_segment(
+          ExpToSegment.Syntax.exp_to_segment(
             ~settings=ExpToSegment.Settings.editable(~inline=true),
-            Language.SyntaxTerm.Exp.inject(pattern_exp),
+            pattern_exp,
           ),
         ),
       );
@@ -144,12 +144,7 @@ module InductionCaseHelpers = {
       | Some(s) => s
       | None => StepperBase.init_step
       };
-    mk_case(
-      ~pattern_str,
-      ~inner_exp=Language.SyntaxTerm.Exp.inject(goal_exp),
-      ~step,
-      (),
-    );
+    mk_case(~pattern_str, ~inner_exp=elaborate(goal_exp), ~step, ());
   };
 
   // Create an InductionStep with scrutinee and cases
@@ -241,12 +236,11 @@ let tests = (
         let exp = parse_exp("1 + 2");
         let step =
           mk_test_step(~step_kind=StepKindHelpers.mk_missing_step(), ());
-        let (_, final_exp, _) =
-          test_calculate(~exp=Language.SyntaxTerm.Exp.inject(exp), step);
+        let (_, final_exp, _) = test_calculate(~exp=elaborate(exp), step);
         check(
           dhexp_typ,
           "expression unchanged",
-          Language.SyntaxTerm.Exp.inject(exp),
+          elaborate(exp),
           Calc.get_value(final_exp),
         );
       },
@@ -261,18 +255,10 @@ let tests = (
         let exp = parse_exp("1 + 2");
         let result =
           run_single_step(
-            ~exp=Language.SyntaxTerm.Exp.inject(exp),
-            ~step_kind=
-              StepKindHelpers.mk_auto_single_step(
-                Language.SyntaxTerm.Exp.inject(exp),
-              ),
+            ~exp=elaborate(exp),
+            ~step_kind=StepKindHelpers.mk_auto_single_step(elaborate(exp)),
           );
-        check(
-          dhexp_typ,
-          "1 + 2 -> 3",
-          Language.SyntaxTerm.Exp.inject(parse_exp("3")),
-          result,
-        );
+        check(dhexp_typ, "1 + 2 -> 3", elaborate(parse_exp("3")), result);
       },
     ),
     test_case(
@@ -311,7 +297,7 @@ let tests = (
         check(
           dhexp_typ,
           "(fun x -> x + 1)(5) reduces",
-          Language.SyntaxTerm.Exp.inject(expected_pattern),
+          elaborate(expected_pattern),
           result,
         );
       },
@@ -332,7 +318,7 @@ let tests = (
         check(
           dhexp_typ,
           "let x = 5 in x + 1 -> 5 + 1",
-          Language.SyntaxTerm.Exp.inject(expected),
+          elaborate(expected),
           result,
         );
       },
@@ -347,8 +333,7 @@ let tests = (
         let exp = parse_exp("true");
         let step =
           mk_test_step(~step_kind=StepKindHelpers.mk_missing_step(), ());
-        let (_, _, validity) =
-          test_calculate(~exp=Language.SyntaxTerm.Exp.inject(exp), step);
+        let (_, _, validity) = test_calculate(~exp=elaborate(exp), step);
         check(
           option(bool),
           "true is valid",
@@ -364,8 +349,7 @@ let tests = (
         let exp = parse_exp("false");
         let step =
           mk_test_step(~step_kind=StepKindHelpers.mk_missing_step(), ());
-        let (_, _, validity) =
-          test_calculate(~exp=Language.SyntaxTerm.Exp.inject(exp), step);
+        let (_, _, validity) = test_calculate(~exp=elaborate(exp), step);
         check(
           option(bool),
           "false is refutable",
@@ -381,8 +365,7 @@ let tests = (
         let exp = parse_exp("42");
         let step =
           mk_test_step(~step_kind=StepKindHelpers.mk_missing_step(), ());
-        let (_, _, validity) =
-          test_calculate(~exp=Language.SyntaxTerm.Exp.inject(exp), step);
+        let (_, _, validity) = test_calculate(~exp=elaborate(exp), step);
         check(
           option(bool),
           "42 is not a boolean",
@@ -404,7 +387,7 @@ let tests = (
         check(
           dhexp_typ,
           "1 == 1 evaluates to true",
-          Language.SyntaxTerm.Exp.inject(parse_exp("true")),
+          elaborate(parse_exp("true")),
           Calc.get_value(final_exp),
         );
         // But validity on a SingleStep checks the *next* expression
@@ -437,7 +420,7 @@ let tests = (
         check(
           dhexp_typ,
           "1 + 2 + 3 -> 6",
-          Language.SyntaxTerm.Exp.inject(parse_exp("6")),
+          elaborate(parse_exp("6")),
           final_exp,
         );
       },
@@ -460,7 +443,7 @@ let tests = (
         check(
           dhexp_typ,
           "reduces to true",
-          Language.SyntaxTerm.Exp.inject(parse_exp("true")),
+          elaborate(parse_exp("true")),
           final_exp,
         );
         check(option(bool), "chain validity is true", Some(true), validity);
@@ -482,10 +465,7 @@ let tests = (
           bool,
           "structurally equal",
           true,
-          DHExp.fast_equal(
-            Language.SyntaxTerm.Exp.inject(exp1),
-            Language.SyntaxTerm.Exp.inject(exp2),
-          ),
+          DHExp.fast_equal(elaborate(exp1), elaborate(exp2)),
         );
       },
     ),
@@ -499,18 +479,12 @@ let tests = (
         // Test that we can create an InductionStep with a scrutinee
         let scrut_exp = parse_exp("n");
         let step_kind =
-          StepKindHelpers.mk_induction_step(
-            ~exp=Language.SyntaxTerm.Exp.inject(scrut_exp),
-            (),
-          );
+          StepKindHelpers.mk_induction_step(~exp=elaborate(scrut_exp), ());
         let step = mk_test_step(~step_kind, ());
 
         // Just verify it calculates without crashing
         let (_, _, _) =
-          test_calculate(
-            ~exp=Language.SyntaxTerm.Exp.inject(parse_exp("true")),
-            step,
-          );
+          test_calculate(~exp=elaborate(parse_exp("true")), step);
         // If we get here, the test passed
         check(bool, "induction step created", true, true);
       },
@@ -526,10 +500,7 @@ let tests = (
         let step = mk_test_step(~step_kind, ());
 
         let (model, _, _) =
-          test_calculate(
-            ~exp=Language.SyntaxTerm.Exp.inject(parse_exp("true")),
-            step,
-          );
+          test_calculate(~exp=elaborate(parse_exp("true")), step);
 
         // Extract the InductionStep from the model to check exhaustiveness
         switch (model.step_kind) {
@@ -554,10 +525,7 @@ let tests = (
         let step = mk_test_step(~step_kind, ());
 
         let (model, _, _) =
-          test_calculate(
-            ~exp=Language.SyntaxTerm.Exp.inject(parse_exp("true")),
-            step,
-          );
+          test_calculate(~exp=elaborate(parse_exp("true")), step);
 
         // Check that validity is None - concrete type with no cases is not valid
         switch (model.step_kind) {
@@ -582,17 +550,11 @@ let tests = (
         // An InductionStep should calculate a result expression (join_exp)
         let scrut_exp = parse_exp("n");
         let step_kind =
-          StepKindHelpers.mk_induction_step(
-            ~exp=Language.SyntaxTerm.Exp.inject(scrut_exp),
-            (),
-          );
+          StepKindHelpers.mk_induction_step(~exp=elaborate(scrut_exp), ());
         let step = mk_test_step(~step_kind, ());
 
         let (model, _, _) =
-          test_calculate(
-            ~exp=Language.SyntaxTerm.Exp.inject(parse_exp("true")),
-            step,
-          );
+          test_calculate(~exp=elaborate(parse_exp("true")), step);
 
         // Check that result and join_exp are calculated
         switch (model.step_kind) {
@@ -635,9 +597,7 @@ let tests = (
                       StepKindHelpers.mk_axiom_step(
                         ~name="Reflexive(==)",
                         ~equality="Reflexive(==)",
-                        Language.SyntaxTerm.Exp.inject(
-                          parse_exp("[] == []"),
-                        ),
+                        elaborate(parse_exp("[] == []")),
                       ),
                     ],
                   ),
@@ -648,14 +608,12 @@ let tests = (
                       StepKindHelpers.mk_axiom_step(
                         ~name="ih",
                         ~equality="ih",
-                        Language.SyntaxTerm.Exp.inject(parse_exp("tl")),
+                        elaborate(parse_exp("tl")),
                       ),
                       StepKindHelpers.mk_axiom_step(
                         ~name="Reflexive(==)",
                         ~equality="Reflexive(==)",
-                        Language.SyntaxTerm.Exp.inject(
-                          parse_exp("hd::tl == hd::tl"),
-                        ),
+                        elaborate(parse_exp("hd::tl == hd::tl")),
                       ),
                     ],
                   ),
@@ -679,12 +637,11 @@ let tests = (
           });
         let ctx_with_xs =
           Ctx.extend(Builtins.ctx_init(Some(Int)), xs_entry);
+        /* elaborated where xs is the list it is about */
+        let (_, goal) =
+          Statics.mk(CoreSettings.on, ctx_with_xs, parse_exp("xs == xs"));
         let (model, _, _) =
-          test_calculate(
-            ~exp=Language.SyntaxTerm.Exp.inject(parse_exp("xs == xs")),
-            ~ctx=ctx_with_xs,
-            step,
-          );
+          test_calculate(~exp=goal, ~ctx=ctx_with_xs, step);
 
         // Verify the proof
         switch (model.step_kind) {

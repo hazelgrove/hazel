@@ -59,23 +59,25 @@ let children_tests = [
   ),
 ];
 
-/* A random expression, with fresh ids like a parsed one. */
+/* A random written expression, with fresh ids like a parsed one. The
+   properties below are of the traversals every stage shares; they are run on
+   written terms. */
 let of_menhir = exp =>
-  Grammar.map_exp_t(
+  Grammar.Syntax.map_exp_t(
     _ => IdTagged.IdTag.fresh(),
     MenhirParser.Conversion.Exp.of_menhir_ast(exp),
   );
 
 /* map_term and Any.fold are built on the same generated primitives, so they
    must reach the same nodes. */
-let count_map_term_visits = (e: Exp.t): int => {
+let count_map_term_visits = (e: SyntaxTerm.Exp.t): int => {
   let visits = ref(0);
   let visit = (continue, x) => {
     incr(visits);
     continue(x);
   };
-  let _: Exp.t =
-    Exp.map_term(
+  let _: SyntaxTerm.Exp.t =
+    SyntaxTerm.Exp.map_term(
       ~f_exp=visit,
       ~f_pat=visit,
       ~f_typ=visit,
@@ -96,7 +98,7 @@ let qcheck_fold_agrees_with_map_term =
     MenhirParser.AST.arb_exp(7),
     exp => {
       let e = of_menhir(exp);
-      Any.fold(Exp(e), ~init=0, ~f=(n, _) => n + 1)
+      SyntaxTerm.Any.fold(Exp(e), ~init=0, ~f=(n, _) => n + 1)
       == count_map_term_visits(e);
     },
   );
@@ -108,7 +110,7 @@ let qcheck_map_term_continue_is_identity =
     MenhirParser.AST.arb_exp(7),
     exp => {
       let e = of_menhir(exp);
-      Grammar.equal_exp_t(Poly.equal, Exp.map_term(e), e);
+      Grammar.Syntax.equal_exp_t(Poly.equal, SyntaxTerm.Exp.map_term(e), e);
     },
   );
 

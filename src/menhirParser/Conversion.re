@@ -5,8 +5,9 @@ include Sexplib.Std;
    MakeTerm parity depends on it (a bare tuple/sum/poly stays bare;
    f(a, b) has a bare arg tuple, f((a, b)) a parenthesized one). */
 
+/* Written terms, each node marked whether it is indicated */
 module IndicatedG =
-  Language.Grammar.Factory({
+  Language.Grammar.SyntaxFactory({
     type t = bool;
     let default_value = () => false;
   });
@@ -46,17 +47,15 @@ module Operators = {
     };
   };
 
-  let op_un_of_menhir_ast = (op: AST.op_un): op_un => {
+  let op_un_of_menhir_ast = (op: AST.op_un): Syntax.op_un => {
     switch (op) {
     | Int(i) => Int(op_un_int_of_menhir_ast(i))
     | Bool(b) => Bool(op_un_bool_of_menhir_ast(b))
     };
   };
 
-  let of_core_op_bin = (op: op_bin): AST.bin_op => {
+  let of_core_op_bin = (op: Syntax.op_bin): AST.bin_op => {
     switch (op) {
-    | Nat(op_int)
-    | SInt(op_int)
     | Int(op_int) =>
       IntOp(
         switch (op_int) {
@@ -110,11 +109,8 @@ module Operators = {
     };
   };
 
-  let of_core_op_un = (op: op_un): AST.op_un => {
+  let of_core_op_un = (op: Syntax.op_un): AST.op_un => {
     switch (op) {
-    | Nat(i)
-    | Float(i)
-    | SInt(i)
     | Int(i) =>
       Int(
         switch (i) {
@@ -186,7 +182,7 @@ module Operators = {
   };
 
   [@deriving (show({with_path: false}), sexp, yojson)]
-  let of_menhir_ast = (op: AST.bin_op): op_bin => {
+  let of_menhir_ast = (op: AST.bin_op): Syntax.op_bin => {
     switch (op) {
     | IntOp(op_int) => Int(int_op_of_menhir_ast(op_int))
     | FloatOp(op_float) => Float(float_op_of_menhir_ast(op_float))
@@ -198,7 +194,8 @@ module Operators = {
 };
 
 /* Convert an indicated Pat to an indicated MPat for module name position */
-let rec mpat_of_pat = (p: IndicatedG.pat): Language.Grammar.mpat_t(bool) => {
+let rec mpat_of_pat =
+        (p: IndicatedG.pat): Language.Grammar.Syntax.mpat_t(bool) => {
   switch (p.term) {
   | Var(name) =>
     switch (Language.Var.of_string(Language.Var.to_string(name))) {
@@ -214,9 +211,9 @@ let rec mpat_of_pat = (p: IndicatedG.pat): Language.Grammar.mpat_t(bool) => {
 module rec Exp: {
   let of_menhir_ast: AST.exp => IndicatedG.exp;
   let of_core: IndicatedG.exp => AST.exp;
-  let pat_of_mpat: Language.Grammar.mpat_t(bool) => AST.pat;
+  let pat_of_mpat: Language.Grammar.Syntax.mpat_t(bool) => AST.pat;
   let get_indicated_ids:
-    IndicatedG.exp => (Language.Exp.t, list(Language.Id.t));
+    IndicatedG.exp => (Language.SyntaxTerm.Exp.t, list(Language.Id.t));
 } = {
   open IndicatedG.Exp;
   let rec of_menhir_ast = (exp: AST.exp): IndicatedG.exp => {
@@ -235,10 +232,11 @@ module rec Exp: {
       | Some(name) => livelit_name(name)
       | None => invalid(l)
       };
-    | Constructor(x, ty) =>
+    /* The type `C ~ t` gives a constructor is an elaborated term's; a
+       written constructor has none */
+    | Constructor(x, _) =>
       switch (Language.Constructor.of_string(x)) {
-      | Some(c) =>
-        constructor(c, Option.map(~f=Option.map(~f=Typ.of_menhir_ast), ty))
+      | Some(c) => constructor(c, ())
       | None => invalid(x)
       }
     | Deferral => deferral()
@@ -267,9 +265,8 @@ module rec Exp: {
       theorem(Pat.of_menhir_ast(p), of_menhir_ast(e1), of_menhir_ast(e2))
     | ProofObject(t) => proof_object(Exp.of_menhir_ast(t))
     | ForallExp(p, e) => forall(Pat.of_menhir_ast(p), of_menhir_ast(e))
-    | FixF(p, e) => fix_f(Pat.of_menhir_ast(p), of_menhir_ast(e), None)
-    | TypFun(t, e) =>
-      typ_fun(TPat.of_menhir_ast(t), of_menhir_ast(e), None)
+    | FixF(p, e) => fix_f(Pat.of_menhir_ast(p), of_menhir_ast(e), ())
+    | TypFun(t, e) => typ_fun(TPat.of_menhir_ast(t), of_menhir_ast(e), ())
     | Undefined => undefined()
     | TyAlias(tp, ty, e) =>
       ty_alias(
@@ -278,21 +275,14 @@ module rec Exp: {
         of_menhir_ast(e),
       )
     | Use(t, e) => use(Typ.of_menhir_ast(t), of_menhir_ast(e))
-    | BuiltinFun(s) => builtin_fun(s)
-    | Fun(p, e, name_opt) =>
-      /* A recursive function's name is printed with a trailing + */
-      let name =
-        Option.bind(name_opt, ~f=name =>
-          switch (String.chop_suffix(name, ~suffix="+")) {
-          | Some(x) =>
-            Language.Var.of_string(x)
-            |> Option.map(~f=x => Language.FnName.Recursive(x))
-          | None =>
-            Language.Var.of_string(name)
-            |> Option.map(~f=x => Language.FnName.Named(x))
-          }
-        );
-      fun_(Pat.of_menhir_ast(p), of_menhir_ast(e), None, name);
+    /* Evaluation's forms are written as what writes them: a builtin as the
+       variable naming it; a function's name is an elaborated term's */
+    | BuiltinFun(s) =>
+      switch (Language.Var.of_string(s)) {
+      | Some(x) => var(x)
+      | None => invalid(s)
+      }
+    | Fun(p, e, _) => fun_(Pat.of_menhir_ast(p), of_menhir_ast(e), (), ())
     | PipelineExp(e1, e2) =>
       /* e1 |> e2 reads as applying e2 to e1 (MakeTerm: Ap(Reverse, r, l)) */
       ap(Language.Operators.Reverse, of_menhir_ast(e2), of_menhir_ast(e1))
@@ -362,11 +352,8 @@ module rec Exp: {
     | TypAp(e, ty) => typ_ap(of_menhir_ast(e), Typ.of_menhir_ast(ty))
     | UnOp(op, e) =>
       un_op(Operators.op_un_of_menhir_ast(op), of_menhir_ast(e))
-    | DynamicErrorHole(e, s) =>
-      dynamic_error_hole(
-        of_menhir_ast(e),
-        Language.InvalidOperationError.t_of_sexp(sexp_of_string(s)),
-      )
+    /* and a dynamic error has no written form */
+    | DynamicErrorHole(_) => invalid("<<?>>")
     | IndicationExp(e) => {
         annotation: true,
         term: of_menhir_ast(e).term,
@@ -378,13 +365,15 @@ module rec Exp: {
     };
   }
   and entry_of_menhir_ast =
-      (exp: AST.exp): Language.Grammar.tuple_entry(bool, IndicatedG.exp) =>
+      (exp: AST.exp)
+      : Language.Grammar.Syntax.tuple_entry(bool, IndicatedG.exp) =>
     switch (exp) {
     | TupLabel(l, e) => labeled'(label_of_menhir_ast(l), of_menhir_ast(e))
     | _ => Unlabeled(of_menhir_ast(exp))
     }
   /* As MakeTerm reads the token in label position */
-  and label_of_menhir_ast = (exp: AST.exp): Language.Grammar.label_t(bool) =>
+  and label_of_menhir_ast =
+      (exp: AST.exp): Language.Grammar.Syntax.label_t(bool) =>
     switch (exp) {
     | Var(s)
     | Label(s)
@@ -399,7 +388,7 @@ module rec Exp: {
     | _ => IndicatedG.Label.multi_hole([Exp(of_menhir_ast(exp))])
     };
 
-  let rec pat_of_mpat = (mp: Language.Grammar.mpat_t(bool)): AST.pat => {
+  let rec pat_of_mpat = (mp: Language.Grammar.Syntax.mpat_t(bool)): AST.pat => {
     switch (mp.term) {
     | Var(name) => VarPat(Language.Var.to_string(name))
     | Asc(inner, typ) => AscPat(pat_of_mpat(inner), Typ.of_core(typ))
@@ -428,7 +417,7 @@ module rec Exp: {
     | TyAlias(tp, ty, e) =>
       TyAlias(TPat.of_core(tp), Typ.of_core(ty), of_core(e))
     | Use(ty, e) => Use(Typ.of_core(ty), of_core(e))
-    | BuiltinFun(s) => BuiltinFun(s)
+    | BuiltinFun(n) => Nothing.unreachable_code(n)
     | Ap(Forward, e1, e2) => ApExp(of_core(e1), of_core(e2))
     | BinOp(op, e1, e2) =>
       BinExp(of_core(e1), Operators.of_core_op_bin(op), of_core(e2))
@@ -449,29 +438,17 @@ module rec Exp: {
       Filter(FilterAction.of_core(act), of_core(pat), of_core(body))
     | TypAp(e, ty) => TypAp(of_core(e), Typ.of_core(ty))
     | UnOp(op, e) => UnOp(Operators.of_core_op_un(op), of_core(e))
-    | DynamicErrorHole(e, s) =>
-      DynamicErrorHole(
-        of_core(e),
-        Sexplib.Sexp.to_string(Language.InvalidOperationError.sexp_of_t(s)),
-      )
-    | Filter(Residue(_), _) => raise(Failure("Residue not supported"))
+    | DynamicErrorHole(_, n) => Nothing.unreachable_code(n)
+    | Filter(Residue(_, n), _) => Nothing.unreachable_code(n)
     | MultiHole([Exp(e)]) => of_core(e) // unwrap single exp multi-holes. just used for label parse failure
     | MultiHole(_) => raise(Failure("MultiHole not supported"))
-    | Closure(_) => raise(Failure("Closure not supported"))
+    | Closure(n, _) => Nothing.unreachable_code(n)
     | Parens(e) => ParenExp(of_core(e))
-    | Constructor(s, typ) =>
-      Constructor(
-        Language.Constructor.to_string(s),
-        Option.map(~f=Option.map(~f=Typ.of_core), typ),
-      )
+    | Constructor(s, ()) =>
+      Constructor(Language.Constructor.to_string(s), None)
     | DeferredAp(e, es) =>
       ApExp(of_core(e), TupleExp(List.map(~f=entry_of_core, es)))
-    | Fun(p, e, _, name_opt) =>
-      Fun(
-        Pat.of_core(p),
-        of_core(e),
-        Option.map(name_opt, ~f=Language.FnName.to_string),
-      )
+    | Fun(p, e, (), ()) => Fun(Pat.of_core(p), of_core(e), None)
     | LabelLit(s) => Label(Language.LabelName.to_string(s))
     | Dot(e, l) => Dot(of_core(e), label_of_core(l))
     | Ap(Reverse, f, arg) => PipelineExp(of_core(arg), of_core(f))
@@ -486,12 +463,13 @@ module rec Exp: {
     };
   }
   and entry_of_core =
-      (entry: Language.Grammar.tuple_entry(bool, IndicatedG.exp)): AST.exp =>
+      (entry: Language.Grammar.Syntax.tuple_entry(bool, IndicatedG.exp))
+      : AST.exp =>
     switch (entry) {
     | Labeled(_, l, e) => TupLabel(label_of_core(l), of_core(e))
     | Unlabeled(e) => of_core(e)
     }
-  and label_of_core = (l: Language.Grammar.label_t(bool)): AST.exp =>
+  and label_of_core = (l: Language.Grammar.Syntax.label_t(bool)): AST.exp =>
     switch (l.term) {
     | Label(s) => Label(Language.LabelName.to_string(s))
     | ExplicitNonlabel => ExplicitNonlabel
@@ -502,12 +480,13 @@ module rec Exp: {
     };
 
   let get_indicated_ids =
-      (indicated_exp: IndicatedG.exp): (Language.Exp.t, list(Language.Id.t)) => {
+      (indicated_exp: IndicatedG.exp)
+      : (Language.SyntaxTerm.Exp.t, list(Language.Id.t)) => {
     open Language;
     // mutable array to gather indicated IDs when generating expressions
     let indicated_ids = Dynarray.create();
     let e =
-      Grammar.map_exp_t(
+      Grammar.Syntax.map_exp_t(
         (indicated): IdTagged.IdTag.t => {
           let id = Id.mk();
           if (indicated) {
@@ -608,14 +587,16 @@ and Typ: {
     };
   }
   and entry_of_menhir_ast =
-      (typ: AST.typ): Language.Grammar.tuple_entry(bool, IndicatedG.typ) =>
+      (typ: AST.typ)
+      : Language.Grammar.Syntax.tuple_entry(bool, IndicatedG.typ) =>
     switch (typ) {
     | TupLabelType(l, t) =>
       labeled'(label_of_menhir_ast(l), of_menhir_ast(t))
     | _ => Unlabeled(of_menhir_ast(typ))
     }
   /* As MakeTerm reads the token in label position */
-  and label_of_menhir_ast = (typ: AST.typ): Language.Grammar.label_t(bool) =>
+  and label_of_menhir_ast =
+      (typ: AST.typ): Language.Grammar.Syntax.label_t(bool) =>
     switch (typ) {
     | TypVar(s)
     | LabelType(s) =>
@@ -683,12 +664,13 @@ and Typ: {
     };
   }
   and entry_of_core =
-      (entry: Language.Grammar.tuple_entry(bool, IndicatedG.typ)): AST.typ =>
+      (entry: Language.Grammar.Syntax.tuple_entry(bool, IndicatedG.typ))
+      : AST.typ =>
     switch (entry) {
     | Labeled(_, l, t) => TupLabelType(label_of_core(l), of_core(t))
     | Unlabeled(t) => of_core(t)
     }
-  and label_of_core = (l: Language.Grammar.label_t(bool)): AST.typ =>
+  and label_of_core = (l: Language.Grammar.Syntax.label_t(bool)): AST.typ =>
     switch (l.term) {
     | Label(s) => LabelType(Language.LabelName.to_string(s))
     | ExplicitNonlabel => ExplicitNonlabel
@@ -739,10 +721,10 @@ and Pat: {
       | Some(x) => var(x)
       | None => invalid(x)
       }
-    | ConstructorPat(x, ty) =>
+    /* as for an expression's constructor */
+    | ConstructorPat(x, _) =>
       switch (Language.Constructor.of_string(x)) {
-      | Some(c) =>
-        constructor(c, Option.map(~f=Option.map(~f=Typ.of_menhir_ast), ty))
+      | Some(c) => constructor(c, ())
       | None => invalid(x)
       }
     | TuplePat(pats) =>
@@ -768,14 +750,16 @@ and Pat: {
     };
   }
   and entry_of_menhir_ast =
-      (pat: AST.pat): Language.Grammar.tuple_entry(bool, IndicatedG.pat) =>
+      (pat: AST.pat)
+      : Language.Grammar.Syntax.tuple_entry(bool, IndicatedG.pat) =>
     switch (pat) {
     | TupLabelPat(l, p) =>
       labeled'(label_of_menhir_ast(l), of_menhir_ast(p))
     | _ => Unlabeled(of_menhir_ast(pat))
     }
   /* As MakeTerm reads the token in label position */
-  and label_of_menhir_ast = (pat: AST.pat): Language.Grammar.label_t(bool) =>
+  and label_of_menhir_ast =
+      (pat: AST.pat): Language.Grammar.Syntax.label_t(bool) =>
     switch (pat) {
     | VarPat(s)
     | LabelPat(s)
@@ -794,11 +778,8 @@ and Pat: {
     | Invalid(_) => InvalidPat("Invalid")
     | Atom(c) => AtomPat(c)
     | Var(x) => VarPat(Language.Var.to_string(x))
-    | Constructor(x, ty) =>
-      ConstructorPat(
-        Language.Constructor.to_string(x),
-        Option.map(~f=Option.map(~f=Typ.of_core), ty),
-      )
+    | Constructor(x, ()) =>
+      ConstructorPat(Language.Constructor.to_string(x), None)
     | Tuple(l) => TuplePat(List.map(~f=entry_of_core, l))
     | Cons(p1, p2) => ConsPat(of_core(p1), of_core(p2))
     | ListLit(l) => ListPat(List.map(~f=of_core, l))
@@ -813,12 +794,13 @@ and Pat: {
     };
   }
   and entry_of_core =
-      (entry: Language.Grammar.tuple_entry(bool, IndicatedG.pat)): AST.pat =>
+      (entry: Language.Grammar.Syntax.tuple_entry(bool, IndicatedG.pat))
+      : AST.pat =>
     switch (entry) {
     | Labeled(_, l, p) => TupLabelPat(label_of_core(l), of_core(p))
     | Unlabeled(p) => of_core(p)
     }
-  and label_of_core = (l: Language.Grammar.label_t(bool)): AST.pat =>
+  and label_of_core = (l: Language.Grammar.Syntax.label_t(bool)): AST.pat =>
     switch (l.term) {
     | Label(s) => LabelPat(Language.LabelName.to_string(s))
     | ExplicitNonlabel => ExplicitNonlabel
@@ -860,11 +842,12 @@ and ModItem: {
   };
 }
 and SigItem: {
-  let of_menhir_ast: AST.sig_item => Language.Grammar.sig_t(bool);
-  let of_core: Language.Grammar.sig_t(bool) => AST.sig_item;
+  let of_menhir_ast: AST.sig_item => Language.Grammar.Syntax.sig_t(bool);
+  let of_core: Language.Grammar.Syntax.sig_t(bool) => AST.sig_item;
 } = {
   open IndicatedG.Sig;
-  let of_menhir_ast = (item: AST.sig_item): Language.Grammar.sig_t(bool) => {
+  let of_menhir_ast =
+      (item: AST.sig_item): Language.Grammar.Syntax.sig_t(bool) => {
     switch (item) {
     | SigItemLet(p) => sig_let(Pat.of_menhir_ast(p))
     | SigItemType(tp, t) =>
@@ -872,7 +855,7 @@ and SigItem: {
     };
   };
 
-  let of_core = (sig_: Language.Grammar.sig_t(bool)): AST.sig_item => {
+  let of_core = (sig_: Language.Grammar.Syntax.sig_t(bool)): AST.sig_item => {
     switch (sig_.term) {
     | SigLet(p) => SigItemLet(Pat.of_core(p))
     | SigType(tp, t) => SigItemType(TPat.of_core(tp), Typ.of_core(t))
