@@ -160,9 +160,6 @@ let user_type_tests = [
     {|type T = Leaf(Int) + Node(T, T)
 in let f = fun x -> ^^probe(Leaf(x))
 in f(1)|},
-    /* Defensive parenthesization brackets the sum body of a rec: it shares
-       low precedence with the `->` trailing delimiter (see the settings notes
-       in Test_ExpToSegment). Non-recursive sums above stay unparenthesized. */
     Some("rec T -> (+ Leaf(Int) + Node(T, T))"),
   ),
   dynamic_typ_test(
