@@ -745,20 +745,28 @@ and uexp_to_info_map =
       );
     | UnOp(op, e) =>
       let op = Operators.replace_un_op(op, ctx.use_mode); // Replace op if necessary due to `use`
-      /* Re-kind numeric negation by the analyzed class, else by the
-         operand's own class (peeked with a discarded pass) — mirrors
-         replace_literal, so `-1.5` and `let x: Float = -5` type as float
-         negation instead of locking the operand to Int. */
+      /* Re-kind numeric negation by the ana class, else by the operand's
+         class, so `-1.5` is float negation. Only under an ambient mode:
+         use_mode None means the term is already elaborated, and re-deciding
+         the op there would read a class it was not elaborated with. Boolean
+         negation is never re-kinded, so it doesn't peek at its operand. */
       let op =
-        switch (Typ.is_ana_atom(ana)) {
-        | Some(_) as ana_cls => Operators.replace_un_op_cls(op, ana_cls, None)
-        | None =>
-          let (peek, _, _) = go(~ana=syn, e, m);
-          Operators.replace_un_op_cls(
-            op,
-            None,
-            Typ.is_ana_atom(peek.elab_syn_ty),
-          );
+        switch (ctx.use_mode, op) {
+        | (None, _)
+        | (_, Bool(_)) => op
+        | (Some(_), Int(_) | Nat(_) | Float(_) | SInt(_)) =>
+          switch (Typ.is_ana_atom(ana)) {
+          | Some(Int | Nat | Float | SInt) as ana_cls =>
+            Operators.replace_un_op_cls(op, ana_cls, None)
+          | Some(Bool | String)
+          | None =>
+            let (peek, _, _) = go(~ana=syn, e, m);
+            Operators.replace_un_op_cls(
+              op,
+              None,
+              Typ.is_ana_atom(peek.elab_syn_ty),
+            );
+          }
         };
       let op_semantics = Operators.semantics_of_un_op(op);
       switch (op_semantics) {
@@ -3656,15 +3664,24 @@ and upat_to_info_map =
     | Constructor(ctr, ty) =>
       let (syn_ctr, cms_ctr) =
         ConstructorStaticsHelpers.syn_marks_ctr(ctx, ctr, ana, ty);
+      /* A resolved annotation wins, mirroring syn_marks_ctr's precedence, so
+         the type we record and the one we bake into elab_term agree.
+         Some(None) falls through: it is an unresolved slot that `ana` may
+         still fill, not a resolution to nothing. */
       let elab_ty =
-        switch (
-          ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, ctr),
-          Ctx.lookup_ctr(ctx, ctr),
-        ) {
-        | (Some(ana_ty), _) => Some(Typ.normalize(ctx, ana_ty))
-        | (_, Some({typ: elab_syn_ty, _})) =>
-          Some(Typ.normalize(ctx, elab_syn_ty))
-        | _ => None
+        switch (ty) {
+        | Some(Some(ann_ty)) => Some(Typ.normalize(ctx, ann_ty))
+        | Some(None)
+        | None =>
+          switch (
+            ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, ctr),
+            Ctx.lookup_ctr(ctx, ctr),
+          ) {
+          | (Some(ana_ty), _) => Some(Typ.normalize(ctx, ana_ty))
+          | (_, Some({typ: elab_syn_ty, _})) =>
+            Some(Typ.normalize(ctx, elab_syn_ty))
+          | _ => None
+          }
         };
       add(
         ~elab_term=Constructor(ctr, Some(elab_ty)) |> rewrap,
