@@ -632,6 +632,15 @@ let fns: list(fn) = [
     custom_statics: None,
   },
   {
+    /* (ticket 924) try_finally(m, f): run the action m, then the action f whether m answered or threw; m's answer, or
+       what it threw, thrown on (JavaScript's try ... finally) */
+    name: "try_finally",
+    arg: Prod([act_of(q()), act_of(prod([]))]),
+    ret: Named("Act", [q()]),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
     /* (ticket 927) host(name): the host's global of that name (Array, Map, Proxy, ...), as an action */
     name: "host",
     arg: Atom(String),
