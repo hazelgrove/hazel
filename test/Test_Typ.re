@@ -9,6 +9,31 @@ let computed = (ty: Typ.t): Ty.t => Typ.compute(Ctx.empty, ty);
 let meet_tests = (
   "Ty.meet",
   IdTagged.FreshGrammar.Typ.[
+    /* The empty label is a label like any other, not a wildcard */
+    test_case(
+      "An empty label meets only itself",
+      `Quick,
+      () => {
+        let labeled_int = l =>
+          computed(prod_entries([labeled(LabelName.of_literal(l), int())]));
+        check(
+          Alcotest.bool,
+          "`` and a",
+          true,
+          Option.is_none(
+            Ty.meet(Ctx.empty, labeled_int(""), labeled_int("a")),
+          ),
+        );
+        check(
+          Alcotest.bool,
+          "`` and ``",
+          true,
+          Option.is_some(
+            Ty.meet(Ctx.empty, labeled_int(""), labeled_int("")),
+          ),
+        );
+      },
+    ),
     test_case(
       "Typ meet on polymorphic types",
       `Quick,

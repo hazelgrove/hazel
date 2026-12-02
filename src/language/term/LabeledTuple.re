@@ -5,17 +5,6 @@ type label = LabelName.t;
 
 let equal_label = LabelName.equal;
 
-// This function should only be used for type checking labels
-let match_labels: (label, label) => bool =
-  (label1, label2) => {
-    switch (LabelName.to_string(label1), LabelName.to_string(label2)) {
-    // Empty label is a placeholder for checking any label
-    | ("", _)
-    | (_, "") => true
-    | (l1, l2) => String.equal(l1, l2)
-    };
-  };
-
 // returns a pair containing a list of option(label) and a list of 'a
 // if 'a is a tuplabel, extracts the label but keeps the tuplabel together
 let separate_and_keep_labels:

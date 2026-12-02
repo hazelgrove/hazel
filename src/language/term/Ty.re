@@ -570,10 +570,7 @@ let shared_binder =
 /* The meet of two product labels; an unknown label meets any label */
 let meet_label = (l1: TyBase.label(_), l2: TyBase.label(_)) =>
   switch (l1.term, l2.term) {
-  | (Some(n1), Some(_)) when String.is_empty(LabelName.to_string(n1)) =>
-    Some(l2)
-  | (Some(n1), Some(n2)) =>
-    LabeledTuple.match_labels(n1, n2) ? Some(l1) : None
+  | (Some(n1), Some(n2)) => LabelName.equal(n1, n2) ? Some(l1) : None
   | (None, _) => Some(l2)
   | (_, None) => Some(l1)
   };
@@ -673,8 +670,7 @@ let rec meet =
     Some(ty1)
   | (Label(l1), Label(_)) when String.is_empty(LabelName.to_string(l1)) =>
     Some(ty2)
-  | (Label(name1), Label(name2))
-      when LabeledTuple.match_labels(name1, name2) =>
+  | (Label(name1), Label(name2)) when LabelName.equal(name1, name2) =>
     Some(ty1)
   | (Label(_), _) => None
   | (Arrow(ty1, ty2), Arrow(ty1', ty2')) =>

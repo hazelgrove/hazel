@@ -54,7 +54,7 @@ let match_pattern =
   | Var(x) => Matches([(x, d)])
   | Label(name) =>
     let* name' = Unboxing.unbox(Label, d);
-    LabeledTuple.match_labels(name, name') ? Matches([]) : DoesNotMatch;
+    LabelName.equal(name, name') ? Matches([]) : DoesNotMatch;
   | Tuple(ps) =>
     let* entries = Unboxing.unbox(TupleEntries(List.length(ps)), d);
     /* a labeled entry only fails to match one with a different label */
