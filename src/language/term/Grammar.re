@@ -104,7 +104,12 @@ module Make = (S: Stage.S) => {
     | FixF(pat_t('a), exp_t('a), [@children.opaque] S.fix_env(exp_t('a)))
     | TyAlias(tpat_t('a), typ_t('a), exp_t('a))
     | Use(typ_t('a), exp_t('a))
-    | Ap(Operators.ap_direction, exp_t('a), exp_t('a))
+    | Ap(
+        Operators.ap_direction,
+        exp_t('a),
+        [@children.container (S.map_ap_arg, S.fold_ap_arg)]
+        S.ap_arg(exp_t('a)),
+      )
     | TypAp(
         exp_t('a),
         [@children.container (S.map_ty, S.fold_ty)]
@@ -311,6 +316,14 @@ module Make = (S: Stage.S) => {
   /* Smart constructors for terms annotated with DefaultAnnotation.t: the
      generated ones (one per constructor, from `make`), plus shorthands for
      literals, atom types and tuple entries. */
+  /* Whether an expression is `_`: a deferral among a DeferredAp's
+     arguments, a stray one anywhere else */
+  let is_deferral = (e: exp_t(_)): bool =>
+    switch (e.term) {
+    | Deferral => true
+    | _ => false
+    };
+
   module Factory =
          (
            DefaultAnnotation: DefaultAnnotation,
@@ -470,16 +483,36 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
 };
 
 /* Smart constructors for written terms */
-module SyntaxFactory = (DefaultAnnotation: DefaultAnnotation) =>
-  Syntax.Factory(
-    DefaultAnnotation,
-    {
-      let bool = (b): Atom.Syntax.t => Bool(b);
-      let int = (i): Atom.Syntax.t => Int(i);
-      let float = (f): Atom.Syntax.t => Float(f);
-      let string = (s): Atom.Syntax.t => String(s);
-    },
-  );
+module SyntaxFactory = (DefaultAnnotation: DefaultAnnotation) => {
+  module F =
+    Syntax.Factory(
+      DefaultAnnotation,
+      {
+        let bool = (b): Atom.Syntax.t => Bool(b);
+        let int = (i): Atom.Syntax.t => Int(i);
+        let float = (f): Atom.Syntax.t => Float(f);
+        let string = (s): Atom.Syntax.t => String(s);
+      },
+    );
+  include (F:  (module type of F) with module Exp := F.Exp);
+  module Exp = {
+    include F.Exp;
+    /* An application's argument as written. As an argument, `_` is a
+       deferral, so a stray one is held in parentheses, where it is not. */
+    let arg = (e: F.exp): ApArg.t(F.exp) => {
+      let is_deferral = Syntax.is_deferral;
+      switch (ApArg.of_exp(~is_deferral, e)) {
+      | Some(arg) => arg
+      | None =>
+        Option.value_exn(
+          ApArg.of_exp(~is_deferral, parens(e)),
+          ~message="a parenthesized term is not a deferral",
+        )
+      };
+    };
+    let ap = (~ann=?, dir, f, e) => F.Exp.ap(~ann?, dir, f, arg(e));
+  };
+};
 
 module UnitGrammar =
   Factory({

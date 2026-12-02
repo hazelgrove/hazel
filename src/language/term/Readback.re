@@ -113,6 +113,14 @@ module ToSyntax =
       let ctr_ty = (_, _, _, _) => ();
       let fix_env = (_, _) => ();
       let closure_env = (_, _) => raise(No_syntax);
+      /* An argument `_` is written only as a deferral */
+      let ap_arg = (exp, arg) =>
+        switch (
+          ApArg.of_exp(~is_deferral=Grammar.Syntax.is_deferral, exp(arg))
+        ) {
+        | Some(arg) => arg
+        | None => raise(No_syntax)
+        };
     },
   );
 

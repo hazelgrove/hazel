@@ -128,6 +128,24 @@ module Syntax =
       let slot_ctr_ty = Some((_, _, _) => return());
       let slot_fix_env = Some(_ => return());
       let slot_closure_env = None;
+      /* An argument `_` is a deferral, so another expression is drawn */
+      let slot_ap_arg =
+        Some(
+          exp => {
+            let rec arg = () =>
+              exp
+              >>= (
+                e =>
+                  switch (
+                    ApArg.of_exp(~is_deferral=SyntaxTerm.Exp.is_deferral, e)
+                  ) {
+                  | Some(a) => return(a)
+                  | None => arg()
+                  }
+              );
+            arg();
+          },
+        );
     },
   );
 

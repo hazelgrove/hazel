@@ -1289,7 +1289,7 @@ and uexp_to_info_map =
         switch (Ctx.lookup_livelit(ctx, s)) {
         | Some({expansion_t, model_t, expand, _}) =>
           let (fn, fn_elab, m) = go(~ana=expansion_t, fn, m);
-          let (arg, arg_elab, m) = go(~ana=model_t, arg, m);
+          let (arg, arg_elab, m) = go(~ana=model_t, ApArg.exp(arg), m);
 
           // try to expand
           switch (expand(arg.user_term)) {
@@ -1333,7 +1333,7 @@ and uexp_to_info_map =
           let (fn, fn_elab, m) =
             go(~ana=Unknown(Internal) |> Ty.temp, fn, m);
           let (arg, arg_elab, m) =
-            go(~ana=Unknown(Internal) |> Ty.temp, arg, m);
+            go(~ana=Unknown(Internal) |> Ty.temp, ApArg.exp(arg), m);
           add(
             ~elab_term=Ap(dir, fn_elab, arg_elab) |> rewrap,
             ~elab_syn_ty=Unknown(Internal) |> Ty.temp,
@@ -1389,11 +1389,11 @@ and uexp_to_info_map =
                let add = add;
              }),
             m,
-            arg,
+            ApArg.exp(arg),
           )
         | None =>
           let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn.ty);
-          let (arg, arg_elab, m) = go(~ana=ty_in, arg, m);
+          let (arg, arg_elab, m) = go(~ana=ty_in, ApArg.exp(arg), m);
           let elab_term = Ap(dir, fn_elab, arg_elab) |> rewrap;
           let co_ap = CoCtx.union([fn.co_ctx, arg.co_ctx]);
           let probe_targets_ap =

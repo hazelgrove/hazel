@@ -420,12 +420,7 @@ module Make = (S: Stage.S) => {
     | ModuleExp(_) => None
     };
 
-  let is_deferral = (e: t) => {
-    switch (e.term) {
-    | Deferral => true
-    | _ => false
-    };
-  };
+  let is_deferral = G.is_deferral;
 
   let rec get_num_of_functions = (e: t) =>
     if (is_fun(e)) {

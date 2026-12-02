@@ -78,9 +78,9 @@ module Utils = {
     | DeferredAp(e, _)
     | Dot(e, _)
     | HintedTest(e, _) => [e]
+    | Ap(_, e1, arg) => [e1, ApArg.exp(arg)]
     | Let(_, e1, e2)
     | Seq(e1, e2)
-    | Ap(_, e1, e2)
     | TupleExtension(e1, e2)
     | Cons(e1, e2)
     | ListConcat(e1, e2)

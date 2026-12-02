@@ -78,6 +78,12 @@ module type S = {
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type closure_env('exp);
   let map_closure_env: ('a => 'b, closure_env('a)) => closure_env('b);
+  /* An application's argument */
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  type ap_arg('exp);
+  let map_ap_arg: ('a => 'b, ap_arg('a)) => ap_arg('b);
+  let fold_ap_arg: (('exp, 'acc) => 'acc, ap_arg('exp), 'acc) => 'acc;
+  let ap_arg_exp: ap_arg('exp) => 'exp;
 };
 
 /* A payload a stage does not have: Nothing.t, with the functions the
@@ -153,6 +159,14 @@ module Internal = {
   let show_closure_env = (pp_exp, env) =>
     Format.asprintf("%a", pp_closure_env(pp_exp), env);
   let map_closure_env = Environment.map;
+
+  /* Any expression: an evaluated application's argument is whatever was
+     substituted there */
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  type ap_arg('exp) = 'exp;
+  let map_ap_arg = (f, e) => f(e);
+  let fold_ap_arg = (f, e, acc) => f(e, acc);
+  let ap_arg_exp = Fn.id;
 };
 
 /* The terms MakeTerm and the parsers build: what a user writes. Literals
@@ -201,4 +215,11 @@ module Syntax = {
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type closure_env('exp) = Absent.t;
   let map_closure_env = (_, n: Absent.t) => Nothing.unreachable_code(n);
+
+  /* Not a stray `_`, which as an argument is a deferral */
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  type ap_arg('exp) = ApArg.t('exp);
+  let map_ap_arg = ApArg.map;
+  let fold_ap_arg = ApArg.fold;
+  let ap_arg_exp = ApArg.exp;
 };

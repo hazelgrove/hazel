@@ -96,7 +96,8 @@ let rec exp_to_pat = (exp: SyntaxTerm.Exp.t): SyntaxTerm.Pat.t => {
   | LabelLit(l) => rewrap(Label(l))
   | Parens(e) => rewrap(Parens(exp_to_pat(e)))
   | Projector(data, e) => rewrap(Projector(data, exp_to_pat(e)))
-  | Ap(_, e1, e2) => rewrap(Ap(exp_to_pat(e1), exp_to_pat(e2)))
+  | Ap(_, e1, e2) =>
+    rewrap(Ap(exp_to_pat(e1), exp_to_pat(ApArg.exp(e2))))
   | Asc(e, t1) => rewrap(Asc(exp_to_pat(e), t1))
   | DynamicErrorHole(_)
   | Undefined

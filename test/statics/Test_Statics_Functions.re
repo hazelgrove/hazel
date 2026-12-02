@@ -129,5 +129,31 @@ let tests = (
         ),
       )
     ),
+    /* As an argument, `_` would be a deferral, so a piped one is held in
+       parentheses, where it is a stray one (marked, as `(_)` is) */
+    test_case("Deferral piped into a function", `Quick, () =>
+      annotated_tree_test(
+        ~source={|_ |> (fun x -> x)|},
+        "_ |> (fun x -> x)",
+        unknown(Internal),
+        FIError.Exp.(
+          ap(
+            Reverse,
+            parens(
+              fun_(
+                FIError.Pat.var(Language.Var.of_literal("x")),
+                var(Language.Var.of_literal("x")),
+                (),
+                (),
+              ),
+            ),
+            parens(
+              ~ann=Some(Marks([IsDeferral])),
+              deferral(~ann=Some(Marks([IsDeferral])), ()),
+            ),
+          )
+        ),
+      )
+    ),
   ],
 );

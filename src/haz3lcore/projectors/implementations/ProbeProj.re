@@ -1097,7 +1097,7 @@ let get_arg_var_info =
     };
   switch (statics) {
   | InfoExp({user_term: {term: Ap(_, _, arg), _}, _}) =>
-    switch (arg.term) {
+    switch (Language.ApArg.exp(arg).term) {
     | Var(name) => [Some(Var.to_string(name))]
     | Parens(inner) => [extract_var(inner)]
     | Tuple(elements) =>

@@ -418,7 +418,8 @@ module rec Exp: {
       TyAlias(TPat.of_core(tp), Typ.of_core(ty), of_core(e))
     | Use(ty, e) => Use(Typ.of_core(ty), of_core(e))
     | BuiltinFun(n) => Nothing.unreachable_code(n)
-    | Ap(Forward, e1, e2) => ApExp(of_core(e1), of_core(e2))
+    | Ap(Forward, e1, e2) =>
+      ApExp(of_core(e1), of_core(Language.ApArg.exp(e2)))
     | BinOp(op, e1, e2) =>
       BinExp(of_core(e1), Operators.of_core_op_bin(op), of_core(e2))
     | If(e1, e2, e3) => If(of_core(e1), of_core(e2), of_core(e3))
@@ -451,7 +452,8 @@ module rec Exp: {
     | Fun(p, e, (), ()) => Fun(Pat.of_core(p), of_core(e), None)
     | LabelLit(s) => Label(Language.LabelName.to_string(s))
     | Dot(e, l) => Dot(of_core(e), label_of_core(l))
-    | Ap(Reverse, f, arg) => PipelineExp(of_core(arg), of_core(f))
+    | Ap(Reverse, f, arg) =>
+      PipelineExp(of_core(Language.ApArg.exp(arg)), of_core(f))
     /* The menhir parser grammar has no syntax for derivation terms, so
        converting core DrvQuote values back to the menhir AST is not
        meaningful. */

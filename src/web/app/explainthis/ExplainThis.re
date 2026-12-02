@@ -1340,7 +1340,7 @@ let decide =
           message_single(
             PipelineExp.single(
               ~arg_id=IdTagged.rep_id(arg),
-              ~fn_id=IdTagged.rep_id(fn),
+              ~fn_id=IdTagged.rep_id(S.ap_arg_exp(fn)),
             ),
           )
         | TypAp(f, typ) =>
@@ -1350,7 +1350,7 @@ let decide =
 
         | Ap(Forward, x, arg) =>
           let x_id = IdTagged.rep_id(x);
-          let arg_id = IdTagged.rep_id(arg);
+          let arg_id = IdTagged.rep_id(S.ap_arg_exp(arg));
           let basic = group => get_message(group);
           switch (Exp.ctr_name(x), x.term) {
           | (Some(v), _) =>

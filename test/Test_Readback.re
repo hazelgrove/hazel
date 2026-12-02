@@ -118,6 +118,11 @@ let rules = [
     "a closure",
     F.Exp.closure(Environment.empty, F.Exp.int(1)),
   ),
+  /* written, `f(_)` is a deferral */
+  has_no_syntax(
+    "an application of `_`",
+    F.Exp.ap(Forward, F.Exp.var(Var.of_literal("f")), F.Exp.deferral()),
+  ),
 ];
 
 let generated_round_trip =

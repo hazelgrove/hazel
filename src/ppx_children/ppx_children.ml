@@ -840,10 +840,28 @@ let () =
 
 let convert_name n = "convert_" ^ n
 
+(* A type with its attributes dropped *)
+let strip te = { te with ptyp_attributes = [] }
+
 let slot_of te =
   match te.ptyp_desc with
   | Ptyp_constr ({ txt = Ldot (Lident "S", x); _ }, args) -> Some (x, args)
   | _ -> None
+
+(* Each slot with its arguments as the group first uses it: what a slot's
+   converter and generator are typed at *)
+let slot_uses types =
+  let rec go acc te =
+    let acc =
+      match slot_of te with
+      | Some (x, args) when not (List.mem_assoc x acc) -> (x, args) :: acc
+      | _ -> acc
+    in
+    match te.ptyp_desc with
+    | Ptyp_constr (_, args) | Ptyp_tuple args -> List.fold_left go acc args
+    | _ -> acc
+  in
+  List.fold_left go [] types
 
 let rec collect_slots acc te =
   let acc =
@@ -1073,18 +1091,7 @@ let generate_convert ~ctxt (_rec_flag, tds) =
   (* A slot's converter is typed at the slot's arguments as the group uses
      them (its first use), so that it can build the target's group types: a
      function per argument, from the argument to its target counterpart *)
-  let rec slot_args acc te =
-    let acc =
-      match slot_of te with
-      | Some (x, args) when not (List.mem_assoc x acc) -> (x, args) :: acc
-      | _ -> acc
-    in
-    match te.ptyp_desc with
-    | Ptyp_constr (_, args) | Ptyp_tuple args ->
-        List.fold_left slot_args acc args
-    | _ -> acc
-  in
-  let uses = List.fold_left slot_args [] (List.concat_map types_of_decl tds) in
+  let uses = slot_uses (List.concat_map types_of_decl tds) in
   let rec to_target te =
     let desc =
       match te.ptyp_desc with
@@ -1098,7 +1105,6 @@ let generate_convert ~ctxt (_rec_flag, tds) =
     in
     { te with ptyp_desc = desc; ptyp_attributes = [] }
   in
-  let strip te = { te with ptyp_attributes = [] } in
   let slot_fn_ty (x, _) =
     let args = List.map strip (List.assoc x uses) in
     let src = B.ptyp_constr ~loc { txt = Ldot (Lident "S", x); loc } args in
@@ -1399,6 +1405,7 @@ let generate_gen ~ctxt (_rec_flag, tds) =
     List.fold_left (collect_externals members) [] all_types |> List.rev
   in
   let slots = List.fold_left collect_slots [] all_types |> List.rev in
+  let uses = slot_uses all_types in
   let g t = [%type: [%t t] G.t] in
   let params n = List.init n (fun i -> Printf.sprintf "p%d" i) in
   let fn_of_params ps result =
@@ -1420,19 +1427,23 @@ let generate_gen ~ctxt (_rec_flag, tds) =
              ~prim:[]))
       externals
     @ List.map
-        (fun (x, n) ->
-          let ps = params n in
+        (fun (x, _) ->
+          (* typed at the slot's arguments as the group uses them (its first
+             use), so a slot's generator can inspect what it is given *)
+          let args = List.map strip (List.assoc x uses) in
           B.psig_value ~loc
             (B.value_description ~loc
                ~name:{ txt = "slot_" ^ x; loc }
                ~type_:
                  [%type:
                    [%t
-                     fn_of_params ps
+                     List.fold_right
+                       (fun a acc -> [%type: [%t g a] -> [%t acc]])
+                       args
                        (g
                           (B.ptyp_constr ~loc
                              { txt = Ldot (Lident "S", x); loc }
-                             (List.map (B.ptyp_var ~loc) ps)))]
+                             args))]
                    option]
                ~prim:[]))
         slots

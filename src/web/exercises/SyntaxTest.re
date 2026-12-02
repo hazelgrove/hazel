@@ -91,7 +91,8 @@ let rec find_fn = (name: string, uexp: Exp.t, l: list(Exp.t)): list(Exp.t) => {
   | HintedTest(u1, _)
   | Closure(_, u1)
   | Filter(_, u1) => l |> find_fn(name, u1)
-  | Ap(_, u1, u2)
+  | Ap(_, u1, arg) =>
+    l |> find_fn(name, u1) |> find_fn(name, ApArg.exp(arg))
   | Seq(u1, u2)
   | Cons(u1, u2)
   | TupleExtension(u1, u2)
@@ -253,7 +254,8 @@ let rec var_mention = (name: string, uexp: Exp.t): bool => {
   | Closure(_, u) => var_mention(name, u)
   | BuiltinFun(_) => false
   | Asc(d, _) => var_mention(name, d)
-  | Ap(_, u1, u2)
+  | Ap(_, u1, arg) =>
+    var_mention(name, u1) || var_mention(name, ApArg.exp(arg))
   | Seq(u1, u2)
   | Cons(u1, u2)
   | TupleExtension(u1, u2)
@@ -352,12 +354,13 @@ let rec var_applied = (name: string, uexp: Exp.t): bool => {
   | Closure(_) => false
   | BuiltinFun(_) => false
   | Asc(d, _) => var_applied(name, d)
-  | Ap(_, u1, u2) =>
+  | Ap(_, u1, arg) =>
+    let u2 = ApArg.exp(arg);
     switch (u1.term) {
     | Var(x) =>
       String.equal(Var.to_string(x), name) ? true : var_applied(name, u2)
     | _ => var_applied(name, u1) || var_applied(name, u2)
-    }
+    };
   | DeferredAp(u1, us) =>
     switch (u1.term) {
     | Var(x) =>
@@ -481,9 +484,14 @@ let rec tail_check = (name: string, uexp: Exp.t): bool => {
   | Projector(_, u) => tail_check(name, u)
   | Dot(u, _)
   | UnOp(_, u) => !var_mention(name, u)
-  | Ap(_, u1, u2) => var_mention(name, u2) ? false : tail_check(name, u1)
+  | Ap(_, u1, arg) =>
+    var_mention(name, ApArg.exp(arg)) ? false : tail_check(name, u1)
   | DeferredAp(fn, args) =>
-    tail_check(name, Ap(Forward, fn, Tuple(args) |> Exp.fresh) |> Exp.fresh)
+    tail_check(
+      name,
+      Ap(Forward, fn, SyntaxTerm.Fresh.Exp.arg(Tuple(args) |> Exp.fresh))
+      |> Exp.fresh,
+    )
   | Seq(u1, u2) => var_mention(name, u1) ? false : tail_check(name, u2)
   | Cons(u1, u2)
   | TupleExtension(u1, u2)

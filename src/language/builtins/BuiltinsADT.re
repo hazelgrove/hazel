@@ -416,7 +416,7 @@ module Shortcut = {
       List.find(all_key_mods, ~f=m => ctr_is(name_of_key_mod(m), e));
     switch (unparen(e).term) {
     | Ap(Forward, f, arg) when ctr_is("Bound", f) =>
-      switch (unparen(arg).term) {
+      switch (unparen(ApArg.exp(arg)).term) {
       | Tuple([Unlabeled(mods), Unlabeled(key)]) =>
         switch (unparen(mods).term, unparen(key).term) {
         | (ListLit(ms), Atom(String(k))) =>

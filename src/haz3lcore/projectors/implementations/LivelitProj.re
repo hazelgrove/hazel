@@ -23,7 +23,7 @@ module M: Projector = {
           }),
         ),
       ) =>
-      Some((llname, model, ctx))
+      Some((llname, Language.ApArg.exp(model), ctx))
     | Some(
         Internal({
           term:
@@ -74,7 +74,8 @@ module M: Projector = {
     | Exp({term: Ap(Forward, name, _model), _} as rest) =>
       Exp({
         ...rest,
-        term: Ap(Forward, name, updated_model_term),
+        term:
+          Ap(Forward, name, SyntaxTerm.Fresh.Exp.arg(updated_model_term)),
       })
     | _ =>
       print_endline("Warning - LivelitProj.replace_model_term: not an Ap");

@@ -123,7 +123,7 @@ module M: Projector = {
       switch (
         Language.SyntaxTerm.Exp.ctr_name(ctr)
         |> Option.map(~f=Language.Constructor.to_string),
-        unparen(arg).term,
+        unparen(Language.ApArg.exp(arg)).term,
       ) {
       | (Some("Oklch"), Tuple([Unlabeled(l), Unlabeled(c), Unlabeled(h)])) =>
         switch (unparen(l).term, unparen(c).term, unparen(h).term) {
@@ -254,26 +254,31 @@ module M: Projector = {
       );
     let rewrite = (e: Language.SyntaxTerm.Exp.t): Language.SyntaxTerm.Exp.t =>
       switch (e.term) {
-      | Ap(
-          d,
-          c,
-          {term: Tuple([Unlabeled(el), Unlabeled(ec), Unlabeled(eh)]), _} as tup,
-        ) => {
-          ...e,
-          term:
-            Ap(
-              d,
-              same_form ? c : ctr(),
-              {
-                ...tup,
-                term:
-                  Tuple([
-                    Unlabeled(set(el, v1)),
-                    Unlabeled(set(ec, v2)),
-                    Unlabeled(set(eh, v3)),
-                  ]),
-              },
-            ),
+      | Ap(d, c, arg) =>
+        switch (Language.ApArg.exp(arg).term) {
+        | Tuple([Unlabeled(el), Unlabeled(ec), Unlabeled(eh)]) => {
+            ...e,
+            term:
+              Ap(
+                d,
+                same_form ? c : ctr(),
+                Language.ApArg.map(
+                  (tup: Language.SyntaxTerm.Exp.t) =>
+                    {
+                      ...tup,
+                      term: (
+                        Tuple([
+                          Unlabeled(set(el, v1)),
+                          Unlabeled(set(ec, v2)),
+                          Unlabeled(set(eh, v3)),
+                        ]): Language.SyntaxTerm.Exp.term
+                      ),
+                    },
+                  arg,
+                ),
+              ),
+          }
+        | _ => e
         }
       | _ => e
       };

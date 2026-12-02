@@ -649,7 +649,7 @@ in
     let f_exp = (continue, e: W.t): W.t => {
       switch (e.term) {
       | Ap(_, _, arg) =>
-        switch (arg.term) {
+        switch (ApArg.exp(arg).term) {
         | Atom(Int(n)) when String.equal(Bigint.to_string(n), "20") =>
           found := Some(IdTagged.rep_id(e))
         | _ => ()
@@ -1357,7 +1357,7 @@ f(8)|};
     let f_exp = (continue, e: W.t): W.t => {
       switch (e.term) {
       | Ap(_, _, arg) =>
-        switch (arg.term) {
+        switch (ApArg.exp(arg).term) {
         | Atom(Int(n)) when String.equal(Bigint.to_string(n), "8") =>
           found := Some(IdTagged.rep_id(e))
         | _ => ()
@@ -1763,7 +1763,7 @@ n|};
     let f_exp = (continue, e: W.t): W.t => {
       switch (e.term) {
       | Ap(_, _, arg) =>
-        switch (arg.term) {
+        switch (ApArg.exp(arg).term) {
         | Atom(String("hello")) => found := Some(IdTagged.rep_id(e))
         | _ => ()
         }

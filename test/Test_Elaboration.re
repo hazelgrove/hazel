@@ -70,7 +70,7 @@ module AdtIds = (S: Stage.S) => {
         | None => ()
         };
         go(fn);
-        go(arg);
+        go(S.ap_arg_exp(arg));
       | Tuple(es) =>
         ids := [IdTagged.rep_id(e), ...ids^];
         List.iter(~f=entry => go(T.value(entry)), es);

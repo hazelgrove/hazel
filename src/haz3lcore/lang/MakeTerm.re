@@ -1036,12 +1036,12 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
           Ap(
             Forward,
             l,
-            {
+            Fresh.Exp.arg({
               /* Flag id is a shared sentinel, not a tile id — looking it
                  up in the secondary map would fetch unrelated runs */
               annotation: IdTagged.IdTag.mk_internal([Id.nullary_ap_flag]),
               term: Tuple([]),
-            },
+            }),
           ),
         )
       | (F(Compound(Ap)), [Exp(arg)]) =>
@@ -1076,7 +1076,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
             ),
             IdTagged.ids(arg),
           )
-        | _ => ret(Ap(Forward, l, arg))
+        | _ => ret(Ap(Forward, l, Fresh.Exp.arg(arg)))
         };
       | (F(Compound(ApExpTyp)), [Typ(ty)]) => ret(TypAp(l, ty))
       | _ => ret(hole(tm))
@@ -1144,7 +1144,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
           | F(Compound(CellJoin)) => Seq(l, r)
           | F(Compound(StringConcat)) => BinOp(String(Concat), l, r)
           | F(Compound(TupleExtension)) => TupleExtension(l, r)
-          | F(Compound(Pipeline)) => Ap(Reverse, r, l)
+          | F(Compound(Pipeline)) => Ap(Reverse, r, Fresh.Exp.arg(l))
           | F(Compound(ListConcat)) => ListConcat(l, r)
           | F(f) when op_lexeme(f) != None =>
             /* Unknown infix operator: kids survive as a MultiHole and

@@ -703,14 +703,21 @@ module Make =
       Ap(
         Forward,
         parenthesize(e1) |> paren_assoc_at(Precedence.ap),
-        parenthesize(~already_paren=true, e2) |> paren_at(Precedence.min),
+        S.map_ap_arg(
+          e2 =>
+            parenthesize(~already_paren=true, e2) |> paren_at(Precedence.min),
+          e2,
+        ),
       )
       |> rewrap
     | Ap(Reverse, e1, e2) =>
       Ap(
         Reverse,
         parenthesize(e1) |> paren_at(Precedence.eqs), // Associativity is backwards because e2 goes before e1
-        parenthesize(e2) |> paren_assoc_at(Precedence.eqs),
+        S.map_ap_arg(
+          e2 => parenthesize(e2) |> paren_assoc_at(Precedence.eqs),
+          e2,
+        ),
       )
       |> rewrap
     /* A type the term carries is parenthesized as it is printed (see
@@ -2369,8 +2376,13 @@ module Make =
       and+ e = go(e);
       let e = settings.inline ? e : [Secondary(mk_newline(Id.mk()))] @ e;
       wrap(exp, [mk_form(Use, id, [t])] @ e);
-    | Ap(Forward, e1, {term: Tuple([]), _} as arg)
-        when Id.is_nullary_ap_flag(IdTagged.ids(arg)) =>
+    | Ap(Forward, e1, arg)
+        when
+          switch (S.ap_arg_exp(arg)) {
+          | {term: Tuple([]), _} as arg =>
+            Id.is_nullary_ap_flag(IdTagged.ids(arg))
+          | _ => false
+          } =>
       /* f() — the flag id marks the empty argument tuple as coming from
          the single-token nullary-ap form (see MakeTerm.exp_term), not
          from a literal () argument */
@@ -2380,13 +2392,13 @@ module Make =
     | Ap(Forward, e1, e2) =>
       let id = exp |> Exp.rep_id;
       let+ e1 = go(e1)
-      and+ e2 = go(e2);
+      and+ e2 = go(S.ap_arg_exp(e2));
       wrap(exp, e1 @ [mk_form(Ap, id, [e2])]);
     | Ap(Reverse, e1, e2) =>
       // TODO: Add optional newlines
       let id = exp |> Exp.rep_id;
       let+ e1 = go(e1)
-      and+ e2 = go(e2);
+      and+ e2 = go(S.ap_arg_exp(e2));
       wrap(
         exp,
         e2
