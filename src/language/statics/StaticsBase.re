@@ -83,6 +83,7 @@ module Map = {
       | None =>
         switch (ci) {
         | Info.InfoPat({user_term: {term: Var(_), _}, _})
+        | Info.InfoMPat({user_term: {term: Var(_), _}, _})
         | Info.InfoTPat({user_term: {term: Var(_), _}, _})
         | Info.InfoTyp({
             user_term: {term: Var(_), _},

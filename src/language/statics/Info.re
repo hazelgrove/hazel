@@ -123,6 +123,9 @@ type mpat = {
   sort: Sort.t,
   ctx: Ctx.t,
   ancestors,
+  /* The bound module's type */
+  ty: Ty.t,
+  warnings: list(Warning.list_item),
 };
 
 [@deriving (show({with_path: false}), sexp, yojson)]
@@ -302,11 +305,11 @@ let warnings_of: t => list(Warning.list_item) =
   | InfoExp({warnings, _})
   | InfoPat({warnings, _})
   | InfoTyp({warnings, _})
-  | InfoTPat({warnings, _}) => warnings
+  | InfoTPat({warnings, _})
+  | InfoMPat({warnings, _}) => warnings
   | InfoDrv(_)
   | InfoMod(_)
   | InfoSig(_)
-  | InfoMPat(_)
   | InfoLabel(_)
   | Secondary(_) => [];
 
@@ -326,13 +329,13 @@ let is_typable_term: option(t) => bool =
     ) =>
     false
   | Some(
-      InfoTyp(_) | InfoTPat(_) | InfoMod(_) | InfoSig(_) | InfoMPat(_) |
-      InfoLabel(_) |
+      InfoTyp(_) | InfoTPat(_) | InfoMod(_) | InfoSig(_) | InfoLabel(_) |
       InfoDrv(_) |
       Secondary(_),
     ) =>
     false
-  | Some(InfoExp(_) | InfoPat(_)) => true
+  /* A module binder is typed by its module */
+  | Some(InfoExp(_) | InfoPat(_) | InfoMPat(_)) => true
   | None => false;
 
 let exp_co_ctx: exp => CoCtx.t = ({co_ctx, _}) => co_ctx;

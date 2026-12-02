@@ -3,7 +3,8 @@
 open StaticsTerms;
 type value_export = {
   name: Var.t,
-  pat: Pat.t,
+  /* Where it is bound, whose info has its type */
+  binder: Id.t,
 };
 
 type lowered = {
@@ -52,15 +53,19 @@ let rec collect_pat_type_refs = (ctx: Ctx.t, pat: Pat.t): CoCtx.t =>
   | _ => CoCtx.empty
   };
 
-let rec mpat_to_pat = (mp: MPat.t): Pat.t =>
+/* A module pattern's binder, the name it binds with the node that binds
+   it, and the signature it is ascribed, desugared, if any */
+let rec mpat_binder =
+        (mp: MPat.t): (option((Var.t, MPat.t)), option(Typ.t)) =>
   switch (mp.term) {
-  | Var(name) => IdTagged.fast_copy(MPat.rep_id(mp), Pat.fresh(Var(name)))
-  | Asc(inner, typ) =>
-    IdTagged.fast_copy(
-      MPat.rep_id(mp),
-      Pat.fresh(Asc(mpat_to_pat(inner), Typ.desugar_sig(Ctx.empty, typ))),
+  | Var(name) => (Some((name, mp)), None)
+  | Asc(inner, typ) => (
+      fst(mpat_binder(inner)),
+      Some(Typ.desugar_sig(Ctx.empty, typ)),
     )
-  | _ => IdTagged.fast_copy(MPat.rep_id(mp), Pat.fresh(Wild))
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => (None, None)
   };
 
 let rec mpat_names = (mp: MPat.t): list(Var.t) =>
@@ -152,19 +157,22 @@ let value_exports = (items: list(Mod.t)): list(value_export) => {
           |> List.map(~f=name =>
                {
                  name,
-                 pat: is_funlet ? pat : pat_for_bound_name(name, pat),
+                 binder:
+                   Pat.rep_id(
+                     is_funlet ? pat : pat_for_bound_name(name, pat),
+                   ),
                }
              );
         | ModuleMod(mp, _) =>
-          let pat = mpat_to_pat(mp);
-          mpat_names(mp)
-          |> List.filter(~f=keep)
-          |> List.map(~f=name =>
-               {
-                 name,
-                 pat: pat_for_bound_name(name, pat),
-               }
-             );
+          switch (mpat_binder(mp)) {
+          | (Some((name, binder)), _) when keep(name) => [
+              {
+                name,
+                binder: MPat.rep_id(binder),
+              },
+            ]
+          | (Some(_) | None, _) => []
+          }
         | ModType(_, _)
         | ModExp(_)
         | Invalid(_)
@@ -343,7 +351,7 @@ let wrap_item =
   | ModuleMod(mp, def) =>
     IdTagged.fast_copy(
       Mod.rep_id(item),
-      Exp.fresh(Let(mpat_to_pat(mp), def, body)),
+      Exp.fresh(ModuleExp(mp, def, body)),
     )
   | EmptyHole =>
     let e: Exp.t =
@@ -358,6 +366,69 @@ let wrap_item =
       IdTagged.fast_copy(Mod.rep_id(item), Exp.fresh(MultiHole(es)));
     Exp.fresh(Let(Pat.fresh(Wild), e, body));
   };
+
+/* [into] with the type exports of [def] (checked in [ctx]) bound as [name]'s,
+   at [id]: [def]'s own, when it is a module, or those of the module [def]
+   names */
+let extend_type_exports =
+    (
+      ~elaborate: (Ctx.t, Typ.t) => Elab.Typ.t,
+      ~ctx: Ctx.t,
+      name: Var.t,
+      id: Id.t,
+      def: Exp.t,
+      into: Ctx.t,
+    )
+    : Ctx.t => {
+  let named_module_exports = (x: Var.t) =>
+    switch (
+      Option.bind(
+        TypVar.of_string(Var.to_string(x)),
+        ~f=Ctx.lookup_tvar(ctx),
+      )
+    ) {
+    | Some(Singleton(exports_ty)) => Some(exports_ty)
+    | _ => None
+    };
+  let exports_ty =
+    switch (Exp.strip_wrappers(def).term) {
+    | Module(items) =>
+      collect_type_exports(~elaborate, ctx, items) |> type_exports_alias_type
+    | Var(x) => named_module_exports(x)
+    | Constructor(c, _)
+        when Option.is_some(Ctx.lookup_var(ctx, Var.of_constructor(c))) =>
+      named_module_exports(Var.of_constructor(c))
+    | _ => None
+    };
+  switch (TypVar.of_string(Var.to_string(name)), exports_ty) {
+  | (Some(type_name), Some(exports_ty)) =>
+    Ctx.extend_alias(into, type_name, id, exports_ty)
+  | _ => into
+  };
+};
+
+/* [ctx] with the module [name] bound at [id] to [ty], and its type
+   exports */
+let extend_module =
+    (
+      ~elaborate: (Ctx.t, Typ.t) => Elab.Typ.t,
+      ctx: Ctx.t,
+      name: Var.t,
+      id: Id.t,
+      ty: Ty.t,
+      def: Exp.t,
+    )
+    : Ctx.t =>
+  Ctx.extend(
+    ctx,
+    VarEntry({
+      name,
+      id,
+      typ: ty,
+      custom_statics: None,
+    }),
+  )
+  |> extend_type_exports(~elaborate, ~ctx, name, id, def);
 
 let lower =
     (
@@ -469,11 +540,23 @@ let module_actual_type =
     : Ty.t => {
   let fields =
     value_exports
-    |> List.map(~f=({name, pat}) => {
+    |> List.map(~f=({name, binder}) => {
          let label = LabelName.of_var(name);
+         let binder_ty =
+           switch (StaticsBase.Map.lookup(binder, m)) {
+           | Some(InfoPat({ty, ctx, _}))
+           | Some(InfoMPat({ty, ctx, _})) => Some((ty, ctx))
+           | Some(
+               InfoExp(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) | InfoSig(_) |
+               InfoDrv(_) |
+               InfoLabel(_) |
+               Secondary(_),
+             )
+           | None => None
+           };
          let ty =
-           switch (StaticsBase.Map.lookup_pat(Pat.rep_id(pat), m)) {
-           | Some({ty, ctx: pat_ctx, _}) =>
+           switch (binder_ty) {
+           | Some((ty, pat_ctx)) =>
              /* Scope escape: only module-LOCAL aliases must be inlined
                 (they are unbound outside the braces); globals/builtins
                 stay compact per the type-normalization invariant. */
@@ -495,15 +578,3 @@ let module_elab =
   expanded_elab
   |> strip_module_sig_pats
   |> restore_module_body_id(~id=module_exp_id);
-
-/* Rebuild ModuleExp elaboration with direct def elaboration preserved. */
-let moduleexp_elab =
-    (~def_elab_direct: Elab.Exp.t, expanded_elab: Elab.Exp.t): Elab.Exp.t => {
-  let (expanded_term, expanded_rewrap) = Elab.Exp.unwrap(expanded_elab);
-  switch (expanded_term) {
-  | Let(p_elab, _, body_elab) =>
-    Let(strip_module_sig_pats_in_pat(p_elab), def_elab_direct, body_elab)
-    |> expanded_rewrap
-  | _ => strip_module_sig_pats(expanded_elab)
-  };
-};

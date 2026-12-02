@@ -1735,20 +1735,8 @@ and uexp_to_info_map =
         | _ => false
         };
       };
-      /* Save module items and RHS variable name before def is shadowed */
-      let module_items =
-        switch (Exp.strip_wrappers(def).term) {
-        | Module(items) => Some(items)
-        | _ => None
-        };
-      let def_rhs_var =
-        switch (Exp.strip_wrappers(def).term) {
-        | Var(v) => Some(v)
-        | Constructor(v, _)
-            when Option.is_some(Ctx.lookup_var(ctx, Var.of_constructor(v))) =>
-          Some(Var.of_constructor(v))
-        | _ => None
-        };
+      /* The definition as written, before it is shadowed below */
+      let def_written = def;
       let (p_syn, _, _) =
         go_pat(~is_synswitch=true, ~co_ctx=CoCtx.empty, ~ana=syn, p, m);
       let (def_term, def_rewrap) = Exp.unwrap(def);
@@ -1825,56 +1813,19 @@ and uexp_to_info_map =
           let (def, def_elab, m) = go(~ctx=def_ctx, ~ana, def, m);
           (def, def_elab, def_ctx, m, ty_p_ana);
         };
-      /* Inject module type exports into body context */
+      /* A variable bound to a module also names its type exports */
       let p_ana_ctx =
-        switch (module_items) {
-        | Some(items) =>
-          /* A module's name, here a variable, also names its type exports */
-          switch (
-            ModuleHelpers.single_bound_var(p)
-            |> Option.bind(~f=x => TypVar.of_string(Var.to_string(x)))
-          ) {
-          | Some(name) =>
-            let exports_ty =
-              ModuleHelpers.collect_type_exports(
-                ~elaborate=elaborate_typ,
-                ctx,
-                items,
-              )
-              |> ModuleHelpers.type_exports_alias_type;
-            switch (exports_ty) {
-            | Some(exports_ty) =>
-              Ctx.extend_alias(
-                p_ana_ctx,
-                name,
-                IdTagged.rep_id(p),
-                exports_ty,
-              )
-            | None => p_ana_ctx
-            };
-          | None => p_ana_ctx
-          }
-        | None =>
-          /* Phase 1b: variable aliasing — propagate TVarEntry from RHS */
-          switch (
-            ModuleHelpers.single_bound_var(p)
-            |> Option.bind(~f=x => TypVar.of_string(Var.to_string(x))),
-            def_rhs_var
-            |> Option.bind(~f=x => TypVar.of_string(Var.to_string(x))),
-          ) {
-          | (Some(name), Some(rhs)) =>
-            switch (Ctx.lookup_tvar(ctx, rhs)) {
-            | Some(Singleton(exports_ty)) =>
-              Ctx.extend_alias(
-                p_ana_ctx,
-                name,
-                IdTagged.rep_id(p),
-                exports_ty,
-              )
-            | _ => p_ana_ctx
-            }
-          | _ => p_ana_ctx
-          }
+        switch (ModuleHelpers.single_bound_var(p)) {
+        | Some(name) =>
+          ModuleHelpers.extend_type_exports(
+            ~elaborate=elaborate_typ,
+            ~ctx,
+            name,
+            IdTagged.rep_id(p),
+            def_written,
+            p_ana_ctx,
+          )
+        | None => p_ana_ctx
         };
       let (body, body_elab, m) = go(~ctx=p_ana_ctx, ~ana, body, m);
       /* add co_ctx to pattern */
@@ -2454,51 +2405,65 @@ and uexp_to_info_map =
         m,
       );
     | ModuleExp(mp, def, body) =>
-      /* Expand module M = def in body → let M = def in body.
-         Process the MPat for cursor info, then expand to Let and type-check. */
+      /* `module M : S = def in body`: def is checked against S, if given;
+         in body, M names the module and its type exports */
+      let (binder, sig_typ) = ModuleHelpers.mpat_binder(mp);
+      let sig_ty =
+        Option.map(sig_typ, ~f=typ =>
+          Elab.Typ.compute(ctx, elaborate_typ(ctx, typ))
+        );
+      let (def_info, def_elab, m) =
+        go(~ana=Option.value(sig_ty, ~default=syn), def, m);
+      let ty = Option.value(sig_ty, ~default=def_info.ty);
+      let body_ctx =
+        switch (binder) {
+        | Some((name, binder)) =>
+          ModuleHelpers.extend_module(
+            ~elaborate=elaborate_typ,
+            ctx,
+            name,
+            MPat.rep_id(binder),
+            ty,
+            def,
+          )
+        | None => ctx
+        };
+      let (body_info, body_elab, m) = go(~ctx=body_ctx, ~ana, body, m);
       let (_, _, m) =
-        any_to_info_map(
+        mpat_to_info_map(
           ~ctx,
           ~ancestors=ancestors_inclusive,
           ~probe_ids,
-          MPat(mp),
+          ~ty,
+          ~uses=body_info.co_ctx,
+          mp,
           m,
         );
-      let pat = ModuleHelpers.mpat_to_pat(mp);
-      let expanded =
-        IdTagged.fast_copy(
-          IdTagged.rep_id(uexp),
-          Exp.fresh(Let(pat, def, body)),
-        );
-      let (expanded_info, expanded_elab, m) = go(~ana, expanded, m);
-      /* Override cls to show "Module binding" */
-      let m =
-        switch (Id.Map.find_opt(IdTagged.rep_id(uexp), m)) {
-        | Some(Info.InfoExp(info)) =>
-          add_info(
-            ids,
-            Info.InfoExp({
-              ...info,
-              cls: Exp(ModuleExp),
-            }),
-            m,
-          )
-        | _ => m
+      let binder_elab: Elab.Pat.t =
+        switch (binder) {
+        | Some((name, binder)) => {
+            term: Var(name),
+            annotation: IdTag.Internal.of_tag(binder.annotation),
+          }
+        | None => {
+            term: Wild,
+            annotation: IdTag.Internal.of_tag(mp.annotation),
+          }
         };
-      let def_ana =
-        switch (pat.term) {
-        | Asc(_, typ) => Elab.Typ.compute(ctx, elaborate_typ(ctx, typ))
-        | _ => syn
-        };
-      let (_, def_elab_direct, m) = go(~ana=def_ana, def, m);
-      let moduleexp_elab =
-        ModuleHelpers.moduleexp_elab(~def_elab_direct, expanded_elab);
       add(
-        ~elab_term=moduleexp_elab,
-        ~elab_syn_ty=expanded_info.elab_syn_ty,
+        ~elab_term=Let(binder_elab, def_elab, body_elab) |> rewrap,
+        ~elab_syn_ty=body_info.elab_syn_ty,
         ~marks=[],
-        ~co_ctx=expanded_info.co_ctx,
-        ~probe_targets=expanded_info.probe_targets,
+        ~co_ctx=
+          CoCtx.union([
+            def_info.co_ctx,
+            CoCtx.mk(body_ctx, ctx, body_info.co_ctx),
+          ]),
+        ~probe_targets=
+          SubexpProbeTargets.union_all([
+            def_info.probe_targets,
+            body_info.probe_targets,
+          ]),
         m,
       );
     };
@@ -3880,12 +3845,21 @@ and mpat_to_info_map =
       ~ctx,
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
+      /* The bound module's type, where the binding is checked */
+      ~ty=Ty.unknown(Internal),
+      /* What the binding's scope uses, where the binding is checked */
+      ~uses: option(CoCtx.t)=?,
       mp_term: MPat.t,
       m: Map.t,
     )
     : (CoCtx.t, Elab.MPat.t, Map.t) => {
   let ids = IdTagged.ids(mp_term);
   let cls = Cls.MPat(MPat.cls_of_term(mp_term.term));
+  let warnings =
+    switch (mp_term.term, uses) {
+    | (Var(name), Some(uses)) => Warning.var_is_unused(uses, name)
+    | (Var(_) | Asc(_) | Invalid(_) | EmptyHole | MultiHole(_), _) => []
+    };
   let add_mpat_info = m =>
     add_info(
       ids,
@@ -3896,6 +3870,8 @@ and mpat_to_info_map =
         sort: MPat,
         ctx,
         ancestors,
+        ty,
+        warnings,
       }),
       m,
     );
@@ -3916,7 +3892,7 @@ and mpat_to_info_map =
     (CoCtx.union(co_ctxs), elab(MultiHole(tms_elab)), add_mpat_info(m));
   | Asc(inner, typ) =>
     let (_, inner_elab, m) =
-      mpat_to_info_map(~ctx, ~ancestors, ~probe_ids, inner, m);
+      mpat_to_info_map(~ctx, ~ancestors, ~probe_ids, ~ty, ~uses?, inner, m);
     let (_, typ_elab, m) = utyp_to_info_map(~ctx, ~ancestors, typ, m);
     (CoCtx.empty, elab(Asc(inner_elab, typ_elab)), add_mpat_info(m));
   };

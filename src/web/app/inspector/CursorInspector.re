@@ -1121,7 +1121,14 @@ let view_of_info = (~globals, ci): list(Node.t) => {
   | Secondary(_) => wrapper(div([]))
   | InfoMod({cls, _}) => wrapper(div_ok([text(cls |> Cls.show)]))
   | InfoSig({cls, _}) => wrapper(div_ok([text(cls |> Cls.show)]))
-  | InfoMPat({cls, _}) => wrapper(div_ok([text(cls |> Cls.show)]))
+  | InfoMPat({cls, ty, _}) =>
+    wrapper(
+      div_ok([
+        text(cls |> Cls.show),
+        text(":"),
+        view_type(~globals, ty) |> code_box_container,
+      ]),
+    )
   | InfoLabel(info) => wrapper(label_info_view(info))
   | InfoExp({cls, message, _} as ie) =>
     wrapper(exp_view(~globals, cls, message, ie))

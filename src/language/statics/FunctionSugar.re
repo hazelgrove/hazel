@@ -28,8 +28,6 @@ open Grammar.Syntax;
    pipeline:
      - `autolabel_singleton_tuple` (in Statics.re) which lifts values into
        singleton labeled tuples,
-     - `ModuleExp(mp, def, body)` (in Statics.re) which expands to
-       `Let(mpat_to_pat(mp), def, body)`,
      - `Typ.desugar_sig` which expands signature types.
 
    All of these reuse the id (and formatting secondary) of the surface
