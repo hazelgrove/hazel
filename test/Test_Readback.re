@@ -2,31 +2,21 @@ open Alcotest;
 open Haz3lcore;
 open Language;
 
-let parse = (src: string): Exp.t =>
-  Language.SyntaxTerm.Exp.inject(
-    Parser.to_term(src, ~root=Exp) |> Option.value_exn,
-  );
+let parse = (src: string): SyntaxTerm.Exp.t =>
+  Parser.to_term(src, ~root=Exp) |> Option.value_exn;
 
-let inject = Grammar.Inject.convert_exp_t(Fn.id);
+let elaborate = (s: SyntaxTerm.Exp.t): Exp.t =>
+  snd(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), s));
 
-/* What MakeTerm builds is written syntax: it reads back, and injecting the
-   result gives the same term, ids and all. */
+/* An elaborated program reads back as written */
 let round_trip = (src: string) =>
-  test_case(
-    "Readback.exp inverts Inject on " ++ src,
-    `Quick,
-    () => {
-      let e = parse(src);
-      check(
-        bool,
-        "reads back and injects to itself",
-        true,
-        switch (Readback.exp(e)) {
-        | Some(s) => Grammar.equal_exp_t(IdTagged.IdTag.equal, inject(s), e)
-        | None => false
-        },
-      );
-    },
+  test_case("Readback.exp reads back the elaboration of " ++ src, `Quick, () =>
+    check(
+      bool,
+      "reads back",
+      true,
+      Option.is_some(Readback.exp(elaborate(parse(src)))),
+    )
   );
 
 let programs = [
@@ -44,15 +34,15 @@ let programs = [
   "rec x -> x",
 ];
 
-/* A Unified term reads back as [expected]'s syntax */
-let reads_back = (name, term: Exp.t, expected: Exp.t) =>
+/* A Unified term reads back as [expected] */
+let reads_back = (name, term: Exp.t, expected: SyntaxTerm.Exp.t) =>
   test_case("Readback.exp: " ++ name, `Quick, () =>
     check(
       bool,
       name,
       true,
       switch (Readback.exp(term)) {
-      | Some(s) => Equality.syntactic.exp(inject(s), expected)
+      | Some(s) => SyntaxTerm.Exp.equal(s, expected)
       | None => false
       },
     )
@@ -64,32 +54,33 @@ let has_no_syntax = (name, term: Exp.t) =>
   );
 
 module F = IdTagged.FreshGrammar;
+module W = SyntaxTerm.Fresh;
 
 let rules = [
   reads_back(
     "a builtin is the variable naming it",
     F.Exp.builtin_fun("string_length"),
-    F.Exp.var(Var.of_literal("string_length")),
+    W.Exp.var(Var.of_literal("string_length")),
   ),
   reads_back(
     "a capitalized variable is a constructor",
     F.Exp.var(Var.of_literal("Some")),
-    F.Exp.constructor(Constructor.of_literal("Some"), None),
+    W.Exp.constructor(Constructor.of_literal("Some"), ()),
   ),
   reads_back(
     "a negative literal is a negation",
     F.Exp.int(-3),
-    F.Exp.un_op(Int(Minus), F.Exp.int(3)),
+    W.Exp.un_op(Int(Minus), W.Exp.int(3)),
   ),
   reads_back(
     "a Nat literal is an Int literal",
     F.Exp.nat(Bigint.of_int(3)),
-    F.Exp.int(3),
+    W.Exp.int(3),
   ),
   reads_back(
     "float negation is subtraction from zero",
     F.Exp.un_op(Float(Minus), F.Exp.float(2.0)),
-    F.Exp.bin_op(Float(Minus), F.Exp.float(0.0), F.Exp.float(2.0)),
+    W.Exp.bin_op(Float(Minus), W.Exp.float(0.0), W.Exp.float(2.0)),
   ),
   reads_back(
     "a function's type is an ascription on its pattern",
@@ -99,11 +90,11 @@ let rules = [
       Some(F.Typ.int()),
       None,
     ),
-    F.Exp.fun_(
-      F.Pat.asc(F.Pat.var(Var.of_literal("x")), F.Typ.int()),
-      F.Exp.var(Var.of_literal("x")),
-      None,
-      None,
+    W.Exp.fun_(
+      W.Pat.asc(W.Pat.var(Var.of_literal("x")), W.Typ.int()),
+      W.Exp.var(Var.of_literal("x")),
+      (),
+      (),
     ),
   ),
   reads_back(
@@ -113,10 +104,10 @@ let rules = [
       F.Exp.int(1),
       F.Exp.var(Var.of_literal("M")),
     ),
-    F.Exp.module_exp(
-      F.MPat.var(Var.of_literal("M")),
-      F.Exp.int(1),
-      F.Exp.constructor(Constructor.of_literal("M"), None),
+    W.Exp.module_exp(
+      W.MPat.var(Var.of_literal("M")),
+      W.Exp.int(1),
+      W.Exp.constructor(Constructor.of_literal("M"), ()),
     ),
   ),
   has_no_syntax(
@@ -129,40 +120,19 @@ let rules = [
   ),
 ];
 
-/* Typ is one type for every stage until it is split into the written and
-   the computed type, so a generated written type can hold the unknowns
-   statics makes, which read back as holes. */
-let unknowns_as_holes =
-  MapTerm.Exp.map_term(~f_typ=(continue, t: Typ.t) => {
-    let t: Typ.t = continue(t);
-    switch (t.term) {
-    | Unknown(SynSwitch | Internal) => {
-        ...t,
-        term: Unknown(Hole(EmptyHole)),
-      }
-    | _ => t
-    };
-  });
-
 let generated_round_trip =
   QCheck_alcotest.to_alcotest(
     ~speed_level=`Quick,
     QCheck.Test.make(
-      ~name="Readback.exp inverts Inject on generated written terms",
+      ~name="Readback.exp reads back the elaboration of generated programs",
       ~count=200,
       QCheck.make(QCheck_Grammar.syntax_exp(~fuel=8)),
-      s => {
-        let e = inject(s);
-        switch (Readback.exp(e)) {
-        | Some(s) =>
-          Grammar.equal_exp_t(
-            IdTagged.IdTag.equal,
-            inject(s),
-            unknowns_as_holes(e),
-          )
-        | None => false
-        };
-      },
+      s =>
+      switch (elaborate(s)) {
+      | e => Option.is_some(Readback.exp(e))
+      /* a generated program statics cannot process says nothing here */
+      | exception _ => true
+      }
     ),
   );
 

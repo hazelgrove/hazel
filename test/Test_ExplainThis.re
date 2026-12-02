@@ -101,10 +101,10 @@ let negation_labels = () => {
    golden. Each id is canonicalized to the printed text of the sub-term it
    belongs to, looked up in the statics info map. */
 
-let print_any = (any: Any.t): string =>
+let print_any = (any: SyntaxTerm.any): string =>
   switch (
     any
-    |> ExpToSegment.any_to_segment(
+    |> ExpToSegment.Syntax.any_to_segment(
          ~settings=ExpToSegment.Settings.editable(~inline=true),
        )
     |> Printer.of_segment(~holes="?", _)
@@ -117,7 +117,7 @@ let canonical_id = (info_map, id: Id.t): string =>
   switch (Id.Map.find_opt(id, info_map)) {
   | Some(info) =>
     switch (Info.any_of(info)) {
-    | Some(any) => print_any(SyntaxTerm.Any.inject(any))
+    | Some(any) => print_any(any)
     | None => "<secondary>"
     }
   | None => "<unmapped>"
@@ -189,7 +189,7 @@ let doc_fingerprint = (src: string): string => {
       switch (Info.any_of(info)) {
       | None => acc /* Secondary — no doc */
       | Some(any) =>
-        let cursor = print_any(SyntaxTerm.Any.inject(any));
+        let cursor = print_any(any);
         List.map(
           ~f=l => cursor ++ " => " ++ l,
           fingerprint_of_info(info_map, info),

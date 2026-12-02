@@ -1,5 +1,7 @@
 open Alcotest;
 
+/* Matching is of step expressions, which are elaborated; the tests write
+   them as source */
 let parse_exp = (s: string) => {
   switch (Haz3lcore.Parser.to_term(s, ~root=Exp)) {
   | Some(e) => e
@@ -43,8 +45,8 @@ let match_check =
       ~alphas,
       ~exp_env=Language.Environment.empty,
       ~exp_r_ctx=ctx_in,
-      Language.SyntaxTerm.Exp.inject(exp_r'),
-      Language.SyntaxTerm.Exp.inject(exp'),
+      Test_Evaluator_Prelude.elaborate(exp_r'),
+      Test_Evaluator_Prelude.elaborate(exp'),
     ),
   );
 };

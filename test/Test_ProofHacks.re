@@ -23,7 +23,7 @@ let tests = (
               true,
               switch (
                 Language.ProofRule.exp_to_rule(
-                  Language.SyntaxTerm.Exp.inject(parse_exp(src)),
+                  Test_Evaluator_Prelude.elaborate(parse_exp(src)),
                 )
               ) {
               | {conclusion: Equality(_), _} => true
@@ -57,10 +57,7 @@ let tests = (
               ++ " not "
               ++ Language.SyntaxTerm.Pat.show(pat),
               true,
-              Language.Pat.fast_equal(
-                Language.SyntaxTerm.Pat.inject(converted),
-                Language.SyntaxTerm.Pat.inject(pat),
-              ),
+              Language.SyntaxTerm.Pat.equal(converted, pat),
             );
           },
         ["_", "(a=x, _)", "^^fold(x)", "Some((x, _))"],
@@ -101,7 +98,16 @@ let tests = (
                 Language.ProofHacks.get_inductive_hypotheses(
                   m,
                   t,
-                  Language.SyntaxTerm.Pat.inject(pat),
+                  /* the pattern as statics elaborates it */
+                  switch (
+                    Language.Statics.Map.lookup_pat(
+                      Language.IdTagged.rep_id(pat),
+                      m,
+                    )
+                  ) {
+                  | Some(info) => info.elab_term
+                  | None => fail("no info for pattern: " ++ src)
+                  },
                 ),
               ),
             );

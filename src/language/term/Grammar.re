@@ -379,27 +379,6 @@ include Unified;
 /* What a user writes (Stage.Syntax) */
 module Syntax = Make(Stage.Syntax);
 
-/* A written term as a Unified one: every payload it has is the same, and
-   every one statics fills in is empty. */
-module Inject =
-  Syntax.Convert(
-    Unified,
-    {
-      let atom = Atom.of_syntax;
-      let op_un = Operators.op_un_of_syntax;
-      let op_bin = Operators.op_bin_of_syntax;
-      let builtin = Nothing.unreachable_code;
-      let dyn_error = Nothing.unreachable_code;
-      let residue_action = Nothing.unreachable_code;
-      let fn_name = () => None;
-      let ty = (_, f, _, ty) => f(ty);
-      let fun_ty = (_, _, _, ()) => None;
-      let ctr_ty = (_, _, _, ()) => None;
-      let fix_env = (_, ()) => None;
-      let closure_env = (_, n) => Nothing.unreachable_code(n);
-    },
-  );
-
 /* Unified's smart constructors, with its SInt and Nat literals too */
 module Factory = (DefaultAnnotation: DefaultAnnotation) => {
   module F =

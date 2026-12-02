@@ -2,22 +2,24 @@ open Alcotest;
 open Haz3lcore;
 open Language;
 
-let parse = (src: string): Exp.t =>
-  Language.SyntaxTerm.Exp.inject(
-    Parser.to_term(src, ~root=Exp) |> Option.value_exn,
-  );
+/* The traversals every stage shares, run on written terms */
+let parse = (src: string): SyntaxTerm.Exp.t =>
+  Parser.to_term(src, ~root=Exp) |> Option.value_exn;
 
-let describe = (x: Any.t): string =>
+let describe = (x: SyntaxTerm.any): string =>
   switch (x) {
-  | Exp(e) => "Exp " ++ Exp.show_cls(Exp.cls_of_term(e.term))
-  | Pat(p) => "Pat " ++ Pat.show_cls(Pat.cls_of_term(p.term))
-  | Typ(t) => "Typ " ++ Typ.show_cls(Typ.cls_of_term(t.term))
-  | TPat(tp) => "TPat " ++ TPat.show_cls(TPat.cls_of_term(tp.term))
+  | Exp(e) => "Exp " ++ Exp.show_cls(SyntaxTerm.Exp.cls_of_term(e.term))
+  | Pat(p) => "Pat " ++ Pat.show_cls(SyntaxTerm.Pat.cls_of_term(p.term))
+  | Typ(t) => "Typ " ++ Typ.show_cls(SyntaxTerm.Typ.cls_of_term(t.term))
+  | TPat(tp) =>
+    "TPat " ++ TPat.show_cls(SyntaxTerm.TPat.cls_of_term(tp.term))
   | Rul(_) => "Rul"
-  | Mod(m) => "Mod " ++ Mod.show_cls(Mod.cls_of_term(m.term))
-  | Sig(s) => "Sig " ++ Sig.show_cls(Sig.cls_of_term(s.term))
-  | MPat(mp) => "MPat " ++ MPat.show_cls(MPat.cls_of_term(mp.term))
-  | Label(l) => "Label " ++ Label.show_cls(Label.cls_of_term(l.term))
+  | Mod(m) => "Mod " ++ Mod.show_cls(SyntaxTerm.Mod.cls_of_term(m.term))
+  | Sig(s) => "Sig " ++ Sig.show_cls(SyntaxTerm.Sig.cls_of_term(s.term))
+  | MPat(mp) =>
+    "MPat " ++ MPat.show_cls(SyntaxTerm.MPat.cls_of_term(mp.term))
+  | Label(l) =>
+    "Label " ++ Label.show_cls(SyntaxTerm.Label.cls_of_term(l.term))
   | Drv(_) => "Drv"
   | Any () => "Any"
   };
@@ -30,18 +32,22 @@ let children_tests = [
     check_descriptions(
       "children",
       ["Pat Variable binding", "Exp Number literal", "Exp Addition"],
-      Any.children(Exp(parse("let x = 1 in x + 2"))),
+      SyntaxTerm.Any.children(Exp(parse("let x = 1 in x + 2"))),
     )
   ),
   test_case("Children of a tuple include its labels", `Quick, () =>
     check_descriptions(
       "children",
       ["Label Label", "Exp Number literal", "Exp Number literal"],
-      Any.children(Exp(parse("a=1, 2"))),
+      SyntaxTerm.Any.children(Exp(parse("a=1, 2"))),
     )
   ),
   test_case("A leaf has no children", `Quick, () =>
-    check_descriptions("children", [], Any.children(Exp(parse("x"))))
+    check_descriptions(
+      "children",
+      [],
+      SyntaxTerm.Any.children(Exp(parse("x"))),
+    )
   ),
   test_case("Subterms are listed parents first", `Quick, () =>
     check_descriptions(
@@ -54,7 +60,7 @@ let children_tests = [
         "Typ Base type",
         "Exp Variable reference",
       ],
-      Any.subterms(Exp(parse("fun (x : Int) -> x"))),
+      SyntaxTerm.Any.subterms(Exp(parse("fun (x : Int) -> x"))),
     )
   ),
 ];

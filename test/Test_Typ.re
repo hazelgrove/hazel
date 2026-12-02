@@ -1354,7 +1354,7 @@ let compute_tests = {
           QCheck.make(QCheck_Grammar.syntax_typ(~fuel=8)),
           s => {
             let ctx = Builtins.ctx_init(None);
-            let c = Typ.compute(ctx, Grammar.Inject.convert_typ_t(Fn.id, s));
+            let c = Typ.compute(ctx, Statics.elaborate_typ(ctx, s));
             TyBase.equal(
               IdTagged.IdTag.equal,
               Grammar.equal_exp_t(IdTagged.IdTag.equal),

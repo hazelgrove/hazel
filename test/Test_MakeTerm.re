@@ -4,10 +4,13 @@
  */
 open Alcotest;
 module Fresh = Language.IdTagged.FreshGrammar;
+/* A parse is written; the expected parses are built with the Unified
+   term builders and read back as written. Parentheses and projectors
+   aside. */
 let exp_typ =
   testable(
-    Fmt.using(Language.Exp.show, Fmt.string),
-    Language.Exp.fast_equal,
+    Fmt.using(Language.SyntaxTerm.Exp.show, Fmt.string),
+    Test_Menhir.equal_written,
   );
 
 let parse_exp = (s: string) => {
@@ -20,8 +23,8 @@ let exp_check = (expected, actual) =>
   check(
     exp_typ,
     actual,
-    expected,
-    Language.SyntaxTerm.Exp.inject(parse_exp(actual)),
+    Language.Readback.exp(expected) |> Option.value_exn,
+    parse_exp(actual),
   );
 
 let tests =

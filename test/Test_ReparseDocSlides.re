@@ -45,17 +45,9 @@ let doc_slide_reparses = ((name, slide: CellEditor.Model.persistent)) => {
           bool,
           name ++ ": fast and typing parses read the same term",
           true,
-          Language.Equality.(
-            equality({
-              ...syntactic_settings,
-              ignore_parens: false,
-            }).
-              exp
-          )(
-            Language.SyntaxTerm.Exp.inject(MakeTerm.go(fast_segment).term),
-            Language.SyntaxTerm.Exp.inject(
-              MakeTerm.go(reparsed_segment).term,
-            ),
+          Language.SyntaxTerm.Exp.equal(
+            MakeTerm.go(fast_segment).term,
+            MakeTerm.go(reparsed_segment).term,
           ),
         )
       };

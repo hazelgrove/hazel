@@ -5,19 +5,9 @@ open Poly;
 
 /* Transforms are written code */
 let testable_exp =
-  testable(Fmt.using(SyntaxTerm.Exp.show, Fmt.string), (e1, e2) =>
-    Equality.(
-      equality({
-        ...syntactic_settings,
-        ignore_parens: true,
-        ignore_projectors: true,
-        ignore_function_names: true,
-      }).
-        exp(
-        SyntaxTerm.Exp.inject(e1),
-        SyntaxTerm.Exp.inject(e2),
-      )
-    )
+  testable(
+    Fmt.using(SyntaxTerm.Exp.show, Fmt.string),
+    Test_Menhir.equal_written,
   );
 
 /* Stand-in base expression: transforms are applied to this */

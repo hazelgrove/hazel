@@ -128,7 +128,7 @@ let tests = (
             Environment.empty,
             (Var.of_literal("y"), IdTagged.FreshGrammar.Exp.string("s")),
           );
-        let body = SyntaxTerm.Exp.inject(parse("y"));
+        let body = Test_Evaluator_Prelude.elaborate(parse("y"));
         let closure = Exp.fresh(Closure(env, body));
         check_ty("y", "String", InternalTyping.ty(ctx, closure));
       },

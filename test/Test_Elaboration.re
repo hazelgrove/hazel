@@ -30,13 +30,9 @@ let elaborate = (s: SyntaxTerm.Exp.t) => {
   elab;
 };
 let dhexp_of_uexp = u => elaborate(syntax_of(u));
-let assert_elab_ids_present = u => {
+let assert_elab_ids_present = (s: SyntaxTerm.Exp.t) => {
   let (info_map, elab) =
-    Statics.mk(
-      CoreSettings.on,
-      Builtins.ctx_init(Some(Int)),
-      syntax_of(u),
-    );
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), s);
   let _ =
     Grammar.map_exp_t(
       ({ids, _}: IdTagged.IdTag.t) => {
@@ -58,63 +54,71 @@ let assert_elab_ids_present = u => {
   ();
 };
 let id_typ = Alcotest.testable(Fmt.using(Id.show, Fmt.string), Id.equal);
-let adt_node_ids = exp => {
-  let ids = ref([]);
-  let rec go = (e: Exp.t) =>
-    switch (e.term) {
-    | Constructor(_, _) => ids := [Exp.rep_id(e), ...ids^]
-    | Ap(_, fn, arg) =>
-      switch (Exp.ctr_name(fn)) {
-      | Some(_) => ids := [Exp.rep_id(e), ...ids^]
-      | None => ()
+/* The ids of a term's constructors and constructor applications, at any
+   stage: a written term's are its elaboration's */
+module AdtIds = (S: Stage.S) => {
+  module E = Exp.Make(S);
+  module T = TupleEntry.Make(S);
+  let adt_node_ids = exp => {
+    let ids = ref([]);
+    let rec go = (e: E.t) =>
+      switch (e.term) {
+      | Constructor(_, _) => ids := [IdTagged.rep_id(e), ...ids^]
+      | Ap(_, fn, arg) =>
+        switch (E.ctr_name(fn)) {
+        | Some(_) => ids := [IdTagged.rep_id(e), ...ids^]
+        | None => ()
+        };
+        go(fn);
+        go(arg);
+      | Tuple(es) =>
+        ids := [IdTagged.rep_id(e), ...ids^];
+        List.iter(~f=entry => go(T.value(entry)), es);
+      | ListLit(es) => List.iter(~f=go, es)
+      | Let(_, def, body)
+      | Seq(def, body)
+      | Theorem(_, def, body) =>
+        go(def);
+        go(body);
+      | If(c, t, f) =>
+        go(c);
+        go(t);
+        go(f);
+      | BinOp(_, e1, e2)
+      | Cons(e1, e2)
+      | TupleExtension(e1, e2) =>
+        go(e1);
+        go(e2);
+      | Dot(e, _)
+      | UnOp(_, e)
+      | Parens(e)
+      | Projector(_, e)
+      | Asc(e, _)
+      | Use(_, e)
+      | ProofObject(e)
+      | Closure(_, e) => go(e)
+      | Deferral => ()
+      | Fun(_, body, _, _)
+      | Forall(_, body)
+      | TypFun(_, body, _)
+      | TyAlias(_, _, body)
+      | Match(body, _)
+      | Filter(_, body)
+      | Test(body)
+      | HintedTest(_, body) => go(body)
+      | TypAp(fn, _typ) => go(fn)
+      | FixF(_, body, _env) => go(body)
+      | DeferredAp(fn, es) =>
+        go(fn);
+        List.iter(~f=entry => go(T.value(entry)), es);
+      | _ => ()
       };
-      go(fn);
-      go(arg);
-    | Tuple(es) =>
-      ids := [Exp.rep_id(e), ...ids^];
-      List.iter(~f=entry => go(TupleEntry.value(entry)), es);
-    | ListLit(es) => List.iter(~f=go, es)
-    | Let(_, def, body)
-    | Seq(def, body)
-    | Theorem(_, def, body) =>
-      go(def);
-      go(body);
-    | If(c, t, f) =>
-      go(c);
-      go(t);
-      go(f);
-    | BinOp(_, e1, e2)
-    | Cons(e1, e2)
-    | TupleExtension(e1, e2) =>
-      go(e1);
-      go(e2);
-    | Dot(e, _)
-    | UnOp(_, e)
-    | Parens(e)
-    | Projector(_, e)
-    | Asc(e, _)
-    | Use(_, e)
-    | ProofObject(e)
-    | Closure(_, e) => go(e)
-    | Deferral => ()
-    | Fun(_, body, _, _)
-    | Forall(_, body)
-    | TypFun(_, body, _)
-    | TyAlias(_, _, body)
-    | Match(body, _)
-    | Filter(_, body)
-    | Test(body)
-    | HintedTest(_, body) => go(body)
-    | TypAp(fn, _typ) => go(fn)
-    | FixF(_, body, _env) => go(body)
-    | DeferredAp(fn, es) =>
-      go(fn);
-      List.iter(~f=entry => go(TupleEntry.value(entry)), es);
-    | _ => ()
-    };
-  go(exp);
-  List.rev(ids^);
+    go(exp);
+    List.rev(ids^);
+  };
 };
+module WrittenAdtIds = AdtIds(Stage.Syntax);
+module ElabAdtIds = AdtIds(Stage.Unified);
 let alco_check = dhexp_typ |> Alcotest.check;
 
 module PlainTests = {
@@ -122,7 +126,7 @@ module PlainTests = {
 
   let parse_exp = (s: string) => {
     switch (Haz3lcore.Parser.to_term(s, ~root=Exp)) {
-    | Some(e) => SyntaxTerm.Exp.inject(e)
+    | Some(e) => e
     | None => Alcotest.fail("Failed to parse expression: " ++ s)
     };
   };
@@ -422,7 +426,7 @@ module PlainTests = {
           var(Var.of_literal("x")),
         )
       ),
-      dhexp_of_uexp(parse_exp("let x : (l=String) = \"a\" in x")),
+      elaborate(parse_exp("let x : (l=String) = \"a\" in x")),
     );
 
   /* Labeled Tuple Rearranging
@@ -486,7 +490,7 @@ module PlainTests = {
       {
         let uexp = parse_exp(expression);
         Alcotest.skip();
-        let _ = dhexp_of_uexp(uexp);
+        let _ = elaborate(uexp);
         ();
       }
     });
@@ -513,8 +517,8 @@ module PlainTests = {
     test_case("Inconsistent type ascription", `Quick, () =>
       alco_check(
         {|4 : String|},
-        parse_exp({|4 : String|}),
-        dhexp_of_uexp(parse_exp({|4 : String|})),
+        Exp.asc(Exp.int(4), Typ.string()),
+        elaborate(parse_exp({|4 : String|})),
       )
     ),
     test_case("Inconsistent let ascription", `Quick, () =>
@@ -527,21 +531,27 @@ module PlainTests = {
             var(Var.of_literal("x")),
           )
         ),
-        dhexp_of_uexp(parse_exp({|let x : String = 4 in x|})),
+        elaborate(parse_exp({|let x : String = 4 in x|})),
       )
     ),
     test_case("Inconsistent list ascription", `Quick, () =>
       alco_check(
         {|[1,2,3] : [String]|},
-        parse_exp({|[1,2,3] : [String]|}),
-        dhexp_of_uexp(parse_exp({|[1,2,3] : [String]|})),
+        Exp.asc(
+          Exp.list_lit([Exp.int(1), Exp.int(2), Exp.int(3)]),
+          Typ.list(Typ.string()),
+        ),
+        elaborate(parse_exp({|[1,2,3] : [String]|})),
       )
     ),
     test_case("Inlines type aliases", `Quick, () =>
       alco_check(
         {|type T = [String] in [1,2,3] : T|},
-        parse_exp({|[1,2,3] : [String]|}),
-        dhexp_of_uexp(parse_exp({|type T = [String] in [1,2,3] : T|})),
+        Exp.asc(
+          Exp.list_lit([Exp.int(1), Exp.int(2), Exp.int(3)]),
+          Typ.list(Typ.string()),
+        ),
+        elaborate(parse_exp({|type T = [String] in [1,2,3] : T|})),
       )
     ),
     test_case(
@@ -620,7 +630,7 @@ module PlainTests = {
             var(Var.of_literal("x")),
           )
         ),
-        dhexp_of_uexp(
+        elaborate(
           parse_exp({|type T = (a=String) in let x : T = "hello" in x|}),
         ),
       )
@@ -647,7 +657,7 @@ module PlainTests = {
             var(Var.of_literal("zip_only")),
           )
         ),
-        dhexp_of_uexp(
+        elaborate(
           parse_exp({|let zip_only : (zip=Int) = (zip=12345) in zip_only|}),
         ),
       )
@@ -656,7 +666,7 @@ module PlainTests = {
       alco_check(
         "^slider(50)",
         Exp.int(50),
-        dhexp_of_uexp(parse_exp("^slider(50)")),
+        elaborate(parse_exp("^slider(50)")),
       )
     ),
     test_case("Livelit elaboration ids are in statics map", `Quick, () =>
@@ -696,7 +706,7 @@ module PlainTests = {
             tuple_entries([labeled(LabelName.of_literal("a"), int(1))]),
           )
         ),
-        dhexp_of_uexp(parse_exp({|(fun a=(x:Int) -> x)(a=1)|})),
+        elaborate(parse_exp({|(fun a=(x:Int) -> x)(a=1)|})),
       )
     ),
     test_case(
@@ -733,7 +743,7 @@ module PlainTests = {
             tuple_entries([labeled(LabelName.of_literal("a"), int(1))]),
           )
         ),
-        dhexp_of_uexp(parse_exp({|(fun a=(x:Int) -> x)(1)|})),
+        elaborate(parse_exp({|(fun a=(x:Int) -> x)(1)|})),
       )
     ),
     test_case("nested different singleton labeled arguments", `Quick, () =>
@@ -767,7 +777,7 @@ module PlainTests = {
             var(Var.of_literal("x")),
           )
         ),
-        dhexp_of_uexp(parse_exp({|let x : (b=c=String) = b="" in x|})),
+        elaborate(parse_exp({|let x : (b=c=String) = b="" in x|})),
       )
     ),
     test_case(
@@ -805,7 +815,7 @@ module PlainTests = {
           )
         ),
         DHExp.strip_ascriptions(
-          dhexp_of_uexp(parse_exp({|(fun a=x->x)(a=1)|})),
+          elaborate(parse_exp({|(fun a=x->x)(a=1)|})),
         ),
       )
     ),
@@ -820,7 +830,7 @@ module PlainTests = {
           )
         ),
         DHExp.strip_ascriptions(
-          dhexp_of_uexp(parse_exp({|let x : (a=?) = (a=1) in x|})),
+          elaborate(parse_exp({|let x : (a=?) = (a=1) in x|})),
         ),
       )
     ),
@@ -828,14 +838,14 @@ module PlainTests = {
       "Automatically add label in pattern inside type annotation", `Quick, () => {
       alco_check(
         "Adds label",
-        dhexp_of_uexp(
+        elaborate(
           parse_exp(
             {|let fn : (a=String) -> Int =
   fun (a=a : String) -> 1
 in 1|},
           ),
         ),
-        dhexp_of_uexp(
+        elaborate(
           parse_exp(
             {|let fn : (a=String) -> Int =
   fun (a : String) -> 1
@@ -847,9 +857,9 @@ in 1|},
     test_case("Does not add labels with different cardinality", `Quick, () =>
       alco_check(
         "Does not add label",
-        parse_exp({|(1, 2)|}),
+        elaborate(parse_exp({|(1, 2)|})),
         DHExp.strip_ascriptions(
-          dhexp_of_uexp(parse_exp({|(1, 2) : (a= ,b= ,  )|})),
+          elaborate(parse_exp({|(1, 2) : (a= ,b= ,  )|})),
         ),
       )
     ),
@@ -869,7 +879,7 @@ in 1|},
             ]),
           )
         ),
-        dhexp_of_uexp(parse_exp({|{ let x = 1 }|})),
+        elaborate(parse_exp({|{ let x = 1 }|})),
       )
     ),
     test_case(
@@ -896,23 +906,23 @@ in 1|},
             ),
           )
         ),
-        dhexp_of_uexp(parse_exp({|{ let x = 1; let y = true }|})),
+        elaborate(parse_exp({|{ let x = 1; let y = true }|})),
       )
     ),
     test_case("Module in let binding preserves type", `Quick, () =>
       alco_check(
         {|let m = { let x = 1 } in m.x|},
-        dhexp_of_uexp(parse_exp({|let m = (let x = 1 in (x=x)) in m.x|})),
-        dhexp_of_uexp(parse_exp({|let m = { let x = 1 } in m.x|})),
+        elaborate(parse_exp({|let m = (let x = 1 in (x=x)) in m.x|})),
+        elaborate(parse_exp({|let m = { let x = 1 } in m.x|})),
       )
     ),
     test_case("Module with sig annotation elaborates labels", `Quick, () =>
       alco_check(
         {|let m : { let x : Int } = { let x = 1 } in m|},
-        dhexp_of_uexp(
+        elaborate(
           parse_exp({|let m : (x=Int) = (let x = 1 in (x=x)) in m|}),
         ),
-        dhexp_of_uexp(
+        elaborate(
           parse_exp({|let m : { let x : Int } = { let x = 1 } in m|}),
         ),
       )
@@ -930,12 +940,12 @@ in 1|},
           | TyAlias(_, _, body) => body
           | _ => Alcotest.fail("Expected type alias wrapper")
           };
-        let elab = dhexp_of_uexp(uexp);
+        let elab = elaborate(uexp);
         Alcotest.check(
           Alcotest.list(id_typ),
           "ADT constructor/application ids preserved",
-          adt_node_ids(body),
-          adt_node_ids(elab),
+          WrittenAdtIds.adt_node_ids(body),
+          ElabAdtIds.adt_node_ids(elab),
         );
       },
     ),

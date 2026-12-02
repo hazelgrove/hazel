@@ -27,7 +27,7 @@ let parse_drv_exp = (code: string): Drv.Exp.t => {
       Alcotest.failf(
         "expected DrvQuote(Exp(_), _) for %S, got %s",
         code,
-        Exp.show(Language.SyntaxTerm.Exp.inject(term)),
+        SyntaxTerm.Exp.show(term),
       )
     };
   };

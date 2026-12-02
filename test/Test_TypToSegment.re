@@ -87,7 +87,8 @@ let group_regions =
   go(fragments) |> List.filter(~f=((text, _)) => !String.is_empty(text));
 };
 
-/* A type written as source, so a test reads as the type it is about. Not for
+/* A type written as source, elaborated, so a test reads as the type it is
+   about. Not for
    types whose construction carries something the parser cannot express --
    constructor annotations, ids shared with a context. */
 let typ = (src: string): Typ.t =>
@@ -95,7 +96,7 @@ let typ = (src: string): Typ.t =>
     Parser.to_segment(src, ~root=Typ)
     |> Option.map(~f=MakeTerm.for_projection)
   ) {
-  | Some(Some(Typ(t))) => SyntaxTerm.Typ.inject(t)
+  | Some(Some(Typ(t))) => Statics.elaborate_typ(Ctx.empty, t)
   | _ => Alcotest.failf("could not parse the type `%s`", src)
   };
 

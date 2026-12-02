@@ -54,8 +54,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
     | (DuplicateVar(n1, t1), DuplicateVar(n2, t2)) =>
       String.equal(n1, n2) && Ty.fast_equal(t1, t2)
     | (BadToken(s1), BadToken(s2)) => String.equal(s1, s2)
-    | (BadLabel(a1), BadLabel(a2)) =>
-      Any.fast_equal(SyntaxTerm.Any.inject(a1), SyntaxTerm.Any.inject(a2))
+    | (BadLabel(a1), BadLabel(a2)) => SyntaxTerm.Any.equal(a1, a2)
     | (InvalidLabel(l1, ls1), InvalidLabel(l2, ls2)) =>
       l1 == l2 && ls1 == ls2
     | (UnexpectedLabelSort(l1), UnexpectedLabelSort(l2)) => l1 == l2
@@ -158,10 +157,30 @@ let parse_exp = (s: string) => {
   };
 };
 
-let annotate_static_errors = (exp: TermBase.Exp.t, info_map: Statics.Map.t) => {
+/* [shape] with each node annotated with what statics found at the node of
+   [term] in the same place: [term] has [shape]'s shape, so the traversals,
+   generated for every stage alike, visit their nodes in the same order */
+let annotate_static_errors =
+    (
+      shape: Grammar.exp_t('a),
+      term: SyntaxTerm.Exp.t,
+      info_map: Statics.Map.t,
+    ) => {
+  let ids = ref([]);
+  let _ =
+    Grammar.Syntax.map_exp_t(
+      ({ids: node_ids, _}: IdTagged.IdTag.t) => {
+        ids := [node_ids, ...ids^];
+        ();
+      },
+      term,
+    );
+  let ids = ref(List.rev(ids^));
   Grammar.map_exp_t(
-    ({ids, _}: IdTagged.IdTag.t) => {
-      switch (Statics.Map.lookup(List.hd_exn(ids), info_map)) {
+    _ => {
+      let node_ids = List.hd_exn(ids^);
+      ids := List.tl_exn(ids^);
+      switch (Statics.Map.lookup(List.hd_exn(node_ids), info_map)) {
       | Some(info) =>
         switch (Info.marks_of(info), Info.warnings_of(info)) {
         | ([], []) => None
@@ -170,16 +189,16 @@ let annotate_static_errors = (exp: TermBase.Exp.t, info_map: Statics.Map.t) => {
         | ([_, ..._], [_, ..._]) =>
           Alcotest.fail(
             "Both marks and warnings on the id: "
-            ++ Id.show(List.hd_exn(ids)),
+            ++ Id.show(List.hd_exn(node_ids)),
           )
         }
       | None =>
         Alcotest.fail(
-          "No info found for the id: " ++ Id.show(List.hd_exn(ids)),
+          "No info found for the id: " ++ Id.show(List.hd_exn(node_ids)),
         )
-      }
+      };
     },
-    exp,
+    shape,
   );
 };
 
@@ -206,11 +225,8 @@ let type_of = (~static_map=?, f) => {
   Statics.Map.ty_of(IdTagged.rep_id(f), m);
 };
 
-let syntax_exp: testable(Grammar.exp_t(unit)) =
-  testable(
-    Fmt.using([%derive.show: Grammar.exp_t(unit)], Fmt.string),
-    Grammar.equal_exp_t(((), ()) => true),
-  );
+let written_exp: testable(SyntaxTerm.Exp.t) =
+  testable(Fmt.using(SyntaxTerm.Exp.show, Fmt.string), SyntaxTerm.Exp.equal);
 
 /* The statics of [expected_error_tree] put exactly the annotated marks and
    warnings on each node, and give it [expected_type]. With [source], the
@@ -219,25 +235,21 @@ let syntax_exp: testable(Grammar.exp_t(unit)) =
 let annotated_tree_test =
     (~source=?, name, expected_type, expected_error_tree) => {
   let syntax = Grammar.map_exp_t(_ => (), expected_error_tree);
+  let written = Readback.exp(fresh(syntax)) |> Option.value_exn;
   let term =
     switch (source) {
     | Some(source) =>
       let term = parse_exp(source);
-      Alcotest.check(
-        syntax_exp,
-        "Parse of " ++ source,
-        syntax,
-        Grammar.map_exp_t(_ => (), SyntaxTerm.Exp.inject(term)),
-      );
+      Alcotest.check(written_exp, "Parse of " ++ source, written, term);
       term;
-    | None => Readback.exp(fresh(syntax)) |> Option.value_exn
+    | None => written
     };
   let s = statics(term);
   Alcotest.check(
     annotated_exp,
     name,
     expected_error_tree,
-    annotate_static_errors(Language.SyntaxTerm.Exp.inject(term), s),
+    annotate_static_errors(expected_error_tree, term, s),
   );
   Alcotest.check(
     testable_typ,

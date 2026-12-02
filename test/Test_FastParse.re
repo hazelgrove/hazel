@@ -73,16 +73,7 @@ let semantic = (name, txt) =>
           bool,
           "MakeTerm reads both segments identically: " ++ name,
           true,
-          Language.Equality.(
-            equality({
-              ...syntactic_settings,
-              ignore_parens: false,
-            }).
-              exp
-          )(
-            Language.SyntaxTerm.Exp.inject(f),
-            Language.SyntaxTerm.Exp.inject(s),
-          ),
+          Language.SyntaxTerm.Exp.equal(f, s),
         )
       | _ => fail("a parser rejected: " ++ name)
       };

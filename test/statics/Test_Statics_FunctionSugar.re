@@ -16,13 +16,13 @@ open Typ;
 
 /* Collect every id present in the surface expression by walking all
    sub-term annotations (exp / pat / typ / tpat / ...). */
-let collect_ids = (exp: Exp.t): list(Id.t) => {
+let collect_ids = (exp: SyntaxTerm.Exp.t): list(Id.t) => {
   let acc = ref([]);
   let collect = (a: IdTagged.IdTag.t) => {
     acc := a.ids @ acc^;
     a;
   };
-  let _ = Grammar.map_exp_t(collect, exp);
+  let _ = Grammar.Syntax.map_exp_t(collect, exp);
   acc^;
 };
 
@@ -37,7 +37,7 @@ let info_map_preserves_ids = (name, src) =>
       let exp = parse_exp(src);
       let m = statics(exp);
       let missing =
-        collect_ids(Language.SyntaxTerm.Exp.inject(exp))
+        collect_ids(exp)
         |> List.filter(~f=id =>
              !Id.equal(id, Id.invalid)
              && Option.is_none(Statics.Map.lookup(id, m))
@@ -53,7 +53,7 @@ let info_map_preserves_ids = (name, src) =>
 /* Locate the sugar's binder pattern in a parsed expression and return
    the ids of (a) the optional outer `Asc` wrapper and (b) the inner
    `Ap(Var(f), args)` wrapper. */
-let binder_wrapper_ids = (exp: Exp.t): (option(Id.t), Id.t) =>
+let binder_wrapper_ids = (exp: SyntaxTerm.Exp.t): (option(Id.t), Id.t) =>
   switch (IdTagged.term_of(exp)) {
   | Let(p, _, _) =>
     switch (IdTagged.term_of(p)) {
@@ -73,8 +73,7 @@ let binder_info_shape = (name, src, expected_arrow) =>
     () => {
       let exp = parse_exp(src);
       let m = statics(exp);
-      let (asc_id_opt, ap_id) =
-        binder_wrapper_ids(Language.SyntaxTerm.Exp.inject(exp));
+      let (asc_id_opt, ap_id) = binder_wrapper_ids(exp);
       let check_at = (~label, id) =>
         switch (Statics.Map.lookup(id, m)) {
         | Some(InfoPat({cls, ty, ana, _})) =>

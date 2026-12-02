@@ -163,21 +163,22 @@ let tests = (
  * rename of a bound var use-site to an unbound name, re-eval with ~prev. */
 
 /* These cases edit programs as Unified terms */
-let parse_exp = s => elaborate(Test_Evaluator_Prelude.parse_exp(s));
+/* Programs are edited as written, as the editor does */
+let parse_exp = Test_Evaluator_Prelude.parse_exp;
 
 let statics_and_elab_with =
-    (~settings: Language.CoreSettings.t, exp: Language.Exp.t) =>
+    (~settings: Language.CoreSettings.t, exp: Language.SyntaxTerm.Exp.t) =>
   Language.Statics.mk(
     settings,
     Language.Builtins.ctx_init(Some(Language.Operators.default_mode)),
-    Language.Readback.exp(exp) |> Option.value_exn,
+    exp,
   );
 
 let eval_incr_with =
     (
       ~settings: Language.CoreSettings.t,
       ~prev: Language.EvaluatorState.incr_eval=Language.IncrEval.empty,
-      exp: Language.Exp.t,
+      exp: Language.SyntaxTerm.Exp.t,
     )
     : (Language.Exp.t, Language.EvaluatorState.incr_eval) => {
   let (info_map, elab) = statics_and_elab_with(~settings, exp);
@@ -200,8 +201,10 @@ let eval_incr_with =
 /* Id-preserving use-site rename (mirrors a Zipper token edit: only the
  * payload changes, the annotation/ids stay). */
 let replace_var =
-    (~from: string, ~to_: string, exp: Language.Exp.t): Language.Exp.t => {
-  let f_exp = (continue, e: Language.Exp.t): Language.Exp.t =>
+    (~from: string, ~to_: string, exp: Language.SyntaxTerm.Exp.t)
+    : Language.SyntaxTerm.Exp.t => {
+  let f_exp =
+      (continue, e: Language.SyntaxTerm.Exp.t): Language.SyntaxTerm.Exp.t =>
     switch (e.term) {
     | Var(x) when String.equal(Language.Var.to_string(x), from) => {
         ...e,
@@ -209,7 +212,7 @@ let replace_var =
       }
     | _ => continue(e)
     };
-  Language.MapTerm.Exp.map_term(~f_exp, exp);
+  Language.SyntaxTerm.Exp.map_term(~f_exp, exp);
 };
 
 let check_result_seg = (msg: string, result: Language.Exp.t) => {
@@ -353,7 +356,7 @@ let eval_incr_probes =
     (
       ~settings: Language.CoreSettings.t,
       ~prev: Language.EvaluatorState.incr_eval=Language.IncrEval.empty,
-      exp: Language.Exp.t,
+      exp: Language.SyntaxTerm.Exp.t,
     )
     : (
         Language.Exp.t,
@@ -585,10 +588,7 @@ let action_fidelity_case = (msg: string, edit_actions: list(Action.t)) => {
           let step_msg = msg ++ " after " ++ Action.show(a);
           check_zipper(step_msg, z');
           /* Live-editor-style recompute: probe_all eval threading prev. */
-          switch (
-            MakeTerm.from_zip_for_sem(z', ~root=Exp).term
-            |> Language.SyntaxTerm.Exp.inject
-          ) {
+          switch (MakeTerm.from_zip_for_sem(z', ~root=Exp).term) {
           | exp =>
             switch (eval_incr_probes(~settings, ~prev=prev^, exp)) {
             | (_, samples, incr) =>
@@ -758,7 +758,7 @@ let drawer_case = (~passes: int, ~prog: string, msg: string) => {
 let grafted_dup_value = (): Language.Exp.t => {
   /* An if/then/else = a 3-shard tile, matching the field dump's
    * [0,1,2,0,1,2,...] signature. The SAME term object twice = shared ids. */
-  let t = parse_exp("if 1 == 2 then 3 else 4");
+  let t = elaborate(parse_exp("if 1 == 2 then 3 else 4"));
   Language.Exp.fresh(Tuple([Unlabeled(t), Unlabeled(t)]));
 };
 

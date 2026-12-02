@@ -197,28 +197,33 @@ let nearest_measured_id_invalid = () => {
 };
 
 let nearest_measured_id_inside_fold = () => {
-  /* Walk an Exp tree and return the id of the first Int literal matching
-     `n`. Mirrors ProofHacks.find_exp_id. */
+  /* The first node of the written term [exp] that [p] holds of */
   module M = {
-    exception Found(Language.Exp.t);
+    exception Found(Language.SyntaxTerm.Exp.t);
   };
-  let find_int_id = (n: int, exp: Language.Exp.t): option(Haz3lcore.Id.t) => {
-    let target = Bigint.of_int(n);
+  let find =
+      (p: Language.SyntaxTerm.Exp.t => bool, exp: Language.SyntaxTerm.Exp.t)
+      : option(Language.SyntaxTerm.Exp.t) =>
     switch (
-      Language.Exp.map_term(
-        ~f_exp=
-          (cont, exp) =>
-            switch (Language.Exp.term_of(exp)) {
-            | Atom(Int(m)) when Bigint.equal(m, target) =>
-              raise(M.Found(exp))
-            | _ => cont(exp)
-            },
+      Language.SyntaxTerm.Exp.map_term(
+        ~f_exp=(cont, exp) => p(exp) ? raise(M.Found(exp)) : cont(exp),
         exp,
       )
     ) {
-    | exception (M.Found(e)) => Some(Language.Exp.rep_id(e))
+    | exception (M.Found(e)) => Some(e)
     | _ => None
     };
+  let find_int_id = (n: int, exp) => {
+    let target = Bigint.of_int(n);
+    find(
+      e =>
+        switch (e.term) {
+        | Atom(Int(m)) => Bigint.equal(m, target)
+        | _ => false
+        },
+      exp,
+    )
+    |> Option.map(~f=Language.IdTagged.rep_id);
   };
 
   let src = {|let a = ^^fold(1 +
@@ -249,7 +254,7 @@ let nearest_measured_id_inside_fold = () => {
   let exp =
     Haz3lcore.MakeTerm.from_zip_for_sem(editor.state.zipper, ~root=Exp).term;
   let inner_id =
-    switch (find_int_id(3, Language.SyntaxTerm.Exp.inject(exp))) {
+    switch (find_int_id(3, exp)) {
     | Some(id) => id
     | None => fail("inner literal 3 not found in Exp tree")
     };
@@ -268,9 +273,9 @@ let nearest_measured_id_inside_fold = () => {
      is a Fold projector. */
   let resolved_exp =
     switch (
-      Language.ProofHacks.find_exp_id(
-        resolved,
-        Language.SyntaxTerm.Exp.inject(exp),
+      find(
+        e => Haz3lcore.Id.equal(Language.IdTagged.rep_id(e), resolved),
+        exp,
       )
     ) {
     | Some(e) => e
@@ -280,7 +285,7 @@ let nearest_measured_id_inside_fold = () => {
     bool,
     "resolved exp is a Fold projector",
     true,
-    switch (Language.Exp.term_of(resolved_exp)) {
+    switch (resolved_exp.term) {
     | Projector({kind: Fold, _}, _) => true
     | _ => false
     },

@@ -3,10 +3,10 @@ open Alcotest;
 
 let exp = testable(Fmt.using(DHExp.show, Fmt.string), DHExp.fast_equal);
 
-let find_hole_id = (e: Exp.t): option(Id.t) => {
+let find_hole_id = (e: SyntaxTerm.Exp.t): option(Id.t) => {
   exception Found(Id.t);
   switch (
-    Exp.map_term(
+    SyntaxTerm.Exp.map_term(
       ~f_pat=
         (continue, p) =>
           switch (p.term) {
@@ -35,7 +35,7 @@ let introduction_test = (before: string, expected: string) => {
     let* zip = Parser.to_zipper(before, ~root=Exp);
     let MakeTerm.{term: exp, term_data, _} =
       MakeTerm.from_zip_for_sem(zip, ~root=Exp);
-    let* hole_id = find_hole_id(Language.SyntaxTerm.Exp.inject(exp));
+    let* hole_id = find_hole_id(exp);
     let* zip = Move.jump_to_side_of_id(Left, zip, hole_id);
     let* zip = Move.local(ByToken, Right, zip); // To get on the hole itself
     let* zip =

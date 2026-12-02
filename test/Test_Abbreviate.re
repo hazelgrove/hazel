@@ -25,9 +25,10 @@ let render_exp = (exp: Exp.t): string => {
   exp |> exp_to_seg |> seg_to_str;
 };
 
+/* A value, as its elaboration: abbreviation is of what probes show */
 let parse = (src: string): Exp.t =>
   switch (Parser.to_term(src, ~root=Exp)) {
-  | Some(term) => Language.SyntaxTerm.Exp.inject(term)
+  | Some(term) => Test_Evaluator_Prelude.elaborate(term)
   | None => failwith("Failed to parse: " ++ src)
   };
 

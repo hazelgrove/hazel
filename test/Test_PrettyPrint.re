@@ -18,14 +18,14 @@ let exp_to_segment_settings: ExpToSegment.Settings.t = {
 };
 
 let segmentize =
-  ExpToSegment.exp_to_segment(~settings=exp_to_segment_settings);
+  ExpToSegment.Syntax.exp_to_segment(~settings=exp_to_segment_settings);
 
 let format =
     (~width=80, ~settings=PrettySegment.default_settings, input: string)
     : string => {
   switch (Parser.to_term(input, ~root=Exp)) {
   | Some(exp) =>
-    let segment = segmentize(Language.SyntaxTerm.Exp.inject(exp));
+    let segment = segmentize(exp);
     let pretty = PrettySegment.prettify(~width, ~settings, segment);
     /* No ~indent: PrettySegment now emits real whitespace for indent. */
     Printer.of_segment(~holes="?", pretty)
