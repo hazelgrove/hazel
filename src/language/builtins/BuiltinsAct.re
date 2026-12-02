@@ -622,6 +622,15 @@ let fns: list(fn) = [
     custom_statics: None,
   },
   {
+    /* (ticket 926) try_catch(m, h): as try_act, but the handler h is given what was thrown, as a string (its message), and its
+       action answers instead */
+    name: "try_catch",
+    arg: Prod([act_of(q()), arrow(string(), act_of(q()))]),
+    ret: Named("Act", [q()]),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
     /* (ticket 927) host(name): the host's global of that name (Array, Map, Proxy, ...), as an action */
     name: "host",
     arg: Atom(String),
