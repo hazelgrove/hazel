@@ -44,32 +44,23 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       d;
     };
   switch (DHExp.term_of(d)) {
-  | Asc(e, written) =>
-    /* Elaborated terms still hold written types */
-    let computed = Typ.compute(Ctx.empty);
-    let t = computed(written);
+  | Asc(e, t) =>
     /* A self-loop ascribes nothing, so the ascription is stuck. */
     let* t_unrolled = Ty.unroll(t);
     switch (DHExp.term_of(e), t_unrolled.term) {
     // This is only necessary because sometimes we add two ascriptions and aren't marking it as a non-value
     | (Asc(e', t'), _) =>
-      let* t' = Ty.unroll(computed(t'));
+      let* t' = Ty.unroll(t');
       let+ t = Ty.meet(Ctx.empty, t_unrolled, t');
       recur(
-        IdTagged.fast_copy(
-          DHExp.rep_id(e),
-          Asc(e', Typ.of_ty(t)) |> DHExp.fresh,
-        ),
+        IdTagged.fast_copy(DHExp.rep_id(e), Asc(e', t) |> DHExp.fresh),
       );
     | (Closure(ce, d), t) =>
-      transition(
-        ~recursive,
-        Asc(d, Ty.fresh(t) |> Typ.of_ty) |> DHExp.fresh,
-      )
+      transition(~recursive, Asc(d, Ty.fresh(t)) |> DHExp.fresh)
       |> Option.map(~f=d => Closure(ce, d) |> DHExp.fresh)
     | (Fun(p, body, _, name), Arrow(t1, t2)) =>
-      let fun_ty = Some(Typ.of_ty(t_unrolled));
-      let (t1, t2) = (Typ.of_ty(t1), Typ.of_ty(t2));
+      let fun_ty = Some(t_unrolled);
+      let (t1, t2) = (t1, t2);
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
@@ -83,7 +74,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       let es' =
         List.map2_exn(es, tys, ~f=(entry, ty) =>
           TupleEntry.map(
-            v => recur(Asc(v, Typ.of_ty(Ty.value(ty))) |> DHExp.fresh),
+            v => recur(Asc(v, Ty.value(ty)) |> DHExp.fresh),
             entry,
           )
         );
@@ -112,7 +103,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       | (Bool(_), _) => None
       }
     | (ListLit(ds), List(ty)) =>
-      let ty = Typ.of_ty(ty);
+      let ty = ty;
       let ds' = List.map(~f=d => recur(Asc(d, ty) |> DHExp.fresh), ds);
       unchanged(ds, ds')
         ? Some(e)
@@ -123,8 +114,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
             ),
           );
     | (Cons(d1, d2), List(ty)) =>
-      let d1' = recur(Asc(d1, Typ.of_ty(ty)) |> DHExp.fresh);
-      let d2' = recur(Asc(d2, written) |> DHExp.fresh);
+      let d1' = recur(Asc(d1, ty) |> DHExp.fresh);
+      let d2' = recur(Asc(d2, t) |> DHExp.fresh);
       phys_equal(d1', d1) && phys_equal(d2', d2)
         ? Some(e)
         : Some(
@@ -147,7 +138,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          TypFun(tp, recur(Asc(body, Typ.of_ty(t')) |> DHExp.fresh), name)
+          TypFun(tp, recur(Asc(body, t') |> DHExp.fresh), name)
           |> DHExp.fresh,
         ),
       );
@@ -157,8 +148,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           DHExp.rep_id(e),
           If(
             recur(cond),
-            recur(Asc(e1, written) |> DHExp.fresh),
-            recur(Asc(e2, written) |> DHExp.fresh),
+            recur(Asc(e1, t) |> DHExp.fresh),
+            recur(Asc(e2, t) |> DHExp.fresh),
           )
           |> DHExp.fresh,
         ),
@@ -170,7 +161,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           Match(
             scrut,
             List.map(
-              ~f=((p, body)) => (p, Asc(body, written) |> DHExp.fresh),
+              ~f=((p, body)) => (p, Asc(body, t) |> DHExp.fresh),
               rules,
             ),
           )
@@ -185,11 +176,11 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         ),
         Sum(m) as sumt',
       )
-        when unrolled_consistent(computed(sumt), Ty.temp(sumt')) =>
+        when unrolled_consistent(sumt, Ty.temp(sumt')) =>
       let entry = ConstructorMap.get_entry(c, m);
       switch (entry) {
       | Some(Some(t')) =>
-        let payload' = recur(Asc(payload, Typ.of_ty(t')) |> DHExp.fresh);
+        let payload' = recur(Asc(payload, t') |> DHExp.fresh);
         phys_equal(payload', payload)
           ? Some(e)
           : Some(
@@ -202,7 +193,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       | None => None
       };
     | (Constructor(_, Some(Some(t))), t')
-        when unrolled_consistent(computed(t), Ty.temp(t')) =>
+        when unrolled_consistent(t, Ty.temp(t')) =>
       Some(e)
     | (ProofObject(e1), ProofOf(e2)) when Exp.fast_equal(e1, e2) =>
       Some(
@@ -245,8 +236,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         IdTagged.fast_copy(
           DHExp.rep_id(e),
           ListConcat(
-            recur(Asc(d1, written) |> DHExp.fresh),
-            recur(Asc(d2, written) |> DHExp.fresh),
+            recur(Asc(d1, t) |> DHExp.fresh),
+            recur(Asc(d2, t) |> DHExp.fresh),
           )
           |> DHExp.fresh,
         ),
@@ -255,28 +246,28 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          Let(p, e1, Asc(e2, written) |> DHExp.fresh) |> DHExp.fresh,
+          Let(p, e1, Asc(e2, t) |> DHExp.fresh) |> DHExp.fresh,
         ),
       )
     | (Seq(e1, e2), _) =>
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          Seq(e1, Asc(e2, written) |> DHExp.fresh) |> DHExp.fresh,
+          Seq(e1, Asc(e2, t) |> DHExp.fresh) |> DHExp.fresh,
         ),
       )
     | (Parens(pe), _) =>
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          Parens(Asc(pe, written) |> DHExp.fresh) |> DHExp.fresh,
+          Parens(Asc(pe, t) |> DHExp.fresh) |> DHExp.fresh,
         ),
       )
     | (Projector(data, pe), _) =>
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          Projector(data, Asc(pe, written) |> DHExp.fresh) |> DHExp.fresh,
+          Projector(data, Asc(pe, t) |> DHExp.fresh) |> DHExp.fresh,
         ),
       )
     // We _could_ do this, but it would be a bit weird

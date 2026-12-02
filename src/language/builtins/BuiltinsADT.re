@@ -27,16 +27,19 @@ module Ord = {
       (Constructor.of_literal("Gt"), None),
     ]);
 
+  /* the type a constructor of the sum carries */
+  let ty = Typ.compute(Ctx.empty, t);
+
   open IdTagged.FreshGrammar;
-  let lt = Exp.constructor(Constructor.of_literal("Lt"), Some(Some(t)));
-  let eq = Exp.constructor(Constructor.of_literal("Eq"), Some(Some(t)));
-  let gt = Exp.constructor(Constructor.of_literal("Gt"), Some(Some(t)));
+  let lt = Exp.constructor(Constructor.of_literal("Lt"), Some(Some(ty)));
+  let eq = Exp.constructor(Constructor.of_literal("Eq"), Some(Some(ty)));
+  let gt = Exp.constructor(Constructor.of_literal("Gt"), Some(Some(ty)));
   let lt_pat =
-    Pat.constructor(Constructor.of_literal("Lt"), Some(Some(t)));
+    Pat.constructor(Constructor.of_literal("Lt"), Some(Some(ty)));
   let eq_pat =
-    Pat.constructor(Constructor.of_literal("Eq"), Some(Some(t)));
+    Pat.constructor(Constructor.of_literal("Eq"), Some(Some(ty)));
   let gt_pat =
-    Pat.constructor(Constructor.of_literal("Gt"), Some(Some(t)));
+    Pat.constructor(Constructor.of_literal("Gt"), Some(Some(ty)));
 };
 
 module Either = {
@@ -52,16 +55,19 @@ module Either = {
       ),
     ]);
 
+  /* the type a constructor of the sum carries */
+  let ty = Typ.compute(Ctx.empty, t);
+
   open IdTagged.FreshGrammar;
   let pat_left =
     Pat.constructor(
       Constructor.of_literal("Left"),
-      Some(Some(arrow(unknown(SynSwitch), t))),
+      Some(Some(Ty.arrow(Ty.unknown(SynSwitch), ty))),
     );
   let pat_right =
     Pat.constructor(
       Constructor.of_literal("Right"),
-      Some(Some(arrow(unknown(SynSwitch), t))),
+      Some(Some(Ty.arrow(Ty.unknown(SynSwitch), ty))),
     );
 };
 
@@ -75,25 +81,28 @@ module Option = {
       ),
     ]);
 
+  /* the type a constructor of the sum carries */
+  let ty = Typ.compute(Ctx.empty, t);
+
   open IdTagged.FreshGrammar;
 
   // Confirm that we want the type on the constructors for both expressions and patterns
   let none =
-    Exp.constructor(Constructor.of_literal("None"), Some(Some(t)));
+    Exp.constructor(Constructor.of_literal("None"), Some(Some(ty)));
 
   let some =
     Exp.constructor(
       Constructor.of_literal("Some"),
-      Some(Some(arrow(unknown(SynSwitch), t))),
+      Some(Some(Ty.arrow(Ty.unknown(SynSwitch), ty))),
     );
 
   let pat_none =
-    Pat.constructor(Constructor.of_literal("None"), Some(Some(t)));
+    Pat.constructor(Constructor.of_literal("None"), Some(Some(ty)));
 
   let pat_some =
     Pat.constructor(
       Constructor.of_literal("Some"),
-      Some(Some(arrow(unknown(SynSwitch), t))),
+      Some(Some(Ty.arrow(Ty.unknown(SynSwitch), ty))),
     );
 
   let builtins: list(hazel_fn) = [

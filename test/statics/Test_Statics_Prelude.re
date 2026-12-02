@@ -4,9 +4,13 @@ open Poly;
 
 let testable_typ = testable(Fmt.using(Ty.show, Fmt.string), Ty.fast_equal);
 
-/* An expected type, written with the grammar's builders, as statics would
-   compute it */
-let computed = (ty: Typ.t): Ty.t => Typ.compute(Ctx.empty, ty);
+/* An expected type, written with the written-term builders, as statics
+   would compute it */
+let computed = (ty: SyntaxTerm.Typ.t): Ty.t =>
+  Language.Typ.compute(
+    Language.Ctx.empty,
+    Statics.elaborate_typ(Ctx.empty, ty),
+  );
 
 [@deriving show({with_path: false})]
 type issue =
@@ -162,7 +166,7 @@ let parse_exp = (s: string) => {
    generated for every stage alike, visit their nodes in the same order */
 let annotate_static_errors =
     (
-      shape: Grammar.exp_t('a),
+      shape: Grammar.Syntax.exp_t('a),
       term: SyntaxTerm.Exp.t,
       info_map: Statics.Map.t,
     ) => {
@@ -176,7 +180,7 @@ let annotate_static_errors =
       term,
     );
   let ids = ref(List.rev(ids^));
-  Grammar.map_exp_t(
+  Grammar.Syntax.map_exp_t(
     _ => {
       let node_ids = List.hd_exn(ids^);
       ids := List.tl_exn(ids^);
@@ -202,14 +206,17 @@ let annotate_static_errors =
   );
 };
 
-let annotated_exp: testable(Grammar.exp_t(option(issue))) =
+let annotated_exp: testable(Grammar.Syntax.exp_t(option(issue))) =
   testable(
-    Fmt.using([%derive.show: Grammar.exp_t(option(issue))], Fmt.string),
-    Grammar.equal_exp_t(Option.equal(equal_issue)),
+    Fmt.using(
+      [%derive.show: Grammar.Syntax.exp_t(option(issue))],
+      Fmt.string,
+    ),
+    Grammar.Syntax.equal_exp_t(Option.equal(equal_issue)),
   );
 
-let fresh = (exp: Grammar.exp_t(unit)): TermBase.Exp.t => {
-  Grammar.map_exp_t(
+let fresh = (exp: Grammar.Syntax.exp_t(unit)): SyntaxTerm.Exp.t => {
+  Grammar.Syntax.map_exp_t(
     (_annotation): IdTagged.IdTag.t => IdTagged.IdTag.mk_internal([Id.mk()]),
     exp,
   );
@@ -234,8 +241,8 @@ let written_exp: testable(SyntaxTerm.Exp.t) =
    parentheses included. */
 let annotated_tree_test =
     (~source=?, name, expected_type, expected_error_tree) => {
-  let syntax = Grammar.map_exp_t(_ => (), expected_error_tree);
-  let written = Readback.exp(fresh(syntax)) |> Option.value_exn;
+  let written =
+    fresh(Grammar.Syntax.map_exp_t(_ => (), expected_error_tree));
   let term =
     switch (source) {
     | Some(source) =>
@@ -336,12 +343,12 @@ let skip_known_bug = (message: string, expression: string) =>
 
 // FactoryInfoError
 module FIError =
-  Grammar.Factory({
+  Grammar.SyntaxFactory({
     type t = option(issue);
     let default_value = () => None;
   });
 module FTemp =
-  Grammar.Factory({
+  Grammar.SyntaxFactory({
     type t = IdTagged.IdTag.t;
     let default_value = (): IdTagged.IdTag.t => IdTagged.IdTag.temp();
   });

@@ -32,6 +32,68 @@ module Typ = {
             },
           );
   let equal = G.equal_typ_t(ids_aside);
+
+  /* Targeted Sig desugaring: Only converts Sig nodes to Prod (labeled tuples),
+     preserving Parens and everything else. Use this instead of normalize when
+     you need to desugar Sig types without stripping Parens wrappers. */
+  let rec desugar_sig = (ctx: Ctx.t, ty: t): t => {
+    let (term, rewrap) = unwrap(ty);
+    switch (term) {
+    | Sig(items) =>
+      let fields =
+        items
+        |> List.filter_map(~f=(item: Sig.t) =>
+             switch (item.term) {
+             | SigLet(pat) =>
+               sig_let_field(pat)
+               |> Option.map(~f=((name, typ)) =>
+                    labeled_entry(
+                      name,
+                      switch (typ) {
+                      | Some(typ) => desugar_sig(ctx, typ)
+                      | None => Unknown(Internal) |> temp
+                      },
+                    )
+                  )
+             | SigType(_, _)
+             | Invalid(_)
+             | EmptyHole
+             | MultiHole(_) => None
+             }
+           );
+      switch (fields) {
+      | [] => Prod([]) |> rewrap
+      | _ => Prod(fields) |> rewrap
+      };
+    | Parens(t) => Parens(desugar_sig(ctx, t)) |> rewrap
+    | Projector(_, t) => desugar_sig(ctx, t)
+    | Arrow(t1, t2) =>
+      Arrow(desugar_sig(ctx, t1), desugar_sig(ctx, t2)) |> rewrap
+    | Prod(ts) =>
+      Prod(List.map(~f=TupleEntry.map(desugar_sig(ctx)), ts)) |> rewrap
+    | List(t) => List(desugar_sig(ctx, t)) |> rewrap
+    | Sum(sm) =>
+      Sum(
+        ConstructorMap.map_variant_args(
+          Option.map(~f=desugar_sig(ctx)),
+          sm,
+        ),
+      )
+      |> rewrap
+    | Rec(tpat, t) => Rec(tpat, desugar_sig(ctx, t)) |> rewrap
+    | Poly(tpat, t) => Poly(tpat, desugar_sig(ctx, t)) |> rewrap
+    | ProdProjection(t, label) =>
+      ProdProjection(desugar_sig(ctx, t), label) |> rewrap
+    | ProdExtension(t1, t2) =>
+      ProdExtension(desugar_sig(ctx, t1), desugar_sig(ctx, t2)) |> rewrap
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | Label(_)
+    | ProofOf(_) => ty
+    };
+  };
 };
 module TPat = TPat.Make(Stage.Syntax);
 module Mod = Mod.Make(Stage.Syntax);

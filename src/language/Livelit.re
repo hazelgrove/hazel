@@ -66,7 +66,7 @@ module Slider: BuiltinLivelit = {
       | SetModel(n) =>
         Ap(
           Forward,
-          Constructor(set_model_ctr, Some(Some(Atom(Int) |> Typ.fresh)))
+          Constructor(set_model_ctr, Some(Some(Ty.atom(Int))))
           |> DHExp.fresh,
           Atom(Int(n)) |> DHExp.fresh,
         )
@@ -181,7 +181,7 @@ module Emotion: BuiltinLivelit = {
       | SetModel(n) =>
         Ap(
           Forward,
-          Constructor(set_model_ctr, Some(Some(Atom(Int) |> Typ.fresh)))
+          Constructor(set_model_ctr, Some(Some(Ty.atom(Int))))
           |> DHExp.fresh,
           Atom(Int(n)) |> DHExp.fresh,
         )
@@ -385,15 +385,7 @@ module Js: BuiltinLivelit = {
           Forward,
           Constructor(
             set_model_ctr,
-            Some(
-              Some(
-                Prod([
-                  Unlabeled(Typ.temp(Atom(String))),
-                  Unlabeled(Typ.temp(Atom(String))),
-                ])
-                |> Typ.fresh,
-              ),
-            ),
+            Some(Some(Ty.prod([Ty.atom(String), Ty.atom(String)]))),
           )
           |> DHExp.fresh,
           tuple_expr,

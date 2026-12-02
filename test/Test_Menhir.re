@@ -1,7 +1,7 @@
 open MenhirParser;
 open Alcotest;
 open Language;
-module Fresh = IdTagged.FreshGrammar;
+module Fresh = SyntaxTerm.Fresh;
 /* Parses are compared as written terms, parentheses and projectors aside */
 let strip_wrap =
   SyntaxTerm.Exp.map_term(
@@ -34,10 +34,6 @@ let alco_check =
   testable(Fmt.using(SyntaxTerm.Exp.show, Fmt.string), equal_written)
   |> Alcotest.check;
 
-/* An expected parse, built with the Unified term builders, as written */
-let written = (exp: Exp.t): SyntaxTerm.Exp.t =>
-  Readback.exp(exp) |> Option.value_exn;
-
 // Existing recovering parser
 let make_term_parse = (s: string) =>
   strip_wrap(
@@ -48,31 +44,31 @@ let make_term_parse = (s: string) =>
       term,
   );
 
-let menhir_matches = (exp: Exp.t, actual: string) =>
+let menhir_matches = (exp: SyntaxTerm.Exp.t, actual: string) =>
   alco_check(
     "menhir matches expected parse",
-    written(exp),
+    exp,
     Grammar.Syntax.map_exp_t(
       _: IdTagged.IdTag.t => IdTagged.IdTag.temp(),
       Conversion.Exp.of_menhir_ast(Interface.parse_program(actual)),
     ),
   );
 
-let menhir_only_test = (name: string, exp: Exp.t, actual: string) =>
+let menhir_only_test = (name: string, exp: SyntaxTerm.Exp.t, actual: string) =>
   test_case(name, `Quick, () => {menhir_matches(exp, actual)});
 
 let skip_menhir_maketerm_equivalent_test =
     (~speed_level=`Quick, name: string, _actual: string) =>
   test_case(name, speed_level, () => {Alcotest.skip()});
 
-let full_parser_test = (name: string, exp: Exp.t, actual: string) =>
+let full_parser_test = (name: string, exp: SyntaxTerm.Exp.t, actual: string) =>
   test_case(
     name,
     `Quick,
     () => {
       alco_check(
         "expected parse matches MakeTerm parse",
-        written(exp),
+        exp,
         make_term_parse(actual),
       );
       menhir_matches(exp, actual);
@@ -323,8 +319,8 @@ let tests =
         fun_(
           Pat.var(Var.of_literal("x")),
           var(Var.of_literal("x")),
-          None,
-          None,
+          (),
+          (),
         ),
         "fun x -> x",
       ),
@@ -430,7 +426,7 @@ let tests =
       ),
       menhir_only_test(
         "Constructor with a trailing emoji",
-        constructor(Constructor.of_literal("Foo\xf0\x9f\x98\x80"), None),
+        constructor(Constructor.of_literal("Foo\xf0\x9f\x98\x80"), ()),
         "Foo\xf0\x9f\x98\x80",
       ),
       menhir_roundtrip_test(
@@ -482,26 +478,23 @@ let tests =
       ),
       menhir_only_test(
         "Constructor",
-        constructor(Constructor.of_literal("A"), None),
+        constructor(Constructor.of_literal("A"), ()),
         "A",
       ),
       menhir_only_test(
         "Constructor ascription",
-        asc(constructor(Constructor.of_literal("A"), None), Typ.int()),
+        asc(constructor(Constructor.of_literal("A"), ()), Typ.int()),
         "A : Int",
       ),
       menhir_only_test(
         "Constructor of specific sum type",
-        constructor(Constructor.of_literal("A"), Some(Some(Typ.int()))),
+        constructor(Constructor.of_literal("A"), ()),
         "A ~ Int",
       ),
       // TODO Fix for the tests below
       menhir_only_test(
         "Constructor with Type Variable",
-        constructor(
-          Constructor.of_literal("A"),
-          Some(Some(Typ.var(TypVar.of_literal("T")))),
-        ),
+        constructor(Constructor.of_literal("A"), ()),
         "A ~ T",
       ),
       full_parser_test(
@@ -604,8 +597,8 @@ let tests =
         fun_(
           Pat.var(Var.of_literal("x")),
           bin_op(Int(Plus), var(Var.of_literal("x")), int(5)),
-          None,
-          Some(FnName.Named(Var.of_literal("f"))),
+          (),
+          (),
         ),
         "named_fun f x -> x + 5",
       ),
@@ -634,7 +627,7 @@ let tests =
           ),
           ap(
             Forward,
-            constructor(Constructor.of_literal("C"), None),
+            constructor(Constructor.of_literal("C"), ()),
             int(7),
           ),
           var(Var.of_literal("x")),
@@ -670,8 +663,8 @@ let tests =
             ),
           ),
           empty_hole(),
-          None,
-          None,
+          (),
+          (),
         ),
         "fun (b : ? -> ?) -> ?",
       ),

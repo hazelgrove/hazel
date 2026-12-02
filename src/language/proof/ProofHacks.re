@@ -231,7 +231,7 @@ let dhpat_extend_ctx = (dhpat: DHPat.t, ty: Ty.t, ctx: Ctx.t): option(Ctx.t) => 
     | Atom(c) =>
       Ty.equal(ty, Atom(Atom.cls_of_t(c)) |> Ty.temp) ? Some([]) : None
     | Constructor(_) => Some([]) // TODO: make this stricter
-    | Asc(dhp, ty1) => dhpat_var_entry(dhp, Typ.compute(ctx, ty1))
+    | Asc(dhp, ty1) => dhpat_var_entry(dhp, ty1)
     };
   };
   let+ l = dhpat_var_entry(dhpat, ty);

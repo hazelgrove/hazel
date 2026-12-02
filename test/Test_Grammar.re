@@ -18,6 +18,9 @@ let qcheck_map_annotation_test =
     },
   );
 
+let unit_ty = (ty: Ty.t): TyBase.t(unit, Grammar.UnitGrammar.exp) =>
+  TyBase.map(_ => (), Grammar.map_exp_t(_ => ()), ty);
+
 /*
  * Constructs a sample expression from a given class expression.
  * This is used to make sure we have a factory function for every expression
@@ -73,7 +76,7 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
         )
       | Use => use(Typ.unknown(Hole(EmptyHole)), empty_hole())
       | Ap => ap(Forward, empty_hole(), empty_hole())
-      | TypAp => typ_ap(empty_hole(), Typ.unknown(Hole(EmptyHole)))
+      | TypAp => typ_ap(empty_hole(), unit_ty(Ty.unknown(Hole(EmptyHole))))
       | DeferredAp => deferred_ap(empty_hole(), [empty_hole()])
       | If => if_(empty_hole(), empty_hole(), empty_hole())
       | Seq => seq(empty_hole(), empty_hole())
@@ -88,7 +91,7 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
       | BinOp(op) => bin_op(op, empty_hole(), empty_hole())
       | BuiltinFun => builtin_fun("string_compare")
       | Match => match(empty_hole(), [])
-      | Asc => asc(empty_hole(), Typ.string())
+      | Asc => asc(empty_hole(), unit_ty(Ty.atom(String)))
       | ListConcat => list_concat(empty_hole(), empty_hole())
       | Projector =>
         projector(
@@ -133,7 +136,7 @@ let sample_pattern = (cls_pat: Pat.cls): Grammar.UnitGrammar.pat => {
       | ApCons =>
         ap(constructor(Constructor.of_literal("A"), None), empty_hole())
       | ApFunc => ap(empty_hole(), empty_hole())
-      | Asc => asc(empty_hole(), Typ.string())
+      | Asc => asc(empty_hole(), unit_ty(Ty.atom(String)))
       | Wild => wild()
       | Projector =>
         projector(

@@ -1100,14 +1100,14 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
           let e' = abbreviate_exp(e);
           if (available^ > 1) {
             available := available^ - 1;
-            let t' = abbreviate_typ(t);
+            let t' = abbreviate_ty(t);
             TypAp(e', t');
           } else {
             TypAp(
               e',
               {
                 ...t,
-                term: indet_term_typ,
+                term: Unknown(Internal),
               },
             );
           };
@@ -1499,7 +1499,7 @@ and abbreviate_pat = (pat: Pat.t): Pat.t => {
           let p' = abbreviate_pat(p);
           if (available^ > 1) {
             available := available^ - 1;
-            let t' = abbreviate_typ(t1);
+            let t' = abbreviate_ty(t1);
             Asc(p', t');
           } else {
             Asc(p', t1);
@@ -1600,6 +1600,9 @@ and abbreviate_pat = (pat: Pat.t): Pat.t => {
     };
   };
 }
+/* A type a term carries, abbreviated as it is written */
+and abbreviate_ty = (ty: Ty.t): Ty.t =>
+  Typ.compute(Ctx.empty, abbreviate_typ(Typ.of_ty(ty)))
 and abbreviate_typ = (typ: Typ.t): Typ.t => {
   let initial = available^;
   if (initial <= 0) {

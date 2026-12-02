@@ -746,10 +746,7 @@ module Transition = (EV: EV_MODE) => {
               /* Inherit name for user clarity */
               DHExp.ty_subst(tau, utpat, tfbody),
               Option.map(name, ~f=f =>
-                FnName.Instantiated(
-                  f,
-                  Ty.pretty_print(Typ.compute(Ctx.empty, tau)),
-                )
+                FnName.Instantiated(f, Ty.pretty_print(tau))
               ),
             ),
           side_effects: [],
@@ -1002,7 +999,7 @@ module Transition = (EV: EV_MODE) => {
       let.wrap_closure _ = (env, BinOp(Bool(And), d1', d2) |> rewrap);
       let-unbox b1 = (Atom(Bool), d1');
       Step({
-        expr: b1 ? asc(d2, IdTagged.FreshGrammar.Typ.bool()) : bool(false),
+        expr: b1 ? asc(d2, Ty.atom(Bool)) : bool(false),
         side_effects: [],
         kind: BinOp(Bool(And)),
         is_value: false,
@@ -1018,7 +1015,7 @@ module Transition = (EV: EV_MODE) => {
       let.wrap_closure _ = (env, BinOp(Bool(Or), d1', d2) |> rewrap);
       let-unbox b1 = (Atom(Bool), d1');
       Step({
-        expr: b1 ? bool(true) : asc(d2, IdTagged.FreshGrammar.Typ.bool()),
+        expr: b1 ? bool(true) : asc(d2, Ty.atom(Bool)),
         side_effects: [],
         kind: BinOp(Bool(Or)),
         is_value: false,

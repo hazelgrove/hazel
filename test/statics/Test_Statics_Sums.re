@@ -405,7 +405,7 @@ end
         let id2 = Id.mk();
         open Language;
         let exp =
-          IdTagged.FreshGrammar.(
+          SyntaxTerm.Fresh.(
             Exp.(
               ty_alias(
                 TPat.var(Language.TypVar.of_literal("A2")),
@@ -429,7 +429,7 @@ end
           );
 
         let error =
-          errors(statics(Language.Readback.exp(exp) |> Option.value_exn))
+          errors(statics(exp))
           |> (l => List.Assoc.find_exn(l, id2, ~equal=Poly.equal))
           |> (ms => Marks(ms));
         Alcotest.(

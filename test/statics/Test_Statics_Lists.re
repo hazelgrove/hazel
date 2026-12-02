@@ -20,7 +20,7 @@ let tests = (
                   ]),
                 ),
               Language.Constructor.of_literal("A"),
-              None,
+              (),
             );
           list_concat(a, a)
         ),

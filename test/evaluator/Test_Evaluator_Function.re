@@ -144,7 +144,10 @@ let tests = (
                   Pat.(
                     asc(
                       var(Var.of_literal("x")),
-                      Typ.var(TypVar.of_literal("T")),
+                      Language.Typ.compute(
+                        Language.Ctx.empty,
+                        Typ.var(TypVar.of_literal("T")),
+                      ),
                     )
                   ),
                   var(Var.of_literal("x")),
@@ -153,7 +156,7 @@ let tests = (
                 ),
                 None,
               ),
-              Typ.int(),
+              Ty.atom(Int),
             ),
             int(2),
           ),

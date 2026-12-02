@@ -118,20 +118,25 @@ module Unified = {
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type fn_name = option(FnName.t);
 
+  /* An elaborated term's types are computed ones */
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
-  type ty('ann, 'typ, 'exp) = 'typ;
-  let map_ty = (_, f, _, ty) => f(ty);
-  let fold_ty = (_, f, _, ty, acc) => f(ty, acc);
+  type ty('ann, 'typ, 'exp) = TyBase.t('ann, 'exp);
+  let map_ty = (f_ann, _, f_exp, ty) => TyBase.map(f_ann, f_exp, ty);
+  let fold_ty = (_, _, f_exp, ty, acc) => TyBase.fold_exps(f_exp, ty, acc);
 
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
-  type fun_ty('ann, 'typ, 'exp) = option('typ);
-  let map_fun_ty = (_, f, _, ty) => Option.map(ty, ~f);
-  let fold_fun_ty = (_, f, _, ty, acc) =>
-    Option.fold(ty, ~init=acc, ~f=(acc, ty) => f(ty, acc));
+  type fun_ty('ann, 'typ, 'exp) = option(TyBase.t('ann, 'exp));
+  let map_fun_ty = (f_ann, _, f_exp, ty) =>
+    Option.map(ty, ~f=TyBase.map(f_ann, f_exp));
+  let fold_fun_ty = (_, _, f_exp, ty, acc) =>
+    Option.fold(ty, ~init=acc, ~f=(acc, ty) =>
+      TyBase.fold_exps(f_exp, ty, acc)
+    );
 
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
-  type ctr_ty('ann, 'typ, 'exp) = option(option('typ));
-  let map_ctr_ty = (_, f, _, ty) => Option.map(ty, ~f=Option.map(~f));
+  type ctr_ty('ann, 'typ, 'exp) = option(option(TyBase.t('ann, 'exp)));
+  let map_ctr_ty = (f_ann, _, f_exp, ty) =>
+    Option.map(ty, ~f=Option.map(~f=TyBase.map(f_ann, f_exp)));
 
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type fix_env('exp) = option(Environment.t('exp));

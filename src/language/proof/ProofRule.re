@@ -59,10 +59,7 @@ let rule_to_exp = (rule: t): Exp.t => {
       wrap_foralls(
         rs,
         Exp.fresh(
-          Forall(
-            Pat.fresh(Asc(Pat.fresh(Var(name)), Typ.of_ty(typ))),
-            body,
-          ),
+          Forall(Pat.fresh(Asc(Pat.fresh(Var(name)), typ)), body),
         ),
       )
     | [ConstructorEntry(_) | TVarEntry(_) | LivelitEntry(_), ...rs] =>

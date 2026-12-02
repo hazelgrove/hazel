@@ -247,6 +247,67 @@ module Make = (S: Stage.S) => {
     act: FilterAction.t,
   };
 
+  /* A computed type written out as this stage's type, the expressions its
+     proof types hold written by [exp] */
+  let rec typ_of_ty =
+          (~exp: 'e => exp_t('a), ty: TyBase.t('a, 'e)): typ_t('a) => {
+    let go = typ_of_ty(~exp);
+    let tpat_of_binder = (b: TyBase.binder('a)): tpat_t('a) => {
+      term:
+        switch (b.term) {
+        | Some(x) => Var(x)
+        | None => EmptyHole
+        },
+      annotation: b.annotation,
+    };
+    let term: typ_term('a) =
+      switch (ty.term) {
+      | Unknown(SynSwitch) => Unknown(SynSwitch)
+      | Unknown(Internal) => Unknown(Internal)
+      | Unknown(Hole(EmptyHole)) => Unknown(Hole(EmptyHole))
+      | Unknown(Hole(Invalid(s))) => Unknown(Hole(Invalid(s)))
+      | Unknown(Hole(MultiHole)) => Unknown(Hole(MultiHole([])))
+      | Atom(cls) => Atom(cls)
+      | DrvQuoteTy(sort) => DrvQuoteTy(sort)
+      | Var(x) => Var(x)
+      | List(t) => List(go(t))
+      | Arrow(t1, t2) => Arrow(go(t1), go(t2))
+      | Sum(m) => Sum(ConstructorMap.map(go, m))
+      | Prod(entries) =>
+        Prod(
+          List.map(
+            ~f=
+              (entry: TyBase.entry('a, 'e)): tuple_entry('a, typ_t('a)) =>
+                switch (entry) {
+                | Unlabeled(t) => Unlabeled(go(t))
+                | Labeled(eq, l, t) =>
+                  Labeled(
+                    eq,
+                    {
+                      term:
+                        switch (l.term) {
+                        | Some(name) => Label(name)
+                        | None => EmptyHole
+                        },
+                      annotation: l.annotation,
+                    },
+                    go(t),
+                  )
+                },
+            entries,
+          ),
+        )
+      | Label(name) => Label(name)
+      | Rec(b, t) => Rec(tpat_of_binder(b), go(t))
+      | Poly(b, t) => Poly(tpat_of_binder(b), go(t))
+      | ProofOf(e) => ProofOf(exp(e))
+      };
+    {
+      term,
+      annotation: ty.annotation,
+    };
+  };
+
   /* Smart constructors for terms annotated with DefaultAnnotation.t: the
      generated ones (one per constructor, from `make`), plus shorthands for
      literals, atom types and tuple entries. */

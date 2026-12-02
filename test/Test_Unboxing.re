@@ -89,7 +89,10 @@ let tests = (
         "Ascribed Hole to ListLit",
         list(dhexp_typ),
         ListLit,
-        asc(empty_hole(), Typ.(list(empty_hole()))),
+        asc(
+          empty_hole(),
+          Language.Typ.compute(Language.Ctx.empty, Typ.(list(empty_hole()))),
+        ),
       ),
       // ListLitn requests
       test_matches(
@@ -122,7 +125,10 @@ let tests = (
         "Ascribed Hole to ListLitn",
         list(dhexp_typ),
         ListLitn(0),
-        asc(empty_hole(), Typ.(list(empty_hole()))),
+        asc(
+          empty_hole(),
+          Language.Typ.compute(Language.Ctx.empty, Typ.(list(empty_hole()))),
+        ),
       ),
       // Cons requests
       test_matches(
@@ -156,7 +162,10 @@ let tests = (
         "Ascribed Hole to Cons",
         pair(dhexp_typ, dhexp_typ),
         Cons,
-        asc(empty_hole(), Typ.(list(empty_hole()))),
+        asc(
+          empty_hole(),
+          Language.Typ.compute(Language.Ctx.empty, Typ.(list(empty_hole()))),
+        ),
       ),
       test_case("Unboxing integer", `Quick, () => {
         check(
@@ -217,9 +226,23 @@ let tests = (
               tuple_entries([
                 labeled(
                   LabelName.of_literal("j"),
-                  asc(int(1), Typ.unknown(Internal)),
+                  asc(
+                    int(1),
+                    Language.Typ.compute(
+                      Language.Ctx.empty,
+                      Typ.unknown(Internal),
+                    ),
+                  ),
                 ),
-                Unlabeled(asc(int(3), Typ.unknown(Internal))),
+                Unlabeled(
+                  asc(
+                    int(3),
+                    Language.Typ.compute(
+                      Language.Ctx.empty,
+                      Typ.unknown(Internal),
+                    ),
+                  ),
+                ),
               ])
             );
           check(

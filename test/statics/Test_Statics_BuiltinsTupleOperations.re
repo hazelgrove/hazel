@@ -234,20 +234,7 @@ module ProjectLabels = {
                 labeled(Language.LabelName.of_literal("c"), int(3)),
               ]),
               label_lit(Language.LabelName.of_literal("a")),
-              int(
-                ~ann=
-                  Some(
-                    Marks([
-                      BadLabel(
-                        Exp(
-                          Language.Readback.exp(Exp.int(3))
-                          |> Option.value_exn,
-                        ),
-                      ),
-                    ]),
-                  ),
-                3,
-              ),
+              int(~ann=Some(Marks([BadLabel(Exp(Exp.int(3)))])), 3),
               label_lit(Language.LabelName.of_literal("c")),
             ]),
           )
@@ -310,34 +297,8 @@ module ProjectLabels = {
                 ~ann=Some(Marks([BuiltinError(ArgumentMustBeTuple)])),
                 1,
               ),
-              int(
-                ~ann=
-                  Some(
-                    Marks([
-                      BadLabel(
-                        Exp(
-                          Language.Readback.exp(Exp.int(2))
-                          |> Option.value_exn,
-                        ),
-                      ),
-                    ]),
-                  ),
-                2,
-              ),
-              int(
-                ~ann=
-                  Some(
-                    Marks([
-                      BadLabel(
-                        Exp(
-                          Language.Readback.exp(Exp.int(3))
-                          |> Option.value_exn,
-                        ),
-                      ),
-                    ]),
-                  ),
-                3,
-              ),
+              int(~ann=Some(Marks([BadLabel(Exp(Exp.int(2)))])), 2),
+              int(~ann=Some(Marks([BadLabel(Exp(Exp.int(3)))])), 3),
             ]),
           )
         ),
@@ -473,17 +434,7 @@ module ProjectLabels = {
               /* an Ap, not a DeferredAp, so its `_` is a stray one */
               deferral(
                 ~ann=
-                  Some(
-                    Marks([
-                      IsDeferral,
-                      BadLabel(
-                        Exp(
-                          Language.Readback.exp(Exp.deferral())
-                          |> Option.value_exn,
-                        ),
-                      ),
-                    ]),
-                  ),
+                  Some(Marks([IsDeferral, BadLabel(Exp(Exp.deferral()))])),
                 (),
               ),
               label_lit(Language.LabelName.of_literal("c")),
@@ -579,20 +530,7 @@ module SelectLabels = {
                 labeled(Language.LabelName.of_literal("c"), int(3)),
               ]),
               label_lit(Language.LabelName.of_literal("a")),
-              int(
-                ~ann=
-                  Some(
-                    Marks([
-                      BadLabel(
-                        Exp(
-                          Language.Readback.exp(Exp.int(3))
-                          |> Option.value_exn,
-                        ),
-                      ),
-                    ]),
-                  ),
-                3,
-              ),
+              int(~ann=Some(Marks([BadLabel(Exp(Exp.int(3)))])), 3),
               label_lit(Language.LabelName.of_literal("c")),
             ]),
           )
@@ -676,34 +614,8 @@ module SelectLabels = {
                 ~ann=Some(Marks([BuiltinError(ArgumentMustBeTuple)])),
                 1,
               ),
-              int(
-                ~ann=
-                  Some(
-                    Marks([
-                      BadLabel(
-                        Exp(
-                          Language.Readback.exp(Exp.int(2))
-                          |> Option.value_exn,
-                        ),
-                      ),
-                    ]),
-                  ),
-                2,
-              ),
-              int(
-                ~ann=
-                  Some(
-                    Marks([
-                      BadLabel(
-                        Exp(
-                          Language.Readback.exp(Exp.int(3))
-                          |> Option.value_exn,
-                        ),
-                      ),
-                    ]),
-                  ),
-                3,
-              ),
+              int(~ann=Some(Marks([BadLabel(Exp(Exp.int(2)))])), 2),
+              int(~ann=Some(Marks([BadLabel(Exp(Exp.int(3)))])), 3),
             ]),
           )
         ),
@@ -814,17 +726,7 @@ module SelectLabels = {
               label_lit(Language.LabelName.of_literal("a")),
               deferral(
                 ~ann=
-                  Some(
-                    Marks([
-                      IsDeferral,
-                      BadLabel(
-                        Exp(
-                          Language.Readback.exp(Exp.deferral())
-                          |> Option.value_exn,
-                        ),
-                      ),
-                    ]),
-                  ),
+                  Some(Marks([IsDeferral, BadLabel(Exp(Exp.deferral()))])),
                 (),
               ),
               label_lit(Language.LabelName.of_literal("c")),
@@ -948,20 +850,7 @@ module GroupByLabel = {
                   labeled(Language.LabelName.of_literal("b"), int(3)),
                 ]),
               ]),
-              int(
-                ~ann=
-                  Some(
-                    Marks([
-                      BadLabel(
-                        Exp(
-                          Language.Readback.exp(Exp.int(5))
-                          |> Option.value_exn,
-                        ),
-                      ),
-                    ]),
-                  ),
-                5,
-              ),
+              int(~ann=Some(Marks([BadLabel(Exp(Exp.int(5)))])), 5),
             ]),
           )
         ),
@@ -1133,15 +1022,12 @@ module GroupByLabel = {
                           Exp(
                             FTemp.(
                               Exp.(
-                                Language.Readback.exp(
-                                  asc(
-                                    label_lit(
-                                      Language.LabelName.of_literal("a"),
-                                    ),
-                                    Typ.empty_hole(),
+                                asc(
+                                  label_lit(
+                                    Language.LabelName.of_literal("a"),
                                   ),
+                                  Typ.empty_hole(),
                                 )
-                                |> Option.value_exn
                               )
                             ),
                           ),
@@ -1234,20 +1120,7 @@ module OmitLabels = {
                 labeled(Language.LabelName.of_literal("c"), int(3)),
               ]),
               label_lit(Language.LabelName.of_literal("a")),
-              int(
-                ~ann=
-                  Some(
-                    Marks([
-                      BadLabel(
-                        Exp(
-                          Language.Readback.exp(Exp.int(3))
-                          |> Option.value_exn,
-                        ),
-                      ),
-                    ]),
-                  ),
-                3,
-              ),
+              int(~ann=Some(Marks([BadLabel(Exp(Exp.int(3)))])), 3),
               label_lit(Language.LabelName.of_literal("c")),
             ]),
           )
@@ -1354,34 +1227,8 @@ module OmitLabels = {
                 ~ann=Some(Marks([BuiltinError(ArgumentMustBeTuple)])),
                 1,
               ),
-              int(
-                ~ann=
-                  Some(
-                    Marks([
-                      BadLabel(
-                        Exp(
-                          Language.Readback.exp(Exp.int(2))
-                          |> Option.value_exn,
-                        ),
-                      ),
-                    ]),
-                  ),
-                2,
-              ),
-              int(
-                ~ann=
-                  Some(
-                    Marks([
-                      BadLabel(
-                        Exp(
-                          Language.Readback.exp(Exp.int(3))
-                          |> Option.value_exn,
-                        ),
-                      ),
-                    ]),
-                  ),
-                3,
-              ),
+              int(~ann=Some(Marks([BadLabel(Exp(Exp.int(2)))])), 2),
+              int(~ann=Some(Marks([BadLabel(Exp(Exp.int(3)))])), 3),
             ]),
           )
         ),
@@ -1489,17 +1336,7 @@ module OmitLabels = {
               label_lit(Language.LabelName.of_literal("a")),
               deferral(
                 ~ann=
-                  Some(
-                    Marks([
-                      IsDeferral,
-                      BadLabel(
-                        Exp(
-                          Language.Readback.exp(Exp.deferral())
-                          |> Option.value_exn,
-                        ),
-                      ),
-                    ]),
-                  ),
+                  Some(Marks([IsDeferral, BadLabel(Exp(Exp.deferral()))])),
                 (),
               ),
               label_lit(Language.LabelName.of_literal("c")),

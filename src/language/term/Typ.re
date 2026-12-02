@@ -55,7 +55,7 @@ let show_cls: cls => string =
 module Make =
        /* A stage whose terms hold types as written */
        (
-         S: Stage.S with type ty('ann, 'typ, 'exp) = 'typ,
+         S: Stage.S,
          /* A proof type's expression, from the one a computed type holds */
          P: {
            let proof_of_exp:
@@ -135,8 +135,13 @@ module Make =
      ("x", Some(T)) and `let x` gives ("x", None), looking through Parens and
      Projector on both the item and the bound variable. Other patterns
      declare no field. */
-  /* The label a signature's `let` exports, and its written type */
-  let sig_let_field = (pat: Pat.t): option((LabelName.t, option(t))) => {
+  /* The label a signature's `let` exports, and the type the stage's
+     pattern carries for it */
+  let sig_let_field =
+      (pat: Pat.t)
+      : option(
+          (LabelName.t, option(S.ty(IdTagged.IdTag.t, t, Pat.MT.exp))),
+        ) => {
     let var_of = (p: Pat.t): option(Var.t) =>
       switch (Pat.strip_wrappers(p).term) {
       | Var(name) => Some(name)
@@ -172,68 +177,6 @@ module Make =
     | Parens(_)
     | Projector(_)
     | Ap(_) => None
-    };
-  };
-
-  /* Targeted Sig desugaring: Only converts Sig nodes to Prod (labeled tuples),
-     preserving Parens and everything else. Use this instead of normalize when
-     you need to desugar Sig types without stripping Parens wrappers. */
-  let rec desugar_sig = (ctx: Ctx.t, ty: t): t => {
-    let (term, rewrap) = unwrap(ty);
-    switch (term) {
-    | Sig(items) =>
-      let fields =
-        items
-        |> List.filter_map(~f=(item: Sig.t) =>
-             switch (item.term) {
-             | SigLet(pat) =>
-               sig_let_field(pat)
-               |> Option.map(~f=((name, typ)) =>
-                    labeled_entry(
-                      name,
-                      switch (typ) {
-                      | Some(typ) => desugar_sig(ctx, typ)
-                      | None => Unknown(Internal) |> temp
-                      },
-                    )
-                  )
-             | SigType(_, _)
-             | Invalid(_)
-             | EmptyHole
-             | MultiHole(_) => None
-             }
-           );
-      switch (fields) {
-      | [] => Prod([]) |> rewrap
-      | _ => Prod(fields) |> rewrap
-      };
-    | Parens(t) => Parens(desugar_sig(ctx, t)) |> rewrap
-    | Projector(_, t) => desugar_sig(ctx, t)
-    | Arrow(t1, t2) =>
-      Arrow(desugar_sig(ctx, t1), desugar_sig(ctx, t2)) |> rewrap
-    | Prod(ts) =>
-      Prod(List.map(~f=TupleEntry.map(desugar_sig(ctx)), ts)) |> rewrap
-    | List(t) => List(desugar_sig(ctx, t)) |> rewrap
-    | Sum(sm) =>
-      Sum(
-        ConstructorMap.map_variant_args(
-          Option.map(~f=desugar_sig(ctx)),
-          sm,
-        ),
-      )
-      |> rewrap
-    | Rec(tpat, t) => Rec(tpat, desugar_sig(ctx, t)) |> rewrap
-    | Poly(tpat, t) => Poly(tpat, desugar_sig(ctx, t)) |> rewrap
-    | ProdProjection(t, label) =>
-      ProdProjection(desugar_sig(ctx, t), label) |> rewrap
-    | ProdExtension(t1, t2) =>
-      ProdExtension(desugar_sig(ctx, t1), desugar_sig(ctx, t2)) |> rewrap
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Var(_)
-    | Label(_)
-    | ProofOf(_) => ty
     };
   };
 
@@ -273,56 +216,7 @@ module Make =
 
   /* A computed type written out, as an elaborated term or a lowered module
      holds it */
-  let rec of_ty = (ty: Ty.t): t => {
-    let term: term =
-      switch (ty.term) {
-      | Unknown(SynSwitch) => Unknown(SynSwitch)
-      | Unknown(Internal) => Unknown(Internal)
-      | Unknown(Hole(EmptyHole)) => Unknown(Hole(EmptyHole))
-      | Unknown(Hole(Invalid(s))) => Unknown(Hole(Invalid(s)))
-      | Unknown(Hole(MultiHole)) => Unknown(Hole(MultiHole([])))
-      | Atom(cls) => Atom(cls)
-      | DrvQuoteTy(sort) => DrvQuoteTy(sort)
-      | Var(x) => Var(x)
-      | List(t) => List(of_ty(t))
-      | Arrow(t1, t2) => Arrow(of_ty(t1), of_ty(t2))
-      | Sum(m) => Sum(ConstructorMap.map(of_ty, m))
-      | Prod(entries) => Prod(List.map(~f=entry_of_ty, entries))
-      | Label(name) => Label(name)
-      | Rec(b, t) => Rec(tpat_of_binder(b), of_ty(t))
-      | Poly(b, t) => Poly(tpat_of_binder(b), of_ty(t))
-      | ProofOf(e) => ProofOf(P.proof_of_exp(e))
-      };
-    {
-      term,
-      annotation: ty.annotation,
-    };
-  }
-  and entry_of_ty = (entry: Ty.entry): TupleEntry.t(t) =>
-    switch (entry) {
-    | Unlabeled(t) => Unlabeled(of_ty(t))
-    | Labeled(eq, l, t) =>
-      Labeled(
-        eq,
-        {
-          term:
-            switch (l.term) {
-            | Some(name) => Label(name)
-            | None => EmptyHole
-            },
-          annotation: l.annotation,
-        },
-        of_ty(t),
-      )
-    }
-  and tpat_of_binder = (b: Ty.binder): TPat.t => {
-    term:
-      switch (b.term) {
-      | Some(x) => Var(x)
-      | None => EmptyHole
-      },
-    annotation: b.annotation,
-  };
+  let of_ty: Ty.t => t = G.typ_of_ty(~exp=P.proof_of_exp);
   /* Every id in a type, including the variant_ann ids on Sum constructors. */
 };
 
@@ -397,8 +291,9 @@ let rec compute = (ctx: Ctx.t, ty: t): Ty.t => {
         |> Option.map(~f=((name, typ)) =>
              Ty.labeled_entry(
                name,
+               /* an elaborated signature's types are computed */
                switch (typ) {
-               | Some(typ) => compute(ctx, typ)
+               | Some(typ) => typ
                | None => Ty.unknown(Internal)
                },
              )

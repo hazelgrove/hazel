@@ -15,7 +15,9 @@ let typ = (src: string): Typ.t =>
   };
 
 let push = (v: Exp.t, t: Typ.t): Exp.t =>
-  Ascriptions.transition_multiple(Asc(v, t) |> DHExp.fresh);
+  Ascriptions.transition_multiple(
+    Asc(v, Language.Typ.compute(Language.Ctx.empty, t)) |> DHExp.fresh,
+  );
 
 let tests = (
   "Ascriptions",

@@ -28,18 +28,39 @@ let tests = (
               tuple_entries([
                 labeled(
                   LabelName.of_literal("var"),
-                  asc(string("get_acne"), Typ.unknown(Internal)),
+                  asc(
+                    string("get_acne"),
+                    Language.Typ.compute(
+                      Language.Ctx.empty,
+                      Typ.unknown(Internal),
+                    ),
+                  ),
                 ),
                 labeled(
                   LabelName.of_literal("val"),
-                  asc(bool(true), Typ.unknown(Internal)),
+                  asc(
+                    bool(true),
+                    Language.Typ.compute(
+                      Language.Ctx.empty,
+                      Typ.unknown(Internal),
+                    ),
+                  ),
                 ),
               ]),
-              Typ.(
-                prod_entries([
-                  labeled(LabelName.of_literal("var"), unknown(SynSwitch)),
-                  labeled(LabelName.of_literal("val"), unknown(SynSwitch)),
-                ])
+              Language.Typ.compute(
+                Language.Ctx.empty,
+                Typ.(
+                  prod_entries([
+                    labeled(
+                      LabelName.of_literal("var"),
+                      unknown(SynSwitch),
+                    ),
+                    labeled(
+                      LabelName.of_literal("val"),
+                      unknown(SynSwitch),
+                    ),
+                  ])
+                ),
               ),
             )
           );

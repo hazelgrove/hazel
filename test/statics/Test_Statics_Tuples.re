@@ -126,15 +126,12 @@ module ProductProjection = {
                             ana: computed(int()),
                             ana_written:
                               Some(
-                                Language.Readback.typ(
-                                  prod_projection(
-                                    var(TypVar.of_literal("T")),
-                                    FTemp.Label.label(
-                                      LabelName.of_literal("a"),
-                                    ),
+                                prod_projection(
+                                  var(TypVar.of_literal("T")),
+                                  FTemp.Label.label(
+                                    LabelName.of_literal("a"),
                                   ),
-                                )
-                                |> Option.value_exn,
+                                ),
                               ),
                             syn: computed(string()),
                           }),
@@ -164,7 +161,7 @@ module ProductProjection = {
               labeled(LabelName.of_literal("a"), int()),
               Unlabeled(string()),
             ]),
-            IdTagged.FreshGrammar.Label.label(LabelName.of_literal("b")),
+            SyntaxTerm.Fresh.Label.label(LabelName.of_literal("b")),
           ),
           FIError.Exp.(
             ty_alias(
@@ -249,14 +246,11 @@ module ExplicitlyUnlabeledTuples = {
                     ),
                   ana_written:
                     Some(
-                      Language.Readback.typ(
-                        parens(
-                          prod_entries([
-                            labeled'(Label.explicit_nonlabel(), string()),
-                          ]),
-                        ),
-                      )
-                      |> Option.value_exn,
+                      parens(
+                        prod_entries([
+                          labeled'(Label.explicit_nonlabel(), string()),
+                        ]),
+                      ),
                     ),
                   syn: computed(prod([int()])),
                 }),
@@ -648,7 +642,7 @@ let tests = (
       annotated_tree_test(
         {|(1="hello")|},
         prod_entries([
-          labeled'(IdTagged.FreshGrammar.Label.empty_hole(), string()),
+          labeled'(SyntaxTerm.Fresh.Label.empty_hole(), string()),
         ]),
         FIError.(
           Exp.(
@@ -671,7 +665,7 @@ let tests = (
       annotated_tree_test(
         {|(1="hello", a=3)|},
         prod_entries([
-          labeled'(IdTagged.FreshGrammar.Label.empty_hole(), string()),
+          labeled'(SyntaxTerm.Fresh.Label.empty_hole(), string()),
           labeled(LabelName.of_literal("a"), int()),
         ]),
         FIError.(
@@ -758,10 +752,7 @@ let tests = (
             Marks([
               ExpectationMismatch({
                 ana: computed(FTemp.Typ.int()),
-                ana_written:
-                  Some(
-                    Language.Readback.typ(FTemp.Typ.int()) |> Option.value_exn,
-                  ),
+                ana_written: Some(FTemp.Typ.int()),
                 syn:
                   computed(
                     FTemp.Typ.(
@@ -1006,8 +997,8 @@ let tests = (
                   )
                 ),
                 int(1),
-                None,
-                None,
+                (),
+                (),
               )
             )
           ),

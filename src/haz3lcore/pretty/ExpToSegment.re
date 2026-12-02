@@ -3836,15 +3836,25 @@ include Make(
             let builtin = Fn.id;
             let fn_name = Exp.get_fn_name;
             let unfix = Exp.unfix;
-            let ty = Fn.id;
-            let param_ty = (ty: option(Typ.t)) =>
-              switch (Option.map(ty, ~f=Typ.term_of)) {
-              | Some(Arrow(t, _)) => Some(Exp.replace_all_ids_typ(t))
+            /* a computed type, written out */
+            let ty = Typ.of_ty;
+            /* the argument of the function's arrow, with ids of its own:
+               it is printed beside the function's */
+            let param_ty = (ty: option(Ty.t)) =>
+              switch (Option.map(ty, ~f=Ty.term_of)) {
+              | Some(Arrow(t, _)) =>
+                Some(TyBase.map_ann(_ => IdTagged.IdTag.fresh(), t))
               | None
-              | Some(Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_))
-              | Some(Sum(_) | Prod(_) | Label(_) | Parens(_) | Projector(_))
-              | Some(Rec(_) | Poly(_) | ProofOf(_))
-              | Some(ProdProjection(_) | ProdExtension(_) | Sig(_)) => None
+              | Some(
+                  Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) |
+                  Sum(_) |
+                  Prod(_) |
+                  Label(_) |
+                  Rec(_) |
+                  Poly(_) |
+                  ProofOf(_),
+                ) =>
+                None
               };
           },
         );

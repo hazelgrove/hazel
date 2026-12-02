@@ -19,7 +19,7 @@ let rec module_binder = (p: TermBase.Pat.t): option(TermBase.MPat.t) =>
     Option.map(module_binder(inner), ~f=(inner): TermBase.MPat.t =>
       {
         annotation: p.annotation,
-        term: Asc(inner, t),
+        term: Asc(inner, Grammar.typ_of_ty(~exp=Fn.id, t)),
       }
     )
   | _ => None
@@ -73,6 +73,16 @@ let f_typ = (continue, t: TermBase.Typ.t): TermBase.Typ.t => {
   };
 };
 
+/* Statics' unknowns are written as holes */
+let rec holes = (ty: TyBase.t('a, 'e)): TyBase.t('a, 'e) =>
+  switch (ty.term) {
+  | Unknown(SynSwitch | Internal) => {
+      ...ty,
+      term: Unknown(Hole(EmptyHole)),
+    }
+  | _ => TyBase.map_children(holes, ty)
+  };
+
 module ToSyntax =
   Grammar.Convert(
     Grammar.Syntax,
@@ -88,7 +98,12 @@ module ToSyntax =
       let dyn_error = _ => raise(No_syntax);
       let residue_action = _ => raise(No_syntax);
       let fn_name = _ => ();
-      let ty = (_, f, _, ty) => f(ty);
+      /* A computed type, written out */
+      let ty = (ann, _, exp, ty) =>
+        Grammar.Syntax.typ_of_ty(
+          ~exp=Fn.id,
+          holes(TyBase.map(ann, exp, ty)),
+        );
       let fun_ty = (_, _, _, _) => ();
       let ctr_ty = (_, _, _, _) => ();
       let fix_env = (_, _) => ();

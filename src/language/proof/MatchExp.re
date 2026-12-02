@@ -195,7 +195,7 @@ let rec match_exp =
     match_exp(alphas, ctx, e2, e4);
   | (Ap(_, _, _), _) => None
   | (TypAp(e1, t1), TypAp(e2, t2)) =>
-    let* () = match_typ(t1, t2);
+    let* () = match_ty(t1, t2);
     match_exp(alphas, ctx, e1, e2);
   | (TypAp(_, _), _) => None
   | (DeferredAp(e1, es1), DeferredAp(e2, es2))
@@ -355,6 +355,10 @@ and match_pat = (pat_r: Pat.t, pat: Pat.t): option(alphas) =>
   | (Label(l1), Label(l2)) when LabelName.equal(l1, l2) => Some([])
   | (Label(_), _) => None
   }
+
+/* The computed types an elaborated term carries */
+and match_ty = (ty_r: Ty.t, ty: Ty.t): option(unit) =>
+  Equality.semantic.ty(ty_r, ty) ? Some() : None
 
 // TODO complete
 and match_typ = (typ_r: Typ.t, typ: Typ.t): option(unit) =>

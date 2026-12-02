@@ -1070,23 +1070,46 @@ let generate_convert ~ctxt (_rec_flag, tds) =
                    B.psig_type ~loc Recursive (List.map target_decl tds);
                  ])))
   in
-  let slot_fn_ty (x, n) =
-    let ps = slot_params n in
-    let qs = List.map (fun p -> p ^ "__out") ps in
-    let src =
-      B.ptyp_constr ~loc
-        { txt = Ldot (Lident "S", x); loc }
-        (List.map (B.ptyp_var ~loc) ps)
+  (* A slot's converter is typed at the slot's arguments as the group uses
+     them (its first use), so that it can build the target's group types: a
+     function per argument, from the argument to its target counterpart *)
+  let rec slot_args acc te =
+    let acc =
+      match slot_of te with
+      | Some (x, args) when not (List.mem_assoc x acc) -> (x, args) :: acc
+      | _ -> acc
     in
+    match te.ptyp_desc with
+    | Ptyp_constr (_, args) | Ptyp_tuple args ->
+        List.fold_left slot_args acc args
+    | _ -> acc
+  in
+  let uses = List.fold_left slot_args [] (List.concat_map types_of_decl tds) in
+  let rec to_target te =
+    let desc =
+      match te.ptyp_desc with
+      | Ptyp_var v -> Ptyp_var (out_var v)
+      | Ptyp_constr ({ txt = Lident n; loc }, args) when List.mem n members ->
+          Ptyp_constr
+            ({ txt = Ldot (Lident "T", n); loc }, List.map to_target args)
+      | Ptyp_constr (lid, args) -> Ptyp_constr (lid, List.map to_target args)
+      | Ptyp_tuple tes -> Ptyp_tuple (List.map to_target tes)
+      | d -> d
+    in
+    { te with ptyp_desc = desc; ptyp_attributes = [] }
+  in
+  let strip te = { te with ptyp_attributes = [] } in
+  let slot_fn_ty (x, _) =
+    let args = List.map strip (List.assoc x uses) in
+    let src = B.ptyp_constr ~loc { txt = Ldot (Lident "S", x); loc } args in
     let dst =
       B.ptyp_constr ~loc
         { txt = Ldot (Ldot (Lident "T", "Slots"), x); loc }
-        (List.map (B.ptyp_var ~loc) qs)
+        (List.map to_target args)
     in
-    List.fold_right2
-      (fun p q acc ->
-        [%type: ([%t B.ptyp_var ~loc p] -> [%t B.ptyp_var ~loc q]) -> [%t acc]])
-      ps qs [%type: [%t src] -> [%t dst]]
+    List.fold_right
+      (fun a acc -> [%type: ([%t a] -> [%t to_target a]) -> [%t acc]])
+      args [%type: [%t src] -> [%t dst]]
   in
   let f_sig =
     B.pmty_signature ~loc

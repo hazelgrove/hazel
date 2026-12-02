@@ -464,8 +464,7 @@ and uexp_to_info_map =
           t2,
         );
       add(
-        ~elab_term=
-          Asc(e_elab, Elab.Typ.of_ty(Ty.normalize(ctx, t_ty))) |> rewrap,
+        ~elab_term=Asc(e_elab, Ty.normalize(ctx, t_ty)) |> rewrap,
         ~elab_syn_ty=t_ty,
         ~marks=[],
         ~co_ctx=CoCtx.union([e.co_ctx, typ_refs]),
@@ -1262,8 +1261,7 @@ and uexp_to_info_map =
         };
       | _ =>
         let ctor_ty = fixed_typ(ctx, ana, syn_res) |> Ty.normalize(ctx);
-        let elab_term =
-          Constructor(ctr, Some(Some(Elab.Typ.of_ty(ctor_ty)))) |> rewrap;
+        let elab_term = Constructor(ctr, Some(Some(ctor_ty))) |> rewrap;
         /* Manually emit ExpectationMismatch based on the clean syn_res
            (not ctor_ty), since ctor_ty has already been reconciled with ana
            and would otherwise silently meet. */
@@ -1430,8 +1428,7 @@ and uexp_to_info_map =
       let (_, utyp_elab, m) =
         utyp_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utyp, m);
       let ty_arg = Elab.Typ.compute(ctx, utyp_elab);
-      let elab_term =
-        TypAp(fn_elab, Elab.Typ.of_ty(Ty.normalize(ctx, ty_arg))) |> rewrap;
+      let elab_term = TypAp(fn_elab, Ty.normalize(ctx, ty_arg)) |> rewrap;
       let (binder, ty_body) = MatchedTyp.poly_pair_tolerant(ctx, fn.ty);
       switch (Option.bind(binder, ~f=(b: Ty.binder) => b.term)) {
       | Some(name) =>
@@ -1630,9 +1627,7 @@ and uexp_to_info_map =
             ]
           };
         };
-      let elab_term =
-        Fun(p_elab, e_elab, Some(Elab.Typ.of_ty(syn_ty_fun)), None)
-        |> rewrap;
+      let elab_term = Fun(p_elab, e_elab, Some(syn_ty_fun), None) |> rewrap;
       add(
         ~elab_term,
         ~elab_syn_ty=syn_ty_fun,
@@ -2077,12 +2072,7 @@ and uexp_to_info_map =
         go_pat(~is_synswitch=false, ~co_ctx=e'.co_ctx, ~ana, p, m);
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
       let elab_term =
-        FixF(
-          p_elab,
-          Asc(e_elab, Elab.Typ.of_ty(p'.ty)) |> Elab.Exp.fresh,
-          None,
-        )
-        |> rewrap;
+        FixF(p_elab, Asc(e_elab, p'.ty) |> Elab.Exp.fresh, None) |> rewrap;
       add(
         ~elab_term,
         ~elab_syn_ty=p'.elab_syn_ty,
@@ -3137,9 +3127,7 @@ and upat_to_info_map =
         | _ => None
         };
       add(
-        ~elab_term=
-          Constructor(ctr, Some(Option.map(elab_ty, ~f=Elab.Typ.of_ty)))
-          |> rewrap,
+        ~elab_term=Constructor(ctr, Some(elab_ty)) |> rewrap,
         ~elab_syn_ty=syn_ctr,
         ~marks=cms_ctr,
         ~ctx,
@@ -3190,8 +3178,7 @@ and upat_to_info_map =
       let (p, p_elab, m) =
         go(~ctx, ~under_ascription=true, ~ana=ann_ty, p, m);
       add(
-        ~elab_term=
-          Asc(p_elab, Elab.Typ.of_ty(Ty.normalize(ctx, ann_ty))) |> rewrap,
+        ~elab_term=Asc(p_elab, Ty.normalize(ctx, ann_ty)) |> rewrap,
         ~elab_syn_ty=ann_ty,
         ~marks=[],
         ~ctx=p.ctx,

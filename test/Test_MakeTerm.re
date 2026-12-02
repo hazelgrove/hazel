@@ -3,10 +3,9 @@
  * zippers into expressions.
  */
 open Alcotest;
-module Fresh = Language.IdTagged.FreshGrammar;
-/* A parse is written; the expected parses are built with the Unified
-   term builders and read back as written. Parentheses and projectors
-   aside. */
+module Fresh = Language.SyntaxTerm.Fresh;
+/* A parse is written, as are the expected parses; parentheses and
+   projectors aside */
 let exp_typ =
   testable(
     Fmt.using(Language.SyntaxTerm.Exp.show, Fmt.string),
@@ -20,12 +19,7 @@ let parse_exp = (s: string) => {
   };
 };
 let exp_check = (expected, actual) =>
-  check(
-    exp_typ,
-    actual,
-    Language.Readback.exp(expected) |> Option.value_exn,
-    parse_exp(actual),
-  );
+  check(exp_typ, actual, expected, parse_exp(actual));
 
 let tests =
   Fresh.(
@@ -72,8 +66,8 @@ let tests =
             fun_(
               Pat.var(Language.Var.of_literal("x")),
               var(Language.Var.of_literal("x")),
-              None,
-              None,
+              (),
+              (),
             ), // It seems as though the function naming happens during elaboration and not during parsing
             int(1),
           ),
@@ -87,8 +81,8 @@ let tests =
             fun_(
               Pat.var(Language.Var.of_literal("x")),
               empty_hole(),
-              None,
-              None,
+              (),
+              (),
             ),
             empty_hole(),
           ),
@@ -97,7 +91,7 @@ let tests =
       ),
       test_case("Constructor", `Quick, () =>
         exp_check(
-          constructor(Language.Constructor.of_literal("A"), None),
+          constructor(Language.Constructor.of_literal("A"), ()),
           "A",
         )
       ),
@@ -319,8 +313,8 @@ let tests =
               ])
             ),
             empty_hole(),
-            None,
-            None,
+            (),
+            (),
           ),
           {|fun (`a`=?) -> ?|},
         )
@@ -510,7 +504,7 @@ let tests =
               Mod.mod_let(Pat.var(Language.Var.of_literal("x")), int(1)),
             ]),
             dot(
-              constructor(Language.Constructor.of_literal("M"), None),
+              constructor(Language.Constructor.of_literal("M"), ()),
               Label.label(Language.LabelName.of_literal("x")),
             ),
           ),

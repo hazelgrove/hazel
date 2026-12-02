@@ -78,7 +78,7 @@ let rec bindings =
   | Constructor(_) => ([], m)
   | Parens(p)
   | Projector(_, p) => bindings(ctx, p, ty, m)
-  | Asc(p, t) => bindings(ctx, p, Typ.compute(ctx, t), m)
+  | Asc(p, t) => bindings(ctx, p, t, m)
   | ListLit(ps) =>
     let elem = MatchedTyp.list_tolerant(ctx, ty);
     all(List.map(ps, ~f=p => (p, elem)), m);
@@ -193,7 +193,7 @@ let rec go = (ctx: Ctx.t, scope: scope, d: DHExp.t, m: t): (typed, t) => {
          )
       |> leaf
     /* What statics recorded: a constructor's type */
-    | Constructor(_, Some(Some(t))) => leaf(Typ.compute(ctx, t))
+    | Constructor(_, Some(Some(t))) => leaf(t)
     | Constructor(_, Some(None) | None)
     | Invalid(_)
     | EmptyHole
@@ -277,7 +277,7 @@ let rec go = (ctx: Ctx.t, scope: scope, d: DHExp.t, m: t): (typed, t) => {
         only(f => {
           let (binder, body) = MatchedTyp.poly_pair_tolerant(ctx, f);
           switch (Option.bind(binder, ~f=b => b.term)) {
-          | Some(name) => Ty.subst(Typ.compute(ctx, t), name, body)
+          | Some(name) => Ty.subst(t, name, body)
           | None => body
           };
         }),
@@ -322,7 +322,7 @@ let rec go = (ctx: Ctx.t, scope: scope, d: DHExp.t, m: t): (typed, t) => {
         m,
       )
     /* What statics recorded: the type a cast casts to */
-    | Asc(d1, t) => of_children(_ => Typ.compute(ctx, t), [d1], m)
+    | Asc(d1, t) => of_children(_ => t, [d1], m)
     | Parens(d1)
     | Projector(_, d1)
     | DynamicErrorHole(d1, _)
@@ -342,8 +342,7 @@ let rec go = (ctx: Ctx.t, scope: scope, d: DHExp.t, m: t): (typed, t) => {
       );
     /* What statics recorded: a function's whole type */
     | Fun(p, body, fun_ty, _) =>
-      let ty =
-        Option.value_map(fun_ty, ~default=unknown(), ~f=Typ.compute(ctx));
+      let ty = Option.value(fun_ty, ~default=unknown());
       let (dom, _) = MatchedTyp.arrow_tolerant(ctx, ty);
       let (body, m) = under(p, dom, body, m);
       (
@@ -389,7 +388,7 @@ let rec go = (ctx: Ctx.t, scope: scope, d: DHExp.t, m: t): (typed, t) => {
     | FixF(p, body, _) =>
       let ty =
         switch (DHExp.term_of(body)) {
-        | Fun(_, _, Some(t), _) => Typ.compute(ctx, t)
+        | Fun(_, _, Some(t), _) => t
         | _ => unknown()
         };
       let (body, m) = under(p, ty, body, m);

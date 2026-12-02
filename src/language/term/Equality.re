@@ -131,6 +131,8 @@ let equality =
     let exp' = exp(alphas_exp, alphas_typ);
     let pat' = pat(alphas_exp, alphas_typ);
     let typ' = typ(alphas_exp, alphas_typ);
+    /* the computed types an elaborated term carries */
+    let ty' = ty(alphas_exp, alphas_typ);
     let filter' = filter(alphas_exp, alphas_typ);
     let any' = any(alphas_exp, alphas_typ);
     let mod' = mod_(alphas_exp, alphas_typ);
@@ -242,7 +244,7 @@ let equality =
     | (Projector(d1, x), Projector(d2, y)) =>
       Grammar.equal_projector_data(d1, d2) && exp'(x, y)
     | (Projector(_), _) => false
-    | (Asc(x, t1), Asc(y, t2)) => typ'(t1, t2) && exp'(x, y)
+    | (Asc(x, t1), Asc(y, t2)) => ty'(t1, t2) && exp'(x, y)
     | (Asc(_), _) => false
     | (Filter(f1, x), Filter(f2, y)) => filter'(f1, f2) && exp'(x, y)
     | (Filter(_), _) => false
@@ -272,7 +274,7 @@ let equality =
       switch (pat'(p1, p2)) {
       | Some(alphas_exp') =>
         exp(Alphas.combine(alphas_exp', alphas_exp), alphas_typ, e1, e2)
-        && (ignore_function_types || Option.equal(typ', t1, t2))
+        && (ignore_function_types || Option.equal(ty', t1, t2))
         && (ignore_function_names || f1 == f2)
       | None => false
       }
@@ -329,7 +331,7 @@ let equality =
     | (Constructor(c1, _), Constructor(c2, _)) when ignore_constructor_types =>
       Constructor.equal(c1, c2)
     | (Constructor(c1, Some(Some(ty1))), Constructor(c2, Some(Some(ty2)))) =>
-      Constructor.equal(c1, c2) && typ'(ty1, ty2)
+      Constructor.equal(c1, c2) && ty'(ty1, ty2)
     | (Constructor(c1, Some(None)), Constructor(c2, Some(None)))
     | (Constructor(c1, None), Constructor(c2, None)) =>
       Constructor.equal(c1, c2)
@@ -373,7 +375,7 @@ let equality =
     | (Ap(d1, e11, e12), Ap(d2, e21, e22)) =>
       d1 == d2 && exp'(e11, e21) && exp'(e12, e22)
     | (Ap(_, _, _), _) => false
-    | (TypAp(e1, t1), TypAp(e2, t2)) => exp'(e1, e2) && typ'(t1, t2)
+    | (TypAp(e1, t1), TypAp(e2, t2)) => exp'(e1, e2) && ty'(t1, t2)
     | (TypAp(_, _), _) => false
     | (DeferredAp(e1, es1), DeferredAp(e2, es2))
         when List.length(es1) == List.length(es2) =>
@@ -452,7 +454,7 @@ let equality =
   and pat_names_equal =
       (alphas_exp: Alphas.t, alphas_typ: Alphas.t, p1: Pat.t, p2: Pat.t): bool => {
     let pne = pat_names_equal(alphas_exp, alphas_typ);
-    let typ' = typ(alphas_exp, alphas_typ);
+    let ty' = ty(alphas_exp, alphas_typ);
     switch (p1 |> Annotated.term_of, p2 |> Annotated.term_of) {
     | (Parens(x), _) when ignore_parens => pne(x, p2)
     | (_, Parens(x)) when ignore_parens => pne(p1, x)
@@ -460,7 +462,7 @@ let equality =
     | (Wild, Wild) => true
     | (EmptyHole, EmptyHole) => true
     | (Parens(x), Parens(y)) => pne(x, y)
-    | (Asc(p, t1), Asc(q, t2)) => pne(p, q) && typ'(t1, t2)
+    | (Asc(p, t1), Asc(q, t2)) => pne(p, q) && ty'(t1, t2)
     | (Tuple(ps1), Tuple(ps2)) =>
       List.length(ps1) == List.length(ps2)
       && List.for_all2_exn(
@@ -524,7 +526,7 @@ let equality =
       (alphas_exp: Alphas.t, alphas_typ: Alphas.t, p1: Pat.t, p2: Pat.t)
       : option(Alphas.t) => {
     let pat' = pat(alphas_exp, alphas_typ);
-    let typ' = typ(alphas_exp, alphas_typ);
+    let ty' = ty(alphas_exp, alphas_typ);
     let any' = any(alphas_exp, alphas_typ);
     switch (p1 |> Annotated.term_of, p2 |> Annotated.term_of) {
     // Wrappers when ignored: unwrap.
@@ -541,7 +543,7 @@ let equality =
     | (Projector(d1, x), Projector(d2, y)) when d1 == d2 => pat'(x, y)
     | (Projector(_), _) => None
     | (Asc(x, t1), Asc(y, t2)) =>
-      if (typ'(t1, t2)) {
+      if (ty'(t1, t2)) {
         pat'(x, y);
       } else {
         None;
@@ -561,7 +563,7 @@ let equality =
       Some(Alphas.empty)
     | (Constructor(c1, Some(Some(ty1))), Constructor(c2, Some(Some(ty2))))
         when
-          Constructor.equal(c1, c2) && typ(alphas_exp, alphas_typ, ty1, ty2) =>
+          Constructor.equal(c1, c2) && ty(alphas_exp, alphas_typ, ty1, ty2) =>
       Some(Alphas.empty)
     | (Constructor(c1, Some(None)), Constructor(c2, Some(None)))
     | (Constructor(c1, None), Constructor(c2, None))

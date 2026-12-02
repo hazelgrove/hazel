@@ -15,24 +15,27 @@ let tests = (
             Constructor.of_literal("A"),
             Some(
               Some(
-                Typ.(
-                  sum([
-                    Variant(
-                      Constructor.of_literal("A"),
-                      ConstructorMap.empty_variant_ann,
-                      None,
-                    ),
-                    Variant(
-                      Constructor.of_literal("B"),
-                      ConstructorMap.empty_variant_ann,
-                      None,
-                    ),
-                    Variant(
-                      Constructor.of_literal("C"),
-                      ConstructorMap.empty_variant_ann,
-                      None,
-                    ),
-                  ])
+                Language.Typ.compute(
+                  Language.Ctx.empty,
+                  Typ.(
+                    sum([
+                      Variant(
+                        Constructor.of_literal("A"),
+                        ConstructorMap.empty_variant_ann,
+                        None,
+                      ),
+                      Variant(
+                        Constructor.of_literal("B"),
+                        ConstructorMap.empty_variant_ann,
+                        None,
+                      ),
+                      Variant(
+                        Constructor.of_literal("C"),
+                        ConstructorMap.empty_variant_ann,
+                        None,
+                      ),
+                    ])
+                  ),
                 ),
               ),
             ),
@@ -45,26 +48,32 @@ let tests = (
                     Constructor.of_literal("A"),
                     Some(
                       Some(
-                        Typ.(
-                          sum([
-                            Variant(
-                              Constructor.of_literal("A"),
-                              ConstructorMap.empty_variant_ann,
-                              None,
-                            ),
-                          ])
+                        Language.Typ.compute(
+                          Language.Ctx.empty,
+                          Typ.(
+                            sum([
+                              Variant(
+                                Constructor.of_literal("A"),
+                                ConstructorMap.empty_variant_ann,
+                                None,
+                              ),
+                            ])
+                          ),
                         ),
                       ),
                     ),
                   ),
-                  Typ.(
-                    sum([
-                      Variant(
-                        Constructor.of_literal("A"),
-                        ConstructorMap.empty_variant_ann,
-                        None,
-                      ),
-                    ])
+                  Language.Typ.compute(
+                    Language.Ctx.empty,
+                    Typ.(
+                      sum([
+                        Variant(
+                          Constructor.of_literal("A"),
+                          ConstructorMap.empty_variant_ann,
+                          None,
+                        ),
+                      ])
+                    ),
                   ),
                 )
               ),

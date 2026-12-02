@@ -124,14 +124,17 @@ let tests = (
               Pat.(
                 asc(
                   list_lit([]),
-                  Typ.(
-                    sum([
-                      Variant(
-                        Constructor.of_literal("Jg"),
-                        ConstructorMap.empty_variant_ann,
-                        None,
-                      ),
-                    ])
+                  Language.Typ.compute(
+                    Language.Ctx.empty,
+                    Typ.(
+                      sum([
+                        Variant(
+                          Constructor.of_literal("Jg"),
+                          ConstructorMap.empty_variant_ann,
+                          None,
+                        ),
+                      ])
+                    ),
                   ),
                 )
               ),

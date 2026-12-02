@@ -108,12 +108,7 @@ module F =
           /* the argument's type, from the function's */
           let t =
             Option.value_map(t, ~default=Ty.unknown(Internal), ~f=t =>
-              fst(
-                MatchedTyp.arrow_tolerant(
-                  Ctx.empty,
-                  Typ.compute(Ctx.empty, t),
-                ),
-              )
+              fst(MatchedTyp.arrow_tolerant(Ctx.empty, t))
             );
           Some((SemanticCtx.add_from_pattern(ctx, p, t), d1));
         | _ => None
@@ -141,7 +136,7 @@ module F =
             Fun(
               Pat.fresh(EmptyHole),
               last,
-              Some(Typ.fresh(Unknown(Internal))),
+              Some(Ty.unknown(Internal)),
               None,
             ),
           )

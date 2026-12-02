@@ -400,7 +400,7 @@ let fresh_ascription = (ctx: Ctx.t, d: Elab.Exp.t, t: Ty.t, t': option(Ty.t)) =>
      alias on both sides first. */
   | Some(ty) when Ty.fast_equal(ty, t) => d
   | Some(ty) when !Ty.equal_up_to_aliases(ctx, ty, t) =>
-    IdTagged.FreshGrammar.Exp.asc(d, Elab.Typ.of_ty(ty))
+    IdTagged.FreshGrammar.Exp.asc(d, ty)
   | _ => d
   };
 

@@ -36,12 +36,12 @@ let tests = (
         parse_and_evaluate_test("1. : String", {|1. : String|});
         evaluation_test(
           "Nat",
-          asc(nat(Bigint.of_int(4)), Typ.string()),
+          asc(nat(Bigint.of_int(4)), Ty.atom(String)),
           elaborate(parse_exp({|4 : Nat : String|})),
         );
         evaluation_test(
           "SInt",
-          asc(sint(4), Typ.string()),
+          asc(sint(4), Ty.atom(String)),
           elaborate(parse_exp({|4 : SInt : String|})),
         );
       },

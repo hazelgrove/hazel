@@ -87,7 +87,7 @@ let rules = [
     F.Exp.fun_(
       F.Pat.var(Var.of_literal("x")),
       F.Exp.var(Var.of_literal("x")),
-      Some(F.Typ.int()),
+      Some(Ty.atom(Int)),
       None,
     ),
     W.Exp.fun_(

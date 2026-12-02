@@ -38,7 +38,7 @@ let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) =>
         // Forms with environments: look up in new environment
         | Closure(env, e) => in_exp(env, e)
         | Fun(p, e, t, n) =>
-          let t' = Option.map(~f=in_typ(env), t);
+          let t' = Option.map(~f=in_ty(env), t);
           let (env', p') = in_pat(env, env, p);
           Fun(p', in_exp(env', e), t', n) |> rewrap;
         | FixF(p, e, Some(env)) =>
@@ -191,12 +191,15 @@ and in_pat =
     let (env'', p2') = in_pat(env_outer, env', p2);
     (env'', Ap(p1', p2') |> Pat.fresh);
   | Asc(p1, t) =>
-    let t' = in_typ(env_outer, t);
+    let t' = in_ty(env_outer, t);
     let (env', p1') = in_pat(env_outer, env_acc, p1);
     (env', Asc(p1', t') |> Pat.fresh);
   };
 }
 
+/* The propositions of a computed type's proof types */
+and in_ty = (env: Environment.t(Exp.t), ty: Ty.t): Ty.t =>
+  TyBase.map(Fn.id, in_exp(env), ty)
 and in_typ = (env: Environment.t(Exp.t), typ: Typ.t) =>
   Typ.map_term(
     ~f_exp=_ => in_exp(env),

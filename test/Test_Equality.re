@@ -36,7 +36,7 @@ let tests = (
       () => {
         let forall_string =
           Exp.forall(
-            Pat.asc(Pat.var(Var.of_literal("x")), Typ.string()),
+            Pat.asc(Pat.var(Var.of_literal("x")), Ty.atom(String)),
             Exp.bin_op(
               Operators.Poly(Operators.Equals),
               Exp.var(Var.of_literal("x")),
@@ -45,7 +45,7 @@ let tests = (
           );
         let forall_int =
           Exp.forall(
-            Pat.asc(Pat.var(Var.of_literal("x")), Typ.int()),
+            Pat.asc(Pat.var(Var.of_literal("x")), Ty.atom(Int)),
             Exp.bin_op(
               Operators.Poly(Operators.Equals),
               Exp.var(Var.of_literal("x")),

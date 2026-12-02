@@ -66,35 +66,63 @@ let map_entry =
   | Unlabeled(t) => Unlabeled(f(t))
   };
 
-/* [ty] with every annotation, its labels' and binders' too, mapped by [f] */
-let rec map_ann = (f: 'a => 'b, ty: t('a, 'exp)): t('b, 'exp) => {
-  term:
-    switch (ty.term) {
-    | Unknown(p) => Unknown(p)
-    | Atom(cls) => Atom(cls)
-    | DrvQuoteTy(sort) => DrvQuoteTy(sort)
-    | Var(x) => Var(x)
-    | Label(name) => Label(name)
-    | ProofOf(e) => ProofOf(e)
-    | List(t) => List(map_ann(f, t))
-    | Arrow(t1, t2) => Arrow(map_ann(f, t1), map_ann(f, t2))
-    | Sum(m) => Sum(ConstructorMap.map(map_ann(f), m))
-    | Prod(entries) =>
-      Prod(
-        List.map(
-          ~f=
-            fun
-            | Labeled(eq, l, t) =>
-              Labeled(f(eq), Annotated.map(Fn.id, f, l), map_ann(f, t))
-            | Unlabeled(t) => Unlabeled(map_ann(f, t)),
-          entries,
-        ),
-      )
-    | Rec(b, t) => Rec(Annotated.map(Fn.id, f, b), map_ann(f, t))
-    | Poly(b, t) => Poly(Annotated.map(Fn.id, f, b), map_ann(f, t))
-    },
-  annotation: f(ty.annotation),
+/* [ty] with every annotation, its labels' and binders' too, mapped by
+   [f_ann], and every expression a proof type holds by [f_exp] */
+let rec map =
+        (f_ann: 'a => 'b, f_exp: 'e1 => 'e2, ty: t('a, 'e1)): t('b, 'e2) => {
+  let go = map(f_ann, f_exp);
+  {
+    term:
+      switch (ty.term) {
+      | Unknown(p) => Unknown(p)
+      | Atom(cls) => Atom(cls)
+      | DrvQuoteTy(sort) => DrvQuoteTy(sort)
+      | Var(x) => Var(x)
+      | Label(name) => Label(name)
+      | ProofOf(e) => ProofOf(f_exp(e))
+      | List(t) => List(go(t))
+      | Arrow(t1, t2) => Arrow(go(t1), go(t2))
+      | Sum(m) => Sum(ConstructorMap.map(go, m))
+      | Prod(entries) =>
+        Prod(
+          List.map(
+            ~f=
+              fun
+              | Labeled(eq, l, t) =>
+                Labeled(f_ann(eq), Annotated.map(Fn.id, f_ann, l), go(t))
+              | Unlabeled(t) => Unlabeled(go(t)),
+            entries,
+          ),
+        )
+      | Rec(b, t) => Rec(Annotated.map(Fn.id, f_ann, b), go(t))
+      | Poly(b, t) => Poly(Annotated.map(Fn.id, f_ann, b), go(t))
+      },
+    annotation: f_ann(ty.annotation),
+  };
 };
+
+let map_ann = (f: 'a => 'b, ty: t('a, 'exp)): t('b, 'exp) =>
+  map(f, Fn.id, ty);
+
+/* [f] folded over the expressions [ty]'s proof types hold */
+let rec fold_exps = (f: ('e, 'acc) => 'acc, ty: t(_, 'e), acc: 'acc): 'acc =>
+  switch (ty.term) {
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | Label(_) => acc
+  | ProofOf(e) => f(e, acc)
+  | List(t)
+  | Rec(_, t)
+  | Poly(_, t) => fold_exps(f, t, acc)
+  | Arrow(t1, t2) => fold_exps(f, t2, fold_exps(f, t1, acc))
+  | Sum(m) => ConstructorMap.fold((t, acc) => fold_exps(f, t, acc), m, acc)
+  | Prod(entries) =>
+    List.fold_left(entries, ~init=acc, ~f=(acc, entry) =>
+      fold_exps(f, entry_value(entry), acc)
+    )
+  };
 
 /* [ty] with [f] applied to each of its immediate component types */
 let map_children =

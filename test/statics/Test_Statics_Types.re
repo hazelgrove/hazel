@@ -25,16 +25,16 @@ module DeriveTypStatus = {
       : bool =>
     m1 == m2 && o1 == o2;
 
-  let derive = (ctx: Ctx.t, expects: TypExpectation.t, ty: Typ.t) => {
+  let derive = (ctx: Ctx.t, expects: TypExpectation.t, ty: SyntaxTerm.Typ.t) => {
     let (_, _, m) =
       Statics.utyp_to_info_map(
         ~ctx,
         ~expects,
         ~ancestors=[],
-        Language.Readback.typ(ty) |> Option.value_exn,
+        ty,
         Statics.Map.empty,
       );
-    switch (Statics.Map.lookup_typ(Typ.rep_id(ty), m)) {
+    switch (Statics.Map.lookup_typ(IdTagged.rep_id(ty), m)) {
     | Some(info) =>
       let ok =
         switch (info.message) {
@@ -62,7 +62,7 @@ let derive_typ_tests = [
         DeriveTypStatus.derive(
           Builtins.ctx_init(Some(Int)),
           TypeExpected,
-          Unknown(Hole(Invalid("x"))) |> Typ.temp,
+          Unknown(Hole(Invalid("x"))) |> SyntaxTerm.Typ.temp,
         );
 
       check(
@@ -79,7 +79,7 @@ let derive_typ_tests = [
     `Quick,
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Unknown(Hole(EmptyHole)) |> Typ.temp;
+      let ty = Unknown(Hole(EmptyHole)) |> SyntaxTerm.Typ.temp;
       let status = DeriveTypStatus.derive(ctx, TypeExpected, ty);
       check(
         typ_status_testable,
@@ -95,7 +95,7 @@ let derive_typ_tests = [
     `Quick,
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Unknown(Hole(MultiHole([]))) |> Typ.temp;
+      let ty = Unknown(Hole(MultiHole([]))) |> SyntaxTerm.Typ.temp;
       let status = DeriveTypStatus.derive(ctx, TypeExpected, ty);
       check(
         typ_status_testable,
@@ -116,9 +116,9 @@ let derive_typ_tests = [
           ctx0,
           TypVar.of_literal("A"),
           Id.invalid,
-          computed(Atom(Int) |> Typ.temp),
+          computed(Atom(Int) |> SyntaxTerm.Typ.temp),
         );
-      let ty = Var(TypVar.of_literal("A")) |> Typ.temp;
+      let ty = Var(TypVar.of_literal("A")) |> SyntaxTerm.Typ.temp;
       let status = DeriveTypStatus.derive(ctx, TypeExpected, ty);
       check(
         typ_status_testable,
@@ -141,7 +141,7 @@ let derive_typ_tests = [
     `Quick,
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Var(TypVar.of_literal("X")) |> Typ.temp;
+      let ty = Var(TypVar.of_literal("X")) |> SyntaxTerm.Typ.temp;
       let status = DeriveTypStatus.derive(ctx, TypeExpected, ty);
       check(
         typ_status_testable,
@@ -165,7 +165,7 @@ let derive_typ_tests = [
             kind: Abstract,
           },
         );
-      let ty = Var(TypVar.of_literal("T")) |> Typ.temp;
+      let ty = Var(TypVar.of_literal("T")) |> SyntaxTerm.Typ.temp;
       let status = DeriveTypStatus.derive(ctx, TypeExpected, ty);
       check(
         typ_status_testable,
@@ -174,7 +174,7 @@ let derive_typ_tests = [
           [],
           Some(
             Message.Type(
-              computed(Var(TypVar.of_literal("T")) |> Typ.temp),
+              computed(Var(TypVar.of_literal("T")) |> SyntaxTerm.Typ.temp),
             ),
           ),
         ),
@@ -192,7 +192,7 @@ let derive_typ_tests = [
         Option.value_exn(
           Ctx.lookup_alias(ctx, TypVar.of_literal("Option")),
         );
-      let ty = Var(TypVar.of_literal("Some")) |> Typ.temp;
+      let ty = Var(TypVar.of_literal("Some")) |> SyntaxTerm.Typ.temp;
       check(
         typ_status_testable,
         "Variant unique",
@@ -222,7 +222,7 @@ let derive_typ_tests = [
         Option.value_exn(
           Ctx.lookup_alias(ctx, TypVar.of_literal("Option")),
         );
-      let ty = Var(TypVar.of_literal("Some")) |> Typ.temp;
+      let ty = Var(TypVar.of_literal("Some")) |> SyntaxTerm.Typ.temp;
       check(
         typ_status_testable,
         "Duplicate constructor",
@@ -253,7 +253,7 @@ let derive_typ_tests = [
     `Quick,
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Label(LabelName.of_literal("a")) |> Typ.temp;
+      let ty = Label(LabelName.of_literal("a")) |> SyntaxTerm.Typ.temp;
       let status = DeriveTypStatus.derive(ctx, TypeExpected, ty);
       check(
         typ_status_testable,
@@ -268,7 +268,7 @@ let derive_typ_tests = [
     `Quick,
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Label(LabelName.of_literal("a")) |> Typ.temp;
+      let ty = Label(LabelName.of_literal("a")) |> SyntaxTerm.Typ.temp;
       let sum_ty =
         Option.value_exn(
           Ctx.lookup_alias(ctx, TypVar.of_literal("Option")),
@@ -288,7 +288,7 @@ let derive_typ_tests = [
     `Quick,
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Label(LabelName.of_literal("a")) |> Typ.temp;
+      let ty = Label(LabelName.of_literal("a")) |> SyntaxTerm.Typ.temp;
       let sum_ty =
         Option.value_exn(
           Ctx.lookup_alias(ctx, TypVar.of_literal("Option")),
@@ -309,7 +309,7 @@ let derive_typ_tests = [
     `Quick,
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Atom(Int) |> Typ.temp;
+      let ty = Atom(Int) |> SyntaxTerm.Typ.temp;
       let status = DeriveTypStatus.derive(ctx, TypeExpected, ty);
       check(
         typ_status_testable,
@@ -324,7 +324,7 @@ let derive_typ_tests = [
     `Quick,
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Atom(Int) |> Typ.temp;
+      let ty = Atom(Int) |> SyntaxTerm.Typ.temp;
       let sum_ty =
         Option.value_exn(
           Ctx.lookup_alias(ctx, TypVar.of_literal("Option")),
@@ -466,8 +466,8 @@ let tests = (
                         )
                       ),
                       var(Var.of_literal("x")),
-                      None,
-                      None,
+                      (),
+                      (),
                     ),
                     parens(
                       tuple([
@@ -531,8 +531,8 @@ let tests = (
                     ),
                   ]),
                 ),
-                None,
-                None,
+                (),
+                (),
               ),
             )
           ),
@@ -603,8 +603,8 @@ let tests = (
                   )
                 ),
                 list_lit([]),
-                None,
-                None,
+                (),
+                (),
               )
             ),
           );
@@ -655,8 +655,8 @@ let tests = (
                   )
                 ),
                 float(132032.832758),
-                None,
-                None,
+                (),
+                (),
               )
             ),
           );
@@ -794,9 +794,7 @@ let tests = (
                   var(
                     ~ann=
                       mismatch(
-                        ~ana_written=
-                          Language.Readback.typ(FTemp.Typ.int())
-                          |> Option.value_exn,
+                        ~ana_written=FTemp.Typ.int(),
                         computed(FTemp.Typ.int()),
                         computed(loop),
                       ),
@@ -805,8 +803,8 @@ let tests = (
                   FIError.Typ.int(),
                 ),
               ),
-              None,
-              None,
+              (),
+              (),
             )
           ),
         );
@@ -851,9 +849,7 @@ let tests = (
                   var(
                     ~ann=
                       mismatch(
-                        ~ana_written=
-                          Language.Readback.typ(FTemp.Typ.int())
-                          |> Option.value_exn,
+                        ~ana_written=FTemp.Typ.int(),
                         computed(FTemp.Typ.int()),
                         computed(loop),
                       ),
@@ -862,8 +858,8 @@ let tests = (
                   FIError.Typ.int(),
                 ),
               ),
-              None,
-              None,
+              (),
+              (),
             )
           ),
         );
@@ -910,8 +906,8 @@ let tests = (
                 )
               ),
               var(Var.of_literal("f")),
-              None,
-              None,
+              (),
+              (),
             )
           ),
         );
@@ -958,8 +954,8 @@ let tests = (
                 )
               ),
               var(Var.of_literal("f")),
-              None,
-              None,
+              (),
+              (),
             )
           ),
         );
@@ -1006,8 +1002,8 @@ let tests = (
                 )
               ),
               var(Var.of_literal("f")),
-              None,
-              None,
+              (),
+              (),
             )
           ),
         );

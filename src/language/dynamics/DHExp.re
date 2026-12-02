@@ -60,14 +60,32 @@ let assign_name_if_none = (t, name) =>
     t,
   );
 
-let ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
+/* [exp] with [s] for the type variable [tpat] binds: in the computed types
+   it carries, and in the written ones it holds (an alias's definition) */
+let ty_subst = (s: Ty.t, tpat: TPat.t, exp: t): t => {
   switch (TPat.tyvar_of_utpat(tpat)) {
   | None => exp
   | Some(x) =>
+    let s_written = Typ.of_ty(s);
+    let subst = Ty.subst(s, x);
     Exp.map_term(
-      ~f_typ=(_, typ) => Typ.subst(s, tpat, typ),
+      ~f_typ=(_, typ) => Typ.subst(s_written, tpat, typ),
+      ~f_pat=
+        (continue, p) =>
+          switch (p.term) {
+          | Asc(p1, t) =>
+            continue({
+              ...p,
+              term: Asc(p1, subst(t)),
+            })
+          | _ => continue(p)
+          },
       ~f_exp=
-        (continue, exp) =>
+        (continue, exp) => {
+          let rewrap = (term): t => {
+            ...exp,
+            term,
+          };
           switch (term_of(exp)) {
           | TypFun(utpat, _, _) =>
             switch (TPat.tyvar_of_utpat(utpat)) {
@@ -79,10 +97,14 @@ let ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
                `TypFun` binder here is on the expression side, not the
                type side, so it cannot capture free type variables in `s`. */
             }
-          | Asc(_)
+          | Asc(e, t) => continue(Asc(e, subst(t)) |> rewrap)
+          | TypAp(e, t) => continue(TypAp(e, subst(t)) |> rewrap)
+          | Fun(p, body, Some(t), name) =>
+            continue(Fun(p, body, Some(subst(t)), name) |> rewrap)
+          | Constructor(c, Some(Some(t))) =>
+            continue(Constructor(c, Some(Some(subst(t)))) |> rewrap)
           | FixF(_)
           | Fun(_)
-          | TypAp(_)
           | ListLit(_)
           | Test(_)
           | HintedTest(_)
@@ -123,9 +145,10 @@ let ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
           | Projector(_)
           | Module(_)
           | ModuleExp(_) => continue(exp)
-          },
+          };
+        },
       exp,
-    )
+    );
   };
 };
 
@@ -227,10 +250,7 @@ let rec ty_comparable = (d1, d2) => {
         _,
       ),
     ) =>
-    let compute = Typ.compute(Ctx.empty_post_elaboration);
-    let t1 = compute(t1);
-    Ty.is_consistent(Ctx.empty_post_elaboration, t1, compute(t2))
-    && !Ty.has_fun(t1);
+    Ty.is_consistent(Ctx.empty_post_elaboration, t1, t2) && !Ty.has_fun(t1)
   | (Constructor(_), _) => false
   | (Ap(_), _) => false
   | (Module(_), _) => false

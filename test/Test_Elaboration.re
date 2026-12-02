@@ -182,7 +182,12 @@ module PlainTests = {
       fun_(
         Pat.var(Var.of_literal("x")),
         bin_op(Int(Plus), int(4), int(5)),
-        Some(Typ.(arrow(unknown(Hole(EmptyHole)), int()))),
+        Some(
+          Language.Typ.compute(
+            Language.Ctx.empty,
+            Typ.(arrow(unknown(Hole(EmptyHole)), int())),
+          ),
+        ),
         None,
       )
     );
@@ -209,8 +214,26 @@ module PlainTests = {
       match(
         bin_op(Poly(Equals), int(4), int(3)),
         [
-          (Pat.bool(true), asc(int(24), Typ.unknown(SynSwitch))),
-          (Pat.bool(false), asc(bool(false), Typ.unknown(SynSwitch))),
+          (
+            Pat.bool(true),
+            asc(
+              int(24),
+              Language.Typ.compute(
+                Language.Ctx.empty,
+                Typ.unknown(SynSwitch),
+              ),
+            ),
+          ),
+          (
+            Pat.bool(false),
+            asc(
+              bool(false),
+              Language.Typ.compute(
+                Language.Ctx.empty,
+                Typ.unknown(SynSwitch),
+              ),
+            ),
+          ),
         ],
       )
     );
@@ -226,7 +249,13 @@ module PlainTests = {
     Exp.(
       let_(
         Pat.(
-          asc(var(Var.of_literal("f")), Typ.arrow(Typ.int(), Typ.int()))
+          asc(
+            var(Var.of_literal("f")),
+            Language.Typ.compute(
+              Language.Ctx.empty,
+              Typ.arrow(Typ.int(), Typ.int()),
+            ),
+          )
         ),
         fun_(
           Pat.var(Var.of_literal("x")),
@@ -242,12 +271,23 @@ module PlainTests = {
     Exp.(
       let_(
         Pat.(
-          asc(var(Var.of_literal("f")), Typ.arrow(Typ.int(), Typ.int()))
+          asc(
+            var(Var.of_literal("f")),
+            Language.Typ.compute(
+              Language.Ctx.empty,
+              Typ.arrow(Typ.int(), Typ.int()),
+            ),
+          )
         ),
         fun_(
           Pat.var(Var.of_literal("x")),
           bin_op(Int(Plus), int(1), var(Var.of_literal("x"))),
-          Some(Typ.(arrow(int(), int()))),
+          Some(
+            Language.Typ.compute(
+              Language.Ctx.empty,
+              Typ.(arrow(int(), int())),
+            ),
+          ),
           Some(FnName.Named(Var.of_literal("f"))),
         ),
         int(55),
@@ -360,7 +400,12 @@ module PlainTests = {
     let full_labeled_tuple_program: Exp.t =
       Exp.(
         let_(
-          Pat.(asc(var(Var.of_literal("add")), typ)),
+          Pat.(
+            asc(
+              var(Var.of_literal("add")),
+              Language.Typ.compute(Language.Ctx.empty, typ),
+            )
+          ),
           parens(
             tuple([
               string("123 Maple St"),
@@ -377,7 +422,12 @@ module PlainTests = {
       "Labeled Tuple label introduction",
       Exp.(
         let_(
-          Pat.(asc(var(Var.of_literal("add")), typ)),
+          Pat.(
+            asc(
+              var(Var.of_literal("add")),
+              Language.Typ.compute(Language.Ctx.empty, typ),
+            )
+          ),
           tuple_entries([
             labeled(LabelName.of_literal("street"), string("123 Maple St")),
             labeled(LabelName.of_literal("city"), string("Ann Arbor")),
@@ -417,8 +467,13 @@ module PlainTests = {
           Pat.(
             asc(
               var(Var.of_literal("x")),
-              Typ.(
-                prod_entries([labeled(LabelName.of_literal("l"), string())])
+              Language.Typ.compute(
+                Language.Ctx.empty,
+                Typ.(
+                  prod_entries([
+                    labeled(LabelName.of_literal("l"), string()),
+                  ])
+                ),
               ),
             )
           ),
@@ -453,7 +508,12 @@ module PlainTests = {
     let rearranged_labeled_tuple_program: Exp.t =
       Exp.(
         let_(
-          Pat.(asc(var(Var.of_literal("val")), typ)),
+          Pat.(
+            asc(
+              var(Var.of_literal("val")),
+              Language.Typ.compute(Language.Ctx.empty, typ),
+            )
+          ),
           parens(
             tuple_entries([
               Unlabeled(int(1)),
@@ -470,7 +530,12 @@ module PlainTests = {
       "Labeled Tuple rearrangement",
       Exp.(
         let_(
-          Pat.(asc(var(Var.of_literal("val")), typ)),
+          Pat.(
+            asc(
+              var(Var.of_literal("val")),
+              Language.Typ.compute(Language.Ctx.empty, typ),
+            )
+          ),
           tuple_entries([
             labeled(LabelName.of_literal("a"), int(1)),
             labeled(LabelName.of_literal("b"), string("a")),
@@ -517,7 +582,7 @@ module PlainTests = {
     test_case("Inconsistent type ascription", `Quick, () =>
       alco_check(
         {|4 : String|},
-        Exp.asc(Exp.int(4), Typ.string()),
+        Exp.asc(Exp.int(4), Ty.atom(String)),
         elaborate(parse_exp({|4 : String|})),
       )
     ),
@@ -526,7 +591,7 @@ module PlainTests = {
         {|let x : String = 4  in x|},
         Exp.(
           let_(
-            Pat.(asc(var(Var.of_literal("x")), Typ.string())),
+            Pat.(asc(var(Var.of_literal("x")), Ty.atom(String))),
             int(4),
             var(Var.of_literal("x")),
           )
@@ -539,7 +604,7 @@ module PlainTests = {
         {|[1,2,3] : [String]|},
         Exp.asc(
           Exp.list_lit([Exp.int(1), Exp.int(2), Exp.int(3)]),
-          Typ.list(Typ.string()),
+          Language.Typ.compute(Language.Ctx.empty, Typ.list(Typ.string())),
         ),
         elaborate(parse_exp({|[1,2,3] : [String]|})),
       )
@@ -549,7 +614,7 @@ module PlainTests = {
         {|type T = [String] in [1,2,3] : T|},
         Exp.asc(
           Exp.list_lit([Exp.int(1), Exp.int(2), Exp.int(3)]),
-          Typ.list(Typ.string()),
+          Language.Typ.compute(Language.Ctx.empty, Typ.list(Typ.string())),
         ),
         elaborate(parse_exp({|type T = [String] in [1,2,3] : T|})),
       )
@@ -588,7 +653,12 @@ module PlainTests = {
           "Singleton labeled tuple analysis adds label",
           Exp.(
             let_(
-              Pat.(asc(var(Var.of_literal("x")), typ)),
+              Pat.(
+                asc(
+                  var(Var.of_literal("x")),
+                  Language.Typ.compute(Language.Ctx.empty, typ),
+                )
+              ),
               tuple_entries([
                 labeled(LabelName.of_literal("l"), string("a")),
               ]),
@@ -598,7 +668,12 @@ module PlainTests = {
           dhexp_of_uexp(
             Exp.(
               let_(
-                Pat.(asc(var(Var.of_literal("x")), typ)),
+                Pat.(
+                  asc(
+                    var(Var.of_literal("x")),
+                    Language.Typ.compute(Language.Ctx.empty, typ),
+                  )
+                ),
                 parens(string("a")),
                 var(Var.of_literal("x")),
               )
@@ -617,10 +692,13 @@ module PlainTests = {
             Pat.(
               asc(
                 var(Var.of_literal("x")),
-                Typ.(
-                  prod_entries([
-                    labeled(LabelName.of_literal("a"), string()),
-                  ])
+                Language.Typ.compute(
+                  Language.Ctx.empty,
+                  Typ.(
+                    prod_entries([
+                      labeled(LabelName.of_literal("a"), string()),
+                    ])
+                  ),
                 ),
               )
             ),
@@ -644,10 +722,13 @@ module PlainTests = {
             Pat.(
               asc(
                 var(Var.of_literal("zip_only")),
-                Typ.(
-                  prod_entries([
-                    labeled(LabelName.of_literal("zip"), int()),
-                  ])
+                Language.Typ.compute(
+                  Language.Ctx.empty,
+                  Typ.(
+                    prod_entries([
+                      labeled(LabelName.of_literal("zip"), int()),
+                    ])
+                  ),
                 ),
               )
             ),
@@ -686,19 +767,22 @@ module PlainTests = {
                 tuple_entries([
                   labeled(
                     LabelName.of_literal("a"),
-                    asc(var(Var.of_literal("x")), Typ.int()),
+                    asc(var(Var.of_literal("x")), Ty.atom(Int)),
                   ),
                 ])
               ),
               var(Var.of_literal("x")),
               Some(
-                Typ.(
-                  arrow(
-                    prod_entries([
-                      labeled(LabelName.of_literal("a"), int()),
-                    ]),
-                    int(),
-                  )
+                Language.Typ.compute(
+                  Language.Ctx.empty,
+                  Typ.(
+                    arrow(
+                      prod_entries([
+                        labeled(LabelName.of_literal("a"), int()),
+                      ]),
+                      int(),
+                    )
+                  ),
                 ),
               ),
               None,
@@ -723,19 +807,22 @@ module PlainTests = {
                 tuple_entries([
                   labeled(
                     LabelName.of_literal("a"),
-                    asc(var(Var.of_literal("x")), Typ.int()),
+                    asc(var(Var.of_literal("x")), Ty.atom(Int)),
                   ),
                 ])
               ),
               var(Var.of_literal("x")),
               Some(
-                Typ.(
-                  arrow(
-                    prod_entries([
-                      labeled(LabelName.of_literal("a"), Typ.int()),
-                    ]),
-                    int(),
-                  )
+                Language.Typ.compute(
+                  Language.Ctx.empty,
+                  Typ.(
+                    arrow(
+                      prod_entries([
+                        labeled(LabelName.of_literal("a"), Typ.int()),
+                      ]),
+                      int(),
+                    )
+                  ),
                 ),
               ),
               None,
@@ -754,15 +841,18 @@ module PlainTests = {
             Pat.(
               asc(
                 var(Var.of_literal("x")),
-                Typ.(
-                  prod_entries([
-                    labeled(
-                      LabelName.of_literal("b"),
-                      prod_entries([
-                        labeled(LabelName.of_literal("c"), string()),
-                      ]),
-                    ),
-                  ])
+                Language.Typ.compute(
+                  Language.Ctx.empty,
+                  Typ.(
+                    prod_entries([
+                      labeled(
+                        LabelName.of_literal("b"),
+                        prod_entries([
+                          labeled(LabelName.of_literal("c"), string()),
+                        ]),
+                      ),
+                    ])
+                  ),
                 ),
               )
             ),
@@ -800,13 +890,19 @@ module PlainTests = {
               ),
               var(Var.of_literal("x")),
               Some(
-                Typ.(
-                  arrow(
-                    prod_entries([
-                      labeled(LabelName.of_literal("a"), unknown(Internal)),
-                    ]),
-                    unknown(Internal),
-                  )
+                Language.Typ.compute(
+                  Language.Ctx.empty,
+                  Typ.(
+                    arrow(
+                      prod_entries([
+                        labeled(
+                          LabelName.of_literal("a"),
+                          unknown(Internal),
+                        ),
+                      ]),
+                      unknown(Internal),
+                    )
+                  ),
                 ),
               ),
               None,
@@ -1123,7 +1219,7 @@ module MenhirElaborationTests = {
     Exp.(
       typ_ap(
         typ_fun(TPat.var(TypVar.of_literal("x")), int(4), None),
-        Typ.int(),
+        Ty.atom(Int),
       )
     );
 
