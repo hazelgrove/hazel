@@ -659,6 +659,25 @@ let tests = (
         ignore(statics(parse_exp("type y = x in type x = y in (1 : y)")))
       )
     ),
+    /* Properties skip terms that hit this loop
+       (QCheck_Util.skip_alias_loop). When this goes red, delete that.
+       TODO(#2570): resolve an alias that reaches itself through a module. */
+    test_case(
+      "Statics loops on an alias that reaches itself through a module",
+      `Quick,
+      () =>
+      Alcotest.match_raises(
+        "statics",
+        fun
+        | Failure(msg) =>
+          String.is_suffix(msg, ~suffix="exceeded 1000 recursive calls")
+        | _ => false,
+        () =>
+        ignore(
+          statics(parse_exp("{ type y = x; module x = y; type z = x }")),
+        )
+      )
+    ),
     test_case(
       // https://github.com/hazelgrove/hazel/issues/1624
 
@@ -749,9 +768,13 @@ let tests = (
           );
         },
       ),
-    skip_known_bug(
-      "all_ctrs_of_type called with a non-normalized type", // https://github.com/hazelgrove/hazel/issues/1626
-      {|fun (?: (Float((+ A(Bool))))) -> ""|},
+    test_case(
+      "Statics checks a type applied to a sum in a pattern's ascription",
+      `Quick,
+      () => {
+        let _ = statics(parse_exp({|fun (?: (Float((+ A(Bool))))) -> ""|}));
+        ();
+      },
     ),
     // These overflowed Typ.normalize and raised Not_found respectively, so
     // reaching a type at all is the regression being pinned.
