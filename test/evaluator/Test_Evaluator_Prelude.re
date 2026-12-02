@@ -139,6 +139,22 @@ let parse_and_evaluate_test =
     elaborate(parse_exp(actual)),
   );
 
+/* Asserts only that evaluation does not raise. */
+let check_evaluates = (~name, mk_uexp) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let _ =
+        Evaluator.evaluate_and_limit(
+          ~env=Builtins.env_init,
+          ~step_limit=10000,
+          elaborate(mk_uexp()),
+        );
+      ();
+    },
+  );
+
 let equal_limited_result =
     (lr1: Evaluator.limited_result, lr2: Evaluator.limited_result) =>
   switch (lr1, lr2) {
