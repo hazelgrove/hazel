@@ -533,14 +533,6 @@ and Typ: {
     };
   };
 
-  let of_core_type_provenance =
-      (p: IndicatedG.typ_provenance): AST.typ_provenance => {
-    switch (p) {
-    | Internal => Internal
-    | Hole(EmptyHole) => EmptyHole
-    | _ => raise(Failure("Unknown type_provenance"))
-    };
-  };
   let rec of_core = (typ: IndicatedG.typ): AST.typ => {
     switch (typ.term) {
     | Atom(Int) => IntType
@@ -553,7 +545,12 @@ and Typ: {
     | Prod(ts) => TupleType(List.map(~f=of_core, ts))
     | List(t) => ArrayType(of_core(t))
     | Arrow(t1, t2) => ArrowType(of_core(t1), of_core(t2))
-    | Unknown(p) => UnknownType(of_core_type_provenance(p))
+    /* Menhir's AST has only Internal and EmptyHole unknowns (both print as
+       `?`), plus InvalidTyp for invalid tokens. */
+    | Unknown(Hole(Invalid(s))) => InvalidTyp(s)
+    | Unknown(Internal) => UnknownType(Internal)
+    | Unknown(Hole(EmptyHole) | Hole(MultiHole(_)) | SynSwitch) =>
+      UnknownType(EmptyHole)
     | Poly(tp, t) => PolyType(TPat.of_core(tp), of_core(t))
     | Rec(tp, t) => RecType(TPat.of_core(tp), of_core(t))
     | ProofOf(e) => ProofOfType(Exp.of_core(e))

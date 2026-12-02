@@ -192,13 +192,15 @@ and sig_item =
  * of a multi-byte character, so `Ć…` lexes as an identifier there while the
  * editor calls it a constructor — a known divergence, not worth generating. */
 let nonascii_name_chars = [
-  "\xc3\xa9", /* é */
-  "\xc3\x9f", /* ß */
-  "\xce\xbb", /* λ */
-  "\xe6\x97\xa5", /* 日 */
-  "\xc2\xa9", /* ©, a symbol rather than a letter -- still a name */
-  "\xf0\x9f\x98\x80", /* 😀 */
-  "\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7" /* 👨‍👩‍👧 */
+  "é",
+  "ß",
+  "λ",
+  "日",
+  "©" /* a symbol rather than a letter -- still a name */,
+  "😀",
+  /* man, ZWJ, woman, ZWJ, girl: one grapheme. Escaped so the invisible
+     joiners, which are what this entry tests, can't be lost in an edit. */
+  "\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7",
 ];
 
 /* Usually empty, so most generated names stay ASCII and shrink well. */
@@ -754,8 +756,14 @@ and gen_pat_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(pat) =
       )
     );
 
+/* QCheck shrinks a string byte by byte, so drop the results that split a
+   multi-byte character: the lexer would reject them, not the property. */
+let shrink_utf_8_string: QCheck.Shrink.t(string) =
+  x => QCheck.Shrink.(filter(Stdlib.String.is_valid_utf_8, string, x));
+
 let shrink_non_empty_string: QCheck.Shrink.t(string) =
-  x => QCheck.Shrink.(filter(x => String.length(x) != 0, string, x));
+  x =>
+    QCheck.Shrink.filter(x => String.length(x) != 0, shrink_utf_8_string, x);
 
 let pat_typ_opt = (p: pat): option(typ) =>
   switch (p) {
@@ -781,7 +789,7 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
               | None => Iter.empty
               }
             | String(s) =>
-              Shrink.string(s) >|= ((s: string) => Atom(String(s)))
+              shrink_utf_8_string(s) >|= ((s: string) => Atom(String(s)))
             | Bool(b) => Shrink.bool(b) >|= ((b: bool) => Atom(Bool(b)))
             | Nat(n) =>
               if (Bigint.(<)(n, Bigint.of_int(2))) {
@@ -939,7 +947,7 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
           }
         | Label(l) =>
           shrink_non_empty_string(l) >|= ((l: string) => Label(l))
-        | ExplicitNonlabel => return(ExplicitNonlabel: exp)
+        | ExplicitNonlabel => Iter.empty
         | TupLabel(e1, e2) =>
           {
             return(
@@ -1199,7 +1207,8 @@ and shrink_pat: QCheck.Shrink.t(pat) =
               | None => Iter.empty
               }
             | String(s) =>
-              Shrink.string(s) >|= ((s: string) => AtomPat(String(s)))
+              shrink_utf_8_string(s)
+              >|= ((s: string) => AtomPat(String(s)))
             | Bool(b) => Shrink.bool(b) >|= ((b: bool) => AtomPat(Bool(b)))
             | Nat(n) =>
               if (Bigint.(<)(n, Bigint.of_int(2))) {
@@ -1278,7 +1287,7 @@ and shrink_pat: QCheck.Shrink.t(pat) =
           }
         | LabelPat(l) =>
           shrink_non_empty_string(l) >|= ((l: string) => LabelPat(l))
-        | ExplicitNonlabel => return(ExplicitNonlabel: pat)
+        | ExplicitNonlabel
         | InvalidPat(_)
         | IndicationPat(_)
         | WildPat
@@ -1346,7 +1355,8 @@ and shrink_typ: QCheck.Shrink.t(typ) =
             let* shrunk2 = shrink_typ(t2);
             return(ArrowType(t1, shrunk2));
           }
-        | TypVar(x) => Shrink.string(x) >|= ((x: string) => TypVar(x))
+        | TypVar(x) =>
+          shrink_non_empty_string(x) >|= ((x: string) => TypVar(x))
         | PolyType(tpat, t) =>
           return(t)
           <+> {
@@ -1359,7 +1369,7 @@ and shrink_typ: QCheck.Shrink.t(typ) =
             let* shrunk = shrink_typ(t);
             return(RecType(tpat, shrunk));
           }
-        | ExplicitNonlabel => return(ExplicitNonlabel: typ)
+        | ExplicitNonlabel => Iter.empty
         | ProofOfType(e) =>
           let* shrunk = shrink_exp(e);
           return(ProofOfType(shrunk));

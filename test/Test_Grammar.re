@@ -208,6 +208,73 @@ let sample_tpat = (cls_tpat: TPat.cls): Grammar.UnitGrammar.tpat => {
 let tests = (
   "Grammar",
   [
+    /* A shrinker that yields its own input never stops shrinking. */
+    test_case(
+      "Shrinking ExplicitNonlabel ends",
+      `Quick,
+      () => {
+        let again = ref(false);
+        MenhirParser.AST.shrink_exp(MenhirParser.AST.ExplicitNonlabel, e =>
+          if (Poly.equal(e, MenhirParser.AST.ExplicitNonlabel)) {
+            again := true;
+          }
+        );
+        check(bool, "shrinks to itself", false, again^);
+      },
+    ),
+    /* Statics leaves SynSwitch types behind; Menhir's AST takes them as holes. */
+    test_case(
+      "A SynSwitch type converts to Menhir's AST",
+      `Quick,
+      () => {
+        let _ =
+          Typ.fresh(Unknown(SynSwitch))
+          |> Grammar.map_typ_annotation(_ => false)
+          |> MenhirParser.Conversion.Typ.of_core;
+        ();
+      },
+    ),
+    test_case(
+      "Shrinking a string literal keeps whole characters",
+      `Quick,
+      () => {
+        let shrunk = ref([]);
+        MenhirParser.AST.shrink_exp(Atom(String("a日b")), e =>
+          switch (e) {
+          | Atom(String(s)) => shrunk := [s, ...shrunk^]
+          | _ => ()
+          }
+        );
+        MenhirParser.AST.shrink_pat(AtomPat(String("a日b")), p =>
+          switch (p) {
+          | AtomPat(String(s)) => shrunk := [s, ...shrunk^]
+          | _ => ()
+          }
+        );
+        check(
+          list(string),
+          "shrunk strings that aren't UTF-8",
+          [],
+          List.filter(~f=s => !Stdlib.String.is_valid_utf_8(s), shrunk^),
+        );
+      },
+    ),
+    test_case(
+      "Shrinking a name keeps whole characters",
+      `Quick,
+      () => {
+        let shrunk = ref([]);
+        MenhirParser.AST.shrink_non_empty_string("a日b", s =>
+          shrunk := [s, ...shrunk^]
+        );
+        check(
+          list(string),
+          "shrunk names that aren't UTF-8",
+          [],
+          List.filter(~f=s => !Stdlib.String.is_valid_utf_8(s), shrunk^),
+        );
+      },
+    ),
     test_case(
       "Expression classes are correct",
       `Quick,
