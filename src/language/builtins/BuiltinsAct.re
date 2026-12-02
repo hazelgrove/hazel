@@ -625,7 +625,7 @@ let fns: list(fn) = [
   {
     /* (ticket 927) host(name): the host's global of that name (Array, Map, Proxy, ...), as an action */
     name: "host",
-    arg: string(),
+    arg: Atom(String),
     ret: Named("Act", [q()]),
     imp: _ => None,
     custom_statics: None,
@@ -665,22 +665,22 @@ let fns: list(fn) = [
   {
     /* (ticket 928) js_string(x): JavaScript's String(x); js_number(s): its Number(s) (hex with 0x); to_fixed(x, n): x.toFixed(n) */
     name: "js_string",
-    arg: float(),
-    ret: string(),
+    arg: Atom(Float),
+    ret: Atom(String),
     imp: _ => None,
     custom_statics: None,
   },
   {
     name: "js_number",
-    arg: string(),
-    ret: float(),
+    arg: Atom(String),
+    ret: Atom(Float),
     imp: _ => None,
     custom_statics: None,
   },
   {
     name: "to_fixed",
     arg: Prod([float(), int()]),
-    ret: string(),
+    ret: Atom(String),
     imp: _ => None,
     custom_statics: None,
   },
