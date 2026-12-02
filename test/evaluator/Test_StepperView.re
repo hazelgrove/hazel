@@ -2688,7 +2688,16 @@ module Structure = {
           "a division the instantiation brings in",
           ["Definedness"],
           kinds_at(
-            "theorem t = forall z -> 8 / z == 8 / z proof from 8 / z == 8 / z do rewrite refl end end in t",
+            "theorem t = forall z: Int -> 8 / z > 0 || true proof rewrite or_true end in t",
+            first,
+          ),
+        );
+        check(
+          list(string),
+          "a term with no value the step needs standard",
+          ["Standardness"],
+          kinds_at(
+            "let loop = fun (u : Int) -> loop(u) + 1 in theorem t = 0 * loop(0) == 0 proof from 0 * loop(0) do algebra 0 end end; rewrite refl end in t",
             first,
           ),
         );

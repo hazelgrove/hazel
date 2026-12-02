@@ -164,7 +164,8 @@ let bind_pattern = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) => {
     | Invalid(_)
     | MultiHole(_) => Some([])
     | Parens(dhp)
-    | Projector(_, dhp) => dhpat_var_entry(dhp, ty)
+    | Projector(_, dhp)
+    | Standard(dhp, _) => dhpat_var_entry(dhp, ty)
     | Atom(c) =>
       Typ.equal(ty, Atom(Atom.cls_of_t(c)) |> Typ.temp) ? Some([]) : None
     | Constructor(_) => Some([]) // TODO: make this stricter
@@ -175,18 +176,18 @@ let bind_pattern = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) => {
   List.fold_left(~f=(ctx, entry) => Ctx.extend(ctx, entry), ~init=ctx, l);
 };
 
+/* `t` with the variables `pattern` binds, as binders over standard
+ * values. */
 let add_from_pattern =
     ({ctx, env, _} as t: t, pattern: Pat.t, pat_typ: Typ.t) => {
+  let names = pattern |> Pat.bindings |> Binding.variable_names;
   let ctx =
     bind_pattern(pattern, pat_typ, ctx) |> Option.value(~default=ctx);
   let env =
     List.fold_left(
       ~f=Environment.extend,
       ~init=env,
-      List.map(
-        ~f=v => (v, Exp.fresh(Var(v))),
-        pattern |> Pat.bindings |> Binding.variable_names,
-      ),
+      List.map(~f=v => (v, Exp.fresh(Var(v))), names),
     );
   let bound = pattern |> Pat.bindings |> Binding.variable_names;
   {
@@ -200,6 +201,17 @@ let add_from_pattern =
       ),
   };
 };
+
+/* Whether `x` is a binder over standard values: one bound to itself that
+ * isn't possibly unevaluated. A definition isn't a binder: the
+ * standardness routine judges it by its value. */
+let is_standard = (t: t, x: Var.t): bool =>
+  switch (Environment.lookup(t.env, x)) {
+  | Some({term: Var(y), _}) =>
+    String.equal(x, y) && !List.mem(t.unevaluated, x, ~equal=String.equal)
+  | Some(_)
+  | None => false
+  };
 
 /* `t` with `names` marked as possibly unevaluated (`unevaluated`). */
 let mark_unevaluated = (names: list(Var.t), t: t): t => {
