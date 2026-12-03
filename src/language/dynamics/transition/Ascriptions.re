@@ -25,20 +25,20 @@ open Util.OptUtil.Syntax;
    objects, so only their hashes recognize them. The context here is always
    Ctx.empty, and is_consistent ignores an Unknown's provenance, as the hash
    does, so the answer depends only on the two hashes. */
-let consistent_memo: Hashtbl.t((TypHash.t, TypHash.t), bool) =
-  Hashtbl.create(64);
+let consistent_memo: Stdlib.Hashtbl.t((TypHash.t, TypHash.t), bool) =
+  Stdlib.Hashtbl.create(64);
 let consistent_by_hash = (a: Typ.t, b: Typ.t, compute: unit => bool): bool =>
   switch (TypHash.hash(a), TypHash.hash(b)) {
   | (Some(ha), Some(hb)) =>
     let key = (ha, hb);
-    switch (Hashtbl.find_opt(consistent_memo, key)) {
+    switch (Stdlib.Hashtbl.find_opt(consistent_memo, key)) {
     | Some(r) => r
     | None =>
       let r = compute();
-      if (Hashtbl.length(consistent_memo) > 4096) {
-        Hashtbl.reset(consistent_memo);
+      if (Stdlib.Hashtbl.length(consistent_memo) > 4096) {
+        Stdlib.Hashtbl.reset(consistent_memo);
       };
-      Hashtbl.replace(consistent_memo, key, r);
+      Stdlib.Hashtbl.replace(consistent_memo, key, r);
       r;
     };
   | _ => compute()

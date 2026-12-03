@@ -56,13 +56,13 @@ let of_int = (n: int): t => (
   fin2(n lxor 0x1e3779b9 land mask),
 );
 let of_string = (s: string): t => (
-  Hashtbl.hash(s) land mask,
-  Hashtbl.seeded_hash(7919, s) land mask,
-  Hashtbl.seeded_hash(104729, s) land mask,
+  Stdlib.Hashtbl.hash(s) land mask,
+  Stdlib.Hashtbl.seeded_hash(7919, s) land mask,
+  Stdlib.Hashtbl.seeded_hash(104729, s) land mask,
 );
 let tag = (n: int): t => of_int(n * 1009 + 17);
 let combine = (n: int, parts: list(t)): t =>
-  List.fold_left(mix, tag(n), parts);
+  List.fold(parts, ~init=tag(n), ~f=mix);
 
 /* The WeakMap, made on first use: native builds never evaluate. */
 let table: Lazy.t(Js.Unsafe.any) =
@@ -96,13 +96,13 @@ let rec hash = (ty: TermBase.Typ.t): option(t) =>
 and compute = (ty: TermBase.Typ.t): option(t) => {
   open Util.OptUtil.Syntax;
   let all = (n, tys) => {
-    let+ hs = Util.OptUtil.sequence(List.map(hash, tys));
+    let+ hs = Util.OptUtil.sequence(List.map(tys, ~f=hash));
     combine(n, hs);
   };
   switch (ty.term) {
   | Unknown(_) => Some(tag(1))
-  | Atom(c) => Some(combine(2, [of_int(Hashtbl.hash(c))]))
-  | DrvQuoteTy(s) => Some(combine(3, [of_int(Hashtbl.hash(s))]))
+  | Atom(c) => Some(combine(2, [of_int(Stdlib.Hashtbl.hash(c))]))
+  | DrvQuoteTy(s) => Some(combine(3, [of_int(Stdlib.Hashtbl.hash(s))]))
   | Var(x) => Some(combine(4, [of_string(x)]))
   | List(t) => all(5, [t])
   | Arrow(a, b) => all(6, [a, b])
@@ -110,16 +110,17 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
     let+ entries =
       Util.OptUtil.sequence(
         List.map(
-          (v: ConstructorMap.variant(TermBase.Typ.t)) =>
-            switch (v) {
-            | Variant(c, _, None) => Some(combine(31, [of_string(c)]))
-            | Variant(c, _, Some(t)) =>
-              let+ h = hash(t);
-              combine(32, [of_string(c), h]);
-            | BadEntry(t) =>
-              let+ h = hash(t);
-              combine(33, [h]);
-            },
+          ~f=
+            (v: ConstructorMap.variant(TermBase.Typ.t)) =>
+              switch (v) {
+              | Variant(c, _, None) => Some(combine(31, [of_string(c)]))
+              | Variant(c, _, Some(t)) =>
+                let+ h = hash(t);
+                combine(32, [of_string(c), h]);
+              | BadEntry(t) =>
+                let+ h = hash(t);
+                combine(33, [h]);
+              },
           m,
         ),
       );
