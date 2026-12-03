@@ -1,5 +1,5 @@
 import { defineConfig, Plugin } from "vite";
-import { viteStaticCopy } from "vite-plugin-static-copy";
+import { viteStaticCopy, type Target } from "vite-plugin-static-copy";
 import fs from "fs";
 import path from "path";
 
@@ -11,13 +11,22 @@ function watchExternalPlugin(filePath: string): Plugin {
       server.watcher.add(absPath);
 
       fs.watchFile(absPath, () => {
-        const module = server.moduleGraph.getModuleById(absPath);
-        if (module) server.moduleGraph.invalidateModule(module);
-        server.ws.send({ type: "full-reload", path: "*" });
+        const client = server.environments.client;
+        const module = client.moduleGraph.getModuleById(absPath);
+        if (module) client.moduleGraph.invalidateModule(module);
+        client.hot.send({ type: "full-reload", path: "*" });
       });
     },
   };
 }
+
+// vite-plugin-static-copy 4 always keeps the source's directory structure
+// under `dest`; stripBase flattens it so these are served at /hazel.js etc.
+const buildOutput = (file: string): Target => ({
+  src: `../../../_build/default/src/web/www/${file}`,
+  dest: "",
+  rename: { stripBase: true },
+});
 
 export default defineConfig({
   root: "src/web/www",
@@ -28,12 +37,9 @@ export default defineConfig({
   plugins: [
     viteStaticCopy({
       targets: [
-        { src: "../../../_build/default/src/web/www/worker.js", dest: "" },
-        {
-          src: "../../../_build/default/src/web/www/bundled.js",
-          dest: "",
-        },
-        { src: "../../../_build/default/src/web/www/hazel.js", dest: "" },
+        buildOutput("worker.js"),
+        buildOutput("bundled.js"),
+        buildOutput("hazel.js"),
       ],
     }),
     watchExternalPlugin("./_build/default/src/web/www/worker.js"),

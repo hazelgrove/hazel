@@ -16,8 +16,8 @@
   },
   "devDependencies": {
     "@types/node": "^22.14.0",
-    "esbuild": "^0.25.1",
-    "vite": "^6.4.2",
-    "vite-plugin-static-copy": "^2.3.2"
+    "esbuild": "^0.28.2",
+    "vite": "^8.4.1",
+    "vite-plugin-static-copy": "^4.1.1"
   }
 }
