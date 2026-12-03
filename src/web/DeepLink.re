@@ -65,14 +65,7 @@ let none: request = {
    `livelits-builtins`, `Livelits / Builtins` and `LivelitsBuiltins` are the
    same slide. */
 let loose_name = (s: string): string =>
-  String.to_seq(s)
-  |> Seq.filter_map(c =>
-       switch (Char.lowercase_ascii(c)) {
-       | ('a' .. 'z' | '0' .. '9') as c => Some(c)
-       | _ => None
-       }
-     )
-  |> String.of_seq;
+  s |> String.lowercase |> String.filter(~f=Char.is_alphanum);
 
 /* Past the end of any real line. Moving to a column past the end of a line
    lands at its end, so `select=12-14` selects three whole lines. */
@@ -81,8 +74,8 @@ let line_end = 10_000;
 /* `<line>` or `<line>,<column>`, 1-based. */
 let point = (~default_col: int, s: string): option(Point.t) => {
   let zero_based = n => max(n - 1, 0);
-  let int = s => int_of_string_opt(String.trim(s));
-  switch (String.split_on_char(',', String.trim(s))) {
+  let int = s => Int.of_string_opt(String.strip(s));
+  switch (String.split(String.strip(s), ~on=',')) {
   | [row] =>
     let+ row = int(row);
     Point.{
@@ -103,7 +96,7 @@ let point = (~default_col: int, s: string): option(Point.t) => {
 /* `<point>-<point>`. Without a column, the start is the head of its line and
    the end is the end of its line. */
 let select = (s: string): option(position) =>
-  switch (String.split_on_char('-', s)) {
+  switch (String.split(s, ~on='-')) {
   | [from, to_] =>
     let* from = point(~default_col=1, from);
     let+ to_ = point(~default_col=line_end, to_);
@@ -140,20 +133,20 @@ let parse = (lookup: string => option(string)): request => {
     switch (param("select"), param("caret")) {
     | (Some(s), _) => select(s)
     | (None, Some(c)) =>
-      point(~default_col=1, c) |> Option.map(p => Caret(p))
+      point(~default_col=1, c) |> Option.map(~f=p => Caret(p))
     | (None, None) => None
     };
   let panel =
-    switch (param("panel") |> Option.map(loose_name)) {
+    switch (param("panel") |> Option.map(~f=loose_name)) {
     | None => None
     | Some("none" | "off" | "closed") => Some(Closed)
     | Some(name) =>
-      Sidebar.panel_of_url_name(name) |> Option.map(p => Open(p))
+      Sidebar.panel_of_url_name(name) |> Option.map(~f=p => Open(p))
     };
   {
     place:
       target
-      |> Option.map(target =>
+      |> Option.map(~f=target =>
            {
              target,
              position,
@@ -170,7 +163,10 @@ let current = (): request => parse(JsUtil.QueryParams.get_param);
 
 /* Which of `names` is `slide`, if any. */
 let slide_index = (~slide: string, names: list(string)): option(int) =>
-  List.find_index(name => loose_name(name) == loose_name(slide), names);
+  List.findi(names, ~f=(_, name) =>
+    String.equal(loose_name(name), loose_name(slide))
+  )
+  |> Option.map(~f=fst);
 
 /* The settings with the request's panel over them. */
 let settings =
@@ -207,17 +203,12 @@ let action = (request: request): option(Action.t) => {
 /* A name as it goes into a link: `Livelits / Builtins` becomes
    `livelits-builtins`, which `loose_name` reads back as the same slide. */
 let slug = (s: string): string =>
-  String.to_seq(s)
-  |> Seq.map(c =>
-       switch (Char.lowercase_ascii(c)) {
-       | ('a' .. 'z' | '0' .. '9') as c => c
-       | _ => '-'
-       }
-     )
-  |> String.of_seq
-  |> String.split_on_char('-')
-  |> List.filter(part => part != "")
-  |> String.concat("-");
+  s
+  |> String.lowercase
+  |> String.map(~f=c => Char.is_alphanum(c) ? c : '-')
+  |> String.split(~on='-')
+  |> List.filter(~f=part => !String.is_empty(part))
+  |> String.concat(~sep="-");
 
 /* 1-based, as `point` reads it back. */
 let point_param = (p: Point.t): string =>

@@ -35,7 +35,7 @@ module Model = {
     fun
     | Scratch(m)
     | Documentation(m) =>
-      switch (List.nth_opt(m.scratchpads, m.current)) {
+      switch (List.nth(m.scratchpads, m.current)) {
       | Some(sp) =>
         switch (sp.kind) {
         | Code(_) => true
@@ -62,7 +62,7 @@ module Model = {
      scratchpads inside the unified Scratch/Documentation modes. */
   let extra_main_classes = (model: t): list(string) => {
     let scratchpad_kind_class = (m: ScratchMode.Model.t) => {
-      let current = List.nth(m.scratchpads, m.current);
+      let current = List.nth_exn(m.scratchpads, m.current);
       switch (current.kind) {
       | Code(_) => []
       | Drv(_) => ["Derivations"]
@@ -126,12 +126,15 @@ module StoreMode = {
 module Store = {
   let scratch_defaults = () => {
     let (current, slides) = Lazy.force(Init.startup).scratch;
-    (current, List.map(fst, slides));
+    (current, List.map(~f=fst, slides));
   };
 
   let doc_defaults = () => {
     let (current, slides) = Lazy.force(Init.startup).documentation;
-    (current, List.map(fst, slides) @ Init.documentation_drv_slide_names());
+    (
+      current,
+      List.map(~f=fst, slides) @ Init.documentation_drv_slide_names(),
+    );
   };
 
   let load_scratch = (~settings) => {
@@ -165,7 +168,7 @@ module Store = {
   let linked_slide = (~settings, slide: string): option(ScratchMode.Model.t) => {
     let m = load_documentation(~settings);
     DeepLink.slide_index(~slide, ScratchMode.Model.scratchpad_names(m))
-    |> Option.map(current =>
+    |> Option.map(~f=current =>
          ScratchMode.Persist.hydrate_current(
            ~settings,
            "doc",
@@ -516,21 +519,21 @@ module Selection = {
     switch (model) {
     | Scratch(m) =>
       ScratchMode.Selection.jump_to_tile(~settings, tile, m)
-      |> Option.map(((x, y)) => (Update.Scratch(x), Scratch(y)))
+      |> Option.map(~f=((x, y)) => (Update.Scratch(x), Scratch(y)))
     | Config(m) =>
       ConfigurationMode.Selection.jump_to_tile(tile, m)
-      |> Option.map(((x, y)) =>
+      |> Option.map(~f=((x, y)) =>
            (Update.Configuration(x), Configuration(y))
          )
     | Documentation(m) =>
       ScratchMode.Selection.jump_to_tile(~settings, tile, m)
-      |> Option.map(((x, y)) => (Update.Scratch(x), Scratch(y)))
+      |> Option.map(~f=((x, y)) => (Update.Scratch(x), Scratch(y)))
     | Tutorial(m) =>
       TutorialsMode.Selection.jump_to_tile(~settings, tile, m)
-      |> Option.map(((x, y)) => (Update.Tutorial(x), Tutorial(y)))
+      |> Option.map(~f=((x, y)) => (Update.Tutorial(x), Tutorial(y)))
     | Exercises(m) =>
       ExercisesMode.Selection.jump_to_tile(~settings, tile, m)
-      |> Option.map(((x, y)) => (Update.Exercises(x), Exercises(y)))
+      |> Option.map(~f=((x, y)) => (Update.Exercises(x), Exercises(y)))
     };
 
   let default_selection =
@@ -714,20 +717,21 @@ module View = {
               ),
             ],
             List.map(
-              s =>
-                EditorModeView.option_view(
-                  (
-                    switch (editors) {
-                    | Scratch(_) => "Scratch"
-                    | Documentation(_) => "Documentation"
-                    | Tutorial(_) => "Tutorial"
-                    | Exercises(_) => "Exercises"
-                    | Config(_) => "Configuration"
-                    }
-                  )
-                  == s,
-                  s,
-                ),
+              ~f=
+                s =>
+                  EditorModeView.option_view(
+                    String.equal(
+                      switch (editors) {
+                      | Scratch(_) => "Scratch"
+                      | Documentation(_) => "Documentation"
+                      | Tutorial(_) => "Tutorial"
+                      | Exercises(_) => "Exercises"
+                      | Config(_) => "Configuration"
+                      },
+                      s,
+                    ),
+                    s,
+                  ),
               [
                 "Scratch",
                 "Documentation",

@@ -3,15 +3,15 @@ open Web;
 
 /* Deep links, without a browser: the query is passed in as a lookup. */
 
-let request = testable(DeepLink.pp_request, (==));
+let request = testable(DeepLink.pp_request, Poly.equal);
 let action =
   testable(
     (f, a) => Format.pp_print_string(f, Haz3lcore.Action.show(a)),
-    (==),
+    Poly.equal,
   );
 
 let query = (params: list((string, string)), name) =>
-  List.assoc_opt(name, params);
+  List.Assoc.find(params, name, ~equal=String.equal);
 let parse = params => DeepLink.parse(query(params));
 let pt = (row, col): Util.Point.t => {
   row,
@@ -169,17 +169,32 @@ let parsing = [
     `Quick,
     () => {
       let panel = name => parse([("panel", name)]).panel;
-      check(bool, "probes", true, panel("probes") == Some(Open(Probes)));
-      check(bool, "Probes", true, panel("Probes") == Some(Open(Probes)));
+      check(
+        bool,
+        "probes",
+        true,
+        Poly.equal(panel("probes"), Some(Open(Probes))),
+      );
+      check(
+        bool,
+        "Probes",
+        true,
+        Poly.equal(panel("Probes"), Some(Open(Probes))),
+      );
       check(
         bool,
         "docs",
         true,
-        panel("docs") == Some(Open(LanguageDocumentation)),
+        Poly.equal(panel("docs"), Some(Open(LanguageDocumentation))),
       );
-      check(bool, "none", true, panel("none") == Some(Closed));
-      check(bool, "closed", true, panel("closed") == Some(Closed));
-      check(bool, "junk", true, panel("nonsense") == None);
+      check(bool, "none", true, Poly.equal(panel("none"), Some(Closed)));
+      check(
+        bool,
+        "closed",
+        true,
+        Poly.equal(panel("closed"), Some(Closed)),
+      );
+      check(bool, "junk", true, Poly.equal(panel("nonsense"), None));
     },
   ),
 ];
@@ -200,11 +215,12 @@ let round_trips = {
       `Quick,
       () => {
         List.iter(
-          p =>
-            back({
-              place: None,
-              panel: Some(Open(p)),
-            }),
+          ~f=
+            p =>
+              back({
+                place: None,
+                panel: Some(Open(p)),
+              }),
           SidebarModel.Settings.all_of_panel,
         );
         back({
@@ -320,17 +336,22 @@ let applying = [
         bool,
         "caret",
         true,
-        DeepLink.position_of_span((pt(2, 2), pt(2, 2))) == Caret(pt(2, 2)),
+        Poly.equal(
+          DeepLink.position_of_span((pt(2, 2), pt(2, 2))),
+          Caret(pt(2, 2)),
+        ),
       );
       check(
         bool,
         "select",
         true,
-        DeepLink.position_of_span((pt(2, 2), pt(3, 0)))
-        == Select({
-             from: pt(2, 2),
-             to_: pt(3, 0),
-           }),
+        Poly.equal(
+          DeepLink.position_of_span((pt(2, 2), pt(3, 0))),
+          Select({
+            from: pt(2, 2),
+            to_: pt(3, 0),
+          }),
+        ),
       );
     },
   ),
@@ -348,14 +369,19 @@ let applying = [
           stored,
         ).
           sidebar;
-      check(bool, "none: as stored", true, sidebar(None) == stored.sidebar);
+      check(
+        bool,
+        "none: as stored",
+        true,
+        Poly.equal(sidebar(None), stored.sidebar),
+      );
       check(bool, "closed", false, sidebar(Some(Closed)).show);
       check(bool, "open", true, sidebar(Some(Open(Probes))).show);
       check(
         bool,
         "open: that panel",
         true,
-        sidebar(Some(Open(Probes))).panel == Probes,
+        Poly.equal(sidebar(Some(Open(Probes))).panel, Probes),
       );
     },
   ),
