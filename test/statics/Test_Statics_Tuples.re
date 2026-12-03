@@ -485,42 +485,15 @@ let tests = (
           Exp.(
             asc(
               parens(
-                tuple(
-                  ~ann=
-                    Some(
-                      Marks([
-                        ExpectationMismatch({
-                          ana:
-                            FTemp.Typ.(
-                              parens(
-                                prod([
-                                  tup_label(label("a"), int()),
-                                  tup_label(label("b"), float()),
-                                  string(),
-                                ]),
-                              )
-                            ),
-                          syn:
-                            FTemp.Typ.(
-                              prod([
-                                tup_label(label("a"), int()),
-                                tup_label(label("b"), float()),
-                                tup_label(label("z"), string()),
-                              ])
-                            ),
-                        }),
-                      ]),
-                    ),
-                  [
-                    int(1),
-                    float(1.2),
-                    tup_label(
-                      ~ann=Some(Marks([InvalidLabel("z", ["a", "b"])])),
-                      label("z"),
-                      string("hello"),
-                    ),
-                  ],
-                ),
+                tuple([
+                  int(1),
+                  float(1.2),
+                  tup_label(
+                    ~ann=Some(Marks([InvalidLabel("z", ["a", "b"])])),
+                    label("z"),
+                    string("hello"),
+                  ),
+                ]),
               ),
               Typ.(
                 parens(
@@ -785,39 +758,14 @@ let tests = (
                 )
               ),
               parens(
-                tuple(
-                  ~ann=
-                    Some(
-                      Marks([
-                        ExpectationMismatch({
-                          ana:
-                            FTemp.Typ.(
-                              parens(
-                                prod([
-                                  int(),
-                                  tup_label(label("a"), string()),
-                                ]),
-                              )
-                            ),
-                          syn:
-                            FTemp.Typ.(
-                              prod([
-                                tup_label(label("c"), int()),
-                                tup_label(label("a"), string()),
-                              ])
-                            ),
-                        }),
-                      ]),
-                    ),
-                  [
-                    tup_label(
-                      ~ann=Some(Marks([InvalidLabel("c", ["a"])])),
-                      label("c"),
-                      int(1),
-                    ),
-                    tup_label(label("a"), string("hello")),
-                  ],
-                ),
+                tuple([
+                  tup_label(
+                    ~ann=Some(Marks([InvalidLabel("c", ["a"])])),
+                    label("c"),
+                    int(1),
+                  ),
+                  tup_label(label("a"), string("hello")),
+                ]),
               ),
               bool(true),
             )

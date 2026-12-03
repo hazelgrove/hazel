@@ -165,7 +165,19 @@ let tests = (
           "Indet when unboxing constructor as list",
           let_(
             Pat.list_lit([]),
-            constructor("On", Some(Some(Typ.(list(unknown(SynSwitch)))))), // This type on the constructor can't be right
+            asc(
+              constructor(
+                "On",
+                Some(
+                  Some(
+                    Typ.sum([
+                      Variant("On", ConstructorMap.empty_variant_ann, None),
+                    ]),
+                  ),
+                ),
+              ),
+              Typ.(list(unknown(SynSwitch))),
+            ),
             empty_hole(),
           ),
           elaborate(parse_exp("type g = + On in let [] = On in")),
@@ -174,7 +186,19 @@ let tests = (
           "Indet when unboxing constructor as cons",
           let_(
             Pat.(cons(wild(), list_lit([]))),
-            constructor("B", Some(Some(Typ.(list(unknown(SynSwitch)))))), // This type on the constructor can't be right
+            asc(
+              constructor(
+                "B",
+                Some(
+                  Some(
+                    Typ.sum([
+                      Variant("B", ConstructorMap.empty_variant_ann, None),
+                    ]),
+                  ),
+                ),
+              ),
+              Typ.(list(unknown(SynSwitch))),
+            ),
             empty_hole(),
           ),
           elaborate(parse_exp("let (_:: []) = type y = + B in B in ?")),
@@ -182,7 +206,28 @@ let tests = (
         evaluation_test(
           "Indet when unboxing constructor as bool",
           if_(
-            constructor("B", Some(Some(Typ.bool()))),
+            asc(
+              constructor(
+                "B",
+                Some(
+                  Some(
+                    Typ.(
+                      arrow(
+                        float(),
+                        sum([
+                          Variant(
+                            "B",
+                            ConstructorMap.empty_variant_ann,
+                            Some(float()),
+                          ),
+                        ]),
+                      )
+                    ),
+                  ),
+                ),
+              ),
+              Typ.bool(),
+            ),
             bool(false),
             constructor("A", Some(None)),
           ),
@@ -194,7 +239,19 @@ let tests = (
           "Indet when unboxing constructor as tuple",
           let_(
             Pat.tuple([]),
-            constructor("A", Some(Some(Typ.(prod([]))))),
+            asc(
+              constructor(
+                "A",
+                Some(
+                  Some(
+                    Typ.sum([
+                      Variant("A", ConstructorMap.empty_variant_ann, None),
+                    ]),
+                  ),
+                ),
+              ),
+              Typ.(prod([])),
+            ),
             empty_hole(),
           ),
           elaborate(parse_exp("let () = type x = + A in A in ?")),
@@ -249,13 +306,40 @@ let tests = (
           bin_op(
             String(Concat),
             string(""),
-            constructor("A", Some(Some(Typ.string()))),
+            asc(
+              constructor(
+                "A",
+                Some(
+                  Some(
+                    Typ.sum([
+                      Variant("A", ConstructorMap.empty_variant_ann, None),
+                    ]),
+                  ),
+                ),
+              ),
+              Typ.string(),
+            ),
           ),
           elaborate(parse_exp({|type y = + A in ""++A|})),
         );
         evaluation_test(
           "Indet when unboxing constructor as int",
-          un_op(Int(Minus), constructor("A", Some(Some(Typ.int())))),
+          un_op(
+            Int(Minus),
+            asc(
+              constructor(
+                "A",
+                Some(
+                  Some(
+                    Typ.sum([
+                      Variant("A", ConstructorMap.empty_variant_ann, None),
+                    ]),
+                  ),
+                ),
+              ),
+              Typ.int(),
+            ),
+          ),
           elaborate(parse_exp("type y = + A in -A")),
         );
       },
