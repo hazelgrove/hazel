@@ -26,6 +26,37 @@ let meet_tests = (
         );
       },
     ),
+    /* The empty label (written ``) is a label like any other, not a
+       wildcard */
+    test_case(
+      "An empty label meets only itself",
+      `Quick,
+      () => {
+        let labeled_int = l => prod([tup_label(label(l), int())]);
+        check(
+          option(typ),
+          "`` and a",
+          None,
+          Typ.meet(
+            Builtins.ctx_init(None),
+            labeled_int(""),
+            labeled_int("a"),
+          ),
+        );
+        check(
+          Alcotest.bool,
+          "`` and ``",
+          true,
+          Option.is_some(
+            Typ.meet(
+              Builtins.ctx_init(None),
+              labeled_int(""),
+              labeled_int(""),
+            ),
+          ),
+        );
+      },
+    ),
     test_case(
       "Typ meet on product projection with fully known types",
       `Quick,
@@ -195,7 +226,7 @@ let fast_equal_tests = (
     ),
   ],
 );
-let testable_id = testable(Fmt.using(Id.show, Fmt.string), (==));
+let testable_id = testable(Fmt.using(Id.show, Fmt.string), Id.equal);
 let diff_tests = (
   "Typ.diff",
   [
@@ -205,7 +236,7 @@ let diff_tests = (
         ~count=1000,
         QCheck_Util.arb_typ(~minimal_idents=true, 7),
         typ =>
-        Typ.diff(typ, typ) == []
+        List.is_empty(Typ.diff(typ, typ))
       ),
     ),
     test_case(
@@ -622,22 +653,18 @@ let meet_rec_binder_tests = {
      become the other type's bound variable. Each pair is met both ways. */
   let binder_capture_cases = {
     let ctx =
-      List.fold_left(
-        (ctx, name) => Ctx.extend_alias(ctx, name, Id.invalid, F.Typ.int()),
-        ctx,
-        ["x", "b"],
+      List.fold_left(["x", "b"], ~init=ctx, ~f=(ctx, name) =>
+        Ctx.extend_alias(ctx, name, Id.invalid, F.Typ.int())
       );
     let consistent = (name, ty1, ty2, expected) =>
       test_case(name, `Quick, () =>
-        List.iter(
-          ((ty1, ty2)) =>
-            check(
-              bool,
-              name,
-              expected,
-              Option.is_some(Typ.meet(ctx, ty1, ty2)),
-            ),
-          [(ty1, ty2), (ty2, ty1)],
+        List.iter([(ty1, ty2), (ty2, ty1)], ~f=((ty1, ty2)) =>
+          check(
+            bool,
+            name,
+            expected,
+            Option.is_some(Typ.meet(ctx, ty1, ty2)),
+          )
         )
       );
     let hole_rec = body => F.Typ.rec_(F.TPat.empty_hole(), body);
@@ -700,6 +727,78 @@ let meet_rec_binder_tests = {
       ),
     ]
     @ binder_capture_cases,
+  );
+};
+
+let alias_def =
+  testable(
+    Fmt.using(Typ.show_alias_def, Fmt.string),
+    (a: Typ.alias_def, b: Typ.alias_def) =>
+    switch (a, b) {
+    | (Plain, Plain) => true
+    | (Recursive(a), Recursive(b)) => Typ.fast_equal(a, b)
+    | (Plain | Recursive(_), _) => false
+    }
+  );
+
+let recursive_def_tests = {
+  module F = IdTagged.FreshGrammar;
+  let int_and = ty => F.Typ.prod([F.Typ.int(), ty]);
+  let case = (name, alias, def, expected) =>
+    test_case(name, `Quick, () =>
+      check(alias_def, name, expected, Typ.recursive_def(alias, def))
+    );
+  (
+    "Typ.recursive_def",
+    [
+      case(
+        "a definition not mentioning the alias is plain",
+        "T",
+        int_and(F.Typ.int()),
+        Typ.Plain,
+      ),
+      case(
+        "a definition mentioning the alias is recursive, as written",
+        "T",
+        int_and(F.Typ.var("T")),
+        Typ.Recursive(
+          F.Typ.rec_(F.TPat.var("T"), int_and(F.Typ.var("T"))),
+        ),
+      ),
+      case(
+        "a definition mentioning the alias only through a projection is recursive, as written",
+        "M",
+        F.Typ.prod([
+          F.Typ.tup_label(
+            F.Typ.label("T"),
+            F.Typ.prod_projection(F.Typ.var("M"), F.Typ.label("T")),
+          ),
+        ]),
+        Typ.Recursive(
+          F.Typ.rec_(
+            F.TPat.var("M"),
+            F.Typ.prod([
+              F.Typ.tup_label(
+                F.Typ.label("T"),
+                F.Typ.prod_projection(F.Typ.var("M"), F.Typ.label("T")),
+              ),
+            ]),
+          ),
+        ),
+      ),
+      case(
+        "the alias alone is the non-contractive recursive type",
+        "T",
+        F.Typ.var("T"),
+        Typ.Recursive(F.Typ.rec_(F.TPat.var("T"), F.Typ.var("T"))),
+      ),
+      case(
+        "the alias in parentheses is the non-contractive recursive type",
+        "T",
+        F.Typ.parens(F.Typ.var("T")),
+        Typ.Recursive(F.Typ.rec_(F.TPat.var("T"), F.Typ.var("T"))),
+      ),
+    ],
   );
 };
 
@@ -906,5 +1005,6 @@ let tests = [
   meet_out_of_phase_tests,
   fast_equal_tests,
   diff_tests,
+  recursive_def_tests,
   unroll_tests,
 ];
