@@ -6,6 +6,32 @@ let tests = (
   "Evaluator.Stepper",
   [
     test_case(
+      "Replay a hinted test without losing its hint",
+      `Quick,
+      () => {
+        let program =
+          parse_exp({|let x = 4 in hint "Try again" test x + 1 == 3 end|})
+          |> elaborate;
+        let (_, state) = Evaluator.evaluate(~env=Builtins.env_init, program);
+        switch (EvaluatorState.get_tests(state)) {
+        | [
+            (
+              _,
+              [{status: Fail, hint, replay_predicate: Some(predicate), _}],
+            ),
+          ] =>
+          check(string, "recorded hint", "Try again", hint);
+          check(
+            option(list(dhexp_typ)),
+            "replay shows the failing comparison",
+            Some(List.map(~f=parse_exp, ["4 + 1 == 3", "5 == 3", "false"])),
+            EvaluatorStep.replay_failed_test(predicate),
+          );
+        | _ => fail("Expected one recorded hinted failure")
+        };
+      },
+    ),
+    test_case(
       "Replay a recorded test failure",
       `Quick,
       () => {
