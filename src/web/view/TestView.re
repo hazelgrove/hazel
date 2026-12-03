@@ -58,3 +58,65 @@ let test_summary = (~inject_jump, ~test_results: option(TestResults.t)) => {
     },
   );
 };
+
+let replay_view =
+    (
+      ~globals: Globals.t,
+      ~on_select,
+      ~selection: option((int, option(list(Language.Exp.t)))),
+      labels,
+    ) =>
+  switch (labels) {
+  | [] => []
+  | _ =>
+    let option_view = (value, label, selected) =>
+      option(
+        ~attrs=
+          [Attr.value(value)]
+          @ (selected ? [Attr.create("selected", "selected")] : []),
+        [text(label)],
+      );
+    let picker =
+      select(
+        ~attrs=[
+          Attr.create("aria-label", "Inspect a failed test"),
+          Attr.on_change((_, value) => on_select(int_of_string_opt(value))),
+        ],
+        [
+          option_view("", "Inspect a failed test", Option.is_none(selection)),
+          ...List.mapi(
+               ~f=
+                 (index, label) =>
+                   option_view(
+                     string_of_int(index),
+                     label,
+                     Option.exists(
+                       ~f=((selected, _)) => selected == index,
+                       selection,
+                     ),
+                   ),
+               labels,
+             ),
+        ],
+      );
+    let result =
+      switch (selection) {
+      | None => []
+      | Some((_, trace)) =>
+        switch (Option.bind(trace, ~f=List.last)) {
+        | None => [text("A replay is unavailable for this test run.")]
+        | Some(exp) => [
+            exp
+            |> Haz3lcore.ExpToSegment.(
+                 exp_to_segment(
+                   ~settings=
+                     Settings.of_core(~inline=false, globals.settings.core),
+                 )
+               )
+            |> Haz3lcore.PrettySegment.prettify
+            |> CodeViewable.view_segment(~globals),
+          ]
+        }
+      };
+    [div(~attrs=[Attr.class_("test-replay")], [picker, ...result])];
+  };
