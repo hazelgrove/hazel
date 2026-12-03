@@ -14,6 +14,7 @@ let view:
     ~editor: CodeWithStatics.Model.t,
     ~problem_editors:
       list((option(string), list(CodeWithStatics.Model.t))),
+    ~failed_tests: list(EvalResult.Model.failed_test),
     ~signal: Editors.View.signal => Ui_effect.t(unit),
     ~tutorial_reference: option(TutorialReferencePanel.context)
   ) =>

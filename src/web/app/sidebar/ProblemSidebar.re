@@ -272,6 +272,7 @@ let view =
       ~globals: Globals.t,
       ~cursor: Cursor.cursor(Editors.Update.t),
       ~collection: Haz3lcore.ProblemCollection.problem_collection,
+      ~failed_tests: list(EvalResult.Model.failed_test),
     )
     : Node.t => {
   let cursor_id =
@@ -446,14 +447,60 @@ let view =
         gs,
       )
     };
+  let failed_test_section =
+    List.is_empty(failed_tests)
+      ? []
+      : [
+        div(
+          ~attrs=[clss(["problem-section"])],
+          [
+            div(
+              ~attrs=[clss(["problem-section-header"])],
+              [
+                text(
+                  sprintf("Failed tests (%d)", List.length(failed_tests)),
+                ),
+              ],
+            ),
+            ...List.map(
+                 ~f=
+                   (test: EvalResult.Model.failed_test) => {
+                     let count = List.length(test.runs);
+                     button(
+                       ~attrs=[
+                         clss(["problem-row"]),
+                         Attr.type_("button"),
+                         Attr.on_click(jump_to(~globals, test.id)),
+                       ],
+                       [
+                         text(
+                           sprintf(
+                             "Test %d · %d failed %s",
+                             test.number,
+                             count,
+                             count == 1 ? "run" : "runs",
+                           ),
+                         ),
+                       ],
+                     );
+                   },
+                 failed_tests,
+               ),
+          ],
+        ),
+      ];
   div(
     ~attrs=[clss(["problems-panel"])],
-    if (!has_any_problems) {
+    if (!has_any_problems && List.is_empty(failed_tests)) {
       [
         div(~attrs=[clss(["no-problems-message"])], [text("No problems")]),
       ];
+    } else if (has_any_problems) {
+      [legend_view(collection.counts), toggle_view]
+      @ group_sections
+      @ failed_test_section;
     } else {
-      [legend_view(collection.counts), toggle_view] @ group_sections;
+      failed_test_section;
     },
   );
 };

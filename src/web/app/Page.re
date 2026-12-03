@@ -126,6 +126,25 @@ module Update = {
     };
   };
 
+  let get_failed_tests = (editors: Editors.Model.t) => {
+    let cell: option(CellEditor.Model.t) =
+      switch (editors) {
+      | Scratch(m)
+      | Documentation(m) =>
+        switch (List.nth_exn(m.scratchpads, m.current).kind) {
+        | Code({editor, _}) => Some(editor)
+        | Drv(_) => None
+        }
+      | Config(m) => Some(List.nth_exn(m.configs, m.current) |> snd)
+      | Tutorial(m) =>
+        Some(TutorialsMode.Model.get_current(m).cells.user_impl)
+      | Exercises(_) => None
+      };
+    Option.value_map(cell, ~default=[], ~f=cell =>
+      EvalResult.Model.failed_tests(cell.result)
+    );
+  };
+
   [@deriving (show({with_path: false}), sexp, yojson)]
   type benchmark_action =
     | Start
@@ -933,6 +952,9 @@ module View = {
         ~selection=model.selection,
         ~editor=Update.get_editor(model),
         ~problem_editors=Update.get_problem_editors(model),
+        ~failed_tests=
+          globals.settings.core.dynamics
+            ? Update.get_failed_tests(editors) : [],
         ~signal=
           fun
           | MakeActive(s: Selection.t) => inject(MakeActive(s)),

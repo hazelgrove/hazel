@@ -120,7 +120,11 @@ let coverage_tab: option(Node.t) =
   );
 
 let problems_tab_icon =
-    (counts: list((SidebarModel.Settings.problem_category, int))): Node.t => {
+    (
+      ~failed_test_count,
+      counts: list((SidebarModel.Settings.problem_category, int)),
+    )
+    : Node.t => {
   open SidebarModel.Settings;
   let digit_cls = n =>
     n >= 100 ? "digits-3" : n >= 10 ? "digits-2" : "digits-1";
@@ -157,6 +161,15 @@ let problems_tab_icon =
         string_of_int(n),
         string_of_int(n) ++ " " ++ plural,
       );
+    | None when failed_test_count > 0 => (
+        "has-errors " ++ digit_cls(failed_test_count),
+        string_of_int(failed_test_count),
+        Printf.sprintf(
+          "%d failed %s",
+          failed_test_count,
+          failed_test_count == 1 ? "test" : "tests",
+        ),
+      )
     | None => ("no-errors", {|✓|}, "No errors")
     };
   div(
@@ -172,12 +185,13 @@ let problems_tab =
     (
       ~globals: Globals.t,
       ~counts: list((SidebarModel.Settings.problem_category, int)),
+      ~failed_test_count,
     )
     : Node.t =>
   tab_of(
     ~panel=Problems,
     ~cls=["problems-button"],
-    ~icon=problems_tab_icon(counts),
+    ~icon=problems_tab_icon(~failed_test_count, counts),
     ~tooltip="Switch to Problems Panel",
     ~globals,
   );
@@ -195,6 +209,7 @@ let persistent_view =
     (
       ~globals: Globals.t,
       ~counts: list((SidebarModel.Settings.problem_category, int)),
+      ~failed_test_count,
       ~tutorial_reference: option(TutorialReferencePanel.context),
     ) =>
   div(
@@ -210,7 +225,7 @@ let persistent_view =
           explain_this_tab(~globals),
           assistant_tab(~globals),
           probes_tab(~globals),
-          problems_tab(~globals, ~counts),
+          problems_tab(~globals, ~counts, ~failed_test_count),
           settings_tab(~globals),
         ]
         @ (
@@ -326,6 +341,7 @@ let view =
       ~editor: CodeWithStatics.Model.t,
       ~problem_editors:
          list((option(string), list(CodeWithStatics.Model.t))),
+      ~failed_tests: list(EvalResult.Model.failed_test),
       ~signal,
       ~tutorial_reference: option(TutorialReferencePanel.context),
     ) => {
@@ -401,6 +417,7 @@ let view =
                 ~globals,
                 ~cursor,
                 ~collection=problem_collection,
+                ~failed_tests,
               )
             | TaskReference =>
               switch (tutorial_reference) {
@@ -424,6 +441,14 @@ let view =
       };
   div(
     ~attrs=[Attr.id("sidebars")],
-    [sub, persistent_view(~globals, ~counts, ~tutorial_reference)],
+    [
+      sub,
+      persistent_view(
+        ~globals,
+        ~counts,
+        ~failed_test_count=List.length(failed_tests),
+        ~tutorial_reference,
+      ),
+    ],
   );
 };

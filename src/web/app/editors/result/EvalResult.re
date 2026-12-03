@@ -101,6 +101,36 @@ module Model = {
     |> Calc.get_saved(None)
     |> Option.map(~f=(d: Dynamics.t) => d.test_results);
 
+  type failed_test = {
+    id: Id.t,
+    number: int,
+    runs: list((int, TestMap.instance_report)),
+  };
+
+  let failed_tests = (model: t): list(failed_test) =>
+    switch (Calc.get_value(model.result)) {
+    | ProgramResult.ResultOk({state, _}) =>
+      EvaluatorState.get_tests(state)
+      |> List.mapi(~f=(index, (id, reports)) => {
+           let runs =
+             reports
+             |> List.mapi(~f=(index, report) => (index + 1, report))
+             |> List.filter(~f=((_, report: TestMap.instance_report)) =>
+                  report.status == Fail
+                );
+           List.is_empty(runs)
+             ? None
+             : Some({
+                 id,
+                 number: index + 1,
+                 runs,
+               });
+         })
+      |> List.filter_map(~f=Fun.id)
+    | ProgramResult.ResultPending(_)
+    | ProgramResult.ResultFail(_) => []
+    };
+
   let replayable_tests = (model: t) =>
     switch (Calc.get_value(model.result)) {
     | ProgramResult.ResultOk({state, _}) =>
