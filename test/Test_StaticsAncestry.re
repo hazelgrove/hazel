@@ -282,7 +282,7 @@ let consumers = ((name, root, src), ()) => {
     ),
   );
   let pending = (st: CachedStatics.t) =>
-    EvalWorklist.pending_ids(st.info_map)
+    EvalWorklist.pending_ids_uncached(st.info_map)
     |> List.filter(id => List.mem(id, own_ids(st.term)))
     |> List.map(Id.str8)
     |> List.sort(compare);
