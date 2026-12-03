@@ -250,6 +250,57 @@ let lookup_ctr = (ctx: t, name: string): option(var_entry) =>
     go(ctx.entries);
   };
 
+/* Physical identity of entry lists, for memo tables keyed by list cells. */
+module PhysEntries =
+  Stdlib.Hashtbl.Make({
+    type t = list(entry);
+    let equal = phys_equal;
+    /* By the head entry's binding site: cheap, and it never looks into
+       types or livelit definitions. */
+    let hash: t => int =
+      fun
+      | [] => 0
+      | [
+          VarEntry({id, _}) | ConstructorEntry({id, _}) | TVarEntry({id, _}),
+          ..._,
+        ] =>
+        Stdlib.Hashtbl.hash(id)
+      | [LivelitEntry({name, _}), ..._] => Stdlib.Hashtbl.hash(name);
+  });
+
+/* [retail(~from, ~onto)] maps a ctx whose entries end in the list FROM
+   (physically: a ctx some analysis consed onto it) to the same ctx with
+   that tail swapped for ONTO, and anything else to None. It is for
+   repairing every ctx of an analyzed subtree at once, so the rebuilt
+   prefixes are memoized and shared: mapping them all costs the number of
+   distinct prefix cells, not the sum of their lengths. */
+let retail = (~from: list(entry), ~onto: list(entry)): (t => option(t)) => {
+  let memo = PhysEntries.create(64);
+  let rec go = (entries: list(entry)): option(list(entry)) =>
+    if (phys_equal(entries, from)) {
+      Some(onto);
+    } else {
+      switch (PhysEntries.find_opt(memo, entries)) {
+      | Some(r) => r
+      | None =>
+        let r =
+          switch (entries) {
+          | [] => None
+          | [e, ...rest] => Option.map(go(rest), ~f=rest => [e, ...rest])
+          };
+        PhysEntries.add(memo, entries, r);
+        r;
+      };
+    };
+  ctx =>
+    Option.map(go(ctx.entries), ~f=entries =>
+      {
+        ...ctx,
+        entries,
+      }
+    );
+};
+
 let is_alias = (ctx: t, name: string): bool =>
   switch (lookup_tvar(ctx, name)) {
   | Some(Singleton(_)) => true
