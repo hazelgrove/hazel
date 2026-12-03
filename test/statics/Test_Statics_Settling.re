@@ -446,6 +446,11 @@ let tests = (
       "A module member's shorthand that fits its signature is unmarked",
       "module M : { let f : Int -> Int } = { let f(x) = x + 1 } in M.f(1)",
     ),
+    one_mark_anywhere(
+      "A label where none is expected in a tuple pattern is marked once",
+      "let f : (Int, Int) -> Int = fun (a=x, y) -> x in f",
+      "Unexpected label a; no labels were expected",
+    ),
     types_of(
       "A function's syn type keeps its body's error",
       "let f : Int -> Bool = fun x -> x + 1 in f",
