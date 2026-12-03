@@ -1366,10 +1366,8 @@ let rec meet =
   | (Atom(_), _) => None
   | (DrvQuoteTy(d1), DrvQuoteTy(d2)) when DrvSort.equal(d1, d2) => Some(ty1)
   | (DrvQuoteTy(_), _) => None
-  | (Label(_), Label("")) => Some(ty1)
-  | (Label(""), Label(_)) => Some(ty2)
   | (Label(name1), Label(name2))
-      when LabeledTuple.match_labels(name1, name2) =>
+      when LabeledTuple.equal_label(name1, name2) =>
     Some(ty1)
   | (Label(_), _) => None
   | (Arrow(ty1, ty2), Arrow(ty1', ty2')) =>

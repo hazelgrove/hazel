@@ -442,10 +442,19 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
    `MultiHole([TPat(a), TPat(b), …])` (see the `Bin` case of
    `tpat_term`) and is lifted to `Tuple([a, b, …])`, keeping an outer
    `Parens` wrapper if present. Any other tpat is returned unchanged. */
+/* A tpat `MultiHole` is a comma list only if its root tile is a comma:
+   a concave grout (`a ⧖ b`, or juxtaposed `a b` in the editor) gives a
+   `MultiHole` of the same shape, which must stay a hole. */
+let is_comma_tpat_list = (tp: TPat.t): bool =>
+  switch (TermData.root_piece(IdTagged.rep_id(tp), term_data^)) {
+  | Some(p) => Piece.is_comma(p)
+  | None => false
+  };
+
 let binder_of_tpat = (tpat: TPat.t): TPat.t => {
   let extract_multihole = (tp: TPat.t): option(list(TPat.t)) =>
     switch (IdTagged.term_of(tp)) {
-    | MultiHole(els) =>
+    | MultiHole(els) when is_comma_tpat_list(tp) =>
       let extracted =
         List.filter_map(
           ~f=
@@ -517,6 +526,7 @@ let is_hole_label = (t: string) =>
   String.equal(t, " ")
   || Token.is_explicit_hole(t)
   || Token.is_implicit_hole_marker(t)
+  || Token.is_concave_hole_marker(t)
   || Token.is_llm_hole(t);
 
 /* A construct whose root tiles are all exp-only forms (if/then/else,
@@ -1736,7 +1746,7 @@ and tpat_term: unsorted => TPat.term = {
   let hole = unsorted => TPat.hole(kids_of_unsorted(unsorted));
   let params_of_tpat = (tp: TPat.t): option(list(TPat.t)) =>
     switch (tp.term) {
-    | MultiHole(things) =>
+    | MultiHole(things) when is_comma_tpat_list(tp) =>
       things |> List.map(~f=Any.is_tpat) |> OptUtil.sequence
     | _ => Some([tp])
     };
