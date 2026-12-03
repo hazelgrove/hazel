@@ -26,6 +26,37 @@ let meet_tests = (
         );
       },
     ),
+    /* The empty label (written ``) is a label like any other, not a
+       wildcard */
+    test_case(
+      "An empty label meets only itself",
+      `Quick,
+      () => {
+        let labeled_int = l => prod([tup_label(label(l), int())]);
+        check(
+          option(typ),
+          "`` and a",
+          None,
+          Typ.meet(
+            Builtins.ctx_init(None),
+            labeled_int(""),
+            labeled_int("a"),
+          ),
+        );
+        check(
+          Alcotest.bool,
+          "`` and ``",
+          true,
+          Option.is_some(
+            Typ.meet(
+              Builtins.ctx_init(None),
+              labeled_int(""),
+              labeled_int(""),
+            ),
+          ),
+        );
+      },
+    ),
     test_case(
       "Typ meet on product projection with fully known types",
       `Quick,
