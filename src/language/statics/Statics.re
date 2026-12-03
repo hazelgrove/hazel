@@ -1817,18 +1817,20 @@ and uexp_to_info_map =
           );
         }
       | _ =>
-        let ctor_ty = fixed_typ(ctx, ana, syn_res) |> Typ.normalize(ctx);
-        let elab_term = Constructor(ctr, Some(Some(ctor_ty))) |> rewrap;
-        /* Manually emit ExpectationMismatch based on the clean syn_res
-           (not ctor_ty), since ctor_ty has already been reconciled with ana
-           and would otherwise silently meet. */
-        let marks_res =
-          switch (expectation_mismatch_mark(ctx, ana, syn_res)) {
-          | None => marks_res
-          | Some(m) => marks_res @ [m]
-          };
+        /* The constructor's type, refined by ana where the two agree.
+           Where they do not, it keeps its own type, so that add marks the
+           mismatch and settles on ana with an ascription, as for any other
+           term. */
+        let ctor_ty =
+          (
+            switch (expectation_mismatch_mark(ctx, ana, syn_res)) {
+            | None => fixed_typ(ctx, ana, syn_res)
+            | Some(_) => syn_res
+            }
+          )
+          |> Typ.normalize(ctx);
         add(
-          ~elab_term,
+          ~elab_term=Constructor(ctr, Some(Some(ctor_ty))) |> rewrap,
           ~elab_syn_ty=ctor_ty,
           ~syn_ty=syn_res,
           ~marks=marks_res,

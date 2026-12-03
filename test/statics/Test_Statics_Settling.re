@@ -142,6 +142,38 @@ let ascribes_var = (name, program, var) =>
     },
   );
 
+/* The constructor `ctr`'s elaboration in `program` is ascribed with what it
+   was expected to be. */
+let ascribes_constructor = (name, program, ctr) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let (_, elab) =
+        Statics.mk(
+          CoreSettings.on,
+          Builtins.ctx_init(Some(Int)),
+          parse_exp(program),
+        );
+      let ascribed = ref(false);
+      let _ =
+        Exp.map_term(
+          ~f_exp=
+            (cont, e) => {
+              switch (e.term) {
+              | Asc({term: Constructor(c, _), _}, _)
+                  when String.equal(c, ctr) =>
+                ascribed := true
+              | _ => ()
+              };
+              cont(e);
+            },
+          elab,
+        );
+      check(bool, "ascribed", true, ascribed^);
+    },
+  );
+
 let programs = [
   "let f : Int -> Bool = fun x -> x + 1 in f(1)",
   {|let r : Int = if true then 1 else "s" in r|},
@@ -152,6 +184,7 @@ let programs = [
   {|[1, "s", 3]|},
   "let p : (a=Int, b=Int) = (a=1, b=2, c=3) in p",
   "let x : (Int, Int) = (a=1, 2) in x",
+  "type T = A + B in let x : Int = A in x",
   {|let p : (a=Int, b=Int) = (a=1, b="s", c=3) in p|},
   "let p : (a=Int, b=Int) = (a=1, c=3) in p",
   "let x : String = 4 in x",
@@ -353,6 +386,11 @@ let tests = (
           ])
         ),
       ~elab_syn=T.int(),
+    ),
+    ascribes_constructor(
+      "A constructor that does not fit is ascribed where it is marked",
+      "type T = A + B in let x : Int = A in x",
+      "A",
     ),
     ascribes_var(
       "A module used where a value is expected keeps its ascription",
