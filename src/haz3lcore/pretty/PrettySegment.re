@@ -72,19 +72,16 @@ let indent_unit: int = 2;
 type delimited_breaks = {
   edge: doc,
   soft_semis: bool,
-  content: doc => doc,
 };
 let delimited_breaks = (t: Tile.t, body: Segment.t): delimited_breaks =>
   switch (t.form) {
   | Compound(ModBody) when List.exists(~f=Piece.is_semi, body) => {
       edge: HardBreak,
       soft_semis: false,
-      content: d => Group(d),
     }
   | _ => {
       edge: SoftBreak,
       soft_semis: true,
-      content: d => d,
     }
   };
 
@@ -646,7 +643,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
       switch (Tile.contained_children(dt)) {
       | [(_, inner_child, _)] =>
         /* Group so the hanging content goes flat when it fits */
-        let {edge, soft_semis, content} = delimited_breaks(dt, inner_child);
+        let {edge, soft_semis} = delimited_breaks(dt, inner_child);
         let inner =
           child_doc(
             {
@@ -659,7 +656,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
           Group(
             cats([
               piece_doc(open_s),
-              Nest(indent_unit, cats([edge, content(inner)])),
+              Nest(indent_unit, cats([edge, inner])),
               edge,
               piece_doc(close_s),
               suffix,
@@ -860,7 +857,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
   | Form.Compound(Parens | Ap | ListLit | ModBody) =>
     switch (triples) {
     | [(_, content_child, _)] =>
-      let {edge, soft_semis, content} = delimited_breaks(t, content_child);
+      let {edge, soft_semis} = delimited_breaks(t, content_child);
       let inner =
         child_doc(
           {
@@ -876,7 +873,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
           Group(
             cats([
               shard(0),
-              Nest(indent_unit, cats([edge, content(inner)])),
+              Nest(indent_unit, cats([edge, inner])),
               edge,
               shard(last_shard_idx),
             ]),
