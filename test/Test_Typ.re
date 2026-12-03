@@ -344,21 +344,19 @@ let unshadow_tests = {
         )
       ),
       test_case(
-        "Typ.rename_var renames up to a binder of the same name",
+        "Typ.resolve_vars names the latest binding and renames a shadowing binder",
         `Quick,
-        () => {
-          let poly_t = poly("T", t => t);
-          check(
-            typ,
-            "(T, U, poly T -> T)",
-            Prod([var("T#1"), var("U"), poly_t]) |> Typ.temp,
-            Typ.rename_var(
-              "T",
-              "T#1",
-              Prod([var("T"), var("U"), poly_t]) |> Typ.temp,
-            ),
-          );
-        },
+        () =>
+        check(
+          typ,
+          "T#1 -> poly T#2 -> T#2",
+          arrow(var("T#1"), poly("T#2", t => t)),
+          Typ.resolve_vars(
+            Ctx.extend_tvar(Ctx.empty, abstract("T"))
+            |> Ctx.extend_tvar(_, abstract("T#1")),
+            arrow(var("T"), poly("T", t => t)),
+          ),
+        )
       ),
       test_case("a renamed name is shown as written", `Quick, () =>
         check(

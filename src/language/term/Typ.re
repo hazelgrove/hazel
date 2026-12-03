@@ -465,36 +465,6 @@ let non_contractive = (ty: t): option(TPat.t) => {
   go([], ty);
 };
 
-/* `ty` with the type variable `x` renamed to `x'` where it refers to the
-   binding being renamed: not under a binder of `x`, nor in the signature
-   items after one. A module path's root is a type variable too. */
-let rec rename_var = (x: string, x': string, ty: t): t =>
-  map_term(
-    ~f_typ=
-      (continue, ty) => {
-        let (term, rewrap) = unwrap(ty);
-        switch (term) {
-        | Var(y) when String.equal(x, y) => Var(x') |> rewrap
-        | Rec(tp, _)
-        | Poly(tp, _) when TPat.binds(x, tp) => ty
-        | Sig(items) => Sig(rename_var_in_sig(x, x', items)) |> rewrap
-        | _ => continue(ty)
-        };
-      },
-    ty,
-  )
-and rename_var_in_sig =
-    (x: string, x': string, items: list(TermBase.Sig.t))
-    : list(TermBase.Sig.t) =>
-  switch (items) {
-  | [] => []
-  | [{term: SigType(tp, _), _}, ..._] when TPat.binds(x, tp) => items
-  | [item, ...items] => [
-      TermBase.Sig.map_term(~f_typ=(_, ty) => rename_var(x, x', ty), item),
-      ...rename_var_in_sig(x, x', items),
-    ]
-  };
-
 /* Whether `name` is bound in ctx. Written types enter statics through
    `unbound_to_unknown`, so every type name in ctx is bound there, and
    binding a name that is not bound cannot capture anything. */
@@ -535,6 +505,101 @@ let surface_name = (x: string): string =>
   switch (String.lsplit2(x, ~on='#')) {
   | Some((written, _)) => written
   | None => x
+  };
+
+/* The type variable that `x`, written where ctx is in scope, refers to:
+   the latest one bound under that written name. A renamed name refers to
+   itself. None when nothing in ctx is bound under `x`. */
+let lookup_written = (ctx: Ctx.t, x: string): option(string) =>
+  List.find_map(
+    ctx.entries,
+    ~f=
+      fun
+      | Ctx.TVarEntry({name, _})
+          when
+            String.equal(name, x)
+            || !String.contains(x, '#')
+            && String.equal(surface_name(name), x) =>
+        Some(name)
+      | _ => None,
+  );
+
+/* ty, written where ctx is in scope, with each type variable named as the
+   binding it refers to. A binder inside ty whose name is bound is renamed
+   by `unshadow`, as statics binds it; a signature's type members keep
+   their names, which are its labels. A name ctx does not bind is left as
+   written. The expression of a ProofOf type is resolved when statics
+   checks it. */
+let rec resolve_vars = (ctx: Ctx.t, ty: t): t =>
+  map_term(
+    ~f_typ=
+      (continue, ty) => {
+        let (term, rewrap) = unwrap(ty);
+        let bind = (tp: TPat.t) =>
+          switch (TPat.tyvar_of_utpat(tp)) {
+          | None => (ctx, tp)
+          | Some(x) =>
+            let name = unshadow(ctx, x) |> Option.value(~default=x);
+            (
+              Ctx.extend_tvar(
+                ctx,
+                {
+                  name,
+                  id: TPat.rep_id(tp),
+                  kind: Abstract,
+                },
+              ),
+              TPat.rename(name, tp),
+            );
+          };
+        switch (term) {
+        | Var(x) =>
+          switch (lookup_written(ctx, x)) {
+          | Some(name) => Var(name) |> rewrap
+          | None => ty
+          }
+        | Poly(tp, body) =>
+          let (ctx, tp) = bind(tp);
+          Poly(tp, resolve_vars(ctx, body)) |> rewrap;
+        | Rec(tp, body) =>
+          let (ctx, tp) = bind(tp);
+          Rec(tp, resolve_vars(ctx, body)) |> rewrap;
+        | Sig(items) => Sig(resolve_vars_in_sig(ctx, items)) |> rewrap
+        | ProofOf(_) => ty
+        | _ => continue(ty)
+        };
+      },
+    ty,
+  )
+and resolve_vars_in_sig =
+    (ctx: Ctx.t, items: list(TermBase.Sig.t)): list(TermBase.Sig.t) =>
+  switch (items) {
+  | [] => []
+  | [item, ...items] =>
+    let ctx =
+      switch (item.term) {
+      | SigType(tp, _) =>
+        switch (TPat.tyvar_of_utpat(tp)) {
+        | Some(name) =>
+          Ctx.extend_tvar(
+            ctx,
+            {
+              name,
+              id: TPat.rep_id(tp),
+              kind: Abstract,
+            },
+          )
+        | None => ctx
+        }
+      | SigLet(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) => ctx
+      };
+    [
+      TermBase.Sig.map_term(~f_typ=(_, ty) => resolve_vars(ctx, ty), item),
+      ...resolve_vars_in_sig(ctx, items),
+    ];
   };
 
 /* Each occurrence of a type variable in a type, with the occurrence's id. */

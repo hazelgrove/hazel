@@ -11,15 +11,6 @@ include StaticsBase;
 let add_info = Map.add_info;
 let add_missing_info = Map.add_missing_info;
 
-/* Whether a name a `let` is defined as names a module in ctx, so that the
-   `let` also binds its type paths. */
-let is_module = (ctx: Ctx.t, name: string): bool =>
-  switch (Ctx.lookup_tvar(ctx, name)) {
-  | Some(Singleton(_)) => true
-  | Some(Abstract)
-  | None => false
-  };
-
 let rec any_to_info_map =
         (
           ~ctx: Ctx.t,
@@ -461,7 +452,7 @@ and uexp_to_info_map =
       let typ_refs =
         ModuleHelpers.collect_module_refs_in_typ(ctx, Typ.rep_id(t2), t2);
       add(
-        ~elab_term=Asc(e_elab, Typ.normalize(ctx, t2)) |> rewrap,
+        ~elab_term=Asc(e_elab, Typ.normalize(ctx, t.user_term)) |> rewrap,
         ~elab_syn_ty=t_ty,
         ~marks=[],
         ~co_ctx=CoCtx.union([e.co_ctx, typ_refs]),
@@ -1795,8 +1786,9 @@ and uexp_to_info_map =
     | TypAp(fn, utyp) =>
       let typfn_ana = Poly(EmptyHole |> TPat.fresh, syn) |> Typ.temp;
       let (fn, fn_elab, m) = go(~ana=typfn_ana, fn, m);
-      let (_, m) =
+      let (utyp_info, m) =
         utyp_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utyp, m);
+      let utyp = utyp_info.user_term;
       let elab_term = TypAp(fn_elab, Typ.normalize(ctx, utyp)) |> rewrap;
       let (option_name, ty_body) = MatchedTyp.poly_pair_tolerant(ctx, fn.ty);
       switch (option_name) {
@@ -1994,22 +1986,13 @@ and uexp_to_info_map =
       let m =
         utpat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utpat, m)
         |> snd;
-      let (utpat, body, mode_body, ctx_body) =
+      let (utpat, mode_body, ctx_body) =
         switch (TPat.tyvar_of_utpat(utpat)) {
         | Some(name) when !Ctx.is_base_typ(name) =>
-          let (name, utpat, body) =
+          let (name, utpat) =
             switch (Typ.unshadow(ctx, name)) {
-            | None => (name, utpat, body)
-            | Some(name') => (
-                name',
-                TPat.rename(name', utpat),
-                Exp.rename_tvar(
-                  ~is_module=is_module(ctx),
-                  name,
-                  name',
-                  body,
-                ),
-              )
+            | None => (name, utpat)
+            | Some(name') => (name', TPat.rename(name', utpat))
             };
           let mode_body = {
             switch (name_expected_opt) {
@@ -2027,9 +2010,9 @@ and uexp_to_info_map =
                 kind: Abstract,
               },
             );
-          (utpat, body, mode_body, ctx_body);
+          (utpat, mode_body, ctx_body);
         | Some(_)
-        | None => (utpat, body, item, ctx)
+        | None => (utpat, item, ctx)
         };
       let (body, body_elab, m) = go(~ctx=ctx_body, ~ana=mode_body, body, m);
       add(
@@ -2595,25 +2578,28 @@ and uexp_to_info_map =
     | TyAlias(typat, utyp, body) =>
       switch (typat.term) {
       | Var(written) when !Ctx.is_base_typ(written) =>
-        let (name, bound, utyp, body) =
+        let (name, bound) =
           switch (Typ.unshadow(ctx, written)) {
-          | None => (written, typat, utyp, body)
-          | Some(name) => (
-              name,
-              TPat.rename(name, typat),
-              Typ.rename_var(written, name, utyp),
-              Exp.rename_tvar(
-                ~is_module=is_module(ctx),
-                written,
-                name,
-                body,
-              ),
-            )
+          | None => (written, typat)
+          | Some(name) => (name, TPat.rename(name, typat))
           };
+        /* The definition may refer to the alias itself. */
+        let def_written =
+          Typ.resolve_vars(
+            Ctx.extend_tvar(
+              ctx,
+              {
+                name,
+                id: TPat.rep_id(bound),
+                kind: Abstract,
+              },
+            ),
+            utyp,
+          );
         /* Desugar Sig types so that type aliases like `type T = {let x : Int}`
            store Prod([TupLabel(...)]) rather than Sig([...]) in the context.
            This ensures meet/join can unify them with module expression types. */
-        let utyp_desugared = Typ.desugar_sig(ctx, utyp);
+        let utyp_desugared = Typ.desugar_sig(ctx, def_written);
         let def = Typ.recursive_def(bound, utyp_desugared);
         let m =
           utpat_to_info_map(
@@ -3773,7 +3759,26 @@ and upat_to_info_map =
     };
   };
 }
+/* Info for a type written where ctx is in scope. Its names are first
+   resolved to the bindings they refer to (Typ.resolve_vars), so the info
+   and every type statics takes from it name bindings, not text. */
 and utyp_to_info_map =
+    (
+      ~ctx,
+      ~expects=TypExpectation.TypeExpected,
+      ~ancestors,
+      utyp: Typ.t,
+      m: Map.t,
+    )
+    : (Info.typ, Map.t) =>
+  resolved_utyp_to_info_map(
+    ~ctx,
+    ~expects,
+    ~ancestors,
+    Typ.resolve_vars(ctx, utyp),
+    m,
+  )
+and resolved_utyp_to_info_map =
     (
       ~ctx,
       ~expects=TypExpectation.TypeExpected,
@@ -3946,7 +3951,13 @@ and utyp_to_info_map =
   let _ = ancestors;
   let go =
       (~ctx=ctx, ~expects=TypExpectation.TypeExpected, t: Typ.t, m: Map.t) =>
-    utyp_to_info_map(~ctx, ~ancestors=ancestors_inclusive, ~expects, t, m);
+    resolved_utyp_to_info_map(
+      ~ctx,
+      ~ancestors=ancestors_inclusive,
+      ~expects,
+      t,
+      m,
+    );
   switch (term) {
   | Unknown(Hole(MultiHole(tms))) =>
     let (_, _, m) = multi(~ctx, ~ancestors=ancestors_inclusive, m, tms);
@@ -4062,15 +4073,6 @@ and utyp_to_info_map =
   | Poly({term: Var(name), _} as utpat, tbody) =>
     let m =
       utpat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utpat, m) |> snd;
-    let (name, utpat, tbody) =
-      switch (Typ.unshadow(ctx, name)) {
-      | None => (name, utpat, tbody)
-      | Some(name') => (
-          name',
-          TPat.rename(name', utpat),
-          Typ.rename_var(name, name', tbody),
-        )
-      };
     let body_ctx =
       Ctx.extend_tvar(
         ctx,
@@ -4081,7 +4083,7 @@ and utyp_to_info_map =
         },
       );
     let m =
-      utyp_to_info_map(
+      resolved_utyp_to_info_map(
         tbody,
         ~ctx=body_ctx,
         ~ancestors=ancestors_inclusive,
@@ -4092,7 +4094,7 @@ and utyp_to_info_map =
     add(m); // TODO: check with andrew
   | Poly(utpat, tbody) =>
     let m =
-      utyp_to_info_map(
+      resolved_utyp_to_info_map(
         tbody,
         ~ctx,
         ~ancestors=ancestors_inclusive,
@@ -4116,18 +4118,6 @@ and utyp_to_info_map =
   | Rec({term: Var(name), _} as utpat, tbody) =>
     let m =
       utpat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utpat, m) |> snd;
-    let (name, utyp, tbody) =
-      switch (Typ.unshadow(ctx, name)) {
-      | None => (name, utyp, tbody)
-      | Some(name') =>
-        let tbody = Typ.rename_var(name, name', tbody);
-        let (_, rewrap) = IdTagged.unwrap(utyp);
-        (
-          name',
-          (Rec(TPat.rename(name', utpat), tbody): Typ.term) |> rewrap,
-          tbody,
-        );
-      };
     let body_ctx =
       Ctx.extend_tvar(
         ctx,
@@ -4138,7 +4128,7 @@ and utyp_to_info_map =
         },
       );
     let m =
-      utyp_to_info_map(
+      resolved_utyp_to_info_map(
         tbody,
         ~ctx=body_ctx,
         ~ancestors=ancestors_inclusive,
@@ -4149,7 +4139,7 @@ and utyp_to_info_map =
     add(~warnings=Warning.rec_type(utpat, utyp), m); // TODO: check with andrew
   | Rec(utpat, tbody) =>
     let m =
-      utyp_to_info_map(
+      resolved_utyp_to_info_map(
         tbody,
         ~ctx,
         ~ancestors=ancestors_inclusive,
@@ -4231,7 +4221,7 @@ and variant_to_info_map =
       uty: ConstructorMap.variant(Typ.t),
     ) => {
   open TypExpectation;
-  let go = expects => utyp_to_info_map(~ctx, ~ancestors, ~expects);
+  let go = expects => resolved_utyp_to_info_map(~ctx, ~ancestors, ~expects);
   switch (uty) {
   | BadEntry(uty) =>
     let m = go(VariantExpected(Unique, ty_sum), uty, m) |> snd;

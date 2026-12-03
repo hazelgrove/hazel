@@ -610,6 +610,11 @@ let x : A = 1 in
     ),
     reports_errors(
       1,
+      "an alias under a poly binder shadowing its name in an annotation keeps its meaning",
+      {|typfun T -> type X = T in fun (g : poly T -> T) -> (g : poly T -> X)|},
+    ),
+    reports_errors(
+      1,
       "a type function returning the shadowed variable returns it whatever it is applied to",
       {|typfun T -> fun (t : T) -> (typfun T -> t)@<Int> + 1|},
     ),

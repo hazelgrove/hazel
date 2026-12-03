@@ -1822,7 +1822,22 @@ let renamed_binder_tests = (
           | (TypFun(tp, body, name), rewrap) =>
             TypFun(
               TPat.rename("y#1", tp),
-              Exp.rename_tvar(~is_module=_ => false, "y", "y#1", body),
+              Exp.map_term(
+                ~f_typ=
+                  (_, ty) =>
+                    Typ.resolve_vars(
+                      Ctx.extend_tvar(
+                        Ctx.empty,
+                        {
+                          name: "y#1",
+                          id: TPat.rep_id(tp),
+                          kind: Abstract,
+                        },
+                      ),
+                      ty,
+                    ),
+                body,
+              ),
               name,
             )
             |> rewrap

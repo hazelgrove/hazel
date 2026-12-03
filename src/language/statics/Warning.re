@@ -34,7 +34,7 @@ let rec_type = (binder: TPat.t, ty): list(list_item) =>
   switch (TPat.tyvar_of_utpat(binder), Typ.non_contractive(ty)) {
   | (Some(name), Some(loop))
       when Id.equal(TPat.rep_id(loop), TPat.rep_id(binder)) => [
-      Typ(NonContractive(name)),
+      Typ(NonContractive(Typ.surface_name(name))),
     ]
   | (Some(_) | None, Some(_) | None) => []
   };
