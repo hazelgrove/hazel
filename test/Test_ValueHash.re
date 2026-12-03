@@ -30,29 +30,30 @@ let edited = "let f = fun x -> x + 1 in\nlet g = fun (y : Int) -> f(y) * 3 in\n(
    objects, same ids), a copy under new ids, and a copy with its first
    integer literal changed. */
 let rec hz_files = dir =>
-  Sys.readdir(dir)
+  Stdlib.Sys.readdir(dir)
   |> Array.to_list
-  |> List.sort(compare)
-  |> List.concat_map(f => {
+  |> List.sort(~compare=String.compare)
+  |> List.concat_map(~f=f => {
        let path = Filename.concat(dir, f);
-       Sys.is_directory(path)
+       Stdlib.Sys.is_directory(path)
          ? hz_files(path) : Filename.check_suffix(f, ".hz") ? [path] : [];
      });
 let corpus =
   lazy(
     switch (
-      List.find_opt(
-        Sys.file_exists,
+      List.find(
+        ~f=Stdlib.Sys.file_exists,
         ["hazel-programs", "../../../hazel-programs"],
       )
     ) {
     | None => []
     | Some(root) =>
       hz_files(root)
-      |> List.filter_map(file => {
-           let ic = open_in_bin(file);
-           let text = really_input_string(ic, in_channel_length(ic));
-           close_in(ic);
+      |> List.filter_map(~f=file => {
+           let ic = Stdlib.open_in_bin(file);
+           let text =
+             Stdlib.really_input_string(ic, Stdlib.in_channel_length(ic));
+           Stdlib.close_in(ic);
            switch (PersistentZipper.parse_text(~source="t", ~root=Exp, text)) {
            | None => None
            | Some(z) =>
@@ -107,22 +108,22 @@ let bump_first_int = (e: Exp.t): Exp.t => {
 /* No two different subterms share a hash: grouped by hash, every member of
    a group is the same value as the first, ids and all. */
 let census = () => {
-  let groups = Hashtbl.create(4096);
+  let groups = Stdlib.Hashtbl.create(4096);
   let hashed = ref(0);
   let collisions = ref([]);
   Lazy.force(corpus)
-  |> List.iter(((name, e)) =>
+  |> List.iter(~f=((name, e)) =>
        [e, copy(e)]
-       |> List.concat_map(subterms)
-       |> List.iter(s =>
+       |> List.concat_map(~f=subterms)
+       |> List.iter(~f=s =>
             switch (Util.ValueHash.hash_of(s)) {
             | None => ()
             | Some(h) =>
               incr(hashed);
-              switch (Hashtbl.find_opt(groups, h)) {
-              | None => Hashtbl.add(groups, h, s)
+              switch (Stdlib.Hashtbl.find_opt(groups, h)) {
+              | None => Stdlib.Hashtbl.add(groups, h, s)
               | Some(first) =>
-                if (first != s) {
+                if (!Poly.equal(first, s)) {
                   collisions := [name, ...collisions^];
                 }
               };
@@ -135,7 +136,7 @@ let census = () => {
       "the corpus hashed: %d programs, %d subterms, %d distinct",
       List.length(Lazy.force(corpus)),
       hashed^,
-      Hashtbl.length(groups),
+      Stdlib.Hashtbl.length(groups),
     ),
     true,
     hashed^ > 1000,
@@ -162,24 +163,25 @@ let decisions = () => {
   let stricter = ref(0);
   let pairs = ref(0);
   Lazy.force(corpus)
-  |> List.iter(((name, e)) =>
+  |> List.iter(~f=((name, e)) =>
        [
          ("a copy", copy(e)),
          ("new ids", Exp.replace_all_ids(e)),
          ("a literal edited", bump_first_int(e)),
        ]
-       |> List.iter(((how, e')) =>
-            List.iter2(
-              (a, b) => {
-                incr(pairs);
-                let o = old_check(a, b);
-                let n = new_check(a, b);
-                if (n && !o && !Exp.fast_equal(a, b)) {
-                  laxer := [name ++ ", " ++ how, ...laxer^];
-                } else if (o && !n) {
-                  incr(stricter);
-                };
-              },
+       |> List.iter(~f=((how, e')) =>
+            List.iter2_exn(
+              ~f=
+                (a, b) => {
+                  incr(pairs);
+                  let o = old_check(a, b);
+                  let n = new_check(a, b);
+                  if (n && !o && !Exp.fast_equal(a, b)) {
+                    laxer := [name ++ ", " ++ how, ...laxer^];
+                  } else if (o && !n) {
+                    incr(stricter);
+                  };
+                },
               subterms(e),
               subterms(e'),
             )
@@ -222,7 +224,7 @@ let tests = (
       () => {
         let e = elab(program);
         let c = copy(e);
-        check(bool, "separate objects", false, e === c);
+        check(bool, "separate objects", false, phys_equal(e, c));
         check(bool, "same", true, Util.ValueHash.same(e, c));
       },
     ),
