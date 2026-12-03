@@ -26,6 +26,37 @@ let meet_tests = (
         );
       },
     ),
+    /* The empty label (written ``) is a label like any other, not a
+       wildcard */
+    test_case(
+      "An empty label meets only itself",
+      `Quick,
+      () => {
+        let labeled_int = l => prod([tup_label(label(l), int())]);
+        check(
+          option(typ),
+          "`` and a",
+          None,
+          Typ.meet(
+            Builtins.ctx_init(None),
+            labeled_int(""),
+            labeled_int("a"),
+          ),
+        );
+        check(
+          Alcotest.bool,
+          "`` and ``",
+          true,
+          Option.is_some(
+            Typ.meet(
+              Builtins.ctx_init(None),
+              labeled_int(""),
+              labeled_int(""),
+            ),
+          ),
+        );
+      },
+    ),
     test_case(
       "Typ meet on product projection with fully known types",
       `Quick,
@@ -415,7 +446,7 @@ let unshadow_tests = {
             "name, binder",
             [("T", Id.to_string(outer)), ("U", Id.to_string(inner))],
             Typ.binding_sites_in(~ctx, [ty], ty)
-            |> List.map(((name, id)) => (name, Id.to_string(id))),
+            |> List.map(~f=((name, id)) => (name, Id.to_string(id))),
           );
         },
       ),
@@ -451,7 +482,7 @@ let unshadow_tests = {
               ("T", Id.to_string(inner)),
             ],
             Typ.binding_sites_in(~ctx, [ty], ty)
-            |> List.map(((name, id)) => (name, Id.to_string(id))),
+            |> List.map(~f=((name, id)) => (name, Id.to_string(id))),
           );
         },
       ),
@@ -459,7 +490,7 @@ let unshadow_tests = {
   );
 };
 
-let testable_id = testable(Fmt.using(Id.show, Fmt.string), (==));
+let testable_id = testable(Fmt.using(Id.show, Fmt.string), Id.equal);
 let diff_tests = (
   "Typ.diff",
   [
@@ -469,7 +500,7 @@ let diff_tests = (
         ~count=1000,
         QCheck_Util.arb_typ(~minimal_idents=true, 7),
         typ =>
-        Typ.diff(typ, typ) == []
+        List.is_empty(Typ.diff(typ, typ))
       ),
     ),
     test_case(
@@ -913,7 +944,7 @@ let sig_tests = {
             option(typ),
             "x projects to Int",
             Some(ti),
-            switch (Option.map(Typ.term_of, Typ.meet(ctx, s, s))) {
+            switch (Option.map(~f=Typ.term_of, Typ.meet(ctx, s, s))) {
             | Some(Sig(s)) => Sig.find_value(Typ.sig_members(s), "x")
             | _ => None
             },
@@ -1373,7 +1404,7 @@ let fun_in_tests = {
   let to_int = F.Typ.arrow(ti, ti);
   let sm = (x, ty) => F.Sig.sig_module(F.MPat.asc(F.MPat.var(x), ty));
   let members = (found: option(Typ.fun_in)) =>
-    Option.map((f: Typ.fun_in) => f.members, found);
+    Option.map(~f=(f: Typ.fun_in) => f.members, found);
   (
     "Typ.fun_in",
     [
@@ -1647,13 +1678,14 @@ let coercion_tests = {
             ),
           ];
           List.iter(
-            ((a, b)) =>
-              check(
-                opt_typ,
-                "same as meet",
-                Typ.meet(ctx, a, b),
-                coercion(a, b),
-              ),
+            ~f=
+              ((a, b)) =>
+                check(
+                  opt_typ,
+                  "same as meet",
+                  Typ.meet(ctx, a, b),
+                  coercion(a, b),
+                ),
             pairs,
           );
         },
@@ -2081,7 +2113,7 @@ let escaped_tests = {
           bool,
           "printed",
           true,
-          String.starts_with(~prefix="m.T~", Typ.pretty_print(a)),
+          String.is_prefix(Typ.pretty_print(a), ~prefix="m.T~"),
         )
       ),
       test_case(
@@ -2104,7 +2136,7 @@ let escaped_tests = {
             bool,
             "keeps its path",
             true,
-            String.starts_with(~prefix="m.T~", Typ.pretty_print(f1)),
+            String.is_prefix(Typ.pretty_print(f1), ~prefix="m.T~"),
           );
           check(
             opt_typ,
@@ -2186,22 +2218,18 @@ let meet_rec_binder_tests = {
      become the other type's bound variable. Each pair is met both ways. */
   let binder_capture_cases = {
     let ctx =
-      List.fold_left(
-        (ctx, name) => Ctx.extend_alias(ctx, name, Id.invalid, F.Typ.int()),
-        ctx,
-        ["x", "b"],
+      List.fold_left(["x", "b"], ~init=ctx, ~f=(ctx, name) =>
+        Ctx.extend_alias(ctx, name, Id.invalid, F.Typ.int())
       );
     let consistent = (name, ty1, ty2, expected) =>
       test_case(name, `Quick, () =>
-        List.iter(
-          ((ty1, ty2)) =>
-            check(
-              bool,
-              name,
-              expected,
-              Option.is_some(Typ.meet(ctx, ty1, ty2)),
-            ),
-          [(ty1, ty2), (ty2, ty1)],
+        List.iter([(ty1, ty2), (ty2, ty1)], ~f=((ty1, ty2)) =>
+          check(
+            bool,
+            name,
+            expected,
+            Option.is_some(Typ.meet(ctx, ty1, ty2)),
+          )
         )
       );
     let hole_rec = body => F.Typ.rec_(F.TPat.empty_hole(), body);
@@ -2354,7 +2382,7 @@ let recursive_def_tests = {
             option(testable_id),
             "the loop's binder is the alias's",
             Some(TPat.rep_id(alias)),
-            Option.map(TPat.rep_id, loop),
+            Option.map(loop, ~f=TPat.rep_id),
           );
         },
       ),
