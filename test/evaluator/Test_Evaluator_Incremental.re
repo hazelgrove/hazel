@@ -1061,7 +1061,11 @@ lib.five + knob|};
     bool,
     "the module, unchanged, is reused",
     true,
-    List.mem(first_item_id, IncrEval.frozen_ids(~incr=plan2)),
+    List.mem(
+      IncrEval.frozen_ids(~incr=plan2),
+      first_item_id,
+      ~equal=Id.equal,
+    ),
   );
 };
 
