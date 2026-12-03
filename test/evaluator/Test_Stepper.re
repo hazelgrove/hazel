@@ -78,6 +78,21 @@ let tests = (
       },
     ),
     test_case(
+      "Replay stops at an indeterminate condition",
+      `Quick,
+      () => {
+        let predicate =
+          parse_exp("let x = 1 + 2 in if _ then x == 3 else false")
+          |> elaborate;
+        check(
+          option(list(dhexp_typ)),
+          "a trace that gets stuck at a hole is unavailable",
+          None,
+          EvaluatorStep.replay_failed_test(predicate),
+        );
+      },
+    ),
+    test_case(
       "Simple arithmetic",
       `Quick,
       () => {
