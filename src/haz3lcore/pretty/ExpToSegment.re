@@ -824,7 +824,8 @@ and parenthesize_pat =
   | Ap(p1, p2) =>
     Ap(
       parenthesize_pat(p1) |> paren_pat_assoc_at(Precedence.ap),
-      parenthesize_pat(p2) |> paren_pat_at(Precedence.min),
+      parenthesize_pat(~already_paren=true, p2)
+      |> paren_pat_at(Precedence.min),
     )
     |> rewrap
   | MultiHole(xs) =>
@@ -960,12 +961,14 @@ and parenthesize_typ =
     )
     |> rewrap
   | Sum(ts) =>
+    /* A payload is printed as its constructor's argument, in the
+       application's parentheses */
     Sum(
       ConstructorMap.map(
         ts =>
           ts
-          |> Option.map(~f=parenthesize_typ)
-          |> Option.map(~f=paren_typ_at(Precedence.type_plus)),
+          |> Option.map(~f=parenthesize_typ(~already_paren=true))
+          |> Option.map(~f=paren_typ_at(Precedence.min)),
         ts,
       ),
     )
