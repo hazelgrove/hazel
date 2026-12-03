@@ -13,10 +13,8 @@ open OptUtil.Syntax;
 let order = (z: Zipper.t): Id.Map.t(int) =>
   Zipper.unselect_and_zip(z)
   |> Segment.ids
-  |> List.fold_left(
-       ((i, m), id) =>
-         (i + 1, Id.Map.mem(id, m) ? m : Id.Map.add(id, i, m)),
-       (0, Id.Map.empty),
+  |> List.fold(~init=(0, Id.Map.empty), ~f=((i, m), id) =>
+       (i + 1, Id.Map.mem(id, m) ? m : Id.Map.add(id, i, m))
      )
   |> snd;
 
@@ -26,8 +24,12 @@ let of_binding =
   Id.Map.fold(
     (id, info, acc) =>
       /* (each term once: under its own id, not its other pieces') */
-      id == Language.Info.id_of(info)
-      && Language.Info.get_binding_site(info) == Some(def)
+      Id.equal(id, Language.Info.id_of(info))
+      && Option.equal(
+           Id.equal,
+           Language.Info.get_binding_site(info),
+           Some(def),
+         )
         ? switch (Id.Map.find_opt(id, order)) {
           | Some(i) => [(i, id), ...acc]
           | None => acc
@@ -36,8 +38,8 @@ let of_binding =
     info_map,
     [],
   )
-  |> List.sort(((i, _), (j, _)) => Int.compare(i, j))
-  |> List.map(snd);
+  |> List.sort(~compare=((i, _), (j, _)) => Int.compare(i, j))
+  |> List.map(~f=snd);
 
 /* The first use of the indicated definition */
 let first =
@@ -54,7 +56,7 @@ let next =
   let here = Language.Info.id_of(ci);
   let rec after =
     fun
-    | [u, v, ..._] when u == here => Some(v)
+    | [u, v, ..._] when Id.equal(u, here) => Some(v)
     | [_, ...rest] => after(rest)
     | [] => None;
   after(of_binding(~order, info_map, def));
