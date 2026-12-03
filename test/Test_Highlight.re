@@ -114,6 +114,24 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "A leading linebreak leaves the row below it first",
+      `Quick,
+      () => {
+        check(
+          list(string),
+          "whitespace-only row",
+          ["1 0-2 none/none", "2 2-3 convex/convex"],
+          rows(parse("\n  \n  1")),
+        );
+        check(
+          list(string),
+          "a second whitespace-only row spans its neighbours",
+          ["1 0-2 none/none", "2 0-3 none/none", "3 2-3 convex/convex"],
+          rows(parse("\n  \n  \n  1")),
+        );
+      },
+    ),
     test_case("Row after a leading linebreak is trimmed", `Quick, () =>
       check(
         list(string),
