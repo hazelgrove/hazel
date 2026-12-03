@@ -167,6 +167,67 @@ let ascribes_var = (name, program, var) =>
     },
   );
 
+/* The constructor `ctr`'s elaboration in `program` is ascribed with what it
+   was expected to be. */
+let ascribes_constructor = (name, program, ctr) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let (_, elab) =
+        Statics.mk(
+          CoreSettings.on,
+          Builtins.ctx_init(Some(Int)),
+          parse_exp(program),
+        );
+      let ascribed = ref(false);
+      let _ =
+        Exp.map_term(
+          ~f_exp=
+            (cont, e) => {
+              switch (e.term) {
+              | Asc({term: Constructor(c, _), _}, _)
+                  when String.equal(c, ctr) =>
+                ascribed := true
+              | _ => ()
+              };
+              cont(e);
+            },
+          elab,
+        );
+      check(bool, "ascribed", true, ascribed^);
+    },
+  );
+
+/* The elaboration of `program` has `n` ascriptions. */
+let ascriptions = (name, program, n) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let (_, elab) =
+        Statics.mk(
+          CoreSettings.on,
+          Builtins.ctx_init(Some(Int)),
+          parse_exp(program),
+        );
+      let count = ref(0);
+      let _ =
+        Exp.map_term(
+          ~f_exp=
+            (cont, e) => {
+              switch (e.term) {
+              | Asc(_) => count := count^ + 1
+              | _ => ()
+              };
+              cont(e);
+            },
+          elab,
+        );
+      check(int, "ascriptions", n, count^);
+    },
+  );
+
 let programs = [
   "let f : Int -> Bool = fun x -> x + 1 in f(1)",
   {|let r : Int = if true then 1 else "s" in r|},
@@ -176,6 +237,9 @@ let programs = [
   {|[1, "s"] : [Int]|},
   {|[1, "s", 3]|},
   "let p : (a=Int, b=Int) = (a=1, b=2, c=3) in p",
+  "let x : (Int, Int) = (a=1, 2) in x",
+  "type T = A + B in let x : Int = A in x",
+  "module M : { let f : Int -> Bool } = { let f(x) = x + 1 } in M.f(1)",
   {|let p : (a=Int, b=Int) = (a=1, b="s", c=3) in p|},
   "let p : (a=Int, b=Int) = (a=1, c=3) in p",
   "let x : String = 4 in x",
@@ -375,6 +439,38 @@ let tests = (
         "Unexpected label c; expecting labels a, b",
       ],
     ),
+    marked_once(
+      "A label where none is expected is marked once, on its entry",
+      "let x : (Int, Int) = (a=1, 2) in x",
+      "Unexpected label a; no labels were expected",
+    ),
+    marked_with(
+      "The value of a misplaced label is checked against its place's type",
+      {|let x : (Int, Int) = (a="s", 2) in x|},
+      [
+        "Expecting type Int but got inconsistent type String",
+        "Unexpected label a; no labels were expected",
+      ],
+    ),
+    marked_once(
+      "A module member's function body that fails its signature is marked, not the module",
+      "module M : { let f : Int -> Bool } = { let f = fun x -> x + 1 } in M.f(1)",
+      "Expecting type Bool but got inconsistent type Int",
+    ),
+    marked_once(
+      "A module member's shorthand is checked against its signature",
+      "module M : { let f : Int -> Bool } = { let f(x) = x + 1 } in M.f(1)",
+      "Expecting type Bool but got inconsistent type Int",
+    ),
+    unmarked(
+      "A module member's shorthand that fits its signature is unmarked",
+      "module M : { let f : Int -> Int } = { let f(x) = x + 1 } in M.f(1)",
+    ),
+    one_mark_anywhere(
+      "A label where none is expected in a tuple pattern is marked once",
+      "let f : (Int, Int) -> Int = fun (a=x, y) -> x in f",
+      "Unexpected label a; no labels were expected",
+    ),
     types_of(
       "A function's syn type keeps its body's error",
       "let f : Int -> Bool = fun x -> x + 1 in f",
@@ -425,6 +521,16 @@ let tests = (
           ])
         ),
       ~elab_syn=T.int(),
+    ),
+    ascriptions(
+      "An annotation does not repeat the ascription inside its parentheses",
+      "(1, 2) : (Int, Int, Int)",
+      1,
+    ),
+    ascribes_constructor(
+      "A constructor that does not fit is ascribed where it is marked",
+      "type T = A + B in let x : Int = A in x",
+      "A",
     ),
     ascribes_var(
       "A module used where a value is expected keeps its ascription",

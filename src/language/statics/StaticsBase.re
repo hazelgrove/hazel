@@ -538,6 +538,16 @@ let inserted_ascription = (d: Exp.t): option(Exp.t) =>
   | _ => None
   };
 
+/* `d` without the ascription `ascribe` inserted on it, looking through
+   parentheses for it. */
+let rec without_inserted_ascription = (d: Exp.t): Exp.t =>
+  switch (inserted_ascription(d), Exp.unwrap(d)) {
+  | (Some(inner), _) => inner
+  | (None, (Parens(inner), rewrap)) =>
+    Parens(without_inserted_ascription(inner)) |> rewrap
+  | (None, _) => d
+  };
+
 /* Fold patterns with expected modes using the provided analyzer callback. */
 let fold_patterns_with_modes =
     (

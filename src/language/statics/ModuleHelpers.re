@@ -279,6 +279,19 @@ let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
     | Some(expected_type) => Pat.fresh(Asc(pat, expected_type))
     | None => pat
     }
+  /* A function shorthand, f(x): its name is annotated, as (f : T)(x), since
+     an annotation on the whole binder would be read as the return type. */
+  | Ap(_) =>
+    let rec annotate_name = (p: Pat.t): option(Pat.t) =>
+      switch (Pat.unwrap(p)) {
+      | (Ap(fn, arg), rewrap) =>
+        annotate_name(fn) |> Option.map(~f=fn => Ap(fn, arg) |> rewrap)
+      | (Var(name), _) =>
+        List.Assoc.find(ana_labels, name, ~equal=String.equal)
+        |> Option.map(~f=expected_type => Pat.fresh(Asc(p, expected_type)))
+      | _ => None
+      };
+    annotate_name(pat) |> Option.value(~default=pat);
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -293,7 +306,6 @@ let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
   | TupLabel(_)
   | Parens(_)
   | Projector(_)
-  | Ap(_)
   | Asc(_) => pat
   };
 
