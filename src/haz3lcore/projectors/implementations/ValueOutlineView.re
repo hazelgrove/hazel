@@ -54,10 +54,16 @@ let tok = (s: string): Node.t =>
   span(~attrs=[Attr.classes(["token", "Exp"])], [text(s)]);
 
 let head =
-    (~kind: string, ~caret: option(string), ~on_click, parts: list(Node.t)) =>
+    (
+      ~kind: string,
+      ~bare=false,
+      ~caret: option(string),
+      ~on_click,
+      parts: list(Node.t),
+    ) =>
   span(
     ~attrs=[
-      Attr.classes(["fold-head", kind]),
+      Attr.classes(["fold-head", kind] @ (bare ? ["bare"] : [])),
       Attr.on_click(e => on_click(e)),
       /* a quick second click must not reach the sample's dbl-click
          (which toggles One/Many), nor select a word */
@@ -127,18 +133,19 @@ let rec view =
       @ suffix_tok(suffix),
     )
   | Row(label, Pretty(key, seg, _), suffix) =>
-    /* an unlabeled root leaf is what today's drawer shows: nothing to fold */
+    /* an unlabeled item's head is only its caret, which then always shows */
     let fold =
-      Option.is_none(label)
-        ? []
-        : [
+      can_fold_leaf(key)
+        ? [
           head(
             ~kind="opener",
+            ~bare=Option.is_none(label),
             ~caret=Some({js|▾|js}),
             ~on_click=_ => on_fold(key, false),
             label_tok(label),
           ),
-        ];
+        ]
+        : [];
     div(
       ~attrs=[Attr.classes(["fold-row"]), Attr.create("data-fold", key)],
       fold

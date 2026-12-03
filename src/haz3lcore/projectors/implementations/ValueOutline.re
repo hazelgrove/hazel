@@ -349,6 +349,10 @@ let rec rows = (o: out): int =>
 let child_key = (key: string, i: int): string =>
   key == "" ? string_of_int(i) : key ++ "." ++ string_of_int(i);
 
+/* An opened leaf folds back, except the root: a root leaf prints as the
+   drawer did before folds, always open. */
+let can_fold_leaf = (key: string): bool => key != "";
+
 let key_depth = (key: string): int =>
   key == "" ? 0 : List.length(String.split(key, ~on='.'));
 

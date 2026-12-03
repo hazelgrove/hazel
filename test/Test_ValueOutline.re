@@ -190,6 +190,56 @@ let test_constructor_slots = () => {
   );
 };
 
+let rec pretty_rows = (o: out): list((string, option(string))) =>
+  switch (o) {
+  | Row(label, Pretty(key, _, _), _) => [(key, label)]
+  | Row(_)
+  | Packed(_) => []
+  | Block(b) => List.concat_map(b.kids, ~f=pretty_rows)
+  };
+
+let long_string = {|"the quick brown fox jumps over the lazy dog and keeps on running"|};
+
+/* The view draws a fold head on an opened leaf when can_fold_leaf(key);
+   the head itself (ValueOutlineView) is not covered here. */
+let test_opened_item_leaf_folds_back = () => {
+  let v = value(Printf.sprintf({|^^probe([%s, "b"])|}, long_string));
+  let at = folds => layout(u, v, ~width=40, ~rows=15, ~folds);
+  check(
+    list(pair(string, option(string))),
+    "the wide item starts as a summary",
+    [],
+    pretty_rows(at(no_folds)),
+  );
+  check(
+    list(pair(string, option(string))),
+    "opened, it is an unlabeled row with its own key",
+    [("0", None)],
+    pretty_rows(
+      at({
+        opened: [("0", true)],
+        shown: [],
+      }),
+    ),
+  );
+  check(bool, "which folds back", true, can_fold_leaf("0"));
+  check(
+    list(pair(string, option(string))),
+    "a wide root leaf is open",
+    [("", None)],
+    pretty_rows(
+      layout(
+        u,
+        value("^^probe(" ++ long_string ++ ")"),
+        ~width=40,
+        ~rows=15,
+        ~folds=no_folds,
+      ),
+    ),
+  );
+  check(bool, "with nothing to fold", false, can_fold_leaf(""));
+};
+
 /* Every row fits the width, at any width, for every value. */
 let test_rows_fit_width = () =>
   List.iter(
@@ -250,6 +300,11 @@ let tests = (
       test_long_list_stops_at_count,
     ),
     test_case("constructor slots", `Quick, test_constructor_slots),
+    test_case(
+      "an opened item leaf folds back",
+      `Quick,
+      test_opened_item_leaf_folds_back,
+    ),
     test_case("rows fit the width", `Quick, test_rows_fit_width),
     test_case("fit stays within the cap", `Quick, test_fit_within_cap),
   ],

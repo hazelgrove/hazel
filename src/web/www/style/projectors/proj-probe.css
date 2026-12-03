@@ -809,6 +809,14 @@ body.sample-resizing * {
 .live-offside .fold-outline .fold-head:hover > .fold-caret {
   visibility: visible;
 }
+/* an opened leaf with no label has only its caret to click */
+.live-offside .fold-outline .fold-head.bare > .fold-caret {
+  visibility: visible;
+  opacity: 0.55;
+}
+.live-offside .fold-outline .fold-head.bare:hover > .fold-caret {
+  opacity: 1;
+}
 .live-offside .fold-outline .fold-head.summary:hover,
 .live-offside .fold-outline .fold-head.more:hover,
 .live-offside
