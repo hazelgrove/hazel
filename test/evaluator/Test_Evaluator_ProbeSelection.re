@@ -1467,6 +1467,38 @@ let deepest = (ss: list(Sample.t)): Sample.t =>
 
 let coordinated_below_tests = [
   test_case(
+    "Deep recursion: the outermost call is chosen, in time linear in depth",
+    `Quick,
+    () => {
+      let timed = code => {
+        let all = get_probes_map(code);
+        let start = Stdlib.Sys.time();
+        let chosen =
+          Sample.Selection.coordinated_below(~root=[], ~path=[], all);
+        (chosen, Stdlib.Sys.time() -. start);
+      };
+      let depth_of = (r: Sample.span_ref) => List.length(r.stack);
+      /* tables keyed by whole stacks took over a minute here */
+      let (chosen, seconds) =
+        timed(
+          "let go = fun n -> if ^^probe(n) == 0 then ^^probe(0) else ^^probe(1 + go(n - 1)) in go(400)",
+        );
+      check(
+        list(int),
+        "the parameter and the else branch, from go(400)",
+        [1, 1],
+        Id.Map.bindings(chosen) |> List.map(~f=((_, r)) => depth_of(r)),
+      );
+      check(bool, "recursion: under a second", true, seconds < 1.0);
+      let (chosen, seconds) =
+        timed(
+          "let mk = fun n -> if n == 0 then [] else n :: mk(n - 1) in map(mk(400), fun x -> ^^probe(x + 1))",
+        );
+      check(int, "the callback's first call", 1, Id.Map.cardinal(chosen));
+      check(bool, "map: under a second", true, seconds < 1.0);
+    },
+  ),
+  test_case(
     "Focused on an inner recursive call, an outer call's lines do not show",
     `Quick,
     () => {

@@ -740,6 +740,27 @@ module Selection = {
   let shadowed = (~path: CallStack.t, s: t): bool =>
     shadowed_stack(~path, s.call_stack);
 
+  /* A call, as a node in the tree of call stacks: its parent is its caller.
+   * Stacks are interned frame by frame, so a call is found in time linear
+   * in its depth and its caller in constant time. (Tables keyed by whole
+   * stacks degrade badly under recursion, whose stacks repeat one id: the
+   * generic hash reads only a list's first few elements.) */
+  type call = {
+    uid: int,
+    caller: option(call),
+    depth: int,
+    /* its samples, latest first */
+    mutable samples: list(t),
+    /* the first step anything in or beneath it ran */
+    mutable entered: int,
+    /* shown, or not (its function is shown elsewhere); None until decided,
+       and for calls with no samples */
+    mutable status: option(bool),
+    /* for a call with no samples: whether the nearest call above it that
+       has any is shown */
+    mutable inside: option(bool),
+  };
+
   /* Lines that run below the end of the sightline have no sample on it,
    * so something has to choose which of their calls to show, and the
    * choice must be made for all of them together: chosen line by line,
@@ -759,28 +780,100 @@ module Selection = {
   let coordinated_below =
       (~root: CallStack.t, ~path: CallStack.t, all: Id.Map.t(list(t)))
       : Id.Map.t(span_ref) => {
-    let ids = CallStack.ids_of_stack;
-    let root_ids = ids(root);
-    let n_root = List.length(root_ids);
-    let path_ids = ids(path);
-    let shown: Stdlib.Hashtbl.t(Id.t, unit) = Stdlib.Hashtbl.create(64);
-    /* instance (a call, as its stack's ids) → its samples, in eval order */
-    let instances: Stdlib.Hashtbl.t(list(Id.t), list(t)) =
+    let n_root = List.length(root);
+    let count = ref(0);
+    let mk = (caller, depth) => {
+      incr(count);
+      {
+        uid: count^,
+        caller,
+        depth,
+        samples: [],
+        entered: Int.max_value,
+        status: None,
+        inside: None,
+      };
+    };
+    let top = mk(None, 0);
+    let callees: Stdlib.Hashtbl.t((int, Id.t), call) =
+      Stdlib.Hashtbl.create(256);
+    let callee = (caller: call, f: CallStack.frame): call =>
+      switch (Stdlib.Hashtbl.find_opt(callees, (caller.uid, f.id))) {
+      | Some(c) => c
+      | None =>
+        let c = mk(Some(caller), caller.depth + 1);
+        Stdlib.Hashtbl.replace(callees, (caller.uid, f.id), c);
+        c;
+      };
+    /* The evaluator's stacks share their tails, and consecutive samples
+       mostly come from neighbouring calls. So the last stack's calls are
+       kept by depth, and a stack looks up only the frames above the
+       deepest tail it shares (physically) with the last one. */
+    let spine: Stdlib.Hashtbl.t(int, (CallStack.t, call)) =
       Stdlib.Hashtbl.create(64);
+    Stdlib.Hashtbl.replace(spine, 0, ([], top));
+    let spine_depth = ref(0);
+    let call_of = (stack: CallStack.t): call => {
+      /* (frame, the stack from that frame out), outermost first */
+      let rec above_shared = (depth, stack: CallStack.t, above) =>
+        switch (stack) {
+        | [f, ...callers]
+            when
+              depth > spine_depth^
+              || !phys_equal(fst(Stdlib.Hashtbl.find(spine, depth)), stack) =>
+          above_shared(depth - 1, callers, [(f, stack), ...above])
+        | _ => (depth, above)
+        };
+      let (shared, above) = above_shared(List.length(stack), stack, []);
+      let c =
+        List.foldi(
+          above,
+          ~init=snd(Stdlib.Hashtbl.find(spine, shared)),
+          ~f=(i, caller, (f, stack)) => {
+            let c = callee(caller, f);
+            Stdlib.Hashtbl.replace(spine, shared + i + 1, (stack, c));
+            c;
+          },
+        );
+      spine_depth := shared + List.length(above);
+      c;
+    };
+    let rec callers = (c: call): list(call) =>
+      switch (c.caller) {
+      | None => [c]
+      | Some(caller) => [c, ...callers(caller)]
+      };
+    /* a call is on the path when its stack is a suffix of the path's */
+    let on_path: Stdlib.Hashtbl.t(int, unit) = Stdlib.Hashtbl.create(64);
+    List.iter(callers(call_of(path)), ~f=c =>
+      Stdlib.Hashtbl.replace(on_path, c.uid, ())
+    );
+    let root_call = call_of(root);
+    /* strictly beneath the root: the ancestor at the root's depth is it */
+    let rec beneath_root = (c: call): bool =>
+      c.depth > n_root
+      && (
+        switch (c.caller) {
+        | Some(caller) =>
+          phys_equal(caller, root_call) || beneath_root(caller)
+        | None => false
+        }
+      );
+    let shown: Stdlib.Hashtbl.t(Id.t, unit) = Stdlib.Hashtbl.create(64);
+    let instances = ref([]);
     Id.Map.iter(
       (probe_id, samples) =>
         List.iter(samples, ~f=(s: t) =>
           if (!equal_origin(s.origin, Print)) {
-            let s_ids = ids(s.call_stack);
-            let n = List.length(s_ids);
-            if (ListUtil.is_suffix_of(s_ids, path_ids)) {
+            let c = call_of(s.call_stack);
+            if (Stdlib.Hashtbl.mem(on_path, c.uid)) {
               Stdlib.Hashtbl.replace(shown, probe_id, ());
             };
-            if (n > n_root && ListUtil.is_suffix_of(root_ids, s_ids)) {
-              let prev =
-                Stdlib.Hashtbl.find_opt(instances, s_ids)
-                |> Option.value(~default=[]);
-              Stdlib.Hashtbl.replace(instances, s_ids, [s, ...prev]);
+            if (!List.is_empty(c.samples)) {
+              c.samples = [s, ...c.samples];
+            } else if (beneath_root(c)) {
+              instances := [c, ...instances^];
+              c.samples = [s];
             };
           }
         ),
@@ -789,95 +882,76 @@ module Selection = {
     /* Execution order: a call's key is the first step anything beneath it
      * ran, so a call sorts before the calls it makes (ties: shallower
      * first), and separate calls (one test's run, then the next) in the
-     * order they ran. */
-    let entered: Stdlib.Hashtbl.t(list(Id.t), int) =
-      Stdlib.Hashtbl.create(64);
-    Stdlib.Hashtbl.iter(
-      (key, samples) => {
+     * order they ran. A caller's key is never later than its callee's, so
+     * the walk up stops at the first call already entered as early. */
+    List.iter(
+      instances^,
+      ~f=c => {
         let first =
-          List.fold(samples, ~init=Int.max_value, ~f=(m, s: t) =>
+          List.fold(c.samples, ~init=Int.max_value, ~f=(m, s: t) =>
             min(m, s.step_start)
           );
-        let rec up = (k: list(Id.t)) =>
-          if (List.length(k) > n_root) {
-            switch (Stdlib.Hashtbl.find_opt(entered, k)) {
-            | Some(m) when m <= first => ()
-            | _ => Stdlib.Hashtbl.replace(entered, k, first)
-            };
-            switch (k) {
-            | [_, ...parent] => up(parent)
-            | [] => ()
+        let rec up = (c: call) =>
+          if (c.depth > n_root && c.entered > first) {
+            c.entered = first;
+            switch (c.caller) {
+            | Some(caller) => up(caller)
+            | None => ()
             };
           };
-        up(key);
+        up(c);
       },
-      instances,
     );
     let ordered =
-      Stdlib.Hashtbl.fold(
-        (key, rev_samples, acc) =>
-          [
-            (
-              Stdlib.Hashtbl.find(entered, key),
-              List.length(key),
-              key,
-              List.rev(rev_samples),
-            ),
-            ...acc,
-          ],
-        instances,
-        [],
-      )
-      |> List.sort(~compare=((e1, d1, _, _), (e2, d2, _, _)) =>
-           e1 != e2 ? Int.compare(e1, e2) : Int.compare(d1, d2)
-         );
-    /* true: shown; false: not shown (its function is shown elsewhere).
-       Calls on the remembered part of the path are shown already. */
-    let status: Stdlib.Hashtbl.t(list(Id.t), bool) =
-      Stdlib.Hashtbl.create(64);
-    Stdlib.Hashtbl.iter(
-      (key, _) =>
-        if (ListUtil.is_suffix_of(key, path_ids)) {
-          Stdlib.Hashtbl.replace(status, key, true);
-        },
-      instances,
+      List.sort(instances^, ~compare=(a, b) =>
+        a.entered != b.entered
+          ? Int.compare(a.entered, b.entered)
+          : a.depth != b.depth
+              ? Int.compare(a.depth, b.depth) : Int.compare(a.uid, b.uid)
+      );
+    /* Calls on the remembered part of the path are shown already. */
+    List.iter(ordered, ~f=c =>
+      if (Stdlib.Hashtbl.mem(on_path, c.uid)) {
+        c.status = Some(true);
+      }
     );
-    let rec inside_shown = (key: list(Id.t)): bool =>
-      switch (key) {
-      | [] => true
-      | [_, ...parent] =>
-        List.length(parent) <= n_root
-        || (
-          switch (Stdlib.Hashtbl.find_opt(status, parent)) {
-          | Some(shown) => shown
-          | None => inside_shown(parent)
-          }
-        )
+    /* Whether the nearest call above `c` that has samples is shown. Callers
+       come first in `ordered`, so theirs is decided by the time c asks. */
+    let rec inside_shown = (c: call): bool =>
+      switch (c.caller) {
+      | None => true
+      | Some(caller) when caller.depth <= n_root => true
+      | Some({status: Some(shown), _}) => shown
+      | Some({inside: Some(shown), _}) => shown
+      | Some(caller) =>
+        let shown = inside_shown(caller);
+        caller.inside = Some(shown);
+        shown;
       };
-    List.fold(ordered, ~init=Id.Map.empty, ~f=(chosen, (_, _, key, samples)) =>
-      if (Stdlib.Hashtbl.mem(status, key)) {
+    List.fold(ordered, ~init=Id.Map.empty, ~f=(chosen, c) =>
+      if (Option.is_some(c.status)) {
         chosen;
-      } else if (inside_shown(key)
-                 && !
-                      List.exists(samples, ~f=(s: t) =>
-                        Stdlib.Hashtbl.mem(shown, s.syntax_id)
-                      )) {
-        Stdlib.Hashtbl.replace(status, key, true);
-        List.fold(samples, ~init=chosen, ~f=(chosen, s: t) =>
-          Id.Map.mem(s.syntax_id, chosen)
-            ? chosen : Id.Map.add(s.syntax_id, ref_of_sample(s), chosen)
-        )
-        |> (
-          chosen => {
-            List.iter(samples, ~f=(s: t) =>
-              Stdlib.Hashtbl.replace(shown, s.syntax_id, ())
-            );
-            chosen;
-          }
-        );
       } else {
-        Stdlib.Hashtbl.replace(status, key, false);
-        chosen;
+        let samples = List.rev(c.samples);
+        if (inside_shown(c)
+            && !
+                 List.exists(samples, ~f=(s: t) =>
+                   Stdlib.Hashtbl.mem(shown, s.syntax_id)
+                 )) {
+          c.status = Some(true);
+          let chosen =
+            List.fold(samples, ~init=chosen, ~f=(chosen, s: t) =>
+              Id.Map.mem(s.syntax_id, chosen)
+                ? chosen : Id.Map.add(s.syntax_id, ref_of_sample(s), chosen)
+            );
+          List.iter(samples, ~f=(s: t) =>
+            Stdlib.Hashtbl.replace(shown, s.syntax_id, ())
+          );
+          chosen;
+        } else {
+          c.status = Some(false);
+          chosen;
+        };
       }
     );
   };
