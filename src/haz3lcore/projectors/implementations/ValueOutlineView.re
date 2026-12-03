@@ -64,7 +64,13 @@ let head =
   span(
     ~attrs=[
       Attr.classes(["fold-head", kind] @ (bare ? ["bare"] : [])),
-      Attr.on_click(e => on_click(e)),
+      /* Alt, Cmd and Ctrl clicks are the sample's (menu, pin) */
+      Attr.on_click(e =>
+        Js.to_bool(e##.altKey)
+        || Util.Key.meta_held(e)
+        || Util.Key.ctrl_held(e)
+          ? Effect.Ignore : on_click(e)
+      ),
       /* a quick second click must not reach the sample's dbl-click
          (which toggles One/Many), nor select a word */
       Attr.on_double_click(_ => Effect.Stop_propagation),
