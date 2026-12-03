@@ -72,10 +72,11 @@ let replay_view =
       ~globals: Globals.t,
       ~on_select,
       ~on_step,
+      ~on_jump,
       ~selection: option((int, option(replay))),
-      labels,
+      runs: list((Id.t, string)),
     ) =>
-  switch (labels) {
+  switch (runs) {
   | [] => []
   | _ =>
     let option_view = (value, label, selected) =>
@@ -95,7 +96,7 @@ let replay_view =
           option_view("", "Inspect a failed test", Option.is_none(selection)),
           ...List.mapi(
                ~f=
-                 (index, label) =>
+                 (index, (_, label)) =>
                    option_view(
                      string_of_int(index),
                      label,
@@ -104,9 +105,21 @@ let replay_view =
                        selection,
                      ),
                    ),
-               labels,
+               runs,
              ),
         ],
+      );
+    let jump_button =
+      OptUtil.Syntax.(
+        let* (index, _) = selection;
+        let+ (test_id, _) = List.nth(runs, index);
+        button(
+          ~attrs=[
+            Attr.type_("button"),
+            Attr.on_click(_ => on_jump(test_id)),
+          ],
+          [text("Go to test")],
+        )
       );
     let result =
       switch (selection) {
@@ -151,5 +164,10 @@ let replay_view =
           ),
         ];
       };
-    [div(~attrs=[Attr.class_("test-replay")], [picker, ...result])];
+    [
+      div(
+        ~attrs=[Attr.class_("test-replay")],
+        [picker] @ Option.to_list(jump_button) @ result,
+      ),
+    ];
   };

@@ -106,7 +106,7 @@ module Model = {
     | ProgramResult.ResultOk({state, _}) =>
       state
       |> EvaluatorState.get_tests
-      |> List.mapi(~f=(test_index, (_, reports)) =>
+      |> List.mapi(~f=(test_index, (test_id, reports)) =>
            List.mapi(
              ~f=
                (run_index, report: TestMap.instance_report) =>
@@ -114,10 +114,13 @@ module Model = {
                    ~f=
                      predicate =>
                        (
-                         Printf.sprintf(
-                           "Test %d, run %d",
-                           test_index + 1,
-                           run_index + 1,
+                         (
+                           test_id,
+                           Printf.sprintf(
+                             "Test %d, run %d",
+                             test_index + 1,
+                             run_index + 1,
+                           ),
                          ),
                          predicate,
                        ),
@@ -842,6 +845,7 @@ module View = {
               ~globals,
               ~on_select=index => inject(InspectFailedTest(index)),
               ~on_step=index => inject(SelectTestReplayStep(index)),
+              ~on_jump=id => signal(JumpTo(id)),
               ~selection=model.test_replay,
               List.map(~f=fst, Model.replayable_tests(model)),
             );
