@@ -247,11 +247,16 @@ let rows_of_segment =
            ),
          )
        );
-  /* The last row with anything to draw: a segment ending in a linebreak
-     ends in an empty row, which must not make the row above it interior */
+  /* The first and last rows with anything to draw: a segment starting or
+     ending in a linebreak has an empty row there, which must not make the
+     row next to it interior */
+  let has_items = ((_, items)) => !List.is_empty(items);
+  let first_row =
+    List.findi(rows, ~f=(_, row) => has_items(row))
+    |> Option.value_map(~default=0, ~f=fst);
   let last_row =
-    List.foldi(rows, ~init=0, ~f=(i, last, (_, items)) =>
-      List.is_empty(items) ? last : i
+    List.foldi(rows, ~init=0, ~f=(i, last, row) =>
+      has_items(row) ? i : last
     );
   let rows =
     rows
@@ -263,7 +268,7 @@ let rows_of_segment =
            | items => items;
          switch (row, trim(items)) {
          | ([((m: Measured.measurement, _), _), ..._], _)
-             when blank && i > 0 && i < last_row =>
+             when blank && i > first_row && i < last_row =>
            Some(Blank(m.origin.row))
          | (_, [((m1, (l, _)), l_item), ..._] as items) =>
            let ((m2, (_, r)), r_item) = ListUtil.last(items);
