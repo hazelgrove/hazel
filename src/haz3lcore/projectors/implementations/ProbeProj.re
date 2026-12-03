@@ -2696,7 +2696,13 @@ module M: Projector = {
     | ResetSettings =>
       Settings.reset_mode();
       SampleLength.reset();
-      model;
+      {
+        ...model,
+        folds: init_model.folds,
+        shown: init_model.shown,
+        drawer_rows: init_model.drawer_rows,
+        drawer_width: init_model.drawer_width,
+      };
     | ToggleModal(pm) =>
       /* activation: a view that lives in the drawer opens it (chevron /
          Cmd+ArrowUp toggles back) */

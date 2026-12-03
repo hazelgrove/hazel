@@ -318,6 +318,49 @@ let test_count_click_keeps_taller_fit = () => {
   );
 };
 
+/* Through the cooked projector, as the editor calls it. */
+let test_reset_restores_drawer = () => {
+  let (module P) = ProjectorInit.to_module(Probe);
+  let str = sexp => Sexplib.Sexp.to_string(sexp);
+  let changed: ProbeProj.probe_model = {
+    ...ProbeProj.init_probe_model,
+    drawer_mode: true,
+    folds: [("0", true)],
+    shown: [("", 24)],
+    drawer_rows: Some(5),
+    drawer_width: Some(40),
+  };
+  let saved = ProbeProj.Settings.s^;
+  let reset =
+    Fun.protect(
+      ~finally=() => ProbeProj.Settings.s := saved,
+      () =>
+        P.update(
+          str(ProbeProj.sexp_of_probe_model(changed)),
+          {
+            id: Id.invalid,
+            syntax: [],
+            statics: None,
+            dynamics: None,
+            elaborated: None,
+            utility: u,
+          },
+          str(ProbeProj.sexp_of_action(ResetSettings)),
+        ),
+    );
+  check(
+    string,
+    "folds, counts, height and width are back to their defaults",
+    str(
+      ProbeProj.sexp_of_probe_model({
+        ...ProbeProj.init_probe_model,
+        drawer_mode: true,
+      }),
+    ),
+    reset,
+  );
+};
+
 /* Every row fits the width, at any width, for every value. */
 let test_rows_fit_width = () =>
   List.iter(
@@ -392,6 +435,11 @@ let tests = (
       "a count click keeps a taller drawer's fit",
       `Quick,
       test_count_click_keeps_taller_fit,
+    ),
+    test_case(
+      "reset restores the drawer",
+      `Quick,
+      test_reset_restores_drawer,
     ),
     test_case("rows fit the width", `Quick, test_rows_fit_width),
     test_case("fit stays within the cap", `Quick, test_fit_within_cap),
