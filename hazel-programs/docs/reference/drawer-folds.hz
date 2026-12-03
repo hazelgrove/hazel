@@ -61,10 +61,9 @@ let build: (Tree, [Int]) -> Tree =
     | [] => t
     | x :: rest => build(insert(t, x), rest)
     end in
-let _ =
-  ^^probe_drawer(
-    build(Leaf, [50, 30, 70, 20, 40, 60, 80, 10, 25, 35, 45, 55, 65, 75, 90, 5, 15, 33, 48, 62, 85, 95, 1, 12, 38])
-  ) in
+let keys = [50, 30, 70, 20, 40, 60, 80, 10, 25, 35, 45, 55, 65, 75, 90, 5, 15, 33, 48, 62, 85, 95, 1, 12, 38] in
+let tree = build(Leaf, keys) in
+let _ = ^^probe_drawer(tree) in
 
 # MANY SAMPLES #
 
