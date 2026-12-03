@@ -73,9 +73,10 @@ let read_file = path => {
   s;
 };
 
-/* Names asked about: every name in the ctx, and some in no ctx. */
-let check_ctxs = (what, ctxs) => {
-  let hits = Ctx.tail_index_hits^;
+/* Names asked about: every name in the ctx, and some in no ctx. INDEXED
+   says whether the ctxs reach the indexed builtin tail, so that the index
+   answers (true), or not, so that the scan runs to the end (false). */
+let check_ctxs = (~indexed=true, what, ctxs) => {
   let checked = ref(0);
   List.iteri(
     ~f=
@@ -102,9 +103,16 @@ let check_ctxs = (what, ctxs) => {
     ctxs,
   );
   check(bool, what ++ ": some lookups", true, checked^ > 0);
-  /* The control: the index answered some of them, so the comparison
-     covers it and not only the scan. */
-  check(bool, what ++ ": index used", true, Ctx.tail_index_hits^ > hits);
+  /* The control: every ctx takes the path under test, so the comparison
+     covers the index (or the full scan) and not only the other. */
+  check(
+    bool,
+    what ++ (indexed ? ": index used" : ": index not used"),
+    true,
+    List.for_all(ctxs, ~f=ctx =>
+      Bool.equal(Ctx.ends_in_indexed_tail(ctx), indexed)
+    ),
+  );
 };
 
 /* ~40 ctxs per program, spread across it: every name in each is looked
@@ -151,6 +159,21 @@ let tests = (
           "shadowing",
           "type HTML = Int in let Html = 1 in type Option = +Some(Int) +None in module Attr = { type T = Int } in let concat = 2 in Some(concat)",
         ),
+      )
+    ),
+    /* Ctx.filter_shadowed, which TyDi calls before suggesting, rebuilds
+       the whole list, so the result does not end in the builtin tail and
+       a lookup must scan to the end instead of consulting the index. */
+    test_case("a ctx not ending in the builtin tail", `Quick, () =>
+      check_ctxs(
+        ~indexed=false,
+        "filtered",
+        ctxs_of(
+          "filtered",
+          "type HTML = Int in let length = 1 in type Option = +Some(Int) +None in let x = 2 in Some(length + x)",
+        )
+        |> sample
+        |> List.map(~f=Ctx.filter_shadowed),
       )
     ),
   ],
