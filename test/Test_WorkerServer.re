@@ -203,7 +203,7 @@ let test_held_by_key = () =>
         bool,
         "nothing is held at first",
         true,
-        WorkerServer.Held.find("a") === IncrEval.empty,
+        phys_equal(WorkerServer.Held.find("a"), IncrEval.empty),
       );
       switch (run("a", v)) {
       | Ok((_, state)) =>
@@ -211,7 +211,7 @@ let test_held_by_key = () =>
           bool,
           "the answer leaves the cache out",
           true,
-          state.incr_eval === IncrEval.empty,
+          phys_equal(state.incr_eval, IncrEval.empty),
         )
       | Error(_) => fail("the run failed")
       };
@@ -219,13 +219,13 @@ let test_held_by_key = () =>
         bool,
         "the next run gets the cache",
         false,
-        WorkerServer.Held.find("a") === IncrEval.empty,
+        phys_equal(WorkerServer.Held.find("a"), IncrEval.empty),
       );
       check(
         bool,
         "another key gets none",
         true,
-        WorkerServer.Held.find("b") === IncrEval.empty,
+        phys_equal(WorkerServer.Held.find("b"), IncrEval.empty),
       );
     },
   );
@@ -250,14 +250,17 @@ let test_held_by_document = () =>
         bool,
         "slide B does not get slide A's cache",
         true,
-        WorkerServer.Held.find(~doc="scratch:B", "") === IncrEval.empty,
+        phys_equal(
+          WorkerServer.Held.find(~doc="scratch:B", ""),
+          IncrEval.empty,
+        ),
       );
       let _ = run("", b);
       check(
         bool,
         "back on slide A, its own cache is still held",
         true,
-        WorkerServer.Held.find(~doc="scratch:A", "") === held_a,
+        phys_equal(WorkerServer.Held.find(~doc="scratch:A", ""), held_a),
       );
     },
   );
@@ -295,7 +298,7 @@ let test_held_dropped_on_failure = () =>
         bool,
         "no cache after a failure",
         true,
-        WorkerServer.Held.find("a") === IncrEval.empty,
+        phys_equal(WorkerServer.Held.find("a"), IncrEval.empty),
       );
     },
   );
