@@ -9,6 +9,9 @@
     "url": "https://github.com/hazelgrove/hazel/issues"
   },
   "homepage": "https://hazel.org",
+  "engines": {
+    "node": ">=22"
+  },
   "dependencies": {
     "algebrite": "^1.4.0",
     "hotkeys-js": "^3.8.7",

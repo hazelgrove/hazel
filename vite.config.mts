@@ -1,6 +1,5 @@
 import { defineConfig, Plugin } from "vite";
 import { viteStaticCopy, type Target } from "vite-plugin-static-copy";
-import fs from "fs";
 import path from "path";
 
 function watchExternalPlugin(filePath: string): Plugin {
@@ -10,11 +9,13 @@ function watchExternalPlugin(filePath: string): Plugin {
       const absPath = path.resolve(filePath);
       server.watcher.add(absPath);
 
-      fs.watchFile(absPath, () => {
-        const client = server.environments.client;
-        const module = client.moduleGraph.getModuleById(absPath);
-        if (module) client.moduleGraph.invalidateModule(module);
-        client.hot.send({ type: "full-reload", path: "*" });
+      server.watcher.on("change", changed => {
+        if (path.resolve(changed) === absPath) {
+          server.environments.client.hot.send({
+            type: "full-reload",
+            path: "*",
+          });
+        }
       });
     },
   };
