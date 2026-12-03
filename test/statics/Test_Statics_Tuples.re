@@ -274,9 +274,10 @@ let tests = (
             "label marked: " ++ src,
             true,
             List.exists(
-              fun
-              | Language.Mark.LabelNotFound("y", ["x"]) => true
-              | _ => false,
+              ~f=
+                fun
+                | Language.Mark.LabelNotFound("y", ["x"]) => true
+                | _ => false,
               subexp_marks(src, is_y),
             ),
           );
@@ -284,7 +285,7 @@ let tests = (
             Alcotest.bool,
             "dot unmarked: " ++ src,
             true,
-            subexp_marks(src, is_dot) == [],
+            List.is_empty(subexp_marks(src, is_dot)),
           );
         };
         check_src({|let t = (x=1) in t.y|});
@@ -630,6 +631,10 @@ let tests = (
           ),
         );
       },
+    ),
+    inconsistent_typecheck(
+      "Repeated label ascribed to a labeled tuple type",
+      parse_exp({|((a=1, a=2) : (a=Int, b=Int))|}),
     ),
     test_case("Bad label projection", `Quick, () => {
       annotated_tree_test(

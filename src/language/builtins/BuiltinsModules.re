@@ -56,44 +56,41 @@ let module_builtin =
     typ:
       Fresh.Typ.sig_(
         List.map(
-          ((n, ty)) => Fresh.Sig.sig_type(Fresh.TPat.var(n), ty),
+          ~f=((n, ty)) => Fresh.Sig.sig_type(Fresh.TPat.var(n), ty),
           types,
         )
-        @ List.map(sig_item_of_member, members),
+        @ List.map(~f=sig_item_of_member, members),
       )
       |> Typ.close(Ctx.empty)
       |> Typ.term_of,
-    imp: Fresh.Exp.module_(List.map(mod_item_of_member, members)),
+    imp: Fresh.Exp.module_(List.map(~f=mod_item_of_member, members)),
   });
 
 /* Members named by dropping [prefix] from each builtin's name; a builtin
    without the prefix is left out. */
 let by_prefix = (~prefix: string, builtins: list(builtin)): list(member) =>
   builtins
-  |> List.filter_map(b => {
-       let name = name_of_builtin(b);
-       String.starts_with(~prefix, name)
-       && String.length(name) > String.length(prefix)
-         ? Some({
-             member:
-               String.sub(
-                 name,
-                 String.length(prefix),
-                 String.length(name) - String.length(prefix),
-               ),
-             builtin: b,
-           })
-         : None;
-     });
+  |> List.filter_map(~f=b =>
+       switch (String.chop_prefix(name_of_builtin(b), ~prefix)) {
+       | Some(member) when !String.is_empty(member) =>
+         Some({
+           member,
+           builtin: b,
+         })
+       | Some(_)
+       | None => None
+       }
+     );
 
 /* Members that keep their names. */
 let same_names = (builtins: list(builtin)): list(member) =>
   List.map(
-    b =>
-      {
-        member: name_of_builtin(b),
-        builtin: b,
-      },
+    ~f=
+      b =>
+        {
+          member: name_of_builtin(b),
+          builtin: b,
+        },
     builtins,
   );
 
@@ -101,10 +98,10 @@ let same_names = (builtins: list(builtin)): list(member) =>
 let picked =
     (pool: list(builtin), pairs: list((Var.t, Var.t))): list(member) =>
   pairs
-  |> List.filter_map(((member, name)) =>
+  |> List.filter_map(~f=((member, name)) =>
        pool
-       |> List.find_opt(b => name_of_builtin(b) == name)
-       |> Option.map(builtin =>
+       |> List.find(~f=b => String.equal(name_of_builtin(b), name))
+       |> Option.map(~f=builtin =>
             {
               member,
               builtin,
@@ -115,15 +112,15 @@ let picked =
 /* ===== the pools ===== */
 
 let base_fns =
-  List.map(fn_builtin, BuiltinsBase.string_fns)
-  @ List.map(fn_builtin, BuiltinsBase.numeric_fns)
-  @ List.map(fn_builtin, BuiltinsBase.pair_fns)
-  @ List.map(fn_builtin, BuiltinsBase.misc_fns);
-let base_consts = List.map(const_builtin, BuiltinsBase.numeric_constants);
-let converters = List.map(of_atom_builtin, Atom.converter_builtins);
-let compares = List.map(fn_builtin, BuiltinsADT.ord_builtins);
-let list_fns = List.map(hazel_fn_builtin, BuiltinsList.builtins);
-let option_fns = List.map(hazel_fn_builtin, BuiltinsADT.builtins);
+  List.map(~f=fn_builtin, BuiltinsBase.string_fns)
+  @ List.map(~f=fn_builtin, BuiltinsBase.numeric_fns)
+  @ List.map(~f=fn_builtin, BuiltinsBase.pair_fns)
+  @ List.map(~f=fn_builtin, BuiltinsBase.misc_fns);
+let base_consts = List.map(~f=const_builtin, BuiltinsBase.numeric_constants);
+let converters = List.map(~f=of_atom_builtin, Atom.converter_builtins);
+let compares = List.map(~f=fn_builtin, BuiltinsADT.ord_builtins);
+let list_fns = List.map(~f=hazel_fn_builtin, BuiltinsList.builtins);
+let option_fns = List.map(~f=hazel_fn_builtin, BuiltinsADT.builtins);
 
 let pool =
   base_fns @ base_consts @ converters @ compares @ list_fns @ option_fns;
@@ -224,7 +221,7 @@ let option_module =
 let pair_module =
   module_builtin(
     ~name="Pair",
-    same_names(List.map(fn_builtin, BuiltinsBase.pair_fns)),
+    same_names(List.map(~f=fn_builtin, BuiltinsBase.pair_fns)),
   );
 
 /* ===== implicit instances =====
@@ -306,8 +303,8 @@ let string_show =
 let instance =
     (~name: Var.t, ~ty: Typ.t, ~member: Var.t, ~from: Var.t): option(builtin) =>
   pool
-  |> List.find_opt(b => name_of_builtin(b) == from)
-  |> Option.map(builtin =>
+  |> List.find(~f=b => String.equal(name_of_builtin(b), from))
+  |> Option.map(~f=builtin =>
        module_builtin(
          ~name,
          ~types=[("T", ty)],
@@ -326,7 +323,7 @@ let show_instances =
     ("ShowFloat", Fresh.Typ.float(), "string_of_float"),
     ("ShowBool", Fresh.Typ.bool(), "string_of_bool"),
   ]
-  |> List.filter_map(((name, ty, from)) =>
+  |> List.filter_map(~f=((name, ty, from)) =>
        instance(~name, ~ty, ~member="show", ~from)
      )
   |> (
@@ -354,7 +351,7 @@ let ord_instances =
     ("OrdFloat", Fresh.Typ.float(), "float_compare"),
     ("OrdString", Fresh.Typ.string(), "string_compare"),
   ]
-  |> List.filter_map(((name, ty, from)) =>
+  |> List.filter_map(~f=((name, ty, from)) =>
        instance(~name, ~ty, ~member="compare", ~from)
      );
 
@@ -375,7 +372,7 @@ let instances: list(builtin) = show_instances @ ord_instances;
 
 let signature_entries: list(Ctx.entry) =
   signature_aliases
-  |> List.map(((name, typ)) =>
+  |> List.map(~f=((name, typ)) =>
        Ctx.TVarEntry({
          name,
          id: Id.invalid,

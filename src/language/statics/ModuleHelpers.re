@@ -6,7 +6,7 @@
    roots (`M` in `M.T`): its free variables that are bound as values. */
 let collect_module_refs_in_typ = (ctx: Ctx.t, id: Id.t, typ: Typ.t): CoCtx.t => {
   Typ.free_vars(typ)
-  |> List.filter_map(name =>
+  |> List.filter_map(~f=name =>
        switch (Ctx.lookup_var(ctx, name)) {
        | Some(_) =>
          Some(CoCtx.singleton(name, id, Unknown(Internal) |> Typ.temp))
@@ -25,7 +25,7 @@ let rec collect_pat_type_refs = (ctx: Ctx.t, pat: Pat.t): CoCtx.t =>
       collect_pat_type_refs(ctx, p),
     ])
   | Tuple(ps)
-  | ListLit(ps) => CoCtx.union(List.map(collect_pat_type_refs(ctx), ps))
+  | ListLit(ps) => CoCtx.union(List.map(~f=collect_pat_type_refs(ctx), ps))
   | Cons(p1, p2)
   | TupLabel(p1, p2)
   | Ap(p1, p2) =>
@@ -42,7 +42,7 @@ let rec collect_pat_type_refs = (ctx: Ctx.t, pat: Pat.t): CoCtx.t =>
    are expanded in the exported member types. */
 let declared_type_names = (items: list(Mod.t)): list(Var.t) =>
   items
-  |> List.filter_map((item: Mod.t) =>
+  |> List.filter_map(~f=(item: Mod.t) =>
        switch (item.term) {
        | ModType({term: Var(n), _}, _) => Some(n)
        | _ => None
@@ -52,16 +52,17 @@ let declared_type_names = (items: list(Mod.t)): list(Var.t) =>
 
 /* Whether a later item declares type member [name] again. */
 let type_declared_later = (name: Var.t, later: list(Mod.t)): bool =>
-  List.exists(String.equal(name), declared_type_names(later));
+  List.exists(~f=String.equal(name), declared_type_names(later));
 
 /* The signature's abstract type members the body [declared]: a member
    typed by one is checked against the body's definition. */
 let abstract_members =
     (~declared: list(Var.t), ana_items: list(Sig.t)): list(Var.t) =>
   Sig.members(ana_items)
-  |> List.filter_map((m: Sig.member) =>
+  |> List.filter_map(~f=(m: Sig.member) =>
        switch (m) {
-       | TypeAbstract(name) when List.exists(String.equal(name), declared) =>
+       | TypeAbstract(name)
+           when List.exists(~f=String.equal(name), declared) =>
          Some(name)
        | TypeAbstract(_)
        | TypeManifest(_)
@@ -77,14 +78,14 @@ let abstract_members =
 let expected_members =
     (~ctx: Ctx.t, ~declared: list(Var.t), ana_items: list(Sig.t))
     : list(Sig.member) => {
-  let expand = name => List.exists(String.equal(name), declared);
+  let expand = name => List.exists(~f=String.equal(name), declared);
   let own =
     abstract_members(~declared, ana_items)
-    |> List.map(name => (name, (Var(name): Typ.term) |> Typ.temp));
+    |> List.map(~f=name => (name, (Var(name): Typ.term) |> Typ.temp));
   let read = ty =>
     Typ.resolve_type_members(own, Typ.normalize(~expand, ctx, ty));
   Sig.members(ana_items)
-  |> List.map((m: Sig.member) =>
+  |> List.map(~f=(m: Sig.member) =>
        switch (m) {
        | Val(name, ty) => Sig.Val(name, read(ty))
        | TypeManifest(name, ty) => Sig.TypeManifest(name, read(ty))
@@ -106,21 +107,22 @@ let meet_expectations =
     (~ctx: Ctx.t, es: list(option(pat_expectation)))
     : option(pat_expectation) =>
   List.fold_left(
-    (acc, e) =>
-      switch (acc, e) {
-      | (None, e) => e
-      | (acc, None) => acc
-      | (Some(acc), Some(e)) =>
-        switch (Typ.meet(ctx, acc.ty, e.ty)) {
-        | Some(ty) =>
-          Some({
-            ty,
-            names: acc.names @ e.names,
-          })
-        | None => Some(acc)
-        }
-      },
-    None,
+    ~f=
+      (acc, e) =>
+        switch (acc, e) {
+        | (None, e) => e
+        | (acc, None) => acc
+        | (Some(acc), Some(e)) =>
+          switch (Typ.meet(ctx, acc.ty, e.ty)) {
+          | Some(ty) =>
+            Some({
+              ty,
+              names: acc.names @ e.names,
+            })
+          | None => Some(acc)
+          }
+        },
+    ~init=None,
     es,
   );
 
@@ -140,7 +142,7 @@ let rec path_of_exp = (ctx: Ctx.t, e: Exp.t): option(Typ.t) =>
     }
   | Dot(e, {term: Label(label), _}) =>
     path_of_exp(ctx, e)
-    |> Option.map(path =>
+    |> Option.map(~f=path =>
          ProdProjection(path, Label(label) |> Typ.temp) |> Typ.temp
        )
   | Dot(_)
@@ -203,7 +205,7 @@ let rec expected_pat_type =
   switch (pat.term) {
   | Var(x) =>
     Sig.find_value(expected, x)
-    |> Option.map(ty =>
+    |> Option.map(~f=ty =>
          {
            ty,
            names: [x],
@@ -213,9 +215,9 @@ let rec expected_pat_type =
      like a plain binder of its name. */
   | Implicit(mp) =>
     MPat.name(mp)
-    |> Option.bind(_, x =>
+    |> Option.bind(_, ~f=x =>
          Sig.find_value(expected, x)
-         |> Option.map(ty =>
+         |> Option.map(~f=ty =>
               {
                 ty,
                 names: [x],
@@ -227,39 +229,46 @@ let rec expected_pat_type =
   | Projector(_, p) => go(p)
   | TupLabel({term: Label(l), _}, p) =>
     go(p)
-    |> Option.map(e =>
+    |> Option.map(~f=e =>
          {
            ...e,
            ty: TupLabel(Label(l) |> Typ.temp, e.ty) |> Typ.temp,
          }
        )
   | Tuple(ps) =>
-    let es = List.map(go, ps);
-    List.exists(Option.is_some, es)
+    let es = List.map(~f=go, ps);
+    List.exists(~f=Option.is_some, es)
       ? Some({
           ty:
             Prod(
               List.map(
-                Option.fold(
-                  ~none=Unknown(SynSwitch) |> Typ.temp,
-                  ~some=(e: pat_expectation) =>
-                  e.ty
-                ),
+                ~f=
+                  Option.value_map(
+                    ~default=Unknown(SynSwitch) |> Typ.temp,
+                    ~f=(e: pat_expectation) =>
+                    e.ty
+                  ),
                 es,
               ),
             )
             |> Typ.temp,
           names:
             List.concat_map(
-              Option.fold(~none=[], ~some=(e: pat_expectation) => e.names),
+              ~f=
+                Option.value_map(~default=[], ~f=(e: pat_expectation) =>
+                  e.names
+                ),
               es,
             ),
         })
       : None;
   | Cons(p1, p2) =>
-    meet_expectations(~ctx, [Option.map(list_of, go(p1)), go(p2)])
+    meet_expectations(~ctx, [Option.map(~f=list_of, go(p1)), go(p2)])
   | ListLit(ps) =>
-    meet_expectations(~ctx, List.map(p => Option.map(list_of, go(p)), ps))
+    meet_expectations(
+      ~ctx,
+      List.map(~f=p => Option.map(~f=list_of, go(p)), ps),
+    )
   | TupLabel(_, _)
   | Ap(_, _)
   | Invalid(_)
@@ -293,7 +302,7 @@ let missing_items =
     (~ana_items: list(Sig.t), have: list(Sig.t)): list(Sig.t) => {
   let have = Sig.members(have);
   ana_items
-  |> List.filter(item =>
+  |> List.filter(~f=item =>
        switch (Sig.member_of_item(item)) {
        | Some(Val(x, _)) => Option.is_none(Sig.find_value(have, x))
        | Some(TypeManifest(t, _) | TypeAbstract(t)) =>
@@ -308,18 +317,19 @@ let missing_items =
    name. Holes in definitions and annotations do not count. */
 let has_hole_binder = (items: list(Mod.t)): bool =>
   List.exists(
-    (item: Mod.t) =>
-      switch (item.term) {
-      | EmptyHole
-      | MultiHole(_) => true
-      | ModLet(pat, _) => Pat.has_hole_binder(Pat.binder(pat))
-      | ModuleMod(mp, _) => MPat.has_hole(mp)
-      | ModType({term: EmptyHole | MultiHole(_), _}, _) => true
-      | ModType(_)
-      | ModExp(_)
-      | ModVal(_)
-      | Invalid(_) => false
-      },
+    ~f=
+      (item: Mod.t) =>
+        switch (item.term) {
+        | EmptyHole
+        | MultiHole(_) => true
+        | ModLet(pat, _) => Pat.has_hole_binder(Pat.binder(pat))
+        | ModuleMod(mp, _) => MPat.has_hole(mp)
+        | ModType({term: EmptyHole | MultiHole(_), _}, _) => true
+        | ModType(_)
+        | ModExp(_)
+        | ModVal(_)
+        | Invalid(_) => false
+        },
     items,
   );
 
@@ -342,19 +352,20 @@ let sealed =
      the exported signature names the member by its leaf. */
   let close_abstract = ty =>
     List.fold_left(
-      (ty, name) =>
-        Typ.subst(
-          (TypeMember(name): Typ.term) |> Typ.temp,
-          (Var(name): TPat.term) |> TPat.fresh,
-          ty,
-        ),
-      ty,
+      ~f=
+        (ty, name) =>
+          Typ.subst(
+            (TypeMember(name): Typ.term) |> Typ.temp,
+            (Var(name): TPat.term) |> TPat.fresh,
+            ty,
+          ),
+      ~init=ty,
       abstract,
     );
   have
-  |> List.map(item =>
+  |> List.map(~f=item =>
        switch (Sig.member_of_item(item)) {
-       | Some(Val(x, ty)) when List.exists(String.equal(x), checked) =>
+       | Some(Val(x, ty)) when List.exists(~f=String.equal(x), checked) =>
          switch (Sig.find_value(expected, x)) {
          | Some(expected) =>
            Sig.map_typ(
@@ -364,7 +375,7 @@ let sealed =
          | None => item
          }
        | Some(TypeManifest(name, _))
-           when List.exists(String.equal(name), mismatched_types) =>
+           when List.exists(~f=String.equal(name), mismatched_types) =>
          switch (Sig.find_type_def(expected, name)) {
          | Some(expected) => Sig.map_typ(_ => expected, item)
          | None => item

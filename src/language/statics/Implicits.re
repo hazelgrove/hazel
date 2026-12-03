@@ -71,7 +71,7 @@ let is_module_of = (ctx, ~sig_, ty) =>
 let path_members = (~s: Var.t, ty: Typ.t): option(list(string)) => {
   let rec go = (ty, acc) =>
     switch (Typ.term_of(Typ.strip_parens(ty))) {
-    | Var(x) => x == s ? Some(acc) : None
+    | Var(x) => String.equal(x, s) ? Some(acc) : None
     | ProdProjection(p, {term: Label(l), _}) => go(p, [l, ...acc])
     | _ => None
     };
@@ -109,7 +109,7 @@ let rec member_eqs =
   switch (path_members(~s, want)) {
   | Some([_, ..._] as members) =>
     let got = reportable(got);
-    uninformative(got) ? [] : [(String.concat(".", members), got)];
+    uninformative(got) ? [] : [(String.concat(~sep=".", members), got)];
   | Some([])
   | None =>
     switch (
@@ -120,14 +120,14 @@ let rec member_eqs =
       recur(w_in, g_in) @ recur(w_out, g_out)
     | (List(w), List(g)) => recur(w, g)
     | (Prod(ws), Prod(gs)) when List.length(ws) == List.length(gs) =>
-      List.concat(List.map2(recur, ws, gs))
+      List.concat(List.map2_exn(~f=recur, ws, gs))
     /* A label, not a position, decides where a component goes, so only
        components under the same label are matched. */
     | (
         TupLabel({term: Label(l_want), _}, w),
         TupLabel({term: Label(l_got), _}, g),
       )
-        when l_want == l_got =>
+        when String.equal(l_want, l_got) =>
       recur(w, g)
     | _ => []
     }
@@ -137,9 +137,11 @@ let rec member_eqs =
 /* Keep the first requirement recorded for each member. */
 let dedup_eqs = (eqs: list((string, Typ.t))) =>
   List.fold_left(
-    (acc, (name, ty)) =>
-      List.mem_assoc(name, acc) ? acc : acc @ [(name, ty)],
-    [],
+    ~f=
+      (acc, (name, ty)) =>
+        List.Assoc.mem(acc, name, ~equal=String.equal)
+          ? acc : acc @ [(name, ty)],
+    ~init=[],
     eqs,
   );
 
@@ -155,9 +157,10 @@ let instantiate =
     : Typ.t => {
   let ty =
     List.fold_left(
-      (ty, (from, to_)) =>
-        Typ.subst(~binder=`Var, to_, Var(from) |> TPat.fresh, ty),
-      ty,
+      ~f=
+        (ty, (from, to_)) =>
+          Typ.subst(~binder=`Var, to_, Var(from) |> TPat.fresh, ty),
+      ~init=ty,
       subst,
     );
   switch (erased) {
@@ -182,22 +185,19 @@ let instantiate =
 let rename_expected = (~binders: list(Var.t), dom: Typ.t, cod: Typ.t) => {
   let expected = Typ.binder_names(Typ.implicit_binders(dom));
   if (List.length(expected) == List.length(binders)) {
-    List.fold_left2(
-      ((dom, cod), from, to_) =>
-        if (from == to_) {
-          (dom, cod);
-        } else {
-          let rename =
-            Typ.subst(
-              ~binder=`Var,
-              Var(to_) |> Typ.temp,
-              Var(from) |> TPat.fresh,
-            );
-          (rename(dom), rename(cod));
-        },
-      (dom, cod),
-      expected,
-      binders,
+    List.fold2_exn(
+      expected, binders, ~init=(dom, cod), ~f=((dom, cod), from, to_) =>
+      if (String.equal(from, to_)) {
+        (dom, cod);
+      } else {
+        let rename =
+          Typ.subst(
+            ~binder=`Var,
+            Var(to_) |> Typ.temp,
+            Var(from) |> TPat.fresh,
+          );
+        (rename(dom), rename(cod));
+      }
     );
   } else {
     (dom, cod);
@@ -220,11 +220,12 @@ let plan =
     )
     : option(t) => {
   let p = List.length(comps);
-  let k = List.length(List.filter(((b, _)) => b != None, comps));
+  let k =
+    List.length(List.filter(~f=((b, _)) => Option.is_some(b), comps));
   let n = p - k;
   let literal = literal_items(arg);
   let instances = Ctx.implicit_instances(ctx);
-  let instance_names = List.map((v: Ctx.var_entry) => v.name, instances);
+  let instance_names = List.map(~f=(v: Ctx.var_entry) => v.name, instances);
   let strengthened = (v: Ctx.var_entry) =>
     Typ.strengthen(v.typ, ~path=Var(v.name) |> Typ.temp);
   /* One reading of the argument: [m] components with types [arg_tys] and
@@ -238,26 +239,28 @@ let plan =
          remain and that argument is a module fitting its signature. */
       let (_, _, supplies) =
         List.fold_left(
-          ((j, extras, acc), (binder, _)) =>
-            switch (binder) {
-            | None => (j + 1, extras, [Given(j), ...acc])
-            | Some((_, sig_)) =>
-              extras > 0
-              && j < m
-              && is_module_of(ctx, ~sig_, List.nth(arg_tys, j))
-                ? (j + 1, extras - 1, [Given(j), ...acc])
-                : (j, extras, [Resolve, ...acc])
-            },
-          (0, m - n, []),
+          ~f=
+            ((j, extras, acc), (binder, _)) =>
+              switch (binder) {
+              | None => (j + 1, extras, [Given(j), ...acc])
+              | Some((_, sig_)) =>
+                extras > 0
+                && j < m
+                && is_module_of(ctx, ~sig_, List.nth_exn(arg_tys, j))
+                  ? (j + 1, extras - 1, [Given(j), ...acc])
+                  : (j, extras, [Resolve, ...acc])
+              },
+          ~init=(0, m - n, []),
           comps,
         );
       let supplies = List.rev(supplies);
       let consumed =
         List.length(
           List.filter(
-            fun
-            | Given(_) => true
-            | Resolve => false,
+            ~f=
+              fun
+              | Given(_) => true
+              | Resolve => false,
             supplies,
           ),
         );
@@ -270,45 +273,52 @@ let plan =
            an expectation, the codomain must fit it. */
         let narrow = (~subst, ~erased, s, rest, cands) =>
           List.filter(
-            (v: Ctx.var_entry) => {
-              let subst = subst @ [(s, Var(v.name) |> Typ.temp)];
-              let erased =
-                erased @ List.filter_map((((b, _), _)) => b, rest);
-              let inst = instantiate(ctx, ~subst, ~erased);
-              List.for_all(
-                (((binder, ty), supply)) =>
-                  switch (supply) {
-                  | Given(j) =>
-                    let want =
-                      switch (binder) {
-                      | Some((_, sig_)) => sig_
-                      | None => ty
-                      };
-                    fits(ctx, ~ana=inst(want), ~syn=List.nth(arg_tys, j));
-                  | Resolve => true
-                  },
-                rest,
-              )
-              && (Typ.is_syn(ana) || fits(ctx, ~ana, ~syn=inst(cod)));
-            },
+            ~f=
+              (v: Ctx.var_entry) => {
+                let subst = subst @ [(s, Var(v.name) |> Typ.temp)];
+                let erased =
+                  erased @ List.filter_map(~f=(((b, _), _)) => b, rest);
+                let inst = instantiate(ctx, ~subst, ~erased);
+                List.for_all(
+                  ~f=
+                    (((binder, ty), supply)) =>
+                      switch (supply) {
+                      | Given(j) =>
+                        let want =
+                          switch (binder) {
+                          | Some((_, sig_)) => sig_
+                          | None => ty
+                          };
+                        fits(
+                          ctx,
+                          ~ana=inst(want),
+                          ~syn=List.nth_exn(arg_tys, j),
+                        );
+                      | Resolve => true
+                      },
+                  rest,
+                )
+                && (Typ.is_syn(ana) || fits(ctx, ~ana, ~syn=inst(cod)));
+              },
             cands,
           );
         /* What the call requires of binder [s]: the later explicit
            components' arguments and, under an expectation, the codomain. */
         let requirements = (~inst, s, rest) =>
           List.concat_map(
-            (((binder, ty), supply)) =>
-              switch (binder, supply) {
-              | (None, Given(j)) =>
-                member_eqs(
-                  ctx,
-                  ~s,
-                  ~want=inst(ty),
-                  ~got=List.nth(arg_tys, j),
-                )
-              | (Some(_), _)
-              | (None, Resolve) => []
-              },
+            ~f=
+              (((binder, ty), supply)) =>
+                switch (binder, supply) {
+                | (None, Given(j)) =>
+                  member_eqs(
+                    ctx,
+                    ~s,
+                    ~want=inst(ty),
+                    ~got=List.nth_exn(arg_tys, j),
+                  )
+                | (Some(_), _)
+                | (None, Resolve) => []
+                },
             rest,
           )
           @ (
@@ -346,8 +356,8 @@ let plan =
               let (subst, erased) =
                 switch (
                   Option.bind(
-                    List.nth(arg_exps, j),
-                    ModuleHelpers.path_of_exp(ctx),
+                    List.nth_exn(arg_exps, j),
+                    ~f=ModuleHelpers.path_of_exp(ctx),
                   )
                 ) {
                 | Some(path) => (subst @ [(s, path)], erased)
@@ -366,8 +376,9 @@ let plan =
               let sig_ = inst(sig_);
               let cands =
                 List.filter(
-                  (v: Ctx.var_entry) =>
-                    is_module_of(ctx, ~sig_, strengthened(v)),
+                  ~f=
+                    (v: Ctx.var_entry) =>
+                      is_module_of(ctx, ~sig_, strengthened(v)),
                   instances,
                 );
               let cands =
@@ -414,7 +425,7 @@ let plan =
                       binder: s,
                       signature: sig_,
                       candidates:
-                        List.map((v: Ctx.var_entry) => v.name, cands),
+                        List.map(~f=(v: Ctx.var_entry) => v.name, cands),
                     }),
                   ],
                   items,
@@ -424,7 +435,7 @@ let plan =
             };
           };
         let (subst, erased, slots, resolved, marks, ty_items) =
-          go([], [], [], [], [], [], List.combine(comps, supplies));
+          go([], [], [], [], [], [], List.zip_exn(comps, supplies));
         /* A single remaining component is the argument itself unless the
            argument is a (one-item) literal tuple. */
         let ty_in =
@@ -454,10 +465,10 @@ let plan =
     let arg_tys =
       switch (whnf_term(ctx, arg_ty)) {
       | Prod(ts) when List.length(ts) == m => ts
-      | _ => List.init(m, _ => Unknown(Internal) |> Typ.temp)
+      | _ => List.init(m, ~f=_ => Unknown(Internal) |> Typ.temp)
       };
     switch (
-      attempt(~literal, ~m, ~arg_tys, ~arg_exps=List.map(Option.some, es))
+      attempt(~literal, ~m, ~arg_tys, ~arg_exps=List.map(~f=Option.some, es))
     ) {
     | Some(_) as r => r
     | None when n == 1 => whole_arg()
@@ -474,9 +485,9 @@ let plan =
     let arg_tys =
       switch (whnf_term(ctx, arg_ty)) {
       | Prod(ts) when List.length(ts) == m => ts
-      | _ => List.init(m, _ => Unknown(Internal) |> Typ.temp)
+      | _ => List.init(m, ~f=_ => Unknown(Internal) |> Typ.temp)
       };
-    attempt(~literal, ~m, ~arg_tys, ~arg_exps=List.init(m, _ => None));
+    attempt(~literal, ~m, ~arg_tys, ~arg_exps=List.init(m, ~f=_ => None));
   };
 };
 
@@ -485,7 +496,7 @@ let plan =
    Synthetic nodes get ids derived from the application's, so no registered
    id carries a term its recorded info does not describe. */
 let splice = (~site: Id.t, plan: t, arg_elab: Exp.t): Exp.t =>
-  if (List.for_all(Option.is_none, plan.slots)) {
+  if (List.for_all(~f=Option.is_none, plan.slots)) {
     arg_elab;
   } else {
     let next = ref(site);
@@ -500,13 +511,14 @@ let splice = (~site: Id.t, plan: t, arg_elab: Exp.t): Exp.t =>
     let fill = (given: list(Exp.t)): list(Exp.t) => {
       let (_, rev) =
         List.fold_left(
-          ((given, acc), slot) =>
-            switch (slot, given) {
-            | (Some(o), _) => (given, [node(o), ...acc])
-            | (None, [e, ...given]) => (given, [e, ...acc])
-            | (None, []) => (given, [fresh(EmptyHole: Exp.term), ...acc])
-            },
-          (given, []),
+          ~f=
+            ((given, acc), slot) =>
+              switch (slot, given) {
+              | (Some(o), _) => (given, [node(o), ...acc])
+              | (None, [e, ...given]) => (given, [e, ...acc])
+              | (None, []) => (given, [fresh(EmptyHole: Exp.term), ...acc])
+              },
+          ~init=(given, []),
           plan.slots,
         );
       List.rev(rev);
@@ -516,14 +528,14 @@ let splice = (~site: Id.t, plan: t, arg_elab: Exp.t): Exp.t =>
     | (_, Some(es)) when plan.literal_tuple =>
       fresh(Tuple(fill(es)): Exp.term)
     | _ =>
-      let given = List.length(List.filter(Option.is_none, plan.slots));
+      let given = List.length(List.filter(~f=Option.is_none, plan.slots));
       if (given == 1) {
         fresh(Tuple(fill([arg_elab])): Exp.term);
       } else {
         /* A tuple-typed argument that is not a literal: destructure it. */
-        let names = List.init(given, i => "%a" ++ string_of_int(i));
-        let vars = List.map(x => fresh(Var(x): Pat.term), names);
-        let refs = List.map(x => fresh(Var(x): Exp.term), names);
+        let names = List.init(given, ~f=i => "%a" ++ Int.to_string(i));
+        let vars = List.map(~f=x => fresh(Var(x): Pat.term), names);
+        let refs = List.map(~f=x => fresh(Var(x): Exp.term), names);
         fresh(
           Let(
             fresh(Tuple(vars): Pat.term),
@@ -538,7 +550,7 @@ let splice = (~site: Id.t, plan: t, arg_elab: Exp.t): Exp.t =>
 /* The resolved instances count as uses at the application. */
 let co_ctx = (~site: Id.t, plan: t): CoCtx.t =>
   plan.resolved
-  |> List.map(((_, inst)) =>
+  |> List.map(~f=((_, inst)) =>
        CoCtx.singleton(inst, site, Unknown(Internal) |> Typ.temp)
      )
   |> CoCtx.union;

@@ -78,7 +78,7 @@ let rec binder = (mp: t): option((Var.t, option(TermBase.Typ.t))) =>
   switch (IdTagged.term_of(mp)) {
   | Var(x) => Some((x, None))
   | Asc(inner, ty) =>
-    binder(inner) |> Option.map(((x, _)) => (x, Some(ty)))
+    binder(inner) |> Option.map(~f=((x, _)) => (x, Some(ty)))
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => None

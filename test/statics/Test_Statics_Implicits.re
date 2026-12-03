@@ -1,6 +1,7 @@
 open Alcotest;
 open Language;
 open Test_Statics_Prelude;
+open Poly;
 module T = FTemp.Typ;
 
 /* Modular implicits: `implicit S : SIG` components of a function parameter
@@ -163,8 +164,8 @@ let requires = (binder, constraints) =>
   | Mark.ImplicitNotFound({binder: b, constraints: cs, _}) =>
     b == binder
     && List.length(cs) == List.length(constraints)
-    && List.for_all2(
-         ((n1, t1), (n2, t2)) => n1 == n2 && Typ.fast_equal(t1, t2),
+    && List.for_all2_exn(
+         ~f=((n1, t1), (n2, t2)) => n1 == n2 && Typ.fast_equal(t1, t2),
          cs,
          constraints,
        )
@@ -201,7 +202,7 @@ let message_test = (name, source, expected) =>
       expected,
       true,
       Haz3lcore.ErrorPrint.all(statics(parse_exp(source)))
-      |> List.exists(Util.StringUtil.plain_match(expected)),
+      |> List.exists(~f=Util.StringUtil.plain_match(expected)),
     )
   );
 
@@ -233,7 +234,7 @@ let marks_on_application_test = (name, source, f, pred) =>
         | Ap(_, {term: Var(x), _}, _) => x == f
         | _ => false,
       )
-      |> List.exists(pred),
+      |> List.exists(~f=pred),
     )
   );
 
@@ -389,11 +390,12 @@ let test_unannotated_binder_path =
       false,
       statics(parse_exp({|let f = fun (implicit S, x : S.T) -> x in f|}))
       |> errors
-      |> List.concat_map(snd)
+      |> List.concat_map(~f=snd)
       |> List.exists(
-           fun
-           | Mark.TypWantModule(_) => true
-           | _ => false,
+           ~f=
+             fun
+             | Mark.TypWantModule(_) => true
+             | _ => false,
          ),
     )
   );
