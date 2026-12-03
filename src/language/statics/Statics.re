@@ -455,7 +455,8 @@ and uexp_to_info_map =
     | Asc(e, t2) =>
       let (t, m) = go_typ(t2, ~expects=TypExpectation.TypeExpected, m);
       /* Desugar any Sig types in the annotation without full normalization */
-      let t_ty = Typ.desugar_sig(ctx, t.user_term);
+      let t_ty =
+        Typ.desugar_sig(ctx, t.user_term) |> Typ.unbound_to_unknown(ctx);
       let (e, e_elab, m) = go(~ana=t_ty, ~ctx=t.ctx, e, m);
       let typ_refs =
         ModuleHelpers.collect_module_refs_in_typ(ctx, Typ.rep_id(t2), t2);
@@ -1802,7 +1803,8 @@ and uexp_to_info_map =
       | Some(name) =>
         add(
           ~elab_term,
-          ~elab_syn_ty=Typ.subst(utyp, name, ty_body),
+          ~elab_syn_ty=
+            Typ.subst(Typ.unbound_to_unknown(ctx, utyp), name, ty_body),
           ~marks=[],
           ~co_ctx=fn.co_ctx,
           ~probe_targets=fn.probe_targets,
@@ -2625,8 +2627,11 @@ and uexp_to_info_map =
         let bind = ty => Ctx.extend_alias(ctx, name, TPat.rep_id(bound), ty);
         let (ty_def, ctx_def, ctx_body) =
           switch (def) {
-          | Plain => (utyp_desugared, ctx, bind(utyp_desugared))
+          | Plain =>
+            let ty = Typ.unbound_to_unknown(ctx, utyp_desugared);
+            (ty, ctx, bind(ty));
           | Recursive(ty_rec) =>
+            let ty_rec = Typ.unbound_to_unknown(ctx, ty_rec);
             let ctx_def = bind(ty_rec);
             (ty_rec, ctx_def, ctx_def);
           };
@@ -3721,7 +3726,8 @@ and upat_to_info_map =
       let (ann, m) =
         utyp_to_info_map(~ctx, ~ancestors=ancestors_inclusive, ann, m);
       /* Desugar any Sig types in the annotation without full normalization */
-      let ann_ty = Typ.desugar_sig(ctx, ann.user_term);
+      let ann_ty =
+        Typ.desugar_sig(ctx, ann.user_term) |> Typ.unbound_to_unknown(ctx);
       let (p, p_elab, m) =
         go(~ctx, ~under_ascription=true, ~ana=ann_ty, p, m);
       add(

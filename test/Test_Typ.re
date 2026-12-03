@@ -325,14 +325,21 @@ let unshadow_tests = {
         )
       ),
       test_case(
-        "a name an alias mentions while unbound is numbered", `Quick, () =>
+        "Typ.unbound_to_unknown makes only the names ctx does not bind unknown",
+        `Quick,
+        () =>
         check(
-          renamed,
-          "T",
-          Some("T#1"),
-          Typ.unshadow(
-            Ctx.extend_alias(Ctx.empty, "S", Id.mk(), var("T")),
-            "T",
+          typ,
+          "poly U -> U -> S -> ?",
+          poly("U", u =>
+            arrow(
+              u,
+              arrow(var("S"), Unknown(Hole(Invalid("T"))) |> Typ.temp),
+            )
+          ),
+          Typ.unbound_to_unknown(
+            Ctx.extend_tvar(Ctx.empty, abstract("S")),
+            poly("U", u => arrow(u, arrow(var("S"), var("T")))),
           ),
         )
       ),

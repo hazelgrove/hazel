@@ -495,30 +495,35 @@ and rename_var_in_sig =
     ]
   };
 
-/* Whether binding `name` over ctx would change what a type already in
-   ctx means: the name is bound, or an alias mentions it while it is
-   unbound. */
-let would_capture = (ctx: Ctx.t, name: string): bool =>
-  Option.is_some(Ctx.lookup_tvar(ctx, name))
-  || List.exists(
-       ctx.entries,
-       ~f=
-         fun
-         | Ctx.TVarEntry({kind: Singleton(ty), _}) =>
-           List.mem(free_vars(ty), name, ~equal=String.equal)
-         | _ => false,
-     );
+/* Whether `name` is bound in ctx. Written types enter statics through
+   `unbound_to_unknown`, so every type name in ctx is bound there, and
+   binding a name that is not bound cannot capture anything. */
+let is_bound = (ctx: Ctx.t, name: string): bool =>
+  Option.is_some(Ctx.lookup_tvar(ctx, name));
 
-/* When binding `name` over ctx would capture, the fresh name to bind it
-   under instead: `name#1`, `name#2`, ..., the first that would not
-   capture. `#` cannot occur in a written name, so no name in the binder's
-   scope is taken; `surface_name` recovers the written one. None when the
-   name binds as written. */
+/* ty with each type name ctx does not bind replaced by the unknown type,
+   so a binding added to ctx later cannot capture it. */
+let unbound_to_unknown = (ctx: Ctx.t, ty: t): t =>
+  List.fold(free_vars(ty), ~init=ty, ~f=(ty, name) =>
+    is_bound(ctx, name)
+      ? ty
+      : subst(
+          Unknown(Hole(Invalid(name))) |> temp,
+          Var(name) |> TPat.fresh,
+          ty,
+        )
+  );
+
+/* When `name` is bound in ctx, the fresh name to bind it under instead:
+   `name#1`, `name#2`, ..., the first that is not bound. `#` cannot occur
+   in a written name, so no name in the binder's scope is taken;
+   `surface_name` recovers the written one. None when the name binds as
+   written. */
 let unshadow = (ctx: Ctx.t, name: string): option(string) =>
-  if (would_capture(ctx, name)) {
+  if (is_bound(ctx, name)) {
     let rec fresh = k => {
       let name' = name ++ "#" ++ Int.to_string(k);
-      would_capture(ctx, name') ? fresh(k + 1) : name';
+      is_bound(ctx, name') ? fresh(k + 1) : name';
     };
     Some(fresh(1));
   } else {

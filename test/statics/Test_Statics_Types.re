@@ -553,6 +553,33 @@ let x : A = 1 in
       "an annotation is checked against the alias it named, not a later one",
       {|type T = Int in let x : T = 1 in type T = Bool in !x|},
     ),
+    /* A type name unbound where it is written is the unknown type, so a
+       later binding of the name does not capture it. */
+    reports_errors(
+      1,
+      "an unbound name in an annotation is not captured by the first later alias",
+      {|let f = fun (x : T) -> x in type T = Int in type T = Bool in f(true)|},
+    ),
+    reports_errors(
+      1,
+      "an unbound name in an annotation is not captured by the alias in scope at its use",
+      {|let f = fun (x : T) -> x in type T = Int in type T = Bool in f(1)|},
+    ),
+    reports_errors(
+      1,
+      "an unbound name in an expected type is not captured by an alias in its scope",
+      {|((type T = Bool in 1) : T)|},
+    ),
+    reports_errors(
+      2,
+      "an unbound name in an annotation is not captured by a later type function variable",
+      {|let f : T -> T = fun x -> x in typfun T -> typfun T -> (f : T -> T)|},
+    ),
+    reports_errors(
+      1,
+      "an unbound name in a constructor's type is not captured by a later alias",
+      {|type S = + A(T) in type T = Int in type T = Bool in A(true)|},
+    ),
     fully_consistent_typecheck(
       "a renamed type binder does not take a name written in its scope",
       {|type a = Int in type a = Bool in type a' = String in (true : a)|},
