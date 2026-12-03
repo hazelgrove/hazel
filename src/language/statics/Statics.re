@@ -463,8 +463,7 @@ and uexp_to_info_map =
       let (e, e_elab, m) = go(~ana=t_ty, ~ctx=t.ctx, e, m);
       /* The annotation carries the expectation, so an ascription the body's
          rule added to settle on it would only repeat it. */
-      let e_elab =
-        inserted_ascription(e_elab) |> Option.value(~default=e_elab);
+      let e_elab = without_inserted_ascription(e_elab);
       let typ_refs =
         ModuleHelpers.collect_module_refs_in_typ(ctx, Typ.rep_id(t2), t2);
       add(

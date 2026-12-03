@@ -174,6 +174,35 @@ let ascribes_constructor = (name, program, ctr) =>
     },
   );
 
+/* The elaboration of `program` has `n` ascriptions. */
+let ascriptions = (name, program, n) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let (_, elab) =
+        Statics.mk(
+          CoreSettings.on,
+          Builtins.ctx_init(Some(Int)),
+          parse_exp(program),
+        );
+      let count = ref(0);
+      let _ =
+        Exp.map_term(
+          ~f_exp=
+            (cont, e) => {
+              switch (e.term) {
+              | Asc(_) => count := count^ + 1
+              | _ => ()
+              };
+              cont(e);
+            },
+          elab,
+        );
+      check(int, "ascriptions", n, count^);
+    },
+  );
+
 let programs = [
   "let f : Int -> Bool = fun x -> x + 1 in f(1)",
   {|let r : Int = if true then 1 else "s" in r|},
@@ -386,6 +415,11 @@ let tests = (
           ])
         ),
       ~elab_syn=T.int(),
+    ),
+    ascriptions(
+      "An annotation does not repeat the ascription inside its parentheses",
+      "(1, 2) : (Int, Int, Int)",
+      1,
     ),
     ascribes_constructor(
       "A constructor that does not fit is ascribed where it is marked",
