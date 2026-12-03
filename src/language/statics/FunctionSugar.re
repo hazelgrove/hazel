@@ -53,7 +53,10 @@ let match_inner_binder = (pat: Pat.t): option((Pat.t, list(Pat.t))) => {
             |> IdTagged.fresh_deterministic(Pat.rep_id(fn))
           : arg;
       go(fn, [arg, ...args]);
-    | Var(_) =>
+    /* A name annotated with the function's type, as module lowering
+       writes it for a member with a signature. */
+    | Var(_)
+    | Asc({term: Var(_), _}, _) =>
       switch (args) {
       | [] => None
       | _ => Some((pat, args))

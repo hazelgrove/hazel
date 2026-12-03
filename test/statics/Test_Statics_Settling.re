@@ -214,6 +214,7 @@ let programs = [
   "let p : (a=Int, b=Int) = (a=1, b=2, c=3) in p",
   "let x : (Int, Int) = (a=1, 2) in x",
   "type T = A + B in let x : Int = A in x",
+  "module M : { let f : Int -> Bool } = { let f(x) = x + 1 } in M.f(1)",
   {|let p : (a=Int, b=Int) = (a=1, b="s", c=3) in p|},
   "let p : (a=Int, b=Int) = (a=1, c=3) in p",
   "let x : String = 4 in x",
@@ -364,6 +365,20 @@ let tests = (
         "Expecting type Int but got inconsistent type String",
         "Unexpected label a; no labels were expected",
       ],
+    ),
+    marked_once(
+      "A module member's function body that fails its signature is marked, not the module",
+      "module M : { let f : Int -> Bool } = { let f = fun x -> x + 1 } in M.f(1)",
+      "Expecting type Bool but got inconsistent type Int",
+    ),
+    marked_once(
+      "A module member's shorthand is checked against its signature",
+      "module M : { let f : Int -> Bool } = { let f(x) = x + 1 } in M.f(1)",
+      "Expecting type Bool but got inconsistent type Int",
+    ),
+    unmarked(
+      "A module member's shorthand that fits its signature is unmarked",
+      "module M : { let f : Int -> Int } = { let f(x) = x + 1 } in M.f(1)",
     ),
     types_of(
       "A function's syn type keeps its body's error",
