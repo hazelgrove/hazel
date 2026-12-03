@@ -58,13 +58,7 @@ let targets_of_zipper =
    * Map values to unit since we only need the IDs as keys. */
   let probe_ids =
     Id.Map.merge_skewed(
-      Id.Map.map(
-        Id.Map.of_alist_reduce(z.refractors.manuals, ~f=(_, latest) =>
-          latest
-        ),
-        ~f=_ =>
-        ()
-      ),
+      Id.Map.map(Id.Map.of_list(z.refractors.manuals), ~f=_ => ()),
       Id.Map.map(z.refractors.multis.ephemerals, ~f=_ => ()),
       ~combine=(~key as _, _, _) =>
       ()

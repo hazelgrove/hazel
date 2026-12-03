@@ -375,7 +375,7 @@ module Local = {
                  Some((Piece.id(p), (witness, run, id(r))))
                | _ => None,
            )
-        |> Id.Map.of_alist_reduce(~f=(_, latest) => latest);
+        |> Id.Map.of_list;
       runs(None, None, seg)
       |> List.concat_map(
            ~f=

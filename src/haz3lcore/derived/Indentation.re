@@ -214,8 +214,15 @@ let is_incrementor = (p: Piece.t): bool =>
 /* Exception for short-circuit lookup of single linebreak's indentation */
 exception Found_indent(int);
 
+/* Adds each linebreak's level in `seg` to `into`. */
 let rec go =
-        (~not_top, ~target_id: option(Id.t)=?, base: int, seg: Segment.t)
+        (
+          ~not_top,
+          ~target_id: option(Id.t)=?,
+          ~into=Id.Map.empty,
+          base: int,
+          seg: Segment.t,
+        )
         : Id.Map.t(int) => {
   let complete_trimmed_seg = complete_segment(trim_non_content(seg));
   let context = compute_context(complete_trimmed_seg);
@@ -310,14 +317,7 @@ let rec go =
             | None =>
               let map =
                 List.fold_left(
-                  ~f=
-                    (acc, child) =>
-                      Id.Map.merge_skewed(
-                        go(~not_top=true, level, child),
-                        acc,
-                        ~combine=(~key as _, a, _) =>
-                        a
-                      ),
+                  ~f=(into, child) => go(~not_top=true, ~into, level, child),
                   ~init=map,
                   t.children,
                 );
@@ -325,7 +325,7 @@ let rec go =
             }
           };
         },
-      ~init=(base, Id.Map.empty),
+      ~init=(base, into),
       complete_trimmed_seg,
       context,
     );
@@ -350,12 +350,7 @@ let level_map = (seg: Segment.t): Id.Map.t(int) =>
   seg
   |> partitions
   |> List.fold_left(
-       ~f=
-         (map, part) =>
-           Id.Map.merge_skewed(
-             go(~not_top=false, 0, part), map, ~combine=(~key as _, a, _) =>
-             a
-           ),
+       ~f=(into, part) => go(~not_top=false, ~into, 0, part),
        ~init=Id.Map.empty,
      );
 

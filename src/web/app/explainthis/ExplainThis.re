@@ -732,7 +732,8 @@ let narrow_color_map =
   | All when globals.settings.sidebar.show => Some(harvest())
   | One(id) when globals.settings.sidebar.show =>
     Some(
-      Id.Map.filteri(harvest(), ~f=(~key as id', ~data as _) => id == id'),
+      Id.Map.find(harvest(), id)
+      |> Option.value_map(~default=Id.Map.empty, ~f=Id.Map.singleton(id)),
     )
   | _ => None
   };
@@ -1722,7 +1723,7 @@ let view_doc =
            let (color, _) = ColorSteps.get_color(code_id, color_map);
            (syntactic_form_id, color);
          })
-      |> Id.Map.of_alist_reduce(~f=(_, latest) => latest)
+      |> Id.Map.of_list
       |> Option.some;
     let editor = Editor.Model.mk(form.syntactic_form |> Zipper.unzip, ~root);
     let expander_deco =

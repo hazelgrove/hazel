@@ -12,13 +12,7 @@ let evaluate_probes = (code: string): (Sample.Map.t, Statics.Map.t) => {
     let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
     let probe_ids =
       Id.Map.merge_skewed(
-        Id.Map.map(
-          Id.Map.of_alist_reduce(z.refractors.manuals, ~f=(_, latest) =>
-            latest
-          ),
-          ~f=_ =>
-          ()
-        ),
+        Id.Map.map(Id.Map.of_list(z.refractors.manuals), ~f=_ => ()),
         Id.Map.map(z.refractors.multis.ephemerals, ~f=_ => ()),
         ~combine=(~key as _, _, _) =>
         ()

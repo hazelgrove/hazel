@@ -86,10 +86,7 @@ let has_errors =
            )
         |> String.concat(~sep="\n");
       print_endline("Actual errors: " ++ show_error_map(actual_errors));
-      let expected_errors =
-        Id.Map.of_alist_reduce(List.zip_exn(ids, errors), ~f=(_, latest) =>
-          latest
-        );
+      let expected_errors = Id.Map.of_list(List.zip_exn(ids, errors));
 
       print_endline("Expected errors: " ++ show_error_map(expected_errors));
 

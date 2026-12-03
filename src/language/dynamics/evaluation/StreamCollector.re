@@ -62,7 +62,7 @@ let collect_stream_state =
     incr_eval: {
       ...state.incr_eval,
       entries:
-        Id.Map.merge_skewed(
+        Id.Map.add_all(
           state.incr_eval.entries,
           stream.completed.entries,
           ~combine=(~key as _, existing, _streamed) =>

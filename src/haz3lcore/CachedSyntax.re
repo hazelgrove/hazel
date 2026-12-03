@@ -75,7 +75,7 @@ let mk_refractor_rows =
     : Id.Map.t(int) => {
   let entries =
     Id.Map.merge_skewed(
-      z.refractors.manuals |> Id.Map.of_alist_reduce(~f=(_, latest) => latest),
+      z.refractors.manuals |> Id.Map.of_list,
       z.refractors.multis.ephemerals,
       ~combine=(~key as _, _, b) =>
       b

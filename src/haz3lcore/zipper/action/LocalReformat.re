@@ -248,9 +248,7 @@ let go_region =
       List.is_empty(targets)
         ? z
         : ZipperBase.MapSegment.go(
-            set_lb_indents(
-              targets |> Id.Map.of_alist_reduce(~f=(_, latest) => latest),
-            ),
+            set_lb_indents(targets |> Id.Map.of_list),
             z,
           );
     };
@@ -283,7 +281,7 @@ let go = (~before: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
              )
                ? Some((t.id, child_plans)) : None;
            })
-        |> Id.Map.of_alist_reduce(~f=(_, latest) => latest);
+        |> Id.Map.of_list;
       let indent_map = lazy(Indentation.level_map(full));
       Id.Map.is_empty(plans)
         ? z : ZipperBase.MapSegment.go(apply_plans(~indent_map, plans), z);
