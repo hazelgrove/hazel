@@ -26,6 +26,7 @@ let shadowing = [
   "type a' = Bool in (typfun a -> fun (x : a) -> typfun a -> fun (y : a') -> fun (z : a) -> (x, y, z)) && true",
   "type T = Int in let x : T = 1 in type T = Bool in !x",
   "typfun T -> fun (t : T) -> type T = Int -> T in fun (g : T) -> (g, t) && true",
+  "typfun T -> type X = T in fun (g : poly T -> T) -> (g : poly T -> X)",
 ];
 
 let shows_no_renamed_name = (what, shown) =>
@@ -60,7 +61,8 @@ let tests = (
         shows_no_renamed_name(code, ErrorPrint.all(info_map(code)))
       )
     ),
-    test_case("a node's type never shows a renamed binder's name", `Quick, () =>
+    test_case(
+      "a node's type or binder never shows a renamed binder's name", `Quick, () =>
       List.iter(shadowing, ~f=code =>
         shows_no_renamed_name(
           code,
@@ -68,6 +70,8 @@ let tests = (
             (_, info: Info.t, shown) =>
               switch (info) {
               | InfoExp({ty, _}) => [ErrorPrint.Print.typ(ty), ...shown]
+              | InfoTPat({user_term, _}) =>
+                Option.to_list(TPat.tyvar_of_utpat(user_term)) @ shown
               | _ => shown
               },
             info_map(code),
@@ -83,6 +87,15 @@ let tests = (
       reports(
         "typfun T -> fun (t : T) -> typfun T -> fun (u : T) -> (t : T)",
         "Expecting type T but got inconsistent type T~[0-9a-f][0-9a-f][0-9a-f]$",
+      )
+    ),
+    test_case(
+      "a binder inside a type with nothing else of its name in scope is not tagged",
+      `Quick,
+      () =>
+      reports(
+        "typfun T -> type X = T in fun (g : poly T -> T) -> (g : poly T -> X)",
+        "Expecting type poly T -> X but got inconsistent type poly T -> T$",
       )
     ),
     /* https://github.com/hazelgrove/hazel/issues/2478 */

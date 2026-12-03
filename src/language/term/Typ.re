@@ -635,16 +635,35 @@ let rec var_ids = (ty: t): list((string, Id.t)) =>
     )
   };
 
-/* The type variables a type binds, with their binders' ids. */
-let rec binders = (ty: t): list((string, Id.t)) => {
-  let binder = tp =>
+/* A type variable a type binds. */
+type binder_scope = {
+  name: string,
+  id: Id.t,
+  /* Every type variable name in the binder's scope, bound or free. */
+  scope: list(string),
+};
+
+/* The type variables a type binds. A signature's type member is taken to
+   scope over the whole signature. */
+let rec binder_scopes = (ty: t): list(binder_scope) => {
+  let names_in = (inner, ty) =>
+    List.map(var_ids(ty), ~f=fst) @ List.map(inner, ~f=b => b.name);
+  let binder = (tp, scope) =>
     switch (TPat.tyvar_of_utpat(tp)) {
-    | Some(x) => [(x, TPat.rep_id(tp))]
+    | Some(name) => [
+        {
+          name,
+          id: TPat.rep_id(tp),
+          scope,
+        },
+      ]
     | None => []
     };
   switch (term_of(ty)) {
-  | Rec(tp, ty)
-  | Poly(tp, ty) => binder(tp) @ binders(ty)
+  | Rec(tp, body)
+  | Poly(tp, body) =>
+    let inner = binder_scopes(body);
+    binder(tp, names_in(inner, body)) @ inner;
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -656,23 +675,30 @@ let rec binders = (ty: t): list((string, Id.t)) => {
   | Projector(_, ty)
   | List(ty)
   | TupLabel(_, ty)
-  | ProdProjection(ty, _) => binders(ty)
+  | ProdProjection(ty, _) => binder_scopes(ty)
   | ProdExtension(t1, t2)
-  | Arrow(t1, t2) => binders(t1) @ binders(t2)
-  | Sum(sm) => ConstructorMap.free_variables(binders, sm)
-  | Prod(tys) => List.concat_map(tys, ~f=binders)
+  | Arrow(t1, t2) => binder_scopes(t1) @ binder_scopes(t2)
+  | Sum(sm) => ConstructorMap.free_variables(binder_scopes, sm)
+  | Prod(tys) => List.concat_map(tys, ~f=binder_scopes)
   | Sig(items) =>
-    List.concat_map(items, ~f=(item: TermBase.Sig.t) =>
+    let member = (item: TermBase.Sig.t) =>
       switch (item.term) {
-      | SigType(tp, ty) => binder(tp) @ binders(ty)
+      | SigType(tp, ty) => Some((tp, ty))
       | Invalid(_)
       | EmptyHole
       | MultiHole(_)
-      | SigLet(_) => []
-      }
-    )
+      | SigLet(_) => None
+      };
+    let members = List.filter_map(items, ~f=member);
+    let inner = List.concat_map(members, ~f=((_, ty)) => binder_scopes(ty));
+    let scope = names_in(inner, ty);
+    List.concat_map(members, ~f=((tp, _)) => binder(tp, scope)) @ inner;
   };
 };
+
+/* The type variables a type binds, with their binders' ids. */
+let binders = (ty: t): list((string, Id.t)) =>
+  List.map(binder_scopes(ty), ~f=b => (b.name, b.id));
 
 /* Every type variable name in a type, bound or free. */
 let var_names = (ty: t): list(string) =>
@@ -690,7 +716,8 @@ let surface_name_in =
       List.concat_map(tys, ~f=var_names),
       ~compare=String.compare,
     );
-  let local = List.concat_map(tys, ~f=binders);
+  let scopes = List.concat_map(tys, ~f=binder_scopes);
+  let local = List.map(scopes, ~f=b => (b.name, b.id));
   let homonyms = x =>
     List.filter(names, ~f=y =>
       String.equal(surface_name(y), surface_name(x))
@@ -715,15 +742,31 @@ let surface_name_in =
     | (None, Some(id)) => Some(Id.str3(id))
     | (None, None) => String.lsplit2(x, ~on='#') |> Option.map(~f=snd)
     };
+  /* Whether x is bound in the types, each time with nothing else written
+     as it in its scope, where its written name can only mean it. */
+  let alone_in_scope = (x, written) =>
+    switch (List.filter(scopes, ~f=b => String.equal(b.name, x))) {
+    | [] => false
+    | bs =>
+      List.for_all(bs, ~f=b =>
+        !
+          List.exists(b.scope, ~f=y =>
+            !String.equal(y, x) && String.equal(surface_name(y), written)
+          )
+      )
+    };
   let shown = x => {
     let written = surface_name(x);
     let group = homonyms(x);
     let plain =
-      switch (meant(written), group) {
-      | (Some(y), _) => String.equal(x, y)
-      | (None, [_]) => true
-      | (None, _) => String.equal(x, written)
-      };
+      alone_in_scope(x, written)
+      || (
+        switch (meant(written), group) {
+        | (Some(y), _) => String.equal(x, y)
+        | (None, [_]) => true
+        | (None, _) => String.equal(x, written)
+        }
+      );
     switch (tag(x)) {
     | Some(tag) when !plain => written ++ "~" ++ tag
     | _ => written

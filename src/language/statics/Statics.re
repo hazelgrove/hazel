@@ -4071,8 +4071,15 @@ and resolved_utyp_to_info_map =
       );
     add(m);
   | Poly({term: Var(name), _} as utpat, tbody) =>
+    /* The binder's own info shows it as written. */
     let m =
-      utpat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utpat, m) |> snd;
+      utpat_to_info_map(
+        ~ctx,
+        ~ancestors=ancestors_inclusive,
+        TPat.rename(Typ.surface_name(name), utpat),
+        m,
+      )
+      |> snd;
     let body_ctx =
       Ctx.extend_tvar(
         ctx,
@@ -4117,7 +4124,13 @@ and resolved_utyp_to_info_map =
     add(m);
   | Rec({term: Var(name), _} as utpat, tbody) =>
     let m =
-      utpat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utpat, m) |> snd;
+      utpat_to_info_map(
+        ~ctx,
+        ~ancestors=ancestors_inclusive,
+        TPat.rename(Typ.surface_name(name), utpat),
+        m,
+      )
+      |> snd;
     let body_ctx =
       Ctx.extend_tvar(
         ctx,
