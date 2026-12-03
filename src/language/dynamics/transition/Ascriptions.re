@@ -1,4 +1,5 @@
 /* Ascription Transitions */
+open Util.OptUtil.Syntax;
 
 /*
  Handles the transition of type ascriptions.
@@ -24,24 +25,25 @@
    objects, so only their hashes recognize them. The context here is always
    Ctx.empty, and is_consistent ignores an Unknown's provenance, as the hash
    does, so the answer depends only on the two hashes. */
-let consistent_memo: Hashtbl.t((TypHash.t, TypHash.t), bool) =
-  Hashtbl.create(64);
+let consistent_memo: Stdlib.Hashtbl.t((TypHash.t, TypHash.t), bool) =
+  Stdlib.Hashtbl.create(64);
 let consistent_by_hash = (a: Typ.t, b: Typ.t, compute: unit => bool): bool =>
   switch (TypHash.hash(a), TypHash.hash(b)) {
   | (Some(ha), Some(hb)) =>
     let key = (ha, hb);
-    switch (Hashtbl.find_opt(consistent_memo, key)) {
+    switch (Stdlib.Hashtbl.find_opt(consistent_memo, key)) {
     | Some(r) => r
     | None =>
       let r = compute();
-      if (Hashtbl.length(consistent_memo) > 4096) {
-        Hashtbl.reset(consistent_memo);
+      if (Stdlib.Hashtbl.length(consistent_memo) > 4096) {
+        Stdlib.Hashtbl.reset(consistent_memo);
       };
-      Hashtbl.replace(consistent_memo, key, r);
+      Stdlib.Hashtbl.replace(consistent_memo, key, r);
       r;
     };
   | _ => compute()
   };
+
 /* Whether pushing an ascription through a list's or tuple's parts gave
    back the very same parts. Then the value already had the type -- plain
    data, well typed, no function to wrap -- and the push gives the value
@@ -50,7 +52,15 @@ let consistent_by_hash = (a: Typ.t, b: Typ.t, compute: unit => bool): bool =>
    push (transition_multiple) can give a part back unchanged; a stepwise
    one wraps each part in a new ascription. */
 let unchanged = (ds: list(DHExp.t), ds': list(DHExp.t)): bool =>
-  List.for_all2((d, d') => d === d', ds, ds');
+  List.for_all2_exn(ds, ds', ~f=(d, d') => phys_equal(d, d'));
+
+/* Whether [ty_rec], unrolled, is consistent with [ty]. A self-loop has no
+   unrolling and is consistent with nothing. */
+let unrolled_consistent = (ty_rec: Typ.t, ty: Typ.t): bool =>
+  switch (Typ.unroll(ty_rec)) {
+  | Some(ty_rec) => Typ.is_consistent(Ctx.empty, ty_rec, ty)
+  | None => false
+  };
 
 /* Data values already found to have a type, by the type's hash. A push
    through a value that already has the type gives the value back, but it
@@ -88,7 +98,7 @@ let known_to_have = (d: DHExp.t, t: Typ.t): bool =>
   switch (type_key(d), TypHash.hash(t)) {
   | (Some(k), Some(h)) =>
     switch (Util.IdentityTable.find_opt(has_type, k)) {
-    | Some(hs) => List.mem(h, hs)
+    | Some(hs) => List.mem(hs, h, ~equal=Poly.equal)
     | None => false
     }
   | _ => false
@@ -96,14 +106,14 @@ let known_to_have = (d: DHExp.t, t: Typ.t): bool =>
 let remember_has = (key: Obj.t, h: TypHash.t): unit => {
   let hs =
     Util.IdentityTable.find_opt(has_type, key) |> Option.value(~default=[]);
-  if (!List.mem(h, hs)) {
+  if (!List.mem(hs, h, ~equal=Poly.equal)) {
     Util.IdentityTable.replace(has_type, key, [h, ...hs]);
   };
 };
 /* After a recursive push of Asc(e, t): if it gave e back, e has t. */
 let noted = (e: DHExp.t, t: Typ.t, r: option(DHExp.t)): option(DHExp.t) => {
   switch (r, TypHash.hash(t)) {
-  | (Some(r'), Some(h)) when r' === e =>
+  | (Some(r'), Some(h)) when phys_equal(r', e) =>
     switch (DHExp.term_of(e)) {
     | ListLit([_, ..._] as ds) =>
       let rec tails = (l: list(DHExp.t)) =>
@@ -142,19 +152,16 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
     };
   switch (DHExp.term_of(d)) {
   | Asc(e, t) =>
-    switch (DHExp.term_of(e), Typ.term_of(Typ.unroll(t))) {
-    | (Asc(e', t'), _)
-        // This is only necessary because sometimes we add two ascriptions and aren't marking it as a non-value
-        when Typ.is_consistent(Ctx.empty, Typ.unroll(t), Typ.unroll(t')) =>
-      switch (Typ.meet(Ctx.empty, Typ.unroll(t), Typ.unroll(t'))) {
-      | Some(t) =>
-        Some(
-          recur(
-            IdTagged.fast_copy(DHExp.rep_id(e), Asc(e', t) |> DHExp.fresh),
-          ),
-        )
-      | None => None //TODO  This is an impossible case since we checked consistency
-      }
+    /* A self-loop ascribes nothing, so the ascription is stuck. */
+    let* t_unrolled = Typ.unroll(t);
+    switch (DHExp.term_of(e), Typ.term_of(t_unrolled)) {
+    // This is only necessary because sometimes we add two ascriptions and aren't marking it as a non-value
+    | (Asc(e', t'), _) =>
+      let* t' = Typ.unroll(t');
+      let+ t = Typ.meet(Ctx.empty, t_unrolled, t');
+      recur(
+        IdTagged.fast_copy(DHExp.rep_id(e), Asc(e', t) |> DHExp.fresh),
+      );
     | (_, Parens(t)) =>
       /* An impossible case: types are normalized before they come to
          transitions. e as it is, not a fresh copy: its id is kept, as
@@ -163,7 +170,7 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
       transition(~recursive, Asc(e, t) |> DHExp.fresh)
     | (Closure(ce, d), t) =>
       transition(~recursive, Asc(d, t |> Typ.fresh) |> DHExp.fresh)
-      |> Option.map(d => Closure(ce, d) |> DHExp.fresh)
+      |> Option.map(~f=d => Closure(ce, d) |> DHExp.fresh)
     | (Fun(p, body, closure_ty, name), Arrow(t1, t2)) =>
       Some(
         IdTagged.fast_copy(
@@ -178,7 +185,7 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
     | (TupLabel(l, inner), TupLabel(_l2, inner_ty)) =>
       // TODO Figure out what to do if the labels don't match
       let inner' = recur(Asc(inner, inner_ty) |> DHExp.fresh);
-      inner' === inner
+      phys_equal(inner', inner)
         ? Some(e)
         : Some(
             IdTagged.fast_copy(
@@ -188,7 +195,9 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
           );
     | (Tuple(es), Prod(tys)) when List.length(es) == List.length(tys) =>
       let es' =
-        List.map2((e, ty) => recur(Asc(e, ty) |> DHExp.fresh), es, tys);
+        List.map2_exn(es, tys, ~f=(e, ty) =>
+          recur(Asc(e, ty) |> DHExp.fresh)
+        );
       unchanged(es, es')
         ? Some(e)
         : Some(
@@ -211,7 +220,7 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
       | (Bool(_), _) => None
       }
     | (ListLit(ds), List(ty)) =>
-      let ds' = List.map(d => recur(Asc(d, ty) |> DHExp.fresh), ds);
+      let ds' = List.map(~f=d => recur(Asc(d, ty) |> DHExp.fresh), ds);
       unchanged(ds, ds')
         ? Some(e)
         : Some(
@@ -223,7 +232,7 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
     | (Cons(d1, d2), List(ty)) =>
       let d1' = recur(Asc(d1, ty) |> DHExp.fresh);
       let d2' = recur(Asc(d2, t) |> DHExp.fresh);
-      d1' === d1 && d2' === d2
+      phys_equal(d1', d1) && phys_equal(d2', d2)
         ? Some(e)
         : Some(
             IdTagged.fast_copy(
@@ -267,7 +276,7 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
           Match(
             scrut,
             List.map(
-              ((p, body)) => (p, Asc(body, t) |> DHExp.fresh),
+              ~f=((p, body)) => (p, Asc(body, t) |> DHExp.fresh),
               rules,
             ),
           )
@@ -284,13 +293,13 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
       )
         when
           consistent_by_hash(sumt, t, () =>
-            Typ.is_consistent(Ctx.empty, Typ.unroll(sumt), sumt' |> Typ.temp)
+            unrolled_consistent(sumt, sumt' |> Typ.temp)
           ) =>
       let entry = ConstructorMap.get_entry(c, m);
       switch (entry) {
       | Some(Some(t')) =>
         let payload' = recur(Asc(payload, t') |> DHExp.fresh);
-        payload' === payload
+        phys_equal(payload', payload)
           ? Some(e)
           : Some(
               IdTagged.fast_copy(
@@ -302,7 +311,7 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
       | None => None
       };
     | (Constructor(_, Some(Some(t))), t')
-        when Typ.is_consistent(Ctx.empty, Typ.unroll(t), t' |> Typ.temp) =>
+        when unrolled_consistent(t, t' |> Typ.temp) =>
       Some(e)
     | (ProofObject(e1), ProofOf(e2)) when Exp.fast_equal(e1, e2) =>
       Some(
@@ -387,8 +396,7 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
     | (Filter(_), _)
     | (TyAlias(_), _)
     | (Theorem(_), _)
-    | (Forall(_), _)
-    | (Asc(_), _) => None
+    | (Forall(_), _) => None
     // These are non-value cases we don't want to handle
     | (EmptyHole, _)
     | (DynamicErrorHole(_), _)
@@ -420,7 +428,7 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
     | (Constructor(_), _)
     | (Module(_), _)
     | (ModuleExp(_), _) => None
-    }
+    };
   | _ => None
   };
 };

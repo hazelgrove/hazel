@@ -8,7 +8,7 @@ open Test_Evaluator_Prelude;
 let typ = (src: string): Typ.t =>
   switch (
     Haz3lcore.Parser.to_segment(src, ~root=Typ)
-    |> Option.map(Haz3lcore.MakeTerm.for_projection)
+    |> Option.map(~f=Haz3lcore.MakeTerm.for_projection)
   ) {
   | Some(Some(Typ(t))) => t
   | _ => failf("could not parse the type `%s`", src)
@@ -26,7 +26,7 @@ let tests = (
       () => {
         let v = parse_and_evaluate({|[(a = 1, b = "x"), (a = 2, b = "y")]|});
         let t = typ("[(a = Int, b = String)]");
-        check(bool, "the same object", true, push(v, t) === v);
+        check(bool, "the same object", true, phys_equal(push(v, t), v));
       },
     ),
     test_case(
@@ -35,8 +35,8 @@ let tests = (
       () => {
         let v = parse_and_evaluate("[fun x -> x + 1]");
         let t = typ("[Int -> Int]");
-        check(bool, "a new value", false, push(v, t) === v);
-        check(bool, "and again", false, push(v, t) === v);
+        check(bool, "a new value", false, phys_equal(push(v, t), v));
+        check(bool, "and again", false, phys_equal(push(v, t), v));
         check(
           bool,
           "never remembered",
@@ -55,7 +55,7 @@ let tests = (
       () => {
         let v = parse_and_evaluate("[1, 2, 3]");
         let t = typ("[Int]");
-        check(bool, "the same object", true, push(v, t) === v);
+        check(bool, "the same object", true, phys_equal(push(v, t), v));
         let tail =
           switch (DHExp.term_of(v)) {
           | ListLit([_, ...tl]) => ListLit(tl) |> DHExp.fresh
@@ -67,7 +67,12 @@ let tests = (
           true,
           Ascriptions.known_to_have(tail, t),
         );
-        check(bool, "and given back", true, push(tail, t) === tail);
+        check(
+          bool,
+          "and given back",
+          true,
+          phys_equal(push(tail, t), tail),
+        );
         check(
           bool,
           "not for another type",
@@ -82,14 +87,19 @@ let tests = (
       () => {
         let v = parse_and_evaluate("[1, 2]");
         let t = typ("[String]");
-        check(bool, "not given back", false, push(v, t) === v);
+        check(bool, "not given back", false, phys_equal(push(v, t), v));
         check(
           bool,
           "not remembered",
           false,
           Ascriptions.known_to_have(v, t),
         );
-        check(bool, "still not given back", false, push(v, t) === v);
+        check(
+          bool,
+          "still not given back",
+          false,
+          phys_equal(push(v, t), v),
+        );
       },
     ),
   ],

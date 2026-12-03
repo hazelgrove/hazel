@@ -22,26 +22,26 @@ let same = (name, a, b) =>
     name,
     `Quick,
     () => {
-      check(bool, "separate objects", false, a === b);
+      check(bool, "separate objects", false, phys_equal(a, b));
       check(triple(int, int, int), "hash alike", hash(a), hash(b));
     },
   );
 
 let differ = (name, a, b) =>
   test_case(name, `Quick, () =>
-    check(bool, "hash apart", false, hash(a) == hash(b))
+    check(bool, "hash apart", false, Poly.equal(hash(a), hash(b)))
   );
 
 /* (^report(21), ^ticket(411)) Over the corpus and at random: the hash is a
    cache key for Ascriptions.consistent_by_hash, so equal hashes must mean
    types the consistency check cannot tell apart. */
 let rec hz_files = dir =>
-  Sys.readdir(dir)
+  Stdlib.Sys.readdir(dir)
   |> Array.to_list
-  |> List.sort(compare)
-  |> List.concat_map(f => {
+  |> List.sort(~compare=String.compare)
+  |> List.concat_map(~f=f => {
        let path = Filename.concat(dir, f);
-       Sys.is_directory(path)
+       Stdlib.Sys.is_directory(path)
          ? hz_files(path) : Filename.check_suffix(f, ".hz") ? [path] : [];
      });
 /* every type in every program's info map: what each expression and
@@ -49,18 +49,19 @@ let rec hz_files = dir =>
 let corpus_types =
   lazy(
     switch (
-      List.find_opt(
-        Sys.file_exists,
+      List.find(
+        ~f=Stdlib.Sys.file_exists,
         ["hazel-programs", "../../../hazel-programs"],
       )
     ) {
     | None => []
     | Some(root) =>
       hz_files(root)
-      |> List.concat_map(file => {
-           let ic = open_in_bin(file);
-           let text = really_input_string(ic, in_channel_length(ic));
-           close_in(ic);
+      |> List.concat_map(~f=file => {
+           let ic = Stdlib.open_in_bin(file);
+           let text =
+             Stdlib.really_input_string(ic, Stdlib.in_channel_length(ic));
+           Stdlib.close_in(ic);
            switch (
              Haz3lcore.PersistentZipper.parse_text(
                ~source="t",
@@ -96,16 +97,16 @@ let corpus_types =
 
 /* Same hash, the same type up to ids and provenance (Typ.fast_equal). */
 let census = () => {
-  let groups = Hashtbl.create(4096);
+  let groups = Stdlib.Hashtbl.create(4096);
   let collisions = ref([]);
   let tys = Lazy.force(corpus_types);
   tys
-  |> List.iter(ty =>
+  |> List.iter(~f=ty =>
        switch (TypHash.hash(ty)) {
        | None => ()
        | Some(h) =>
-         switch (Hashtbl.find_opt(groups, h)) {
-         | None => Hashtbl.add(groups, h, ty)
+         switch (Stdlib.Hashtbl.find_opt(groups, h)) {
+         | None => Stdlib.Hashtbl.add(groups, h, ty)
          | Some(first) =>
            if (!Typ.fast_equal(first, ty)) {
              collisions := [Typ.show(ty), ...collisions^];
@@ -118,7 +119,7 @@ let census = () => {
     Printf.sprintf(
       "the corpus's types hashed: %d, %d distinct",
       List.length(tys),
-      Hashtbl.length(groups),
+      Stdlib.Hashtbl.length(groups),
     ),
     true,
     List.length(tys) > 1000,
@@ -160,7 +161,7 @@ let remembered_is_direct =
         let memo = (x, y) =>
           Ascriptions.consistent_by_hash(x, y, () => direct(x, y));
         List.for_all(
-          ((x, y)) => memo(x, y) == direct(x, y),
+          ~f=((x, y)) => Bool.equal(memo(x, y), direct(x, y)),
           [(a, b), (twin(a), twin(b)), (b, a), (twin(b), twin(a))],
         );
       },
@@ -222,11 +223,26 @@ let tests = (
         for (k in 0 to 29) {
           let f = 1 lxor 1 lsl k;
           let h = parts =>
-            TypHash.combine(8, List.map(TypHash.of_int, parts));
+            TypHash.combine(8, List.map(parts, ~f=TypHash.of_int));
           let name = what => Printf.sprintf("bit %d, parts %s", k, what);
-          check(bool, name("1, 2"), false, h([1, 1, 1]) == h([f, f, 1]));
-          check(bool, name("1, 3"), false, h([1, 1, 1]) == h([f, 1, f]));
-          check(bool, name("2, 3"), false, h([1, 1, 1]) == h([1, f, f]));
+          check(
+            bool,
+            name("1, 2"),
+            false,
+            Poly.equal(h([1, 1, 1]), h([f, f, 1])),
+          );
+          check(
+            bool,
+            name("1, 3"),
+            false,
+            Poly.equal(h([1, 1, 1]), h([f, 1, f])),
+          );
+          check(
+            bool,
+            name("2, 3"),
+            false,
+            Poly.equal(h([1, 1, 1]), h([1, f, f])),
+          );
         }
       ),
     test_case("a type holding an expression gets no hash", `Quick, () =>
@@ -234,7 +250,9 @@ let tests = (
         bool,
         "None, so callers compute",
         true,
-        TypHash.hash(t(ProofOf(Exp.fresh(Atom(Bool(true)))))) == None,
+        Option.is_none(
+          TypHash.hash(t(ProofOf(Exp.fresh(Atom(Bool(true)))))),
+        ),
       )
     ),
   ],
