@@ -1,3 +1,11 @@
+open Util;
+
+[@deriving (show({with_path: false}), sexp, yojson)]
+type replay = {
+  steps: array(Language.Exp.t),
+  step_index: int,
+};
+
 open Virtual_dom.Vdom;
 open Node;
 open Util.WebUtil;
@@ -63,7 +71,8 @@ let replay_view =
     (
       ~globals: Globals.t,
       ~on_select,
-      ~selection: option((int, option(list(Language.Exp.t)))),
+      ~on_step,
+      ~selection: option((int, option(replay))),
       labels,
     ) =>
   switch (labels) {
@@ -102,21 +111,45 @@ let replay_view =
     let result =
       switch (selection) {
       | None => []
-      | Some((_, trace)) =>
-        switch (Option.bind(trace, ~f=List.last)) {
-        | None => [text("A replay is unavailable for this test run.")]
-        | Some(exp) => [
-            exp
-            |> Haz3lcore.ExpToSegment.(
-                 exp_to_segment(
-                   ~settings=
-                     Settings.of_core(~inline=false, globals.settings.core),
+      | Some((_, None)) => [
+          text("A replay is unavailable for this test run."),
+        ]
+      | Some((_, Some({steps, step_index}))) =>
+        let last_index = Array.length(steps) - 1;
+        let step_button = (label, target, disabled) =>
+          button(
+            ~attrs=[
+              Attr.type_("button"),
+              Attr.on_click(_ => on_step(target)),
+              disabled ? Attr.disabled : Attr.empty,
+            ],
+            [text(label)],
+          );
+        [
+          div([
+            step_button("Step back", step_index - 1, step_index == 0),
+            step_button(
+              "Step forward",
+              step_index + 1,
+              step_index == last_index,
+            ),
+          ]),
+          div(
+            ~attrs=[Attr.create("aria-live", "polite")],
+            [
+              text(sprintf("Step %d of %d", step_index + 1, last_index + 1)),
+              steps[step_index]
+              |> Haz3lcore.ExpToSegment.(
+                   exp_to_segment(
+                     ~settings=
+                       Settings.of_core(~inline=false, globals.settings.core),
+                   )
                  )
-               )
-            |> Haz3lcore.PrettySegment.prettify
-            |> CodeViewable.view_segment(~globals),
-          ]
-        }
+              |> Haz3lcore.PrettySegment.prettify
+              |> CodeViewable.view_segment(~globals),
+            ],
+          ),
+        ];
       };
     [div(~attrs=[Attr.class_("test-replay")], [picker, ...result])];
   };

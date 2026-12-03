@@ -31,7 +31,7 @@ module Model = {
     streaming_state: Calc.saved(option(EvaluatorState.t)),
     pending_eval_ids: list(Id.t),
     display,
-    test_replay: option((int, option(list(Exp.t)))),
+    test_replay: option((int, option(TestView.replay))),
     theorems: Theorems.Model.t,
   };
 
@@ -174,6 +174,7 @@ module Update = {
   type t =
     | ToggleStepper
     | InspectFailedTest(option(int))
+    | SelectTestReplayStep(int)
     | StepperAction(StepperView.Update.t)
     | EvalEditorAction(CodeSelectable.Update.t)
     | UpdateResult(ProgramResult.t(ProgramResult.inner))
@@ -191,6 +192,7 @@ module Update = {
     | MergeStreamingEval(_) => true
     | ToggleStepper
     | InspectFailedTest(_)
+    | SelectTestReplayStep(_)
     | StepperAction(_)
     | EvalEditorAction(_)
     | TheoremsAction(_) => false
@@ -205,12 +207,38 @@ module Update = {
           let* index = selection;
           let+ (_, predicate) =
             List.nth(Model.replayable_tests(model), index);
-          (index, EvaluatorStep.replay_failed_test(predicate))
+          let replay =
+            EvaluatorStep.replay_failed_test(predicate)
+            |> Option.map(~f=expressions => {
+                 let steps = Array.of_list(expressions);
+                 TestView.{
+                   steps,
+                   step_index: Array.length(steps) - 1,
+                 };
+               });
+          (index, replay)
         );
       Updated.return_quiet({
         ...model,
         test_replay,
       });
+    | (SelectTestReplayStep(step_index), _) =>
+      switch (model.test_replay) {
+      | Some((run, Some(replay)))
+          when step_index >= 0 && step_index < Array.length(replay.steps) =>
+        Updated.return_quiet({
+          ...model,
+          test_replay:
+            Some((
+              run,
+              Some({
+                ...replay,
+                step_index,
+              }),
+            )),
+        })
+      | _ => Updated.return_quiet(model)
+      }
     | (ToggleStepper, {display: Stepper(_), _}) =>
       {
         ...model,
@@ -813,6 +841,7 @@ module View = {
           : TestView.replay_view(
               ~globals,
               ~on_select=index => inject(InspectFailedTest(index)),
+              ~on_step=index => inject(SelectTestReplayStep(index)),
               ~selection=model.test_replay,
               List.map(~f=fst, Model.replayable_tests(model)),
             );
