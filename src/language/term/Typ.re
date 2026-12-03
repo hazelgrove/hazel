@@ -287,14 +287,14 @@ let match_tup_label = ty => {
   };
 };
 
-let rec free_vars = (~bound=[], ty: t): list(Var.t) =>
+let rec free_vars = (~bound=[], ty: t): list(TyVar.t) =>
   switch (term_of(ty)) {
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
   | Label(_)
   | ExplicitNonlabel => []
-  | Var(v) => List.mem(bound, v, ~equal=String.equal) ? [] : [v]
+  | Var(v) => List.mem(bound, v, ~equal=TyVar.equal) ? [] : [v]
   | Parens(ty)
   | Projector(_, ty) => free_vars(~bound, ty)
   | List(ty) => free_vars(~bound, ty)
@@ -310,13 +310,6 @@ let rec free_vars = (~bound=[], ty: t): list(Var.t) =>
   | ProofOf(_) => []
   | Sig(_) => []
   };
-
-let var_count = ref(0);
-let fresh_var = (var_name: string) => {
-  let x = var_count^;
-  var_count := x + 1;
-  var_name ++ "_α" ++ string_of_int(x);
-};
 
 /* Number of Unknown constructors in type AST */
 let rec count_unknowns = (ty: t): int =>
@@ -362,14 +355,21 @@ let contains_unknown = (ty: t): bool => count_unknowns(ty) > 0;
    When recursing under a type binder `Poly(tp2, body)` or `Rec(tp2, body)`
    whose name occurs free in `s`, naive substitution would let occurrences of
    that name introduced by substituting `s` be captured by the binder. To
-   avoid this, we alpha-rename the clashing binder to a fresh name (via
-   `fresh_var`) before recursing. The inner subst used for renaming is itself
-   capture-avoiding, so repeated collisions are handled naturally. */
+   avoid this, we alpha-rename the clashing binder to a renaming of it
+   (`TyVar.fresh`) that is neither `x` nor free in `s` or the body, so the
+   substitution cannot reach it, before recursing. The inner subst used for
+   renaming is itself capture-avoiding, so repeated collisions are handled
+   naturally. */
 let rec subst = (s: t, x: TPat.t, ty: t): t => {
   let avoid_capture = (tp2: TPat.t, body: t): (TPat.t, t) =>
     switch (TPat.tyvar_of_utpat(tp2)) {
-    | Some(name) when List.mem(free_vars(s), name, ~equal=String.equal) =>
-      let fresh = fresh_var(name);
+    | Some(name) when List.mem(free_vars(s), name, ~equal=TyVar.equal) =>
+      let taken =
+        Option.to_list(TPat.tyvar_of_utpat(x))
+        @ free_vars(s)
+        @ free_vars(body);
+      let fresh =
+        TyVar.fresh(~taken=List.mem(taken, ~equal=TyVar.equal), name);
       let tp2': TPat.t = Var(fresh) |> TPat.fresh;
       let body' = subst(Var(fresh) |> temp, tp2, body);
       (tp2', body');
@@ -392,7 +392,7 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
     | Poly(tp2, ty)
         when
           Option.equal(
-            String.equal,
+            TyVar.equal,
             TPat.tyvar_of_utpat(x),
             TPat.tyvar_of_utpat(tp2),
           ) =>
@@ -403,7 +403,7 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
     | Rec(tp2, ty)
         when
           Option.equal(
-            String.equal,
+            TyVar.equal,
             TPat.tyvar_of_utpat(x),
             TPat.tyvar_of_utpat(tp2),
           ) =>
@@ -412,7 +412,7 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
       let (tp2', ty') = avoid_capture(tp2, ty);
       Rec(tp2', subst(s, x, ty')) |> rewrap;
     | List(ty) => List(subst(s, x, ty)) |> rewrap
-    | Var(y) => String.equal(str, y) ? s : Var(y) |> rewrap
+    | Var(y) => TyVar.equal(str, y) ? s : Var(y) |> rewrap
     | Parens(ty) => Parens(subst(s, x, ty)) |> rewrap
     | Projector(data, ty) => Projector(data, subst(s, x, ty)) |> rewrap
     | ProdProjection(t1, t2) =>
@@ -434,7 +434,7 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
    refers to: the innermost of that name, so the inner one in
    `rec x -> rec x -> x`. */
 let non_contractive = (ty: t): option(TPat.t) => {
-  let rec go = (bound: list((string, TPat.t)), ty: t): option(TPat.t) =>
+  let rec go = (bound: list((TyVar.t, TPat.t)), ty: t): option(TPat.t) =>
     switch (term_of(ty)) {
     | Parens(ty)
     | Projector(_, ty)
@@ -445,7 +445,7 @@ let non_contractive = (ty: t): option(TPat.t) => {
         |> Option.map(~f=x => (x, tp))
         |> Option.to_list;
       go(named @ bound, body);
-    | Var(x) => List.Assoc.find(bound, x, ~equal=String.equal)
+    | Var(x) => List.Assoc.find(bound, x, ~equal=TyVar.equal)
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
@@ -468,7 +468,7 @@ let non_contractive = (ty: t): option(TPat.t) => {
 /* Whether `name` is bound in ctx. Written types enter statics through
    `unbound_to_unknown`, so every type name in ctx is bound there, and
    binding a name that is not bound cannot capture anything. */
-let is_bound = (ctx: Ctx.t, name: string): bool =>
+let is_bound = (ctx: Ctx.t, name: TyVar.t): bool =>
   Option.is_some(Ctx.lookup_tvar(ctx, name));
 
 /* ty with each type name ctx does not bind replaced by the unknown type,
@@ -478,51 +478,37 @@ let unbound_to_unknown = (ctx: Ctx.t, ty: t): t =>
     is_bound(ctx, name)
       ? ty
       : subst(
-          Unknown(Hole(Invalid(name))) |> temp,
+          Unknown(Hole(Invalid(TyVar.written(name)))) |> temp,
           Var(name) |> TPat.fresh,
           ty,
         )
   );
 
-/* When `name` is bound in ctx, the fresh name to bind it under instead:
-   `name#1`, `name#2`, ..., the first that is not bound. `#` cannot occur
-   in a written name, so no name in the binder's scope is taken;
-   `surface_name` recovers the written one. None when the name binds as
-   written. */
-let unshadow = (ctx: Ctx.t, name: string): option(string) =>
-  if (is_bound(ctx, name)) {
-    let rec fresh = k => {
-      let name' = name ++ "#" ++ Int.to_string(k);
-      is_bound(ctx, name') ? fresh(k + 1) : name';
-    };
-    Some(fresh(1));
-  } else {
-    None;
-  };
-
-/* The name a binder renamed by `unshadow` was written as. */
-let surface_name = (x: string): string =>
-  switch (String.lsplit2(x, ~on='#')) {
-  | Some((written, _)) => written
-  | None => x
-  };
+/* When `name` is bound in ctx, the renaming of it to bind it under
+   instead, the first ctx does not bind (`TyVar.fresh`). No written name
+   refers to a renaming, so it captures nothing in the binder's scope.
+   None when the name binds as written. */
+let unshadow = (ctx: Ctx.t, name: TyVar.t): option(TyVar.t) =>
+  is_bound(ctx, name)
+    ? Some(TyVar.fresh(~taken=is_bound(ctx), name)) : None;
 
 /* The type variable that `x`, written where ctx is in scope, refers to:
-   the latest one bound under that written name. A renamed name refers to
+   the latest one bound under that written name. A renaming refers to
    itself. None when nothing in ctx is bound under `x`. */
-let lookup_written = (ctx: Ctx.t, x: string): option(string) =>
+let lookup_written = (ctx: Ctx.t, x: TyVar.t): option(TyVar.t) => {
+  let refers_to = (name: TyVar.t) =>
+    switch (TyVar.as_written(x)) {
+    | Some(written) => String.equal(TyVar.written(name), written)
+    | None => TyVar.equal(name, x)
+    };
   List.find_map(
     ctx.entries,
     ~f=
       fun
-      | Ctx.TVarEntry({name, _})
-          when
-            String.equal(name, x)
-            || !String.contains(x, '#')
-            && String.equal(surface_name(name), x) =>
-        Some(name)
+      | Ctx.TVarEntry({name, _}) when refers_to(name) => Some(name)
       | _ => None,
   );
+};
 
 /* ty, written where ctx is in scope, with each type variable named as the
    binding it refers to. A binder inside ty whose name is bound is renamed
@@ -603,7 +589,7 @@ and resolve_vars_in_sig =
   };
 
 /* Each occurrence of a type variable in a type, with the occurrence's id. */
-let rec var_ids = (ty: t): list((string, Id.t)) =>
+let rec var_ids = (ty: t): list((TyVar.t, Id.t)) =>
   switch (term_of(ty)) {
   | Var(x) => [(x, rep_id(ty))]
   | Unknown(_)
@@ -637,10 +623,10 @@ let rec var_ids = (ty: t): list((string, Id.t)) =>
 
 /* A type variable a type binds. */
 type binder_scope = {
-  name: string,
+  name: TyVar.t,
   id: Id.t,
   /* Every type variable name in the binder's scope, bound or free. */
-  scope: list(string),
+  scope: list(TyVar.t),
 };
 
 /* The type variables a type binds. A signature's type member is taken to
@@ -697,11 +683,11 @@ let rec binder_scopes = (ty: t): list(binder_scope) => {
 };
 
 /* The type variables a type binds, with their binders' ids. */
-let binders = (ty: t): list((string, Id.t)) =>
+let binders = (ty: t): list((TyVar.t, Id.t)) =>
   List.map(binder_scopes(ty), ~f=b => (b.name, b.id));
 
 /* Every type variable name in a type, bound or free. */
-let var_names = (ty: t): list(string) =>
+let var_names = (ty: t): list(TyVar.t) =>
   List.map(var_ids(ty) @ binders(ty), ~f=fst);
 
 /* For types shown together, the name a type variable in them shows as:
@@ -710,61 +696,52 @@ let var_names = (ty: t): list(string) =>
    binding it means there; otherwise, where two bindings in the types share
    it, as the one written as is. */
 let surface_name_in =
-    (~ctx: Ctx.t=Ctx.empty, tys: list(t)): (string => string) => {
+    (~ctx: Ctx.t=Ctx.empty, tys: list(t)): (TyVar.t => string) => {
   let names =
     List.dedup_and_sort(
       List.concat_map(tys, ~f=var_names),
-      ~compare=String.compare,
+      ~compare=TyVar.compare,
     );
   let scopes = List.concat_map(tys, ~f=binder_scopes);
   let local = List.map(scopes, ~f=b => (b.name, b.id));
   let homonyms = x =>
     List.filter(names, ~f=y =>
-      String.equal(surface_name(y), surface_name(x))
+      String.equal(TyVar.written(y), TyVar.written(x))
     );
   /* The binding a written name means in ctx. */
-  let meant = written =>
-    List.find_map(
-      ctx.entries,
-      ~f=
-        fun
-        | Ctx.TVarEntry({name, _})
-            when String.equal(surface_name(name), written) =>
-          Some(name)
-        | _ => None,
-    );
+  let meant = written => lookup_written(ctx, TyVar.of_written(written));
   let tag = x =>
     switch (
-      List.Assoc.find(local, x, ~equal=String.equal),
+      List.Assoc.find(local, x, ~equal=TyVar.equal),
       Ctx.lookup_tvar_id(ctx, x),
     ) {
     | (Some(id), _)
     | (None, Some(id)) => Some(Id.str3(id))
-    | (None, None) => String.lsplit2(x, ~on='#') |> Option.map(~f=snd)
+    | (None, None) => TyVar.tag(x)
     };
   /* Whether x is bound in the types, each time with nothing else written
      as it in its scope, where its written name can only mean it. */
   let alone_in_scope = (x, written) =>
-    switch (List.filter(scopes, ~f=b => String.equal(b.name, x))) {
+    switch (List.filter(scopes, ~f=b => TyVar.equal(b.name, x))) {
     | [] => false
     | bs =>
       List.for_all(bs, ~f=b =>
         !
           List.exists(b.scope, ~f=y =>
-            !String.equal(y, x) && String.equal(surface_name(y), written)
+            !TyVar.equal(y, x) && String.equal(TyVar.written(y), written)
           )
       )
     };
   let shown = x => {
-    let written = surface_name(x);
+    let written = TyVar.written(x);
     let group = homonyms(x);
     let plain =
       alone_in_scope(x, written)
       || (
         switch (meant(written), group) {
-        | (Some(y), _) => String.equal(x, y)
+        | (Some(y), _) => TyVar.equal(x, y)
         | (None, [_]) => true
-        | (None, _) => String.equal(x, written)
+        | (None, _) => Option.is_some(TyVar.as_written(x))
         }
       );
     switch (tag(x)) {
@@ -784,10 +761,10 @@ let binding_sites_in =
   let shown = surface_name_in(~ctx, tys);
   let in_type = binders(typ);
   var_names(typ)
-  |> List.dedup_and_sort(~compare=String.compare)
+  |> List.dedup_and_sort(~compare=TyVar.compare)
   |> List.filter_map(~f=x =>
        switch (
-         List.Assoc.find(in_type, x, ~equal=String.equal),
+         List.Assoc.find(in_type, x, ~equal=TyVar.equal),
          Ctx.lookup_tvar_id(ctx, x),
        ) {
        | (Some(id), _)
@@ -815,14 +792,14 @@ let surface_names_in = (~ctx: Ctx.t=Ctx.empty, tys: list(t)): (t => t) => {
         (continue, ty) => {
           let (term, rewrap) = unwrap(ty);
           switch (term) {
-          | Var(x) => Var(shown(x)) |> rewrap
+          | Var(x) => Var(TyVar.of_written(shown(x))) |> rewrap
           | _ => continue(ty)
           };
         },
       ~f_tpat=
         (_, tp) =>
           switch (TPat.tyvar_of_utpat(tp)) {
-          | Some(x) => TPat.rename(shown(x), tp)
+          | Some(x) => TPat.rename(TyVar.of_written(shown(x)), tp)
           | None => tp
           },
       ty,
@@ -843,7 +820,7 @@ let surface_names = (ty: t): t => surface_names_in([ty], ty);
    since it; a variable of a shadowed abstract type keeps it. */
 let extend_tvar = (ctx: Ctx.t, entry: Ctx.tvar_entry): Ctx.t => {
   let mentions_typ = ty =>
-    List.mem(free_vars(ty), entry.name, ~equal=String.equal);
+    List.mem(free_vars(ty), entry.name, ~equal=TyVar.equal);
   let mentions: Ctx.kind => bool =
     fun
     | Singleton(ty) => mentions_typ(ty)
@@ -868,7 +845,7 @@ let extend_tvar = (ctx: Ctx.t, entry: Ctx.tvar_entry): Ctx.t => {
       switch (shadowed) {
       | Some(Singleton(ty)) => ty
       | Some(Abstract) => Unknown(Internal) |> temp
-      | None => Unknown(Hole(Invalid(entry.name))) |> temp
+      | None => Unknown(Hole(Invalid(TyVar.written(entry.name)))) |> temp
       };
     let refresh_typ = ty =>
       mentions_typ(ty)
@@ -886,7 +863,7 @@ let extend_tvar = (ctx: Ctx.t, entry: Ctx.tvar_entry): Ctx.t => {
         ctx.entries, ~init=shadows_alias, ~f=(since_shadowed, e: Ctx.entry) =>
         switch (e) {
         | TVarEntry(t) => (
-            since_shadowed && !String.equal(t.name, entry.name),
+            since_shadowed && !TyVar.equal(t.name, entry.name),
             mentions(t.kind) ? Ctx.TVarEntry(refresh(t)) : e,
           )
         | VarEntry(v) when since_shadowed && mentions_typ(v.typ) => (
@@ -918,7 +895,7 @@ let extend_tvar = (ctx: Ctx.t, entry: Ctx.tvar_entry): Ctx.t => {
   };
 };
 
-let extend_alias = (ctx: Ctx.t, name: string, id: Id.t, ty: t): Ctx.t =>
+let extend_alias = (ctx: Ctx.t, name: TyVar.t, id: Id.t, ty: t): Ctx.t =>
   extend_tvar(
     ctx,
     {
@@ -1362,7 +1339,7 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
       let a = head(a);
       let b = head(b);
       switch (term_of(a), term_of(b)) {
-      | (Var(n1), Var(n2)) => String.equal(n1, n2) /* both unresolvable in ctx */
+      | (Var(n1), Var(n2)) => TyVar.equal(n1, n2) /* both unresolvable in ctx */
       | (List(x), List(y)) => go(ctx, x, y)
       | (Arrow(x1, y1), Arrow(x2, y2)) =>
         go(ctx, x1, x2) && go(ctx, y1, y2)
@@ -1375,7 +1352,7 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
       | (Rec(tp1, x), Rec(tp2, y))
       | (Poly(tp1, x), Poly(tp2, y)) =>
         switch (TPat.tyvar_of_utpat(tp1), TPat.tyvar_of_utpat(tp2)) {
-        | (Some(n1), Some(n2)) when String.equal(n1, n2) =>
+        | (Some(n1), Some(n2)) when TyVar.equal(n1, n2) =>
           go(Ctx.extend_dummy_tvar(ctx, tp1), x, y)
         | _ => fast_equal(a, b)
         }
@@ -1402,7 +1379,7 @@ type alias_def =
 
 let recursive_def = (tpat: TPat.t, def: t): alias_def =>
   switch (TPat.tyvar_of_utpat(tpat)) {
-  | Some(name) when List.exists(free_vars(def), ~f=String.equal(name)) =>
+  | Some(name) when List.exists(free_vars(def), ~f=TyVar.equal(name)) =>
     Recursive(Rec(tpat, def) |> temp)
   | Some(_)
   | None => Plain
@@ -1427,10 +1404,10 @@ let shared_binder =
     lazy(free_vars(~bound=Option.to_list(TPat.tyvar_of_utpat(tp)), body));
   let (free1, free2) = (free(tp1, body1), free(tp2, body2));
   let free_in = (x, free) =>
-    List.mem(Lazy.force(free), x, ~equal=String.equal);
+    List.mem(Lazy.force(free), x, ~equal=TyVar.equal);
   let rename = (x, tp, body) => subst(Var(x) |> temp, tp, body);
   switch (TPat.tyvar_of_utpat(tp1), TPat.tyvar_of_utpat(tp2)) {
-  | (Some(x1), Some(x2)) when String.equal(x1, x2) => (tp1, body1, body2) /* no renaming needed */
+  | (Some(x1), Some(x2)) when TyVar.equal(x1, x2) => (tp1, body1, body2) /* no renaming needed */
   | (_, Some(x2)) when !free_in(x2, free1) => (
       tp2,
       rename(x2, tp1, body1),
@@ -1443,12 +1420,8 @@ let shared_binder =
     )
   | (Some(x), _)
   | (None, Some(x)) =>
-    /* Source names may contain `_α`, so a generated name is checked. */
-    let rec fresh = () => {
-      let x' = fresh_var(x);
-      free_in(x', free1) || free_in(x', free2) ? fresh() : x';
-    };
-    let fresh_name = fresh();
+    let fresh_name =
+      TyVar.fresh(~taken=x' => free_in(x', free1) || free_in(x', free2), x);
     let fresh_tp = Var(fresh_name) |> TPat.fresh;
     (
       fresh_tp,
@@ -1495,7 +1468,7 @@ let rec meet =
   | (Unknown(_), _) => Some(ty2)
   | (_, Unknown(_)) => Some(ty1)
   | (Var(n1), Var(n2)) =>
-    if (String.equal(n1, n2)) {
+    if (TyVar.equal(n1, n2)) {
       Some(ty1);
     } else {
       let ty1' = Ctx.lookup_alias(ctx, n1);
@@ -1806,7 +1779,7 @@ let rec needs_parens = (ty: t): bool =>
 
 let pretty_print_tvar = (tv: TPat.t): string =>
   switch (IdTagged.term_of(tv)) {
-  | Var(x) => x
+  | Var(x) => TyVar.written(x)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => "?"
@@ -1825,7 +1798,7 @@ let rec pretty_print = (ty: t): string =>
   | DrvQuoteTy(d) => DrvSort.to_string(d)
   | Atom(Nat) => "Nat"
   | Atom(SInt) => "SInt"
-  | Var(tvar) => tvar
+  | Var(tvar) => TyVar.written(tvar)
   | List(t) => "[" ++ pretty_print(t) ++ "]"
   | Arrow(t1, t2) => paren_pretty_print(t1) ++ " -> " ++ pretty_print(t2)
   | Sum(sm) =>
@@ -1981,14 +1954,14 @@ let variant_all_ids = (v: ConstructorMap.variant(t)): list(Id.t) =>
 let rec diff =
         (
           ~ctx: option(Ctx.t)=?,
-          ~expanded_aliases: list(string)=[],
+          ~expanded_aliases: list(TyVar.t)=[],
           ty: t,
           ty': t,
         )
         : list(Id.t) => {
   let get_ids = () => all_ids(ty');
   let expand = name =>
-    if (List.exists(expanded_aliases, ~f=String.equal(name))) {
+    if (List.exists(expanded_aliases, ~f=TyVar.equal(name))) {
       None;
     } else {
       ctx |> Option.map(~f=Ctx.lookup_alias(_, name)) |> Option.join;
@@ -2020,7 +1993,7 @@ let rec diff =
   | (Label(_), _) => get_ids()
   | (ExplicitNonlabel, ExplicitNonlabel) => []
   | (ExplicitNonlabel, _) => get_ids()
-  | (Var(v1), Var(v2)) when String.equal(v1, v2) => []
+  | (Var(v1), Var(v2)) when TyVar.equal(v1, v2) => []
   | (Var(name), _) =>
     switch (expand(name)) {
     | Some(expanded) =>

@@ -2966,10 +2966,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
       };
     wrap(typ, seg);
   | Var(v) =>
-    wrap(
-      typ,
-      text_to_pretty(typ |> Typ.rep_id, Sort.Typ, Typ.surface_name(v)),
-    )
+    wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, TyVar.written(v)))
   | Atom(a) =>
     wrap(
       typ,
@@ -3274,7 +3271,7 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
   | Var(v) =>
     wrap(
       tpat,
-      text_to_pretty(tpat |> TPat.rep_id, Sort.TPat, Typ.surface_name(v)),
+      text_to_pretty(tpat |> TPat.rep_id, Sort.TPat, TyVar.written(v)),
     )
   };
 }

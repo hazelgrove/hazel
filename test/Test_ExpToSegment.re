@@ -1821,7 +1821,7 @@ let renamed_binder_tests = (
           switch (Exp.unwrap(written)) {
           | (TypFun(tp, body, name), rewrap) =>
             TypFun(
-              TPat.rename("y#1", tp),
+              TPat.rename(TyVar_Util.renamed("y", 1), tp),
               Exp.map_term(
                 ~f_typ=
                   (_, ty) =>
@@ -1829,7 +1829,7 @@ let renamed_binder_tests = (
                       Ctx.extend_tvar(
                         Ctx.empty,
                         {
-                          name: "y#1",
+                          name: TyVar_Util.renamed("y", 1),
                           id: TPat.rep_id(tp),
                           kind: Abstract,
                         },

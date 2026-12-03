@@ -54,10 +54,11 @@ let typ_to_segment_with_var_ids =
     (~settings: ExpToSegment.Settings.t, typ: Typ.t)
     : (Base.segment, list((string, Id.t)), list((string, Id.t))) => {
   let prepared = prepare(~settings, typ);
+  let printed = List.map(~f=((x, id)) => (TyVar.written(x), id));
   (
     to_segment(prepared),
-    Typ.var_ids(prepared.typ),
-    Typ.binders(prepared.typ),
+    printed(Typ.var_ids(prepared.typ)),
+    printed(Typ.binders(prepared.typ)),
   );
 };
 

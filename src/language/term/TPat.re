@@ -15,7 +15,7 @@ let rep_id: t => Id.t = IdTagged.rep_id;
 let fresh: term => t = IdTagged.fresh;
 
 /* The pattern with its variable named `x`; holes are unchanged. */
-let rename = (x: string, tp: t): t => {
+let rename = (x: TyVar.t, tp: t): t => {
   let (term, rewrap) = IdTagged.unwrap(tp);
   switch (term) {
   | Var(_) => (Var(x): term) |> rewrap

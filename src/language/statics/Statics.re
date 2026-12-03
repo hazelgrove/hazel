@@ -2167,7 +2167,12 @@ and uexp_to_info_map =
               |> ModuleHelpers.type_exports_alias_type;
             switch (exports_ty) {
             | Some(exports_ty) =>
-              Typ.extend_alias(p_ana_ctx, name, Pat.rep_id(p), exports_ty)
+              Typ.extend_alias(
+                p_ana_ctx,
+                TyVar.of_written(name),
+                Pat.rep_id(p),
+                exports_ty,
+              )
             | None => p_ana_ctx
             };
           | None => p_ana_ctx
@@ -2176,9 +2181,14 @@ and uexp_to_info_map =
           /* Phase 1b: variable aliasing — propagate TVarEntry from RHS */
           switch (ModuleHelpers.single_bound_var(p), def_rhs_var) {
           | (Some(name), Some(rhs)) =>
-            switch (Ctx.lookup_tvar(ctx, rhs)) {
+            switch (Ctx.lookup_tvar(ctx, TyVar.of_written(rhs))) {
             | Some(Singleton(exports_ty)) =>
-              Typ.extend_alias(p_ana_ctx, name, Pat.rep_id(p), exports_ty)
+              Typ.extend_alias(
+                p_ana_ctx,
+                TyVar.of_written(name),
+                Pat.rep_id(p),
+                exports_ty,
+              )
             | _ => p_ana_ctx
             }
           | _ => p_ana_ctx
@@ -3887,15 +3897,15 @@ and resolved_utyp_to_info_map =
     | (_, Unknown(Hole(MultiHole(_tms)))) => err(TypParseFailure)
     | (VariantExpected(Unique, sum_ty), Var(name))
     | (ConstructorExpected(Unique, sum_ty), Var(name)) =>
-      ok(Message.Variant(name, sum_ty))
+      ok(Message.Variant(TyVar.written(name), sum_ty))
     | (VariantExpected(Duplicate, _), Var(name))
     | (ConstructorExpected(Duplicate, _), Var(name)) =>
-      err(TypDuplicateConstructor(name))
+      err(TypDuplicateConstructor(TyVar.written(name)))
     | (TypeExpected, Var(name)) =>
       switch (Ctx.is_alias(ctx, name)) {
       | false =>
         switch (Ctx.is_abstract(ctx, name)) {
-        | false => err(TypFreeTypeVariable(name))
+        | false => err(TypFreeTypeVariable(TyVar.written(name)))
         | true => ok(Message.Type(Var(name) |> Typ.temp))
         }
       | true =>
@@ -4076,7 +4086,7 @@ and resolved_utyp_to_info_map =
       utpat_to_info_map(
         ~ctx,
         ~ancestors=ancestors_inclusive,
-        TPat.rename(Typ.surface_name(name), utpat),
+        TPat.rename(TyVar.of_written(TyVar.written(name)), utpat),
         m,
       )
       |> snd;
@@ -4127,7 +4137,7 @@ and resolved_utyp_to_info_map =
       utpat_to_info_map(
         ~ctx,
         ~ancestors=ancestors_inclusive,
-        TPat.rename(Typ.surface_name(name), utpat),
+        TPat.rename(TyVar.of_written(TyVar.written(name)), utpat),
         m,
       )
       |> snd;
@@ -4193,10 +4203,10 @@ and utpat_to_info_map =
     switch (utpat.term) {
     | EmptyHole => ([], Some(Message.Empty))
     | Var(name) when Ctx.is_base_typ(name) => (
-        [TPatShadowsType(name, BaseTyp)],
+        [TPatShadowsType(TyVar.written(name), BaseTyp)],
         None,
       )
-    | Var(name) => ([], Some(Message.Var(name)))
+    | Var(name) => ([], Some(Message.Var(TyVar.written(name))))
     | Invalid(_) => ([TPatNotAVar(NotCapitalized)], None)
     | MultiHole(_) => ([TPatNotAVar(Other)], None)
     };
@@ -4247,7 +4257,7 @@ and variant_to_info_map =
           ty_sum,
         ),
         {
-          term: Var(ctr),
+          term: Var(TyVar.of_written(ctr)),
           annotation: IdTagged.IdTag.mk_internal(ann.ids),
         },
         m,

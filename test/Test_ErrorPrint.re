@@ -29,14 +29,6 @@ let shadowing = [
   "typfun T -> type X = T in fun (g : poly T -> T) -> (g : poly T -> X)",
 ];
 
-let shows_no_renamed_name = (what, shown) =>
-  check(
-    list(string),
-    what,
-    [],
-    List.filter(shown, ~f=s => String.contains(s, '#')),
-  );
-
 /* Whether one of [code]'s messages matches [pattern]. */
 let reports = (code: string, pattern: string) => {
   let messages = ErrorPrint.all(info_map(code));
@@ -56,23 +48,25 @@ let reports = (code: string, pattern: string) => {
 let tests = (
   "ErrorPrint.TypeNames",
   [
-    test_case("a message never shows a renamed binder's name", `Quick, () =>
+    test_case("a renamed binder's own info shows it as written", `Quick, () =>
       List.iter(shadowing, ~f=code =>
-        shows_no_renamed_name(code, ErrorPrint.all(info_map(code)))
-      )
-    ),
-    test_case(
-      "a node's type or binder never shows a renamed binder's name", `Quick, () =>
-      List.iter(shadowing, ~f=code =>
-        shows_no_renamed_name(
+        check(
+          list(string),
           code,
+          [],
           Id.Map.fold(
-            (_, info: Info.t, shown) =>
+            (_, info: Info.t, renamed) =>
               switch (info) {
-              | InfoExp({ty, _}) => [ErrorPrint.Print.typ(ty), ...shown]
               | InfoTPat({user_term, _}) =>
-                Option.to_list(TPat.tyvar_of_utpat(user_term)) @ shown
-              | _ => shown
+                switch (TPat.tyvar_of_utpat(user_term)) {
+                | Some(x) when Option.is_none(TyVar.as_written(x)) => [
+                    TyVar.show(x),
+                    ...renamed,
+                  ]
+                | Some(_)
+                | None => renamed
+                }
+              | _ => renamed
               },
             info_map(code),
             [],

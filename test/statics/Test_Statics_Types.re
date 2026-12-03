@@ -128,15 +128,25 @@ let derive_typ_tests = [
     () => {
       let ctx0 = Builtins.ctx_init(Some(Int));
       let ctx =
-        Ctx.extend_alias(ctx0, "A", Id.invalid, Atom(Int) |> Typ.temp);
-      let ty = Var("A") |> Typ.temp;
+        Ctx.extend_alias(
+          ctx0,
+          TyVar.of_written("A"),
+          Id.invalid,
+          Atom(Int) |> Typ.temp,
+        );
+      let ty = Var(TyVar.of_written("A")) |> Typ.temp;
       let status = DeriveTypStatus.derive(ctx, TypeExpected, ty);
       check(
         typ_status_testable,
         "Alias is a type",
         (
           [],
-          Some(Message.TypeAlias("A", Typ.weak_head_normalize(ctx, ty))),
+          Some(
+            Message.TypeAlias(
+              TyVar.of_written("A"),
+              Typ.weak_head_normalize(ctx, ty),
+            ),
+          ),
         ),
         status,
       );
@@ -147,7 +157,7 @@ let derive_typ_tests = [
     `Quick,
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Var("X") |> Typ.temp;
+      let ty = Var(TyVar.of_written("X")) |> Typ.temp;
       let status = DeriveTypStatus.derive(ctx, TypeExpected, ty);
       check(
         typ_status_testable,
@@ -166,17 +176,17 @@ let derive_typ_tests = [
         Ctx.extend_tvar(
           ctx0,
           {
-            name: "T",
+            name: TyVar.of_written("T"),
             id: Id.invalid,
             kind: Abstract,
           },
         );
-      let ty = Var("T") |> Typ.temp;
+      let ty = Var(TyVar.of_written("T")) |> Typ.temp;
       let status = DeriveTypStatus.derive(ctx, TypeExpected, ty);
       check(
         typ_status_testable,
         "Abstract type variable",
-        ([], Some(Message.Type(Var("T") |> Typ.temp))),
+        ([], Some(Message.Type(Var(TyVar.of_written("T")) |> Typ.temp))),
         status,
       );
     },
@@ -186,7 +196,7 @@ let derive_typ_tests = [
     `Quick,
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Var("A") |> Typ.temp; /* not an alias in this ctx */
+      let ty = Var(TyVar.of_written("A")) |> Typ.temp; /* not an alias in this ctx */
       let status =
         DeriveTypStatus.derive(ctx, LabelExpected(Unique, []), ty);
       check(
@@ -203,8 +213,9 @@ let derive_typ_tests = [
     `Quick,
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
-      let sum_ty = Option.value_exn(Ctx.lookup_alias(ctx, "Option"));
-      let ty = Var("Some") |> Typ.temp;
+      let sum_ty =
+        Option.value_exn(Ctx.lookup_alias(ctx, TyVar.of_written("Option")));
+      let ty = Var(TyVar.of_written("Some")) |> Typ.temp;
       check(
         typ_status_testable,
         "Variant unique",
@@ -224,8 +235,9 @@ let derive_typ_tests = [
     `Quick,
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
-      let sum_ty = Option.value_exn(Ctx.lookup_alias(ctx, "Option"));
-      let ty = Var("Some") |> Typ.temp;
+      let sum_ty =
+        Option.value_exn(Ctx.lookup_alias(ctx, TyVar.of_written("Option")));
+      let ty = Var(TyVar.of_written("Some")) |> Typ.temp;
       check(
         typ_status_testable,
         "Duplicate constructor",
@@ -356,7 +368,8 @@ let derive_typ_tests = [
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
       let ty = Label("a") |> Typ.temp;
-      let sum_ty = Option.value_exn(Ctx.lookup_alias(ctx, "Option"));
+      let sum_ty =
+        Option.value_exn(Ctx.lookup_alias(ctx, TyVar.of_written("Option")));
       let status =
         DeriveTypStatus.derive(ctx, ConstructorExpected(Unique, sum_ty), ty);
       check(
@@ -373,7 +386,8 @@ let derive_typ_tests = [
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
       let ty = Label("a") |> Typ.temp;
-      let sum_ty = Option.value_exn(Ctx.lookup_alias(ctx, "Option"));
+      let sum_ty =
+        Option.value_exn(Ctx.lookup_alias(ctx, TyVar.of_written("Option")));
       let status =
         DeriveTypStatus.derive(ctx, VariantExpected(Unique, sum_ty), ty);
       check(
@@ -442,7 +456,8 @@ let derive_typ_tests = [
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
       let ty = Atom(Int) |> Typ.temp;
-      let sum_ty = Option.value_exn(Ctx.lookup_alias(ctx, "Option"));
+      let sum_ty =
+        Option.value_exn(Ctx.lookup_alias(ctx, TyVar.of_written("Option")));
       let status =
         DeriveTypStatus.derive(ctx, ConstructorExpected(Unique, sum_ty), ty);
       check(
@@ -647,7 +662,16 @@ let x : A = 1 in
         FTemp.Typ.(
           poly(
             FTemp.TPat.var("T"),
-            arrow(var("T"), poly(FTemp.TPat.var("T#1"), var("T"))),
+            arrow(
+              var("T"),
+              poly(
+                Language.TPat.rename(
+                  TyVar_Util.renamed("T", 1),
+                  FTemp.TPat.var("T"),
+                ),
+                var("T"),
+              ),
+            ),
           )
         ),
       ),
@@ -681,8 +705,12 @@ let x : A = 1 in
       {|typfun T -> fun (t : T) -> type T = Int -> T in fun (g : T) -> (g, t)|},
       Some(
         FTemp.Typ.(
+          let t1 = TyVar_Util.renamed("T", 1);
           let local =
-            rec_(FTemp.TPat.var("T#1"), arrow(int(), var("T#1")));
+            rec_(
+              Language.TPat.rename(t1, FTemp.TPat.var("T")),
+              arrow(int(), Language.Typ.temp(Var(t1))),
+            );
           poly(
             FTemp.TPat.var("T"),
             arrow(var("T"), arrow(local, prod([local, var("T")]))),
