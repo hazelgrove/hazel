@@ -62,6 +62,9 @@ module Alphas = {
       | [(_, _), ...rest] => are_alpha_equiv(x, y, rest)
       };
 
+  /* Concatenate; `are_alpha_equiv` is first-match, so the left list wins on
+     conflict. Call sites walking patterns left-to-right pass the later
+     binders on the left, so later binders shadow earlier ones. */
   let combine: (t, t) => t = (@);
 };
 
@@ -679,13 +682,13 @@ let equality =
       open OptUtil.Syntax;
       let* alphas1 = pat'(p1, p3);
       let* alphas2 = pat'(p2, p4);
-      Some(Alphas.combine(alphas1, alphas2));
+      Some(Alphas.combine(alphas2, alphas1));
     | (Cons(_, _), _) => None
     | (TupLabel(label1, d1'), TupLabel(label2, d2')) =>
       open OptUtil.Syntax;
       let* alphas1 = pat'(label1, label2);
       let* alphas2 = pat'(d1', d2');
-      Some(Alphas.combine(alphas1, alphas2));
+      Some(Alphas.combine(alphas2, alphas1));
     | (TupLabel(_, _), _) => None
     | (ExplicitNonlabel, ExplicitNonlabel) => Some(Alphas.empty)
     | (ExplicitNonlabel, _) => None
@@ -693,7 +696,8 @@ let equality =
       open OptUtil.Syntax;
       let* alphas1 = pat'(p1, p3);
       let* alphas2 = pat'(p2, p4);
-      Some(Alphas.combine(alphas1, alphas2));
+      /* Arg binders shadow head binders, so `x(x)` ≈ `x(x')` in the body. */
+      Some(Alphas.combine(alphas2, alphas1));
     | (Ap(_, _), _) => None
     };
   }
