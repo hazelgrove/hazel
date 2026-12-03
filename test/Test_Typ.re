@@ -1068,7 +1068,7 @@ let recursive_def_tests = {
             option(testable_id),
             "the loop's binder is the alias's",
             Some(TPat.rep_id(alias)),
-            Option.map(TPat.rep_id, loop),
+            Option.map(loop, ~f=TPat.rep_id),
           );
         },
       ),

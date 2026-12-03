@@ -470,29 +470,27 @@ let count_tests =
 /* The tiles of a segment that print one token, by id, with that token. */
 let rec token_tiles = (s: Segment.t): list((Id.t, string)) =>
   List.concat_map(
-    fun
-    | Piece.Tile(t) =>
-      (
-        switch (Tile.label(t)) {
-        | [token] => [(t.id, token)]
-        | _ => []
-        }
-      )
-      @ token_tiles(List.concat(t.children))
-    | Grout(_)
-    | Secondary(_)
-    | Projector(_) => [],
     s,
+    ~f=
+      fun
+      | Piece.Tile(t) =>
+        (
+          switch (Tile.label(t)) {
+          | [token] => [(t.id, token)]
+          | _ => []
+          }
+        )
+        @ token_tiles(List.concat(t.children))
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => [],
   );
 
 /* The tokens [segment] prints at [ids], in order. */
 let tokens_at = (segment, ids) => {
   let printed = token_tiles(segment);
-  List.filter_map(
-    ((_, id)) =>
-      List.find_opt(((t, _)) => Id.compare(t, id) == 0, printed)
-      |> Option.map(snd),
-    ids,
+  List.filter_map(ids, ~f=((_, id)) =>
+    List.Assoc.find(printed, id, ~equal=Id.equal)
   );
 };
 
@@ -518,14 +516,19 @@ let var_id_tests = [
       check(
         list(string),
         "the tokens at the reported ids",
-        List.map(fst, binders),
+        List.map(binders, ~f=fst),
         tokens_at(segment, binders),
       );
       check(
         int,
         "a distinct id for each binder",
         List.length(binders),
-        List.length(List.sort_uniq(Id.compare, List.map(snd, binders))),
+        List.length(
+          List.dedup_and_sort(
+            List.map(binders, ~f=snd),
+            ~compare=Id.compare,
+          ),
+        ),
       );
     },
   ),
@@ -547,12 +550,9 @@ let var_id_tests = [
       check(
         list(string),
         "the tokens at the reported ids",
-        List.map(fst, vars),
-        List.filter_map(
-          ((_, id)) =>
-            List.find_opt(((t, _)) => Id.compare(t, id) == 0, printed)
-            |> Option.map(snd),
-          vars,
+        List.map(vars, ~f=fst),
+        List.filter_map(vars, ~f=((_, id)) =>
+          List.Assoc.find(printed, id, ~equal=Id.equal)
         ),
       );
     },

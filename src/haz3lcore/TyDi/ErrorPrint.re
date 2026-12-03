@@ -58,7 +58,10 @@ let core_mark_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
       "Expecting branches to have consistent types but got types: %s",
       {
         let tys = Typ.of_source(tys);
-        List.map(~f=ty => Print.typ(Typ.surface_names_in(~ctx, tys, ty)), tys)
+        List.map(
+          ~f=ty => Print.typ(Typ.surface_names_in(~ctx, tys, ty)),
+          tys,
+        )
         |> String.concat(~sep=", ");
       },
     )

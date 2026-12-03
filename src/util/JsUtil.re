@@ -858,11 +858,10 @@ let class_at_target =
       Js.Opt.case(
         el##getAttribute(Js.string("class")),
         () => [],
-        c => String.split_on_char(' ', Js.to_string(c)),
+        c => String.split(Js.to_string(c), ~on=' '),
       );
-    let n = String.length(prefix);
-    switch (List.find_opt(String.starts_with(~prefix), classes)) {
-    | Some(c) => Some(String.sub(c, n, String.length(c) - n))
+    switch (List.find_map(classes, ~f=c => String.chop_prefix(c, ~prefix))) {
+    | Some(_) as rest => rest
     | None =>
       Js.Opt.case(
         el##.parentNode,

@@ -501,11 +501,12 @@ and rename_var_in_sig =
 let would_capture = (ctx: Ctx.t, name: string): bool =>
   Option.is_some(Ctx.lookup_tvar(ctx, name))
   || List.exists(
-       fun
-       | Ctx.TVarEntry({kind: Singleton(ty), _}) =>
-         List.exists(String.equal(name), free_vars(ty))
-       | _ => false,
        ctx.entries,
+       ~f=
+         fun
+         | Ctx.TVarEntry({kind: Singleton(ty), _}) =>
+           List.mem(free_vars(ty), name, ~equal=String.equal)
+         | _ => false,
      );
 
 /* When binding `name` over ctx would capture, the fresh name to bind it
@@ -516,7 +517,7 @@ let would_capture = (ctx: Ctx.t, name: string): bool =>
 let unshadow = (ctx: Ctx.t, name: string): option(string) =>
   if (would_capture(ctx, name)) {
     let rec fresh = k => {
-      let name' = name ++ "#" ++ string_of_int(k);
+      let name' = name ++ "#" ++ Int.to_string(k);
       would_capture(ctx, name') ? fresh(k + 1) : name';
     };
     Some(fresh(1));
@@ -526,8 +527,8 @@ let unshadow = (ctx: Ctx.t, name: string): option(string) =>
 
 /* The name a binder renamed by `unshadow` was written as. */
 let surface_name = (x: string): string =>
-  switch (String.index_opt(x, '#')) {
-  | Some(i) => String.sub(x, 0, i)
+  switch (String.lsplit2(x, ~on='#')) {
+  | Some((written, _)) => written
   | None => x
   };
 
@@ -551,18 +552,16 @@ let rec var_ids = (ty: t): list((string, Id.t)) =>
   | ProdExtension(t1, t2)
   | Arrow(t1, t2) => var_ids(t1) @ var_ids(t2)
   | Sum(sm) => ConstructorMap.free_variables(var_ids, sm)
-  | Prod(tys) => List.concat_map(var_ids, tys)
+  | Prod(tys) => List.concat_map(tys, ~f=var_ids)
   | Sig(items) =>
-    List.concat_map(
-      (item: TermBase.Sig.t) =>
-        switch (item.term) {
-        | SigType(_, ty) => var_ids(ty)
-        | Invalid(_)
-        | EmptyHole
-        | MultiHole(_)
-        | SigLet(_) => []
-        },
-      items,
+    List.concat_map(items, ~f=(item: TermBase.Sig.t) =>
+      switch (item.term) {
+      | SigType(_, ty) => var_ids(ty)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | SigLet(_) => []
+      }
     )
   };
 
@@ -591,25 +590,23 @@ let rec binders = (ty: t): list((string, Id.t)) => {
   | ProdExtension(t1, t2)
   | Arrow(t1, t2) => binders(t1) @ binders(t2)
   | Sum(sm) => ConstructorMap.free_variables(binders, sm)
-  | Prod(tys) => List.concat_map(binders, tys)
+  | Prod(tys) => List.concat_map(tys, ~f=binders)
   | Sig(items) =>
-    List.concat_map(
-      (item: TermBase.Sig.t) =>
-        switch (item.term) {
-        | SigType(tp, ty) => binder(tp) @ binders(ty)
-        | Invalid(_)
-        | EmptyHole
-        | MultiHole(_)
-        | SigLet(_) => []
-        },
-      items,
+    List.concat_map(items, ~f=(item: TermBase.Sig.t) =>
+      switch (item.term) {
+      | SigType(tp, ty) => binder(tp) @ binders(ty)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | SigLet(_) => []
+      }
     )
   };
 };
 
 /* Every type variable name in a type, bound or free. */
 let var_names = (ty: t): list(string) =>
-  List.map(fst, var_ids(ty) @ binders(ty));
+  List.map(var_ids(ty) @ binders(ty), ~f=fst);
 
 /* For types shown together, the name a type variable in them shows as:
    the name written for it, tagged with its binder's id, as `T~3f2`, when
@@ -619,30 +616,34 @@ let var_names = (ty: t): list(string) =>
 let surface_name_in =
     (~ctx: Ctx.t=Ctx.empty, tys: list(t)): (string => string) => {
   let names =
-    List.sort_uniq(String.compare, List.concat_map(var_names, tys));
-  let local = List.concat_map(binders, tys);
+    List.dedup_and_sort(
+      List.concat_map(tys, ~f=var_names),
+      ~compare=String.compare,
+    );
+  let local = List.concat_map(tys, ~f=binders);
   let homonyms = x =>
-    List.filter(
-      y => String.equal(surface_name(y), surface_name(x)),
-      names,
+    List.filter(names, ~f=y =>
+      String.equal(surface_name(y), surface_name(x))
     );
   /* The binding a written name means in ctx. */
   let meant = written =>
     List.find_map(
-      fun
-      | Ctx.TVarEntry({name, _})
-          when String.equal(surface_name(name), written) =>
-        Some(name)
-      | _ => None,
       ctx.entries,
+      ~f=
+        fun
+        | Ctx.TVarEntry({name, _})
+            when String.equal(surface_name(name), written) =>
+          Some(name)
+        | _ => None,
     );
   let tag = x =>
-    switch (List.assoc_opt(x, local), Ctx.lookup_tvar_id(ctx, x)) {
+    switch (
+      List.Assoc.find(local, x, ~equal=String.equal),
+      Ctx.lookup_tvar_id(ctx, x),
+    ) {
     | (Some(id), _)
     | (None, Some(id)) => Some(Id.str3(id))
-    | (None, None) =>
-      String.index_opt(x, '#')
-      |> Option.map(i => String.sub(x, i + 1, String.length(x) - i - 1))
+    | (None, None) => String.lsplit2(x, ~on='#') |> Option.map(~f=snd)
     };
   let shown = x => {
     let written = surface_name(x);
@@ -670,11 +671,14 @@ let binding_sites_in =
   let shown = surface_name_in(~ctx, tys);
   let in_type = binders(typ);
   var_names(typ)
-  |> List.sort_uniq(String.compare)
-  |> List.filter_map(x =>
-       switch (List.assoc_opt(x, in_type), Ctx.lookup_tvar_id(ctx, x)) {
+  |> List.dedup_and_sort(~compare=String.compare)
+  |> List.filter_map(~f=x =>
+       switch (
+         List.Assoc.find(in_type, x, ~equal=String.equal),
+         Ctx.lookup_tvar_id(ctx, x),
+       ) {
        | (Some(id), _)
-       | (None, Some(id)) when Id.compare(id, Id.invalid) != 0 =>
+       | (None, Some(id)) when !Id.equal(id, Id.invalid) =>
          Some((shown(x), id))
        | _ => None
        }
@@ -684,11 +688,8 @@ let binding_sites_in =
 /* A name `surface_name_in` shows, split into the written name and the tag
    telling it apart from another binding of that name, `~` included. */
 let split_tag = (shown: string): (string, option(string)) =>
-  switch (String.index_opt(shown, '~')) {
-  | Some(i) => (
-      String.sub(shown, 0, i),
-      Some(String.sub(shown, i, String.length(shown) - i)),
-    )
+  switch (String.lsplit2(shown, ~on='~')) {
+  | Some((written, tag)) => (written, Some("~" ++ tag))
   | None => (shown, None)
   };
 
@@ -769,9 +770,7 @@ let extend_tvar = (ctx: Ctx.t, entry: Ctx.tvar_entry): Ctx.t => {
       };
     let (_, entries) =
       List.fold_map(
-        ctx.entries,
-        ~init=shadows_alias,
-        ~f=(since_shadowed, e: Ctx.entry) =>
+        ctx.entries, ~init=shadows_alias, ~f=(since_shadowed, e: Ctx.entry) =>
         switch (e) {
         | TVarEntry(t) => (
             since_shadowed && !String.equal(t.name, entry.name),

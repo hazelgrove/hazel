@@ -151,7 +151,7 @@ let rec rename_tvar =
         | TyAlias(tp, _, _)
         | TypFun(tp, _, _) when TPat.binds(x, tp) => e
         | ModuleExp(mp, def, body)
-            when List.exists(String.equal(x), MPat.names(mp)) =>
+            when List.mem(MPat.names(mp), x, ~equal=String.equal) =>
           ModuleExp(
             MPat.map_term(~f_typ=rename_typ, mp),
             rename_tvar(x, x', def),
@@ -160,7 +160,7 @@ let rec rename_tvar =
           |> rewrap
         | Let(p, def, body)
             when
-              List.exists(String.equal(x), Pat.bound_vars(p))
+              List.mem(Pat.bound_vars(p), x, ~equal=String.equal)
               && defines_module(def) =>
           Let(
             Pat.map_term(~f_typ=rename_typ, p),
@@ -185,7 +185,7 @@ and rename_tvar_in_items =
   | [] => []
   | [{term: ModType(tp, _), _}, ..._] when TPat.binds(x, tp) => items
   | [{term: ModuleMod(mp, def), _} as item, ...items]
-      when List.exists(String.equal(x), MPat.names(mp)) =>
+      when List.mem(MPat.names(mp), x, ~equal=String.equal) =>
     let (_, rewrap) = IdTagged.unwrap(item);
     [
       (

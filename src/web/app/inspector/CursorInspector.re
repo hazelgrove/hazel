@@ -129,28 +129,27 @@ let view_type =
   let tys = Option.value(together, ~default=[typ]);
   let binders = Typ.binding_sites_in(~ctx, tys, typ);
   let index = name =>
-    ListUtil.findi_opt(((shown, _)) => String.equal(shown, name), binders)
-    |> Option.map(fst);
+    List.findi(binders, ~f=(_, (shown, _)) => String.equal(shown, name))
+    |> Option.map(~f=fst);
   let (segment, vars, binder_tiles) =
     Haz3lcore.TypToSegment.typ_to_segment_with_var_ids(
       ~settings=code_view_settings,
       Typ.surface_names_in(~ctx, tys, typ),
     );
   let links =
-    List.filter_map(
-      ((name, tile)) => index(name) |> Option.map(i => (tile, i)),
-      vars @ binder_tiles,
+    List.filter_map(vars @ binder_tiles, ~f=((name, tile)) =>
+      index(name) |> Option.map(~f=i => (tile, i))
     );
   let classes = tile =>
-    switch (List.find_opt(((t, _)) => Id.compare(t, tile) == 0, links)) {
-    | Some((_, i)) => ["binding-link", "binding-link-" ++ string_of_int(i)]
+    switch (List.Assoc.find(links, tile, ~equal=Id.equal)) {
+    | Some(i) => ["binding-link", "binding-link-" ++ Int.to_string(i)]
     | None => []
     };
   let jump = evt =>
     switch (
       Util.JsUtil.class_at_target(~prefix="binding-link-", evt)
-      |> Fun.flip(Option.bind, int_of_string_opt)
-      |> Fun.flip(Option.bind, List.nth_opt(binders))
+      |> Option.bind(~f=Int.of_string_opt)
+      |> Option.bind(~f=List.nth(binders))
     ) {
     | Some((_, id)) => globals.inject_global(JumpToTile(id))
     | None => Effect.Ignore
@@ -158,7 +157,7 @@ let view_type =
   /* A name with a tag (see Typ.split_tag) does not parse as a type, so the
      sort its token shows as is said here. */
   let is_tile = (tiles, id) =>
-    List.exists(((_, t)) => Id.compare(t, id) == 0, tiles);
+    List.exists(tiles, ~f=((_, t)) => Id.equal(t, id));
   let refine_sort = (id, sort: Haz3lcore.Sort.t): Haz3lcore.Sort.t =>
     if (is_tile(vars, id)) {
       Typ;
