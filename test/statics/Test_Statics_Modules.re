@@ -756,6 +756,32 @@ let t' = { type u = Int } in
     Some(bool()),
   );
 
+/* Alias loops through a module name crashed statics before aliases
+   resolved lexically (found by #2431's generators, listed on #2686). */
+let test_alias_loop_through_module_name =
+  inconsistent_typecheck(
+    "An alias loop through a module name reports the unbound name",
+    {|{ type y = x; module x = y; type z = x }|} |> parse_exp,
+  );
+
+/* Only termination is pinned: the module [m] shadows the type variable
+   [m] that its own [t] names, so [m.t] is captured and the mismatch with
+   [1] is missed. That is the known gap "a module shadowing an abstract
+   type variable" (#2732); with the module named [n] it is reported. */
+let test_module_shadowing_tvar_terminates =
+  Alcotest.test_case(
+    "A module shadowing the type variable its member names terminates",
+    `Quick,
+    () =>
+    ignore(
+      statics(
+        parse_exp(
+          {|typfun m -> let m = { type t = m; let v = 1 } in (1 : m.t)|},
+        ),
+      ),
+    )
+  );
+
 let tests = (
   "Statics.Modules",
   [
@@ -858,5 +884,7 @@ let tests = (
     test_sig_parenthesized_var,
     test_sig_folded_var,
     test_sig_parenthesized_ascription,
+    test_alias_loop_through_module_name,
+    test_module_shadowing_tvar_terminates,
   ],
 );
