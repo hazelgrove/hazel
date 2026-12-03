@@ -8,32 +8,35 @@ open Language;
 
 let scan_tvar = (ctx: Ctx.t, name) =>
   List.find_map(
-    fun
-    | Ctx.TVarEntry(v) when v.name == name => Some(v.kind)
-    | _ => None,
+    ~f=
+      fun
+      | Ctx.TVarEntry(v) when String.equal(v.name, name) => Some(v.kind)
+      | _ => None,
     ctx.entries,
   );
 
 let scan_var = (ctx: Ctx.t, name) =>
   List.find_map(
-    fun
-    | Ctx.VarEntry(v) when v.name == name => Some(v)
-    | _ => None,
+    ~f=
+      fun
+      | Ctx.VarEntry(v) when String.equal(v.name, name) => Some(v)
+      | _ => None,
     ctx.entries,
   );
 
 let scan_ctr = (ctx: Ctx.t, name) =>
   List.find_map(
-    fun
-    | Ctx.ConstructorEntry(v) when v.name == name => Some(v)
-    | _ => None,
+    ~f=
+      fun
+      | Ctx.ConstructorEntry(v) when String.equal(v.name, name) => Some(v)
+      | _ => None,
     ctx.entries,
   );
 
 let same = (a, b) =>
   switch (a, b) {
   | (None, None) => true
-  | (Some(x), Some(y)) => x === y
+  | (Some(x), Some(y)) => phys_equal(x, y)
   | _ => false
   };
 
@@ -52,17 +55,21 @@ let ctxs_of = (name, text): list(Ctx.t) =>
     let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
     let (info_map, _) =
       Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-    Id.Map.bindings(info_map) |> List.map(((_, info)) => Info.ctx_of(info));
+    Id.Map.bindings(info_map)
+    |> List.map(~f=((_, info)) => Info.ctx_of(info));
   };
 
 let resolve = path =>
-  List.find_opt(Sys.file_exists, [path, Filename.concat("../../..", path)])
+  List.find(
+    [path, Filename.concat("../../..", path)],
+    ~f=Stdlib.Sys.file_exists,
+  )
   |> Option.value(~default=path);
 
 let read_file = path => {
-  let ic = open_in_bin(resolve(path));
-  let s = really_input_string(ic, in_channel_length(ic));
-  close_in(ic);
+  let ic = Stdlib.open_in_bin(resolve(path));
+  let s = Stdlib.really_input_string(ic, Stdlib.in_channel_length(ic));
+  Stdlib.close_in(ic);
   s;
 };
 
@@ -71,25 +78,27 @@ let check_ctxs = (what, ctxs) => {
   let hits = Ctx.tail_index_hits^;
   let checked = ref(0);
   List.iteri(
-    (i, ctx: Ctx.t) => {
-      let names =
-        ["NoSuchName", "no_such_name", "T", "Html", "HTML", "Int"]
-        @ List.map(entry_name, ctx.entries)
-        |> List.sort_uniq(String.compare);
-      List.iter(
-        name => {
-          incr(checked);
-          let ok =
-            same(Ctx.lookup_tvar(ctx, name), scan_tvar(ctx, name))
-            && same(Ctx.lookup_var(ctx, name), scan_var(ctx, name))
-            && same(Ctx.lookup_ctr(ctx, name), scan_ctr(ctx, name));
-          if (!ok) {
-            fail(Printf.sprintf("%s: ctx %d, name %s", what, i, name));
-          };
-        },
-        names,
-      );
-    },
+    ~f=
+      (i, ctx: Ctx.t) => {
+        let names =
+          ["NoSuchName", "no_such_name", "T", "Html", "HTML", "Int"]
+          @ List.map(ctx.entries, ~f=entry_name)
+          |> List.dedup_and_sort(~compare=String.compare);
+        List.iter(
+          ~f=
+            name => {
+              incr(checked);
+              let ok =
+                same(Ctx.lookup_tvar(ctx, name), scan_tvar(ctx, name))
+                && same(Ctx.lookup_var(ctx, name), scan_var(ctx, name))
+                && same(Ctx.lookup_ctr(ctx, name), scan_ctr(ctx, name));
+              if (!ok) {
+                fail(Printf.sprintf("%s: ctx %d, name %s", what, i, name));
+              };
+            },
+          names,
+        );
+      },
     ctxs,
   );
   check(bool, what ++ ": some lookups", true, checked^ > 0);
@@ -103,7 +112,7 @@ let check_ctxs = (what, ctxs) => {
 let sample = ctxs => {
   let n = List.length(ctxs);
   let step = max(1, n / 40);
-  List.filteri((i, _) => i mod step == 0, ctxs);
+  List.filteri(ctxs, ~f=(i, _) => i mod step == 0);
 };
 
 let tests = (

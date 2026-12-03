@@ -92,9 +92,9 @@ let extend_dummy_tvar = (ctx: t, tvar: TPat.t) =>
  * to be a variable) used to scan every builtin. */
 type tail_index = {
   tail: list(entry),
-  tvars: Hashtbl.t(string, kind),
-  vars: Hashtbl.t(string, var_entry),
-  ctrs: Hashtbl.t(string, var_entry),
+  tvars: Stdlib.Hashtbl.t(string, kind),
+  vars: Stdlib.Hashtbl.t(string, var_entry),
+  ctrs: Stdlib.Hashtbl.t(string, var_entry),
 };
 
 let tail_index: ref(option(tail_index)) = ref(None);
@@ -103,19 +103,20 @@ let tail_index: ref(option(tail_index)) = ref(None);
 let tail_index_hits = ref(0);
 
 let index_tail = (tail: list(entry)): unit => {
-  let tvars = Hashtbl.create(64);
-  let vars = Hashtbl.create(256);
-  let ctrs = Hashtbl.create(256);
+  let tvars = Stdlib.Hashtbl.create(64);
+  let vars = Stdlib.Hashtbl.create(256);
+  let ctrs = Stdlib.Hashtbl.create(256);
   let first = (tbl, name, v) =>
-    if (!Hashtbl.mem(tbl, name)) {
-      Hashtbl.add(tbl, name, v);
+    if (!Stdlib.Hashtbl.mem(tbl, name)) {
+      Stdlib.Hashtbl.add(tbl, name, v);
     };
   List.iter(
-    fun
-    | TVarEntry(v) => first(tvars, v.name, v.kind)
-    | VarEntry(v) => first(vars, v.name, v)
-    | ConstructorEntry(v) => first(ctrs, v.name, v)
-    | LivelitEntry(_) => (),
+    ~f=
+      fun
+      | TVarEntry(v) => first(tvars, v.name, v.kind)
+      | VarEntry(v) => first(vars, v.name, v)
+      | ConstructorEntry(v) => first(ctrs, v.name, v)
+      | LivelitEntry(_) => (),
     tail,
   );
   tail_index :=
@@ -131,20 +132,22 @@ let lookup_tvar = (ctx: t, name: string): option(kind) =>
   switch (tail_index^) {
   | None =>
     List.find_map(
-      fun
-      | TVarEntry(v) when v.name == name => Some(v.kind)
-      | _ => None,
+      ~f=
+        fun
+        | TVarEntry(v) when String.equal(v.name, name) => Some(v.kind)
+        | _ => None,
       ctx.entries,
     )
   | Some(ix) =>
     let rec go = (entries: list(entry)) =>
-      if (entries === ix.tail) {
+      if (phys_equal(entries, ix.tail)) {
         incr(tail_index_hits);
-        Hashtbl.find_opt(ix.tvars, name);
+        Stdlib.Hashtbl.find_opt(ix.tvars, name);
       } else {
         switch (entries) {
         | [] => None
-        | [TVarEntry(v), ..._] when v.name == name => Some(v.kind)
+        | [TVarEntry(v), ..._] when String.equal(v.name, name) =>
+          Some(v.kind)
         | [_, ...rest] => go(rest)
         };
       };
@@ -153,17 +156,19 @@ let lookup_tvar = (ctx: t, name: string): option(kind) =>
 
 let lookup_tvar_id = (ctx: t, name: string): option(Id.t) =>
   List.find_map(
-    fun
-    | TVarEntry(v) when v.name == name => Some(v.id)
-    | _ => None,
+    ~f=
+      fun
+      | TVarEntry(v) when String.equal(v.name, name) => Some(v.id)
+      | _ => None,
     ctx.entries,
   );
 
 let lookup_livelit = (ctx: t, name: string): option(LivelitCtx.raw_livelit) =>
   List.find_map(
-    fun
-    | LivelitEntry(v) when v.name == name => Some(v)
-    | _ => None,
+    ~f=
+      fun
+      | LivelitEntry(v) when String.equal(v.name, name) => Some(v)
+      | _ => None,
     ctx.entries,
   );
 
@@ -178,20 +183,21 @@ let lookup_var = (ctx: t, name: string): option(var_entry) =>
   switch (tail_index^) {
   | None =>
     List.find_map(
-      fun
-      | VarEntry(v) when v.name == name => Some(v)
-      | _ => None,
+      ~f=
+        fun
+        | VarEntry(v) when String.equal(v.name, name) => Some(v)
+        | _ => None,
       ctx.entries,
     )
   | Some(ix) =>
     let rec go = (entries: list(entry)) =>
-      if (entries === ix.tail) {
+      if (phys_equal(entries, ix.tail)) {
         incr(tail_index_hits);
-        Hashtbl.find_opt(ix.vars, name);
+        Stdlib.Hashtbl.find_opt(ix.vars, name);
       } else {
         switch (entries) {
         | [] => None
-        | [VarEntry(v), ..._] when v.name == name => Some(v)
+        | [VarEntry(v), ..._] when String.equal(v.name, name) => Some(v)
         | [_, ...rest] => go(rest)
         };
       };
@@ -210,10 +216,11 @@ let newest_var_or_ctr =
         ],
       ) =>
   List.find_map(
-    fun
-    | VarEntry(v) when v.name == name => Some(`Var(v))
-    | ConstructorEntry(c) when c.name == name => Some(`Ctr(c))
-    | _ => None,
+    ~f=
+      fun
+      | VarEntry(v) when String.equal(v.name, name) => Some(`Var(v))
+      | ConstructorEntry(c) when String.equal(c.name, name) => Some(`Ctr(c))
+      | _ => None,
     ctx.entries,
   );
 
@@ -221,20 +228,22 @@ let lookup_ctr = (ctx: t, name: string): option(var_entry) =>
   switch (tail_index^) {
   | None =>
     List.find_map(
-      fun
-      | ConstructorEntry(t) when t.name == name => Some(t)
-      | _ => None,
+      ~f=
+        fun
+        | ConstructorEntry(t) when String.equal(t.name, name) => Some(t)
+        | _ => None,
       ctx.entries,
     )
   | Some(ix) =>
     let rec go = (entries: list(entry)) =>
-      if (entries === ix.tail) {
+      if (phys_equal(entries, ix.tail)) {
         incr(tail_index_hits);
-        Hashtbl.find_opt(ix.ctrs, name);
+        Stdlib.Hashtbl.find_opt(ix.ctrs, name);
       } else {
         switch (entries) {
         | [] => None
-        | [ConstructorEntry(t), ..._] when t.name == name => Some(t)
+        | [ConstructorEntry(t), ..._] when String.equal(t.name, name) =>
+          Some(t)
         | [_, ...rest] => go(rest)
         };
       };
@@ -269,31 +278,31 @@ let add_ctrs = (ctx: t, name: string, ctrs: TermBase.Typ.sum_map): t => {
   ...ctx,
   entries:
     List.filter_map(
-      fun
-      | ConstructorMap.Variant(ctr, ann, typ) => {
-          assert(ann.ids != []);
-          let ctr_id = List.hd(ann.ids);
-          Some(
-            ConstructorEntry({
-              name: ctr,
-              id: ctr_id,
-              typ:
-                switch (typ) {
-                | None => (Var(name): TermBase.typ_term) |> IdTagged.fresh
-                | Some(typ) =>
-                  (
-                    Arrow(
-                      typ,
-                      (Var(name): TermBase.typ_term) |> IdTagged.fresh,
-                    ): TermBase.typ_term
-                  )
-                  |> IdTagged.fresh
-                },
-              custom_statics: None,
-            }),
-          );
-        }
-      | ConstructorMap.BadEntry(_) => None,
+      ~f=
+        fun
+        | ConstructorMap.Variant(ctr, ann, typ) => {
+            let ctr_id = List.hd_exn(ann.ids);
+            Some(
+              ConstructorEntry({
+                name: ctr,
+                id: ctr_id,
+                typ:
+                  switch (typ) {
+                  | None => (Var(name): TermBase.typ_term) |> IdTagged.fresh
+                  | Some(typ) =>
+                    (
+                      Arrow(
+                        typ,
+                        (Var(name): TermBase.typ_term) |> IdTagged.fresh,
+                      ): TermBase.typ_term
+                    )
+                    |> IdTagged.fresh
+                  },
+                custom_statics: None,
+              }),
+            );
+          }
+        | ConstructorMap.BadEntry(_) => None,
       ctrs,
     )
     @ ctx.entries,
@@ -340,7 +349,7 @@ let added_bindings = (ctx_after: t, ctx_before: t): t => {
   };
 };
 
-module VarSet = Set.Make(Var);
+module VarSet = Stdlib.Set.Make(Var);
 
 /* Removes shadowed variables from the context */
 let filter_shadowed = (ctx: t): t => {
@@ -348,24 +357,25 @@ let filter_shadowed = (ctx: t): t => {
   entries:
     ctx.entries
     |> List.fold_left(
-         ((ctx, term_set, typ_set), entry) => {
-           switch (entry) {
-           | VarEntry({name, _})
-           | ConstructorEntry({name, _}) =>
-             VarSet.mem(name, term_set)
-               ? (ctx, term_set, typ_set)
-               : ([entry, ...ctx], VarSet.add(name, term_set), typ_set)
-           | TVarEntry({name, _}) =>
-             VarSet.mem(name, typ_set)
-               ? (ctx, term_set, typ_set)
-               : ([entry, ...ctx], term_set, VarSet.add(name, typ_set))
-           | LivelitEntry({name, _}) =>
-             VarSet.mem(name, term_set)
-               ? (ctx, term_set, typ_set)
-               : ([entry, ...ctx], VarSet.add(name, term_set), typ_set)
-           }
-         },
-         ([], VarSet.empty, VarSet.empty),
+         ~f=
+           ((ctx, term_set, typ_set), entry) => {
+             switch (entry) {
+             | VarEntry({name, _})
+             | ConstructorEntry({name, _}) =>
+               VarSet.mem(name, term_set)
+                 ? (ctx, term_set, typ_set)
+                 : ([entry, ...ctx], VarSet.add(name, term_set), typ_set)
+             | TVarEntry({name, _}) =>
+               VarSet.mem(name, typ_set)
+                 ? (ctx, term_set, typ_set)
+                 : ([entry, ...ctx], term_set, VarSet.add(name, typ_set))
+             | LivelitEntry({name, _}) =>
+               VarSet.mem(name, term_set)
+                 ? (ctx, term_set, typ_set)
+                 : ([entry, ...ctx], VarSet.add(name, term_set), typ_set)
+             }
+           },
+         ~init=([], VarSet.empty, VarSet.empty),
        )
     |> (((ctx, _, _)) => List.rev(ctx)),
 };
@@ -375,25 +385,27 @@ let filter_stepper_filter_variables = (ctx: t): t => {
   entries:
     ctx.entries
     |> List.fold_left(
-         (ctx, entry) => {
-           switch (entry) {
-           | VarEntry({name, _})
-           | ConstructorEntry({name, _})
-           | LivelitEntry({name, _})
-           | TVarEntry({name, _}) =>
-             if (String.starts_with(~prefix="$", name)) {
-               ctx;
-             } else {
-               [entry, ...ctx];
+         ~f=
+           (ctx, entry) => {
+             switch (entry) {
+             | VarEntry({name, _})
+             | ConstructorEntry({name, _})
+             | LivelitEntry({name, _})
+             | TVarEntry({name, _}) =>
+               if (String.is_prefix(name, ~prefix="$")) {
+                 ctx;
+               } else {
+                 [entry, ...ctx];
+               }
              }
-           }
-         },
-         [],
+           },
+         ~init=[],
        )
     |> List.rev,
 };
 
-let is_base_typ = (name: string): bool => List.mem(name, Token.base_typs);
+let is_base_typ = (name: string): bool =>
+  List.exists(~f=String.equal(name), Token.base_typs);
 
 let empty_pre_elaboration = {
   use_mode: Some(Operators.default_mode),
@@ -419,8 +431,9 @@ let binding_of = (ctx: t, name: Var.t): Binding.t =>
 
 let get_var_entries = (ctx: t): list(var_entry) =>
   List.filter_map(
-    fun
-    | VarEntry(v) => Some(v)
-    | _ => None,
+    ~f=
+      fun
+      | VarEntry(v) => Some(v)
+      | _ => None,
     ctx.entries,
   );
