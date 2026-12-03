@@ -13,17 +13,20 @@ let closed_sig_ = items =>
   Language.Typ.temp(Sig(Closed(Language.ClosedSig.of_items(items))));
 
 let marks_of = (source): list(Language.Mark.t) =>
-  statics(parse_exp(source)) |> errors |> List.concat_map(snd);
+  statics(parse_exp(source)) |> errors |> List.concat_map(~f=snd);
 
 /* The marks on the nodes satisfying [pred]; fails if no node does. */
 let marks_at = (source, pred: Language.Info.t => bool): list(Language.Mark.t) =>
   switch (
     Language.Id.Map.bindings(statics(parse_exp(source)))
-    |> List.filter(((_, info)) => pred(info))
+    |> List.filter(~f=((_, info)) => pred(info))
   ) {
   | [] => Alcotest.fail("No node matches the predicate in " ++ source)
   | matches =>
-    List.concat_map(((_, info)) => Language.Info.marks_of(info), matches)
+    List.concat_map(
+      ~f=((_, info)) => Language.Info.marks_of(info),
+      matches,
+    )
   };
 
 /* The expression infos on the nodes satisfying [pred]; fails if no node
@@ -32,7 +35,7 @@ let exp_infos_at =
     (source, pred: Language.Info.t => bool): list(Language.Info.exp) =>
   switch (
     Language.Id.Map.bindings(statics(parse_exp(source)))
-    |> List.filter_map(((_, info: Language.Info.t)) =>
+    |> List.filter_map(~f=((_, info: Language.Info.t)) =>
          switch (info) {
          | InfoExp(e) when pred(info) => Some(e)
          | _ => None
@@ -46,7 +49,11 @@ let exp_infos_at =
 /* Assert that some mark in the program satisfies [pred]. */
 let has_mark_test = (name, source, pred: Language.Mark.t => bool) =>
   Alcotest.test_case(name, `Quick, () =>
-    Alcotest.(check(bool))(name, true, List.exists(pred, marks_of(source)))
+    Alcotest.(check(bool))(
+      name,
+      true,
+      List.exists(~f=pred, marks_of(source)),
+    )
   );
 
 /* Exactly one mark in the whole program, and it satisfies [pred]. */
@@ -96,10 +103,11 @@ let test_member_not_found_on_label =
         "label marked",
         true,
         List.exists(
-          fun
-          | Language.Mark.ModuleMemberNotFound({name: "y", members: ["x"]}) =>
-            true
-          | _ => false,
+          ~f=
+            fun
+            | Language.Mark.ModuleMemberNotFound({name: "y", members: ["x"]}) =>
+              true
+            | _ => false,
           marks_at(src, is_label("y")),
         ),
       );
@@ -119,7 +127,7 @@ let test_member_label_is_the_member =
       let src = {|let m = { let x = 1 } in m.x|};
       let label =
         exp_infos_at(src, is_label("x"))
-        |> List.for_all((info: Language.Info.exp) =>
+        |> List.for_all(~f=(info: Language.Info.exp) =>
              switch (info.cls, Language.Typ.term_of(info.ty)) {
              | (Exp(Label), Atom(Int)) => true
              | _ => false
@@ -127,7 +135,7 @@ let test_member_label_is_the_member =
            );
       let projection =
         exp_infos_at(src, is_dot)
-        |> List.for_all((info: Language.Info.exp) =>
+        |> List.for_all(~f=(info: Language.Info.exp) =>
              switch (info.cls) {
              | Exp(ModuleProjection) => true
              | _ => false
@@ -145,16 +153,22 @@ let test_tuple_projection_class =
     () => {
       let class_of_dot = src =>
         exp_infos_at(src, is_dot)
-        |> List.map((info: Language.Info.exp) => info.cls);
+        |> List.map(~f=(info: Language.Info.exp) => info.cls);
       Alcotest.(check(bool))(
         "tuple",
         true,
-        class_of_dot({|let t = (x = 1) in t.x|}) == [Exp(TupleProjection)],
+        Poly.equal(
+          class_of_dot({|let t = (x = 1) in t.x|}),
+          [Language.Cls.Exp(TupleProjection)],
+        ),
       );
       Alcotest.(check(bool))(
         "int",
         true,
-        class_of_dot({|let n = 1 in n.x|}) == [Exp(Dot)],
+        Poly.equal(
+          class_of_dot({|let n = 1 in n.x|}),
+          [Language.Cls.Exp(Dot)],
+        ),
       );
     },
   );
@@ -169,9 +183,10 @@ let test_tuple_label_not_found_on_label =
           "label marked: " ++ src,
           true,
           List.exists(
-            fun
-            | Language.Mark.LabelNotFound("y", ["x"]) => true
-            | _ => false,
+            ~f=
+              fun
+              | Language.Mark.LabelNotFound("y", ["x"]) => true
+              | _ => false,
             marks_at(src, is_label("y")),
           ),
         );
@@ -179,7 +194,7 @@ let test_tuple_label_not_found_on_label =
           "dot unmarked, with a message: " ++ src,
           true,
           exp_infos_at(src, is_dot)
-          |> List.for_all((info: Language.Info.exp) =>
+          |> List.for_all(~f=(info: Language.Info.exp) =>
                switch (info.marks, info.message) {
                | ([], Exp(TupleLabelNotFound("y", ["x"]))) => true
                | _ => false
@@ -201,7 +216,7 @@ let test_tuple_label_at_element_type =
          named x is the projection's. */
       let label_type = src =>
         exp_infos_at(src, is_label("x"))
-        |> List.map((info: Language.Info.exp) =>
+        |> List.map(~f=(info: Language.Info.exp) =>
              Language.Typ.term_of(info.ty)
            );
       Alcotest.(check(bool))(
@@ -231,7 +246,7 @@ let test_type_member_as_value_dot_message =
       let src = {|let m = { type T = Int } in m.T|};
       let agrees =
         exp_infos_at(src, is_dot)
-        |> List.for_all((info: Language.Info.exp) =>
+        |> List.for_all(~f=(info: Language.Info.exp) =>
              switch (info.message) {
              | Exp(ModuleMemberIsType("T")) => true
              | _ => false
@@ -259,7 +274,7 @@ let test_type_member_as_value_dot_not_missing =
         Language.Id.Map.bindings(
           statics(parse_exp({|let m = { type T = Int } in m.T|})),
         )
-        |> List.filter_map(((_, info: Language.Info.t)) =>
+        |> List.filter_map(~f=((_, info: Language.Info.t)) =>
              switch (info) {
              | InfoExp({user_term: {term: Dot(_), _}, message, _}) =>
                Some(message)
@@ -353,7 +368,7 @@ let test_holes_assume_missing_members =
   Alcotest.test_case(
     "A hole binder or item stands in for the missing members", `Quick, () =>
     List.iter(
-      source => check_fully_consistent(source, Some(int())),
+      ~f=source => check_fully_consistent(source, Some(int())),
       [
         {|module M : { let x : Int; let y : Int } = { let x = 1; let ? = 2 } in M.y|},
         {|module M : { let x : Int; let y : Int } = { let x = 1; ? } in M.y|},
@@ -378,7 +393,7 @@ let test_signature_hole_member_is_unknown =
     `Quick,
     () =>
     List.iter(
-      ((source, ty)) => check_fully_consistent(source, Some(ty)),
+      ~f=((source, ty)) => check_fully_consistent(source, Some(ty)),
       [
         (
           {|let m : { let x : Int; ? } = { let x = 1; let y = 2 } in m.y + 1|},
@@ -434,9 +449,10 @@ let test_error_non_binder_holes_do_not_assume =
     () => {
       let missing_y = src =>
         List.exists(
-          fun
-          | Language.Mark.ModuleMissingMembers(["y"]) => true
-          | _ => false,
+          ~f=
+            fun
+            | Language.Mark.ModuleMissingMembers(["y"]) => true
+            | _ => false,
           marks_of(src),
         );
       Alcotest.(check(bool))(
@@ -526,7 +542,7 @@ let test_nested_user_annotation_kept =
       Alcotest.(check(bool))(
         "the definition is not marked against Int",
         false,
-        List.exists(is_int_vs(Bool), marks),
+        List.exists(~f=is_int_vs(Bool), marks),
       );
     },
   );
@@ -547,7 +563,7 @@ let component_mismatch_test = (name, source, syn_cls) =>
       Alcotest.(check(bool))(
         "component marked",
         true,
-        List.exists(is_int_vs(syn_cls), marks_of(source)),
+        List.exists(~f=is_int_vs(syn_cls), marks_of(source)),
       );
       Alcotest.(check(bool))(
         "module unmarked",
@@ -628,9 +644,10 @@ let test_refutable_item_pattern_reported_on_item =
         "inexhaustive, on the item",
         true,
         List.exists(
-          fun
-          | Language.Mark.InexhaustiveMatch(_) => true
-          | _ => false,
+          ~f=
+            fun
+            | Language.Mark.InexhaustiveMatch(_) => true
+            | _ => false,
           marks_at(src, is_item),
         ),
       );
@@ -646,7 +663,7 @@ let test_bare_item_parent_is_the_module =
       let s = statics(exp);
       let parent_of_sum =
         Language.Id.Map.bindings(s)
-        |> List.find_map(((id, info: Language.Info.t)) =>
+        |> List.find_map(~f=((id, info: Language.Info.t)) =>
              switch (info) {
              | InfoExp({user_term: {term: BinOp(_), _}, _}) =>
                Some(Language.Statics.Map.parent_term_of(s, id))
@@ -698,10 +715,10 @@ let test_item_scope_references_are_variables =
         };
       let refs =
         Language.Id.Map.bindings(s)
-        |> List.concat_map(((_, info: Language.Info.t)) =>
+        |> List.concat_map(~f=((_, info: Language.Info.t)) =>
              switch (info) {
              | InfoMod({scope_co_ctx, _}) =>
-               List.concat_map(snd, scope_co_ctx)
+               List.concat_map(~f=snd, scope_co_ctx)
              | _ => []
              }
            );
@@ -709,7 +726,7 @@ let test_item_scope_references_are_variables =
       Alcotest.(check(bool))(
         "every reference is a variable",
         true,
-        List.for_all(is_var_ref, refs),
+        List.for_all(~f=is_var_ref, refs),
       );
     },
   );
@@ -948,8 +965,9 @@ let test_item_types =
         switch (exp.term) {
         | Module(items) =>
           List.map(
-            (item: Language.Mod.t) =>
-              Language.Statics.Map.ty_of(Language.Mod.rep_id(item), s),
+            ~f=
+              (item: Language.Mod.t) =>
+                Language.Statics.Map.ty_of(Language.Mod.rep_id(item), s),
             items,
           )
         | _ => []
@@ -979,11 +997,14 @@ let test_item_infos_are_module_items =
         switch (exp.term) {
         | Module(items) =>
           List.filter_map(
-            (item: Language.Mod.t) =>
-              switch (Language.Id.Map.find_opt(Language.Mod.rep_id(item), s)) {
-              | Some(InfoMod({cls, _})) => Some(cls)
-              | _ => None
-              },
+            ~f=
+              (item: Language.Mod.t) =>
+                switch (
+                  Language.Id.Map.find_opt(Language.Mod.rep_id(item), s)
+                ) {
+                | Some(InfoMod({cls, _})) => Some(cls)
+                | _ => None
+                },
             items,
           )
         | _ => []
@@ -1127,15 +1148,16 @@ let test_type_member_mismatch_on_the_definition =
       Alcotest.(check(bool))(
         "true marked against Int",
         true,
-        List.exists(is_int_vs(Bool), marks_of(src)),
+        List.exists(~f=is_int_vs(Bool), marks_of(src)),
       );
       Alcotest.(check(bool))(
         "Bool marked",
         true,
         List.exists(
-          fun
-          | Language.Mark.ModuleTypeMemberMismatch({name: "T", _}) => true
-          | _ => false,
+          ~f=
+            fun
+            | Language.Mark.ModuleTypeMemberMismatch({name: "T", _}) => true
+            | _ => false,
           marks_at(
             src,
             fun
@@ -1161,9 +1183,10 @@ let test_type_member_mismatch_with_right_definition =
         "the type member",
         true,
         List.exists(
-          fun
-          | Language.Mark.ModuleTypeMemberMismatch(_) => true
-          | _ => false,
+          ~f=
+            fun
+            | Language.Mark.ModuleTypeMemberMismatch(_) => true
+            | _ => false,
           marks,
         ),
       );
@@ -1268,12 +1291,13 @@ let test_modules_and_labeled_tuples_are_distinct =
     `Quick,
     () =>
     List.iter(
-      source =>
-        Alcotest.(check(bool))(
-          source,
-          false,
-          List.is_empty(marks_of(source)),
-        ),
+      ~f=
+        source =>
+          Alcotest.(check(bool))(
+            source,
+            false,
+            List.is_empty(marks_of(source)),
+          ),
       [
         {|let m : (x=Int) = { let x = "hello" } in m|},
         {|let m : (x=Int, y=Bool) = { let x = 1; let y = "oops" } in m|},
@@ -1487,7 +1511,7 @@ let f : poly a -> (a, { type U = a; let u : U }) -> a = ? in f|};
       let s = statics(parse_exp(src));
       let not_closed =
         Language.Id.Map.bindings(s)
-        |> List.filter_map(((_, info: Language.Info.t)) =>
+        |> List.filter_map(~f=((_, info: Language.Info.t)) =>
              switch (info) {
              | InfoTyp({user_term, ty, ctx, _})
                  when
@@ -1751,7 +1775,7 @@ let test_shorthand_member_mismatch_on_definition =
         "definition marked",
         true,
         List.exists(
-          is_mismatch,
+          ~f=is_mismatch,
           marks_at(
             src,
             fun
@@ -1857,7 +1881,7 @@ let test_typfun_binder_info_consistent =
         Language.Id.Map.bindings(
           statics(parse_exp(typfun_binder_source("X"))),
         )
-        |> List.filter_map(((_, info: Language.Info.t)) =>
+        |> List.filter_map(~f=((_, info: Language.Info.t)) =>
              switch (info) {
              | InfoTPat({user_term: {term: Var("X"), _}, marks, message, _}) =>
                Some((marks, message))
@@ -1869,9 +1893,10 @@ let test_typfun_binder_info_consistent =
         true,
         !List.is_empty(infos)
         && List.for_all(
-             fun
-             | ([], Some(Language.Message.TPatOk(_))) => true
-             | _ => false,
+             ~f=
+               fun
+               | ([], Some(Language.Message.TPatOk(_))) => true
+               | _ => false,
              infos,
            ),
       );
@@ -2018,7 +2043,7 @@ let f = fun (x : M.P.U) -> x in f|};
         };
       switch (
         Language.Id.Map.bindings(statics(parse_exp(src)))
-        |> List.find_map(((_, info)) => message_of_path_to("P", info))
+        |> List.find_map(~f=((_, info)) => message_of_path_to("P", info))
       ) {
       | Some(Some(Language.Message.TypOk(Type(ty)))) =>
         Alcotest.check(
@@ -2118,8 +2143,9 @@ let test_type_member_matches_through_alias =
     `Quick,
     () =>
     List.iter(
-      source =>
-        Alcotest.(check(int))(source, 0, List.length(marks_of(source))),
+      ~f=
+        source =>
+          Alcotest.(check(int))(source, 0, List.length(marks_of(source))),
       [
         {|type B = Bool in let m : { type A = B } = { type A = Bool } in m|},
         {|type B = Bool in let m : { type A = Bool } = { type A = B } in m|},
@@ -2268,7 +2294,7 @@ let test_annotated_member_checked_against_signature =
       Alcotest.(check(bool))(
         "Int expected, Bool annotated, on the annotation",
         true,
-        List.exists(is_int_vs(Bool), marks_at(src, is_annotation)),
+        List.exists(~f=is_int_vs(Bool), marks_at(src, is_annotation)),
       );
     },
   );
@@ -2285,12 +2311,13 @@ let test_annotated_member_checked_alongside_type_member =
         "the type member and the annotation",
         true,
         List.exists(
-          fun
-          | Language.Mark.ModuleTypeMemberMismatch({name: "T", _}) => true
-          | _ => false,
+          ~f=
+            fun
+            | Language.Mark.ModuleTypeMemberMismatch({name: "T", _}) => true
+            | _ => false,
           marks,
         )
-        && List.exists(is_int_vs(Bool), marks_at(src, is_annotation)),
+        && List.exists(~f=is_int_vs(Bool), marks_at(src, is_annotation)),
       );
     },
   );
@@ -2312,7 +2339,7 @@ let test_unannotated_component_keeps_definition_type =
         fun
         | InfoExp({user_term: {term: Var("b"), _}, _}) => true
         | _ => false;
-      List.exists(is_atom_vs(String, Int), marks_at(src, is_b))
+      List.exists(~f=is_atom_vs(String, Int), marks_at(src, is_b))
         ? Alcotest.fail("#2742 is fixed: drop the skip") : Alcotest.skip();
     },
   );
@@ -2369,7 +2396,7 @@ let test_folded_sig_pattern_checked_alike =
               },
           plain,
         );
-      let marks = e => statics(e) |> errors |> List.concat_map(snd);
+      let marks = e => statics(e) |> errors |> List.concat_map(~f=snd);
       Alcotest.(check(bool))(
         "the written one has marks",
         false,
@@ -2401,7 +2428,7 @@ let test_evaluated_module_binding_recloses_earlier_members =
       Alcotest.(check(bool))(
         "f(true) is Bool against Int",
         true,
-        switch (statics(exp) |> errors |> List.concat_map(snd)) {
+        switch (statics(exp) |> errors |> List.concat_map(~f=snd)) {
         | [m] => is_int_vs(Bool, m)
         | _ => false
         },
@@ -2420,7 +2447,7 @@ let test_outer_alias_member_exported_expanded =
         );
       let body_ty =
         Language.Id.Map.bindings(statics(exp))
-        |> List.find_map(((_, info: Language.Info.t)) =>
+        |> List.find_map(~f=((_, info: Language.Info.t)) =>
              switch (info) {
              | InfoExp({user_term: {term: Module(_), _}, elab_syn_ty, _}) =>
                Some(elab_syn_ty)
@@ -2559,8 +2586,12 @@ let marked_sig_item = (source): option(Language.Sig.t) => {
             when
               !
                 List.exists(
-                  (i: Language.Sig.t) =>
-                    Language.Sig.rep_id(i) == Language.Sig.rep_id(user_term),
+                  ~f=
+                    (i: Language.Sig.t) =>
+                      Language.Id.equal(
+                        Language.Sig.rep_id(i),
+                        Language.Sig.rep_id(user_term),
+                      ),
                   acc,
                 ) => [
             user_term,
@@ -2592,7 +2623,7 @@ let test_duplicate_value_member_on_later_item =
       let later =
         switch (
           marked_sig_item({|type S = { let x : Int; let x : Bool } in 1|})
-          |> Option.map(Language.Sig.member_of_item)
+          |> Option.map(~f=Language.Sig.member_of_item)
         ) {
         | Some(Some(Val("x", ty))) =>
           switch (Language.Typ.term_of(ty)) {
@@ -2652,8 +2683,8 @@ let test_later_declaration_is_not_the_member =
       Alcotest.(check(bool))(
         "a duplicate mark and an Int-vs-Bool mismatch",
         true,
-        List.exists(duplicate_value("x"), marks)
-        && List.exists(is_int_vs(Bool), marks)
+        List.exists(~f=duplicate_value("x"), marks)
+        && List.exists(~f=is_int_vs(Bool), marks)
         && List.length(marks) == 2,
       );
     },
@@ -2698,13 +2729,14 @@ let test_sig_let_not_a_name_declares_nothing =
       Alcotest.(check(bool))(
         "the item mark and a missing member",
         true,
-        List.exists(not_a_name, marks)
+        List.exists(~f=not_a_name, marks)
         && List.exists(
-             (m: Language.Mark.t) =>
-               switch (m) {
-               | ModuleMemberNotFound({name: "a", _}) => true
-               | _ => false
-               },
+             ~f=
+               (m: Language.Mark.t) =>
+                 switch (m) {
+                 | ModuleMemberNotFound({name: "a", _}) => true
+                 | _ => false
+                 },
              marks,
            )
         && List.length(marks) == 2,

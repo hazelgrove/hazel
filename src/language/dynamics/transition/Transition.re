@@ -1428,8 +1428,8 @@ module Transition = (EV: EV_MODE) => {
           | Matches(env') =>
             let prefix' =
               List.fold_left(
-                (prefix, (x, v)) => Mod.add_modval(prefix, x, v),
-                prefix,
+                ~f=(prefix, (x, v)) => Mod.add_modval(prefix, x, v),
+                ~init=prefix,
                 env',
               );
             let env'' = Environment.add_bindings(env, env');
@@ -1441,7 +1441,9 @@ module Transition = (EV: EV_MODE) => {
               }),
             ];
             let kind =
-              ModuleBind(env' |> List.map(fst) |> String.concat(", "));
+              ModuleBind(
+                env' |> List.map(~f=fst) |> String.concat(~sep=", "),
+              );
             switch (suffix) {
             | [] =>
               /* A value: a probed literal keeps its id, so re-traversing
@@ -1614,7 +1616,7 @@ let stepper_justification: step_kind => string =
   | RemoveTypeAlias => "define type"
   | RemoveUse => "set use type"
   | RemoveParens => "remove parentheses"
-  | ModuleBind(s) => String.cat("module binding for ", s)
+  | ModuleBind(s) => "module binding for " ++ s
   | ModuleDiscardExp => "discard module expression"
   | Dot => "member access"
   | TupleExtension => "Tuple extension"

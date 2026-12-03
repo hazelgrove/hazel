@@ -3381,13 +3381,14 @@ let test_tile_sorts =
     () => {
       let z = acts |> perform(Zipper.init());
       switch (find_tiles_by_label(label, Zipper.zip(z))) {
-      | [] => Alcotest.fail("No tile labeled " ++ String.concat(" ", label))
+      | [] =>
+        Alcotest.fail("No tile labeled " ++ String.concat(~sep=" ", label))
       | tiles =>
         check(
           testable(Fmt.(list(string)), List.equal(String.equal)),
           "mold sorts",
-          List.map(Sort.show, sorts),
-          List.map((t: Tile.t) => Sort.show(Tile.mold(t).out), tiles),
+          List.map(~f=Sort.show, sorts),
+          List.map(~f=(t: Tile.t) => Sort.show(Tile.mold(t).out), tiles),
         )
       };
     },
@@ -3418,8 +3419,8 @@ let remold_sort_tests = [
 let owed_delimiters = (z: Zipper.t): list(list(string)) =>
   Zipper.unselect_and_zip(~erase_buffer=true, z)
   |> Segment.incomplete_tiles_deep
-  |> List.concat_map(Tile.missing_shards)
-  |> List.map(Tile.effective_label);
+  |> List.concat_map(~f=Tile.missing_shards)
+  |> List.map(~f=Tile.effective_label);
 
 /* The printed state, and the delimiters owed across the program. Compared
    as a set: which delimiters are owed is the property, not their order. */
@@ -3436,7 +3437,7 @@ let test_owed =
         goal,
         printer(z),
       );
-      let sorted = List.sort(List.compare(String.compare));
+      let sorted = List.sort(~compare=List.compare(String.compare));
       check(
         testable(
           Fmt.(list(list(string))),
@@ -3450,7 +3451,7 @@ let test_owed =
   );
 
 let backspace = (n: int): list(Action.t) =>
-  List.init(n, _ => Action.Destruct(Local(Left, ByChar)));
+  List.init(n, ~f=_ => Action.Destruct(Local(Left, ByChar)));
 
 /* Module and signature bodies mold their keywords in their own sorts, so
    a `let` there owes only what its item form owes. */
@@ -3560,7 +3561,7 @@ let test_same_term_as_ltr = (~name, ~acts, ~goal): test_case(_) =>
       let ltr =
         goal
         |> Token.to_list
-        |> List.filter(c => !String.equal(c, caret_char))
+        |> List.filter(~f=c => !String.equal(c, caret_char))
         |> Token.of_list
         |> string_to_ltr_actions
         |> perform(Zipper.init());

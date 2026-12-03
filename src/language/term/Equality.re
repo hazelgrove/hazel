@@ -495,7 +495,8 @@ let equality =
     | (EmptyHole, EmptyHole) => true
     | (Invalid(s1), Invalid(s2)) => String.equal(s1, s2)
     | (MultiHole(xs1), MultiHole(xs2)) =>
-      List.length(xs1) == List.length(xs2) && List.for_all2(any', xs1, xs2)
+      List.length(xs1) == List.length(xs2)
+      && List.for_all2_exn(~f=any', xs1, xs2)
     | _ => false
     };
   }

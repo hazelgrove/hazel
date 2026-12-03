@@ -398,20 +398,27 @@ let tests = (
     test_case(
       "hole forms have a mold at every sort a hole is typed in", `Quick, () =>
       List.iter(
-        (form: Form.atomic_form) => {
-          let (_, molds) = Form.get_atomic_form(form);
-          List.iter(
-            (sort: Sort.t) =>
-              check(
-                bool,
-                Form.show_atomic_form(form) ++ " at " ++ Sort.to_string(sort),
-                true,
-                List.exists((m: Mold.t) => Sort.equal(m.out, sort), molds),
-              ),
-            [Exp, Pat, Typ, TPat, Mod, Sig, MPat],
-          );
-        },
-        [ExplicitHole, ImplicitHoleMarker],
+        ~f=
+          (form: Form.atomic_form) => {
+            let (_, molds) = Form.get_atomic_form(form);
+            List.iter(
+              ~f=
+                (sort: Sort.t) =>
+                  check(
+                    bool,
+                    Form.show_atomic_form(form)
+                    ++ " at "
+                    ++ Sort.to_string(sort),
+                    true,
+                    List.exists(
+                      ~f=(m: Mold.t) => Sort.equal(m.out, sort),
+                      molds,
+                    ),
+                  ),
+              Sort.[Exp, Pat, Typ, TPat, Mod, Sig, MPat],
+            );
+          },
+        [Form.ExplicitHole, Form.ImplicitHoleMarker],
       )
     ),
     test_case(

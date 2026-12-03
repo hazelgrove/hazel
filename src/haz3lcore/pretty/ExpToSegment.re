@@ -754,7 +754,12 @@ let rec parenthesize =
   | Module(items) =>
     Module(
       List.map(
-        parenthesize_mod(~parenthesization, ~show_filters, ~show_ascriptions),
+        ~f=
+          parenthesize_mod(
+            ~parenthesization,
+            ~show_filters,
+            ~show_ascriptions,
+          ),
         items,
       ),
     )
@@ -1003,7 +1008,7 @@ and parenthesize_typ =
       Sig.map_typ(t => parenthesize_typ(t) |> paren_typ_at(Precedence.min));
     Sig(
       switch (s) {
-      | Open(items) => Open(List.map(item, items))
+      | Open(items) => Open(List.map(~f=item, items))
       | Closed(items) => Closed(ClosedSig.map(item, items))
       },
     )
@@ -1116,7 +1121,12 @@ and parenthesize_mod =
   | MultiHole(xs) =>
     MultiHole(
       List.map(
-        parenthesize_any(~parenthesization, ~show_ascriptions, ~show_filters),
+        ~f=
+          parenthesize_any(
+            ~parenthesization,
+            ~show_ascriptions,
+            ~show_filters,
+          ),
         xs,
       ),
     )

@@ -146,10 +146,11 @@ let newest_tvar_or_var =
         ],
       ) =>
   List.find_map(
-    fun
-    | TVarEntry(v) when String.equal(v.name, name) => Some(`TVar(v.kind))
-    | VarEntry(v) when String.equal(v.name, name) => Some(`Var(v))
-    | _ => None,
+    ~f=
+      fun
+      | TVarEntry(v) when String.equal(v.name, name) => Some(`TVar(v.kind))
+      | VarEntry(v) when String.equal(v.name, name) => Some(`Var(v))
+      | _ => None,
     ctx.entries,
   );
 

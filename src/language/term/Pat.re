@@ -144,7 +144,7 @@ let rec has_hole_binder = (pat: t): bool =>
   | TupLabel(_, pat)
   | Ap(_, pat) => has_hole_binder(pat)
   | Tuple(pats)
-  | ListLit(pats) => List.exists(has_hole_binder, pats)
+  | ListLit(pats) => List.exists(~f=has_hole_binder, pats)
   | Cons(p1, p2) => has_hole_binder(p1) || has_hole_binder(p2)
   | Invalid(_)
   | Wild
@@ -326,7 +326,8 @@ let function_sugar =
           : arg;
       spine(fn, [arg, ...args]);
     | Var(_)
-    | Asc({term: Var(_), _}, _) when args != [] => Some((pat, args, ret_ty))
+    | Asc({term: Var(_), _}, _) when !List.is_empty(args) =>
+      Some((pat, args, ret_ty))
     | _ => None
     };
   spine(inner, []);

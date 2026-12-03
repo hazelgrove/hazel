@@ -528,28 +528,29 @@ let rec build_children =
          of one another like a binding chain, each with its definition's
          nodes as children. A bare expression item is its expression. */
       List.fold_left(
-        (node_map: t, item: Mod.t) =>
-          switch (item.term, Id.Map.find_opt(Mod.rep_id(item), info_map)) {
-          | (ModExp(e), _) =>
-            build_children(exp_to_info(e), path, node_map, info_map)
-          | (_, Some(info)) =>
-            let def_info =
-              switch (Mod.def(item)) {
-              | Some(Exp(def)) => Some(exp_to_info(def))
-              | Some(Typ(typ)) => Some(typ_to_info(typ))
-              | Some(_)
-              | None => None
+        ~f=
+          (node_map: t, item: Mod.t) =>
+            switch (item.term, Id.Map.find_opt(Mod.rep_id(item), info_map)) {
+            | (ModExp(e), _) =>
+              build_children(exp_to_info(e), path, node_map, info_map)
+            | (_, Some(info)) =>
+              let def_info =
+                switch (Mod.def(item)) {
+                | Some(Exp(def)) => Some(exp_to_info(def))
+                | Some(Typ(typ)) => Some(typ_to_info(typ))
+                | Some(_)
+                | None => None
+                };
+              switch (def_info) {
+              | Some(def_info) =>
+                let new_path = path @ [Info.id_of(info)];
+                let node_map = init_node(info, new_path, node_map);
+                build_children(def_info, new_path, node_map, info_map);
+              | None => node_map
               };
-            switch (def_info) {
-            | Some(def_info) =>
-              let new_path = path @ [Info.id_of(info)];
-              let node_map = init_node(info, new_path, node_map);
-              build_children(def_info, new_path, node_map, info_map);
-            | None => node_map
-            };
-          | (_, None) => node_map
-          },
-        node_map,
+            | (_, None) => node_map
+            },
+        ~init=node_map,
         items,
       )
     | _ =>
@@ -690,7 +691,7 @@ let ambiguous_path_message = (base: string, ids: list(Id.t)): string => {
   "Path \""
   ++ base
   ++ "\" is ambiguous: "
-  ++ string_of_int(n)
+  ++ Int.to_string(n)
   ++ " bindings share this path (same name, e.g. shadowing)."
   ++ "\nRetry with one of the disambiguated paths: "
   ++ options
@@ -892,7 +893,7 @@ let path_to_id = (node_map: t, path: string): Id.t => {
           "Path \""
           ++ path
           ++ "\": occurrence #"
-          ++ string_of_int(k)
+          ++ Int.to_string(k)
           ++ " is out of range; only "
           ++ string_of_int(List.length(ids))
           ++ " binding(s) match \""

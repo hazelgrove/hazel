@@ -42,7 +42,7 @@ let rec target_subterm_ids =
         target_subterm_ids(~drill_let=false, IdTagged.rep_id(def), info_map);
       switch (Pat.function_sugar(pat)) {
       | Some((_f_name, args, _ret_ty)) =>
-        def_targets @ List.map(Pat.rep_id, args)
+        def_targets @ List.map(~f=Pat.rep_id, args)
       | None => def_targets
       };
     | (_, Some(Exp(def))) =>

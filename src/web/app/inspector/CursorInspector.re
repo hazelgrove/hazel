@@ -28,13 +28,14 @@ let label_view = (label: string): Node.t =>
 
 let parts_view = (~view_type, parts: list(Haz3lcore.ErrorPrint.part)) =>
   List.map(
-    (part: Haz3lcore.ErrorPrint.part) =>
-      switch (part) {
-      | Text(s) => text(s)
-      | Code(s) => code(s)
-      | Label(s) => label_view(s)
-      | Type(ty) => view_type(ty)
-      },
+    ~f=
+      (part: Haz3lcore.ErrorPrint.part) =>
+        switch (part) {
+        | Text(s) => text(s)
+        | Code(s) => code(s)
+        | Label(s) => label_view(s)
+        | Type(ty) => view_type(ty)
+        },
     parts,
   );
 
@@ -371,7 +372,7 @@ let label_not_found_view = (name, labels): list(Node.t) => [
   text("Label "),
   label_view(name),
   text(" not found in tuple's labels: "),
-  ...List.map(label_view, labels),
+  ...List.map(~f=label_view, labels),
 ];
 
 let common_warn_view =
@@ -786,7 +787,7 @@ let exp_mark_err_view =
         |> code_box_container,
         ...inexhaustive_view(
              ~globals,
-             "; " ++ String.uncapitalize_ascii(cls_str),
+             "; " ++ String.uncapitalize(cls_str),
              example,
            ),
       ])
@@ -807,7 +808,7 @@ let exp_mark_err_view =
         ++ " argument"
         ++ (expected == 1 ? "" : "s")
         ++ ", got "
-        ++ string_of_int(actual)
+        ++ Int.to_string(actual)
         ++ " arguments",
       ),
     ])

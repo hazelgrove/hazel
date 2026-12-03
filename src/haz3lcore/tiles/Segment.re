@@ -197,7 +197,7 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
     switch (Form.remold_candidates(Tile.label(t), s)) {
     | [] when !Tile.has_end(Left, t) => []
     | [] =>
-      let shards = List.init(List.length(t.shards), Fun.id);
+      let shards = List.init(List.length(t.shards), ~f=Fun.id);
       Form.compound_remold_candidates(Tile.effective_label(t), s)
       |> List.map(~f=form =>
            {

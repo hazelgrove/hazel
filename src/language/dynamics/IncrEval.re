@@ -160,7 +160,7 @@ let visible_ids = (incr: t('state)): list(Id.t) => {
       acc := [Exp.rep_id(e), ...acc^];
       /* Module items carry surface ids of their own. */
       switch (e.term) {
-      | Module(items) => acc := List.map(Mod.rep_id, items) @ acc^
+      | Module(items) => acc := List.map(~f=Mod.rep_id, items) @ acc^
       | _ => ()
       };
       continue(e);

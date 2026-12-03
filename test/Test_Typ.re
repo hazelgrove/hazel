@@ -944,7 +944,7 @@ let sig_tests = {
             option(typ),
             "x projects to Int",
             Some(ti),
-            switch (Option.map(Typ.term_of, Typ.meet(ctx, s, s))) {
+            switch (Option.map(~f=Typ.term_of, Typ.meet(ctx, s, s))) {
             | Some(Sig(Closed(items))) =>
               Sig.find_value(Sig.members(ClosedSig.items(items)), "x")
             | _ => None
@@ -1339,7 +1339,7 @@ let fun_in_tests = {
   let to_int = F.Typ.arrow(ti, ti);
   let sm = (x, ty) => F.Sig.sig_module(F.MPat.asc(F.MPat.var(x), ty));
   let members = (found: option(Typ.fun_in)) =>
-    Option.map((f: Typ.fun_in) => f.members, found);
+    Option.map(~f=(f: Typ.fun_in) => f.members, found);
   (
     "Typ.fun_in",
     [

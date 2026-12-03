@@ -130,45 +130,46 @@ and in_mod_items =
     Environment.extend(env, (x, Exp.fresh(Var(x))));
   let (_, rev_items) =
     List.fold_left(
-      ((env, acc), item: Mod.t) => {
-        let (env', item') =
-          switch (item.term) {
-          | ModLet(p, e) => (
-              List.fold_left(shadow, env, Pat.bound_vars(p)),
-              {
-                ...item,
-                term: (ModLet(p, in_exp(env, e)): Mod.term),
-              },
-            )
-          | ModuleMod(mp, e) => (
-              List.fold_left(shadow, env, Mod.bound_names(item)),
-              {
-                ...item,
-                term: (ModuleMod(mp, in_exp(env, e)): Mod.term),
-              },
-            )
-          | ModVal(x, e) => (
-              env,
-              {
-                ...item,
-                term: (ModVal(x, in_exp(env, e)): Mod.term),
-              },
-            )
-          | ModExp(e) => (
-              env,
-              {
-                ...item,
-                term: (ModExp(in_exp(env, e)): Mod.term),
-              },
-            )
-          | ModType(_, _)
-          | Invalid(_)
-          | EmptyHole
-          | MultiHole(_) => (env, item)
-          };
-        (env', [item', ...acc]);
-      },
-      (env, []),
+      ~f=
+        ((env, acc), item: Mod.t) => {
+          let (env', item') =
+            switch (item.term) {
+            | ModLet(p, e) => (
+                List.fold_left(~f=shadow, ~init=env, Pat.bound_vars(p)),
+                {
+                  ...item,
+                  term: (ModLet(p, in_exp(env, e)): Mod.term),
+                },
+              )
+            | ModuleMod(mp, e) => (
+                List.fold_left(~f=shadow, ~init=env, Mod.bound_names(item)),
+                {
+                  ...item,
+                  term: (ModuleMod(mp, in_exp(env, e)): Mod.term),
+                },
+              )
+            | ModVal(x, e) => (
+                env,
+                {
+                  ...item,
+                  term: (ModVal(x, in_exp(env, e)): Mod.term),
+                },
+              )
+            | ModExp(e) => (
+                env,
+                {
+                  ...item,
+                  term: (ModExp(in_exp(env, e)): Mod.term),
+                },
+              )
+            | ModType(_, _)
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_) => (env, item)
+            };
+          (env', [item', ...acc]);
+        },
+      ~init=(env, []),
       items,
     );
   List.rev(rev_items);
@@ -289,7 +290,8 @@ and in_typ = (env: Environment.t(Exp.t), typ: Typ.t) =>
         // The item types only: the generic traversal would also visit the
         // item patterns
         | Sig(Open(items)) =>
-          Sig(Open(List.map(Sig.map_typ(in_typ(env)), items))) |> rewrap
+          Sig(Open(List.map(~f=Sig.map_typ(in_typ(env)), items)))
+          |> rewrap
         | Sig(Closed(items)) =>
           Sig(Closed(ClosedSig.map(Sig.map_typ(in_typ(env)), items)))
           |> rewrap

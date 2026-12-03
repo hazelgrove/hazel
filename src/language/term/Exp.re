@@ -139,7 +139,7 @@ let strip_projectors =
 let rec rename_tvar = (~roots=true, x: string, x': string, e: t): t => {
   let rename_typ = (~roots, _, ty) => Typ.rename_var(~roots, x, x', ty);
   let binds = (p: Pat.t) =>
-    List.exists(String.equal(x), Pat.bound_vars(p));
+    List.exists(~f=String.equal(x), Pat.bound_vars(p));
   /* a binder's types, and the scope it binds over */
   let pat = p => Pat.map_term(~f_typ=rename_typ(~roots), p);
   let scope = (p, body) =>
@@ -158,7 +158,7 @@ let rec rename_tvar = (~roots=true, x: string, x': string, e: t): t => {
           Fun(
             pat(p),
             scope(p, body),
-            Option.map(Typ.rename_var(~roots, x, x'), ty),
+            Option.map(~f=Typ.rename_var(~roots, x, x'), ty),
             name,
           )
           |> rewrap
@@ -166,7 +166,7 @@ let rec rename_tvar = (~roots=true, x: string, x': string, e: t): t => {
         | Match(scrut, rules) =>
           Match(
             rename_tvar(~roots, x, x', scrut),
-            List.map(((p, body)) => (pat(p), scope(p, body)), rules),
+            List.map(~f=((p, body)) => (pat(p), scope(p, body)), rules),
           )
           |> rewrap
         | ModuleExp(mp, def, body) =>
@@ -199,7 +199,7 @@ and rename_tvar_in_items =
   | [item, ...items] =>
     let binds_value =
       switch (item.term) {
-      | ModLet(p, _) => List.exists(String.equal(x), Pat.bound_vars(p))
+      | ModLet(p, _) => List.exists(~f=String.equal(x), Pat.bound_vars(p))
       | ModuleMod(mp, _) =>
         Option.equal(String.equal, Some(x), MPat.name(mp))
       | ModVal(y, _) => String.equal(x, y)
@@ -218,135 +218,6 @@ and rename_tvar_in_items =
       ...rename_tvar_in_items(~roots=roots && !binds_value, x, x', items),
     ];
   };
-
-let rec cls_of_term: type a. Grammar.exp_term(a) => cls =
-  fun
-  | Invalid(_) => Invalid
-  | EmptyHole => EmptyHole
-  | MultiHole(_) => MultiHole
-  | DynamicErrorHole(_) => DynamicErrorHole
-  | Deferral(_) => Deferral
-  | Undefined => Undefined
-  | Atom(c) => Atom(Atom.cls_of_t(c))
-  | DrvQuote(_) => DrvQuote
-  | ListLit(_) => ListLit
-  | Constructor(_) => Constructor
-  | Fun(_) => Fun
-  | TypFun(_) => TypFun
-  | Tuple(_) => Tuple
-  | TupleExtension(_) => TupleExtension
-  | Label(_) => Label
-  | ExplicitNonlabel => ExplicitNonlabel
-  | TupLabel(_, _) => TupLabel
-  | Dot(_) => Dot
-  | Var(_) => Var
-  | Let(_) => Let
-  | Theorem(_) => Theorem
-  | ProofObject(_) => ProofObject
-  | Forall(_) => Forall
-  | FixF(_) => FixF
-  | TyAlias(_) => TyAlias
-  | Use(_) => Use
-  | Ap(_, e1, _) =>
-    switch (e1.term) {
-    | LivelitName(_) => LivelitAp
-    | _ => Ap
-    }
-  | TypAp(_) => TypAp
-  | DeferredAp(_) => DeferredAp
-  | If(_) => If
-  | Seq(_) => Seq
-  | Test(_) => Test
-  | HintedTest(_) => HintedTest
-  | Filter(_) => Filter
-  | Closure(_) => Closure
-  | Parens(e) => cls_of_term(e.term)
-  // We're bypassing projectors from cls because they're breaking cursor inspector messages.
-  // Future work could be to specialize projectors in the cursor inspector.
-  | Projector(_, e) => cls_of_term(e.term)
-  | Cons(_) => Cons
-  | ListConcat(_) => ListConcat
-  | UnOp(op, _) => UnOp(op)
-  | BinOp(op, _, _) => BinOp(op)
-  | BuiltinFun(_) => BuiltinFun
-  | Match(_) => Match
-  | LivelitName(_) => LivelitName
-  | Asc(_) => Asc
-  | Module(_) => Module
-  | ModuleExp(_) => ModuleExp;
-
-let show_cls: cls => string =
-  fun
-  | Invalid => "Invalid expression"
-  | MultiHole => "Broken expression"
-  | EmptyHole => "Expression hole"
-  | DynamicErrorHole => "Dynamic error hole"
-  | Deferral => "Deferral"
-  | Undefined => "Undefined expression"
-  | Atom(Int) => "Number literal"
-  | Atom(Float) => "Float literal"
-  | Atom(Bool) => "Boolean literal"
-  | Atom(String) => "String literal"
-  | Atom(Nat) => "Natural number literal"
-  | Atom(SInt) => "System integer literal"
-  | DrvQuote => "Derivation-Mode Quotation"
-  | ListLit => "List literal"
-  | Constructor => "Constructor"
-  | Fun => "Function literal"
-  | TypFun => "Type Function Literal"
-  | Tuple => "Tuple literal"
-  | Label => "Label"
-  | ExplicitNonlabel => "Explicitly unlabeled entry"
-  | TupLabel => "Tuple Item"
-  | TupleExtension => "Tuple Extension"
-  | Dot => "Dot operator"
-  | ModuleProjection => "Module projection"
-  | TupleProjection => "Labeled tuple projection"
-  | Var => "Variable reference"
-  | Let => "Let expression"
-  | Theorem => "Theorem expression"
-  | ProofObject => "Proof placeholder"
-  | Forall => "Forall expression"
-  | FixF => "Fixpoint operator"
-  | TyAlias => "Type Alias definition"
-  | Use => "Specify number format to use"
-  | Ap => "Application"
-  | TypAp => "Type application"
-  | DeferredAp => "Partial Application"
-  | If => "If expression"
-  | Seq => "Sequence expression"
-  | Test => "Test"
-  | HintedTest => "Hinted Test"
-  | Filter => "Filter"
-  | Closure => "Closure"
-  | Parens => "Parenthesized expression"
-  | Cons => "Cons"
-  | ListConcat => "List Concatenation"
-  | BinOp(op) => Operators.show_binop(op)
-  | UnOp(op) => Operators.show_unop(op)
-  | BuiltinFun => "Built-in Function"
-  | Match => "Case expression"
-  | LivelitName => "Livelit name"
-  | LivelitAp => "Livelit application"
-  | Projector => "Projector"
-  | Asc => "Type ascription expression"
-  | Module => "Module expression"
-  | ModuleExp => "Module definition";
-
-let rec match_tup_label: t => option((LabeledTuple.label, t)) = {
-  e => {
-    switch (e.term) {
-    | Parens(e) => match_tup_label(e)
-    | TupLabel(elab, e') =>
-      switch (elab.term) {
-      | Label(name) => Some((name, e'))
-      | _ => None
-      }
-    | Asc(e, _) => match_tup_label(e)
-    | _ => None
-    };
-  };
-};
 
 /* Parens and Projector are transparent: elaboration keeps both, so code
    that inspects the head or shape of an expression must look through them.

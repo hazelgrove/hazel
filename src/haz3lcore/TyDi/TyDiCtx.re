@@ -115,10 +115,10 @@ let bound_constructor_aps =
  * are substituted into its member types). */
 let named_fields = (ctx: Ctx.t, typ: Typ.t): list((string, Typ.t)) =>
   switch (Typ.normalize(ctx, typ) |> Typ.term_of) {
-  | Prod(ts) => List.filter_map(Typ.match_tup_label, ts)
+  | Prod(ts) => List.filter_map(~f=Typ.match_tup_label, ts)
   | Sig(Closed(items)) =>
     Sig.members(ClosedSig.items(items))
-    |> List.filter_map((m: Sig.member) =>
+    |> List.filter_map(~f=(m: Sig.member) =>
          switch (m) {
          | Val(label, field_ty) => Some((label, field_ty))
          | TypeManifest(_) => None

@@ -436,6 +436,7 @@ let rec tail_check = (name: string, uexp: Exp.t): bool => {
             switch (item.term) {
             | ModLet(_, def)
             | ModuleMod(_, def)
+            | ModVal(_, def)
             | ModExp(def) => var_mention(name, def)
             | ModType(_, _)
             | Invalid(_)

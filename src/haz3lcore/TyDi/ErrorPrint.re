@@ -40,16 +40,17 @@ type part =
 let string_of_parts = (parts: list(part)): string =>
   parts
   |> List.map(
-       fun
-       | Text(s)
-       | Code(s)
-       | Label(s) => s
-       | Type(ty) => Print.typ(ty),
+       ~f=
+         fun
+         | Text(s)
+         | Code(s)
+         | Label(s) => s
+         | Type(ty) => Print.typ(ty),
      )
-  |> String.concat("");
+  |> String.concat(~sep="");
 
 let codes = (names: list(Var.t)): list(part) =>
-  Util.ListUtil.join(Text(", "), List.map(name => Code(name), names));
+  Util.ListUtil.join(Text(", "), List.map(~f=name => Code(name), names));
 
 /* [what] names the sort of member, e.g. "type member". */
 let member_not_found_parts =
@@ -62,7 +63,7 @@ let member_not_found_parts =
         Text("; its " ++ what ++ "s are "),
         ...Util.ListUtil.join(
              Text(", "),
-             List.map(m => Label(m), members),
+             List.map(~f=m => Label(m), members),
            ),
       ]
     }
@@ -108,7 +109,7 @@ let compare_fun_parts = ({ty, found}: Mark.compare_fun): list(part) =>
       ]
     | members => [
         Text("member "),
-        Code(String.concat(".", members)),
+        Code(String.concat(~sep=".", members)),
         Text(" has the function type "),
         Type(found.ty),
         Text(", which has no equality"),
