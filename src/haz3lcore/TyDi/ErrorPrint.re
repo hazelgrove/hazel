@@ -1,4 +1,5 @@
 open Language;
+open Poly;
 
 /* Print static errors to a string */
 
@@ -26,7 +27,7 @@ module Print = {
   let typ = (ty: Typ.t): string => term(Typ(Typ.surface_names(ty)));
 };
 
-let prn = Printf.sprintf;
+let prn = sprintf;
 
 /* A message the cursor inspector also shows, as parts: printed to a string
    here, rendered to a view there. */
@@ -39,16 +40,17 @@ type part =
 let string_of_parts = (parts: list(part)): string =>
   parts
   |> List.map(
-       fun
-       | Text(s)
-       | Code(s)
-       | Label(s) => s
-       | Type(ty) => Print.typ(ty),
+       ~f=
+         fun
+         | Text(s)
+         | Code(s)
+         | Label(s) => s
+         | Type(ty) => Print.typ(ty),
      )
-  |> String.concat("");
+  |> String.concat(~sep="");
 
 let codes = (names: list(Var.t)): list(part) =>
-  Util.ListUtil.join(Text(", "), List.map(name => Code(name), names));
+  Util.ListUtil.join(Text(", "), List.map(~f=name => Code(name), names));
 
 /* [what] names the sort of member, e.g. "type member". */
 let member_not_found_parts =
@@ -61,7 +63,7 @@ let member_not_found_parts =
         Text("; its " ++ what ++ "s are "),
         ...Util.ListUtil.join(
              Text(", "),
-             List.map(m => Label(m), members),
+             List.map(~f=m => Label(m), members),
            ),
       ]
     }
@@ -102,7 +104,7 @@ let compare_fun_parts = ({ty, found}: Mark.compare_fun): list(part) =>
       ]
     | members => [
         Text("member "),
-        Code(String.concat(".", members)),
+        Code(String.concat(~sep=".", members)),
         Text(" has the function type "),
         Type(found.ty),
         Text(", which has no equality"),
@@ -150,8 +152,11 @@ let core_mark_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
       "Expecting branches to have consistent types but got types: %s",
       {
         let tys = Typ.of_source(tys);
-        List.map(ty => Print.typ(Typ.surface_names_in(~ctx, tys, ty)), tys)
-        |> String.concat(", ");
+        List.map(
+          ~f=ty => Print.typ(Typ.surface_names_in(~ctx, tys, ty)),
+          tys,
+        )
+        |> String.concat(~sep=", ");
       },
     )
   | NoMeet(wrap, _tys) =>
@@ -184,7 +189,7 @@ let drv_error: DrvInfo.error => string =
     prn(
       "Expecting terms to have a derivation sort of %s but got potential derivation sorts: %s",
       DrvSort.to_string(expect),
-      List.map(DrvSort.to_string, actuals) |> String.concat(", "),
+      List.map(~f=DrvSort.to_string, actuals) |> String.concat(~sep=", "),
     );
 
 let exp_mark_to_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
@@ -200,12 +205,12 @@ let exp_mark_to_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   | BuiltinError(ProjectLabelsMissingLabels(labels)) =>
     prn(
       "Projected tuple does not have the following labels: %s",
-      String.concat(", ", labels),
+      String.concat(~sep=", ", labels),
     )
   | BuiltinError(MissingLabels(labels)) =>
     prn(
       "Tuple does not have the following labels: %s",
-      String.concat(", ", labels),
+      String.concat(~sep=", ", labels),
     )
   | BuiltinError(ToLvsMissingLabelsOnTuple(ty)) =>
     prn(
@@ -328,13 +333,13 @@ let typ_mark_string: Mark.t => string =
     prn(
       "Label %s is not valid. Valid labels are: %s",
       name,
-      String.concat(", ", labels),
+      String.concat(~sep=", ", labels),
     )
   | TypDuplicateLabels(labels, ty) =>
     prn(
       "Duplicate labels in type %s: %s",
       Print.typ(ty),
-      String.concat(", ", labels),
+      String.concat(~sep=", ", labels),
     )
   | DuplicateLabel(name, _) => prn("Type %s is already defined", name)
   | TypWantProduct(ty) =>
@@ -450,8 +455,8 @@ let all = (info_map: Statics.Map.t): list(string) => {
     info_map,
     [],
   )
-  |> List.sort_uniq(compare)
-  |> List.map(info => {
+  |> List.dedup_and_sort(~compare=Poly.compare)
+  |> List.map(~f=info => {
        let term = term_string_of(info);
        format_error(term, string_of_marks(info, Info.marks_of(info)));
      });

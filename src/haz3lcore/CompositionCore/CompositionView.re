@@ -1,6 +1,7 @@
 open Language;
 open Language.Statics;
 open HighLevelNodeMap.Public;
+open Poly;
 
 /*
  Follows a programming practice/pattern here of separating logic local to the file into a "local" module,
@@ -95,12 +96,13 @@ module Local = {
       // Retain only the ids which are not folded
       let ids =
         List.filter_map(
-          id =>
-            if (!is_term_folded(CachedSyntax.init(z).term_data, id, z)) {
-              Some(id);
-            } else {
-              None;
-            },
+          ~f=
+            id =>
+              if (!is_term_folded(CachedSyntax.init(z).term_data, id, z)) {
+                Some(id);
+              } else {
+                None;
+              },
           ids,
         );
       fold_terms(z, ids, ~root);
@@ -109,13 +111,11 @@ module Local = {
     let collapse_definitions =
         (~z: Zipper.t, ~ids: list(Id.t), ~info_map: Id.Map.t(Info.t), ~root) => {
       let def_ids =
-        List.filter_map(
-          (id: Id.t) =>
-            Option.bind(
-              Id.Map.find_opt(id, info_map),
-              Utils.def_id_of_binding,
-            ),
-          ids,
+        List.filter_map(ids, ~f=(id: Id.t) =>
+          Option.bind(
+            Id.Map.find_opt(id, info_map),
+            ~f=Utils.def_id_of_binding,
+          )
         );
       collapse_terms(~z, ~ids=def_ids, ~root);
     };
@@ -158,15 +158,18 @@ module Local = {
       switch (HighLevelNodeMap.build(z, info_map)) {
       | None => z
       | Some(node_map) =>
-        let all_top_level_ids = Id.Map.bindings(node_map) |> List.map(fst);
+        let all_top_level_ids =
+          Id.Map.bindings(node_map) |> List.map(~f=fst);
         let expanded_ids =
           List.filter_map(
-            (path: string) => path_to_id_opt(node_map, path),
+            ~f=(path: string) => path_to_id_opt(node_map, path),
             agent_context.expanded_paths,
           );
         let ids_to_collapse =
           all_top_level_ids
-          |> List.filter((id: Id.t) => !List.mem(id, expanded_ids));
+          |> List.filter(~f=(id: Id.t) =>
+               !List.mem(expanded_ids, id, ~equal=Poly.equal)
+             );
         ViewUtils.collapse_definitions(
           ~z,
           ~ids=ids_to_collapse,
