@@ -151,6 +151,7 @@ let programs = [
   {|[1, "s"] : [Int]|},
   {|[1, "s", 3]|},
   "let p : (a=Int, b=Int) = (a=1, b=2, c=3) in p",
+  "let x : (Int, Int) = (a=1, 2) in x",
   {|let p : (a=Int, b=Int) = (a=1, b="s", c=3) in p|},
   "let p : (a=Int, b=Int) = (a=1, c=3) in p",
   "let x : String = 4 in x",
@@ -288,6 +289,19 @@ let tests = (
       | _ => false,
       ~syn=T.var("T"),
       ~elab_syn=T.int(),
+    ),
+    marked_once(
+      "A label where none is expected is marked once, on its entry",
+      "let x : (Int, Int) = (a=1, 2) in x",
+      "Unexpected label a; no labels were expected",
+    ),
+    marked_with(
+      "The value of a misplaced label is checked against its place's type",
+      {|let x : (Int, Int) = (a="s", 2) in x|},
+      [
+        "Expecting type Int but got inconsistent type String",
+        "Unexpected label a; no labels were expected",
+      ],
     ),
     types_of(
       "A function's syn type keeps its body's error",

@@ -1052,16 +1052,65 @@ and uexp_to_info_map =
               );
             (inferred_es, Some(ana_tys), true);
           | (_, None) =>
-            /* Matched as written, but an unexpected entry still expects
-               nothing: it must not settle into another label's place. */
-            let (inferred_es, ana_tys) = match_with_ana(es);
-            let ana_tys =
-              Option.map(ana_tys, ~f=tys =>
-                List.map2_exn(inferred_es, tys, ~f=((_, e), ty) =>
-                  unexpected(e) ? Unknown(Internal) |> Typ.temp : ty
-                )
+            /* Matched by position with the unexpected labels set aside, as
+               in (a=1, 2) against (Int, Int). If that fits and each
+               unexpected entry lands where no label is expected, its label
+               is all that is wrong with it: it expects its own label on its
+               place's type, so its value is checked against that type. */
+            let positional =
+              MatchedTyp.prod_strict(
+                ctx,
+                List.map(~f=e => (None: option(string), e), es),
+                ((inferred, e)) =>
+                  unexpected(e)
+                    ? None
+                    : Exp.match_tup_label(e)
+                      |> Option.map(~f=((label, _)) =>
+                           (label, (inferred, e))
+                         ),
+                ana,
+                (name, (inferred, e)) =>
+                  unexpected(e)
+                    ? (inferred, e)
+                    : (
+                      Some(name),
+                      TupLabel(Label(name) |> Exp.fresh, e) |> Exp.fresh,
+                    ),
               );
-            (inferred_es, ana_tys, false);
+            let own_label_on = (e: Exp.t, ty: Typ.t) =>
+              switch (Exp.match_tup_label(e), Typ.match_tup_label(ty)) {
+              | (Some((name, _)), None) =>
+                Some(TupLabel(Label(name) |> Typ.temp, ty) |> Typ.temp)
+              | _ => None
+              };
+            let fitted =
+              switch (positional) {
+              | (matched, Some(tys)) =>
+                List.map2_exn(matched, tys, ~f=((_, e), ty) =>
+                  unexpected(e) ? own_label_on(e, ty) : Some(ty)
+                )
+                |> OptUtil.sequence
+                |> Option.map(~f=tys => (matched, tys))
+              | (_, None) => None
+              };
+            switch (fitted) {
+            | Some((inferred_es, ana_tys)) => (
+                inferred_es,
+                Some(ana_tys),
+                true,
+              )
+            | None =>
+              /* Matched as written, but an unexpected entry still expects
+                 nothing: it must not settle into another label's place. */
+              let (inferred_es, ana_tys) = match_with_ana(es);
+              let ana_tys =
+                Option.map(ana_tys, ~f=tys =>
+                  List.map2_exn(inferred_es, tys, ~f=((_, e), ty) =>
+                    unexpected(e) ? Unknown(Internal) |> Typ.temp : ty
+                  )
+                );
+              (inferred_es, ana_tys, false);
+            };
           }
         };
       let ana_tys =
