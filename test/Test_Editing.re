@@ -2991,7 +2991,7 @@ let select_term = (~root, ~n, init: string): string => {
     Perform.go(
       ~settings=default_settings,
       ~statics,
-      ~syntax=CachedSyntax.init(z),
+      ~syntax=CachedSyntax.init(~root, z),
       ~root,
       a,
       {
@@ -6113,7 +6113,10 @@ let grapheme_tests = [
         let m = Printer.measured_no_projectors(seg);
         (
           Zipper.Caret.point(m, z).col,
-          Measured.Rows.find(0, m.rows).max_col,
+          switch (Measured.row_shape(0, m)) {
+          | Some(sh) => sh.max_col
+          | None => 0
+          },
         );
       };
       /* `#a😀b#` is five clusters but six columns */
