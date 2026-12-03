@@ -240,6 +240,84 @@ let test_opened_item_leaf_folds_back = () => {
   check(bool, "with nothing to fold", false, can_fold_leaf(""));
 };
 
+let pairs = n =>
+  Printf.sprintf(
+    {|let pairs: Int -> [(Int, Int)] = fun n -> if n == 0 then [] else pairs(n - 1) @ [(n, n * n)] in ^^probe(pairs(%d))|},
+    n,
+  );
+
+/* The root sequence's `…+N`: (items hidden, items a click shows). */
+let root_more = (o: out): option((int, int)) =>
+  switch (o) {
+  | Block(b) =>
+    List.find_map(
+      b.kids,
+      ~f=
+        fun
+        | Row(_, More(_, hidden, next), _) => Some((hidden, next))
+        | Packed(rows) =>
+          List.find_map(
+            List.concat(rows),
+            ~f=
+              fun
+              | PackedMore(_, hidden, next) => Some((hidden, next))
+              | Item(_) => None,
+          )
+        | _ => None,
+    )
+  | _ => None
+  };
+
+let click_root_count = (o: out): folds =>
+  switch (root_more(o)) {
+  | Some((_, next)) => {
+      opened: [],
+      shown: [("", next)],
+    }
+  | None => fail("no count to click")
+  };
+
+let test_count_click_spares_shorter_sample = () => {
+  let long =
+    layout(u, value(pairs(600)), ~width=80, ~rows=8, ~folds=no_folds);
+  let folds = click_root_count(long);
+  let short = value(squares(30));
+  check(
+    bool,
+    "the clicked count is below the short list's length",
+    true,
+    List.exists(folds.shown, ~f=((_, n)) => n < 30),
+  );
+  check_lines(
+    "the short list still shows whole",
+    show(~rows=8, short),
+    show(~rows=8, ~folds, short),
+  );
+};
+
+let test_count_click_keeps_taller_fit = () => {
+  let v = value(squares(600));
+  let at = (rows, folds) => layout(u, v, ~width=80, ~rows, ~folds);
+  let hidden = o =>
+    switch (root_more(o)) {
+    | Some((hidden, _)) => hidden
+    | None => 0
+    };
+  let folds = click_root_count(at(5, no_folds));
+  check(
+    bool,
+    "the click shows more in the short drawer",
+    true,
+    hidden(at(5, folds)) < hidden(at(5, no_folds)),
+  );
+  check(
+    bool,
+    "a taller drawer shows at least what its fit would",
+    true,
+    hidden(at(40, folds)) <= hidden(at(40, no_folds)),
+  );
+};
+
 /* Every row fits the width, at any width, for every value. */
 let test_rows_fit_width = () =>
   List.iter(
@@ -304,6 +382,16 @@ let tests = (
       "an opened item leaf folds back",
       `Quick,
       test_opened_item_leaf_folds_back,
+    ),
+    test_case(
+      "a count click spares a shorter sample",
+      `Quick,
+      test_count_click_spares_shorter_sample,
+    ),
+    test_case(
+      "a count click keeps a taller drawer's fit",
+      `Quick,
+      test_count_click_keeps_taller_fit,
     ),
     test_case("rows fit the width", `Quick, test_rows_fit_width),
     test_case("fit stays within the cap", `Quick, test_fit_within_cap),

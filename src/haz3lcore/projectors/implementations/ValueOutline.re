@@ -707,14 +707,21 @@ let layout =
       | Some(b) => b
       | None => SSet.mem(k, base.opened)
       };
-    let limit = (k, n) =>
-      switch (SMap.find_opt(k, shown), SMap.find_opt(k, base.limits)) {
-      | (Some(s), _) => s
-      | (None, Some(l)) => l
-      | (None, None) =>
-        SMap.find_opt(k, opened) == Some(true)
-          ? chunk(u, n, ~line_w=line_w(k)) : Int.max_value
+    let limit = (k, n) => {
+      let fit_limit =
+        switch (SMap.find_opt(k, base.limits)) {
+        | Some(l) => l
+        | None =>
+          SMap.find_opt(k, opened) == Some(true)
+            ? chunk(u, n, ~line_w=line_w(k)) : Int.max_value
+        };
+      /* samples share `shown`, so a count clicked in one only ever raises
+         what another shows */
+      switch (SMap.find_opt(k, shown)) {
+      | Some(s) => max(s, fit_limit)
+      | None => fit_limit
       };
+    };
     let step = (k, n) =>
       switch (SMap.find_opt(k, base.limits)) {
       | Some(l) => l
