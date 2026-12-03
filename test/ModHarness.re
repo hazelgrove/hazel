@@ -38,11 +38,11 @@ let load = (~root: Sort.t, src: string): Zipper.t =>
   Zipper.unzip(CorpusUtil.seg_of(~root, src));
 
 let statics_of = (~root, z: Zipper.t): CachedStatics.t =>
-  CachedStatics.init(
+  CachedStatics.init_compositional(
     ~settings,
     ~stitch=Fun.id,
-    ~is_dynamic_term=false,
     ~root,
+    ~probe_ids=Id.Map.empty,
     z,
   );
 

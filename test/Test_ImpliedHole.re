@@ -30,13 +30,36 @@ let expected_type = info =>
   | _ => "none"
   };
 
-let example = (input, expected) =>
+/* per-item statics, as Scratch and documentation slides run them */
+let checked_compositional = z =>
+  CachedStatics.init_compositional(~settings, ~stitch=Fun.id, ~root=Exp, z);
+
+/* as the editor runs them: on its syntax's segment and item parses */
+let checked_shared = z => {
+  let syntax = CachedSyntax.init(~root=Exp, z);
+  let source = CachedSyntax.semantic_source(z, syntax);
+  check(bool, "the syntax's segment is the source", true, source != None);
+  CachedStatics.init_compositional(
+    ~settings,
+    ~stitch=Fun.id,
+    ~root=Exp,
+    ~shared=syntax.t_cache,
+    ~source?,
+    z,
+  );
+};
+
+let example = (~compositional=false, ~shared=false, input, expected) =>
   test_case(
-    String.escaped(input),
+    (shared ? "shared: " : compositional ? "compositional: " : "")
+    ++ String.escaped(input),
     `Quick,
     () => {
       let z = zipper(input);
-      let statics = checked(z);
+      let statics =
+        shared
+          ? checked_shared(z)
+          : compositional ? checked_compositional(z) : checked(z);
       check(
         string,
         "expected type of implied hole",
@@ -53,6 +76,23 @@ let tests = [
     "ImpliedHole",
     [
       example(let_input, "Int"),
+      example(~compositional=true, let_input, "Int"),
+      example(
+        ~compositional=true,
+        "let f(x : Int) : Bool = ¦\nlet y = 2 in y",
+        "Bool",
+      ),
+      example(
+        ~compositional=true,
+        "let x : Int = 1¦\nlet y = 2 in y",
+        "none",
+      ),
+      example(~shared=true, let_input, "Int"),
+      example(
+        ~shared=true,
+        "let f(x : Int) : Bool = ¦\nlet y = 2 in y",
+        "Bool",
+      ),
       test_case(
         "a moved caret or an unparsed buffer reads the zipper",
         `Quick,

@@ -74,16 +74,17 @@ type work = {
   reparsed: int, /* go_incr items */
   fell_back: int, /* go_incr runs that gave up and parsed whole */
   resliced: int, /* term_of items */
-  remeasured: int /* Measured.Incr chunks */
+  remeasured: int, /* Measured.Incr chunks */
+  analyzed: int /* DefStatics items and members */
 };
 
 let work = (before: Segment.t, after: Segment.t): work => {
   let (kept, fresh) = survival(before, after);
   let cache = MakeTerm.Incr.mk_cache();
   let fb0 = MakeTerm.Incr.fell_back^;
-  ignore(MakeTerm.Incr.go_incr(~cache, before));
+  let t0 = MakeTerm.Incr.go_incr(~cache, before).term;
   let a0 = MakeTerm.Incr.full_analyzed^;
-  ignore(MakeTerm.Incr.go_incr(~cache, after));
+  let t1 = MakeTerm.Incr.go_incr(~cache, after).term;
   let reparsed = MakeTerm.Incr.full_analyzed^ - a0;
   let fell_back = MakeTerm.Incr.fell_back^ - fb0;
   ignore(MakeTerm.Incr.term_of(before));
@@ -98,6 +99,8 @@ let work = (before: Segment.t, after: Segment.t): work => {
   let b0 = Measured.Incr.built^;
   measure(mc, after);
   let remeasured = Measured.Incr.built^ - b0;
+  let prev = DefStatics.calc(~settings, t0);
+  ignore(DefStatics.calc(~settings, ~prev, t1));
   {
     pieces: List.length(after),
     kept,
@@ -106,6 +109,7 @@ let work = (before: Segment.t, after: Segment.t): work => {
     fell_back,
     resliced,
     remeasured,
+    analyzed: DefStatics.last_analyzed^,
   };
 };
 
@@ -157,7 +161,8 @@ let mega_insert = (row, ()) => {
 
 /* bounds: pieces the edit may replace, and items or chunks each layer
    may redo; whole-program work would be tens */
-let case = (name, ~speed=`Quick, ~fresh=2, ~items=2, ~typing=false, mk) =>
+let case =
+    (name, ~speed=`Quick, ~fresh=2, ~items=2, ~analyzed=3, ~typing=false, mk) =>
   test_case(
     name,
     speed,
@@ -177,6 +182,7 @@ let case = (name, ~speed=`Quick, ~fresh=2, ~items=2, ~typing=false, mk) =>
       at_most("go_incr items", items, w.reparsed);
       at_most("term_of items", items, w.resliced);
       at_most("measured chunks", items, w.remeasured);
+      at_most("DefStatics items", analyzed, w.analyzed);
       if (typing) {
         check(int, "sparse normalization", 0, e.fallbacks);
       };

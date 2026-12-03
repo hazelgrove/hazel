@@ -59,6 +59,25 @@ let binding = (p: Pat.t, def: Exp.t): (Pat.t, Exp.t) =>
   | None => (p, def)
   };
 
+/* the id of the `Fun` [binding] makes for an argument group: its info
+   is the definition's, that group's parameters bound */
+let fun_id = (args: Pat.t): Id.t => Id.next(Pat.rep_id(args));
+
+/* A `Fun` [binding] made, back to the definition as written, whose ids
+   the text holds; None for any other expression */
+let rec written = (e: Exp.t): option(Exp.t) =>
+  switch (e.term) {
+  | Fun(args, def, _, _) when Id.equal(Exp.rep_id(e), fun_id(args)) =>
+    switch (written(def), def.term) {
+    | (Some(inner), _) => Some(inner)
+    | (None, Asc(inner, ty))
+        when Id.equal(Exp.rep_id(def), Id.next(Typ.rep_id(ty))) =>
+      Some(inner)
+    | (None, _) => Some(def)
+    }
+  | _ => None
+  };
+
 /* After statics has processed the binding, the info map is missing
    entries for ids that only exist in the shorthand's binder pattern --
    each `Ap` on the spine (`f(x)(y)` has an inner `f(x)` node the caret
