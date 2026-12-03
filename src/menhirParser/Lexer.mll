@@ -66,11 +66,13 @@ let whitespace = [' ' '\t']+
    of lexing as a name. The editor's regexes work on decoded codepoints, so
    malformed bytes were never a name there either.
 
-   The implicit-hole marker `¿` (c2 bf) is subtracted for the same reason:
-   the editor puts it in neither class, so it is always its own token there,
-   and the QUESTION rule below must win over `identifier` even when the
-   marker abuts a name (`x¿`). Without the subtraction the fast path would
-   lex that as one IDENT and silently disagree with the editor.
+   The hole markers are subtracted for the same reason: the implicit-hole
+   marker `¿` (c2 bf) and the operator-hole marker `⧖` (e2 a7 96). The
+   editor puts them in neither class, so each is always its own token
+   there, and the QUESTION and CONCAVE_HOLE rules below must win over
+   `identifier` even when a marker abuts a name (`x¿`, `x⧖y`). Without
+   the subtraction the fast path would lex that as one IDENT and silently
+   disagree with the editor.
 
    Known divergences, all rooted in the same limitation: ocamllex cannot
    test the case of a multi-byte character, so a name starting with a

@@ -506,10 +506,12 @@ let run_cmd = {
 
 let implicit_hole_arg = {
   let doc =
-    "Character used to render implicit holes (Grout) in output. "
-    ++ "Default is `¿` (U+00BF), a single non-identifier, non-operator "
-    ++ "token that round-trips through `format` and is recognised by "
-    ++ "`slide-encode` so Grout positions are recovered on re-parse.";
+    "Character used to render implicit operand holes (convex Grout) in "
+    ++ "output. Default is `¿` (U+00BF), a single non-identifier, "
+    ++ "non-operator token that round-trips through `format` and is "
+    ++ "recognised by `slide-encode` so Grout positions are recovered on "
+    ++ "re-parse. Operator holes (concave Grout, between two operands) "
+    ++ "always print as `⧖` (U+29D6).";
   Arg.(
     value
     & opt(string, Haz3lcore.MarkerParse.default_implicit_hole)

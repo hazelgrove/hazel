@@ -359,6 +359,10 @@ let gen_label: QCheck.Gen.t(string) = gen_ident(~minimal_idents=false);
  *
  * This function is currently used for property tests between MakeTerm and the Menhir parser,
  * so it's not currently set up to generate every possible expression.
+ * It does not generate concave grout (BinHole and friends): ExpToSegment
+ * parenthesizes a MultiHole's operands without regard to the hole's
+ * precedence, so `(if a then b else c) ⧖ d` prints without its parens
+ * and reparses with the hole in the else branch.
  */
 let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
   open QCheck.Gen;
@@ -1046,18 +1050,6 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
             let* shrunk = shrink_exp(e2);
             return(Filter(fa, e1, shrunk));
           }
-        | BinHole(e1, e2) =>
-          {
-            of_list([e1, e2]);
-          }
-          <+> {
-            let* shrunk = shrink_exp(e1);
-            return(BinHole(shrunk, e2));
-          }
-          <+> {
-            let* shrunk = shrink_exp(e2);
-            return(BinHole(e1, shrunk));
-          }
         | Seq(e1, e2) =>
           {
             of_list([e1, e2]);
@@ -1193,6 +1185,7 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
         | Undefined
         | InvalidExp(_)
         | LivelitName(_)
+        | BinHole(_) /* not generated; see gen_exp_sized */
         | Module(_) => Iter.empty
         }
       )
@@ -1278,18 +1271,6 @@ and shrink_pat: QCheck.Shrink.t(pat) =
             let* shrunk = shrink_pat(p2);
             return(ConsPat(p1, shrunk));
           }
-        | BinHolePat(p1, p2) =>
-          {
-            of_list([p1, p2]);
-          }
-          <+> {
-            let* shrunk = shrink_pat(p1);
-            return(BinHolePat(shrunk, p2));
-          }
-          <+> {
-            let* shrunk = shrink_pat(p2);
-            return(BinHolePat(p1, shrunk));
-          }
         | TupLabelPat(p1, p2) =>
           {
             return(
@@ -1310,6 +1291,7 @@ and shrink_pat: QCheck.Shrink.t(pat) =
         | InvalidPat(_)
         | IndicationPat(_)
         | WildPat
+        | BinHolePat(_) /* not generated; see gen_exp_sized */
         | EmptyHolePat => Iter.empty
         }
       )
@@ -1374,16 +1356,6 @@ and shrink_typ: QCheck.Shrink.t(typ) =
             let* shrunk2 = shrink_typ(t2);
             return(ArrowType(t1, shrunk2));
           }
-        | BinHoleTyp(t1, t2) =>
-          of_list([t1, t2])
-          <+> {
-            let* shrunk1 = shrink_typ(t1);
-            return(BinHoleTyp(shrunk1, t2));
-          }
-          <+> {
-            let* shrunk2 = shrink_typ(t2);
-            return(BinHoleTyp(t1, shrunk2));
-          }
         | TypVar(x) => Shrink.string(x) >|= ((x: string) => TypVar(x))
         | PolyType(tpat, t) =>
           return(t)
@@ -1443,6 +1415,7 @@ and shrink_typ: QCheck.Shrink.t(typ) =
         | IndicationTyp(_)
         | UnknownType(_)
         | InvalidTyp(_)
+        | BinHoleTyp(_) /* not generated; see gen_exp_sized */
         | Sig(_) => Iter.empty
         }
       )

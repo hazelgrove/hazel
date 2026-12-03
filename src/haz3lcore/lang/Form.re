@@ -501,15 +501,12 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
   /* the concave-grout marker is an OPERATOR hole: it molds as a bin
      at grout precedence, so the typing parse of `1 ⧖ 2` needs no
      extra grout and stripping the tile leaves exactly the concave
-     grout it stands for */
+     grout it stands for. Those are the delimiter-prefix backup molds;
+     Piece.is_infix_delimiter_op_prefix also checks the token, so a
+     `⧖` tile is not mistaken for a pending delimiter. */
   | ConcaveHoleMarker => (
       Token.is_concave_hole_marker,
-      [
-        Mold.mk_bin(Precedence.concave_grout, Exp, []),
-        Mold.mk_bin(Precedence.concave_grout, Pat, []),
-        Mold.mk_bin(Precedence.concave_grout, Typ, []),
-        Mold.mk_bin(Precedence.concave_grout, TPat, []),
-      ],
+      infix_delimiter_prefix_molds,
     )
   | LLMHole => (Token.is_llm_hole, [op(Exp), op(Pat), op(Typ), op(TPat)])
   | Wild => (Token.is_wild, [op(Pat), op(Drv(Exp))])

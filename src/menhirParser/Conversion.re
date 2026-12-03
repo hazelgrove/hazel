@@ -207,6 +207,50 @@ let rec mpat_of_pat = (p: IndicatedG.pat): Language.Grammar.mpat_t(bool) => {
   };
 };
 
+/* Concave grout (the `⧖` operator-hole marker). Menhir parses a chain
+   `a ⧖ b ⧖ c` left-nested; the term has ONE flat MultiHole (MakeTerm
+   parity: `1 ⧖ 2 ⧖ 3` zips to a single hole), so conversion flattens
+   the chain, and a MultiHole whose items are all of one sort prints
+   back as a chain. Mixed-sort MultiHoles have no textual spelling and
+   stay unsupported. One helper per direction, shared by every sort. */
+module BinHoleChain = {
+  /* left-nested AST chain -> its converted operands, in order */
+  let flatten =
+      (
+        ~split: 'ast => option(('ast, 'ast)),
+        ~conv: 'ast => 'term,
+        ast: 'ast,
+      )
+      : list('term) => {
+    let rec go = (ast, acc) =>
+      switch (split(ast)) {
+      | Some((l, r)) => go(l, [conv(r), ...acc])
+      | None => [conv(ast), ...acc]
+      };
+    go(ast, []);
+  };
+
+  /* MultiHole items, all of the sort [project] accepts -> left-nested
+     AST chain */
+  let of_items =
+      (
+        ~project: Language.Grammar.any_t('a) => option('term),
+        ~conv: 'term => 'ast,
+        ~mk: ('ast, 'ast) => 'ast,
+        items: list(Language.Grammar.any_t('a)),
+      )
+      : 'ast =>
+    switch (Option.all(List.map(~f=project, items))) {
+    | Some([x1, x2, ...rest]) =>
+      List.fold_left(
+        ~f=(acc, x) => mk(acc, conv(x)),
+        ~init=mk(conv(x1), conv(x2)),
+        rest,
+      )
+    | _ => raise(Failure("MultiHole not supported"))
+    };
+};
+
 module rec Exp: {
   let of_menhir_ast: AST.exp => IndicatedG.exp;
   let of_core: IndicatedG.exp => AST.exp;
@@ -316,17 +360,15 @@ module rec Exp: {
     | Asc(e, t) => asc(of_menhir_ast(e), Typ.of_menhir_ast(t))
     | EmptyHole => empty_hole()
     | BinHole(_) as e =>
-      /* concave grout (the `⧖` operator-hole marker): left-nested
-         parse chains flatten to ONE MultiHole (MakeTerm parity —
-         `1 ⧖ 2 ⧖ 3` zips to a single flat hole) */
-      let rec collect = (e: AST.exp, acc) =>
-        switch (e) {
-        | BinHole(l, r) => collect(l, [of_menhir_ast(r), ...acc])
-        | e => [of_menhir_ast(e), ...acc]
-        };
-      multi_hole(
-        List.map(~f=e => Language.Grammar.Exp(e), collect(e, [])),
-      );
+      BinHoleChain.flatten(
+        ~split=
+          fun
+          | AST.BinHole(l, r) => Some((l, r))
+          | _ => None,
+        ~conv=e => Language.Grammar.Exp(of_menhir_ast(e)),
+        e,
+      )
+      |> multi_hole
     | Seq(e1, e2) => seq(of_menhir_ast(e1), of_menhir_ast(e2))
     | Test(e) => test(of_menhir_ast(e))
     | HintedTest(e, hint) =>
@@ -423,25 +465,15 @@ module rec Exp: {
     | Filter(Residue(_), _) => raise(Failure("Residue not supported"))
     | MultiHole([Exp(e)]) => of_core(e) // unwrap single exp multi-holes. just used for label parse failure
     | MultiHole(es) =>
-      /* all-exp multiholes print as `⧖`-separated chains; mixed-sort
-         ones have no textual spelling and stay unsupported */
-      let exps =
-        List.filter_map(
-          ~f=
-            fun
-            | Language.Grammar.Exp(e) => Some(e)
-            | _ => None,
-          es,
-        );
-      switch (List.length(exps) == List.length(es), exps) {
-      | (true, [e1, e2, ...rest]) =>
-        List.fold_left(
-          ~f=(acc, e) => AST.BinHole(acc, of_core(e)),
-          ~init=AST.BinHole(of_core(e1), of_core(e2)),
-          rest,
-        )
-      | _ => raise(Failure("MultiHole not supported"))
-      };
+      BinHoleChain.of_items(
+        ~project=
+          fun
+          | Language.Grammar.Exp(e) => Some(e)
+          | _ => None,
+        ~conv=of_core,
+        ~mk=(l, r) => AST.BinHole(l, r),
+        es,
+      )
     | Closure(_) => raise(Failure("Closure not supported"))
     | Parens(e) => ParenExp(of_core(e))
     | Constructor(s, typ) =>
@@ -523,20 +555,20 @@ and Typ: {
     | ArrayType(t) => list(of_menhir_ast(t))
     | ArrowType(t1, t2) => arrow(of_menhir_ast(t1), of_menhir_ast(t2))
     | BinHoleTyp(_) as t =>
-      /* concave grout: left-nested chains flatten to ONE MultiHole
-         (MakeTerm parity), as for Exp */
-      let rec collect = (t: AST.typ, acc) =>
-        switch (t) {
-        | BinHoleTyp(l, r) => collect(l, [of_menhir_ast(r), ...acc])
-        | t => [of_menhir_ast(t), ...acc]
-        };
       unknown(
         Hole(
           MultiHole(
-            List.map(~f=t => Language.Grammar.Typ(t), collect(t, [])),
+            BinHoleChain.flatten(
+              ~split=
+                fun
+                | AST.BinHoleTyp(l, r) => Some((l, r))
+                | _ => None,
+              ~conv=t => Language.Grammar.Typ(of_menhir_ast(t)),
+              t,
+            ),
           ),
         ),
-      );
+      )
     | ProdProjection(t1, t2) =>
       let t2 =
         switch (t2) {
@@ -600,25 +632,15 @@ and Typ: {
     | List(t) => ArrayType(of_core(t))
     | Arrow(t1, t2) => ArrowType(of_core(t1), of_core(t2))
     | Unknown(Hole(MultiHole(ts))) =>
-      /* all-typ multiholes print as `⧖`-separated chains; mixed-sort
-         ones have no textual spelling and stay unsupported */
-      let typs =
-        List.filter_map(
-          ~f=
-            fun
-            | Language.Grammar.Typ(t) => Some(t)
-            | _ => None,
-          ts,
-        );
-      switch (List.length(typs) == List.length(ts), typs) {
-      | (true, [t1, t2, ...rest]) =>
-        List.fold_left(
-          ~f=(acc, t) => AST.BinHoleTyp(acc, of_core(t)),
-          ~init=AST.BinHoleTyp(of_core(t1), of_core(t2)),
-          rest,
-        )
-      | _ => raise(Failure("MultiHole not supported"))
-      };
+      BinHoleChain.of_items(
+        ~project=
+          fun
+          | Language.Grammar.Typ(t) => Some(t)
+          | _ => None,
+        ~conv=of_core,
+        ~mk=(l, r) => AST.BinHoleTyp(l, r),
+        ts,
+      )
     | Unknown(p) => UnknownType(of_core_type_provenance(p))
     | Poly(tp, t) => PolyType(TPat.of_core(tp), of_core(t))
     | Rec(tp, t) => RecType(TPat.of_core(tp), of_core(t))
@@ -662,15 +684,15 @@ and TPat: {
     | InvalidTPat(s) => invalid(s)
     | EmptyHoleTPat => empty_hole()
     | BinHoleTPat(_) as t =>
-      /* concave grout: left-nested chains flatten to ONE MultiHole */
-      let rec collect = (t: AST.tpat, acc) =>
-        switch (t) {
-        | BinHoleTPat(l, r) => collect(l, [of_menhir_ast(r), ...acc])
-        | t => [of_menhir_ast(t), ...acc]
-        };
-      multi_hole(
-        List.map(~f=t => Language.Grammar.TPat(t), collect(t, [])),
-      );
+      BinHoleChain.flatten(
+        ~split=
+          fun
+          | AST.BinHoleTPat(l, r) => Some((l, r))
+          | _ => None,
+        ~conv=t => Language.Grammar.TPat(of_menhir_ast(t)),
+        t,
+      )
+      |> multi_hole
     | VarTPat(s) => var(s)
     };
   };
@@ -681,23 +703,15 @@ and TPat: {
     | Var(x) => VarTPat(x)
     | Invalid(i) => InvalidTPat(i)
     | MultiHole(ts) =>
-      let tpats =
-        List.filter_map(
-          ~f=
-            fun
-            | Language.Grammar.TPat(t) => Some(t)
-            | _ => None,
-          ts,
-        );
-      switch (List.length(tpats) == List.length(ts), tpats) {
-      | (true, [t1, t2, ...rest]) =>
-        List.fold_left(
-          ~f=(acc, t) => AST.BinHoleTPat(acc, of_core(t)),
-          ~init=AST.BinHoleTPat(of_core(t1), of_core(t2)),
-          rest,
-        )
-      | _ => raise(Failure("MultiHole not supported"))
-      };
+      BinHoleChain.of_items(
+        ~project=
+          fun
+          | Language.Grammar.TPat(t) => Some(t)
+          | _ => None,
+        ~conv=of_core,
+        ~mk=(l, r) => AST.BinHoleTPat(l, r),
+        ts,
+      )
     };
   };
 }
@@ -710,15 +724,15 @@ and Pat: {
     switch (pat) {
     | InvalidPat(s) => invalid(s)
     | BinHolePat(_) as p =>
-      /* concave grout: left-nested chains flatten to ONE MultiHole */
-      let rec collect = (p: AST.pat, acc) =>
-        switch (p) {
-        | BinHolePat(l, r) => collect(l, [of_menhir_ast(r), ...acc])
-        | p => [of_menhir_ast(p), ...acc]
-        };
-      multi_hole(
-        List.map(~f=p => Language.Grammar.Pat(p), collect(p, [])),
-      );
+      BinHoleChain.flatten(
+        ~split=
+          fun
+          | AST.BinHolePat(l, r) => Some((l, r))
+          | _ => None,
+        ~conv=p => Language.Grammar.Pat(of_menhir_ast(p)),
+        p,
+      )
+      |> multi_hole
     | AtomPat(c) => basic(c)
     | AscPat(p, t) => asc(of_menhir_ast(p), Typ.of_menhir_ast(t))
     | VarPat(x) => var(x)
@@ -755,23 +769,15 @@ and Pat: {
     | EmptyHole => EmptyHolePat
     | Wild => WildPat
     | MultiHole(ps) =>
-      let pats =
-        List.filter_map(
-          ~f=
-            fun
-            | Language.Grammar.Pat(p) => Some(p)
-            | _ => None,
-          ps,
-        );
-      switch (List.length(pats) == List.length(ps), pats) {
-      | (true, [p1, p2, ...rest]) =>
-        List.fold_left(
-          ~f=(acc, p) => AST.BinHolePat(acc, of_core(p)),
-          ~init=AST.BinHolePat(of_core(p1), of_core(p2)),
-          rest,
-        )
-      | _ => raise(Failure("MultiHole not supported"))
-      };
+      BinHoleChain.of_items(
+        ~project=
+          fun
+          | Language.Grammar.Pat(p) => Some(p)
+          | _ => None,
+        ~conv=of_core,
+        ~mk=(l, r) => AST.BinHolePat(l, r),
+        ps,
+      )
     | Asc(p, t) => AscPat(of_core(p), Typ.of_core(t))
     | Parens(p) => ParenPat(of_core(p))
     | Label(s) => LabelPat(s)

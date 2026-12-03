@@ -177,8 +177,9 @@ let unicode_operator_chars = {|∈≠≮≯⊆|};
 let operator_chars = ascii_operator_chars ++ unicode_operator_chars;
 
 /* Neither class: delimiters, whitespace, control characters, and the
- * implicit-hole marker. ¿ is excluded so a decoded slide like `[1, ¿, 3]`
- * doesn't merge `¿,` into one token; see Haz3lcore.MarkerParse. */
+ * two hole markers, `¿` (operand hole) and `⧖` (operator hole). They are
+ * excluded so a decoded slide like `[1, ¿, 3]` doesn't merge `¿,` into
+ * one token, and `x⧖y` stays three; see Haz3lcore.MarkerParse. */
 let excluded_chars = {|"`#¿⧖\s\x00-\x1F\x7F\[\]\(\)\{\}|};
 
 /* Names are the complement, so `é 日 😀 © ✓ λ` all behave alike and a
@@ -224,6 +225,7 @@ let is_potential_token = t =>
     || String.equal(t, "[]")
     || String.equal(t, "{}")
     || String.equal(t, "¿")  /* implicit-hole marker; see Haz3lcore.MarkerParse */
+    || String.equal(t, "⧖")  /* operator-hole marker; see concave_hole_marker */
     || is_potential_operand(t)
     || is_potential_operator(t)
     || is_string(t)
