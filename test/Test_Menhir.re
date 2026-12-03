@@ -286,11 +286,13 @@ let qcheck_menhir_serialized_equivalent_test =
    MarkerParse.of_text, which strips the marker to real grout — the
    state a persisted document actually reaches (kept as a marker TILE,
    as Parser.to_zipper leaves it, a chain nests to the right instead of
-   flattening). Two divergence classes are deliberately unpinned: the
-   sort tag MakeTerm gives a hole's neighbour (`let x : Int ⧖ y` sorts
-   `y` as a type; Menhir reads it as a pattern), and `Bool`/`String`
-   lexing as type keywords, so they cannot be constructor patterns
-   after a pattern-level hole (a pre-existing lexer gap). */
+   flattening). One divergence class is deliberately unpinned here: a
+   hole right after a pattern's annotation (`let x : Int ⧖ y`). Menhir
+   puts the hole inside the type, which gives the editor's molding
+   (`y` a type); MakeTerm reads that segment as a pattern-level hole
+   with the ascription on its left and the type on its right. The
+   loaded segment, which is what persists, is the same either way;
+   TextRoundtrip.EditedGrout pins its sorts. */
 let marker_term_parse = (s: string) =>
   strip_wrap(
     Haz3lcore.MakeTerm.from_zip_for_sem(
@@ -367,11 +369,9 @@ let concave_marker_tests = [
     "pat: keyword constructor",
     "let Bool = 1 in 2",
   ),
-  /* An unparenthesized `x : Int ⧖ Bool` is the neighbour-sort-tag
-     class above: MarkerParse keeps the parser's molding, which lets the
-     type absorb the hole (`Bool` stays a type), while Menhir reads a
-     pattern-level hole with a constructor on its right. Parenthesizing
-     the ascription pins the pattern-level reading on both sides. */
+  /* An unparenthesized `x : Int ⧖ Bool` is the unpinned class above.
+     Parenthesizing the ascription pins the pattern-level reading on
+     both sides. A literal on the right is a pattern on both sides. */
   concave_marker_equivalent_test(
     "pat: parenthesized ascription, keyword constructor right",
     "let (x : Int) " ++ h ++ " Bool = 1 in 2",
@@ -380,8 +380,22 @@ let concave_marker_tests = [
     "pat: parenthesized ascribed arrow, keyword constructor right",
     "let (x : Int -> Bool) " ++ h ++ " String = 1 in 2",
   ),
-  /* (`fun (x : Int) ⧖ Bool -> x` is a Menhir gap: the fun-parameter
-     grammar has no parenthesized-ascription-then-hole production.) */
+  concave_marker_equivalent_test(
+    "pat: parenthesized annotated fun parameter, keyword constructor right",
+    "fun (x : Int) " ++ h ++ " Bool -> x",
+  ),
+  concave_marker_equivalent_test(
+    "pat: parenthesized annotated fun parameter, variable right",
+    "fun (x : Int) " ++ h ++ " y -> x",
+  ),
+  concave_marker_equivalent_test(
+    "pat: literal right of a type annotation (let)",
+    "let x : Int " ++ h ++ " 1 = 1 in 2",
+  ),
+  concave_marker_equivalent_test(
+    "pat: literal right of a type annotation (fun parameter)",
+    "fun x : Int " ++ h ++ " 1 -> 2",
+  ),
   concave_marker_equivalent_test(
     "pat: fun parameter, keyword constructor right",
     "fun x " ++ h ++ " Bool -> x",

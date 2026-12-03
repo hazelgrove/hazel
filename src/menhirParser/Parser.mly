@@ -141,15 +141,24 @@ open AST
 /* Concave grout (the `⧖` operator-hole marker): the editor molds it at
    Precedence.concave_grout in every sort — looser than every binary
    operator, tighter than `;` and the structural forms (let/fun/if/case
-   bodies absorb it). One token, one precedence: the sorts where the
-   editor's structural forms are TIGHTER than the hole (type arrows,
-   sums, binders) cannot be expressed here — pinned as known gaps in
-   Test_Menhir.
+   bodies absorb it). Type arrows and sums are tighter than the hole
+   (a sum's terms cannot contain one), and binder bodies absorb it, as
+   in the editor; Test_Menhir's ConcaveMarker group pins each case.
    BINDER_BODY: the arrow-bodied binders (fun/fix/typfun, poly/rec)
    absorb a following hole into the body, like let/if; they carry this
    level instead of DASH_ARROW's, which frees the arrow token to sit
    TIGHTER than the hole so a type arrow reduces first
-   (`(Int -> Bool) ⧖ String`, Precedence.type_arrow < concave_grout). */
+   (`(Int -> Bool) ⧖ String`, Precedence.type_arrow < concave_grout).
+   PAT_ASC: a pattern ascription (`p : T`, including fun parameters)
+   reduces LOOSER than the hole, so a `⧖` after the annotation extends
+   the TYPE, which is how the editor molds it: typing
+   `let x : Int y` leaves `y` a type. The editor molds a literal on the
+   right (`x : Int ⧖ 1`) as a pattern instead; patOnlyAtom covers
+   those, and its first set is disjoint from typ's, so no conflict.
+   (Expression ascription keeps COLON's level: the editor molds a
+   literal there as an expression, and `1 : Int ⧖ y` already reloads
+   as typed.) */
+%nonassoc PAT_ASC
 %left CONCAVE_HOLE
 %right DASH_ARROW
 
@@ -323,7 +332,7 @@ nonAscriptingPat:
     | c = CONSTRUCTOR_IDENT { ConstructorPat(c, None)}
     | c = CONSTRUCTOR_IDENT; TILDE; t = typ;  { AscPat(ConstructorPat(c, None), t) }
     (* Base-type keywords are ordinary constructors in pat position too
-       (JSON's Int/Float/Bool/String cases; `let x : Int ⧖ Bool` is a
+       (JSON's Int/Float/Bool/String cases; `let (x : Int) ⧖ Bool` is a
        pattern-level hole beside a constructor pattern) — MakeTerm
        parity, as in exp. *)
     | INT_TYPE { ConstructorPat("Int", None) }
@@ -353,57 +362,71 @@ funAscElem:
     | l = label; SINGLE_EQUAL; p = funAscElem; { TupLabelPat(LabelPat(l), p) }
 
 (* Concave grout between parameters (`fun x ⧖ y -> e`): looser than
-   cons and the ascription, as in `pat`, and left-nested like the other
-   sorts' chains. *)
+   cons, as in `pat`, and left-nested like the other sorts' chains. A
+   hole right after an ascription goes into the type instead (PAT_ASC),
+   unless the parameter is parenthesized: `fun (x : Int) ⧖ y -> e`. *)
 funHoleChain:
     | p = funAscAtom; { p }
     | p = funHoleChain; CONCAVE_HOLE; q = funAscAtom; { BinHolePat(p, q) }
 
 funAscAtom:
     | p = funConsPat; { p }
-    | p = funConsPat; COLON; t = ascTyp; { AscPat(p, t) }
+    | p = funConsPat; COLON; t = ascTyp; { AscPat(p, t) } %prec PAT_ASC
+    | p = funConsPat; COLON; t = ascTyp; CONCAVE_HOLE; q = patOnlyAtom; { BinHolePat(AscPat(p, t), q) }
     (* Ascribed unit parameter: fun () : T -> e. UNIT lives at the funPat
        level (not nonAscriptingPat), so without this the ascribed form is
        a parse error the editor parser accepts. *)
-    | UNIT; COLON; t = ascTyp; { AscPat(TuplePat([]), t) }
+    | UNIT; COLON; t = ascTyp; { AscPat(TuplePat([]), t) } %prec PAT_ASC
+    | UNIT; COLON; t = ascTyp; CONCAVE_HOLE; q = patOnlyAtom; { BinHolePat(AscPat(TuplePat([]), t), q) }
 
-(* KNOWN CONFLICT FAMILIES (menhir default resolutions, all pinned by
-   the MenhirParser/MenhirFuzz/MenhirCorpus differential suites):
-   1. fun-parameter CONS/COLON/CONCAVE_HOLE (below) — shift keeps them
-      parameter-level.
-   2. ~55 s/r states after `<form> ... exp` with COMMA/UNIT lookahead,
-      introduced by the bare-tuple-at-let and nullary-ap productions —
-      shift continues the inner exp, which is MakeTerm parity (the
-      `exp ⧖ exp` and `pat ⧖ pat` productions each add one).
-   3. One r/r between the two no-leading-plus sum productions (bare-ctor
-      head vs general head) — identical semantic actions, either wins.
-   4. Two r/r states from funConsPat/funConsTail/funAscAtom sharing
-      nonAscriptingPat and UNIT completions across head/tail contexts —
-      identical semantic actions, either wins.
+(* KNOWN CONFLICT FAMILIES: 58 shift/reduce states and 2 reduce/reduce
+   states, all resolved by menhir's defaults and pinned by the
+   MenhirParser/MenhirFuzz/MenhirCorpus differential suites.
+   1. Fun parameters (2 states). After `FUN nonAscriptingPat`, CONS
+      shifts (s/r), and COLON/CONCAVE_HOLE reduce to funConsPat rather
+      than to a generic `pat` (r/r: funConsPat comes first in the
+      grammar), so all three stay parameter-level. After `FUN UNIT`,
+      COLON shifts into the ascribed-unit parameter (s/r). MakeTerm
+      parity.
+   2. 52 s/r states on UNIT after a complete exp or pat: `()` could be
+      a nullary application of what came before. Shift continues the
+      inner exp, which is MakeTerm parity. The `exp ⧖ exp` and
+      `pat ⧖ pat` productions add one each.
+   3. 4 s/r states on PLUS (and OPEN_PAREN) after `C~T`, where T could
+      head a sum without a leading plus. Shift continues the sum.
+   4. One r/r state between the two no-leading-plus sum productions
+      (bare-ctor head vs general head): identical semantic actions,
+      either wins.
    Adding grammar rules? Rerun the three suites; do not trust silence. *)
-(* KNOWN CONFLICT (one s/r + one r/r state, resolved by default): after
-   `FUN nonAscriptingPat`, CONS/COLON/CONCAVE_HOLE could continue at the
-   parameter level (funConsPat/funAscElem) or inside a generic `pat`.
-   The default shift keeps them at the parameter level, which is
-   MakeTerm parity — pinned by the MenhirParser equivalence tests. *)
 funConsPat:
     | p = nonAscriptingPat; { p }
     | p = nonAscriptingPat; CONS; rest = funConsPat; { ConsPat(p, rest) }
 
 funPat:
-    | OPEN_PAREN; p1 = pat; COLON; t1 = typ; CLOSE_PAREN;  { ParenPat(AscPat(p1, t1)) }
     | p = funAscElem; { p }
     (* Multi-parameter sugar: fun a, b -> e binds a tuple pattern *)
     | p = funAscElem; COMMA; ps = separated_nonempty_list(COMMA, funAscElem);
       { TuplePat(p :: ps) }
 
 pat:
-    | p1 = pat; COLON; t1 = typ;  { AscPat(p1, t1) }
+    | p1 = pat; COLON; t1 = typ;  { AscPat(p1, t1) } %prec PAT_ASC
+    | p1 = pat; COLON; t1 = typ; CONCAVE_HOLE; q = patOnlyAtom { BinHolePat(AscPat(p1, t1), q) }
     (* | p1 = pat; AS; p2 = pat; { AsPat(p1, p2) } *)
     | p1 = pat; CONS; p2 = pat { ConsPat(p1, p2) } 
     | p1 = pat; CONCAVE_HOLE; p2 = pat { BinHolePat(p1, p2) }
     | p = nonAscriptingPat; { p }
 
+
+(* Right neighbours of a hole after a pattern ascription that the
+   editor molds as patterns, not types (`let x : Int ⧖ 1`): literals,
+   which cannot start a type. Base-type keywords (`Int`, `Bool`) can,
+   so they stay types here; see Test_TextRoundtrip.EditedGrout. *)
+patOnlyAtom:
+    | i = INT { AtomPat (Int i) }
+    | f = FLOAT { AtomPat (Float f) }
+    | s = STRING { AtomPat (String s)}
+    | TRUE {AtomPat (Bool true)}
+    | FALSE {AtomPat (Bool false)}
 
 rul:
     | TURNSTILE; p = pat; EQUAL_ARROW; e = exp; { (p, e) }
@@ -416,10 +439,8 @@ case:
 (* Types legal in a fun-parameter ascription without parentheses: no
    top-level arrow, so the -> after the ascription always closes the fun.
    Arrow-typed ascriptions need parens: fun f : (A -> B) -> ...
-   NB the fun-ascription rules create two benign reduce/reduce conflicts
-   (fun-level AscPat vs pat-level AscPat — identical semantics); menhir's
-   arbitrary resolution picks the fun-level reduction, pinned by the
-   grammar-gap tests in Test_Menhir. *)
+   NB the fun-ascription rules share their start with a generic `pat`;
+   see KNOWN CONFLICT FAMILIES item 1 for how that is resolved. *)
 ascTyp:
     | PROJECTOR_INVOKE; OPEN_PAREN; t = ascTyp; CLOSE_PAREN; { t }
     (* Binder types in ascription position: fun f : poly c -> (c -> c) -> …
