@@ -193,6 +193,7 @@ module Hand = {
 
 let render =
     (
+      ~scope as _: string,
       ~info: info,
       ~exp as _: Exp.t,
       ~value: value,
