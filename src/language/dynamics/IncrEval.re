@@ -109,7 +109,7 @@ let set_outbox_current =
 let add_stream = (stream: t('state), incr: t('state)): t('state) => {
   ...incr,
   entries:
-    Id.Map.merge_skewed(
+    Id.Map.add_all(
       incr.entries, stream.entries, ~combine=(~key as _, _old, new_) =>
       new_
     ),

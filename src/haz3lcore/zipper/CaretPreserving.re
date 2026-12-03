@@ -108,7 +108,7 @@ let collect_predecessor_ids = (z: t): Id.Map.t(unit) => {
   current_preds
   @ ancestor_preds
   |> List.map(~f=id => (id, ()))
-  |> Id.Map.of_alist_reduce(~f=(_, latest) => latest);
+  |> Id.Map.of_list;
 };
 
 /* Find position based on same-segment predecessors. Scans left-to-right,

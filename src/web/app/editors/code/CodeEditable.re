@@ -703,8 +703,7 @@ module View = {
       RefractorView.mk_data(
         ~refractors=
           Id.Map.merge_skewed(
-            zipper.refractors.manuals
-            |> Id.Map.of_alist_reduce(~f=(_, latest) => latest),
+            zipper.refractors.manuals |> Id.Map.of_list,
             zipper.refractors.multis.ephemerals,
             ~combine=(~key as _, _, b) =>
             b
