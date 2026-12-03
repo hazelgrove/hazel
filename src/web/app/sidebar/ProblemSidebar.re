@@ -267,12 +267,97 @@ let nav_btn =
 
 /* ---------- Main view ---------- */
 
+type failed_test_source = {
+  result: EvalResult.Model.t,
+  inject: EvalResult.Update.t => Ui_effect.t(unit),
+};
+
+let failed_test_row =
+    (~globals, source: failed_test_source, test: EvalResult.Model.failed_test) => {
+  let open_run =
+    switch (source.result.test_replay) {
+    | Some(((id, run), replay)) when Id.equal(id, test.id) =>
+      Some((run, replay))
+    | _ => None
+    };
+  let count = List.length(test.runs);
+  let inspect = selection => source.inject(InspectFailedTest(selection));
+  let header =
+    button(
+      ~attrs=[
+        clss(["problem-row"]),
+        Attr.type_("button"),
+        Attr.create(
+          "aria-expanded",
+          string_of_bool(Option.is_some(open_run)),
+        ),
+        Attr.on_click(_ =>
+          switch (open_run, test.runs) {
+          | (None, [(run, _), ..._]) => inspect(Some((test.id, run)))
+          | _ => inspect(None)
+          }
+        ),
+      ],
+      [
+        text(
+          sprintf(
+            "Test %d · %d failed %s",
+            test.number,
+            count,
+            count == 1 ? "run" : "runs",
+          ),
+        ),
+      ],
+    );
+  div([
+    header,
+    ...switch (open_run) {
+       | None => []
+       | Some((run, replay)) =>
+         let runs =
+           count < 2
+             ? []
+             : List.map(
+                 ~f=
+                   ((number, _)) =>
+                     button(
+                       ~attrs=[
+                         Attr.type_("button"),
+                         Attr.create(
+                           "aria-pressed",
+                           string_of_bool(run == number),
+                         ),
+                         Attr.on_click(_ =>
+                           inspect(Some((test.id, number)))
+                         ),
+                       ],
+                       [text(sprintf("Run %d", number))],
+                     ),
+                 test.runs,
+               );
+         [
+           div(
+             ~attrs=[clss(["test-replay"])],
+             [TestView.go_to_test(jump_to(~globals, test.id)), ...runs]
+             @ TestView.replay_controls(
+                 ~globals,
+                 ~on_step=
+                   index => source.inject(SelectTestReplayStep(index)),
+                 replay,
+               ),
+           ),
+         ];
+       },
+  ]);
+};
+
 let view =
     (
       ~globals: Globals.t,
       ~cursor: Cursor.cursor(Editors.Update.t),
       ~collection: Haz3lcore.ProblemCollection.problem_collection,
       ~failed_tests: list(EvalResult.Model.failed_test),
+      ~failed_test_source: option(failed_test_source),
     )
     : Node.t => {
   let cursor_id =
@@ -448,47 +533,22 @@ let view =
       )
     };
   let failed_test_section =
-    List.is_empty(failed_tests)
-      ? []
-      : [
+    switch (failed_test_source, failed_tests) {
+    | (None, _)
+    | (_, []) => []
+    | (Some(source), tests) => [
         div(
           ~attrs=[clss(["problem-section"])],
           [
             div(
               ~attrs=[clss(["problem-section-header"])],
-              [
-                text(
-                  sprintf("Failed tests (%d)", List.length(failed_tests)),
-                ),
-              ],
+              [text(sprintf("Failed tests (%d)", List.length(tests)))],
             ),
-            ...List.map(
-                 ~f=
-                   (test: EvalResult.Model.failed_test) => {
-                     let count = List.length(test.runs);
-                     button(
-                       ~attrs=[
-                         clss(["problem-row"]),
-                         Attr.type_("button"),
-                         Attr.on_click(jump_to(~globals, test.id)),
-                       ],
-                       [
-                         text(
-                           sprintf(
-                             "Test %d · %d failed %s",
-                             test.number,
-                             count,
-                             count == 1 ? "run" : "runs",
-                           ),
-                         ),
-                       ],
-                     );
-                   },
-                 failed_tests,
-               ),
+            ...List.map(~f=failed_test_row(~globals, source), tests),
           ],
         ),
-      ];
+      ]
+    };
   div(
     ~attrs=[clss(["problems-panel"])],
     if (!has_any_problems && List.is_empty(failed_tests)) {

@@ -341,7 +341,7 @@ let view =
       ~editor: CodeWithStatics.Model.t,
       ~problem_editors:
          list((option(string), list(CodeWithStatics.Model.t))),
-      ~failed_tests: list(EvalResult.Model.failed_test),
+      ~failed_test_source: option(ProblemSidebar.failed_test_source),
       ~signal,
       ~tutorial_reference: option(TutorialReferencePanel.context),
     ) => {
@@ -368,6 +368,10 @@ let view =
       ),
     );
   let counts = problem_collection.counts;
+  let failed_tests =
+    Option.value_map(failed_test_source, ~default=[], ~f=source =>
+      EvalResult.Model.failed_tests(source.result)
+    );
   /* See Page.calculate: use the live selection so Prelude/Setup focus
      doesn't show up as "in a derivation" via the stale model.pos. */
   let derivation_info =
@@ -418,6 +422,7 @@ let view =
                 ~cursor,
                 ~collection=problem_collection,
                 ~failed_tests,
+                ~failed_test_source,
               )
             | TaskReference =>
               switch (tutorial_reference) {

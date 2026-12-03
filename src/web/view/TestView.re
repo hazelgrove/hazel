@@ -6,6 +6,12 @@ type replay = {
   step_index: int,
 };
 
+[@deriving (show({with_path: false}), sexp, yojson)]
+type replay_key = (Id.t, int);
+
+let equal_replay_key = ((test, run), (other_test, other_run)) =>
+  Id.equal(test, other_test) && run == other_run;
+
 open Virtual_dom.Vdom;
 open Node;
 open Util.WebUtil;
@@ -67,14 +73,57 @@ let test_summary = (~inject_jump, ~test_results: option(TestResults.t)) => {
   );
 };
 
+let replay_controls = (~globals: Globals.t, ~on_step, replay: option(replay)) =>
+  switch (replay) {
+  | None => [text("A replay is unavailable for this test run.")]
+  | Some({steps, step_index}) =>
+    let last_index = Array.length(steps) - 1;
+    let step_button = (label, target, disabled) =>
+      button(
+        ~attrs=[
+          Attr.type_("button"),
+          Attr.on_click(_ => on_step(target)),
+          disabled ? Attr.disabled : Attr.empty,
+        ],
+        [text(label)],
+      );
+    [
+      div([
+        step_button("Step back", step_index - 1, step_index == 0),
+        step_button("Step forward", step_index + 1, step_index == last_index),
+      ]),
+      div(
+        ~attrs=[Attr.create("aria-live", "polite")],
+        [
+          text(sprintf("Step %d of %d", step_index + 1, last_index + 1)),
+          steps[step_index]
+          |> Haz3lcore.ExpToSegment.(
+               exp_to_segment(
+                 ~settings=
+                   Settings.of_core(~inline=false, globals.settings.core),
+               )
+             )
+          |> Haz3lcore.PrettySegment.prettify
+          |> CodeViewable.view_segment(~globals),
+        ],
+      ),
+    ];
+  };
+
+let go_to_test = on_click =>
+  button(
+    ~attrs=[Attr.type_("button"), Attr.on_click(on_click)],
+    [text("Go to test")],
+  );
+
 let replay_view =
     (
       ~globals: Globals.t,
       ~on_select,
       ~on_step,
       ~on_jump,
-      ~selection: option((int, option(replay))),
-      runs: list((Id.t, string)),
+      ~selection: option((replay_key, option(replay))),
+      runs: list((replay_key, string)),
     ) =>
   switch (runs) {
   | [] => []
@@ -90,18 +139,25 @@ let replay_view =
       select(
         ~attrs=[
           Attr.create("aria-label", "Inspect a failed test"),
-          Attr.on_change((_, value) => on_select(int_of_string_opt(value))),
+          Attr.on_change((_, value) =>
+            on_select(
+              int_of_string_opt(value)
+              |> Option.bind(~f=List.nth(runs, _))
+              |> Option.map(~f=fst),
+            )
+          ),
         ],
         [
           option_view("", "Inspect a failed test", Option.is_none(selection)),
           ...List.mapi(
                ~f=
-                 (index, (_, label)) =>
+                 (index, (key, label)) =>
                    option_view(
                      string_of_int(index),
                      label,
                      Option.exists(
-                       ~f=((selected, _)) => selected == index,
+                       ~f=
+                         ((selected, _)) => equal_replay_key(selected, key),
                        selection,
                      ),
                    ),
@@ -111,58 +167,13 @@ let replay_view =
       );
     let jump_button =
       OptUtil.Syntax.(
-        let* (index, _) = selection;
-        let+ (test_id, _) = List.nth(runs, index);
-        button(
-          ~attrs=[
-            Attr.type_("button"),
-            Attr.on_click(_ => on_jump(test_id)),
-          ],
-          [text("Go to test")],
-        )
+        let+ ((test_id, _), _) = selection;
+        go_to_test(_ => on_jump(test_id))
       );
     let result =
       switch (selection) {
       | None => []
-      | Some((_, None)) => [
-          text("A replay is unavailable for this test run."),
-        ]
-      | Some((_, Some({steps, step_index}))) =>
-        let last_index = Array.length(steps) - 1;
-        let step_button = (label, target, disabled) =>
-          button(
-            ~attrs=[
-              Attr.type_("button"),
-              Attr.on_click(_ => on_step(target)),
-              disabled ? Attr.disabled : Attr.empty,
-            ],
-            [text(label)],
-          );
-        [
-          div([
-            step_button("Step back", step_index - 1, step_index == 0),
-            step_button(
-              "Step forward",
-              step_index + 1,
-              step_index == last_index,
-            ),
-          ]),
-          div(
-            ~attrs=[Attr.create("aria-live", "polite")],
-            [
-              text(sprintf("Step %d of %d", step_index + 1, last_index + 1)),
-              steps[step_index]
-              |> Haz3lcore.ExpToSegment.(
-                   exp_to_segment(
-                     ~settings=
-                       Settings.of_core(~inline=false, globals.settings.core),
-                   )
-                 )
-              |> Haz3lcore.PrettySegment.prettify
-              |> CodeViewable.view_segment(~globals),
-            ],
-          ),
-        ];
+      | Some((_, replay)) => replay_controls(~globals, ~on_step, replay)
       };
     [
       div(
