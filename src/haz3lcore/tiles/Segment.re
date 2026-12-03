@@ -1310,6 +1310,18 @@ let rec find_ctx = (seg: t, id: Id.t): option((t, int, Piece.t)) => {
   go(0, seg);
 };
 
+/* pointer-elementwise equality: caret moves rebuild the top-level list
+   but reuse its pieces, so this cheaply tells moved from edited */
+let ptr_eq = (a: t, b: t): bool => {
+  let rec go = (xs, ys) =>
+    switch (xs, ys) {
+    | ([], []) => true
+    | ([x, ...xs], [y, ...ys]) => x === y && go(xs, ys)
+    | _ => false
+    };
+  a === b || go(a, b);
+};
+
 /* Apply a segment-level transform top-down, recursing into the tile
    children of the transformed result */
 let rec map_deep = (f: t => t, seg: t): t =>
@@ -1431,6 +1443,58 @@ module IDs = {
 };
 
 let to_string = Base.segment_to_string;
+
+/* only with its `in`: an unfinished `let x =` runs on into what follows */
+let is_in_tile = (p: Piece.t): bool =>
+  switch (p) {
+  | Tile(t) =>
+    Tile.ends_with_in(t)
+    && List.mem(List.length(Tile.label(t)) - 1, t.shards)
+  | _ => false
+  };
+/* top-level item slices: each ends with an `…in` tile or top-level `;`
+   (the rest is the tail). Per-item completion's unit, and ItemPersist's,
+   whose store keys are persisted; MakeTerm cuts by ItemSpans */
+let top_items = (seg: t): list(t) => {
+  let arr = Array.of_list(seg);
+  let len = Array.length(arr);
+  let slice = (a, b) => Array.to_list(Array.sub(arr, a, b - a));
+  let rec walk = (i, start, acc) =>
+    if (i >= len) {
+      start < len ? List.rev([slice(start, len), ...acc]) : List.rev(acc);
+    } else if (is_in_tile(arr[i]) || Piece.is_semi(arr[i])) {
+      walk(i + 1, i + 1, [slice(start, i + 1), ...acc]);
+    } else {
+      walk(i + 1, start, acc);
+    };
+  walk(0, 0, []);
+};
+
+/* restore piece identity after a whole-segment rebuild: a rebuilt piece
+   equal to [old]'s same-id piece becomes that old object. remold/regrout
+   re-mint every piece, which would make pointer-keyed incremental layers
+   O(program). also returns the unrestored (new or changed) ids: the
+   dirty set for sparse regrout */
+let restore_identity_dirty = (old: t, neu: t): (t, Id.Set.t) =>
+  if (old === neu) {
+    (neu, Id.Set.empty);
+  } else {
+    let tbl = Hashtbl.create(List.length(old) + 1);
+    List.iter(p => Hashtbl.replace(tbl, Piece.id(p), p), old);
+    let dirty = ref(Id.Set.empty);
+    let restored =
+      List.map(
+        p =>
+          switch (Hashtbl.find_opt(tbl, Piece.id(p))) {
+          | Some(o) when o === p || compare(o, p) == 0 => o
+          | _ =>
+            dirty := Id.Set.add(Piece.id(p), dirty^);
+            p;
+          },
+        neu,
+      );
+    (restored, dirty^);
+  };
 
 /* Secondary collection for outer secondary model.
    Collects (before, after) secondary runs for each term based on skeleton structure. */
@@ -1671,7 +1735,3 @@ module SecondaryCollection = {
     };
   };
 };
-
-/* Sharing check used by scoped structural cleanup. */
-let ptr_eq = (a: t, b: t): bool =>
-  a === b || List.length(a) == List.length(b) && List.for_all2((===), a, b);

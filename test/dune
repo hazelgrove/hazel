@@ -9,6 +9,9 @@
 
 (rule
  (alias runtest)
+ (deps
+  (glob_files programs/*.hz)
+  (glob_files %{project_root}/hazel-programs/mega/*.hz))
  (action
   (setenv
    IDB_STUB
@@ -20,6 +23,9 @@
 
 (rule
  (alias test-quick)
+ (deps
+  (glob_files programs/*.hz)
+  (glob_files %{project_root}/hazel-programs/mega/*.hz))
  (action
   (setenv
    IDB_STUB

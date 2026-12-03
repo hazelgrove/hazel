@@ -291,7 +291,7 @@ module View = {
         segment,
       );
     /* shared by the error and warning arms */
-    let completion = Arms.lazy_completion(z);
+    let completion = Arms.lazy_completion(~root=model.editor.root, z);
     let error_decos =
       Arms.Errors.of_ids(
         ~refine_sort,

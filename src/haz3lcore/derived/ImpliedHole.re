@@ -5,7 +5,8 @@ open OptUtil.Syntax;
    its owner/child slot in the completion that was actually typechecked;
    neither mint new IDs nor typecheck a speculative program here. */
 let at_caret =
-    (~statics: CachedStatics.t, z: Zipper.t): option(Language.Info.t) =>
+    (~root: Sort.t, ~statics: CachedStatics.t, z: Zipper.t)
+    : option(Language.Info.t) =>
   if (z.caret != Outer || !Selection.is_empty(z.selection)) {
     None;
   } else {
@@ -15,7 +16,7 @@ let at_caret =
     if (source != snapshot.source) {
       None; /* Includes annotation/context edits during the statics debounce. */
     } else {
-      let* chip = CompletionQuery.chip_at_caret(~seg=source, z);
+      let* chip = CompletionQuery.chip_at_caret(~root, ~seg=source, z);
       switch (chip.delimiters) {
       | [
           {
