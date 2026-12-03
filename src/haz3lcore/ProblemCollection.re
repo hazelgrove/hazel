@@ -98,11 +98,12 @@ let make_problem_context =
     List.fold_right(
       ~f=
         (id, (syn, stat)) =>
-          /* A problem in syntax a projector folds away is listed at the
-             projector, where the editor can go to it. */
+          /* Each problem keeps its own id: several can be folded into one
+             projector. Whether it is in this editor is judged where it is
+             shown, as syntax a projector folds away has no piece here. */
           switch (Statics.Map.lookup(id, info_map), resolve_nearest(id)) {
-          | (Some(ci), Some(id))
-              when Info.is_error(ci) && id_in_this_editor(id) =>
+          | (Some(ci), Some(shown))
+              when Info.is_error(ci) && id_in_this_editor(shown) =>
             if (Info.is_syntax_error(ci)) {
               ([(id, ci), ...syn], stat);
             } else {
@@ -120,8 +121,8 @@ let make_problem_context =
         ~f=
           id =>
             switch (Statics.Map.lookup(id, info_map), resolve_nearest(id)) {
-            | (Some(ci), Some(id))
-                when Info.is_warning(ci) && id_in_this_editor(id) =>
+            | (Some(ci), Some(shown))
+                when Info.is_warning(ci) && id_in_this_editor(shown) =>
               Some((id, ci))
             | _ => None
             },

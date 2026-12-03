@@ -285,8 +285,8 @@ let nearest_measured_id_inside_fold = () => {
   );
 };
 
-/* A static error in syntax a fold projector hides is listed at the
-   projector, which has a position the editor can go to. */
+/* A static error in syntax a fold projector hides is listed under its own
+   id, and resolves to a position the editor can go to: the projector. */
 let static_error_inside_fold = () => {
   let (ctx, problems) = from_string_exn({|let a = ^^fold(1 + "s") in a|});
   let statics =
@@ -297,12 +297,16 @@ let static_error_inside_fold = () => {
   check(int, "one static problem", 1, List.length(statics));
   check(
     bool,
-    "listed at a term with a position",
+    "resolves to a term with a position",
     true,
     List.for_all(
       ~f=
         (p: ProblemCollection.problem) =>
-          Haz3lcore.Measured.find_opt_by_id(p.id, ctx.measured) != None,
+          switch (ctx.nearest_measured_id(p.id)) {
+          | Some(id) =>
+            Haz3lcore.Measured.find_opt_by_id(id, ctx.measured) != None
+          | None => false
+          },
       statics,
     ),
   );
@@ -417,6 +421,37 @@ let make_empty_inputs = () => {
   let coll = ProblemCollection.make(~display_warnings=true, []);
   check(int, "no groups", 0, List.length(coll.groups));
   check(int, "all aggregated counts zero", 0, total_count(coll.counts));
+};
+
+/* Every static error is listed once, however many share one fold. */
+let make_counts_each_error_in_a_fold = () => {
+  let src =
+    source_from_string(
+      {|let a = ^^fold((1 + "s", 2 + "t")) in a + ^^fold(true)|},
+    );
+  let coll =
+    ProblemCollection.make(
+      ~display_warnings=false,
+      [
+        {
+          label: None,
+          sources: [src],
+        },
+      ],
+    );
+  check(
+    int,
+    "static problems",
+    List.length(src.statics.error_ids),
+    Option.value(
+      List.Assoc.find(
+        coll.counts,
+        ProblemCollection.Static,
+        ~equal=Poly.equal,
+      ),
+      ~default=0,
+    ),
+  );
 };
 
 let make_single_source_single_group = () => {
@@ -666,6 +701,11 @@ let nearest_measured_id_cases = [
 
 let make_cases = [
   test_case("make: empty inputs", `Quick, make_empty_inputs),
+  test_case(
+    "make: counts each error inside one fold",
+    `Quick,
+    make_counts_each_error_in_a_fold,
+  ),
   test_case(
     "make: single source produces single_source group",
     `Quick,
