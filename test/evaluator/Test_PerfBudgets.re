@@ -182,8 +182,8 @@ let go : Int -> Int =
 in
 go(%d)|},
     String.concat(
-      ", ",
-      List.init(n, i => Printf.sprintf("(a=%d, b=%d)", i, i * 2)),
+      ~sep=", ",
+      List.init(n, ~f=i => Printf.sprintf("(a=%d, b=%d)", i, i * 2)),
     ),
     passes,
   );
