@@ -128,10 +128,10 @@ module DirectEncoding: ENCODING = {
   open Js_of_ocaml;
   type request = ClientMessage.t;
   type response = ServerMessage.t;
-  let encode_request = Fun.id;
-  let decode_request = Fun.id;
-  let encode_response = Fun.id;
-  let decode_response = Fun.id;
+  let encode_request = Fn.id;
+  let decode_request = Fn.id;
+  let encode_response = Fn.id;
+  let decode_response = Fn.id;
   /* No serialized form, so estimate the in-memory footprint by an iterative
    * walk with a visited set (a relative measure, not exact bytes). */
   let size_fn =
@@ -229,8 +229,8 @@ let error_response = exn =>
     print_endline("EvaluatorError:" ++ Language.EvaluatorError.show(reason));
     Error(Language.ProgramResult.EvaulatorError(reason));
   | exn =>
-    print_endline("EXN:" ++ Printexc.to_string(exn));
-    Error(Language.ProgramResult.UnknownException(Printexc.to_string(exn)));
+    print_endline("EXN:" ++ Exn.to_string(exn));
+    Error(Language.ProgramResult.UnknownException(Exn.to_string(exn)));
   };
 
 let evaluate_sync =
@@ -257,13 +257,14 @@ let evaluate_sync =
    The key's next request evaluates against it; responses leave it out. */
 module Held = {
   let max_keys = 32;
-  let table: Hashtbl.t((string, key), Language.EvaluatorState.incr_eval) =
-    Hashtbl.create(8);
+  let table:
+    Stdlib.Hashtbl.t((string, key), Language.EvaluatorState.incr_eval) =
+    Stdlib.Hashtbl.create(8);
 
-  let clear = () => Hashtbl.reset(table);
+  let clear = () => Stdlib.Hashtbl.reset(table);
 
   let find = (~doc: string="", key: key): Language.EvaluatorState.incr_eval =>
-    Hashtbl.find_opt(table, (doc, key))
+    Stdlib.Hashtbl.find_opt(table, (doc, key))
     |> Option.value(~default=Language.IncrEval.empty);
 
   /* Keeps a finished run's cache and returns the response without it. */
@@ -271,11 +272,11 @@ module Held = {
       (~doc: string="", key: key, response: Response.value): Response.value =>
     switch (response) {
     | Ok((result, state)) =>
-      if (Hashtbl.length(table) >= max_keys
-          && !Hashtbl.mem(table, (doc, key))) {
-        Hashtbl.reset(table);
+      if (Stdlib.Hashtbl.length(table) >= max_keys
+          && !Stdlib.Hashtbl.mem(table, (doc, key))) {
+        Stdlib.Hashtbl.reset(table);
       };
-      Hashtbl.replace(table, (doc, key), state.incr_eval);
+      Stdlib.Hashtbl.replace(table, (doc, key), state.incr_eval);
       Ok((
         result,
         {
@@ -284,7 +285,7 @@ module Held = {
         },
       ));
     | Error(_) =>
-      Hashtbl.remove(table, (doc, key));
+      Stdlib.Hashtbl.remove(table, (doc, key));
       response;
     };
 };
@@ -394,9 +395,10 @@ let predict_reuse_for_request =
 let take_planned_reuse =
     (expr: Language.Exp.t)
     : option(Language.IncrEval.t(Language.EvaluatorState.t)) => {
-  let found = List.find_opt(((e, _)) => e === expr, planned_reuse^);
-  planned_reuse := List.filter(((e, _)) => e !== expr, planned_reuse^);
-  Option.map(snd, found);
+  let found = List.find(planned_reuse^, ~f=((e, _)) => phys_equal(e, expr));
+  planned_reuse :=
+    List.filter(planned_reuse^, ~f=((e, _)) => !phys_equal(e, expr));
+  Option.map(found, ~f=snd);
 };
 
 /* Evaluator time accumulated for the request in flight, reported back in the
@@ -454,7 +456,7 @@ let post_batch_result = (model, request_id, completed) =>
         eval_time: eval_total^,
       }),
     );
-    switch (Option.bind(CoverageHook.snapshot, snapshot => snapshot())) {
+    switch (Option.bind(CoverageHook.snapshot, ~f=snapshot => snapshot())) {
     | Some(coverage) => post_message(ServerMessage.Coverage(coverage))
     | None => ()
     };
@@ -496,10 +498,11 @@ let post_reuse_plan = (model, request: Request.t) =>
         request_id: request.request_id,
         initial:
           List.map(
-            ((key, req_value) as item) => {
-              let Request.{doc, _} = req_value;
-              predict_reuse_for_request(~prev=Held.find(~doc, key), item);
-            },
+            ~f=
+              ((key, req_value) as item) => {
+                let Request.{doc, _} = req_value;
+                predict_reuse_for_request(~prev=Held.find(~doc, key), item);
+              },
             request.batch,
           ),
       }),
