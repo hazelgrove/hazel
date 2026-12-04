@@ -116,8 +116,10 @@ let read_item = (item: t): reading =>
   switch (item.term) {
   | SigLet(p) => read_pat(p)
   | SigModule(mp) => read_mpat(mp)
-  | SigType({term: Var(name), _}, ty) => Member(TypeManifest(name, ty))
-  | SigTypeAbstract({term: Var(name), _}) => Member(TypeAbstract(name))
+  | SigType({term: Var(name), _}, ty) =>
+    Member(TypeManifest(TyVar.written(name), ty))
+  | SigTypeAbstract({term: Var(name), _}) =>
+    Member(TypeAbstract(TyVar.written(name)))
   | SigType(_, _)
   | SigTypeAbstract(_)
   | Invalid(_)

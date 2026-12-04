@@ -66,6 +66,38 @@ let tests = (
   "ExpToSegment",
   [
     test_case(
+      "A constructor pattern's tuple argument is in its parentheses",
+      `Quick,
+      () =>
+      switch (Parser.to_term("fun R(w, h) -> w", ~root=Exp)) {
+      | Some(e) =>
+        check(
+          string,
+          "pattern",
+          "fun R(w, h) -> w",
+          print_seg(exp_to_segment(e)),
+        )
+      | None => Alcotest.fail("Failed to parse")
+      }
+    ),
+    test_case(
+      "A variant's tuple payload is in its application's parentheses",
+      `Quick,
+      () =>
+      switch (Parser.to_term("1 : (+ R(Float, Float))", ~root=Exp)) {
+      | Some({term: Asc(_, {term: Parens(t), _}), _}) =>
+        check(
+          string,
+          "type",
+          "+ R(Float, Float)",
+          print_seg(
+            TypToSegment.typ_to_segment(~settings=exp_to_segment_settings, t),
+          ),
+        )
+      | _ => Alcotest.fail("Failed to parse the ascription")
+      }
+    ),
+    test_case(
       "Literals",
       `Quick,
       () => {
@@ -542,6 +574,28 @@ let tests = (
         ),
       )
     }),
+    test_case(
+      "A projected module or signature literal hugs its dot", `Quick, () =>
+      List.iter(
+        ~f=
+          ((source, expected)) =>
+            switch (Parser.to_term(source, ~root=Exp)) {
+            | Some(term) =>
+              check(
+                string,
+                source,
+                expected,
+                print_seg(exp_to_segment(term)),
+              )
+            | None => Alcotest.fail("Failed to parse " ++ source)
+            },
+        [
+          ("{ let x = 1 }.x", "{ let x = 1 }.x"),
+          ("{}.x", "{}.x"),
+          ("1 : { type T = Int }.T", "1:{ type T = Int }.T"),
+        ],
+      )
+    ),
     test_case("ProdProjection - basic product type", `Quick, () => {
       type_equivalent_to_make_term("(a=Int, b=String).a")
     }),
@@ -1925,8 +1979,23 @@ let renamed_binder_tests = (
           switch (Exp.unwrap(written)) {
           | (TypFun(tp, body, name), rewrap) =>
             TypFun(
-              TPat.rename("y#1", tp),
-              Exp.rename_tvar("y", "y#1", body),
+              TPat.rename(TyVar_Util.renamed("y", 1), tp),
+              Exp.map_term(
+                ~f_typ=
+                  (_, ty) =>
+                    Typ.resolve_vars(
+                      Ctx.extend_tvar(
+                        Ctx.empty,
+                        {
+                          name: TyVar_Util.renamed("y", 1),
+                          id: TPat.rep_id(tp),
+                          kind: Abstract,
+                        },
+                      ),
+                      ty,
+                    ),
+                body,
+              ),
               name,
             )
             |> rewrap
