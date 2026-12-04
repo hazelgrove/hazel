@@ -71,7 +71,9 @@ module Ctr = {
   // Names here should not be anotherwise valid sum type constructor names.
   let of_int = n => mk(Bigint.to_string(n), 0);
   let of_sint = n => mk(string_of_int(n), 0);
-  let of_float = x => mk(string_of_float(x), 0);
+  /* Distinct for the floats `==` tells apart (`Equality.atom`): 17
+     significant digits keep every float, and `-0.0` prints as `-0`. */
+  let of_float = x => mk(Printf.sprintf("%.17g", x), 0);
   let of_string = s => mk("\"" ++ s, 0); // don't need closing quote, just need to distinguish from others
   let tuple_ctr = n => mk("tuple", n);
   let nil_ctr = mk("nil", 0);
@@ -213,7 +215,7 @@ module Seen = {
   type t = {
     seen_ints: IntSet.t,
     seen_sints: SIntSet.t,
-    seen_floats: FloatSet.t,
+    seen_floats: Ctr.Set.t,
     seen_strings: StringSet.t,
     seen_ctrs: Ctr.Set.t,
     seen_all_ctrs: bool,
@@ -225,7 +227,7 @@ module Seen = {
   let init: t = {
     seen_ints: IntSet.empty,
     seen_sints: SIntSet.empty,
-    seen_floats: FloatSet.empty,
+    seen_floats: Ctr.Set.empty,
     seen_strings: StringSet.empty,
     seen_ctrs: Ctr.Set.empty,
     seen_all_ctrs: false,
@@ -550,7 +552,7 @@ module UnseenPatternList: UnseenPatternList = {
       cons_ctr(first_unused_sint(0), col_type, unseen_pattern);
     | Atom(Float) =>
       let rec first_unused_float = n => {
-        FloatSet.mem(n, seen_in_col.seen_floats)
+        Ctr.Set.mem(Ctr.of_float(n), seen_in_col.seen_floats)
           ? first_unused_float(n +. 1.) : Ctr.of_float(n);
       };
 
@@ -711,16 +713,18 @@ module Submatrices = {
               seen.first_col_redundant_rows,
             ),
         }
-      | [Float(x), ..._] => {
+      | [Float(x), ..._] =>
+        let ctr = Ctr.of_float(x);
+        {
           ...seen,
-          seen_floats: seen.seen_floats |> FloatSet.add(x),
+          seen_floats: Ctr.Set.add(ctr, seen.seen_floats),
           first_col_redundant_rows:
             add_redundant_row_if(
-              FloatSet.mem(x, seen.seen_floats) || seen.seen_truth,
+              Ctr.Set.mem(ctr, seen.seen_floats) || seen.seen_truth,
               row.idx,
               seen.first_col_redundant_rows,
             ),
-        }
+        };
       | [String(s), ..._] => {
           ...seen,
           seen_strings: seen.seen_strings |> StringSet.add(s),
@@ -938,12 +942,7 @@ module Submatrices = {
                    SIntSet.to_list(seen_sints),
                  ),
                )
-            |> update_ctrs_with_truth(
-                 ctr_set_of_list(
-                   elt => {Ctr.of_float(elt)},
-                   FloatSet.to_list(seen_floats),
-                 ),
-               )
+            |> update_ctrs_with_truth(seen_floats)
             |> update_ctrs_with_truth(
                  ctr_set_of_list(
                    elt => {Ctr.of_string(elt)},
