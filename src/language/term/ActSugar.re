@@ -5,7 +5,8 @@
      a[i]               get(cell(a, i))
      a[i] := v          set(cell(a, i), v)
      c := v             set(c, v)
-     m; e               bind(m, fun _ -> e), where m is an action by its form (is_action); otherwise m; e is Seq
+     m; e               bind(m, fun _ -> e), where m is an action by its form (is_action); otherwise m; e is Seq,
+                        which Statics elaborates as the bind when m is an action by its type, Act(T)
 
    MakeTerm builds these from the syntax's tiles (families LetBind, Index, Assign and CellJoin), the menhir parser the
    same from text (Parser.mly), and ExpToSegment prints them back as the syntax (view). The builtins are named by

@@ -45,6 +45,22 @@ let desugars = (name: string, sugar: string, plain: string) =>
     )
   );
 
+/* (Cyrus's review of #2873, bug 1; Matthew: "Yes, by type") m; e is a bind
+   when m is an action by its type, whatever its form */
+let seq_by_type = [
+  desugars(
+    "an action in an if, before ;",
+    "let a = floats32(1) in run_act((if true then a[0] := 1. else pure(())); a[0])",
+    "1.",
+  ),
+  desugars(
+    "an action from a helper, before ;",
+    "let a = floats32(1) in let w = fun v -> a[0] := v in run_act(w(1.); a[0])",
+    "1.",
+  ),
+  desugars("a value before ; is still a sequence", "(1; 2)", "2"),
+];
+
 let arrays = [
   evaluates_to(
     "an array written, then read",
@@ -206,5 +222,5 @@ let scoped = [
 
 let tests = (
   "Evaluator: arrays, cells, objects and actions",
-  arrays @ syntax @ objects @ scoped,
+  arrays @ syntax @ objects @ scoped @ seq_by_type,
 );
