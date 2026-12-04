@@ -793,6 +793,35 @@ let test_module_shadowing_tvar_terminates =
     )
   );
 
+/* A module's exported type items are built from the items as written, not
+   resolved where they are written (known gap, #2732; modules-ii part 1
+   fixes it). The [S] in [T] names the second, renamed [S], but the export
+   reads it as the first, so [N.T] is Int while [N.x] is Bool: a false
+   error. */
+let test_module_type_item_names_renamed_alias =
+  skip_known_bug(
+    ~fixed_errors=0,
+    "A module's type item names the renamed alias in scope where it is written",
+    {|type S = Int in
+type S = Bool in
+module N = { type T = S; let x : T = true } in
+let y : N.T = N.x in
+y|},
+  );
+
+/* The same gap: [N] is unbound where [U] is written, so [M.U] is unknown,
+   but the export keeps the name and the later [type N] captures it. The
+   one error should be the unbound name. */
+let test_module_type_item_unbound_name_not_captured =
+  skip_known_bug(
+    ~fixed_errors=1,
+    "An unbound name in a module's type item is not captured by a later alias",
+    {|module M = { type U = N } in
+type N = Int in
+let x : M.U = true in
+x|},
+  );
+
 let tests = (
   "Statics.Modules",
   [
@@ -898,5 +927,7 @@ let tests = (
     test_sig_parenthesized_ascription,
     test_alias_loop_through_module_name,
     test_module_shadowing_tvar_terminates,
+    test_module_type_item_names_renamed_alias,
+    test_module_type_item_unbound_name_not_captured,
   ],
 );
