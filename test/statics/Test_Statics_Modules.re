@@ -121,7 +121,7 @@ let test_member_not_found_on_label =
 
 let test_member_label_is_the_member =
   Alcotest.test_case(
-    "The label of `m.x` is a label at the member's type, under a module projection",
+    "The label of `m.x` is a module member at the member's type, under a module projection",
     `Quick,
     () => {
       let src = {|let m = { let x = 1 } in m.x|};
@@ -129,7 +129,7 @@ let test_member_label_is_the_member =
         exp_infos_at(src, is_label("x"))
         |> List.for_all(~f=(info: Language.Info.exp) =>
              switch (info.cls, Language.Typ.term_of(info.ty)) {
-             | (Exp(Label), Atom(Int)) => true
+             | (Exp(ModuleMember), Atom(Int)) => true
              | _ => false
              }
            );
@@ -2078,7 +2078,7 @@ let test_alias_cycle_through_path =
     "An alias cycle through a type path is an error, not a hang",
     {|type A = B.x in type B = A in let y : A = 1 in y|},
     fun
-    | Language.Mark.TypWantProduct(_) => true
+    | Language.Mark.TypFreePathRoot("B") => true
     | _ => false,
   );
 
@@ -2189,12 +2189,12 @@ let f = fun (x : M.P.U) -> x in f|};
         Language.Id.Map.bindings(statics(parse_exp(src)))
         |> List.find_map(~f=((_, info)) => message_of_path_to("P", info))
       ) {
-      | Some(Some(Language.Message.TypOk(Type(ty)))) =>
+      | Some(Some(Language.Message.TypOk(ModulePath({signature, _})))) =>
         Alcotest.check(
           testable_typ,
           "M.P is P's signature",
           closed_sig_([type_("U", int())]),
-          ty,
+          signature,
         )
       | _ => Alcotest.fail("M.P is not read as a type")
       };
@@ -3059,6 +3059,210 @@ let f = fun (s : { type A = Bool; let y : A; let w : { type A = Int; let v : A }
     Some(int()),
   );
 
+/* ===== WHAT THE INSPECTOR IS TOLD ABOUT A PATH ===== */
+
+let typ_infos_at =
+    (source, pred: Language.Info.typ => bool): list(Language.Info.typ) =>
+  switch (
+    Language.Id.Map.bindings(statics(parse_exp(source)))
+    |> List.filter_map(~f=((_, info: Language.Info.t)) =>
+         switch (info) {
+         | InfoTyp(t) when pred(t) => Some(t)
+         | _ => None
+         }
+       )
+    |> List.dedup_and_sort(~compare=(a: Language.Info.typ, b) =>
+         Language.Id.compare(
+           Language.Typ.rep_id(a.user_term),
+           Language.Typ.rep_id(b.user_term),
+         )
+       )
+  ) {
+  | [] => Alcotest.fail("No type node matches the predicate in " ++ source)
+  | infos => infos
+  };
+let is_root = (name, info: Language.Info.typ) =>
+  switch (info.user_term.term, info.expects) {
+  | (Var(x), ProductExpected) =>
+    String.equal(Language.TyVar.written(x), name)
+  | _ => false
+  };
+let is_path_to = (label, info: Language.Info.typ) =>
+  switch (info.user_term.term) {
+  | ProdProjection(_, {term: Label(l), _}) => String.equal(l, label)
+  | _ => false
+  };
+let is_path_label = (label, info: Language.Info.typ) =>
+  switch (info.user_term.term, info.expects) {
+  | (Label(l), ModuleMemberExpected(_) | LabelProjectionExpected(_)) =>
+    String.equal(l, label)
+  | _ => false
+  };
+let cls_at = (source, pred) =>
+  typ_infos_at(source, pred)
+  |> List.map(~f=(info: Language.Info.typ) => Language.Cls.show(info.cls));
+let message_at = (source, pred) =>
+  switch (typ_infos_at(source, pred)) {
+  | [info] => info.message
+  | _ => Alcotest.fail("Expected one type node in " ++ source)
+  };
+
+let test_module_path_parts_classes =
+  Alcotest.test_case(
+    "A module path's root, projections and labels have module classes",
+    `Quick,
+    () => {
+      let check = (what, source, pred, expected) =>
+        Alcotest.(check(list(string)))(
+          what,
+          [expected],
+          cls_at(source, pred),
+        );
+      let src = {|module M = { module P = { type T = Int } } in
+let x : M.P.T = 1 in x|};
+      check("root", src, is_root("M"), "Module reference");
+      check("middle", src, is_path_to("P"), "Module projection");
+      check("end", src, is_path_to("T"), "Module projection");
+      check("sub-module label", src, is_path_label("P"), "Module member");
+      check("type member label", src, is_path_label("T"), "Module member");
+      /* A value of unknown type, and an unbound name, may be modules. */
+      check(
+        "unknown root",
+        {|fun m -> let x : m.T = 1 in x|},
+        is_root("m"),
+        "Module reference",
+      );
+      check(
+        "unknown root's projection",
+        {|fun m -> let x : m.T = 1 in x|},
+        is_path_to("T"),
+        "Module projection",
+      );
+      check(
+        "unbound root",
+        {|let x : N.T = 1 in x|},
+        is_root("N"),
+        "Module reference",
+      );
+      /* A tuple alias root stays a type. */
+      let tuple = {|type pt = (x = Int, y = Int) in let a : pt.x = 1 in a|};
+      check("tuple alias root", tuple, is_root("pt"), "Type variable");
+      check("tuple projection", tuple, is_path_to("x"), "Tuple projection");
+      check("tuple label", tuple, is_path_label("x"), "Label");
+    },
+  );
+
+let test_module_path_root_messages =
+  Alcotest.test_case(
+    "A path's root is described as a module, or as the alias it is",
+    `Quick,
+    () => {
+      switch (
+        message_at(
+          {|module M = { type T = Int } in let x : M.T = 1 in x|},
+          is_root("M"),
+        )
+      ) {
+      | Some(TypOk(ModulePath({signature, _}))) =>
+        Alcotest.check(
+          testable_typ,
+          "M's signature",
+          closed_sig_([type_("T", int())]),
+          signature,
+        )
+      | _ => Alcotest.fail("M is not described as a module")
+      };
+      switch (message_at({|fun m -> let x : m.T = 1 in x|}, is_root("m"))) {
+      | Some(TypOk(ModulePath({signature: {term: Unknown(_), _}, _}))) =>
+        ()
+      | _ => Alcotest.fail("m is not described as a possible module")
+      };
+      switch (
+        message_at(
+          {|type pt = (x = Int, y = Int) in let a : pt.x = 1 in a|},
+          is_root("pt"),
+        )
+      ) {
+      | Some(TypOk(TypeAlias(_, {term: Prod(_), _}))) => ()
+      | _ => Alcotest.fail("pt is not described as an alias of a tuple")
+      };
+      switch (
+        message_at(
+          {|type MT = { type T = Int } in let a : MT.T = 1 in a|},
+          is_root("MT"),
+        )
+      ) {
+      | Some(TypOk(TypeAlias(_, {term: Sig(_), _}))) => ()
+      | _ => Alcotest.fail("MT is not described as an alias of a signature")
+      };
+    },
+  );
+
+let test_unbound_path_root =
+  single_mark_test(
+    "An unbound path root is reported once, on the root",
+    {|let x : N.T = 1 in x|},
+    fun
+    | Language.Mark.TypFreePathRoot("N") => true
+    | _ => false,
+  );
+
+let test_missing_sub_module_message =
+  Alcotest.test_case(
+    "A missing sub-module in the middle of a path is described as one",
+    `Quick,
+    () =>
+    switch (
+      message_at(
+        {|module M = {} in let a : M.P.T = 1 in a|},
+        is_path_to("P"),
+      )
+    ) {
+    | Some(
+        TypOk(
+          TypeUnderdetermined(
+            ModuleMemberMissing(SubModule, {name: "P", _}),
+          ),
+        ),
+      ) =>
+      ()
+    | _ => Alcotest.fail("M.P is not described as a missing sub-module")
+    }
+  );
+
+let test_sig_items_carry_their_members =
+  Alcotest.test_case(
+    "A signature item's info carries the member it declares, closed",
+    `Quick,
+    () => {
+      let members =
+        Language.Id.Map.bindings(
+          statics(
+            parse_exp(
+              {|let m : { type T = Int; let x : T } = { type T = Int; let x = 1 } in m|},
+            ),
+          ),
+        )
+        |> List.filter_map(~f=((_, info: Language.Info.t)) =>
+             switch (info) {
+             | InfoSig({member: Some(TypeManifest(name, ty)), _}) =>
+               Some(("type " ++ name, ty))
+             | InfoSig({member: Some(Val(name, ty)), _}) =>
+               Some(("let " ++ name, ty))
+             | _ => None
+             }
+           )
+        |> List.dedup_and_sort(~compare=((a, _), (b, _)) =>
+             String.compare(a, b)
+           );
+      Alcotest.(check(list(pair(string, testable_typ))))(
+        "members",
+        [("let x", int()), ("type T", int())],
+        members,
+      );
+    },
+  );
+
 let tests = (
   "Statics.Modules",
   [
@@ -3120,6 +3324,11 @@ let tests = (
     test_type_member_not_found_mark,
     test_no_type_members_mark,
     test_member_label_is_the_member,
+    test_module_path_parts_classes,
+    test_module_path_root_messages,
+    test_unbound_path_root,
+    test_missing_sub_module_message,
+    test_sig_items_carry_their_members,
     test_tuple_projection_class,
     test_tuple_label_not_found_on_label,
     test_tuple_label_at_element_type,

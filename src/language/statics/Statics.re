@@ -1634,10 +1634,11 @@ and uexp_to_info_map =
          [marks] and [message] of its own; anything else is analyzed as an
          expression and tagged as being in label position. [labels] are
          what could stand here, for completion. */
-      let label_child = (~marks, ~message=?, ~elab_syn_ty, labels, m) =>
+      let label_child = (~cls=?, ~marks, ~message=?, ~elab_syn_ty, labels, m) =>
         switch (e2.term) {
         | Label(_) =>
           add(
+            ~cls?,
             ~user_term=e2,
             ~elab_term=e2,
             ~ancestors=ancestors_inclusive,
@@ -1697,6 +1698,7 @@ and uexp_to_info_map =
            declare x: then x is unknown. */
         let members = Sig.members(ClosedSig.items(items));
         let labels = Sig.value_names(members);
+        let label_child = label_child(~cls=Cls.Exp(ModuleMember));
         let dot = (~marks=?, ~message=?, ~elab_syn_ty, child) =>
           dot(
             ~cls=Cls.Exp(ModuleProjection),
@@ -4220,6 +4222,23 @@ and resolved_utyp_to_info_map =
   open TypExpectation;
   let ids = IdTagged.ids(utyp);
   let (term, rewrap) = Typ.unwrap(utyp);
+  let names_type = name =>
+    switch (Ctx.newest_tvar_or_var(ctx, name)) {
+    | Some(`TVar(_)) => true
+    | Some(`Var(_))
+    | None => false
+    };
+  /* The left of a projection is a module path: one to a module statics
+     knows, or one whose root names no type, so is a module or should be. */
+  let rec root_names_no_type = (t: Typ.t) =>
+    switch (t.term) {
+    | Var(name) => !names_type(name)
+    | ProdProjection(t, _)
+    | Parens(t) => root_names_no_type(t)
+    | _ => false
+    };
+  let module_path = (t: Typ.t) =>
+    Option.is_some(Typ.path_sig(ctx, t)) || root_names_no_type(t);
   /* On the closed type the node denotes, so that a signature literal in a
      path is read closed. */
   let rec status_for_node =
@@ -4261,26 +4280,37 @@ and resolved_utyp_to_info_map =
       switch (whole_path, Typ.path_sig(ctx, pty), l.term) {
       | (Some(items), _, _) =>
         /* A module path (`M.P`) used as the left of a further projection. */
-        ok(Message.Type(Sig(Closed(items)) |> Typ.temp))
+        ok(
+          Message.ModulePath({
+            path: ty,
+            signature: Sig(Closed(items)) |> Typ.temp,
+          }),
+        )
       | (None, Some(items), Label(l)) =>
-        /* `M.T`: a type member of a module path or signature alias. */
+        /* `M.T`: a type member of a module path or signature alias; in
+           the middle of a path (`M.P.T`), a sub-module, which `M.P` is
+           not when it names a type member. */
         let items = ClosedSig.items(items);
+        let (member: TypExpectation.module_member, members) =
+          switch (expects) {
+          | ProductExpected => (
+              SubModule,
+              Typ.sig_module_member_names(ctx, items),
+            )
+          | _ => (TypeMember, Sig.type_names(Sig.members(items)))
+          };
         projected(
           Sig.find_type_def(Sig.members(items), l),
-          Message.ModuleTypeMemberMissing(
-            l,
-            Sig.type_names(Sig.members(items)),
+          Message.ModuleMemberMissing(
+            member,
+            {
+              name: l,
+              members,
+            },
           ),
         );
       | (None, Some(_), _) =>
-        ok(
-          Message.TypeUnderdetermined(
-            Message.ProdProjectionBadArgs({
-              product: None,
-              label: Some(l),
-            }),
-          ),
-        )
+        ok(Message.TypeUnderdetermined(Message.ProdProjectionBadLabel(l)))
       | (None, None, _) =>
         switch (Typ.path_prod(ctx, pty), l.term) {
         | (Some(tys), Label(l)) =>
@@ -4294,21 +4324,14 @@ and resolved_utyp_to_info_map =
               ),
             ),
           )
-        | (tys, _) =>
+        | (Some(_), _) =>
+          ok(Message.TypeUnderdetermined(Message.ProdProjectionBadLabel(l)))
+        | (None, _) =>
+          /* The left names neither a module nor a tuple type: its own node
+             says why, or its type is unknown. */
           ok(
             Message.TypeUnderdetermined(
-              Message.ProdProjectionBadArgs({
-                product:
-                  switch (tys) {
-                  | Some(_) => None
-                  | None => Some(Typ.weak_head_normalize(ctx, ty))
-                  },
-                label:
-                  switch (l.term) {
-                  | Label(_) => None
-                  | _ => Some(l)
-                  },
-              }),
+              Message.ProdProjectionUnknownLeft(pty),
             ),
           )
         }
@@ -4345,45 +4368,56 @@ and resolved_utyp_to_info_map =
         )
       }
     | (ProductExpected, _) =>
-      switch (Typ.path_sig(ctx, ty)) {
-      | Some(items) =>
-        /* A module variable used as the left of a type projection. */
-        ok(Message.Type(Sig(Closed(items)) |> Typ.temp))
-      | None =>
-        /* A root names the newest binding of its name, type or value, as
-           Typ.path_head reads it: a value bound after a type alias of the
-           same name is the root even when the alias could be projected. */
-        let value_root =
-          switch (ty.term) {
-          | Var(name) =>
-            switch (Ctx.newest_tvar_or_var(ctx, name)) {
-            | Some(`Var({typ, _})) => Some((name, typ))
-            | Some(`TVar(_))
-            | None => None
-            }
-          | _ => None
-          };
-        switch (value_root) {
-        | Some((name, typ)) =>
-          /* A value variable: a module root only if its type is a
-             signature, or unknown (it may be a module). */
-          switch (Typ.weak_head_normalize(ctx, typ).term) {
-          | Unknown(_) => ok(Message.Type(typ))
-          | _ =>
-            err(
-              TypWantModule({
-                name: TyVar.written(name),
-                typ,
-              }),
-            )
-          }
-        | None =>
-          switch (Typ.weak_head_normalize(ctx, ty)) {
-          | {term: Prod(_), _} as ty_prod => ok(Message.Type(ty_prod))
-          | ty_n => err(TypWantProduct(ty_n))
-          }
+      /* A root names the newest binding of its name, type or value, as
+         Typ.path_head reads it: a value bound after a type alias of the
+         same name is the root even when the alias could be projected. */
+      let root =
+        switch (ty.term) {
+        | Var(name) => Some((name, Ctx.newest_tvar_or_var(ctx, name)))
+        | _ => None
         };
-      }
+      switch (Typ.path_sig(ctx, ty), root) {
+      | (Some(items), Some((name, Some(`TVar(_))))) =>
+        /* A signature alias used as the left of a type projection. */
+        ok(Message.TypeAlias(name, Sig(Closed(items)) |> Typ.temp))
+      | (Some(items), _) =>
+        /* A module used as the left of a type projection. */
+        ok(
+          Message.ModulePath({
+            path: ty,
+            signature: Sig(Closed(items)) |> Typ.temp,
+          }),
+        )
+      | (None, Some((name, Some(`Var({typ, _}))))) =>
+        /* A value variable: a module root only if its type is a
+           signature, or unknown (it may be a module). */
+        switch (Typ.weak_head_normalize(ctx, typ).term) {
+        | Unknown(_) =>
+          ok(
+            Message.ModulePath({
+              path: ty,
+              signature: typ,
+            }),
+          )
+        | _ =>
+          err(
+            TypWantModule({
+              name: TyVar.written(name),
+              typ,
+            }),
+          )
+        }
+      | (None, Some((name, None))) =>
+        err(TypFreePathRoot(TyVar.written(name)))
+      | (None, Some((_, Some(`TVar(_)))) | None) =>
+        switch (Typ.weak_head_normalize(ctx, ty), root) {
+        | ({term: Prod(_), _} as ty_prod, Some((name, _))) =>
+          ok(Message.TypeAlias(name, ty_prod))
+        | ({term: Prod(_), _} as ty_prod, None) =>
+          ok(Message.Type(ty_prod))
+        | (ty_n, _) => err(TypWantProduct(ty_n))
+        }
+      };
     | (_, Unknown(Hole(EmptyHole))) => ok(Message.Type(ty))
     | (_, Unknown(Hole(MultiHole(_tms)))) => err(TypParseFailure)
     | (VariantExpected(Unique, sum_ty), Var(name))
@@ -4439,14 +4473,22 @@ and resolved_utyp_to_info_map =
   let add = (~expects=expects, ~utyp=utyp, ~ty: Typ.t, ~warnings=[], m) => {
     let st = status_for_node(~expects, ty);
     let cls: Cls.t =
-      switch (expects, Typ.cls_of_term(utyp.term)) {
+      switch (expects, Typ.cls_of_term(utyp.term), ty.term) {
       | (
           TypExpectation.VariantExpected(_) |
           TypExpectation.ConstructorExpected(_),
           Var,
+          _,
         ) =>
         Cls.Typ(Constructor)
-      | (_, cls) => Cls.Typ(cls)
+      /* A path's root that names no type: a module, or a value or name
+         that should be one. */
+      | (ProductExpected, Var, Var(name)) when !names_type(name) =>
+        Cls.Typ(ModuleRef)
+      | (ModuleMemberExpected(_), Label, _) => Cls.Typ(ModuleMember)
+      | (_, ProdProjection, ProdProjection(pty, _)) when module_path(pty) =>
+        Cls.Typ(ModuleProjection)
+      | (_, cls, _) => Cls.Typ(cls)
       };
     let info: Info.typ = {
       cls,
@@ -4537,6 +4579,19 @@ and resolved_utyp_to_info_map =
             },
           )
         };
+      | None when root_names_no_type(t.ty) =>
+        /* A module statics does not know: any member may be named, and
+           the root says what is wrong with it, if anything. */
+        ModuleMemberExpected(
+          switch (expects) {
+          | ProductExpected => SubModule
+          | _ => TypeMember
+          },
+          {
+            listed: [],
+            hole: true,
+          },
+        )
       | None =>
         switch (Typ.path_prod(ctx, t.ty)) {
         | Some(ts) =>
@@ -4681,25 +4736,38 @@ and resolved_utyp_to_info_map =
           List.map(
             ~f=
               (scope: Typ.sig_item_scope) =>
-                (scope.ctx, scope.written, marks(scope.closed)),
+                (
+                  scope.ctx,
+                  scope.written,
+                  marks(scope.closed),
+                  switch (scope.closed) {
+                  | Item(item) => Sig.member_of_item(item)
+                  | Duplicate(_)
+                  | NotAName => None
+                  },
+                ),
             scopes,
           ),
           Sig(Closed(Typ.closed_of_scopes(scopes))) |> rewrap,
         );
       | Closed(items) => (
-          List.map(~f=item => (ctx, item, []), ClosedSig.items(items)),
+          List.map(
+            ~f=item => (ctx, item, [], Sig.member_of_item(item)),
+            ClosedSig.items(items),
+          ),
           Typ.close(ctx, utyp),
         )
       };
     let m =
       List.fold_left(
         ~f=
-          (m, (ctx, item, marks)) => {
+          (m, (ctx, item, marks, member)) => {
             let (_, _, m) =
               sig_to_info_map(
                 ~ctx,
                 ~ancestors=ancestors_inclusive,
                 ~marks,
+                ~member,
                 item,
                 m,
               );
@@ -4900,6 +4968,7 @@ and sig_to_info_map =
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       ~marks: list(Mark.t)=[],
+      ~member: option(Sig.member)=None,
       s_term: Sig.t,
       m: Map.t,
     )
@@ -4917,6 +4986,7 @@ and sig_to_info_map =
         ctx,
         ancestors,
         marks,
+        member,
       }),
       m,
     );
