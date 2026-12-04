@@ -976,6 +976,24 @@ module Transition = (EV: EV_MODE) => {
         kind: BinOp(Bool(Or)),
         is_value: false,
       });
+    /* Implication short-circuits left to right: a false antecedent gives
+       `true` without evaluating the consequent. */
+    | BinOp(Bool(Implies), d1, d2) =>
+      let. _ = otherwise(env, d1 => BinOp(Bool(Implies), d1, d2) |> rewrap)
+      and. d1' =
+        req_final(
+          req(env),
+          d1 => BinOp1(Bool(Implies), d1, d2) |> wrap_ctx,
+          d1,
+        );
+      let.wrap_closure _ = (env, BinOp(Bool(Implies), d1', d2) |> rewrap);
+      let-unbox b1 = (Atom(Bool), d1');
+      Step({
+        expr: b1 ? asc(d2, IdTagged.FreshGrammar.Typ.bool()) : bool(true),
+        side_effects: [],
+        kind: BinOp(Bool(Implies)),
+        is_value: false,
+      });
     | BinOp(op, d1, d2) =>
       let. _ = otherwise(env, (d1, d2) => BinOp(op, d1, d2) |> rewrap)
       and. d1 =

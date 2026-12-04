@@ -1425,6 +1425,7 @@ let decide =
           | Float(NotEquals) => float_not_equal
           | Bool(And) => bool_and
           | Bool(Or) => bool_or
+          | Bool(Implies) => bool_implies
           | String(Concat) => string_concat
           | Poly(Equals) => poly_equal
           | Poly(NotEquals) => poly_not_equal

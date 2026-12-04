@@ -143,6 +143,7 @@ rule token =
     | "..." { TUPLE_EXTENSION }
     | "." { DOT }
     (* Poly ops*)
+    | "==>" { IMPLIES }
     | "==" { DOUBLE_EQUAL }
     | "!=" { NOT_EQUAL }
     (* Int ops*)
