@@ -151,7 +151,7 @@ let view_type =
       |> Option.bind(~f=Int.of_string_opt)
       |> Option.bind(~f=List.nth(binders))
     ) {
-    | Some((_, id)) => globals.inject_global(JumpToTile(id))
+    | Some((_, id)) => globals.inject_global(JumpToTileInActiveEditor(id))
     | None => Effect.Ignore
     };
   /* A name with a tag (see Typ.split_tag) does not parse as a type, so the

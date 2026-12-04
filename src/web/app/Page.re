@@ -152,6 +152,36 @@ module Update = {
         action: Globals.Update.t,
         model: Model.t,
       ) => {
+    let jump_to_tile = id => {
+      let jump =
+        Editors.Selection.jump_to_tile(
+          ~settings=model.globals.settings,
+          id,
+          model.editors,
+        );
+      switch (jump) {
+      | None => model |> Updated.raise_invalid_action
+      | Some((action, selection)) =>
+        let* editors =
+          Editors.Update.update(
+            ~globals,
+            ~schedule_action=a => schedule_action(Editors(a)),
+            ~schedule_global=a => schedule_action(Globals(a)),
+            action,
+            model.editors,
+          );
+        /* The jump moves the model selection to the target cell but not DOM
+           focus (which stays on the clicked sidebar row). Schedule a focus
+           of the now-active cell after render so the editor receives
+           keystrokes and the caret (gated on :focus) shows there. */
+        Haz3lcore.FocusEffect.schedule_cell();
+        {
+          ...model,
+          editors,
+          selection,
+        };
+      };
+    };
     switch (action) {
     /* Measuring the font happens at load, again when web fonts settle (the
        #font-specimen size observer), and on zoom, none of which is the user
@@ -195,18 +225,15 @@ module Update = {
         },
       }
       |> Updated.return(~scroll=Never);
-    /* A tile in the editor holding the selection is selected there. A
-       stepper step is its own editor, with its own statics, so a link from
-       its cursor inspector names a tile in that step. Any other tile is
-       looked for in the current cell's main editor. */
-    | JumpToTile(id) =>
+    | JumpToTile(id) => jump_to_tile(id)
+    | JumpToTileInActiveEditor(id) =>
       let cursor_info =
         Editors.Selection.get_cursor_info(
           ~inject=_ => Ui_effect.Ignore,
           ~selection=model.selection,
           model.editors,
         );
-      let in_active_editor =
+      let move =
         switch (cursor_info.editor) {
         | Some(editor)
             when
@@ -216,7 +243,8 @@ module Update = {
           cursor_info.editor_action(Move(Goal(TileId(id))))
         | _ => None
         };
-      switch (in_active_editor) {
+      switch (move) {
+      | None => jump_to_tile(id)
       | Some(action) =>
         let* editors =
           Editors.Update.update(
@@ -231,35 +259,6 @@ module Update = {
         {
           ...model,
           editors,
-        };
-      | None =>
-        let jump =
-          Editors.Selection.jump_to_tile(
-            ~settings=model.globals.settings,
-            id,
-            model.editors,
-          );
-        switch (jump) {
-        | None => model |> Updated.raise_invalid_action
-        | Some((action, selection)) =>
-          let* editors =
-            Editors.Update.update(
-              ~globals,
-              ~schedule_action=a => schedule_action(Editors(a)),
-              ~schedule_global=a => schedule_action(Globals(a)),
-              action,
-              model.editors,
-            );
-          /* The jump moves the model selection to the target cell but not DOM
-             focus (which stays on the clicked sidebar row). Schedule a focus
-             of the now-active cell after render so the editor receives
-             keystrokes and the caret (gated on :focus) shows there. */
-          Haz3lcore.FocusEffect.schedule_cell();
-          {
-            ...model,
-            editors,
-            selection,
-          };
         };
       };
     | InitImportAll(file) =>
