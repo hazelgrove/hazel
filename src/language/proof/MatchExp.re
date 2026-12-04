@@ -106,20 +106,8 @@ let rec match_exp =
   | (Deferral(_), _) => None
   | (Undefined, Undefined) => Some(ctx)
   | (Undefined, _) => None
-  | (Atom(Bool(b1)), Atom(Bool(b2))) when Bool.equal(b1, b2) => Some(ctx)
-  | (Atom(Bool(_)), _) => None
-  | (Atom(Int(i1)), Atom(Int(i2))) when i1 == i2 => Some(ctx)
-  | (Atom(Int(_)), _) => None
-  | (Atom(Float(f1)), Atom(Float(f2))) when Float.equal(f1, f2) =>
-    Some(ctx)
-  | (Atom(Float(_)), _) => None
-  | (Atom(String(s1)), Atom(String(s2))) when String.equal(s1, s2) =>
-    Some(ctx)
-  | (Atom(String(_)), _) => None
-  | (Atom(SInt(i1)), Atom(SInt(i2))) when i1 == i2 => Some(ctx)
-  | (Atom(SInt(_)), _) => None
-  | (Atom(Nat(i1)), Atom(Nat(i2))) when i1 == i2 => Some(ctx)
-  | (Atom(Nat(_)), _) => None
+  | (Atom(a1), Atom(a2)) when Atom.same(a1, a2) => Some(ctx)
+  | (Atom(_), _) => None
   | (ListLit(xs), ListLit(ys)) when List.length(xs) == List.length(ys) =>
     ListUtil.fold_left_opt(
       (ctx, (x, y)) => match_exp(alphas, ctx, x, y),
@@ -298,20 +286,8 @@ and match_pat = (pat_r: Pat.t, pat: Pat.t): option(alphas) =>
   | (Wild, _) => None
   | (Var(x), Var(y)) => Some([(x, y)])
   | (Var(_), _) => None
-  | (Atom(Int(i1)), Atom(Int(i2))) when i1 == i2 => Some([])
-  | (Atom(Int(_)), _) => None
-  | (Atom(Float(f1)), Atom(Float(f2))) when Float.equal(f1, f2) =>
-    Some([])
-  | (Atom(Float(_)), _) => None
-  | (Atom(Bool(b1)), Atom(Bool(b2))) when Bool.equal(b1, b2) => Some([])
-  | (Atom(Bool(_)), _) => None
-  | (Atom(String(s1)), Atom(String(s2))) when String.equal(s1, s2) =>
-    Some([])
-  | (Atom(String(_)), _) => None
-  | (Atom(SInt(i1)), Atom(SInt(i2))) when i1 == i2 => Some([])
-  | (Atom(SInt(_)), _) => None
-  | (Atom(Nat(i1)), Atom(Nat(i2))) when i1 == i2 => Some([])
-  | (Atom(Nat(_)), _) => None
+  | (Atom(a1), Atom(a2)) when Atom.same(a1, a2) => Some([])
+  | (Atom(_), _) => None
   | (ListLit(xs), ListLit(ys)) when List.length(xs) == List.length(ys) =>
     ListUtil.fold_left_opt(
       (alphas, (x, y)) =>
