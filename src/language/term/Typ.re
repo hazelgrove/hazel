@@ -606,31 +606,32 @@ and resolve_vars_in_sig =
     ];
   };
 
-/* Each occurrence of a type variable in a type, with the occurrence's id. */
-let rec var_ids = (ty: t): list((TyVar.t, Id.t)) =>
+/* Every type variable name in a type: each use, and each binder. */
+let rec var_names = (ty: t): list(TyVar.t) => {
+  let binder = tp => Option.to_list(TPat.tyvar_of_utpat(tp));
   switch (term_of(ty)) {
-  | Var(x) => [(x, rep_id(ty))]
+  | Var(x) => [x]
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
   | ExplicitNonlabel
   | Label(_)
   | ProofOf(_) => []
-  | Rec(_, ty)
-  | Poly(_, ty)
+  | Rec(tp, ty)
+  | Poly(tp, ty) => binder(tp) @ var_names(ty)
   | Parens(ty)
   | Projector(_, ty)
   | List(ty)
   | TupLabel(_, ty)
-  | ProdProjection(ty, _) => var_ids(ty)
+  | ProdProjection(ty, _) => var_names(ty)
   | ProdExtension(t1, t2)
-  | Arrow(t1, t2) => var_ids(t1) @ var_ids(t2)
-  | Sum(sm) => ConstructorMap.free_variables(var_ids, sm)
-  | Prod(tys) => List.concat_map(tys, ~f=var_ids)
+  | Arrow(t1, t2) => var_names(t1) @ var_names(t2)
+  | Sum(sm) => ConstructorMap.free_variables(var_names, sm)
+  | Prod(tys) => List.concat_map(tys, ~f=var_names)
   | Sig(items) =>
     List.concat_map(items, ~f=(item: TermBase.Sig.t) =>
       switch (item.term) {
-      | SigType(_, ty) => var_ids(ty)
+      | SigType(tp, ty) => binder(tp) @ var_names(ty)
       | Invalid(_)
       | EmptyHole
       | MultiHole(_)
@@ -638,193 +639,137 @@ let rec var_ids = (ty: t): list((TyVar.t, Id.t)) =>
       }
     )
   };
-
-/* A type variable a type binds. */
-type binder_scope = {
-  name: TyVar.t,
-  id: Id.t,
-  /* Every type variable name in the binder's scope, bound or free. */
-  scope: list(TyVar.t),
 };
 
-/* The type variables a type binds. A signature's type member is taken to
-   scope over the whole signature. */
-let rec binder_scopes = (ty: t): list(binder_scope) => {
-  let names_in = (inner, ty) =>
-    List.map(var_ids(ty), ~f=fst) @ List.map(inner, ~f=b => b.name);
-  let binder = (tp, scope) =>
-    switch (TPat.tyvar_of_utpat(tp)) {
-    | Some(name) => [
-        {
-          name,
-          id: TPat.rep_id(tp),
-          scope,
-        },
-      ]
-    | None => []
-    };
-  switch (term_of(ty)) {
-  | Rec(tp, body)
-  | Poly(tp, body) =>
-    let inner = binder_scopes(body);
-    binder(tp, names_in(inner, body)) @ inner;
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Var(_)
-  | ExplicitNonlabel
-  | Label(_)
-  | ProofOf(_) => []
-  | Parens(ty)
-  | Projector(_, ty)
-  | List(ty)
-  | TupLabel(_, ty)
-  | ProdProjection(ty, _) => binder_scopes(ty)
-  | ProdExtension(t1, t2)
-  | Arrow(t1, t2) => binder_scopes(t1) @ binder_scopes(t2)
-  | Sum(sm) => ConstructorMap.free_variables(binder_scopes, sm)
-  | Prod(tys) => List.concat_map(tys, ~f=binder_scopes)
-  | Sig(items) =>
-    let member = (item: TermBase.Sig.t) =>
-      switch (item.term) {
-      | SigType(tp, ty) => Some((tp, ty))
-      | Invalid(_)
-      | EmptyHole
-      | MultiHole(_)
-      | SigLet(_) => None
-      };
-    let members = List.filter_map(items, ~f=member);
-    let inner = List.concat_map(members, ~f=((_, ty)) => binder_scopes(ty));
-    let scope = names_in(inner, ty);
-    List.concat_map(members, ~f=((tp, _)) => binder(tp, scope)) @ inner;
-  };
+/* How a type variable in a type shown to the user reads. */
+type shown_var = {
+  /* The name the user wrote for it. */
+  written: string,
+  /* Set when [written], where the type is shown, would read as another
+     binding: a short form of its binder's id, telling the two apart. */
+  tag: option(string),
+  /* Where it is bound: by a binder in the type, whose id is that of the
+     `typfun`, alias or annotation it came from, or in the context. None
+     for a builtin, bound nowhere in the program, and for an unbound name. */
+  site: option(Id.t),
 };
 
-/* The type variables a type binds, with their binders' ids. */
-let binders = (ty: t): list((TyVar.t, Id.t)) =>
-  List.map(binder_scopes(ty), ~f=b => (b.name, b.id));
-
-/* Every type variable name in a type, bound or free. */
-let var_names = (ty: t): list(TyVar.t) =>
-  List.map(var_ids(ty) @ binders(ty), ~f=fst);
-
-/* For types shown together, the name a type variable in them shows as:
-   the name written for it, tagged with its binder's id, as `T~3f2`, when
-   that name would read as another binding. In [ctx] the name reads as the
-   binding it means there; otherwise, where two bindings in the types share
-   it, as the one written as is. */
-let surface_name_in =
-    (~ctx: Ctx.t=Ctx.empty, tys: list(t)): (TyVar.t => string) => {
+/* For types shown together, [tys], where [ctx] is in scope: how each type
+   variable in one of them shows, by the id of each use and each binder. A
+   use shows as its binder does. A name is tagged when its written name
+   would read as another binding: in ctx, as the binding it means there;
+   otherwise, where two bindings in the types share it, as the one written
+   as is. A binder with nothing else of its written name in its scope is
+   not tagged. A signature's type member is taken to scope over the whole
+   signature. A node with the temporary id, Id.invalid, is not one the map
+   can name: replace_temp gives each its own first. */
+let show_vars_in =
+    (~ctx: Ctx.t=Ctx.empty, tys: list(t)): (t => Id.Map.t(shown_var)) => {
   let names =
     List.dedup_and_sort(
       List.concat_map(tys, ~f=var_names),
       ~compare=TyVar.compare,
     );
-  let scopes = List.concat_map(tys, ~f=binder_scopes);
-  let local = List.map(scopes, ~f=b => (b.name, b.id));
-  let homonyms = x =>
-    List.filter(names, ~f=y =>
-      String.equal(TyVar.written(y), TyVar.written(x))
-    );
-  /* The binding a written name means in ctx. */
-  let meant = written => lookup_written(ctx, TyVar.of_written(written));
-  let tag = x =>
+  let same_written = (x, y) =>
+    String.equal(TyVar.written(x), TyVar.written(y));
+  /* Whether x's written name, read where the types are shown, means x. */
+  let reads_as_itself = x =>
     switch (
-      List.Assoc.find(local, x, ~equal=TyVar.equal),
-      Ctx.lookup_tvar_id(ctx, x),
+      lookup_written(ctx, TyVar.of_written(TyVar.written(x))),
+      List.filter(names, ~f=same_written(x)),
     ) {
-    | (Some(id), _)
-    | (None, Some(id)) => Some(Id.str3(id))
-    | (None, None) => TyVar.tag(x)
+    | (Some(y), _) => TyVar.equal(x, y)
+    | (None, [_]) => true
+    | (None, _) => Option.is_some(TyVar.as_written(x))
     };
-  /* Whether x is bound in the types, each time with nothing else written
-     as it in its scope, where its written name can only mean it. */
-  let alone_in_scope = (x, written) =>
-    switch (List.filter(scopes, ~f=b => TyVar.equal(b.name, x))) {
-    | [] => false
-    | bs =>
-      List.for_all(bs, ~f=b =>
+  let shown = (~alone: bool, ~binder: option(Id.t), x: TyVar.t): shown_var => {
+    let id =
+      switch (binder) {
+      | Some(_) => binder
+      | None => Ctx.lookup_tvar_id(ctx, x)
+      };
+    {
+      written: TyVar.written(x),
+      tag:
+        alone || reads_as_itself(x)
+          ? None
+          : Option.value_map(id, ~default=TyVar.tag(x), ~f=id =>
+              Some(Id.str3(id))
+            ),
+      site: Option.filter(id, ~f=id => !Id.equal(id, Id.invalid)),
+    };
+  };
+  /* Binder [tp] of [x] over a scope holding [scope]'s names. */
+  let bind = (x, tp, scope) =>
+    shown(
+      ~alone=
         !
-          List.exists(b.scope, ~f=y =>
-            !TyVar.equal(y, x) && String.equal(TyVar.written(y), written)
-          )
-      )
+          List.exists(scope, ~f=y =>
+            !TyVar.equal(y, x) && same_written(x, y)
+          ),
+      ~binder=Some(TPat.rep_id(tp)),
+      x,
+    );
+  let rec go =
+          (env: list((TyVar.t, shown_var)), ty: t)
+          : list((Id.t, shown_var)) =>
+    switch (term_of(ty)) {
+    | Var(x) =>
+      let shown =
+        switch (List.Assoc.find(env, x, ~equal=TyVar.equal)) {
+        | Some(shown) => shown
+        | None => shown(~alone=false, ~binder=None, x)
+        };
+      [(rep_id(ty), shown)];
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | ProofOf(_) => []
+    | Rec(tp, body)
+    | Poly(tp, body) =>
+      switch (TPat.tyvar_of_utpat(tp)) {
+      | Some(x) =>
+        let shown = bind(x, tp, var_names(body));
+        [(TPat.rep_id(tp), shown), ...go([(x, shown), ...env], body)];
+      | None => go(env, body)
+      }
+    | Parens(ty)
+    | Projector(_, ty)
+    | List(ty)
+    | TupLabel(_, ty)
+    | ProdProjection(ty, _) => go(env, ty)
+    | ProdExtension(t1, t2)
+    | Arrow(t1, t2) => go(env, t1) @ go(env, t2)
+    | Sum(sm) => ConstructorMap.free_variables(go(env), sm)
+    | Prod(tys) => List.concat_map(tys, ~f=go(env))
+    | Sig(items) =>
+      let members =
+        List.filter_map(items, ~f=(item: TermBase.Sig.t) =>
+          switch (item.term) {
+          | SigType(tp, ty) => Some((tp, ty))
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_)
+          | SigLet(_) => None
+          }
+        );
+      let scope = var_names(ty);
+      let bound =
+        List.filter_map(members, ~f=((tp, _)) =>
+          TPat.tyvar_of_utpat(tp)
+          |> Option.map(~f=x => (TPat.rep_id(tp), x, bind(x, tp, scope)))
+        );
+      let env = List.map(bound, ~f=((_, x, shown)) => (x, shown)) @ env;
+      List.map(bound, ~f=((id, _, shown)) => (id, shown))
+      @ List.concat_map(members, ~f=((_, ty)) => go(env, ty));
     };
-  let shown = x => {
-    let written = TyVar.written(x);
-    let group = homonyms(x);
-    let plain =
-      alone_in_scope(x, written)
-      || (
-        switch (meant(written), group) {
-        | (Some(y), _) => TyVar.equal(x, y)
-        | (None, [_]) => true
-        | (None, _) => Option.is_some(TyVar.as_written(x))
-        }
-      );
-    switch (tag(x)) {
-    | Some(tag) when !plain => written ++ "~" ++ tag
-    | _ => written
-    };
-  };
-  shown;
-};
-
-/* Where each type variable in [typ] is bound, by the name it shows as
-   among [tys] (see `surface_name_in`): by a binder in [typ], whose id is
-   that of the `typfun`, alias or annotation it came from, or else in [ctx].
-   Builtins, bound nowhere in the program, are left out. */
-let binding_sites_in =
-    (~ctx: Ctx.t=Ctx.empty, tys: list(t), typ: t): list((string, Id.t)) => {
-  let shown = surface_name_in(~ctx, tys);
-  let in_type = binders(typ);
-  var_names(typ)
-  |> List.dedup_and_sort(~compare=TyVar.compare)
-  |> List.filter_map(~f=x =>
-       switch (
-         List.Assoc.find(in_type, x, ~equal=TyVar.equal),
-         Ctx.lookup_tvar_id(ctx, x),
-       ) {
-       | (Some(id), _)
-       | (None, Some(id)) when !Id.equal(id, Id.invalid) =>
-         Some((shown(x), id))
-       | _ => None
-       }
-     );
-};
-
-/* A name `surface_name_in` shows, split into the written name and the tag
-   telling it apart from another binding of that name, `~` included. */
-let split_tag = (shown: string): (string, option(string)) =>
-  switch (String.lsplit2(shown, ~on='~')) {
-  | Some((written, tag)) => (written, Some("~" ++ tag))
-  | None => (shown, None)
-  };
-
-/* `surface_name_in`'s names applied to a type shown among [tys]. */
-let surface_names_in = (~ctx: Ctx.t=Ctx.empty, tys: list(t)): (t => t) => {
-  let shown = surface_name_in(~ctx, tys);
   ty =>
-    map_term(
-      ~f_typ=
-        (continue, ty) => {
-          let (term, rewrap) = unwrap(ty);
-          switch (term) {
-          | Var(x) => Var(TyVar.of_written(shown(x))) |> rewrap
-          | _ => continue(ty)
-          };
-        },
-      ~f_tpat=
-        (_, tp) =>
-          switch (TPat.tyvar_of_utpat(tp)) {
-          | Some(x) => TPat.rename(TyVar.of_written(shown(x)), tp)
-          | None => tp
-          },
-      ty,
+    List.fold(go([], ty), ~init=Id.Map.empty, ~f=(map, (id, shown)) =>
+      Id.equal(id, Id.invalid) ? map : Id.Map.add(id, shown, map)
     );
 };
-
-let surface_names = (ty: t): t => surface_names_in([ty], ty);
 
 /* ctx extended with type variable `entry`, keeping type resolution
    lexical for a name that cannot be renamed instead (see `unshadow`).

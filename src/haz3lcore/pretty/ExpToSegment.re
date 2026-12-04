@@ -3632,13 +3632,22 @@ let strip_if_incomplete = (any: Any.t, seg: Segment.t): Segment.t => {
 /* Types built from source repeat ids -- statics puts one alias body in every position that mentions the
    alias, and Typ.replace_temp only rewrites the Id.invalid sentinel -- and a
    repeat prints as two tiles that uniquify_repeated_tiles below then tells apart
-   by minting an id no type holds, leaving that tile unnameable. */
-let uniquify_typ_ids = (ty: Typ.t): Typ.t => {
+   by minting an id no type holds, leaving that tile unnameable. Returns,
+   with the type, the id each id it minted replaces. */
+let uniquify_typ_ids = (ty: Typ.t): (Typ.t, Id.Map.t(Id.t)) => {
   let seen = ref(Id.Set.empty);
+  let replaced = ref(Id.Map.empty);
   let distinct = id => {
-    let id = Id.Set.mem(id, seen^) ? Id.mk() : id;
-    seen := Id.Set.add(id, seen^);
-    id;
+    let distinct =
+      if (Id.Set.mem(id, seen^)) {
+        let fresh = Id.mk();
+        replaced := Id.Map.add(fresh, id, replaced^);
+        fresh;
+      } else {
+        id;
+      };
+    seen := Id.Set.add(distinct, seen^);
+    distinct;
   };
   let f:
     'a.
@@ -3652,7 +3661,8 @@ let uniquify_typ_ids = (ty: Typ.t): Typ.t => {
           ids: List.map(~f=distinct, node.annotation.ids),
         },
       });
-  Typ.map_term(~f_typ=f, ~f_tpat=f, ty);
+  let ty = Typ.map_term(~f_typ=f, ~f_tpat=f, ty);
+  (ty, replaced^);
 };
 
 /* Display segments must never contain two tile pieces claiming the same

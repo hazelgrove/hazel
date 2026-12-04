@@ -18,13 +18,42 @@ module Print = {
     Printer.of_segment(~holes, ~caret=None, segment);
   };
 
-  let term = (term: Any.t): string => {
-    let settings =
-      ExpToSegment.Settings.of_core(~inline=false, CoreSettings.off);
+  let settings =
+    ExpToSegment.Settings.of_core(~inline=false, CoreSettings.off);
+
+  let term = (term: Any.t): string =>
     term |> ExpToSegment.any_to_pretty(~settings) |> seg(~holes="");
+
+  /* [ty], shown among other types as [show] says (see Typ.show_vars_in): a
+     type variable's tag follows its name, as `T~3f2`. */
+  let typ_among = (show: Typ.t => Id.Map.t(Typ.shown_var), ty: Typ.t) => {
+    let ty = Typ.replace_temp(ty);
+    let shown = show(ty);
+    let tagged: ZipperBase.MapPiece.updater =
+      fun
+      | Tile(t) as piece =>
+        switch (Id.Map.find_opt(t.id, shown)) {
+        | Some({written, tag: Some(tag), _}) =>
+          let (form, sort) =
+            Form.classify_label(t.sort, [written ++ "~" ++ tag]);
+          [
+            Tile({
+              ...t,
+              form,
+              sort,
+            }),
+          ];
+        | Some({tag: None, _})
+        | None => [piece]
+        }
+      | (Grout(_) | Secondary(_) | Projector(_)) as piece => [piece];
+    Typ(ty)
+    |> ExpToSegment.any_to_pretty(~settings)
+    |> ZipperBase.MapPiece.of_segment(tagged)
+    |> seg(~holes="");
   };
 
-  let typ = (ty: Typ.t): string => term(Typ(Typ.surface_names(ty)));
+  let typ = (ty: Typ.t): string => typ_among(Typ.show_vars_in([ty]), ty);
 };
 
 let prn = sprintf;
@@ -32,11 +61,11 @@ let prn = sprintf;
 let core_mark_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   let ana = Statics.ana_skip_explicit_nonlabel(ana);
   let expectation = (ana: Typ.t, syn: Typ.t) => {
-    let shown = Typ.surface_names_in(~ctx, [ana, syn]);
+    let shown = Typ.show_vars_in(~ctx, [ana, syn]);
     prn(
       "Expecting type %s but got inconsistent type %s",
-      Print.typ(shown(ana)),
-      Print.typ(shown(syn)),
+      Print.typ_among(shown, ana),
+      Print.typ_among(shown, syn),
     );
   };
   switch (m) {
@@ -58,10 +87,7 @@ let core_mark_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
       "Expecting branches to have consistent types but got types: %s",
       {
         let tys = Typ.of_source(tys);
-        List.map(
-          ~f=ty => Print.typ(Typ.surface_names_in(~ctx, tys, ty)),
-          tys,
-        )
+        List.map(~f=Print.typ_among(Typ.show_vars_in(~ctx, tys)), tys)
         |> String.concat(~sep=", ");
       },
     )

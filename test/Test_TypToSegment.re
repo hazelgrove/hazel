@@ -486,17 +486,24 @@ let rec token_tiles = (s: Segment.t): list((Id.t, string)) =>
       | Projector(_) => [],
   );
 
-/* The tokens [segment] prints at [ids], in order. */
-let tokens_at = (segment, ids) => {
-  let printed = token_tiles(segment);
-  List.filter_map(ids, ~f=((_, id)) =>
-    List.Assoc.find(printed, id, ~equal=Id.equal)
+/* Each token [typ] prints for a type variable, with the name it shows,
+   by typ_to_segment_shown. */
+let printed_vars = (typ: Typ.t): list((string, string)) => {
+  let (segment, shown) =
+    TypToSegment.typ_to_segment_shown(
+      ~settings,
+      ~show=Typ.show_vars_in([typ]),
+      typ,
+    );
+  List.filter_map(token_tiles(segment), ~f=((id, token)) =>
+    Id.Map.find_opt(id, shown)
+    |> Option.map(~f=(var: Typ.shown_var) => (token, var.written))
   );
 };
 
-let var_id_tests = [
+let shown_var_tests = [
   test_case(
-    "each binder reported is the tile printing it, even when the type repeats it",
+    "each binder shown is the tile printing it, even when the type repeats it",
     `Quick,
     () => {
       /* An alias expanded twice repeats its rec binder node, ids and all. */
@@ -514,51 +521,29 @@ let var_id_tests = [
             ),
           ): Typ.term,
         );
-      let (segment, _, binders) =
-        TypToSegment.typ_to_segment_with_var_ids(
-          ~settings,
-          Prod([rec_e, rec_e]) |> Typ.temp,
-        );
       check(
-        list(string),
-        "the tokens at the reported ids",
-        List.map(binders, ~f=fst),
-        tokens_at(segment, binders),
-      );
-      check(
-        int,
-        "a distinct id for each binder",
-        List.length(binders),
-        List.length(
-          List.dedup_and_sort(
-            List.map(binders, ~f=snd),
-            ~compare=Id.compare,
-          ),
-        ),
+        list(pair(string, string)),
+        "each token printed for a type variable, and the name it shows",
+        List.init(4, ~f=_ => ("E", "E")),
+        printed_vars(Prod([rec_e, rec_e]) |> Typ.temp),
       );
     },
   ),
   test_case(
-    "each type variable reported is the tile printing it",
+    "each type variable shown is the tile printing it",
     `Quick,
     () => {
       let var = x => Var(TyVar.of_written(x)) |> Typ.temp;
-      let (segment, vars, _) =
-        TypToSegment.typ_to_segment_with_var_ids(
-          ~settings,
+      check(
+        list(pair(string, string)),
+        "each token printed for a type variable, and the name it shows",
+        [("T", "T"), ("U", "U"), ("T", "T")],
+        printed_vars(
           Arrow(
             var("T"),
             Prod([var("U"), List(var("T")) |> Typ.temp]) |> Typ.temp,
           )
           |> Typ.temp,
-        );
-      let printed = token_tiles(segment);
-      check(
-        list(string),
-        "the tokens at the reported ids",
-        List.map(vars, ~f=fst),
-        List.filter_map(vars, ~f=((_, id)) =>
-          List.Assoc.find(printed, id, ~equal=Id.equal)
         ),
       );
     },
@@ -567,7 +552,7 @@ let var_id_tests = [
 
 let tests = [
   ("TypToSegment.Regions", region_tests),
-  ("TypToSegment.VarIds", var_id_tests),
+  ("TypToSegment.ShownVars", shown_var_tests),
   (
     "TypToSegment.Ids",
     count_tests

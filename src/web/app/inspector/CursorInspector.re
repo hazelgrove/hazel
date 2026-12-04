@@ -122,55 +122,35 @@ let view_any = (~globals, any: Any.t) =>
   |> code_box_container;
 
 /* A type as it reads at the cursor among the types shown with it,
-   [together] (by default just itself; see Typ.surface_names_in). Each type
+   [together] (by default just itself; see Typ.show_vars_in). Each type
    variable the program binds is a link to where it is bound. */
 let view_type =
     (~globals: Globals.t, ~ctx: Ctx.t, ~together=?, typ: Typ.t): Node.t => {
   let tys = Option.value(together, ~default=[typ]);
-  let binders = Typ.binding_sites_in(~ctx, tys, typ);
-  let index = name =>
-    List.findi(binders, ~f=(_, (shown, _)) => String.equal(shown, name))
-    |> Option.map(~f=fst);
-  let (segment, vars, binder_tiles) =
-    Haz3lcore.TypToSegment.typ_to_segment_with_var_ids(
+  let (segment, vars) =
+    Haz3lcore.TypToSegment.typ_to_segment_shown(
       ~settings=code_view_settings,
-      Typ.surface_names_in(~ctx, tys, typ),
+      ~show=Typ.show_vars_in(~ctx, tys),
+      typ,
     );
-  let links =
-    List.filter_map(vars @ binder_tiles, ~f=((name, tile)) =>
-      index(name) |> Option.map(~f=i => (tile, i))
-    );
-  let classes = tile =>
-    switch (List.Assoc.find(links, tile, ~equal=Id.equal)) {
-    | Some(i) => ["binding-link", "binding-link-" ++ Int.to_string(i)]
-    | None => []
+  let link = site => [
+    Attr.class_("binding-link"),
+    Attr.on_click(_ =>
+      globals.inject_global(JumpToTileInActiveEditor(site))
+    ),
+  ];
+  let after_tag = tag => [span_c("binder-tag", [text("~" ++ tag)])];
+  let extras = (tile: Id.t): option(Code.extras) =>
+    switch (Id.Map.find_opt(tile, vars)) {
+    | Some({site: None, tag: None, _})
+    | None => None
+    | Some({site, tag, _}) =>
+      Some({
+        attrs: Option.value_map(site, ~default=[], ~f=link),
+        after: Option.value_map(tag, ~default=[], ~f=after_tag),
+      })
     };
-  let jump = evt =>
-    switch (
-      Util.JsUtil.class_at_target(~prefix="binding-link-", evt)
-      |> Option.bind(~f=Int.of_string_opt)
-      |> Option.bind(~f=List.nth(binders))
-    ) {
-    | Some((_, id)) => globals.inject_global(JumpToTileInActiveEditor(id))
-    | None => Effect.Ignore
-    };
-  /* A name with a tag (see Typ.split_tag) does not parse as a type, so the
-     sort its token shows as is said here. */
-  let is_tile = (tiles, id) =>
-    List.exists(tiles, ~f=((_, t)) => Id.equal(t, id));
-  let refine_sort = (id, sort: Haz3lcore.Sort.t): Haz3lcore.Sort.t =>
-    if (is_tile(vars, id)) {
-      Typ;
-    } else if (is_tile(binder_tiles, id)) {
-      TPat;
-    } else {
-      sort;
-    };
-  div(
-    ~attrs=[Attr.on_click(jump)],
-    [CodeViewable.view_segment(~classes, ~refine_sort, ~globals, segment)],
-  )
-  |> code_box_container;
+  CodeViewable.view_segment(~extras, ~globals, segment) |> code_box_container;
 };
 
 let core_mark_err_view =
