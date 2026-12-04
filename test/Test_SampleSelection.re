@@ -1575,6 +1575,7 @@ let many_values_tests = {
             samples: List.init(n, ~f=i => sample_with(i + 1)),
             sample_focus: Sample.Focus.init,
             pinned_interval: None,
+            below: PerLine,
           })
         : None,
     elaborated: None,
