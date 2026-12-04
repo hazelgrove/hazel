@@ -651,19 +651,23 @@ let bind_tvar =
 /* Bind a value written as [name], renamed by `unshadow` when its name is
    bound, so no type already naming an earlier binding (a path's root)
    comes to mean this one. An expression still finds it by its written
-   name. */
+   name. Returns ctx extended and the name it is bound as. */
 let bind_var =
     (ctx: Ctx.t, ~name: string, ~id: Id.t, ~typ: t, ~custom_statics=None, ())
-    : Ctx.t => {
+    : (Ctx.t, TyVar.t) => {
   let written = TyVar.of_written(name);
-  Ctx.extend(
-    ctx,
-    VarEntry({
-      name: unshadow(ctx, written) |> Option.value(~default=written),
-      id,
-      typ,
-      custom_statics,
-    }),
+  let name = unshadow(ctx, written) |> Option.value(~default=written);
+  (
+    Ctx.extend(
+      ctx,
+      VarEntry({
+        name,
+        id,
+        typ,
+        custom_statics,
+      }),
+    ),
+    name,
   );
 };
 
@@ -1505,41 +1509,28 @@ and rename_member_in_items =
    when it has one, is for the later items' mentions of it. */
 let bind_sig_item =
     (ctx: Ctx.t, item: Sig.t): (Ctx.t, option(member_renaming)) => {
-  let bind = (~kind, from: TyVar.t, entry: TyVar.t => Ctx.entry) =>
-    switch (unshadow(ctx, from)) {
-    | None => (Ctx.extend(ctx, entry(from)), None)
-    | Some(to_) => (
-        Ctx.extend(ctx, entry(to_)),
-        Some({
+  let renaming = (~kind, from: TyVar.t, (ctx, to_: TyVar.t)) => (
+    ctx,
+    TyVar.equal(from, to_)
+      ? None
+      : Some({
           kind,
           from,
           to_,
           vars: Poly.equal(kind, `TVar),
           roots: true,
         }),
-      )
-    };
+  );
   switch (item.term) {
   | SigType({term: Var(name), _} as tp, ty) =>
-    bind(~kind=`TVar, name, name =>
-      TVarEntry({
-        name,
-        id: IdTagged.rep_id(tp),
-        kind: Singleton(ty),
-      })
-    )
+    let (ctx, bound, _) = bind_tvar(ctx, ~name, tp, Singleton(ty));
+    renaming(~kind=`TVar, name, (ctx, bound));
   | SigLet(_)
   | SigModule(_) =>
     switch (Sig.member_of_item(item)) {
     | Some(Val(name, typ)) =>
-      bind(~kind=`Var, TyVar.of_written(name), name =>
-        VarEntry({
-          name,
-          id: IdTagged.rep_id(item),
-          typ,
-          custom_statics: None,
-        })
-      )
+      bind_var(ctx, ~name, ~id=IdTagged.rep_id(item), ~typ, ())
+      |> renaming(~kind=`Var, TyVar.of_written(name))
     | Some(TypeManifest(_))
     | None => (ctx, None)
     }

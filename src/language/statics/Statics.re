@@ -3062,7 +3062,7 @@ and uexp_to_info_map =
             );
           | ModVal(x, e) =>
             let (e, e_elab, m) = go(~ctx, ~ancestors, ~ana=syn, e, m);
-            let ctx_rest =
+            let (ctx_rest, _) =
               Typ.bind_var(
                 ctx,
                 ~name=x,
@@ -3654,7 +3654,7 @@ and upat_to_info_map =
          may be SynSwitch, but SynSwitch is never added to the context;
          Unknown(Internal) is used in this case */
       let ctx_typ = fixed_typ(ctx, ana, Unknown(Internal) |> Typ.temp);
-      let ctx_bound =
+      let (ctx_bound, _) =
         Typ.bind_var(ctx, ~name, ~id=Pat.rep_id(upat), ~typ=ctx_typ, ());
 
       List.exists(~f=l => String.equal(name, l), duplicate_bindings)
