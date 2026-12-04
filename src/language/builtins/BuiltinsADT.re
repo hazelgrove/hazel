@@ -733,7 +733,7 @@ let type_aliases: list((string, Typ.t)) = [
 
 let create_type_alias = (name: string, typ: Typ.t): Ctx.entry =>
   Ctx.TVarEntry({
-    name,
+    name: TyVar.of_written(name),
     id: Id.invalid,
     kind: Ctx.Singleton(typ),
   });
@@ -757,7 +757,7 @@ let constructors: Ctx.t = {
             }
           | _ => failwith("Type alias must be a sum type")
           };
-        Ctx.add_ctrs(ctx, name, cons_map);
+        Ctx.add_ctrs(ctx, TyVar.of_written(name), cons_map);
       },
     ~init=Ctx.empty,
     type_aliases,
