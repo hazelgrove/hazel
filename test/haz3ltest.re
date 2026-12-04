@@ -59,6 +59,7 @@ let (suite, exit_with_test_status) =
     @ Test_Evaluator.tests
     @ Test_Editing.tests
     @ Test_TypToSegment.tests
+    @ [Test_EditorTransform.tests]
     @ Test_Reassociate.tests
     @ Test_MultiProbe.tests
     @ [Test_SampleSelection.tests]
@@ -126,8 +127,11 @@ let (suite, exit_with_test_status) =
     @ Test_ShortcutAction.tests
     @ Test_Color.tests
     @ [Test_ExplainThis.tests]
+    @ [Test_SubEditor.tests]
+    @ [Test_ListCaseStep.tests]
     @ [Test_ProofContext.tests]
     @ [Test_ContextInspector.tests]
+    @ [Test_NegativeSelector.tests]
     @ [Test_DefinitionNames.tests]
     @ [Test_ProverKnownBugs.tests]
     @ [Test_TheoremNamespace.tests],

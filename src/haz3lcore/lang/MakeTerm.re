@@ -2132,11 +2132,13 @@ let from_zip_for_sem_with_completion = (z: Zipper.t, ~root: Sort.t) => {
   let seg = semantic_source(z);
   let result = CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
   let masks = CanonicalCompletion.masks_of_records(result.shard_records);
+  let completed =
+    CanonicalCompletion.stable_hole_ids(~input=seg, result.completed_seg);
   (
-    go_impl(~masks, result.completed_seg),
+    go_impl(~masks, completed),
     {
       source: seg,
-      completed: result.completed_seg,
+      completed,
     },
   );
 };

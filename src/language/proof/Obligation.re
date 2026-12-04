@@ -15,7 +15,8 @@ type discharge =
   /* Discharged by syntactic lookup of an in-scope fact (a hypothesis),
    * identified by the fact's id. */
   | Remote(Id.t)
-  /* The goal was closed and evaluated to `true`. */
+  /* The goal was closed and evaluated to `true`, so the stepper can
+   * replay it. */
   | Evaluated
   | Pending;
 

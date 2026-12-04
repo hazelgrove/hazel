@@ -270,20 +270,14 @@ module View = {
       editor:
         {
           syntax:
-            {
-              measured,
-              selection_ids,
-              segment,
-              shape_map,
-              refractor_rows,
-              term_data,
-              _,
-            },
+            {selection_ids, shape_map, refractor_rows, term_data, _} as syntax,
           state: {zipper: z, _},
           _,
         },
       _,
     }: Model.t = model;
+    let measured = CachedSyntax.measured(syntax);
+    let segment = CachedSyntax.segment(syntax);
     let info_map = model.statics.info_map;
     let refine_sort = (id, mold_out) =>
       Language.Info.refine_sort_from_mold(~info_map, ~id, mold_out);

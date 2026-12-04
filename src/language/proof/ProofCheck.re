@@ -14,6 +14,9 @@ open Util;
  * disproven status also require a mark-free proof subtree
  * (`ProofMap.status_of_proof`).
  *
+ * The rewrite steps and binder peeling are
+ * shared with the UI stepper, so both compute a step the same way.
+ *
  * This module doesn't depend on the dynamics (`Transition`,
  * `Evaluator`): when the checker needs to take an evaluation step, it
  * calls the injected `step_fn`, which the evaluator supplies when it
@@ -277,7 +280,8 @@ let bind = (ctx: SemanticCtx.t, p: Pat.t, ty: Typ.t): SemanticCtx.t =>
  * `Forall` proof form: the binder, its type and the body. */
 let rec peel_binder = (goal: Exp.t): option((Pat.t, Typ.t, Exp.t)) =>
   switch (goal |> Exp.term_of) {
-  /* A goal may parenthesize an inner binder. */
+  /* `EditorTransform` wraps a spliced sub-term in `Parens` whenever it
+   * shares a segment level with sibling pieces. */
   | Parens(inner) => peel_binder(inner)
   | Fun(p, body, t, _) =>
     let t = OptUtil.get(() => Typ.fresh(Unknown(Internal)), t);
@@ -288,8 +292,8 @@ let rec peel_binder = (goal: Exp.t): option((Pat.t, Typ.t, Exp.t)) =>
 
 /* Introduce a theorem statement's outer binders: extend the semantic ctx
  * with each binder's variables, and return the remaining core goal,
- * which keeps any `==>` antecedents. Used by the evaluator to seed the
- * proof goal. */
+ * which keeps any `==>` antecedents. Used by the
+ * evaluator and the UI stepper to seed the proof goal. */
 let rec peel_stmt_binders =
         (ctx: SemanticCtx.t, goal: Exp.t): (SemanticCtx.t, Exp.t) =>
   switch (goal |> Exp.term_of) {
