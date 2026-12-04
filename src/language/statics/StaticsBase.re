@@ -384,6 +384,98 @@ let expectation_mismatch_mark =
   };
 };
 
+/* The smallest part of the written type `ann` that holds everything in it
+   that does not fit `ana`, with the part of ana it was expected to be. Steps
+   into parentheses, lists, arrows, labels and tuples whose entries line up,
+   while ann and ana agree in form and only one of the parts within does not
+   fit. None if ann fits ana. */
+let rec misfit_part =
+        (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t): option((Typ.t, Typ.t)) =>
+  switch (Typ.meet(ctx, ann, ana)) {
+  | Some(_) => None
+  | None =>
+    let go = (ann, ana) => misfit_part(ctx, ~ann, ~ana);
+    /* The part within that holds every misfit, if only one part does. */
+    let only = parts =>
+      switch (List.filter_opt(parts)) {
+      | [part] => Some(part)
+      | _ => None
+      };
+    let label = (ty: Typ.t) =>
+      Typ.match_tup_optional_label(ty)
+      |> Option.bind(~f=((label, _)) => label);
+    let within =
+      switch (ann.term, Typ.weak_head_normalize(ctx, ana).term) {
+      | (Parens(inner), _) => go(inner, ana)
+      | (List(ann), List(ana)) => go(ann, ana)
+      | (Arrow(ann_in, ann_out), Arrow(ana_in, ana_out)) =>
+        only([go(ann_in, ana_in), go(ann_out, ana_out)])
+      | (TupLabel(ann_label, ann), TupLabel(ana_label, ana))
+          when Typ.fast_equal(ann_label, ana_label) =>
+        go(ann, ana)
+      | (Prod(anns), Prod(anas))
+          when
+            List.length(anns) == List.length(anas)
+            && List.for_all2_exn(anns, anas, ~f=(ann, ana) =>
+                 Poly.equal(label(ann), label(ana))
+               ) =>
+        only(List.map2_exn(anns, anas, ~f=go))
+      /* Forms that differ, and sums, rec, forall, type variables,
+         projections and projectors, are marked whole. */
+      | _ => None
+      };
+    Some(Option.value(within, ~default=(ann, ana)));
+  };
+
+/* Add marks to the type `t`'s info, which then has no ok message. None if
+   `t` has no info of its own. */
+let append_mark_typ =
+    (m: Map.t, t: Typ.t, extra: list(Mark.t)): option(Map.t) =>
+  switch (Map.lookup(Typ.rep_id(t), m)) {
+  | Some(Info.InfoTyp(info)) =>
+    Some(
+      Map.add_info(
+        IdTagged.ids(info.user_term),
+        InfoTyp({
+          ...info,
+          marks: info.marks @ extra,
+          message: None,
+        }),
+        m,
+      ),
+    )
+  | Some(_)
+  | None => None
+  };
+
+/* Mark where the written type `ann` keeps an ascription from fitting `ana`:
+   on the smallest part of `ann` that holds what does not fit, or on the
+   whole of it if that part has no info of its own. Says whether it was
+   marked: if not, the ascription is marked instead. */
+let mark_misfit_ascription =
+    (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t, m: Map.t): (bool, Map.t) => {
+  let ana = ana_skip_explicit_nonlabel(ana);
+  let candidates =
+    Option.to_list(misfit_part(ctx, ~ann, ~ana)) @ [(ann, ana)];
+  switch (
+    List.find_map(candidates, ~f=((part, ana)) =>
+      append_mark_typ(
+        m,
+        part,
+        [
+          ExpectationMismatch({
+            ana,
+            syn: Typ.strip_wrappers(part),
+          }),
+        ],
+      )
+    )
+  ) {
+  | Some(m) => (true, m)
+  | None => (false, m)
+  };
+};
+
 /* Lightweight pat update: prepend a mark and update dependent fields. */
 let prepend_pat_mark =
     (
