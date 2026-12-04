@@ -224,8 +224,16 @@ and uexp_to_info_map =
         m: Map.t,
       )
       : (Info.exp, Exp.t, Map.t) => {
+    /* The mark, the message and the fixed type all ask meet the same
+       question when neither type has an ExplicitNonlabel wrapper to strip
+       (it strips by returning its argument), so it is asked once. */
+    let plain =
+      phys_equal(ana_skip_explicit_nonlabel(ana), ana)
+      && phys_equal(ana_skip_explicit_nonlabel(elab_syn_ty), elab_syn_ty);
+    let met = lazy(Typ.meet(ctx, ana, elab_syn_ty));
+    let shared = plain ? Some(met) : None;
     let marks =
-      switch (expectation_mismatch_mark(ctx, ana, elab_syn_ty)) {
+      switch (expectation_mismatch_mark(~met=?shared, ctx, ana, elab_syn_ty)) {
       | None => marks
       | Some(m) when List.is_empty(marks) => [m] // TODO: we should probably eventually add this on top of existing marks
       | Some(_) => marks
@@ -236,12 +244,17 @@ and uexp_to_info_map =
           switch (ana) {
           | {term: Unknown(SynSwitch), _} => Message.Exp(Default)
           | _ =>
-            Message.Exp(Common(syn_ana_ok_common(ctx, ana, elab_syn_ty)))
+            Message.Exp(
+              Common(syn_ana_ok_common(~met=?shared, ctx, ana, elab_syn_ty)),
+            )
           },
         message,
       );
     let cls = Cls.Exp(Exp.cls_of_term(uexp.term));
-    let ty = fixed_typ(ctx, ana, elab_syn_ty);
+    let ty =
+      plain
+        ? fixed_typ_of(ana, elab_syn_ty, Lazy.force(met))
+        : fixed_typ(ctx, ana, elab_syn_ty);
     let self_id = Exp.rep_id(user_term);
     let probe_targets =
       SubexpProbeTargets.add_self(
@@ -2044,21 +2057,6 @@ and uexp_to_info_map =
         m,
       );
     | Let(p, def, body) =>
-      let is_recursive = (ctx, p, def, syn: Typ.t) => {
-        switch (Pat.get_num_of_vars(p), Exp.get_num_of_functions(def)) {
-        | (Some(num_vars), Some(num_fns))
-            when num_vars != 0 && num_vars == num_fns =>
-          let norm = MatchedTyp.head(ctx, syn);
-          let arrow_like = t => Typ.is_arrow_like(MatchedTyp.head(ctx, t));
-          switch (norm |> Typ.term_of) {
-          | Prod(syns) when List.length(syns) == num_vars =>
-            syns |> List.for_all(~f=arrow_like)
-          | _ when arrow_like(norm) => num_vars == 1
-          | _ => false
-          };
-        | _ => false
-        };
-      };
       /* Save module items and RHS variable name before def is shadowed */
       let module_items =
         switch (Exp.strip_wrappers(def).term) {
@@ -2090,16 +2088,112 @@ and uexp_to_info_map =
           |> def_rewrap
         | (_, _) => def
         };
-      let (def_rec_probe, _, _) = go(~ctx=p_syn.ctx, ~ana=p_syn.ty, def, m);
-      let rec_check_ty =
-        switch (Typ.term_of(Typ.weak_head_normalize(ctx, p_syn.ty))) {
-        | Unknown(SynSwitch) => def_rec_probe.ty
-        | _ => p_syn.ty
+      /* Some(n) when the definition is function-shaped: n functions for
+         the n variables the pattern binds. Only then can it be recursive. */
+      let fn_vars =
+        switch (Pat.get_num_of_vars(p), Exp.get_num_of_functions(def)) {
+        | (Some(num_vars), Some(num_fns))
+            when num_vars != 0 && num_vars == num_fns =>
+          Some(num_vars)
+        | _ => None
         };
-      let is_rec = is_recursive(ctx, p, def, rec_check_ty);
+      let fn_shaped = Option.is_some(fn_vars);
+      let is_recursive = (ctx, syn: Typ.t) =>
+        switch (fn_vars) {
+        | None => false
+        | Some(num_vars) =>
+          let norm = MatchedTyp.head(ctx, syn);
+          let arrow_like = t => Typ.is_arrow_like(MatchedTyp.head(ctx, t));
+          switch (norm |> Typ.term_of) {
+          | Prod(syns) when List.length(syns) == num_vars =>
+            syns |> List.for_all(~f=arrow_like)
+          | _ when arrow_like(norm) => num_vars == 1
+          | _ => false
+          };
+        };
+      /* Passes MULTIPLY with let nesting, since each re-analyzes the whole
+         definition: every let-bound function took the recursive path's four
+         passes (is_recursive is structural -- any function counts), and any
+         other let two (the probe, then the real pass), which is up to
+         4^depth. So:
+
+         - A definition that is not function-shaped cannot be recursive, so
+           it gets the single ordinary pass in ctx and no probe at all.
+           Exact.
+         - A function-shaped one gets the recursion probe, with its binders
+           in scope at the pattern's type (? when unannotated). When the
+           definition does not mention its own binders (its co_ctx: every
+           variable lookup records one there, except a derivation's quotes,
+           so a definition holding a derivation is never reused), what the
+           ctx says about them changed nothing the probe computed but the
+           ctxs it recorded. So the probe IS the analysis the later passes
+           would repeat, once those ctxs are given the later pass's tail
+           (reuse_probe): the binders at the probe's synthesized type when
+           the let is recursive, and out of scope when it is not. That is
+           exact whatever the binders shadow (but for the id of a tuple
+           definition's expected type, which that pass would build afresh),
+           so nesting costs nothing for a let whose definition does not call
+           itself.
+         - Otherwise the old passes run, reusing the probe only where a pass
+           had exactly its inputs.
+
+         is_rec, and so the elaboration (requires_fixf below), is unchanged.
+         The probe starts from an empty info map, so that its map holds
+         exactly the infos it added. */
+      let probe = lazy(go(~ctx=p_syn.ctx, ~ana=p_syn.ty, def, Map.empty));
+      let is_rec =
+        fn_shaped
+        && {
+          let (def_rec_probe, _, _) = Lazy.force(probe);
+          let rec_check_ty =
+            switch (Typ.term_of(Typ.weak_head_normalize(ctx, p_syn.ty))) {
+            | Unknown(SynSwitch) => def_rec_probe.ty
+            | _ => p_syn.ty
+            };
+          is_recursive(ctx, rec_check_ty);
+        };
+      let may_reuse_probe =
+        fn_shaped
+        && {
+          let (def_rec_probe, _, _) = Lazy.force(probe);
+          !CoCtx.has_any(def_rec_probe.co_ctx, Pat.bound_vars(p));
+        };
+      /* The probe's analysis as if run in ONTO, the ctx of the pass it
+         stands for: every ctx it recorded has its tail p_syn.ctx swapped
+         for ONTO's entries, in time proportional to the definition's size.
+         None if an info cannot be repaired that way, or holds a
+         derivation. */
+      let reuse_probe = (onto: Ctx.t): option((Info.exp, Exp.t, Map.t)) => {
+        open OptUtil.Syntax;
+        let (def_info, def_elab, m_def) = Lazy.force(probe);
+        let retail = Ctx.retail(~from=p_syn.ctx.entries, ~onto=onto.entries);
+        let* m =
+          Id.Map.fold(
+            (id, info, m) =>
+              switch (m, info) {
+              | (None, _)
+              | (_, Info.InfoDrv(_)) => None
+              | (Some(m), _) =>
+                let+ info = Info.map_ctx(retail, info);
+                Id.Map.add(id, info, m);
+              },
+            m_def,
+            Some(m),
+          );
+        let+ def_info =
+          switch (Info.map_ctx(retail, InfoExp(def_info))) {
+          | Some(InfoExp(i)) => Some(i)
+          | _ => None
+          };
+        (def_info, def_elab, m);
+      };
       let (def, def_elab, p_ana_ctx, m, ty_p_ana) =
         if (!is_rec) {
-          let (def, def_elab, m) = go(~ana=p_syn.ty, def, m);
+          let (def, def_elab, m) =
+            switch (may_reuse_probe ? reuse_probe(ctx) : None) {
+            | Some(reused) => reused
+            | None => go(~ana=p_syn.ty, def, m)
+            };
           let ty_p_ana = def.ty;
           let (p_ana', _, _) =
             go_pat(
@@ -2111,7 +2205,9 @@ and uexp_to_info_map =
             );
           (def, def_elab, p_ana'.ctx, m, ty_p_ana);
         } else {
-          let (def_base, _, _) = go(~ctx=p_syn.ctx, ~ana=p_syn.ty, def, m);
+          /* The recursive path's first pass had exactly the probe's inputs,
+             so it IS the probe. */
+          let (def_base, _, _) = Lazy.force(probe);
           let ty_p_ana = def_base.ty;
           /* Analyze pattern to incorporate def type into ctx */
           let (p_ana', _, _) =
@@ -2123,30 +2219,40 @@ and uexp_to_info_map =
               m,
             );
           let def_ctx = p_ana'.ctx;
-          let (def_base2, _, _) = go(~ctx=def_ctx, ~ana=p_syn.ty, def, m);
-          let ana_ty_fn = ((ty_fn1, ty_fn2), ty_p) => {
-            Poly.equal(Typ.term_of(ty_p), Unknown(SynSwitch))
-            && !Typ.equal(ty_fn1, ty_fn2)
-              ? ty_fn1 : ty_p;
-          };
-          let ana =
-            switch (
-              (def_base.ty |> Typ.term_of, def_base2.ty |> Typ.term_of),
-              p_syn.ty |> Typ.term_of,
-            ) {
-            | ((Prod(ty_fns1), Prod(ty_fns2)), Prod(ty_ps)) =>
-              let tys =
-                List.map2_exn(
-                  List.zip_exn(ty_fns1, ty_fns2),
-                  ty_ps,
-                  ~f=ana_ty_fn,
-                );
-              Prod(tys) |> Typ.temp;
-            | ((_, _), _) =>
-              ana_ty_fn((def_base.ty, def_base2.ty), p_syn.ty)
+          switch (may_reuse_probe ? reuse_probe(def_ctx) : None) {
+          | Some((def, def_elab, m)) =>
+            /* A function that never calls itself: the two passes below
+               would re-derive the probe's type and then re-run it in
+               def_ctx (with def_base.ty == def_base2.ty, ana_ty_fn picks
+               p_syn.ty), so the probe, moved into def_ctx, is the final
+               analysis. */
+            (def, def_elab, def_ctx, m, ty_p_ana)
+          | None =>
+            let (def_base2, _, _) = go(~ctx=def_ctx, ~ana=p_syn.ty, def, m);
+            let ana_ty_fn = ((ty_fn1, ty_fn2), ty_p) => {
+              Poly.equal(Typ.term_of(ty_p), Unknown(SynSwitch))
+              && !Typ.equal(ty_fn1, ty_fn2)
+                ? ty_fn1 : ty_p;
             };
-          let (def, def_elab, m) = go(~ctx=def_ctx, ~ana, def, m);
-          (def, def_elab, def_ctx, m, ty_p_ana);
+            let ana =
+              switch (
+                (def_base.ty |> Typ.term_of, def_base2.ty |> Typ.term_of),
+                p_syn.ty |> Typ.term_of,
+              ) {
+              | ((Prod(ty_fns1), Prod(ty_fns2)), Prod(ty_ps)) =>
+                let tys =
+                  List.map2_exn(
+                    List.zip_exn(ty_fns1, ty_fns2),
+                    ty_ps,
+                    ~f=ana_ty_fn,
+                  );
+                Prod(tys) |> Typ.temp;
+              | ((_, _), _) =>
+                ana_ty_fn((def_base.ty, def_base2.ty), p_syn.ty)
+              };
+            let (def, def_elab, m) = go(~ctx=def_ctx, ~ana, def, m);
+            (def, def_elab, def_ctx, m, ty_p_ana);
+          };
         };
       /* Inject module type exports into body context */
       let p_ana_ctx =
