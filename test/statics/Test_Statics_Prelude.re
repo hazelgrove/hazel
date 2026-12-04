@@ -349,3 +349,51 @@ module FTemp =
     type t = IdTagged.IdTag.t;
     let default_value = (): IdTagged.IdTag.t => IdTagged.IdTag.temp();
   });
+
+let safe_statics = (~ctx=?, exp) => {
+  let ctx =
+    switch (ctx) {
+    | Some(c) => c
+    | None => Builtins.ctx_init(Some(Int))
+    };
+  switch (Statics.mk(CoreSettings.on, ctx, exp)) {
+  | result => `Ok(result)
+  | exception e when QCheck_Util.is_alias_loop(e) => `Skip
+  };
+};
+
+/* Assert that `violations` finds nothing in the info map `exp` produces.
+   A program statics cannot process is skipped, as in `safe_statics`,
+   unless `skipped` says otherwise. */
+let check_no_violations =
+    (
+      ~skipped=() => (),
+      ~violations: (Statics.Map.t, Language.Exp.t) => list('a),
+      ~show: 'a => string,
+      ~msg: string,
+      exp: Language.Exp.t,
+    )
+    : unit =>
+  switch (safe_statics(exp)) {
+  | `Skip => skipped()
+  | `Ok(info_map, _elab) =>
+    Alcotest.(
+      check(
+        list(string),
+        msg,
+        [],
+        List.map(~f=show, violations(info_map, exp)),
+      )
+    )
+  };
+
+/* `check_no_violations` for a fixed program: one statics skips checks
+   nothing, so fail instead. */
+let check_no_violations_never_skipped = (~violations, ~show, ~msg, exp) =>
+  check_no_violations(
+    ~skipped=() => Alcotest.fail("statics skipped the program: " ++ msg),
+    ~violations,
+    ~show,
+    ~msg,
+    exp,
+  );
