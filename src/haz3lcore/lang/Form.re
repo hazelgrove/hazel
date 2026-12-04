@@ -632,12 +632,19 @@ module Expansion = {
     };
   };
 
-  /* Check if token is a leading delimiter in ANY sort (sort-agnostic) */
-  let is_leading = (t: Token.t): bool =>
-    switch (List.Assoc.find(expansions, t, ~equal=Poly.equal)) {
-    | Some((_, Left)) => true
-    | _ => false
-    };
+  /* Whether the token is a leading delimiter in any sort. Asked on every
+     shard insertion, so the answers are tabulated once (see
+     is_infix_delimiter_op_prefix). */
+  let is_leading: Token.t => bool = {
+    let tbl: Stdlib.Hashtbl.t(Token.t, unit) = Stdlib.Hashtbl.create(64);
+    List.iter(expansions, ~f=((t, (_, d): (Label.t, Direction.t))) =>
+      switch (d) {
+      | Left => Stdlib.Hashtbl.replace(tbl, t, ())
+      | Right => ()
+      }
+    );
+    t => Stdlib.Hashtbl.mem(tbl, t);
+  };
 };
 
 /* FormId lookup/classification layer (property-tested in
