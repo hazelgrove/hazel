@@ -54,6 +54,7 @@ let (suite, exit_with_test_status) =
     @ Test_AgentControlFlow.tests
     @ [Test_AgentUX.tests]
     @ Test_ExpToSegment.all
+    @ Test_ReadBack.tests
     @ Test_Typ.tests
     @ Test_Statics.tests
     @ Test_Elaboration.tests

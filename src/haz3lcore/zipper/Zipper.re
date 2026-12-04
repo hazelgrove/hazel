@@ -869,12 +869,11 @@ let missing_shards_hd = (z: t): option(Tile.t) =>
   z |> local_missing_shards |> ListUtil.hd_opt;
 
 let find_missing_shard = (tok: Token.t, z: t): option(Tile.t) =>
-  if (Form.is_ambiguous_polymorph(tok)) {
-    /* Special case for ambiguous polymorphs. These tokens
-       occur both on their own as infix ops and as delimiters of
-       multi-delimiter forms. To give the singleton form a chance, we
-       only match these to incomplete tiles to form their multi forms
-       when they're on the top of the stack */
+  if (Form.is_ambiguous_polymorph(tok) || Form.Expansion.is_leading(tok)) {
+    /* These tokens can also be a missing shard deeper in the stack (`test`
+       in `hint … test … end`, the `->` of several forms), so they complete
+       an incomplete tile only at the top of the stack and otherwise open
+       their own. */
     missing_shards_hd(z)
     |> Option.map(~f=Tile.effective_label) == Some([tok])
       ? missing_shards_hd(z) : None;
