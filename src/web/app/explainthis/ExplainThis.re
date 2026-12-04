@@ -838,7 +838,7 @@ let decide =
     | _ => Prose("Signature item")
     }
   | Some(InfoMPat(_)) => Prose("Module name")
-  | Some(InfoExp({user_term: term, _})) =>
+  | Some(InfoExp({user_term: term, cls, _})) =>
     let rec get_message_exp = (term): decision =>
       switch ((term: Exp.term)) {
       | DrvQuote(_) =>
@@ -1428,7 +1428,13 @@ let decide =
       | Match(scrut, _rules) =>
         let scrut_id = IdTagged.rep_id(scrut);
         get_message(CaseExp.case(~scrut_id));
-      | Constructor(v, _) => get_message(TerminalExp.ctr(v))
+      | Constructor(v, _) =>
+        /* A capitalized name statics resolved to a variable (a module
+           bound by `module M = …`) is a variable, not a constructor. */
+        switch (cls) {
+        | Exp(Var) => get_message(TerminalExp.var_exps(v))
+        | _ => get_message(TerminalExp.ctr(v))
+        }
       | Module(_) => message_single(ModuleExp.single)
       | ModuleExp(_) => message_single(ModuleKeywordExp.single)
       | Projector(_, e) => get_message_exp(e.term)
