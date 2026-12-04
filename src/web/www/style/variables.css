@@ -59,4 +59,16 @@
   /* HACKS */
   --modal-back-z: 100;
   --modal-z: 101;
+
+  /* ── Prover colors ────────────────────────────────────────────────── */
+
+  /* TODO: give these roles in the Colors slide (colors.hz, then
+     BuiltinsColorScheme.role_groups and ColorConfiguration.aliases) and
+     delete them here. Until then they are the light scheme's values in
+     every scheme. */
+
+  /* Runtime problems in the problems sidebar */
+  --RT0: oklch(90% 0.06 350); /* row fill */
+  --RT1: oklch(60% 0.25 350); /* stroke */
+  --RT2: oklch(40% 0.25 350); /* active stroke */
 }
