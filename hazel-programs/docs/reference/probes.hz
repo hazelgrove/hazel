@@ -213,7 +213,7 @@ b;
 # only one available is "View as table", which accepts any list of      #
 # labeled tuples. The sample below has it opened already — click the    #
 # probe sample to open its context menu and choose "Hide table" to      #
-# close the modal. Inside the table you can drop columns, rename,       #
+# close the drawer. Inside the table you can drop columns, rename,      #
 # sort, filter, group by, etc.                                          #
 
 let inventory = ^^table([
@@ -231,7 +231,7 @@ let inventory = ^^table([
 
 
 
-# Actions you take in the table modal are real syntax edits — they    #
+# Actions you take in the table drawer are real syntax edits — they   #
 # rewrite the underlying probed expression. Try dropping a column,    #
-# then close the modal: the source above now ends in `|> map(...)`.   #
+# then close the drawer: the source above now ends in `|> map(...)`.  #
 
