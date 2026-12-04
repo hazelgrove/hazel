@@ -123,6 +123,8 @@ type t =
       name: Var.t,
       typ: Typ.t,
     })
+  /* `N.T` where nothing named N is bound. */
+  | TypFreePathRoot(Var.t)
   | TypWantConstructorFoundType(Typ.t)
   | TypWantConstructorFoundAp
   | TypParseFailure
