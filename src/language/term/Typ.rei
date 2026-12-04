@@ -119,13 +119,19 @@ let unbound_to_unknown: (Ctx.t, t) => t;
 let unshadow: (Ctx.t, TyVar.t) => option(TyVar.t);
 
 /* Bind the type variable [tp], a pattern naming [name], over a scope, as
-   [kind]. Every binder statics reads binds through here: when [name] is
-   bound in ctx the binder is renamed (unshadow), so it captures nothing.
-   Returns ctx extended, and the name and pattern it is bound as, which
-   are what the scope's types name it by. Binding that pattern again in the
-   same ctx binds the same name. */
+   [kind]. Every binder statics reads binds through here, or through
+   bind_named once it is named: when [name] is bound in ctx the binder is
+   renamed (unshadow), so it captures nothing. Returns ctx extended, and
+   the name and pattern it is bound as, which are what the scope's types
+   name it by. */
 let bind_tvar:
   (Ctx.t, ~name: TyVar.t, TPat.t, Ctx.kind) => (Ctx.t, TyVar.t, TPat.t);
+
+/* ctx extended with [tp] bound as [name], a binder that is already named
+   apart from ctx: by bind_tvar in this ctx, or by resolve_vars, which
+   renamed it, and the types in its scope, as bind_tvar would. It is not
+   renamed again, since its scope already names it [name]. */
+let bind_named: (Ctx.t, ~name: TyVar.t, TPat.t, Ctx.kind) => Ctx.t;
 
 /* ty, written where ctx is in scope, with each type variable named as the
    binding it refers to. A binder inside ty whose name is bound is renamed

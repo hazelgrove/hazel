@@ -461,6 +461,17 @@ let unshadow = (ctx: Ctx.t, name: TyVar.t): option(TyVar.t) =>
   is_bound(ctx, name)
     ? Some(TyVar.fresh(~taken=is_bound(ctx), name)) : None;
 
+let bind_named =
+    (ctx: Ctx.t, ~name: TyVar.t, tp: TPat.t, kind: Ctx.kind): Ctx.t =>
+  Ctx.extend_tvar(
+    ctx,
+    {
+      name,
+      id: TPat.rep_id(tp),
+      kind,
+    },
+  );
+
 let bind_tvar =
     (ctx: Ctx.t, ~name: TyVar.t, tp: TPat.t, kind: Ctx.kind)
     : (Ctx.t, TyVar.t, TPat.t) => {
@@ -469,18 +480,7 @@ let bind_tvar =
     | None => (name, tp)
     | Some(renamed) => (renamed, TPat.rename(renamed, tp))
     };
-  (
-    Ctx.extend_tvar(
-      ctx,
-      {
-        name,
-        id: TPat.rep_id(tp),
-        kind,
-      },
-    ),
-    name,
-    tp,
-  );
+  (bind_named(ctx, ~name, tp, kind), name, tp);
 };
 
 /* The type variable that `x`, written where ctx is in scope, refers to:

@@ -2595,15 +2595,14 @@ and uexp_to_info_map =
             m,
           )
           |> snd;
-        let bind = ty => {
-          let (ctx, _, _) = Typ.bind_tvar(ctx, ~name, bound, Singleton(ty));
-          ctx;
-        };
+        let bind = ty => Typ.bind_named(ctx, ~name, bound, Singleton(ty));
+        /* ctx_def: where the definition's info is read. The alias is in
+           scope there, as it was where its names were resolved. */
         let (ty_def, ctx_def, ctx_body) =
           switch (def) {
           | Plain =>
             let ty = Typ.unbound_to_unknown(ctx, utyp_desugared);
-            (ty, ctx, bind(ty));
+            (ty, ctx_self, bind(ty));
           | Recursive(ty_rec) =>
             let ty_rec = Typ.unbound_to_unknown(ctx, ty_rec);
             let ctx_def = bind(ty_rec);
@@ -2622,11 +2621,13 @@ and uexp_to_info_map =
           go(~ctx=ctx_body, ~ana, body, m);
         /* Make sure types don't escape their scope */
         let ty_escape = Typ.subst(ty_def, bound, ty_body);
+        /* The definition as resolved above, where the alias binds itself,
+           so the info names each binder as ty_def does. */
         let m =
-          utyp_to_info_map(
+          resolved_utyp_to_info_map(
             ~ctx=ctx_def,
             ~ancestors=ancestors_inclusive,
-            utyp,
+            def_written,
             m,
           )
           |> snd;
@@ -3775,6 +3776,9 @@ and utyp_to_ty_and_info_map =
     Typ.desugar_sig(ctx, info.user_term) |> Typ.unbound_to_unknown(ctx);
   (info, ty, m);
 }
+/* Info for a type resolve_vars has already resolved: ctx binds each name
+   it refers to as resolve_vars resolved it, and its binders, named apart
+   there, bind as they are named. */
 and resolved_utyp_to_info_map =
     (
       ~ctx,
@@ -4077,8 +4081,7 @@ and resolved_utyp_to_info_map =
         m,
       )
       |> snd;
-    /* resolve_vars has renamed the binder apart, so it binds as it is */
-    let (body_ctx, _, _) = Typ.bind_tvar(ctx, ~name, utpat, Abstract);
+    let body_ctx = Typ.bind_named(ctx, ~name, utpat, Abstract);
     let m =
       resolved_utyp_to_info_map(
         tbody,
@@ -4121,9 +4124,7 @@ and resolved_utyp_to_info_map =
         m,
       )
       |> snd;
-    /* resolve_vars has renamed the binder apart, so it binds as it is */
-    let (body_ctx, _, _) =
-      Typ.bind_tvar(ctx, ~name, utpat, Singleton(utyp));
+    let body_ctx = Typ.bind_named(ctx, ~name, utpat, Singleton(utyp));
     let m =
       resolved_utyp_to_info_map(
         tbody,
