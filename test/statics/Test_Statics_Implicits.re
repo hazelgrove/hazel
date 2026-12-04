@@ -119,6 +119,22 @@ out|},
     Some(T.prod([T.int(), T.int()])),
   );
 
+/* The outer module's path in `y`'s type stays the outer module's inside
+   the arrow and at the call, where only the binder's own paths are
+   instantiated. Fails until #2508's binder-naming gap is fixed: the call
+   substitutes the instance for the binder's written name, which captures
+   the outer S.T and leaves x's S.T unsubstituted. */
+let test_binder_does_not_capture_outer_module_path =
+  fully_consistent_typecheck(
+    "An implicit binder does not capture an outer module's path of its name",
+    shadowing_binder(
+      {|let g = fun (y : S.T) -> fun (implicit S : SHOW, x : S.T) -> (y, x) in
+let out : (Bool, Int) = g(true)(ShowInt, 3) in
+out|},
+    ),
+    Some(T.prod([T.bool(), T.int()])),
+  );
+
 let test_equation_lost_by_plain_parameter =
   has_mark_test(
     "A plain module parameter loses the equation, and says so",
@@ -504,6 +520,7 @@ let tests = (
     test_equation_kept,
     test_binder_shadowing_module_in_body,
     test_binder_shadowing_module_keeps_equation,
+    test_binder_does_not_capture_outer_module_path,
     test_equation_kept_rejects,
     test_equation_lost_by_plain_parameter,
     test_not_found,
