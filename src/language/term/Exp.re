@@ -18,10 +18,11 @@ type cls =
   | TupleExtension
   | Tuple
   | Dot
-  /* A Dot whose left side is a module or a labeled tuple: classes statics
-     gives, not term forms. */
+  /* A Dot whose left side is a module or a labeled tuple, and the label of
+     a module's: classes statics gives, not term forms. */
   | ModuleProjection
   | TupleProjection
+  | ModuleMember
   | Var
   | Let
   | Theorem
@@ -269,6 +270,7 @@ let show_cls: cls => string =
   | Dot => "Dot operator"
   | ModuleProjection => "Module projection"
   | TupleProjection => "Labeled tuple projection"
+  | ModuleMember => "Module member"
   | Var => "Variable reference"
   | Let => "Let expression"
   | Theorem => "Theorem expression"

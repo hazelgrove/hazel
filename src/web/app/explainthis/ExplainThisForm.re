@@ -155,6 +155,9 @@ type example_id =
   | SigType1
   | ModuleKeyword1
   | ModuleKeywordDecl1
+  | ModuleDotTyp1
+  | ModuleDotExp1
+  | SigModule1
   | SigTypeAbstract1
   | ImplicitPat1
   | ImplicitTyp1;
@@ -309,6 +312,11 @@ type form_id =
   | SigTypeDecl
   | ModuleKeywordExp
   | ModuleKeywordDecl
+  | ModuleRefTyp
+  | ModuleDotTyp
+  | ModuleMember
+  | ModuleDotExp
+  | SigModuleDecl
   | SigTypeAbstractDecl
   | ImplicitPat
   | ImplicitTyp;

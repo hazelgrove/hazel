@@ -175,12 +175,13 @@ let instantiate =
     /* A binder erased here is one resolution could not supply, and that
        failure is already marked, so this stays unknown rather than becoming
        an escaped abstract type that would cascade. */
-    Typ.avoid(
-      Typ.bind_implicits(ctx, erased),
+    let (inner, rename, _) = Typ.bind_implicits(ctx, erased);
+    Typ.leave_scope(
       ~escape_to=ErasesToUnknown,
-      ~escaping=Typ.binder_names(erased),
-      ty,
-    )
+      ~inner,
+      ~outer=ctx,
+      rename(ty),
+    );
   };
 };
 
@@ -231,9 +232,10 @@ let plan =
   let n = p - k;
   let literal = literal_items(arg);
   let instances = Ctx.implicit_instances(ctx);
-  let instance_names = List.map(~f=(v: Ctx.var_entry) => v.name, instances);
+  let instance_names =
+    List.map(~f=(v: Ctx.var_entry) => TyVar.written(v.name), instances);
   let strengthened = (v: Ctx.var_entry) =>
-    Typ.strengthen(v.typ, ~path=Var(TyVar.of_written(v.name)) |> Typ.temp);
+    Typ.strengthen(v.typ, ~path=Var(v.name) |> Typ.temp);
   /* One reading of the argument: [m] components with types [arg_tys] and
      expressions [arg_exps]; None when the arity fits no assignment. */
   let attempt = (~literal, ~m, ~arg_tys, ~arg_exps): option(t) =>
@@ -281,8 +283,7 @@ let plan =
           List.filter(
             ~f=
               (v: Ctx.var_entry) => {
-                let subst =
-                  subst @ [(s, Var(TyVar.of_written(v.name)) |> Typ.temp)];
+                let subst = subst @ [(s, Var(v.name) |> Typ.temp)];
                 let erased =
                   erased @ List.filter_map(~f=(((b, _), _)) => b, rest);
                 let inst = instantiate(ctx, ~subst, ~erased);
@@ -394,10 +395,10 @@ let plan =
               switch (cands) {
               | [v] =>
                 go(
-                  subst @ [(s, Var(TyVar.of_written(v.name)) |> Typ.temp)],
+                  subst @ [(s, Var(v.name) |> Typ.temp)],
                   erased,
-                  [Some(Instance(v.name)), ...slots],
-                  resolved @ [(s, v.name)],
+                  [Some(Instance(TyVar.written(v.name))), ...slots],
+                  resolved @ [(s, TyVar.written(v.name))],
                   marks,
                   items,
                   rest,
@@ -432,7 +433,10 @@ let plan =
                       binder: s,
                       signature: sig_,
                       candidates:
-                        List.map(~f=(v: Ctx.var_entry) => v.name, cands),
+                        List.map(
+                          ~f=(v: Ctx.var_entry) => TyVar.written(v.name),
+                          cands,
+                        ),
                     }),
                   ],
                   items,

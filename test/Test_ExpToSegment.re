@@ -97,6 +97,18 @@ let tests = (
       | _ => Alcotest.fail("Failed to parse the ascription")
       }
     ),
+    test_case("A module is not wrapped in parentheses", `Quick, () =>
+      switch (Parser.to_term("let m = {let x = 1} in m", ~root=Exp)) {
+      | Some(e) =>
+        check(
+          string,
+          "module",
+          "let m = { let x = 1 } in m",
+          print_seg(exp_to_segment(e)),
+        )
+      | None => Alcotest.fail("Failed to parse")
+      }
+    ),
     test_case(
       "Literals",
       `Quick,

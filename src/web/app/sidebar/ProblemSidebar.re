@@ -75,7 +75,8 @@ let problem_status_view = (~globals, ci: Language.Info.t): Node.t =>
   | InfoDrv(ci) => DrvCursorInspector.drv_view(~globals, ci)
   | InfoMod({cls, user_term, marks, ty, ctx, _}) =>
     CursorInspector.mod_view(~globals, ~ctx, cls, ~user_term, ~marks, ~ty)
-  | InfoSig({cls, marks, _}) => CursorInspector.sig_view(cls, ~marks)
+  | InfoSig({cls, marks, member, ctx, _}) =>
+    CursorInspector.sig_view(~globals, ~ctx, cls, ~marks, ~member)
   | InfoMPat({cls, _}) =>
     span(
       ~attrs=[clss(["problem-description"])],
