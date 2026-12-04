@@ -339,9 +339,11 @@ module Runtime = {
     sint_of_float: f => { const t = Math.trunc(f); if (!(t >= -2147483648 && t <= 2147483647)) { const e = new Error("hazel-jit: invalid operation: IntegerTooBig"); e.$invalid = "IntegerTooBig"; throw e; } return t === 0 ? 0 : t; },
     int_of_sint: n => n,
     sint_of_int: n => { if (n > 2147483647 || n < -2147483648) { const e = new Error("hazel-jit: invalid operation: IntegerTooBig"); e.$invalid = "IntegerTooBig"; throw e; } return Number(n); },
-    int_of_string: s => { let r; try { if (s.trim() === "") throw 0; r = BigInt(s); } catch (_) { const e = new Error("hazel-jit: invalid operation: InvalidOfString"); e.$invalid = "InvalidOfString"; throw e; }
+    /* (Cyrus's review of #2859, bug 5: BigInt and Number took strings the interpreter does not, " 5" and "", and missed
+       ones it does, "1_000") the decimal forms read here, underscores dropped; any other stops, and the interpreter answers */
+    int_of_string: s => { let r; try { if (!/^-?[0-9][0-9_]*$/.test(s)) throw 0; r = BigInt(s.replace(/_/g, "")); } catch (_) { const e = new Error("hazel-jit: invalid operation: InvalidOfString"); e.$invalid = "InvalidOfString"; throw e; }
       return r <= 9007199254740991n && r >= -9007199254740991n ? Number(r) : r; },
-    float_of_string: s => Number(s),
+    float_of_string: s => { if (!/^-?[0-9][0-9_]*(\.[0-9_]*)?([eE][-+]?[0-9][0-9_]*)?$/.test(s)) { const e = new Error("hazel-jit: invalid operation: InvalidOfString"); e.$invalid = "InvalidOfString"; throw e; } return Number(s.replace(/_/g, "")); },
     /* (^ticket(761), found 11-16: s.length counted UTF-16 units, so string_length("\u{1F44B}") was 2 here and 1 in
        Hazel) a string's length, and string_sub's offsets, in graphemes, as HazelString has them (Intl.Segmenter, its
        reference); an ASCII string without a carriage return is its own graphemes, Unicode.length's fast path */
@@ -427,7 +429,7 @@ module Runtime = {
       for (let i = 0; i < x.length && i < y.length; i++) if (x[i] !== y[i]) return { $c: x[i] < y[i] ? "Lt" : "Gt" };
       return { $c: x.length < y.length ? "Lt" : x.length > y.length ? "Gt" : "Eq" }; },
     invert_ord: o => o.$c === "Lt" ? { $c: "Gt" } : o.$c === "Gt" ? { $c: "Lt" } : o,
-    abs: n => typeof n === "number" ? Math.abs(n) : (n < 0n ? -n : n), abs_float: Math.abs, ceil: Math.ceil, floor: Math.floor, round: Math.round,
+    abs: n => typeof n === "number" ? Math.abs(n) : (n < 0n ? -n : n), abs_float: Math.abs, ceil: Math.ceil, floor: Math.floor, round: x => x < 0 ? -Math.round(-x) : Math.round(x),   /* (Cyrus's review, bug 4: OCaml's Float.round, halves away from zero; Math.round takes them up) */
     sqrt: Math.sqrt, exp: Math.exp, log: Math.log, log10: Math.log10,
     sin: Math.sin, cos: Math.cos, tan: Math.tan, asin: Math.asin, acos: Math.acos, atan: Math.atan,
     atan2: ([y, x]) => Math.atan2(y, x),
@@ -2447,9 +2449,11 @@ and tail =
   | TyAlias(tp, ty, e) =>
     note_alias(st, tp, ty);
     again(e);
+  /* (Cyrus's review of #2859, bug 2: without opw, a checked run never asked about a hole in the condition, and the
+     hole's opaque object, truthy, took the then branch) */
   | If(c, a, b) =>
     "if ("
-    ++ go(c)
+    ++ opw(go(c))
     ++ ") { "
     ++ again(a)
     ++ " } else { "

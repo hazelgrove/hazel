@@ -564,11 +564,16 @@ and is_record = (ty: option(Typ.t), v: Js.Unsafe.any): bool =>
   switch (Option.map(ty, ~f=(t: Typ.t) => t.term)) {
   | Some(Prod([_, ..._] as tys)) =>
     List.for_all(tys, ~f=t => Option.is_some(Typ.match_tup_label(t)))
-  | Some(Prod([]) | List(_) | Sum(_)) => false
+  /* (Cyrus's review of #2859, bug 3: a typed array, a cell or an opaque value, an action's, was read as a record, and an
+     array a compiled function gave back came back as a labeled tuple) not records, as Runtime.isrec has it: so of_js
+     reports them unsupported, and the call is the interpreter's */
+  | Some(Prod([]) | List(_) | Sum(_) | Named(_)) => false
   | _ =>
     Js.to_bool(
       Js.Unsafe.fun_call(
-        Js.Unsafe.pure_js_expr({|(t => !("$h" in t) && !("$c" in t))|}),
+        Js.Unsafe.pure_js_expr(
+          {|(t => !Array.isArray(t) && !("$h" in t) && !("$c" in t) && !("$opaque" in t) && !ArrayBuffer.isView(t) && !("$cell" in t))|},
+        ),
         [|v|],
       ),
     )

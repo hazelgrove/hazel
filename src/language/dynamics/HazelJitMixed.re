@@ -273,11 +273,26 @@ let made = ref(0);
 let rewrite = (program: Exp.t): Exp.t => {
   compiled_names := [];
   not_compiled := [];
-  Stdlib.Hashtbl.reset(Builtins.made_at_run_time);
-  /* the accepted definitions in scope, newest first: a let's pattern and definition, or a type alias */
-  let chain: ref(list(Exp.t => Exp.t)) = ref([]);
+  /* (Cyrus's review of #2859, bug 6: resetting Builtins.made_at_run_time here wiped the builtins of programs rewritten
+     before, and evaluating one of them again raised InvalidBuiltin. Each compiled name has its own number (made), so the
+     table keeps them all.) */
+  /* the accepted definitions in scope, newest first: the names each binds, and its let (a pattern and definition) or type
+     alias */
+  let chain: ref(list((list(string), Exp.t => Exp.t))) = ref([]);
   let unit_for = (last: Exp.t): Exp.t =>
-    List.fold_left(chain^, ~init=last, ~f=(body, wrap) => wrap(body));
+    List.fold_left(chain^, ~init=last, ~f=(body, (_, wrap)) => wrap(body));
+  /* (Cyrus's review of #2859, bug 1) a binding not compiled still shadows: the older definitions of the names its pattern
+     binds leave the chain, so a later function's unit does not take one of them for the name (with them gone, the name is
+     free there, and that function is the interpreter's) */
+  let shadow = (p: Pat.t): unit => {
+    let names = Pat.bound_vars(p);
+    if (!List.is_empty(names)) {
+      chain :=
+        List.filter(chain^, ~f=((bound, _)) =>
+          !List.exists(bound, ~f=n => List.mem(names, n, ~equal=String.equal))
+        );
+    };
+  };
   /* a definition of a function with its whole type declared, compiled: the pattern and definition that replace it */
   let accept = (p: Pat.t, def: Exp.t): option((Pat.t, Exp.t)) =>
     switch (name_of(p), declared_result(p, def), is_function(strip(def))) {
@@ -326,7 +341,7 @@ let rewrite = (program: Exp.t): Exp.t => {
               Some(Exp.fresh(BuiltinFun(compiled_name)));
             },
           );
-          chain := [(b => Exp.fresh(Let(p, def, b))), ...chain^];
+          chain := [([f], (b => Exp.fresh(Let(p, def, b)))), ...chain^];
           compiled_names := [f, ...compiled_names^];
           /* (a bare name: the definition's own ascription, kept, cast the builtin's answers again, and a stuck answer
              showed the cast, (10 / 0 : Int), where the interpreter alone has none; CI 11-17) */
@@ -350,7 +365,7 @@ let rewrite = (program: Exp.t): Exp.t => {
         term: ModuleExp(mp, into(def), go(body)),
       }
     | TyAlias(tp, t, body) =>
-      chain := [(b => Exp.fresh(TyAlias(tp, t, b))), ...chain^];
+      chain := [([], (b => Exp.fresh(TyAlias(tp, t, b)))), ...chain^];
       {
         ...e,
         term: TyAlias(tp, t, go(body)),
@@ -361,10 +376,12 @@ let rewrite = (program: Exp.t): Exp.t => {
           ...e,
           term: Let(p', def', go(body)),
         }
-      | None => {
+      | None =>
+        shadow(p);
+        {
           ...e,
           term: Let(p, into(def), go(body)),
-        }
+        };
       }
     | _ => e
     }
@@ -405,13 +422,15 @@ let rewrite = (program: Exp.t): Exp.t => {
           ...item,
           term: ModLet(p', def'),
         }
-      | None => {
+      | None =>
+        shadow(p);
+        {
           ...item,
           term: ModLet(p, into(def)),
-        }
+        };
       }
     | ModType(tp, t) =>
-      chain := [(b => Exp.fresh(TyAlias(tp, t, b))), ...chain^];
+      chain := [([], (b => Exp.fresh(TyAlias(tp, t, b)))), ...chain^];
       item;
     | ModuleMod(mp, def) => {
         ...item,

@@ -136,6 +136,27 @@ let mixed = (~fell_back=false, name, src, names) =>
     },
   );
 
+/* (Cyrus's review of #2859) mixed mode's answer the interpreter's, whatever it compiled */
+let mixed_agrees = (name, src) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let elab = elaborate(parse_exp(src));
+      let expected = Test_Evaluator_Prelude.evaluate(elab);
+      let got = Test_Evaluator_Prelude.evaluate(HazelJitMixed.rewrite(elab));
+      check(
+        bool,
+        "the interpreter's answer: "
+        ++ compact(expected)
+        ++ "\nmixed: "
+        ++ compact(got),
+        true,
+        same_value(expected, got),
+      );
+    },
+  );
+
 let not_compiled = (name, src, reason) =>
   test_case(name, `Quick, () =>
     switch (
@@ -410,6 +431,17 @@ let big_int_tests = [
   agreement("as a string", "string_of_int(2 ** 70)"),
   agreement("as a float", "float_of_int(2 ** 60)"),
   /* string_of_float compiled as js_of_ocaml runs OCaml's (%.12g, its roundings, "3." for 3), the interpreter beside it */
+  /* (Cyrus's review of #2859, bugs 4 and 5) round's halves away from zero, as Float.round; the strings the interpreter
+     reads, and the ones it does not, where both stop */
+  agreement("round(0. -. 2.5)", "round(0. -. 2.5)"),
+  agreement("round(2.5)", "round(2.5)"),
+  agreement("round(0. -. 0.4)", "round(0. -. 0.4)"),
+  agreement("float_of_string(\"1_000\")", "float_of_string(\"1_000\")"),
+  agreement("float_of_string(\"2.5e3\")", "float_of_string(\"2.5e3\")"),
+  agreement("float_of_string(\"abc\")", "float_of_string(\"abc\")"),
+  agreement("float_of_string(\"\")", "float_of_string(\"\")"),
+  agreement("int_of_string(\"1_000\")", "int_of_string(\"1_000\")"),
+  agreement("int_of_string(\" 5\")", "int_of_string(\" 5\")"),
   agreement("string_of_float(3.)", "string_of_float(3.)"),
   agreement("string_of_float(0.5)", "string_of_float(0.5)"),
   agreement("string_of_float(0.1 +. 0.2)", "string_of_float(0.1 +. 0.2)"),
@@ -847,6 +879,46 @@ let mixed_measured_tests = [
 let act_hole_carried = "let g : Float -> Float = fun v -> let a = floats32(1) in let r = run_act(set(cell(a, 0), v)) in peek(a, 0) in g(?)";
 
 let mixed_tests = [
+  /* (Cyrus's review of #2859, bugs 1, 2, 3 and 6) */
+  mixed_agrees(
+    "mixed: a name shadowed by a binding not compiled is the newer one",
+    "let f : Int -> Int = fun x -> x + 1 in let f = fun x -> x * 10 in let g : Int -> Int = fun x -> f(x) in g(1)",
+  ),
+  mixed_agrees(
+    "mixed: a name shadowed by a tuple pattern",
+    "let f : Int -> Int = fun x -> x + 1 in let (f, _) = (fun x -> x * 10, 0) in let g : Int -> Int = fun x -> f(x) in g(1)",
+  ),
+  mixed_agrees(
+    "mixed: a recursive function's condition a hole, in tail position",
+    "let f : (Bool, Int) -> Int = fun (b, n) -> if n == 0 then (if b then 1 else 2) else f(b, n - 1) in f(?, 3)",
+  ),
+  mixed_agrees(
+    "mixed: a recursive function branching on its hole argument",
+    "let f : Bool -> Int = fun b -> if b then 1 else f(true) in f(?)",
+  ),
+  mixed_agrees(
+    "mixed: an array a compiled function gives back",
+    "let mk : Int -> Floats32 = fun n -> floats32(n) in size(mk(3))",
+  ),
+  test_case(
+    "mixed: a program rewritten after another, the first still runs",
+    `Quick,
+    () => {
+      let a =
+        elaborate(parse_exp("let f : Int -> Int = fun x -> x + 9 in f(1)"));
+      let b =
+        elaborate(parse_exp("let h : Int -> Int = fun x -> x * 2 in h(4)"));
+      let expected = Test_Evaluator_Prelude.evaluate(a);
+      let ra = HazelJitMixed.rewrite(a);
+      let _ = HazelJitMixed.rewrite(b);
+      check(
+        bool,
+        "the first program's answer",
+        true,
+        same_value(expected, Test_Evaluator_Prelude.evaluate(ra)),
+      );
+    },
+  ),
   mixed(
     "mixed: a recursive function, its type declared",
     "let fact : Int -> Int = fun n -> if n == 0 then 1 else n * fact(n - 1) in fact(10)",
