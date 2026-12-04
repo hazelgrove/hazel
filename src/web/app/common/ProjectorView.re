@@ -171,14 +171,13 @@ module Model = {
         ~indicated: option(Indicated.piece),
         ~selection_ids: list(Id.t),
         ~info: ProjectorBase.info,
+        ~error: bool,
         ~id: Id.t,
         ~sort: Sort.t,
       )
       : status => {
     sort,
-    error:
-      Option.map(~f=Language.Info.is_error, info.statics)
-      |> Option.value(~default=false),
+    error,
     warning:
       Option.map(~f=Language.Info.is_warning, info.statics)
       |> Option.value(~default=false),
@@ -197,8 +196,17 @@ module Model = {
         ~sample_focus: Language.Sample.Focus.t,
         ~editor_active: bool,
         ~elaborated: option(Language.Exp.t),
+        ~error_ids: list(Id.t),
       ) => {
     let {projectors, measured, term_data, selection_ids, _}: CachedSyntax.t = syntax;
+    /* Where the editor shows each error. A projector hides its syntax, so
+       an error anywhere in it, projectors it folds included, is shown at
+       the projector, as next/previous problem finds it. */
+    let errors_shown_at =
+      List.filter_map(
+        error_ids,
+        ~f=ErrorSites.located(~info_map=statics, ~measured),
+      );
     List.filter_map(
       ~f=
         ((id, _)) => {
@@ -226,6 +234,7 @@ module Model = {
                 ~indicated,
                 ~selection_ids,
                 ~info,
+                ~error=List.mem(errors_shown_at, id, ~equal=Id.equal),
                 ~id,
               ),
             statics_map: statics,
