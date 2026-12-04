@@ -1542,6 +1542,134 @@ let perspective_extension_tests = [
   ),
 ];
 
+/* --- ProbeProj.many_values: the drawer's per-sample values in Many mode --- */
+
+let many_values_tests = {
+  let int_exp = (n: int): Exp.t =>
+    switch (Haz3lcore.Parser.to_term(string_of_int(n), ~root=Sort.Exp)) {
+    | Some(e) => e
+    | None => failwith("parse")
+    };
+  /* Samples at distinct sequence points, each with its own value; they
+     share the (empty) call stack, so none is filtered out */
+  let sample_with = (n: int): Sample.t => {
+    ...mk_sample(~seq=n, ~step_start=n, ~step_end=n, []),
+    id: n,
+    value: int_exp(n),
+  };
+  let statics_of = (src: string): option(Statics.Info.t) => {
+    let term =
+      Haz3lcore.Parser.to_term(src, ~root=Sort.Exp) |> Option.value_exn;
+    let (info_map, _) =
+      Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+    Statics.Map.lookup(Exp.rep_id(term), info_map);
+  };
+  let info_of =
+      (~dynamics=true, ~statics=true, n: int): Haz3lcore.ProjectorBase.info => {
+    id: Id.mk(),
+    syntax: [],
+    statics: statics ? statics_of("1") : None,
+    dynamics:
+      dynamics
+        ? Some({
+            samples: List.init(n, ~f=i => sample_with(i + 1)),
+            sample_focus: Sample.Focus.init,
+            pinned_interval: None,
+          })
+        : None,
+    elaborated: None,
+    utility: Haz3lcore.ProjectorInfo.utility,
+  };
+  let many = {
+    ...Haz3lcore.ProbeProj.Settings.init,
+    window: Many,
+  };
+  let single = {
+    ...Haz3lcore.ProbeProj.Settings.init,
+    window: Single,
+  };
+  let values = (~settings=many, info) =>
+    Haz3lcore.ProbeProj.many_values(~settings, info)
+    |> Option.map(~f=List.map(~f=(e: Exp.t) => Exp.show(e)));
+  [
+    test_case("many_values: Single mode is None", `Quick, () =>
+      check(
+        option(list(string)),
+        "single",
+        None,
+        values(~settings=single, info_of(3)),
+      )
+    ),
+    test_case(
+      "many_values: no dynamics or no statics is None",
+      `Quick,
+      () => {
+        check(
+          option(list(string)),
+          "no dynamics",
+          None,
+          values(info_of(~dynamics=false, 3)),
+        );
+        check(
+          option(list(string)),
+          "no statics",
+          None,
+          values(info_of(~statics=false, 3)),
+        );
+      },
+    ),
+    test_case(
+      "many_values: fewer than two samples is None",
+      `Quick,
+      () => {
+        check(option(list(string)), "zero", None, values(info_of(0)));
+        check(option(list(string)), "one", None, values(info_of(1)));
+      },
+    ),
+    test_case(
+      "many_values: two or more samples give every value",
+      `Quick,
+      () => {
+        check(
+          int,
+          "two",
+          2,
+          Option.value_exn(values(info_of(2))) |> List.length,
+        );
+        let got = Option.value_exn(values(info_of(3)));
+        check(
+          list(string),
+          "all values present",
+          List.sort(
+            ~compare=String.compare,
+            List.map([1, 2, 3], ~f=n => Exp.show(int_exp(n))),
+          ),
+          List.sort(~compare=String.compare, got),
+        );
+      },
+    ),
+    test_case(
+      "many_values: the window holds at most max_samples",
+      `Quick,
+      () => {
+        let n = Sample.Window.max_samples(Many);
+        check(
+          int,
+          "at the cap",
+          n,
+          Option.value_exn(values(info_of(n))) |> List.length,
+        );
+        check(
+          int,
+          "over the cap",
+          n,
+          Option.value_exn(values(info_of(n + 5))) |> List.length,
+        );
+      },
+    ),
+  ];
+};
+
 let tests = (
   "SampleSelection",
   List.concat([
@@ -1557,5 +1685,6 @@ let tests = (
     recursive_tests,
     call_click_alignment_tests,
     perspective_extension_tests,
+    many_values_tests,
   ]),
 );

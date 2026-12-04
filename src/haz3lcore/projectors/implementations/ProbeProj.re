@@ -714,8 +714,11 @@ module ValueState = {
 };
 
 /* Shift-drag resizes a sample. While Shift is held, `shift-held` on the
-   body gives samples a horizontal resize cursor; during the drag,
-   `sample-resizing` keeps it wherever the pointer goes (proj-probe.css). */
+   body gives samples a horizontal resize cursor (proj-probe.css limits it
+   to the pointer being over a sample); during the drag, `sample-resizing`
+   keeps it wherever the pointer goes. Shift is "held" only for a bare
+   Shift: any other key clears it (capitals, Shift+arrows), and it is not
+   set while a text field has focus. Installed once, at app startup. */
 module ResizeCursor = {
   let installed = ref(false);
   let set_class = (cls: string, on: bool) => {
@@ -723,12 +726,32 @@ module ResizeCursor = {
     on ? list##add(Js.string(cls)) : list##remove(Js.string(cls));
   };
   let dragging = (on: bool) => set_class("sample-resizing", on);
-  let ensure = () =>
+  /* The editor itself is a focusable div, so any of these has focus
+     instead of it */
+  let typing_elsewhere = (): bool =>
+    switch (Js.Opt.to_option(Dom_html.document##.activeElement)) {
+    | Some(el) =>
+      Js.Opt.test(
+        Js.Unsafe.meth_call(
+          el,
+          "closest",
+          [|
+            Js.Unsafe.inject(
+              Js.string("input, textarea, [contenteditable]"),
+            ),
+          |],
+        ),
+      )
+    | None => false
+    };
+  let install = () =>
     if (! installed^) {
       installed := true;
       let on_key = (down: bool, e: Js.t(Dom_html.keyboardEvent)) => {
         if (Js.Optdef.to_option(e##.key) == Some(Js.string("Shift"))) {
-          set_class("shift-held", down);
+          set_class("shift-held", down && !typing_elsewhere());
+        } else if (down) {
+          set_class("shift-held", false);
         };
         Js._true;
       };
@@ -786,7 +809,6 @@ let value_view =
       sample: Sample.t,
     ) => {
   let {settings, ap_id, utility, _} = ctx;
-  ResizeCursor.ensure();
   let val_pointerdown = (e: Js.t(Dom_html.pointerEvent)) => {
     if (Js.to_bool(e##.shiftKey)) {
       let target =
@@ -931,6 +953,7 @@ let value_view =
       let render_rich = (r: packed_renderer, pm: packed_model) =>
         r.render_model(
           pm,
+          ~scope=string_of_int(sample.id),
           ~info=ctx.p_info,
           ~exp=sample.value,
           ~view_seg=(_, sg) => view_seg(~text_only=false, sg),
@@ -1013,6 +1036,7 @@ let standalone_rich =
     | Some(pm) =>
       r.render_model(
         pm,
+        ~scope="",
         ~info,
         ~exp=value,
         ~view_seg,
@@ -2360,6 +2384,7 @@ let rich_content =
     (
       ~settings,
       ~exp=?,
+      ~scope="",
       ~preview=false,
       model: probe_model,
       info: info,
@@ -2378,6 +2403,7 @@ let rich_content =
     | Some(renderer) when renderer.can_handle(sort, exp) =>
       renderer.render_model(
         preview ? renderer.empty_model : pm,
+        ~scope,
         ~info,
         ~exp,
         ~view_seg,
@@ -2801,10 +2827,11 @@ module M: Projector = {
       );
     /* In drawer mode an active rich renderer replaces the sample view in
      * the drawer itself; inline mode embeds small rich views in the chip. */
-    let rich_of = (~exp=?, ~preview=?, ()) =>
+    let rich_of = (~exp=?, ~scope=?, ~preview=?, ()) =>
       rich_content(
         ~settings,
         ~exp?,
+        ~scope?,
         ~preview?,
         model,
         info,
@@ -2826,7 +2853,12 @@ module M: Projector = {
         };
       let view = (sample: Sample.t) => {
         let live = Some(sample.id) == live_id;
-        rich_of(~exp=sample.value, ~preview=!live, ())
+        rich_of(
+          ~exp=sample.value,
+          ~scope=string_of_int(sample.id),
+          ~preview=!live,
+          (),
+        )
         |> Option.map(~f=node =>
              live
                ? div(

@@ -37,6 +37,7 @@ let (suite, exit_with_test_status) =
       Test_LabeledTuple.tests,
       Test_MakeTerm.tests,
       Test_Menhir.tests,
+      Test_Menhir.concave_marker_group,
       Test_StringUtil.tests,
       Test_TaskReferenceSplit.tests,
       Test_TutorialReferencePanel.tests,
@@ -85,6 +86,7 @@ let (suite, exit_with_test_status) =
     @ Test_RefractorSerialization.tests
     @ [
       Test_TableCore.tests,
+      Test_ProbeUiHelpers.tests,
       Test_StepperPasses.tests,
       Test_TableTransforms.tests,
       Test_RichProbeRegistry.tests,
