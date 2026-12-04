@@ -7,12 +7,11 @@ open Exp;
 module NegationKinds = {
   open Test_Evaluator_Prelude;
   open Alcotest;
-  open Test_Evaluator_Oracles;
 
   let tests = [
     test_case("Negating a float literal is float negation", `Quick, () =>
       check(
-        testable_core_exp,
+        dhexp_typ,
         "-1.5",
         parse_and_evaluate("-1.5"),
         parse_and_evaluate("- 1.5"),
@@ -20,7 +19,7 @@ module NegationKinds = {
     ),
     test_case("A float-annotated negation is float negation", `Quick, () =>
       check(
-        testable_core_exp,
+        dhexp_typ,
         "-5.",
         parse_and_evaluate("-5."),
         parse_and_evaluate("let x : Float = -5 in x"),

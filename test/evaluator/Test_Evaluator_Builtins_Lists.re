@@ -5,7 +5,6 @@ open Test_Evaluator_Prelude;
 module DeclaredTypes = {
   open Language;
   open Alcotest;
-  open Test_Evaluator_Oracles;
 
   let tests = [
     test_case("An empty range keeps its declared type", `Quick, () =>

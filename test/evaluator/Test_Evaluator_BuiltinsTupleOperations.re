@@ -2,10 +2,30 @@ open Alcotest;
 open Language;
 open Test_Evaluator_Prelude;
 
+/* The value `src` evaluates to re-checks at a type at least as precise as
+   the program's. */
+let keeps_its_type = (src: string) => {
+  let uexp = parse_exp(src);
+  let (statics, elab) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), uexp);
+  let ty = elaborated_type(statics, uexp);
+  let result = evaluate(elab);
+  let (statics', _) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(None), result);
+  check(
+    bool,
+    src ++ ": the value keeps the program's type",
+    true,
+    switch (Statics.Map.ty_of(Exp.rep_id(result), statics')) {
+    | Some(ty') => Typ.is_more_precise(Ctx.empty, ty', ty)
+    | None => false
+    },
+  );
+};
+
 /* A tuple operation's result keeps the type the program declares. */
 module DeclaredTypes = {
   open Alcotest;
-  open Test_Evaluator_Oracles;
 
   let tests = [
     test_case("to_lvs of an empty tuple keeps its declared type", `Quick, () =>

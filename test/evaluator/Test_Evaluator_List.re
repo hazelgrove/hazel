@@ -45,7 +45,6 @@ module ElementTypes = {
   open Language;
   open Test_Evaluator_Prelude;
   open Alcotest;
-  open Test_Evaluator_Oracles;
 
   let tests = (
     "Evaluator.List: element types",

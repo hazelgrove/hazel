@@ -1332,7 +1332,6 @@ module RuntimeSafeElaboration = {
   open Language;
   open Test_Evaluator_Prelude;
   open Alcotest;
-  open Test_Evaluator_Oracles;
 
   /* A BuiltinFun with an unknown name elaborates to Invalid, so applying it
      doesn't raise. No surface syntax reaches this. */

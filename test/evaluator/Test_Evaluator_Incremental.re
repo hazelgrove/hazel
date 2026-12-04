@@ -41,6 +41,144 @@ let statics_and_elab = (exp: Exp.t): (Statics.Map.t, Exp.t) =>
 /* Run the incremental evaluator end-to-end, returning the evaluated Exp.t,
  * final EvaluatorState, and resulting incr_eval map (for test-readability we
  * surface the incr map separately even though it also lives in state). */
+/* Collect every (id, value) pair for Atom(Int _) leaves in the tree.
+ * We key on the Atom's own rep_id so the later substitute pass can
+ * find and mutate exactly one leaf without touching any sibling ids. */
+let collect_int_lits = (exp: Exp.t): list((Id.t, Bigint.t)) => {
+  let acc = ref([]);
+  let f_exp = (continue, e: Exp.t): Exp.t => {
+    switch (e.term) {
+    | Atom(Int(n)) => acc := [(Exp.rep_id(e), n), ...acc^]
+    | _ => ()
+    };
+    continue(e);
+  };
+  let _ = TermBase.Exp.map_term(~f_exp, exp);
+  acc^;
+};
+
+/* Replace the Atom(Int _) payload at the given id with `to_`, preserving
+ * the id on the edited node (and on every other node). */
+let replace_int_lit_by_id = (~target: Id.t, ~to_: Bigint.t, exp: Exp.t): Exp.t => {
+  let f_exp = (continue, e: Exp.t): Exp.t =>
+    if (Id.equal(Exp.rep_id(e), target)) {
+      switch (e.term) {
+      | Atom(Int(_)) => {
+          ...e,
+          term: Atom(Int(to_)),
+        }
+      | _ => continue(e)
+      };
+    } else {
+      continue(e);
+    };
+  TermBase.Exp.map_term(~f_exp, exp);
+};
+
+let eval_limited =
+    (~prev=IncrEval.empty, ~eval_info, ~step_limit, elab: Exp.t) =>
+  Evaluator.Limited.evaluate(
+    ~step_limit,
+    ~prev,
+    ~eval_info,
+    ~env=Builtins.env_init,
+    elab,
+  );
+
+/* Check that incremental eval and fresh eval agree on `exp` with one of its int
+   literals bumped by one — `literal_index`, taken modulo how many there are.
+   Skips and `require_comparison` as above. */
+let check_incremental_against_fresh_after_edit =
+    (
+      ~step_limit: int=10000,
+      ~compared: option(ref(int))=?,
+      ~literal_index: int,
+      ~testable: testable(Exp.t),
+      ~msg: string,
+      ~require_comparison: bool,
+      exp: Exp.t,
+    )
+    : unit => {
+  let no_comparison = reason =>
+    if (require_comparison) {
+      failf(
+        "%s, so nothing was compared; re-minimize the counterexample",
+        reason,
+      );
+    };
+  /* Only statics' known failure is let by, so that anything else either
+     raises is a failure. */
+  let eval = (~prev=?, eval_info, elab) =>
+    eval_limited(~prev?, ~eval_info, ~step_limit, elab);
+  let try_statics = exp =>
+    try(Some(statics_and_elab(exp))) {
+    | e when QCheck_Util.is_alias_loop(e) => None
+    };
+  switch (collect_int_lits(exp)) {
+  | [] => no_comparison("the program has no int literal to edit")
+  | lits =>
+    let (target_id, old_value) =
+      List.nth_exn(lits, literal_index mod List.length(lits));
+    /* +1 keeps the type fixed, so the edit typechecks the same as the
+     * original while still changing the value at `target_id`. */
+    let new_value = Bigint.(old_value + of_int(1));
+    let edited =
+      replace_int_lit_by_id(~target=target_id, ~to_=new_value, exp);
+    switch (try_statics(exp), try_statics(edited)) {
+    | (Some((info_map_orig, elab_orig)), Some((info_map_edit, elab_edit))) =>
+      let info_slice_orig =
+        EvalInfo.of_info_map(
+          ~probe_all=CoreSettings.on.probe_all,
+          ~targets=Id.Map.empty,
+          info_map_orig,
+        );
+      let info_slice_edit =
+        EvalInfo.of_info_map(
+          ~probe_all=CoreSettings.on.probe_all,
+          ~targets=Id.Map.empty,
+          info_map_edit,
+        );
+      /* Baseline run (no prev) of the original — its incr_eval becomes
+       * the cache handed to the incremental run of the edited exp. */
+      switch (eval(info_slice_orig, elab_orig)) {
+      | StepLimitExceeded =>
+        no_comparison("the unedited program did not evaluate to a result")
+      | LimitedCompleted((_, state_before)) =>
+        /* Edited evaluated two ways: incrementally (reusing the baseline's
+         * cache) and from scratch (empty prev). These must agree. */
+        let fresh = eval(info_slice_edit, elab_edit);
+        let incr_eval_result =
+          eval(~prev=state_before.incr_eval, info_slice_edit, elab_edit);
+        switch (fresh, incr_eval_result) {
+        | (LimitedCompleted((e_fresh, _)), LimitedCompleted((e_incr, _))) =>
+          Option.iter(compared, ~f=incr);
+          check(testable, msg, e_fresh, e_incr);
+        /* Reusing a cache is no more work than evaluating from scratch. */
+        | (LimitedCompleted(_), StepLimitExceeded) =>
+          Alcotest.fail(
+            msg
+            ++ ": evaluated from scratch within the step limit, and not incrementally",
+          )
+        | (StepLimitExceeded, _) =>
+          no_comparison(
+            "the edited program did not evaluate to a result from scratch",
+          )
+        };
+      };
+    | _ => no_comparison("the program did not pass statics")
+    };
+  };
+};
+
+let incremental_agrees = (~testable=testable_core_exp, ~literal_index, src) =>
+  check_incremental_against_fresh_after_edit(
+    ~literal_index,
+    ~testable,
+    ~msg=src ++ ": incremental and fresh agree",
+    ~require_comparison=true,
+    parse_exp(src),
+  );
+
 let eval_incr =
     (~prev: EvaluatorState.incr_eval=IncrEval.empty, exp: Exp.t)
     : (Exp.t, EvaluatorState.t, EvaluatorState.incr_eval) => {
@@ -1814,9 +1952,9 @@ module Counterexamples = {
       "Incremental eval agrees with fresh eval on a stuck let after a literal edit",
       `Quick,
       () =>
-      Test_Evaluator_Oracles.check_incremental_against_fresh_after_edit(
+      check_incremental_against_fresh_after_edit(
         ~literal_index=0,
-        ~testable=Test_Evaluator_Oracles.testable_core_exp,
+        ~testable=testable_core_exp,
         ~msg="incremental and fresh disagree on the stuck residual",
         ~require_comparison=true,
         parse_exp("{ let x = (); let _ = 4; let true = A }"),
@@ -1831,9 +1969,9 @@ module Counterexamples = {
       "Incremental eval agrees with fresh eval when a function is reused",
       `Quick,
       () =>
-      Test_Evaluator_Oracles.check_incremental_against_fresh_after_edit(
+      check_incremental_against_fresh_after_edit(
         ~literal_index=0,
-        ~testable=Test_Evaluator_Oracles.testable_core_exp,
+        ~testable=testable_core_exp,
         ~msg="incremental and fresh disagree on a reused function",
         ~require_comparison=true,
         parse_exp("(let ? = a in fun x -> ?)(0)"),
@@ -1855,12 +1993,7 @@ module Counterexamples = {
             ~targets=Id.Map.empty,
             info_map,
           );
-        let _ =
-          Test_Evaluator_Oracles.eval_limited(
-            ~eval_info,
-            ~step_limit=10000,
-            elab,
-          );
+        let _ = eval_limited(~eval_info, ~step_limit=10000, elab);
         ();
       },
     );
@@ -1872,7 +2005,7 @@ module Counterexamples = {
     /* A cast pushed into a cons tail's `let`. */
     test_case(
       "Incremental: a cast pushed into a let in a cons tail", `Quick, () =>
-      Test_Evaluator_Oracles.incremental_agrees(
+      incremental_agrees(
         ~literal_index=0,
         "(0, proof_object 0 end:: (let `a` = y in ?))",
       )
@@ -1880,7 +2013,7 @@ module Counterexamples = {
     /* An edit that changes only the cast's type must not get the old cast
        back from the cache. */
     test_case("Incremental: a cast pushed into a module-let", `Quick, () =>
-      Test_Evaluator_Oracles.incremental_agrees(
+      incremental_agrees(
         ~literal_index=0,
         "(0, (module ? = _ in ()):proof_of 0 end)",
       )
