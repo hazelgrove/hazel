@@ -395,7 +395,7 @@ let merge_or_noop = (z: t, ~root): t =>
     let id =
       switch (Zipper.generalized_neighbors(z)) {
       | (Some(Tile(lt)), Some(Tile(rt)))
-          when lt.id == rt.id && List.length(lt.label) > 1 =>
+          when lt.id == rt.id && Tile.arity(lt) > 1 =>
         Some(lt.id)
       | _ => None
       };

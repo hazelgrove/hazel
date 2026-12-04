@@ -6014,7 +6014,7 @@ let delim_prefix_class_tests = [
 let first_ap_rep_id = (z: Zipper.t): option(Id.t) =>
   MakeTerm.from_zip_for_sem(z, ~root=Exp).terms
   |> Id.Map.bindings
-  |> List.find_map(((_, any: Language.Any.t)) =>
+  |> List.find_map(~f=((_, any: Language.Any.t)) =>
        switch (any) {
        | Language.Grammar.Exp({term: Ap(_, _, _), _} as e) =>
          Some(Language.IdTagged.rep_id(e))
@@ -6029,7 +6029,7 @@ let nullary_merge_id_tests = [
     () => {
       let z = mk("f(x)¦") @ mv_l(1) |> perform(Zipper.init());
       let before = first_ap_rep_id(z);
-      let z = perform(z, [Action.Destruct(Left)]);
+      let z = perform(z, [Action.Destruct(Local(Left, ByChar))]);
       let after = first_ap_rep_id(z);
       check(
         testable(Fmt.string, String.equal),
@@ -6037,9 +6037,14 @@ let nullary_merge_id_tests = [
         "f(¦)",
         printer(z),
       );
-      check(bool, "ap term found before edit", true, before != None);
-      check(bool, "ap term found after edit", true, after != None);
-      check(bool, "ap id preserved across merge", true, before == after);
+      check(bool, "ap term found before edit", true, Option.is_some(before));
+      check(bool, "ap term found after edit", true, Option.is_some(after));
+      check(
+        bool,
+        "ap id preserved across merge",
+        true,
+        Option.equal(Id.equal, before, after),
+      );
     },
   ),
 ];
