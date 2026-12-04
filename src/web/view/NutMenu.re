@@ -100,6 +100,12 @@ let semantics = (~globals: Globals.t): section => {
       "Show warnings, such as unused variables, in the code, the inspector and the problems panel",
     ),
     toggle(
+      "Implicit quantifiers",
+      globals.settings.core.show_implicit_quantifiers,
+      ShowImplicitQuantifiers,
+      "Show the poly and typfun inserted for lowercase type variables that nothing binds, so that a -> a shows as poly a -> a -> a",
+    ),
+    toggle(
       "Code completion",
       globals.settings.core.assist,
       Assist,

@@ -684,3 +684,17 @@ svg:has(.child-line) {
   background: var(--menu-outline);
   margin: 6px 0.5em;
 }
+
+/* A `poly` inserted by implicit quantification, shown when the
+   "Implicit quantifiers" setting is on (CodeViewable.view_typ). */
+.implicit-poly {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.5ch;
+}
+.implicit-quantifier {
+  font-family: var(--code-font);
+  font-style: italic;
+  white-space: pre;
+  opacity: 0.45;
+}

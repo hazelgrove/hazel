@@ -1,0 +1,63 @@
+/* Evaluating implicitly quantified definitions (#1270): the inserted
+   `typfun`s and `poly` ascriptions behave as if written. */
+open Alcotest;
+open Language;
+open Test_Evaluator_Prelude;
+
+let steps_to = (expected: string, src: string) =>
+  check(
+    step_limited,
+    src,
+    LimitedCompleted((
+      elaborate(parse_exp(expected)),
+      EvaluatorState.empty,
+    )),
+    full_small_step_reduction(elaborate(parse_exp(src))),
+  );
+
+let tests = (
+  "Evaluator.ImplicitQuantification",
+  [
+    test_case("an implicitly quantified id applied at Int", `Quick, () =>
+      parse_and_evaluate_test(
+        "1",
+        {|let id : a -> a = fun x -> x in id@<Int>(1)|},
+      )
+    ),
+    test_case("a function literal's implicit typfun", `Quick, () =>
+      parse_and_evaluate_test(
+        "(true, 1)",
+        {|let swap = fun (p : (a, b)) -> case p | (x, y) => (y, x) end in
+swap@<Int, Bool>((1, true))|},
+      )
+    ),
+    test_case("a left-out typfun against a poly", `Quick, () =>
+      parse_and_evaluate_test(
+        "\"s\"",
+        {|let id : poly a -> a -> a = fun x -> x in id@<String>("s")|},
+      )
+    ),
+    test_case("recursion under an implicit quantifier", `Quick, () =>
+      parse_and_evaluate_test(
+        "[\"1\", \"2\"]",
+        {|let map(f : a -> b, xs : [a]) : [b] =
+  case xs
+  | [] => []
+  | h :: t => f(h) :: map@<a, b>(f, t)
+  end
+in map@<Int, String>(string_of_int, [1, 2])|},
+      )
+    ),
+    test_case("parameterized types", `Quick, () =>
+      parse_and_evaluate_test(
+        "2",
+        {|type List(a) = + Nil + Cons(a, List(a)) in
+let len : List(a) -> Int = fun xs -> case xs | Nil => 0 | Cons(_, t) => 1 + len@<a>(t) end in
+len@<Bool>(Cons(true, Cons(false, Nil)))|},
+      )
+    ),
+    test_case("the stepper steps through the implicit typfun", `Quick, () =>
+      steps_to("1", {|let id : a -> a = fun x -> x in id@<Int>(1)|})
+    ),
+  ],
+);

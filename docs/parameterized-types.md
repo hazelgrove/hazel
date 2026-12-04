@@ -174,6 +174,51 @@ schema `poly a -> a -> Option(a)`. Hazel instantiates it from the expected
 type (`let x : Option(Int) = Some(3)`), or at `?` when the expected type
 says nothing, and it can also be instantiated explicitly: `Some@<Int>(3)`.
 
+### Implicit quantification
+
+`typfun` and `poly` can usually be left out (#1270,
+`ImplicitQuantification`):
+
+```hazel
+let id : a -> a = fun x -> x in              # poly a -> a -> a #
+let swap = fun (p : (a, b)) -> case p | (x, y) => (y, x) end in
+let k : poly a -> a -> a = fun x -> x in     # typfun inserted #
+(id@<Int>(1), swap@<Int, Bool>((1, true)), k@<String>("s"))
+```
+
+- **Implicit `poly`.** A lowercase type variable in an annotation that
+  nothing binds is quantified at the nearest annotated binding. A
+  `let x : t = e` (with `x` a variable) quantifies over the free lowercase
+  variables of `t`. Otherwise a function literal in synthetic position (or
+  checked against `?`) quantifies over those of its parameter annotations,
+  of the function literals it directly returns, and of its return
+  annotation, so `let f(x : a)(y : b) : c = …` has one quantifier,
+  `poly a, b, c -> …`. Binders come in order of first occurrence, in one
+  multi-binder `poly`. "Lowercase" is as in implicit polymorphism's
+  written type variables (#2688): `^[a-z][A-Za-z0-9_']*$`, except a
+  built-in type's name in the wrong case (`int`), which stays unbound as
+  the likely typo. Uppercase names stay unbound.
+- **Lexical scoping.** A variable already bound by an enclosing `typfun`,
+  `poly`, alias or implicit quantifier is not quantified again, so in
+  `let f : a -> a = fun (x : a) -> let g : a -> a = … in …` every `a` is
+  the same one. A function literal checked against a known type (an arrow,
+  say) quantifies nothing; its unbound variables are errors, as before.
+- **Implicit `typfun`.** A term checked against `poly a -> t` that is not
+  itself a `typfun` is checked against `t` with `a` in scope, and
+  elaborates to `typfun a -> …`. This applies to introduction forms
+  (function literals, list, tuple and cons literals, literals, constructor
+  applications); `let`, `if`, `case` and parentheses pass the expected
+  type to their parts, and a variable or application synthesizes its own
+  type, which may be a `poly`. An expected `?` inserts nothing.
+- **Instantiation is unchanged**: `id@<Int>(1)`. Applying a `poly` without
+  `@<…>` is an error, as before (implicit instantiation is #1271).
+
+The inserted binders carry implicit ids (`Id.derive_implicit`, shared with
+#2688). The "Implicit quantifiers" setting (off by default) decides
+whether types and elaborated terms show them: off, `id` shows as
+`a -> a` and the stepper hides the inserted `typfun`; on, the inspector
+shows `poly a ->` dimmed before the type as written.
+
 ### Keywords
 
 `typfun` is a keyword everywhere. `poly`, `abs` and `rec` are keywords in
@@ -461,6 +506,9 @@ Focused coverage lives in:
 - `test/evaluator/Test_Evaluator_TypAp.re` for the runtime reduction of
   parameterized constructor applications, including non-uniform recursion.
 - `test/Test_Typ.re` for β-normalization and recursive family lookup.
+- `test/statics/Test_Statics_ImplicitQuantification.re` and
+  `test/evaluator/Test_Evaluator_ImplicitQuantification.re` for implicit
+  quantification.
 - `test/Test_VarHighlight.re` for var-highlighting of constructors declared
   inside modules.
 

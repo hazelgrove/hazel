@@ -46,8 +46,39 @@ let view_segment = (~globals: Globals.t, segment: Segment.t) => {
   );
 };
 
-let view_typ = (~globals: Globals.t, ~settings, typ: Language.Typ.t) =>
-  typ |> TypToSegment.typ_to_segment(~settings) |> view_segment(~globals);
+/* The `poly`s that implicit quantification inserts are hidden unless the
+   "Implicit quantifiers" setting is on; then an outermost one is shown
+   dimmed, apart from the type as written. */
+let rec view_typ = (~globals: Globals.t, ~settings, typ: Language.Typ.t) => {
+  let plain = typ =>
+    typ |> TypToSegment.typ_to_segment(~settings) |> view_segment(~globals);
+  if (!globals.settings.core.show_implicit_quantifiers) {
+    typ |> Language.ImplicitQuantification.strip_typ |> plain;
+  } else {
+    switch (Language.ImplicitQuantification.split_implicit_poly(typ)) {
+    | Some((names, body)) =>
+      let binders = String.concat(~sep=", ", names);
+      div_c(
+        "implicit-poly",
+        [
+          Virtual_dom.Vdom.Node.span(
+            ~attrs=[
+              Virtual_dom.Vdom.Attr.class_("implicit-quantifier"),
+              Virtual_dom.Vdom.Attr.title(
+                "Implicitly quantified: "
+                ++ binders
+                ++ " appears in an annotation and nothing binds it",
+              ),
+            ],
+            [Virtual_dom.Vdom.Node.text("poly " ++ binders ++ " ->")],
+          ),
+          view_typ(~globals, ~settings, body),
+        ],
+      );
+    | None => plain(typ)
+    };
+  };
+};
 
 let view_any = (~globals: Globals.t, ~settings, any: Language.Any.t) =>
   any |> ExpToSegment.any_to_segment(~settings) |> view_segment(~globals);

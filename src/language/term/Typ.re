@@ -1210,6 +1210,18 @@ let shared_binders =
   | ([_], [_]) => Some(shared_binder(tp1, body1, tp2, body2))
   | _ when holes(tp1) => Some((tp2, body1, body2))
   | _ when holes(tp2) => Some((tp1, body1, body2))
+  /* The same names in the same order: nothing to rename, and the first
+     binder list is kept as it is (with its ids, which mark an implicit
+     quantifier). */
+  | (bs1, bs2)
+      when
+        List.equal(
+          Option.equal(String.equal),
+          List.map(~f=TPat.tyvar_of_utpat, bs1),
+          List.map(~f=TPat.tyvar_of_utpat, bs2),
+        )
+        && List.for_all(bs1, ~f=b => Option.is_some(TPat.tyvar_of_utpat(b))) =>
+    Some((tp1, body1, body2))
   | (bs1, bs2) when List.length(bs1) == List.length(bs2) =>
     /* All binders are renamed at once ([subst_many]): one at a time, a
        permuted list (`poly a, b` against `poly b, a`) would capture. Each

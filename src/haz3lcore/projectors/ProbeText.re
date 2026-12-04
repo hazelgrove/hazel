@@ -66,6 +66,7 @@ let format_value = (~max_length: int=50, value: Exp.t): string => {
         show_unknown_as_hole: false,
         use_literal_lexemes: false,
         hole_tiles: false,
+        show_implicit_quantifiers: true,
       },
       value |> DHExp.strip_ascriptions,
     );
