@@ -33,6 +33,22 @@ let check_fix_binders = (msg, e) =>
 let tests = (
   "Evaluator.Fixpoints",
   [
+    /* A recursive call runs under the function's own environment, not the
+       caller's: the inner `y = 100` must not reach the body's `y`. */
+    test_case(
+      "A recursive call sees the function's environment",
+      `Quick,
+      () => {
+        let program = "let y = 1 in let f = fun x -> if x == 0 then y else (let y = 100 in f(x - 1)) in f(1)";
+        parse_and_evaluate_test(~msg="evaluator", "1", program);
+        check(
+          step_limited,
+          "stepper",
+          LimitedCompleted((parse_exp("1"), Language.EvaluatorState.empty)),
+          full_small_step_reduction(elaborate(parse_exp(program))),
+        );
+      },
+    ),
     test_case("Inconsistent type in fixpoint pattern", `Quick, () =>
       parse_and_evaluate_test("[] : ()", {|fix () -> []|})
     ),
