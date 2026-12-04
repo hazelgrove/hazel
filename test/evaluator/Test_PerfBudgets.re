@@ -6,7 +6,7 @@ open Test_Evaluator_Prelude;
    budget, so that CI fails on a performance regression.
 
    The work is the steps the evaluator's trampoline actually takes
-   (Evaluator.evaluate_counting_work). A count, not a time: it is the same
+   (Evaluator.evaluate_counting_trampoline_steps). A count, not a time: it is the same
    on every machine and every run, so a budget can fail CI without false
    alarms. Wall time on GitHub's shared runners varies by 10-40% from run
    to run, too much to fail a build on. What a count cannot see is a step
@@ -33,7 +33,7 @@ let work =
       info_map,
     );
   let ((result, state), steps) =
-    Evaluator.evaluate_counting_work(
+    Evaluator.evaluate_counting_trampoline_steps(
       ~prev,
       ~eval_info,
       ~env=Builtins.env_init,

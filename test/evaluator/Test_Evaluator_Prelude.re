@@ -147,7 +147,7 @@ let check_evaluates = (~name, mk_uexp) =>
     `Quick,
     () => {
       let _ =
-        Evaluator.evaluate_and_limit(
+        Evaluator.Limited.evaluate(
           ~env=Builtins.env_init,
           ~step_limit=10000,
           elaborate(mk_uexp()),
@@ -157,7 +157,7 @@ let check_evaluates = (~name, mk_uexp) =>
   );
 
 let equal_limited_result =
-    (lr1: Evaluator.limited_result, lr2: Evaluator.limited_result) =>
+    (lr1: Evaluator.Limited.result, lr2: Evaluator.Limited.result) =>
   switch (lr1, lr2) {
   | (LimitedCompleted((exp1, _)), LimitedCompleted((exp2, _))) =>
     Exp.equal(exp1, exp2)
@@ -167,7 +167,7 @@ let equal_limited_result =
 
 let step_limited =
   testable(
-    Fmt.using(Evaluator.show_limited_result, Fmt.string),
+    Fmt.using(Evaluator.Limited.show_result, Fmt.string),
     equal_limited_result,
   );
 let single_step = (exp: Exp.t) => {
@@ -214,7 +214,7 @@ let one_step_preserves = (src: string) => {
 };
 
 let full_small_step_reduction =
-    (~step_limit=1000, exp: TermBase.exp_t): Evaluator.limited_result => {
+    (~step_limit=1000, exp: TermBase.exp_t): Evaluator.Limited.result => {
   let rec go = (~steps_counter=0, exp: TermBase.exp_t): option(Exp.t) =>
     if (steps_counter > step_limit) {
       None;
@@ -294,7 +294,7 @@ let evaluator_stepper_consistency =
     : consistency => {
   let evaluator_limit = 1000 * step_limit;
   switch (
-    Evaluator.evaluate_and_limit(
+    Evaluator.Limited.evaluate(
       ~env=Builtins.env_init,
       ~step_limit=evaluator_limit,
       elaborated_exp,
