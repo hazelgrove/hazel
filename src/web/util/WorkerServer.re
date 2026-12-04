@@ -85,7 +85,10 @@ module ServerMessage = {
     | Ack(ack)
     | ReusePlan(reuse_plan)
     | Stream(stream)
-    | Result(result);
+    | Result(result)
+    /* The worker's coverage counters so far, after each Result; see
+     * CoverageHook. */
+    | Coverage(string);
 };
 
 /* Candidate encodings for the worker payloads; `Marshal` is active (see
@@ -121,10 +124,10 @@ module DirectEncoding: ENCODING = {
   open Js_of_ocaml;
   type request = ClientMessage.t;
   type response = ServerMessage.t;
-  let encode_request = Fun.id;
-  let decode_request = Fun.id;
-  let encode_response = Fun.id;
-  let decode_response = Fun.id;
+  let encode_request = Fn.id;
+  let decode_request = Fn.id;
+  let encode_response = Fn.id;
+  let decode_response = Fn.id;
   /* No serialized form, so estimate the in-memory footprint by an iterative
    * walk with a visited set (a relative measure, not exact bytes). */
   let size_fn =
@@ -222,8 +225,8 @@ let error_response = exn =>
     print_endline("EvaluatorError:" ++ Language.EvaluatorError.show(reason));
     Error(Language.ProgramResult.EvaulatorError(reason));
   | exn =>
-    print_endline("EXN:" ++ Printexc.to_string(exn));
-    Error(Language.ProgramResult.UnknownException(Printexc.to_string(exn)));
+    print_endline("EXN:" ++ Exn.to_string(exn));
+    Error(Language.ProgramResult.UnknownException(Exn.to_string(exn)));
   };
 
 let evaluate_sync = (req_value: Request.value): Response.value => {
@@ -291,21 +294,62 @@ let initial_model = {
  * 3. Eval slices — `Stream` updates, then `Result`.
  * A newer request replaces `latest_request`; the next slice abandons stale work. */
 
+/* Incremental reuse pays for itself only past a certain program size:
+   the reuse pre-pass is a full evaluation-shaped walk and every
+   evaluated node runs a reuse check, which for a demo-sized program
+   (a few hundred statics entries) cost 2-3x the evaluation itself.
+   Below the threshold, evaluate from scratch. (Measured 2026-09-08 on
+   the graph livelit slide: 2.0s -> see the commit message.) */
+let incremental_min_statics = 2500;
+
+let incremental_min_prev_steps = 100_000;
+
+let wants_incremental = (req_value: Request.value): bool =>
+  Util.Id.Map.cardinal(req_value.eval_info_map.statics)
+  >= incremental_min_statics
+  || req_value.prev.steps >= incremental_min_prev_steps;
+
+/* the reuse plan computed for a batch item, handed to its evaluation so
+   the pre-pass runs once per request (keyed by the item's expr identity:
+   the plan and the evaluation see the same decoded request) */
+let planned_reuse:
+  ref(
+    list((Language.Exp.t, Language.IncrEval.t(Language.EvaluatorState.t))),
+  ) =
+  ref([]);
+
 let predict_reuse_for_request = ((key, req_value): (key, Request.value)) => {
   let Request.{expr, eval_info_map, prev} = req_value;
   let stream =
-    switch (
-      Language.ReusePass.reuse_pass(
-        ~prev,
-        ~eval_info=eval_info_map,
-        ~env=Language.Builtins.env_init,
-        expr,
-      )
-    ) {
-    | exception _ => Language.IncrEval.empty
-    | stream => stream
+    if (!wants_incremental(req_value)) {
+      Language.IncrEval.empty;
+    } else {
+      switch (
+        Language.ReusePass.reuse_pass(
+          ~prev,
+          ~eval_info=eval_info_map,
+          ~env=Language.Builtins.env_init,
+          expr,
+        )
+      ) {
+      | exception _ => Language.IncrEval.empty
+      | stream => stream
+      };
     };
+  /* a superseded request's plan is never taken: keep only the newest
+     few so abandoned plans (whole reuse streams) don't accumulate */
+  planned_reuse :=
+    [(expr, stream), ...Util.ListUtil.take(3, planned_reuse^)];
   (key, stream);
+};
+
+let take_planned_reuse =
+    (expr: Language.Exp.t)
+    : option(Language.IncrEval.t(Language.EvaluatorState.t)) => {
+  let found = List.find(planned_reuse^, ~f=((e, _)) => phys_equal(e, expr));
+  planned_reuse :=
+    List.filter(planned_reuse^, ~f=((e, _)) => !phys_equal(e, expr));
+  Option.map(found, ~f=snd);
 };
 
 /* Evaluator time accumulated for the request in flight, reported back in the
@@ -323,11 +367,13 @@ let timed_eval: 'a. (unit => 'a) => 'a =
 
 let start_evaluation = (req_value: Request.value): evaluation_start => {
   let Request.{expr, eval_info_map, prev} = req_value;
+  let planned = take_planned_reuse(expr);
   switch (
     Language.Evaluator.start_yielding_evaluation(
-      ~prev,
+      ~prev=wants_incremental(req_value) ? prev : Language.IncrEval.empty,
       ~eval_info=eval_info_map,
       ~env=Language.Builtins.env_init,
+      ~reuse_stream=?planned,
       expr,
     )
   ) {
@@ -358,6 +404,10 @@ let post_batch_result = (model, request_id, completed) =>
         eval_time: eval_total^,
       }),
     );
+    switch (Option.bind(CoverageHook.snapshot, ~f=snapshot => snapshot())) {
+    | Some(coverage) => post_message(ServerMessage.Coverage(coverage))
+    | None => ()
+    };
   };
 
 let post_stream_update =
@@ -394,7 +444,7 @@ let post_reuse_plan = (model, request: Request.t) =>
     post_message(
       ServerMessage.ReusePlan({
         request_id: request.request_id,
-        initial: List.map(predict_reuse_for_request, request.batch),
+        initial: List.map(~f=predict_reuse_for_request, request.batch),
       }),
     );
   };

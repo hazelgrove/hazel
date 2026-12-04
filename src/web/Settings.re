@@ -1,7 +1,7 @@
 open Util;
 
 module CompletionDisplay = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type t =
     | Quiver
     | Flag
@@ -32,6 +32,11 @@ module Model = {
     cap_undo_stack: bool,
     show_row_lines: bool,
     show_incremental_deco: bool,
+    /* Shortcut overrides derived from the Shortcuts config slide: a
+       ContextualAction label to its resolved hotkey, or None for an action
+       the config leaves Unbound. Applied when the command palette is built
+       (NinjaKeys.initialize), so it survives palette rebuilds and reloads. */
+    shortcut_overrides: list((string, option(string))),
     simple_indication: bool,
   };
 
@@ -94,6 +99,7 @@ module Model = {
       /* Only the active encoding (Marshal) is benchmarked by default; Direct
          and Sexp start unchecked. */
       worker_encodings: [WorkerServer.Marshal],
+      settings_folded: ["Stepper", "Developer"],
     },
     quiver_flagpole: false,
     quiver: true, /* On by default (andrew 2026-07-09) */
@@ -104,6 +110,7 @@ module Model = {
     cap_undo_stack: false,
     show_row_lines: false,
     show_incremental_deco: false,
+    shortcut_overrides: [],
     simple_indication: false,
   };
 
@@ -173,6 +180,7 @@ module Update = {
     | CapUndoStack
     | ShowRowLines
     | ShowIncrementalDeco
+    | SetShortcutOverrides(list((string, option(string))))
     | SimpleIndication;
 
   let update = (~action, ~settings: Model.t): Updated.t(Model.t) => {
@@ -338,7 +346,8 @@ module Update = {
             show:
               !settings.sidebar.show
                 ? true
-                : settings.sidebar.panel == windowToSwitchTo ? false : true,
+                : Poly.equal(settings.sidebar.panel, windowToSwitchTo)
+                    ? false : true,
             panel: windowToSwitchTo,
           },
         }
@@ -405,6 +414,14 @@ module Update = {
           ...settings,
           sidebar: SidebarModel.Settings.toggle_encoding(e, settings.sidebar),
         }
+      | Sidebar(ToggleSettingsFolded(name)) => {
+          ...settings,
+          sidebar:
+            SidebarModel.Settings.toggle_settings_folded(
+              name,
+              settings.sidebar,
+            ),
+        }
       | ExplainThis(ToggleShowFeedback) => {
           ...settings,
           explainThis: {
@@ -461,12 +478,12 @@ module Update = {
         }
       | CompletionDisplay(mode) => {
           ...settings,
-          quiver: mode != CompletionDisplay.Hidden,
-          quiver_flagpole: mode == CompletionDisplay.Flag,
+          quiver: !CompletionDisplay.equal(mode, Hidden),
+          quiver_flagpole: CompletionDisplay.equal(mode, Flag),
         }
       | AutoprobeMode =>
-        /* The keyboard toggle deliberately skips Caret, cycling Off<->All
-         * only; Caret mode is opted into via the segmented control. */
+        /* User-facing controls cycle Off<->All; Caret remains an internal
+         * mode and is not exposed by the sidebar. */
         {
           ...settings,
           autoprobe_mode:
@@ -510,6 +527,10 @@ module Update = {
           ...settings,
           show_incremental_deco: !settings.show_incremental_deco,
         }
+      | SetShortcutOverrides(overrides) => {
+          ...settings,
+          shortcut_overrides: overrides,
+        }
       | SimpleIndication => {
           ...settings,
           simple_indication: !settings.simple_indication,
@@ -517,7 +538,7 @@ module Update = {
       }
     )
     |> Updated.return(
-         ~scroll_active=false,
+         ~scroll=Never,
          ~historic=
            switch (action) {
            | Evaluation(ShowSettings) => false

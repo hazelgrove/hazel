@@ -3,6 +3,7 @@ open Node;
 open Util.WebUtil;
 open Js_of_ocaml;
 open Util.JsUtil;
+open Poly;
 
 let tab = (~tooltip="", icon, action, isActive) => {
   let classes = ["tab"] @ (isActive ? ["active"] : []);
@@ -78,6 +79,15 @@ let log_control_tab = (~globals: Globals.t): Node.t =>
     ~globals,
   );
 
+let settings_tab = (~globals: Globals.t): Node.t =>
+  tab_of(
+    ~panel=Settings,
+    ~cls=["settings-button"],
+    ~icon=Icons.gear,
+    ~tooltip="Switch to Settings",
+    ~globals,
+  );
+
 let debug_info_tab = (~globals: Globals.t): Node.t =>
   tab_of(
     ~panel=DebugInfo,
@@ -85,6 +95,28 @@ let debug_info_tab = (~globals: Globals.t): Node.t =>
     ~icon=Icons.info,
     ~tooltip="Switch to Debug Info Panel",
     ~globals,
+  );
+
+/* Not a panel: a click saves the session's coverage. Only coverage builds
+   have one. */
+let coverage_tab: option(Node.t) =
+  Option.map(CoverageExport.download, ~f=download =>
+    div(
+      ~attrs=[clss(["coverage-button"])],
+      [
+        tab(
+          Icons.export,
+          ~tooltip="Download coverage (.coverage files)",
+          _ =>
+            Effect.Many([
+              Effect.of_sync_fun(download, ()),
+              Effect.Stop_propagation,
+              Effect.Prevent_default,
+            ]),
+          false,
+        ),
+      ],
+    )
   );
 
 let problems_tab_icon =
@@ -95,28 +127,29 @@ let problems_tab_icon =
   /* Aggregate counts by badge group: sum counts sharing the same badge_cls */
   let grouped =
     List.fold_left(
-      (acc, (cat, n)) => {
-        let cls = category_badge_cls(cat);
-        let sev = category_badge_severity(cat);
-        let label = category_badge_label(cat);
-        switch (List.assoc_opt(cls, acc)) {
-        | Some((total, s, _)) => [
-            (cls, (total + n, max(s, sev), label)),
-            ...List.remove_assoc(cls, acc),
-          ]
-        | None => [(cls, (n, sev, label)), ...acc]
-        };
-      },
-      [],
+      ~f=
+        (acc, (cat, n)) => {
+          let cls = category_badge_cls(cat);
+          let sev = category_badge_severity(cat);
+          let label = category_badge_label(cat);
+          switch (List.Assoc.find(acc, cls, ~equal=String.equal)) {
+          | Some((total, s, _)) => [
+              (cls, (total + n, max(s, sev), label)),
+              ...List.Assoc.remove(acc, cls, ~equal=String.equal),
+            ]
+          | None => [(cls, (n, sev, label)), ...acc]
+          };
+        },
+      ~init=[],
       counts,
     );
   let sorted =
     List.sort(
-      ((_, (_, s1, _)), (_, (_, s2, _))) => compare(s2, s1),
+      ~compare=((_, (_, s1, _)), (_, (_, s2, _))) => compare(s2, s1),
       grouped,
     );
   let (status_class, icon_text, title) =
-    switch (List.find_opt(((_, (n, _, _))) => n > 0, sorted)) {
+    switch (List.find(~f=((_, (n, _, _))) => n > 0, sorted)) {
     | Some((cls, (n, _, label))) =>
       let plural = n > 1 ? label ++ "s" : label;
       (
@@ -158,66 +191,11 @@ let task_reference_tab = (~globals: Globals.t): Node.t =>
     ~globals,
   );
 
-let split_task_reference_sections = TaskReferenceSplit.split;
-
-let task_reference_view = (~globals: Globals.t, body: string) => {
-  let render_md = blocks => {
-    let (nodes, _) =
-      ExplainThis.mk_translation_doc(~globals, ~inject=_ => (), blocks);
-    nodes;
-  };
-  let sections = split_task_reference_sections(Omd.of_string(body));
-  let section_nodes =
-    List.map(
-      ((heading, content)) =>
-        switch (heading) {
-        | Option.None =>
-          div(
-            ~attrs=[clss(["task-reference-preamble"])],
-            render_md(content),
-          )
-        | Option.Some(h) =>
-          Node.details(
-            ~attrs=[
-              clss(["task-reference-section"]),
-              Attr.create("open", ""),
-            ],
-            [
-              Node.summary(
-                ~attrs=[clss(["task-reference-section-title"])],
-                [text(h)],
-              ),
-              div(
-                ~attrs=[clss(["task-reference-section-body"])],
-                render_md(content),
-              ),
-            ],
-          )
-        },
-      sections,
-    );
-  div(
-    ~attrs=[clss(["task-reference-panel"])],
-    [
-      div(
-        ~attrs=[clss(["task-reference-header"])],
-        [
-          div(
-            ~attrs=[clss(["task-reference-title"])],
-            [text("Task Reference")],
-          ),
-        ],
-      ),
-      div(~attrs=[clss(["task-reference-body"])], section_nodes),
-    ],
-  );
-};
-
 let persistent_view =
     (
       ~globals: Globals.t,
       ~counts: list((SidebarModel.Settings.problem_category, int)),
-      ~task_reference: option(string),
+      ~tutorial_reference: option(TutorialReferencePanel.context),
     ) =>
   div(
     ~attrs=[Attr.id("persistent")],
@@ -225,7 +203,7 @@ let persistent_view =
       div(
         ~attrs=[clss(["tabs"])],
         (
-          Option.is_some(task_reference)
+          Option.is_some(tutorial_reference)
             ? [task_reference_tab(~globals)] : []
         )
         @ [
@@ -233,13 +211,15 @@ let persistent_view =
           assistant_tab(~globals),
           probes_tab(~globals),
           problems_tab(~globals, ~counts),
+          settings_tab(~globals),
         ]
         @ (
           globals.settings.show_log_panel ? [log_control_tab(~globals)] : []
         )
         @ (
           globals.settings.show_debug_panel ? [debug_info_tab(~globals)] : []
-        ),
+        )
+        @ Option.to_list(coverage_tab),
       ),
     ],
   );
@@ -251,22 +231,23 @@ let updateElementStyles = (new_width: int) => {
     ("history-menu", "right"),
   ];
   List.iter(
-    ((id, style)) => {
-      switch (get_elem_by_id_opt(id)) {
-      | Some(elem) =>
-        let value =
-          style == "width"
-            ? string_of_int(new_width) ++ "px"
-            : string_of_int(new_width + 20) ++ "px";
-        let elem_style = Js.Unsafe.coerce(elem)##.style;
-        switch (style) {
-        | "width" => elem_style##.width := Js.string(value)
-        | "right" => elem_style##.right := Js.string(value)
-        | _ => ()
-        };
-      | None => ()
-      }
-    },
+    ~f=
+      ((id, style)) => {
+        switch (get_elem_by_id_opt(id)) {
+        | Some(elem) =>
+          let value =
+            String.equal(style, "width")
+              ? string_of_int(new_width) ++ "px"
+              : string_of_int(new_width + 20) ++ "px";
+          let elem_style = Js.Unsafe.coerce(elem)##.style;
+          switch (style) {
+          | "width" => elem_style##.width := Js.string(value)
+          | "right" => elem_style##.right := Js.string(value)
+          | _ => ()
+          };
+        | None => ()
+        }
+      },
     elements,
   );
 };
@@ -278,18 +259,19 @@ let resetElementStyles = () => {
     ("history-menu", "right"),
   ];
   List.iter(
-    ((id, style)) => {
-      switch (get_elem_by_id_opt(id)) {
-      | Some(elem) =>
-        let elem_style = Js.Unsafe.coerce(elem)##.style;
-        switch (style) {
-        | "width" => elem_style##.width := Js.string("")
-        | "right" => elem_style##.right := Js.string("")
-        | _ => ()
-        };
-      | None => ()
-      }
-    },
+    ~f=
+      ((id, style)) => {
+        switch (get_elem_by_id_opt(id)) {
+        | Some(elem) =>
+          let elem_style = Js.Unsafe.coerce(elem)##.style;
+          switch (style) {
+          | "width" => elem_style##.width := Js.string("")
+          | "right" => elem_style##.right := Js.string("")
+          | _ => ()
+          };
+        | None => ()
+        }
+      },
     elements,
   );
 };
@@ -345,25 +327,27 @@ let view =
       ~problem_editors:
          list((option(string), list(CodeWithStatics.Model.t))),
       ~signal,
-      ~task_reference: option(string),
+      ~tutorial_reference: option(TutorialReferencePanel.context),
     ) => {
   let problem_collection =
     Haz3lcore.ProblemCollection.make(
       ~display_warnings=globals.settings.core.display_warnings,
       List.map(
-        ((label, editors: list(CodeWithStatics.Model.t))) =>
-          Haz3lcore.ProblemCollection.{
-            label,
-            sources:
-              List.map(
-                (e: CodeWithStatics.Model.t) =>
-                  Haz3lcore.ProblemCollection.{
-                    statics: e.statics,
-                    syntax: e.editor.syntax,
-                  },
-                editors,
-              ),
-          },
+        ~f=
+          ((label, editors: list(CodeWithStatics.Model.t))) =>
+            Haz3lcore.ProblemCollection.{
+              label,
+              sources:
+                List.map(
+                  ~f=
+                    (e: CodeWithStatics.Model.t) =>
+                      Haz3lcore.ProblemCollection.{
+                        statics: e.statics,
+                        syntax: e.editor.syntax,
+                      },
+                  editors,
+                ),
+            },
         problem_editors,
       ),
     );
@@ -376,7 +360,7 @@ let view =
      active, fall back to LanguageDocumentation so they don't stare at
      an empty panel for a tab that no longer exists. */
   let active_panel: SidebarModel.Settings.panel =
-    switch (globals.settings.sidebar.panel, task_reference) {
+    switch (globals.settings.sidebar.panel, tutorial_reference) {
     | (TaskReference, None) => LanguageDocumentation
     | (p, _) => p
     };
@@ -419,11 +403,18 @@ let view =
                 ~collection=problem_collection,
               )
             | TaskReference =>
-              switch (task_reference) {
-              | Some(text) => task_reference_view(~globals, text)
+              switch (tutorial_reference) {
+              | Some(context) =>
+                TutorialReferencePanel.view(
+                  ~globals,
+                  ~explain_this_inject,
+                  ~editor,
+                  context,
+                )
               | None => div([text("No task reference available.")])
               }
             | DebugInfo => DebugSidebar.view(~globals, ~cursor)
+            | Settings => SettingsPanel.view(~globals, ~editors_inject)
             },
           ],
         )
@@ -433,6 +424,6 @@ let view =
       };
   div(
     ~attrs=[Attr.id("sidebars")],
-    [sub, persistent_view(~globals, ~counts, ~task_reference)],
+    [sub, persistent_view(~globals, ~counts, ~tutorial_reference)],
   );
 };

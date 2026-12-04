@@ -31,7 +31,7 @@ module type RichProbe = {
   /* Initialize the probe's state from a parsed value. Assumes value is valid. */
   let init: value => model;
   /* Default state independent of any sample value — the model a
-     text-level renderer selection (`^^probe_<id>`) starts with. */
+     text-level renderer selection (`^^probe@<id>`) starts with. */
   let empty: model;
 
   /* Height in editor rows when the rendering replaces the sample view in
@@ -154,10 +154,11 @@ let pack_renderer =
       | None => false
       },
     init_model: (sort, exp) =>
-      R.parse(sort, exp) |> Option.map(v => PModel(id, model_id, R.init(v))),
+      R.parse(sort, exp)
+      |> Option.map(~f=v => PModel(id, model_id, R.init(v))),
     empty_model: PModel(id, model_id, R.empty),
     drawer_rows: (sort, exp) =>
-      R.parse(sort, exp) |> Option.map(R.drawer_rows),
+      R.parse(sort, exp) |> Option.map(~f=R.drawer_rows),
     update_model: (pm, pa) =>
       switch (cast_model(pm), cast_action(pa)) {
       | (Some(m), Some(a)) => PModel(id, model_id, R.update(m, a))

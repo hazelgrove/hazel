@@ -5,20 +5,23 @@ module Model = {
   type mode =
     | Scratch
     | Documentation
-    | Tutorial
-    | Exercises;
+    | Exercises
+    | Config
+    | Tutorial;
 
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t =
     | Scratch(ScratchMode.Model.t)
     | Documentation(ScratchMode.Model.t)
-    | Tutorial(TutorialsMode.Model.t)
-    | Exercises(ExercisesMode.Model.t);
+    | Exercises(ExercisesMode.Model.t)
+    | Config(ConfigurationMode.Model.t)
+    | Tutorial(TutorialsMode.Model.t);
 
   let mode_string: t => string =
     fun
     | Scratch(_) => "Scratch"
     | Documentation(_) => "Documentation"
+    | Config(_) => "Configuration"
     | Tutorial(_) => "Tutorial"
     | Exercises(_) => "Exercises";
 
@@ -32,7 +35,7 @@ module Model = {
     fun
     | Scratch(m)
     | Documentation(m) =>
-      switch (List.nth_opt(m.scratchpads, m.current)) {
+      switch (List.nth(m.scratchpads, m.current)) {
       | Some(sp) =>
         switch (sp.kind) {
         | Code(_) => true
@@ -41,6 +44,7 @@ module Model = {
       | None => false
       }
     | Tutorial(_) => true
+    | Config(_)
     | Exercises(_) => false;
 
   /* Identity of the editor Page.Update.get_editor returns: stable across
@@ -51,13 +55,14 @@ module Model = {
     | Scratch(m) => "scratch:" ++ string_of_int(m.current)
     | Documentation(m) => "documentation:" ++ string_of_int(m.current)
     | Tutorial(m) => "tutorial:" ++ string_of_int(m.current)
+    | Config(m) => "config:" ++ string_of_int(m.current)
     | Exercises(m) => "exercises:" ++ string_of_int(m.current);
 
   /* Auxiliary classes on the main div, so CSS can target derivation-kind
      scratchpads inside the unified Scratch/Documentation modes. */
   let extra_main_classes = (model: t): list(string) => {
     let scratchpad_kind_class = (m: ScratchMode.Model.t) => {
-      let current = List.nth(m.scratchpads, m.current);
+      let current = List.nth_exn(m.scratchpads, m.current);
       switch (current.kind) {
       | Code(_) => []
       | Drv(_) => ["Derivations"]
@@ -67,7 +72,9 @@ module Model = {
     | Scratch(m)
     | Documentation(m) => scratchpad_kind_class(m)
     | Tutorial(_)
-    | Exercises(_) => []
+    | Exercises(_)
+    /* config slides are always Code, never derivations */
+    | Config(_) => []
     };
   };
 };
@@ -119,12 +126,15 @@ module StoreMode = {
 module Store = {
   let scratch_defaults = () => {
     let (current, slides) = Lazy.force(Init.startup).scratch;
-    (current, List.map(fst, slides));
+    (current, List.map(~f=fst, slides));
   };
 
   let doc_defaults = () => {
     let (current, slides) = Lazy.force(Init.startup).documentation;
-    (current, List.map(fst, slides) @ Init.documentation_drv_slide_names());
+    (
+      current,
+      List.map(~f=fst, slides) @ Init.documentation_drv_slide_names(),
+    );
   };
 
   let load_scratch = (~settings) => {
@@ -148,10 +158,14 @@ module Store = {
     );
   };
 
+  let load_config = (~settings) =>
+    ConfigurationMode.StoreConfig.load()
+    |> ConfigurationMode.Model.unpersist(~settings);
+
   let load = (~settings, ~instructor_mode) => {
     let has_share_params =
-      JsUtil.QueryParams.get_param("name") != None
-      && JsUtil.QueryParams.get_param("share") != None;
+      Option.is_some(JsUtil.QueryParams.get_param("name"))
+      && Option.is_some(JsUtil.QueryParams.get_param("share"));
 
     if (has_share_params) {
       Model.Scratch(load_scratch(~settings));
@@ -170,6 +184,7 @@ module Store = {
           ExercisesMode.Store.load(~settings, ~instructor_mode)
           |> ExercisesMode.Model.unpersist(~settings, ~instructor_mode),
         )
+      | Config => Model.Config(load_config(~settings))
       };
     };
   };
@@ -188,6 +203,9 @@ module Store = {
     | Model.Exercises(m) =>
       StoreMode.save(Exercises);
       ExercisesMode.Store.save(~instructor_mode, m);
+    | Model.Config(m) =>
+      StoreMode.save(Config);
+      ConfigurationMode.StoreConfig.save(ConfigurationMode.Model.persist(m));
     };
   };
 
@@ -206,8 +224,11 @@ module Update = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t =
     | SwitchMode(Model.mode)
+    /* Switch to Config mode showing a particular config slide. */
+    | ShowConfig(ConfigurationMode.Model.config_type)
     // Scratch & Documentation
     | Scratch(ScratchMode.Update.t)
+    | Configuration(ConfigurationMode.Update.t)
     | Tutorial(TutorialsMode.Update.t)
     // Exercises
     | Exercises(ExercisesMode.Update.t);
@@ -216,6 +237,7 @@ module Update = {
       (
         ~globals: Globals.t,
         ~schedule_action: t => unit,
+        ~schedule_global: Globals.Update.t => unit,
         action: t,
         model: Model.t,
       ) => {
@@ -230,6 +252,16 @@ module Update = {
           m,
         );
       Model.Scratch(scratch);
+    | (Configuration(action), Config(m)) =>
+      let* config =
+        ConfigurationMode.Update.update(
+          ~schedule_action=a => schedule_action(Configuration(a)),
+          ~schedule_global,
+          ~settings=globals.settings,
+          action,
+          m,
+        );
+      Model.Config(config);
     | (Scratch(action), Documentation(m)) =>
       let* scratch =
         ScratchMode.Update.update(
@@ -261,13 +293,18 @@ module Update = {
     | (Tutorial(_), Exercises(_))
     | (Tutorial(_), Scratch(_))
     | (Tutorial(_), Documentation(_))
+    | (Tutorial(_), Config(_))
     | (Scratch(_), Exercises(_))
     | (Scratch(_), Tutorial(_))
+    | (Scratch(_), Config(_))
     | (Exercises(_), Scratch(_))
+    | (Exercises(_), Config(_))
     | (Exercises(_), Tutorial(_))
-    | (Exercises(_), Documentation(_)) => model |> raise_invalid_action
+    | (Exercises(_), Documentation(_))
+    | (Configuration(_), _) => model |> raise_invalid_action
     | (SwitchMode(Scratch), Scratch(_))
     | (SwitchMode(Documentation), Documentation(_))
+    | (SwitchMode(Config), Config(_))
     | (SwitchMode(Exercises), Exercises(_)) => model |> return_quiet
     | (SwitchMode(Scratch), _) =>
       Model.Scratch(Store.load_scratch(~settings=globals.settings.core))
@@ -277,6 +314,19 @@ module Update = {
         Store.load_documentation(~settings=globals.settings.core),
       )
       |> return
+    | (SwitchMode(Config), _) =>
+      Model.Config(Store.load_config(~settings=globals.settings.core))
+      |> return
+    | (ShowConfig(config_type), _) =>
+      let config =
+        switch (model) {
+        | Config(m) => m
+        | _ => Store.load_config(~settings=globals.settings.core)
+        };
+      Model.Config(
+        ConfigurationMode.Model.switch_config(config_type, config),
+      )
+      |> return;
     | (SwitchMode(Tutorial), Tutorial(_)) => model |> raise_invalid_action
     | (SwitchMode(Tutorial), _) =>
       Model.Tutorial(
@@ -328,6 +378,16 @@ module Update = {
           m,
         ),
       )
+    | Model.Config(m) =>
+      Model.Config(
+        ConfigurationMode.Update.calculate(
+          ~schedule_action=a => schedule_action(Configuration(a)),
+          ~settings,
+          ~autoprobe_mode,
+          ~is_edited,
+          m,
+        ),
+      )
     | Model.Tutorial(m) =>
       Model.Tutorial(
         TutorialsMode.Update.calculate(
@@ -359,6 +419,7 @@ module Selection = {
     | Scratch(ScratchMode.Selection.t)
     | Exercises(ExercisesMode.Selection.t)
     | Tutorial(TutorialMode.Selection.t)
+    | Configuration(ConfigurationMode.Selection.t)
     | Assistant;
   /* Assistant = user has focus in the sidebar (e.g. agent panel text box) */
 
@@ -388,6 +449,15 @@ module Selection = {
         );
       let+ a = ci;
       Update.Scratch(a);
+    | (Configuration(selection), Config(m)) =>
+      let ci =
+        ConfigurationMode.Selection.get_cursor_info(
+          ~inject=a => inject(Configuration(a)),
+          ~selection,
+          m,
+        );
+      let+ a = ci;
+      Update.Configuration(a);
     | (Assistant, _) => empty
     | (Tutorial(selection), Tutorial(m)) =>
       let ci =
@@ -414,7 +484,9 @@ module Selection = {
     | (Exercises(_), Tutorial(_))
     | (Tutorial(_), Scratch(_))
     | (Tutorial(_), Exercises(_))
-    | (Tutorial(_), Documentation(_)) => empty
+    | (Tutorial(_), Documentation(_))
+    | (Configuration(_), _)
+    | (_, Config(_)) => empty
     };
   };
 
@@ -423,22 +495,28 @@ module Selection = {
     switch (model) {
     | Scratch(m) =>
       ScratchMode.Selection.jump_to_tile(~settings, tile, m)
-      |> Option.map(((x, y)) => (Update.Scratch(x), Scratch(y)))
+      |> Option.map(~f=((x, y)) => (Update.Scratch(x), Scratch(y)))
+    | Config(m) =>
+      ConfigurationMode.Selection.jump_to_tile(tile, m)
+      |> Option.map(~f=((x, y)) =>
+           (Update.Configuration(x), Configuration(y))
+         )
     | Documentation(m) =>
       ScratchMode.Selection.jump_to_tile(~settings, tile, m)
-      |> Option.map(((x, y)) => (Update.Scratch(x), Scratch(y)))
+      |> Option.map(~f=((x, y)) => (Update.Scratch(x), Scratch(y)))
     | Tutorial(m) =>
       TutorialsMode.Selection.jump_to_tile(~settings, tile, m)
-      |> Option.map(((x, y)) => (Update.Tutorial(x), Tutorial(y)))
+      |> Option.map(~f=((x, y)) => (Update.Tutorial(x), Tutorial(y)))
     | Exercises(m) =>
       ExercisesMode.Selection.jump_to_tile(~settings, tile, m)
-      |> Option.map(((x, y)) => (Update.Exercises(x), Exercises(y)))
+      |> Option.map(~f=((x, y)) => (Update.Exercises(x), Exercises(y)))
     };
 
   let default_selection =
     fun
     | Model.Scratch(_) => Scratch(Cell(MainEditor))
     | Model.Documentation(_) => Scratch(Cell(MainEditor))
+    | Model.Config(_) => Scratch(Cell(MainEditor))
     | Model.Tutorial(_) => Tutorial(Cell(Tutorial.YourImpl, MainEditor))
     | Model.Exercises(_) =>
       Exercises(Code(Cell(CodeExercise.Prelude, MainEditor)));
@@ -508,6 +586,20 @@ module View = {
         ~inject_explainthis,
         m,
       )
+    | Config(m) =>
+      ConfigurationMode.View.view(
+        ~signal=
+          fun
+          | MakeActive(s) => signal(MakeActive(Configuration(s))),
+        ~globals,
+        ~selected=
+          switch (selection) {
+          | Some(Configuration(s)) => Some(s)
+          | _ => None
+          },
+        ~inject=a => Update.Configuration(a) |> inject,
+        m,
+      )
     | Tutorial(m) =>
       TutorialsMode.View.view(
         ~signal=
@@ -542,7 +634,18 @@ module View = {
 
   let file_menu = (~globals, ~inject, editors: Model.t) =>
     switch (editors) {
-    | Scratch(s)
+    | Scratch(s) =>
+      ScratchMode.View.file_menu(
+        ~globals,
+        ~inject=x => inject(Update.Scratch(x)),
+        s,
+      )
+    | Config(s) =>
+      ConfigurationMode.View.file_menu(
+        ~globals,
+        ~inject=x => inject(Update.Configuration(x)),
+        s,
+      )
     | Documentation(s) =>
       ScratchMode.View.file_menu(
         ~globals,
@@ -585,24 +688,33 @@ module View = {
                     ),
                   ])
                 | "Exercises" => inject(Update.SwitchMode(Exercises))
+                | "Configuration" => inject(Update.SwitchMode(Config))
                 | _ => failwith("Invalid mode")
               ),
             ],
             List.map(
-              s =>
-                EditorModeView.option_view(
-                  (
-                    switch (editors) {
-                    | Scratch(_) => "Scratch"
-                    | Documentation(_) => "Documentation"
-                    | Tutorial(_) => "Tutorial"
-                    | Exercises(_) => "Exercises"
-                    }
-                  )
-                  == s,
-                  s,
-                ),
-              ["Scratch", "Documentation", "Tutorial", "Exercises"],
+              ~f=
+                s =>
+                  EditorModeView.option_view(
+                    String.equal(
+                      switch (editors) {
+                      | Scratch(_) => "Scratch"
+                      | Documentation(_) => "Documentation"
+                      | Tutorial(_) => "Tutorial"
+                      | Exercises(_) => "Exercises"
+                      | Config(_) => "Configuration"
+                      },
+                      s,
+                    ),
+                    s,
+                  ),
+              [
+                "Scratch",
+                "Documentation",
+                "Tutorial",
+                "Configuration",
+                "Exercises",
+              ],
             ),
           ),
         ],
@@ -622,6 +734,11 @@ module View = {
           ~globals,
           ~is_documentation=true,
           ~inject=a => Update.Scratch(a) |> inject,
+          m,
+        )
+      | Config(m) =>
+        ConfigurationMode.View.top_bar(
+          ~inject=a => Update.Configuration(a) |> inject,
           m,
         )
       | Tutorial(m) =>

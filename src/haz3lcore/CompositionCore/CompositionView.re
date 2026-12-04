@@ -1,6 +1,7 @@
 open Language;
 open Language.Statics;
 open HighLevelNodeMap.Public;
+open Poly;
 
 /*
  Follows a programming practice/pattern here of separating logic local to the file into a "local" module,
@@ -99,12 +100,13 @@ module Local = {
       // Retain only the ids which are not folded
       let ids =
         List.filter_map(
-          id =>
-            if (!is_term_folded(CachedSyntax.init(z).term_data, id, z)) {
-              Some(id);
-            } else {
-              None;
-            },
+          ~f=
+            id =>
+              if (!is_term_folded(CachedSyntax.init(z).term_data, id, z)) {
+                Some(id);
+              } else {
+                None;
+              },
           ids,
         );
       fold_terms(z, ids, ~root);
@@ -113,17 +115,18 @@ module Local = {
     let collapse_definitions =
         (~z: Zipper.t, ~ids: list(Id.t), ~info_map: Id.Map.t(Info.t), ~root) => {
       let infos =
-        List.map((id: Id.t) => Id.Map.find_opt(id, info_map), ids);
+        List.map(~f=(id: Id.t) => Id.Map.find_opt(id, info_map), ids);
       let def_ids =
         List.filter_map(
-          (info: option(Info.t)) =>
-            switch (info) {
-            | Some(info) => Some(Utils.get_def_id_of_let(info))
-            | None => None
-            },
+          ~f=
+            (info: option(Info.t)) =>
+              switch (info) {
+              | Some(info) => Some(Utils.get_def_id_of_let(info))
+              | None => None
+              },
           infos,
         )
-        |> List.filter((id: Id.t) => id != Id.invalid);
+        |> List.filter(~f=(id: Id.t) => id != Id.invalid);
       collapse_terms(~z, ~ids=def_ids, ~root);
     };
   };
@@ -135,34 +138,56 @@ module Local = {
     };
 
   module Printer = {
+    /* Operator holes print as `⧖`, the marker the editor saves them
+       with (and HazelSyntaxNotes explains), not as a space or a real
+       operator token. */
     let print_segment = (segment: Segment.t): string =>
-      Printer.of_segment(~holes="?", ~projector_to_segment, segment);
+      Printer.of_segment(
+        ~holes="?",
+        ~concave_holes=Token.concave_hole_marker,
+        ~projector_to_segment,
+        segment,
+      );
 
     let print_zipper = (z: Zipper.t): string =>
       Printer.of_zipper(
         ~holes="?",
-        ~concave_holes="~",
+        ~concave_holes=Token.concave_hole_marker,
         ~projector_to_segment,
         z,
       );
 
     /* Zipper after applying the same collapse rules as [print] (before stringification). */
     let zipper_for_agent_context =
-        (editor: Editor.t, agent_context: AgentContext.Model.t): Zipper.t => {
+        (
+          ~info_map: option(Statics.Map.t)=?,
+          editor: Editor.t,
+          agent_context: AgentContext.Model.t,
+        )
+        : Zipper.t => {
       let z = editor.state.zipper;
-      let info_map = CompositionGo.Public.mk_statics(z);
+      /* callers that already hold this program's statics pass them: a
+         fresh run here was most of a tool call's cost */
+      let info_map =
+        switch (info_map) {
+        | Some(m) => m
+        | None => CompositionGo.Public.mk_statics(z)
+        };
       switch (HighLevelNodeMap.build(z, info_map)) {
       | None => z
       | Some(node_map) =>
-        let all_top_level_ids = Id.Map.bindings(node_map) |> List.map(fst);
+        let all_top_level_ids =
+          Id.Map.bindings(node_map) |> List.map(~f=fst);
         let expanded_ids =
           List.filter_map(
-            (path: string) => path_to_id_opt(node_map, path),
+            ~f=(path: string) => path_to_id_opt(node_map, path),
             agent_context.expanded_paths,
           );
         let ids_to_collapse =
           all_top_level_ids
-          |> List.filter((id: Id.t) => !List.mem(id, expanded_ids));
+          |> List.filter(~f=(id: Id.t) =>
+               !List.mem(expanded_ids, id, ~equal=Poly.equal)
+             );
         ViewUtils.collapse_definitions(
           ~z,
           ~ids=ids_to_collapse,
@@ -175,11 +200,12 @@ module Local = {
     let print =
         (
           ~probe_map: Language.Sample.Map.t=Language.Sample.Map.empty,
+          ~info_map: option(Statics.Map.t)=?,
           editor: Editor.t,
           agent_context: AgentContext.Model.t,
         )
         : string => {
-      let z' = zipper_for_agent_context(editor, agent_context);
+      let z' = zipper_for_agent_context(~info_map?, editor, agent_context);
       let has_probes = !List.is_empty(z'.refractors.manuals);
       if (has_probes) {
         ProbeText.of_zipper(~projector_to_segment, ~probe_map, z');

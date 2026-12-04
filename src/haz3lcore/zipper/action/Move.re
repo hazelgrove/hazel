@@ -1,6 +1,7 @@
 open Util;
 open OptUtil.Syntax;
 open Zipper;
+open Poly;
 
 let by_char_left = (z: t): option(t) =>
   switch (z.caret, Caret.nhbr_max_idx(Left, z)) {
@@ -109,7 +110,7 @@ let move_until_wrap = (p, d, z) =>
  * few cases including for example `true && !|flag`,
  * where the caret (|) is at the leftmost edge of
  * `flag`, but the not operator ("!") is indicated */
-let jump_to_side_of_id = (d: Direction.t, z, id): option(t) => {
+let jump_to_side_of_id_by_walking = (d: Direction.t, z, id): option(t) => {
   let at_piece =
     fun
     | (_, Some(piece)) when d == Left => Piece.id(piece) == id
@@ -118,6 +119,114 @@ let jump_to_side_of_id = (d: Direction.t, z, id): option(t) => {
   let z = do_to_extreme(local(ByToken, d), z);
   at_piece(Zipper.generalized_neighbors(z))
     ? Some(z) : do_until(local(ByToken, Direction.toggle(d)), at_piece, z);
+};
+
+/* Where the walk above ends, found without walking. It goes to one end of
+ * the program and steps a token at a time back until the piece is beside
+ * the caret: a Zipper.move per token, so focusing a projector near the end
+ * of a long program pays for every token before it. `local` steps into
+ * tiles but not into a projector's syntax, so when the piece is reached
+ * through tiles alone the walk stops at the one boundary beside it, in its
+ * own segment: nothing earlier in the walk's order has it as a neighbour
+ * (a tile's own children come after its left side and before its right
+ * side). That zipper is built here directly. A piece inside a projector's
+ * syntax, or no such piece, is left to the walk. Test_Move checks the two
+ * agree. */
+let rec has_id_deep = (id: Id.t, seg: Segment.t): bool =>
+  List.exists(
+    ~f=
+      (p: Piece.t) =>
+        Id.equal(Piece.id(p), id)
+        || (
+          switch (p) {
+          | Tile(t) => List.exists(t.children, ~f=has_id_deep(id))
+          | Projector(pr) => has_id_deep(id, [pr.syntax])
+          | Grout(_)
+          | Secondary(_) => false
+          }
+        ),
+    seg,
+  );
+
+exception Not_through_tiles;
+
+/* The relatives with [id] beside the caret on side [d] of it, if [id] is
+ * reached through tiles alone. */
+let relatives_beside_id =
+    (d: Direction.t, id: Id.t, seg: Segment.t): option(Relatives.t) => {
+  let rec in_seg =
+          (seg: Segment.t, ancestors: Ancestors.t): option(Relatives.t) => {
+    let rec go = (pre_rev: Segment.t, suf: Segment.t) =>
+      switch (suf) {
+      | [] => None
+      | [p, ...rest] when Piece.id(p) == id =>
+        let pre = List.rev(pre_rev);
+        Some(
+          Relatives.{
+            siblings:
+              switch (d) {
+              | Left => (pre, suf)
+              | Right => (pre @ [p], rest)
+              },
+            ancestors,
+          },
+        );
+      | [Tile(t) as p, ...rest] =>
+        let sibs = (List.rev(pre_rev), rest);
+        let n = List.length(t.children);
+        let rec child = k =>
+          if (k >= n) {
+            None;
+          } else {
+            let (before, after) = ListUtil.split_n(k, t.children);
+            let (c, after) =
+              switch (after) {
+              | [c, ...after] => (c, after)
+              | [] => failwith("relatives_beside_id: child index")
+              };
+            let anc: Ancestor.t = {
+              id: t.id,
+              form: t.form,
+              sort: t.sort,
+              shards: ListUtil.split_n(k + 1, t.shards),
+              children: (before, after),
+            };
+            switch (in_seg(c, [(anc, sibs), ...ancestors])) {
+            | Some(_) as found => found
+            | None => child(k + 1)
+            };
+          };
+        switch (child(0)) {
+        | Some(_) as found => found
+        | None => go([p, ...pre_rev], rest)
+        };
+      | [Projector(_) as p, ..._] when has_id_deep(id, [p]) =>
+        raise(Not_through_tiles)
+      | [p, ...rest] => go([p, ...pre_rev], rest)
+      };
+    go([], seg);
+  };
+  switch (in_seg(seg, [])) {
+  | found => found
+  | exception Not_through_tiles => None
+  };
+};
+
+/* For tests: jumps made without walking. */
+let direct_jumps = ref(0);
+
+let jump_to_side_of_id = (d: Direction.t, z, id): option(t) => {
+  let z' = unselect(z);
+  switch (relatives_beside_id(d, id, Zipper.zip(z'))) {
+  | Some(relatives) =>
+    incr(direct_jumps);
+    Some({
+      ...z',
+      relatives,
+      caret: Outer,
+    });
+  | None => jump_to_side_of_id_by_walking(d, z, id)
+  };
 };
 
 /* Caret-position invariant for the char-level selection model:
@@ -264,10 +373,10 @@ let vertical =
 };
 
 let to_point = (~measured: Measured.t, ~goal: Point.t, z: t): option(t) =>
-  switch (do_towards_point(~measured, local(ByChar), goal, z)) {
-  | None => Some(z)
-  | Some(z) => Some(z)
-  };
+  Some(
+    do_towards_point(~measured, local(ByChar), goal, z)
+    |> Option.value(~default=z),
+  );
 
 let to_start: t => t = do_to_extreme(local(ByToken, Left));
 
@@ -296,27 +405,38 @@ let to_linebreak_raw = (d: Direction.t, z: t): option(t) =>
   do_until_linebreak(local(ByToken, d), d, z);
 
 /* Move to the line boundary, then skip back past leading/trailing
- * spaces to the first/last content on the line. */
+ * spaces to the first/last content on the line. A line of only spaces
+ * has no content, so stay at the boundary. */
 let to_linebreak = (d: Direction.t, z: t): option(t) => {
   let+ z = to_linebreak_raw(d, z);
-  skip_spaces(Direction.toggle(d), z);
+  let skipped = skip_spaces(Direction.toggle(d), z);
+  Zipper.linebreak_on(
+    Direction.toggle(d),
+    Zipper.generalized_neighbors(skipped),
+  )
+    ? z : skipped;
 };
 
 let to_next_problem =
-    (~measured: Measured.t, ~problem_ids: Seq.t(Id.t), d: Direction.t, z: t)
+    (
+      ~measured: Measured.t,
+      ~problem_ids: Stdlib.Seq.t(Id.t),
+      d: Direction.t,
+      z: t,
+    )
     : option(t) => {
   let cursor_pos = Zipper.Caret.point(measured, z);
   /* Sort problem IDs by measured position */
   let sorted =
     problem_ids
-    |> Seq.filter_map(id =>
+    |> Stdlib.Seq.filter_map(id =>
          switch (Measured.find_by_id(id, measured)) {
          | Some({origin, _}) => Some((id, origin))
          | None => None
          }
        )
-    |> List.of_seq
-    |> List.sort(((_, p1), (_, p2)) => Point.compare(p1, p2));
+    |> Stdlib.List.of_seq
+    |> List.sort(~compare=((_, p1), (_, p2)) => Point.compare(p1, p2));
   switch (sorted) {
   | [] => None
   | _ =>
@@ -324,24 +444,24 @@ let to_next_problem =
       switch (d) {
       | Right =>
         switch (
-          List.find_opt(
-            ((_, pos)) => Point.compare(pos, cursor_pos) > 0,
+          List.find(
+            ~f=((_, pos)) => Point.compare(pos, cursor_pos) > 0,
             sorted,
           )
         ) {
         | Some((id, _)) => Some(id)
-        | None => Some(fst(List.hd(sorted))) /* wrap to first */
+        | None => Some(fst(List.hd_exn(sorted))) /* wrap to first */
         }
       | Left =>
         let rev = List.rev(sorted);
         switch (
-          List.find_opt(
-            ((_, pos)) => Point.compare(pos, cursor_pos) < 0,
+          List.find(
+            ~f=((_, pos)) => Point.compare(pos, cursor_pos) < 0,
             rev,
           )
         ) {
         | Some((id, _)) => Some(id)
-        | None => Some(fst(List.hd(rev))) /* wrap to last */
+        | None => Some(fst(List.hd_exn(rev))) /* wrap to last */
         };
       };
     switch (target) {
@@ -354,7 +474,7 @@ let to_next_problem =
 let move_dispatch =
     (
       ~statics: Language.Statics.Map.t,
-      ~problem_ids: Seq.t(Id.t),
+      ~problem_ids: Stdlib.Seq.t(Id.t),
       ~col_target: int,
       ~measured: Measured.t,
       ~refractor_rows: Id.Map.t(int),
@@ -415,7 +535,7 @@ let rec skip_indent = (~fuel=10000, d: Direction.t, z: t): t =>
 let go =
     (
       ~statics: Language.Statics.Map.t,
-      ~problem_ids: Seq.t(Id.t),
+      ~problem_ids: Stdlib.Seq.t(Id.t),
       ~col_target: int,
       ~measured: Measured.t,
       ~refractor_rows: Id.Map.t(int),
@@ -440,7 +560,9 @@ let go =
     | Local(Left, ByChar | BySmart)
     | Local(Right, ByChar | BySmart) => Some(z)
     | _ =>
-      switch (
+      /* Always empty selection on move action,
+       * even if we don't actually move */
+      Some(
         move_dispatch(
           ~statics,
           ~problem_ids,
@@ -450,11 +572,7 @@ let go =
           a,
           z,
         )
-      ) {
-      | Some(z) => Some(z)
-      /* Always empty selection on move action,
-       * even if we don't actually move */
-      | None => Some(z)
-      }
+        |> Option.value(~default=z),
+      )
     };
   };

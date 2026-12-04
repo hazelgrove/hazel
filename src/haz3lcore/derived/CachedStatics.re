@@ -60,13 +60,21 @@ let compute_targets =
     : Sample.targets => {
   let effective_probe_ids =
     settings.probe_all ? all_probeable_ids(info_map) : probe_ids;
+  /* AMBIENT sites (probe_all, not an explicit probe) capture no
+     environment: only the probe context menu displays it, and a
+     sample's env copy of the enclosing bindings was ~80% of the
+     retained memory (each of a site's samples ships its own copy of
+     every bound list and view). Explicit probes keep their env. */
+  let ambient = id => settings.probe_all && !Id.Map.mem(id, probe_ids);
   Id.Map.fold(
     (id, (), acc) => {
       let refs =
         switch (Statics.Map.lookup_exp(id, info_map)) {
+        | Some(_) when ambient(id) => []
         | Some(_) => Statics.Map.refs_in(info_map, id)
         | None =>
           switch (Statics.Map.lookup_pat(id, info_map)) {
+          | Some(_) when ambient(id) => []
           | Some(_) => Statics.Map.bound_in(info_map, id)
           | None => []
           }
@@ -139,6 +147,44 @@ let with_targets = (~settings: CoreSettings.t, z: Zipper.t, s: t): t => {
   };
 };
 
+/* Small handoff cache for top-level agent edits. Compare the actual syntax,
+   settings and probe IDs: IDs alone do not establish freshness. Full syntax
+   deliberately includes whitespace, which can affect incomplete terms. */
+type cache_entry = {
+  settings: CoreSettings.t,
+  source: Segment.t,
+  probes: Id.Map.t(unit),
+  statics: t,
+};
+let last_inits: ref(list(cache_entry)) = ref([]);
+let offered: ref(list(cache_entry)) = ref([]);
+let entry = (~settings, z: Zipper.t, statics: t): cache_entry => {
+  settings,
+  source: Zipper.unselect_and_zip(~erase_buffer=true, z),
+  probes: probe_ids_of_zipper(z),
+  statics,
+};
+let matches = (~settings, z: Zipper.t, e: cache_entry): bool =>
+  Poly.equal(settings, e.settings)
+  && Id.Map.equal(Unit.equal, probe_ids_of_zipper(z), e.probes)
+  && Poly.compare(Zipper.unselect_and_zip(~erase_buffer=true, z), e.source)
+  == 0;
+let remember = e =>
+  last_inits := [e, ...List.filteri(last_inits^, ~f=(i, _) => i < 5)];
+let offer = (~settings, z: Zipper.t, st: t): unit => {
+  let e = entry(~settings, z, st);
+  offered := [e, ...List.filteri(offered^, ~f=(i, _) => i < 3)];
+  remember(e);
+};
+let offered_for = (~settings, z: Zipper.t): option(t) =>
+  List.find(offered^, ~f=matches(~settings, z))
+  |> Option.map(~f=e => e.statics);
+let for_zipper = (~settings, z: Zipper.t, st: t): option(t) =>
+  List.find(last_inits^, ~f=e =>
+    phys_equal(e.statics.info_map, st.info_map) && matches(~settings, z, e)
+  )
+  |> Option.map(~f=_ => st);
+
 let init =
     (
       ~settings: CoreSettings.t,
@@ -155,7 +201,7 @@ let init =
   let term = make_term_result.term |> stitch;
   let probe_ids = probe_ids_of_zipper(z);
 
-  {
+  let st = {
     ...
       init_from_term(
         ~settings,
@@ -167,6 +213,16 @@ let init =
       ),
     completion: Some(completion),
   };
+  /* The agent's handoff is only valid for the ordinary, unstitched Exp
+     editor. Contextual/analysis editors compute their own statics. */
+  if (!is_dynamic_term
+      && Sort.equal(root, Sort.Exp)
+      && Option.is_none(ctx)
+      && Option.is_none(ana)
+      && phys_equal(term, make_term_result.term)) {
+    remember(entry(~settings, z, st));
+  };
+  st;
 };
 
 let init =
@@ -174,8 +230,8 @@ let init =
       ~settings: CoreSettings.t,
       ~is_dynamic_term,
       ~stitch,
-      ~ctx=?,
       ~root,
+      ~ctx=?,
       ~ana=?,
       z: Zipper.t,
     ) =>

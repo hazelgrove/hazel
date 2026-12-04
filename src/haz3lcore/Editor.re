@@ -1,6 +1,7 @@
 open Util;
 open OptUtil.Syntax;
 open Language;
+open Poly;
 
 /* The `root` field records the sort of this editor's root context. We
    can't recover it from the zipper alone: an empty zipper has no surviving
@@ -214,12 +215,14 @@ module Update = {
      * update — so callers don't need to plumb "statics changed" signals. */
     let syntax = is_edited ? CachedSyntax.mark_old(syntax) : syntax;
     let syntax =
-      CachedSyntax.calculate(
-        zipper,
-        statics.info_map,
-        new_dynamics,
-        ~elaborated=Some(statics.elaborated),
-        syntax,
+      PerfTimer.time("editor-syntax", () =>
+        CachedSyntax.calculate(
+          zipper,
+          statics.info_map,
+          new_dynamics,
+          ~elaborated=Some(statics.elaborated),
+          syntax,
+        )
       );
 
     /* 3. Probe effects: collision cleanup, auto-probe regeneration,

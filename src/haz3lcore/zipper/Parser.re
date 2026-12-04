@@ -1,4 +1,5 @@
 open Util.OptUtil.Syntax;
+open Poly;
 
 /* Segment cache for paste optimization. When a copy/cut captures a
    complete segment, it's cached here. On paste, if the clipboard text
@@ -21,7 +22,7 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
   switch (chars) {
   | [] => false
   | _ =>
-    let first_char = List.hd(chars);
+    let first_char = List.hd_exn(chars);
     let last_char = Util.ListUtil.last(chars);
     let left =
       switch (Zipper.neighbor_token(Left, z)) {
@@ -44,10 +45,11 @@ let try_segment_paste =
     (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
   let trim = Util.StringUtil.trim_leading;
   switch (segment_cache^) {
-  | Some((cached, seg)) when trim(cached) == trim(clipboard) =>
+  | Some((cached, seg)) when String.equal(trim(cached), trim(clipboard)) =>
     if (z.caret != Outer) {
       None;
-    } else if (trim(clipboard) != "" && !boundary_merges(trim(clipboard), z)) {
+    } else if (!String.equal(trim(clipboard), "")
+               && !boundary_merges(trim(clipboard), z)) {
       let seg = Segment.IDs.replace(seg);
       Some(Zipper.insert_segment(z, seg, ~root));
     } else {
@@ -90,7 +92,7 @@ let take_run = (chars: list(string)): option((string, list(string))) => {
     | [c, ...rest'] when fits(acc ++ c) => go(acc ++ c, rest')
     | _ => (acc, rest)
     };
-  go(List.hd(chars), List.tl(chars));
+  go(List.hd_exn(chars), List.tl_exn(chars));
 };
 
 /* Insert characters one-by-one into a zipper. Used for paste and
@@ -114,7 +116,7 @@ let to_zipper =
       )
     ) {
     | exn =>
-      print_endline("WARN: Parser.to_zipper: " ++ Printexc.to_string(exn));
+      print_endline("WARN: Parser.to_zipper: " ++ Exn.to_string(exn));
       None;
     };
   let rec go = (z: Zipper.t, chars: list(string)): option(Zipper.t) =>
@@ -189,28 +191,29 @@ let to_segment = (str: string, ~root): option(Segment.t) => {
      * adding spaces. Matches to_zipper's behavior. */
     try(Insert.go(~auto_indent=false, line_ending(c), z, ~root)) {
     | exn =>
-      print_endline("WARN: Parser.to_segment: " ++ Printexc.to_string(exn));
+      print_endline("WARN: Parser.to_segment: " ++ Exn.to_string(exn));
       None;
     };
   };
 
   List.iter(
-    c => {
-      current_z := insert_char(current_z^, c);
-      incr(chars_since_split);
-      switch (current_z^) {
-      | None => ()
-      | Some(z) =>
-        if (chars_since_split^ >= min_segment_size
-            && is_split_point(line_ending(c), z)) {
-          let z = Zipper.remold_regrout(Left, z, ~root);
-          let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-          segments := [strip_trailing_grout(seg), ...segments^];
-          current_z := Some(Zipper.init());
-          chars_since_split := 0;
-        }
-      };
-    },
+    ~f=
+      c => {
+        current_z := insert_char(current_z^, c);
+        incr(chars_since_split);
+        switch (current_z^) {
+        | None => ()
+        | Some(z) =>
+          if (chars_since_split^ >= min_segment_size
+              && is_split_point(line_ending(c), z)) {
+            let z = Zipper.remold_regrout(Left, z, ~root);
+            let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+            segments := [strip_trailing_grout(seg), ...segments^];
+            current_z := Some(Zipper.init());
+            chars_since_split := 0;
+          }
+        };
+      },
     chars,
   );
 
@@ -232,20 +235,21 @@ let has_balanced_delimiters = (s: string): bool => {
   let stack = ref([]);
   let ok = ref(true);
   List.iter(
-    c =>
-      switch (c) {
-      | "(" => stack := [")", ...stack^]
-      | "[" => stack := ["]", ...stack^]
-      | "{" => stack := ["}", ...stack^]
-      | ")"
-      | "]"
-      | "}" =>
-        switch (stack^) {
-        | [top, ...rest] when top == c => stack := rest
-        | _ => ok := false
-        }
-      | _ => ()
-      },
+    ~f=
+      c =>
+        switch (c) {
+        | "(" => stack := [")", ...stack^]
+        | "[" => stack := ["]", ...stack^]
+        | "{" => stack := ["}", ...stack^]
+        | ")"
+        | "]"
+        | "}" =>
+          switch (stack^) {
+          | [top, ...rest] when String.equal(top, c) => stack := rest
+          | _ => ok := false
+          }
+        | _ => ()
+        },
     chars,
   );
   ok^ && stack^ == [];
@@ -288,12 +292,14 @@ let fast_paste =
   switch (fast_paste_blocker(clipboard, z, ~root)) {
   | Some(why) => Error("gate refused — " ++ why)
   | None =>
+    /* untrimmed: an edge linebreak is pasted text, and the gate's
+       boundary check was made on these edges */
     switch (
       FastParse.parsed_of_text(
         ~materialize=Triggers.invoked_projector,
         ~collect_refractors=true,
         ~root,
-        String.trim(clipboard),
+        clipboard,
       )
     ) {
     | Error(why) => Error("parse bailed — " ++ why)
@@ -333,7 +339,7 @@ let can_splice_paste = (clipboard: string, z: Zipper.t, ~root): bool => {
   && has_balanced_delimiters(clipboard)
   && {
     let chars = Token.to_list(clipboard);
-    let first_char = List.hd(chars);
+    let first_char = List.hd_exn(chars);
     let last_char = Util.ListUtil.last(chars);
     let no_left_merge =
       switch (Zipper.neighbor_token(Left, z)) {

@@ -28,7 +28,7 @@ let rescan_same_pair = (text, ()) => {
     bool,
     "the same pair, not a copy",
     true,
-    Siblings.rescan(sibs) === sibs,
+    phys_equal(Siblings.rescan(sibs), sibs),
   );
 };
 
@@ -87,8 +87,8 @@ let tests = (
       () => {
         let text = n =>
           String.concat(
-            n,
-            List.init(12, i =>
+            ~sep=n,
+            List.init(12, ~f=i =>
               "let a"
               ++ string_of_int(i)
               ++ " = "

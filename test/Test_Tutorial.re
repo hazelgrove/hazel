@@ -1,4 +1,5 @@
 open Alcotest;
+open Language;
 open Web;
 
 /* Rules that must hold for whatever lessons are authored in
@@ -7,7 +8,7 @@ open Web;
    in EditorModeView both depend on how those are shaped. */
 
 let lessons = TutorialSettings.lessons;
-let paths = List.map(Tutorial.path_of, lessons);
+let paths = List.map(~f=Tutorial.path_of, lessons);
 let strings = list(string);
 
 let folder_of = (p: SlidePath.t): string =>
@@ -16,25 +17,75 @@ let folder_of = (p: SlidePath.t): string =>
 /* Folders in first-appearance order. */
 let folders =
   paths
-  |> List.map(folder_of)
-  |> List.fold_left((acc, f) => List.mem(f, acc) ? acc : acc @ [f], []);
+  |> List.map(~f=folder_of)
+  |> List.fold_left(
+       ~f=
+         (acc, f) =>
+           List.mem(acc, f, ~equal=String.equal) ? acc : acc @ [f],
+       ~init=[],
+     );
+
+/* The hidden-test results of a lesson with `solution` in place of its @code,
+   stitched to the tests the way TutorialMode.of_spec does. */
+let test_results_with = (spec: Tutorial.spec, solution): TestResults.t => {
+  let editors =
+    Tutorial.map(
+      {
+        ...spec,
+        your_impl: solution,
+      },
+      Haz3lcore.Editor.Model.mk(~root=Exp),
+      Haz3lcore.Editor.Model.mk(~root=Exp),
+    );
+  let (_, elab) =
+    Statics.mk(
+      CoreSettings.on,
+      Builtins.ctx_init(Some(Operators.default_mode)),
+      Tutorial.stitch_term(editors).hidden_tests.term,
+    );
+  let (_, state) = Evaluator.evaluate(~env=Builtins.env_init, elab);
+  TestResults.mk_results(EvaluatorState.get_tests(state));
+};
+
+let solution_cases =
+  lessons
+  |> List.filter_map(~f=(spec: Tutorial.spec) =>
+       Option.map(spec.solution, ~f=solution =>
+         test_case(
+           spec.title ++ " @solution passes its tests",
+           `Quick,
+           () => {
+             let results = test_results_with(spec, solution);
+             check(bool, "has tests", true, results.total > 0);
+             check(
+               int,
+               TestResults.test_summary_str(results),
+               results.total,
+               results.passing,
+             );
+           },
+         )
+       )
+     );
 
 let tests = [
+  ("Tutorial lesson solutions", solution_cases),
   (
     "Tutorial lesson paths",
     [
       test_case("every lesson names exactly one folder", `Quick, () =>
         List.iter(
-          (p: SlidePath.t) =>
-            check(
-              bool,
-              "one non-empty folder segment: " ++ SlidePath.to_string(p),
-              true,
-              switch (SlidePath.folders(p)) {
-              | [f] => f != ""
-              | _ => false
-              },
-            ),
+          ~f=
+            (p: SlidePath.t) =>
+              check(
+                bool,
+                "one non-empty folder segment: " ++ SlidePath.to_string(p),
+                true,
+                switch (SlidePath.folders(p)) {
+                | [f] => !String.equal(f, "")
+                | _ => false
+                },
+              ),
           paths,
         )
       ),
@@ -47,14 +98,15 @@ let tests = [
             "no folder is revisited",
             folders,
             paths
-            |> List.map(folder_of)
+            |> List.map(~f=folder_of)
             |> List.fold_left(
-                 (acc, f) =>
-                   switch (List.rev(acc)) {
-                   | [last, ..._] when last == f => acc
-                   | _ => acc @ [f]
-                   },
-                 [],
+                 ~f=
+                   (acc, f) =>
+                     switch (List.rev(acc)) {
+                     | [last, ..._] when String.equal(last, f) => acc
+                     | _ => acc @ [f]
+                     },
+                 ~init=[],
                ),
           )
         ),
@@ -68,14 +120,14 @@ let tests = [
              lessons sharing an id would share saved work. */
           let ids =
             List.map(
-              spec => Tutorial.id_of(spec) |> Haz3lcore.Id.to_string,
+              ~f=spec => Tutorial.id_of(spec) |> Haz3lcore.Id.to_string,
               lessons,
             );
           check(
             int,
             "distinct ids",
             List.length(lessons),
-            ids |> List.sort_uniq(String.compare) |> List.length,
+            ids |> List.dedup_and_sort(~compare=String.compare) |> List.length,
           );
         },
       ),
@@ -85,23 +137,29 @@ let tests = [
         () => {
           /* Such a pair makes the shorter lesson unreachable from the deeper
              breadcrumb dropdown. */
-          let segs = List.map(SlidePath.segments, paths);
+          let segs = List.map(~f=SlidePath.segments, paths);
           List.iter(
-            a =>
-              List.iter(
-                b =>
-                  check(
-                    bool,
-                    "not a proper prefix: "
-                    ++ String.concat(" / ", a)
-                    ++ " vs "
-                    ++ String.concat(" / ", b),
-                    false,
-                    List.length(a) < List.length(b)
-                    && Util.ListUtil.take(List.length(a), b) == a,
-                  ),
-                segs,
-              ),
+            ~f=
+              a =>
+                List.iter(
+                  ~f=
+                    b =>
+                      check(
+                        bool,
+                        "not a proper prefix: "
+                        ++ String.concat(~sep=" / ", a)
+                        ++ " vs "
+                        ++ String.concat(~sep=" / ", b),
+                        false,
+                        List.length(a) < List.length(b)
+                        && List.equal(
+                             String.equal,
+                             Util.ListUtil.take(List.length(a), b),
+                             a,
+                           ),
+                      ),
+                  segs,
+                ),
             segs,
           );
         },

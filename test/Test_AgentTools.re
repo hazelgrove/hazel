@@ -4,6 +4,7 @@ open Language;
 open Action;
 open CompositionActions;
 open Util;
+open Poly;
 
 let mk_zipper = (code: string): Zipper.t => {
   switch (Parser.to_zipper(~root=Exp, code)) {
@@ -63,6 +64,8 @@ let run_insert_at_program_boundary =
     );
   switch (
     CompositionGo.Local.PerformUtils.introduce(
+      ~fast=true,
+      ~keep_edge_ws=true,
       z_at_boundary,
       "\n" ++ new_code ++ "\n",
     )
@@ -75,7 +78,7 @@ let run_insert_at_program_boundary =
     if (List.length(new_errors) > List.length(old_errors)) {
       Error(
         Action.Failure.Composition_action_failure(
-          "Static errors: " ++ String.concat(", ", new_errors),
+          "Static errors: " ++ String.concat(~sep=", ", new_errors),
         ),
       );
     } else {
@@ -83,6 +86,7 @@ let run_insert_at_program_boundary =
          re-indent like the dispatch path. */
       Ok(
         CompositionGo.Local.PerformUtils.normalize_top_level(
+          ~before=z,
           Materialize.all(new_z, ~root=Exp),
         )
         |> LocalReformat.go_region(~before_pieces),
@@ -102,10 +106,10 @@ let normalize_rendered_for_compare = (s: string): string => {
   s
   |> StringUtil.replace(StringUtil.regexp("\r\n"), _, "\n")
   |> StringUtil.replace(StringUtil.regexp("\r"), _, "\n")
-  |> String.split_on_char('\n')
-  |> List.map(trim_horizontal_edges_line)
-  |> String.concat("\n")
-  |> String.trim
+  |> String.split(~on='\n')
+  |> List.map(~f=trim_horizontal_edges_line)
+  |> String.concat(~sep="\n")
+  |> String.strip
   |> StringUtil.replace(StringUtil.regexp("[\\s]+"), _, " ");
 };
 
@@ -126,7 +130,7 @@ let check_rendered = (name: string, expected: string, actual: string) => {
 let check_rendered_exact = (name: string, expected: string, actual: string) => {
   check(
     testable(Fmt.string, (a, b) =>
-      String.equal(String.trim(a), String.trim(b))
+      String.equal(String.strip(a), String.strip(b))
     ),
     name,
     expected,
@@ -593,6 +597,37 @@ let update_body_tests = (
   "AgentTools.UpdateBody",
   [
     test_case(
+      "named function edits still reject real type errors",
+      `Quick,
+      () => {
+        expect_any_failure(
+          "let f(x: Int) = x in 0",
+          Update(Definition, "f", "true + 1"),
+          "invalid function definition",
+        );
+        expect_any_failure(
+          "let f(x: Int) = x in 0",
+          Update(Body, "f", "true + 1"),
+          "invalid function continuation",
+        );
+      },
+    ),
+    test_case(
+      "named function added after an annotated constant",
+      `Quick,
+      () => {
+        let code = "type Model = Int in type Action = Int in let init : Model = 0 in ?";
+        let body = "let counter_update(m: Model, a: Action) = m + a in ?";
+        let result = apply_and_render(code, Update(Body, "init", body));
+        check_rendered(
+          "counter update body",
+          "type Model = Int in type Action = Int in let init : Model = 0 in "
+          ++ body,
+          result,
+        );
+      },
+    ),
+    test_case(
       "update_body of first binding",
       `Quick,
       () => {
@@ -674,6 +709,40 @@ let update_pattern_tests = (
         check_rendered(
           "update_pat_annotated",
           "let a : Int = 1 in a + 1",
+          result,
+        );
+      },
+    ),
+    test_case(
+      "update_pattern renames a funlet head, call sites follow",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "let f(x: Int): Int = x + 1 in f(2) + f(3)",
+            Update(Pattern, "f", "g(x: Int): Int"),
+          );
+        check_rendered(
+          "update_pat_funlet_rename",
+          "let g(x: Int): Int = x + 1 in g(2) + g(3)",
+          result,
+        );
+      },
+    ),
+    test_case(
+      "update_pattern renames a funlet member helper (internal uses follow)",
+      `Quick,
+      () => {
+        /* externally-referenced members (m.g) are rejected by design;
+           internal helpers rename with their in-module use sites */
+        let result =
+          apply_and_render(
+            "let m = {\n  let helper(x) = x + 1;\n  let g(y) = helper(y)\n} in m.g(2)",
+            Update(Pattern, "m/helper", "aux(x)"),
+          );
+        check_rendered(
+          "update_pat_funlet_member_rename",
+          "let m = {\n  let aux(x) = x + 1;\n  let g(y) = aux(y)\n} in m.g(2)",
           result,
         );
       },
@@ -955,6 +1024,7 @@ let insert_tests = (
             apply_and_render("let a = 1 in let b = 2 in a + b", a),
           )
         | Action(_) => Alcotest.fail("Parsed to wrong action variant")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(msg) => Alcotest.fail("Failed to parse: " ++ msg)
         };
       },
@@ -978,6 +1048,7 @@ let insert_tests = (
             apply_and_render("let a = 1 in let b = 2 in a + b", a),
           )
         | Action(_) => Alcotest.fail("Parsed to wrong action variant")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(msg) => Alcotest.fail("Failed to parse: " ++ msg)
         };
       },
@@ -1317,7 +1388,7 @@ let invalid_path_tests = (
       "deeply repeated path segments fail without applying edit (regression: agent bug 3)",
       `Quick,
       () => {
-        let long_path = String.concat("/", List.init(40, _ => "a"));
+        let long_path = String.concat(~sep="/", List.init(40, ~f=_ => "a"));
         expect_any_failure(
           "let a = 1 in a",
           Update(Body, long_path, "2"),
@@ -1401,7 +1472,7 @@ let build_node_map = (code: string) => {
 };
 
 let name_list = (nodes: list(HighLevelNodeMap.node)) =>
-  List.map((n: HighLevelNodeMap.node) => n.name, nodes);
+  List.map(~f=(n: HighLevelNodeMap.node) => n.name, nodes);
 
 let high_level_node_map_tests = (
   "HighLevelNodeMap",
@@ -1415,10 +1486,10 @@ let high_level_node_map_tests = (
         let top_level_ids = HighLevelNodeMap.gather_top_level(node_map);
         let top_level_names =
           List.map(
-            (id: Id.t) => HighLevelNodeMap.id_to_name(node_map, id),
+            ~f=(id: Id.t) => HighLevelNodeMap.id_to_name(node_map, id),
             top_level_ids,
           )
-          |> List.sort(String.compare);
+          |> List.sort(~compare=String.compare);
         check(
           list(string),
           "top-level names",
@@ -1678,8 +1749,8 @@ let high_level_node_map_tests = (
         let node_map = build_node_map(code);
         let all_names =
           Id.Map.bindings(node_map)
-          |> List.map(((_, n: HighLevelNodeMap.node)) => n.name)
-          |> List.sort(String.compare);
+          |> List.map(~f=((_, n: HighLevelNodeMap.node)) => n.name)
+          |> List.sort(~compare=String.compare);
         check(
           list(string),
           "all top-level binding names present",
@@ -1725,10 +1796,10 @@ let high_level_node_map_tests = (
         let top_level_ids = HighLevelNodeMap.gather_top_level(node_map);
         let top_level_names =
           List.map(
-            (id: Id.t) => HighLevelNodeMap.id_to_name(node_map, id),
+            ~f=(id: Id.t) => HighLevelNodeMap.id_to_name(node_map, id),
             top_level_ids,
           )
-          |> List.sort(String.compare);
+          |> List.sort(~compare=String.compare);
         check(
           list(string),
           "type alias top-level",
@@ -1863,7 +1934,7 @@ let composition_view_print_tests = (
    ============================================================ */
 
 let mk_json_args = (pairs: list((string, string))): API.Json.t => {
-  `Assoc(List.map(((k, v)) => (k, `String(v)), pairs));
+  `Assoc(List.map(~f=((k, v)) => (k, `String(v)), pairs));
 };
 
 let composition_utils_tests = (
@@ -1882,6 +1953,7 @@ let composition_utils_tests = (
         ) {
         | Action(EditorAction(Update(Definition, "a", "42"))) => ()
         | Action(_) => Alcotest.fail("Parsed to wrong action variant")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(msg) => Alcotest.fail("Failed to parse: " ++ msg)
         };
       },
@@ -1896,6 +1968,7 @@ let composition_utils_tests = (
         ) {
         | Action(EditorAction(Update(Body, "b", "x + 1"))) => ()
         | Action(_) => Alcotest.fail("Parsed to wrong action variant")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(msg) => Alcotest.fail("Failed to parse: " ++ msg)
         };
       },
@@ -1913,6 +1986,7 @@ let composition_utils_tests = (
         ) {
         | Action(EditorAction(Update(Pattern, "x", "y"))) => ()
         | Action(_) => Alcotest.fail("Parsed to wrong action variant")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(msg) => Alcotest.fail("Failed to parse: " ++ msg)
         };
       },
@@ -1934,6 +2008,7 @@ let composition_utils_tests = (
           ) =>
           ()
         | Action(_) => Alcotest.fail("Parsed to wrong action variant")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(msg) => Alcotest.fail("Failed to parse: " ++ msg)
         };
       },
@@ -1948,6 +2023,7 @@ let composition_utils_tests = (
         ) {
         | Action(EditorAction(Insert(After, "a", "let b = 2 in"))) => ()
         | Action(_) => Alcotest.fail("Parsed to wrong action variant")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(msg) => Alcotest.fail("Failed to parse: " ++ msg)
         };
       },
@@ -1962,6 +2038,7 @@ let composition_utils_tests = (
         ) {
         | Action(EditorAction(Insert(Before, "b", "let x = 0 in"))) => ()
         | Action(_) => Alcotest.fail("Parsed to wrong action variant")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(msg) => Alcotest.fail("Failed to parse: " ++ msg)
         };
       },
@@ -1979,6 +2056,7 @@ let composition_utils_tests = (
         ) {
         | Action(EditorAction(Delete(BindingClause, "b"))) => ()
         | Action(_) => Alcotest.fail("Parsed to wrong action variant")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(msg) => Alcotest.fail("Failed to parse: " ++ msg)
         };
       },
@@ -1993,6 +2071,7 @@ let composition_utils_tests = (
         ) {
         | Action(EditorAction(Delete(Body, "c"))) => ()
         | Action(_) => Alcotest.fail("Parsed to wrong action variant")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(msg) => Alcotest.fail("Failed to parse: " ++ msg)
         };
       },
@@ -2007,6 +2086,7 @@ let composition_utils_tests = (
         ) {
         | Action(InsertAtProgramBoundary(After, "let x = 1 in")) => ()
         | Action(_) => Alcotest.fail("Parsed to wrong action variant")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(msg) => Alcotest.fail("Failed to parse: " ++ msg)
         };
       },
@@ -2021,6 +2101,7 @@ let composition_utils_tests = (
         ) {
         | Action(InsertAtProgramBoundary(Before, "let x = 1 in")) => ()
         | Action(_) => Alcotest.fail("Parsed to wrong action variant")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(msg) => Alcotest.fail("Failed to parse: " ++ msg)
         };
       },
@@ -2035,6 +2116,7 @@ let composition_utils_tests = (
         ) {
         | Action(InsertAtProgramBoundary(After, "let x = 1 in")) => ()
         | Action(_) => Alcotest.fail("Parsed to wrong action variant")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(msg) => Alcotest.fail("Failed to parse: " ++ msg)
         };
       },
@@ -2048,6 +2130,7 @@ let composition_utils_tests = (
         switch (CompositionUtils.Public.action_of(~tool_name="expand", ~args)) {
         | Action(AgentContextAction(Expand(["a", "b"]))) => ()
         | Action(_) => Alcotest.fail("Parsed to wrong action variant")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(msg) => Alcotest.fail("Failed to parse: " ++ msg)
         };
       },
@@ -2062,6 +2145,7 @@ let composition_utils_tests = (
         ) {
         | Action(AgentContextAction(Collapse(["a"]))) => ()
         | Action(_) => Alcotest.fail("Parsed to wrong action variant")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(msg) => Alcotest.fail("Failed to parse: " ++ msg)
         };
       },
@@ -2077,6 +2161,7 @@ let composition_utils_tests = (
         ) {
         | Action(ProbeAction(PlaceProbe(["a", "b"]))) => ()
         | Action(_) => Alcotest.fail("Parsed to wrong action variant")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(msg) => Alcotest.fail("Failed to parse: " ++ msg)
         };
       },
@@ -2091,6 +2176,7 @@ let composition_utils_tests = (
         ) {
         | Action(ProbeAction(RemoveProbe(["result"]))) => ()
         | Action(_) => Alcotest.fail("Parsed to wrong action variant")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(msg) => Alcotest.fail("Failed to parse: " ++ msg)
         };
       },
@@ -2105,6 +2191,7 @@ let composition_utils_tests = (
         ) {
         | Action(ProbeAction(ToggleProbe(["f"]))) => ()
         | Action(_) => Alcotest.fail("Parsed to wrong action variant")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(msg) => Alcotest.fail("Failed to parse: " ++ msg)
         };
       },
@@ -2120,6 +2207,7 @@ let composition_utils_tests = (
         ) {
         | Action(StaticsAction(PlaceStatics(["x", "y"]))) => ()
         | Action(_) => Alcotest.fail("Parsed to wrong action variant")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(msg) => Alcotest.fail("Failed to parse: " ++ msg)
         };
       },
@@ -2137,6 +2225,7 @@ let composition_utils_tests = (
         ) {
         | Action(StaticsAction(RemoveStatics(["foo"]))) => ()
         | Action(_) => Alcotest.fail("Parsed to wrong action variant")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(msg) => Alcotest.fail("Failed to parse: " ++ msg)
         };
       },
@@ -2154,6 +2243,7 @@ let composition_utils_tests = (
         ) {
         | Action(StaticsAction(ToggleStatics(["bar"]))) => ()
         | Action(_) => Alcotest.fail("Parsed to wrong action variant")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(msg) => Alcotest.fail("Failed to parse: " ++ msg)
         };
       },
@@ -2178,6 +2268,7 @@ let composition_utils_tests = (
           ) =>
           ()
         | Action(_) => Alcotest.fail("Parsed to wrong action variant")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(msg) => Alcotest.fail("Failed to parse: " ++ msg)
         };
       },
@@ -2195,6 +2286,7 @@ let composition_utils_tests = (
         ) {
         | Action(SyntaxProjectorAction(RemoveSyntaxProjector(["x"]))) => ()
         | Action(_) => Alcotest.fail("Parsed to wrong action variant")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(msg) => Alcotest.fail("Failed to parse: " ++ msg)
         };
       },
@@ -2221,6 +2313,7 @@ let composition_utils_tests = (
           ) =>
           ()
         | Action(_) => Alcotest.fail("Parsed to wrong action variant")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(msg) => Alcotest.fail("Failed to parse: " ++ msg)
         };
       },
@@ -2241,6 +2334,7 @@ let composition_utils_tests = (
           )
         ) {
         | Action(_) => Alcotest.fail("Expected Failure when kind is probe")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(_) => ()
         };
       },
@@ -2257,6 +2351,7 @@ let composition_utils_tests = (
           )
         ) {
         | Action(_) => Alcotest.fail("Expected Failure for unknown tool")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(_) => ()
         };
       },
@@ -2273,6 +2368,7 @@ let composition_utils_tests = (
           )
         ) {
         | Action(_) => Alcotest.fail("Expected Failure for missing code arg")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(_) => ()
         };
       },
@@ -2290,6 +2386,7 @@ let composition_utils_tests = (
         ) {
         | Action(WorkbenchAction(SetActiveTask("My Task"))) => ()
         | Action(_) => Alcotest.fail("Parsed to wrong action variant")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(msg) => Alcotest.fail("Failed to parse: " ++ msg)
         };
       },
@@ -2307,6 +2404,7 @@ let composition_utils_tests = (
         ) {
         | Action(WorkbenchAction(UnsetActiveTask)) => ()
         | Action(_) => Alcotest.fail("Parsed to wrong action variant")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(msg) => Alcotest.fail("Failed to parse: " ++ msg)
         };
       },
@@ -2324,6 +2422,7 @@ let composition_utils_tests = (
         ) {
         | Action(WorkbenchAction(MarkActiveTaskComplete("All done"))) => ()
         | Action(_) => Alcotest.fail("Parsed to wrong action variant")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(msg) => Alcotest.fail("Failed to parse: " ++ msg)
         };
       },
@@ -2341,6 +2440,7 @@ let composition_utils_tests = (
         ) {
         | Action(WorkbenchAction(MarkActiveTaskIncomplete)) => ()
         | Action(_) => Alcotest.fail("Parsed to wrong action variant")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(msg) => Alcotest.fail("Failed to parse: " ++ msg)
         };
       },
@@ -2358,6 +2458,7 @@ let composition_utils_tests = (
         ) {
         | Action(WorkbenchAction(SetActiveSubtask("Step 1"))) => ()
         | Action(_) => Alcotest.fail("Parsed to wrong action variant")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(msg) => Alcotest.fail("Failed to parse: " ++ msg)
         };
       },
@@ -2375,6 +2476,7 @@ let composition_utils_tests = (
         ) {
         | Action(WorkbenchAction(UnsetActiveSubtask)) => ()
         | Action(_) => Alcotest.fail("Parsed to wrong action variant")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(msg) => Alcotest.fail("Failed to parse: " ++ msg)
         };
       },
@@ -2393,6 +2495,7 @@ let composition_utils_tests = (
         | Action(WorkbenchAction(MarkActiveSubtaskComplete("Subtask done"))) =>
           ()
         | Action(_) => Alcotest.fail("Parsed to wrong action variant")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(msg) => Alcotest.fail("Failed to parse: " ++ msg)
         };
       },
@@ -2410,6 +2513,7 @@ let composition_utils_tests = (
         ) {
         | Action(WorkbenchAction(MarkActiveSubtaskIncomplete)) => ()
         | Action(_) => Alcotest.fail("Parsed to wrong action variant")
+        | DocsRequest(_) => Alcotest.fail("Parsed to DocsRequest")
         | Failure(msg) => Alcotest.fail("Failed to parse: " ++ msg)
         };
       },
@@ -2521,7 +2625,7 @@ let sequential_operations_tests = (
           bool,
           "render mentions recursive call g(y - 1)",
           true,
-          StringUtil.plain_search("g\\(y - 1\\)", result, 0) >= 0,
+          StringUtil.plain_search("g(y - 1)", result, 0) >= 0,
         );
         let z = mk_zipper(result);
         let errs = ErrorPrint.all(mk_statics(z));
@@ -2531,6 +2635,125 @@ let sequential_operations_tests = (
           0,
           List.length(errs),
         );
+      },
+    ),
+    test_case(
+      "insert_after a module member whose body is a case, with a case",
+      `Quick,
+      () => {
+        let prog = "module M = {\n  let a(i: Int): Int =\n    case i\n    | 0 => 1\n    | _ => 2\n    end\n} in\n1";
+        let code = "let b(i: Int): Int =\n  case i\n  | 0 => 1\n  | _ => 2\n  end";
+        switch (
+          try(run_agent_action(prog, Insert(After, "M/a", code))) {
+          | exn => Alcotest.fail("raised: " ++ Exn.to_string(exn))
+          }
+        ) {
+        | Ok(_) => ()
+        | Error(err) =>
+          Alcotest.fail("refused: " ++ Action.Failure.show(err))
+        };
+      },
+    ),
+    test_case(
+      "insert two case members after a case member",
+      `Quick,
+      () => {
+        let prog = "module M = {\n  let a(i: Int): Int =\n    case i\n    | 0 => 1\n    | _ => 2\n    end\n} in\n1";
+        let code = "let b(i: Int): Int =\n  case i\n  | 0 => 1\n  | _ => 2\n  end;\nlet c(i: Int): Int =\n  case i\n  | 0 => 1\n  | _ => 2\n  end";
+        switch (
+          try(run_agent_action(prog, Insert(After, "M/a", code))) {
+          | exn => Alcotest.fail("raised: " ++ Exn.to_string(exn))
+          }
+        ) {
+        | Ok(_) => ()
+        | Error(err) =>
+          Alcotest.fail("refused: " ++ Action.Failure.show(err))
+        };
+      },
+    ),
+    test_case(
+      "constructor patterns over a module ADT in a nested module",
+      `Quick,
+      () => {
+        let prog = "module Outer = {\n  module M = {\n    type T =\n      + A(Int)\n      + B;\n    \n    let a(i: T): Int =\n      case i\n      | A(n) => n\n      | B => 0\n      end\n  };\n  \n  let z = 1\n} in\n1";
+        let code = "let heal(i: T): Int =\n  case i\n  | A(n) => n\n  | B => 0\n  end;\nlet blast(i: T): Int =\n  case i\n  | A(_) => 0\n  | B => 0\n  end";
+        switch (
+          try(run_agent_action(prog, Insert(After, "Outer/M/a", code))) {
+          | exn => Alcotest.fail("raised: " ++ Exn.to_string(exn))
+          }
+        ) {
+        | Ok(_) => ()
+        | Error(err) =>
+          Alcotest.fail("refused: " ++ Action.Failure.show(err))
+        };
+      },
+    ),
+    test_case(
+      "insert_after a module member with TWO case members (dungeon run: Failure nth / Exp patterns)",
+      `Quick,
+      () => {
+        let prog = {js|module Creatures = {
+  module Items = {
+    type Item =
+      + Potion(Int)
+      + Bomb(Int)
+      + Torch;
+
+    let name(i: Item): String =
+      case i
+      | Potion(n) => "potion(" ++ Show.int(n) ++ ")"
+      | Bomb(n) => "bomb(" ++ Show.int(n) ++ ")"
+      | Torch => "torch"
+      end
+  };
+  let z = 1
+} in
+1|js};
+        let code = {js|let heal_amount(i: Item): Int =
+  case i
+  | Potion(n) => n
+  | Bomb(_) => 0
+  | Torch => 0
+  end;
+let blast_amount(i: Item): Int =
+  case i
+  | Potion(_) => 0
+  | Bomb(n) => n
+  | Torch => 0
+  end|js};
+        switch (
+          try(
+            run_agent_action(
+              prog,
+              Insert(After, "Creatures/Items/name", code),
+            )
+          ) {
+          | exn => Alcotest.fail("raised: " ++ Exn.to_string(exn))
+          }
+        ) {
+        | Ok(_) => ()
+        | Error(err) =>
+          Alcotest.fail("refused: " ++ Action.Failure.show(err))
+        };
+      },
+    ),
+    test_case(
+      "insert_after a nested module member does not raise (dungeon run: Failure nth)",
+      `Quick,
+      () => {
+        let code = "module Creatures = {\n  module Items = {\n    let name = fun i -> \"sword\";\n    let has = fun (i, c) -> true\n  };\n  let label = fun c -> \"x\"\n} in\n1";
+        switch (
+          run_agent_action(
+            code,
+            Insert(After, "Creatures/Items/name", "let weight = fun i -> 3;"),
+          )
+        ) {
+        | Ok(_) => ()
+        | Error(err) =>
+          Alcotest.fail(
+            "insert_after member failed: " ++ Action.Failure.show(err),
+          )
+        };
       },
     ),
     test_case(
@@ -2879,8 +3102,18 @@ let agent_context_tests = (
           2,
           List.length(ctx.expanded_paths),
         );
-        check(bool, "contains a", true, List.mem("a", ctx.expanded_paths));
-        check(bool, "contains b", true, List.mem("b", ctx.expanded_paths));
+        check(
+          bool,
+          "contains a",
+          true,
+          List.mem(ctx.expanded_paths, "a", ~equal=Poly.equal),
+        );
+        check(
+          bool,
+          "contains b",
+          true,
+          List.mem(ctx.expanded_paths, "b", ~equal=Poly.equal),
+        );
       },
     ),
     test_case(
@@ -2900,9 +3133,14 @@ let agent_context_tests = (
           bool,
           "still contains a",
           true,
-          List.mem("a", ctx.expanded_paths),
+          List.mem(ctx.expanded_paths, "a", ~equal=Poly.equal),
         );
-        check(bool, "b removed", false, List.mem("b", ctx.expanded_paths));
+        check(
+          bool,
+          "b removed",
+          false,
+          List.mem(ctx.expanded_paths, "b", ~equal=Poly.equal),
+        );
       },
     ),
     test_case(
@@ -2922,7 +3160,12 @@ let agent_context_tests = (
         let ctx = AgentContext.Update.update(Expand(["x", "y", "z"]), ctx);
         let ctx = AgentContext.Update.update(Collapse(["y"]), ctx);
         check(int, "after collapse", 2, List.length(ctx.expanded_paths));
-        check(bool, "y removed", false, List.mem("y", ctx.expanded_paths));
+        check(
+          bool,
+          "y removed",
+          false,
+          List.mem(ctx.expanded_paths, "y", ~equal=Poly.equal),
+        );
       },
     ),
     test_case(
@@ -2939,7 +3182,12 @@ let agent_context_tests = (
           1,
           List.length(ctx.expanded_paths),
         );
-        check(bool, "a remains", true, List.mem("a", ctx.expanded_paths));
+        check(
+          bool,
+          "a remains",
+          true,
+          List.mem(ctx.expanded_paths, "a", ~equal=Poly.equal),
+        );
       },
     ),
     test_case(
@@ -2951,7 +3199,12 @@ let agent_context_tests = (
         let node_map = build_node_map("module M = { let x = 1 } in M.x");
         let ctx = AgentContext.Utils.freshen_paths(ctx, node_map);
         check(int, "freshen keeps M", 1, List.length(ctx.expanded_paths));
-        check(bool, "M remains", true, List.mem("M", ctx.expanded_paths));
+        check(
+          bool,
+          "M remains",
+          true,
+          List.mem(ctx.expanded_paths, "M", ~equal=Poly.equal),
+        );
       },
     ),
     test_case(
@@ -2995,7 +3248,7 @@ let error_print_tests = (
         let z = mk_zipper("let a : Int = true in a");
         let info_map = mk_statics(z);
         let errors = ErrorPrint.all(info_map);
-        check(bool, "has errors", true, List.length(errors) > 0);
+        check(bool, "has errors", true, !List.is_empty(errors));
       },
     ),
     test_case(
@@ -3005,7 +3258,7 @@ let error_print_tests = (
         let z = mk_zipper("let a = xyz in a");
         let info_map = mk_statics(z);
         let errors = ErrorPrint.all(info_map);
-        check(bool, "has unbound errors", true, List.length(errors) > 0);
+        check(bool, "has unbound errors", true, !List.is_empty(errors));
       },
     ),
     test_case(
@@ -3072,20 +3325,21 @@ let tool_json_tests = (
       () => {
         let tools = CompositionUtils.Public.tools;
         List.iter(
-          (tool: API.Json.t) => {
-            switch (API.Json.dot("type", tool)) {
-            | Some(`String("function")) => ()
-            | _ => Alcotest.fail("Tool missing type=function")
-            };
-            switch (API.Json.dot("function", tool)) {
-            | Some(func) =>
-              switch (API.Json.dot("name", func)) {
-              | Some(`String(_)) => ()
-              | _ => Alcotest.fail("Tool function missing name")
-              }
-            | None => Alcotest.fail("Tool missing function field")
-            };
-          },
+          ~f=
+            (tool: API.Json.t) => {
+              switch (API.Json.dot("type", tool)) {
+              | Some(`String("function")) => ()
+              | _ => Alcotest.fail("Tool missing type=function")
+              };
+              switch (API.Json.dot("function", tool)) {
+              | Some(func) =>
+                switch (API.Json.dot("name", func)) {
+                | Some(`String(_)) => ()
+                | _ => Alcotest.fail("Tool function missing name")
+                }
+              | None => Alcotest.fail("Tool missing function field")
+              };
+            },
           tools,
         );
       },
@@ -3096,20 +3350,21 @@ let tool_json_tests = (
       () => {
         let tools = CompositionUtils.Public.tools;
         List.iter(
-          (tool: API.Json.t) => {
-            switch (API.Json.dot("function", tool)) {
-            | Some(func) =>
-              switch (API.Json.dot("parameters", func)) {
-              | Some(params) =>
-                switch (API.Json.dot("type", params)) {
-                | Some(`String("object")) => ()
-                | _ => Alcotest.fail("Parameters missing type=object")
+          ~f=
+            (tool: API.Json.t) => {
+              switch (API.Json.dot("function", tool)) {
+              | Some(func) =>
+                switch (API.Json.dot("parameters", func)) {
+                | Some(params) =>
+                  switch (API.Json.dot("type", params)) {
+                  | Some(`String("object")) => ()
+                  | _ => Alcotest.fail("Parameters missing type=object")
+                  }
+                | None => Alcotest.fail("Function missing parameters")
                 }
-              | None => Alcotest.fail("Function missing parameters")
+              | None => Alcotest.fail("Tool missing function")
               }
-            | None => Alcotest.fail("Tool missing function")
-            }
-          },
+            },
           tools,
         );
       },
@@ -3119,6 +3374,7 @@ let tool_json_tests = (
       `Quick,
       () => {
         let tools = CompositionUtils.Public.tools;
+        /* 36 while DocPacks is empty (read_docs is not offered) */
         check(int, "tool count", 36, List.length(tools));
       },
     ),
@@ -3127,7 +3383,7 @@ let tool_json_tests = (
       `Quick,
       () => {
         let tools = CompositionUtils.Public.tools;
-        let first_tool = List.nth(tools, 0);
+        let first_tool = List.nth_exn(tools, 0);
         switch (get_tool_name(first_tool)) {
         | Some("expand") => ()
         | Some(name) =>
@@ -3142,18 +3398,19 @@ let tool_json_tests = (
       () => {
         let tools = CompositionUtils.Public.tools;
         List.iter(
-          (tool: API.Json.t) => {
-            switch (get_tool_description(tool)) {
-            | Some(desc) =>
-              check(
-                bool,
-                "description non-empty",
-                true,
-                String.length(desc) > 0,
-              )
-            | None => Alcotest.fail("get_tool_description returned None")
-            }
-          },
+          ~f=
+            (tool: API.Json.t) => {
+              switch (get_tool_description(tool)) {
+              | Some(desc) =>
+                check(
+                  bool,
+                  "description non-empty",
+                  true,
+                  String.length(desc) > 0,
+                )
+              | None => Alcotest.fail("get_tool_description returned None")
+              }
+            },
           tools,
         );
       },
@@ -3163,8 +3420,9 @@ let tool_json_tests = (
       `Quick,
       () => {
         let tools = CompositionUtils.Public.tools;
-        let names = List.filter_map(get_tool_name, tools);
-        let unique_names = List.sort_uniq(String.compare, names);
+        let names = List.filter_map(~f=get_tool_name, tools);
+        let unique_names =
+          List.dedup_and_sort(names, ~compare=String.compare);
         check(
           int,
           "all names unique",
@@ -3189,34 +3447,37 @@ let tool_json_tests = (
         ];
         let tools = CompositionUtils.Public.tools;
         List.iter(
-          (tool: API.Json.t) => {
-            switch (get_tool_name(tool)) {
-            | Some(name) when List.mem(name, edit_tool_names) =>
-              switch (API.Json.dot("function", tool)) {
-              | Some(func) =>
-                switch (API.Json.dot("parameters", func)) {
-                | Some(params) =>
-                  switch (API.Json.dot("required", params)) {
-                  | Some(`List(required)) =>
-                    let has_path =
-                      List.exists(
-                        r =>
-                          switch (r) {
-                          | `String("path") => true
-                          | _ => false
-                          },
-                        required,
-                      );
-                    check(bool, name ++ " requires path", true, has_path);
-                  | _ => Alcotest.fail(name ++ " missing required field")
+          ~f=
+            (tool: API.Json.t) => {
+              switch (get_tool_name(tool)) {
+              | Some(name)
+                  when List.mem(edit_tool_names, name, ~equal=Poly.equal) =>
+                switch (API.Json.dot("function", tool)) {
+                | Some(func) =>
+                  switch (API.Json.dot("parameters", func)) {
+                  | Some(params) =>
+                    switch (API.Json.dot("required", params)) {
+                    | Some(`List(required)) =>
+                      let has_path =
+                        List.exists(
+                          ~f=
+                            r =>
+                              switch (r) {
+                              | `String("path") => true
+                              | _ => false
+                              },
+                          required,
+                        );
+                      check(bool, name ++ " requires path", true, has_path);
+                    | _ => Alcotest.fail(name ++ " missing required field")
+                    }
+                  | None => Alcotest.fail(name ++ " missing parameters")
                   }
-                | None => Alcotest.fail(name ++ " missing parameters")
+                | None => Alcotest.fail(name ++ " missing function")
                 }
-              | None => Alcotest.fail(name ++ " missing function")
+              | _ => ()
               }
-            | _ => ()
-            }
-          },
+            },
           tools,
         );
       },
@@ -3235,34 +3496,37 @@ let tool_json_tests = (
         ];
         let tools = CompositionUtils.Public.tools;
         List.iter(
-          (tool: API.Json.t) => {
-            switch (get_tool_name(tool)) {
-            | Some(name) when List.mem(name, probe_tool_names) =>
-              switch (API.Json.dot("function", tool)) {
-              | Some(func) =>
-                switch (API.Json.dot("parameters", func)) {
-                | Some(params) =>
-                  switch (API.Json.dot("required", params)) {
-                  | Some(`List(required)) =>
-                    let has_paths =
-                      List.exists(
-                        r =>
-                          switch (r) {
-                          | `String("paths") => true
-                          | _ => false
-                          },
-                        required,
-                      );
-                    check(bool, name ++ " requires paths", true, has_paths);
-                  | _ => Alcotest.fail(name ++ " missing required field")
+          ~f=
+            (tool: API.Json.t) => {
+              switch (get_tool_name(tool)) {
+              | Some(name)
+                  when List.mem(probe_tool_names, name, ~equal=Poly.equal) =>
+                switch (API.Json.dot("function", tool)) {
+                | Some(func) =>
+                  switch (API.Json.dot("parameters", func)) {
+                  | Some(params) =>
+                    switch (API.Json.dot("required", params)) {
+                    | Some(`List(required)) =>
+                      let has_paths =
+                        List.exists(
+                          ~f=
+                            r =>
+                              switch (r) {
+                              | `String("paths") => true
+                              | _ => false
+                              },
+                          required,
+                        );
+                      check(bool, name ++ " requires paths", true, has_paths);
+                    | _ => Alcotest.fail(name ++ " missing required field")
+                    }
+                  | None => Alcotest.fail(name ++ " missing parameters")
                   }
-                | None => Alcotest.fail(name ++ " missing parameters")
+                | None => Alcotest.fail(name ++ " missing function")
                 }
-              | None => Alcotest.fail(name ++ " missing function")
+              | _ => ()
               }
-            | _ => ()
-            }
-          },
+            },
           tools,
         );
       },
@@ -3272,26 +3536,28 @@ let tool_json_tests = (
       `Quick,
       () => {
         let declared =
-          List.filter_map(get_tool_name, CompositionUtils.Public.tools);
-        let registered = List.map(fst, Web.Agent.ToolUtils.registry);
+          List.filter_map(~f=get_tool_name, CompositionUtils.Public.tools);
+        let registered = List.map(~f=fst, Web.Agent.ToolUtils.registry);
         List.iter(
-          name =>
-            check(
-              bool,
-              "registry entry for " ++ name,
-              true,
-              List.mem(name, registered),
-            ),
+          ~f=
+            name =>
+              check(
+                bool,
+                "registry entry for " ++ name,
+                true,
+                List.mem(registered, name, ~equal=Poly.equal),
+              ),
           declared,
         );
         List.iter(
-          name =>
-            check(
-              bool,
-              "declared tool for registry entry " ++ name,
-              true,
-              List.mem(name, declared),
-            ),
+          ~f=
+            name =>
+              check(
+                bool,
+                "declared tool for registry entry " ++ name,
+                true,
+                List.mem(declared, name, ~equal=Poly.equal),
+              ),
           registered,
         );
       },
@@ -3844,9 +4110,12 @@ let ascribed_binding_tests = (
         check_rendered("deleting all bindings leaves hole", "?", result);
       },
     ),
+    /* The two verbatim repros are Slow: each runs the 1.4K-character
+       program through the typing parser. The chess-shaped cases above keep
+       the same shapes in the quick set. */
     test_case(
       "verbatim chess program: Piece is present in node map",
-      `Quick,
+      `Slow,
       () => {
         /* Exact program from the live-editor repro. `delete_binding_clause Piece`
            reportedly fails with "Path 'Piece' not found in node map" even though
@@ -3895,7 +4164,7 @@ let ascribed_binding_tests = (
     ),
     test_case(
       "verbatim chess program: delete_binding_clause Piece succeeds",
-      `Quick,
+      `Slow,
       () => {
         /* Single action repro of the exact user flow: send the chess program,
            ask to delete `Piece`. Should succeed (the binding exists). */
@@ -3949,7 +4218,8 @@ let ascribed_binding_tests = (
               new_z,
               Delete(BindingClause, "Piece"),
               mk_statics,
-              syntax,
+              ~old_syntax=syntax,
+              ~new_syntax=CachedSyntax.init(new_z),
             );
           switch (diff) {
           | None => Alcotest.fail("get_diff returned None unexpectedly")
@@ -3998,7 +4268,8 @@ let ascribed_binding_tests = (
               new_z,
               Delete(BindingClause, "Piece"),
               mk_statics,
-              syntax,
+              ~old_syntax=syntax,
+              ~new_syntax=CachedSyntax.init(new_z),
             );
           check(bool, "diff computation did not raise", true, diff != None);
         };
@@ -4068,7 +4339,12 @@ let contains_str = (~needle: string, haystack: string): bool => {
   let nl = String.length(needle)
   and hl = String.length(haystack);
   let rec go = i =>
-    i + nl <= hl && (String.sub(haystack, i, nl) == needle || go(i + 1));
+    i
+    + nl <= hl
+    && (
+      String.equal(String.sub(haystack, ~pos=i, ~len=nl), needle)
+      || go(i + 1)
+    );
   nl == 0 || go(0);
 };
 
@@ -4084,13 +4360,14 @@ let expect_failure_mentioning =
   | Ok(_) => Alcotest.fail("Expected failure: " ++ name)
   | Error(Action.Failure.Composition_action_failure(msg)) =>
     List.iter(
-      needle =>
-        check(
-          bool,
-          name ++ " mentions \"" ++ needle ++ "\" in: " ++ msg,
-          true,
-          contains_str(~needle, msg),
-        ),
+      ~f=
+        needle =>
+          check(
+            bool,
+            name ++ " mentions \"" ++ needle ++ "\" in: " ++ msg,
+            true,
+            contains_str(~needle, msg),
+          ),
       needles,
     )
   | Error(err) =>
@@ -4732,18 +5009,23 @@ let fn_sugar_tests = (
    ============================================================ */
 
 let leading_newline = (s: string): bool =>
-  String.length(s) > 0 && s.[0] == '\n';
+  String.length(s) > 0 && Char.equal(s.[0], '\n');
 
 let trailing_newlines = (s: string): int => {
   let rec go = (i, acc) =>
-    i >= 0 && s.[i] == '\n' ? go(i - 1, acc + 1) : acc;
+    i >= 0 && Char.equal(s.[i], '\n') ? go(i - 1, acc + 1) : acc;
   go(String.length(s) - 1, 0);
 };
 
 let contains_sub = (haystack: string, needle: string): bool => {
   let (hl, nl) = (String.length(haystack), String.length(needle));
   let rec go = i =>
-    i + nl <= hl && (String.sub(haystack, i, nl) == needle || go(i + 1));
+    i
+    + nl <= hl
+    && (
+      String.equal(String.sub(haystack, ~pos=i, ~len=nl), needle)
+      || go(i + 1)
+    );
   nl == 0 || go(0);
 };
 
@@ -4847,6 +5129,314 @@ let whitespace_normalization_tests = (
    AGGREGATE ALL TESTS
    ============================================================ */
 
+/* Module MEMBER operations: paths descend into module literals
+   ("m/x"). The node map chains through the statics expansion
+   (wrapper Let/TyAlias keyed by Mod item ids), so the same eight tools
+   work at member granularity. */
+let module_member_tests = (
+  "AgentTools.ModuleMembers",
+  [
+    test_case(
+      "update_definition on a member",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "let m = { let x = 1; let y = 2 } in m",
+            Update(Definition, "m/x", "5"),
+          );
+        check_rendered(
+          "member_update_def",
+          "let m = { let x = 5; let y = 2 } in m",
+          result,
+        );
+      },
+    ),
+    test_case(
+      "update_definition on a type member",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "let m = { type T = Int; let x = 1 } in m",
+            Update(Definition, "m/T", "Bool"),
+          );
+        check_rendered(
+          "member_update_type_def",
+          "let m = { type T = Bool; let x = 1 } in m",
+          result,
+        );
+      },
+    ),
+    test_case(
+      "update_definition on a nested inner let",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "let m = { let x = let inner = 1 in inner; let y = 2 } in m",
+            Update(Definition, "m/x/inner", "7"),
+          );
+        check_rendered(
+          "member_nested_inner",
+          "let m = { let x = let inner = 7 in inner; let y = 2 } in m",
+          result,
+        );
+      },
+    ),
+    test_case(
+      "insert_after a middle member",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "let m = { let x = 1; let y = 2 } in m",
+            Insert(After, "m/x", "let z = 9"),
+          );
+        check_rendered(
+          "member_insert_after",
+          "let m = { let x = 1; let z = 9; let y = 2 } in m",
+          result,
+        );
+      },
+    ),
+    test_case(
+      "insert_after the last member",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "let m = { let x = 1; let y = 2 } in m",
+            Insert(After, "m/y", "let z = 9"),
+          );
+        check_rendered(
+          "member_insert_after_last",
+          "let m = { let x = 1; let y = 2; let z = 9 } in m",
+          result,
+        );
+      },
+    ),
+    test_case(
+      "insert_before the first member",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "let m = { let x = 1; let y = 2 } in m",
+            Insert(Before, "m/x", "let z = 9"),
+          );
+        check_rendered(
+          "member_insert_before_first",
+          "let m = { let z = 9; let x = 1; let y = 2 } in m",
+          result,
+        );
+      },
+    ),
+    test_case(
+      "delete a middle member cleans its separator",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "let m = { let x = 1; let y = 2; let z = 3 } in m",
+            Delete(BindingClause, "m/y"),
+          );
+        check_rendered(
+          "member_delete_middle",
+          "let m = { let x = 1; let z = 3 } in m",
+          result,
+        );
+      },
+    ),
+    test_case(
+      "delete the last member cleans its separator",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "let m = { let x = 1; let y = 2 } in m",
+            Delete(BindingClause, "m/y"),
+          );
+        check_rendered(
+          "member_delete_last",
+          "let m = { let x = 1 } in m",
+          result,
+        );
+      },
+    ),
+    test_case(
+      "delete the first member cleans its separator",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "let m = { let x = 1; let y = 2 } in m",
+            Delete(BindingClause, "m/x"),
+          );
+        check_rendered(
+          "member_delete_first",
+          "let m = { let y = 2 } in m",
+          result,
+        );
+      },
+    ),
+    test_case(
+      "update_binding_clause replaces a whole member",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "let m = { let x = 1; let y = 2 } in m",
+            Update(BindingClause, "m/x", "let w = 8"),
+          );
+        check_rendered(
+          "member_update_clause",
+          "let m = { let w = 8; let y = 2 } in m",
+          result,
+        );
+      },
+    ),
+    test_case(
+      "update_pattern renames member use sites",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "let m = { let x = 1; let y = x + 2 } in m",
+            Update(Pattern, "m/x", "base"),
+          );
+        check_rendered(
+          "member_rename",
+          "let m = { let base = 1; let y = base + 2 } in m",
+          result,
+        );
+      },
+    ),
+    test_case("update_body on a member errors clearly", `Quick, () => {
+      switch (
+        run_agent_action(
+          "let m = { let x = 1; let y = 2 } in m",
+          Update(Body, "m/x", "3"),
+        )
+      ) {
+      | Ok(_) => Alcotest.fail("expected member body update to be rejected")
+      | Error(Action.Failure.Composition_action_failure(msg)) =>
+        check(
+          bool,
+          "member_body_error_mentions_members",
+          true,
+          StringUtil.match(StringUtil.regexp("module member"), msg),
+        )
+      | Error(e) =>
+        Alcotest.fail("unexpected failure kind: " ++ Action.Failure.show(e))
+      }
+    }),
+    test_case(
+      "member blank-line policy on multiline modules",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "let m = {\n  let x = 1;\n  let y = 2\n} in m",
+            Insert(After, "m/x", "let z = 9"),
+          );
+        /* One blank line between members; the renderer indents every line
+           of the module body (including the blank ones) by two spaces. */
+        check_rendered_exact(
+          "member_blank_lines",
+          "let m = {\n  let x = 1;\n  \n  let z = 9;\n  \n  let y = 2\n} in m",
+          result,
+        );
+      },
+    ),
+    test_case(
+      "renaming an exported member used outside is rejected", `Quick, () => {
+      switch (
+        run_agent_action(
+          "module M = { let x = 1; let y = 2 } in M.x",
+          Update(Pattern, "M/x", "z"),
+        )
+      ) {
+      | Ok(_) =>
+        Alcotest.fail("expected rename breaking external M.x to be rejected")
+      | Error(Action.Failure.Composition_action_failure(msg)) =>
+        check(
+          bool,
+          "member_rename_external_rejected",
+          true,
+          StringUtil.match(StringUtil.regexp("static error"), msg),
+        )
+      | Error(e) =>
+        Alcotest.fail("unexpected failure kind: " ++ Action.Failure.show(e))
+      }
+    }),
+    test_case(
+      "oversized chunk on the fast path succeeds",
+      `Slow,
+      () => {
+        /* The size cap guards only the quadratic fallback; Menhir-
+           parseable chunks of any size take the linear fast path. Slow:
+           re-selecting the new 400-term definition to revalidate its
+           projectors (Select.term) walks it token by token. */
+        let big =
+          String.concat(~sep=" + ", List.init(400, ~f=string_of_int));
+        switch (
+          run_agent_action("let a = 1 in ?", Update(Definition, "a", big))
+        ) {
+        | Ok(_) => ()
+        | Error(e) =>
+          Alcotest.fail(
+            "fast path should take oversized parseable chunks: "
+            ++ Action.Failure.show(e),
+          )
+        };
+      },
+    ),
+    test_case(
+      "oversized fallback chunk is rejected with guidance",
+      `Quick,
+      () => {
+        /* Bare comma tuple: editor-parseable, Menhir-rejected even with
+           hole completion, so this reliably exercises the capped
+           fallback. */
+        let big = String.concat(~sep=", ", List.init(900, ~f=string_of_int));
+        switch (
+          run_agent_action("let a = 1 in ?", Update(Definition, "a", big))
+        ) {
+        | Ok(_) => Alcotest.fail("expected oversized fallback to be rejected")
+        | Error(Action.Failure.Composition_action_failure(msg)) =>
+          check(
+            bool,
+            "chunk_cap_mentions_split",
+            true,
+            StringUtil.match(StringUtil.regexp("too large"), msg),
+          )
+        | Error(e) =>
+          Alcotest.fail(
+            "unexpected failure kind: " ++ Action.Failure.show(e),
+          )
+        };
+      },
+    ),
+    test_case(
+      "member paths disambiguate with #k",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "let m = { let x = 1; let x = 2 } in m",
+            Update(Definition, "m/x#2", "5"),
+          );
+        check_rendered(
+          "member_hash_k",
+          "let m = { let x = 1; let x = 5 } in m",
+          result,
+        );
+      },
+    ),
+  ],
+);
+
 let tests = [
   whitespace_normalization_tests,
   paste_funnel_tests,
@@ -4856,6 +5446,7 @@ let tests = [
   update_body_tests,
   update_pattern_tests,
   update_binding_clause_tests,
+  module_member_tests,
   insert_tests,
   delete_tests,
   static_error_tests,

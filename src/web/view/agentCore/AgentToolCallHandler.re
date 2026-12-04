@@ -63,33 +63,36 @@ let apply_overlay_action =
     let syntax = CachedSyntax.init(z);
     let (new_z, paths_to_expand, n_changed, unresolved) =
       List.fold_left(
-        ((z, expanded, n_changed, unresolved), path) =>
-          switch (resolve_path(node_map, path)) {
-          | Some(id) =>
-            switch (perform(~info_map, ~syntax, z, id)) {
-            | Some((z', should_expand)) =>
-              let expanded = should_expand ? [path, ...expanded] : expanded;
-              (z', expanded, n_changed + 1, unresolved);
-            | None => (z, expanded, n_changed, unresolved)
-            }
-          | None => (z, expanded, n_changed, [path, ...unresolved])
-          },
-        (z, [], 0, []),
+        ~f=
+          ((z, expanded, n_changed, unresolved), path) =>
+            switch (resolve_path(node_map, path)) {
+            | Some(id) =>
+              switch (perform(~info_map, ~syntax, z, id)) {
+              | Some((z', should_expand)) =>
+                let expanded = should_expand ? [path, ...expanded] : expanded;
+                (z', expanded, n_changed + 1, unresolved);
+              | None => (z, expanded, n_changed, unresolved)
+              }
+            | None => (z, expanded, n_changed, [path, ...unresolved])
+            },
+        ~init=(z, [], 0, []),
         paths,
       );
-    if (List.length(paths) > 0 && n_changed == 0) {
+    if (!List.is_empty(paths) && n_changed == 0) {
       let unresolved_sfx =
         switch (unresolved) {
         | [] => ""
         | ps =>
-          " Unresolved path(s): " ++ String.concat(", ", List.rev(ps)) ++ "."
+          " Unresolved path(s): "
+          ++ String.concat(~sep=", ", List.rev(ps))
+          ++ "."
         };
       Error(
         Failure.Info(
           tool_label
           ++ " tool did not update the program: no path produced a change."
           ++ unresolved_sfx
-          ++ " Paths must be **HighLevelNodeMap binding paths** (e.g. \"map\", \"filter\", or \"outer/inner\" for nested lets).",
+          ++ " Paths must be **HighLevelNodeMap binding paths** (e.g. \"map\", \"outer/inner\" for nested lets, \"M/helper\" for module members, \"name#k\" for duplicates).",
         ),
       );
     } else {
@@ -98,7 +101,7 @@ let apply_overlay_action =
       let new_cws =
         CodeWithStatics.Model.mk(~dynamics=editor.dynamics, new_editor_model);
 
-      if (List.length(paths_to_expand) > 0) {
+      if (!List.is_empty(paths_to_expand)) {
         let expand_action = AgentContext.Update.Expand(paths_to_expand);
         let chat_system =
           ChatSystem.Update.update(
@@ -148,6 +151,7 @@ let update =
       );
     switch (updated_editor) {
     | Ok(updated_editor) =>
+      CodeWithStatics.StaticsDebounce.force_on_next := true;
       Ok((
         agent,
         CodeWithStatics.Model.{
@@ -156,7 +160,7 @@ let update =
           dynamics: editor.dynamics,
           context_menu: editor.context_menu,
         },
-      ))
+      ));
     | Error(err) =>
       switch (err) {
       | Action.Failure.Composition_action_failure(msg) =>
@@ -179,8 +183,25 @@ let update =
        For an empty program (just `?`), either boundary effectively
        seeds the program with the provided code. */
     let z = editor.editor.state.zipper;
-    let mk_statics = CompositionGo.Public.mk_statics;
-    let initial_info_map = mk_statics(z);
+    /* the editor's statics for this program when it has them; the new
+       program's statics computed once, the editor's way, and offered to it */
+    let full_statics = (z: Zipper.t): CachedStatics.t =>
+      Util.PerfTimer.time("statics", () =>
+        CachedStatics.init(
+          ~settings=settings.core,
+          ~is_dynamic_term=false,
+          ~stitch=x => x,
+          ~root=Exp,
+          z,
+        )
+      );
+    let initial_info_map =
+      switch (
+        CachedStatics.for_zipper(~settings=settings.core, z, editor.statics)
+      ) {
+      | Some(st) when !Id.Map.is_empty(st.info_map) => st.info_map
+      | _ => full_statics(z).info_map
+      };
     let z_at_boundary =
       switch ((direction: Action.Structural.insert_target)) {
       | Before => Move.to_start(z)
@@ -195,6 +216,8 @@ let update =
       );
     switch (
       CompositionGo.Local.PerformUtils.introduce(
+        ~fast=true,
+        ~keep_edge_ws=true,
         z_at_boundary,
         "\n" ++ code ++ "\n",
       )
@@ -204,26 +227,30 @@ let update =
     | Error(_) =>
       Error(Failure.Info("Failed to insert code at program boundary"))
     | Ok(new_z) =>
-      let new_statics = mk_statics(new_z);
+      let new_full = full_statics(new_z);
+      CachedStatics.offer(~settings=settings.core, new_z, new_full);
+      let new_statics = new_full.info_map;
       let old_errors = ErrorPrint.all(initial_info_map);
       let new_errors = ErrorPrint.all(new_statics);
       if (List.length(new_errors) > List.length(old_errors)) {
         Error(
           Failure.Info(
             "Not applying the action you requested as it would introduce new static error(s): "
-            ++ String.concat(", ", new_errors)
+            ++ String.concat(~sep=", ", new_errors)
             ++ CompositionGo.Local.PerformUtils.reserved_word_note(code),
           ),
         );
       } else {
-        let new_z =
+        let final_z =
           CompositionGo.Local.PerformUtils.normalize_top_level(
+            ~before=z,
             Materialize.all(new_z, ~root=Exp),
           )
           |> LocalReformat.go_region(~before_pieces);
-        let new_editor_model = Editor.Model.mk(new_z, ~root=Exp);
+        let new_editor_model = Editor.Model.mk(final_z, ~root=Exp);
         let new_code_with_statics =
           CodeWithStatics.Model.mk(new_editor_model);
+        CodeWithStatics.StaticsDebounce.force_on_next := true;
         Ok((agent, new_code_with_statics));
       };
     };
@@ -377,7 +404,7 @@ let update =
                 z,
               )
             };
-          z_opt |> Option.map(z' => (z', true));
+          z_opt |> Option.map(~f=z' => (z', true));
         },
       ~paths,
       ~agent,
