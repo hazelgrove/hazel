@@ -58,8 +58,8 @@ type exp =
   /* `type a = t in e`: [t] is in [a]'s scope, so the alias may be
      recursive. */
   | Alias(names, typ, exp)
-  /* `let x : t = d in e`, with [d] one [defines_let] accepts: [x] is not
-     in scope in [d]. */
+  /* `let x : t = d in e`: [d] is not a function, so [x] is not in scope
+     in it. */
   | Let(names, typ, exp, exp)
   /* `let f : (t1 -> t2) = fun (x : t1) -> d in e`: [f] is in scope in
      [d]. */
@@ -81,17 +81,6 @@ let rec is_fun: exp => bool =
   | Alias(_)
   | Let(_)
   | LetFun(_) => false;
-
-/* Whether [d] can be a `let`'s definition. A function would make the
-   `let` recursive. A variable is left out because `let x = y` makes [x] a
-   type alias whenever a type alias named [y] is in scope, as it would be
-   for a module [y] (a gap on dev, which modules-ii removes): renaming the
-   type changes whether [x] is one. */
-let defines_let = (d: exp): bool =>
-  switch (d) {
-  | Var(_) => false
-  | d => !is_fun(d)
-  };
 
 /* As the text parser reads `e` printed with every compound part in
    parentheses. */
@@ -277,13 +266,13 @@ let rec typ = (counter, scope, fuel, rs): typ => {
   pick(rs, fuel <= 1 ? leaves : leaves @ [arrow, arrow, poly, rec_], ~leaf);
 };
 
-/* An expression in [scope]: a function only if [fn], a variable only if
-   [var]. A binding's body continues it, so it is not shrunk as a part
-   is: chains of bindings are where names are shadowed. */
-let rec exp = (counter, scope, fuel, ~fn=true, ~var=true, rs): exp => {
+/* An expression in [scope], a function only if [fn]. A binding's body
+   continues it, so it is not shrunk as a part is: chains of bindings are
+   where names are shadowed. */
+let rec exp = (counter, scope, fuel, ~fn=true, rs): exp => {
   let leaf = Gen.oneofl([One, True]);
-  let sub = (~scope=scope, ~fn=true, ~var=true, rs) =>
-    exp(counter, scope, fuel / 2, ~fn, ~var, rs);
+  let sub = (~scope=scope, ~fn=true, rs) =>
+    exp(counter, scope, fuel / 2, ~fn, rs);
   let typ = (~scope=scope, rs) => typ(counter, scope, fuel / 2, rs);
   let body = (scope, rs) => exp(counter, scope, fuel - 1, rs);
   /* [scope] under [bs], newest first. */
@@ -291,7 +280,7 @@ let rec exp = (counter, scope, fuel, ~fn=true, ~var=true, rs): exp => {
   let reference = rs =>
     Option.map(reference(Value, scope, rs), ~f=x => Var(x));
   let free = rs => Option.map(unbound(Value, scope, rs), ~f=x => Var(x));
-  let vars = var ? [reference, reference, free] : [];
+  let vars = [reference, reference, free];
   let ascribe = some(rs => Asc(sub(~fn, rs), typ(rs)));
   let if_ = some(rs => If(sub(rs), sub(rs), sub(rs)));
   let ap = some(rs => Ap(sub(rs), sub(rs)));
@@ -315,7 +304,7 @@ let rec exp = (counter, scope, fuel, ~fn=true, ~var=true, rs): exp => {
   let let_ =
     some(rs => {
       let (x, t) = (binder(counter, Value, rs), typ(rs));
-      let d = sub(~fn=false, ~var=false, rs);
+      let d = sub(~fn=false, rs);
       Let(x.names, t, d, body(under([x]), rs));
     });
   let let_fun =
@@ -332,8 +321,19 @@ let rec exp = (counter, scope, fuel, ~fn=true, ~var=true, rs): exp => {
     rs,
     fuel <= 1
       ? [some(leaf), ...vars]
-      : List.take(vars, 1)
-        @ [ascribe, if_, ap, ap, typ_ap, alias, alias, let_, let_, let_fun]
+      : [
+          reference,
+          ascribe,
+          if_,
+          ap,
+          ap,
+          typ_ap,
+          alias,
+          alias,
+          let_,
+          let_,
+          let_fun,
+        ]
         @ (fn ? [typfun, typfun, fun_] : []),
     ~leaf,
   );
@@ -344,7 +344,7 @@ let program: Gen.t(exp) =
 
 /* Each shrink replaces a part by a leaf, or a part by a part of it that is
    in the same scope, so references keep naming the same binders. A `let`'s
-   definition stays one [defines_let] accepts. */
+   definition never becomes a function, which would make it recursive. */
 module Shrink = {
   open QCheck.Iter;
 
@@ -394,7 +394,7 @@ module Shrink = {
     | Let(x, t, d, e) =>
       of_list([One, d])
       <+> (typ(t) >|= (t => Let(x, t, d, e)))
-      <+> (filter(defines_let, exp(d)) >|= (d => Let(x, t, d, e)))
+      <+> (filter(d => !is_fun(d), exp(d)) >|= (d => Let(x, t, d, e)))
       <+> (exp(e) >|= (e => Let(x, t, d, e)))
     | LetFun(f, t1, t2, x, d, e) =>
       return(One)
@@ -418,7 +418,7 @@ let errors = (e: Exp.t): list(string) =>
   )
   |> List.sort(~compare=String.compare);
 
-/* About 0.75ms a program, so 8000 take about 6s. It fails on every seed
+/* About 1ms a program, so 8000 take about 8.5s. It fails on every seed
    tried with either half of the #2478 fix undone: a shadowing type binder
    not renamed, or an unbound name left for a later binding to capture. */
 let qcheck_renaming_keeps_errors =

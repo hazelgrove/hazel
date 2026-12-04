@@ -612,6 +612,12 @@ let x : A = 1 in
       "a type named as only a value is not captured by a later alias",
       {|(let x : Int = 1 in fun (y : x) -> 1)(type x = Int in true)|},
     ),
+    /* #2956: `let x = y` binds a value, not a type alias of `y`'s. */
+    reports_errors(
+      1,
+      "a let of a variable does not make a type alias of the variable's name",
+      {|let y = 1 in type y = Bool in let x = y in (true : x)|},
+    ),
     fully_consistent_typecheck(
       "a renamed type binder does not take a name written in its scope",
       {|type a = Int in type a = Bool in type a' = String in (true : a)|},
