@@ -1715,13 +1715,16 @@ and uexp_to_info_map =
           switch (Exp.term_of(e)) {
           | Parens(e) => path_of(e)
           | Var(name) =>
-            /* a value is named as written */
-            let name = TyVar.of_written(name);
-            switch (Ctx.newest_tvar_or_var(ctx, name)) {
-            | Some(`Var(_)) => Some(Var(name) |> Typ.temp)
-            | Some(`TVar(_))
+            /* a value is named as written: the newest binding of its name */
+            switch (Typ.lookup_root(ctx, TyVar.of_written(name))) {
+            | Some(bound) =>
+              switch (Ctx.newest_tvar_or_var(ctx, bound)) {
+              | Some(`Var(_)) => Some(Var(bound) |> Typ.temp)
+              | Some(`TVar(_))
+              | None => None
+              }
             | None => None
-            };
+            }
           | Dot(e, {term: Label(label), _}) =>
             path_of(e)
             |> Option.map(~f=path =>
