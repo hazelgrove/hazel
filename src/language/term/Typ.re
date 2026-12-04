@@ -297,14 +297,17 @@ let match_tup_label = ty => {
 };
 
 /* What a substituted name is bound as: a type variable, replaced wherever it
-   occurs, or a module, replaced only where it roots a path (`m.T`). */
+   occurs, or a module, replaced only where it roots a path (`m.T`). [`Type]
+   is a name replaced only where it is a type, not where it roots a path. */
 type binder = [
   | `TVar
   | `Var
+  | `Type
 ];
 
 /* The free variables of [ty] that substituting for a [binder] would
-   replace: every one for a type variable, only path roots for a module.
+   replace: every one for a type variable, only path roots for a module,
+   only types for [`Type].
    A closed signature's members bind nothing: see [close]. A path root is
    bound by a value member, which is named as written. */
 let rec free_vars =
@@ -323,8 +326,10 @@ let rec free_vars =
   | ExplicitNonlabel => []
   | Var(v) =>
     switch (binder) {
-    | `TVar when !List.mem(bound, v, ~equal=TyVar.equal) => [v]
     | `TVar
+    | `Type when !List.mem(bound, v, ~equal=TyVar.equal) => [v]
+    | `TVar
+    | `Type
     | `Var => []
     }
   | Parens(ty)
@@ -335,10 +340,11 @@ let rec free_vars =
   | Sum(sm) => ConstructorMap.free_variables(go, sm)
   | Prod(tys) => List.concat_map(~f=go, tys)
   | ProdProjection(t1, _) =>
-    switch (term_of(t1)) {
-    | Var(v) =>
+    switch (binder, term_of(t1)) {
+    | (`Type, Var(_)) => []
+    | (`TVar | `Var, Var(v)) =>
       List.mem(bound, v, ~equal=TyVar.equal) || root_bound(v) ? [] : [v]
-    | _ => go(t1)
+    | (_, _) => go(t1)
     }
   | TupLabel(_, ty) => go(ty)
   | Rec(x, ty)
@@ -506,8 +512,10 @@ let rec subst = (~binder: binder=`TVar, s: t, x: TPat.t, ty: t): t =>
       | List(ty) => List(go(ty)) |> rewrap
       | Var(y) =>
         switch (binder) {
-        | `TVar when TyVar.equal(str, y) => s
         | `TVar
+        | `Type when TyVar.equal(str, y) => s
+        | `TVar
+        | `Type
         | `Var => ty
         }
       | Parens(ty) => Parens(go(ty)) |> rewrap
@@ -516,6 +524,7 @@ let rec subst = (~binder: binder=`TVar, s: t, x: TPat.t, ty: t): t =>
         let t1 =
           switch (binder, term_of(t1)) {
           | (`Var, Var(y)) when TyVar.equal(str, y) => s
+          | (`Type, Var(_)) => t1
           | _ => go(t1)
           };
         ProdProjection(t1, go(t2)) |> rewrap;
@@ -577,18 +586,33 @@ let is_bound = (ctx: Ctx.t, name: TyVar.t): bool =>
        Option.is_some(Ctx.lookup_var(ctx, x))
      );
 
-/* ty with each type name ctx does not bind replaced by the unknown type,
-   so a binding added to ctx later cannot capture it. */
-let unbound_to_unknown = (ctx: Ctx.t, ty: t): t =>
-  List.fold(free_vars(ty), ~init=ty, ~f=(ty, name) =>
-    is_bound(ctx, name)
+/* ty with each name ctx does not bind replaced by the unknown type, so a
+   binding added to ctx later cannot capture it: a type that names no type
+   (a value of its name roots paths, but is not a type), and a path root
+   that names neither a type nor a value. */
+let unbound_to_unknown = (ctx: Ctx.t, ty: t): t => {
+  let unknown = (~binder, ~bound, ty, name) =>
+    bound(name)
       ? ty
       : subst(
+          ~binder,
           Unknown(Hole(Invalid(TyVar.written(name)))) |> temp,
           Var(name) |> TPat.fresh,
           ty,
-        )
+        );
+  let is_type = name => Option.is_some(Ctx.lookup_tvar(ctx, name));
+  let ty =
+    List.fold(
+      free_vars(~binder=`Type, ty),
+      ~init=ty,
+      ~f=unknown(~binder=`Type, ~bound=is_type),
+    );
+  List.fold(
+    free_vars(~binder=`Var, ty),
+    ~init=ty,
+    ~f=unknown(~binder=`Var, ~bound=is_bound(ctx)),
   );
+};
 
 /* When `name` is bound in ctx, the renaming of it to bind it under
    instead, the first ctx does not bind (`TyVar.fresh`). No written name
