@@ -124,13 +124,14 @@ let insert_shard_core =
   };
 };
 
-/* Proof steps with a `with` or `at` variant share the plain step's
- * leading token, so they expand to the plain form and the later
- * `with`/`at` token switches the tile to the variant. This rewrites the
+/* Proof steps with a `with`, named (`=`) or `at` variant share the plain
+ * step's leading token, so they expand to the plain form and the later
+ * `with`/`=`/`at` token switches the tile to the variant. This rewrites the
  * nearest tile left of the caret that `variant` maps to a new family. The
  * scan stops at any other incomplete tile, since the token belongs to it.
  * The pieces between that tile and the caret are the variant's first
- * child, so they take its sort. */
+ * child, so they take its sort: the name in `assume h =` was typed as an
+ * expression and is a pattern once the `=` is down. */
 let switch_variant = (variant: Tile.t => option(Form.family), z: t): t => {
   let (pre, suf) = z.relatives.siblings;
   let rec go = (child: Segment.t, rev_before: list(Piece.t)) =>
@@ -171,6 +172,7 @@ let with_variant = (t: Tile.t): option(Form.family) =>
   switch (t.form, t.shards) {
   | (Compound(ProofAxiom), [0]) => Some(ProofAxiomWith)
   | (Compound(ProofAxiomRev), [0]) => Some(ProofAxiomRevWith)
+  | (Compound(ProofRevert), [0]) => Some(ProofRevertWith)
   | _ => None
   };
 
@@ -181,11 +183,11 @@ let index_variant = (t: Tile.t): option(Form.family) =>
   };
 
 /* "index" is a prefix of names like `indexes`, so typing one passes
- * through an "index" token that switches an enclosing focus to its `index`
- * form, and the next keystroke removes that "index" shard again. An
- * `index` form whose "index" shard is not down is restored to the plain
- * form. A real switch is unaffected: insert_shard places the "index" in
- * the same call. */
+ * through an "index" token that switches an enclosing focus to its
+ * indexed form, and the next keystroke removes that "index" shard again.
+ * An indexed focus whose "index" shard is not down is restored to the
+ * plain form. A real switch is unaffected: insert_shard places the
+ * "index" in the same call. */
 let plain_of_index_variant = (t: Tile.t): option(Form.family) =>
   switch (t.form, t.shards) {
   | (Compound(ProofFocusAt), [0]) => Some(ProofFocus)

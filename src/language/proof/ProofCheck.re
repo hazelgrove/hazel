@@ -237,6 +237,47 @@ let cited_name =
   | None => Ok(None)
   };
 
+/* The fact a `revert` or `alias` step cites, found in scope: a hypothesis
+ * or theorem by name, looked up in the theorem namespace so that
+ * `revert h` names the same thing `rewrite h` does, or else the
+ * proposition as spelled out. A spelled-out proposition that only a
+ * captured theorem states gets that theorem's mark, which says why it
+ * can't be used. */
+let cited_fact = (~ctx: SemanticCtx.t, e: Exp.t): result(Exp.t, ProofMark.t) => {
+  open Result.Syntax;
+  let* named =
+    switch (ProofSyntax.exp_to_name(e)) {
+    | Some(name) => cited_name(~ctx, name)
+    | None => Ok(None)
+    };
+  let fact = Option.value(named, ~default=e);
+  switch (Discharge.lookup(ctx, fact)) {
+  | Some(_) => Ok(fact)
+  | None =>
+    switch (
+      Discharge.lookup(~among=SemanticCtx.captured_facts(ctx), ctx, fact)
+    ) {
+    | Some((theorem, id, _)) =>
+      Error(
+        ProofMark.CitesCaptured({
+          theorem,
+          rebound: SemanticCtx.rebound(ctx, id),
+        }),
+      )
+    | None => Error(ProofMark.UnknownFactReverted)
+    }
+  };
+};
+
+/* A form whose argument is still a hole, as the stepper writes
+ * `revert ? =>`, is unfinished rather than wrong: like a hole step, it
+ * passes the goal through unmarked. */
+let is_hole = (e: Exp.t): bool =>
+  switch (Exp.term_of(e)) {
+  | EmptyHole => true
+  | _ => false
+  };
+
 /* Definedness gates.
  *
  * Divergence (⊥) is never a boolean obligation: a failed
@@ -349,7 +390,8 @@ let rec peel_binder = (goal: Exp.t): option((Pat.t, Typ.t, Exp.t)) =>
 
 /* Introduce a theorem statement's outer binders: extend the semantic ctx
  * with each binder's variables, and return the remaining core goal,
- * which keeps any `==>` antecedents. Used by the
+ * which keeps any `==>` antecedents (those are introduced with
+ * `assume`). Used by the
  * evaluator and the UI stepper to seed the proof goal. */
 let rec peel_stmt_binders =
         (ctx: SemanticCtx.t, goal: Exp.t): (SemanticCtx.t, Exp.t) =>
@@ -788,11 +830,40 @@ let rec check =
     )
   | Forall(pat, body) =>
     check_forall(~step, ~statics, ~ctx, ~id, incoming, pat, body)
+  | Assume(e, name, body) =>
+    check_assume(~step, ~statics, ~ctx, ~id, incoming, e, name, body)
+  /* Nothing is assumed, and the goal passes through. */
+  | Have(e, _, sub, body) when is_hole(e) =>
+    let (_, m_sub) = check(~step, ~statics, ~ctx, Some(e), sub);
+    let (_, m_body) = check(~step, ~statics, ~ctx, incoming, body);
+    (
+      incoming,
+      record(~ctx, id, incoming, incoming, ProofMap.union(m_sub, m_body)),
+    );
+  | Have(e, name, sub, body) =>
+    check_have(~step, ~statics, ~ctx, ~id, incoming, e, name, sub, body)
+  | Generalize(e, body) =>
+    check_generalize(~step, ~statics, ~ctx, ~id, incoming, e, body)
+  | Revert(e, instantiation, body) =>
+    check_revert(~step, ~statics, ~ctx, ~id, incoming, e, instantiation, body)
+  | Alias(x, e, body) =>
+    check_alias(~step, ~statics, ~ctx, ~id, incoming, x, e, body)
   };
 }
 
+/* A form that can't act on the goal: mark it, pass the goal through, and
+ * check the body against the unchanged goal so later steps stay
+ * meaningful. */
+and pass_through =
+    (~step, ~statics, ~ctx, ~id, ~marks, incoming, body)
+    : (option(Exp.t), ProofMap.t) => {
+  let (_, m) = check(~step, ~statics, ~ctx, incoming, body);
+  (incoming, record(~ctx, ~marks, id, incoming, incoming, m));
+}
+
 /* A form whose body proves a goal of its own instead of the incoming one
- * (a peeled binder's body, a pointwise equation). The body's partial result is about that goal, so the
+ * (a peeled binder's body, a pointwise equation, a re-quantified or
+ * reverted goal). The body's partial result is about that goal, so the
  * form discharges the incoming goal only when the body reaches `true`;
  * otherwise the incoming goal passes through. */
 and check_subgoal =
@@ -994,4 +1065,314 @@ and check_forall = (~step, ~statics, ~ctx, ~id, incoming, pat, body) =>
       incoming,
       body,
     )
+  }
+
+/* Implication intro: with goal `A ==> B` where `e` is A (modulo the
+ * definitions in scope), hypothesize `e` and prove B. On any other goal
+ * the step is refused and the body keeps the goal; `have` introduces a
+ * fact on any goal. A hole for `e` assumes nothing yet, so the goal
+ * passes through unmarked, as for `have`. */
+and check_assume = (~step, ~statics, ~ctx, ~id, incoming, e, name, body) => {
+  let consequent =
+    switch (Option.bind(incoming, ~f=ProofRule.implication)) {
+    | Some((a, b))
+        when
+          Exp.fast_equal(a, e)
+          || MatchExp.equal_modulo(~defs=SemanticCtx.get_env(ctx), a, e) =>
+      Some(b)
+    | Some(_)
+    | None => None
+    };
+  switch (consequent) {
+  | Some(b) =>
+    /* The hypothesis shadows any enclosing one of the same name. A name
+     * that isn't a single variable (a hole while editing) binds nothing. */
+    let body_ctx =
+      switch (Pat.bound_vars(name)) {
+      | [h] => SemanticCtx.add_hypothesis(ctx, h, e) |> fst
+      | _ => ctx
+      };
+    let (_, m) = check(~step, ~statics, ~ctx=body_ctx, Some(b), body);
+    /* Assuming the goal's antecedent proves the implication once the
+     * body proves its consequent, so the block steps to `true` as a split
+     * does, and an unfinished body is caught as an open case is
+     * (`ProofMap.cases_closed`). Its body's result would not equal the
+     * implication: in a focus it would replace it. */
+    let outgoing = Some(Exp.temp(Atom(Bool(true))));
+    (outgoing, record(~ctx, id, incoming, outgoing, m));
+  | None =>
+    let marks =
+      is_hole(e)
+        ? [] : [ProofMark.ExpectedImplicationGoal({assumption: e})];
+    check_subgoal(
+      ~step,
+      ~statics,
+      ~ctx,
+      ~id,
+      ~marks,
+      incoming,
+      incoming,
+      body,
+    );
   };
+}
+
+/* `have <name> = <exp> proof <subproof> => <body>`, the cut rule. With incoming
+ * goal `G` it incurs two obligations, both recorded on the have's own
+ * node, as a two-condition axiom would:
+ *
+ *   1. prove `<exp>` in the enclosing scope (if the subproof could cite
+ *      the have's own hypothesis, `have h = P proof <cite h> => ...`
+ *      would prove anything);
+ *   2. prove `G` in the scope extended with `<exp>`, named <name>.
+ *
+ * Obligation 1 is dropped when the subproof reaches `true` with a clean
+ * subtree, obligation 2 when the body does. An open premise is a Pending
+ * obligation, not a broken step, so the form has no marks.
+ *
+ * Obligation 1 can also be discharged like any other, so an
+ * already-known `<exp>` needs no subproof. Obligation 2 can't: its scope
+ * contains the new hypothesis, and lookup would discharge it
+ * whenever `G` equals `<exp>`, trivially.
+ *
+ * The hypothesis is installed whether or not the subproof is finished,
+ * so obligations incurred by steps inside the body can discharge against
+ * it by lookup.
+ *
+ * The outgoing is the body's, so obligation 2 is Pending exactly when
+ * the have's own outgoing is not a clean `true`, i.e. when
+ * `full_status_of_proof` already reads Incomplete; a pending second
+ * premise never reads as ProvenModulo. The one shape this misreports is
+ * `Seq(Have(...), tail)` with the goal closed in the tail, which is
+ * outside the have's scope anyway and which the stepper never writes. */
+and check_have = (~step, ~statics, ~ctx, ~id, incoming, e, name, sub, body) => {
+  let proves = (out, m, p) =>
+    is_true(out)
+    && ProofMap.proof_is_clean(m, p)
+    && ProofMap.cases_closed(m, p);
+  let (out_sub, m_sub) = check(~step, ~statics, ~ctx, Some(e), sub);
+  let sub_obligations =
+    proves(out_sub, m_sub, sub)
+      ? []
+      : [Discharge.obligation(~step, ~ctx, ~origin=id, ~kind=Premise, e)];
+  /* As for `assume`: the fact shadows any enclosing one of the same name,
+   * and a name that isn't a single variable (a hole while editing) binds
+   * nothing. The checker runs on the elaborated proof, where a bare
+   * identifier pattern can arrive wrapped (`Parens`, `Asc`), so the name
+   * is read through `Pat.bound_vars`. */
+  let body_ctx =
+    switch (Pat.bound_vars(name)) {
+    | [h] => SemanticCtx.add_hypothesis(ctx, h, e) |> fst
+    | _ => ctx
+    };
+  let (out_body, m_body) =
+    check(~step, ~statics, ~ctx=body_ctx, incoming, body);
+  /* In the extended scope, so the panel's local context for this row
+   * shows the `have` hypothesis. */
+  let body_obligations =
+    switch (incoming) {
+    | Some(goal) when !proves(out_body, m_body, body) => [
+        Obligation.{
+          origin: id,
+          kind: Premise,
+          bindings: SemanticCtx.get_ctx(body_ctx).entries,
+          goal,
+          discharge: Pending,
+        },
+      ]
+    | Some(_)
+    | None => []
+    };
+  (
+    out_body,
+    record(
+      ~ctx,
+      ~obligations=sub_obligations @ body_obligations,
+      id,
+      incoming,
+      out_body,
+      ProofMap.union(m_sub, m_body),
+    ),
+  );
+}
+
+/* Re-quantify an already-peeled binder x: with incoming goal G, the
+ * body's incoming goal is `forall x -> G`. Soundness: `forall x -> G`
+ * denoting true entails G at the ambient x.
+ *
+ * Capture: inside the body, every fact whose statement mentions x
+ * (assume-hypotheses) is about the
+ * old x, so those entries are removed from the body's scope. One filter
+ * over the theorem namespace covers both `Discharge.lookup` and rule
+ * lookup (`ProofCtx.of_theorem_ctx`); `is_captured` would cover only rule
+ * lookup, and only once the body re-peels the binder. The test is free
+ * occurrence (`ProofRule.mentions_any`), so a lemma `forall x -> ...`
+ * that binds its own x stays available. */
+and check_generalize = (~step, ~statics, ~ctx, ~id, incoming, e, body) => {
+  /* Every variable in scope, the proof's binders included, is in the env. */
+  let in_scope =
+    ProofSyntax.exp_to_name(e)
+    |> OptUtil.filter(x =>
+         Option.is_some(Environment.lookup(SemanticCtx.get_env(ctx), x))
+       );
+  switch (incoming, in_scope) {
+  | (None, _) =>
+    pass_through(
+      ~step,
+      ~statics,
+      ~ctx,
+      ~id,
+      ~marks=[ProofMark.MissingIncoming],
+      None,
+      body,
+    )
+  | (Some(_), None) when is_hole(e) =>
+    pass_through(~step, ~statics, ~ctx, ~id, ~marks=[], incoming, body)
+  /* The argument isn't a bare in-scope variable. */
+  | (Some(_), None) =>
+    pass_through(
+      ~step,
+      ~statics,
+      ~ctx,
+      ~id,
+      ~marks=[ProofMark.MalformedGeneralize],
+      incoming,
+      body,
+    )
+  | (Some(goal), Some(x)) =>
+    /* The binder keeps x's type, so the body's re-peel binds x as it was
+     * bound, and an `algebra` step can still verify arithmetic on it. */
+    let binder =
+      switch (Ctx.lookup_var(SemanticCtx.get_ctx(ctx), x)) {
+      | Some({typ: {term: Unknown(_), _}, _})
+      | None => Pat.fresh(Var(x))
+      | Some({typ, _}) => Pat.fresh(Asc(Pat.fresh(Var(x)), typ))
+      };
+    let subgoal = Exp.fresh(Forall(binder, goal));
+    /* x's own binder entry stays: it is inert once no fact mentions it
+     * (its env binding is the identity `x ↦ Var(x)`), and the body's
+     * re-peel of the new binder rebinds it anyway. */
+    let body_ctx = forget_facts_mentioning([x], ctx);
+    check_subgoal(
+      ~step,
+      ~statics,
+      ~ctx,
+      ~body_ctx,
+      ~id,
+      incoming,
+      Some(subgoal),
+      body,
+    );
+  };
+}
+
+/* Move an in-scope fact back into the goal, the inverse of assume's
+ * implication intro. With incoming goal `G` and an in-scope fact `F`
+ * matching the cited argument, the body's incoming goal is `F ==> G`.
+ *
+ * No obligation: `F` holds in this scope, so under the Kleene reading
+ * `F ==> G` denotes exactly what `G` denotes. The step only moves a fact
+ * from the context into the goal, where eval and rewrite steps can
+ * compute with it.
+ *
+ * The fact stays in scope and citable (by lookup and, through the
+ * boolean reading, as a rewrite rule). That is what makes the ex falso
+ * idiom work: revert the contradictory fact, rewrite it with other facts
+ * until the antecedent evaluates to `false`, and
+ * `false ==> G` evaluates to `true`.
+ *
+ * With `with x = v`, the antecedent is the fact instantiated at `v`.
+ * Sound for the same reason, once `v` passes the instantiation gate as a
+ * matched instantiation would at an axiom step: `forall x -> F(x)` holds
+ * in this scope, so `F(v)` does, so `F(v) ==> G` denotes what `G`
+ * denotes.
+ *
+ * The fact is found by `cited_fact`, so the cited expression must name
+ * it as it stands. A failure marks the step and passes the goal
+ * through. */
+and check_revert =
+    (~step, ~statics, ~ctx, ~id, incoming, e, instantiation, body) => {
+  open Result.Syntax;
+  let instantiate = (fact, (var, inst)) => {
+    let* x =
+      ProofSyntax.exp_to_name(var)
+      |> Result.of_option(
+           ~error=ProofMark.RevertFactNotQuantified({var: "?"}),
+         );
+    let* instantiated =
+      ProofRule.instantiate_binder(x, inst, fact)
+      |> Result.of_option(~error=ProofMark.RevertFactNotQuantified({var: x}));
+    switch (Gate.instantiations(~statics, ~ctx, [(x, inst)])) {
+    | Error(var) =>
+      Error(
+        ProofMark.PossiblyDivergentInstantiation({
+          equality: x,
+          var,
+        }),
+      )
+    | Ok(conditions) =>
+      Ok((
+        instantiated,
+        List.map(
+          ~f=Discharge.obligation(~step, ~ctx, ~origin=id, ~kind=Definedness),
+          conditions,
+        ),
+      ))
+    };
+  };
+  let fail = mark =>
+    pass_through(~step, ~statics, ~ctx, ~id, ~marks=[mark], incoming, body);
+  switch (incoming, cited_fact(~ctx, e)) {
+  | (None, _) => fail(ProofMark.MissingIncoming)
+  | (Some(_), Error(_)) when is_hole(e) =>
+    pass_through(~step, ~statics, ~ctx, ~id, ~marks=[], incoming, body)
+  | (Some(_), Error(mark)) => fail(mark)
+  | (Some(goal), Ok(fact)) =>
+    let antecedent =
+      switch (instantiation) {
+      | None => Ok((fact, []))
+      | Some(instantiation) => instantiate(fact, instantiation)
+      };
+    switch (antecedent) {
+    | Error(mark) => fail(mark)
+    | Ok((antecedent, obligations)) =>
+      check_subgoal(
+        ~step,
+        ~statics,
+        ~ctx,
+        ~id,
+        ~obligations,
+        incoming,
+        Some(Exp.fresh(BinOp(Bool(Implies), antecedent, goal))),
+        body,
+      )
+    };
+  };
+}
+
+/* `alias <name> = <fact> => <body>` names a fact after the fact.
+ * Facts with the same name shadow, so a nested `assume h` hides the
+ * enclosing one's `h`; this resolves `<fact>` as `revert`
+ * does and installs the same proposition again under `<name>` for the
+ * body's scope.
+ *
+ * Nothing new is assumed, so there is no obligation, and the outgoing is
+ * the body's. An unresolvable fact gets the mark `revert` would give it,
+ * and the body is checked against the unchanged goal. A hole or compound
+ * pattern in the name slot names nothing, so the step is then a no-op
+ * rather than a broken one. */
+and check_alias = (~step, ~statics, ~ctx, ~id, incoming, x, e, body) => {
+  switch (cited_fact(~ctx, e), Pat.bound_vars(x)) {
+  | (Error(mark), _) =>
+    pass_through(~step, ~statics, ~ctx, ~id, ~marks=[mark], incoming, body)
+  | (Ok(fact), names) =>
+    let body_ctx =
+      switch (names) {
+      | [h] => SemanticCtx.add_hypothesis(ctx, h, fact) |> fst
+      | _ => ctx
+      };
+    let (out_body, m) =
+      check(~step, ~statics, ~ctx=body_ctx, incoming, body);
+    (out_body, record(~ctx, id, incoming, out_body, m));
+  };
+};

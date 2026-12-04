@@ -85,6 +85,32 @@ let conclusion_exp = (rule: t): Exp.t =>
   | Other(e) => e
   };
 
+// Instantiating a binder
+
+/* Eliminate the quantifier over `x` in a proposition by substituting
+ * `e` for it, the semantics of `revert <fact> with x = e`:
+ *
+ *   `forall x -> B`            ↦  `B[x := e]`
+ *
+ * Binders quantified outside `x` stay in place. `None` when no binder in
+ * the prefix is named `x`. */
+let rec instantiate_binder = (x: Var.t, e: Exp.t, prop: Exp.t): option(Exp.t) => {
+  let subst = (body: Exp.t) =>
+    Substitution.in_exp(Environment.of_bindings([(x, e)]), body);
+  switch (prop |> Exp.term_of) {
+  | Parens(inner) => instantiate_binder(x, e, inner)
+  | Forall(pat, body) =>
+    switch (ProofSyntax.pat_to_name(pat)) {
+    | Some(actual) when String.equal(actual, x) => Some(subst(body))
+    | Some(_)
+    | None =>
+      instantiate_binder(x, e, body)
+      |> Option.map(~f=b => Exp.fresh(Forall(pat, b)))
+    }
+  | _ => None
+  };
+};
+
 /* The boolean reading.
  *
  * A rule that holds says its conclusion denotes `true`, so a boolean

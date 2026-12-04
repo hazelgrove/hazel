@@ -738,6 +738,35 @@ and Proof: {
     | ParenProof(p) => parens(of_menhir_ast(p))
     | ProofForall(p, body) =>
       forall(Pat.of_menhir_ast(p), of_menhir_ast(body))
+    | ProofAssumeNamed(x, e, body) =>
+      assume(
+        Pat.of_menhir_ast(x),
+        Exp.of_menhir_ast(e),
+        of_menhir_ast(body),
+      )
+    | ProofAlias(x, e, body) =>
+      alias(
+        Pat.of_menhir_ast(x),
+        Exp.of_menhir_ast(e),
+        of_menhir_ast(body),
+      )
+    | ProofGeneralize(e, body) =>
+      generalize(Exp.of_menhir_ast(e), of_menhir_ast(body))
+    | ProofRevert(e, body) =>
+      revert(Exp.of_menhir_ast(e), of_menhir_ast(body))
+    | ProofHaveNamed(x, e, sub, body) =>
+      have(
+        ~name=Pat.of_menhir_ast(x),
+        Exp.of_menhir_ast(e),
+        of_menhir_ast(sub),
+        of_menhir_ast(body),
+      )
+    | ProofRevertWith(e, v, i, body) =>
+      revert(
+        ~instantiation=Some(inst(v, i)),
+        Exp.of_menhir_ast(e),
+        of_menhir_ast(body),
+      )
     | ProofAxiom(eq) => axiom(Util.Direction.Right, eq)
     | ProofAxiomRev(eq) => axiom(Util.Direction.Left, eq)
     | ProofAxiomWith(eq, v, i) =>
@@ -760,6 +789,26 @@ and Proof: {
     | Seq(p1, p2) => ProofSeq(of_core(p1), of_core(p2))
     | Parens(p) => ParenProof(of_core(p))
     | Forall(p, body) => ProofForall(Pat.of_core(p), of_core(body))
+    | Assume(e, x, body) =>
+      ProofAssumeNamed(Pat.of_core(x), Exp.of_core(e), of_core(body))
+    | Alias(x, e, body) =>
+      ProofAlias(Pat.of_core(x), Exp.of_core(e), of_core(body))
+    | Generalize(e, body) => ProofGeneralize(Exp.of_core(e), of_core(body))
+    | Have(e, x, sub, body) =>
+      ProofHaveNamed(
+        Pat.of_core(x),
+        Exp.of_core(e),
+        of_core(sub),
+        of_core(body),
+      )
+    | Revert(e, None, body) => ProofRevert(Exp.of_core(e), of_core(body))
+    | Revert(e, Some((v, i)), body) =>
+      ProofRevertWith(
+        Exp.of_core(e),
+        Exp.of_core(v),
+        Exp.of_core(i),
+        of_core(body),
+      )
     | AxiomStep({direction, equality, instantiation}) =>
       /* `rewrite` applies the equality left-to-right, `rewriteleft`
          right-to-left; a `with` clause picks the -With variants. */

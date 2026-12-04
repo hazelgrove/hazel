@@ -43,6 +43,26 @@ module Terms = {
    * new scope. Because `;` prints flat, inserting one before a step
    * reparses with that step and the rest of the chain inside the new
    * scope, which is the intended reading. */
+  /* `assume <name> = <exp> => ?`. */
+  let assume = (~name: Var.t, ~exp: Exp.t): TermBase.Proof.term =>
+    Assume(embed_exp(exp), Pat.fresh(Var(name)), Proof.fresh(EmptyHole));
+
+  let revert = (~exp: Exp.t): TermBase.Proof.term =>
+    Revert(embed_exp(exp), None, Proof.fresh(EmptyHole));
+
+  let generalize = (~exp: Exp.t): TermBase.Proof.term =>
+    Generalize(embed_exp(exp), Proof.fresh(EmptyHole));
+
+  /* `have <name> = <exp> proof ? => ?`: the subproof starts as a hole
+   * too. The name is in the text, where the step's bar edits it. */
+  let have = (~name: Var.t, ~exp: Exp.t): TermBase.Proof.term =>
+    Have(
+      embed_exp(exp),
+      Pat.fresh(Var(name)),
+      Proof.fresh(EmptyHole),
+      Proof.fresh(EmptyHole),
+    );
+
   /* The id of a form's argument, child 0 of its tile. `embed_exp`
    * freshens ids, so a caller can only read this back off the term. The
    * printer stamps it onto the argument's pieces, so it is also where the
@@ -50,6 +70,11 @@ module Terms = {
   let rec arg_id = (t: TermBase.Proof.term): option(Id.t) =>
     switch (t) {
     | Parens(inner) => arg_id(inner.term)
+    | Assume(e, _, _)
+    | Alias(_, e, _)
+    | Revert(e, _, _)
+    | Generalize(e, _)
+    | Have(e, _, _, _) => Some(Exp.rep_id(e))
     | Forall(p, _) => Some(Pat.rep_id(p))
     | EmptyHole
     | Invalid(_)

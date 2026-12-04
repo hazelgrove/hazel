@@ -1380,6 +1380,28 @@ and Proof: {
             body: proof_map_term(body),
           })
         | Forall(x, body) => Forall(pat_map_term(x), proof_map_term(body))
+        | Assume(e, name, body) =>
+          Assume(exp_map_term(e), pat_map_term(name), proof_map_term(body))
+        | Alias(x, e, body) =>
+          Alias(pat_map_term(x), exp_map_term(e), proof_map_term(body))
+        | Generalize(e, body) =>
+          Generalize(exp_map_term(e), proof_map_term(body))
+        | Revert(e, inst, body) =>
+          Revert(
+            exp_map_term(e),
+            Option.map(
+              ~f=((v, i)) => (exp_map_term(v), exp_map_term(i)),
+              inst,
+            ),
+            proof_map_term(body),
+          )
+        | Have(e, name, sub, body) =>
+          Have(
+            exp_map_term(e),
+            pat_map_term(name),
+            proof_map_term(sub),
+            proof_map_term(body),
+          )
         },
     };
     x |> f_proof(rec_call);
