@@ -218,10 +218,7 @@ let match_entries =
      no place of its own either: it is marked as a duplicate, and must not
      take another label's place. */
   let repeats =
-    List.fold(
-      entries,
-      ~init=([], []),
-      ~f=((seen, repeats), e) =>
+    List.fold(entries, ~init=([], []), ~f=((seen, repeats), e) =>
       switch (match_tup_label(e)) {
       | Some((name, _)) when List.mem(seen, name, ~equal=String.equal) => (
           seen,
@@ -240,7 +237,7 @@ let match_entries =
     | _ => false
     };
   let unknown = () => Unknown(Internal) |> Typ.temp;
-  let get_label = (((_, e) as entry): (option(string), 'a)) =>
+  let get_label = ((_, e) as entry: (option(string), 'a)) =>
     match_tup_label(e) |> Option.map(~f=((name, _)) => (name, entry));
   let match_with_ana = entries =>
     MatchedTyp.prod_strict(
