@@ -62,6 +62,66 @@ let is_focus_step = (p: Proof.t): bool =>
   | _ => false
   };
 
+/* --- the exits' patches ---------------------------------------------
+ *
+ * `Web.Obligations.Exits` owns the pure patch builders for the exits;
+ * these tests drive them end to end through `apply_patch` and read the
+ * resulting program text. The obligations are built by hand rather than
+ * run through the checker on purpose: ids are per-parse, so a patch must
+ * target ids from the same zipper it is applied to (the checker's
+ * elaborated copy has its own id space — that path is covered by the
+ * model-level tests in Test_Obligations). */
+
+module Exits = Web.Obligations.Exits;
+
+/* An obligation as its exits see one: only `origin` (the incurring step)
+ * and `goal` drive them. */
+let mk_obligation = (~origin: Id.t, ~goal: string): Obligation.t => {
+  origin,
+  kind: Premise,
+  bindings: [],
+  goal: parse_exp(goal),
+  discharge: Pending,
+};
+
+/* An obligation whose goal reuses ids from the program `z`,
+   the way real obligations' goals do (they are slices of the checked
+   program). `<var> != 0`, built around the program's own `var` tile. */
+let find_var = (~name: Var.t, e: Exp.t): Exp.t => {
+  let found = ref(None);
+  let f_exp = (continue, e: Exp.t): Exp.t =>
+    switch (e.term) {
+    | Var(x) when String.equal(x, name) && Option.is_none(found^) =>
+      found := Some(e);
+      e;
+    | _ => continue(e)
+    };
+  let _ = TermBase.Exp.map_term(~f_exp, e);
+  switch (found^) {
+  | Some(e) => e
+  | None => Alcotest.fail("no `" ++ name ++ "` in the program")
+  };
+};
+
+let mk_obligation_reusing =
+    (~origin: Id.t, ~var: Var.t, z: Haz3lcore.Zipper.t): Obligation.t => {
+  let goal =
+    Exp.fresh(
+      BinOp(
+        Poly(NotEquals),
+        find_var(~name=var, zipper_term(z)),
+        Exp.fresh(Atom(Int(Bigint.of_int(0)))),
+      ),
+    );
+  {
+    origin,
+    kind: Premise,
+    bindings: [],
+    goal,
+    discharge: Pending,
+  };
+};
+
 /* Every tile id in the zipper's segment, children included. A tile id
    appearing twice is the shard-mismatch crash in latent form. */
 let rec tile_ids = (seg: Haz3lcore.Segment.t): list(Id.t) =>
@@ -108,6 +168,30 @@ let check_no_duplicate_tile_ids = (~msg: string, z: Haz3lcore.Zipper.t) => {
     List.length(dups),
   );
 };
+
+let exits_ctx_of = (z: Haz3lcore.Zipper.t): Exits.ctx => {
+  let term = zipper_term(z);
+  {
+    proof:
+      switch (find_theorem_proof(term)) {
+      | Some(p) => p
+      | None => Alcotest.fail("no proof")
+      },
+    proof_map: ProofMap.empty,
+    program: {
+      info_map: Statics.Map.empty,
+      typing: Ctx.empty,
+    },
+  };
+};
+
+let require_patch =
+    (msg: string, p: option(Haz3lcore.EditorTransform.patch))
+    : Haz3lcore.EditorTransform.patch =>
+  switch (p) {
+  | Some(p) => p
+  | None => Alcotest.fail(msg)
+  };
 
 let serialize = (z: Haz3lcore.Zipper.t): string =>
   Haz3lcore.Printer.of_zipper(~holes="?", z);
@@ -775,6 +859,214 @@ let tests = (
           "an empty proof (hole) remains",
           true,
           Proof.has_hole(reparsed),
+        );
+      },
+    ),
+    /* --- exit 1: prove here, via a `have` ----------------------------- */
+    test_case(
+      "have patch wraps the enclosing proof region",
+      `Quick,
+      () => {
+        let z =
+          parse_zipper(
+            "theorem t = 1 + 4 == 5 proof at 1 + 4 do step end; at 5 == 5 do step end in t",
+          );
+        let ctx = exits_ctx_of(z);
+        /* Incurred by the first step; the region is the whole chain. */
+        let origin =
+          switch (find_proofs(is_eval_step, ctx.proof)) {
+          | [first, ..._] => Proof.rep_id(first)
+          | _ => Alcotest.fail("no eval steps")
+          };
+        let patch =
+          require_patch(
+            "have action should be available",
+            Exits.have_patch(~ctx, mk_obligation(~origin, ~goal="2 != 0")),
+          );
+        let out =
+          Haz3lcore.EditorTransform.apply_patch(z, patch) |> serialize;
+        check_contains(
+          ~msg="the have landed, naming its fact",
+          out,
+          "have h = 2 != 0 proof",
+        );
+        check_contains(~msg="subproof slot is a hole", out, "proof");
+        check_contains(
+          ~msg="first step preserved",
+          out,
+          "at 1 + 4 do step end",
+        );
+        check_contains(
+          ~msg="second step preserved",
+          out,
+          "at 5 == 5 do step end",
+        );
+        /* Reparse: a Have whose body still holds both steps. */
+        switch (find_theorem_proof(parse_exp(out))) {
+        | Some({term: Have(_, name, sub, body), _}) =>
+          check(
+            option(string),
+            "the fact is named",
+            Some("h"),
+            Pat.get_var(name),
+          );
+          check(
+            bool,
+            "subproof is a hole",
+            true,
+            switch (sub.term) {
+            | EmptyHole => true
+            | _ => false
+            },
+          );
+          check(
+            int,
+            "both steps live in the have's body",
+            2,
+            List.length(find_proofs(is_eval_step, body)),
+          );
+        | Some(other) =>
+          Alcotest.fail(
+            "expected a Have proof, got: "
+            ++ Proof.show_cls(Proof.cls_of_term(other.term))
+            ++ "\nin:\n"
+            ++ out,
+          )
+        | None => Alcotest.fail("no proof after patch: " ++ out)
+        };
+      },
+    ),
+    /* --- exit 2: split on the obligation ----------------------------- */
+    test_case(
+      "split patch wraps the region in a true/false induction",
+      `Quick,
+      () => {
+        let z =
+          parse_zipper(
+            "theorem t = 1 + 4 == 5 proof at 1 + 4 do step end; at 5 == 5 do step end in t",
+          );
+        let ctx = exits_ctx_of(z);
+        let origin =
+          switch (find_proofs(is_eval_step, ctx.proof)) {
+          | [first, ..._] => Proof.rep_id(first)
+          | _ => Alcotest.fail("no eval steps")
+          };
+        let patch =
+          require_patch(
+            "split action should be available",
+            Exits.split_patch(~ctx, mk_obligation(~origin, ~goal="2 != 0")),
+          );
+        let out =
+          Haz3lcore.EditorTransform.apply_patch(z, patch) |> serialize;
+        check_contains(~msg="a case split landed", out, "cases");
+        check_contains(~msg="on the obligation goal", out, "2 != 0");
+        check_contains(~msg="true case", out, "true");
+        check_contains(~msg="false case", out, "false");
+        check_contains(~msg="steps preserved", out, "at 1 + 4 do step end");
+        switch (find_theorem_proof(parse_exp(out))) {
+        | Some({term: Cases(_, cases), _}) =>
+          check(int, "two cases", 2, List.length(cases));
+          switch (cases) {
+          | [(_, true_body), (_, false_body)] =>
+            check(
+              int,
+              "the original chain is the true branch",
+              2,
+              List.length(find_proofs(is_eval_step, true_body)),
+            );
+            check(
+              bool,
+              "the false branch is open",
+              true,
+              Proof.has_hole(false_body),
+            );
+          | _ => ()
+          };
+        | Some(other) =>
+          Alcotest.fail(
+            "expected an Induction proof, got: "
+            ++ Proof.show_cls(Proof.cls_of_term(other.term))
+            ++ "\nin:\n"
+            ++ out,
+          )
+        | None => Alcotest.fail("no proof after patch: " ++ out)
+        };
+      },
+    ),
+    /* --- id hygiene: patched syntax must not duplicate tile ids ------
+     *
+     * In the browser the obligation's goal is a slice of the
+     * checked program, so its exps carry the ids the program's tiles were
+     * parsed from. Embedding that slice verbatim puts one id on two
+     * tiles; `Measured.find_shards` then returns both occurrences' shards
+     * for a single tile and `Highlight.of_tile` dies with
+     *   "shard mismatch: ... label = [\"z\"] ... tile_Shards:2".
+     * The view isn't testable headlessly, but the duplicate is. */
+    test_case(
+      "have patch on a program-sourced goal mints fresh tile ids",
+      `Quick,
+      () => {
+        let z =
+          parse_zipper(
+            "theorem t = forall n: Int -> 8 / n == 8 / n proof at 8 / n do step end in t",
+          );
+        let ctx = exits_ctx_of(z);
+        let origin =
+          switch (find_proofs(is_eval_step, ctx.proof)) {
+          | [first, ..._] => Proof.rep_id(first)
+          | _ => Alcotest.fail("no eval steps")
+          };
+        let patch =
+          require_patch(
+            "have action available",
+            Exits.have_patch(
+              ~ctx,
+              mk_obligation_reusing(~origin, ~var="n", z),
+            ),
+          );
+        let patched = Haz3lcore.EditorTransform.apply_patch(z, patch);
+        check_no_duplicate_tile_ids(
+          ~msg="have patch reused the goal's program ids",
+          patched,
+        );
+        check_contains(
+          ~msg="the have still landed",
+          serialize(patched),
+          "have",
+        );
+      },
+    ),
+    test_case(
+      "split patch on a program-sourced goal mints fresh tile ids",
+      `Quick,
+      () => {
+        let z =
+          parse_zipper(
+            "theorem t = forall n: Int -> 8 / n == 8 / n proof at 8 / n do step end in t",
+          );
+        let ctx = exits_ctx_of(z);
+        let origin =
+          switch (find_proofs(is_eval_step, ctx.proof)) {
+          | [first, ..._] => Proof.rep_id(first)
+          | _ => Alcotest.fail("no eval steps")
+          };
+        let patch =
+          require_patch(
+            "split action available",
+            Exits.split_patch(
+              ~ctx,
+              mk_obligation_reusing(~origin, ~var="n", z),
+            ),
+          );
+        let patched = Haz3lcore.EditorTransform.apply_patch(z, patch);
+        check_no_duplicate_tile_ids(
+          ~msg="split patch reused the goal's program ids",
+          patched,
+        );
+        check_contains(
+          ~msg="the case split still landed",
+          serialize(patched),
+          "cases",
         );
       },
     ),

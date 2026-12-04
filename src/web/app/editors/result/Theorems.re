@@ -390,7 +390,7 @@ module View = {
       settings: stepper_settings(globals.settings),
     };
     let theorem =
-        ((id, {name, proof, program: _, stepper, stale}: Model.theorem)) => {
+        ((id, {name, proof, program, stepper, stale}: Model.theorem)) => {
       let proof_map = Option.value(~default=model.proof_map, stale);
       /* A stale stepper is for reading: its proof may not be where it was
        * in the program. */
@@ -487,6 +487,14 @@ module View = {
           ~backing=main_editor,
           ~info_map=model.info_map,
           ~proof_map,
+          ~exits=
+            Obligations.Exits.for_step(
+              ~ctx={
+                proof,
+                proof_map,
+                program,
+              },
+            ),
           proof,
           stepper,
         );
