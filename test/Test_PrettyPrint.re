@@ -1365,10 +1365,26 @@ let let_bind_test =
     "let <- keeps a space after its in",
     `Quick,
     () => {
+      /* read as hazel format reads action syntax: FastParse (Parser.to_segment
+         has no let <-) */
       let out =
-        format_seg(
-          "run_act(let x <- pure(1) in let y <- pure(2) in pure(x + y))",
-        );
+        switch (
+          Haz3lcore.FastParse.of_text(
+            ~root=Exp,
+            "run_act(let x <- pure(1) in let y <- pure(2) in pure(x + y))",
+          )
+        ) {
+        | Some(seg) =>
+          Printer.of_segment(
+            ~holes="?",
+            PrettySegment.prettify(
+              ~width=80,
+              ~settings=PrettySegment.default_settings,
+              seg,
+            ),
+          )
+        | None => fail("the fast parser bails on the let <- example")
+        };
       let has = sub =>
         switch (Str.search_forward(Str.regexp_string(sub), out, 0)) {
         | _ => true
