@@ -172,6 +172,33 @@ let tests = (
   "TypHash",
   [
     test_case("the corpus: one hash, one type", `Slow, census),
+    /* (Cyrus's review of #2661) names interned: one name, one number; two
+       names, two */
+    test_case(
+      "a name hashes the same each time, two names differently",
+      `Quick,
+      () => {
+        check(
+          triple(int, int, int),
+          "the same name",
+          TypHash.of_string("Sun"),
+          TypHash.of_string("Sun"),
+        );
+        check(
+          bool,
+          "two names",
+          false,
+          Poly.equal(TypHash.of_string("Sun"), TypHash.of_string("Moon")),
+        );
+        check(
+          bool,
+          "names that differ in one letter",
+          false,
+          Poly.equal(TypHash.of_string("ab"), TypHash.of_string("ac")),
+        );
+      },
+    ),
+    differ("two labels", labeled("x", ty_int()), labeled("y", ty_int())),
     remembered_is_direct,
     same(
       "two copies of a type",

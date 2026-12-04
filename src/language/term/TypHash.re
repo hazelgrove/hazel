@@ -55,11 +55,24 @@ let of_int = (n: int): t => (
   fin1(n lxor 0x2545f491 land mask),
   fin2(n lxor 0x1e3779b9 land mask),
 );
-let of_string = (s: string): t => (
-  Stdlib.Hashtbl.hash(s) land mask,
-  Stdlib.Hashtbl.seeded_hash(7919, s) land mask,
-  Stdlib.Hashtbl.seeded_hash(104729, s) land mask,
-);
+/* (Cyrus's review of #2661: names hashed by Stdlib.Hashtbl.hash, Murmur3's
+   block mix, under three seeds, could be made to collide on purpose, since
+   Murmur3's differentials hold for every seed; a pair of constructor names
+   found in a minute made a failing cast pass) each name is interned: the
+   first time it is seen, a number of its own, from 2^20 up so no tag
+   (n * 1009 + 17, n small) meets one; and the number hashed as an int. Two
+   names hash alike only if they are the same name. */
+let interned: Stdlib.Hashtbl.t(string, int) = Stdlib.Hashtbl.create(256);
+let of_string = (s: string): t =>
+  of_int(
+    switch (Stdlib.Hashtbl.find_opt(interned, s)) {
+    | Some(n) => n
+    | None =>
+      let n = 0x100000 + Stdlib.Hashtbl.length(interned);
+      Stdlib.Hashtbl.add(interned, s, n);
+      n;
+    },
+  );
 let tag = (n: int): t => of_int(n * 1009 + 17);
 let combine = (n: int, parts: list(t)): t =>
   List.fold(parts, ~init=tag(n), ~f=mix);
