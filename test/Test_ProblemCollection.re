@@ -645,6 +645,60 @@ let projector_error_collection = () => {
   );
 };
 
+/* ---------- One error, one problem ----------
+
+   Parentheses and projectors around a term with an error are not marked
+   themselves, so however many wrap it, the error is listed once, and it
+   resolves to a position the editor can go to. */
+
+let static_problems = (src: string) => {
+  let (ctx, problems) = from_string_exn(src);
+  (
+    ctx,
+    List.filter(
+      ~f=(p: ProblemCollection.problem) => p.category == Static,
+      problems,
+    ),
+  );
+};
+
+let wrapped_error_listed_once = (src: string, ()) => {
+  let (ctx, statics) = static_problems(src);
+  check(int, "one static problem", 1, List.length(statics));
+  check(
+    bool,
+    "resolves to a term with a position",
+    true,
+    List.for_all(
+      ~f=
+        (p: ProblemCollection.problem) =>
+          switch (ctx.nearest_measured_id(p.id)) {
+          | Some(id) =>
+            Haz3lcore.Measured.find_opt_by_id(id, ctx.measured) != None
+          | None => false
+          },
+      statics,
+    ),
+  );
+};
+
+/* The variable is listed, not the parentheses around it. */
+let parens_list_the_marked_term = () =>
+  switch (static_problems("(y)")) {
+  | (
+      _,
+      [{source: FromInfo(InfoExp({user_term: {term: Var(_), _}, _})), _}],
+    ) =>
+    ()
+  | (_, statics) =>
+    fail(
+      Printf.sprintf(
+        "expected one problem, on the variable; got %d",
+        List.length(statics),
+      ),
+    )
+  };
+
 let collect_cases = [
   test_case("Clean program has no errors", `Quick, clean_program),
   test_case("Juxtaposed literals", `Quick, juxtaposed_literals),
@@ -656,6 +710,41 @@ let collect_cases = [
     "Projector errors surface as problems",
     `Quick,
     projector_error_collection,
+  ),
+  test_case(
+    "Parentheses do not repeat an error",
+    `Quick,
+    wrapped_error_listed_once("(y)"),
+  ),
+  test_case(
+    "Nested parentheses do not repeat an error",
+    `Quick,
+    wrapped_error_listed_once("(((y)))"),
+  ),
+  test_case(
+    "Parentheses list the term they enclose",
+    `Quick,
+    parens_list_the_marked_term,
+  ),
+  test_case(
+    "A fold does not repeat an error",
+    `Quick,
+    wrapped_error_listed_once("^^fold(y)"),
+  ),
+  test_case(
+    "A fold over parentheses does not repeat an error",
+    `Quick,
+    wrapped_error_listed_once("^^fold((y))"),
+  ),
+  test_case(
+    "Parentheses over a fold do not repeat an error",
+    `Quick,
+    wrapped_error_listed_once("(^^fold(y))"),
+  ),
+  test_case(
+    "Parentheses under an annotation do not repeat an error",
+    `Quick,
+    wrapped_error_listed_once({|let x : Int = ((((("s"))))) in x|}),
   ),
 ];
 
