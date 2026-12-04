@@ -143,14 +143,14 @@ let newest_tvar_or_var =
     (ctx: t, name: TyVar.t)
     : option(
         [
-          | `TVar(kind)
+          | `TVar(tvar_entry)
           | `Var(var_entry)
         ],
       ) =>
   List.find_map(
     ~f=
       fun
-      | TVarEntry(v) when TyVar.equal(v.name, name) => Some(`TVar(v.kind))
+      | TVarEntry(v) when TyVar.equal(v.name, name) => Some(`TVar(v))
       | VarEntry(v)
           when
             Option.equal(String.equal, TyVar.as_written(name), Some(v.name)) =>

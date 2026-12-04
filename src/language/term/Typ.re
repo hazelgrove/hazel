@@ -972,8 +972,10 @@ let surface_name_in =
 
 /* Where each type variable in [typ] is bound, by the name it shows as
    among [tys] (see `surface_name_in`): by a binder in [typ], whose id is
-   that of the `typfun`, alias or annotation it came from, or else in [ctx].
-   Builtins, bound nowhere in the program, are left out. */
+   that of the `typfun`, alias or annotation it came from, or else in [ctx],
+   as a type or, for a path's root (`m` in `m.T`), a value: a type names
+   no value (`unbound_to_unknown`), so a name no type in [ctx] has is a
+   root. Builtins, bound nowhere in the program, are left out. */
 let binding_sites_in =
     (~ctx: Ctx.t=Ctx.empty, tys: list(t), typ: t): list((string, Id.t)) => {
   let shown = surface_name_in(~ctx, tys);
@@ -983,7 +985,13 @@ let binding_sites_in =
   |> List.filter_map(~f=x =>
        switch (
          List.Assoc.find(in_type, x, ~equal=TyVar.equal),
-         Ctx.lookup_tvar_id(ctx, x),
+         switch (Ctx.lookup_tvar_id(ctx, x)) {
+         | Some(id) => Some(id)
+         | None =>
+           TyVar.as_written(x)
+           |> Option.bind(~f=Ctx.lookup_var(ctx))
+           |> Option.map(~f=(v: Ctx.var_entry) => v.id)
+         },
        ) {
        | (Some(id), _)
        | (None, Some(id)) when !Id.equal(id, Id.invalid) =>
@@ -1337,10 +1345,10 @@ let as_sig = (ctx: Ctx.t, ty: t): option(ClosedSig.t(Sig.t)) =>
 let extend_ctx = (ctx: Ctx.t, entry: Ctx.entry): Ctx.t => {
   let root = name =>
     switch (Ctx.newest_tvar_or_var(ctx, name)) {
-    | Some(`TVar(Ctx.Singleton(def))) => Some(def)
+    | Some(`TVar({kind: Singleton(def), _})) => Some(def)
     | Some(`Var({typ, _})) when Option.is_some(as_sig(ctx, typ)) =>
       Some(typ)
-    | Some(`TVar(Ctx.Abstract))
+    | Some(`TVar({kind: Abstract, _}))
     | Some(`Var(_))
     | None => None
     };

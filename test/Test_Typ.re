@@ -530,6 +530,33 @@ let unshadow_tests = {
           );
         },
       ),
+      test_case(
+        "a path's root is linked to the module value it names",
+        `Quick,
+        () => {
+          let m = Id.mk();
+          let ctx =
+            Ctx.extend(
+              Ctx.empty,
+              VarEntry({
+                name: "m",
+                id: m,
+                typ: Unknown(Internal) |> Typ.temp,
+                custom_statics: None,
+              }),
+            );
+          let ty =
+            ProdProjection(var(written("m")), Label("T") |> Typ.temp)
+            |> Typ.temp;
+          check(
+            list(pair(string, string)),
+            "name, binder",
+            [("m", Id.to_string(m))],
+            Typ.binding_sites_in(~ctx, [ty], ty)
+            |> List.map(~f=((name, id)) => (name, Id.to_string(id))),
+          );
+        },
+      ),
     ],
   );
 };

@@ -368,6 +368,56 @@ let test_value_shadowing_tuple_alias_hides_its_labels =
     | _ => false,
   );
 
+/* Go to definition on a path's root (`N` in `N.T`) finds the module it
+   names, a value, as statics reads the root. */
+let path_root_binding_site = (program: string, root: string): option(string) => {
+  let map = statics(parse_exp(program));
+  let root_infos =
+    Language.Id.Map.fold(
+      (_, info: Language.Info.t, acc) =>
+        switch (info) {
+        | InfoTyp({
+            user_term: {term: Var(x), _},
+            expects: ProductExpected,
+            _,
+          })
+            when String.equal(Language.TyVar.written(x), root) => [
+            info,
+            ...acc,
+          ]
+        | _ => acc
+        },
+      map,
+      [],
+    );
+  switch (root_infos) {
+  | [info] =>
+    Language.Info.get_binding_site(info)
+    |> Option.bind(~f=id => Language.Statics.Map.lookup_pat(id, map))
+    |> Option.bind(~f=(p: Language.Info.pat) =>
+         switch (p.user_term.term) {
+         | Var(x)
+         | Constructor(x, _) => Some(x)
+         | _ => None
+         }
+       )
+  | _ => Alcotest.fail("expected one root " ++ root)
+  };
+};
+
+let test_path_root_goes_to_its_module =
+  Alcotest.test_case(
+    "Go to definition on a path's root finds its module", `Quick, () =>
+    Alcotest.(check(option(string)))(
+      "the binding site is the pattern binding `N`",
+      path_root_binding_site(
+        {|module M = {type T = Bool} in module N = M in (true : N.T)|},
+        "N",
+      ),
+      Some("N"),
+    )
+  );
+
 let test_unknown_typed_root_is_not_an_error =
   no_marks_test(
     "A root of unknown type may be a module: its type path is not an error",
@@ -2893,6 +2943,7 @@ let tests = (
     test_value_shadowing_tuple_alias_roots_path,
     test_value_shadowing_tuple_alias_hides_its_labels,
     test_unknown_typed_root_is_not_an_error,
+    test_path_root_goes_to_its_module,
     /* Hole binders */
     test_holes_assume_missing_members,
     test_signature_hole_declares_extra_members,
