@@ -92,9 +92,9 @@ let ana_ctr_decl_id =
 /* The constructor entry named [name] that the expected type [ana]
    selects. When several sum types in scope declare [name], take the one
    declared in the sum [ana] denotes, as the non-parameterized case does
-   by reading the constructor off the expected sum. Failing that, the
-   innermost entry whose schema, or its instance at `?` type arguments,
-   is consistent with [ana]; otherwise the innermost entry. */
+   by reading the constructor off the expected sum. Otherwise the
+   innermost entry: without an expected sum, the newest declaration
+   shadows the others. */
 let lookup_ctr_for_ana =
     (ctx: Ctx.t, name: Constructor.t, ana: Typ.t): option(Ctx.var_entry) =>
   switch (Ctx.lookup_ctrs(ctx, name)) {
@@ -109,27 +109,9 @@ let lookup_ctr_for_ana =
         )
       | None => None
       };
-    let instance = (ty: Typ.t): Typ.t =>
-      switch (Typ.term_of(ty)) {
-      | Poly(binder, body) =>
-        let binders = TPat.binders_of(binder);
-        Typ.subst_many(
-          List.map(binders, ~f=_ => Unknown(Internal) |> Typ.temp),
-          binders,
-          body,
-        );
-      | _ => ty
-      };
-    let fits = (entry: Ctx.var_entry) =>
-      Typ.is_consistent(ctx, ana, entry.typ)
-      || Typ.is_consistent(ctx, ana, instance(entry.typ));
     switch (declared_in_ana) {
     | Some(_) => declared_in_ana
-    | None =>
-      switch (List.find(entries, ~f=fits)) {
-      | Some(_) as entry => entry
-      | None => Some(innermost)
-      }
+    | None => Some(innermost)
     };
   };
 

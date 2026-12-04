@@ -306,8 +306,8 @@ constructor checking uses the instantiated sum so `A(3)` is checked against
 When several sum types in scope declare a constructor of the same name,
 `ConstructorStaticsHelpers.lookup_ctr_for_ana` picks the entry declared in
 the sum that the expected type denotes (by declaration id), as for
-non-parameterized types. Failing that, it takes the innermost entry
-consistent with the expected type, else the innermost.
+non-parameterized types. Without an expected sum, the innermost
+declaration shadows the others.
 
 ## Elaboration of polymorphic constructors
 
