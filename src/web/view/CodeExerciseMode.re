@@ -684,6 +684,12 @@ module View = {
 
     let grading_report = CodeGrading.GradingReport.mk(eds, ~stitched_tests);
 
+    let hidden_tests_error: option(Language.ProgramResult.error) =
+      switch (Calc.get_value(hidden_tests.result.result)) {
+      | ResultFail(err) => Some(err)
+      | ResultPending(_)
+      | ResultOk(_) => None
+      };
     let grading_pending =
       EvalResult.Model.eval_is_pending(test_validation.result)
       || EvalResult.Model.eval_is_pending(hidden_tests.result)
@@ -695,9 +701,17 @@ module View = {
          );
 
     let score_view =
-      grading_pending
-        ? Grading.pending_score_view()
-        : CodeGrading.GradingReport.view_overall_score(grading_report);
+      switch (hidden_tests_error) {
+      | Some(_) =>
+        div(
+          ~attrs=[Attr.class_("test-percent")],
+          [text("Score unavailable")],
+        )
+      | None =>
+        grading_pending
+          ? Grading.pending_score_view()
+          : CodeGrading.GradingReport.view_overall_score(grading_report)
+      };
 
     /* Renders a cell only if `shown_in`; returns [] when hidden.
        `result_kind` is thunked so hidden cells build nothing. */
@@ -958,6 +972,7 @@ module View = {
         ~select_textbox=signal(MakeActive(TextBox)),
         ~editing_impl_grd_rep=editing_flags.editing_impl_grd_rep,
         ~eval_pending=EvalResult.Model.eval_is_pending(hidden_tests.result),
+        ~eval_error=hidden_tests_error,
         ~report=grading_report.impl_grading_report,
         ~syntax_report=grading_report.syntax_report,
         ~max_points=grading_report.point_distribution.impl_grading,
