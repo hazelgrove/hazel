@@ -22,3 +22,20 @@ let scope =
     env,
   )
   |> SemanticCtx.with_verdicts(verdicts);
+
+/* Whether a proof cites the same theorems in either namespace. */
+let same = (a: ProofStatics.namespace, b: ProofStatics.namespace): bool =>
+  List.equal(
+    ((i, xs), (j, ys)) =>
+      Id.equal(i, j) && List.equal(String.equal, xs, ys),
+    a.captured,
+    b.captured,
+  )
+  && List.equal(
+       (x: Ctx.theorem_entry, y: Ctx.theorem_entry) =>
+         String.equal(x.name, y.name)
+         && Id.equal(x.id, y.id)
+         && Option.equal(Exp.fast_equal_with_lexemes, x.prop, y.prop),
+       a.theorems,
+       b.theorems,
+     );

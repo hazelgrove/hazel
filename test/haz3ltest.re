@@ -138,6 +138,7 @@ let (suite, exit_with_test_status) =
     @ [Test_DefinitionNames.tests]
     @ [Test_ProverKnownBugs.tests]
     @ [Test_TheoremNamespace.tests]
+    @ [Test_CheckedProofs.tests]
     @ [Test_AlgebraSteps.tests],
   );
 Junit.to_file(Junit.make([suite]), "junit_tests.xml");
