@@ -598,6 +598,34 @@ let unshadow = (ctx: Ctx.t, name: TyVar.t): option(TyVar.t) =>
   is_bound(ctx, name)
     ? Some(TyVar.fresh(~taken=is_bound(ctx), name)) : None;
 
+/* Bind the type variable [tp], a pattern naming [name], over a scope, as
+   [kind]. Every binder statics reads binds through here: when [name] is
+   bound in ctx the binder is renamed (unshadow), so it captures nothing.
+   Returns ctx extended, and the name and pattern it is bound as, which
+   are what the scope's types name it by. Binding that pattern again in the
+   same ctx binds the same name. */
+let bind_tvar =
+    (ctx: Ctx.t, ~name: TyVar.t, tp: TPat.t, kind: Ctx.kind)
+    : (Ctx.t, TyVar.t, TPat.t) => {
+  let (name, tp) =
+    switch (unshadow(ctx, name)) {
+    | None => (name, tp)
+    | Some(renamed) => (renamed, TPat.rename(renamed, tp))
+    };
+  (
+    Ctx.extend_tvar(
+      ctx,
+      {
+        name,
+        id: TPat.rep_id(tp),
+        kind,
+      },
+    ),
+    name,
+    tp,
+  );
+};
+
 /* The type variable that `x`, written where ctx is in scope, refers to:
    the latest one bound under that written name. A renaming refers to
    itself. None when nothing in ctx is bound under `x`. */
@@ -653,19 +681,9 @@ let rec resolve_vars = (ctx: Ctx.t, ty: t): t =>
         let bind = (tp: TPat.t) =>
           switch (TPat.tyvar_of_utpat(tp)) {
           | None => (ctx, tp)
-          | Some(x) =>
-            let name = unshadow(ctx, x) |> Option.value(~default=x);
-            (
-              Ctx.extend_tvar(
-                ctx,
-                {
-                  name,
-                  id: TPat.rep_id(tp),
-                  kind: Abstract,
-                },
-              ),
-              TPat.rename(name, tp),
-            );
+          | Some(name) =>
+            let (ctx, _, tp) = bind_tvar(ctx, ~name, tp, Abstract);
+            (ctx, tp);
           };
         switch (term) {
         | Var(x) =>
@@ -1398,19 +1416,14 @@ let extend_sig_item = (ctx: Ctx.t, item: Sig.t): Ctx.t =>
   | MultiHole(_) => ctx
   };
 
-/* [tvar]'s variable bound at its own id, for the body of a binder read
-   from the syntax; a hole binds nothing. */
+/* [tvar]'s variable bound over the body of a binder in a type
+   `resolve_vars` has resolved, which renamed it apart from ctx, so it binds
+   as it is (bind_tvar); a hole binds nothing. */
 let extend_tvar_of_utpat = (ctx: Ctx.t, tvar: TPat.t, kind: Ctx.kind): Ctx.t =>
   switch (TPat.tyvar_of_utpat(tvar)) {
   | Some(name) =>
-    extend_ctx(
-      ctx,
-      TVarEntry({
-        name,
-        id: TPat.rep_id(tvar),
-        kind,
-      }),
-    )
+    let (ctx, _, _) = bind_tvar(ctx, ~name, tvar, kind);
+    ctx;
   | None => ctx
   };
 

@@ -36,6 +36,7 @@ type let_finished = {
 /* `type T = def`, analyzed before the scope it binds over: see
    [uexp_to_info_map]'s `alias_binding`. */
 type alias_binding = {
+  bound: TPat.t, /* the alias's pattern as bound (Typ.bind_tvar) */
   ty_def: Typ.t,
   ctx_scope: Ctx.t, /* binds the alias and its constructors */
   def_info: Info.typ,
@@ -574,9 +575,11 @@ and uexp_to_info_map =
       m,
     );
   };
-  /* `type T = def` before the scope it binds over is analyzed: the
-     definition is read with its own name abstract, then bound with its
-     constructors over the scope. */
+  /* `type T = def`, [typat] naming [name], before the scope it binds over
+     is analyzed: the definition is read with its own name abstract, then
+     bound with its constructors over the scope. It binds through
+     Typ.bind_tvar, renamed when its name is bound, so it captures
+     nothing. */
   let alias_binding =
       (
         ~ctx,
@@ -588,29 +591,12 @@ and uexp_to_info_map =
       )
       : (alias_binding, Map.t) => {
     /* the definition may refer to the alias itself */
-    let def_written =
-      Typ.resolve_vars(
-        Ctx.extend_tvar(
-          ctx,
-          {
-            name,
-            id: TPat.rep_id(typat),
-            kind: Abstract,
-          },
-        ),
-        utyp,
-      );
+    let (ctx_self, name, bound) = Typ.bind_tvar(ctx, ~name, typat, Abstract);
+    let def_written = Typ.resolve_vars(ctx_self, utyp);
     let ty_def =
-      Typ.alias_def(ctx, typat, def_written) |> Typ.unbound_to_unknown(ctx);
-    let ctx_def =
-      Typ.extend_ctx(
-        ctx,
-        TVarEntry({
-          name,
-          id: TPat.rep_id(typat),
-          kind: Singleton(ty_def),
-        }),
-      );
+      Typ.alias_def(ctx, bound, def_written) |> Typ.unbound_to_unknown(ctx);
+    let (ctx_def, _, _) =
+      Typ.bind_tvar(ctx, ~name, bound, Singleton(ty_def));
     let ctx_scope =
       switch (Typ.get_sum_constructors(ctx, ty_def)) {
       | Some(sm) => Ctx.add_ctrs(ctx_def, name, sm)
@@ -621,6 +607,7 @@ and uexp_to_info_map =
       ModuleHelpers.collect_module_refs_in_typ(ctx, Typ.rep_id(utyp), utyp);
     (
       {
+        bound,
         ty_def,
         ctx_scope,
         def_info,
@@ -2309,26 +2296,15 @@ and uexp_to_info_map =
       let (utpat, mode_body, ctx_body) =
         switch (TPat.tyvar_of_utpat(utpat)) {
         | Some(name) when !Ctx.is_base_typ(name) =>
-          let (name, utpat) =
-            switch (Typ.unshadow(ctx, name)) {
-            | None => (name, utpat)
-            | Some(name') => (name', TPat.rename(name', utpat))
-            };
-          let mode_body =
+          let (ctx_body, name, utpat) =
+            Typ.bind_tvar(ctx, ~name, utpat, Abstract);
+          let mode_body = {
             switch (name_expected_opt) {
             | Some(name_expected) =>
               Typ.subst(Var(name) |> Typ.temp, name_expected, item)
             | None => item
             };
-          let ctx_body =
-            Typ.extend_ctx(
-              ctx,
-              TVarEntry({
-                name,
-                id: TPat.rep_id(utpat),
-                kind: Abstract,
-              }),
-            );
+          };
           (utpat, mode_body, ctx_body);
         | Some(_)
         | None => (utpat, item, ctx)
@@ -2654,12 +2630,7 @@ and uexp_to_info_map =
     | TyAlias(typat, utyp, body) =>
       switch (typat.term) {
       | Var(written) when !Ctx.is_base_typ(written) =>
-        let (name, bound) =
-          switch (Typ.unshadow(ctx, written)) {
-          | None => (written, typat)
-          | Some(name) => (name, TPat.rename(name, typat))
-          };
-        let (a, m) = alias_binding(~ctx, bound, name, utyp, m);
+        let (a, m) = alias_binding(~ctx, typat, written, utyp, m);
         let m =
           utpat_to_info_map(
             ~ctx,
@@ -2676,7 +2647,7 @@ and uexp_to_info_map =
         ) =
           go(~ctx=a.ctx_scope, ~ana, body, m);
         /* Make sure types don't escape their scope */
-        let ty_escape = Typ.subst(a.ty_def, bound, ty_body);
+        let ty_escape = Typ.subst(a.ty_def, a.bound, ty_body);
         add(
           ~elab_term=body_elab,
           ~elab_syn_ty=ty_escape,
@@ -2977,16 +2948,10 @@ and uexp_to_info_map =
           | ModType({term: Var(name), _} as tpat, def)
               when !Ctx.is_base_typ(name) =>
             let m = utpat_to_info_map(~ctx, ~ancestors, tpat, m) |> snd;
-            /* Bound as a `type` alias is: renamed when its name is bound, so
-               it captures nothing written before it. The member is named by
-               its label, and later items find it by its written name. */
-            let (bound_name, bound) =
-              switch (Typ.unshadow(ctx, name)) {
-              | None => (name, tpat)
-              | Some(renamed) => (renamed, TPat.rename(renamed, tpat))
-              };
-            let (a, m) =
-              alias_binding(~ctx, ~ancestors, bound, bound_name, def, m);
+            /* Bound as a `type` alias is, so it captures nothing written
+               before it. The member is named by its label, and later items
+               find it by its written name. */
+            let (a, m) = alias_binding(~ctx, ~ancestors, tpat, name, def, m);
             let label = TyVar.written(name);
             /* The last declaration of the name is the member the signature
                sees; a definition with holes is not compared, to stay
