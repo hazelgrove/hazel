@@ -1873,6 +1873,28 @@ let f = fun (x : S.T) -> S.show(x) in
     Some(string()),
   );
 
+/* A sealed body's own `type T` is bound apart from an outer `T`; what the
+   signature expects of the body's items is read with T meaning the body's,
+   for a value item and for a type item, and sealing still hides it. */
+let test_sealed_body_member_named_like_outer_alias =
+  fully_consistent_typecheck(
+    "A sealed body's abstract member is its own, not an outer alias of its name",
+    {|type T = Bool in
+module M : { type T; type U = T; let x : U; let f : T -> Int } =
+  { type T = Int; type U = T; let x : U = 1; let f = fun (y : T) -> y + 1 } in
+M.f(M.x)|},
+    Some(int()),
+  );
+
+let test_sealed_member_named_like_outer_alias_stays_abstract =
+  inconsistent_typecheck(
+    "A sealed member named like an outer alias is not that alias",
+    {|type T = Bool in
+module M : { type T; let x : T } = { type T = Int; let x : T = 1 } in
+(M.x : Bool)|}
+    |> parse_exp,
+  );
+
 let test_manifest_member_stays_transparent =
   fully_consistent_typecheck(
     "A manifest type member is transparent",
@@ -4222,6 +4244,8 @@ let tests = (
     test_error_abstract_member_is_not_outer_alias,
     test_member_of_shadowing_module_parameter,
     test_member_of_shadowing_sealed_module,
+    test_sealed_body_member_named_like_outer_alias,
+    test_sealed_member_named_like_outer_alias_stays_abstract,
     test_manifest_member_stays_transparent,
     test_unsealed_module_stays_transparent,
     test_missing_type_member_mark,
