@@ -1358,7 +1358,29 @@ f(2)",
   ),
 ];
 
+/* (Cyrus's review of #2873, bug 4) a let <- ... in is a definition form: the
+   formatter used to glue its in to what follows ("inlet", "inpure") */
+let let_bind_test =
+  test_case(
+    "let <- keeps a space after its in",
+    `Quick,
+    () => {
+      let out =
+        format_seg(
+          "run_act(let x <- pure(1) in let y <- pure(2) in pure(x + y))",
+        );
+      let has = sub =>
+        switch (Str.search_forward(Str.regexp_string(sub), out, 0)) {
+        | _ => true
+        | exception _ => false
+        };
+      check(bool, "no \"inlet\": " ++ out, false, has("inlet"));
+      check(bool, "no \"inpure\": " ++ out, false, has("inpure"));
+    },
+  );
+
 let tests = [
+  ("PrettyPrint.LetBind", [let_bind_test]),
   ("PrettyPrint.TrailingHoles", trailing_hole_tests),
   ("PrettyPrint.BlockFormBody", block_form_body_tests),
   ("PrettyPrint.Flat", flat_tests),
