@@ -996,12 +996,6 @@ and uexp_to_info_map =
         LabeledTupleStaticsHelpers.match_entries(
           ctx,
           ~match_tup_label=Exp.match_tup_label,
-          ~get_label=
-            ((inferred, e)) =>
-              Exp.match_tup_label(e)
-              |> Option.map(~f=((label, _))
-                   // Keep the original syntax node so label subtrees are analyzed.
-                   => (label, (inferred, e))),
           ~label=
             (name, (_, e)) =>
               (
@@ -1213,9 +1207,11 @@ and uexp_to_info_map =
         ~elab_syn_ty=elab_syn_tuple,
         ~syn_ty=syn_tuple,
         ~marks=cms_tuple,
-        /* Its unexpected entries, each marked, may be all that keep it from
-           fitting. */
-        ~mark_mismatch=!fits_without_unexpected,
+        /* Against a tuple type, its unexpected entries or a label error on
+           it already say why it does not fit. */
+        ~mark_mismatch=
+          !fits_without_unexpected
+          && (List.is_empty(cms_tuple) || Option.is_none(expected_labels)),
         ~co_ctx=CoCtx.union(List.map(~f=Info.exp_co_ctx, es')),
         ~probe_targets=
           SubexpProbeTargets.union_all(
@@ -2456,7 +2452,15 @@ and uexp_to_info_map =
     | FixF(p, e, env) =>
       let (p', _, _) =
         go_pat(~is_synswitch=false, ~co_ctx=CoCtx.empty, ~ana, p, m);
-      let (e', e_elab, m) = go(~ctx=p'.ctx, ~ana=p'.ty, e, m);
+      /* The body is checked against what the binder says it is. Where that
+         conflicts with ana, the binder is marked, and the body need not be
+         marked again for it. */
+      let body_ana =
+        switch (Typ.meet(ctx, ana, p'.syn_ty)) {
+        | Some(_) => p'.ty
+        | None => p'.syn_ty
+        };
+      let (e', e_elab, m) = go(~ctx=p'.ctx, ~ana=body_ana, e, m);
       let (p'', p_elab, m) =
         go_pat(~is_synswitch=false, ~co_ctx=e'.co_ctx, ~ana, p, m);
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
@@ -3468,12 +3472,6 @@ and upat_to_info_map =
         LabeledTupleStaticsHelpers.match_entries(
           ctx,
           ~match_tup_label=Pat.match_tup_label,
-          ~get_label=
-            ((inferred, p)) =>
-              Pat.match_tup_label(p)
-              |> Option.map(~f=((label, value)) =>
-                   (label, (inferred, value))
-                 ),
           ~label=
             (name, (_, p)) =>
               (
@@ -3731,9 +3729,11 @@ and upat_to_info_map =
           |> Typ.temp,
         ~syn_ty=syn_tp,
         ~marks=cms_tp,
-        /* Its unexpected entries, or a label error on it, already say
-           why the tuple does not fit. */
-        ~mark_mismatch=!fits_without_unexpected && List.is_empty(cms_tp),
+        /* Against a tuple type, its unexpected entries or a label error on
+           it already say why it does not fit. */
+        ~mark_mismatch=
+          !fits_without_unexpected
+          && (List.is_empty(cms_tp) || Option.is_none(expected_labels)),
         ~ctx,
         ~constraint_,
         ~probe_targets=
@@ -3807,7 +3807,21 @@ and upat_to_info_map =
       );
     | Ap(fn, arg) =>
       let ctr = Pat.ctr_name(fn);
-      let fn_ana = Arrow(syn, ana) |> Typ.temp;
+      /* As for expressions, a constructor is expected to have its own type
+         in ana's sum, or else any arrow: where it does not fit, the
+         application is marked, not the constructor. */
+      let fn_ana =
+        switch (ctr) {
+        | Some(name) =>
+          switch (
+            ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, name)
+            |> Option.bind(~f=MatchedTyp.arrow(ctx))
+          ) {
+          | Some((ty_in, ty_out)) => Arrow(ty_in, ty_out) |> Typ.temp
+          | None => Arrow(syn, syn) |> Typ.temp
+          }
+        | None => Arrow(syn, ana) |> Typ.temp
+        };
       let (fn', fn_elab, m) = go(~ctx, ~ana=fn_ana, fn, m);
       let m = {
         switch (ctr) {
@@ -3817,10 +3831,8 @@ and upat_to_info_map =
           add_info(IdTagged.ids(fn), InfoPat(info), m);
         };
       };
-      /* The argument is checked against the constructor's own argument
-         type; the application has the result type it settled on. */
-      let (ty_in, syn_out) = MatchedTyp.arrow_tolerant(ctx, fn'.syn_ty);
-      let (_, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn'.ty);
+      let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn'.ty);
+      let (_, syn_out) = MatchedTyp.arrow_tolerant(ctx, fn'.syn_ty);
       let (arg, arg_elab, m) = go(~ctx, ~ana=ty_in, arg, m);
       let constraint_ =
         switch (ctr) {

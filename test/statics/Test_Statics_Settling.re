@@ -451,6 +451,55 @@ let tests = (
       "let f : (Int, Int) -> Int = fun (a=x, y) -> x in f",
       "Unexpected label a; no labels were expected",
     ),
+    one_mark_anywhere(
+      "A constructor application pattern that does not fit is marked, not its constructor, and is not matched against",
+      "type T = A(Int) + B in case true | A(x) => 1 end",
+      "Expecting type Bool but got inconsistent type T",
+    ),
+    one_mark_anywhere(
+      "Parentheses around a constructor application pattern do not repeat its mark",
+      "type T = A(Int) + B in case 1 | (A(x)) => x | _ => 0 end",
+      "Expecting type Int but got inconsistent type T",
+    ),
+    unmarked(
+      "A constructor application pattern that fits is unmarked",
+      "type T = A(Int) + B in case A(1) | A(x) => x | B => 0 end",
+    ),
+    marks_anywhere(
+      "A repeated label in a tuple pattern is marked as a duplicate, not as a mismatch",
+      "let (a=x, a=y) : (a=Int, b=Int) = (a=1, b=2) in x",
+      [
+        "Duplicate label",
+        "Duplicate label",
+        "Invalid tuple label",
+        "Invalid tuple label",
+        "Invalid tuple label",
+      ],
+    ),
+    marks_anywhere(
+      "A repeated label in a tuple is marked as a duplicate, not as a mismatch",
+      "let x : (a=Int, b=Int) = (a=1, a=2) in x",
+      [
+        "Duplicate label",
+        "Duplicate label",
+        "Invalid tuple label",
+        "Invalid tuple label",
+        "Invalid tuple label",
+      ],
+    ),
+    marks_anywhere(
+      "A cons pattern with a wrong head is still checked for coverage",
+      {|case [1] | "s" :: xs => 1 end|},
+      [
+        "Expecting type Int but got inconsistent type String",
+        "Match is not exhaustive",
+      ],
+    ),
+    one_mark_anywhere(
+      "A fix whose binder does not fit is marked once",
+      "let x : Int = fix (f : Bool) -> true in x",
+      "Expecting type Int but got inconsistent type Bool",
+    ),
     types_of(
       "A function's syn type keeps its body's error",
       "let f : Int -> Bool = fun x -> x + 1 in f",
