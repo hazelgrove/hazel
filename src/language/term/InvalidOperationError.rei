@@ -8,3 +8,5 @@ type t =
   | IntegerTooBig
   | NonFiniteFloat
   | Incomparable;
+
+let err_msg: t => string;

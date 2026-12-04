@@ -8,3 +8,15 @@ type t =
   | IntegerTooBig
   | NonFiniteFloat
   | Incomparable;
+
+let err_msg = (err: t): string =>
+  switch (err) {
+  | InvalidOfString => "Error: Invalid String Conversion"
+  | IndexOutOfBounds => "Error: Index Out of Bounds"
+  | DivideByZero => "Error: Divide by Zero"
+  | NegativeExponent => "Error: Negative Exponent in Integer Exponentiation (Consider using **.)"
+  | NegativeNat => "Error: Cannot convert negative number to Nat"
+  | IntegerTooBig => "Error: Integer too big"
+  | NonFiniteFloat => "Error: Cannot convert non-finite float (nan or infinity)"
+  | Incomparable => "Error: Incomparable Types"
+  };

@@ -356,6 +356,7 @@ let core_mark_err_view =
     };
   (
     switch (m) {
+    | DynamicError(err) => [text(InvalidOperationError.err_msg(err))]
     | BadToken(token) =>
       switch (Haz3lcore.Token.bad_token_cls(token)) {
       | BadInt => [text("Integer is too large or too small")]
@@ -806,6 +807,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
      label's own node. */
   | InvalidLabel(_)
   | DuplicateLabel(_)
+  | DynamicError(_)
   | BuiltinError(_)
   | Free(_)
   | IsBadPartialAp(_)
@@ -864,6 +866,7 @@ let exp_mark_err_view =
     );
   let common_from_core = () => div_err(from_core());
   switch (m) {
+  | DynamicError(err) => div_err([text(InvalidOperationError.err_msg(err))])
   | Free("abs") when Typ.is_arrow(Typ.weak_head_normalize(ctx, ana)) =>
     div_err([
       code("abs"),
@@ -894,7 +897,8 @@ let exp_mark_err_view =
       | Some(NoMeet(Id | List, tys)) =>
         Typ.is_syn_switch(ana) ? Some(Typ.of_source(tys)) : None
       | Some(
-          BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
+          DynamicError(_) | BuiltinError(_) | Free(_) | IsBadPartialAp(_) |
+          InexhaustiveMatch(_) |
           InvalidUseMode(_) |
           BadTrivAp(_) |
           DotOperatorRequiresTuple |
@@ -1291,6 +1295,7 @@ let tpat_view =
         ])
       | DuplicateVar(name, _) =>
         div_err([text("Duplicate type variable"), code(name)])
+      | DynamicError(_)
       | BuiltinError(_)
       | Free(_)
       | IsBadPartialAp(_)
@@ -1370,7 +1375,8 @@ let label_info_view = ({ user_term, cls, marks, dot_labels, _ }: Info.label) =>
   | Some(BadLabel(_)) => div_err([text("Invalid label")])
   /* Not marks statics puts on a label. */
   | Some(
-      BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
+      DynamicError(_) | BuiltinError(_) | Free(_) | IsBadPartialAp(_) |
+      InexhaustiveMatch(_) |
       InvalidUseMode(_) |
       BadTrivAp(_) |
       DotOperatorRequiresTuple |
