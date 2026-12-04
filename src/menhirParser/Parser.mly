@@ -537,10 +537,7 @@ exp:
     | LET; p1 = pat; COMMA; ps = separated_nonempty_list(COMMA, pat); SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Let (TuplePat(p1 :: ps), e1, e2) } %prec LET_EXP
     | LET; i = pat; SINGLE_EQUAL; e1 = exp; COMMA; es = separated_nonempty_list(COMMA, exp); IN; e2 = exp { Let (i, TupleExp(e1 :: es), e2) } %prec LET_EXP
     | LET; p1 = pat; COMMA; ps = separated_nonempty_list(COMMA, pat); SINGLE_EQUAL; e1 = exp; COMMA; es = separated_nonempty_list(COMMA, exp); IN; e2 = exp { Let (TuplePat(p1 :: ps), TupleExp(e1 :: es), e2) } %prec LET_EXP
-    | MODULE; i = IDENT; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { ModuleExp(VarPat(i), e1, e2) } %prec LET_EXP
-    | MODULE; c = CONSTRUCTOR_IDENT; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { ModuleExp(VarPat(c), e1, e2) } %prec LET_EXP
-    | MODULE; i = IDENT; COLON; t = typ; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { ModuleExp(AscPat(VarPat(i), t), e1, e2) } %prec LET_EXP
-    | MODULE; c = CONSTRUCTOR_IDENT; COLON; t = typ; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { ModuleExp(AscPat(VarPat(c), t), e1, e2) } %prec LET_EXP
+    | MODULE; mp = mpat; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { ModuleExp(mp, e1, e2) } %prec LET_EXP
     | i = ifExp { i }
     | TRUE { Atom (Bool true) }
     | f = funExp {f}
@@ -572,12 +569,25 @@ exp:
 modItemExp:
     | e = exp { e } %prec MOD_ITEM_EXP
 
+(* A module binder, MakeTerm's MPat sort: a name of either case (base-type
+   keywords included), a hole, or an ascription. MakeTerm reads `_` there as
+   an invalid token. *)
+mpat:
+    | i = IDENT { VarMPat(i) }
+    | c = CONSTRUCTOR_IDENT { VarMPat(c) }
+    | INT_TYPE { VarMPat("Int") }
+    | SINT_TYPE { VarMPat("SInt") }
+    | NAT_TYPE { VarMPat("Nat") }
+    | FLOAT_TYPE { VarMPat("Float") }
+    | BOOL_TYPE { VarMPat("Bool") }
+    | STRING_TYPE { VarMPat("String") }
+    | QUESTION { EmptyHoleMPat }
+    | WILD { InvalidMPat("_") }
+    | mp = mpat; COLON; t = typ { AscMPat(mp, t) }
+
 modItem:
     | LET; i = pat; SINGLE_EQUAL; e = modItemExp { ModItemLet(i, e) }
-    | MODULE; i = IDENT; SINGLE_EQUAL; e = modItemExp { ModItemModule(VarPat(i), e) }
-    | MODULE; c = CONSTRUCTOR_IDENT; SINGLE_EQUAL; e = modItemExp { ModItemModule(VarPat(c), e) }
-    | MODULE; i = IDENT; COLON; t = typ; SINGLE_EQUAL; e = modItemExp { ModItemModule(AscPat(VarPat(i), t), e) }
-    | MODULE; c = CONSTRUCTOR_IDENT; COLON; t = typ; SINGLE_EQUAL; e = modItemExp { ModItemModule(AscPat(VarPat(c), t), e) }
+    | MODULE; mp = mpat; SINGLE_EQUAL; e = modItemExp { ModItemModule(mp, e) }
     | TYP; tp = tpat; SINGLE_EQUAL; ty = typ { ModItemType(tp, ty) }
     | e = modItemExp { ModItemExp(e) }
 
