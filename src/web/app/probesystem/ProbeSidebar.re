@@ -258,22 +258,21 @@ let legend_view = (~globals as _: Globals.t, ~explain_this_inject) => {
       div(~attrs=[clss(["legend-divider"])], []),
       div(~attrs=[clss(["title"])], [text("Sample Color Scheme")]),
       {
-        let next_mode: ProbeProj.Settings.sample_base =
-          switch (color_scheme) {
-          | Simple => Calls
-          | Calls => Hybrid
-          | Hybrid => StepRange
-          | StepRange => Simple
-          };
         let segment = (label, tooltip, mode) =>
           div(
             ~attrs=[
               clss(["segment"] @ (color_scheme == mode ? ["active"] : [])),
-              Attr.on_pointerdown(_ => {
-                let target = color_scheme == mode ? next_mode : mode;
-                ProbeProj.Settings.go(SetSampleBase(target));
-                explain_this_inject(ExplainThisUpdate.SpecificityOpen(true));
-              }),
+              /* Each segment sets its scheme; the active one is a no-op */
+              Attr.on_pointerdown(_ =>
+                if (color_scheme == mode) {
+                  Effect.Ignore;
+                } else {
+                  ProbeProj.Settings.go(SetSampleBase(mode));
+                  explain_this_inject(
+                    ExplainThisUpdate.SpecificityOpen(true),
+                  );
+                }
+              ),
             ],
             [
               text(label),

@@ -44,7 +44,10 @@ module type RichProbe = {
   let badge: Node.t;
 
   let render:
+    /* Distinguishes this rendering's DOM ids from those of the probe's
+       other renderings (one per sample in Many mode) */
     (
+      ~scope: string,
       ~info: info,
       ~exp: Exp.t,
       ~value: value,
@@ -89,6 +92,7 @@ type packed_renderer = {
   render_model:
     (
       packed_model,
+      ~scope: string,
       ~info: info,
       ~exp: Exp.t,
       ~view_seg: (Sort.t, Segment.t) => Node.t,
@@ -169,11 +173,13 @@ let pack_renderer =
       | (Some(m), Some(a)) => PModel(id, model_id, R.update(m, a))
       | _ => pm
       },
-    render_model: (pm, ~info, ~exp, ~view_seg, ~local, ~parent, ~sort, ()) =>
+    render_model:
+      (pm, ~scope, ~info, ~exp, ~view_seg, ~local, ~parent, ~sort, ()) =>
       switch (cast_model(pm), R.parse(sort, exp)) {
       | (Some(m), Some(value)) =>
         Some(
           R.render(
+            ~scope,
             ~info,
             ~exp,
             ~value,

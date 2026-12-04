@@ -210,5 +210,33 @@ let tests = (
         assert_numeric_columns("hole in score", [false, true, false], exp);
       },
     ),
+    test_case(
+      "Numeric columns: negative literals",
+      `Quick,
+      () => {
+        let exp =
+          elaborate_and_find_list(
+            {|type Row = (a=Int, b=Float, c=Int, d=Int) in
+              let t : [Row] = [(-5, -1.5, -2, 1), (3, 2., 4, 2)] in t|},
+          );
+        assert_numeric_columns(
+          "negative literals",
+          [true, true, true, true],
+          exp,
+        );
+      },
+    ),
+    test_case(
+      "Numeric columns: negation of a non-literal is not numeric",
+      `Quick,
+      () => {
+        let exp =
+          elaborate_and_find_list(
+            {|type Row = (a=Int, b=Bool) in
+              let t : [Row] = [(-(1 + 2), !true), (3, false)] in t|},
+          );
+        assert_numeric_columns("negated expression", [false, false], exp);
+      },
+    ),
   ],
 );

@@ -338,6 +338,7 @@ let items_for_column =
 /* Main table rendering function */
 let render =
     (
+      ~scope: string,
       ~info: info,
       ~exp: Exp.t,
       ~value: value,
@@ -352,9 +353,14 @@ let render =
   let is_readonly = sort != Sort.Exp;
   let (headers, rows) = value;
   let numeric = numeric_columns(rows);
-  /* Scoped by probe: every table on the page draws these */
+  /* Scoped by probe and by `scope` (the sample, in Many mode): every table
+     on the page draws these */
   let dom_id = (prefix, i) =>
-    prefix ++ Id.to_string(info.id) ++ "-" ++ string_of_int(i);
+    prefix
+    ++ Id.to_string(info.id)
+    ++ (scope == "" ? "" : "-" ++ scope)
+    ++ "-"
+    ++ string_of_int(i);
   let menu_button_id = dom_id("column-menu-button-");
   let make_menu_button = i =>
     Node.div(
@@ -406,9 +412,6 @@ let render =
                 );
               let dir =
                 Menu.direction_from_id(
-                  /* Many mode draws a table per sample, all with this
-                     probe's ids; the open menu is the live one's */
-                  ~within=".rich-sample.live",
                   ~menu_height=200.0,
                   ~menu_width=180.0,
                   menu_button_id(i),
