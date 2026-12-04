@@ -576,15 +576,13 @@ let non_contractive = (ty: t): option(TPat.t) => {
   go([], ty);
 };
 
-/* Whether `name` is bound in ctx: as a type, or, written, as a value,
-   which roots paths (`m` in `m.T`). Written types enter statics through
+/* Whether `name` is bound in ctx: as a type, or as a value, which roots
+   paths (`m` in `m.T`). Written types enter statics through
    `unbound_to_unknown`, so every type name in ctx is bound there, and
    binding a name that is not bound cannot capture anything. */
 let is_bound = (ctx: Ctx.t, name: TyVar.t): bool =>
   Option.is_some(Ctx.lookup_tvar(ctx, name))
-  || Option.exists(TyVar.as_written(name), ~f=x =>
-       Option.is_some(Ctx.lookup_var(ctx, x))
-     );
+  || Option.is_some(Ctx.lookup_var_named(ctx, name));
 
 /* ty with each name ctx does not bind replaced by the unknown type, so a
    binding added to ctx later cannot capture it: a type that names no type
@@ -650,6 +648,25 @@ let bind_tvar =
   );
 };
 
+/* Bind a value written as [name], renamed by `unshadow` when its name is
+   bound, so no type already naming an earlier binding (a path's root)
+   comes to mean this one. An expression still finds it by its written
+   name. */
+let bind_var =
+    (ctx: Ctx.t, ~name: string, ~id: Id.t, ~typ: t, ~custom_statics=None, ())
+    : Ctx.t => {
+  let written = TyVar.of_written(name);
+  Ctx.extend(
+    ctx,
+    VarEntry({
+      name: unshadow(ctx, written) |> Option.value(~default=written),
+      id,
+      typ,
+      custom_statics,
+    }),
+  );
+};
+
 /* The type variable that `x`, written where ctx is in scope, refers to:
    the latest one bound under that written name. A renaming refers to
    itself. None when nothing in ctx is bound under `x`. */
@@ -669,9 +686,8 @@ let lookup_written = (ctx: Ctx.t, x: TyVar.t): option(TyVar.t) => {
 };
 
 /* The binding that `x`, written where ctx is in scope as the root of a
-   path (`x` in `x.T`), refers to: the newest type or value of its name.
-   Some(name) for a type variable; None for a value (a module), which is
-   named as written, and for a name nothing binds. A renaming refers to
+   path (`x` in `x.T`), refers to: the newest type or value of its name,
+   as it is bound. None for a name nothing binds. A renaming refers to
    itself. */
 let lookup_root = (ctx: Ctx.t, x: TyVar.t): option(TyVar.t) =>
   switch (TyVar.as_written(x)) {
@@ -682,12 +698,11 @@ let lookup_root = (ctx: Ctx.t, x: TyVar.t): option(TyVar.t) =>
       ~f=
         fun
         | Ctx.TVarEntry({name, _})
+        | VarEntry({name, _})
             when String.equal(TyVar.written(name), written) =>
-          Some(Some(name))
-        | VarEntry({name, _}) when String.equal(name, written) => Some(None)
+          Some(name)
         | _ => None,
     )
-    |> Option.join
   };
 
 /* ty, written where ctx is in scope, with each type variable named as the
@@ -777,7 +792,7 @@ and resolve_vars_in_items =
           Ctx.extend(
             ctx,
             VarEntry({
-              name,
+              name: TyVar.of_written(name),
               id,
               typ: Unknown(Internal) |> temp,
               custom_statics: None,
@@ -988,8 +1003,7 @@ let binding_sites_in =
          switch (Ctx.lookup_tvar_id(ctx, x)) {
          | Some(id) => Some(id)
          | None =>
-           TyVar.as_written(x)
-           |> Option.bind(~f=Ctx.lookup_var(ctx))
+           Ctx.lookup_var_named(ctx, x)
            |> Option.map(~f=(v: Ctx.var_entry) => v.id)
          },
        ) {
@@ -1335,6 +1349,59 @@ let as_sig = (ctx: Ctx.t, ty: t): option(ClosedSig.t(Sig.t)) =>
   | _ => None
   };
 
+/* [ty] with each path whose root is a signature itself (`{type T =
+   Int}.T`, as substituting a module's type for its name leaves one)
+   replaced by the member it names: a type member's definition, or a
+   sub-module's signature to project further. A path to a member the
+   signature does not define is left as it is. */
+let rec project_sigs = (ty: t): t =>
+  map_term(
+    ~f_typ=
+      (continue, ty) => {
+        let (term, rewrap) = unwrap(ty);
+        switch (term) {
+        | ProdProjection(root, {term: Label(l), _} as label) =>
+          let root = project_sigs(root);
+          let member =
+            switch (term_of(strip_wrappers(root))) {
+            | Sig(s) =>
+              let members = Sig.closed_members(s);
+              switch (Sig.find_value(members, l)) {
+              | Some({term: Sig(_), _} as sub) => Some(sub)
+              | _ => Sig.find_type_def(members, l)
+              };
+            | _ => None
+            };
+          switch (member) {
+          | Some(member) => member
+          | None => ProdProjection(root, label) |> rewrap
+          };
+        | _ => continue(ty)
+        };
+      },
+    ty,
+  );
+
+/* [ty], found where [inner] is in scope, as read where [outer] is, [inner]
+   being [outer] with some values bound: each path rooted at one of those
+   values (`m` in `m.T`) is replaced by the member of its signature, so no
+   type names a value outside its scope. */
+let leave_scope = (~inner: Ctx.t, ~outer: Ctx.t, ty: t): t =>
+  switch (
+    Ctx.added_bindings(inner, outer).entries
+    |> List.filter_map(
+         ~f=
+           fun
+           | Ctx.VarEntry({name, typ, _})
+               when Option.is_some(as_sig(inner, typ)) =>
+             Some((`Var, name, typ))
+           | _ => None,
+       )
+  ) {
+  | [] => ty
+  | sigma => apply_sig_subst(sigma, ty) |> project_sigs
+  };
+
 /* Bind [entry] without changing what the types already in [ctx] mean.
    Those types name aliases and modules that are looked up where the types
    are used, so a binding that shadows one would capture their mentions of
@@ -1360,9 +1427,7 @@ let extend_ctx = (ctx: Ctx.t, entry: Ctx.entry): Ctx.t => {
     };
   let shadowed: list((binder, TyVar.t, option(t))) =
     switch (entry) {
-    | VarEntry({name, _}) =>
-      let name = TyVar.of_written(name);
-      [(`Var, name, root(name))];
+    | VarEntry({name, _}) => [(`Var, name, root(name))]
     | TVarEntry({name, _}) => [
         (`Var, name, root(name)),
         (`TVar, name, bare(name)),
@@ -1433,7 +1498,7 @@ let extend_sig_item = (ctx: Ctx.t, item: Sig.t): Ctx.t =>
       extend_ctx(
         ctx,
         VarEntry({
-          name,
+          name: TyVar.of_written(name),
           id: IdTagged.rep_id(item),
           typ,
           custom_statics: None,

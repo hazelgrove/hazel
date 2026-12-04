@@ -1896,11 +1896,12 @@ and uexp_to_info_map =
         | _ => None
         };
       switch (marks_res, shadowing_var) {
-      | ([FreeConstructor(name)], _)
-      | (_, Some({name, _})) =>
+      | ([FreeConstructor(_)], _)
+      | (_, Some(_)) =>
         /* If not a known constructor, try looking up as a variable.
            This supports capitalized module names like M.x where M is
            parsed as Constructor but is actually a variable binding. */
+        let name = ctr;
         switch (Ctx.lookup_var(ctx, name)) {
         | Some({typ, _}) =>
           let co_ctx = CoCtx.singleton(name, Exp.rep_id(uexp), ana);
@@ -1926,7 +1927,7 @@ and uexp_to_info_map =
             ~co_ctx=CoCtx.empty,
             m,
           );
-        }
+        };
       | _ =>
         let ctor_ty = fixed_typ(ctx, ana, syn_res) |> Typ.normalize(ctx);
         let elab_term = Constructor(ctr, Some(Some(ctor_ty))) |> rewrap;
@@ -2326,7 +2327,8 @@ and uexp_to_info_map =
       let m = FunctionSugar.add_binder_infos(m, ~user_pat=p);
       add(
         ~elab_term=Let(f.p_elab, f.def_elab, body_elab) |> rewrap,
-        ~elab_syn_ty=body.elab_syn_ty,
+        ~elab_syn_ty=
+          Typ.leave_scope(~inner=b.ctx_scope, ~outer=ctx, body.elab_syn_ty),
         ~marks=f.marks,
         ~co_ctx=f.co_ctx,
         ~probe_targets=
@@ -3056,14 +3058,12 @@ and uexp_to_info_map =
           | ModVal(x, e) =>
             let (e, e_elab, m) = go(~ctx, ~ancestors, ~ana=syn, e, m);
             let ctx_rest =
-              Typ.extend_ctx(
+              Typ.bind_var(
                 ctx,
-                VarEntry({
-                  name: x,
-                  id: Mod.rep_id(item),
-                  typ: e.ty,
-                  custom_statics: None,
-                }),
+                ~name=x,
+                ~id=Mod.rep_id(item),
+                ~typ=e.ty,
+                (),
               );
             let (c, m) = go_rest(~ctx=ctx_rest, m);
             let co_ctx =
@@ -3649,20 +3649,15 @@ and upat_to_info_map =
          may be SynSwitch, but SynSwitch is never added to the context;
          Unknown(Internal) is used in this case */
       let ctx_typ = fixed_typ(ctx, ana, Unknown(Internal) |> Typ.temp);
-      let entry =
-        Ctx.VarEntry({
-          name,
-          id: Pat.rep_id(upat),
-          typ: ctx_typ,
-          custom_statics: None,
-        });
+      let ctx_bound =
+        Typ.bind_var(ctx, ~name, ~id=Pat.rep_id(upat), ~typ=ctx_typ, ());
 
       List.exists(~f=l => String.equal(name, l), duplicate_bindings)
         ? {
           add(
             ~elab_syn_ty=unknown,
             ~marks=[Mark.DuplicateVar(name, unknown)],
-            ~ctx=Typ.extend_ctx(ctx, entry),
+            ~ctx=ctx_bound,
             ~constraint_=Coverage.Constraint.Truth,
             m,
           );
@@ -3670,7 +3665,7 @@ and upat_to_info_map =
         : add(
             ~elab_syn_ty=unknown,
             ~marks=[],
-            ~ctx=Typ.extend_ctx(ctx, entry),
+            ~ctx=ctx_bound,
             ~constraint_=Coverage.Constraint.Truth,
             m,
           );

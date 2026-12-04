@@ -539,7 +539,7 @@ let unshadow_tests = {
             Ctx.extend(
               Ctx.empty,
               VarEntry({
-                name: "m",
+                name: TyVar.of_written("m"),
                 id: m,
                 typ: Unknown(Internal) |> Typ.temp,
                 custom_statics: None,
@@ -1364,7 +1364,7 @@ let cyclic_path_tests = {
     Ctx.extend(
       Builtins.ctx_init(None),
       VarEntry({
-        name: "m",
+        name: TyVar.of_written("m"),
         id: Id.invalid,
         typ: self_sig,
         custom_statics: None,
