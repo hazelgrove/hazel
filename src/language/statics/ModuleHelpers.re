@@ -99,6 +99,54 @@ let expected_members =
      );
 };
 
+/* The [expected] members, read where an item of the body is checked in
+   [ctx]: an abstract member's name in them means the body's own definition
+   of it, which part 1 binds under a fresh name when an outer type has its
+   name. */
+let expected_in_body =
+    (ctx: Ctx.t, expected: list(Sig.member)): list(Sig.member) => {
+  let own =
+    List.filter_map(
+      ~f=
+        (m: Sig.member) =>
+          switch (m) {
+          | TypeAbstract(name) => Some(name)
+          | TypeManifest(_)
+          | Val(_) => None
+          },
+      expected,
+    );
+  let read = ty =>
+    List.fold_left(
+      ~f=
+        (ty, name) => {
+          let written = TyVar.of_written(name);
+          switch (Typ.lookup_written(ctx, written)) {
+          | Some(bound) when !TyVar.equal(bound, written) =>
+            Typ.subst(
+              Var(bound) |> Typ.temp,
+              (Var(written): TPat.term) |> TPat.fresh,
+              ty,
+            )
+          | Some(_)
+          | None => ty
+          };
+        },
+      ~init=ty,
+      own,
+    );
+  List.map(
+    ~f=
+      (m: Sig.member) =>
+        switch (m) {
+        | Val(name, ty) => Sig.Val(name, read(ty))
+        | TypeManifest(name, ty) => Sig.TypeManifest(name, read(ty))
+        | TypeAbstract(_) => m
+        },
+    expected,
+  );
+};
+
 /* An expectation on a binder pattern and the names it holds to it. */
 type pat_expectation = {
   ty: Typ.t,
