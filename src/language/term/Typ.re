@@ -36,9 +36,6 @@ let rep_id: t => Id.t = IdTagged.rep_id;
 
 let fresh: term => t = IdTagged.fresh;
 let fresh_atom: Atom.cls => t = cls => fresh(Atom(cls));
-/* fresh assigns a random id, whereas temp assigns Id.invalid, which
-   is a lot faster, and since we so often make types and throw them away
-   shortly after, it makes sense to use it. */
 let temp: term => t =
   term => {
     term,
@@ -56,19 +53,16 @@ let all_ids_temp = {
         annotation: IdTagged.IdTag.temp(),
       }
       |> continue;
-  map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f);
+  ty => map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f, ty);
 };
 
-let (replace_temp, replace_temp_exp) = {
+let replace_temp = {
   let f:
     'a.
     (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
    =
     (continue, exp) => IdTagged.replace_temp(exp) |> continue;
-  (
-    map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f),
-    TermBase.Exp.map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f),
-  );
+  ty => map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f, ty);
 };
 
 let hole = (tms: list(TermBase.Any.t)): TermBase.Typ.term =>
@@ -207,7 +201,6 @@ let add_source = (ids, tys) =>
     }
   );
 
-/* Strip location information from a list of sources */
 let of_source = List.map(~f=(source: source) => source.ty);
 
 /* How type provenance information should be collated when
@@ -228,8 +221,6 @@ let meet_type_provenance =
   | (SynSwitch, SynSwitch) => SynSwitch
   };
 
-/* Parens and Projector are transparent: code that inspects the head or
-   shape of a type without normalizing it must look through them. */
 let rec strip_wrappers = (ty: t): t =>
   switch (term_of(ty)) {
   | Parens(ty)
@@ -350,16 +341,6 @@ let rec count_unknowns = (ty: t): int =>
 
 let contains_unknown = (ty: t): bool => count_unknowns(ty) > 0;
 
-/* Capture-avoiding substitution of `s` for `x` in `ty`.
-
-   When recursing under a type binder `Poly(tp2, body)` or `Rec(tp2, body)`
-   whose name occurs free in `s`, naive substitution would let occurrences of
-   that name introduced by substituting `s` be captured by the binder. To
-   avoid this, we alpha-rename the clashing binder to a renaming of it
-   (`TyVar.fresh`) that is neither `x` nor free in `s` or the body, so the
-   substitution cannot reach it, before recursing. The inner subst used for
-   renaming is itself capture-avoiding, so repeated collisions are handled
-   naturally. */
 let rec subst = (s: t, x: TPat.t, ty: t): t => {
   let avoid_capture = (tp2: TPat.t, body: t): (TPat.t, t) =>
     switch (TPat.tyvar_of_utpat(tp2)) {
@@ -427,12 +408,6 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
   };
 };
 
-/* A recursive type whose body, under any binders, parentheses, projectors
-   and non-labels, is one of its own bound variables: `rec x -> x`,
-   `rec x -> (x)`, `rec x -> rec y -> x`. It has no unrolling and stands for
-   no type. Some(binder) when [ty] is one, with [binder] the binder its body
-   refers to: the innermost of that name, so the inner one in
-   `rec x -> rec x -> x`. */
 let non_contractive = (ty: t): option(TPat.t) => {
   let rec go = (bound: list((TyVar.t, TPat.t)), ty: t): option(TPat.t) =>
     switch (term_of(ty)) {
@@ -471,8 +446,6 @@ let non_contractive = (ty: t): option(TPat.t) => {
 let is_bound = (ctx: Ctx.t, name: TyVar.t): bool =>
   Option.is_some(Ctx.lookup_tvar(ctx, name));
 
-/* ty with each type name ctx does not bind replaced by the unknown type,
-   so a binding added to ctx later cannot capture it. */
 let unbound_to_unknown = (ctx: Ctx.t, ty: t): t =>
   List.fold(free_vars(ty), ~init=ty, ~f=(ty, name) =>
     is_bound(ctx, name)
@@ -484,20 +457,10 @@ let unbound_to_unknown = (ctx: Ctx.t, ty: t): t =>
         )
   );
 
-/* When `name` is bound in ctx, the renaming of it to bind it under
-   instead, the first ctx does not bind (`TyVar.fresh`). No written name
-   refers to a renaming, so it captures nothing in the binder's scope.
-   None when the name binds as written. */
 let unshadow = (ctx: Ctx.t, name: TyVar.t): option(TyVar.t) =>
   is_bound(ctx, name)
     ? Some(TyVar.fresh(~taken=is_bound(ctx), name)) : None;
 
-/* Bind the type variable [tp], a pattern naming [name], over a scope, as
-   [kind]. Every binder statics reads binds through here: when [name] is
-   bound in ctx the binder is renamed (unshadow), so it captures nothing.
-   Returns ctx extended, and the name and pattern it is bound as, which
-   are what the scope's types name it by. Binding that pattern again in the
-   same ctx binds the same name. */
 let bind_tvar =
     (ctx: Ctx.t, ~name: TyVar.t, tp: TPat.t, kind: Ctx.kind)
     : (Ctx.t, TyVar.t, TPat.t) => {
@@ -538,12 +501,6 @@ let lookup_written = (ctx: Ctx.t, x: TyVar.t): option(TyVar.t) => {
   );
 };
 
-/* ty, written where ctx is in scope, with each type variable named as the
-   binding it refers to. A binder inside ty whose name is bound is renamed
-   by `unshadow`, as statics binds it; a signature's type members keep
-   their names, which are its labels. A name ctx does not bind is left as
-   written. The expression of a ProofOf type is resolved when statics
-   checks it. */
 let rec resolve_vars = (ctx: Ctx.t, ty: t): t =>
   map_term(
     ~f_typ=
@@ -641,28 +598,12 @@ let rec var_names = (ty: t): list(TyVar.t) => {
   };
 };
 
-/* How a type variable in a type shown to the user reads. */
 type shown_var = {
-  /* The name the user wrote for it. */
   written: string,
-  /* Set when [written], where the type is shown, would read as another
-     binding: a short form of its binder's id, telling the two apart. */
   tag: option(string),
-  /* Where it is bound: by a binder in the type, whose id is that of the
-     `typfun`, alias or annotation it came from, or in the context. None
-     for a builtin, bound nowhere in the program, and for an unbound name. */
   site: option(Id.t),
 };
 
-/* For types shown together, [tys], where [ctx] is in scope: how each type
-   variable in one of them shows, by the id of each use and each binder. A
-   use shows as its binder does. A name is tagged when its written name
-   would read as another binding: in ctx, as the binding it means there;
-   otherwise, where two bindings in the types share it, as the one written
-   as is. A binder with nothing else of its written name in its scope is
-   not tagged. A signature's type member is taken to scope over the whole
-   signature. A node with the temporary id, Id.invalid, is not one the map
-   can name: replace_temp gives each its own first. */
 let show_vars_in =
     (~ctx: Ctx.t=Ctx.empty, tys: list(t)): (t => Id.Map.t(shown_var)) => {
   let names =
@@ -868,8 +809,6 @@ let extend_alias = (ctx: Ctx.t, name: TyVar.t, id: Id.t, ty: t): Ctx.t =>
     },
   );
 
-/* Unroll a recursive type until its head is not a Rec; None when it is
-   non-contractive. */
 let rec unroll = (ty: t): option(t) =>
   switch (term_of(ty)) {
   | Rec(_) when Option.is_some(non_contractive(ty)) => None
@@ -900,8 +839,6 @@ let rec unroll = (ty: t): option(t) =>
   | Sig(_) => Some(ty)
   };
 
-/* Type Equality: This coincides with alpha equivalence for normalized types.
-   Other types may be equivalent but this will not detect so if they are not normalized. */
 let fast_equal = Equality.semantic.typ;
 let equal = (t1: t, t2: t): bool => Equality.syntactic.typ(t1, t2);
 
@@ -935,17 +872,6 @@ let product_extension = (tys1: list(t), tys2: list(t)): term => {
   Prod(new_tys);
 };
 
-/**
- * Removes duplicate labels from a given list of types inside a tuple.
- *
- * For each label in the list of duplicate labels, keeps only the first occurrence,
- * replacing its type with Unknown(Internal), and removes all subsequent occurrences.
- *
- * @param duplicate_labels - The list of duplicate labels.
- * @param tys - The list of types to remove duplicates from.
- * @return A new list of types where, for each duplicate label, only the first occurrence
- *         is kept (with type Unknown(Internal)), and all subsequent occurrences are removed.
- */
 let remove_duplicate_labels =
     (~duplicate_labels: list(LabeledTuple.label), tys: list(t)): list(t) => {
   let (_, rev_deduplicated) =
@@ -1078,9 +1004,6 @@ let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
   };
 };
 
-/* ~expand restricts which alias names get expanded (default: all). Used
-   by module lowering to expand only module-LOCAL aliases when a member
-   type escapes its scope, keeping global/builtin aliases compact. */
 let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t => {
   let normalize = normalize(~rec_counter=rec_counter + 1, ~expand);
   let (term, rewrap) = unwrap(ty);
@@ -1162,9 +1085,6 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
   };
 };
 
-/* Targeted Sig desugaring: Only converts Sig nodes to Prod (labeled tuples),
-   preserving Parens and everything else. Use this instead of normalize when
-   you need to desugar Sig types without stripping Parens wrappers. */
 let rec desugar_sig = (ctx: Ctx.t, ty: t): t => {
   let (term, rewrap) = unwrap(ty);
   switch (term) {
@@ -1225,9 +1145,6 @@ let rec desugar_sig = (ctx: Ctx.t, ty: t): t => {
    but we're now calling it 'meet' to clarify that Unknown represents the top
    (least precise) element in the precision ordering: specific types dominate Unknown. */
 
-/* [has_fun] with lazy alias resolution: resolves Var heads on demand
-   instead of pre-normalizing the whole type. Rec binders shadow their
-   name, so bound occurrences don't re-expand through the outer context. */
 let has_fun_up_to_aliases = (ctx: Ctx.t, ty: t): bool => {
   let rec go = (~depth, ctx: Ctx.t, ty: t): bool =>
     depth > 256
@@ -1272,18 +1189,6 @@ let has_fun_up_to_aliases = (ctx: Ctx.t, ty: t): bool => {
   go(~depth=0, ctx, ty);
 };
 
-/* Equality up to alias expansion, WITHOUT deep normalization: the decision
-   procedure for `fast_equal(normalize(ctx, a), normalize(ctx, b))` that
-   expands alias heads lazily, only where the comparison actually reaches
-   them (the OCaml/GHC discipline: peel one layer on demand; a compact
-   alias meeting itself or its own expansion never unrolls the body).
-   Heads are resolved with weak_head_normalize; Rec/Poly binders shadow
-   their name via a dummy tvar exactly as normalize does.
-   Two conservative divergences from the normalize-then-compare original,
-   both returning false where it might have said true (callers use the
-   result to decide ascription-wrapping/marks, where a false negative is
-   safe): alpha-differing binders are not renamed, and comparisons deeper
-   than the recursion cap report unequal rather than failing. */
 let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
   let rec go = (~depth, ctx: Ctx.t, a: t, b: t): bool =>
     if (depth > 256) {
@@ -1328,13 +1233,6 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
   go(~depth=0, ctx, a, b);
 };
 
-/* Whether a type alias bound by [tpat] is recursive, given its definition
-   [def]: Recursive(`rec tpat -> def`) when [def] mentions the alias's name,
-   and Plain, with [def] standing as written, otherwise. The `rec` binds
-   [tpat] itself, so the alias and its recursive type share one binder.
-   `type T = T` is Recursive, with the non-contractive `rec T -> T`. Only
-   [def]'s own free variables are read, so a definition reaching the alias
-   through another alias, as in `type y = x in type x = y`, is Plain. */
 [@deriving show({with_path: false})]
 type alias_def =
   | Plain
@@ -1348,12 +1246,6 @@ let recursive_def = (tpat: TPat.t, def: t): alias_def =>
   | None => Plain
   };
 
-/* Structural canonicalization WITHOUT alias expansion: desugars Sig,
-   computes tuple projections/extensions, dedups labels, strips wrapper
-   noise — but leaves every alias compact. This is the right form for
-   types EMBEDDED into elaborations (ascriptions, recorded elab_syn_ty):
-   they only need to be resolvable in ctx, and expanding them is what
-   made large-sum programs quadratically slow downstream. */
 let canonicalize = (ctx: Ctx.t, ty: t): t =>
   normalize(~expand=_ => false, ctx, ty);
 
@@ -1395,8 +1287,6 @@ let shared_binder =
   };
 };
 
-/* [seen] holds the (recursive type, other type) pairs being met through an
-   unrolling on the way here. */
 let rec meet =
         (~seen: list((t, t))=[], ctx: Ctx.t, ty1: t, ty2: t): option(t) => {
   let meet' = meet(~seen, ctx);
@@ -1529,8 +1419,6 @@ let rec meet =
   };
 };
 
-/* REQUIRES NORMALIZED TYPES
-   Remove synswitches from t1 by matching against t2 */
 let rec match_synswitch = (t1: t, t2: t) => {
   let (term1, rewrap1) = unwrap(t1);
   switch (term1, term_of(t2)) {
@@ -1585,11 +1473,6 @@ let meet_all = (~empty: t, ctx: Ctx.t, ts: list(t)): option(t) =>
 let is_consistent = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
   Option.is_some(meet(ctx, ty1, ty2));
 
-/**
-   * Determines if one type (`ty1`) is more precise than another type (`ty2`) within a given context (`ctx`).
-   *
-   * @return - `true` if `ty1` is more precise than `ty2`, otherwise `false`.
-   */
 let is_more_precise = (ctx: Ctx.t, ty1: t, ty2: t): bool => {
   let met = meet(ctx, ty1, ty2);
   switch (met) {
@@ -1748,7 +1631,6 @@ let pretty_print_tvar = (tv: TPat.t): string =>
   | MultiHole(_) => "?"
   };
 
-/* Essentially recreates web/view/Type.re's view_ty but with string output */
 let rec pretty_print = (ty: t): string =>
   switch (term_of(ty)) {
   | Parens(ty)
@@ -1839,12 +1721,6 @@ and paren_pretty_print = typ =>
     pretty_print(typ);
   };
 
-/**
- * Converts a list of types (`tys`) into a product type.
- *
- * @param tys - A list of types to be combined into a product type.
- * @return A product type representing the combination of the input types
- */
 let to_product = (tys: list(t)): t => TempGrammar.Typ.(prod(tys));
 
 /* Every id in a type, including the variant_ann ids on Sum constructors. */
@@ -1905,15 +1781,6 @@ let variant_all_ids = (v: ConstructorMap.variant(t)): list(Id.t) =>
   | BadEntry(t) => all_ids(t)
   };
 
-/* The ids of the nodes of [ty'] that [ty] does not account for -- what has
-   to be marked to show how [ty'] differs. Ids in either type must be
-   distinct, or the result names the wrong nodes.
-
-   [expanded_aliases] names the aliases already expanded on the way here, so
-   a cycle through the context (`type A = (B) in type B = (A)`) stops rather
-   than expanding forever. Only the arms that see the same position again --
-   alias expansion and the nodes that carry no meaning of their own -- thread
-   it; descending into a component starts over. */
 let rec diff =
         (
           ~ctx: option(Ctx.t)=?,
