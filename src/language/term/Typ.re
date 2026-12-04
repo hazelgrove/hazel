@@ -32,7 +32,8 @@ type cls =
   | ProofOf
   | ProdProjection
   | ProdExtension
-  | Sig;
+  | Sig
+  | TypeMember;
 
 include TermBase.Typ;
 
@@ -107,7 +108,8 @@ let cls_of_term: Grammar.typ_term('a) => cls =
   | ProofOf(_) => ProofOf
   | ProdProjection(_) => ProdProjection
   | ProdExtension(_) => ProdExtension
-  | Sig(_) => Sig;
+  | Sig(_) => Sig
+  | TypeMember(_) => TypeMember;
 
 let show_cls: cls => string =
   fun
@@ -137,7 +139,8 @@ let show_cls: cls => string =
   | ProofOf => "Proof type"
   | ProdProjection => "Tuple projection"
   | ProdExtension => "Tuple extension"
-  | Sig => "Signature type";
+  | Sig => "Signature type"
+  | TypeMember => "Type member";
 
 let rec is_arrow = (typ: t) => {
   switch (typ.term) {
@@ -159,48 +162,10 @@ let rec is_arrow = (typ: t) => {
   | Rec(_)
   | ProdProjection(_)
   | ProdExtension(_)
-  | Sig(_) => false
+  | Sig(_)
+  | TypeMember(_) => false
   };
 };
-
-let rec has_fun = (typ: t) =>
-  switch (typ.term) {
-  | Parens(typ)
-  | Projector(_, typ)
-  | TupLabel(_, typ)
-  | ProdProjection(typ, _) => has_fun(typ)
-  | Arrow(_)
-  | Poly(_)
-  | ProofOf(_) => true
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Label(_)
-  | ExplicitNonlabel
-  | Var(_) => false
-  | List(t) => has_fun(t)
-  | Rec(_, t) => has_fun(t)
-  | Sum(sm) =>
-    List.exists(
-      ~f=
-        fun
-        | ConstructorMap.Variant(_, _, Some(t)) => has_fun(t)
-        | _ => false,
-      sm,
-    )
-  | Prod(tys) => List.exists(~f=has_fun, tys)
-  | ProdExtension(t1, t2) => has_fun(t1) || has_fun(t2)
-  | Sig(s) =>
-    List.exists(
-      ~f=
-        (m: Sig.member) =>
-          switch (m) {
-          | Val(_, ty) => has_fun(ty)
-          | TypeManifest(_) => false
-          },
-      Sig.closed_members(s),
-    )
-  };
 
 let is_void = (typ: t) =>
   switch (typ.term) {
@@ -268,7 +233,8 @@ let rec strip_wrappers = (ty: t): t =>
   | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
-  | Sig(_) => ty
+  | Sig(_)
+  | TypeMember(_) => ty
   };
 
 let rec match_tup_optional_label = (ty: t) =>
@@ -296,7 +262,8 @@ let rec match_tup_optional_label = (ty: t) =>
   | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
-  | Sig(_) => None
+  | Sig(_)
+  | TypeMember(_) => None
   };
 let match_tup_label = ty => {
   switch (match_tup_optional_label(ty)) {
@@ -306,18 +273,20 @@ let match_tup_label = ty => {
 };
 
 /* What a substituted name is bound as: a type variable, replaced wherever it
-   occurs, or a module, replaced only where it roots a path (`m.T`). [`Type]
-   is a name replaced only where it is a type, not where it roots a path. */
+   occurs; a module, replaced only where it roots a path (`m.T`); a
+   signature's type member, replaced at its `TypeMember` leaves. [`Type] is
+   a name replaced only where it is a type, not where it roots a path. */
 type binder = [
   | `TVar
   | `Var
   | `Type
+  | `TypeMember
 ];
 
 /* The free variables of [ty] that substituting for a [binder] would
    replace: every one for a type variable, only path roots for a module,
-   only types for [`Type].
-   A closed signature's members bind nothing: see [close]. A path root is
+   only types for [`Type], only `TypeMember` leaves for a type member. A
+   closed signature's members bind nothing: see [close]. A path root is
    bound by a value member, which is named as written. */
 let rec free_vars =
         (~binder: binder=`TVar, ~bound=[], ~bound_roots=[], ty: t)
@@ -333,13 +302,21 @@ let rec free_vars =
   | DrvQuoteTy(_)
   | Label(_)
   | ExplicitNonlabel => []
+  | TypeMember(name) =>
+    switch (binder) {
+    | `TypeMember => [TyVar.of_written(name)]
+    | `TVar
+    | `Type
+    | `Var => []
+    }
   | Var(v) =>
     switch (binder) {
     | `TVar
     | `Type when !List.mem(bound, v, ~equal=TyVar.equal) => [v]
     | `TVar
     | `Type
-    | `Var => []
+    | `Var
+    | `TypeMember => []
     }
   | Parens(ty)
   | Projector(_, ty) => go(ty)
@@ -350,7 +327,7 @@ let rec free_vars =
   | Prod(tys) => List.concat_map(~f=go, tys)
   | ProdProjection(t1, _) =>
     switch (binder, term_of(t1)) {
-    | (`Type, Var(_)) => []
+    | (`Type | `TypeMember, Var(_)) => []
     | (`TVar | `Var, Var(v)) =>
       List.mem(bound, v, ~equal=TyVar.equal) || root_bound(v) ? [] : [v]
     | (_, _) => go(t1)
@@ -419,7 +396,8 @@ let rec count_unknowns = (ty: t): int =>
   | Unknown(_) => 1
   | Atom(_)
   | DrvQuoteTy(_)
-  | Var(_) => 0
+  | Var(_)
+  | TypeMember(_) => 0
   | Arrow(t1, t2) => count_unknowns(t1) + count_unknowns(t2)
   | Prod(tys) =>
     List.fold_left(~f=(acc, ty) => acc + count_unknowns(ty), ~init=0, tys)
@@ -475,8 +453,11 @@ let contains_unknown = (ty: t): bool => count_unknowns(ty) > 0;
    renaming is itself capture-avoiding, so repeated collisions are handled
    naturally.
 
-   A signature's members bind nothing (see [close]), so its items are
-   substituted into independently. */
+   A closed signature's items name each other only by `TypeMember` leaves
+   (see [close]), which only a `TypeMember` substitution touches, and that
+   stops at a nested signature's item declaring the name: the leaves after
+   it are that item's. Otherwise the items are substituted into
+   independently. */
 let rec subst = (~binder: binder=`TVar, s: t, x: TPat.t, ty: t): t =>
   switch (TPat.tyvar_of_utpat(x)) {
   | None => ty
@@ -500,6 +481,14 @@ let rec subst = (~binder: binder=`TVar, s: t, x: TPat.t, ty: t): t =>
       | Unknown(_)
       | ProofOf(_)
       | DrvQuoteTy(_) => ty
+      | TypeMember(y) =>
+        switch (binder) {
+        | `TypeMember when TyVar.equal(str, TyVar.of_written(y)) => s
+        | `TypeMember
+        | `TVar
+        | `Type
+        | `Var => ty
+        }
       | Arrow(ty1, ty2) => Arrow(go(ty1), go(ty2)) |> rewrap
       | Prod(tys) => Prod(List.map(~f=go, tys)) |> rewrap
       | TupLabel(label, ty) => TupLabel(label, go(ty)) |> rewrap
@@ -525,7 +514,8 @@ let rec subst = (~binder: binder=`TVar, s: t, x: TPat.t, ty: t): t =>
         | `Type when TyVar.equal(str, y) => s
         | `TVar
         | `Type
-        | `Var => ty
+        | `Var
+        | `TypeMember => ty
         }
       | Parens(ty) => Parens(go(ty)) |> rewrap
       | Projector(data, ty) => Projector(data, go(ty)) |> rewrap
@@ -538,13 +528,146 @@ let rec subst = (~binder: binder=`TVar, s: t, x: TPat.t, ty: t): t =>
           };
         ProdProjection(t1, go(t2)) |> rewrap;
       | ProdExtension(t1, t2) => ProdExtension(go(t1), go(t2)) |> rewrap
-      /* Closed members are independent, so a substitution reaches each. */
       | Sig(s) =>
-        Sig(Closed(ClosedSig.map(Sig.map_typ(go), Sig.closed(s))))
-        |> rewrap
+        let rec go_items = (items: list(Sig.t)): list(Sig.t) =>
+          switch (items) {
+          | [] => []
+          | [item, ...rest] =>
+            let declares =
+              switch (binder) {
+              | `TypeMember =>
+                switch (item.term) {
+                | SigType({term: Var(y), _}, _) => TyVar.equal(str, y)
+                | SigType(_)
+                | SigLet(_)
+                | SigModule(_)
+                | Invalid(_)
+                | EmptyHole
+                | MultiHole(_) => false
+                }
+              | `TVar
+              | `Type
+              | `Var => false
+              };
+            declares
+              ? [item, ...rest]
+              : [Sig.map_typ(go, item), ...go_items(rest)];
+          };
+        Sig(
+          Closed(
+            ClosedSig.of_items(go_items(ClosedSig.items(Sig.closed(s)))),
+          ),
+        )
+        |> rewrap;
       };
     };
     go(ty);
+  };
+
+/* A closed signature's item refers to an earlier type member of the
+   signature only by a `TypeMember` leaf; everything else in it is written in
+   terms of the context outside the signature. [resolve_type_members(sub)]
+   substitutes for the leaves [sub] names. */
+let resolve_type_members = (sub: list((string, t)), ty: t): t =>
+  List.fold_left(
+    ~f=
+      (ty, (name, def)) =>
+        subst(
+          ~binder=`TypeMember,
+          def,
+          Var(TyVar.of_written(name)) |> TPat.fresh,
+          ty,
+        ),
+    ~init=ty,
+    sub,
+  );
+
+/* A closed signature's items with their own `TypeMember` leaves resolved:
+   to each member's definition, so the items are independent of one another,
+   or, given the module path [self] the signature is read through, to the
+   member of that path (`self.T`). */
+let resolved_items =
+    (~self: option(t)=?, s: Grammar.signature(IdTagged.IdTag.t))
+    : list(Sig.t) => {
+  let (_, rev) =
+    List.fold_left(
+      ~f=
+        ((sub, acc), item: Sig.t) => {
+          let item = Sig.map_typ(resolve_type_members(sub), item);
+          let sub =
+            switch (item.term) {
+            | SigType({term: Var(name), _}, def) =>
+              /* members bind as written: their names are their labels */
+              let name = TyVar.written(name);
+              let member =
+                switch (self) {
+                | Some(path) =>
+                  ProdProjection(path, Label(name) |> temp) |> temp
+                | None => def
+                };
+              [
+                (name, member),
+                ...List.Assoc.remove(sub, name, ~equal=String.equal),
+              ];
+            | SigType(_)
+            | SigLet(_)
+            | SigModule(_)
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_) => sub
+            };
+          (sub, [item, ...acc]);
+        },
+      ~init=([], []),
+      ClosedSig.items(Sig.closed(s)),
+    );
+  List.rev(rev);
+};
+
+/* The members of a closed signature, each typed independently of the others
+   (or through [self], see `resolved_items`). Every reading of a member's
+   type goes through here. */
+let sig_members = (~self: option(t)=?, s): list(Sig.member) =>
+  Sig.members(resolved_items(~self?, s));
+
+let rec has_fun = (typ: t) =>
+  switch (typ.term) {
+  | Parens(typ)
+  | Projector(_, typ)
+  | TupLabel(_, typ)
+  | ProdProjection(typ, _) => has_fun(typ)
+  | Arrow(_)
+  | Poly(_)
+  | ProofOf(_) => true
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | Var(_)
+  | TypeMember(_) => false
+  | List(t) => has_fun(t)
+  | Rec(_, t) => has_fun(t)
+  | Sum(sm) =>
+    List.exists(
+      ~f=
+        fun
+        | ConstructorMap.Variant(_, _, Some(t)) => has_fun(t)
+        | _ => false,
+      sm,
+    )
+  | Prod(tys) => List.exists(~f=has_fun, tys)
+  | ProdExtension(t1, t2) => has_fun(t1) || has_fun(t2)
+  | Sig(s) =>
+    List.exists(
+      ~f=
+        (m: Sig.member) =>
+          switch (m) {
+          | Val(_, ty) => has_fun(ty)
+          | TypeManifest(_) => false
+          },
+      sig_members(s),
+    )
   };
 
 /* A recursive type whose body, under any binders, parentheses, projectors
@@ -580,7 +703,8 @@ let non_contractive = (ty: t): option(TPat.t) => {
     | ProofOf(_)
     | ProdProjection(_)
     | ProdExtension(_)
-    | Sig(_) => None
+    | Sig(_)
+    | TypeMember(_) => None
     };
   go([], ty);
 };
@@ -697,6 +821,22 @@ let lookup_written = (ctx: Ctx.t, x: TyVar.t): option(TyVar.t) => {
       | _ => None,
   );
 };
+
+/* [ty], read where ctx is in scope, with each type member [labels] names,
+   declared earlier in a signature or module and bound in ctx, read as its
+   `TypeMember` leaf. */
+let to_type_members = (ctx: Ctx.t, labels: list(string), ty: t): t =>
+  List.fold_left(
+    ~f=
+      (ty, label) =>
+        switch (lookup_written(ctx, TyVar.of_written(label))) {
+        | Some(bound) =>
+          subst(TypeMember(label) |> temp, Var(bound) |> TPat.fresh, ty)
+        | None => ty
+        },
+    ~init=ty,
+    labels,
+  );
 
 /* The binding that `x`, written where ctx is in scope as the root of a
    path (`x` in `x.T`), refers to: the newest type or value of its name,
@@ -838,6 +978,7 @@ let item_types = (item: Sig.t): list(t) =>
 let rec var_ids = (ty: t): list((TyVar.t, Id.t)) =>
   switch (term_of(ty)) {
   | Var(x) => [(x, rep_id(ty))]
+  | TypeMember(x) => [(TyVar.of_written(x), rep_id(ty))]
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -895,6 +1036,7 @@ let rec binder_scopes = (ty: t): list(binder_scope) => {
   | Atom(_)
   | DrvQuoteTy(_)
   | Var(_)
+  | TypeMember(_)
   | ExplicitNonlabel
   | Label(_)
   | ProofOf(_) => []
@@ -1099,22 +1241,9 @@ let rec unroll = (ty: t): option(t) =>
   | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
-  | Sig(_) => Some(ty)
+  | Sig(_)
+  | TypeMember(_) => Some(ty)
   };
-
-/* Substitute each [(binder, name, def)] for [name] where it is free in
-   [ty], latest binder first. */
-let apply_sig_subst = (sigma: list((binder, TyVar.t, t)), ty: t): t => {
-  let fv = free_vars(ty);
-  List.fold_left(
-    ~f=
-      (ty, (binder, name, def)) =>
-        List.exists(~f=TyVar.equal(name), fv)
-          ? subst(~binder, def, Var(name) |> TPat.fresh, ty) : ty,
-    ~init=ty,
-    sigma,
-  );
-};
 
 /* Whether two signatures' members have the same value names and the same
    type names, in any order. */
@@ -1236,7 +1365,7 @@ let rec weak_head_normalize = (~rec_counter, ctx: Ctx.t, ty: t): t =>
       switch (label.term, path_head(~rec_counter=rec_counter + 1, ctx, t)) {
       | (Label(l), Some({term: Sig(s), _})) =>
         /* `M.T`: type member of a module path or of a signature alias. */
-        switch (Sig.find_type_def(Sig.closed_members(s), l)) {
+        switch (Sig.find_type_def(sig_members(s), l)) {
         | Some(ty') =>
           weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty')
         | None => default
@@ -1300,7 +1429,7 @@ and path_head = (~rec_counter, ctx: Ctx.t, t: t): option(t) =>
     | ProdProjection(p, {term: Label(l), _}) =>
       switch (path_head(~rec_counter=rec_counter + 1, ctx, p)) {
       | Some({term: Sig(s), _}) =>
-        let members = Sig.closed_members(s);
+        let members = sig_members(s);
         switch (Option.bind(Sig.find_value(members, l), ~f=module_type)) {
         | Some(ty) => Some(ty)
         | None =>
@@ -1345,12 +1474,12 @@ let head_type = (ctx: Ctx.t, ty: t): t =>
     Unknown(Internal) |> rewrap;
   };
 
-/* The signature items a module path denotes, if any. A type alias whose
-   expansion is a signature also counts, so `S.T` resolves on
-   `type S = { type T = Int }`. */
+/* The signature items a module path denotes, if any, each independent of
+   the others (see `resolved_items`). A type alias whose expansion is a
+   signature also counts, so `S.T` resolves on `type S = { type T = Int }`. */
 let path_sig = (ctx: Ctx.t, t: t): option(ClosedSig.t(Sig.t)) =>
   switch (path_head(~rec_counter=0, ctx, t)) {
-  | Some({term: Sig(s), _}) => Some(Sig.closed(s))
+  | Some({term: Sig(s), _}) => Some(ClosedSig.of_items(resolved_items(s)))
   | _ => None
   | exception Out_of_fuel => None
   };
@@ -1365,64 +1494,99 @@ let path_prod = (ctx: Ctx.t, t: t): option(list(t)) =>
   | exception Out_of_fuel => None
   };
 
-let as_sig = (ctx: Ctx.t, ty: t): option(ClosedSig.t(Sig.t)) =>
+/* The signature [ty] is, if it is one, its items as they are. */
+let head_sig =
+    (ctx: Ctx.t, ty: t): option(Grammar.signature(IdTagged.IdTag.t)) =>
   switch (term_of(head_type(ctx, ty))) {
-  | Sig(s) => Some(Sig.closed(s))
-  | _ => None
+  | Sig(s) => Some(s)
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | Var(_)
+  | ProofOf(_)
+  | Parens(_)
+  | Projector(_)
+  | List(_)
+  | Arrow(_)
+  | Prod(_)
+  | TupLabel(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sum(_)
+  | Rec(_)
+  | Poly(_)
+  | TypeMember(_) => None
   };
 
-/* [ty] with each path whose root is a signature itself (`{type T =
-   Int}.T`, as substituting a module's type for its name leaves one)
-   replaced by the member it names: a type member's definition, or a
-   sub-module's signature to project further. A path to a member the
-   signature does not define is left as it is. */
-let rec project_sigs = (ty: t): t =>
-  map_term(
-    ~f_typ=
-      (continue, ty) => {
-        let (term, rewrap) = unwrap(ty);
-        switch (term) {
-        | ProdProjection(root, {term: Label(l), _} as label) =>
-          let root = project_sigs(root);
-          let member =
-            switch (term_of(strip_wrappers(root))) {
-            | Sig(s) =>
-              let members = Sig.closed_members(s);
-              switch (Sig.find_value(members, l)) {
-              | Some({term: Sig(_), _} as sub) => Some(sub)
-              | _ => Sig.find_type_def(members, l)
-              };
-            | _ => None
-            };
-          switch (member) {
-          | Some(member) => member
-          | None => ProdProjection(root, label) |> rewrap
-          };
-        | _ => continue(ty)
-        };
-      },
-    ty,
-  );
+/* The items of [ty]'s signature, if it is one, each independent. */
+let as_sig = (ctx: Ctx.t, ty: t): option(ClosedSig.t(Sig.t)) =>
+  head_sig(ctx, ty)
+  |> Option.map(~f=s => ClosedSig.of_items(resolved_items(s)));
+
+/* The variable a type path (`m.T`, `m.P.T`) is rooted at. */
+let rec path_root = (ty: t): option(TyVar.t) =>
+  switch (term_of(ty)) {
+  | Var(root) => Some(root)
+  | Parens(ty)
+  | Projector(_, ty)
+  | ProdProjection(ty, _) => path_root(ty)
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | ProofOf(_)
+  | List(_)
+  | Arrow(_)
+  | Prod(_)
+  | TupLabel(_)
+  | ProdExtension(_)
+  | Sum(_)
+  | Rec(_)
+  | Poly(_)
+  | Sig(_)
+  | TypeMember(_) => None
+  };
 
 /* [ty], found where [inner] is in scope, as read where [outer] is, [inner]
-   being [outer] with some values bound: each path rooted at one of those
-   values (`m` in `m.T`) is replaced by the member of its signature, so no
-   type names a value outside its scope. */
-let leave_scope = (~inner: Ctx.t, ~outer: Ctx.t, ty: t): t =>
-  switch (
+   being [outer] with some values bound: each type path rooted at one of
+   those values (`m` in `m.T`) is replaced by what it denotes in [inner], or
+   by `?` where it denotes nothing there, so no type names a value outside
+   its scope. */
+let leave_scope = (~inner: Ctx.t, ~outer: Ctx.t, ty: t): t => {
+  let escaping =
     Ctx.added_bindings(inner, outer).entries
     |> List.filter_map(
          ~f=
            fun
-           | Ctx.VarEntry({name, typ, _})
-               when Option.is_some(as_sig(inner, typ)) =>
-             Some((`Var, name, typ))
+           | Ctx.VarEntry({name, _}) => Some(name)
            | _ => None,
-       )
-  ) {
+       );
+  let escapes = root => List.mem(escaping, root, ~equal=TyVar.equal);
+  let rec go = ty =>
+    map_term(
+      ~f_typ=
+        (continue, ty) =>
+          switch (term_of(ty), path_root(ty)) {
+          | (ProdProjection(_), Some(root)) when escapes(root) =>
+            let denoted = weak_head_normalize(inner, ty);
+            switch (term_of(denoted), path_root(denoted)) {
+            | (ProdProjection(_), Some(root')) when TyVar.equal(root, root') =>
+              let (_, rewrap) = unwrap(ty);
+              Unknown(Internal) |> rewrap;
+            | _ => go(denoted)
+            };
+          | _ => continue(ty)
+          },
+      ty,
+    );
+  switch (escaping) {
   | [] => ty
-  | sigma => apply_sig_subst(sigma, ty) |> project_sigs
+  | [_, ..._] => go(ty)
   };
+};
 
 /* A signature member bound under a renaming of its written name, and
    which of the later items' mentions of it are still to be renamed: a type
@@ -1724,7 +1888,8 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
   | Atom(_)
   | DrvQuoteTy(_)
   | ExplicitNonlabel
-  | Label(_) => ty
+  | Label(_)
+  | TypeMember(_) => ty
   | Parens(t)
   | Projector(_, t) => normalize(ctx, t)
   | List(t) => List(normalize(ctx, t)) |> rewrap
@@ -1758,7 +1923,8 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
   | ProofOf(_) => ty // Todo: should we normalize this?
   | Sig(s) =>
     /* An item that declares no member is dropped from the normal form,
-       except a hole, which could declare any. */
+       except a hole, which could declare any. A `TypeMember` leaf stays: it
+       names a sibling, so the normal form shows `let x : T` as written. */
     Sig(
       Closed(
         Sig.closed(s)
@@ -1816,7 +1982,8 @@ let fun_in = (ctx: Ctx.t, ty: t): option(fun_in) => {
         | Atom(_)
         | DrvQuoteTy(_)
         | Label(_)
-        | ExplicitNonlabel => None
+        | ExplicitNonlabel
+        | TypeMember(_) => None
         | Sig(s) =>
           List.find_map(
             ~f=
@@ -1825,7 +1992,7 @@ let fun_in = (ctx: Ctx.t, ty: t): option(fun_in) => {
                 | Val(x, t) => go(~members=members @ [x], ctx, t)
                 | TypeManifest(_) => None
                 },
-            Sig.closed_members(s),
+            sig_members(s),
           )
         | List(t) => go(~members, ctx, t)
         | Rec(tp, t) =>
@@ -1878,8 +2045,8 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
       | (_, Sig(Open(_))) => raise(Sig.OpenSignature)
       | (Sig(sx), Sig(sy)) =>
         /* Order-insensitive, as in [meet]. */
-        let mx = Sig.closed_members(sx);
-        let my = Sig.closed_members(sy);
+        let mx = sig_members(sx);
+        let my = sig_members(sy);
         same_member_names(mx, my)
         && List.for_all(
              ~f=
@@ -1978,15 +2145,17 @@ let closed_of_scopes = (scopes: list(sig_item_scope)): ClosedSig.t(Sig.t) =>
   |> ClosedSig.of_items;
 
 /* [ty] with every signature in it closed: each member's type written in
-   terms of the context outside its signature alone, so the members are
-   independent and the signature is a record. Signature items are written
-   sequentially: a later item may mention an earlier type member by name or
-   root a path at an earlier module member, and a type member's name is in
-   scope in its own definition. Closing substitutes the earlier members in,
-   makes a self-mentioning type member recursive, and expands an outer alias
-   named like one of the signature's type members, so no member type
-   mentions a name a sibling binds. Every signature type statics works with
-   is closed, here, when it is read from the syntax. */
+   terms of the context outside its signature, except for an earlier type
+   member, which it names by a `TypeMember` leaf. Signature items are
+   written sequentially: a later item may mention an earlier type member by
+   name or root a path at an earlier module member, and a type member's
+   name is in scope in its own definition. Closing turns a mention of an
+   earlier type member into its leaf, resolves paths rooted at earlier
+   module members, makes a self-mentioning type member recursive, and
+   expands an outer alias named like a later type member, so no `Var` in a
+   member type means a sibling and no substitution can capture one. Every
+   signature type statics works with is closed, here, when it is read from
+   the syntax. */
 let rec close = (ctx: Ctx.t, ty: t): t => {
   let (term, rewrap) = unwrap(ty);
   switch (term) {
@@ -1996,6 +2165,7 @@ let rec close = (ctx: Ctx.t, ty: t): t => {
   | Label(_)
   | ExplicitNonlabel
   | Var(_)
+  | TypeMember(_)
   | ProofOf(_) => ty
   | Parens(t) => Parens(close(ctx, t)) |> rewrap
   | Projector(d, t) => Projector(d, close(ctx, t)) |> rewrap
@@ -2036,14 +2206,14 @@ and alias_def = (ctx: Ctx.t, written: TPat.t, def: t): t => {
 }
 and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => {
   let type_members = Sig.type_names(Sig.members(items));
-  /* Expanded wherever an item mentions it: a type member, as written or
-     as [renamed] binds it, and an outer alias named like one. */
-  let close_item = (~renamed, ctx, item: Sig.t) => {
-    let is_type_member = n =>
-      List.mem(renamed, n, ~equal=TyVar.equal)
-      || Option.exists(TyVar.as_written(n), ~f=x =>
-           List.exists(~f=String.equal(x), type_members)
-         );
+  /* members bind as written: their names are their labels */
+  let is_type_member = n =>
+    Option.exists(TyVar.as_written(n), ~f=x =>
+      List.exists(~f=String.equal(x), type_members)
+    );
+  /* [earlier]: the type members declared before the item, each of which it
+     names by its leaf. */
+  let close_item = (ctx, ~earlier, item: Sig.t) => {
     let closed =
       switch (item.term) {
       | SigType(tp, _) => alias_def(ctx, tp)
@@ -2054,33 +2224,50 @@ and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => 
       | MultiHole(_) => close(ctx)
       };
     Sig.map_typ(
-      ty => normalize(~expand=is_type_member, ctx, closed(ty)),
+      ty =>
+        normalize(
+          ~expand=is_type_member,
+          ctx,
+          to_type_members(ctx, earlier, closed(ty)),
+        ),
       item,
     );
   };
   /* The first item declaring a name and kind is the member. A later one,
      and a `let` that names no member, are marked where they are written
      (Statics) and are left out here. A member renamed as it binds has its
-     later mentions renamed to match, in [written] as Statics reads it. */
-  let rec go = (ctx, seen, renamed, items) =>
+     later mentions renamed to match, in [written] as Statics reads it. The
+     context is extended with each member read independently ([sub]
+     resolves the earlier leaves), so no context entry holds a leaf. */
+  let rec go = (ctx, seen, sub, items) =>
     switch (items) {
     | [] => []
     | [written, ...rest] =>
-      let closed = close_item(~renamed, ctx, written);
-      let (closed, seen, (ctx_after, renaming)) =
+      let closed = close_item(ctx, ~earlier=List.map(~f=fst, sub), written);
+      let independent = Sig.map_typ(resolve_type_members(sub), closed);
+      let (closed, seen, sub, (ctx_after, renaming)) =
         switch (Sig.read_item(closed)) {
         | Member(m) when List.exists(~f=Sig.same_kind(m), seen) => (
             Duplicate(m),
             seen,
+            sub,
             (ctx, None),
           )
-        | Member(m) => (
+        | Member(m) =>
+          let sub =
+            switch (Sig.member_of_item(independent)) {
+            | Some(TypeManifest(name, def)) => [(name, def), ...sub]
+            | Some(Val(_))
+            | None => sub
+            };
+          (
             Item(closed),
             [m, ...seen],
-            bind_sig_item(ctx, closed),
-          )
-        | Incomplete => (Item(closed), seen, (ctx, None))
-        | NotAName => (NotAName, seen, (ctx, None))
+            sub,
+            bind_sig_item(ctx, independent),
+          );
+        | Incomplete => (Item(closed), seen, sub, (ctx, None))
+        | NotAName => (NotAName, seen, sub, (ctx, None))
         };
       /* A type member's name is in scope in its own definition; a value
          or module member's is not. */
@@ -2102,13 +2289,10 @@ and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => 
         | EmptyHole
         | MultiHole(_) => (ctx, written)
         };
-      let (rest, renamed) =
+      let rest =
         switch (renaming) {
-        | Some(r) => (
-            rename_member_in_items(~top=true, r, rest),
-            r.vars ? [r.to_, ...renamed] : renamed,
-          )
-        | None => (rest, renamed)
+        | Some(r) => rename_member_in_items(~top=true, r, rest)
+        | None => rest
         };
       [
         {
@@ -2116,11 +2300,60 @@ and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => 
           closed,
           ctx: read_in,
         },
-        ...go(ctx_after, seen, renamed, rest),
+        ...go(ctx_after, seen, sub, rest),
       ];
     };
   go(ctx, [], [], items);
 };
+
+/* A type path or extension reduced to its weak head, if that makes
+   progress: none when [ty] is neither or does not reduce. */
+let reduced_path = (ctx: Ctx.t, ty: t): option(t) =>
+  switch (term_of(ty)) {
+  | ProdProjection(_)
+  | ProdExtension(_) =>
+    let reduced = weak_head_normalize(ctx, ty);
+    switch (term_of(reduced)) {
+    | ProdProjection(_)
+    | ProdExtension(_) => None
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | Var(_)
+    | ProofOf(_)
+    | Parens(_)
+    | Projector(_)
+    | List(_)
+    | Arrow(_)
+    | Prod(_)
+    | TupLabel(_)
+    | Sum(_)
+    | Rec(_)
+    | Poly(_)
+    | Sig(_)
+    | TypeMember(_) => Some(reduced)
+    };
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | Var(_)
+  | ProofOf(_)
+  | Parens(_)
+  | Projector(_)
+  | List(_)
+  | Arrow(_)
+  | Prod(_)
+  | TupLabel(_)
+  | Sum(_)
+  | Rec(_)
+  | Poly(_)
+  | Sig(_)
+  | TypeMember(_) => None
+  };
 
 /* One binder to compare the bodies of two binding forms under, [body1]
    bound by [tp1] and [body2] by [tp2], with each body renamed to it. Its
@@ -2208,14 +2441,27 @@ let rec meet =
       | (None, None) => None
       };
     }
+  /* An abstract type variable has no alias to expand; a path on the other
+     side may still denote it (`m.T` with `type T = a`), so the path is
+     reduced and met again, once it makes progress. */
   | (Var(name), _) =>
-    let* ty_name = Ctx.lookup_alias(ctx, name);
-    let+ ty_meet = meet'(ty_name, ty2);
-    equal(ty_name, ty_meet) ? ty1 : ty_meet;
+    switch (Ctx.lookup_alias(ctx, name)) {
+    | Some(ty_name) =>
+      let+ ty_meet = meet'(ty_name, ty2);
+      equal(ty_name, ty_meet) ? ty1 : ty_meet;
+    | None =>
+      let* ty2 = reduced_path(ctx, ty2);
+      meet'(ty1, ty2);
+    }
   | (_, Var(name)) =>
-    let* ty_name = Ctx.lookup_alias(ctx, name);
-    let+ ty_meet = meet'(ty_name, ty1);
-    equal(ty_name, ty_meet) ? ty2 : ty_meet;
+    switch (Ctx.lookup_alias(ctx, name)) {
+    | Some(ty_name) =>
+      let+ ty_meet = meet'(ty_name, ty1);
+      equal(ty_name, ty_meet) ? ty2 : ty_meet;
+    | None =>
+      let* ty1 = reduced_path(ctx, ty1);
+      meet'(ty1, ty2);
+    }
   /* Note: Ordering of Unknown, Var, and Rec above is load-bearing! */
   | (ProdProjection(_), _) => meet'(weak_head_normalize(ctx, ty1), ty2)
   | (_, ProdProjection(_)) => meet'(ty1, weak_head_normalize(ctx, ty2))
@@ -2289,6 +2535,10 @@ let rec meet =
   | (ProofOf(e1), ProofOf(e2)) =>
     Equality.semantic.exp(e1, e2) ? Some(ty1) : None
   | (ProofOf(_), _) => None
+  /* Signatures are met through their independent members, so a leaf only
+     meets itself. */
+  | (TypeMember(x), TypeMember(y)) => String.equal(x, y) ? Some(ty1) : None
+  | (TypeMember(_), _) => None
   // We would prefer for this to be a sort difference and never appear in a meet.
   // These get marked in statics but that does not remove them from the utyp's propagated on parents.
   | (ExplicitNonlabel, _) => None
@@ -2300,11 +2550,17 @@ let rec meet =
        operand's items, so each keeps its form, and its type as written
        where the meet refines nothing; then the right's members the left
        lacks; then a hole, if both sides keep one. */
-    let xs = ClosedSig.items(xs);
-    let ys = ClosedSig.items(ys);
+    /* Member types are compared independent; a left item kept as written
+       keeps its leaves, which name members the result has. */
+    let x_written = ClosedSig.items(xs);
+    let xs = resolved_items(Closed(xs));
+    let ys = resolved_items(Closed(ys));
     let x_items =
-      xs |> List.filter(~f=item => Option.is_some(Sig.member_of_item(item)));
-    let mx = Sig.members(x_items);
+      List.zip_exn(x_written, xs)
+      |> List.filter(~f=((_, item)) =>
+           Option.is_some(Sig.member_of_item(item))
+         );
+    let mx = Sig.members(List.map(~f=snd, x_items));
     let my = Sig.members(ys);
     let hole_x = Sig.has_hole_item(xs);
     let hole_y = Sig.has_hole_item(ys);
@@ -2322,7 +2578,7 @@ let rec meet =
     } else {
       /* Rebuilt from the left operand's items so each keeps its form, and
          its type as written where the meet refines nothing. */
-      let meet_item = (item: Sig.t) =>
+      let meet_item = ((written, item): (Sig.t, Sig.t)) =>
         switch (Sig.member_of_item(item)) {
         | Some(m) =>
           let (t1, t2) =
@@ -2331,12 +2587,12 @@ let rec meet =
             | TypeManifest(n, t1) => (t1, Sig.find_type_def(my, n))
             };
           switch (t2) {
-          | None => Some(item)
+          | None => Some(written)
           | Some(t2) =>
             let+ t = meet'(t1, t2);
-            equal(t, t1) ? item : Sig.map_typ(_ => t, item);
+            equal(t, t1) ? written : Sig.map_typ(_ => t, item);
           };
-        | None => Some(item)
+        | None => Some(written)
         };
       let+ items = OptUtil.traverse(meet_item, x_items);
       let extra =
@@ -2400,6 +2656,7 @@ let rec match_synswitch = (t1: t, t2: t) => {
   // HACK[Matt]: The only possible poly is `Poly Syn -> Syn`
   | (Poly(_), Poly(_)) => t2
   | (Poly(_), _) => t1
+  | (TypeMember(_), _)
   | (Sig(_), _) => t1
   };
 };
@@ -2457,7 +2714,8 @@ let rec get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
       | ProofOf(_)
       | ProdProjection(_)
       | ProdExtension(_)
-      | Sig(_) => None
+      | Sig(_)
+      | TypeMember(_) => None
       }
     }
   | _ => None
@@ -2485,6 +2743,7 @@ let rec is_syn = (ty: t): bool =>
   | ProdProjection(_)
   | ProdExtension(_)
   | ExplicitNonlabel
+  | TypeMember(_)
   | Sig(_) => false
   };
 
@@ -2508,6 +2767,7 @@ let rec is_ana_atom = (ty: t) =>
   | ProdProjection(_)
   | ProdExtension(_)
   | Sum(_)
+  | TypeMember(_)
   | Sig(_) => None
   };
 
@@ -2532,6 +2792,7 @@ let rec is_syn_plus = (ty: t): bool =>
   | Sum(_)
   | ProdProjection(_)
   | ProdExtension(_)
+  | TypeMember(_)
   | Sig(_) => false
   };
 
@@ -2557,7 +2818,8 @@ let rec needs_parens = (ty: t): bool =>
   | DrvQuoteTy(_)
   | List(_) /* is already wrapped in [] */
   | ProofOf(_)
-  | Var(_) => false
+  | Var(_)
+  | TypeMember(_) => false
   | ProdProjection(_, _)
   | ProdExtension(_, _)
   | TupLabel(_, _)
@@ -2591,6 +2853,7 @@ let rec pretty_print = (ty: t): string =>
   | Atom(Nat) => "Nat"
   | Atom(SInt) => "SInt"
   | Var(tvar) => TyVar.written(tvar)
+  | TypeMember(tvar) => tvar
   | List(t) => "[" ++ pretty_print(t) ++ "]"
   | Arrow(t1, t2) => paren_pretty_print(t1) ++ " -> " ++ pretty_print(t2)
   | Sum(sm) =>
@@ -2728,6 +2991,7 @@ let all_ids = (ty: t): list(Id.t) => {
     | Label(_)
     | ExplicitNonlabel
     | Var(_)
+    | TypeMember(_)
     | ProofOf(_) => ()
     /* Syntactic, not `Sig.members`: an item whose name is a hole still
        prints. */
@@ -2801,6 +3065,8 @@ let rec diff =
   | (Label(_), _) => get_ids()
   | (ExplicitNonlabel, ExplicitNonlabel) => []
   | (ExplicitNonlabel, _) => get_ids()
+  | (TypeMember(x1), TypeMember(x2)) when String.equal(x1, x2) => []
+  | (TypeMember(_), _) => get_ids()
   | (Var(v1), Var(v2)) when TyVar.equal(v1, v2) => []
   | (Var(name), _) =>
     switch (expand(name)) {
