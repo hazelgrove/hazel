@@ -301,7 +301,12 @@ let rec poly_equal = (d1, d2): option(bool) => {
     |> Option.some
   | (Atom(_), _) => None
   | (DrvQuote(d1, _), DrvQuote(d2, _)) =>
-    Drv.Any.eq(d1, d2, ~skip_hole=false) |> Option.some
+    /* Proofs trust any boolean verdict evaluation renders, so an
+       incomplete derivation must not get one: with ~skip_hole=false, eq
+       treats holes as ordinary structure, so a hole-containing derivation
+       would compare Some(false) against a complete one. */
+    Drv.Any.contains_hole(d1) || Drv.Any.contains_hole(d2)
+      ? None : Drv.Any.eq(d1, d2, ~skip_hole=false) |> Option.some
   | (DrvQuote(_, _), _) => None
   | (Label(l1), Label(l2)) => String.equal(l1, l2) ? Some(true) : None
   | (Label(_), _) => None
