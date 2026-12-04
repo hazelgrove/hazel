@@ -7,7 +7,7 @@ let tests = (
     test_case("Fixpoint with no arguments", `Quick, () => {
       annotated_tree_test(
         "fix () -> []", TempGrammar.Typ.(prod([])), ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             fix_f(
               Pat.tuple([]),

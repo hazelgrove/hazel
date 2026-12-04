@@ -488,7 +488,7 @@ let tests = (
         "Marks and warnings",
         TempGrammar.Typ.unknown(Internal),
         ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ty_alias(
               tag(warned(TPat(NonContractive("y"))), TPat.var("y")),
@@ -512,7 +512,7 @@ let tests = (
           "Marks and warnings",
           TempGrammar.Typ.(prod([loop, loop, loop])),
           ({tag}) =>
-          IdTagged.FreshGrammar.(
+          FreshGrammar.(
             Exp.(
               ty_alias(
                 tag(warned(TPat(NonContractive("T"))), TPat.var("T")),
@@ -558,7 +558,7 @@ let tests = (
           "Marks and warnings",
           TempGrammar.Typ.(arrow(loop, prod([loop, loop]))),
           ({tag}) =>
-          IdTagged.FreshGrammar.(
+          FreshGrammar.(
             Exp.(
               ty_alias(
                 tag(warned(TPat(NonContractive("T"))), TPat.var("T")),
@@ -620,7 +620,7 @@ let tests = (
             "fun (() : rec x -> rec y -> x) -> []",
             TempGrammar.Typ.(arrow(rec_type, list(unknown(Internal)))),
             ({tag}) =>
-            IdTagged.FreshGrammar.(
+            FreshGrammar.(
               Exp.(
                 fn(
                   Pat.(
@@ -670,7 +670,7 @@ let tests = (
             "fun (() : rec x -> rec ? -> x) -> 132032.832758",
             TempGrammar.Typ.(arrow(rec_type, float())),
             ({tag}) =>
-            IdTagged.FreshGrammar.(
+            FreshGrammar.(
               Exp.(
                 fn(
                   Pat.(
@@ -790,7 +790,7 @@ let tests = (
           "Marks and warnings",
           TempGrammar.Typ.(arrow(loop, int())),
           ({tag}) =>
-          IdTagged.FreshGrammar.(
+          FreshGrammar.(
             Exp.(
               fn(
                 Pat.(
@@ -833,7 +833,7 @@ let tests = (
           "Marks and warnings",
           TempGrammar.Typ.(arrow(loop, int())),
           ({tag}) =>
-          IdTagged.FreshGrammar.(
+          FreshGrammar.(
             Exp.(
               fn(
                 Pat.(
@@ -879,7 +879,7 @@ let tests = (
           "Marks and warnings",
           TempGrammar.Typ.arrow(ty, ty),
           ({tag}) =>
-          IdTagged.FreshGrammar.(
+          FreshGrammar.(
             Exp.(
               fn(
                 Pat.(
@@ -923,7 +923,7 @@ let tests = (
           "Marks and warnings",
           TempGrammar.Typ.arrow(ty, ty),
           ({tag}) =>
-          IdTagged.FreshGrammar.(
+          FreshGrammar.(
             Exp.(
               fn(
                 Pat.(
@@ -967,7 +967,7 @@ let tests = (
           "Marks and warnings",
           TempGrammar.Typ.arrow(ty, ty),
           ({tag}) =>
-          IdTagged.FreshGrammar.(
+          FreshGrammar.(
             Exp.(
               fn(
                 Pat.(

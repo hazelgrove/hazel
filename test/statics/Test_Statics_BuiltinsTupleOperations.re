@@ -41,7 +41,7 @@ module ToLvsOperation = {
           ]),
         ),
         ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             tag(
               Marks([
@@ -74,7 +74,7 @@ module ToLvsOperation = {
           ]),
         ),
         ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             tag(
               Marks([
@@ -108,9 +108,7 @@ module ToLvsOperation = {
           ]),
         ),
         _ =>
-        IdTagged.FreshGrammar.(
-          Exp.(ap(Forward, var("to_lvs"), empty_hole()))
-        )
+        FreshGrammar.(Exp.(ap(Forward, var("to_lvs"), empty_hole())))
       )
     ),
     test_case(
@@ -124,7 +122,7 @@ module ToLvsOperation = {
           ]),
         ),
         _ =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -145,7 +143,7 @@ module ToLvsOperation = {
           ]),
         ),
         _ =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -170,7 +168,7 @@ module ProjectLabels = {
         {|project_labels((a=1,b=true,c=3.0), `c`, `a`, `c`)|},
         prod([float(), int(), float()]),
         _ =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -200,7 +198,7 @@ module ProjectLabels = {
         {|project_labels((a=1, b=true, c=3), `a`, 3, `c`)|},
         prod([int(), unknown(Internal), int()]),
         ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -230,7 +228,7 @@ module ProjectLabels = {
         {|project_labels((a=1, b=true, c=3), `d`)|},
         prod([unknown(Internal)]),
         ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -259,7 +257,7 @@ module ProjectLabels = {
         {|project_labels(1, 2, 3)|},
         prod([unknown(Internal), unknown(Internal)]),
         ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -278,7 +276,7 @@ module ProjectLabels = {
       "project_labels with a single tuple in parens and no labels", `Quick, () =>
       annotated_tree_test(
         {|project_labels((1, 2, 3))|}, unknown(Internal), ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             tag(
               Marks([BuiltinError(AtLeast2Arguments)]),
@@ -294,7 +292,7 @@ module ProjectLabels = {
     ),
     test_case("project_labels called with single arg", `Quick, () =>
       annotated_tree_test({|project_labels(1)|}, unknown(Internal), ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             tag(
               Marks([BuiltinError(AtLeast2Arguments)]),
@@ -306,7 +304,7 @@ module ProjectLabels = {
     ),
     test_case("project_labels with no args", `Quick, () =>
       annotated_tree_test({|project_labels()|}, unknown(Internal), ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             tag(
               Marks([BuiltinError(AtLeast2Arguments)]),
@@ -324,7 +322,7 @@ module ProjectLabels = {
     test_case("project_labels with first arg unknown type", `Quick, () =>
       annotated_tree_test(
         {|project_labels(?, `a`)|}, prod([unknown(Internal)]), _ =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -340,7 +338,7 @@ module ProjectLabels = {
         {|project_labels((?=1, b=true, c=3), `b`, `c`)|},
         prod([bool(), int()]),
         _ =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -362,7 +360,7 @@ module ProjectLabels = {
     test_case("project labels with a single labeled entry", `Quick, () => {
       annotated_tree_test(
         {|project_labels(b=3)|}, unknown(Internal), ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             tag(
               Marks([BuiltinError(AtLeast2Arguments)]),
@@ -381,7 +379,7 @@ module ProjectLabels = {
         {|project_labels(_, `a`, `b`)|},
         arrow(unknown(Internal), unknown(Internal)),
         _ =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             deferred_ap(
               var("project_labels"),
@@ -396,7 +394,7 @@ module ProjectLabels = {
         {|project_labels((a=1, b=true, c=3), `a`, _, `c`)|},
         prod([int(), unknown(Internal), int()]),
         ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -421,7 +419,7 @@ module ProjectLabels = {
     }),
     test_case("project_labels with single deferral - arity error", `Quick, () => {
       annotated_tree_test({|project_labels(_)|}, unknown(Internal), ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             tag(
               Marks([BuiltinError(AtLeast2Arguments)]),
@@ -444,7 +442,7 @@ module SelectLabels = {
           tup_label(label("b"), bool()),
         ]),
         _ =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -472,7 +470,7 @@ module SelectLabels = {
           tup_label(label("c"), int()),
         ]),
         _ =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -501,7 +499,7 @@ module SelectLabels = {
           tup_label(label("c"), int()),
         ]),
         ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -530,7 +528,7 @@ module SelectLabels = {
           tup_label(label("c"), bool()),
         ]),
         _ =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -555,7 +553,7 @@ module SelectLabels = {
         {|select_labels((a=1, b=true, c=3), `d`)|},
         prod([unknown(Internal)]),
         ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -584,7 +582,7 @@ module SelectLabels = {
         {|select_labels(1, 2, 3)|},
         prod([unknown(Internal), unknown(Internal)]),
         ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -601,7 +599,7 @@ module SelectLabels = {
     ),
     test_case("select_labels called with single arg", `Quick, () =>
       annotated_tree_test({|select_labels(1)|}, unknown(Internal), ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             tag(
               Marks([BuiltinError(AtLeast2Arguments)]),
@@ -613,7 +611,7 @@ module SelectLabels = {
     ),
     test_case("select_labels with no args", `Quick, () =>
       annotated_tree_test({|select_labels()|}, unknown(Internal), ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             tag(
               Marks([BuiltinError(AtLeast2Arguments)]),
@@ -626,7 +624,7 @@ module SelectLabels = {
     test_case("select_labels with first arg unknown type", `Quick, () =>
       annotated_tree_test(
         {|select_labels(?, `a`)|}, prod([unknown(Internal)]), _ =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -645,7 +643,7 @@ module SelectLabels = {
           tup_label(label("c"), int()),
         ]),
         _ =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -669,7 +667,7 @@ module SelectLabels = {
         {|select_labels(_, `a`, `b`)|},
         arrow(unknown(Internal), unknown(Internal)),
         _ =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             deferred_ap(
               var("select_labels"),
@@ -688,7 +686,7 @@ module SelectLabels = {
           tup_label(label("c"), int()),
         ]),
         ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -713,7 +711,7 @@ module SelectLabels = {
     }),
     test_case("select_labels with single deferral - arity error", `Quick, () => {
       annotated_tree_test({|select_labels(_)|}, unknown(Internal), ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             tag(
               Marks([BuiltinError(AtLeast2Arguments)]),
@@ -743,7 +741,7 @@ module GroupByLabel = {
         {|group_by_label([(a="hello", b=3)], `c`)|},
         unknown(Internal),
         ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -765,7 +763,7 @@ module GroupByLabel = {
     test_case("group_by_label with non-string pivot field", `Quick, () =>
       annotated_tree_test(
         {|group_by_label([(a=1, b=3)], `a`)|}, unknown(Internal), ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -792,7 +790,7 @@ module GroupByLabel = {
         {|group_by_label([(a="hello", b=3)], 5)|},
         unknown(Internal),
         ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -814,7 +812,7 @@ module GroupByLabel = {
     test_case("group_by_label with non-list first argument", `Quick, () =>
       annotated_tree_test(
         {|group_by_label(5, `a`)|}, unknown(Internal), ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -836,7 +834,7 @@ module GroupByLabel = {
         {|group_by_label([(a="hello", b=3)], `a`, `b`)|},
         unknown(Internal),
         ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             tag(
               Marks([BuiltinError(Exactly2Arguments)]),
@@ -862,7 +860,7 @@ module GroupByLabel = {
     test_case("group_by_label with hole in tuple label position", `Quick, () =>
       annotated_tree_test(
         {|group_by_label([(a="hello", ?=3, c=4)], `a`)|}, unknown(Internal), _ =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -884,7 +882,7 @@ module GroupByLabel = {
     ),
     test_case("primitive pivot with unknown type in first arg", `Quick, () =>
       annotated_tree_test({|group_by_label(?, `a`)|}, unknown(Internal), _ =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -898,7 +896,7 @@ module GroupByLabel = {
     test_case("primitive pivot with unknown type inside list", `Quick, () =>
       annotated_tree_test(
         {|group_by_label([(a="hello", b=3):?], `b`)|}, unknown(Internal), _ =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -928,7 +926,7 @@ module GroupByLabel = {
         {|group_by_label([(a="hello", b=3)], `a` : ?)|},
         unknown(Internal),
         ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -963,7 +961,7 @@ module GroupByLabel = {
     ),
     test_case("group_by_label with single deferral - arity error", `Quick, () => {
       annotated_tree_test({|group_by_label(_)|}, unknown(Internal), ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             tag(
               Marks([BuiltinError(Exactly2Arguments)]),
@@ -976,7 +974,7 @@ module GroupByLabel = {
     test_case("group_by_label with three deferrals - arity error", `Quick, () => {
       annotated_tree_test(
         {|group_by_label(_, _, _)|}, unknown(Internal), ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             tag(
               Marks([BuiltinError(Exactly2Arguments)]),
@@ -999,7 +997,7 @@ module OmitLabels = {
         {|omit_labels((a=1, b=true, c=3), `a`, `b`)|},
         prod([tup_label(label("c"), int())]),
         _ =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -1023,7 +1021,7 @@ module OmitLabels = {
         {|omit_labels((a=1, b=true, c=3), `a`, 3, `c`)|},
         prod([tup_label(label("b"), bool())]),
         ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -1048,7 +1046,7 @@ module OmitLabels = {
         {|omit_labels((a=1, b="", c=true), `a`, ?, `c`)|},
         prod([tup_label(label("b"), string())]),
         _ =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -1077,7 +1075,7 @@ module OmitLabels = {
           tup_label(label("c"), int()),
         ]),
         ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -1106,7 +1104,7 @@ module OmitLabels = {
         {|omit_labels((?=1, b=true, c=3), `b`, `c`)|},
         prod([tup_label(empty_hole(), int())]),
         _ =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -1128,7 +1126,7 @@ module OmitLabels = {
     test_case("omit_labels with a single tuple and no labels", `Quick, () =>
       annotated_tree_test(
         {|omit_labels((1, 2, 3))|}, unknown(Internal), ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -1145,7 +1143,7 @@ module OmitLabels = {
     ),
     test_case("omit_labels called with single arg", `Quick, () =>
       annotated_tree_test({|omit_labels(1)|}, unknown(Internal), ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             tag(
               Marks([BuiltinError(AtLeast2Arguments)]),
@@ -1157,7 +1155,7 @@ module OmitLabels = {
     ),
     test_case("omit_labels with no args", `Quick, () =>
       annotated_tree_test({|omit_labels()|}, unknown(Internal), ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             tag(
               Marks([BuiltinError(AtLeast2Arguments)]),
@@ -1169,7 +1167,7 @@ module OmitLabels = {
     ),
     test_case("omit_labels with first arg unknown type", `Quick, () =>
       annotated_tree_test({|omit_labels(?, `a`)|}, unknown(Internal), _ =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -1183,7 +1181,7 @@ module OmitLabels = {
     test_case("Omit labels with non-labeled elements", `Quick, () =>
       annotated_tree_test(
         {|omit_labels((1, 2, a=3), `a`)|}, prod([int(), int()]), _ =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -1207,7 +1205,7 @@ module OmitLabels = {
         {|omit_labels(_, `a`, `b`)|},
         arrow(unknown(Internal), unknown(Internal)),
         _ =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             deferred_ap(
               var("omit_labels"),
@@ -1222,7 +1220,7 @@ module OmitLabels = {
         {|omit_labels((a=1, b=true, c=3), `a`, _, `c`)|},
         prod([tup_label(label("b"), bool())]),
         ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,
@@ -1247,7 +1245,7 @@ module OmitLabels = {
     }),
     test_case("omit_labels with single deferral - arity error", `Quick, () => {
       annotated_tree_test({|omit_labels(_)|}, unknown(Internal), ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             tag(
               Marks([BuiltinError(AtLeast2Arguments)]),
@@ -1259,7 +1257,7 @@ module OmitLabels = {
     }),
     test_case("omit_labels with no args - arity error", `Quick, () => {
       annotated_tree_test({|omit_labels()|}, unknown(Internal), ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             tag(
               Marks([BuiltinError(AtLeast2Arguments)]),
@@ -1294,7 +1292,7 @@ module OmitAllLabels = {
     ),
     test_case("Omit all labels operation with no labels", `Quick, () =>
       annotated_tree_test("omit_all_labels(1, 2)", prod([int(), int()]), _ =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(Forward, var("omit_all_labels"), tuple([int(1), int(2)]))
           )
@@ -1303,7 +1301,7 @@ module OmitAllLabels = {
     ),
     test_case("Omit all labels applied to non-tuple", `Quick, () =>
       annotated_tree_test("omit_all_labels(1)", unknown(Internal), ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             tag(
               Marks([BuiltinError(ArgumentMustBeTuple)]),
@@ -1318,7 +1316,7 @@ module OmitAllLabels = {
       `Quick,
       () =>
       annotated_tree_test("omit_all_labels(?)", unknown(Internal), _ =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(ap(Forward, var("omit_all_labels"), empty_hole()))
         )
       )
@@ -1327,7 +1325,7 @@ module OmitAllLabels = {
       "Omit all labels operation with hole in tuple label position", `Quick, () =>
       annotated_tree_test(
         "omit_all_labels((?=1, b=2, c=3))", prod([int(), int(), int()]), _ =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ap(
               Forward,

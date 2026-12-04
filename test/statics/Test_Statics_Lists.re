@@ -9,7 +9,7 @@ let tests = (
   [
     test_case("A @ A", `Quick, () => {
       annotated_tree_test("A @ A", list(unknown(Internal)), ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             let a =
               tag(Marks([FreeConstructor("A")]), constructor("A", None));
@@ -20,7 +20,7 @@ let tests = (
     }),
     test_case("Free variable list concatenation", `Quick, () => {
       annotated_tree_test("a @ a", list(unknown(Internal)), ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             let a = tag(Marks([Free("a")]), var("a"));
             list_concat(a, a)

@@ -38,7 +38,7 @@ module TupleExtension = {
     ),
     test_case("Tuple extension with non-tuple args", `Quick, () =>
       annotated_tree_test("1 ... 2", unknown(Internal), ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             tuple_extension(
               tag(Marks([TupleExtensionRequiresTuples]), int(1)),
@@ -50,7 +50,7 @@ module TupleExtension = {
     ),
     test_case("Tuple extension with hole", `Quick, () =>
       annotated_tree_test("? ... (3, 4)", unknown(Internal), _ =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(tuple_extension(empty_hole(), tuple([int(3), int(4)])))
         )
       )
@@ -60,7 +60,7 @@ module TupleExtension = {
         "(?=1, 2) ... (3, 4)",
         prod([tup_label(empty_hole(), int()), int(), int(), int()]),
         _ =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             tuple_extension(
               tuple([tup_label(empty_hole(), int(1))]),
@@ -95,7 +95,7 @@ module ProductProjection = {
           )
         ),
         ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ty_alias(
               TPat.var("T"),
@@ -127,7 +127,7 @@ module ProductProjection = {
           label("b"),
         ),
         ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ty_alias(
               TPat.var("T"),
@@ -183,7 +183,7 @@ module ExplicitlyUnlabeledTuples = {
         {|(_=1) : (_=String)|},
         prod([tup_label(explicit_non_label(), string())]),
         ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             asc(
               tag(
@@ -255,7 +255,7 @@ let tests = (
           tup_label(label("b"), int()),
         ]),
         ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             let_(
               Pat.(var("x")),
@@ -316,7 +316,7 @@ let tests = (
         "let x : (l=String) = 1 in x",
         prod([tup_label(label("l"), string())]),
         ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             let_(
               Pat.(
@@ -439,7 +439,7 @@ let tests = (
           string(),
         ]),
         ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             asc(
               tag(
@@ -548,7 +548,7 @@ let tests = (
           {|(a="hello", a=3)|},
           prod([tup_label(label("a"), unknown(Internal))]),
           ({tag}) =>
-          IdTagged.FreshGrammar.(
+          FreshGrammar.(
             Exp.(
               tag(
                 duplicate_a_tuple_exp_ann,
@@ -582,7 +582,7 @@ let tests = (
     ),
     test_case("Bad label projection", `Quick, () => {
       annotated_tree_test({|(1, 2) . 1|}, unknown(Internal), ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             tag(
               Marks([
@@ -604,7 +604,7 @@ let tests = (
         {|(1="hello")|},
         prod([tup_label(unknown(Internal), string())]),
         ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             tag(
               TempGrammar.(
@@ -695,7 +695,7 @@ let tests = (
           tup_label(label("a"), int()),
         ]),
         ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             tag(
               TempGrammar.(
@@ -780,7 +780,7 @@ let tests = (
         {|let extra_label : (Int, a=String) = (c=1, a="hello") in true|},
         bool(),
         ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             let_(
               Pat.(
@@ -862,7 +862,7 @@ let tests = (
     test_case("tuple ascribed to non-tuple", `Quick, () => {
       annotated_tree_test(
         {|(a=1, b=2) : Int|}, TempGrammar.Typ.int(), ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             asc(
               tag(
@@ -922,7 +922,7 @@ let tests = (
     ),
     test_case("Label not in tuple", `Quick, () => {
       annotated_tree_test({|'a'|}, unknown(Internal), ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(tag(Marks([UnexpectedLabelSort("a")]), label("a")))
         )
       )
@@ -958,7 +958,7 @@ let tests = (
           {|((a=1,a=2), 3)|},
           prod([prod([tup_label(label("a"), unknown(Internal))]), int()]),
           ({tag}) =>
-          IdTagged.FreshGrammar.(
+          FreshGrammar.(
             Exp.(
               tuple([
                 tag(
@@ -1029,7 +1029,7 @@ let tests = (
           {|fun (a=a, a=b) -> 1|},
           arrow(prod([tup_label(label("a"), unknown(Internal))]), int()),
           ({tag}) =>
-          IdTagged.FreshGrammar.(
+          FreshGrammar.(
             Exp.(
               fn(
                 Pat.(
@@ -1081,7 +1081,7 @@ let tests = (
           tup_label(label("a"), string()),
         ]),
         ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             asc(
               tuple([tup_label(label("a"), empty_hole())]),
@@ -1121,7 +1121,7 @@ let tests = (
           float(),
         ]),
         ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             asc(
               empty_hole(),

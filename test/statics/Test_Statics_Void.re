@@ -27,7 +27,7 @@ absurd(diverge())
     ),
     test_case("cannot inhabit Void", `Quick, () =>
       annotated_tree_test("let v : Void = 1 in v", sum([]), ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             let_(
               Pat.(asc(var("v"), Typ.(sum([])))),
@@ -50,7 +50,7 @@ absurd(diverge())
     ),
     test_case("shadows base type Void", `Quick, () =>
       annotated_tree_test("type Void = ? in ?", unknown(Internal), ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             ty_alias(
               tag(

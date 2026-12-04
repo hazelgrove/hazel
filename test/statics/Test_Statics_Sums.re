@@ -406,7 +406,7 @@ end
         let id2 = Id.mk();
         open Language;
         let exp =
-          IdTagged.FreshGrammar.(
+          FreshGrammar.(
             Exp.(
               ty_alias(
                 TPat.var("A2"),

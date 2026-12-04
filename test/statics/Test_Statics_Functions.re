@@ -67,7 +67,7 @@ let tests = (
     test_case("Wrong number of deferrals", `Quick, () =>
       annotated_tree_test(
         {|string_sub(_, _, 2, 3)|}, unknown(Internal), ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             tag(
               Marks([
@@ -95,7 +95,7 @@ let tests = (
           unknown(Internal),
         ),
         _ =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             deferred_ap(
               asc(
@@ -115,7 +115,7 @@ let tests = (
     ),
     test_case("Deferral outside of function args", `Quick, () =>
       annotated_tree_test({|1 + _|}, int(), ({tag}) =>
-        IdTagged.FreshGrammar.(
+        FreshGrammar.(
           Exp.(
             bin_op(
               Int(Plus),

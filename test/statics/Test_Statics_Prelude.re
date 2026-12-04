@@ -205,6 +205,10 @@ let type_of = (~static_map=?, f) => {
   Statics.Map.ty_of(IdTagged.rep_id(f), m);
 };
 
+/* Builds the terms [annotated_tree_test] checks; fresh ids keep every node
+   taggable on its own. */
+module FreshGrammar = IdTagged.FreshGrammar;
+
 /* The statics of the term [build] makes put exactly the tagged marks and
    warnings on each node, and give it [expected_type]. With [source], the
    term checked is [source]'s parse, which must equal the built term node for
