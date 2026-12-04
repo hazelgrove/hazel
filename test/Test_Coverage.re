@@ -542,32 +542,32 @@ case x
 end|},
   );
 
-/* `Coverage.Seen` keeps float literals in a Core `Float.Set`. Hazel source
-   has no negative float literals, so pin the comparison directly: it agrees
-   with Stdlib's `compare` on `nan` (equal to itself) and on 0. vs -0.
-   (equal). */
-let float_set_comparison =
-  test_case(
-    "Float.Set compares nan and signed zeros like Stdlib",
-    `Quick,
-    () => {
-      let set = Float.Set.of_list([Float.nan, 0.]);
-      check(bool, "nan is a member", true, Set.mem(set, Float.nan));
-      check(bool, "-0. is 0.", true, Set.mem(set, -0.));
-      check(int, "size", 2, Set.length(set));
-      check(
-        bool,
-        "Stdlib agrees on nan",
-        true,
-        Stdlib.compare(Float.nan, Float.nan) == 0,
-      );
-      check(
-        bool,
-        "Stdlib agrees on -0.",
-        true,
-        Stdlib.compare(0., -0.) == 0,
-      );
-    },
+/* The Menhir parser reads no negative float patterns, so these parse
+   with the editor's parser. */
+let has_redundant_arm = (name, src, expected) =>
+  test_case(name, `Quick, () =>
+    check(
+      bool,
+      src,
+      expected,
+      statics(parse_exp(src))
+      |> collect_errors
+      |> Id.Map.exists((_, marks) => List.mem(marks, Redundant, ~equal=(==))),
+    )
+  );
+
+let floats_signed_zeros =
+  has_redundant_arm(
+    "Floats: -0.0 is a different arm from 0.0",
+    "let x : Float = ? in case x | 0.0 => 1 | -0.0 => 2 | _ => 3 end",
+    false,
+  );
+
+let floats_signed_zero_redundant =
+  has_redundant_arm(
+    "Floats: a repeated -0.0 is redundant",
+    "let x : Float = ? in case x | -0.0 => 1 | -0.0 => 2 | _ => 3 end",
+    true,
   );
 
 let floats_non_exhaustive =
@@ -1353,7 +1353,8 @@ let tests = (
     integers_tuple_non_exhaustive,
     integers_redundant,
     floats_exhaustive,
-    float_set_comparison,
+    floats_signed_zeros,
+    floats_signed_zero_redundant,
     floats_non_exhaustive,
     floats_tuple_non_exhaustive,
     floats_redundant,
