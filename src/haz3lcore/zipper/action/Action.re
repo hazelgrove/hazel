@@ -19,7 +19,9 @@ type goal =
      same definition (Uses: the terms whose binding site it is, in the
      order they appear) */
   | FirstUseOfIndicatedBinding
-  | NextUseOfIndicatedVar;
+  | NextUseOfIndicatedVar
+  /* Keyboard version: first use from a definition, else next use, wrapping */
+  | CycleUsesOfIndicatedBinding;
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type vertical =

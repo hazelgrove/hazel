@@ -500,6 +500,10 @@ let move_dispatch =
     let* ci = Indicated.ci_of(z, statics);
     let* use = Uses.first(~order=Uses.order(z), statics, ci);
     jump_to_id_indicated(z, use);
+  | Goal(CycleUsesOfIndicatedBinding) =>
+    let* ci = Indicated.ci_of(z, statics);
+    let* use = Uses.cycle(~order=Uses.order(z), statics, ci);
+    jump_to_id_indicated(z, use);
   | Goal(NextUseOfIndicatedVar) =>
     let* ci = Indicated.ci_of(z, statics);
     let* use = Uses.next(~order=Uses.order(z), statics, ci);

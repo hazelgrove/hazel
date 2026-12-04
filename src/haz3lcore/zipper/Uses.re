@@ -61,3 +61,27 @@ let next =
     | [] => None;
   after(of_binding(~order, info_map, def));
 };
+
+/* The keyboard's Go to Next Usage (Shift+F12): from a definition, its first
+   use; from a use, the next use of the same definition, wrapping from the
+   last back to the first. Folded in from #2731 by john-yang-11. */
+let cycle =
+    (~order: Id.Map.t(int), info_map: Language.Statics.Map.t, ci)
+    : option(Id.t) => {
+  let here = Language.Info.id_of(ci);
+  let def = Option.value(Language.Info.get_binding_site(ci), ~default=here);
+  switch (of_binding(~order, info_map, def)) {
+  | [] => None
+  | [first, ..._] as uses =>
+    let rec after = (
+      fun
+      | [u, v, ..._] when Id.equal(u, here) => Some(v)
+      | [_, ...rest] => after(rest)
+      | [] => None
+    );
+    switch (after(uses)) {
+    | Some(_) as next => next
+    | None => Some(first)
+    };
+  };
+};

@@ -6058,7 +6058,48 @@ let menu_items = (name, init, expected) =>
     )
   );
 
+let cycle_use = [Move(Goal(CycleUsesOfIndicatedBinding))];
+
 let goto_uses_tests = [
+  /* Shift+F12 (folded in from #2731 by john-yang-11): wraps around */
+  test_from_parse(
+    ~name="cycle: from the definition, the first use",
+    ~init="let ¦x = 1 in x + x",
+    ~acts=cycle_use,
+    ~goal="let x = 1 in ¦x + x",
+  ),
+  test_from_parse(
+    ~name="cycle: from the last use, wraps to the first",
+    ~init="let x = 1 in x + ¦x",
+    ~acts=cycle_use,
+    ~goal="let x = 1 in ¦x + x",
+  ),
+  test_from_parse(
+    ~name="cycle: shadowed, only the same binding's uses",
+    ~init="let x = 1 in\nlet x = ¦x + 1 in\nx",
+    ~acts=cycle_use,
+    ~goal="let x = 1 in\nlet x = ¦x + 1 in\nx",
+  ),
+  test_case(
+    "cycle: an unused definition has nowhere to go",
+    `Quick,
+    () => {
+      let z = parse_with_caret("let ¦x = 1 in 2");
+      let statics =
+        Lazy.force(derive(~settings=default_settings, z).statics);
+      switch (Indicated.ci_of(z, statics.info_map)) {
+      | None => Alcotest.fail("nothing indicated")
+      | Some(ci) =>
+        let order = Uses.order(z);
+        check(
+          bool,
+          "no cycle target",
+          true,
+          Option.is_none(Uses.cycle(~order, statics.info_map, ci)),
+        );
+      };
+    },
+  ),
   test_from_parse(
     ~name="first use, from the definition",
     ~init="let ¦x = 1 in\nlet y = x + 1 in\nx + y + x",

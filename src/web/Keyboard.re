@@ -53,6 +53,7 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
     | (_, "Delete") => now(Destruct(Local(Right, ByChar)))
     | (Up, "Escape") => now(Unselect(None))
     | (Up, "F12") => now(Move(Goal(BindingSiteOfIndicatedVar)))
+    | (Down, "F12") => now(Move(Goal(CycleUsesOfIndicatedBinding)))
     | (Down, "Tab") => now(Move(Goal(NextProblem(Left))))
     | (Down, "ArrowLeft") => now(Select(Resize(Local(Left, def))))
     | (Down, "ArrowRight") => now(Select(Resize(Local(Right, def))))
