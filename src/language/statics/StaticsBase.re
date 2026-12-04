@@ -477,3 +477,18 @@ module type ExpressionStatics = {
     ) =>
     (Info.exp, Exp.t, Map.t);
 };
+
+/* (Cyrus's review of #2873, bug 1; Matthew: "Yes, by type") m; e with m an
+   action by its type, Act(T), elaborates as bind(m, fun _ -> e), whatever its
+   form: an action in an if, from a helper, or a scoped one was taken for a Seq
+   by its form (ActSugar.is_action) and silently dropped. Here, not in
+   Statics.uexp_to_info_map's Seq case: js_of_ocaml makes that one function of
+   every case, and each local any case adds is in every call's frame, so the
+   check's locals there made every level of the statics' recursion deeper.
+   Gnome world's Items module, which had compiled within a browser's stack (984
+   KB), then needed over 984 (node/items-check.mjs) */
+let seq_elab = (ctx: Ctx.t, m_ty: Typ.t, m: Exp.t, e: Exp.t): Exp.term =>
+  switch (Typ.weak_head_normalize(ctx, m_ty).term) {
+  | Named("Act", [_]) => ActSugar.seq_bind(m, e)
+  | _ => Seq(m, e)
+  };
