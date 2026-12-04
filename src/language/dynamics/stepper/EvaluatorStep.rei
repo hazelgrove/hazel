@@ -25,6 +25,10 @@ let persist: step => persistent;
 // INVARIANT: this take_step function should never return an expression with closures.
 let take_step: step => option(Exp.t);
 
+/* Returns the condition and its successive reductions if replay reaches
+   false within the step limit. */
+let replay_failed_test: (~step_limit: int=?, Exp.t) => option(list(Exp.t));
+
 let get_step_id: step => Id.t;
 
 let get_step_kind: step => Transition.step_kind;

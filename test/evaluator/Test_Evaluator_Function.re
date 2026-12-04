@@ -37,6 +37,44 @@ let names_function_test = (name, src, expected) =>
 let tests = (
   "Evaluator.Functions",
   [
+    test_case(
+      "Failed test conditions retain each invocation's inputs",
+      `Quick,
+      () => {
+        let program =
+          parse_exp(
+            {|let check = fun x -> test x + 1 == 3 end in
+            check(2); check(4); check(5); ()|},
+          )
+          |> elaborate;
+        let (_, state) = Evaluator.evaluate(~env=Builtins.env_init, program);
+        switch (EvaluatorState.get_tests(state)) {
+        | [
+            (
+              _,
+              [
+                {status: Pass, replay_predicate: None, _},
+                {status: Fail, replay_predicate: Some(first), _},
+                {status: Fail, replay_predicate: Some(second), _},
+              ],
+            ),
+          ] =>
+          check(
+            dhexp_typ,
+            "first failure used 4",
+            parse_exp("4 + 1 == 3"),
+            first,
+          );
+          check(
+            dhexp_typ,
+            "second failure used 5",
+            parse_exp("5 + 1 == 3"),
+            second,
+          );
+        | _ => fail("Expected one passing run and two replayable failures")
+        };
+      },
+    ),
     test_case("Function deferral", `Quick, () =>
       evaluation_test(
         "string_sub(\"hello\", 1, _)(2)",

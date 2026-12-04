@@ -126,6 +126,34 @@ module Update = {
     };
   };
 
+  let failed_test_source = (editors: Editors.Model.t) =>
+    switch (editors) {
+    | Scratch(m)
+    | Documentation(m) =>
+      switch (List.nth_exn(m.scratchpads, m.current).kind) {
+      | Code({editor, _}) =>
+        Some((
+          editor,
+          (action => Editors.Update.Scratch(CellAction(action))),
+        ))
+      | Drv(_) => None
+      }
+    | Config(m) =>
+      Some((
+        List.nth_exn(m.configs, m.current) |> snd,
+        (action => Editors.Update.Configuration(CellAction(action))),
+      ))
+    | Tutorial(m) =>
+      Some((
+        TutorialsMode.Model.get_current(m).cells.user_impl,
+        (
+          action =>
+            Editors.Update.Tutorial(Tutorial(Editor(YourImpl, action)))
+        ),
+      ))
+    | Exercises(_) => None
+    };
+
   [@deriving (show({with_path: false}), sexp, yojson)]
   type benchmark_action =
     | Start
@@ -933,6 +961,19 @@ module View = {
         ~selection=model.selection,
         ~editor=Update.get_editor(model),
         ~problem_editors=Update.get_problem_editors(model),
+        ~failed_test_source=
+          globals.settings.core.dynamics
+            ? Option.map(
+                ~f=
+                  ((cell: CellEditor.Model.t, action)) =>
+                    ProblemSidebar.{
+                      result: cell.result,
+                      inject: update =>
+                        inject(Editors(action(ResultAction(update)))),
+                    },
+                Update.failed_test_source(editors),
+              )
+            : None,
         ~signal=
           fun
           | MakeActive(s: Selection.t) => inject(MakeActive(s)),
