@@ -64,9 +64,8 @@ let extend_tvar = (ctx: t, tvar_entry: tvar_entry): t =>
   extend(ctx, TVarEntry(tvar_entry));
 
 /* Raw: binds the name as given, so an alias bound here captures earlier
-   types' references to its name. Statics binds a written binder through
-   Typ.bind_tvar, which renames it apart first, and a signature member
-   through Typ.extend_ctx. */
+   types' references to its name. Bind only a name Typ.unshadow has made
+   fresh, as Typ.bind_tvar does. */
 let extend_alias = (ctx: t, name: TyVar.t, id: Id.t, ty: TermBase.Typ.t): t =>
   extend_tvar(
     ctx,
