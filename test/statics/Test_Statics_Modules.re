@@ -1975,6 +1975,40 @@ let test_typfun_binder_info_consistent =
     },
   );
 
+/* As above, with the expected value member naming the parameter: the
+   module's own `type X` is renamed apart from a typfun binder `X`, so the
+   expectation `v : X -> Int`, read inside the module, still means the
+   parameter, and `v` mismatches it as it does with the binder named `Y`. */
+let typfun_parameter_source = binder =>
+  Printf.sprintf(
+    {|let h : poly a -> {type X = Int; let v : a -> Int} =
+  typfun %s -> {type X = Int; let v = fun (x : Int) -> 1} in
+h|},
+    binder,
+  );
+
+let test_typfun_binder_not_captured_inside_module =
+  Alcotest.test_case(
+    "A module's type member named like a typfun binder does not capture it",
+    `Quick,
+    () => {
+      let kinds = binder =>
+        marks_of(typfun_parameter_source(binder))
+        |> List.map(~f=Language.Mark.Variants.to_name)
+        |> List.sort(~compare=String.compare);
+      Alcotest.(check(bool))(
+        "the binder named Y has mismatches",
+        true,
+        !List.is_empty(kinds("Y")),
+      );
+      Alcotest.(check(list(string)))(
+        "the same marks as with the binder named Y",
+        kinds("Y"),
+        kinds("X"),
+      );
+    },
+  );
+
 let test_typfun_binder_without_collision_is_clean =
   no_marks_test(
     "A typfun binder with no same-named type member is clean",
@@ -3170,6 +3204,7 @@ let tests = (
     test_abstract_argument_without_collision_is_clean,
     test_typfun_binder_not_captured_by_member,
     test_typfun_binder_info_consistent,
+    test_typfun_binder_not_captured_inside_module,
     test_typfun_binder_without_collision_is_clean,
     test_alias_definition_not_captured_by_member,
     /* Signature scoping */
