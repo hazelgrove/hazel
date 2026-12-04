@@ -2774,22 +2774,53 @@ let test_alias_loop_through_module_name =
     {|{ type y = x; module x = y; type z = x }|} |> parse_exp,
   );
 
-/* Only termination is pinned: the module [m] shadows the type variable
-   [m] that its own [t] names, so [m.t] is captured and the mismatch with
-   [1] is missed. That is the known gap "a module shadowing an abstract
-   type variable" (#2732); with the module named [n] it is reported. */
-let test_module_shadowing_tvar_terminates =
-  Alcotest.test_case(
-    "A module shadowing the type variable its member names terminates",
-    `Quick,
-    () =>
-    ignore(
-      statics(
-        parse_exp(
-          {|typfun m -> let m = { type t = m; let v = 1 } in (1 : m.t)|},
-        ),
-      ),
-    )
+/* The module [m] shadows the type variable [m] that its own [t] names;
+   [m.t] still means that type variable, so [1] does not fit it. */
+let test_module_shadowing_tvar_reports_mismatch =
+  single_mark_test(
+    "A module shadowing the type variable its member names reports the mismatch",
+    {|typfun m -> let m = { type t = m; let v = 1 } in (1 : m.t)|},
+    fun
+    | ExpectationMismatch(_) => true
+    | _ => false,
+  );
+
+/* A module's `type A` item binds over the items after it, not over what
+   was written before the module: [a]'s type is the type variable A. */
+let test_type_item_does_not_capture_abstract_tvar =
+  single_mark_test(
+    "A module's type item does not capture a same-named type variable",
+    {|typfun A -> fun (a : A) -> module M = { type A = Int; let x : A = a } in M.x|},
+    fun
+    | ExpectationMismatch(_) => true
+    | _ => false,
+  );
+
+let test_type_item_does_not_capture_abstract_tvar_in_arithmetic =
+  single_mark_test(
+    "A module's type item does not make a same-named type variable Int",
+    {|typfun A -> fun (a : A) -> module M = { type A = Int; let x = a + 1 } in M.x|},
+    fun
+    | ExpectationMismatch(_) => true
+    | _ => false,
+  );
+
+let test_nested_type_item_does_not_capture_abstract_tvar =
+  single_mark_test(
+    "A sub-module's type item does not capture a same-named type variable",
+    {|typfun A -> fun (a : A) -> let m = { module N = { type A = Int; let x : A = a } } in m.N.x|},
+    fun
+    | ExpectationMismatch(_) => true
+    | _ => false,
+  );
+
+/* Renamed in the body, the member keeps its name: [M.A] is the module's
+   Int, and the item after it reads [A] as the member. */
+let test_renamed_type_item_is_member_by_name =
+  fully_consistent_typecheck(
+    "A type item renamed for shadowing is still the member of its name",
+    {|typfun A -> module M = { type A = Int; let x : A = 1 } in let y : M.A = M.x in y + 1|},
+    Some(poly(TPat.var("A"), int())),
   );
 
 let tests = (
@@ -3040,6 +3071,10 @@ let tests = (
     test_sig_folded_var,
     test_sig_parenthesized_ascription,
     test_alias_loop_through_module_name,
-    test_module_shadowing_tvar_terminates,
+    test_module_shadowing_tvar_reports_mismatch,
+    test_type_item_does_not_capture_abstract_tvar,
+    test_type_item_does_not_capture_abstract_tvar_in_arithmetic,
+    test_nested_type_item_does_not_capture_abstract_tvar,
+    test_renamed_type_item_is_member_by_name,
   ],
 );

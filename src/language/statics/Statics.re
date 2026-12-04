@@ -2977,8 +2977,16 @@ and uexp_to_info_map =
           | ModType({term: Var(name), _} as tpat, def)
               when !Ctx.is_base_typ(name) =>
             let m = utpat_to_info_map(~ctx, ~ancestors, tpat, m) |> snd;
-            let (a, m) = alias_binding(~ctx, ~ancestors, tpat, name, def, m);
-            /* a member binds as written: its name is its label */
+            /* Bound as a `type` alias is: renamed when its name is bound, so
+               it captures nothing written before it. The member is named by
+               its label, and later items find it by its written name. */
+            let (bound_name, bound) =
+              switch (Typ.unshadow(ctx, name)) {
+              | None => (name, tpat)
+              | Some(renamed) => (renamed, TPat.rename(renamed, tpat))
+              };
+            let (a, m) =
+              alias_binding(~ctx, ~ancestors, bound, bound_name, def, m);
             let label = TyVar.written(name);
             /* The last declaration of the name is the member the signature
                sees; a definition with holes is not compared, to stay
