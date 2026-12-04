@@ -24,6 +24,18 @@ let tests =
     "MakeTerm",
     Exp.[
       test_case("Integer Literal", `Quick, () => exp_check(int(0), "0")),
+      /* Text over 100 characters is parsed in pieces split at whitespace; a
+         split must not separate a type's `...` from its operand. */
+      test_case("A long ascription parses as a short one does", `Quick, () =>
+        List.iter(
+          ~f=
+            n => {
+              let text = String.make(n, 'y') ++ " : (a=Int) ... B";
+              exp_check(parens(parse_exp(text)), "(" ++ text ++ ")");
+            },
+          List.range(80, 101),
+        )
+      ),
       test_case("Float literal", `Quick, () =>
         exp_check(float(2.000000), "2.000000")
       ),
