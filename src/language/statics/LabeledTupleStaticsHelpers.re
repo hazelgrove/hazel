@@ -195,8 +195,9 @@ let shape_mismatch_message =
 
 /* Match a tuple's entries with the tuple type `ana` it is expected to be,
    as MatchedTyp.prod does: their expected types, and the entries with any
-   labels the match inferred. An entry whose label ana does not have is
-   marked itself (InvalidLabel) and expects nothing. If the tuple fits ana
+   labels the match inferred. An entry whose label ana does not have, or
+   that repeats an earlier entry's label where ana has labels, is marked
+   itself (InvalidLabel or DuplicateLabel) and expects nothing. If the tuple fits ana
    once those entries are left out, they are all that is wrong with its
    shape: the rest are matched without them, so each is still checked
    against its own type, and the third result says so. The same holds if
@@ -207,21 +208,40 @@ let match_entries =
     (
       ctx: Ctx.t,
       ~match_tup_label: 'a => option((string, 'a)),
-      ~get_label:
-         ((option(string), 'a)) => option((string, (option(string), 'a))),
       ~label: (string, (option(string), 'a)) => (option(string), 'a),
       ~expected_labels: option(list(string)),
       ana: Typ.t,
       entries: list('a),
     )
     : (list((option(string), 'a)), list(Typ.t), bool) => {
+  /* Where labels are expected, a label repeated from an earlier entry has
+     no place of its own either: it is marked as a duplicate, and must not
+     take another label's place. */
+  let repeats =
+    List.fold(
+      entries,
+      ~init=([], []),
+      ~f=((seen, repeats), e) =>
+      switch (match_tup_label(e)) {
+      | Some((name, _)) when List.mem(seen, name, ~equal=String.equal) => (
+          seen,
+          [e, ...repeats],
+        )
+      | Some((name, _)) => ([name, ...seen], repeats)
+      | None => (seen, repeats)
+      }
+    )
+    |> snd;
   let unexpected = (e: 'a) =>
     switch (match_tup_label(e), expected_labels) {
     | (Some((name, _)), Some(expected)) =>
       !List.mem(expected, name, ~equal=String.equal)
+      || List.exists(repeats, ~f=phys_equal(e))
     | _ => false
     };
   let unknown = () => Unknown(Internal) |> Typ.temp;
+  let get_label = (((_, e) as entry): (option(string), 'a)) =>
+    match_tup_label(e) |> Option.map(~f=((name, _)) => (name, entry));
   let match_with_ana = entries =>
     MatchedTyp.prod_strict(
       ctx,
@@ -252,7 +272,10 @@ let match_entries =
                 tys @ [ty],
                 rest,
               )
-            | (false, []) => (acc, tys, rest)
+            | (false, []) =>
+              failwith(
+                "match_entries: fewer entries matched than were expected",
+              )
             }
           );
         (matched, Some(tys), true);
@@ -352,7 +375,8 @@ let collect_malformed_labels =
   );
 
 /* The syn type of a Tuple node, given its entries' syn types, and the
-   TupleLabelError mark its labels earn. */
+   TupleLabelError mark its labels earn. An unexpected label is not among
+   them: match_entries leaves it to be marked on its own entry. */
 let tuple_syn_type =
     (
       ~duplicate_labels: list(string),
