@@ -124,6 +124,22 @@ let message =
         ++ " at an expression that may not terminate.",
       ),
     ]
+  | FloatAlgebrite => [
+      text("Algebraic rewrites are refused on float-typed expressions."),
+    ]
+  | AlgebraUnevaluated({var}) => [
+      text(
+        "`"
+        ++ var
+        ++ "` is a function's parameter here. It may stand for an unfinished computation, so algebra can't treat it as a number. State the fact for each argument instead, as `forall x -> f(x) == g(x)`.",
+      ),
+    ]
+  | AlgebraDiffers => [text("Algebra finds these are not equal.")]
+  | AlgebraUnverified => [
+      text(
+        "Algebra can't check this: it checks Int and Nat arithmetic (+, -, *, and powers by a number) over variables of that type.",
+      ),
+    ]
   | PatternNotFound({selector, index: 0}) => [
       text("Could not find "),
       view_exp_box(selector),

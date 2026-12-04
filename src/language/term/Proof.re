@@ -5,6 +5,7 @@ type cls =
   | MultiHole
   | Seq
   | AxiomStep
+  | AlgebriteStep
   | EvalStep
   | Focus
   | Cases
@@ -38,6 +39,7 @@ let rec cls_of_term: Grammar.proof_term('a) => cls =
   /* As `Exp.cls_of_term` does, report the form inside the parens. */
   | Parens(p) => cls_of_term(p.term)
   | AxiomStep(_) => AxiomStep
+  | AlgebriteStep(_) => AlgebriteStep
   | Cases(_, _) => Cases
   | Induction(_, _) => Induction
   | Forall(_, _) => Forall
@@ -57,6 +59,7 @@ let show_cls: cls => string =
   | EmptyHole => "? (unfinished proof)"
   | Seq => "; (one step, then the next)"
   | AxiomStep => "rewrite"
+  | AlgebriteStep => "algebra"
   | Cases => "cases"
   | Induction => "induction"
   | Forall => "forall"
@@ -87,6 +90,7 @@ let children = (p: t): list(t) =>
   | Invalid(_)
   | MultiHole(_)
   | AxiomStep(_)
+  | AlgebriteStep(_)
   | EvalStep => []
   | Seq(p1, p2) => [p1, p2]
   | Focus({body, _})
@@ -111,6 +115,7 @@ let rec has_hole = (p: t): bool =>
   | Seq(_)
   | Parens(_)
   | AxiomStep(_)
+  | AlgebriteStep(_)
   | EvalStep
   | Focus(_)
   | Cases(_)
@@ -177,6 +182,7 @@ let rec args_have_hole = (p: t): bool => {
   | Parens(p) => args_have_hole(p)
   | AxiomStep({equality, instantiation, direction: _}) =>
     exp(equality) || inst(instantiation)
+  | AlgebriteStep(e) => exp(e)
   | EvalStep => false
   | Focus({selector, _}) => exp(selector)
   | Cases(scrut, cases) =>

@@ -111,6 +111,7 @@ let single_step = (focus: Proof.t): option(Proof.t) =>
     let inner = unparen(body);
     switch (inner.term) {
     | AxiomStep(_)
+    | AlgebriteStep(_)
     | EvalStep => Some(inner)
     | EmptyHole
     | Invalid(_)
@@ -147,6 +148,7 @@ let passes_goal_through = (step: Proof.t): bool =>
   | Seq(_)
   | Parens(_)
   | AxiomStep(_)
+  | AlgebriteStep(_)
   | EvalStep
   | Focus(_)
   | Alias(_)
@@ -194,6 +196,7 @@ let rec chain =
       |> Option.bind(_, ~f=(e: ProofMap.entry) => e.incoming)
       |> Option.map(~f=Exp.rep_id)
     | AxiomStep(_)
+    | AlgebriteStep(_)
     | EvalStep => Option.map(~f=Exp.rep_id, goal)
     | EmptyHole
     | Invalid(_)
@@ -224,6 +227,7 @@ let rec chain =
     | Invalid(_)
     | MultiHole(_) => row(Hole)
     | AxiomStep(_)
+    | AlgebriteStep(_)
     | EvalStep => row(Step(Leaf))
     | Focus({body, _}) =>
       row(

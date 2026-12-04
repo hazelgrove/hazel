@@ -110,6 +110,7 @@ let mk_axiom = mk_tile(ProofAxiom, Proof);
 let mk_axiom_with = mk_tile(ProofAxiomWith, Proof);
 let mk_axiom_rev = mk_tile(ProofAxiomRev, Proof);
 let mk_axiom_rev_with = mk_tile(ProofAxiomRevWith, Proof);
+let mk_algebra_step = mk_tile(ProofAlgebrite, Proof);
 let mk_eval_step = mk_tile(ProofEval, Proof);
 let mk_focus = mk_tile(ProofFocus, Proof);
 let mk_cases = mk_tile(ProofCases, Proof);

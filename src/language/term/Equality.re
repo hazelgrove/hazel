@@ -977,6 +977,8 @@ let equality =
         ) =>
         d1 == d2 && exp'(q1, q2) && inst'(n1, n2)
       | (AxiomStep(_), _) => false
+      | (AlgebriteStep(w1), AlgebriteStep(w2)) => exp'(w1, w2)
+      | (AlgebriteStep(_), _) => false
       | (EvalStep, EvalStep) => true
       | (EvalStep, _) => false
       | (

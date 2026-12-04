@@ -164,6 +164,7 @@ module Harness = {
       | Invalid(_)
       | MultiHole(_)
       | AxiomStep(_)
+      | AlgebriteStep(_)
       | EvalStep => None
       | Focus({body, _}) => find_marked_sub(pm, body)
       };

@@ -187,7 +187,34 @@ let axiomrev_with = (~name_id: Id.t, ~var_id: Id.t, ~inst_id: Id.t): Simple.t =>
   };
 };
 
-// Step / focus
+// Algebra / step / focus
+
+let algebra = (~with_id: Id.t): Simple.t => {
+  let wi = exp("e");
+  {
+    group_id: ProofRewriteStep,
+    form_id: ProofRewriteStep,
+    abstract: (
+      [mk_algebra_step([slot(wi)])],
+      [(Piece.id(wi), with_id)],
+    ),
+    explanation:
+      sprintf(
+        "Replaces the goal, or the focused part inside an `at`, with the [*replacement*](%s), and checks with computer algebra that the two are equal. It checks Int and Nat arithmetic (`+`, `-`, `*`, and powers by a number) over variables of that type; a step it can't check is refused, not taken on trust. On Float terms the step is refused too: the field laws don't hold for floating point.",
+        with_id |> Id.to_string,
+      ),
+    examples: [
+      {
+        sub_id: ProofRewrite1,
+        term:
+          mk_example(
+            "theorem t = 1 + 1 == 2 proof at 1 + 1 do algebra 2 end end; step in 0",
+          ),
+        message: "Rewrites the focused `1 + 1` to `2`, leaving `2 == 2`, which `step` evaluates to `true`.",
+      },
+    ],
+  };
+};
 
 let eval_step: Simple.t = {
   group_id: ProofEvalStep,
@@ -217,7 +244,7 @@ let focus = (~selector_id: Id.t, ~body_id: Id.t): Simple.t => {
     ),
     explanation:
       sprintf(
-        "Focuses on the first part of the goal that matches the [*selector*](%s), or another with `index n`, counting matches from 0 left to right, and runs the [*steps*](%s) on that part alone. Their result goes back into the goal in its place. In the selector, `$e` matches any expression, `$v` any value and `$x` any variable. It can match under a `fun`, a `forall`, a `let` body or a case arm, and facts about an outer variable of the same name don't apply there. A `forall`'s variable is an unknown value, as under `forall x =>`. A `fun`'s parameter may stand for an unfinished computation, so `cases` and citing a theorem at it are refused there: state facts about functions for each argument, as `forall x -> f(x) == g(x)`. The steps' side conditions are their own.",
+        "Focuses on the first part of the goal that matches the [*selector*](%s), or another with `index n`, counting matches from 0 left to right, and runs the [*steps*](%s) on that part alone. Their result goes back into the goal in its place. In the selector, `$e` matches any expression, `$v` any value and `$x` any variable. It can match under a `fun`, a `forall`, a `let` body or a case arm, and facts about an outer variable of the same name don't apply there. A `forall`'s variable is an unknown value, as under `forall x =>`. A `fun`'s parameter may stand for an unfinished computation, so `algebra`, `cases` and citing a theorem at it are refused there: state facts about functions for each argument, as `forall x -> f(x) == g(x)`. The steps' side conditions are their own.",
         selector_id |> Id.to_string,
         body_id |> Id.to_string,
       ),
@@ -381,9 +408,9 @@ let generalize = (~exp_id: Id.t, ~body_id: Id.t): Simple.t => {
         sub_id: ProofGeneralize1,
         term:
           mk_example(
-            "theorem t = forall n: Int -> n == n proof generalize n => forall n => rewrite refl end in 0",
+            "theorem t = forall n: Int -> n + 0 == n proof generalize n => forall n => at n + 0 do algebra n end end; rewrite refl end in 0",
           ),
-        message: "`generalize n` turns the goal back into `forall n -> n == n`, and `forall n` names the variable again.",
+        message: "`generalize n` turns the goal back into `forall n -> n + 0 == n`, and `forall n` names the variable again.",
       },
     ],
   };
@@ -447,9 +474,9 @@ let revert_with =
         sub_id: ProofRevertWith1,
         term:
           mk_example(
-            "let f = fun x -> x + 1 in\ntheorem p = forall n: Int -> n == n proof rewrite refl end in\ntheorem g = f(2) == 3 proof revert p with n = 5 => at 5 == 5 do step end; at true ==> f(2) == 3 do step end; at f(2) do step end; at 2 + 1 do step end; at 3 == 3 do step end in 0",
+            "let f = fun x -> x + 1 in\ntheorem p = forall n: Int -> n + 0 == n proof at n + 0 do algebra n end end; rewrite refl end in\ntheorem g = f(2) == 3 proof revert p with n = 5 => at 5 + 0 do step end; at 5 == 5 do step end; at true ==> f(2) == 3 do step end; at f(2) do step end; at 2 + 1 do step end; at 3 == 3 do step end in 0",
           ),
-        message: "`revert p with n = 5` puts the instance `5 == 5`, not the `forall`, into the goal. Evaluating it to `true` lets `step` drop the implication, leaving the original goal.",
+        message: "`revert p with n = 5` puts the instance `5 + 0 == 5`, not the `forall`, into the goal. Evaluating it to `true` lets `step` drop the implication, leaving the original goal.",
       },
     ],
   };
@@ -555,6 +582,7 @@ let rec single = (p: Proof.t): Simple.t =>
     | (Left, Some((v, i))) =>
       axiomrev_with(~name_id, ~var_id=Exp.rep_id(v), ~inst_id=Exp.rep_id(i))
     };
+  | AlgebriteStep(e) => algebra(~with_id=Exp.rep_id(e))
   | EvalStep => eval_step
   | Focus({selector, body, _}) =>
     focus(~selector_id=Exp.rep_id(selector), ~body_id=Proof.rep_id(body))

@@ -647,6 +647,171 @@ module Axiom = {
   };
 };
 
+/* `algebra <replacement> end`: replace the goal with an expression the
+ * CAS finds equal to it. The CAS's field laws are false for IEEE floats,
+ * so a Float-typed rewrite is refused. It reasons in a field, so both
+ * sides' domain conditions are its obligations.
+ *
+ * The CAS verifies the equation only for Int arithmetic it is right
+ * about: Int literals, +, −, ×, unary −, and ** with a literal exponent
+ * ≥ 0, over variables known to be Int. It verifies Nat literals, +, × and
+ * ** over variables known to be Nat the same way: such an expression has
+ * the value of the same polynomial over Int, and polynomials equal on
+ * every Nat are equal. Nat subtraction truncates, so it stays out.
+ * Definitions are substituted first,
+ * so one whose value is a literal counts as that literal, and one whose
+ * value is an error or a function leaves the fragment. A step the CAS
+ * finds wrong is refused, and so is any step it can't verify: the step
+ * fails rather than leaving its equation as an obligation. */
+module Algebrite = {
+  type verdict =
+    | Equal
+    | Differ
+    | Unverified;
+
+  let verify =
+      (~statics: ProofStatics.t, ~ctx: SemanticCtx.t, goal, replacement)
+      : verdict => {
+    /* By the statics at this occurrence, or else by the checker's binder
+     * for it: the statics type a proof's `forall x =>` binder `Unknown`,
+     * where the checker binds it at the goal's type. */
+    let has_cls = (cls: Atom.cls, x: Exp.t, name: Var.t): bool => {
+      let binder_typ = () =>
+        Ctx.lookup_var(SemanticCtx.get_ctx(ctx), name)
+        |> Option.map(~f=(entry: Ctx.var_entry) =>
+             Typ.term_of(Typ.normalize(Ctx.empty, entry.typ))
+           );
+      switch (Option.map(~f=Typ.term_of, statics.typ(Exp.rep_id(x)))) {
+      | Some(Unknown(_))
+      | None => Poly.equal(binder_typ(), Some(Atom(cls)))
+      | Some(ty) => Poly.equal(ty, Atom(cls))
+      };
+    };
+    /* Variables are renamed, since Algebrite reads `i` as the imaginary
+     * unit and `e` as Euler's number. */
+    let names = ref([]);
+    let rename = name =>
+      switch (List.Assoc.find(names^, name, ~equal=String.equal)) {
+      | Some(renamed) => renamed
+      | None =>
+        let renamed = "hzv" ++ string_of_int(List.length(names^));
+        names := [(name, renamed), ...names^];
+        renamed;
+      };
+    /* `cls` is Int or Nat. Every operator and operand has to be of it: a
+     * Nat variable under an Int `+` is ill-typed and doesn't evaluate. */
+    let rec print = (cls: Atom.cls, e: Exp.t): option(string) => {
+      open OptUtil.Syntax;
+      let binary = (a, op, b) => {
+        let* a = print(cls, a);
+        let+ b = print(cls, b);
+        "(" ++ a ++ ")" ++ op ++ "(" ++ b ++ ")";
+      };
+      switch (cls, Exp.term_of(e)) {
+      | (Int, Atom(Int(n)))
+      | (Nat, Atom(Nat(n))) => Some("(" ++ Bigint.to_string(n) ++ ")")
+      | (_, Var(x)) when has_cls(cls, e, x) => Some(rename(x))
+      | (_, Parens(e) | Asc(e, _)) => print(cls, e)
+      | (Int, UnOp(Int(Minus), e)) =>
+        print(cls, e) |> Option.map(~f=e => "-(" ++ e ++ ")")
+      | (Int, BinOp(Int(Plus), a, b))
+      | (Nat, BinOp(Nat(Plus), a, b)) => binary(a, "+", b)
+      | (Int, BinOp(Int(Minus), a, b)) => binary(a, "-", b)
+      | (Int, BinOp(Int(Times), a, b))
+      | (Nat, BinOp(Nat(Times), a, b)) => binary(a, "*", b)
+      | (Int, BinOp(Int(Power), a, {term: Atom(Int(n)), _} as b))
+          when Bigint.(>=)(n, Bigint.zero) =>
+        binary(a, "^", b)
+      | (Nat, BinOp(Nat(Power), a, {term: Atom(Nat(_)), _} as b)) =>
+        binary(a, "^", b)
+      | _ => None
+      };
+    };
+    let substituted = Substitution.in_exp(SemanticCtx.get_env(ctx));
+    let printed = (cls: Atom.cls) =>
+      OptUtil.zip(
+        print(cls, substituted(goal)),
+        print(cls, substituted(replacement)),
+      );
+    let sides =
+      switch (printed(Int)) {
+      | Some(_) as sides => sides
+      | None => printed(Nat)
+      };
+    switch (sides) {
+    | Some((l, r)) =>
+      switch (Cas.run^("simplify((" ++ l ++ ")-(" ++ r ++ "))")) {
+      | Some("0") => Equal
+      | Some(_) => Differ
+      | None => Unverified
+      }
+    | _ => Unverified
+    };
+  };
+
+  let check =
+      (
+        ~step: step_fn,
+        ~statics: ProofStatics.t,
+        ~ctx: SemanticCtx.t,
+        ~origin: Id.t,
+        ~replacement: Exp.t,
+        goal: Exp.t,
+      )
+      : result((step_result, list(Obligation.t)), ProofMark.t) => {
+    /* The statics first, with a syntactic fallback (a float literal or
+     * float arithmetic at the head) for expressions the statics didn't
+     * reach. */
+    let is_float = (e: Exp.t): bool => {
+      let rec float_head = (e: Exp.t): bool =>
+        switch (e |> Exp.term_of) {
+        | Parens(e1)
+        | Projector(_, e1) => float_head(e1)
+        | Atom(Float(_)) => true
+        | UnOp(Float(_), _) => true
+        | BinOp(Float(Plus | Minus | Times | Power | Divide), _, _) => true
+        | _ => false
+        };
+      switch (statics.typ(Exp.rep_id(e))) {
+      | Some(ty) =>
+        switch (Typ.term_of(ty)) {
+        | Atom(Float) => true
+        | Unknown(_) => float_head(e)
+        | _ => false
+        }
+      | None => float_head(e)
+      };
+    };
+    let obligation = Discharge.obligation(~step, ~ctx, ~origin);
+    let domain_conditions = () =>
+      DomainConditions.dedup(
+        DomainConditions.scan(goal) @ DomainConditions.scan(replacement),
+      )
+      |> List.map(~f=obligation(~kind=Definedness));
+    let rewritten = rewritten(Exp.replace_all_ids(replacement));
+    let unevaluated =
+      switch (SemanticCtx.unevaluated_in(ctx, goal)) {
+      | Some(_) as found => found
+      | None => SemanticCtx.unevaluated_in(ctx, replacement)
+      };
+    if (is_float(goal) || is_float(replacement)) {
+      Error(ProofMark.FloatAlgebrite);
+    } else if (Option.is_some(unevaluated)) {
+      Error(
+        ProofMark.AlgebraUnevaluated({
+          var: Option.value(unevaluated, ~default=""),
+        }),
+      );
+    } else {
+      switch (verify(~statics, ~ctx, goal, replacement)) {
+      | Equal => Ok((rewritten, domain_conditions()))
+      | Differ => Error(ProofMark.AlgebraDiffers)
+      | Unverified => Error(ProofMark.AlgebraUnverified)
+      };
+    };
+  };
+};
+
 /* Full β: a redex contracts whatever its argument is, a diverging or
  * unfinished one included, since there is no function extensionality to
  * make that unsound (a `fun`'s parameter is never taken to be a value:
@@ -890,6 +1055,13 @@ let rec check =
         ~equality,
         ~instantiation,
       ),
+    )
+  | AlgebriteStep(replacement) =>
+    check_rewrite(
+      ~ctx,
+      ~id,
+      incoming,
+      Algebrite.check(~step, ~statics, ~ctx, ~origin=id, ~replacement),
     )
   | EvalStep =>
     check_rewrite(
