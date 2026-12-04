@@ -89,6 +89,36 @@ let test_equation_kept_rejects =
     parse_exp(equation_kept("(String, String)")),
   );
 
+/* An implicit binder named like an outer module is bound apart from it:
+   the binder's paths, in the body and in the function's type, are its own,
+   and a call still keeps the caller's equation. */
+let shadowing_binder = body =>
+  {|type SHOW = {type T; let show : T -> String} in
+module S = {type T = Bool; let show = fun b -> "b"} in
+let implicit ShowInt = {type T = Int; let show = string_of_int} in
+|}
+  ++ body;
+
+let test_binder_shadowing_module_in_body =
+  fully_consistent_typecheck(
+    "An implicit binder's members are not the outer module's of its name",
+    shadowing_binder(
+      {|let show = fun (implicit S : SHOW, x : S.T) -> S.show(x) in show(3)|},
+    ),
+    Some(T.string()),
+  );
+
+let test_binder_shadowing_module_keeps_equation =
+  fully_consistent_typecheck(
+    "An implicit binder named like an outer module keeps the equation",
+    shadowing_binder(
+      {|let dup = fun (implicit S : SHOW, x : S.T) -> (x, x) in
+let out : (Int, Int) = dup(ShowInt, 3) in
+out|},
+    ),
+    Some(T.prod([T.int(), T.int()])),
+  );
+
 let test_equation_lost_by_plain_parameter =
   has_mark_test(
     "A plain module parameter loses the equation, and says so",
@@ -472,6 +502,8 @@ let tests = (
     test_module_instance_checked,
     test_ambiguous,
     test_equation_kept,
+    test_binder_shadowing_module_in_body,
+    test_binder_shadowing_module_keeps_equation,
     test_equation_kept_rejects,
     test_equation_lost_by_plain_parameter,
     test_not_found,

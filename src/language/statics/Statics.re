@@ -1061,14 +1061,9 @@ and uexp_to_info_map =
         | None => (SynTy.unknown_internal(), [Mark.Free(name)])
         | Some(var) =>
           /* A module variable names its own abstract types: `M : { type T }`
-             is read as `{ type T = M.T }`. */
-          (
-            Typ.strengthen(
-              var.typ,
-              ~path=Var(TyVar.of_written(name)) |> Typ.temp,
-            ),
-            [],
-          )
+             is read as `{ type T = M.T }`, rooted at the binding it is, not
+             at its written name, which an older binding may have too. */
+          (Typ.strengthen(var.typ, ~path=Var(var.name) |> Typ.temp), [])
         };
       add(
         ~elab_term=Var(name) |> rewrap,
@@ -1966,14 +1961,10 @@ and uexp_to_info_map =
            parsed as Constructor but is actually a variable binding. */
         let name = ctr;
         switch (Ctx.lookup_var(ctx, name)) {
-        | Some({typ, _}) =>
+        | Some({typ, name: bound, _}) =>
           let co_ctx = CoCtx.singleton(name, Exp.rep_id(uexp), ana);
           let elab_term = Var(name) |> rewrap;
-          let typ =
-            Typ.strengthen(
-              typ,
-              ~path=Var(TyVar.of_written(name)) |> Typ.temp,
-            );
+          let typ = Typ.strengthen(typ, ~path=Var(bound) |> Typ.temp);
           let (info, _, m) =
             add(~elab_term, ~elab_syn_ty=typ, ~marks=[], ~co_ctx, m);
           let m =
