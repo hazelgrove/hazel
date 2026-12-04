@@ -173,20 +173,22 @@ let rec has_fun = (typ: t) =>
   | Rec(_, t) => has_fun(t)
   | Sum(sm) =>
     List.exists(
-      fun
-      | ConstructorMap.Variant(_, _, Some(t)) => has_fun(t)
-      | _ => false,
+      ~f=
+        fun
+        | ConstructorMap.Variant(_, _, Some(t)) => has_fun(t)
+        | _ => false,
       sm,
     )
-  | Prod(tys) => List.exists(has_fun, tys)
+  | Prod(tys) => List.exists(~f=has_fun, tys)
   | ProdExtension(t1, t2) => has_fun(t1) || has_fun(t2)
   | Sig(s) =>
     List.exists(
-      (m: Sig.member) =>
-        switch (m) {
-        | Val(_, ty) => has_fun(ty)
-        | TypeManifest(_) => false
-        },
+      ~f=
+        (m: Sig.member) =>
+          switch (m) {
+          | Val(_, ty) => has_fun(ty)
+          | TypeManifest(_) => false
+          },
       Sig.closed_members(s),
     )
   };
@@ -206,8 +208,8 @@ type source = {
   ty: t,
 };
 
-let add_source =
-  List.map2((id, ty) =>
+let add_source = (ids, tys) =>
+  List.map2_exn(ids, tys, ~f=(id, ty) =>
     {
       id,
       ty,
@@ -215,7 +217,7 @@ let add_source =
   );
 
 /* Strip location information from a list of sources */
-let of_source = List.map((source: source) => source.ty);
+let of_source = List.map(~f=(source: source) => source.ty);
 
 /* How type provenance information should be collated when
    meeting unknown types. This probably requires more thought,
@@ -225,7 +227,7 @@ let meet_type_provenance =
     (p1: TermBase.type_provenance, p2: TermBase.type_provenance)
     : TermBase.type_provenance =>
   switch (p1, p2) {
-  | (Hole(h1), Hole(h2)) when h1 == h2 => Hole(h1)
+  | (Hole(h1), Hole(h2)) when Poly.equal(h1, h2) => Hole(h1)
   | (Hole(EmptyHole), Hole(EmptyHole) | SynSwitch)
   | (SynSwitch, Hole(EmptyHole)) => Hole(EmptyHole)
   | (SynSwitch, Internal)
@@ -235,13 +237,57 @@ let meet_type_provenance =
   | (SynSwitch, SynSwitch) => SynSwitch
   };
 
+/* Parens and Projector are transparent: code that inspects the head or
+   shape of a type without normalizing it must look through them. */
+let rec strip_wrappers = (ty: t): t =>
+  switch (term_of(ty)) {
+  | Parens(ty)
+  | Projector(_, ty) => strip_wrappers(ty)
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Prod(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => ty
+  };
+
 let rec match_tup_optional_label = (ty: t) =>
   switch (term_of(ty)) {
-  | Parens(ty) => match_tup_optional_label(ty)
-  | TupLabel({term: Label(name), _}, t') => Some((Some(name), t'))
-  | TupLabel({term: Unknown(_), _}, t') => Some((None, t'))
+  | Parens(ty)
+  | Projector(_, ty) => match_tup_optional_label(ty)
+  | TupLabel(label, t') =>
+    switch (term_of(strip_wrappers(label))) {
+    | Label(name) => Some((Some(name), t'))
+    | Unknown(_) => Some((None, t'))
+    | _ => None
+    }
   | Unknown(_) => Some((None, ty))
-  | _ => None
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Prod(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => None
   };
 let match_tup_label = ty => {
   switch (match_tup_optional_label(ty)) {
@@ -259,11 +305,16 @@ type binder = [
 
 /* The free variables of [ty] that substituting for a [binder] would
    replace: every one for a type variable, only path roots for a module.
-   A closed signature's members bind nothing: see [close]. */
+   A closed signature's members bind nothing: see [close]. A path root is
+   bound by a value member, which is named as written. */
 let rec free_vars =
         (~binder: binder=`TVar, ~bound=[], ~bound_roots=[], ty: t)
-        : list(Var.t) => {
+        : list(TyVar.t) => {
   let go = free_vars(~binder, ~bound, ~bound_roots);
+  let root_bound = v =>
+    Option.exists(TyVar.as_written(v), ~f=x =>
+      List.mem(bound_roots, x, ~equal=String.equal)
+    );
   switch (term_of(ty)) {
   | Unknown(_)
   | Atom(_)
@@ -272,7 +323,7 @@ let rec free_vars =
   | ExplicitNonlabel => []
   | Var(v) =>
     switch (binder) {
-    | `TVar when !List.mem(v, bound) => [v]
+    | `TVar when !List.mem(bound, v, ~equal=TyVar.equal) => [v]
     | `TVar
     | `Var => []
     }
@@ -282,10 +333,11 @@ let rec free_vars =
   | ProdExtension(t1, t2)
   | Arrow(t1, t2) => go(t1) @ go(t2)
   | Sum(sm) => ConstructorMap.free_variables(go, sm)
-  | Prod(tys) => List.concat_map(go, tys)
+  | Prod(tys) => List.concat_map(~f=go, tys)
   | ProdProjection(t1, _) =>
     switch (term_of(t1)) {
-    | Var(v) => List.mem(v, bound) || List.mem(v, bound_roots) ? [] : [v]
+    | Var(v) =>
+      List.mem(bound, v, ~equal=TyVar.equal) || root_bound(v) ? [] : [v]
     | _ => go(t1)
     }
   | TupLabel(_, ty) => go(ty)
@@ -300,11 +352,12 @@ let rec free_vars =
   | ProofOf(_) => []
   | Sig(Closed(items)) =>
     List.concat_map(
-      (m: Sig.member) =>
-        switch (m) {
-        | Val(_, ty)
-        | TypeManifest(_, ty) => go(ty)
-        },
+      ~f=
+        (m: Sig.member) =>
+          switch (m) {
+          | Val(_, ty)
+          | TypeManifest(_, ty) => go(ty)
+          },
       Sig.members(ClosedSig.items(items)),
     )
   /* Written items scope sequentially: a later item may mention an earlier
@@ -313,39 +366,36 @@ let rec free_vars =
   | Sig(Open(items)) =>
     let (_, _, vs) =
       List.fold_left(
-        ((bound, bound_roots, acc), item: Sig.t) => {
-          let member = Sig.member_of_item(item);
-          let bound =
-            switch (member) {
-            | Some(TypeManifest(name, _)) => [name, ...bound]
-            | Some(Val(_))
-            | None => bound
-            };
-          let vs =
-            switch (Sig.typ_of_item(item)) {
-            | Some(ty) => free_vars(~binder, ~bound, ~bound_roots, ty)
-            | None => []
-            };
-          let bound_roots =
-            switch (member) {
-            | Some(Val(name, _)) => [name, ...bound_roots]
-            | Some(TypeManifest(_))
-            | None => bound_roots
-            };
-          (bound, bound_roots, acc @ vs);
-        },
-        (bound, bound_roots, []),
+        ~f=
+          ((bound, bound_roots, acc), item: Sig.t) => {
+            let member = Sig.member_of_item(item);
+            let bound =
+              switch (member) {
+              | Some(TypeManifest(name, _)) => [
+                  TyVar.of_written(name),
+                  ...bound,
+                ]
+              | Some(Val(_))
+              | None => bound
+              };
+            let vs =
+              switch (Sig.typ_of_item(item)) {
+              | Some(ty) => free_vars(~binder, ~bound, ~bound_roots, ty)
+              | None => []
+              };
+            let bound_roots =
+              switch (member) {
+              | Some(Val(name, _)) => [name, ...bound_roots]
+              | Some(TypeManifest(_))
+              | None => bound_roots
+              };
+            (bound, bound_roots, acc @ vs);
+          },
+        ~init=(bound, bound_roots, []),
         items,
       );
     vs;
   };
-};
-
-let var_count = ref(0);
-let fresh_var = (var_name: string) => {
-  let x = var_count^;
-  var_count := x + 1;
-  var_name ++ "_α" ++ string_of_int(x);
 };
 
 /* Number of Unknown constructors in type AST */
@@ -357,16 +407,18 @@ let rec count_unknowns = (ty: t): int =>
   | Var(_) => 0
   | Arrow(t1, t2) => count_unknowns(t1) + count_unknowns(t2)
   | Prod(tys) =>
-    List.fold_left((acc, ty) => acc + count_unknowns(ty), 0, tys)
+    List.fold_left(~f=(acc, ty) => acc + count_unknowns(ty), ~init=0, tys)
   | Sum(sm) =>
     List.fold_left(
-      (acc, variant) =>
-        switch (variant) {
-        | ConstructorMap.BadEntry(_) => acc
-        | Variant(_, _, ty) =>
-          acc + Util.OptUtil.get(() => 0, Option.map(count_unknowns, ty))
-        },
-      0,
+      ~f=
+        (acc, variant) =>
+          switch (variant) {
+          | ConstructorMap.BadEntry(_) => acc
+          | Variant(_, _, ty) =>
+            acc
+            + Util.OptUtil.get(() => 0, Option.map(~f=count_unknowns, ty))
+          },
+      ~init=0,
       sm,
     )
   | Rec(_, ty) => count_unknowns(ty)
@@ -383,13 +435,14 @@ let rec count_unknowns = (ty: t): int =>
   /* A hole item could declare anything, so it counts as one. */
   | Sig(s) =>
     List.fold_left(
-      (acc, item: Sig.t) =>
-        switch (Sig.member_of_item(item)) {
-        | Some(Val(_, ty) | TypeManifest(_, ty)) =>
-          acc + count_unknowns(ty)
-        | None => Sig.is_hole(item) ? acc + 1 : acc
-        },
-      0,
+      ~f=
+        (acc, item: Sig.t) =>
+          switch (Sig.member_of_item(item)) {
+          | Some(Val(_, ty) | TypeManifest(_, ty)) =>
+            acc + count_unknowns(ty)
+          | None => Sig.is_hole(item) ? acc + 1 : acc
+          },
+      ~init=0,
       ClosedSig.items(Sig.closed(s)),
     )
   };
@@ -401,9 +454,11 @@ let contains_unknown = (ty: t): bool => count_unknowns(ty) > 0;
    When recursing under a type binder `Poly(tp2, body)` or `Rec(tp2, body)`
    whose name occurs free in `s`, naive substitution would let occurrences of
    that name introduced by substituting `s` be captured by the binder. To
-   avoid this, we alpha-rename the clashing binder to a fresh name (via
-   `fresh_var`) before recursing. The inner subst used for renaming is itself
-   capture-avoiding, so repeated collisions are handled naturally.
+   avoid this, we alpha-rename the clashing binder to a renaming of it
+   (`TyVar.fresh`) that is neither `x` nor free in `s` or the body, so the
+   substitution cannot reach it, before recursing. The inner subst used for
+   renaming is itself capture-avoiding, so repeated collisions are handled
+   naturally.
 
    A signature's members bind nothing (see [close]), so its items are
    substituted into independently. */
@@ -413,8 +468,10 @@ let rec subst = (~binder: binder=`TVar, s: t, x: TPat.t, ty: t): t =>
   | Some(str) =>
     let avoid_capture = (s: t, tp2: TPat.t, body: t): (TPat.t, t) =>
       switch (TPat.tyvar_of_utpat(tp2)) {
-      | Some(name) when List.mem(name, free_vars(s)) =>
-        let fresh = fresh_var(name);
+      | Some(name) when List.mem(free_vars(s), name, ~equal=TyVar.equal) =>
+        let taken = [str, ...free_vars(s)] @ free_vars(body);
+        let fresh =
+          TyVar.fresh(~taken=List.mem(taken, ~equal=TyVar.equal), name);
         let tp2': TPat.t = Var(fresh) |> TPat.fresh;
         (tp2', subst(Var(fresh) |> temp, tp2, body));
       | _ => (tp2, body)
@@ -429,14 +486,14 @@ let rec subst = (~binder: binder=`TVar, s: t, x: TPat.t, ty: t): t =>
       | ProofOf(_)
       | DrvQuoteTy(_) => ty
       | Arrow(ty1, ty2) => Arrow(go(ty1), go(ty2)) |> rewrap
-      | Prod(tys) => Prod(List.map(go, tys)) |> rewrap
+      | Prod(tys) => Prod(List.map(~f=go, tys)) |> rewrap
       | TupLabel(label, ty) => TupLabel(label, go(ty)) |> rewrap
-      | Sum(sm) => Sum(ConstructorMap.map(Option.map(go), sm)) |> rewrap
+      | Sum(sm) => Sum(ConstructorMap.map(Option.map(~f=go), sm)) |> rewrap
       | Poly(tp2, _)
       | Rec(tp2, _)
           when
             Option.equal(
-              String.equal,
+              TyVar.equal,
               TPat.tyvar_of_utpat(x),
               TPat.tyvar_of_utpat(tp2),
             ) => ty
@@ -449,7 +506,7 @@ let rec subst = (~binder: binder=`TVar, s: t, x: TPat.t, ty: t): t =>
       | List(ty) => List(go(ty)) |> rewrap
       | Var(y) =>
         switch (binder) {
-        | `TVar when String.equal(str, y) => s
+        | `TVar when TyVar.equal(str, y) => s
         | `TVar
         | `Var => ty
         }
@@ -458,7 +515,7 @@ let rec subst = (~binder: binder=`TVar, s: t, x: TPat.t, ty: t): t =>
       | ProdProjection(t1, t2) =>
         let t1 =
           switch (binder, term_of(t1)) {
-          | (`Var, Var(y)) when String.equal(str, y) => s
+          | (`Var, Var(y)) when TyVar.equal(str, y) => s
           | _ => go(t1)
           };
         ProdProjection(t1, go(t2)) |> rewrap;
@@ -479,16 +536,18 @@ let rec subst = (~binder: binder=`TVar, s: t, x: TPat.t, ty: t): t =>
    refers to: the innermost of that name, so the inner one in
    `rec x -> rec x -> x`. */
 let non_contractive = (ty: t): option(TPat.t) => {
-  let rec go = (bound: list((string, TPat.t)), ty: t): option(TPat.t) =>
+  let rec go = (bound: list((TyVar.t, TPat.t)), ty: t): option(TPat.t) =>
     switch (term_of(ty)) {
     | Parens(ty)
     | Projector(_, ty)
     | TupLabel({term: ExplicitNonlabel, _}, ty) => go(bound, ty)
     | Rec(tp, body) =>
       let named =
-        TPat.tyvar_of_utpat(tp) |> Option.map(x => (x, tp)) |> Option.to_list;
+        TPat.tyvar_of_utpat(tp)
+        |> Option.map(~f=x => (x, tp))
+        |> Option.to_list;
       go(named @ bound, body);
-    | Var(x) => List.assoc_opt(x, bound)
+    | Var(x) => List.Assoc.find(bound, x, ~equal=TyVar.equal)
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
@@ -508,69 +567,184 @@ let non_contractive = (ty: t): option(TPat.t) => {
   go([], ty);
 };
 
-/* `ty` with the type variable `x` renamed to `x'` where it refers to the
-   binding being renamed: not under a binder of `x`, nor in the signature
-   items after one. A module path's root is a type variable too, but it
-   names the newest type or value of its name, so below a value of that
-   name (a signature's `let x` or `module x`), [~roots=false] leaves path
-   roots `x` alone. */
-let rec rename_var = (~roots=true, x: string, x': string, ty: t): t =>
+/* Whether `name` is bound in ctx: as a type, or, written, as a value,
+   which roots paths (`m` in `m.T`). Written types enter statics through
+   `unbound_to_unknown`, so every type name in ctx is bound there, and
+   binding a name that is not bound cannot capture anything. */
+let is_bound = (ctx: Ctx.t, name: TyVar.t): bool =>
+  Option.is_some(Ctx.lookup_tvar(ctx, name))
+  || Option.exists(TyVar.as_written(name), ~f=x =>
+       Option.is_some(Ctx.lookup_var(ctx, x))
+     );
+
+/* ty with each type name ctx does not bind replaced by the unknown type,
+   so a binding added to ctx later cannot capture it. */
+let unbound_to_unknown = (ctx: Ctx.t, ty: t): t =>
+  List.fold(free_vars(ty), ~init=ty, ~f=(ty, name) =>
+    is_bound(ctx, name)
+      ? ty
+      : subst(
+          Unknown(Hole(Invalid(TyVar.written(name)))) |> temp,
+          Var(name) |> TPat.fresh,
+          ty,
+        )
+  );
+
+/* When `name` is bound in ctx, the renaming of it to bind it under
+   instead, the first ctx does not bind (`TyVar.fresh`). No written name
+   refers to a renaming, so it captures nothing in the binder's scope.
+   None when the name binds as written. */
+let unshadow = (ctx: Ctx.t, name: TyVar.t): option(TyVar.t) =>
+  is_bound(ctx, name)
+    ? Some(TyVar.fresh(~taken=is_bound(ctx), name)) : None;
+
+/* The type variable that `x`, written where ctx is in scope, refers to:
+   the latest one bound under that written name. A renaming refers to
+   itself. None when nothing in ctx is bound under `x`. */
+let lookup_written = (ctx: Ctx.t, x: TyVar.t): option(TyVar.t) => {
+  let refers_to = (name: TyVar.t) =>
+    switch (TyVar.as_written(x)) {
+    | Some(written) => String.equal(TyVar.written(name), written)
+    | None => TyVar.equal(name, x)
+    };
+  List.find_map(
+    ctx.entries,
+    ~f=
+      fun
+      | Ctx.TVarEntry({name, _}) when refers_to(name) => Some(name)
+      | _ => None,
+  );
+};
+
+/* The binding that `x`, written where ctx is in scope as the root of a
+   path (`x` in `x.T`), refers to: the newest type or value of its name.
+   Some(name) for a type variable; None for a value (a module), which is
+   named as written, and for a name nothing binds. A renaming refers to
+   itself. */
+let lookup_root = (ctx: Ctx.t, x: TyVar.t): option(TyVar.t) =>
+  switch (TyVar.as_written(x)) {
+  | None => Some(x)
+  | Some(written) =>
+    List.find_map(
+      ctx.entries,
+      ~f=
+        fun
+        | Ctx.TVarEntry({name, _})
+            when String.equal(TyVar.written(name), written) =>
+          Some(Some(name))
+        | VarEntry({name, _}) when String.equal(name, written) => Some(None)
+        | _ => None,
+    )
+    |> Option.join
+  };
+
+/* ty, written where ctx is in scope, with each type variable named as the
+   binding it refers to. A binder inside ty whose name is bound is renamed
+   by `unshadow`, as statics binds it; a signature's members keep their
+   names, which are its labels. A path's root names a type variable only
+   when the newest binding of its name is one. A name ctx does not bind is
+   left as written. The expression of a ProofOf type is resolved when
+   statics checks it. */
+let rec resolve_vars = (ctx: Ctx.t, ty: t): t =>
   map_term(
     ~f_typ=
       (continue, ty) => {
         let (term, rewrap) = unwrap(ty);
+        let bind = (tp: TPat.t) =>
+          switch (TPat.tyvar_of_utpat(tp)) {
+          | None => (ctx, tp)
+          | Some(x) =>
+            let name = unshadow(ctx, x) |> Option.value(~default=x);
+            (
+              Ctx.extend_tvar(
+                ctx,
+                {
+                  name,
+                  id: TPat.rep_id(tp),
+                  kind: Abstract,
+                },
+              ),
+              TPat.rename(name, tp),
+            );
+          };
         switch (term) {
-        | Var(y) when String.equal(x, y) => Var(x') |> rewrap
-        | ProdProjection({term: Var(y), _}, _)
-            when !roots && String.equal(x, y) => ty
-        | Rec(tp, _)
-        | Poly(tp, _) when TPat.binds(x, tp) => ty
+        | Var(x) =>
+          switch (lookup_written(ctx, x)) {
+          | Some(name) => Var(name) |> rewrap
+          | None => ty
+          }
+        | ProdProjection({term: Var(x), _} as root, label) =>
+          let root =
+            switch (lookup_root(ctx, x)) {
+            | Some(name) => {
+                ...root,
+                term: (Var(name): term),
+              }
+            | None => root
+            };
+          ProdProjection(root, resolve_vars(ctx, label)) |> rewrap;
+        | Poly(tp, body) =>
+          let (ctx, tp) = bind(tp);
+          Poly(tp, resolve_vars(ctx, body)) |> rewrap;
+        | Rec(tp, body) =>
+          let (ctx, tp) = bind(tp);
+          Rec(tp, resolve_vars(ctx, body)) |> rewrap;
         | Sig(Open(items)) =>
-          Sig(Open(rename_var_in_items(~roots, x, x', items))) |> rewrap
+          Sig(Open(resolve_vars_in_items(ctx, items))) |> rewrap
+        /* closed items mention no sibling, so none scopes over another */
         | Sig(Closed(items)) =>
-          /* closed items mention no sibling, so none scopes over another */
-          Sig(
-            Closed(ClosedSig.map(rename_var_in_item(~roots, x, x'), items)),
-          )
+          Sig(Closed(ClosedSig.map(resolve_vars_in_item(ctx), items)))
           |> rewrap
+        | ProofOf(_) => ty
         | _ => continue(ty)
         };
       },
     ty,
   )
-and rename_var_in_item =
-    (~roots, x: string, x': string, item: TermBase.Sig.t): TermBase.Sig.t =>
-  TermBase.Sig.map_term(
-    ~f_typ=(_, ty) => rename_var(~roots, x, x', ty),
-    item,
-  )
-and rename_var_in_items =
-    (~roots, x: string, x': string, items: list(TermBase.Sig.t))
-    : list(TermBase.Sig.t) =>
+and resolve_vars_in_item = (ctx: Ctx.t, item: TermBase.Sig.t): TermBase.Sig.t =>
+  TermBase.Sig.map_term(~f_typ=(_, ty) => resolve_vars(ctx, ty), item)
+/* Written items scope sequentially. A type member is in scope in its own
+   definition and binds as written, since its name is its label; a value
+   member roots the paths after it. */
+and resolve_vars_in_items =
+    (ctx: Ctx.t, items: list(TermBase.Sig.t)): list(TermBase.Sig.t) =>
   switch (items) {
   | [] => []
-  | [{term: SigType(tp, _), _}, ..._] when TPat.binds(x, tp) => items
   | [item, ...items] =>
-    let roots =
-      roots
-      && (
-        switch (Sig.member_of_item(item)) {
-        | Some(Val(name, _)) => !String.equal(x, name)
-        | Some(TypeManifest(_))
-        | None => true
-        }
-      );
-    [
-      rename_var_in_item(~roots, x, x', item),
-      ...rename_var_in_items(~roots, x, x', items),
-    ];
-  };
-
-/* The name a binder renamed by `unshadow` was written as. */
-let surface_name = (x: string): string =>
-  switch (String.index_opt(x, '#')) {
-  | Some(i) => String.sub(x, 0, i)
-  | None => x
+    /* a type member is bound by its name's pattern, as an alias is */
+    let id =
+      switch (item.term) {
+      | SigType(tp, _) => TPat.rep_id(tp)
+      | _ => IdTagged.rep_id(item)
+      };
+    let (item, ctx) =
+      switch (Sig.member_of_item(item)) {
+      | Some(TypeManifest(name, _)) =>
+        let ctx =
+          Ctx.extend_tvar(
+            ctx,
+            {
+              name: TyVar.of_written(name),
+              id,
+              kind: Abstract,
+            },
+          );
+        (resolve_vars_in_item(ctx, item), ctx);
+      | Some(Val(name, _)) => (
+          resolve_vars_in_item(ctx, item),
+          Ctx.extend(
+            ctx,
+            VarEntry({
+              name,
+              id,
+              typ: Unknown(Internal) |> temp,
+              custom_statics: None,
+            }),
+          ),
+        )
+      | None => (resolve_vars_in_item(ctx, item), ctx)
+      };
+    [item, ...resolve_vars_in_items(ctx, items)];
   };
 
 /* The types a signature item is written with: a type member's
@@ -591,7 +765,7 @@ let item_types = (item: Sig.t): list(t) =>
   };
 
 /* Each occurrence of a type variable in a type, with the occurrence's id. */
-let rec var_ids = (ty: t): list((string, Id.t)) =>
+let rec var_ids = (ty: t): list((TyVar.t, Id.t)) =>
   switch (term_of(ty)) {
   | Var(x) => [(x, rep_id(ty))]
   | Unknown(_)
@@ -610,24 +784,43 @@ let rec var_ids = (ty: t): list((string, Id.t)) =>
   | ProdExtension(t1, t2)
   | Arrow(t1, t2) => var_ids(t1) @ var_ids(t2)
   | Sum(sm) => ConstructorMap.free_variables(var_ids, sm)
-  | Prod(tys) => List.concat_map(var_ids, tys)
+  | Prod(tys) => List.concat_map(~f=var_ids, tys)
   | Sig(s) =>
     List.concat_map(
-      item => List.concat_map(var_ids, item_types(item)),
+      ~f=item => List.concat_map(~f=var_ids, item_types(item)),
       Sig.items(s),
     )
   };
 
-/* The type variables a type binds, with their binders' ids. */
-let rec binders = (ty: t): list((string, Id.t)) => {
-  let binder = tp =>
+/* A type variable a type binds. */
+type binder_scope = {
+  name: TyVar.t,
+  id: Id.t,
+  /* Every type variable name in the binder's scope, bound or free. */
+  scope: list(TyVar.t),
+};
+
+/* The type variables a type binds. A signature's type member is taken to
+   scope over the whole signature. */
+let rec binder_scopes = (ty: t): list(binder_scope) => {
+  let names_in = (inner, ty) =>
+    List.map(var_ids(ty), ~f=fst) @ List.map(inner, ~f=b => b.name);
+  let binder = (tp, scope) =>
     switch (TPat.tyvar_of_utpat(tp)) {
-    | Some(x) => [(x, TPat.rep_id(tp))]
+    | Some(name) => [
+        {
+          name,
+          id: TPat.rep_id(tp),
+          scope,
+        },
+      ]
     | None => []
     };
   switch (term_of(ty)) {
-  | Rec(tp, ty)
-  | Poly(tp, ty) => binder(tp) @ binders(ty)
+  | Rec(tp, body)
+  | Poly(tp, body) =>
+    let inner = binder_scopes(body);
+    binder(tp, names_in(inner, body)) @ inner;
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -639,33 +832,39 @@ let rec binders = (ty: t): list((string, Id.t)) => {
   | Projector(_, ty)
   | List(ty)
   | TupLabel(_, ty)
-  | ProdProjection(ty, _) => binders(ty)
+  | ProdProjection(ty, _) => binder_scopes(ty)
   | ProdExtension(t1, t2)
-  | Arrow(t1, t2) => binders(t1) @ binders(t2)
-  | Sum(sm) => ConstructorMap.free_variables(binders, sm)
-  | Prod(tys) => List.concat_map(binders, tys)
+  | Arrow(t1, t2) => binder_scopes(t1) @ binder_scopes(t2)
+  | Sum(sm) => ConstructorMap.free_variables(binder_scopes, sm)
+  | Prod(tys) => List.concat_map(tys, ~f=binder_scopes)
   | Sig(s) =>
-    List.concat_map(
-      (item: Sig.t) =>
-        (
-          switch (item.term) {
-          | SigType(tp, _) => binder(tp)
-          | SigLet(_)
-          | SigModule(_)
-          | Invalid(_)
-          | EmptyHole
-          | MultiHole(_) => []
-          }
-        )
-        @ List.concat_map(binders, item_types(item)),
-      Sig.items(s),
+    let items = Sig.items(s);
+    let inner =
+      List.concat_map(items, ~f=item =>
+        List.concat_map(item_types(item), ~f=binder_scopes)
+      );
+    let scope = names_in(inner, ty);
+    List.concat_map(items, ~f=(item: Sig.t) =>
+      switch (item.term) {
+      | SigType(tp, _) => binder(tp, scope)
+      | SigLet(_)
+      | SigModule(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) => []
+      }
     )
+    @ inner;
   };
 };
 
+/* The type variables a type binds, with their binders' ids. */
+let binders = (ty: t): list((TyVar.t, Id.t)) =>
+  List.map(binder_scopes(ty), ~f=b => (b.name, b.id));
+
 /* Every type variable name in a type, bound or free. */
-let var_names = (ty: t): list(string) =>
-  List.map(fst, var_ids(ty) @ binders(ty));
+let var_names = (ty: t): list(TyVar.t) =>
+  List.map(var_ids(ty) @ binders(ty), ~f=fst);
 
 /* For types shown together, the name a type variable in them shows as:
    the name written for it, tagged with its binder's id, as `T~3f2`, when
@@ -673,42 +872,54 @@ let var_names = (ty: t): list(string) =>
    binding it means there; otherwise, where two bindings in the types share
    it, as the one written as is. */
 let surface_name_in =
-    (~ctx: Ctx.t=Ctx.empty, tys: list(t)): (string => string) => {
+    (~ctx: Ctx.t=Ctx.empty, tys: list(t)): (TyVar.t => string) => {
   let names =
-    List.sort_uniq(String.compare, List.concat_map(var_names, tys));
-  let local = List.concat_map(binders, tys);
+    List.dedup_and_sort(
+      List.concat_map(tys, ~f=var_names),
+      ~compare=TyVar.compare,
+    );
+  let scopes = List.concat_map(tys, ~f=binder_scopes);
+  let local = List.map(scopes, ~f=b => (b.name, b.id));
   let homonyms = x =>
-    List.filter(
-      y => String.equal(surface_name(y), surface_name(x)),
-      names,
+    List.filter(names, ~f=y =>
+      String.equal(TyVar.written(y), TyVar.written(x))
     );
   /* The binding a written name means in ctx. */
-  let meant = written =>
-    List.find_map(
-      fun
-      | Ctx.TVarEntry({name, _})
-          when String.equal(surface_name(name), written) =>
-        Some(name)
-      | _ => None,
-      ctx.entries,
-    );
+  let meant = written => lookup_written(ctx, TyVar.of_written(written));
   let tag = x =>
-    switch (List.assoc_opt(x, local), Ctx.lookup_tvar_id(ctx, x)) {
+    switch (
+      List.Assoc.find(local, x, ~equal=TyVar.equal),
+      Ctx.lookup_tvar_id(ctx, x),
+    ) {
     | (Some(id), _)
     | (None, Some(id)) => Some(Id.str3(id))
-    | (None, None) =>
-      String.index_opt(x, '#')
-      |> Option.map(i => String.sub(x, i + 1, String.length(x) - i - 1))
+    | (None, None) => TyVar.tag(x)
+    };
+  /* Whether x is bound in the types, each time with nothing else written
+     as it in its scope, where its written name can only mean it. */
+  let alone_in_scope = (x, written) =>
+    switch (List.filter(scopes, ~f=b => TyVar.equal(b.name, x))) {
+    | [] => false
+    | bs =>
+      List.for_all(bs, ~f=b =>
+        !
+          List.exists(b.scope, ~f=y =>
+            !TyVar.equal(y, x) && String.equal(TyVar.written(y), written)
+          )
+      )
     };
   let shown = x => {
-    let written = surface_name(x);
+    let written = TyVar.written(x);
     let group = homonyms(x);
     let plain =
-      switch (meant(written), group) {
-      | (Some(y), _) => String.equal(x, y)
-      | (None, [_]) => true
-      | (None, _) => String.equal(x, written)
-      };
+      alone_in_scope(x, written)
+      || (
+        switch (meant(written), group) {
+        | (Some(y), _) => TyVar.equal(x, y)
+        | (None, [_]) => true
+        | (None, _) => Option.is_some(TyVar.as_written(x))
+        }
+      );
     switch (tag(x)) {
     | Some(tag) when !plain => written ++ "~" ++ tag
     | _ => written
@@ -726,11 +937,14 @@ let binding_sites_in =
   let shown = surface_name_in(~ctx, tys);
   let in_type = binders(typ);
   var_names(typ)
-  |> List.sort_uniq(String.compare)
-  |> List.filter_map(x =>
-       switch (List.assoc_opt(x, in_type), Ctx.lookup_tvar_id(ctx, x)) {
+  |> List.dedup_and_sort(~compare=TyVar.compare)
+  |> List.filter_map(~f=x =>
+       switch (
+         List.Assoc.find(in_type, x, ~equal=TyVar.equal),
+         Ctx.lookup_tvar_id(ctx, x),
+       ) {
        | (Some(id), _)
-       | (None, Some(id)) when Id.compare(id, Id.invalid) != 0 =>
+       | (None, Some(id)) when !Id.equal(id, Id.invalid) =>
          Some((shown(x), id))
        | _ => None
        }
@@ -740,11 +954,8 @@ let binding_sites_in =
 /* A name `surface_name_in` shows, split into the written name and the tag
    telling it apart from another binding of that name, `~` included. */
 let split_tag = (shown: string): (string, option(string)) =>
-  switch (String.index_opt(shown, '~')) {
-  | Some(i) => (
-      String.sub(shown, 0, i),
-      Some(String.sub(shown, i, String.length(shown) - i)),
-    )
+  switch (String.lsplit2(shown, ~on='~')) {
+  | Some((written, tag)) => (written, Some("~" ++ tag))
   | None => (shown, None)
   };
 
@@ -757,14 +968,14 @@ let surface_names_in = (~ctx: Ctx.t=Ctx.empty, tys: list(t)): (t => t) => {
         (continue, ty) => {
           let (term, rewrap) = unwrap(ty);
           switch (term) {
-          | Var(x) => Var(shown(x)) |> rewrap
+          | Var(x) => Var(TyVar.of_written(shown(x))) |> rewrap
           | _ => continue(ty)
           };
         },
       ~f_tpat=
         (_, tp) =>
           switch (TPat.tyvar_of_utpat(tp)) {
-          | Some(x) => TPat.rename(shown(x), tp)
+          | Some(x) => TPat.rename(TyVar.of_written(shown(x)), tp)
           | None => tp
           },
       ty,
@@ -807,13 +1018,14 @@ let rec unroll = (ty: t): option(t) =>
 
 /* Substitute each [(binder, name, def)] for [name] where it is free in
    [ty], latest binder first. */
-let apply_sig_subst = (sigma: list((binder, Var.t, t)), ty: t): t => {
+let apply_sig_subst = (sigma: list((binder, TyVar.t, t)), ty: t): t => {
   let fv = free_vars(ty);
   List.fold_left(
-    (ty, (binder, name, def)) =>
-      List.exists(String.equal(name), fv)
-        ? subst(~binder, def, Var(name) |> TPat.fresh, ty) : ty,
-    ty,
+    ~f=
+      (ty, (binder, name, def)) =>
+        List.exists(~f=TyVar.equal(name), fv)
+          ? subst(~binder, def, Var(name) |> TPat.fresh, ty) : ty,
+    ~init=ty,
     sigma,
   );
 };
@@ -824,8 +1036,8 @@ let same_member_names = (a: list(Sig.member), b: list(Sig.member)): bool => {
   let same = (a, b) =>
     List.equal(
       String.equal,
-      List.sort(String.compare, a),
-      List.sort(String.compare, b),
+      List.sort(~compare=String.compare, a),
+      List.sort(~compare=String.compare, b),
     );
   same(Sig.value_names(a), Sig.value_names(b))
   && same(Sig.type_names(a), Sig.type_names(b));
@@ -837,10 +1049,12 @@ let fast_equal = Equality.semantic.typ;
 let equal = (t1: t, t2: t): bool => Equality.syntactic.typ(t1, t2);
 
 let project_type = (tys: list(t), label: string): option(t) =>
-  switch (LabeledTuple.find_label(match_tup_label, tys, label)) {
-  | Some({term: TupLabel(_, ty), _}) => Some(ty)
-  | _ => None
-  };
+  List.find_map(tys, ~f=ty =>
+    switch (match_tup_label(ty)) {
+    | Some((l, ty)) when String.equal(l, label) => Some(ty)
+    | _ => None
+    }
+  );
 
 let product_extension = (tys1: list(t), tys2: list(t)): term => {
   let get_lv = (t: t) => {
@@ -851,8 +1065,11 @@ let product_extension = (tys1: list(t), tys2: list(t)): term => {
   };
 
   let new_tys =
-    LabeledTuple.extension(List.map(get_lv, tys1), List.map(get_lv, tys2))
-    |> List.map(((l, ty)) =>
+    LabeledTuple.extension(
+      List.map(~f=get_lv, tys1),
+      List.map(~f=get_lv, tys2),
+    )
+    |> List.map(~f=((l, ty)) =>
          switch (l) {
          | Some(l) => TupLabel(fresh(Label(l)), ty) |> temp
          | None => ty
@@ -876,27 +1093,30 @@ let remove_duplicate_labels =
     (~duplicate_labels: list(LabeledTuple.label), tys: list(t)): list(t) => {
   let (_, rev_deduplicated) =
     List.fold_left(
-      ((seen_duplicates, rev_deduplicated_types), ty) => {
-        let tup_label = match_tup_label(ty);
-        switch (tup_label) {
-        | Some((l, _))
-            when
-              List.mem(l, duplicate_labels) && List.mem(l, seen_duplicates) => (
-            seen_duplicates,
-            rev_deduplicated_types,
-          )
-        | Some((l, _)) when List.mem(l, duplicate_labels) => (
-            [l, ...seen_duplicates],
-            [
-              TupLabel(Label(l) |> temp, Unknown(Internal) |> temp) |> temp,
-              ...rev_deduplicated_types,
-            ],
-          )
-        | Some(_) => (seen_duplicates, [ty, ...rev_deduplicated_types])
-        | None => (seen_duplicates, [ty, ...rev_deduplicated_types])
-        };
-      },
-      ([], []),
+      ~f=
+        ((seen_duplicates, rev_deduplicated_types), ty) => {
+          let tup_label = match_tup_label(ty);
+          switch (tup_label) {
+          | Some((l, _))
+              when
+                List.mem(duplicate_labels, l, ~equal=String.equal)
+                && List.mem(seen_duplicates, l, ~equal=String.equal) => (
+              seen_duplicates,
+              rev_deduplicated_types,
+            )
+          | Some((l, _))
+              when List.mem(duplicate_labels, l, ~equal=String.equal) => (
+              [l, ...seen_duplicates],
+              [
+                TupLabel(Label(l) |> temp, Unknown(Internal) |> temp) |> temp,
+                ...rev_deduplicated_types,
+              ],
+            )
+          | Some(_) => (seen_duplicates, [ty, ...rev_deduplicated_types])
+          | None => (seen_duplicates, [ty, ...rev_deduplicated_types])
+          };
+        },
+      ~init=([], []),
       tys,
     );
   List.rev(rev_deduplicated);
@@ -995,14 +1215,14 @@ and path_head = (~rec_counter, ctx: Ctx.t, t: t): option(t) =>
       switch (path_head(~rec_counter=rec_counter + 1, ctx, p)) {
       | Some({term: Sig(s), _}) =>
         let members = Sig.closed_members(s);
-        switch (Option.bind(Sig.find_value(members, l), module_type)) {
+        switch (Option.bind(Sig.find_value(members, l), ~f=module_type)) {
         | Some(ty) => Some(ty)
         | None =>
           Sig.find_type_def(members, l)
-          |> Option.map(head_type(~rec_counter, ctx))
+          |> Option.map(~f=head_type(~rec_counter, ctx))
         };
       | Some({term: Prod(tys), _}) =>
-        project_type(tys, l) |> Option.map(head_type(~rec_counter, ctx))
+        project_type(tys, l) |> Option.map(~f=head_type(~rec_counter, ctx))
       | _ => None
       }
     | ProdProjection(_) => None
@@ -1049,61 +1269,20 @@ let path_sig = (ctx: Ctx.t, t: t): option(ClosedSig.t(Sig.t)) =>
   | exception Out_of_fuel => None
   };
 
+/* The labeled tuple type the left of a projection denotes, if any, with
+   its root read as path_head reads it: `P.x` projects a tuple alias `P`
+   only while no value named `P` was bound after it. */
+let path_prod = (ctx: Ctx.t, t: t): option(list(t)) =>
+  switch (path_head(~rec_counter=0, ctx, t)) {
+  | Some({term: Prod(tys), _}) => Some(tys)
+  | _ => None
+  | exception Out_of_fuel => None
+  };
+
 let as_sig = (ctx: Ctx.t, ty: t): option(ClosedSig.t(Sig.t)) =>
   switch (term_of(head_type(ctx, ty))) {
   | Sig(s) => Some(Sig.closed(s))
   | _ => None
-  };
-
-/* Whether binding `name` over ctx would change what a type already in
-   ctx means: the name is bound as a type, or as a module (a value whose
-   type is a signature), which roots paths, or an alias mentions it while
-   it is unbound. */
-let would_capture = (ctx: Ctx.t, name: string): bool =>
-  Option.is_some(Ctx.lookup_tvar(ctx, name))
-  || (
-    switch (Ctx.lookup_var(ctx, name)) {
-    | Some({typ, _}) => Option.is_some(as_sig(ctx, typ))
-    | None => false
-    }
-  )
-  || List.exists(
-       fun
-       | Ctx.TVarEntry({kind: Singleton(ty), _}) =>
-         List.exists(String.equal(name), free_vars(ty))
-       | _ => false,
-       ctx.entries,
-     );
-
-/* When binding `name` over ctx would capture, the fresh name to bind it
-   under instead: `name#1`, `name#2`, ..., the first that would not
-   capture. `#` cannot occur in a written name, so no name in the binder's
-   scope is taken; `surface_name` recovers the written one. None when the
-   name binds as written. */
-let unshadow = (ctx: Ctx.t, name: string): option(string) =>
-  if (would_capture(ctx, name)) {
-    let rec fresh = k => {
-      let name' = name ++ "#" ++ string_of_int(k);
-      would_capture(ctx, name') ? fresh(k + 1) : name';
-    };
-    Some(fresh(1));
-  } else {
-    None;
-  };
-
-/* A `Rec` or `Poly` binder and its body, renamed by `unshadow` when the
-   binder's name would capture. */
-let unshadow_binder = (ctx: Ctx.t, tp: TPat.t, body: t): (TPat.t, t) =>
-  switch (
-    Option.bind(TPat.tyvar_of_utpat(tp), name =>
-      Option.map(name' => (name, name'), unshadow(ctx, name))
-    )
-  ) {
-  | Some((name, name')) => (
-      TPat.rename(name', tp),
-      rename_var(name, name', body),
-    )
-  | None => (tp, body)
   };
 
 /* Bind [entry] without changing what the types already in [ctx] mean.
@@ -1129,9 +1308,11 @@ let extend_ctx = (ctx: Ctx.t, entry: Ctx.entry): Ctx.t => {
     | Some(Ctx.Abstract)
     | None => None
     };
-  let shadowed: list((binder, Var.t, option(t))) =
+  let shadowed: list((binder, TyVar.t, option(t))) =
     switch (entry) {
-    | VarEntry({name, _}) => [(`Var, name, root(name))]
+    | VarEntry({name, _}) =>
+      let name = TyVar.of_written(name);
+      [(`Var, name, root(name))];
     | TVarEntry({name, _}) => [
         (`Var, name, root(name)),
         (`TVar, name, bare(name)),
@@ -1141,7 +1322,9 @@ let extend_ctx = (ctx: Ctx.t, entry: Ctx.entry): Ctx.t => {
     };
   switch (
     List.filter_map(
-      ((binder, name, def)) => Option.map(def => (binder, name, def), def),
+      ~f=
+        ((binder, name, def)) =>
+          Option.map(~f=def => (binder, name, def), def),
       shadowed,
     )
   ) {
@@ -1171,7 +1354,7 @@ let extend_ctx = (ctx: Ctx.t, entry: Ctx.entry): Ctx.t => {
     Ctx.extend(
       {
         ...ctx,
-        entries: List.map(close_entry, ctx.entries),
+        entries: List.map(~f=close_entry, ctx.entries),
       },
       close_entry(entry),
     );
@@ -1248,7 +1431,8 @@ let extend_binder = (ctx: Ctx.t, tp: TPat.t, bodies: list(t)): Ctx.t =>
         kind: Abstract,
       });
     List.exists(
-      body => List.exists(v => !String.equal(v, name), free_vars(body)),
+      ~f=
+        body => List.exists(~f=v => !TyVar.equal(v, name), free_vars(body)),
       bodies,
     )
       ? extend_ctx(ctx, entry) : Ctx.extend(ctx, entry);
@@ -1269,12 +1453,13 @@ let sig_module_member_names = (ctx: Ctx.t, items: list(Sig.t)): list(Var.t) => {
     };
   let continuing = (~through_tuple, names, find) =>
     List.filter(
-      x =>
-        Option.fold(
-          ~none=false,
-          ~some=continues(~through_tuple),
-          find(members, x),
-        ),
+      ~f=
+        x =>
+          Option.value_map(
+            find(members, x),
+            ~default=false,
+            ~f=continues(~through_tuple),
+          ),
       names,
     );
   continuing(~through_tuple=false, Sig.value_names(members), Sig.find_value)
@@ -1311,7 +1496,7 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
   | Arrow(t1, t2) =>
     Arrow(normalize(ctx, t1), normalize(ctx, t2)) |> rewrap
   | Prod(ts) =>
-    let ts = List.map(normalize(ctx), ts);
+    let ts = List.map(~f=normalize(ctx), ts);
     let duplicate_labels =
       LabeledTuple.get_duplicate_labels(match_tup_label, ts);
     let ts =
@@ -1324,7 +1509,7 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
   | TupLabel(label, ty) =>
     TupLabel(normalize(ctx, label), normalize(ctx, ty)) |> rewrap
   | Sum(ts) =>
-    Sum(ConstructorMap.map(Option.map(normalize(ctx)), ts)) |> rewrap
+    Sum(ConstructorMap.map(Option.map(~f=normalize(ctx)), ts)) |> rewrap
   | Rec(tpat, ty) =>
     Rec(tpat, normalize(extend_binder(ctx, tpat, [ty]), ty)) |> rewrap
   | Poly(name, ty) =>
@@ -1393,23 +1578,25 @@ let fun_in = (ctx: Ctx.t, ty: t): option(fun_in) => {
         | ExplicitNonlabel => None
         | Sig(s) =>
           List.find_map(
-            (m: Sig.member) =>
-              switch (m) {
-              | Val(x, t) => go(~members=members @ [x], ctx, t)
-              | TypeManifest(_) => None
-              },
+            ~f=
+              (m: Sig.member) =>
+                switch (m) {
+                | Val(x, t) => go(~members=members @ [x], ctx, t)
+                | TypeManifest(_) => None
+                },
             Sig.closed_members(s),
           )
         | List(t) => go(~members, ctx, t)
         | Rec(tp, t) => go(~members, extend_binder(ctx, tp, [t]), t)
         | Sum(sm) =>
           List.find_map(
-            fun
-            | ConstructorMap.Variant(_, _, Some(t)) => go(~members, ctx, t)
-            | _ => None,
+            ~f=
+              fun
+              | ConstructorMap.Variant(_, _, Some(t)) => go(~members, ctx, t)
+              | _ => None,
             sm,
           )
-        | Prod(tys) => List.find_map(go(~members, ctx), tys)
+        | Prod(tys) => List.find_map(~f=go(~members, ctx), tys)
         | ProdExtension(t1, t2) =>
           switch (go(~members, ctx, t1)) {
           | Some(f) => Some(f)
@@ -1436,14 +1623,14 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
   let rec go = (~depth, ctx: Ctx.t, a: t, b: t): bool =>
     if (depth > 256) {
       false;
-    } else if (a === b || fast_equal(a, b)) {
+    } else if (phys_equal(a, b) || fast_equal(a, b)) {
       true;
     } else {
       let go = go(~depth=depth + 1);
       let a = weak_head_normalize(ctx, a);
       let b = weak_head_normalize(ctx, b);
       switch (term_of(a), term_of(b)) {
-      | (Var(n1), Var(n2)) => n1 == n2 /* both unresolvable in ctx */
+      | (Var(n1), Var(n2)) => TyVar.equal(n1, n2) /* both unresolvable in ctx */
       | (Sig(Open(_)), _)
       | (_, Sig(Open(_))) => raise(Sig.OpenSignature)
       | (Sig(sx), Sig(sy)) =>
@@ -1452,15 +1639,16 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
         let my = Sig.closed_members(sy);
         same_member_names(mx, my)
         && List.for_all(
-             (m: Sig.member) =>
-               switch (m) {
-               | Val(x, t1) =>
-                 Sig.find_value(my, x)
-                 |> Option.fold(~none=false, ~some=go(ctx, t1))
-               | TypeManifest(n, t1) =>
-                 Sig.find_type_def(my, n)
-                 |> Option.fold(~none=false, ~some=go(ctx, t1))
-               },
+             ~f=
+               (m: Sig.member) =>
+                 switch (m) {
+                 | Val(x, t1) =>
+                   Sig.find_value(my, x)
+                   |> Option.value_map(~default=false, ~f=go(ctx, t1))
+                 | TypeManifest(n, t1) =>
+                   Sig.find_type_def(my, n)
+                   |> Option.value_map(~default=false, ~f=go(ctx, t1))
+                 },
              mx,
            );
       | (List(x), List(y)) => go(ctx, x, y)
@@ -1468,14 +1656,14 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
         go(ctx, x1, x2) && go(ctx, y1, y2)
       | (Prod(xs), Prod(ys)) =>
         List.length(xs) == List.length(ys)
-        && List.for_all2(go(ctx), xs, ys)
+        && List.for_all2_exn(xs, ys, ~f=go(ctx))
       | (TupLabel(l1, x), TupLabel(l2, y)) =>
         fast_equal(l1, l2) && go(ctx, x, y)
       | (Sum(xs), Sum(ys)) => ConstructorMap.equal(go(ctx), xs, ys)
       | (Rec(tp1, x), Rec(tp2, y))
       | (Poly(tp1, x), Poly(tp2, y)) =>
         switch (TPat.tyvar_of_utpat(tp1), TPat.tyvar_of_utpat(tp2)) {
-        | (Some(n1), Some(n2)) when n1 == n2 =>
+        | (Some(n1), Some(n2)) when TyVar.equal(n1, n2) =>
           go(extend_binder(ctx, tp1, [x, y]), x, y)
         | _ => fast_equal(a, b)
         }
@@ -1501,7 +1689,7 @@ type alias_def =
 
 let recursive_def = (tpat: TPat.t, def: t): alias_def =>
   switch (TPat.tyvar_of_utpat(tpat)) {
-  | Some(name) when List.exists(String.equal(name), free_vars(def)) =>
+  | Some(name) when List.exists(free_vars(def), ~f=TyVar.equal(name)) =>
     Recursive(Rec(tpat, def) |> temp)
   | Some(_)
   | None => Plain
@@ -1536,7 +1724,7 @@ type sig_item_scope = {
 /* The closed items of [scopes], as a closed signature. */
 let closed_of_scopes = (scopes: list(sig_item_scope)): ClosedSig.t(Sig.t) =>
   scopes
-  |> List.filter_map((scope: sig_item_scope) =>
+  |> List.filter_map(~f=(scope: sig_item_scope) =>
        switch (scope.closed) {
        | Item(item) => Some(item)
        | Duplicate(_)
@@ -1569,14 +1757,14 @@ let rec close = (ctx: Ctx.t, ty: t): t => {
   | Projector(d, t) => Projector(d, close(ctx, t)) |> rewrap
   | List(t) => List(close(ctx, t)) |> rewrap
   | Arrow(t1, t2) => Arrow(close(ctx, t1), close(ctx, t2)) |> rewrap
-  | Prod(ts) => Prod(List.map(close(ctx), ts)) |> rewrap
+  | Prod(ts) => Prod(List.map(~f=close(ctx), ts)) |> rewrap
   | TupLabel(l, t) => TupLabel(l, close(ctx, t)) |> rewrap
   | ProdProjection(t1, t2) =>
     ProdProjection(close(ctx, t1), close(ctx, t2)) |> rewrap
   | ProdExtension(t1, t2) =>
     ProdExtension(close(ctx, t1), close(ctx, t2)) |> rewrap
   | Sum(sm) =>
-    Sum(ConstructorMap.map(Option.map(close(ctx)), sm)) |> rewrap
+    Sum(ConstructorMap.map(Option.map(~f=close(ctx)), sm)) |> rewrap
   | Rec(tp, t) => Rec(tp, close(extend_binder(ctx, tp, [t]), t)) |> rewrap
   | Poly(tp, t) =>
     Poly(tp, close(extend_binder(ctx, tp, [t]), t)) |> rewrap
@@ -1600,7 +1788,11 @@ and alias_def = (ctx: Ctx.t, tp: TPat.t, def: t): t => {
 }
 and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => {
   let type_members = Sig.type_names(Sig.members(items));
-  let is_type_member = n => List.exists(String.equal(n), type_members);
+  /* members bind as written: their names are their labels */
+  let is_type_member = n =>
+    Option.exists(TyVar.as_written(n), ~f=x =>
+      List.exists(~f=String.equal(x), type_members)
+    );
   let close_item = (ctx, item: Sig.t) => {
     let closed =
       switch (item.term) {
@@ -1621,48 +1813,49 @@ and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => 
      (Statics) and are left out here. */
   let (_, _, rev) =
     List.fold_left(
-      ((ctx, seen, acc), written: Sig.t) => {
-        let closed = close_item(ctx, written);
-        let (closed, seen, ctx_after) =
-          switch (Sig.read_item(closed)) {
-          | Member(m) when List.exists(Sig.same_kind(m), seen) => (
-              Duplicate(m),
-              seen,
-              ctx,
-            )
-          | Member(m) => (
-              Item(closed),
-              [m, ...seen],
-              extend_sig_item(ctx, closed),
-            )
-          | Incomplete => (Item(closed), seen, ctx)
-          | NotAName => (NotAName, seen, ctx)
-          };
-        /* A type member's name is in scope in its own definition; a value
-           or module member's is not. */
-        let read_in =
-          switch (written.term) {
-          | SigType(_) => ctx_after
-          | SigLet(_)
-          | SigModule(_)
-          | Invalid(_)
-          | EmptyHole
-          | MultiHole(_) => ctx
-          };
-        (
-          ctx_after,
-          seen,
-          [
-            {
-              written,
-              closed,
-              ctx: read_in,
-            },
-            ...acc,
-          ],
-        );
-      },
-      (ctx, [], []),
+      ~f=
+        ((ctx, seen, acc), written: Sig.t) => {
+          let closed = close_item(ctx, written);
+          let (closed, seen, ctx_after) =
+            switch (Sig.read_item(closed)) {
+            | Member(m) when List.exists(~f=Sig.same_kind(m), seen) => (
+                Duplicate(m),
+                seen,
+                ctx,
+              )
+            | Member(m) => (
+                Item(closed),
+                [m, ...seen],
+                extend_sig_item(ctx, closed),
+              )
+            | Incomplete => (Item(closed), seen, ctx)
+            | NotAName => (NotAName, seen, ctx)
+            };
+          /* A type member's name is in scope in its own definition; a value
+             or module member's is not. */
+          let read_in =
+            switch (written.term) {
+            | SigType(_) => ctx_after
+            | SigLet(_)
+            | SigModule(_)
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_) => ctx
+            };
+          (
+            ctx_after,
+            seen,
+            [
+              {
+                written,
+                closed,
+                ctx: read_in,
+              },
+              ...acc,
+            ],
+          );
+        },
+      ~init=(ctx, [], []),
       items,
     );
   List.rev(rev);
@@ -1678,10 +1871,10 @@ let shared_binder =
     lazy(free_vars(~bound=Option.to_list(TPat.tyvar_of_utpat(tp)), body));
   let (free1, free2) = (free(tp1, body1), free(tp2, body2));
   let free_in = (x, free) =>
-    List.exists(String.equal(x), Lazy.force(free));
+    List.mem(Lazy.force(free), x, ~equal=TyVar.equal);
   let rename = (x, tp, body) => subst(Var(x) |> temp, tp, body);
   switch (TPat.tyvar_of_utpat(tp1), TPat.tyvar_of_utpat(tp2)) {
-  | (Some(x1), Some(x2)) when String.equal(x1, x2) => (tp1, body1, body2) /* no renaming needed */
+  | (Some(x1), Some(x2)) when TyVar.equal(x1, x2) => (tp1, body1, body2) /* no renaming needed */
   | (_, Some(x2)) when !free_in(x2, free1) => (
       tp2,
       rename(x2, tp1, body1),
@@ -1694,12 +1887,8 @@ let shared_binder =
     )
   | (Some(x), _)
   | (None, Some(x)) =>
-    /* Source names may contain `_α`, so a generated name is checked. */
-    let rec fresh = () => {
-      let x' = fresh_var(x);
-      free_in(x', free1) || free_in(x', free2) ? fresh() : x';
-    };
-    let fresh_name = fresh();
+    let fresh_name =
+      TyVar.fresh(~taken=x' => free_in(x', free1) || free_in(x', free2), x);
     let fresh_tp = Var(fresh_name) |> TPat.fresh;
     (
       fresh_tp,
@@ -1727,7 +1916,7 @@ let rec meet =
         meet_unrolled: (~seen: list((t, t)), t) => option(t),
       )
       : option(t) =>
-    if (List.exists(((r, o)) => equal(r, ty_rec) && equal(o, ty), seen)) {
+    if (List.exists(seen, ~f=((r, o)) => equal(r, ty_rec) && equal(o, ty))) {
       Some(ty_rec);
     } else {
       let* ty_rec' = unroll(ty_rec);
@@ -1746,7 +1935,7 @@ let rec meet =
   | (Unknown(_), _) => Some(ty2)
   | (_, Unknown(_)) => Some(ty1)
   | (Var(n1), Var(n2)) =>
-    if (n1 == n2) {
+    if (TyVar.equal(n1, n2)) {
       Some(ty1);
     } else {
       let ty1' = Ctx.lookup_alias(ctx, n1);
@@ -1788,14 +1977,12 @@ let rec meet =
       meet(~seen, extend_binder(ctx, tp, [body1, body2]), body1, body2);
     Poly(tp, ty_body) |> temp;
   | (Poly(_), _) => None
-  | (Atom(c1), Atom(c2)) when c1 == c2 => Some(ty1)
+  | (Atom(c1), Atom(c2)) when Atom.equal_cls(c1, c2) => Some(ty1)
   | (Atom(_), _) => None
-  | (DrvQuoteTy(d1), DrvQuoteTy(d2)) when d1 == d2 => Some(ty1)
+  | (DrvQuoteTy(d1), DrvQuoteTy(d2)) when DrvSort.equal(d1, d2) => Some(ty1)
   | (DrvQuoteTy(_), _) => None
-  | (Label(_), Label("")) => Some(ty1)
-  | (Label(""), Label(_)) => Some(ty2)
   | (Label(name1), Label(name2))
-      when LabeledTuple.match_labels(name1, name2) =>
+      when LabeledTuple.equal_label(name1, name2) =>
     Some(ty1)
   | (Label(_), _) => None
   | (Arrow(ty1, ty2), Arrow(ty1', ty2')) =>
@@ -1855,18 +2042,18 @@ let rec meet =
     let xs = ClosedSig.items(xs);
     let ys = ClosedSig.items(ys);
     let x_items =
-      xs |> List.filter(item => Option.is_some(Sig.member_of_item(item)));
+      xs |> List.filter(~f=item => Option.is_some(Sig.member_of_item(item)));
     let mx = Sig.members(x_items);
     let my = Sig.members(ys);
     let hole_x = Sig.has_hole_item(xs);
     let hole_y = Sig.has_hole_item(ys);
     let within = (a: list(Sig.member), b: list(Sig.member)) =>
       List.for_all(
-        x => Option.is_some(Sig.find_value(b, x)),
+        ~f=x => Option.is_some(Sig.find_value(b, x)),
         Sig.value_names(a),
       )
       && List.for_all(
-           t => Option.is_some(Sig.find_type_def(b, t)),
+           ~f=t => Option.is_some(Sig.find_type_def(b, t)),
            Sig.type_names(a),
          );
     if (!(hole_y || within(mx, my)) || !(hole_x || within(my, mx))) {
@@ -1893,14 +2080,14 @@ let rec meet =
       let+ items = OptUtil.traverse(meet_item, x_items);
       let extra =
         my
-        |> List.filter((m: Sig.member) =>
+        |> List.filter(~f=(m: Sig.member) =>
              switch (m) {
              | Val(x, _) => Option.is_none(Sig.find_value(mx, x))
              | TypeManifest(n, _) =>
                Option.is_none(Sig.find_type_def(mx, n))
              }
            )
-        |> List.map(Sig.item_of_member);
+        |> List.map(~f=Sig.item_of_member);
       let hole = hole_x && hole_y ? [TempGrammar.Sig.empty_hole()] : [];
       Sig(Closed(ClosedSig.of_items(items @ extra @ hole))) |> temp;
     };
@@ -1937,7 +2124,7 @@ let rec match_synswitch = (t1: t, t2: t) => {
     Arrow(match_synswitch(ty1, ty1'), match_synswitch(ty2, ty2')) |> rewrap1
   | (Arrow(_), _) => t1
   | (Prod(tys1), Prod(tys2)) when List.length(tys1) == List.length(tys2) =>
-    let tys = List.map2(match_synswitch, tys1, tys2);
+    let tys = List.map2_exn(tys1, tys2, ~f=match_synswitch);
     Prod(tys) |> rewrap1;
   | (Prod(_), _) => t1
   | (TupLabel(label1, ty1), TupLabel(label2, ty2)) =>
@@ -1958,13 +2145,13 @@ let rec match_synswitch = (t1: t, t2: t) => {
 
 let meet_all = (~empty: t, ctx: Ctx.t, ts: list(t)): option(t) =>
   List.fold_left(
-    (acc, ty) => OptUtil.and_then(meet(ctx, ty), acc),
-    Some(empty),
+    ~f=(acc, ty) => OptUtil.and_then(meet(ctx, ty), acc),
+    ~init=Some(empty),
     ts,
   );
 
 let is_consistent = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
-  meet(ctx, ty1, ty2) != None;
+  Option.is_some(meet(ctx, ty1, ty2));
 
 /**
    * Determines if one type (`ty1`) is more precise than another type (`ty2`) within a given context (`ctx`).
@@ -2123,7 +2310,7 @@ let rec needs_parens = (ty: t): bool =>
 
 let pretty_print_tvar = (tv: TPat.t): string =>
   switch (IdTagged.term_of(tv)) {
-  | Var(x) => x
+  | Var(x) => TyVar.written(x)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => "?"
@@ -2142,7 +2329,7 @@ let rec pretty_print = (ty: t): string =>
   | DrvQuoteTy(d) => DrvSort.to_string(d)
   | Atom(Nat) => "Nat"
   | Atom(SInt) => "SInt"
-  | Var(tvar) => tvar
+  | Var(tvar) => TyVar.written(tvar)
   | List(t) => "[" ++ pretty_print(t) ++ "]"
   | Arrow(t1, t2) => paren_pretty_print(t1) ++ " -> " ++ pretty_print(t2)
   | Sum(sm) =>
@@ -2151,8 +2338,8 @@ let rec pretty_print = (ty: t): string =>
     | [t0] => "+" ++ ctr_pretty_print(t0)
     | [t0, ...ts] =>
       List.fold_left(
-        (acc, t) => acc ++ " + " ++ ctr_pretty_print(t),
-        ctr_pretty_print(t0),
+        ~f=(acc, t) => acc ++ " + " ++ ctr_pretty_print(t),
+        ~init=ctr_pretty_print(t0),
         ts,
       )
     }
@@ -2160,8 +2347,8 @@ let rec pretty_print = (ty: t): string =>
   | Prod([t0, ...ts]) =>
     "("
     ++ List.fold_left(
-         (acc, t) => acc ++ ", " ++ pretty_print(t),
-         pretty_print(t0),
+         ~f=(acc, t) => acc ++ ", " ++ pretty_print(t),
+         ~init=pretty_print(t0),
          ts,
        )
     ++ ")"
@@ -2214,7 +2401,7 @@ let rec pretty_print = (ty: t): string =>
       | MultiHole(_) => "?"
       };
     "{ "
-    ++ String.concat("; ", List.map(sig_item_str, Sig.items(s)))
+    ++ String.concat(~sep="; ", List.map(~f=sig_item_str, Sig.items(s)))
     ++ " }";
   }
 and ctr_pretty_print =
@@ -2253,12 +2440,13 @@ let all_ids = (ty: t): list(Id.t) => {
     switch (term_of(ty)) {
     | Sum(variants) =>
       List.iter(
-        fun
-        | ConstructorMap.Variant(_, ann, opt) => {
-            ids := ann.ids @ ids^;
-            Option.iter(collect_ann_ids, opt);
-          }
-        | BadEntry(t) => collect_ann_ids(t),
+        ~f=
+          fun
+          | ConstructorMap.Variant(_, ann, opt) => {
+              ids := ann.ids @ ids^;
+              Option.iter(~f=collect_ann_ids, opt);
+            }
+          | BadEntry(t) => collect_ann_ids(t),
         variants,
       )
     | Arrow(t1, t2)
@@ -2272,7 +2460,7 @@ let all_ids = (ty: t): list(Id.t) => {
     | Projector(_, t)
     | Rec(_, t)
     | Poly(_, t) => collect_ann_ids(t)
-    | Prod(ts) => List.iter(collect_ann_ids, ts)
+    | Prod(ts) => List.iter(~f=collect_ann_ids, ts)
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
@@ -2284,7 +2472,7 @@ let all_ids = (ty: t): list(Id.t) => {
        prints. */
     | Sig(s) =>
       List.iter(
-        item => Option.iter(collect_ann_ids, Sig.typ_of_item(item)),
+        ~f=item => Option.iter(~f=collect_ann_ids, Sig.typ_of_item(item)),
         Sig.items(s),
       )
     };
@@ -2313,17 +2501,17 @@ let variant_all_ids = (v: ConstructorMap.variant(t)): list(Id.t) =>
 let rec diff =
         (
           ~ctx: option(Ctx.t)=?,
-          ~expanded_aliases: list(string)=[],
+          ~expanded_aliases: list(TyVar.t)=[],
           ty: t,
           ty': t,
         )
         : list(Id.t) => {
   let get_ids = () => all_ids(ty');
   let expand = name =>
-    if (List.exists(String.equal(name), expanded_aliases)) {
+    if (List.exists(expanded_aliases, ~f=TyVar.equal(name))) {
       None;
     } else {
-      ctx |> Option.map(Ctx.lookup_alias(_, name)) |> Option.join;
+      ctx |> Option.map(~f=Ctx.lookup_alias(_, name)) |> Option.join;
     };
   switch (term_of(ty), term_of(ty')) {
   | (Parens(t1), _) => diff(~ctx?, ~expanded_aliases, t1, ty')
@@ -2337,21 +2525,22 @@ let rec diff =
   | (_, Parens(t2)) =>
     let inner = diff(~ctx?, ~expanded_aliases, ty, t2);
     let wrapped_replaced =
-      IdTagged.ids(t2) |> List.exists(id => List.mem(id, inner));
+      IdTagged.ids(t2)
+      |> List.exists(~f=id => List.mem(inner, id, ~equal=Id.equal));
     wrapped_replaced ? IdTagged.ids(ty') @ inner : inner;
   /* Runtime knowing less than statics is not something runtime supplied:
      `?` on the right is unmarked whatever stands on the left. */
   | (_, Unknown(_)) => []
   | (Unknown(_), _) => get_ids()
-  | (Atom(c1), Atom(c2)) when c1 == c2 => []
+  | (Atom(c1), Atom(c2)) when Atom.equal_cls(c1, c2) => []
   | (Atom(_), _) => get_ids()
-  | (DrvQuoteTy(d1), DrvQuoteTy(d2)) when d1 == d2 => []
+  | (DrvQuoteTy(d1), DrvQuoteTy(d2)) when DrvSort.equal(d1, d2) => []
   | (DrvQuoteTy(_), _) => get_ids()
-  | (Label(l1), Label(l2)) when l1 == l2 => []
+  | (Label(l1), Label(l2)) when String.equal(l1, l2) => []
   | (Label(_), _) => get_ids()
   | (ExplicitNonlabel, ExplicitNonlabel) => []
   | (ExplicitNonlabel, _) => get_ids()
-  | (Var(v1), Var(v2)) when v1 == v2 => []
+  | (Var(v1), Var(v2)) when TyVar.equal(v1, v2) => []
   | (Var(name), _) =>
     switch (expand(name)) {
     | Some(expanded) =>
@@ -2369,13 +2558,14 @@ let rec diff =
   | (_, Var(name)) =>
     switch (expand(name)) {
     | Some(expanded) =>
-      diff(
-        ~ctx?,
-        ~expanded_aliases=[name, ...expanded_aliases],
-        ty,
-        expanded,
+      List.is_empty(
+        diff(
+          ~ctx?,
+          ~expanded_aliases=[name, ...expanded_aliases],
+          ty,
+          expanded,
+        ),
       )
-      == []
         ? [] : get_ids()
     | None => get_ids()
     }
@@ -2392,7 +2582,7 @@ let rec diff =
     diff(~ctx?, t1a, t2a) @ diff(~ctx?, t1b, t2b)
   | (Arrow(_), _) => get_ids()
   | (Prod(tys1), Prod(tys2)) when List.length(tys1) == List.length(tys2) =>
-    List.map2(diff(~ctx?), tys1, tys2) |> List.concat
+    List.map2_exn(tys1, tys2, ~f=diff(~ctx?)) |> List.concat
   | (Prod(_), _) => get_ids()
   | (TupLabel(l1, t1), TupLabel(l2, t2)) =>
     diff(~ctx?, l1, l2) @ diff(~ctx?, t1, t2)
@@ -2412,31 +2602,32 @@ let rec diff =
         sm1,
         sm2,
       );
-    if (left != []) {
+    if (!List.is_empty(left)) {
       /* A constructor missing on the right makes the whole Sum different. */
       get_ids();
     } else {
       let matched_ids =
         List.concat_map(
-          ((v1, v2)) =>
-            switch (v1, v2) {
-            | (
-                ConstructorMap.Variant(_, _, Some(t1)),
-                ConstructorMap.Variant(_, _, Some(t2)),
-              ) =>
-              diff(~ctx?, t1, t2)
-            | (
-                ConstructorMap.Variant(_, _, None),
-                ConstructorMap.Variant(_, _, None),
-              ) =>
-              []
-            | (ConstructorMap.BadEntry(t1), ConstructorMap.BadEntry(t2)) =>
-              diff(~ctx?, t1, t2)
-            | (_, v2) => variant_all_ids(v2)
-            },
+          ~f=
+            ((v1, v2)) =>
+              switch (v1, v2) {
+              | (
+                  ConstructorMap.Variant(_, _, Some(t1)),
+                  ConstructorMap.Variant(_, _, Some(t2)),
+                ) =>
+                diff(~ctx?, t1, t2)
+              | (
+                  ConstructorMap.Variant(_, _, None),
+                  ConstructorMap.Variant(_, _, None),
+                ) =>
+                []
+              | (ConstructorMap.BadEntry(t1), ConstructorMap.BadEntry(t2)) =>
+                diff(~ctx?, t1, t2)
+              | (_, v2) => variant_all_ids(v2)
+              },
           inter,
         );
-      let right_ids = List.concat_map(variant_all_ids, right);
+      let right_ids = List.concat_map(~f=variant_all_ids, right);
       matched_ids @ right_ids;
     };
   | (Sum(_), _) => get_ids()

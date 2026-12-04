@@ -1,3 +1,4 @@
+open Poly;
 /* MAKETERM
 
      This parses tile structure into term structure.
@@ -80,13 +81,14 @@ let is_nary =
     )
     : option(list('sort)) =>
   if (delims
-      |> List.map(snd)
+      |> List.map(~f=snd)
       |> List.for_all(
-           fun
-           | (F(f), []) => is_delim(f)
-           | _ => false,
+           ~f=
+             fun
+             | (F(f), []) => is_delim(f)
+             | _ => false,
          )) {
-    kids |> List.map(is_sort) |> OptUtil.sequence;
+    kids |> List.map(~f=is_sort) |> OptUtil.sequence;
   } else {
     None;
   };
@@ -125,19 +127,20 @@ let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
   | MultiHole(kids) =>
     kids
     |> List.map(
-         fun
-         | Grammar.Mod(m) => flatten_mod(m)
-         | Grammar.Exp(e) => [Mod.of_exp(e)]
-         | other => [
-             Mod.of_exp(
-               IdTagged.mk_internal(
-                 [Id.derive(~salt="mod-other", Any.rep_id(other))],
-                 MultiHole([other]): Exp.term,
+         ~f=
+           fun
+           | Grammar.Mod(m) => flatten_mod(m)
+           | Grammar.Exp(e) => [Mod.of_exp(e)]
+           | other => [
+               Mod.of_exp(
+                 IdTagged.mk_internal(
+                   [Id.derive(~salt="mod-other", Any.rep_id(other))],
+                   MultiHole([other]): Exp.term,
+                 ),
                ),
-             ),
-           ],
+             ],
        )
-    |> List.flatten
+    |> List.concat
   | ModLet(_, _)
   | ModType(_, _)
   | ModExp(_)
@@ -156,11 +159,12 @@ let rec flatten_sig = (s: TermBase.Sig.t): list(TermBase.Sig.t) =>
   | MultiHole(kids) =>
     kids
     |> List.map(
-         fun
-         | (Grammar.Sig(s): TermBase.Any.t) => flatten_sig(s)
-         | other => [Sig.fresh(MultiHole([other]))],
+         ~f=
+           fun
+           | (Grammar.Sig(s): TermBase.Any.t) => flatten_sig(s)
+           | other => [Sig.fresh(MultiHole([other]))],
        )
-    |> List.flatten
+    |> List.concat
   | SigLet(_)
   | SigType(_, _)
   | SigModule(_)
@@ -173,17 +177,17 @@ let is_rules = ((ts, kids): tiles): option(Aba.t(Pat.t, Exp.t)) => {
   let+ ps =
     (ts: list(tile))
     |> List.map(
-         fun
-         | (_, (F(Compound(Rule)), [Pat(p)])) => Some(p)
-         | _ => None: tile => option(TermBase.pat_t),
+         ~f=fun
+            | (_, (F(Compound(Rule)), [Pat(p)])) => Some(p)
+            | _ => None: tile => option(TermBase.pat_t),
        )
     |> OptUtil.sequence
   and+ clauses =
     kids
     |> List.map(
-         fun
-         | Exp(clause) => Some(clause)
-         | _ => None: TermBase.any_t => option(TermBase.exp_t),
+         ~f=fun
+            | Exp(clause) => Some(clause)
+            | _ => None: TermBase.any_t => option(TermBase.exp_t),
        )
     |> OptUtil.sequence;
   Aba.mk(ps, clauses);
@@ -193,23 +197,25 @@ let is_drv_rules = ((ts, kids): tiles): option(Aba.t(Drv.Pat.t, Drv.Exp.t)) => {
   let+ ps =
     ts
     |> List.map(
-         fun
-         | (_, (F(Compound(Rule)), [Grammar.Drv(Pat(p))])) => Some(p)
-         | _ => None,
+         ~f=
+           fun
+           | (_, (F(Compound(Rule)), [Grammar.Drv(Pat(p))])) => Some(p)
+           | _ => None,
        )
     |> OptUtil.sequence
   and+ clauses =
     kids
     |> List.map(
-         fun
-         | Grammar.Drv(Exp(clause)) => Some(clause)
-         | _ => None,
+         ~f=
+           fun
+           | Grammar.Drv(Exp(clause)) => Some(clause)
+           | _ => None,
        )
     |> OptUtil.sequence;
   Aba.mk(ps, clauses);
 };
 
-let ids_of_tiles = (tiles: tiles) => List.map(fst, Aba.get_as(tiles));
+let ids_of_tiles = (tiles: tiles) => List.map(~f=fst, Aba.get_as(tiles));
 let ids =
   fun
   | Op(tiles)
@@ -221,7 +227,7 @@ let kids_of_tile = ((_id, (_head, kids)): tile) => kids;
 let kids_of_tiles = (tiles: tiles) =>
   tiles
   |> Aba.map_a(kids_of_tile)
-  |> Aba.join(Fun.id, kid => [kid])
+  |> Aba.join(Fn.id, kid => [kid])
   |> List.concat;
 let kids_of_unsorted =
   fun
@@ -241,13 +247,13 @@ let term_data: ref(TermData.t) = ref(Id.Map.empty);
    records each one's pieces and skel, so the parse indexes an array and
    doesn't build the skel again */
 let levels: ref(Segment.SecondaryCollection.levels) =
-  ref(Hashtbl.create(1));
+  ref(Stdlib.Hashtbl.create(1));
 
 let level_of = (seg: Segment.t): option(Segment.SecondaryCollection.level) =>
   switch (seg) {
   | [p, ..._] =>
-    switch (Hashtbl.find_opt(levels^, Piece.id(p))) {
-    | Some(l) when l.l_seg === seg => Some(l)
+    switch (Stdlib.Hashtbl.find_opt(levels^, Piece.id(p))) {
+    | Some(l) when phys_equal(l.l_seg, seg) => Some(l)
     | _ => None
     }
   | [] => None
@@ -264,7 +270,7 @@ let pieces_of = (seg: Segment.t): array(Piece.t) =>
   };
 
 let has_concave_grout =
-  Array.exists((p: Piece.t) =>
+  Array.exists(~f=(p: Piece.t) =>
     switch (p) {
     | Grout({shape: Concave, _}) => true
     | _ => false
@@ -289,11 +295,12 @@ let record_term_data = (sort: Sort.t, seg: Segment.t, skel: Skel.t): unit => {
   term_data :=
     Aba.get_as(Skel.root(skel))
     |> List.fold_left(
-         (map, i) => {
-           let p = arr[i];
-           Id.Map.add(Piece.id(p), TermData.mk(p, sort, skel, seg), map);
-         },
-         term_data^,
+         ~f=
+           (map, i) => {
+             let p = arr[i];
+             Id.Map.add(Piece.id(p), TermData.mk(p, sort, skel, seg), map);
+           },
+         ~init=term_data^,
        );
 };
 
@@ -329,9 +336,9 @@ let get_incomplete = (ids: list(Id.t)): IdTagged.IdTag.incomplete_tiles =>
   Id.Map.is_empty(shard_masks^)
     ? []
     : ids
-      |> List.filter_map(id =>
+      |> List.filter_map(~f=id =>
            Id.Map.find_opt(id, shard_masks^)
-           |> Option.map(mask => (id, mask))
+           |> Option.map(~f=mask => (id, mask))
          );
 
 /* Surface spelling of the token a *_term branch just parsed, when its
@@ -417,7 +424,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
   fun
   | {term: Var(ctr), annotation: {ids, secondary, _}} =>
     Variant(
-      ctr,
+      TyVar.written(ctr),
       {
         ids,
         secondary: to_variant_secondary(secondary),
@@ -446,7 +453,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
     /* For constructor applications, use the inner before (constructor's leading space)
        and outer after (trailing space on the whole application) for round-tripping */
     Variant(
-      ctr,
+      TyVar.written(ctr),
       {
         ids: ids_ctr @ ids_ap,
         secondary: (inner_before, outer_after),
@@ -465,7 +472,7 @@ let op_lexeme = (f: Form.t): option(Token.t) =>
   };
 
 let is_hole_label = (t: string) =>
-  t == " "
+  String.equal(t, " ")
   || Token.is_explicit_hole(t)
   || Token.is_implicit_hole_marker(t)
   || Token.is_llm_hole(t);
@@ -484,8 +491,14 @@ let is_exp_only_head = (~host: Sort.t, h: head): bool =>
       switch (Form.base_candidates(label)) {
       | [] => false
       | cands =>
-        List.exists(((_, m): (Form.t, Mold.t)) => m.out == Sort.Exp, cands)
-        && List.for_all(((_, m): (Form.t, Mold.t)) => m.out != host, cands)
+        List.exists(
+          ~f=((_, m): (Form.t, Mold.t)) => m.out == Sort.Exp,
+          cands,
+        )
+        && List.for_all(
+             ~f=((_, m): (Form.t, Mold.t)) => m.out != host,
+             cands,
+           )
       }
     );
   | ProjWrap
@@ -495,7 +508,7 @@ let is_exp_only_head = (~host: Sort.t, h: head): bool =>
 let root_heads: unsorted => list(head) =
   tm => {
     let of_tiles = (tiles: tiles) =>
-      Aba.get_as(tiles) |> List.map(((_, (h, _))) => h);
+      Aba.get_as(tiles) |> List.map(~f=((_, (h, _))) => h);
     switch (tm) {
     | Op(tiles)
     | Pre(tiles, _)
@@ -507,14 +520,14 @@ let root_heads: unsorted => list(head) =
 let all_exp_only = (~host: Sort.t, tm: unsorted): bool =>
   switch (root_heads(tm)) {
   | [] => false
-  | heads => List.for_all(is_exp_only_head(~host), heads)
+  | heads => List.for_all(~f=is_exp_only_head(~host), heads)
   };
 
 /* Is this kid a constructor-named type variable? (the head of a
    potential sum-type constructor application) */
 let is_ctr_headed: Any.t => bool =
   fun
-  | Typ({term: Var(name), _}) => Token.is_ctr(name)
+  | Typ({term: Var(name), _}) => Token.is_ctr(TyVar.written(name))
   | _ => false;
 
 let is_exp_kid: Any.t => bool =
@@ -601,7 +614,7 @@ and drv_exp_term: unsorted => (Drv.Exp.term, list(Id.t)) = {
           when
             Token.is_var(t)
             && String.length(t) > 1
-            && String.sub(t, 0, 1) == "$" =>
+            && String.equal(String.sub(t, ~pos=0, ~len=1), "$") =>
         ret(Quote(t))
       | _ when Token.is_typ_var(t) => ret(Var(t))
       | _ => ret(hole(tm))
@@ -721,7 +734,7 @@ and drv_pat_term: unsorted => (Drv.Pat.term, list(Id.t)) = {
         when
           Token.is_var(t)
           && String.length(t) > 1
-          && String.sub(t, 0, 1) == "$" =>
+          && String.equal(String.sub(t, ~pos=0, ~len=1), "$") =>
       ret(Quote(t))
     | _ when Token.is_typ_var(t) => ret(Var(t))
     | _ => ret(hole(tm))
@@ -771,7 +784,7 @@ and drv_typ_term: unsorted => (Drv.Typ.term, list(Id.t)) = {
         when
           Token.is_var(t)
           && String.length(t) > 1
-          && String.sub(t, 0, 1) == "$" =>
+          && String.equal(String.sub(t, ~pos=0, ~len=1), "$") =>
       ret(Quote(t))
     | _ when Token.is_typ_var(t) => ret(Var(t))
     | _ => ret(hole(tm))
@@ -807,7 +820,7 @@ and drv_tpat_term: unsorted => (Drv.TPat.term, list(Id.t)) = {
       when
         Token.is_var(t)
         && String.length(t) > 1
-        && String.sub(t, 0, 1) == "$" =>
+        && String.equal(String.sub(t, ~pos=0, ~len=1), "$") =>
     ret(Quote(t))
   | Op(([(_id, (F(Tok(t)), []))], [])) when Token.is_typ_var(t) =>
     ret(Var(t))
@@ -918,22 +931,23 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
           (
             ListLit(
               List.map(
-                (list_item: Grammar.exp_t(IdTagged.IdTag.t)) => {
-                  let (e, rewrap) = IdTagged.unwrap(list_item);
-                  switch (e) {
-                  | TupLabel(_) =>
-                    rewrap(
-                      Tuple([
-                        derived(
-                          ~salt="tuplabel-item",
-                          list_item.annotation.ids,
-                          e,
-                        ),
-                      ]): TermBase.exp_term,
-                    )
-                  | _ => list_item
-                  };
-                },
+                ~f=
+                  (list_item: Grammar.exp_t(IdTagged.IdTag.t)) => {
+                    let (e, rewrap) = IdTagged.unwrap(list_item);
+                    switch (e) {
+                    | TupLabel(_) =>
+                      rewrap(
+                        Tuple([
+                          derived(
+                            ~salt="tuplabel-item",
+                            list_item.annotation.ids,
+                            e,
+                          ),
+                        ]): TermBase.exp_term,
+                      )
+                    | _ => list_item
+                    };
+                  },
                 es,
               ),
             ),
@@ -978,7 +992,8 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
       | (F(Tok(t)), []) when is_hole_label(t) =>
         set_lexeme(t);
         ret(hole(tm));
-      | (F(Tok(t)), []) when t != " " && !Token.is_explicit_hole(t) =>
+      | (F(Tok(t)), [])
+          when !String.equal(t, " ") && !Token.is_explicit_hole(t) =>
         ret(Invalid(t))
       | _ => ret(hole(tm))
       }
@@ -1073,11 +1088,11 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
           ret(LivelitName(Token.parse_livelit(l)))
         | _ when Exp.is_deferral(arg) =>
           ret(DeferredAp(l, [use_deferral(arg)]))
-        | Tuple(es) when List.exists(Exp.is_deferral, es) => (
+        | Tuple(es) when List.exists(~f=Exp.is_deferral, es) => (
             DeferredAp(
               l,
               List.map(
-                arg => Exp.is_deferral(arg) ? use_deferral(arg) : arg,
+                ~f=arg => Exp.is_deferral(arg) ? use_deferral(arg) : arg,
                 es,
               ),
             ),
@@ -1102,7 +1117,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         [l]
         @ between_kids
         @ [r]
-        |> List.map((child: Exp.t) => {
+        |> List.map(~f=(child: Exp.t) => {
              switch (child) {
              | {term: Tuple([{term: _ as tl, _}]), _} as tup =>
                // We use the Id for the tuple as the ids for the tuplabels
@@ -1211,7 +1226,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
                and juxtaposition must NOT carry a lexeme — the
                elaborator uses its presence to distinguish stuck
                applications from transient juxtaposition. */
-            Option.iter(set_lexeme, op_lexeme(f));
+            Option.iter(~f=set_lexeme, op_lexeme(f));
             hole(tm);
           | _ => hole(tm)
           },
@@ -1224,13 +1239,13 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
          `? : ? t ?` parses as Bin(Exp, [:], Typ) in a typ context, so
          the same-sort Bin patterns above cannot match) */
 
-      Option.iter(set_lexeme, op_lexeme(f));
+      Option.iter(~f=set_lexeme, op_lexeme(f));
       ret(hole(tm));
     }
   | Pre(([(_id, (F(f), []))], []), _) as tm when op_lexeme(f) != None => {
       /* Stranded prefix op; printed back by the 1-kid MultiHole op
          branches */
-      Option.iter(set_lexeme, op_lexeme(f));
+      Option.iter(~f=set_lexeme, op_lexeme(f));
       ret(hole(tm));
     }
   | tm => ret(hole(tm));
@@ -1335,7 +1350,7 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
     | ([(_id, (F(Compound(TypeAsc)), []))], []) => ret(Asc(p, ty))
     | ([(_id, (F(f), []))], []) when op_lexeme(f) != None =>
       /* Unknown infix operator (see the exp Bin fallthrough) */
-      Option.iter(set_lexeme, op_lexeme(f));
+      Option.iter(~f=set_lexeme, op_lexeme(f));
       ret(hole(tm));
     | _ => ret(hole(tm))
     }
@@ -1346,7 +1361,7 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
         [l]
         @ between_kids
         @ [r]
-        |> List.map((child: Pat.t) => {
+        |> List.map(~f=(child: Pat.t) => {
              switch (child) {
              | {term: Tuple([{term: TupLabel(_), _} as tl]), _} => tl
              | _ => child
@@ -1396,7 +1411,7 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
       | ([(_id, (F(Compound(Cons)), []))], []) => ret(Cons(l, r))
       | ([(_id, (F(f), []))], []) when op_lexeme(f) != None =>
         /* Unknown infix operator (see the exp Bin fallthrough) */
-        Option.iter(set_lexeme, op_lexeme(f));
+        Option.iter(~f=set_lexeme, op_lexeme(f));
         ret(hole(tm));
       | _ => ret(hole(tm))
       }
@@ -1425,7 +1440,7 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
     | ([(_id, (F(f), []))], []) when op_lexeme(f) != None =>
       /* Stranded prefix op; printed back by the 1-kid MultiHole op
          branches */
-      Option.iter(set_lexeme, op_lexeme(f));
+      Option.iter(~f=set_lexeme, op_lexeme(f));
       ret(hole(tm));
     | _ => ret(hole(tm))
     }
@@ -1434,13 +1449,13 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
          `? : ? t ?` parses as Bin(Exp, [:], Typ) in a typ context, so
          the same-sort Bin patterns above cannot match) */
 
-      Option.iter(set_lexeme, op_lexeme(f));
+      Option.iter(~f=set_lexeme, op_lexeme(f));
       ret(hole(tm));
     }
   | Pre(([(_id, (F(f), []))], []), _) as tm when op_lexeme(f) != None => {
       /* Stranded prefix op; printed back by the 1-kid MultiHole op
          branches */
-      Option.iter(set_lexeme, op_lexeme(f));
+      Option.iter(~f=set_lexeme, op_lexeme(f));
       ret(hole(tm));
     }
   | tm => ret(hole(tm));
@@ -1491,7 +1506,8 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
         | (Some(term), _) => term
         | (_, (F(Tok("_")), [])) => ExplicitNonlabel
         | (_, (F(Compound(ProofOf)), [Exp(exp)])) => ProofOf(exp)
-        | (_, (F(Tok(t)), [])) when Token.is_typ_var(t) => Var(t)
+        | (_, (F(Tok(t)), [])) when Token.is_typ_var(t) =>
+          Var(TyVar.of_written(t))
         | (_, (F(Tok(t)), [])) when Token.is_quoted_label(t) =>
           set_lexeme(t);
           Label(Token.strip_quotes(~quote=Token.label_delim, t));
@@ -1576,7 +1592,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
   | Bin(Typ(t1), tiles, Typ(t2)) as tm when is_typ_bsum(tiles) != None =>
     switch (is_typ_bsum(tiles)) {
     | Some(between_kids) =>
-      ret(Sum(List.map(parse_sum_term, [t1] @ between_kids @ [t2])))
+      ret(Sum(List.map(~f=parse_sum_term, [t1] @ between_kids @ [t2])))
     | None => ret(hole(tm))
     }
   | Bin(Typ(l), tiles, Typ(r)) as tm =>
@@ -1586,7 +1602,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
         [l]
         @ between_kids
         @ [r]
-        |> List.map((child: Typ.t) => {
+        |> List.map(~f=(child: Typ.t) => {
              switch (child) {
              | {term: Prod([{term: TupLabel(_), _} as tl]), _} => tl
              | _ => child
@@ -1604,7 +1620,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
             TupLabel(
               {
                 annotation: l.annotation,
-                term: Label(name),
+                term: Label(TyVar.written(name)),
               },
               r,
             ),
@@ -1619,7 +1635,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
               l,
               {
                 annotation: r.annotation,
-                term: Label(name),
+                term: Label(TyVar.written(name)),
               },
             ),
           )
@@ -1629,7 +1645,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
         ret(ProdExtension(l, r))
       | ([(_id, (F(f), []))], []) when op_lexeme(f) != None =>
         /* Unknown infix operator (see the exp Bin fallthrough) */
-        Option.iter(set_lexeme, op_lexeme(f));
+        Option.iter(~f=set_lexeme, op_lexeme(f));
         ret(hole(tm));
       | _ => ret(hole(tm))
       }
@@ -1639,13 +1655,13 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
          `? : ? t ?` parses as Bin(Exp, [:], Typ) in a typ context, so
          the same-sort Bin patterns above cannot match) */
 
-      Option.iter(set_lexeme, op_lexeme(f));
+      Option.iter(~f=set_lexeme, op_lexeme(f));
       ret(hole(tm));
     }
   | Pre(([(_id, (F(f), []))], []), _) as tm when op_lexeme(f) != None => {
       /* Stranded prefix op; printed back by the 1-kid MultiHole op
          branches */
-      Option.iter(set_lexeme, op_lexeme(f));
+      Option.iter(~f=set_lexeme, op_lexeme(f));
       ret(hole(tm));
     }
   | tm => ret(hole(tm));
@@ -1665,7 +1681,8 @@ and tpat_term: unsorted => TPat.term = {
     | ([(_id, tile)], []) =>
       ret(
         switch (tile) {
-        | (F(Tok(t)), []) when Token.is_typ_var(t) => Var(t)
+        | (F(Tok(t)), []) when Token.is_typ_var(t) =>
+          Var(TyVar.of_written(t))
         | (F(Tok(t)), []) when is_hole_label(t) =>
           set_lexeme(t);
           hole(tm);
@@ -1716,7 +1733,7 @@ and mod_term: unsorted => TermBase.Mod.term = {
       /* Flatten all mod items into MultiHole, like tuples flatten into Tuple */
       let all_items =
         [Grammar.Mod(m1)]
-        @ List.map(m => Grammar.Mod(m), between_kids)
+        @ List.map(~f=m => Grammar.Mod(m), between_kids)
         @ [Grammar.Mod(m2)];
       ret(MultiHole(all_items));
     | None => ret(hole(Bin(Mod(m1), tiles, Mod(m2))))
@@ -1765,7 +1782,7 @@ and sig_term: unsorted => TermBase.Sig.term = {
       let sig_to_any = (s): TermBase.Any.t => Grammar.Sig(s);
       let all_items =
         [sig_to_any(s1)]
-        @ List.map(sig_to_any, between_kids)
+        @ List.map(~f=sig_to_any, between_kids)
         @ [sig_to_any(s2)];
       ret(MultiHole(all_items));
     | None => ret(hole(Bin(Sig(s1), tiles, Sig(s2))))
@@ -1829,7 +1846,7 @@ and rul = (unsorted): Rul.t => {
       | Some((ps, leading_clauses)) =>
         mk_rules(
           scrut,
-          List.combine(ps, leading_clauses @ [last_clause]),
+          List.zip_exn(ps, leading_clauses @ [last_clause]),
           ids(unsorted),
         )
       | None => mk_rules(e, [], [Id.invalid])
@@ -1895,8 +1912,8 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
       [wrapped];
     | Tile({shards, children, _} as t) =>
       Aba.aba_triples(Aba.mk(shards, children))
-      |> List.map(((l, kid, r)) => {
-           let s = l + 1 == r ? List.nth(Tile.mold(t).in_, l) : Sort.Any;
+      |> List.map(~f=((l, kid, r)) => {
+           let s = l + 1 == r ? List.nth_exn(Tile.mold(t).in_, l) : Sort.Any;
            go_s(s, skel_of(~sort=s, kid), kid);
          })
     };
@@ -1926,8 +1943,8 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
     let p_l = Aba.first_a(root);
     let p_r = Aba.last_a(root);
     // TODO throw proper exceptions
-    let (l, _) = Option.get(Piece.nibs(p_l));
-    let (_, r) = Option.get(Piece.nibs(p_r));
+    let (l, _) = Option.value_exn(Piece.nibs(p_l));
+    let (_, r) = Option.value_exn(Piece.nibs(p_r));
     (l.sort, r.sort);
   };
 
@@ -1950,7 +1967,7 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
  * Only skel and base_seg should be updated to match the outer term. */
 let consolidate_adopted = (): unit => {
   adopted_ids^
-  |> List.iter(id => {
+  |> List.iter(~f=id => {
        switch (Id.Map.find_opt(id, map^)) {
        | None => ()
        | Some(term) =>
@@ -1998,7 +2015,7 @@ let fresh =
   projectors := Id.Map.empty;
   projector_list := [];
   adopted_ids := [];
-  levels := Hashtbl.create(16);
+  levels := Stdlib.Hashtbl.create(16);
   secondary_map := Segment.SecondaryCollection.collect(~levels=levels^, seg);
   shard_masks := masks;
   pending_lexeme := None;

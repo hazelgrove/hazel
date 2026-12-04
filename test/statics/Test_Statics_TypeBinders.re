@@ -7,11 +7,12 @@ open Test_Statics_Prelude;
 
 /* The (rec binder, alias binder) id pairs the alias [name] has in the
    contexts statics recorded for [code]. */
-let rec_binder_ids = (name: string, code: string): list((Id.t, Id.t)) =>
+let rec_binder_ids = (name: string, code: string): list((Id.t, Id.t)) => {
+  let x = TyVar.of_written(name);
   Id.Map.fold(
     (_, info: Info.t, pairs) => {
       let ctx = Info.ctx_of(info);
-      switch (Ctx.lookup_alias(ctx, name), Ctx.lookup_tvar_id(ctx, name)) {
+      switch (Ctx.lookup_alias(ctx, x), Ctx.lookup_tvar_id(ctx, x)) {
       | (Some({term: Rec(tp, _), _}), Some(id)) => [
           (TPat.rep_id(tp), id),
           ...pairs,
@@ -22,6 +23,7 @@ let rec_binder_ids = (name: string, code: string): list((Id.t, Id.t)) =>
     statics(parse_exp(code)),
     [],
   );
+};
 
 let tests = (
   "Statics.TypeBinders",
@@ -38,15 +40,13 @@ let tests = (
           false,
           List.is_empty(pairs),
         );
-        List.iter(
-          ((rec_binder, alias)) =>
-            check(
-              string,
-              "the rec binder's id",
-              Id.to_string(alias),
-              Id.to_string(rec_binder),
-            ),
-          pairs,
+        List.iter(pairs, ~f=((rec_binder, alias)) =>
+          check(
+            string,
+            "the rec binder's id",
+            Id.to_string(alias),
+            Id.to_string(rec_binder),
+          )
         );
       },
     ),

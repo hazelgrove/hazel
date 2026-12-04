@@ -16,12 +16,12 @@ let single: Simple.t = {
     ],
     [],
   ),
-  explanation: "A let declaration in a module binds a value accessible as a field of the module.",
+  explanation: "A let declaration in a module binds a value accessible as a member of the module.",
   examples: [
     {
       sub_id: ModLet1,
       term: mk_example("let m = {\nlet x = 1;\nlet y = x + 1\n} in m.y"),
-      message: "A module with two let declarations. The field y uses x and is accessed via dot notation.",
+      message: "A module with two let declarations. The member y uses x and is accessed via dot notation.",
     },
   ],
 };

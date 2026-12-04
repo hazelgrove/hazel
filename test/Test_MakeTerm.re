@@ -482,13 +482,15 @@ let tests =
               ~root=Exp,
               "let t = (a=1) in\nlet f = fun (b=x) -> x in\nlet ty : (c=Int) = (c=2) in\n[d=3]",
             )
-            |> Option.get;
+            |> Option.value_exn;
           check(
             Alcotest.bool,
             "same terms, ids included",
             true,
-            Haz3lcore.MakeTerm.go_impl(seg).term
-            == Haz3lcore.MakeTerm.go_impl(seg).term,
+            Poly.equal(
+              Haz3lcore.MakeTerm.go_impl(seg).term,
+              Haz3lcore.MakeTerm.go_impl(seg).term,
+            ),
           );
         },
       ),
