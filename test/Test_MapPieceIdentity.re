@@ -15,34 +15,28 @@ let segment_of = (text: string): Segment.t =>
 
 /* The last tile, depth-first: deep inside the last item. */
 let rec last_tile = (seg: Segment.t): option(Tile.t) =>
-  List.fold_left(
-    (acc, p: Piece.t) =>
-      switch (p) {
-      | Tile(t) =>
-        switch (
-          List.fold_left(
-            (a, c) =>
-              switch (last_tile(c)) {
-              | Some(t) => Some(t)
-              | None => a
-              },
-            None,
-            t.children,
-          )
-        ) {
-        | Some(inner) => Some(inner)
-        | None => Some(t)
-        }
-      | _ => acc
-      },
-    None,
-    seg,
+  List.fold(seg, ~init=None, ~f=(acc, p: Piece.t) =>
+    switch (p) {
+    | Tile(t) =>
+      switch (
+        List.fold(t.children, ~init=None, ~f=(a, c) =>
+          switch (last_tile(c)) {
+          | Some(t) => Some(t)
+          | None => a
+          }
+        )
+      ) {
+      | Some(inner) => Some(inner)
+      | None => Some(t)
+      }
+    | _ => acc
+    }
   );
 
 /* Replace the piece with this id by a copy: a new object, same content. */
 let replace_by_copy = (id: Id.t, p: Piece.t): Segment.t =>
   switch (p) {
-  | Tile(t) when t.id == id => [
+  | Tile(t) when Id.equal(t.id, id) => [
       Tile({
         ...t,
         id: t.id,
@@ -53,7 +47,8 @@ let replace_by_copy = (id: Id.t, p: Piece.t): Segment.t =>
 
 let program = "let a = 1 in\nlet b = (2 + 3) * a in\nlet c = [a, b] in\nc";
 
-let bench_enabled = Sys.getenv_opt("HAZEL_BENCH") == Some("1");
+let bench_enabled =
+  Option.equal(String.equal, Sys.getenv("HAZEL_BENCH"), Some("1"));
 
 let tests = (
   "MapPieceIdentity",
@@ -67,7 +62,7 @@ let tests = (
           bool,
           "same object",
           true,
-          ZipperBase.MapPiece.of_segment(p => [p], seg) === seg,
+          phys_equal(ZipperBase.MapPiece.of_segment(p => [p], seg), seg),
         );
       },
     ),
@@ -83,16 +78,19 @@ let tests = (
           };
         let out =
           ZipperBase.MapPiece.of_segment(replace_by_copy(target), seg);
-        check(bool, "the segment changed", false, out === seg);
+        check(bool, "the segment changed", false, phys_equal(out, seg));
         check(
           bool,
           "the first item's pieces are the same objects",
           true,
-          List.hd(out) === List.hd(seg),
+          phys_equal(List.hd_exn(out), List.hd_exn(seg)),
         );
         let kept =
           List.length(
-            List.filter(((a, b)) => a === b, List.combine(out, seg)),
+            List.filter(
+              ~f=((a, b)) => phys_equal(a, b),
+              List.zip_exn(out, seg),
+            ),
           );
         check(
           bool,
@@ -112,8 +110,8 @@ let tests = (
           () => {
             let text =
               String.concat(
-                "",
-                List.init(2000, i =>
+                ~sep="",
+                List.init(2000, ~f=i =>
                   Printf.sprintf("let x%d = %d in\n", i, i)
                 ),
               )
@@ -124,7 +122,7 @@ let tests = (
               | Some(t) => t.id
               | None => fail("no tile")
               };
-            let t0 = Unix.gettimeofday();
+            let t0 = Stdlib.Sys.time();
             for (_ in 1 to 50) {
               ignore(
                 ZipperBase.MapPiece.of_segment(replace_by_copy(target), seg),
@@ -132,7 +130,7 @@ let tests = (
             };
             Printf.printf(
               "BENCH MapPiece one change in 2000 lets: %.2f ms per update\n",
-              (Unix.gettimeofday() -. t0) *. 1000. /. 50.,
+              (Stdlib.Sys.time() -. t0) *. 1000. /. 50.,
             );
           },
         ),

@@ -1,4 +1,5 @@
 open Util;
+open Poly;
 
 include CaretBase;
 
@@ -40,7 +41,7 @@ let add_manual = (~model=?, id: Id.t, kind: ProjectorCore.Kind.t, z: t): t =>
     x =>
       [
         (id, Refractors.mk_entry(~model?, kind)),
-        ...List.filter(((id', _)) => id' != id, x),
+        ...List.filter(~f=((id', _)) => id' != id, x),
       ],
     z,
   );
@@ -124,14 +125,15 @@ module MapPiece = {
     let changed = ref(false);
     let out =
       List.concat_map(
-        p => {
-          let ps = List.map(of_piece(f), f(p));
-          switch (ps) {
-          | [q] when q === p => ()
-          | _ => changed := true
-          };
-          ps;
-        },
+        ~f=
+          p => {
+            let ps = List.map(~f=of_piece(f), f(p));
+            switch (ps) {
+            | [q] when phys_equal(q, p) => ()
+            | _ => changed := true
+            };
+            ps;
+          },
         seg,
       );
     changed^ ? out : seg;
@@ -140,15 +142,15 @@ module MapPiece = {
     switch (piece) {
     | Tile(t) =>
       let t' = of_tile(f, t);
-      t' === t ? piece : Tile(t');
+      phys_equal(t', t) ? piece : Tile(t');
     | Grout(_)
     | Projector(_)
     | Secondary(_) => piece
     };
   }
   and of_tile = (f: updater, t: Tile.t): Tile.t => {
-    let children = List.map(of_segment(f), t.children);
-    List.for_all2((a, b) => a === b, children, t.children)
+    let children = List.map(~f=of_segment(f), t.children);
+    List.for_all2_exn(~f=(a, b) => phys_equal(a, b), children, t.children)
       ? t
       : {
         ...t,
@@ -165,8 +167,8 @@ module MapPiece = {
     {
       ...ancestor,
       children: (
-        List.map(of_segment(f), fst(ancestor.children)),
-        List.map(of_segment(f), snd(ancestor.children)),
+        List.map(~f=of_segment(f), fst(ancestor.children)),
+        List.map(~f=of_segment(f), snd(ancestor.children)),
       ),
     };
   };
@@ -178,7 +180,7 @@ module MapPiece = {
   );
 
   let of_ancestors = (f: updater, ancestors: Ancestors.t): Ancestors.t =>
-    List.map(of_generation(f), ancestors);
+    List.map(~f=of_generation(f), ancestors);
 
   let of_selection = (f: updater, selection: Selection.t): Selection.t => {
     {
@@ -211,7 +213,7 @@ module MapPiece = {
 
   let update_left_sib = (f: Piece.t => Segment.t, z: t) => {
     let (l, r) = z.relatives.siblings;
-    let sibs = (List.concat_map(f, l), List.concat_map(f, r));
+    let sibs = (List.concat_map(~f, l), List.concat_map(~f, r));
     put_siblings(sibs, z);
   };
 
@@ -258,8 +260,8 @@ module MapSegment = {
     {
       ...ancestor,
       children: (
-        List.map(of_segment(f), fst(ancestor.children)),
-        List.map(of_segment(f), snd(ancestor.children)),
+        List.map(~f=of_segment(f), fst(ancestor.children)),
+        List.map(~f=of_segment(f), snd(ancestor.children)),
       ),
     };
   };
@@ -271,7 +273,7 @@ module MapSegment = {
   );
 
   let of_ancestors = (f: updater, ancestors: Ancestors.t): Ancestors.t =>
-    List.map(of_generation(f), ancestors);
+    List.map(~f=of_generation(f), ancestors);
 
   let of_selection = (f: updater, selection: Selection.t): Selection.t => {
     {
