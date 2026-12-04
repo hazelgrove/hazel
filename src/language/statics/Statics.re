@@ -1567,8 +1567,22 @@ and uexp_to_info_map =
     | Seq(e1, e2) =>
       let (e1, e1_elab, m) = go(~ana=syn, e1, m);
       let (e2, e2_elab, m) = go(~ana, e2, m);
+      /* (Cyrus's review of #2873, bug 1; Matthew: "Yes, by type") m; e with m
+         an action by its type, Act(T), is bind(m, fun _ -> e), whatever its
+         form: an action in an if, from a helper, or a scoped one was taken for
+         a Seq by its form (ActSugar.is_action) and silently dropped */
+      let is_act =
+        switch (Typ.weak_head_normalize(ctx, e1.ty).term) {
+        | Named("Act", [_]) => true
+        | _ => false
+        };
       add(
-        ~elab_term=Seq(e1_elab, e2_elab) |> rewrap,
+        ~elab_term=
+          (
+            is_act
+              ? ActSugar.seq_bind(e1_elab, e2_elab) : Seq(e1_elab, e2_elab)
+          )
+          |> rewrap,
         ~elab_syn_ty=e2.elab_syn_ty,
         ~marks=[],
         ~co_ctx=CoCtx.union([e1.co_ctx, e2.co_ctx]),
