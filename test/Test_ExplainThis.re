@@ -237,6 +237,17 @@ let corpus = [
   /* Partial application — its doc links a synthesized id that is not a real
      term, which shows up as <unmapped>. */
   ("deferred-ap", "let plus = fun (x, y) -> x + y in plus(1, _)"),
+  /* Module paths and member access, in types and terms, and a tuple type
+     projection for contrast. */
+  (
+    "module-path",
+    "module M = { module P = { type T = Int }; let x = 1 } in let y : M.P.T = M.x in y",
+  ),
+  (
+    "sig-module",
+    "let m : { module P : { type T = Int }; let x : Int } = { module P = { type T = Int }; let x = 1 } in m",
+  ),
+  ("tuple-path", "type P = (x = Int) in let a : P.x = 1 in a"),
   /* These reach forms whose coloring function is named differently from the
      form itself, where a dropped ~colorings argument regresses silently. */
   ("tuplabel-exp", "(x=1)"),
@@ -585,12 +596,12 @@ type T = Int in 1 => TyAliasExp colorings=[Int,T]|},
     "implicit-fun",
     {|(implicit S:(SHOW), x:(S.T)) => Tuple2Pat colorings=[implicit S:(SHOW),x:(S.T)]
 (implicit S:(SHOW), x:(S.T)) => TuplePat colorings=[]
+S => ModuleRefTyp colorings=[]
 S => VarPat colorings=[]
-S => VarTyp colorings=[]
-S.T => DotTyp colorings=[]
+S.T => ModuleDotTyp colorings=[]
 S:(SHOW) => TypAnnPat colorings=[S,SHOW]
 SHOW => VarTyp colorings=[]
-`T` => Label colorings=[]
+`T` => ModuleMember colorings=[]
 fun (implicit S:(SHOW), x:(S.T)) -> x => (FunctionExp Base) colorings=[(implicit S:(SHOW), x:(S.T)),x]
 fun (implicit S:(SHOW), x:(S.T)) -> x => (FunctionExp Tuple) colorings=[(implicit S:(SHOW), x:(S.T)),x]
 fun (implicit S:(SHOW), x:(S.T)) -> x => (FunctionExp Tuple2) colorings=[implicit S:(SHOW),x,x:(S.T)]
@@ -614,6 +625,77 @@ f:((implicit S:(SHOW)) -> Int) => TypAnnPat colorings=[(implicit S:(SHOW)) -> In
 implicit S:(SHOW) => ImplicitTyp colorings=[]
 let f:((implicit S:(SHOW)) -> Int) = f in 1 => (LetExp Base) colorings=[f,f]
 let f:((implicit S:(SHOW)) -> Int) = f in 1 => (LetExp Var) colorings=[1,f,f]|},
+  ),
+  (
+    "module-path",
+    {|(M.P).T => ModuleDotTyp colorings=[]
+1 => IntExp colorings=[]
+Int => IntTyp colorings=[]
+M => ModuleRefTyp colorings=[]
+M => VarExp colorings=[]
+M => VarPat colorings=[]
+M.P => ModuleDotTyp colorings=[]
+M.x => ModuleDotExp colorings=[M,`x`]
+P => VarPat colorings=[]
+T => VarTPat colorings=[]
+`P` => ModuleMember colorings=[]
+`T` => ModuleMember colorings=[]
+`x` => ModuleMember colorings=[]
+let x = 1 => ModLetDecl colorings=[]
+let y:((M.P).T) = M.x in y => (LetExp Base) colorings=[M.x,y]
+let y:((M.P).T) = M.x in y => (LetExp Var) colorings=[M.x,y,y]
+module M = { module P = { type T = Int }; let x = 1 } in let y:((M.P).T) = M.x in y => ModuleKeywordExp colorings=[]
+module P = { type T = Int } => ModuleKeywordDecl colorings=[]
+type T = Int => ModTypeDecl colorings=[]
+x => VarPat colorings=[]
+y => VarExp colorings=[]
+y => VarPat colorings=[]
+y:((M.P).T) => TypAnnPat colorings=[(M.P).T,y]
+{ module P = { type T = Int }; let x = 1 } => ModuleExp colorings=[]
+{ type T = Int } => ModuleExp colorings=[]|},
+  ),
+  (
+    "sig-module",
+    {|1 => IntExp colorings=[]
+Int => IntTyp colorings=[]
+P => (no group doc)
+P => VarPat colorings=[]
+P:{ type T = Int } => (no group doc)
+T => VarTPat colorings=[]
+let m:({ module P:{ type T = Int }; let x:Int }) = { module P = { type T = Int }; let x = 1 } in m => (LetExp Base) colorings=[m,{ module P = { type T = Int }; let x = 1 }]
+let m:({ module P:{ type T = Int }; let x:Int }) = { module P = { type T = Int }; let x = 1 } in m => (LetExp Var) colorings=[m,m,{ module P = { type T = Int }; let x = 1 }]
+let x = 1 => ModLetDecl colorings=[]
+let x:Int => SigLetDecl colorings=[]
+m => VarExp colorings=[]
+m => VarPat colorings=[]
+m:({ module P:{ type T = Int }; let x:Int }) => TypAnnPat colorings=[m,{ module P:{ type T = Int }; let x:Int }]
+module P = { type T = Int } => ModuleKeywordDecl colorings=[]
+module P:{ type T = Int } => SigModuleDecl colorings=[]
+type T = Int => ModTypeDecl colorings=[]
+type T = Int => SigTypeDecl colorings=[]
+x => VarPat colorings=[]
+x:(Int) => TypAnnPat colorings=[Int,x]
+{ module P = { type T = Int }; let x = 1 } => ModuleExp colorings=[]
+{ module P:{ type T = Int }; let x:Int } => SigTyp colorings=[]
+{ type T = Int } => ModuleExp colorings=[]
+{ type T = Int } => SigTyp colorings=[]|},
+  ),
+  (
+    "tuple-path",
+    {|(x=Int) => TupleTyp colorings=[]
+1 => IntExp colorings=[]
+Int => IntTyp colorings=[]
+P => VarTPat colorings=[]
+P => VarTyp colorings=[]
+P.x => DotTyp colorings=[]
+`x` => Label colorings=[]
+a => VarExp colorings=[]
+a => VarPat colorings=[]
+a:(P.x) => TypAnnPat colorings=[P.x,a]
+let a:(P.x) = 1 in a => (LetExp Base) colorings=[1,a]
+let a:(P.x) = 1 in a => (LetExp Var) colorings=[1,a,a]
+type P = (x=Int) in let a:(P.x) = 1 in a => TyAliasExp colorings=[(x=Int),P]
+x=Int => LabeledTyp colorings=[Int,`x`]|},
   ),
 ];
 
@@ -689,10 +771,24 @@ let expected_groups = [
   "Label",
   "LabeledExp",
   "LabeledPat",
+  "LabeledTyp",
   "ListConcatExp",
   "ListExp",
+  "ModLetDecl",
+  "ModTypeDecl",
+  "ModuleDotExp",
+  "ModuleDotTyp",
+  "ModuleExp",
+  "ModuleKeywordDecl",
+  "ModuleKeywordExp",
+  "ModuleMember",
+  "ModuleRefTyp",
   "PipelineExp",
   "SeqExp",
+  "SigLetDecl",
+  "SigModuleDecl",
+  "SigTyp",
+  "SigTypeDecl",
   "TestExp",
   "Tuple2Exp",
   "Tuple2Pat",
@@ -700,6 +796,7 @@ let expected_groups = [
   "Tuple3Pat",
   "TupleExp",
   "TuplePat",
+  "TupleTyp",
   "TyAliasExp",
   "TypAnnPat",
   "TypFunctionExp",

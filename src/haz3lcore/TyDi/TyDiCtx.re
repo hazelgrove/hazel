@@ -33,7 +33,7 @@ let bound_variables = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
       | Ctx.VarEntry({typ, name, _})
           when Typ.is_consistent(ctx, ty_expect, typ) =>
         Some({
-          content: name,
+          content: TyVar.written(name),
           strategy: Exp(Common(FromCtx(typ))),
         })
       | _ => None,
@@ -64,7 +64,7 @@ let bound_constructors =
       | Ctx.ConstructorEntry({typ, name, _})
           when Typ.is_consistent(ctx, ty, typ) =>
         Some({
-          content: name,
+          content: TyVar.written(name),
           strategy: wrap(FromCtx(typ)),
         })
       | _ => None,
@@ -81,7 +81,7 @@ let bound_aps = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
             Typ.is_consistent(ctx, ty_expect, ty_out)
             && !Typ.is_consistent(ctx, ty_expect, ty_arr) => {
           Some({
-            content: name ++ "(",
+            content: TyVar.written(name) ++ "(",
             strategy: Exp(Common(FromCtxAp(ty_out))),
           });
         }
@@ -103,7 +103,7 @@ let bound_constructor_aps =
             Typ.is_consistent(ctx, ty, ty_out)
             && !Typ.is_consistent(ctx, ty, ty_arr) =>
         Some({
-          content: name ++ "(",
+          content: TyVar.written(name) ++ "(",
           strategy: wrap(FromCtxAp(ty_out)),
         })
       | _ => None,
@@ -146,7 +146,7 @@ let bound_qualified = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
              Typ.is_consistent(ctx, ty_expect, field_ty)
                ? Some(
                    TyDiSuggestion.{
-                     content: name ++ "." ++ label,
+                     content: TyVar.written(name) ++ "." ++ label,
                      strategy: Exp(Common(FromCtx(field_ty))),
                    },
                  )
@@ -175,7 +175,7 @@ let bound_qualified_aps =
                    && !Typ.is_consistent(ctx, ty_expect, field_ty) =>
                Some(
                  TyDiSuggestion.{
-                   content: name ++ "." ++ label ++ "(",
+                   content: TyVar.written(name) ++ "." ++ label ++ "(",
                    strategy: Exp(Common(FromCtxAp(ty_out))),
                  },
                )
