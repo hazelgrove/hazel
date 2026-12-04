@@ -308,11 +308,24 @@ module Harness = {
   let check_proven = (msg, pm, proof) =>
     check_status(msg, ProofMap.Proven, pm, proof);
 
-  /* Tests leave lemmas unfinished (`proof ?`) to use them as axioms. */
-  let check_proven_given_lemmas = check_proven;
+  /* Tests leave lemmas unfinished (`proof ?`) to use them as axioms, and
+   * citing one rests on it: an obligation of its own. These helpers set
+   * those citations aside. */
+  let without_citations = (obs: list(Obligation.t)) =>
+    List.filter(~f=(ob: Obligation.t) => ob.kind != Citation, obs);
+
+  /* Proven, or proven given the unfinished lemmas it cites. */
+  let check_proven_given_lemmas = (msg, pm, proof) =>
+    switch (ProofMap.full_status_of_proof(pm, proof)) {
+    | ProvenModulo(obs) when without_citations(obs) == [] => ()
+    | _ => check_proven(msg, pm, proof)
+    };
 
   let check_obligation_count = (msg, expected: int, pm, proof) => {
-    let count = List.length(ProofMap.obligations_of_proof(pm, proof));
+    let count =
+      List.length(
+        without_citations(ProofMap.obligations_of_proof(pm, proof)),
+      );
     if (count != expected) {
       Alcotest.fail(
         msg
@@ -1442,6 +1455,48 @@ let test_have_premise_needs_closed_cases = () => {
   );
 };
 
+/* Citing a theorem whose proof isn't finished rests on its statement, an
+ * obligation; citing a refuted one is an error on the step. */
+let test_citation_follows_the_cited_verdict = () => {
+  let cite = lemma =>
+    run_named(
+      "t",
+      "theorem lemma = 1 == 2 proof "
+      ++ lemma
+      ++ " in theorem t = 1 == 2 proof at 1 do rewrite lemma end end; step in t",
+    );
+  let (pm, proof) = cite("?");
+  switch (ProofMap.full_status_of_proof(pm, proof)) {
+  | ProvenModulo([{kind: Citation, _}]) => ()
+  | status =>
+    Alcotest.fail(
+      "unfinished: expected ProvenModulo on the citation, got "
+      ++ ProofMap.show_full_status(status),
+    )
+  };
+  let (pm, proof) = cite("step");
+  check_status("refuted", ProofMap.Incomplete, pm, proof);
+  Alcotest.check(
+    Alcotest.bool,
+    "the citing step is marked",
+    true,
+    List.mem(
+      List.concat_map(
+        ~f=((_, entry: ProofMap.entry)) => entry.marks,
+        Id.Map.bindings(pm),
+      ),
+      ProofMark.CitesRefuted("lemma"),
+      ~equal=Poly.equal,
+    ),
+  );
+  let (pm, proof) =
+    run_named(
+      "t",
+      {|theorem lemma = 1 + 1 == 2 proof step in theorem t = 1 + 1 == 2 proof at 1 + 1 do rewrite lemma end end; step in t|},
+    );
+  check_status("proven", ProofMap.Proven, pm, proof);
+};
+
 /* A `forall` step names the goal's binder: a different name renames it,
  * unless the goal already uses that name. */
 let test_forall_renames_the_binder = () => {
@@ -1571,6 +1626,11 @@ let tests = (
       "a have's premise needs its subproof's cases closed",
       `Quick,
       test_have_premise_needs_closed_cases,
+    ),
+    test_case(
+      "a citation follows the cited theorem's verdict",
+      `Quick,
+      test_citation_follows_the_cited_verdict,
     ),
     test_case(
       "each step records the scope it was checked in",

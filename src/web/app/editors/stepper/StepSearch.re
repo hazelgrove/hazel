@@ -231,6 +231,7 @@ let rule_uses =
   |> List.filter(~f=(entry: ProofCtx.entry) =>
        !entry.is_captured
        && !entry.is_shadowed
+       && !Picker.Goal.cites_refuted(goal, entry.name)
        && !String.equal(entry.name, "refl")
        && Option.value_map(only, ~default=true, ~f=String.equal(entry.name))
      )
@@ -576,7 +577,9 @@ let names =
   let named = (kind, entries) =>
     entries
     |> List.filter(~f=(entry: ProofCtx.entry) =>
-         !entry.is_captured && !entry.is_shadowed
+         !entry.is_captured
+         && !entry.is_shadowed
+         && !Picker.Goal.cites_refuted(goal, entry.name)
        )
     |> List.map(~f=(entry: ProofCtx.entry) => (entry.name, kind));
   named(`Scope, scope) @ named(`Axiom, axioms);

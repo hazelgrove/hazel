@@ -188,27 +188,41 @@ module Proofs = {
     check_proof(~statics, ~ctx, ~goal, proof);
   };
 
-  /* The proofs of the theorems evaluation reached. */
+  /* The proofs of the theorems evaluation reached, checked in the order it
+   * reached them, each knowing the verdicts of the theorems before it, so
+   * a proof that cites one can tell whether it rests on a refuted or
+   * unfinished statement. */
   let check_theorems =
-      (~statics: ProofStatics.t, ~elaborated: Exp.t, theorems): ProofMap.t =>
-    List.fold_left(
-      ~f=
-        (proof_map, (id, _, env, _)) =>
-          switch (Exp.find_by_id(id, elaborated)) {
-          | Some({term: Theorem(_, statement, proof, _), _}) =>
-            let namespace =
-              statics.namespace(id)
-              |> Option.value(~default=ProofStatics.empty_namespace);
-            let scope = TheoremNamespace.scope(~env, namespace);
-            ProofMap.union(
-              proof_map,
-              check_theorem(~statics, ~scope, ~statement, proof),
-            );
-          | _ => proof_map
-          },
-      ~init=ProofMap.empty,
-      List.rev(theorems),
-    );
+      (~statics: ProofStatics.t, ~elaborated: Exp.t, theorems): ProofMap.t => {
+    let check = ((proof_map, verdicts), (id, _, env, _)) =>
+      switch (Exp.find_by_id(id, elaborated)) {
+      | Some({term: Theorem(p, statement, proof, _), _}) =>
+        let namespace =
+          statics.namespace(id)
+          |> Option.value(~default=ProofStatics.empty_namespace);
+        let scope = TheoremNamespace.scope(~env, ~verdicts, namespace);
+        let checked = check_theorem(~statics, ~scope, ~statement, proof);
+        let verdict: SemanticCtx.verdict =
+          switch (ProofMap.full_status_of_proof(checked, proof)) {
+          | Proven => Proven
+          | Refuted => Refuted
+          | ProvenModulo(_)
+          | Incomplete => Unfinished
+          };
+        (
+          ProofMap.union(proof_map, checked),
+          [(Pat.rep_id(p), verdict), ...verdicts],
+        );
+      | _ => (proof_map, verdicts)
+      };
+    let (proof_map, _) =
+      List.fold_left(
+        ~f=check,
+        ~init=(ProofMap.empty, []),
+        List.rev(theorems),
+      );
+    proof_map;
+  };
 };
 
 let rec evaluate =

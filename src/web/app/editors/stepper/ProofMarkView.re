@@ -91,6 +91,9 @@ let message =
         },
       ),
     ];
+  | CitesRefuted(name) => [
+      text("`" ++ name ++ "` is refuted, so it can't be cited."),
+    ]
   | RuleDoesNotApply({equality, direction}) => [
       text(
         "Equality \""
