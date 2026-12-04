@@ -54,6 +54,35 @@ type checked_items = {
   probe_targets: SubexpProbeTargets.t,
 };
 
+/* The type the function of an application is analyzed at. A constructor
+   is analyzed at its entry in the expected sum, so its application
+   localizes errors as a constructor's does. A capitalized name that a
+   variable binds more recently than any constructor, as a module's name
+   is, means that variable (see the Constructor arm), so it is analyzed as
+   any function is: how a name is capitalized does not change its errors. */
+let fn_ana = (ctx: Ctx.t, ana: Typ.t, fn: Exp.t): Typ.t => {
+  let any_fn = Arrow(syn, syn) |> Typ.temp;
+  let names_variable = name =>
+    switch (Ctx.newest_var_or_ctr(ctx, name)) {
+    | Some(`Var(_)) => true
+    | Some(`Ctr(_))
+    | None => false
+    };
+  switch (Exp.ctr_name(fn)) {
+  | Some(name) when !names_variable(name) =>
+    switch (ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, name)) {
+    | Some(ty_ana) =>
+      switch (MatchedTyp.arrow(ctx, ty_ana)) {
+      | Some((ty1, ty2)) => Arrow(ty1, ty2) |> Typ.temp
+      | None => any_fn
+      }
+    | None => any_fn
+    }
+  | Some(_)
+  | None => any_fn
+  };
+};
+
 let rec any_to_info_map =
         (
           ~ctx: Ctx.t,
@@ -2023,22 +2052,7 @@ and uexp_to_info_map =
           | _ => None
           };
 
-        /* This logic lets us treat constructors differently to functions in
-           terms of error localization */
-        let fn_ana =
-          switch (Exp.ctr_name(fn)) {
-          | Some(name) =>
-            switch (ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, name)) {
-            | Some(ty_ana) =>
-              switch (MatchedTyp.arrow(ctx, ty_ana)) {
-              | Some((ty1, ty2)) => Arrow(ty1, ty2) |> Typ.temp
-              | None => Arrow(syn, syn) |> Typ.temp
-              }
-            | None => Arrow(syn, syn) |> Typ.temp
-            }
-          | None => Arrow(syn, syn) |> Typ.temp
-          };
-        let (fn, fn_elab, m) = go(~ana=fn_ana, fn, m);
+        let (fn, fn_elab, m) = go(~ana=fn_ana(ctx, ana, fn), fn, m);
         switch (custom_statics) {
         | Some(kind) =>
           CustomStatics.custom_statics_ap(
@@ -2130,22 +2144,7 @@ and uexp_to_info_map =
         | _ => None
         };
 
-      /* This logic lets us treat constructors differently to functions in
-         terms of error localization */
-      let fn_ana =
-        switch (Exp.ctr_name(fn)) {
-        | Some(name) =>
-          switch (ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, name)) {
-          | Some(ty_ana) =>
-            switch (MatchedTyp.arrow(ctx, ty_ana)) {
-            | Some((ty1, ty2)) => Arrow(ty1, ty2) |> Typ.temp
-            | None => Arrow(syn, syn) |> Typ.temp
-            }
-          | None => Arrow(syn, syn) |> Typ.temp
-          }
-        | None => Arrow(syn, syn) |> Typ.temp
-        };
-      let (fn, fn_elab, m) = go(~ana=fn_ana, fn, m);
+      let (fn, fn_elab, m) = go(~ana=fn_ana(ctx, ana, fn), fn, m);
 
       switch (custom_statics) {
       | Some(kind) =>

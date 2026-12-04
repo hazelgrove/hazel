@@ -2009,6 +2009,44 @@ let test_typfun_binder_not_captured_inside_module =
     },
   );
 
+/* A module applied where a sum is expected. Its name is read as the
+   module (the newest binding of the name), so the application localizes
+   errors as any function's does, even when the expected sum has a
+   constructor of that name: the argument "s" is not analyzed against the
+   constructor's Int. */
+let applied_module_source = (name, args) =>
+  Printf.sprintf(
+    {|module %s = {let p : Int = 1} in
+(%s(%s) : (+ T(Int)))|},
+    name,
+    name,
+    args,
+  );
+
+let test_applied_module_named_like_constructor = args =>
+  Alcotest.test_case(
+    "A module applied as "
+    ++ args
+    ++ " has the same marks named as a constructor",
+    `Quick,
+    () => {
+      let kinds = name =>
+        marks_of(applied_module_source(name, args))
+        |> List.map(~f=Language.Mark.Variants.to_name)
+        |> List.sort(~compare=String.compare);
+      Alcotest.(check(bool))(
+        "the module named M has errors",
+        true,
+        !List.is_empty(kinds("M")),
+      );
+      Alcotest.(check(list(string)))(
+        "the same marks as the module named M",
+        kinds("M"),
+        kinds("T"),
+      );
+    },
+  );
+
 let test_typfun_binder_without_collision_is_clean =
   no_marks_test(
     "A typfun binder with no same-named type member is clean",
@@ -3205,6 +3243,8 @@ let tests = (
     test_typfun_binder_not_captured_by_member,
     test_typfun_binder_info_consistent,
     test_typfun_binder_not_captured_inside_module,
+    test_applied_module_named_like_constructor({|"s"|}),
+    test_applied_module_named_like_constructor({|"s", _|}),
     test_typfun_binder_without_collision_is_clean,
     test_alias_definition_not_captured_by_member,
     /* Signature scoping */
