@@ -19,12 +19,20 @@ type t = {
    * program, which `ctx` has no binder for, each with the rebound
    * variables it mentions. */
   captured: list((Id.t, list(Var.t))),
+  /* Variables that may stand for an unfinished computation rather than
+   * a value: those a `fun` of the goal binds, when a focus rewrites
+   * under it. β contracts a lambda at any argument, so its parameter can
+   * receive a diverging one, and a step that is sound only on values
+   * (an `algebra` unknown, a split, an instantiation) must refuse it.
+   * Rebinding a name removes it. */
+  unevaluated: list(Var.t),
 };
 
 let of_ctx_and_env = (~captured=[], ctx: Ctx.t, env: Environment.t(Exp.t)): t => {
   ctx,
   env,
   captured,
+  unevaluated: [],
 };
 
 /* `t` with the types, constructors and variables of `typing` under its
@@ -152,12 +160,28 @@ let add_from_pattern =
         pattern |> Pat.bindings |> Binding.variable_names,
       ),
     );
+  let bound = pattern |> Pat.bindings |> Binding.variable_names;
   {
     ...t,
     ctx,
     env,
+    unevaluated:
+      List.filter(
+        ~f=x => !List.mem(bound, x, ~equal=String.equal),
+        t.unevaluated,
+      ),
   };
 };
+
+/* `t` with `names` marked as possibly unevaluated (`unevaluated`). */
+let mark_unevaluated = (names: list(Var.t), t: t): t => {
+  ...t,
+  unevaluated: names @ t.unevaluated,
+};
+
+/* The first possibly-unevaluated variable free in `e`, if any. */
+let unevaluated_in = (t: t, e: Exp.t): option(Var.t) =>
+  List.find(~f=x => Exp.occurs_free_any([x], e), t.unevaluated);
 
 /* The variables the theorem with this id mentions that the program has
    rebound since it was stated, or none if it is not captured. */

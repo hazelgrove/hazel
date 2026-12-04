@@ -156,6 +156,11 @@ module Harness = {
     | None => false
     };
 
+  let is_divergent_instantiation: ProofMark.t => bool =
+    fun
+    | ProofMark.PossiblyDivergentInstantiation(_) => true
+    | _ => false;
+
   /* Runs `src`, returning the proof map and its first theorem's proof. */
   let run = (src: string): (ProofMap.t, Proof.t) => {
     let (state, _, elab) = src |> parse_exp |> eval_with_proof;

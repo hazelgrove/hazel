@@ -6,8 +6,10 @@ open Poly;
 
 /* Definedness gates.
  *
- * The domain scan (DomainConditions.re) turns partial-primitive
- * applications into ordinary boolean obligations. */
+ * Structural totality (Totality.re) refuses possibly-divergent
+ * instantiations/scrutinees with marks; the domain scan
+ * (DomainConditions.re) turns partial-primitive applications into
+ * ordinary boolean obligations. */
 
 let check_count = (msg, expected, obs) =>
   Alcotest.check(Alcotest.int, msg, expected, List.length(obs));
@@ -59,11 +61,17 @@ let test_parenthesized_binder_still_peels = () => {
 /* --- Instantiations that need nothing ------------------------------- */
 
 /* The common instantiations, a quantified variable or a sum of them,
- * emit no obligations. */
+ * emit no marks and no obligations. */
 let test_instantiation_exemption_var = () => {
   let src = {|theorem t = forall x -> x == x proof at x == x do rewrite refl end end in t|};
   let (pm, proof, obs) = obligations(src);
   check_count("x := x emits zero obligations", 0, obs);
+  Alcotest.check(
+    Alcotest.bool,
+    "no divergence mark",
+    false,
+    has_mark_kind(pm, proof, is_divergent_instantiation),
+  );
   Alcotest.check(
     Alcotest.bool,
     "fully Proven",
@@ -84,22 +92,56 @@ let test_instantiation_exemption_total_ops = () => {
   );
 };
 
-/* A recursive call inside an eval step is fine: eval steps preserve
- * denotation and have no gates. */
+/* --- Totality refusal -------------------------------------------------- */
+
+/* Instantiating at a call of a general-recursive function is refused:
+ * divergence is never an obligation. */
+let test_divergent_instantiation_refused = () => {
+  let src = {|let f = fun n -> if n > 0 then f(n - 1) else 0 in theorem t = f(1) == f(1) proof at f(1) == f(1) do rewrite refl end end in t|};
+  let (pm, proof, obs) = obligations(src);
+  Alcotest.check(
+    Alcotest.bool,
+    "PossiblyDivergentInstantiation mark is emitted",
+    true,
+    has_mark_kind(pm, proof, is_divergent_instantiation),
+  );
+  check_count("a refused step incurs no obligations", 0, obs);
+  Alcotest.check(
+    Alcotest.option(bool),
+    "the refused proof is not proven",
+    None,
+    ProofMap.status_of_proof(pm, proof),
+  );
+};
+
+/* The same recursive call inside an eval step is fine: eval steps
+ * preserve denotation and have no gates. */
 let test_recursive_call_in_eval_step_ungated = () => {
   let src = {|let f = fun n -> if n > 0 then f(n - 1) else 0 in theorem t = f(1) == 0 proof at f(1) do step end in t|};
-  let (_, _, obs) = obligations(src);
+  let (pm, proof, obs) = obligations(src);
   check_count("eval step incurs no obligations", 0, obs);
+  Alcotest.check(
+    Alcotest.bool,
+    "no divergence mark on an eval step",
+    false,
+    has_mark_kind(pm, proof, is_divergent_instantiation),
+  );
 };
 
 /* --- Float division is total ----------------------------------------- */
 
 /* Float division is IEEE-total: `1. /. 0.` is the value infinity.
- * Instantiating at it emits no obligation. */
+ * Instantiating at it emits no obligation and no refusal. */
 let test_float_division_is_total = () => {
   let src = {|theorem t = 1. /. 0. == 1. /. 0. proof at 1. /. 0. == 1. /. 0. do rewrite refl end end in t|};
   let (pm, proof, obs) = obligations(src);
   check_count("float division emits zero obligations", 0, obs);
+  Alcotest.check(
+    Alcotest.bool,
+    "no divergence mark",
+    false,
+    has_mark_kind(pm, proof, is_divergent_instantiation),
+  );
   Alcotest.check(
     Alcotest.bool,
     "fully Proven",
@@ -251,12 +293,17 @@ let tests = (
       test_instantiation_exemption_total_ops,
     ),
     test_case(
+      "recursive-call instantiation is refused",
+      `Quick,
+      test_divergent_instantiation_refused,
+    ),
+    test_case(
       "recursive call inside an eval step is ungated",
       `Quick,
       test_recursive_call_in_eval_step_ungated,
     ),
     test_case(
-      "float division is IEEE-total: no obligation",
+      "float division is IEEE-total: no obligation, no refusal",
       `Quick,
       test_float_division_is_total,
     ),

@@ -46,6 +46,14 @@ type t =
       equality: string,
       var: string,
     })
+  /* Axiom: a metavariable instantiation could not be shown
+   * structurally total (Totality.check). Divergence is ⊥, which no
+   * boolean obligation can rule out. `var` is the rule metavariable whose
+   * instantiation failed. */
+  | PossiblyDivergentInstantiation({
+      equality: string,
+      var: string,
+    })
   /* Focus: the goal has no match of `selector` at `index`, counting
    * matches from 0, left to right. */
   | PatternNotFound({
