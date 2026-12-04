@@ -52,7 +52,9 @@ type underdetermined_typ =
   | ProdProjectionBadLabel(Typ.t)
   /* A projection whose left names neither a module nor a tuple type: the
      left's node says why, or its type is unknown. */
-  | ProdProjectionUnknownLeft(Typ.t);
+  | ProdProjectionUnknownLeft(Typ.t)
+  /* `S.T` where S is a signature alias and T is abstract in it. */
+  | AbstractMemberOfSignature(Var.t);
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type ok_typ =
@@ -71,6 +73,8 @@ type ok_typ =
       signature: Typ.t,
     })
   | EmptyLabel
+  /* `M.T` where T is abstract in M's signature: an opaque type. */
+  | PathAbstract(Typ.t)
   | TypeUnderdetermined(underdetermined_typ);
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]

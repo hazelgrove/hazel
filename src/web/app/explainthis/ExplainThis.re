@@ -836,6 +836,7 @@ let decide =
     | Sig(SigLet) => message_single(SigLetDecl.single)
     | Sig(SigType) => message_single(SigTypeDecl.single)
     | Sig(SigModule) => message_single(SigModuleDecl.single)
+    | Sig(SigTypeAbstract) => message_single(SigTypeAbstractDecl.single)
     | _ => Prose("Signature item")
     }
   | Some(InfoMPat(_)) => Prose("Module name")

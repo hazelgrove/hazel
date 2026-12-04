@@ -1051,7 +1051,11 @@ and uexp_to_info_map =
       let (syn_v, marks_v) =
         switch (Ctx.lookup_var(ctx, name)) {
         | None => (SynTy.unknown_internal(), [Mark.Free(name)])
-        | Some(var) => (var.typ, [])
+        | Some(var) =>
+          /* A module variable names its own abstract types: `M : { type T }`
+             is read as `{ type T = M.T }`, rooted at the binding it is, not
+             at its written name, which an older binding may have too. */
+          (Typ.strengthen(var.typ, ~path=Var(var.name) |> Typ.temp), [])
         };
       add(
         ~elab_term=Var(name) |> rewrap,
@@ -2016,9 +2020,10 @@ and uexp_to_info_map =
            parsed as Constructor but is actually a variable binding. */
         let name = ctr;
         switch (Ctx.lookup_var(ctx, name)) {
-        | Some({typ, _}) =>
+        | Some({typ, name: bound, _}) =>
           let co_ctx = CoCtx.singleton(name, Exp.rep_id(uexp), ana);
           let elab_term = Var(name) |> rewrap;
+          let typ = Typ.strengthen(typ, ~path=Var(bound) |> Typ.temp);
           let (info, _, m) =
             add(~elab_term, ~elab_syn_ty=typ, ~marks=[], ~co_ctx, m);
           let m =
@@ -2838,8 +2843,22 @@ and uexp_to_info_map =
         )
       };
     | Module(items) =>
-      let ana_items = Typ.as_sig(ctx, ana) |> Option.map(~f=ClosedSig.items);
       let declared = ModuleHelpers.declared_type_names(items);
+      /* The signature's abstract type members are the body's own
+         definitions of them: a member typed by one keeps its leaf here and
+         is checked against the body's `type T`
+         (ModuleHelpers.expected_members). A `T` the body does not define is
+         a missing member, and nothing else is expected of it. */
+      let ana_items =
+        Typ.head_sig(ctx, ana)
+        |> Option.map(
+             ~f=
+               Typ.resolved_items(~abstract=name =>
+                 List.exists(~f=String.equal(name), declared)
+                   ? TypeMember(name) |> Typ.temp
+                   : Unknown(Internal) |> Typ.temp
+               ),
+           );
       let expected =
         Option.value_map(
           ana_items,
@@ -2977,10 +2996,12 @@ and uexp_to_info_map =
               (m: Sig.member) =>
                 switch (m) {
                 | Val(x, _) => List.exists(~f=String.equal(x), exported)
-                | TypeManifest(_) => true
+                | TypeManifest(_)
+                | TypeAbstract(_) => true
                 },
             expected,
-          );
+          )
+          |> ModuleHelpers.expected_in_body(ctx);
         let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
         let expectation = ModuleHelpers.expected_pat_type(~ctx, expected, p);
         let ana_pat =
@@ -3102,7 +3123,12 @@ and uexp_to_info_map =
                sees; a definition with holes is not compared, to stay
                gradual. The mark lands on the definition. */
             let (mismatched, m) =
-              switch (Sig.find_type_def(expected, label)) {
+              switch (
+                Sig.find_type_def(
+                  ModuleHelpers.expected_in_body(ctx, expected),
+                  label,
+                )
+              ) {
               | Some(expected)
                   when
                     !ModuleHelpers.type_declared_later(label, rest)
@@ -3326,6 +3352,7 @@ and uexp_to_info_map =
             ModuleHelpers.sealed(
               ~ctx,
               ~expected,
+              ~abstract=ModuleHelpers.abstract_members(~declared, ana_items),
               ~checked=c.checked,
               ~mismatched_types=c.mismatched_types,
               have_items,
@@ -4424,7 +4451,9 @@ and resolved_utyp_to_info_map =
       | (None, Some(items), Label(l)) =>
         /* `M.T`: a type member of a module path or signature alias; in
            the middle of a path (`M.P.T`), a sub-module, which `M.P` is
-           not when it names a type member. */
+           not when it names a type member. An abstract member's path is an
+           opaque type; through a signature alias no module is named, so it
+           names no abstract member either, and the error is on the label. */
         let items = ClosedSig.items(items);
         let (member: TypExpectation.module_member, members) =
           switch (expects) {
@@ -4434,16 +4463,27 @@ and resolved_utyp_to_info_map =
             )
           | _ => (TypeMember, Sig.type_names(Sig.members(items)))
           };
-        projected(
-          Sig.find_type_def(Sig.members(items), l),
+        let missing =
           Message.ModuleMemberMissing(
             member,
             {
               name: l,
               members,
             },
-          ),
-        );
+          );
+        switch (Sig.find_type(Sig.members(items), l)) {
+        | Some(TypeAbstract(_)) when Typ.module_rooted(ctx, ty) =>
+          ok(Message.PathAbstract(ty))
+        | Some(TypeAbstract(_)) =>
+          ok(
+            Message.TypeUnderdetermined(
+              Message.AbstractMemberOfSignature(l),
+            ),
+          )
+        | Some(TypeManifest(_, ty')) => projected(Some(ty'), missing)
+        | Some(Val(_))
+        | None => projected(None, missing)
+        };
       | (None, Some(_), _) =>
         ok(Message.TypeUnderdetermined(Message.ProdProjectionBadLabel(l)))
       | (None, None, _) =>
@@ -4581,7 +4621,10 @@ and resolved_utyp_to_info_map =
         ? ok(Message.Type(ty)) : err(InvalidLabel(name, labels))
     | (LabelProjectionExpected(None), Label(_)) =>
       ok(Message.Type(Unknown(Internal) |> Typ.temp))
-    | (ModuleMemberExpected(member, {listed, hole}), Label(name)) =>
+    | (ModuleMemberExpected(_, {unnameable, _}), Label(name))
+        when List.exists(~f=String.equal(name), unnameable) =>
+      err(TypAbstractMemberOfSignature(name))
+    | (ModuleMemberExpected(member, {listed, hole, _}), Label(name)) =>
       hole || List.exists(~f=String.equal(name), listed)
         ? ok(Message.Type(ty))
         : err(
@@ -4695,7 +4738,8 @@ and resolved_utyp_to_info_map =
       | Some(items) =>
         let items = ClosedSig.items(items);
         /* In the middle of a path (`M.P.T`) the label names a sub-module;
-           at the end it names a type member. */
+           at the end it names a type member. Through a signature alias (no
+           module path) an abstract member cannot be named. */
         let hole = Sig.has_hole_item(items);
         switch (expects) {
         | ProductExpected =>
@@ -4704,16 +4748,31 @@ and resolved_utyp_to_info_map =
             {
               listed: Typ.sig_module_member_names(ctx, items),
               hole,
+              unnameable: [],
             },
           )
         | _ =>
+          let members = Sig.members(items);
           ModuleMemberExpected(
             TypeMember,
             {
-              listed: Sig.type_names(Sig.members(items)),
+              listed: Sig.type_names(members),
               hole,
+              unnameable:
+                Typ.module_rooted(ctx, t.ty)
+                  ? []
+                  : List.filter_map(
+                      ~f=
+                        (m: Sig.member) =>
+                          switch (m) {
+                          | TypeAbstract(n) => Some(n)
+                          | TypeManifest(_)
+                          | Val(_) => None
+                          },
+                      members,
+                    ),
             },
-          )
+          );
         };
       | None when root_names_no_type(t.ty) =>
         /* A module statics does not know: any member may be named, and
@@ -4726,6 +4785,7 @@ and resolved_utyp_to_info_map =
           {
             listed: [],
             hole: true,
+            unnameable: [],
           },
         )
       | None =>
@@ -5156,6 +5216,9 @@ and sig_to_info_map =
     (CoCtx.empty, Sig(s_term), add_sig_info(m));
   | SigModule(mp) =>
     let (_, _, m) = any_to_info_map(~ctx, ~ancestors, MPat(mp), m);
+    (CoCtx.empty, Sig(s_term), add_sig_info(m));
+  | SigTypeAbstract(tp) =>
+    let (_, _, m) = any_to_info_map(~ctx, ~ancestors, TPat(tp), m);
     (CoCtx.empty, Sig(s_term), add_sig_info(m));
   };
 }
