@@ -342,3 +342,16 @@ let find_type_def = (ms: list(member), name: Var.t): option(TermBase.Typ.t) =>
   | Some(Val(_))
   | None => None
   };
+
+/* Members [want] declares that [have] does not: value members, then type
+   members (manifest or abstract). */
+let missing_members =
+    (~want: list(member), ~have: list(member)): list(Var.t) => {
+  let missing_values =
+    value_names(want)
+    |> List.filter(~f=x => Option.is_none(find_value(have, x)));
+  let missing_types =
+    type_names(want)
+    |> List.filter(~f=t => Option.is_none(find_type(have, t)));
+  missing_values @ missing_types;
+};
