@@ -193,6 +193,144 @@ let shape_mismatch_message =
   };
 };
 
+/* Match a tuple's entries with the tuple type `ana` it is expected to be,
+   as MatchedTyp.prod does: their expected types, and the entries with any
+   labels the match inferred. An entry whose label ana does not have, or
+   that repeats an earlier entry's label where ana has labels, is marked
+   itself (InvalidLabel or DuplicateLabel) and expects nothing. If the tuple fits ana
+   once those entries are left out, they are all that is wrong with its
+   shape: the rest are matched without them, so each is still checked
+   against its own type, and the third result says so. The same holds if
+   they fit by position with their labels set aside, where no label is
+   expected. Either way, the entries come back in the order they were
+   matched in. */
+let match_entries =
+    (
+      ctx: Ctx.t,
+      ~match_tup_label: 'a => option((string, 'a)),
+      ~label: (string, (option(string), 'a)) => (option(string), 'a),
+      ~expected_labels: option(list(string)),
+      ana: Typ.t,
+      entries: list('a),
+    )
+    : (list((option(string), 'a)), list(Typ.t), bool) => {
+  /* Where labels are expected, a label repeated from an earlier entry has
+     no place of its own either: it is marked as a duplicate, and must not
+     take another label's place. */
+  let repeats =
+    List.fold(entries, ~init=([], []), ~f=((seen, repeats), e) =>
+      switch (match_tup_label(e)) {
+      | Some((name, _)) when List.mem(seen, name, ~equal=String.equal) => (
+          seen,
+          [e, ...repeats],
+        )
+      | Some((name, _)) => ([name, ...seen], repeats)
+      | None => (seen, repeats)
+      }
+    )
+    |> snd;
+  let unexpected = (e: 'a) =>
+    switch (match_tup_label(e), expected_labels) {
+    | (Some((name, _)), Some(expected)) =>
+      !List.mem(expected, name, ~equal=String.equal)
+      || List.exists(repeats, ~f=phys_equal(e))
+    | _ => false
+    };
+  let unknown = () => Unknown(Internal) |> Typ.temp;
+  let get_label = ((_, e) as entry: (option(string), 'a)) =>
+    match_tup_label(e) |> Option.map(~f=((name, _)) => (name, entry));
+  let match_with_ana = entries =>
+    MatchedTyp.prod_strict(
+      ctx,
+      List.map(~f=e => (None: option(string), e), entries),
+      get_label,
+      ana,
+      label,
+    );
+  let (matched, tys, fits_without_unexpected) =
+    switch (List.exists(entries, ~f=unexpected)) {
+    | false =>
+      let (matched, tys) = match_with_ana(entries);
+      (matched, tys, false);
+    | true =>
+      switch (match_with_ana(List.filter(entries, ~f=e => !unexpected(e)))) {
+      | (matched, Some(matched_tys)) =>
+        /* Back in the written order, the matched entries in the order
+           they were matched in. */
+        let (matched, tys, _) =
+          List.fold(
+            entries,
+            ~init=([], [], List.zip_exn(matched, matched_tys)),
+            ~f=((acc, tys, rest), e) =>
+            switch (unexpected(e), rest) {
+            | (true, _) => (acc @ [(None, e)], tys @ [unknown()], rest)
+            | (false, [(e', ty), ...rest]) => (
+                acc @ [e'],
+                tys @ [ty],
+                rest,
+              )
+            | (false, []) =>
+              failwith(
+                "match_entries: fewer entries matched than were expected",
+              )
+            }
+          );
+        (matched, Some(tys), true);
+      | (_, None) =>
+        /* Matched by position with the unexpected labels set aside, as in
+           (a=1, 2) against (Int, Int). If that fits and each unexpected
+           entry lands where no label is expected, its label is all that is
+           wrong with it: it expects its own label on its place's type, so
+           its value is checked against that type. */
+        let positional =
+          MatchedTyp.prod_strict(
+            ctx,
+            List.map(~f=e => (None: option(string), e), entries),
+            ((_, e) as entry) => unexpected(e) ? None : get_label(entry),
+            ana,
+            (name, (_, e) as entry) =>
+              unexpected(e) ? entry : label(name, entry),
+          );
+        let own_label_on = (e: 'a, ty: Typ.t) =>
+          switch (match_tup_label(e), Typ.match_tup_label(ty)) {
+          | (Some((name, _)), None) =>
+            Some(TupLabel(Label(name) |> Typ.temp, ty) |> Typ.temp)
+          | _ => None
+          };
+        let fitted =
+          switch (positional) {
+          | (matched, Some(tys)) =>
+            List.map2_exn(matched, tys, ~f=((_, e), ty) =>
+              unexpected(e) ? own_label_on(e, ty) : Some(ty)
+            )
+            |> Util.OptUtil.sequence
+            |> Option.map(~f=tys => (matched, tys))
+          | (_, None) => None
+          };
+        switch (fitted) {
+        | Some((matched, tys)) => (matched, Some(tys), true)
+        | None =>
+          /* Matched as written, but an unexpected entry still expects
+             nothing: it must not settle into another label's place. */
+          let (matched, tys) = match_with_ana(entries);
+          let tys =
+            Option.map(tys, ~f=tys =>
+              List.map2_exn(matched, tys, ~f=((_, e), ty) =>
+                unexpected(e) ? unknown() : ty
+              )
+            );
+          (matched, tys, false);
+        };
+      }
+    };
+  let tys =
+    Option.value(
+      tys,
+      ~default=List.init(List.length(matched), ~f=_ => unknown()),
+    );
+  (matched, tys, fits_without_unexpected);
+};
+
 /* Expand per-occurrence duplicate labels from unique duplicates. */
 let expand_duplicate_labels =
     (
@@ -212,30 +350,6 @@ let expand_duplicate_labels =
         },
     items,
   );
-
-/* Compute invalid labels (labels not in the expected set). */
-let compute_invalid_labels =
-    (
-      ~match_tup_label: 'a => option((string, 'b)),
-      ~expected_labels: option(list(string)),
-      items: list('a),
-    )
-    : list(string) =>
-  switch (expected_labels) {
-  | None => []
-  | Some(expected) =>
-    List.filter_map(
-      ~f=
-        item =>
-          switch (match_tup_label(item)) {
-          | Some((name, _))
-              when !List.mem(expected, name, ~equal=String.equal) =>
-            Some(name)
-          | _ => None
-          },
-      items,
-    )
-  };
 
 /* Collect malformed label sources from children's TupleLabelError marks. */
 let collect_malformed_labels =
@@ -258,11 +372,11 @@ let collect_malformed_labels =
   );
 
 /* The syn type of a Tuple node, given its entries' syn types, and the
-   TupleLabelError mark its labels earn. */
+   TupleLabelError mark its labels earn. An unexpected label is not among
+   them: match_entries leaves it to be marked on its own entry. */
 let tuple_syn_type =
     (
       ~duplicate_labels: list(string),
-      ~invalid_labels: list(string),
       ~malformed_labels: list(Any.t),
       ty_list: list(Typ.t),
     )
@@ -270,15 +384,13 @@ let tuple_syn_type =
   let ty_list = Typ.remove_duplicate_labels(~duplicate_labels, ty_list);
   let prod_ty = Prod(ty_list) |> Typ.temp;
   let marks =
-    List.is_empty(malformed_labels)
-    && List.is_empty(duplicate_labels)
-    && List.is_empty(invalid_labels)
+    List.is_empty(malformed_labels) && List.is_empty(duplicate_labels)
       ? []
       : [
         Mark.TupleLabelError({
           malformed_labels,
           duplicate_labels,
-          invalid_labels,
+          invalid_labels: [],
           typ: prod_ty,
         }),
       ];

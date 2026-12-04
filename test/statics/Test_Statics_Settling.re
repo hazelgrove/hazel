@@ -29,6 +29,31 @@ let marked_with = (name, program, expected) =>
 let marked_once = (name, program, message) =>
   marked_with(name, program, [message]);
 
+/* The marked nodes of any sort have the messages `expected`, in any order. */
+let marks_anywhere = (name, program, expected) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let map = statics(parse_exp(program));
+      check(
+        list(string),
+        "messages",
+        List.sort(~compare=String.compare, expected),
+        Statics.Map.error_ids(map)
+        |> List.filter_map(~f=id => Statics.Map.lookup(id, map))
+        |> List.map(~f=(info: Info.t) =>
+             Haz3lcore.ErrorPrint.string_of_marks(info, Info.marks_of(info))
+           )
+        |> List.sort(~compare=String.compare),
+      );
+    },
+  );
+
+/* Exactly one node of any sort is marked, and its message is `message`. */
+let one_mark_anywhere = (name, program, message) =>
+  marks_anywhere(name, program, [message]);
+
 /* No node is marked. */
 let unmarked = (name, program) =>
   test_case(name, `Quick, () =>
@@ -353,6 +378,47 @@ let tests = (
       ~syn=T.var("T"),
       ~elab_syn=T.int(),
     ),
+    one_mark_anywhere(
+      "Parentheses around a pattern do not repeat its mark",
+      "let f : Int -> Int = fun (x : String) -> 1 in f(1)",
+      "Expecting type Int but got inconsistent type String",
+    ),
+    one_mark_anywhere(
+      "Nested parentheses around a pattern do not repeat its mark",
+      "let f : Int -> Int = fun ((x : String)) -> 1 in f(1)",
+      "Expecting type Int but got inconsistent type String",
+    ),
+    one_mark_anywhere(
+      "A tuple pattern does not repeat the mark of an entry",
+      "let f : (Int, Int) -> Int = fun (a, (b : String)) -> 1 in f((1, 2))",
+      "Expecting type Int but got inconsistent type String",
+    ),
+    one_mark_anywhere(
+      "A list pattern does not repeat the mark of an element",
+      {|case [1] | [1, "s"] => 0 | _ => 1 end|},
+      "Expecting type Int but got inconsistent type String",
+    ),
+    one_mark_anywhere(
+      "An unexpected label in a tuple pattern is marked on its entry only",
+      "let f : (a=Int, b=Int) -> Int = fun (a=x, b=y, c=z) -> x in f",
+      "Unexpected label c; expecting labels a, b",
+    ),
+    marks_anywhere(
+      "A tuple pattern's other entries are still checked against their labels' types",
+      {|let f : (a=Int, b=Int) -> Int = fun (a=x, b="s", c=z) -> x in f|},
+      [
+        "Expecting type Int but got inconsistent type String",
+        "Unexpected label c; expecting labels a, b",
+      ],
+    ),
+    marks_anywhere(
+      "A tuple pattern also missing a label is marked for its shape",
+      "let f : (a=Int, b=Int) -> Int = fun (a=x, c=z) -> x in f",
+      [
+        "Expecting a tuple of 2 elements with labels a, b but got 2 elements with labels a, c; missing label b; unexpected label c",
+        "Unexpected label c; expecting labels a, b",
+      ],
+    ),
     marked_once(
       "A label where none is expected is marked once, on its entry",
       "let x : (Int, Int) = (a=1, 2) in x",
@@ -379,6 +445,60 @@ let tests = (
     unmarked(
       "A module member's shorthand that fits its signature is unmarked",
       "module M : { let f : Int -> Int } = { let f(x) = x + 1 } in M.f(1)",
+    ),
+    one_mark_anywhere(
+      "A label where none is expected in a tuple pattern is marked once",
+      "let f : (Int, Int) -> Int = fun (a=x, y) -> x in f",
+      "Unexpected label a; no labels were expected",
+    ),
+    one_mark_anywhere(
+      "A constructor application pattern that does not fit is marked, not its constructor, and is not matched against",
+      "type T = A(Int) + B in case true | A(x) => 1 end",
+      "Expecting type Bool but got inconsistent type T",
+    ),
+    one_mark_anywhere(
+      "Parentheses around a constructor application pattern do not repeat its mark",
+      "type T = A(Int) + B in case 1 | (A(x)) => x | _ => 0 end",
+      "Expecting type Int but got inconsistent type T",
+    ),
+    unmarked(
+      "A constructor application pattern that fits is unmarked",
+      "type T = A(Int) + B in case A(1) | A(x) => x | B => 0 end",
+    ),
+    marks_anywhere(
+      "A repeated label in a tuple pattern is marked as a duplicate, not as a mismatch",
+      "let (a=x, a=y) : (a=Int, b=Int) = (a=1, b=2) in x",
+      [
+        "Duplicate label",
+        "Duplicate label",
+        "Invalid tuple label",
+        "Invalid tuple label",
+        "Invalid tuple label",
+      ],
+    ),
+    marks_anywhere(
+      "A repeated label in a tuple is marked as a duplicate, not as a mismatch",
+      "let x : (a=Int, b=Int) = (a=1, a=2) in x",
+      [
+        "Duplicate label",
+        "Duplicate label",
+        "Invalid tuple label",
+        "Invalid tuple label",
+        "Invalid tuple label",
+      ],
+    ),
+    marks_anywhere(
+      "A cons pattern with a wrong head is still checked for coverage",
+      {|case [1] | "s" :: xs => 1 end|},
+      [
+        "Expecting type Int but got inconsistent type String",
+        "Match is not exhaustive",
+      ],
+    ),
+    one_mark_anywhere(
+      "A fix whose binder does not fit is marked once",
+      "let x : Int = fix (f : Bool) -> true in x",
+      "Expecting type Int but got inconsistent type Bool",
     ),
     types_of(
       "A function's syn type keeps its body's error",
