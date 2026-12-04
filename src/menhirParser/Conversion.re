@@ -92,6 +92,7 @@ module Operators = {
         switch (op_bool) {
         | And => And
         | Or => Or
+        | Implies => Implies
         },
       )
     | String(op_string) =>
@@ -167,6 +168,7 @@ module Operators = {
     switch (op) {
     | And => And
     | Or => Or
+    | Implies => Implies
     };
   };
 
