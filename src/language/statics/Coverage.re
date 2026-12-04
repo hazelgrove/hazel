@@ -835,7 +835,8 @@ module Submatrices = {
     Ctr.Map.update(ctr, add_row(idx, cols), ctrs);
   };
 
-  let of_matrix = (m: Matrix.t, all_ctrs: Ctr.all_ctrs): t => {
+  let of_matrix =
+      (~strict_unknown: bool, m: Matrix.t, all_ctrs: Ctr.all_ctrs): t => {
     let seen_data = seen(m, all_ctrs);
     let {
       seen_ints,
@@ -964,7 +965,12 @@ module Submatrices = {
 
     let first_col_exhaustive =
       switch (all_ctrs) {
-      | Unknown => true
+      /* A column of unknown type. At edit time it counts as covered, so
+       * an in-progress program doesn't flag a match whose scrutinee type
+       * isn't known yet. With `strict_unknown` (the prover) it is treated
+       * like `Infinite`: with no known constructor set, only a catch-all
+       * (a wildcard, a variable or a hole) covers it. */
+      | Unknown => strict_unknown ? seen_truth || seen_hole : true
       | Infinite => seen_truth || seen_hole
       | Finite(_) => seen_truth || seen_hole || seen_all_ctrs
       };
@@ -996,7 +1002,7 @@ module type CheckMatrix = {
     redundant_rows,
   };
 
-  let check: (list(Constraint.t), Typ.t) => t;
+  let check: (~strict_unknown: bool=?, list(Constraint.t), Typ.t) => t;
 };
 
 module CheckMatrix: CheckMatrix = {
@@ -1079,7 +1085,8 @@ module CheckMatrix: CheckMatrix = {
     };
 
   // We assume col_tys is already normalized.
-  let rec check_matrix = (m: Matrix.t, col_tys: list(Typ.t)): result => {
+  let rec check_matrix =
+          (~strict_unknown: bool, m: Matrix.t, col_tys: list(Typ.t)): result => {
     switch (col_tys) {
     | [] => failwith("Empty column types.")
     | [first_col_ty, ...rem_col_tys] =>
@@ -1099,7 +1106,7 @@ module CheckMatrix: CheckMatrix = {
           first_col_redundant_rows,
           seen_data,
         } =
-          Submatrices.of_matrix(m, all_ctrs);
+          Submatrices.of_matrix(~strict_unknown, m, all_ctrs);
 
         let (is_exhaustive, unseen_pattern, redundant_rows) =
           Ctr.Map.fold(
@@ -1124,7 +1131,7 @@ module CheckMatrix: CheckMatrix = {
                   unseen_pattern: submatrix_unseen_pattern,
                   redundant_rows: submatrix_redundant_rows,
                 } =
-                  check_matrix(submatrix, col_tys);
+                  check_matrix(~strict_unknown, submatrix, col_tys);
 
                 let is_still_exhaustive =
                   is_exhaustive && is_submatrix_exhaustive;
@@ -1174,10 +1181,13 @@ module CheckMatrix: CheckMatrix = {
     };
   };
 
-  // IMPORTANT: ty should already be fully normalized.
-  let check = (xis: list(Constraint.t), ty: Typ.t): t => {
+  /* `ty` must already be fully normalized.
+   *
+   * With `strict_unknown`, a column of unknown type is not covered
+   * vacuously. The prover passes it; edit-time statics doesn't. */
+  let check = (~strict_unknown=false, xis: list(Constraint.t), ty: Typ.t): t => {
     let {is_exhaustive, unseen_pattern, redundant_rows} =
-      check_matrix(Matrix.of_constraints(xis), [ty]);
+      check_matrix(~strict_unknown, Matrix.of_constraints(xis), [ty]);
     {
       exhaustiveness:
         is_exhaustive

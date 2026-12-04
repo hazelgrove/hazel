@@ -80,6 +80,10 @@ type proof_t = Grammar.proof_t(IdTagged.IdTag.t);
 [@deriving (show({with_path: false}), sexp, yojson)]
 type proof_term = Grammar.proof_term(IdTagged.IdTag.t);
 [@deriving (show({with_path: false}), sexp, yojson)]
+type prul_t = Grammar.prul_t(IdTagged.IdTag.t);
+[@deriving (show({with_path: false}), sexp, yojson)]
+type prul_term = Grammar.prul_term(IdTagged.IdTag.t);
+[@deriving (show({with_path: false}), sexp, yojson)]
 type stepper_filter_kind_t = Grammar.stepper_filter_kind_t(IdTagged.IdTag.t);
 [@deriving (show({with_path: false}), sexp, yojson)]
 type type_hole = Grammar.type_hole(IdTagged.IdTag.t);
@@ -263,6 +267,19 @@ module rec Any: {
       | Proof(x) =>
         Proof(
           Proof.map_term(
+            ~f_exp,
+            ~f_pat,
+            ~f_typ,
+            ~f_tpat,
+            ~f_rul,
+            ~f_any,
+            ~f_proof,
+            x,
+          ),
+        )
+      | PRul(x) =>
+        PRul(
+          PRul.map_term(
             ~f_exp,
             ~f_pat,
             ~f_typ,
@@ -977,6 +994,76 @@ and Rul: {
     x |> f_rul(rec_call);
   };
 }
+and PRul: {
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type term = prul_term;
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type t = prul_t;
+
+  let map_term:
+    (
+      ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
+      ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
+      ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
+      ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
+      ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
+      ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
+      ~f_proof: (Proof.t => Proof.t, Proof.t) => Proof.t=?,
+      t
+    ) =>
+    t;
+} = {
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type term = prul_term;
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type t = prul_t;
+
+  let map_term =
+      (
+        ~f_exp=continue,
+        ~f_pat=continue,
+        ~f_typ=continue,
+        ~f_tpat=continue,
+        ~f_rul=continue,
+        ~f_any=continue,
+        ~f_proof=continue,
+        x,
+      ) => {
+    let exp_map_term =
+      Exp.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_rul, ~f_any, ~f_proof);
+    let pat_map_term =
+      Pat.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_rul, ~f_any, ~f_proof);
+    let any_map_term =
+      Any.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_rul, ~f_any, ~f_proof);
+    let proof_map_term =
+      Proof.map_term(
+        ~f_exp,
+        ~f_pat,
+        ~f_typ,
+        ~f_tpat,
+        ~f_rul,
+        ~f_any,
+        ~f_proof,
+      );
+    let rec_call = ({term, _} as pr: t) => {
+      ...pr,
+      term:
+        switch (term) {
+        | Invalid(_) => term
+        | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
+        | ProofRules(e, rls) =>
+          ProofRules(
+            exp_map_term(e),
+            List.map(
+              ~f=((p, body)) => (pat_map_term(p), proof_map_term(body)),
+              rls,
+            ),
+          )
+        },
+    };
+    rec_call(x);
+  };
+}
 and Mod: {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type term = mod_term;
@@ -1379,6 +1466,22 @@ and Proof: {
             selector: exp_map_term(selector),
             body: proof_map_term(body),
           })
+        | Cases(e, cases) =>
+          Cases(
+            exp_map_term(e),
+            List.map(
+              ~f=((pt, body)) => (pat_map_term(pt), proof_map_term(body)),
+              cases,
+            ),
+          )
+        | Induction(e, cases) =>
+          Induction(
+            exp_map_term(e),
+            List.map(
+              ~f=((pt, body)) => (pat_map_term(pt), proof_map_term(body)),
+              cases,
+            ),
+          )
         | Forall(x, body) => Forall(pat_map_term(x), proof_map_term(body))
         | Assume(e, name, body) =>
           Assume(exp_map_term(e), pat_map_term(name), proof_map_term(body))

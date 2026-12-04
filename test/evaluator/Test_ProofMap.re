@@ -148,6 +148,18 @@ module Harness = {
         | Some(_) as s => s
         | None => find_marked_sub(pm, body)
         }
+      | Cases(_, cases)
+      | Induction(_, cases) =>
+        let rec scan = (
+          fun
+          | [] => None
+          | [(_p, body), ...rest] =>
+            switch (find_marked_sub(pm, body)) {
+            | Some(_) as s => s
+            | None => scan(rest)
+            }
+        );
+        scan(cases);
       | EmptyHole
       | Invalid(_)
       | MultiHole(_)
@@ -1502,9 +1514,43 @@ let test_refl_at_nan = () => {
   check_status("false stays false", ProofMap.Refuted, pm, proof);
 };
 
+/* A split whose scrutinee is still a hole, as the Strategy tab writes
+ * it, is unfinished, not marked as possibly divergent. */
+let test_hole_scrutinee_unmarked = () =>
+  List.iter(
+    ~f=
+      split => {
+        let (pm, _) =
+          run(
+            "theorem t = forall xs: [Int] -> xs == xs proof "
+            ++ split
+            ++ " ? end in t",
+          );
+        Alcotest.check(
+          Alcotest.bool,
+          split ++ " ?",
+          false,
+          List.mem(
+            List.concat_map(
+              ~f=((_, entry: ProofMap.entry)) => entry.marks,
+              Id.Map.bindings(pm),
+            ),
+            ProofMark.PossiblyDivergentScrutinee,
+            ~equal=Poly.equal,
+          ),
+        );
+      },
+    ["induction", "cases"],
+  );
+
 let tests = (
   "Evaluator.ProofMap",
   [
+    test_case(
+      "a split on a hole isn't possibly divergent",
+      `Quick,
+      test_hole_scrutinee_unmarked,
+    ),
     test_case(
       "a forall step renames the goal's binder",
       `Quick,

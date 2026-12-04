@@ -854,6 +854,34 @@ let equality =
     | (MultiHole(_), _) => false
     };
   }
+  and prul =
+      (alphas_exp: Alphas.t, alphas_typ: Alphas.t, r1: PRul.t, r2: PRul.t)
+      : bool => {
+    let pat' = pat(alphas_exp, alphas_typ);
+    let exp' = exp(alphas_exp, alphas_typ);
+    let proof' = proof(alphas_exp, alphas_typ);
+    switch (r1 |> Annotated.term_of, r2 |> Annotated.term_of) {
+    | (ProofRules(e1, rls1), ProofRules(e2, rls2))
+        when List.length(rls1) == List.length(rls2) =>
+      exp'(e1, e2)
+      && List.for_all2_exn(rls1, rls2, ~f=((p1, b1), (p2, b2)) =>
+           Option.is_some(pat'(p1, p2)) && proof'(b1, b2)
+         )
+    | (ProofRules(_, _), _) => false
+
+    | (MultiHole(_) | Invalid(_), MultiHole(_) | Invalid(_))
+        when ignore_unknown_provenance =>
+      true
+    | (Invalid(s1), Invalid(s2)) => s1 == s2
+    | (Invalid(_), _) => false
+    | (MultiHole(xs1), MultiHole(xs2))
+        when
+          List.length(xs1) == List.length(xs2)
+          && List.equal((_, _) => true, xs1, xs2) =>
+      true
+    | (MultiHole(_), _) => false
+    };
+  }
   and filter =
       (
         alphas_exp: Alphas.t,
@@ -894,6 +922,8 @@ let equality =
     | (MPat(_), _) => false
     | (Proof(p1), Proof(p2)) => proof(alphas_exp, alphas_typ, p1, p2)
     | (Proof(_), _) => false
+    | (PRul(r1), PRul(r2)) => prul(alphas_exp, alphas_typ, r1, r2)
+    | (PRul(_), _) => false
     | (Any (), Any ()) => true
     | (Any (), _) => false
     | (Drv(d1), Drv(d2)) => d1 == d2
@@ -958,6 +988,12 @@ let equality =
         && exp'(s1, s2)
         && proof'(b1, b2)
       | (Focus(_), _) => false
+      | (Cases(e1, cs1), Cases(e2, cs2)) =>
+        exp'(e1, e2) && cases'(cs1, cs2)
+      | (Cases(_, _), _) => false
+      | (Induction(e1, cs1), Induction(e2, cs2)) =>
+        exp'(e1, e2) && cases'(cs1, cs2)
+      | (Induction(_, _), _) => false
       | (Forall(x1, b1), Forall(x2, b2)) =>
         Option.is_some(pat'(x1, x2)) && proof'(b1, b2)
       | (Forall(_, _), _) => false
@@ -979,7 +1015,12 @@ let equality =
         && proof'(s1, s2)
         && proof'(b1, b2)
       | (Have(_, _, _, _), _) => false
-      };
+      }
+    and cases' = (cs1, cs2) =>
+      List.length(cs1) == List.length(cs2)
+      && List.for_all2_exn(cs1, cs2, ~f=((pa, ba), (pb, bb)) =>
+           Option.is_some(pat'(pa, pb)) && proof'(ba, bb)
+         );
     proof'(p1, p2);
   };
 

@@ -203,6 +203,37 @@ let is_drv_rules = ((ts, kids): tiles): option(Aba.t(Drv.Pat.t, Drv.Exp.t)) => {
     |> OptUtil.sequence;
   Aba.mk(ps, clauses);
 };
+let is_proof_rules = ((ts, kids): tiles): option(Aba.t(Pat.t, Proof.t)) => {
+  open OptUtil.Syntax;
+  let+ ps =
+    (ts: list(tile))
+    |> List.map(
+         ~f=fun
+            | (_, (F(Compound(Rule)), [Pat(p)])) => Some(p)
+            | _ => None: tile => option(TermBase.pat_t),
+       )
+    |> OptUtil.sequence
+  /* An empty case body between two rule tiles is grout in a slot whose
+     nib sorts disagree (Proof before it, Exp after), so it parses as an
+     Exp hole. Read it as a Proof hole, or a single empty body would turn
+     the whole split into a MultiHole. */
+  and+ bodies =
+    kids
+    |> List.map(
+         ~f=fun
+            | Proof(body) => Some(body)
+            | Exp({term: EmptyHole, annotation}) =>
+              Some(
+                {
+                  term: EmptyHole,
+                  annotation,
+                }: TermBase.proof_t,
+              )
+            | _ => None: TermBase.any_t => option(TermBase.proof_t),
+       )
+    |> OptUtil.sequence;
+  Aba.mk(ps, bodies);
+};
 
 let ids_of_tiles = (tiles: tiles) => List.map(~f=fst, Aba.get_as(tiles));
 let ids =
@@ -499,6 +530,7 @@ let rec go_s = (s: Sort.t, skel: Skel.t, seg: Segment.t): Any.t =>
   | Typ => Typ(typ(unsorted(Typ, skel, seg)))
   | Exp => Exp(exp(unsorted(Exp, skel, seg)))
   | Rul => Rul(rul(unsorted(Rul, skel, seg)))
+  | PRul => PRul(prul(unsorted(PRul, skel, seg)))
   | Mod => Mod(mod_(unsorted(Mod, skel, seg))) /* Phase 1.2: proper module parsing */
   | Sig => Sig(sig_(unsorted(Sig, skel, seg)))
   | MPat => MPat(mpat(unsorted(MPat, skel, seg)))
@@ -1736,12 +1768,14 @@ and mpat_term: unsorted => TermBase.MPat.term = {
 and proof = unsorted => {
   let (term, inner_ids) = proof_term(unsorted);
   let lexeme = take_lexeme();
-  /* Own tile ids first, then absorbed child ids. */
+  /* Own tile ids first, then absorbed child ids: ExpToSegment's
+     split arms read them back in this order. */
   let ids = ids(unsorted) @ inner_ids;
   return(p => Proof(p), ~lexeme, ids, term);
 }
-/* Also returns the ids absorbed from a child, as exp_term does: `at n`
-   absorbs its literal's tile id. */
+/* Also returns the ids absorbed from a child, as exp_term does: the
+   split arms absorb their PRul child's `|`/`=>` tile ids, which
+   nothing else records, so ExpToSegment can re-emit those tiles. */
 and proof_term: unsorted => (Proof.term, list(Id.t)) = {
   let ret = (term: Proof.term) => (term, []);
   let hole = unsorted => Proof.hole(kids_of_unsorted(unsorted));
@@ -1753,6 +1787,16 @@ and proof_term: unsorted => (Proof.term, list(Id.t)) = {
         instantiation,
       }),
     );
+  /* Absorbs the PRul's `|`/`=>` ids, as Case does with Rules. `mk` gets
+     the PRul's leading term and its cases. */
+  let split = (tm, prul: PRul.t, mk) =>
+    switch (prul.term) {
+    | ProofRules(head, cases) =>
+      adopted_ids := prul.annotation.ids @ adopted_ids^;
+      (mk(head, cases), prul.annotation.ids);
+    | Invalid(_)
+    | MultiHole(_) => ret(hole(tm))
+    };
   fun
   | Op(tiles) as tm =>
     switch (tiles) {
@@ -1819,6 +1863,10 @@ and proof_term: unsorted => (Proof.term, list(Id.t)) = {
           );
         | _ => ret(hole(tm))
         };
+      | (F(Compound(ProofCases)), [PRul(prul)]) =>
+        split(tm, prul, (scrut, cases) => Cases(scrut, cases))
+      | (F(Compound(ProofInduction)), [PRul(prul)]) =>
+        split(tm, prul, (scrut, cases) => Induction(scrut, cases))
       | (F(Tok(t)), []) when t != " " && !Token.is_explicit_hole(t) =>
         ret(Invalid(t))
       | _ => ret(hole(tm))
@@ -1889,6 +1937,41 @@ and rul = (unsorted): Rul.t => {
     | _ => mk_rules(e, [], [Id.invalid])
     }
   | _ => mk_rules(e, [], [Id.invalid])
+  };
+}
+
+/* The child of `cases` and `induction`: `<scrut> | p => <proof> | ...`, or a bare
+   scrutinee with no cases. Any other shape is a MultiHole, so partial
+   edits stay reachable. */
+and prul = (unsorted): PRul.t => {
+  let wrap = (pr: PRul.t): Any.t => PRul(pr);
+  let mk_proof_rules = (scrut: Exp.t, cases) =>
+    return(wrap, ids(unsorted), ProofRules(scrut, cases));
+  let mk_multihole = () =>
+    return(
+      wrap,
+      ids(unsorted),
+      MultiHole(kids_of_unsorted(unsorted)): PRul.term,
+    );
+  switch (unsorted) {
+  | Bin(Exp(scrut), tiles, Proof(last_body)) =>
+    switch (is_proof_rules(tiles)) {
+    | Some((ps, leading_bodies)) =>
+      mk_proof_rules(scrut, List.zip_exn(ps, leading_bodies @ [last_body]))
+    | None => mk_multihole()
+    }
+  /* A bare scrutinee. Its tiles are the scrutinee's own, so the PRul takes
+     no ids (`PRul.ids` falls back to the scrutinee's), as `rul` does. If it
+     took them, the split would adopt them and its info would overwrite the
+     scrutinee's, leaving the scrutinee untyped for the checker. */
+  | Op(_)
+  | Pre(_, Exp(_))
+  | Post(Exp(_), _)
+  | Bin(Exp(_), _, Exp(_)) => {
+      term: ProofRules(exp(unsorted), []),
+      annotation: IdTagged.IdTag.mk_internal([]),
+    }
+  | _ => mk_multihole()
   };
 }
 
@@ -2112,9 +2195,10 @@ let for_projection =
           switch (tpat(unsorted)) {
           | _ => Some(TPat(tpat(unsorted)))
           }
-        /* Rul cases below prevent returning pseudo-terms
+        /* Rul/PRul cases below prevent returning pseudo-terms
          * consisting of case scrutinee + rule(s) */
-        | Rul => None
+        | Rul
+        | PRul => None
         | Mod => Some(Mod(mod_(unsorted)))
         | Sig => Some(Sig(sig_(unsorted)))
         | MPat => Some(MPat(mpat(unsorted)))

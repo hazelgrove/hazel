@@ -48,6 +48,7 @@ let rec any_to_info_map =
     let m = drv_to_info_map(drv, m, ~ctx, ~ancestors, ~sort=Jdmt);
     (CoCtx.empty, Drv(drv), m);
   | Rul(r) => rul_to_info_map(~ctx, ~ancestors, ~probe_ids, r, m)
+  | PRul(r) => prul_to_info_map(~ctx, ~ancestors, r, m)
   | Mod(m_term) => mod_to_info_map(~ctx, ~ancestors, ~probe_ids, m_term, m)
   | Sig(s_term) => sig_to_info_map(~ctx, ~ancestors, ~probe_ids, s_term, m)
   | MPat(mp_term) =>
@@ -4332,6 +4333,32 @@ and rul_to_info_map =
     (CoCtx.union(co_ctxs), Rul(r), m);
   | Invalid(_) => (CoCtx.empty, Rul(r), m)
   }
+and prul_to_info_map =
+    (~ctx, ~ancestors, r: PRul.t, m: Map.t): (CoCtx.t, Any.t, Map.t) =>
+  /* Fallback handler for proof-rule tiles not absorbed into an induction;
+     treat the contents as a multihole for purposes of info collection. */
+  switch (r.term) {
+  | ProofRules(scrut, cases) =>
+    let tms =
+      cases
+      |> List.map(~f=((p, body)) =>
+           [Grammar.Pat(p), Grammar.Proof(body)]
+         )
+      |> List.concat;
+    any_to_info_map(
+      ~ctx,
+      ~ancestors,
+      Exp({
+        term: MultiHole([Exp(scrut), ...tms]),
+        annotation: r.annotation,
+      }),
+      m,
+    );
+  | MultiHole(tms) =>
+    let (co_ctxs, _, m) = multi(~ctx, ~ancestors, m, tms);
+    (CoCtx.union(co_ctxs), PRul(r), m);
+  | Invalid(_) => (CoCtx.empty, PRul(r), m)
+  }
 and mod_to_info_map =
     (
       ~ctx,
@@ -4678,6 +4705,139 @@ and proof_to_info_map =
       (Some((var, inst)), m);
     };
   };
+  /* `cases` or `induction`. Synthesize the scrutinee's type, analyze each
+     pattern against it, then check each case body with the pattern's
+     bindings in scope. Coverage flags inexhaustive and redundant cases;
+     whether each body is a complete proof is the checker's job.
+     `case_eq_name` is the name of a `cases` split's case equation, and
+     `None` for `induction`. */
+  let go_split = (~case_eq_name: option(Var.t), scrut, cases, m) => {
+    let (scrut_info, scrut, m) = go_exp(scrut, m);
+    let (ps, bodies) = List.unzip(cases);
+    let (pats, m) =
+      map_m(
+        (p, m) => {
+          let (info, p, m) = go_binder(~ana=scrut_info.ty, p, m);
+          ((info, p), m);
+        },
+        ps,
+        m,
+      );
+    /* Each case body sees the facts `ProofCheck.check_split` installs,
+       so a name shadows as it does there. A `cases` case gets the case
+       equation `scrut == pat`, absent when the pattern rebinds a variable
+       of the scrutinee or has a wildcard. An `induction` case loses the
+       facts that mention the scrutinee and gets an `ih_<var>` per
+       recursive position: the goal at the induction with that position
+       in place of the scrutinee. A pattern with a wildcard gets none. The
+       statics don't track the goal, so an inductive hypothesis's
+       statement is left unknown. */
+    let body_ctx = ((info: Info.pat, pat: Pat.t)) => {
+      let id = IdTagged.rep_id(pat);
+      switch (case_eq_name) {
+      | Some(name) =>
+        Pat.has_wild(pat)
+        || CoCtx.has_any(
+             scrut_info.co_ctx,
+             pat |> Pat.bindings |> Binding.variable_names,
+           )
+          ? info.ctx
+          : with_fact(
+              ~ctx=info.ctx,
+              name,
+              ~id,
+              Exp.fresh(BinOp(Poly(Equals), scrut, Exp.of_pat(pat))),
+            )
+      | None =>
+        List.fold_left(
+          ~f=
+            (case_ctx, h) =>
+              Ctx.extend_theorem(
+                case_ctx,
+                {
+                  name: Induction.hypothesis_name(h),
+                  id,
+                  prop: None,
+                },
+              ),
+          ~init=Ctx.forget_facts(Induction.mentions(scrut), info.ctx),
+          Pat.has_wild(pat)
+            ? []
+            : Induction.hypotheses(
+                ProofStatics.of_info_map(m),
+                Typ.normalize(ctx, scrut_info.ty),
+                pat,
+              ),
+        )
+      };
+    };
+    let (bodies, m) =
+      map_m2(
+        (ctx, body, m) => go(~ctx, body, m),
+        List.map(~f=body_ctx, pats),
+        bodies,
+        m,
+      );
+    /* Unlike an expression `case`, a split must be exhaustive to be
+       valid, so inexhaustiveness is an error. The scrutinee is often a
+       bare `forall`-bound variable with no annotation (type `Unknown`),
+       which coverage treats as vacuously covered; so the coverage type is
+       refined from the case patterns (`[]` reveals `List`). A zero-case
+       split proves nothing and is always inexhaustive. */
+    let pat_infos = List.map(~f=fst, pats);
+    let normalized_scrut_ty = Typ.normalize(ctx, scrut_info.ty);
+    let coverage_ty =
+      switch (Typ.term_of(normalized_scrut_ty)) {
+      | Unknown(_) =>
+        pat_infos
+        |> List.map(~f=(pi: Info.pat) => Typ.normalize(ctx, pi.ty))
+        |> List.find(~f=t =>
+             switch (Typ.term_of(t)) {
+             | Unknown(_) => false
+             | _ => true
+             }
+           )
+        |> Option.value(~default=normalized_scrut_ty)
+      | _ => normalized_scrut_ty
+      };
+    let Coverage.CheckMatrix.{exhaustiveness, redundant_rows} =
+      Coverage.check(
+        List.map(~f=Info.pat_constraint, pat_infos),
+        coverage_ty,
+      );
+    /* The mark goes on the split's own form, not the scrutinee. */
+    let marks =
+      switch (cases, exhaustiveness) {
+      | ([], Exhaustive) => [
+          Mark.InexhaustiveMatch(
+            scrut_info.ty,
+            [],
+            Grammar.Pat(Pat.fresh(Wild)),
+          ),
+        ]
+      | (_, Exhaustive) => []
+      | (_, Inexhaustive(unseen_pattern)) => [
+          Mark.InexhaustiveMatch(scrut_info.ty, [], unseen_pattern),
+        ]
+      };
+    let m =
+      List.fold_left(
+        ~f=
+          (m, row) => {
+            let p = List.nth_exn(ps, row);
+            switch (Id.Map.find_opt(IdTagged.rep_id(p), m)) {
+            | Some(Info.InfoPat(info)) =>
+              let info =
+                prepend_pat_mark(info, Mark.Redundant, ~warnings=[], ());
+              add_info(IdTagged.ids(p), InfoPat(info), m);
+            | _ => m
+            };
+          },
+        ~init=m,
+        redundant_rows,
+      );
+    (scrut, List.zip_exn(List.map(~f=snd, pats), bodies), marks, m);
+  };
   switch (p_term.term) {
   | Invalid(_)
   | EmptyHole => add(p_term.term, m)
@@ -4771,11 +4931,22 @@ and proof_to_info_map =
       }),
       m,
     );
+  | Cases(scrut, cases) =>
+    let (scrut, cases, marks, m) =
+      go_split(~case_eq_name=Some("case_eq"), scrut, cases, m);
+    add(~marks, Cases(scrut, cases), m);
+  | Induction(scrut, cases) =>
+    let (scrut, cases, marks, m) =
+      go_split(~case_eq_name=None, scrut, cases, m);
+    add(~marks, Induction(scrut, cases), m);
   | Forall(pat, body) =>
     /* The binders enter the variable namespace, at the type of the
        goal's binder when the goal is known, as the checker binds them
        (`ProofCheck.check_forall`). That binder's type was recorded when
-       the statement was walked. Without it the binder is `Unknown`. */
+       the statement was walked. Without it the binder is `Unknown`, and
+       so are the case patterns of an `induction` on it, which then has
+       no inductive hypotheses (`Induction.hypotheses` reads their types
+       from here). */
     let rec peel = (g: Exp.t) =>
       switch (Exp.term_of(g)) {
       | Parens(inner) => peel(inner)

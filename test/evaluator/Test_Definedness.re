@@ -14,6 +14,11 @@ open Poly;
 let check_count = (msg, expected, obs) =>
   Alcotest.check(Alcotest.int, msg, expected, List.length(obs));
 
+let is_divergent_scrutinee: ProofMark.t => bool =
+  fun
+  | ProofMark.PossiblyDivergentScrutinee => true
+  | _ => false;
+
 /* An open instantiation containing division: `x := y / z` scans to the
  * denominator condition `z != 0`, which stays Pending (open goals are
  * never evaluated). */
@@ -127,6 +132,222 @@ let test_recursive_call_in_eval_step_ungated = () => {
     has_mark_kind(pm, proof, is_divergent_instantiation),
   );
 };
+
+/* --- Split / induction gate -------------------------------------------- */
+
+/* Structural induction on a bare quantified variable emits nothing. The
+ * binder is annotated so this tests the divergence gate alone: an
+ * unannotated binder is refused separately, for having an unknown
+ * scrutinee type (tests below). */
+let test_induction_bare_variable_no_gate = () => {
+  let src = {|theorem t = forall b: Bool -> b == b proof induction b | true => at true == true do rewrite refl end end | false => at false == false do rewrite refl end end end in t|};
+  let (pm, proof, obs) = obligations(src);
+  check_count("bare-variable induction emits zero obligations", 0, obs);
+  Alcotest.check(
+    Alcotest.bool,
+    "no PossiblyDivergentScrutinee mark",
+    false,
+    has_mark_kind(pm, proof, is_divergent_scrutinee),
+  );
+};
+
+/* A computed bool scrutinee (split) is domain-scanned: splitting on
+ * `x / y == 1` emits `y != 0` on the induction node, path-insensitively,
+ * before any branch is entered. */
+let test_split_computed_scrutinee_emits_condition = () => {
+  let src = {|theorem t = forall x -> forall y -> x / y == x / y proof induction x / y == 1 | true => ? | false => ? end in t|};
+  let (pm, proof, obs) = obligations(src);
+  check_count("split emits the denominator condition", 1, obs);
+  switch (obs) {
+  | [ob] =>
+    check_exp("the condition is y != 0", "y != 0", ob.goal);
+    Alcotest.check(
+      Alcotest.bool,
+      "the condition is pending",
+      true,
+      Obligation.is_pending(ob),
+    );
+  | _ => ()
+  };
+  Alcotest.check(
+    Alcotest.bool,
+    "a total computed scrutinee is not refused",
+    false,
+    has_mark_kind(pm, proof, is_divergent_scrutinee),
+  );
+};
+
+/* A computed scrutinee that calls a recursive function is refused. */
+let test_split_divergent_scrutinee_refused = () => {
+  let src = {|let f = fun n -> if n > 0 then f(n - 1) else 0 in theorem t = forall x -> x == x proof induction f(1) == 0 | true => ? | false => ? end in t|};
+  let (pm, proof, _obs) = obligations(src);
+  Alcotest.check(
+    Alcotest.bool,
+    "PossiblyDivergentScrutinee mark is emitted",
+    true,
+    has_mark_kind(pm, proof, is_divergent_scrutinee),
+  );
+};
+
+/* --- Induction exhaustiveness: the scrutinee's type must be known ----- */
+
+/* A case split reduces `forall x -> P(x)` to one obligation per case,
+ * which is only valid if the cases exhaust what `x` ranges over, so the
+ * check needs to know the scrutinee's type. When it is `Unknown` the
+ * induction is refused (`InductionScrutineeUntyped`) rather than counted
+ * as vacuously covered, as the edit-time statics do with the same
+ * `Coverage.check`. */
+
+let is_induction_untyped: ProofMark.t => bool =
+  fun
+  | ProofMark.InductionScrutineeUntyped => true
+  | _ => false;
+
+let is_induction_not_exhaustive: ProofMark.t => bool =
+  fun
+  | ProofMark.InductionNotExhaustive => true
+  | _ => false;
+
+let status_of = (src: string): ProofMap.full_status => {
+  let (state, _, elab) = src |> parse_exp |> eval_with_proof;
+  let pm = EvaluatorState.get_proof_map(state);
+  ProofMap.full_status_of_proof(pm, proof_of_named("t", elab));
+};
+
+let check_not_proven = (msg, src) =>
+  Alcotest.check(
+    Alcotest.bool,
+    msg,
+    true,
+    switch (status_of(src)) {
+    | Incomplete => true
+    | Proven
+    | Refuted
+    | ProvenModulo(_) => false
+    },
+  );
+
+let check_mark = (msg, src, pred) => {
+  let (state, _, elab) = src |> parse_exp |> eval_with_proof;
+  let pm = EvaluatorState.get_proof_map(state);
+  Alcotest.check(
+    Alcotest.bool,
+    msg,
+    true,
+    has_mark_kind(pm, proof_of_named("t", elab), pred),
+  );
+};
+
+/* (1) The scrutinee `z != 0` is a comparison, so it is `Bool`-typed even
+ * though `z` is an unannotated binder: an ordinary missing-`false`-case
+ * failure. */
+let user_repro = {|let f = fun x -> 100 / x in
+let g = fun w -> 100 / w in
+theorem t = forall y -> forall z -> f(y) + 4 / 2 + 8 / z == f(y) + 4 / 2 + 8 / z
+proof induction z != 0 | true => at f(y) + 4 / 2 + 8 / z == f(y) + 4 / 2 + 8 / z do rewrite refl end end end
+in 0|};
+
+let test_user_repro_not_proven = () => {
+  check_not_proven("the reported repro does not certify", user_repro);
+  check_mark(
+    "and it is flagged inexhaustive (Bool scrutinee, `false` case missing)",
+    user_repro,
+    is_induction_not_exhaustive,
+  );
+};
+
+/* An untyped scrutinee, a bare unannotated `forall` binder. Non-strict
+ * `Coverage.check` reports a single-case split on an `Unknown` column as
+ * exhaustive, which would certify these false theorems; each must be
+ * refused with `InductionScrutineeUntyped`. */
+let untyped_witnesses = [
+  (
+    "forall b -> b == true",
+    {|theorem t = forall b -> b == true proof induction b | true => at true == true do rewrite refl end end end in t|},
+  ),
+  (
+    "forall n -> n == 0",
+    {|theorem t = forall n -> n == 0 proof induction n | 0 => at 0 == 0 do rewrite refl end end end in t|},
+  ),
+  (
+    "forall xs -> xs == []",
+    {|theorem t = forall xs -> xs == [] proof induction xs | [] => at [] == [] do rewrite refl end end end in t|},
+  ),
+];
+
+let test_untyped_scrutinee_witnesses_refused = () =>
+  untyped_witnesses
+  |> List.iter(~f=((name, src)) => {
+       check_not_proven("false theorem does not certify: " ++ name, src);
+       check_mark(
+         "InductionScrutineeUntyped on: " ++ name,
+         src,
+         is_induction_untyped,
+       );
+     });
+
+/* (2) Annotated scrutinee, `true` case only: refused by the ordinary
+ * exhaustiveness path (the type is known, a case is missing). The control
+ * confirming the bool-split constraints reach Coverage. */
+let test_annotated_true_only_not_proven = () => {
+  let src = {|theorem t = forall b: Bool -> b == b proof induction b | true => at true == true do rewrite refl end end end in t|};
+  check_not_proven("annotated Bool, `true` only, does not certify", src);
+  check_mark(
+    "flagged InductionNotExhaustive, not Untyped",
+    src,
+    is_induction_not_exhaustive,
+  );
+};
+
+/* (3) An annotated scrutinee with both cases certifies. */
+let test_annotated_both_cases_proven = () => {
+  let src = {|theorem t = forall b: Bool -> b == b proof induction b | true => at true == true do rewrite refl end end | false => at false == false do rewrite refl end end end in t|};
+  Alcotest.check(
+    Alcotest.bool,
+    "annotated Bool with both cases is Proven",
+    true,
+    status_of(src) == ProofMap.Proven,
+  );
+};
+
+/* (4) An untyped scrutinee with both bool cases is refused too.
+ * `| true | false` only reduces `forall b -> P(b)` to
+ * `P(true) && P(false)` if `b` really is a boolean; with the type
+ * unknown, `b` may range over `Int`. The checker doesn't infer `Bool`
+ * from the case patterns. */
+let test_untyped_both_cases_still_refused = () => {
+  let src = {|theorem t = forall b -> b == b proof induction b | true => at true == true do rewrite refl end end | false => at false == false do rewrite refl end end end in t|};
+  check_not_proven("untyped scrutinee with both bool cases is refused", src);
+  check_mark("with the untyped mark", src, is_induction_untyped);
+};
+
+/* Over-refusal guards. Refusing `Unknown` columns must not refuse these. */
+
+/* A single wildcard/variable case is a genuine catch-all: it covers any
+ * type, known or not, so it certifies even on an untyped scrutinee. */
+let test_untyped_wildcard_case_still_proven = () => {
+  let src = {|theorem t = forall b -> b == b proof induction b | x => at x == x do rewrite refl end end end in t|};
+  Alcotest.check(
+    Alcotest.bool,
+    "catch-all case on an untyped scrutinee is Proven",
+    true,
+    status_of(src) == ProofMap.Proven,
+  );
+};
+
+/* `Unknown` in a position coverage never consults is fine: splitting a
+ * `[?]` scrutinizes the list spine, not the element type. */
+let test_unknown_element_type_still_proven = () => {
+  let src = {|theorem t = forall xs: [?] -> xs == xs proof induction xs | [] => at [] == [] do rewrite refl end end | y :: ys => at y :: ys == y :: ys do rewrite refl end end end in t|};
+  Alcotest.check(
+    Alcotest.bool,
+    "list-of-unknown-element split is Proven",
+    true,
+    status_of(src) == ProofMap.Proven,
+  );
+};
+
+/* --- Algebrite gate ----------------------------------------------------- */
 
 /* --- Float division is total ----------------------------------------- */
 
@@ -301,6 +522,56 @@ let tests = (
       "recursive call inside an eval step is ungated",
       `Quick,
       test_recursive_call_in_eval_step_ungated,
+    ),
+    test_case(
+      "bare-variable induction emits no gate traffic",
+      `Quick,
+      test_induction_bare_variable_no_gate,
+    ),
+    test_case(
+      "bool split on a computed scrutinee emits its domain condition",
+      `Quick,
+      test_split_computed_scrutinee_emits_condition,
+    ),
+    test_case(
+      "bool split on a divergent scrutinee is refused",
+      `Quick,
+      test_split_divergent_scrutinee_refused,
+    ),
+    test_case(
+      "induction on a comparison missing the false case does not certify",
+      `Quick,
+      test_user_repro_not_proven,
+    ),
+    test_case(
+      "untyped scrutinee cannot certify a false theorem",
+      `Quick,
+      test_untyped_scrutinee_witnesses_refused,
+    ),
+    test_case(
+      "annotated scrutinee, true case only, is inexhaustive",
+      `Quick,
+      test_annotated_true_only_not_proven,
+    ),
+    test_case(
+      "annotated scrutinee with both cases is proven",
+      `Quick,
+      test_annotated_both_cases_proven,
+    ),
+    test_case(
+      "untyped scrutinee with both bool cases is still refused",
+      `Quick,
+      test_untyped_both_cases_still_refused,
+    ),
+    test_case(
+      "catch-all case on an untyped scrutinee still certifies",
+      `Quick,
+      test_untyped_wildcard_case_still_proven,
+    ),
+    test_case(
+      "unknown element type does not block a list split",
+      `Quick,
+      test_unknown_element_type_still_proven,
     ),
     test_case(
       "float division is IEEE-total: no obligation, no refusal",

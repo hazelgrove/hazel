@@ -70,15 +70,35 @@ type t =
   | ExpectedForallGoal
   /* Assume: incoming goal isn't `<assumption> ==> ...`. */
   | ExpectedImplicationGoal({assumption: Exp.t})
-  /* Forall: the name the binder gives the variable is also free in the
-   * goal it would be put around, so it would capture that use. */
+  /* Induction: a variable the case pattern binds is
+   * also free in the goal it would be put around, so it would capture
+   * that use. */
   | BinderCaptures({var: string})
   /* Generalize: the argument isn't a bare in-scope variable (a peeled
    * binder that can be re-quantified). */
   | MalformedGeneralize
   /* Revert: no in-scope fact matches the reverted expression. Less
-   * urgent than a broken axiom citation. */
-  | UnknownFactReverted;
+   * urgent than a broken axiom citation, more urgent than the structural
+   * induction marks. */
+  | UnknownFactReverted
+  /* Induction: cases don't cover the scrutinee's type. */
+  | InductionNotExhaustive
+  /* Induction: the scrutinee's type could not be positively determined
+   * (no statics info, or `Unknown` after normalization — an unannotated
+   * quantifier binder, a type hole, an alias resolving to a hole), so
+   * there is no constructor set for the cases to exhaust. The case
+   * split's soundness argument needs to know what the scrutinee ranges
+   * over: `| true | false` only reduces `forall b -> P(b)` to
+   * `P(true) && P(false)` if `b` really is a boolean, so the checker
+   * doesn't guess a type from the patterns. Distinct from
+   * `InductionNotExhaustive` because the remedy is to annotate the
+   * binder, not to add a case. */
+  | InductionScrutineeUntyped
+  /* Induction/split: a computed scrutinee (bool split) could not be
+   * shown structurally total, as for `PossiblyDivergentInstantiation`.
+   * Structural induction on a bare quantified variable never carries
+   * this mark. */
+  | PossiblyDivergentScrutinee;
 
 let compare = (a: t, b: t): int =>
   Int.compare(Variants.to_rank(a), Variants.to_rank(b));

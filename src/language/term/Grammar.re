@@ -24,6 +24,7 @@ type any_t('a) =
   | Sig(sig_t('a))
   | MPat(mpat_t('a))
   | Proof(proof_t('a))
+  | PRul(prul_t('a))
   | Any(unit)
 and exp_term('a) =
   | Invalid(string)
@@ -127,6 +128,12 @@ and rul_term('a) =
   | MultiHole(list(any_t('a)))
   | Rules(exp_t('a), list((pat_t('a), exp_t('a))))
 and rul_t('a) = Annotated.t(rul_term('a), 'a)
+and prul_term('a) =
+  | Invalid(string)
+  | MultiHole(list(any_t('a)))
+  // Scrutinee + (pattern, proof-body) cases, as the child of `induction`.
+  | ProofRules(exp_t('a), list((pat_t('a), proof_t('a))))
+and prul_t('a) = Annotated.t(prul_term('a), 'a)
 and mod_term('a) =
   | Invalid(string)
   | EmptyHole
@@ -186,6 +193,16 @@ and proof_term('a) =
       selector: exp_t('a),
       body: proof_t('a),
     })
+  /* `cases <exp> | ... end`: case analysis. Each case gets the case
+   * equation `<exp> == <pat>`, named `case_eq`, which shadows any
+   * enclosing one; a nested split keeps an outer equation citable with
+   * `alias h = case_eq =>` before it. */
+  | Cases(exp_t('a), list((pat_t('a), proof_t('a))))
+  /* `induction <exp> | ... end`: structural induction. Each case gets an
+   * inductive hypothesis `ih_<var>` per recursive position and no case
+   * equation; a computed `<exp>` is first generalized to a fresh
+   * variable. */
+  | Induction(exp_t('a), list((pat_t('a), proof_t('a))))
   | Forall(pat_t('a), proof_t('a))
   /* `assume <name> = <exp> => <proof>`: with goal `<exp> ==> G`,
    * hypothesize `<exp>` as the fact <name> and prove `G`. The hypothesis
@@ -200,7 +217,8 @@ and proof_term('a) =
    * about a variable rebound since it was stated `CitesCaptured`. */
   | Alias(pat_t('a), exp_t('a), proof_t('a))
   /* `generalize x => <proof>`: re-quantify the in-scope variable `x`, so
-   * the sub-proof's goal is `forall x -> G`. */
+   * the sub-proof's goal is `forall x -> G`. Used before `induction` to get
+   * quantified induction hypotheses. */
   | Generalize(exp_t('a), proof_t('a))
   /* `revert <exp> => <proof>`: move an in-scope fact back into the goal,
    * the converse of `assume`. With goal `G` and in-scope fact `F`, the
@@ -387,6 +405,7 @@ and map_any_annotation: 'a 'b. ('a => 'b, any_t('a)) => any_t('b) =
     | Sig(s) => Sig(map_sig_annotation(f, s))
     | MPat(mp) => MPat(map_mpat_annotation(f, mp))
     | Proof(p) => Proof(map_proof_annotation(f, p))
+    | PRul(r) => PRul(map_prul_annotation(f, r))
     | Any(_) => Any()
     };
   }
@@ -427,6 +446,16 @@ and map_proof_annotation: 'a 'b. ('a => 'b, proof_t('a)) => proof_t('b) =
             selector: exp(selector),
             body: proof(body),
           })
+        | Cases(e, cases) =>
+          Cases(
+            exp(e),
+            List.map(~f=((p, body)) => (pat(p), proof(body)), cases),
+          )
+        | Induction(e, cases) =>
+          Induction(
+            exp(e),
+            List.map(~f=((p, body)) => (pat(p), proof(body)), cases),
+          )
         | Forall(x, body) => Forall(pat(x), proof(body))
         | Assume(e, name, body) => Assume(exp(e), pat(name), proof(body))
         | Alias(x, e, body) => Alias(pat(x), exp(e), proof(body))
@@ -551,6 +580,30 @@ and map_rul_annotation: 'a 'b. ('a => 'b, rul_t('a)) => rul_t('b) =
               ~f=
                 ((p, e)) =>
                   (map_pat_annotation(f, p), map_exp_annotation(f, e)),
+              l,
+            ),
+          )
+        },
+      annotation: new_annotation,
+    };
+  }
+and map_prul_annotation: 'a 'b. ('a => 'b, prul_t('a)) => prul_t('b) =
+  (f, e) => {
+    let (term, annotation) = (e.term, e.annotation);
+    let new_annotation = f(annotation);
+    {
+      term:
+        switch (term) {
+        | Invalid(s) => Invalid(s)
+        | MultiHole(l) =>
+          MultiHole(List.map(~f=x => map_any_annotation(f, x), l))
+        | ProofRules(e, l) =>
+          ProofRules(
+            map_exp_annotation(f, e),
+            List.map(
+              ~f=
+                ((p, pr)) =>
+                  (map_pat_annotation(f, p), map_proof_annotation(f, pr)),
               l,
             ),
           )
@@ -1122,6 +1175,21 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
     };
   };
 
+  module PRul = {
+    let prul_invalid = (~ann=?, s): prul_t(DefaultAnnotation.t) => {
+      term: Invalid(s),
+      annotation: default_annotation(ann),
+    };
+    let prul_hole = (~ann=?, l): prul_t(DefaultAnnotation.t) => {
+      term: MultiHole(l),
+      annotation: default_annotation(ann),
+    };
+    let prul_proof_rules = (~ann=?, e, l): prul_t(DefaultAnnotation.t) => {
+      term: ProofRules(e, l),
+      annotation: default_annotation(ann),
+    };
+  };
+
   module Mod = {
     let invalid = (~ann=?, s): mod_t(DefaultAnnotation.t) => {
       term: Invalid(s),
@@ -1252,6 +1320,14 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
           selector,
           body,
         }),
+      annotation: default_annotation(ann),
+    };
+    let cases = (~ann=?, e, cases): proof_t(DefaultAnnotation.t) => {
+      term: Cases(e, cases),
+      annotation: default_annotation(ann),
+    };
+    let induction = (~ann=?, e, cases): proof_t(DefaultAnnotation.t) => {
+      term: Induction(e, cases),
       annotation: default_annotation(ann),
     };
     let forall = (~ann=?, x, body): proof_t(DefaultAnnotation.t) => {

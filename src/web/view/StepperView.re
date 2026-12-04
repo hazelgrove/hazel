@@ -804,6 +804,8 @@ module Update = {
               switch (row.kind) {
               | Step(Body(rows))
               | Step(Focus(rows)) => chain(None, rows)
+              | Step(Cases(cases)) =>
+                List.concat_map(~f=((_, rows)) => chain(None, rows), cases)
               | Step(Premises({sub, body})) =>
                 chain(None, sub) @ chain(None, body)
               | Step(Leaf)
@@ -1010,12 +1012,14 @@ module Update = {
 };
 
 module Focus = {
-  /* Which sub-editor of a step: a form's argument, or the name it gives a
-   * fact. */
+  /* Which sub-editor of a step: a form's argument, the name it gives a
+   * fact, a split's scrutinee, or its i-th case's pattern. */
   [@deriving (show({with_path: false}), sexp, yojson)]
   type slot =
     | Arg
-    | Name;
+    | Name
+    | Scrut
+    | Pattern(int);
 
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t =
@@ -1097,6 +1101,8 @@ module View = {
     | Generalize(_) => "generalize"
     | Have(_) => "have"
     | Alias(_) => "alias"
+    | Cases(_) => "cases"
+    | Induction(_) => "induction"
     | EmptyHole
     | Invalid(_)
     | MultiHole(_)
@@ -1201,6 +1207,8 @@ module View = {
            * takes a while. */
           ~checking: bool=false,
           ~delete: option(Ui_effect.t(unit)),
+          /* A pattern no case of a split covers, which its popup names. */
+          ~missing: option(Any.t)=None,
           ~editor_view: Node.t,
           ~justification: Node.t,
           /* Collapsed side conditions, drawn left of the lozenge. */
@@ -1216,7 +1224,7 @@ module View = {
         | Incomplete => (["incomplete"], [])
         | Broken(mark) => (
             ["broken"],
-            ProofMarkView.message(~globals, mark),
+            ProofMarkView.message(~globals, ~missing?, mark),
           )
         | Blocked => (["blocked"], [Node.text(blocked_note)])
         };
@@ -1961,6 +1969,8 @@ module View = {
         /* The editor holding the proof text, which the sub-editors splice
          * into. */
         ~backing: CodeEditable.Channel.t,
+        /* The statics of the proof text. */
+        ~info_map: Statics.Map.t,
         ~proof_map: ProofMap.t,
         proof: Proof.t,
         model: Model.t,
@@ -1979,6 +1989,13 @@ module View = {
     let bar_keyword = text => div_c("step-arm-keyword", [Node.text(text)]);
     let bar_word = text => div_c("step-arm-word", [Node.text(text)]);
     let derived = any => div_c("step-arm-code", [code(any)]);
+    let derived_name = name => derived(Exp(Exp.fresh(Var(name))));
+    /* `: <type>`, the type the statics gave the term `id`. */
+    let typed_of = (id: Id.t) =>
+      switch (Statics.Map.ty_of(id, info_map)) {
+      | Some(ty) => [bar_word(":"), derived(Typ(ty))]
+      | None => []
+      };
     /* `: <type>` for a variable a step binds, as its body's first row
      * sees it: the statics give a proof's binder no type of its own. */
     let typed_var = (p: Pat.t, rows: list(Rows.t)) =>
@@ -2069,6 +2086,16 @@ module View = {
       | (Some(patch), None, Some(_), Assume(_) | Have(_)) =>
         write_patch(row, steps, patch)
       | (Some(patch), None, Some(arg_id), _) => into(patch, arg_id, Arg)
+      /* A split on a scrutinee still to fill in has no case, and so no
+       * box, yet. */
+      | (
+          Some(patch),
+          None,
+          None,
+          Cases({term: EmptyHole, _} as scrut, []) |
+          Induction({term: EmptyHole, _} as scrut, []),
+        ) =>
+        into(patch, Exp.rep_id(scrut), Scrut)
       | (Some(patch), None, None, _)
       | (Some(patch), Some(_), _, _) => write_patch(row, steps, patch)
       };
@@ -2230,8 +2257,8 @@ module View = {
     /* A chain's rows, then, until they reach it, the `true` a proof aims
      * at: a quiet row shaped like a step row, so the chain reads evenly. A
      * focus's chain rewrites part of a goal, so it aims at nothing. */
-    /* A step whose arms take its goal over (a form's body) steps to
-     * `true`: what is left to prove is in the arms. So the
+    /* A step whose arms take its goal over (a split's cases, a form's
+     * body) steps to `true`: what is left to prove is in the arms. So the
      * row after it is always `≡ true`, whether or not the arms are
      * finished or the step is broken (its status is on its lozenge), and
      * the chain aims at nothing more. */
@@ -2245,12 +2272,23 @@ module View = {
       | [{kind: End, _}, above, ..._] => after_split(Some(above))
       | _ => false
       };
+    let unreached_note = unreached =>
+      unreached
+        ? Some("Nothing reaches this step: the split above isn't checked.")
+        : None;
+    /* `unreached`: the rows are a case of a split the checker refused, so
+     * nothing will give them goals. */
     let rec chain =
-            (~top=false, ~target=!is_toplevel, rows: list(Rows.t))
+            (
+              ~top=false,
+              ~target=!is_toplevel,
+              ~unreached=false,
+              rows: list(Rows.t),
+            )
             : list(Node.t) => [
       Node.div(
         ~attrs=[Attr.classes(["stepper", "cell-result"])],
-        rows_view(~top, ~prev_broken=None, rows)
+        rows_view(~top, ~unreached, ~prev_broken=None, rows)
         @ (
           target
           && !refuted
@@ -2260,17 +2298,24 @@ module View = {
         ),
       ),
     ]
-    and rows_view = (~top, ~prev_broken, rows: list(Rows.t)): list(Node.t) => {
+    and rows_view =
+        (~top, ~unreached=false, ~prev_broken, rows: list(Rows.t))
+        : list(Node.t) => {
       let last =
         ListUtil.last_opt(rows) |> Option.map(~f=(r: Rows.t) => r.key);
       let (nodes, _, _) =
         List.fold_left(
           ~f=
             ((nodes, prev_broken, above), row: Rows.t) => {
-              let status = Rows.Status.of_row(row);
+              let status =
+                switch (Rows.Status.of_row(row)) {
+                | Pending when unreached => Rows.Status.Blocked
+                | status => status
+                };
               let node =
                 view_row(
                   ~top,
+                  ~unreached,
                   ~after_split=row.kind == End && after_split(above),
                   ~prev_broken,
                   ~status,
@@ -2288,6 +2333,7 @@ module View = {
     and view_row =
         (
           ~top,
+          ~unreached,
           /* An end row under a step whose arms take its goal over: `≡ true`
            * and the stepper's controls. */
           ~after_split=false,
@@ -2303,6 +2349,18 @@ module View = {
       | Step(_) when !globals.settings.core.evaluation.stepper_history => []
       | Step(nested) =>
         let step = row.step;
+        let missing =
+          switch (Statics.Map.lookup(Proof.rep_id(step), info_map)) {
+          | Some(info) =>
+            List.find_map(
+              ~f=
+                fun
+                | Mark.InexhaustiveMatch(_, _, example) => Some(example)
+                | _ => None,
+              Info.marks_of(info),
+            )
+          | None => None
+          };
         let conditions = Rows.side_conditions(row);
         let expanded =
           switch (Model.find(row.key, model)) {
@@ -2348,8 +2406,10 @@ module View = {
           ~status,
           ~show_equiv=Model.find(row.key, model) != None,
           ~after_broken=prev_broken != None,
+          ~blocked_note=?unreached_note(unreached),
           ~checking=checking(row),
           ~delete=Some(edit_syntax(Picker.Patches.remove(step))),
+          ~missing,
           ~editor_view=goal_view(~hints=false, ~prev_broken, row),
           ~justification=Node.text(justification(step)),
           ~dots,
@@ -2361,6 +2421,7 @@ module View = {
           | Some(rows) =>
             rows_view(
               ~top,
+              ~unreached,
               ~prev_broken=Rows.Status.broken_mark(status),
               rows,
             )
@@ -2486,6 +2547,7 @@ module View = {
             ~status,
             ~show_equiv=true,
             ~after_broken=prev_broken != None,
+            ~blocked_note=?unreached_note(unreached),
             ~pending=unproven,
             ~checking=checking(row),
             ~delete,
@@ -2598,10 +2660,14 @@ module View = {
             ),
           ],
         );
+      | (Cases(case_rows), Cases(scrut, _)) =>
+        split(~keyword="cases", ~typed=true, row, scrut, case_rows)
+      | (Cases(case_rows), Induction(scrut, _)) =>
+        split(~keyword="induction", ~typed=false, row, scrut, case_rows)
       /* Not an arm: the part the goal above underlines, rewritten in a box
        * an arrow runs to from that part, as the write box's does. */
       | (Focus(rows), Focus(_)) => focus_box(row, rows)
-      | (Leaf | Body(_) | Premises(_) | Focus(_), _) => []
+      | (Leaf | Body(_) | Cases(_) | Premises(_) | Focus(_), _) => []
       };
     }
     /* A focus's steps, in a box an arrow runs to from the part they
@@ -2637,6 +2703,128 @@ module View = {
               chain(~target=false, rows),
             ),
           ],
+        ),
+      ];
+    }
+    and split = (~keyword, ~typed, row: Rows.t, scrut: Exp.t, case_rows) => {
+      let step = row.step;
+      let anchor = Proof.rep_id(step);
+      /* The facts a case adds to the split's scope: the case equation or
+       * the inductive hypotheses. */
+      let outer_facts =
+        Rows.ctx(row)
+        |> Option.map(~f=SemanticCtx.facts)
+        |> Option.value(~default=[])
+        |> List.map(~f=((_, id, _)) => id);
+      let hypotheses = (rows: list(Rows.t)) =>
+        switch (rows) {
+        | [first, ..._] =>
+          Rows.ctx(first)
+          |> Option.map(~f=SemanticCtx.facts)
+          |> Option.value(~default=[])
+          |> List.filter(~f=((_, id, _)) =>
+               !List.mem(outer_facts, id, ~equal=Id.equal)
+             )
+          |> List.rev_map(~f=((name, _, fact)) =>
+               [
+                 derived_name(name),
+                 bar_word(":"),
+                 derived(
+                   Exp(
+                     ProofRule.conclusion_exp(ProofRule.exp_to_rule(fact)),
+                   ),
+                 ),
+               ]
+             )
+        | [] => []
+        };
+      /* `(where ih_t : …, ih_u : …)`, or nothing for a case that adds no
+       * fact. */
+      let where_ = (rows: list(Rows.t)) =>
+        switch (hypotheses(rows)) {
+        | [] => []
+        | facts => [
+            div_c(
+              "step-arm-where",
+              [bar_word("(where")]
+              @ List.concat(
+                  List.mapi(
+                    ~f=
+                      (i, fact) =>
+                        i == 0 ? fact : [bar_punct(","), ...fact],
+                    facts,
+                  ),
+                )
+              @ [bar_punct(")")],
+            ),
+          ]
+        };
+      let case = (i, (pat: Pat.t, rows)) => {
+        let pattern =
+          splice(
+            ~step,
+            ~slot=Pattern(i),
+            ~target=
+              SubEditor.Target.(
+                child(~anchor, 0)
+                |> descend(NthTile(["|", "=>"], i), ~child=0)
+              ),
+            Pat(pat),
+          );
+        /* A refused arm says why on a lozenge at the end of its bar, as a
+         * broken step does on its line. Its steps have no goal to act on,
+         * so they show as waiting. */
+        let refused = Rows.refused_binding(row, pat);
+        let unreached = refused != None;
+        let (note, lozenge) =
+          switch (refused) {
+          | Some(var) => (
+              [],
+              [
+                Row.lozenge(
+                  ~popup=
+                    ProofMarkView.message(
+                      ~globals,
+                      BinderCaptures({var: var}),
+                    ),
+                  Node.text("case"),
+                ),
+              ],
+            )
+          | None => (where_(rows), [])
+          };
+        [
+          div_c(
+            "step-arm-bar",
+            [bar_keyword("case"), pattern] @ note @ lozenge,
+          ),
+          div_c("step-slot", chain(~unreached, rows)),
+        ];
+      };
+      /* The scrutinee is edited in place, in the bar that opens the C. */
+      let scrut_bar =
+        div_c(
+          "step-arm-bar",
+          [
+            bar_keyword(keyword),
+            bar_word("on"),
+            splice(
+              ~step,
+              ~slot=Scrut,
+              ~target=
+                SubEditor.Target.(
+                  child(~anchor, 0)
+                  |> until(BeforeOrEnd(NthTile(["|", "=>"], 0)))
+                ),
+              Exp(scrut),
+            ),
+          ]
+          @ (typed ? typed_of(Exp.rep_id(scrut)) : []),
+        );
+      [
+        div_c(
+          "step-section arm",
+          [scrut_bar] @ List.concat(List.mapi(~f=case, case_rows)),
         ),
       ];
     };
