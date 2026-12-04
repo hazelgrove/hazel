@@ -302,7 +302,7 @@ type reports on `Fake` (`ModuleTypeMemberNotFound`). A hole item in the
 signature could declare
 the member, so under one the projection is unknown and nothing is
 reported, in both positions. A value used as the root of a type path gets
-`TypWantModule`. In type position, `utyp_to_info_map` threads a context
+`TypWantModule`, and a root nothing binds `TypFreePathRoot`. In type position, `utyp_to_info_map` threads a context
 through signature items and resolves `M.T` through `Typ.path_sig`; TyDi
 receives the member names via `ModuleMemberExpected`.
 `==` on a module whose members include a function is `Mark.CompareFun`,
@@ -344,7 +344,20 @@ bound pattern's type for `let`/`module` items, the declared type for `type`
 items), the item's marks and co-contexts. Items are ancestors of their
 patterns and definitions. `Mod.pat` and `Mod.def` give an item's written
 parts for code that walks them (composition, probe targets). Sig items are
-`InfoSig`.
+`InfoSig`, carrying the member the item declares, closed; the inspector shows
+either sort of item as its member, `x : Int` or `T = Int`.
+
+Statics classes the parts of a path by what they name, not by their
+syntax: a root that names no type (`M` in `M.T`, also an unbound name or a
+value of unknown type) is `Typ.ModuleRef`, a projection out of a module
+`Typ.ModuleProjection`, and the label naming the member `Typ.ModuleMember`
+(`Exp.ModuleMember` for `x` in `m.x`). The root's message is
+`Message.ModulePath`, the path and the module's signature (unknown for a
+value of unknown type), or `TypeAlias` when the root is a signature or
+tuple alias. A projection out of something that is neither a module nor a
+tuple says so (`ProdProjectionUnknownLeft`) without repeating the left's
+error. Messages the inspector and `ErrorPrint` (the CLI) both show are built
+once, as `ErrorPrint` parts, so their wording cannot drift.
 
 ---
 
@@ -362,7 +375,7 @@ parts for code that walks them (composition, probe targets). Sig items are
 | `src/language/statics/Ctx.re`           | `newest_var_or_ctr`, `newest_tvar_or_var`: the newest binding of a capitalized name, and of a path root |
 | `src/language/statics/ModuleHelpers.re` | Signature expectations per binder (`expected_members`, `expected_pat_type`), `sealed`, missing and extra members, module references in written types |
 | `src/language/statics/Statics.re`       | Module/ModuleExp cases, `Dot` on signatures, `M.T` in types        |
-| `src/language/statics/Mark.re`          | `ModuleMissingMembers`, `ModuleTypeMemberMismatch`, `ModuleMemberNotFound`, `ModuleMemberIsType`, `ModuleTypeMemberNotFound`, `TypWantModule`, `CompareFun`, `SigDuplicateMember`, `SigLetNotAName` |
+| `src/language/statics/Mark.re`          | `ModuleMissingMembers`, `ModuleTypeMemberMismatch`, `ModuleMemberNotFound`, `ModuleMemberIsType`, `ModuleTypeMemberNotFound`, `TypWantModule`, `TypFreePathRoot`, `CompareFun`, `SigDuplicateMember`, `SigLetNotAName` |
 | `src/language/dynamics/transition/Transition.re` | Module evaluation, `Dot` on module values                 |
 | `src/language/dynamics/transition/Ascriptions.re` | Sealing a module value to a signature                    |
 | `src/language/dynamics/stepper/EvalCtx.re` | `ModuleItem`, `ModuleVal` evaluation contexts                   |
@@ -379,4 +392,4 @@ parts for code that walks them (composition, probe targets). Sig items are
 | `hazel-programs/docs/reference/modules.hz`   | The Modules doc slide (construction, type access) |
 | `hazel-programs/docs/reference/module-signatures.hz` | The Module Signatures slide (signatures and their errors) |
 | `hazel-programs/docs/reference/module-sealing.hz` | The Module Sealing slide; the three slides were one until its `let` chain hit the evaluator stack limit in the Web Worker |
-| `src/web/app/explainthis/data/Sig*.re`, `Mod*.re`, `DotTyp.re` | Explain-this content         |
+| `src/web/app/explainthis/data/Sig*.re`, `Mod*.re`, `DotTyp.re`, `DotExp.re`, `LabelTerm.re` | Explain-this content: items, paths, member access and member labels |

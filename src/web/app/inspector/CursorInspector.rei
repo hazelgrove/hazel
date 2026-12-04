@@ -45,7 +45,14 @@ let mod_view:
   Virtual_dom.Vdom.Node.t;
 
 let sig_view:
-  (Language.Cls.t, ~marks: list(Language.Mark.t)) => Virtual_dom.Vdom.Node.t;
+  (
+    ~globals: Globals.t,
+    ~ctx: Language.Ctx.t,
+    Language.Cls.t,
+    ~marks: list(Language.Mark.t),
+    ~member: option(Language.Sig.member)
+  ) =>
+  Virtual_dom.Vdom.Node.t;
 
 let tpat_view:
   (

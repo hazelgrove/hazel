@@ -241,9 +241,15 @@ let ctx_row = (label: Node.t, body: option(Node.t)): Node.t =>
 let ctx_entry_node = (~globals, entry: Ctx.entry): Node.t =>
   switch (entry) {
   | VarEntry({name, typ, _}) =>
-    ctx_row(text(name ++ " :"), Some(typ_node(~globals, typ)))
+    ctx_row(
+      text(TyVar.written(name) ++ " :"),
+      Some(typ_node(~globals, typ)),
+    )
   | ConstructorEntry({name, typ, _}) =>
-    ctx_row(text("ctor " ++ name ++ " :"), Some(typ_node(~globals, typ)))
+    ctx_row(
+      text("ctor " ++ TyVar.written(name) ++ " :"),
+      Some(typ_node(~globals, typ)),
+    )
   | TVarEntry({name, kind: Singleton(ty), _}) =>
     ctx_row(
       text("type " ++ TyVar.show(name) ++ " ="),
@@ -300,9 +306,12 @@ let co_ctx_view_rendered = (~globals, co_ctx: CoCtx.t): Node.t =>
 let ctx_entry_text = (entry: Ctx.entry): string =>
   switch (entry) {
   | VarEntry({name, typ, _}) =>
-    name ++ " : " ++ typ_to_text(~settings=code_settings, typ)
+    TyVar.written(name) ++ " : " ++ typ_to_text(~settings=code_settings, typ)
   | ConstructorEntry({name, typ, _}) =>
-    "ctor " ++ name ++ " : " ++ typ_to_text(~settings=code_settings, typ)
+    "ctor "
+    ++ TyVar.written(name)
+    ++ " : "
+    ++ typ_to_text(~settings=code_settings, typ)
   | TVarEntry({name, kind: Singleton(ty), _}) =>
     "type "
     ++ TyVar.show(name)

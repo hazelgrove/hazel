@@ -45,11 +45,14 @@ type pat =
 type underdetermined_typ =
   | ProdExtensionUnderdetermined(list(Typ.t))
   | ProdProjectionMissingLabel(LabeledTuple.label, list(LabeledTuple.label))
-  | ModuleTypeMemberMissing(Var.t, list(Var.t))
-  | ProdProjectionBadArgs({
-      product: option(Typ.t),
-      label: option(Typ.t),
-    });
+  /* `M.T` or `M.P.T` where the module has no such member: the projection's
+     payload; the error is on the label. */
+  | ModuleMemberMissing(TypExpectation.module_member, Mark.member_not_found)
+  /* What a projection's right is when it is not a label. */
+  | ProdProjectionBadLabel(Typ.t)
+  /* A projection whose left names neither a module nor a tuple type: the
+     left's node says why, or its type is unknown. */
+  | ProdProjectionUnknownLeft(Typ.t);
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type ok_typ =
@@ -60,6 +63,13 @@ type ok_typ =
       whnormalized: Typ.t,
     })
   | Type(Typ.t)
+  /* A module path (`M`, `M.P`) on the left of a projection, and the
+     module's signature; unknown for a value of unknown type, which may be a
+     module. */
+  | ModulePath({
+      path: Typ.t,
+      signature: Typ.t,
+    })
   | EmptyLabel
   | TypeUnderdetermined(underdetermined_typ);
 

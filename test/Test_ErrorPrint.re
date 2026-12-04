@@ -102,5 +102,11 @@ let tests = (
         "Expecting type Bool but got inconsistent type T~[0-9a-f][0-9a-f][0-9a-f]$",
       )
     ),
+    test_case("a tagged path root is printed with its dot tight", `Quick, () =>
+      reports(
+        "module M = {type T = Int} in let x : M.T = 1 in module M = {type T = Bool} in (x : M.T)",
+        "Expecting type M.T but got inconsistent type M~[0-9a-f][0-9a-f][0-9a-f]\\.T$",
+      )
+    ),
   ],
 );
