@@ -352,13 +352,15 @@ let core_mark_err_view =
     | ModuleTypeMemberNotFound(_)
     | TypWantModule(_)
     | TypFreePathRoot(_)
+    | TypWantSignature(_)
     | TypWantConstructorFoundType(_)
     | TypWantConstructorFoundAp
     | TypParseFailure
     | TPatShadowsType(_)
     | TPatNotAVar(_)
     | SigDuplicateMember(_)
-    | SigLetNotAName => [text("Type error")]
+    | SigLetNotAName
+    | ModuleDefNotModule(_) => [text("Type error")]
     }
   )
   @ (
@@ -671,6 +673,8 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
     parts_view(~view_type, Haz3lcore.ErrorPrint.want_module_parts(name, typ))
   | TypFreePathRoot(name) =>
     parts_view(~view_type, Haz3lcore.ErrorPrint.free_path_root_parts(name))
+  | TypWantSignature(typ) =>
+    parts_view(~view_type, Haz3lcore.ErrorPrint.want_signature_parts(typ))
   | _ => [text("Type error")]
   };
 };
@@ -871,6 +875,10 @@ let exp_mark_err_view =
         Haz3lcore.ErrorPrint.module_member_is_type_parts(name),
       ),
     )
+  | ModuleDefNotModule(typ) =>
+    div_err(
+      parts_view(~view_type, Haz3lcore.ErrorPrint.def_not_module_parts(typ)),
+    )
   | ModuleExtraMembers(names) =>
     div_err(
       parts_view(
@@ -904,6 +912,7 @@ let exp_mark_err_view =
   | ModuleTypeMemberNotFound(_)
   | TypWantModule(_)
   | TypFreePathRoot(_)
+  | TypWantSignature(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TypParseFailure
