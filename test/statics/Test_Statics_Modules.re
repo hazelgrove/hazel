@@ -3259,6 +3259,19 @@ f(m) + 1|},
     Some(int()),
   );
 
+/* A path root is the newest type or value of its name, here a type newer
+   than the module, so the path does not leave with the module. */
+let test_path_through_newer_type_not_avoided =
+  fully_consistent_typecheck(
+    ~normalize=true,
+    "A path through a type newer than a module of its name is the type's",
+    {|module M = { type T = Bool; let x = true } in
+type M = { type T = Int } in
+let y : M.T = 1 in
+y|},
+    Some(int()),
+  );
+
 /* ===== MEMBERS READ THROUGH THEIR PATH ===== */
 let test_member_typed_through_its_path =
   fully_consistent_typecheck(
@@ -4004,6 +4017,7 @@ let tests = (
     test_nested_path_avoided,
     test_dependent_parameter_path_avoided,
     test_unannotated_parameter_path_avoided,
+    test_path_through_newer_type_not_avoided,
     test_member_typed_through_its_path,
     test_member_through_path_synthesizes_path,
     test_member_through_path_mismatch_names_path,
