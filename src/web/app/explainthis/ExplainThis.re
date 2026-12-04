@@ -839,7 +839,7 @@ let decide =
     | _ => Prose("Signature item")
     }
   | Some(InfoMPat(_)) => Prose("Module name")
-  | Some(InfoExp({user_term: term, _})) =>
+  | Some(InfoExp({user_term: term, cls, _})) =>
     let rec get_message_exp = (term): decision =>
       switch ((term: Exp.term)) {
       | DrvQuote(_) =>
@@ -1429,7 +1429,13 @@ let decide =
       | Match(scrut, _rules) =>
         let scrut_id = IdTagged.rep_id(scrut);
         get_message(CaseExp.case(~scrut_id));
-      | Constructor(v, _) => get_message(TerminalExp.ctr(v))
+      | Constructor(v, _) =>
+        /* A capitalized name statics resolved to a variable (a module
+           bound by `module M = …`) is a variable, not a constructor. */
+        switch (cls) {
+        | Exp(Var) => get_message(TerminalExp.var_exps(v))
+        | _ => get_message(TerminalExp.ctr(v))
+        }
       | Module(_) => message_single(ModuleExp.single)
       | ModuleExp(_) => message_single(ModuleKeywordExp.single)
       | Projector(_, e) => get_message_exp(e.term)
@@ -1608,8 +1614,8 @@ let decide =
       | _ => basic(TupleTyp.tuple(~n))
       };
     | Var(c) when Info.typ_is_constructor_expected(typ_info) =>
-      get_message(SumTyp.sum_typ_nullary_constructor_defs(c))
-    | Var(v)
+      get_message(SumTyp.sum_typ_nullary_constructor_defs(TyVar.written(c)))
+    | Var(v) => get_message(TerminalTyp.var(TyVar.written(v)))
     | TypeMember(v) => get_message(TerminalTyp.var(v))
     | Sum(_) => get_message(SumTyp.labelled_sum_typs)
     | Unknown(Hole(Invalid(_))) => Prose("Not a type or type operator")
@@ -1653,7 +1659,7 @@ let decide =
     | Invalid(_) => Prose("Type names must begin with a capital letter")
     | EmptyHole => get_message(HoleTPat.empty_hole_tpats)
     | MultiHole(_) => get_message(HoleTPat.multi_hole_tpats)
-    | Var(v) => get_message(VarTPat.var_typ_pats(v))
+    | Var(v) => get_message(VarTPat.var_typ_pats(TyVar.written(v)))
     }
   | Some(InfoDrv({term, _})) =>
     let (syntax, msg) =

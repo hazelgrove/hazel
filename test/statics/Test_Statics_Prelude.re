@@ -49,7 +49,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
     | (NoMeet(j1, s1), NoMeet(j2, s2)) =>
       j1 == j2 && List.equal(source_equal, s1, s2)
     | (DuplicateLabel(l1, t1), DuplicateLabel(l2, t2)) =>
-      l1 == l2 && Typ.fast_equal(t1, t2)
+      String.equal(l1, l2) && Typ.fast_equal(t1, t2)
     | (CompareFun({ty: t1, found: f1}), CompareFun({ty: t2, found: f2})) =>
       Typ.fast_equal(t1, t2)
       && Typ.fast_equal(f1.ty, f2.ty)
@@ -108,7 +108,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
     | (DotOperatorRequiresTuple, DotOperatorRequiresTuple) => true
     | (TupleExtensionRequiresTuples, TupleExtensionRequiresTuples) => true
     | (LabelNotFound(l1, ls1), LabelNotFound(l2, ls2)) =>
-      l1 == l2 && ls1 == ls2
+      String.equal(l1, l2) && ls1 == ls2
     | (ModuleMissingMembers(ns1), ModuleMissingMembers(ns2)) =>
       List.equal(String.equal, ns1, ns2)
     | (ModuleMemberNotFound(nf1), ModuleMemberNotFound(nf2)) =>
@@ -138,7 +138,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
       String.equal(n1, n2)
       && Typ.fast_equal(e1, e2)
       && Typ.fast_equal(a1, a2)
-    | (BadOperator(s1), BadOperator(s2)) => s1 == s2
+    | (BadOperator(s1), BadOperator(s2)) => String.equal(s1, s2)
     | (BadLivelitModel(t1), BadLivelitModel(t2)) => Typ.fast_equal(t1, t2)
     | (BadTheorem(t1), BadTheorem(t2)) => Typ.fast_equal(t1, t2)
     | (Redundant, Redundant) => true

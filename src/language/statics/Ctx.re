@@ -24,7 +24,7 @@ type var_entry = {
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type tvar_entry = {
-  name: string,
+  name: TyVar.t,
   id: Id.t,
   kind,
 };
@@ -62,7 +62,7 @@ let extend_tvar = (ctx: t, tvar_entry: tvar_entry): t =>
 /* Raw: an alias bound here captures earlier types' references to its
    name. Safe for a name Typ.unshadow has made fresh; otherwise use
    Typ.extend_ctx. */
-let extend_alias = (ctx: t, name: string, id: Id.t, ty: TermBase.Typ.t): t =>
+let extend_alias = (ctx: t, name: TyVar.t, id: Id.t, ty: TermBase.Typ.t): t =>
   extend_tvar(
     ctx,
     {
@@ -72,20 +72,20 @@ let extend_alias = (ctx: t, name: string, id: Id.t, ty: TermBase.Typ.t): t =>
     },
   );
 
-let lookup_tvar = (ctx: t, name: string): option(kind) =>
+let lookup_tvar = (ctx: t, name: TyVar.t): option(kind) =>
   List.find_map(
     ~f=
       fun
-      | TVarEntry(v) when String.equal(v.name, name) => Some(v.kind)
+      | TVarEntry(v) when TyVar.equal(v.name, name) => Some(v.kind)
       | _ => None,
     ctx.entries,
   );
 
-let lookup_tvar_id = (ctx: t, name: string): option(Id.t) =>
+let lookup_tvar_id = (ctx: t, name: TyVar.t): option(Id.t) =>
   List.find_map(
     ~f=
       fun
-      | TVarEntry(v) when String.equal(v.name, name) => Some(v.id)
+      | TVarEntry(v) when TyVar.equal(v.name, name) => Some(v.id)
       | _ => None,
     ctx.entries,
   );
@@ -136,9 +136,10 @@ let newest_var_or_ctr =
   );
 
 /* The NEWEST binding of a name as a type or a value: the root of a dotted
-   path (`M.T`) is whichever was bound later. */
+   path (`M.T`) is whichever was bound later. A value is named as written,
+   so no renaming names one. */
 let newest_tvar_or_var =
-    (ctx: t, name: string)
+    (ctx: t, name: TyVar.t)
     : option(
         [
           | `TVar(kind)
@@ -148,8 +149,11 @@ let newest_tvar_or_var =
   List.find_map(
     ~f=
       fun
-      | TVarEntry(v) when String.equal(v.name, name) => Some(`TVar(v.kind))
-      | VarEntry(v) when String.equal(v.name, name) => Some(`Var(v))
+      | TVarEntry(v) when TyVar.equal(v.name, name) => Some(`TVar(v.kind))
+      | VarEntry(v)
+          when
+            Option.equal(String.equal, TyVar.as_written(name), Some(v.name)) =>
+        Some(`Var(v))
       | _ => None,
     ctx.entries,
   );
@@ -163,31 +167,32 @@ let lookup_ctr = (ctx: t, name: string): option(var_entry) =>
     ctx.entries,
   );
 
-let is_alias = (ctx: t, name: string): bool =>
+let is_alias = (ctx: t, name: TyVar.t): bool =>
   switch (lookup_tvar(ctx, name)) {
   | Some(Singleton(_)) => true
   | Some(Abstract)
   | None => false
   };
 
-let is_abstract = (ctx: t, name: string): bool =>
+let is_abstract = (ctx: t, name: TyVar.t): bool =>
   switch (lookup_tvar(ctx, name)) {
   | Some(Abstract) => true
   | Some(Singleton(_))
   | None => false
   };
 
-let lookup_alias = (ctx: t, name: string): option(TermBase.Typ.t) =>
+let lookup_alias = (ctx: t, name: TyVar.t): option(TermBase.Typ.t) =>
   switch (lookup_tvar(ctx, name)) {
   | Some(Singleton(ty)) => Some(ty)
   | Some(Abstract) => None
   | None =>
     Some(
-      (Unknown(Hole(Invalid(name))): TermBase.Typ.term) |> IdTagged.fresh,
+      (Unknown(Hole(Invalid(TyVar.written(name)))): TermBase.Typ.term)
+      |> IdTagged.fresh,
     )
   };
 
-let add_ctrs = (ctx: t, name: string, ctrs: TermBase.Typ.sum_map): t => {
+let add_ctrs = (ctx: t, name: TyVar.t, ctrs: TermBase.Typ.sum_map): t => {
   ...ctx,
   entries:
     List.filter_map(
@@ -263,6 +268,7 @@ let added_bindings = (ctx_after: t, ctx_before: t): t => {
 };
 
 module VarSet = Stdlib.Set.Make(Var);
+module TyVarSet = Stdlib.Set.Make(TyVar);
 
 /* Removes shadowed variables from the context */
 let filter_shadowed = (ctx: t): t => {
@@ -279,16 +285,16 @@ let filter_shadowed = (ctx: t): t => {
                  ? (ctx, term_set, typ_set)
                  : ([entry, ...ctx], VarSet.add(name, term_set), typ_set)
              | TVarEntry({name, _}) =>
-               VarSet.mem(name, typ_set)
+               TyVarSet.mem(name, typ_set)
                  ? (ctx, term_set, typ_set)
-                 : ([entry, ...ctx], term_set, VarSet.add(name, typ_set))
+                 : ([entry, ...ctx], term_set, TyVarSet.add(name, typ_set))
              | LivelitEntry({name, _}) =>
                VarSet.mem(name, term_set)
                  ? (ctx, term_set, typ_set)
                  : ([entry, ...ctx], VarSet.add(name, term_set), typ_set)
              }
            },
-         ~init=([], VarSet.empty, VarSet.empty),
+         ~init=([], VarSet.empty, TyVarSet.empty),
        )
     |> (((ctx, _, _)) => List.rev(ctx)),
 };
@@ -300,25 +306,25 @@ let filter_stepper_filter_variables = (ctx: t): t => {
     |> List.fold_left(
          ~f=
            (ctx, entry) => {
-             switch (entry) {
-             | VarEntry({name, _})
-             | ConstructorEntry({name, _})
-             | LivelitEntry({name, _})
-             | TVarEntry({name, _}) =>
-               if (String.is_prefix(name, ~prefix="$")) {
-                 ctx;
-               } else {
-                 [entry, ...ctx];
-               }
-             }
+             let name =
+               switch (entry) {
+               | VarEntry({name, _})
+               | ConstructorEntry({name, _})
+               | LivelitEntry({name, _}) => name
+               | TVarEntry({name, _}) => TyVar.written(name)
+               };
+             String.is_prefix(name, ~prefix="$") ? ctx : [entry, ...ctx];
            },
          ~init=[],
        )
     |> List.rev,
 };
 
-let is_base_typ = (name: string): bool =>
-  List.exists(~f=String.equal(name), Token.base_typs);
+/* Whether a type variable is written as a base type's name. */
+let is_base_typ = (x: TyVar.t): bool =>
+  Option.exists(TyVar.as_written(x), ~f=name =>
+    List.exists(~f=String.equal(name), Token.base_typs)
+  );
 
 let empty_pre_elaboration = {
   use_mode: Some(Operators.default_mode),

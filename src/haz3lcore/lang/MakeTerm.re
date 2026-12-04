@@ -367,7 +367,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
   fun
   | {term: Var(ctr), annotation: {ids, secondary, _}} =>
     Variant(
-      ctr,
+      TyVar.written(ctr),
       {
         ids,
         secondary: to_variant_secondary(secondary),
@@ -396,7 +396,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
     /* For constructor applications, use the inner before (constructor's leading space)
        and outer after (trailing space on the whole application) for round-tripping */
     Variant(
-      ctr,
+      TyVar.written(ctr),
       {
         ids: ids_ctr @ ids_ap,
         secondary: (inner_before, outer_after),
@@ -470,7 +470,7 @@ let all_exp_only = (~host: Sort.t, tm: unsorted): bool =>
    potential sum-type constructor application) */
 let is_ctr_headed: Any.t => bool =
   fun
-  | Typ({term: Var(name), _}) => Token.is_ctr(name)
+  | Typ({term: Var(name), _}) => Token.is_ctr(TyVar.written(name))
   | _ => false;
 
 let is_exp_kid: Any.t => bool =
@@ -1421,7 +1421,8 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
         | (Some(term), _) => term
         | (_, (F(Tok("_")), [])) => ExplicitNonlabel
         | (_, (F(Compound(ProofOf)), [Exp(exp)])) => ProofOf(exp)
-        | (_, (F(Tok(t)), [])) when Token.is_typ_var(t) => Var(t)
+        | (_, (F(Tok(t)), [])) when Token.is_typ_var(t) =>
+          Var(TyVar.of_written(t))
         | (_, (F(Tok(t)), [])) when Token.is_quoted_label(t) =>
           set_lexeme(t);
           Label(Token.strip_quotes(~quote=Token.label_delim, t));
@@ -1534,7 +1535,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
             TupLabel(
               {
                 annotation: l.annotation,
-                term: Label(name),
+                term: Label(TyVar.written(name)),
               },
               r,
             ),
@@ -1549,7 +1550,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
               l,
               {
                 annotation: r.annotation,
-                term: Label(name),
+                term: Label(TyVar.written(name)),
               },
             ),
           )
@@ -1595,7 +1596,8 @@ and tpat_term: unsorted => TPat.term = {
     | ([(_id, tile)], []) =>
       ret(
         switch (tile) {
-        | (F(Tok(t)), []) when Token.is_typ_var(t) => Var(t)
+        | (F(Tok(t)), []) when Token.is_typ_var(t) =>
+          Var(TyVar.of_written(t))
         | (F(Tok(t)), []) when is_hole_label(t) =>
           set_lexeme(t);
           hole(tm);
