@@ -262,6 +262,40 @@ let tests = (
     test_case("Labels in  patterns with single quotes", `Quick, () => {
       equivalent_to_make_term({|fun (``=a, ab=_) -> 3|})
     }),
+    /* A name after `.` that isn't a label keeps its parens, and the `let`
+       elaboration makes of a module binding prints as one. */
+    test_case("A projection of a variable keeps its parens", `Quick, () =>
+      check(
+        string,
+        "t.(x)",
+        "t. (x)",
+        print_seg(
+          exp_to_segment(
+            IdTagged.FreshGrammar.Exp.(dot(var("t"), var("x"))),
+          ),
+        ),
+      )
+    ),
+    test_case(
+      "An elaborated module binding prints as one",
+      `Quick,
+      () => {
+        let printed =
+          print_seg(
+            exp_to_segment(
+              Test_Evaluator_Prelude.(
+                elaborate(parse_exp("module M = 1 in M"))
+              ),
+            ),
+          );
+        check(
+          bool,
+          printed,
+          true,
+          String.is_prefix(printed, ~prefix="module M"),
+        );
+      },
+    ),
     test_case("Function call with label arguments", `Quick, () => {
       equivalent_to_make_term({|omit_labels((a=1), `a`)|})
     }),
