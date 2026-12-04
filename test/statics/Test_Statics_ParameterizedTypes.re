@@ -108,6 +108,29 @@ let has_mark = (expected: Mark.t, marks: list(Mark.t)): bool =>
 let tests = (
   "Statics.ParameterizedTypes",
   [
+    /* A constructor pattern on an unannotated scrutinee is used at unknown
+       type arguments, as `Some` was before `Option` was parameterized. */
+    test_case(
+      "constructor pattern at an unknown scrutinee type",
+      `Quick,
+      () => {
+        let marks =
+          static_errors(
+            {|
+type Opt(a) = + No + Yes(a) in
+let f = fun o -> case o | Some(n) => n | None => 0 end in
+let g = fun o -> case o | Yes(n) => n | No => 0 end in
+(f(Some(5)), g(Yes(5)))
+|},
+          );
+        Alcotest.check(
+          list(testable_issue),
+          "Static Errors",
+          [],
+          List.map(~f=ms => Marks([ms]), marks),
+        );
+      },
+    ),
     test_case(
       "applied type constructor has kind Type",
       `Quick,

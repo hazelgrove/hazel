@@ -173,6 +173,26 @@ let g : poly b -> b -> (b, Int) = abs b -> fun x -> pair@<b, Int>(x)(1) in
 g@<Bool>(true)|},
       )
     ),
+    /* A value of a parameterized recursive type carries the ascription
+       `(rec L -> typfun a -> …)(Int)`; matching on it must see through
+       the family to its sum. */
+    test_case("case on a parameterized recursive type", `Quick, () =>
+      parse_and_evaluate_test(
+        {|2|},
+        {|type L(a) = + Nil + Cons(a, L(a)) in
+let len : L(Int) -> Int =
+  fun l -> case l | Nil => 0 | Cons(_, t) => 1 + len(t) end in
+len(Cons(1, Cons(2, Nil)))|},
+      )
+    ),
+    test_case("case on a non-uniform recursive type", `Quick, () =>
+      parse_and_evaluate_test(
+        {|(true, 1)|},
+        {|type N(a) = + Nil + Cons(a, N((Int, a))) in
+let x : N(Bool) = Cons(true, Cons((1, false), Nil)) in
+case x | Cons(b, Cons((n, _), _)) => (b, n) | _ => (false, 0) end|},
+      )
+    ),
     /* A polymorphic constructor in synthetic position runs at unknown
        type arguments. */
     test_case("synthetic-position constructors evaluate", `Quick, () =>

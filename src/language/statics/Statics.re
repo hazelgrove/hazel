@@ -3870,6 +3870,20 @@ and upat_to_info_map =
     | Constructor(ctr, ty) =>
       let (syn_ctr, cms_ctr) =
         ConstructorStaticsHelpers.syn_marks_ctr(ctx, ctr, ana, ty);
+      /* When the expected type says nothing about a polymorphic
+         constructor's type arguments (`case o | Some(n) => …` with `o`
+         unannotated), it is used at unknown ones, as in expressions,
+         rather than as its `poly` schema. */
+      let syn_ctr =
+        switch (ty, syn_ctr.term) {
+        | (None, Poly(binder, body)) =>
+          let binders = TPat.binders_of(binder);
+          let args =
+            ConstructorStaticsHelpers.instantiation_args_for(ctx, ctr, ana);
+          List.length(args) == List.length(binders)
+            ? Typ.subst_many(args, binders, body) : syn_ctr;
+        | _ => syn_ctr
+        };
       let elab_ty =
         switch (
           ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, ctr),
