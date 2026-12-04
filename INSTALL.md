@@ -11,15 +11,23 @@ follow these instructions instead of the shorter instructions in
 
 - If you are on MacOS, you probably want to have [Homebrew](https://brew.sh/) installed.
 
-- Make sure `gcc`, `git`, `make`, `nodejs`, and `m4` are installed.
+- Make sure `gcc`, `git`, `make`, `nodejs` (version 22 or newer), and `m4` are installed.
 
   - If you are on Ubuntu or WSL + Ubuntu, you can do this by running the following
     commands:
 
     ```sh
     sudo apt update
-    sudo apt install gcc git make m4 nodejs pkg-config
+    sudo apt install gcc git make m4 pkg-config
     ```
+
+    Hazel's JavaScript build (including `make hot`) requires **Node 22 or newer**,
+    but the `nodejs` package in Ubuntu's default repositories is older (Ubuntu 24.04
+    ships Node 18), so install Node separately, using either
+    [nvm](https://github.com/nvm-sh/nvm) (`nvm install 22`) or
+    [NodeSource's Node 22 setup](https://github.com/nodesource/distributions)
+    (`curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -` followed by
+    `sudo apt install nodejs`).
 
   - If you are on MacOS, we recommend using the built-in `m4` (i.e., not the one from Homebrew).
 
@@ -30,6 +38,10 @@ follow these instructions instead of the shorter instructions in
     brew update
     brew install gcc git make node pkg-config
     ```
+
+    Homebrew's `node` is current enough for Hazel.
+
+- Check that Node is new enough by running `node --version`. It must print `v22.0.0` or later; older versions fail when running `make hot` or the JS build.
 
 ## Install and Initialize `opam`
 
