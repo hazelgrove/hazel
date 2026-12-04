@@ -10,7 +10,7 @@ homepage: "https://github.com/hazelgrove/hazel"
 bug-reports: "https://github.com/hazelgrove/hazel/issues"
 depends: [
   "abstract_algebra" {= "v0.16.0"}
-  "alcotest" {= "1.9.1"}
+  "alcotest" {= "1.10.2"}
   "angstrom" {= "0.16.1"}
   "astring" {= "0.8.5"}
   "async" {= "v0.16.0"}
@@ -77,7 +77,7 @@ depends: [
   "ezjs_min" {= "0.3.0"}
   "fiber" {= "3.7.0"}
   "fieldslib" {= "v0.16.0"}
-  "fix" {= "20250919"}
+  "fix" {= "20261126"}
   "fmt" {= "0.11.0"}
   "fpath" {= "0.7.3"}
   "fuzzy_match" {= "v0.16.0"}
@@ -126,14 +126,14 @@ depends: [
   "ocaml-lsp-server" {= "1.21.0"}
   "ocaml-options-vanilla" {= "1"}
   "ocaml-syntax-shims" {= "1.0.0"}
-  "ocaml-version" {= "4.1.4"}
+  "ocaml-version" {= "4.1.6"}
   "ocaml_intrinsics" {= "v0.16.2"}
   "ocamlbuild" {= "0.16.1"}
   "ocamlc-loc" {= "3.19.1"}
   "ocamlfind" {= "1.9.8"}
-  "ocamlformat" {= "0.29.0"}
-  "ocamlformat-lib" {= "0.29.0"}
-  "ocamlformat-rpc-lib" {= "0.29.0"}
+  "ocamlformat" {= "0.30.0"}
+  "ocamlformat-lib" {= "0.30.0"}
+  "ocamlformat-rpc-lib" {= "0.30.0"}
   "ocp-indent" {= "1.8.1"}
   "octavius" {= "1.2.2"}
   "odoc" {= "3.1.0" & with-doc}
