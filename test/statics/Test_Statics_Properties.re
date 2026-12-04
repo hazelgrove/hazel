@@ -337,6 +337,12 @@ let tests = (
         parse_exp("let f = fun x -> f(x) in f"),
       )
     ),
+    /* A module item punning on its value's only label (`let y = (y=1)` binds
+       `y : Int`) is typed the way its lowered `let` is: (y=Int). */
+    Alcotest.test_case(
+      "Elaboration preserves type: { module y = (y=1) }", `Quick, () =>
+      check_elaboration_preserves_type(parse_exp("{ module y = (y=1) }"))
+    ),
     QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
     qcheck_elaboration_preserves_type_disabled,
     qcheck_subexp_synthesis_agrees_disabled,
