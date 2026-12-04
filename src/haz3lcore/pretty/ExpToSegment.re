@@ -1286,8 +1286,9 @@ let should_add_space = (s1, s2) =>
         String.equal(s2, ".")
         && (
           Token.is_quoted_label(s1)
-          || Token.is_var(s1)
-          || Token.is_ctr(s1)
+          /* a path root, tagged where it means another binding: `M~6d7.T` */
+          || Token.is_var(fst(Typ.split_tag(s1)))
+          || Token.is_ctr(fst(Typ.split_tag(s1)))
           || String.is_suffix(s1, ~suffix=")")
           /* a module or signature literal projected: `{ let x = 1 }.x` */
           || String.is_suffix(s1, ~suffix="}")
