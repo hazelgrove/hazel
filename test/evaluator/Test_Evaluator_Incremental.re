@@ -1092,8 +1092,9 @@ let test_diag_nested_module_rhs_edit_marks_binder_dirty = () => {
  *   - the outer Tuple `({}, 0)` (the rhs)
  * should all land in `frozen_ids(incr2)`. Bug we're pinning: only `0`
  * tinted; `{}` and the Tuple didn't, because `SubexpProbeTargets`
- * pulled in synthetic ids from `ModuleHelpers.lower` and the resulting
- * MerkleSet construction shape diverged across runs. */
+ * pulled in synthetic ids that statics' lowering of a module body to
+ * lets minted afresh on each run (that lowering has since been removed),
+ * and the resulting MerkleSet construction shape diverged across runs. */
 let test_diag_module_in_unchanged_rhs_tuple_lands_in_frozen = () => {
   let src = {|let x = ({}, 0) in (x, 3)|};
   let exp1 = parse_exp(src);

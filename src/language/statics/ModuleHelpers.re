@@ -6,6 +6,7 @@
    roots (`M` in `M.T`): its free variables that are bound as values. */
 let collect_module_refs_in_typ = (ctx: Ctx.t, id: Id.t, typ: Typ.t): CoCtx.t => {
   Typ.free_vars(typ)
+  |> List.filter_map(~f=TyVar.as_written)
   |> List.filter_map(~f=name =>
        switch (Ctx.lookup_var(ctx, name)) {
        | Some(_) =>
@@ -44,7 +45,7 @@ let declared_type_names = (items: list(Mod.t)): list(Var.t) =>
   items
   |> List.filter_map(~f=(item: Mod.t) =>
        switch (item.term) {
-       | ModType({term: Var(n), _}, _) => Some(n)
+       | ModType({term: Var(n), _}, _) => Some(TyVar.written(n))
        | _ => None
        }
      )
@@ -60,7 +61,9 @@ let type_declared_later = (name: Var.t, later: list(Mod.t)): bool =>
 let expected_members =
     (~ctx: Ctx.t, ~declared: list(Var.t), ana_items: list(Sig.t))
     : list(Sig.member) => {
-  let expand = name => List.exists(~f=String.equal(name), declared);
+  /* by written name: a renamed outer alias is still named like it */
+  let expand = name =>
+    List.exists(~f=String.equal(TyVar.written(name)), declared);
   Sig.members(ana_items)
   |> List.map(~f=(m: Sig.member) =>
        switch (m) {
