@@ -239,7 +239,7 @@ let alias_exact_match_test =
         Ctx.extend_tvar(
           Ctx.empty,
           {
-            name: "MyList",
+            name: TyVar.of_written("MyList"),
             id: Id.mk(),
             kind: Singleton(typ("[Int]")),
           },
@@ -258,7 +258,7 @@ let alias_partial_diff_test =
         Ctx.extend_tvar(
           Ctx.empty,
           {
-            name: "Pair",
+            name: TyVar.of_written("Pair"),
             id: Id.mk(),
             kind: Singleton(typ("(Int, ?)")),
           },
@@ -306,7 +306,7 @@ let alias_on_dynamic_side_test =
         Ctx.extend_tvar(
           Ctx.empty,
           {
-            name: "MyList",
+            name: TyVar.of_written("MyList"),
             id: Id.mk(),
             kind: Singleton(typ("[Int]")),
           },
@@ -547,8 +547,14 @@ let var_id_tests = [
         IdTagged.mk_internal(
           [Id.mk()],
           Rec(
-            IdTagged.mk_internal([Id.mk()], Var("E"): TPat.term),
-            IdTagged.mk_internal([Id.mk()], Var("E"): Typ.term),
+            IdTagged.mk_internal(
+              [Id.mk()],
+              Var(TyVar.of_written("E")): TPat.term,
+            ),
+            IdTagged.mk_internal(
+              [Id.mk()],
+              Var(TyVar.of_written("E")): Typ.term,
+            ),
           ): Typ.term,
         );
       let (segment, _, binders) =
@@ -579,7 +585,7 @@ let var_id_tests = [
     "each type variable reported is the tile printing it",
     `Quick,
     () => {
-      let var = x => Var(x) |> Typ.temp;
+      let var = x => Var(TyVar.of_written(x)) |> Typ.temp;
       let (segment, vars, _) =
         TypToSegment.typ_to_segment_with_var_ids(
           ~settings,

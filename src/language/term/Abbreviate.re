@@ -388,6 +388,13 @@ let abbreviate_string_token = (~min_len: int, s: string): string => {
 let abbreviate_str = (min_len: int, s: string): string =>
   abbreviate_string_token(~min_len, s);
 
+/* A type variable keeps its identity unless its name is shortened. */
+let abbreviate_tyvar = (min_len: int, x: TyVar.t): TyVar.t => {
+  let written = TyVar.written(x);
+  let shown = abbreviate_str(min_len, written);
+  String.equal(shown, written) ? x : TyVar.of_written(shown);
+};
+
 /* Abbreviate a label. Returns `Label(s) if the full label fits,
    or `Invalid(s) if truncated. Using Invalid for truncated labels
    avoids backtick-quoting by ExpToSegment (which quotes labels
@@ -1598,7 +1605,7 @@ and abbreviate_typ = (typ: Typ.t): Typ.t => {
         } else {
           Atom(String);
         }
-      | Var(v) => Var(abbreviate_str(available^, v))
+      | Var(v) => Var(abbreviate_tyvar(available^, v))
       | TypeMember(v) => TypeMember(abbreviate_str(available^, v))
       | ExplicitNonlabel => ExplicitNonlabel
       | Label(v) =>
@@ -1812,7 +1819,7 @@ and abbreviate_tpat = (tpat: TPat.t): TPat.t =>
             ? abbreviate_string_token(~min_len=available^, str)
             : abbreviate_str(available^, str);
         Invalid(abbreviated);
-      | Var(v) => Var(abbreviate_str(available^, v))
+      | Var(v) => Var(abbreviate_tyvar(available^, v))
       | MultiHole(things) =>
         if (available^ <= 1) {
           indet_term_tpat;
