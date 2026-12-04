@@ -164,7 +164,7 @@ let view_type =
       |> Option.bind(~f=Int.of_string_opt)
       |> Option.bind(~f=List.nth(binders))
     ) {
-    | Some((_, id)) => globals.inject_global(JumpToTile(id))
+    | Some((_, id)) => globals.inject_global(JumpToTileInActiveEditor(id))
     | None => Effect.Ignore
     };
   /* A name with a tag (see Typ.split_tag) does not parse as a type, so the
@@ -385,7 +385,7 @@ let common_warn_view =
     ]
   | TPat(NonContractive(name)) => [
       text("Warning: Type"),
-      view_type(~globals, ~ctx, Var(name) |> Typ.fresh),
+      view_type(~globals, ~ctx, Var(TyVar.of_written(name)) |> Typ.fresh),
       text("is defined as itself."),
     ]
   | Typ(NonContractive(name)) => [
@@ -625,7 +625,7 @@ let typ_ok_view = (~globals, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
       view_type(whnormalized),
     ]
   | Variant(name, sum_ty) => [
-      view_type(Var(name) |> Typ.fresh),
+      view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
       text("is a sum type constuctor of type"),
       view_type(sum_ty),
     ]
@@ -647,7 +647,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
       ),
     )
   | TypFreeTypeVariable(name) => [
-      view_type(Var(name) |> Typ.fresh),
+      view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
       text("not found"),
     ]
   | BadToken(token) => [code(token), text("not a type or type operator")]
@@ -678,7 +678,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
       label_view(name),
     ]
   | TypDuplicateConstructor(name) => [
-      view_type(Var(name) |> Typ.fresh),
+      view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
       text("already used in this sum"),
     ]
   | TypParseFailure => [text("Parse failure")]
@@ -1228,7 +1228,7 @@ let mod_view =
        term view already names the class). */
     let subject =
       switch (user_term.term) {
-      | ModType({term: Var(name), _}, _) => code(name)
+      | ModType({term: Var(name), _}, _) => code(TyVar.written(name))
       | _ =>
         switch (Option.bind(Mod.binder(user_term), ~f=Pat.is_var)) {
         | Some(name) => code(name)
@@ -1282,17 +1282,17 @@ let tpat_view =
       | TPatShadowsType(name, BaseTyp) =>
         div_err([
           text("Can't shadow base type"),
-          view_type(Var(name) |> Typ.fresh),
+          view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
         ])
       | TPatShadowsType(name, TyAlias) =>
         div_err([
           text("Can't shadow existing alias"),
-          view_type(Var(name) |> Typ.fresh),
+          view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
         ])
       | TPatShadowsType(name, TyVar) =>
         div_err([
           text("Can't shadow existing type variable"),
-          view_type(Var(name) |> Typ.fresh),
+          view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
         ])
       | _ => div_err([text("Type pattern error")])
       }

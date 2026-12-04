@@ -41,10 +41,10 @@ type equality = {
 };
 
 module Alphas = {
-  type t = list((string, string));
+  type t('a) = list(('a, 'a));
 
   let singleton = (x, y) => [(x, y)];
-  let empty: t = [];
+  let empty: t(_) = [];
 
   type is_equiv =
     | Free
@@ -52,17 +52,16 @@ module Alphas = {
     | NotEquiv;
 
   // Note[Matt]: Thomas told me to do this
-  let rec are_alpha_equiv: (string, string, t) => is_equiv =
-    (x, y, alphas) =>
-      switch (alphas) {
-      | [] => Free
-      | [(a, b), ..._] when String.equal(a, x) =>
-        String.equal(b, y) ? Equiv : NotEquiv
-      | [(_, b), ..._] when String.equal(b, y) => NotEquiv
-      | [(_, _), ...rest] => are_alpha_equiv(x, y, rest)
-      };
+  let rec are_alpha_equiv =
+          (~equal: ('a, 'a) => bool, x: 'a, y: 'a, alphas: t('a)): is_equiv =>
+    switch (alphas) {
+    | [] => Free
+    | [(a, b), ..._] when equal(a, x) => equal(b, y) ? Equiv : NotEquiv
+    | [(_, b), ..._] when equal(b, y) => NotEquiv
+    | [(_, _), ...rest] => are_alpha_equiv(~equal, x, y, rest)
+    };
 
-  let combine: (t, t) => t = (@);
+  let combine: (t('a), t('a)) => t('a) = (@);
 };
 
 type settings = {
@@ -87,7 +86,7 @@ type settings = {
   ignore_unknown_provenance: bool, // Treats all holes as equal, including multiholes, emptyholes, invalid and synswitch
   use_expr_wildcards: option((Environment.t(Exp.t), Exp.t) => bool), // In order to turn this setting on, you must provide a function that decides whether something is a value (i.e. whether it matches $v)
   ignore_fixpoints: bool, // Hideously unsound, used to hide function steps in the stepper
-  free_var_handler: option((Alphas.t, string, Exp.t) => bool), // Note[Matt]: to be used in MatchExp
+  free_var_handler: option((Alphas.t(string), string, Exp.t) => bool), // Note[Matt]: to be used in MatchExp
   /* The following two options shouldn't really be `settings' but they're
      packaged with settings because they remain the same throughout a single
       equality check */
@@ -126,7 +125,12 @@ let equality =
   };
 
   let rec exp =
-          (alphas_exp: Alphas.t, alphas_typ: Alphas.t, e1: Exp.t, e2: Exp.t) => {
+          (
+            alphas_exp: Alphas.t(string),
+            alphas_typ: Alphas.t(TyVar.t),
+            e1: Exp.t,
+            e2: Exp.t,
+          ) => {
     let exp' = exp(alphas_exp, alphas_typ);
     let pat' = pat(alphas_exp, alphas_typ);
     let typ' = typ(alphas_exp, alphas_typ);
@@ -168,7 +172,7 @@ let equality =
      */
     | (Var(x), Var(y)) =>
       OptUtil.Syntax.(
-        switch (Alphas.are_alpha_equiv(x, y, alphas_exp)) {
+        switch (Alphas.are_alpha_equiv(~equal=String.equal, x, y, alphas_exp)) {
         | Equiv => true
         | NotEquiv => false // At least one of the variables is bound, so ctx won't help.
         | Free =>
@@ -446,7 +450,13 @@ let equality =
   /* Compare patterns with literal variable names (no alpha-renaming).
      Used for ModLet/SigLet where binding names become labels. */
   and pat_names_equal =
-      (alphas_exp: Alphas.t, alphas_typ: Alphas.t, p1: Pat.t, p2: Pat.t): bool => {
+      (
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        p1: Pat.t,
+        p2: Pat.t,
+      )
+      : bool => {
     let pne = pat_names_equal(alphas_exp, alphas_typ);
     let typ' = typ(alphas_exp, alphas_typ);
     switch (p1 |> Annotated.term_of, p2 |> Annotated.term_of) {
@@ -480,8 +490,8 @@ let equality =
   /* [pat_names_equal] for module patterns, used for SigModule. */
   and mpat_names_equal =
       (
-        alphas_exp: Alphas.t,
-        alphas_typ: Alphas.t,
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
         mp1: TermBase.MPat.t,
         mp2: TermBase.MPat.t,
       )
@@ -502,8 +512,8 @@ let equality =
   }
   and mod_ =
       (
-        alphas_exp: Alphas.t,
-        alphas_typ: Alphas.t,
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
         m1: TermBase.Mod.t,
         m2: TermBase.Mod.t,
       )
@@ -550,8 +560,13 @@ let equality =
     };
   }
   and pat =
-      (alphas_exp: Alphas.t, alphas_typ: Alphas.t, p1: Pat.t, p2: Pat.t)
-      : option(Alphas.t) => {
+      (
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        p1: Pat.t,
+        p2: Pat.t,
+      )
+      : option(Alphas.t(string)) => {
     let pat' = pat(alphas_exp, alphas_typ);
     let typ' = typ(alphas_exp, alphas_typ);
     let any' = any(alphas_exp, alphas_typ);
@@ -660,7 +675,13 @@ let equality =
     };
   }
   and typ =
-      (alphas_exp: Alphas.t, alphas_typ: Alphas.t, t1: Typ.t, t2: Typ.t): bool => {
+      (
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        t1: Typ.t,
+        t2: Typ.t,
+      )
+      : bool => {
     // This function takes alphas_exp for the theorem keyword branches which have expressions in types.
     let any' = any(alphas_exp, alphas_typ);
     let exp' = exp(alphas_exp, alphas_typ);
@@ -703,9 +724,9 @@ let equality =
 
     // Type variables: special case depending on alpha equivalence.
     | (Var(x), Var(y)) =>
-      switch (Alphas.are_alpha_equiv(x, y, alphas_typ)) {
+      switch (Alphas.are_alpha_equiv(~equal=TyVar.equal, x, y, alphas_typ)) {
       | Equiv => true
-      | Free => String.equal(x, y)
+      | Free => TyVar.equal(x, y)
       | NotEquiv => false
       }
     | (Var(_), _) => false
@@ -774,8 +795,8 @@ let equality =
   }
   and sig_ =
       (
-        alphas_exp: Alphas.t,
-        alphas_typ: Alphas.t,
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
         s1: TermBase.Sig.t,
         s2: TermBase.Sig.t,
       )
@@ -806,12 +827,12 @@ let equality =
   }
   and mpat =
       (
-        alphas_exp: Alphas.t,
-        alphas_typ: Alphas.t,
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
         mp1: TermBase.MPat.t,
         mp2: TermBase.MPat.t,
       )
-      : option(Alphas.t) => {
+      : option(Alphas.t(string)) => {
     let any' = any(alphas_exp, alphas_typ);
     switch (mp1 |> Annotated.term_of, mp2 |> Annotated.term_of) {
     | (EmptyHole, EmptyHole) => Some(Alphas.empty)
@@ -838,11 +859,11 @@ let equality =
     | (Asc(_, _), _) => None
     };
   }
-  and tpat = (tp1: TPat.t, tp2: TPat.t): option(Alphas.t) => {
+  and tpat = (tp1: TPat.t, tp2: TPat.t): option(Alphas.t(TyVar.t)) => {
     switch (tp1 |> Annotated.term_of, tp2 |> Annotated.term_of) {
     // Variables: special case depending on alpha equivalence.
     | (Var(x), Var(y)) when type_alpha => Some(Alphas.singleton(x, y))
-    | (Var(x), Var(y)) when String.equal(x, y) =>
+    | (Var(x), Var(y)) when TyVar.equal(x, y) =>
       Some(Alphas.singleton(x, x))
     | (Var(_), _) => None
 
@@ -867,7 +888,13 @@ let equality =
     };
   }
   and rul =
-      (alphas_exp: Alphas.t, alphas_typ: Alphas.t, r1: Rul.t, r2: Rul.t): bool => {
+      (
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        r1: Rul.t,
+        r2: Rul.t,
+      )
+      : bool => {
     let pat' = pat(alphas_exp, alphas_typ);
     let exp' = exp(alphas_exp, alphas_typ);
     switch (r1 |> Annotated.term_of, r2 |> Annotated.term_of) {
@@ -899,8 +926,8 @@ let equality =
   }
   and filter =
       (
-        alphas_exp: Alphas.t,
-        alphas_typ: Alphas.t,
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
         f1: TermBase.StepperFilterKind.t,
         f2: TermBase.StepperFilterKind.t,
       )
@@ -915,7 +942,13 @@ let equality =
     };
   }
   and any =
-      (alphas_exp: Alphas.t, alphas_typ: Alphas.t, a1: Any.t, a2: Any.t): bool => {
+      (
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        a1: Any.t,
+        a2: Any.t,
+      )
+      : bool => {
     switch (a1, a2) {
     | (Exp(e1), Exp(e2)) => exp(alphas_exp, alphas_typ, e1, e2)
     | (Exp(_), _) => false

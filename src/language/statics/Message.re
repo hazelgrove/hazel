@@ -54,7 +54,7 @@ type underdetermined_typ =
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type ok_typ =
   | Variant(Constructor.t, Typ.t)
-  | TypeAlias(string, Typ.t)
+  | TypeAlias(TyVar.t, Typ.t)
   | WHNormalizedTo({
       unnormalized: Typ.t,
       whnormalized: Typ.t,

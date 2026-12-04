@@ -1845,10 +1845,10 @@ let m = f@<T> in
 m.v(1)|},
     fun
     | ExpectationMismatch({
-        ana: {term: Var("T"), _},
+        ana: {term: Var(t), _},
         syn: {term: Atom(Int), _},
       }) =>
-      true
+      String.equal(Language.TyVar.written(t), "T")
     | _ => false,
   );
 
@@ -1904,7 +1904,8 @@ let test_typfun_binder_info_consistent =
         )
         |> List.filter_map(~f=((_, info: Language.Info.t)) =>
              switch (info) {
-             | InfoTPat({user_term: {term: Var("X"), _}, marks, message, _}) =>
+             | InfoTPat({user_term: {term: Var(x), _}, marks, message, _})
+                 when String.equal(Language.TyVar.written(x), "X") =>
                Some((marks, message))
              | _ => None
              }
@@ -1992,9 +1993,9 @@ let test_nested_member_keeps_outer_meaning =
     fun
     | ExpectationMismatch({
         ana: {term: Atom(Int), _},
-        syn: {term: Var("U"), _},
+        syn: {term: Var(u), _},
       }) =>
-      true
+      String.equal(Language.TyVar.written(u), "U")
     | _ => false,
   );
 

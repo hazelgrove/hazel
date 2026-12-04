@@ -26,15 +26,8 @@ let shadowing = [
   "type a' = Bool in (typfun a -> fun (x : a) -> typfun a -> fun (y : a') -> fun (z : a) -> (x, y, z)) && true",
   "type T = Int in let x : T = 1 in type T = Bool in !x",
   "typfun T -> fun (t : T) -> type T = Int -> T in fun (g : T) -> (g, t) && true",
+  "typfun T -> type X = T in fun (g : poly T -> T) -> (g : poly T -> X)",
 ];
-
-let shows_no_renamed_name = (what, shown) =>
-  check(
-    list(string),
-    what,
-    [],
-    List.filter(shown, ~f=s => String.contains(s, '#')),
-  );
 
 /* Whether one of [code]'s messages matches [pattern]. */
 let reports = (code: string, pattern: string) => {
@@ -55,20 +48,25 @@ let reports = (code: string, pattern: string) => {
 let tests = (
   "ErrorPrint.TypeNames",
   [
-    test_case("a message never shows a renamed binder's name", `Quick, () =>
+    test_case("a renamed binder's own info shows it as written", `Quick, () =>
       List.iter(shadowing, ~f=code =>
-        shows_no_renamed_name(code, ErrorPrint.all(info_map(code)))
-      )
-    ),
-    test_case("a node's type never shows a renamed binder's name", `Quick, () =>
-      List.iter(shadowing, ~f=code =>
-        shows_no_renamed_name(
+        check(
+          list(string),
           code,
+          [],
           Id.Map.fold(
-            (_, info: Info.t, shown) =>
+            (_, info: Info.t, renamed) =>
               switch (info) {
-              | InfoExp({ty, _}) => [ErrorPrint.Print.typ(ty), ...shown]
-              | _ => shown
+              | InfoTPat({user_term, _}) =>
+                switch (TPat.tyvar_of_utpat(user_term)) {
+                | Some(x) when Option.is_none(TyVar.as_written(x)) => [
+                    TyVar.show(x),
+                    ...renamed,
+                  ]
+                | Some(_)
+                | None => renamed
+                }
+              | _ => renamed
               },
             info_map(code),
             [],
@@ -83,6 +81,15 @@ let tests = (
       reports(
         "typfun T -> fun (t : T) -> typfun T -> fun (u : T) -> (t : T)",
         "Expecting type T but got inconsistent type T~[0-9a-f][0-9a-f][0-9a-f]$",
+      )
+    ),
+    test_case(
+      "a binder inside a type with nothing else of its name in scope is not tagged",
+      `Quick,
+      () =>
+      reports(
+        "typfun T -> type X = T in fun (g : poly T -> T) -> (g : poly T -> X)",
+        "Expecting type poly T -> X but got inconsistent type poly T -> T$",
       )
     ),
     /* https://github.com/hazelgrove/hazel/issues/2478 */
