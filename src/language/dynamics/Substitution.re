@@ -133,10 +133,10 @@ and go = (env: Environment.t(Exp.t), mentions: Lazy.t(mentions), exp: Exp.t) =>
                }),
           )
           |> rewrap
-        | Theorem(p, e1, e2) =>
-          let (env', mentions', p') = bind(p, [e2]);
-          Theorem(p', go(env, mentions, e1), go(env', mentions', e2))
-          |> rewrap;
+        // A theorem's name is in the theorem namespace and binds no variable
+        | Theorem(p, e1, pf, e2) =>
+          Theorem(p, go(env, mentions, e1), pf, go(env, mentions, e2))
+          |> rewrap
         | Forall(pat, e) =>
           let (env', mentions', pat') = bind(pat, [e]);
           Forall(pat', go(env', mentions', e)) |> rewrap;
@@ -177,7 +177,6 @@ and go = (env: Environment.t(Exp.t), mentions: Lazy.t(mentions), exp: Exp.t) =>
         | BuiltinFun(_)
         | Asc(_)
         | LivelitName(_)
-        | ProofObject(_)
         | Undefined
         | Module(_)
         | ModuleExp(_) => cont(e)
@@ -316,7 +315,6 @@ and in_typ = (env: Environment.t(Exp.t), typ: Typ.t) =>
         | Poly(_, _)
         | ProdProjection(_, _)
         | ProdExtension(_, _)
-        | ProofOf(_)
         | Sig(_)
         | DrvQuoteTy(_) => cont(t)
         };

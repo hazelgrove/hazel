@@ -13,8 +13,7 @@ open Poly;
 module Model = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type display =
-    | Evaluation(Calc.saved(option((Exp.t, CodeSelectable.Model.t))))
-    | Stepper(StepperView.Model.t);
+    | Evaluation(Calc.saved(option((Exp.t, CodeSelectable.Model.t))));
 
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t = {
@@ -31,13 +30,10 @@ module Model = {
     streaming_state: Calc.saved(option(EvaluatorState.t)),
     pending_eval_ids: list(Id.t),
     display,
-    theorems: Theorems.Model.t,
-  };
-
-  [@deriving (show({with_path: false}), sexp, yojson)]
-  type persistent = {
-    stepper: option(StepperView.Model.persistent),
-    theorems: Theorems.Model.persistent,
+    /* Bumped whenever an input of evaluation (elab, settings, targets)
+     * changes. Worker replies carry the generation of their request, and
+     * replies to an older request are refused. */
+    request_gen: int,
   };
 
   let init = {
@@ -52,40 +48,7 @@ module Model = {
     streaming_state: Calc.Pending,
     pending_eval_ids: [],
     display: Evaluation(Calc.Pending),
-    theorems: Theorems.Model.init,
-  };
-
-  let persist = (model: t): persistent => {
-    stepper:
-      switch (model.display) {
-      | Stepper(stepper) => Some(StepperView.Model.persist(stepper))
-      | _ => None
-      },
-    theorems: Theorems.Model.persist(model.theorems),
-  };
-
-  let unpersist = (p: persistent): t => {
-    let theorems = Theorems.Model.unpersist(p.theorems);
-    switch (p.stepper) {
-    | Some(stepper) => {
-        cached_settings: Calc.Pending,
-        elab: Calc.Pending,
-        cached_targets: Calc.Pending,
-        result: Calc.NewValue(ProgramResult.awaiting_worker_ack),
-        dynamics: Calc.Pending,
-        incr_eval: Calc.Pending,
-        predicted_reuse: IncrEval.empty,
-        streaming_outbox: Calc.Pending,
-        streaming_state: Calc.Pending,
-        pending_eval_ids: [],
-        display: Stepper(StepperView.Model.unpersist(stepper)),
-        theorems,
-      }
-    | None => {
-        ...init,
-        theorems,
-      }
-    };
+    request_gen: 0,
   };
 
   let probe_results = (model: t): option(Sample.Map.t) =>
@@ -117,6 +80,8 @@ module Model = {
   let pending_eval_ids = (model: t): list(Id.t) =>
     eval_is_pending(model) ? model.pending_eval_ids : [];
 
+  let request_gen = (model: t): int => model.request_gen;
+
   let get_elaboration = (model: t): option(Exp.t) =>
     model.elab |> Calc.get_saved_opt;
 
@@ -138,13 +103,11 @@ module Update = {
 
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t =
-    | ToggleStepper
-    | StepperAction(StepperView.Update.t)
     | EvalEditorAction(CodeSelectable.Update.t)
-    | UpdateResult(ProgramResult.t(ProgramResult.inner))
-    | UpdateStreamingEval(IncrEval.outbox(EvaluatorState.t))
-    | MergeStreamingEval(IncrEval.outbox(EvaluatorState.t))
-    | TheoremsAction(Theorems.Update.t);
+    /* Worker replies carry the generation of the request they answer. */
+    | UpdateResult(int, ProgramResult.t(ProgramResult.inner))
+    | UpdateStreamingEval(int, IncrEval.outbox(EvaluatorState.t))
+    | MergeStreamingEval(int, IncrEval.outbox(EvaluatorState.t));
 
   /* Whether a cell the user can't edit still takes this action: evaluation
      results arrive as these whether or not the cell is editable. Exhaustive on
@@ -154,34 +117,12 @@ module Update = {
     | UpdateResult(_)
     | UpdateStreamingEval(_)
     | MergeStreamingEval(_) => true
-    | ToggleStepper
-    | StepperAction(_)
-    | EvalEditorAction(_)
-    | TheoremsAction(_) => false
+    | EvalEditorAction(_) => false
     };
 
   // Update is meant to make minimal changes to the model, and calculate will do the rest.
   let update = (~settings, action, model: Model.t): Updated.t(Model.t) => {
     switch (action, model) {
-    | (ToggleStepper, {display: Stepper(_), _}) =>
-      {
-        ...model,
-        display: Evaluation(Calc.Pending),
-      }
-      |> Updated.return
-    | (ToggleStepper, {display: Evaluation(_), _}) =>
-      {
-        ...model,
-        display: Stepper(StepperView.Model.init),
-      }
-      |> Updated.return
-    | (StepperAction(a), {display: Stepper(stepper), _}) =>
-      let* stepper = StepperView.Update.update(~settings, a, stepper);
-      {
-        ...model,
-        display: Stepper(stepper),
-      };
-    | (StepperAction(_), _) => model |> Updated.raise_invalid_action
     | (
         EvalEditorAction(a),
         {display: Evaluation(Calculated(Some((exp, editor)))), _},
@@ -192,14 +133,11 @@ module Update = {
         display: Evaluation(Calculated(Some((exp, editor)))),
       };
     | (EvalEditorAction(_), _) => model |> Updated.raise_invalid_action
-    | (TheoremsAction(action), _) =>
-      let* theorems =
-        Theorems.Update.update(~settings, action, model.theorems);
-      {
-        ...model,
-        theorems,
-      };
-    | (UpdateResult(result), _) =>
+    | (UpdateResult(gen, _), _)
+    | (UpdateStreamingEval(gen, _), _)
+    | (MergeStreamingEval(gen, _), _) when gen != model.request_gen =>
+      model |> Updated.return_quiet
+    | (UpdateResult(_, result), _) =>
       {
         ...model,
         result: Calc.NewValue(result),
@@ -211,7 +149,7 @@ module Update = {
           },
       }
       |> Updated.return_quiet
-    | (UpdateStreamingEval(stream), _) =>
+    | (UpdateStreamingEval(_, stream), _) =>
       /* Worker ReusePlan arrives here (via on_ack). Snapshot it for the
        * frozen debug tint; also seed the streaming outbox / pending worklist. */
       {
@@ -224,7 +162,7 @@ module Update = {
           EvalWorklist.remove_streamed_ids(stream, model.pending_eval_ids),
       }
       |> Updated.return_quiet
-    | (MergeStreamingEval(stream), _) =>
+    | (MergeStreamingEval(_, stream), _) =>
       let current =
         model.streaming_outbox
         |> Calc.get_saved(None)
@@ -259,7 +197,7 @@ module Update = {
           streaming_state,
           pending_eval_ids,
           display,
-          theorems,
+          request_gen,
         }: Model.t,
       ) => {
     // Check whether settings / elab / targets have changed
@@ -275,18 +213,25 @@ module Update = {
         cached_targets,
       );
 
+    /* A new request whenever `result` below is recomputed. */
+    let new_request =
+      Calc.is_new(elab) || Calc.is_new(settings) || Calc.is_new(targets);
+    let request_gen = new_request ? request_gen + 1 : request_gen;
+
     /* Previous incremental map, if the last evaluation produced one. Pull
      * from the saved field so it survives intermediate pending states
      * (during which `result` itself is ResultPending). */
     let prev_incr = incr_eval |> Calc.get_saved(IncrEval.empty);
     /* Project statics to the serializable slice the incremental evaluator
      * needs. The raw info_map can't cross postMessage because LivelitCtx
-     * entries contain OCaml closures. */
+     * entries contain OCaml closures. Built only when it is used. */
     let eval_info_map =
-      EvalInfo.of_info_map(
-        ~probe_all=Calc.get_value(settings).probe_all,
-        ~targets=Calc.get_value(targets),
-        statics.info_map,
+      lazy(
+        EvalInfo.of_info_map(
+          ~probe_all=Calc.get_value(settings).probe_all,
+          ~targets=Calc.get_value(targets),
+          statics.info_map,
+        )
       );
     let result =
       result
@@ -295,6 +240,7 @@ module Update = {
         // TODO[Matt]: We could make this more fine-grained, we only care about one setting
         and.calc settings = settings
         and.calc _ = targets;
+        let eval_info_map = Lazy.force(eval_info_map);
         switch (queue_worker) {
         // Dynamics is off:
         | _ when !settings.dynamics => ProgramResult.awaiting_worker_ack
@@ -304,6 +250,7 @@ module Update = {
             expr: elab,
             eval_info_map,
             prev: prev_incr,
+            generation: request_gen,
           });
           ProgramResult.awaiting_worker_ack;
         // Using the main thread:
@@ -313,6 +260,7 @@ module Update = {
               expr: elab,
               eval_info_map,
               prev: prev_incr,
+              generation: request_gen,
             })
           ) {
           | Ok((exp, state)) =>
@@ -368,7 +316,7 @@ module Update = {
       | (NewValue(ProgramResult.ResultOk(_)), None) =>
         ReusePass.reuse_pass(
           ~prev=prev_incr,
-          ~eval_info=eval_info_map,
+          ~eval_info=Lazy.force(eval_info_map),
           ~env=Builtins.env_init,
           Calc.get_value(elab),
         )
@@ -403,7 +351,8 @@ module Update = {
         switch (result, streaming_state) {
         | (ProgramResult.ResultPending(_), Some(state)) =>
           Some(dynamics_of_state(state))
-        | (ProgramResult.ResultPending(_), None)
+        | (ProgramResult.ResultPending(_), None) =>
+          dynamics |> Calc.get_saved(None)
         | (ProgramResult.ResultFail(_), _) =>
           dynamics |> Calc.get_saved(None)
         | (ProgramResult.ResultOk({state, _}), _) =>
@@ -471,35 +420,7 @@ module Update = {
            )
         |> Calc.save
         |> (x => Model.Evaluation(x));
-      | Stepper(stepper) =>
-        Model.Stepper(
-          StepperView.Update.calculate(
-            ~settings,
-            ~ctx=
-              OldValue(
-                SemanticCtx.of_ctx_and_env(
-                  Builtins.ctx_init(None),
-                  Builtins.closure_env,
-                ),
-              ),
-            elab,
-            stepper,
-          ),
-        )
       };
-
-    // HACK[Matt]: say that statics is updated iff dynamics is updated
-    let statics: Calc.t('a) =
-      switch (dynamics) {
-      | NewValue(_) => NewValue(statics)
-      | OldValue(_) => OldValue(statics)
-      };
-
-    let theorems =
-      Calc.get_value(settings).dynamics
-        ? theorems
-          |> Theorems.Update.calculate(~settings, ~statics, ~dynamics)
-        : theorems;
 
     (
       {
@@ -514,7 +435,7 @@ module Update = {
         streaming_state: streaming_state |> Calc.save,
         pending_eval_ids,
         display,
-        theorems,
+        request_gen,
       }: Model.t
     );
   };
@@ -524,9 +445,7 @@ module Selection = {
   open Cursor;
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t =
-    | Evaluation(CodeSelectable.Selection.t)
-    | Stepper(StepperView.Focus.t)
-    | Theorems(Theorems.Focus.t);
+    | Evaluation(CodeSelectable.Selection.t);
 
   let get_cursor_info =
       (~inject, ~selection: t, mr: Model.t): cursor(Update.t) =>
@@ -539,24 +458,7 @@ module Selection = {
           editor,
         );
       Update.EvalEditorAction(ci);
-    | (Stepper(focus), Stepper(s)) =>
-      let+ ci =
-        StepperView.Focus.get_cursor_info(
-          ~inject=x => inject(Update.StepperAction(x)),
-          ~focus,
-          s,
-        );
-      Update.StepperAction(ci);
     | (Evaluation(_), _) => Cursor.empty
-    | (Stepper(_), _) => Cursor.empty
-    | (Theorems(focus), _) =>
-      let+ ci =
-        Theorems.Focus.get_cursor_info(
-          ~inject=x => inject(Update.TheoremsAction(x)),
-          ~focus,
-          mr.theorems,
-        );
-      Update.TheoremsAction(ci);
     };
 };
 
@@ -594,7 +496,6 @@ module View = {
         ~signal: event => Ui_effect.t(unit),
         ~inject: Update.t => Ui_effect.t(unit),
         ~selected,
-        ~locked,
         result: ProgramResult.t(ProgramResult.inner),
         editor: option(('a, CodeSelectable.Model.t)),
       ) => {
@@ -646,16 +547,7 @@ module View = {
             ~attrs=[Attr.classes(["result", result_status_of(result)])],
             Option.to_list(code_view),
           ),
-        ]
-        @ (
-          locked
-            ? []
-            : [
-              Widgets.toggle(~tooltip="Show Stepper", "s", false, _ =>
-                inject(ToggleStepper)
-              ),
-            ]
-        ),
+        ],
       )
     );
   };
@@ -666,7 +558,6 @@ module View = {
         ~signal,
         ~inject,
         ~selected: option(Selection.t),
-        ~locked,
         model: Model.t,
       ) =>
     switch (model.display) {
@@ -677,26 +568,10 @@ module View = {
           ~signal,
           ~inject,
           ~selected=selected == Some(Evaluation()),
-          ~locked,
           model.result |> Calc.get_value,
           editor |> Calc.get_saved_exc(~print="result editor missing"),
         ),
       ]
-    | Stepper(s) =>
-      StepperView.View.view(
-        ~globals,
-        ~selected=
-          switch (selected) {
-          | Some(Stepper(s)) => Some(s)
-          | _ => None
-          },
-        ~signal=
-          fun
-          | HideStepper => inject(ToggleStepper)
-          | MakeActive(s) => signal(MakeActive(Stepper(s))),
-        ~inject=x => inject(StepperAction(x)),
-        s,
-      )
     };
 
   let test_status_icon_view =
@@ -746,7 +621,7 @@ module View = {
            | `JustTheorems
            | `Custom(Node.t)
          ]=`EvalResults,
-        ~locked: bool,
+        ~locked as _: bool,
         model: Model.t,
       ) =>
     switch (result_kind) {
@@ -756,7 +631,7 @@ module View = {
     | `JustTheorems when globals.settings.core.dynamics =>
       let result =
         result_kind == `JustTheorems
-          ? [] : footer(~globals, ~signal, ~inject, ~selected, ~locked, model);
+          ? [] : footer(~globals, ~signal, ~inject, ~selected, model);
       let test_overlay = (editor: Haz3lcore.Editor.t) =>
         switch (Model.test_results(model)) {
         | Some(result) => [
@@ -768,24 +643,7 @@ module View = {
           ]
         | None => []
         };
-      let theorems =
-        result_kind == `NoTheorems
-          ? []
-          : Theorems.View.view(
-              ~globals,
-              ~take_focus=f => signal(MakeActive(Theorems(f))),
-              ~inject=a => inject(TheoremsAction(a)),
-              ~selected=
-                switch (selected) {
-                | Some(Theorems(f)) => Some(f)
-                | _ => None
-                },
-              model.theorems,
-            );
-      let theorems =
-        List.is_empty(theorems)
-          ? [] : [WebUtil.div_c("theorems", theorems)];
-      (result @ theorems, test_overlay);
+      (result, test_overlay);
 
     // Just showing elaboration because evaluation is off:
     | `EvalResults

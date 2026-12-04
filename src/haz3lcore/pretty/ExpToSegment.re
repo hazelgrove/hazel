@@ -267,7 +267,6 @@ let rec external_precedence = (exp: Exp.t): Precedence.t => {
   | ListLit(_)
   | Test(_)
   | HintedTest(_)
-  | ProofObject(_)
   | Module(_)
   | Match(_) => Precedence.max
 
@@ -351,7 +350,6 @@ let external_precedence_typ = (tp: Typ.t) =>
   // Same goes for forms which are already surrounded
   | Parens(_)
   | Projector(_)
-  | ProofOf(_)
   | List(_) => Precedence.max
 
   // Other forms
@@ -375,7 +373,27 @@ let external_precedence_typ = (tp: Typ.t) =>
 
 /* Conditional parenthesization helpers.
    With Defensive: add parens based on precedence comparison (original behavior).
-   With Structural: never add parens here; only explicit Parens nodes in the term are emitted. */
+   With Structural: never add parens here; only explicit Parens nodes in the term are emitted.
+   A term that is already Parens is never wrapped again, even at
+   Precedence.max, or every parse/print round trip would add a layer. */
+let is_parens = (exp: Exp.t): bool =>
+  switch (Exp.term_of(exp)) {
+  | Parens(_) => true
+  | _ => false
+  };
+
+let is_parens_pat = (pat: Pat.t): bool =>
+  switch (Pat.term_of(pat)) {
+  | Parens(_) => true
+  | _ => false
+  };
+
+let is_parens_typ = (typ: Typ.t): bool =>
+  switch (Typ.term_of(typ)) {
+  | Parens(_) => true
+  | _ => false
+  };
+
 let paren_at =
     (
       ~parenthesization: Settings.parenthesization,
@@ -386,7 +404,7 @@ let paren_at =
   switch (parenthesization) {
   | Structural => exp
   | Defensive =>
-    external_precedence(exp) >= internal_precedence
+    !is_parens(exp) && external_precedence(exp) >= internal_precedence
       ? Exp.fresh(Parens(exp)) : exp
   };
 
@@ -400,7 +418,7 @@ let paren_assoc_at =
   switch (parenthesization) {
   | Structural => exp
   | Defensive =>
-    external_precedence(exp) > internal_precedence
+    !is_parens(exp) && external_precedence(exp) > internal_precedence
       ? Exp.fresh(Parens(exp)) : exp
   };
 
@@ -414,7 +432,8 @@ let paren_pat_at =
   switch (parenthesization) {
   | Structural => pat
   | Defensive =>
-    external_precedence_pat(pat) >= internal_precedence
+    !is_parens_pat(pat)
+    && external_precedence_pat(pat) >= internal_precedence
       ? Pat.fresh(Parens(pat)) : pat
   };
 
@@ -428,7 +447,7 @@ let paren_pat_assoc_at =
   switch (parenthesization) {
   | Structural => pat
   | Defensive =>
-    external_precedence_pat(pat) > internal_precedence
+    !is_parens_pat(pat) && external_precedence_pat(pat) > internal_precedence
       ? Pat.fresh(Parens(pat)) : pat
   };
 
@@ -442,7 +461,8 @@ let paren_typ_at =
   switch (parenthesization) {
   | Structural => typ
   | Defensive =>
-    external_precedence_typ(typ) >= internal_precedence
+    !is_parens_typ(typ)
+    && external_precedence_typ(typ) >= internal_precedence
       ? Typ.fresh(Parens(typ)) : typ
   };
 
@@ -456,7 +476,7 @@ let paren_typ_assoc_at =
   switch (parenthesization) {
   | Structural => typ
   | Defensive =>
-    external_precedence_typ(typ) > internal_precedence
+    !is_parens_typ(typ) && external_precedence_typ(typ) > internal_precedence
       ? Typ.fresh(Parens(typ)) : typ
   };
 
@@ -596,15 +616,21 @@ let rec parenthesize =
       parenthesize(e2) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
-  | Theorem(p, thm, e) =>
+  | Theorem(p, thm, pf, e) =>
     Theorem(
       parenthesize_pat(p) |> paren_pat_at(Precedence.min),
       parenthesize(thm) |> paren_at(Precedence.min),
+      /* Steps that are built, not parsed, have expressions with no
+         Parens nodes, and need defensive ones too. */
+      parenthesize_proof(
+        ~parenthesization,
+        ~show_ascriptions,
+        ~show_filters,
+        pf,
+      ),
       parenthesize(e) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
-  | ProofObject(t) =>
-    ProofObject(parenthesize(t) |> paren_at(Precedence.min)) |> rewrap
   | FixF(p, e, c) =>
     FixF(
       parenthesize_pat(p) |> paren_pat_at(Precedence.min),
@@ -612,16 +638,19 @@ let rec parenthesize =
       c // TODO: Parenthesize through closure
     )
     |> rewrap
+  /* A type alone in a delimited slot is bare, whatever its precedence:
+     nothing there can capture it, and `type t = (+A + B) in` doesn't
+     define its constructors. */
   | TyAlias(tp, t, e) =>
     TyAlias(
       tp,
-      parenthesize_typ(t) |> paren_typ_at(Precedence.min),
+      parenthesize_typ(t),
       parenthesize(e) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
   | Use(t, e) =>
     Use(
-      parenthesize_typ(t) |> paren_typ_at(Precedence.min),
+      parenthesize_typ(t),
       parenthesize(e) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
@@ -642,7 +671,7 @@ let rec parenthesize =
   | TypAp(e, tp) =>
     TypAp(
       parenthesize(e) |> paren_assoc_at(Precedence.ap),
-      parenthesize_typ(tp) |> paren_typ_at(Precedence.min),
+      parenthesize_typ(tp),
     )
     |> rewrap
   | DeferredAp(e, es) =>
@@ -864,7 +893,6 @@ and parenthesize_typ =
     parenthesize_typ(~parenthesization, ~show_filters, ~show_ascriptions);
   let paren_typ_at = paren_typ_at(~parenthesization);
   let paren_typ_assoc_at = paren_typ_assoc_at(~parenthesization);
-  let paren_at = paren_at(~parenthesization);
   let should_auto_wrap_tuple = parenthesization == Defensive;
   let (term, rewrap) = Typ.unwrap(typ);
   switch (term) {
@@ -878,17 +906,9 @@ and parenthesize_typ =
   | DrvQuoteTy(_) => typ
 
   // Other forms
-  | Parens(t) =>
-    Parens(
-      parenthesize_typ(~already_paren=true, t)
-      |> paren_typ_at(Precedence.min),
-    )
-    |> rewrap
-  | Projector(data, t) =>
-    Projector(data, parenthesize_typ(t) |> paren_typ_at(Precedence.min))
-    |> rewrap
-  | List(t) =>
-    List(parenthesize_typ(t) |> paren_typ_at(Precedence.min)) |> rewrap
+  | Parens(t) => Parens(parenthesize_typ(~already_paren=true, t)) |> rewrap
+  | Projector(data, t) => Projector(data, parenthesize_typ(t)) |> rewrap
+  | List(t) => List(parenthesize_typ(t)) |> rewrap
   | Prod([]) => typ
   | Prod([t])
       when
@@ -946,12 +966,6 @@ and parenthesize_typ =
     Poly(
       tp,
       parenthesize_typ(t) |> paren_typ_assoc_at(Precedence.type_binder),
-    )
-    |> rewrap
-  | ProofOf(e) =>
-    ProofOf(
-      parenthesize(~parenthesization, ~show_ascriptions, ~show_filters, e)
-      |> paren_at(Precedence.min),
     )
     |> rewrap
   | Arrow(t1, t2) =>
@@ -1080,6 +1094,26 @@ and parenthesize_rul =
   };
 }
 
+and parenthesize_proof =
+    (
+      ~parenthesization: Settings.parenthesization,
+      ~show_ascriptions: bool,
+      ~show_filters: bool,
+      proof: Proof.t,
+    )
+    : Proof.t => {
+  let go =
+    parenthesize_proof(~parenthesization, ~show_ascriptions, ~show_filters);
+  let (term, rewrap: Proof.term => Proof.t) = IdTagged.unwrap(proof);
+  switch (term) {
+  | EmptyHole
+  | Invalid(_)
+  | MultiHole(_) => proof
+  | Parens(p) => Parens(go(p)) |> rewrap
+  | Seq(p1, p2) => Seq(go(p1), go(p2)) |> rewrap
+  };
+}
+
 and parenthesize_any =
     (
       ~parenthesization: Settings.parenthesization,
@@ -1136,6 +1170,15 @@ and parenthesize_any =
         ~show_ascriptions,
         ~show_filters,
         r,
+      ),
+    )
+  | Proof(p) =>
+    Proof(
+      parenthesize_proof(
+        ~parenthesization,
+        ~show_ascriptions,
+        ~show_filters,
+        p,
       ),
     )
   /* Parenthesization for Drv, Mod, Sig, MPat, and Any is not yet defined.
@@ -2273,18 +2316,15 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     and+ e2 = go(e2);
     let e2 = settings.inline ? e2 : [Secondary(mk_newline(Id.mk()))] @ e2;
     wrap(exp, [mk_form(Let, id, [p, e1])] @ e2);
-  | Theorem(p, thm, e) =>
+  | Theorem(p, thm, pf, e) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
     let+ p = pat_to_pretty(~settings: Settings.t, p)
     and+ thm = go(thm)
+    and+ pf = proof_to_pretty(~settings: Settings.t, pf)
     and+ e = go(e);
     let e = settings.inline ? e : [Secondary(mk_newline(Id.mk()))] @ e;
-    wrap(exp, [mk_form(Theorem, id, [p, thm])] @ e);
-  | ProofObject(t) =>
-    let id = exp |> Exp.rep_id;
-    let+ t = exp_to_pretty(~settings: Settings.t, t);
-    wrap(exp, [mk_form(ProofObject, id, [t])]);
+    wrap(exp, [mk_form(Theorem, id, [p, thm, pf])] @ e);
   | FixF(p, e, _) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
@@ -3098,10 +3138,6 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     let+ tp = tpat_to_pretty(~settings: Settings.t, tp)
     and+ t = go(t);
     wrap(typ, [mk_form(Poly, id, [tp])] @ t);
-  | ProofOf(e) =>
-    let id = typ |> Typ.rep_id;
-    let+ e = exp_to_pretty(~settings, e);
-    wrap(typ, [mk_form(ProofOf, id, [e])]);
   | Arrow(t1, t2) =>
     let id = typ |> Typ.rep_id;
     let+ t1 = go(t1)
@@ -3353,6 +3389,39 @@ and sig_to_pretty = (~settings: Settings.t, item: Sig.t): pretty => {
 and mpat_to_pretty = (~settings: Settings.t, mp: MPat.t): pretty => {
   p_just(mpat_to_seg(~settings, mp));
 }
+and proof_to_pretty = (~settings: Settings.t, p: Proof.t): pretty => {
+  let go = proof_to_pretty(~settings);
+  let wrap = wrap_with_secondary(~secondary=settings.secondary);
+  let (@) = concat_segment(~secondary=settings.secondary);
+  let mk_form = (~sort=Sort.Proof, fam, id, children) =>
+    mk_form(~secondary=settings.secondary, ~sort, fam, id, children);
+  let id = p |> Proof.rep_id;
+  switch (p.term) {
+  | EmptyHole =>
+    switch (hole_lexeme(p.annotation)) {
+    | Some(tok) => wrap(p, text_to_pretty(id, Sort.Proof, tok))
+    | None =>
+      wrap(
+        p,
+        [
+          Grout({
+            id,
+            shape: Convex,
+          }),
+        ],
+      )
+    }
+  | Invalid(s) => wrap(p, invalid_to_pretty(id, Sort.Proof, s))
+  | MultiHole(_) => wrap(p, text_to_pretty(id, Sort.Proof, "?"))
+  | Parens(inner) =>
+    let+ inner = go(inner);
+    wrap(p, [mk_form(Parens, id, [inner])]);
+  | Seq(p1, p2) =>
+    let+ s1 = go(p1)
+    and+ s2 = go(p2);
+    wrap(p, s1 @ [mk_form(CellJoin, id, [])] @ s2);
+  };
+}
 and any_to_pretty = (~settings: Settings.t, any: Any.t): pretty => {
   switch (any) {
   | Exp(e) => exp_to_pretty(~settings: Settings.t, e)
@@ -3364,6 +3433,7 @@ and any_to_pretty = (~settings: Settings.t, any: Any.t): pretty => {
   | Sig(s) => sig_to_pretty(~settings, s)
   | MPat(mp) => mpat_to_pretty(~settings, mp)
   | Rul(r) => rul_to_pretty(~settings, r)
+  | Proof(p) => proof_to_pretty(~settings, p)
   | Any(_) =>
     let id = any |> Any.rep_id;
     p_just([

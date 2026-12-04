@@ -130,6 +130,12 @@ let tests = (
         check(exp, "x -> 1 in let x = (x, 2) in x", expected, result);
       },
     ),
+    named_case(
+      "a theorem's name binds no variable",
+      [("t", "5")],
+      "theorem t = 1 == 1 proof step in t + 1",
+      "theorem t = 1 == 1 proof step in 5 + 1",
+    ),
     /* Capture avoidance renames exactly the binders that would capture a
        free variable of a substituted value, and nothing else. `named`
        compares binder names exactly; `exp` above is alpha-blind, so it

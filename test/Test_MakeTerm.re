@@ -406,5 +406,30 @@ let tests =
           ();
         },
       ),
+      /* Malformed proof text makes a hole term, never an exception. */
+      test_case(
+        "Malformed proof: have with two proof clauses in an induction case",
+        `Quick,
+        () => {
+          let _ =
+            parse_exp(
+              "theorem fill = true proof induction x | h => have hp = p proof y proof induction a | [] => ? in 0",
+            );
+          ();
+        },
+      ),
+      /* The unnamed `have` is no longer a form: old text with one is
+         malformed, and still makes a hole term, never an exception. */
+      test_case(
+        "Malformed proof: an unnamed have with two proof clauses in an induction case",
+        `Quick,
+        () => {
+          let _ =
+            parse_exp(
+              "theorem fill = true proof induction x | h => have p proof y proof induction a | [] => ? in 0",
+            );
+          ();
+        },
+      ),
     ],
   );
