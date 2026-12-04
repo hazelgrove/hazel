@@ -42,47 +42,47 @@ let continue = x => x;
  */
 
 [@deriving (show({with_path: false}), sexp, yojson)]
-type any_t = Grammar.any_t(IdTagged.IdTag.t);
+type any_t = Grammar.any_t;
 [@deriving (show({with_path: false}), sexp, yojson)]
-type exp_t = Grammar.exp_t(IdTagged.IdTag.t);
+type exp_t = Grammar.exp_t;
 [@deriving (show({with_path: false}), sexp, yojson)]
-type exp_term = Grammar.exp_term(IdTagged.IdTag.t);
+type exp_term = Grammar.exp_term;
 [@deriving (show({with_path: false}), sexp, yojson)]
-type pat_t = Grammar.pat_t(IdTagged.IdTag.t);
+type pat_t = Grammar.pat_t;
 [@deriving (show({with_path: false}), sexp, yojson)]
-type pat_term = Grammar.pat_term(IdTagged.IdTag.t);
+type pat_term = Grammar.pat_term;
 [@deriving (show({with_path: false}), sexp, yojson)]
-type typ_t = Grammar.typ_t(IdTagged.IdTag.t);
+type typ_t = Grammar.typ_t;
 [@deriving (show({with_path: false}), sexp, yojson)]
-type typ_term = Grammar.typ_term(IdTagged.IdTag.t);
+type typ_term = Grammar.typ_term;
 [@deriving (show({with_path: false}), sexp, yojson)]
-type tpat_t = Grammar.tpat_t(IdTagged.IdTag.t);
+type tpat_t = Grammar.tpat_t;
 [@deriving (show({with_path: false}), sexp, yojson)]
-type tpat_term = Grammar.tpat_term(IdTagged.IdTag.t);
+type tpat_term = Grammar.tpat_term;
 [@deriving (show({with_path: false}), sexp, yojson)]
-type rul_t = Grammar.rul_t(IdTagged.IdTag.t);
+type rul_t = Grammar.rul_t;
 [@deriving (show({with_path: false}), sexp, yojson)]
-type rul_term = Grammar.rul_term(IdTagged.IdTag.t);
+type rul_term = Grammar.rul_term;
 [@deriving (show({with_path: false}), sexp, yojson)]
-type mod_t = Grammar.mod_t(IdTagged.IdTag.t);
+type mod_t = Grammar.mod_t;
 [@deriving (show({with_path: false}), sexp, yojson)]
-type mod_term = Grammar.mod_term(IdTagged.IdTag.t);
+type mod_term = Grammar.mod_term;
 [@deriving (show({with_path: false}), sexp, yojson)]
-type sig_t = Grammar.sig_t(IdTagged.IdTag.t);
+type sig_t = Grammar.sig_t;
 [@deriving (show({with_path: false}), sexp, yojson)]
-type sig_term = Grammar.sig_term(IdTagged.IdTag.t);
+type sig_term = Grammar.sig_term;
 [@deriving (show({with_path: false}), sexp, yojson)]
-type mpat_t = Grammar.mpat_t(IdTagged.IdTag.t);
+type mpat_t = Grammar.mpat_t;
 [@deriving (show({with_path: false}), sexp, yojson)]
-type mpat_term = Grammar.mpat_term(IdTagged.IdTag.t);
+type mpat_term = Grammar.mpat_term;
 [@deriving (show({with_path: false}), sexp, yojson)]
-type stepper_filter_kind_t = Grammar.stepper_filter_kind_t(IdTagged.IdTag.t);
+type stepper_filter_kind_t = Grammar.stepper_filter_kind_t;
 [@deriving (show({with_path: false}), sexp, yojson)]
-type type_hole = Grammar.type_hole(IdTagged.IdTag.t);
+type type_hole = Grammar.type_hole;
 [@deriving (show({with_path: false}), sexp, yojson)]
-type type_provenance = Grammar.type_provenance(IdTagged.IdTag.t);
+type type_provenance = Grammar.type_provenance;
 [@deriving (show({with_path: false}), sexp, yojson)]
-type filter = Grammar.filter(IdTagged.IdTag.t);
+type filter = Grammar.filter;
 [@deriving (show({with_path: false}), sexp, yojson)]
 type deferral_position_t = Grammar.deferral_position_t;
 
@@ -701,7 +701,7 @@ and Typ: {
                     switch (
                       typ_map_term({
                         term: Var(c),
-                        annotation: IdTagged.IdTag.mk_internal(ann.ids),
+                        annotation: IdTag.mk_internal(ann.ids),
                       })
                     ) {
                     | {term: Var(c), annotation: {ids, _}} =>

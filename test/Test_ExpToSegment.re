@@ -439,7 +439,7 @@ let tests = (
            the let tile with originally-present shards [0, 1] */
         let found =
           term.annotation.incomplete
-          |> List.exists(~f=((_, mask: IdTagged.IdTag.incomplete_mask)) =>
+          |> List.exists(~f=((_, mask: IdTag.incomplete_mask)) =>
                List.equal(Int.equal, mask.present, [0, 1])
              );
         check(bool, "let tile provenance recorded", true, found);

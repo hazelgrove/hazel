@@ -2,18 +2,15 @@ let rec append_exp = (e1: Language.Exp.t, e2: Language.Exp.t): Language.Exp.t =>
   let mk = (term, e1): Language.Exp.t => {
     term,
     annotation:
-      Language.IdTagged.IdTag.mk(
+      Language.IdTag.mk(
         Language.IdTagged.ids(e1),
-        Language.IdTagged.IdTag.empty_secondary,
+        Language.IdTag.empty_secondary,
       ),
   };
   let mk_fresh = (term): Language.Exp.t => {
     term,
     annotation:
-      Language.IdTagged.IdTag.mk(
-        [Haz3lcore.Id.mk()],
-        Language.IdTagged.IdTag.empty_secondary,
-      ),
+      Language.IdTag.mk([Haz3lcore.Id.mk()], Language.IdTag.empty_secondary),
   };
   switch (e1.term) {
   | EmptyHole

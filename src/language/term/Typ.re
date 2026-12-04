@@ -42,7 +42,7 @@ let fresh_atom: Atom.cls => t = cls => fresh(Atom(cls));
 let temp: term => t =
   term => {
     term,
-    annotation: IdTagged.IdTag.temp(),
+    annotation: IdTag.temp(),
   };
 
 let all_ids_temp = {
@@ -53,7 +53,7 @@ let all_ids_temp = {
     (continue, exp) =>
       {
         term: exp.term,
-        annotation: IdTagged.IdTag.temp(),
+        annotation: IdTag.temp(),
       }
       |> continue;
   map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f);
@@ -77,7 +77,7 @@ let hole = (tms: list(TermBase.Any.t)): TermBase.Typ.term =>
   | [_, ..._] => Unknown(Hole(MultiHole(tms)))
   };
 
-let cls_of_term: Grammar.typ_term('a) => cls =
+let cls_of_term: Grammar.typ_term => cls =
   fun
   | Unknown(Hole(Invalid(_))) => Invalid
   | Unknown(Hole(EmptyHole)) => EmptyHole
@@ -1449,7 +1449,7 @@ let all_ids = (ty: t): list(Id.t) => {
   let ids = ref([]);
   let _ =
     Grammar.map_typ_annotation(
-      (t: IdTagged.IdTag.t) => {
+      (t: IdTag.t) => {
         ids := t.ids @ ids^;
         t;
       },

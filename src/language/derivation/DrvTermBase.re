@@ -1,25 +1,25 @@
 open Poly;
 let continue = x => x;
 [@deriving (show({with_path: false}), sexp, yojson)]
-type any_t = DrvGrammar.any_t(IdTagged.IdTag.t);
+type any_t = DrvGrammar.any_t(IdTag.t);
 [@deriving (show({with_path: false}), sexp, yojson)]
-type exp_t = DrvGrammar.exp_t(IdTagged.IdTag.t);
+type exp_t = DrvGrammar.exp_t(IdTag.t);
 [@deriving (show({with_path: false}), sexp, yojson)]
-type exp_term = DrvGrammar.exp_term(IdTagged.IdTag.t);
+type exp_term = DrvGrammar.exp_term(IdTag.t);
 [@deriving (show({with_path: false}), sexp, yojson)]
-type pat_t = DrvGrammar.pat_t(IdTagged.IdTag.t);
+type pat_t = DrvGrammar.pat_t(IdTag.t);
 [@deriving (show({with_path: false}), sexp, yojson)]
-type pat_term = DrvGrammar.pat_term(IdTagged.IdTag.t);
+type pat_term = DrvGrammar.pat_term(IdTag.t);
 [@deriving (show({with_path: false}), sexp, yojson)]
-type typ_t = DrvGrammar.typ_t(IdTagged.IdTag.t);
+type typ_t = DrvGrammar.typ_t(IdTag.t);
 [@deriving (show({with_path: false}), sexp, yojson)]
-type typ_term = DrvGrammar.typ_term(IdTagged.IdTag.t);
+type typ_term = DrvGrammar.typ_term(IdTag.t);
 [@deriving (show({with_path: false}), sexp, yojson)]
-type tpat_t = DrvGrammar.tpat_t(IdTagged.IdTag.t);
+type tpat_t = DrvGrammar.tpat_t(IdTag.t);
 [@deriving (show({with_path: false}), sexp, yojson)]
-type tpat_term = DrvGrammar.tpat_term(IdTagged.IdTag.t);
+type tpat_term = DrvGrammar.tpat_term(IdTag.t);
 [@deriving (show({with_path: false}), sexp, yojson)]
-type type_hole = DrvGrammar.type_hole(IdTagged.IdTag.t);
+type type_hole = DrvGrammar.type_hole(IdTag.t);
 
 module rec Any: {
   [@deriving (show({with_path: false}), sexp, yojson)]

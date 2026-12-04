@@ -380,10 +380,7 @@ let term_testable =
     Fmt.using(
       e =>
         Language.Exp.show(
-          Language.Grammar.map_exp_annotation(
-            _ => Language.IdTagged.IdTag.temp(),
-            e,
-          ),
+          Language.Grammar.map_exp_annotation(_ => Language.IdTag.temp(), e),
         ),
       Fmt.string,
     ),

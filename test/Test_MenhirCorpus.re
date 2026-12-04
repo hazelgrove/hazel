@@ -100,13 +100,7 @@ let check_file = (path: string): unit => {
     };
   let mh =
     switch (MenhirParser.Interface.parse_program(txt)) {
-    | ast =>
-      Ok(
-        Grammar.map_exp_annotation(
-          _ => IdTagged.IdTag.fresh(),
-          MenhirParser.Conversion.Exp.of_menhir_ast(ast),
-        ),
-      )
+    | ast => Ok(MenhirParser.Conversion.Exp.of_menhir_ast(ast))
     | exception e => Error(Exn.to_string(e))
     };
   let gap =

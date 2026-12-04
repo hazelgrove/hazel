@@ -435,7 +435,7 @@ let take_step = (step: EvalObj.t) => {
   let next_expr = {
     ...next_expr,
     annotation:
-      IdTagged.IdTag.{
+      IdTag.{
         ids: step.d_loc |> IdTagged.ids,
         secondary: empty_secondary,
         incomplete: [],

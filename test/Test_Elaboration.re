@@ -27,9 +27,9 @@ let dhexp_of_uexp = u => {
 let assert_elab_ids_present = u => {
   let (info_map, elab) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), u);
-  let _ =
+  let _: Exp.t =
     Grammar.map_exp_annotation(
-      ({ids, _}: IdTagged.IdTag.t) => {
+      ({ids, _} as tag: IdTag.t) => {
         if (Id.equal(List.hd_exn(ids), Id.invalid)) {
           Alcotest.fail(
             "Invalid elaborated id in expression: " ++ Exp.show(elab),
@@ -42,6 +42,7 @@ let assert_elab_ids_present = u => {
             "No info found for elaborated id: " ++ Id.show(List.hd_exn(ids)),
           )
         };
+        tag;
       },
       elab,
     );
@@ -885,11 +886,8 @@ module MenhirElaborationTests = {
   let alco_check_menhir = (name: string, dhexp: string, uexp: Exp.t) =>
     alco_check(
       name,
-      Grammar.map_exp_annotation(
-        _ => IdTagged.IdTag.fresh(),
-        MenhirParser.Conversion.Exp.of_menhir_ast(
-          MenhirParser.Interface.parse_program(dhexp),
-        ),
+      MenhirParser.Conversion.Exp.of_menhir_ast(
+        MenhirParser.Interface.parse_program(dhexp),
       ),
       dhexp_of_uexp(uexp),
     );

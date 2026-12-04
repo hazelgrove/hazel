@@ -18,7 +18,7 @@ open Typ;
    sub-term annotations (exp / pat / typ / tpat / ...). */
 let collect_ids = (exp: Exp.t): list(Id.t) => {
   let acc = ref([]);
-  let collect = (a: IdTagged.IdTag.t) => {
+  let collect = (a: IdTag.t) => {
     acc := a.ids @ acc^;
     a;
   };

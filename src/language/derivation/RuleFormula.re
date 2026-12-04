@@ -85,10 +85,10 @@ module M =
 module M_Annotated = M(Annotated);
 
 [@deriving (show({with_path: false}), sexp, yojson)]
-type t('a) = M_Annotated.t('a, IdTagged.IdTag.t);
+type t('a) = M_Annotated.t('a, IdTag.t);
 
 [@deriving (show({with_path: false}), sexp, yojson)]
-type term('a) = M_Annotated.term('a, IdTagged.IdTag.t);
+type term('a) = M_Annotated.term('a, IdTag.t);
 
 
 let rec get_symbols: type a. t(a) => list(string) = {
@@ -144,8 +144,7 @@ module M_Id = {
   include M_Id;
 
 
-  let rec tag_term:
-    type a. term(a, unit) => M_Annotated.term(a, IdTagged.IdTag.t) =
+  let rec tag_term: type a. term(a, unit) => M_Annotated.term(a, IdTag.t) =
     fun
     | LookUpExp(s) => LookUpExp(s)
     | LookUpPat(s) => LookUpPat(s)
@@ -185,6 +184,6 @@ module M_Id = {
     | Mem(a, b) => Mem(a |> tag, b |> tag)
     | Subset(a, b) => Subset(a |> tag, b |> tag)
 
-  and tag: type a. t(a, unit) => M_Annotated.t(a, IdTagged.IdTag.t) =
+  and tag: type a. t(a, unit) => M_Annotated.t(a, IdTag.t) =
     e => e |> tag_term |> IdTagged.fresh;
 };

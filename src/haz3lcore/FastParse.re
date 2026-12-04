@@ -490,11 +490,7 @@ let attempt =
       note("menhir: " ++ Exn.to_string(e));
       None;
     | ast =>
-      let term =
-        Language.Grammar.map_exp_annotation(
-          _ => Language.IdTagged.IdTag.fresh(),
-          MenhirParser.Conversion.Exp.of_menhir_ast(ast),
-        );
+      let term = MenhirParser.Conversion.Exp.of_menhir_ast(ast);
       let settings =
         ExpToSegment.Settings.{
           ...ExpToSegment.Settings.editable(~inline=true),

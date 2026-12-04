@@ -250,14 +250,14 @@ let secondary_map: ref(Segment.SecondaryCollection.secondary_map) =
   ref(Id.Map.empty);
 
 /* Look up outer secondary for a term by its representative ID */
-let get_secondary = (ids: list(Id.t)): IdTagged.IdTag.secondary_runs =>
+let get_secondary = (ids: list(Id.t)): IdTag.secondary_runs =>
   switch (ids) {
   | [id, ..._] =>
     switch (Id.Map.find_opt(id, secondary_map^)) {
     | Some(sec) => sec
-    | None => IdTagged.IdTag.empty_secondary
+    | None => IdTag.empty_secondary
     }
-  | [] => IdTagged.IdTag.empty_secondary
+  | [] => IdTag.empty_secondary
   };
 
 /* Shard provenance from canonical completion: tile id -> shard mask
@@ -267,12 +267,11 @@ let get_secondary = (ids: list(Id.t)): IdTagged.IdTag.secondary_runs =>
  * reset after); everything else reads via get_incomplete. Not
  * exception-safe: a raise mid-descent leaks the mask into the next
  * parse, like the file's other accumulator refs. */
-let shard_masks: ref(Id.Map.t(IdTagged.IdTag.incomplete_mask)) =
-  ref(Id.Map.empty);
+let shard_masks: ref(Id.Map.t(IdTag.incomplete_mask)) = ref(Id.Map.empty);
 
 /* The subset of this term's tiles that were completed, with their
  * originally-present shards, for the annotation. */
-let get_incomplete = (ids: list(Id.t)): IdTagged.IdTag.incomplete_tiles =>
+let get_incomplete = (ids: list(Id.t)): IdTag.incomplete_tiles =>
   Id.Map.is_empty(shard_masks^)
     ? []
     : ids
@@ -358,7 +357,7 @@ let log_projector = (pr: Base.projector): unit => {
 /* Convert IdTagged secondary to ConstructorMap secondary.
    Both use the same Secondary.t type, so this is just a type cast. */
 let to_variant_secondary =
-    (sec: IdTagged.IdTag.secondary_runs): ConstructorMap.secondary_runs => sec;
+    (sec: IdTag.secondary_runs): ConstructorMap.secondary_runs => sec;
 
 let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
   fun
@@ -857,7 +856,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
             ListLit(
               List.map(
                 ~f=
-                  (list_item: Grammar.exp_t(IdTagged.IdTag.t)) => {
+                  (list_item: Grammar.exp_t) => {
                     let (e, rewrap) = IdTagged.unwrap(list_item);
                     switch (e) {
                     | TupLabel(_) =>
@@ -986,7 +985,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
             {
               /* Flag id is a shared sentinel, not a tile id — looking it
                  up in the secondary map would fetch unrelated runs */
-              annotation: IdTagged.IdTag.mk_internal([Id.nullary_ap_flag]),
+              annotation: IdTag.mk_internal([Id.nullary_ap_flag]),
               term: Tuple([]),
             },
           ),
@@ -995,8 +994,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         let use_deferral = (arg: Exp.t): Exp.t => {
           let deferral_ids = IdTagged.ids(arg);
           {
-            annotation:
-              IdTagged.IdTag.mk(deferral_ids, get_secondary(deferral_ids)),
+            annotation: IdTag.mk(deferral_ids, get_secondary(deferral_ids)),
             term: Deferral(InAp),
           };
         };
@@ -1104,7 +1102,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
                  would churn ids and drop secondary on every roundtrip */
               TupLabel(
                 {
-                  annotation: IdTagged.IdTag.mk_internal(IdTagged.ids(l)),
+                  annotation: IdTag.mk_internal(IdTagged.ids(l)),
                   term: MultiHole([Exp(l)]),
                 },
                 r,
@@ -1128,7 +1126,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
               Dot(
                 l,
                 {
-                  annotation: IdTagged.IdTag.mk_internal(IdTagged.ids(r)),
+                  annotation: IdTag.mk_internal(IdTagged.ids(r)),
                   term: MultiHole([Exp(r)]),
                 },
               )
@@ -1468,7 +1466,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
               Typ(t),
               Typ({
                 annotation: {
-                  ...IdTagged.IdTag.mk_internal([id]),
+                  ...IdTag.mk_internal([id]),
                   incomplete: get_incomplete([id]),
                 },
                 term: Parens(arg),
@@ -1739,11 +1737,7 @@ and rul = (unsorted): Rul.t => {
   let mk_rules = (scrut: Exp.t, rules, ids): Rul.t => {
     term: Rules(scrut, rules),
     annotation:
-      IdTagged.IdTag.mk(
-        ~incomplete=get_incomplete(ids),
-        ids,
-        get_secondary(ids),
-      ),
+      IdTag.mk(~incomplete=get_incomplete(ids), ids, get_secondary(ids)),
   };
   switch (e) {
   | {term: MultiHole(_), _} =>
@@ -1788,7 +1782,7 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
           Grammar.Exp({
             term: Projector(projector_data, e),
             annotation:
-              IdTagged.IdTag.mk(
+              IdTag.mk(
                 ~incomplete=get_incomplete([id]),
                 [id],
                 get_secondary([id]),
@@ -1798,7 +1792,7 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
           Grammar.Pat({
             term: Projector(projector_data, p),
             annotation:
-              IdTagged.IdTag.mk(
+              IdTag.mk(
                 ~incomplete=get_incomplete([id]),
                 [id],
                 get_secondary([id]),
@@ -1808,7 +1802,7 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
           Grammar.Typ({
             term: Projector(projector_data, t),
             annotation:
-              IdTagged.IdTag.mk(
+              IdTag.mk(
                 ~incomplete=get_incomplete([id]),
                 [id],
                 get_secondary([id]),
@@ -1910,8 +1904,7 @@ let consolidate_adopted = (): unit => {
  * completion (tile id -> originally-present shard indices); it cannot be
  * folded into a segment-keyed memo because the same completed segment can
  * arise from different visible segments with different masks. */
-let go_impl =
-    (~masks: Id.Map.t(IdTagged.IdTag.incomplete_mask)=Id.Map.empty, seg) => {
+let go_impl = (~masks: Id.Map.t(IdTag.incomplete_mask)=Id.Map.empty, seg) => {
   map := TermMap.empty;
   term_data := Id.Map.empty;
   projectors := Id.Map.empty;

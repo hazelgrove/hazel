@@ -529,12 +529,12 @@ let wrap_filter =
               "$e",
               Some(Some(Unknown(Internal) |> Language.Typ.fresh)),
             ),
-          annotation: Language.IdTagged.IdTag.fresh(),
+          annotation: Language.IdTag.fresh(),
         },
       }),
       term,
     ),
-  annotation: Language.IdTagged.IdTag.fresh(),
+  annotation: Language.IdTag.fresh(),
 };
 
 let wrap = (term, editor: Editor.t): TermItem.t => {

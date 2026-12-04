@@ -54,7 +54,7 @@ let menhir_matches = (exp: Exp.t, actual: string) =>
     "menhir matches expected parse",
     exp,
     Grammar.map_exp_annotation(
-      _: IdTagged.IdTag.t => IdTagged.IdTag.temp(),
+      _: IdTag.t => IdTag.temp(),
       Conversion.Exp.of_menhir_ast(Interface.parse_program(actual)),
     ),
   );
@@ -89,7 +89,7 @@ let print_exp = exp =>
     Haz3lcore.ExpToSegment.(
       exp_to_segment(
         ~settings=Settings.editable(~inline=true),
-        Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh(), exp),
+        Grammar.map_exp_annotation(_ => IdTag.fresh(), exp),
       )
     ),
   );
@@ -118,7 +118,7 @@ let menhir_maketerm_equivalent_test =
       "Menhir parse matches MakeTerm parse",
       make_term_parse(actual),
       Grammar.map_exp_annotation(
-        _: IdTagged.IdTag.t => IdTagged.IdTag.temp(),
+        _: IdTag.t => IdTag.temp(),
         Conversion.Exp.of_menhir_ast(Interface.parse_program(actual)),
       ),
     )
@@ -159,7 +159,7 @@ let qcheck_menhir_maketerm_equivalent_test =
             exp(
             make_term_parsed,
             Grammar.map_exp_annotation(
-              _ => IdTagged.IdTag.fresh(),
+              _ => IdTag.fresh(),
               menhir_parsed_converted,
             ),
           );
@@ -202,8 +202,7 @@ let qcheck_menhir_serialized_equivalent_test =
     AST.arb_exp(7),
     exp => {
       let unit_exp = Conversion.Exp.of_menhir_ast(exp);
-      let core_exp =
-        Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh(), unit_exp);
+      let core_exp = Grammar.map_exp_annotation(_ => IdTag.fresh(), unit_exp);
       let segment =
         Haz3lcore.ExpToSegment.exp_to_segment(
           ~settings={
@@ -273,9 +272,7 @@ let qcheck_menhir_serialized_equivalent_test =
           );
         let normalize = exp =>
           Conversion.Exp.of_menhir_ast(exp)
-          |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.temp())
           |> strip_parens
-          |> Grammar.map_exp_annotation(_ => false)
           |> Conversion.Exp.of_core;
         AST.equal_exp(normalize(menhir_parsed), normalize(exp));
       };
@@ -307,7 +304,7 @@ let concave_marker_equivalent_test = (name: string, actual: string) =>
       "Menhir parse matches MakeTerm parse (marker load path)",
       marker_term_parse(actual),
       Grammar.map_exp_annotation(
-        _: IdTagged.IdTag.t => IdTagged.IdTag.temp(),
+        _: IdTag.t => IdTag.temp(),
         Conversion.Exp.of_menhir_ast(Interface.parse_program(actual)),
       ),
     )

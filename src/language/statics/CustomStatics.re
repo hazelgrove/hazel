@@ -16,7 +16,7 @@ let syn = Unknown(SynSwitch) |> Typ.temp;
    term's id; a fresh id here would cause the lookup to miss and probes
    on builtin calls would never fire. */
 let mk_builtin_ap_elab =
-    (~annotation: IdTagged.IdTag.t, fn_info: Info.exp, arg_elab: Exp.t): Exp.t => {
+    (~annotation: IdTag.t, fn_info: Info.exp, arg_elab: Exp.t): Exp.t => {
   term: Ap(Forward, fn_info.elab_term, arg_elab),
   annotation,
 };
@@ -209,7 +209,7 @@ let labels_to_info_map =
 let invalid_args_fallback =
     (
       module S: ExpressionStatics,
-      ~annotation: IdTagged.IdTag.t,
+      ~annotation: IdTag.t,
       ~ctx,
       ~fn_info: Info.exp,
       ~error,
@@ -232,7 +232,7 @@ let invalid_args_fallback =
 let handle_tuple_operation =
     (
       module S: ExpressionStatics,
-      ~annotation: IdTagged.IdTag.t,
+      ~annotation: IdTag.t,
       ~fn_info: Info.exp,
       ~ancestors: list(Id.t),
       ~ctx: Ctx.t,
@@ -306,7 +306,7 @@ let handle_tuple_operation =
 let project_labels_statics =
     (
       module S: ExpressionStatics,
-      ~annotation: IdTagged.IdTag.t,
+      ~annotation: IdTag.t,
       ~fn_info: Info.exp,
       ~ancestors: list(Id.t),
       ~ctx: Ctx.t,
@@ -344,7 +344,7 @@ let project_labels_statics =
 let select_labels_statics =
     (
       module S: ExpressionStatics,
-      ~annotation: IdTagged.IdTag.t,
+      ~annotation: IdTag.t,
       ~fn_info: Info.exp,
       ~ancestors: list(Id.t),
       ~ctx: Ctx.t,
@@ -384,7 +384,7 @@ let select_labels_statics =
 let omit_labels_statics =
     (
       module S: ExpressionStatics,
-      ~annotation: IdTagged.IdTag.t,
+      ~annotation: IdTag.t,
       ~fn_info: Info.exp,
       ~ancestors: list(Id.t),
       ~ctx: Ctx.t,
@@ -434,7 +434,7 @@ let omit_labels_statics =
 let group_by_label_statics =
     (
       module S: ExpressionStatics,
-      ~annotation: IdTagged.IdTag.t,
+      ~annotation: IdTag.t,
       ~fn_info: Info.exp,
       ~ancestors: list(Id.t),
       ~ctx: Ctx.t,
@@ -544,7 +544,7 @@ let group_by_label_statics =
 let to_lvs_statics =
     (
       module S: ExpressionStatics,
-      ~annotation: IdTagged.IdTag.t,
+      ~annotation: IdTag.t,
       ~fn_info: Info.exp,
       ~ancestors as _: list(Id.t),
       ~ctx: Ctx.t,
@@ -616,7 +616,7 @@ let to_lvs_statics =
 let omit_all_labels_statics =
     (
       module S: ExpressionStatics,
-      ~annotation: IdTagged.IdTag.t,
+      ~annotation: IdTag.t,
       ~fn_info: Info.exp,
       ~ancestors as _: list(Id.t),
       ~ctx: Ctx.t,

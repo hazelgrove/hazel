@@ -1560,8 +1560,8 @@ let test_let_rhs_becomes_hole_invalidates_body = () => {
 
 let test_swap_counterexample = () => {
   let src = "let x = 1 in let x = 2 in x" |> parse_exp;
-  let id1 = IdTagged.IdTag.fresh();
-  let id2 = IdTagged.IdTag.fresh();
+  let id1 = IdTag.fresh();
+  let id2 = IdTag.fresh();
   let exp1 =
     src
     |> replace_int_lit(~from=1, ~to_=4, ~to_id=id1)

@@ -1,8 +1,6 @@
 open Alcotest;
 open Language;
 
-module UG = Grammar.UnitGrammar;
-
 let testable_exp =
     (~ignore_constructor_types=false, ~ignore_dynamic_errors=false, ()) =>
   testable(
@@ -114,13 +112,6 @@ let elaborated_type = (info_map: Statics.Map.t, exp: Exp.t): Typ.t =>
     )
   };
 
-(exp, probes) => (
-  {
-    term: exp,
-    annotation: probes,
-  }:
-    Grammar.pat_t(list(Grammar.exp_t(unit)))
-);
 let parse_and_evaluate = (s: string) => evaluate(elaborate(parse_exp(s)));
 
 let parse_and_evaluate_test =

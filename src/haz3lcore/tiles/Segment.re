@@ -1390,7 +1390,7 @@ let to_string = Base.segment_to_string;
 /* Secondary collection for outer secondary model.
    Collects (before, after) secondary runs for each term based on skeleton structure. */
 module SecondaryCollection = {
-  type secondary_runs = Language.IdTagged.IdTag.secondary_runs;
+  type secondary_runs = Language.IdTag.secondary_runs;
   type secondary_map = Id.Map.t(secondary_runs);
 
   /* Collect secondary pieces immediately before index `idx` in segment */

@@ -107,21 +107,20 @@ open Util;
 [@deriving (show({with_path: false}), sexp, yojson)]
 type shard_record = {
   /* partially-typed shards absorbed from prefix tokens */
-  prefixes: list(Language.IdTagged.IdTag.shard_prefix),
+  prefixes: list(Language.IdTag.shard_prefix),
   tile_id: Id.t,
   original_shards: list(int),
 };
 
 /* Build the MakeTerm masks map from shard records */
 let masks_of_records =
-    (records: list(shard_record))
-    : Id.Map.t(Language.IdTagged.IdTag.incomplete_mask) =>
+    (records: list(shard_record)): Id.Map.t(Language.IdTag.incomplete_mask) =>
   List.fold_left(
     ~f=
       (m, r: shard_record) =>
         Id.Map.add(
           r.tile_id,
-          Language.IdTagged.IdTag.{
+          Language.IdTag.{
             present: r.original_shards,
             prefixes: r.prefixes,
           },
@@ -349,7 +348,7 @@ let is_prefix_witness =
   };
 
 let prefix_of_witness =
-    (p: Piece.t, shard: int): option(Language.IdTagged.IdTag.shard_prefix) =>
+    (p: Piece.t, shard: int): option(Language.IdTag.shard_prefix) =>
   switch (p) {
   | Tile({id, _} as t) when Tile.arity(t) == 1 =>
     Some({
@@ -386,12 +385,7 @@ let clippable_sort = (s: Sort.t): bool =>
 let middle_split_plan =
     (t: Tile.t)
     : option(
-        (
-          int,
-          Segment.t,
-          Segment.t,
-          option(Language.IdTagged.IdTag.shard_prefix),
-        ),
+        (int, Segment.t, Segment.t, option(Language.IdTag.shard_prefix)),
       ) => {
   let lo = Tile.l_shard(t);
   let hi = Tile.r_shard(t);
@@ -576,7 +570,7 @@ let rec opener_insertion_index = (sk: Skel.t, idx: int): option(int) => {
 type opener_action =
   | Splice /* insert before the piece at the position (default) */
   | ReplaceJunction /* replace the junction grout in place */
-  | ReplaceWitness(Language.IdTagged.IdTag.shard_prefix); /* complete a prefix token */
+  | ReplaceWitness(Language.IdTag.shard_prefix); /* complete a prefix token */
 
 /* Per leading-incomplete tile: (position, tile index, tile, action);
  * position asc, same-position ties later-tile-first (later closer
@@ -794,7 +788,7 @@ let opener_schedule =
        a condition named i must not be eaten as an if-witness). */
     let witness_for =
         (t: Tile.t, at: int, idx: int)
-        : option((int, Language.IdTagged.IdTag.shard_prefix)) =>
+        : option((int, Language.IdTag.shard_prefix)) =>
       if (Tile.l_shard(t) != 1) {
         None;
       } else {
@@ -901,7 +895,7 @@ let opener_schedule =
 
 let insert_openers =
     (subseg: Segment.t, ~only: option(Id.t)=None, incomplete: list(Tile.t))
-    : (Segment.t, list((Id.t, Language.IdTagged.IdTag.shard_prefix))) => {
+    : (Segment.t, list((Id.t, Language.IdTag.shard_prefix))) => {
   let scheduled =
     opener_schedule(subseg, ~only, incomplete)
     |> List.map(~f=((at, idx, t: Tile.t, act)) =>
@@ -1046,9 +1040,7 @@ let middle_insertions = (incomplete: list(Tile.t)): list(insertion) =>
                          trailing_hole: None,
                          typed_len:
                            Option.map(
-                             ~f=
-                               (sp: Language.IdTagged.IdTag.shard_prefix) =>
-                                 sp.len,
+                             ~f=(sp: Language.IdTag.shard_prefix) => sp.len,
                              psp,
                            ),
                          of_shard: Some((t.id, m)),
@@ -1485,7 +1477,7 @@ let place_trailing_shards =
     : (
         Segment.t,
         list(insertion),
-        list((Id.t, Language.IdTagged.IdTag.shard_prefix)),
+        list((Id.t, Language.IdTag.shard_prefix)),
       ) => {
   let insert_at = (i: int, pc: Piece.t, seg: Segment.t) => {
     let (a, b) = ListUtil.split_n(i, seg);
@@ -1644,8 +1636,7 @@ let place_trailing_shards =
                             typed_len:
                               Option.map(
                                 ~f=
-                                  (sp: Language.IdTagged.IdTag.shard_prefix) =>
-                                    sp.len,
+                                  (sp: Language.IdTag.shard_prefix) => sp.len,
                                 witness_prefix,
                               ),
                             of_shard: Some((t.id, i)),
@@ -2273,8 +2264,7 @@ let rec complete_segment =
           |> List.concat_map(~f=(r: shard_record) =>
                Id.equal(r.tile_id, tid)
                  ? r.prefixes
-                   |> List.filter_map(
-                        ~f=(sp: Language.IdTagged.IdTag.shard_prefix) =>
+                   |> List.filter_map(~f=(sp: Language.IdTag.shard_prefix) =>
                         Bool.equal(last, sp.shard > 0)
                           ? Some(sp.token_id) : None
                       )
@@ -2503,7 +2493,7 @@ let derive_insertions =
     switch (rec_of(t.id)) {
     | Some(r) =>
       List.find(
-        ~f=(sp: Language.IdTagged.IdTag.shard_prefix) => sp.shard == i,
+        ~f=(sp: Language.IdTag.shard_prefix) => sp.shard == i,
         r.prefixes,
       )
     | None => None
@@ -2640,8 +2630,7 @@ let derive_insertions =
                        ),
                   typed_len:
                     prefix_of(t, i)
-                    |> Option.map(
-                         ~f=(sp: Language.IdTagged.IdTag.shard_prefix) =>
+                    |> Option.map(~f=(sp: Language.IdTag.shard_prefix) =>
                          sp.len
                        ),
                   of_shard: Some((t.id, i)),
@@ -2659,7 +2648,7 @@ let derive_insertions =
                 switch (fst(arr[j])) {
                 | LShard(t, i) =>
                   prefix_of(t, i)
-                  |> Option.map(~f=(sp: Language.IdTagged.IdTag.shard_prefix) =>
+                  |> Option.map(~f=(sp: Language.IdTag.shard_prefix) =>
                        sp.token_id
                      )
                 | _ => None

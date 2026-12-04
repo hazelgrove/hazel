@@ -905,7 +905,7 @@ and uexp_to_info_map =
         let e1_entries = List.map(~f=extract_entry, ts1);
         let e2_entries = List.map(~f=extract_entry, ts2);
 
-        let ty: Grammar.typ_t(IdTagged.IdTag.t) =
+        let ty: Grammar.typ_t =
           IdTagged.FreshGrammar.Typ.(
             prod(
               List.map(
@@ -4191,7 +4191,7 @@ and variant_to_info_map =
         ),
         {
           term: Var(ctr),
-          annotation: IdTagged.IdTag.mk_internal(ann.ids),
+          annotation: IdTag.mk_internal(ann.ids),
         },
         m,
       )
@@ -4405,16 +4405,16 @@ let mk =
       /* Some syntax nodes carry multiple equivalent ids (e.g. shard ids).
          Ensure they all resolve to the same info entry for cursor features. */
       let m_ref = ref(m);
-      let _ =
+      let _: Exp.t =
         Grammar.map_exp_annotation(
-          ({ids, _}: IdTagged.IdTag.t) => {
+          ({ids, _} as tag: IdTag.t) => {
             let info_opt =
               List.find_map(~f=id => Id.Map.find_opt(id, m_ref^), ids);
             switch (info_opt) {
             | Some(info) => m_ref := add_missing_info(ids, info, m_ref^)
             | None => ()
             };
-            ();
+            tag;
           },
           e,
         );

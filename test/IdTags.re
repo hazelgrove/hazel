@@ -5,7 +5,7 @@
 open Haz3lcore;
 open Language;
 
-type ann('t) = Annotated.t('t, IdTagged.IdTag.t);
+type ann('t) = Annotated.t('t, IdTag.t);
 
 /* A record so that [tag] stays polymorphic in the sort it wraps. */
 type tagger('m) = {tag: 't. ('m, ann('t)) => ann('t)};
@@ -30,7 +30,7 @@ let rep_ids = (exp: Exp.t): list(Id.t) => {
   let ids = ref([]);
   let _: Exp.t =
     Grammar.map_exp_annotation(
-      (ann: IdTagged.IdTag.t) => {
+      (ann: IdTag.t) => {
         ids := [List.hd_exn(ann.ids), ...ids^];
         ann;
       },

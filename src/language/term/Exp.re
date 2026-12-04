@@ -102,7 +102,7 @@ let fast_equal_with_lexemes = (a: t, b: t): bool =>
 let temp: term => t =
   term => {
     term,
-    annotation: IdTagged.IdTag.temp(),
+    annotation: IdTag.temp(),
   };
 let fresh: term => t = IdTagged.fresh;
 
@@ -182,7 +182,7 @@ let rec strip_wrappers = (e: t): t =>
   | ModuleExp(_) => e
   };
 
-let rec cls_of_term: type a. Grammar.exp_term(a) => cls =
+let rec cls_of_term: Grammar.exp_term => cls =
   fun
   | Invalid(_) => Invalid
   | EmptyHole => EmptyHole
@@ -606,7 +606,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
              so re-idded results still display faithfully. Secondary and
              shard provenance stay dropped: display of results is
              AutoFormat and the tile-id references are invalidated. */
-          ...IdTagged.IdTag.mk_internal([Id.mk()]),
+          ...IdTag.mk_internal([Id.mk()]),
           lexeme: exp.annotation.lexeme,
         },
       }

@@ -2,19 +2,13 @@ open Language;
 open Alcotest;
 let qcheck_map_annotation_test =
   QCheck.Test.make(
-    ~name="Map annotation to something and back",
+    ~name="Mapping annotations with the identity preserves the term",
     ~count=100,
     MenhirParser.AST.arb_exp(7),
     exp => {
-      let indicated_exp = MenhirParser.Conversion.Exp.of_menhir_ast(exp);
-      let core_exp =
-        Grammar.map_exp_annotation(
-          _ => IdTagged.IdTag.fresh(),
-          indicated_exp,
-        );
+      let core_exp = MenhirParser.Conversion.Exp.of_menhir_ast(exp);
       let _ = [%derive.show: Exp.t](core_exp); // Gets coverage for show
       Grammar.equal_exp_t(
-        Poly.equal,
         Grammar.map_exp_annotation(Fn.id, core_exp),
         core_exp,
       );
@@ -27,8 +21,8 @@ let qcheck_map_annotation_test =
  * and to make sure that we can actually construct one for every class.
  * The correspondence is tested below.
  */
-let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
-  Grammar.UnitGrammar.(
+let sample_expression = (cls_exp: Exp.cls): TempGrammar.exp => {
+  TempGrammar.(
     Exp.(
       switch (cls_exp) {
       | Invalid => invalid("invalid")
@@ -102,8 +96,8 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
   );
 };
 
-let sample_pattern = (cls_pat: Pat.cls): Grammar.UnitGrammar.pat => {
-  Grammar.UnitGrammar.(
+let sample_pattern = (cls_pat: Pat.cls): TempGrammar.pat => {
+  TempGrammar.(
     Pat.(
       switch (cls_pat) {
       | Invalid => invalid("invalid")
@@ -141,8 +135,8 @@ let sample_pattern = (cls_pat: Pat.cls): Grammar.UnitGrammar.pat => {
   );
 };
 
-let sample_type = (cls_typ: Typ.cls): Grammar.UnitGrammar.typ => {
-  Grammar.UnitGrammar.(
+let sample_type = (cls_typ: Typ.cls): TempGrammar.typ => {
+  TempGrammar.(
     Typ.(
       switch (cls_typ) {
       | Invalid => unknown(Hole(Invalid("invalid")))
@@ -192,8 +186,8 @@ let sample_type = (cls_typ: Typ.cls): Grammar.UnitGrammar.typ => {
   );
 };
 
-let sample_tpat = (cls_tpat: TPat.cls): Grammar.UnitGrammar.tpat => {
-  Grammar.UnitGrammar.(
+let sample_tpat = (cls_tpat: TPat.cls): TempGrammar.tpat => {
+  TempGrammar.(
     TPat.(
       switch (cls_tpat) {
       | Invalid => invalid("invalid")

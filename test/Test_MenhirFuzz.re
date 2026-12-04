@@ -77,13 +77,7 @@ let make_term_parse = (s: string): option(Exp.t) =>
 
 let menhir_parse = (s: string): option(Exp.t) =>
   switch (MenhirParser.Interface.parse_program(s)) {
-  | ast =>
-    Some(
-      Grammar.map_exp_annotation(
-        _ => IdTagged.IdTag.fresh(),
-        MenhirParser.Conversion.Exp.of_menhir_ast(ast),
-      ),
-    )
+  | ast => Some(MenhirParser.Conversion.Exp.of_menhir_ast(ast))
   | exception _ => None
   };
 

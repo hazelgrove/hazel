@@ -25,15 +25,8 @@ let show_core_exp = exp =>
 let arb_exp = (~minimal_idents: bool, size: int) => {
   let arb_exp =
     map(
-      ~rev=
-        (core_exp: Exp.t) => {
-          core_exp
-          |> Grammar.map_exp_annotation(_ => false)
-          |> Conversion.Exp.of_core
-        },
-      (menhir_exp: AST.exp) =>
-        Conversion.Exp.of_menhir_ast(menhir_exp)
-        |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh()),
+      ~rev=Conversion.Exp.of_core,
+      Conversion.Exp.of_menhir_ast,
       AST.arb_exp(~minimal_idents, size),
     );
   set_print(show_core_exp, arb_exp);
@@ -56,15 +49,8 @@ let show_core_typ = typ =>
 let arb_typ = (~minimal_idents: bool, size: int) => {
   let arb_typ =
     map(
-      ~rev=
-        (core_exp: Typ.t) => {
-          core_exp
-          |> Grammar.map_typ_annotation(_ => false)
-          |> Conversion.Typ.of_core
-        },
-      (menhir_typ: AST.typ) =>
-        Conversion.Typ.of_menhir_ast(menhir_typ)
-        |> Grammar.map_typ_annotation(_ => IdTagged.IdTag.fresh()),
+      ~rev=Conversion.Typ.of_core,
+      Conversion.Typ.of_menhir_ast,
       AST.arb_typ(~minimal_idents, size),
     );
   set_print(show_core_typ, arb_typ);

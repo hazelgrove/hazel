@@ -121,7 +121,7 @@ let wrap_with_secondary =
    single-token terms (IdTag.lexeme). Use it verbatim only when it still
    denotes the term's value — terms rebuilt with stale annotations must
    never misprint. */
-let hole_lexeme = (ann: IdTagged.IdTag.t): option(string) =>
+let hole_lexeme = (ann: IdTag.t): option(string) =>
   switch (ann.lexeme) {
   | Some(l)
       when
@@ -132,7 +132,7 @@ let hole_lexeme = (ann: IdTagged.IdTag.t): option(string) =>
   | _ => None
   };
 
-let op_lexeme = (ann: IdTagged.IdTag.t): option(string) =>
+let op_lexeme = (ann: IdTag.t): option(string) =>
   switch (ann.lexeme) {
   | Some(l)
       when
@@ -197,7 +197,7 @@ let pre_op_tile = (id, sort, op): Piece.t =>
   );
 
 let quoted_label_lexeme =
-    (~settings: Settings.t, ann: IdTagged.IdTag.t, label: string): string =>
+    (~settings: Settings.t, ann: IdTag.t, label: string): string =>
   switch (settings.use_literal_lexemes ? ann.lexeme : None) {
   | Some(l)
       when
@@ -206,8 +206,7 @@ let quoted_label_lexeme =
   | _ => Token.label_quote(label)
   };
 
-let atom_lexeme =
-    (~settings: Settings.t, ann: IdTagged.IdTag.t, c: Atom.t): string => {
+let atom_lexeme = (~settings: Settings.t, ann: IdTag.t, c: Atom.t): string => {
   let canonical = Atom.to_literal(c);
   switch (settings.use_literal_lexemes ? ann.lexeme : None) {
   | Some(l) =>
@@ -3480,10 +3479,9 @@ and label_to_pretty =
    Limitations: masks on Drv terms are not collected (drv has its own
    traversal machinery), and projector-internal syntax is left alone. */
 
-let collect_shard_masks =
-    (any: Any.t): Id.Map.t(IdTagged.IdTag.incomplete_mask) => {
+let collect_shard_masks = (any: Any.t): Id.Map.t(IdTag.incomplete_mask) => {
   let acc = ref(Id.Map.empty);
-  let record = (ann: IdTagged.IdTag.t) =>
+  let record = (ann: IdTag.t) =>
     List.iter(
       ~f=((id, mask)) => acc := Id.Map.add(id, mask, acc^),
       ann.incomplete,
@@ -3508,8 +3506,7 @@ let collect_shard_masks =
 };
 
 let rec strip_synthesized_shards =
-        (masks: Id.Map.t(IdTagged.IdTag.incomplete_mask), seg: Segment.t)
-        : Segment.t =>
+        (masks: Id.Map.t(IdTag.incomplete_mask), seg: Segment.t): Segment.t =>
   seg
   |> List.concat_map(~f=(p: Piece.t) =>
        switch (p) {
@@ -3544,7 +3541,7 @@ let rec strip_synthesized_shards =
            let tok = (j: int): list(Piece.t) =>
              switch (
                List.find(
-                 ~f=(sp: IdTagged.IdTag.shard_prefix) => sp.shard == j,
+                 ~f=(sp: IdTag.shard_prefix) => sp.shard == j,
                  prefixes,
                )
              ) {

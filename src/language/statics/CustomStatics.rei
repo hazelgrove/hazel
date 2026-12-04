@@ -25,7 +25,7 @@ let custom_statics_ap:
   (
     Ctx.custom_statics,
     (module StaticsBase.ExpressionStatics),
-    ~annotation: IdTagged.IdTag.t,
+    ~annotation: IdTag.t,
     ~fn_info: Info.exp,
     ~ancestors: list(Id.t),
     ~ctx: Ctx.t,

@@ -46,11 +46,10 @@ let testable_error_map =
 let statics = term =>
   fst(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term));
 
-let parse_menhir = (s: string) => {
-  MenhirParser.Conversion.Exp.of_menhir_ast(
+let parse_indicated = (s: string) =>
+  MenhirParser.Conversion.exp_with_indicated_ids(
     MenhirParser.Interface.parse_program(s),
   );
-};
 
 let has_errors =
     (
@@ -63,11 +62,7 @@ let has_errors =
     name,
     `Quick,
     () => {
-      print_endline("yet to parse indicated exp");
-      let indicated_exp: Grammar.exp_t(bool) = parse_menhir(exp);
-      print_endline("parsed indicated exp");
-      let (e, ids) =
-        MenhirParser.Conversion.Exp.get_indicated_ids(indicated_exp);
+      let (e, ids) = parse_indicated(exp);
 
       print_endline("Parsed expression: " ++ Exp.show(e));
       let s = statics(e);
