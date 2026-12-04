@@ -835,10 +835,19 @@ let decide =
     switch (cls) {
     | Sig(SigLet) => message_single(SigLetDecl.single)
     | Sig(SigType) => message_single(SigTypeDecl.single)
+    | Sig(SigModule) => message_single(SigModuleDecl.single)
     | Sig(SigTypeAbstract) => message_single(SigTypeAbstractDecl.single)
     | _ => Prose("Signature item")
     }
   | Some(InfoMPat(_)) => Prose("Module name")
+  | Some(
+      InfoExp({
+        user_term: {term: Label(name), _},
+        cls: Exp(ModuleMember),
+        _,
+      }),
+    ) =>
+    get_message(LabelTerm.module_member(name, ~what="member"))
   | Some(InfoExp({user_term: term, cls, _})) =>
     let rec get_message_exp = (term): decision =>
       switch ((term: Exp.term)) {
@@ -1049,10 +1058,23 @@ let decide =
             ~exp_id=Exp.rep_id(e),
           ),
         )
-      | Dot(tup, lab) =>
-        get_message(
-          DotExp.dot_exp(~lab_id=Exp.rep_id(lab), ~tup_id=Exp.rep_id(tup)),
-        )
+      | Dot(left, lab) =>
+        switch (cls) {
+        | Exp(ModuleProjection) =>
+          get_message(
+            DotExp.module_dot_exp(
+              ~member_id=Exp.rep_id(lab),
+              ~module_id=Exp.rep_id(left),
+            ),
+          )
+        | _ =>
+          get_message(
+            DotExp.dot_exp(
+              ~lab_id=Exp.rep_id(lab),
+              ~tup_id=Exp.rep_id(left),
+            ),
+          )
+        }
       | Tuple(terms) =>
         let n = List.length(terms);
         let basic = group =>
@@ -1531,7 +1553,7 @@ let decide =
       // Shouldn't be hit?
       NoDoc
     }
-  | Some(InfoTyp({user_term: term, _} as typ_info)) =>
+  | Some(InfoTyp({user_term: term, cls, expects, _} as typ_info)) =>
     let typ = bypass_parens_typ(term);
     switch (typ.term) {
     | _ when Typ.is_void(typ) => get_message(TerminalTyp.void)
@@ -1583,7 +1605,22 @@ let decide =
         );
       | _ => basic(ArrowTyp.arrow(~arg_id, ~result_id))
       };
-    | Label(name) => get_message(LabelTerm.labels(name))
+    | Label(name) =>
+      switch (expects) {
+      | ModuleMemberExpected(member, _) =>
+        get_message(
+          LabelTerm.module_member(
+            name,
+            ~what=TypExpectation.module_member_to_string(member),
+          ),
+        )
+      | TypeExpected
+      | LabelExpected(_)
+      | LabelProjectionExpected(_)
+      | ProductExpected
+      | ConstructorExpected(_)
+      | VariantExpected(_) => get_message(LabelTerm.labels(name))
+      }
     | TupLabel(l, t) =>
       get_message(
         TupLabelTyp.labeled_typs(
@@ -1615,15 +1652,19 @@ let decide =
       };
     | Var(c) when Info.typ_is_constructor_expected(typ_info) =>
       get_message(SumTyp.sum_typ_nullary_constructor_defs(TyVar.written(c)))
+    | Var(v) when cls == Typ(ModuleRef) =>
+      get_message(ModulePathTyp.module_ref(TyVar.written(v)))
     | Var(v) => get_message(TerminalTyp.var(TyVar.written(v)))
     | TypeMember(v) => get_message(TerminalTyp.var(v))
     | Sum(_) => get_message(SumTyp.labelled_sum_typs)
     | Unknown(Hole(Invalid(_))) => Prose("Not a type or type operator")
+    | ProdProjection(_) when cls == Typ(ModuleProjection) =>
+      get_message(DotTyp.module_dot)
     | ProdProjection(_) => get_message(DotTyp.dot)
+    | Sig(_) => message_single(SigTyp.single)
     | ExplicitNonlabel
     | ProdExtension(_)
     | Parens(_)
-    | Sig(_) => message_single(SigTyp.single)
     | Projector(_) => NoDoc
     | DrvQuoteTy(Jdmt) =>
       Prose(
