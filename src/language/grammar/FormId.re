@@ -17,6 +17,7 @@ type atomic_form =
   | DrvVar
   | ExplicitHole
   | ImplicitHoleMarker
+  | ConcaveHoleMarker
   | LLMHole
   | Wild
   | String
@@ -320,6 +321,7 @@ let is_potential_token = (t: Token.t): bool =>
     || Token.is_empty_list(t)
     || Token.is_empty_module(t)
     || Token.is_implicit_hole_marker(t)
+    || Token.is_concave_hole_marker(t)
     || Token.is_potential_operand(t)
     || Token.is_string(t)
     || Token.is_comment(t)
