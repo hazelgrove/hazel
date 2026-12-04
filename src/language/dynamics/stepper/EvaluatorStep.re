@@ -416,7 +416,8 @@ type status =
 
 let get_status = (~settings: CoreSettings.t, exp, env) => {
   let eos =
-    decompose(exp, env)
+    /* (Cyrus's review of #2873, bug 3) seeing the next steps writes nothing */
+    BuiltinsAct.dry_run(() => decompose(exp, env))
     |> List.map(~f=should_hide_eval_obj(~settings=settings.evaluation)); // NOTE: should_hide_eval_obj actually changes the eval obj to do filter bookkeeping!!!
   switch (
     List.find(~f=((x, _)) => FilterAction.equal_action(x, Eval), eos)

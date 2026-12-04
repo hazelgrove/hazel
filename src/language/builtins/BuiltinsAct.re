@@ -111,6 +111,43 @@ let undo_if_stopped = (): unit =>
   | [t, ..._] when t.stopped => undo(t)
   | _ => ()
   };
+/* (Cyrus's review of #2873, bug 3; Matthew: one store per evaluation, the stepper on a copy) f run with every write it
+   makes put back when it ends, however it ends: what the stepper does to see the next steps (decompose runs an
+   action's step to know what it is) leaves the store as it found it */
+let dry_run = (f: unit => 'a): 'a => {
+  let t = {
+    undo: [],
+    stopped: false,
+  };
+  transactions := [t, ...transactions^];
+  let close = () => {
+    transactions :=
+      (
+        switch (transactions^) {
+        | [_, ...rest] => rest
+        | [] => []
+        }
+      );
+    undo(t);
+  };
+  switch (f()) {
+  | r =>
+    close();
+    r;
+  | exception e =>
+    close();
+    raise(e);
+  };
+};
+/* (bug 7: nothing ever left the tables, so each evaluation in the editor, at every keystroke, kept its arrays for the
+   life of the worker) a new evaluation's store: empty. The worker begins each evaluation of the program with it; a host
+   (hazeljs) that holds a program's functions between calls does not, its handles kept. touches counted, so nothing
+   kept from before is reused as if the old store were still there */
+let reset = (): unit => {
+  Stdlib.Hashtbl.reset(arrays);
+  Stdlib.Hashtbl.reset(objects);
+  incr(touches);
+};
 let transaction = (f: unit => 'a): 'a => {
   let t = {
     undo: [],
@@ -199,6 +236,9 @@ let record_fields = (d: DHExp.t): option(list((string, DHExp.t))) =>
   };
 /* a record's fields under a new handle: obj, and a host's record, handed over */
 let adopt_obj = (fs: list((string, DHExp.t))): (int, DHExp.t) => {
+  /* (Cyrus's review of #2873, bug 2: an object made was no use of the store, so the incremental evaluator kept a
+     result holding its handle, and an edited program read the last run's object) */
+  incr(touches);
   let h = next^;
   next := h + 1;
   Stdlib.Hashtbl.replace(objects, h, Array.of_list(fs));
@@ -363,11 +403,12 @@ let rec run_step = (m: DHExp.t): option(DHExp.t) =>
   | Some(("%Get", c)) => read(c)
   /* an object's fields, read; an array made in a run with a scope */
   | Some(("%Fields", o)) =>
+    incr(touches);
     switch (obj_handle_of(o)) {
     | Some(h) =>
       Option.map(Stdlib.Hashtbl.find_opt(objects, h), ~f=record_of)
     | None => None
-    }
+    };
   | Some(("%New", n)) => new_of(F32, n)
   | Some(("%Set", t)) =>
     switch (parts(t)) {
