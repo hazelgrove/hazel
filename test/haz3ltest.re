@@ -127,6 +127,7 @@ let (suite, exit_with_test_status) =
     @ [Test_SettingsPanel.tests]
     @ [Test_CellEditorPersistence.tests]
     @ [Test_TheoremExercisePersistence.tests]
+    @ [Test_TheoremExercise.tests]
     @ Test_ShortcutAction.tests
     @ Test_Color.tests
     @ [Test_ExplainThis.tests]

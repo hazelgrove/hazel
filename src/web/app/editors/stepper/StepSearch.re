@@ -41,7 +41,8 @@ open Poly;
  * either way.
  *
  * The search goes `max_depth` steps deep, one more on a small goal, and
- * checks at most `max_checks` candidates. It runs in
+ * checks at most `max_checks` candidates. Writing out steps, it goes one
+ * step deep: the box writes no step the user didn't type. It runs in
  * slices (`run`), so a slow check never holds up typing for longer than
  * one candidate takes. */
 
@@ -184,7 +185,9 @@ let start =
     next: [],
     seen: [here],
     checks: 0,
-    depth: size(here) <= small_goal ? max_depth + 1 : max_depth,
+    depth:
+      goal.settings.evaluation.write_out_steps
+        ? 1 : size(here) <= small_goal ? max_depth + 1 : max_depth,
   };
 };
 
@@ -407,10 +410,16 @@ let candidates =
            Picker.Terms.axiom_step(~direction=Right, ~equality="refl"),
          )
        );
+  let rec has_variable = (e: Exp.t) =>
+    switch (Exp.term_of(e)) {
+    | Var(_) => true
+    | _ => List.exists(~f=has_variable, Occurrence.children(e))
+    };
   /* Ascriptions are left out of the test: stepping leaves them on what
    * it substitutes (`j:Int`), and they print as nothing. */
   let algebraic =
     arithmetic(part_compared)
+    && (has_variable(part) || !goal.settings.evaluation.write_out_steps)
     && arithmetic(wanted_part)
     && algebra(part_compared, wanted_part)
       ? Option.to_list(
@@ -418,7 +427,8 @@ let candidates =
         )
       : [];
   /* In an arithmetic equation the algebra check equates the sides of,
-   * `algebra` of the left side to the right, or of the right to the left.
+   * `algebra` of the left side to the right, or of the right to the left,
+   * a side with no variables only when not writing out steps, as above.
    * The equation is no nearer the typed part, but reflexivity closes it
    * next, as when `true` is typed. */
   let equated =
@@ -427,10 +437,12 @@ let candidates =
         when !same(l, r) && arithmetic(l) && arithmetic(r) && algebra(l, r) =>
       [(l, r), (r, l)]
       |> List.filter_map(~f=((side, other)) =>
-           Exp.find_by_id(Exp.rep_id(side), part)
-           |> Option.bind(~f=node =>
-                at(node, Picker.Terms.algebrite_step(~replacement=other))
-              )
+           has_variable(side) || !goal.settings.evaluation.write_out_steps
+             ? Exp.find_by_id(Exp.rep_id(side), part)
+               |> Option.bind(~f=node =>
+                    at(node, Picker.Terms.algebrite_step(~replacement=other))
+                  )
+             : None
          )
     | _ => []
     };
@@ -661,7 +673,8 @@ let names =
 };
 
 /* What the box lists under itself. Typing the start of a name lists the
- * names it completes to; a name in full, or any other text, lists the rules' uses. */
+ * names it completes to, unless steps are written out; a name in full, or
+ * any other text, lists the rules' uses. */
 [@deriving (show({with_path: false}), sexp, yojson)]
 type item =
   | Complete(string)
@@ -679,6 +692,7 @@ let items =
     : list(item) => {
   let completions =
     switch (typed_name) {
+    | Some(_) when goal.settings.evaluation.write_out_steps => []
     | Some(start) =>
       names(goal)
       |> List.map(~f=fst)
@@ -768,8 +782,8 @@ let generalized = (goal: Picker.Goal.t, steps: list(Proof.t)): list(Proof.t) => 
  * against the hole's goal, and steps written in the hole change the goal
  * they act on. The steps are written in place of the hole when every
  * step after it that checks still checks once they are taken. Otherwise
- * the search looks for steps back to the hole's goal: found, they are
- * written too; not found, the hole stays
+ * the search looks for steps back to the hole's goal, unless steps are
+ * written out: found, they are written too; not found, the hole stays
  * after the written steps, marking the gap still to bridge. */
 module Bridge = {
   /* The steps after `hole` in its chain in `proof`. */
@@ -872,6 +886,9 @@ module Bridge = {
         );
       switch (Picker.outgoing(goal, goal.written, written)) {
       | _ when still_checks => steps
+      /* The steps back are the user's to write. */
+      | Some(_) when goal.settings.evaluation.write_out_steps =>
+        steps @ [Proof.fresh(EmptyHole)]
       | Some(reached) =>
         let from =
           Picker.Goal.mk(
