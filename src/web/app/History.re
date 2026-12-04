@@ -129,6 +129,8 @@ module Update = {
           {
             ...current,
             model: model.current,
+            history_label:
+              Some(Option.value(~default="Change", current.history_label)),
           },
           ...model.undo_stack,
         ];
