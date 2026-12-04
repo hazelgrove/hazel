@@ -4278,8 +4278,8 @@ and utyp_to_info_map =
           ),
         )
       | (None, None, _) =>
-        switch (Typ.weak_head_normalize(ctx, pty), l.term) {
-        | ({term: Prod(tys), _}, Label(l)) =>
+        switch (Typ.path_prod(ctx, pty), l.term) {
+        | (Some(tys), Label(l)) =>
           projected(
             Typ.project_type(tys, l),
             Message.ProdProjectionMissingLabel(
@@ -4290,14 +4290,14 @@ and utyp_to_info_map =
               ),
             ),
           )
-        | (t1, _) =>
+        | (tys, _) =>
           ok(
             Message.TypeUnderdetermined(
               Message.ProdProjectionBadArgs({
                 product:
-                  switch (t1.term) {
-                  | Prod(_) => None
-                  | _ => Some(Typ.weak_head_normalize(ctx, ty))
+                  switch (tys) {
+                  | Some(_) => None
+                  | None => Some(Typ.weak_head_normalize(ctx, ty))
                   },
                 label:
                   switch (l.term) {
@@ -4346,31 +4346,39 @@ and utyp_to_info_map =
         /* A module variable used as the left of a type projection. */
         ok(Message.Type(Sig(Closed(items)) |> Typ.temp))
       | None =>
-        switch (Typ.weak_head_normalize(ctx, ty)) {
-        | {term: Prod(_), _} as ty_prod => ok(Message.Type(ty_prod))
-        | ty_n =>
+        /* A root names the newest binding of its name, type or value, as
+           Typ.path_head reads it: a value bound after a type alias of the
+           same name is the root even when the alias could be projected. */
+        let value_root =
           switch (ty.term) {
           | Var(name) =>
-            /* A value variable: a module root only if its type is a
-               signature, or unknown (it may be a module). */
             switch (Ctx.newest_tvar_or_var(ctx, name)) {
-            | Some(`Var({typ, _})) =>
-              switch (Typ.weak_head_normalize(ctx, typ).term) {
-              | Unknown(_) => ok(Message.Type(typ))
-              | _ =>
-                err(
-                  TypWantModule({
-                    name,
-                    typ,
-                  }),
-                )
-              }
+            | Some(`Var({typ, _})) => Some((name, typ))
             | Some(`TVar(_))
-            | None => err(TypWantProduct(ty_n))
+            | None => None
             }
-          | _ => err(TypWantProduct(ty_n))
+          | _ => None
+          };
+        switch (value_root) {
+        | Some((name, typ)) =>
+          /* A value variable: a module root only if its type is a
+             signature, or unknown (it may be a module). */
+          switch (Typ.weak_head_normalize(ctx, typ).term) {
+          | Unknown(_) => ok(Message.Type(typ))
+          | _ =>
+            err(
+              TypWantModule({
+                name,
+                typ,
+              }),
+            )
           }
-        }
+        | None =>
+          switch (Typ.weak_head_normalize(ctx, ty)) {
+          | {term: Prod(_), _} as ty_prod => ok(Message.Type(ty_prod))
+          | ty_n => err(TypWantProduct(ty_n))
+          }
+        };
       }
     | (_, Unknown(Hole(EmptyHole))) => ok(Message.Type(ty))
     | (_, Unknown(Hole(MultiHole(_tms)))) => err(TypParseFailure)
@@ -4520,8 +4528,8 @@ and utyp_to_info_map =
           )
         };
       | None =>
-        switch (Typ.weak_head_normalize(ctx, t.ty).term) {
-        | Prod(ts) =>
+        switch (Typ.path_prod(ctx, t.ty)) {
+        | Some(ts) =>
           LabelProjectionExpected(
             Some(
               List.filter_map(
@@ -4530,7 +4538,7 @@ and utyp_to_info_map =
               ),
             ),
           )
-        | _ => LabelProjectionExpected(None)
+        | None => LabelProjectionExpected(None)
         }
       };
     let (label, m) = go(~expects=label_expects, label, m);

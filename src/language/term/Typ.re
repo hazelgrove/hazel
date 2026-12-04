@@ -1119,6 +1119,16 @@ let path_sig = (ctx: Ctx.t, t: t): option(ClosedSig.t(Sig.t)) =>
   | exception Out_of_fuel => None
   };
 
+/* The labeled tuple type the left of a projection denotes, if any, with
+   its root read as path_head reads it: `P.x` projects a tuple alias `P`
+   only while no value named `P` was bound after it. */
+let path_prod = (ctx: Ctx.t, t: t): option(list(t)) =>
+  switch (path_head(~rec_counter=0, ctx, t)) {
+  | Some({term: Prod(tys), _}) => Some(tys)
+  | _ => None
+  | exception Out_of_fuel => None
+  };
+
 let as_sig = (ctx: Ctx.t, ty: t): option(ClosedSig.t(Sig.t)) =>
   switch (term_of(head_type(ctx, ty))) {
   | Sig(s) => Some(Sig.closed(s))
