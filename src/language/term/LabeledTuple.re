@@ -15,17 +15,6 @@ let has_same_labels: (option((label, 'a)), option((label, 'b))) => bool =
     };
   };
 
-// This function should only be used for type checking labels
-let match_labels: (label, label) => bool =
-  (label1, label2) => {
-    switch (label1, label2) {
-    // Empty label is a placeholder for checking any label
-    | ("", _)
-    | (_, "") => true
-    | (_, _) => String.equal(label1, label2)
-    };
-  };
-
 // returns a pair containing a list of option(label) and a list of 'a
 // if 'a is a tuplabel, extracts the label but keeps the tuplabel together
 let separate_and_keep_labels:
