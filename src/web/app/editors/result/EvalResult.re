@@ -849,9 +849,28 @@ module View = {
 
     // Just showing test results (school mode)
     | `TestResults =>
-      let test_results = Model.test_results(model);
+      let (summary, test_results): (Node.t, option(TestResults.t)) =
+        switch (Calc.get_value(model.result)) {
+        | ResultFail(err) => (
+            div(
+              ~attrs=[Attr.class_("test-summary")],
+              [text("Tests did not finish. " ++ error_msg(err))],
+            ),
+            None,
+          )
+        | ResultPending(_)
+        | ResultOk(_) =>
+          let test_results = Model.test_results(model);
+          (
+            TestView.test_summary(
+              ~inject_jump=tile => signal(JumpTo(tile)),
+              ~test_results,
+            ),
+            test_results,
+          );
+        };
       let test_overlay = (editor: Haz3lcore.Editor.t) =>
-        switch (Model.test_results(model)) {
+        switch (test_results) {
         | Some(result) => [
             test_result_layer(
               ~font_metrics=globals.font_metrics,
@@ -861,16 +880,6 @@ module View = {
           ]
         | None => []
         };
-      (
-        [
-          CellCommon.report_footer_view([
-            TestView.test_summary(
-              ~inject_jump=tile => signal(JumpTo(tile)),
-              ~test_results,
-            ),
-          ]),
-        ],
-        test_overlay,
-      );
+      ([CellCommon.report_footer_view([summary])], test_overlay);
     };
 };
