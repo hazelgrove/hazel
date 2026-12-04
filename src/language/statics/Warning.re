@@ -24,7 +24,7 @@ let loops_at = (binder: TPat.t, ty): option(string) =>
   switch (TPat.tyvar_of_utpat(binder), Typ.non_contractive(ty)) {
   | (Some(name), Some(loop))
       when Id.equal(TPat.rep_id(loop), TPat.rep_id(binder)) =>
-    Some(name)
+    Some(TyVar.written(name))
   | (Some(_) | None, Some(_) | None) => None
   };
 

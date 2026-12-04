@@ -164,7 +164,7 @@ let view_type =
       |> Option.bind(~f=Int.of_string_opt)
       |> Option.bind(~f=List.nth(binders))
     ) {
-    | Some((_, id)) => globals.inject_global(JumpToTile(id))
+    | Some((_, id)) => globals.inject_global(JumpToTileInActiveEditor(id))
     | None => Effect.Ignore
     };
   /* A name with a tag (see Typ.split_tag) does not parse as a type, so the
@@ -394,7 +394,7 @@ let common_warn_view =
     ]
   | TPat(NonContractive(name)) => [
       text("Warning: Type"),
-      view_type(~globals, ~ctx, Var(name) |> Typ.fresh),
+      view_type(~globals, ~ctx, Var(TyVar.of_written(name)) |> Typ.fresh),
       text("is defined as itself."),
     ]
   | Typ(NonContractive(name)) => [
@@ -645,7 +645,7 @@ let typ_ok_view = (~globals, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
       text("is an abstract type: its definition is hidden by the signature"),
     ]
   | Variant(name, sum_ty) => [
-      view_type(Var(name) |> Typ.fresh),
+      view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
       text("is a sum type constuctor of type"),
       view_type(sum_ty),
     ]
@@ -667,7 +667,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
       ),
     )
   | TypFreeTypeVariable(name) => [
-      view_type(Var(name) |> Typ.fresh),
+      view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
       text("not found"),
     ]
   | BadToken(token) => [code(token), text("not a type or type operator")]
@@ -698,7 +698,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
       label_view(name),
     ]
   | TypDuplicateConstructor(name) => [
-      view_type(Var(name) |> Typ.fresh),
+      view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
       text("already used in this sum"),
     ]
   | TypParseFailure => [text("Parse failure")]
@@ -1266,6 +1266,7 @@ let mod_view =
       ~globals,
       ~ctx: Ctx.t,
       cls: Cls.t,
+      ~user_term: Mod.t,
       ~marks: list(Mark.t),
       ~ty: option(Typ.t),
     )
@@ -1275,13 +1276,24 @@ let mod_view =
     div_err(inexhaustive_view(~globals, Cls.show(cls), example))
   | Some(_) => div_err([text("Type error")])
   | None =>
-    let cls_text = text(Cls.show(cls));
-    switch (cls, ty) {
-    | (_, None) => div_ok([cls_text])
-    | (Mod(ModType), Some(ty)) =>
-      div_ok([cls_text, text("="), view_type(~globals, ~ctx, ty)])
+    /* The member the item declares, `x : Int` or `T = Bool`; an item
+       binding a pattern that is not a name shows its class instead (the
+       term view already names the class). */
+    let subject =
+      switch (user_term.term) {
+      | ModType({term: Var(name), _}, _) => code(TyVar.written(name))
+      | _ =>
+        switch (Option.bind(Mod.binder(user_term), ~f=Pat.is_var)) {
+        | Some(name) => code(name)
+        | None => text(Cls.show(cls))
+        }
+      };
+    switch (user_term.term, ty) {
+    | (_, None) => div_ok([subject])
+    | (ModType(_), Some(ty)) =>
+      div_ok([subject, text("="), view_type(~globals, ~ctx, ty)])
     | (_, Some(ty)) =>
-      div_ok([cls_text, text(":"), view_type(~globals, ~ctx, ty)])
+      div_ok([subject, text(":"), view_type(~globals, ~ctx, ty)])
     };
   };
 
@@ -1323,17 +1335,17 @@ let tpat_view =
       | TPatShadowsType(name, BaseTyp) =>
         div_err([
           text("Can't shadow base type"),
-          view_type(Var(name) |> Typ.fresh),
+          view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
         ])
       | TPatShadowsType(name, TyAlias) =>
         div_err([
           text("Can't shadow existing alias"),
-          view_type(Var(name) |> Typ.fresh),
+          view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
         ])
       | TPatShadowsType(name, TyVar) =>
         div_err([
           text("Can't shadow existing type variable"),
-          view_type(Var(name) |> Typ.fresh),
+          view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
         ])
       | _ => div_err([text("Type pattern error")])
       }
@@ -1369,8 +1381,8 @@ let view_of_info = (~globals, ci): list(Node.t) => {
   let wrapper = status_view => [term_view(~globals, ci), status_view];
   switch (ci) {
   | Secondary(_) => wrapper(div([]))
-  | InfoMod({cls, marks, ty, ctx, _}) =>
-    wrapper(mod_view(~globals, ~ctx, cls, ~marks, ~ty))
+  | InfoMod({cls, user_term, marks, ty, ctx, _}) =>
+    wrapper(mod_view(~globals, ~ctx, cls, ~user_term, ~marks, ~ty))
   | InfoSig({cls, marks, _}) => wrapper(sig_view(cls, ~marks))
   | InfoMPat({cls, _}) => wrapper(div_ok([text(cls |> Cls.show)]))
   | InfoExp({cls, message, _} as ie) =>
