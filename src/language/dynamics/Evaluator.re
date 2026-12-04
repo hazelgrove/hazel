@@ -92,6 +92,123 @@ let continues_delegation =
     delegations,
   );
 
+/* Checking theorems' proofs. Their `step` steps reduce with the stepper
+ * (`EvaluatorStep`), not with this module's trampoline. */
+module Proofs = {
+  /* The steps a `step` proof step passes through silently. One proof
+   * step is one meaningful reduction, so besides the stepper's auto-hidden
+   * steps it also passes through `VarLookup`s. */
+  let advance_hidden = (~max_steps=?, ~env, e) => {
+    let hidden_step = e =>
+      switch (EvaluatorStep.get_status(~settings=CoreSettings.on, e, env)) {
+      | AutoStep(s) => Some(s)
+      | AvailableSteps([s, ..._])
+          when Poly.equal(EvaluatorStep.get_step_kind(s), VarLookup) =>
+        Some(s)
+      | AvailableSteps(_) => None
+      };
+    let rec advance = (~taken, e) =>
+      switch (hidden_step(e), max_steps) {
+      | (None, _) => Some(([], e))
+      | (Some(_), Some(max)) when taken >= max => None
+      | (Some(s), _) =>
+        switch (EvaluatorStep.take_step(s)) {
+        | Some(next) =>
+          let justification =
+            s |> EvaluatorStep.get_step_kind |> stepper_justification;
+          advance(~taken=taken + 1, next)
+          |> Option.map(~f=((rest, outgoing)) =>
+               ([(e, justification, next), ...rest], outgoing)
+             );
+        | None => Some(([], e))
+        }
+      };
+    advance(~taken=0, e);
+  };
+
+  /* One `step` proof step: the silent steps, the visible step, and the
+   * silent steps after it. */
+  let step: ProofCheck.step_fn =
+    (~env, ~at, e) => {
+      /* Unbounded, so never None. */
+      let advance_hidden = e =>
+        advance_hidden(~env, e) |> Option.value(~default=([], e));
+      let (leading_auto_steps, e) = advance_hidden(e);
+      let visible_step =
+        switch (EvaluatorStep.get_status(~settings=CoreSettings.on, e, env)) {
+        | AvailableSteps(steps) =>
+          switch (at) {
+          | Anywhere => Util.ListUtil.hd_opt(steps)
+          | Root => List.find(~f=EvaluatorStep.is_at_root, steps)
+          }
+        | AutoStep(_) => None
+        };
+      switch (visible_step) {
+      | Some(s) =>
+        switch (EvaluatorStep.take_step(s)) {
+        | Some(next) =>
+          let (trailing_auto_steps, outgoing) = advance_hidden(next);
+          Some(
+            ProofCheck.{
+              auto_incoming:
+                List.map(
+                  ~f=
+                    ((_, justification, output)) => (justification, output),
+                  leading_auto_steps,
+                ),
+              auto_outgoing:
+                List.map(
+                  ~f=((input, justification, _)) => (input, justification),
+                  trailing_auto_steps,
+                ),
+              outgoing,
+            },
+          );
+        | None => None
+        }
+      | None => None
+      };
+    };
+
+  let check_proof =
+      (~statics: ProofStatics.t, ~ctx: SemanticCtx.t, ~goal: Exp.t, proof)
+      : ProofMap.t =>
+    ProofCheck.check(~step, ~statics, ~ctx, Some(goal), proof) |> snd;
+
+  /* A theorem's proof checked in `scope`: the statement's outer `forall`s
+   * are introduced first, so their variables enter the proof's context,
+   * and the proof is checked against the rest, including any `==>`
+   * antecedents (which the proof introduces with `assume`). */
+  let check_theorem =
+      (~statics: ProofStatics.t, ~scope: SemanticCtx.t, ~statement, proof)
+      : ProofMap.t => {
+    let (ctx, goal) = ProofCheck.peel_stmt_binders(scope, statement);
+    check_proof(~statics, ~ctx, ~goal, proof);
+  };
+
+  /* The proofs of the theorems evaluation reached. */
+  let check_theorems =
+      (~statics: ProofStatics.t, ~elaborated: Exp.t, theorems): ProofMap.t =>
+    List.fold_left(
+      ~f=
+        (proof_map, (id, _, env, _)) =>
+          switch (Exp.find_by_id(id, elaborated)) {
+          | Some({term: Theorem(_, statement, proof, _), _}) =>
+            let namespace =
+              statics.namespace(id)
+              |> Option.value(~default=ProofStatics.empty_namespace);
+            let scope = TheoremNamespace.scope(~env, namespace);
+            ProofMap.union(
+              proof_map,
+              check_theorem(~statics, ~scope, ~statement, proof),
+            );
+          | _ => proof_map
+          },
+      ~init=ProofMap.empty,
+      List.rev(theorems),
+    );
+};
+
 let rec evaluate =
         // Constants
         (
@@ -508,6 +625,36 @@ let completed = (state: EvaluatorState.t): EvaluatorState.t => {
   },
 };
 
+/* The statics to check proofs with: the full map when given, or else what
+ * `eval_info` carries. None when neither has any, and proofs aren't
+ * checked. */
+let proof_statics =
+    (~statics: Statics.Map.t, eval_info: EvalInfo.t): option(ProofStatics.t) =>
+  Id.Map.is_empty(statics)
+    ? EvalInfo.proof_statics(eval_info)
+    : Some(ProofStatics.of_info_map(statics));
+
+/* `completed`, with the proofs of the theorems evaluation reached checked,
+ * in the order it reached them. */
+let completed_with_proofs =
+    (
+      ~proofs: option(ProofStatics.t),
+      elaborated: DHExp.t,
+      state: EvaluatorState.t,
+    )
+    : EvaluatorState.t =>
+  switch (proofs) {
+  | None => completed(state)
+  | Some(statics) =>
+    let proof_map =
+      Proofs.check_theorems(
+        ~statics,
+        ~elaborated,
+        EvaluatorState.get_theorems(state),
+      );
+    completed(EvaluatorState.merge_proof_map(state, proof_map));
+  };
+
 let finish = (~env, e: DHExp.t): Exp.t =>
   e |> Substitution.in_exp(env) |> Exp.replace_all_ids;
 
@@ -582,6 +729,7 @@ let evaluate_and_limit =
       ~step_limit: int,
       ~prev: EvaluatorState.incr_eval=IncrEval.empty,
       ~eval_info: EvalInfo.t=EvalInfo.empty,
+      ~statics: Statics.Map.t=Id.Map.empty,
       ~env,
       ~reuse_map: option(IncrEval.reuse_map)=?,
       ~outbox: option(ref(IncrEval.outbox(EvaluatorState.t)))=?,
@@ -597,13 +745,22 @@ let evaluate_and_limit =
     )
   ) {
   | SliceDone(x, _) =>
-    LimitedCompleted((finish(~env, x), completed(state^)))
+    LimitedCompleted((
+      finish(~env, x),
+      completed_with_proofs(
+        ~proofs=proof_statics(~statics, eval_info),
+        d,
+        state^,
+      ),
+    ))
   | SliceYielded(_) => StepLimitExceeded
   };
 };
 
 type yielding_evaluation = {
   env: Environment.t(Exp.t),
+  eval_info: EvalInfo.t,
+  elaborated: DHExp.t,
   state: ref(EvaluatorState.t),
   outbox: ref(IncrEval.outbox(EvaluatorState.t)),
   continuation: Trampoline.Yielding.continuation(DHExp.t),
@@ -636,6 +793,8 @@ let start_yielding_evaluation =
     );
   {
     env,
+    eval_info,
+    elaborated: d,
     state,
     outbox,
     continuation: Trampoline.Yielding.start(result),
@@ -657,7 +816,11 @@ let run_yielding_slice =
   | SliceDone(x, _) =>
     EvaluationCompleted((
       finish(~env=evaluation.env, x),
-      completed(evaluation.state^),
+      completed_with_proofs(
+        ~proofs=proof_statics(~statics=Id.Map.empty, evaluation.eval_info),
+        evaluation.elaborated,
+        evaluation.state^,
+      ),
     ))
   | SliceYielded(continuation) =>
     EvaluationYielded({
@@ -735,6 +898,7 @@ let evaluate =
     (
       ~prev: EvaluatorState.incr_eval=IncrEval.empty,
       ~eval_info: EvalInfo.t=EvalInfo.empty,
+      ~statics: Statics.Map.t=Id.Map.empty,
       ~env,
       d: DHExp.t,
     )
@@ -751,5 +915,12 @@ let evaluate =
   /* Must be sequenced before reading `state`: running the trampoline is what
      populates it, and tuple components are evaluated right-to-left. */
   let value = finish(~env, Trampoline.run(result));
-  (value, completed(state^));
+  (
+    value,
+    completed_with_proofs(
+      ~proofs=proof_statics(~statics, eval_info),
+      d,
+      state^,
+    ),
+  );
 };

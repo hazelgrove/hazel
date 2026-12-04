@@ -55,7 +55,21 @@ let ctx_toggle = (~globals: Globals.t): Node.t =>
     //[text("Γ")],
   );
 
-let term_view = (~globals: Globals.t, ~force_error=false, ci) => {
+/* A proof step with checker marks is styled like a term with a type
+ * error. */
+let has_proof_error = (ci: Info.t, proof_map: ProofMap.t): bool =>
+  switch (ci) {
+  | InfoProof(info) => ProofMap.marks_of(info.id, proof_map) != []
+  | _ => false
+  };
+
+let term_view =
+    (
+      ~globals: Globals.t,
+      ~force_error=false,
+      ~proof_map: ProofMap.t=ProofMap.empty,
+      ci,
+    ) => {
   /* Drv(_) sorts have verbose type-level names like "DrvJdmt"/"DrvProp"
      via Sort.to_string (needed for pretty-printing `DrvQuoteTy`). For the
      inspector header we prefer the terse form ("Jdmt", "Prop", ...),
@@ -70,20 +84,21 @@ let term_view = (~globals: Globals.t, ~force_error=false, ci) => {
         }
       );
   let sort_class = Info.is_label(ci) ? "Label" : ci |> Info.class_of;
+  let is_err = Info.is_error(ci) || has_proof_error(ci, proof_map);
   div(
     ~attrs=[
       clss(
         ["ci-header", sort_class]
         @ (
-          force_error || Info.is_error(ci)
+          force_error || is_err
             ? [errc]
             : Info.is_warning(ci) && globals.settings.core.display_warnings
                 ? [warnc] : [okc]
         ),
       ),
     ],
-    [
-      ctx_toggle(~globals),
+    [ctx_toggle(~globals)]
+    @ [
       div(~attrs=[clss(["term-tag"])], [text(sort_text)]),
       div(~attrs=[clss(["divider"])], [text("/")]),
       cls_view(ci),
@@ -100,30 +115,20 @@ let elements_noun: Cls.t => string =
   | Exp(BinOp(Poly(_))) => "Operands"
   | _ => "Sub-expressions";
 
-let code_view_settings: Haz3lcore.ExpToSegment.Settings.t = {
-  secondary: AutoFormat,
-  parenthesization: Defensive,
-  label_format: QuoteWhenNecessary,
-  inline: true,
-  fold_case_clauses: false,
-  fold_fn_bodies: `NoFold,
-  hide_fixpoints: false,
-  show_ascriptions: true,
-  show_filters: false,
-  show_unknown_as_hole: true,
-  use_literal_lexemes: false,
-  hole_tiles: false,
-  project_tables: false,
-};
-
 let view_any = (~globals, any: Any.t) =>
   any
-  |> CodeViewable.view_any(~globals, ~settings=code_view_settings)
+  |> CodeViewable.view_any(
+       ~globals,
+       ~settings=ProofMarkView.code_view_settings(globals.settings.core),
+     )
   |> code_box_container;
 
 let view_type = (~globals, typ: Typ.t) =>
   typ
-  |> CodeViewable.view_typ(~globals, ~settings=code_view_settings)
+  |> CodeViewable.view_typ(
+       ~globals,
+       ~settings=ProofMarkView.code_view_settings(globals.settings.core),
+     )
   |> code_box_container;
 
 let core_mark_err_view =
@@ -185,6 +190,7 @@ let core_mark_err_view =
     | BadLabel(label) => [text("Malformed Label: "), view_any(label)]
     | FreeConstructor(name) => [code(name), text("not found")]
 
+    | CompareFun(ty) => [text("values cannot be compared:"), view_type(ty)]
     | InvalidLabel(name, expected_labels) =>
       switch (expected_labels) {
       | [] => [
@@ -233,7 +239,6 @@ let core_mark_err_view =
         text("Duplicate Label:"),
         label_view(name),
       ]
-    | CompareFun(ty) => [text("values cannot be compared:"), view_type(ty)]
     | ExpectationMismatch({ana, syn}) => expectation_view(~ana, ~syn)
     | NoMeet(PolyEq, tys)
     | NoMeet(_, tys) when ana.term == Unknown(SynSwitch) => [
@@ -281,6 +286,13 @@ let core_mark_err_view =
     | TypParseFailure
     | TPatShadowsType(_)
     | TPatNotAVar(_) => [text("Type error")]
+    | FreeHypothesis(name) => [
+        code(name),
+        text(" is not a hypothesis in scope"),
+      ]
+    | AxiomSlotNotHypothesis(_) => [
+        text("Axiom slot must be a hypothesis name"),
+      ]
     }
   )
   @ (
@@ -795,6 +807,10 @@ let exp_mark_err_view =
   | ExpectationMismatch(_)
   | NoMeet(_)
   | CompareFun(_) => common_from_core()
+  | FreeHypothesis(name) =>
+    div_err([code(name), text(" is not a hypothesis in scope")])
+  | AxiomSlotNotHypothesis(_) =>
+    div_err([text("Axiom slot must be a hypothesis name")])
   };
 };
 
@@ -1084,14 +1100,45 @@ let tpat_view =
   };
 };
 
-let view_of_info = (~globals, ci): list(Node.t) => {
-  let wrapper = status_view => [term_view(~globals, ci), status_view];
+/* A proof step's goal coming in and going out, where an expression shows
+ * its type, under the highest-priority mark the checker recorded there. */
+let proof_view = (~globals, ~proof_map: ProofMap.t, info: Info.proof) => {
+  let view_exp_box = ProofMarkView.view_exp(~globals);
+  let opt_exp = (label: string, e: option(Exp.t)): list(Node.t) =>
+    switch (e) {
+    | Some(e) => [text(label), view_exp_box(e)]
+    | None => [text(label), text("—")]
+    };
+  switch (ProofMap.lookup(info.id, proof_map)) {
+  | Some({
+      incoming,
+      auto_incoming: _,
+      auto_outgoing: _,
+      outgoing,
+      marks,
+      obligations: _,
+      ctx: _,
+    }) =>
+    let body = opt_exp("in:", incoming) @ opt_exp("out:", outgoing);
+    switch (ProofMark.highest(marks)) {
+    | Some(m) => div_err(ProofMarkView.message(~globals, m) @ body)
+    | None => div_ok(body)
+    };
+  | None => div_ok([text(info.cls |> Cls.show)])
+  };
+};
+
+let view_of_info = (~globals, ~proof_map: ProofMap.t, ci): list(Node.t) => {
+  let wrapper = status_view => [
+    term_view(~globals, ~proof_map, ci),
+    status_view,
+  ];
   switch (ci) {
   | Secondary(_) => wrapper(div([]))
   | InfoMod({cls, _}) => wrapper(div_ok([text(cls |> Cls.show)]))
   | InfoSig({cls, _}) => wrapper(div_ok([text(cls |> Cls.show)]))
   | InfoMPat({cls, _}) => wrapper(div_ok([text(cls |> Cls.show)]))
-  | InfoProof({cls, _}) => wrapper(div_ok([text(cls |> Cls.show)]))
+  | InfoProof(info) => wrapper(proof_view(~globals, ~proof_map, info))
   | InfoExp({cls, message, _} as ie) =>
     wrapper(exp_view(~globals, cls, message, ie))
   | InfoPat({cls, message, _} as ip) =>
@@ -1104,19 +1151,21 @@ let view_of_info = (~globals, ci): list(Node.t) => {
   };
 };
 
-let inspector_view = (~globals: Globals.t, ci): Node.t =>
+let inspector_view = (~globals: Globals.t, ~proof_map, ci): Node.t => {
+  let is_err = Info.is_error(ci) || has_proof_error(ci, proof_map);
   div(
     ~attrs=[
       Attr.id("cursor-inspector"),
       clss([
-        Info.is_error(ci)
+        is_err
           ? errc
           : Info.is_warning(ci) && globals.settings.core.display_warnings
               ? warnc : okc,
       ]),
     ],
-    view_of_info(~globals, ci),
+    view_of_info(~globals, ~proof_map, ci),
   );
+};
 
 let projector_error_inspector =
     (
@@ -1169,7 +1218,8 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
     switch (projector_err) {
     | Some((_, err)) when !Info.is_error(ci) =>
       bar_view([projector_error_inspector(~globals, ci, err)])
-    | _ => bar_view([inspector_view(~globals, ci)])
+    | _ =>
+      bar_view([inspector_view(~globals, ~proof_map=cursor.proof_map, ci)])
     }
   };
 };

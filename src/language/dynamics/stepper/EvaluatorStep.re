@@ -428,7 +428,24 @@ let get_status = (~settings: CoreSettings.t, exp, env) => {
   };
 };
 
+let all_steps = (~settings: CoreSettings.t, exp, env) =>
+  decompose(exp, env)
+  |> List.map(~f=x =>
+       snd(should_hide_eval_obj(~settings=settings.evaluation, x))
+     );
+
 let get_step_id = (step: step): Id.t => step.d_loc |> DHExp.rep_id;
+
+let is_at_root = (step: step): bool => {
+  let rec at_root = (ctx: EvalCtx.t) =>
+    switch (ctx) {
+    | Mark => true
+    | Term({term: Parens(ctx) | Asc(ctx, _) | Closure(_, ctx), _}) =>
+      at_root(ctx)
+    | Term(_) => false
+    };
+  at_root(step.ctx);
+};
 
 let get_step_kind = (step: step): step_kind => step.knd;
 

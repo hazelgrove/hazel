@@ -1,10 +1,12 @@
 open Language;
 open Test_Evaluator_Prelude;
 
-/* `==` has to tell apart any two floats a program can: `0.0` and `-0.0`
- * differ (`1.0 /. x` tells them apart). Comparing terms, matching float
- * patterns and checking their coverage have to agree with it. In an
- * expression `-0.0` is a negation; in a pattern it is a literal. */
+/* `==` is the equality the checker rewrites with, so it has to tell apart
+ * any two floats a program can: `0.0` and `-0.0` differ (`1.0 /. x`
+ * tells them apart). Comparing terms, matching float patterns and
+ * checking their coverage have to agree with it. In an expression
+ * `-0.0` is a negation, so a `-0.0` literal only reaches a goal through a
+ * `step`; in a pattern it is a literal. */
 
 /* `case x | 0.0 => 1 | _ => 2 end` at `x = -0.0`. */
 let zero_pattern_at_negative_zero = "case 0.0 *. -1.0 | 0.0 => 1 | _ => 2 end";

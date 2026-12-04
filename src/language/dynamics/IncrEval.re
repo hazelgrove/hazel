@@ -325,6 +325,56 @@ let update_maps_after_binding =
   with_pat_provenance(~source_id, ~flag, pat, reuse_map);
 };
 
+/* Every id in `e`, in a fixed order. */
+let ids_of = (e: Exp.t): list(Id.t) => {
+  let acc = ref([]);
+  let f = (continue, t: IdTagged.t(_)) => {
+    acc := [IdTagged.rep_id(t), ...acc^];
+    continue(t);
+  };
+  let _: Exp.t =
+    Exp.map_term(
+      ~f_exp=f,
+      ~f_pat=f,
+      ~f_typ=f,
+      ~f_tpat=f,
+      ~f_rul=f,
+      ~f_proof=f,
+      e,
+    );
+  acc^;
+};
+
+/* A theorem without its body, which holds every later theorem: what its
+ * proof's check depends on, and is keyed by. */
+let theorem_header = (theorem: Exp.t): Exp.t =>
+  switch (theorem.term) {
+  | Theorem(p, goal, proof, _) => {
+      ...theorem,
+      term: Theorem(p, goal, proof, Exp.temp(EmptyHole)),
+    }
+  | _ => theorem
+  };
+
+/* The ids of each theorem in `e`, its body left to the theorems in it, in
+ * a fixed order. */
+let theorem_ids = (e: Exp.t): list(list(Id.t)) => {
+  let acc = ref([]);
+  let _: Exp.t =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e: Exp.t) => {
+          switch (e.term) {
+          | Theorem(_) => acc := [ids_of(theorem_header(e)), ...acc^]
+          | _ => ()
+          };
+          continue(e);
+        },
+      e,
+    );
+  acc^;
+};
+
 let reuse_check =
     (
       ~call_stack: CallStack.t,
@@ -359,6 +409,22 @@ let reuse_check =
          Exp.lexeme_trace(info.elab_term),
        );
   let* () = OptUtil.some_if(elab_same, ());
+
+  /* fast_equal ignores ids too, and a reused node replays the theorems it
+     reached by the ids they had, which their proofs are checked and shown
+     by. An edit can re-create a theorem under a node that keeps its id (a
+     paste, an agent's rewrite), so the node's theorems must be the same
+     nodes. A program without theorems has none to compare. */
+  let* () =
+    OptUtil.some_if(
+      Option.is_none(eval_info.proofs)
+      || List.equal(
+           List.equal(Id.equal),
+           theorem_ids(entry.prev_elab),
+           theorem_ids(info.elab_term),
+         ),
+      (),
+    );
 
   let* () =
     OptUtil.some_if(

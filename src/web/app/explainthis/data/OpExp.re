@@ -830,7 +830,7 @@ let bool_implies_exp = (~left_id: Id.t, ~right_id: Id.t): form => {
     binop_explanation(
       ~left_id,
       ~right_id,
-      "Material implication. If the [*left operand*](%s) evaluates to `false`, the whole expression evaluates to `true` without evaluating the [*right operand*](%s). Otherwise, evaluates to the right operand.",
+      "Material implication. If the [*left operand*](%s) evaluates to `false`, the whole expression evaluates to `true` without evaluating the [*right operand*](%s). Otherwise, evaluates to the right operand. In a proof the connectives are read symmetrically (Kleene), so their laws — `impl_def` (`a ==> b` is `!a || b`), commutativity, associativity, De Morgan, `impl_true` — are built-in axioms you can cite.",
     ),
   examples: [bool_implies1_ex, bool_implies2_ex],
 };

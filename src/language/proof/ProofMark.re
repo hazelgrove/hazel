@@ -1,0 +1,78 @@
+open Util;
+
+/* The ways a proof step can go wrong during checking (ProofCheck), as
+   opposed to the statics' `Mark.t`. Stored in `ProofMap.entry.marks` and
+   rendered like statics errors. */
+
+/* Declaration order is the priority order (for the cursor inspector and
+   error selection): earlier constructors have higher priority, as in
+   `Mark.re`. */
+[@deriving (show({with_path: false}), sexp, yojson, variants)]
+type t =
+  /* Propagation break: this step can't act because the incoming goal is
+   * missing (an earlier step failed, or we're inside an unprovable
+   * forall). */
+  | MissingIncoming
+  /* The proof term itself is malformed syntax (Invalid/MultiHole) —
+   * distinct from an EmptyHole, which is an intentionally-incomplete
+   * proof and carries no mark. */
+  | MalformedProofTerm
+  /* Axiom: equality argument isn't a resolvable name. */
+  | MalformedEqualityName
+  /* Axiom: the named equality rule is not in scope. */
+  | UnknownEquality(string)
+  /* Axiom: the cited theorem mentions variables the
+   * program has rebound since it was stated (`rebound`), so it is about
+   * their earlier bindings. */
+  | CitesCaptured({
+      theorem: string,
+      rebound: list(string),
+    })
+  /* Axiom: the rule exists but doesn't unify with the target in the
+   * chosen direction. */
+  | RuleDoesNotApply({
+      equality: string,
+      direction: Direction.t,
+    })
+  /* Axiom: a rule matched, but the match and any `with` clause left some
+   * of its binders unassigned, so the rewrite would bring them into the
+   * goal free. */
+  | UnderdeterminedInstantiation({equality: string})
+  /* Axiom: a `with <var> = <exp>` clause named something that is not a
+   * binder of the cited rule. The goal passes through, as with the other
+   * citation marks.
+   * `var` is the offending name, or "?" for a non-variable slot. */
+  | UnknownInstantiationVar({
+      equality: string,
+      var: string,
+    })
+  /* Focus: the goal has no match of `selector` at `index`, counting
+   * matches from 0, left to right. */
+  | PatternNotFound({
+      selector: Exp.t,
+      index: int,
+    })
+  /* Eval: the root of the goal isn't a redex, even after the steps the
+   * stepper hides (variable lookups and the like). */
+  | NothingToStep
+  /* Forall: incoming goal isn't a `forall`/`fun`-binder. */
+  | ExpectedForallGoal
+  /* Forall: the name the binder gives the variable is also free in the
+   * goal it would be put around, so it would capture that use. */
+  | BinderCaptures({var: string});
+
+let compare = (a: t, b: t): int =>
+  Int.compare(Variants.to_rank(a), Variants.to_rank(b));
+
+let highest = (marks: list(t)): option(t) =>
+  switch (marks) {
+  | [] => None
+  | [h, ...tl] =>
+    Some(
+      List.fold_left(
+        ~f=(best, cur) => compare(cur, best) < 0 ? cur : best,
+        ~init=h,
+        tl,
+      ),
+    )
+  };

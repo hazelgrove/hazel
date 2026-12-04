@@ -30,6 +30,7 @@ module Model = {
     streaming_state: Calc.saved(option(EvaluatorState.t)),
     pending_eval_ids: list(Id.t),
     display,
+    theorems: Theorems.Model.t,
     /* Bumped whenever an input of evaluation (elab, settings, targets)
      * changes. Worker replies carry the generation of their request, and
      * replies to an older request are refused. */
@@ -48,6 +49,7 @@ module Model = {
     streaming_state: Calc.Pending,
     pending_eval_ids: [],
     display: Evaluation(Calc.Pending),
+    theorems: Theorems.Model.init,
     request_gen: 0,
   };
 
@@ -79,6 +81,12 @@ module Model = {
 
   let pending_eval_ids = (model: t): list(Id.t) =>
     eval_is_pending(model) ? model.pending_eval_ids : [];
+
+  /* Proof-check results for this cell, from its last completed evaluation
+   * (empty until then, or if the cell contains no theorems). Consumed by
+   * the cursor inspector to show incoming/outgoing expressions on proof
+   * sub-terms. */
+  let proof_map = (model: t): ProofMap.t => model.theorems.proof_map;
 
   let request_gen = (model: t): int => model.request_gen;
 
@@ -197,6 +205,7 @@ module Update = {
           streaming_state,
           pending_eval_ids,
           display,
+          theorems,
           request_gen,
         }: Model.t,
       ) => {
@@ -204,8 +213,25 @@ module Update = {
     let settings =
       cached_settings
       |> Calc.set(settings, ~eq=CoreSettings.eq_ignoring_stepper_modals);
+    /* A program that reads the same is the same, but for its theorems:
+     * what evaluation found for them (their checks, and the theorems
+     * themselves) is kept by their ids, which an edit can change and
+     * leave the text as it was (the same text pasted over a theorem, an
+     * agent's rewrite). Those theorems are new, and are evaluated again. */
     let elab =
-      Calc.set(~eq=Exp.fast_equal_with_lexemes, statics.elaborated, elab);
+      Calc.set(
+        ~eq=
+          (a, b) =>
+            phys_equal(a, b)
+            || Exp.fast_equal_with_lexemes(a, b)
+            && List.equal(
+                 List.equal(Id.equal),
+                 IncrEval.theorem_ids(a),
+                 IncrEval.theorem_ids(b),
+               ),
+        statics.elaborated,
+        elab,
+      );
     let targets =
       Calc.set(
         ~eq=Id.Map.equal(Sample.equal_capture_spec),
@@ -342,6 +368,7 @@ module Update = {
         test_results:
           state |> EvaluatorState.get_tests |> TestResults.mk_results,
         theorems: state |> EvaluatorState.get_theorems,
+        proof_map: state |> EvaluatorState.get_proof_map,
       };
     let dynamics =
       dynamics
@@ -422,6 +449,18 @@ module Update = {
         |> (x => Model.Evaluation(x));
       };
 
+    // HACK[Matt]: say that statics is updated iff dynamics is updated
+    let statics: Calc.t('a) =
+      switch (dynamics) {
+      | NewValue(_) => NewValue(statics)
+      | OldValue(_) => OldValue(statics)
+      };
+
+    let theorems =
+      Calc.get_value(settings).dynamics
+        ? theorems |> Theorems.Update.calculate(~statics, ~dynamics)
+        : theorems;
+
     (
       {
         cached_settings: settings |> Calc.save,
@@ -435,6 +474,7 @@ module Update = {
         streaming_state: streaming_state |> Calc.save,
         pending_eval_ids,
         display,
+        theorems,
         request_gen,
       }: Model.t
     );
@@ -643,7 +683,12 @@ module View = {
           ]
         | None => []
         };
-      (result, test_overlay);
+      let theorems =
+        result_kind == `NoTheorems ? [] : Theorems.View.view(model.theorems);
+      let theorems =
+        List.is_empty(theorems)
+          ? [] : [WebUtil.div_c("theorems", theorems)];
+      (result @ theorems, test_overlay);
 
     // Just showing elaboration because evaluation is off:
     | `EvalResults

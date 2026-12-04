@@ -156,12 +156,12 @@ let tests = (
     /* --- `forall` inside a theorem ------------------------------------ */
     expects_no_warning(
       "forall in a theorem statement is quiet",
-      {|theorem t = forall x -> x == x proof ? in 0|},
+      {|theorem t = forall x -> x == x proof at x == x do rewrite refl end end in 0|},
       is_forall_warning,
     ),
     expects_no_errors(
       "forall in a theorem statement is not an error",
-      {|theorem t = forall x -> x == x proof ? in 0|},
+      {|theorem t = forall x -> x == x proof at x == x do rewrite refl end end in 0|},
     ),
     /* The continuation after `in` is ordinary code, so a `forall` there
        still warns even though it sits inside a `theorem` term. */
@@ -200,6 +200,13 @@ let tests = (
         let s = statics(parse_exp(src));
         Alcotest.check(int, src, 1, count(is_forall_warning, s));
       },
+    ),
+    /* A `forall` in a proof (here, an `on` target inside an axiom step) is
+       inside the theorem block and must not warn. */
+    expects_no_warning(
+      "forall inside a proof is quiet",
+      {|theorem t = true proof at (forall x -> x == x) do rewrite refl end end in 0|},
+      is_forall_warning,
     ),
     /* --- stepper editors count as inside a theorem -------------------- */
     expects_no_warning_via(

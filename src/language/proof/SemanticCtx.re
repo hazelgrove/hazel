@@ -4,58 +4,54 @@ open Util;
      This module is a combination of a Ctx.t and a ClosureEnvironment.t
      It is used in places where we need to associate both types and values
      with variables, such as in the stepper.
+
+     Hypotheses live only in the theorem namespace of `ctx`
+     (`Ctx.TheoremEntry`), never in `env`. Goals and facts name the
+     program's definitions, and `env` is what those names mean
+     (`Definitions`).
  */
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type t = {
   ctx: Ctx.t,
   env: Environment.t(Exp.t),
+  /* Theorems in `ctx` that are about a variable since rebound by the
+   * program, which `ctx` has no binder for, each with the rebound
+   * variables it mentions. */
+  captured: list((Id.t, list(Var.t))),
 };
 
-let free_name = (t: t, base: Var.t): Var.t =>
-  Var.free_name(
-    base,
-    List.map(~f=(e: Ctx.var_entry) => e.name, Ctx.get_var_entries(t.ctx)),
-  );
+let of_ctx_and_env = (~captured=[], ctx: Ctx.t, env: Environment.t(Exp.t)): t => {
+  ctx,
+  env,
+  captured,
+};
 
-let of_ctx_and_env: (Ctx.t, Environment.t(Exp.t)) => t =
-  (ctx, env) => {
-    ctx,
-    env,
-  };
+/* `t` with the types, constructors and variables of `typing` under its
+ * own entries, for typing an expression in its scope. The facts stay
+ * `t`'s. */
+let with_typing = (typing: Ctx.t, t: t): t => {
+  ...t,
+  ctx: {
+    ...t.ctx,
+    entries:
+      t.ctx.entries
+      @ List.filter(
+          ~f=
+            fun
+            | Ctx.TheoremEntry(_) => false
+            | VarEntry(_)
+            | ConstructorEntry(_)
+            | TVarEntry(_)
+            | LivelitEntry(_) => true,
+          typing.entries,
+        ),
+  },
+};
 
-let add_entry: (t, Id.t, Var.t, Typ.t, option(Exp.t)) => t =
-  ({ctx, env}, id, name, typ, value) => {
-    let ctx =
-      Ctx.extend(
-        ctx,
-        Ctx.VarEntry({
-          name,
-          id,
-          typ,
-          custom_statics: None,
-        }),
-      );
-    let value = OptUtil.get(() => Exp.fresh(Var(name)), value);
-    let env = env |> Environment.extend(_, (name, value));
-    {
-      ctx,
-      env,
-    };
-  };
-
-let add_entry_free_name =
-    (t: t, name: Var.t, typ: Typ.t, value: option(Exp.t)): (t, Binding.t) => {
-  let name = free_name(t, name);
-  let id = Id.mk();
-  let t = add_entry(t, id, name, typ, value);
-  (
-    t,
-    {
-      id,
-      name,
-    },
-  );
+let map_ctx = (f: Ctx.t => Ctx.t, t: t): t => {
+  ...t,
+  ctx: f(t.ctx),
 };
 
 /* `ctx` with the variables `dhpat` binds, at their types when `dhpat`
@@ -143,7 +139,8 @@ let bind_pattern = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) => {
   List.fold_left(~f=(ctx, entry) => Ctx.extend(ctx, entry), ~init=ctx, l);
 };
 
-let add_from_pattern = ({ctx, env}: t, pattern: Pat.t, pat_typ: Typ.t) => {
+let add_from_pattern =
+    ({ctx, env, _} as t: t, pattern: Pat.t, pat_typ: Typ.t) => {
   let ctx =
     bind_pattern(pattern, pat_typ, ctx) |> Option.value(~default=ctx);
   let env =
@@ -156,10 +153,47 @@ let add_from_pattern = ({ctx, env}: t, pattern: Pat.t, pat_typ: Typ.t) => {
       ),
     );
   {
+    ...t,
     ctx,
     env,
   };
 };
+
+/* The variables the theorem with this id mentions that the program has
+   rebound since it was stated, or none if it is not captured. */
+let rebound = (t: t, id: Id.t): list(Var.t) =>
+  List.Assoc.find(t.captured, id, ~equal=Id.equal)
+  |> Option.value(~default=[]);
+
+/* The facts in this scope, innermost first: the theorem-namespace entries
+   whose statement is known, split into those a step can cite and the
+   captured ones, which are about a binding the program has since
+   replaced. Built-in axioms (`prop: None`) are supplied separately as
+   `Axioms.v` rule builtins. */
+let facts_by_capture =
+    (t: t): (list((Var.t, Id.t, Exp.t)), list((Var.t, Id.t, Exp.t))) =>
+  Ctx.get_theorem_entries(t.ctx)
+  |> List.filter_map(~f=(e: Ctx.theorem_entry) =>
+       Option.map(e.prop, ~f=prop => (e.name, e.id, prop))
+     )
+  |> List.partition_tf(~f=((_, id, _)) => List.is_empty(rebound(t, id)));
+
+let facts = (t: t) => fst(facts_by_capture(t));
+
+/* The statement of the fact `name` cites, the nearest theorem-namespace
+   entry of that name, or the variables it mentions that the program has
+   rebound since, if it is captured. A captured entry still hides the
+   outer ones of its name. */
+let lookup_fact = (t: t, name: Var.t): option(result(Exp.t, list(Var.t))) =>
+  switch (Ctx.lookup_theorem(t.ctx, name)) {
+  | Some({id, prop: Some(prop), _}) =>
+    switch (rebound(t, id)) {
+    | [] => Some(Ok(prop))
+    | names => Some(Error(names))
+    }
+  | Some({prop: None, _})
+  | None => None
+  };
 
 let get_ctx = (t: t): Ctx.t => t.ctx;
 let get_env = (t: t): Environment.t(Exp.t) => t.env;

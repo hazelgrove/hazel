@@ -124,6 +124,74 @@ let insert_shard_core =
   };
 };
 
+/* Proof steps with a `with` or `at` variant share the plain step's
+ * leading token, so they expand to the plain form and the later
+ * `with`/`at` token switches the tile to the variant. This rewrites the
+ * nearest tile left of the caret that `variant` maps to a new family. The
+ * scan stops at any other incomplete tile, since the token belongs to it.
+ * The pieces between that tile and the caret are the variant's first
+ * child, so they take its sort. */
+let switch_variant = (variant: Tile.t => option(Form.family), z: t): t => {
+  let (pre, suf) = z.relatives.siblings;
+  let rec go = (child: Segment.t, rev_before: list(Piece.t)) =>
+    switch (rev_before) {
+    | [] => None
+    | [Tile(t) as p, ...rest] =>
+      switch (variant(t)) {
+      | Some(fam) =>
+        let t = {
+          ...t,
+          form: Compound(fam),
+          sort: Proof,
+        };
+        let child =
+          switch (Tile.mold(t).in_) {
+          | [sort, ..._] => Segment.remold(child, sort)
+          | [] => child
+          };
+        Some(List.rev(rest) @ [Tile(t), ...child]);
+      | None when !Tile.is_complete(t) => None
+      | None => go([p, ...child], rest)
+      }
+    | [p, ...rest] => go([p, ...child], rest)
+    };
+  switch (go([], List.rev(pre))) {
+  | Some(pre) => {
+      ...z,
+      relatives: {
+        ...z.relatives,
+        siblings: (pre, suf),
+      },
+    }
+  | None => z
+  };
+};
+
+let with_variant = (t: Tile.t): option(Form.family) =>
+  switch (t.form, t.shards) {
+  | (Compound(ProofAxiom), [0]) => Some(ProofAxiomWith)
+  | (Compound(ProofAxiomRev), [0]) => Some(ProofAxiomRevWith)
+  | _ => None
+  };
+
+let index_variant = (t: Tile.t): option(Form.family) =>
+  switch (t.form, t.shards) {
+  | (Compound(ProofFocus), [0]) => Some(ProofFocusAt)
+  | _ => None
+  };
+
+/* "index" is a prefix of names like `indexes`, so typing one passes
+ * through an "index" token that switches an enclosing focus to its `index`
+ * form, and the next keystroke removes that "index" shard again. An
+ * `index` form whose "index" shard is not down is restored to the plain
+ * form. A real switch is unaffected: insert_shard places the "index" in
+ * the same call. */
+let plain_of_index_variant = (t: Tile.t): option(Form.family) =>
+  switch (t.form, t.shards) {
+  | (Compound(ProofFocusAt), [0]) => Some(ProofFocus)
+  | _ => None
+  };
+
 /* Insert a new shard based on token `t` on the `d`-side of the caret */
 let insert_shard =
     (
@@ -134,7 +202,14 @@ let insert_shard =
       z: t,
       ~root,
     )
-    : t =>
+    : t => {
+  let z =
+    t == "with" && Zipper.find_missing_shard(t, z) == None
+      ? switch_variant(with_variant, z) : z;
+  let z =
+    t == "index" && Zipper.find_missing_shard(t, z) == None
+      ? switch_variant(index_variant, z)
+      : switch_variant(plain_of_index_variant, z);
   if (Zipper.find_missing_shard(t, z) != None) {
     let z = destroy_selection(z);
     let target = Zipper.find_missing_shard(t, z) |> Option.value_exn;
@@ -149,6 +224,7 @@ let insert_shard =
       ~root,
     );
   };
+};
 
 /* Replace `d`-neighbor shard with a new one based on token `t` */
 let replace_shard =
