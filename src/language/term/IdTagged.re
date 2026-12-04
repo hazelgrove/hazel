@@ -88,6 +88,6 @@ let replace_temp =
 };
 
 module FreshGrammar =
-  Grammar.Factory({
+  TermBase.Factory({
     let default_value = (): IdTag.t => IdTag.fresh();
   });

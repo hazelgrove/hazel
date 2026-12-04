@@ -28,7 +28,7 @@ let assert_elab_ids_present = u => {
   let (info_map, elab) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), u);
   let _: Exp.t =
-    Grammar.map_exp_annotation(
+    TermBase.map_exp_annotation(
       ({ids, _} as tag: IdTag.t) => {
         if (Id.equal(List.hd_exn(ids), Id.invalid)) {
           Alcotest.fail(

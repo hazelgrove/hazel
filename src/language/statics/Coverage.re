@@ -264,7 +264,7 @@ module type UnseenPatternList = {
   let cons_type_default: (Typ.t, Ctr.t, t) => t;
 
   /*The unseen list as a grammatical pattern*/
-  let to_pat: t => Grammar.any_t;
+  let to_pat: t => TermBase.any_t;
 };
 
 // A list of expressions that represents an unseen pattern.
@@ -272,7 +272,7 @@ module UnseenPatternList: UnseenPatternList = {
   open IdTagged.FreshGrammar.Pat;
 
   [@deriving (show({with_path: false}), sexp, yojson)]
-  type pat_t = Grammar.pat_t;
+  type pat_t = TermBase.pat_t;
 
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t = {pat: list(pat_t)};
@@ -648,7 +648,7 @@ module UnseenPatternList: UnseenPatternList = {
 
   let to_pat = (unseen_pattern: t) => {
     let pat_list = unseen_pattern.pat;
-    Grammar.Pat(
+    TermBase.Pat(
       switch (List.length(pat_list)) {
       | 1 => List.hd_exn(pat_list)
       | 0 => wild()

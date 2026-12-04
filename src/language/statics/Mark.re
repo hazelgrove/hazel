@@ -51,7 +51,7 @@ type t =
   | BuiltinError(error_builtin)
   | Free(Var.t)
   | IsBadPartialAp(error_partial_ap)
-  | InexhaustiveMatch(Typ.t, list(t), Grammar.any_t)
+  | InexhaustiveMatch(Typ.t, list(t), TermBase.any_t)
   | InvalidUseMode({
       bad_typ: Typ.t,
       inner_typ: Typ.t,

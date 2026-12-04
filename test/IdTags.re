@@ -29,7 +29,7 @@ let collect = (build: tagger('m) => 'r): ('r, Id.Map.t('m)) => {
 let rep_ids = (exp: Exp.t): list(Id.t) => {
   let ids = ref([]);
   let _: Exp.t =
-    Grammar.map_exp_annotation(
+    TermBase.map_exp_annotation(
       (ann: IdTag.t) => {
         ids := [List.hd_exn(ann.ids), ...ids^];
         ann;

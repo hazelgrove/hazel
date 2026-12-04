@@ -905,7 +905,7 @@ and uexp_to_info_map =
         let e1_entries = List.map(~f=extract_entry, ts1);
         let e2_entries = List.map(~f=extract_entry, ts2);
 
-        let ty: Grammar.typ_t =
+        let ty: TermBase.typ_t =
           IdTagged.FreshGrammar.Typ.(
             prod(
               List.map(
@@ -4223,7 +4223,7 @@ and rul_to_info_map =
      * in maketerm and became part of case expressions */
     let tms =
       rules
-      |> List.map(~f=((p, e)) => [Grammar.Pat(p), Grammar.Exp(e)])
+      |> List.map(~f=((p, e)) => [TermBase.Pat(p), TermBase.Exp(e)])
       |> List.concat;
     any_to_info_map(
       ~ctx,
@@ -4406,7 +4406,7 @@ let mk =
          Ensure they all resolve to the same info entry for cursor features. */
       let m_ref = ref(m);
       let _: Exp.t =
-        Grammar.map_exp_annotation(
+        TermBase.map_exp_annotation(
           ({ids, _} as tag: IdTag.t) => {
             let info_opt =
               List.find_map(~f=id => Id.Map.find_opt(id, m_ref^), ids);

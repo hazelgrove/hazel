@@ -226,7 +226,7 @@ All follow the established sort patterns with forms, remolding, and MakeTerm par
 
 ### Term Structure
 
-**Module items** (`mod_term` in `Grammar.re`):
+**Module items** (`mod_term` in `TermBase.re`):
 
 - `ModLet(pat, exp)` — let binding
 - `ModType(tpat, typ)` — type alias
@@ -234,13 +234,13 @@ All follow the established sort patterns with forms, remolding, and MakeTerm par
 - `ModExp(exp)` — bare expression (side effects)
 - `Invalid`, `EmptyHole`, `MultiHole` — error cases
 
-**Signature items** (`sig_term` in `Grammar.re`):
+**Signature items** (`sig_term` in `TermBase.re`):
 
 - `SigLet(pat)` — value declaration (pattern includes optional `: Type`)
 - `SigType(tpat, typ)` — type alias declaration
 - `Invalid`, `EmptyHole`, `MultiHole` — error cases
 
-**Module name patterns** (`mpat_term` in `Grammar.re`):
+**Module name patterns** (`mpat_term` in `TermBase.re`):
 
 - `Var(string)` — name (lowercase or capitalized)
 - `Asc(mpat, typ)` — annotated name (`M : { let x : Int }`)
@@ -371,7 +371,7 @@ In `Arms.re`, module/sig semicolons render as lone shard hexagons (no arms to ot
 | File                                    | Purpose                                                            |
 | --------------------------------------- | ------------------------------------------------------------------ |
 | `src/language/term/Sort.re`             | Sort enum with `Mod`, `Sig`, and `MPat`                            |
-| `src/language/term/Grammar.re`          | `mod_term`, `sig_term`, `mpat_term`, `Module`/`ModuleExp` in exp   |
+| `src/language/term/TermBase.re`         | `mod_term`, `sig_term`, `mpat_term`, `Module`/`ModuleExp` in exp   |
 | `src/language/term/Mod.re`              | Mod term utilities and cls type                                    |
 | `src/language/term/Sig.re`              | Sig term utilities and cls type                                    |
 | `src/language/term/MPat.re`             | MPat term utilities and cls type                                   |

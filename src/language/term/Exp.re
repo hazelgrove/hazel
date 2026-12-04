@@ -182,7 +182,7 @@ let rec strip_wrappers = (e: t): t =>
   | ModuleExp(_) => e
   };
 
-let rec cls_of_term: Grammar.exp_term => cls =
+let rec cls_of_term: TermBase.exp_term => cls =
   fun
   | Invalid(_) => Invalid
   | EmptyHole => EmptyHole

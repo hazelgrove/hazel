@@ -1115,7 +1115,7 @@ module Transition = (EV: EV_MODE) => {
       let-unbox e1_entries = (LabeledTupleEntries, e1');
       let-unbox e2_entries = (LabeledTupleEntries, e2');
 
-      let tuple: Grammar.exp_t =
+      let tuple: TermBase.exp_t =
         tuple(
           List.map(
             ~f=

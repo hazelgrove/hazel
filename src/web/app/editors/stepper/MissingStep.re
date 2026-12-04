@@ -188,7 +188,7 @@ module Update = {
           |> Environment.to_list
           |> List.filter_map(~f=((name, exp)) =>
                switch (Exp.term_of(exp)) {
-               | Grammar.ProofObject(e) => Some((name, e))
+               | TermBase.ProofObject(e) => Some((name, e))
                | _ => None
                }
              )

@@ -23,7 +23,7 @@ let hole = (tms: list(TermBase.Any.t)): TermBase.Mod.term =>
   | [_, ..._] => MultiHole(tms)
   };
 
-let cls_of_term: Grammar.mod_term => cls =
+let cls_of_term: TermBase.mod_term => cls =
   fun
   | Invalid(_) => Invalid
   | EmptyHole => EmptyHole

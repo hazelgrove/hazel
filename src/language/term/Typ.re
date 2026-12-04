@@ -77,7 +77,7 @@ let hole = (tms: list(TermBase.Any.t)): TermBase.Typ.term =>
   | [_, ..._] => Unknown(Hole(MultiHole(tms)))
   };
 
-let cls_of_term: Grammar.typ_term => cls =
+let cls_of_term: TermBase.typ_term => cls =
   fun
   | Unknown(Hole(Invalid(_))) => Invalid
   | Unknown(Hole(EmptyHole)) => EmptyHole
@@ -380,7 +380,7 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
     let (term, rewrap) = Annotated.unwrap(ty);
     switch (term) {
     | Atom(_) => ty
-    | Label(name) => Grammar.Label(name) |> rewrap
+    | Label(name) => TermBase.Label(name) |> rewrap
     | ExplicitNonlabel => ExplicitNonlabel |> rewrap
     | Unknown(prov) => Unknown(prov) |> rewrap
     | Arrow(ty1, ty2) =>
@@ -1448,7 +1448,7 @@ let to_product = (tys: list(t)): t => TempGrammar.Typ.(prod(tys));
 let all_ids = (ty: t): list(Id.t) => {
   let ids = ref([]);
   let _ =
-    Grammar.map_typ_annotation(
+    TermBase.map_typ_annotation(
       (t: IdTag.t) => {
         ids := t.ids @ ids^;
         t;

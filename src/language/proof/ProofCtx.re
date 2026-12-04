@@ -35,7 +35,7 @@ let of_env = (~builtins, ~ctx: Ctx.t, env: Environment.t(Exp.t)) => {
          ~f=
            ((seen_vars, rules), (name, exp)) =>
              switch (Exp.term_of(exp)) {
-             | Grammar.ProofObject(e) =>
+             | TermBase.ProofObject(e) =>
                let rule = ProofRule.exp_to_rule(e);
                let typ = ProofRule.rule_to_typ(rule);
                let coctx =

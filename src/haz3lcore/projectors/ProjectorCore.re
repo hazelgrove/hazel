@@ -13,7 +13,7 @@ open Util;
  * (to avoid cyclical dependencies due to MakeTerm and ExpToSegment) */
 
 /* Kind is now defined in src/language/ProjectorKind.re to allow
- * sharing with Grammar.re (which is in the language library) */
+ * sharing with TermBase.re (which is in the language library) */
 module Kind = Language.ProjectorKind;
 
 /* Projectors in syntax */

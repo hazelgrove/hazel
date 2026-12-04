@@ -127,8 +127,8 @@ let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
     |> List.map(
          ~f=
            fun
-           | Grammar.Mod(m) => flatten_mod(m)
-           | Grammar.Exp(e) => [Mod.fresh(ModExp(e))]
+           | TermBase.Mod(m) => flatten_mod(m)
+           | TermBase.Exp(e) => [Mod.fresh(ModExp(e))]
            | other => [Mod.fresh(ModExp(Exp.fresh(MultiHole([other]))))],
        )
     |> List.concat
@@ -151,7 +151,7 @@ let rec flatten_sig = (s: TermBase.Sig.t): list(TermBase.Sig.t) =>
     |> List.map(
          ~f=
            fun
-           | (Grammar.Sig(s): TermBase.Any.t) => flatten_sig(s)
+           | (TermBase.Sig(s): TermBase.Any.t) => flatten_sig(s)
            | other => [Sig.fresh(MultiHole([other]))],
        )
     |> List.concat
@@ -188,7 +188,7 @@ let is_drv_rules = ((ts, kids): tiles): option(Aba.t(Drv.Pat.t, Drv.Exp.t)) => {
     |> List.map(
          ~f=
            fun
-           | (_, (F(Compound(Rule)), [Grammar.Drv(Pat(p))])) => Some(p)
+           | (_, (F(Compound(Rule)), [TermBase.Drv(Pat(p))])) => Some(p)
            | _ => None,
        )
     |> OptUtil.sequence
@@ -197,7 +197,7 @@ let is_drv_rules = ((ts, kids): tiles): option(Aba.t(Drv.Pat.t, Drv.Exp.t)) => {
     |> List.map(
          ~f=
            fun
-           | Grammar.Drv(Exp(clause)) => Some(clause)
+           | TermBase.Drv(Exp(clause)) => Some(clause)
            | _ => None,
        )
     |> OptUtil.sequence;
@@ -763,7 +763,7 @@ and exp = unsorted => {
     let (term, inner_ids) = drv_exp_term(unsorted);
     let ids = ids(unsorted) @ inner_ids;
     let exp = return(e => Drv(Exp(e)), ids, term);
-    Grammar.DrvQuote(Exp(exp), Jdmt) |> IdTagged.fresh;
+    TermBase.DrvQuote(Exp(exp), Jdmt) |> IdTagged.fresh;
   | _ =>
     let ids = ids(unsorted) @ inner_ids;
     let e: TermBase.exp_t = return(e => Exp(e), ~lexeme, ids, term);
@@ -856,7 +856,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
             ListLit(
               List.map(
                 ~f=
-                  (list_item: Grammar.exp_t) => {
+                  (list_item: TermBase.exp_t) => {
                     let (e, rewrap) = IdTagged.unwrap(list_item);
                     switch (e) {
                     | TupLabel(_) =>
@@ -1640,9 +1640,9 @@ and mod_term: unsorted => TermBase.Mod.term = {
     | Some(between_kids) =>
       /* Flatten all mod items into MultiHole, like tuples flatten into Tuple */
       let all_items =
-        [Grammar.Mod(m1)]
-        @ List.map(~f=m => Grammar.Mod(m), between_kids)
-        @ [Grammar.Mod(m2)];
+        [TermBase.Mod(m1)]
+        @ List.map(~f=m => TermBase.Mod(m), between_kids)
+        @ [TermBase.Mod(m2)];
       ret(MultiHole(all_items));
     | None => ret(hole(Bin(Mod(m1), tiles, Mod(m2))))
     }
@@ -1687,7 +1687,7 @@ and sig_term: unsorted => TermBase.Sig.term = {
   | Bin(Sig(s1), tiles, Sig(s2)) =>
     switch (is_sig_seq(tiles)) {
     | Some(between_kids) =>
-      let sig_to_any = (s): TermBase.Any.t => Grammar.Sig(s);
+      let sig_to_any = (s): TermBase.Any.t => TermBase.Sig(s);
       let all_items =
         [sig_to_any(s1)]
         @ List.map(~f=sig_to_any, between_kids)
@@ -1772,14 +1772,14 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
       let inner = go_s(sort, Segment.skel(seg), seg);
       /* Construct Projector term with proper annotation, preserving
        * projector metadata (kind, model) in the term for round-tripping */
-      let projector_data: Grammar.projector_data = {
+      let projector_data: TermBase.projector_data = {
         kind,
         model,
       };
       let wrapped =
         switch (inner) {
-        | Grammar.Exp(e) =>
-          Grammar.Exp({
+        | TermBase.Exp(e) =>
+          TermBase.Exp({
             term: Projector(projector_data, e),
             annotation:
               IdTag.mk(
@@ -1788,8 +1788,8 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
                 get_secondary([id]),
               ),
           })
-        | Grammar.Pat(p) =>
-          Grammar.Pat({
+        | TermBase.Pat(p) =>
+          TermBase.Pat({
             term: Projector(projector_data, p),
             annotation:
               IdTag.mk(
@@ -1798,8 +1798,8 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
                 get_secondary([id]),
               ),
           })
-        | Grammar.Typ(t) =>
-          Grammar.Typ({
+        | TermBase.Typ(t) =>
+          TermBase.Typ({
             term: Projector(projector_data, t),
             annotation:
               IdTag.mk(
@@ -1949,12 +1949,12 @@ let for_projection =
         | Drv(_) =>
           switch (drv_exp(unsorted)) {
           | {term: Tuple(_), _} => None
-          | _ => Some(Grammar.Drv(Exp(drv_exp(unsorted))))
+          | _ => Some(TermBase.Drv(Exp(drv_exp(unsorted))))
           }
         | Exp =>
           switch (exp(unsorted)) {
           | {term: Tuple(_), _} => None
-          | _ => Some(Grammar.Exp(exp(unsorted)))
+          | _ => Some(TermBase.Exp(exp(unsorted)))
           }
         | Pat =>
           switch (pat(unsorted)) {
@@ -1983,7 +1983,7 @@ let for_projection =
         | Any =>
           switch (exp(unsorted)) {
           | {term: Tuple(_), _} => None
-          | e => Some(Grammar.Exp(e))
+          | e => Some(TermBase.Exp(e))
           }
         };
       };

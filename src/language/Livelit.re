@@ -1,6 +1,5 @@
 open Virtual_dom.Vdom;
 open LivelitCtx;
-open Grammar;
 
 type livelit_name = string;
 

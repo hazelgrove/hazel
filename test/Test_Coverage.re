@@ -168,7 +168,7 @@ in ?|},
         InexhaustiveMatch(
           TempGrammar.Typ.unknown(Internal),
           [],
-          Grammar.Pat(
+          TermBase.Pat(
             IdTagged.FreshGrammar.Pat.(
               ap(constructor("Leaf", None), wild())
             ),
@@ -208,7 +208,7 @@ let odd_length : [Int] -> Bool =
         InexhaustiveMatch(
           TempGrammar.Typ.unknown(Internal),
           [],
-          Grammar.Pat(
+          TermBase.Pat(
             IdTagged.FreshGrammar.Pat.(cons(wild(), list_lit([]))),
           ),
         ),
@@ -287,7 +287,7 @@ let list_inexhaustive_nil =
         InexhaustiveMatch(
           TempGrammar.Typ.unknown(Internal),
           [],
-          Grammar.Pat(IdTagged.FreshGrammar.Pat.(list_lit([]))),
+          TermBase.Pat(IdTagged.FreshGrammar.Pat.(list_lit([]))),
         ),
       ]),
     ],
@@ -308,7 +308,7 @@ let list_inexhaustive_cons =
         InexhaustiveMatch(
           TempGrammar.Typ.unknown(Internal),
           [],
-          Grammar.Pat(
+          TermBase.Pat(
             IdTagged.FreshGrammar.Pat.(cons(wild(), cons(wild(), wild()))),
           ),
         ),
@@ -333,7 +333,7 @@ let list_inexhaustive_cons_long =
         InexhaustiveMatch(
           TempGrammar.Typ.unknown(Internal),
           [],
-          Grammar.Pat(
+          TermBase.Pat(
             IdTagged.FreshGrammar.Pat.(
               cons(
                 wild(),
@@ -363,7 +363,7 @@ let list_inexhaustive_tuple_with_elt =
         InexhaustiveMatch(
           TempGrammar.Typ.unknown(Internal),
           [],
-          Grammar.Pat(
+          TermBase.Pat(
             IdTagged.FreshGrammar.Pat.(
               tuple([cons(wild(), cons(wild(), wild())), wild()])
             ),
@@ -388,7 +388,7 @@ let list_inexhaustive_triple =
         InexhaustiveMatch(
           TempGrammar.Typ.unknown(Internal),
           [],
-          Grammar.Pat(
+          TermBase.Pat(
             IdTagged.FreshGrammar.Pat.(
               tuple([cons(wild(), wild()), cons(wild(), wild()), wild()])
             ),
@@ -413,7 +413,7 @@ let list_inexhaustive_triple_elt_first =
         InexhaustiveMatch(
           TempGrammar.Typ.unknown(Internal),
           [],
-          Grammar.Pat(
+          TermBase.Pat(
             IdTagged.FreshGrammar.Pat.(
               tuple([big_int(Bigint.of_int(1)), wild(), wild()])
             ),
@@ -438,7 +438,7 @@ let list_inexhaustive_middle_quad =
         InexhaustiveMatch(
           TempGrammar.Typ.unknown(Internal),
           [],
-          Grammar.Pat(
+          TermBase.Pat(
             IdTagged.FreshGrammar.Pat.(
               tuple([
                 cons(wild(), wild()),
@@ -479,7 +479,7 @@ end}}}|},
         InexhaustiveMatch(
           TempGrammar.Typ.unknown(Internal),
           [],
-          Grammar.Pat(
+          TermBase.Pat(
             IdTagged.FreshGrammar.Pat.(big_int(Bigint.of_int(0))),
           ),
         ),
@@ -501,7 +501,7 @@ end}}}|},
         InexhaustiveMatch(
           TempGrammar.Typ.unknown(Internal),
           [],
-          Grammar.Pat(
+          TermBase.Pat(
             IdTagged.FreshGrammar.Pat.(
               tuple([big_int(Bigint.of_int(1)), wild()])
             ),
@@ -551,7 +551,7 @@ end}}}|},
         InexhaustiveMatch(
           TempGrammar.Typ.unknown(Internal),
           [],
-          Grammar.Pat(IdTagged.FreshGrammar.Pat.(float(0.0))),
+          TermBase.Pat(IdTagged.FreshGrammar.Pat.(float(0.0))),
         ),
       ]),
     ],
@@ -571,7 +571,7 @@ end}}}|},
         InexhaustiveMatch(
           TempGrammar.Typ.unknown(Internal),
           [],
-          Grammar.Pat(
+          TermBase.Pat(
             IdTagged.FreshGrammar.Pat.(tuple([float(1.0), wild()])),
           ),
         ),
@@ -619,7 +619,7 @@ end}}}|},
         InexhaustiveMatch(
           TempGrammar.Typ.unknown(Internal),
           [],
-          Grammar.Pat(IdTagged.FreshGrammar.Pat.(string("*"))),
+          TermBase.Pat(IdTagged.FreshGrammar.Pat.(string("*"))),
         ),
       ]),
     ],
@@ -639,7 +639,7 @@ end}}}|},
         InexhaustiveMatch(
           TempGrammar.Typ.unknown(Internal),
           [],
-          Grammar.Pat(IdTagged.FreshGrammar.Pat.(string(""))),
+          TermBase.Pat(IdTagged.FreshGrammar.Pat.(string(""))),
         ),
       ]),
     ],
@@ -660,7 +660,7 @@ end}}}|},
         InexhaustiveMatch(
           TempGrammar.Typ.unknown(Internal),
           [],
-          Grammar.Pat(
+          TermBase.Pat(
             IdTagged.FreshGrammar.Pat.(tuple([string("*"), wild()])),
           ),
         ),
@@ -711,14 +711,14 @@ end}}} in ?
         InexhaustiveMatch(
           TempGrammar.Typ.unknown(Internal),
           [],
-          Grammar.Pat(IdTagged.FreshGrammar.Pat.(bool(true))),
+          TermBase.Pat(IdTagged.FreshGrammar.Pat.(bool(true))),
         ),
       ]),
       Marks([
         InexhaustiveMatch(
           TempGrammar.Typ.unknown(Internal),
           [],
-          Grammar.Pat(IdTagged.FreshGrammar.Pat.(bool(false))),
+          TermBase.Pat(IdTagged.FreshGrammar.Pat.(bool(false))),
         ),
       ]),
     ],
@@ -821,7 +821,7 @@ end}}} in ?
         InexhaustiveMatch(
           TempGrammar.Typ.unknown(Internal),
           [],
-          Grammar.Pat(
+          TermBase.Pat(
             IdTagged.FreshGrammar.Pat.(
               tuple([wild(), constructor("Jack", None)])
             ),
@@ -848,7 +848,9 @@ let x : Rank = ? in
         InexhaustiveMatch(
           TempGrammar.Typ.unknown(Internal),
           [],
-          Grammar.Pat(IdTagged.FreshGrammar.Pat.(constructor("Jack", None))),
+          TermBase.Pat(
+            IdTagged.FreshGrammar.Pat.(constructor("Jack", None)),
+          ),
         ),
       ]),
     ],
@@ -871,7 +873,9 @@ let f = {{{fun Ace -> ?}}} in
         InexhaustiveMatch(
           TempGrammar.Typ.unknown(Internal),
           [],
-          Grammar.Pat(IdTagged.FreshGrammar.Pat.(constructor("Jack", None))),
+          TermBase.Pat(
+            IdTagged.FreshGrammar.Pat.(constructor("Jack", None)),
+          ),
         ),
       ]),
     ],
@@ -897,7 +901,7 @@ in ?|},
         InexhaustiveMatch(
           TempGrammar.Typ.unknown(Internal),
           [],
-          Grammar.Pat(
+          TermBase.Pat(
             IdTagged.FreshGrammar.Pat.(
               ap(constructor("Node", None), cons(wild(), list_lit([])))
             ),
@@ -997,7 +1001,7 @@ in ?|},
         InexhaustiveMatch(
           TempGrammar.Typ.unknown(Internal),
           [],
-          Grammar.Pat(
+          TermBase.Pat(
             IdTagged.FreshGrammar.Pat.(
               ap(constructor("Node", None), wild())
             ),
@@ -1024,7 +1028,7 @@ in ?|},
         InexhaustiveMatch(
           TempGrammar.Typ.unknown(Internal),
           [],
-          Grammar.Pat(
+          TermBase.Pat(
             IdTagged.FreshGrammar.Pat.(
               ap(constructor("Node", None), wild())
             ),
@@ -1077,7 +1081,7 @@ in ?|},
         InexhaustiveMatch(
           TempGrammar.Typ.unknown(Internal),
           [],
-          Grammar.Pat(
+          TermBase.Pat(
             IdTagged.FreshGrammar.Pat.(
               tuple([
                 tup_label(label("x"), constructor("D", None)),
@@ -1112,7 +1116,7 @@ in ?|},
         InexhaustiveMatch(
           TempGrammar.Typ.unknown(Internal),
           [],
-          Grammar.Pat(
+          TermBase.Pat(
             IdTagged.FreshGrammar.Pat.(
               tuple([
                 tup_label(label("x"), constructor("A", None)),

@@ -20,7 +20,7 @@ let hole = (tms: list(TermBase.Any.t)): TermBase.TPat.term =>
   | [_, ..._] => MultiHole(tms)
   };
 
-let cls_of_term: Grammar.tpat_term => cls =
+let cls_of_term: TermBase.tpat_term => cls =
   fun
   | Invalid(_) => Invalid
   | EmptyHole => EmptyHole

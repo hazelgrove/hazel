@@ -25,7 +25,7 @@ let drv_hole = (tms: list(TermBase.Any.t)): DrvTermBase.type_hole =>
   |> List.filter_map(
        ~f=
          fun
-         | Grammar.Drv(exp) => Some(exp)
+         | TermBase.Drv(exp) => Some(exp)
          | _ => None,
      )
   |> (

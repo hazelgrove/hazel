@@ -236,7 +236,7 @@ let equality =
     | (Parens(x), Parens(y)) => exp'(x, y)
     | (Parens(_), _) => false
     | (Projector(d1, x), Projector(d2, y)) =>
-      Grammar.equal_projector_data(d1, d2) && exp'(x, y)
+      TermBase.equal_projector_data(d1, d2) && exp'(x, y)
     | (Projector(_), _) => false
     | (Asc(x, t1), Asc(y, t2)) => typ'(t1, t2) && exp'(x, y)
     | (Asc(_), _) => false

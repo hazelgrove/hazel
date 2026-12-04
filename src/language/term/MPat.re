@@ -18,7 +18,7 @@ let hole = (tms: list(TermBase.Any.t)): TermBase.MPat.term =>
   | [_, ..._] => MultiHole(tms)
   };
 
-let cls_of_term: Grammar.mpat_term => cls =
+let cls_of_term: TermBase.mpat_term => cls =
   fun
   | Invalid(_) => Invalid
   | EmptyHole => EmptyHole

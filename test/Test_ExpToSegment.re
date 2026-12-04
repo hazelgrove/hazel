@@ -412,7 +412,7 @@ let tests = (
         let rul: Language.Rul.t =
           IdTagged.FreshGrammar.(
             IdTagged.fresh(
-              Grammar.Rules(
+              TermBase.Rules(
                 Exp.int(1),
                 [(Pat.constructor("A", None), Exp.int(2))],
               ),

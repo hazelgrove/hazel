@@ -193,7 +193,7 @@ module Operators = {
 };
 
 /* Convert an indicated Pat to an indicated MPat for module name position */
-let rec mpat_of_pat = (p: Language.Pat.t): Language.Grammar.mpat_t => {
+let rec mpat_of_pat = (p: Language.Pat.t): Language.TermBase.mpat_t => {
   switch (p.term) {
   | Var(name) => Language.IdTagged.FreshGrammar.MPat.var(name)
   | Asc(inner, typ) =>
@@ -230,10 +230,10 @@ module BinHoleChain = {
      AST chain */
   let of_items =
       (
-        ~project: Language.Grammar.any_t => option('term),
+        ~project: Language.TermBase.any_t => option('term),
         ~conv: 'term => 'ast,
         ~mk: ('ast, 'ast) => 'ast,
-        items: list(Language.Grammar.any_t),
+        items: list(Language.TermBase.any_t),
       )
       : 'ast =>
     switch (Option.all(List.map(~f=project, items))) {
@@ -261,7 +261,7 @@ module Make = (Sink: {
   module rec Exp: {
     let of_menhir_ast: AST.exp => Language.Exp.t;
     let of_core: Language.Exp.t => AST.exp;
-    let pat_of_mpat: Language.Grammar.mpat_t => AST.pat;
+    let pat_of_mpat: Language.TermBase.mpat_t => AST.pat;
   } = {
     open Language.IdTagged.FreshGrammar.Exp;
     let rec of_menhir_ast = (exp: AST.exp): Language.Exp.t => {
@@ -374,7 +374,7 @@ module Make = (Sink: {
             fun
             | AST.BinHole(l, r) => Some((l, r))
             | _ => None,
-          ~conv=e => Language.Grammar.Exp(of_menhir_ast(e)),
+          ~conv=e => Language.TermBase.Exp(of_menhir_ast(e)),
           e,
         )
         |> multi_hole
@@ -415,7 +415,7 @@ module Make = (Sink: {
       };
     };
 
-    let rec pat_of_mpat = (mp: Language.Grammar.mpat_t): AST.pat => {
+    let rec pat_of_mpat = (mp: Language.TermBase.mpat_t): AST.pat => {
       switch (mp.term) {
       | Var(name) => VarPat(name)
       | Asc(inner, typ) => AscPat(pat_of_mpat(inner), Typ.of_core(typ))
@@ -479,7 +479,7 @@ module Make = (Sink: {
         BinHoleChain.of_items(
           ~project=
             fun
-            | Language.Grammar.Exp(e) => Some(e)
+            | Language.TermBase.Exp(e) => Some(e)
             | _ => None,
           ~conv=of_core,
           ~mk=(l, r) => AST.BinHole(l, r),
@@ -549,7 +549,7 @@ module Make = (Sink: {
                   fun
                   | AST.BinHoleTyp(l, r) => Some((l, r))
                   | _ => None,
-                ~conv=t => Language.Grammar.Typ(of_menhir_ast(t)),
+                ~conv=t => Language.TermBase.Typ(of_menhir_ast(t)),
                 t,
               ),
             ),
@@ -621,7 +621,7 @@ module Make = (Sink: {
         BinHoleChain.of_items(
           ~project=
             fun
-            | Language.Grammar.Typ(t) => Some(t)
+            | Language.TermBase.Typ(t) => Some(t)
             | _ => None,
           ~conv=of_core,
           ~mk=(l, r) => AST.BinHoleTyp(l, r),
@@ -675,7 +675,7 @@ module Make = (Sink: {
             fun
             | AST.BinHoleTPat(l, r) => Some((l, r))
             | _ => None,
-          ~conv=t => Language.Grammar.TPat(of_menhir_ast(t)),
+          ~conv=t => Language.TermBase.TPat(of_menhir_ast(t)),
           t,
         )
         |> multi_hole
@@ -692,7 +692,7 @@ module Make = (Sink: {
         BinHoleChain.of_items(
           ~project=
             fun
-            | Language.Grammar.TPat(t) => Some(t)
+            | Language.TermBase.TPat(t) => Some(t)
             | _ => None,
           ~conv=of_core,
           ~mk=(l, r) => AST.BinHoleTPat(l, r),
@@ -715,7 +715,7 @@ module Make = (Sink: {
             fun
             | AST.BinHolePat(l, r) => Some((l, r))
             | _ => None,
-          ~conv=p => Language.Grammar.Pat(of_menhir_ast(p)),
+          ~conv=p => Language.TermBase.Pat(of_menhir_ast(p)),
           p,
         )
         |> multi_hole
@@ -758,7 +758,7 @@ module Make = (Sink: {
         BinHoleChain.of_items(
           ~project=
             fun
-            | Language.Grammar.Pat(p) => Some(p)
+            | Language.TermBase.Pat(p) => Some(p)
             | _ => None,
           ~conv=of_core,
           ~mk=(l, r) => AST.BinHolePat(l, r),
@@ -774,11 +774,11 @@ module Make = (Sink: {
     };
   }
   and ModItem: {
-    let of_menhir_ast: AST.mod_item => Language.Grammar.mod_t;
-    let of_core: Language.Grammar.mod_t => AST.mod_item;
+    let of_menhir_ast: AST.mod_item => Language.TermBase.mod_t;
+    let of_core: Language.TermBase.mod_t => AST.mod_item;
   } = {
     open Language.IdTagged.FreshGrammar.Mod;
-    let of_menhir_ast = (item: AST.mod_item): Language.Grammar.mod_t => {
+    let of_menhir_ast = (item: AST.mod_item): Language.TermBase.mod_t => {
       switch (item) {
       | ModItemLet(p, e) =>
         mod_let(Pat.of_menhir_ast(p), Exp.of_menhir_ast(e))
@@ -791,7 +791,7 @@ module Make = (Sink: {
       };
     };
 
-    let of_core = (mod_: Language.Grammar.mod_t): AST.mod_item => {
+    let of_core = (mod_: Language.TermBase.mod_t): AST.mod_item => {
       switch (mod_.term) {
       | ModLet(p, e) => ModItemLet(Pat.of_core(p), Exp.of_core(e))
       | ModType(tp, t) => ModItemType(TPat.of_core(tp), Typ.of_core(t))
@@ -805,11 +805,11 @@ module Make = (Sink: {
     };
   }
   and SigItem: {
-    let of_menhir_ast: AST.sig_item => Language.Grammar.sig_t;
-    let of_core: Language.Grammar.sig_t => AST.sig_item;
+    let of_menhir_ast: AST.sig_item => Language.TermBase.sig_t;
+    let of_core: Language.TermBase.sig_t => AST.sig_item;
   } = {
     open Language.IdTagged.FreshGrammar.Sig;
-    let of_menhir_ast = (item: AST.sig_item): Language.Grammar.sig_t => {
+    let of_menhir_ast = (item: AST.sig_item): Language.TermBase.sig_t => {
       switch (item) {
       | SigItemLet(p) => sig_let(Pat.of_menhir_ast(p))
       | SigItemType(tp, t) =>
@@ -817,7 +817,7 @@ module Make = (Sink: {
       };
     };
 
-    let of_core = (sig_: Language.Grammar.sig_t): AST.sig_item => {
+    let of_core = (sig_: Language.TermBase.sig_t): AST.sig_item => {
       switch (sig_.term) {
       | SigLet(p) => SigItemLet(Pat.of_core(p))
       | SigType(tp, t) => SigItemType(TPat.of_core(tp), Typ.of_core(t))
@@ -834,7 +834,7 @@ include Make({
 });
 
 /* Converts [ast], also returning the ids of the nodes written {{{ … }}}, in
-   the order Grammar.map_exp_annotation visits them. */
+   the order TermBase.map_exp_annotation visits them. */
 let exp_with_indicated_ids =
     (ast: AST.exp): (Language.Exp.t, list(Language.Id.t)) => {
   let indicated = ref([]);
@@ -845,7 +845,7 @@ let exp_with_indicated_ids =
   let exp = Indicating.Exp.of_menhir_ast(ast);
   let visited = ref([]);
   let _: Language.Exp.t =
-    Language.Grammar.map_exp_annotation(
+    Language.TermBase.map_exp_annotation(
       (tag: Language.IdTag.t) => {
         let id = List.hd_exn(tag.ids);
         if (List.mem(indicated^, id, ~equal=Language.Id.equal)) {

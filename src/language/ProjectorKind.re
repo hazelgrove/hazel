@@ -1,4 +1,4 @@
-/* Projector kinds shared between Grammar.re and ProjectorCore.re.
+/* Projector kinds shared between TermBase.re and ProjectorCore.re.
  * This module exists to break the dependency cycle between
  * the language and haz3lcore libraries. */
 

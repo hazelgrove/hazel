@@ -1,5 +1,3 @@
-open Grammar;
-
 /* Function-definition syntactic sugar for `let`-bindings.
 
    Hazel supports a user-facing shorthand for defining functions:
@@ -45,7 +43,7 @@ open Grammar;
    parameter. */
 let match_inner_binder = (pat: Pat.t): option((Pat.t, list(Pat.t))) => {
   let rec go = (pat, args) =>
-    switch (IdTagged.term_of(pat)) {
+    switch (Pat.term_of(pat)) {
     | Ap(fn, arg) =>
       let arg =
         Id.is_nullary_ap_flag(IdTagged.ids(arg))
@@ -68,7 +66,7 @@ let match_inner_binder = (pat: Pat.t): option((Pat.t, list(Pat.t))) => {
    pattern, and optional return-type annotation. */
 let detect = (pat: Pat.t): option((Pat.t, list(Pat.t), option(Typ.t))) => {
   let (inner_pat, ret_ty) =
-    switch (IdTagged.term_of(pat)) {
+    switch (Pat.term_of(pat)) {
     | Asc(inner, ret_ty) => (inner, Some(ret_ty))
     | _ => (pat, None)
     };
@@ -155,11 +153,11 @@ let add_binder_infos =
     /* Every Ap on the spine is part of the binder: `f(x)(y)` has an
        inner `f(x)` node the caret can rest on. */
     let rec add_spine = (pat, m) =>
-      switch (IdTagged.term_of(pat)) {
+      switch (Pat.term_of(pat)) {
       | Ap(fn, _) => add_spine(fn, add_for(pat, m))
       | _ => m
       };
-    switch (IdTagged.term_of(user_pat)) {
+    switch (Pat.term_of(user_pat)) {
     | Asc(inner, _) =>
       let m = add_for(user_pat, m);
       add_spine(inner, m);

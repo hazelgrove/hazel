@@ -8,8 +8,8 @@ let qcheck_map_annotation_test =
     exp => {
       let core_exp = MenhirParser.Conversion.Exp.of_menhir_ast(exp);
       let _ = [%derive.show: Exp.t](core_exp); // Gets coverage for show
-      Grammar.equal_exp_t(
-        Grammar.map_exp_annotation(Fn.id, core_exp),
+      TermBase.equal_exp_t(
+        TermBase.map_exp_annotation(Fn.id, core_exp),
         core_exp,
       );
     },

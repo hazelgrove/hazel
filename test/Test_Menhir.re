@@ -53,7 +53,7 @@ let menhir_matches = (exp: Exp.t, actual: string) =>
   alco_check(
     "menhir matches expected parse",
     exp,
-    Grammar.map_exp_annotation(
+    TermBase.map_exp_annotation(
       _: IdTag.t => IdTag.temp(),
       Conversion.Exp.of_menhir_ast(Interface.parse_program(actual)),
     ),
@@ -89,7 +89,7 @@ let print_exp = exp =>
     Haz3lcore.ExpToSegment.(
       exp_to_segment(
         ~settings=Settings.editable(~inline=true),
-        Grammar.map_exp_annotation(_ => IdTag.fresh(), exp),
+        TermBase.map_exp_annotation(_ => IdTag.fresh(), exp),
       )
     ),
   );
@@ -117,7 +117,7 @@ let menhir_maketerm_equivalent_test =
     alco_check(
       "Menhir parse matches MakeTerm parse",
       make_term_parse(actual),
-      Grammar.map_exp_annotation(
+      TermBase.map_exp_annotation(
         _: IdTag.t => IdTag.temp(),
         Conversion.Exp.of_menhir_ast(Interface.parse_program(actual)),
       ),
@@ -158,7 +158,7 @@ let qcheck_menhir_maketerm_equivalent_test =
           ).
             exp(
             make_term_parsed,
-            Grammar.map_exp_annotation(
+            TermBase.map_exp_annotation(
               _ => IdTag.fresh(),
               menhir_parsed_converted,
             ),
@@ -202,7 +202,8 @@ let qcheck_menhir_serialized_equivalent_test =
     AST.arb_exp(7),
     exp => {
       let unit_exp = Conversion.Exp.of_menhir_ast(exp);
-      let core_exp = Grammar.map_exp_annotation(_ => IdTag.fresh(), unit_exp);
+      let core_exp =
+        TermBase.map_exp_annotation(_ => IdTag.fresh(), unit_exp);
       let segment =
         Haz3lcore.ExpToSegment.exp_to_segment(
           ~settings={
@@ -303,7 +304,7 @@ let concave_marker_equivalent_test = (name: string, actual: string) =>
     alco_check(
       "Menhir parse matches MakeTerm parse (marker load path)",
       marker_term_parse(actual),
-      Grammar.map_exp_annotation(
+      TermBase.map_exp_annotation(
         _: IdTag.t => IdTag.temp(),
         Conversion.Exp.of_menhir_ast(Interface.parse_program(actual)),
       ),

@@ -65,7 +65,7 @@ let rec strip_wrappers = (p: t): t =>
   | Asc(_) => p
   };
 
-let rec ctr_name = (p: Grammar.pat_t): option(Constructor.t) =>
+let rec ctr_name = (p: TermBase.pat_t): option(Constructor.t) =>
   switch (p.term) {
   | Constructor(name, _) => Some(name)
   | Parens(p)
@@ -86,7 +86,7 @@ let rec ctr_name = (p: Grammar.pat_t): option(Constructor.t) =>
   | Ap(_) => None
   };
 
-let cls_of_term: Grammar.pat_term => cls =
+let cls_of_term: TermBase.pat_term => cls =
   fun
   | Invalid(_) => Invalid
   | EmptyHole => EmptyHole
