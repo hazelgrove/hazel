@@ -180,6 +180,10 @@ module Selection = {
            GoToDefinition,
          ),
          of_shortcut(
+           ~action=action(Move(Goal(CycleUsesOfIndicatedBinding))),
+           GoToNextUsage,
+         ),
+         of_shortcut(
            ~action=action(Move(Goal(NextProblem(Left)))),
            GoToPreviousProblem,
          ),
@@ -352,7 +356,8 @@ module Selection = {
         alt: Up,
         _,
       }
-        when Keyboard.is_f_key(key) =>
+        /* Shift+F12 is Go to Next Usage */
+        when Keyboard.is_f_key(key) && key != "F12" =>
       Some(Update.DebugConsole(key))
     | k =>
       Keyboard.handle_key_event(k) |> Option.map(~f=x => Update.Perform(x));

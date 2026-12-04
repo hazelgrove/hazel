@@ -14,7 +14,14 @@ type goal =
   | Hole(Direction.t)
   | NextProblem(Direction.t)
   | TileId([@equal (_, _) => true] Id.t)
-  | BindingSiteOfIndicatedVar;
+  | BindingSiteOfIndicatedVar
+  /* From a definition, its first use; from a use, the next use of the
+     same definition (Uses: the terms whose binding site it is, in the
+     order they appear) */
+  | FirstUseOfIndicatedBinding
+  | NextUseOfIndicatedVar
+  /* Keyboard version: first use from a definition, else next use, wrapping */
+  | CycleUsesOfIndicatedBinding;
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type vertical =
