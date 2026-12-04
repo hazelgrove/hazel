@@ -1976,6 +1976,46 @@ let test_unsealed_module_stays_transparent =
     Some(int()),
   );
 
+/* Known gaps: these fail until the gap is fixed. */
+
+/* A sealed manifest member defined as an abstract one is as abstract as
+   it, so M.x : M.U is not a Bool. Today it is consistent with any type. */
+let test_error_sealed_alias_of_abstract_member_stays_abstract =
+  inconsistent_typecheck(
+    "A sealed `type U = T` is as abstract as T",
+    {|module M : { type T; type U = T; let x : U } = { type T = Int; type U = T; let x = 1 } in
+let b : Bool = M.x in
+b|}
+    |> parse_exp,
+  );
+
+/* A variable bound to a module variable shares its abstract types, as
+   `module N = M` and `let m = M` do for a sealed module. Today
+   strengthening reaches only the module variable's own uses, so t.T is not
+   s.T. */
+let test_let_alias_of_module_variable_shares_abstract_type =
+  fully_consistent_typecheck(
+    "let t = s shares s's abstract type",
+    {|type S = { type T; let x : T; let f : T -> Int } in
+let s : S = { type T = Int; let x = 1; let f = fun y -> y } in
+let t = s in
+s.f(t.x)|},
+    Some(int()),
+  );
+
+/* A module variable has its strengthened type, so it fits a signature
+   naming its own abstract type. Today the ascription checks it at the
+   declared type. */
+let test_module_variable_fits_its_strengthened_signature =
+  fully_consistent_typecheck(
+    "A module variable fits a signature naming its own abstract type",
+    {|type S = { type T; let x : T; let f : T -> Int } in
+let s : S = { type T = Int; let x = 1; let f = fun y -> y } in
+let u : { type T = s.T; let x : T } = s in
+s.f(u.x)|},
+    Some(int()),
+  );
+
 let test_missing_type_member_mark =
   has_mark_test(
     "A module lacking an abstract member's definition is missing it",
@@ -3893,6 +3933,19 @@ f(m) + 1|},
     Some(int()),
   );
 
+/* A path root is the newest type or value of its name, here a type newer
+   than the module, so the path does not leave with the module. */
+let test_path_through_newer_type_not_avoided =
+  fully_consistent_typecheck(
+    ~normalize=true,
+    "A path through a type newer than a module of its name is the type's",
+    {|module M = { type T = Bool; let x = true } in
+type M = { type T = Int } in
+let y : M.T = 1 in
+y|},
+    Some(int()),
+  );
+
 /* ===== MEMBERS READ THROUGH THEIR PATH ===== */
 let test_member_typed_through_its_path =
   fully_consistent_typecheck(
@@ -4528,6 +4581,9 @@ let tests = (
     test_sealed_member_named_like_outer_alias_stays_abstract,
     test_manifest_member_stays_transparent,
     test_unsealed_module_stays_transparent,
+    test_error_sealed_alias_of_abstract_member_stays_abstract,
+    test_let_alias_of_module_variable_shares_abstract_type,
+    test_module_variable_fits_its_strengthened_signature,
     test_missing_type_member_mark,
     test_missing_type_member_only_error,
     test_missing_sibling_module_only_error,
@@ -4703,6 +4759,7 @@ let tests = (
     test_nested_path_avoided,
     test_dependent_parameter_path_avoided,
     test_unannotated_parameter_path_avoided,
+    test_path_through_newer_type_not_avoided,
     test_member_typed_through_its_path,
     test_member_through_path_synthesizes_path,
     test_member_through_path_mismatch_names_path,
