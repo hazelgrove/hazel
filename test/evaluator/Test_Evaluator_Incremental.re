@@ -1815,8 +1815,9 @@ let one_walk_lexemes_test =
     },
   );
 
-/* Where the one-walk check and the trace check it replaced disagree. Both
- * corners are safe: a stricter answer only loses a reuse, and a laxer one
+/* Where the one-walk check and the trace check it replaced disagree (and,
+ * since Cyrus's review, the wrapped literals where they once did). The
+ * corner left is safe: a stricter answer only loses a reuse, and a laxer one
  * pairs (e) with e, which evaluate to the same value (a replayed step count
  * can differ by the parentheses' one step). Pinned so that a change to
  * either check is noticed, and the PR's description kept true. */
@@ -1830,14 +1831,24 @@ let one_walk_corners_test =
         | Some(seg) => Haz3lcore.MakeTerm.go(seg).term
         | None => Alcotest.fail("parse failed")
         };
-      let paren = parse("let z = (1) in z");
+      /* (Cyrus's review of #2673) a wrapper the walk unwraps, its literal
+         under new ids: once a corner (the one-walk check said unequal, and
+         every enclosing let lost its reuse), now both checks agree */
+      let new_ids = text => {
+        let e = parse(text);
+        (e, Exp.replace_all_ids(e));
+      };
+      let wrapped = (name, text) => {
+        let (e1, e2) = new_ids(text);
+        (name, e1, e2, true, true);
+      };
       let cases = [
-        (
-          "a parenthesized literal under new ids",
-          paren,
-          Exp.replace_all_ids(paren),
-          true,
-          false,
+        wrapped("a parenthesized literal under new ids", "let z = (1) in z"),
+        wrapped("a parenthesized float under new ids", "let z = (1.5) in z"),
+        wrapped("a parenthesized hole under new ids", "let z = (?) in z"),
+        wrapped(
+          "a parenthesized pattern under new ids",
+          "let ((a)) = 1 in a",
         ),
         (
           "(e) against e",

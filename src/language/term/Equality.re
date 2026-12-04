@@ -186,9 +186,24 @@ let equality =
   let rec exp =
           (alphas_exp: Alphas.t, alphas_typ: Alphas.t, e1: Exp.t, e2: Exp.t) =>
     shortcut(exp_lex, alphas_exp, alphas_typ, e1, e2)
+  /* (Cyrus's review of #2673: the lexeme was compared before a wrapper the
+     walk ignores was unwrapped, so a parenthesized literal under new ids,
+     or a slider's, compared the literal's lexeme with the wrapper's and
+     lost every enclosing let's reuse) a node the walk is about to unwrap
+     has its lexeme skipped; the node inside is compared as usual */
+  and unwraps_exp = (e: Exp.t): bool =>
+    switch (e |> Annotated.term_of) {
+    | DynamicErrorHole(_) => ignore_dynamic_errors
+    | Parens(_) => ignore_parens
+    | Projector(_) => ignore_projectors
+    | Asc(_) => ignore_ascriptions
+    | Filter(_) => ignore_filters
+    | _ => false
+    }
   and exp_lex =
       (alphas_exp: Alphas.t, alphas_typ: Alphas.t, e1: Exp.t, e2: Exp.t) =>
-    lex(e1, e2) && exp_walk(alphas_exp, alphas_typ, e1, e2)
+    (unwraps_exp(e1) || unwraps_exp(e2) || lex(e1, e2))
+    && exp_walk(alphas_exp, alphas_typ, e1, e2)
   and exp_walk =
       (alphas_exp: Alphas.t, alphas_typ: Alphas.t, e1: Exp.t, e2: Exp.t) => {
     let exp' = exp(alphas_exp, alphas_typ);
@@ -589,7 +604,14 @@ let equality =
   and pat =
       (alphas_exp: Alphas.t, alphas_typ: Alphas.t, p1: Pat.t, p2: Pat.t)
       : option(Alphas.t) =>
-    lex(p1, p2) ? pat_walk(alphas_exp, alphas_typ, p1, p2) : None
+    unwraps_pat(p1) || unwraps_pat(p2) || lex(p1, p2)
+      ? pat_walk(alphas_exp, alphas_typ, p1, p2) : None
+  and unwraps_pat = (p: Pat.t): bool =>
+    switch (p |> Annotated.term_of) {
+    | Parens(_) => ignore_parens
+    | Projector(_) => ignore_projectors
+    | _ => false
+    }
   and pat_walk =
       (alphas_exp: Alphas.t, alphas_typ: Alphas.t, p1: Pat.t, p2: Pat.t)
       : option(Alphas.t) => {
