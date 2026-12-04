@@ -1836,6 +1836,31 @@ let test_error_abstract_member_is_not_outer_alias =
     |> parse_exp,
   );
 
+/* A module value's member is projected from the binding the module's name
+   means where it is written: the newest one, here a parameter or a sealed
+   module renamed apart from an outer module of the same name. Rooted at the
+   outer module, `show` would take its Bool, not the inner T. */
+let test_member_of_shadowing_module_parameter =
+  fully_consistent_typecheck(
+    "A member of a module parameter is not the outer module's of its name",
+    {|type SHOW = { type T; let show : T -> String } in
+module s = { type T = Bool; let show = fun b -> "b" } in
+let g = fun (s : SHOW) -> fun (x : s.T) -> s.show(x) in
+"ok"|},
+    Some(string()),
+  );
+
+let test_member_of_shadowing_sealed_module =
+  fully_consistent_typecheck(
+    "A member of a sealed module is not the older module's of its name",
+    {|type SHOW = { type T; let show : T -> String } in
+module S = { type T = Bool; let show = fun b -> "b" } in
+module S : SHOW = { type T = Int; let show = string_of_int } in
+let f = fun (x : S.T) -> S.show(x) in
+"ok"|},
+    Some(string()),
+  );
+
 let test_manifest_member_stays_transparent =
   fully_consistent_typecheck(
     "A manifest type member is transparent",
@@ -4182,6 +4207,8 @@ let tests = (
     test_module_alias_shares_abstract_type,
     test_variable_alias_shares_abstract_type,
     test_error_abstract_member_is_not_outer_alias,
+    test_member_of_shadowing_module_parameter,
+    test_member_of_shadowing_sealed_module,
     test_manifest_member_stays_transparent,
     test_unsealed_module_stays_transparent,
     test_missing_type_member_mark,
