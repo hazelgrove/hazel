@@ -43,6 +43,7 @@ Marker lines are *exactly*:
 | `@prompt` | `prompt` | markdown for the instructions panel |
 | `@code` | `your_impl` | editor contents (parsed with `MarkerParse.of_text`) |
 | `@test` | `hidden_tests.tests` | defaults to `test true end` |
+| `@solution` | `solution` | optional; a `@code` replacement that must pass every `@test` (checked by `Test_Tutorial`), never shown to the student |
 | `@hint` | `display_hint` | short one-liner |
 | `@reference` | `task_reference` | markdown for the Task Reference sidebar |
 | `@hints` | `hidden_tests.hints` | one hint per non-empty line |
@@ -55,6 +56,9 @@ Marker lines are *exactly*:
     deletes rather than fills. It is not the same thing — prefer `¿`.
   - In *type* position `?` means the unknown type (as in lesson 22), which is
     neither of the above.
+  - `⧖` is an operator hole, a missing operator between two operands
+    (`1 ⧖ 2`). The editor writes it when a program has one; a lesson has
+    no reason to.
 - `wrapper` binds the **whole** `@code` as `answer` — `let answer = <impl> in
   <tests>` — so the tests see `answer` and nothing else the impl defined. Use
   it for "write one expression" lessons, where there is no binding to name.
@@ -97,4 +101,4 @@ over every shipped lesson, so the CLI is for *diagnosing* a mismatch
 `src/web/exercises/TutorialText.re` (text→spec, at startup),
 `src/CLI/TutorialDecode.re` (spec→text + verify). The text round-trip
 engine is `src/haz3lcore/zipper/MarkerParse.re` (`to_text` / `of_text`, and
-the `¿` convention) over `src/haz3lcore/zipper/PersistentZipper.re`.
+the `¿`/`⧖` convention) over `src/haz3lcore/zipper/PersistentZipper.re`.

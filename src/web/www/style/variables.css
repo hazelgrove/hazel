@@ -21,6 +21,15 @@
   --eval-recalc-visual-delay: 180ms;
 
 
+  /* ── Layout ───────────────────────────────────────────────────────── */
+  /* The exercise score badge in the top bar's right corner, and the room the
+     build info leaves for it. Both elements are at 0.7em, so these ems agree;
+     the width fits scores up to "10.0 / 10.0 pts" (a slightly wider one
+     only eats into the build info's own padding). */
+  --corner-score-width: 8.5em;
+  --corner-score-margin: 0.5em;
+
+
   /* ── Z-STACK ──────────────────────────────────────────────────────── */
 
   /* BELOW CODE LEVEL */
@@ -42,6 +51,11 @@
   --caret-z: 20;
   --line-number-z: 21;
   --projector-overlay-z: 29;
+  /* Proof rows nested in a proof result. Each proof's .cell-result is an
+     isolated stacking context, so these only order rows within one proof and
+     never reach the TOP LEVEL UI below, despite the larger numbers. */
+  --proof-step-raised-z: calc(var(--projector-overlay-z) + 1);
+  --proof-step-panel-z: calc(var(--projector-overlay-z) + 2);
 
   /* TOP LEVEL UI */
   --context-menu-z: 30; /* must be over num-samples badge */

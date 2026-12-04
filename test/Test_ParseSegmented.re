@@ -11,22 +11,18 @@ open Alcotest;
 
 let read = file => {
   let path =
-    List.find_opt(Sys.file_exists, [file, "../../../" ++ file])
+    List.find(~f=Stdlib.Sys.file_exists, [file, "../../../" ++ file])
     |> Option.value(~default=file);
-  let ic = open_in_bin(path);
-  let text = really_input_string(ic, in_channel_length(ic));
-  close_in(ic);
+  let text = In_channel.read_all(path);
   Util.StringUtil.strip_final_newline(text);
 };
 
 let hole = Haz3lcore.MarkerParse.default_implicit_hole;
 let printed = (z: option(Haz3lcore.Zipper.t)) =>
-  Option.map(
-    z =>
-      Haz3lcore.MarkerParse.to_text(
-        Haz3lcore.MarkerParse.strip_implicit_holes(~implicit_hole=hole, z),
-      ),
-    z,
+  Option.map(z, ~f=z =>
+    Haz3lcore.MarkerParse.to_text(
+      Haz3lcore.MarkerParse.strip_implicit_holes(~implicit_hole=hole, z),
+    )
   );
 
 let same_as_to_zipper = text => {
@@ -40,7 +36,7 @@ let same_as_to_zipper = text => {
 /* With the implicit holes kept: a piece molded without its left neighbour
    shows as an extra hole (`x ¿ -y`), which `printed` strips. */
 let same_as_to_zipper_with_holes = text => {
-  let show = Option.map(Haz3lcore.MarkerParse.to_text);
+  let show = Option.map(~f=Haz3lcore.MarkerParse.to_text);
   let by_char = show(Haz3lcore.Parser.to_zipper(~root=Exp, text));
   let segmented =
     show(Haz3lcore.Parser.to_zipper_segmented(~root=Exp, text));
@@ -90,8 +86,8 @@ let fresh_prose = () => {
   check(
     option(string),
     "the same text but for where holes sit",
-    Option.map(strip, by_char),
-    Option.map(strip, segmented),
+    Option.map(~f=strip, by_char),
+    Option.map(~f=strip, segmented),
   );
 };
 
@@ -99,12 +95,13 @@ let fresh_prose = () => {
    binary and a unary minus print the same `-`. Ids, parentheses and
    projectors aside (Exp.fast_equal). */
 let term_of = (z: option(Haz3lcore.Zipper.t)) =>
-  Option.map(z => Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term, z);
+  Option.map(z, ~f=z =>
+    Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term
+  );
 let same_terms = (text, by_char, segmented) =>
   check(
     bool,
-    "the same term as to_zipper: "
-    ++ String.sub(text, 0, min(60, String.length(text))),
+    "the same term as to_zipper: " ++ String.prefix(text, 60),
     true,
     switch (term_of(by_char), term_of(segmented)) {
     | (Some(a), Some(b)) => Language.Exp.fast_equal(a, b)
@@ -130,7 +127,7 @@ let fallback_shaped = [
 ];
 let fallback_case = text =>
   test_case(
-    "fallback-shaped: " ++ String.sub(text, 0, min(24, String.length(text))),
+    "fallback-shaped: " ++ String.prefix(text, 24),
     `Quick,
     () => {
       same_as_to_zipper_with_holes(text);
@@ -153,17 +150,17 @@ let fallback_case = text =>
    cases above compare terms. */
 let sweep_cap = 1500;
 let rec hz_files = dir =>
-  Sys.readdir(dir)
+  Stdlib.Sys.readdir(dir)
   |> Array.to_list
-  |> List.sort(compare)
-  |> List.concat_map(f => {
+  |> List.sort(~compare=String.compare)
+  |> List.concat_map(~f=f => {
        let path = Filename.concat(dir, f);
-       Sys.is_directory(path)
+       Stdlib.Sys.is_directory(path)
          ? hz_files(path) : Filename.check_suffix(f, ".hz") ? [path] : [];
      });
 let corpus_root =
-  List.find_opt(
-    Sys.file_exists,
+  List.find(
+    ~f=Stdlib.Sys.file_exists,
     ["hazel-programs", "../../../hazel-programs"],
   );
 /* Every padding of every program is a few thousand parses, minutes of
@@ -178,32 +175,41 @@ let sweep_files =
   switch (corpus_root) {
   | None => []
   | Some(root) =>
-    let all = Sys.getenv_opt("HAZEL_SPLIT_SWEEP") == Some("all");
+    let all =
+      Option.equal(
+        String.equal,
+        Sys.getenv("HAZEL_SPLIT_SWEEP"),
+        Some("all"),
+      );
     hz_files(root)
-    |> List.filter(f =>
+    |> List.filter(~f=f =>
          if (all) {
-           let ic = open_in_bin(f);
-           let n = in_channel_length(ic);
-           close_in(ic);
-           n < sweep_cap;
+           Int64.(
+             In_channel.with_file(f, ~f=In_channel.length)
+             < of_int(sweep_cap)
+           );
          } else {
-           List.mem(Filename.basename(f), sweep_default);
+           List.mem(
+             sweep_default,
+             Filename.basename(f),
+             ~equal=String.equal,
+           );
          }
        );
   };
 let sweep = () => {
-  let show = Option.map(Haz3lcore.MarkerParse.to_text);
+  let show = Option.map(~f=Haz3lcore.MarkerParse.to_text);
   let drop_pad = (pad, s) =>
     String.length(s) >= pad
-    && String.sub(s, 0, pad) == String.make(pad, ' ')
-      ? String.sub(s, pad, String.length(s) - pad) : s;
+    && String.equal(String.prefix(s, pad), String.make(pad, ' '))
+      ? String.drop_prefix(s, pad) : s;
   let bad =
     sweep_files
-    |> List.concat_map(file => {
+    |> List.concat_map(~f=file => {
          let text = read(file);
          let expect = show(Haz3lcore.Parser.to_zipper(~root=Exp, text));
-         List.init(100, pad => pad)
-         |> List.filter_map(pad => {
+         List.init(100, ~f=pad => pad)
+         |> List.filter_map(~f=pad => {
               let got =
                 show(
                   Haz3lcore.Parser.to_zipper_segmented(
@@ -211,8 +217,8 @@ let sweep = () => {
                     String.make(pad, ' ') ++ text,
                   ),
                 )
-                |> Option.map(drop_pad(pad));
-              got == expect
+                |> Option.map(~f=drop_pad(pad));
+              Option.equal(String.equal, got, expect)
                 ? None
                 : Some(
                     Printf.sprintf(
@@ -231,7 +237,7 @@ let sweep = () => {
       List.length(sweep_files),
     ),
     [],
-    bad |> List.filteri((i, _) => i < 10),
+    List.take(bad, 10),
   );
 };
 
@@ -239,7 +245,7 @@ let tests = (
   "Parser.Segmented",
   [
     test_case("every split position of the corpus", `Slow, sweep),
-    ...List.map(fallback_case, fallback_shaped),
+    ...List.map(~f=fallback_case, fallback_shaped),
   ]
   @ [
     test_case("fresh prose", `Quick, fresh_prose),
