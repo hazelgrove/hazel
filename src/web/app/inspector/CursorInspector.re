@@ -1213,6 +1213,7 @@ let mod_view =
       ~globals,
       ~ctx: Ctx.t,
       cls: Cls.t,
+      ~user_term: Mod.t,
       ~marks: list(Mark.t),
       ~ty: option(Typ.t),
     )
@@ -1222,13 +1223,24 @@ let mod_view =
     div_err(inexhaustive_view(~globals, Cls.show(cls), example))
   | Some(_) => div_err([text("Type error")])
   | None =>
-    let cls_text = text(Cls.show(cls));
-    switch (cls, ty) {
-    | (_, None) => div_ok([cls_text])
-    | (Mod(ModType), Some(ty)) =>
-      div_ok([cls_text, text("="), view_type(~globals, ~ctx, ty)])
+    /* The member the item declares, `x : Int` or `T = Bool`; an item
+       binding a pattern that is not a name shows its class instead (the
+       term view already names the class). */
+    let subject =
+      switch (user_term.term) {
+      | ModType({term: Var(name), _}, _) => code(name)
+      | _ =>
+        switch (Option.bind(Mod.binder(user_term), ~f=Pat.is_var)) {
+        | Some(name) => code(name)
+        | None => text(Cls.show(cls))
+        }
+      };
+    switch (user_term.term, ty) {
+    | (_, None) => div_ok([subject])
+    | (ModType(_), Some(ty)) =>
+      div_ok([subject, text("="), view_type(~globals, ~ctx, ty)])
     | (_, Some(ty)) =>
-      div_ok([cls_text, text(":"), view_type(~globals, ~ctx, ty)])
+      div_ok([subject, text(":"), view_type(~globals, ~ctx, ty)])
     };
   };
 
@@ -1315,8 +1327,8 @@ let view_of_info = (~globals, ci): list(Node.t) => {
   let wrapper = status_view => [term_view(~globals, ci), status_view];
   switch (ci) {
   | Secondary(_) => wrapper(div([]))
-  | InfoMod({cls, marks, ty, ctx, _}) =>
-    wrapper(mod_view(~globals, ~ctx, cls, ~marks, ~ty))
+  | InfoMod({cls, user_term, marks, ty, ctx, _}) =>
+    wrapper(mod_view(~globals, ~ctx, cls, ~user_term, ~marks, ~ty))
   | InfoSig({cls, marks, _}) => wrapper(sig_view(cls, ~marks))
   | InfoMPat({cls, _}) => wrapper(div_ok([text(cls |> Cls.show)]))
   | InfoExp({cls, message, _} as ie) =>
