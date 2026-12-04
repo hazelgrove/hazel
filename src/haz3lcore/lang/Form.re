@@ -284,7 +284,7 @@ let rows_of: family => list(row) =
   | Valid => [mk_op_c(L, Drv(Exp), [Drv(Typ)])]
   | Syn => [mk(L, Mold.mk_bin'(P.ann, Drv(Exp), Drv(Exp), [], Drv(Typ)))]
   | And => [mk_infix(Drv(Exp), P.and_)]
-  | Impl => [mk_infix(Drv(Exp), P.impl)]
+  | Impl => [mk_infix(Drv(Exp), P.impl), mk_infix(Exp, P.impl)]
   | If => [
       mk_pre_c(L, P.if_, Drv(Exp), [Drv(Exp), Drv(Exp)]),
       mk_pre_c(L, P.if_, Exp, [Exp, Exp]),
