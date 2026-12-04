@@ -444,6 +444,18 @@ let test_path_root_goes_to_its_module =
     )
   );
 
+/* A member read through a module variable's path is rooted at the
+   variable's binding: here a parameter renamed apart from an outer module
+   of its name, whose x would be a Bool. */
+let test_member_path_of_shadowing_parameter =
+  fully_consistent_typecheck(
+    "A member's path roots at the parameter, not the outer module of its name",
+    {|module s = { type T = Bool; let x : T = true } in
+let g = fun (s : { type T = Int; let x : T }) -> (s.x : Int) in
+"ok"|},
+    Some(string()),
+  );
+
 let test_unknown_typed_root_is_not_an_error =
   no_marks_test(
     "A root of unknown type may be a module: its type path is not an error",
@@ -1873,6 +1885,28 @@ module S : SHOW = { type T = Int; let show = string_of_int } in
 let f = fun (x : S.T) -> S.show(x) in
 "ok"|},
     Some(string()),
+  );
+
+/* A sealed body's own `type T` is bound apart from an outer `T`; what the
+   signature expects of the body's items is read with T meaning the body's,
+   for a value item and for a type item, and sealing still hides it. */
+let test_sealed_body_member_named_like_outer_alias =
+  fully_consistent_typecheck(
+    "A sealed body's abstract member is its own, not an outer alias of its name",
+    {|type T = Bool in
+module M : { type T; type U = T; let x : U; let f : T -> Int } =
+  { type T = Int; type U = T; let x : U = 1; let f = fun (y : T) -> y + 1 } in
+M.f(M.x)|},
+    Some(int()),
+  );
+
+let test_sealed_member_named_like_outer_alias_stays_abstract =
+  inconsistent_typecheck(
+    "A sealed member named like an outer alias is not that alias",
+    {|type T = Bool in
+module M : { type T; let x : T } = { type T = Int; let x : T = 1 } in
+(M.x : Bool)|}
+    |> parse_exp,
   );
 
 let test_manifest_member_stays_transparent =
@@ -4336,6 +4370,7 @@ let tests = (
     test_value_shadowing_tuple_alias_hides_its_labels,
     test_unknown_typed_root_is_not_an_error,
     test_path_root_goes_to_its_module,
+    test_member_path_of_shadowing_parameter,
     /* Hole binders */
     test_holes_assume_missing_members,
     test_signature_hole_declares_extra_members,
@@ -4432,6 +4467,8 @@ let tests = (
     test_error_abstract_member_is_not_outer_alias,
     test_member_of_shadowing_module_parameter,
     test_member_of_shadowing_sealed_module,
+    test_sealed_body_member_named_like_outer_alias,
+    test_sealed_member_named_like_outer_alias_stays_abstract,
     test_manifest_member_stays_transparent,
     test_unsealed_module_stays_transparent,
     test_missing_type_member_mark,

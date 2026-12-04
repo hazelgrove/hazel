@@ -3043,7 +3043,8 @@ and uexp_to_info_map =
                 | TypeAbstract(_) => true
                 },
             expected,
-          );
+          )
+          |> ModuleHelpers.expected_in_body(ctx);
         let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
         let expectation = ModuleHelpers.expected_pat_type(~ctx, expected, p);
         let ana_pat =
@@ -3165,7 +3166,12 @@ and uexp_to_info_map =
                sees; a definition with holes is not compared, to stay
                gradual. The mark lands on the definition. */
             let (mismatched, m) =
-              switch (Sig.find_type_def(expected, label)) {
+              switch (
+                Sig.find_type_def(
+                  ModuleHelpers.expected_in_body(ctx, expected),
+                  label,
+                )
+              ) {
               | Some(expected)
                   when
                     !ModuleHelpers.type_declared_later(label, rest)
