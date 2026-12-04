@@ -1,5 +1,6 @@
+open Language;
 open Test_Statics_Prelude;
-open FTemp;
+open TempGrammar;
 open Typ;
 
 /* ===== WELL-TYPED MODULE TESTS ===== */

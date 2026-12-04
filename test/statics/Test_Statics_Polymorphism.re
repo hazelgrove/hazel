@@ -1,6 +1,7 @@
+open Language;
 open Alcotest;
 open Test_Statics_Prelude;
-open FTemp;
+open TempGrammar;
 open Typ;
 
 let tests = (
@@ -8,32 +9,30 @@ let tests = (
   [
     test_case("Example error annotations", `Quick, () => {
       annotated_tree_test(
-        "Inconsistent expectation on plus",
-        Typ.int(),
-        FIError.Exp.(
-          bin_op(
-            Int(Plus),
-            int(1),
-            string(
-              ~ann=
-                Some(
-                  Marks([
-                    ExpectationMismatch({
-                      ana: FTemp.Typ.int(),
-                      syn: FTemp.Typ.string(),
-                    }),
-                  ]),
-                ),
-              "hello",
-            ),
+        "Inconsistent expectation on plus", Typ.int(), ({tag}) =>
+        IdTagged.FreshGrammar.(
+          Exp.(
+            bin_op(
+              Int(Plus),
+              int(1),
+              tag(
+                Marks([
+                  ExpectationMismatch({
+                    ana: TempGrammar.Typ.int(),
+                    syn: TempGrammar.Typ.string(),
+                  }),
+                ]),
+                string("hello"),
+              ),
+            )
           )
-        ),
+        )
       )
     }),
     fully_consistent_typecheck(
       "Forall alpha equivalent in ascription",
       {|let x : poly a -> a = in (x : poly b -> b)|},
-      FTemp.Typ.(Some(poly(TPat.var("b"), var("b")))),
+      TempGrammar.Typ.(Some(poly(TPat.var("b"), var("b")))),
     ),
     fully_consistent_typecheck(
       "Forall alpha equivalent in let",
@@ -44,7 +43,7 @@ let tests = (
     fully_consistent_typecheck(
       "typfun binder shadows a type alias, so the body's `y` is not Int (#1717)",
       {|type y = Int in typfun y -> (? : y)|},
-      FTemp.Typ.(Some(poly(TPat.var("y"), var("y")))),
+      TempGrammar.Typ.(Some(poly(TPat.var("y"), var("y")))),
     ),
     inconsistent_typecheck(
       "Polymorphic Equality type inconsistency 1",

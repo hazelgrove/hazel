@@ -171,7 +171,7 @@ in ?|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          TempGrammar.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -211,7 +211,7 @@ let odd_length : [Int] -> Bool =
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          TempGrammar.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(cons(wild(), list_lit([]))),
@@ -290,7 +290,7 @@ let list_inexhaustive_nil =
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          TempGrammar.Typ.unknown(Internal),
           [],
           Grammar.Pat(IdTagged.FreshGrammar.Pat.(list_lit([]))),
         ),
@@ -311,7 +311,7 @@ let list_inexhaustive_cons =
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          TempGrammar.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(cons(wild(), cons(wild(), wild()))),
@@ -336,7 +336,7 @@ let list_inexhaustive_cons_long =
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          TempGrammar.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -366,7 +366,7 @@ let list_inexhaustive_tuple_with_elt =
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          TempGrammar.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -391,7 +391,7 @@ let list_inexhaustive_triple =
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          TempGrammar.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -416,7 +416,7 @@ let list_inexhaustive_triple_elt_first =
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          TempGrammar.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -441,7 +441,7 @@ let list_inexhaustive_middle_quad =
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          TempGrammar.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -482,7 +482,7 @@ end}}}|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          TempGrammar.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(big_int(Bigint.of_int(0))),
@@ -504,7 +504,7 @@ end}}}|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          TempGrammar.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -554,7 +554,7 @@ end}}}|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          TempGrammar.Typ.unknown(Internal),
           [],
           Grammar.Pat(IdTagged.FreshGrammar.Pat.(float(0.0))),
         ),
@@ -574,7 +574,7 @@ end}}}|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          TempGrammar.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(tuple([float(1.0), wild()])),
@@ -622,7 +622,7 @@ end}}}|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          TempGrammar.Typ.unknown(Internal),
           [],
           Grammar.Pat(IdTagged.FreshGrammar.Pat.(string("*"))),
         ),
@@ -642,7 +642,7 @@ end}}}|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          TempGrammar.Typ.unknown(Internal),
           [],
           Grammar.Pat(IdTagged.FreshGrammar.Pat.(string(""))),
         ),
@@ -663,7 +663,7 @@ end}}}|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          TempGrammar.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(tuple([string("*"), wild()])),
@@ -714,14 +714,14 @@ end}}} in ?
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          TempGrammar.Typ.unknown(Internal),
           [],
           Grammar.Pat(IdTagged.FreshGrammar.Pat.(bool(true))),
         ),
       ]),
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          TempGrammar.Typ.unknown(Internal),
           [],
           Grammar.Pat(IdTagged.FreshGrammar.Pat.(bool(false))),
         ),
@@ -824,7 +824,7 @@ end}}} in ?
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          TempGrammar.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -851,7 +851,7 @@ let x : Rank = ? in
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          TempGrammar.Typ.unknown(Internal),
           [],
           Grammar.Pat(IdTagged.FreshGrammar.Pat.(constructor("Jack", None))),
         ),
@@ -874,7 +874,7 @@ let f = {{{fun Ace -> ?}}} in
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          TempGrammar.Typ.unknown(Internal),
           [],
           Grammar.Pat(IdTagged.FreshGrammar.Pat.(constructor("Jack", None))),
         ),
@@ -900,7 +900,7 @@ in ?|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          TempGrammar.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -1000,7 +1000,7 @@ in ?|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          TempGrammar.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -1027,7 +1027,7 @@ in ?|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          TempGrammar.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -1080,7 +1080,7 @@ in ?|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          TempGrammar.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -1115,7 +1115,7 @@ in ?|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
+          TempGrammar.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -1140,8 +1140,9 @@ let labeled_tuple_additional_error = {
     Test_Statics_Prelude.(
       annotated_tree_test(
         {|case () | _ => ""| {{{([], a=?)}}} => "" end|},
-        FTemp.Typ.(string()),
-        FIError.(
+        TempGrammar.Typ.(string()),
+        ({tag}) =>
+        IdTagged.FreshGrammar.(
           Exp.(
             match(
               tuple([]),
@@ -1149,53 +1150,49 @@ let labeled_tuple_additional_error = {
                 (Pat.wild(), string("")),
                 (
                   Pat.(
-                    tuple(
-                      ~ann=
-                        Some(
+                    tag(
+                      Marks([
+                        Redundant,
+                        TupleLabelError({
+                          malformed_labels: [],
+                          duplicate_labels: [],
+                          invalid_labels: ["a"],
+                          typ:
+                            TempGrammar.Typ.prod([
+                              TempGrammar.Typ.list(
+                                TempGrammar.Typ.unknown(Internal),
+                              ),
+                              TempGrammar.Typ.tup_label(
+                                TempGrammar.Typ.label("a"),
+                                TempGrammar.Typ.unknown(Internal),
+                              ),
+                            ]),
+                        }),
+                      ]),
+                      tuple([
+                        list_lit([]),
+                        tag(
                           Marks([
-                            Redundant,
                             TupleLabelError({
                               malformed_labels: [],
                               duplicate_labels: [],
                               invalid_labels: ["a"],
                               typ:
-                                FTemp.Typ.prod([
-                                  FTemp.Typ.list(
-                                    FTemp.Typ.unknown(Internal),
-                                  ),
-                                  FTemp.Typ.tup_label(
-                                    FTemp.Typ.label("a"),
-                                    FTemp.Typ.unknown(Internal),
-                                  ),
-                                ]),
+                                TempGrammar.Typ.tup_label(
+                                  TempGrammar.Typ.label("a"),
+                                  TempGrammar.Typ.unknown(Internal),
+                                ),
                             }),
                           ]),
-                        ),
-                      [
-                        list_lit([]),
-                        tup_label(
-                          ~ann=
-                            Some(
-                              Marks([
-                                TupleLabelError({
-                                  malformed_labels: [],
-                                  duplicate_labels: [],
-                                  invalid_labels: ["a"],
-                                  typ:
-                                    FTemp.Typ.tup_label(
-                                      FTemp.Typ.label("a"),
-                                      FTemp.Typ.unknown(Internal),
-                                    ),
-                                }),
-                              ]),
+                          tup_label(
+                            tag(
+                              Marks([InvalidLabel("a", [])]),
+                              label("a"),
                             ),
-                          label(
-                            ~ann=Some(Marks([InvalidLabel("a", [])])),
-                            "a",
+                            empty_hole(),
                           ),
-                          empty_hole(),
                         ),
-                      ],
+                      ]),
                     )
                   ),
                   string(""),
@@ -1203,7 +1200,7 @@ let labeled_tuple_additional_error = {
               ],
             )
           )
-        ),
+        )
       )
     )
   });

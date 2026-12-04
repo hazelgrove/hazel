@@ -174,43 +174,26 @@ let parse_exp = (s: string) => {
   };
 };
 
-let annotate_static_errors = (exp: TermBase.exp_t, info_map: Statics.Map.t) => {
-  Grammar.map_exp_annotation(
-    ({ids, _}: IdTagged.IdTag.t) => {
-      switch (Statics.Map.lookup(List.hd_exn(ids), info_map)) {
-      | Some(info) =>
-        switch (Info.marks_of(info), Info.warnings_of(info)) {
-        | ([], []) => None
-        | (ms, []) => Some(Marks(ms))
-        | ([], ws) => Some(Warnings(ws))
-        | ([_, ..._], [_, ..._]) =>
-          Alcotest.fail(
-            "Both marks and warnings on the id: "
-            ++ Id.show(List.hd_exn(ids)),
-          )
-        }
-      | None =>
-        Alcotest.fail(
-          "No info found for the id: " ++ Id.show(List.hd_exn(ids)),
-        )
+let issue_of_info = (id: Id.t, info: Info.t): option(issue) =>
+  switch (Info.marks_of(info), Info.warnings_of(info)) {
+  | ([], []) => None
+  | (ms, []) => Some(Marks(ms))
+  | ([], ws) => Some(Warnings(ws))
+  | ([_, ..._], [_, ..._]) =>
+    Alcotest.fail("Both marks and warnings on the id: " ++ Id.show(id))
+  };
+
+let issues = (info_map: Statics.Map.t, exp: Exp.t): Id.Map.t(issue) =>
+  List.fold(IdTags.rep_ids(exp), ~init=Id.Map.empty, ~f=(acc, id) =>
+    switch (Statics.Map.lookup(id, info_map)) {
+    | Some(info) =>
+      switch (issue_of_info(id, info)) {
+      | Some(issue) => Id.Map.add(id, issue, acc)
+      | None => acc
       }
-    },
-    exp,
+    | None => Alcotest.fail("No info found for the id: " ++ Id.show(id))
+    }
   );
-};
-
-let annotated_exp: testable(Grammar.exp_t(option(issue))) =
-  testable(
-    Fmt.using([%derive.show: Grammar.exp_t(option(issue))], Fmt.string),
-    Grammar.equal_exp_t(Option.equal(equal_issue)),
-  );
-
-let fresh = (exp: Grammar.exp_t(unit)): TermBase.exp_t => {
-  Grammar.map_exp_annotation(
-    (_annotation): IdTagged.IdTag.t => IdTagged.IdTag.mk_internal([Id.mk()]),
-    exp,
-  );
-};
 
 // Get the type from the statics
 let type_of = (~static_map=?, f) => {
@@ -222,38 +205,34 @@ let type_of = (~static_map=?, f) => {
   Statics.Map.ty_of(IdTagged.rep_id(f), m);
 };
 
-let syntax_exp: testable(Grammar.exp_t(unit)) =
-  testable(
-    Fmt.using([%derive.show: Grammar.exp_t(unit)], Fmt.string),
-    Grammar.equal_exp_t(((), ()) => true),
-  );
-
-/* The statics of [expected_error_tree] put exactly the annotated marks and
+/* The statics of the term [build] makes put exactly the tagged marks and
    warnings on each node, and give it [expected_type]. With [source], the
-   term checked is [source]'s parse, which must equal the tree node for node,
-   parentheses included. */
+   term checked is [source]'s parse, which must equal the built term node for
+   node, parentheses included. */
 let annotated_tree_test =
-    (~source=?, name, expected_type, expected_error_tree) => {
-  let syntax = Grammar.map_exp_annotation(_ => (), expected_error_tree);
-  let term =
+    (~source=?, name, expected_type, build: IdTags.tagger(issue) => Exp.t) => {
+  let (built, expected) = IdTags.collect(build);
+  let (term, expected) =
     switch (source) {
     | Some(source) =>
       let term = parse_exp(source);
-      Alcotest.check(
-        syntax_exp,
-        "Parse of " ++ source,
-        syntax,
-        Grammar.map_exp_annotation(_ => (), term),
-      );
-      term;
-    | None => fresh(syntax)
+      if (!Equality.syntactic.exp(built, term)) {
+        Alcotest.failf(
+          "Parse of %s differs from the built term.\nBuilt: %s\nParsed: %s",
+          source,
+          Exp.show(built),
+          Exp.show(term),
+        );
+      };
+      (term, IdTags.rekey(~from=built, ~onto=term, expected));
+    | None => (built, expected)
     };
   let s = statics(term);
   Alcotest.check(
-    annotated_exp,
+    list(IdTags.testable_entry(~show=show_issue, ~equal=equal_issue)),
     name,
-    expected_error_tree,
-    annotate_static_errors(term, s),
+    IdTags.entries(s, term, expected),
+    IdTags.entries(s, term, issues(s, term)),
   );
   Alcotest.check(
     testable_typ,
@@ -336,16 +315,4 @@ let skip_known_bug = (message: string, expression: string) =>
       let _ = statics(uexp);
       ();
     }
-  });
-
-// FactoryInfoError
-module FIError =
-  Grammar.Factory({
-    type t = option(issue);
-    let default_value = () => None;
-  });
-module FTemp =
-  Grammar.Factory({
-    type t = IdTagged.IdTag.t;
-    let default_value = (): IdTagged.IdTag.t => IdTagged.IdTag.temp();
   });

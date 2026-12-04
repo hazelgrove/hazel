@@ -455,16 +455,14 @@ let derive_typ_tests = [
   ),
 ];
 
-let warned = item => Some(Warnings([item]));
+let warned = item => Warnings([item]);
 let mismatch = (ana, syn) =>
-  Some(
-    Marks([
-      ExpectationMismatch({
-        ana,
-        syn,
-      }),
-    ]),
-  );
+  Marks([
+    ExpectationMismatch({
+      ana,
+      syn,
+    }),
+  ]);
 
 let tests = (
   "Statics.Types",
@@ -476,7 +474,7 @@ let tests = (
   type F = a in
   x : F|},
       Some(
-        FTemp.(
+        TempGrammar.(
           Typ.(poly(TPat.var("a"), arrow(unknown(Internal), var("a"))))
         ),
       ),
@@ -488,64 +486,64 @@ let tests = (
       annotated_tree_test(
         ~source="type y = y in type ? = y in ?",
         "Marks and warnings",
-        FTemp.Typ.unknown(Internal),
-        FIError.Exp.(
-          ty_alias(
-            FIError.TPat.var(~ann=warned(TPat(NonContractive("y"))), "y"),
-            FIError.Typ.var("y"),
+        TempGrammar.Typ.unknown(Internal),
+        ({tag}) =>
+        IdTagged.FreshGrammar.(
+          Exp.(
             ty_alias(
-              FIError.TPat.empty_hole(),
-              FIError.Typ.var("y"),
-              empty_hole(),
-            ),
+              tag(warned(TPat(NonContractive("y"))), TPat.var("y")),
+              Typ.var("y"),
+              ty_alias(TPat.empty_hole(), Typ.var("y"), empty_hole()),
+            )
           )
-        ),
+        )
       )
     ),
     test_case(
       "No value has a type defined as itself",
       `Quick,
       () => {
-        let t = FTemp.Typ.var("T");
-        let loop = FTemp.Typ.(rec_(FTemp.TPat.var("T"), var("T")));
+        let t = TempGrammar.Typ.var("T");
+        let loop =
+          TempGrammar.Typ.(rec_(TempGrammar.TPat.var("T"), var("T")));
         annotated_tree_test(
           ~source=
             "type T = T in let a : T = 1 in let b : T = [1] in let c : T = fun (x : Int) -> x in (a, b, c)",
           "Marks and warnings",
-          FTemp.Typ.(prod([loop, loop, loop])),
-          FIError.Exp.(
-            ty_alias(
-              FIError.TPat.var(
-                ~ann=warned(TPat(NonContractive("T"))),
-                "T",
-              ),
-              FIError.Typ.var("T"),
-              let_(
-                FIError.Pat.(asc(var("a"), FIError.Typ.var("T"))),
-                int(~ann=mismatch(t, FTemp.Typ.int()), 1),
+          TempGrammar.Typ.(prod([loop, loop, loop])),
+          ({tag}) =>
+          IdTagged.FreshGrammar.(
+            Exp.(
+              ty_alias(
+                tag(warned(TPat(NonContractive("T"))), TPat.var("T")),
+                Typ.var("T"),
                 let_(
-                  FIError.Pat.(asc(var("b"), FIError.Typ.var("T"))),
-                  list_lit(
-                    ~ann=mismatch(t, FTemp.Typ.(list(int()))),
-                    [int(1)],
-                  ),
+                  Pat.(asc(var("a"), Typ.var("T"))),
+                  tag(mismatch(t, TempGrammar.Typ.int()), int(1)),
                   let_(
-                    FIError.Pat.(asc(var("c"), FIError.Typ.var("T"))),
-                    fn(
-                      ~ann=mismatch(t, FTemp.Typ.(arrow(int(), int()))),
-                      FIError.Pat.(
-                        parens(asc(var("x"), FIError.Typ.int()))
-                      ),
-                      var("x"),
-                      None,
-                      None,
+                    Pat.(asc(var("b"), Typ.var("T"))),
+                    tag(
+                      mismatch(t, TempGrammar.Typ.(list(int()))),
+                      list_lit([int(1)]),
                     ),
-                    parens(tuple([var("a"), var("b"), var("c")])),
+                    let_(
+                      Pat.(asc(var("c"), Typ.var("T"))),
+                      tag(
+                        mismatch(t, TempGrammar.Typ.(arrow(int(), int()))),
+                        fn(
+                          Pat.(parens(asc(var("x"), Typ.int()))),
+                          var("x"),
+                          None,
+                          None,
+                        ),
+                      ),
+                      parens(tuple([var("a"), var("b"), var("c")])),
+                    ),
                   ),
                 ),
-              ),
+              )
             )
-          ),
+          )
         );
       },
     ),
@@ -553,31 +551,32 @@ let tests = (
       "A variable or hole of a type defined as itself is that type",
       `Quick,
       () => {
-        let loop = FTemp.Typ.(rec_(FTemp.TPat.var("T"), var("T")));
+        let loop =
+          TempGrammar.Typ.(rec_(TempGrammar.TPat.var("T"), var("T")));
         annotated_tree_test(
           ~source="type T = T in fun (x : T) -> ((x : T), (? : T))",
           "Marks and warnings",
-          FTemp.Typ.(arrow(loop, prod([loop, loop]))),
-          FIError.Exp.(
-            ty_alias(
-              FIError.TPat.var(
-                ~ann=warned(TPat(NonContractive("T"))),
-                "T",
-              ),
-              FIError.Typ.var("T"),
-              fn(
-                FIError.Pat.(parens(asc(var("x"), FIError.Typ.var("T")))),
-                parens(
-                  tuple([
-                    parens(asc(var("x"), FIError.Typ.var("T"))),
-                    parens(asc(empty_hole(), FIError.Typ.var("T"))),
-                  ]),
+          TempGrammar.Typ.(arrow(loop, prod([loop, loop]))),
+          ({tag}) =>
+          IdTagged.FreshGrammar.(
+            Exp.(
+              ty_alias(
+                tag(warned(TPat(NonContractive("T"))), TPat.var("T")),
+                Typ.var("T"),
+                fn(
+                  Pat.(parens(asc(var("x"), Typ.var("T")))),
+                  parens(
+                    tuple([
+                      parens(asc(var("x"), Typ.var("T"))),
+                      parens(asc(empty_hole(), Typ.var("T"))),
+                    ]),
+                  ),
+                  None,
+                  None,
                 ),
-                None,
-                None,
-              ),
+              )
             )
-          ),
+          )
         );
       },
     ),
@@ -604,41 +603,46 @@ let tests = (
         `Quick,
         () => {
           let rec_type =
-            FTemp.Typ.(
+            TempGrammar.Typ.(
               rec_(
-                FTemp.TPat.var("x"),
-                rec_(FTemp.TPat.var("y"), var("x")),
+                TempGrammar.TPat.var("x"),
+                rec_(TempGrammar.TPat.var("y"), var("x")),
               )
             );
           let mismatch =
             Marks([
               ExpectationMismatch({
                 ana: rec_type,
-                syn: FTemp.Typ.prod([]),
+                syn: TempGrammar.Typ.prod([]),
               }),
             ]);
           annotated_tree_test(
             "fun (() : rec x -> rec y -> x) -> []",
-            FTemp.Typ.(arrow(rec_type, list(unknown(Internal)))),
-            FIError.Exp.(
-              fn(
-                FIError.Pat.(
-                  asc(
-                    tuple(~ann=Some(mismatch), []),
-                    FIError.Typ.(
-                      rec_(
-                        ~ann=warned(Typ(NonContractive("x"))),
-                        FIError.TPat.var("x"),
-                        rec_(FIError.TPat.var("y"), var("x")),
-                      )
-                    ),
-                  )
-                ),
-                list_lit([]),
-                None,
-                None,
+            TempGrammar.Typ.(arrow(rec_type, list(unknown(Internal)))),
+            ({tag}) =>
+            IdTagged.FreshGrammar.(
+              Exp.(
+                fn(
+                  Pat.(
+                    asc(
+                      tag(mismatch, tuple([])),
+                      Typ.(
+                        tag(
+                          warned(Typ(NonContractive("x"))),
+                          rec_(
+                            TPat.var("x"),
+                            rec_(TPat.var("y"), var("x")),
+                          ),
+                        )
+                      ),
+                    )
+                  ),
+                  list_lit([]),
+                  None,
+                  None,
+                )
               )
-            ),
+            )
           );
         },
       ),
@@ -649,41 +653,46 @@ let tests = (
         `Quick,
         () => {
           let rec_type =
-            FTemp.Typ.(
+            TempGrammar.Typ.(
               rec_(
-                FTemp.TPat.var("x"),
-                rec_(FTemp.TPat.empty_hole(), var("x")),
+                TempGrammar.TPat.var("x"),
+                rec_(TempGrammar.TPat.empty_hole(), var("x")),
               )
             );
           let mismatch =
             Marks([
               ExpectationMismatch({
                 ana: rec_type,
-                syn: FTemp.Typ.prod([]),
+                syn: TempGrammar.Typ.prod([]),
               }),
             ]);
           annotated_tree_test(
             "fun (() : rec x -> rec ? -> x) -> 132032.832758",
-            FTemp.Typ.(arrow(rec_type, float())),
-            FIError.Exp.(
-              fn(
-                FIError.Pat.(
-                  asc(
-                    tuple(~ann=Some(mismatch), []),
-                    FIError.Typ.(
-                      rec_(
-                        ~ann=warned(Typ(NonContractive("x"))),
-                        FIError.TPat.var("x"),
-                        rec_(FIError.TPat.empty_hole(), var("x")),
-                      )
-                    ),
-                  )
-                ),
-                float(132032.832758),
-                None,
-                None,
+            TempGrammar.Typ.(arrow(rec_type, float())),
+            ({tag}) =>
+            IdTagged.FreshGrammar.(
+              Exp.(
+                fn(
+                  Pat.(
+                    asc(
+                      tag(mismatch, tuple([])),
+                      Typ.(
+                        tag(
+                          warned(Typ(NonContractive("x"))),
+                          rec_(
+                            TPat.var("x"),
+                            rec_(TPat.empty_hole(), var("x")),
+                          ),
+                        )
+                      ),
+                    )
+                  ),
+                  float(132032.832758),
+                  None,
+                  None,
+                )
               )
-            ),
+            )
           );
         },
       ),
@@ -697,10 +706,10 @@ let tests = (
       "self-referential type alias in a pattern annotation (#1623)",
       {|type y = y -> ? in fun (A: (y)) -> a|},
       Some(
-        FTemp.Typ.(
+        TempGrammar.Typ.(
           arrow(
             rec_(
-              FTemp.TPat.var("y"),
+              TempGrammar.TPat.var("y"),
               arrow(var("y"), unknown(Hole(EmptyHole))),
             ),
             unknown(Internal),
@@ -711,17 +720,17 @@ let tests = (
     synthesizes(
       "nested rec types over a sum hole (#1999)",
       {|let (B: ((rec ? -> (rec ? -> (+ ?))))) = A in a|},
-      Some(FTemp.Typ.unknown(Internal)),
+      Some(TempGrammar.Typ.unknown(Internal)),
     ),
     fully_consistent_typecheck(
       "A constructor checks against a sum under nested rec binders",
       "let v : rec x -> rec y -> + A + B(x) = B(A) in 1",
-      Some(FTemp.Typ.int()),
+      Some(TempGrammar.Typ.int()),
     ),
     fully_consistent_typecheck(
       "An alias over a written rec type has the sum's constructors",
       "type T = rec y -> + A + B(T) in let v : T = B(A) in case v | A => 0 | B(_) => 1 end",
-      Some(FTemp.Typ.int()),
+      Some(TempGrammar.Typ.int()),
     ),
     inconsistent_typecheck(
       "A recursive occurrence under a differently named binder is not a hole",
@@ -746,63 +755,68 @@ let tests = (
     fully_consistent_typecheck(
       "A type application checks against an arrow type",
       "let f : poly a -> a -> a = typfun a -> fun x -> x in let g : Int -> Int = f@<Int> in g(1)",
-      Some(FTemp.Typ.int()),
+      Some(TempGrammar.Typ.int()),
     ),
     fully_consistent_typecheck(
       "A tuple checks against a recursive alias and destructures through its unrolling",
       "type T = (T, Int) in let x : T = (?, 3) in let (a, b) = x in b",
-      Some(FTemp.Typ.int()),
+      Some(TempGrammar.Typ.int()),
     ),
     fully_consistent_typecheck(
       "A function checks against a recursive arrow alias, recursively, and applies through it",
       "type T = Int -> T in let f : T = fun x -> f(x) in f(1)",
-      Some(FTemp.(Typ.(rec_(TPat.var("T"), arrow(int(), var("T")))))),
+      Some(
+        TempGrammar.(Typ.(rec_(TPat.var("T"), arrow(int(), var("T"))))),
+      ),
     ),
     fully_consistent_typecheck(
       "A labeled tuple is rearranged against a recursive alias through its unrolling",
       "type T = (next=T, val=Int) in let x : T = (val=3, next=?) in let (next=n, val=v) = x in v",
-      Some(FTemp.Typ.int()),
+      Some(TempGrammar.Typ.int()),
     ),
     fully_consistent_typecheck(
       "A recursive alias checks against its other phase",
       "type A = Int -> Int -> A in let f : A = fun x -> fun y -> f in let g : Int -> A = f in 0",
-      Some(FTemp.Typ.int()),
+      Some(TempGrammar.Typ.int()),
     ),
     test_case(
       "A written self-loop is warned where it is written and meets no other type",
       `Quick,
       () => {
-        let loop = FTemp.Typ.(rec_(FTemp.TPat.var("x"), var("x")));
+        let loop =
+          TempGrammar.Typ.(rec_(TempGrammar.TPat.var("x"), var("x")));
         annotated_tree_test(
           ~source="fun (y : rec x -> x) -> (y : Int)",
           "Marks and warnings",
-          FTemp.Typ.(arrow(loop, int())),
-          FIError.Exp.(
-            fn(
-              FIError.Pat.(
+          TempGrammar.Typ.(arrow(loop, int())),
+          ({tag}) =>
+          IdTagged.FreshGrammar.(
+            Exp.(
+              fn(
+                Pat.(
+                  parens(
+                    asc(
+                      var("y"),
+                      Typ.(
+                        tag(
+                          warned(Typ(NonContractive("x"))),
+                          rec_(TPat.var("x"), var("x")),
+                        )
+                      ),
+                    ),
+                  )
+                ),
                 parens(
                   asc(
-                    var("y"),
-                    FIError.Typ.(
-                      rec_(
-                        ~ann=warned(Typ(NonContractive("x"))),
-                        FIError.TPat.var("x"),
-                        var("x"),
-                      )
-                    ),
+                    tag(mismatch(TempGrammar.Typ.int(), loop), var("y")),
+                    Typ.int(),
                   ),
-                )
-              ),
-              parens(
-                asc(
-                  var(~ann=mismatch(FTemp.Typ.int(), loop), "y"),
-                  FIError.Typ.int(),
                 ),
-              ),
-              None,
-              None,
+                None,
+                None,
+              )
             )
-          ),
+          )
         );
       },
     ),
@@ -810,37 +824,42 @@ let tests = (
       "A self-loop in parentheses is warned and does not loop",
       `Quick,
       () => {
-        let loop = FTemp.Typ.(rec_(FTemp.TPat.var("x"), parens(var("x"))));
+        let loop =
+          TempGrammar.Typ.(
+            rec_(TempGrammar.TPat.var("x"), parens(var("x")))
+          );
         annotated_tree_test(
           ~source="fun (y : rec x -> (x)) -> (y : Int)",
           "Marks and warnings",
-          FTemp.Typ.(arrow(loop, int())),
-          FIError.Exp.(
-            fn(
-              FIError.Pat.(
+          TempGrammar.Typ.(arrow(loop, int())),
+          ({tag}) =>
+          IdTagged.FreshGrammar.(
+            Exp.(
+              fn(
+                Pat.(
+                  parens(
+                    asc(
+                      var("y"),
+                      Typ.(
+                        tag(
+                          warned(Typ(NonContractive("x"))),
+                          rec_(TPat.var("x"), parens(var("x"))),
+                        )
+                      ),
+                    ),
+                  )
+                ),
                 parens(
                   asc(
-                    var("y"),
-                    FIError.Typ.(
-                      rec_(
-                        ~ann=warned(Typ(NonContractive("x"))),
-                        FIError.TPat.var("x"),
-                        parens(var("x")),
-                      )
-                    ),
+                    tag(mismatch(TempGrammar.Typ.int(), loop), var("y")),
+                    Typ.int(),
                   ),
-                )
-              ),
-              parens(
-                asc(
-                  var(~ann=mismatch(FTemp.Typ.int(), loop), "y"),
-                  FIError.Typ.int(),
                 ),
-              ),
-              None,
-              None,
+                None,
+                None,
+              )
             )
-          ),
+          )
         );
       },
     ),
@@ -849,34 +868,42 @@ let tests = (
       `Quick,
       () => {
         let ty =
-          FTemp.Typ.(
-            rec_(FTemp.TPat.var("x"), rec_(FTemp.TPat.var("y"), var("x")))
+          TempGrammar.Typ.(
+            rec_(
+              TempGrammar.TPat.var("x"),
+              rec_(TempGrammar.TPat.var("y"), var("x")),
+            )
           );
         annotated_tree_test(
           ~source="fun (f : rec x -> rec y -> x) -> f",
           "Marks and warnings",
-          FTemp.Typ.arrow(ty, ty),
-          FIError.Exp.(
-            fn(
-              FIError.Pat.(
-                parens(
-                  asc(
-                    var("f"),
-                    FIError.Typ.(
-                      rec_(
-                        ~ann=warned(Typ(NonContractive("x"))),
-                        FIError.TPat.var("x"),
-                        rec_(FIError.TPat.var("y"), var("x")),
-                      )
+          TempGrammar.Typ.arrow(ty, ty),
+          ({tag}) =>
+          IdTagged.FreshGrammar.(
+            Exp.(
+              fn(
+                Pat.(
+                  parens(
+                    asc(
+                      var("f"),
+                      Typ.(
+                        tag(
+                          warned(Typ(NonContractive("x"))),
+                          rec_(
+                            TPat.var("x"),
+                            rec_(TPat.var("y"), var("x")),
+                          ),
+                        )
+                      ),
                     ),
-                  ),
-                )
-              ),
-              var("f"),
-              None,
-              None,
+                  )
+                ),
+                var("f"),
+                None,
+                None,
+              )
             )
-          ),
+          )
         );
       },
     ),
@@ -885,37 +912,42 @@ let tests = (
       `Quick,
       () => {
         let ty =
-          FTemp.Typ.(
-            rec_(FTemp.TPat.var("x"), rec_(FTemp.TPat.var("y"), var("y")))
+          TempGrammar.Typ.(
+            rec_(
+              TempGrammar.TPat.var("x"),
+              rec_(TempGrammar.TPat.var("y"), var("y")),
+            )
           );
         annotated_tree_test(
           ~source="fun (f : rec x -> rec y -> y) -> f",
           "Marks and warnings",
-          FTemp.Typ.arrow(ty, ty),
-          FIError.Exp.(
-            fn(
-              FIError.Pat.(
-                parens(
-                  asc(
-                    var("f"),
-                    FIError.Typ.(
-                      rec_(
-                        FIError.TPat.var("x"),
+          TempGrammar.Typ.arrow(ty, ty),
+          ({tag}) =>
+          IdTagged.FreshGrammar.(
+            Exp.(
+              fn(
+                Pat.(
+                  parens(
+                    asc(
+                      var("f"),
+                      Typ.(
                         rec_(
-                          ~ann=warned(Typ(NonContractive("y"))),
-                          FIError.TPat.var("y"),
-                          var("y"),
-                        ),
-                      )
+                          TPat.var("x"),
+                          tag(
+                            warned(Typ(NonContractive("y"))),
+                            rec_(TPat.var("y"), var("y")),
+                          ),
+                        )
+                      ),
                     ),
-                  ),
-                )
-              ),
-              var("f"),
-              None,
-              None,
+                  )
+                ),
+                var("f"),
+                None,
+                None,
+              )
             )
-          ),
+          )
         );
       },
     ),
@@ -924,37 +956,42 @@ let tests = (
       `Quick,
       () => {
         let ty =
-          FTemp.Typ.(
-            rec_(FTemp.TPat.var("x"), rec_(FTemp.TPat.var("x"), var("x")))
+          TempGrammar.Typ.(
+            rec_(
+              TempGrammar.TPat.var("x"),
+              rec_(TempGrammar.TPat.var("x"), var("x")),
+            )
           );
         annotated_tree_test(
           ~source="fun (f : rec x -> rec x -> x) -> f",
           "Marks and warnings",
-          FTemp.Typ.arrow(ty, ty),
-          FIError.Exp.(
-            fn(
-              FIError.Pat.(
-                parens(
-                  asc(
-                    var("f"),
-                    FIError.Typ.(
-                      rec_(
-                        FIError.TPat.var("x"),
+          TempGrammar.Typ.arrow(ty, ty),
+          ({tag}) =>
+          IdTagged.FreshGrammar.(
+            Exp.(
+              fn(
+                Pat.(
+                  parens(
+                    asc(
+                      var("f"),
+                      Typ.(
                         rec_(
-                          ~ann=warned(Typ(NonContractive("x"))),
-                          FIError.TPat.var("x"),
-                          var("x"),
-                        ),
-                      )
+                          TPat.var("x"),
+                          tag(
+                            warned(Typ(NonContractive("x"))),
+                            rec_(TPat.var("x"), var("x")),
+                          ),
+                        )
+                      ),
                     ),
-                  ),
-                )
-              ),
-              var("f"),
-              None,
-              None,
+                  )
+                ),
+                var("f"),
+                None,
+                None,
+              )
             )
-          ),
+          )
         );
       },
     ),
@@ -965,7 +1002,7 @@ let tests = (
     fully_consistent_typecheck(
       "A constructor argument checks against a recursive alias through its unrolling",
       "type T = (T, Int) in type L = + C(T) in let v : L = C(?, 2) in 0",
-      Some(FTemp.Typ.int()),
+      Some(TempGrammar.Typ.int()),
     ),
     test_case(
       "Type parse failure",

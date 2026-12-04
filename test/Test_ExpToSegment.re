@@ -51,17 +51,6 @@ let type_equivalent_to_make_term = (type_serialized: string) => {
   equivalent_to_make_term(expr_serialized);
 };
 
-module TempGrammar =
-  Grammar.Factory({
-    type t = IdTagged.IdTag.t;
-    let default_value: unit => IdTagged.IdTag.t =
-      () => {
-        ids: [Id.invalid],
-        secondary: IdTagged.IdTag.empty_secondary,
-        incomplete: [],
-        lexeme: None,
-      };
-  });
 let tests = (
   "ExpToSegment",
   [

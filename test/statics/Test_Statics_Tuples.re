@@ -1,7 +1,7 @@
 open Language;
 open Alcotest;
 open Test_Statics_Prelude;
-open FTemp;
+open TempGrammar;
 open Typ;
 module TupleExtension = {
   let tests = [
@@ -37,38 +37,37 @@ module TupleExtension = {
       ),
     ),
     test_case("Tuple extension with non-tuple args", `Quick, () =>
-      annotated_tree_test(
-        "1 ... 2",
-        unknown(Internal),
-        FIError.(
+      annotated_tree_test("1 ... 2", unknown(Internal), ({tag}) =>
+        IdTagged.FreshGrammar.(
           Exp.(
             tuple_extension(
-              int(~ann=Some(Marks([TupleExtensionRequiresTuples])), 1),
-              int(~ann=Some(Marks([TupleExtensionRequiresTuples])), 2),
+              tag(Marks([TupleExtensionRequiresTuples]), int(1)),
+              tag(Marks([TupleExtensionRequiresTuples]), int(2)),
             )
           )
-        ),
+        )
       )
     ),
     test_case("Tuple extension with hole", `Quick, () =>
-      annotated_tree_test(
-        "? ... (3, 4)",
-        unknown(Internal),
-        FIError.Exp.(
-          tuple_extension(empty_hole(), tuple([int(3), int(4)]))
-        ),
+      annotated_tree_test("? ... (3, 4)", unknown(Internal), _ =>
+        IdTagged.FreshGrammar.(
+          Exp.(tuple_extension(empty_hole(), tuple([int(3), int(4)])))
+        )
       )
     ),
     test_case("Tuple extension with hole in label position", `Quick, () =>
       annotated_tree_test(
         "(?=1, 2) ... (3, 4)",
         prod([tup_label(empty_hole(), int()), int(), int(), int()]),
-        FIError.Exp.(
-          tuple_extension(
-            tuple([tup_label(empty_hole(), int(1))]),
-            tuple([int(2), int(3), int(4)]),
+        _ =>
+        IdTagged.FreshGrammar.(
+          Exp.(
+            tuple_extension(
+              tuple([tup_label(empty_hole(), int(1))]),
+              tuple([int(2), int(3), int(4)]),
+            )
           )
-        ),
+        )
       )
     ),
   ];
@@ -95,42 +94,41 @@ module ProductProjection = {
             label("a"),
           )
         ),
-        FIError.(
+        ({tag}) =>
+        IdTagged.FreshGrammar.(
           Exp.(
             ty_alias(
               TPat.var("T"),
               Typ.(prod([tup_label(label("a"), int()), string()])),
               asc(
-                string(
-                  ~ann=
-                    FTemp.Typ.(
-                      Some(
-                        Marks([
-                          ExpectationMismatch({
-                            ana: prod_projection(var("T"), label("a")),
-                            syn: string(),
-                          }),
-                        ]),
-                      )
-                    ),
-                  "",
+                tag(
+                  TempGrammar.Typ.(
+                    Marks([
+                      ExpectationMismatch({
+                        ana: prod_projection(var("T"), label("a")),
+                        syn: string(),
+                      }),
+                    ])
+                  ),
+                  string(""),
                 ),
                 Typ.(prod_projection(var("T"), label("a"))),
               ),
             )
           )
-        ),
+        )
       )
     }),
     test_case("Missing label projection", `Quick, () => {
-      FIError.(
-        annotated_tree_test(
-          {|type T = (a=Int, String) in 1 : T.b |},
-          prod_projection(
-            prod([tup_label(label("a"), int()), string()]),
-            label("b"),
-          ),
-          FIError.Exp.(
+      annotated_tree_test(
+        {|type T = (a=Int, String) in 1 : T.b |},
+        prod_projection(
+          prod([tup_label(label("a"), int()), string()]),
+          label("b"),
+        ),
+        ({tag}) =>
+        IdTagged.FreshGrammar.(
+          Exp.(
             ty_alias(
               TPat.var("T"),
               Typ.(prod([tup_label(label("a"), int()), string()])),
@@ -139,15 +137,15 @@ module ProductProjection = {
                 Typ.(
                   prod_projection(
                     var("T"),
-                    label(
-                      ~ann=Some(Marks([Mark.InvalidLabel("b", ["a"])])),
-                      "b",
+                    tag(
+                      Marks([Mark.InvalidLabel("b", ["a"])]),
+                      label("b"),
                     ),
                   )
                 ),
               ),
             )
-          ),
+          )
         )
       )
     }),
@@ -184,33 +182,36 @@ module ExplicitlyUnlabeledTuples = {
       annotated_tree_test(
         {|(_=1) : (_=String)|},
         prod([tup_label(explicit_non_label(), string())]),
-        FIError.(
+        ({tag}) =>
+        IdTagged.FreshGrammar.(
           Exp.(
             asc(
-              tuple(
-                ~ann=
-                  Some(
-                    FTemp.Typ.(
+              tag(
+                TempGrammar.Typ.(
+                  Marks([
+                    ExpectationMismatch({
+                      ana:
+                        parens(
+                          prod([tup_label(explicit_non_label(), string())]),
+                        ),
+                      syn: prod([tup_label(explicit_non_label(), int())]),
+                    }),
+                  ])
+                ),
+                tuple([
+                  tag(
+                    TempGrammar.Typ.(
                       Marks([
                         ExpectationMismatch({
-                          ana:
-                            parens(
-                              prod([
-                                tup_label(explicit_non_label(), string()),
-                              ]),
-                            ),
-                          syn:
-                            prod([tup_label(explicit_non_label(), int())]),
+                          ana: string(),
+                          syn: int(),
                         }),
                       ])
                     ),
-                  ),
-                [
-                  tup_label(
-                    explicit_non_label(),
-                    ~ann=
-                      Some(
-                        FTemp.Typ.(
+                    tup_label(
+                      explicit_non_label(),
+                      tag(
+                        TempGrammar.Typ.(
                           Marks([
                             ExpectationMismatch({
                               ana: string(),
@@ -218,30 +219,18 @@ module ExplicitlyUnlabeledTuples = {
                             }),
                           ])
                         ),
+                        int(1),
                       ),
-                    int(
-                      ~ann=
-                        Some(
-                          FTemp.Typ.(
-                            Marks([
-                              ExpectationMismatch({
-                                ana: string(),
-                                syn: int(),
-                              }),
-                            ])
-                          ),
-                        ),
-                      1,
                     ),
                   ),
-                ],
+                ]),
               ),
               Typ.(
                 parens(prod([tup_label(explicit_non_label(), string())]))
               ),
             )
           )
-        ),
+        )
       )
     ),
     fully_consistent_typecheck(
@@ -265,7 +254,8 @@ let tests = (
           tup_label(label("a"), int()),
           tup_label(label("b"), int()),
         ]),
-        FIError.(
+        ({tag}) =>
+        IdTagged.FreshGrammar.(
           Exp.(
             let_(
               Pat.(var("x")),
@@ -284,31 +274,28 @@ let tests = (
                     ),
                   )
                 ),
-                var(
-                  ~ann=
-                    Some(
-                      FTemp.Typ.(
-                        Marks([
-                          ExpectationMismatch({
-                            ana:
-                              parens(
-                                prod([
-                                  tup_label(label("a"), int()),
-                                  tup_label(label("b"), int()),
-                                ]),
-                              ),
-                            syn: prod([int(), int()]),
-                          }),
-                        ])
-                      ),
-                    ),
-                  "x",
+                tag(
+                  TempGrammar.Typ.(
+                    Marks([
+                      ExpectationMismatch({
+                        ana:
+                          parens(
+                            prod([
+                              tup_label(label("a"), int()),
+                              tup_label(label("b"), int()),
+                            ]),
+                          ),
+                        syn: prod([int(), int()]),
+                      }),
+                    ])
+                  ),
+                  var("x"),
                 ),
                 var("y"),
               ),
             )
           )
-        ),
+        )
       )
     }),
     fully_consistent_typecheck(
@@ -328,7 +315,8 @@ let tests = (
       annotated_tree_test(
         "let x : (l=String) = 1 in x",
         prod([tup_label(label("l"), string())]),
-        FIError.(
+        ({tag}) =>
+        IdTagged.FreshGrammar.(
           Exp.(
             let_(
               Pat.(
@@ -337,24 +325,21 @@ let tests = (
                   Typ.(parens(prod([tup_label(label("l"), string())]))),
                 )
               ),
-              int(
-                ~ann=
-                  Some(
-                    FTemp.Typ.(
-                      Marks([
-                        ExpectationMismatch({
-                          ana: string(),
-                          syn: int(),
-                        }),
-                      ])
-                    ),
-                  ),
-                1,
+              tag(
+                TempGrammar.Typ.(
+                  Marks([
+                    ExpectationMismatch({
+                      ana: string(),
+                      syn: int(),
+                    }),
+                  ])
+                ),
+                int(1),
               ),
               var("x"),
             )
           )
-        ),
+        )
       )
     }),
     fully_consistent_typecheck(
@@ -453,19 +438,35 @@ let tests = (
           tup_label(label("b"), float()),
           string(),
         ]),
-        FIError.(
+        ({tag}) =>
+        IdTagged.FreshGrammar.(
           Exp.(
             asc(
-              parens(
-                ~ann=
-                  Some(
+              tag(
+                Marks([
+                  TupleLabelError({
+                    malformed_labels: [],
+                    duplicate_labels: [],
+                    invalid_labels: ["z"],
+                    typ:
+                      TempGrammar.Typ.(
+                        prod([
+                          tup_label(label("a"), int()),
+                          tup_label(label("b"), float()),
+                          tup_label(label("z"), string()),
+                        ])
+                      ),
+                  }),
+                ]),
+                parens(
+                  tag(
                     Marks([
                       TupleLabelError({
                         malformed_labels: [],
                         duplicate_labels: [],
                         invalid_labels: ["z"],
                         typ:
-                          FTemp.Typ.(
+                          TempGrammar.Typ.(
                             prod([
                               tup_label(label("a"), int()),
                               tup_label(label("b"), float()),
@@ -474,50 +475,30 @@ let tests = (
                           ),
                       }),
                     ]),
-                  ),
-                tuple(
-                  ~ann=
-                    Some(
-                      Marks([
-                        TupleLabelError({
-                          malformed_labels: [],
-                          duplicate_labels: [],
-                          invalid_labels: ["z"],
-                          typ:
-                            FTemp.Typ.(
-                              prod([
-                                tup_label(label("a"), int()),
-                                tup_label(label("b"), float()),
-                                tup_label(label("z"), string()),
-                              ])
-                            ),
-                        }),
-                      ]),
-                    ),
-                  [
-                    int(1),
-                    float(1.2),
-                    tup_label(
-                      ~ann=
-                        Some(
-                          FTemp.Typ.(
-                            Marks([
-                              TupleLabelError({
-                                malformed_labels: [],
-                                duplicate_labels: [],
-                                invalid_labels: ["z"],
-                                typ: tup_label(label("z"), string()),
-                              }),
-                            ])
-                          ),
+                    tuple([
+                      int(1),
+                      float(1.2),
+                      tag(
+                        TempGrammar.Typ.(
+                          Marks([
+                            TupleLabelError({
+                              malformed_labels: [],
+                              duplicate_labels: [],
+                              invalid_labels: ["z"],
+                              typ: tup_label(label("z"), string()),
+                            }),
+                          ])
                         ),
-                      label(
-                        ~ann=Some(Marks([InvalidLabel("z", ["a", "b"])])),
-                        "z",
+                        tup_label(
+                          tag(
+                            Marks([InvalidLabel("z", ["a", "b"])]),
+                            label("z"),
+                          ),
+                          string("hello"),
+                        ),
                       ),
-                      string("hello"),
-                    ),
-                  ],
+                    ]),
+                  ),
                 ),
               ),
               Typ.(
@@ -531,67 +512,67 @@ let tests = (
               ),
             )
           )
-        ),
+        )
       )
     }),
     test_case(
       "Duplicate label synthesis",
       `Quick,
       () => {
-        let duplicate_a_tuple_exp_ann: option(issue) =
-          Some(
+        let duplicate_a_tuple_exp_ann: issue =
+          Marks([
+            TupleLabelError({
+              malformed_labels: [],
+              duplicate_labels: ["a", "a"],
+              invalid_labels: [],
+              typ:
+                TempGrammar.Typ.(
+                  prod([tup_label(label("a"), unknown(Internal))])
+                ),
+            }),
+          ]);
+        let label_error: issue =
+          Marks([DuplicateLabel("a", TempGrammar.Typ.label("a"))]);
+        let tup_label_error = (typ): issue =>
+          TempGrammar.Typ.(
             Marks([
               TupleLabelError({
                 malformed_labels: [],
-                duplicate_labels: ["a", "a"],
+                duplicate_labels: ["a"],
                 invalid_labels: [],
-                typ:
-                  FTemp.Typ.(
-                    prod([tup_label(label("a"), unknown(Internal))])
-                  ),
+                typ: tup_label(label("a"), typ),
               }),
-            ]),
-          );
-        let label_error: option(issue) =
-          Some(Marks([DuplicateLabel("a", FTemp.Typ.label("a"))]));
-        let tup_label_error = (typ): option(issue) =>
-          Some(
-            FTemp.Typ.(
-              Marks([
-                TupleLabelError({
-                  malformed_labels: [],
-                  duplicate_labels: ["a"],
-                  invalid_labels: [],
-                  typ: tup_label(label("a"), typ),
-                }),
-              ])
-            ),
+            ])
           );
         annotated_tree_test(
           {|(a="hello", a=3)|},
           prod([tup_label(label("a"), unknown(Internal))]),
-          FIError.(
+          ({tag}) =>
+          IdTagged.FreshGrammar.(
             Exp.(
-              parens(
-                ~ann=duplicate_a_tuple_exp_ann,
-                tuple(
-                  ~ann=duplicate_a_tuple_exp_ann,
-                  [
-                    tup_label(
-                      ~ann=tup_label_error(FTemp.Typ.string()),
-                      label(~ann=label_error, "a"),
-                      string("hello"),
-                    ),
-                    tup_label(
-                      ~ann=tup_label_error(FTemp.Typ.int()),
-                      label(~ann=label_error, "a"),
-                      int(3),
-                    ),
-                  ],
+              tag(
+                duplicate_a_tuple_exp_ann,
+                parens(
+                  tag(
+                    duplicate_a_tuple_exp_ann,
+                    tuple([
+                      tag(
+                        tup_label_error(TempGrammar.Typ.string()),
+                        tup_label(
+                          tag(label_error, label("a")),
+                          string("hello"),
+                        ),
+                      ),
+                      tag(
+                        tup_label_error(TempGrammar.Typ.int()),
+                        tup_label(tag(label_error, label("a")), int(3)),
+                      ),
+                    ]),
+                  ),
                 ),
               )
             )
-          ),
+          )
         );
       },
     ),
@@ -600,35 +581,48 @@ let tests = (
       parse_exp({|((a=1, a=2) : (a=Int, b=Int))|}),
     ),
     test_case("Bad label projection", `Quick, () => {
-      annotated_tree_test(
-        {|(1, 2) . 1|},
-        unknown(Internal),
-        FIError.(
+      annotated_tree_test({|(1, 2) . 1|}, unknown(Internal), ({tag}) =>
+        IdTagged.FreshGrammar.(
           Exp.(
-            dot(
-              ~ann=
-                Some(
-                  Marks([
-                    BadLabel(Exp(FTemp.Exp.(multi_hole([Exp(int(1))])))),
-                  ]),
+            tag(
+              Marks([
+                BadLabel(
+                  Exp(TempGrammar.Exp.(multi_hole([Exp(int(1))]))),
                 ),
-              tuple([int(1), int(2)]),
-              multi_hole(~ann=Some(Marks([IsMulti])), [Exp(int(1))]),
+              ]),
+              dot(
+                tuple([int(1), int(2)]),
+                tag(Marks([IsMulti]), multi_hole([Exp(int(1))])),
+              ),
             )
           )
-        ),
+        )
       )
     }),
     test_case("Singleton Bad label synthesis", `Quick, () => {
       annotated_tree_test(
         {|(1="hello")|},
         prod([tup_label(unknown(Internal), string())]),
-        FIError.(
+        ({tag}) =>
+        IdTagged.FreshGrammar.(
           Exp.(
-            parens(
-              ~ann=
-                Some(
-                  FTemp.(
+            tag(
+              TempGrammar.(
+                Marks([
+                  TupleLabelError({
+                    malformed_labels: [
+                      Exp.(Exp(multi_hole([Exp(label("1"))]))),
+                    ],
+                    duplicate_labels: [],
+                    invalid_labels: [],
+                    typ:
+                      Typ.(prod([tup_label(unknown(Internal), string())])),
+                  }),
+                ])
+              ),
+              parens(
+                tag(
+                  TempGrammar.(
                     Marks([
                       TupleLabelError({
                         malformed_labels: [
@@ -643,72 +637,54 @@ let tests = (
                       }),
                     ])
                   ),
-                ),
-              tuple(
-                ~ann=
-                  Some(
-                    FTemp.(
-                      Marks([
-                        TupleLabelError({
-                          malformed_labels: [
-                            Exp.(Exp(multi_hole([Exp(label("1"))]))),
-                          ],
-                          duplicate_labels: [],
-                          invalid_labels: [],
-                          typ:
-                            Typ.(
-                              prod([tup_label(unknown(Internal), string())])
-                            ),
-                        }),
-                      ])
-                    ),
-                  ),
-                [
-                  tup_label(
-                    ~ann=
-                      Some(
-                        FTemp.(
-                          Marks([
-                            TupleLabelError({
-                              malformed_labels: [
-                                Exp.(Exp(multi_hole([Exp(label("1"))]))),
-                              ],
-                              duplicate_labels: [],
-                              invalid_labels: [],
-                              typ:
-                                Typ.(tup_label(unknown(Internal), string())),
-                            }),
-                          ])
-                        ),
+                  tuple([
+                    tag(
+                      TempGrammar.(
+                        Marks([
+                          TupleLabelError({
+                            malformed_labels: [
+                              Exp.(Exp(multi_hole([Exp(label("1"))]))),
+                            ],
+                            duplicate_labels: [],
+                            invalid_labels: [],
+                            typ:
+                              Typ.(tup_label(unknown(Internal), string())),
+                          }),
+                        ])
                       ),
-                    multi_hole(
-                      ~ann=
-                        Some(
+                      tup_label(
+                        tag(
                           Marks([
                             IsMulti,
                             BadLabel(
                               Exp(
-                                FTemp.Exp.(multi_hole([Exp(label("1"))])),
+                                TempGrammar.Exp.(
+                                  multi_hole([Exp(label("1"))])
+                                ),
+                              ),
+                            ),
+                          ]),
+                          multi_hole([
+                            Exp(
+                              tag(
+                                Marks([UnexpectedLabelSort("1")]),
+                                label(
+                                  // Has UnexpectedLabelSort because the label is wrapped in a multi-hole
+                                  "1",
+                                ),
                               ),
                             ),
                           ]),
                         ),
-                      [
-                        Exp(
-                          label(
-                            ~ann=Some(Marks([UnexpectedLabelSort("1")])), // Has UnexpectedLabelSort because the label is wrapped in a multi-hole
-                            "1",
-                          ),
-                        ),
-                      ],
+                        string("hello"),
+                      ),
                     ),
-                    string("hello"),
-                  ),
-                ],
+                  ]),
+                ),
               ),
             )
           )
-        ),
+        )
       )
     }),
     test_case("Bad label synthesis", `Quick, () => {
@@ -718,12 +694,31 @@ let tests = (
           tup_label(unknown(Internal), string()),
           tup_label(label("a"), int()),
         ]),
-        FIError.(
+        ({tag}) =>
+        IdTagged.FreshGrammar.(
           Exp.(
-            parens(
-              ~ann=
-                Some(
-                  FTemp.(
+            tag(
+              TempGrammar.(
+                Marks([
+                  TupleLabelError({
+                    malformed_labels: [
+                      Exp.(Exp(multi_hole([Exp(int(1))]))),
+                    ],
+                    duplicate_labels: [],
+                    invalid_labels: [],
+                    typ:
+                      Typ.(
+                        prod([
+                          tup_label(unknown(Internal), string()),
+                          tup_label(label("a"), int()),
+                        ])
+                      ),
+                  }),
+                ])
+              ),
+              parens(
+                tag(
+                  TempGrammar.(
                     Marks([
                       TupleLabelError({
                         malformed_labels: [
@@ -741,97 +736,88 @@ let tests = (
                       }),
                     ])
                   ),
-                ),
-              tuple(
-                ~ann=
-                  Some(
-                    FTemp.(
-                      Marks([
-                        TupleLabelError({
-                          malformed_labels: [
-                            Exp.(Exp(multi_hole([Exp(int(1))]))),
-                          ],
-                          duplicate_labels: [],
-                          invalid_labels: [],
-                          typ:
-                            Typ.(
-                              prod([
-                                tup_label(unknown(Internal), string()),
-                                tup_label(label("a"), int()),
-                              ])
-                            ),
-                        }),
-                      ])
-                    ),
-                  ),
-                [
-                  tup_label(
-                    ~ann=
-                      Some(
-                        FTemp.(
-                          Marks([
-                            TupleLabelError({
-                              malformed_labels: [
-                                Exp.(Exp(multi_hole([Exp(int(1))]))),
-                              ],
-                              duplicate_labels: [],
-                              invalid_labels: [],
-                              typ:
-                                Typ.(tup_label(unknown(Internal), string())),
-                            }),
-                          ])
-                        ),
+                  tuple([
+                    tag(
+                      TempGrammar.(
+                        Marks([
+                          TupleLabelError({
+                            malformed_labels: [
+                              Exp.(Exp(multi_hole([Exp(int(1))]))),
+                            ],
+                            duplicate_labels: [],
+                            invalid_labels: [],
+                            typ:
+                              Typ.(tup_label(unknown(Internal), string())),
+                          }),
+                        ])
                       ),
-                    multi_hole(
-                      ~ann=
-                        Some(
+                      tup_label(
+                        tag(
                           Marks([
                             IsMulti,
                             BadLabel(
-                              Exp(FTemp.Exp.(multi_hole([Exp(int(1))]))),
+                              Exp(
+                                TempGrammar.Exp.(multi_hole([Exp(int(1))])),
+                              ),
                             ),
                           ]),
+                          multi_hole([Exp(int(1))]),
                         ),
-                      [Exp(int(1))],
+                        string("hello"),
+                      ),
                     ),
-                    string("hello"),
-                  ),
-                  tup_label(label("a"), int(3)),
-                ],
+                    tup_label(label("a"), int(3)),
+                  ]),
+                ),
               ),
             )
           )
-        ),
+        )
       )
     }),
     test_case("Extra Label", `Quick, () => {
       annotated_tree_test(
         {|let extra_label : (Int, a=String) = (c=1, a="hello") in true|},
         bool(),
-        FIError.(
+        ({tag}) =>
+        IdTagged.FreshGrammar.(
           Exp.(
             let_(
               Pat.(
                 asc(
-                  var(
-                    ~ann=Some(Warnings([Pat(UnusedVar("extra_label"))])),
-                    "extra_label",
+                  tag(
+                    Warnings([Pat(UnusedVar("extra_label"))]),
+                    var("extra_label"),
                   ),
                   Typ.(
                     parens(prod([int(), tup_label(label("a"), string())]))
                   ),
                 )
               ),
-              parens(
-                ~ann=
-                  Some(
+              tag(
+                Marks([
+                  TupleLabelError({
+                    malformed_labels: [],
+                    duplicate_labels: [],
+                    invalid_labels: ["c"],
+                    typ:
+                      TempGrammar.Typ.(
+                        prod([
+                          tup_label(label("c"), int()),
+                          tup_label(label("a"), string()),
+                        ])
+                      ),
+                  }),
+                ]),
+                parens(
+                  tag(
                     Marks([
                       TupleLabelError({
                         malformed_labels: [],
                         duplicate_labels: [],
                         invalid_labels: ["c"],
                         typ:
-                          FTemp.Typ.(
+                          TempGrammar.Typ.(
                             prod([
                               tup_label(label("c"), int()),
                               tup_label(label("a"), string()),
@@ -839,72 +825,66 @@ let tests = (
                           ),
                       }),
                     ]),
-                  ),
-                tuple(
-                  ~ann=
-                    Some(
-                      Marks([
-                        TupleLabelError({
-                          malformed_labels: [],
-                          duplicate_labels: [],
-                          invalid_labels: ["c"],
-                          typ:
-                            FTemp.Typ.(
-                              prod([
-                                tup_label(label("c"), int()),
-                                tup_label(label("a"), string()),
-                              ])
+                    tuple([
+                      {
+                        tag(
+                          Marks([
+                            TupleLabelError({
+                              malformed_labels: [],
+                              duplicate_labels: [],
+                              invalid_labels: ["c"],
+                              typ:
+                                TempGrammar.Typ.(
+                                  tup_label(label("c"), int())
+                                ),
+                            }),
+                          ]),
+                          tup_label(
+                            tag(
+                              Marks([InvalidLabel("c", ["a"])]),
+                              label("c"),
                             ),
-                        }),
-                      ]),
-                    ),
-                  [
-                    {
-                      tup_label(
-                        ~ann=
-                          Some(
-                            Marks([
-                              TupleLabelError({
-                                malformed_labels: [],
-                                duplicate_labels: [],
-                                invalid_labels: ["c"],
-                                typ:
-                                  FTemp.Typ.(tup_label(label("c"), int())),
-                              }),
-                            ]),
+                            int(1),
                           ),
-                        label(
-                          ~ann=Some(Marks([InvalidLabel("c", ["a"])])),
-                          "c",
-                        ),
-                        int(1),
-                      );
-                    },
-                    tup_label(label("a"), string("hello")),
-                  ],
+                        );
+                      },
+                      tup_label(label("a"), string("hello")),
+                    ]),
+                  ),
                 ),
               ),
               bool(true),
             )
           )
-        ),
+        )
       )
     }),
     test_case("tuple ascribed to non-tuple", `Quick, () => {
       annotated_tree_test(
-        {|(a=1, b=2) : Int|},
-        FTemp.Typ.int(),
-        FIError.(
+        {|(a=1, b=2) : Int|}, TempGrammar.Typ.int(), ({tag}) =>
+        IdTagged.FreshGrammar.(
           Exp.(
             asc(
-              parens(
-                ~ann=
-                  Some(
+              tag(
+                Marks([
+                  ExpectationMismatch({
+                    ana: TempGrammar.Typ.int(),
+                    syn:
+                      TempGrammar.Typ.(
+                        prod([
+                          tup_label(label("a"), int()),
+                          tup_label(label("b"), int()),
+                        ])
+                      ),
+                  }),
+                ]),
+                parens(
+                  tag(
                     Marks([
                       ExpectationMismatch({
-                        ana: FTemp.Typ.int(),
+                        ana: TempGrammar.Typ.int(),
                         syn:
-                          FTemp.Typ.(
+                          TempGrammar.Typ.(
                             prod([
                               tup_label(label("a"), int()),
                               tup_label(label("b"), int()),
@@ -912,33 +892,17 @@ let tests = (
                           ),
                       }),
                     ]),
+                    tuple([
+                      tup_label(label("a"), int(1)),
+                      tup_label(label("b"), int(2)),
+                    ]),
                   ),
-                tuple(
-                  ~ann=
-                    Some(
-                      Marks([
-                        ExpectationMismatch({
-                          ana: FTemp.Typ.int(),
-                          syn:
-                            FTemp.Typ.(
-                              prod([
-                                tup_label(label("a"), int()),
-                                tup_label(label("b"), int()),
-                              ])
-                            ),
-                        }),
-                      ]),
-                    ),
-                  [
-                    tup_label(label("a"), int(1)),
-                    tup_label(label("b"), int(2)),
-                  ],
                 ),
               ),
               Typ.int(),
             )
           )
-        ),
+        )
       )
     }),
     fully_consistent_typecheck(
@@ -957,12 +921,10 @@ let tests = (
       Some(list(int())),
     ),
     test_case("Label not in tuple", `Quick, () => {
-      annotated_tree_test(
-        {|'a'|},
-        unknown(Internal),
-        FIError.(
-          Exp.(label(~ann=Some(Marks([UnexpectedLabelSort("a")])), "a"))
-        ),
+      annotated_tree_test({|'a'|}, unknown(Internal), ({tag}) =>
+        IdTagged.FreshGrammar.(
+          Exp.(tag(Marks([UnexpectedLabelSort("a")]), label("a")))
+        )
       )
     }),
     fully_consistent_typecheck(
@@ -979,61 +941,59 @@ let tests = (
       "Nested tuple with duplicate labels",
       `Quick,
       () => {
-        let duplicate_a_label_exp_ann: option(issue) =
-          Some(Marks([DuplicateLabel("a", FTemp.Typ.label("a"))]));
-        let tup_label_error: option(issue) =
-          Some(
-            Typ.(
-              Marks([
-                TupleLabelError({
-                  malformed_labels: [],
-                  duplicate_labels: ["a"],
-                  invalid_labels: [],
-                  typ: tup_label(label("a"), int()),
-                }),
-              ])
-            ),
+        let duplicate_a_label_exp_ann: issue =
+          Marks([DuplicateLabel("a", TempGrammar.Typ.label("a"))]);
+        let tup_label_error: issue =
+          Typ.(
+            Marks([
+              TupleLabelError({
+                malformed_labels: [],
+                duplicate_labels: ["a"],
+                invalid_labels: [],
+                typ: tup_label(label("a"), int()),
+              }),
+            ])
           );
         annotated_tree_test(
           {|((a=1,a=2), 3)|},
           prod([prod([tup_label(label("a"), unknown(Internal))]), int()]),
-          FIError.(
+          ({tag}) =>
+          IdTagged.FreshGrammar.(
             Exp.(
               tuple([
-                tuple(
-                  ~ann=
-                    Some(
-                      FTemp.Typ.(
-                        Marks([
-                          TupleLabelError({
-                            malformed_labels: [],
-                            duplicate_labels: ["a", "a"],
-                            invalid_labels: [],
-                            typ:
-                              prod([
-                                tup_label(label("a"), unknown(Internal)),
-                              ]),
-                          }),
-                        ])
+                tag(
+                  TempGrammar.Typ.(
+                    Marks([
+                      TupleLabelError({
+                        malformed_labels: [],
+                        duplicate_labels: ["a", "a"],
+                        invalid_labels: [],
+                        typ:
+                          prod([tup_label(label("a"), unknown(Internal))]),
+                      }),
+                    ])
+                  ),
+                  tuple([
+                    tag(
+                      tup_label_error,
+                      tup_label(
+                        tag(duplicate_a_label_exp_ann, label("a")),
+                        int(1),
                       ),
                     ),
-                  [
-                    tup_label(
-                      ~ann=tup_label_error,
-                      label(~ann=duplicate_a_label_exp_ann, "a"),
-                      int(1),
+                    tag(
+                      tup_label_error,
+                      tup_label(
+                        tag(duplicate_a_label_exp_ann, label("a")),
+                        int(2),
+                      ),
                     ),
-                    tup_label(
-                      ~ann=tup_label_error,
-                      label(~ann=duplicate_a_label_exp_ann, "a"),
-                      int(2),
-                    ),
-                  ],
+                  ]),
                 ),
                 int(3),
               ])
             )
-          ),
+          )
         );
       },
     ),
@@ -1041,62 +1001,66 @@ let tests = (
       "Duplicate labels in patterns collapse duplicates",
       `Quick,
       () => {
-        let duplicate_a_tuple_pat_ann: option(issue) =
-          Some(
-            Marks([
-              TupleLabelError({
-                malformed_labels: [],
-                duplicate_labels: ["a", "a"],
-                invalid_labels: [],
-                typ:
-                  FTemp.Typ.(
-                    prod([tup_label(label("a"), unknown(Internal))])
-                  ),
-              }),
-            ]),
-          );
-        let single_duplicate_a_pat_ann: option(issue) =
-          Some(
-            Marks([
-              TupleLabelError({
-                malformed_labels: [],
-                duplicate_labels: ["a"],
-                invalid_labels: [],
-                typ: FTemp.Typ.(tup_label(label("a"), unknown(Internal))),
-              }),
-            ]),
-          );
-        let duplicate_a_label_pat_ann: option(issue) =
-          Some(Marks([DuplicateLabel("a", FTemp.Typ.label("a"))]));
+        let duplicate_a_tuple_pat_ann: issue =
+          Marks([
+            TupleLabelError({
+              malformed_labels: [],
+              duplicate_labels: ["a", "a"],
+              invalid_labels: [],
+              typ:
+                TempGrammar.Typ.(
+                  prod([tup_label(label("a"), unknown(Internal))])
+                ),
+            }),
+          ]);
+        let single_duplicate_a_pat_ann: issue =
+          Marks([
+            TupleLabelError({
+              malformed_labels: [],
+              duplicate_labels: ["a"],
+              invalid_labels: [],
+              typ:
+                TempGrammar.Typ.(tup_label(label("a"), unknown(Internal))),
+            }),
+          ]);
+        let duplicate_a_label_pat_ann: issue =
+          Marks([DuplicateLabel("a", TempGrammar.Typ.label("a"))]);
         annotated_tree_test(
           {|fun (a=a, a=b) -> 1|},
           arrow(prod([tup_label(label("a"), unknown(Internal))]), int()),
-          FIError.(
+          ({tag}) =>
+          IdTagged.FreshGrammar.(
             Exp.(
               fn(
                 Pat.(
-                  parens(
-                    ~ann=duplicate_a_tuple_pat_ann,
-                    tuple(
-                      ~ann=duplicate_a_tuple_pat_ann,
-                      [
-                        tup_label(
-                          ~ann=single_duplicate_a_pat_ann,
-                          label(~ann=duplicate_a_label_pat_ann, "a"),
-                          var(
-                            ~ann=Some(Warnings([Pat(UnusedVar("a"))])),
-                            "a",
+                  tag(
+                    duplicate_a_tuple_pat_ann,
+                    parens(
+                      tag(
+                        duplicate_a_tuple_pat_ann,
+                        tuple([
+                          tag(
+                            single_duplicate_a_pat_ann,
+                            tup_label(
+                              tag(duplicate_a_label_pat_ann, label("a")),
+                              tag(
+                                Warnings([Pat(UnusedVar("a"))]),
+                                var("a"),
+                              ),
+                            ),
                           ),
-                        ),
-                        tup_label(
-                          ~ann=single_duplicate_a_pat_ann,
-                          label(~ann=duplicate_a_label_pat_ann, "a"),
-                          var(
-                            ~ann=Some(Warnings([Pat(UnusedVar("b"))])),
-                            "b",
+                          tag(
+                            single_duplicate_a_pat_ann,
+                            tup_label(
+                              tag(duplicate_a_label_pat_ann, label("a")),
+                              tag(
+                                Warnings([Pat(UnusedVar("b"))]),
+                                var("b"),
+                              ),
+                            ),
                           ),
-                        ),
-                      ],
+                        ]),
+                      ),
                     ),
                   )
                 ),
@@ -1105,7 +1069,7 @@ let tests = (
                 None,
               )
             )
-          ),
+          )
         );
       },
     ),
@@ -1116,33 +1080,28 @@ let tests = (
           tup_label(label("a"), int()),
           tup_label(label("a"), string()),
         ]),
-        FIError.(
+        ({tag}) =>
+        IdTagged.FreshGrammar.(
           Exp.(
             asc(
               tuple([tup_label(label("a"), empty_hole())]),
               Typ.(
                 prod([
                   tup_label(
-                    label(
-                      ~ann=
-                        Some(
-                          Marks([
-                            Mark.DuplicateLabel("a", FTemp.Typ.label("a")),
-                          ]),
-                        ),
-                      "a",
+                    tag(
+                      Marks([
+                        Mark.DuplicateLabel("a", TempGrammar.Typ.label("a")),
+                      ]),
+                      label("a"),
                     ),
                     int(),
                   ),
                   tup_label(
-                    label(
-                      ~ann=
-                        Some(
-                          Marks([
-                            Mark.DuplicateLabel("a", FTemp.Typ.label("a")),
-                          ]),
-                        ),
-                      "a",
+                    tag(
+                      Marks([
+                        Mark.DuplicateLabel("a", TempGrammar.Typ.label("a")),
+                      ]),
+                      label("a"),
                     ),
                     string(),
                   ),
@@ -1150,7 +1109,7 @@ let tests = (
               ),
             )
           )
-        ),
+        )
       )
     }),
     test_case("Duplicate label leaves non-labeled unaffected", `Quick, () => {
@@ -1161,33 +1120,28 @@ let tests = (
           tup_label(label("a"), string()),
           float(),
         ]),
-        FIError.(
+        ({tag}) =>
+        IdTagged.FreshGrammar.(
           Exp.(
             asc(
               empty_hole(),
               Typ.(
                 prod([
                   tup_label(
-                    label(
-                      ~ann=
-                        Some(
-                          Marks([
-                            Mark.DuplicateLabel("a", FTemp.Typ.label("a")),
-                          ]),
-                        ),
-                      "a",
+                    tag(
+                      Marks([
+                        Mark.DuplicateLabel("a", TempGrammar.Typ.label("a")),
+                      ]),
+                      label("a"),
                     ),
                     int(),
                   ),
                   tup_label(
-                    label(
-                      ~ann=
-                        Some(
-                          Marks([
-                            Mark.DuplicateLabel("a", FTemp.Typ.label("a")),
-                          ]),
-                        ),
-                      "a",
+                    tag(
+                      Marks([
+                        Mark.DuplicateLabel("a", TempGrammar.Typ.label("a")),
+                      ]),
+                      label("a"),
                     ),
                     string(),
                   ),
@@ -1196,7 +1150,7 @@ let tests = (
               ),
             )
           )
-        ),
+        )
       )
     }),
   ]

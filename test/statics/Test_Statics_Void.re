@@ -1,6 +1,7 @@
+open Language;
 open Test_Statics_Prelude;
 open Alcotest;
-open FTemp;
+open TempGrammar;
 open Typ;
 
 let tests = (
@@ -25,49 +26,42 @@ absurd(diverge())
       Some(arrow(sum([]), unknown(Internal))),
     ),
     test_case("cannot inhabit Void", `Quick, () =>
-      annotated_tree_test(
-        "let v : Void = 1 in v",
-        sum([]),
-        FIError.(
+      annotated_tree_test("let v : Void = 1 in v", sum([]), ({tag}) =>
+        IdTagged.FreshGrammar.(
           Exp.(
             let_(
               Pat.(asc(var("v"), Typ.(sum([])))),
-              int(
-                ~ann=
-                  Some(
-                    FTemp.Typ.(
-                      Marks([
-                        ExpectationMismatch({
-                          ana: sum([]),
-                          syn: int(),
-                        }),
-                      ])
-                    ),
-                  ),
-                1,
+              tag(
+                TempGrammar.Typ.(
+                  Marks([
+                    ExpectationMismatch({
+                      ana: sum([]),
+                      syn: int(),
+                    }),
+                  ])
+                ),
+                int(1),
               ),
               var("v"),
             )
           )
-        ),
+        )
       )
     ),
     test_case("shadows base type Void", `Quick, () =>
-      annotated_tree_test(
-        "type Void = ? in ?",
-        unknown(Internal),
-        FIError.(
+      annotated_tree_test("type Void = ? in ?", unknown(Internal), ({tag}) =>
+        IdTagged.FreshGrammar.(
           Exp.(
             ty_alias(
-              TPat.var(
-                ~ann=Some(Marks([TPatShadowsType("Void", BaseTyp)])),
-                "Void",
+              tag(
+                Marks([TPatShadowsType("Void", BaseTyp)]),
+                TPat.var("Void"),
               ),
               Typ.(unknown(Hole(EmptyHole))),
               empty_hole(),
             )
           )
-        ),
+        )
       )
     ),
   ],

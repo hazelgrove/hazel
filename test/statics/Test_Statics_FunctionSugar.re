@@ -11,7 +11,7 @@
 open Alcotest;
 open Test_Statics_Prelude;
 open Language;
-open FTemp;
+open TempGrammar;
 open Typ;
 
 /* Collect every id present in the surface expression by walking all

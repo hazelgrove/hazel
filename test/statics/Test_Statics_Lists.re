@@ -1,5 +1,6 @@
+open Language;
 open Test_Statics_Prelude;
-open FTemp;
+open TempGrammar;
 open Alcotest;
 open Typ;
 
@@ -7,28 +8,24 @@ let tests = (
   "Statics.Lists",
   [
     test_case("A @ A", `Quick, () => {
-      annotated_tree_test(
-        "A @ A",
-        list(unknown(Internal)),
-        FIError.Exp.(
-          let a =
-            constructor(
-              ~ann=Some(Marks([FreeConstructor("A")])),
-              "A",
-              None,
-            );
-          list_concat(a, a)
-        ),
+      annotated_tree_test("A @ A", list(unknown(Internal)), ({tag}) =>
+        IdTagged.FreshGrammar.(
+          Exp.(
+            let a =
+              tag(Marks([FreeConstructor("A")]), constructor("A", None));
+            list_concat(a, a)
+          )
+        )
       )
     }),
     test_case("Free variable list concatenation", `Quick, () => {
-      annotated_tree_test(
-        "a @ a",
-        list(unknown(Internal)),
-        FIError.Exp.(
-          let a = var(~ann=Some(Marks([Free("a")])), "a");
-          list_concat(a, a)
-        ),
+      annotated_tree_test("a @ a", list(unknown(Internal)), ({tag}) =>
+        IdTagged.FreshGrammar.(
+          Exp.(
+            let a = tag(Marks([Free("a")]), var("a"));
+            list_concat(a, a)
+          )
+        )
       )
     }),
     inconsistent_typecheck(

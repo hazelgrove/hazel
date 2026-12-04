@@ -1,6 +1,7 @@
+open Language;
 open Alcotest;
 open Test_Statics_Prelude;
-open FTemp;
+open TempGrammar;
 open Typ;
 
 let tests = (
@@ -65,25 +66,25 @@ let tests = (
     ),
     test_case("Wrong number of deferrals", `Quick, () =>
       annotated_tree_test(
-        {|string_sub(_, _, 2, 3)|},
-        unknown(Internal),
-        FIError.Exp.(
-          deferred_ap(
-            ~ann=
-              Some(
-                Marks([
-                  IsBadPartialAp(
-                    ArityMismatch({
-                      expected: 3,
-                      actual: 4,
-                    }),
-                  ),
-                ]),
+        {|string_sub(_, _, 2, 3)|}, unknown(Internal), ({tag}) =>
+        IdTagged.FreshGrammar.(
+          Exp.(
+            tag(
+              Marks([
+                IsBadPartialAp(
+                  ArityMismatch({
+                    expected: 3,
+                    actual: 4,
+                  }),
+                ),
+              ]),
+              deferred_ap(
+                var("string_sub"),
+                [deferral(InAp), deferral(InAp), int(2), int(3)],
               ),
-            var("string_sub"),
-            [deferral(InAp), deferral(InAp), int(2), int(3)],
+            )
           )
-        ),
+        )
       )
     ),
     test_case("Unknown arg could be any arity for deferrals", `Quick, () =>
@@ -93,7 +94,8 @@ let tests = (
           prod([unknown(Internal), unknown(Internal)]),
           unknown(Internal),
         ),
-        FIError.(
+        _ =>
+        IdTagged.FreshGrammar.(
           Exp.(
             deferred_ap(
               asc(
@@ -108,20 +110,20 @@ let tests = (
               [int(1), deferral(InAp), deferral(InAp)],
             )
           )
-        ),
+        )
       )
     ),
     test_case("Deferral outside of function args", `Quick, () =>
-      annotated_tree_test(
-        {|1 + _|},
-        int(),
-        FIError.Exp.(
-          bin_op(
-            Int(Plus),
-            int(1),
-            deferral(~ann=Some(Marks([IsDeferral(OutsideAp)])), OutsideAp),
+      annotated_tree_test({|1 + _|}, int(), ({tag}) =>
+        IdTagged.FreshGrammar.(
+          Exp.(
+            bin_op(
+              Int(Plus),
+              int(1),
+              tag(Marks([IsDeferral(OutsideAp)]), deferral(OutsideAp)),
+            )
           )
-        ),
+        )
       )
     ),
   ],

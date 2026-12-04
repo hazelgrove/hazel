@@ -1,3 +1,4 @@
+open Language;
 open Test_Statics_Prelude;
 open Alcotest;
 let tests = (
@@ -5,28 +6,27 @@ let tests = (
   [
     test_case("Fixpoint with no arguments", `Quick, () => {
       annotated_tree_test(
-        "fix () -> []",
-        FTemp.Typ.(prod([])),
-        FIError.(
+        "fix () -> []", TempGrammar.Typ.(prod([])), ({tag}) =>
+        IdTagged.FreshGrammar.(
           Exp.(
             fix_f(
               Pat.tuple([]),
-              list_lit(
-                ~ann=
-                  Some(
-                    Marks([
-                      ExpectationMismatch({
-                        ana: FTemp.Typ.prod([]),
-                        syn: FTemp.Typ.list(FTemp.Typ.unknown(Internal)),
-                      }),
-                    ]),
-                  ),
-                [],
+              tag(
+                Marks([
+                  ExpectationMismatch({
+                    ana: TempGrammar.Typ.prod([]),
+                    syn:
+                      TempGrammar.Typ.list(
+                        TempGrammar.Typ.unknown(Internal),
+                      ),
+                  }),
+                ]),
+                list_lit([]),
               ),
               None,
             )
           )
-        ),
+        )
       )
     }),
   ],
