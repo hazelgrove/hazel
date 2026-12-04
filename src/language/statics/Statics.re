@@ -445,13 +445,20 @@ and uexp_to_info_map =
       );
     | Asc(e, t2) =>
       let (t, m) = go_typ(t2, ~expects=TypExpectation.TypeExpected, m);
-      /* Desugar any Sig types in the annotation without full normalization */
-      let t_ty = Typ.desugar_sig(ctx, t.user_term);
+      /* Desugar any Sig types in the annotation without full
+         normalization. Its ill-kinded parts, already marked, act as `?`. */
+      let t_user = Kinding.erase_kind_errors(ctx, t.user_term);
+      let t_ty = Typ.desugar_sig(ctx, t_user);
       let (e, e_elab, m) = go(~ana=t_ty, ~ctx=t.ctx, e, m);
       let typ_refs =
         ModuleHelpers.collect_module_refs_in_typ(ctx, Typ.rep_id(t2), t2);
       add(
-        ~elab_term=Asc(e_elab, Typ.normalize(ctx, t2)) |> rewrap,
+        ~elab_term=
+          Asc(
+            e_elab,
+            Typ.normalize(ctx, Kinding.erase_kind_errors(ctx, t2)),
+          )
+          |> rewrap,
         ~elab_syn_ty=t_ty,
         ~marks=[],
         ~co_ctx=CoCtx.union([e.co_ctx, typ_refs]),
@@ -1646,7 +1653,7 @@ and uexp_to_info_map =
            - Prior explicit ascriptions (`ty = Some(Some(_))`) are
              preserved as-is. */
         let poly_schema =
-          switch (Ctx.lookup_ctr(ctx, ctr)) {
+          switch (ConstructorStaticsHelpers.lookup_ctr_for_ana(ctx, ctr, ana)) {
           | Some({typ: {term: Poly(_), _} as schema, _}) =>
             Some(Typ.normalize(ctx, schema))
           | _ => None
@@ -1860,6 +1867,17 @@ and uexp_to_info_map =
       let (fn, fn_elab, m) = go(~ana=typfn_ana, fn, m);
       let (_, m) =
         utyp_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utyp, m);
+      /* Ill-kinded type arguments, already marked, act as `?`. */
+      let utyp =
+        switch (utyp.term) {
+        | TypTuple(ts) => {
+            ...utyp,
+            term: (
+              TypTuple(List.map(~f=Kinding.erase_kind_errors(ctx), ts)): Typ.term
+            ),
+          }
+        | _ => Kinding.erase_kind_errors(ctx, utyp)
+        };
       let elab_term = TypAp(fn_elab, Typ.normalize(ctx, utyp)) |> rewrap;
       let (option_name, ty_body) = MatchedTyp.poly_pair_tolerant(ctx, fn.ty);
       /* `e@<T1, T2>` (a `TypTuple`) instantiates every binder of a
@@ -2069,10 +2087,11 @@ and uexp_to_info_map =
       );
     | TypFun(utpat, body, tfname) =>
       /* `utpat` may be a single binder or a `TPat.Tuple([…])`
-         representing a multi-binder `abs a, b -> e`. Extend the
+         representing a multi-binder `typfun a, b -> e`. Extend the
          context with each binder, and rename the expected Poly's
-         binder list element-wise so the body's expected type uses the
-         user-written names. */
+         binders to the user-written names, all at once: renaming one
+         at a time would capture when the names are permuted
+         (`typfun b, a -> …` against `poly a, b -> …`). */
       let (name_expected_opt, item) =
         MatchedTyp.poly_pair_tolerant(ctx, ana);
       let user_binders = TPat.binders_of(utpat);
@@ -2091,17 +2110,22 @@ and uexp_to_info_map =
           if (List.length(expected_binders) != List.length(user_binders)) {
             item;
           } else {
-            List.fold2_exn(
-              expected_binders,
-              user_binders,
-              ~init=item,
-              ~f=(body, exp_b, user_b) =>
-              switch (TPat.tyvar_of_utpat(user_b)) {
-              | Some(name) when !Ctx.is_base_typ(name) =>
-                Typ.subst(Var(name) |> Typ.temp, exp_b, body)
-              | _ => body
-              }
-            );
+            /* A binder the user did not name (or named after a base
+               type, an error) keeps the expected name. */
+            let args =
+              List.map2_exn(
+                expected_binders, user_binders, ~f=(exp_b, user_b) =>
+                switch (
+                  TPat.tyvar_of_utpat(user_b),
+                  TPat.tyvar_of_utpat(exp_b),
+                ) {
+                | (Some(name), _) when !Ctx.is_base_typ(name) =>
+                  Var(name) |> Typ.temp
+                | (_, Some(name)) => Var(name) |> Typ.temp
+                | (_, None) => Unknown(Internal) |> Typ.temp
+                }
+              );
+            Typ.subst_many(args, expected_binders, item);
           };
         | None => item
         };
@@ -2692,8 +2716,18 @@ and uexp_to_info_map =
     | TyAlias(typat, utyp, body) =>
       /* Desugar Sig types so that type aliases like `type T = {let x : Int}`
          store Prod([TupLabel(...)]) rather than Sig([...]) in the context.
-         This ensures meet/join can unify them with module expression types. */
-      let utyp_desugared = Typ.desugar_sig(ctx, utyp);
+         This ensures meet/join can unify them with module expression types.
+         Ill-kinded parts of the definition, already marked, act as `?`. */
+      let utyp_desugared = {
+        let params_ctx =
+          switch (typat.term) {
+          | Param(_, params) =>
+            List.fold_left(~f=Ctx.extend_dummy_tvar, ~init=ctx, params)
+          | _ => ctx
+          };
+        Typ.desugar_sig(ctx, utyp)
+        |> Kinding.erase_kind_errors(~any_kind=true, params_ctx);
+      };
       /* The alias's name and parameters, one list per application the
          alias takes: `type T(a, b) = body` and `type T = abs a, b ->
          body` both take [a, b] at once; `type T = abs a -> abs b ->
@@ -3887,7 +3921,7 @@ and upat_to_info_map =
       let elab_ty =
         switch (
           ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, ctr),
-          Ctx.lookup_ctr(ctx, ctr),
+          ConstructorStaticsHelpers.lookup_ctr_for_ana(ctx, ctr, ana),
         ) {
         | (Some(ana_ty), _) => Some(Typ.normalize(ctx, ana_ty))
         | (_, Some({typ: elab_syn_ty, _})) =>
@@ -3937,12 +3971,14 @@ and upat_to_info_map =
     | Asc(p, ann) =>
       let (ann, m) =
         utyp_to_info_map(~ctx, ~ancestors=ancestors_inclusive, ann, m);
-      /* Desugar any Sig types in the annotation without full normalization */
-      let ann_ty = Typ.desugar_sig(ctx, ann.user_term);
+      /* Desugar any Sig types in the annotation without full
+         normalization. Its ill-kinded parts, already marked, act as `?`. */
+      let ann_user = Kinding.erase_kind_errors(ctx, ann.user_term);
+      let ann_ty = Typ.desugar_sig(ctx, ann_user);
       let (p, p_elab, m) =
         go(~ctx, ~under_ascription=true, ~ana=ann_ty, p, m);
       add(
-        ~elab_term=Asc(p_elab, Typ.normalize(ctx, ann.user_term)) |> rewrap,
+        ~elab_term=Asc(p_elab, Typ.normalize(ctx, ann_user)) |> rewrap,
         ~elab_syn_ty=ann_ty,
         ~marks=[],
         ~ctx=p.ctx,
@@ -4608,13 +4644,17 @@ and utpat_to_info_map =
       ~ctx,
       ~ancestors,
       ~warnings=[],
+      ~duplicate_binders: list(string)=[],
       utpat: TPat.t,
       m: Map.t,
     )
     : (Info.tpat, Map.t) => {
   /* `at_alias_head`: this is the tpat of a `type … = …` declaration,
      the only place the `T(a, b)` form (`TPat.Param`) is allowed.
-     `alias_kind`: the alias's kind, as computed by `TyAlias`. */
+     `alias_kind`: the alias's kind, as computed by `TyAlias`.
+     `duplicate_binders`: names bound more than once by the enclosing
+     binder list (`poly a, a`) or alias head (`type E(a, a)`); a `Var`
+     among them is marked, as duplicate pattern variables are. */
   let ids = IdTagged.ids(utpat);
   let term = IdTagged.term_of(utpat);
   let rec status_for_node =
@@ -4627,6 +4667,10 @@ and utpat_to_info_map =
     | EmptyHole => ([], Some(Message.Empty))
     | Var(name) when Ctx.is_base_typ(name) => (
         [TPatShadowsType(name, BaseTyp)],
+        None,
+      )
+    | Var(name) when List.mem(duplicate_binders, name, ~equal=String.equal) => (
+        [Mark.DuplicateVar(name, Unknown(Internal) |> Typ.temp)],
         None,
       )
     | Var(name) =>
@@ -4801,6 +4845,7 @@ and utpat_to_info_map =
         ~init=ctx,
         params,
       );
+    let duplicate_binders = TPat.duplicate_binders(params);
     let m =
       List.fold_left(
         ~f=
@@ -4808,6 +4853,7 @@ and utpat_to_info_map =
             utpat_to_info_map(
               ~ctx=param_ctx,
               ~ancestors=ancestors_inclusive,
+              ~duplicate_binders,
               param,
               m,
             )
@@ -4841,6 +4887,7 @@ and utpat_to_info_map =
         ~init=ctx,
         tps,
       );
+    let duplicate_binders = TPat.duplicate_binders(tps);
     let m =
       List.fold_left(
         ~f=
@@ -4848,6 +4895,7 @@ and utpat_to_info_map =
             utpat_to_info_map(
               ~ctx=elt_ctx,
               ~ancestors=ancestors_inclusive,
+              ~duplicate_binders,
               tp,
               m,
             )
@@ -4865,6 +4913,7 @@ and utpat_to_info_map =
         ~at_alias_head,
         ~ctx,
         ~ancestors=ancestors_inclusive,
+        ~duplicate_binders,
         inner,
         m,
       )

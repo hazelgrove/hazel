@@ -630,11 +630,15 @@ let rec typabs_binders = (ty: t): (list(list(TPat.t)), t) =>
 /* Beta-reduce the type-level application `fn(arg)` when `fn` is a type
    function (looking through parens). A multi-binder `abs a, b -> body`
    takes a `TypTuple` of matching arity in one step; a single binder takes
-   `arg` as is. None when `fn` is not a type function or the arity does not
-   match (an ill-kinded application, which statics marks, stays stuck). */
+   `arg` as is. A type hole applied to arguments (`?(Int)`) is a hole, as
+   an applied expression hole `?(1)` is: a hole may stand for a type
+   function of any kind. None when `fn` is not a type function or the
+   arity does not match (an ill-kinded application, which statics marks,
+   stays stuck). */
 let rec beta = (fn: t, arg: t): option(t) =>
   switch (term_of(fn)) {
   | Parens(fn) => beta(fn, arg)
+  | Unknown(_) => Some(fn)
   | TypAbs(p, body) =>
     switch (TPat.binders_of(p), term_of(arg)) {
     | ([_], TypTuple(_)) => None
@@ -1207,17 +1211,64 @@ let shared_binders =
   | _ when holes(tp1) => Some((tp2, body1, body2))
   | _ when holes(tp2) => Some((tp1, body1, body2))
   | (bs1, bs2) when List.length(bs1) == List.length(bs2) =>
-    let (rev_bs, body1, body2) =
+    /* All binders are renamed at once ([subst_many]): one at a time, a
+       permuted list (`poly a, b` against `poly b, a`) would capture. Each
+       position takes the second side's name, else the first's, as long
+       as it is free in neither body and not already taken; otherwise a
+       fresh name. */
+    let names = bs => List.filter_map(~f=TPat.tyvar_of_utpat, bs);
+    let free1 = lazy(free_vars(~bound=names(bs1), body1));
+    let free2 = lazy(free_vars(~bound=names(bs2), body2));
+    let mem = (x, xs) => List.mem(xs, x, ~equal=String.equal);
+    let usable = (used, x) =>
+      !mem(x, Lazy.force(free1))
+      && !mem(x, Lazy.force(free2))
+      && !mem(x, used);
+    let (rev_targets, _) =
       List.fold2_exn(
         bs1,
         bs2,
-        ~init=([], body1, body2),
-        ~f=((rev_bs, body1, body2), b1, b2) => {
-          let (b, body1, body2) = shared_binder(b1, body1, b2, body2);
-          ([b, ...rev_bs], body1, body2);
+        ~init=([], []),
+        ~f=((rev_targets, used), b1, b2) => {
+          let target =
+            switch (TPat.tyvar_of_utpat(b2), TPat.tyvar_of_utpat(b1)) {
+            | (Some(x), _) when usable(used, x) => Some(x)
+            | (_, Some(x)) when usable(used, x) => Some(x)
+            | (Some(x), _)
+            | (None, Some(x)) =>
+              let rec fresh = () => {
+                let x' = fresh_var(x);
+                usable(used, x') ? x' : fresh();
+              };
+              Some(fresh());
+            | (None, None) => None
+            };
+          (
+            [target, ...rev_targets],
+            Option.value_map(target, ~default=used, ~f=x => [x, ...used]),
+          );
         },
       );
-    Some((TPat.fresh(Tuple(List.rev(rev_bs))), body1, body2));
+    let targets = List.rev(rev_targets);
+    let args =
+      List.map(targets, ~f=target =>
+        switch (target) {
+        | Some(x) => Var(x) |> temp
+        | None => Unknown(Internal) |> temp
+        }
+      );
+    let binders =
+      List.map2_exn(targets, bs2, ~f=(target, b2) =>
+        switch (target) {
+        | Some(x) => Var(x) |> TPat.fresh
+        | None => b2
+        }
+      );
+    Some((
+      TPat.fresh(Tuple(binders)),
+      subst_many(args, bs1, body1),
+      subst_many(args, bs2, body2),
+    ));
   | _ => None
   };
 };
@@ -1321,9 +1372,9 @@ let rec meet =
     through_unrolling(~unroll=unfold_family, ty2, ty1, (~seen, ty2') =>
       meet(~seen, ctx, ty1, ty2')
     )
-  /* Any other application reduces by beta (`weak_head_normalize`); one
-     that is stuck (its callee a type variable or hole) meets only an
-     application of the same shape. */
+  /* Any other application reduces by beta (`weak_head_normalize`), a
+     hole applied to arguments to a hole; one that is stuck (its callee a
+     type variable) meets only an application of the same shape. */
   | (TypParamAp(_), _)
   | (_, TypParamAp(_)) =>
     let ty1' = weak_head_normalize(ctx, ty1);

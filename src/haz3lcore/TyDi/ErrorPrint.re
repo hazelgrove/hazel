@@ -246,6 +246,7 @@ let tpat_mark_string: Mark.t => string =
   fun
   | TPatNotAVar(_) => "Not a valid type name" //TODO: elaborate
   | TPatShadowsType(name, _) => "Can't shadow type " ++ name //TODO: elaborate
+  | DuplicateVar(name, _) => prn("Duplicate type variable %s", name)
   | TPatParamNotAtAliasHead(name) =>
     prn(
       "%s(...) declares a parameterized type, which is only allowed as the name in a type alias",

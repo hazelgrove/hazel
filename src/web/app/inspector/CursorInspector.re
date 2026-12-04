@@ -1141,6 +1141,8 @@ let tpat_view =
         div_err([
           text("This form is only allowed as the head of a type alias"),
         ])
+      | DuplicateVar(name, _) =>
+        div_err([text("Duplicate type variable"), code(name)])
       | _ => div_err([text("Type pattern error")])
       }
     }

@@ -103,3 +103,102 @@ let rec kind_of_typ = (ctx: Ctx.t, ty: Typ.t): TypKind.t => {
     kind_of_typ(body_ctx, body);
   };
 };
+
+/* Whether the type application `fn(arg)` is well kinded: the callee is a
+   type function (or of unknown kind, already marked as free) and takes as
+   many arguments as given, of matching kinds. Unless [any_kind], it must
+   also return a proper type. */
+let well_kinded_ap =
+    (~any_kind=false, ctx: Ctx.t, fn: Typ.t, arg: Typ.t): bool => {
+  let arg_kinds =
+    switch (arg.term) {
+    | TypTuple(ts) => List.map(~f=kind_of_typ(ctx), ts)
+    | _ => [kind_of_typ(ctx, arg)]
+    };
+  switch (kind_of_typ(ctx, fn)) {
+  | TypKind.Unknown => true
+  | TypKind.Type => false
+  | TypKind.Arrow(expected, result) =>
+    List.length(expected) == List.length(arg_kinds)
+    && List.for_all2_exn(expected, arg_kinds, ~f=TypKind.consistent)
+    && (any_kind || TypKind.consistent(result, TypKind.Type))
+  };
+};
+
+/* [ty], a type that must be a proper type, with each ill-kinded part
+   replaced by `?`: an unapplied type function (`let x : Option`), a type
+   application with the wrong number or kind of arguments (`Either(Int)`),
+   or one whose callee is not a type function (`Int(Bool)`). Those parts
+   already carry a kind mark, so analyzing against `?` there keeps that
+   mark from cascading into a mismatch on the annotated term. With
+   [any_kind], [ty] is an alias definition, which may itself be a type
+   function (`abs a -> …`, `Result(String)`). */
+let rec erase_kind_errors = (~any_kind=false, ctx: Ctx.t, ty: Typ.t): Typ.t => {
+  let go = erase_kind_errors(ctx);
+  let unknown = (Unknown(Internal): Typ.term) |> Typ.temp;
+  let rewrap = (term: Typ.term): Typ.t => {
+    ...ty,
+    term,
+  };
+  switch (kind_of_typ(ctx, ty)) {
+  | TypKind.Arrow(_) when !any_kind => unknown
+  | TypKind.Arrow(_)
+  | TypKind.Type
+  | TypKind.Unknown =>
+    switch (ty.term) {
+    | TypParamAp(fn, arg) when !well_kinded_ap(~any_kind, ctx, fn, arg) => unknown
+    | TypParamAp(fn, {term: TypTuple(args), _} as arg) =>
+      rewrap(
+        TypParamAp(
+          fn,
+          {
+            ...arg,
+            term: TypTuple(List.map(~f=go, args)),
+          },
+        ),
+      )
+    | TypParamAp(fn, arg) => rewrap(TypParamAp(fn, go(arg)))
+    | Parens(t) => rewrap(Parens(erase_kind_errors(~any_kind, ctx, t)))
+    | TypAbs(tp, body) =>
+      rewrap(
+        TypAbs(
+          tp,
+          erase_kind_errors(
+            ~any_kind=true,
+            Ctx.extend_dummy_tvar(ctx, tp),
+            body,
+          ),
+        ),
+      )
+    | Arrow(t1, t2) => rewrap(Arrow(go(t1), go(t2)))
+    | Prod(ts) => rewrap(Prod(List.map(~f=go, ts)))
+    | List(t) => rewrap(List(go(t)))
+    | TupLabel(l, t) => rewrap(TupLabel(l, go(t)))
+    | Sum(variants) =>
+      rewrap(Sum(ConstructorMap.map(Option.map(~f=go), variants)))
+    | Poly(tp, body) =>
+      rewrap(
+        Poly(tp, erase_kind_errors(Ctx.extend_dummy_tvar(ctx, tp), body)),
+      )
+    | Rec(tp, body) =>
+      rewrap(
+        Rec(
+          tp,
+          erase_kind_errors(~any_kind, Ctx.extend_dummy_tvar(ctx, tp), body),
+        ),
+      )
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | Var(_)
+    | Projector(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | ProofOf(_)
+    | Sig(_)
+    | TypTuple(_) => ty
+    }
+  };
+};

@@ -81,8 +81,8 @@ type t =
   /* The `T(a, b)` parameter-list form (a `TPat.Param`) is only valid
      as the outermost tpat of a type alias declaration:
      `type T(a, b) = ...`. It is rejected as a sub-tpat (e.g.
-     `type T(A(a)) = ...`) and as the binder of `poly`, `abs`,
-     `typlam`, or `rec` (e.g. `poly A(a) -> ...`). The associated
+     `type T(A(a)) = ...`) and as the binder of `poly`, `typfun`,
+     `abs`, or `rec` (e.g. `poly A(a) -> ...`). The associated
      string is the head name (or `"?"` if the head is a hole). */
   | TPatParamNotAtAliasHead(string)
   | TypFreeTypeVariable(string)

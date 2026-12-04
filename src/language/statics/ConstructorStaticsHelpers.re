@@ -65,6 +65,74 @@ let ctr_ana_typ =
   );
 };
 
+/* The declaration id of the constructor [name] in the sum that the
+   expected type [ana] (or its result, for `C(arg)`) denotes. */
+let ana_ctr_decl_id =
+    (ctx: Ctx.t, name: Constructor.t, ana: Typ.t): option(Id.t) => {
+  let rec result = (ty: Typ.t): Typ.t =>
+    switch (Typ.term_of(ty)) {
+    | Arrow(_, out) => result(out)
+    | Parens(inner)
+    | Projector(_, inner) => result(inner)
+    | _ => ty
+    };
+  Option.bind(Typ.get_sum_constructors(ctx, result(ana)), ~f=ctrs =>
+    List.find_map(ctrs, ~f=(v: ConstructorMap.variant(Typ.t)) =>
+      switch (v) {
+      | Variant(ctr, {ids: [id, ..._], _}, _)
+          when String.equal(ctr, name) && !Id.equal(id, Id.invalid) =>
+        Some(id)
+      | Variant(_)
+      | BadEntry(_) => None
+      }
+    )
+  );
+};
+
+/* The constructor entry named [name] that the expected type [ana]
+   selects. When several sum types in scope declare [name], take the one
+   declared in the sum [ana] denotes, as the non-parameterized case does
+   by reading the constructor off the expected sum. Failing that, the
+   innermost entry whose schema, or its instance at `?` type arguments,
+   is consistent with [ana]; otherwise the innermost entry. */
+let lookup_ctr_for_ana =
+    (ctx: Ctx.t, name: Constructor.t, ana: Typ.t): option(Ctx.var_entry) =>
+  switch (Ctx.lookup_ctrs(ctx, name)) {
+  | [] => None
+  | [entry] => Some(entry)
+  | [innermost, ..._] as entries =>
+    let declared_in_ana =
+      switch (ana_ctr_decl_id(ctx, name, ana)) {
+      | Some(id) =>
+        List.find(entries, ~f=(entry: Ctx.var_entry) =>
+          Id.equal(entry.id, id)
+        )
+      | None => None
+      };
+    let instance = (ty: Typ.t): Typ.t =>
+      switch (Typ.term_of(ty)) {
+      | Poly(binder, body) =>
+        let binders = TPat.binders_of(binder);
+        Typ.subst_many(
+          List.map(binders, ~f=_ => Unknown(Internal) |> Typ.temp),
+          binders,
+          body,
+        );
+      | _ => ty
+      };
+    let fits = (entry: Ctx.var_entry) =>
+      Typ.is_consistent(ctx, ana, entry.typ)
+      || Typ.is_consistent(ctx, ana, instance(entry.typ));
+    switch (declared_in_ana) {
+    | Some(_) => declared_in_ana
+    | None =>
+      switch (List.find(entries, ~f=fits)) {
+      | Some(_) as entry => entry
+      | None => Some(innermost)
+      }
+    };
+  };
+
 let syn_marks_ctr =
     (ctx: Ctx.t, name: Constructor.t, ana: Typ.t, ty: option(option(Typ.t)))
     : (Typ.t, list(Mark.t)) =>
@@ -78,7 +146,7 @@ let syn_marks_ctr =
     switch (ctr_ana_typ(ctx, ana, name)) {
     | Some(ty) => (ty, [])
     | None =>
-      switch (Ctx.lookup_ctr(ctx, name)) {
+      switch (lookup_ctr_for_ana(ctx, name, ana)) {
       | Some({typ, _}) => (typ, [])
       | None => (
           free_constructor_syn_ty(name),
@@ -169,7 +237,7 @@ let rec result_of_arrow_surface = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
    the runtime can handle. */
 let instantiation_args_for =
     (ctx: Ctx.t, name: Constructor.t, ana: Typ.t): list(Typ.t) =>
-  switch (Ctx.lookup_ctr(ctx, name)) {
+  switch (lookup_ctr_for_ana(ctx, name, ana)) {
   | Some({typ, _}) when schema_arity(typ) > 0 =>
     switch (Typ.term_of(ana)) {
     | Poly(_, _) => []

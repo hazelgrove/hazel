@@ -96,3 +96,11 @@ let rec binders_of = (tpat: t): list(t) =>
 
 let tyvars_of = (tpat: t): list(string) =>
   binders_of(tpat) |> List.filter_map(~f=tyvar_of_utpat);
+
+/* The names bound more than once among the single binders [tps] of a
+   binder list (`poly a, a -> …`) or alias head (`type E(a, a) = …`). */
+let duplicate_binders = (tps: list(t)): list(string) => {
+  let names = List.filter_map(tps, ~f=tp => tyvar_of_utpat(tp));
+  List.filter(names, ~f=x => List.count(names, ~f=String.equal(x)) > 1)
+  |> List.dedup_and_sort(~compare=String.compare);
+};
