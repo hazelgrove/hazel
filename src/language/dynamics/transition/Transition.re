@@ -693,24 +693,44 @@ module Transition = (EV: EV_MODE) => {
     | TypAp(d, tau) =>
       let. _ = otherwise(env, d => TypAp(d, tau) |> rewrap)
       and. d' = req_final(req(env), d => TypAp(d, tau) |> wrap_ctx, d);
-      let-unbox typfun = (TypFun, d');
-      switch (typfun) {
-      | TypFun(utpat, tfbody, name) =>
-        /* Rule ITTLam */
+      let instantiate = (tpat, body) => {
+        let (binders, args) = DHExp.type_args(tpat, tau);
+        DHExp.ty_subst_many(args, binders, body);
+      };
+      switch (DHExp.term_of(d')) {
+      | Constructor(name, Some(Some({term: Poly(tpat, body), _}))) =>
+        /* A polymorphic constructor is specialized in place. */
+        let (binders, args) = DHExp.type_args(tpat, tau);
         Step({
           expr:
-            DHExp.assign_name_if_none(
-              /* Inherit name for user clarity */
-              DHExp.ty_subst(tau, utpat, tfbody),
-              Option.map(
-                ~f=x => x ++ "@<" ++ Typ.pretty_print(tau) ++ ">",
-                name,
-              ),
-            ),
+            Constructor(
+              name,
+              Some(Some(Typ.subst_many(args, binders, body))),
+            )
+            |> DHExp.fresh,
           side_effects: [],
           kind: TypFunAp,
-          is_value: false,
-        })
+          is_value: true,
+        });
+      | _ =>
+        let-unbox typfun = (TypFun, d');
+        switch (typfun) {
+        | TypFun(utpat, tfbody, name) =>
+          /* Rule ITTLam. */
+          Step({
+            expr:
+              DHExp.assign_name_if_none(
+                instantiate(utpat, tfbody),
+                Option.map(
+                  ~f=x => x ++ "@<" ++ Typ.pretty_print(tau) ++ ">",
+                  name,
+                ),
+              ),
+            side_effects: [],
+            kind: TypFunAp,
+            is_value: false,
+          })
+        };
       };
     | DeferredAp(d1, ds) =>
       let. _ = otherwise(env, (d1, ds) => DeferredAp(d1, ds) |> rewrap)

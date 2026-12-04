@@ -5,7 +5,7 @@ open Test_Evaluator_Prelude;
 open IdTagged.FreshGrammar;
 open Exp;
 
-/* Names carried by the Fun / TypFun nodes of an evaluation result. */
+/* Names carried by the Fun / TypAbs nodes of an evaluation result. */
 let fn_names = (d: Language.Exp.t): list(option(string)) => {
   let names = ref([]);
   let _ =

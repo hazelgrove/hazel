@@ -19,6 +19,7 @@ open AST
 %token MOD_SEMI
 %token TYP
 %token TYP_FUN
+%token TYP_ABS
 %token FIX
 %token WILD
 %token QUESTION
@@ -144,7 +145,7 @@ open AST
    bodies absorb it). Type arrows and sums are tighter than the hole
    (a sum's terms cannot contain one), and binder bodies absorb it, as
    in the editor; Test_Menhir's ConcaveMarker group pins each case.
-   BINDER_BODY: the arrow-bodied binders (fun/fix/typfun, poly/rec)
+   BINDER_BODY: the arrow-bodied binders (fun/fix/typfun, poly/abs/rec)
    absorb a following hole into the body, like let/if; they carry this
    level instead of DASH_ARROW's, which frees the arrow token to sit
    TIGHTER than the hole so a type arrow reduces first
@@ -289,9 +290,22 @@ typ:
     | UNKNOWN; INTERNAL { UnknownType(Internal) }
     | QUESTION { UnknownType(EmptyHole) }
     | UNIT { TupleType([]) }
-    | POLY; a = tpat; DASH_ARROW; t = typ { PolyType(a, t) } %prec BINDER_BODY
+    | POLY; a = polyTpat; DASH_ARROW; t = typ { PolyType(a, t) } %prec BINDER_BODY
+    | TYP_ABS; a = polyTpat; DASH_ARROW; t = typ { TypAbsType(a, t) } %prec BINDER_BODY
     | t = tupleType { t }
     | OPEN_SQUARE_BRACKET; t = typ; CLOSE_SQUARE_BRACKET { ArrayType(t) }
+    (* Type application `T(a)` / `T(a, b)`. A constructor-named head is
+       spelled out, sharing its prefix with the no-leading-plus sum term
+       `Ctor(args) + …`, so the two part ways on the lookahead after `)`;
+       the low precedence lets a following `+` continue the sum. *)
+    | c = CONSTRUCTOR_IDENT; OPEN_PAREN; t = typ; CLOSE_PAREN { TypParamAp(TypVar(c), t) } %prec SUM_TYP
+    | c = CONSTRUCTOR_IDENT; OPEN_PAREN; hd = tupTypeEntry; COMMA; ts = separated_list(COMMA, tupTypeEntry); CLOSE_PAREN {
+        TypParamAp(TypVar(c), TypTuple(hd :: ts))
+      } %prec SUM_TYP
+    | t1 = typ; OPEN_PAREN; t2 = typ; CLOSE_PAREN { TypParamAp(t1, t2) }
+    | t1 = typ; OPEN_PAREN; t2 = tupTypeEntry; COMMA; ts = separated_list(COMMA, tupTypeEntry); CLOSE_PAREN {
+        TypParamAp(t1, TypTuple(t2 :: ts))
+      }
     | t1 = typ; DASH_ARROW; t2 = typ { ArrowType(t1, t2) }
     | t1 = typ; CONCAVE_HOLE; t2 = typ { BinHoleTyp(t1, t2) }
     | s = sumTyp; { SumTyp(s) }
@@ -484,9 +498,20 @@ tpat:
     | TP_TPAT; s = STRING {InvalidTPat(s)}
     | p = PROJECTOR_INVOKE {InvalidTPat(p)}
     | QUESTION {EmptyHoleTPat}
+    | v = IDENT; OPEN_PAREN; ps = separated_list(COMMA, tpat); CLOSE_PAREN {ParamTPat(v, ps)}
+    | v = CONSTRUCTOR_IDENT; OPEN_PAREN; ps = separated_list(COMMA, tpat); CLOSE_PAREN {ParamTPat(v, ps)}
     | v = IDENT {VarTPat v}
     | v = CONSTRUCTOR_IDENT {VarTPat v}
     | t1 = tpat; CONCAVE_HOLE; t2 = tpat {BinHoleTPat(t1, t2)}
+
+(* `poly a, b -> t`, `abs a, b -> t` and `typfun a, b -> e` allow a comma-separated list of
+   binders directly, with optional parens around the list (`poly (a, b) -> t`).
+   A single tpat collapses to a bare tpat; two or more become a `TupleTPat`. *)
+polyTpat:
+    | t = tpat { t }
+    | t = tpat; COMMA; ts = separated_nonempty_list(COMMA, tpat) { TupleTPat(t :: ts) }
+    | OPEN_PAREN; t = tpat; CLOSE_PAREN { t }
+    | OPEN_PAREN; t = tpat; COMMA; ts = separated_nonempty_list(COMMA, tpat); CLOSE_PAREN { TupleTPat(t :: ts) }
 
 unExp:
     | MINUS; e = exp {UnOp(Int(Minus), e)} %prec UMINUS
@@ -546,7 +571,7 @@ exp:
     | f = funExp {f}
     | FALSE { Atom (Bool false) }
     | FIX;  p = funPat; DASH_ARROW; e = exp { FixF(p, e) } %prec BINDER_BODY
-    | TYP_FUN; t = tpat; DASH_ARROW; e = exp {TypFun(t, e)} %prec BINDER_BODY
+    | TYP_FUN; t = polyTpat; DASH_ARROW; e = exp {TypFun(t, e)} %prec BINDER_BODY
     | QUESTION { EmptyHole }
     | a = filterAction; cond = exp; IN; body = exp { Filter(a, cond, body)} %prec LET_EXP
     | TEST; e = exp; END { Test(e) }
@@ -557,6 +582,7 @@ exp:
     |  E_EXP; s = STRING; { InvalidExp(s) }
     |  WILD {Deferral}
     | e = exp; TYP_AP_SYMBOL; ty = typ; GREATER_THAN; {TypAp(e, ty)}
+    | e = exp; TYP_AP_SYMBOL; ty = typ; COMMA; tys = separated_nonempty_list(COMMA, typ); GREATER_THAN; {TypAp(e, TypTuple(ty :: tys))}
     | TYP; tp = tpat; SINGLE_EQUAL; ty = typ; IN; e = exp {TyAlias(tp, ty, e)} %prec LET_EXP
     | LESS_THAN; LESS_THAN; e = exp; QUESTION; s = QUOTED_LABEL; GREATER_THAN; GREATER_THAN {DynamicErrorHole(e, s)}
     | UNDEF; {Undefined}

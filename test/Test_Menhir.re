@@ -559,7 +559,41 @@ let tests =
       full_parser_test("Bool Literal", bool(true), "true"),
       full_parser_test("Empty Hole", empty_hole(), "?"),
       full_parser_test("Var", var("x"), "x"),
+      full_parser_test("Var with prime", var("x'"), "x'"),
+      full_parser_test("Var with double prime", var("x''"), "x''"),
+      full_parser_test(
+        "Constructor with prime",
+        constructor("Some'", None),
+        "Some'",
+      ),
+      full_parser_test(
+        "Type alias with prime",
+        ty_alias(
+          TPat.var("T'"),
+          Typ.int(),
+          let_(Pat.asc(Pat.var("x"), Typ.var("T'")), int(3), var("x")),
+        ),
+        "type T' = Int in let x : T' = 3 in x",
+      ),
       full_parser_test("Parens", parens(var("y")), "(y)"),
+      /* Value-level type abstraction: `typfun`. */
+      full_parser_test(
+        "typfun (value-level type abstraction)",
+        typ_fun(TPat.var("a"), var("x"), None),
+        "typfun a -> x",
+      ),
+      /* Type-level type function: `abs a -> body` builds a
+         `TypAbs(a, body)` and is the prefix-binder spelling of
+         `type T(a) = body`. */
+      full_parser_test(
+        "abs (type-level) used as alias body",
+        ty_alias(
+          TPat.var("T"),
+          Typ.typ_abs(TPat.var("a"), Typ.var("a")),
+          var("x"),
+        ),
+        "type T = abs a -> a in x",
+      ),
       full_parser_test(
         "bin_op",
         bin_op(Int(Plus), int(4), int(5)),
@@ -676,6 +710,29 @@ let tests =
         "Type Alias",
         ty_alias(TPat.var("x"), Typ.int(), int(1)),
         "type x = Int in 1",
+      ),
+      full_parser_test(
+        "Parameterized type alias",
+        ty_alias(
+          TPat.param(TPat.var("Option"), [TPat.var("a")]),
+          Typ.sum([
+            Variant("None", ConstructorMap.empty_variant_ann, None),
+            Variant(
+              "Some",
+              ConstructorMap.empty_variant_ann,
+              Some(Typ.var("a")),
+            ),
+          ]),
+          let_(
+            Pat.asc(
+              Pat.var("x"),
+              Typ.typ_param_ap(Typ.var("Option"), Typ.int()),
+            ),
+            ap(Forward, constructor("Some", None), int(3)),
+            var("x"),
+          ),
+        ),
+        "type Option(a) = + None + Some(a) in let x : Option(Int) = Some(3) in x",
       ),
       full_parser_test(
         "Test",
@@ -1262,6 +1319,10 @@ let ex5 = list_of_mylist(x) in
         "Capitalized name in dot RHS",
         Fresh.Exp.(dot(var("m"), label("X"))),
         {|m.X|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Module with bare empty hole and parameterized type aliases",
+        "{ ?; type c(e, k, s) = String; type r(q) = Float }",
       ),
       QCheck_alcotest.to_alcotest(qcheck_menhir_maketerm_equivalent_test),
       QCheck_alcotest.to_alcotest(qcheck_menhir_serialized_equivalent_test),

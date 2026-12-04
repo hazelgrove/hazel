@@ -1,0 +1,325 @@
+/* Type functions (`abs`, parameterized aliases) against the kinds the
+   surrounding position expects, and polymorphic constructors used where
+   the expected type does not determine their type arguments. */
+open Alcotest;
+open Language;
+open Test_Statics_Prelude;
+
+let static_errors = (src: string): list(Mark.t) =>
+  Test_Statics_ParameterizedTypes.static_errors(src);
+
+let kind_mismatch = (actual: TypKind.t): Mark.t =>
+  TypKindMismatch({
+    expected: TypKind.Type,
+    actual,
+  });
+
+let type_to_type = TypKind.Arrow([TypKind.Type], TypKind.Type);
+
+let check_marks = (name, expected: list(Mark.t), src) =>
+  check(
+    list(testable_issue),
+    name,
+    List.map(~f=m => Marks([m]), expected),
+    List.map(~f=m => Marks([m]), static_errors(src)),
+  );
+
+let no_errors = (name, src) => check_marks(name, [], src);
+
+let tests = (
+  "Statics.TypeFunctions",
+  [
+    /* Max's examples on #2254: a type function is not a type, so it
+       cannot annotate a value, whether bare or under another type. */
+    test_case("abs annotating a value is a kind error", `Quick, () =>
+      check_marks(
+        "kind mismatch",
+        [kind_mismatch(type_to_type)],
+        {|let x : abs A -> A = ? in x|},
+      )
+    ),
+    test_case(
+      "abs inside a product in an alias body is a kind error", `Quick, () =>
+      check_marks(
+        "kind mismatch on the abs only",
+        [kind_mismatch(type_to_type)],
+        {|type T = (Int, abs B -> B) in ?|},
+      )
+    ),
+    test_case("abs as a poly body is a kind error", `Quick, () =>
+      check_marks(
+        "kind mismatch",
+        [kind_mismatch(type_to_type)],
+        {|let w : poly a -> abs b -> b = ? in w|},
+      )
+    ),
+    test_case("an unapplied type function alias is a kind error", `Quick, () =>
+      check_marks(
+        "kind mismatch",
+        [kind_mismatch(type_to_type)],
+        {|type F = abs a -> [a] in let y : F = ? in y|},
+      )
+    ),
+    test_case("a poly type cannot be applied to a type", `Quick, () =>
+      check_marks(
+        "non-arrow kind",
+        [TypParamApplyNonArrowKind(TypKind.Type)],
+        {|type P = poly a -> a -> a in let z : P(Int) = ? in z|},
+      )
+    ),
+    test_case("curried abs and its partial application are fine", `Quick, () =>
+      no_errors(
+        "no errors",
+        {|type C = abs a -> abs b -> (a, b) in
+type C1 = C(Int) in
+let c : C1(Bool) = (1, true) in c|},
+      )
+    ),
+    /* Max's "D is not found": constructors of a curried abs alias. */
+    test_case("constructors of a curried abs alias", `Quick, () =>
+      no_errors(
+        "no errors",
+        {|type PResult = abs err -> abs ok -> + E(err) + D(ok) in
+let x : PResult(String)(Bool) = D(true) in
+let y : PResult(String)(Bool) = E("no") in
+(x, y)|},
+      )
+    ),
+    test_case("curried abs constructor schema", `Quick, () =>
+      check(
+        string,
+        "D's type",
+        "poly err, ok -> ok -> PResult(err)(ok)",
+        {
+          let exp =
+            Test_Statics_ParameterizedTypes.parse_menhir_exp(
+              {|type PResult = abs err -> abs ok -> + E(err) + D(ok) in D@<String, Bool>|},
+            );
+          let (info_map, _) =
+            Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+          let found = ref("not found");
+          Id.Map.iter(
+            (_, info) =>
+              switch (info) {
+              | Info.InfoExp({ctx, _}) =>
+                switch (Ctx.lookup_ctr(ctx, "D")) {
+                | Some({typ, _}) when String.equal(found^, "not found") =>
+                  found := Typ.pretty_print(typ)
+                | _ => ()
+                }
+              | _ => ()
+              },
+            info_map,
+          );
+          found^;
+        },
+      )
+    ),
+    /* Alexander's B2T2 slides: a polymorphic constructor whose expected
+       type says nothing about its type arguments is used at unknown ones,
+       as before `Option` was parameterized, rather than rejected. */
+    test_case("constructors in synthetic position", `Quick, () =>
+      no_errors(
+        "no errors",
+        {|let a = Some(3) in
+let b = [Some(1), None] in
+let f = Some in
+type PResult = abs err -> abs ok -> + E(err) + D(ok) in
+let d = D(true) in
+(a, b, f(2), d)|},
+      )
+    ),
+    test_case("an analyzed constructor is still checked", `Quick, () =>
+      check_marks(
+        "payload mismatch",
+        [
+          ExpectationMismatch({
+            ana: Atom(Int) |> Typ.temp,
+            syn: Atom(Bool) |> Typ.temp,
+          }),
+        ],
+        {|let c : Option(Int) = Some(true) in c|},
+      )
+    ),
+    test_case("a type application's arity is checked", `Quick, () =>
+      check_marks(
+        "arity mismatch",
+        [
+          TypFunApplyArityMismatch({
+            expected: 1,
+            actual: 2,
+          }),
+        ],
+        {|let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Int, Bool>|},
+      )
+    ),
+    /* Multi-binder forms rename their binders all at once, so a permuted
+       list of names is alpha-equivalent, not a capture. */
+    test_case(
+      "a typfun with permuted binders checks against its poly", `Quick, () =>
+      no_errors(
+        "no errors",
+        {|let f : poly a, b -> a -> b -> a =
+  typfun b, a -> fun x : b -> fun y : a -> x in
+let g : poly a, b, c -> (a, b, c) -> (c, a) =
+  typfun c, a, b -> fun (x : c, y : a, z : b) -> (z, x) in
+(f@<Int, Bool>(1)(true), g@<Int, Bool, String>((1, true, "s")))|},
+      )
+    ),
+    test_case("polys with permuted binders are equivalent", `Quick, () =>
+      no_errors(
+        "no errors",
+        {|let f : poly a, b -> a -> b -> a = typfun c, d -> fun x : c -> fun y : d -> x in
+let g : poly b, a -> b -> a -> b = f in
+g@<Int, Bool>(1)(true)|},
+      )
+    ),
+    test_case("permuted binders still catch a real mismatch", `Quick, () =>
+      check(
+        list(string),
+        "one mismatch",
+        ["ExpectationMismatch"],
+        static_errors(
+          {|let f : poly a, b -> a -> b -> a = typfun c, d -> fun x : c -> fun y : d -> x in
+let g : poly b, a -> a -> b -> b = f in g|},
+        )
+        |> List.map(~f=(m: Mark.t) =>
+             switch (m) {
+             | ExpectationMismatch(_) => "ExpectationMismatch"
+             | m => Mark.show(m)
+             }
+           ),
+      )
+    ),
+    /* A name bound twice by one binder list is marked at each binding,
+       as a duplicate pattern variable is. */
+    test_case(
+      "duplicate binders are marked",
+      `Quick,
+      () => {
+        let dup = Mark.DuplicateVar("a", Unknown(Internal) |> Typ.temp);
+        check_marks(
+          "alias head",
+          [dup, dup],
+          {|type E(a, a) = + L(a) in 1|},
+        );
+        check_marks("typfun", [dup, dup], {|let f = typfun a, a -> 1 in 1|});
+        check_marks(
+          "poly",
+          [dup, dup],
+          {|let f : poly a, a -> Int = ? in 1|},
+        );
+        check_marks("abs", [dup, dup], {|type F = abs a, a -> a in 1|});
+        no_errors(
+          "shadowing across binders is fine",
+          {|let f : poly a -> poly a -> a = ? in 1|},
+        );
+      },
+    ),
+    /* Two parameterized types declaring the same constructor: the
+       expected type picks the one it names, as for non-parameterized
+       types, whichever is declared innermost. */
+    test_case(
+      "a shared constructor name is resolved by type",
+      `Quick,
+      () => {
+        no_errors(
+          "outer type",
+          {|type A(a) = + Mk(a) in type B(a) = + Mk(a, a) in
+let x : A(Int) = Mk(1) in
+let y : B(Bool) = Mk(true, false) in (x, y)|},
+        );
+        no_errors(
+          "inner type",
+          {|type B(a) = + Mk(a, a) in type A(a) = + Mk(a) in
+let x : B(Int) = Mk(1, 2) in
+let y : A(Int) = Mk(3) in (x, y)|},
+        );
+        no_errors(
+          "through an alias",
+          {|type A(a) = + Mk(a) in type B(a) = + Mk(a, a) in
+type AI = A(Int) in let x : AI = Mk(1) in x|},
+        );
+        no_errors(
+          "patterns",
+          {|type A(a) = + Mk(a) in type B(a) = + Mk(a, a) in
+let f = fun (x : A(Int)) -> case x | Mk(n) => n end in
+let g = fun (x : B(Int)) -> case x | Mk(n, m) => n + m end in
+f(Mk(1)) + g(Mk(1, 2))|},
+        );
+      },
+    ),
+    /* An ill-kinded annotation is marked once: its ill-kinded part acts
+       as `?`, so the annotated term is not also reported as a mismatch. */
+    test_case(
+      "a kind error in an annotation is marked once",
+      `Quick,
+      () => {
+        let arity =
+          Mark.TypParamApplyArityMismatch({
+            callee: Var("E") |> Typ.temp,
+            callee_kind:
+              TypKind.Arrow([TypKind.Type, TypKind.Type], TypKind.Type),
+            expected: 2,
+            actual: 1,
+          });
+        let e = "type E(a, b) = + Lf(a) + Rt(b) in ";
+        check_marks("arity", [arity], e ++ "let x : E(Int) = Lf(1) in x");
+        check_marks(
+          "arity, nested",
+          [arity],
+          e ++ "let x : (Int, E(Int)) = (1, Lf(1)) in x",
+        );
+        check_marks(
+          "arity, function argument",
+          [arity],
+          e ++ "let f = fun (x : E(Int)) -> 1 in f(Lf(1))",
+        );
+        check_marks(
+          "arity, alias definition",
+          [arity],
+          e ++ "type T = E(Int) in let x : T = Lf(1) in x",
+        );
+        check_marks(
+          "unapplied",
+          [kind_mismatch(type_to_type)],
+          {|type Opt(a) = + No + Yes(a) in let x : Opt = Yes(1) in x|},
+        );
+        check_marks(
+          "unapplied, expression ascription",
+          [kind_mismatch(type_to_type)],
+          {|type Opt(a) = + No + Yes(a) in (Yes(1) : Opt)|},
+        );
+        check_marks(
+          "unapplied, type argument",
+          [kind_mismatch(type_to_type)],
+          {|type Opt(a) = + No + Yes(a) in
+let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
+        );
+        check_marks(
+          "not a type function",
+          [TypParamApplyNonArrowKind(TypKind.Type)],
+          {|type Foo = Int in let x : Foo(Int) = 1 in x|},
+        );
+      },
+    ),
+    /* A type hole applied to arguments is a hole, as an applied
+       expression hole `?(1)` is. */
+    test_case(
+      "an applied type hole is a hole",
+      `Quick,
+      () => {
+        no_errors("one argument", {|let x : ?(Int) = 1 in x + 1|});
+        no_errors("two arguments", {|let x : ?(Int, Bool) = true in x|});
+        no_errors(
+          "in an alias",
+          {|type T = ?(Int) in let x : T = true in x|},
+        );
+        no_errors(
+          "under a poly",
+          {|let f : poly a -> ?(a) -> a = typfun a -> fun x -> ? in f@<Int>(3)|},
+        );
+      },
+    ),
+  ],
+);
