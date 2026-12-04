@@ -530,6 +530,33 @@ let unshadow_tests = {
           );
         },
       ),
+      test_case(
+        "a path's root is linked to the module value it names",
+        `Quick,
+        () => {
+          let m = Id.mk();
+          let ctx =
+            Ctx.extend(
+              Ctx.empty,
+              VarEntry({
+                name: TyVar.of_written("m"),
+                id: m,
+                typ: Unknown(Internal) |> Typ.temp,
+                custom_statics: None,
+              }),
+            );
+          let ty =
+            ProdProjection(var(written("m")), Label("T") |> Typ.temp)
+            |> Typ.temp;
+          check(
+            list(pair(string, string)),
+            "name, binder",
+            [("m", Id.to_string(m))],
+            Typ.binding_sites_in(~ctx, [ty], ty)
+            |> List.map(~f=((name, id)) => (name, Id.to_string(id))),
+          );
+        },
+      ),
     ],
   );
 };
@@ -1402,7 +1429,7 @@ let cyclic_path_tests = {
     Ctx.extend(
       Builtins.ctx_init(None),
       VarEntry({
-        name: "m",
+        name: TyVar.of_written("m"),
         id: Id.invalid,
         typ: self_sig,
         custom_statics: None,
@@ -1772,7 +1799,7 @@ let sig_paths_tests = {
   let manifest_sig = sg([st("T", ti), sv("x", tv("T"))]);
   let var_entry = (name, typ) =>
     Ctx.VarEntry({
-      name,
+      name: TyVar.of_written(name),
       id: Id.invalid,
       typ,
       custom_statics: None,
@@ -1972,7 +1999,7 @@ let avoid_tests = {
   let manifest_sig = sg([st("T", ti), sv("x", tv("T"))]);
   let var_entry = (name, typ) =>
     Ctx.VarEntry({
-      name,
+      name: TyVar.of_written(name),
       id: Id.invalid,
       typ,
       custom_statics: None,
@@ -1983,7 +2010,12 @@ let avoid_tests = {
     |> Ctx.extend(_, var_entry("N", manifest_sig));
   let site = Id.mk_str("avoid-tests");
   let avoid = (escaping, ty) =>
-    Typ.avoid(ctx, ~escape_to=EscapesAt(site), ~escaping, ty);
+    Typ.avoid(
+      ctx,
+      ~escape_to=EscapesAt(site),
+      ~escaping=List.map(~f=TyVar.of_written, escaping),
+      ty,
+    );
   /* A signature mentioning M or N is closed where they are bound. */
   let sgc = items => Typ.close(ctx, F.Typ.sig_(items));
   (
@@ -2161,7 +2193,7 @@ let escaped_tests = {
             Typ.avoid(
               ctx,
               ~escape_to=EscapesAt(Id.mk_str("s")),
-              ~escaping=["m"],
+              ~escaping=[TyVar.of_written("m")],
               a,
             ),
           );

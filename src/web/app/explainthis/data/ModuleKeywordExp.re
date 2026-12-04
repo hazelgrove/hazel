@@ -20,7 +20,7 @@ let single: Simple.t = {
     ],
     [],
   ),
-  explanation: "A module definition names a module expression for use in the body, equivalent to a let definition. The module's members are accessed with dot notation.",
+  explanation: "A module definition binds a module to a name in the body, as a let definition binds a value, except that the name may be capitalized: `let M = …` would be a constructor pattern. The module's members are read with dot notation: `M.x` for a value member, and `M.T` in a type for a type member.",
   examples: [
     {
       sub_id: ModuleKeyword1,
