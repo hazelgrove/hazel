@@ -131,7 +131,8 @@ let y : Int = id@<Color> in y|};
           Language.Id.Map.fold(
             (id, info, acc) =>
               switch (info) {
-              | Language.Info.InfoTPat({user_term: {term: Var("a"), _}, _}) => [
+              | Language.Info.InfoTPat({user_term: {term: Var(a), _}, _})
+                  when String.equal(Language.TyVar.written(a), "a") => [
                   id,
                   ...acc,
                 ]
@@ -144,7 +145,8 @@ let y : Int = id@<Color> in y|};
           Language.Id.Map.fold(
             (_, info, acc) =>
               switch (info) {
-              | Language.Info.InfoTyp({user_term: {term: Var("a"), _}, _}) => [
+              | Language.Info.InfoTyp({user_term: {term: Var(a), _}, _})
+                  when String.equal(Language.TyVar.written(a), "a") => [
                   Language.Info.get_binding_site(info),
                   ...acc,
                 ]

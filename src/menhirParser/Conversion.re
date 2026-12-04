@@ -565,7 +565,7 @@ and Typ: {
     | Atom(String) => StringType
     | Atom(Bool) => BoolType
     | Atom(Nat) => NatType
-    | Var(x)
+    | Var(x) => TypVar(Language.TyVar.written(x))
     | TypeMember(x) => TypVar(x)
     | Prod(ts) => TupleType(List.map(~f=of_core, ts))
     | List(t) => ArrayType(of_core(t))
@@ -631,7 +631,7 @@ and TPat: {
   let of_core = (tpat: IndicatedG.tpat): AST.tpat => {
     switch (tpat.term) {
     | EmptyHole => EmptyHoleTPat
-    | Var(x) => VarTPat(x)
+    | Var(x) => VarTPat(Language.TyVar.written(x))
     | Invalid(i) => InvalidTPat(i)
     | MultiHole(_) => raise(Failure("MultiHole not supported"))
     };

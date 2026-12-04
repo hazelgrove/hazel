@@ -801,6 +801,33 @@ let golden_case = ((name, src)) =>
     },
   );
 
+/* A capitalized name is parsed as a constructor; when its newest binding is
+   a module, it is documented as the variable it is. */
+let capitalized_reference_case =
+  Alcotest.test_case(
+    "a module reference is a variable, a constructor stays one", `Quick, () =>
+    List.iter(
+      ~f=
+        ((src, expected)) =>
+          Alcotest.check(
+            Alcotest.bool,
+            src ++ " documents M as " ++ expected,
+            true,
+            List.mem(
+              String.split_lines(doc_fingerprint(src)),
+              "M => " ++ expected ++ " colorings=[]",
+              ~equal=String.equal,
+            ),
+          ),
+      [
+        ("module M = { let x = 1 } in M", "VarExp"),
+        ("type C = + M in module M = { let x = 1 } in M", "VarExp"),
+        ("type C = + M in M", "CtrExp"),
+        ("module M = { let x = 1 } in type C = + M in M", "CtrExp"),
+      ],
+    )
+  );
+
 let tests = (
   "ExplainThis",
   [
@@ -810,6 +837,7 @@ let tests = (
     ),
     coverage_case,
     pairing_case,
+    capitalized_reference_case,
     ...List.map(~f=golden_case, corpus),
   ],
 );

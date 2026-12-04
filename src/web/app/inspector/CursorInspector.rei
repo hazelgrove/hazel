@@ -38,6 +38,7 @@ let mod_view:
     ~globals: Globals.t,
     ~ctx: Language.Ctx.t,
     Language.Cls.t,
+    ~user_term: Language.Mod.t,
     ~marks: list(Language.Mark.t),
     ~ty: option(Language.Typ.t)
   ) =>

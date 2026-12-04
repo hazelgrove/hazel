@@ -71,7 +71,8 @@ let is_module_of = (ctx, ~sig_, ty) =>
 let path_members = (~s: Var.t, ty: Typ.t): option(list(string)) => {
   let rec go = (ty, acc) =>
     switch (Typ.term_of(Typ.strip_parens(ty))) {
-    | Var(x) => String.equal(x, s) ? Some(acc) : None
+    /* a module is named as written */
+    | Var(x) => TyVar.equal(x, TyVar.of_written(s)) ? Some(acc) : None
     | ProdProjection(p, {term: Label(l), _}) => go(p, [l, ...acc])
     | _ => None
     };
@@ -159,7 +160,12 @@ let instantiate =
     List.fold_left(
       ~f=
         (ty, (from, to_)) =>
-          Typ.subst(~binder=`Var, to_, Var(from) |> TPat.fresh, ty),
+          Typ.subst(
+            ~binder=`Var,
+            to_,
+            Var(TyVar.of_written(from)) |> TPat.fresh,
+            ty,
+          ),
       ~init=ty,
       subst,
     );
@@ -193,8 +199,8 @@ let rename_expected = (~binders: list(Var.t), dom: Typ.t, cod: Typ.t) => {
         let rename =
           Typ.subst(
             ~binder=`Var,
-            Var(to_) |> Typ.temp,
-            Var(from) |> TPat.fresh,
+            Var(TyVar.of_written(to_)) |> Typ.temp,
+            Var(TyVar.of_written(from)) |> TPat.fresh,
           );
         (rename(dom), rename(cod));
       }
@@ -227,7 +233,7 @@ let plan =
   let instances = Ctx.implicit_instances(ctx);
   let instance_names = List.map(~f=(v: Ctx.var_entry) => v.name, instances);
   let strengthened = (v: Ctx.var_entry) =>
-    Typ.strengthen(v.typ, ~path=Var(v.name) |> Typ.temp);
+    Typ.strengthen(v.typ, ~path=Var(TyVar.of_written(v.name)) |> Typ.temp);
   /* One reading of the argument: [m] components with types [arg_tys] and
      expressions [arg_exps]; None when the arity fits no assignment. */
   let attempt = (~literal, ~m, ~arg_tys, ~arg_exps): option(t) =>
@@ -275,7 +281,8 @@ let plan =
           List.filter(
             ~f=
               (v: Ctx.var_entry) => {
-                let subst = subst @ [(s, Var(v.name) |> Typ.temp)];
+                let subst =
+                  subst @ [(s, Var(TyVar.of_written(v.name)) |> Typ.temp)];
                 let erased =
                   erased @ List.filter_map(~f=(((b, _), _)) => b, rest);
                 let inst = instantiate(ctx, ~subst, ~erased);
@@ -387,7 +394,7 @@ let plan =
               switch (cands) {
               | [v] =>
                 go(
-                  subst @ [(s, Var(v.name) |> Typ.temp)],
+                  subst @ [(s, Var(TyVar.of_written(v.name)) |> Typ.temp)],
                   erased,
                   [Some(Instance(v.name)), ...slots],
                   resolved @ [(s, v.name)],
