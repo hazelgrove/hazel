@@ -153,6 +153,15 @@ let view_type =
   CodeViewable.view_segment(~extras, ~globals, segment) |> code_box_container;
 };
 
+/* A name shown as type syntax that refers to no type variable in scope: a
+   sum's constructor, or the binder at the cursor. Unlike view_type, it
+   neither links to a binding nor carries a tag. */
+let view_typ_name = (~globals, name: string): Node.t =>
+  Var(TyVar.of_written(name))
+  |> Typ.fresh
+  |> CodeViewable.view_typ(~globals, ~settings=code_view_settings)
+  |> code_box_container;
+
 let core_mark_err_view =
     (
       ~globals,
@@ -325,8 +334,7 @@ let core_mark_err_view =
   );
 };
 
-let common_warn_view =
-    (~globals, ~ctx: Ctx.t, warning: Warning.list_item): list(Node.t) =>
+let common_warn_view = (~globals, warning: Warning.list_item): list(Node.t) =>
   switch (warning) {
   | Pat(UnusedVar(name)) => [
       text("Warning: Variable"),
@@ -335,7 +343,7 @@ let common_warn_view =
     ]
   | TPat(NonContractive(name)) => [
       text("Warning: Type"),
-      view_type(~globals, ~ctx, Var(TyVar.of_written(name)) |> Typ.fresh),
+      view_typ_name(~globals, name),
       text("is defined as itself."),
     ]
   | Typ(NonContractive(name)) => [
@@ -349,14 +357,13 @@ let common_warn_view =
 let warn_or_ok_view =
     (
       ~globals: Globals.t,
-      ~ctx: Ctx.t,
       warnings: list(Warning.list_item),
       ok: list(Node.t),
     )
     : Node.t =>
   switch (warnings) {
   | [_, ..._] when globals.settings.core.display_warnings =>
-    div_warn(List.concat_map(warnings, ~f=common_warn_view(~globals, ~ctx)))
+    div_warn(List.concat_map(warnings, ~f=common_warn_view(~globals)))
   | _ => div_ok(ok)
   };
 let common_ok_view =
@@ -564,7 +571,7 @@ let typ_ok_view = (~globals, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
       view_type(whnormalized),
     ]
   | Variant(name, sum_ty) => [
-      view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
+      view_typ_name(~globals, name),
       text("is a sum type constuctor of type"),
       view_type(sum_ty),
     ]
@@ -608,7 +615,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
       label_view(name),
     ]
   | TypDuplicateConstructor(name) => [
-      view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
+      view_typ_name(~globals, name),
       text("already used in this sum"),
     ]
   | TypParseFailure => [text("Parse failure")]
@@ -1039,7 +1046,7 @@ let pat_view =
           cls,
           ok,
         );
-      warn_or_ok_view(~globals, ~ctx=info.ctx, info.warnings, ok_view);
+      warn_or_ok_view(~globals, info.warnings, ok_view);
     };
 };
 
@@ -1059,7 +1066,6 @@ let typ_view =
     | Some(TypOk(o)) =>
       warn_or_ok_view(
         ~globals,
-        ~ctx,
         warnings,
         typ_ok_view(~globals, ~ctx, cls, o),
       )
@@ -1093,7 +1099,6 @@ let tpat_view =
     | Some(TPatOk(Var(name))) =>
       warn_or_ok_view(
         ~globals,
-        ~ctx,
         warnings,
         [ContextInspector.alias_view(name)],
       )
