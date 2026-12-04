@@ -67,6 +67,7 @@ let fgte = () => mk_monotile(FGte, Exp);
 let sconcat = () => mk_monotile(StringConcat, Exp);
 let logical_and = () => mk_monotile(LogicalAnd, Exp);
 let logical_or = () => mk_monotile(LogicalOr, Exp);
+let logical_implies = () => mk_monotile(Impl, Exp);
 let comma_exp = () => mk_monotile(Comma, Exp);
 let comma_pat = () => mk_monotile(Comma, Pat);
 let comma_typ = () => mk_monotile(Comma, Typ);
