@@ -45,6 +45,22 @@ let desugars = (name: string, sugar: string, plain: string) =>
     )
   );
 
+/* (Cyrus's review of #2873, bug 1; Matthew: "Yes, by type") m; e is a bind
+   when m is an action by its type, whatever its form */
+let seq_by_type = [
+  desugars(
+    "an action in an if, before ;",
+    "let a = floats32(1) in run_act((if true then a[0] := 1. else pure(())); a[0])",
+    "1.",
+  ),
+  desugars(
+    "an action from a helper, before ;",
+    "let a = floats32(1) in let w = fun v -> a[0] := v in run_act(w(1.); a[0])",
+    "1.",
+  ),
+  desugars("a value before ; is still a sequence", "(1; 2)", "2"),
+];
+
 let arrays = [
   evaluates_to(
     "an array written, then read",
@@ -115,12 +131,14 @@ let syntax = [
     "let b = bytes(2) in let c = cell(b, 1) in run_act(c := 300; get(c))",
     "44",
   ),
-  /* m; e binds only when m is an action by its form (a set, a get, a bind, a :=, ...); a call of the program's own is
-     not, so it is dropped as in any sequence. let _ <- m in e runs it */
+  /* m; e binds when m is an action: by its form (a set, a get, a bind, a :=, ...) as MakeTerm builds it, and by its
+     type, Act(T), as Statics elaborates it; let _ <- m in e runs it too */
+  /* (since Cyrus's review of #2873, bug 1, and Matthew's "Yes, by type": an
+     action before ; runs, whatever its form, as its type says it is one) */
   desugars(
-    "the action syntax: a call of the program's own before ; is dropped",
+    "the action syntax: a call of the program's own before ; runs (an action by its type)",
     "let a = ints32(1) in let w = fun v -> a[0] := v in run_act(w(5); a[0])",
-    "0",
+    "5",
   ),
   desugars(
     "the action syntax: a call of the program's own, run by let _ <-",
@@ -206,5 +224,5 @@ let scoped = [
 
 let tests = (
   "Evaluator: arrays, cells, objects and actions",
-  arrays @ syntax @ objects @ scoped,
+  arrays @ syntax @ objects @ scoped @ seq_by_type,
 );
