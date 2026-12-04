@@ -418,6 +418,18 @@ let test_path_root_goes_to_its_module =
     )
   );
 
+/* A member read through a module variable's path is rooted at the
+   variable's binding: here a parameter renamed apart from an outer module
+   of its name, whose x would be a Bool. */
+let test_member_path_of_shadowing_parameter =
+  fully_consistent_typecheck(
+    "A member's path roots at the parameter, not the outer module of its name",
+    {|module s = { type T = Bool; let x : T = true } in
+let g = fun (s : { type T = Int; let x : T }) -> (s.x : Int) in
+"ok"|},
+    Some(string()),
+  );
+
 let test_unknown_typed_root_is_not_an_error =
   no_marks_test(
     "A root of unknown type may be a module: its type path is not an error",
@@ -3481,6 +3493,7 @@ let tests = (
     test_value_shadowing_tuple_alias_hides_its_labels,
     test_unknown_typed_root_is_not_an_error,
     test_path_root_goes_to_its_module,
+    test_member_path_of_shadowing_parameter,
     /* Hole binders */
     test_holes_assume_missing_members,
     test_signature_hole_declares_extra_members,
