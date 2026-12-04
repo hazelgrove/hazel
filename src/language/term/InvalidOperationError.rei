@@ -6,4 +6,5 @@ type t =
   | NegativeExponent
   | NegativeNat
   | IntegerTooBig
+  | NonFiniteFloat
   | Incomparable;
