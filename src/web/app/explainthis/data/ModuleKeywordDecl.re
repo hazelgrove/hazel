@@ -16,7 +16,7 @@ let single: Simple.t = {
     ],
     [],
   ),
-  explanation: "A module declaration inside a module body defines a nested module accessible as a member, equivalent to a let declaration.",
+  explanation: "A module declaration inside a module body defines a nested module, exported as a member, as a let declaration defines a value, except that the name may be capitalized. Paths reach its members: `Outer.Inner.x`, and `Outer.Inner.T` in a type.",
   examples: [
     {
       sub_id: ModuleKeywordDecl1,

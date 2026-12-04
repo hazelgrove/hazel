@@ -16,7 +16,7 @@ let single: Simple.t = {
     ],
     [],
   ),
-  explanation: "A type declaration in a module defines a type alias available to subsequent declarations.",
+  explanation: "A type declaration in a module defines a type alias for the declarations after it, and exports it as a type member, named outside the module by a path such as `M.T`.",
   examples: [
     {
       sub_id: ModType1,
