@@ -763,6 +763,12 @@ let test_bare_item_unbound_var =
     "x",
   );
 
+let test_bare_item_bad_ascription =
+  bare_item_info_matches_standalone(
+    "Bare expression item keeps its ascription error",
+    "1 : Bool",
+  );
+
 let test_bare_item_ok =
   bare_item_info_matches_standalone(
     "Bare expression item keeps its own type",
@@ -814,6 +820,7 @@ let tests = (
   [
     test_lowering_ids_persist,
     test_bare_item_unbound_var,
+    test_bare_item_bad_ascription,
     test_bare_item_ok,
     /* Well-typed tests (Sections A, B) */
     test_empty_module,

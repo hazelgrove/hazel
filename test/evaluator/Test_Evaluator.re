@@ -32,4 +32,5 @@ let tests =
     Test_Evaluator_Modules.tests,
     Test_Evaluator_Incremental.tests,
     Test_Evaluator_IncrCorpus.tests,
+    Test_Evaluator_ReadBack.tests,
   ];
