@@ -542,19 +542,9 @@ let direction_from_elem =
   direction_of(~menu_height, ~menu_width, space);
 };
 
-/* ~within: a selector for the ancestor to look in first, for an id drawn
- * more than once */
 let direction_from_id =
-    (~within: option(string)=?, ~menu_height: float, ~menu_width: float, id)
-    : open_direction => {
-  let scoped =
-    Option.bind(within, ~f=ancestor =>
-      Dom_html.document##querySelector(
-        Js.string(ancestor ++ " [id=\"" ++ id ++ "\"]"),
-      )
-      |> Js.Opt.to_option
-    );
-  switch (Option.first_some(scoped, JsUtil.get_elem_by_id_opt(id))) {
+    (~menu_height: float, ~menu_width: float, id): open_direction => {
+  switch (JsUtil.get_elem_by_id_opt(id)) {
   | Some(elem) => direction_from_elem(~menu_height, ~menu_width, elem)
   | None => {
       vertical: `Down,

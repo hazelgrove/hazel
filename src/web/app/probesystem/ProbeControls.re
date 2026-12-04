@@ -108,10 +108,14 @@ let samples_toggle = (~explain_this_inject, ~is_new: bool) => {
     div(
       ~attrs=[
         clss(["segment"] @ (active ? ["active"] : [])),
-        Attr.on_pointerdown(_ => {
-          ProbeProj.Settings.go(SetWindow(mode));
-          explain_this_inject(ExplainThisUpdate.SpecificityOpen(true));
-        }),
+        Attr.on_pointerdown(_ =>
+          if (active) {
+            Effect.Ignore;
+          } else {
+            ProbeProj.Settings.go(SetWindow(mode));
+            explain_this_inject(ExplainThisUpdate.SpecificityOpen(true));
+          }
+        ),
       ],
       [text(label)],
     );

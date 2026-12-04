@@ -851,6 +851,17 @@ body.sample-resizing * {
   pointer-events: none;
 }
 
+/* A preview's table controls (column ⋮ and the + column) do nothing, so
+ * they are not drawn; keeping their space keeps the table the width of the
+ * live one. */
+.below-wrapper .rich-drawer .rich-sample:not(.live) .closure-nav-button {
+  visibility: hidden;
+}
+
+.below-wrapper .rich-drawer .rich-sample:not(.live) th.add-column-header {
+  color: transparent;
+}
+
 /* The column menu nested in a <th> takes back the size the card's header
  * sets (proj-table.css). */
 .below-wrapper .rich-drawer .table th .column-menu {
