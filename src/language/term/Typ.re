@@ -923,6 +923,15 @@ let binders = (ty: t): list((TyVar.t, Id.t)) =>
 let var_names = (ty: t): list(TyVar.t) =>
   List.map(var_ids(ty) @ binders(ty), ~f=fst);
 
+/* The id of the binder [x] names in ctx: a type variable's, or a value's,
+   which roots paths. */
+let binder_id = (ctx: Ctx.t, x: TyVar.t): option(Id.t) =>
+  switch (Ctx.lookup_tvar_id(ctx, x)) {
+  | Some(id) => Some(id)
+  | None =>
+    Ctx.lookup_var_named(ctx, x) |> Option.map(~f=(v: Ctx.var_entry) => v.id)
+  };
+
 /* For types shown together, the name a type variable in them shows as:
    the name written for it, tagged with its binder's id, as `T~3f2`, when
    that name would read as another binding. In [ctx] the name reads as the
@@ -941,12 +950,17 @@ let surface_name_in =
     List.filter(names, ~f=y =>
       String.equal(TyVar.written(y), TyVar.written(x))
     );
-  /* The binding a written name means in ctx. */
-  let meant = written => lookup_written(ctx, TyVar.of_written(written));
+  /* The binding x's written name means in ctx: a value's name is read as
+     a path's root, the newest type or value of that name. */
+  let meant = x => {
+    let written = TyVar.of_written(TyVar.written(x));
+    Option.is_some(Ctx.lookup_var_named(ctx, x))
+      ? lookup_root(ctx, written) : lookup_written(ctx, written);
+  };
   let tag = x =>
     switch (
       List.Assoc.find(local, x, ~equal=TyVar.equal),
-      Ctx.lookup_tvar_id(ctx, x),
+      binder_id(ctx, x),
     ) {
     | (Some(id), _)
     | (None, Some(id)) => Some(Id.str3(id))
@@ -971,7 +985,7 @@ let surface_name_in =
     let plain =
       alone_in_scope(x, written)
       || (
-        switch (meant(written), group) {
+        switch (meant(x), group) {
         | (Some(y), _) => TyVar.equal(x, y)
         | (None, [_]) => true
         | (None, _) => Option.is_some(TyVar.as_written(x))
@@ -1000,12 +1014,7 @@ let binding_sites_in =
   |> List.filter_map(~f=x =>
        switch (
          List.Assoc.find(in_type, x, ~equal=TyVar.equal),
-         switch (Ctx.lookup_tvar_id(ctx, x)) {
-         | Some(id) => Some(id)
-         | None =>
-           Ctx.lookup_var_named(ctx, x)
-           |> Option.map(~f=(v: Ctx.var_entry) => v.id)
-         },
+         binder_id(ctx, x),
        ) {
        | (Some(id), _)
        | (None, Some(id)) when !Id.equal(id, Id.invalid) =>

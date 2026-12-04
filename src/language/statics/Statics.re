@@ -2243,7 +2243,9 @@ and uexp_to_info_map =
          recorded `ana`). `p'.ty` preserves the ana. */
       let (p, p_elab, m) =
         go_pat(~is_synswitch=false, ~co_ctx=e.co_ctx, ~ana=p'.ty, p, m);
-      let syn_ty_fun = Arrow(p.ty, e.elab_syn_ty) |> Typ.temp;
+      let syn_ty_fun =
+        Arrow(p.ty, Typ.leave_scope(~inner=p.ctx, ~outer=ctx, e.elab_syn_ty))
+        |> Typ.temp;
       /* Irrefutable patterns exhaust any type: skip the coverage check
          and, more importantly, the deep normalize it requires. */
       let p_constraint = Info.pat_constraint(p);
@@ -2526,7 +2528,10 @@ and uexp_to_info_map =
           p_ctxs,
         );
 
-      let e_syn_tys = List.map(~f=(e: Info.exp) => e.elab_syn_ty, es);
+      let e_syn_tys =
+        List.map2_exn(es, p_ctxs, ~f=(e: Info.exp, inner) =>
+          Typ.leave_scope(~inner, ~outer=ctx, e.elab_syn_ty)
+        );
       let e_co_ctxs = List.map(~f=Info.exp_co_ctx, es);
       let (syn_ty_match, marks_match) =
         ConstructorStaticsHelpers.syn_marks_match(ctx, e_syn_tys, branch_ids);

@@ -2873,6 +2873,81 @@ let test_renamed_type_item_is_member_by_name =
     Some(poly(TPat.var("A"), int())),
   );
 
+/* A path's root names its binder, so a module bound under a name in scope
+   captures no type naming the earlier one, such as an expected type carried
+   into its scope. */
+let test_module_shadowing_module_keeps_expected_type =
+  reports_errors(
+    3,
+    "An expected type naming a module keeps its meaning under a module shadowing it",
+    {|module B = { type T = Int } in
+let x : B.T = (module B = { type T = Bool } in true) in
+1|},
+  );
+
+let test_value_shadowing_module_keeps_expected_type =
+  reports_errors(
+    3,
+    "An expected type naming a module keeps its meaning under a value shadowing it",
+    {|let m = { type T = Int } in
+let x : m.T = (let m = { type T = Bool } in true) in
+x|},
+  );
+
+let test_module_type_escaping_its_scope =
+  reports_errors(
+    4,
+    "A module's type escaping its scope is not read as the module it shadows",
+    {|module B = { type T = Int } in
+let x : B.T = (module B = { type T = Bool } in (true : B.T)) in
+1|},
+  );
+
+/* A type leaving a module's scope has the member's type in place of the
+   path, so no other module of that name reads it. */
+let test_let_type_leaving_module_scope_is_member =
+  fully_consistent_typecheck(
+    "A let's type naming its own module's member leaves its scope as that member",
+    {|let m = { type T = Int } in
+let y = (let m = { type T = Bool } in (true : m.T)) in
+!y|},
+    Some(bool()),
+  );
+
+let test_let_type_leaving_module_scope_mismatch =
+  reports_errors(
+    1,
+    "A let's type naming its own module's member is not the outer module's",
+    {|let m = { type T = Int } in
+let y = (let m = { type T = Bool } in (true : m.T)) in
+(y : m.T)|},
+  );
+
+let test_let_type_leaving_unshadowed_module_scope =
+  reports_errors(
+    1,
+    "A let's type naming its own module's member is that member outside it",
+    {|let y = (let m = { type T = Bool } in (true : m.T)) in
+y + 1|},
+  );
+
+let test_fun_result_leaving_module_scope =
+  reports_errors(
+    1,
+    "A function's result naming its module argument's member is that member outside it",
+    {|let m = { type T = Int } in
+let f = fun (m : { type T = Bool }) -> (true : m.T) in
+(f({ type T = Bool }) : m.T)|},
+  );
+
+let test_case_rule_leaving_module_scope =
+  reports_errors(
+    1,
+    "A case rule's type naming its bound module's member is that member outside it",
+    {|let y = (case { type T = Bool } | m => (true : m.T) end) in
+y + 1|},
+  );
+
 let tests = (
   "Statics.Modules",
   [
@@ -3123,6 +3198,14 @@ let tests = (
     test_sig_parenthesized_ascription,
     test_alias_loop_through_module_name,
     test_module_shadowing_tvar_reports_mismatch,
+    test_module_shadowing_module_keeps_expected_type,
+    test_value_shadowing_module_keeps_expected_type,
+    test_module_type_escaping_its_scope,
+    test_let_type_leaving_module_scope_is_member,
+    test_let_type_leaving_module_scope_mismatch,
+    test_let_type_leaving_unshadowed_module_scope,
+    test_fun_result_leaving_module_scope,
+    test_case_rule_leaving_module_scope,
     test_type_item_does_not_capture_abstract_tvar,
     test_type_item_does_not_capture_abstract_tvar_in_arithmetic,
     test_nested_type_item_does_not_capture_abstract_tvar,
