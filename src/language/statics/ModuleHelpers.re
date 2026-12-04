@@ -6,6 +6,7 @@
    roots (`M` in `M.T`): its free variables that are bound as values. */
 let collect_module_refs_in_typ = (ctx: Ctx.t, id: Id.t, typ: Typ.t): CoCtx.t => {
   Typ.free_vars(typ)
+  |> List.filter_map(~f=TyVar.as_written)
   |> List.filter_map(~f=name =>
        switch (Ctx.lookup_var(ctx, name)) {
        | Some(_) =>
@@ -44,7 +45,7 @@ let declared_type_names = (items: list(Mod.t)): list(Var.t) =>
   items
   |> List.filter_map(~f=(item: Mod.t) =>
        switch (item.term) {
-       | ModType({term: Var(n), _}, _) => Some(n)
+       | ModType({term: Var(n), _}, _) => Some(TyVar.written(n))
        | _ => None
        }
      )
@@ -78,10 +79,14 @@ let abstract_members =
 let expected_members =
     (~ctx: Ctx.t, ~declared: list(Var.t), ana_items: list(Sig.t))
     : list(Sig.member) => {
-  let expand = name => List.exists(~f=String.equal(name), declared);
+  /* by written name: a renamed outer alias is still named like it */
+  let expand = name =>
+    List.exists(~f=String.equal(TyVar.written(name)), declared);
   let own =
     abstract_members(~declared, ana_items)
-    |> List.map(~f=name => (name, (Var(name): Typ.term) |> Typ.temp));
+    |> List.map(~f=name =>
+         (name, (Var(TyVar.of_written(name)): Typ.term) |> Typ.temp)
+       );
   let read = ty =>
     Typ.resolve_type_members(own, Typ.normalize(~expand, ctx, ty));
   Sig.members(ana_items)
@@ -135,11 +140,13 @@ let rec path_of_exp = (ctx: Ctx.t, e: Exp.t): option(Typ.t) =>
   | Parens(e) => path_of_exp(ctx, e)
   | Var(name)
   | Constructor(name, _) =>
+    /* a value is named as written */
+    let name = TyVar.of_written(name);
     switch (Ctx.newest_tvar_or_var(ctx, name)) {
     | Some(`Var(_)) => Some(Var(name) |> Typ.temp)
     | Some(`TVar(_))
     | None => None
-    }
+    };
   | Dot(e, {term: Label(label), _}) =>
     path_of_exp(ctx, e)
     |> Option.map(~f=path =>
@@ -356,7 +363,7 @@ let sealed =
         (ty, name) =>
           Typ.subst(
             (TypeMember(name): Typ.term) |> Typ.temp,
-            (Var(name): TPat.term) |> TPat.fresh,
+            (Var(TyVar.of_written(name)): TPat.term) |> TPat.fresh,
             ty,
           ),
       ~init=ty,

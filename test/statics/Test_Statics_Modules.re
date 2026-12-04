@@ -347,6 +347,27 @@ let test_value_used_as_module_path_mark =
     | _ => false,
   );
 
+/* The root is the newest binding of its name, so a value bound after a
+   labeled-tuple alias of the same name is the root, as for a signature
+   alias: `pt.x` must not fall to `?` unreported (#2493 review). */
+let test_value_shadowing_tuple_alias_roots_path =
+  single_mark_test(
+    "A value bound after a tuple alias of its name roots the type path",
+    {|type pt = (x = Int, y = Int) in let pt = 5 in let a : pt.x = true in a|},
+    fun
+    | Language.Mark.TypWantModule({name: "pt", _}) => true
+    | _ => false,
+  );
+
+let test_value_shadowing_tuple_alias_hides_its_labels =
+  single_mark_test(
+    "A tuple alias shadowed by a value offers no labels to its path",
+    {|type pt = (x = Int, y = Int) in let pt = 5 in let a : pt.z = true in a|},
+    fun
+    | Language.Mark.TypWantModule({name: "pt", _}) => true
+    | _ => false,
+  );
+
 let test_unknown_typed_root_is_not_an_error =
   no_marks_test(
     "A root of unknown type may be a module: its type path is not an error",
@@ -2675,10 +2696,10 @@ let m = f@<T> in
 m.v(1)|},
     fun
     | ExpectationMismatch({
-        ana: {term: Var("T"), _},
+        ana: {term: Var(t), _},
         syn: {term: Atom(Int), _},
       }) =>
-      true
+      String.equal(Language.TyVar.written(t), "T")
     | _ => false,
   );
 
@@ -2734,7 +2755,8 @@ let test_typfun_binder_info_consistent =
         )
         |> List.filter_map(~f=((_, info: Language.Info.t)) =>
              switch (info) {
-             | InfoTPat({user_term: {term: Var("X"), _}, marks, message, _}) =>
+             | InfoTPat({user_term: {term: Var(x), _}, marks, message, _})
+                 when String.equal(Language.TyVar.written(x), "X") =>
                Some((marks, message))
              | _ => None
              }
@@ -2825,11 +2847,11 @@ let test_nested_member_keeps_outer_meaning =
         ana: {term: Atom(Int), _},
         syn:
           {
-            term: ProdProjection({term: Var("m"), _}, {term: Label("T"), _}),
+            term: ProdProjection({term: Var(m), _}, {term: Label("T"), _}),
             _,
           },
       }) =>
-      true
+      String.equal(Language.TyVar.written(m), "m")
     | _ => false,
   );
 
@@ -3696,12 +3718,12 @@ let test_member_through_path_mismatch_names_path =
     | ExpectationMismatch({
         syn:
           {
-            term: ProdProjection({term: Var("M"), _}, {term: Label("T"), _}),
+            term: ProdProjection({term: Var(m), _}, {term: Label("T"), _}),
             _,
           },
         _,
       }) =>
-      true
+      String.equal(Language.TyVar.written(m), "M")
     | _ => false,
   );
 
@@ -3823,6 +3845,8 @@ let tests = (
     test_type_member_as_value_dot_message,
     test_submodule_not_found_mark,
     test_value_used_as_module_path_mark,
+    test_value_shadowing_tuple_alias_roots_path,
+    test_value_shadowing_tuple_alias_hides_its_labels,
     test_unknown_typed_root_is_not_an_error,
     /* Hole binders */
     test_holes_assume_missing_members,

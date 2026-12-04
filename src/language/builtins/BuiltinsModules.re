@@ -374,7 +374,7 @@ let signature_entries: list(Ctx.entry) =
   signature_aliases
   |> List.map(~f=((name, typ)) =>
        Ctx.TVarEntry({
-         name,
+         name: TyVar.of_written(name),
          id: Id.invalid,
          kind: Ctx.Singleton(Typ.close(Ctx.empty, typ)),
        })
