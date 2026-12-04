@@ -18,8 +18,8 @@ let located =
        Option.is_some(Measured.find_opt_by_id(id, measured))
      );
 
-/* The parentheses directly around the tuple `id`, which are part of its
-   syntax as the user sees it, so are drawn as part of its mark. */
+/* The parentheses directly around the tuple or tuple type `id`, which are
+   part of its syntax as the user sees it, so are drawn as part of its mark. */
 let enclosing_parens = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
   switch (Statics.Map.ancestors_of(id, info_map)) {
   | [parent, ..._] =>
@@ -39,6 +39,14 @@ let enclosing_parens = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
         }),
       )
         when Id.equal(Pat.rep_id(tuple), id) =>
+      Some(parent)
+    | Some(
+        InfoTyp({
+          user_term: {term: Parens({term: Prod(_), _} as tuple), _},
+          _,
+        }),
+      )
+        when Id.equal(Typ.rep_id(tuple), id) =>
       Some(parent)
     | _ => None
     }

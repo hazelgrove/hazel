@@ -58,8 +58,8 @@ let problem_status_view = (~globals, ci: Language.Info.t): Node.t =>
       message,
       ip,
     )
-  | InfoTyp({cls, marks, message, warnings, _}) =>
-    CursorInspector.typ_view(~globals, cls, ~marks, ~message, ~warnings)
+  | InfoTyp({cls, marks, message, warnings, ctx, _}) =>
+    CursorInspector.typ_view(~globals, ~ctx, cls, ~marks, ~message, ~warnings)
   | InfoTPat({cls, marks, message, warnings, _}) =>
     CursorInspector.tpat_view(~globals, cls, ~marks, ~message, ~warnings)
   /* InfoDrv has no marks and routes errors through its own renderer, so

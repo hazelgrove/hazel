@@ -413,10 +413,78 @@ let tests = (
       "let f : Int -> Int = fun (x : String) -> 1 in f(1)",
       "Expecting type Int but got inconsistent type String",
     ),
+    test_case(
+      "A tuple type that does not fit is marked on the tuple, drawn with its parentheses",
+      `Quick,
+      () => {
+        let map = statics(parse_exp("let x : Int = (? : (Int, Int)) in x"));
+        let marked =
+          Statics.Map.error_ids(map)
+          |> List.filter_map(~f=id =>
+               switch (Statics.Map.lookup(id, map)) {
+               | Some(InfoTyp(info)) => Some((id, info))
+               | _ => None
+               }
+             );
+        switch (marked) {
+        | [(id, {user_term: {term: Prod(_), _}, _} as info)] =>
+          check(
+            string,
+            "message",
+            "Expecting type Int but got inconsistent type Int, Int",
+            Haz3lcore.ErrorPrint.string_of_marks(InfoTyp(info), info.marks),
+          );
+          check(
+            bool,
+            "drawn with its parentheses",
+            true,
+            switch (Haz3lcore.ErrorSites.enclosing_parens(~info_map=map, id)) {
+            | Some(parens) =>
+              switch (Statics.Map.lookup(parens, map)) {
+              | Some(InfoTyp({user_term: {term: Parens(_), _}, _})) => true
+              | _ => false
+              }
+            | None => false
+            },
+          );
+        | _ => fail("expected one marked tuple type")
+        };
+      },
+    ),
     one_mark_anywhere(
-      "A whole parenthesized type that does not fit is marked whole",
-      "let x : Int = (? : (Int, Int)) in x",
-      "Expecting type Int but got inconsistent type (Int, Int)",
+      "A tuple type of the wrong size is marked for its shape",
+      "let x : (Int, Int) = (? : (Int, Int, Int)) in x",
+      "Expecting a tuple of 2 elements but got 3 elements",
+    ),
+    one_mark_anywhere(
+      "A tuple type with the wrong labels is marked for its shape",
+      "let x : (a=Int, b=Int) = (? : (a=Int, c=Int)) in x",
+      "Expecting a tuple of 2 elements with labels a, b but got 2 elements with labels a, c; missing label b; unexpected label c",
+    ),
+    one_mark_anywhere(
+      "An arrow type wrong in both its parts is marked once, as a whole",
+      "let x : Int -> Int = (? : String -> Bool) in x",
+      "Expecting type Int -> Int but got inconsistent type String -> Bool",
+    ),
+    one_mark_anywhere(
+      "An alias that is expected is unfolded to find the part that does not fit",
+      "type F = Int -> Int in let f : F = (? : String -> Int) in f",
+      "Expecting type Int but got inconsistent type String",
+    ),
+    one_mark_anywhere(
+      "A pattern's ascription with a tuple type is marked on the entry that does not fit",
+      "case (1, 2) | ((a, b) : (Int, String)) => a end",
+      "Expecting type Int but got inconsistent type String",
+    ),
+    one_mark_anywhere(
+      "Parentheses within the type are not part of the message",
+      "let x : (Int, Int) = (? : ((String), Int)) in x",
+      "Expecting type Int but got inconsistent type String",
+    ),
+    one_mark_anywhere(
+      "A folded type that does not fit is marked whole, without the fold in the message",
+      "let x : Int = (? : ^^fold(String)) in x",
+      "Expecting type Int but got inconsistent type String",
     ),
     one_mark_anywhere(
       "An unexpected label in a tuple pattern is marked on its entry only",

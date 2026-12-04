@@ -467,14 +467,19 @@ and uexp_to_info_map =
       let typ_refs =
         ModuleHelpers.collect_module_refs_in_typ(ctx, Typ.rep_id(t2), t2);
       /* If the ascribed type does not fit what is expected, the mark goes
-         on the part of the written type that does not fit. */
+         on the part of the written type that does not fit. Whether it fits
+         is decided on the desugared type, which meets at least as much as
+         the written one, so a misfit always has a written part. */
       let misfit = Option.is_some(expectation_mismatch_mark(ctx, ana, t_ty));
-      let m = misfit ? mark_misfit_ascription(ctx, ~ann=t2, ~ana, m) : m;
+      let (marked_in_type, m) =
+        misfit
+          ? mark_misfit_ascription(ctx, ~ann=t.user_term, ~ana, m)
+          : (false, m);
       add(
         ~elab_term=Asc(e_elab, Typ.normalize(ctx, t2)) |> rewrap,
         ~elab_syn_ty=t_ty,
         ~marks=[],
-        ~mark_mismatch=!misfit,
+        ~mark_mismatch=!marked_in_type,
         ~co_ctx=CoCtx.union([e.co_ctx, typ_refs]),
         ~probe_targets=e.probe_targets,
         m,
@@ -3869,13 +3874,15 @@ and upat_to_info_map =
          written type that does not fit what is expected. */
       let misfit =
         Option.is_some(expectation_mismatch_mark(ctx, ana, ann_ty));
-      let m =
-        misfit ? mark_misfit_ascription(ctx, ~ann=ann.user_term, ~ana, m) : m;
+      let (marked_in_type, m) =
+        misfit
+          ? mark_misfit_ascription(ctx, ~ann=ann.user_term, ~ana, m)
+          : (false, m);
       add(
         ~elab_term=Asc(p_elab, Typ.normalize(ctx, ann.user_term)) |> rewrap,
         ~rule_ty=ann_ty,
         ~marks=[],
-        ~mark_mismatch=!misfit,
+        ~mark_mismatch=!marked_in_type,
         ~ctx=p.ctx,
         ~probe_targets=p.probe_targets,
         ~constraint_=p.constraint_,
