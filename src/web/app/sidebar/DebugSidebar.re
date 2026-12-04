@@ -21,6 +21,8 @@ let code_settings: Haz3lcore.ExpToSegment.Settings.t = {
   show_ascriptions: true,
   show_filters: false,
   show_unknown_as_hole: true,
+  use_literal_lexemes: false,
+  hole_tiles: false,
   project_tables: false,
 };
 
@@ -39,30 +41,32 @@ let code_settings_ml: Haz3lcore.ExpToSegment.Settings.t = {
 let typ_to_text = (~settings, typ: Typ.t): string =>
   Haz3lcore.Printer.of_segment(
     ~holes="?",
-    Haz3lcore.ExpToSegment.typ_to_segment(~settings, typ),
+    Haz3lcore.TypToSegment.typ_to_segment(~settings, typ),
   );
 
 /* Copy a rendered term/type the way the editor does: the printed text shows
    empty holes explicitly as `?`, and the source segment is cached against that
    text so pasting back into Hazel restores the real (implicit) holes, while
    pasting into a plain text editor yields the `?` text. */
-let copy_segment = (segment: Haz3lcore.Segment.t): unit => {
+let copy_segment = (segment: Haz3lcore.Segment.t): Effect.t(unit) => {
   let str = Haz3lcore.Printer.of_segment(~holes="?", segment);
-  Haz3lcore.Parser.set_segment_cache(Some(segment), str);
-  Util.JsUtil.write_clipboard(str);
+  Effect.Many([
+    Effect.of_sync_fun(
+      () => Haz3lcore.Parser.set_segment_cache(Some(segment), str),
+      (),
+    ),
+    Util.JsUtil.write_clipboard(str),
+  ]);
 };
 
 /* Copy button; `on_copy` runs only on click (not when the field is built) and
    is revealed on field hover via CSS so it doesn't clutter the list. */
-let copy_button = (on_copy: unit => unit): Node.t =>
+let copy_button = (on_copy: unit => Effect.t(unit)): Node.t =>
   span(
     ~attrs=[
       clss(["debug-copy-button"]),
       Attr.title("Copy to clipboard"),
-      Attr.on_click(_ => {
-        on_copy();
-        Virtual_dom.Vdom.Effect.Ignore;
-      }),
+      Attr.on_click(_ => on_copy()),
     ],
     [text({|⧉|})],
   );
@@ -72,7 +76,7 @@ let copy_button = (on_copy: unit => unit): Node.t =>
 let label_row =
     (
       ~chevron: list(Node.t)=[],
-      ~copy: option(unit => unit)=None,
+      ~copy: option(unit => Effect.t(unit))=None,
       label: string,
     )
     : Node.t =>
@@ -96,13 +100,13 @@ let section =
     (~globals: Globals.t, title: string, fields: unit => list(Node.t))
     : list(Node.t) => {
   let collapsed =
-    SidebarModel.Settings.is_debug_collapsed(title, globals.settings.sidebar);
+    !SidebarModel.Settings.is_debug_expanded(title, globals.settings.sidebar);
   let title_node =
     div(
       ~attrs=[
         clss(["debug-section-title"]),
         Attr.on_click(_ =>
-          globals.inject_global(Set(Sidebar(ToggleDebugCollapsed(title))))
+          globals.inject_global(Set(Sidebar(ToggleDebugExpanded(title))))
         ),
       ],
       [
@@ -117,7 +121,12 @@ let section =
 };
 
 let field_node =
-    (~copy: option(unit => unit)=None, label: string, body: Node.t): Node.t =>
+    (
+      ~copy: option(unit => Effect.t(unit))=None,
+      label: string,
+      body: Node.t,
+    )
+    : Node.t =>
   div(
     ~attrs=[clss(["debug-field"])],
     [
@@ -142,19 +151,19 @@ let field_str = (label: string, body: string): Node.t =>
 let field_collapsible =
     (
       ~globals: Globals.t,
-      ~copy: unit => unit,
+      ~copy: unit => Effect.t(unit),
       ~body: unit => Node.t,
       label: string,
     )
     : Node.t => {
   let collapsed =
-    SidebarModel.Settings.is_debug_collapsed(label, globals.settings.sidebar);
+    !SidebarModel.Settings.is_debug_expanded(label, globals.settings.sidebar);
   let chevron =
     span(
       ~attrs=[
         clss(["debug-field-chevron"]),
         Attr.on_click(_ =>
-          globals.inject_global(Set(Sidebar(ToggleDebugCollapsed(label))))
+          globals.inject_global(Set(Sidebar(ToggleDebugExpanded(label))))
         ),
       ],
       [text(collapsed ? {|▸|} : {|▾|})],
@@ -171,7 +180,7 @@ let field_typ = (~globals, ~raw, label: string, typ: Typ.t): Node.t =>
     field_str(label, Typ.show(typ));
   } else {
     let seg =
-      Haz3lcore.ExpToSegment.typ_to_segment(~settings=code_settings_ml, typ);
+      Haz3lcore.TypToSegment.typ_to_segment(~settings=code_settings_ml, typ);
     field_node(
       ~copy=Some(() => copy_segment(seg)),
       label,
@@ -248,7 +257,7 @@ let ctx_view_rendered = (~globals, ctx: Ctx.t): Node.t =>
   | entries =>
     div(
       ~attrs=[clss(["debug-ctx"])],
-      List.map(ctx_entry_node(~globals), entries),
+      List.map(~f=ctx_entry_node(~globals), entries),
     )
   };
 
@@ -256,11 +265,12 @@ let co_ctx_entry_node =
     (~globals, name: Var.t, entries: list(CoCtx.entry)): Node.t => {
   let uses =
     List.map(
-      (e: CoCtx.entry) =>
-        div(
-          ~attrs=[clss(["debug-coctx-use"])],
-          [text(": "), typ_node(~globals, e.expected_ty)],
-        ),
+      ~f=
+        (e: CoCtx.entry) =>
+          div(
+            ~attrs=[clss(["debug-coctx-use"])],
+            [text(": "), typ_node(~globals, e.expected_ty)],
+          ),
       entries,
     );
   div(
@@ -276,7 +286,7 @@ let co_ctx_view_rendered = (~globals, co_ctx: CoCtx.t): Node.t =>
     div(
       ~attrs=[clss(["debug-coctx"])],
       List.map(
-        ((name, entries)) => co_ctx_entry_node(~globals, name, entries),
+        ~f=((name, entries)) => co_ctx_entry_node(~globals, name, entries),
         co_ctx,
       ),
     )
@@ -299,7 +309,7 @@ let ctx_entry_text = (entry: Ctx.entry): string =>
 let ctx_to_text = (ctx: Ctx.t): string =>
   switch (ctx.entries) {
   | [] => "(empty)"
-  | entries => String.concat("\n", List.map(ctx_entry_text, entries))
+  | entries => String.concat(~sep="\n", List.map(~f=ctx_entry_text, entries))
   };
 
 let co_ctx_to_text = (co_ctx: CoCtx.t): string =>
@@ -307,19 +317,21 @@ let co_ctx_to_text = (co_ctx: CoCtx.t): string =>
   | [] => "(empty)"
   | _ =>
     String.concat(
-      "\n",
+      ~sep="\n",
       List.map(
-        ((name, entries)) =>
-          name
-          ++ String.concat(
-               "",
-               List.map(
-                 (e: CoCtx.entry) =>
-                   "\n  : "
-                   ++ typ_to_text(~settings=code_settings, e.expected_ty),
-                 entries,
+        ~f=
+          ((name, entries)) =>
+            name
+            ++ String.concat(
+                 ~sep="",
+                 List.map(
+                   ~f=
+                     (e: CoCtx.entry) =>
+                       "\n  : "
+                       ++ typ_to_text(~settings=code_settings, e.expected_ty),
+                   entries,
+                 ),
                ),
-             ),
         co_ctx,
       ),
     )
@@ -370,14 +382,17 @@ let field_co_ctx = (~globals, ~raw, label: string, co_ctx: CoCtx.t): Node.t =>
 let ancestors_str = (ancestors: Info.ancestors): string =>
   switch (ancestors) {
   | [] => "[]"
-  | _ => "[" ++ String.concat(", ", List.map(id_str, ancestors)) ++ "]"
+  | _ =>
+    "[" ++ String.concat(~sep=", ", List.map(~f=id_str, ancestors)) ++ "]"
   };
 
 let marks_str = (marks: list(Mark.t)): string =>
   switch (marks) {
   | [] => "[]"
   | _ =>
-    "[\n  " ++ String.concat(",\n  ", List.map(Mark.show, marks)) ++ "\n]"
+    "[\n  "
+    ++ String.concat(~sep=",\n  ", List.map(~f=Mark.show, marks))
+    ++ "\n]"
   };
 
 let warnings_str = (warnings: list(Warning.list_item)): string =>
@@ -385,7 +400,10 @@ let warnings_str = (warnings: list(Warning.list_item)): string =>
   | [] => "[]"
   | _ =>
     "[\n  "
-    ++ String.concat(",\n  ", List.map(Warning.show_list_item, warnings))
+    ++ String.concat(
+         ~sep=",\n  ",
+         List.map(~f=Warning.show_list_item, warnings),
+       )
     ++ "\n]"
   };
 
@@ -395,10 +413,10 @@ let label_inference_str = (li: option(Info.label_inference(_))): string =>
   | Some(SingletonLabelInference({label, _})) =>
     "SingletonLabelInference(" ++ label ++ ")"
   | Some(MultiLabelInference({reordered, introduced_labels})) =>
-    Printf.sprintf(
+    sprintf(
       "MultiLabelInference(reordered=%b, introduced=[%s])",
       reordered,
-      String.concat(", ", introduced_labels),
+      String.concat(~sep=", ", introduced_labels),
     )
   };
 
@@ -428,7 +446,7 @@ let exp_view = (~globals, ~raw, info: Info.exp): list(Node.t) =>
       field_str("label_sort", string_of_bool(info.label_sort)),
       field_str(
         "dot_labels",
-        "[" ++ String.concat(", ", info.dot_labels) ++ "]",
+        "[" ++ String.concat(~sep=", ", info.dot_labels) ++ "]",
       ),
     ]
   );
@@ -587,17 +605,28 @@ let indicated_piece_fields = (p: Haz3lcore.Piece.t): list(Node.t) =>
         let (l, r) = Haz3lcore.Tile.shapes(t);
         [
           field_str("kind", "Tile"),
-          field_str("label", String.concat(" ", t.label)),
-          field_str("mold.out", sort_str(t.mold.out)),
+          field_str(
+            "label",
+            String.concat(~sep=" ", Haz3lcore.Tile.label(t)),
+          ),
+          field_str("mold.out", sort_str(Haz3lcore.Tile.mold(t).out)),
           field_str(
             "mold.in_",
-            "[" ++ String.concat(", ", List.map(sort_str, t.mold.in_)) ++ "]",
+            "["
+            ++ String.concat(
+                 ~sep=", ",
+                 List.map(~f=sort_str, Haz3lcore.Tile.mold(t).in_),
+               )
+            ++ "]",
           ),
           field_str("nibs", shape_str(l) ++ " … " ++ shape_str(r)),
           field_str(
             "shards",
             "["
-            ++ String.concat(", ", List.map(string_of_int, t.shards))
+            ++ String.concat(
+                 ~sep=", ",
+                 List.map(~f=string_of_int, t.shards),
+               )
             ++ "]",
           ),
           field_str("children", string_of_int(List.length(t.children))),
@@ -611,10 +640,10 @@ let indicated_piece_fields = (p: Haz3lcore.Piece.t): list(Node.t) =>
       p,
     );
 
-/* Caret, selection, and backpack from the editor's zipper. */
+/* Caret, selection, and missing shards from the editor's zipper. */
 let zipper_fields = (z: Haz3lcore.Zipper.t): list(Node.t) => {
   let sel = z.selection;
-  let backpack = Haz3lcore.Zipper.local_backpack(z);
+  let missing = Haz3lcore.Zipper.local_missing_shards(z);
   [
     field_str("caret", Haz3lcore.CaretBase.show(z.caret)),
     field_str("selection.focus", Util.Direction.show(sel.focus)),
@@ -624,8 +653,8 @@ let zipper_fields = (z: Haz3lcore.Zipper.t): list(Node.t) => {
       string_of_bool(Haz3lcore.Selection.is_empty(sel)),
     ),
     field_str(
-      "backpack",
-      string_of_int(List.length(backpack)) ++ " tile(s)",
+      "missing shards (local)",
+      string_of_int(List.length(missing)) ++ " tile(s)",
     ),
   ];
 };
@@ -636,14 +665,8 @@ let measured_fields =
   switch (Haz3lcore.Measured.find_by_id(Haz3lcore.Piece.id(p), measured)) {
   | None => [field_str("measurement", "(not measured)")]
   | Some({origin, last}) => [
-      field_str(
-        "origin",
-        Printf.sprintf("row %d, col %d", origin.row, origin.col),
-      ),
-      field_str(
-        "last",
-        Printf.sprintf("row %d, col %d", last.row, last.col),
-      ),
+      field_str("origin", sprintf("row %d, col %d", origin.row, origin.col)),
+      field_str("last", sprintf("row %d, col %d", last.row, last.col)),
     ]
   };
 
@@ -659,8 +682,8 @@ let editor_fields = (editor: Haz3lcore.Editor.t): list(Node.t) => {
       string_of_int(List.length(syntax.projector_list)),
     ),
     field_str(
-      "backpack (cached)",
-      string_of_int(List.length(syntax.cached_backpack)) ++ " tile(s)",
+      "missing shards (global)",
+      string_of_int(List.length(syntax.missing_shards)) ++ " tile(s)",
     ),
   ];
 };
@@ -748,7 +771,11 @@ let view = (~globals: Globals.t, ~cursor: Cursor.cursor(_)): Node.t => {
             };
           /* Metrics render regardless of cursor state. */
           cursor_sections
-          @ render_section((module WorkerMessagingSection), ~globals);
+          @ render_section((module WorkerMessagingSection), ~globals)
+          @ render_section((module EvaluationSection), ~globals)
+          @ render_section((module StaticsSection), ~globals)
+          @ render_section((module EditorSection), ~globals)
+          @ render_section((module FrameSection), ~globals);
         },
       ),
     ],

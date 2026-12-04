@@ -481,9 +481,9 @@ let builtins =
             fix_f(
               Pat.var("range"),
               fn(
-                Pat.tuple([Pat.var("start"), Pat.var("end")]),
+                Pat.tuple([Pat.var("start"), Pat.var("stop")]),
                 if_(
-                  bin_op(Int(GreaterThan), var("start"), var("end")),
+                  bin_op(Int(GreaterThan), var("start"), var("stop")),
                   list_lit([]),
                   cons(
                     var("start"),
@@ -492,7 +492,7 @@ let builtins =
                       var("range"),
                       tuple([
                         bin_op(Int(Plus), var("start"), int(1)),
-                        var("end"),
+                        var("stop"),
                       ]),
                     ),
                   ),
@@ -2681,7 +2681,7 @@ let go: ([?], [?], [?]) -> [?] =
               fn(
                 Pat.tuple([
                   Pat.var("start"),
-                  Pat.var("end"),
+                  Pat.var("stop"),
                   Pat.var("xs"),
                 ]),
                 ap(
@@ -2693,7 +2693,7 @@ let go: ([?], [?], [?]) -> [?] =
                       var("drop"),
                       tuple([var("xs"), var("start")]),
                     ),
-                    bin_op(Int(Minus), var("end"), var("start")),
+                    bin_op(Int(Minus), var("stop"), var("start")),
                   ]),
                 ),
                 None,
@@ -3181,7 +3181,7 @@ let go: ([?], [?], [?]) -> [?] =
   |> Util.ListUtil.map_with_history((prev, curr) =>
        switch (curr.imp) {
        | {term: Var(v), _} =>
-         switch (List.find_opt(b => b.name == v, prev)) {
+         switch (List.find(~f=b => String.equal(b.name, v), prev)) {
          | Some(b: hazel_fn) => {
              ...curr,
              imp: b.imp,

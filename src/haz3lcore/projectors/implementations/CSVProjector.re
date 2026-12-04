@@ -34,39 +34,45 @@ module M: Projector = {
       | CsvUtil.WithHeaders(rows) =>
         ListLit(
           List.map(
-            (row: list((string, string))) =>
-              Language.IdTagged.FreshGrammar.Exp.(
-                tuple(
-                  List.map(
-                    ((header: string, value: string)) =>
-                      tup_label(
-                        label(StringUtil.sanitize_for_label(header)),
-                        string(
-                          StringUtil.sanitize_for_string_expression(value),
-                        ),
-                      ),
-                    row,
-                  ),
-                )
-              ),
+            ~f=
+              (row: list((string, string))) =>
+                Language.IdTagged.FreshGrammar.Exp.(
+                  tuple(
+                    List.map(
+                      ~f=
+                        ((header: string, value: string)) =>
+                          tup_label(
+                            label(StringUtil.sanitize_for_label(header)),
+                            string(
+                              StringUtil.sanitize_for_string_expression(
+                                value,
+                              ),
+                            ),
+                          ),
+                      row,
+                    ),
+                  )
+                ),
             rows,
           ),
         )
       | CsvUtil.WithoutHeaders(rows) =>
         ListLit(
           List.map(
-            (row: list(string)) =>
-              Language.IdTagged.FreshGrammar.Exp.(
-                tuple(
-                  List.map(
-                    (value: string) =>
-                      string(
-                        StringUtil.sanitize_for_string_expression(value),
-                      ),
-                    row,
-                  ),
-                )
-              ),
+            ~f=
+              (row: list(string)) =>
+                Language.IdTagged.FreshGrammar.Exp.(
+                  tuple(
+                    List.map(
+                      ~f=
+                        (value: string) =>
+                          string(
+                            StringUtil.sanitize_for_string_expression(value),
+                          ),
+                      row,
+                    ),
+                  )
+                ),
             rows,
           ),
         )
@@ -95,12 +101,13 @@ module M: Projector = {
   };
 
   let focusable = Focusable.non;
-  let dynamics = false;
   let elaborate_syntax = false;
   let placeholder = (m, _) =>
     switch (m) {
     | FileLoaded({filename, _}) =>
-      ProjectorCore.Shape.inline(String.length(filename) + 6) // Account for reset button and toggle
+      ProjectorCore.Shape.inline(
+        Unicode.Width.columns_of_string(filename) + 6,
+      ) // Account for reset button and toggle
     | NoFile => ProjectorCore.Shape.inline(13)
     };
   let update = (m: model, _, action: action) => {

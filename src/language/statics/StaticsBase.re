@@ -7,19 +7,19 @@ module Map = {
 
   let empty = Id.Map.empty;
   let lookup = Id.Map.find_opt;
-  let filter = Id.Map.filter;
   let add_info = (ids: list(Id.t), info: Info.t, m: t): t =>
-    ids |> List.fold_left((m, id) => Id.Map.add(id, info, m), m);
+    ids |> List.fold_left(~f=(m, id) => Id.Map.add(id, info, m), ~init=m);
 
   let add_missing_info = (ids: list(Id.t), info: Info.t, m: t): t =>
     ids
     |> List.fold_left(
-         (m, id) =>
-           switch (Id.Map.find_opt(id, m)) {
-           | Some(_) => m
-           | None => Id.Map.add(id, info, m)
-           },
-         m,
+         ~f=
+           (m, id) =>
+             switch (Id.Map.find_opt(id, m)) {
+             | Some(_) => m
+             | None => Id.Map.add(id, info, m)
+             },
+         ~init=m,
        );
 
   let error_ids = (info_map: t): list(Id.t) =>
@@ -27,7 +27,8 @@ module Map = {
       (id, info, acc) =>
         /* Second clause is to eliminate non-representative ids,
          * which will not be found in the measurements map */
-        Info.is_error(info) && id == Info.id_of(info) ? [id, ...acc] : acc,
+        Info.is_error(info) && Id.equal(id, Info.id_of(info))
+          ? [id, ...acc] : acc,
       info_map,
       [],
     );
@@ -36,8 +37,8 @@ module Map = {
       (id, info, acc) =>
         acc
         |> (
-          Info.is_warning(info) && id == Info.id_of(info)
-            ? List.cons(id) : Fun.id
+          Info.is_warning(info) && Id.equal(id, Info.id_of(info))
+            ? List.cons(id) : Fn.id
         ),
       info_map,
       [],
@@ -49,7 +50,7 @@ module Map = {
     | Some(InfoExp({co_ctx, ctx, _})) =>
       co_ctx
       |> Util.VarMap.to_list
-      |> List.map(((n, _)) => Ctx.binding_of(ctx, n))
+      |> List.map(~f=((n, _)) => Ctx.binding_of(ctx, n))
     | _ => []
     };
 
@@ -126,7 +127,30 @@ module Map = {
         switch (ci) {
         | InfoExp({user_term: {term: Let(pat, def, _), _}, _}) =>
           let binds = Pat.bindings(pat);
-          List.exists((b: Binding.t) => b.id == binding_id, binds)
+          /* function-def sugar: Pat.bindings drops the function name f, so
+             also match f's own binding here, else the enclosing let is never
+             found. Curried sugar `f(x)(y)` nests the Aps, so walk the spine to
+             the head. (Can't reuse FunctionSugar.detect: it depends on
+             StaticsBase.) */
+          let rec spine_head_binds = (fn: Pat.t) =>
+            switch (IdTagged.term_of(fn)) {
+            | Ap(fn, _) => spine_head_binds(fn)
+            | _ => Pat.bindings(fn)
+            };
+          let fn_name_binds =
+            switch (IdTagged.term_of(pat)) {
+            | Asc(inner, _) =>
+              switch (IdTagged.term_of(inner)) {
+              | Ap(fn, _) => spine_head_binds(fn)
+              | _ => []
+              }
+            | Ap(fn, _) => spine_head_binds(fn)
+            | _ => []
+            };
+          List.exists(
+            ~f=(b: Binding.t) => Id.equal(b.id, binding_id),
+            binds @ fn_name_binds,
+          )
             ? Some(IdTagged.rep_id(def)) : climb(rest);
         | InfoExp(_) => None
         | _ => climb(rest)
@@ -134,31 +158,6 @@ module Map = {
       };
     climb(Info.ancestors_of(ci_binder));
   };
-
-  let let_definition_path = (~statics: t, ~id: Id.t): list(Pat.t) =>
-    switch (lookup(id, statics)) {
-    | Some(info) =>
-      let ancestors = Info.ancestors_of(info);
-      let (_, collected) =
-        List.fold_left(
-          ((seen, acc), current_id) => {
-            let acc' =
-              switch (lookup(current_id, statics)) {
-              | Some(InfoExp({user_term: {term: Let(pat, def, _), _}, _}))
-                  when Id.Set.mem(IdTagged.rep_id(def), seen) => [
-                  pat,
-                  ...acc,
-                ]
-              | _ => acc
-              };
-            (Id.Set.add(current_id, seen), acc');
-          },
-          (Id.Set.singleton(id), []),
-          ancestors,
-        );
-      List.rev(collected);
-    | _ => []
-    };
 
   let lookup_exp = (id: Id.t, m: t): option(Info.exp) =>
     switch (lookup(id, m)) {
@@ -189,12 +188,6 @@ module Map = {
     switch (lookup(id, m)) {
     | Some(info) => Some(Info.ctx_of(info))
     | None => None
-    };
-
-  let marks_of = (id: Id.t, m: t): list(Mark.t) =>
-    switch (lookup(id, m)) {
-    | Some(info) => Info.marks_of(info)
-    | None => []
     };
 
   let ancestors_of = (id: Id.t, m: t): list(Id.t) =>
@@ -263,15 +256,15 @@ let set_dot_labels_exp =
 
 let map_m = (f, xs, m: Map.t) =>
   List.fold_left(
-    ((xs, m), x) => f(x, m) |> (((x, m)) => (xs @ [x], m)),
-    ([], m),
+    ~f=((xs, m), x) => f(x, m) |> (((x, m)) => (xs @ [x], m)),
+    ~init=([], m),
     xs,
   );
 
 let map_m2 = (f, xs, ys, m: Map.t) =>
-  List.fold_left2(
-    ((zs, m), x, y) => f(x, y, m) |> (((z, m)) => (zs @ [z], m)),
-    ([], m),
+  List.fold2_exn(
+    ~f=((zs, m), x, y) => f(x, y, m) |> (((z, m)) => (zs @ [z], m)),
+    ~init=([], m),
     xs,
     ys,
   );
@@ -382,8 +375,7 @@ let prepend_pat_mark =
     warnings
     @ (
       switch (info.user_term.term) {
-      | Var(name) =>
-        Warning.to_list(Warning.var_is_unused(info.co_ctx, name))
+      | Var(name) => Warning.var_is_unused(info.co_ctx, name)
       | _ => []
       }
     );
@@ -406,9 +398,11 @@ let fresh_ascription = (ctx: Ctx.t, d: Exp.t, t: Typ.t, t': option(Typ.t)) => {
   IdTagged.FreshGrammar.Exp.(
     switch (t') {
     | Some({term: Unknown(Internal), _}) => d
-    | Some(ty)
-        when !Typ.fast_equal(Typ.normalize(ctx, ty), Typ.normalize(ctx, t)) =>
-      asc(d, ty)
+    /* Settle the common case before resolving anything: equal types
+       need no ascription, and comparing normalized forms expands every
+       alias on both sides first. */
+    | Some(ty) when Typ.fast_equal(ty, t) => d
+    | Some(ty) when !Typ.equal_up_to_aliases(ctx, ty, t) => asc(d, ty)
     | _ => d
     }
   );
@@ -432,20 +426,21 @@ let fold_patterns_with_modes =
       modes,
       m,
     ) =>
-  List.fold_left2(
-    ((ctx, tys, cons, m, infos, elabs), p, ana) =>
-      analyze(~ctx, ~ana, ~duplicate_bindings, p, m)
-      |> (
-        ((info, elab, m)) => (
-          info.ctx,
-          tys @ [info.ty],
-          cons @ [info.constraint_],
-          m,
-          infos @ [info],
-          elabs @ [elab],
-        )
-      ),
-    (ctx, [], [], m, [], []),
+  List.fold2_exn(
+    ~f=
+      ((ctx, tys, cons, m, infos, elabs), p, ana) =>
+        analyze(~ctx, ~ana, ~duplicate_bindings, p, m)
+        |> (
+          ((info, elab, m)) => (
+            info.ctx,
+            tys @ [info.ty],
+            cons @ [info.constraint_],
+            m,
+            infos @ [info],
+            elabs @ [elab],
+          )
+        ),
+    ~init=(ctx, [], [], m, [], []),
     ps,
     modes,
   );

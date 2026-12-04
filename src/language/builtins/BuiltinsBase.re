@@ -26,7 +26,7 @@ let numeric_constants =
     {
       name: "epsilon_float",
       typ: Atom(Float),
-      imp: float(epsilon_float),
+      imp: float(Stdlib.epsilon_float),
     },
     {
       name: "pi",
@@ -36,12 +36,12 @@ let numeric_constants =
     {
       name: "max_sint",
       typ: Atom(SInt),
-      imp: sint(Int.max_int),
+      imp: sint(Int.max_value),
     },
     {
       name: "min_sint",
       typ: Atom(SInt),
-      imp: sint(Int.min_int),
+      imp: sint(Int.min_value),
     },
   ];
 
@@ -74,7 +74,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
     ret: Atom(Bool),
     imp: d => {
       let-unbox f = (Atom(Float), d);
-      Some(Exp.bool(Float.is_infinite(f)));
+      Some(Exp.bool(Float.is_inf(f)));
     },
     custom_statics: None,
   },
@@ -102,91 +102,91 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
     name: "abs_float",
     arg: Atom(Float),
     ret: Atom(Float),
-    imp: float_op(abs_float),
+    imp: float_op(Stdlib.abs_float),
     custom_statics: None,
   },
   {
     name: "ceil",
     arg: Atom(Float),
     ret: Atom(Float),
-    imp: float_op(ceil),
+    imp: float_op(Stdlib.ceil),
     custom_statics: None,
   },
   {
     name: "floor",
     arg: Atom(Float),
     ret: Atom(Float),
-    imp: float_op(floor),
+    imp: float_op(Stdlib.floor),
     custom_statics: None,
   },
   {
     name: "exp",
     arg: Atom(Float),
     ret: Atom(Float),
-    imp: float_op(exp),
+    imp: float_op(Stdlib.exp),
     custom_statics: None,
   },
   {
     name: "log",
     arg: Atom(Float),
     ret: Atom(Float),
-    imp: float_op(log),
+    imp: float_op(Stdlib.log),
     custom_statics: None,
   },
   {
     name: "log10",
     arg: Atom(Float),
     ret: Atom(Float),
-    imp: float_op(log10),
+    imp: float_op(Stdlib.log10),
     custom_statics: None,
   },
   {
     name: "sqrt",
     arg: Atom(Float),
     ret: Atom(Float),
-    imp: float_op(sqrt),
+    imp: float_op(Stdlib.sqrt),
     custom_statics: None,
   },
   {
     name: "sin",
     arg: Atom(Float),
     ret: Atom(Float),
-    imp: float_op(sin),
+    imp: float_op(Stdlib.sin),
     custom_statics: None,
   },
   {
     name: "cos",
     arg: Atom(Float),
     ret: Atom(Float),
-    imp: float_op(cos),
+    imp: float_op(Stdlib.cos),
     custom_statics: None,
   },
   {
     name: "tan",
     arg: Atom(Float),
     ret: Atom(Float),
-    imp: float_op(tan),
+    imp: float_op(Stdlib.tan),
     custom_statics: None,
   },
   {
     name: "asin",
     arg: Atom(Float),
     ret: Atom(Float),
-    imp: float_op(asin),
+    imp: float_op(Stdlib.asin),
     custom_statics: None,
   },
   {
     name: "acos",
     arg: Atom(Float),
     ret: Atom(Float),
-    imp: float_op(acos),
+    imp: float_op(Stdlib.acos),
     custom_statics: None,
   },
   {
     name: "atan",
     arg: Atom(Float),
     ret: Atom(Float),
-    imp: float_op(atan),
+    imp: float_op(Stdlib.atan),
     custom_statics: None,
   },
   {
@@ -214,7 +214,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
         open Exp;
         let-unbox m = (Atom(Int), d1);
         let-unbox n = (Atom(Int), d2);
-        if (n == Bigint.zero) {
+        if (Bigint.equal(n, Bigint.zero)) {
           Some(
             dynamic_error_hole(
               ap(Forward, builtin_fun("mod"), d1),
@@ -258,7 +258,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
         open Exp;
         let-unbox m = (Atom(Nat), d1);
         let-unbox n = (Atom(Nat), d2);
-        if (n == Bigint.zero) {
+        if (Bigint.equal(n, Bigint.zero)) {
           Some(
             dynamic_error_hole(
               ap(Forward, builtin_fun("mod"), d1),
@@ -280,7 +280,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
         open Exp;
         let-unbox m = (Atom(Float), d1);
         let-unbox n = (Atom(Float), d2);
-        if (n == 0.0) {
+        if (Float.equal(n, 0.0)) {
           Some(
             dynamic_error_hole(
               ap(Forward, builtin_fun("mod"), d1),
@@ -288,8 +288,56 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
             ),
           );
         } else {
-          Some(float((Float.modf(m /. n) |> fst) *. n));
+          Some(float((Stdlib.modf(m /. n) |> fst) *. n));
         };
+      }),
+    custom_statics: None,
+  },
+  {
+    /* Rounds half away from zero, matching OCaml's Float.round. */
+    name: "round",
+    arg: Atom(Float),
+    ret: Atom(Float),
+    imp: float_op(Stdlib.Float.round),
+    custom_statics: None,
+  },
+  {
+    name: "float_min",
+    arg: Prod([float(), float()]),
+    ret: Atom(Float),
+    imp:
+      binary((d1, d2) => {
+        let-unbox m = (Atom(Float), d1);
+        let-unbox n = (Atom(Float), d2);
+        Some(Exp.float(Stdlib.Float.min(m, n)));
+      }),
+    custom_statics: None,
+  },
+  {
+    name: "float_max",
+    arg: Prod([float(), float()]),
+    ret: Atom(Float),
+    imp:
+      binary((d1, d2) => {
+        let-unbox m = (Atom(Float), d1);
+        let-unbox n = (Atom(Float), d2);
+        Some(Exp.float(Stdlib.Float.max(m, n)));
+      }),
+    custom_statics: None,
+  },
+  {
+    /* clamp(x, lo, hi). Bounds are ordered defensively so a caller passing
+       them the wrong way round still gets a value inside the interval. */
+    name: "float_clamp",
+    arg: Prod([float(), float(), float()]),
+    ret: Atom(Float),
+    imp:
+      ternary((d1, d2, d3) => {
+        let-unbox x = (Atom(Float), d1);
+        let-unbox a = (Atom(Float), d2);
+        let-unbox b = (Atom(Float), d3);
+        let (lo, hi) = (Stdlib.Float.min(a, b), Stdlib.Float.max(a, b));
+        Some(Exp.float(Stdlib.Float.min(hi, Stdlib.Float.max(lo, x))));
       }),
     custom_statics: None,
   },
@@ -302,7 +350,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     ret: Atom(Int),
     imp: d => {
       let-unbox s = (Atom(String), d);
-      Some(Exp.int(String.length(s)));
+      Some(Exp.int(HazelString.length(s)));
     },
     custom_statics: None,
   },
@@ -312,7 +360,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     ret: Atom(String),
     imp: d => {
       let-unbox s = (Atom(String), d);
-      Some(Exp.string(String.trim(s)));
+      Some(Exp.string(HazelString.trim(s)));
     },
     custom_statics: None,
   },
@@ -322,7 +370,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     ret: Atom(String),
     imp: d => {
       let-unbox s = (Atom(String), d);
-      Some(Exp.string(String.escaped(s)));
+      Some(Exp.string(HazelString.escaped(s)));
     },
     custom_statics: None,
   },
@@ -342,7 +390,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     ret: Atom(String),
     imp: d => {
       let-unbox s = (Atom(String), d);
-      Some(Exp.string(String.uppercase_ascii(s)));
+      Some(Exp.string(HazelString.uppercase(s)));
     },
     custom_statics: None,
   },
@@ -352,7 +400,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     ret: Atom(String),
     imp: d => {
       let-unbox s = (Atom(String), d);
-      Some(Exp.string(String.lowercase_ascii(s)));
+      Some(Exp.string(HazelString.lowercase(s)));
     },
     custom_statics: None,
   },
@@ -362,7 +410,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     ret: Atom(String),
     imp: d => {
       let-unbox s = (Atom(String), d);
-      Some(Exp.string(String.capitalize_ascii(s)));
+      Some(Exp.string(HazelString.capitalize(s)));
     },
     custom_statics: None,
   },
@@ -372,7 +420,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     ret: Atom(String),
     imp: d => {
       let-unbox s = (Atom(String), d);
-      Some(Exp.string(String.uncapitalize_ascii(s)));
+      Some(Exp.string(HazelString.uncapitalize(s)));
     },
     custom_statics: None,
   },
@@ -389,8 +437,8 @@ let string_fns: list(BuiltinsUtil.fn) = [
           };
         let-unbox s1 = (Atom(String), d1);
         let-unbox xs = (ListLit, d2);
-        let* xs' = List.map(string_of, xs) |> Util.OptUtil.sequence;
-        Some(Exp.string(String.concat(s1, xs')));
+        let* xs' = List.map(~f=string_of, xs) |> Util.OptUtil.sequence;
+        Some(Exp.string(String.concat(~sep=s1, xs')));
       }),
     custom_statics: None,
   },
@@ -399,23 +447,21 @@ let string_fns: list(BuiltinsUtil.fn) = [
     arg: Prod([string(), int(), int()]),
     ret: Atom(String),
     imp:
+      /* Offsets and lengths are in graphemes, so a slice never splits a
+         cluster; out-of-range slices still land in an IndexOutOfBounds hole. */
       ternary((d1, d2, d3) => {
         open Exp;
         let-unbox s = (Atom(String), d1);
         let-unbox idx = (Atom(Int), d2);
         let-unbox len = (Atom(Int), d3);
-        try(
-          Some(
-            string(
-              String.sub(
-                s,
-                idx |> Bigint.to_int |> Option.get,
-                len |> Bigint.to_int |> Option.get,
-              ),
-            ),
-          )
-        ) {
-        | Invalid_argument(_) =>
+        let sliced =
+          switch (Bigint.to_int(idx), Bigint.to_int(len)) {
+          | (Some(idx), Some(len)) => HazelString.sub(s, idx, len)
+          | _ => None
+          };
+        switch (sliced) {
+        | Some(sliced) => Some(string(sliced))
+        | None =>
           let d' = BuiltinFun("string_sub") |> DHExp.fresh;
           let d' = Ap(Forward, d', d1) |> DHExp.fresh;
           let d' = DynamicErrorHole(d', IndexOutOfBounds) |> DHExp.fresh;
@@ -429,13 +475,13 @@ let string_fns: list(BuiltinsUtil.fn) = [
     arg: Prod([string(), string()]),
     ret: List(string()),
     imp:
+      /* d1 is the (literal) separator, d2 the string being split. */
       binary((d1, d2) => {
         open Exp;
-        let-unbox s = (Atom(String), d1);
-        let-unbox sep = (Atom(String), d2);
-        let split_str = StringUtil.plain_split(sep, s);
-        let split_str' = List.map(s => string(s), split_str);
-        Some(list_lit(split_str'));
+        let-unbox sep = (Atom(String), d1);
+        let-unbox s = (Atom(String), d2);
+        let parts = HazelString.split(sep, s) |> List.map(~f=s => string(s));
+        Some(list_lit(parts));
       }),
     custom_statics: None,
   },
@@ -447,7 +493,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
       binary((d1, d2) => {
         let-unbox regexp = (Atom(String), d1);
         let-unbox str = (Atom(String), d2);
-        Some(Exp.bool(StringUtil.plain_match(regexp, str)));
+        Some(Exp.bool(HazelString.matches(regexp, str)));
       }),
     custom_statics: None,
   },
@@ -460,7 +506,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
         let-unbox regexp = (Atom(String), d1);
         let-unbox str = (Atom(String), d2);
         let-unbox repl = (Atom(String), d3);
-        Some(Exp.string(StringUtil.plain_replace(regexp, str, repl)));
+        Some(Exp.string(HazelString.replace(regexp, str, repl)));
       }),
     custom_statics: None,
   },
@@ -470,7 +516,8 @@ let string_fns: list(BuiltinsUtil.fn) = [
     ret: Atom(Int),
     imp:
       ternary((d1, d2, d3) => {
-        /* Returns index; -1 if not found */
+        /* Start index and result are both grapheme offsets, so the result
+           feeds straight into string_sub. -1 if not found. */
         let-unbox regexp = (Atom(String), d1);
         let-unbox str = (Atom(String), d2);
         let-unbox idx = (Atom(Int), d3);
@@ -478,7 +525,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
           Exp.int(
             switch (Bigint.to_int(idx)) {
             | None => (-1)
-            | Some(idx) => StringUtil.plain_search(regexp, str, idx)
+            | Some(idx) => HazelString.search(regexp, str, idx)
             },
           ),
         );

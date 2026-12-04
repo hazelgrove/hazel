@@ -3,6 +3,7 @@ open Language;
 open StepInterface;
 open Calc.Syntax;
 open OptUtil.Syntax;
+open Poly;
 
 /* Note[Matt]: I've defined the types outside the modules here,
    this is in case we ever want to parameterize the types in
@@ -176,17 +177,6 @@ module rec StepKind: {
         model |> Updated.raise_invalid_action
       }
     );
-  };
-
-  let can_undo = (a: action): bool => {
-    switch (a) {
-    | SingleStep(action) => SingleStep.can_undo(action)
-    | InductionStep(action) => InductionStep.can_undo(action)
-    | ForallStep(action) => ForallStep.can_undo(action)
-    | MissingStep(action) => MissingStep.Update.can_undo(action)
-    | AxiomStep(action) => AxiomStep.can_undo(action)
-    | AlgebriteStep(action) => AlgebriteStep.can_undo(action)
-    };
   };
 
   let rec calculate =
@@ -602,7 +592,7 @@ and Stepper: {
   let rec persist = (model: model): persistent => {
     {
       step_kind: StepKind.persist(model.step_kind),
-      next_step: model.next_step |> Option.map(persist),
+      next_step: model.next_step |> Option.map(~f=persist),
     };
   };
 
@@ -611,7 +601,7 @@ and Stepper: {
       expr: Calc.Pending,
       editor: Calc.Pending,
       step_kind: StepKind.unpersist(p.step_kind),
-      next_step: p.next_step |> Option.map(unpersist),
+      next_step: p.next_step |> Option.map(~f=unpersist),
       hidden: Calc.Pending,
       proof_validity: Calc.Pending,
       editor_info_map: Calc.Pending,
@@ -662,7 +652,7 @@ and Stepper: {
             | AutoStep(_) => []
             | AvailableSteps(msns) => msns
           );
-        switch (List.nth_opt(msns, idx)) {
+        switch (List.nth(msns, idx)) {
         | Some(evalobj) =>
           {
             ...model,
@@ -734,20 +724,6 @@ and Stepper: {
     );
   };
 
-  let rec can_undo = (a: step_action): bool => {
-    switch (a) {
-    | EditorAction(action) => CodeSelectable.Update.can_undo(action)
-    | NextStep(next) => can_undo(next)
-    | RemoveStep => true
-    | StepForward(_) => true
-    | AddInduction(_) => true
-    | AddForall => true
-    | AddAxiomStep(_) => true
-    | AddAlgebriteStep(_) => true
-    | StepKindAction(action) => StepKind.can_undo(action)
-    };
-  };
-
   let rec calculate =
           (
             ~settings: Calc.t(CoreSettings.t),
@@ -802,7 +778,7 @@ and Stepper: {
                 ~info_map,
                 ~ana,
               )
-           |> Option.get
+           |> Option.value_exn
          );
     let (next_step, last_expr, next_validity) =
       switch (next_expr) {
@@ -826,12 +802,20 @@ and Stepper: {
         };
       };
 
-    // TODO: Make editor calculation more incremental
+    /* re-analyze a step's editor only when it, or what it shows, changed:
+       every step re-analyzed on every pass made each click cost the whole
+       trace's statics, several times over */
+    let is_edited =
+      Calc.is_new(editor)
+      || Calc.is_new(expr)
+      || Calc.is_new(settings)
+      || Calc.is_new(ctx)
+      || Calc.is_new(ana);
     let editor =
       CodeSelectable.Update.calculate(
         ~is_dynamic_term=true,
         ~settings=Calc.get_value(settings),
-        ~is_edited=true,
+        ~is_edited,
         ~ctx=Calc.get_value(ctx) |> SemanticCtx.get_ctx,
         ~dynamics=Dynamics.Map.empty,
         ~ana=Calc.get_value(ana),
@@ -933,7 +917,7 @@ and Stepper: {
               | AutoStep(_) => []
               | AvailableSteps(steps) => steps
             )
-            |> List.map(step => step |> EvaluatorStep.get_step_id)
+            |> List.map(~f=step => step |> EvaluatorStep.get_step_id)
           | _ => []
           };
         let selected_exp =
@@ -947,7 +931,7 @@ and Stepper: {
           | MissingStep(m) when globals.settings.core.evaluation.enable_proof =>
             m.refls
             |> Calc.get_saved_exc(~print="refls")
-            |> List.map(Exp.rep_id)
+            |> List.map(~f=Exp.rep_id)
           | _ => []
           };
         let editor =
@@ -964,7 +948,7 @@ and Stepper: {
                       m.refls |> Calc.get_saved_exc(~print="refls")
                     | _ => []
                     };
-                  let from_exp = List.nth(refl_exps, int);
+                  let from_exp = List.nth_exn(refl_exps, int);
                   inject(
                     AddAxiomStep(
                       "reflexivity",
@@ -984,7 +968,7 @@ and Stepper: {
               | Some(Here(_)) => true
               | _ => false
               },
-            ~selected_id=selected_exp |> Option.map(Exp.rep_id),
+            ~selected_id=selected_exp |> Option.map(~f=Exp.rep_id),
             ~overlays=
               switch (model.step_kind) {
               | MissingStep(m)
@@ -1019,7 +1003,7 @@ and Stepper: {
                             m.refls |> Calc.get_saved_exc(~print="refls")
                           | _ => []
                           };
-                        let from_exp = List.nth(refl_exps, i);
+                        let from_exp = List.nth_exn(refl_exps, i);
                         inject(
                           AddAxiomStep(
                             "reflexivity",
@@ -1096,24 +1080,25 @@ and Stepper: {
       };
     let next_step =
       Option.map(
-        view_step(
-          ~globals,
-          ~is_toplevel,
-          ~take_focus=f => take_focus(Next(f)),
-          ~hide_stepper,
-          ~inject=x => inject(NextStep(x)),
-          ~focus=
-            switch (focus) {
-            | Some(Next(s)) => Some(s)
-            | _ => None
-            },
-          ~undo=
-            if (model.hidden |> Calc.get_saved_exc(~print="hidden")) {
-              undo;
-            } else {
-              Some(inject(RemoveStep));
-            },
-        ),
+        ~f=
+          view_step(
+            ~globals,
+            ~is_toplevel,
+            ~take_focus=f => take_focus(Next(f)),
+            ~hide_stepper,
+            ~inject=x => inject(NextStep(x)),
+            ~focus=
+              switch (focus) {
+              | Some(Next(s)) => Some(s)
+              | _ => None
+              },
+            ~undo=
+              if (model.hidden |> Calc.get_saved_exc(~print="hidden")) {
+                undo;
+              } else {
+                Some(inject(RemoveStep));
+              },
+          ),
         model.next_step,
       )
       |> Option.value(~default=[]);

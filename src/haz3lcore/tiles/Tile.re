@@ -1,4 +1,5 @@
 open Util;
+open Poly;
 include Base;
 
 exception Ambiguous_molds;
@@ -8,9 +9,100 @@ exception Empty_tile;
 [@deriving (show({with_path: false}), sexp, yojson)]
 type t = tile;
 
-let id = (t: t) => t.id;
+let label = (t: t): Label.t => Form.label_of(t.form);
+let mold = (t: t): Mold.t => Form.mold_of(t.form, t.sort);
+let has_label = (t: t, lbl: Label.t): bool => label(t) == lbl;
+let arity = (t: t): int => List.length(label(t));
+let token = (t: t, i: int): Token.t => List.nth_exn(label(t), i);
+/* The token of a single-token tile */
+let single_token = (t: t): option(Token.t) =>
+  switch (label(t)) {
+  | [tok] => Some(tok)
+  | _ => None
+  };
 
-let is_complete = (t: t) => List.length(t.label) == List.length(t.shards);
+/* Form predicates: each label below is spelled by exactly one
+ * family, so these are plain form equality. Exception:
+ * is_paren_shaped — the ["(",")"] label is shared by the Parens and
+ * Ap families, and it covers both. */
+
+let has_label_of = (t: t, fam: Form.family): bool =>
+  Form.has_label_of(t.form, fam);
+
+let is_comma = (t: t): bool => t.form == Form.Compound(Comma);
+
+let is_case_rule = (t: t): bool => t.form == Form.Compound(Rule);
+
+let is_case = (t: t): bool => t.form == Form.Compound(Case);
+
+let is_semi = (t: t): bool => t.form == Form.Compound(CellJoin);
+
+let is_dot = (t: t): bool => t.form == Form.Compound(Dot);
+
+let is_tuple_label_eq = (t: t): bool =>
+  t.form == Form.Compound(TupleLabeled);
+
+/* parens AND aps: all forms spelling ["(",")"], deliberately */
+let is_paren_shaped = (t: t): bool =>
+  t.form == Form.Compound(Parens) || t.form == Form.Compound(Ap);
+
+let is_empty_tuple_shaped = (t: t): bool =>
+  t.form == Form.Compound(ApEmpty) || t.form == Form.Tok(Token.empty_tuple);
+
+let is_explicit_hole = (t: t): bool =>
+  t.form == Form.Tok(Token.explicit_hole);
+
+let is_multidelimiter = (t: t): bool => List.length(label(t)) > 1;
+
+/* Label-shape predicates. These are deliberately label-derived rather
+ * than family lists: they cover every form (current or future) whose
+ * label has the shape, including Drv twins. Delimiter strings for
+ * these shape classes are spelled here and nowhere else. */
+
+/* let/type/module/theorem/filter forms */
+let ends_with_in = (t: t): bool =>
+  switch (label(t) |> List.rev) {
+  | ["in", ..._] => true
+  | _ => false
+  };
+
+/* case/test/hint-test/proof/of_* operand forms */
+let ends_with_end = (t: t): bool =>
+  switch (label(t) |> List.rev) {
+  | ["end", ..._] => true
+  | _ => false
+  };
+
+/* definition forms: let/type/theorem/module */
+let is_definition_form = (t: t): bool =>
+  switch (label(t)) {
+  | [_, "=", "in"] => true
+  | _ => false
+  };
+
+/* binder prefix forms: fun/fix/typfun/poly/forall/rec */
+let is_prefix_arrow_form = (t: t): bool =>
+  switch (label(t)) {
+  | [_, "->"] => true
+  | _ => false
+  };
+
+/* Shards that introduce the "body" determining a form's value:
+ * a tile missing one of these has a hole-like value (body not yet
+ * typed). "->" is deliberately excluded. Expects a single-shard
+ * tile as produced by missing_shards. */
+let is_body_introducing_shard = (shard: t): bool =>
+  switch (shard.shards) {
+  | [i] =>
+    switch (List.nth(label(shard), i)) {
+    | Some(token) =>
+      List.mem(["in", "else", "end"], token, ~equal=String.equal)
+    | None => false
+    }
+  | _ => false
+  };
+
+let is_complete = (t: t) => arity(t) == List.length(t.shards);
 
 let l_shard = t =>
   OptUtil.get_or_raise(Empty_tile, ListUtil.hd_opt(t.shards));
@@ -20,12 +112,12 @@ let r_shard = t =>
 let has_end = (d: Direction.t, t) =>
   switch (d) {
   | Left => l_shard(t) == 0
-  | Right => r_shard(t) == List.length(t.label) - 1
+  | Right => r_shard(t) == arity(t) - 1
   };
 
 let nibs = (t: t) => {
-  let (l, _) = Mold.nibs(~index=l_shard(t), t.mold);
-  let (_, r) = Mold.nibs(~index=r_shard(t), t.mold);
+  let (l, _) = Mold.nibs(~index=l_shard(t), mold(t));
+  let (_, r) = Mold.nibs(~index=r_shard(t), mold(t));
   (l, r);
 };
 
@@ -34,21 +126,30 @@ let shapes = (t: t) => {
   (l.shape, r.shape);
 };
 
+/* Whole-form left nib (unlike [nibs], ignores which shards are present) */
+let has_concave_left_nib = (t: t): bool =>
+  switch (mold(t).nibs) {
+  | ({shape: Concave(_), _}, _) => true
+  | _ => false
+  };
+
 let to_piece = t => Tile(t);
 
-let sorted_children = ({mold, shards, children, _}: t) =>
-  Aba.mk(shards, children)
+let sorted_children = (t: t) => {
+  let mold = mold(t);
+  Aba.mk(t.shards, t.children)
   |> Aba.aba_triples
-  |> List.map(((l, child, r)) => {
+  |> List.map(~f=((l, child, r)) => {
        let (_, l) = Mold.nibs(~index=l, mold);
        let (r, _) = Mold.nibs(~index=r, mold);
        (l.sort == r.sort ? l.sort : Any, child);
      });
+};
 
 let contained_children = (t: t): list((t, Base.segment, t)) =>
   Aba.mk(t.shards, t.children)
   |> Aba.aba_triples
-  |> List.map(((l, child, r)) => {
+  |> List.map(~f=((l, child, r)) => {
        let l = {
          ...t,
          shards: [l],
@@ -68,45 +169,49 @@ let shard_of = (t: t, i: int): t => {
   children: [],
 };
 
-let split_shards = (id, label, mold, shards) =>
+let split_shards = (id, form, sort, shards) =>
   shards
-  |> List.map(i =>
+  |> List.map(~f=i =>
        {
          id,
-         label,
-         mold,
+         form,
+         sort,
          shards: [i],
          children: [],
        }
      );
 
 let left_missing_shards = (t: t): list(t) =>
-  List.init(l_shard(t), Fun.id) |> split_shards(t.id, t.label, t.mold);
+  List.init(l_shard(t), ~f=Fn.id) |> split_shards(t.id, t.form, t.sort);
 
 let right_missing_shards = (t: t): list(t) =>
-  List.init(List.length(t.label) - r_shard(t) - 1, i => r_shard(t) + i + 1)
-  |> split_shards(t.id, t.label, t.mold);
+  List.init(arity(t) - r_shard(t) - 1, ~f=i => r_shard(t) + i + 1)
+  |> split_shards(t.id, t.form, t.sort);
+
+/* Label indices not covered by this tile's shards */
+let missing_shard_indices = (t: t): list(int) =>
+  List.filter(
+    ~f=i => !List.mem(t.shards, i, ~equal=Int.equal),
+    List.init(arity(t), ~f=Fn.id),
+  );
 
 let missing_shards = (t: t): list(t) =>
-  List.filter(
-    i => !List.mem(i, t.shards),
-    List.init(List.length(t.label), Fun.id),
-  )
-  |> split_shards(t.id, t.label, t.mold);
+  missing_shard_indices(t) |> split_shards(t.id, t.form, t.sort);
+
+/* Index into t.children of the child preceding missing shard m
+   (count of present shards < m, minus 1) */
+let child_index_before = (t: t, m: int): int =>
+  List.length(List.filter(~f=sh => sh < m, t.shards)) - 1;
 
 let effective_label = (t: t): list(string) =>
-  List.map(List.nth(t.label), t.shards);
+  List.map(~f=List.nth_exn(label(t)), t.shards);
 
 // postcond: output segment is nonempty
-let disassemble = ({id, label, mold, shards, children}: t): segment => {
-  let shards = split_shards(id, label, mold, shards);
+let disassemble = ({id, form, sort, shards, children}: t): segment => {
+  let shards = split_shards(id, form, sort, shards);
   Aba.mk(shards, children)
-  |> Aba.join(s => [to_piece(s)], Fun.id)
+  |> Aba.join(s => [to_piece(s)], Fn.id)
   |> List.concat;
-};
-
-let disintegrate = ({id, label, mold, shards, _}: t): list(tile) => {
-  split_shards(id, label, mold, shards);
 };
 
 let reassemble = (match: Aba.t(t, segment)): t => {
@@ -120,14 +225,13 @@ let reassemble = (match: Aba.t(t, segment)): t => {
        );
   // check lengths
   let _ = Aba.mk(shards, children);
-  assert(List.sort(Int.compare, shards) == shards);
+  assert(List.sort(~compare=Int.compare, shards) == shards);
   {
     id: t.id,
-    label: t.label,
-    // note: this throws away molds on tiles other than hd.
-    // in cases where those molds differ, reassembled tile
-    // should undergo subsequent remolding.
-    mold: t.mold,
+    // discards forms/sorts on non-hd tiles; if they differ (pending
+    // remold), the reassembled tile must be remolded
+    form: t.form,
+    sort: t.sort,
     shards,
     children,
   };

@@ -4,11 +4,6 @@ open Language.Secondary;
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type t = Language.Secondary.t;
 
-let mk_empty = id => {
-  content: Whitespace(Token.empty),
-  id,
-};
-
 let mk_space = id => {
   content: Whitespace(Token.space),
   id,
@@ -36,21 +31,14 @@ let mk = (id: Id.t, content: string): t => {
 let is_space: t => bool =
   w =>
     switch (w.content) {
-    | Whitespace(s) => s == Token.space
+    | Whitespace(s) => String.equal(s, Token.space)
     | _ => false
     };
 
 let is_linebreak: t => bool =
   w =>
     switch (w.content) {
-    | Whitespace(s) => s == Token.linebreak
-    | _ => false
-    };
-
-let content_is_comment: secondary_content => bool =
-  content =>
-    switch (content) {
-    | Comment(_) => true
+    | Whitespace(s) => String.equal(s, Token.linebreak)
     | _ => false
     };
 
@@ -69,6 +57,10 @@ let get_string: secondary_content => string =
     | Whitespace(s) => s
     };
 
+/* Grapheme clusters. For layout use `columns`: a comment can contain wide
+   characters, which occupy two columns each. */
 let length = (s: t): int => Token.length(get_string(s.content));
+
+let columns = (s: t): int => Token.columns(get_string(s.content));
 
 let id = w => w.id;

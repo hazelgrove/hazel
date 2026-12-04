@@ -3,10 +3,6 @@ open Util;
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type t = (Segment.t, Segment.t);
 
-let empty = Segment.(empty, empty);
-
-let no_siblings: t => bool = s => s == empty;
-
 let unzip: (int, Segment.t) => t = ListUtil.split_n;
 let zip = (~sel=Segment.empty, (pre, suf): t) =>
   Segment.concat([pre, sel, suf]);
@@ -19,7 +15,7 @@ let prepend = (d: Direction.t, seg: Segment.t, (l, r): t): t =>
 
 let concat = (sibss: list(t)): t =>
   sibss
-  |> List.split
+  |> List.unzip
   |> PairUtil.map_fst(List.rev)
   |> PairUtil.map_fst(List.concat)
   |> PairUtil.map_snd(List.concat);
@@ -44,13 +40,13 @@ let pop = (from: Direction.t, (pre, suf): t): option((Piece.t, t)) =>
   switch (from) {
   | Left =>
     ListUtil.split_last_opt(pre)
-    |> Option.map(((pre, p)) => {
+    |> Option.map(~f=((pre, p)) => {
          let (pre', p) = Piece.pop_r(p);
          (p, (pre @ pre', suf));
        })
   | Right =>
     ListUtil.split_first_opt(suf)
-    |> Option.map(((p, suf)) => {
+    |> Option.map(~f=((p, suf)) => {
          let (p, suf') = Piece.pop_l(p);
          (p, (pre, suf' @ suf));
        })
@@ -61,8 +57,8 @@ let incomplete_tiles = TupleUtil.map2(Segment.incomplete_tiles);
 let local_missing_shards = (sibs: t): list(Tile.t) => {
   let (l, r) = incomplete_tiles(sibs);
   /* Reversing is important here as want to match the lexically closest */
-  (l |> List.map(Tile.right_missing_shards) |> List.rev |> List.concat)
-  @ (r |> List.map(Tile.left_missing_shards) |> List.concat);
+  (l |> List.map(~f=Tile.right_missing_shards) |> List.rev |> List.concat)
+  @ (r |> List.map(~f=Tile.left_missing_shards) |> List.concat);
 };
 
 let split_by_matching = id => TupleUtil.map2(Segment.split_by_matching(id));
@@ -108,10 +104,4 @@ let direction_between = ((l, r): t): option(Direction.t) =>
   switch (Segment.edge_direction_of(Left, r)) {
   | None => Segment.edge_direction_of(Right, l)
   | d => d
-  };
-
-let mold_fitting_between = (sort: Sort.t, p: Precedence.t, sibs: t): Mold.t =>
-  switch (direction_between(sibs)) {
-  | Some(d) => Mold.chevron(sort, p, d)
-  | None => Mold.mk_op(sort, [])
   };

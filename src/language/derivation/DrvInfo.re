@@ -1,8 +1,5 @@
 open Util;
 
-let repr_list_ana_exp = (anas: list(DrvSort.t)): string =>
-  anas |> List.map(DrvSort.to_string) |> String.concat(", ");
-
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type ancestors = list(Id.t);
 
@@ -110,7 +107,8 @@ let status = (drv: Drv.Any.t, ~sort: DrvSort.t): status =>
   | TPat({term: Hole(MultiHole(_)), _}) => InHole(MultiHole)
   | Exp({term, _}) =>
     let sorts = sorts_of_exp(Drv.Exp.cls_of_term(term));
-    List.mem(sort, sorts) ? NotInHole : InHole(NoJoin(sort, sorts));
+    List.mem(sorts, sort, ~equal=DrvSort.equal)
+      ? NotInHole : InHole(NoJoin(sort, sorts));
   | _ => NotInHole
   };
 

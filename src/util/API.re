@@ -1,8 +1,6 @@
 open Js_of_ocaml;
 open OptUtil.Syntax;
 
-let opt = OptUtil.and_then;
-
 type request = Js.t(XmlHttpRequest.xmlHttpRequest);
 
 type method =
@@ -42,19 +40,9 @@ module Json = {
   let to_string = Yojson.Safe.to_string;
   let from_string = Yojson.Safe.from_string;
 
-  let bool = (json: t): option(bool) =>
-    switch (json) {
-    | `Bool(b) => Some(b)
-    | _ => None
-    };
   let int = (json: t): option(int) =>
     switch (json) {
     | `Int(n) => Some(n)
-    | _ => None
-    };
-  let float = (json: t): option(float) =>
-    switch (json) {
-    | `Float(f) => Some(f)
     | _ => None
     };
   let str = (json: t): option(string) =>
@@ -74,7 +62,7 @@ module Json = {
     };
   let dot = (key: string, json: t): option(t) => {
     let* pairs = get_kvs(json);
-    List.assoc_opt(key, pairs);
+    List.Assoc.find(pairs, key, ~equal=String.equal);
   };
 
   module Parsers = {
@@ -122,14 +110,17 @@ module Json = {
     let get_string_list = (item: t, entities: string) => {
       let entities_list = get_json_list(item, entities);
       List.map(
-        (entity: t) =>
-          switch (entity) {
-          | `String(entity) => entity
-          | _ =>
-            raise(
-              Failure("Each " ++ entities ++ " in the list must be a string"),
-            )
-          },
+        ~f=
+          (entity: t) =>
+            switch (entity) {
+            | `String(entity) => entity
+            | _ =>
+              raise(
+                Failure(
+                  "Each " ++ entities ++ " in the list must be a string",
+                ),
+              )
+            },
         entities_list,
       );
     };
@@ -163,8 +154,9 @@ let request =
   let request = XmlHttpRequest.create();
   request##.onreadystatechange :=
     Js.wrap_callback(_ =>
-      if (request##.readyState == XmlHttpRequest.DONE) {
-        handler(receive(request));
+      switch (request##.readyState) {
+      | XmlHttpRequest.DONE => handler(receive(request))
+      | _ => ()
       }
     );
   request##.withCredentials := with_credentials |> Js.bool;
@@ -173,28 +165,34 @@ let request =
     url |> Js.string,
     true |> Js.bool,
   );
-  for (i in 0 to List.length(headers) - 1) {
-    let (key, value) = List.nth(headers, i);
-    request##setRequestHeader(Js.string(key), Js.string(value));
-  };
+  List.iter(
+    ~f=
+      ((key, value)) =>
+        request##setRequestHeader(Js.string(key), Js.string(value)),
+    headers,
+  );
   request##send(body |> Json.to_string |> Js.string |> Js.Opt.return);
 };
 
 /* Parse a single SSE line */
 let parse_sse_line = (line: string): option(Json.t) => {
-  let trimmed = String.trim(line);
+  let trimmed = String.strip(line);
 
   /* Skip empty lines and comments (lines starting with ':') */
-  if (trimmed == "" || trimmed.[0] == ':') {
+  if (String.equal(trimmed, "") || Char.equal(trimmed.[0], ':')) {
     None;
-  } else if (String.starts_with(~prefix="data: ", trimmed)) {
+  } else if (String.is_prefix(trimmed, ~prefix="data: ")) {
     let data_start = 6; /* Length of "data: " */
     let data =
-      String.sub(trimmed, data_start, String.length(trimmed) - data_start);
-    let data = String.trim(data);
+      String.sub(
+        trimmed,
+        ~pos=data_start,
+        ~len=String.length(trimmed) - data_start,
+      );
+    let data = String.strip(data);
 
     /* Check for stream end */
-    if (data == "[DONE]") {
+    if (String.equal(data, "[DONE]")) {
       None;
     } else {
       try(Some(Json.from_string(data))) {
@@ -215,7 +213,7 @@ type streaming_handle = {abort: unit => unit};
    hasn't been terminated yet. The trailing fragment stays in the caller's
    leftover buffer until more data arrives. */
 let split_sse_lines = (buf: string): (list(string), string) => {
-  let lines = String.split_on_char('\n', buf);
+  let lines = String.split(buf, ~on='\n');
   switch (List.rev(lines)) {
   | [] => ([], "")
   | [last, ...rev_rest] => (List.rev(rev_rest), last)
@@ -248,17 +246,19 @@ let request_streaming =
   let aborted = ref(false);
   let feed_lines = lines =>
     List.iter(
-      line =>
-        switch (parse_sse_line(line)) {
-        | Some(json) => on_chunk(json)
-        | None => ()
-        },
+      ~f=
+        line =>
+          switch (parse_sse_line(line)) {
+          | Some(json) => on_chunk(json)
+          | None => ()
+          },
       lines,
     );
   let drain = (text: string) => {
     let total = String.length(text);
     if (total > last_offset^) {
-      let new_text = String.sub(text, last_offset^, total - last_offset^);
+      let new_text =
+        String.sub(text, ~pos=last_offset^, ~len=total - last_offset^);
       last_offset := total;
       let (complete, trailing) = split_sse_lines(leftover^ ++ new_text);
       leftover := trailing;
@@ -269,7 +269,7 @@ let request_streaming =
     if (! done_called^) {
       done_called := true;
       /* Flush any trailing fragment as a final line. */
-      if (leftover^ != "") {
+      if (!String.equal(leftover^, "")) {
         feed_lines([leftover^]);
         leftover := "";
       };
@@ -310,13 +310,15 @@ let request_streaming =
   Js.Unsafe.set(req, Js.string("onerror"), Js.wrap_callback(_ => fail()));
   req##.onreadystatechange :=
     Js.wrap_callback(_ =>
-      if (req##.readyState == XmlHttpRequest.DONE) {
+      switch (req##.readyState) {
+      | XmlHttpRequest.DONE =>
         if (aborted^ || status_ok()) {
           read_and_drain();
           finish();
         } else {
           fail();
-        };
+        }
+      | _ => ()
       }
     );
   req##.withCredentials := with_credentials |> Js.bool;
@@ -326,8 +328,9 @@ let request_streaming =
     true |> Js.bool,
   );
   List.iter(
-    ((key, value)) =>
-      req##setRequestHeader(Js.string(key), Js.string(value)),
+    ~f=
+      ((key, value)) =>
+        req##setRequestHeader(Js.string(key), Js.string(value)),
     headers,
   );
   req##send(body |> Json.to_string |> Js.string |> Js.Opt.return);
@@ -335,155 +338,6 @@ let request_streaming =
     abort: () => {
       aborted := true;
       req##abort;
-      finish();
-    },
-  };
-};
-
-let node_request =
-    (
-      ~debug=false,
-      ~with_credentials=false,
-      ~method: method,
-      ~hostname: string, /* Do not include 'https://' */
-      ~path: string,
-      ~headers: list((string, string))=[],
-      ~body: Json.t=`Null,
-      handler: option(Json.t) => unit,
-    )
-    : unit => {
-  let https = Js.Unsafe.js_expr("require('https')");
-  debug ? Yojson.Safe.pp(Format.std_formatter, body) : ();
-  let options =
-    Printf.sprintf(
-      "({hostname: \"%s\", path: \"%s\", method: \"%s\", headers: { %s } })",
-      hostname,
-      path,
-      string_of_method(method),
-      headers
-      |> List.map(((k, v)) => Printf.sprintf("\"%s\": \"%s\"", k, v))
-      |> String.concat(","),
-    );
-  debug ? Printf.printf("options: %s", options) : ();
-  let callback =
-    Js.wrap_callback(res => {
-      let data = ref("");
-      res##on(
-        Js.string("data"),
-        Js.wrap_callback(chunk =>
-          data := data^ ++ Js.to_string(chunk##toString)
-        ),
-      );
-      res##on(
-        Js.string("end"),
-        Js.wrap_callback(_ =>
-          handler(
-            try(Some(Json.from_string(data.contents))) {
-            | _ => None
-            },
-          )
-        ),
-      );
-    });
-  let req = https##request(Js.Unsafe.js_expr(options), callback);
-  if (with_credentials) {
-    req##withCredentials := Js._true;
-  };
-  ignore(
-    req##on(
-      Js.string("error"),
-      Js.wrap_callback(error => {
-        Firebug.console##log("Error occurred:");
-        Firebug.console##log(error);
-        handler(None);
-      }),
-    ),
-  );
-  ignore(req##write(Js.string(Json.to_string(body))));
-  ignore(req##end_());
-};
-
-/** Streaming counterpart to [node_request]. Mirrors [request_streaming] on the
-    Node.js path: per-chunk SSE line parsing, one-shot [on_done]. Aborting
-    [req##destroy()]s the in-flight request. */
-let node_request_streaming =
-    (
-      ~debug=false,
-      ~with_credentials=false,
-      ~method: method,
-      ~hostname: string, /* Do not include 'https://' */
-      ~path: string,
-      ~headers: list((string, string))=[],
-      ~body: Json.t=`Null,
-      ~on_chunk: Json.t => unit,
-      ~on_done: unit => unit,
-      (),
-    )
-    : streaming_handle => {
-  let https = Js.Unsafe.js_expr("require('https')");
-  debug ? Yojson.Safe.pp(Format.std_formatter, body) : ();
-  let options =
-    Printf.sprintf(
-      "({hostname: \"%s\", path: \"%s\", method: \"%s\", headers: { %s } })",
-      hostname,
-      path,
-      string_of_method(method),
-      headers
-      |> List.map(((k, v)) => Printf.sprintf("\"%s\": \"%s\"", k, v))
-      |> String.concat(","),
-    );
-  let leftover = ref("");
-  let done_called = ref(false);
-  let feed_lines = lines =>
-    List.iter(
-      line =>
-        switch (parse_sse_line(line)) {
-        | Some(json) => on_chunk(json)
-        | None => ()
-        },
-      lines,
-    );
-  let absorb = (chunk_str: string) => {
-    let (complete, trailing) = split_sse_lines(leftover^ ++ chunk_str);
-    leftover := trailing;
-    feed_lines(complete);
-  };
-  let finish = () =>
-    if (! done_called^) {
-      done_called := true;
-      if (leftover^ != "") {
-        feed_lines([leftover^]);
-        leftover := "";
-      };
-      on_done();
-    };
-  let callback =
-    Js.wrap_callback(res => {
-      res##on(
-        Js.string("data"),
-        Js.wrap_callback(chunk => absorb(Js.to_string(chunk##toString))),
-      );
-      res##on(Js.string("end"), Js.wrap_callback(_ => finish()));
-    });
-  let req = https##request(Js.Unsafe.js_expr(options), callback);
-  if (with_credentials) {
-    req##withCredentials := Js._true;
-  };
-  ignore(
-    req##on(
-      Js.string("error"),
-      Js.wrap_callback(error => {
-        Firebug.console##log("Streaming request error:");
-        Firebug.console##log(error);
-        finish();
-      }),
-    ),
-  );
-  ignore(req##write(Js.string(Json.to_string(body))));
-  ignore(req##end_());
-  {
-    abort: () => {
-      ignore(req##destroy());
       finish();
     },
   };

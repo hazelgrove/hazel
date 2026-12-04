@@ -3,12 +3,13 @@ open Node;
 open Haz3lcore;
 open Util;
 open Util.WebUtil;
+open Poly;
 
 /* Helpers for rendering code text with holes and syntax highlighting */
 
 let is_ref = (token: string, sort: Sort.t) =>
-  sort != Pat
-  && sort != TPat
+  !Poly.equal(sort, Pat)
+  && !Poly.equal(sort, TPat)
   && !Token.is_keyword(token)
   && !Token.is_base_typ(token)
   && Token.is_typ_var(token);
@@ -33,7 +34,10 @@ let of_delim' =
         | _ when Token.is_llm_hole(token) => "llm-waiting"
         | _ when Token.is_explicit_hole(token) => "explicit-hole"
         | _ when Token.is_string(token) => "string-lit"
-        | _ when is_infix_var => "Any" /* Budget error deco */
+        /* operator-in-progress (`=` toward `=>`): an obligation
+           mid-entry, not an inconsistency — same color as other
+           incomplete delimiters (was error-red via "Any") */
+        | _ when is_infix_var => "incomplete"
         | _ => Sort.class_of(sort)
         };
       let plurality = plurality == 1 ? "mono" : "poly";
@@ -49,11 +53,11 @@ let of_delim' =
             @ keyword_class,
           ),
         ],
-        /* Currently only supporting emojis in strings; this is a
-           conservative choice to guard against perf regressions;
-           it can likely be relaxed. See also Token.bounding_box */
-        base_cls == "string-lit"
-          ? GraphemeView.render(~font_metrics, token) : [text(token)],
+        /* Wide clusters (emoji, CJK) need an explicit cell so the glyph
+           occupies the two columns Measured gave it. Pure ASCII -- nearly
+           every token -- skips straight to a text node. */
+        Unicode.is_simple_ascii(token)
+          ? [text(token)] : GraphemeView.render(~font_metrics, token),
       );
     },
   );
@@ -63,17 +67,28 @@ let secondary_text =
     span_c(cls, [text(str)])
   );
 
+/* Comments are measured in columns like any other text, so a comment with a
+   wide cluster needs the same explicit cells as a token. */
+let comment_text = (~font_metrics: FontMetrics.t, cls, str) =>
+  Unicode.is_simple_ascii(str)
+    ? secondary_text(cls, str)
+    : span_c(cls, GraphemeView.render(~font_metrics, str));
+
 let whitespace_token =
   Core.Memo.general(~cache_size_bound=10000, (row, col) =>
     String.make(row, '\n') ++ String.make(col, ' ')
   );
 
+/* The extra classes a tile carries, by id. */
+let no_classes = (_: Id.t) => [];
+
 let view =
     (
+      ~classes=no_classes,
       ~measured: Measured.t,
       ~settings: Settings.Model.t,
       ~shape_map: ProjectorCore.Shape.Map.t,
-      ~refractor_shape_map: Id.Map.t(_),
+      ~refractor_rows: Id.Map.t(_),
       ~font_metrics: FontMetrics.t,
       ~term_data: TermData.t,
       /* `refine_sort` lets the caller refine a tile's syntactic mold-out sort
@@ -99,7 +114,7 @@ let view =
   let lb_icon = settings.secondary_icons ? "⏎" : "";
   let ws_icon = settings.secondary_icons ? "·" : " ";
 
-  let sort = (t: Tile.t): Sort.t => refine_sort(t.id, t.mold.out);
+  let sort = (t: Tile.t): Sort.t => refine_sort(t.id, Tile.mold(t).out);
 
   let is_consistent = (sort: Sort.t, t: Tile.t) =>
     switch (Id.Map.find_opt(t.id, term_data)) {
@@ -123,14 +138,13 @@ let view =
   let of_delim = (t: Piece.tile, i: int): t => {
     let sort = sort(t);
     of_delim'(
-      List.nth(t.label, i),
-      List.length(t.label),
+      Tile.token(t, i),
+      Tile.arity(t),
       sort,
       is_consistent(sort, t),
-      List.mem(t.id, buffer_ids),
+      List.mem(buffer_ids, t.id, ~equal=Id.equal),
       Tile.is_complete(t),
-      Mold.is_infix_op(t.mold)
-      && Form.is_infix_delimiter_op_prefix(List.nth(t.label, i)),
+      Piece.is_infix_delimiter_op_prefix(Tile(t)),
       font_metrics,
     );
   };
@@ -139,15 +153,16 @@ let view =
 
   let of_secondary = (secondary: Secondary.t) =>
     switch (secondary.content) {
-    | Whitespace(str) when str == Token.linebreak =>
+    | Whitespace(str) when String.equal(str, Token.linebreak) =>
       let indent = measure_of(Secondary(secondary)).last.col;
       let token = whitespace_token(DeferredLinebreaks.of_secondary(), indent);
       Node.text(lb_icon ++ token);
-    | Whitespace(str) when str == Token.space => Node.text(ws_icon)
+    | Whitespace(str) when String.equal(str, Token.space) =>
+      Node.text(ws_icon)
     | Whitespace(_) => failwith("Code: Unrecognized Secondary")
-    | Comment(str) when List.mem(secondary.id, buffer_ids) =>
-      secondary_text("in-unparsed-buffer", str)
-    | Comment(str) => secondary_text("comment", str)
+    | Comment(str) when List.mem(buffer_ids, secondary.id, ~equal=Id.equal) =>
+      comment_text(~font_metrics, "in-unparsed-buffer", str)
+    | Comment(str) => comment_text(~font_metrics, "comment", str)
     };
 
   let of_projector = (pr: Base.projector) => {
@@ -170,24 +185,39 @@ let view =
 
   let rec of_segment = (seg: Segment.t): list(Node.t) =>
     List.concat_map(
-      fun
-      | Piece.Tile(t) => {
-          let _ =
-            switch (Id.Map.find_opt(t.id, refractor_shape_map)) {
-            | Some(_) =>
-              DeferredLinebreaks.update(2) |> ignore;
-              ();
-            | None => ()
+      ~f=
+        fun
+        | Piece.Tile(t) => {
+            /* fold_left (not Aba.join, which folds right-to-left) so DeferredLinebreaks
+             * side effects fire in document order, matching Measured.of_segment */
+            let nodes =
+              Aba.fold_left(
+                i => [of_delim(t, i)],
+                (acc, seg, i) => acc @ of_segment(seg) @ [of_delim(t, i)],
+                Aba.mk(t.shards, t.children),
+              );
+            let _ =
+              switch (Id.Map.find_opt(t.id, refractor_rows)) {
+              | Some(n) =>
+                DeferredLinebreaks.update(n) |> ignore;
+                ();
+              | None => ()
+              };
+            switch (classes(t.id)) {
+            | [] => nodes
+            | clss => [span(~attrs=[Attr.classes(clss)], nodes)]
             };
-          Aba.mk(t.shards, t.children)
-          |> Aba.join(i => [of_delim(t, i)], of_segment)
-          |> List.concat;
-        }
-      | Grout(g) => [of_grout(g)]
-      | Secondary(s) => [of_secondary(s)]
-      | Projector(pr) => [of_projector(pr)],
+          }
+        | Grout(g) => [of_grout(g)]
+        | Secondary(s) => [of_secondary(s)]
+        | Projector(pr) => [of_projector(pr)],
       seg,
     );
 
-  of_segment(segment);
+  /* Trailing filler: a text layer ending in a linebreak gets no
+     final line box from HTML, so an empty last line left the editor
+     one row short (caret overhanging into the result area). The
+     zero-width space forces the line box and is invisible (and
+     harmless mid-line) otherwise. */
+  of_segment(segment) @ [Node.text("\xe2\x80\x8b")];
 };

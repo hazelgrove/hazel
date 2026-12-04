@@ -15,9 +15,6 @@ let span_c = cls => span(~attrs=[Attr.class_(cls)]);
 
 let div_empty = div(~attrs=[Attr.create("style", "display:none")], []);
 
-let div_if = (p, ats, ns) => p ? div(~attrs=[ats], ns) : div_empty;
-let span_if = (p, ats, ns) => p ? span(~attrs=[ats], ns) : span([]);
-
 let unless = (p, a) => p ? Effect.Many([]) : a;
 
 let range = (~attrs=[], ~min="0", ~max="100", value) =>
@@ -105,7 +102,7 @@ module TextArea = {
     /* precondition: lines nonempty */
     let lines = textarea |> lines;
     let {row, col} = caret_pos(textarea);
-    let full_row = List.nth(lines, row);
+    let full_row = List.nth_exn(lines, row);
     {
       rows: rel(row, List.length(lines) - 1),
       cols: rel(col, String.length(full_row)),
@@ -113,8 +110,10 @@ module TextArea = {
   };
 
   let caret_at_start = (textarea: t): bool => {
-    let {rows, cols} = caret_rel_pos(textarea);
-    rows == First && cols == First;
+    switch (caret_rel_pos(textarea)) {
+    | {rows: First, cols: First} => true
+    | _ => false
+    };
   };
 
   let caret_at_end = (textarea: t): bool => {
@@ -234,5 +233,3 @@ let empty_hole_svg = (~attrs=[], ()) =>
       @ attrs,
     [SvgUtil.Path.view(~attrs=[], EmptyHole.path_convex)],
   );
-
-let span_text = (text: string) => span(~attrs=[], [Node.text(text)]);

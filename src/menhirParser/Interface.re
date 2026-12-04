@@ -10,13 +10,14 @@ let string_of_pos = (pos: position) => {
 };
 
 let parse = (f, s) => {
+  Lexer.reset_delims();
   let lexbuf = Lexing.from_string(s);
   try(f(Lexer.token, lexbuf)) {
   | Parser.Error as e =>
     raise(
       Failure(
         "Exception "
-        ++ Printexc.to_string(e)
+        ++ Exn.to_string(e)
         ++ " at: "
         ++ string_of_pos(lexbuf.lex_curr_p),
       ),

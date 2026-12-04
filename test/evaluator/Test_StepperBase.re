@@ -57,10 +57,6 @@ module StepKindHelpers = {
   let mk_induction_step =
       (~exp: option(Exp.t)=?, ()): StepperBase.step_kind_model =>
     StepperBase.InductionStep(Web.InductionStep.init(~exp?, ()));
-
-  // Create a ForallStep
-  let mk_forall_step = (): StepperBase.step_kind_model =>
-    StepperBase.ForallStep(Web.ForallStep.init(StepperBase.Stepper.init));
 };
 
 // Helper to create a minimal step model for testing
@@ -108,40 +104,17 @@ module InductionCaseHelpers = {
       elab_pattern: Calc.Pending,
       inner_exp:
         inner_exp
-        |> Option.map(exp => Calc.Calculated(exp))
+        |> Option.map(~f=exp => Calc.Calculated(exp))
         |> Option.value(~default=Calc.Pending),
       step: step |> Option.value(~default=StepperBase.init_step),
       last_exp:
         last_exp
-        |> Option.map(exp => Calc.Calculated(exp))
+        |> Option.map(~f=exp => Calc.Calculated(exp))
         |> Option.value(~default=Calc.Pending),
       inner_ctx: Calc.Pending,
       hypotheses: Calc.Pending,
       constraint_: Calc.Pending,
     };
-  };
-
-  // Create an axiom step for reflexivity
-  let mk_reflexivity_step = (goal_exp: Exp.t): StepperBase.step_model => {
-    let axiom_kind =
-      StepKindHelpers.mk_axiom_step(
-        ~name="Reflexive(==)",
-        ~equality="Reflexive(==)",
-        goal_exp,
-      );
-    mk_test_step(~step_kind=axiom_kind, ());
-  };
-
-  // Create an axiom step that rewrites using a hypothesis
-  let mk_rewrite_step =
-      (~hypothesis_name: string, goal_exp: Exp.t): StepperBase.step_model => {
-    let axiom_kind =
-      StepKindHelpers.mk_axiom_step(
-        ~name=hypothesis_name,
-        ~equality=hypothesis_name,
-        goal_exp,
-      );
-    mk_test_step(~step_kind=axiom_kind, ());
   };
 
   // Build a step chain by linking step_kinds into next_step fields
@@ -224,16 +197,6 @@ let test_calculate =
     ~ana=ana_calc,
     step,
   );
-};
-
-// Extract the final expression from a calculated step
-let get_final_exp = ((_, last_exp, _validity)) => {
-  Calc.get_value(last_exp);
-};
-
-// Extract validity from a calculated step
-let get_validity = ((_, _, validity)) => {
-  Calc.get_value(validity);
 };
 
 // Run a single step and return the result expression
@@ -666,7 +629,7 @@ let tests = (
           );
 
           // Verify inductive hypothesis IS generated
-          let inductive_case = List.nth(cases, 1);
+          let inductive_case = List.nth_exn(cases, 1);
           let hypotheses =
             inductive_case.Web.InductionCase.hypotheses
             |> Calc.get_saved_opt
@@ -681,7 +644,7 @@ let tests = (
 
           let has_ih =
             List.exists(
-              ((binding, _)) => binding.Binding.name == "ih",
+              ~f=((binding, _)) => String.equal(binding.Binding.name, "ih"),
               hypotheses,
             );
           check(bool, "should have 'ih' hypothesis", true, has_ih);

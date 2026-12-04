@@ -1,4 +1,5 @@
 open Util.OptUtil.Syntax;
+open Poly;
 /* MULTI PROBE PLACEMENT
  * This module determines which term on each line should receive a multi probe.
  *
@@ -189,13 +190,6 @@ let term_is_list_literal = (term: Language.Any.t): bool =>
   | _ => false
   };
 
-let term_is_variable = (term: Language.Any.t): bool =>
-  switch (term) {
-  | Exp({term: Var(_), _})
-  | Pat({term: Var(_), _}) => true
-  | _ => false
-  };
-
 let term_is_if = (term: Language.Any.t): bool =>
   switch (term) {
   | Exp({term: If(_, _, _), _}) => true
@@ -228,7 +222,7 @@ let let_body_is_hole = (term: Language.Any.t): bool =>
 
 let has_function_type = (id: Id.t, info_map: Language.Statics.Map.t): bool =>
   Language.Statics.Map.ty_of(id, info_map)
-  |> Option.map(Language.Typ.is_arrow)
+  |> Option.map(~f=Language.Typ.is_arrow)
   |> Option.value(~default=false);
 
 let term_spans_multiple_rows =
@@ -262,7 +256,7 @@ let rec collect_row_terms =
 let row_is_hole_only = (ids: list(Id.t), terms: TermMap.t): bool =>
   switch (collect_row_terms(ids, terms, [])) {
   | [] => false
-  | collected_terms => List.for_all(term_is_hole, collected_terms)
+  | collected_terms => List.for_all(~f=term_is_hole, collected_terms)
   };
 
 let rec collect_terms_for_row =
@@ -318,7 +312,8 @@ let rec build_row_id_lists =
     let current_row = start_row + index;
     let terms_with_cols =
       collect_terms_for_row(row, current_row, data, measured, []);
-    let sorted_pairs = List.sort(compare_by_col_desc, terms_with_cols);
+    let sorted_pairs =
+      List.sort(~compare=compare_by_col_desc, terms_with_cols);
     let ids = ids_from_pairs(sorted_pairs, []);
     build_row_id_lists(
       rest,
@@ -372,14 +367,9 @@ let is_incomplete_tile = (candidate_id: Id.t, data: TermData.t): bool =>
  * so the term-level candidate_allowed_by_rule won't catch them. */
 let is_rule_tile = (candidate_id: Id.t, data: TermData.t): bool =>
   switch (TermData.root_tile(candidate_id, data)) {
-  | Some({label: ["|", "=>"], _}) => true
+  | Some(t) => Tile.is_case_rule(t)
   | _ => false
   };
-
-/* Keywords that introduce a "body" determining the form's value.
- * When an incomplete tile is missing a shard with one of these,
- * the form's value is hole-like (body not yet typed). */
-let body_introducing_keywords = ["in", "else", "end"];
 
 /* Check if an incomplete tile is missing a body-determining shard.
  * E.g., `let a = expr` (missing "in") - the body determines the value.
@@ -387,20 +377,7 @@ let body_introducing_keywords = ["in", "else", "end"];
 let is_incomplete_binding_form = (candidate_id: Id.t, data: TermData.t): bool =>
   switch (TermData.root_tile(candidate_id, data)) {
   | Some(t) when !Tile.is_complete(t) =>
-    /* Check if any missing shard is a body-introducing keyword */
-    let missing_shards = Tile.missing_shards(t);
-    List.exists(
-      (shard: Tile.t) =>
-        switch (shard.shards) {
-        | [i] =>
-          switch (List.nth_opt(shard.label, i)) {
-          | Some(token) => List.mem(token, body_introducing_keywords)
-          | None => false
-          }
-        | _ => false
-        },
-      missing_shards,
-    );
+    List.exists(~f=Tile.is_body_introducing_shard, Tile.missing_shards(t))
   | _ => false
   };
 
@@ -409,9 +386,8 @@ let is_incomplete_binding_form = (candidate_id: Id.t, data: TermData.t): bool =>
  * of typing and should never be probed or count as alternatives. */
 let is_delimiter_prefix = (candidate_id: Id.t, data: TermData.t): bool =>
   switch (TermData.root_tile(candidate_id, data)) {
-  | Some({label: [t], mold, _}) =>
-    Mold.is_infix_op(mold) && Form.is_infix_delimiter_op_prefix(t)
-  | _ => false
+  | Some(t) => Piece.is_infix_delimiter_op_prefix(Tile(t))
+  | None => false
   };
 
 /* Check if an id represents a "meaningful" alternative (not a hole,
@@ -508,35 +484,6 @@ let candidate_allowed_by_let_hole =
   switch (get_term(candidate_id, env.terms)) {
   | Some(term) when term_is_let(term) && let_body_is_hole(term) =>
     !row_has_non_hole_alternative(candidate_id, row.ids, env.terms, env.data)
-  | _ => true
-  };
-
-let is_redundant_variable_reference =
-    (
-      candidate_id: Id.t,
-      info_map: Language.Statics.Map.t,
-      seen_patterns: list(Id.t),
-    )
-    : bool =>
-  switch (Language.Statics.Map.lookup(candidate_id, info_map)) {
-  | Some(info) =>
-    switch (Language.Info.get_binding_site(info)) {
-    | Some(binding_id) => List.mem(binding_id, seen_patterns)
-    | None => false
-    }
-  | None => false
-  };
-
-let candidate_allowed_by_variables =
-    (candidate_id: Id.t, env: selection_env, state: selection_state): bool =>
-  switch (get_term(candidate_id, env.terms)) {
-  | Some(term) when term_is_variable(term) =>
-    !
-      is_redundant_variable_reference(
-        candidate_id,
-        env.info_map,
-        state.seen_patterns,
-      )
   | _ => true
   };
 
@@ -782,9 +729,10 @@ let ids_to_multiprobe =
   let (selections, _) = select_rows(row_contexts, env, empty_state);
   /* Normalize each selected ID to its rep_id to ensure sample lookup works */
   List.map(
-    fun
-    | Some(selected_id) => Some(normalize_to_rep_id(selected_id, terms))
-    | None => None,
+    ~f=
+      fun
+      | Some(selected_id) => Some(normalize_to_rep_id(selected_id, terms))
+      | None => None,
     selections,
   );
 };

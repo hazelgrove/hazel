@@ -1,6 +1,7 @@
 open Alcotest;
 open Language;
 open Test_Evaluator_Prelude;
+open Poly;
 
 /**
  * Tests for probe sample call_stack behavior.
@@ -25,15 +26,15 @@ let get_all_samples = (code: string): list(Sample.t) => {
       elaborated,
     );
   let probes = EvaluatorState.get_probes(state);
-  Id.Map.bindings(probes) |> List.concat_map(snd);
+  Id.Map.bindings(probes) |> List.concat_map(~f=snd);
 };
 
 /* Show call stack for debugging */
 let show_call_stack = (cs: CallStack.t): string =>
   "["
   ++ String.concat(
-       ", ",
-       List.map((f: CallStack.frame) => Id.str3(f.id), cs),
+       ~sep=", ",
+       List.map(~f=(f: CallStack.frame) => Id.str3(f.id), cs),
      )
   ++ "]";
 
@@ -64,7 +65,7 @@ in ^^probe(f(1)); ^^probe(f(2))|},
       | _ =>
         fail(
           "Expected exactly 2 samples, got "
-          ++ string_of_int(List.length(samples)),
+          ++ Stdlib.string_of_int(List.length(samples)),
         )
       };
     },
@@ -85,7 +86,7 @@ in ^^probe(f(1)); ^^probe(f(2))|},
       | _ =>
         fail(
           "Expected exactly 1 sample, got "
-          ++ string_of_int(List.length(samples)),
+          ++ Stdlib.string_of_int(List.length(samples)),
         )
       };
     },
@@ -118,7 +119,7 @@ in ^^probe(celsius(72.)); ^^probe(celsius(100.))|},
       | _ =>
         fail(
           "Expected exactly 2 samples, got "
-          ++ string_of_int(List.length(samples)),
+          ++ Stdlib.string_of_int(List.length(samples)),
         )
       };
     },
@@ -140,12 +141,12 @@ in f(5)|});
           bool,
           "Inner probe should have non-empty call_stack",
           true,
-          List.length(s.call_stack) > 0,
+          !List.is_empty(s.call_stack),
         )
       | _ =>
         fail(
           "Expected exactly 1 sample, got "
-          ++ string_of_int(List.length(samples)),
+          ++ Stdlib.string_of_int(List.length(samples)),
         )
       };
     },
@@ -163,7 +164,7 @@ in f(1); f(2)|});
           bool,
           "Both probes should have non-empty call_stacks",
           true,
-          List.length(s1.call_stack) > 0 && List.length(s2.call_stack) > 0,
+          !List.is_empty(s1.call_stack) && !List.is_empty(s2.call_stack),
         );
         /* They should have DIFFERENT call_stacks (different app_ids) */
         check(
@@ -175,7 +176,7 @@ in f(1); f(2)|});
       | _ =>
         fail(
           "Expected exactly 2 samples, got "
-          ++ string_of_int(List.length(samples)),
+          ++ Stdlib.string_of_int(List.length(samples)),
         )
       };
     },
@@ -199,7 +200,7 @@ in ^^probe(f(5))|});
         /* One sample should be from the app probe (empty call_stack),
          * one from inside the function (non-empty call_stack) */
         let (app_sample, inner_sample) =
-          if (List.length(s1.call_stack) == 0) {
+          if (List.is_empty(s1.call_stack)) {
             (s1, s2);
           } else {
             (s2, s1);
@@ -219,7 +220,7 @@ in ^^probe(f(5))|});
       | _ =>
         fail(
           "Expected exactly 2 samples, got "
-          ++ string_of_int(List.length(samples)),
+          ++ Stdlib.string_of_int(List.length(samples)),
         )
       };
     },
@@ -243,12 +244,12 @@ in m.f(5)|},
           bool,
           "Probe inside module function should have non-empty call_stack",
           true,
-          List.length(s.call_stack) > 0,
+          !List.is_empty(s.call_stack),
         )
       | _ =>
         fail(
           "Expected exactly 1 sample, got "
-          ++ string_of_int(List.length(samples)),
+          ++ Stdlib.string_of_int(List.length(samples)),
         )
       };
     },
@@ -268,12 +269,12 @@ in m.f(3)|},
           bool,
           "Probe inside module keyword function should have non-empty call_stack",
           true,
-          List.length(s.call_stack) > 0,
+          !List.is_empty(s.call_stack),
         )
       | _ =>
         fail(
           "Expected exactly 1 sample, got "
-          ++ string_of_int(List.length(samples)),
+          ++ Stdlib.string_of_int(List.length(samples)),
         )
       };
     },
@@ -293,7 +294,7 @@ in m.f(1); m.f(2)|},
           bool,
           "Both should have non-empty call_stacks",
           true,
-          List.length(s1.call_stack) > 0 && List.length(s2.call_stack) > 0,
+          !List.is_empty(s1.call_stack) && !List.is_empty(s2.call_stack),
         );
         check(
           bool,
@@ -304,9 +305,241 @@ in m.f(1); m.f(2)|},
       | _ =>
         fail(
           "Expected exactly 2 samples, got "
-          ++ string_of_int(List.length(samples)),
+          ++ Stdlib.string_of_int(List.length(samples)),
         )
       };
+    },
+  ),
+];
+
+/* The dynamic fn_def_id carried on a call sample's frame is what drives
+ * step-into for higher-order and partial-application calls (where the static
+ * binding site is only a parameter). These tests pin down which calls record
+ * a navigable fn_def_id. */
+let frame_fn_def_id = (s: Sample.t): option(Id.t) =>
+  Option.bind(s.frame, ~f=(f: CallStack.frame) => f.fn_def_id);
+
+let single_sample = (label, code): Sample.t => {
+  let samples = get_all_samples(code);
+  switch (samples) {
+  | [s] => s
+  | _ =>
+    fail(
+      label
+      ++ ": expected exactly 1 sample, got "
+      ++ string_of_int(List.length(samples)),
+    )
+  };
+};
+
+let step_into_frame_tests = [
+  test_case(
+    "Deferred call (incl. through a type-annotated HOF / cast) resolves fn_def_id to a Fun",
+    `Quick,
+    () => {
+      let term_kind = (info_map, id): string =>
+        switch (Statics.Map.lookup(id, info_map)) {
+        | None => "NOT_IN_MAP"
+        | Some(Info.InfoExp({user_term: {term, _}, _})) =>
+          switch (term) {
+          | Fun(_) => "Fun"
+          | TypFun(_) => "TypFun"
+          | Parens(_) => "Parens"
+          | Var(_) => "Var"
+          | Ap(_) => "Ap"
+          | DeferredAp(_) => "DeferredAp"
+          | _ => "OtherExp"
+          }
+        | Some(_) => "NonExpInfo"
+        };
+      let check_resolves = (label, code) => {
+        let (_term, elaborated, info_map, targets) = parse_with_probes(code);
+        let (_, state) =
+          Evaluator.evaluate(
+            ~eval_info=EvalInfo.of_targets(targets),
+            ~env=Builtins.env_init,
+            elaborated,
+          );
+        let samples =
+          EvaluatorState.get_probes(state)
+          |> Id.Map.bindings
+          |> List.concat_map(~f=snd);
+        let dump =
+          List.map(
+            ~f=
+              (s: Sample.t) =>
+                switch (frame_fn_def_id(s)) {
+                | None => "noFnDef"
+                | Some(id) => term_kind(info_map, id)
+                },
+            samples,
+          )
+          |> String.concat(~sep=",");
+        let resolves = (s: Sample.t) =>
+          switch (frame_fn_def_id(s)) {
+          | None => false
+          | Some(id) =>
+            switch (Statics.Map.lookup(id, info_map)) {
+            | Some(Info.InfoExp({user_term: {term: Fun(_), _}, _})) => true
+            | _ => false
+            }
+          };
+        let total = List.length(samples);
+        let ok = List.length(List.filter(~f=resolves, samples));
+        check(int, label ++ ": resolved [" ++ dump ++ "]", total, ok);
+      };
+      /* annotated let-bound fn (like crop-plotter's setCell) via deferred */
+      check_resolves(
+        "annotated-deferred",
+        {|let setCell: (Int, Int) -> Int = fun (g, x) -> g + x in
+let updateGrove = fun (m, f) -> ^^probe(f(m)) in
+updateGrove(10, setCell(_, 5))|},
+      );
+      /* cast from a RETURN-type annotation (a function factory) rather than a
+         parameter annotation: mk(1) is a deferred cast to Int -> Int, then
+         applied through a HOF. Exercises the same cast path from another site. */
+      check_resolves(
+        "returned-cast-deferred",
+        {|let add = fun (a, b) -> a + b in
+let mk: Int -> (Int -> Int) = fun a -> add(a, _) in
+let apply = fun (f, x) -> ^^probe(f(x)) in
+apply(mk(1), 5)|},
+      );
+      /* the user's shape: a deferred branch in a case, alongside a lambda
+         branch, both reaching the same updateGrove probe */
+      check_resolves(
+        "case-mixed-deferred",
+        {|type Action = +Lit + Def in
+let setCell: (Int, Int) -> Int = fun (g, x) -> g + x in
+let setAll: Int -> Int = fun g -> g * 2 in
+let updateGrove: (Int, Int -> Int) -> Int =
+  fun (m, f) -> ^^probe(f(m)) in
+let update: (Int, Action) -> Int =
+  fun (m, action) ->
+    case action
+    | Lit => updateGrove(m, fun g -> setAll(g))
+    | Def => updateGrove(m, setCell(_, 5))
+    end in
+(update(10, Lit), update(10, Def))|},
+      );
+    },
+  ),
+  test_case(
+    "HOF call with a function literal records a navigable fn_def_id",
+    `Quick,
+    () => {
+      let s =
+        single_sample(
+          "hof-literal",
+          {|let apply = fun (f, x) -> ^^probe(f(x))
+in apply(fun n -> n + 1, 5)|},
+        );
+      check(
+        bool,
+        "call frame carries Some fn_def_id (the passed lambda)",
+        true,
+        Option.is_some(frame_fn_def_id(s)),
+      );
+    },
+  ),
+  test_case(
+    "HOF call with a named function records a navigable fn_def_id",
+    `Quick,
+    () => {
+      let s =
+        single_sample(
+          "hof-named",
+          {|let inc = fun n -> n + 1 in
+let apply = fun (f, x) -> ^^probe(f(x))
+in apply(inc, 5)|},
+        );
+      check(
+        bool,
+        "call frame carries Some fn_def_id (inc)",
+        true,
+        Option.is_some(frame_fn_def_id(s)),
+      );
+    },
+  ),
+  test_case(
+    "Partial-application call resolves fn_def_id to the underlying function",
+    `Quick,
+    () => {
+      let s =
+        single_sample(
+          "partial-app",
+          {|let add = fun (a, b) -> a + b in
+let apply = fun (f, x) -> ^^probe(f(x))
+in apply(add(_, 10), 5)|},
+        );
+      check(
+        bool,
+        "deferred call frame carries Some fn_def_id (add)",
+        true,
+        Option.is_some(frame_fn_def_id(s)),
+      );
+    },
+  ),
+  test_case(
+    "Library call (map) DOES carry an fn_def_id (predicate must exclude by call site)",
+    `Quick,
+    () => {
+      /* map/fold_left/... are Hazel Funs in env_init, so their frame carries
+         a (non-navigable) fn_def_id pointing at library code. This is why the
+         step-into predicate can't rely on fn_def_id alone and must suppress
+         builtin call sites separately. */
+      let samples =
+        get_all_samples({|^^probe(map([1, 2, 3], fun n -> n + 1))|});
+      switch (samples) {
+      | [s, ..._] =>
+        check(
+          bool,
+          "library call frame carries an fn_def_id",
+          true,
+          Option.is_some(frame_fn_def_id(s)),
+        )
+      | [] => fail("Expected at least 1 sample")
+      };
+    },
+  ),
+];
+
+/* Delegation law: an administrative same-id re-evaluation (cast
+ * distribution rebuilding the probed Ap via rewrap) continues the open
+ * observation span rather than opening a second one, so one source-level
+ * call mints exactly one sample — with args and a navigable frame. */
+let span_suppression_tests = [
+  test_case(
+    "Cast-distributed call mints a single fully-resolved sample",
+    `Quick,
+    () => {
+      let s =
+        single_sample(
+          "returned-cast-deferred",
+          {|let add = fun (a, b) -> a + b in
+let mk: Int -> (Int -> Int) = fun a -> add(a, _) in
+let apply = fun (f, x) -> ^^probe(f(x)) in
+apply(mk(1), 5)|},
+        );
+      check(bool, "sample has args", true, Option.is_some(s.args));
+      check(
+        bool,
+        "sample frame resolves fn_def_id",
+        true,
+        Option.is_some(frame_fn_def_id(s)),
+      );
+    },
+  ),
+  test_case(
+    "Recursive same-id calls still mint one sample per depth",
+    `Quick,
+    () => {
+      let samples =
+        get_all_samples(
+          {|let go = fun n -> if n < 1 then 0 else ^^probe(go(n - 1)) in
+go(3)|},
+        );
+      check(int, "three recursive probe hits", 3, List.length(samples));
     },
   ),
 ];
@@ -318,5 +551,7 @@ let tests = (
     inside_function_tests,
     app_vs_body_tests,
     module_function_tests,
+    step_into_frame_tests,
+    span_suppression_tests,
   ]),
 );

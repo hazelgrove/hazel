@@ -1,5 +1,6 @@
 open Util;
 open Js_of_ocaml;
+open Poly;
 
 /* This provides various utility data structures and
  * functions for dealing with Mouse and Pointer Events */
@@ -36,10 +37,6 @@ module Event = {
     ctrl: held,
     alt: held,
   };
-
-  /* Note these methods are ineffective when used with PointerEvents */
-  let num_clicks = (evt): int => Js.Unsafe.coerce(evt)##.detail;
-  let is_double_click = (evt): bool => num_clicks(evt) == 2;
 
   let button = (evt): button =>
     switch (Js.Unsafe.coerce(evt)##.button) {

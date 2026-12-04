@@ -24,6 +24,8 @@ let drv_view = (~globals, status: DrvInfo.t) => {
           show_filters: false,
           show_ascriptions: false,
           show_unknown_as_hole: false,
+          use_literal_lexemes: false,
+          hole_tiles: false,
           project_tables: false,
         },
     );
@@ -37,7 +39,7 @@ let drv_view = (~globals, status: DrvInfo.t) => {
   | Some(err) =>
     switch (err) {
     | BadToken(token) =>
-      div_err([text(Printf.sprintf("\"%s\" isn't a valid token", token))])
+      div_err([text(sprintf("\"%s\" isn't a valid token", token))])
     | MultiHole => div_err([text("Expecting operator or delimiter")])
     | NoJoin(expect, _) =>
       div_err([

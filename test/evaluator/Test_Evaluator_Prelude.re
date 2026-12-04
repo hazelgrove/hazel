@@ -42,11 +42,6 @@ let evaluation_test =
     evaluate(unevaluated),
   );
 
-let evaluate_probes = unevaluated => {
-  let (_, state) = Evaluator.evaluate(~env=Builtins.env_init, unevaluated);
-  state |> EvaluatorState.get_probes;
-};
-
 let parse_exp = (s: string) => {
   switch (Haz3lcore.Parser.to_term(s, ~root=Exp)) {
   | Some(e) => e
@@ -202,7 +197,7 @@ let full_preservation_test = (uexp: TermBase.exp_t): unit => {
 
   let new_ty =
     switch (
-      Statics.Map.ty_of(evaluated.annotation.ids |> List.hd, new_statics)
+      Statics.Map.ty_of(evaluated.annotation.ids |> List.hd_exn, new_statics)
     ) {
     | Some(ty) => ty
     | None =>

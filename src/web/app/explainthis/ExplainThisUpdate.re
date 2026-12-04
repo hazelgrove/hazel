@@ -1,6 +1,7 @@
 open ExplainThisForm;
 open ExplainThisModel;
 open Util;
+open Poly;
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type update =
@@ -8,15 +9,6 @@ type update =
   | ToggleExplanationFeedback(group_id, form_id, feedback_option)
   | ToggleExampleFeedback(group_id, form_id, example_id, feedback_option)
   | UpdateGroupSelection(group_id, form_id);
-
-let can_undo = (action: update) => {
-  switch (action) {
-  | SpecificityOpen(_) => false
-  | ToggleExplanationFeedback(_) => false
-  | ToggleExampleFeedback(_) => false
-  | UpdateGroupSelection(_) => false
-  };
-};
 
 let set_update =
     (explainThisModel: ExplainThisModel.t, u: update)

@@ -22,6 +22,8 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
         show_ascriptions: true,
         show_filters: false,
         show_unknown_as_hole: true,
+        use_literal_lexemes: false,
+        hole_tiles: false,
         project_tables: false,
       },
     );
@@ -71,7 +73,7 @@ let ctx_view = (~globals, ctx: Language.Ctx.t): Node.t =>
   div(
     ~attrs=[clss(["context-inspector"])],
     List.map(
-      context_entry_view(~globals),
+      ~f=context_entry_view(~globals),
       ctx
       |> Language.Ctx.filter_shadowed
       |> Language.Ctx.filter_stepper_filter_variables
@@ -86,7 +88,7 @@ let ctx_sorts_view = (~globals, ci: Language.Statics.Info.t) =>
   |> Language.Ctx.filter_stepper_filter_variables
   |> (x => x.entries)
   |> List.rev
-  |> List.map(context_entry_view(~globals));
+  |> List.map(~f=context_entry_view(~globals));
 
 let view = (~globals: Globals.t, ci: option(Language.Statics.Info.t)): Node.t => {
   let clss =

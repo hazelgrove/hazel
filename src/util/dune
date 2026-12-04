@@ -1,6 +1,9 @@
 (library
  (name util)
+ (flags
+  (:standard -open Core))
  (libraries
+  core
   ptmap
   bonsai.web
   virtual_dom.input_widgets
@@ -23,10 +26,8 @@
 
 (env
  (dev
-  (flags :standard -warn-error -A)
   (js_of_ocaml
    (flags :standard --debuginfo --noinline --dynlink --linkall --sourcemap)))
  (release
-  (flags :standard -warn-error +A-58)
   (js_of_ocaml
    (flags :standard))))

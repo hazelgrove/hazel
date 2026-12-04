@@ -4,6 +4,7 @@ open ProjectorBase;
 open Language;
 open TableCore;
 open TableTransforms;
+open Poly;
 
 /* TableRenderer - A reusable module for rendering interactive tables with column operations */
 
@@ -39,7 +40,16 @@ type menu_data = list(Menu.item(unit => Ui_effect.t(unit)));
 let parse = (_sort: Sort.t, exp: Exp.t) => parse_table(exp);
 
 /* Initialize table model from parsed value */
-let init = (_: v) => {menu_state: None};
+let empty = {menu_state: None};
+let init = (_: v) => empty;
+
+/* Never auto-selected: any list of tuples parses as a table, and the
+   rendering is much larger than the text it would replace. */
+let auto_applies = (_: value): bool => false;
+
+/* Header + data rows; each table row is one line-height tall (proj-table.css
+ * zeroes cell padding and cells hold single-line abbreviated values). */
+let drawer_rows = ((_, rows): v): int => List.length(rows) + 1;
 
 /* Local builders that wrap Menu.item constructors with the column menu's
  * conventions: hover updates selection, tooltips on every leaf row. */
@@ -61,8 +71,8 @@ let build_column_menu =
     )
     : menu_data => {
   let column_type =
-    dyn_type |> Option.bind(_, ty => get_column_type_from_ty(ty, h));
-  let columns_opt = dyn_type |> Option.bind(_, get_columns);
+    dyn_type |> Option.bind(_, ~f=ty => get_column_type_from_ty(ty, h));
+  let columns_opt = dyn_type |> Option.bind(_, ~f=get_columns);
   let can_move_left = can_move_column(columns_opt, h, true);
   let can_move_right = can_move_column(columns_opt, h, false);
   let apply = ts =>
@@ -71,7 +81,7 @@ let build_column_menu =
     | None => local(CloseMenu)
     };
 
-  let column_cls = Option.bind(column_type, atom_cls_of_typ);
+  let column_cls = Option.bind(column_type, ~f=atom_cls_of_typ);
 
   let filter_children = {
     let numeric_comparators: list((string, string, Operators.op_bin_num)) = [
@@ -101,9 +111,9 @@ let build_column_menu =
       | None => []
       | Some(cls) =>
         numeric_comparators
-        |> List.filter_map(((text, tooltip, op_num)) =>
+        |> List.filter_map(~f=((text, tooltip, op_num)) =>
              Operators.numeric_bin_op(cls, op_num)
-             |> Option.map(op =>
+             |> Option.map(~f=op =>
                   leaf(~tooltip, text, () =>
                     apply([filter_by_column(op, h)])
                   )
@@ -145,7 +155,7 @@ let build_column_menu =
       switch (column_cls) {
       | Some(cls) =>
         Atom.conversions_from(cls)
-        |> List.map(((func, to_)) => {
+        |> List.map(~f=((func, to_)) => {
              let display = Atom.show_cls(to_);
              leaf(~tooltip="Convert column values to " ++ display, display, () =>
                apply([convert_column(h, func)])
@@ -154,7 +164,7 @@ let build_column_menu =
       | None => []
       };
     conversion_items
-    @ (List.length(conversion_items) > 0 ? [Menu.divider] : [])
+    @ (!List.is_empty(conversion_items) ? [Menu.divider] : [])
     @ [
       leaf(~tooltip="Replace all values with holes", "Clear", () =>
         apply([clear_column(h)])
@@ -296,8 +306,8 @@ let build_column_menu =
     };
 
   structural_items
-  @ (List.length(data_items) > 0 ? [Menu.divider] @ data_items : [])
-  @ (List.length(option_items) > 0 ? [Menu.divider] @ option_items : []);
+  @ (!List.is_empty(data_items) ? [Menu.divider] @ data_items : [])
+  @ (!List.is_empty(option_items) ? [Menu.divider] @ option_items : []);
 };
 
 /* Build the column menu tree for a specific column. */
@@ -311,7 +321,7 @@ let items_for_column =
       col: int,
     )
     : menu_data =>
-  switch (List.nth_opt(headers, col) |> Option.value(~default=None)) {
+  switch (List.nth(headers, col) |> Option.value(~default=None)) {
   | None => []
   | Some(name) =>
     let dyn_type =
@@ -355,82 +365,83 @@ let render =
 
   let header_cells =
     List.mapi(
-      (i, h) => {
-        let (label_node, has_name) =
-          switch (h) {
-          | Some(name) => (
-              Node.span(
-                ~attrs=[Attr.classes(["column-label"])],
-                [Node.text(name)],
-              ),
-              true,
-            )
-          | None => (WebUtil.empty_hole_svg(), false)
-          };
-        let menu_button = make_menu_button(i);
-        let content = [
-          label_node,
-          is_readonly || !has_name ? Node.none : menu_button,
-        ];
+      ~f=
+        (i, h) => {
+          let (label_node, has_name) =
+            switch (h) {
+            | Some(name) => (
+                Node.span(
+                  ~attrs=[Attr.classes(["column-label"])],
+                  [Node.text(name)],
+                ),
+                true,
+              )
+            | None => (WebUtil.empty_hole_svg(), false)
+            };
+          let menu_button = make_menu_button(i);
+          let content = [
+            label_node,
+            is_readonly || !has_name ? Node.none : menu_button,
+          ];
 
-        let full_content =
-          switch (h, model.menu_state) {
-          | (Some(_), Some((j, menu_t))) when i == j =>
-            let items =
-              items_for_column(info, exp, headers, local, parent, j);
-            let menu_nodes =
-              Menu.render(
-                ~inject_action=thunk => thunk(),
-                ~inject_menu=a => local(MenuAction(a)),
-                ~item_class="named-menu-item",
-                ~items,
-                menu_t,
-              );
-            let dir =
-              Menu.direction_from_id(
-                ~menu_height=200.0,
-                ~menu_width=180.0,
-                menu_button_id(i),
-              );
-            let dir_class =
-              switch (dir) {
-              | {vertical: `Down, horizontal: `Right} => "cm-down-right"
-              | {vertical: `Down, horizontal: `Left} => "cm-down-left"
-              | {vertical: `Up, horizontal: `Right} => "cm-up-right"
-              | {vertical: `Up, horizontal: `Left} => "cm-up-left"
-              };
-            content
-            @ [
-              Node.div(
-                ~attrs=[
-                  Attr.id("column-menu-" ++ string_of_int(i)),
-                  Attr.classes([
-                    "context-menu",
-                    "nut-menu",
-                    "column-menu",
-                    dir_class,
-                  ]),
-                ],
-                [
-                  WebUtil.div_c(
-                    "group",
-                    [WebUtil.div_c("contents", menu_nodes)],
-                  ),
-                ],
-              ),
-            ];
-          | _ => content
-          };
-        let is_menu_open =
-          switch (model.menu_state) {
-          | Some((j, _)) => i == j
-          | None => false
-          };
-        Node.th(
-          ~attrs=is_menu_open ? [Attr.classes(["menu-open"])] : [],
-          full_content,
-        );
-      },
+          let full_content =
+            switch (h, model.menu_state) {
+            | (Some(_), Some((j, menu_t))) when i == j =>
+              let items =
+                items_for_column(info, exp, headers, local, parent, j);
+              let menu_nodes =
+                Menu.render(
+                  ~inject_action=thunk => thunk(),
+                  ~inject_menu=a => local(MenuAction(a)),
+                  ~item_class="named-menu-item",
+                  ~items,
+                  menu_t,
+                );
+              let dir =
+                Menu.direction_from_id(
+                  ~menu_height=200.0,
+                  ~menu_width=180.0,
+                  menu_button_id(i),
+                );
+              let dir_class =
+                switch (dir) {
+                | {vertical: `Down, horizontal: `Right} => "cm-down-right"
+                | {vertical: `Down, horizontal: `Left} => "cm-down-left"
+                | {vertical: `Up, horizontal: `Right} => "cm-up-right"
+                | {vertical: `Up, horizontal: `Left} => "cm-up-left"
+                };
+              content
+              @ [
+                Node.div(
+                  ~attrs=[
+                    Attr.id("column-menu-" ++ string_of_int(i)),
+                    Attr.classes([
+                      "context-menu",
+                      "nut-menu",
+                      "column-menu",
+                      dir_class,
+                    ]),
+                  ],
+                  [
+                    WebUtil.div_c(
+                      "group",
+                      [WebUtil.div_c("contents", menu_nodes)],
+                    ),
+                  ],
+                ),
+              ];
+            | _ => content
+            };
+          let is_menu_open =
+            switch (model.menu_state) {
+            | Some((j, _)) => i == j
+            | None => false
+            };
+          Node.th(
+            ~attrs=is_menu_open ? [Attr.classes(["menu-open"])] : [],
+            full_content,
+          );
+        },
       headers,
     );
 
@@ -471,8 +482,8 @@ let render =
       );
     };
   ColumnMenuListener.sync(
-    ~menu_open=model.menu_state != None,
-    ~on_close=local(CloseMenu),
+    ~menu_open=Option.is_some(model.menu_state),
+    ~on_close=() => local(CloseMenu),
     ~handle_key,
     (),
   );
@@ -480,17 +491,18 @@ let render =
     ~header_cells,
     ~rows=
       List.map(
-        row => {
-          let cells = row_cells(info.utility, view_seg, row);
-          is_readonly ? cells : cells @ [Node.td([])];
-        },
+        ~f=
+          row => {
+            let cells = row_cells(info.utility, view_seg, row);
+            is_readonly ? cells : cells @ [Node.td([])];
+          },
         rows,
       ),
   );
 };
 
 let menu_col = (st: menu_state): option(int) =>
-  Option.map(((c, _)) => c, st);
+  Option.map(~f=((c, _)) => c, st);
 
 let update: (model, action) => model =
   (model, action) => {
@@ -513,35 +525,8 @@ let update: (model, action) => model =
     };
   };
 
-let icon_size = 20.;
-
-let simple_icon = (~transform="", ~view: string, ds: list(string)) =>
-  /* takes a list of paths as strings, a viewport as a string,
-     and an optional (string) transform to apply to each */
-  Node.create_svg(
-    "svg",
-    ~attrs=
-      Attr.[
-        create("viewBox", view),
-        create("width", Printf.sprintf("%fpx", icon_size)),
-        create("height", Printf.sprintf("%fpx", icon_size)),
-        create("preserveAspectRatio", "none"),
-      ],
-    List.map(
-      d =>
-        Node.create_svg(
-          "path",
-          ~attrs=
-            [Attr.create("d", d)]
-            @ (transform == "" ? [] : [Attr.create("transform", transform)]),
-          [],
-        ),
-      ds,
-    ),
-  );
-
 let table_icon =
-  simple_icon(
+  SvgUtil.simple_icon(
     ~view="0 0 8 8",
     [
       "m 1.32307 3.96929 a 0.2645835 0.2645835 0 0 0 -0.26563 0.26367 0.2645835 0.2645835 0 0 0 0.26563 0.26562 h 5.82031 a 0.2645835 0.2645835 0 0 0 0.26562 -0.26562 0.2645835 0.2645835 0 0 0 -0.26562 -0.26367 z",

@@ -15,7 +15,7 @@ type frame = {
   fn_def_id: option(Id.t),
 };
 
-let equal_frame = (a: frame, b: frame): bool => a.id == b.id;
+let equal_frame = (a: frame, b: frame): bool => Id.equal(a.id, b.id);
 
 /* Call context represented as a list of stack frames.
  * The head is the most recent (innermost) call. */
@@ -26,7 +26,8 @@ let equal = (a: t, b: t): bool => List.equal(equal_frame, a, b);
 
 /* Project a call stack to ids. Prefer `equal` for equality checks; this is
  * for suffix/prefix comparisons that need a bare id list. */
-let ids_of_stack = (cs: t): list(Id.t) => List.map((f: frame) => f.id, cs);
+let ids_of_stack = (cs: t): list(Id.t) =>
+  List.map(~f=(f: frame) => f.id, cs);
 
 /* Prepend an application as a nameless frame — used for perspective
  * extension / pinning when looking at a call without having entered it. */
@@ -40,59 +41,12 @@ let extend = (app_id: Id.t, stack: t): t => [
 ];
 
 /* Conceptually belongs to Sample.re, but lives here because Sample
- * depends on CallStack and this type is needed for app_args below. */
+ * depends on CallStack and observation events need it here. */
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type elided_value =
   | Opaque
   | Val(DHExp.t);
 
-/* Argument values for function applications, keyed by app_id.
- * Each entry is a list of (call_stack_before_entering, elided_arg_value).
- * The call_stack is the stack BEFORE entering the function, so we can match
- * samples taken inside the function with their calling arguments. */
-[@deriving (show({with_path: false}), sexp, yojson)]
-type app_args = Id.Map.t(list((t, elided_value)));
+let add_entry = (stack: t, frame: frame): t => [frame, ...stack];
 
-/* Full call-stack state threaded through evaluation: the stack itself plus
- * recorded argument values for applications. */
-type state = {
-  stack: t,
-  app_args,
-};
-
-/* Add an argument value for an application */
-let add_app_arg = (state: state, app_id: Id.t, arg: elided_value): state => {
-  let existing =
-    Id.Map.find_opt(app_id, state.app_args) |> Option.value(~default=[]);
-  {
-    ...state,
-    app_args:
-      Id.Map.add(app_id, [(state.stack, arg), ...existing], state.app_args),
-  };
-};
-
-/* Look up argument value for an application at a specific call_stack.
- * Used when creating samples for probes on Ap expressions. */
-let lookup_app_arg =
-    (state: state, app_id: Id.t, call_stack: t): option(elided_value) =>
-  switch (Id.Map.find_opt(app_id, state.app_args)) {
-  | None => None
-  | Some(entries) =>
-    List.find_map(
-      ((stored_stack, arg)) =>
-        equal(stored_stack, call_stack) ? Some(arg) : None,
-      entries,
-    )
-  };
-
-let add_entry = (state: state, frame: frame): state => {
-  {
-    ...state,
-    stack: [frame, ...state.stack],
-  };
-};
-
-let empty = {
-  stack: [],
-  app_args: Id.Map.empty,
-};
+let empty: t = [];

@@ -20,13 +20,14 @@ let combine = (x: t('a), y: t('b)): t(('a, 'b)) =>
 
 let combine_list = (xs: list(t('a))): t(list('a)) =>
   List.fold_left(
-    (acc, x) =>
-      switch (acc, x) {
-      | (OldValue(acc), OldValue(x)) => OldValue([x, ...acc])
-      | (OldValue(acc) | NewValue(acc), OldValue(x) | NewValue(x)) =>
-        NewValue([x, ...acc])
-      },
-    OldValue([]),
+    ~f=
+      (acc, x) =>
+        switch (acc, x) {
+        | (OldValue(acc), OldValue(x)) => OldValue([x, ...acc])
+        | (OldValue(acc) | NewValue(acc), OldValue(x) | NewValue(x)) =>
+          NewValue([x, ...acc])
+        },
+    ~init=OldValue([]),
     xs |> List.rev,
   );
 
@@ -60,12 +61,6 @@ let is_new = (x: t('a)): bool =>
   | NewValue(_) => true
   };
 
-let old_if_same = (~eq: ('a, 'a) => bool=(==), x: 'a, y: t('a)): t('a) =>
-  switch (y) {
-  | NewValue(y) when eq(x, y) => OldValue(x)
-  | _ => NewValue(x)
-  };
-
 // ================================================================================
 // saved('a) is used to store a value that has been calculated in the model
 [@deriving (show({with_path: false}), sexp, yojson)]
@@ -90,7 +85,7 @@ exception PendingValue;
 let get_saved_exc = (~print=?, x: saved('a)): 'a =>
   switch (x) {
   | Pending =>
-    let _ = Option.map(print_endline, print);
+    let _ = Option.map(~f=print_endline, print);
     raise(PendingValue);
   | Calculated(x) => x
   };
@@ -134,19 +129,12 @@ let update' = (x: t('a), f: 'a => 'b, y: t('b)): t('b) =>
 
 /* Using set, we can compare some value to the previously saved value, and create
    a new t('a) that indicates whether the value has changed. */
-let set = (~eq: ('a, 'a) => bool=(==), x: 'a, y: saved('a)) =>
+let set = (~eq: ('a, 'a) => bool=Poly.equal, x: 'a, y: saved('a)) =>
   switch (y) {
   | Pending => NewValue(x)
   | Calculated(x') when eq(x, x') => OldValue(x)
   | Calculated(_) => NewValue(x)
   };
-
-let const = (y: unit => 'a, x: saved('a)) => {
-  switch (x) {
-  | Pending => NewValue(y())
-  | Calculated(x) => OldValue(x)
-  };
-};
 
 /* Save takes a value of t('a) that has been recalculated and stores it in a
    saved so it can be put back in the model */
@@ -156,13 +144,11 @@ let save = (x: t('a)): saved('a) =>
   | NewValue(x) => Calculated(x)
   };
 
-let saved_to_option = get_saved_opt;
-
 // ================================================================================
 // Helper functions:
 
 let old_if_same' =
-    (~eq: ('a, 'a) => bool=(==), x: saved('a), y: t('a)): t('a) =>
+    (~eq: ('a, 'a) => bool=Poly.equal, x: saved('a), y: t('a)): t('a) =>
   switch (y, x) {
   | (NewValue(y), Calculated(x)) when eq(y, x) => OldValue(y)
   | (NewValue(y), _) => NewValue(y)

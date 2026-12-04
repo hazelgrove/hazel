@@ -17,8 +17,8 @@ let builtin_typ: BuiltinsUtil.builtin => Typ.t =
 let typ_to_string: Typ.t => string =
   (typ: Typ.t) => {
     let segment: Segment.t =
-      ExpToSegment.typ_to_segment(~settings=builtin_printer_settings, typ);
-    Printer.of_segment(~holes="?", ~indent="", segment);
+      TypToSegment.typ_to_segment(~settings=builtin_printer_settings, typ);
+    Printer.of_segment(~holes="?", segment);
   };
 
 let builtin_signature_line: BuiltinsUtil.builtin => string =
@@ -41,8 +41,8 @@ let builtin_value_signatures: unit => string =
     let builtins_list: list(BuiltinsUtil.builtin) = Builtins.builtins;
     let lines: list(string) =
       List.map(
-        builtin_signature_line,
-        List.sort(compare_builtin, builtins_list),
+        ~f=builtin_signature_line,
+        List.sort(~compare=compare_builtin, builtins_list),
       );
-    String.concat("\n", lines);
+    String.concat(~sep="\n", lines);
   };

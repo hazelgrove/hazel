@@ -21,11 +21,15 @@ type latest = {
   request: Request.t,
   callbacks,
   ack_retries: int,
-  /* Correlates this request with its WorkerMetrics record (None when
-   * metrics are off) so the response-side benchmark lands on the row
-   * the request-side benchmark created. */
-  metrics_id: option(int),
 };
+
+/* The live worker's latest coverage, and the last from each worker
+ * restart_worker terminated. See CoverageHook. */
+let live_coverage: ref(option(string)) = ref(None);
+let retired_coverage: ref(list(string)) = ref([]);
+
+let worker_coverage = (): list(string) =>
+  Option.to_list(live_coverage^) @ retired_coverage^;
 
 let next_request_id = ref(0);
 let latest_request: ref(option(latest)) = ref(None);
@@ -45,6 +49,62 @@ let clear_timeouts = () => {
   clear_timer(eval_timeout_id);
 };
 
+/* A deadline measured on a main-thread timer is only fair if the page could
+   hear the worker meanwhile. When the main thread is blocked -- statics on a
+   large slide held Firefox's for 22-26 s at a stretch -- the timer fires late,
+   and the worker's reply, sent long before, can be queued BEHIND it: the
+   timeout ran first, killed a healthy worker that had answered in 30 ms,
+   respawned it, and the respawn's own blocked stretch did it again, so the
+   slide never drew ("Evaluation timed out").
+
+   So a timer that fires more than [late_slack_ms] late does not decide. It
+   waits [grace_ms] more, long enough for anything already queued to be
+   handled first, and asks again. A grace timer that is itself late may wait
+   again, but at most [max_postponements] times per deadline: a hidden tab's
+   timers are throttled to about once a second, so every grace timer there
+   fires late, and without a cap a runaway loop in a background tab would
+   never be stopped (until the worker's own ~200 s step limit) and a dead
+   worker never reported. The cap bounds that to a few seconds past the
+   deadline (about 3 s with timers throttled to 1 s), while a busy but
+   visible page still hears any queued reply first. */
+let late_slack_ms = 250.;
+let grace_ms = 500;
+let max_postponements = 2;
+
+type deadline_check =
+  | Expire
+  | Postpone;
+
+/* What a deadline timer does when it fires [late_ms] after it was due,
+   having already been postponed [postponed] times. */
+let check_deadline = (~late_ms: float, ~postponed: int): deadline_check =>
+  Float.(late_ms > late_slack_ms) && postponed < max_postponements
+    ? Postpone : Expire;
+
+let set_deadline = (timer_ref, ~delay_ms: int, on_expire: unit => unit) => {
+  let rec arm = (~delay_ms, ~postponed) => {
+    let due = Util.JsUtil.precise_timestamp() +. float_of_int(delay_ms);
+    timer_ref :=
+      Some(
+        Dom_html.window##setTimeout(
+          Js.wrap_callback(() =>
+            switch (
+              check_deadline(
+                ~late_ms=Util.JsUtil.precise_timestamp() -. due,
+                ~postponed,
+              )
+            ) {
+            | Postpone => arm(~delay_ms=grace_ms, ~postponed=postponed + 1)
+            | Expire => on_expire()
+            }
+          ),
+          float_of_int(delay_ms),
+        ),
+      );
+  };
+  arm(~delay_ms, ~postponed=0);
+};
+
 /* Run f on the current request iff request_id still matches it; messages
  * and timers for superseded requests are dropped. */
 let with_latest = (request_id, f) =>
@@ -58,15 +118,20 @@ let with_latest = (request_id, f) =>
 
 /* Both directions cross postMessage in the Active encoding, not as live
  * values, to dodge the structured-clone overflow on deep results (#2368;
- * see WorkerServer.Active). Callers still deal in Request.t/Response.t. */
-let post_evaluate = (worker, request: Request.t) =>
-  worker##postMessage(
-    Active.encode_request(ClientMessage.Evaluate(request)),
-  );
+ * see WorkerServer.Active). Callers still deal in Request.t/Response.t.
+ *
+ * Encodes once: the Evaluation panel needs the posted byte length, and records
+ * the send here so its latency clock starts as close to the post as it can. */
+let post_evaluate = (worker, request: Request.t) => {
+  let encoded = Active.encode_request(ClientMessage.Evaluate(request));
+  EvalMetrics.record_sent(~request, ~encoded);
+  worker##postMessage(encoded);
+};
 
 let fail_latest = latest => {
   clear_timeouts();
   latest_request := None;
+  EvalMetrics.record_timeout(~id=latest.request.request_id);
   latest.callbacks.on_timeout(latest.request.batch);
 };
 
@@ -83,6 +148,8 @@ let cancel = (): unit => {
 let setup_worker_message_handler = worker => {
   worker##.onmessage :=
     Dom.handler(evt => {
+      /* Stop the latency clock first thing, before any decode/benchmark. */
+      let now = Util.JsUtil.precise_timestamp();
       switch (Active.decode_response(evt##.data)) {
       | ServerMessage.Ack({request_id}) =>
         /* Liveness only — reuse tinting arrives next via ReusePlan. */
@@ -93,21 +160,20 @@ let setup_worker_message_handler = worker => {
         with_latest(request_id, latest =>
           latest.callbacks.on_stream(key, update)
         )
-      | ServerMessage.Result({request_id, response}) as msg =>
+      | ServerMessage.Result(result) as msg =>
         with_latest(
-          request_id,
+          result.request_id,
           latest => {
             clear_timeouts();
             latest_request := None;
             /* Hand the result off first; benchmarking the other encodings
              * can take tens of ms and must not delay evaluation latency. */
-            latest.callbacks.on_result(response);
-            switch (latest.metrics_id) {
-            | Some(id) => WorkerMetrics.record_response(id, msg)
-            | None => ()
-            };
+            latest.callbacks.on_result(result.response);
+            WorkerMetrics.record_response(result.request_id, msg);
+            EvalMetrics.record_done(~now, ~encoded=evt##.data, result);
           },
         )
+      | ServerMessage.Coverage(coverage) => live_coverage := Some(coverage)
       };
       Js._true;
     });
@@ -120,11 +186,32 @@ let init_worker: unit => Js.t(Worker.worker(Active.request, Active.response)) =
     worker;
   };
 
-let worker_ref = ref(init_worker());
+/* Main starts the worker at page load (see there); get_worker also creates
+   it on first use if nothing has yet. Not at module init: the test binary
+   links this module (via ScratchMode) under node, where Worker doesn't
+   exist. */
+let worker_ref:
+  ref(option(Js.t(Worker.worker(Active.request, Active.response)))) =
+  ref(None);
+
+let get_worker = () =>
+  switch (worker_ref.contents) {
+  | Some(w) => w
+  | None =>
+    let w = init_worker();
+    worker_ref.contents = Some(w);
+    w;
+  };
 
 let restart_worker = (): unit => {
-  worker_ref.contents##terminate;
-  worker_ref.contents = init_worker();
+  EvalMetrics.incr_restarts();
+  switch (worker_ref.contents) {
+  | Some(w) => w##terminate
+  | None => ()
+  };
+  retired_coverage := worker_coverage();
+  live_coverage := None;
+  worker_ref.contents = Some(init_worker());
 };
 
 /* Wall-clock cap for the whole request (including ACK wait). On expiry the
@@ -132,49 +219,37 @@ let restart_worker = (): unit => {
  * UI has already shown Timeout. */
 let start_eval_timeout = latest => {
   clear_timer(eval_timeout_id);
-  eval_timeout_id :=
-    Some(
-      Dom_html.window##setTimeout(
-        Js.wrap_callback(() =>
-          with_latest(
-            latest.request.request_id,
-            latest => {
-              restart_worker();
-              fail_latest(latest);
-            },
-          )
-        ),
-        float_of_int(eval_timeout_ms),
-      ),
-    );
+  set_deadline(eval_timeout_id, ~delay_ms=eval_timeout_ms, () =>
+    with_latest(
+      latest.request.request_id,
+      latest => {
+        restart_worker();
+        fail_latest(latest);
+      },
+    )
+  );
 };
 
 let rec start_ack_timeout = (~cold_start, latest) => {
   clear_timer(ack_timeout_id);
   let duration = cold_start ? ack_cold_start_timeout_ms : ack_timeout_ms;
-  ack_timeout_id :=
-    Some(
-      Dom_html.window##setTimeout(
-        Js.wrap_callback(() =>
-          with_latest(latest.request.request_id, latest =>
-            if (latest.ack_retries >= max_ack_retries) {
-              restart_worker();
-              fail_latest(latest);
-            } else {
-              let latest = {
-                ...latest,
-                ack_retries: latest.ack_retries + 1,
-              };
-              latest_request := Some(latest);
-              restart_worker();
-              post_evaluate(worker_ref.contents, latest.request);
-              start_ack_timeout(~cold_start=true, latest);
-            }
-          )
-        ),
-        float_of_int(duration),
-      ),
-    );
+  set_deadline(ack_timeout_id, ~delay_ms=duration, () =>
+    with_latest(latest.request.request_id, latest =>
+      if (latest.ack_retries >= max_ack_retries) {
+        restart_worker();
+        fail_latest(latest);
+      } else {
+        let latest = {
+          ...latest,
+          ack_retries: latest.ack_retries + 1,
+        };
+        latest_request := Some(latest);
+        restart_worker();
+        post_evaluate(get_worker(), latest.request);
+        start_ack_timeout(~cold_start=true, latest);
+      }
+    )
+  );
 };
 
 let request =
@@ -191,27 +266,19 @@ let request =
   | _ =>
     clear_timeouts();
     next_request_id := next_request_id^ + 1;
-    /* When metrics are on, tag this request so the response can be
-     * correlated, and benchmark the request-side encodings before posting. */
-    let metrics_id =
-      if (WorkerMetrics.enabled^) {
-        let id = WorkerMetrics.next_id();
-        WorkerMetrics.record_request(
-          id,
-          ClientMessage.Evaluate({
-            request_id: next_request_id^,
-            batch,
-          }),
-        );
-        Some(id);
-      } else {
-        None;
-      };
+    let request: Request.t = {
+      request_id: next_request_id^,
+      batch,
+    };
+    /* The request id doubles as the metrics row id, so the two panels correlate.
+     * Benchmarking the request-side encodings happens before the post, keeping
+     * that (heavy) work outside the latency clock. */
+    WorkerMetrics.record_request(
+      request.request_id,
+      ClientMessage.Evaluate(request),
+    );
     let latest = {
-      request: {
-        request_id: next_request_id^,
-        batch,
-      },
+      request,
       callbacks: {
         on_result,
         on_timeout,
@@ -219,10 +286,9 @@ let request =
         on_stream,
       },
       ack_retries: 0,
-      metrics_id,
     };
     latest_request := Some(latest);
-    post_evaluate(worker_ref.contents, latest.request);
+    post_evaluate(get_worker(), latest.request);
     start_eval_timeout(latest);
     start_ack_timeout(~cold_start=false, latest);
   };

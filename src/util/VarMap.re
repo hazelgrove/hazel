@@ -6,37 +6,23 @@ type t_('a) = list((string, 'a));
 
 let empty = [];
 
-let is_empty =
-  fun
-  | [] => true
-  | [_, ..._] => false;
-
 let extend = (ctx, xa) => {
   [xa, ...ctx];
 };
 
-// The new things should go to the right when concatenating
-let concat = (ctx, new_ctx) => new_ctx @ ctx;
+let lookup = (ctx, x) => List.Assoc.find(~equal=String.equal, ctx, x);
 
-let lookup = (ctx, x) => List.assoc_opt(x, ctx);
+let contains = (ctx, x) => List.Assoc.mem(~equal=String.equal, ctx, x);
 
-let contains = (ctx, x) => List.mem_assoc(x, ctx);
-
-let map = (f, xs) => List.map(((x, _) as xa) => (x, f(xa)), xs);
-
-let filter = List.filter;
-
-let length = List.length;
+let filter = (f, xs) => List.filter(~f, xs);
 
 let to_list = ctx => ctx;
-
-let find_map = List.find_map;
 
 let rec update = (ctx: t_('a), name: string, f: 'a => 'a): t_('a) =>
   switch (ctx) {
   | [] => []
   | [(k, v), ...ctx] =>
-    if (name == k) {
+    if (String.equal(name, k)) {
       [(k, f(v)), ...ctx];
     } else {
       [(k, v), ...update(ctx, name, f)];

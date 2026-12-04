@@ -1,4 +1,5 @@
 open Util;
+open Poly;
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type mode =
@@ -118,31 +119,31 @@ type bad_literal =
 
 let replace_literal =
     (lit: Atom.t, ana: option(Atom.cls), use_mode: option(mode))
-    : Either.t(Atom.t, bad_literal) => {
+    : result(Atom.t, bad_literal) => {
   switch (lit, ana, use_mode) {
-  | (_, None, None) => L(lit)
-  | (Int(n), Some(Int), _) => L(Int(n))
-  | (Int(n), Some(Nat), _) => L(Nat(n))
-  | (Int(n), Some(Float), _) => L(Float(Bigint.to_float(n)))
+  | (_, None, None) => Ok(lit)
+  | (Int(n), Some(Int), _) => Ok(Int(n))
+  | (Int(n), Some(Nat), _) => Ok(Nat(n))
+  | (Int(n), Some(Float), _) => Ok(Float(Bigint.to_float(n)))
   | (Int(n), Some(SInt), _) =>
     switch (Bigint.to_int(n)) {
-    | Some(i) => L(SInt(i))
-    | None => R(BadInt(Bigint.to_string(n)))
+    | Some(i) => Ok(SInt(i))
+    | None => Error(BadInt(Bigint.to_string(n)))
     }
-  | (Int(n), _, Some(Int)) => L(Int(n))
-  | (Int(n), _, Some(Nat)) => L(Nat(n))
-  | (Int(n), _, Some(Float)) => L(Float(Bigint.to_float(n)))
+  | (Int(n), _, Some(Int)) => Ok(Int(n))
+  | (Int(n), _, Some(Nat)) => Ok(Nat(n))
+  | (Int(n), _, Some(Float)) => Ok(Float(Bigint.to_float(n)))
   | (Int(n), _, Some(SInt)) =>
     switch (Bigint.to_int(n)) {
-    | Some(i) => L(SInt(i))
-    | None => R(BadInt(Bigint.to_string(n)))
+    | Some(i) => Ok(SInt(i))
+    | None => Error(BadInt(Bigint.to_string(n)))
     }
-  | (Int(n), Some(Bool | String), None) => L(Int(n))
-  | (SInt(n), _, _) => L(SInt(n))
-  | (Float(n), _, _) => L(Float(n))
-  | (Bool(b), _, _) => L(Bool(b))
-  | (String(s), _, _) => L(String(s))
-  | (Nat(n), _, _) => L(Nat(n))
+  | (Int(n), Some(Bool | String), None) => Ok(Int(n))
+  | (SInt(n), _, _) => Ok(SInt(n))
+  | (Float(n), _, _) => Ok(Float(n))
+  | (Bool(b), _, _) => Ok(Bool(b))
+  | (String(s), _, _) => Ok(String(s))
+  | (Nat(n), _, _) => Ok(Nat(n))
   };
 };
 
@@ -156,6 +157,35 @@ let replace_un_op = (op: op_un, use_mode: option(mode)): op_un => {
   | (Bool(op), _) => Bool(op)
   };
 };
+
+/* Re-kind a numeric unary op the way replace_literal re-kinds literals:
+   the analyzed class wins (so `let x: Float = -5` is float negation and
+   the literal beneath retypes); with no atom analysis, an operand of
+   definite class decides (bare `-1.5`, `-x`; the Int arm matters under
+   a `use` mode, where `use Float in -(3 : Int)` is Int negation rather
+   than a float op stuck on an Int operand). Nat operands do NOT
+   re-kind — negation keeps the ambient op so today's nat-mode behavior
+   is unchanged; an explicit Nat analysis does re-kind, surfacing the
+   "cannot negate a natural number" operator error. */
+let replace_un_op_cls =
+    (op: op_un, ana: option(Atom.cls), operand: option(Atom.cls)): op_un =>
+  switch (op) {
+  | Bool(_) => op
+  | Int(o)
+  | Nat(o)
+  | Float(o)
+  | SInt(o) =>
+    switch (ana, operand) {
+    | (Some(Int), _) => Int(o)
+    | (Some(Nat), _) => Nat(o)
+    | (Some(Float), _) => Float(o)
+    | (Some(SInt), _) => SInt(o)
+    | (_, Some(Float)) => Float(o)
+    | (_, Some(SInt)) => SInt(o)
+    | (_, Some(Int)) => Int(o)
+    | _ => op
+    }
+  };
 
 let replace_bin_op = (op: op_bin, use_mode: option(mode)): op_bin => {
   switch (op, use_mode) {
@@ -186,7 +216,7 @@ let show_op_un_num: op_un_num => string =
 let show_unop: op_un => string =
   fun
   | Bool(op) => show_op_un_bool(op)
-  | Float(op)
+  | Float(Minus) => "Float Negation"
   | Nat(op)
   | SInt(op)
   | Int(op) => show_op_un_num(op);
@@ -241,67 +271,7 @@ let show_binop: op_bin => string =
   | String(op) => show_op_bin_string(op)
   | Poly(op) => show_op_bin_poly(op);
 
-let bool_op_to_string = (op: op_bin_bool): string => {
-  switch (op) {
-  | And => "&&"
-  | Or => "||"
-  };
-};
-
-let int_op_to_string = (op: op_bin_num): string => {
-  switch (op) {
-  | Plus => "+"
-  | Minus => "-"
-  | Times => "*"
-  | Power => "**"
-  | Divide => "/"
-  | LessThan => "<"
-  | LessThanOrEqual => "<="
-  | GreaterThan => ">"
-  | GreaterThanOrEqual => ">="
-  };
-};
-
-let float_op_to_string = (op: op_bin_float): string => {
-  switch (op) {
-  | Plus => "+."
-  | Minus => "-."
-  | Times => "*."
-  | Power => "**."
-  | Divide => "/."
-  | LessThan => "<."
-  | LessThanOrEqual => "<=."
-  | GreaterThan => ">."
-  | GreaterThanOrEqual => ">=."
-  | Equals => "==."
-  | NotEquals => "!=."
-  };
-};
-
-let string_op_to_string = (op: op_bin_string): string => {
-  switch (op) {
-  | Concat => "++"
-  };
-};
-
-let poly_op_to_string = (op: op_bin_poly): string => {
-  switch (op) {
-  | Equals => "=="
-  | NotEquals => "!="
-  };
-};
-
-let bin_op_to_string = (op: op_bin): string => {
-  switch (op) {
-  | SInt(op)
-  | Int(op)
-  | Nat(op) => int_op_to_string(op)
-  | Float(op) => float_op_to_string(op)
-  | Bool(op) => bool_op_to_string(op)
-  | String(op) => string_op_to_string(op)
-  | Poly(op) => poly_op_to_string(op)
-  };
-};
+/* Surface token spellings: see FormId.bin_op_to_string. */
 
 /* ========== SEMANTICS ========== */
 
@@ -309,12 +279,12 @@ type un_semantics =
   | Defined(
       Atom.kind('a),
       Atom.kind('b),
-      'a => Either.t('b, InvalidOperationError.t),
+      'a => result('b, InvalidOperationError.t),
     )
     : un_semantics
   | Undefined(string);
 
-let just = (f, x) => Either.L(f(x));
+let just = (f, x) => Ok(f(x));
 
 let semantics_of_un_op = (op: op_un): un_semantics =>
   switch (op) {
@@ -330,36 +300,36 @@ type bin_semantics =
       Atom.kind('a),
       Atom.kind('b),
       Atom.kind('c),
-      ('a, 'b) => Either.t('c, InvalidOperationError.t),
+      ('a, 'b) => result('c, InvalidOperationError.t),
     )
     : bin_semantics
   | DefinedPoly(op_bin_poly)
   | Undefined(string);
 
-let just = (f, x, y) => Either.L(f(x, y));
+let just = (f, x, y) => Ok(f(x, y));
 let int_power = (x, y) =>
   if (y < Bigint.zero) {
-    Either.R(InvalidOperationError.NegativeExponent);
+    Error(InvalidOperationError.NegativeExponent);
   } else {
-    Either.L(Bigint.pow(x, y));
+    Ok(Bigint.pow(x, y));
   };
 let sint_power = (x, y) =>
   if (y < 0) {
-    Either.R(InvalidOperationError.NegativeExponent);
+    Error(InvalidOperationError.NegativeExponent);
   } else {
-    Either.L(IntUtil.ipow(x, y));
+    Ok(IntUtil.ipow(x, y));
   };
 let int_divide = (x, y) =>
   if (Bigint.equal(y, Bigint.zero)) {
-    Either.R(InvalidOperationError.DivideByZero);
+    Error(InvalidOperationError.DivideByZero);
   } else {
-    Either.L(Bigint.(/)(x, y));
+    Ok(Bigint.(/)(x, y));
   };
 let sint_divide = (x, y) =>
   if (y == 0) {
-    Either.R(InvalidOperationError.DivideByZero);
+    Error(InvalidOperationError.DivideByZero);
   } else {
-    Either.L(x / y);
+    Ok(x / y);
   };
 
 let semantics_of_bin_op = (op: op_bin): bin_semantics =>
@@ -470,7 +440,7 @@ let op_name = (op: op_bin): string =>
 let builtins = {
   Atom.(
     all_of_op_bin
-    |> List.filter_map(op =>
+    |> List.filter_map(~f=op =>
          switch (semantics_of_bin_op(op)) {
          | Undefined(_) => None
          | DefinedPoly(_) => None

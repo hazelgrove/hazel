@@ -11,14 +11,13 @@ let default_settings = {
   ...Language.CoreSettings.off,
   statics: true,
   assist: true,
-  deep_reassociate: true,
 };
 
 /* Simulate the web editor's full update+calculate cycle by driving the
    Editor.Update pipeline rather than Perform.go alone. This gives us the
    same TyDi buffer clearing, update, and calculate sequence the web runs
    on each character, which is what exercises CachedSyntax.mk and
-   Dump.to_segment (the paths most likely to hit Tile.reassemble). */
+   materialization (the paths most likely to hit Tile.reassemble). */
 let init_model = (~root, z: Zipper.t): Editor.Model.t =>
   Editor.Model.mk(z, ~root);
 
@@ -56,7 +55,7 @@ let update_once =
     );
   Editor.Update.calculate(
     ~settings,
-    ~autoprobe_mode=false,
+    ~autoprobe_mode=AutoProbe.Off,
     ~is_edited=true,
     new_statics,
     Language.Dynamics.Map.empty,
@@ -70,8 +69,8 @@ let perform_chars_editor =
   let model = init_model(~root, z);
   Token.to_list(chars)
   |> List.fold_left(
-       (m, c) => update_once(~settings, Action.Insert(c), m),
-       model,
+       ~f=(m, c) => update_once(~settings, Action.Insert(c), m),
+       ~init=model,
      );
 };
 
@@ -186,12 +185,13 @@ let test_drv_case_mid_rule_body = () => {
   /* Move left from end: skip `end`, space -> 4 tokens via byToken */
   let z =
     List.fold_left(
-      (z, _) =>
-        switch (Haz3lcore.Move.local(ByToken, Left, z)) {
-        | Some(z) => z
-        | None => z
-        },
-      z,
+      ~f=
+        (z, _) =>
+          switch (Haz3lcore.Move.local(ByToken, Left, z)) {
+          | Some(z) => z
+          | None => z
+          },
+      ~init=z,
       [(), ()],
     );
   let _z = perform_chars_editor(~root=Drv(Exp), " | B => 2", z);
@@ -253,6 +253,8 @@ let prettyprint_settings: ExpToSegment.Settings.t = {
   show_ascriptions: true,
   show_filters: true,
   show_unknown_as_hole: true,
+  use_literal_lexemes: true,
+  hole_tiles: false,
   project_tables: false,
 };
 
@@ -334,10 +336,10 @@ let test_drv_case_insert_bar_after_complete_case = () => {
   /* Find the "end" piece id and jump there. */
   let find_end_id = (seg: Segment.t): option(Id.t) =>
     List.find_map(
-      fun
-      | Piece.Tile({label: ["case", "end"], id, _} as _t: Tile.t) =>
-        Some(id)
-      | _ => None,
+      ~f=
+        fun
+        | Piece.Tile({id, _} as t: Tile.t) when Tile.is_case(t) => Some(id)
+        | _ => None,
       seg,
     );
   let id_opt = find_end_id(seg);

@@ -3,6 +3,7 @@ open Virtual_dom.Vdom;
 open Util;
 open Language;
 open Node;
+open Poly;
 
 let stitched_results =
   DerivationExercise.map_stitched((_, cell_editor: CellEditor.Model.t) =>
@@ -122,9 +123,9 @@ module Model = {
     switch (pos) {
     | Trees(i, pos) =>
       try({
-        let tree = List.nth(trees, i);
+        let tree = List.nth_exn(trees, i);
         let res = Tree.nth(tree, pos);
-        let tree = List.nth(eds.trees, i);
+        let tree = List.nth_exn(eds.trees, i);
         let ed = Tree.nth(tree, pos);
         switch (ed, res) {
         | (Just({rule: Some(rule), _}), {rule: None, _}) =>
@@ -151,12 +152,6 @@ module Model = {
     };
   };
 
-  /* Backwards-compatible: uses the last-edited cell (`model.pos`). Callers
-     that can provide the currently focused cell via selection should prefer
-     the `_at` version so Prelude/Setup focus isn't misread as a tree cell. */
-  let get_derivation_info = (model: t) =>
-    get_derivation_info_at(model.pos, model);
-
   /* Editors whose problems should appear in the Problems sidebar, each
      paired with a display label. Only cells that are actually rendered are
      listed: the Prelude is shown in exercise mode but not in scratch /
@@ -173,15 +168,15 @@ module Model = {
       (~scratch_mode: bool, model: t)
       : list((option(string), list(CodeEditable.Model.t))) => {
     let rec postorder = (Tree.Node(v, c)) =>
-      List.concat_map(postorder, c) @ [v];
+      List.concat_map(~f=postorder, c) @ [v];
     let tree_editors =
       model.cells.trees
-      |> List.concat_map(tree =>
+      |> List.concat_map(~f=tree =>
            tree
            |> postorder
-           |> List.filter_map(cell_opt =>
+           |> List.filter_map(~f=cell_opt =>
                 Option.map(
-                  (cell: CellEditor.Model.t) => cell.editor,
+                  ~f=(cell: CellEditor.Model.t) => cell.editor,
                   cell_opt,
                 )
               )
@@ -210,16 +205,6 @@ module Update = {
     | Instructor(instructor)
     | Refresh
     | ResetExercise;
-
-  let can_undo = (action: t) => {
-    switch (action) {
-    | Editor(_, action) => CellEditor.Update.can_undo(action)
-    | MapEditor(_) => true
-    | Instructor(_) => false
-    | Refresh => false
-    | ResetExercise => false
-    };
-  };
 
   let instructor_update =
       (action: instructor, model: Model.t): Updated.t(Model.t) => {
@@ -284,32 +269,6 @@ module Update = {
     } else {
       Updated.return_quiet(model);
     };
-
-  let update_editor_action =
-      (
-        action: CodeEditable.Update.t,
-        pos: DerivationExercise.pos,
-        model: Model.t,
-        settings,
-      ) => {
-    let editor =
-      DerivationExercise.main_editor_of_state(~selection=pos, model.editors);
-    let* new_editor =
-      // Hack[Matt]: put Editor.t into a CodeEditor.t to use its update function
-      editor
-      |> CodeEditable.Model.mk
-      |> CodeEditable.Update.update(~settings, action);
-    {
-      ...model,
-      pos,
-      editors:
-        DerivationExercise.put_main_editor(
-          ~selection=pos,
-          model.editors,
-          new_editor.editor,
-        ),
-    };
-  };
 
   let update =
       (
@@ -393,7 +352,7 @@ module Update = {
       }
       |> Updated.return;
     | Instructor(action) => instructor_update(~settings, action, model)
-    | Refresh => Updated.return(model)
+    | Refresh => Updated.return(~historic=false, model)
     | ResetExercise =>
       let new_editors =
         DerivationExercise.mapi(model.spec, pos =>
@@ -408,7 +367,14 @@ module Update = {
   };
 
   let calculate =
-      (~settings, ~is_edited, ~schedule_action, model: Model.t): Model.t => {
+      (
+        ~settings,
+        ~autoprobe_mode,
+        ~is_edited,
+        ~schedule_action,
+        model: Model.t,
+      )
+      : Model.t => {
     let stitched_elabs = DerivationExercise.stitch_term(model.editors);
     let worker_request = ref([]);
     let queue_worker = (pos, expr) => {
@@ -432,7 +398,7 @@ module Update = {
               };
             }) {
             | Invalid_argument(_)
-            | Not_found =>
+            | Stdlib.Not_found =>
               let root = DerivationExercise.root_of_pos(pos);
               ""
               |> DerivationExercise.zipper_of_code(~root)
@@ -442,6 +408,7 @@ module Update = {
           )
           |> CellEditor.Update.calculate(
                ~settings,
+               ~autoprobe_mode,
                ~is_edited,
                ~queue_worker=Some(queue_worker(pos)),
                ~stitch=_ =>
@@ -478,7 +445,7 @@ module Update = {
        statics to take */
     let editors: DerivationExercise.eds = {
       let calculate =
-        Editor.Update.calculate(~settings, ~autoprobe_mode=false, ~is_edited);
+        Editor.Update.calculate(~settings, ~autoprobe_mode, ~is_edited);
       {
         ...model.editors,
         prelude:
@@ -494,41 +461,46 @@ module Update = {
             model.editors.setup,
           ),
         trees: {
-          List.map2(Util.Tree.combine, cells.trees, model.editors.trees)
+          List.map2_exn(
+            cells.trees,
+            model.editors.trees,
+            ~f=Util.Tree.combine,
+          )
           |> List.map(
-               Util.Tree.map(
-                 fun
-                 | (
-                     Some(di: CellEditor.Model.t),
-                     DerivationExercise.Abbr.Just(
-                       DerivationExercise.{jdmt, rule},
+               ~f=
+                 Util.Tree.map(
+                   fun
+                   | (
+                       Some(di: CellEditor.Model.t),
+                       DerivationExercise.Abbr.Just(
+                         DerivationExercise.{jdmt, rule},
+                       ),
+                     ) => {
+                       DerivationExercise.Abbr.Just(
+                         DerivationExercise.{
+                           jdmt:
+                             calculate(
+                               di.editor.statics,
+                               di.editor.dynamics,
+                               jdmt,
+                             ),
+                           rule,
+                         },
+                       );
+                     }
+                   | (None, DerivationExercise.Abbr.Abbr(d)) =>
+                     DerivationExercise.Abbr.Abbr(d)
+                   /* The cells/editors trees are built in lockstep, so a cell
+                      should be [Some(_)] iff the matching editor is [Just(_)]. */
+                   | (None, _) =>
+                     failwith(
+                       "DerivationExerciseMode.calculate: editor present but no cell",
+                     )
+                   | (Some(_), _) =>
+                     failwith(
+                       "DerivationExerciseMode.calculate: cell present but no editor",
                      ),
-                   ) => {
-                     DerivationExercise.Abbr.Just(
-                       DerivationExercise.{
-                         jdmt:
-                           calculate(
-                             di.editor.statics,
-                             di.editor.dynamics,
-                             jdmt,
-                           ),
-                         rule,
-                       },
-                     );
-                   }
-                 | (None, DerivationExercise.Abbr.Abbr(d)) =>
-                   DerivationExercise.Abbr.Abbr(d)
-                 /* The cells/editors trees are built in lockstep, so a cell
-                    should be [Some(_)] iff the matching editor is [Just(_)]. */
-                 | (None, _) =>
-                   failwith(
-                     "DerivationExerciseMode.calculate: editor present but no cell",
-                   )
-                 | (Some(_), _) =>
-                   failwith(
-                     "DerivationExerciseMode.calculate: cell present but no editor",
-                   ),
-               ),
+                 ),
              );
         },
       };
@@ -581,10 +553,10 @@ module Selection = {
       (~settings as _: Settings.t, id: Id.t, model: Model.t)
       : option((Update.t, t)) => {
     DerivationExercise.positioned_editors(model.editors)
-    |> List.find_opt(((_, e: Editor.t)) =>
-         TermData.root_piece(id, e.syntax.term_data) != None
+    |> List.find(~f=((_, e: Editor.t)) =>
+         Option.is_some(TermData.root_piece(id, e.syntax.term_data))
        )
-    |> Option.map(((pos, _)) =>
+    |> Option.map(~f=((pos, _)) =>
          (
            Update.Editor(
              pos,
@@ -616,20 +588,22 @@ module NinjaKeys = {
   let ( let* ) = Js.Opt.case(_, () => Js._false);
 
   // Wrap a function (to be called by Js setInterval) in a loop call.
-  // Clear the interval if the function returns true.
-  let loop = (f: unit => bool, interval: float) => {
-    let id_ref = ref(Option.None);
+  // Clear the interval if the function returns true, or after max_tries calls.
+  let loop = (~max_tries=50, f: unit => bool, interval: float) => {
+    let id_ref = ref(Stdlib.Option.None);
+    let tries = ref(0);
     id_ref :=
       Some(
         Dom_html.window##setInterval(
-          Js.wrap_callback(_ =>
-            if (f()) {
+          Js.wrap_callback(_ => {
+            incr(tries);
+            if (tries^ > max_tries || f()) {
               switch (id_ref^) {
               | Some(id) => Dom_html.window##clearInterval(id)
               | None => ()
               };
-            }
-          ),
+            };
+          }),
           Js.float(interval),
         ),
       );
@@ -650,8 +624,12 @@ module NinjaKeys = {
     Js._true;
   };
 
-  let elem = JsUtil.get_elem_by_id("ninja-keys-rules");
-  let shadow_root = Js.Unsafe.get(_, "shadowRoot");
+  /* Lazy: module init must not touch the DOM (the test binary links
+     this module under node). */
+  let elem = Lazy.from_fun(() => JsUtil.get_elem_by_id("ninja-keys-rules"));
+  let shadow_root =
+      (e: Js.t(Dom_html.element)): option(Js.t(Dom_html.element)) =>
+    Js.Opt.to_option(Js.Unsafe.get(e, "shadowRoot"));
 
   module Open =
          (
@@ -665,7 +643,7 @@ module NinjaKeys = {
       let action = Js.Unsafe.get(target_elem, "action");
       let id = Js.to_string(action##.id);
       let rule_image = RuleImage.t_of_sexp(Sexplib.Sexp.of_string(id));
-      let rule = Option.get(RuleImage.to_rule(M.rule_set, rule_image));
+      let rule = Option.value_exn(RuleImage.to_rule(M.rule_set, rule_image));
       if (current_hover_rule^ != rule) {
         current_hover_rule := rule;
         Ui_effect.Expert.handle(M.schedule_action(Refresh));
@@ -677,8 +655,8 @@ module NinjaKeys = {
       let* copied = opt_get_copied();
       let left = ev##.clientX;
       let bottom = Dom_html.window##.innerHeight - ev##.clientY;
-      copied##.style##.left := Js.string(Printf.sprintf("%dpx", left));
-      copied##.style##.bottom := Js.string(Printf.sprintf("%dpx", bottom));
+      copied##.style##.left := Js.string(sprintf("%dpx", left));
+      copied##.style##.bottom := Js.string(sprintf("%dpx", bottom));
       Js._true;
     };
 
@@ -690,29 +668,37 @@ module NinjaKeys = {
       ();
     };
 
-    let bind_event_handler_all = () => {
-      let elem_root = shadow_root(elem);
-      if (elem_root != None) {
+    /* Returns true once the actions are bound; false means retry. */
+    let bind_event_handler_all = () =>
+      switch (shadow_root(Lazy.force(elem))) {
+      | Some(elem_root) =>
         let actions = elem_root##querySelectorAll(Js.string("ninja-action"));
-        let _ = actions##forEach(Js.wrap_callback(bind_event_handler));
+        actions |> Dom.list_of_nodeList |> List.iter(~f=bind_event_handler);
         actions##.length != 0;
-      } else {
-        true;
+      | None => false
       };
-    };
 
-    let bind_event_handler_search = () => {
-      let elem_root = shadow_root(elem);
-      if (elem_root != None) {
-        let ninja_header =
-          elem_root##querySelector(Js.string("ninja-header"));
-        let shadow_root = shadow_root(ninja_header);
-        let search: Js.t(Dom_html.inputElement) =
-          shadow_root##querySelector(Js.string("#search"));
-        search##.oninput :=
-          Dom.handler(_ev => Js.bool(bind_event_handler_all()));
+    let bind_event_handler_search = () =>
+      switch (shadow_root(Lazy.force(elem))) {
+      | Some(elem_root) =>
+        Js.Opt.iter(
+          elem_root##querySelector(Js.string("ninja-header")), header =>
+          switch (shadow_root(header)) {
+          | Some(header_root) =>
+            Js.Opt.iter(
+              Js.Opt.bind(
+                header_root##querySelector(Js.string("#search")),
+                Dom_html.CoerceTo.input,
+              ),
+              search =>
+              search##.oninput :=
+                Dom.handler(_ev => Js.bool(bind_event_handler_all()))
+            )
+          | None => ()
+          }
+        )
+      | None => ()
       };
-    };
 
     let from_rule =
         (rule: RuleImage.t)
@@ -742,18 +728,18 @@ module NinjaKeys = {
                  ),
                ),
              );
-         val keywords = keywords(rule) |> String.concat(" ")
+         val keywords = keywords(rule) |> String.concat(~sep=" ")
        }
       ];
     };
 
     let set_data = () => {
       Js.Unsafe.set(
-        elem,
+        Lazy.force(elem),
         "data",
         M.rule_set
         |> RuleImage.all_rules_of_rule_set
-        |> List.map(from_rule)
+        |> List.map(~f=from_rule)
         |> Array.of_list
         |> Js.array,
       );
@@ -771,7 +757,7 @@ module NinjaKeys = {
     set_data();
     loop(bind_event_handler_all, 100.);
     bind_event_handler_search();
-    Js.Unsafe.meth_call(elem, "open", [||]);
+    Js.Unsafe.meth_call(Lazy.force(elem), "open", [||]);
   };
 };
 
@@ -922,9 +908,9 @@ module View = {
         ],
         (
           DerivationExercise.all_abbrs(pos)
-          |> List.filter(abbr => abbr != index)
-          |> List.filter(_ => !pos_is_value(pos))
-          |> List.map(dropdown_option_abbr_view(~pos, ~index=_))
+          |> List.filter(~f=abbr => abbr != index)
+          |> List.filter(~f=_ => !pos_is_value(pos))
+          |> List.map(~f=dropdown_option_abbr_view(~pos, ~index=_))
         )
         @ (
           switch (index) {
@@ -986,7 +972,7 @@ module View = {
             ~attrs=[Attr.class_("deduction-prems")],
             (
               children_node
-              |> List.mapi((i, t) =>
+              |> List.mapi(~f=(i, t) =>
                    div(
                      ~attrs=[Attr.class_("deduction-just-wrapper")],
                      [add_premise_btn_view(~pos, ~index=i), t],
@@ -1136,23 +1122,26 @@ module View = {
     //   | Abbr(index);
 
     let info_tree =
-      List.map2(Tree.combine, eds.trees, model.cells.trees)
+      List.map2_exn(eds.trees, model.cells.trees, ~f=Tree.combine)
       |> List.map(
-           Tree.map(
-             fun
-             | (
-                 DerivationExercise.Abbr.Just(DerivationExercise.{rule, _}),
-                 Some(di),
-               ) => (
-                 Just(rule, di): ed
-               )
-             | (Abbr(i), _) => Abbr(i)
-             | _ =>
-               raise(Failure("DerivationExercise.mk: ed<>di inconsistent")),
-           ),
+           ~f=
+             Tree.map(
+               fun
+               | (
+                   DerivationExercise.Abbr.Just(DerivationExercise.{rule, _}),
+                   Some(di),
+                 ) => (
+                   Just(rule, di): ed
+                 )
+               | (Abbr(i), _) => Abbr(i)
+               | _ =>
+                 raise(
+                   Failure("DerivationExercise.mk: ed<>di inconsistent"),
+                 ),
+             ),
          )
-      |> List.map2(Tree.combine, model.verified_tree)
-      |> List.mapi(i =>
+      |> (l => List.map2_exn(model.verified_tree, l, ~f=Tree.combine))
+      |> List.mapi(~f=i =>
            Tree.mapi((pos, (res, ed)) =>
              (DerivationExercise.Trees(i, pos), res, ed)
            )
@@ -1172,7 +1161,7 @@ module View = {
           CellCommon.caption("Derivation"),
           div(
             ~attrs=[Attr.classes(["cell-item", "derivation-panel"])],
-            (info_tree |> List.mapi(derivation_view))
+            (info_tree |> List.mapi(~f=derivation_view))
             @ (
               if (globals.settings.instructor_mode) {
                 [
@@ -1226,7 +1215,9 @@ module View = {
 
     let option_view = (name, n) =>
       option(
-        ~attrs=n == name ? [Attr.create("selected", "selected")] : [],
+        ~attrs=
+          String.equal(n, name)
+            ? [Attr.create("selected", "selected")] : [],
         [text(n)],
       );
 
@@ -1252,8 +1243,9 @@ module View = {
               }),
             ],
             List.map(
-              option_view(RuleImage.show_rule_set(eds.rule_set)),
-              RuleImage.all_of_rule_set |> List.map(RuleImage.show_rule_set),
+              ~f=option_view(RuleImage.show_rule_set(eds.rule_set)),
+              RuleImage.all_of_rule_set
+              |> List.map(~f=RuleImage.show_rule_set),
             ),
           );
         } else {

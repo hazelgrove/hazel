@@ -8,8 +8,6 @@ module DB = {
     HazelDB.log_add(key, value);
   };
 
-  let get = HazelDB.log_get;
-
   let get_all = HazelDB.log_get_all;
 
   let clear_and = (callback): unit => {
@@ -34,7 +32,7 @@ module Entry = {
 
   let save = ((ts, action): t) =>
     DB.add(
-      Printf.sprintf("%.0f", ts),
+      sprintf("%.0f", ts),
       (ts, action) |> sexp_of_t |> Sexplib.Sexp.to_string,
     );
 
@@ -42,10 +40,11 @@ module Entry = {
     switch (sexp) {
     | Sexplib.Sexp.List(lst) =>
       List.rev_map(
-        entry_sexp =>
-          try(Some(t_of_sexp(entry_sexp))) {
-          | _ => None
-          },
+        ~f=
+          entry_sexp =>
+            try(Some(t_of_sexp(entry_sexp))) {
+            | _ => None
+            },
         lst,
       )
       |> List.rev
@@ -54,13 +53,7 @@ module Entry = {
 };
 
 let get_and = (f: string => unit): unit =>
-  DB.get_all(entries => f("(" ++ String.concat(" ", entries) ++ ")"));
-
-let get_count = (f: int => unit): unit =>
-  DB.get_all(entries => f(List.length(entries)));
-
-// Synchronously get the cached count (may be stale until sync_count is called)
-let get_count_sync = (): int => LogCount.get();
+  DB.get_all(entries => f("(" ++ String.concat(~sep=" ", entries) ++ ")"));
 
 // Sync the cached count with the database
 let sync_count = (): unit =>
@@ -73,9 +66,9 @@ let import = (data: string): unit =>
       data
       |> Sexplib.Sexp.of_string
       |> Entry.s_of_sexp
-      |> List.iter(Entry.save)
+      |> List.iter(~f=Entry.save)
     ) {
-    | _ => Printf.printf("Log.Entry.import: Deserialization error")
+    | _ => printf("Log.Entry.import: Deserialization error")
     };
     // Sync count after import completes
     sync_count();
@@ -94,7 +87,7 @@ let to_actions = () => {
       "num of entries: " ++ string_of_int(List.length(entries)),
     );
     entries
-    |> List.iter(entry_str =>
+    |> List.iter(~f=entry_str =>
          try({
            let (_ts, action) =
              entry_str |> Sexplib.Sexp.of_string |> Entry.t_of_sexp;

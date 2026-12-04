@@ -11,15 +11,23 @@ follow these instructions instead of the shorter instructions in
 
 - If you are on MacOS, you probably want to have [Homebrew](https://brew.sh/) installed.
 
-- Make sure `gcc`, `git`, `make`, `nodejs`, and `m4` are installed.
+- Make sure `gcc`, `git`, `make`, `nodejs` (version 22 or newer), and `m4` are installed.
 
   - If you are on Ubuntu or WSL + Ubuntu, you can do this by running the following
     commands:
 
     ```sh
     sudo apt update
-    sudo apt install gcc git make m4 nodejs pkg-config
+    sudo apt install gcc git make m4 pkg-config
     ```
+
+    Hazel's JavaScript build (including `make hot`) requires **Node 22 or newer**,
+    but the `nodejs` package in Ubuntu's default repositories is older (Ubuntu 24.04
+    ships Node 18), so install Node separately, using either
+    [nvm](https://github.com/nvm-sh/nvm) (`nvm install 22`) or
+    [NodeSource's Node 22 setup](https://github.com/nodesource/distributions)
+    (`curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -` followed by
+    `sudo apt install nodejs`).
 
   - If you are on MacOS, we recommend using the built-in `m4` (i.e., not the one from Homebrew).
 
@@ -30,6 +38,10 @@ follow these instructions instead of the shorter instructions in
     brew update
     brew install gcc git make node pkg-config
     ```
+
+    Homebrew's `node` is current enough for Hazel.
+
+- Check that Node is new enough by running `node --version`. It must print `v22.0.0` or later; older versions fail when running `make hot` or the JS build.
 
 ## Install and Initialize `opam`
 
@@ -94,7 +106,7 @@ You can use either a global opam switch or a switch local to the Hazel source di
   ```
 
 - Install OCaml 5.2.0 (see the
-  ["Current version" section of `Updating.md`](docs/Updating-OCaml-Version.md) for
+  ["Current version" section of `Updating-OCaml-Version.md`](docs/Updating-OCaml-Version.md) for
   why we may not use the newest version of OCaml).
 
   ```sh
@@ -134,6 +146,36 @@ If you are working on multiple OCaml projects, it may be helpful to set up a loc
   ```
 
   NOTE: We do not recommend cloning using https, because this will not allow you to contribute back to Hazel without going through some even more awkward hoops. If you want to quickly get Hazel cloned without setting up SSH keys, we recommend using the [GitHub Desktop application](https://github.com/apps/desktop) or the Visual Studio Code command "Git Clone", which will set things up for you in the background.
+
+## Install and Set Up the GitHub CLI (`gh`)
+
+The build uses `gh` to find the open pull request for your current branch and
+link to it from the build label in the top bar. It's optional (without it, the
+build just leaves the PR link off), but it's also handy for working with PRs
+(e.g. `gh pr checkout <number>`), so we recommend it.
+
+- Install `gh`:
+
+  - If you are on MacOS:
+
+    ```sh
+    brew install gh
+    ```
+
+  - If you are on Ubuntu or WSL + Ubuntu, follow the
+    [official instructions for Debian/Ubuntu](https://github.com/cli/cli/blob/trunk/docs/install_linux.md#debian).
+
+- Log in to GitHub, choosing `GitHub.com` and `SSH` when prompted:
+
+  ```sh
+  gh auth login
+  ```
+
+- Check that it worked:
+
+  ```sh
+  gh auth status
+  ```
 
 ## Install Library Dependencies
 

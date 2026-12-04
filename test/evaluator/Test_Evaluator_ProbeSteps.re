@@ -36,19 +36,6 @@ type relationship =
   | Contains
   | Equal;
 
-let classify = (a: Sample.t, b: Sample.t): relationship =>
-  if (disjoint_before(a, b)) {
-    DisjointBefore;
-  } else if (disjoint_after(a, b)) {
-    DisjointAfter;
-  } else if (a.step_start == b.step_start && a.step_end == b.step_end) {
-    Equal;
-  } else if (contained_within(a, b)) {
-    ContainedWithin;
-  } else {
-    Contains;
-  };
-
 let show_relationship =
   fun
   | DisjointBefore => "DisjointBefore"
@@ -56,9 +43,6 @@ let show_relationship =
   | ContainedWithin => "ContainedWithin"
   | Contains => "Contains"
   | Equal => "Equal";
-
-let relationship_testable =
-  testable(Fmt.using(show_relationship, Fmt.string), (==));
 
 /* Helper to get all samples from evaluated code with probes */
 let get_all_samples = (code: string): list(Sample.t) => {
@@ -70,7 +54,7 @@ let get_all_samples = (code: string): list(Sample.t) => {
       elaborated,
     );
   let probes = EvaluatorState.get_probes(state);
-  Id.Map.bindings(probes) |> List.concat_map(snd);
+  Id.Map.bindings(probes) |> List.concat_map(~f=snd);
 };
 
 /* Basic step range tests */
@@ -153,7 +137,9 @@ let nesting_tests = [
       /* Sort by step_start - outer should start earlier */
       let sorted =
         List.sort(
-          (a: Sample.t, b: Sample.t) => compare(a.step_start, b.step_start),
+          ~compare=
+            (a: Sample.t, b: Sample.t) =>
+              compare(a.step_start, b.step_start),
           samples,
         );
       switch (sorted) {
@@ -188,21 +174,24 @@ let recursive_tests = [
       /* Sort by step_start (earlier = outer call) */
       let sorted =
         List.sort(
-          (a: Sample.t, b: Sample.t) => compare(a.step_start, b.step_start),
+          ~compare=
+            (a: Sample.t, b: Sample.t) =>
+              compare(a.step_start, b.step_start),
           samples,
         );
 
       switch (sorted) {
-      | [first, ...rest] when List.length(rest) > 0 =>
+      | [first, ...rest] when !List.is_empty(rest) =>
         /* First (outermost) should contain all others */
         List.iter(
-          (inner: Sample.t) =>
-            check(
-              bool,
-              "Outer contains inner",
-              true,
-              contains(first, inner),
-            ),
+          ~f=
+            (inner: Sample.t) =>
+              check(
+                bool,
+                "Outer contains inner",
+                true,
+                contains(first, inner),
+              ),
           rest,
         )
       | _ => () /* Not enough samples */

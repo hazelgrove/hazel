@@ -1,6 +1,7 @@
 open Haz3lcore;
 open Virtual_dom.Vdom;
 open Node;
+open Poly;
 
 /* A "Cell" with user-editable text at the top, and evaluation results at the bottom. */
 // This file follows conventions in [docs/ui-architecture.md]
@@ -37,11 +38,14 @@ module Model = {
     result: EvalResult.Model.unpersist(result),
   };
 
+  /* A cell holding a slide's stored source, with an un-run result.
+     Slide sources are text-backed zippers (see PersistentZipper). */
+  let from_persistent_zipper = (~root, zipper: PersistentZipper.t): persistent => {
+    editor: zipper |> Editor.Model.mk_persistent(~root),
+    result: EvalResult.Model.init |> EvalResult.Model.persist,
+  };
+
   let to_string = (model: t) => model.editor |> CodeEditable.Model.to_string;
-
-  let zipper = (model: t) => model.editor.editor.state.zipper;
-
-  let sort = (model: t): Sort.t => CodeEditable.Model.sort(model.editor);
 };
 
 module Update = {
@@ -51,13 +55,6 @@ module Update = {
   type t =
     | MainEditor(CodeEditable.Update.t)
     | ResultAction(EvalResult.Update.t);
-
-  let can_undo = (action: t) => {
-    switch (action) {
-    | MainEditor(action) => CodeEditable.Update.can_undo(action)
-    | ResultAction(action) => EvalResult.Update.can_undo(action)
-    };
-  };
 
   let update = (~settings, action, model: Model.t) => {
     switch (action) {
@@ -84,8 +81,9 @@ module Update = {
       /* If the editor has pending_probe_cursor, force recalculation so
          resolve_pending_probe_cursor can run with the new dynamics */
       let needs_recalc =
-        model.editor.editor.state.zipper.refractors.pending_probe_cursor
-        != None;
+        Option.is_some(
+          model.editor.editor.state.zipper.refractors.pending_probe_cursor,
+        );
       {
         ...updated,
         recalculate: updated.recalculate || needs_recalc,
@@ -100,11 +98,12 @@ module Update = {
   let calculate =
       (
         ~settings,
-        ~autoprobe_mode=false,
+        ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
         ~is_edited,
-        ~statics_mode=CodeWithStatics.StaticsNormal,
+        ~statics_mode=StaticsMode.Normal,
         ~queue_worker,
         ~stitch,
+        ~ana=?,
         {editor, result}: Model.t,
       )
       : Model.t => {
@@ -116,6 +115,7 @@ module Update = {
         ~is_edited,
         ~statics_mode,
         ~stitch,
+        ~ana?,
         ~dynamics=EvalResult.Model.dynamics(result),
         ~is_dynamic_term=false,
         editor,
@@ -140,15 +140,19 @@ module Update = {
     let dynamics_changed =
       switch (probes_before, probes_after) {
       | (None, None) => false
-      | (Some(a), Some(b)) => a !== b
+      | (Some(a), Some(b)) => !phys_equal(a, b)
       | _ => true
       };
     /* Second pass: if there's a pending focus, pending_probe_cursor waiting
        for dynamics, or dynamics changed since the first pass */
     let has_pending_focus =
-      editor.editor.state.zipper.refractors.sample_focus.pending_focus != None;
+      Option.is_some(
+        editor.editor.state.zipper.refractors.sample_focus.pending_focus,
+      );
     let has_pending_cursor =
-      editor.editor.state.zipper.refractors.pending_probe_cursor != None;
+      Option.is_some(
+        editor.editor.state.zipper.refractors.pending_probe_cursor,
+      );
     let needs_second_pass =
       has_pending_focus || has_pending_cursor || dynamics_changed;
     let editor =
@@ -159,6 +163,7 @@ module Update = {
           ~autoprobe_mode,
           ~is_edited=false, /* Not an edit, just resolving pending focus/cursor */
           ~stitch,
+          ~ana?,
           ~dynamics=EvalResult.Model.dynamics(result),
           ~is_dynamic_term=false,
           editor,
@@ -205,7 +210,7 @@ module Selection = {
 
   let jump_to_tile = (tile, model: Model.t): option((Update.t, t)) => {
     CodeEditable.Selection.jump_to_tile(tile, model.editor)
-    |> Option.map(x => (Update.MainEditor(x), MainEditor));
+    |> Option.map(~f=x => (Update.MainEditor(x), MainEditor));
   };
 };
 
@@ -223,6 +228,8 @@ module View = {
         ~result_kind=?,
         ~locked=false,
         ~lines=false,
+        /* opt out for cells that are not the viewport-culling scope */
+        ~cull=true,
         model: Model.t,
       ) => {
     let (footer, overlays) =
@@ -278,6 +285,7 @@ module View = {
                 }),
           ~overlays=overlays(model.editor.editor),
           ~lines,
+          ~cull,
           ~dynamics=EvalResult.Model.dynamics(model.result),
           ~predicted_reuse=EvalResult.Model.predicted_reuse(model.result),
           ~pending_eval_ids=EvalResult.Model.pending_eval_ids(model.result),

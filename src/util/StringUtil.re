@@ -1,29 +1,16 @@
-let cat = String.concat("");
+/* NOTE: there are deliberately no byte-indexed nth/split/to_list helpers
+   here. Text in the editor is indexed by grapheme cluster (see Unicode);
+   a byte-indexed `to_list` in particular is indistinguishable at the call
+   site from the correct `Unicode.to_list` and silently splits any
+   non-ASCII character into its bytes. */
 
-let remove_nth = (n, t) => {
-  assert(n < String.length(t));
-  String.sub(t, 0, n) ++ String.sub(t, n + 1, String.length(t) - n - 1);
-};
+let repeat = (n, s) => String.concat(~sep="", List.init(n, ~f=_ => s));
 
-let remove_first = remove_nth(0);
-let remove_last = t => remove_nth(String.length(t) - 1, t);
-
-let insert_nth = (n, s, t) => {
-  assert(n < String.length(t));
-  String.sub(t, 0, n) ++ s ++ String.sub(t, n, String.length(t) - n);
-};
-
-let split_nth = (n, t) => {
-  assert(n < String.length(t));
-  (String.sub(t, 0, n), String.sub(t, n, String.length(t) - n));
-};
-
-let to_list = s => List.init(String.length(s), i => String.make(1, s.[i]));
-
-let repeat = (n, s) => String.concat("", List.init(n, _ => s));
-
+/* Truncates on a grapheme boundary: cutting mid-cluster would emit
+   invalid UTF-8. */
 let abbreviate = (max_len, s) =>
-  String.length(s) > max_len ? String.sub(s, 0, max_len) ++ "..." : s;
+  Unicode.length(s) > max_len
+    ? fst(Unicode.split_nth(s, max_len)) ++ "..." : s;
 
 type regexp = Js_of_ocaml.Regexp.regexp;
 
@@ -31,6 +18,38 @@ let regexp: string => regexp = Js_of_ocaml.Regexp.regexp;
 
 let match = (r: regexp, s: string): bool =>
   Js_of_ocaml.Regexp.string_match(r, s, 0) |> Option.is_some;
+
+/* `regexp`/`match` above are BYTE-oriented: Js_of_ocaml.Regexp maps each
+   byte of the pattern and subject to one JS character, so a class holding a
+   non-ASCII character (or `\s`, which matches U+00A0) constrains individual
+   UTF-8 bytes. The pair below compiles with `u` over decoded text instead. */
+
+type unicode_regexp = Js_of_ocaml.Js.t(Js_of_ocaml.Js.regExp);
+
+/* Falls back to no `u` for the patterns it rejects (`\-`, a lone `{`), so
+   compiling never turns a working pattern into an exception. */
+let unicode_regexp_factory: Js_of_ocaml.Js.Unsafe.any =
+  Js_of_ocaml.Js.Unsafe.eval_string(
+    "(function (pattern, flags) {\n"
+    ++ "  try { return new RegExp(pattern, flags + 'u'); }\n"
+    ++ "  catch (e) { return new RegExp(pattern, flags); }\n"
+    ++ "})",
+  );
+
+/* `~global` is not cosmetic: replace and split need `g`, but a `g`-flagged
+   regex is stateful under `test` (lastIndex advances between calls), so
+   predicates must compile without it. */
+let unicode_regexp = (~global=false, src: string): unicode_regexp =>
+  Js_of_ocaml.Js.Unsafe.fun_call(
+    unicode_regexp_factory,
+    [|
+      Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.string(src)),
+      Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.string(global ? "g" : "")),
+    |],
+  );
+
+let unicode_match = (r: unicode_regexp, s: string): bool =>
+  Js_of_ocaml.Js.to_bool(r##test(Js_of_ocaml.Js.string(s)));
 
 let replace = Js_of_ocaml.Regexp.global_replace;
 
@@ -46,25 +65,29 @@ let plain_match: (string, string) => bool =
 let plain_replace: (string, string, string) => string =
   regexp => replace(Js_of_ocaml.Regexp.regexp(regexp));
 
+/* a LITERAL substring search: the needle is quoted, not compiled as a
+   pattern — the insert tools search for the code they were given, and
+   `let count : [Monster] -> Int =` as a regexp is a syntax error */
 let plain_search: (string, string, int) => int =
-  (regexp, str, idx) =>
-    switch (search(Js_of_ocaml.Regexp.regexp(regexp), str, idx)) {
+  (needle, str, idx) =>
+    switch (search(Js_of_ocaml.Regexp.regexp_string(needle), str, idx)) {
     | Some((idx, _)) => idx
     | None => (-1)
     };
 
-let to_lines = String.split_on_char('\n');
+let to_lines = s => String.split(s, ~on='\n');
 
+/* Grapheme clusters per line. For LAYOUT widths use
+   Unicode.Width.columns_of_string, which counts the two columns a wide
+   cluster occupies. */
 let line_widths = (s: string): list(int) =>
-  s |> to_lines |> List.map(Unicode.length);
+  s |> to_lines |> List.map(~f=Unicode.length);
 
 let max_line_width = (s: string): int =>
-  s |> line_widths |> List.fold_left(max, 0);
-
-let num_lines = (s: string): int => s |> to_lines |> List.length;
+  s |> line_widths |> List.fold_left(~f=max, ~init=0);
 
 let num_linebreaks = (s: string) => {
-  s |> String.to_seq |> Seq.filter((==)('\n')) |> Seq.length;
+  String.count(s, ~f=Char.equal('\n'));
 };
 
 let escape_linebreaks: string => string = replace(regexp("\n"), _, "\\n");
@@ -80,8 +103,25 @@ let trim_leading = (s: string): string => {
   |> replace(regexp("\n[\\t \\r]*"), _, "\n"); // After each newline
 };
 
+let split_first = (~on: char, s: string): option((string, string)) =>
+  String.lsplit2(s, ~on);
+
+/* Strip exactly one final newline: the artifact a writer appends (POSIX
+   final newline in files; PersistentZipper.persist). All other edge
+   whitespace is content and round-trips. */
+let strip_final_newline = (s: string): string => {
+  let n = String.length(s);
+  if (n >= 2 && Char.equal(s.[n - 2], '\r') && Char.equal(s.[n - 1], '\n')) {
+    String.sub(s, ~pos=0, ~len=n - 2);
+  } else if (n >= 1 && Char.equal(s.[n - 1], '\n')) {
+    String.sub(s, ~pos=0, ~len=n - 1);
+  } else {
+    s;
+  };
+};
+
 let isEmptyOrWhitespace = str => {
-  let trimmed = String.trim(str);
+  let trimmed = String.strip(str);
   String.length(trimmed) == 0;
 };
 
@@ -103,39 +143,23 @@ let sanitize_filename = (s: string): string => {
   replace(regexp("[^a-zA-Z0-9_-]"), s, "");
 };
 
+/* Trailing whitespace per line, which String.rstrip alone does not do
+   (it would only strip the end of the whole string). */
 let trim_trailing_whitespace = (str: string): string => {
-  let lines = String.split_on_char('\n', str);
-  let is_trailing_ws = (c: char): bool => c == ' ' || c == '\t' || c == '\r';
-  let trim_line = (line: string): string => {
-    let chars = String.to_seq(line) |> List.of_seq;
-    let rec drop_trailing_ws = (chars: list(char)): list(char) =>
-      switch (chars) {
-      | [] => []
-      | [c, ...rest] when is_trailing_ws(c) => drop_trailing_ws(rest)
-      | [c, ...rest] => [c, ...rest]
-      };
-    // Reverse, drop leading WS from reversed = drop trailing WS on line
-    let reversed_chars = List.rev(chars);
-    let trimmed_reversed = drop_trailing_ws(reversed_chars);
-    let trimmed_chars = List.rev(trimmed_reversed);
-    String.of_seq(List.to_seq(trimmed_chars));
-  };
-  let trimmed_lines = List.map(trim_line, lines);
-  String.concat("\n", trimmed_lines);
+  let is_trailing_ws = (c: char): bool =>
+    Char.equal(c, ' ') || Char.equal(c, '\t') || Char.equal(c, '\r');
+  String.split(str, ~on='\n')
+  |> List.map(~f=String.rstrip(~drop=is_trailing_ws))
+  |> String.concat(~sep="\n");
 };
 
+/* Every non-empty prefix, cut on grapheme boundaries. */
 let prefixes = (s: string): list(string) => {
-  let len = String.length(s);
-  let rec aux = (i: int) =>
-    if (i > len) {
-      [];
-    } else {
-      [String.sub(s, 0, i)] @ aux(i + 1);
-    };
+  let len = Unicode.length(s);
   if (len == 0) {
     [""];
   } else {
-    aux(1);
+    List.init(len, ~f=i => fst(Unicode.split_nth(s, i + 1)));
   };
 };
 
@@ -147,15 +171,15 @@ let levenshtein_distance = (a: string, b: string): int => {
   } else if (b_len == 0) {
     a_len;
   } else {
-    let prev = Array.init(b_len + 1, i => i);
-    let curr = Array.make(b_len + 1, 0);
+    let prev = Array.init(b_len + 1, ~f=i => i);
+    let curr = Array.create(~len=b_len + 1, 0);
     for (i in 1 to a_len) {
       curr[0] = i;
       let ai = a.[i - 1];
       for (j in 1 to b_len) {
         let bj = b.[j - 1];
         let cost =
-          if (ai == bj) {
+          if (Char.equal(ai, bj)) {
             0;
           } else {
             1;
@@ -197,8 +221,8 @@ let levenshtein_list_distance = (a: list(string), b: list(string)): int => {
   } else {
     let a_arr = Array.of_list(a);
     let b_arr = Array.of_list(b);
-    let prev = Array.init(b_len + 1, i => i);
-    let curr = Array.make(b_len + 1, 0);
+    let prev = Array.init(b_len + 1, ~f=i => i);
+    let curr = Array.create(~len=b_len + 1, 0);
 
     let min3 = (x, y, z) => {
       let m =
@@ -220,7 +244,7 @@ let levenshtein_list_distance = (a: list(string), b: list(string)): int => {
       for (j in 1 to b_len) {
         let bj = b_arr[j - 1];
         let cost =
-          if (ai == bj) {
+          if (String.equal(ai, bj)) {
             0;
           } else {
             1;
@@ -267,11 +291,11 @@ let subseq_search = (s: string, sub: string): bool => {
       false;
     } else if
       // Skip spaces in sub
-      (sub.[sub_idx] == ' ') {
+      (Char.equal(sub.[sub_idx], ' ')) {
       search(s_idx, sub_idx + 1);
     } else if
       // If current characters match (case insensitive), advance both indices
-      (Char.lowercase_ascii(s.[s_idx]) == Char.lowercase_ascii(sub.[sub_idx])) {
+      (Char.equal(Char.lowercase(s.[s_idx]), Char.lowercase(sub.[sub_idx]))) {
       search(s_idx + 1, sub_idx + 1);
     } else {
       // If they don't match, advance only the s index

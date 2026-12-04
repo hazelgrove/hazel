@@ -18,23 +18,24 @@ open Language;
 
 /* Extract trailing comments from each line of code */
 let extract_line_comments = (code: string): (string, list(option(string))) => {
-  let lines = String.split_on_char('\n', code);
+  let lines = String.split(code, ~on='\n');
 
   let process_line = (line: string): (string, option(string)) => {
     /* Find the position of "#" comment delimiters */
-    switch (String.index_opt(line, '#')) {
+    switch (String.index(line, '#')) {
     | Some(first_hash) =>
       /* Look for the closing # after the first one */
       let after_first = first_hash + 1;
-      switch (String.index_from_opt(line, after_first, '#')) {
+      switch (Stdlib.String.index_from_opt(line, after_first, '#')) {
       | Some(second_hash) =>
-        let clean_line = String.sub(line, 0, first_hash) |> String.trim;
+        let clean_line =
+          String.sub(line, ~pos=0, ~len=first_hash) |> String.strip;
         let comment_part =
-          String.sub(line, after_first, second_hash - after_first)
-          |> String.trim;
+          String.sub(line, ~pos=after_first, ~len=second_hash - after_first)
+          |> String.strip;
 
         let expected =
-          if (comment_part == "no probe") {
+          if (String.equal(comment_part, "no probe")) {
             None;
           } else {
             Some(comment_part);
@@ -47,8 +48,8 @@ let extract_line_comments = (code: string): (string, list(option(string))) => {
   };
 
   let (clean_lines, comments) =
-    lines |> List.map(process_line) |> List.split;
-  let clean_code = String.concat("\n", clean_lines);
+    lines |> List.map(~f=process_line) |> List.unzip;
+  let clean_code = String.concat(~sep="\n", clean_lines);
   (clean_code, comments);
 };
 
@@ -56,7 +57,7 @@ let extract_line_comments = (code: string): (string, list(option(string))) => {
 let normalize_whitespace = (s: string): string => {
   let s = Str.global_replace(Str.regexp("[\n\r\t]+"), " ", s);
   let s = Str.global_replace(Str.regexp(" +"), " ", s);
-  String.trim(s);
+  String.strip(s);
 };
 
 /* Convert term ID to string representation using segment */
@@ -89,7 +90,7 @@ let test_probe_placement = (~name: string, ~code: string): test_case(_) => {
       let (clean_code, expected_comments) = extract_line_comments(code);
 
       /* Filter out lines with no expected probe and extract expected strings */
-      let expected_probes = expected_comments |> List.filter_map(Fun.id);
+      let expected_probes = expected_comments |> List.filter_map(~f=Fn.id);
 
       /* Parse the clean code into a zipper */
       let zipper =
@@ -114,34 +115,70 @@ let test_probe_placement = (~name: string, ~code: string): test_case(_) => {
       /* Call MultiProbe to get probe term IDs using the sophisticated version.
          Use target_subterm_ids to narrow the anchor (e.g. Let/Module → def),
          matching the production pipeline in ProbePerform.add_multi. */
-      let target_ids = ProbePerform.target_subterm_ids(root_id, info_map);
+      let target_ids = ProbeTargets.target_subterm_ids(root_id, info_map);
       let probe_ids =
         List.concat_map(
-          target_id =>
-            switch (
-              MultiProbe.ids_to_multiprobe(
-                target_id,
-                syntax.term_data,
-                syntax.terms,
-                syntax.measured,
-                info_map,
-              )
-            ) {
-            | Some(ids) => List.filter_map(Fun.id, ids)
-            | None => fail("MultiProbe returned None")
-            },
+          ~f=
+            target_id =>
+              switch (
+                MultiProbe.ids_to_multiprobe(
+                  target_id,
+                  syntax.term_data,
+                  syntax.terms,
+                  syntax.measured,
+                  info_map,
+                )
+              ) {
+              | Some(ids) => List.filter_map(~f=Fn.id, ids)
+              | None => fail("MultiProbe returned None")
+              },
           target_ids,
         )
         |> List.fold_left(
-             (acc, id) => List.mem(id, acc) ? acc : [id, ...acc],
-             [],
+             ~f=
+               (acc, id) =>
+                 List.mem(acc, id, ~equal=Poly.equal) ? acc : [id, ...acc],
+             ~init=[],
            )
         |> List.rev;
+
+      /* Sort probes by where each term ENDS (row, then col): a multi-probe
+         "belongs to" the line its term ends on (that's where the value
+         annotation renders). With a single anchor this is a no-op
+         (ids_to_multiprobe already yields probes in end-row order), but
+         multi-anchor cases — e.g. function-definition sugar, where the
+         parameter pattern is anchored separately and sits above the body —
+         must be compared in line order to match the per-line comments. */
+      let probe_ids =
+        List.stable_sort(
+          ~compare=
+            (a, b) =>
+              switch (
+                TermData.extreme_measures(
+                  a,
+                  syntax.term_data,
+                  syntax.measured,
+                ),
+                TermData.extreme_measures(
+                  b,
+                  syntax.term_data,
+                  syntax.measured,
+                ),
+              ) {
+              | (Some((_, ea)), Some((_, eb))) =>
+                switch (Int.compare(ea.row, eb.row)) {
+                | 0 => Int.compare(ea.col, eb.col)
+                | n => n
+                }
+              | _ => 0
+              },
+          probe_ids,
+        );
 
       /* Convert probe IDs to string representations */
       let actual_probes =
         List.filter_map(
-          term_id_to_string(_, syntax.terms, syntax.term_data),
+          ~f=term_id_to_string(_, syntax.terms, syntax.term_data),
           probe_ids,
         );
 
@@ -150,15 +187,15 @@ let test_probe_placement = (~name: string, ~code: string): test_case(_) => {
         print_endline(
           "Expected: "
           ++ String.concat(
-               ", ",
-               List.map(s => "'" ++ s ++ "'", expected_probes),
+               ~sep=", ",
+               List.map(~f=s => "'" ++ s ++ "'", expected_probes),
              ),
         );
         print_endline(
           "Actual: "
           ++ String.concat(
-               ", ",
-               List.map(s => "'" ++ s ++ "'", actual_probes),
+               ~sep=", ",
+               List.map(~f=s => "'" ++ s ++ "'", actual_probes),
              ),
         );
       };
@@ -170,13 +207,9 @@ let test_probe_placement = (~name: string, ~code: string): test_case(_) => {
       check(int, "Number of probes", expected_count, actual_count);
 
       /* Compare each probe string */
-      List.iter2(
-        (expected, actual) => {
-          check(string, "Probe content", expected, actual)
-        },
-        expected_probes,
-        actual_probes,
-      );
+      List.iter2_exn(expected_probes, actual_probes, ~f=(expected, actual) => {
+        check(string, "Probe content", expected, actual)
+      });
     },
   );
 };
@@ -287,6 +320,11 @@ list # no probe #|},
 
 /* TUPLABEL SPECIAL CASES - probe RHS value, not the label */
 let tuplabel_tests = [
+  test_probe_placement(
+    ~name="Infix minus - a real operator, not a pending -> prefix",
+    ~code={|let x = 1 - 2 in # 1 - 2 #
+x # no probe #|},
+  ),
   test_probe_placement(
     ~name="Multi-line record - probe values not tuplabels",
     ~code=
@@ -508,8 +546,66 @@ M.x # no probe #|},
   ),
 ];
 
+/* FUNCTION-DEFINITION SUGAR - `let f(args) = body` keeps params in the
+ * surface binder, so target_subterm_ids anchors the param pattern
+ * separately (mirroring the Fun-literal case). The container logic then
+ * shows the whole param tuple on one line, or each param when split. */
+let function_sugar_tests = [
+  test_probe_placement(
+    ~name="Sugar one-line params - probe whole param tuple + body",
+    ~code=
+      {|let f(x: Int, y: Int): Int = # x: Int, y: Int #
+  x + y                          # x + y #
+in f(1, 2)                       # no probe #|},
+  ),
+  test_probe_placement(
+    ~name="Sugar multi-line params - probe each param + body",
+    ~code=
+      {|let f(             # no probe #
+  x: Int,          # x: Int #
+  y: Int           # y: Int #
+): Int =           # no probe #
+  x + y            # x + y #
+in f(1, 2)         # no probe #|},
+  ),
+  test_probe_placement(
+    ~name="Sugar mixed line breaks - trailing param on each line + body",
+    ~code=
+      {|let f(x: Int,      # x: Int #
+  y: Int): Int =   # y: Int #
+  x + y            # x + y #
+in f(1, 2)         # no probe #|},
+  ),
+  test_probe_placement(
+    ~name="Sugar no return type - probe param + body",
+    ~code=
+      {|let f(x: Int) =    # x: Int #
+  x + 1            # x + 1 #
+in f(1)            # no probe #|},
+  ),
+  /* Repro: slide-11 shape — sugar definition whose body is a
+   * multi-line let chain ending in a binop tail. The tail line
+   * (base + adjust) must get a probe. */
+  test_probe_placement(
+    ~name="Sugar with let-chain body - probe chain tail",
+    ~code=
+      {|let f(             # no probe #
+  base: Int,       # base: Int #
+  phase: Bool): Int =  # phase: Bool #
+  let adjust =     # adjust #
+    case phase     # phase #
+    | true => 50   # 50 #
+    | false => 0   # 0 #
+    end            # case phase | true => 50 | false => 0 end #
+  in
+  base + adjust    # base + adjust #
+in f(1, true)      # no probe #|},
+  ),
+];
+
 let tests = [
   ("MultiProbe.Basic", basic_tests),
+  ("MultiProbe.FunctionSugar", function_sugar_tests),
   ("MultiProbe.DefaultSelection", nested_multiline_tests),
   ("MultiProbe.HoleAvoidance", hole_avoidance_tests),
   ("MultiProbe.Containers", container_tests),

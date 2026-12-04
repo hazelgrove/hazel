@@ -4,10 +4,11 @@ open Util;
 open Util.WebUtil;
 open Haz3lcore;
 open Language;
+open Poly;
 
 /* Check if an ID is in user code (present in info_map) */
 let is_in_user_code = (~info_map: Statics.Map.t, id: Id.t): bool =>
-  Statics.Map.lookup(id, info_map) != None;
+  Option.is_some(Statics.Map.lookup(id, info_map));
 
 /* Extract function info from an application ID by looking up in statics.
  *
@@ -31,7 +32,7 @@ let get_fn_info =
        * Skip for built-in names: their FixF patterns create context entries
        * with fresh IDs that aren't navigable tiles in the user's zipper. */
       let body_id: option(Id.t) =
-        if (Environment.lookup(Builtins.env_init, name) != None) {
+        if (Option.is_some(Environment.lookup(Builtins.env_init, name))) {
           None;
         } else {
           switch (Statics.Map.lookup(fn_id, info_map)) {
@@ -69,13 +70,8 @@ let set_focus_index = (~globals: Globals.t, i: int, _) =>
 /* Remove a pin by toggling it off */
 let unpin = (~globals: Globals.t, pinned_stack: CallStack.t, _) =>
   globals.inject_global(
-    ActiveEditor(Project(SampleFocus(TogglePin(pinned_stack)))),
+    ActiveEditor(Project(SampleFocus(TogglePin(pinned_stack, None)))),
   );
-
-/* Check if any probes exist */
-let has_probes = (refractors: Zipper.Refractor.t): bool =>
-  !List.is_empty(refractors.manuals)
-  || !Id.Map.is_empty(refractors.multis.ids);
 
 /* Walk up the call stack from a given index to find the nearest frame
  * whose app_id is in user code. Used as a fallback for separator clicks
@@ -87,7 +83,7 @@ let find_nearest_user_app =
     if (i < 0) {
       None;
     } else {
-      let frame: CallStack.frame = List.nth(call_stack, i);
+      let frame: CallStack.frame = List.nth_exn(call_stack, i);
       is_in_user_code(~info_map, frame.id) ? Some(frame.id) : search(i - 1);
     };
   search(from_index);
@@ -100,7 +96,7 @@ let find_nearest_user_app =
 let get_call_site_target =
     (~info_map: Statics.Map.t, ~call_stack: CallStack.t, ~index: int)
     : option(Id.t) => {
-  let frame: CallStack.frame = List.nth(call_stack, index);
+  let frame: CallStack.frame = List.nth_exn(call_stack, index);
   is_in_user_code(~info_map, frame.id)
     ? Some(frame.id)
     : find_nearest_user_app(~info_map, ~call_stack, ~from_index=index - 1);
@@ -122,9 +118,9 @@ let get_definition_target =
     switch (stack_name) {
     | Some(n) =>
       let base =
-        String.ends_with(~suffix="+", n)
-          ? String.sub(n, 0, String.length(n) - 1) : n;
-      Environment.lookup(Builtins.env_init, base) != None;
+        String.is_suffix(n, ~suffix="+")
+          ? String.sub(n, ~pos=0, ~len=String.length(n) - 1) : n;
+      Option.is_some(Environment.lookup(Builtins.env_init, base));
     | None => false
     };
   if (is_builtin_name) {
@@ -153,9 +149,9 @@ let get_param_target =
     switch (stack_name) {
     | Some(n) =>
       let base =
-        String.ends_with(~suffix="+", n)
-          ? String.sub(n, 0, String.length(n) - 1) : n;
-      Environment.lookup(Builtins.env_init, base) != None;
+        String.is_suffix(n, ~suffix="+")
+          ? String.sub(n, ~pos=0, ~len=String.length(n) - 1) : n;
+      Option.is_some(Environment.lookup(Builtins.env_init, base));
     | None => false
     };
   if (is_builtin_name) {
@@ -180,10 +176,6 @@ let get_param_target =
     };
   };
 };
-
-/* Stack icon at the beginning of the bar */
-let stack_icon = () =>
-  span(~attrs=[Attr.class_("stack-icon")], [text({js|≡|js})]);
 
 /* Windowed breadcrumb display: when the call stack has more entries than
  * fit in the available space, we show entry 0 (outermost call), a sliding
@@ -214,15 +206,16 @@ let separator_chars = 3;
 let visible_char_cost =
     (items: list(visible_item), names: array(string)): int =>
   List.fold_left(
-    (acc, item) =>
-      acc
-      + (
-        switch (item) {
-        | Entry(i) => separator_chars + Unicode.length(names[i])
-        | Ellipsis => separator_chars + 1 /* ❯ + ⋯ */
-        }
-      ),
-    0,
+    ~f=
+      (acc, item) =>
+        acc
+        + (
+          switch (item) {
+          | Entry(i) => separator_chars + Unicode.length(names[i])
+          | Ellipsis => separator_chars + 1 /* ❯ + ⋯ */
+          }
+        ),
+    ~init=0,
     items,
   );
 
@@ -234,7 +227,7 @@ let compute_visible = (~n: int, ~focus: int, ~cap: int): list(visible_item) =>
   if (n == 0) {
     [];
   } else if (n <= cap) {
-    List.init(n, i => Entry(i));
+    List.init(n, ~f=i => Entry(i));
   } else if (cap <= 0) {
     [];
   } else if (cap == 1) {
@@ -246,12 +239,12 @@ let compute_visible = (~n: int, ~focus: int, ~cap: int): list(visible_item) =>
     let effective_focus = max(focus, 0);
     if (effective_focus <= cap - 2) {
       /* Case A: Focus near start — right ellipsis only */
-      List.init(cap - 1, i => Entry(i)) @ [Ellipsis];
+      List.init(cap - 1, ~f=i => Entry(i)) @ [Ellipsis];
     } else if (effective_focus >= n - (cap - 2)) {
       /* Case B: Focus near end — entry 0, left ellipsis, tail */
       let window_start = n - (cap - 2);
       [Entry(0), Ellipsis]
-      @ List.init(cap - 2, i => Entry(window_start + i));
+      @ List.init(cap - 2, ~f=i => Entry(window_start + i));
     } else if (cap == 3) {
       [
         /* Case C special: cap=3 middle — can only show entry 0 + focus */
@@ -275,7 +268,7 @@ let compute_visible = (~n: int, ~focus: int, ~cap: int): list(visible_item) =>
           (window_start, window_end);
         };
       [Entry(0), Ellipsis]
-      @ List.init(window_end - window_start + 1, i =>
+      @ List.init(window_end - window_start + 1, ~f=i =>
           Entry(window_start + i)
         )
       @ [Ellipsis];
@@ -318,14 +311,21 @@ let key_handler =
   | D("ArrowLeft") =>
     /* Move to shallower level (toward top-level) */
     let new_index = max(-1, index - 1);
+    /* stash screen-y before dispatch for reflow compensation; only on an
+       actual index change (else an arrow at the clamp re-snaps the viewport) */
+    if (new_index != index) {
+      SampleAnchor.capture();
+    };
     Many([set_focus_index(~globals, new_index, evt), Stop_propagation]);
   | D("ArrowRight") =>
     /* Move to deeper level (toward innermost call) */
     let new_index = min(max_index, index + 1);
+    if (new_index != index) {
+      SampleAnchor.capture();
+    };
     Many([set_focus_index(~globals, new_index, evt), Stop_propagation]);
   | D("Enter") =>
-    /* Jump to call site of current entry, then refocus main editor. */
-    JsUtil.focus_clipboard_shim();
+    FocusEffect.schedule_editor();
     if (index >= 0 && index < List.length(call_stack)) {
       let target = get_call_site_target(~info_map, ~call_stack, ~index);
       switch (target) {
@@ -351,29 +351,41 @@ let view =
     : Node.t =>
   /* Hide when call stack is empty, unless auto-probe mode keeps bar visible */
   if (refractors.sample_focus.call_stack == []
-      && !globals.settings.autoprobe_mode) {
+      && globals.settings.autoprobe_mode == AutoProbe.Off) {
     div(~attrs=[Attr.id("sample-focus-bar"), Attr.class_("hidden")], []);
   } else {
     let sample_focus = refractors.sample_focus;
     let call_stack = sample_focus.call_stack |> List.rev;
     let index = sample_focus.index;
 
-    /* Check if there's a pinned stack and get the head app_id */
+    /* The pin icon marks the head (innermost call) of the pinned stack.
+     * It belongs at exactly one breadcrumb position — and only when the
+     * pinned stack is a suffix of the raw focus stack (both are in
+     * innermost-first order, so "pinned is a suffix" = "pinned path is
+     * a tail of the current focus path"). Comparing by id alone would
+     * produce duplicates in recursive functions. */
     let pinned_stack = sample_focus.pinned_stack;
-    let pinned_head_id =
-      Option.bind(pinned_stack, stack =>
-        Option.map(
-          (f: CallStack.frame) => f.id,
-          Util.ListUtil.hd_opt(stack),
-        )
-      );
+    let pinned_breadcrumb_index: option(int) =
+      switch (pinned_stack) {
+      | Some(ps)
+          when
+            ListUtil.is_suffix_of(
+              ~eq=CallStack.equal_frame,
+              ps,
+              sample_focus.call_stack,
+            ) =>
+        Some(List.length(ps) - 1)
+      | _ => None
+      };
 
     /* Top-level entry (always present when bar is shown)
      * Clicking resets cursor to top level (index -1) */
 
     /* Pre-compute display names for width calculation and rendering */
     let names =
-      Array.of_list(List.map(resolve_display_name(~info_map), call_stack));
+      Array.of_list(
+        List.map(~f=resolve_display_name(~info_map), call_stack),
+      );
 
     /* Compute dynamic capacity based on actual bar width and entry names */
     let bar_width_px =
@@ -390,7 +402,7 @@ let view =
 
     /* Build a single breadcrumb entry (separator + entry node) for stack index i */
     let build_single_entry = (i: int): list(Node.t) => {
-      let frame: CallStack.frame = List.nth(call_stack, i);
+      let frame: CallStack.frame = List.nth_exn(call_stack, i);
       let app_id = frame.id;
       let display_text = names[i];
       let is_unknown =
@@ -414,9 +426,11 @@ let view =
         @ (is_focused ? ["focused"] : [])
         @ (is_ghost ? ["ghost"] : [])
         @ (is_unknown ? ["unknown"] : [])
-        @ (position_class != "" ? [position_class] : []);
+        @ (!String.equal(position_class, "") ? [position_class] : []);
 
-      let on_entry_click = evt =>
+      let on_entry_click = evt => {
+        /* clicking focuses the bar; restore editor focus so the caret stays visible */
+        FocusEffect.schedule_editor();
         switch (call_site_target) {
         | Some(target_id) =>
           Effect.Many([
@@ -425,8 +439,9 @@ let view =
           ])
         | None => set_focus_index(~globals, i, evt)
         };
+      };
 
-      let is_pinned = Some(app_id) == pinned_head_id;
+      let is_pinned = Some(i) == pinned_breadcrumb_index;
       let pin_icon =
         switch (is_pinned, pinned_stack) {
         | (true, Some(ps)) => [
@@ -471,7 +486,7 @@ let view =
       let sep_classes =
         ["breadcrumb-separator"]
         @ (sep_ghost ? ["ghost"] : [])
-        @ (position_class != "" ? [position_class] : []);
+        @ (!String.equal(position_class, "") ? [position_class] : []);
       let sep =
         span(~attrs=[Attr.classes(sep_classes)], [text({js|❯|js})]);
 
@@ -504,11 +519,12 @@ let view =
         let cap = compute_dynamic_cap(~names, ~focus=index, ~budget);
         let visible = compute_visible(~n, ~focus=index, ~cap);
         List.concat_map(
-          item =>
-            switch (item) {
-            | Entry(i) => build_single_entry(i)
-            | Ellipsis => ellipsis_node
-            },
+          ~f=
+            item =>
+              switch (item) {
+              | Entry(i) => build_single_entry(i)
+              | Ellipsis => ellipsis_node
+              },
           visible,
         );
       };
@@ -542,7 +558,10 @@ let view =
           };
         switch (def_target) {
         | Some(target_id) =>
-          let on_body_click = evt => jump_to(~globals, target_id, evt);
+          let on_body_click = evt => {
+            FocusEffect.schedule_editor();
+            jump_to(~globals, target_id, evt);
+          };
           let body_sep_ghost = max_index > index;
           let body_sep_classes =
             ["breadcrumb-separator"] @ (body_sep_ghost ? ["ghost"] : []);
@@ -570,9 +589,15 @@ let view =
         ~attrs=[
           Attr.classes(["clear-all"]),
           Attr.title("Remove all probes"),
-          Attr.on_pointerdown(_ =>
-            globals.inject_global(ActiveEditor(Probe(RemoveAll)))
-          ),
+          Attr.on_pointerdown(_
+            /* also switch auto-probe off, else the auto system repopulates
+               the probes we just cleared */
+            =>
+              Effect.Many([
+                globals.inject_global(Set(SetAutoprobe(AutoProbe.Off))),
+                globals.inject_global(ActiveEditor(Probe(RemoveAll))),
+              ])
+            ),
         ],
         [text("Clear all")],
       );
@@ -591,7 +616,7 @@ let view =
             Attr.class_("title"),
             Attr.title("Call stack of the focused probe sample"),
           ],
-          [text("probe focus")],
+          [text("stack focus")],
         ),
         div(~attrs=[Attr.class_("breadcrumbs")], entries @ body_icon),
         clear_all_button,

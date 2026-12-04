@@ -196,6 +196,19 @@ let cls_of: t => Cls.t =
   | InfoMPat({cls, _})
   | Secondary({cls, _}) => cls;
 
+/* Display label for a term's cls. The parser always builds numeric
+   negation as the Int op; statics may re-kind it (replace_un_op_cls),
+   so UnOp labels come from the elaborated op. */
+let cls_label = (info: t): string =>
+  switch (cls_of(info), info) {
+  | (Exp(UnOp(_)) as cls, InfoExp({elab_term, _})) =>
+    switch (Exp.term_of(elab_term)) {
+    | UnOp(op, _) => Operators.show_unop(op)
+    | _ => Cls.show(cls)
+    }
+  | (cls, _) => Cls.show(cls)
+  };
+
 let any_of: t => option(Any.t) =
   fun
   | InfoDrv({term, _}) => Some(Drv(term))
@@ -264,7 +277,7 @@ let marks_of: t => list(Mark.t) =
 let is_error = (ci: t): bool =>
   switch (ci) {
   | InfoDrv(drv) => DrvInfo.is_error(drv)
-  | _ => marks_of(ci) != []
+  | _ => !List.is_empty(marks_of(ci))
   };
 
 let warnings_of: t => list(Warning.list_item) =
@@ -279,7 +292,7 @@ let warnings_of: t => list(Warning.list_item) =
   | InfoMPat(_)
   | Secondary(_) => [];
 
-let is_warning = (ci: t): bool => warnings_of(ci) != [];
+let is_warning = (ci: t): bool => !List.is_empty(warnings_of(ci));
 
 /* A term is "typable" if it can meaningfully be assigned a type and will
    have a runtime value. This includes expressions and patterns, but excludes
@@ -310,7 +323,6 @@ let pat_probe_targets: pat => SubexpProbeTargets.t =
   ({probe_targets, _}) => probe_targets;
 let exp_ty: exp => Typ.t = ({ty, _}) => ty;
 let pat_ctx: pat => Ctx.t = ({ctx, _}) => ctx;
-let pat_ty: pat => Typ.t = ({ty, _}) => ty;
 let pat_constraint: pat => Coverage.Constraint.t =
   ({constraint_, _}) => constraint_;
 
@@ -347,20 +359,20 @@ let get_binding_site = (info: t): option(Id.t) => {
   switch (info) {
   | InfoExp({user_term: {term: Var(name), _}, ctx, _}) =>
     let* entry = Ctx.lookup_var(ctx, name);
-    entry.id == Id.invalid ? None : Some(entry.id);
+    Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
   | InfoExp({user_term: {term: Constructor(name, _), _}, ctx, _})
   | InfoPat({user_term: {term: Constructor(name, _), _}, ctx, _}) =>
     switch (Ctx.lookup_ctr(ctx, name)) {
-    | Some(entry) when entry.id != Id.invalid => Some(entry.id)
+    | Some(entry) when !Id.equal(entry.id, Id.invalid) => Some(entry.id)
     | _ =>
       /* Fallback: capitalized names (modules) parse as Constructor
          but bind as VarEntry via the Constructor-to-Var fallback */
       let* entry = Ctx.lookup_var(ctx, name);
-      entry.id == Id.invalid ? None : Some(entry.id);
+      Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
     }
   | InfoTyp({user_term: {term: Var(name), _}, ctx, _}) =>
     let* id = Ctx.lookup_tvar_id(ctx, name);
-    id == Id.invalid ? None : Some(id);
+    Id.equal(id, Id.invalid) ? None : Some(id);
   | _ => None
   };
 };

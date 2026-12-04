@@ -1,124 +1,24 @@
 open Language;
+open Poly;
 
 /* This module generates TyDi suggestions which depend
- * neither on the typing context or the backpack */
+ * neither on the typing context nor the missing shards */
 
 let leading_expander = " ";
-
-/* Specifies type information for syntactic forms. Could in principle be
- * derived by generating segments from Forms, parsing them to terms, and
- * running Statics, but for now, new forms e.g. operators must be added
- * below manually.  */
-module Typ = {
-  let unk: Typ.t = Unknown(Internal) |> Typ.fresh;
-
-  let of_const_mono_delim: list((Token.t, Typ.t)) = [
-    ("true", Atom(Bool) |> Typ.fresh),
-    ("false", Atom(Bool) |> Typ.fresh),
-    //("[]", List(unk)), / *NOTE: would need to refactor buffer for this to show up */
-    //("()", Prod([])), /* NOTE: would need to refactor buffer for this to show up */
-    ("\"\"", Atom(String) |> Typ.fresh), /* NOTE: Irrelevent as second quote appears automatically */
-    ("_", unk),
-  ];
-
-  /* Only need to add forms here if they have a non-trivial type */
-  let of_leading_delim: list((Token.t, Typ.t)) = [
-    ("fun" ++ leading_expander, Arrow(unk, unk) |> Typ.fresh),
-    (
-      "typfun" ++ leading_expander,
-      Poly(Var("") |> TPat.fresh, unk) |> Typ.fresh,
-    ),
-    ("test" ++ leading_expander, Prod([]) |> Typ.fresh),
-    ("of_jdmt" ++ leading_expander, unk),
-    ("of_ctx" ++ leading_expander, unk),
-    ("of_prop" ++ leading_expander, unk),
-    ("of_alfa_exp" ++ leading_expander, unk),
-    ("of_alfa_typ" ++ leading_expander, unk),
-    ("of_alfa_pat" ++ leading_expander, unk),
-    ("of_alfa_tpat" ++ leading_expander, unk),
-  ];
-
-  let of_infix_delim: list((Token.t, Typ.term)) = [
-    ("|>", Unknown(Internal)),
-    (",", Prod([unk, unk])),
-    ("::", List(unk)),
-    ("@", List(unk)),
-    (";", Unknown(Internal)),
-    ("&&", Atom(Bool)),
-    ("\\/", Atom(Bool)),
-    ("||", Atom(Bool)),
-    ("==.", Atom(Bool)),
-    ("==", Atom(Bool)),
-    ("!", Atom(Bool)),
-    ("!=", Atom(Bool)),
-    ("!=.", Atom(Bool)),
-    ("<", Atom(Bool)),
-    (">", Atom(Bool)),
-    ("<=", Atom(Bool)),
-    (">=", Atom(Bool)),
-    ("<.", Atom(Bool)),
-    (">.", Atom(Bool)),
-    ("<=.", Atom(Bool)),
-    (">=.", Atom(Bool)),
-    ("+", Atom(Int)),
-    ("-", Atom(Int)),
-    ("*", Atom(Int)),
-    ("/", Atom(Int)),
-    ("**", Atom(Int)),
-    ("+.", Atom(Float)),
-    ("-.", Atom(Float)),
-    ("*.", Atom(Float)),
-    ("/.", Atom(Float)),
-    ("**.", Atom(Float)),
-    ("++", Atom(String)),
-  ];
-
-  let expected: Info.t => Typ.t =
-    fun
-    | InfoExp({ana, _})
-    | InfoPat({ana, _}) => ana
-    | _ => Unknown(Internal) |> Typ.fresh;
-
-  let filter_by =
-      (
-        ctx: Ctx.t,
-        expected_ty: Typ.t,
-        self_tys: list((Token.t, Typ.t)),
-        delims: list(string),
-      )
-      : list((Token.t, Typ.t)) =>
-    List.filter_map(
-      delim =>
-        switch (List.assoc_opt(delim, self_tys)) {
-        | _ when Form.is_annoying_delim(delim) => None
-        | None => Some((delim, unk))
-        | Some(self_ty) when Typ.is_consistent(ctx, expected_ty, self_ty) =>
-          Some((delim, self_ty))
-        | Some(_) => None
-        },
-      delims,
-    );
-};
 
 /* Automatically collates most delimiters from Forms, notably all
  * mono delimiters, all infix operators, and all leading delimiters */
 module Delims = {
   let leading = (sort: Sort.t): list(Token.t) =>
     Form.delims
-    |> List.map(token => {
+    |> List.filter_map(~f=token => {
          let (lbl, _) = Form.Expansion.get(sort, token);
-         switch (Form.Molds.try_get(sort, lbl)) {
-         | None => []
-         | Some(molds) =>
-           molds
-           |> List.filter_map((_: Mold.t) =>
-                List.length(lbl) > 1 && token == List.hd(lbl)
-                  ? Some(token ++ leading_expander) : None
-              )
-         };
+         Form.remold_candidates(lbl, sort) != []
+         && List.length(lbl) > 1
+         && token == List.hd_exn(lbl)
+           ? Some(token ++ leading_expander) : None;
        })
-    |> List.flatten
-    |> List.sort_uniq(compare);
+    |> Token.sort_uniq;
 
   let leading_exp = leading(Exp);
   let leading_pat = leading(Pat);
@@ -143,20 +43,17 @@ module Delims = {
     | _ => []
     };
 
+  /* compound forms only: single tokens registered merely as atoms
+   * (e.g. infix-delimiter prefixes) are not infix suggestions */
   let infix = (sort: Sort.t): list(Token.t) =>
     Form.delims
-    |> List.map(token => {
-         List.filter_map(
-           (m: Mold.t) =>
-             m.out == sort && Mold.is_infix_op(m) ? Some(token) : None,
-           switch (Form.Molds.compound([token])) {
-           | Some(molds) => molds
-           | None => []
-           },
-         )
-       })
-    |> List.flatten
-    |> List.sort_uniq(compare);
+    |> List.filter(~f=token =>
+         Form.compound_defs([token])
+         |> List.exists(~f=((_, m): (Form.family, Mold.t)) =>
+              m.out == sort && Mold.is_infix_op(m)
+            )
+       )
+    |> Token.sort_uniq;
   let infix_exp = infix(Exp);
   let infix_pat = infix(Pat);
   let infix_typ = infix(Typ);
@@ -178,29 +75,21 @@ module Delims = {
 
   let const_mono = (sort: Sort.t): list(Token.t) =>
     Token.const_mono_delims
-    |> List.map(token => {
-         switch (Form.Molds.try_get(sort, [token])) {
-         | None => []
-         | Some(molds) =>
-           molds
-           |> List.filter_map((_: Mold.t) =>
-                List.mem(token, Token.const_mono_delims) ? Some(token) : None
-              )
-         }
-       })
-    |> List.flatten
-    |> List.sort_uniq(compare);
+    |> List.filter(~f=token => Form.remold_candidates([token], sort) != [])
+    |> Token.sort_uniq;
 
   /* base_typs (String, Int, Float, Bool, Nat, SInt) have Exp/Pat-sort
-   * molds (as constructors) but no type entry in Typ.of_const_mono_delim.
-   * Without an entry, filter_by assigns Unknown type, making them match
-   * any expected type. Exclude them from Exp and Pat suggestions;
-   * constructor suggestions come from TyDiCtx.bound_constructors instead.
-   * They remain in Typ sort for type-position completion. */
+   * molds (as constructors) but derive Unknown self types (free
+   * constructors), which would match any expected type. Exclude them
+   * from Exp and Pat suggestions; constructor suggestions come from
+   * TyDiCtx.bound_constructors instead. They remain in Typ sort for
+   * type-position completion. */
   let const_mono_exp =
-    const_mono(Exp) |> List.filter(t => !List.mem(t, Token.base_typs));
+    const_mono(Exp)
+    |> List.filter(~f=t => !List.mem(Token.base_typs, t, ~equal=String.equal));
   let const_mono_pat =
-    const_mono(Pat) |> List.filter(t => !List.mem(t, Token.base_typs));
+    const_mono(Pat)
+    |> List.filter(~f=t => !List.mem(Token.base_typs, t, ~equal=String.equal));
   let const_mono_typ = const_mono(Typ);
   let const_mono_drv_exp = const_mono(Drv(Exp));
   let const_mono_drv_typ = const_mono(Drv(Typ));
@@ -220,34 +109,151 @@ module Delims = {
     };
 };
 
+/* Specifies type information for syntactic forms. All tables are
+ * derived from the grammar at startup: each suggestible token is
+ * parsed to a minimal term (infix operators pick up convex holes as
+ * operands via regrout; leading delimiters expand to their completed
+ * forms) and run through Statics in an empty context; the resulting
+ * term's type is the entry. */
+module Typ = {
+  let unk: Typ.t = Unknown(Internal) |> Typ.fresh;
+
+  /* Consumers ignore Unknown provenance (is_consistent); normalize
+   * for stable, deterministic table entries */
+  let normalize_unknowns: Typ.t => Typ.t =
+    Typ.map_term(~f_typ=(continue, ty) =>
+      switch (Typ.term_of(ty)) {
+      | Unknown(_) => Typ.temp(Unknown(Internal))
+      | _ => continue(ty)
+      }
+    );
+
+  let derive_self_ty = (token: Token.t): option(Typ.t) =>
+    try(
+      switch (Parser.to_term(token, ~root=Exp)) {
+      | None => None
+      | Some(term) =>
+        let (info_map, _) = Statics.mk(CoreSettings.on, Ctx.empty, term);
+        switch (Id.Map.find_opt(Exp.rep_id(term), info_map)) {
+        | Some(InfoExp({ty, _})) => Some(normalize_unknowns(ty))
+        | _ => None
+        };
+      }
+    ) {
+    | _ => None
+    };
+
+  /* Deliberately untyped: forms whose minimal-form self type is
+   * inconsistent with the instances they are used to build, so a
+   * typed entry would suppress the suggestion exactly where it is
+   * wanted. "=" (labeled-tuple element) and "{" (module literal)
+   * derive singleton/empty products, inconsistent with the n-ary
+   * products in use; "proof_object" derives ProofOf(<hole>), and
+   * ProofOf consistency requires semantic exp equality. */
+  let deliberately_untyped: list(Token.t) = [
+    "=",
+    "{" ++ leading_expander,
+    "proof_object" ++ leading_expander,
+  ];
+
+  let derive_table = (tokens: list(Token.t)): list((Token.t, Typ.t)) =>
+    tokens
+    |> List.filter(~f=t =>
+         !List.mem(deliberately_untyped, t, ~equal=String.equal)
+       )
+    |> List.filter_map(~f=t =>
+         derive_self_ty(t) |> Option.map(~f=ty => (t, ty))
+       );
+
+  /* Lazy: each entry runs Parser + Statics per token, which is pure
+   * startup cost for the worker/CLI; forced at the suggestion call
+   * sites (suggest_form). */
+  let of_const_mono_delim: Lazy.t(list((Token.t, Typ.t))) =
+    lazy(
+      derive_table(
+        Token.sort_uniq(Delims.const_mono(Exp) @ Delims.const_mono(Pat)),
+      )
+    );
+
+  let of_infix_delim: Lazy.t(list((Token.t, Typ.t))) =
+    lazy(
+      derive_table(Token.sort_uniq(Delims.infix(Exp) @ Delims.infix(Pat)))
+    );
+
+  /* Leading delimiters (with expander) parse to their completed forms,
+   * so e.g. "fun " derives Arrow(?, ?) and "[ " derives [?]. Only the
+   * Exp/Pat domains matter: suggest_form consults the table only for
+   * those sorts. */
+  let of_leading_delim: Lazy.t(list((Token.t, Typ.t))) =
+    lazy(
+      derive_table(
+        Token.sort_uniq(Delims.leading(Exp) @ Delims.leading(Pat)),
+      )
+    );
+
+  let expected: Info.t => Typ.t =
+    fun
+    | InfoExp({ana, _})
+    | InfoPat({ana, _}) => ana
+    | _ => Unknown(Internal) |> Typ.fresh;
+
+  let filter_by =
+      (
+        ctx: Ctx.t,
+        expected_ty: Typ.t,
+        self_tys: list((Token.t, Typ.t)),
+        delims: list(string),
+      )
+      : list((Token.t, Typ.t)) =>
+    List.filter_map(
+      ~f=
+        delim =>
+          switch (List.Assoc.find(self_tys, delim, ~equal=Poly.equal)) {
+          | _ when Form.is_annoying_delim(delim) => None
+          | None => Some((delim, unk))
+          | Some(self_ty) when Typ.is_consistent(ctx, expected_ty, self_ty) =>
+            Some((delim, self_ty))
+          | Some(_) => None
+          },
+      delims,
+    );
+};
+
 let suggest_form =
     (ty_map, delims_of_sort, ci: Info.t): list(TyDiSuggestion.t) => {
   let sort = Info.sort_of(ci);
   let delims = delims_of_sort(sort);
   let filtered =
-    Typ.filter_by(Info.ctx_of(ci), Typ.expected(ci), ty_map, delims);
+    Typ.filter_by(
+      Info.ctx_of(ci),
+      Typ.expected(ci),
+      Lazy.force(ty_map),
+      delims,
+    );
   switch (sort) {
   | Exp =>
     List.map(
-      ((content, ty)) =>
-        TyDiSuggestion.{
-          content,
-          strategy: Exp(Common(NewForm(ty))),
-        },
+      ~f=
+        ((content, ty)) =>
+          TyDiSuggestion.{
+            content,
+            strategy: Exp(Common(NewForm(ty))),
+          },
       filtered,
     )
   | Pat =>
     List.map(
-      ((content, ty)) =>
-        TyDiSuggestion.{
-          content,
-          strategy: Pat(Common(NewForm(ty))),
-        },
+      ~f=
+        ((content, ty)) =>
+          TyDiSuggestion.{
+            content,
+            strategy: Pat(Common(NewForm(ty))),
+          },
       filtered,
     )
   | _ =>
     delims
-    |> List.map(content =>
+    |> List.map(~f=content =>
          TyDiSuggestion.{
            content,
            strategy: Typ(NewForm),
@@ -257,10 +263,7 @@ let suggest_form =
 };
 
 let suggest_operator: Info.t => list(TyDiSuggestion.t) =
-  suggest_form(
-    List.map(((a, b)) => (a, IdTagged.fresh(b)), Typ.of_infix_delim),
-    Delims.infix,
-  );
+  suggest_form(Typ.of_infix_delim, Delims.infix);
 
 let suggest_operand: Info.t => list(TyDiSuggestion.t) =
   suggest_form(Typ.of_const_mono_delim, Delims.const_mono);

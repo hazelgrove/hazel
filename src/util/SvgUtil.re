@@ -1,5 +1,36 @@
 open Virtual_dom.Vdom;
 
+let icon_size = 20.;
+
+/* Takes a list of paths as strings, a viewport as a string, and an optional
+   (string) transform to apply to each. */
+let simple_icon = (~transform="", ~view: string, ds: list(string)) =>
+  Node.create_svg(
+    "svg",
+    ~attrs=
+      Attr.[
+        create("viewBox", view),
+        create("width", sprintf("%fpx", icon_size)),
+        create("height", sprintf("%fpx", icon_size)),
+        create("preserveAspectRatio", "none"),
+      ],
+    List.map(
+      ~f=
+        d =>
+          Node.create_svg(
+            "path",
+            ~attrs=
+              [Attr.create("d", d)]
+              @ (
+                String.equal(transform, "")
+                  ? [] : [Attr.create("transform", transform)]
+              ),
+            [],
+          ),
+      ds,
+    ),
+  );
+
 module Point = {
   type t = {
     x: float,
@@ -68,16 +99,8 @@ module Path = {
       x: Float.of_int(x),
       y: Float.of_int(y),
     });
-  let l_ = (~dx, ~dy) =>
-    L_({
-      dx: Float.of_int(dx),
-      dy: Float.of_int(dy),
-    });
   let h = (~x) => H({x: Float.of_int(x)});
-  let h_ = (~dx) => H_({dx: Float.of_int(dx)});
   let v = (~y) => V({y: Float.of_int(y)});
-  let v_ = (~dy) => V_({dy: Float.of_int(dy)});
-
   let scale_cmd = (~scale_x=1., ~scale_y=1.) =>
     fun
     | (Z | M(_) | L(_) | H(_) | V(_) | A_(_)) as cmd => cmd
@@ -94,28 +117,10 @@ module Path = {
     | H_({dx}) => H_({dx: scale_x *. dx})
     | V_({dy}) => V_({dy: scale_y *. dy});
 
-  let scale = s => List.map(scale_cmd(~scale_x=s, ~scale_y=s));
-  let scale_x = s => List.map(scale_cmd(~scale_x=s));
-  let scale_y = s => List.map(scale_cmd(~scale_y=s));
+  let scale_x = s => List.map(~f=scale_cmd(~scale_x=s));
+  let scale_y = s => List.map(~f=scale_cmd(~scale_y=s));
 
-  let reverse = List.rev_map(scale_cmd(~scale_x=-1., ~scale_y=-1.));
-
-  let translate_cmd = (v: Vector.t) =>
-    fun
-    | (Z | M_(_) | L_(_) | H_(_) | V_(_) | A_(_)) as cmd => cmd
-    | M({x, y}) =>
-      M({
-        x: x +. v.dx,
-        y: y +. v.dy,
-      })
-    | L({x, y}) =>
-      L({
-        x: x +. v.dx,
-        y: y +. v.dy,
-      })
-    | H({x}) => H({x: x +. v.dx})
-    | V({y}) => V({y: y +. v.dy});
-  let translate = v => List.map(translate_cmd(v));
+  let reverse = List.rev_map(~f=scale_cmd(~scale_x=-1., ~scale_y=-1.));
 
   let string_of_flag =
     fun
@@ -125,16 +130,16 @@ module Path = {
   let string_of_command =
     fun
     | Z => "Z"
-    | M({x, y}) => Printf.sprintf("M %f %f", x, y)
-    | M_({dx, dy}) => Printf.sprintf("m %f %f", dx, dy)
-    | L({x, y}) => Printf.sprintf("L %f %f", x, y)
-    | L_({dx, dy}) => Printf.sprintf("l %f %f", dx, dy)
-    | H({x}) => Printf.sprintf("H %f", x)
-    | H_({dx}) => Printf.sprintf("h %f", dx)
-    | V({y}) => Printf.sprintf("V %f", y)
-    | V_({dy}) => Printf.sprintf("v %f", dy)
+    | M({x, y}) => sprintf("M %f %f", x, y)
+    | M_({dx, dy}) => sprintf("m %f %f", dx, dy)
+    | L({x, y}) => sprintf("L %f %f", x, y)
+    | L_({dx, dy}) => sprintf("l %f %f", dx, dy)
+    | H({x}) => sprintf("H %f", x)
+    | H_({dx}) => sprintf("h %f", dx)
+    | V({y}) => sprintf("V %f", y)
+    | V_({dy}) => sprintf("v %f", dy)
     | A_({rx, ry, x_axis_rotation, large_arc_flag, sweep_flag, dx, dy}) =>
-      Printf.sprintf(
+      sprintf(
         "a %f %f %f %s %s %f %f",
         rx,
         ry,
@@ -148,7 +153,7 @@ module Path = {
   let view = (~attrs: Attrs.t, path: t): Node.t => {
     let buffer = Buffer.create(List.length(path) * 20);
     path
-    |> List.iter(cmd => {
+    |> List.iter(~f=cmd => {
          Buffer.add_string(buffer, string_of_command(cmd));
          Buffer.add_string(buffer, " ");
        });

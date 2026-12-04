@@ -27,8 +27,13 @@ type provenance = {
   flag,
 };
 
+/* StringMap rather than VarMap: remove_pat_bindings runs at every binder
+ * over a map seeded with the whole builtins env, so lookups/removals must
+ * not walk an assoc list. */
 [@deriving (show({with_path: false}), sexp, yojson)]
-type reuse_map = VarMap.t_(provenance);
+type reuse_map = Maps.StringMap.t(provenance);
+
+let empty_reuse_map: reuse_map = Maps.StringMap.empty;
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type entry('state) = {
@@ -40,7 +45,11 @@ type entry('state) = {
 };
 
 [@deriving (show({with_path: false}), sexp, yojson)]
-type t('state) = {entries: Id.Map.t(entry('state))};
+type t('state) = {
+  entries: Id.Map.t(entry('state)),
+  /* Steps of the evaluation that produced this cache. */
+  steps: int,
+};
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type current('state) = {
@@ -54,7 +63,10 @@ type outbox('state) = {
   current: option(current('state)),
 };
 
-let empty: t('state) = {entries: Id.Map.empty};
+let empty: t('state) = {
+  entries: Id.Map.empty,
+  steps: 0,
+};
 
 let empty_outbox: outbox('state) = {
   completed: empty,
@@ -73,6 +85,7 @@ let outbox_is_empty = (outbox: outbox('state)): bool =>
 
 let add_entry =
     (id: Id.t, entry: entry('state), incr: t('state)): t('state) => {
+  ...incr,
   entries: Id.Map.add(id, entry, incr.entries),
 };
 
@@ -94,6 +107,7 @@ let set_outbox_current =
 };
 
 let add_stream = (stream: t('state), incr: t('state)): t('state) => {
+  ...incr,
   entries:
     Id.Map.union(
       (_, _old, new_) => Some(new_),
@@ -155,90 +169,90 @@ let visible_ids = (incr: t('state)): list(Id.t) => {
 let frozen_ids = (~incr: t('state)): list(Id.t) => visible_ids(incr);
 
 let equal_provenance = (a: provenance, b: provenance): bool =>
-  Id.equal(a.source, b.source) && a.path == b.path && a.flag == b.flag;
+  Id.equal(a.source, b.source)
+  && Poly.equal(a.path, b.path)
+  && Poly.equal(a.flag, b.flag);
 
 let make_clean = (reuse_map: reuse_map): reuse_map =>
-  List.map(
-    ((name, prov: provenance)) =>
-      (
-        name,
-        {
-          ...prov,
-          flag: Clean,
-        },
-      ),
+  Maps.StringMap.map(
+    (prov: provenance) =>
+      {
+        ...prov,
+        flag: Clean,
+      },
     reuse_map,
   );
 
 let equal_reuse_map = (a: reuse_map, b: reuse_map): bool =>
-  List.length(a) == List.length(b)
-  && List.for_all(
-       ((name, prov)) =>
-         switch (VarMap.lookup(b, name)) {
-         | Some(prov') => equal_provenance(prov, prov')
-         | None => false
-         },
-       a,
-     );
+  Maps.StringMap.equal(equal_provenance, a, b);
 
 /* `$hole` is a statics-only sentinel for unused-variable warnings. It is not
  * a runtime dependency, so it should not participate in reuse provenance. */
-let is_runtime_dependency = (name: string): bool => name != "$hole";
+let is_runtime_dependency = (name: string): bool =>
+  !String.equal(name, "$hole");
 
 let restrict_to_co_ctx = (reuse_map: reuse_map, co_ctx: CoCtx.t): reuse_map =>
-  List.fold_right(
-    ((name, _), projected) =>
-      if (!is_runtime_dependency(name)) {
-        projected;
-      } else {
-        switch (VarMap.lookup(reuse_map, name)) {
-        | Some(prov) => [(name, prov), ...projected]
-        | None => projected
-        };
-      },
+  List.fold_left(
+    ~f=
+      (projected, (name, _)) =>
+        if (!is_runtime_dependency(name)) {
+          projected;
+        } else {
+          switch (Maps.StringMap.find_opt(name, reuse_map)) {
+          | Some(prov) => Maps.StringMap.add(name, prov, projected)
+          | None => projected
+          };
+        },
+    ~init=empty_reuse_map,
     VarMap.to_list(co_ctx),
-    [],
   );
 
 let reuse_map_for_co_ctx =
     (reuse_map: reuse_map, co_ctx: CoCtx.t): option(reuse_map) =>
-  List.fold_right(
-    ((name, _), acc) =>
-      if (!is_runtime_dependency(name)) {
-        acc;
-      } else {
-        switch (acc) {
-        | None => None
-        | Some(projected) =>
-          switch (VarMap.lookup(reuse_map, name)) {
-          | Some(prov) => Some([(name, prov), ...projected])
+  List.fold_left(
+    ~f=
+      (acc, (name, _)) =>
+        if (!is_runtime_dependency(name)) {
+          acc;
+        } else {
+          switch (acc) {
           | None => None
-          }
-        };
-      },
+          | Some(projected) =>
+            switch (Maps.StringMap.find_opt(name, reuse_map)) {
+            | Some(prov) => Some(Maps.StringMap.add(name, prov, projected))
+            | None => None
+            }
+          };
+        },
+    ~init=Some(empty_reuse_map),
     VarMap.to_list(co_ctx),
-    Some([]),
   );
 
 // For builtins
 let clean_reuse_map_of_env = (env: Environment.t(Exp.t)): reuse_map =>
   env
   |> Environment.to_list
-  |> List.map(((name, _)) =>
-       (
-         name,
-         {
-           source: Id.invalid,
-           path: [],
-           flag: Clean,
-         },
-       )
+  |> List.fold_left(
+       ~f=
+         (acc, (name, _)) =>
+           Maps.StringMap.add(
+             name,
+             {
+               source: Id.invalid,
+               path: [],
+               flag: Clean,
+             },
+             acc,
+           ),
+       ~init=empty_reuse_map,
      );
 
-let remove_pat_bindings = (pat: Pat.t, reuse_map: reuse_map): reuse_map => {
-  let bound = Pat.bound_vars(pat);
-  List.filter(((name, _)) => !List.mem(name, bound), reuse_map);
-};
+let remove_pat_bindings = (pat: Pat.t, reuse_map: reuse_map): reuse_map =>
+  List.fold_left(
+    ~f=(acc, name) => Maps.StringMap.remove(name, acc),
+    ~init=reuse_map,
+    Pat.bound_vars(pat),
+  );
 
 let pat_label = (pat: Pat.t): option(string) =>
   switch (pat.term) {
@@ -247,7 +261,8 @@ let pat_label = (pat: Pat.t): option(string) =>
   };
 
 let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
-  let rec go = (path: list(projection), pat: Pat.t): reuse_map =>
+  let rec go =
+          (path: list(projection), pat: Pat.t): list((string, provenance)) =>
     switch (pat.term) {
     | EmptyHole
     | MultiHole(_)
@@ -279,24 +294,29 @@ let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
     | Tuple(ps) =>
       let arity = List.length(ps);
       ps
-      |> List.mapi((i, p) => go([TupleIndex(arity, i), ...path], p))
-      |> List.flatten;
+      |> List.mapi(~f=(i, p) => go([TupleIndex(arity, i), ...path], p))
+      |> List.concat;
     | ListLit(ps) =>
       let arity = List.length(ps);
       ps
-      |> List.mapi((i, p) => go([ListIndex(arity, i), ...path], p))
-      |> List.flatten;
+      |> List.mapi(~f=(i, p) => go([ListIndex(arity, i), ...path], p))
+      |> List.concat;
     | Cons(hd, tl) =>
       go([ConsHead, ...path], hd) @ go([ConsTail, ...path], tl)
     };
-  go([], pat);
+  go([], pat) |> Maps.StringMap.of_list;
 };
 
 let with_pat_provenance =
     (~source_id: Id.t, ~flag: flag, pat: Pat.t, reuse_map: reuse_map)
     : reuse_map =>
-  pat_provenance(~source_id, ~flag, pat)
-  @ remove_pat_bindings(pat, reuse_map);
+  /* Domains are disjoint: remove_pat_bindings removes exactly the names
+   * pat_provenance produces. Prefer the pattern's entry regardless. */
+  Maps.StringMap.union(
+    (_name, from_pat, _outer) => Some(from_pat),
+    pat_provenance(~source_id, ~flag, pat),
+    remove_pat_bindings(pat, reuse_map),
+  );
 
 let update_maps_after_binding =
     (~rhs_reused: bool, ~source_id: Id.t, pat: Pat.t, ~reuse_map: reuse_map)
@@ -307,7 +327,7 @@ let update_maps_after_binding =
 
 let reuse_check =
     (
-      ~call_stack: CallStack.state,
+      ~call_stack: CallStack.t,
       ~prev: t('state),
       ~reuse_map: reuse_map,
       ~eval_info: EvalInfo.t,
@@ -316,12 +336,10 @@ let reuse_check =
     : option(entry('state)) => {
   open OptUtil.Syntax;
 
-  let* () = OptUtil.some_if(call_stack.stack == [] && !is_empty(prev), ());
+  let* () =
+    OptUtil.some_if(List.is_empty(call_stack) && !is_empty(prev), ());
   let* entry = Id.Map.find_opt(id, prev.entries);
   let* info = EvalInfo.find_opt(id, eval_info);
-
-  let elab_same = Exp.fast_equal(entry.prev_elab, info.elab_term);
-  let* () = OptUtil.some_if(elab_same, ());
 
   let* current_reuse_map = reuse_map_for_co_ctx(reuse_map, info.co_ctx);
   let* () =
@@ -329,6 +347,18 @@ let reuse_check =
       equal_reuse_map(entry.prev_reuse_map, current_reuse_map),
       (),
     );
+
+  let elab_same =
+    Exp.fast_equal(entry.prev_elab, info.elab_term)
+    /* fast_equal ignores annotations; lexeme-only edits (e.g. an unknown
+       operator @@ -> @@@) change display and stuck-application semantics,
+       so they must invalidate reuse too */
+    && List.equal(
+         Option.equal(String.equal),
+         Exp.lexeme_trace(entry.prev_elab),
+         Exp.lexeme_trace(info.elab_term),
+       );
+  let* () = OptUtil.some_if(elab_same, ());
 
   let* () =
     OptUtil.some_if(
