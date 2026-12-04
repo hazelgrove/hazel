@@ -1,8 +1,10 @@
 # Parameterized Types
 
-This document tracks the design and implementation of parameterized types in Hazel.
+This document describes parameterized types and multi-binder polymorphism
+in Hazel: the surface syntax, how the type-level and value-level forms
+relate, and how statics, elaboration and evaluation implement them.
 
-## Surface Goal
+## Surface syntax
 
 Hazel accepts declarations such as:
 
@@ -33,13 +35,18 @@ ordinary type. Tuple-arrow kinds are atomic: they admit neither partial
 application nor over-application of a multi-param constructor.
 
 - `Either(Int, Bool)` — well-kinded, becomes a regular `Type`.
-- `Either(Int)` — rejected as `expects 2 arguments, got 1`.
+- `Either(Int)` — rejected as `expects 2 type arguments, got 1`.
 - `List(Int, Bool)` (for a 1-parameter `List`) — rejected as
-  `expects 1 argument, got 2`.
+  `expects 1 type argument, got 2`.
 - `Either((Int, Bool))` — extra parens make `(Int, Bool)` a single
   tuple-typed argument, so this is also a 1-of-2 arity error.
 - `List((Int, Bool))` — a list of pairs (single-arg application whose
   argument is a `Prod`).
+
+An annotation with a kind error is marked once, at the ill-kinded part;
+that part then stands for `?`, so `let x : Either(Int) = A(3)` does not
+also report a mismatch on `A(3)`. A type hole applied to arguments,
+`?(Int)`, is a hole, just as an applied expression hole `?(1)` is.
 
 Recursive aliases remain implicit, matching existing Hazel type aliases:
 
@@ -55,32 +62,123 @@ Recursion is fully supported, including non-uniform recursion such
 as `type List(a) = + Nil + Cons(a, List((Int, a)))` (see *Higher-kinded
 recursive types* below).
 
-### Type-level type functions (`abs`) as alias bodies
+The prelude's `Option(a)` (`None`, `Some`) and `Either(a, b)` (`L`, `R`) are
+parameterized this way.
 
-The prefix-binder form `type T(a, b, …) = body` has an equivalent spelling
-using a type-level `abs`:
+## `typfun`, `poly`, `abs` and `type T(a) = …`
+
+Four forms bind type variables. Two belong to values and two to types, and
+it helps to keep them apart:
+
+| Form | Level | What it is | Its type or kind |
+|---|---|---|---|
+| `typfun a -> e` | value | a *type abstraction*: a value that takes a type argument | a `poly` type |
+| `poly a -> t` | type | the type of a `typfun` | kind `Type` |
+| `abs a -> t` | type | a *type function*: maps types to types | kind `Type -> Type` |
+| `type T(a) = t` | declaration | shorthand for `type T = abs a -> t` | `T` has kind `Type -> Type` |
+
+### `typfun` and `poly`: polymorphic values
+
+`typfun` is System F's big lambda (Λ). It makes a value that is
+parameterized by a type, and `e@<T>` applies it to a type:
 
 ```hazel
-type Option = abs a -> + None + Some(a) in
-type Either = abs a, b -> + Left(a) + Right(b) in
-type List = abs a -> + Nil + Cons(a, List(a)) in
+let id : poly a -> a -> a =
+  typfun a -> fun x : a -> x
+in
+id@<Int>(3)
 ```
 
-`abs a -> body` introduces a `TypAbs(a, body)` in the type language. In
-alias-head position, a single `abs` (multi-binder or otherwise) is
-collapsed into the corresponding `Param(head, params)` form so it elaborates
-the same way as the prefix-binder syntax — same `(Type, …) -> Type` kind,
-same polymorphic constructor schemas.
+The type of a `typfun` is a `poly` type, with the same binders. Several
+type variables can be bound at once, and one type application then
+supplies all of them:
 
-A *curried* alias body like `abs a -> abs b -> body` is **not**
-collapsed: each unary `TypAbs` stays as its own binder so the alias has the
-curried kind `Type -> Type -> kind(body)` and accepts curried applications
-`T(a)(b)`. Partial applications like `T(String) :: Type -> Type` are
-well-kinded and may themselves be used as alias bodies.
+```hazel
+let map : poly a, b -> (a -> b, [a]) -> [b] =
+  typfun a, b -> fun (f, xs) ->
+    case xs
+    | [] => []
+    | h :: t => f(h) :: map@<a, b>(f, t)
+    end
+in
+map@<Int, String>(string_of_int, [1, 2, 3])
+```
 
-The `TypAbs` form is meaningful only as the body of a `type` declaration;
-higher-kinded type parameters (e.g. `type Functor(f : Type -> Type) = …`)
-are not part of this implementation.
+- The binder list may be parenthesized: `typfun (a, b) -> …`,
+  `poly (a, b) -> …`.
+- In a type application, commas separate arguments: `f@<Int, Bool>` is
+  two arguments, while `f@<(Int, Bool)>` is one argument, a tuple type.
+- `poly a, b -> t` and the curried `poly a -> poly b -> t` are different
+  types, just as a function of a pair differs from a curried function.
+  The curried one is the type of `typfun a -> typfun b -> …` and is
+  applied one argument at a time, `f@<Int>@<Bool>`.
+- Binder names do not matter: `typfun b, a -> …` checks against
+  `poly a, b -> …` with `b` standing for the first type argument, and
+  `poly a, b -> a -> b` is the same type as `poly x, y -> x -> y`.
+- A name may be bound only once per binder list: `typfun a, a -> …` and
+  `poly a, a -> …` mark both `a`s as duplicates. Nesting is fine:
+  `poly a -> poly a -> a` shadows.
+
+A `poly` type is an ordinary type (kind `Type`): values have it, and it can
+appear anywhere a type can, as in the higher-rank argument of
+`poly a, b -> (poly c -> c -> c, a, b) -> (a, b)`.
+
+### `abs` and `type T(a) = …`: type functions
+
+`abs` is the type-level counterpart of `fun`: `abs a -> t` is a function
+from types to types. It is not the type of any value; it must be applied
+before anything can have the resulting type. Its usual use is as the body
+of a type alias, and the header form `type T(a) = t` is shorthand for it:
+
+```hazel
+type Option = abs a -> + None + Some(a) in   # same as type Option(a) = … #
+type Either = abs a, b -> + L(a) + R(b) in   # same as type Either(a, b) = … #
+let x : Option(Int) = Some(3) in
+...
+```
+
+Both spellings give the alias the same kind and its constructors the same
+polymorphic schemas. Only `abs` can write a *curried* type function, which
+can be partially applied:
+
+```hazel
+type Result = abs err -> abs ok -> + Error(err) + Ok(ok) in
+type StringResult = Result(String) in   # kind Type -> Type #
+let r : StringResult(Int) = Ok(1) in
+...
+```
+
+Higher-kinded type parameters (`type Functor(f : Type -> Type) = …`) are not
+supported; the parameters of `abs` and of `type T(…)` have kind `Type`.
+
+### Telling them apart
+
+`poly` and `abs` look alike but mean different things:
+
+```hazel
+type IdP = poly a -> a -> a in   # a type: the polymorphic identity's #
+type IdA = abs a -> a -> a in    # a type function: IdA(Int) = Int -> Int #
+let f : IdP = typfun a -> fun x -> x in
+let g : IdA(Int) = fun x -> x + 1 in
+(f@<Int>(1), g(1))
+```
+
+`f` is one polymorphic value, used at a type with `f@<Int>`. `g` is an
+ordinary monomorphic function whose type is computed by applying `IdA` to
+`Int`. Using a type function where a type is needed (`let y : IdA = …`) is a
+kind error, and applying a `poly` type to arguments (`IdP(Int)`) is an
+error that suggests `e@<T>` instead.
+
+Constructors of parameterized types bridge the two levels: `Some` has the
+schema `poly a -> a -> Option(a)`. Hazel instantiates it from the expected
+type (`let x : Option(Int) = Some(3)`), or at `?` when the expected type
+says nothing, and it can also be instantiated explicitly: `Some@<Int>(3)`.
+
+### Keywords
+
+`typfun` is a keyword everywhere. `poly`, `abs` and `rec` are keywords in
+type positions. So that `abs` reads only as the type-function keyword, the
+integer absolute-value builtin is called `abs_int` (next to `abs_float`).
 
 ## Naming
 
@@ -89,10 +187,24 @@ are not part of this implementation.
 | Type-level: parameterized type applied to args — `Either(Int, Bool)` | `Typ.TypParamAp(typ_t, typ_t)` | "Type parameter application" |
 | Multi-arg bundle inside a `TypParamAp` | `Typ.TypTuple(list(typ_t))` | "Type parameter argument tuple" |
 | Type-level type function — `abs a -> body` | `Typ.TypAbs(tpat_t, typ_t)` | "Type-level function" |
+| Value-level type abstraction — `typfun a -> e` | `Exp.TypFun(tpat_t, exp_t, option(Var.t))` | "Type Function Literal" |
+| Binder list — `a, b` in `poly a, b -> t` | `TPat.Tuple(list(tpat_t))` | "Type binder tuple" |
+| Alias head — `T(a, b)` in `type T(a, b) = t` | `TPat.Param(tpat_t, list(tpat_t))` | "Parameterized type alias" |
 
-`TypTuple` only ever appears as the second argument of a `TypParamAp`. It
-has no kind on its own; its elements must match the callee's tuple-arrow
-kind.
+`TypTuple` only ever appears as the second argument of a `TypParamAp`, or
+as the type argument of a value-level `TypAp` (`e@<A, B>`). It has no kind
+on its own; its elements must match the callee's tuple-arrow kind.
+
+The tylr forms are `FormId.TypFun` (`typfun … ->`, sort `Exp`),
+`FormId.TypAbs` (`abs … ->`, sort `Typ`) and `FormId.Poly` (`poly … ->`,
+sort `Typ`). The Menhir tokens are `TYP_FUN` and `TYP_ABS`, and the Menhir
+AST nodes are `TypFun(tpat, exp)` and `TypAbsType(tpat, typ)`.
+
+Multi-binder forms take their binders all at once. `TPat.binders_of`
+flattens a binder list, and `Typ.subst_many` substitutes for all of them
+simultaneously (renaming apart first when an argument mentions a binder),
+so permuted names never capture. `Typ.shared_binders` does the same when
+two multi-binder `poly`s or `abs`es meet.
 
 ## Parsing & disambiguation
 
@@ -139,12 +251,12 @@ absorb `Unknown` callees: applying any args to `Unknown` yields `Unknown`.
 Kind comparison uses `TypKind.consistent` (similar to `Typ.is_consistent`):
 two kinds are consistent if `Unknown` could be refined to make them match.
 
-The `Mark.TypParamApplyArityMismatch` is emitted by `Statics.status_for_node`
-when the argument count differs from the kind's arity at a `TypParamAp` site.
-Its message — which includes the callee type pretty-printed — reads:
+The `Mark.TypParamApplyArityMismatch` is emitted by the `status_for_node`
+helper of `Statics.utyp_to_info_map` when the argument count differs from
+the kind's arity at a `TypParamAp` site. Its message reads:
 
 ```
-`Either` expects 2 arguments, got 1
+The type function expects 2 type arguments, got 1
 ```
 
 `Mark.TypParamApplyNonArrowKind` is emitted when the callee has kind `Type`
@@ -157,13 +269,20 @@ from value-annotation positions (where the kind must be `Type`).
 partial parameterized applications used as alias bodies don't get spurious
 `expected Type, got Type -> Type` marks.
 
-The kind of a type expression is computed by the top-level
-`Statics.kind_of_typ`, which is the single source of truth: `TyAlias` calls
+The kind of a type expression is computed by `Kinding.kind_of_typ`, which
+is the single source of truth: `TyAlias` calls
 it once on the alias body and threads the result through `Ctx.extend_alias`
 (so downstream `Var(name)` references see the right kind via
 `Ctx.lookup_tvar_typ_kind`) and `utpat_to_info_map`'s `~alias_kind`
 parameter (so the cursor inspector at the alias's name shows the matching
 kind).
+
+`Kinding.erase_kind_errors` replaces the ill-kinded parts of a type with
+`?`: an unapplied type function, or an application with the wrong number
+or kinds of arguments, or whose callee is not a type function. Statics
+analyzes annotations, type arguments and alias definitions against the
+erased type, so each kind error is marked once, at its own site, instead
+of cascading into a mismatch on the annotated term.
 
 ## Schemas of parameterized constructors
 
@@ -183,6 +302,12 @@ argument against the tuple binder element-wise in one substitution step.
 When an expected type is available, such as `Either(Int, Bool)`,
 constructor checking uses the instantiated sum so `A(3)` is checked against
 `Int -> Either(Int, Bool)`.
+
+When several sum types in scope declare a constructor of the same name,
+`ConstructorStaticsHelpers.lookup_ctr_for_ana` picks the entry declared in
+the sum that the expected type denotes (by declaration id), as for
+non-parameterized types. Failing that, it takes the innermost entry
+consistent with the expected type, else the innermost.
 
 ## Elaboration of polymorphic constructors
 
@@ -248,16 +373,16 @@ would expose the body's self-references to a binder that no longer wraps a
 
 To peer inside a higher-kinded recursive type (for constructor matching,
 sum extraction, type meet across `Sum`/`Rec` shapes, etc.), use
-`Typ.unfold_one`. It performs one step of the standard μ-unrolling rule:
+`Typ.unfold_family`. It performs one step of the standard μ-unrolling rule:
 
 \[
   \mu X{:}\kappa.\; F \;\equiv\; F[\mu X / X]
 \]
 
 For `TypParamAp(Rec(name, TypAbs(p, body)), arg)` it substitutes the whole
-`Rec(name, …)` for `Var(name)` in `body`, then β-reduces with `arg`. (For
-multi-arg applications the helper `Typ.apply_args` peels one `TypAbs` per
-`TypTuple` element.) The resulting body has self-references of the shape
+`Rec(name, …)` for `Var(name)` in `body`, then β-reduces with `arg`
+(`Typ.beta`, which takes a `TypTuple` of matching arity in one step for a
+multi-binder `TypAbs`). The resulting body has self-references of the shape
 `TypParamAp(Rec(name, TypAbs(p, body)), <inner_arg>)` — each one is the
 recursive family applied at the relevant inner argument, exactly the
 canonical encoding for that specialization. For uniform recursion
@@ -266,7 +391,7 @@ transformation of `arg`.
 
 ### Where this matters
 
-- `get_sum_constructors` calls `unfold_one` on `TypParamAp(Rec, _)` to
+- `get_sum_constructors` calls `unfold_family` on `TypParamAp(Rec, _)` to
   extract the constructor map for a parameterized recursive type.
 - `meet` compares two `TypParamAp(Rec, _)` structurally (same `Rec`, meet
   arguments) and falls back to one-step unfolding when one side is a
@@ -300,14 +425,14 @@ Parameterized type aliases inside modules export their full representation
 through the module's labeled-tuple type. See `docs/modules.md` for the full
 mechanics; the parameterized-types specifics:
 
-- `ExpandModule.collect_type_exports` handles `Param(head, params)` tpats
+- `ModuleHelpers.collect_type_exports` handles `Param(head, params)` tpats
   by building a `TypAbs`-chain over the params (wrapped in `Rec` for
   self-referential definitions) and `Ctx.extend_alias`-ing it with the
   matching `(Type, …) -> Type` kind.
 - `M.T(Int)` requires `dot` to bind tighter than the type-level postfix
   `T(args)` (`type_sum_ap`). `Precedence.dot` is set to a smaller (=
   tighter) value than `type_sum_ap` so qualified type access binds first.
-- `Statics.kind_of_typ` for `ProdProjection(_)` resolves the projection
+- `Kinding.kind_of_typ` for `ProdProjection(_)` resolves the projection
   through `weak_head_normalize` and recurses on the projected field's
   actual representation, so a parameterized export reports its full
   `(Type, …) -> Type` kind.
@@ -326,6 +451,10 @@ Focused coverage lives in:
 - `test/statics/Test_Statics_ParameterizedTypes.re` for kind errors,
   multi-arg applications, arity mismatches, constructor elaboration, and
   curried `abs` aliases.
+- `test/statics/Test_Statics_TypeFunctions.re` for type functions against
+  the kinds their positions expect, kind errors marked once, applied type
+  holes, permuted and duplicate binders, and a constructor name shared by
+  two parameterized types.
 - `test/statics/Test_Statics_Modules.re` for parameterized type aliases
   exported from a module, including recursive ones
   (`module M = { type L(a) = +Nil + Cons(a, L(a)) }`).
