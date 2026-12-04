@@ -467,16 +467,62 @@ let count_tests =
       },
     ),
   ];
+/* A labeled singleton prints as its field, so the Prod's ids have to land
+   on the parens the printer adds around it, or they colour nothing. */
+let labeled_singleton_ids_emitted =
+  test_case(
+    "labeled singleton's ids are emitted",
+    `Quick,
+    () => {
+      let {dynamic_ids, emitted, _} =
+        dynamic_ids_and_printed(
+          ~static_typ=IdTagged.FreshGrammar.Typ.prod([]),
+          ~dynamic_typ=
+            IdTagged.FreshGrammar.Typ.(
+              prod([tup_label(explicit_non_label(), string())])
+            ),
+        );
+      check(bool, "subset", true, Id.Set.subset(dynamic_ids, emitted));
+    },
+  );
+
+/* A bad sum entry `+ (_=T)` keeps its parens, and they carry the singleton
+   Prod's ids. */
+let labeled_singleton_sum_entry_ids_emitted =
+  test_case(
+    "labeled singleton sum entry's ids are emitted",
+    `Quick,
+    () => {
+      let {dynamic_ids, emitted, _} =
+        dynamic_ids_and_printed(
+          ~static_typ=IdTagged.FreshGrammar.Typ.prod([]),
+          ~dynamic_typ=
+            Typ.fresh(
+              Sum([
+                ConstructorMap.BadEntry(
+                  IdTagged.FreshGrammar.Typ.(
+                    prod([tup_label(explicit_non_label(), var("t"))])
+                  ),
+                ),
+              ]),
+            ),
+        );
+      check(bool, "subset", true, Id.Set.subset(dynamic_ids, emitted));
+    },
+  );
+
 let tests = [
   ("TypToSegment.Regions", region_tests),
   (
     "TypToSegment.Ids",
     count_tests
     @ [
+      labeled_singleton_ids_emitted,
       QCheck_alcotest.to_alcotest(qcheck_dynamic_ids_are_emitted),
       QCheck_alcotest.to_alcotest(qcheck_fully_dynamic_colours_everything),
       QCheck_alcotest.to_alcotest(qcheck_identical_colours_nothing),
       QCheck_alcotest.to_alcotest(qcheck_prepared_ids_are_sufficient),
+      labeled_singleton_sum_entry_ids_emitted,
     ],
   ),
 ];
