@@ -1,8 +1,12 @@
-/* The name of a type variable. Most are as the user wrote them. Statics
-   renames a binder whose written name is already bound, so that it cannot
-   capture the earlier binding; the renamed binder keeps its written name
-   and is numbered apart from it. Its text is its written name; only
-   `tag`, for display, tells renamings apart. */
+/* The name of a type variable. Most are as the user wrote them. The rest
+   are renamings, which keep no binder from capturing a variable it should
+   not: statics renames a binder whose written name is already bound
+   (shadowing), and substitution renames a binder that would capture a free
+   variable of what it substitutes. This is Barendregt's variable
+   convention, kept only for the binders that would break it rather than
+   for all of them. A renaming keeps its written name and is numbered apart
+   from it. Its text is its written name; only `tag`, for display, tells
+   renamings apart. */
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type t;
