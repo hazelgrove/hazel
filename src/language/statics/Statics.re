@@ -308,7 +308,6 @@ and uexp_to_info_map =
   };
   let go_pat =
     upat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, ~probe_ids);
-  let go_typ = utyp_to_info_map(~ctx, ~ancestors=ancestors_inclusive);
   /* Analyze an expression in label position. Adds info for the label
      directly (like TupLabel does for its children) and returns
      the label name if valid. Used by CustomStatics for builtin label args. */
@@ -444,10 +443,8 @@ and uexp_to_info_map =
         m,
       );
     | Asc(e, t2) =>
-      let (t, m) = go_typ(t2, ~expects=TypExpectation.TypeExpected, m);
-      /* Desugar any Sig types in the annotation without full normalization */
-      let t_ty =
-        Typ.desugar_sig(ctx, t.user_term) |> Typ.unbound_to_unknown(ctx);
+      let (t, t_ty, m) =
+        utyp_to_ty_and_info_map(~ctx, ~ancestors=ancestors_inclusive, t2, m);
       let (e, e_elab, m) = go(~ana=t_ty, ~ctx=t.ctx, e, m);
       let typ_refs =
         ModuleHelpers.collect_module_refs_in_typ(ctx, Typ.rep_id(t2), t2);
@@ -1786,8 +1783,13 @@ and uexp_to_info_map =
     | TypAp(fn, utyp) =>
       let typfn_ana = Poly(EmptyHole |> TPat.fresh, syn) |> Typ.temp;
       let (fn, fn_elab, m) = go(~ana=typfn_ana, fn, m);
-      let (utyp_info, m) =
-        utyp_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utyp, m);
+      let (utyp_info, arg_ty, m) =
+        utyp_to_ty_and_info_map(
+          ~ctx,
+          ~ancestors=ancestors_inclusive,
+          utyp,
+          m,
+        );
       let utyp = utyp_info.user_term;
       let elab_term = TypAp(fn_elab, Typ.normalize(ctx, utyp)) |> rewrap;
       let (option_name, ty_body) = MatchedTyp.poly_pair_tolerant(ctx, fn.ty);
@@ -1795,8 +1797,7 @@ and uexp_to_info_map =
       | Some(name) =>
         add(
           ~elab_term,
-          ~elab_syn_ty=
-            Typ.subst(Typ.unbound_to_unknown(ctx, utyp), name, ty_body),
+          ~elab_syn_ty=Typ.subst(arg_ty, name, ty_body),
           ~marks=[],
           ~co_ctx=fn.co_ctx,
           ~probe_targets=fn.probe_targets,
@@ -3696,11 +3697,8 @@ and upat_to_info_map =
         m,
       );
     | Asc(p, ann) =>
-      let (ann, m) =
-        utyp_to_info_map(~ctx, ~ancestors=ancestors_inclusive, ann, m);
-      /* Desugar any Sig types in the annotation without full normalization */
-      let ann_ty =
-        Typ.desugar_sig(ctx, ann.user_term) |> Typ.unbound_to_unknown(ctx);
+      let (ann, ann_ty, m) =
+        utyp_to_ty_and_info_map(~ctx, ~ancestors=ancestors_inclusive, ann, m);
       let (p, p_elab, m) =
         go(~ctx, ~under_ascription=true, ~ana=ann_ty, p, m);
       add(
@@ -3765,6 +3763,18 @@ and utyp_to_info_map =
     Typ.resolve_vars(ctx, utyp),
     m,
   )
+/* utyp_to_info_map, and the type the written type stands for, as a type
+   statics checks against: its signatures desugared to labeled tuples,
+   which meet and join unify with module types, without the rest of
+   normalization, and each name ctx does not bind unknown, so a binding
+   in scope where the type is used cannot capture it. */
+and utyp_to_ty_and_info_map =
+    (~ctx, ~ancestors, utyp: Typ.t, m: Map.t): (Info.typ, Typ.t, Map.t) => {
+  let (info, m) = utyp_to_info_map(~ctx, ~ancestors, utyp, m);
+  let ty =
+    Typ.desugar_sig(ctx, info.user_term) |> Typ.unbound_to_unknown(ctx);
+  (info, ty, m);
+}
 and resolved_utyp_to_info_map =
     (
       ~ctx,

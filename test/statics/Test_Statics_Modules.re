@@ -224,6 +224,17 @@ let test_matching_sig_multi =
     ),
   );
 
+/* Sec 13c: A signature as a type argument stands for what it does as an
+   annotation, so a module ascribed it is an argument of that type */
+let test_sig_type_argument =
+  fully_consistent_typecheck(
+    "Signature as a type argument matches it as an annotation",
+    {|let f = typfun A -> fun x : A -> x in
+let m : { let y : Int } = { let y = 1 } in
+f@<{ let y : Int }>(m)|},
+    Some(prod([tup_label(label("y"), int())])),
+  );
+
 /* ===== TYPE ERROR TESTS ===== */
 
 /* Type mismatch: annotation says Int, module provides String */
@@ -812,6 +823,7 @@ let tests = (
     test_empty_sig_annotation,
     test_matching_sig_annotation,
     test_matching_sig_multi,
+    test_sig_type_argument,
     /* Type error tests (Sections B errors) */
     test_error_type_mismatch,
     test_error_type_mismatch_multi,
