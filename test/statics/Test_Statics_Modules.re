@@ -2948,6 +2948,45 @@ let test_case_rule_leaving_module_scope =
 y + 1|},
   );
 
+let test_sig_member_keeps_outer_alias_def =
+  fully_consistent_typecheck(
+    "A signature's type member does not capture its name in an outer alias's definition",
+    {|type A = Int in
+type T = A in
+let f = fun (s : { type A = Bool; let y : T; type T = Int }) -> s.y + 1 in
+1|},
+    Some(int()),
+  );
+
+let test_sig_member_keeps_outer_alias_def_mismatch =
+  reports_errors(
+    1,
+    "A signature's type member named like an outer alias's definition is not it",
+    {|type A = Int in
+type T = A in
+let f = fun (s : { type A = Bool; let y : T; type T = Int }) -> if s.y then 1 else 2 in
+1|},
+  );
+
+let test_sig_module_member_keeps_outer_path_root =
+  fully_consistent_typecheck(
+    "A signature's module member does not capture the root of an outer alias's path",
+    {|module M = { type U = Int } in
+type T = M.U in
+let f = fun (s : { module M : { type U = Bool }; let y : T; type T = Int; let z : M.U }) -> !(s.z) && (s.y + 1 == 2) in
+1|},
+    Some(int()),
+  );
+
+let test_renamed_sig_member_is_found_by_siblings =
+  fully_consistent_typecheck(
+    "A signature's renamed type member is the one its later items and nested signatures name",
+    {|type A = Int in
+let f = fun (s : { type A = Bool; let y : A; let w : { type A = Int; let v : A } }) -> !(s.y) && (s.w.v + 1 == 2) in
+1|},
+    Some(int()),
+  );
+
 let tests = (
   "Statics.Modules",
   [
@@ -3210,5 +3249,9 @@ let tests = (
     test_type_item_does_not_capture_abstract_tvar_in_arithmetic,
     test_nested_type_item_does_not_capture_abstract_tvar,
     test_renamed_type_item_is_member_by_name,
+    test_sig_member_keeps_outer_alias_def,
+    test_sig_member_keeps_outer_alias_def_mismatch,
+    test_sig_module_member_keeps_outer_path_root,
+    test_renamed_sig_member_is_found_by_siblings,
   ],
 );
