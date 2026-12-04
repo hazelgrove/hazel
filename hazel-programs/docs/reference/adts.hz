@@ -134,15 +134,15 @@ in
 type Result2 = ResultP(String, Exp) in
 let res1' : Result2 = res1 in # no error, Result == Result2 #
 
-# The same type function, written with typfun #
-type ResultP' = typfun err, ok ->
+# The same type function, written with abs #
+type ResultP' = abs err, ok ->
   + Error(err)
   + Ok(ok) in
 type Result3 = ResultP'(String, Exp) in
 let res1'' : Result3 = res1 in # no error, Result == Result3 #
 
-# Nested typfuns take their arguments one at a time #
-type ResultP_curried = typfun err -> typfun ok ->
+# Nested abs binders take their arguments one at a time #
+type ResultP_curried = abs err -> abs ok ->
   + Error(err)
   + Ok(ok) in
 type Result4 = ResultP_curried(String)(Exp) in

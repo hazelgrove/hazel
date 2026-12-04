@@ -30,7 +30,7 @@ let rec append_exp = (e1: Language.Exp.t, e2: Language.Exp.t): Language.Exp.t =>
   | Constructor(_)
   | Closure(_)
   | Fun(_)
-  | TypAbs(_)
+  | TypFun(_)
   | FixF(_)
   | Forall(_)
   | Tuple(_)

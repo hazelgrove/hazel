@@ -138,7 +138,7 @@ let exp_mark_to_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
     | None => "Livelit unbound and not found"
     | Some(_) => "(internal)"
     }
-  | TypAbsApplyArityMismatch({expected, actual}) =>
+  | TypFunApplyArityMismatch({expected, actual}) =>
     prn(
       "The polymorphic value takes %d type argument%s, got %d",
       expected,

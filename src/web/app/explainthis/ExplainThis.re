@@ -908,9 +908,9 @@ let decide =
       | Atom(Nat(i)) => get_message(TerminalExp.nat_exps(i))
       | ListLit(terms) =>
         get_message(ListExp.listlits(~n=List.length(terms)))
-      | TypAbs(tpat, body, _) =>
+      | TypFun(tpat, body, _) =>
         get_message(
-          TypAbsExp.typ_abss(
+          TypFunctionExp.typ_funs(
             ~binders=binder_names(tpat),
             ~body_id=IdTagged.rep_id(body),
           ),
@@ -1290,7 +1290,7 @@ let decide =
         )
       | TypAp(f, typ) =>
         get_message(
-          TypAppExp.typabsaps(
+          TypAppExp.typfunaps(
             ~f_id=IdTagged.rep_id(f),
             ~typ_ids=List.map(~f=IdTagged.rep_id, type_args(typ)),
           ),
@@ -1586,9 +1586,9 @@ let decide =
           ~tbody_id=IdTagged.rep_id(body),
         ),
       )
-    | TypFun(tpat, body) =>
+    | TypAbs(tpat, body) =>
       get_message(
-        TypFunTyp.typfun(
+        TypAbsTyp.typabs(
           ~binders=binder_names(tpat),
           ~tbody_id=IdTagged.rep_id(body),
           ~kind=TypKind.to_string(Kinding.kind_of_typ(typ_info.ctx, typ)),

@@ -11,7 +11,7 @@ type list_examples =
   | Cons2;
 
 [@deriving (show({with_path: false}), sexp, yojson)]
-type typabs_examples =
+type typfun_examples =
   | Basic
   | Multi;
 
@@ -80,7 +80,7 @@ type example_id =
   | RecTyp
   | Deferral
   | List(list_examples)
-  | TypAbs(typabs_examples)
+  | TypFun(typfun_examples)
   | Fun(fun_examples)
   | Label1
   | Label2
@@ -103,10 +103,10 @@ type example_id =
   | Forall
   | Yes
   | UseExp1
-  | TypAbsAp
-  | TypAbsAp2
-  | TypFunTyp1
-  | TypFunTyp2
+  | TypFunAp
+  | TypFunAp2
+  | TypAbsTyp1
+  | TypAbsTyp2
   | TypParamAp1
   | TypParamAp2
   | ParamTyAlias1
@@ -217,7 +217,7 @@ type form_id =
   | ListExp
   | ConsExp
   | ListConcatExp
-  | TypAbsExp
+  | TypFunctionExp
   | FunctionExp(pat_sub_form_id)
   | LabeledExp
   | DotExp
@@ -228,7 +228,7 @@ type form_id =
   | FixExp(pat_sub_form_id)
   | TheoremExp
   | ProofObjectExp
-  | TypAbsApExp
+  | TypFunApExp
   | FunApExp
   | ConApExp
   | DeferredApExp
@@ -278,7 +278,7 @@ type form_id =
   | VarTyp
   | ListTyp
   | PolyTyp
-  | TypFunTyp
+  | TypAbsTyp
   | TypParamApTyp
   | TypArgsTyp
   | RecTyp

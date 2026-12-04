@@ -412,21 +412,21 @@ x",
       test_case("Module with bare expression", `Quick, () =>
         exp_check(module_([Mod.mod_exp(int(42))]), {|{ 42 }|})
       ),
-      /* Multi-binder abs: bare comma-separated and parenthesized
-         binder lists both parse to a single `TypAbs(TPat.Tuple([…]),
+      /* Multi-binder typfun: bare comma-separated and parenthesized
+         binder lists both parse to a single `TypFun(TPat.Tuple([…]),
          …)`. A single parenthesized binder collapses to the bare
          tpat. */
-      test_case("abs with bare multi-binder", `Quick, () =>
+      test_case("typfun with bare multi-binder", `Quick, () =>
         exp_check(
-          typ_abs(
+          typ_fun(
             TPat.tuple([TPat.var("a"), TPat.var("b")]),
             empty_hole(),
             None,
           ),
-          {|abs a, b -> ?|},
+          {|typfun a, b -> ?|},
         )
       ),
-      test_case("abs with parenthesized multi-binder", `Quick, ()
+      test_case("typfun with parenthesized multi-binder", `Quick, ()
         /* The parens around the binder list are preserved in the AST
            as a `Parens` wrapper around the `Tuple`, so the
            structured-editor display can round-trip them. Semantics
@@ -434,43 +434,43 @@ x",
            `Parens`. */
         =>
           exp_check(
-            typ_abs(
+            typ_fun(
               TPat.parens(TPat.tuple([TPat.var("a"), TPat.var("b")])),
               empty_hole(),
               None,
             ),
-            {|abs (a, b) -> ?|},
+            {|typfun (a, b) -> ?|},
           )
         ),
-      test_case("abs with parenthesized single-binder", `Quick, () =>
+      test_case("typfun with parenthesized single-binder", `Quick, () =>
         exp_check(
-          typ_abs(TPat.parens(TPat.var("a")), empty_hole(), None),
-          {|abs (a) -> ?|},
+          typ_fun(TPat.parens(TPat.var("a")), empty_hole(), None),
+          {|typfun (a) -> ?|},
         )
       ),
-      /* Type-level type function `typfun a -> body` (TypFun), the
+      /* Type-level type function `abs a -> body` (TypAbs), the
          prefix-binder spelling of `type T(a) = body`. */
-      test_case("typfun (type-level) single-binder", `Quick, () =>
+      test_case("abs (type-level) single-binder", `Quick, () =>
         exp_check(
           ty_alias(
             TPat.var("Id"),
-            Typ.typ_fun(TPat.var("a"), Typ.var("a")),
+            Typ.typ_abs(TPat.var("a"), Typ.var("a")),
             empty_hole(),
           ),
-          {|type Id = typfun a -> a in ?|},
+          {|type Id = abs a -> a in ?|},
         )
       ),
-      test_case("typfun (type-level) with multi-binder", `Quick, () =>
+      test_case("abs (type-level) with multi-binder", `Quick, () =>
         exp_check(
           ty_alias(
             TPat.var("Pair"),
-            Typ.typ_fun(
+            Typ.typ_abs(
               TPat.tuple([TPat.var("a"), TPat.var("b")]),
               Typ.prod([Typ.var("a"), Typ.var("b")]),
             ),
             empty_hole(),
           ),
-          {|type Pair = typfun a, b -> (a, b) in ?|},
+          {|type Pair = abs a, b -> (a, b) in ?|},
         )
       ),
       /* Regression: parenthesizing a grout-rooted segment classifies the

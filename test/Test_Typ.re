@@ -1011,7 +1011,7 @@ let normalize_tests = (
         let ctx = Builtins.ctx_init(None);
         let ty =
           typ_param_ap(
-            typ_fun(Var("a") |> TPat.temp, list(var("a"))),
+            typ_abs(Var("a") |> TPat.temp, list(var("a"))),
             int(),
           );
         check(
@@ -1027,7 +1027,7 @@ let normalize_tests = (
       `Quick,
       () => {
         let option_ty =
-          typ_fun(
+          typ_abs(
             Var("a") |> TPat.temp,
             sum([
               ConstructorMap.Variant(
@@ -1075,7 +1075,7 @@ let normalize_tests = (
         let param = Var("a") |> TPat.temp;
         let recursive_list_a = typ_param_ap(var(list_name), var("a"));
         let list_body =
-          typ_fun(
+          typ_abs(
             param,
             sum([
               ConstructorMap.Variant(
@@ -1134,7 +1134,7 @@ let type_function_tests = {
     Typ.fresh(
       Rec(
         TPat.fresh(Var("NU")),
-        Typ.fresh(TypFun(TPat.fresh(Var("a")), body)),
+        Typ.fresh(TypAbs(TPat.fresh(Var("a")), body)),
       ),
     );
   };
@@ -1166,20 +1166,20 @@ let type_function_tests = {
           consistent("poly a, b -> a", "poly a -> a"),
         )
       ),
-      test_case("multi-binder typfun meets up to renaming", `Quick, () =>
+      test_case("multi-binder abs meets up to renaming", `Quick, () =>
         check(
           bool,
           "consistent",
           true,
-          consistent("typfun a, b -> (a, b)", "typfun x, y -> (x, y)"),
+          consistent("abs a, b -> (a, b)", "abs x, y -> (x, y)"),
         )
       ),
-      test_case("beta takes a TypTuple for a multi-binder typfun", `Quick, () =>
+      test_case("beta takes a TypTuple for a multi-binder abs", `Quick, () =>
         check(
           typ,
           "reduced",
           parse("(Int, Bool)"),
-          Typ.normalize(ctx, parse("(typfun a, b -> (a, b))(Int, Bool)")),
+          Typ.normalize(ctx, parse("(abs a, b -> (a, b))(Int, Bool)")),
         )
       ),
       test_case("a single tuple argument is not two arguments", `Quick, () =>
@@ -1190,7 +1190,7 @@ let type_function_tests = {
           switch (
             Typ.weak_head_normalize(
               ctx,
-              parse("(typfun a, b -> (a, b))((Int, Bool))"),
+              parse("(abs a, b -> (a, b))((Int, Bool))"),
             ).
               term
           ) {
@@ -1290,7 +1290,7 @@ let type_function_tests = {
                     Rec(
                       TPat.fresh(Var("L")),
                       Typ.fresh(
-                        TypFun(TPat.fresh(Var("a")), parse("L((a, a))")),
+                        TypAbs(TPat.fresh(Var("a")), parse("L((a, a))")),
                       ),
                     ),
                   ),

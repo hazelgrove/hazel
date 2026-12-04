@@ -18,8 +18,8 @@ open AST
 %token <string> LIVELIT_IDENT
 %token MOD_SEMI
 %token TYP
-%token TYP_ABS
 %token TYP_FUN
+%token TYP_ABS
 %token FIX
 %token WILD
 %token QUESTION
@@ -145,7 +145,7 @@ open AST
    bodies absorb it). Type arrows and sums are tighter than the hole
    (a sum's terms cannot contain one), and binder bodies absorb it, as
    in the editor; Test_Menhir's ConcaveMarker group pins each case.
-   BINDER_BODY: the arrow-bodied binders (fun/fix/typfun, poly/rec)
+   BINDER_BODY: the arrow-bodied binders (fun/fix/typfun, poly/abs/rec)
    absorb a following hole into the body, like let/if; they carry this
    level instead of DASH_ARROW's, which frees the arrow token to sit
    TIGHTER than the hole so a type arrow reduces first
@@ -291,7 +291,7 @@ typ:
     | QUESTION { UnknownType(EmptyHole) }
     | UNIT { TupleType([]) }
     | POLY; a = polyTpat; DASH_ARROW; t = typ { PolyType(a, t) } %prec BINDER_BODY
-    | TYP_FUN; a = polyTpat; DASH_ARROW; t = typ { TypFunType(a, t) } %prec BINDER_BODY
+    | TYP_ABS; a = polyTpat; DASH_ARROW; t = typ { TypAbsType(a, t) } %prec BINDER_BODY
     | t = tupleType { t }
     | OPEN_SQUARE_BRACKET; t = typ; CLOSE_SQUARE_BRACKET { ArrayType(t) }
     (* Type application `T(a)` / `T(a, b)`. A constructor-named head is
@@ -504,7 +504,7 @@ tpat:
     | v = CONSTRUCTOR_IDENT {VarTPat v}
     | t1 = tpat; CONCAVE_HOLE; t2 = tpat {BinHoleTPat(t1, t2)}
 
-(* `poly a, b -> t` and `typfun a, b -> e` allow a comma-separated list of
+(* `poly a, b -> t`, `abs a, b -> t` and `typfun a, b -> e` allow a comma-separated list of
    binders directly, with optional parens around the list (`poly (a, b) -> t`).
    A single tpat collapses to a bare tpat; two or more become a `TupleTPat`. *)
 polyTpat:
@@ -571,7 +571,7 @@ exp:
     | f = funExp {f}
     | FALSE { Atom (Bool false) }
     | FIX;  p = funPat; DASH_ARROW; e = exp { FixF(p, e) } %prec BINDER_BODY
-    | TYP_ABS; t = polyTpat; DASH_ARROW; e = exp {TypAbs(t, e)} %prec BINDER_BODY
+    | TYP_FUN; t = polyTpat; DASH_ARROW; e = exp {TypFun(t, e)} %prec BINDER_BODY
     | QUESTION { EmptyHole }
     | a = filterAction; cond = exp; IN; body = exp { Filter(a, cond, body)} %prec LET_EXP
     | TEST; e = exp; END { Test(e) }

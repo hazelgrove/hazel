@@ -235,7 +235,7 @@ let rec collect_type_exports =
            | ModType(tpat, typ) =>
              /* As for `type` in an expression (Statics' TyAlias), a
                 parameterized alias `type T(a, b) = body` stands for the
-                type function `typfun a, b -> body`. */
+                type function `abs a, b -> body`. */
              let alias =
                switch (tpat.term) {
                | Var(name) => Some((name, TPat.rep_id(tpat), [], typ))
@@ -256,8 +256,8 @@ let rec collect_type_exports =
                let ty_fun =
                  switch (params) {
                  | [] => body
-                 | [param] => TypFun(param, body) |> Typ.temp
-                 | _ => TypFun(TPat.fresh(Tuple(params)), body) |> Typ.temp
+                 | [param] => TypAbs(param, body) |> Typ.temp
+                 | _ => TypAbs(TPat.fresh(Tuple(params)), body) |> Typ.temp
                  };
                let (resolved, alias_ty) =
                  switch (Typ.recursive_def(name, ty_fun)) {

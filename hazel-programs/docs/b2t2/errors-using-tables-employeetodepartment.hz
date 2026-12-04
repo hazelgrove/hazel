@@ -26,14 +26,14 @@ let departments : [Department] = (
   ]
 ) in
 let tfilter =
-  abs row ->
+  typfun row ->
     fun (t : [row], pred : (row -> Bool)) ->
       filter(t, pred) : [row] in
 let get_row =
-  abs row -> fun (t : [row], n : Int) -> nth(t, n) : row in
+  typfun row -> fun (t : [row], n : Int) -> nth(t, n) : row in
 let build_column =
-  abs row ->
-    abs row' ->
+  typfun row ->
+    typfun row' ->
       fun (t : [row], fn : (row -> row')) ->
         map(t, fn) : [row'] in
 let incorrect =

@@ -51,7 +51,7 @@ let ctr_ana_typ =
     | ProofOf(_)
     | ProdProjection(_)
     | ProdExtension(_)
-    | TypFun(_)
+    | TypAbs(_)
     | TypParamAp(_)
     | TypTuple(_)
     | Sig(_) =>

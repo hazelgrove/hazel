@@ -55,30 +55,30 @@ Recursion is fully supported, including non-uniform recursion such
 as `type List(a) = + Nil + Cons(a, List((Int, a)))` (see *Higher-kinded
 recursive types* below).
 
-### Type-level type functions (`typfun`) as alias bodies
+### Type-level type functions (`abs`) as alias bodies
 
 The prefix-binder form `type T(a, b, …) = body` has an equivalent spelling
-using a type-level `typfun`:
+using a type-level `abs`:
 
 ```hazel
-type Option = typfun a -> + None + Some(a) in
-type Either = typfun a, b -> + Left(a) + Right(b) in
-type List = typfun a -> + Nil + Cons(a, List(a)) in
+type Option = abs a -> + None + Some(a) in
+type Either = abs a, b -> + Left(a) + Right(b) in
+type List = abs a -> + Nil + Cons(a, List(a)) in
 ```
 
-`typfun a -> body` introduces a `TypFun(a, body)` in the type language. In
-alias-head position, a single `typfun` (multi-binder or otherwise) is
+`abs a -> body` introduces a `TypAbs(a, body)` in the type language. In
+alias-head position, a single `abs` (multi-binder or otherwise) is
 collapsed into the corresponding `Param(head, params)` form so it elaborates
 the same way as the prefix-binder syntax — same `(Type, …) -> Type` kind,
 same polymorphic constructor schemas.
 
-A *curried* alias body like `typfun a -> typfun b -> body` is **not**
-collapsed: each unary `TypFun` stays as its own binder so the alias has the
+A *curried* alias body like `abs a -> abs b -> body` is **not**
+collapsed: each unary `TypAbs` stays as its own binder so the alias has the
 curried kind `Type -> Type -> kind(body)` and accepts curried applications
 `T(a)(b)`. Partial applications like `T(String) :: Type -> Type` are
 well-kinded and may themselves be used as alias bodies.
 
-The `TypFun` form is meaningful only as the body of a `type` declaration;
+The `TypAbs` form is meaningful only as the body of a `type` declaration;
 higher-kinded type parameters (e.g. `type Functor(f : Type -> Type) = …`)
 are not part of this implementation.
 
@@ -88,7 +88,7 @@ are not part of this implementation.
 |---|---|---|
 | Type-level: parameterized type applied to args — `Either(Int, Bool)` | `Typ.TypParamAp(typ_t, typ_t)` | "Type parameter application" |
 | Multi-arg bundle inside a `TypParamAp` | `Typ.TypTuple(list(typ_t))` | "Type parameter argument tuple" |
-| Type-level type function — `typfun a -> body` | `Typ.TypFun(tpat_t, typ_t)` | "Type-level function" |
+| Type-level type function — `abs a -> body` | `Typ.TypAbs(tpat_t, typ_t)` | "Type-level function" |
 
 `TypTuple` only ever appears as the second argument of a `TypParamAp`. It
 has no kind on its own; its elements must match the callee's tuple-arrow
@@ -233,18 +233,18 @@ and produces the sum body — i.e.
   \;+\; \mathit{Cons}(a, X(a))
 \]
 
-Hazel stores this as `Rec(List, TypFun(a, Sum[Nil, Cons(a,
+Hazel stores this as `Rec(List, TypAbs(a, Sum[Nil, Cons(a,
 TypParamAp(Var("List"), a))]))`: the `Rec` binder names the higher-kinded
-fixed point and the inner `TypFun` exposes the type-level abstraction over
+fixed point and the inner `TypAbs` exposes the type-level abstraction over
 `a`. Inside the body, `Var("List")` refers to the `Rec` binder and has kind
 `* → *`, so `TypParamAp(Var("List"), arg)` is well-formed for any `arg`.
 
 The application `TypParamAp(Var("List"), Int)` is the canonical normal form
 for `List(Int)`. After alias resolution it becomes `TypParamAp(Rec(List,
-TypFun(a, …)), Int)`, and `weak_head_normalize` intentionally leaves it in
-that shape — *it is the WHNF*. Eagerly β-reducing through the `TypFun`
+TypAbs(a, …)), Int)`, and `weak_head_normalize` intentionally leaves it in
+that shape — *it is the WHNF*. Eagerly β-reducing through the `TypAbs`
 would expose the body's self-references to a binder that no longer wraps a
-`TypFun`, leaving them ill-formed.
+`TypAbs`, leaving them ill-formed.
 
 To peer inside a higher-kinded recursive type (for constructor matching,
 sum extraction, type meet across `Sum`/`Rec` shapes, etc.), use
@@ -254,11 +254,11 @@ sum extraction, type meet across `Sum`/`Rec` shapes, etc.), use
   \mu X{:}\kappa.\; F \;\equiv\; F[\mu X / X]
 \]
 
-For `TypParamAp(Rec(name, TypFun(p, body)), arg)` it substitutes the whole
+For `TypParamAp(Rec(name, TypAbs(p, body)), arg)` it substitutes the whole
 `Rec(name, …)` for `Var(name)` in `body`, then β-reduces with `arg`. (For
-multi-arg applications the helper `Typ.apply_args` peels one `TypFun` per
+multi-arg applications the helper `Typ.apply_args` peels one `TypAbs` per
 `TypTuple` element.) The resulting body has self-references of the shape
-`TypParamAp(Rec(name, TypFun(p, body)), <inner_arg>)` — each one is the
+`TypParamAp(Rec(name, TypAbs(p, body)), <inner_arg>)` — each one is the
 recursive family applied at the relevant inner argument, exactly the
 canonical encoding for that specialization. For uniform recursion
 `<inner_arg> = arg`; for non-uniform recursion `<inner_arg>` may be a
@@ -271,10 +271,10 @@ transformation of `arg`.
 - `meet` compares two `TypParamAp(Rec, _)` structurally (same `Rec`, meet
   arguments) and falls back to one-step unfolding when one side is a
   `Sum`/`Rec` form that needs to be rolled into the other's shape.
-- `normalize` treats `TypParamAp(Rec(_, TypFun(_, _)), _)` as a normal form,
+- `normalize` treats `TypParamAp(Rec(_, TypAbs(_, _)), _)` as a normal form,
   so recursive types do not infinitely expand.
 - Constructor elaboration carries the canonical
-  `TypParamAp(Rec(_, TypFun(_, _)), _)` form in
+  `TypParamAp(Rec(_, TypAbs(_, _)), _)` form in
   `Constructor(_, Some(Some(_)))` annotations, so re-statics on evaluated
   results meets and unfolds them correctly even after the original
   `type List(a) = …` alias has been stripped from the elaboration.
@@ -288,7 +288,7 @@ self-application has the form `TypParamAp(Var("List"), Prod(Int, a))` where
 the argument is a *transformation* of the parameter, not the parameter
 itself. With the higher-kinded representation this is straightforward:
 after one unfolding the resulting body has
-`TypParamAp(Rec(List, TypFun(a, …)), Prod(Int, Int))` self-references at
+`TypParamAp(Rec(List, TypAbs(a, …)), Prod(Int, Int))` self-references at
 the same `Rec`, applied at the inner argument. Static type-checking
 elaborates each nested constructor with its own `TypAp(Cons, …)` wrapper
 at the right level, evaluation runs to completion, and re-statics on the
@@ -301,7 +301,7 @@ through the module's labeled-tuple type. See `docs/modules.md` for the full
 mechanics; the parameterized-types specifics:
 
 - `ExpandModule.collect_type_exports` handles `Param(head, params)` tpats
-  by building a `TypFun`-chain over the params (wrapped in `Rec` for
+  by building a `TypAbs`-chain over the params (wrapped in `Rec` for
   self-referential definitions) and `Ctx.extend_alias`-ing it with the
   matching `(Type, …) -> Type` kind.
 - `M.T(Int)` requires `dot` to bind tighter than the type-level postfix
@@ -325,7 +325,7 @@ Focused coverage lives in:
 - `test/Test_Menhir.re` for `type Option(a)` and `Option(Int)` parsing.
 - `test/statics/Test_Statics_ParameterizedTypes.re` for kind errors,
   multi-arg applications, arity mismatches, constructor elaboration, and
-  curried `typfun` aliases.
+  curried `abs` aliases.
 - `test/statics/Test_Statics_Modules.re` for parameterized type aliases
   exported from a module, including recursive ones
   (`module M = { type L(a) = +Nil + Cons(a, L(a)) }`).

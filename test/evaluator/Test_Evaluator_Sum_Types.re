@@ -206,7 +206,7 @@ let tests = (
         );
         evaluation_test(
           ~ignore_constructor_types=true,
-          "Indet when unboxing constructor as abs",
+          "Indet when unboxing constructor as typfun",
           typ_ap(
             constructor(
               "B",

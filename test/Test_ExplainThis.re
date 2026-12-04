@@ -225,19 +225,19 @@ let corpus = [
   ("let-annot-pat", "let x : Int = 1 in x"),
   /* Application patterns — reaches AppPat.funaps/conaps. */
   ("ap-pat", "let f(x) = x * 2 in f(3)"),
-  /* Type abstractions — reaches TypAbsExp. */
-  ("abs", "abs a -> fun x : a -> x"),
+  /* Type abstractions — reaches TypFunctionExp. */
+  ("typfun", "typfun a -> fun x : a -> x"),
   /* Parameterized types, type functions, multi-binder poly and type
-     application — reach ParamTyAliasExp, ParamTPat, TypFunTyp,
-     TypParamApTyp, TypArgsTyp, PolyTyp, TupleTPat and TypAbsApExp. */
+     application — reach ParamTyAliasExp, ParamTPat, TypAbsTyp,
+     TypParamApTyp, TypArgsTyp, PolyTyp, TupleTPat and TypFunApExp. */
   (
     "param-alias",
     "type T(a, b) = (a, b) in let x : T(Int, Bool) = (1, true) in x",
   ),
-  ("typfun", "type F = typfun a -> [a] in let x : F(Int) = [1] in x"),
+  ("abs", "type F = abs a -> [a] in let x : F(Int) = [1] in x"),
   (
     "poly2",
-    "let f : poly a, b -> (a, b) -> a = abs a, b -> fun (x, _) -> x in f@<Int, Bool>",
+    "let f : poly a, b -> (a, b) -> a = typfun a, b -> fun (x, _) -> x in f@<Int, Bool>",
   ),
   /* Labeled tuple pattern — reaches FunctionExp.functions_tuplabel. */
   ("fun-tuplabel", "fun (x=y) -> y"),
@@ -474,12 +474,12 @@ x => VarExp colorings=[]
 x => VarPat colorings=[]|},
   ),
   (
-    "abs",
+    "typfun",
     {|a => VarTPat colorings=[]
 a => VarTyp colorings=[]
-abs a -> fun x:(a) -> x => TypAbsExp colorings=[a,fun x:(a) -> x]
 fun x:(a) -> x => (FunctionExp Base) colorings=[x,x:(a)]
 fun x:(a) -> x => (FunctionExp Var) colorings=[x,x]
+typfun a -> fun x:(a) -> x => TypFunctionExp colorings=[a,fun x:(a) -> x]
 x => VarExp colorings=[]
 x => VarPat colorings=[]
 x:(a) => TypAnnPat colorings=[a,x]|},
@@ -511,7 +511,7 @@ x => VarPat colorings=[]
 x:(T(Int, Bool)) => TypAnnPat colorings=[T(Int, Bool),x]|},
   ),
   (
-    "typfun",
+    "abs",
     {|1 => IntExp colorings=[]
 F => VarTPat colorings=[]
 F => VarTyp colorings=[]
@@ -521,10 +521,10 @@ Int => IntTyp colorings=[]
 [a] => ListTyp colorings=[a]
 a => VarTPat colorings=[]
 a => VarTyp colorings=[]
+abs a -> [a] => TypAbsTyp colorings=[[a],a]
 let x:(F(Int)) = [1] in x => (LetExp Base) colorings=[[1],x]
 let x:(F(Int)) = [1] in x => (LetExp Var) colorings=[[1],x,x]
-type F = typfun a -> [a] in let x:(F(Int)) = [1] in x => TyAliasExp colorings=[F,typfun a -> [a]]
-typfun a -> [a] => TypFunTyp colorings=[[a],a]
+type F = abs a -> [a] in let x:(F(Int)) = [1] in x => TyAliasExp colorings=[F,abs a -> [a]]
 x => VarExp colorings=[]
 x => VarPat colorings=[]
 x:(F(Int)) => TypAnnPat colorings=[F(Int),x]|},
@@ -543,19 +543,19 @@ _ => WildPat colorings=[]
 a => VarTPat colorings=[]
 a => VarTyp colorings=[]
 a, b => TupleTPat colorings=[a,b]
-abs a, b -> fun (x, _) -> x => TypAbsExp colorings=[a,b,fun (x, _) -> x]
 b => VarTPat colorings=[]
 b => VarTyp colorings=[]
 f => VarExp colorings=[]
 f => VarPat colorings=[]
-f @< Int, Bool > => TypAbsApExp colorings=[Bool,Int,f]
+f @< Int, Bool > => TypFunApExp colorings=[Bool,Int,f]
 f:(poly a, b -> (a, b) -> a) => TypAnnPat colorings=[f,poly a, b -> (a, b) -> a]
 fun (x, _) -> x => (FunctionExp Base) colorings=[(x, _),x]
 fun (x, _) -> x => (FunctionExp Tuple) colorings=[(x, _),x]
 fun (x, _) -> x => (FunctionExp Tuple2) colorings=[_,x,x]
-let f:(poly a, b -> (a, b) -> a) = abs a, b -> fun (x, _) -> x in f @< Int, Bool > => (LetExp Base) colorings=[abs a, b -> fun (x, _) -> x,f]
-let f:(poly a, b -> (a, b) -> a) = abs a, b -> fun (x, _) -> x in f @< Int, Bool > => (LetExp Var) colorings=[abs a, b -> fun (x, _) -> x,f,f @< Int, Bool >]
+let f:(poly a, b -> (a, b) -> a) = typfun a, b -> fun (x, _) -> x in f @< Int, Bool > => (LetExp Base) colorings=[f,typfun a, b -> fun (x, _) -> x]
+let f:(poly a, b -> (a, b) -> a) = typfun a, b -> fun (x, _) -> x in f @< Int, Bool > => (LetExp Var) colorings=[f,f @< Int, Bool >,typfun a, b -> fun (x, _) -> x]
 poly a, b -> (a, b) -> a => PolyTyp colorings=[(a, b) -> a,a,b]
+typfun a, b -> fun (x, _) -> x => TypFunctionExp colorings=[a,b,fun (x, _) -> x]
 x => VarExp colorings=[]
 x => VarPat colorings=[]|},
   ),
@@ -754,11 +754,11 @@ let expected_groups = [
   "TuplePat",
   "TupleTPat",
   "TyAliasExp",
-  "TypAbsApExp",
-  "TypAbsExp",
+  "TypAbsTyp",
   "TypAnnPat",
   "TypArgsTyp",
-  "TypFunTyp",
+  "TypFunApExp",
+  "TypFunctionExp",
   "TypParamApTyp",
   "VarExp",
   "VarPat",

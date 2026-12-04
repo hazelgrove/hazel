@@ -399,7 +399,7 @@ and Exp: {
             Option.map(~f=typ_map_term, t),
             f,
           )
-        | TypAbs(tp, e, f) => TypAbs(tpat_map_term(tp), exp_map_term(e), f)
+        | TypFun(tp, e, f) => TypFun(tpat_map_term(tp), exp_map_term(e), f)
         | TupLabel(label, e) =>
           TupLabel(exp_map_term(label), exp_map_term(e))
         | Tuple(xs) => Tuple(List.map(~f=exp_map_term, xs))
@@ -681,7 +681,7 @@ and Typ: {
         | ExplicitNonlabel
         | Var(_) => term
         | List(t) => List(typ_map_term(t))
-        | TypFun(tp, t) => TypFun(tpat_map_term(tp), typ_map_term(t))
+        | TypAbs(tp, t) => TypAbs(tpat_map_term(tp), typ_map_term(t))
         | TypParamAp(t1, t2) =>
           TypParamAp(typ_map_term(t1), typ_map_term(t2))
         | TypTuple(ts) => TypTuple(List.map(~f=typ_map_term, ts))

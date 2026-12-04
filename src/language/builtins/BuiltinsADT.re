@@ -34,11 +34,11 @@ module Ord = {
 
 /* `Option` and `Either` are parameterized in the prelude:
 
-     Option : (Type) -> Type   ≡   typfun a -> + None + Some(a)
+     Option : (Type) -> Type   ≡   abs a -> + None + Some(a)
      Either : (Type, Type) -> Type
-                                 ≡   typfun a, b -> + L(a) + R(b)
+                                 ≡   abs a, b -> + L(a) + R(b)
 
-   The user's ctx holds them as `TypFun`-bodied alias entries with
+   The user's ctx holds them as `TypAbs`-bodied alias entries with
    `(Type, …) -> Type` kind, and the constructors get polymorphic
    schemas (`Some : poly a -> a -> Option(a)`, etc.) via
    `Ctx.add_ctrs_with_params`.
@@ -54,14 +54,14 @@ let unknown_internal = Unknown(Internal) |> Typ.fresh;
 
 module Option = {
   let params: list(TPat.t) = [var_tpat("a")];
-  /* `+ None + Some(a)` — the alias body before the `TypFun`
+  /* `+ None + Some(a)` — the alias body before the `TypAbs`
      wrapping. Used to derive both the stored alias type and the
      constructor map. */
   let body: Typ.t =
     sum_type([("None", None), ("Some", Some(var_typ("a")))]);
   /* The full parameterized alias type stored in the ctx:
-     `TypFun(a, body)` (kind `(Type) -> Type`). */
-  let t: Typ.t = TypFun(List.hd_exn(params), body) |> Typ.fresh;
+     `TypAbs(a, body)` (kind `(Type) -> Type`). */
+  let t: Typ.t = TypAbs(List.hd_exn(params), body) |> Typ.fresh;
   /* `Option(?)` — gradually-typed instance. Used in builtin
      function signatures (so the cursor inspector displays
      `(Option(?), ? -> ?) -> Option(?)` rather than the noisy
@@ -208,11 +208,11 @@ module Either = {
   let params: list(TPat.t) = [var_tpat("a"), var_tpat("b")];
   let body: Typ.t =
     sum_type([("L", Some(var_typ("a"))), ("R", Some(var_typ("b")))]);
-  /* `TypFun(Tuple([a, b]), body)` — the parameterized alias stored
+  /* `TypAbs(Tuple([a, b]), body)` — the parameterized alias stored
      in the ctx with kind `(Type, Type) -> Type`. */
   let t: Typ.t = {
     let tuple_binder: TPat.t = Tuple(params) |> TPat.fresh;
-    TypFun(tuple_binder, body) |> Typ.fresh;
+    TypAbs(tuple_binder, body) |> Typ.fresh;
   };
   /* `Either(?, ?)` — gradually-typed instance used in builtin
      function signatures. Surface form for nice display. */
@@ -797,7 +797,7 @@ module Color = {
    parameters (none for most; [a] for `Option`, [a, b] for `Either`) so
    their constructors get matching polymorphic schemas
    (`Some : poly a -> a -> Option(a)`) via `add_ctrs_with_params`. The
-   stored type of a parameterized alias is its `typfun` (`Option.t`); the
+   stored type of a parameterized alias is its `abs` (`Option.t`); the
    constructors come from its body. */
 let parameterized_aliases: list((string, list(TPat.t), Typ.t, Typ.t)) = [
   ("Ord", [], Ord.t, Ord.t),

@@ -437,7 +437,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
     )
   | t => BadEntry(t);
 
-/* Normalize the tpat kid of a `poly` / `typfun` / `abs` binder: a
+/* Normalize the tpat kid of a `poly` / `abs` / `typfun` binder: a
    comma-separated binder list `a, b, …` arrives as a
    `MultiHole([TPat(a), TPat(b), …])` (see the `Bin` case of
    `tpat_term`) and is lifted to `Tuple([a, b, …])`, keeping an outer
@@ -1037,9 +1037,9 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         | (F(Compound(Fun)), [Pat(pat)]) => Fun(pat, r, None, None)
         | (F(Compound(Forall)), [Pat(pat)]) => Forall(pat, r)
         | (F(Compound(Fix)), [Pat(pat)]) => FixF(pat, r, None)
-        /* `abs a, b -> e` is one `TypAbs` over `TPat.Tuple([a, b])` */
-        | (F(Compound(TypAbs)), [TPat(tpat)]) =>
-          TypAbs(binder_of_tpat(tpat), r, None)
+        /* `typfun a, b -> e` is one `TypFun` over `TPat.Tuple([a, b])` */
+        | (F(Compound(TypFun)), [TPat(tpat)]) =>
+          TypFun(binder_of_tpat(tpat), r, None)
         | (F(Compound(Let)), [Pat(pat), Exp(def)]) => Let(pat, def, r)
         | (F(Compound(ModuleExp)), [MPat(mp), Exp(def)]) =>
           ModuleExp(mp, def, r)
@@ -1620,11 +1620,11 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
   /* poly and rec have to be before sum so that they bind tighter.
    * Thus `rec A -> Left(A) + Right(B)` get parsed as `rec A -> (Left(A) + Right(B))`
    * If this is below the case for sum, then it gets parsed as an invalid form. */
-  /* `typfun a -> t`: type-level type function (alias bodies like
-     `type Option = typfun a -> + None + Some(a)`). As with `poly`, a
+  /* `abs a -> t`: type-level type function (alias bodies like
+     `type Option = abs a -> + None + Some(a)`). As with `poly`, a
      binder list `a, b` becomes one binder `TPat.Tuple([a, b])`. */
-  | Pre(([(_id, (F(Compound(TypFun)), [TPat(tpat)]))], []), Typ(t)) =>
-    ret(TypFun(binder_of_tpat(tpat), t))
+  | Pre(([(_id, (F(Compound(TypAbs)), [TPat(tpat)]))], []), Typ(t)) =>
+    ret(TypAbs(binder_of_tpat(tpat), t))
   | Pre(([(_id, (F(Compound(Poly)), [TPat(tpat)]))], []), Typ(t)) =>
     ret(Poly(binder_of_tpat(tpat), t))
   | Pre(([(_id, (F(Compound(Rec)), [TPat(tpat)]))], []), Typ(t)) =>

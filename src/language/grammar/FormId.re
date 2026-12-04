@@ -100,8 +100,8 @@ type family =
   | HintedTest
   | Fun
   | Fix
-  | TypAbs
   | TypFun
+  | TypAbs
   | Poly
   | Forall
   | Rec
@@ -218,8 +218,8 @@ let label_of_family: family => Label.t =
   | HintedTest => ["hint", "test", "end"]
   | Fun => ["fun", "->"]
   | Fix => ["fix", "->"]
-  | TypAbs => ["abs", "->"]
   | TypFun => ["typfun", "->"]
+  | TypAbs => ["abs", "->"]
   | Poly => ["poly", "->"]
   | Forall => ["forall", "->"]
   | Rec => ["rec", "->"]

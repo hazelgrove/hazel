@@ -231,11 +231,11 @@ let rows_of: family => list(row) =
       mk_pre_c(L, P.fun_, Exp, [Pat]),
       mk_pre_c(L, P.fun_, Drv(Exp), [Drv(Pat)]),
     ]
-  /* `abs a -> e`: value-level type abstraction (System F's big-Lambda).
-     `typfun a -> t`: type-level type function, e.g. the alias body in
-     `type Option = typfun a -> + None + Some(a)`. */
-  | TypAbs => [mk_pre_c(L, P.fun_, Exp, [TPat])]
-  | TypFun => [mk_pre_c(L, P.fun_, Typ, [TPat])]
+  /* `typfun a -> e`: value-level type abstraction (System F's big-Lambda).
+     `abs a -> t`: type-level type function, e.g. the alias body in
+     `type Option = abs a -> + None + Some(a)`. */
+  | TypFun => [mk_pre_c(L, P.fun_, Exp, [TPat])]
+  | TypAbs => [mk_pre_c(L, P.fun_, Typ, [TPat])]
   | Poly => [mk_pre_c(L, P.fun_, Typ, [TPat])]
   | Forall => [mk_pre_c(L, P.fun_, Exp, [Pat])]
   | Rec => [

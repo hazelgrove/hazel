@@ -2,7 +2,7 @@ open Haz3lcore;
 open Example;
 open ExplainThisForm;
 
-/* `a, b` as the binder of `poly`, `abs` or `typfun`. */
+/* `a, b` as the binder of `poly`, `typfun` or `abs`. */
 let tuple_tpat = (~binder_ids: list(Id.t)): form => {
   let n = List.length(binder_ids);
   let (seg, pieces) = tpat_list("a", n);

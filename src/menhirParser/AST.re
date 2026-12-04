@@ -103,7 +103,7 @@ type typ =
   | TypVar(string)
   | InvalidTyp(string)
   | PolyType(tpat, typ)
-  | TypFunType(tpat, typ)
+  | TypAbsType(tpat, typ)
   | RecType(tpat, typ)
   | ProofOfType(exp)
   | LabelType(string)
@@ -170,7 +170,7 @@ and exp =
   | Test(exp)
   | HintedTest(exp, exp)
   | Deferral
-  | TypAbs(tpat, exp)
+  | TypFun(tpat, exp)
   | Cons(exp, exp)
   | ListConcat(exp, exp)
   | If(exp, exp, exp)
@@ -343,7 +343,7 @@ let gen_tpat: (~minimal_idents: bool) => QCheck.Gen.t(tpat) =
     );
 
 /**
- * `tpat` for a `Poly`/`TypAbs` binder. May be a single `Var`/hole or a
+ * `tpat` for a `Poly`/`TypFun` binder. May be a single `Var`/hole or a
  * comma-separated `TupleTPat([...])` for n-ary type abstractions
  * (`poly a, b, c -> …`). `ParamTPat(_, _)` is rejected in binder
  * position so we don't generate it here.
@@ -563,7 +563,7 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
           {
             let* tp = gen_tpat_binder;
             let+ e = self(n - 1);
-            TypAbs(tp, e);
+            TypFun(tp, e);
           },
           {
             let* t = gen_typ_sized((n - 1) / 2);
@@ -1143,11 +1143,11 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
             return(HintedTest(e1, shrunk));
           }
         | Deferral => Iter.empty
-        | TypAbs(tpat, e) =>
+        | TypFun(tpat, e) =>
           return(e)
           <+> {
             let* shrunk = shrink_exp(e);
-            return(TypAbs(tpat, shrunk));
+            return(TypFun(tpat, shrunk));
           } // Not worth shrinking tpat
         | Cons(e1, e2) =>
           {
@@ -1441,11 +1441,11 @@ and shrink_typ: QCheck.Shrink.t(typ) =
             let* shrunk = shrink_typ(t);
             return(PolyType(tpat, shrunk));
           }
-        | TypFunType(tpat, t) =>
+        | TypAbsType(tpat, t) =>
           return(t)
           <+> {
             let* shrunk = shrink_typ(t);
-            return(TypFunType(tpat, shrunk));
+            return(TypAbsType(tpat, shrunk));
           }
         | RecType(tpat, t) =>
           return(t)

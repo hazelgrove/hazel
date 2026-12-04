@@ -8,7 +8,7 @@ let ensures = [
   (enforced=("static"), "schema(t2) is equal to schema(t1)")
 ] in
 let dropna =
-  abs R ->
+  typfun R ->
     fun (t1 : [R]) ->
       filter(
         t1,

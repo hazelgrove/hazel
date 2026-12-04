@@ -138,9 +138,9 @@ let keywords = [
   "module",
   /* binder keywords that may be followed by a parenthesized binder list
      (`poly (a, b) -> …`); listing them keeps the space before the `(` */
-  "abs",
-  "poly",
   "typfun",
+  "poly",
+  "abs",
   "forall",
   "rec",
 ];

@@ -129,7 +129,7 @@ module Ctr = {
       | None => Unknown
       | Some(ty') => all_ctrs_of_typ(ty')
       }
-    /* A recursive family at an argument, `(rec L -> typfun a -> …)(T)`:
+    /* A recursive family at an argument, `(rec L -> abs a -> …)(T)`:
        its constructors are one unfolding away. */
     | TypParamAp({term: Rec(_), _}, _) =>
       switch (Typ.unfold_family(ty)) {
@@ -157,7 +157,7 @@ module Ctr = {
     | DrvQuoteTy(_)
     | Arrow(_)
     | Poly(_)
-    | TypFun(_)
+    | TypAbs(_)
     | TypParamAp(_)
     | TypTuple(_)
     | ProdProjection(_)
@@ -438,7 +438,7 @@ module UnseenPatternList: UnseenPatternList = {
       )
     | Arrow(_)
     | Poly(_)
-    | TypFun(_)
+    | TypAbs(_)
     | TypParamAp(_)
     | TypTuple(_)
     | ProofOf(_)
@@ -580,7 +580,7 @@ module UnseenPatternList: UnseenPatternList = {
       cons_ctr(first_unused_str(""), col_type, unseen_pattern);
     | Arrow(_)
     | Poly(_)
-    | TypFun(_)
+    | TypAbs(_)
     | TypParamAp(_)
     | TypTuple(_)
     | ProofOf(_)
@@ -648,7 +648,7 @@ module UnseenPatternList: UnseenPatternList = {
     | Atom(String) => cons_wild(unseen_pattern)
     | Arrow(_)
     | Poly(_)
-    | TypFun(_)
+    | TypAbs(_)
     | TypParamAp(_)
     | TypTuple(_)
     | ProofOf(_)

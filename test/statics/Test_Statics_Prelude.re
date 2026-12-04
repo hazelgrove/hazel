@@ -133,8 +133,8 @@ let rec equal_mark: (Mark.t, Mark.t) => bool =
     | (TPatNotAVar(e1), TPatNotAVar(e2)) => e1 == e2
     | (TPatParamNotAtAliasHead(s1), TPatParamNotAtAliasHead(s2)) => s1 == s2
     | (
-        TypAbsApplyArityMismatch({expected: e1, actual: a1}),
-        TypAbsApplyArityMismatch({expected: e2, actual: a2}),
+        TypFunApplyArityMismatch({expected: e1, actual: a1}),
+        TypFunApplyArityMismatch({expected: e2, actual: a2}),
       ) =>
       e1 == e2 && a1 == a2
     | (

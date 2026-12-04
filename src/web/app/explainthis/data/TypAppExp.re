@@ -2,31 +2,31 @@ open Haz3lcore;
 open ExplainThisForm;
 open Example;
 
-let typabsap_exp_ex = {
-  sub_id: TypAbsAp,
+let typfunap_exp_ex = {
+  sub_id: TypFunAp,
   term:
     mk_example(
-      "let id : \n poly a -> (a -> a) = \n abs a -> \n fun x : a -> x \n in id@<Int>",
+      "let id : \n poly a -> (a -> a) = \n typfun a -> \n fun x : a -> x \n in id@<Int>",
     ),
   message: "The polymorphic identity function is instantiated at Int. The type variable a is bound to Int in the type abstraction's body, which evaluates to the identity function on integers.",
 };
 
-let typabsap2_exp_ex = {
-  sub_id: TypAbsAp2,
+let typfunap2_exp_ex = {
+  sub_id: TypFunAp2,
   term:
     mk_example(
-      "let swap : \n poly a, b -> (a, b) -> (b, a) = \n abs a, b -> \n fun (x, y) -> (y, x) \n in swap@<Int, Bool>((1, true))",
+      "let swap : \n poly a, b -> (a, b) -> (b, a) = \n typfun a, b -> \n fun (x, y) -> (y, x) \n in swap@<Int, Bool>((1, true))",
     ),
   message: "swap binds two type variables, so one application supplies both type arguments.",
 };
 
 /* `e@<T>`, `e@<T1, T2>`: instantiating a polymorphic value. */
-let typabsap_exp = (~f_id: Id.t, ~typ_ids: list(Id.t)): form => {
+let typfunap_exp = (~f_id: Id.t, ~typ_ids: list(Id.t)): form => {
   let n = List.length(typ_ids);
   let exp_tabs = exp("e_poly");
   let (args_seg, arg_pieces) = typ_list("ty", n);
   {
-    id: TypAbsApExp,
+    id: TypFunApExp,
     syntactic_form: [exp_tabs, mk_ap_exp_typ([args_seg])],
     colorings:
       [(Piece.id(exp_tabs), f_id)] @ zip_colorings(arg_pieces, typ_ids),
@@ -40,9 +40,9 @@ let typabsap_exp = (~f_id: Id.t, ~typ_ids: list(Id.t)): form => {
         n == 1 ? "is" : "are",
         n == 1 ? "" : "s",
       ),
-    examples: n == 1 ? [typabsap_exp_ex] : [typabsap2_exp_ex],
+    examples: n == 1 ? [typfunap_exp_ex] : [typfunap2_exp_ex],
   };
 };
 
-let typabsaps = (~f_id: Id.t, ~typ_ids: list(Id.t)): group =>
-  singleton(typabsap_exp(~f_id, ~typ_ids));
+let typfunaps = (~f_id: Id.t, ~typ_ids: list(Id.t)): group =>
+  singleton(typfunap_exp(~f_id, ~typ_ids));

@@ -31,7 +31,7 @@ let walk_elaboration = (src, visit) => {
     | Use(_, body) => walk(body)
     | Tuple(xs) => List.iter(~f=walk, xs)
     | Fun(_, b, _, _)
-    | TypAbs(_, b, _) => walk(b)
+    | TypFun(_, b, _) => walk(b)
     | Asc(inner, _)
     | Parens(inner) => walk(inner)
     | Match(scrut, rules) =>
@@ -83,7 +83,7 @@ let count_fallback_constructors = (src, name): int => {
     | Use(_, body) => walk(body)
     | Tuple(xs) => List.iter(~f=walk, xs)
     | Fun(_, b, _, _)
-    | TypAbs(_, b, _) => walk(b)
+    | TypFun(_, b, _) => walk(b)
     | Asc(inner, _)
     | Parens(inner) => walk(inner)
     | Match(scrut, rules) =>
@@ -699,14 +699,14 @@ let x : Either(Int, Bool) = A(3) in x
            structurally distinct as a chain. */
         let src = {|
 let pair : poly a, b -> a -> b -> (a, b) =
-  abs a, b -> fun x : a -> fun y : b -> (x, y) in pair
+  typfun a, b -> fun x : a -> fun y : b -> (x, y) in pair
 |};
         let exp =
           Haz3lcore.Parser.to_term(src, ~root=Exp) |> Option.value_exn;
         /* Walk the AST looking for the user's `poly a, b -> …` annotation
-           and the `abs a, b -> …` value. Both should have a single
-           `Poly`/`TypAbs` node whose binder is a `TPat.Tuple([_, _])`,
-           not a chain of two `Poly`/`TypAbs`s. */
+           and the `typfun a, b -> …` value. Both should have a single
+           `Poly`/`TypFun` node whose binder is a `TPat.Tuple([_, _])`,
+           not a chain of two `Poly`/`TypFun`s. */
         let poly_tuple_binders = ref(0);
         let abs_tuple_binders = ref(0);
         let nested_poly = ref(0);
@@ -731,11 +731,11 @@ let pair : poly a, b -> a -> b -> (a, b) =
           };
         let rec walk_exp = (e: Exp.t): unit => {
           switch (e.term) {
-          | TypAbs({term: Tuple([_, _]), _}, body, _) =>
+          | TypFun({term: Tuple([_, _]), _}, body, _) =>
             incr(abs_tuple_binders);
             walk_exp(body);
-          | TypAbs(_, {term: TypAbs(_), _}, _) => incr(nested_abs)
-          | TypAbs(_, body, _) => walk_exp(body)
+          | TypFun(_, {term: TypFun(_), _}, _) => incr(nested_abs)
+          | TypFun(_, body, _) => walk_exp(body)
           | Let(p, def, body) =>
             walk_pat(p);
             walk_exp(def);
@@ -763,13 +763,13 @@ let pair : poly a, b -> a -> b -> (a, b) =
         );
         check(
           int,
-          "exactly one TypAbs with a TPat.Tuple binder",
+          "exactly one TypFun with a TPat.Tuple binder",
           1,
           abs_tuple_binders^,
         );
         check(
           int,
-          "no curried TypAbs chains for the multi-binder form",
+          "no curried TypFun chains for the multi-binder form",
           0,
           nested_abs^,
         );
@@ -801,15 +801,15 @@ let f : poly A(a) -> Int = ? in f
       },
     ),
     test_case(
-      "T(a) form is rejected as a abs binder",
+      "T(a) form is rejected as a typfun binder",
       `Quick,
       () => {
         let marks = static_errors({|
-let f = abs A(a) -> ? in f
+let f = typfun A(a) -> ? in f
 |});
         check(
           bool,
-          "abs A(a) -> reports TPatParamNotAtAliasHead on the binder",
+          "typfun A(a) -> reports TPatParamNotAtAliasHead on the binder",
           true,
           List.exists(
             ~f=
@@ -865,10 +865,10 @@ let f : poly (a, b) -> a -> b -> Int = ? in f
         );
         Alcotest.check(
           list(testable_issue),
-          "no static errors on abs (a, b) -> ...",
+          "no static errors on typfun (a, b) -> ...",
           [],
           static_errors({|
-let g = abs (a, b) -> ? in g
+let g = typfun (a, b) -> ? in g
 |})
           |> List.map(~f=ms => Marks([ms])),
         );
@@ -880,7 +880,7 @@ let g = abs (a, b) -> ? in g
           "no static errors on parenthesized single-binder",
           [],
           static_errors({|
-let h = abs (a) -> ? in h
+let h = typfun (a) -> ? in h
 |})
           |> List.map(~f=ms => Marks([ms])),
         );
@@ -927,7 +927,7 @@ type T(a, b) = (a, b) in ?
         static_errors(
           {|
 let map : poly a, b -> ([a], a -> b) -> [b] =
-  abs a, b -> fun (xs, f) ->
+  typfun a, b -> fun (xs, f) ->
     case xs
     | [] => []
     | hd::tl => f(hd)::map@<a, b>(tl, f)
@@ -939,22 +939,22 @@ map@<Int, Int>([1, 2, 3], fun x -> x * 2)
       )
     }),
     /* Type-level type function as the body of a type alias.
-       `type T = typfun a -> body` is the prefix-binder form of
+       `type T = abs a -> body` is the prefix-binder form of
        `type T(a) = body` and should produce the same kind /
        elaboration shape: `T` has kind `Type -> Type` and
        `T(Int)` normalizes through the existing higher-kinded
        reduction. */
     test_case(
-      "type T = typfun a -> body parses + checks like type T(a) = body",
+      "type T = abs a -> body parses + checks like type T(a) = body",
       `Quick,
       () => {
       Alcotest.check(
         list(testable_issue),
-        "no static errors on type-level typfun alias body",
+        "no static errors on type-level abs alias body",
         [],
         static_errors(
           {|
-type Option = typfun a -> + None + Some(a) in
+type Option = abs a -> + None + Some(a) in
 let x : Option(Int) = Some(3) in x
 |},
         )
@@ -962,45 +962,41 @@ let x : Option(Int) = Some(3) in x
       )
     }),
     test_case(
-      "type-level multi-binder typfun: type Either = typfun a, b -> ...",
-      `Quick,
-      () => {
+      "type-level multi-binder abs: type Either = abs a, b -> ...", `Quick, () => {
       Alcotest.check(
         list(testable_issue),
-        "no static errors on type-level multi-binder typfun",
+        "no static errors on type-level multi-binder abs",
         [],
         static_errors(
           {|
-type Either = typfun a, b -> + Left(a) + Right(b) in
+type Either = abs a, b -> + Left(a) + Right(b) in
 let x : Either(Int, Bool) = Right(true) in x
 |},
         )
         |> List.map(~f=ms => Marks([ms])),
       )
     }),
-    /* Curried `typfun a -> typfun b -> body` keeps each unary
-       `TypFun` distinct: the alias has the *curried* kind
+    /* Curried `abs a -> abs b -> body` keeps each unary
+       `TypAbs` distinct: the alias has the *curried* kind
        `Type -> Type -> kind(body)` (rather than the tuple-arrow
        `(Type, Type) -> Type` of the multi-binder form
-       `typfun a, b -> body`). Applying it one argument at a time
+       `abs a, b -> body`). Applying it one argument at a time
        must succeed at every prefix:
          T(String) :: Type -> Type
          T(String)(Exp) :: Type
        The previous implementation aggressively flattened the
-       curried chain into a multi-binder `TypFun(Tuple([a, b]), body)`,
+       curried chain into a multi-binder `TypAbs(Tuple([a, b]), body)`,
        which gave `T` kind `(Type, Type) -> Type` and rejected the
        partial application `T(String)` as an arity error. */
     test_case(
-      "type-level curried typfun: type T = typfun a -> typfun b -> ...",
-      `Quick,
-      () => {
+      "type-level curried abs: type T = abs a -> abs b -> ...", `Quick, () => {
       Alcotest.check(
         list(testable_issue),
-        "no static errors on curried typfun and curried application",
+        "no static errors on curried abs and curried application",
         [],
         static_errors(
           {|
-type PResult = typfun err -> typfun ok -> + Error(err) + Ok(ok) in
+type PResult = abs err -> abs ok -> + Error(err) + Ok(ok) in
 type R = PResult(String)(Bool) in
 let x : R = Ok(true) in x
 |},
@@ -1008,19 +1004,19 @@ let x : R = Ok(true) in x
         |> List.map(~f=ms => Marks([ms])),
       )
     }),
-    /* Companion to the curried-typfun test: the *partial*
+    /* Companion to the curried-abs test: the *partial*
        application `PResult(String)` (without the second arg) must
        have kind `Type -> Type`. Used as a type alias body, it
        defines a new unary type constructor. */
     test_case(
-      "curried typfun supports partial type-level application", `Quick, () => {
+      "curried abs supports partial type-level application", `Quick, () => {
       Alcotest.check(
         list(testable_issue),
-        "no static errors using a curried typfun's partial application",
+        "no static errors using a curried abs's partial application",
         [],
         static_errors(
           {|
-type PResult = typfun err -> typfun ok -> + Error(err) + Ok(ok) in
+type PResult = abs err -> abs ok -> + Error(err) + Ok(ok) in
 type StringResult = PResult(String) in
 let x : StringResult(Int) = Ok(7) in x
 |},
@@ -1052,13 +1048,13 @@ B@<Int>(0)
           );
         Alcotest.check(
           bool,
-          "exactly one TypAbsApplyArityMismatch on the program",
+          "exactly one TypFunApplyArityMismatch on the program",
           true,
           List.exists(
             ~f=
               (m: Mark.t) =>
                 switch (m) {
-                | TypAbsApplyArityMismatch({expected: 2, actual: 1}) => true
+                | TypFunApplyArityMismatch({expected: 2, actual: 1}) => true
                 | _ => false
                 },
             marks,
@@ -1154,15 +1150,15 @@ A
       },
     ),
     /* Regression: a multi-parameter type alias is stored as a single
-       `TypFun(TPat.Tuple([a, b, …]), body)` — *not* a curried
-       `TypFun(a, TypFun(b, body))` chain. The context inspector
+       `TypAbs(TPat.Tuple([a, b, …]), body)` — *not* a curried
+       `TypAbs(a, TypAbs(b, body))` chain. The context inspector
        displays the stored alias type, so a curried form would render
-       as `typfun a -> (typfun b -> body)` instead of the expected
-       `typfun a, b -> body`.
+       as `abs a -> (abs b -> body)` instead of the expected
+       `abs a, b -> body`.
 
        Walks the entire elaboration looking for the `Either` alias
        in any captured ctx and asserts the stored type's outermost
-       `TypFun` carries both binders directly. */
+       `TypAbs` carries both binders directly. */
     test_case(
       "multi-binder type alias is stored uncurried (single Tuple binder)",
       `Quick,
@@ -1203,7 +1199,7 @@ A
           /* The stored alias type may be wrapped in `Rec` (when the
              alias body references the alias name). For `Either`
              there's no self-reference, so we expect a bare
-             `TypFun(Tuple([a, b]), body)`. */
+             `TypAbs(Tuple([a, b]), body)`. */
           let inner =
             switch (t.term) {
             | Rec(_, body) => body
@@ -1211,21 +1207,21 @@ A
             };
           let n_top_binders =
             switch (inner.term) {
-            | TypFun(p, body) =>
+            | TypAbs(p, body) =>
               switch (body.term) {
-              | TypFun(_, _) =>
+              | TypAbs(_, _) =>
                 Alcotest.fail(
-                  "alias body is curried `TypFun(a, TypFun(b, _))` "
-                  ++ "instead of uncurried `TypFun(Tuple([a, b]), _)`",
+                  "alias body is curried `TypAbs(a, TypAbs(b, _))` "
+                  ++ "instead of uncurried `TypAbs(Tuple([a, b]), _)`",
                 )
               | _ => List.length(TPat.binders_of(p))
               }
             | _ =>
-              Alcotest.fail("alias body is not a TypFun: " ++ Typ.show(t))
+              Alcotest.fail("alias body is not a TypAbs: " ++ Typ.show(t))
             };
           Alcotest.check(
             int,
-            "TypFun's binder lists both `a` and `b`",
+            "TypAbs's binder lists both `a` and `b`",
             2,
             n_top_binders,
           );
@@ -1233,10 +1229,10 @@ A
       },
     ),
     test_case(
-      "type-level recursive typfun: type List = typfun a -> + Nil + Cons(a, List(a))",
+      "type-level recursive abs: type List = abs a -> + Nil + Cons(a, List(a))",
       `Quick,
       () => {
-      /* Self-reference inside a type-level typfun body: the alias
+      /* Self-reference inside a type-level abs body: the alias
          name `List` is captured as a recursive reference (the
          `Var` branch of TyAlias detects it via `free_vars` and
          wraps in `Rec`), and `List(Int)` normalizes via the
@@ -1248,11 +1244,11 @@ A
          `type List(a) = …` test elsewhere in this file. */
       Alcotest.check(
         list(testable_issue),
-        "no static errors on recursive type-level typfun",
+        "no static errors on recursive type-level abs",
         [],
         static_errors(
           {|
-type List = typfun a -> + Nil + Cons(a, List(a)) in
+type List = abs a -> + Nil + Cons(a, List(a)) in
 let xs : List(Int) = Cons((1, Nil)) in xs
 |},
         )

@@ -50,7 +50,7 @@ let tests = (
       parse_and_evaluate_test(
         "[5, 3]",
         {|type T=String in
-let map = abs a ->abs b -> fun f :(a ->b), as : [a] -> let bs : [b] =
+let map = typfun a ->typfun b -> fun f :(a ->b), as : [a] -> let bs : [b] =
   case as
     | [] => []
     | (a :: as) => f(a) :: map@<a>@<b>(f, as)
@@ -60,24 +60,24 @@ in bs in
 map@<T>@<Int>(fun e -> string_length(e), ["hello","bar"])|},
       )
     ),
-    test_case("Multi-binder abs with multi-arg @<>", `Quick, ()
-      /* `abs a, b -> …` declares a single value-level type-
+    test_case("Multi-binder typfun with multi-arg @<>", `Quick, ()
+      /* `typfun a, b -> …` declares a single value-level type-
          abstraction value with two binders (curried internally), and
          `f@<Int, Bool>` applies both type arguments in one step via a
-         `TypTuple`. The example uses `pair = abs a, b -> fun x, y
+         `TypTuple`. The example uses `pair = typfun a, b -> fun x, y
          -> (x, y)` and then `pair@<Int, Bool>(3, true)` to build a
          pair value. */
       =>
         parse_and_evaluate_test(
           "(3, true)",
           {|let pair : poly a, b -> a -> b -> (a, b) =
-  abs a, b -> fun x : a -> fun y : b -> (x, y) in
+  typfun a, b -> fun x : a -> fun y : b -> (x, y) in
 pair@<Int, Bool>(3)(true)|},
         )
       ),
     /* Regression: a recursive polymorphic `map` with parenthesized
        multi-binder polymorphism (`poly (a, b) -> …`, internal
-       `TPat.Tuple`) and `abs (a, b) -> …` must fully evaluate the
+       `TPat.Tuple`) and `typfun (a, b) -> …` must fully evaluate the
        resulting list — including any arithmetic inside the mapped
        function's body. The bug had `[1 + 1, 2 + 1, 3 + 1]` left
        unevaluated for the multi-binder form even though the curried
@@ -89,9 +89,9 @@ pair@<Int, Bool>(3)(true)|},
       () =>
       parse_and_evaluate_test(
         "[2, 3, 4]",
-        {|let emptylist : poly a -> [a] = abs a -> [] in
+        {|let emptylist : poly a -> [a] = typfun a -> [] in
 let map : poly (a, b) -> (a -> b, [a]) -> [b] =
-  abs (a, b) -> fun (f : (a -> b), l : [a]) ->
+  typfun (a, b) -> fun (f : (a -> b), l : [a]) ->
     case l
     | h :: t => f(h)::map@<a, b>(f, t)
     | _ => emptylist@<b>
@@ -145,18 +145,18 @@ map@<Int, Int>((fun x -> x + 1), [1, 2, 3])|},
         );
       },
     ),
-    /* Type-level `typfun a -> body` is the prefix-binder spelling
+    /* Type-level `abs a -> body` is the prefix-binder spelling
        of `type T(a) = body`. End-to-end check: declare the alias
        with the new syntax and use it through a polymorphic
        constructor — `Some(3)` should evaluate to a fully-
        specialized constructor (not stuck on a `TypAp` wrapper). */
-    /* Constructors of a curried typfun alias get a schema over both
+    /* Constructors of a curried abs alias get a schema over both
        parameters (Max's "D is not found" on #2254). */
-    test_case("curried typfun alias constructors evaluate", `Quick, () =>
+    test_case("curried abs alias constructors evaluate", `Quick, () =>
       parse_and_evaluate_test(
         ~ignore_constructor_types=true,
         {|(D(true), E("no"))|},
-        {|type PResult = typfun err -> typfun ok -> + E(err) + D(ok) in
+        {|type PResult = abs err -> abs ok -> + E(err) + D(ok) in
 let x : PResult(String)(Bool) = D(true) in
 let y : PResult(String)(Bool) = E("no") in
 (x, y)|},
@@ -168,13 +168,13 @@ let y : PResult(String)(Bool) = E("no") in
       parse_and_evaluate_test(
         {|(true, 1)|},
         {|let pair : poly a, b -> a -> b -> (a, b) =
-  abs a, b -> fun x -> fun y -> (x, y) in
-let g : poly b -> b -> (b, Int) = abs b -> fun x -> pair@<b, Int>(x)(1) in
+  typfun a, b -> fun x -> fun y -> (x, y) in
+let g : poly b -> b -> (b, Int) = typfun b -> fun x -> pair@<b, Int>(x)(1) in
 g@<Bool>(true)|},
       )
     ),
     /* A value of a parameterized recursive type carries the ascription
-       `(rec L -> typfun a -> …)(Int)`; matching on it must see through
+       `(rec L -> abs a -> …)(Int)`; matching on it must see through
        the family to its sum. */
     test_case("case on a parameterized recursive type", `Quick, () =>
       parse_and_evaluate_test(
@@ -206,18 +206,18 @@ let f = Some in
       )
     ),
     test_case(
-      "type-level typfun: type Option = typfun a -> + None + Some(a)",
+      "type-level abs: type Option = abs a -> + None + Some(a)",
       `Quick,
       () => {
         let (ok, _) =
           evaluated_is_self_typed_ctr(
-            {|type Option = typfun a -> + None + Some(a) in
+            {|type Option = abs a -> + None + Some(a) in
 let x : Option(Int) = Some(3) in x|},
             "Some",
           );
         check(
           bool,
-          "Some specialized after evaluation under typfun-body alias",
+          "Some specialized after evaluation under abs-body alias",
           true,
           ok,
         );
@@ -272,7 +272,7 @@ let xs : List(Int) = Cons(0, Cons(1, Cons(2, Nil))) in xs|},
            the right argument, and re-statics on the result must not
            produce any marks even though the original alias is gone:
            constructor annotations carry the canonical higher-kinded
-           form `TypParamAp(Rec(List, TypFun(a, …)), arg)` so re-statics
+           form `TypParamAp(Rec(List, TypAbs(a, …)), arg)` so re-statics
            can unfold one step on demand. */
         let src = {|type List(a) =
   + Nil
@@ -378,12 +378,12 @@ let x : List(Int) = Cons(0, Cons(10, Nil)) in x|};
     ),
     /* Test_Statics_Polymorphism pins the type this result has to agree with. */
     test_case(
-      "abs binder shadows a type alias, so the body keeps `y` (#1717)",
+      "typfun binder shadows a type alias, so the body keeps `y` (#1717)",
       `Quick,
       () =>
       parse_and_evaluate_test(
-        {|abs y -> (?:y)|},
-        {|type y = Int in abs y -> (? : y)|},
+        {|typfun y -> (?:y)|},
+        {|type y = Int in typfun y -> (? : y)|},
       )
     ),
   ],

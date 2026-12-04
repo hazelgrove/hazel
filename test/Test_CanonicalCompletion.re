@@ -1902,7 +1902,7 @@ let clippable_guard_tests = {
            sorts. Re-decided: both frontiers stay far from vacuous, so
            clippable_sort stands.
            88 -> 89 families, Typ 15 -> 16, TPat 4 -> 5: #2254 split the
-           value-level `abs` (Exp) from the type-level `typfun` (now Typ),
+           value-level `typfun` (Exp) from the type-level `abs` (now Typ),
            and gave tpats comma and application molds (`T(a, b)`). */
         "Exp 67/89 | Pat 9/89 | Typ 16/89 | TPat 5/89 | Rul 1/89",
         table,

@@ -149,7 +149,7 @@ let rec pad_variant_anns = (ty: Typ.t): Typ.t => {
     | Parens(t) => Parens(pad_variant_anns(t))
     | Rec(tp, t) => Rec(tp, pad_variant_anns(t))
     | Poly(tp, t) => Poly(tp, pad_variant_anns(t))
-    | TypFun(tp, t) => TypFun(tp, pad_variant_anns(t))
+    | TypAbs(tp, t) => TypAbs(tp, pad_variant_anns(t))
     | TypParamAp(t1, t2) =>
       TypParamAp(pad_variant_anns(t1), pad_variant_anns(t2))
     | TypTuple(ts) => TypTuple(List.map(~f=pad_variant_anns, ts))

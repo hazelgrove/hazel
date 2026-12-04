@@ -138,7 +138,7 @@ in ?|},
 
 /* The user-reported bug: a parameterized *recursive* sum type. After
    normalization the scrutinee type is `TypParamAp(Rec(PList,
-   TypFun(a, Sum[…])), Int)`, which the pre-fix coverage checker
+   TypAbs(a, Sum[…])), Int)`, which the pre-fix coverage checker
    treated as `Infinite` (no known constructors), so any case
    expression with all constructors covered would still be marked
    inexhaustive. The fix in `all_ctrs_of_typ` unfolds one step of
@@ -1292,7 +1292,7 @@ end|},
 let type_function_scrutinee =
   has_errors(
     "Function Scrutinee",
-    {|let f: poly a -> a -> a = abs a -> fun x -> x in
+    {|let f: poly a -> a -> a = typfun a -> fun x -> x in
 case f
 | g => g
 | {{{h}}} => h

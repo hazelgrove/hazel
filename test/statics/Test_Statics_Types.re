@@ -471,8 +471,8 @@ let tests = (
   "Statics.Types",
   [
     fully_consistent_typecheck(
-      "Type alias works for abs variable",
-      {|abs a -> fun y ->
+      "Type alias works for typfun variable",
+      {|typfun a -> fun y ->
   let x :a =  ? in
   type F = a in
   x : F|},
@@ -746,7 +746,7 @@ let tests = (
     ),
     fully_consistent_typecheck(
       "A type application checks against an arrow type",
-      "let f : poly a -> a -> a = abs a -> fun x -> x in let g : Int -> Int = f@<Int> in g(1)",
+      "let f : poly a -> a -> a = typfun a -> fun x -> x in let g : Int -> Int = f@<Int> in g(1)",
       Some(FTemp.Typ.int()),
     ),
     fully_consistent_typecheck(

@@ -45,7 +45,7 @@ let rec kind_of_typ = (ctx: Ctx.t, ty: Typ.t): TypKind.t => {
     | ProofOf(_)
     | Sig(_)
     | TypTuple(_)
-    | TypFun(_)
+    | TypAbs(_)
     | TypParamAp(_)
     | Rec(_) => kind_of_typ(ctx, resolved)
     };
@@ -63,7 +63,7 @@ let rec kind_of_typ = (ctx: Ctx.t, ty: Typ.t): TypKind.t => {
        checked there. `Type` is a neutral fallback so an isolated
        `TypTuple` doesn't poison surrounding kind checks. */
     type_
-  | TypFun(param, body) =>
+  | TypAbs(param, body) =>
     let n = List.length(TPat.binders_of(param));
     let body_ctx = Ctx.extend_dummy_tvar(ctx, param);
     TypKind.arrows(List.init(n, ~f=_ => type_), kind_of_typ(body_ctx, body));
@@ -90,7 +90,7 @@ let rec kind_of_typ = (ctx: Ctx.t, ty: Typ.t): TypKind.t => {
       | Poly(_)
       | ProofOf(_)
       | Sig(_)
-      | TypFun(_)
+      | TypAbs(_)
       | TypParamAp(_)
       | Rec(_) => [kind_of_typ(ctx, arg)]
       };

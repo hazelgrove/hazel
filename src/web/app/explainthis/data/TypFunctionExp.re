@@ -3,34 +3,34 @@ open ExplainThisForm;
 open Example;
 
 let poly_id_ex = {
-  sub_id: TypAbs(Basic),
+  sub_id: TypFun(Basic),
   term:
     mk_example(
-      "let id : \n poly a -> (a -> a) = \n abs a -> \n fun x : a -> x \n in id",
+      "let id : \n poly a -> (a -> a) = \n typfun a -> \n fun x : a -> x \n in id",
     ),
   message: "The polymorphic identity function. It may be instantiated at any type a, after which the function acts as type (a -> a).",
 };
 
 let poly_pair_ex = {
-  sub_id: TypAbs(Multi),
+  sub_id: TypFun(Multi),
   term:
     mk_example(
-      "let swap : \n poly a, b -> (a, b) -> (b, a) = \n abs a, b -> \n fun (x, y) -> (y, x) \n in swap@<Int, Bool>",
+      "let swap : \n poly a, b -> (a, b) -> (b, a) = \n typfun a, b -> \n fun (x, y) -> (y, x) \n in swap@<Int, Bool>",
     ),
   message: "A type abstraction over two type variables. One type application supplies both type arguments.",
 };
 
-/* `abs a -> e`, `abs a, b -> e`: a value-level type abstraction, the
+/* `typfun a -> e`, `typfun a, b -> e`: a value-level type abstraction, the
    values of `poly` types. [tpat_ids] are the binders' terms. */
-let typ_abs = (~binders: list((string, Id.t)), ~body_id: Id.t): form => {
+let typ_fun = (~binders: list((string, Id.t)), ~body_id: Id.t): form => {
   let tpat_ids = List.map(~f=snd, binders);
   let n = List.length(tpat_ids);
   let (binder_seg, binder_pieces) = tpat_list("a", n);
   let e = exp("e");
   {
-    id: TypAbsExp,
+    id: TypFunctionExp,
     syntactic_form: [
-      mk_typabs([[space()] @ binder_seg @ [space()]]),
+      mk_typfun([[space()] @ binder_seg @ [space()]]),
       space(),
       e,
     ],
@@ -55,5 +55,5 @@ let typ_abs = (~binders: list((string, Id.t)), ~body_id: Id.t): form => {
   };
 };
 
-let typ_abss = (~binders: list((string, Id.t)), ~body_id: Id.t): group =>
-  singleton(typ_abs(~binders, ~body_id));
+let typ_funs = (~binders: list((string, Id.t)), ~body_id: Id.t): group =>
+  singleton(typ_fun(~binders, ~body_id));

@@ -23,7 +23,7 @@ let head = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
     | None => ty
     }
   | TypParamAp(_)
-  | TypFun(_)
+  | TypAbs(_)
   | TypTuple(_)
   | Unknown(_)
   | Atom(_)

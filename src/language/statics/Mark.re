@@ -81,7 +81,7 @@ type t =
   /* The `T(a, b)` parameter-list form (a `TPat.Param`) is only valid
      as the outermost tpat of a type alias declaration:
      `type T(a, b) = ...`. It is rejected as a sub-tpat (e.g.
-     `type T(A(a)) = ...`) and as the binder of `poly`, `typfun`,
+     `type T(A(a)) = ...`) and as the binder of `poly`, `abs`,
      `typlam`, or `rec` (e.g. `poly A(a) -> ...`). The associated
      string is the head name (or `"?"` if the head is a hole). */
   | TPatParamNotAtAliasHead(string)
@@ -97,7 +97,7 @@ type t =
       expected: int,
       actual: int,
     })
-  /* Value-level type abstraction (`abs`) applied with the wrong
+  /* Value-level type abstraction (`typfun`) applied with the wrong
      number of type arguments at `e@<T>`. `expected` is the number
      of binders on the function's `Poly` type (with multi-binder
      `Poly(TPat.Tuple([…]), …)` flattened via `TPat.binders_of`);
@@ -107,7 +107,7 @@ type t =
      surrounding application doesn't surface a downstream
      mismatch on `e`'s arguments using free type variables that
      leaked from a partially-substituted body). */
-  | TypAbsApplyArityMismatch({
+  | TypFunApplyArityMismatch({
       expected: int,
       actual: int,
     })

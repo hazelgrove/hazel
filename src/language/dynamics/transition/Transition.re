@@ -108,7 +108,7 @@ type step_kind =
   | FixUnwrap
   | FixClosure
   | UpdateTest
-  | TypAbsAp
+  | TypFunAp
   | FunAp
   | DeferredAp
   | AscriptionTypAp
@@ -159,7 +159,7 @@ let provenance_of_kind: step_kind => provenance =
   | LetBind(_)
   | TheoremBind
   | UpdateTest
-  | TypAbsAp
+  | TypFunAp
   | FunAp
   | DeferredAp
   | BuiltinAp(_)
@@ -267,7 +267,7 @@ module Transition = (EV: EV_MODE) => {
     switch (d.term) {
     | Closure(_, e) => get_fn_name_from_expr(e)
     | Fun(_, _, _, name) => name
-    | TypAbs(_, _, name) => name
+    | TypFun(_, _, name) => name
     | DeferredAp(d3, _) => get_fn_name_from_expr(d3)
     | BuiltinFun(name) => Some(name)
     | _ => Exp.get_fn_name(d)
@@ -280,7 +280,7 @@ module Transition = (EV: EV_MODE) => {
     switch (d.term) {
     | Closure(_, e) => get_fn_def_id_from_expr(e)
     | Fun(_)
-    | TypAbs(_) => Some(DHExp.rep_id(d))
+    | TypFun(_) => Some(DHExp.rep_id(d))
     | DeferredAp(d3, _) => get_fn_def_id_from_expr(d3)
     | BuiltinFun(_) => None
     | _ => Exp.get_fn_def_id(d)
@@ -601,7 +601,7 @@ module Transition = (EV: EV_MODE) => {
     | Forall(_) =>
       let. _ = otherwise(env, d);
       Indet;
-    | TypAbs(_)
+    | TypFun(_)
     | Fun(_, _, _, _) =>
       let. _ = otherwise(env, d);
       let.wrap_closure _ = (env, d);
@@ -709,13 +709,13 @@ module Transition = (EV: EV_MODE) => {
             )
             |> DHExp.fresh,
           side_effects: [],
-          kind: TypAbsAp,
+          kind: TypFunAp,
           is_value: true,
         });
       | _ =>
-        let-unbox typfun = (TypAbs, d');
+        let-unbox typfun = (TypFun, d');
         switch (typfun) {
-        | TypAbs(utpat, tfbody, name) =>
+        | TypFun(utpat, tfbody, name) =>
           /* Rule ITTLam. */
           Step({
             expr:
@@ -727,7 +727,7 @@ module Transition = (EV: EV_MODE) => {
                 ),
               ),
             side_effects: [],
-            kind: TypAbsAp,
+            kind: TypFunAp,
             is_value: false,
           })
         };
@@ -1361,7 +1361,7 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | TheoremBind
   | Seq
   | UpdateTest
-  | TypAbsAp
+  | TypFunAp
   | FunAp
   | DeferredAp
   | BuiltinAp(_)
@@ -1399,7 +1399,7 @@ let stepper_justification: step_kind => string =
   | Seq => "sequence"
   | FixUnwrap => "unroll fixpoint"
   | UpdateTest => "update test"
-  | TypAbsAp => "apply type function"
+  | TypFunAp => "apply type function"
   | FunAp => "apply function"
   | DeferredAp => "deferred application"
   | BuiltinWrap => "wrap builtin"

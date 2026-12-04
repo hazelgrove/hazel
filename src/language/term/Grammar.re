@@ -40,7 +40,7 @@ and exp_term('a) =
      this field is None.*/
   | Constructor(string, option(option(typ_t('a))))
   | Fun(pat_t('a), exp_t('a), option(typ_t('a)), option(Var.t)) // typ_t field is only used to display types in results
-  | TypAbs(tpat_t('a), exp_t('a), option(Var.t))
+  | TypFun(tpat_t('a), exp_t('a), option(Var.t))
   | Tuple(list(exp_t('a)))
   | Label(string)
   | ExplicitNonlabel
@@ -103,7 +103,7 @@ and typ_term('a) =
   | Var(string)
   | List(typ_t('a))
   | Arrow(typ_t('a), typ_t('a))
-  | TypFun(tpat_t('a), typ_t('a))
+  | TypAbs(tpat_t('a), typ_t('a))
   | TypParamAp(typ_t('a), typ_t('a))
   /* The arguments of `T(a, b)`, only ever as a `TypParamAp` argument;
      `T((a, b))` applies `T` to one argument, the tuple. */
@@ -128,7 +128,7 @@ and tpat_term('a) =
   | MultiHole(list(any_t('a)))
   | Var(string)
   | Param(tpat_t('a), list(tpat_t('a)))
-  /* the binder list of `poly a, b -> …` (also `abs`, `typfun`) */
+  /* the binder list of `poly a, b -> …` (also `typfun`, `abs`) */
   | Tuple(list(tpat_t('a)))
   | Parens(tpat_t('a))
 and tpat_t('a) = Annotated.t(tpat_term('a), 'a)
@@ -209,8 +209,8 @@ let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
             Option.map(~f=x => map_typ_annotation(f, x), t),
             Option.map(~f=x => x, v),
           )
-        | TypAbs(p, e, v) =>
-          TypAbs(map_tpat_annotation(f, p), map_exp_annotation(f, e), v)
+        | TypFun(p, e, v) =>
+          TypFun(map_tpat_annotation(f, p), map_exp_annotation(f, e), v)
         | Tuple(l) => Tuple(List.map(~f=x => map_exp_annotation(f, x), l))
         | Label(l) => Label(l)
         | ExplicitNonlabel => ExplicitNonlabel
@@ -385,8 +385,8 @@ and map_typ_annotation: 'a 'b. ('a => 'b, typ_t('a)) => typ_t('b) =
         | List(t) => List(map_typ_annotation(f, t))
         | Arrow(t1, t2) =>
           Arrow(map_typ_annotation(f, t1), map_typ_annotation(f, t2))
-        | TypFun(tp, t) =>
-          TypFun(map_tpat_annotation(f, tp), map_typ_annotation(f, t))
+        | TypAbs(tp, t) =>
+          TypAbs(map_tpat_annotation(f, tp), map_typ_annotation(f, t))
         | TypParamAp(t1, t2) =>
           TypParamAp(map_typ_annotation(f, t1), map_typ_annotation(f, t2))
         | TypTuple(ts) =>
@@ -658,8 +658,8 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       term: Fun(p, e, t, v),
       annotation: default_annotation(ann),
     };
-    let typ_abs = (~ann=?, p, e, v): exp_t(DefaultAnnotation.t) => {
-      term: TypAbs(p, e, v),
+    let typ_fun = (~ann=?, p, e, v): exp_t(DefaultAnnotation.t) => {
+      term: TypFun(p, e, v),
       annotation: default_annotation(ann),
     };
     let tuple = (~ann=?, l): exp_t(DefaultAnnotation.t) => {
@@ -950,8 +950,8 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       term: Arrow(t1, t2),
       annotation: default_annotation(ann),
     };
-    let typ_fun = (~ann=?, tp, t): typ_t(DefaultAnnotation.t) => {
-      term: TypFun(tp, t),
+    let typ_abs = (~ann=?, tp, t): typ_t(DefaultAnnotation.t) => {
+      term: TypAbs(tp, t),
       annotation: default_annotation(ann),
     };
     let typ_param_ap = (~ann=?, t1, t2): typ_t(DefaultAnnotation.t) => {

@@ -57,7 +57,7 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
         | _ => ty
         };
       switch (Language.Typ.term_of(unwrapped)) {
-      | TypFun(binder, body) => [
+      | TypAbs(binder, body) => [
           div_name([
             typ_keyword,
             alias_view(

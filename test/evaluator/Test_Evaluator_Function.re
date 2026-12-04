@@ -5,7 +5,7 @@ open Test_Evaluator_Prelude;
 open IdTagged.FreshGrammar;
 open Exp;
 
-/* Names carried by the Fun / TypFun nodes of an evaluation result. */
+/* Names carried by the Fun / TypAbs nodes of an evaluation result. */
 let fn_names = (d: Language.Exp.t): list(option(string)) => {
   let names = ref([]);
   let _ =
@@ -14,7 +14,7 @@ let fn_names = (d: Language.Exp.t): list(option(string)) => {
         (continue, e: Language.Exp.t) => {
           switch (e.term) {
           | Fun(_, _, _, n)
-          | TypAbs(_, _, n) => names := [n, ...names^]
+          | TypFun(_, _, n) => names := [n, ...names^]
           | _ => ()
           };
           continue(e);
@@ -126,12 +126,12 @@ let tests = (
       `Quick,
       () => {
         evaluation_test(
-          "(abs T -> fun x : T-> x)@<Int>(2)",
+          "(typfun T -> fun x : T-> x)@<Int>(2)",
           int(2),
           ap(
             Forward,
             typ_ap(
-              typ_abs(
+              typ_fun(
                 TPat.(var("T")),
                 fn(
                   Pat.(asc(var("x"), Typ.var("T"))),
@@ -148,7 +148,7 @@ let tests = (
         );
         parse_and_evaluate_test(
           {|(1,1)|},
-          {|let dub = abs T -> fun x : T -> (x, x) : (T, T) in
+          {|let dub = typfun T -> fun x : T -> (x, x) : (T, T) in
           let ascribed = dub : poly a -> a -> (a, a) in
           ascribed@<Int>(1)|},
         );

@@ -14,7 +14,7 @@ type t =
      context — typically a `type T = …` alias body — itself is
      happy to accept whatever kind the expression produces (the
      alias's kind is *defined* to be the body's kind). Avoids
-     piling spurious kind-Type marks on every `TypFun` node of a
+     piling spurious kind-Type marks on every `TypAbs` node of a
      curried alias body or every partial `TypParamAp`. */
   | AnyKindExpected
   | LabelExpected(status_variant, list(LabeledTuple.label))

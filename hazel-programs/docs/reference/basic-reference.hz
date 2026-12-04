@@ -132,10 +132,10 @@ let x : Option(Bool) = Some(true) in
 # Polymorphic Functions #
 # (see the polymorphism docs for more on these) #
 let poly_id: poly a -> a -> a =
-  abs a -> fun x: a -> x
+  typfun a -> fun x: a -> x
 in
 let map : poly a, b -> ([a], a -> b) -> [b] =
-  abs a, b -> fun (xs, f) ->
+  typfun a, b -> fun (xs, f) ->
     case xs
     | [] => []
     | hd::tl => f(hd)::map@<a, b>(tl, f)

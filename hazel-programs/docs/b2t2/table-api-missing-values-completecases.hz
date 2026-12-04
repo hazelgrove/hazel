@@ -42,8 +42,8 @@ let ensures = [
   (enforced=("no"), "length(bs) is equal to nrows(t)")
 ] in
 let complete_cases =
-  abs R ->
-    abs C ->
+  typfun R ->
+    typfun C ->
       fun (t : [R], project : (R -> + None + Some(C))) ->
         map(
           t,

@@ -1088,28 +1088,28 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
           };
         }
 
-      | TypAbs(tpat, e, name) =>
-        if (available^ < 3) {
+      | TypFun(tpat, e, name) =>
+        if (available^ < 6) {
           available := available^ - ellipsis_cost;
           Invalid(flat_ellipses);
-        } else if (available^ <= 3) {
-          Invalid("abs");
-        } else if (available^ <= 4) {
-          Invalid("abs…");
-        } else if (available^ <= 5) {
-          Invalid("abs…→");
         } else if (available^ <= 6) {
-          Invalid("abs…→…");
+          Invalid("typfun");
+        } else if (available^ <= 7) {
+          Invalid("typfun…");
+        } else if (available^ <= 8) {
+          Invalid("typfun…→");
+        } else if (available^ <= 9) {
+          Invalid("typfun…→…");
         } else {
-          available := available^ - 4;
+          available := available^ - 7;
           let tp' = abbreviate_tpat(tpat);
           if (available^ > 4) {
             // " -> "
             available := available^ - 4;
             let e' = abbreviate_exp(e);
-            TypAbs(tp', e', name);
+            TypFun(tp', e', name);
           } else {
-            TypAbs(
+            TypFun(
               tp',
               {
                 ...e,
@@ -1620,7 +1620,7 @@ and abbreviate_typ = (typ: Typ.t): Typ.t => {
             );
           };
         }
-      | TypFun(tp, t) =>
+      | TypAbs(tp, t) =>
         if (available^ <= 6) {
           available := available^ - 1;
           indet_term_typ;
@@ -1628,7 +1628,7 @@ and abbreviate_typ = (typ: Typ.t): Typ.t => {
           available := available^ - 3;
           let tp' = abbreviate_tpat(tp);
           let t' = abbreviate_typ(t);
-          TypFun(tp', t');
+          TypAbs(tp', t');
         }
       | TypParamAp(t1, t2) =>
         if (available^ <= 2) {

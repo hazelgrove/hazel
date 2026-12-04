@@ -1884,7 +1884,7 @@ and uexp_to_info_map =
             : (
               Unknown(Internal) |> Typ.temp,
               [
-                Mark.TypAbsApplyArityMismatch({
+                Mark.TypFunApplyArityMismatch({
                   expected: n_expected,
                   actual: n_actual,
                 }),
@@ -2067,9 +2067,9 @@ and uexp_to_info_map =
           SubexpProbeTargets.union_all([p.probe_targets, e.probe_targets]),
         m,
       );
-    | TypAbs(utpat, body, tfname) =>
+    | TypFun(utpat, body, tfname) =>
       /* `utpat` may be a single binder or a `TPat.Tuple([…])`
-         representing a multi-binder `typfun a, b -> e`. Extend the
+         representing a multi-binder `abs a, b -> e`. Extend the
          context with each binder, and rename the expected Poly's
          binder list element-wise so the body's expected type uses the
          user-written names. */
@@ -2130,7 +2130,7 @@ and uexp_to_info_map =
         |> snd;
       let (body, body_elab, m) = go(~ctx=ctx_body, ~ana=mode_body, body, m);
       add(
-        ~elab_term=TypAbs(utpat, body_elab, tfname) |> rewrap,
+        ~elab_term=TypFun(utpat, body_elab, tfname) |> rewrap,
         ~elab_syn_ty=Poly(utpat, body.elab_syn_ty) |> Typ.temp,
         ~marks=[],
         ~co_ctx=body.co_ctx,
@@ -2695,14 +2695,14 @@ and uexp_to_info_map =
          This ensures meet/join can unify them with module expression types. */
       let utyp_desugared = Typ.desugar_sig(ctx, utyp);
       /* The alias's name and parameters, one list per application the
-         alias takes: `type T(a, b) = body` and `type T = typfun a, b ->
-         body` both take [a, b] at once; `type T = typfun a -> typfun b ->
+         alias takes: `type T(a, b) = body` and `type T = abs a, b ->
+         body` both take [a, b] at once; `type T = abs a -> abs b ->
          body` takes [a] then [b]. `def_body` is the definition under the
          parameters. */
       let alias =
         switch (typat.term) {
         | Var(name) when !Ctx.is_base_typ(name) =>
-          let (param_groups, def_body) = Typ.typfun_binders(utyp_desugared);
+          let (param_groups, def_body) = Typ.typabs_binders(utyp_desugared);
           Some((name, TPat.rep_id(typat), param_groups, def_body));
         | Param(head, params) =>
           switch (TPat.head_name_of(head)) {
@@ -2754,9 +2754,9 @@ and uexp_to_info_map =
            definition mentions the alias. */
         let ty_fun =
           switch (typat.term) {
-          | Param(_, [param]) => TypFun(param, def_body) |> Typ.temp
+          | Param(_, [param]) => TypAbs(param, def_body) |> Typ.temp
           | Param(_, [_, ..._]) =>
-            TypFun(TPat.fresh(Tuple(params)), def_body) |> Typ.temp
+            TypAbs(TPat.fresh(Tuple(params)), def_body) |> Typ.temp
           | Param(_, [])
           | Var(_)
           | Tuple(_)
@@ -2817,7 +2817,7 @@ and uexp_to_info_map =
           go(~ctx=ctx_body, ~ana, body, m);
         /* Make sure types don't escape their scope */
         let ty_escape = Typ.subst(ty_def, TPat.temp(Var(name)), ty_body);
-        /* A `typfun` definition binds its own parameters as it is
+        /* A `abs` definition binds its own parameters as it is
            visited; the parameters of `type T(a, b) = …` are bound here. */
         let m =
           utyp_to_info_map(
@@ -4201,7 +4201,7 @@ and utyp_to_info_map =
         | Poly(_)
         | ProofOf(_)
         | Sig(_)
-        | TypFun(_)
+        | TypAbs(_)
         | TypParamAp(_)
         | Rec(_) => [Kinding.kind_of_typ(ctx, arg)]
         };
@@ -4498,7 +4498,7 @@ and utyp_to_info_map =
     let m =
       utpat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utpat, m) |> snd;
     add(m);
-  | TypFun(utpat, tbody) =>
+  | TypAbs(utpat, tbody) =>
     let body_ctx =
       List.fold_left(
         ~f=
@@ -4524,9 +4524,9 @@ and utyp_to_info_map =
         tbody,
         ~ctx=body_ctx,
         ~ancestors=ancestors_inclusive,
-        /* The body may itself be a `TypFun` (curried alias) or a
+        /* The body may itself be a `TypAbs` (curried alias) or a
            partial `TypParamAp` whose result is an arrow kind; the
-           outer `TypFun` already accounts for that extra arrow in
+           outer `TypAbs` already accounts for that extra arrow in
            its own kind, so don't re-flag it here. */
         ~expects=AnyKindExpected,
         m,
@@ -4693,7 +4693,7 @@ and utpat_to_info_map =
       | Some(name) =>
         /* Prefer the caller-supplied kind over `of_param_count`,
            which counts only surface params and would miss any
-           `TypFun` tail in the body. */
+           `TypAbs` tail in the body. */
         let kind =
           switch (alias_kind) {
           | Some(k) => k
@@ -4817,7 +4817,7 @@ and utpat_to_info_map =
       );
     add(m);
   | Tuple(tps) =>
-    /* `Tuple` is a binder list for `Poly`/`TypAbs`/`TypFun`/`Rec`.
+    /* `Tuple` is a binder list for `Poly`/`TypFun`/`TypAbs`/`Rec`.
        Each element is a single binder; recurse with each extending
        a local tvar context so siblings see each other as abstract
        type parameters. */

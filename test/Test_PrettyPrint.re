@@ -681,12 +681,12 @@ x|},
 /* === Form handling: arrow forms, test/end, hint/test/end === */
 
 let form_tests = [
-  /* abs/-> keeps header on one line (previously fell through to generic) */
+  /* typfun/-> keeps header on one line (previously fell through to generic) */
   test_format_seg(
     ~name="Typfun arrow stays on one line",
     ~width=20,
-    ~input="abs a -> fun x -> x + 1",
-    ~expected={|abs a ->
+    ~input="typfun a -> fun x -> x + 1",
+    ~expected={|typfun a ->
   fun x -> x + 1|},
     (),
   ),
@@ -694,9 +694,9 @@ let form_tests = [
   test_format_seg(
     ~name="Poly arrow in type annotation",
     ~width=30,
-    ~input="let f : poly a -> a -> a = abs a -> fun x : a -> x in 1",
+    ~input="let f : poly a -> a -> a = typfun a -> fun x : a -> x in 1",
     ~expected={|let f : poly a -> a -> a =
-  abs a -> fun x : a -> x in
+  typfun a -> fun x : a -> x in
 1|},
     (),
   ),
@@ -710,14 +710,14 @@ test 3 + 3 == 6 end;
 5|},
     (),
   ),
-  /* Nested abs waterfall (matches basic.hz polymorphic section) */
+  /* Nested typfun waterfall (matches basic.hz polymorphic section) */
   test_format_seg(
-    ~name="Nested abs waterfall",
+    ~name="Nested typfun waterfall",
     ~width=30,
-    ~input="let f = abs a -> abs b -> fun x -> x in 1",
+    ~input="let f = typfun a -> typfun b -> fun x -> x in 1",
     ~expected={|let f =
-  abs a ->
-    abs b -> fun x -> x in
+  typfun a ->
+    typfun b -> fun x -> x in
 1|},
     (),
   ),
@@ -726,13 +726,13 @@ test 3 + 3 == 6 end;
     ~name="Poly arrow breaks in type annotation",
     ~width=30,
     ~input=
-      "let f : poly a -> poly b -> (a, b) -> (a, b) = abs a -> abs b -> fun x -> x in f",
+      "let f : poly a -> poly b -> (a, b) -> (a, b) = typfun a -> typfun b -> fun x -> x in f",
     ~expected=
       {|let f
   : poly a ->
     poly b -> (a, b) -> (a, b) =
-  abs a ->
-    abs b -> fun x -> x in
+  typfun a ->
+    typfun b -> fun x -> x in
 f|},
     (),
   ),
@@ -807,8 +807,8 @@ x|},
      Body still breaks onto its own line after the trailing `in`. */
   test_format_seg(
     ~name="Type application tight",
-    ~input="let f = abs a -> fun x : a -> x in f @< Int >(5)",
-    ~expected={|let f = abs a -> fun x : a -> x in
+    ~input="let f = typfun a -> fun x : a -> x in f @< Int >(5)",
+    ~expected={|let f = typfun a -> fun x : a -> x in
 f@<Int>(5)|},
     (),
   ),
@@ -817,9 +817,9 @@ f@<Int>(5)|},
     ~name="Type application breaking",
     ~width=40,
     ~input=
-      "let f = abs a -> fun x : a -> x in f @< Int >(5) + f @< String >(\"hello\")",
+      "let f = typfun a -> fun x : a -> x in f @< Int >(5) + f @< String >(\"hello\")",
     ~expected=
-      {|let f = abs a -> fun x : a -> x in
+      {|let f = typfun a -> fun x : a -> x in
 f@<Int>(5) + f@<String>("hello")|},
     (),
   ),
@@ -1070,8 +1070,8 @@ let x = 2 in
      (body is indented under the arrow) */
   test_format_seg(
     ~name="Typfun explicit trailing hole",
-    ~input="abs a -> ?",
-    ~expected={|abs a ->
+    ~input="typfun a -> ?",
+    ~expected={|typfun a ->
   ?|},
     (),
   ),

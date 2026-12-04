@@ -30,7 +30,7 @@ let unchanged = (ds: list(DHExp.t), ds': list(DHExp.t)): bool =>
 
 /* Unroll [ty] until its head is not a Rec, first unfolding one step of a
    higher-kinded recursive family applied at an argument
-   (`(rec L -> typfun a -> …)(Int)`), so a value of a parameterized
+   (`(rec L -> abs a -> …)(Int)`), so a value of a parameterized
    recursive type exposes its sum like any other recursive type. */
 let unroll = (ty: Typ.t): option(Typ.t) =>
   switch (Typ.unfold_family(ty)) {
@@ -143,9 +143,9 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
               Cons(d1', d2') |> DHExp.fresh,
             ),
           );
-    | (TypAbs(tp, body, name), Poly(tp', t')) =>
+    | (TypFun(tp, body, name), Poly(tp', t')) =>
       /* Push the ascription into the body, renaming the `poly`'s binders
-         to the `abs`'s (element-wise for `abs a, b`). Arities that differ
+         to the `typfun`'s (element-wise for `typfun a, b`). Arities that differ
          are a type error, so the body is left unconstrained. */
       let user_binders = TPat.binders_of(tp);
       let outer_binders = TPat.binders_of(tp');
@@ -168,7 +168,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          TypAbs(tp, recur(Asc(body, body_ty) |> DHExp.fresh), name)
+          TypFun(tp, recur(Asc(body, body_ty) |> DHExp.fresh), name)
           |> DHExp.fresh,
         ),
       );
@@ -332,7 +332,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (TupLabel(_), _)
     | (Tuple(_), _)
     | (Fun(_), _)
-    | (TypAbs(_), _)
+    | (TypFun(_), _)
     | (Test(_), _)
     | (HintedTest(_), _)
     | (Cons(_), _)

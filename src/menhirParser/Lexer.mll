@@ -207,8 +207,8 @@ rule token =
     | "_" {WILD}
     | "use" {USE}
     | "fix" {FIX}
-    | "abs" {TYP_ABS}        (* value-level type abstraction *)
-    | "typfun" {TYP_FUN}     (* type-level type function (TypFun) *)
+    | "typfun" {TYP_FUN}        (* value-level type abstraction *)
+    | "abs" {TYP_ABS}     (* type-level type function (TypAbs) *)
     | "type" {TYP}
     | "~" {TILDE}
     | "/~" {SLASH_TILDE}

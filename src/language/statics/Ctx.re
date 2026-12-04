@@ -207,7 +207,7 @@ let rec result_head_name_of = (ty: TermBase.Typ.t): option(string) =>
   | Parens(inner)
   | Projector(_, inner) => result_head_name_of(inner)
   | Rec(_, body) => result_head_name_of(body)
-  | TypFun(_, body) => result_head_name_of(body)
+  | TypAbs(_, body) => result_head_name_of(body)
   /* The leftmost type-alias name — what we want. */
   | Var(name) => Some(name)
   /* Forms that have no head name. Listed explicitly (no `_` wildcard)
@@ -297,7 +297,7 @@ let lookup_alias = (ctx: t, name: string): option(TermBase.Typ.t) =>
 /* The type a constructor of alias `name` produces: the alias applied
    to its parameters, one application per parameter group, so
    `type Either(a, b) = …` gives `Either(a, b)` and the curried
-   `type R = typfun e -> typfun o -> …` gives `R(e)(o)`. A parameter
+   `type R = abs e -> abs o -> …` gives `R(e)(o)`. A parameter
    that is not a name (a hole) is applied as an unknown type. */
 let result_type_for_params =
     (name: string, param_groups: list(list(TermBase.TPat.t)))
