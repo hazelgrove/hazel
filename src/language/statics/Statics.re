@@ -1989,11 +1989,8 @@ and uexp_to_info_map =
       let (utpat, mode_body, ctx_body) =
         switch (TPat.tyvar_of_utpat(utpat)) {
         | Some(name) when !Ctx.is_base_typ(name) =>
-          let (name, utpat) =
-            switch (Typ.unshadow(ctx, name)) {
-            | None => (name, utpat)
-            | Some(name') => (name', TPat.rename(name', utpat))
-            };
+          let (ctx_body, name, utpat) =
+            Typ.bind_tvar(ctx, ~name, utpat, Abstract);
           let mode_body = {
             switch (name_expected_opt) {
             | Some(name_expected) =>
@@ -2001,15 +1998,6 @@ and uexp_to_info_map =
             | _ => item
             };
           };
-          let ctx_body =
-            Ctx.extend_tvar(
-              ctx,
-              {
-                name,
-                id: TPat.rep_id(utpat),
-                kind: Abstract,
-              },
-            );
           (utpat, mode_body, ctx_body);
         | Some(_)
         | None => (utpat, item, ctx)
@@ -2588,24 +2576,10 @@ and uexp_to_info_map =
     | TyAlias(typat, utyp, body) =>
       switch (typat.term) {
       | Var(written) when !Ctx.is_base_typ(written) =>
-        let (name, bound) =
-          switch (Typ.unshadow(ctx, written)) {
-          | None => (written, typat)
-          | Some(name) => (name, TPat.rename(name, typat))
-          };
         /* The definition may refer to the alias itself. */
-        let def_written =
-          Typ.resolve_vars(
-            Ctx.extend_tvar(
-              ctx,
-              {
-                name,
-                id: TPat.rep_id(bound),
-                kind: Abstract,
-              },
-            ),
-            utyp,
-          );
+        let (ctx_self, name, bound) =
+          Typ.bind_tvar(ctx, ~name=written, typat, Abstract);
+        let def_written = Typ.resolve_vars(ctx_self, utyp);
         /* Desugar Sig types so that type aliases like `type T = {let x : Int}`
            store Prod([TupLabel(...)]) rather than Sig([...]) in the context.
            This ensures meet/join can unify them with module expression types. */
@@ -2620,7 +2594,10 @@ and uexp_to_info_map =
             m,
           )
           |> snd;
-        let bind = ty => Ctx.extend_alias(ctx, name, TPat.rep_id(bound), ty);
+        let bind = ty => {
+          let (ctx, _, _) = Typ.bind_tvar(ctx, ~name, bound, Singleton(ty));
+          ctx;
+        };
         let (ty_def, ctx_def, ctx_body) =
           switch (def) {
           | Plain =>
@@ -4090,15 +4067,8 @@ and resolved_utyp_to_info_map =
         m,
       )
       |> snd;
-    let body_ctx =
-      Ctx.extend_tvar(
-        ctx,
-        {
-          name,
-          id: TPat.rep_id(utpat),
-          kind: Abstract,
-        },
-      );
+    /* resolve_vars has renamed the binder apart, so it binds as it is */
+    let (body_ctx, _, _) = Typ.bind_tvar(ctx, ~name, utpat, Abstract);
     let m =
       resolved_utyp_to_info_map(
         tbody,
@@ -4141,15 +4111,9 @@ and resolved_utyp_to_info_map =
         m,
       )
       |> snd;
-    let body_ctx =
-      Ctx.extend_tvar(
-        ctx,
-        {
-          name,
-          id: TPat.rep_id(utpat),
-          kind: Singleton(utyp),
-        },
-      );
+    /* resolve_vars has renamed the binder apart, so it binds as it is */
+    let (body_ctx, _, _) =
+      Typ.bind_tvar(ctx, ~name, utpat, Singleton(utyp));
     let m =
       resolved_utyp_to_info_map(
         tbody,

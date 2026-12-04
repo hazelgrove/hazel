@@ -492,6 +492,34 @@ let unshadow = (ctx: Ctx.t, name: TyVar.t): option(TyVar.t) =>
   is_bound(ctx, name)
     ? Some(TyVar.fresh(~taken=is_bound(ctx), name)) : None;
 
+/* Bind the type variable [tp], a pattern naming [name], over a scope, as
+   [kind]. Every binder statics reads binds through here: when [name] is
+   bound in ctx the binder is renamed (unshadow), so it captures nothing.
+   Returns ctx extended, and the name and pattern it is bound as, which
+   are what the scope's types name it by. Binding that pattern again in the
+   same ctx binds the same name. */
+let bind_tvar =
+    (ctx: Ctx.t, ~name: TyVar.t, tp: TPat.t, kind: Ctx.kind)
+    : (Ctx.t, TyVar.t, TPat.t) => {
+  let (name, tp) =
+    switch (unshadow(ctx, name)) {
+    | None => (name, tp)
+    | Some(renamed) => (renamed, TPat.rename(renamed, tp))
+    };
+  (
+    Ctx.extend_tvar(
+      ctx,
+      {
+        name,
+        id: TPat.rep_id(tp),
+        kind,
+      },
+    ),
+    name,
+    tp,
+  );
+};
+
 /* The type variable that `x`, written where ctx is in scope, refers to:
    the latest one bound under that written name. A renaming refers to
    itself. None when nothing in ctx is bound under `x`. */
@@ -524,19 +552,9 @@ let rec resolve_vars = (ctx: Ctx.t, ty: t): t =>
         let bind = (tp: TPat.t) =>
           switch (TPat.tyvar_of_utpat(tp)) {
           | None => (ctx, tp)
-          | Some(x) =>
-            let name = unshadow(ctx, x) |> Option.value(~default=x);
-            (
-              Ctx.extend_tvar(
-                ctx,
-                {
-                  name,
-                  id: TPat.rep_id(tp),
-                  kind: Abstract,
-                },
-              ),
-              TPat.rename(name, tp),
-            );
+          | Some(name) =>
+            let (ctx, _, tp) = bind_tvar(ctx, ~name, tp, Abstract);
+            (ctx, tp);
           };
         switch (term) {
         | Var(x) =>
