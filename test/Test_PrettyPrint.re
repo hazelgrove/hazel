@@ -14,6 +14,7 @@ let exp_to_segment_settings: ExpToSegment.Settings.t = {
   show_unknown_as_hole: true,
   use_literal_lexemes: true,
   hole_tiles: false,
+  show_implicit_quantifiers: true,
   project_tables: false,
 };
 

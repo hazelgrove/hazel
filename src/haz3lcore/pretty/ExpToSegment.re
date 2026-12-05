@@ -58,6 +58,10 @@ module Settings = {
        (whose text serialization is the `¿` marker). A recorded hole
        lexeme still wins: it IS the source spelling. */
     hole_tiles: bool,
+    /* Show the quantifiers and type abstractions that implicit
+       quantification inserts (ImplicitQuantification); off removes them,
+       showing types and terms as written. */
+    show_implicit_quantifiers: bool,
   };
 
   let of_core = (~inline, ~fold_fn_bodies=?, settings: CoreSettings.t) => {
@@ -78,6 +82,7 @@ module Settings = {
     show_filters: settings.evaluation.show_stepper_filters,
     show_unknown_as_hole: true,
     hole_tiles: false,
+    show_implicit_quantifiers: settings.show_implicit_quantifiers,
   };
 
   let editable = (~inline) => {
@@ -95,6 +100,7 @@ module Settings = {
       show_filters: true,
       show_unknown_as_hole: true,
       hole_tiles: false,
+      show_implicit_quantifiers: true,
     };
   };
 };
@@ -3834,6 +3840,9 @@ let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
 let exp_to_segment =
     (~already_paren=false, ~settings: Settings.t, exp: Exp.t): Segment.t => {
   let exp =
+    settings.show_implicit_quantifiers
+      ? exp : ImplicitQuantification.strip_exp(exp);
+  let exp =
     exp
     |> parenthesize(
          ~parenthesization=settings.parenthesization,
@@ -3850,6 +3859,9 @@ let exp_to_segment =
 
 let any_to_segment =
     (~already_paren=false, ~settings: Settings.t, any: Any.t): Segment.t => {
+  let any =
+    settings.show_implicit_quantifiers
+      ? any : ImplicitQuantification.strip_any(any);
   let any =
     any
     |> parenthesize_any(

@@ -113,6 +113,7 @@ let code_view_settings: Haz3lcore.ExpToSegment.Settings.t = {
   show_unknown_as_hole: true,
   use_literal_lexemes: false,
   hole_tiles: false,
+  show_implicit_quantifiers: true,
   project_tables: false,
 };
 
@@ -121,9 +122,16 @@ let view_any = (~globals, any: Any.t) =>
   |> CodeViewable.view_any(~globals, ~settings=code_view_settings)
   |> code_box_container;
 
-let view_type = (~globals, typ: Typ.t) =>
+/* [~show_implicit]: for a type in an error message, or compared with an
+   expected type, which shows an outermost implicit `poly` even with the
+   setting off (CodeViewable.view_typ). A term's own type alone hides it. */
+let view_type = (~globals, ~show_implicit=false, typ: Typ.t) =>
   typ
-  |> CodeViewable.view_typ(~globals, ~settings=code_view_settings)
+  |> CodeViewable.view_typ(
+       ~globals,
+       ~settings=code_view_settings,
+       ~show_implicit,
+     )
   |> code_box_container;
 
 let core_mark_err_view =
@@ -138,7 +146,7 @@ let core_mark_err_view =
       cls: Cls.t,
       m: Mark.t,
     ) => {
-  let view_type = view_type(~globals);
+  let view_type = view_type(~globals, ~show_implicit=true);
   let view_any = view_any(~globals);
   let ana = Statics.ana_skip_explicit_nonlabel(ana);
   let expectation_view = (~ana: Typ.t, ~syn: Typ.t) =>
@@ -328,6 +336,16 @@ let warn_or_ok_view =
     div_warn(List.concat_map(warnings, ~f=common_warn_view(~globals)))
   | _ => div_ok(ok)
   };
+/* A type compared with an expected type shows an outermost implicit
+   `poly` unless both have one: `a -> a` "equals expected type" `a -> a`
+   for `fun x -> x` checked against `a -> a`, but `poly a -> a -> a`
+   "consistent with expected type" `?`. */
+let compared = (syn: Typ.t, ana: Typ.t): bool => {
+  let implicit = ty =>
+    Option.is_some(ImplicitQuantification.split_implicit_poly(ty));
+  !(implicit(syn) && implicit(ana));
+};
+
 let common_ok_view =
     (
       ~globals,
@@ -380,7 +398,7 @@ let common_ok_view =
       | Label(l) => [label_view(l), text(" is a valid label")]
       | _ =>
         colon_prefix(show_type_colon)
-        @ [view_type(syn)]
+        @ [view_type(~show_implicit=compared(syn, ana), syn)]
         @ [text("equals expected type")]
         @ (
           switch (lifted_ty) {
@@ -414,10 +432,13 @@ let common_ok_view =
         | Label(l) => [code(l), text(" is a valid label")]
         | _ =>
           colon_prefix(show_type_colon)
-          @ [view_type(syn), text("consistent with expected type")]
+          @ [
+            view_type(~show_implicit=compared(syn, ana), syn),
+            text("consistent with expected type"),
+          ]
         }
       )
-      @ [view_type(ana)]
+      @ [view_type(~show_implicit=compared(syn, ana), ana)]
       @ (
         switch (lifted_ty) {
         | None => []
@@ -546,7 +567,7 @@ let typ_ok_view = (~globals, cls: Cls.t, ok: Message.ok_typ) => {
 };
 
 let typ_mark_err_view = (~globals, m: Mark.t) => {
-  let view_type = view_type(~globals);
+  let view_type = view_type(~globals, ~show_implicit=true);
   switch (m) {
   | TypFreeTypeVariable(name) => [
       view_type(Var(name) |> Typ.fresh),
@@ -656,7 +677,7 @@ let exp_mark_err_view =
     | _ => None
     };
   let inferred_label = info.inferred_label;
-  let view_type = view_type(~globals);
+  let view_type = view_type(~globals, ~show_implicit=true);
   let view_any = view_any(~globals);
   let ctx = info.ctx;
   let ana = info.ana;

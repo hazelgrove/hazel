@@ -503,6 +503,7 @@ let attempt =
           /* a source `?` lands as the explicit hole TILE; `¿` (the
              MarkerParse marker, lexed like ?) becomes Grout in zip */
           hole_tiles: true,
+          show_implicit_quantifiers: true,
         };
       switch (ExpToSegment.exp_to_segment(~settings, term)) {
       | exception _ => None
