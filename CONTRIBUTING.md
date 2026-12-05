@@ -193,10 +193,8 @@ It gates nothing, and a failure there reproduces from the seed printed in its
 job summary.
 
 `.github/workflows/perf-report.yml` runs on **ready-for-review pull requests
-into `dev`**: an advisory **Performance report** check comparing the head with
-its merge base (evaluator step counts over the slide corpus, editor and
-evaluator timings), which comments on the PR only for a significant change and
-never blocks a merge. See [docs/performance.md](docs/performance.md).
+into `dev`**: the advisory **Performance report** check, comparing the head
+with its merge base. See [docs/performance.md](docs/performance.md).
 
 All of them share `.github/actions/setup-hazel-toolchain`, which is where the
 OCaml version and the opam switch cache live.
