@@ -540,23 +540,29 @@ let shard_range = (l: Piece.t, r: Piece.t, z: t): option(t) => {
 };
 
 /* The header tile of an expression definition form (`let p = e in`,
- * `use T in`, ...): the piece-level view of Language.DefForm, i.e. the
- * Exp-sorted `P.let_` prefix rows of Form.rows_of. Module and signature items
- * (ModLet, ModType, ModuleMod, SigLet) are excluded: they are not Exp
- * definition forms, and has_mod_cls handles their escalation. */
+ * `use T in`, ...): the piece-level view of Language.DefForm. Read off the
+ * tile's mold, so a new form is covered without listing families: the
+ * Exp-sorted `P.let_` prefix rows of Form.rows_of (and the derivation-sorted
+ * let). Module and signature items (ModLet, ModType, ModuleMod, SigLet) are
+ * Mod/Sig-sorted, so excluded: they are not Exp definition forms, and
+ * has_mod_cls handles their escalation. Test_DefForm cross-checks the
+ * families this selects against DefForm. */
+let is_def_header_mold = ({out, nibs: (l, r), _}: Mold.t): bool => {
+  let is_let_prefix =
+    switch (l.shape, r.shape) {
+    | (Convex, Concave(p)) => p == Precedence.let_
+    | (Convex, Convex)
+    | (Concave(_), _) => false
+    };
+  is_let_prefix && (Sort.equal(out, Exp) || Sort.equal(out, Drv(Exp)));
+};
+
 let is_def_header: Piece.t => bool =
   fun
-  | Tile({
-      form:
-        Form.Compound(
-          Let | Theorem | TypeAlias | Use | ModuleExp | FilterHide | FilterEval |
-          FilterPause |
-          FilterDebug,
-        ),
-      _,
-    }) =>
-    true
-  | _ => false;
+  | Tile(t) => is_def_header_mold(Tile.mold(t))
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false;
 
 /* Select the currently indicated term. Optionally, we can consider
  * definitions to not include their bodies, and we can consider case

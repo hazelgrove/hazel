@@ -2369,6 +2369,26 @@ else f|});
     ~goal={|§hide 1 in¦ x|},
   ),
   test(
+    ~name="Cmd+D on eval keyword: select header only",
+    ~acts=mk({|¦eval 1 in x|}) @ [Select(Term(Current))],
+    ~goal={|§eval 1 in¦ x|},
+  ),
+  test(
+    ~name="Cmd+D on pause keyword: select header only",
+    ~acts=mk({|¦pause 1 in x|}) @ [Select(Term(Current))],
+    ~goal={|§pause 1 in¦ x|},
+  ),
+  test(
+    ~name="Cmd+D on debug keyword: select header only",
+    ~acts=mk({|¦debug 1 in x|}) @ [Select(Term(Current))],
+    ~goal={|§debug 1 in¦ x|},
+  ),
+  test(
+    ~name="Cmd+D on module keyword: select header only",
+    ~acts=mk({|¦module M = {let a = 1} in x|}) @ [Select(Term(Current))],
+    ~goal={|§module M = {let a = 1} in¦ x|},
+  ),
+  test(
     ~name="Cmd+D inside tuple element: select element, then parens",
     ~acts=
       mk({|(1, ¦2, 3)|})
