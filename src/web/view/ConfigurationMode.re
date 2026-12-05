@@ -411,8 +411,7 @@ module Update = {
         )
       | MainEditor(_) => ()
       };
-      // Continue with normal cell update
-
+      /* then update the cell as usual */
       let (_, ed) = Model.get_current_config(model);
       let* new_ed = CellEditor.Update.update(~settings, a, ed);
       {
