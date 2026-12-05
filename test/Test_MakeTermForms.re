@@ -161,7 +161,10 @@ let is_sig_kid: Language.Any.t => bool =
   | Sig(_) => true
   | _ => false;
 
-/* Is this term (at its root) a parse failure? Exhaustive over sorts.
+/* Is this term (at its root) a parse failure? Exhaustive over sorts
+   and over each sort's constructors, so a new hole form is decided
+   here. Drv's ExpHole/TypHole (an explicit `?`) count, as EmptyHole
+   does at Exp.
    Mod/Sig MultiHoles of two or more items are the parser's encoding of
    `;` sequences (flattened by ModBody), not holes. */
 let is_hole = (any: Language.Any.t): bool =>
@@ -171,14 +174,70 @@ let is_hole = (any: Language.Any.t): bool =>
     | EmptyHole
     | MultiHole(_)
     | Invalid(_) => true
-    | _ => false
+    | Var(_)
+    | Constructor(_)
+    | Label(_)
+    | Projector(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | ExplicitNonlabel
+    | TupLabel(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Parens(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_)
+    | ModuleExp(_) => false
     }
   | Pat(p) =>
     switch (p.term) {
     | EmptyHole
     | MultiHole(_)
     | Invalid(_) => true
-    | _ => false
+    | Var(_)
+    | Constructor(_)
+    | Label(_)
+    | Projector(_)
+    | Wild
+    | ExplicitNonlabel
+    | Atom(_)
+    | ListLit(_)
+    | Cons(_)
+    | Tuple(_)
+    | TupLabel(_)
+    | Parens(_)
+    | Ap(_)
+    | Asc(_) => false
     }
   | Typ(t) =>
     switch (t.term) {
@@ -191,7 +250,24 @@ let is_hole = (any: Language.Any.t): bool =>
           | Variant(_) => false,
         entries,
       )
-    | _ => false
+    | Unknown(SynSwitch | Internal)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | Prod(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | TupLabel(_)
+    | Parens(_)
+    | Projector(_)
+    | Rec(_)
+    | Poly(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => false
     }
   | TPat(tp) =>
     switch (tp.term) {
@@ -208,23 +284,82 @@ let is_hole = (any: Language.Any.t): bool =>
     }
   | Drv(Exp(e)) =>
     switch (e.term) {
-    | Hole(_) => true
-    | _ => false
+    | Hole(_)
+    | ExpHole => true
+    | Quote(_)
+    | Var(_)
+    | Parens(_)
+    | Tuple(_)
+    | Val(_)
+    | Eval(_)
+    | Entail(_)
+    | Consistent(_)
+    | MatchedArrow(_)
+    | MatchedProd(_)
+    | MatchedSum(_)
+    | Ctx(_)
+    | Cons(_)
+    | Concat(_)
+    | Type(_)
+    | HasType(_)
+    | Syn(_)
+    | Ana(_)
+    | And(_)
+    | Or(_)
+    | Impl(_)
+    | Truth
+    | Falsity
+    | NumLit(_)
+    | Neg(_)
+    | BinOp(_)
+    | True
+    | False
+    | If(_)
+    | Let(_)
+    | Fix(_)
+    | Fun(_)
+    | Ap(_)
+    | Pair(_)
+    | Triv
+    | PrjL(_)
+    | PrjR(_)
+    | InjL(_)
+    | InjR(_)
+    | Case(_)
+    | Roll(_)
+    | Unroll(_) => false
     }
   | Drv(Pat(p)) =>
     switch (p.term) {
     | Hole(_) => true
-    | _ => false
+    | Quote(_)
+    | Var(_)
+    | Parens(_)
+    | Cast(_)
+    | InjL(_)
+    | InjR(_)
+    | Pair(_) => false
     }
   | Drv(Typ(t)) =>
     switch (t.term) {
-    | Hole(_) => true
-    | _ => false
+    | Hole(_)
+    | TypHole => true
+    | Quote(_)
+    | Var(_)
+    | Parens(_)
+    | Num
+    | Bool
+    | Arrow(_)
+    | Prod(_)
+    | Unit
+    | Sum(_)
+    | Rec(_) => false
     }
   | Drv(TPat(tp)) =>
     switch (tp.term) {
     | Hole(_) => true
-    | _ => false
+    | Quote(_)
+    | Var(_) => false
     }
   | Mod(m) =>
     switch (m.term) {
@@ -457,6 +592,34 @@ let folded_ctor_tests = [
     "folded ctor-ap head typechecks",
     "type T = ^^fold(A)(Int) + B in (A(1) : T)",
   ),
+  test_case("folded whole ctor application is a variant", `Quick, () =>
+    check(
+      list(string),
+      "entries",
+      ["A(_)", "B"],
+      sum_entries(parse_term("type T = ^^fold(A(Int)) + B in ?")),
+    )
+  ),
+  no_static_errors(
+    "folded whole ctor application typechecks",
+    "type T = ^^fold(A(Int)) + B in let a : T = A(1) in a",
+  ),
+];
+
+/* Folding the literal of a negative-literal pattern keeps it a literal
+   (the minus used to be stranded, a hole). */
+let folded_neg_literal_tests = [
+  test_case("folded literal under a pattern minus is a literal", `Quick, () =>
+    switch (parse_term("case 0 | -^^fold(1) => 1 | _ => 0 end").term) {
+    | Match(_, [({term: Atom(Int(n)), _}, _), _]) =>
+      check(string, "literal", "-1", Bigint.to_string(n))
+    | _ => Alcotest.fail("expected the first rule's pattern to be -1")
+    }
+  ),
+  no_static_errors(
+    "folded negative literal pattern typechecks",
+    "case 0 | -^^fold(1) => 1 | -^^fold(2) => 2 | _ => 0 end",
+  ),
 ];
 
 /* Folding a tuple label keeps it a label (it used to become a
@@ -500,34 +663,6 @@ let folded_label_tests = [
   no_static_errors(
     "folded typ label typechecks",
     "let t : (^^fold(x) = Int, y = Int) = (x = 1, y = 2) in t.x",
-  ),
-  test_case("folded whole ctor application is a variant", `Quick, () =>
-    check(
-      list(string),
-      "entries",
-      ["A(_)", "B"],
-      sum_entries(parse_term("type T = ^^fold(A(Int)) + B in ?")),
-    )
-  ),
-  no_static_errors(
-    "folded whole ctor application typechecks",
-    "type T = ^^fold(A(Int)) + B in let a : T = A(1) in a",
-  ),
-];
-
-/* Folding the literal of a negative-literal pattern keeps it a literal
-   (the minus used to be stranded, a hole). */
-let folded_neg_literal_tests = [
-  test_case("folded literal under a pattern minus is a literal", `Quick, () =>
-    switch (parse_term("case 0 | -^^fold(1) => 1 | _ => 0 end").term) {
-    | Match(_, [({term: Atom(Int(n)), _}, _), _]) =>
-      check(string, "literal", "-1", Bigint.to_string(n))
-    | _ => Alcotest.fail("expected the first rule's pattern to be -1")
-    }
-  ),
-  no_static_errors(
-    "folded negative literal pattern typechecks",
-    "case 0 | -^^fold(1) => 1 | -^^fold(2) => 2 | _ => 0 end",
   ),
 ];
 

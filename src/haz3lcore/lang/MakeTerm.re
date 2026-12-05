@@ -551,6 +551,9 @@ let rec exp_label_name = (e: Exp.t): option(string) =>
   | Constructor(name, None)
   | Label(name) => Some(name)
   | Projector(_, e) => exp_label_name(e)
+  /* Typed constructors are built only by elaboration, never by
+     MakeTerm, so leaving them out (where the Dot arm used to accept
+     `Constructor(name, _)`) changes no parse. */
   | Constructor(_, Some(_))
   | Invalid(_)
   | EmptyHole
@@ -1981,7 +1984,17 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
                 get_secondary([id]),
               ),
           })
-        | _ => inner
+        /* No Projector term node at these sorts: the inner term passes
+           through unwrapped, and each sort parser's ProjWrap arm returns
+           it under the projector's id. A sort that gains a Projector
+           node moves from here to the wrapped arms above. */
+        | Grammar.TPat(_)
+        | Grammar.Rul(_)
+        | Grammar.Drv(_)
+        | Grammar.Mod(_)
+        | Grammar.Sig(_)
+        | Grammar.MPat(_)
+        | Grammar.Any () => inner
         };
       [wrapped];
     | Tile({shards, children, _} as t) =>
