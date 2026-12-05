@@ -1,18 +1,10 @@
-/* Work counts for the performance report (.github/workflows/perf-report.yml,
-   docs/performance.md): the steps the evaluator's trampoline takes
-   (Evaluator.evaluate_counting_work) on each program named on the command
-   line, as JSON on stdout. A count, not a time: the same on every run, so
-   the report can compare two builds program by program without noise.
+/* Evaluator work counts for the performance report: the steps the
+   evaluator's trampoline takes on a cold run of each program named on the
+   command line. What it measures, and how the report compares and flags
+   counts: docs/performance.md.
 
-   Programs are evaluated as Test_PerfBudgets evaluates them: statics and
-   elaboration first (not counted), then a cold run with the eval info the
-   editor's first run would have. Parsing follows
-   Test_Evaluator_IncrCorpus.
-
-   CI compiles this file against both the pull request and its merge base,
-   so it should only use APIs that change rarely. If it stops compiling
-   against an older base, the report says the work counts are unavailable
-   for that base rather than failing.
+   Programs are set up as the CLI and Test_PerfBudgets set them up
+   (StandaloneProgram.prepare); parsing follows Test_Evaluator_IncrCorpus.
 
    Usage: node perf_work.bc.js [--step-limit N] [--out FILE] FILE_OR_DIR...
    Directories are searched recursively for .hz files. */
@@ -48,6 +40,10 @@ type outcome =
   | Unparsed
   | Failed(string);
 
+/* Programs that have not finished after this many steps are recorded as
+   over the limit, not counted. */
+let default_step_limit = 20_000_000;
+
 let work_or_raise = (~step_limit: int, path: string): outcome =>
   switch (
     read_file(path)
@@ -58,38 +54,21 @@ let work_or_raise = (~step_limit: int, path: string): outcome =>
   ) {
   | None => Unparsed
   | Some(z) =>
-    let exp = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-    let (info_map, elab) =
-      Statics.mk(
-        CoreSettings.on,
-        Builtins.ctx_init(Some(Operators.default_mode)),
-        exp,
+    let (elab, eval_info) =
+      StandaloneProgram.prepare(
+        MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
       );
-    let eval_info =
-      EvalInfo.of_info_map(
-        ~probe_all=CoreSettings.on.probe_all,
-        ~targets=Id.Map.empty,
-        info_map,
-      );
-    /* evaluate_counting_work has no limit, so a divergent program would
-       hang the report: try it under one first. */
+    /* Under a limit, so a program that diverges cannot hang the report. */
     switch (
-      Evaluator.evaluate_and_limit(
+      Evaluator.evaluate_counting_work_limited(
         ~step_limit,
         ~eval_info,
         ~env=Builtins.env_init,
         elab,
       )
     ) {
-    | StepLimitExceeded => OverLimit
-    | LimitedCompleted(_) =>
-      let (_, steps) =
-        Evaluator.evaluate_counting_work(
-          ~eval_info,
-          ~env=Builtins.env_init,
-          elab,
-        );
-      Steps(steps);
+    | None => OverLimit
+    | Some((_, steps)) => Steps(steps)
     };
   };
 
@@ -135,7 +114,10 @@ let () = {
     | [path, ...rest] =>
       parse_args((step_limit, out, [path, ...paths]), rest);
   let (step_limit, out, roots) =
-    parse_args((20_000_000, None, []), List.tl(Array.to_list(Sys.argv)));
+    parse_args(
+      (default_step_limit, None, []),
+      List.tl(Array.to_list(Sys.argv)),
+    );
   /* A root that is not there is a mistake in the caller, not an empty
      corpus: fail rather than report on fewer programs. */
   List.iter(
