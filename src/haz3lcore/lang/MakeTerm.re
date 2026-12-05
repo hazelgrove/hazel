@@ -415,6 +415,27 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
       },
       Some(u),
     )
+  /* (#2873's review, bug 5) a constructor named as a builtin type of n > 1
+     parameters (ST, CellIn), applied to a tuple of n: typ made it
+     Named(ctr, ts), its ids the ap tile's, the name's, then the tuple's.
+     Back to a variant whose payload is that tuple, as on dev */
+  | {
+      term: Named(ctr, [_, _, ..._] as ts),
+      annotation: {ids: [id_ap, id_ctr, ...ids_tuple], secondary, _},
+    } =>
+    Variant(
+      ctr,
+      {
+        ids: [id_ctr, id_ap],
+        secondary: to_variant_secondary(secondary),
+      },
+      Some(
+        switch (ids_tuple) {
+        | [] => Typ.fresh(Prod(ts))
+        | _ => IdTagged.mk_internal(ids_tuple, Prod(ts): Typ.term)
+        },
+      ),
+    )
   | t => BadEntry(t);
 
 /* The token of a single-token form (grout's pseudo-token " " excluded):

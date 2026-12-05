@@ -222,7 +222,63 @@ let scoped = [
   ),
 ];
 
+/* (Cyrus's review of #2873, bugs 5 and 6) */
+let no_errors = (program: string) => {
+  let (map, _) =
+    Statics.mk(
+      CoreSettings.on,
+      Builtins.ctx_init(Some(Int)),
+      parse_exp(program),
+    );
+  Id.Map.fold(
+    (_, info: Info.t, n) => List.is_empty(Info.marks_of(info)) ? n : n + 1,
+    map,
+    0,
+  );
+};
+let review_5_6 = [
+  /* bug 5: a sum's constructor named like a builtin type of two parameters, with a tuple payload, as on dev */
+  test_case(
+    "a sum's constructor named ST, of two",
+    `Quick,
+    () => {
+      let p = "type T = + ST(Int, Int) + B in let x : T = ST(1, 2) in case x | ST(a, b) => a + b | B => 0 end";
+      check(int, "errors in " ++ p, 0, no_errors(p));
+      check(dhexp_typ, p, parse_and_evaluate("3"), parse_and_evaluate(p));
+    },
+  ),
+  test_case(
+    "a sum's constructor named CellIn, of two",
+    `Quick,
+    () => {
+      let p = "type T = + A + CellIn(Bool, Int) in case (CellIn(true, 4) : T) | CellIn(b, n) => if b then n else 0 | A => 1 end";
+      check(int, "errors in " ++ p, 0, no_errors(p));
+      check(dhexp_typ, p, parse_and_evaluate("4"), parse_and_evaluate(p));
+    },
+  ),
+  /* bug 6: a cast to a Named type checks which one; a cell is a Cell, not an action */
+  evaluates_to(
+    "a cell through ? to Cell(Float), read",
+    "let x : ? = cell(floats32(1), 0) in let c : Cell(Float) = x in run_act(get(c))",
+    "0.",
+  ),
+  test_case(
+    "a cell through ? to Act(Float) is a failed cast",
+    `Quick,
+    () => {
+      let p = "let x : ? = cell(floats32(1), 0) in let m : Act(Float) = x in run_act(m)";
+      let shown = Exp.show(parse_and_evaluate(p));
+      check(
+        bool,
+        p ++ " keeps its cast: " ++ shown,
+        true,
+        String.is_substring(shown, ~substring="Asc"),
+      );
+    },
+  ),
+];
+
 let tests = (
   "Evaluator: arrays, cells, objects and actions",
-  arrays @ syntax @ objects @ scoped @ seq_by_type,
+  arrays @ syntax @ objects @ scoped @ seq_by_type @ review_5_6,
 );
