@@ -10,7 +10,6 @@ type t = {
 let prepare = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
   let (typ, replaced) =
     typ
-    |> Typ.desugar_sig(Ctx.empty)
     |> ExpToSegment.parenthesize_typ(
          ~parenthesization=settings.parenthesization,
          ~show_filters=settings.show_filters,

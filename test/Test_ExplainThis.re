@@ -237,6 +237,17 @@ let corpus = [
   /* Partial application — its doc links a synthesized id that is not a real
      term, which shows up as <unmapped>. */
   ("deferred-ap", "let plus = fun (x, y) -> x + y in plus(1, _)"),
+  /* Module paths and member access, in types and terms, and a tuple type
+     projection for contrast. */
+  (
+    "module-path",
+    "module M = { module P = { type T = Int }; let x = 1 } in let y : M.P.T = M.x in y",
+  ),
+  (
+    "sig-module",
+    "let m : { module P : { type T = Int }; let x : Int } = { module P = { type T = Int }; let x = 1 } in m",
+  ),
+  ("tuple-path", "type P = (x = Int) in let a : P.x = 1 in a"),
   /* These reach forms whose coloring function is named differently from the
      form itself, where a dropped ~colorings argument regresses silently. */
   ("tuplabel-exp", "(x=1)"),
@@ -578,6 +589,77 @@ Int => IntTyp colorings=[]
 T => VarTPat colorings=[]
 type T = Int in 1 => TyAliasExp colorings=[Int,T]|},
   ),
+  (
+    "module-path",
+    {|(M.P).T => ModuleDotTyp colorings=[]
+1 => IntExp colorings=[]
+Int => IntTyp colorings=[]
+M => ModuleRefTyp colorings=[]
+M => VarExp colorings=[]
+M => VarPat colorings=[]
+M.P => ModuleDotTyp colorings=[]
+M.x => ModuleDotExp colorings=[M,`x`]
+P => VarPat colorings=[]
+T => VarTPat colorings=[]
+`P` => ModuleMember colorings=[]
+`T` => ModuleMember colorings=[]
+`x` => ModuleMember colorings=[]
+let x = 1 => ModLetDecl colorings=[]
+let y:((M.P).T) = M.x in y => (LetExp Base) colorings=[M.x,y]
+let y:((M.P).T) = M.x in y => (LetExp Var) colorings=[M.x,y,y]
+module M = { module P = { type T = Int }; let x = 1 } in let y:((M.P).T) = M.x in y => ModuleKeywordExp colorings=[]
+module P = { type T = Int } => ModuleKeywordDecl colorings=[]
+type T = Int => ModTypeDecl colorings=[]
+x => VarPat colorings=[]
+y => VarExp colorings=[]
+y => VarPat colorings=[]
+y:((M.P).T) => TypAnnPat colorings=[(M.P).T,y]
+{ module P = { type T = Int }; let x = 1 } => ModuleExp colorings=[]
+{ type T = Int } => ModuleExp colorings=[]|},
+  ),
+  (
+    "sig-module",
+    {|1 => IntExp colorings=[]
+Int => IntTyp colorings=[]
+P => (no group doc)
+P => VarPat colorings=[]
+P:{ type T = Int } => (no group doc)
+T => VarTPat colorings=[]
+let m:({ module P:{ type T = Int }; let x:Int }) = { module P = { type T = Int }; let x = 1 } in m => (LetExp Base) colorings=[m,{ module P = { type T = Int }; let x = 1 }]
+let m:({ module P:{ type T = Int }; let x:Int }) = { module P = { type T = Int }; let x = 1 } in m => (LetExp Var) colorings=[m,m,{ module P = { type T = Int }; let x = 1 }]
+let x = 1 => ModLetDecl colorings=[]
+let x:Int => SigLetDecl colorings=[]
+m => VarExp colorings=[]
+m => VarPat colorings=[]
+m:({ module P:{ type T = Int }; let x:Int }) => TypAnnPat colorings=[m,{ module P:{ type T = Int }; let x:Int }]
+module P = { type T = Int } => ModuleKeywordDecl colorings=[]
+module P:{ type T = Int } => SigModuleDecl colorings=[]
+type T = Int => ModTypeDecl colorings=[]
+type T = Int => SigTypeDecl colorings=[]
+x => VarPat colorings=[]
+x:(Int) => TypAnnPat colorings=[Int,x]
+{ module P = { type T = Int }; let x = 1 } => ModuleExp colorings=[]
+{ module P:{ type T = Int }; let x:Int } => SigTyp colorings=[]
+{ type T = Int } => ModuleExp colorings=[]
+{ type T = Int } => SigTyp colorings=[]|},
+  ),
+  (
+    "tuple-path",
+    {|(x=Int) => TupleTyp colorings=[]
+1 => IntExp colorings=[]
+Int => IntTyp colorings=[]
+P => VarTPat colorings=[]
+P => VarTyp colorings=[]
+P.x => DotTyp colorings=[]
+`x` => Label colorings=[]
+a => VarExp colorings=[]
+a => VarPat colorings=[]
+a:(P.x) => TypAnnPat colorings=[P.x,a]
+let a:(P.x) = 1 in a => (LetExp Base) colorings=[1,a]
+let a:(P.x) = 1 in a => (LetExp Var) colorings=[1,a,a]
+type P = (x=Int) in let a:(P.x) = 1 in a => TyAliasExp colorings=[(x=Int),P]
+x=Int => LabeledTyp colorings=[Int,`x`]|},
+  ),
 ];
 
 /* Which doc groups the corpus actually reaches. A golden fingerprint only
@@ -641,6 +723,7 @@ let expected_groups = [
   "DeferralExp",
   "DeferredApExp",
   "DotExp",
+  "DotTyp",
   "FunApExp",
   "IfExp",
   "IntExp",
@@ -649,10 +732,24 @@ let expected_groups = [
   "Label",
   "LabeledExp",
   "LabeledPat",
+  "LabeledTyp",
   "ListConcatExp",
   "ListExp",
+  "ModLetDecl",
+  "ModTypeDecl",
+  "ModuleDotExp",
+  "ModuleDotTyp",
+  "ModuleExp",
+  "ModuleKeywordDecl",
+  "ModuleKeywordExp",
+  "ModuleMember",
+  "ModuleRefTyp",
   "PipelineExp",
   "SeqExp",
+  "SigLetDecl",
+  "SigModuleDecl",
+  "SigTyp",
+  "SigTypeDecl",
   "TestExp",
   "Tuple2Exp",
   "Tuple2Pat",
@@ -660,6 +757,7 @@ let expected_groups = [
   "Tuple3Pat",
   "TupleExp",
   "TuplePat",
+  "TupleTyp",
   "TyAliasExp",
   "TypAnnPat",
   "TypFunctionExp",
@@ -761,6 +859,33 @@ let golden_case = ((name, src)) =>
     },
   );
 
+/* A capitalized name is parsed as a constructor; when its newest binding is
+   a module, it is documented as the variable it is. */
+let capitalized_reference_case =
+  Alcotest.test_case(
+    "a module reference is a variable, a constructor stays one", `Quick, () =>
+    List.iter(
+      ~f=
+        ((src, expected)) =>
+          Alcotest.check(
+            Alcotest.bool,
+            src ++ " documents M as " ++ expected,
+            true,
+            List.mem(
+              String.split_lines(doc_fingerprint(src)),
+              "M => " ++ expected ++ " colorings=[]",
+              ~equal=String.equal,
+            ),
+          ),
+      [
+        ("module M = { let x = 1 } in M", "VarExp"),
+        ("type C = + M in module M = { let x = 1 } in M", "VarExp"),
+        ("type C = + M in M", "CtrExp"),
+        ("module M = { let x = 1 } in type C = + M in M", "CtrExp"),
+      ],
+    )
+  );
+
 let tests = (
   "ExplainThis",
   [
@@ -770,6 +895,7 @@ let tests = (
     ),
     coverage_case,
     pairing_case,
+    capitalized_reference_case,
     ...List.map(~f=golden_case, corpus),
   ],
 );

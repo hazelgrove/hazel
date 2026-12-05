@@ -33,7 +33,7 @@ let bound_variables = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
       | Ctx.VarEntry({typ, name, _})
           when Typ.is_consistent(ctx, ty_expect, typ) =>
         Some({
-          content: name,
+          content: TyVar.written(name),
           strategy: Exp(Common(FromCtx(typ))),
         })
       | _ => None,
@@ -64,7 +64,7 @@ let bound_constructors =
       | Ctx.ConstructorEntry({typ, name, _})
           when Typ.is_consistent(ctx, ty, typ) =>
         Some({
-          content: name,
+          content: TyVar.written(name),
           strategy: wrap(FromCtx(typ)),
         })
       | _ => None,
@@ -81,7 +81,7 @@ let bound_aps = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
             Typ.is_consistent(ctx, ty_expect, ty_out)
             && !Typ.is_consistent(ctx, ty_expect, ty_arr) => {
           Some({
-            content: name ++ "(",
+            content: TyVar.written(name) ++ "(",
             strategy: Exp(Common(FromCtxAp(ty_out))),
           });
         }
@@ -103,17 +103,34 @@ let bound_constructor_aps =
             Typ.is_consistent(ctx, ty, ty_out)
             && !Typ.is_consistent(ctx, ty, ty_arr) =>
         Some({
-          content: name ++ "(",
+          content: TyVar.written(name) ++ "(",
           strategy: wrap(FromCtxAp(ty_out)),
         })
       | _ => None,
     ctx.entries,
   );
 
-/* Suggest qualified module member access: for variables with labeled tuple
- * (module) types, suggest Name.label for fields consistent with the expected
- * type. E.g., if String has type (empty=String, length=String->Int), and we
- * expect String, suggest "String.empty".
+/* The named fields of a labeled tuple type or the value members of a
+ * signature type, with their types (a signature's own manifest type members
+ * are substituted into its member types). */
+let named_fields = (ctx: Ctx.t, typ: Typ.t): list((string, Typ.t)) =>
+  switch (Typ.normalize(ctx, typ) |> Typ.term_of) {
+  | Prod(ts) => List.filter_map(~f=Typ.match_tup_label, ts)
+  | Sig(Closed(items)) =>
+    Sig.members(ClosedSig.items(items))
+    |> List.filter_map(~f=(m: Sig.member) =>
+         switch (m) {
+         | Val(label, field_ty) => Some((label, field_ty))
+         | TypeManifest(_) => None
+         }
+       )
+  | _ => []
+  };
+
+/* Suggest qualified member access: for variables with labeled tuple or
+ * module types, suggest Name.label for fields consistent with the expected
+ * type. E.g., if String has type { let empty : String; let length : String
+ * -> Int } and we expect String, suggest "String.empty".
  *
  * TODO: Only goes one level deep. Nested qualified access (A.B.x) would
  * require recursive expansion. See also: List(Prod) types could generate
@@ -123,24 +140,17 @@ let bound_qualified = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
     ~f=
       fun
       | Ctx.VarEntry({typ, name, _}) =>
-        switch (Typ.normalize(ctx, typ) |> Typ.term_of) {
-        | Prod(ts) =>
-          List.filter_map(
-            ~f=
-              label_ty =>
-                switch (Typ.match_tup_label(label_ty)) {
-                | Some((label, field_ty))
-                    when Typ.is_consistent(ctx, ty_expect, field_ty) =>
-                  Some({
-                    content: name ++ "." ++ label,
-                    strategy: Exp(Common(FromCtx(field_ty))),
-                  })
-                | _ => None
-                },
-            ts,
-          )
-        | _ => []
-        }
+        named_fields(ctx, typ)
+        |> List.filter_map(~f=((label, field_ty)) =>
+             Typ.is_consistent(ctx, ty_expect, field_ty)
+               ? Some(
+                   TyDiSuggestion.{
+                     content: TyVar.written(name) ++ "." ++ label,
+                     strategy: Exp(Common(FromCtx(field_ty))),
+                   },
+                 )
+               : None
+           )
       | _ => [],
     ctx.entries,
   );
@@ -155,26 +165,22 @@ let bound_qualified_aps =
     ~f=
       fun
       | Ctx.VarEntry({typ, name, _}) =>
-        switch (Typ.normalize(ctx, typ) |> Typ.term_of) {
-        | Prod(ts) =>
-          List.filter_map(
-            ~f=
-              label_ty =>
-                switch (Typ.match_tup_label(label_ty)) {
-                | Some((label, {term: Arrow(_, ty_out), _} as field_ty))
-                    when
-                      Typ.is_consistent(ctx, ty_expect, ty_out)
-                      && !Typ.is_consistent(ctx, ty_expect, field_ty) =>
-                  Some({
-                    content: name ++ "." ++ label ++ "(",
-                    strategy: Exp(Common(FromCtxAp(ty_out))),
-                  })
-                | _ => None
-                },
-            ts,
-          )
-        | _ => []
-        }
+        named_fields(ctx, typ)
+        |> List.filter_map(~f=((label, field_ty: Typ.t)) =>
+             switch (field_ty.term) {
+             | Arrow(_, ty_out)
+                 when
+                   Typ.is_consistent(ctx, ty_expect, ty_out)
+                   && !Typ.is_consistent(ctx, ty_expect, field_ty) =>
+               Some(
+                 TyDiSuggestion.{
+                   content: TyVar.written(name) ++ "." ++ label ++ "(",
+                   strategy: Exp(Common(FromCtxAp(ty_out))),
+                 },
+               )
+             | _ => None
+             }
+           )
       | _ => [],
     ctx.entries,
   );
