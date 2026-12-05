@@ -22,20 +22,22 @@ module Print = {
     ExpToSegment.Settings.of_core(~inline=false, CoreSettings.off);
 
   let term = (term: Any.t): string =>
-    term |> ExpToSegment.any_to_pretty(~settings) |> seg(~holes="");
+    term
+    |> Any.written_apart
+    |> ExpToSegment.any_to_pretty(~settings)
+    |> seg(~holes="");
 
   /* [ty], shown among other types as [show] says (see Typ.show_vars_in): a
-     type variable's tag follows its name, as `T~3f2`. */
-  let typ_among = (show: Typ.t => Id.Map.t(Typ.shown_var), ty: Typ.t) => {
-    let ty = Typ.replace_temp(ty);
-    let shown = show(ty);
+     type variable's tag follows its name, as `T~3f2` or `T'`. */
+  let typ_among =
+      (show: Typ.t => (Typ.t, Id.Map.t(Typ.shown_var)), ty: Typ.t) => {
+    let (ty, shown) = show(ty);
     let tagged: ZipperBase.MapPiece.updater =
       fun
       | Tile(t) as piece =>
         switch (Id.Map.find_opt(t.id, shown)) {
         | Some({written, tag: Some(tag), _}) =>
-          let (form, sort) =
-            Form.classify_label(t.sort, [written ++ "~" ++ tag]);
+          let (form, sort) = Form.classify_label(t.sort, [written ++ tag]);
           [
             Tile({
               ...t,

@@ -18,7 +18,7 @@ let typ_to_segment:
 let typ_to_segment_shown:
   (
     ~settings: ExpToSegment.Settings.t,
-    ~show: Typ.t => Id.Map.t(Typ.shown_var),
+    ~show: Typ.t => (Typ.t, Id.Map.t(Typ.shown_var)),
     Typ.t
   ) =>
   (Base.segment, Id.Map.t(Typ.shown_var));

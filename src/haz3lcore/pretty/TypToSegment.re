@@ -51,19 +51,24 @@ let ids_sufficient = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
   ok^;
 };
 
+/* Shown with no context to tell renamings apart, a type prints them apart. */
+let apart = (prepared: t): t => {
+  ...prepared,
+  typ: Typ.written_apart(prepared.typ),
+};
+
 let typ_to_segment =
     (~settings: ExpToSegment.Settings.t, typ: Typ.t): Base.segment =>
-  prepare(~settings, typ) |> to_segment;
+  prepare(~settings, typ) |> apart |> to_segment;
 
 let typ_to_segment_shown =
     (
       ~settings: ExpToSegment.Settings.t,
-      ~show: Typ.t => Id.Map.t(Typ.shown_var),
+      ~show: Typ.t => (Typ.t, Id.Map.t(Typ.shown_var)),
       typ: Typ.t,
     )
     : (Base.segment, Id.Map.t(Typ.shown_var)) => {
-  let typ = Typ.replace_temp(typ);
-  let shown = show(typ);
+  let (typ, shown) = show(typ);
   let prepared = prepare(~settings, typ);
   let printed =
     Id.Map.fold(
@@ -88,5 +93,5 @@ let typ_to_segment_with_diff_ids =
     : (Base.segment, Id.Set.t) => {
   let prepared = prepare(~settings, typ);
   let against = prepare(~settings, against);
-  (to_segment(prepared), diff_ids(~ctx?, ~against, prepared));
+  (to_segment(apart(prepared)), diff_ids(~ctx?, ~against, prepared));
 };

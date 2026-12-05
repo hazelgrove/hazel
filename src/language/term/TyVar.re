@@ -49,6 +49,31 @@ let compare = (x: t, y: t): int =>
   | (Renamed(_), Written(_)) => 1
   };
 
+let written_apart = (xs: list(t)): (t => string) => {
+  let xs = List.dedup_and_sort(xs, ~compare);
+  let clashes = x =>
+    List.exists(xs, ~f=y =>
+      !equal(x, y) && String.equal(written(x), written(y))
+    );
+  let taken = ref(List.map(xs, ~f=written));
+  let named =
+    List.map(xs, ~f=x =>
+      switch (x) {
+      | Renamed(name, n) when clashes(x) =>
+        let rec from = n => {
+          let name' = name ++ Int.to_string(n);
+          List.mem(taken^, name', ~equal=String.equal) ? from(n + 1) : name';
+        };
+        let name' = from(n);
+        taken := [name', ...taken^];
+        (x, name');
+      | Written(_)
+      | Renamed(_) => (x, written(x))
+      }
+    );
+  x => Option.value(List.Assoc.find(named, x, ~equal), ~default=written(x));
+};
+
 /* For debugging only: a renaming prints with its number after a `/`. */
 let pp = (fmt: Format.formatter, x: t): unit =>
   switch (x) {

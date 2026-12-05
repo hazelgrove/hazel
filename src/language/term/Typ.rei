@@ -146,11 +146,14 @@ type shown_var = {
   /* The name the user wrote for it. */
   written: string,
   /* Set when [written], where the type is shown, would read as another
-     binding: a short form of its binder's id, telling the two apart. */
+     binding: text to show after it, telling the two apart. For a variable
+     with a site, `~` and a short form of the site's id; otherwise primes,
+     one more for each such binding of the name in the type. */
   tag: option(string),
-  /* Where it is bound: by a binder in the type, whose id is that of the
-     `typfun`, alias or annotation it came from, or in the context. None
-     for a builtin, bound nowhere in the program, and for an unbound name. */
+  /* Where it is bound in the program: by a binder in the type, whose id is
+     that of the `typfun`, alias or annotation it came from, or in the
+     context. None for a builtin, for an unbound name, and for a binder
+     whose id was lost (see all_ids_temp). */
   site: option(Id.t),
 };
 
@@ -161,9 +164,39 @@ type shown_var = {
    otherwise, where two bindings in the types share it, as the one written
    as is. A binder with nothing else of its written name in its scope is
    not tagged. A signature's type member is taken to scope over the whole
-   signature. A node with the temporary id, Id.invalid, is not one the map
-   can name: replace_temp gives each its own first. */
-let show_vars_in: (~ctx: Ctx.t=?, list(t), t) => Id.Map.t(shown_var);
+   signature. Each node with the temporary id, Id.invalid, gets its own
+   first, as replace_temp gives it: the function returns the type with
+   them, which the map names. */
+let show_vars_in: (~ctx: Ctx.t=?, list(t), t) => (t, Id.Map.t(shown_var));
+
+/* The variable a type is, if it is one. */
+let var_of: t => option(TyVar.t);
+
+/* [x], walked by [map], with each type variable printed as a written
+   name, and two that differ printed differently where it matters: a
+   renaming prints as written unless, at its binder, a variable in the
+   binder's scope already prints so; then, or with no binder in [x], as
+   TyVar.written_apart names it among all of [x]'s. [exp_binder] gives the
+   type binder an expression scopes over all of itself. For printing where
+   no context tells renamings apart; a term with no renaming is returned
+   as is. */
+let written_apart_by:
+  (
+    ~exp_binder: TermBase.Exp.t => option(TPat.t),
+    (
+      ~f_exp:
+        (TermBase.Exp.t => TermBase.Exp.t, TermBase.Exp.t) => TermBase.Exp.t,
+      ~f_typ: (t => t, t) => t,
+      ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t,
+      'a
+    ) =>
+    'a,
+    'a
+  ) =>
+  'a;
+
+/* The type with its type variables printed apart (see written_apart_by). */
+let written_apart: t => t;
 
 /* ctx extended with alias [name], of id [id], for [ty], for a name that
    cannot be renamed apart, a module's: the types in ctx that mention
@@ -282,7 +315,8 @@ let is_syn_plus: t => bool;
 
 let is_arrow_like: t => bool;
 
-/* Essentially recreates web/view/Type.re's view_ty but with string output */
+/* Essentially recreates web/view/Type.re's view_ty but with string output.
+   Type variables print apart (see written_apart_by). */
 let pretty_print: t => string;
 
 /**

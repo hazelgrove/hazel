@@ -360,19 +360,19 @@ let unshadow_tests = {
   let poly_at = (id, x, body) =>
     Poly(IdTagged.mk_internal([id], Var(x): TPat.term), body) |> Typ.temp;
   /* How [ty], shown alone, shows the type variables at [ids]: the name,
-     then its tag after a `~`. */
+     then its tag. */
   let shown_at = (~ctx=?, ids, ty) => {
-    let shown = Typ.show_vars_in(~ctx?, [ty], ty);
+    let (_, shown) = Typ.show_vars_in(~ctx?, [ty], ty);
     List.map(ids, ~f=id =>
       Id.Map.find_opt(id, shown)
       |> Option.map(~f=({written, tag, _}: Typ.shown_var) =>
-           written ++ Option.value_map(tag, ~default="", ~f=tag => "~" ++ tag)
+           written ++ Option.value(tag, ~default="")
          )
     );
   };
   /* Where [ty], shown alone, links the type variables at [ids]. */
   let sites_at = (~ctx=?, ids, ty) => {
-    let shown = Typ.show_vars_in(~ctx?, [ty], ty);
+    let (_, shown) = Typ.show_vars_in(~ctx?, [ty], ty);
     List.map(ids, ~f=id =>
       Option.bind(Id.Map.find_opt(id, shown), ~f=(var: Typ.shown_var) =>
         var.site
@@ -613,6 +613,117 @@ let unshadow_tests = {
             "each use, its own binder's tag",
             [Some("T~" ++ Id.str3(first)), Some("T~" ++ Id.str3(second))],
             shown_at(~ctx, [use_first, use_second], ty),
+          );
+        },
+      ),
+      test_case(
+        "Typ.subst keeps the id of a binder it renames apart",
+        `Quick,
+        () => {
+          let binder = Id.mk();
+          let renamed =
+            Typ.subst(
+              var(written("B")),
+              Var(written("A")) |> TPat.temp,
+              poly_at(binder, written("B"), var(written("A"))),
+            );
+          switch (Typ.term_of(renamed)) {
+          | Poly(tp, _) =>
+            check(testable_id, "binder id", binder, TPat.rep_id(tp));
+            check(
+              bool,
+              "renamed",
+              false,
+              Option.equal(
+                TyVar.equal,
+                TPat.tyvar_of_utpat(tp),
+                Some(written("B")),
+              ),
+            );
+          | Unknown(_)
+          | Atom(_)
+          | DrvQuoteTy(_)
+          | ExplicitNonlabel
+          | Label(_)
+          | ProofOf(_)
+          | Var(_)
+          | Rec(_)
+          | Parens(_)
+          | Projector(_)
+          | List(_)
+          | TupLabel(_)
+          | ProdProjection(_)
+          | ProdExtension(_)
+          | Arrow(_)
+          | Sum(_)
+          | Prod(_)
+          | Sig(_) => fail("expected a poly type")
+          };
+        },
+      ),
+      test_case(
+        "a binder the program does not hold has no site and is tagged with primes",
+        `Quick,
+        () => {
+          let outer = Id.mk();
+          let ctx = Ctx.extend_tvar(Ctx.empty, abstract(~id=outer, t));
+          /* The binder's id was lost, as Typ.all_ids_temp loses it */
+          let (first, second) = (Id.mk(), Id.mk());
+          let lost = use =>
+            Poly(
+              Var(renamed("T", 1)) |> TPat.temp,
+              arrow(var_at(use, renamed("T", 1)), var(t)),
+            )
+            |> Typ.temp;
+          let ty = Prod([lost(first), lost(second)]) |> Typ.temp;
+          check(
+            list(option(testable_id)),
+            "no sites",
+            [None, None],
+            sites_at(~ctx, [first, second], ty),
+          );
+          check(
+            list(option(string)),
+            "a prime more for each",
+            [Some("T'"), Some("T''")],
+            shown_at(~ctx, [first, second], ty),
+          );
+        },
+      ),
+      test_case(
+        "a builtin shadowed in ctx is tagged with a prime, not an id",
+        `Quick,
+        () => {
+          let ctx =
+            Ctx.extend_tvar(
+              Ctx.empty,
+              abstract(~id=Id.invalid, written("HTML")),
+            )
+            |> Ctx.extend_tvar(_, abstract(renamed("HTML", 1)));
+          let use = Id.mk();
+          check(
+            list(option(string)),
+            "HTML",
+            [Some("HTML'")],
+            shown_at(~ctx, [use], var_at(use, written("HTML"))),
+          );
+        },
+      ),
+      test_case(
+        "Typ.pretty_print tells a renaming from the name it shadows",
+        `Quick,
+        () => {
+          check(
+            string,
+            "captures: apart",
+            "poly T1 -> T",
+            Typ.pretty_print(poly(renamed("T", 1), _ => var(t))),
+          );
+          check(
+            string,
+            "nothing to capture: as written",
+            "poly T -> T",
+            Typ.pretty_print(poly(renamed("T", 1), x => x)),
           );
         },
       ),

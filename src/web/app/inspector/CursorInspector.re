@@ -139,7 +139,7 @@ let view_type =
       globals.inject_global(JumpToTileInActiveEditor(site))
     ),
   ];
-  let after_tag = tag => [span_c("binder-tag", [text("~" ++ tag)])];
+  let after_tag = tag => [span_c("binder-tag", [text(tag)])];
   let extras = (tile: Id.t): option(Code.extras) =>
     switch (Id.Map.find_opt(tile, vars)) {
     | Some({site: None, tag: None, _})

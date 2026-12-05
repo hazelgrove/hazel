@@ -39,5 +39,34 @@ map@<T>@<Int>(fun e -> string_length(e), ["hello","bar"])|},
         elaborate(parse_exp({|type y = Int in typfun y -> (? : y)|})),
       )
     ),
+    /* The closure's `T` is the alias; the binder, renamed apart from it by
+       statics, must not print as `T` too. */
+    test_case(
+      "a result prints a renamed binder apart from the name it shadows",
+      `Quick,
+      () =>
+      check(
+        string,
+        "printed",
+        Haz3lcore.ExpToSegment.(
+          exp_to_segment(
+            ~settings=
+              Settings.of_core(~inline=true, Language.CoreSettings.off),
+            parse_exp({|typfun T1 -> (fun (x : Int) : T -> x, (? : T1))|}),
+          )
+        )
+        |> EditingPrelude.print_seg,
+        Haz3lcore.ExpToSegment.(
+          exp_to_segment(
+            ~settings=
+              Settings.of_core(~inline=true, Language.CoreSettings.off),
+            parse_and_evaluate(
+              {|type T = Int in let f = fun (x : T) -> x in typfun T -> (f, (? : T))|},
+            ),
+          )
+        )
+        |> EditingPrelude.print_seg,
+      )
+    ),
   ],
 );
