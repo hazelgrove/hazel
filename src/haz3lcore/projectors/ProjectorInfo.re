@@ -84,7 +84,7 @@ let mk_info =
     let solution =
       switch (Statics.Map.lookup(p.id, statics)) {
       | Some(InfoTyp({user_term, _})) =>
-        Option.bind(provenance(user_term), prov =>
+        Option.bind(provenance(user_term), ~f=prov =>
           Inference.SolutionMap.lookup_prov(
             prov,
             Inference.of_info_map(statics),
@@ -94,14 +94,14 @@ let mk_info =
       };
     Option.bind(
       solution,
-      s => {
+      ~f=s => {
         let choices = lazy(Inference.Solution.all_types_from_solution(s));
         if (Inference.Solution.has_multiple_types(s)) {
           Some(ProjectorBase.Many(choices));
         } else {
           Option.map(
-            ty => ProjectorBase.Single(ty),
-            List.nth_opt(Lazy.force(choices), 0),
+            ~f=ty => ProjectorBase.Single(ty),
+            List.nth(Lazy.force(choices), 0),
           );
         };
       },
@@ -116,8 +116,8 @@ let mk_info =
         | Some(r) =>
           Dynamics.Map.lookup(r.probe_id, dynamics)
           |> Option.value(~default=[])
-          |> List.find_opt(s => Sample.ref_matches(r, s))
-          |> Option.map((s: Sample.t) => (s.step_start, s.step_end))
+          |> List.find(~f=s => Sample.ref_matches(r, s))
+          |> Option.map(~f=(s: Sample.t) => (s.step_start, s.step_end))
         };
       Some({
         samples,
@@ -134,8 +134,8 @@ let mk_info =
         try(Some(Segment.root_id(Segment.skel(seg), seg))) {
         | _ => None
         };
-      Option.bind(inner_id, id =>
-        Option.bind(elaborated, Exp.find_by_id(id))
+      Option.bind(inner_id, ~f=id =>
+        Option.bind(elaborated, ~f=Exp.find_by_id(id))
       );
     } else {
       None;

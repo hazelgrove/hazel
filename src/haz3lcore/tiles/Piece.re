@@ -24,7 +24,12 @@ let sort =
       let mold = Tile.mold(t);
       (mold.out, mold.in_);
     },
-    p => (p.kind == ProjectorCore.Kind.TypeHole ? Sort.Typ : Sort.Any, []),
+    p =>
+      (
+        ProjectorCore.Kind.equal(p.kind, ProjectorCore.Kind.TypeHole)
+          ? Sort.Typ : Sort.Any,
+        [],
+      ),
   );
 
 let nibs =
@@ -177,7 +182,7 @@ let mk_tile: ((Form.t, Sort.t), list(list(t))) => t =
       id: Id.mk(),
       form,
       sort,
-      shards: List.mapi((i, _) => i, Form.label_of(form)),
+      shards: List.mapi(~f=(i, _) => i, Form.label_of(form)),
       children,
     });
 

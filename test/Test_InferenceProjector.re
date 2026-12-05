@@ -13,7 +13,7 @@ let tests = (
       () => {
         let hole = F.Typ.empty_hole();
         let (module P) = ProjectorInit.to_module(TypeHole);
-        let model = P.init(Typ(hole)) |> Option.get;
+        let model = P.init(Typ(hole)) |> Option.value_exn;
         let projected =
           F.Typ.projector(
             {
@@ -32,12 +32,13 @@ let tests = (
           ProjectorInfo.utility.term_to_seg(~inline=true, Typ(projected));
         let projector =
           List.find_map(
-            fun
-            | Base.Projector(p) => Some(p)
-            | _ => None,
+            ~f=
+              fun
+              | Base.Projector(p) => Some(p)
+              | _ => None,
             syntax,
           )
-          |> Option.get;
+          |> Option.value_exn;
         let info =
           ProjectorInfo.mk_info(
             projector,
@@ -77,7 +78,7 @@ let tests = (
           utility: ProjectorInfo.utility,
         };
         let (module P) = ProjectorInit.to_module(TypeHole);
-        let model = P.init(Any()) |> Option.get;
+        let model = P.init(Any()) |> Option.value_exn;
         let result = P.update(model, info, "(MoveCursor 1)");
         check(string, "no division by zero", model, result);
       },

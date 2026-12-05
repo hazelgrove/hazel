@@ -1,4 +1,5 @@
 open Util;
+open Poly;
 
 // TODO:
 // * I just kind aput stuff for the prod types, they probably need actual thought
@@ -12,7 +13,7 @@ let rec cartesian_product = (lists: list(list(Typ.t))): list(list(Typ.t)) =>
   | [] => [[]]
   | [hd, ...tl] =>
     let tl_product = cartesian_product(tl);
-    List.concat_map(h => List.map(t => [h, ...t], tl_product), hd);
+    List.concat_map(~f=h => List.map(~f=t => [h, ...t], tl_product), hd);
   };
 
 module StringProv = {
@@ -72,7 +73,7 @@ module Solution = {
       | Multi(_) => Unknown(Hole(EmptyHole) |> Prov.anonymous)
       | List(elt) => List(to_typ(elt))
       | Sum(sm) => Sum(sm)
-      | Prod(elts) => Prod(List.map(e => to_typ(e), elts))
+      | Prod(elts) => Prod(List.map(~f=e => to_typ(e), elts))
       | Label(l) => Label(l)
       | TupLabel(label, ty) => TupLabel(to_typ(label), to_typ(ty))
       | Rec(pat, ty) => Rec(pat, to_typ(ty))
@@ -99,7 +100,7 @@ module Solution = {
     | ProdProjection(t1, t2) => all_provs_in_sol(t1) @ all_provs_in_sol(t2)
     | Arrow(t1, t2) => all_provs_in_sol(t1) @ all_provs_in_sol(t2)
     | List(elt) => all_provs_in_sol(elt)
-    | Prod(args) => List.concat_map(all_provs_in_sol, args)
+    | Prod(args) => List.concat_map(~f=all_provs_in_sol, args)
     | Label(_) => []
     | Sum(_) => []
     | ExplicitNonlabel => []
@@ -107,7 +108,7 @@ module Solution = {
     | Rec(_, ty) => all_provs_in_sol(ty)
     | Poly(_, ty) => all_provs_in_sol(ty)
     | Var(_) => []
-    | Multi(ss) => List.concat_map(all_provs_in_sol, ss)
+    | Multi(ss) => List.concat_map(~f=all_provs_in_sol, ss)
     | ProofOf(_) => []
     };
   };
@@ -147,7 +148,7 @@ module Solution = {
     | Atom(t) => Atom(t) |> rewrap
     | Unknown(u) => Unknown(u) |> rewrap
     | Sum(s) => Sum(s) |> rewrap
-    | Prod(elts) => Prod(List.map(e => of_typ(e), elts)) |> rewrap
+    | Prod(elts) => Prod(List.map(~f=e => of_typ(e), elts)) |> rewrap
     | Rec(pat, ty) => Rec(pat, of_typ(ty)) |> rewrap
     | Poly(pat, ty) => Poly(pat, of_typ(ty)) |> rewrap
     | List(elt) => List(of_typ(elt)) |> rewrap
@@ -189,7 +190,7 @@ module Solution = {
     | Rec(_, ty) => has_multiple_types(ty)
     | List(ty) => has_multiple_types(ty)
     | Sum(_) => false
-    | Prod(tys) => List.exists(has_multiple_types, tys)
+    | Prod(tys) => List.exists(~f=has_multiple_types, tys)
     | Multi(_) => true
     };
 
@@ -211,28 +212,32 @@ module Solution = {
       let t1_tys = all_types_from_solution(l);
       let t2_tys = all_types_from_solution(r);
       List.concat_map(
-        t1 => List.map(t2 => {TupLabel(t1, t2) |> Typ.temp}, t2_tys),
+        ~f=t1 => List.map(~f=t2 => {TupLabel(t1, t2) |> Typ.temp}, t2_tys),
         t1_tys,
       );
     | ProdProjection(t1, t2) =>
       let t1_tys = all_types_from_solution(t1);
       let t2_tys = all_types_from_solution(t2);
       List.concat_map(
-        t1 => List.map(t2 => {ProdProjection(t1, t2) |> Typ.temp}, t2_tys),
+        ~f=
+          t1 =>
+            List.map(~f=t2 => {ProdProjection(t1, t2) |> Typ.temp}, t2_tys),
         t1_tys,
       );
     | ProdExtension(t1, t2) =>
       let t1_tys = all_types_from_solution(t1);
       let t2_tys = all_types_from_solution(t2);
       List.concat_map(
-        t1 => List.map(t2 => {ProdExtension(t1, t2) |> Typ.temp}, t2_tys),
+        ~f=
+          t1 =>
+            List.map(~f=t2 => {ProdExtension(t1, t2) |> Typ.temp}, t2_tys),
         t1_tys,
       );
     | Arrow(t1, t2) =>
       let t1_tys = all_types_from_solution(t1);
       let t2_tys = all_types_from_solution(t2);
       List.concat_map(
-        t1 => List.map(t2 => {Arrow(t1, t2) |> Typ.temp}, t2_tys),
+        ~f=t1 => List.map(~f=t2 => {Arrow(t1, t2) |> Typ.temp}, t2_tys),
         t1_tys,
       );
     | DrvQuoteTy(s) => [DrvQuoteTy(s) |> Typ.temp]
@@ -243,20 +248,20 @@ module Solution = {
     // TODO: i am not sure if the patterns should preserve their ids
     | Poly(pat, ty) =>
       List.map(
-        ty => {Poly(pat, ty) |> Typ.temp},
+        ~f=ty => {Poly(pat, ty) |> Typ.temp},
         all_types_from_solution(ty),
       )
     | Rec(pat, ty) =>
       List.map(
-        ty => {Rec(pat, ty) |> Typ.temp},
+        ~f=ty => {Rec(pat, ty) |> Typ.temp},
         all_types_from_solution(ty),
       )
     | Sum(sm) => [Sum(sm) |> Typ.temp]
-    | Multi(ss) => List.concat_map(all_types_from_solution, ss)
+    | Multi(ss) => List.concat_map(~f=all_types_from_solution, ss)
     | List(sol) =>
-      List.map(t => {List(t) |> Typ.temp}, all_types_from_solution(sol))
+      List.map(~f=t => {List(t) |> Typ.temp}, all_types_from_solution(sol))
     | Prod(args) =>
-      let args_tys = List.map(all_types_from_solution, args);
+      let args_tys = List.map(~f=all_types_from_solution, args);
 
       // compute the cartesian products of the arguments
       // any tuples that contain a duplicate labels are filtered out
@@ -266,13 +271,14 @@ module Solution = {
       // case occurs, there must be at least two valid types that
       // get constrainted together to create an invalid type
       List.map(
-        ts => {Prod(ts) |> Typ.temp},
+        ~f=ts => {Prod(ts) |> Typ.temp},
         List.filter(
-          ps => {
-            List.is_empty(
-              LabeledTuple.get_duplicate_labels(Typ.match_tup_label, ps),
-            )
-          },
+          ~f=
+            ps => {
+              List.is_empty(
+                LabeledTuple.get_duplicate_labels(Typ.match_tup_label, ps),
+              )
+            },
           cartesian_product(args_tys),
         ),
       );
@@ -283,11 +289,12 @@ module Solution = {
           (prov_to_replace: StringProv.t, sol: t, sol': t): (t, bool) => {
     let fold_solutions =
       List.fold_left(
-        ((sols, changed), sol) => {
-          let (sol', c) = replace_solution(prov_to_replace, sol, sol');
-          ([sol', ...sols], c || changed);
-        },
-        ([], false),
+        ~f=
+          ((sols, changed), sol) => {
+            let (sol', c) = replace_solution(prov_to_replace, sol, sol');
+            ([sol', ...sols], c || changed);
+          },
+        ~init=([], false),
       );
 
     let (unwrapped_sol, rewrap) = IdTagged.unwrap(sol);
@@ -365,7 +372,7 @@ module Solution = {
     | (Sum(s1), Sum(s2)) when s1 == s2 => Sum(s1) |> rewrap_sol
     | (Prod(p1), Prod(p2) as t) =>
       if (List.length(p1) == List.length(p2)) {
-        Prod(List.map2(refine_solution, p1, p2)) |> rewrap_sol;
+        Prod(List.map2_exn(~f=refine_solution, p1, p2)) |> rewrap_sol;
       } else {
         Multi([Prod(p1) |> rewrap_sol, of_typ(t |> rewrap_typ)]) |> temp;
       }
@@ -437,7 +444,7 @@ module ProvMap = {
   [@deriving (sexp, yojson)]
   type binding('v) = (StringProv.t, 'v);
 
-  include Map.Make(StringProv);
+  include Stdlib.Map.Make(StringProv);
 
   let sexp_of_t = (sexp_of_v, map) =>
     map |> bindings |> Sexplib.Std.sexp_of_list(sexp_of_binding(sexp_of_v));
@@ -445,7 +452,7 @@ module ProvMap = {
   let t_of_sexp = (v_of_sexp, sexp) =>
     sexp
     |> Sexplib.Std.list_of_sexp(binding_of_sexp(v_of_sexp))
-    |> List.to_seq
+    |> Stdlib.List.to_seq
     |> of_seq;
 
   let yojson_of_t = (yojson_of_v, map) =>
@@ -454,12 +461,12 @@ module ProvMap = {
   let t_of_yojson = (v_of_yojson, json) =>
     json
     |> list_of_yojson(binding_of_yojson(v_of_yojson))
-    |> List.to_seq
+    |> Stdlib.List.to_seq
     |> of_seq;
 
   let pp = (pp_v, fmt, map) =>
     bindings(map)
-    |> List.iter(((k, v)) =>
+    |> List.iter(~f=((k, v)) =>
          Format.fprintf(fmt, "%a -> %a\n", StringProv.pp, k, pp_v, v)
        );
 };
@@ -481,8 +488,8 @@ module SolutionMap: {
 
   // relax solution to have no cycles (i.e. replace any un-substituted
   // provnances with cycles)
-  let replace_cycles =
-    List.fold_left((sol_map, prov) => {
+  let replace_cycles = (sol_map, provs) =>
+    List.fold_left(~init=sol_map, provs, ~f=(sol_map, prov) => {
       map(
         sol => {
           let (sol, _) =
@@ -504,7 +511,7 @@ let rec provs_in_typ = (~include_prov=_ => true, t: Typ.t): list(Prov.t) => {
   | Arrow(t1, t2) =>
     provs_in_typ(~include_prov, t1) @ provs_in_typ(~include_prov, t2)
   | Prod(args) =>
-    List.map(t => provs_in_typ(~include_prov, t), args) |> List.flatten
+    List.concat_map(~f=t => provs_in_typ(~include_prov, t), args)
   | Label(_) => []
   | TupLabel(label, arg) =>
     provs_in_typ(~include_prov, label) @ provs_in_typ(~include_prov, arg)
@@ -601,9 +608,9 @@ let rec unfold_constramnot =
 }
 and unfold_constramnot_produdct = (args1, args2): list(canonical_constramnot) =>
   if (List.length(args1) == List.length(args2)) {
-    List.fold_left2(
-      (acc, t1, t2) => acc @ unfold_constramnot(Con(t1, t2)),
-      [],
+    List.fold2_exn(
+      ~f=(acc, t1, t2) => acc @ unfold_constramnot(Con(t1, t2)),
+      ~init=[],
       args1,
       args2,
     );
@@ -612,7 +619,7 @@ and unfold_constramnot_produdct = (args1, args2): list(canonical_constramnot) =>
   };
 
 let unfold_constramnots: list(Typ.equivalence) => list(canonical_constramnot) =
-  List.concat_map(unfold_constramnot);
+  List.concat_map(~f=unfold_constramnot);
 
 // TODO: this needs to be a proper set to get rid of duplicate types
 // Temp fix just prevent duplicaste insertion
@@ -625,12 +632,13 @@ module PossibleTypeSet: {
 } = {
   type t = list(Typ.t);
 
-  let set_contains = (x: Typ.t, ts: t) => List.exists(Typ.equal(x), ts);
+  let set_contains = (x: Typ.t, ts: t) => List.exists(~f=Typ.equal(x), ts);
 
   let add = (x: Typ.t, ts: t) => !set_contains(x, ts) ? [x, ...ts] : ts;
 
   // Fold for dedup
-  let union = (a, b) => List.fold_left((acc, t) => add(t, acc), a, b);
+  let union = (a, b) =>
+    List.fold_left(~f=(acc, t) => add(t, acc), ~init=a, b);
   let empty = [];
   let singleton = (t: Typ.t): t => [t];
   let to_list = (t: t) => t;
@@ -710,20 +718,21 @@ module PossibleProvTypesMap: {
         unsolved_provs_in_typ(constrained_typ, sol_map);
       let prov_map =
         List.fold_left(
-          (m, q) => add_if_absent(q, m),
-          prov_map,
+          ~f=(m, q) => add_if_absent(q, m),
+          ~init=prov_map,
           provs_in_constrained_typ,
         );
 
       // the provenances in the type are dominated by prov
       List.iter(
-        q => {
-          update_data(
-            q,
-            (Internal |> Prov.anonymous, [prov], PossibleTypeSet.empty),
-            prov_map,
-          )
-        },
+        ~f=
+          q => {
+            update_data(
+              q,
+              (Internal |> Prov.anonymous, [prov], PossibleTypeSet.empty),
+              prov_map,
+            )
+          },
         provs_in_constrained_typ,
       );
 
@@ -744,8 +753,8 @@ module PossibleProvTypesMap: {
   let of_constramnots =
       (cs: list(canonical_constramnot), sm: SolutionMap.t): t => {
     List.fold_left(
-      (m, c) => update_prov_map_of_constramnot(c, m, sm),
-      ProvMap.empty,
+      ~f=(m, c) => update_prov_map_of_constramnot(c, m, sm),
+      ~init=ProvMap.empty,
       cs,
     );
   };
@@ -758,14 +767,15 @@ module PossibleProvTypesMap: {
   let find_dominant_provs = (m: t): (list(Prov.t), bool) => {
     let dom =
       List.filter_map(
-        ((_, d)) => {
-          let (p, qs, _) = UnionFind.get(d);
-          if (List.is_empty(qs)) {
-            Some(p);
-          } else {
-            None;
-          };
-        },
+        ~f=
+          ((_, d)) => {
+            let (p, qs, _) = UnionFind.get(d);
+            if (List.is_empty(qs)) {
+              Some(p);
+            } else {
+              None;
+            };
+          },
         ProvMap.bindings(m),
       );
 
@@ -790,8 +800,9 @@ let solve_prov =
     );
   let ts_list = PossibleTypeSet.to_list(ts);
   List.fold_left(
-    Solution.refine_solution,
-    Solution.Unknown(Hole(EmptyHole) |> Prov.anonymous) |> Solution.temp,
+    ~f=Solution.refine_solution,
+    ~init=
+      Solution.Unknown(Hole(EmptyHole) |> Prov.anonymous) |> Solution.temp,
     ts_list,
   );
 };
@@ -822,7 +833,7 @@ let rec solution_typ_replace_typ =
   | Prod(args) =>
     Prod(
       List.map(
-        arg => solution_typ_replace_typ(prov, arg, sol_typ, prov_map),
+        ~f=arg => solution_typ_replace_typ(prov, arg, sol_typ, prov_map),
         args,
       ),
     )
@@ -885,7 +896,7 @@ let solution_typ_replace_cons =
     )
     : list(Typ.equivalence) =>
   List.map(
-    c => solution_typ_replace_con(prov_to_replace, c, sol_typ, prov_map),
+    ~f=c => solution_typ_replace_con(prov_to_replace, c, sol_typ, prov_map),
     constraints,
   );
 
@@ -901,7 +912,7 @@ let extend_sol_map =
   let canonical_cs = unfold_constramnots(constraints); // make constraints canonical
   // String.concat(
   //   "\n",
-  //   List.map(s => show_canonical_constramnot(s), canonical_cs),
+  //   List.map(~f=s => show_canonical_constramnot(s), canonical_cs),
   // )
   // |> print_endline;
   let prov_map = PossibleProvTypesMap.of_constramnots(canonical_cs, sol_map); // compute provenance map
@@ -923,23 +934,24 @@ let extend_sol_map =
         // that was just solved
         let equiv_provs: list(StringProv.t) =
           List.filter_map(
-            ((other_prov, _)) => {
-              let are_provs_equivalent =
-                UnionFind.eq(
-                  PossibleProvTypesMap.lookup_prov(prov_to_solve, prov_map),
-                  PossibleProvTypesMap.find(other_prov, prov_map),
-                );
-              if (are_provs_equivalent) {
-                Some(other_prov);
-              } else {
-                None;
-              };
-            },
+            ~f=
+              ((other_prov, _)) => {
+                let are_provs_equivalent =
+                  UnionFind.eq(
+                    PossibleProvTypesMap.lookup_prov(prov_to_solve, prov_map),
+                    PossibleProvTypesMap.find(other_prov, prov_map),
+                  );
+                if (are_provs_equivalent) {
+                  Some(other_prov);
+                } else {
+                  None;
+                };
+              },
             PossibleProvTypesMap.bindings(prov_map),
           );
         // print_endline(
         //   "Equivalent provs: "
-        //   ++ String.concat(",", List.map(StringProv.show, equiv_provs)),
+        //   ++ String.concat(",", List.map(~f=StringProv.show, equiv_provs)),
         // );
 
         let cyclic_provs' =
@@ -956,10 +968,16 @@ let extend_sol_map =
         // e.g. ?1 ~ Int; { ?1 } -> { ?2 } ==> { Int } -> { ?2 }
         let constraints' =
           List.fold_left(
-            (cs_acc, pss) => {
-              solution_typ_replace_cons(pss, cs_acc, solution_type, prov_map)
-            },
-            constraints,
+            ~f=
+              (cs_acc, pss) => {
+                solution_typ_replace_cons(
+                  pss,
+                  cs_acc,
+                  solution_type,
+                  prov_map,
+                )
+              },
+            ~init=constraints,
             equiv_provs,
           );
 
@@ -967,8 +985,8 @@ let extend_sol_map =
         // once solved, a provenance will never be re-added to the map
         let sol_map' =
           List.fold_left(
-            (sm_acc, pss) => SolutionMap.add(pss, sol, sm_acc),
-            sol_map,
+            ~f=(sm_acc, pss) => SolutionMap.add(pss, sol, sm_acc),
+            ~init=sol_map,
             equiv_provs,
           );
 
@@ -976,36 +994,42 @@ let extend_sol_map =
         // later check if the solution contains a provenance that
         // we just solved
         let all_provs_in_sol =
-          List.map(StringProv.of_prov, Solution.all_provs_in_sol(sol));
+          List.map(~f=StringProv.of_prov, Solution.all_provs_in_sol(sol));
 
         // replace the solutions of all existing provenances with
         // we just generated
         let sol_map'' =
           List.fold_left(
-            (sol_map_acc, curr_prov) => {
-              // a prov is defined to be cyclic if we solved for it, but it
-              // appears inside the solution
-              let is_prov_cyclic = List.mem(curr_prov, all_provs_in_sol);
-              SolutionMap.map(
-                sol_to_update => {
-                  let (updated_sol, replaced_any) =
-                    Solution.replace_solution(curr_prov, sol_to_update, sol);
+            ~f=
+              (sol_map_acc, curr_prov) => {
+                // a prov is defined to be cyclic if we solved for it, but it
+                // appears inside the solution
+                let is_prov_cyclic =
+                  List.mem(all_provs_in_sol, curr_prov, ~equal=Poly.equal);
+                SolutionMap.map(
+                  sol_to_update => {
+                    let (updated_sol, replaced_any) =
+                      Solution.replace_solution(
+                        curr_prov,
+                        sol_to_update,
+                        sol,
+                      );
 
-                  if (replaced_any && is_prov_cyclic) {
-                    // if the solution is cyclic, then the original solution should
-                    // be identical to sol, except with possibly a few more substitutions
-                    // of the cyclic solution.
-                    // to make the substitution count consistent, replace the old solution
-                    // TODO: i think this might have edge cases, when a cyclic solution is nested
-                    sol;
-                  } else {
-                    updated_sol;
-                  };
-                },
-                sol_map_acc,
-              );
-            },
-            sol_map',
+                    if (replaced_any && is_prov_cyclic) {
+                      // if the solution is cyclic, then the original solution should
+                      // be identical to sol, except with possibly a few more substitutions
+                      // of the cyclic solution.
+                      // to make the substitution count consistent, replace the old solution
+                      // TODO: i think this might have edge cases, when a cyclic solution is nested
+                      sol;
+                    } else {
+                      updated_sol;
+                    };
+                  },
+                  sol_map_acc,
+                );
+              },
+            ~init=sol_map',
             equiv_provs,
           );
 
@@ -1053,13 +1077,14 @@ let go = (cs: list(Typ.equivalence)): SolutionMap.t => {
 let of_info_map = {
   let recent = ref([]);
   (m: StaticsBase.Map.t) => (
-    switch (List.find_opt(((old, _)) => old === m, recent^)) {
+    switch (List.find(~f=((old, _)) => phys_equal(old, m), recent^)) {
     | Some((_, solution)) => solution
     | None =>
       let solution =
         InferenceConstraints.has_holes(m)
           ? go(InferenceConstraints.of_info_map(m)) : SolutionMap.empty;
-      recent := [(m, solution), ...List.filteri((i, _) => i < 3, recent^)];
+      recent :=
+        [(m, solution), ...List.filteri(~f=(i, _) => i < 3, recent^)];
       solution;
     }: SolutionMap.t
   );

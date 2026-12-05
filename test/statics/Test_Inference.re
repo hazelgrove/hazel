@@ -9,10 +9,10 @@ let choices = (hole: Typ.t, solutions) => {
   switch (hole.term) {
   | Unknown(p) =>
     Inference.SolutionMap.lookup_prov(p, solutions)
-    |> Option.map(Inference.Solution.all_types_from_solution)
+    |> Option.map(~f=Inference.Solution.all_types_from_solution)
     |> Option.value(~default=[])
-    |> List.sort_uniq((a, b) =>
-         compare(Typ.pretty_print(a), Typ.pretty_print(b))
+    |> List.dedup_and_sort(~compare=(a, b) =>
+         String.compare(Typ.pretty_print(a), Typ.pretty_print(b))
        )
   | _ => fail("Expected a type hole")
   };

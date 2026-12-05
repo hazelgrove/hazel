@@ -59,4 +59,4 @@ let anonymous: term => t = IdTagged.temp;
 
 let term_of: t => term = IdTagged.term_of;
 
-let is_identified = (p: t) => IdTagged.rep_id(p) != Id.invalid;
+let is_identified = (p: t) => !Id.equal(IdTagged.rep_id(p), Id.invalid);

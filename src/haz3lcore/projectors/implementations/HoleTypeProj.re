@@ -57,7 +57,7 @@ module M: Projector = {
     | Typ(i) =>
       switch (inference) {
       | Some(Single(t)) => Some(t)
-      | Some(Many(tys)) => List.nth_opt(Lazy.force(tys), i - 1)
+      | Some(Many(tys)) => List.nth(Lazy.force(tys), i - 1)
       | None => None
       }
     };
