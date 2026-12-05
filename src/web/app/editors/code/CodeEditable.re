@@ -19,6 +19,36 @@ module Update = {
 
   exception CantReset;
 
+  let history_label = (action: Action.t): option(string) =>
+    switch (action) {
+    | Insert(_) => Some("Insert text")
+    | Destruct(_) => Some("Delete")
+    | Cut => Some("Cut")
+    | Paste(_) => Some("Paste")
+    | Reparse => Some("Reparse")
+    | Put_down => Some("Put down selection")
+    | Buffer(Accept)
+    | ApplyCompletion(_) => Some("Apply completion")
+    | Buffer(Set(_)) => Some("Show completion")
+    | Buffer(Clear) => Some("Clear completion")
+    | Introduce => Some("Introduce binding")
+    | Format(_) => Some("Format code")
+    | AdjustIndent(Left, _) => Some("Decrease indentation")
+    | AdjustIndent(Right, _) => Some("Increase indentation")
+    | ToggleLineComment => Some("Toggle line comment")
+    | Project(SetIndicated(_)) => Some("Add projector")
+    | Project(RemoveIndicated) => Some("Remove projector")
+    | Project(SetSyntax(_) | SetModel(_)) => Some("Edit projector")
+    | Probe(_) => Some("Edit probe")
+    | Structural(_) => Some("Structural edit")
+    | Copy
+    | Move(_)
+    | Select(_)
+    | Unselect(_)
+    | Project(Focus(_) | SampleFocus(_) | Escape(_) | EscapeToLineEnd(_)) =>
+      None
+    };
+
   let update =
       (~settings: Settings.t, action: t, model: Model.t): Updated.t(Model.t) => {
     let perform = (action: Action.t, model: Model.t) =>
@@ -44,6 +74,7 @@ module Update = {
       )
       |> Updated.return(
            ~historic=Action.is_historic(action),
+           ~history_label=?history_label(action),
            /* With probe_all on, a placed probe's samples already exist
             * (they show instantly), but ambient samples carry no env
             * (CachedStatics.compute_targets), so re-evaluate to give the

@@ -43,6 +43,7 @@ let apply = (model: History.Model.t, action: Page.Update.t): History.Model.t =>
 
 let insert = (s: string): Page.Update.t =>
   Globals(ActiveEditor(Insert(s)));
+let paste = (s: string): Page.Update.t => Globals(ActiveEditor(Paste(s)));
 let move_right: Page.Update.t =
   Globals(ActiveEditor(Move(Local(Right, ByChar))));
 let undo: Page.Update.t = Globals(Undo);
@@ -55,6 +56,11 @@ let text_of = (model: History.Model.t): string =>
 
 let undo_len = (model: History.Model.t) => List.length(model.undo_stack);
 let redo_len = (model: History.Model.t) => List.length(model.redo_stack);
+let labels = entries =>
+  List.map(
+    ~f=(entry: Updated.t(History.Model.state)) => entry.history_label,
+    entries,
+  );
 
 let tests = (
   "Undo",
@@ -151,6 +157,41 @@ let tests = (
       },
     ),
     test_case(
+      "edit labels follow their entries through undo and redo in order",
+      `Quick,
+      () => {
+        let edited =
+          mk_model() |> apply(_, insert("1")) |> apply(_, paste("2"));
+        let label_list = list(option(string));
+        check(
+          label_list,
+          "newest edit is first in undo history",
+          [Some("Paste"), Some("Insert text")],
+          labels(edited.undo_stack),
+        );
+        let undone = edited |> apply(_, undo) |> apply(_, undo);
+        check(
+          label_list,
+          "first edit to replay is first in redo history",
+          [Some("Insert text"), Some("Paste")],
+          labels(undone.redo_stack),
+        );
+        let redone = apply(undone, redo);
+        check(
+          label_list,
+          "redone edit kept its original label",
+          [Some("Insert text")],
+          labels(redone.undo_stack),
+        );
+        check(
+          label_list,
+          "the remaining redo entry kept its original label",
+          [Some("Paste")],
+          labels(redone.redo_stack),
+        );
+      },
+    ),
+    test_case(
       "a new edit clears the redo stack",
       `Quick,
       () => {
@@ -158,9 +199,14 @@ let tests = (
         let m1 = apply(m0, insert("1"));
         let m2 = apply(m1, undo);
         check(int, "undo left a redo entry", 1, redo_len(m2));
-        let m3 = apply(m2, insert("2"));
+        let m3 = apply(m2, paste("2"));
         check(int, "new edit cleared the redo stack", 0, redo_len(m3));
-        check(int, "new edit pushed an undo entry", 1, undo_len(m3));
+        check(
+          list(option(string)),
+          "only the new edit appears in undo history",
+          [Some("Paste")],
+          labels(m3.undo_stack),
+        );
       },
     ),
     test_case(
