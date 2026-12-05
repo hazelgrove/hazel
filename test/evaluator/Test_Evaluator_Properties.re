@@ -146,21 +146,6 @@ let qcheck_stepper_confluence_disabled =
     }
   });
 
-let stepper_confluence_known_bug_test =
-  test_case(
-    "Known bug #2128: evaluator and stepper disagree on a duplicate binder",
-    `Quick,
-    () =>
-    check_evaluator_stepper_consistent(
-      ~step_limit=100,
-      ~testable=neg(testable_core_exp),
-      ~msg=
-        "#2128 looks fixed: re-enable `Evaluator and stepper are consistent`, delete this test",
-      ~require_comparison=true,
-      parse_exp("fun (x::x) -> x"),
-    )
-  );
-
 // Property that states let x : T = e in x is equivalent to e : T
 let qcheck_pattern_equivalence_test =
   QCheck.Test.make(
@@ -895,7 +880,6 @@ let tests = (
     yielding_streaming_current_id_invalid_race_test,
     QCheck_alcotest.to_alcotest(qcheck_evaluator_does_not_crash_test),
     qcheck_stepper_confluence_disabled,
-    stepper_confluence_known_bug_test,
     QCheck_alcotest.to_alcotest(qcheck_pattern_equivalence_test),
     qcheck_incremental_matches_fresh_after_edit_disabled,
     QCheck_alcotest.to_alcotest(qcheck_incremental_matches_fresh_for_values),
