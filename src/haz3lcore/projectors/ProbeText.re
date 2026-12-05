@@ -66,7 +66,10 @@ let format_value = (~max_length: int=50, value: Exp.t): string => {
         show_unknown_as_hole: false,
         use_literal_lexemes: false,
         hole_tiles: false,
-        show_implicit_quantifiers: true,
+        /* Text probes (the CLI, agent tools) print as the CLI does: with
+           the "Implicit quantifiers" setting off, so without the `typfun`s
+           implicit quantification inserts. */
+        show_implicit_quantifiers: false,
       },
       value |> DHExp.strip_ascriptions,
     );

@@ -205,7 +205,10 @@ module Model = {
           let* p = Id.Map.find_opt(id, projectors);
           let+ measurement = Measured.find_pr_opt(p, measured);
           let info =
+            /* as the shapes were computed */
             ProjectorInfo.mk_info(
+              ~show_implicit_quantifiers=
+                syntax.shape_show_implicit_quantifiers,
               p,
               ~sample_focus,
               ~statics,
