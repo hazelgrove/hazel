@@ -59,5 +59,32 @@ len@<Bool>(Cons(true, Cons(false, Nil)))|},
     test_case("the stepper steps through the implicit typfun", `Quick, () =>
       steps_to("1", {|let id : a -> a = fun x -> x in id@<Int>(1)|})
     ),
+    /* `a` stays unbound (a static error) and the program runs; quantified,
+       it had no static error and got stuck applying a `typfun`. */
+    test_case(
+      "a function literal checked against ? is not quantified", `Quick, () =>
+      parse_and_evaluate_test(
+        "1",
+        {|let apply = fun f -> f(1) in apply(fun (x : a) -> x)|},
+      )
+    ),
+    test_case("a parenthesized let annotation", `Quick, () =>
+      parse_and_evaluate_test(
+        "1",
+        {|let (id : a -> a) = fun x -> x in id@<Int>(1)|},
+      )
+    ),
+    test_case(
+      "a hole definition evaluates as under an explicit typfun", `Quick, () =>
+      evaluation_test(
+        "let x : a = ? in x@<Int>",
+        evaluate(
+          elaborate(
+            parse_exp({|let x : poly a -> a = typfun a -> ? in x@<Int>|}),
+          ),
+        ),
+        elaborate(parse_exp({|let x : a = ? in x@<Int>|})),
+      )
+    ),
   ],
 );

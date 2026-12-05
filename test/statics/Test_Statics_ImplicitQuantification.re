@@ -90,6 +90,45 @@ let elab_binders =
 
 let binders = list(pair(string, bool));
 
+/* The ids of the implicit `typfun`s in the elaboration, and of their
+   binders, as strings. */
+let implicit_typfun_ids = (exp: Exp.t): list(string) => {
+  let (_, elab) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+  let ids = ref([]);
+  let _ =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          switch (e.term) {
+          | TypFun(tp, _, _) when ImplicitQuantification.is_implicit_tpat(tp) =>
+            /* (a single binder is the binder list itself) */
+            let tpat_ids =
+              List.concat_map(~f=IdTagged.ids, [tp, ...TPat.binders_of(tp)])
+              |> List.map(~f=Id.to_string)
+              |> List.dedup_and_sort(~compare=String.compare);
+            ids :=
+              ids^ @ List.map(~f=Id.to_string, IdTagged.ids(e)) @ tpat_ids;
+          | _ => ()
+          };
+          continue(e);
+        },
+      elab,
+    );
+  ids^;
+};
+
+let distinct = (ids: list(string)): bool =>
+  !List.contains_dup(ids, ~compare=String.compare);
+
+let free_a = (src: string) =>
+  check(
+    list(testable_issue),
+    src,
+    [Marks([free_tvar("a")])],
+    List.map(~f=m => Marks([m]), marks(src)),
+  );
+
 let tests = (
   "Statics.ImplicitQuantification",
   [
@@ -367,5 +406,100 @@ len|};
         {|type Pair(a) = (a, a) in let p : Pair(Int) = (1, 2) in p|},
       )
     }),
+    test_case(
+      "a function literal checked against ? is not quantified",
+      `Quick,
+      () => {
+        /* As the argument of an unannotated parameter, or of one annotated
+           `?`: a `poly` there could never be instantiated. */
+        let src = {|let apply = fun f -> f(1) in apply(fun (x : a) -> x)|};
+        free_a(src);
+        check(binders, "no typfun", [], fst(elab_binders(src)));
+        free_a({|let g = fun (h : ?) -> h(1) in g(fun (x : a) -> x)|});
+        free_a({|let u : ? = fun (x : a) -> x in u|});
+        free_a({|(fun (x : a) -> x, 1)|});
+        /* An unannotated let's definition still is, parenthesized too. */
+        no_errors({|let f = (fun (x : a) -> x) in f@<Int>(1)|});
+      },
+    ),
+    test_case(
+      "nested implicit typfuns get distinct, stable ids",
+      `Quick,
+      () => {
+        let src = {|let f : poly a -> poly b -> a -> b -> a = fun x -> fun y -> x in f|};
+        check(
+          binders,
+          "two typfuns",
+          [("a", true), ("b", true)],
+          fst(elab_binders(src)),
+        );
+        let exp = parse_exp(src);
+        let ids = implicit_typfun_ids(exp);
+        check(int, "ids", 4, List.length(ids));
+        check(bool, "distinct", true, distinct(ids));
+        /* statics run again on the same term */
+        check(list(string), "stable", ids, implicit_typfun_ids(exp));
+        check(
+          bool,
+          "distinct, one name twice",
+          true,
+          distinct(
+            implicit_typfun_ids(
+              parse_exp(
+                {|let f : poly a -> poly a -> a -> a = fun x -> x in f|},
+              ),
+            ),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "a parenthesized let annotation is quantified",
+      `Quick,
+      () => {
+        let src = {|let (id : a -> a) = fun x -> x in id|};
+        no_errors(src);
+        check(string, "type", "poly a -> a -> a", typ_of(src));
+        check(bool, "implicit", true, implicit_poly(src));
+        no_errors({|let ((id : a -> a)) = fun x -> x in id@<Int>(1)|});
+      },
+    ),
+    test_case(
+      "a hole definition gets an implicit typfun",
+      `Quick,
+      () => {
+        let src = {|let x : a = ? in x|};
+        no_errors(src);
+        check(binders, "typfun", [("a", true)], fst(elab_binders(src)));
+        /* A duplicate binder is marked where it is written, not again on
+           an implicit typfun. */
+        check(
+          int,
+          "poly a, a",
+          2,
+          List.length(marks({|let f : poly a, a -> Int = ? in 1|})),
+        );
+      },
+    ),
+    test_case(
+      "the display hides only an outermost implicit poly",
+      `Quick,
+      () => {
+        check(
+          string,
+          "outermost",
+          "a -> a",
+          shown_typ_of({|let id : a -> a = fun x -> x in id|}),
+        );
+        /* Nested, it is shown: `(a -> a, Int)` would read as
+           `poly a -> (a -> a, Int)`. */
+        check(
+          string,
+          "nested",
+          "(poly a -> a -> a, Int)",
+          shown_typ_of({|let id : a -> a = fun x -> x in (id, 1)|}),
+        );
+      },
+    ),
   ],
 );
