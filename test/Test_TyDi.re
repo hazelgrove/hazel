@@ -109,6 +109,23 @@ let alias_tests = (
       ~code="type L = [Int] in let myint = 1 in let xs : L = myi¦",
       ~expect=Some("nt::"),
     ),
+    tydi_test(
+      ~name="Product through an alias: suggests comma lookahead",
+      ~code="type P = (Int, Int) in let myint = 1 in let p : P = myi¦",
+      ~expect=Some("nt,"),
+    ),
+    tydi_test(
+      ~name="List through an alias, in a pattern: suggests cons lookahead",
+      ~code=
+        "type O = +Nada +Uno(Int) in type L = [O] in fun xs : L -> case xs | Na¦",
+      ~expect=Some("da::"),
+    ),
+    tydi_test(
+      ~name="Function field through an alias: suggests qualified application",
+      ~code=
+        "type F = Int -> Int in let mm : (double=F) = (double=fun n -> n * 2) in let x : Int = mm¦",
+      ~expect=Some(".double("),
+    ),
   ],
 );
 

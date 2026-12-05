@@ -368,6 +368,46 @@ let test_boundary_insert_diff_and_subtask = () => {
   );
 };
 
+/* Probe, statics and syntax-projector calls change the program's
+   decorations, so they are listed under the active subtask like any other
+   program tool (only the workbench's own tools are left out). They used to
+   fall into a catch-all that left them out. */
+let test_overlay_tools_listed_in_subtask = () => {
+  let settings = Settings.Model.init;
+  let agent = Agent.Utils.init();
+  let chat_id = agent.chat_system.current;
+  let paths = `List([`String("x")]);
+  let reply =
+    mk_reply(
+      ~content="batch",
+      [
+        one_subtask_task,
+        tool_call("p", "place_probe", yo_assoc([("paths", paths)])),
+        tool_call("s", "place_statics", yo_assoc([("paths", paths)])),
+        tool_call(
+          "f",
+          "place_syntax_projector",
+          yo_assoc([("kind", `String("fold")), ("paths", paths)]),
+        ),
+      ],
+    );
+  let (agent', _) =
+    run_handle_llm_response(
+      reply,
+      ~agent,
+      ~cell_editor=cell_editor_of("let x = 1 in x"),
+      ~settings,
+    );
+  let trs = tool_results_in_order(agent', chat_id);
+  check(int, "four ToolResult rows", 4, List.length(trs));
+  check(
+    list(string),
+    "the overlay tools are listed under the active subtask",
+    ["place_probe", "place_statics", "place_syntax_projector"],
+    active_subtask_tool_names(agent', chat_id),
+  );
+};
+
 /* A failed pathless insert still records the program it was tried on: the
    chat's edit timeline starts from the first edit's before_text. */
 let test_failed_boundary_insert_has_before_text = () => {
@@ -407,6 +447,11 @@ let tests = [
         "pathless insert: diff shown and listed in the active subtask",
         `Quick,
         test_boundary_insert_diff_and_subtask,
+      ),
+      test_case(
+        "probe, statics and syntax-projector calls listed in the active subtask",
+        `Quick,
+        test_overlay_tools_listed_in_subtask,
       ),
       test_case(
         "pathless insert failure: before_text recorded",
