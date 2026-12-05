@@ -1514,5 +1514,37 @@ let f : Obj((n = Float)) -> Act(()) = fun o -> call(o, "every", callback(fun dt 
         check(bool, "compiled", true, same(oc, rc));
       },
     ),
+    /* (^ticket(985), 2026-12-05) a page's array declared Obj(T) crosses as itself too: refused, every call answering one ran
+       again by the interpreter, and an empty one came out of it as null (Gnome world's level runs, once all their targets were
+       taken) */
+    test_case(
+      "jitProgram: a page's array declared Obj(T), empty or not, comes back as itself",
+      `Quick,
+      () => {
+        let spec =
+          one_module(
+            {|let f : Obj((x = Int)) -> Obj((x = Int)) = fun o -> o|},
+          );
+        let f = field(field(HazelLibCore.jit_program(spec), "value"), "f");
+        List.iter(
+          src => {
+            let a = js(src);
+            let r = call(f, [a]);
+            check(
+              bool,
+              src,
+              true,
+              Js.to_bool(
+                Js.Unsafe.fun_call(
+                  Js.Unsafe.pure_js_expr("Object.is"),
+                  [|a, r|],
+                ),
+              ),
+            );
+          },
+          ["([])", "([1, 2])"],
+        );
+      },
+    ),
   ],
 );

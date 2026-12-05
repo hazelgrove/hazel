@@ -1750,8 +1750,10 @@ module Direct = {
   /* (^ticket(915)) a page's typed array crosses as itself; an action coming out is done, its answer given as it is */
   const $TA = (v, C) => v instanceof C ? v : fail();
   const $ACT = v => typeof v === "function" ? v() : fail();
-  /* (trial/915-cells-fields) a page's object, Obj(T), crosses as itself */
-  const $OBJ = v => v !== null && typeof v === "object" && !Array.isArray(v) && !ArrayBuffer.isView(v) ? v : fail();
+  /* (trial/915-cells-fields) a page's object, Obj(T), crosses as itself. (^ticket(985), 2026-12-05) an array too: a page's array
+     declared Obj(T) (read and written through Reflect) was refused, so every call answering one ran again by the interpreter, and an
+     empty one came out of it as null (Gnome world's level runs: their targets, once all were taken) */
+  const $OBJ = v => v !== null && typeof v === "object" && !ArrayBuffer.isView(v) ? v : fail();
   /* (^ticket(681), from Gnome world's port, ^report(64) #fresh) the elements the lists crossing have held so far, so that the
      memo below links a page's object only for a conversion big enough to be worth it: a page that makes its data fresh each
      call (a game's step) paid more to link small lists than to convert them (a bunny's step: 1.8 us to cross, 0.23 us of it
