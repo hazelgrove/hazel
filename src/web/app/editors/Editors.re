@@ -423,20 +423,33 @@ module Selection = {
     | Assistant;
   /* Assistant = user has focus in the sidebar (e.g. agent panel text box) */
 
-  /* Whether [selection] can point into [editors]. One left over from another
-     mode reaches no editor: no cell is selected, and cursor actions
-     (Reparse, Problems next/previous) find no editor.
-     Checks the mode only, not the kind inside it: an Exercises selection
-     for a code exercise still fits while a derivation exercise is shown
-     (get_cursor_info then gives empty). Follow-up: check exercise and
-     slide kind too. */
-  let fits_mode = (selection: t, editors: Model.t): bool =>
+  /* A selection paired with the editors of its mode. This is the one
+     place that lists which selection belongs to which mode, so a new mode
+     or selection kind is a compile error here and nowhere else. */
+  module Resolved = {
+    type t =
+      | Scratch(ScratchMode.Selection.t, ScratchMode.Model.t)
+      | Exercises(ExercisesMode.Selection.t, ExercisesMode.Model.t)
+      | Tutorial(TutorialMode.Selection.t, TutorialsMode.Model.t)
+      | Configuration(
+          ConfigurationMode.Selection.t,
+          ConfigurationMode.Model.t,
+        )
+      /* the sidebar has focus: no editor in any mode */
+      | Assistant
+      /* left over from another mode: it reaches no editor, so no cell is
+         selected and cursor actions (Reparse, Problems next/previous)
+         find nothing */
+      | OtherMode;
+  };
+
+  let resolve = (selection: t, editors: Model.t): Resolved.t =>
     switch (selection, editors) {
-    | (Assistant, _)
-    | (Scratch(_), Scratch(_) | Documentation(_))
-    | (Exercises(_), Exercises(_))
-    | (Tutorial(_), Tutorial(_))
-    | (Configuration(_), Config(_)) => true
+    | (Scratch(s), Scratch(m) | Documentation(m)) => Scratch(s, m)
+    | (Exercises(s), Exercises(m)) => Exercises(s, m)
+    | (Tutorial(s), Tutorial(m)) => Tutorial(s, m)
+    | (Configuration(s), Config(m)) => Configuration(s, m)
+    | (Assistant, _) => Assistant
     | (Scratch(_), Exercises(_) | Tutorial(_) | Config(_))
     | (Exercises(_), Scratch(_) | Documentation(_) | Tutorial(_) | Config(_))
     | (Tutorial(_), Scratch(_) | Documentation(_) | Exercises(_) | Config(_))
@@ -444,7 +457,22 @@ module Selection = {
         Configuration(_),
         Scratch(_) | Documentation(_) | Exercises(_) | Tutorial(_),
       ) =>
-      false
+      OtherMode
+    };
+
+  /* Whether [selection] can point into [editors]: it belongs to their mode,
+     and to the kind of exercise or scratchpad shown (a code cell selection
+     reaches no editor on a derivation one). Page.Update replaces a
+     selection that doesn't fit with default_selection. */
+  let fits = (selection: t, editors: Model.t): bool =>
+    switch (resolve(selection, editors)) {
+    | Scratch(s, m) => ScratchMode.Selection.fits(s, m)
+    | Exercises(s, m) => ExercisesMode.Selection.fits(s, m)
+    /* every tutorial and config slide has the same cells */
+    | Tutorial(_)
+    | Configuration(_)
+    | Assistant => true
+    | OtherMode => false
     };
 
   let get_cursor_info =
@@ -454,8 +482,8 @@ module Selection = {
         editors: Model.t,
       )
       : cursor(Update.t) => {
-    switch (selection, editors) {
-    | (Scratch(selection), Scratch(m)) =>
+    switch (resolve(selection, editors)) {
+    | Scratch(selection, m) =>
       let ci =
         ScratchMode.Selection.get_cursor_info(
           ~inject=a => inject(Scratch(a)),
@@ -464,16 +492,7 @@ module Selection = {
         );
       let+ a = ci;
       Update.Scratch(a);
-    | (Scratch(selection), Documentation(m)) =>
-      let ci =
-        ScratchMode.Selection.get_cursor_info(
-          ~inject=a => inject(Scratch(a)),
-          ~selection,
-          m,
-        );
-      let+ a = ci;
-      Update.Scratch(a);
-    | (Configuration(selection), Config(m)) =>
+    | Configuration(selection, m) =>
       let ci =
         ConfigurationMode.Selection.get_cursor_info(
           ~inject=a => inject(Configuration(a)),
@@ -482,8 +501,7 @@ module Selection = {
         );
       let+ a = ci;
       Update.Configuration(a);
-    | (Assistant, _) => empty
-    | (Tutorial(selection), Tutorial(m)) =>
+    | Tutorial(selection, m) =>
       let ci =
         TutorialsMode.Selection.get_cursor_info(
           ~inject=a => inject(Tutorial(a)),
@@ -492,7 +510,7 @@ module Selection = {
         );
       let+ a = ci;
       Update.Tutorial(a);
-    | (Exercises(selection), Exercises(m)) =>
+    | Exercises(selection, m) =>
       let ci =
         ExercisesMode.Selection.get_cursor_info(
           ~inject=a => inject(Exercises(a)),
@@ -501,14 +519,8 @@ module Selection = {
         );
       let+ a = ci;
       Update.Exercises(a);
-    /* a selection from another mode: see fits_mode */
-    | (Scratch(_), Exercises(_) | Tutorial(_) | Config(_))
-    | (Exercises(_), Scratch(_) | Documentation(_) | Tutorial(_) | Config(_))
-    | (Tutorial(_), Scratch(_) | Documentation(_) | Exercises(_) | Config(_))
-    | (
-        Configuration(_),
-        Scratch(_) | Documentation(_) | Exercises(_) | Tutorial(_),
-      ) => empty
+    | Assistant
+    | OtherMode => empty
     };
   };
 
@@ -534,14 +546,17 @@ module Selection = {
       |> Option.map(~f=((x, y)) => (Update.Exercises(x), Exercises(y)))
     };
 
+  /* The cell a fresh visit to the mode selects: the first one the user can
+     edit in the slide, scratchpad or exercise shown. */
   let default_selection =
     fun
-    | Model.Scratch(_) => Scratch(Cell(MainEditor))
-    | Model.Documentation(_) => Scratch(Cell(MainEditor))
+    | Model.Scratch(m)
+    | Model.Documentation(m) =>
+      Scratch(ScratchMode.Selection.default_selection(m))
     | Model.Config(_) => Configuration(Cell(MainEditor))
     | Model.Tutorial(_) => Tutorial(Cell(Tutorial.YourImpl, MainEditor))
-    | Model.Exercises(_) =>
-      Exercises(Code(Cell(CodeExercise.Prelude, MainEditor)));
+    | Model.Exercises(m) =>
+      Exercises(ExercisesMode.Selection.default_selection(m));
 
   /* Selection-aware variant of Model.get_derivation_info: reports the
      derivation context only when the user's current focus is inside a
@@ -549,20 +564,17 @@ module Selection = {
      maps, sidebar) should prefer this over the Model version, which reads
      the stale `model.pos`. */
   let get_derivation_info = (~selection: t, editors: Model.t) =>
-    switch (selection, editors) {
-    | (Scratch(sel), Scratch(m))
-    | (Scratch(sel), Documentation(m)) =>
+    switch (resolve(selection, editors)) {
+    | Scratch(sel, m) =>
       ScratchMode.Selection.get_derivation_info(~selection=sel, m)
-    | (Exercises(sel), Exercises(m)) =>
+    | Exercises(sel, m) =>
       ExercisesMode.Selection.get_derivation_info(~selection=sel, m)
     /* tutorial and config slides are code, never derivations; the sidebar
        and a selection from another mode have no derivation either */
-    | (Tutorial(_), _)
-    | (Configuration(_), _)
-    | (Assistant, _)
-    | (Scratch(_), Exercises(_) | Tutorial(_) | Config(_))
-    | (Exercises(_), Scratch(_) | Documentation(_) | Tutorial(_) | Config(_)) =>
-      None
+    | Tutorial(_)
+    | Configuration(_)
+    | Assistant
+    | OtherMode => None
     };
 };
 

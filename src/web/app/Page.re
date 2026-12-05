@@ -399,14 +399,15 @@ module Update = {
             visible_rows: None,
           }
           : model.globals;
-      /* a mode switch (SwitchMode, ShowConfig) leaves the old mode's
-         selection behind, which selects no editor in the new one: start
-         from the new mode's default, as a reload in it would, and give
-         that cell DOM focus once it renders so keys reach it (as after a
-         sidebar jump). No per-mode memory: returning to a mode lands on
-         its default cell, not the one last clicked. */
+      /* a mode switch (SwitchMode, ShowConfig), or a move to a scratchpad
+         or exercise of another kind (code vs derivation), leaves a
+         selection behind that selects no editor in the new one: start
+         from the new default, as a reload would, and give that cell DOM
+         focus once it renders so keys reach it (as after a sidebar jump).
+         No per-mode memory: returning to a mode lands on its default
+         cell, not the one last clicked. */
       let selection =
-        if (Editors.Selection.fits_mode(model.selection, editors)) {
+        if (Editors.Selection.fits(model.selection, editors)) {
           model.selection;
         } else {
           Haz3lcore.FocusEffect.schedule_cell();

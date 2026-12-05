@@ -275,8 +275,7 @@ let reload_selects_config_editor = () => {
   );
 };
 
-/* Switching into Configuration mode replaces the old mode's selection. */
-let switch_selects_config_editor = (action: Web.Editors.Update.t, ()) => {
+let scratch_page = (): Web.Page.Model.t => {
   let globals = Web.Globals.Model.init();
   let (default_current, slides) = Lazy.force(Web.Init.startup).scratch;
   let editors: Web.Editors.Model.t =
@@ -288,21 +287,27 @@ let switch_selects_config_editor = (action: Web.Editors.Update.t, ()) => {
         ~default_current,
       ),
     );
-  let page: Web.Page.Model.t = {
+  {
     globals,
     editors,
     explain_this: Web.ExplainThisModel.init,
     selection: Web.Editors.Selection.default_selection(editors),
   };
-  let page =
-    Web.Page.Update.update(
-      ~import_log=_ => (),
-      ~get_log_and=_ => (),
-      ~schedule_action=_ => (),
-      Editors(action),
-      page,
-    ).
-      model;
+};
+
+let apply = (action: Web.Editors.Update.t, page: Web.Page.Model.t) =>
+  Web.Page.Update.update(
+    ~import_log=_ => (),
+    ~get_log_and=_ => (),
+    ~schedule_action=_ => (),
+    Editors(action),
+    page,
+  ).
+    model;
+
+/* Switching into Configuration mode replaces the old mode's selection. */
+let switch_selects_config_editor = (action: Web.Editors.Update.t, ()) => {
+  let page = apply(action, scratch_page());
   check(
     bool,
     "in Configuration mode",
@@ -323,7 +328,117 @@ let switch_selects_config_editor = (action: Web.Editors.Update.t, ()) => {
   );
 };
 
+/* ── The selection follows mode, scratchpad and exercise switches ───── */
+
+/* A selection that still fits is kept: Scratch and Documentation share
+   their selection type, so a switch between them keeps what was clicked. */
+let fitting_selection_is_kept = () => {
+  let page = {
+    ...scratch_page(),
+    selection: Scratch(TextBox),
+  };
+  let page = apply(SwitchMode(Documentation), page);
+  check(
+    string,
+    "the clicked text box is still selected",
+    Web.Editors.Selection.show(Scratch(TextBox)),
+    Web.Editors.Selection.show(page.selection),
+  );
+};
+
+/* Leaving Exercises for Scratch replaces the Exercises selection. */
+let exercises_to_scratch_selects_editor = () => {
+  let page = apply(SwitchMode(Exercises), scratch_page());
+  let page = apply(SwitchMode(Scratch), page);
+  check(
+    bool,
+    "the selection reaches the scratch editor",
+    true,
+    selects_an_editor(page.selection, page.editors),
+  );
+};
+
+/* Exercises starts on a cell a student can edit, not the read-only
+   Prelude, so typed keys land somewhere. */
+let exercises_selects_editable_cell = () => {
+  let page = apply(SwitchMode(Exercises), scratch_page());
+  check(
+    bool,
+    "the selection reaches an exercise editor",
+    true,
+    selects_an_editor(page.selection, page.editors),
+  );
+  let editable_by_students =
+    switch (page.selection) {
+    | Exercises(Code(Cell(pos, _))) =>
+      Web.CodeExercise.is_editable(pos, ~instructor_mode=false)
+    | Exercises(Code(TextBox) | Derivation(_) | TheoremExercise(_))
+    | Scratch(_)
+    | Tutorial(_)
+    | Configuration(_)
+    | Assistant =>
+      fail(
+        "expected a code exercise cell: "
+        ++ Web.Editors.Selection.show(page.selection),
+      )
+    };
+  check(bool, "a student can edit it", true, editable_by_students);
+};
+
+/* Moving from a code scratchpad to a derivation one replaces the code cell
+   selection, which reaches no editor there, with the pad's first cell. */
+let derivation_pad_selects_editor = () => {
+  let page = apply(Scratch(AddDrvSlide), scratch_page());
+  check(
+    bool,
+    "on a derivation scratchpad",
+    true,
+    switch (page.editors) {
+    | Scratch(m) =>
+      switch (List.nth_exn(m.scratchpads, m.current).kind) {
+      | Drv(_) => true
+      | Code(_) => false
+      }
+    | Documentation(_)
+    | Exercises(_)
+    | Config(_)
+    | Tutorial(_) => false
+    },
+  );
+  check(
+    bool,
+    "the selection reaches a derivation cell",
+    true,
+    selects_an_editor(page.selection, page.editors),
+  );
+};
+
 let tests = [
+  (
+    "Editors.selection",
+    [
+      test_case(
+        "a fitting selection is kept (Scratch -> Documentation)",
+        `Quick,
+        fitting_selection_is_kept,
+      ),
+      test_case(
+        "Exercises -> Scratch selects the scratch editor",
+        `Quick,
+        exercises_to_scratch_selects_editor,
+      ),
+      test_case(
+        "Exercises starts on a cell students can edit",
+        `Quick,
+        exercises_selects_editable_cell,
+      ),
+      test_case(
+        "a new derivation scratchpad selects a derivation cell",
+        `Quick,
+        derivation_pad_selects_editor,
+      ),
+    ],
+  ),
   (
     "ConfigurationMode.selection",
     [
