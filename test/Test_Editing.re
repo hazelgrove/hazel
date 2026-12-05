@@ -6124,6 +6124,45 @@ let refractor_tests = [
     ~term="(1 + 2) * 3",
     (),
   ),
+  /* The caret lands after the parens the paste added, so typing on
+     extends the product, not the probed sum. */
+  test_refractor(
+    ~name="Paste probe on a sum after a tighter operator, then type on",
+    ~acts=mk("2 * ¦") @ [Paste("^^probe(1 + 2)")] @ mk(" + 4¦"),
+    ~printed="2 * (^^probe(1 + 2)) + 4",
+    ~term="2 * (1 + 2) + 4",
+    (),
+  ),
+  test_refractor(
+    ~name="Paste nested probes after a tighter operator",
+    ~acts=mk("2 * ¦") @ [Paste("^^probe(^^probe(1 + 2) * 3)")],
+    ~printed="2 * (^^probe((^^probe(1 + 2)) * 3))",
+    ~term="2 * ((1 + 2) * 3)",
+    (),
+  ),
+  test_refractor(
+    ~name="Paste probes on both operands after a tighter operator",
+    ~acts=mk("2 * ¦") @ [Paste("^^probe(1 + 2) * ^^probe(3 + 4)")],
+    ~printed="2 * (^^probe(1 + 2)) * (^^probe(3 + 4))",
+    ~term="2 * (1 + 2) * (3 + 4)",
+    (),
+  ),
+  test_refractor(
+    ~name="Paste probe on a sum inside a let definition",
+    ~from="let x = 2 * ¦ in x",
+    ~acts=[Paste("^^probe(1 + 2)")],
+    ~printed="let x = 2 * (^^probe(1 + 2)) in x",
+    ~term="let x = 2 * (1 + 2) in x",
+    (),
+  ),
+  test_refractor(
+    ~name="Paste probe on a fun before an argument",
+    ~from="¦(1)",
+    ~acts=[Paste("^^probe(fun x -> x)")],
+    ~printed="(^^probe(fun x -> x))(1)",
+    ~term="(fun x -> x)(1)",
+    (),
+  ),
   test_refractor(
     ~name="Paste probe on a let definition",
     ~acts=mk("¦") @ [Paste("let chips = ^^probe(10 + 10) in chips")],

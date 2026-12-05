@@ -224,7 +224,13 @@ let fast_paste_blocker =
    around the caret: `^^probe(1 + 2)` pasted after `2 * ` is
    `2 * (1 + 2)`, not `2 * 1 + 2` with the probe on the whole sum. The
    caret stays where it was relative to the pieces around it; if it would
-   land inside new parens, the siblings are left as they were. */
+   land inside new parens, the siblings are left as they were.
+   Unlike FastParse.attempt, this neither keeps the retargeted extents
+   nor re-finds the refractors' roots: only a target no other pasted
+   target encloses can gain parens here (an enclosing one is either one
+   subtree already, so the clipboard's grouping inside it stands, or is
+   wrapped first, which puts the inner targets in a new segment), and
+   wrapping a target never moves its own root. */
 let group_pasted_targets =
     (targets: list(Segment.extent), z: Zipper.t): Zipper.t =>
   Zipper.update_siblings(
