@@ -56,6 +56,9 @@ Marker lines are *exactly*:
     deletes rather than fills. It is not the same thing — prefer `¿`.
   - In *type* position `?` means the unknown type (as in lesson 22), which is
     neither of the above.
+  - `⧖` is an operator hole, a missing operator between two operands
+    (`1 ⧖ 2`). The editor writes it when a program has one; a lesson has
+    no reason to.
 - `wrapper` binds the **whole** `@code` as `answer` — `let answer = <impl> in
   <tests>` — so the tests see `answer` and nothing else the impl defined. Use
   it for "write one expression" lessons, where there is no binding to name.
@@ -98,4 +101,4 @@ over every shipped lesson, so the CLI is for *diagnosing* a mismatch
 `src/web/exercises/TutorialText.re` (text→spec, at startup),
 `src/CLI/TutorialDecode.re` (spec→text + verify). The text round-trip
 engine is `src/haz3lcore/zipper/MarkerParse.re` (`to_text` / `of_text`, and
-the `¿` convention) over `src/haz3lcore/zipper/PersistentZipper.re`.
+the `¿`/`⧖` convention) over `src/haz3lcore/zipper/PersistentZipper.re`.
