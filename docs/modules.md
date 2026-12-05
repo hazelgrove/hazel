@@ -32,7 +32,7 @@ Each item is one of:
 - **`type` member**: `type T = typ` — introduces a type member, in scope for
   the items that follow and exported in the module's signature
 - **`module` binding**: `module M = exp` — binds a module under a name that
-  may be capitalized
+  may be capitalized; `exp` must be a module
 - **Bare expression**: Any expression, useful for `test` assertions and side
   effects
 
@@ -92,7 +92,8 @@ module M : { let x : Int } = { let x = 42 } in M.x -- 42
 ```
 
 The `module` keyword binds a module under a lowercase or capitalized name and
-accepts an optional signature annotation. Capitalized names are otherwise
+accepts an optional signature annotation. The definition must be a module:
+its type must be a signature, or unknown. Capitalized names are otherwise
 parsed as constructors, so `let M = ...` does not bind a module. Inside a
 module body, `module Inner = { ... }` is an item.
 
@@ -241,7 +242,14 @@ After checking:
   the module.
 
 `ModuleExp(mpat, def, body)` is checked as `Let(pat, def, body)` and
-elaborates to that `Let`. `Dot(e, x)` on a signature-typed `e` is module
+elaborates to that `Let`. A `module` binding, whether this, a `module` item
+or a signature's `module` member, binds a module: its type must be
+consistent with `ModuleHelpers.any_module`, `{ ? }`, which a signature or an
+unknown type is. Otherwise the annotation is marked `TypWantSignature`, or,
+with none, the definition `ModuleDefNotModule`. A definition whose type is
+not known to be a signature is elaborated ascribed `{ ? }`
+(`ModuleHelpers.ascribe_module`), so evaluation is stuck on one that is not
+a module at runtime; a module passes with all its members. `Dot(e, x)` on a signature-typed `e` is module
 member access, decided once from `e`'s type and sharing nothing with tuple
 projection after that: the label `x` is the member, at the member's type;
 a member the signature lacks is reported on the label
@@ -322,9 +330,9 @@ once, as `ErrorPrint` parts, so their wording cannot drift.
 | `src/language/term/MPat.re`             | MPat term utilities                                                |
 | `src/language/term/Typ.re`              | `close`, `sig_item_scopes`, `alias_def`, `extend_ctx`, Sig meet and normalization, `path_sig`, `fun_in` |
 | `src/language/statics/Ctx.re`           | `newest_var_or_ctr`, `newest_tvar_or_var`: the newest binding of a capitalized name, and of a path root |
-| `src/language/statics/ModuleHelpers.re` | Signature expectations per binder (`expected_members`, `expected_pat_type`), `sealed`, missing and extra members, module references in written types |
+| `src/language/statics/ModuleHelpers.re` | Signature expectations per binder (`expected_members`, `expected_pat_type`), `sealed`, missing and extra members, module references in written types, `any_module` for `module` bindings |
 | `src/language/statics/Statics.re`       | Module/ModuleExp cases, `Dot` on signatures, `M.T` in types        |
-| `src/language/statics/Mark.re`          | `ModuleMissingMembers`, `ModuleExtraMembers`, `ModuleTypeMemberMismatch`, `ModuleMemberNotFound`, `ModuleMemberIsType`, `ModuleTypeMemberNotFound`, `TypWantModule`, `TypFreePathRoot`, `CompareFun`, `SigDuplicateMember`, `SigLetNotAName` |
+| `src/language/statics/Mark.re`          | `ModuleMissingMembers`, `ModuleExtraMembers`, `ModuleTypeMemberMismatch`, `ModuleMemberNotFound`, `ModuleMemberIsType`, `ModuleTypeMemberNotFound`, `TypWantModule`, `TypFreePathRoot`, `ModuleDefNotModule`, `TypWantSignature`, `CompareFun`, `SigDuplicateMember`, `SigLetNotAName` |
 | `src/language/dynamics/transition/Transition.re` | Module evaluation, `Dot` on module values                 |
 | `src/language/dynamics/transition/Ascriptions.re` | Sealing a module value to a signature                    |
 | `src/language/dynamics/stepper/EvalCtx.re` | `ModuleItem`, `ModuleVal` evaluation contexts                   |

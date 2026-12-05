@@ -44,6 +44,16 @@ let rec name = (mp: t): option(Var.t) =>
   | MultiHole(_) => None
   };
 
+/* The type the module name is annotated with, if any: the outermost. */
+let annotation = (mp: t): option(TermBase.Typ.t) =>
+  switch (mp.term) {
+  | Asc(_, typ) => Some(typ)
+  | Var(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => None
+  };
+
 /* Whether the name is a hole, which a module could still be bound by. */
 let rec has_hole = (mp: t): bool =>
   switch (mp.term) {

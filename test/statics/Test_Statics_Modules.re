@@ -302,6 +302,64 @@ let test_dot_on_non_module_mark =
     | _ => false,
   );
 
+/* A `module` binding binds a module: a definition of another type is
+   marked, or the annotation that gives it that type. */
+let is_def_not_module: Language.Mark.t => bool =
+  fun
+  | ModuleDefNotModule(_) => true
+  | _ => false;
+
+let is_want_signature: Language.Mark.t => bool =
+  fun
+  | TypWantSignature(_) => true
+  | _ => false;
+
+let test_module_binding_of_value =
+  single_mark_test(
+    "A module binding of a value that is not a module marks the definition",
+    {|module M = 1 in M|},
+    is_def_not_module,
+  );
+
+let test_module_item_of_value =
+  single_mark_test(
+    "A module item of a value that is not a module marks the definition",
+    {|{ module M = true }|},
+    is_def_not_module,
+  );
+
+let test_module_binding_annotated_non_signature =
+  single_mark_test(
+    "A module binding annotated with a type that is not a signature marks the annotation",
+    {|module M : Int = 1 in M|},
+    is_want_signature,
+  );
+
+let test_sig_module_member_non_signature =
+  single_mark_test(
+    "A signature's module member of a type that is not a signature marks the type",
+    {|fun (n : { module Q : Int }) -> n|},
+    is_want_signature,
+  );
+
+let test_module_binding_may_be_module =
+  Alcotest.test_case(
+    "A module binding of a module, an alias of one, or a value of unknown type is not marked",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        {|module M = {let x = 1} in module N = M in N.x|},
+        {|type S = {let x : Int} in module M : S = {let x = 2} in M.x|},
+        {|fun m -> (module M = m in M)|},
+        {|module M = ? in M|},
+        {|module M : ? = 1 in M|},
+      ],
+      ~f=source =>
+      Alcotest.(check(int))(source, 0, List.length(marks_of(source)))
+    )
+  );
+
 let test_type_member_not_found_mark =
   has_mark_test(
     "A missing type member names the module's type members",
@@ -3372,6 +3430,11 @@ let tests = (
     test_member_not_found_on_label,
     test_type_member_as_value_mark,
     test_dot_on_non_module_mark,
+    test_module_binding_of_value,
+    test_module_item_of_value,
+    test_module_binding_annotated_non_signature,
+    test_sig_module_member_non_signature,
+    test_module_binding_may_be_module,
     test_type_member_not_found_mark,
     test_no_type_members_mark,
     test_member_label_is_the_member,

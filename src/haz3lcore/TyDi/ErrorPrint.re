@@ -145,6 +145,18 @@ let free_path_root_parts = (name: Var.t): list(part) => [
   Text(" is not bound"),
 ];
 
+/* A `module` binding's definition, of a type that is not a signature. */
+let def_not_module_parts = (typ: Typ.t): list(part) => [
+  Text("Expected a module, but this is a value of type "),
+  Type(typ),
+];
+
+/* A `module` binding's annotation, a type that is not a signature. */
+let want_signature_parts = (typ: Typ.t): list(part) => [
+  Text("Expected a signature, found type "),
+  Type(typ),
+];
+
 let want_module_parts = (name: Var.t, typ: Typ.t): list(part) => [
   Code(name),
   Text(" is a value of type "),
@@ -311,6 +323,7 @@ let exp_mark_to_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
     member_not_found_string("member", not_found)
   | ModuleMemberIsType(name) =>
     string_of_parts(module_member_is_type_parts(name))
+  | ModuleDefNotModule(typ) => string_of_parts(def_not_module_parts(typ))
   | ModuleTypeMemberMismatch({name, expected, actual}) =>
     type_member_mismatch_string(name, ~expected, ~actual)
   | IsLivelitName({name, _}) =>
@@ -327,6 +340,7 @@ let exp_mark_to_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   | ModuleTypeMemberNotFound(_)
   | TypWantModule(_)
   | TypFreePathRoot(_)
+  | TypWantSignature(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TypParseFailure
@@ -398,6 +412,7 @@ let typ_mark_string: Mark.t => string =
   | TypWantModule({name, typ}) =>
     string_of_parts(want_module_parts(name, typ))
   | TypFreePathRoot(name) => string_of_parts(free_path_root_parts(name))
+  | TypWantSignature(typ) => string_of_parts(want_signature_parts(typ))
   | ModuleTypeMemberMismatch({name, expected, actual}) =>
     type_member_mismatch_string(name, ~expected, ~actual)
   | _ => "(static error)";
