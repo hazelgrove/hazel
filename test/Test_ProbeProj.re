@@ -78,6 +78,9 @@ let fold_var = (name: string, e: Language.Exp.t): Language.Exp.t => {
 
 let fn_name = info => ProbeProj.get_fn_name_from_statics(info);
 
+let var = Language.IdTagged.FreshGrammar.Exp.var;
+let dot = Language.IdTagged.FreshGrammar.Exp.dot;
+
 let fn_name_tests = [
   test_case("bare variable", `Quick, () =>
     check(
@@ -123,9 +126,57 @@ let fn_name_tests = [
       fn_name(info_of_text("(fun x -> x)(1)")),
     )
   ),
+  test_case("type application", `Quick, () =>
+    check(
+      option(string),
+      "f@<Int>",
+      Some("f"),
+      fn_name(
+        info_of_text("let f = typfun a -> fun (x : a) -> x in f@<Int>(1)"),
+      ),
+    )
+  ),
+  test_case("module member, parenthesized field", `Quick, () =>
+    check(
+      option(string),
+      "M.(f)",
+      Some("M.f"),
+      ProbeProj.name_of_head(
+        dot(
+          var("M"),
+          Language.IdTagged.FreshGrammar.Exp.parens(
+            Language.IdTagged.FreshGrammar.Exp.label("f"),
+          ),
+        ),
+      ),
+    )
+  ),
+  /* The field of a `Dot` names nothing unless it is a label. */
+  test_case("dot with a non-label field", `Quick, () =>
+    check(
+      option(string),
+      "M.?",
+      None,
+      ProbeProj.name_of_head(
+        dot(var("M"), Language.IdTagged.FreshGrammar.Exp.empty_hole()),
+      ),
+    )
+  ),
 ];
 
 let arg_var_tests = [
+  test_case("parenthesized tuple argument", `Quick, () =>
+    check(
+      list(option(string)),
+      "f((y, z))",
+      [Some("y"), Some("z")],
+      ProbeProj.get_arg_var_info(
+        info_of_text(
+          "let f = fun (a, b) -> a in let y = 1 in let z = 2 in f((y, z))",
+        ),
+      ),
+    )
+  ),
   test_case("projected argument", `Quick, () =>
     check(
       list(option(string)),

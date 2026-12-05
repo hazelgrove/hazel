@@ -925,21 +925,13 @@ let step_into_sample =
   ]);
 };
 
-/* Parens and projectors are transparent to what a term names: `(f)(x)` and
-   a folded `f` still call `f`.
-   TODO: switch to the shared Exp wrapper-stripping helper once it lands. */
-let rec strip_wrappers = (e: Exp.t): Exp.t =>
-  switch (e.term) {
-  | Parens(inner)
-  | Projector(_, inner) => strip_wrappers(inner)
-  | _ => e
-  };
-
-/* The function position of the call a probe sits on, if it sits on one. */
+/* The function position of the call a probe sits on, if it sits on one.
+   Parens and projectors are transparent to what a term names: `(f)(x)` and
+   a folded `f` still call `f`. */
 let ap_head = (statics: Language.Statics.Info.t): option(Exp.t) =>
   switch (statics) {
   | InfoExp({user_term: {term: Ap(_, fn_exp, _), _}, _}) =>
-    Some(strip_wrappers(fn_exp))
+    Some(Exp.strip_wrappers(fn_exp))
   | InfoExp(_)
   | InfoDrv(_)
   | InfoPat(_)
@@ -1102,12 +1094,14 @@ let sample_primary_actions =
 /* A name for a function position: a variable, constructor or builtin by its
    own name, a module member qualified by the path to it (`M.f`). */
 let rec name_of_head = (e: Exp.t): option(string) =>
-  switch (strip_wrappers(e).term) {
+  switch (Exp.strip_wrappers(e).term) {
   | Var(name)
   | Constructor(name, _)
   | BuiltinFun(name) => Some(name)
+  /* `f@<Int>` calls `f`. */
+  | TypAp(f, _) => name_of_head(f)
   | Dot(path, field) =>
-    switch (strip_wrappers(field).term) {
+    switch (Exp.strip_wrappers(field).term) {
     | Label(member) =>
       Some(
         switch (name_of_head(path)) {
@@ -1135,13 +1129,14 @@ let get_fn_name_from_statics =
 let get_arg_var_info =
     (statics: Language.Statics.Info.t): list(option(string)) => {
   let extract_var = (e: Exp.t): option(string) =>
-    switch (strip_wrappers(e).term) {
+    switch (Exp.strip_wrappers(e).term) {
     | Var(name) => Some(name)
     | _ => None
     };
   switch (statics) {
   | InfoExp({user_term: {term: Ap(_, _, arg), _}, _}) =>
-    switch (arg.term) {
+    /* `f((a, b))`, or a projector on the tuple, still passes `a` and `b`. */
+    switch (Exp.strip_wrappers(arg).term) {
     | Tuple(elements) => List.map(~f=extract_var, elements)
     | _ => [extract_var(arg)]
     }
@@ -1310,7 +1305,7 @@ let sample_environment =
 let hide_env = (statics: Language.Statics.Info.t): bool =>
   switch (statics) {
   | InfoExp({user_term, _}) =>
-    switch (strip_wrappers(user_term).term) {
+    switch (Exp.strip_wrappers(user_term).term) {
     | Var(_) => true
     | _ => false
     }
