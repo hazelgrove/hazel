@@ -180,14 +180,63 @@ let subtree_of =
 
         body_map;
 
-      | _ =>
+      | Use(_)
+      | Filter(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | DynamicErrorHole(_)
+      | Deferral(_)
+      | Undefined
+      | Atom(_)
+      | DrvQuote(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Fun(_)
+      | TypFun(_)
+      | Tuple(_)
+      | Label(_)
+      | ExplicitNonlabel
+      | TupLabel(_)
+      | Dot(_)
+      | LivelitName(_)
+      | Var(_)
+      | ProofObject(_)
+      | Forall(_)
+      | FixF(_)
+      | Ap(_)
+      | TypAp(_)
+      | DeferredAp(_)
+      | If(_)
+      | Seq(_)
+      | Test(_)
+      | HintedTest(_)
+      | Closure(_)
+      | Parens(_)
+      | Projector(_)
+      | Cons(_)
+      | ListConcat(_)
+      | UnOp(_)
+      | BinOp(_)
+      | BuiltinFun(_)
+      | Match(_)
+      | TupleExtension(_)
+      | Asc(_)
+      | Module(_) =>
         raise(
           Failure(
             "UNIMPLEMENTED_NODE_TYPE: Only let, theorem, type alias, and module expressions are currently supported as nodes",
           ),
         )
       }
-    | _ => raise(Failure("Current node is not an expression"))
+    | InfoPat(_)
+    | InfoTyp(_)
+    | InfoTPat(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | InfoDrv(_)
+    | Secondary(_) => raise(Failure("Current node is not an expression"))
     };
 
   map;
@@ -210,13 +259,15 @@ let get_refs_to = (curr: Info.t, info_map: Id.Map.t(Info.t)): CoCtx.t => {
         | InfoExp({co_ctx, _}) => co_ctx
         | _ =>
           raise(
-            Failure("Body of let/type alias/module is not an expression"),
+            Failure(
+              "Body of let/theorem/type alias/module is not an expression",
+            ),
           )
         }
       | None =>
         raise(
           Failure(
-            "Current node is not a let, type alias, or module expression",
+            "Current node is not a let, theorem, type alias, or module expression",
           ),
         )
       };
@@ -228,7 +279,9 @@ let get_refs_to = (curr: Info.t, info_map: Id.Map.t(Info.t)): CoCtx.t => {
     );
   | _ =>
     raise(
-      Failure("Current node is not a let, type alias, or module expression"),
+      Failure(
+        "Current node is not a let, theorem, type alias, or module expression",
+      ),
     )
   };
 };
@@ -278,13 +331,15 @@ let get_refs_to_after_pattern_edit =
         | InfoExp({co_ctx, _}) => co_ctx
         | _ =>
           raise(
-            Failure("Body of let/type alias/module is not an expression"),
+            Failure(
+              "Body of let/theorem/type alias/module is not an expression",
+            ),
           )
         }
       | None =>
         raise(
           Failure(
-            "Current node is not a let, type alias, or module expression",
+            "Current node is not a let, theorem, type alias, or module expression",
           ),
         )
       };

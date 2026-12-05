@@ -9,31 +9,97 @@
  * by hand. [parts] matches every Exp.term constructor, so a new term form has
  * to decide whether it is a definition form. */
 
+/* The binder of a definition form that names something. */
+type binder =
+  | Pat(Pat.t) /* let, theorem */
+  | TPat(TPat.t) /* type */
+  | MPat(MPat.t); /* module */
+
+type binding = {
+  binder,
+  /* What the binder names: a let's def, a theorem's proposition, a type's
+     definition, a module's definition (its `{...}` literal). */
+  def: Any.t,
+};
+
 type t = {
+  /* None for the forms that bind nothing: use and the stepper filters. */
+  binding: option(binding),
   /* The definition that is evaluated to give the binder its value: a let's
-     def and a module's body. None when the header holds a type (type, use),
-     a proposition that is substituted but never evaluated (theorem), or a
-     stepper-filter pattern. */
+     def and a module's definition (its `{...}` literal, not its body). None
+     when the header holds a type (type, use), a proposition that is
+     substituted but never evaluated (theorem), or a stepper-filter
+     pattern. */
   value: option(Exp.t),
   /* The continuation the definition scopes over. */
   body: Exp.t,
+  /* The same definition form with its body replaced (same ids). */
+  with_body: Exp.t => Exp.t,
 };
 
-let parts = (e: Exp.t): option(t) =>
+let parts = (e: Exp.t): option(t) => {
+  let rebuild = (term: Exp.term): Exp.t => {
+    ...e,
+    term,
+  };
   switch (Exp.term_of(e)) {
-  | Let(_, def, body)
-  | ModuleExp(_, def, body) =>
+  | Let(pat, def, body) =>
     Some({
+      binding:
+        Some({
+          binder: Pat(pat),
+          def: (Exp(def): Any.t),
+        }),
       value: Some(def),
       body,
+      with_body: body => rebuild(Let(pat, def, body)),
     })
-  | Theorem(_, _, body)
-  | TyAlias(_, _, body)
-  | Use(_, body)
-  | Filter(_, body) =>
+  | ModuleExp(mp, def, body) =>
     Some({
+      binding:
+        Some({
+          binder: MPat(mp),
+          def: (Exp(def): Any.t),
+        }),
+      value: Some(def),
+      body,
+      with_body: body => rebuild(ModuleExp(mp, def, body)),
+    })
+  | Theorem(pat, prop, body) =>
+    Some({
+      binding:
+        Some({
+          binder: Pat(pat),
+          def: (Exp(prop): Any.t),
+        }),
       value: None,
       body,
+      with_body: body => rebuild(Theorem(pat, prop, body)),
+    })
+  | TyAlias(tpat, typ, body) =>
+    Some({
+      binding:
+        Some({
+          binder: TPat(tpat),
+          def: (Typ(typ): Any.t),
+        }),
+      value: None,
+      body,
+      with_body: body => rebuild(TyAlias(tpat, typ, body)),
+    })
+  | Use(typ, body) =>
+    Some({
+      binding: None,
+      value: None,
+      body,
+      with_body: body => rebuild(Use(typ, body)),
+    })
+  | Filter(kind, body) =>
+    Some({
+      binding: None,
+      value: None,
+      body,
+      with_body: body => rebuild(Filter(kind, body)),
     })
   | Invalid(_)
   | EmptyHole
@@ -77,9 +143,22 @@ let parts = (e: Exp.t): option(t) =>
   | Asc(_)
   | Module(_) => None
   };
+};
 
 let is_def_form = (e: Exp.t): bool => Option.is_some(parts(e));
 
 /* The body of a definition form (None for any other term). */
 let body = (e: Exp.t): option(Exp.t) =>
   Option.map(~f=({body, _}) => body, parts(e));
+
+/* The rep id of a binder. */
+let binder_id: binder => Id.t =
+  fun
+  | Pat(p) => Pat.rep_id(p)
+  | TPat(tp) => TPat.rep_id(tp)
+  | MPat(mp) => IdTagged.rep_id(mp);
+
+/* Replace the body of a definition form with f of it (None for any other
+   term). */
+let map_body = (~f: Exp.t => Exp.t, e: Exp.t): option(Exp.t) =>
+  Option.map(~f=({body, with_body, _}) => with_body(f(body)), parts(e));

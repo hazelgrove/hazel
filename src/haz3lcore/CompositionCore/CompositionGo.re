@@ -46,7 +46,7 @@ module Local = {
       | _ =>
         raise(
           Failure(
-            "Current node is not a let or type alias expression, so no pattern to update",
+            "Current node is not a let, theorem, type alias, or module expression, so no pattern to update",
           ),
         )
       };

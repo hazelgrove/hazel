@@ -1743,6 +1743,38 @@ let high_level_node_map_tests = (
         );
       },
     ),
+    /* Refractors (probe, statics) only decorate their syntax, so bindings
+       under them stay addressable and editable. */
+    test_case(
+      "bindings inside a probe refractor are nested nodes",
+      `Quick,
+      () => {
+        let node_map = build_node_map("let g = ^^probe(let a = 1 in a) in g");
+        check(
+          bool,
+          "g/a resolves",
+          true,
+          HighLevelNodeMap.path_to_id_opt(node_map, "g/a") != None,
+        );
+      },
+    ),
+    test_case(
+      "update_definition inside a probe refractor",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "let g = ^^probe(let a = 1 in a) in g",
+            Update(Definition, "g/a", "2"),
+          );
+        check(
+          bool,
+          "a's definition is now 2: " ++ result,
+          true,
+          String.is_substring(result, ~substring="let a = 2 in"),
+        );
+      },
+    ),
     test_case(
       "a theorem is a node addressed by its name",
       `Quick,
