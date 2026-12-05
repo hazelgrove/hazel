@@ -312,6 +312,8 @@ let alias_cycle_tests = {
   );
 };
 
+let testable_id = testable(Fmt.using(Id.show, Fmt.string), Id.equal);
+
 let unshadow_tests = {
   let written = TyVar.of_written;
   let abstract = (~id=Id.mk(), name): Ctx.tvar_entry => {
@@ -330,6 +332,29 @@ let unshadow_tests = {
   let arrow = (t1, t2) => Arrow(t1, t2) |> Typ.temp;
   let var = x => Var(x) |> Typ.temp;
   let t = written("T");
+  let var_at = (id, x) => IdTagged.mk_internal([id], Var(x): Typ.term);
+  let poly_at = (id, x, body) =>
+    Poly(IdTagged.mk_internal([id], Var(x): TPat.term), body) |> Typ.temp;
+  /* How [ty], shown alone, shows the type variables at [ids]: the name,
+     then its tag after a `~`. */
+  let shown_at = (~ctx=?, ids, ty) => {
+    let shown = Typ.show_vars_in(~ctx?, [ty], ty);
+    List.map(ids, ~f=id =>
+      Id.Map.find_opt(id, shown)
+      |> Option.map(~f=({written, tag, _}: Typ.shown_var) =>
+           written ++ Option.value_map(tag, ~default="", ~f=tag => "~" ++ tag)
+         )
+    );
+  };
+  /* Where [ty], shown alone, links the type variables at [ids]. */
+  let sites_at = (~ctx=?, ids, ty) => {
+    let shown = Typ.show_vars_in(~ctx?, [ty], ty);
+    List.map(ids, ~f=id =>
+      Option.bind(Id.Map.find_opt(id, shown), ~f=(var: Typ.shown_var) =>
+        var.site
+      )
+    );
+  };
   (
     "Typ.unshadow",
     [
@@ -409,40 +434,42 @@ let unshadow_tests = {
           ),
         )
       ),
-      test_case("a renamed name is shown as written", `Quick, () =>
-        check(
-          typ,
-          "poly T -> T",
-          poly(t, t => t),
-          Typ.surface_names(poly(renamed("T", 1), t => t)),
-        )
+      test_case(
+        "a renamed name is shown as written",
+        `Quick,
+        () => {
+          let (binder, use) = (Id.mk(), Id.mk());
+          check(
+            list(option(string)),
+            "binder, use",
+            [Some("T"), Some("T")],
+            shown_at(
+              [binder, use],
+              poly_at(
+                binder,
+                renamed("T", 1),
+                var_at(use, renamed("T", 1)),
+              ),
+            ),
+          );
+        },
       ),
       test_case(
         "a binder sharing a written name with another is tagged with its id",
         `Quick,
         () => {
-          let inner = Id.mk();
+          let (outer, inner) = (Id.mk(), Id.mk());
           let ty =
-            poly(t, t' =>
-              arrow(
-                t',
-                Poly(
-                  IdTagged.mk_internal(
-                    [inner],
-                    Var(renamed("T", 1)): TPat.term,
-                  ),
-                  t',
-                )
-                |> Typ.temp,
-              )
+            poly_at(
+              outer,
+              t,
+              arrow(var(t), poly_at(inner, renamed("T", 1), var(t))),
             );
-          let shown = Typ.surface_name_in([ty]);
-          check(string, "T", "T", shown(t));
           check(
-            string,
-            "T/1",
-            "T~" ++ Id.str3(inner),
-            shown(renamed("T", 1)),
+            list(option(string)),
+            "T, T/1",
+            [Some("T"), Some("T~" ++ Id.str3(inner))],
+            shown_at([outer, inner], ty),
           );
         },
       ),
@@ -454,10 +481,16 @@ let unshadow_tests = {
           let ctx =
             Ctx.extend_tvar(Ctx.empty, abstract(~id=outer, t))
             |> Ctx.extend_tvar(_, abstract(renamed("T", 1)));
-          let shown =
-            Typ.surface_name_in(~ctx, [var(renamed("T", 1)), var(t)]);
-          check(string, "T/1", "T", shown(renamed("T", 1)));
-          check(string, "T", "T~" ++ Id.str3(outer), shown(t));
+          let (use_renamed, use_t) = (Id.mk(), Id.mk());
+          let ty =
+            Prod([var_at(use_renamed, renamed("T", 1)), var_at(use_t, t)])
+            |> Typ.temp;
+          check(
+            list(option(string)),
+            "T/1, T",
+            [Some("T"), Some("T~" ++ Id.str3(outer))],
+            shown_at(~ctx, [use_renamed, use_t], ty),
+          );
         },
       ),
       test_case(
@@ -468,11 +501,12 @@ let unshadow_tests = {
           let ctx =
             Ctx.extend_tvar(Ctx.empty, abstract(~id=outer, t))
             |> Ctx.extend_tvar(_, abstract(renamed("T", 1)));
+          let use = Id.mk();
           check(
-            string,
+            list(option(string)),
             "T",
-            "T~" ++ Id.str3(outer),
-            Typ.surface_name_in(~ctx, [var(t)], t),
+            [Some("T~" ++ Id.str3(outer))],
+            shown_at(~ctx, [use], var_at(use, t)),
           );
         },
       ),
@@ -480,53 +514,81 @@ let unshadow_tests = {
         "a type variable is linked to its binder in the type, else in ctx",
         `Quick,
         () => {
-          let outer = Id.mk();
-          let inner = Id.mk();
+          let (outer, inner) = (Id.mk(), Id.mk());
           let ctx =
             Ctx.extend_tvar(Ctx.empty, abstract(~id=outer, t))
             |> Ctx.extend_tvar(_, abstract(~id=Id.invalid, written("B")));
+          let (use_t, use_b, use_u) = (Id.mk(), Id.mk(), Id.mk());
           let ty =
             Prod([
-              var(t),
-              var(written("B")),
-              Poly(
-                IdTagged.mk_internal(
-                  [inner],
-                  Var(written("U")): TPat.term,
-                ),
-                var(written("U")),
-              )
-              |> Typ.temp,
+              var_at(use_t, t),
+              var_at(use_b, written("B")),
+              poly_at(inner, written("U"), var_at(use_u, written("U"))),
             ])
             |> Typ.temp;
           check(
-            list(pair(string, string)),
-            "name, binder",
-            [("T", Id.to_string(outer)), ("U", Id.to_string(inner))],
-            Typ.binding_sites_in(~ctx, [ty], ty)
-            |> List.map(~f=((name, id)) => (name, Id.to_string(id))),
+            list(option(testable_id)),
+            "T, B, U, U's binder",
+            [Some(outer), None, Some(inner), Some(inner)],
+            sites_at(~ctx, [use_t, use_b, use_u, inner], ty),
           );
         },
       ),
       test_case(
-        "two bindings of one name are linked apart, by the names they show as",
+        "two bindings of one name are linked apart",
         `Quick,
         () => {
-          let outer = Id.mk();
-          let inner = Id.mk();
+          let (outer, inner) = (Id.mk(), Id.mk());
           let ctx =
             Ctx.extend_tvar(Ctx.empty, abstract(~id=outer, t))
             |> Ctx.extend_tvar(_, abstract(~id=inner, renamed("T", 1)));
-          let ty = Prod([var(t), var(renamed("T", 1))]) |> Typ.temp;
+          let (use_t, use_renamed) = (Id.mk(), Id.mk());
+          let ty =
+            Prod([var_at(use_t, t), var_at(use_renamed, renamed("T", 1))])
+            |> Typ.temp;
           check(
-            list(pair(string, string)),
-            "name, binder",
-            [
-              ("T~" ++ Id.str3(outer), Id.to_string(outer)),
-              ("T", Id.to_string(inner)),
-            ],
-            Typ.binding_sites_in(~ctx, [ty], ty)
-            |> List.map(~f=((name, id)) => (name, Id.to_string(id))),
+            list(option(testable_id)),
+            "T, T/1",
+            [Some(outer), Some(inner)],
+            sites_at(~ctx, [use_t, use_renamed], ty),
+          );
+          check(
+            list(option(string)),
+            "T, T/1",
+            [Some("T~" ++ Id.str3(outer)), Some("T")],
+            shown_at(~ctx, [use_t, use_renamed], ty),
+          );
+        },
+      ),
+      test_case(
+        "sibling binders of one name each link and tag as their own",
+        `Quick,
+        () => {
+          let outer = Id.mk();
+          let ctx = Ctx.extend_tvar(Ctx.empty, abstract(~id=outer, t));
+          /* Each binder's scope also holds the outer T, so each is tagged */
+          let sibling = (binder, use) =>
+            poly_at(
+              binder,
+              renamed("T", 1),
+              arrow(var_at(use, renamed("T", 1)), var(t)),
+            );
+          let (first, second) = (Id.mk(), Id.mk());
+          let (use_first, use_second) = (Id.mk(), Id.mk());
+          let ty =
+            Prod([sibling(first, use_first), sibling(second, use_second)])
+            |> Typ.temp;
+          check(
+            list(option(testable_id)),
+            "each use, its own binder",
+            [Some(first), Some(second)],
+            sites_at(~ctx, [use_first, use_second], ty),
+          );
+          check(
+            list(option(string)),
+            "each use, its own binder's tag",
+            [Some("T~" ++ Id.str3(first)), Some("T~" ++ Id.str3(second))],
+            shown_at(~ctx, [use_first, use_second], ty),
           );
         },
       ),
@@ -545,15 +607,18 @@ let unshadow_tests = {
                 custom_statics: None,
               }),
             );
+          let root = Id.mk();
           let ty =
-            ProdProjection(var(written("m")), Label("T") |> Typ.temp)
+            ProdProjection(
+              var_at(root, written("m")),
+              Label("T") |> Typ.temp,
+            )
             |> Typ.temp;
           check(
-            list(pair(string, string)),
-            "name, binder",
-            [("m", Id.to_string(m))],
-            Typ.binding_sites_in(~ctx, [ty], ty)
-            |> List.map(~f=((name, id)) => (name, Id.to_string(id))),
+            list(option(testable_id)),
+            "m",
+            [Some(m)],
+            sites_at(~ctx, [root], ty),
           );
         },
       ),
@@ -561,7 +626,6 @@ let unshadow_tests = {
   );
 };
 
-let testable_id = testable(Fmt.using(Id.show, Fmt.string), Id.equal);
 let diff_tests = (
   "Typ.diff",
   [
