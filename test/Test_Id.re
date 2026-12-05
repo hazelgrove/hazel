@@ -106,7 +106,7 @@ let tests = (
       () => {
         let l = lo_limit - 300;
         /* hi bits in byte 6's low nibble and byte 7 */
-        List.iter([0, 0x123456, 0x0fffff, 0xfffffff - 1], ~f=h =>
+        List.iter([0, 0x123456, 0x0fffff, 0xffffffe], ~f=h =>
           check_run(~l, ~h, ~n=600, Id.minter(~lo=l, ~hi=h, ()))
         );
       },
@@ -115,12 +115,35 @@ let tests = (
       "minters started at the same counter mint distinct ids",
       `Quick,
       () => {
+        /* Each minter has its own 62 random tail bits, so a collision has
+           probability about 2^-62 per pair: not a flaky test. */
         let a = Id.minter();
         let b = Id.minter();
         let ids = List.init(512, ~f=_ => a()) @ List.init(512, ~f=_ => b());
         let distinct =
           List.dedup_and_sort(ids, ~compare=Id.compare) |> List.length;
         check(int, "distinct", 1024, distinct);
+      },
+    ),
+    test_case(
+      "minter rejects a counter out of range",
+      `Quick,
+      () => {
+        let rejects = (name, f) =>
+          check_raises(name, Invalid_argument("Id.minter: " ++ name), () =>
+            ignore(f())
+          );
+        rejects("~lo must be in [0, 2^30)", () => Id.minter(~lo=-1, ()));
+        rejects("~lo must be in [0, 2^30)", () =>
+          Id.minter(~lo=lo_limit, ())
+        );
+        rejects("~hi must be in [0, 2^28)", () => Id.minter(~hi=-1, ()));
+        rejects("~hi must be in [0, 2^28)", () =>
+          Id.minter(~hi=1 lsl 28, ())
+        );
+        /* the extremes are fine */
+        let m = Id.minter(~lo=0, ~hi=0xfffffff, ());
+        check_run(~l=0, ~h=0xfffffff, ~n=3, m);
       },
     ),
   ],

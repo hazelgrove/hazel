@@ -73,20 +73,29 @@ type t = Uuidm.t;
  * Mind the parentheses in the byte expressions: lsr binds tighter than
  * land and lor (`h lsr 16 land 0x0f` is `(h lsr 16) land 0x0f`, and
  * refmt drops those parentheses), but land and lor share a precedence and
- * associate to the left, so without its parentheses
- * `0x40 lor (h lsr 16 land 0x0f)` would mask the version away, and
- * likewise the variant in byte 8.
+ * associate to the left, so `0x40 lor h lsr 16 land 0x0f` would mask the
+ * version away. with_bits keeps the version byte and the variant byte
+ * from being written that way.
  *
- * minter makes an independent id source whose counter starts after
- * (lo, hi); mk is the one everything uses, and tests use others to reach
- * the counter's wrap. */
+ * minter makes an independent id source; mk is the one everything uses,
+ * and tests use others to reach the counter's wrap. The counter is
+ * (hi, lo), lo below 2^30 and hi below 2^28 (else invalid_arg), and ~lo
+ * and ~hi give its value before the first id: the first id is lo+1. */
+let with_bits = (~mask: int, ~bits: int, x: int): int =>
+  bits lor (x land mask);
 let minter = (~lo as lo0=0, ~hi as hi0=0, ()): (unit => t) => {
+  if (lo0 < 0 || lo0 >= 1073741824) {
+    invalid_arg("Id.minter: ~lo must be in [0, 2^30)");
+  };
+  if (hi0 < 0 || hi0 >= 268435456) {
+    invalid_arg("Id.minter: ~hi must be in [0, 2^28)");
+  };
   let byte = Array.init(256, ~f=i => String.make(1, Char.of_int_exn(i)));
   let seed = Random.State.make_self_init();
   let rnd = () => Random.State.int(seed, 256);
   /* byte 8: the variant bits 10, then 6 random bits; bytes 9-15 random */
   let tail = {
-    let b8 = byte[0x80 lor (rnd() land 0x3f)];
+    let b8 = byte[with_bits(~mask=0x3f, ~bits=0x80, rnd())];
     let rest = String.concat(List.init(7, ~f=_ => byte[rnd()]));
     b8 ++ rest;
   };
@@ -116,7 +125,7 @@ let minter = (~lo as lo0=0, ~hi as hi0=0, ()): (unit => t) => {
         ++ byte[h land 0xff]
         ++ byte[h lsr 8 land 0xff]
         /* byte 6: the version, 4, then 4 bits of the counter */
-        ++ byte[0x40 lor (h lsr 16 land 0x0f)]
+        ++ byte[with_bits(~mask=0x0f, ~bits=0x40, h lsr 16)]
         ++ byte[h lsr 20 land 0xff]
         ++ tail;
     };
