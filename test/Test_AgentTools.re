@@ -213,6 +213,71 @@ let expect_any_failure = (code: string, a: Action.Structural.t, name: string) =>
 let edit_action_tests = (
   "AgentTools.EditActions",
   [
+    test_case("preserve spaces inside matched string literals", `Quick, () =>
+      check_rendered(
+        "literal",
+        {|test "a b" == "a b" end|},
+        apply_and_render(
+          {|test "a b" == "a b" end; test "a  b" == "a  b" end|},
+          DeleteTest({|"a  b"|}),
+        ),
+      )
+    ),
+    test_case("add test inside binding scope", `Quick, () =>
+      check_rendered(
+        "add",
+        "let a = 1 in a; test a == 1 end",
+        apply_and_render("let a = 1 in a", AddTest("a == 1")),
+      )
+    ),
+    test_case("update a matching test", `Quick, () =>
+      check_rendered(
+        "update",
+        "let a = 1 in a; test a == 2 end",
+        apply_and_render(
+          "let a = 1 in a;test a == 1 end",
+          UpdateTest("a == 1", "a == 2"),
+        ),
+      )
+    ),
+    test_case("remove a matching test", `Quick, () =>
+      check_rendered(
+        "delete",
+        "let a = 1 in a",
+        apply_and_render(
+          "let a = 1 in a;test a == 1 end",
+          DeleteTest("a == 1"),
+        ),
+      )
+    ),
+    test_case("remove a standalone test", `Quick, () =>
+      check_rendered(
+        "standalone",
+        "()",
+        apply_and_render("test true end", DeleteTest("true")),
+      )
+    ),
+    test_case("do not introduce static errors", `Quick, () =>
+      expect_any_failure(
+        "let a = 1 in a",
+        AddTest("absent_name == 1"),
+        "scope",
+      )
+    ),
+    test_case("reject malformed replacement", `Quick, () =>
+      expect_any_failure(
+        "test true end",
+        UpdateTest("true", "test"),
+        "malformed",
+      )
+    ),
+    test_case("reject ambiguous test", `Quick, () =>
+      expect_any_failure(
+        "test true end;test true end",
+        DeleteTest("true"),
+        "ambiguous",
+      )
+    ),
     test_case("insert_before (no path) seeds empty program", `Quick, () => {
       switch (run_insert_at_program_boundary("?", Before, "let a = 3 in")) {
       | Ok(z) =>
@@ -3374,8 +3439,8 @@ let tool_json_tests = (
       `Quick,
       () => {
         let tools = CompositionUtils.Public.tools;
-        /* 36 while DocPacks is empty (read_docs is not offered) */
-        check(int, "tool count", 36, List.length(tools));
+        /* Includes the three test-editing tools. The docs registry is empty. */
+        check(int, "tool count", 39, List.length(tools));
       },
     ),
     test_case(
@@ -3597,6 +3662,9 @@ let tool_json_tests = (
             "delete_body",
             "insert_after",
             "insert_before",
+            "add_test",
+            "update_test",
+            "delete_test",
           ],
           ToolUtils.edit_tool_names,
         );
