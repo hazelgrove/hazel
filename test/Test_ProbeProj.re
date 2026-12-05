@@ -206,7 +206,77 @@ let arg_var_tests = [
   ),
 ];
 
+/* Pin and Step-into are offered on a call whose function position is a
+   variable, also under Parens or a projector; never on a lambda. */
+let sample_without_frame: Language.Sample.t = {
+  id: 0,
+  syntax_id: Language.Id.invalid,
+  value: Language.IdTagged.FreshGrammar.Exp.empty_hole(),
+  env: Language.Sample.Env.empty,
+  call_stack: [],
+  args: None,
+  frame: None,
+  time: 0.0,
+  seq: 0,
+  origin: Probe,
+  step_start: 0,
+  step_end: 0,
+};
+
+let var_ap = info => Option.is_some(Language.Sample.Focus.cur_var_ap(info));
+let step_into = info => ProbeProj.can_step_into(info, sample_without_frame);
+
+let step_into_tests = [
+  test_case(
+    "bare variable",
+    `Quick,
+    () => {
+      let info = info_of_text("let f = fun x -> x in f(1)");
+      check(bool, "pin", true, var_ap(info));
+      check(bool, "step into", true, step_into(info));
+    },
+  ),
+  test_case(
+    "parenthesized variable",
+    `Quick,
+    () => {
+      let info = info_of_text("let f = fun x -> x in (f)(1)");
+      check(bool, "pin", true, var_ap(info));
+      check(bool, "step into", true, step_into(info));
+    },
+  ),
+  test_case(
+    "projected variable",
+    `Quick,
+    () => {
+      let info =
+        first_call_info(fold_var("f", parse("let f = fun x -> x in f(1)")));
+      check(bool, "pin", true, var_ap(info));
+      check(bool, "step into", true, step_into(info));
+    },
+  ),
+  test_case(
+    "parenthesized builtin",
+    `Quick,
+    () => {
+      let info = info_of_text("(string_length)(\"a\")");
+      check(bool, "pin", true, var_ap(info));
+      check(bool, "no step into a builtin", false, step_into(info));
+    },
+  ),
+  test_case(
+    "lambda",
+    `Quick,
+    () => {
+      let info = info_of_text("(fun x -> x)(1)");
+      check(bool, "no pin", false, var_ap(info));
+      check(bool, "no step into", false, step_into(info));
+    },
+  ),
+];
+
 let tests = [
   ("ProbeProj: call name", fn_name_tests),
   ("ProbeProj: argument names", arg_var_tests),
+  ("ProbeProj: pin and step into", step_into_tests),
 ];
