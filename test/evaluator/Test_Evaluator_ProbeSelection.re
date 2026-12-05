@@ -143,8 +143,7 @@ in f(5)|};
         );
       | _ =>
         fail(
-          "Expected 1 sample, got "
-          ++ Stdlib.string_of_int(List.length(samples)),
+          "Expected 1 sample, got " ++ Int.to_string(List.length(samples)),
         )
       };
     },
@@ -221,8 +220,7 @@ in f(5)|};
         );
       | _ =>
         fail(
-          "Expected 1 sample, got "
-          ++ Stdlib.string_of_int(List.length(samples)),
+          "Expected 1 sample, got " ++ Int.to_string(List.length(samples)),
         )
       };
     },
@@ -380,8 +378,7 @@ in f(5)|};
         );
       | _ =>
         fail(
-          "Expected 1 sample, got "
-          ++ Stdlib.string_of_int(List.length(samples)),
+          "Expected 1 sample, got " ++ Int.to_string(List.length(samples)),
         )
       };
     },

@@ -65,7 +65,7 @@ in ^^probe(f(1)); ^^probe(f(2))|},
       | _ =>
         fail(
           "Expected exactly 2 samples, got "
-          ++ Stdlib.string_of_int(List.length(samples)),
+          ++ Int.to_string(List.length(samples)),
         )
       };
     },
@@ -86,7 +86,7 @@ in ^^probe(f(1)); ^^probe(f(2))|},
       | _ =>
         fail(
           "Expected exactly 1 sample, got "
-          ++ Stdlib.string_of_int(List.length(samples)),
+          ++ Int.to_string(List.length(samples)),
         )
       };
     },
@@ -119,7 +119,7 @@ in ^^probe(celsius(72.)); ^^probe(celsius(100.))|},
       | _ =>
         fail(
           "Expected exactly 2 samples, got "
-          ++ Stdlib.string_of_int(List.length(samples)),
+          ++ Int.to_string(List.length(samples)),
         )
       };
     },
@@ -146,7 +146,7 @@ in f(5)|});
       | _ =>
         fail(
           "Expected exactly 1 sample, got "
-          ++ Stdlib.string_of_int(List.length(samples)),
+          ++ Int.to_string(List.length(samples)),
         )
       };
     },
@@ -176,7 +176,7 @@ in f(1); f(2)|});
       | _ =>
         fail(
           "Expected exactly 2 samples, got "
-          ++ Stdlib.string_of_int(List.length(samples)),
+          ++ Int.to_string(List.length(samples)),
         )
       };
     },
@@ -220,7 +220,7 @@ in ^^probe(f(5))|});
       | _ =>
         fail(
           "Expected exactly 2 samples, got "
-          ++ Stdlib.string_of_int(List.length(samples)),
+          ++ Int.to_string(List.length(samples)),
         )
       };
     },
@@ -249,7 +249,7 @@ in m.f(5)|},
       | _ =>
         fail(
           "Expected exactly 1 sample, got "
-          ++ Stdlib.string_of_int(List.length(samples)),
+          ++ Int.to_string(List.length(samples)),
         )
       };
     },
@@ -274,7 +274,7 @@ in m.f(3)|},
       | _ =>
         fail(
           "Expected exactly 1 sample, got "
-          ++ Stdlib.string_of_int(List.length(samples)),
+          ++ Int.to_string(List.length(samples)),
         )
       };
     },
@@ -305,7 +305,7 @@ in m.f(1); m.f(2)|},
       | _ =>
         fail(
           "Expected exactly 2 samples, got "
-          ++ Stdlib.string_of_int(List.length(samples)),
+          ++ Int.to_string(List.length(samples)),
         )
       };
     },
