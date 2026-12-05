@@ -391,7 +391,7 @@ let rec typ_ctr_name = (t: Typ.t): option(string) =>
 
 /* A variant's annotation is the visible head's (the projector's, when
  * folded), so statics lands on the piece the user sees. */
-let parse_sum_term = (t: Typ.t): ConstructorMap.variant(Typ.t) =>
+let rec parse_sum_term = (t: Typ.t): ConstructorMap.variant(Typ.t) =>
   switch (typ_ctr_name(t), t) {
   | (Some(ctr), {annotation: {ids, secondary, _}, _}) =>
     Variant(
@@ -426,6 +426,28 @@ let parse_sum_term = (t: Typ.t): ConstructorMap.variant(Typ.t) =>
         Some(u),
       )
     | (None, _) => BadEntry(t)
+    }
+  /* A folded constructor application (`^^fold(A(Int))`): the entry the
+     projector wraps, under the projector's ids first (the visible piece)
+     and its secondary. A folded bare name is the first arm. */
+  | (
+      None,
+      {
+        term: Projector(_, inner),
+        annotation: {ids: ids_proj, secondary, _},
+      },
+    ) =>
+    switch (parse_sum_term(inner)) {
+    | Variant(ctr, {ids: ids_inner, _}, u) =>
+      Variant(
+        ctr,
+        {
+          ids: ids_proj @ ids_inner,
+          secondary: to_variant_secondary(secondary),
+        },
+        u,
+      )
+    | BadEntry(_) => BadEntry(t)
     }
   | (None, _) => BadEntry(t)
   };
@@ -587,6 +609,37 @@ let rec pat_label_name = (p: Pat.t): option(string) =>
   | Wild
   | ExplicitNonlabel
   | Atom(_)
+  | ListLit(_)
+  | Cons(_)
+  | Tuple(_)
+  | TupLabel(_)
+  | Parens(_)
+  | Ap(_)
+  | Asc(_) => None
+  };
+/* The negation of the literal a pattern minus folds into (`-1`), with
+ * the ids of the pieces it spans, looking through a projector as the
+ * label helpers do: folding the `1` must not strand the minus. Like a
+ * folded label, the fold itself is not kept on reprint. Only Int and
+ * Float literals negate. */
+let rec pat_neg_literal = (p: Pat.t): option((Atom.t, list(Id.t))) =>
+  switch (p.term) {
+  | Atom(Int(n)) => Some((Int(Bigint.neg(n)), p.annotation.ids))
+  /* exact: IEEE negation only flips the sign bit, and correctly-rounded
+     decimal conversion commutes with sign */
+  | Atom(Float(f)) => Some((Float(-. f), p.annotation.ids))
+  | Projector(_, inner) =>
+    pat_neg_literal(inner)
+    |> Option.map(~f=((a, ids)) => (a, p.annotation.ids @ ids))
+  | Atom(SInt(_) | Nat(_) | Bool(_) | String(_))
+  | Var(_)
+  | Label(_)
+  | Constructor(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | ExplicitNonlabel
   | ListLit(_)
   | Cons(_)
   | Tuple(_)
@@ -1479,19 +1532,15 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
     | ([(_id, (F(Compound(UnaryMinus)), []))], []) =>
       /* Negative literal patterns: the pattern grammar has no unary ops,
          and a matched value is a plain negative atom, so fold the minus
-         into the literal. The float fold is exact: IEEE negation only
-         flips the sign bit and correctly-rounded decimal conversion
-         commutes with sign, so -. parse(s) == parse("-" ++ s). The
-         literal's ids are adopted, as in ListLit absorption. Non-literal
-         operands (`-x`) stay holes carrying the minus as their lexeme. */
-      switch (r) {
-      | {term: Atom(Int(n)), annotation: {ids, _}} =>
+         into the literal (see pat_neg_literal, which also looks through
+         a folded literal). The literal's ids are adopted, as in ListLit
+         absorption. Non-literal operands (`-x`) stay holes carrying the
+         minus as their lexeme. */
+      switch (pat_neg_literal(r)) {
+      | Some((a, ids)) =>
         adopted_ids := ids @ adopted_ids^;
-        (Atom(Int(Bigint.neg(n))), ids);
-      | {term: Atom(Float(f)), annotation: {ids, _}} =>
-        adopted_ids := ids @ adopted_ids^;
-        (Atom(Float(-. f)), ids);
-      | _ => ret(op_hole(hole, tm))
+        (Atom(a), ids);
+      | None => ret(op_hole(hole, tm))
       }
     | _ => ret(op_hole(hole, tm))
     }

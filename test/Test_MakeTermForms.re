@@ -71,8 +71,14 @@ type position =
 let kid_atom =
     (fam: Form.family, out: Sort.t, pos: position, sort: Sort.t): Segment.t =>
   switch (fam, out, pos) {
-  /* sum entries are constructors, not types */
-  | (Plus | SumSingle, Typ, _) => [tok(Typ, "A")]
+  /* sum entries are constructors, not types: a nullary one on the
+     left, a constructor application on the right, so both entry
+     shapes are parsed plain and folded */
+  | (Plus, Typ, L) => [tok(Typ, "A")]
+  | (Plus | SumSingle, Typ, _) => [
+      tok(Typ, "A"),
+      Piece.mk_tile((Compound(Ap), Typ), [[tok(Typ, "Int")]]),
+    ]
   /* Drv projections are only .fst/.snd */
   | (Dot, Drv(Exp), R) => [tok(Drv(Exp), "fst")]
   /* the pattern grammar only folds a minus into a literal */
@@ -91,15 +97,16 @@ let kid_atom =
 
 /* Wrap a kid in a fold projector, as for_projection lets a user do.
    A projector's syntax is a single piece: a single-piece kid is the
-   syntax itself, a Sig kid (no single-token inhabitant) goes in
-   parentheses, which MakeTerm strips (Piece.unparenthesize). Other
-   multi-piece kids (Rul, which for_projection rejects, and the Drv
-   case rules) stay bare. */
+   syntax itself, a Sig kid (no single-token inhabitant) or a Typ
+   constructor application (`^^fold(A(Int))`) goes in parentheses,
+   which MakeTerm strips (Piece.unparenthesize). Other multi-piece kids
+   (Rul, which for_projection rejects, and the Drv case rules) stay
+   bare. */
 let wrap_projector = (sort: Sort.t, seg: Segment.t): Segment.t =>
   switch (seg, sort) {
   | ([p], _) => [Piece.Projector(ProjectorCore.mk(Fold, p, ""))]
-  | (_, Sig) =>
-    let parens = Piece.mk_tile((Compound(Parens), Sig), [seg]);
+  | (_, Sig | Typ) =>
+    let parens = Piece.mk_tile((Compound(Parens), sort), [seg]);
     [Piece.Projector(ProjectorCore.mk(Fold, parens, ""))];
   | _ => seg
   };
@@ -269,6 +276,14 @@ let check_row = (~wrap: bool, fam: Form.family, mold: Mold.t): option(string) =>
     if (is_hole(root)) {
       Some("root parses as a hole");
     } else {
+      /* Sum entries are variants, not Typ terms: is_hole(root) already
+         rejects a BadEntry, and a constructor application's Ap tile id
+         maps to the MultiHole that parse_sum_term reads back. */
+      let kids =
+        switch (root) {
+        | Typ({term: Sum(_), _}) => []
+        | _ => kids
+        };
       let bad_kid =
         kids
         |> List.concat_map(~f=kid_ids)
@@ -302,17 +317,6 @@ let known_failures: list((Form.family, Sort.t, bool, string)) = {
     /* Parens at TPat is a hack row (#1913) with no TPat term to
        parse into. */
     both(Form.Parens, TPat, "hack row (#1913); TPat has no Parens term"),
-    /* Tracked gap: a pattern minus folds into the bare literal token
-       it precedes, so folding the `1` of a `-1` pattern leaves the
-       minus stranded (a hole). */
-    [
-      (
-        Form.UnaryMinus,
-        Pat,
-        true,
-        "folded literal under a pattern minus (tracked gap)",
-      ),
-    ],
     /* Display-only rows: there is no DrvGrammar constructor for
        substitution or glb. ExpToSegment builds these tiles to print
        RuleFormula rule specs; they are not user syntax, so a typed
@@ -497,6 +501,34 @@ let folded_label_tests = [
     "folded typ label typechecks",
     "let t : (^^fold(x) = Int, y = Int) = (x = 1, y = 2) in t.x",
   ),
+  test_case("folded whole ctor application is a variant", `Quick, () =>
+    check(
+      list(string),
+      "entries",
+      ["A(_)", "B"],
+      sum_entries(parse_term("type T = ^^fold(A(Int)) + B in ?")),
+    )
+  ),
+  no_static_errors(
+    "folded whole ctor application typechecks",
+    "type T = ^^fold(A(Int)) + B in let a : T = A(1) in a",
+  ),
+];
+
+/* Folding the literal of a negative-literal pattern keeps it a literal
+   (the minus used to be stranded, a hole). */
+let folded_neg_literal_tests = [
+  test_case("folded literal under a pattern minus is a literal", `Quick, () =>
+    switch (parse_term("case 0 | -^^fold(1) => 1 | _ => 0 end").term) {
+    | Match(_, [({term: Atom(Int(n)), _}, _), _]) =>
+      check(string, "literal", "-1", Bigint.to_string(n))
+    | _ => Alcotest.fail("expected the first rule's pattern to be -1")
+    }
+  ),
+  no_static_errors(
+    "folded negative literal pattern typechecks",
+    "case 0 | -^^fold(1) => 1 | -^^fold(2) => 2 | _ => 0 end",
+  ),
 ];
 
 /* Derivation `f()` / `L()`: ApEmpty had a Drv(Exp) row but no arm */
@@ -520,6 +552,7 @@ let tests = (
   "MakeTerm.FormCoverage",
   [form_coverage_test]
   @ folded_ctor_tests
+  @ folded_neg_literal_tests
   @ folded_label_tests
   @ drv_ap_empty_tests,
 );
