@@ -2965,7 +2965,8 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
           )
       };
     wrap(typ, seg);
-  | Var(v) => wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, v))
+  | Var(v) =>
+    wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, TyVar.written(v)))
   | Atom(a) =>
     wrap(
       typ,
@@ -3267,7 +3268,11 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
           )
       };
     wrap(tpat, seg);
-  | Var(v) => wrap(tpat, text_to_pretty(tpat |> TPat.rep_id, Sort.TPat, v))
+  | Var(v) =>
+    wrap(
+      tpat,
+      text_to_pretty(tpat |> TPat.rep_id, Sort.TPat, TyVar.written(v)),
+    )
   };
 }
 and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
@@ -3627,26 +3632,37 @@ let strip_if_incomplete = (any: Any.t, seg: Segment.t): Segment.t => {
 /* Types built from source repeat ids -- statics puts one alias body in every position that mentions the
    alias, and Typ.replace_temp only rewrites the Id.invalid sentinel -- and a
    repeat prints as two tiles that uniquify_repeated_tiles below then tells apart
-   by minting an id no type holds, leaving that tile unnameable. */
-let uniquify_typ_ids = (ty: Typ.t): Typ.t => {
+   by minting an id no type holds, leaving that tile unnameable. Returns,
+   with the type, the id each id it minted replaces. */
+let uniquify_typ_ids = (ty: Typ.t): (Typ.t, Id.Map.t(Id.t)) => {
   let seen = ref(Id.Set.empty);
+  let replaced = ref(Id.Map.empty);
   let distinct = id => {
-    let id = Id.Set.mem(id, seen^) ? Id.mk() : id;
-    seen := Id.Set.add(id, seen^);
-    id;
+    let distinct =
+      if (Id.Set.mem(id, seen^)) {
+        let fresh = Id.mk();
+        replaced := Id.Map.add(fresh, id, replaced^);
+        fresh;
+      } else {
+        id;
+      };
+    seen := Id.Set.add(distinct, seen^);
+    distinct;
   };
-  Typ.map_term(
-    ~f_typ=
-      (cont, ty) =>
-        cont({
-          ...ty,
-          annotation: {
-            ...ty.annotation,
-            ids: List.map(~f=distinct, ty.annotation.ids),
-          },
-        }),
-    ty,
-  );
+  let f:
+    'a.
+    (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
+   =
+    (cont, node) =>
+      cont({
+        ...node,
+        annotation: {
+          ...node.annotation,
+          ids: List.map(~f=distinct, node.annotation.ids),
+        },
+      });
+  let ty = Typ.map_term(~f_typ=f, ~f_tpat=f, ty);
+  (ty, replaced^);
 };
 
 /* Display segments must never contain two tile pieces claiming the same
@@ -3698,6 +3714,7 @@ let exp_to_segment =
     (~already_paren=false, ~settings: Settings.t, exp: Exp.t): Segment.t => {
   let exp =
     exp
+    |> Exp.written_apart
     |> parenthesize(
          ~parenthesization=settings.parenthesization,
          ~already_paren,
@@ -3715,6 +3732,7 @@ let any_to_segment =
     (~already_paren=false, ~settings: Settings.t, any: Any.t): Segment.t => {
   let any =
     any
+    |> Any.written_apart
     |> parenthesize_any(
          ~parenthesization=settings.parenthesization,
          ~already_paren,

@@ -18,25 +18,58 @@ module Print = {
     Printer.of_segment(~holes, ~caret=None, segment);
   };
 
-  let term = (term: Any.t): string => {
-    let settings =
-      ExpToSegment.Settings.of_core(~inline=false, CoreSettings.off);
-    term |> ExpToSegment.any_to_pretty(~settings) |> seg(~holes="");
+  let settings =
+    ExpToSegment.Settings.of_core(~inline=false, CoreSettings.off);
+
+  let term = (term: Any.t): string =>
+    term
+    |> Any.written_apart
+    |> ExpToSegment.any_to_pretty(~settings)
+    |> seg(~holes="");
+
+  /* [ty], shown among other types as [show] says (see Typ.show_vars_in): a
+     type variable's tag follows its name, as `T~3f2` or `T'`. */
+  let typ_among =
+      (show: Typ.t => (Typ.t, Id.Map.t(Typ.shown_var)), ty: Typ.t) => {
+    let (ty, shown) = show(ty);
+    let tagged: ZipperBase.MapPiece.updater =
+      fun
+      | Tile(t) as piece =>
+        switch (Id.Map.find_opt(t.id, shown)) {
+        | Some({written, tag: Some(tag), _}) =>
+          let (form, sort) = Form.classify_label(t.sort, [written ++ tag]);
+          [
+            Tile({
+              ...t,
+              form,
+              sort,
+            }),
+          ];
+        | Some({tag: None, _})
+        | None => [piece]
+        }
+      | (Grout(_) | Secondary(_) | Projector(_)) as piece => [piece];
+    Typ(ty)
+    |> ExpToSegment.any_to_pretty(~settings)
+    |> ZipperBase.MapPiece.of_segment(tagged)
+    |> seg(~holes="");
   };
 
-  let typ = (ty: Typ.t): string => term(Typ(ty));
+  let typ = (ty: Typ.t): string => typ_among(Typ.show_vars_in([ty]), ty);
 };
 
 let prn = sprintf;
 
 let core_mark_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   let ana = Statics.ana_skip_explicit_nonlabel(ana);
-  let expectation = (ana: Typ.t, syn: Typ.t) =>
+  let expectation = (ana: Typ.t, syn: Typ.t) => {
+    let shown = Typ.show_vars_in(~ctx, [ana, syn]);
     prn(
       "Expecting type %s but got inconsistent type %s",
-      Print.typ(ana),
-      Print.typ(syn),
+      Print.typ_among(shown, ana),
+      Print.typ_among(shown, syn),
     );
+  };
   switch (m) {
   | BadLabel(_)
   | InvalidLabel(_, _) => "Invalid label"
@@ -54,7 +87,11 @@ let core_mark_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   | NoMeet(_, tys) when ana.term == Unknown(SynSwitch) =>
     prn(
       "Expecting branches to have consistent types but got types: %s",
-      List.map(~f=Print.typ, Typ.of_source(tys)) |> String.concat(~sep=", "),
+      {
+        let tys = Typ.of_source(tys);
+        List.map(~f=Print.typ_among(Typ.show_vars_in(~ctx, tys)), tys)
+        |> String.concat(~sep=", ");
+      },
     )
   | NoMeet(wrap, _tys) =>
     let syn: Typ.t = SynTy.meet_of(wrap, Unknown(Internal) |> Typ.temp);

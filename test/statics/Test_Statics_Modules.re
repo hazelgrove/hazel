@@ -224,6 +224,17 @@ let test_matching_sig_multi =
     ),
   );
 
+/* Sec 13c: A signature as a type argument stands for what it does as an
+   annotation, so a module ascribed it is an argument of that type */
+let test_sig_type_argument =
+  fully_consistent_typecheck(
+    "Signature as a type argument matches it as an annotation",
+    {|let f = typfun A -> fun x : A -> x in
+let m : { let y : Int } = { let y = 1 } in
+f@<{ let y : Int }>(m)|},
+    Some(prod([tup_label(label("y"), int())])),
+  );
+
 /* ===== TYPE ERROR TESTS ===== */
 
 /* Type mismatch: annotation says Int, module provides String */
@@ -679,6 +690,154 @@ let test_sig_parenthesized_ascription =
     Some(int()),
   );
 
+let test_shadowed_module_keeps_earlier_paths =
+  fully_consistent_typecheck(
+    "A module shadowed later keeps its meaning in earlier type paths",
+    {|module N = { type U = Int } in
+let x : N.U = 1 in
+type A = N.U in
+module N = { type U = Bool } in
+let y : A = 2 in
+x + y|},
+    Some(int()),
+  );
+
+let test_shadowing_module_roots_later_paths =
+  fully_consistent_typecheck(
+    "A module shadowing another roots the type paths after it",
+    {|module N = { type U = Int } in
+module N = { type U = Bool } in
+let y : N.U = true in
+y && true|},
+    Some(bool()),
+  );
+
+let test_renamed_alias_leaves_member_type =
+  fully_consistent_typecheck(
+    "A renamed alias leaves a module member type of the same name",
+    {|type T = Int in
+type T = Bool in
+module M = { type T = String } in
+let s : M.T = "a" in
+string_length(s)|},
+    Some(int()),
+  );
+
+let test_renamed_alias_leaves_module_of_same_name =
+  fully_consistent_typecheck(
+    "A renamed alias leaves the paths of a module of the same name",
+    {|type N = Int in
+type N = Bool in
+module N = { type U = String } in
+let s : N.U = "a" in
+string_length(s)|},
+    Some(int()),
+  );
+
+let test_renamed_alias_leaves_let_bound_module =
+  fully_consistent_typecheck(
+    "A renamed alias leaves the paths of a let-bound module of the same name",
+    {|type m = Int in
+type m = Bool in
+let m = { type T = String } in
+let y : m.T = "a" in
+string_length(y)|},
+    Some(int()),
+  );
+
+let test_renamed_alias_leaves_let_bound_module_alias =
+  fully_consistent_typecheck(
+    "A renamed alias leaves the paths of a let-bound alias of a module",
+    {|module M = { type T = String } in
+type n = Int in
+type n = Bool in
+let n = M in
+let y : n.T = "a" in
+string_length(y)|},
+    Some(int()),
+  );
+
+let test_renamed_alias_avoids_let_bound_module_name =
+  fully_consistent_typecheck(
+    "A renamed alias does not take the name of a let-bound module in its scope",
+    {|type t = Int in
+type t = Bool in
+let t' = { type u = Int } in
+(true : t)|},
+    Some(bool()),
+  );
+
+/* Alias loops through a module name crashed statics before aliases
+   resolved lexically (found by #2431's generators, listed on #2686). */
+let test_alias_loop_through_module_name =
+  inconsistent_typecheck(
+    "An alias loop through a module name reports the unbound name",
+    {|{ type y = x; module x = y; type z = x }|} |> parse_exp,
+  );
+
+/* Only termination is pinned: the module [m] shadows the type variable
+   [m] that its own [t] names, so [m.t] is captured and the mismatch with
+   [1] is missed. That is the known gap "a module shadowing an abstract
+   type variable" (#2732); with the module named [n] it is reported. */
+let test_module_shadowing_tvar_terminates =
+  Alcotest.test_case(
+    "A module shadowing the type variable its member names terminates",
+    `Quick,
+    () =>
+    ignore(
+      statics(
+        parse_exp(
+          {|typfun m -> let m = { type t = m; let v = 1 } in (1 : m.t)|},
+        ),
+      ),
+    )
+  );
+
+/* A module's exported type items are built from the items as written, not
+   resolved where they are written (known gap, #2732; modules-ii part 1
+   fixes it). The [S] in [T] names the second, renamed [S], but the export
+   reads it as the first, so [N.T] is Int while [N.x] is Bool: a false
+   error. */
+let test_module_type_item_names_renamed_alias =
+  skip_known_bug(
+    ~fixed_errors=0,
+    "A module's type item names the renamed alias in scope where it is written",
+    {|type S = Int in
+type S = Bool in
+module N = { type T = S; let x : T = true } in
+let y : N.T = N.x in
+y|},
+  );
+
+/* The same gap: [N] is unbound where [U] is written, so [M.U] is unknown,
+   but the export keeps the name and the later [type N] captures it. The
+   one error should be the unbound name. */
+let test_module_type_item_unbound_name_not_captured =
+  skip_known_bug(
+    ~fixed_errors=1,
+    "An unbound name in a module's type item is not captured by a later alias",
+    {|module M = { type U = N } in
+type N = Int in
+let x : M.U = true in
+x|},
+  );
+
+/* A signature's items are resolved in the outer ctx, not where its type
+   members are bound (known gap, #2732; modules-ii part 1 fixes it). The
+   [T] in [x]'s type names the member [type T = Bool], but desugaring drops
+   the member and the written [T] finds the first outer [T], so [m.x] is
+   Int: a false error. */
+let test_sig_item_names_its_own_type_member =
+  skip_known_bug(
+    ~fixed_errors=0,
+    "A signature's item names its own type member, not an outer alias",
+    {|type T = Int in
+type T = String in
+let f = fun (m : {type T = Bool; let x : T}) -> m.x in
+let y : Bool = f(?) in
+y|},
+  );
+
 let tests = (
   "Statics.Modules",
   [
@@ -709,6 +868,7 @@ let tests = (
     test_empty_sig_annotation,
     test_matching_sig_annotation,
     test_matching_sig_multi,
+    test_sig_type_argument,
     /* Type error tests (Sections B errors) */
     test_error_type_mismatch,
     test_error_type_mismatch_multi,
@@ -765,6 +925,13 @@ let tests = (
     test_type_alias_shadowing_in_nested_module,
     test_type_alias_shadowing_sequential,
     test_type_alias_shadowing_nested_module,
+    test_shadowed_module_keeps_earlier_paths,
+    test_shadowing_module_roots_later_paths,
+    test_renamed_alias_leaves_member_type,
+    test_renamed_alias_leaves_module_of_same_name,
+    test_renamed_alias_leaves_let_bound_module,
+    test_renamed_alias_leaves_let_bound_module_alias,
+    test_renamed_alias_avoids_let_bound_module_name,
     /* Parenthesized / folded module definitions */
     test_qualified_type_parenthesized_module,
     test_qualified_type_folded_module,
@@ -774,5 +941,10 @@ let tests = (
     test_sig_parenthesized_var,
     test_sig_folded_var,
     test_sig_parenthesized_ascription,
+    test_alias_loop_through_module_name,
+    test_module_shadowing_tvar_terminates,
+    test_module_type_item_names_renamed_alias,
+    test_module_type_item_unbound_name_not_captured,
+    test_sig_item_names_its_own_type_member,
   ],
 );

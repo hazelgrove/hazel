@@ -11,6 +11,18 @@ open Language;
 let typ_to_segment:
   (~settings: ExpToSegment.Settings.t, Typ.t) => Base.segment;
 
+/* Print [typ], with how each type variable token it printed shows, by
+   the token's id, as [show] (see Typ.show_vars_in) says. A token printing
+   a repeated node, which printing gives an id of its own, shows as the
+   node it repeats. */
+let typ_to_segment_shown:
+  (
+    ~settings: ExpToSegment.Settings.t,
+    ~show: Typ.t => (Typ.t, Id.Map.t(Typ.shown_var)),
+    Typ.t
+  ) =>
+  (Base.segment, Id.Map.t(Typ.shown_var));
+
 /* Print [typ], and report which of its tokens [against] does not account
    for. The segment is the one printing those ids describe: preparing mints
    fresh paren ids, so printing again would not answer to them. */

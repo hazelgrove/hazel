@@ -128,15 +128,25 @@ let derive_typ_tests = [
     () => {
       let ctx0 = Builtins.ctx_init(Some(Int));
       let ctx =
-        Ctx.extend_alias(ctx0, "A", Id.invalid, Atom(Int) |> Typ.temp);
-      let ty = Var("A") |> Typ.temp;
+        Ctx.extend_alias(
+          ctx0,
+          TyVar.of_written("A"),
+          Id.invalid,
+          Atom(Int) |> Typ.temp,
+        );
+      let ty = Var(TyVar.of_written("A")) |> Typ.temp;
       let status = DeriveTypStatus.derive(ctx, TypeExpected, ty);
       check(
         typ_status_testable,
         "Alias is a type",
         (
           [],
-          Some(Message.TypeAlias("A", Typ.weak_head_normalize(ctx, ty))),
+          Some(
+            Message.TypeAlias(
+              TyVar.of_written("A"),
+              Typ.weak_head_normalize(ctx, ty),
+            ),
+          ),
         ),
         status,
       );
@@ -147,7 +157,7 @@ let derive_typ_tests = [
     `Quick,
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Var("X") |> Typ.temp;
+      let ty = Var(TyVar.of_written("X")) |> Typ.temp;
       let status = DeriveTypStatus.derive(ctx, TypeExpected, ty);
       check(
         typ_status_testable,
@@ -166,17 +176,17 @@ let derive_typ_tests = [
         Ctx.extend_tvar(
           ctx0,
           {
-            name: "T",
+            name: TyVar.of_written("T"),
             id: Id.invalid,
             kind: Abstract,
           },
         );
-      let ty = Var("T") |> Typ.temp;
+      let ty = Var(TyVar.of_written("T")) |> Typ.temp;
       let status = DeriveTypStatus.derive(ctx, TypeExpected, ty);
       check(
         typ_status_testable,
         "Abstract type variable",
-        ([], Some(Message.Type(Var("T") |> Typ.temp))),
+        ([], Some(Message.Type(Var(TyVar.of_written("T")) |> Typ.temp))),
         status,
       );
     },
@@ -186,7 +196,7 @@ let derive_typ_tests = [
     `Quick,
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Var("A") |> Typ.temp; /* not an alias in this ctx */
+      let ty = Var(TyVar.of_written("A")) |> Typ.temp; /* not an alias in this ctx */
       let status =
         DeriveTypStatus.derive(ctx, LabelExpected(Unique, []), ty);
       check(
@@ -203,8 +213,9 @@ let derive_typ_tests = [
     `Quick,
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
-      let sum_ty = Option.value_exn(Ctx.lookup_alias(ctx, "Option"));
-      let ty = Var("Some") |> Typ.temp;
+      let sum_ty =
+        Option.value_exn(Ctx.lookup_alias(ctx, TyVar.of_written("Option")));
+      let ty = Var(TyVar.of_written("Some")) |> Typ.temp;
       check(
         typ_status_testable,
         "Variant unique",
@@ -224,8 +235,9 @@ let derive_typ_tests = [
     `Quick,
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
-      let sum_ty = Option.value_exn(Ctx.lookup_alias(ctx, "Option"));
-      let ty = Var("Some") |> Typ.temp;
+      let sum_ty =
+        Option.value_exn(Ctx.lookup_alias(ctx, TyVar.of_written("Option")));
+      let ty = Var(TyVar.of_written("Some")) |> Typ.temp;
       check(
         typ_status_testable,
         "Duplicate constructor",
@@ -356,7 +368,8 @@ let derive_typ_tests = [
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
       let ty = Label("a") |> Typ.temp;
-      let sum_ty = Option.value_exn(Ctx.lookup_alias(ctx, "Option"));
+      let sum_ty =
+        Option.value_exn(Ctx.lookup_alias(ctx, TyVar.of_written("Option")));
       let status =
         DeriveTypStatus.derive(ctx, ConstructorExpected(Unique, sum_ty), ty);
       check(
@@ -373,7 +386,8 @@ let derive_typ_tests = [
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
       let ty = Label("a") |> Typ.temp;
-      let sum_ty = Option.value_exn(Ctx.lookup_alias(ctx, "Option"));
+      let sum_ty =
+        Option.value_exn(Ctx.lookup_alias(ctx, TyVar.of_written("Option")));
       let status =
         DeriveTypStatus.derive(ctx, VariantExpected(Unique, sum_ty), ty);
       check(
@@ -442,7 +456,8 @@ let derive_typ_tests = [
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
       let ty = Atom(Int) |> Typ.temp;
-      let sum_ty = Option.value_exn(Ctx.lookup_alias(ctx, "Option"));
+      let sum_ty =
+        Option.value_exn(Ctx.lookup_alias(ctx, TyVar.of_written("Option")));
       let status =
         DeriveTypStatus.derive(ctx, ConstructorExpected(Unique, sum_ty), ty);
       check(
@@ -478,6 +493,228 @@ let tests = (
       Some(
         FTemp.(
           Typ.(poly(TPat.var("a"), arrow(unknown(Internal), var("a"))))
+        ),
+      ),
+    ),
+    /* A later alias of the same name must not capture references made by
+       earlier aliases: `Skel` means the first `T` (as in OCaml, cf.
+       haz3lcore's Skel.Stacks), so resolving the second `T` terminates. */
+    fully_consistent_typecheck(
+      "shadowing alias does not capture an earlier alias's reference",
+      {|type T = + A + B(T) in
+type Skel = T in
+type T = (output=[Skel]) in
+let x : T = (output=[B(A)]) in
+1|},
+      Some(FTemp.Typ.int()),
+    ),
+    fully_consistent_typecheck(
+      "the same shadowing inside a module (haz3lcore's Skel.Stacks)",
+      {|type T = + A + B(T) in
+module Stacks = {
+  type Skel = T;
+  type T = (output=[Skel]);
+  let x : T = (output=[B(A)])
+} in
+let y : Stacks.T = (output=[A]) in
+1|},
+      Some(FTemp.Typ.int()),
+    ),
+    fully_consistent_typecheck(
+      ~normalize=true,
+      "shadowed alias resolves to the binding in scope at its definition",
+      {|type S = Int in
+type T = (a=S) in
+type S = Bool in
+let x : T = (a=1) in
+x.a + 1|},
+      Some(FTemp.Typ.int()),
+    ),
+    fully_consistent_typecheck(
+      "alias cycle through shadowing terminates",
+      {|type A = Int in
+type B = A in
+type A = B in
+let x : A = 1 in
+let y : B = x in
+y + 1|},
+      Some(FTemp.Typ.int()),
+    ),
+    fully_consistent_typecheck(
+      "alias shadowing a type parameter terminates",
+      {|typfun T -> fun (t : T) ->
+  type B = T in
+  type T = B in
+  let u : T = t in
+  u|},
+      Some(FTemp.(Typ.(poly(TPat.var("T"), arrow(var("T"), var("T")))))),
+    ),
+    synthesizes(
+      "alias captured by a later binding of a name it used while unbound",
+      {|type B = A in
+type A = B in
+let x : A = 1 in
+1|},
+      Some(FTemp.Typ.int()),
+    ),
+    fully_consistent_typecheck(
+      "shadowed alias keeps its meaning in an earlier variable's annotation",
+      {|type T = Int in let x : T = 1 in type T = Bool in x + 1|},
+      Some(FTemp.Typ.int()),
+    ),
+    /* https://github.com/hazelgrove/hazel/issues/2478 */
+    reports_errors(
+      1,
+      "an annotation is checked against the alias it named, not a later one",
+      {|type T = Int in let x : T = 1 in type T = Bool in !x|},
+    ),
+    /* A type name unbound where it is written is the unknown type, so a
+       later binding of the name does not capture it. */
+    reports_errors(
+      1,
+      "an unbound name in an annotation is not captured by the first later alias",
+      {|let f = fun (x : T) -> x in type T = Int in type T = Bool in f(true)|},
+    ),
+    reports_errors(
+      1,
+      "an unbound name in an annotation is not captured by the alias in scope at its use",
+      {|let f = fun (x : T) -> x in type T = Int in type T = Bool in f(1)|},
+    ),
+    reports_errors(
+      1,
+      "an unbound name in an expected type is not captured by an alias in its scope",
+      {|((type T = Bool in 1) : T)|},
+    ),
+    reports_errors(
+      2,
+      "an unbound name in an annotation is not captured by a later type function variable",
+      {|let f : T -> T = fun x -> x in typfun T -> typfun T -> (f : T -> T)|},
+    ),
+    reports_errors(
+      1,
+      "an unbound name in a constructor's type is not captured by a later alias",
+      {|type S = + A(T) in type T = Int in type T = Bool in A(true)|},
+    ),
+    fully_consistent_typecheck(
+      "a renamed type binder does not take a name written in its scope",
+      {|type a = Int in type a = Bool in type a' = String in (true : a)|},
+      Some(FTemp.Typ.bool()),
+    ),
+    fully_consistent_typecheck(
+      "type function variable shadowing an alias keeps an earlier annotation",
+      {|type X = Int in let a : X = 1 in (typfun X -> a + 1)@<Bool>|},
+      Some(FTemp.Typ.int()),
+    ),
+    /* A type binder that reuses a name in scope is renamed, numbered, in
+       its scope (Typ.unshadow), so its values and the earlier T's no
+       longer mix. */
+    reports_errors(
+      1,
+      "a shadowed type function variable still types its earlier variables",
+      {|typfun T -> fun (t : T) -> typfun T -> t + 1|},
+    ),
+    reports_errors(
+      1,
+      "branches of a shadowed and a shadowing type variable differ",
+      {|typfun T -> fun (t : T) -> typfun T -> fun (u : T) -> if true then t else u|},
+    ),
+    reports_errors(
+      1,
+      "an annotation names the shadowing type variable, not the shadowed one",
+      {|typfun T -> fun (t : T) -> typfun T -> fun (u : T) -> (t : T)|},
+    ),
+    reports_errors(
+      1,
+      "an alias under a poly binder shadowing its name in an annotation keeps its meaning",
+      {|typfun T -> type X = T in fun (g : poly T -> T) -> (g : poly T -> X)|},
+    ),
+    reports_errors(
+      1,
+      "a type function returning the shadowed variable returns it whatever it is applied to",
+      {|typfun T -> fun (t : T) -> (typfun T -> t)@<Int> + 1|},
+    ),
+    reports_errors(
+      1,
+      "a type function returning the shadowed variable is not polymorphic in its own",
+      {|typfun T -> fun (t : T) -> let g = typfun T -> t in (g : poly U -> U)|},
+    ),
+    reports_errors(
+      1,
+      "an alias shadowing a type function variable keeps its earlier variables' type",
+      {|typfun T -> fun (t : T) -> type T = Int in t + 1|},
+    ),
+    fully_consistent_typecheck(
+      "the expected type of a type function body keeps the enclosing type variable",
+      {|typfun T -> fun (t : T) -> ((typfun T -> t) : poly U -> T)|},
+      Some(
+        FTemp.Typ.(
+          poly(
+            FTemp.TPat.var("T"),
+            arrow(var("T"), poly(FTemp.TPat.var("U"), var("T"))),
+          )
+        ),
+      ),
+    ),
+    synthesizes(
+      "a type function variable reusing a name in scope is numbered",
+      {|typfun T -> fun (t : T) -> typfun T -> t|},
+      Some(
+        FTemp.Typ.(
+          poly(
+            FTemp.TPat.var("T"),
+            arrow(
+              var("T"),
+              poly(
+                Language.TPat.rename(
+                  TyVar_Util.renamed("T", 1),
+                  FTemp.TPat.var("T"),
+                ),
+                var("T"),
+              ),
+            ),
+          )
+        ),
+      ),
+    ),
+    fully_consistent_typecheck(
+      "a type function shadowing its enclosing variable is a renaming of one that does not",
+      {|(typfun T -> fun (t : T) -> typfun T -> t) : poly A -> A -> poly B -> A|},
+      Some(
+        FTemp.Typ.(
+          poly(
+            FTemp.TPat.var("A"),
+            arrow(var("A"), poly(FTemp.TPat.var("B"), var("A"))),
+          )
+        ),
+      ),
+    ),
+    fully_consistent_typecheck(
+      "an alias body is analyzed against the enclosing alias of the same name",
+      {|type T = Int in ((type T = Bool in 1) : T)|},
+      Some(FTemp.Typ.int()),
+    ),
+    fully_consistent_typecheck(
+      "an alias body is analyzed against the enclosing type variable of the same name",
+      {|typfun T -> fun (t : T) -> ((type T = Int in t) : T)|},
+      Some(
+        FTemp.Typ.(poly(FTemp.TPat.var("T"), arrow(var("T"), var("T")))),
+      ),
+    ),
+    fully_consistent_typecheck(
+      "a recursive alias reusing a name in scope is numbered throughout",
+      {|typfun T -> fun (t : T) -> type T = Int -> T in fun (g : T) -> (g, t)|},
+      Some(
+        FTemp.Typ.(
+          let t1 = TyVar_Util.renamed("T", 1);
+          let local =
+            rec_(
+              Language.TPat.rename(t1, FTemp.TPat.var("T")),
+              arrow(int(), Language.Typ.temp(Var(t1))),
+            );
+          poly(
+            FTemp.TPat.var("T"),
+            arrow(var("T"), arrow(local, prod([local, var("T")]))),
+          )
         ),
       ),
     ),
@@ -581,21 +818,12 @@ let tests = (
         );
       },
     ),
-    // https://github.com/hazelgrove/hazel/issues/2570: goes red once type
-    // aliases resolve lexically (#2686).
+    // https://github.com/hazelgrove/hazel/issues/2570
     test_case(
-      "Known Bug: an alias that reaches itself through another alias loops",
+      "an alias that reaches itself through another alias terminates",
       `Quick,
       () =>
-      Alcotest.match_raises(
-        "statics",
-        fun
-        | Failure(msg) =>
-          String.is_prefix(msg, ~prefix="weak_head_normalize exceeded")
-        | _ => false,
-        () =>
-        ignore(statics(parse_exp("type y = x in type x = y in (1 : y)")))
-      )
+      ignore(statics(parse_exp("type y = x in type x = y in (1 : y)")))
     ),
     test_case(
       // https://github.com/hazelgrove/hazel/issues/1624
