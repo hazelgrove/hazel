@@ -710,6 +710,24 @@ let unshadow_tests = {
         },
       ),
       test_case(
+        "a builtin recursive type's binder and its uses have no site",
+        `Quick,
+        () =>
+        List.iter(
+          [BuiltinsADT.JSON.t, BuiltinsADT.Color.typ],
+          ~f=ty => {
+            let (_, shown) = Typ.show_vars_in([ty], ty);
+            check(
+              list(testable_id),
+              "sites",
+              [],
+              Id.Map.bindings(shown)
+              |> List.filter_map(~f=((_, var: Typ.shown_var)) => var.site),
+            );
+          },
+        )
+      ),
+      test_case(
         "Typ.pretty_print tells a renaming from the name it shadows",
         `Quick,
         () => {
