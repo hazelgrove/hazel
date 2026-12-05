@@ -3274,28 +3274,25 @@ let test_sig_items_carry_their_members =
     },
   );
 
-/* A module's exported type items are built from the items as written, not
-   resolved where they are written (known gap, #2732; modules-ii part 1
-   fixes it). The [S] in [T] names the second, renamed [S], but the export
-   reads it as the first, so [N.T] is Int while [N.x] is Bool: a false
-   error. */
+/* A module's type item is resolved where it is written: the [S] in [T]
+   names the second, renamed [S], so [N.T] is Bool, as [N.x] is. Reading
+   the item as written would find the first [S] instead, Int. */
 let test_module_type_item_names_renamed_alias =
-  skip_known_bug(
-    ~fixed_errors=0,
+  fully_consistent_typecheck(
     "A module's type item names the renamed alias in scope where it is written",
     {|type S = Int in
 type S = Bool in
 module N = { type T = S; let x : T = true } in
 let y : N.T = N.x in
 y|},
+    Some(bool()),
   );
 
-/* The same gap: [N] is unbound where [U] is written, so [M.U] is unknown,
-   but the export keeps the name and the later [type N] captures it. The
-   one error should be the unbound name. */
+/* [N] is unbound where [U] is written, so [M.U] is unknown, and the later
+   [type N] does not capture it: the one error is the unbound name. */
 let test_module_type_item_unbound_name_not_captured =
-  skip_known_bug(
-    ~fixed_errors=1,
+  reports_errors(
+    1,
     "An unbound name in a module's type item is not captured by a later alias",
     {|module M = { type U = N } in
 type N = Int in
@@ -3303,20 +3300,17 @@ let x : M.U = true in
 x|},
   );
 
-/* A signature's items are resolved in the outer ctx, not where its type
-   members are bound (known gap, #2732; modules-ii part 1 fixes it). The
-   [T] in [x]'s type names the member [type T = Bool], but desugaring drops
-   the member and the written [T] finds the first outer [T], so [m.x] is
-   Int: a false error. */
+/* The [T] in [x]'s type names the signature's own member [type T = Bool],
+   not an outer [T], so [m.x] is Bool. */
 let test_sig_item_names_its_own_type_member =
-  skip_known_bug(
-    ~fixed_errors=0,
+  fully_consistent_typecheck(
     "A signature's item names its own type member, not an outer alias",
     {|type T = Int in
 type T = String in
 let f = fun (m : {type T = Bool; let x : T}) -> m.x in
 let y : Bool = f(?) in
 y|},
+    Some(bool()),
   );
 
 let tests = (
