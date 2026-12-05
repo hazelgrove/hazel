@@ -66,6 +66,50 @@ let tests = (
   "ExpToSegment",
   [
     test_case(
+      "A constructor pattern's tuple argument is in its parentheses",
+      `Quick,
+      () =>
+      switch (Parser.to_term("fun R(w, h) -> w", ~root=Exp)) {
+      | Some(e) =>
+        check(
+          string,
+          "pattern",
+          "fun R(w, h) -> w",
+          print_seg(exp_to_segment(e)),
+        )
+      | None => Alcotest.fail("Failed to parse")
+      }
+    ),
+    test_case(
+      "A variant's tuple payload is in its application's parentheses",
+      `Quick,
+      () =>
+      switch (Parser.to_term("1 : (+ R(Float, Float))", ~root=Exp)) {
+      | Some({term: Asc(_, {term: Parens(t), _}), _}) =>
+        check(
+          string,
+          "type",
+          "+ R(Float, Float)",
+          print_seg(
+            TypToSegment.typ_to_segment(~settings=exp_to_segment_settings, t),
+          ),
+        )
+      | _ => Alcotest.fail("Failed to parse the ascription")
+      }
+    ),
+    test_case("A module is not wrapped in parentheses", `Quick, () =>
+      switch (Parser.to_term("let m = {let x = 1} in m", ~root=Exp)) {
+      | Some(e) =>
+        check(
+          string,
+          "module",
+          "let m = { let x = 1 } in m",
+          print_seg(exp_to_segment(e)),
+        )
+      | None => Alcotest.fail("Failed to parse")
+      }
+    ),
+    test_case(
       "Literals",
       `Quick,
       () => {
