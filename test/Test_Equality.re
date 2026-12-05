@@ -1,7 +1,91 @@
 open Alcotest;
 
+/* Parse a slide the way the editor loads it (FastParse + MakeTerm, so
+   projector wrappers are present). None if it needs the typing-parser
+   fallback. Each call gives fresh ids. */
+let parse_slide =
+    (slide: Web.CellEditor.Model.persistent): option(Language.Exp.t) =>
+  Haz3lcore.FastParse.of_text(
+    ~materialize=Haz3lcore.Triggers.invoked_projector,
+    ~collect_refractors=true,
+    ~root=Exp,
+    String.strip(slide.editor.zipper.backup_text),
+  )
+  |> Option.map(~f=seg => Haz3lcore.MakeTerm.go(seg).term);
+
+/* Slides FastParse cannot parse. Listed so the corpus cannot shrink
+   unnoticed: a slide that stops parsing fails the test below, and one that
+   starts parsing should be removed from here. */
+let doc_slides_skipped: list(string) = [];
+
+/* Every shipped documentation slide that FastParse can parse, parsed twice
+   (so the two copies have different ids), and the names of the slides it
+   cannot parse. */
+let doc_slide_terms:
+  Lazy.t((list((string, Language.Exp.t, Language.Exp.t)), list(string))) =
+  lazy(
+    snd(Lazy.force(Web.Init.startup).documentation)
+    |> List.partition_map(~f=((name, slide)) =>
+         switch (parse_slide(slide), parse_slide(slide)) {
+         | (Some(e), Some(e')) => First((name, e, e'))
+         | (None, _)
+         | (_, None) => Second(name)
+         }
+       )
+  );
+
 open Language;
+
+let reflexive_on_doc_slides = (eq_name, eq: (Exp.t, Exp.t) => bool, ()) => {
+  let (terms, skipped) = Lazy.force(doc_slide_terms);
+  check(bool, "corpus is non-empty", true, !List.is_empty(terms));
+  check(
+    list(string),
+    "slides FastParse cannot parse",
+    doc_slides_skipped,
+    skipped,
+  );
+  List.iter(
+    ~f=
+      ((name, e, e')) => {
+        check(
+          bool,
+          eq_name ++ ".exp(e, e) for slide " ++ name,
+          true,
+          eq(e, e),
+        );
+        check(
+          bool,
+          eq_name ++ ".exp(e, e') for two parses of slide " ++ name,
+          true,
+          eq(e, e'),
+        );
+      },
+    terms,
+  );
+};
+
 open IdTagged.FreshGrammar;
+
+/* module M = { let (a=x, b=y) = (a=1, b=2) } in M.x
+   (built per call so each copy has its own ids). */
+let module_with_labeled_let = () =>
+  Exp.module_exp(
+    MPat.var("M"),
+    Exp.module_([
+      Mod.mod_let(
+        Pat.tuple([
+          Pat.tup_label(Pat.label("a"), Pat.var("x")),
+          Pat.tup_label(Pat.label("b"), Pat.var("y")),
+        ]),
+        Exp.tuple([
+          Exp.tup_label(Exp.label("a"), Exp.int(1)),
+          Exp.tup_label(Exp.label("b"), Exp.int(2)),
+        ]),
+      ),
+    ]),
+    Exp.dot(Exp.var("M"), Exp.label("x")),
+  );
 
 let tests = (
   "Equality",
@@ -283,6 +367,253 @@ let tests = (
           Equality.semantic.exp(e1, e2),
         );
       },
+    ),
+    test_case(
+      "module let with labeled tuple pattern is reflexive",
+      `Quick,
+      () => {
+        let e = module_with_labeled_let();
+        check(
+          bool,
+          "syntactic: e === e",
+          true,
+          Equality.syntactic.exp(e, e),
+        );
+        check(bool, "semantic: e === e", true, Equality.semantic.exp(e, e));
+        check(
+          bool,
+          "semantic: e === copy of e",
+          true,
+          Equality.semantic.exp(e, module_with_labeled_let()),
+        );
+      },
+    ),
+    test_case(
+      "module let names stay literal under a labeled tuple pattern",
+      `Quick,
+      () => {
+        let m = (x, y) =>
+          Exp.module_([
+            Mod.mod_let(
+              Pat.tuple([
+                Pat.tup_label(Pat.label("a"), Pat.var(x)),
+                Pat.tup_label(Pat.label("b"), Pat.var(y)),
+              ]),
+              Exp.var("p"),
+            ),
+          ]);
+        check(
+          bool,
+          "{let (a=x, b=y) = p} !== {let (a=x, b=z) = p}",
+          false,
+          Equality.semantic.exp(m("x", "y"), m("x", "z")),
+        );
+      },
+    ),
+    test_case(
+      "module let honours ignore_ascriptions",
+      `Quick,
+      () => {
+        let plain = Exp.module_([Mod.mod_let(Pat.var("x"), Exp.int(1))]);
+        let ascribed =
+          Exp.module_([
+            Mod.mod_let(Pat.asc(Pat.var("x"), Typ.int()), Exp.int(1)),
+          ]);
+        check(
+          bool,
+          "{let x : Int = 1} === {let x = 1} ignoring ascriptions",
+          true,
+          Equality.ignoring_ascriptions.exp(ascribed, plain),
+        );
+      },
+    ),
+    test_case(
+      "module items see earlier module let binders (no false negative)",
+      `Quick,
+      () => {
+        /* fun x -> {let x = 2; let y = x} vs fun z -> {let x = 2; let y = x}:
+           the inner x refers to the module's own x in both. */
+        let f = param =>
+          Exp.fn(
+            Pat.var(param),
+            Exp.module_([
+              Mod.mod_let(Pat.var("x"), Exp.int(2)),
+              Mod.mod_let(Pat.var("y"), Exp.var("x")),
+            ]),
+            None,
+            None,
+          );
+        check(
+          bool,
+          "fun x -> {let x=2; let y=x} === fun z -> {let x=2; let y=x}",
+          true,
+          Equality.semantic.exp(f("x"), f("z")),
+        );
+      },
+    ),
+    test_case(
+      "module items see earlier module let binders (no false positive)",
+      `Quick,
+      () => {
+        /* fun x -> {let x = 2; let y = x} vs fun z -> {let x = 2; let y = z}:
+           the first y is 2, the second is the argument. */
+        let f = (param, use) =>
+          Exp.fn(
+            Pat.var(param),
+            Exp.module_([
+              Mod.mod_let(Pat.var("x"), Exp.int(2)),
+              Mod.mod_let(Pat.var("y"), Exp.var(use)),
+            ]),
+            None,
+            None,
+          );
+        check(
+          bool,
+          "fun x -> {let x=2; let y=x} !== fun z -> {let x=2; let y=z}",
+          false,
+          Equality.semantic.exp(f("x", "x"), f("z", "z")),
+        );
+      },
+    ),
+    test_case(
+      "module type and submodule names are compared literally",
+      `Quick,
+      () => {
+        let with_type = name =>
+          Exp.module_([Mod.mod_type(TPat.var(name), Typ.int())]);
+        check(
+          bool,
+          "{type T = Int} !== {type U = Int}",
+          false,
+          Equality.semantic.exp(with_type("T"), with_type("U")),
+        );
+        let with_submodule = name =>
+          Exp.module_([Mod.module_mod(MPat.var(name), Exp.module_([]))]);
+        check(
+          bool,
+          "{module N = {}} !== {module P = {}}",
+          false,
+          Equality.semantic.exp(with_submodule("N"), with_submodule("P")),
+        );
+        /* type T = Int; let x : T = 1 under an outer type alias T = Bool:
+           T in the let refers to the module's own T. */
+        let shadowing = outer =>
+          Exp.ty_alias(
+            TPat.var(outer),
+            Typ.bool(),
+            Exp.module_([
+              Mod.mod_type(TPat.var("T"), Typ.int()),
+              Mod.mod_let(
+                Pat.asc(Pat.var("x"), Typ.var("T")),
+                Exp.int(1),
+              ),
+            ]),
+          );
+        check(
+          bool,
+          "type T = Bool in {type T = Int; let x : T = 1} === same with S",
+          true,
+          Equality.semantic.exp(shadowing("T"), shadowing("S")),
+        );
+      },
+    ),
+    test_case(
+      "signature items see earlier signature type binders",
+      `Quick,
+      () => {
+        let sig_ = (outer, items): Exp.t =>
+          Exp.ty_alias(
+            TPat.var(outer),
+            Typ.bool(),
+            Exp.asc(
+              Exp.module_([]),
+              IdTagged.fresh(Sig(items): Language.Typ.term),
+            ),
+          );
+        /* type T = Bool in ({} : sig {type T = Int; let x : T}): the T in
+           x's type is the signature's own T, so renaming the outer alias
+           does not matter. */
+        let items = () => [
+          Sig.sig_type(TPat.var("T"), Typ.int()),
+          Sig.sig_let(Pat.asc(Pat.var("x"), Typ.var("T"))),
+        ];
+        check(
+          bool,
+          "sig {type T = Int; let x : T} under outer T === under outer S",
+          true,
+          Equality.semantic.exp(sig_("T", items()), sig_("S", items())),
+        );
+        check(
+          bool,
+          "sig {type T = Int} !== sig {type U = Int}",
+          false,
+          Equality.semantic.exp(
+            sig_("T", [Sig.sig_type(TPat.var("T"), Typ.int())]),
+            sig_("T", [Sig.sig_type(TPat.var("U"), Typ.int())]),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "module let constructor pattern honours ignore_constructor_types",
+      `Quick,
+      () => {
+        let m = t =>
+          Exp.module_([
+            Mod.mod_let(
+              Pat.constructor("A", Some(Some(t))),
+              Exp.var("v"),
+            ),
+          ]);
+        check(
+          bool,
+          "{let A : Int = v} !== {let A : Bool = v} (semantic)",
+          false,
+          Equality.semantic.exp(m(Typ.int()), m(Typ.bool())),
+        );
+        check(
+          bool,
+          "{let A : Int = v} === {let A : Bool = v} ignoring constructor types",
+          true,
+          Equality.equality({
+            ...Equality.semantic_settings,
+            ignore_constructor_types: true,
+          }).
+            exp(
+            m(Typ.int()),
+            m(Typ.bool()),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "module let hole pattern honours ignore_unknown_provenance",
+      `Quick,
+      () => {
+        let m = p => Exp.module_([Mod.mod_let(p, Exp.int(1))]);
+        check(
+          bool,
+          "{let ? = 1} === {let <invalid q> = 1} (semantic)",
+          true,
+          Equality.semantic.exp(m(Pat.empty_hole()), m(Pat.invalid("q"))),
+        );
+        check(
+          bool,
+          "{let ? = 1} !== {let <invalid q> = 1} (syntactic)",
+          false,
+          Equality.syntactic.exp(m(Pat.empty_hole()), m(Pat.invalid("q"))),
+        );
+      },
+    ),
+    test_case(
+      "syntactic equality is reflexive on the doc slides",
+      `Quick,
+      reflexive_on_doc_slides("syntactic", Equality.syntactic.exp),
+    ),
+    test_case(
+      "semantic equality is reflexive on the doc slides",
+      `Quick,
+      reflexive_on_doc_slides("semantic", Equality.semantic.exp),
     ),
   ],
 );

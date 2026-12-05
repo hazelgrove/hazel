@@ -281,32 +281,94 @@ let go_test = (map: map, test: test): option(failure) => {
       | UnboxNumLit(_) => raise(Unreachable)
       | UnboxExpVar({term: LookUpExp(s), _}) =>
         let specced = lookup(s);
-        switch (Drv.Exp.term_of(exp_of_specced(specced))) {
-        | Var(s) => s
-        | _ => raise(Failure(FailUnbox(specced, Exp(Var))))
-        };
+        let rec f = e =>
+          switch (Drv.Exp.term_of(e)) {
+          | Var(s) => s
+          | Parens(e) => f(e)
+          | Hole(_)
+          | Quote(_)
+          | Tuple(_)
+          | Val(_)
+          | Eval(_)
+          | Entail(_)
+          | Consistent(_)
+          | MatchedArrow(_)
+          | MatchedProd(_)
+          | MatchedSum(_)
+          | Ctx(_)
+          | Cons(_)
+          | Concat(_)
+          | Type(_)
+          | HasType(_)
+          | Syn(_)
+          | Ana(_)
+          | And(_)
+          | Or(_)
+          | Impl(_)
+          | Truth
+          | Falsity
+          | NumLit(_)
+          | Neg(_)
+          | BinOp(_)
+          | True
+          | False
+          | If(_)
+          | Let(_)
+          | Fix(_)
+          | Fun(_)
+          | Ap(_)
+          | Pair(_)
+          | Triv
+          | PrjL(_)
+          | PrjR(_)
+          | InjL(_)
+          | InjR(_)
+          | Case(_)
+          | Roll(_)
+          | Unroll(_)
+          | ExpHole => raise(Failure(FailUnbox(specced, Exp(Var))))
+          };
+        f(exp_of_specced(specced));
       | UnboxExpVar(_) => raise(Unreachable)
       | UnboxPatVar({term: LookUpPat(s), _}) =>
         let specced = lookup(s);
         let rec f = p =>
           switch (Drv.Pat.term_of(p)) {
           | Var(s) => s
+          | Parens(p)
           | Cast(p, _) => f(p)
-          | _ => raise(Failure(FailUnbox(specced, Pat(Var))))
+          | Hole(_)
+          | Quote(_)
+          | InjL(_)
+          | InjR(_)
+          | Pair(_) => raise(Failure(FailUnbox(specced, Pat(Var))))
           };
         f(pat_of_specced(specced));
       | UnboxTypVar({term: LookUpTyp(s), _}) =>
         let specced = lookup(s);
-        switch (Drv.Typ.term_of(typ_of_specced(specced))) {
-        | Var(s) => s
-        | _ => raise(Failure(FailUnbox(specced, Typ(Var))))
-        };
+        let rec f = t =>
+          switch (Drv.Typ.term_of(t)) {
+          | Var(s) => s
+          | Parens(t) => f(t)
+          | Hole(_)
+          | Quote(_)
+          | Num
+          | Bool
+          | Arrow(_)
+          | Prod(_)
+          | Unit
+          | Sum(_)
+          | Rec(_)
+          | TypHole => raise(Failure(FailUnbox(specced, Typ(Var))))
+          };
+        f(typ_of_specced(specced));
       | UnboxTypVar(_) => raise(Unreachable)
       | UnboxTPatVar({term: LookUpTPat(s), _}) =>
         let specced = lookup(s);
         switch (Drv.TPat.term_of(tpat_of_specced(specced))) {
         | Var(s) => s
-        | _ => raise(Failure(FailUnbox(specced, TPat(Var))))
+        | Hole(_)
+        | Quote(_) => raise(Failure(FailUnbox(specced, TPat(Var))))
         };
       | ExpVar(s) => Var(go(s)) |> Drv.Exp.fresh
       | HasType(e, t) => HasType(go(e), go(t)) |> Drv.Exp.fresh

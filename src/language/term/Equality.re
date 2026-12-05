@@ -66,6 +66,10 @@ module Alphas = {
      conflict. Call sites walking patterns left-to-right pass the later
      binders on the left, so later binders shadow earlier ones. */
   let combine: (t, t) => t = (@);
+
+  /* Every binder is paired with a variable of the same name. */
+  let is_literal: t => bool =
+    List.for_all(~f=((x, y)) => String.equal(x, y));
 };
 
 type settings = {
@@ -135,7 +139,6 @@ let equality =
     let typ' = typ(alphas_exp, alphas_typ);
     let filter' = filter(alphas_exp, alphas_typ);
     let any' = any(alphas_exp, alphas_typ);
-    let mod' = mod_(alphas_exp, alphas_typ);
     switch (e1 |> Annotated.term_of, e2 |> Annotated.term_of) {
     // Wrappers when ignored: unwrap. These cases must come first.
     | (DynamicErrorHole(x, _), _) when ignore_dynamic_errors => exp'(x, e2)
@@ -426,8 +429,7 @@ let equality =
     | (ProofObject(e1), ProofObject(e2)) => exp'(e1, e2)
     | (ProofObject(_), _) => false
     | (Module(items1), Module(items2)) =>
-      List.length(items1) == List.length(items2)
-      && List.for_all2_exn(items1, items2, ~f=mod')
+      mod_items(alphas_exp, alphas_typ, items1, items2)
     | (Module(_), _) => false
     | (ModuleExp(mp1, def1, body1), ModuleExp(mp2, def2, body2)) =>
       switch (mpat(alphas_exp, alphas_typ, mp1, mp2)) {
@@ -447,37 +449,40 @@ let equality =
     };
   }
   /* Compare patterns with literal variable names (no alpha-renaming).
-     Used for ModLet/SigLet where binding names become labels. */
+     Used for ModLet/SigLet where binding names become labels. Otherwise
+     identical to [pat], so it honours the same settings and covers every
+     pattern form. Returns the names bound, each paired with itself. */
   and pat_names_equal =
-      (alphas_exp: Alphas.t, alphas_typ: Alphas.t, p1: Pat.t, p2: Pat.t): bool => {
-    let pne = pat_names_equal(alphas_exp, alphas_typ);
-    let typ' = typ(alphas_exp, alphas_typ);
-    switch (p1 |> Annotated.term_of, p2 |> Annotated.term_of) {
-    | (Parens(x), _) when ignore_parens => pne(x, p2)
-    | (_, Parens(x)) when ignore_parens => pne(p1, x)
-    | (Var(x), Var(y)) => String.equal(x, y)
-    | (Wild, Wild) => true
-    | (EmptyHole, EmptyHole) => true
-    | (Parens(x), Parens(y)) => pne(x, y)
-    | (Asc(p, t1), Asc(q, t2)) => pne(p, q) && typ'(t1, t2)
-    | (Tuple(ps1), Tuple(ps2)) =>
-      List.length(ps1) == List.length(ps2)
-      && List.for_all2_exn(ps1, ps2, ~f=pne)
-    | (TupLabel(l1, p1), TupLabel(l2, p2)) => pne(l1, l2) && pne(p1, p2)
-    | (Constructor(c1, _), Constructor(c2, _)) => String.equal(c1, c2)
-    /* Non-name-binding pattern forms still need structural equality —
-       without these, identical literal/list/cons member patterns
-       compared unequal (reflexivity bug caught by the Menhir/MakeTerm
-       equivalence property). */
-    | (Atom(c1), Atom(c2)) => c1 == c2
-    | (Cons(h1, t1), Cons(h2, t2)) => pne(h1, h2) && pne(t1, t2)
-    | (ListLit(ps1), ListLit(ps2)) =>
-      List.length(ps1) == List.length(ps2)
-      && List.for_all2_exn(ps1, ps2, ~f=pne)
-    | (Ap(f1, a1), Ap(f2, a2)) => pne(f1, f2) && pne(a1, a2)
-    | _ => false
-    };
-  }
+      (alphas_exp: Alphas.t, alphas_typ: Alphas.t, p1: Pat.t, p2: Pat.t)
+      : option(Alphas.t) =>
+    pat_gen(~literal_names=true, alphas_exp, alphas_typ, p1, p2)
+  /* Module items bind left to right (a module desugars to nested lets, see
+     [ModuleHelpers.wrap_item]), so each item is compared under the names
+     bound by the items before it. */
+  and mod_items =
+      (
+        alphas_exp: Alphas.t,
+        alphas_typ: Alphas.t,
+        items1: list(TermBase.Mod.t),
+        items2: list(TermBase.Mod.t),
+      )
+      : bool =>
+    switch (items1, items2) {
+    | ([], []) => true
+    | ([m1, ...rest1], [m2, ...rest2]) =>
+      switch (mod_binds(alphas_exp, alphas_typ, m1, m2)) {
+      | Some((bound_exp, bound_typ)) =>
+        mod_items(
+          Alphas.combine(bound_exp, alphas_exp),
+          Alphas.combine(bound_typ, alphas_typ),
+          rest1,
+          rest2,
+        )
+      | None => false
+      }
+    | ([], [_, ..._])
+    | ([_, ..._], []) => false
+    }
   and mod_ =
       (
         alphas_exp: Alphas.t,
@@ -485,41 +490,68 @@ let equality =
         m1: TermBase.Mod.t,
         m2: TermBase.Mod.t,
       )
-      : bool => {
+      : bool =>
+    mod_binds(alphas_exp, alphas_typ, m1, m2) |> Option.is_some
+  /* Compare two module items. On success, returns the expression and type
+     names they bind, for the items after them. Every name a module item
+     binds becomes a label of the module (`M.x`, `M.T`, `M.N`), so binder
+     names are compared literally, never up to alpha-renaming. */
+  and mod_binds =
+      (
+        alphas_exp: Alphas.t,
+        alphas_typ: Alphas.t,
+        m1: TermBase.Mod.t,
+        m2: TermBase.Mod.t,
+      )
+      : option((Alphas.t, Alphas.t)) => {
     let exp' = exp(alphas_exp, alphas_typ);
     let typ' = typ(alphas_exp, alphas_typ);
-    let tpat' = (tp1, tp2) => Option.is_some(tpat(tp1, tp2));
     let any' = any(alphas_exp, alphas_typ);
-    let mpat' = (mp1, mp2) =>
-      Option.is_some(mpat(alphas_exp, alphas_typ, mp1, mp2));
+    let nothing_bound = Some((Alphas.empty, Alphas.empty));
     switch (m1 |> Annotated.term_of, m2 |> Annotated.term_of) {
-    | (EmptyHole, EmptyHole) => true
-    | (EmptyHole, _) => false
-    | (Invalid(s1), Invalid(s2)) => String.equal(s1, s2)
-    | (Invalid(_), _) => false
-    | (MultiHole(xs1), MultiHole(xs2)) =>
-      List.length(xs1) == List.length(xs2)
-      && List.for_all2_exn(xs1, xs2, ~f=any')
-    | (MultiHole(_), _) => false
-    /* ModLet pattern names become labels (like labeled tuples),
-       so compare literally, not with alpha-equiv. */
-    | (ModLet(p1, e1), ModLet(p2, e2)) =>
-      pat_names_equal(alphas_exp, alphas_typ, p1, p2) && exp'(e1, e2)
-    | (ModLet(_, _), _) => false
-    | (ModType(tp1, t1), ModType(tp2, t2)) =>
-      tpat'(tp1, tp2) && typ'(t1, t2)
-    | (ModType(_, _), _) => false
-    | (ModExp(e1), ModExp(e2)) => exp'(e1, e2)
-    | (ModExp(_), _) => false
-    | (ModuleMod(mp1, e1), ModuleMod(mp2, e2)) =>
-      mpat'(mp1, mp2) && exp'(e1, e2)
-    | (ModuleMod(_, _), _) => false
+    | (EmptyHole, EmptyHole) => nothing_bound
+    | (EmptyHole, _) => None
+    | (Invalid(s1), Invalid(s2)) when String.equal(s1, s2) => nothing_bound
+    | (Invalid(_), _) => None
+    | (MultiHole(xs1), MultiHole(xs2))
+        when
+          List.length(xs1) == List.length(xs2)
+          && List.for_all2_exn(xs1, xs2, ~f=any') => nothing_bound
+    | (MultiHole(_), _) => None
+    | (ModLet(p1, e1), ModLet(p2, e2)) when exp'(e1, e2) =>
+      pat_names_equal(alphas_exp, alphas_typ, p1, p2)
+      |> Option.map(~f=bound => (bound, Alphas.empty))
+    | (ModLet(_, _), _) => None
+    | (ModType(tp1, t1), ModType(tp2, t2)) when typ'(t1, t2) =>
+      tpat(tp1, tp2)
+      |> Option.filter(~f=Alphas.is_literal)
+      |> Option.map(~f=bound => (Alphas.empty, bound))
+    | (ModType(_, _), _) => None
+    | (ModExp(e1), ModExp(e2)) when exp'(e1, e2) => nothing_bound
+    | (ModExp(_), _) => None
+    | (ModuleMod(mp1, e1), ModuleMod(mp2, e2)) when exp'(e1, e2) =>
+      mpat(alphas_exp, alphas_typ, mp1, mp2)
+      |> Option.filter(~f=Alphas.is_literal)
+      |> Option.map(~f=bound => (bound, Alphas.empty))
+    | (ModuleMod(_, _), _) => None
     };
   }
   and pat =
       (alphas_exp: Alphas.t, alphas_typ: Alphas.t, p1: Pat.t, p2: Pat.t)
+      : option(Alphas.t) =>
+    pat_gen(~literal_names=false, alphas_exp, alphas_typ, p1, p2)
+  /* [literal_names] disables alpha-equivalence of variables (see
+     [pat_names_equal]). */
+  and pat_gen =
+      (
+        ~literal_names: bool,
+        alphas_exp: Alphas.t,
+        alphas_typ: Alphas.t,
+        p1: Pat.t,
+        p2: Pat.t,
+      )
       : option(Alphas.t) => {
-    let pat' = pat(alphas_exp, alphas_typ);
+    let pat' = pat_gen(~literal_names, alphas_exp, alphas_typ);
     let typ' = typ(alphas_exp, alphas_typ);
     let any' = any(alphas_exp, alphas_typ);
     switch (p1 |> Annotated.term_of, p2 |> Annotated.term_of) {
@@ -545,7 +577,8 @@ let equality =
     | (Asc(_), _) => None
 
     // Variables: special case depending on alpha equivalence.
-    | (Var(x), Var(y)) when exp_alpha => Some(Alphas.singleton(x, y))
+    | (Var(x), Var(y)) when exp_alpha && !literal_names =>
+      Some(Alphas.singleton(x, y))
     | (Var(x), Var(y)) when String.equal(x, y) =>
       Some(Alphas.singleton(x, x))
     | (Var(_), _) => None
@@ -725,13 +758,37 @@ let equality =
     | (ProofOf(e1), ProofOf(e2)) => exp'(e1, e2)
     | (ProofOf(_), _) => false
     | (Sig(items1), Sig(items2)) =>
-      List.length(items1) == List.length(items2)
-      && List.for_all2_exn(items1, items2, ~f=sig_(alphas_exp, alphas_typ))
+      sig_items(alphas_exp, alphas_typ, items1, items2)
     | (Sig(_), _) => false
     | (DrvQuoteTy(s1), DrvQuoteTy(s2)) => s1 == s2
     | (DrvQuoteTy(_), _) => false
     };
   }
+  /* Signature items bind left to right, like module items. */
+  and sig_items =
+      (
+        alphas_exp: Alphas.t,
+        alphas_typ: Alphas.t,
+        items1: list(TermBase.Sig.t),
+        items2: list(TermBase.Sig.t),
+      )
+      : bool =>
+    switch (items1, items2) {
+    | ([], []) => true
+    | ([s1, ...rest1], [s2, ...rest2]) =>
+      switch (sig_binds(alphas_exp, alphas_typ, s1, s2)) {
+      | Some((bound_exp, bound_typ)) =>
+        sig_items(
+          Alphas.combine(bound_exp, alphas_exp),
+          Alphas.combine(bound_typ, alphas_typ),
+          rest1,
+          rest2,
+        )
+      | None => false
+      }
+    | ([], [_, ..._])
+    | ([_, ..._], []) => false
+    }
   and sig_ =
       (
         alphas_exp: Alphas.t,
@@ -739,26 +796,40 @@ let equality =
         s1: TermBase.Sig.t,
         s2: TermBase.Sig.t,
       )
-      : bool => {
+      : bool =>
+    sig_binds(alphas_exp, alphas_typ, s1, s2) |> Option.is_some
+  /* Compare two signature items; see [mod_binds]. SigLet and SigType names
+     become labels, so they are compared literally. */
+  and sig_binds =
+      (
+        alphas_exp: Alphas.t,
+        alphas_typ: Alphas.t,
+        s1: TermBase.Sig.t,
+        s2: TermBase.Sig.t,
+      )
+      : option((Alphas.t, Alphas.t)) => {
     let typ' = typ(alphas_exp, alphas_typ);
-    let tpat' = (tp1, tp2) => Option.is_some(tpat(tp1, tp2));
     let any' = any(alphas_exp, alphas_typ);
+    let nothing_bound = Some((Alphas.empty, Alphas.empty));
     switch (s1 |> Annotated.term_of, s2 |> Annotated.term_of) {
-    | (EmptyHole, EmptyHole) => true
-    | (EmptyHole, _) => false
-    | (Invalid(s1), Invalid(s2)) => String.equal(s1, s2)
-    | (Invalid(_), _) => false
-    | (MultiHole(xs1), MultiHole(xs2)) =>
-      List.length(xs1) == List.length(xs2)
-      && List.for_all2_exn(xs1, xs2, ~f=any')
-    | (MultiHole(_), _) => false
-    /* SigLet names become labels, like ModLet */
+    | (EmptyHole, EmptyHole) => nothing_bound
+    | (EmptyHole, _) => None
+    | (Invalid(s1), Invalid(s2)) when String.equal(s1, s2) => nothing_bound
+    | (Invalid(_), _) => None
+    | (MultiHole(xs1), MultiHole(xs2))
+        when
+          List.length(xs1) == List.length(xs2)
+          && List.for_all2_exn(xs1, xs2, ~f=any') => nothing_bound
+    | (MultiHole(_), _) => None
     | (SigLet(p1), SigLet(p2)) =>
       pat_names_equal(alphas_exp, alphas_typ, p1, p2)
-    | (SigLet(_), _) => false
-    | (SigType(tp1, t1), SigType(tp2, t2)) =>
-      tpat'(tp1, tp2) && typ'(t1, t2)
-    | (SigType(_, _), _) => false
+      |> Option.map(~f=bound => (bound, Alphas.empty))
+    | (SigLet(_), _) => None
+    | (SigType(tp1, t1), SigType(tp2, t2)) when typ'(t1, t2) =>
+      tpat(tp1, tp2)
+      |> Option.filter(~f=Alphas.is_literal)
+      |> Option.map(~f=bound => (Alphas.empty, bound))
+    | (SigType(_, _), _) => None
     };
   }
   and mpat =
