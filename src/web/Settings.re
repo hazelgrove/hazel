@@ -119,6 +119,34 @@ module Model = {
   let completion_display = (settings: t): CompletionDisplay.t =>
     !settings.quiver ? Hidden : settings.quiver_flagpole ? Flag : Quiver;
 
+  /* Fields written only by non-undoable actions (see Update.kind_of):
+     panel and navigation state. Undo and redo restore a whole-page snapshot,
+     so without this a panel toggled after an edit would be rolled back when
+     the edit is undone. Returns `settings` itself when nothing differs, so
+     History's physical-equality checks still hold. autoprobe_mode is not
+     here: SetAutoprobe (undoable) and ApplyAutoprobe (not) both write it. */
+  let keep_non_undoable = (~from: t, settings: t): t => {
+    let same = (a, b) => phys_equal(a, b) || Poly.equal(a, b);
+    same(from.sidebar, settings.sidebar)
+    && same(from.explainThis, settings.explainThis)
+    && Bool.equal(from.show_log_panel, settings.show_log_panel)
+    && Bool.equal(from.show_debug_panel, settings.show_debug_panel)
+    && Bool.equal(from.benchmark, settings.benchmark)
+    && Bool.equal(from.cap_undo_stack, settings.cap_undo_stack)
+    && same(from.shortcut_overrides, settings.shortcut_overrides)
+      ? settings
+      : {
+        ...settings,
+        sidebar: from.sidebar,
+        explainThis: from.explainThis,
+        show_log_panel: from.show_log_panel,
+        show_debug_panel: from.show_debug_panel,
+        benchmark: from.benchmark,
+        cap_undo_stack: from.cap_undo_stack,
+        shortcut_overrides: from.shortcut_overrides,
+      };
+  };
+
   [@deriving (show({with_path: false}), sexp, yojson)]
   type persistent = t;
 };
@@ -203,9 +231,22 @@ module Update = {
        autosaved (and so no statics recompute), not logged. */
     | Transient;
 
-  /* Exhaustive on purpose: a new action has to choose its kind. */
-  let kind_of: t => kind =
-    fun
+  /* Exhaustive on purpose: a new action has to choose its kind. Takes the
+     current settings only so a no-op re-send can be Transient. */
+  let kind_of = (~settings: Model.t, action: t): kind =>
+    switch (action) {
+    /* Re-sent after every evaluation of the Shortcuts config slide, so a
+       re-send of the current overrides is Transient (no recompute, autosave
+       or log entry). */
+    | SetShortcutOverrides(overrides)
+        when
+          List.equal(
+            ((a, x), (b, y)) =>
+              String.equal(a, b) && Option.equal(String.equal, x, y),
+            overrides,
+            settings.shortcut_overrides,
+          ) =>
+      Transient
     | Captions
     | SecondaryIcons
     | Statics
@@ -243,10 +284,18 @@ module Update = {
     | Evaluation(ProjectTables) => Undoable
     /* Toggles the stepper's own settings popover. */
     | Evaluation(ShowSettings)
-    /* Dispatched alongside a proof-step button, not chosen by the user. */
+    /* Dispatched alongside a proof-step button (MissingStep.re), not chosen
+       by the user. */
     | Evaluation(ForceShowRecord)
-    /* Panel visibility and navigation, not program state. */
-    | Sidebar(_)
+    /* Panel visibility and navigation, not program state. Listed per
+       constructor so a new sidebar action has to be classified here. */
+    | Sidebar(ToggleShow)
+    | Sidebar(SwitchPanel(_))
+    | Sidebar(Problems(_))
+    | Sidebar(ToggleDebugRaw)
+    | Sidebar(ToggleDebugExpanded(_))
+    | Sidebar(ToggleWorkerEncoding(_))
+    | Sidebar(ToggleSettingsFolded(_))
     | ShowLogPanel
     | ShowDebugPanel
     | Benchmark
@@ -266,10 +315,12 @@ module Update = {
        Still an edit so the probe views re-render. */
     | SampleStickyInPlace => NotUndoable
     /* Mouse enter/leave over an ExplainThis span. */
-    | ExplainThis(SetHighlight(Hover(_) | UnsetHover)) => Transient;
+    | ExplainThis(SetHighlight(Hover(_) | UnsetHover)) => Transient
+    };
 
-  let return_for = (action: t, settings: Model.t): Updated.t(Model.t) =>
-    switch (kind_of(action)) {
+  let return_for =
+      (~before: Model.t, action: t, settings: Model.t): Updated.t(Model.t) =>
+    switch (kind_of(~settings=before, action)) {
     | Undoable => Updated.return(~scroll=Never, settings)
     | NotUndoable => Updated.return(~scroll=Never, ~historic=false, settings)
     | Transient => Updated.return_quiet(settings)
@@ -630,7 +681,7 @@ module Update = {
         }
       }
     )
-    |> return_for(action);
+    |> return_for(~before=settings, action);
   };
 };
 
