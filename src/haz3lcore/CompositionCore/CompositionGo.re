@@ -119,6 +119,9 @@ module Local = {
       )
       : option((Segment.t, option(Segment.t))) => {
     switch (action) {
+    | AddTest(_)
+    | UpdateTest(_)
+    | DeleteTest(_)
     | Insert(_, _, _) =>
       let* old_segment =
         PerfTimer.time("diff/segment", () =>
@@ -182,6 +185,9 @@ module Local = {
       | Update(Body, _, _) => (true, true, true)
       | Update(Pattern, _, _) => (true, false, false)
       | Update(BindingClause, _, _) => (false, true, false)
+      | AddTest(_)
+      | UpdateTest(_)
+      | DeleteTest(_)
       | Insert(_, _, _) => (false, false, false)
       | Delete(BindingClause, _) => (false, true, false)
       | Delete(Body, _) => (false, false, true)
@@ -1167,7 +1173,37 @@ module Local = {
         ~syntax: CachedSyntax.t,
         ~mk_statics: Zipper.t => StaticsBase.Map.t,
       ) => {
+    let validate_test_edit = edited =>
+      switch (edited) {
+      | Error(msg) => Error(Action.Failure.Composition_action_failure(msg))
+      | Ok(z) =>
+        let after = ErrorPrint.all(mk_statics(z));
+        List.length(after) > List.length(ErrorPrint.all(initial_info_map))
+          ? Error(
+              Action.Failure.Composition_action_failure(
+                "Test edit introduces static errors: "
+                ++ String.concat(~sep=", ", after),
+              ),
+            )
+          : Ok(z);
+      };
     switch (e) {
+    | AddTest(code) =>
+      switch (AgentTestEdits.append_test(initial_z, code)) {
+      | Some(z) => validate_test_edit(Ok(z))
+      | None =>
+        Error(
+          Action.Failure.Composition_action_failure(
+            "Test must parse as a Hazel predicate or test block.",
+          ),
+        )
+      }
+    | UpdateTest(fragment, code) =>
+      validate_test_edit(
+        AgentTestEdits.update_test(initial_z, fragment, code),
+      )
+    | DeleteTest(fragment) =>
+      validate_test_edit(AgentTestEdits.delete_test(initial_z, fragment))
     | Update(Definition, path, code) =>
       let initial_node = path_to_node(initial_node_map, path);
       let target_id = Utils.get_inner_term_id(Def, initial_node);
@@ -1595,7 +1631,14 @@ module Local = {
       | Some(m) => m
       | None => mk_statics(z)
       };
-    switch (build(z, initial_info_map)) {
+    let nodes =
+      switch (a) {
+      | AddTest(_)
+      | UpdateTest(_)
+      | DeleteTest(_) => Some(Id.Map.empty)
+      | _ => build(z, initial_info_map)
+      };
+    switch (nodes) {
     | None => Error(Action.Failure.Cant_derive_local_AST_information)
     | Some(initial_node_map) =>
       edit_dispatch(
