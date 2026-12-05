@@ -95,6 +95,7 @@ let (suite, exit_with_test_status) =
     @ [Test_UnusedWarnings.tests]
     @ Test_Indication.tests
     @ Test_Autoprobe.tests
+    @ Test_DefForm.tests
     @ [
       Test_VarHighlight.tests,
       Test_Evaluator_ProbeNav.tests,
