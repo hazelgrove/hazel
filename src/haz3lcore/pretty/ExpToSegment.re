@@ -348,7 +348,6 @@ let external_precedence_typ = (tp: Typ.t) =>
   | Unknown({term: TupLabel(_), _})
   | Unknown({term: TupLabelArg(_), _})
   | Unknown({term: Meet(_), _})
-  | Unknown({term: TypeSubstitution(_), _})
   | Var(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -869,8 +868,7 @@ and parenthesize_typ =
         LArrow(_) | RArrow(_) | NProduct(_) | MList(_) | RForall(_) |
         TupLabel(_) |
         TupLabelArg(_) |
-        Meet(_) |
-        TypeSubstitution(_),
+        Meet(_),
       _,
     })
   | Atom(_)
@@ -999,29 +997,22 @@ and parenthesize_tpat =
       tpat: TPat.t,
     )
     : TPat.t => {
-  switch (tpat.term) {
-  | Unknown({term: Hole(MultiHole(xs)), _} as prov) => {
-      ...tpat,
-      term:
-        Unknown({
-          ...prov,
-          term:
-            Hole(
-              MultiHole(
-                List.map(
-                  parenthesize_any(
-                    ~parenthesization,
-                    ~show_ascriptions,
-                    ~show_filters,
-                  ),
-                  xs,
-                ),
-              ),
-            ),
-        }),
-    }
-  | Unknown(_)
-  | Var(_) => tpat
+  let (term, rewrap: TPat.term => TPat.t) = IdTagged.unwrap(tpat);
+  switch (term) {
+  // Indivisible forms dont' change
+  | Var(_)
+  | Invalid(_)
+  | EmptyHole => tpat
+
+  // Other forms
+  | MultiHole(xs) =>
+    MultiHole(
+      List.map(
+        parenthesize_any(~parenthesization, ~show_ascriptions, ~show_filters),
+        xs,
+      ),
+    )
+    |> rewrap
   };
 }
 
@@ -2914,8 +2905,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
         LArrow(_) | RArrow(_) | NProduct(_) | MList(_) | RForall(_) |
         TupLabel(_) |
         TupLabelArg(_) |
-        Meet(_) |
-        TypeSubstitution(_),
+        Meet(_),
       _,
     })
   | Unknown({term: Hole(EmptyHole), _}) =>
@@ -3238,21 +3228,9 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
   let wrap = wrap_with_secondary(~secondary=settings.secondary);
   /* Use settings-aware concatenation and form building */
   switch (tpat |> IdTagged.term_of) {
-  | Unknown({term: Hole(Invalid(t)), _}) =>
+  | Invalid(t) =>
     wrap(tpat, invalid_to_pretty(tpat |> TPat.rep_id, Sort.TPat, t))
-  | Unknown({
-      term:
-        Internal | SynSwitch | Hole(EmptyHole | CycleHole) | LArrow(_) |
-        RArrow(_) |
-        NProduct(_) |
-        MList(_) |
-        RForall(_) |
-        TupLabel(_) |
-        TupLabelArg(_) |
-        Meet(_) |
-        TypeSubstitution(_),
-      _,
-    }) =>
+  | EmptyHole =>
     let id = tpat |> TPat.rep_id;
     let seg =
       switch (hole_lexeme(tpat.annotation)) {
@@ -3266,7 +3244,7 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
         ])
       };
     wrap(tpat, seg);
-  | Unknown({term: Hole(MultiHole(xs)), _}) =>
+  | MultiHole(xs) =>
     let+ xs = xs |> List.map(any_to_pretty(~settings: Settings.t)) |> all;
     /* Use IDs from the term for grout pieces, like Tuple uses for commas.
        For N elements, we need N-1 grout pieces (one between each pair). */

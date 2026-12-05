@@ -6,7 +6,7 @@ open Info;
    types and the solver remains independent of the checking traversal. */
 let of_info_map = (m: StaticsBase.Map.t): list(Typ.equivalence) => {
   let constraints = ref([]);
-  let seen_provs = ref(ProvMap.empty);
+  let seen_provs = Hashtbl.create(32);
   let add = (ctx, left, right) => {
     let left = Typ.normalize(ctx, left);
     let right = Typ.normalize(ctx, right);
@@ -16,9 +16,9 @@ let of_info_map = (m: StaticsBase.Map.t): list(Typ.equivalence) => {
   };
   let unknown = p => Unknown(p) |> Typ.temp;
   let rec visit_prov = (ctx, p: Prov.t) => {
-    let key = StringProv.of_prov(p);
-    if (Prov.is_identified(p) && !ProvMap.mem(key, seen_provs^)) {
-      seen_provs := ProvMap.add(key, (), seen_provs^);
+    let key = (Prov.to_string(p.term), IdTagged.rep_id(p));
+    if (Prov.is_identified(p) && !Hashtbl.mem(seen_provs, key)) {
+      Hashtbl.add(seen_provs, key, ());
       let project = term =>
         unknown({
           ...p,
@@ -49,12 +49,7 @@ let of_info_map = (m: StaticsBase.Map.t): list(Typ.equivalence) => {
         visit_prov(ctx, base);
       | RForall(term) =>
         let base = parent(term);
-        let binder =
-          Unknown({
-            ...p,
-            term: SynSwitch,
-          })
-          |> TPat.temp;
+        let binder = EmptyHole |> TPat.temp;
         add(ctx, unknown(base), Poly(binder, unknown(p)) |> Typ.temp);
         visit_prov(ctx, base);
       | TupLabel(term)
@@ -68,7 +63,6 @@ let of_info_map = (m: StaticsBase.Map.t): list(Typ.equivalence) => {
         );
         visit_prov(ctx, base);
       | NProduct(_, term) => visit_prov(ctx, parent(term))
-      | TypeSubstitution(_)
       | Hole(_)
       | Internal
       | SynSwitch => ()
@@ -153,27 +147,6 @@ let of_info_map = (m: StaticsBase.Map.t): list(Typ.equivalence) => {
           };
         | ListLit(es) =>
           constrain_branches(i.ctx, List.filter_map(exp_ty, es))
-        | TypAp(fn, ty_arg) =>
-          switch (exp_ty(fn)) {
-          | Some(fn_ty) =>
-            let (binder, body) = MatchedTyp.poly_pair_tolerant(i.ctx, fn_ty);
-            let binder =
-              Option.value(
-                ~default=
-                  Unknown(TypeSubstitution(ty_arg) |> Prov.fresh)
-                  |> TPat.temp,
-                binder,
-              );
-            let substitution =
-              Unknown(TypeSubstitution(ty_arg) |> Prov.fresh) |> TPat.temp;
-            constrain(i.ctx, fn_ty, Poly(substitution, body) |> Typ.temp);
-            constrain(
-              i.ctx,
-              Poly(binder, body) |> Typ.temp,
-              Poly(substitution, i.elab_syn_ty) |> Typ.temp,
-            );
-          | None => ()
-          }
         | _ => ()
         };
       | InfoPat(i) when id == Pat.rep_id(i.user_term) =>
@@ -204,8 +177,7 @@ let has_holes = (m: StaticsBase.Map.t): bool =>
   Id.Map.exists(
     (_, info) =>
       switch (info) {
-      | InfoTyp({user_term: {term: Unknown(p), _}, _})
-      | InfoTPat({user_term: {term: Unknown(p), _}, _}) =>
+      | InfoTyp({user_term: {term: Unknown(p), _}, _}) =>
         Prov.is_identified(p)
       | _ => false
       },

@@ -419,8 +419,7 @@ let abbreviate_label =
 let indet_term: Exp.term = Invalid("?");
 let indet_term_typ: Typ.term = Unknown(Internal |> Prov.fresh);
 let indet_term_pat: Pat.term = Invalid("?");
-let indet_term_tpat: TPat.term =
-  Unknown(Hole(Invalid("?")) |> Prov.anonymous);
+let indet_term_tpat: TPat.term = Invalid("?");
 
 let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
   let initial = available^;
@@ -1756,26 +1755,38 @@ and abbreviate_typ = (typ: Typ.t): Typ.t => {
     };
   };
 }
-and abbreviate_tpat = (tpat: TPat.t): TPat.t => {
-  let typ: Typ.t = {
-    term:
+and abbreviate_tpat = (tpat: TPat.t): TPat.t =>
+  if (available^ <= 0) {
+    available := available^ - ellipsis_cost;
+    {
+      ...tpat,
+      term: Invalid(flat_ellipses),
+    };
+  } else {
+    let rewrap = term => {
+      ...tpat,
+      term,
+    };
+    let term =
       switch (tpat.term) {
-      | Var(v) => Var(v)
-      | Unknown(p) => Unknown(p)
-      },
-    annotation: tpat.annotation,
-  };
-  let typ = abbreviate_typ(typ);
-  {
-    term:
-      switch (typ.term) {
-      | Var(v) => Var(v)
-      | Unknown(p) => Unknown(p)
-      | _ => indet_term_tpat
-      },
-    annotation: typ.annotation,
-  };
-}
+      | EmptyHole => tpat.term
+      | Invalid(str) =>
+        let abbreviated =
+          is_comment_token(str)
+            ? abbreviate_string_token(~min_len=available^, str)
+            : abbreviate_str(available^, str);
+        Invalid(abbreviated);
+      | Var(v) => Var(abbreviate_str(available^, v))
+      | MultiHole(things) =>
+        if (available^ <= 1) {
+          indet_term_tpat;
+        } else {
+          available := available^ - 1; // space
+          MultiHole(List.map(abbreviate_any, things));
+        }
+      };
+    rewrap(term);
+  }
 and abbreviate_any = (any: Any.t): Any.t =>
   switch (any) {
   | Exp(e) => Exp(abbreviate_exp(e))

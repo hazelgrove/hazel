@@ -473,13 +473,15 @@ let tests = [
     count_tests
     @ [
       test_case(
-        "A type-pattern hole's provenance is not a rendered token",
+        "Inference provenance IDs are not rendered tokens",
         `Quick,
         () => {
           let dynamic_typ =
             IdTagged.FreshGrammar.Typ.rec_(
               IdTagged.FreshGrammar.TPat.empty_hole(),
-              IdTagged.FreshGrammar.Typ.prod([]),
+              IdTagged.FreshGrammar.Typ.list(
+                IdTagged.FreshGrammar.Typ.empty_hole(),
+              ),
             );
           let {dynamic_ids, emitted, _} =
             dynamic_ids_and_printed(

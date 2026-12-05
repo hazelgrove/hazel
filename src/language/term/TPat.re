@@ -1,6 +1,8 @@
 [@deriving (show({with_path: false}), sexp, yojson, enumerate, eq)]
 type cls =
-  | Unknown(Prov.cls)
+  | Invalid
+  | EmptyHole
+  | MultiHole
   | Var;
 
 include TermBase.TPat;
@@ -14,18 +16,22 @@ let fresh: term => t = IdTagged.fresh;
 
 let hole = (tms: list(TermBase.Any.t)): TermBase.TPat.term =>
   switch (tms) {
-  | [] => Unknown(Hole(EmptyHole) |> Prov.fresh)
-  | [_, ..._] => Unknown(Hole(MultiHole(tms)) |> Prov.fresh)
+  | [] => EmptyHole
+  | [_, ..._] => MultiHole(tms)
   };
 
 let cls_of_term: Grammar.tpat_term('a) => cls =
   fun
-  | Unknown({term: p, _}) => Unknown(Prov.cls_of_term(p))
+  | Invalid(_) => Invalid
+  | EmptyHole => EmptyHole
+  | MultiHole(_) => MultiHole
   | Var(_) => Var;
 
 let show_cls: cls => string =
   fun
-  | Unknown(p) => Prov.show_cls(p)
+  | Invalid => "Invalid type alias"
+  | MultiHole => "Broken type alias"
+  | EmptyHole => "Type alias hole"
   | Var => "Type alias";
 
 let temp: term => t =

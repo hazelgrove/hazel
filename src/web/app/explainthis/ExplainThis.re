@@ -1531,8 +1531,7 @@ let decide =
           LArrow(_) | RArrow(_) | NProduct(_) | MList(_) | RForall(_) |
           TupLabel(_) |
           TupLabelArg(_) |
-          Meet(_) |
-          TypeSubstitution(_),
+          Meet(_),
         _,
       })
     | Unknown({term: Hole(EmptyHole), _}) => get_message(HoleTyp.empty_hole)
@@ -1655,11 +1654,9 @@ let decide =
     };
   | Some(InfoTPat(info)) =>
     switch (info.user_term.term) {
-    | Unknown({term: Hole(Invalid(_)), _}) =>
-      Prose("Type names must begin with a capital letter")
-    | Unknown({term: Hole(MultiHole(_)), _}) =>
-      get_message(HoleTPat.multi_hole_tpats)
-    | Unknown(_) => get_message(HoleTPat.empty_hole_tpats)
+    | Invalid(_) => Prose("Type names must begin with a capital letter")
+    | EmptyHole => get_message(HoleTPat.empty_hole_tpats)
+    | MultiHole(_) => get_message(HoleTPat.multi_hole_tpats)
     | Var(v) => get_message(VarTPat.var_typ_pats(v))
     }
   | Some(InfoDrv({term, _})) =>

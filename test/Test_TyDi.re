@@ -347,16 +347,7 @@ let flagged_tests = (
       Alcotest.check(
         Alcotest.option(typ_t),
         "typfun ",
-        Some(
-          Typ.temp(
-            Poly(
-              TPat.temp(
-                Unknown(Hole(EmptyHole) |> Language.Prov.anonymous),
-              ),
-              unk,
-            ),
-          ),
-        ),
+        Some(Typ.temp(Poly(TPat.temp(EmptyHole), unk))),
         List.assoc_opt("typfun ", of_leading_delim),
       )
     ),

@@ -85,7 +85,7 @@ let mk_info =
       switch (Statics.Map.lookup(p.id, statics)) {
       | Some(InfoTyp({user_term, _})) =>
         Option.bind(provenance(user_term), prov =>
-          Inference.TypSolutionMap.lookup_prov(
+          Inference.SolutionMap.lookup_prov(
             prov,
             Inference.of_info_map(statics),
           )
@@ -95,8 +95,8 @@ let mk_info =
     Option.bind(
       solution,
       s => {
-        let choices = lazy(Solution.TypSolution.expand_solution(s));
-        if (Solution.TypSolution.has_multiple_solutions(s)) {
+        let choices = lazy(Inference.Solution.all_types_from_solution(s));
+        if (Inference.Solution.has_multiple_types(s)) {
           Some(ProjectorBase.Many(choices));
         } else {
           Option.map(

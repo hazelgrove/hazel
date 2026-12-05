@@ -1584,7 +1584,7 @@ and tpat_term: unsorted => TPat.term = {
         | (F(Tok(t)), []) when is_hole_label(t) =>
           set_lexeme(t);
           hole(tm);
-        | (F(Tok(t)), []) => Unknown(Hole(Invalid(t)) |> Prov.fresh)
+        | (F(Tok(t)), []) => Invalid(t)
         | (ProjWrap, [TPat(body)]) => body.term
         | _ => hole(tm)
         },

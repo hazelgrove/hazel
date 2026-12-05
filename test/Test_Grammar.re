@@ -152,25 +152,22 @@ let sample_pattern = (cls_pat: Pat.cls): Grammar.UnitGrammar.pat => {
 let sample_prov = (cls_prov: Language.Prov.cls): Grammar.UnitGrammar.typ_prov => {
   Grammar.UnitGrammar.(
     TypeProvenance.(
-      Typ.(
-        switch (cls_prov) {
-        | Invalid => hole(Invalid("invalid"))
-        | EmptyHole => hole(EmptyHole)
-        | CycleHole => hole(CycleHole)
-        | SynSwitch => syn_switch()
-        | Internal => internal()
-        | LArrow => larrow(Hole(EmptyHole))
-        | RArrow => rarrow(Hole(EmptyHole))
-        | NProduct => nproduct(0, Hole(EmptyHole))
-        | MList => mlist(Hole(EmptyHole))
-        | RForall => rforall(Hole(EmptyHole))
-        | TupLabelProv => tup_label_label(Hole(EmptyHole))
-        | TupLabelArg => tup_label_arg(Hole(EmptyHole))
-        | Meet => meet(hole(EmptyHole), hole(EmptyHole))
-        | TypeSubstitution => type_substitution(unknown(hole(EmptyHole)))
-        | MultiHole => hole(MultiHole([]))
-        }
-      )
+      switch (cls_prov) {
+      | Invalid => hole(Invalid("invalid"))
+      | EmptyHole => hole(EmptyHole)
+      | CycleHole => hole(CycleHole)
+      | SynSwitch => syn_switch()
+      | Internal => internal()
+      | LArrow => larrow(Hole(EmptyHole))
+      | RArrow => rarrow(Hole(EmptyHole))
+      | NProduct => nproduct(0, Hole(EmptyHole))
+      | MList => mlist(Hole(EmptyHole))
+      | RForall => rforall(Hole(EmptyHole))
+      | TupLabelProv => tup_label_label(Hole(EmptyHole))
+      | TupLabelArg => tup_label_arg(Hole(EmptyHole))
+      | Meet => meet(hole(EmptyHole), hole(EmptyHole))
+      | MultiHole => hole(MultiHole([]))
+      }
     )
   );
 };
@@ -231,16 +228,12 @@ let sample_type = (cls_typ: Typ.cls): Grammar.UnitGrammar.typ => {
 let sample_tpat = (cls_tpat: TPat.cls): Grammar.UnitGrammar.tpat => {
   Grammar.UnitGrammar.(
     TPat.(
-      TypeProvenance.(
-        switch (cls_tpat) {
-        | Unknown(MultiHole) =>
-          unknown(
-            hole(MultiHole([TPat(empty_hole()), TPat(empty_hole())])),
-          )
-        | Unknown(p) => unknown(sample_prov(p))
-        | Var => var("x")
-        }
-      )
+      switch (cls_tpat) {
+      | Invalid => invalid("invalid")
+      | EmptyHole => empty_hole()
+      | Var => var("x")
+      | MultiHole => multi_hole([TPat(empty_hole()), TPat(empty_hole())])
+      }
     )
   );
 };

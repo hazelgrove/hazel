@@ -1006,7 +1006,6 @@ let rec is_prov_syn = (prov: Prov.term): bool => {
   | SynSwitch => true
   | Internal => false
   | Hole(_) => false
-  | TypeSubstitution(_) => false
   };
 };
 
@@ -1116,7 +1115,9 @@ let rec needs_parens = (ty: t): bool =>
 let pretty_print_tvar = (tv: TPat.t): string =>
   switch (IdTagged.term_of(tv)) {
   | Var(x) => x
-  | Unknown(_) => "?"
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => "?"
   };
 
 /* Essentially recreates web/view/Type.re's view_ty but with string output */

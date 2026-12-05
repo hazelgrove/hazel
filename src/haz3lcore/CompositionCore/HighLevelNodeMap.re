@@ -249,9 +249,9 @@ module Namer = {
   let mk_name_from_tpat = (tpat: TermBase.tpat_t) => {
     switch (tpat.term) {
     | Var(name)
-    | Unknown({term: Hole(Invalid(name)), _}) => name
-    | Unknown({term: Hole(MultiHole(_)), _}) => "{multi type pattern hole}"
-    | Unknown(_) => "{empty type pattern hole}"
+    | Invalid(name) => name
+    | EmptyHole => "{empty type pattern hole}"
+    | MultiHole(_) => "{multi type pattern hole}"
     };
   };
 

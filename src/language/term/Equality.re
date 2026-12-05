@@ -777,7 +777,6 @@ let equality =
         p2: Prov.term,
       )
       : bool => {
-    let typ' = typ(alphas_exp, alphas_typ);
     let typ_prov' = typ_prov(alphas_exp, alphas_typ);
     let any' = any(alphas_exp, alphas_typ);
     switch (p1, p2) {
@@ -792,7 +791,6 @@ let equality =
     | (Hole(MultiHole(xs1)), Hole(MultiHole(xs2)))
         when List.length(xs1) == List.length(xs2) =>
       List.equal(any', xs1, xs2)
-    | (TypeSubstitution(t1), TypeSubstitution(t2)) => typ'(t1, t2)
     | (Hole(MultiHole(_)), _) => false
     | (Internal, Internal) => true
     | (Internal, _) => false
@@ -816,14 +814,12 @@ let equality =
     | (MList(_), _)
     | (NProduct(_), _)
     | (LArrow(_), _)
-    | (RArrow(_), _)
-    | (TypeSubstitution(_), _) => false
+    | (RArrow(_), _) => false
     };
   }
   and tpat =
-      (alphas_exp: Alphas.t, alphas_typ: Alphas.t, tp1: TPat.t, tp2: TPat.t)
+      (_alphas_exp: Alphas.t, _alphas_typ: Alphas.t, tp1: TPat.t, tp2: TPat.t)
       : option(Alphas.t) => {
-    let typ_prov' = typ_prov(alphas_exp, alphas_typ);
     switch (tp1 |> Annotated.term_of, tp2 |> Annotated.term_of) {
     // Variables: special case depending on alpha equivalence.
     | (Var(x), Var(y)) when type_alpha => Some(Alphas.singleton(x, y))
@@ -831,12 +827,22 @@ let equality =
     | (Var(_), _) => None
 
     // Holes: equal if provenance is ignored
-    | (Unknown(_), Unknown(_)) when ignore_unknown_provenance =>
+    | (
+        EmptyHole | MultiHole(_) | Invalid(_),
+        EmptyHole | MultiHole(_) | Invalid(_),
+      )
+        when ignore_unknown_provenance =>
       Some(Alphas.empty)
-    | (Unknown({term: p1, _}), Unknown({term: p2, _}))
-        when typ_prov'(p1, p2) =>
+    | (EmptyHole, EmptyHole) => Some(Alphas.empty)
+    | (EmptyHole, _) => None
+    | (Invalid(s1), Invalid(s2)) when s1 == s2 => Some(Alphas.empty)
+    | (Invalid(_), _) => None
+    | (MultiHole(xs1), MultiHole(xs2))
+        when
+          List.length(xs1) == List.length(xs2)
+          && List.equal((_, _) => true, xs1, xs2) =>
       Some(Alphas.empty)
-    | (Unknown(_), _) => None
+    | (MultiHole(_), _) => None
     };
   }
   and rul =

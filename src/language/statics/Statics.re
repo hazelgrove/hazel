@@ -1802,9 +1802,7 @@ and uexp_to_info_map =
         };
       }
     | TypAp(fn, utyp) =>
-      let typfn_ana =
-        Poly(Unknown(Hole(EmptyHole) |> Prov.fresh) |> TPat.fresh, syn)
-        |> Typ.temp;
+      let typfn_ana = Poly(EmptyHole |> TPat.fresh, syn) |> Typ.temp;
       let (fn, fn_elab, m) = go(~ana=typfn_ana, fn, m);
       let (_, m) =
         utyp_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utyp, m);
@@ -2650,7 +2648,9 @@ and uexp_to_info_map =
           m,
         );
       | Var(_)
-      | Unknown(_) =>
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) =>
         let (
           {co_ctx, probe_targets, elab_syn_ty: ty_body, _}: Info.exp,
           body_elab,
@@ -4152,17 +4152,14 @@ and utpat_to_info_map =
   let status_for_node =
       (utpat: TPat.t): (list(Mark.t), option(Message.ok_tpat)) =>
     switch (utpat.term) {
-    | Unknown({term: Hole(EmptyHole), _}) => ([], Some(Message.Empty))
+    | EmptyHole => ([], Some(Message.Empty))
     | Var(name) when Ctx.is_base_typ(name) => (
         [TPatShadowsType(name, BaseTyp)],
         None,
       )
     | Var(name) => ([], Some(Message.Var(name)))
-    | Unknown({term: Hole(Invalid(_)), _}) => (
-        [TPatNotAVar(NotCapitalized)],
-        None,
-      )
-    | Unknown(_) => ([TPatNotAVar(Other)], None)
+    | Invalid(_) => ([TPatNotAVar(NotCapitalized)], None)
+    | MultiHole(_) => ([TPatNotAVar(Other)], None)
     };
   let add = m => {
     let st = status_for_node(utpat);
@@ -4181,10 +4178,11 @@ and utpat_to_info_map =
   let ancestors = (); // Deliberately shadowed so there's no risk of using it by mistake
   let _ = ancestors;
   switch (term) {
-  | Unknown({term: Hole(MultiHole(tms)), _}) =>
+  | MultiHole(tms) =>
     let (_, _, m) = multi(~ctx, ~ancestors=ancestors_inclusive, m, tms);
     add(m);
-  | Unknown(_)
+  | Invalid(_)
+  | EmptyHole
   | Var(_) => add(m)
   };
 }

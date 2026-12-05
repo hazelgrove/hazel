@@ -15,8 +15,7 @@ type cls =
   | RForall
   | TupLabelProv
   | TupLabelArg
-  | Meet
-  | TypeSubstitution;
+  | Meet;
 
 let cls_of_term: Grammar.type_provenance('a) => cls =
   fun
@@ -33,8 +32,7 @@ let cls_of_term: Grammar.type_provenance('a) => cls =
   | RForall(_) => RForall
   | TupLabel(_) => TupLabelProv
   | TupLabelArg(_) => TupLabelArg
-  | Meet(_) => Meet
-  | TypeSubstitution(_) => TypeSubstitution;
+  | Meet(_) => Meet;
 
 let show_cls: cls => string =
   fun
@@ -51,8 +49,7 @@ let show_cls: cls => string =
   | RForall => "Right Forall prov type"
   | TupLabelProv => "Tuple label prov"
   | TupLabelArg => "Tuple arg prov"
-  | Meet => "Join prov"
-  | TypeSubstitution => "Type substitution";
+  | Meet => "Meet provenance";
 
 let fresh: term => t = IdTagged.fresh;
 /* fresh assigns a random id, whereas temp assigns Id.invalid, which

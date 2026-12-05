@@ -1,6 +1,5 @@
 open Alcotest;
 open Language;
-open Util;
 
 module F = IdTagged.FreshGrammar;
 
@@ -9,8 +8,8 @@ let typ = testable(Fmt.using(Typ.show, Fmt.string), Typ.fast_equal);
 let choices = (hole: Typ.t, solutions) => {
   switch (hole.term) {
   | Unknown(p) =>
-    Inference.TypSolutionMap.lookup_prov(p, solutions)
-    |> Option.map(Solution.TypSolution.expand_solution)
+    Inference.SolutionMap.lookup_prov(p, solutions)
+    |> Option.map(Inference.Solution.all_types_from_solution)
     |> Option.value(~default=[])
     |> List.sort_uniq((a, b) =>
          compare(Typ.pretty_print(a), Typ.pretty_print(b))
@@ -196,22 +195,47 @@ let tests = (
       },
     ),
     test_case(
-      "Type-pattern solutions propagate into inferred polymorphic types",
+      "Type inference preserves a missing binder",
       `Quick,
       () => {
         let hole = F.Typ.empty_hole();
+        let body = F.Typ.empty_hole();
         let binder = F.TPat.empty_hole();
-        let poly = F.Typ.poly(binder, F.Typ.int());
-        let expected = F.Typ.poly(F.TPat.var("a"), F.Typ.int());
+        let poly = F.Typ.poly(binder, body);
         let solutions =
-          Inference.go(
-            [Con(hole, poly), Con(poly, expected)],
-            Id.Map.empty,
+          Inference.go([
+            Con(hole, poly),
+            Con(poly, F.Typ.poly(F.TPat.var("a"), F.Typ.int())),
+          ]);
+        switch (choices(hole, solutions)) {
+        | [{term: Poly(actual_binder, actual_body), _}] =>
+          check(
+            testable(Fmt.using(TPat.show, Fmt.string), TPat.equal),
+            "binder remains unwritten",
+            binder,
+            actual_binder,
           );
+          check(typ, "body still inferred", F.Typ.int(), actual_body);
+        | _ => fail("Expected one polymorphic type")
+        };
+      },
+    ),
+    test_case(
+      "Type inference preserves a written binder",
+      `Quick,
+      () => {
+        let hole = F.Typ.empty_hole();
+        let body = F.Typ.empty_hole();
+        let binder = F.TPat.var("a");
+        let solutions =
+          Inference.go([
+            Con(hole, F.Typ.poly(binder, body)),
+            Con(body, F.Typ.var("a")),
+          ]);
         check(
           list(typ),
-          "polymorphic binder",
-          [expected],
+          "written binder and body",
+          [F.Typ.poly(binder, F.Typ.var("a"))],
           choices(hole, solutions),
         );
       },
@@ -222,10 +246,7 @@ let tests = (
       () => {
         let hole = F.Typ.empty_hole();
         let solutions =
-          Inference.go(
-            [Con(hole, F.Typ.arrow(hole, F.Typ.int()))],
-            Id.Map.empty,
-          );
+          Inference.go([Con(hole, F.Typ.arrow(hole, F.Typ.int()))]);
         check(
           list(typ),
           "recursive arrow",
