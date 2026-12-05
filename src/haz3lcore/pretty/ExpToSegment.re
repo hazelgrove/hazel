@@ -2048,42 +2048,9 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       ]
       @ r,
     );
-  | MultiHole([x]) when op_lexeme(exp.annotation) != None =>
-    /* Stranded prefix op (see MakeTerm's Pre captures) */
-    let op = Option.value_exn(op_lexeme(exp.annotation));
-    let+ x = any_to_pretty(~settings, x);
-    wrap(exp, [pre_op_tile(exp |> Exp.rep_id, Sort.Exp, op), ...x]);
-  | MultiHole([l, r]) when op_lexeme(exp.annotation) != None =>
-    /* Unknown infix operator (see MakeTerm's exp Bin fallthrough) */
-    let op = Option.value_exn(op_lexeme(exp.annotation));
-    let id = exp |> Exp.rep_id;
-    let+ l = any_to_pretty(~settings, l)
-    and+ r = any_to_pretty(~settings, r);
-    wrap(exp, l @ [op_tile(id, Sort.Exp, op)] @ r);
   | MultiHole(es) =>
-    // TODO: Add optional newlines
-    let+ es = es |> List.map(~f=any_to_pretty(~settings)) |> all;
-    /* Use IDs from the term for grout pieces, like Tuple uses for commas.
-       For N elements, we need N-1 grout pieces (one between each pair). */
-    let num_grouts = max(0, List.length(es) - 1);
-    let ids = IdTagged.ids(exp) |> PadIds.pad_ids(num_grouts);
-    let seg =
-      switch (es) {
-      | [] => []
-      | [first, ...rest] =>
-        first
-        @ List.concat(
-            List.map2_exn(ids, rest, ~f=(id, e) =>
-              [
-                Grout({
-                  id,
-                  shape: Concave,
-                }),
-                ...e,
-              ]
-            ),
-          )
-      };
+    let+ seg =
+      multihole_to_pretty(~settings, ~sort=Sort.Exp, exp.annotation, es);
     wrap(exp, seg);
   | Parens({term: Fun(p, e, _, _), _} as inner_exp) =>
     // TODO: Add optional newlines
@@ -2830,41 +2797,9 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
       pat,
       [Piece.Projector(ProjectorCore.mk(~id, kind, syntax, model))],
     );
-  | MultiHole([x]) when op_lexeme(pat.annotation) != None =>
-    /* Stranded prefix op (see MakeTerm's Pre captures) */
-    let op = Option.value_exn(op_lexeme(pat.annotation));
-    let+ x = any_to_pretty(~settings, x);
-    wrap(pat, [pre_op_tile(pat |> Pat.rep_id, Sort.Pat, op), ...x]);
-  | MultiHole([l, r]) when op_lexeme(pat.annotation) != None =>
-    /* Unknown infix operator in pattern position (see MakeTerm's pat
-       Bin fallthrough) */
-    let op = Option.value_exn(op_lexeme(pat.annotation));
-    let id = pat |> Pat.rep_id;
-    let+ l = any_to_pretty(~settings, l)
-    and+ r = any_to_pretty(~settings, r);
-    wrap(pat, l @ [op_tile(id, Sort.Pat, op)] @ r);
   | MultiHole(es) =>
-    let+ es = es |> List.map(~f=any_to_pretty(~settings: Settings.t)) |> all;
-    /* Use IDs from the term for grout pieces, like Tuple uses for commas. */
-    let num_grouts = max(0, List.length(es) - 1);
-    let ids = IdTagged.ids(pat) |> PadIds.pad_ids(num_grouts);
-    let seg =
-      switch (es) {
-      | [] => []
-      | [first, ...rest] =>
-        first
-        @ List.concat(
-            List.map2_exn(ids, rest, ~f=(id, e) =>
-              [
-                Grout({
-                  id,
-                  shape: Concave,
-                }),
-                ...e,
-              ]
-            ),
-          )
-      };
+    let+ seg =
+      multihole_to_pretty(~settings, ~sort=Sort.Pat, pat.annotation, es);
     wrap(pat, seg);
   | Ap(p1, {term: Tuple([]), _} as arg)
       when Id.is_nullary_ap_flag(IdTagged.ids(arg)) =>
@@ -3384,8 +3319,8 @@ and sig_to_pretty = (~settings: Settings.t, item: Sig.t): pretty => {
     wrap_item(item, seg);
   };
 }
-/* A MultiHole of a sort with no MultiHole case of its own (MPat, Mod,
-   Sig), mirroring exp/pat_to_pretty's: a stranded operator (its
+/* A MultiHole's content (Exp, Pat, MPat, Mod, Sig; Typ pads its ids
+   differently and keeps its own case): a stranded operator (its
    spelling recorded as the lexeme by MakeTerm.op_hole) goes back
    before or between its kids; otherwise the kids are joined by concave
    grout under the term's ids. Kids, ids and comments all survive. */
