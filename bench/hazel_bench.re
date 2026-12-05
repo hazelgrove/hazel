@@ -1,32 +1,14 @@
-/* Editor and evaluator timings for the performance report
-   (.github/workflows/perf-report.yml, docs/performance.md). Ported from
+/* Editor and evaluator timings for the performance report: whole
+   CachedStatics and CachedSyntax passes on generated let-chains, in the
+   scenarios defined in program_benches, and evaluation of a program as
+   `hazel bench-eval` times it. What each scenario measures, and how the
+   report compares and flags timings: docs/performance.md. Ported from
    David Moon's harness in #2161, without its per-phase hooks.
 
-   Times whole passes of the editor's derived-data pipeline:
-   CachedStatics (term construction, statics, elaboration) and then
-   CachedSyntax (term construction for display, projector shapes,
-   measurement), on generated let-chains of 100 and 500 bindings, in four
-   scenarios:
-
-     cold  - a copy of the program with fresh ids, so no memo table has
-             seen it: loading a program
-     warm  - the same zipper again, every memo table primed: a pass
-             over a program that has not changed. Not the editor's
-             real update path (Editor.Update.calculate with the previous
-             state, #2771), and not much cheaper than cold.
-     move  - one cursor move after priming: the commonest action
-     edit  - one literal edited after priming: the commonest change
-
-   and evaluation of bench/eval-bench.hz as `hazel bench-eval` times it:
-   parse and statics once, then the plain (non-incremental) evaluator and
-   the incremental one seeding its cache.
-
-   Each benchmark runs --reps times after one untimed run, and the median
-   of the reps is reported, in milliseconds, as JSON on stdout. One
-   invocation is one round; bench/perf_report.py alternates rounds of two
-   builds and compares them. A benchmark that raises (say, a program the
-   build cannot parse) is left out of "results" and listed with its
-   exception under "skipped"; the others still run.
+   One invocation is one round: each benchmark runs --reps times after one
+   untimed run, and the median of the reps is written, in milliseconds, as
+   JSON. A benchmark that raises is left out of "results" and listed with
+   its exception under "skipped"; the others still run.
 
    Run under node with --expose-gc (a collection before each timed run,
    so one run's garbage is not charged to the next) and a large stack:
@@ -165,30 +147,28 @@ let pipeline_bench = (name: string, setup: unit => Zipper.t): bench => {
   },
 };
 
-let program_benches = (label: string, z: Zipper.t): list(bench) => {
-  /* warm reuses one zipper, primed here and by the untimed first run */
-  let warm = fresh_copy(z);
-  [
-    pipeline_bench(label ++ "/cold", () => fresh_copy(z)),
-    pipeline_bench(label ++ "/warm", () => warm),
-    pipeline_bench(
-      label ++ "/move",
-      () => {
-        let z = fresh_copy(z);
-        prime(z);
-        perform(z, move);
-      },
-    ),
-    pipeline_bench(
-      label ++ "/edit",
-      () => {
-        let z = fresh_copy(z);
-        prime(z);
-        perform(z, edit);
-      },
-    ),
-  ];
-};
+/* cold: a program no memo table has seen, as when one is loaded. move and
+   edit: a whole pass after one action on a primed program, so most of it
+   is a memo hit; a regression in the memo tables shows there. */
+let program_benches = (label: string, z: Zipper.t): list(bench) => [
+  pipeline_bench(label ++ "/cold", () => fresh_copy(z)),
+  pipeline_bench(
+    label ++ "/move",
+    () => {
+      let z = fresh_copy(z);
+      prime(z);
+      perform(z, move);
+    },
+  ),
+  pipeline_bench(
+    label ++ "/edit",
+    () => {
+      let z = fresh_copy(z);
+      prime(z);
+      perform(z, edit);
+    },
+  ),
+];
 
 let read_file = (path: string): string => {
   let ic = open_in_bin(path);
@@ -206,18 +186,7 @@ let eval_benchmark = (path: string): bench => {
     | Some(seg) => MakeTerm.go(seg).term
     | None => failwith("hazel_bench: cannot parse " ++ path)
     };
-  let (info_map, elab) =
-    Statics.mk(
-      CoreSettings.on,
-      Builtins.ctx_init(Some(Operators.default_mode)),
-      exp,
-    );
-  let eval_info =
-    EvalInfo.of_info_map(
-      ~probe_all=CoreSettings.on.probe_all,
-      ~targets=Id.Map.empty,
-      info_map,
-    );
+  let (elab, eval_info) = StandaloneProgram.prepare(exp);
   let timed = (label, f) => {
     gc();
     let t0 = now();
