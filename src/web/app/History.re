@@ -186,8 +186,77 @@ module Update = {
 };
 
 module View = {
+  open Virtual_dom.Vdom;
+  open Node;
+
+  let visible_entries = 20;
+
+  let history_section = (~inject, ~action, ~label, ~empty_message, entries) => {
+    let button =
+      button(
+        ~attrs=[
+          Attr.create("type", "button"),
+          List.is_empty(entries) ? Attr.disabled : Attr.empty,
+          Attr.on_click(_ => inject(action)),
+        ],
+        [text(label)],
+      );
+    let list =
+      switch (entries) {
+      | [] => p([text(empty_message)])
+      | _ =>
+        ol(
+          List.take(entries, visible_entries)
+          |> List.map(~f=(entry: Updated.t(Model.state)) =>
+               li([
+                 text(Option.value(~default="Change", entry.history_label)),
+               ])
+             ),
+        )
+      };
+    div([button, list]);
+  };
+
+  let edit_history = (~inject, model: Model.t) =>
+    details(
+      ~attrs=[Attr.class_("edit-history")],
+      [
+        summary([text("Edit history")]),
+        div(
+          ~attrs=[Attr.class_("edit-history-panel")],
+          [
+            history_section(
+              ~inject,
+              ~action=Page.Update.Globals(Undo),
+              ~label="Undo",
+              ~empty_message="No edits to undo.",
+              model.undo_stack,
+            ),
+            history_section(
+              ~inject,
+              ~action=Page.Update.Globals(Redo),
+              ~label="Redo",
+              ~empty_message="No edits to redo.",
+              model.redo_stack,
+            ),
+          ],
+        ),
+      ],
+    );
+
   let view =
-      (~get_log_and, ~inject: Update.t => Ui_effect.t(unit), model: Model.t) => {
-    Page.View.view(~get_log_and, ~inject, model.current);
+      (
+        ~log_model,
+        ~get_log_and,
+        ~inject: Update.t => Ui_effect.t(unit),
+        model: Model.t,
+      ) => {
+    Page.View.view(
+      ~log_model,
+      ~get_log_and,
+      ~inject,
+      ~edit_history=edit_history(~inject, model),
+      model.current,
+    );
   };
 };

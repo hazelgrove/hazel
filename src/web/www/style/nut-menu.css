@@ -22,6 +22,43 @@
   height: 100%;
 }
 
+.edit-history {
+  position: relative;
+  flex: none;
+  color: var(--text-strong);
+  font-size: 0.85em;
+}
+
+.edit-history > summary {
+  padding: 0.25em 0.6em;
+  cursor: pointer;
+}
+
+.edit-history-panel {
+  position: absolute;
+  top: 100%;
+  inset-inline-start: 0;
+  min-width: 12em;
+  max-height: min(55vh, 24em);
+  overflow-y: auto;
+  padding: 0.7em;
+  display: grid;
+  gap: 0.7em;
+  background-color: var(--menu-bkg);
+  border: 1px solid var(--menu-outline);
+  border-radius: 0.35em;
+  box-shadow: 0 6px 14px var(--menu-shadow);
+}
+
+.edit-history-panel ol,
+.edit-history-panel p {
+  margin: 0.35em 0 0;
+}
+
+.edit-history-panel ol {
+  padding-inline-start: 1.6em;
+}
+
 #top-bar #build-info {
   /* absorb all remaining top-bar space (content right-aligned) so a text
      selection can be started from the empty area and dragged across the
