@@ -339,9 +339,7 @@ let external_precedence_typ = (tp: Typ.t) =>
   | Var(_)
   | Atom(_)
   | DrvQuoteTy(_)
-  | Label(_)
-  | ExplicitNonlabel
-  | TupLabel(_) => Precedence.max
+  | Label(_) => Precedence.max
   | ProdProjection(_) => Precedence.type_dot
   | ProdExtension(_) => Precedence.ap
   // Same goes for forms which are already surrounded
@@ -885,18 +883,16 @@ and parenthesize_typ =
   | List(t) =>
     List(parenthesize_typ(t) |> paren_typ_at(Precedence.min)) |> rewrap
   | Prod([]) => typ
-  | Prod([t])
-      when
-        switch (t.term) {
-        | TupLabel(_) => false
-        | _ => true
-        } =>
-    // Single-element tuples are printed as (_ = e)
+  | Prod([Unlabeled(t)]) =>
+    // Single-element tuples are printed as (_ = t)
     let inner =
-      TupLabel(
-        ExplicitNonlabel |> Typ.temp,
-        parenthesize_typ(t) |> paren_typ_at(Precedence.comma),
-      )
+      Prod([
+        Labeled(
+          IdTagged.IdTag.mk_internal(IdTagged.ids(typ)),
+          Label.temp(ExplicitNonlabel),
+          parenthesize_typ(t) |> paren_typ_at(Precedence.comma),
+        ),
+      ])
       |> rewrap;
 
     if (already_paren || !should_auto_wrap_tuple) {
@@ -908,21 +904,21 @@ and parenthesize_typ =
     let inner =
       Prod(
         ts
-        |> List.map(~f=parenthesize_typ)
-        |> List.map(~f=paren_typ_at(Precedence.comma)),
+        |> List.map(
+             ~f=
+               TupleEntry.map(t =>
+                 parenthesize_typ(t) |> paren_typ_at(Precedence.comma)
+               ),
+           ),
       )
       |> rewrap;
     already_paren || !should_auto_wrap_tuple
       ? inner : Parens(inner) |> Typ.fresh;
-  | ExplicitNonlabel => typ
   | Label(_) => typ
-  | TupLabel(l, t) =>
-    TupLabel(l, parenthesize_typ(t) |> paren_typ_at(Precedence.type_prod))
-    |> rewrap
-  | ProdProjection(t1, t2) =>
+  | ProdProjection(t, l) =>
     ProdProjection(
-      parenthesize_typ(t1) |> paren_typ_at(Precedence.type_dot),
-      parenthesize_typ(t2) |> paren_typ_at(Precedence.type_dot),
+      parenthesize_typ(t) |> paren_typ_at(Precedence.type_dot),
+      l,
     )
     |> rewrap
   | ProdExtension(t1, t2) =>
@@ -2915,8 +2911,10 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   | Prod([]) =>
     wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, Token.empty_tuple))
   | Prod([t, ...ts]) =>
-    let+ t = go(t)
-    and+ ts = ts |> List.map(~f=go) |> all;
+    let entry_to_pretty =
+      tuple_entry_to_pretty(~settings, ~sort=Sort.Typ, ~go);
+    let+ t = entry_to_pretty(t)
+    and+ ts = ts |> List.map(~f=entry_to_pretty) |> all;
     wrap(
       typ,
       t
@@ -2929,8 +2927,6 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
           ),
         ),
     );
-  | ExplicitNonlabel =>
-    wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, Token.wild))
   | Label(l) =>
     wrap(
       typ,
@@ -2940,60 +2936,12 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
         quoted_label_lexeme(~settings, typ.annotation, l),
       ),
     )
-  | TupLabel(l, t) =>
-    let+ l =
-      label_position_to_seg(
-        ~settings,
-        ~otherwise=() => go(l),
-        l.annotation,
-        switch (l.term) {
-        | Label(name) => Some(Label(name))
-        | ExplicitNonlabel => Some(ExplicitNonlabel)
-        | _ => None
-        },
-      )
-    and+ t = go(t);
-
+  | ProdProjection(t, l) =>
+    let+ t = go(t);
     wrap(
       typ,
-      List.concat([
-        l,
-        [
-          Tile({
-            id: typ |> Typ.rep_id,
-            form: Form.Compound(TupleLabeled),
-            sort: Sort.Typ,
-            shards: [0],
-            children: [],
-          }),
-        ],
-        switch (settings.secondary) {
-        | AutoFormat =>
-          let first = Segment.first_string(t);
-          if (Token.begins_with_potential_operator(first)
-              && !String.is_prefix(first, ~prefix="…")) {
-            [Secondary(mk_space(Id.mk())), ...t];
-          } else {
-            t;
-          };
-        | PreserveExact => t
-        },
-      ]),
+      t @ [mk_form(Dot, typ |> Typ.rep_id, [])] @ label_to_seg(~settings, l),
     );
-  | ProdProjection(t1, t2) =>
-    let* t1 = go(t1)
-    and* t2 =
-      label_position_to_seg(
-        ~settings,
-        ~otherwise=() => go(t2),
-        t2.annotation,
-        switch (t2.term) {
-        | Label(name) => Some(Label(name))
-        | ExplicitNonlabel => Some(ExplicitNonlabel)
-        | _ => None
-        },
-      );
-    wrap(typ, t1 @ [mk_form(Dot, typ |> Typ.rep_id, [])] @ t2);
   | ProdExtension(t1, t2) =>
     let+ t1 = go(t1)
     and+ t2 = go(t2);
@@ -3308,28 +3256,6 @@ and label_to_seg = (~settings: Settings.t, l: Label.t): Segment.t => {
     };
   wrap(l, content);
 }
-/* Transitional, until each sort stores its labels as a Label.t: a label
-   name or `_` in a sort's label position prints as the Label it stands
-   for, and anything else at its own sort */
-and label_position_to_seg =
-    (
-      ~settings: Settings.t,
-      ~otherwise: unit => Segment.t,
-      annotation: IdTagged.IdTag.t,
-      label: option(Label.term),
-    )
-    : Segment.t =>
-  switch (label) {
-  | Some(term) =>
-    label_to_seg(
-      ~settings,
-      {
-        term,
-        annotation,
-      },
-    )
-  | None => otherwise()
-  }
 and any_to_pretty = (~settings: Settings.t, any: Any.t): pretty => {
   switch (any) {
   | Exp(e) => exp_to_pretty(~settings: Settings.t, e)
