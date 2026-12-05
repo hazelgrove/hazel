@@ -472,6 +472,7 @@ let test_falsity_e_correct = () =>
 
 let d_num = (n: int): Drv.Exp.t => Drv.Exp.fresh(NumLit(n));
 let d_injl = (e: Drv.Exp.t): Drv.Exp.t => Drv.Exp.fresh(InjL(e));
+let d_injr = (e: Drv.Exp.t): Drv.Exp.t => Drv.Exp.fresh(InjR(e));
 let d_eval = (e: Drv.Exp.t, v: Drv.Exp.t): Drv.Exp.t =>
   Drv.Exp.fresh(Eval(e, v));
 let p_var = (x: string): Drv.Pat.t => IdTagged.fresh(Var(x): Drv.Pat.term);
@@ -504,6 +505,46 @@ let test_e_case_l_inner_case_shadows = () => {
     [
       d_eval(d_injl(d_num(1)), d_injl(d_num(1))),
       d_eval(inner, d_num(2)),
+    ],
+  );
+};
+
+/* case R(1) of L(x) -> x
+              else R(y) -> (case R(2) of L(x) -> x else R(y) -> y)
+   evaluates to 2: the inner case rebinds y, so substituting 1 for y in the
+   outer branch leaves the inner branch alone. */
+let test_e_case_r_inner_case_shadows = () => {
+  let inner = d_case(d_injr(d_num(2)), "x", d_var("x"), "y", d_var("y"));
+  check_correct(
+    ~msg="E_Case_R: inner case rebinding y is not substituted into",
+    E_Case_R,
+    d_eval(
+      d_case(d_injr(d_num(1)), "x", d_var("x"), "y", inner),
+      d_num(2),
+    ),
+    [
+      d_eval(d_injr(d_num(1)), d_injr(d_num(1))),
+      d_eval(inner, d_num(2)),
+    ],
+  );
+};
+
+/* The answer the old substitution produced: [1/x] pushed into the inner
+   case, so the derivation claims the program evaluates to 1. */
+let test_e_case_l_old_wrong_premise_rejected = () => {
+  let inner = d_case(d_injl(d_num(2)), "x", d_var("x"), "y", d_var("y"));
+  let wrongly_substituted =
+    d_case(d_injl(d_num(2)), "x", d_num(1), "y", d_var("y"));
+  check_incorrect(
+    ~msg="E_Case_L: substituting into the inner case is rejected",
+    E_Case_L,
+    d_eval(
+      d_case(d_injl(d_num(1)), "x", inner, "y", d_var("y")),
+      d_num(1),
+    ),
+    [
+      d_eval(d_injl(d_num(1)), d_injl(d_num(1))),
+      d_eval(wrongly_substituted, d_num(1)),
     ],
   );
 };
@@ -570,6 +611,119 @@ let test_glb_rec_different_binders = () =>
     t_rec("b", t_sum(t_var("b"), t_num)),
     t_rec("c", t_sum(t_var("c"), t_num)),
   );
+
+/* The binder name of a [rec] type, if it is one with a variable binder. */
+let rec_binder = (t: Drv.Typ.t): option(string) =>
+  switch (Drv.Typ.term_of(t)) {
+  | Rec({term: Var(a), _}, _) => Some(a)
+  | Rec({term: Hole(_) | Quote(_), _}, _)
+  | Hole(_)
+  | Quote(_)
+  | Var(_)
+  | Parens(_)
+  | Num
+  | Bool
+  | Arrow(_)
+  | Prod(_)
+  | Unit
+  | Sum(_)
+  | TypHole => None
+  };
+
+/* The result keeps the first binder's name when that cannot capture
+   anything, rather than inventing a fresh one. */
+let test_glb_rec_keeps_readable_binder = () => {
+  let result =
+    Drv.Typ.glb(
+      t_rec("a", t_sum(t_var("a"), t_hole)),
+      t_rec("b", t_sum(t_var("b"), t_num)),
+    );
+  check(
+    option(string),
+    "glb(rec a. a + ?, rec b. b + Num) binds a",
+    Some("a"),
+    rec_binder(result),
+  );
+  check(
+    bool,
+    "glb(rec a. a + ?, rec b. b + Num) = rec a. a + Num",
+    true,
+    Drv.Typ.eq(
+      result,
+      t_rec("a", t_sum(t_var("a"), t_num)),
+      ~skip_hole=false,
+    ),
+  );
+};
+
+/* Keeping the first binder [a] would capture the free [a] in the second
+   body, so a fresh name must be used: the result is rec c. c + a, not
+   rec a. a + a. [eq] shares the renaming, so it is checked on the same
+   pair. */
+let test_glb_rec_avoids_capture = () => {
+  let result =
+    Drv.Typ.glb(
+      t_rec("a", t_sum(t_var("a"), t_hole)),
+      t_rec("b", t_sum(t_var("b"), t_var("a"))),
+    );
+  check(
+    bool,
+    "glb(rec a. a + ?, rec b. b + a) does not bind a",
+    false,
+    Option.equal(String.equal, rec_binder(result), Some("a")),
+  );
+  check(
+    bool,
+    "glb(rec a. a + ?, rec b. b + a) = rec c. c + a",
+    true,
+    Drv.Typ.eq(
+      result,
+      t_rec("c", t_sum(t_var("c"), t_var("a"))),
+      ~skip_hole=false,
+    ),
+  );
+  check(
+    bool,
+    "rec a. a + a != rec b. b + a",
+    false,
+    Drv.Typ.eq(
+      t_rec("a", t_sum(t_var("a"), t_var("a"))),
+      t_rec("b", t_sum(t_var("b"), t_var("a"))),
+      ~skip_hole=false,
+    ),
+  );
+};
+
+let test_glb_parens = () => {
+  let parens = t => t_fresh(Parens(t));
+  check_glb(~msg="glb((Num), Num) = Num", parens(t_num), t_num, t_num);
+  check_glb(~msg="glb(Num, (?)) = Num", t_num, parens(t_hole), t_num);
+};
+
+/* Parens are stripped before verification in the editor, but the checks
+   still look through them. */
+let test_e_let_parenthesized_binder = () => {
+  let x_paren = IdTagged.fresh(Parens(p_var("x")): Drv.Pat.term);
+  check_correct(
+    ~msg="E_Let: let (x) = 1 in x evaluates to 1",
+    E_Let,
+    d_eval(Drv.Exp.fresh(Let(x_paren, d_num(1), d_var("x"))), d_num(1)),
+    [d_eval(d_num(1), d_num(1)), d_eval(d_num(1), d_num(1))],
+  );
+};
+
+let test_t_var_parenthesized_var = () => {
+  let num = t_fresh(Num);
+  check_correct(
+    ~msg="T_Var: x : Num |- (x) : Num",
+    T_Var,
+    d_entail(
+      d_ctx([Drv.Exp.fresh(HasType(d_var("x"), num))]),
+      Drv.Exp.fresh(HasType(Drv.Exp.fresh(Parens(d_var("x"))), num)),
+    ),
+    [],
+  );
+};
 
 /* S_If_GT (GradualALFA, which includes RecursiveALFA's rec types) types an
    if by the glb of its branch types. */
@@ -802,6 +956,16 @@ let tests = (
       test_e_case_l_inner_case_shadows,
     ),
     test_case(
+      "E_Case_R: inner case rebinding y",
+      `Quick,
+      test_e_case_r_inner_case_shadows,
+    ),
+    test_case(
+      "E_Case_L: old substitution into inner case rejected",
+      `Quick,
+      test_e_case_l_old_wrong_premise_rejected,
+    ),
+    test_case(
       "subst stops at case binder",
       `Quick,
       test_subst_stops_at_case_binder,
@@ -816,6 +980,23 @@ let tests = (
       "glb rec, different binders",
       `Quick,
       test_glb_rec_different_binders,
+    ),
+    test_case(
+      "glb rec keeps a readable binder",
+      `Quick,
+      test_glb_rec_keeps_readable_binder,
+    ),
+    test_case("glb rec avoids capture", `Quick, test_glb_rec_avoids_capture),
+    test_case("glb looks through parens", `Quick, test_glb_parens),
+    test_case(
+      "E_Let with a parenthesized binder",
+      `Quick,
+      test_e_let_parenthesized_binder,
+    ),
+    test_case(
+      "T_Var with a parenthesized variable",
+      `Quick,
+      test_t_var_parenthesized_var,
     ),
     test_case(
       "S_If_GT with rec branch types",

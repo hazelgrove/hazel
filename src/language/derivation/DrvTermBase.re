@@ -200,6 +200,11 @@ and Exp: {
     x |> f_exp(rec_call);
   };
 
+  /* [subst(v, x, e)] replaces the free occurrences of [x] in [e] with [v]. It
+     stops at binders that shadow [x], but it does not rename binders to avoid
+     capturing [v]'s free variables, so it is only correct when [v] is closed.
+     That holds for every current use: the values substituted by evaluation
+     rules are closed. */
   let rec subst = (v: t, x: string, e: t) => {
     let (term, rewrap: term => t) = IdTagged.unwrap(e);
     let subst = subst(v, x);
@@ -572,6 +577,11 @@ and Typ: {
     x |> f_typ(rec_call);
   };
 
+  /* [subst(v, x, t)] replaces the free occurrences of [x] in [t] with [v]. It
+     stops at a [rec] that rebinds [x], but it does not rename binders to avoid
+     capturing [v]'s free variables, so it is only correct when no binder in
+     [t] captures them: when [v] is closed (unrolling a closed [rec] type), or
+     when [v]'s variables occur nowhere in [t] (see [align_rec_binders]). */
   let rec subst = (v: t, x: string, e: t) => {
     let (term, rewrap: term => t) = IdTagged.unwrap(e);
     let subst = subst(v, x);
@@ -600,6 +610,49 @@ and Typ: {
 
   let fresh: term => t = IdTagged.fresh;
 
+  /* Whether [x] appears anywhere in [t], free or as a [rec] binder. Holes are
+     skipped, as [subst] does not look inside them either. */
+  let rec occurs = (x: string, t: t): bool =>
+    switch (IdTagged.term_of(t)) {
+    | Var(y) => String.equal(x, y)
+    | Rec(tp, body) =>
+      (
+        switch (IdTagged.term_of(tp)) {
+        | Var(y) => String.equal(x, y)
+        | Hole(_)
+        | Quote(_) => false
+        }
+      )
+      || occurs(x, body)
+    | Parens(t) => occurs(x, t)
+    | Arrow(t1, t2)
+    | Prod(t1, t2)
+    | Sum(t1, t2) => occurs(x, t1) || occurs(x, t2)
+    | Hole(_)
+    | Quote(_)
+    | Num
+    | Bool
+    | Unit
+    | TypHole => false
+    };
+
+  /* Put the bodies of [rec a1. a2] and [rec b1. b2] under one binder name, so
+     [eq] and [glb] can compare or combine them. Returns the name and the two
+     renamed bodies. Keeps [a1] when that cannot capture anything ([a1] does
+     not occur in [b2]), so the result stays readable; otherwise renames both
+     bodies to a fresh name. */
+  let align_rec_binders =
+      (a1: string, a2: t, b1: string, b2: t): (string, t, t) =>
+    if (String.equal(a1, b1)) {
+      (a1, a2, b2);
+    } else if (!occurs(a1, b2)) {
+      (a1, a2, subst(fresh(Var(a1)), b1, b2));
+    } else {
+      let rep = Id.mk() |> Id.show;
+      let rep_var = fresh(Var(rep));
+      (rep, subst(rep_var, a1, a2), subst(rep_var, b1, b2));
+    };
+
   let rec eq = (x: t, y: t, ~skip_hole: bool) => {
     let eq = eq(~skip_hole);
     switch (x |> IdTagged.term_of, y |> IdTagged.term_of) {
@@ -625,8 +678,8 @@ and Typ: {
     | (Var(v1), Var(v2)) => String.equal(v1, v2)
     | (Var(_), _) => false
     | (Rec({term: Var(a1), _}, a2), Rec({term: Var(b1), _}, b2)) =>
-      let rep_id = fresh(Var(Id.mk() |> Id.show));
-      eq(subst(rep_id, a1, a2), subst(rep_id, b1, b2));
+      let (_, a2, b2) = align_rec_binders(a1, a2, b1, b2);
+      eq(a2, b2);
     | (Rec(_), _) => false
     | (Parens(t1), Parens(t2)) => eq(t1, t2)
     | (Parens(_), _) => false
@@ -648,20 +701,13 @@ and Typ: {
       Prod(glb(t11, t21), glb(t12, t22)) |> fresh
     | (Sum(t11, t12), Sum(t21, t22)) =>
       Sum(glb(t11, t21), glb(t12, t22)) |> fresh
-    /* Same binder: take the glb of the bodies. Different binders: rename
-       both to a fresh variable first, as [eq] does, so neither body's free
-       variables are captured. */
-    | (Rec({term: Var(a1), _} as tp, a2), Rec({term: Var(b1), _}, b2))
-        when String.equal(a1, b1) =>
-      Rec(tp, glb(a2, b2)) |> fresh
+    /* Take the glb of the bodies under a common binder (see
+       [align_rec_binders]). A [rec] whose binder is not a [Var] (a hole or a
+       quote) falls through to failure below: student terms always have [Var]
+       binders. */
     | (Rec({term: Var(a1), _}, a2), Rec({term: Var(b1), _}, b2)) =>
-      let rep = Id.mk() |> Id.show;
-      let rep_var = fresh(Var(rep));
-      Rec(
-        IdTagged.fresh(Var(rep): tpat_term),
-        glb(subst(rep_var, a1, a2), subst(rep_var, b1, b2)),
-      )
-      |> fresh;
+      let (x, a2, b2) = align_rec_binders(a1, a2, b1, b2);
+      Rec(IdTagged.fresh(Var(x): tpat_term), glb(a2, b2)) |> fresh;
     | (
         Hole(_) | Quote(_) | Var(_) | Num | Bool | Arrow(_) | Prod(_) | Unit |
         Sum(_) |
