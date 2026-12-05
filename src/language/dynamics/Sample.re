@@ -441,13 +441,25 @@ module Focus = {
   };
 
   /* Returns Some(ap_id) only when cursor is on an application with a variable
-     in function position (enabling step-into and pinning). Excludes constructor
+     in function position (enabling step-into and pinning), looking through
+     Parens and projectors (`(f)(x)`, a folded `f`). Excludes constructor
      applications and applications with non-variable functions (e.g. lambdas). */
   let cur_var_ap = (info: Info.t): option(Id.t) =>
     switch (info) {
-    | InfoExp({user_term: {term: Ap(_, {term: Var(_), _}, _), _} as ap, _}) =>
-      Some(Exp.rep_id(ap))
-    | _ => None
+    | InfoExp({user_term: {term: Ap(_, fn_exp, _), _} as ap, _}) =>
+      switch (Exp.strip_wrappers(fn_exp).term) {
+      | Var(_) => Some(Exp.rep_id(ap))
+      | _ => None
+      }
+    | InfoExp(_)
+    | InfoDrv(_)
+    | InfoPat(_)
+    | InfoTyp(_)
+    | InfoTPat(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | Secondary(_) => None
     };
 
   let relation =
