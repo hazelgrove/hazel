@@ -1,43 +1,27 @@
 #!/usr/bin/env bash
-# The performance report, locally or in CI (.github/workflows/perf-report.yml;
-# docs/performance.md): build this checkout's measurements against a base and
-# against this checkout, run both, and compare.
+# The performance report, locally or in CI (.github/workflows/perf-report.yml):
+# build this checkout's measurements against a base and against this
+# checkout, run both, and compare. How the comparison is built, and how to run
+# it: docs/performance.md.
 #
 #   bench/perf-compare.sh [--rounds N] [--reps N] [--timeout SECONDS]
 #                         [--out DIR] BASE
 #
-# BASE is a git ref (e.g. origin/dev), checked out as a worktree under
-# _perf/base, or an existing checkout directory (CI checks the base out
-# itself). The measurement code -- bench/dune, perf_work.re, hazel_bench.re --
-# is this checkout's, copied into the base before building it, so both sides
-# are measured the same way. The programs are this checkout's too.
-#
-# If the head's harness does not build against the base (a PR that changes an
-# API the harness calls, and updates the harness to match), the base's own
-# harness is built instead, when it has one, and the report says so. If
-# neither builds, or the base predates bench/ altogether, that measurement is
-# reported as unavailable for this base; not being able to measure the base
-# is never a failure of this script.
-#
-# A BASE directory's own bench/ files are put back as they were on exit, so
-# an existing checkout can be used as the base (its _build gains the
-# release-profile bundles).
-#
-# Run from anywhere, with the opam switch Hazel builds with. Leaves the report
-# in OUT (default _perf/report): report.md, report.json, significant, and the
-# build logs.
+# BASE is a git ref, checked out as a worktree under _perf/base (removed
+# again on exit), or an existing checkout directory, whose own bench/ files
+# are put back as they were on exit. Options not given take
+# bench/perf_report.py's defaults. Run from anywhere, with the opam switch
+# Hazel builds with. Leaves the report in OUT (default _perf/report):
+# report.md, report.json, significant, and the build logs.
 set -euo pipefail
 
-ROUNDS=5
-REPS=5
-TIMEOUT=900
+REPORT_OPTS=()
+CREATED_WORKTREE=false
 HEAD="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="$HEAD/_perf/report"
 while [ $# -gt 0 ]; do
   case "$1" in
-    --rounds) ROUNDS="$2"; shift 2 ;;
-    --reps) REPS="$2"; shift 2 ;;
-    --timeout) TIMEOUT="$2"; shift 2 ;;
+    --rounds|--reps|--timeout) REPORT_OPTS+=("$1" "$2"); shift 2 ;;
     --out) OUT="$2"; shift 2 ;;
     -*) echo "unknown option $1" >&2; exit 2 ;;
     *) break ;;
@@ -64,7 +48,23 @@ else
     git -C "$HEAD" worktree remove --force "$BASE" 2>/dev/null || rm -rf "$BASE"
   fi
   git -C "$HEAD" worktree add --detach "$BASE" "$1"
+  CREATED_WORKTREE=true
 fi
+
+# Labels for the report, taken before the head's harness is copied into the
+# base. Locally, a checkout with uncommitted changes is not the commit it
+# names. (Not in CI, whose checkouts are of exact commits, and where the
+# toolchain setup can touch tracked files such as package-lock.json.)
+label() {
+  local sha
+  sha="$(git -C "$1" rev-parse --short HEAD 2>/dev/null)" || { basename "$1"; return; }
+  if [ -z "${CI:-}" ] && [ -n "$(git -C "$1" status --porcelain 2>/dev/null)" ]; then
+    sha="$sha-dirty"
+  fi
+  echo "$sha"
+}
+BASE_LABEL="$(label "$BASE")"
+HEAD_LABEL="$(label "$HEAD")"
 
 HARNESS="dune perf_work.re hazel_bench.re"
 
@@ -92,6 +92,12 @@ use_own_harness() {
   done
 }
 restore_base() {
+  # A worktree made here goes again; it keeps nothing worth having (the
+  # next run would replace it anyway).
+  if $CREATED_WORKTREE; then
+    git -C "$HEAD" worktree remove --force "$BASE" || true
+    return
+  fi
   use_own_harness
   if $CREATED_BENCH; then rmdir "$BASE/bench" 2>/dev/null || true; fi
 }
@@ -154,8 +160,6 @@ if [ -n "$FAILED" ]; then
   done
 fi
 
-label() { git -C "$1" rev-parse --short HEAD 2>/dev/null || basename "$1"; }
-
 # Programs as paths relative to the head checkout, so they read the same in
 # both sides' results.
 cd "$HEAD"
@@ -167,6 +171,6 @@ python3 bench/perf_report.py \
   ${own_flag[@]+"${own_flag[@]}"} \
   --programs hazel-programs bench/eval-bench.hz \
   --eval-bench bench/eval-bench.hz \
-  --rounds "$ROUNDS" --reps "$REPS" --timeout "$TIMEOUT" \
-  --base-label "$(label "$BASE")" --head-label "$(label "$HEAD")" \
+  ${REPORT_OPTS[@]+"${REPORT_OPTS[@]}"} \
+  --base-label "$BASE_LABEL" --head-label "$HEAD_LABEL" \
   --out "$OUT"
