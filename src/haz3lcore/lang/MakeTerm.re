@@ -119,7 +119,9 @@ let is_sig_seq = is_nary(Any.is_sig, is_semi_form);
    Module sequences (from semicolons) are stored as MultiHole([Mod(m1), Mod(m2)])
    during parsing and need to be flattened into a proper list for Module(items).
    Non-Mod children (from broken parse states during editing) are wrapped as
-   module items to isolate breakage — valid items keep their statics. */
+   module items to isolate breakage — valid items keep their statics. A
+   wrapped expression shares its ids with the item (a stray child's gets
+   one derived from it), so two parses of the same pieces agree */
 let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
   switch (m.term) {
   | MultiHole(kids) =>
@@ -129,7 +131,14 @@ let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
            fun
            | Grammar.Mod(m) => flatten_mod(m)
            | Grammar.Exp(e) => [Mod.of_exp(e)]
-           | other => [Mod.of_exp(Exp.fresh(MultiHole([other])))],
+           | other => [
+               Mod.of_exp(
+                 IdTagged.mk_internal(
+                   [Id.derive(~salt="mod-other", Any.rep_id(other))],
+                   MultiHole([other]): Exp.term,
+                 ),
+               ),
+             ],
        )
     |> List.concat
   | ModLet(_, _)
@@ -233,15 +242,67 @@ let kids_of_unsorted =
 let map: ref(TermMap.t) = ref(Id.Map.empty);
 
 let term_data: ref(TermData.t) = ref(Id.Map.empty);
-let record_term_data = (sort: Sort.t, seg: Segment.t, skel: Skel.t): unit =>
+
+/* the levels this parse reads, by first piece: secondary collection
+   records each one's pieces and skel, so the parse indexes an array and
+   doesn't build the skel again */
+let levels: ref(Segment.SecondaryCollection.levels) =
+  ref(Stdlib.Hashtbl.create(1));
+
+let level_of = (seg: Segment.t): option(Segment.SecondaryCollection.level) =>
+  switch (seg) {
+  | [p, ..._] =>
+    switch (Stdlib.Hashtbl.find_opt(levels^, Piece.id(p))) {
+    | Some(l) when phys_equal(l.l_seg, seg) => Some(l)
+    | _ => None
+    }
+  | [] => None
+  };
+
+/* [seg] as an array, for indexing by skel position */
+let pieces_of = (seg: Segment.t): array(Piece.t) =>
+  switch (level_of(seg)) {
+  | Some(l) => l.l_arr
+  | None =>
+    let arr = Array.of_list(seg);
+    Segment.SecondaryCollection.record(levels^, seg, arr, None);
+    arr;
+  };
+
+let has_concave_grout =
+  Array.exists(~f=(p: Piece.t) =>
+    switch (p) {
+    | Grout({shape: Concave, _}) => true
+    | _ => false
+    }
+  );
+
+/* Segment.skel(~sort, seg), from collection when it read the same: its
+   skels are Exp-sorted, which only Mod and Sig read differently, at
+   concave grout */
+let skel_of = (~sort: Sort.t, seg: Segment.t): Skel.t =>
+  switch (level_of(seg)) {
+  | Some({l_skel: Some(skel), l_arr, _})
+      when sort != Mod && sort != Sig || !has_concave_grout(l_arr) => skel
+  | _ => Segment.skel(~sort, seg)
+  };
+
+let sort_of = (skel: Skel.t, seg: Segment.t): Sort.t =>
+  Piece.sort(pieces_of(seg)[Aba.first_a(Skel.root(skel))]) |> fst;
+
+let record_term_data = (sort: Sort.t, seg: Segment.t, skel: Skel.t): unit => {
+  let arr = pieces_of(seg);
   term_data :=
-    Aba.get_as(Aba.map_a(List.nth_exn(seg), Skel.root(skel)))
+    Aba.get_as(Skel.root(skel))
     |> List.fold_left(
          ~f=
-           (map, p) =>
-             Id.Map.add(Piece.id(p), TermData.mk(p, sort, skel, seg), map),
+           (map, i) => {
+             let p = arr[i];
+             Id.Map.add(Piece.id(p), TermData.mk(p, sort, skel, seg), map);
+           },
          ~init=term_data^,
        );
+};
 
 /* Map to collect projector ids */
 let projectors: ref(Id.Map.t(Piece.projector)) = ref(Id.Map.empty);
@@ -264,11 +325,8 @@ let get_secondary = (ids: list(Id.t)): IdTagged.IdTag.secondary_runs =>
 
 /* Shard provenance from canonical completion: tile id -> shard mask
  * (physically present indices + partially-typed prefixes). Empty
- * unless parsing a canonically completed segment. OWNERSHIP: only
- * go_impl / from_zip_for_sem may write it (set before the descent,
- * reset after); everything else reads via get_incomplete. Not
- * exception-safe: a raise mid-descent leaks the mask into the next
- * parse, like the file's other accumulator refs. */
+ * unless parsing a canonically completed segment. Written only by
+ * [fresh]; read via get_incomplete. */
 let shard_masks: ref(Id.Map.t(IdTagged.IdTag.incomplete_mask)) =
   ref(Id.Map.empty);
 
@@ -482,6 +540,22 @@ let is_pat_kid: Any.t => bool =
   | Pat(_) => true
   | _ => false;
 
+/* a term the parse makes itself (a singleton labeled tuple, a cross-sort
+   hole) gets an id derived from the piece it wraps, not a fresh one, so
+   two parses of the same pieces agree */
+let derived = (~salt: string, ids: list(Id.t), term: 'a): IdTagged.t('a) =>
+  IdTagged.mk_internal(
+    [
+      switch (ids) {
+      | [id, ..._] => Id.derive(~salt, id)
+      | [] => Id.mk()
+      },
+    ],
+    term,
+  );
+let derived_hole = (hole: list(Any.t) => 'a, kid: Any.t): IdTagged.t('a) =>
+  derived(~salt="cross-sort", [Any.rep_id(kid)], hole([kid]));
+
 let rec go_s = (s: Sort.t, skel: Skel.t, seg: Segment.t): Any.t =>
   switch (s) {
   | Drv(drv) =>
@@ -505,7 +579,7 @@ let rec go_s = (s: Sort.t, skel: Skel.t, seg: Segment.t): Any.t =>
   | Sig => Sig(sig_(unsorted(Sig, skel, seg)))
   | MPat => MPat(mpat(unsorted(MPat, skel, seg)))
   | Any =>
-    let sort = Segment.sort_of(skel, seg);
+    let sort = sort_of(skel, seg);
     if (sort == Any) {
       Exp(exp(unsorted(Exp, skel, seg)));
     } else {
@@ -774,7 +848,7 @@ and exp = unsorted => {
     | TupLabel(_) =>
       // The tile id is the id of the tuple not the tuplabel
       let (e_term, rewrap) = IdTagged.unwrap(e);
-      rewrap(Tuple([e_term |> Exp.fresh]): Exp.term);
+      rewrap(Tuple([derived(~salt="tuplabel", ids, e_term)]): Exp.term);
     | _ => e
     };
   };
@@ -830,11 +904,11 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         /* Cross-sort parens (orphan-closer completion): the kid parses
            at the tile's sort, not Exp; hole() would drop the tile and
            strand its shard mask. */
-        ret(Parens(IdTagged.mk_internal([Id.mk()], Exp.hole([kid]))))
+        ret(Parens(derived_hole(Exp.hole, kid)))
       | (ProjWrap, [Exp(body)]) => ret(body.term)
       | (F(Compound(ListLit)), [kid]) when !is_exp_kid(kid) =>
         /* Cross-sort list brackets (see the cross-sort parens case) */
-        ret(ListLit([IdTagged.mk_internal([Id.mk()], Exp.hole([kid]))]))
+        ret(ListLit([derived_hole(Exp.hole, kid)]))
       | (F(Compound(ListLit)), [Exp(body)]) =>
         /* ListLit absorption: inner Tuple's comma IDs become part of ListLit.
            ID order: [bracket_id] @ comma_ids (outer first, then adopted).
@@ -863,7 +937,15 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
                     let (e, rewrap) = IdTagged.unwrap(list_item);
                     switch (e) {
                     | TupLabel(_) =>
-                      rewrap(Tuple([e |> Exp.fresh]): TermBase.exp_term)
+                      rewrap(
+                        Tuple([
+                          derived(
+                            ~salt="tuplabel-item",
+                            list_item.annotation.ids,
+                            e,
+                          ),
+                        ]): TermBase.exp_term,
+                      )
                     | _ => list_item
                     };
                   },
@@ -1176,7 +1258,7 @@ and pat = unsorted => {
 
   let p = return(p => Pat(p), ~lexeme, ids, term);
   switch (term) {
-  | TupLabel(_) => Tuple([p]) |> Pat.fresh
+  | TupLabel(_) => derived(~salt="tuplabel-pat", ids, Tuple([p]): Pat.term)
   | _ => p
   };
 }
@@ -1212,11 +1294,11 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
       | (F(Compound(Parens)), [Pat(body)]) => ret(Parens(body))
       | (F(Compound(Parens)), [kid]) =>
         /* Cross-sort parens (see the exp case) */
-        ret(Parens(IdTagged.mk_internal([Id.mk()], Pat.hole([kid]))))
+        ret(Parens(derived_hole(Pat.hole, kid)))
       | (ProjWrap, [Pat(body)]) => ret(body.term)
       | (F(Compound(ListLit)), [kid]) when !is_pat_kid(kid) =>
         /* Cross-sort list brackets (see the cross-sort parens case) */
-        ret(ListLit([IdTagged.mk_internal([Id.mk()], Pat.hole([kid]))]))
+        ret(ListLit([derived_hole(Pat.hole, kid)]))
       | (F(Compound(ListLit)), [Pat(body)]) =>
         /* ListLit pattern absorption: inner Tuple's comma IDs become part of ListLit.
            ID order: [bracket_id] @ comma_ids (outer first, then adopted).
@@ -1318,7 +1400,11 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
           let (e_term, rewrap) = IdTagged.unwrap(l);
           ret(
             TupLabel(
-              rewrap(MultiHole([Pat(e_term |> Pat.fresh)]): Pat.term),
+              rewrap(
+                MultiHole([
+                  Pat(derived(~salt="label-hole", l.annotation.ids, e_term)),
+                ]): Pat.term,
+              ),
               r,
             ),
           );
@@ -1381,7 +1467,7 @@ and typ = unsorted => {
   let ids = ids(unsorted) @ inner_ids;
   let t = return(ty => Typ(ty), ~lexeme, ids, term);
   switch (term) {
-  | TupLabel(_) => Prod([t]) |> Typ.fresh
+  | TupLabel(_) => derived(~salt="tuplabel-typ", ids, Prod([t]): Typ.term)
   | _ => t
   };
 }
@@ -1429,12 +1515,12 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
         | (_, (F(Compound(Parens)), [Typ(body)])) => Parens(body)
         | (_, (F(Compound(Parens)), [kid])) =>
           /* Cross-sort parens (see the exp case) */
-          Parens(IdTagged.mk_internal([Id.mk()], Typ.hole([kid])))
+          Parens(derived_hole(Typ.hole, kid))
         | (_, (ProjWrap, [Typ(body)])) => body.term
         | (_, (F(Compound(ListLit)), [Typ(body)])) => List(body)
         | (_, (F(Compound(ListLit)), [kid])) =>
           /* Cross-sort list brackets (see the cross-sort parens case) */
-          List(IdTagged.mk_internal([Id.mk()], Typ.hole([kid])))
+          List(derived_hole(Typ.hole, kid))
         | (_, (F(Tok(t)), [])) when is_hole_label(t) =>
           set_lexeme(t);
           hole(tm);
@@ -1457,13 +1543,13 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
       let t =
         switch (l) {
         | Typ(t) => t
-        | _ => IdTagged.mk_internal([Id.mk()], Typ.hole([l]))
+        | _ => derived_hole(Typ.hole, l)
         };
 
       let arg =
         switch (kid) {
         | Typ(arg) => arg
-        | _ => IdTagged.mk_internal([Id.mk()], Typ.hole([kid]))
+        | _ => derived_hole(Typ.hole, kid)
         };
       ret(
         Unknown(
@@ -1783,7 +1869,7 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
       let _ = log_projector(pr);
       let sort = Piece.sort(syntax) |> fst;
       let seg = Piece.unparenthesize(syntax);
-      let inner = go_s(sort, Segment.skel(seg), seg);
+      let inner = go_s(sort, skel_of(~sort=Exp, seg), seg);
       /* Construct Projector term with proper annotation, preserving
        * projector metadata (kind, model) in the term for round-tripping */
       let projector_data: Grammar.projector_data = {
@@ -1829,15 +1915,16 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
       Aba.aba_triples(Aba.mk(shards, children))
       |> List.map(~f=((l, kid, r)) => {
            let s = l + 1 == r ? List.nth_exn(Tile.mold(t).in_, l) : Sort.Any;
-           go_s(s, Segment.skel(~sort=s, kid), kid);
+           go_s(s, skel_of(~sort=s, kid), kid);
          })
     };
 
   /* Capture term ranges */
   record_term_data(sort, seg, skel);
 
+  let arr = pieces_of(seg);
   let root: Aba.t(Piece.t, Skel.t) =
-    Skel.root(skel) |> Aba.map_a(List.nth_exn(seg));
+    Skel.root(skel) |> Aba.map_a(i => arr[i]);
 
   // maintaining this alternating ordered structure
   // for handling incomplete forms later
@@ -1914,33 +2001,61 @@ let consolidate_adopted = (): unit => {
      });
 };
 
-/* Unmemoized parse. ~masks carries shard provenance from canonical
- * completion (tile id -> originally-present shard indices); it cannot be
- * folded into a segment-keyed memo because the same completed segment can
- * arise from different visible segments with different masks. */
-let go_impl =
-    (~masks: Id.Map.t(IdTagged.IdTag.incomplete_mask)=Id.Map.empty, seg) => {
+/* every parse runs inside [fresh]: accumulators start empty; masks and
+ * any stray lexeme are cleared on exit, even on a raise, while the
+ * accumulators stay readable */
+let fresh =
+    (
+      ~masks: Id.Map.t(IdTagged.IdTag.incomplete_mask)=Id.Map.empty,
+      seg: Segment.t,
+      parse: unit => 'a,
+    )
+    : 'a => {
   map := TermMap.empty;
   term_data := Id.Map.empty;
   projectors := Id.Map.empty;
   projector_list := [];
   adopted_ids := [];
-  secondary_map := Segment.SecondaryCollection.collect(seg);
+  levels := Stdlib.Hashtbl.create(16);
+  secondary_map := Segment.SecondaryCollection.collect(~levels=levels^, seg);
   shard_masks := masks;
   pending_lexeme := None;
-  let term = exp(unsorted(Exp, Segment.skel(seg), seg));
-  consolidate_adopted();
-  {
-    term,
-    term_data: term_data^,
-    terms: map^,
-    projectors: projectors^,
-    projector_list: projector_list^,
-  };
+  Fun.protect(
+    ~finally=
+      () => {
+        shard_masks := Id.Map.empty;
+        pending_lexeme := None;
+      },
+    parse,
+  );
 };
 
+/* Unmemoized parse. ~masks carries shard provenance from canonical
+ * completion (tile id -> originally-present shard indices); it cannot be
+ * folded into a segment-keyed memo because the same completed segment can
+ * arise from different visible segments with different masks. */
+let go_impl =
+    (~masks: Id.Map.t(IdTagged.IdTag.incomplete_mask)=Id.Map.empty, seg) =>
+  fresh(
+    ~masks,
+    seg,
+    () => {
+      let term = exp(unsorted(Exp, skel_of(~sort=Exp, seg), seg));
+      consolidate_adopted();
+      {
+        term,
+        term_data: term_data^,
+        terms: map^,
+        projectors: projectors^,
+        projector_list: projector_list^,
+      };
+    },
+  );
+
 let go =
-  Core.Memo.general(~cache_size_bound=1000, go_impl(~masks=Id.Map.empty));
+  /* small bound: each key pins a whole segment and its term/term_data,
+     and every edit mints a new segment; a frame needs only a few */
+  Core.Memo.general(~cache_size_bound=8, go_impl(~masks=Id.Map.empty));
 
 let for_projection =
   /* Returns Nul() unless segment represents a well-structured term in isolation.
@@ -1949,7 +2064,7 @@ let for_projection =
    * that no contained sub-segment is non-convex. However, there can still be convex
    * holes, singleton multiholes representing sort errors, non-singleton multiholes
    * representing missing infix operators, and invalid tokens. */
-  Core.Memo.general(~cache_size_bound=1000, (seg: Segment.t) =>
+  Core.Memo.general(~cache_size_bound=8, (seg: Segment.t) =>
     if (!Segment.deep_tile_complete(seg)) {
       None; /* Returns None if any subsegment contains incomplete tiles */
     } else if (Segment.is_padded(seg)) {
@@ -1958,7 +2073,7 @@ let for_projection =
       switch (Segment.skel(seg)) {
       | exception _ => None /* Returns None if any subsegment is non-convex */
       | skel =>
-        let sort = Segment.sort_of(skel, seg);
+        let sort = sort_of(skel, seg);
         let unsorted = unsorted(sort, skel, seg);
         switch (sort) {
         | Drv(_) =>
@@ -2037,7 +2152,8 @@ let from_zip_for_sem_with_completion = (z: Zipper.t, ~root: Sort.t) => {
 };
 
 let from_zip_for_sem_with_completion =
-  Core.Memo.general(~cache_size_bound=1000, from_zip_for_sem_with_completion);
+  /* small for the same reason as [go]: keys pin zippers */
+  Core.Memo.general(~cache_size_bound=8, from_zip_for_sem_with_completion);
 
 let from_zip_for_sem = (z, ~root) =>
   fst(from_zip_for_sem_with_completion(z, ~root));

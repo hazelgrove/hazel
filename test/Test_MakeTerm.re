@@ -471,5 +471,28 @@ let tests =
           );
         },
       ),
+      /* a parse makes the ids of terms it builds itself (a singleton
+         labeled tuple, a cross-sort hole) from the pieces they wrap */
+      test_case(
+        "Two parses of the same pieces agree",
+        `Quick,
+        () => {
+          let seg =
+            Haz3lcore.Parser.to_segment(
+              ~root=Exp,
+              "let t = (a=1) in\nlet f = fun (b=x) -> x in\nlet ty : (c=Int) = (c=2) in\n[d=3]",
+            )
+            |> Option.value_exn;
+          check(
+            Alcotest.bool,
+            "same terms, ids included",
+            true,
+            Poly.equal(
+              Haz3lcore.MakeTerm.go_impl(seg).term,
+              Haz3lcore.MakeTerm.go_impl(seg).term,
+            ),
+          );
+        },
+      ),
     ],
   );
