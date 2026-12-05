@@ -8,10 +8,11 @@ open Language;
 /* Walk ancestors outermost-to-innermost, passing through the bodies of
  * definition forms (DefForm: let, type, use, theorem, module, filters) and
  * Seqs, picking the evaluated def of the enclosing definition / first
- * component of a Seq / the bare expression at the cursor (types, theorem
- * propositions and filter patterns aren't probed); fall back to the cursor's
- * own piece. A Test target is rewritten to its body (unwrap_test) to probe the
- * boolean condition. */
+ * component of a Seq / the bare expression at the cursor. A cursor anywhere in
+ * a header with nothing evaluated (a type, theorem proposition or filter
+ * pattern) probes nothing. Only when no definition or Seq encloses the cursor
+ * does it fall back to the cursor's own piece. A Test target is rewritten to
+ * its body (unwrap_test) to probe the boolean condition. */
 let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) => {
   open Language;
 
@@ -39,9 +40,12 @@ let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) =>
     | _ => None
     };
 
-  let find_target = (starting_id: Id.t, ancestors: list(Id.t)): option(Id.t) => {
+  /* None: no enclosing definition or Seq (fall back to the cursor's piece).
+     Some(None): inside a header with nothing to probe. */
+  let find_target =
+      (starting_id: Id.t, ancestors: list(Id.t)): option(option(Id.t)) => {
     let len = List.length(ancestors);
-    let rec walk = (idx: int): option(Id.t) =>
+    let rec walk = (idx: int): option(option(Id.t)) =>
       if (idx < 0) {
         None;
       } else {
@@ -59,16 +63,16 @@ let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) =>
           if (Id.equal(child_id, e1_id) || Id.equal(child_id, e2_id)) {
             walk(idx - 1);
           } else {
-            Some(e1_id);
+            Some(Some(e1_id));
           };
         | Some(InfoExp({user_term, _})) =>
           switch (DefForm.parts(user_term)) {
           | Some({body, _}) when Id.equal(child_id, IdTagged.rep_id(body)) =>
             walk(idx - 1)
-          | Some({value, _}) => Option.map(~f=IdTagged.rep_id, value)
-          | None => Some(anc_id)
+          | Some({value, _}) => Some(Option.map(~f=IdTagged.rep_id, value))
+          | None => Some(Some(anc_id))
           }
-        | _ => Some(anc_id)
+        | _ => Some(Some(anc_id))
         };
       };
     walk(len - 1);
@@ -92,7 +96,7 @@ let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) =>
     let ancestors = dedup_adjacent(Info.ancestors_of(info));
     let target =
       switch (find_target(id, ancestors)) {
-      | Some(_) as result => result
+      | Some(result) => result
       | None => probe_for_piece(id)
       };
     Option.map(~f=unwrap_test, target);

@@ -283,6 +283,28 @@ let definition_form_tests = [
     ~input="hide 1 in let x = ¦5 in x + 1",
     ~probed="5",
   ),
+  /* A cursor inside a header that is never evaluated probes nothing, as on
+     its keyword: it must not fall back to probing the cursor's subterm. */
+  auto(
+    ~name="theorem: cursor in proposition probes nothing",
+    ~input="let x = 1 in theorem t = ¦true in x",
+    ~probed="<none>",
+  ),
+  auto(
+    ~name="theorem: cursor in a let inside the proposition probes nothing",
+    ~input="theorem t = (let a = ¦true in a) in 1",
+    ~probed="<none>",
+  ),
+  auto(
+    ~name="filter: cursor in pattern probes nothing",
+    ~input="hide ¦1 in 2",
+    ~probed="<none>",
+  ),
+  auto(
+    ~name="use: cursor in type probes nothing",
+    ~input="use Fl¦oat in 2",
+    ~probed="<none>",
+  ),
 ];
 
 /* fn-def sugar anchors the param pattern separately
