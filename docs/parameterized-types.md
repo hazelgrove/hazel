@@ -189,11 +189,14 @@ let k : poly a -> a -> a = fun x -> x in     # typfun inserted #
 - **Implicit `poly`.** A lowercase type variable in an annotation that
   nothing binds is quantified at the nearest annotated binding. A
   `let x : t = e` (with `x` a variable) quantifies over the free lowercase
-  variables of `t`. Otherwise a function literal in synthetic position (or
-  checked against `?`) quantifies over those of its parameter annotations,
-  of the function literals it directly returns, and of its return
-  annotation, so `let f(x : a)(y : b) : c = …` has one quantifier,
-  `poly a, b, c -> …`. Binders come in order of first occurrence, in one
+  variables of `t` (also when parenthesized, `let (x : t) = e`). A function
+  literal that is the definition of an unannotated `let x = …` quantifies
+  over those of its parameter annotations, of the function literals it
+  directly returns, and of its return annotation, so
+  `let f(x : a)(y : b) : c = …` has one quantifier, `poly a, b, c -> …`.
+  A function literal anywhere else quantifies nothing, even against `?`:
+  as the argument of an unannotated parameter, a `poly` could never be
+  instantiated, so `a` stays unbound there, as before. Binders come in order of first occurrence, in one
   multi-binder `poly`. "Lowercase" is as in implicit polymorphism's
   written type variables (#2688): `^[a-z][A-Za-z0-9_']*$`, except a
   built-in type's name in the wrong case (`int`), which stays unbound as
@@ -207,7 +210,8 @@ let k : poly a -> a -> a = fun x -> x in     # typfun inserted #
   itself a `typfun` is checked against `t` with `a` in scope, and
   elaborates to `typfun a -> …`. This applies to introduction forms
   (function literals, list, tuple and cons literals, literals, constructor
-  applications); `let`, `if`, `case` and parentheses pass the expected
+  applications) and the empty hole, so `let x : a = ?` elaborates as
+  `typfun a -> ?` would; `let`, `if`, `case` and parentheses pass the expected
   type to their parts, and a variable or application synthesizes its own
   type, which may be a `poly`. An expected `?` inserts nothing.
 - **Instantiation is unchanged**: `id@<Int>(1)`. Applying a `poly` without
@@ -215,9 +219,14 @@ let k : poly a -> a -> a = fun x -> x in     # typfun inserted #
 
 The inserted binders carry implicit ids (`Id.derive_implicit`, shared with
 #2688). The "Implicit quantifiers" setting (off by default) decides
-whether types and elaborated terms show them: off, `id` shows as
-`a -> a` and the stepper hides the inserted `typfun`; on, the inspector
-shows `poly a ->` dimmed before the type as written.
+whether types and elaborated terms show them. Off, an implicit `poly` is
+hidden only where it is outermost in a type shown as a term's own type
+(`id` shows as `a -> a`), and results, probes and the stepper hide the
+inserted `typfun`s. An error message, or a type compared with an expected
+type that has none, still shows it, dimmed: `id(1)` reads "`poly a -> a ->
+a` inconsistent with expected type `? -> ?`". A nested one is always
+shown: `(id, 1)` has type `(poly a -> a -> a, Int)`. On, the inspector
+shows an outermost `poly a ->` dimmed before the type as written.
 
 ### Keywords
 
