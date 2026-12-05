@@ -1527,21 +1527,22 @@ let f : Obj((n = Float)) -> Act(()) = fun o -> call(o, "every", callback(fun dt 
           );
         let f = field(field(HazelLibCore.jit_program(spec), "value"), "f");
         List.iter(
-          src => {
-            let a = js(src);
-            let r = call(f, [a]);
-            check(
-              bool,
-              src,
-              true,
-              Js.to_bool(
-                Js.Unsafe.fun_call(
-                  Js.Unsafe.pure_js_expr("Object.is"),
-                  [|a, r|],
+          ~f=
+            src => {
+              let a = js(src);
+              let r = call(f, [a]);
+              check(
+                bool,
+                src,
+                true,
+                Js.to_bool(
+                  Js.Unsafe.fun_call(
+                    Js.Unsafe.pure_js_expr("Object.is"),
+                    [|a, r|],
+                  ),
                 ),
-              ),
-            );
-          },
+              );
+            },
           ["([])", "([1, 2])"],
         );
       },
