@@ -298,6 +298,7 @@ module MkDeferredLinebreaks = () => {
 
 let of_segment_inner =
     (
+      inferred_widths: Id.Map.t(int),
       seg: Segment.t,
       shape_map: Id.Map.t(ProjectorCore.Shape.t),
       refractor_rows: Id.Map.t(int),
@@ -329,6 +330,14 @@ let of_segment_inner =
 
   let add_shard = (acc: measure_acc, t: Tile.t, idx: int): measure_acc => {
     let size = Token.bounding_box(Tile.token(t, idx));
+    let extra =
+      Option.equal(Int.equal, List.last(t.shards), Some(idx))
+        ? Option.value(Id.Map.find_opt(t.id, inferred_widths), ~default=0)
+        : 0;
+    let size = {
+      ...size,
+      col: size.col + extra,
+    };
     let (measure, map) = calc_inline(acc.pos, acc.map, size);
     {
       seg: [Piece.Tile(shardify(t, idx)), ...acc.seg],
@@ -339,7 +348,9 @@ let of_segment_inner =
   };
 
   let add_grout = (acc: measure_acc, g: Grout.t): measure_acc => {
-    let size = Point.mk(~row=0, ~col=1);
+    let extra =
+      Option.value(Id.Map.find_opt(g.id, inferred_widths), ~default=0);
+    let size = Point.mk(~row=0, ~col=1 + extra);
     let (measure, map) = calc_inline(acc.pos, acc.map, size);
     {
       seg: [Piece.Grout(g), ...acc.seg],
@@ -484,6 +495,7 @@ let of_segment_memo = Core.Memo.general(of_segment_inner);
 
 let of_segment =
     (
+      ~inferred_widths: Id.Map.t(int)=Id.Map.empty,
       ~indent_level as _: Id.Map.t(int)=Id.Map.empty,
       ~is_single_line as _: bool=false,
       seg: Segment.t,
@@ -495,7 +507,7 @@ let of_segment =
    * compatibility with dev callers (ProjectorView, etc.) but are
    * ignored here — canonical-completion manages indentation via
    * real whitespace in the segment, not via an indent_level map. */
-  of_segment_memo(seg, shape_map, refractor_rows);
+  of_segment_memo(inferred_widths, seg, shape_map, refractor_rows);
 
 /* Width in characters of row at measurement.origin */
 let start_row_width = (measurement: measurement, measured: t): int =>

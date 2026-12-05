@@ -71,6 +71,7 @@ type chooser =
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type project =
   | SampleFocus(sample_focus)
+  | ChooseInferredType(Id.t, int)
   | SetIndicated(chooser) /* Project syntax at caret */
   | RemoveIndicated /* Remove projector at caret */
   | SetSyntax(int, ProjectorCore.Kind.t, Base.segment) /* Set underlying syntax */
@@ -234,6 +235,7 @@ let is_edit: t => bool =
   | Project(p) =>
     switch (p) {
     | SetSyntax(_)
+    | ChooseInferredType(_)
     | SetIndicated(_)
     | RemoveIndicated => true
     | SetModel(_)
@@ -270,6 +272,7 @@ let is_historic: t => bool =
   | Project(p) =>
     switch (p) {
     | SetSyntax(_)
+    | ChooseInferredType(_)
     | SetModel(_)
     | SetIndicated(_)
     | RemoveIndicated => true
@@ -313,6 +316,7 @@ let should_animate: t => bool =
   | Project(p) =>
     switch (p) {
     | SetSyntax(_)
+    | ChooseInferredType(_)
     | SetModel(_)
     | SetIndicated(_)
     | RemoveIndicated

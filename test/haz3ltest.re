@@ -33,6 +33,7 @@ let (suite, exit_with_test_status) =
       Test_Grammar.tests,
       Test_Inference.tests,
       Test_InferenceProjector.tests,
+      Test_InferredTypes.tests,
       Test_FormId.tests,
       Test_Abbreviate.tests,
       Test_LabeledTuple.tests,

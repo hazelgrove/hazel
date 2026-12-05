@@ -312,6 +312,8 @@ let view_wrapper =
 let handle = (idx, kind, action: external_action): Action.t =>
   switch (action) {
   | Remove => Project(RemoveIndicated)
+  | ChooseInferredType(_) =>
+    failwith("ChooseInferredType: intercepted in parent closure")
   | Escape(d) => Project(Escape(idx, d))
   | EscapeToLineEnd(kind) => Project(EscapeToLineEnd(idx, kind))
   | SetSyntax(f) => Project(SetSyntax(idx, kind, f))
@@ -517,6 +519,8 @@ let mk_view =
         },
         parent: a =>
           switch (a) {
+          | ChooseInferredType(index) =>
+            inject(Project(ChooseInferredType(p.id, index)))
           | FocusById(id) =>
             let target_idx =
               List.findi(projector_list, ~f=(_, x) => Id.equal(x, id))

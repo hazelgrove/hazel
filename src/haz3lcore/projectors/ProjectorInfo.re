@@ -61,6 +61,26 @@ let utility: ProjectorBase.utility = {
   };
 };
 
+let inference_for_type = (ty: Typ.t, statics: Statics.Map.t) => {
+  let rec provenance = (ty: Typ.t) =>
+    switch (ty.term) {
+    | Parens(inner)
+    | Projector(_, inner) => provenance(inner)
+    | Unknown(p) => Some(p)
+    | _ => None
+    };
+  Option.bind(provenance(ty), ~f=prov =>
+    Inference.SolutionMap.lookup_prov(prov, Inference.of_info_map(statics))
+  )
+  |> Option.bind(~f=s => {
+       switch (Inference.Solution.all_types_from_solution(s)) {
+       | [] => None
+       | [ty] => Some(ProjectorBase.Single(ty))
+       | choices => Some(ProjectorBase.Many(lazy(choices)))
+       }
+     });
+};
+
 let mk_info =
     (
       p: Piece.projector,
@@ -73,40 +93,12 @@ let mk_info =
   id: p.id,
   syntax: Piece.unparenthesize(p.syntax),
   statics: Statics.Map.lookup(p.id, statics),
-  inference: {
-    let rec provenance = (ty: Typ.t) =>
-      switch (ty.term) {
-      | Parens(inner)
-      | Projector(_, inner) => provenance(inner)
-      | Unknown(p) => Some(p)
-      | _ => None
-      };
-    let solution =
-      switch (Statics.Map.lookup(p.id, statics)) {
-      | Some(InfoTyp({user_term, _})) =>
-        Option.bind(provenance(user_term), ~f=prov =>
-          Inference.SolutionMap.lookup_prov(
-            prov,
-            Inference.of_info_map(statics),
-          )
-        )
-      | _ => None
-      };
-    Option.bind(
-      solution,
-      ~f=s => {
-        let choices = lazy(Inference.Solution.all_types_from_solution(s));
-        if (Inference.Solution.has_multiple_types(s)) {
-          Some(ProjectorBase.Many(choices));
-        } else {
-          Option.map(
-            ~f=ty => ProjectorBase.Single(ty),
-            List.nth(Lazy.force(choices), 0),
-          );
-        };
-      },
-    );
-  },
+  inference:
+    switch (Statics.Map.lookup(p.id, statics)) {
+    | Some(InfoTyp({user_term, _})) =>
+      inference_for_type(user_term, statics)
+    | _ => None
+    },
   dynamics:
     switch (Dynamics.Map.lookup(p.id, dynamics)) {
     | Some(samples) =>

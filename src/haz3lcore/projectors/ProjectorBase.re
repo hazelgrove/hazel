@@ -21,6 +21,7 @@ type external_action =
   | SampleFocus(Action.sample_focus)
   | Probe(Action.probe) /* Probe actions like StepInto */
   | Remove /* Remove projector entirely */
+  | ChooseInferredType(int) /* Apply an inference candidate, retaining alternatives */
   | Escape(Util.Direction.t) /* Pass focus to parent editor */
   | EscapeToLineEnd(ProjectorCore.Kind.t) /* Pass focus to parent editor, move to end of line */
   | SetSyntax(Base.segment) /* Set underlying syntax */
@@ -80,6 +81,23 @@ module Focusable = {
 type inference_solution =
   | Single(Typ.t)
   | Many(lazy_t(list(Typ.t)));
+
+/* A bare unknown is an unsolved hole, not a useful suggestion. Structured
+   partial types (such as ? -> Int) remain useful and are displayed. */
+let inference_candidates = (solution: option(inference_solution)) => {
+  let tys =
+    switch (solution) {
+    | None => []
+    | Some(Single(ty)) => [ty]
+    | Some(Many(tys)) => Lazy.force(tys)
+    };
+  List.filter(tys, ~f=ty =>
+    switch (Typ.strip_wrappers(ty).term) {
+    | Unknown(_) => false
+    | _ => true
+    }
+  );
+};
 
 /* External info proivded to all projectors */
 [@deriving (show({with_path: false}), sexp, yojson)]

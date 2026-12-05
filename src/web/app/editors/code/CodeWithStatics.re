@@ -258,7 +258,13 @@ module View = {
   type event;
 
   let view =
-      (~globals, ~overlays: list(Node.t)=[], ~cull=false, model: Model.t) => {
+      (
+        ~globals,
+        ~overlays: list(Node.t)=[],
+        ~inference_interactive=false,
+        ~cull=false,
+        model: Model.t,
+      ) => {
     let {
       editor:
         {
@@ -283,6 +289,8 @@ module View = {
     let code_text_view =
       CodeViewable.view(
         ~globals,
+        ~inferred_types=model.editor.syntax.inferred_types,
+        ~inference_interactive,
         ~measured,
         ~term_data,
         ~buffer_ids=Selection.is_buffer(z.selection) ? selection_ids : [],

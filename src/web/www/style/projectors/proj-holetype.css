@@ -134,3 +134,74 @@
 .projector.type-hole .nav-arrow:not(.disabled):hover {
   filter: brightness(1.05) saturate(1.05);
 }
+
+/* Inference displays are editor decorations; only an explicit selection edits
+ * source. All widths are reserved in Measured before placing these controls. */
+.inferred-type-displays {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: var(--projector-overlay-z);
+}
+
+.inferred-type-display {
+  position: absolute;
+  pointer-events: auto;
+  line-height: var(--line-height);
+}
+
+.inferred-type-text,
+.inferred-type-applied .token,
+.inferred-type-control {
+  color: var(--text-muted);
+  filter: grayscale(1);
+}
+
+.inferred-type-control {
+  box-sizing: border-box;
+  font-family: var(--code-font);
+  font-size: var(--base-font-size);
+  line-height: inherit;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.inferred-type-control:focus-visible {
+  outline: 1px solid var(--text-default);
+}
+
+select.inferred-type-control.applied {
+  color: transparent;
+}
+
+.inferred-type-control option {
+  color: var(--text-default);
+  background: var(--surface-code);
+}
+
+.inferred-type-select {
+  display: inline-block;
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+select.inferred-type-control {
+  appearance: none;
+  padding-right: 1ch;
+}
+
+.inferred-type-caret {
+  position: absolute;
+  top: 0;
+  right: 0;
+  color: var(--text-muted);
+  filter: grayscale(1);
+  pointer-events: none;
+}

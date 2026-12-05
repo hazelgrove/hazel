@@ -84,6 +84,8 @@ let no_classes = (_: Id.t) => [];
 
 let view =
     (
+      ~inferred_types: InferredTypes.t=InferredTypes.empty,
+      ~inference_interactive=false,
       ~classes=no_classes,
       ~measured: Measured.t,
       ~settings: Settings.Model.t,
@@ -104,10 +106,33 @@ let view =
   let g_convex = EmptyHoleDec.view(font_metrics, Convex);
   let g_concave = EmptyHoleDec.view(font_metrics, Concave);
 
+  let inferred_entry = id =>
+    Id.Map.find_opt(id, inferred_types.entries)
+    |> Option.filter(~f=InferredTypes.visible);
+  let inferred_label = entry => {
+    let label =
+      InferredTypes.label(entry)
+      ++ (List.length(entry.candidates) > 1 ? " ▾" : "");
+    span(
+      ~attrs=[Attr.classes(["inferred-type-text"])],
+      [
+        text(
+          inference_interactive
+            ? String.make(Token.bounding_box(label).col, ' ') : label,
+        ),
+      ],
+    );
+  };
+
   let of_grout = (g: Grout.t): t => {
-    switch (g.shape) {
-    | Convex => g_convex
-    | Concave => g_concave
+    switch (inferred_entry(g.id)) {
+    | Some(entry) when Option.is_none(entry.applied) =>
+      inferred_label(entry)
+    | _ =>
+      switch (g.shape) {
+      | Convex => g_convex
+      | Concave => g_concave
+      }
     };
   };
 
@@ -148,6 +173,15 @@ let view =
       font_metrics,
     );
   };
+
+  let display_delim = (t: Piece.tile, i) =>
+    switch (inferred_entry(t.id)) {
+    | Some(entry) when Option.is_none(entry.applied) =>
+      inferred_label(entry)
+    | Some(_) when List.last(t.shards) == Some(i) =>
+      span([of_delim(t, i), text(inference_interactive ? "  " : " ▾")])
+    | _ => of_delim(t, i)
+    };
 
   let measure_of = p => Measured.find_p(~msg="Text", p, measured);
 
@@ -192,8 +226,9 @@ let view =
              * side effects fire in document order, matching Measured.of_segment */
             let nodes =
               Aba.fold_left(
-                i => [of_delim(t, i)],
-                (acc, seg, i) => acc @ of_segment(seg) @ [of_delim(t, i)],
+                i => [display_delim(t, i)],
+                (acc, seg, i) =>
+                  acc @ of_segment(seg) @ [display_delim(t, i)],
                 Aba.mk(t.shards, t.children),
               );
             let _ =
@@ -203,7 +238,10 @@ let view =
                 ();
               | None => ()
               };
-            switch (classes(t.id)) {
+            let inferred_classes =
+              Option.is_some(inferred_entry(t.id))
+                ? ["inferred-type-applied"] : [];
+            switch (classes(t.id) @ inferred_classes) {
             | [] => nodes
             | clss => [span(~attrs=[Attr.classes(clss)], nodes)]
             };

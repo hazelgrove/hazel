@@ -7,6 +7,8 @@ open Haz3lcore;
 let view =
     (
       ~globals: Globals.t,
+      ~inferred_types=InferredTypes.empty,
+      ~inference_interactive=false,
       ~measured,
       ~term_data,
       ~buffer_ids,
@@ -18,6 +20,8 @@ let view =
     : Node.t => {
   let code =
     Code.view(
+      ~inferred_types,
+      ~inference_interactive,
       ~measured,
       ~settings=globals.settings,
       ~shape_map,

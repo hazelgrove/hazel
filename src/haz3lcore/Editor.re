@@ -155,6 +155,35 @@ module Update = {
       : Action.Result.t(Model.t) => {
     open Result.Syntax;
 
+    let (state, syntax) =
+      switch (a) {
+      | Project(ChooseInferredType(id, index)) =>
+        switch (
+          InferredTypes.apply(
+            id,
+            index,
+            ~term_data=syntax.term_data,
+            state.zipper,
+            syntax.inferred_types,
+          )
+        ) {
+        | Some((zipper, inferred_types)) =>
+          AgentPulse.projector_commit := true;
+          (
+            {
+              ...state,
+              zipper,
+            },
+            CachedSyntax.mark_old({
+              ...syntax,
+              inferred_types,
+            }),
+          );
+        | None => (state, syntax)
+        }
+      | _ => (state, syntax)
+      };
+
     /* 1. Clear the autocomplete buffer when relevant */
     let (state, syntax) =
       clear_buffer(
@@ -172,7 +201,11 @@ module Update = {
 
     /* 3. Update the zipper */
     let+ zipper =
-      Perform.go(~settings, ~statics=old_statics, ~syntax, a, state, ~root);
+      switch (a) {
+      | Project(ChooseInferredType(_)) => Ok(state.zipper)
+      | _ =>
+        Perform.go(~settings, ~statics=old_statics, ~syntax, a, state, ~root)
+      };
 
     Model.{
       root,
@@ -209,6 +242,9 @@ module Update = {
         state.zipper;
       };
 
+    let inferred_types =
+      InferredTypes.refresh(~settings, statics, syntax.inferred_types);
+
     /* 2. Recalculate syntax cache. `CachedSyntax.calculate` detects
      * input changes (info_map/dyn_map/elaborated refs) and chooses
      * between full `mk`, shape-only refresh, or cheap selection-only
@@ -221,6 +257,7 @@ module Update = {
           statics.info_map,
           new_dynamics,
           ~elaborated=Some(statics.elaborated),
+          ~inferred_types,
           syntax,
         )
       );

@@ -782,9 +782,23 @@ module View = {
       @ [Node.div(~attrs=[Attr.classes(["code-deco"])], edit_decos)]
       @ [Node.div(~attrs=[Attr.classes(["overlays"])], overlays)]
       @ projectors
-      @ refractors_model;
+      @ refractors_model
+      @ [
+        InferredTypeView.view(
+          ~font_metrics=globals.font_metrics,
+          ~syntax=model.editor.syntax,
+          ~on_select=(id, index) =>
+          inject(Perform(Project(ChooseInferredType(id, index))))
+        ),
+      ];
     let code_view =
-      CodeWithStatics.View.view(~globals, ~overlays, ~cull, model);
+      CodeWithStatics.View.view(
+        ~globals,
+        ~overlays,
+        ~inference_interactive=true,
+        ~cull,
+        model,
+      );
 
     let loc = (e: Pointer.Event.t) =>
       FontMetrics.get_goal(

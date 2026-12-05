@@ -190,6 +190,7 @@ let go =
   };
 
   switch (a) {
+  | ChooseInferredType(_) => Error(Cant_project) /* handled by Editor.Update */
   | SetIndicated(Specific(kind)) =>
     switch (set_indicated(z, kind)) {
     | Some(z) => Ok(z)

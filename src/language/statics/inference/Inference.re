@@ -168,33 +168,6 @@ module Solution = {
   };
 
   /*
-   * Is true if the solution expresses more than one possible type. In other words,
-   * when the solution possesses a multi anywhere
-   */
-  let rec has_multiple_types = (sol: t): bool =>
-    switch (sol |> term_of) {
-    | ProofOf(_)
-    | ExplicitNonlabel => false
-    | Label(_) => false
-    | TupLabel(ty1, ty2) =>
-      has_multiple_types(ty1) || has_multiple_types(ty2)
-    | ProdExtension(ty1, ty2)
-    | ProdProjection(ty1, ty2)
-    | Arrow(ty1, ty2) => has_multiple_types(ty1) || has_multiple_types(ty2)
-    | DrvQuoteTy(_)
-    | Sig(_)
-    | Atom(_) => false
-    | Var(_) => false
-    | Unknown(_) => false
-    | Poly(_, ty) => has_multiple_types(ty)
-    | Rec(_, ty) => has_multiple_types(ty)
-    | List(ty) => has_multiple_types(ty)
-    | Sum(_) => false
-    | Prod(tys) => List.exists(~f=has_multiple_types, tys)
-    | Multi(_) => true
-    };
-
-  /*
    * Is all *combinatorial* types a given solution represents.
    *
    * This function will try to filter out any types that are invalid
@@ -204,86 +177,107 @@ module Solution = {
    */
   let rec all_types_from_solution = (sol: t): list(Typ.t) => {
     // should IDs be preserved?
-    switch (sol |> term_of) {
-    | ProofOf(exp) => [ProofOf(exp) |> Typ.temp]
-    | ExplicitNonlabel => [ExplicitNonlabel |> Typ.temp]
-    | Label(l) => [Label(l) |> Typ.temp]
-    | TupLabel(l, r) =>
-      let t1_tys = all_types_from_solution(l);
-      let t2_tys = all_types_from_solution(r);
-      List.concat_map(
-        ~f=t1 => List.map(~f=t2 => {TupLabel(t1, t2) |> Typ.temp}, t2_tys),
-        t1_tys,
-      );
-    | ProdProjection(t1, t2) =>
-      let t1_tys = all_types_from_solution(t1);
-      let t2_tys = all_types_from_solution(t2);
-      List.concat_map(
-        ~f=
-          t1 =>
-            List.map(~f=t2 => {ProdProjection(t1, t2) |> Typ.temp}, t2_tys),
-        t1_tys,
-      );
-    | ProdExtension(t1, t2) =>
-      let t1_tys = all_types_from_solution(t1);
-      let t2_tys = all_types_from_solution(t2);
-      List.concat_map(
-        ~f=
-          t1 =>
-            List.map(~f=t2 => {ProdExtension(t1, t2) |> Typ.temp}, t2_tys),
-        t1_tys,
-      );
-    | Arrow(t1, t2) =>
-      let t1_tys = all_types_from_solution(t1);
-      let t2_tys = all_types_from_solution(t2);
-      List.concat_map(
-        ~f=t1 => List.map(~f=t2 => {Arrow(t1, t2) |> Typ.temp}, t2_tys),
-        t1_tys,
-      );
-    | DrvQuoteTy(s) => [DrvQuoteTy(s) |> Typ.temp]
-    | Sig(s) => [Sig(s) |> Typ.temp]
-    | Atom(a) => [Atom(a) |> Typ.temp]
-    | Var(v) => [Var(v) |> Typ.temp]
-    | Unknown(p) => [Unknown(p) |> Typ.temp]
-    // TODO: i am not sure if the patterns should preserve their ids
-    | Poly(pat, ty) =>
-      List.map(
-        ~f=ty => {Poly(pat, ty) |> Typ.temp},
-        all_types_from_solution(ty),
-      )
-    | Rec(pat, ty) =>
-      List.map(
-        ~f=ty => {Rec(pat, ty) |> Typ.temp},
-        all_types_from_solution(ty),
-      )
-    | Sum(sm) => [Sum(sm) |> Typ.temp]
-    | Multi(ss) => List.concat_map(~f=all_types_from_solution, ss)
-    | List(sol) =>
-      List.map(~f=t => {List(t) |> Typ.temp}, all_types_from_solution(sol))
-    | Prod(args) =>
-      let args_tys = List.map(~f=all_types_from_solution, args);
-
-      // compute the cartesian products of the arguments
-      // any tuples that contain a duplicate labels are filtered out
-      //
-      // this is fine to do as this should never eliminate
-      // all possible solutions; that is to say that whenever this
-      // case occurs, there must be at least two valid types that
-      // get constrainted together to create an invalid type
-      List.map(
-        ~f=ts => {Prod(ts) |> Typ.temp},
-        List.filter(
+    let types =
+      switch (sol |> term_of) {
+      | ProofOf(exp) => [ProofOf(exp) |> Typ.temp]
+      | ExplicitNonlabel => [ExplicitNonlabel |> Typ.temp]
+      | Label(l) => [Label(l) |> Typ.temp]
+      | TupLabel(l, r) =>
+        let t1_tys = all_types_from_solution(l);
+        let t2_tys = all_types_from_solution(r);
+        List.concat_map(
+          ~f=t1 => List.map(~f=t2 => {TupLabel(t1, t2) |> Typ.temp}, t2_tys),
+          t1_tys,
+        );
+      | ProdProjection(t1, t2) =>
+        let t1_tys = all_types_from_solution(t1);
+        let t2_tys = all_types_from_solution(t2);
+        List.concat_map(
           ~f=
-            ps => {
-              List.is_empty(
-                LabeledTuple.get_duplicate_labels(Typ.match_tup_label, ps),
-              )
-            },
-          cartesian_product(args_tys),
-        ),
-      );
-    };
+            t1 =>
+              List.map(
+                ~f=t2 => {ProdProjection(t1, t2) |> Typ.temp},
+                t2_tys,
+              ),
+          t1_tys,
+        );
+      | ProdExtension(t1, t2) =>
+        let t1_tys = all_types_from_solution(t1);
+        let t2_tys = all_types_from_solution(t2);
+        List.concat_map(
+          ~f=
+            t1 =>
+              List.map(~f=t2 => {ProdExtension(t1, t2) |> Typ.temp}, t2_tys),
+          t1_tys,
+        );
+      | Arrow(t1, t2) =>
+        let t1_tys = all_types_from_solution(t1);
+        let t2_tys = all_types_from_solution(t2);
+        List.concat_map(
+          ~f=t1 => List.map(~f=t2 => {Arrow(t1, t2) |> Typ.temp}, t2_tys),
+          t1_tys,
+        );
+      | DrvQuoteTy(s) => [DrvQuoteTy(s) |> Typ.temp]
+      | Sig(s) => [Sig(s) |> Typ.temp]
+      | Atom(a) => [Atom(a) |> Typ.temp]
+      | Var(v) => [Var(v) |> Typ.temp]
+      | Unknown(p) => [Unknown(p) |> Typ.temp]
+      // TODO: i am not sure if the patterns should preserve their ids
+      | Poly(pat, ty) =>
+        List.map(
+          ~f=ty => {Poly(pat, ty) |> Typ.temp},
+          all_types_from_solution(ty),
+        )
+      | Rec(pat, ty) =>
+        List.map(
+          ~f=ty => {Rec(pat, ty) |> Typ.temp},
+          all_types_from_solution(ty),
+        )
+      | Sum(sm) => [Sum(sm) |> Typ.temp]
+      | Multi(ss) => List.concat_map(~f=all_types_from_solution, ss)
+      | List(sol) =>
+        List.map(
+          ~f=t => {List(t) |> Typ.temp},
+          all_types_from_solution(sol),
+        )
+      | Prod(args) =>
+        let args_tys = List.map(~f=all_types_from_solution, args);
+
+        // compute the cartesian products of the arguments
+        // any tuples that contain a duplicate labels are filtered out
+        //
+        // this is fine to do as this should never eliminate
+        // all possible solutions; that is to say that whenever this
+        // case occurs, there must be at least two valid types that
+        // get constrainted together to create an invalid type
+        List.map(
+          ~f=ts => {Prod(ts) |> Typ.temp},
+          List.filter(
+            ~f=
+              ps => {
+                List.is_empty(
+                  LabeledTuple.get_duplicate_labels(Typ.match_tup_label, ps),
+                )
+              },
+            cartesian_product(args_tys),
+          ),
+        );
+      };
+    /* Distinct constraints can converge to the same type after refinement or
+       substitution. Deduplicate the expanded types, including nested Multi
+       branches, without changing provenance identities inside the solver. */
+    List.fold_left(types, ~init=[], ~f=(distinct, ty) =>
+      List.exists(distinct, ~f=Typ.fast_equal(ty))
+        ? distinct : [ty, ...distinct]
+    )
+    |> List.rev;
   };
+
+  let has_multiple_types = (sol: t): bool =>
+    switch (all_types_from_solution(sol)) {
+    | [_, _, ..._] => true
+    | _ => false
+    };
 
   let rec replace_solution =
           (prov_to_replace: StringProv.t, sol: t, sol': t): (t, bool) => {

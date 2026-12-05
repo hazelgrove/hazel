@@ -11,7 +11,7 @@ let choices = (hole: Typ.t, solutions) => {
     Inference.SolutionMap.lookup_prov(p, solutions)
     |> Option.map(~f=Inference.Solution.all_types_from_solution)
     |> Option.value(~default=[])
-    |> List.dedup_and_sort(~compare=(a, b) =>
+    |> List.sort(~compare=(a, b) =>
          String.compare(Typ.pretty_print(a), Typ.pretty_print(b))
        )
   | _ => fail("Expected a type hole")
@@ -30,6 +30,40 @@ let check_inferred = (label, expected, hole, exp) =>
 let tests = (
   "Inference",
   [
+    test_case(
+      "Converging list constraints expand to one distinct type",
+      `Quick,
+      () => {
+        let hole = F.Typ.empty_hole();
+        let element = F.Typ.empty_hole();
+        let solutions =
+          Inference.go([
+            Con(hole, F.Typ.list(element)),
+            Con(hole, F.Typ.list(F.Typ.int())),
+            Con(element, F.Typ.int()),
+          ]);
+        let prov =
+          switch (hole.term) {
+          | Unknown(p) => p
+          | _ => fail("Expected hole")
+          };
+        let solution =
+          Inference.SolutionMap.lookup_prov(prov, solutions)
+          |> Option.value_exn;
+        check(
+          list(typ),
+          "unique expanded type",
+          [F.Typ.list(F.Typ.int())],
+          Inference.Solution.all_types_from_solution(solution),
+        );
+        check(
+          bool,
+          "not multiple after convergence",
+          false,
+          Inference.Solution.has_multiple_types(solution),
+        );
+      },
+    ),
     test_case(
       "An ascribed type hole infers a primitive",
       `Quick,
