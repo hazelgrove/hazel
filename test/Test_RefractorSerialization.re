@@ -148,7 +148,7 @@ let module_tests = [
    FastParse first. There a trigger's parens group its target as any
    parens would, so `^^probe(1 + 2) * 3` is `(1 + 2) * 3`; the editor adds
    parens only where the bare target would regroup. (Typing is different:
-   see the Editing.RefractorTyping tests.) */
+   see the Editing.RefractorTriggers tests.) */
 let load = (code: string): Zipper.t =>
   switch (PersistentZipper.parse_text(~source="test", ~root=Exp, code)) {
   | Some(z) => z
@@ -390,6 +390,36 @@ let grouping_tests = [
     ~code="case 1 | x => ^^probe(x + 1) * 2 end",
     ~term="case 1 | x => (x + 1) * 2 end",
     ~printed="case 1 | x => (^^probe(x + 1)) * 2 end",
+  ),
+  /* A projector's syntax holds its target, so a trigger inside one is
+     judged in that syntax too */
+  test_load(
+    ~name="Probe on a sum under * inside a fold",
+    ~code="^^fold(^^probe(1 + 2) * 3)",
+    ~term="(1 + 2) * 3",
+    ~printed="^^fold((^^probe(1 + 2)) * 3)",
+  ),
+  test_load(
+    ~name="Probe on a sum under * in a fun body inside a fold",
+    ~code="let f = ^^fold(fun x -> ^^probe(x + 1) * 2) in f(1)",
+    ~term="let f = fun x -> (x + 1) * 2 in f(1)",
+    ~printed="let f = ^^fold(fun x -> (^^probe(x + 1)) * 2) in f(1)",
+  ),
+  test_load_unchanged(
+    ~name="Fold on a probed sum under *",
+    ~code="^^fold(^^probe(1 + 2)) * 3",
+    /* the fold stands in for the parens in the term */
+    ~term="^^fold(1 + 2) * 3",
+  ),
+  /* Pinned fallback (#2965): menhir rejects a trigger on a bare tuple,
+     so the text goes through the typing parser, which splices the
+     tuple's elements into the enclosing tuple. If the grammar learns
+     these triggers, this should become `((1, 2), 3)`. */
+  test_load(
+    ~name="Probe on a bare tuple inside a tuple (fallback, #2965)",
+    ~code="(^^probe(1, 2), 3)",
+    ~term="(1, 2, 3)",
+    ~printed="(^^probe(1, 2, 3))",
   ),
   test_case(
     "Probe text view keeps the grouping",

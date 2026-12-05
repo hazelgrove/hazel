@@ -1228,6 +1228,10 @@ type extent = (Id.t, Id.t);
 let index_of_piece = (id: Id.t, seg: t): option(int) =>
   ListUtil.findi_opt(p => Piece.id(p) == id, seg) |> Option.map(~f=fst);
 
+/* The sort of a tile's k-th child: the sort its skel is built at */
+let child_sort = (t: Tile.t, k: int): Sort.t =>
+  List.nth(Tile.mold(t).in_, k) |> Option.value(~default=Sort.Exp);
+
 /* Keep the grouping refractor triggers spell when a whole text is parsed
    at once (loading, paste). The editor splices a trigger's target into
    the surrounding syntax bare, which is right while typing: the trigger
@@ -1242,41 +1246,68 @@ let index_of_piece = (id: Id.t, seg: t): option(int) =>
      `^^probe(1 + 2) * 3`          ==> `(1 + 2) * 3`
      `^^probe(10 + 10) in`         ==> unchanged
      `^^probe(^^probe(1 + 2)) * 3` ==> `(1 + 2) * 3` (one pair)
-   Targets are found at any depth and judged in the segment holding them;
-   ones not found, or in a segment with no skel, are left as they are.
-   Wider targets come first (the order a parse completes triggers in,
-   reversed), so an outer target is judged before the ones inside it.
-   Returns the targets too: a wider target sharing an end with one that
-   was wrapped now ends at the parens (`^^probe(^^probe(1 + 2) * 3)`), so
-   target_root still finds it in one segment. */
+   Targets are found at any depth, projector syntax included
+   (`^^fold(^^probe(1 + 2) * 3)`), and judged in the segment holding them
+   at that segment's sort; ones not found, or in a segment with no skel,
+   are left as they are. Wider targets come first (the order a parse
+   completes triggers in, reversed), so an outer target is judged before
+   the ones inside it.
+   Returns the targets too, in the same order: a wider target sharing an
+   end with one that was wrapped now ends at the parens
+   (`^^probe(^^probe(1 + 2) * 3)`), so target_roots still finds it in one
+   segment. */
 let rec group_refractor_targets =
-        (targets: list(extent), seg: t): (t, list(extent)) =>
+        (~sort=Sort.Exp, targets: list(extent), seg: t): (t, list(extent)) =>
   if (targets == []) {
     (seg, targets);
   } else {
-    let group = ((seg, targets): (t, list(extent)), k: int) => {
-      let (first, last) = List.nth_exn(targets, k);
-      switch (index_of_piece(first, seg), index_of_piece(last, seg)) {
+    let index_of = (seg: t): Id.Map.t(int) =>
+      List.foldi(seg, ~init=Id.Map.empty, ~f=(i, m, p) =>
+        Id.Map.add(Piece.id(p), i, m)
+      );
+    /* The target's pieces i..j, wrapped in parens if they need them */
+    let wrap = (seg, index, seg_skel, (first, last): extent) =>
+      switch (Id.Map.find_opt(first, index), Id.Map.find_opt(last, index)) {
       | (Some(i), Some(j)) when i <= j =>
-        let sub = range => ListUtil.sublist(range, seg);
-        let solid =
-          List.init(j - i + 1, ~f=k => i + k)
-          |> List.filter(~f=k => !Piece.is_secondary(List.nth_exn(seg, k)));
+        let target = ListUtil.sublist((i, j + 1), seg);
+        /* the skel counts only solid pieces, so judge the solid ends */
+        let solid = p => !Piece.is_secondary(p);
         let grouped =
-          switch (solid) {
-          | [] => true
-          | [a, ..._] =>
-            switch (Skel.has_range((a, ListUtil.last(solid)), skel(seg))) {
+          switch (
+            ListUtil.findi_opt(solid, target),
+            ListUtil.findi_opt(solid, List.rev(target)),
+          ) {
+          | (Some((a, _)), Some((b, _))) =>
+            switch (Skel.has_range((i + a, j - b), Lazy.force(seg_skel))) {
             | grouped => grouped
-            | exception _ => true
+            | exception (
+                          Skel.Nonconvex_segment | Skel.Input_contains_secondary
+                        ) =>
+              true
             }
+          | (None, _)
+          | (_, None) => true
           };
-        switch (grouped ? None : Some(parenthesize(sub((i, j + 1))))) {
+        switch (grouped ? None : Some(parenthesize(target))) {
         | None
-        | exception _ => (seg, targets)
-        | Some(parens) =>
+        | exception (Skel.Nonconvex_segment | Skel.Input_contains_secondary) =>
+          None
+        | Some(parens) => Some(((i, j), parens))
+        };
+      | _ => None
+      };
+    /* Judge the targets in order. A wrap rebuilds the index and skel,
+       and moves the ends of the wider targets around it (judged or still
+       to come) to the parens. */
+    let rec judge = (seg, index, seg_skel, judged, todo) =>
+      switch (todo) {
+      | [] => (seg, List.rev(judged))
+      | [target, ...todo] =>
+        switch (wrap(seg, index, seg_skel, target)) {
+        | None => judge(seg, index, seg_skel, [target, ...judged], todo)
+        | Some(((i, j), parens)) =>
           let retarget = ((f, l): extent): extent =>
-            switch (index_of_piece(f, seg), index_of_piece(l, seg)) {
+            switch (Id.Map.find_opt(f, index), Id.Map.find_opt(l, index)) {
             | (Some(fi), Some(li))
                 when fi <= i && j <= li && (fi, li) != (i, j) => (
                 fi == i ? Piece.id(parens) : f,
@@ -1284,31 +1315,34 @@ let rec group_refractor_targets =
               )
             | _ => (f, l)
             };
-          (
-            sub((0, i)) @ [parens] @ sub((j + 1, List.length(seg))),
-            List.map(targets, ~f=retarget),
+          let (before, _, after) = ListUtil.split_sublist(i, j + 1, seg);
+          let seg = before @ [parens] @ after;
+          judge(
+            seg,
+            index_of(seg),
+            lazy(skel(~sort, seg)),
+            List.map([target, ...judged], ~f=retarget),
+            List.map(todo, ~f=retarget),
           );
-        };
-      | _ => (seg, targets)
+        }
       };
-    };
     let (seg, targets) =
-      List.fold(
-        List.init(List.length(targets), ~f=Fn.id),
-        ~init=(seg, targets),
-        ~f=group,
-      );
+      judge(seg, index_of(seg), lazy(skel(~sort, seg)), [], targets);
     let (rev_seg, targets) =
       List.fold(seg, ~init=([], targets), ~f=((acc, targets), p: Piece.t) =>
         switch (p) {
         | Tile(t) =>
           let (rev_children, targets) =
-            List.fold(
+            List.foldi(
               t.children,
               ~init=([], targets),
-              ~f=((cs, targets), child) => {
+              ~f=(k, (cs, targets), child) => {
                 let (child, targets) =
-                  group_refractor_targets(targets, child);
+                  group_refractor_targets(
+                    ~sort=child_sort(t, k),
+                    targets,
+                    child,
+                  );
                 ([child, ...cs], targets);
               },
             );
@@ -1322,30 +1356,69 @@ let rec group_refractor_targets =
             ],
             targets,
           );
-        | _ => ([p, ...acc], targets)
+        | Projector(pr) =>
+          /* a projector's syntax holds its target, in parens */
+          switch (group_refractor_targets(~sort, targets, [pr.syntax])) {
+          | ([syntax], targets) => (
+              [
+                Piece.Projector({
+                  ...pr,
+                  syntax,
+                }),
+                ...acc,
+              ],
+              targets,
+            )
+          | ([], targets)
+          | ([_, _, ..._], targets) => ([p, ...acc], targets)
+          }
+        | Grout(_)
+        | Secondary(_) => ([p, ...acc], targets)
         }
       );
     (List.rev(rev_seg), targets);
   };
 
-/* The root of a target's own pieces, wherever in the segment they are:
-   the term a refractor on the target pins. */
-let rec target_root = ((first, last): extent, seg: t): option(Id.t) =>
-  switch (index_of_piece(first, seg), index_of_piece(last, seg)) {
-  | (Some(i), Some(j)) when i <= j =>
-    let sub = ListUtil.sublist((i, j + 1), seg);
-    switch (root_id(skel(sub), sub)) {
-    | id => Some(id)
-    | exception _ => None
-    };
-  | _ =>
-    List.find_map(seg, ~f=(p: Piece.t) =>
-      switch (p) {
-      | Tile(t) => List.find_map(t.children, ~f=target_root((first, last)))
+/* The root of each target's own pieces, wherever in the segment they are:
+   the term a refractor on the target pins. One pass maps every piece to
+   the segment holding it (and that segment's sort), so this is linear in
+   the segment plus the targets' own segments. */
+let target_roots = (targets: list(extent), seg: t): list(option(Id.t)) => {
+  let rec holders = (sort, m, seg: t) =>
+    List.fold(
+      seg,
+      ~init=m,
+      ~f=(m, p: Piece.t) => {
+        let m = Id.Map.add(Piece.id(p), (sort, seg), m);
+        switch (p) {
+        | Tile(t) =>
+          List.foldi(t.children, ~init=m, ~f=(k, m, child) =>
+            holders(child_sort(t, k), m, child)
+          )
+        | Projector(pr) => holders(sort, m, [pr.syntax])
+        | Grout(_)
+        | Secondary(_) => m
+        };
+      },
+    );
+  let holders = holders(Sort.Exp, Id.Map.empty, seg);
+  List.map(targets, ~f=((first, last)) =>
+    switch (Id.Map.find_opt(first, holders)) {
+    | None => None
+    | Some((sort, seg)) =>
+      switch (index_of_piece(first, seg), index_of_piece(last, seg)) {
+      | (Some(i), Some(j)) when i <= j =>
+        let sub = ListUtil.sublist((i, j + 1), seg);
+        switch (root_id(skel(~sort, sub), sub)) {
+        | id => Some(id)
+        | exception (Skel.Nonconvex_segment | Skel.Input_contains_secondary) =>
+          None
+        };
       | _ => None
       }
-    )
-  };
+    }
+  );
+};
 
 /* Split the leading run of space secondaries (not linebreaks) */
 let split_space_run = (seg: t): (list(Piece.t), t) => {

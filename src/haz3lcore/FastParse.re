@@ -533,14 +533,11 @@ let attempt =
           /* re-find each root: a target that encloses one that gained
              parens has a new root (`^^probe(^^probe(1 + 2) * 3)`) */
           let refractors =
-            List.map2_exn(found, targets, ~f=((root, trigger, _), target) =>
-              (
-                Option.value(
-                  Segment.target_root(target, woven),
-                  ~default=root,
-                ),
-                trigger,
-              )
+            List.map2_exn(
+              found,
+              Segment.target_roots(targets, woven),
+              ~f=((root, trigger, _), new_root) =>
+              (Option.value(new_root, ~default=root), trigger)
             );
           Some({
             segment: woven @ gap_pieces(trailing_gap),
