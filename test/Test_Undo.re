@@ -53,6 +53,11 @@ let text_of = (model: History.Model.t): string =>
   |> Haz3lcore.Zipper.zip
   |> Haz3lcore.Printer.of_segment(~holes="?", ~refractors=[]);
 
+let set = (a: Settings.Update.t): Page.Update.t => Globals(Set(a));
+let hover: Page.Update.t =
+  set(ExplainThis(SetHighlight(Hover(Haz3lcore.Id.mk()))));
+let unset_hover: Page.Update.t = set(ExplainThis(SetHighlight(UnsetHover)));
+
 let undo_len = (model: History.Model.t) => List.length(model.undo_stack);
 let redo_len = (model: History.Model.t) => List.length(model.redo_stack);
 
@@ -181,6 +186,261 @@ let tests = (
           "redo still works after a non-historic action",
           t1,
           text_of(m4),
+        );
+      },
+    ),
+    test_case(
+      "ExplainThis hover leaves undo and redo untouched",
+      `Quick,
+      () => {
+        let m0 = mk_model();
+        let t0 = text_of(m0);
+        let m1 = apply(m0, insert("1"));
+        let t1 = text_of(m1);
+        let m2 = apply(apply(m1, hover), unset_hover);
+        check(int, "hover pushed no undo entry", 1, undo_len(m2));
+        let m3 = apply(m2, undo);
+        check(string, "one undo reverts the edit", t0, text_of(m3));
+        /* Mousing over the ExplainThis panel after an undo used to clear
+           the redo stack ("Cannot redo"). */
+        let m4 = apply(apply(m3, hover), unset_hover);
+        check(int, "hover preserved the redo stack", 1, redo_len(m4));
+        check(int, "hover pushed no undo entry", 0, undo_len(m4));
+        let m5 = apply(m4, redo);
+        check(string, "redo still works after hover", t1, text_of(m5));
+      },
+    ),
+    test_case(
+      "panel toggles and settings applied on the user's behalf are not undoable",
+      `Quick,
+      () => {
+        let m0 = mk_model();
+        let m1 = apply(m0, insert("1"));
+        let m2 = apply(m1, undo);
+        let m3 =
+          List.fold(
+            ~init=m2,
+            ~f=apply,
+            [
+              /* what Page.update schedules on entering a Probes lesson */
+              set(ApplyAutoprobe(All)),
+              set(SetShortcutOverrides([("Undo", None)])),
+              set(Sidebar(ToggleShow)),
+              set(ShowDebugPanel),
+            ],
+          );
+        check(
+          bool,
+          "the settings did change",
+          true,
+          Haz3lcore.AutoProbe.equal(
+            m3.current.globals.settings.autoprobe_mode,
+            All,
+          ),
+        );
+        check(int, "no undo entry pushed", 0, undo_len(m3));
+        check(int, "redo stack preserved", 1, redo_len(m3));
+      },
+    ),
+    test_case(
+      "deliberate settings toggles and edits are still undoable",
+      `Quick,
+      () => {
+        let m0 = mk_model();
+        let m1 = apply(m0, set(Statics));
+        check(int, "Statics toggle pushed an undo entry", 1, undo_len(m1));
+        let m2 = apply(m1, undo);
+        check(
+          bool,
+          "undo restores the Statics setting",
+          m0.current.globals.settings.core.statics,
+          m2.current.globals.settings.core.statics,
+        );
+        let m3 = apply(apply(m2, hover), insert("1"));
+        check(int, "an edit after hover still pushes", 1, undo_len(m3));
+        check(int, "and still clears redo", 0, redo_len(m3));
+      },
+    ),
+    test_case(
+      "the probe toolbar's auto-probe toggle is undoable",
+      `Quick,
+      () => {
+        let m0 = mk_model();
+        let before = m0.current.globals.settings.autoprobe_mode;
+        let m1 = apply(m0, set(SetAutoprobe(All)));
+        check(int, "toolbar toggle pushed an undo entry", 1, undo_len(m1));
+        let m2 = apply(m1, undo);
+        check(
+          bool,
+          "undo restores the previous auto-probe mode",
+          true,
+          Haz3lcore.AutoProbe.equal(
+            m2.current.globals.settings.autoprobe_mode,
+            before,
+          ),
+        );
+      },
+    ),
+    test_case(
+      "hover is not an edit and is not logged",
+      `Quick,
+      () => {
+        let updated =
+          Settings.Update.update(
+            ~action=ExplainThis(SetHighlight(Hover(Haz3lcore.Id.mk()))),
+            ~settings=Settings.Model.init,
+          );
+        check(bool, "not historic", false, updated.historic);
+        check(
+          bool,
+          "not an edit (no autosave/recompute)",
+          false,
+          updated.is_edit,
+        );
+        check(bool, "not logged", false, updated.logged);
+        let sidebar =
+          Settings.Update.update(
+            ~action=Sidebar(ToggleShow),
+            ~settings=Settings.Model.init,
+          );
+        check(bool, "sidebar toggle not historic", false, sidebar.historic);
+        check(bool, "sidebar toggle still autosaved", true, sidebar.is_edit);
+      },
+    ),
+    test_case(
+      "undo and redo keep panel state changed after the edit",
+      `Quick,
+      () => {
+        let m0 = mk_model();
+        let sidebar0 = m0.current.globals.settings.sidebar.show;
+        let m1 = apply(m0, insert("1"));
+        let m2 =
+          apply(apply(m1, set(Sidebar(ToggleShow))), set(ShowDebugPanel));
+        let m3 = apply(m2, undo);
+        check(
+          bool,
+          "undo did not roll the sidebar back",
+          !sidebar0,
+          m3.current.globals.settings.sidebar.show,
+        );
+        check(
+          bool,
+          "undo did not roll the debug panel back",
+          true,
+          m3.current.globals.settings.show_debug_panel,
+        );
+        let m4 = apply(apply(m3, set(ShowDebugPanel)), redo);
+        check(
+          bool,
+          "redo kept the debug panel as toggled while undone",
+          false,
+          m4.current.globals.settings.show_debug_panel,
+        );
+      },
+    ),
+    test_case(
+      "undo does not restore a stale hover highlight",
+      `Quick,
+      () => {
+        /* The snapshot an edit pushes holds the hover state of that moment;
+           no mouseleave fires after undo, so it must not be restored. */
+        let m0 = mk_model();
+        let m1 = apply(apply(m0, hover), insert("1"));
+        let m2 = apply(m1, unset_hover);
+        let m3 = apply(m2, undo);
+        check(
+          bool,
+          "highlight stays cleared after undo",
+          true,
+          switch (m3.current.globals.settings.explainThis.highlight) {
+          | NoHighlight => true
+          | One(_)
+          | All => false
+          },
+        );
+      },
+    ),
+    test_case(
+      "hover, sidebar and sticky flags survive History.Update",
+      `Quick,
+      () => {
+        let flags = (a: Page.Update.t) =>
+          History.Update.update(
+            ~import_log=_ => (),
+            ~get_log_and=_ => (),
+            ~schedule_action=_ => (),
+            a,
+            mk_model(),
+          );
+        let h = flags(hover);
+        check(bool, "hover not historic", false, h.historic);
+        check(bool, "hover not an edit", false, h.is_edit);
+        check(bool, "hover not logged", false, h.logged);
+        let s = flags(set(Sidebar(ToggleShow)));
+        check(bool, "sidebar not historic", false, s.historic);
+        check(bool, "sidebar autosaved", true, s.is_edit);
+        check(bool, "sidebar logged", true, s.logged);
+        /* SampleStickyInPlace stays an edit so the probe views re-render */
+        let k = flags(set(SampleStickyInPlace));
+        ignore(flags(set(SampleStickyInPlace)));
+        check(bool, "sticky not historic", false, k.historic);
+        check(bool, "sticky is an edit", true, k.is_edit);
+      },
+    ),
+    test_case(
+      "re-sending the current shortcut overrides is quiet",
+      `Quick,
+      () => {
+        let overrides = [("Undo", None), ("Redo", Some("meta+y"))];
+        let first =
+          Settings.Update.update(
+            ~action=SetShortcutOverrides(overrides),
+            ~settings=Settings.Model.init,
+          );
+        check(bool, "first send is an edit", true, first.is_edit);
+        check(bool, "first send is not historic", false, first.historic);
+        let again =
+          Settings.Update.update(
+            ~action=SetShortcutOverrides(overrides),
+            ~settings=first.model,
+          );
+        check(bool, "re-send is not an edit", false, again.is_edit);
+        check(bool, "re-send is not logged", false, again.logged);
+        check(bool, "re-send is not historic", false, again.historic);
+        let changed =
+          Settings.Update.update(
+            ~action=SetShortcutOverrides([("Undo", Some("meta+z"))]),
+            ~settings=first.model,
+          );
+        check(bool, "a change is an edit", true, changed.is_edit);
+      },
+    ),
+    test_case(
+      "sidebar sub-actions are all non-undoable",
+      `Quick,
+      () => {
+        let id = Haz3lcore.Id.mk();
+        List.iter(
+          ~f=
+            action => {
+              let u =
+                Settings.Update.update(
+                  ~action=Sidebar(action),
+                  ~settings=Settings.Model.init,
+                );
+              check(bool, "not historic", false, u.historic);
+              check(bool, "autosaved", true, u.is_edit);
+            },
+          [
+            SidebarModel.Settings.ToggleShow,
+            SwitchPanel(Probes),
+            Problems(ToggleFlat),
+            Problems(ToggleEditorCollapsed("x")),
+            Problems(ToggleExpanded(id)),
+            ToggleDebugRaw,
+            ToggleDebugExpanded("x"),
+            ToggleSettingsFolded("x"),
+          ],
         );
       },
     ),

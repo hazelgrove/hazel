@@ -37,8 +37,27 @@ module Update = {
      range belongs to the live editor, so it is kept only when the restored
      state shows the same editor; otherwise it is reset to None for
      Main.seed_visible_rows to re-measure, as Page.update_model does on a
-     slide or mode switch. */
+     slide or mode switch. Panel state that only non-undoable settings
+     actions write (sidebar, ExplainThis highlight, ...) is kept too, so a
+     stale hover highlight is not restored and a panel toggled after an
+     edit is not rolled back with it. */
   let keep_environment = (~from: Model.state, state: Model.state): Model.state => {
+    let state =
+      switch (
+        Settings.Model.keep_non_undoable(
+          ~from=from.globals.settings,
+          state.globals.settings,
+        )
+      ) {
+      | settings when phys_equal(settings, state.globals.settings) => state
+      | settings => {
+          ...state,
+          globals: {
+            ...state.globals,
+            settings,
+          },
+        }
+      };
     let (f, g) = (from.globals, state.globals);
     let visible_rows =
       String.equal(
