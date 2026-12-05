@@ -1282,6 +1282,49 @@ let mpat_hole_test =
     )
   );
 
+/* An invalid pattern or expression keeps its text when converted to
+   the menhir AST (it used to become the fixed string "Invalid"). */
+let invalid_text_test =
+  test_case(
+    "invalid terms keep their text",
+    `Quick,
+    () => {
+      check(
+        string,
+        "pat_of_mpat",
+        AST.show_pat(InvalidPat("@@")),
+        AST.show_pat(
+          Conversion.Exp.pat_of_mpat({
+            term: Invalid("@@"),
+            annotation: true,
+          }),
+        ),
+      );
+      check(
+        string,
+        "Pat.of_core",
+        AST.show_pat(InvalidPat("@@")),
+        AST.show_pat(
+          Conversion.Pat.of_core({
+            term: Invalid("@@"),
+            annotation: true,
+          }),
+        ),
+      );
+      check(
+        string,
+        "Exp.of_core",
+        AST.show_exp(InvalidExp("@@")),
+        AST.show_exp(
+          Conversion.Exp.of_core({
+            term: Invalid("@@"),
+            annotation: true,
+          }),
+        ),
+      );
+    },
+  );
+
 /* Shrinking never strips a labeled singleton out of its tuple (a bare
    `x = p` is not a pattern/type on its own), matching TupleExp. */
 let labeled_singleton_shrink_test =
@@ -1328,7 +1371,8 @@ let labeled_singleton_shrink_test =
 
 let tests = (
   fst(tests),
-  snd(tests) @ [mpat_hole_test, labeled_singleton_shrink_test],
+  snd(tests)
+  @ [mpat_hole_test, invalid_text_test, labeled_singleton_shrink_test],
 );
 
 let concave_marker_group = (

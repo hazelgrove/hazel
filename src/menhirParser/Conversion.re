@@ -410,16 +410,17 @@ module rec Exp: {
     switch (mp.term) {
     | Var(name) => VarPat(name)
     | Asc(inner, typ) => AscPat(pat_of_mpat(inner), Typ.of_core(typ))
-    /* holes stay holes (WildPat would be a valid binder); as Pat.of_core */
+    /* holes stay holes (WildPat would be a valid binder), keeping an
+       invalid pattern's text; as Pat.of_core */
     | EmptyHole => EmptyHolePat
-    | Invalid(_) => InvalidPat("Invalid")
+    | Invalid(s) => InvalidPat(s)
     | MultiHole(_) => raise(Failure("MultiHole not supported"))
     };
   };
 
   let rec of_core = (exp: IndicatedG.exp): AST.exp => {
     switch (exp.term) {
-    | Invalid(_) => InvalidExp("Invalid")
+    | Invalid(s) => InvalidExp(s)
     | Atom(c) => Atom(c)
     | Var(x) => Var(x)
     | LivelitName(s) => LivelitName("^" ++ s)
@@ -760,7 +761,7 @@ and Pat: {
   };
   let rec of_core = (pat: IndicatedG.pat): AST.pat => {
     switch (pat.term) {
-    | Invalid(_) => InvalidPat("Invalid")
+    | Invalid(s) => InvalidPat(s)
     | Atom(c) => AtomPat(c)
     | Var(x) => VarPat(x)
     | Constructor(x, ty) =>
