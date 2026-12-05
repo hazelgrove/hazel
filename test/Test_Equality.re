@@ -75,6 +75,152 @@ let tests = (
       },
     ),
     test_case(
+      "duplicate binder alpha (Ap pat)",
+      `Quick,
+      () => {
+        /* forall C(x, x) -> x  ≈  forall C(x, x') -> x'  (later binder wins) */
+        let e1 =
+          Exp.forall(
+            Pat.ap(
+              Pat.constructor("C", None),
+              Pat.tuple([Pat.var("x"), Pat.var("x")]),
+            ),
+            Exp.var("x"),
+          );
+        let e2 =
+          Exp.forall(
+            Pat.ap(
+              Pat.constructor("C", None),
+              Pat.tuple([Pat.var("x"), Pat.var("x'")]),
+            ),
+            Exp.var("x'"),
+          );
+        check(
+          bool,
+          "forall C(x, x) -> x === forall C(x, x') -> x'",
+          true,
+          Equality.semantic.exp(e1, e2),
+        );
+      },
+    ),
+    test_case(
+      "duplicate binder alpha (tuple pat, regression pin: also passes on dev)",
+      `Quick,
+      () => {
+        let e1 =
+          Exp.forall(
+            Pat.tuple([Pat.var("x"), Pat.var("x")]),
+            Exp.var("x"),
+          );
+        let e2 =
+          Exp.forall(
+            Pat.tuple([Pat.var("x"), Pat.var("x'")]),
+            Exp.var("x'"),
+          );
+        check(
+          bool,
+          "forall (x, x) -> x === forall (x, x') -> x'",
+          true,
+          Equality.semantic.exp(e1, e2),
+        );
+      },
+    ),
+    test_case(
+      "duplicate binder alpha (cons pat)",
+      `Quick,
+      () => {
+        let e1 =
+          Exp.forall(Pat.cons(Pat.var("x"), Pat.var("x")), Exp.var("x"));
+        let e2 =
+          Exp.forall(
+            Pat.cons(Pat.var("x"), Pat.var("x'")),
+            Exp.var("x'"),
+          );
+        check(
+          bool,
+          "forall x::x -> x === forall x::x' -> x'",
+          true,
+          Equality.semantic.exp(e1, e2),
+        );
+      },
+    ),
+    test_case(
+      "duplicate binder alpha (cons pat, earlier binder is dead)",
+      `Quick,
+      () => {
+        let e1 =
+          Exp.forall(Pat.cons(Pat.var("x"), Pat.var("x")), Exp.var("x"));
+        let e2 =
+          Exp.forall(Pat.cons(Pat.var("a"), Pat.var("b")), Exp.var("a"));
+        check(
+          bool,
+          "forall x::x -> x =/= forall a::b -> a",
+          false,
+          Equality.semantic.exp(e1, e2),
+        );
+      },
+    ),
+    test_case(
+      "duplicate binder alpha (cons pat, later binder is live)",
+      `Quick,
+      () => {
+        let e1 =
+          Exp.forall(Pat.cons(Pat.var("x"), Pat.var("x")), Exp.var("x"));
+        let e2 =
+          Exp.forall(Pat.cons(Pat.var("a"), Pat.var("b")), Exp.var("b"));
+        check(
+          bool,
+          "forall x::x -> x === forall a::b -> b",
+          true,
+          Equality.semantic.exp(e1, e2),
+        );
+      },
+    ),
+    test_case(
+      "duplicate binder alpha (nested cons pat, later binder is live)",
+      `Quick,
+      () => {
+        let e1 =
+          Exp.forall(
+            Pat.cons(Pat.var("x"), Pat.cons(Pat.var("y"), Pat.var("x"))),
+            Exp.var("x"),
+          );
+        let e2 =
+          Exp.forall(
+            Pat.cons(Pat.var("p"), Pat.cons(Pat.var("q"), Pat.var("r"))),
+            Exp.var("r"),
+          );
+        check(
+          bool,
+          "forall x::(y::x) -> x === forall p::(q::r) -> r",
+          true,
+          Equality.semantic.exp(e1, e2),
+        );
+      },
+    ),
+    test_case(
+      "duplicate binder alpha (nested cons pat, earlier binder is dead)",
+      `Quick,
+      () => {
+        let e1 =
+          Exp.forall(
+            Pat.cons(Pat.var("x"), Pat.cons(Pat.var("y"), Pat.var("x"))),
+            Exp.var("x"),
+          );
+        let e2 =
+          Exp.forall(
+            Pat.cons(Pat.var("p"), Pat.cons(Pat.var("q"), Pat.var("r"))),
+            Exp.var("p"),
+          );
+        check(
+          bool,
+          "forall x::(y::x) -> x =/= forall p::(q::r) -> p",
+          false,
+          Equality.semantic.exp(e1, e2),
+        );
+      },
+    ),
+    test_case(
       "forall type inequality",
       `Quick,
       () => {
