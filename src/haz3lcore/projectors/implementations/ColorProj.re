@@ -18,7 +18,9 @@ module Literal = {
   /* Parens and projectors (a slider on one component, say) can wrap any
      layer of the literal. Returns the term under them and a function that
      puts a replacement back under the same wrappers, so reading and writing
-     see through exactly the same chain. */
+     see through exactly the same chain. The wrappers are those of
+     `Exp.strip_wrappers` (not `Asc`), listed in full so a new one has to be
+     decided on here too. */
   let rec through_wrappers =
           (e: Language.Exp.t)
           : (Language.Exp.t, Language.Exp.t => Language.Exp.t) =>
@@ -45,7 +47,51 @@ module Literal = {
           }
         ),
       );
-    | _ => (e, Fun.id)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | TupLabel(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_)
+    | ModuleExp(_) => (e, Fun.id)
     };
 
   let byte_of = (v): option(int) => Bigint.to_int(v);
@@ -63,7 +109,9 @@ module Literal = {
      projector on a component survives. Changing kind replaces the
      constructor token too, and is the only thing that does; the leaves are
      then written bare (each keeping its own id), since a projector on an
-     `Int` byte does not carry over to a `Float` channel. */
+     `Int` byte does not carry over to a `Float` channel; a `Parens` around a
+     component goes with it. Wrappers around the constructor, the argument
+     tuple and the whole literal are kept either way. */
   let decompose =
       (e: Language.Exp.t): option((literal, literal => Language.Exp.t)) => {
     let (ap, rewrap_ap) = through_wrappers(e);
@@ -161,7 +209,11 @@ module Literal = {
         ~inline=true,
         fun
         | Exp(e) => Exp(rewrite(e))
-        | other => other,
+        | (
+            Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) |
+            MPat(_) |
+            Any(_)
+          ) as other => other,
         info.syntax,
       )
     ) {

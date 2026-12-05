@@ -1131,7 +1131,10 @@ let continuation_line = (incomplete_acc: list(Tile.t), rest: Segment.t): bool =>
 /* Does this line (the pieces up to its linebreak) carry any user
    content? Spaces and grout are not content; comments are. Used by
    ~absorb_empty_lines: a contentless line is no evidence of intent,
-   so the relative-indent heuristic has nothing to read there. */
+   so the relative-indent heuristic has nothing to read there.
+   Deliberately not `has_content` above: that one asks whether a span holds
+   an operand, so comments do not count there; here they do. Tiles and
+   projectors count in both. */
 let line_has_content = (rest: Segment.t): bool => {
   let rec scan = (sg: Segment.t) =>
     switch (sg) {
