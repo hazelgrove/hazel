@@ -5,13 +5,25 @@ open Language;
 
 /* The outermost Parens/Projector wrapper around e (e itself if it has none),
  * so function-position checks see the `(f)` of `(f)(x)` or a folded `f`. */
-let rec outermost_wrapper = (info_map: Statics.Map.t, e: Exp.t): Exp.t =>
-  switch (Statics.Map.parent_term_of(info_map, IdTagged.rep_id(e))) {
-  | Some(Exp({term: Parens(inner) | Projector(_, inner), _} as wrapper))
-      when Id.equal(IdTagged.rep_id(inner), IdTagged.rep_id(e)) =>
-    outermost_wrapper(info_map, wrapper)
-  | _ => e
+let rec outermost_wrapper = (info_map: Statics.Map.t, e: Exp.t): Exp.t => {
+  let wrapper =
+    switch (Statics.Map.parent_term_of(info_map, IdTagged.rep_id(e))) {
+    | Some(Exp(parent)) =>
+      switch (Exp.unwrap_once(parent)) {
+      | Some(inner)
+          when Id.equal(IdTagged.rep_id(inner), IdTagged.rep_id(e)) =>
+        Some(parent)
+      | Some(_)
+      | None => None
+      }
+    | Some(_)
+    | None => None
+    };
+  switch (wrapper) {
+  | Some(wrapper) => outermost_wrapper(info_map, wrapper)
+  | None => e
   };
+};
 
 /* The application whose function position is e (looking through wrappers),
  * if any. */

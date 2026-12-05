@@ -517,17 +517,11 @@ let function_sugar_param_anchors =
  * parenthesized or folded). */
 let static_callee_body_id =
     (info_map: Statics.Map.t, ap_id: Id.t): option(Id.t) => {
-  let rec unwrap = (e: Exp.t): Exp.t =>
-    switch (e.term) {
-    | Parens(e)
-    | Projector(_, e) => unwrap(e)
-    | _ => e
-    };
   let* ci_ap = Statics.Map.lookup(ap_id, info_map);
   let* binding_id =
     switch (ci_ap) {
     | InfoExp({user_term: {term: Ap(_, fun_expr, _), _}, _}) =>
-      switch (unwrap(fun_expr)) {
+      switch (Exp.strip_wrappers(fun_expr)) {
       | {term: Var(_), _} as var =>
         let* ci_var = Statics.Map.lookup(IdTagged.rep_id(var), info_map);
         Info.get_binding_site(ci_var);
