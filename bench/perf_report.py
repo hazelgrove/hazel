@@ -1,36 +1,17 @@
 #!/usr/bin/env python3
 """Compare two builds of Hazel's performance measurements and render the
-report (docs/performance.md, .github/workflows/perf-report.yml).
+report. What is measured, and what counts as significant:
+docs/performance.md, which names the constants below rather than restating
+them.
 
 Each side is a directory into which bench/perf-compare.sh copied the
 perf_work.bc.js and hazel_bench.bc.js it built; either may be missing,
 which makes that measurement unavailable rather than an error.
 
-  Work counts: perf_work.bc.js once per side, on the same programs (the
-  head's corpus). Deterministic, so any change is real; significant when a
-  program's count moves by at least WORK_PCT percent and WORK_MIN_STEPS
-  steps, or a program that finished on the base no longer does.
-
-  Timings: hazel_bench.bc.js for --rounds rounds per side, alternating
-  sides (base, head, head, base, ...) so drift on the runner falls on both
-  equally. Each round reports the median of its reps; a benchmark's change
-  is significant when the median of the round medians moves by more than
-  TIME_PCT percent and by at least TIME_MIN_MS, AND the two sides' ranges
-  (min to max) of round medians do not overlap. min-max rather than the
-  interquartile range on purpose: one stray round can widen a range and
-  hide a change, but cannot invent one, and false alarms are what would get
-  an advisory report ignored. A `total` (statics plus syntax) is shown but
-  never flagged on its own: it moves only when one of its parts does.
-
-  A harness that ran on the base but crashed or timed out (RUN_TIMEOUT_S)
-  on the head is significant too: a head that hangs or dies is the worst
-  regression there is. So is a benchmark the head's harness had to skip
-  (it raised) when the base's ran it. The other way round (the base fails,
-  the head does not) makes the measurement unavailable for this base.
-
 Writes OUT/report.json, OUT/report.md (for the job summary), OUT/comment.md
 (the same without the per-program list, for the PR comment) and
-OUT/significant ("true" or "false"). Standard library only.
+OUT/significant ("true" or "false"). Standard library only; tested by
+bench/test_perf_report.py.
 """
 
 import argparse
@@ -50,6 +31,10 @@ TIME_MIN_MS = 1.0
 # timing round well under one, so this is only hit by a hang; two of them
 # (work and timings) still leave the job inside its 60-minute limit.
 RUN_TIMEOUT_S = 15 * 60
+# Fewer rounds than this and timings are shown but never flagged. With 5
+# rounds a side, two identical builds have disjoint ranges for a benchmark
+# 2 times in 252 (0.8%); with 2 a side, 1 time in 3.
+TIME_MIN_ROUNDS = 5
 
 NODE = ["node", "--stack-size=8192"]
 
@@ -87,7 +72,8 @@ def run_json(cmd, out_path, timeout):
 
 
 # A side's run of one harness: "unbuilt" (no bundle), "failed" (it crashed or
-# timed out; "failure" says how) or "ok".
+# timed out; "failure" says how), "not-run" (the head, when the base's run
+# failed) or "ok".
 
 
 def measure_work(js, programs, scratch, side, timeout):
@@ -98,6 +84,20 @@ def measure_work(js, programs, scratch, side, timeout):
     if data is None:
         return {"status": "failed", "failure": failure}
     return {"status": "ok", "programs": {p["program"]: p for p in data["programs"]}}
+
+
+def work_sides(work_js, measure):
+    """Both sides' work counts, measure(side) running one. A side is run
+    only if the other has a bundle too: alone, it has nothing to be compared
+    with. The head is not run if the base's run failed: there would be
+    nothing to compare its counts with, and a hang would cost another
+    timeout."""
+    if not (work_js["base"] and work_js["head"]):
+        return tuple({"status": "ok" if work_js[s] else "unbuilt"}
+                     for s in ("base", "head"))
+    base = measure("base")
+    head = measure("head") if base["status"] == "ok" else {"status": "not-run"}
+    return base, head
 
 
 def head_failed_where_base_ran(base, head):
@@ -171,8 +171,17 @@ def measure_timings(js_by_side, rounds, reps, eval_bench, scratch, timeout):
                 sides[side]["samples"].setdefault(name, []).append(ms)
             # Older harnesses do not report skips.
             for name, msg in data.get("skipped", {}).items():
-                sides[side]["skipped"].setdefault(name, msg)
+                skip = sides[side]["skipped"].setdefault(
+                    name, {"reason": msg, "rounds": 0})
+                skip["rounds"] += 1
     return sides
+
+
+def skipped_rounds(side, name):
+    """In how many of side's rounds the benchmark result `name` belongs to
+    was skipped."""
+    key = skip_key(side["skipped"], name)
+    return side["skipped"][key]["rounds"] if key is not None else 0
 
 
 def skip_key(skipped, name):
@@ -192,6 +201,8 @@ def compare_timings(base, head, rounds, reps):
                 "significant": head_failed_where_base_ran(base, head)
                 and base["rounds"] > 0}
     rows = []
+    # With few rounds, disjoint ranges are too likely by chance to flag.
+    flaggable = rounds >= TIME_MIN_ROUNDS
     names = list(base["samples"]) + [n for n in head["samples"]
                                      if n not in base["samples"]]
     grouped = {}  # (side, skipped benchmark) -> its row
@@ -210,7 +221,8 @@ def compare_timings(base, head, rounds, reps):
             row = {
                 "benchmark": name if key is None else key, "missing": missing,
                 "skipped": key is not None,
-                "reason": other["skipped"][key] if key else "not in its harness",
+                "reason": (other["skipped"][key]["reason"] if key is not None
+                           else "not in its harness"),
                 "results": 1,
                 # the side that has it: its result, or for a skipped
                 # benchmark's several results, none
@@ -227,6 +239,11 @@ def compare_timings(base, head, rounds, reps):
         pct = 100.0 * (mh - mb) / mb if mb else 0.0
         disjoint = b_hi < h_lo or h_hi < b_lo
         is_sum = name.endswith("/total")
+        # Ran on both sides, but raised in some rounds: compared on the
+        # rounds where it ran, and the skips are shown. Skipped on the head
+        # in rounds where the base never skipped it is significant, as
+        # skipping it altogether would be.
+        b_skips, h_skips = skipped_rounds(base, name), skipped_rounds(head, name)
         rows.append({
             "benchmark": name,
             "base_median": mb, "head_median": mh,
@@ -235,8 +252,11 @@ def compare_timings(base, head, rounds, reps):
             "pct": pct,
             "ranges_disjoint": disjoint,
             "sum": is_sum,
-            "significant": (not is_sum and abs(pct) > TIME_PCT
-                            and abs(mh - mb) >= TIME_MIN_MS and disjoint),
+            "base_skipped_rounds": b_skips,
+            "head_skipped_rounds": h_skips,
+            "significant": ((h_skips > 0 and b_skips == 0) or (
+                flaggable and not is_sum and abs(pct) > TIME_PCT
+                and abs(mh - mb) >= TIME_MIN_MS and disjoint)),
         })
     # Skipped on both sides: no row above, but still worth a line.
     seen = set(base["samples"]) | set(head["samples"])
@@ -246,9 +266,12 @@ def compare_timings(base, head, rounds, reps):
         "available": True,
         "rounds": rounds,
         "reps": reps,
+        "flaggable": flaggable,
         "benchmarks": rows,
-        "skipped_both": [{"benchmark": k, "base": base["skipped"].get(k),
-                          "head": head["skipped"].get(k)} for k in neither],
+        "skipped_both": [{"benchmark": k,
+                          "base": base["skipped"].get(k, {}).get("reason"),
+                          "head": head["skipped"].get(k, {}).get("reason")}
+                         for k in neither],
         "significant": any(r["significant"] for r in rows),
     }
 
@@ -266,6 +289,23 @@ def md(text):
     return text if len(text) <= 300 else text[:297] + "..."
 
 
+def code(text):
+    """text as an inline code span, safe in a table cell. Inside a code span
+    backslash escapes and HTML entities show literally, so md() will not do:
+    the fence is made longer than any run of backticks in the text, and only
+    `|` is escaped (GitHub unescapes it in a table cell, even in code)."""
+    text = " ".join(str(text).split()).replace("|", "\\|")
+    if len(text) > 300:
+        text = text[:297] + "..."
+    longest = run = 0
+    for ch in text:
+        run = run + 1 if ch == "`" else 0
+        longest = max(longest, run)
+    fence = "`" * (longest + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{fence}{pad}{text}{pad}{fence}"
+
+
 def fmt_int(n):
     return "–" if n is None else f"{n:,}"
 
@@ -278,9 +318,16 @@ def fmt_ms(x):
     return f"{x:.1f}" if x >= 10 else f"{x:.2f}"
 
 
+def failure_kind(f):
+    if f["kind"] not in ("timeout", "crash"):
+        raise ValueError(f"unknown harness failure kind {f['kind']!r}")
+    return f["kind"]
+
+
 def fmt_failure(f):
-    return (f"timed out after {f['timeout'] / 60:g} min" if f["kind"] == "timeout"
-            else f"crashed (exit code {f['exit']})")
+    if failure_kind(f) == "timeout":
+        return f"timed out after {f['timeout'] / 60:g} min"
+    return f"crashed (exit code {f['exit']})"
 
 
 def fmt_last_line(f):
@@ -376,7 +423,7 @@ def render_work(work, lines, full, harness):
             else:
                 delta, pct = f"{r['delta']:+,}", fmt_pct(r["pct"])
             flag = "⚠️" if r["significant"] else ""
-            lines.append(f"| `{md(r['program'])}` | {cell(r, 'base')} | "
+            lines.append(f"| {code(r['program'])} | {cell(r, 'base')} | "
                          f"{cell(r, 'head')} | {delta} | {pct} | {flag} |")
         lines.append("")
     if not full:
@@ -386,10 +433,14 @@ def render_work(work, lines, full, harness):
     lines.append("| Program | Base | Head |")
     lines.append("|:--|--:|--:|")
     for r in rows:
-        lines.append(f"| `{md(r['program'])}` | {cell(r, 'base')} | {cell(r, 'head')} |")
+        lines.append(f"| {code(r['program'])} | {cell(r, 'base')} | {cell(r, 'head')} |")
     lines.append("")
     lines.append("</details>")
     lines.append("")
+
+
+def skipped_note(k, rounds):
+    return f", skipped in {k} of {rounds} rounds" if k else ""
 
 
 def render_timings(timings, lines, harness):
@@ -412,11 +463,15 @@ def render_timings(timings, lines, harness):
         f"{TIME_MIN_MS:g} ms **and** the two ranges do not overlap; a `total` "
         f"is never flagged on its own. `letN` is a chain of N `let`s through "
         f"the editor's `CachedStatics` and `CachedSyntax` passes: `cold` a "
-        f"program no cache has seen, `warm` the same zipper again, `move` and "
-        f"`edit` one action after priming (whole passes, not the editor's "
+        f"program no cache has seen, `move` and `edit` one action after priming (whole passes, not the editor's "
         f"incremental update path). `eval-bench` is `bench/eval-bench.hz` "
         f"evaluated as `hazel bench-eval` times it.")
     lines.append("")
+    if not timings["flaggable"]:
+        lines.append(f"With fewer than {TIME_MIN_ROUNDS} rounds a side, ranges "
+                     f"are too often disjoint by chance, so no timing is "
+                     f"flagged.")
+        lines.append("")
     lines.append("| Benchmark | Base | Head | Δ% | |")
     lines.append("|:--|--:|--:|--:|:-:|")
     for r in timings["benchmarks"]:
@@ -428,14 +483,16 @@ def render_timings(timings, lines, harness):
             b = gone if r["missing"] == "base" else ran
             h = gone if r["missing"] == "head" else ran
             name = r["benchmark"] + ("/…" if r["results"] > 1 else "")
-            lines.append(f"| `{name}` | {b} | {h} | – | {flag} |")
+            lines.append(f"| {code(name)} | {b} | {h} | – | {flag} |")
             continue
         b = f"{fmt_ms(r['base_median'])} ({fmt_ms(r['base_range'][0])}–{fmt_ms(r['base_range'][1])})"
         h = f"{fmt_ms(r['head_median'])} ({fmt_ms(r['head_range'][0])}–{fmt_ms(r['head_range'][1])})"
-        lines.append(f"| `{r['benchmark']}` | {b} | {h} | {fmt_pct(r['pct'])} | {flag} |")
+        b += skipped_note(r["base_skipped_rounds"], timings["rounds"])
+        h += skipped_note(r["head_skipped_rounds"], timings["rounds"])
+        lines.append(f"| {code(r['benchmark'])} | {b} | {h} | {fmt_pct(r['pct'])} | {flag} |")
     lines.append("")
     for s in timings["skipped_both"]:
-        lines.append(f"`{s['benchmark']}` was skipped on both sides "
+        lines.append(f"{code(s['benchmark'])} was skipped on both sides "
                      f"(head: {md(s['head'] or 'not in its harness')}; "
                      f"base: {md(s['base'] or 'not in its harness')}).")
         lines.append("")
@@ -447,7 +504,7 @@ def summary(report):
     work, timings = report["work"], report["timings"]
     for key, m in (("work", work), ("time", timings)):
         if not m["available"] and m["significant"]:
-            how = ("timed out" if m["head"]["failure"]["kind"] == "timeout"
+            how = ("timed out" if failure_kind(m["head"]["failure"]) == "timeout"
                    else "crashed")
             sig.append(f"the head's {NOUN[key]} {how} where the base's ran")
     if work["available"] and work["significant"]:
@@ -513,16 +570,10 @@ def main():
     os.makedirs(scratch, exist_ok=True)
     dirs = {"base": args.base_bundles, "head": args.head_bundles}
 
-    # A side is run only if the other has a bundle too: alone, it has
-    # nothing to be compared with.
     work_js = {s: bundle(d, "perf_work.bc.js") for s, d in dirs.items()}
-    if work_js["base"] and work_js["head"]:
-        work = compare_work(
-            measure_work(work_js["base"], args.programs, scratch, "base", args.timeout),
-            measure_work(work_js["head"], args.programs, scratch, "head", args.timeout))
-    else:
-        work = compare_work(*({"status": "ok" if work_js[s] else "unbuilt"}
-                              for s in ("base", "head")))
+    work = compare_work(*work_sides(
+        work_js, lambda side: measure_work(work_js[side], args.programs, scratch,
+                                           side, args.timeout)))
 
     time_js = {s: bundle(d, "hazel_bench.bc.js") for s, d in dirs.items()}
     if time_js["base"] and time_js["head"]:
