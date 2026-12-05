@@ -3439,8 +3439,8 @@ let tool_json_tests = (
       `Quick,
       () => {
         let tools = CompositionUtils.Public.tools;
-        /* 36 while DocPacks is empty (read_docs is not offered) */
-        check(int, "tool count", 36, List.length(tools));
+        /* Includes the three test-editing tools. The docs registry is empty. */
+        check(int, "tool count", 39, List.length(tools));
       },
     ),
     test_case(
