@@ -120,6 +120,8 @@ let alias_tests = (
         "type O = +Nada +Uno(Int) in type L = [O] in fun xs : L -> case xs | Na¦",
       ~expect=Some("da::"),
     ),
+    /* a guard, not a regression test: bound_qualified_aps fully normalizes
+       the record type, which already expands the field's alias */
     tydi_test(
       ~name="Function field through an alias: suggests qualified application",
       ~code=
