@@ -206,38 +206,49 @@ let type_exports_alias_type =
   | _ => Some(type_exports_type(exports))
   };
 
+/* Each type item is resolved where it is written, as statics binds it in
+   the lowered body: a name shadowing one in scope is renamed, its
+   definition's names refer to the latest bindings, and an unbound name is
+   unknown, so no later binding outside the module can capture it. Items
+   are exported under their written names, with the module's own earlier
+   items expanded. */
 let rec collect_type_exports =
         (ctx: Ctx.t, items: list(Mod.t)): list((Var.t, Typ.t)) =>
   items
   |> List.fold(
        ~f=
-         ((ctx, acc), item: Mod.t) =>
+         ((ctx, locals, acc), item: Mod.t) =>
            switch (item.term) {
            | ModType(tpat, typ) =>
              switch (tpat.term) {
-             | Var(x) =>
-               let name = TyVar.written(x);
+             | Var(written) =>
+               let (ctx_self, name, bound) =
+                 Typ.bind_tvar(ctx, ~name=written, tpat, Abstract);
+               let def = Typ.resolve_vars(ctx_self, typ);
                let (resolved, alias_ty) =
-                 switch (Typ.recursive_def(tpat, typ)) {
-                 | Typ.Recursive(ty_rec) => (ty_rec, ty_rec)
+                 switch (Typ.recursive_def(bound, def)) {
+                 | Typ.Recursive(ty_rec) =>
+                   let ty_rec = Typ.unbound_to_unknown(ctx, ty_rec);
+                   (ty_rec, ty_rec);
                  | Typ.Plain =>
-                   let locals =
-                     List.map(acc, ~f=((name, _)) =>
-                       TyVar.of_written(name)
-                     );
+                   let def = Typ.unbound_to_unknown(ctx, def);
                    (
                      Typ.normalize(
                        ~expand=n => List.mem(locals, n, ~equal=TyVar.equal),
                        ctx,
-                       typ,
+                       def,
                      ),
-                     typ,
+                     def,
                    );
                  };
                let ctx =
-                 Typ.extend_alias(ctx, x, TPat.rep_id(tpat), alias_ty);
-               (ctx, [(name, resolved), ...acc]);
-             | _ => (ctx, acc)
+                 Typ.bind_named(ctx, ~name, bound, Singleton(alias_ty));
+               (
+                 ctx,
+                 [name, ...locals],
+                 [(TyVar.written(written), resolved), ...acc],
+               );
+             | _ => (ctx, locals, acc)
              }
            | ModuleMod(mp, def) =>
              let rhs_exports_ty =
@@ -255,22 +266,17 @@ let rec collect_type_exports =
                };
              switch (MPat.names(mp), rhs_exports_ty) {
              | ([name], Some(exports_ty)) =>
+               let local = TyVar.of_written(name);
                let ctx =
-                 Typ.extend_alias(
-                   ctx,
-                   TyVar.of_written(name),
-                   MPat.rep_id(mp),
-                   exports_ty,
-                 );
-               (ctx, [(name, exports_ty), ...acc]);
-             | _ => (ctx, acc)
+                 Typ.extend_alias(ctx, local, MPat.rep_id(mp), exports_ty);
+               (ctx, [local, ...locals], [(name, exports_ty), ...acc]);
+             | _ => (ctx, locals, acc)
              };
-           | _ => (ctx, acc)
+           | _ => (ctx, locals, acc)
            },
-       ~init=(ctx, []),
+       ~init=(ctx, [], []),
      )
-  |> snd
-  |> List.rev;
+  |> (((_, _, acc)) => List.rev(acc));
 
 /* Funlet patterns are deliberately left unascribed: Asc(f(args), member_ty)
    would be read by FunctionSugar.detect as a RETURN-type annotation. */
