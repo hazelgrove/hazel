@@ -933,7 +933,8 @@ module Transition = (EV: EV_MODE) => {
             // operator was successful
             generated(Atom(Atom.repack(out_ty, return_value)))
           | Error(error) =>
-            // e.g. divide by zero
+            // e.g. divide by zero; d1' is a final value, so the hole's
+            // contents are closed and never run again
             dynamic_error_hole(UnOp(op, d1') |> rewrap, error)
           };
         Step({
@@ -1239,7 +1240,6 @@ module Transition = (EV: EV_MODE) => {
     | EmptyHole
     | Invalid(_) =>
       let. _ = otherwise(env, d);
-      // let.wrap_closure _ = env;  // uncomment for hole closures
       Indet;
     /* A dynamic error is final, like the holes above. Its contents are the
        operation or call that failed, built from already-computed values,

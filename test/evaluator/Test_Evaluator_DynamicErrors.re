@@ -9,9 +9,11 @@ open Exp;
    already-computed values, so nothing runs inside it again: evaluating it,
    projecting it out of a structure, or stepping it leaves it as it is. */
 
-let call = (name, args) => ap(Forward, builtin_fun(name), tuple(args));
 let mod_by_zero = (name, m, n) =>
-  dynamic_error_hole(call(name, [m, n]), DivideByZero);
+  dynamic_error_hole(
+    ap(Forward, builtin_fun(name), tuple([m, n])),
+    DivideByZero,
+  );
 let int_mod_hole = mod_by_zero("int_mod", int(7), int(0));
 let div_hole =
   dynamic_error_hole(bin_op(Int(Divide), int(7), int(0)), DivideByZero);
@@ -27,8 +29,7 @@ let term_evaluates_to = (msg, d, expected) =>
   test_case(msg, `Quick, () => evaluation_test(msg, expected, d));
 
 let evaluation_tests = [
-  /* the whole call, under the builtin's own name (it named a builtin
-     "mod", which does not exist, and evaluating it raised InvalidBuiltin) */
+  /* the whole call, under the builtin's own name */
   evaluates_to("int_mod(7, 0)", int_mod_hole),
   evaluates_to(
     "float_mod(7., 0.)",
@@ -36,18 +37,22 @@ let evaluation_tests = [
   ),
   term_evaluates_to(
     "sint_mod(7, 0)",
-    call("sint_mod", [sint(7), sint(0)]),
+    ap(Forward, builtin_fun("sint_mod"), tuple([sint(7), sint(0)])),
     mod_by_zero("sint_mod", sint(7), sint(0)),
   ),
   term_evaluates_to(
     "nat_mod(7, 0)",
-    call("nat_mod", [nat7, nat0]),
+    ap(Forward, builtin_fun("nat_mod"), tuple([nat7, nat0])),
     mod_by_zero("nat_mod", nat7, nat0),
   ),
   evaluates_to(
     {|string_sub("abc", 5, 2)|},
     dynamic_error_hole(
-      call("string_sub", [string("abc"), int(5), int(2)]),
+      ap(
+        Forward,
+        builtin_fun("string_sub"),
+        tuple([string("abc"), int(5), int(2)]),
+      ),
       IndexOutOfBounds,
     ),
   ),
@@ -64,6 +69,28 @@ let evaluation_tests = [
   evaluates_to("[(a = int_mod(7, 0), b = 1)].a", list_lit([int_mod_hole])),
   evaluates_to("[(a = 7 / 0, b = 1)].a", list_lit([div_hole])),
   evaluates_to("fst((7 / 0, 1))", div_hole),
+  /* in a larger context: the hole is kept and the rest is left unevaluated */
+  evaluates_to("(7 / 0) + 1", bin_op(Int(Plus), div_hole, int(1))),
+  evaluates_to(
+    "if 7 / 0 < 0 then 1 else 2",
+    if_(bin_op(Int(LessThan), div_hole, int(0)), int(1), int(2)),
+  ),
+  evaluates_to("let f = fun x -> x in f(7 / 0)", div_hole),
+];
+
+/* A final hole is indeterminate: not a value, but nothing left to step. */
+let value_checker_tests = [
+  test_case("ValueChecker: an error hole is Indet", `Quick, () =>
+    check(
+      Alcotest.bool,
+      "check_value",
+      true,
+      Poly.equal(
+        ValueChecker.check_value(Environment.empty, div_hole),
+        ValueChecker.Indet,
+      ),
+    )
+  ),
 ];
 
 /* The stepper takes one step to the hole, and then has nothing to step:
@@ -93,7 +120,7 @@ let final_after_one_step = (msg, d, expected) =>
 let stepper_tests = [
   final_after_one_step(
     "int_mod(7, 0)",
-    call("int_mod", [int(7), int(0)]),
+    ap(Forward, builtin_fun("int_mod"), tuple([int(7), int(0)])),
     int_mod_hole,
   ),
   final_after_one_step(
@@ -101,6 +128,15 @@ let stepper_tests = [
     bin_op(Int(Divide), int(7), int(0)),
     div_hole,
   ),
+  /* stepping past the hole into the rest of the program */
+  final_after_one_step(
+    "(7 / 0) + 1",
+    bin_op(Int(Plus), bin_op(Int(Divide), int(7), int(0)), int(1)),
+    bin_op(Int(Plus), div_hole, int(1)),
+  ),
 ];
 
-let tests = ("Evaluator.DynamicErrors", evaluation_tests @ stepper_tests);
+let tests = (
+  "Evaluator.DynamicErrors",
+  evaluation_tests @ value_checker_tests @ stepper_tests,
+);
