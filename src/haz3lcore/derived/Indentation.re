@@ -214,8 +214,15 @@ let is_incrementor = (p: Piece.t): bool =>
 /* Exception for short-circuit lookup of single linebreak's indentation */
 exception Found_indent(int);
 
+/* Adds each linebreak's level in `seg` to `into`. */
 let rec go =
-        (~not_top, ~target_id: option(Id.t)=?, base: int, seg: Segment.t)
+        (
+          ~not_top,
+          ~target_id: option(Id.t)=?,
+          ~into=Id.Map.empty,
+          base: int,
+          seg: Segment.t,
+        )
         : Id.Map.t(int) => {
   let complete_trimmed_seg = complete_segment(trim_non_content(seg));
   let context = compute_context(complete_trimmed_seg);
@@ -291,7 +298,7 @@ let rec go =
             | Some(id) when Id.equal(w.id, id) =>
               raise(Found_indent(indent))
             | Some(_) => (indent, map) /* target mode: skip map add */
-            | None => (indent, Id.Map.add(w.id, indent, map))
+            | None => (indent, Id.Map.set(map, ~key=w.id, ~data=indent))
             };
           | Secondary(_)
           | Grout(_)
@@ -310,13 +317,7 @@ let rec go =
             | None =>
               let map =
                 List.fold_left(
-                  ~f=
-                    (acc, child) =>
-                      Id.Map.union(
-                        (_, a, _) => Some(a),
-                        go(~not_top=true, level, child),
-                        acc,
-                      ),
+                  ~f=(into, child) => go(~not_top=true, ~into, level, child),
                   ~init=map,
                   t.children,
                 );
@@ -324,7 +325,7 @@ let rec go =
             }
           };
         },
-      ~init=(base, Id.Map.empty),
+      ~init=(base, into),
       complete_trimmed_seg,
       context,
     );
@@ -349,13 +350,7 @@ let level_map = (seg: Segment.t): Id.Map.t(int) =>
   seg
   |> partitions
   |> List.fold_left(
-       ~f=
-         (map, part) =>
-           Id.Map.union(
-             (_, a, _) => Some(a),
-             go(~not_top=false, 0, part),
-             map,
-           ),
+       ~f=(into, part) => go(~not_top=false, ~into, 0, part),
        ~init=Id.Map.empty,
      );
 
@@ -420,8 +415,7 @@ let fix_leading_indentation =
     switch (seg) {
     | [] => []
     | [Piece.Secondary(w), ...rest] when Secondary.is_linebreak(w) =>
-      let indent =
-        Id.Map.find_opt(w.id, indent_map) |> Option.value(~default=0);
+      let indent = Id.Map.find(indent_map, w.id) |> Option.value(~default=0);
       let rest_without_leading_spaces = drop_leading_spaces(rest);
       let spaces =
         List.init(indent, ~f=_ =>
