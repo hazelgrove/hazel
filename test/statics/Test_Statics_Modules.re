@@ -822,6 +822,22 @@ let x : M.U = true in
 x|},
   );
 
+/* A signature's items are resolved in the outer ctx, not where its type
+   members are bound (known gap, #2732; modules-ii part 1 fixes it). The
+   [T] in [x]'s type names the member [type T = Bool], but desugaring drops
+   the member and the written [T] finds the first outer [T], so [m.x] is
+   Int: a false error. */
+let test_sig_item_names_its_own_type_member =
+  skip_known_bug(
+    ~fixed_errors=0,
+    "A signature's item names its own type member, not an outer alias",
+    {|type T = Int in
+type T = String in
+let f = fun (m : {type T = Bool; let x : T}) -> m.x in
+let y : Bool = f(?) in
+y|},
+  );
+
 let tests = (
   "Statics.Modules",
   [
@@ -929,5 +945,6 @@ let tests = (
     test_module_shadowing_tvar_terminates,
     test_module_type_item_names_renamed_alias,
     test_module_type_item_unbound_name_not_captured,
+    test_sig_item_names_its_own_type_member,
   ],
 );
