@@ -355,6 +355,8 @@ let check_same_label_order = (): unit => {
   pin("parens over aps at Exp", Token.tuple_lbl, Exp, [Parens, Ap]);
   pin("parens over aps at Pat", Token.tuple_lbl, Pat, [Parens, Ap]);
   pin("parens over aps at Typ", Token.tuple_lbl, Typ, [Parens, Ap]);
+  /* a[i] */
+  pin("list over index at Exp", Token.listlit_lbl, Exp, [ListLit, Index]);
   pin(
     "aps over parens at Drv(Exp)",
     Token.tuple_lbl,

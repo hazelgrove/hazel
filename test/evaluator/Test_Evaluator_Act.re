@@ -1,0 +1,284 @@
+open Alcotest;
+open Language;
+open Test_Evaluator_Prelude;
+
+/* Mutable arrays, cells, objects and actions (BuiltinsAct), and the syntax for actions (ActSugar, made by MakeTerm):
+     let p <- m in e    bind(m, fun p -> e)
+     m; e               bind(m, fun _ -> e), when m is an action by its form
+     a[i]               get(cell(a, i))
+     c := v             set(c, v), and a[i] := v is set(cell(a, i), v)
+   Each program is run by the interpreter and its answer compared with the one expected. */
+
+/* A program with the syntax, read as text is read (FastParse, then MakeTerm): typing let in the editor gives let = in,
+   so let <- in comes only from text. */
+let parse_text = (s: string): Exp.t =>
+  switch (Haz3lcore.FastParse.of_text(~root=Exp, s)) {
+  | Some(seg) => Haz3lcore.MakeTerm.go(seg).term
+  | None =>
+    fail(
+      "the fast parser bails on "
+      ++ s
+      ++ ": "
+      ++ Option.value(Haz3lcore.FastParse.bail_note^, ~default="no note"),
+    )
+  };
+let run_text = (s: string): Exp.t => evaluate(elaborate(parse_text(s)));
+
+let evaluates_to = (name: string, program: string, answer: string) =>
+  test_case(name, `Quick, () =>
+    check(
+      dhexp_typ,
+      program,
+      parse_and_evaluate(answer),
+      parse_and_evaluate(program),
+    )
+  );
+
+/* the same answer with the syntax as with the calls written out (or as the answer itself) */
+let desugars = (name: string, sugar: string, plain: string) =>
+  test_case(name, `Quick, () =>
+    check(
+      dhexp_typ,
+      sugar ++ "\n  against\n" ++ plain,
+      run_text(plain),
+      run_text(sugar),
+    )
+  );
+
+/* (Cyrus's review of #2873, bug 1; Matthew: "Yes, by type") m; e is a bind
+   when m is an action by its type, whatever its form */
+let seq_by_type = [
+  desugars(
+    "an action in an if, before ;",
+    "let a = floats32(1) in run_act((if true then a[0] := 1. else pure(())); a[0])",
+    "1.",
+  ),
+  desugars(
+    "an action from a helper, before ;",
+    "let a = floats32(1) in let w = fun v -> a[0] := v in run_act(w(1.); a[0])",
+    "1.",
+  ),
+  desugars("a value before ; is still a sequence", "(1; 2)", "2"),
+];
+
+let arrays = [
+  evaluates_to(
+    "an array written, then read",
+    "let a = floats32(2) in run_act(bind(set(cell(a, 0), 2.5), fun _ -> get(cell(a, 0))))",
+    "2.5",
+  ),
+  evaluates_to(
+    "a new array holds zeros",
+    "let a = ints32(3) in run_act(get(cell(a, 2)))",
+    "0",
+  ),
+  evaluates_to("an array's size", "size(ints32(5))", "5"),
+  evaluates_to(
+    "a byte keeps its value mod 256",
+    "let b = bytes(2) in run_act(bind(set(cell(b, 1), 300), fun _ -> get(cell(b, 1))))",
+    "44",
+  ),
+  evaluates_to(
+    "peek reads an array outside an action",
+    "let a = floats32(2) in let u = run_act(set(cell(a, 1), 4.)) in peek(a, 1)",
+    "4.",
+  ),
+  evaluates_to(
+    "an action is a value: made once, run twice",
+    "let a = ints32(1) in let inc = bind(get(cell(a, 0)), fun v -> set(cell(a, 0), v + 1)) in let u = run_act(inc) in let w = run_act(inc) in peek(a, 0)",
+    "2",
+  ),
+  evaluates_to(
+    "each runs an action for each index",
+    "let a = ints32(4) in run_act(bind(each(0, 4, fun i -> set(cell(a, i), i * i)), fun _ -> get(cell(a, 3))))",
+    "9",
+  ),
+  evaluates_to(
+    "pure: an action that only answers",
+    "run_act(bind(pure(20), fun x -> pure(x + 1)))",
+    "21",
+  ),
+];
+
+let syntax = [
+  desugars(
+    "the action syntax is the calls written out",
+    "let a = floats32(2) in run_act(a[0] := 2.5; let x <- a[0] in a[1] := x +. 1.; a[1])",
+    "let a = floats32(2) in run_act(bind(set(cell(a, 0), 2.5), fun _ -> bind(get(cell(a, 0)), fun x -> bind(set(cell(a, 1), x +. 1.), fun _ -> get(cell(a, 1))))))",
+  ),
+  desugars(
+    "the action syntax: the answer",
+    "let a = floats32(2) in run_act(a[0] := 2.5; let x <- a[0] in a[1] := x +. 1.; a[1])",
+    "3.5",
+  ),
+  desugars(
+    "the action syntax: each by :=",
+    "let a = ints32(4) in run_act(each(0, 4, fun i -> a[i] := i * 3); let s <- a[3] in pure(s))",
+    "9",
+  ),
+  desugars(
+    "the action syntax: actions as values",
+    "let a = floats32(3) in let inc = fun k -> (let v <- a[k] in a[k] := v +. 1.) in run_act(let _ <- inc(0) in let _ <- inc(0) in let _ <- inc(2) in let x <- a[0] in let y <- a[2] in pure(x +. y))",
+    "3.",
+  ),
+  desugars(
+    "the action syntax: a pattern at <-",
+    "run_act(let (p, q) <- pure((1, 2)) in pure(p + q))",
+    "3",
+  ),
+  desugars(
+    "the action syntax: c := v, c a cell",
+    "let b = bytes(2) in let c = cell(b, 1) in run_act(c := 300; get(c))",
+    "44",
+  ),
+  /* m; e binds when m is an action: by its form (a set, a get, a bind, a :=, ...) as MakeTerm builds it, and by its
+     type, Act(T), as Statics elaborates it; let _ <- m in e runs it too */
+  /* (since Cyrus's review of #2873, bug 1, and Matthew's "Yes, by type": an
+     action before ; runs, whatever its form, as its type says it is one) */
+  desugars(
+    "the action syntax: a call of the program's own before ; runs (an action by its type)",
+    "let a = ints32(1) in let w = fun v -> a[0] := v in run_act(w(5); a[0])",
+    "5",
+  ),
+  desugars(
+    "the action syntax: a call of the program's own, run by let _ <-",
+    "let a = ints32(1) in let w = fun v -> a[0] := v in run_act(let _ <- w(5) in a[0])",
+    "5",
+  ),
+  desugars(
+    "the action syntax: a set of the program's own does not change what := means",
+    "let set = fun (c, v) -> pure(0) in let a = ints32(1) in run_act(a[0] := 7; a[0])",
+    "7",
+  ),
+  desugars(
+    "the action syntax, typed with Cell and Act",
+    "let f : (Cell(Float), Float) -> Act(()) = fun (c, v) -> c := v in let a = floats32(1) in run_act(let _ <- f(cell(a, 0), 1.5) in a[0])",
+    "1.5",
+  ),
+];
+
+/* records that can be written: obj copies a record into the store, field(o, "x") is the cell of its field x, fields(o)
+   reads them all back */
+let objects = [
+  evaluates_to(
+    "an object: a field written, then the whole record read",
+    {|let o = obj((x = 1, y = 2.5)) in run_act(bind(set(field(o, "x"), 5), fun _ -> fields(o)))|},
+    "(x = 5, y = 2.5)",
+  ),
+  evaluates_to(
+    "an object: a field read, then written from it",
+    {|let o = obj((n = 3, s = "a")) in run_act(bind(get(field(o, "n")), fun v -> bind(set(field(o, "n"), v * 2), fun _ -> get(field(o, "n")))))|},
+    "6",
+  ),
+  evaluates_to(
+    "an object: the record it was made from stays a value",
+    {|let r = (x = 1, y = 2) in let o = obj(r) in let u = run_act(set(field(o, "x"), 9)) in (r.x, run_act(get(field(o, "x"))))|},
+    "(1, 9)",
+  ),
+  evaluates_to(
+    "an object: a field's cell as a value, each adding to it",
+    {|let o = obj((sum = 0, k = 1)) in let c = field(o, "sum") in run_act(bind(each(0, 5, fun i -> bind(get(c), fun s -> set(c, s + i))), fun _ -> fields(o)))|},
+    "(sum = 10, k = 1)",
+  ),
+  evaluates_to(
+    "an object: its field named by a string made at run time",
+    {|let o = obj((ab = 1, b = 2)) in let k = "a" ++ "b" in run_act(bind(set(field(o, k), 7), fun _ -> fields(o)))|},
+    "(ab = 7, b = 2)",
+  ),
+  evaluates_to(
+    "an object typed: Obj((x = Int, y = Float)), its answer Act((x = Int, y = Float))",
+    {|let o : Obj((x = Int, y = Float)) = obj((x = 1, y = 2.)) in let m : Act((x = Int, y = Float)) = bind(set(field(o, "y"), 0.5), fun _ -> fields(o)) in run_act(m)|},
+    "(x = 1, y = 0.5)",
+  ),
+  desugars(
+    "an object, with the action syntax",
+    {|let o = obj((x = 1, y = 2)) in run_act(field(o, "x") := 5; let y <- get(field(o, "y")) in field(o, "y") := y + 10; fields(o))|},
+    "(x = 5, y = 12)",
+  ),
+];
+
+/* a run with a scope: run_in : forall a -> (forall s -> ST(s, a)) -> a, the scope's actions applied to types; the
+   types are erased when it runs */
+let scoped = [
+  evaluates_to(
+    "a run with a scope: an array made, written and read in it",
+    "run_in@<Float>(typfun s -> bind_in@<s>@<Floats32In(s)>@<Float>(floats32_in@<s>(2), fun a -> bind_in@<s>@<()>@<Float>(lift_in@<s>@<()>(set(cell(a, 1), 2.5)), fun _ -> lift_in@<s>@<Float>(get(cell(a, 1))))))",
+    "2.5",
+  ),
+  evaluates_to(
+    "a run with a scope: an action of no scope, lifted, on an array made outside it",
+    "let b = ints32(2) in run_in@<Int>(typfun s -> bind_in@<s>@<()>@<Int>(lift_in@<s>@<()>(set(cell(b, 0), 7)), fun _ -> lift_in@<s>@<Int>(get(cell(b, 0)))))",
+    "7",
+  ),
+  evaluates_to(
+    "a run with a scope: pure_in, its answer used",
+    "run_in@<Int>(typfun s -> pure_in@<s>@<Int>(3)) + 1",
+    "4",
+  ),
+  evaluates_to(
+    "a run with a scope: a cell of the scope written and read",
+    "run_in@<Float>(typfun s -> bind_in@<s>@<Floats32In(s)>@<Float>(floats32_in@<s>(3), fun a -> bind_in@<s>@<()>@<Float>(set_in@<s>(cell_in@<s>(a, 2), 1.25), fun _ -> get_in@<s>(cell_in@<s>(a, 2)))))",
+    "1.25",
+  ),
+];
+
+/* (Cyrus's review of #2873, bugs 5 and 6) */
+let no_errors = (program: string) => {
+  let (map, _) =
+    Statics.mk(
+      CoreSettings.on,
+      Builtins.ctx_init(Some(Int)),
+      parse_exp(program),
+    );
+  Id.Map.fold(
+    (_, info: Info.t, n) => List.is_empty(Info.marks_of(info)) ? n : n + 1,
+    map,
+    0,
+  );
+};
+let review_5_6 = [
+  /* bug 5: a sum's constructor named like a builtin type of two parameters, with a tuple payload, as on dev */
+  test_case(
+    "a sum's constructor named ST, of two",
+    `Quick,
+    () => {
+      let p = "type T = + ST(Int, Int) + B in let x : T = ST(1, 2) in case x | ST(a, b) => a + b | B => 0 end";
+      check(int, "errors in " ++ p, 0, no_errors(p));
+      check(dhexp_typ, p, parse_and_evaluate("3"), parse_and_evaluate(p));
+    },
+  ),
+  test_case(
+    "a sum's constructor named CellIn, of two",
+    `Quick,
+    () => {
+      let p = "type T = + A + CellIn(Bool, Int) in case (CellIn(true, 4) : T) | CellIn(b, n) => if b then n else 0 | A => 1 end";
+      check(int, "errors in " ++ p, 0, no_errors(p));
+      check(dhexp_typ, p, parse_and_evaluate("4"), parse_and_evaluate(p));
+    },
+  ),
+  /* bug 6: a cast to a Named type checks which one; a cell is a Cell, not an action */
+  evaluates_to(
+    "a cell through ? to Cell(Float), read",
+    "let x : ? = cell(floats32(1), 0) in let c : Cell(Float) = x in run_act(get(c))",
+    "0.",
+  ),
+  test_case(
+    "a cell through ? to Act(Float) is a failed cast",
+    `Quick,
+    () => {
+      let p = "let x : ? = cell(floats32(1), 0) in let m : Act(Float) = x in run_act(m)";
+      let shown = Exp.show(parse_and_evaluate(p));
+      check(
+        bool,
+        p ++ " keeps its cast: " ++ shown,
+        true,
+        String.is_substring(shown, ~substring="Asc"),
+      );
+    },
+  ),
+];
+
+let tests = (
+  "Evaluator: arrays, cells, objects and actions",
+  arrays @ syntax @ objects @ scoped @ seq_by_type @ review_5_6,
+);

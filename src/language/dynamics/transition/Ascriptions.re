@@ -36,6 +36,27 @@ let unrolled_consistent = (ty_rec: Typ.t, ty: Typ.t): bool =>
   | None => false
   };
 
+/* (#2873's review, bug 6) Whether a value the action builtins made, by its
+   internal constructor (BuiltinsAct), is one of the Named type [name]: a
+   cell is a Cell or a CellIn, an action an Act or an ST, an object's handle
+   an Obj, an array's a Floats32In. Any other pairing is a failed cast, as
+   for any other value under the wrong type. */
+let internal_fits = (c: string, name: string): bool =>
+  switch (name) {
+  | "Cell"
+  | "CellIn" => String.equal(c, "%Cell")
+  | "Act"
+  | "ST" =>
+    List.mem(
+      ["%Pure", "%Bind", "%Get", "%Set", "%Each", "%Fields", "%New"],
+      c,
+      ~equal=String.equal,
+    )
+  | "Obj" => String.is_prefix(c, ~prefix="%obj:")
+  | "Floats32In" => String.is_prefix(c, ~prefix="%arr:")
+  | _ => false
+  };
+
 let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   let recur = (d: DHExp.t): DHExp.t =>
     if (recursive) {
@@ -203,6 +224,14 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (Constructor(_, Some(Some(t))), t')
         when unrolled_consistent(t, t' |> Typ.temp) =>
       Some(e)
+    /* a cell or an action the builtins made (an internal constructor,
+       %Cell, %Get, %Bind, ...) under Cell(T) or Act(T): the parameter is erased here, so it passes a cast
+       between consistent ones as it is, but only under its own kind of
+       Named type (internal_fits): a cell under Act(T) is stuck, a cast error */
+    | (Ap(Forward, {term: Constructor(c, _), _}, _), Named(name, _))
+    | (Constructor(c, _), Named(name, _))
+        when String.is_prefix(c, ~prefix="%") =>
+      internal_fits(c, name) ? Some(e) : None
     | (ProofObject(e1), ProofOf(e2)) when Exp.fast_equal(e1, e2) =>
       Some(
         IdTagged.fast_copy(DHExp.rep_id(e), ProofObject(e1) |> DHExp.fresh),

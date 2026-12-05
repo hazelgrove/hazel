@@ -17,6 +17,7 @@ type cls =
   | ExplicitNonlabel
   | Sum
   | List
+  | Named
   | Var
   | Constructor // Constructor does not exist on Typ.term it's being used here as a hack for the cursors inspector
   | Parens
@@ -77,6 +78,22 @@ let hole = (tms: list(TermBase.Any.t)): TermBase.Typ.term =>
   | [_, ..._] => Unknown(Hole(MultiHole(tms)))
   };
 
+/* the builtin type constructors that take parameters, by name and
+   number of parameters: Name(T) in type position, outside a sum, is Named(Name, [T]) (MakeTerm). Add a name
+   here to give it the parameterized form. */
+let parameterized: list((string, int)) = [
+  ("Cell", 1),
+  ("Act", 1),
+  /* a record that can be written, Obj(T), T its record type; an action with a scope s,
+     ST(s, T); an array made in a scope, Floats32In(s), and a cell of one, CellIn(s, T) */
+  ("Obj", 1),
+  ("ST", 2),
+  ("Floats32In", 1),
+  ("CellIn", 2),
+];
+let parameterized_arity = (name: string): option(int) =>
+  List.Assoc.find(parameterized, name, ~equal=String.equal);
+
 let cls_of_term: Grammar.typ_term('a) => cls =
   fun
   | Unknown(Hole(Invalid(_))) => Invalid
@@ -87,6 +104,7 @@ let cls_of_term: Grammar.typ_term('a) => cls =
   | Atom(c) => Atom(c)
   | DrvQuoteTy(_) => DrvQuoteTy
   | List(_) => List
+  | Named(_) => Named
   | Arrow(_) => Arrow
   | Var(_) => Var
   | Prod(_) => Prod
@@ -115,6 +133,7 @@ let show_cls: cls => string =
   | Var => "Type variable"
   | Constructor => "Sum constructor"
   | List => "List type"
+  | Named => "Builtin type"
   | Arrow => "Function type"
   | Prod => "Tuple type"
   | TupLabel => "Tuple item type"
@@ -140,6 +159,7 @@ let rec is_arrow = (typ: t) => {
   | Atom(_)
   | DrvQuoteTy(_)
   | List(_)
+  | Named(_)
   | Label(_)
   | ExplicitNonlabel
   | Prod(_)
@@ -163,6 +183,8 @@ let rec has_fun = (typ: t) =>
   | Arrow(_)
   | Poly(_)
   | ProofOf(_) => true
+  /* an action is a function; a cell is held as not comparable either */
+  | Named(_) => true
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -239,6 +261,7 @@ let rec strip_wrappers = (ty: t): t =>
   | DrvQuoteTy(_)
   | Var(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Sum(_)
   | Prod(_)
@@ -268,6 +291,7 @@ let rec match_tup_optional_label = (ty: t) =>
   | DrvQuoteTy(_)
   | Var(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Sum(_)
   | Prod(_)
@@ -298,6 +322,7 @@ let rec free_vars = (~bound=[], ty: t): list(Var.t) =>
   | Parens(ty)
   | Projector(_, ty) => free_vars(~bound, ty)
   | List(ty) => free_vars(~bound, ty)
+  | Named(_, tys) => List.concat_map(~f=free_vars(~bound), tys)
   | ProdExtension(t1, t2)
   | Arrow(t1, t2) => free_vars(~bound, t1) @ free_vars(~bound, t2)
   | Sum(sm) => ConstructorMap.free_variables(free_vars(~bound), sm)
@@ -343,6 +368,8 @@ let rec count_unknowns = (ty: t): int =>
     )
   | Rec(_, ty) => count_unknowns(ty)
   | List(ty) => count_unknowns(ty)
+  | Named(_, tys) =>
+    List.fold_left(~f=(acc, ty) => acc + count_unknowns(ty), ~init=0, tys)
   | Parens(ty)
   | Projector(_, ty) => count_unknowns(ty)
   | Poly(_, ty) => count_unknowns(ty)
@@ -412,6 +439,8 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
       let (tp2', ty') = avoid_capture(tp2, ty);
       Rec(tp2', subst(s, x, ty')) |> rewrap;
     | List(ty) => List(subst(s, x, ty)) |> rewrap
+    | Named(name, tys) =>
+      Named(name, List.map(~f=subst(s, x), tys)) |> rewrap
     | Var(y) => String.equal(str, y) ? s : Var(y) |> rewrap
     | Parens(ty) => Parens(subst(s, x, ty)) |> rewrap
     | Projector(data, ty) => Projector(data, subst(s, x, ty)) |> rewrap
@@ -450,6 +479,7 @@ let non_contractive = (ty: t): option(TPat.t) => {
     | Atom(_)
     | DrvQuoteTy(_)
     | List(_)
+    | Named(_)
     | Arrow(_)
     | Sum(_)
     | Prod(_)
@@ -482,6 +512,7 @@ let rec unroll = (ty: t): option(t) =>
   | DrvQuoteTy(_)
   | Var(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Sum(_)
   | Prod(_)
@@ -699,6 +730,8 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
   | Parens(t)
   | Projector(_, t) => normalize(ctx, t)
   | List(t) => List(normalize(ctx, t)) |> rewrap
+  | Named(name, ts) =>
+    Named(name, List.map(~f=normalize(ctx), ts)) |> rewrap
   | Arrow(t1, t2) =>
     Arrow(normalize(ctx, t1), normalize(ctx, t2)) |> rewrap
   | Prod(ts) =>
@@ -799,6 +832,8 @@ let rec desugar_sig = (ctx: Ctx.t, ty: t): t => {
     Arrow(desugar_sig(ctx, t1), desugar_sig(ctx, t2)) |> rewrap
   | Prod(ts) => Prod(List.map(~f=desugar_sig(ctx), ts)) |> rewrap
   | List(t) => List(desugar_sig(ctx, t)) |> rewrap
+  | Named(name, ts) =>
+    Named(name, List.map(~f=desugar_sig(ctx), ts)) |> rewrap
   | TupLabel(label, ty) =>
     TupLabel(desugar_sig(ctx, label), desugar_sig(ctx, ty)) |> rewrap
   | Sum(sm) =>
@@ -838,7 +873,8 @@ let has_fun_up_to_aliases = (ctx: Ctx.t, ty: t): bool => {
         | ProdProjection(t, _) => go(~depth=depth + 1, ctx, t)
         | Arrow(_)
         | Poly(_)
-        | ProofOf(_) => true
+        | ProofOf(_)
+        | Named(_) => true
         | Var(x) =>
           switch (Ctx.lookup_alias(ctx, x)) {
           | Some(t) => go(~depth=depth + 1, ctx, t)
@@ -902,6 +938,10 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
       switch (term_of(a), term_of(b)) {
       | (Var(n1), Var(n2)) => String.equal(n1, n2) /* both unresolvable in ctx */
       | (List(x), List(y)) => go(ctx, x, y)
+      | (Named(n1, xs), Named(n2, ys)) =>
+        String.equal(n1, n2)
+        && List.length(xs) == List.length(ys)
+        && List.for_all2_exn(xs, ys, ~f=go(ctx))
       | (Arrow(x1, y1), Arrow(x2, y2)) =>
         go(ctx, x1, x2) && go(ctx, y1, y2)
       | (Prod(xs), Prod(ys)) =>
@@ -1116,6 +1156,13 @@ let rec meet =
     let+ ty = meet'(ty1, ty2);
     List(ty) |> temp;
   | (List(_), _) => None
+  /* invariant in each parameter, as List */
+  | (Named(n1, tys1), Named(n2, tys2))
+      when String.equal(n1, n2) && List.length(tys1) == List.length(tys2) =>
+    let* tys = ListUtil.map2_opt(meet', tys1, tys2);
+    let+ tys = OptUtil.sequence(tys);
+    Named(n1, tys) |> temp;
+  | (Named(_), _) => None
   | (ProofOf(e1), ProofOf(e2)) =>
     Equality.semantic.exp(e1, e2) ? Some(ty1) : None
   | (ProofOf(_), _) => None
@@ -1149,6 +1196,10 @@ let rec match_synswitch = (t1: t, t2: t) => {
   // These might
   | (List(ty1), List(ty2)) => List(match_synswitch(ty1, ty2)) |> rewrap1
   | (List(_), _) => t1
+  | (Named(n1, tys1), Named(n2, tys2))
+      when String.equal(n1, n2) && List.length(tys1) == List.length(tys2) =>
+    Named(n1, List.map2_exn(tys1, tys2, ~f=match_synswitch)) |> rewrap1
+  | (Named(_), _) => t1
   | (Arrow(ty1, ty2), Arrow(ty1', ty2')) =>
     Arrow(match_synswitch(ty1, ty1'), match_synswitch(ty2, ty2')) |> rewrap1
   | (Arrow(_), _) => t1
@@ -1213,6 +1264,7 @@ let rec get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
       | DrvQuoteTy(_)
       | Var(_)
       | List(_)
+      | Named(_)
       | Arrow(_)
       | Prod(_)
       | ExplicitNonlabel
@@ -1247,6 +1299,7 @@ let rec is_syn = (ty: t): bool =>
   | Poly(_)
   | ProofOf(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Prod(_)
   | Sum(_)
@@ -1271,6 +1324,7 @@ let rec is_ana_atom = (ty: t) =>
   | Poly(_)
   | ProofOf(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Prod(_)
   | ProdProjection(_)
@@ -1296,6 +1350,7 @@ let rec is_syn_plus = (ty: t): bool =>
   | Var(_)
   | Rec(_)
   | List(_)
+  | Named(_)
   | Prod(_)
   | Sum(_)
   | ProdProjection(_)
@@ -1324,6 +1379,7 @@ let rec needs_parens = (ty: t): bool =>
   | Label(_)
   | DrvQuoteTy(_)
   | List(_) /* is already wrapped in [] */
+  | Named(_) /* its parameters are wrapped in () */
   | ProofOf(_)
   | Var(_) => false
   | ProdProjection(_, _)
@@ -1360,6 +1416,11 @@ let rec pretty_print = (ty: t): string =>
   | Atom(SInt) => "SInt"
   | Var(tvar) => tvar
   | List(t) => "[" ++ pretty_print(t) ++ "]"
+  | Named(name, ts) =>
+    name
+    ++ "("
+    ++ String.concat(~sep=", ", List.map(~f=pretty_print, ts))
+    ++ ")"
   | Arrow(t1, t2) => paren_pretty_print(t1) ++ " -> " ++ pretty_print(t2)
   | Sum(sm) =>
     switch (sm) {
@@ -1479,7 +1540,8 @@ let all_ids = (ty: t): list(Id.t) => {
     | Projector(_, t)
     | Rec(_, t)
     | Poly(_, t) => collect_ann_ids(t)
-    | Prod(ts) => List.iter(~f=collect_ann_ids, ts)
+    | Prod(ts)
+    | Named(_, ts) => List.iter(~f=collect_ann_ids, ts)
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
@@ -1602,6 +1664,10 @@ let rec diff =
   | (TupLabel(_, _), _) => get_ids()
   | (List(t1), List(t2)) => diff(~ctx?, t1, t2)
   | (List(_), _) => get_ids()
+  | (Named(n1, tys1), Named(n2, tys2))
+      when String.equal(n1, n2) && List.length(tys1) == List.length(tys2) =>
+    List.map2_exn(tys1, tys2, ~f=diff(~ctx?)) |> List.concat
+  | (Named(_), _) => get_ids()
   | (ProdProjection(t1, t2), ProdProjection(t1', t2')) =>
     diff(~ctx?, t1, t1') @ diff(~ctx?, t2, t2')
   | (ProdProjection(_, _), _) => get_ids()
