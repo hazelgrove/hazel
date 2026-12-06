@@ -1608,7 +1608,7 @@ let f : Obj((n = Float)) -> Act(()) = fun o -> call(o, "every", callback(fun dt 
         let r =
           switch (call(g, [o])) {
           | r => r
-          | exception e => Alcotest.fail("raised: " ++ Printexc.to_string(e))
+          | exception e => Alcotest.fail("raised: " ++ Exn.to_string(e))
           };
         check(
           float(0.),
