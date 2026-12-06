@@ -836,6 +836,68 @@ let y : Bool = f(?) in
 y|},
   );
 
+/* Modules still capture type names in the ways below (known gaps, #2732):
+   a module's name is bound as a type alias as well as a value, and that
+   alias is not renamed when it shadows. Modules-ii part 1 (#2493) binds a
+   module as a value only and fixes them. Each count is what part 1
+   reports. */
+
+/* [x]'s [N] is the type variable, but the module [N] takes its name, so
+   [x] reads as the module's type and the ascription checks. */
+let test_module_shadowing_tvar_keeps_variable_types =
+  skip_known_bug(
+    ~fixed_errors=3,
+    "A module shadowing an abstract type variable leaves the types of earlier variables",
+    {|typfun N -> fun (x : N) -> module N = { type U = Int } in (x : (U = Int))|},
+  );
+
+/* The expected [B.T] names the outer [B], Int, but is read against the
+   inner one, Bool, so [true] checks. Part 1 also reports the inner [B.T]
+   leaving its module's scope. */
+let test_module_shadowing_module_keeps_expected_type =
+  skip_known_bug(
+    ~fixed_errors=4,
+    "A module shadowing a module leaves an expected type naming the outer one",
+    {|module B = { type T = Int } in
+let x : B.T = (module B = { type T = Bool } in (true : B.T)) in
+x|},
+  );
+
+/* [P.A]'s [B] is [M]'s item, Int, but is read against the later alias
+   [B], Bool: false errors. */
+let test_nested_module_type_keeps_enclosing_item =
+  skip_known_bug(
+    ~fixed_errors=0,
+    "A nested module's type naming an item of its enclosing module is not captured by a later alias",
+    {|module M = { type B = Int; module P = { type A = B } } in
+type B = Bool in
+let z : M.P.A = 1 in
+z + 1|},
+  );
+
+/* [L]'s [A] is [M]'s item, Int. A recursive type item is exported without
+   its earlier items expanded, so the later alias [A], Bool, captures it:
+   false errors. */
+let test_module_recursive_type_keeps_earlier_item =
+  skip_known_bug(
+    ~fixed_errors=0,
+    "A module's recursive type naming an earlier item of the module is not captured by a later alias",
+    {|module M = { type A = Int; type L = Nil + Cons(A, L) } in
+type A = Bool in
+let l : M.L = Cons(1, Nil) in
+l|},
+  );
+
+/* Module aliasing applies to any name, so [x] is a type alias of the type
+   [y] and the ascription checks. With the type named apart, [x] is an
+   unbound type. */
+let test_let_of_variable_is_not_a_type_alias =
+  skip_known_bug(
+    ~fixed_errors=1,
+    "A let whose definition is a variable does not alias a type of that name", // https://github.com/hazelgrove/hazel/issues/2956
+    {|let y = 1 in type y = Bool in let x = y in (true : x)|},
+  );
+
 let tests = (
   "Statics.Modules",
   [
@@ -944,5 +1006,10 @@ let tests = (
     test_module_type_item_names_renamed_alias,
     test_module_type_item_unbound_name_not_captured,
     test_sig_item_names_its_own_type_member,
+    test_module_shadowing_tvar_keeps_variable_types,
+    test_module_shadowing_module_keeps_expected_type,
+    test_nested_module_type_keeps_enclosing_item,
+    test_module_recursive_type_keeps_earlier_item,
+    test_let_of_variable_is_not_a_type_alias,
   ],
 );
