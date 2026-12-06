@@ -1591,7 +1591,14 @@ let f : Obj((n = Float)) -> Act(()) = fun o -> call(o, "every", callback(fun dt 
               )) {
           Alcotest.fail(
             "g is not a function: "
-            ++ Js.to_string(Js._JSON##stringify(Js.Unsafe.coerce(prog))),
+            ++ Js.to_string(
+                 Js.Unsafe.coerce(
+                   Js.Unsafe.fun_call(
+                     Js.Unsafe.js_expr("JSON.stringify"),
+                     [|prog|],
+                   ),
+                 ),
+               ),
           );
         };
         let o =
