@@ -1888,24 +1888,67 @@ let renamed_binder_tests = (
         ),
       )
     ),
+    /* The printer does not know what is in scope where the term is read,
+       so a number could make the name one bound there. */
     test_case(
-      "a renaming bound outside the term prints apart from its written name",
-      `Quick,
-      () =>
+      "a renaming bound outside the term prints as written", `Quick, () =>
       prints_as(
-        "((? : T), (? : T1))",
+        "((? : T), (? : T))",
         parse_renaming(
           [("Ta", TyVar_Util.renamed("T", 1))],
           "((? : T), (? : Ta))",
         ),
       )
     ),
-    test_case("a renaming apart takes no name the term writes", `Quick, () =>
+    test_case(
+      "a renamed binder whose scope uses another renaming of its name prints apart",
+      `Quick,
+      () =>
       prints_as(
-        "((? : T), (? : T1), (? : T2))",
+        "typfun T2 -> ((? : T), (? : T2))",
+        parse_renaming(
+          [
+            ("Ta", TyVar_Util.renamed("T", 1)),
+            ("Tb", TyVar_Util.renamed("T", 2)),
+          ],
+          "typfun Tb -> ((? : Ta), (? : Tb))",
+        ),
+      )
+    ),
+    /* A binder written where its name was free can end up, by substitution,
+       around a renaming of that name. Its whole scope is in the term, so
+       it is the one printed apart; the renaming keeps `T1` for where it
+       prints apart itself. */
+    test_case(
+      "a written binder under a renaming of its name that its scope uses prints apart",
+      `Quick,
+      () =>
+      prints_as(
+        "typfun T -> typfun T2 -> (? : T)",
         parse_renaming(
           [("Ta", TyVar_Util.renamed("T", 1))],
-          "((? : T), (? : T1), (? : Ta))",
+          "typfun Ta -> typfun T -> (? : Ta)",
+        ),
+      )
+    ),
+    test_case(
+      "a written binder whose scope uses a renaming bound outside the term prints apart",
+      `Quick,
+      () =>
+      prints_as(
+        "typfun T2 -> (? : T)",
+        parse_renaming(
+          [("Ta", TyVar_Util.renamed("T", 1))],
+          "typfun T -> (? : Ta)",
+        ),
+      )
+    ),
+    test_case("a renaming apart takes no name the term writes", `Quick, () =>
+      prints_as(
+        "typfun T2 -> ((? : T), (? : T1), (? : T2))",
+        parse_renaming(
+          [("Ta", TyVar_Util.renamed("T", 1))],
+          "typfun Ta -> ((? : T), (? : T1), (? : Ta))",
         ),
       )
     ),

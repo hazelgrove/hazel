@@ -749,6 +749,117 @@ let unshadow_tests = {
   );
 };
 
+/* Typ.written_apart renames for printing only, so read by name the printed
+   type must bind as the type did: each variable has the binder it had, or
+   none, and a variable no binder in the type binds keeps its written name,
+   since what is in scope where the type is read is not known. */
+let written_apart_tests = {
+  let pool =
+    TyVar.[
+      of_written("T"),
+      TyVar_Util.renamed("T", 1),
+      TyVar_Util.renamed("T", 2),
+      of_written("T1"),
+      of_written("U"),
+      TyVar_Util.renamed("U", 1),
+    ];
+  let gen: QCheck.Gen.t(Typ.t) =
+    QCheck.Gen.(
+      sized_size(
+        int_range(0, 7),
+        fix((self, n) => {
+          let var = map(x => Var(x) |> Typ.temp, oneofl(pool));
+          let binder = (mk, n) =>
+            map2(
+              (x, body) => mk(Var(x) |> TPat.temp, body) |> Typ.temp,
+              oneofl(pool),
+              self(n - 1),
+            );
+          n <= 0
+            ? var
+            : frequency([
+                (2, var),
+                (
+                  3,
+                  map2(
+                    (t1, t2) => Arrow(t1, t2) |> Typ.temp,
+                    self(n / 2),
+                    self(n / 2),
+                  ),
+                ),
+                (4, binder((tp, body): Typ.term => Poly(tp, body), n)),
+                (1, binder((tp, body): Typ.term => Rec(tp, body), n)),
+              ]);
+        }),
+      )
+    );
+  /* What each variable in [ty] refers to, in order: `#n` for the nth
+     binder of [ty], or its written name where no binder binds it. */
+  let references = (ty: Typ.t): list(string) => {
+    let binders = ref(0);
+    let rec go = (bound: list((TyVar.t, int)), ty: Typ.t): list(string) => {
+      let under = (tp: TPat.t, body) => {
+        binders := binders^ + 1;
+        go(
+          Option.to_list(TPat.tyvar_of_utpat(tp))
+          |> List.map(~f=x => (x, binders^))
+          |> List.append(_, bound),
+          body,
+        );
+      };
+      switch (IdTagged.term_of(ty)) {
+      | Var(x) =>
+        switch (List.Assoc.find(bound, x, ~equal=TyVar.equal)) {
+        | Some(n) => ["#" ++ Int.to_string(n)]
+        | None => [TyVar.written(x)]
+        }
+      | Arrow(t1, t2) =>
+        let left = go(bound, t1);
+        left @ go(bound, t2);
+      | Poly(tp, body)
+      | Rec(tp, body) => under(tp, body)
+      | Unknown(
+          Hole(Invalid(_) | EmptyHole | MultiHole(_)) | SynSwitch | Internal,
+        )
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | ExplicitNonlabel
+      | Label(_)
+      | ProofOf(_)
+      | Parens(_)
+      | Projector(_)
+      | List(_)
+      | TupLabel(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | Sum(_)
+      | Prod(_)
+      | Sig(_) => fail("not generated: " ++ Typ.show(ty))
+      };
+    };
+    go([], ty);
+  };
+  (
+    "Typ.written_apart",
+    [
+      QCheck_alcotest.to_alcotest(
+        QCheck.Test.make(
+          ~name=
+            "printed apart, every name refers to what it did, and one bound outside keeps its name",
+          ~count=5000,
+          QCheck.make(~print=Typ.show, gen),
+          ty =>
+          List.equal(
+            String.equal,
+            references(ty),
+            references(Typ.written_apart(ty)),
+          )
+        ),
+      ),
+    ],
+  );
+};
+
 let diff_tests = (
   "Typ.diff",
   [
@@ -1568,6 +1679,7 @@ let tests = [
   fast_equal_tests,
   alias_cycle_tests,
   unshadow_tests,
+  written_apart_tests,
   diff_tests,
   recursive_def_tests,
   unroll_tests,

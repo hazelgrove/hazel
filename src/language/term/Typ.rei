@@ -173,13 +173,14 @@ let show_vars_in: (~ctx: Ctx.t=?, list(t), t) => (t, Id.Map.t(shown_var));
 let var_of: t => option(TyVar.t);
 
 /* [x], walked by [map], with each type variable printed as a written
-   name, and two that differ printed differently where it matters: a
-   renaming prints as written unless, at its binder, a variable in the
-   binder's scope already prints so; then, or with no binder in [x], as
-   TyVar.written_apart names it among all of [x]'s. [exp_binder] gives the
-   type binder an expression scopes over all of itself. For printing where
-   no context tells renamings apart; a term with no renaming is returned
-   as is. */
+   name, and no binder in [x] printed as a name it does not bind: a binder
+   prints as written unless a variable free in its scope already prints
+   so; then as TyVar.written_apart names it among all of [x]'s. A variable
+   with no binder in [x] prints as written, so two such renamings of one
+   name print alike: the names in scope where [x] is read are not known,
+   and a number could make one of them. [exp_binder] gives the type binder
+   an expression scopes over all of itself. For printing where no context
+   tells renamings apart; a term with no renaming is returned as is. */
 let written_apart_by:
   (
     ~exp_binder: TermBase.Exp.t => option(TPat.t),

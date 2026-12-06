@@ -31,9 +31,9 @@ let fresh: (~taken: t => bool, t) => t;
    name and from the other renamings of it. None for a written name. */
 let tag: t => option(string);
 
-/* Names to print the type variables [xs] by where no context tells them
-   apart, distinct for any two of them that differ: a written name as
-   written, and a renaming by its written name too unless another of [xs]
-   is written so, then by its written name followed by a number, a name
-   none of [xs] is written as. A variable not in [xs] prints as written. */
+/* Names to print binders of the type variables [xs] apart by: for a
+   variable another of [xs] is written as, its written name followed by a
+   number, a name none of [xs] is written as and no other of them gets; a
+   renaming takes its own number where no name has it. Any other variable,
+   in [xs] or not, gets its written name. */
 let written_apart: (list(t), t) => string;
