@@ -199,6 +199,36 @@ let test_streaming_plan_reuses_root_without_descending = () => {
   );
 };
 
+/* (Cyrus's review of #2673) A slider around a literal, its let's definition
+ * given new ids (as a livelit's edit gives them): the root let is still
+ * reused. Before the fix the one-walk lexeme check compared the literal's
+ * lexeme with the slider's, so only the literal was reused, not the lets
+ * around it. */
+let test_slider_rhs_under_new_ids_reuses_root = () => {
+  let exp1 = parse_exp("let s = ^^slider(5) in let t = s + 1 in t");
+  let exp2: Exp.t =
+    switch (exp1.term) {
+    | Let(p, def, body) => {
+        ...exp1,
+        term: Let(p, Exp.replace_all_ids(def), body),
+      }
+    | _ => Alcotest.fail("expected a let")
+    };
+  let (_, _, prev) = eval_incr(exp1);
+  let (info_map, elab) = statics_and_elab(exp2);
+  let eval_info = eval_info_of_statics(info_map);
+  let stream =
+    ReusePass.reuse_pass(~prev, ~eval_info, ~env=Builtins.env_init, elab);
+  check(
+    bool,
+    "the root let is reused though the slider's ids are new",
+    true,
+    Id.Map.mem(Exp.rep_id(elab), stream.entries),
+  );
+  let (r2, _, _) = eval_incr(~prev, exp2);
+  check(dhexp_typ, "the result is the same", parse_exp("6"), r2);
+};
+
 let test_streaming_plan_omits_misses_and_keeps_children = () => {
   let src = "let x = 1 + 2 in let y = x + 10 in let z = y + 100 in z";
   let exp1 = parse_exp(src);
@@ -1850,6 +1880,10 @@ let one_walk_corners_test =
           "a parenthesized pattern under new ids",
           "let ((a)) = 1 in a",
         ),
+        wrapped(
+          "a slider around a literal under new ids",
+          "let s = ^^slider(5) in s + 1",
+        ),
         (
           "(e) against e",
           parse("let y = 1 in (y)"),
@@ -1934,6 +1968,11 @@ let tests = (
       "Streaming plan reuses root without descending",
       `Quick,
       test_streaming_plan_reuses_root_without_descending,
+    ),
+    test_case(
+      "A slider's let under new ids still reuses the root let",
+      `Quick,
+      test_slider_rhs_under_new_ids_reuses_root,
     ),
     test_case(
       "Streaming plan omits misses and keeps children",
