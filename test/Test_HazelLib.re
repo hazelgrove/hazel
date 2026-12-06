@@ -1582,12 +1582,27 @@ let f : Obj((n = Float)) -> Act(()) = fun o -> call(o, "every", callback(fun dt 
       `Quick,
       () => {
         let spec = one_module({|let g = fun o -> 1|});
-        let g = field(field(HazelLibCore.jit_program(spec), "value"), "g");
+        let prog = HazelLibCore.jit_program(spec);
+        let g = field(field(prog, "value"), "g");
+        if (!
+              String.equal(
+                Js.to_string(Js.typeof(Js.Unsafe.coerce(g))),
+                "function",
+              )) {
+          Alcotest.fail(
+            "g is not a function: "
+            ++ Js.to_string(Js._JSON##stringify(Js.Unsafe.coerce(prog))),
+          );
+        };
         let o =
           js(
             "(() => { const o = { x: 1, xs: [] }; o.self = o; o.xs.push(o); return o; })()",
           );
-        let r = call(g, [o]);
+        let r =
+          switch (call(g, [o])) {
+          | r => r
+          | exception e => Alcotest.fail("raised: " ++ Printexc.to_string(e))
+          };
         check(
           float(0.),
           "the answer",
