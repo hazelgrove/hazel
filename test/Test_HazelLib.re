@@ -1581,9 +1581,9 @@ let f : Obj((n = Float)) -> Act(()) = fun o -> call(o, "every", callback(fun dt 
       "jitProgram: an object that refers to itself, untyped, is read without overflowing",
       `Quick,
       () => {
-        let spec = one_module({|let g = fun o -> 1|});
+        let spec = one_module({|let f = fun o -> 1|});
         let prog = HazelLibCore.jit_program(spec);
-        let g = field(field(prog, "value"), "g");
+        let g = field(field(prog, "value"), "f");
         if (!
               String.equal(
                 Js.to_string(Js.typeof(Js.Unsafe.coerce(g))),
