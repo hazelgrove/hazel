@@ -1589,8 +1589,9 @@ let f : Obj((n = Float)) -> Act(()) = fun o -> call(o, "every", callback(fun dt 
                 Js.to_string(Js.typeof(Js.Unsafe.coerce(g))),
                 "function",
               )) {
-          Alcotest.fail(
-            "g is not a function: "
+          print_endline(
+            "[932] "
+            ++ "g is not a function: "
             ++ Js.to_string(
                  Js.Unsafe.coerce(
                    Js.Unsafe.fun_call(
@@ -1600,6 +1601,7 @@ let f : Obj((n = Float)) -> Act(()) = fun o -> call(o, "every", callback(fun dt 
                  ),
                ),
           );
+          Alcotest.fail("g is not a function");
         };
         let o =
           js(
@@ -1608,8 +1610,18 @@ let f : Obj((n = Float)) -> Act(()) = fun o -> call(o, "every", callback(fun dt 
         let r =
           switch (call(g, [o])) {
           | r => r
-          | exception e => Alcotest.fail("raised: " ++ Exn.to_string(e))
+          | exception e =>
+            print_endline("[932] raised: " ++ Exn.to_string(e));
+            Alcotest.fail("raised: " ++ Exn.to_string(e));
           };
+        print_endline(
+          "[932] answer: "
+          ++ Js.to_string(
+               Js.Unsafe.coerce(
+                 Js.Unsafe.fun_call(Js.Unsafe.js_expr("String"), [|r|]),
+               ),
+             ),
+        );
         check(
           float(0.),
           "the answer",
