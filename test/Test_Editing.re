@@ -3732,6 +3732,19 @@ let comment_toggle_tests = [
       @ [Action.ToggleLineComment],
     ~goal="x\n§# y#¦",
   ),
+  test_case(
+    "Uncomment with a character selected inside a comment above code",
+    `Quick,
+    () => {
+      let z = mk_zipper("#§1¦+2#\n1");
+      check(
+        string,
+        "Uncomment the whole line and preserve the next line",
+        "§1+2~¦\n1",
+        [Action.ToggleLineComment] |> perform(z) |> printer,
+      );
+    },
+  ),
   /* Multi-line: mixed state does nothing */
   test(
     ~name="Multi: mixed code and comment is no-op",
