@@ -479,6 +479,22 @@ module PageArrays = {
   };
 };
 
+/* (^ticket(932), 2026-12-05) the arrays and objects of_js is inside: one met again (the page's world S refers to itself) is read
+   as an empty hole, not read again, which overflowed the stack (OCaml's Stack_overflow, thrown to the page as an array) */
+let of_js_path: ref(list(Js.Unsafe.any)) = ref([]);
+let of_js_within = (j: Js.Unsafe.any, f: unit => Exp.t): Exp.t => {
+  let outer = of_js_path^;
+  of_js_path := [j, ...outer];
+  switch (f()) {
+  | v =>
+    of_js_path := outer;
+    v;
+  | exception e =>
+    of_js_path := outer;
+    raise(e);
+  };
+};
+
 /* A Hazel value as a JS value. ty: its type, where the statics give one (a program's value), so that a function in it
    has its declared parameter and result (function_of). */
 let rec to_js = (~ty: option(Typ.t)=?, v: Exp.t): Js.Unsafe.any => {
@@ -684,52 +700,64 @@ and of_js = (j: Js.Unsafe.any): Exp.t => {
   | "string" => Exp.fresh(Atom(String(Js.to_string(Js.Unsafe.coerce(j)))))
   | "undefined" => Exp.fresh(Tuple([]))
   | "object" when Js.Unsafe.equals(j, Js.null) => Exp.fresh(Tuple([]))
+  | _ when List.exists(of_js_path^, ~f=x => Js.Unsafe.equals(x, j)) =>
+    Exp.fresh(EmptyHole)
   | _
       when
         Js.to_bool(
           Js.Unsafe.fun_call(Js.Unsafe.js_expr("Array.isArray"), [|j|]),
         ) =>
-    Exp.fresh(
-      ListLit(
-        Array.to_list(Js.to_array(Js.Unsafe.coerce(j)))
-        |> List.map(~f=of_js),
-      ),
+    of_js_within(j, () =>
+      Exp.fresh(
+        ListLit(
+          Array.to_list(Js.to_array(Js.Unsafe.coerce(j)))
+          |> List.map(~f=of_js),
+        ),
+      )
     )
   | _ =>
-    let tag = Js.Unsafe.get(j, "tag");
-    if (String.equal(
-          Js.to_string(Js.typeof(Js.Unsafe.coerce(tag))),
-          "string",
-        )) {
-      /* A constructor carries its type once elaborated, and a JS one has
-         none to give, so it gets the unknown type: ?, or ? -> ? when
-         applied. Not None, the unelaborated form: an ascription to a sum
-         type (a parameter `e : Event`) can only be pushed through a
-         constructor with a type to check against the sum, so around an
-         untyped one it stays, and a case on the value is stuck. Applied
-         (? -> ?), the ascription checks its tag and its payload against
-         the sum. With no value (?), it is only consistent with the sum,
-         so a tag the sum does not have is not caught there: a case then
-         finds no rule for it (or a wildcard's). */
-      let name = Js.to_string(Js.Unsafe.coerce(tag));
-      let value = Js.Unsafe.get(j, "value");
-      String.equal(js_kind(value), "undefined")
-        ? constructor_of(name, None)
-        : constructor_of(name, Some(of_js(value)));
-    } else {
-      let keys =
-        Array.to_list(Js.to_array(Js.object_keys(Js.Unsafe.coerce(j))))
-        |> List.map(~f=Js.to_string);
-      Exp.fresh(
-        Tuple(
-          List.map(keys, ~f=k =>
-            Exp.fresh(
-              TupLabel(Exp.fresh(Label(k)), of_js(Js.Unsafe.get(j, k))),
-            )
-          ),
-        ),
-      );
-    };
+    of_js_within(
+      j,
+      () => {
+        let tag = Js.Unsafe.get(j, "tag");
+        if (String.equal(
+              Js.to_string(Js.typeof(Js.Unsafe.coerce(tag))),
+              "string",
+            )) {
+          /* A constructor carries its type once elaborated, and a JS one has
+             none to give, so it gets the unknown type: ?, or ? -> ? when
+             applied. Not None, the unelaborated form: an ascription to a sum
+             type (a parameter `e : Event`) can only be pushed through a
+             constructor with a type to check against the sum, so around an
+             untyped one it stays, and a case on the value is stuck. Applied
+             (? -> ?), the ascription checks its tag and its payload against
+             the sum. With no value (?), it is only consistent with the sum,
+             so a tag the sum does not have is not caught there: a case then
+             finds no rule for it (or a wildcard's). */
+          let name = Js.to_string(Js.Unsafe.coerce(tag));
+          let value = Js.Unsafe.get(j, "value");
+          String.equal(js_kind(value), "undefined")
+            ? constructor_of(name, None)
+            : constructor_of(name, Some(of_js(value)));
+        } else {
+          let keys =
+            Array.to_list(Js.to_array(Js.object_keys(Js.Unsafe.coerce(j))))
+            |> List.map(~f=Js.to_string);
+          Exp.fresh(
+            Tuple(
+              List.map(keys, ~f=k =>
+                Exp.fresh(
+                  TupLabel(
+                    Exp.fresh(Label(k)),
+                    of_js(Js.Unsafe.get(j, k)),
+                  ),
+                )
+              ),
+            ),
+          );
+        };
+      },
+    )
   };
 }
 
@@ -1753,7 +1781,10 @@ module Direct = {
   /* (trial/915-cells-fields) a page's object, Obj(T), crosses as itself. (^ticket(985), 2026-12-05) an array too: a page's array
      declared Obj(T) (read and written through Reflect) was refused, so every call answering one ran again by the interpreter, and an
      empty one came out of it as null (Gnome world's level runs: their targets, once all were taken) */
-  const $OBJ = v => v !== null && typeof v === "object" && !ArrayBuffer.isView(v) ? v : fail();
+  /* (^ticket(932), 2026-12-05) and null or undefined as itself: a page that hands null for "none" (Gnome world's draw/Canvas.hz
+     drop(d, null)) was sent the old way, which read its other arguments deeply; code that reads a field of it throws, and goes
+     the old way as before */
+  const $OBJ = v => v === null || v === undefined || (typeof v === "object" && !ArrayBuffer.isView(v)) ? v : fail();
   /* (^ticket(681), from Gnome world's port, ^report(64) #fresh) the elements the lists crossing have held so far, so that the
      memo below links a page's object only for a conversion big enough to be worth it: a page that makes its data fresh each
      call (a game's step) paid more to link small lists than to convert them (a bunny's step: 1.8 us to cross, 0.23 us of it
