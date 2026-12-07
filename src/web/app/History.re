@@ -25,23 +25,20 @@ let stale_syntax =
     )
   );
 
+let slim_editor = (e: Haz3lcore.Editor.t): Haz3lcore.Editor.t => {
+  ...e,
+  syntax: Lazy.force(stale_syntax),
+};
+
 let slim_cell =
     (~drop_results: bool, c: CellEditor.Model.t): CellEditor.Model.t => {
   editor: {
     ...c.editor,
-    editor: {
-      ...c.editor.editor,
-      syntax: Lazy.force(stale_syntax),
-    },
+    editor: slim_editor(c.editor.editor),
     statics: Haz3lcore.CachedStatics.empty,
     dynamics: drop_results ? Language.Dynamics.Map.empty : c.editor.dynamics,
   },
   result: drop_results ? EvalResult.Model.init : c.result,
-};
-
-let slim_editor = (e: Haz3lcore.Editor.t): Haz3lcore.Editor.t => {
-  ...e,
-  syntax: Lazy.force(stale_syntax),
 };
 
 /* Tutorial stitching reads terms from the zippers, and calculate rebuilds
@@ -54,6 +51,10 @@ let slim_tutorial =
     Tutorial.map_stitched((_, c) => slim_cell(~drop_results, c), m.cells),
 };
 
+/* Every slide is slimmed, but only the current one is recalculated after a
+   restore (ScratchMode.calculate). Other slides keep the placeholder syntax
+   and empty statics until they become current; switching slides goes through
+   Persist.hydrate_current, which rebuilds them. */
 let slim_scratch =
     (~drop_results: bool, m: ScratchMode.Model.t): ScratchMode.Model.t => {
   ...m,
@@ -96,6 +97,23 @@ let slim = (~drop_results=false, m: Page.Model.t): Page.Model.t => {
     | Exercises(_) as e => e
     },
 };
+
+/* Push an entry onto an undo or redo stack. Pushing shifts every older entry
+   down one place, so the one that lands at index entries_with_results drops
+   its results; entries further down already have. The stack is then capped. */
+let push_entry =
+    (entry: Updated.t(Page.Model.t), stack: list(Updated.t(Page.Model.t)))
+    : list(Updated.t(Page.Model.t)) =>
+  [entry, ...stack]
+  |> List.filteri(~f=(i, _) => i < capped_undo_stack_size)
+  |> List.mapi(~f=(i, e: Updated.t(Page.Model.t)) =>
+       i == entries_with_results
+         ? {
+           ...e,
+           model: slim(~drop_results=true, e.model),
+         }
+         : e
+     );
 
 /* Restored entries have no statics: compute them now, not after the typing
    debounce, so types and errors don't blink off. */
@@ -187,13 +205,14 @@ module Update = {
           model: {
             current: restore(keep_environment(~from=model.current, x.model)),
             undo_stack: rest,
-            redo_stack: [
-              {
-                ...x,
-                model: slim(model.current),
-              },
-              ...model.redo_stack,
-            ],
+            redo_stack:
+              push_entry(
+                {
+                  ...x,
+                  model: slim(model.current),
+                },
+                model.redo_stack,
+              ),
           },
         }
       }
@@ -206,13 +225,14 @@ module Update = {
           ...x,
           model: {
             current: restore(keep_environment(~from=model.current, x.model)),
-            undo_stack: [
-              {
-                ...x,
-                model: slim(model.current),
-              },
-              ...model.undo_stack,
-            ],
+            undo_stack:
+              push_entry(
+                {
+                  ...x,
+                  model: slim(model.current),
+                },
+                model.undo_stack,
+              ),
             redo_stack: rest,
           },
         }
@@ -227,26 +247,14 @@ module Update = {
           model.current,
         );
       if (current.historic) {
-        let new_stack = [
-          {
-            ...current,
-            model: slim(model.current),
-          },
-          ...model.undo_stack,
-        ];
-        /* the entry just past the newest few drops its results too; the
-           cap bounds the rest */
         let undo_stack =
-          new_stack
-          |> List.filteri(~f=(i, _) => i < capped_undo_stack_size)
-          |> List.mapi(~f=(i, e: Updated.t(Page.Model.t)) =>
-               i == entries_with_results
-                 ? {
-                   ...e,
-                   model: slim(~drop_results=true, e.model),
-                 }
-                 : e
-             );
+          push_entry(
+            {
+              ...current,
+              model: slim(model.current),
+            },
+            model.undo_stack,
+          );
         {
           ...current,
           model: {

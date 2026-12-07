@@ -56,6 +56,78 @@ let text_of = (model: History.Model.t): string =>
 let undo_len = (model: History.Model.t) => List.length(model.undo_stack);
 let redo_len = (model: History.Model.t) => List.length(model.redo_stack);
 
+/* Evaluation results are what the newest few undo entries keep (see
+   History.entries_with_results). A model has none until the page
+   evaluates, so mark the current Scratch cell with a pending eval id
+   (EvalResult.Model.init has none) and look for the mark in entries. */
+let marker_id = Haz3lcore.Id.mk();
+let map_cell =
+    (f: CellEditor.Model.t => CellEditor.Model.t, m: Page.Model.t)
+    : Page.Model.t =>
+  switch (m.editors) {
+  | Scratch(sm) => {
+      ...m,
+      editors:
+        Scratch({
+          ...sm,
+          scratchpads:
+            List.mapi(sm.scratchpads, ~f=(i, sp: ScratchMode.Scratchpad.t) =>
+              switch (sp.kind) {
+              | Code(code) when i == sm.current => {
+                  ...sp,
+                  kind:
+                    Code({
+                      ...code,
+                      editor: f(code.editor),
+                    }),
+                }
+              | Code(_)
+              | Drv(_) => sp
+              }
+            ),
+        }),
+    }
+  | Documentation(_)
+  | Config(_)
+  | Tutorial(_)
+  | Exercises(_) => m
+  };
+let mark_results = (model: History.Model.t): History.Model.t => {
+  ...model,
+  current:
+    map_cell(
+      c =>
+        {
+          ...c,
+          result: {
+            ...c.result,
+            pending_eval_ids: [marker_id],
+          },
+        },
+      model.current,
+    ),
+};
+let has_results = (e: Updated.t(Page.Model.t)): bool => {
+  let found = ref(false);
+  let _ =
+    map_cell(
+      c => {
+        found := !List.is_empty(c.result.pending_eval_ids);
+        c;
+      },
+      e.model,
+    );
+  found^;
+};
+let with_results = (stack: list(Updated.t(Page.Model.t))): int =>
+  List.count(stack, ~f=has_results);
+let edits = (m: History.Model.t, n: int): History.Model.t =>
+  List.fold(List.init(n, ~f=Fn.id), ~init=m, ~f=(m, _) =>
+    apply(m, insert("1"))
+  );
+let repeat = (m: History.Model.t, action: Page.Update.t, n: int) =>
+  List.fold(List.init(n, ~f=Fn.id), ~init=m, ~f=(m, _) => apply(m, action));
+
 let tests = (
   "Undo",
   [
@@ -80,6 +152,49 @@ let tests = (
           "which calculate rebuilds",
           true,
           Page.Update.get_editor(entry).editor.syntax.old,
+        );
+      },
+    ),
+    test_case(
+      "only the newest entries keep evaluation results",
+      `Quick,
+      () => {
+        let m = edits(mark_results(mk_model()), 20);
+        check(
+          int,
+          "entries past the newest few dropped their results",
+          History.entries_with_results,
+          with_results(m.undo_stack),
+        );
+      },
+    ),
+    test_case(
+      "undo and redo keep the results bound on both stacks",
+      `Quick,
+      () => {
+        let m = edits(mark_results(mk_model()), 30);
+        let m = repeat(m, undo, 25);
+        let m = repeat(m, redo, 25);
+        check(
+          bool,
+          "undo stack keeps results on at most the newest few entries",
+          true,
+          with_results(m.undo_stack) <= History.entries_with_results,
+        );
+        let m = repeat(m, undo, 25);
+        check(
+          bool,
+          "redo stack keeps results on at most the newest few entries",
+          true,
+          with_results(m.redo_stack) <= History.entries_with_results,
+        );
+        let m = apply(m, insert("1"));
+        check(int, "an edit clears the redo stack", 0, redo_len(m));
+        check(
+          bool,
+          "and the undo stack is still bounded",
+          true,
+          with_results(m.undo_stack) <= History.entries_with_results,
         );
       },
     ),
