@@ -179,13 +179,40 @@ module Update = {
 
     /* 4. SetModel isn't an edit, but a syntax projector's model lives in
      * the segment. (Refractor models don't; CachedSyntax.calculate
-     * detects those.) */
+     * detects those.) Together with Action.is_edit this holds the
+     * invariant that a non-edit action leaves the segment alone, so
+     * every other action is listed, and a new one must be classified
+     * here. */
     let syntax =
       switch (a) {
       | Project(SetModel(_, kind, _))
           when !ProjectorCore.Kind.is_refractor(kind) =>
         CachedSyntax.mark_old(syntax)
-      | _ => syntax
+      | Project(
+          SetModel(_) | SetSyntax(_) | SetIndicated(_) | RemoveIndicated |
+          Focus(_) |
+          SampleFocus(_) |
+          Escape(_) |
+          EscapeToLineEnd(_),
+        )
+      | Reparse
+      | Buffer(_)
+      | Paste(_)
+      | Copy
+      | Cut
+      | Move(_)
+      | Select(_)
+      | Unselect(_)
+      | Destruct(_)
+      | Insert(_)
+      | Put_down
+      | ApplyCompletion(_)
+      | Introduce
+      | Probe(_)
+      | Format(_)
+      | AdjustIndent(_, _)
+      | ToggleLineComment
+      | Structural(_) => syntax
       };
 
     Model.{

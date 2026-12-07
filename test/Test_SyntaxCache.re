@@ -233,8 +233,10 @@ let shape_inputs = () => {
       ),
     ),
   );
-  ProbeProj.Settings.version := ProbeProj.Settings.version^ + 1;
+  let version = ProbeProj.Settings.version^;
+  ProbeProj.Settings.version := version + 1;
   refreshed("probe settings", calc(z));
+  ProbeProj.Settings.version := version;
   let z_sel =
     Test_Editing.perform(z, [Select(Resize(Local(Left, ByChar)))]);
   let s = calc(z_sel);
@@ -251,6 +253,157 @@ let shape_inputs = () => {
   );
 };
 
+/* A parsed (LLM) buffer survives a local resize; any other action clears
+   it and rebuilds the segment. */
+let parsed_buffer = () => {
+  let s0 = act(Buffer(Set(LLM("1 + 2"))), init("let x = 1 in x ¦"));
+  check(
+    bool,
+    "parsed buffer set",
+    true,
+    Selection.non_empty_parsed_buffer(s0.ed.state.zipper.selection),
+  );
+  let s1 = act(Select(Resize(Local(Right, ByChar))), s0);
+  check(
+    bool,
+    "buffer kept by local resize",
+    true,
+    Selection.is_buffer(s1.ed.state.zipper.selection),
+  );
+  let s2 = act(Move(Local(Left, ByChar)), s0);
+  check(
+    bool,
+    "buffer cleared by move",
+    false,
+    Selection.is_buffer(s2.ed.state.zipper.selection),
+  );
+  check(
+    string,
+    "segment rebuilt without the buffer",
+    print(Zipper.unselect_and_zip(s2.ed.state.zipper)),
+    print(s2.ed.syntax.segment),
+  );
+};
+
+/* A refractor (Probe) model isn't in the segment: SetModel keeps the
+   segment, and calculate picks the new model up from the refractors. */
+let refractor_model = () => {
+  let s0 = init("let x = 1 in x + 2¦");
+  let id =
+    switch (Id.Map.choose_opt(s0.ed.syntax.terms)) {
+    | Some((id, _)) => id
+    | None => fail("expected a term")
+    };
+  let z = Zipper.add_manual(id, Probe, s0.ed.state.zipper);
+  let ed = {
+    ...s0.ed,
+    state: {
+      ...s0.ed.state,
+      zipper: z,
+    },
+  };
+  let s1 = {
+    ...s0,
+    ed: calculate(~is_edited=false, s0.statics, ed),
+  };
+  let model =
+    ProbeProj.sexp_of_probe_model({
+      ...ProbeProj.init_probe_model,
+      drawer_mode: true,
+    })
+    |> Sexplib.Sexp.to_string;
+  let s2 = act(Project(SetModel(0, Probe, model)), s1);
+  check(
+    bool,
+    "segment kept",
+    true,
+    phys_equal(s2.ed.syntax.segment, s1.ed.syntax.segment),
+  );
+  /* the segment is kept, but the shapes follow the new model */
+  let fresh =
+    CachedSyntax.mk(
+      ~info_map=s2.statics.info_map,
+      ~dyn_map=Language.Dynamics.Map.empty,
+      ~elaborated=Some(s2.statics.elaborated),
+      s2.ed.state.zipper,
+    );
+  check(
+    bool,
+    "model changes the rows",
+    false,
+    Id.Map.equal(
+      Int.equal,
+      s1.ed.syntax.refractor_rows,
+      fresh.refractor_rows,
+    ),
+  );
+  check(
+    bool,
+    "rows match a fresh build",
+    true,
+    Id.Map.equal(
+      Int.equal,
+      s2.ed.syntax.refractor_rows,
+      fresh.refractor_rows,
+    ),
+  );
+};
+
+/* SampleFocus goes through Editor.Update and leaves the syntax alone; the
+   following calculate refreshes the shapes for the new focus. (Not run
+   through Editor.Update.calculate: ProbeFocus resets a focus that
+   matches no sample.) */
+let sample_focus = () => {
+  let s0 = init("let x = 1 in x + 2¦");
+  let capture: Language.Sample.Capture.t = {
+    probe_id: Id.mk(),
+    time: 1.,
+    seq: 7,
+    call_stack: [],
+    step_start: 0,
+    step_end: 1,
+  };
+  let updated =
+    switch (
+      Editor.Update.update(
+        ~settings,
+        Project(SampleFocus(Capture(capture, None))),
+        s0.statics,
+        Language.Dynamics.Map.empty,
+        s0.ed,
+      )
+    ) {
+    | Ok(ed) => ed
+    | Error(e) => fail("action failed: " ++ Action.Failure.show(e))
+    };
+  check(
+    int,
+    "focus set",
+    7,
+    updated.state.zipper.refractors.sample_focus.seq,
+  );
+  check(
+    bool,
+    "syntax kept by update",
+    true,
+    phys_equal(updated.syntax, s0.ed.syntax),
+  );
+  let s1 =
+    CachedSyntax.calculate(
+      updated.state.zipper,
+      s0.statics.info_map,
+      Language.Dynamics.Map.empty,
+      updated.syntax,
+    );
+  check(int, "shapes follow the focus", 7, s1.shape_sample_focus.seq);
+  check(
+    bool,
+    "segment kept",
+    true,
+    phys_equal(s1.segment, s0.ed.syntax.segment),
+  );
+};
+
 let tests = (
   "SyntaxCache",
   [
@@ -259,5 +412,8 @@ let tests = (
     test_case("clearing a buffer rebuilds", `Quick, buffer_clear),
     test_case("syntax projector model rebuilds", `Quick, projector_model),
     test_case("calculate checks non-segment inputs", `Quick, shape_inputs),
+    test_case("parsed buffer survives a local resize", `Quick, parsed_buffer),
+    test_case("refractor model keeps the segment", `Quick, refractor_model),
+    test_case("sample focus updates shapes", `Quick, sample_focus),
   ],
 );
