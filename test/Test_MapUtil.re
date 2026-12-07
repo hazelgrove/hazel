@@ -89,6 +89,58 @@ let tests = (
         ),
       )
     ),
+    test_case(
+      "equal compares keys and values",
+      `Quick,
+      () => {
+        let equal = Maps.StringMap.equal(Int.equal);
+        check(
+          bool,
+          "same bindings",
+          true,
+          equal(m, Maps.StringMap.of_list([("b", 2), ("a", 1)])),
+        );
+        check(
+          bool,
+          "different value",
+          false,
+          equal(m, Maps.StringMap.of_list([("a", 1), ("b", 3)])),
+        );
+        check(
+          bool,
+          "different keys",
+          false,
+          equal(m, Maps.StringMap.of_list([("a", 1)])),
+        );
+      },
+    ),
+    test_case(
+      "Poly.equal works on a map (it holds no comparator closures)",
+      `Quick,
+      () => {
+        check(
+          bool,
+          "equal",
+          true,
+          Poly.equal(m, Maps.StringMap.of_alist_exn([("a", 1), ("b", 2)])),
+        );
+        check(
+          bool,
+          "unequal",
+          false,
+          Poly.equal(m, Maps.StringMap.of_list([("a", 1)])),
+        );
+      },
+    ),
+    test_case(
+      "pp writes one `key -> value` line per binding, ascending", `Quick, () =>
+      check(
+        string,
+        "pp",
+        "\"a\" -> 1\n\"b\" -> 2\n",
+        Format.asprintf("%a", Maps.StringMap.pp(Format.pp_print_int), m),
+      )
+    ),
     test_case("key_set is a set over the key's own comparator", `Quick, () =>
       check(
         bool,

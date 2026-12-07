@@ -45,6 +45,8 @@ module Make = (K: Key) => {
       )
     );
 
+  /* `t_of_sexp` (from `Map.Make_tree`) raises on a repeated key, while
+     `t_of_yojson` below keeps the last binding, as `of_list` does. */
   [@deriving yojson]
   type binding('v) = (K.t, 'v);
 

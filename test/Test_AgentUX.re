@@ -397,6 +397,57 @@ let agent_workbench_tests = [
       );
     },
   ),
+  test_case(
+    "UpdateActiveSubtask renames the subtask's key, ordering and pointer",
+    `Quick,
+    () => {
+      module U = AgentWorkbench.Update.Action;
+      let apply_wb = (model, action) =>
+        switch (AgentWorkbench.Update.update(~model, ~action)) {
+        | AgentWorkbench.Update.Action.Success(m) => m
+        | AgentWorkbench.Update.Action.Failure(msg) => fail(msg)
+        };
+      let backend = a => U.BackendAction(a);
+      let s1 =
+        AgentWorkbench.Utils.SubtaskUtils.mk(~title="s1", ~description="a");
+      let s2 =
+        AgentWorkbench.Utils.SubtaskUtils.mk(~title="s2", ~description="b");
+      let task =
+        AgentWorkbench.Utils.TaskUtils.mk(
+          ~title="Parent",
+          ~description="p",
+          ~subtasks=[s1, s2],
+        );
+      let model =
+        AgentWorkbench.Utils.MainUtils.init()
+        |> apply_wb(_, backend(U.BackendAction.CreateNewTask(task)))
+        |> apply_wb(_, backend(U.BackendAction.SetActiveSubtask("s1")))
+        |> apply_wb(
+             _,
+             backend(
+               U.BackendAction.UpdateActiveSubtask(Some("s1b"), None),
+             ),
+           );
+      let t =
+        AgentWorkbench.Utils.TaskUtils.find_task(model, "Parent")
+        |> OptUtil.get_or_fail("task Parent");
+      check(list(string), "ordering", ["s1b", "s2"], t.subtask_ordering);
+      check(
+        list(string),
+        "keys",
+        ["s1b", "s2"],
+        Maps.StringMap.keys(t.subtasks),
+      );
+      check(option(string), "active", Some("s1b"), t.active_subtask);
+      check(
+        option(string),
+        "title inside the entry",
+        Some("s1b"),
+        Maps.StringMap.find(t.subtasks, "s1b")
+        |> Option.map(~f=(s: AgentWorkbench.Model.subtask) => s.title),
+      );
+    },
+  ),
 ];
 
 let chat_messages_for_openrouter_tests = [

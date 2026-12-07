@@ -59,6 +59,9 @@ module Ctr = {
 
   include M;
   module Map = MapUtil.Make(M);
+  /* Still a Stdlib set, unlike the other `Seen` sets, which are Core's.
+     `Set.mem` here takes the element first (`Set.mem(ctr, set)`); on the
+     Core sets it takes the set first (`Set.mem(set, x)`). */
   module Set = Stdlib.Set.Make(M);
 
   let mk = (ctr, num_args) => {
