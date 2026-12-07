@@ -15,11 +15,23 @@ let info = p =>
     ~elaborated=None,
   );
 
-let edit_card = (z, update) => {
+let state = testable(Fmt.of_to_string(show_state), Poly.equal);
+
+let parse = text =>
+  PersistentZipper.parse_text(~source="card picker", ~root=Exp, text)
+  |> Option.value_exn;
+
+/* The card state of the idx-th projector in z, and its id. */
+let read = (z, idx) => {
   let parsed = MakeTerm.from_zip_for_sem(z, ~root=Exp);
-  let id = List.hd_exn(parsed.projector_list);
-  let p = Id.Map.find(id, parsed.projectors);
-  let before_info = info(p);
+  let id = List.nth_exn(parsed.projector_list, idx);
+  (id, CardProj.SyntaxTerm.get(info(Id.Map.find(id, parsed.projectors))));
+};
+
+let edit_card = (~idx, z, update) => {
+  let parsed = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+  let id = List.nth_exn(parsed.projector_list, idx);
+  let before_info = info(Id.Map.find(id, parsed.projectors));
   let expected =
     CardProj.update(CardProj.SyntaxTerm.get(before_info), update);
   let seg =
@@ -27,7 +39,7 @@ let edit_card = (z, update) => {
   let z =
     ProjectorPerform.go(
       parsed.term_data,
-      SetSyntax(0, Card, seg),
+      SetSyntax(idx, Card, seg),
       z,
       parsed.projector_list,
       [],
@@ -36,34 +48,18 @@ let edit_card = (z, update) => {
     )
     |> Result.ok
     |> Option.value_exn;
-  let after = MakeTerm.from_zip_for_sem(z, ~root=Exp);
-  check(
-    bool,
-    "projector identity retained",
-    true,
-    Id.equal(id, List.hd_exn(after.projector_list)),
-  );
-  let actual =
-    CardProj.SyntaxTerm.get(info(Id.Map.find(id, after.projectors)));
-  check(
-    bool,
-    "chosen card remains readable",
-    true,
-    Poly.equal(expected, actual),
-  );
+  let (after_id, actual) = read(z, idx);
+  check(bool, "projector identity retained", true, Id.equal(id, after_id));
+  check(state, "chosen card remains readable", expected, actual);
+  /* Save and reload: the stored syntax must survive printing and parsing. */
+  let (_, reloaded) = read(parse(PersistentZipper.to_string(z)), idx);
+  check(state, "chosen card survives save and reload", expected, reloaded);
   z;
 };
 
-let case_ = (name, source, updates) =>
-  test_case(
-    name,
-    `Quick,
-    () => {
-      let z =
-        PersistentZipper.parse_text(~source="card picker", ~root=Exp, source)
-        |> Option.value_exn;
-      ignore(List.fold(updates, ~init=z, ~f=edit_card));
-    },
+let case_ = (~idx=0, name, source, updates) =>
+  test_case(name, `Quick, () =>
+    ignore(List.fold(updates, ~init=parse(source), ~f=edit_card(~idx)))
   );
 
 let tests = (
@@ -96,6 +92,12 @@ let tests = (
       "pattern hand preserves the other cards",
       "fun hand -> case hand | ^^card([(Hearts, _), (Clubs, _)]) => true | _ => false end",
       [ReplaceCardInHand(1, (UnknownS, Ace))],
+    ),
+    case_(
+      ~idx=1,
+      "second of two cards can be changed",
+      "(^^card((Spades, Jack)), ^^card((Hearts, Two)))",
+      [ReplaceCard((Clubs, Ace)), ReplaceCard((Diamonds, King))],
     ),
   ],
 );
