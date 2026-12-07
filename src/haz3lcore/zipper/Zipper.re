@@ -39,14 +39,13 @@ let unzip = (~direction: Direction.t=Right, seg: Segment.t): t => {
   refractors: Refractor.init,
 };
 
-exception Not_through_tiles;
-
 /* Unzips [seg] with the caret on [side] of the first piece, in document
    order, that [matches], descending through tiles only. None if that piece
    is inside a projector's syntax or absent; Move then walks. */
 let unzip_to_piece =
     (~side: Direction.t=Left, matches: Piece.t => bool, seg: Segment.t)
     : option(t) => {
+  exception Not_through_tiles;
   let rec has_match_deep = (seg: Segment.t): bool =>
     List.exists(
       ~f=
@@ -110,7 +109,8 @@ let unzip_to_piece =
         };
       | [Projector(_) as p, ..._] when has_match_deep([p]) =>
         raise(Not_through_tiles)
-      | [p, ...rest] => go([p, ...pre_rev], rest)
+      | [(Grout(_) | Secondary(_) | Projector(_)) as p, ...rest] =>
+        go([p, ...pre_rev], rest)
       };
     go([], seg);
   };

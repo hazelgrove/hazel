@@ -1837,8 +1837,9 @@ a + b¦|},
   ),
   test(
     ~name="Move(End) then insert appends",
-    ~acts=mk({|1 + ¦2 in|}) @ [Action.Move(End)] @ [Action.Insert("3")],
-    ~goal={|1 + 2 in3¦|},
+    ~acts=
+      mk({|let a = ¦1 in a|}) @ [Action.Move(End)] @ [Action.Insert("2")],
+    ~goal={|let a = 1 in a2¦|},
   ),
   test(
     ~name="Select(All) then typing replaces the buffer",
@@ -1850,7 +1851,7 @@ a + b¦|},
     ~acts=mk({|¦word|}) @ [Action.Select(All)] @ mv_r_token(1),
     ~goal={|word¦|},
   ),
-  /* differential + timing: structural extremes vs the token walk
+  /* differential: structural extremes vs the token walk
      they replaced (P8) — equivalence on a large buffer */
   Alcotest.test_case(
     "P8: structural extremes match the walk (large buffer)",
@@ -1863,37 +1864,17 @@ a + b¦|},
         |> String.concat(~sep="\n")
         |> (defs => defs ++ "\n¦0");
       let mid = parse_zipper(big);
-      /* one run each: the walk is slow enough to time singly */
-      let time = (f, x) => {
-        let t0 = Stdlib.Sys.time();
-        let r = f(x);
-        (r, (Stdlib.Sys.time() -. t0) *. 1000.);
-      };
-      let walk = z => Zipper.do_to_extreme(Move.local(ByToken, Left), z);
-      let (zw, tw) = time(walk, mid);
-      let (zs, ts) = time(Move.to_start, mid);
-      Printf.eprintf("P8 to_start: walk %.2fms structural %.2fms\n", tw, ts);
-      Alcotest.(check(string))(
-        "text+caret equal",
-        printer(zw),
-        printer(zs),
-      );
+      let walk_left = z =>
+        Zipper.do_to_extreme(Move.local(ByToken, Left), z);
+      let walk_right = z =>
+        Zipper.do_to_extreme(Move.local(ByToken, Right), z);
       let walk_all = z =>
-        z
-        |> (z => Zipper.do_to_extreme(Move.local(ByToken, Left), z))
-        |> Zipper.do_to_extreme(Select.local(Direction.Right));
-      let (aw, taw) = time(walk_all, mid);
-      let (as_, tas) = time(Select.all, mid);
-      Printf.eprintf(
-        "P8 select-all: walk %.2fms structural %.2fms\n",
-        taw,
-        tas,
-      );
-      Alcotest.(check(string))(
-        "select-all equal",
-        printer(aw),
-        printer(as_),
-      );
+        z |> walk_left |> Zipper.do_to_extreme(Select.local(Direction.Right));
+      let same = (name, walked, direct) =>
+        Alcotest.(check(bool))(name, true, Poly.equal(walked, direct));
+      same("to_start", walk_left(mid), Move.to_start(mid));
+      same("to_end", walk_right(mid), Move.to_end(mid));
+      same("select-all", walk_all(mid), Select.all(mid));
     },
   ),
   test(

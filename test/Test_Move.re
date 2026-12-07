@@ -211,10 +211,26 @@ let ranges_agree = (name, text) =>
     let step = max(1, List.length(all) / 15);
     let targets = List.filteri(all, ~f=(i, _) => i mod step == 0);
     let z = Zipper.caret_to_end(z0);
+    let z_start = Zipper.caret_to_start(z0);
     List.iter(
       ~f=
         ((l, r)) => {
           let walked = Select.shard_range_by_walking(l, r, z);
+          /* the range is to the right of the caret: only the direct path
+             finds it, and it must be what the walk finds from the end */
+          let before = Select.direct_ranges^;
+          let from_start = Select.shard_range(l, r, z_start);
+          if (Select.direct_ranges^ > before
+              && Option.is_some(walked)
+              && !Poly.equal(from_start, walked)) {
+            fail(
+              sprintf(
+                "%s: range right of caret from %s differs",
+                name,
+                Id.to_string(Piece.id(l)),
+              ),
+            );
+          };
           if (!Poly.equal(Select.shard_range(l, r, z), walked)) {
             fail(
               sprintf(

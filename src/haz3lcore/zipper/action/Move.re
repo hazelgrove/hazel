@@ -165,17 +165,7 @@ let shard_locator = (p: option(Piece.t)): option((Id.t, int)) =>
   };
 
 let is_shard = (tile_id: Id.t, shard_idx: int, p: Piece.t): bool =>
-  switch (p) {
-  | Tile(t) =>
-    Id.equal(t.id, tile_id)
-    && (
-      switch (t.shards) {
-      | [idx] => idx == shard_idx
-      | _ => false
-      }
-    )
-  | _ => false
-  };
+  Poly.equal(shard_locator(Some(p)), Some((tile_id, shard_idx)));
 
 /* Navigate so the right-generalized neighbor is the shard identified
  * by (tile_id, shard_idx). by_token-based, so the resulting structural
@@ -197,27 +187,25 @@ let jump_to_shard_by_walking =
    Other cases, e.g. a boundary inside an intact multi-token tile, walk. */
 let jump_to_shard = (z: t, tile_id: Id.t, shard_idx: int): option(t) => {
   let z' = unselect(z);
-  let placed =
+  switch (
     Zipper.unzip_to_piece(
       ~side=Left,
       is_shard(tile_id, shard_idx),
       Zipper.zip(z'),
     )
-    |> Option.map(~f=(placed: t) =>
-         {
-           ...z',
-           relatives: placed.relatives,
-           caret: Outer,
-         }
-       );
-  switch (placed) {
-  | Some(zp) =>
+  ) {
+  | Some({relatives, _}) =>
+    let zp = {
+      ...z',
+      relatives,
+      caret: Outer,
+    };
     switch (Zipper.generalized_neighbors(zp)) {
     | (_, Some(p)) when is_shard(tile_id, shard_idx, p) =>
       incr(direct_jumps);
       Some(zp);
     | _ => jump_to_shard_by_walking(z, tile_id, shard_idx)
-    }
+    };
   | None => jump_to_shard_by_walking(z, tile_id, shard_idx)
   };
 };
