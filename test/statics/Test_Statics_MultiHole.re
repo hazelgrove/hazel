@@ -1,6 +1,5 @@
 open Alcotest;
 open Language;
-open Poly;
 
 /* A MultiHole mixing Exp and non-Exp children: statics threads the info
    map through the children left to right. Every child must land in the map,

@@ -9,7 +9,7 @@ let buffer_clear = (z: Zipper.t): Zipper.t =>
   };
 
 let set_tydi_buffer = (ci: option(Language.Info.t), z: Zipper.t): Zipper.t =>
-  Option.value(TyDi.set_buffer(~ci, z), ~default=z);
+  OptUtil.replace(TyDi.set_buffer(~ci), z);
 
 let set_llm_buffer = (z: Zipper.t, response: string): Zipper.t =>
   switch (
