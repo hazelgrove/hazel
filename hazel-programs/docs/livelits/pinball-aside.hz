@@ -472,7 +472,7 @@ let ^pinball = {
     end;
   let table = fun (b : Board, g : Game, pull : Float, strikes : [(Float, Float, Float, Float, Float)]) ->
     Html.node("svg", [Attr.create("viewBox", "0 0 600 1000"),
-                      Attr.style([("height", "max(400px, calc(100vh - 240px))"), ("aspect-ratio", "3 / 5"),
+                      Attr.style([("height", "max(400px, min(1000px, calc(100vh - 240px)))"), ("aspect-ratio", "3 / 5"),
                                   ("background", b.bg), ("border-radius", "8px")])],
       (case b.glass | [] => [] | _ => [Html.node("polygon", [Attr.create("points", points(b.glass)), Attr.create("fill", b.glow),
                                      Attr.create("fill-opacity", "0.07"), Attr.create("stroke", b.glow), Attr.create("stroke-opacity", "0.5")], [])] end) @
@@ -508,13 +508,10 @@ let ^pinball = {
     ]));
 
   let expand = Functional(fun m : Model -> case m.play | Ready => 0. | Playing(g) => g.score end);
-  # The table is as tall as the window allows (CSS, below); the block the #
-  # editor sets aside follows the window too, its rows and columns from #
-  # the window's height (900 until the first resize), erring large #
-  let shape = fun m : Model -> use Float in
-    let h = (if m.win_h > 0 then m.win_h else 900) in
-    let table = (if h - 240 > 400 then h - 240 else 400) in
-    Block(int_of_float((table * 0.6 + 240) / 9), int_of_float((table + 60) / 20))
+  # The table is as tall as the window allows, up to 1,000 pixels (CSS, #
+  # below); the block the editor sets aside is a literal, so the editor #
+  # reads it without running anything, and as big as that table needs #
+  let shape = Block(80, 40)
 } in
 
 # The placeholder: what the program sees, a fresh model, whatever the key #
