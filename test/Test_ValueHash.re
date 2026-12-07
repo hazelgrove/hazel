@@ -22,6 +22,38 @@ let elab = text =>
 let copy = (e: Exp.t): Exp.t =>
   Marshal.from_string(Marshal.to_string(e, []), 0);
 
+/* Exp.fast_equal with Equality's hash shortcut but not lexemes: the
+   structural half of the reuse check's comparison, which a hash collision
+   or a wrong memo answer would show up in. */
+let fast_equal_hashed =
+  Equality.(
+    equality(
+      ~hash_shortcut=true,
+      {
+        ...syntactic_settings,
+        ignore_parens: true,
+        ignore_projectors: true,
+      },
+    )
+  ).
+    exp;
+
+/* Each Atom(Int(from)) changed to to_, every id kept: an edit as the
+   editor makes it. */
+let relit = (~from: int, ~to_: int, e: Exp.t): Exp.t =>
+  Exp.map_term(
+    ~f_exp=
+      (continue, t: Exp.t) =>
+        switch (t.term) {
+        | Atom(Int(n)) when Bigint.equal(n, Bigint.of_int(from)) => {
+            ...t,
+            term: Atom(Int(Bigint.of_int(to_))),
+          }
+        | _ => continue(t)
+        },
+    e,
+  );
+
 let program = "let f = fun x -> x + 1 in\nlet g = fun (y : Int) -> f(y) * 2 in\n(g(3), [f(1), f(2)], \"text\")";
 let edited = "let f = fun x -> x + 1 in\nlet g = fun (y : Int) -> f(y) * 3 in\n(g(3), [f(1), f(2)], \"text\")";
 
@@ -312,18 +344,79 @@ let tests = (
         let c = copy(e);
         let d = elab(edited);
         check(bool, "copy: plain", true, Exp.fast_equal(e, c));
-        check(bool, "copy: hashed", true, Exp.fast_equal_hashed(e, c));
+        check(bool, "copy: hashed", true, fast_equal_hashed(e, c));
         check(bool, "edited: plain", false, Exp.fast_equal(e, d));
-        check(bool, "edited: hashed", false, Exp.fast_equal_hashed(e, d));
+        check(bool, "edited: hashed", false, fast_equal_hashed(e, d));
         check(
           bool,
           "re-elaborated: hashed agrees with plain",
           Exp.fast_equal(e, elab(program)),
-          Exp.fast_equal_hashed(e, elab(program)),
+          fast_equal_hashed(e, elab(program)),
         );
         /* asked again: answered from memory, the same */
-        check(bool, "copy, again", true, Exp.fast_equal_hashed(e, c));
-        check(bool, "edited, again", false, Exp.fast_equal_hashed(e, d));
+        check(bool, "copy, again", true, fast_equal_hashed(e, c));
+        check(bool, "edited, again", false, fast_equal_hashed(e, d));
+      },
+    ),
+    test_case(
+      "the reuse check's memo: one left term, a different right term later",
+      `Quick,
+      () => {
+        /* The memo lives as long as the program, so a cached elaboration
+           meets a different new one in each request; an answer remembered
+           for one must not be given for the next. */
+        let e = elab(program);
+        let c = copy(e);
+        let d = relit(~from=3, ~to_=4, copy(e));
+        let same = Exp.fast_equal_hashed_with_lexemes;
+        check(bool, "a copy", true, same(e, c));
+        check(bool, "then an edit, ids kept", false, same(e, d));
+        check(bool, "then the copy again", true, same(e, c));
+        check(bool, "then a new copy", true, same(e, copy(e)));
+        check(bool, "then the edit again", false, same(e, d));
+      },
+    ),
+    test_case(
+      "a walk cut short by an exception leaves no part unhashable",
+      `Quick,
+      () => {
+        /* Too deep a value overflows the stack partway down, and `same`
+           then answers false. (A real overflow is not tested: under the
+           test runner's --stack-size it crashes node instead of throwing.)
+           This value throws the first time it is printed, so the first
+           walk stops partway down the same way. The objects on its path
+           must not stay marked as being walked, or they would read as a
+           cycle and never get a hash. */
+        let flaky: Js_of_ocaml.Js.Unsafe.any =
+          Js_of_ocaml.Js.Unsafe.js_expr(
+            {js|(function () {
+  let first = true;
+  return { toString: () => {
+    if (first) { first = false; throw new RangeError("too deep"); }
+    return "flaky";
+  } };
+})()|js},
+          );
+        let inner = (2, flaky);
+        let v = (1, inner);
+        check(
+          bool,
+          "cut short: no hash",
+          false,
+          Option.is_some(Util.ValueHash.hash_of(v)),
+        );
+        check(
+          bool,
+          "a part on the path, asked again, has a hash",
+          true,
+          Option.is_some(Util.ValueHash.hash_of(inner)),
+        );
+        check(
+          bool,
+          "and so does the whole",
+          true,
+          Option.is_some(Util.ValueHash.hash_of(v)),
+        );
       },
     ),
     test_case(

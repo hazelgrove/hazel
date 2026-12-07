@@ -1,7 +1,9 @@
 /* A Merkle hash of an immutable OCaml value, by its runtime structure,
-   remembered per object in a JS WeakMap: two values hash alike exactly
-   when they are built the same way, ids and all (modulo two 32-bit hashes
-   colliding together). Hashing a value costs a walk of the parts not seen
+   remembered per object in a JS WeakMap: two values built the same way,
+   ids and all, hash alike, and two values that hash alike are built the
+   same way, but for two 32-bit hashes colliding together and for numbers
+   equal under JS's `^` or their printed form (0.0 and -0.0 hash alike, as
+   do all NaNs, which Equality treats as equal anyway). Hashing a value costs a walk of the parts not seen
    before; asking again about an object already hashed is one lookup.
 
    What it is for: recognizing that two terms are identical without
@@ -23,6 +25,14 @@ let impl: Lazy.t(Js.Unsafe.any) =
       {js|(function () {
   const memo = new WeakMap();
   const BUSY = {}, NONE = {};
+  /* The objects marked BUSY on the current path, so that a walk cut short
+     by an exception (too deep) can clear them: left BUSY, they would read
+     as a cycle and never get a hash. */
+  const path = [];
+  const unwind = () => {
+    for (const o of path) memo.delete(o);
+    path.length = 0;
+  };
   const fnv = (s, a, b) => {
     for (let i = 0; i < s.length; i++) {
       const c = s.charCodeAt(i);
@@ -71,12 +81,14 @@ let impl: Lazy.t(Js.Unsafe.any) =
           /* an OCaml block: [tag, field, ...]; an unforced lazy holds a
              function, which has no hash */
           memo.set(v, BUSY);
+          path.push(v);
           h = [0x9747b28c ^ v.length, 0x85ebca6b ^ v.length];
           for (let i = 0; i < v.length; i++) {
             const c = hash(v[i]);
-            if (c === null) { memo.set(v, NONE); return null; }
+            if (c === null) { path.pop(); memo.set(v, NONE); return null; }
             mix(h, c[0], c[1]);
           }
+          path.pop();
         } else {
           /* bytes, big integers and other custom values: by their printed
              form and kind, or not at all */
@@ -95,11 +107,12 @@ let impl: Lazy.t(Js.Unsafe.any) =
       const x = hash(a), y = hash(b);
       return x !== null && y !== null && x[0] === y[0] && x[1] === y[1];
     } catch (_) {
+      unwind();
       return false; /* too deep to walk: compare as before */
     }
   };
   /* the hash itself, for hash_of: null when the value has none */
-  same.hash = v => { try { return hash(v); } catch (_) { return null; } };
+  same.hash = v => { try { return hash(v); } catch (_) { unwind(); return null; } };
   return same;
 })()|js},
     )
