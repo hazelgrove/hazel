@@ -45,11 +45,17 @@ module Update = {
     | (Scratch(_), Scratch(_))
     | (Documentation(_), Documentation(_))
     | (Config(_), Config(_)) => true
-    | _ => false
+    /* Different modes: a mode's entries are never restored from another */
+    | (
+        Scratch(_) | Documentation(_) | Exercises(_) | Config(_) | Tutorial(_),
+        _,
+      ) =>
+      false
     };
 
   /* Entries are whole pages, so restoring one would also roll back the
-     other slides' carets and evaluation results (their ✔). */
+     other slides' carets and evaluation results (their ✔). Both states are
+     on the same slide (same_slide), so s.current is in range for f. */
   let keep_other_slides =
       (~from: Model.state, state: Model.state): Model.state =>
     switch (from.editors, state.editors) {
@@ -66,7 +72,23 @@ module Update = {
               ),
           }),
       }
-    | _ => state
+    | (Exercises(f), Exercises(s)) => {
+        ...state,
+        editors:
+          Exercises({
+            ...s,
+            exercises:
+              ListUtil.put_nth(
+                s.current,
+                List.nth_exn(s.exercises, s.current),
+                f.exercises,
+              ),
+          }),
+      }
+    | (
+        Scratch(_) | Documentation(_) | Exercises(_) | Config(_) | Tutorial(_),
+        _,
+      ) => state
     };
 
   /* Undo/redo keep the live environment (font metrics, held modifiers,

@@ -174,7 +174,8 @@ module Update = {
     | CompletionDisplay(CompletionDisplay.t)
     | AutoprobeMode
     | SetAutoprobe(Haz3lcore.AutoProbe.t)
-    /* SetAutoprobe minus undo entry: a slide's default on arrival */
+    /* SetAutoprobe without an undo entry: a Probes lesson's default on entry,
+       or the user's setting restored on leaving */
     | SetAutoprobeQuiet(Haz3lcore.AutoProbe.t)
     | SampleStickyInPlace
     | ToggleLineNumbers

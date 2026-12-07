@@ -141,6 +141,45 @@ let exercise = (model: History.Model.t, slide: int) =>
   | _ => fail("not in the tutorial")
   };
 
+/* Exercises: the first two code exercises. */
+let mk_exercises = (): History.Model.t => {
+  let globals = Globals.Model.init();
+  let specs =
+    ExerciseSettings.exercises
+    |> List.filter(~f=(s: ExercisesMode.Model.exercise_spec) =>
+         switch (s) {
+         | Code(_) => true
+         | Derivation(_)
+         | Theorem(_) => false
+         }
+       )
+    |> (l => List.take(l, 2));
+  let exercises =
+    List.map(
+      specs,
+      ~f=
+        ExercisesMode.Model.exercise_of_spec(
+          ~settings=globals.settings,
+          ~instructor_mode=false,
+        ),
+    );
+  let editors: Editors.Model.t =
+    Exercises({
+      current: 0,
+      exercises,
+    });
+  {
+    current: {
+      globals,
+      editors,
+      explain_this: ExplainThisModel.init,
+      selection: Exercises(Code(Cell(CodeExercise.YourImpl, MainEditor))),
+    },
+    undo_stack: [],
+    redo_stack: [],
+  };
+};
+
 let tests = (
   "Undo",
   [
@@ -327,6 +366,99 @@ let tests = (
           phys_equal(exercise(m4, 1), exercise(m3, 1)),
         );
       })
+    ),
+    test_case(
+      "an edit stays undoable after visiting another mode and coming back",
+      `Quick,
+      () => {
+        let m0 = mk_model();
+        let t0 = text_of(m0);
+        let m1 = apply(m0, insert("1"));
+        let m2 = apply(m1, Editors(SwitchMode(Documentation)));
+        let m3 = apply(m2, Editors(SwitchMode(Scratch)));
+        check(int, "mode switches pushed no entries", 1, undo_len(m3));
+        let m4 = apply(m3, undo);
+        check(string, "undo reaches the earlier edit", t0, text_of(m4));
+        let m5 = apply(m4, Editors(ShowConfig(ColorScheme)));
+        check(int, "ShowConfig kept the redo stack", 1, redo_len(m5));
+        check(int, "ShowConfig pushed no entry", 0, undo_len(m5));
+      },
+    ),
+    test_case(
+      "undo and redo work in Configuration mode",
+      `Quick,
+      () => {
+        let line_numbers = (m: History.Model.t) =>
+          m.current.globals.settings.line_numbers;
+        let m0 = apply(mk_model(), Editors(SwitchMode(Config)));
+        let m1 = apply(m0, Globals(Set(ToggleLineNumbers)));
+        check(bool, "toggle changed the setting", true, line_numbers(m1));
+        let m2 = apply(m1, undo);
+        check(bool, "undo restored the setting", false, line_numbers(m2));
+        let m3 = apply(m2, redo);
+        check(bool, "redo reapplied it", true, line_numbers(m3));
+      },
+    ),
+    test_case(
+      "edits on slide A stay behind slide B's edits (known limitation)",
+      `Quick,
+      () =>
+      restoring_probe_settings(() => {
+        let m1 = step(mk_tutorial(), insert("1"));
+        let m2 = step(step(m1, go_to(1)), insert("2"));
+        let m3 = step(m2, go_to(0));
+        rejected("undo of A's edit while B's is on top", m3, undo);
+        /* Undo B's edit from B, then A's becomes reachable */
+        let m4 = step(apply(step(m3, go_to(1)), undo), go_to(0));
+        check(int, "A's edit is on top again", 1, undo_len(m4));
+        ignore(apply(m4, undo));
+      })
+    ),
+    test_case(
+      "undo and redo stay on the current exercise",
+      `Quick,
+      () => {
+        let m0 = mk_exercises();
+        let m1 = apply(m0, insert("1"));
+        let t1 = text_of(m1);
+        let m2 = apply(m1, Editors(Exercises(SwitchExercise(1))));
+        rejected("undo of the other exercise's edit", m2, undo);
+        let m3 = apply(m2, Editors(Exercises(SwitchExercise(0))));
+        let m4 = apply(m3, undo);
+        check(
+          bool,
+          "undo changed the text",
+          false,
+          String.equal(text_of(m4), t1),
+        );
+        rejected(
+          "redo on another exercise",
+          apply(m4, Editors(Exercises(SwitchExercise(1)))),
+          redo,
+        );
+      },
+    ),
+    test_case(
+      "undo in Exercises keeps the other exercises as they are",
+      `Quick,
+      () => {
+        let nth = (m: History.Model.t, i) =>
+          switch (m.current.editors) {
+          | Exercises(e) => List.nth_exn(e.exercises, i)
+          | _ => fail("not in exercises")
+          };
+        let m1 = apply(mk_exercises(), insert("1"));
+        let m2 = apply(m1, Editors(Exercises(SwitchExercise(1))));
+        let m3 = apply(m2, move_right);
+        let m4 = apply(m3, Editors(Exercises(SwitchExercise(0))));
+        let m5 = apply(m4, undo);
+        check(
+          bool,
+          "the other exercise is the one left behind, not the one in the entry",
+          true,
+          phys_equal(nth(m5, 1), nth(m4, 1)),
+        );
+      },
     ),
     test_case(
       "undo keeps the current font metrics",

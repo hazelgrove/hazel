@@ -306,17 +306,20 @@ module Update = {
     | (SwitchMode(Documentation), Documentation(_))
     | (SwitchMode(Config), Config(_))
     | (SwitchMode(Exercises), Exercises(_)) => model |> return_quiet
+    /* Switching mode is not an undo step: the entry would hold the other
+       mode's page, which undo refuses to restore (History.same_slide), and
+       it would block the entries below it. */
     | (SwitchMode(Scratch), _) =>
       Model.Scratch(Store.load_scratch(~settings=globals.settings.core))
-      |> return
+      |> return(~historic=false)
     | (SwitchMode(Documentation), _) =>
       Model.Documentation(
         Store.load_documentation(~settings=globals.settings.core),
       )
-      |> return
+      |> return(~historic=false)
     | (SwitchMode(Config), _) =>
       Model.Config(Store.load_config(~settings=globals.settings.core))
-      |> return
+      |> return(~historic=false)
     | (ShowConfig(config_type), _) =>
       let config =
         switch (model) {
@@ -326,7 +329,7 @@ module Update = {
       Model.Config(
         ConfigurationMode.Model.switch_config(config_type, config),
       )
-      |> return;
+      |> return(~historic=false);
     | (SwitchMode(Tutorial), Tutorial(_)) => model |> raise_invalid_action
     | (SwitchMode(Tutorial), _) =>
       Model.Tutorial(
@@ -339,7 +342,7 @@ module Update = {
              ~instructor_mode=globals.settings.instructor_mode,
            ),
       )
-      |> return
+      |> return(~historic=false)
     | (SwitchMode(Exercises), _) =>
       Model.Exercises(
         ExercisesMode.Store.load(
@@ -351,7 +354,7 @@ module Update = {
              ~instructor_mode=globals.settings.instructor_mode,
            ),
       )
-      |> return
+      |> return(~historic=false)
     };
   };
 
