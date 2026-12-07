@@ -215,6 +215,9 @@ let mk_grout = (~id=Id.mk(), shape: Grout.shape): t =>
     shape,
   });
 
+/* A splice never has empty content: [] becomes a single convex grout, so
+ * callers comparing a splice's content to what they passed in may see a
+ * difference. */
 let mk_splice = (~id=Id.mk(), content: segment): t => {
   let content = content == [] ? [mk_grout(Convex)] : content;
   splice({

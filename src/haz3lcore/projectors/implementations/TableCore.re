@@ -595,7 +595,12 @@ let rename_label =
 /* The id of the outermost splice term in a cell expression, if any.
  * Elaboration preserves splice wrappers (and their ids), so this maps
  * an elaborated cell back to the splice piece in the projector's
- * syntax even when elaboration reorders or relabels entries. */
+ * syntax even when elaboration reorders or relabels entries.
+ * TableProj relies on this: a pass that strips Splice wrappers (as
+ * Exp.strip_projectors does) before TableProj reads the elaboration
+ * leaves cells unmapped, so cell editing silently stops working. The
+ * "every elaborated cell carries a splice id" test in Test_TableCore
+ * guards the elaboration side. */
 let first_splice_id = (e: Exp.t): option(Id.t) => {
   module M = {
     exception Found(Id.t);
