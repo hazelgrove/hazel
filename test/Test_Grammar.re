@@ -4,7 +4,7 @@ let qcheck_map_annotation_test =
   QCheck.Test.make(
     ~name="Map annotation to something and back",
     ~count=100,
-    MenhirParser.AST.arb_exp_full(5),
+    MenhirParser.AST.arb_exp_full(),
     exp => {
       let indicated_exp = MenhirParser.Conversion.Exp.of_menhir_ast(exp);
       let core_exp =
@@ -288,7 +288,7 @@ let tests = (
       },
     ),
     test_case(
-      "Shrinking a string literal keeps whole characters",
+      "Shrinking a string literal drops whole characters",
       `Quick,
       () => {
         let shrunk = ref([]);
@@ -298,34 +298,23 @@ let tests = (
           | _ => ()
           }
         );
-        MenhirParser.AST.shrink_pat(AtomPat(String("a日b")), p =>
-          switch (p) {
-          | AtomPat(String(s)) => shrunk := [s, ...shrunk^]
-          | _ => ()
-          }
-        );
         check(
           list(string),
-          "shrunk strings that aren't UTF-8",
-          [],
-          List.filter(~f=s => !Stdlib.String.is_valid_utf_8(s), shrunk^),
+          "shrinks",
+          ["a日", "b", "ab", "日b"],
+          List.rev(shrunk^),
         );
       },
     ),
     test_case(
-      "Shrinking a name keeps whole characters",
+      "Shrinking a name gives x",
       `Quick,
       () => {
         let shrunk = ref([]);
-        MenhirParser.AST.shrink_non_empty_string("a日b", s =>
+        MenhirParser.AST.shrink_non_empty_string("日", s =>
           shrunk := [s, ...shrunk^]
         );
-        check(
-          list(string),
-          "shrunk names that aren't UTF-8",
-          [],
-          List.filter(~f=s => !Stdlib.String.is_valid_utf_8(s), shrunk^),
-        );
+        check(list(string), "shrinks", ["x"], shrunk^);
       },
     ),
     test_case(

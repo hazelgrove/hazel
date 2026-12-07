@@ -179,7 +179,7 @@ let qcheck_elab_ids_persist =
   QCheck.Test.make(
     ~name="Elaboration ids are the same on every run",
     ~count=1000,
-    QCheck_Util.arb_exp_full(5),
+    QCheck_Util.arb_exp_full(),
     exp => {
       check_no_violations(
         ~violations=elab_ids_drifting,
@@ -195,7 +195,7 @@ let qcheck_elab_nested_ids_persist =
   QCheck.Test.make(
     ~name="Every id in an elaboration is the same on every run",
     ~count=2000,
-    QCheck_Util.arb_exp_full(5),
+    QCheck_Util.arb_exp_full(),
     exp => {
     switch (safe_statics(exp)) {
     | `Skip => QCheck.assume_fail()

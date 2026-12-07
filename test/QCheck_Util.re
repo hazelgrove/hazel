@@ -94,9 +94,9 @@ let arb_typ = (~minimal_idents: bool, size: int) => {
 };
 
 /* Like arb_exp, over every Menhir AST constructor; see AST.arb_exp_full for
- * depth and size. */
-let arb_exp_full = (~size=?, depth: int) => {
-  let menhir_arb = AST.arb_exp_full(~size?, depth);
+ * size. */
+let arb_exp_full = (~size=?, ()) => {
+  let menhir_arb = AST.arb_exp_full(~size?, ());
   let mapped =
     map(
       ~rev=
@@ -113,8 +113,8 @@ let arb_exp_full = (~size=?, depth: int) => {
   set_print(show_core_exp, mapped);
 };
 
-let arb_typ_full = (~size=?, depth: int) => {
-  let menhir_arb = AST.arb_typ_full(~size?, depth);
+let arb_typ_full = (~size=?, ()) => {
+  let menhir_arb = AST.arb_typ_full(~size?, ());
   let mapped =
     map(
       ~rev=

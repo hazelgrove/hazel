@@ -7,7 +7,7 @@ let qcheck_statics_does_not_crash =
   QCheck.Test.make(
     ~name="Statics does not crash",
     ~count=1000,
-    QCheck_Util.arb_exp_full(5),
+    QCheck_Util.arb_exp_full(),
     exp => {
     switch (statics(exp)) {
     | _m => true
@@ -62,7 +62,7 @@ let qcheck_elaboration_preserves_type =
   QCheck.Test.make(
     ~name="Elaboration preserves type",
     ~count=1000,
-    QCheck_Util.arb_exp_full(5),
+    QCheck_Util.arb_exp_full(),
     exp => {
       check_elaboration_preserves_type(exp);
       true;
@@ -211,7 +211,7 @@ let qcheck_subexp_synthesis_agrees =
   QCheck.Test.make(
     ~name="Sub-expression synthesis agrees with a fresh run",
     ~count=1000,
-    QCheck_Util.arb_exp_full(5),
+    QCheck_Util.arb_exp_full(),
     exp => {
       check_no_violations(
         ~violations=differing_subs,
@@ -274,7 +274,7 @@ let qcheck_elab_carries_no_user_alias =
   QCheck.Test.make(
     ~name="An elaborated term carries no user alias",
     ~count=2000,
-    QCheck_Util.arb_exp_full(5),
+    QCheck_Util.arb_exp_full(),
     exp => {
     switch (safe_statics(exp)) {
     | `Skip => true

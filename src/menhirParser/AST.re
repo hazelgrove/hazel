@@ -284,6 +284,21 @@ let gen_ppx_list = (~min=0, gen: QCheck.Gen.t('a)): QCheck.Gen.t(list('a)) =>
     };
   };
 
+/* Each generated term starts with a fresh size budget. */
+let with_ppx_size = (size: int, gen: QCheck.Gen.t('a)): QCheck.Gen.t('a) =>
+  st => {
+    let prev = ppx_size_budget^;
+    ppx_size_budget := size;
+    switch (gen(st)) {
+    | x =>
+      ppx_size_budget := prev;
+      x;
+    | exception e =>
+      ppx_size_budget := prev;
+      raise(e);
+    };
+  };
+
 /* Tuple fields: mostly plain, sometimes `lab=e` or `_=e`. */
 let gen_tuple_fields =
     (
@@ -321,6 +336,8 @@ let gen_tup_label_lhs =
 type tpat =
   | InvalidTPat([@gen gen_invalid_token] string)
   | EmptyHoleTPat
+  /* Concave grout isn't generated: see `gen_exp_sized`. */
+  | [@weight 0] BinHoleTPat(tpat, tpat) /* concave grout (the `⧖` marker) */
   | VarTPat([@gen Var.gen] string);
 
 [@deriving (show({with_path: false}), sexp, qcheck, eq)]
@@ -347,6 +364,8 @@ type typ =
     )
   | ArrayType(typ)
   | ArrowType(typ, typ)
+  /* Not generated, like `BinHoleTPat`. */
+  | [@weight 0] BinHoleTyp(typ, typ) /* concave grout (the `⧖` marker) */
   | TypVar([@gen Var.gen] string)
   | InvalidTyp([@gen gen_invalid_token] string)
   | PolyType(tpat, typ)
@@ -383,6 +402,8 @@ and pat =
   | ParenPat(pat)
   | AscPat(pat, typ)
   | EmptyHolePat
+  /* Not generated, like `BinHoleTPat`. */
+  | [@weight 0] BinHolePat(pat, pat) /* concave grout (the `⧖` marker) */
   | WildPat
   | AtomPat([@gen gen_ppx_atom] Language.Atom.t)
   | VarPat([@gen Var.gen] string)
@@ -469,6 +490,8 @@ and exp =
   | FixF(pat, exp)
   | Asc(exp, typ)
   | EmptyHole
+  /* Not generated, like `BinHoleTPat`. */
+  | [@weight 0] BinHole(exp, exp) /* concave grout: an operator hole (the `⧖` marker) */
   | Filter(filter_action, exp, exp)
   /* Prints as a bare name. */
   | BuiltinFun([@gen Var.gen] string)
@@ -519,27 +542,40 @@ and sig_item =
   | SigItemLet(pat)
   | SigItemType(tpat, typ);
 
-/* Memoize by fuel: constructing gen_*_sized(n) eagerly expands the frequency
- * tree to ~positions^log2(n) closures, so rebuilding it per suite OOMs Node.
- * Applied here so the wrappers capture the derived generators, before the
- * curated ones below shadow those names. */
-let memo_by_fuel =
-    (derived: int => QCheck.Gen.t('a)): (int => QCheck.Gen.t('a)) => {
-  let cache: Hashtbl.t(int, QCheck.Gen.t('a)) = Hashtbl.create(8);
-  n =>
-    switch (Hashtbl.find_opt(cache, n)) {
-    | Some(g) => g
-    | None =>
-      let g = derived(n);
-      Hashtbl.add(cache, n, g);
-      g;
-    };
+/* The derived generators build their whole frequency tree before the first
+ * draw, about positions^levels closures. Fuel halves at each level, so fuel
+ * 5 is three levels (5, 2, 1) and takes about 0.5 GB; 8 adds a fourth and
+ * runs out of memory. So the fuel is fixed, and each tree is built once, on
+ * first use. Bound here, before the curated generators below shadow the
+ * derived names. */
+let full_fuel = 5;
+let gen_typ_full: (~size: int=?, unit) => QCheck.Gen.t(typ) = {
+  let tree = lazy(gen_typ_sized(full_fuel));
+  (~size=default_ppx_size, ()) =>
+    with_ppx_size(size, st => Lazy.force(tree, st));
+};
+let gen_exp_full: (~size: int=?, unit) => QCheck.Gen.t(exp) = {
+  let tree = lazy(gen_exp_sized(full_fuel));
+  (~size=default_ppx_size, ()) =>
+    with_ppx_size(size, st => Lazy.force(tree, st));
 };
 
-let gen_typ_full_sized: int => QCheck.Gen.t(typ) =
-  memo_by_fuel(gen_typ_sized);
-let gen_exp_full_sized: int => QCheck.Gen.t(exp) =
-  memo_by_fuel(gen_exp_sized);
+/* The ppx also derives gen_<t> and arb_<t>, which take their fuel from
+ * QCheck's size and so run out of memory on the first draw. Shadow them so
+ * nothing calls them by accident: use arb_exp_full and arb_typ_full. */
+let gen_typ = ();
+let gen_sumterm = ();
+let gen_sumtype = ();
+let gen_pat = ();
+let gen_exp = ();
+let gen_mod_item = ();
+let gen_sig_item = ();
+let arb_tpat = ();
+let arb_sumterm = ();
+let arb_sumtype = ();
+let arb_pat = ();
+let arb_mod_item = ();
+let arb_sig_item = ();
 
 /**
  * Generates an array of natural numbers of a given size.
@@ -623,6 +659,10 @@ let gen_label: QCheck.Gen.t(string) = gen_ident(~minimal_idents=false);
  *
  * This function is currently used for property tests between MakeTerm and the Menhir parser,
  * so it's not currently set up to generate every possible expression.
+ * It does not generate concave grout (BinHole and friends): ExpToSegment
+ * parenthesizes a MultiHole's operands without regard to the hole's
+ * precedence, so `(if a then b else c) ⧖ d` prints without its parens
+ * and reparses with the hole in the else branch.
  */
 let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
   open QCheck.Gen;
@@ -1022,14 +1062,29 @@ and gen_pat_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(pat) =
       )
     );
 
-/* QCheck shrinks a string byte by byte, so drop the results that split a
-   multi-byte character: the lexer would reject them, not the property. */
+/* Shrinks a string by dropping whole UTF-8 characters, never single bytes. */
 let shrink_utf_8_string: QCheck.Shrink.t(string) =
-  x => QCheck.Shrink.(filter(Stdlib.String.is_valid_utf_8, string, x));
+  s => {
+    let rec chars = i =>
+      if (i >= Stdlib.String.length(s)) {
+        [];
+      } else {
+        let n =
+          Stdlib.Uchar.utf_decode_length(
+            Stdlib.String.get_utf_8_uchar(s, i),
+          );
+        [Stdlib.String.sub(s, i, n), ...chars(i + n)];
+      };
+    QCheck.Iter.map(
+      Stdlib.String.concat(""),
+      QCheck.Shrink.list(chars(0)),
+    );
+  };
 
+/* A generated name is a single character (see gen_ident), so the one shrink
+   worth trying is the plainest valid name. */
 let shrink_non_empty_string: QCheck.Shrink.t(string) =
-  x =>
-    QCheck.Shrink.filter(x => String.length(x) != 0, shrink_utf_8_string, x);
+  x => String.equal(x, "x") ? QCheck.Iter.empty : QCheck.Iter.return("x");
 
 let pat_typ_opt = (p: pat): option(typ) =>
   switch (p) {
@@ -1451,6 +1506,7 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
         | Undefined
         | InvalidExp(_)
         | LivelitName(_)
+        | BinHole(_) /* not generated; see gen_exp_sized */
         | Module(_) => Iter.empty
         }
       )
@@ -1557,6 +1613,7 @@ and shrink_pat: QCheck.Shrink.t(pat) =
         | InvalidPat(_)
         | IndicationPat(_)
         | WildPat
+        | BinHolePat(_) /* not generated; see gen_exp_sized */
         | EmptyHolePat => Iter.empty
         }
       )
@@ -1681,6 +1738,7 @@ and shrink_typ: QCheck.Shrink.t(typ) =
         | IndicationTyp(_)
         | UnknownType(_)
         | InvalidTyp(_)
+        | BinHoleTyp(_) /* not generated; see gen_exp_sized */
         | Sig(_) => Iter.empty
         }
       )
@@ -1698,34 +1756,9 @@ let arb_exp = (~minimal_idents=false, size) =>
     gen_exp_sized(~minimal_idents, size),
   );
 
-/* Each generated term starts with a fresh size budget. */
-let with_ppx_size = (size: int, gen: QCheck.Gen.t('a)): QCheck.Gen.t('a) =>
-  st => {
-    let prev = ppx_size_budget^;
-    ppx_size_budget := size;
-    switch (gen(st)) {
-    | x =>
-      ppx_size_budget := prev;
-      x;
-    | exception e =>
-      ppx_size_budget := prev;
-      raise(e);
-    };
-  };
-
-/* `depth` is fuel, halved at each recursive step, so fuels 4 to 7 give
-   the same terms and 8 adds a level; the generator is built eagerly, so
-   much more fuel runs out of memory. `size` is the most list-like elements
-   the term may have (see gen_ppx_list). */
-let arb_typ_full = (~size=default_ppx_size, depth) =>
-  QCheck.make(
-    ~print=show_typ,
-    ~shrink=shrink_typ,
-    with_ppx_size(size, gen_typ_full_sized(depth)),
-  );
-let arb_exp_full = (~size=default_ppx_size, depth) =>
-  QCheck.make(
-    ~print=show_exp,
-    ~shrink=shrink_exp,
-    with_ppx_size(size, gen_exp_full_sized(depth)),
-  );
+/* Every constructor, to a fixed depth (see full_fuel). `size` is the most
+   list-like elements the term may have (see gen_ppx_list). */
+let arb_typ_full = (~size=?, ()) =>
+  QCheck.make(~print=show_typ, ~shrink=shrink_typ, gen_typ_full(~size?, ()));
+let arb_exp_full = (~size=?, ()) =>
+  QCheck.make(~print=show_exp, ~shrink=shrink_exp, gen_exp_full(~size?, ()));

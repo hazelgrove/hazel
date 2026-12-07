@@ -996,7 +996,7 @@ in 1|},
       QCheck.Test.make(
         ~name="Elaboration does not crash",
         ~count=1000,
-        QCheck_Util.arb_exp_full(5),
+        QCheck_Util.arb_exp_full(),
         exp => {
           /* Only the alias loop (#2570) is let by. */
           let _ = QCheck_Util.skip_alias_loop(() => dhexp_of_uexp(exp));

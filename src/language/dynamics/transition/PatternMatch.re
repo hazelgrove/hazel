@@ -81,7 +81,7 @@ let match_pattern =
   | Var(x) => Matches([(x, d)])
   | Label(name) =>
     let* name' = Unboxing.unbox(Label, d);
-    LabeledTuple.match_labels(name, name') ? Matches([]) : DoesNotMatch;
+    LabeledTuple.equal_label(name, name') ? Matches([]) : DoesNotMatch;
   | TupLabel(_, x) =>
     let* x' = Unboxing.unbox(TupLabel(dp), d);
     recur(x, x');
