@@ -2982,6 +2982,40 @@ let module_tests = [
       |> printer,
     )
   ),
+  /* The #2575 fix covers any `(` split into an identifier in a module or
+     signature body, not only type aliases. */
+  test(
+    ~name="Module: #2575 paren in a let definition",
+    ~acts=mk({|module M = { let x = f¦oo } in 1|}) @ [Insert("(")],
+    ~goal={|module M = { let x = f(¦oo } in 1|},
+  ),
+  test(
+    ~name="Module: #2575 paren in a module definition",
+    ~acts=mk({|module M = { module N = f¦oo } in 1|}) @ [Insert("(")],
+    ~goal={|module M = { module N = f(¦oo } in 1|},
+  ),
+  test(
+    ~name="Module: #2575 wrap a signature alias body in a constructor",
+    ~acts=
+      mk({|module M : { type T = ¦Int } = { type T = Int } in 1|})
+      @ string_to_ltr_actions("+A("),
+    ~goal={|module M : { type T = +A(¦Int } = { type T = Int } in 1|},
+  ),
+  /* A delimiter that expands only in Exp, typed after a module-body type
+     alias, stays a plain token, as it does after an expression-level
+     alias: the Exp fallback applies only at a Mod local sort. */
+  test(
+    ~name="Module: `if` after a module-body type alias",
+    ~acts=
+      mk({|module M = { type T = Int¦ } in 1|})
+      @ string_to_ltr_actions(" if"),
+    ~goal={|module M = { type T = Int ~if¦ } in 1|},
+  ),
+  test(
+    ~name="Module: `if` after an expression-level type alias",
+    ~acts=mk({|type T = Int¦ in 1|}) @ string_to_ltr_actions(" if"),
+    ~goal={|type T = Int ~if¦ in 1|},
+  ),
   /* --- Module Cmd+D selection tests --- */
   test(
     ~name="Module Cmd+D: step 1 value to ModLet",

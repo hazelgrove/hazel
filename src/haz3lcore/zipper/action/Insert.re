@@ -54,16 +54,20 @@ let expansion = (sort: Sort.t, t: Token.t, z: t): (Label.t, Direction.t) => {
    - Semicolon under Mod/Sig is ModSeq/SigSeq, never CellJoin.
    - A delimiter is expanded in the first of local/parent that knows it:
      `let` typed after an ascription (local Typ) is still Exp's let-in.
-   - Mod has no operand forms (bare expressions are module items), so a
-     delimiter unknown there is tried in Exp, mirroring remold_mod.
+   - Mod has no operand forms (bare expressions are module items), so at
+     a Mod local sort a delimiter unknown there is tried in Exp, mirroring
+     remold_mod. Only at a Mod local sort: after a module-body type alias
+     (local Typ), `if` stays a plain token, as it does after an
+     expression-level alias.
    - Anything else (variables, literals, operators) takes the local sort,
      which is what remold will pick anyway. Taking the parent sort instead
      gave interim Any molds inside module bodies, and a `(` split into
      a token against such a neighbor looked up its expansion in Mod,
      i.e. never expanded (#2575).
-   - Exception: outside Mod/Sig, where the local sort has no operand forms
-     by design, a token with no mold at the local sort takes the parent's
-     rather than classifying as Any (`*` typed at a Typ local sort). */
+   - Otherwise, if the token has no mold at the local sort but has one at
+     the parent's, use the parent's (`*` typed at a Typ local sort). Mod
+     and Sig keep the local sort, as they have no operand forms by design;
+     an Any local sort always defers to the parent. */
 let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
   let local_sort = Relatives.sort(~root, z.relatives);
   let parent_sort = Ancestors.sort(root, z.relatives.ancestors);
@@ -78,16 +82,22 @@ let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
     local_sort;
   } else if (expands_in(parent_sort)) {
     parent_sort;
-  } else if ((local_sort == Mod || parent_sort == Mod) && expands_in(Exp)) {
-    Exp;
-  } else if (local_sort == Any) {
-    parent_sort;
-  } else if (local_sort == Mod || local_sort == Sig) {
-    local_sort;
-  } else if (molds_in(local_sort) || !molds_in(parent_sort)) {
-    local_sort;
   } else {
-    parent_sort;
+    switch (local_sort) {
+    | Mod when expands_in(Exp) => Exp
+    | Mod
+    | Sig => local_sort
+    | Any => parent_sort
+    | Exp
+    | Pat
+    | Typ
+    | TPat
+    | Rul
+    | MPat
+    | Drv(_) =>
+      molds_in(local_sort) || !molds_in(parent_sort)
+        ? local_sort : parent_sort
+    };
   };
 };
 
