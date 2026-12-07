@@ -316,7 +316,7 @@ let ^pinball = {
   # refreshed (seconds; the editor reads the shortest period written as a #
   # number where the use's variable is applied). The current game, and #
   # the dataset: every finished game #
-  type Current = (board = String, score = Float, balls = Float, over = Bool, seconds = Float);
+  type Current = (board = String, score = Float, balls = Float, over = Bool, seconds = Float, games = Float);
   type Expansion = Float -> (current = Current, history = [Row]);
 
   let no_keys : Keys = (left = false, right = false, pulling = false, pull = 0., launch = 0.);
@@ -356,6 +356,11 @@ let ^pinball = {
 
   # One frame, at wall-clock time `now` (milliseconds since the epoch): a #
   # game starts at its first frame; one that ends adds its row #
+  # the row a game makes when it ends, or when it is left for a new one (Matthew: "every time I say new game --- I expect #
+  # to see a new row in the history"); a finished one was recorded when it ended #
+  let game_row : (Model, Game) -> Row = fun (m, g) ->
+    (date = m.log.started, board = board(m.board).name, seconds = (m.log.clock -. m.log.started) /. 1000., score = g.score);
+  let count_rows : [Row] -> Float = fun rs -> case rs | [] => 0. | _ :: rest => 1. +. count_rows(rest) end;
   let tick : (Model, Float) -> Model = fun (m, now) ->
     let k = m.keys in
     case m.play
@@ -383,7 +388,9 @@ let ^pinball = {
       with_keys(m, (left = k.left && !is_left(key), right = k.right && !is_right(key),
                     pulling = k.pulling && !is_plunger(key), pull = (if released then 0. else k.pull),
                     launch = (if released then (if k.pull <. 1. then 1. else k.pull) else k.launch)))
-    | NewGame(i) => fresh(i, m.win_h, (clock = m.log.clock, started = m.log.clock, history = m.log.history))
+    | NewGame(i) =>
+      let history = (case m.play | Playing(g) => (if g.over then m.log.history else game_row(m, g) :: m.log.history) | Ready => m.log.history end) in
+      fresh(i, m.win_h, (clock = m.log.clock, started = m.log.clock, history = history))
     | Resize(_, h) => with_win(m, h)
     end);
 
@@ -448,6 +455,25 @@ let ^pinball = {
     (ax + (bx - ax) * k, ay + (by - ay) * k);
   let points : [Float] -> String = fun xs ->
     case xs | x :: y :: rest => num(x) ++ "," ++ num(y) ++ " " ++ points(rest) | _ => "" end;
+  # whether (px, py) is inside an outline given as x and y in turn: a ray to the right crosses its edges an odd number of times #
+  let outline_pairs : [Float] -> [(Float, Float)] = fun xs ->
+    case xs | x :: y :: rest => (x, y) :: outline_pairs(rest) | _ => [] end;
+  let crossings : ([(Float, Float)], (Float, Float), Float, Float) -> Bool = fun (ps, first, px, py) -> use Float in
+    case ps
+    | [] => false
+    | a :: rest =>
+      let (ax, ay) = a in
+      let (bx, by) = (case rest | [] => first | b :: _ => b end) in
+      let above_a = ay > py in
+      let above_b = by > py in
+      let straddles = (if above_a then !above_b else above_b) in
+      let crosses = straddles && px < ax + (py - ay) * (bx - ax) / (by - ay) in
+      let others = crossings(rest, first, px, py) in
+      (if crosses then !others else others)
+    end;
+  let inside_outline : ([Float], Float, Float) -> Bool = fun (xs, px, py) ->
+    let ps = outline_pairs(xs) in
+    case ps | [] => false | first :: _ => crossings(ps, first, px, py) end;
   let portal_at : ([Portal], Float) -> Portal = fun (ps, k) -> use Float in
     case ps | [] => link(0, 0, 0, 0, 0, 0, 0, 0, 0, 40, 0, 0, []) | x :: rest => if k <= 0 then x else portal_at(rest, k - 1) end;
   let draw_links : ([Portal], String) -> [Html.T] = fun (ps, glow) -> use Float in
@@ -472,6 +498,38 @@ let ^pinball = {
       let u = (hold - g.warp) / hold in
       (if p.kind == 0 then (p.x + (p.tx - p.x) * u, p.y + (p.ty - p.y) * u) else along(p.path, u, p.tx, p.ty))
     else (g.x / 1000, g.y / 1000);
+  # on a ramp (a link with a path), lines out to each side of the ball, across its direction of travel, teal, with two fainter #
+  # pairs behind it (Matthew: "collision lines that are colored differently, and go out to each side (perpendicular to the #
+  # direction of travel)") #
+  let rung_side = fun (x, y, nx, ny, a, d) : (Float, Float, Float, Float, Float, Float) -> use Float in
+    Html.node("line", [at("x1", x + d * nx * 15), at("y1", y + d * ny * 15), at("x2", x + d * nx * 30), at("y2", y + d * ny * 30),
+                       Attr.create("stroke", "#7ef9ff"), Attr.create("stroke-width", "3"), Attr.create("stroke-linecap", "round"),
+                       Attr.create("stroke-opacity", string_of_float(a))], []);
+  let rung : (Float, Float, Float, Float, Float) -> [Html.T] = fun (x, y, nx, ny, a) -> use Float in
+    [rung_side(x, y, nx, ny, a, 1), rung_side(x, y, nx, ny, a, 0 - 1)];
+  # the ball's fill, its opacity, its edge and the edge's dashes: on a mezzanine, under one, or elsewhere on the table. Three ways #
+  # (Matthew: "I want the ball to look different under the mez. than when its on the other parts of the lower board") #
+  let ball_look : (Bool, Bool) -> (String, String, String, String) = fun (up, inside) ->
+    if up then ("#ffd166", "1", "#b8860b", "none")
+    else if inside then ("#8a93b8", "0.55", "#e8e8e8", "4 3")
+    else ("#e8e8e8", "1", "#888888", "none");
+  # the pair of lines across the path, some steps behind the ball #
+  let ramp_rung : (Portal, Float, Float) -> [Html.T] = fun (p, left, behind) -> use Float in
+    let hold = (if p.hold > 0 then p.hold else 40) in
+    let u = (hold - left - behind) / hold in
+    let u0 = (if u < 0 then 0 else u) in
+    let u1 = (if u0 + 0.03 > 1 then 1 else u0 + 0.03) in
+    let (x0, y0) = along(p.path, u0, p.tx, p.ty) in
+    let (x1, y1) = along(p.path, u1, p.tx, p.ty) in
+    let dx = x1 - x0 in
+    let dy = y1 - y0 in
+    let len = sqrt(dx * dx + dy * dy) in
+    (if len < 0.001 then [] else rung(x0, y0, 0 - dy / len, dx / len, 0.9 - behind / 8));
+  let ramp_lines : (Board, Game) -> [Html.T] = fun (b, g) -> use Float in
+    if g.warp > 0 && g.gate >= 0 then
+      let p = portal_at(b.portals, g.gate) in
+      (if p.kind == 0 then [] else ramp_rung(p, g.warp, 0) @ ramp_rung(p, g.warp, 3) @ ramp_rung(p, g.warp, 6))
+    else [];
   # a strike drawn: seven thin lines from where the ball met the surface, #
   # fanned into it (from straight in to nearly along it, either way), #
   # moving outward and fading over its 12 steps #
@@ -505,12 +563,18 @@ let ^pinball = {
       [Html.node("rect", [Attr.create("x", "551"), at("y", 968. +. pull *. 0.22), Attr.create("width", "24"), Attr.create("height", "10"),
                           Attr.create("fill", b.ink)], []),
        let (bx, by) = ball_at(b, g) in
-       # the ball: gold on a mezzanine (level 1), light grey on the table below (Matthew: "a different ball color for in mezzanine versus under it") #
-       let up = g.lv >=. 1. in
-       Html.node("circle", [at("cx", bx), at("cy", by), Attr.create("r", "12"), Attr.create("fill", if up then "#ffd166" else "#e8e8e8"),
-                            Attr.create("stroke", if up then "#b8860b" else "#888888"), Attr.create("stroke-width", "2")], [])] @
-      draw_strikes(strikes, g.t));
+       let look = ball_look(g.lv >=. 1., inside_outline(b.glass, bx, by)) in
+       let (fill, opacity, edge, dash) = look in
+       Html.node("circle", [at("cx", bx), at("cy", by), Attr.create("r", "12"), Attr.create("fill", fill),
+                            Attr.create("fill-opacity", opacity), Attr.create("stroke", edge),
+                            Attr.create("stroke-dasharray", dash), Attr.create("stroke-width", "2")], [])] @
+      ramp_lines(b, g) @ draw_strikes(strikes, g.t));
 
+  # "new game", emphasized when the game is over (Matthew: "let's have the new game button show up emphasized somehow") #
+  let new_game_style : Bool -> [(String, String)] = fun over ->
+    if over then [("background", "#ffd166"), ("color", "#3b2a00"), ("font-weight", "700"), ("border", "2px solid #b8860b"),
+                  ("box-shadow", "0 0 0 3px rgba(255, 209, 102, 0.45)"), ("padding", "0.3em 0.8em")]
+    else [];
   let view = fun m : Model -> Pure(
     let b = board(m.board) in
     let g = (case m.play | Ready => start(m.board) | Playing(g) => g end) in
@@ -528,7 +592,8 @@ let ^pinball = {
         Html.div([Attr.style([("font-weight", "600")])], [Html.text(b.name)]),
         Html.div([], [Html.text("score " ++ num(g.score))]),
         Html.div([], [Html.text("balls " ++ num(g.balls) ++ (if g.over then ", game over" else ""))]),
-        Html.button([Attr.on_click(NewGame(m.board))], [Html.text("new game")]),
+        Html.div([], [Html.text("games played " ++ num(count_rows(m.log.history)))]),
+        Html.button([Attr.on_click(NewGame(m.board)), Attr.style(new_game_style(g.over))], [Html.text("new game")]),
         Html.button([Attr.on_click(NewGame(if m.board >=. 9. then 0. else m.board +. 1.))], [Html.text("next board")])
       ])
     ]));
@@ -536,7 +601,7 @@ let ^pinball = {
   let expand = Functional(fun m : Model -> fun (every : Float) ->
     let g = (case m.play | Ready => start(m.board) | Playing(g) => g end) in
     (current = (board = board(m.board).name, score = g.score, balls = g.balls, over = g.over,
-                seconds = (m.log.clock -. m.log.started) /. 1000.),
+                seconds = (m.log.clock -. m.log.started) /. 1000., games = count_rows(m.log.history)),
      history = m.log.history));
   # The table is as tall as the window allows, up to 1,000 pixels (CSS, #
   # below); the block the editor sets aside is a literal, so the editor #
