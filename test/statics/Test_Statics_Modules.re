@@ -633,6 +633,29 @@ let test_module_sum_redefined_qualified_agrees =
     Some(int()),
   );
 
+/* A nested module's name is not opened: it would shadow an outer module of
+   the same name in qualified types */
+let test_nested_module_name_does_not_shadow =
+  fully_consistent_typecheck(
+    "A nested module's name does not shadow an outer module",
+    {|module Inner = { type T = + Z } in module Outer = { module Inner = { type T = + A } } in let x : Inner.T = Z in 1|},
+    Some(int()),
+  );
+
+let test_error_nested_module_name_not_opened =
+  inconsistent_typecheck(
+    "A nested module's name is not in scope after the outer module",
+    {|module Outer = { module Inner = { type T = + A } } in let x : Inner.T = A in x|}
+    |> parse_exp,
+  );
+
+let test_nested_module_qualified_after_outer =
+  fully_consistent_typecheck(
+    "A nested module's types, qualified, after the outer module",
+    {|module Outer = { module Inner = { type T = + A } } in let x : Outer.Inner.T = A in 1|},
+    Some(int()),
+  );
+
 /* ===== QUALIFIED TYPE ACCESS: ALIASING TESTS (Phase 1b) ===== */
 
 /* Variable aliasing */
@@ -849,6 +872,9 @@ let tests = (
     test_module_sum_redefined_later_wins,
     test_error_module_sum_redefined_not_exhaustive,
     test_module_sum_redefined_qualified_agrees,
+    test_nested_module_name_does_not_shadow,
+    test_error_nested_module_name_not_opened,
+    test_nested_module_qualified_after_outer,
     /* Qualified type access aliasing tests (Phase 1b) */
     test_qualified_type_var_alias,
     test_qualified_type_module_alias,
