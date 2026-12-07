@@ -1649,8 +1649,11 @@ let rec diff =
   };
 };
 
-/* Replaces rec types with a variable with the same name as
- * their rec parameter. Intended mostly for printing */
+/* Replaces each `rec X -> ...` with its binder `X`, so the cursor inspector
+ * prints a recursive alias by name (`(Int, List) -> List`) rather than
+ * unrolled. For printing only: it loses information, and does not check
+ * scope or shadowing, so two different anonymous `rec t -> ...` types both
+ * print as `t`. */
 let abstract_rec_types =
   map_term(
     ~f_typ=
@@ -1660,7 +1663,27 @@ let abstract_rec_types =
             ...t,
             term: Var(name),
           }
+        /* A rec whose binder is a hole or invalid has no name to print */
+        | Rec(_, _) => continue(t)
+        /* Every other form: recurse into its children */
         | _ => continue(t)
         },
     _,
   );
+
+/* abstract_rec_types, except that an outermost rec is kept (with the recs in
+ * its body abstracted). For a type shown as a definition: the inspector's
+ * `List is equal to rec List -> (+ Nil + Cons(Int, List))`, which
+ * abstract_rec_types would collapse to `List is equal to List`. */
+let rec abstract_inner_rec_types = (t: t): t =>
+  switch (t.term) {
+  | Rec(tp, body) => {
+      ...t,
+      term: Rec(tp, abstract_rec_types(body)),
+    }
+  | Parens(inner) => {
+      ...t,
+      term: Parens(abstract_inner_rec_types(inner)),
+    }
+  | _ => abstract_rec_types(t)
+  };

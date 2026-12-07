@@ -121,9 +121,13 @@ let view_any = (~globals, any: Any.t) =>
   |> CodeViewable.view_any(~globals, ~settings=code_view_settings)
   |> code_box_container;
 
-let view_type = (~globals, typ: Typ.t) =>
+/* Recursive types print by their binder (Typ.abstract_rec_types).
+   ~definition keeps an outermost rec, for a type shown as what a type is or
+   is equal to, which would otherwise read as itself (`List is equal to
+   List`). */
+let view_type = (~globals, ~definition=false, typ: Typ.t) =>
   typ
-  |> Typ.abstract_rec_types
+  |> (definition ? Typ.abstract_inner_rec_types : Typ.abstract_rec_types)
   |> CodeViewable.view_typ(~globals, ~settings=code_view_settings)
   |> code_box_container;
 
@@ -501,7 +505,7 @@ let underdetermined_typ_view =
 };
 
 let typ_ok_view = (~globals, cls: Cls.t, ok: Message.ok_typ) => {
-  let view_type = view_type(~globals);
+  let view_type = view_type(~globals, ~definition=true);
   switch (ok) {
   | EmptyLabel => []
   | Type(_) when cls == Typ(EmptyHole) => [text("Fillable by any type")]

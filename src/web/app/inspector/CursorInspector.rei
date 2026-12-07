@@ -46,6 +46,9 @@ let view:
   (~globals: Globals.t, Cursor.cursor(Editors.Update.t)) =>
   Virtual_dom.Vdom.Node.t;
 
+/** The settings the bar prints code and types with. Exported for Test_Typ. */
+let code_view_settings: Haz3lcore.ExpToSegment.Settings.t;
+
 /** The info the bar describes: the implied hole's when quiver is on, else
     the cursor's. Exported for Test_ImpliedHole. */
 let info_for_view:
