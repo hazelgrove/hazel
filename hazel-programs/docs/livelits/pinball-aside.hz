@@ -405,9 +405,9 @@ let ^pinball = {
         ])
       ]),
       Html.div([Attr.style([("display", "flex"), ("flex-direction", "column"), ("gap", "0.4em")])], [
-        Html.text(b.name),
-        Html.text("score " ++ num(g.score)),
-        Html.text("balls " ++ num(g.balls) ++ (if g.over then ", game over" else "")),
+        Html.div([Attr.style([("font-weight", "600")])], [Html.text(b.name)]),
+        Html.div([], [Html.text("score " ++ num(g.score))]),
+        Html.div([], [Html.text("balls " ++ num(g.balls) ++ (if g.over then ", game over" else ""))]),
         Html.button([Attr.on_click(NewGame(m.board))], [Html.text("new game")]),
         Html.button([Attr.on_click(NewGame(if m.board >=. 9. then 0. else m.board +. 1.))], [Html.text("next board")])
       ])
@@ -420,6 +420,7 @@ let ^pinball = {
 # The placeholder: what the program sees, a fresh model, whatever the key #
 let aside = fun (key : String) -> (board = 0., play = Ready, left = false, right = false, pulling = false, pull = 0., launch = 0.) in
 
-# A table, its state aside, under this key: #
+# A table, its state aside, under this key. The score below stays 0: #
+# the program sees the placeholder, a fresh model, never the game #
 let score = ^^livelit(^pinball(aside("5f0c2a9e-6b1d-4c37-9a8e-2d41b7c3e994"))) in
 score

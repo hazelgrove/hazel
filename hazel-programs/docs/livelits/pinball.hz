@@ -398,9 +398,9 @@ let ^pinball = {
         ])
       ]),
       Html.div([Attr.style([("display", "flex"), ("flex-direction", "column"), ("gap", "0.4em")])], [
-        Html.text(b.name),
-        Html.text("score " ++ num(g.score)),
-        Html.text("balls " ++ num(g.balls) ++ (if g.over then ", game over" else "")),
+        Html.div([Attr.style([("font-weight", "600")])], [Html.text(b.name)]),
+        Html.div([], [Html.text("score " ++ num(g.score))]),
+        Html.div([], [Html.text("balls " ++ num(g.balls) ++ (if g.over then ", game over" else ""))]),
         Html.button([Attr.on_click(NewGame(m.board))], [Html.text("new game")]),
         Html.button([Attr.on_click(NewGame(if m.board >=. 9. then 0. else m.board +. 1.))], [Html.text("next board")])
       ])
