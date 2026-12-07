@@ -116,6 +116,16 @@ let sanitize_filename = (s: string): string => {
   replace(regexp("[^a-zA-Z0-9_-]"), s, "");
 };
 
+/* Trailing whitespace per line, which String.rstrip alone does not do
+   (it would only strip the end of the whole string). */
+let trim_trailing_whitespace = (str: string): string => {
+  let is_trailing_ws = (c: char): bool =>
+    Char.equal(c, ' ') || Char.equal(c, '\t') || Char.equal(c, '\r');
+  String.split(str, ~on='\n')
+  |> List.map(~f=String.rstrip(~drop=is_trailing_ws))
+  |> String.concat(~sep="\n");
+};
+
 /* Every non-empty prefix, cut on grapheme boundaries. */
 let prefixes = (s: string): list(string) => {
   let len = Unicode.length(s);

@@ -35,6 +35,7 @@ let compress: string => string;
 let decompress: string => string;
 /** Drops everything but ASCII letters, digits, `_` and `-`. */
 let sanitize_filename: string => string;
+let trim_trailing_whitespace: string => string;
 /** Every non-empty prefix, shortest first, cut on grapheme boundaries;
     `[""]` for the empty string. */
 let prefixes: string => list(string);

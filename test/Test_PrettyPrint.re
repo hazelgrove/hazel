@@ -29,7 +29,7 @@ let format =
     let pretty = PrettySegment.prettify(~width, ~settings, segment);
     /* No ~indent: PrettySegment now emits real whitespace for indent. */
     Printer.of_segment(~holes="?", pretty)
-    |> EditingPrelude.trim_trailing_whitespace;
+    |> Util.StringUtil.trim_trailing_whitespace;
   | None => failwith("Failed to parse: " ++ input)
   };
 };
@@ -56,7 +56,7 @@ let format_seg =
       Printer.of_segment(~holes="?", refixed),
     );
     Printer.of_segment(~holes="?", pretty)
-    |> EditingPrelude.trim_trailing_whitespace;
+    |> Util.StringUtil.trim_trailing_whitespace;
   | None => failwith("Failed to parse: " ++ input)
   };
 };
