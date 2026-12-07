@@ -722,9 +722,12 @@ let show_vars_in =
     | (None, _) => Option.is_some(TyVar.as_written(x))
     };
   /* Shows the type variables of one type, [minted] holding the ids it
-     was given in place of the temporary one. A binder's id is a site only
-     if the program holds it: not the temporary id, nor a builtin's. */
-  let show_type = (minted: Id.Set.t, ty: t): list((Id.t, shown_var)) => {
+     was given in place of the temporary one, and [site_tag] giving what a
+     tag shows of its site's id. A binder's id is a site only if the
+     program holds it: not the temporary id, nor a builtin's. */
+  let show_type =
+      (~site_tag: Id.t => string, minted: Id.Set.t, ty: t)
+      : list((Id.t, shown_var)) => {
     let in_program = id =>
       !Id.equal(id, Id.invalid) && !Id.Set.mem(id, minted);
     /* Siteless binders of each written name tagged so far, and the tag of
@@ -770,7 +773,7 @@ let show_vars_in =
             ? None
             : Some(
                 switch (site) {
-                | Some(id) => "~" ++ Id.str3(id)
+                | Some(id) => "~" ++ site_tag(id)
                 | None => siteless_tag()
                 },
               ),
@@ -845,6 +848,36 @@ let show_vars_in =
       };
     go([], ty);
   };
+  /* A tag shows the start of its site's id: three characters, or as many
+     more as tell apart the sites tagged under one written name. */
+  let site_tag = {
+    let tagged =
+      List.concat_map(
+        tys,
+        ~f=show_type(~site_tag=id => Id.to_string(id), Id.Set.empty),
+      )
+      |> List.filter_map(~f=((_, {written, tag, site})) =>
+           switch (tag, site) {
+           | (Some(_), Some(site)) => Some((written, site))
+           | (None, Some(_) | None)
+           | (Some(_), None) => None
+           }
+         )
+      |> List.dedup_and_sort(~compare=((_, id), (_, id')) =>
+           Id.compare(id, id')
+         );
+    let start = (len, id) => String.prefix(Id.to_string(id), len);
+    let tells_apart = len =>
+      !
+        List.contains_dup(
+          List.map(tagged, ~f=((written, id)) =>
+            written ++ "~" ++ start(len, id)
+          ),
+          ~compare=String.compare,
+        );
+    let rec from = len => tells_apart(len) ? len : from(len + 1);
+    start(from(3));
+  };
   ty => {
     let minted = ref(Id.Set.empty);
     let f:
@@ -862,7 +895,9 @@ let show_vars_in =
     (
       ty,
       List.fold(
-        show_type(minted^, ty), ~init=Id.Map.empty, ~f=(map, (id, shown)) =>
+        show_type(~site_tag, minted^, ty),
+        ~init=Id.Map.empty,
+        ~f=(map, (id, shown)) =>
         Id.Map.add(id, shown, map)
       ),
     );

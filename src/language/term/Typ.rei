@@ -147,8 +147,10 @@ type shown_var = {
   written: string,
   /* Set when [written], where the type is shown, would read as another
      binding: text to show after it, telling the two apart. For a variable
-     with a site, `~` and a short form of the site's id; otherwise primes,
-     one more for each such binding of the name in the type. */
+     with a site, `~` and the start of the site's id, as much of it as
+     tells apart the sites of that name in the types shown together;
+     otherwise primes, one more for each such binding of the name in the
+     type. */
   tag: option(string),
   /* Where it is bound in the program: by a binder in the type, whose id is
      that of the `typfun`, alias or annotation it came from, or in the

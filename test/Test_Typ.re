@@ -408,6 +408,14 @@ let unshadow_tests = {
   let var_at = (id, x) => IdTagged.mk_internal([id], Var(x): Typ.term);
   let poly_at = (id, x, body) =>
     Poly(IdTagged.mk_internal([id], Var(x): TPat.term), body) |> Typ.temp;
+  /* A binder at [binder] renamed apart from `T`, used at [use] beside `T`:
+     two of them in one type are sibling binders of one written name. */
+  let sibling = (binder, use) =>
+    poly_at(
+      binder,
+      renamed("T", 1),
+      arrow(var_at(use, renamed("T", 1)), var(t)),
+    );
   /* How [ty], shown alone, shows the type variables at [ids]: the name,
      then its tag. */
   let shown_at = (~ctx=?, ids, ty) => {
@@ -640,12 +648,6 @@ let unshadow_tests = {
           let outer = Id.mk();
           let ctx = Ctx.extend_tvar(Ctx.empty, abstract(~id=outer, t));
           /* Each binder's scope also holds the outer T, so each is tagged */
-          let sibling = (binder, use) =>
-            poly_at(
-              binder,
-              renamed("T", 1),
-              arrow(var_at(use, renamed("T", 1)), var(t)),
-            );
           let (first, second) = (Id.mk(), Id.mk());
           let (use_first, use_second) = (Id.mk(), Id.mk());
           let ty =
@@ -662,6 +664,55 @@ let unshadow_tests = {
             "each use, its own binder's tag",
             [Some("T~" ++ Id.str3(first)), Some("T~" ++ Id.str3(second))],
             shown_at(~ctx, [use_first, use_second], ty),
+          );
+        },
+      ),
+      test_case(
+        "tags of one name show as much of their sites' ids as tells them apart",
+        `Quick,
+        () => {
+          let ctx = Ctx.extend_tvar(Ctx.empty, abstract(t));
+          let (first, second) = (
+            Id.v("5b7a0000-0000-4000-8000-000000000000"),
+            Id.v("5b7c0000-0000-4000-8000-000000000000"),
+          );
+          let (use_first, use_second) = (Id.mk(), Id.mk());
+          let ty =
+            Prod([sibling(first, use_first), sibling(second, use_second)])
+            |> Typ.temp;
+          check(
+            list(option(string)),
+            "each use, a tag of its own",
+            [Some("T~5b7a"), Some("T~5b7c")],
+            shown_at(~ctx, [use_first, use_second], ty),
+          );
+        },
+      ),
+      test_case(
+        "types shown together tag their sites apart from each other's",
+        `Quick,
+        () => {
+          let ctx = Ctx.extend_tvar(Ctx.empty, abstract(t));
+          let (first, second) = (
+            Id.v("5b7a0000-0000-4000-8000-000000000000"),
+            Id.v("5b7c0000-0000-4000-8000-000000000000"),
+          );
+          let (use_first, use_second) = (Id.mk(), Id.mk());
+          let (ty1, ty2) = (
+            sibling(first, use_first),
+            sibling(second, use_second),
+          );
+          let shown = (ty, use) => {
+            let (_, shown) = Typ.show_vars_in(~ctx, [ty1, ty2], ty);
+            Option.bind(Id.Map.find_opt(use, shown), ~f=(var: Typ.shown_var) =>
+              var.tag
+            );
+          };
+          check(
+            list(option(string)),
+            "each type's use, a tag of its own",
+            [Some("~5b7a"), Some("~5b7c")],
+            [shown(ty1, use_first), shown(ty2, use_second)],
           );
         },
       ),
