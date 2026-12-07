@@ -634,7 +634,7 @@ let on_retire: ref(unit => unit) = ref(() => ());
 
 /* The page draws livelits from this program now. Compared or compiled soon after, off this frame, after the paint
    (run 42651798712: compared in the view, its 29 to 47 ms came before the paint) */
-let note_program = (~has_errors=Lazy.from_val(false), e: Exp.t): unit =>
+let note_program_compiled = (~has_errors, e: Exp.t): unit =>
   if (HazelJitValue.enabled^) {
     switch (program^) {
     | Some(p) when p === e => ()
@@ -664,6 +664,15 @@ let note_program = (~has_errors=Lazy.from_val(false), e: Exp.t): unit =>
       );
     };
   };
+
+/* (^ticket(994)) the page's program, noted whether or not compiled views are on: a livelit whose state is kept aside
+   reads its queries' periods from it (LivelitProj.requested_period), and with compiled views off it was never noted, so no
+   checkpoint came and the history table stayed empty in Matthew's Firefox (2026-12-07) */
+let page_program: ref(option(Exp.t)) = ref(None);
+let note_program = (~has_errors=Lazy.from_val(false), e: Exp.t): unit => {
+  page_program := Some(e);
+  note_program_compiled(~has_errors, e);
+};
 
 /* (^report(50)'s next step 2) the livelit whose event the compiled run answered last, by projector id: cleared as an
    event begins (LivelitProj), so the event's commit knows the page can draw it before the edit */

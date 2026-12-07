@@ -2067,7 +2067,7 @@ module M: Projector = {
     | _ => e
     };
   let requested_period = (key: string): option(float) =>
-    switch (HazelJitRun.program^) {
+    switch (HazelJitRun.page_program^) {
     | None => None
     | Some(prog) =>
       let (seen, table) = periods^;
@@ -2354,10 +2354,16 @@ module M: Projector = {
                 switch (st') {
                 | AsHazel(_) => false
                 | AsJs(_) =>
-                  switch (aside_compiled(def_elab, true)) {
-                  | Some(v) => model_type(v) == None
-                  | None => true
-                  }
+                  /* untyped only when neither statics (the livelit's entry,
+                     note_aside_model_t) nor the compiled definition names
+                     the Model type */
+                  !Hashtbl.mem(aside_model_ts, key)
+                  && (
+                    switch (aside_compiled(def_elab, true)) {
+                    | Some(v) => model_type(v) == None
+                    | None => true
+                    }
+                  )
                 } =>
             incr(aside_untyped);
             publish_aside();
