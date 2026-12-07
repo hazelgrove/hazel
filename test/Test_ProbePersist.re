@@ -170,6 +170,33 @@ let one_transaction = () => {
   check(int, "a rename", 1, Web.HazelDB.write_transactions^ - before);
 };
 
+/* a batch whose body raises writes nothing, and its cache writes are
+   undone */
+let failed_batch_writes_nothing = () => {
+  let key = "batchtest:k";
+  Web.HazelDB.kv_save(key, "before");
+  let before = Web.HazelDB.write_transactions^;
+  switch (
+    Web.HazelDB.kv_batch(() => {
+      Web.HazelDB.kv_save(key, "after");
+      Web.HazelDB.kv_save(key ++ "2", "new");
+      failwith("interrupted");
+    })
+  ) {
+  | () => fail("the batch's body raised")
+  | exception (Failure(_)) => ()
+  };
+  check(int, "no transaction", 0, Web.HazelDB.write_transactions^ - before);
+  check(
+    option(string),
+    "the old value",
+    Some("before"),
+    Web.HazelDB.kv_get(key),
+  );
+  check(option(string), "no new key", None, Web.HazelDB.kv_get(key ++ "2"));
+  Web.HazelDB.kv_remove(key);
+};
+
 let tests = (
   "ProbePersist",
   [
@@ -186,5 +213,10 @@ let tests = (
       idle_save_writes_nothing,
     ),
     test_case("a save is one transaction", `Quick, one_transaction),
+    test_case(
+      "a failed batch writes nothing",
+      `Quick,
+      failed_batch_writes_nothing,
+    ),
   ],
 );
