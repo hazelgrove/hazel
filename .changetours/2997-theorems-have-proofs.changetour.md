@@ -3,8 +3,8 @@ schemaVersion: 1
 prNumber: 2997
 prOwner: hazelgrove
 prRepo: hazel
-baseSha: 624d618093a1c21971a0f3a2ae84d324db4f3d51
-headSha: df922f13dbb77a177ac9b0ca1293393a5c9b2b2d
+baseSha: 45f9c28e5875b3c0197309d43764ebcc8096c061
+headSha: e9a71771878c5f4c39d698464f13028206101f0c
 ---
 
 # Theorems have proofs
@@ -1579,7 +1579,7 @@ In the editor, a theorem's mold gains a `Proof` child after `proof`, and `;`, `?
 <!-- changetour:hunk file="src/haz3lcore/lang/MakeTerm.re" baseBlob="8f709a913bd245871485ca1ffc381857f70c48ca" -->
 
 ```diff
-@@ -1984,12 +2015,13 @@ let for_projection =
+@@ -1977,12 +2015,13 @@ let for_projection =
            switch (tpat(unsorted)) {
            | _ => Some(TPat(tpat(unsorted)))
            }
@@ -17877,6 +17877,36 @@ Switch arms dropped for `ProofObject` and `ProofOf`, and arms added for `InfoPro
      | (FreeConstructor(c1), FreeConstructor(c2)) => Constructor.equal(c1, c2)
      | (ExplicitNonlabel, ExplicitNonlabel) => true
      | (
+```
+
+</details>
+
+## Malformed proof text makes a hole
+
+A rule tile left at sort Any by malformed proof text (a `have` with two `proof` clauses inside an `induction` case, then another `induction`) gets the Any-fallback mold, which lists no child sorts though the tile has two shards. MakeTerm read the child sort with `List.nth_exn` and raised. It now reads a missing sort as Any, so the text makes a hole term. The regression test is in Test_MakeTerm.
+
+<details open>
+<summary><code>src/haz3lcore/lang/MakeTerm.re</code> · A missing child sort reads as Any.</summary>
+
+<!-- changetour:hunk file="src/haz3lcore/lang/MakeTerm.re" summary="A missing child sort reads as Any." baseBlob="8f709a913bd245871485ca1ffc381857f70c48ca" -->
+
+```diff
+@@ -1820,7 +1851,14 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
+     | Tile({shards, children, _} as t) =>
+       Aba.aba_triples(Aba.mk(shards, children))
+       |> List.map(~f=((l, kid, r)) => {
+-           let s = l + 1 == r ? List.nth_exn(Tile.mold(t).in_, l) : Sort.Any;
++           /* A tile stranded at a sort where its form has no row keeps
++              its shards but gets the Any-fallback mold, with no child
++              sorts, so a missing child sort is Any too. */
++           let s =
++             l + 1 == r
++               ? List.nth(Tile.mold(t).in_, l)
++                 |> Option.value(~default=Sort.Any)
++               : Sort.Any;
+            go_s(s, Segment.skel(~sort=s, kid), kid);
+          })
+     };
 ```
 
 </details>

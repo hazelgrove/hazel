@@ -3,8 +3,8 @@ schemaVersion: 1
 prNumber: 2999
 prOwner: hazelgrove
 prRepo: hazel
-baseSha: 20f7eea04083228f12c334833f6a6b0fcfcd8c3d
-headSha: cf873e45d9159445f72e0864689b6b15a22a8216
+baseSha: 6d7ab68ec360ed7dab84294ce7a43d50a7b550cf
+headSha: 7abc6c0dec81a3bd7d1a8dfab840d868d5fda1e1
 ---
 
 # The stepper is a view of the proof, with a write box
@@ -14024,6 +14024,161 @@ Toggling a cell's stepper builds a hidden editor holding `theorem cell = ? proof
      @ [Test_DefinitionNames.tests]
      @ [Test_ProverKnownBugs.tests]
      @ [Test_TheoremNamespace.tests],
+```
+
+</details>
+
+## Lookups that don't raise
+
+The stepper's decorations ask for the extent of many terms on every render, some of which aren't laid out. `Measured.find_p` raises for those, and raising and catching is slow in the browser, so `find_p_opt` returns an option and `TermData` uses it.
+
+<details open>
+<summary><code>src/haz3lcore/derived/Measured.re</code> · `find_p_opt`: `find_p` without the exception.</summary>
+
+<!-- changetour:hunk file="src/haz3lcore/derived/Measured.re" summary="`find_p_opt`: `find_p` without the exception." baseBlob="cd167c327b4fdfb0641f004016b5af3ea355b179" -->
+
+```diff
+@@ -180,6 +180,32 @@ let find_p = (~msg="", p: Piece.t, map): measurement =>
+   | _ => failwith("find_p: " ++ msg ++ "id: " ++ Id.to_string(p |> Piece.id))
+   };
+ 
++/* find_p, for a piece that may not be laid out in `map`. Raising and
++ * catching is slow in the browser, and callers like the stepper's
++ * decorations ask for many such pieces on every render. */
++let find_p_opt = (p: Piece.t, map): option(measurement) =>
++  switch (p) {
++  | Secondary(w) => Id.Map.find_opt(w.id, map.secondary)
++  | Grout(g) => Id.Map.find_opt(g.id, map.grout)
++  | Projector(p) => Id.Map.find_opt(p.id, map.projectors)
++  | Tile(t) =>
++    switch (Id.Map.find_opt(t.id, map.tiles)) {
++    | Some(shards) =>
++      switch (
++        List.Assoc.find(shards, Tile.l_shard(t), ~equal=Int.equal),
++        List.Assoc.find(shards, Tile.r_shard(t), ~equal=Int.equal),
++      ) {
++      | (Some(first), Some(last)) =>
++        Some({
++          origin: first.origin,
++          last: last.last,
++        })
++      | _ => None
++      }
++    | None => None
++    }
++  };
++
+ let find_by_id = (id: Id.t, map: t): option(measurement) => {
+   switch (Id.Map.find_opt(id, map.secondary)) {
+   | Some(m) => Some(m)
+```
+
+</details>
+
+<details open>
+<summary><code>src/haz3lcore/derived/TermData.re</code> · `extremes_opt` with `List.nth` instead of a caught `nth_exn`.</summary>
+
+<!-- changetour:hunk file="src/haz3lcore/derived/TermData.re" summary="`extremes_opt` with `List.nth` instead of a caught `nth_exn`." baseBlob="324ca3636b46903cbd0d80d563ceffe1ce8ac382" -->
+
+```diff
+@@ -46,9 +46,9 @@ let extremes_opt = (id: Id.t, data: t) =>
+   switch (Id.Map.find_opt(id, data)) {
+   | Some({skel, base_seg, _}) =>
+     let (l, r) = Skel.range(skel);
+-    switch (List.nth_exn(base_seg, l), List.nth_exn(base_seg, r)) {
+-    | exception _ => None
+-    | (l, r) => Some((l, r))
++    switch (List.nth(base_seg, l), List.nth(base_seg, r)) {
++    | (Some(l), Some(r)) => Some((l, r))
++    | _ => None
+     };
+   | None => None
+   };
+```
+
+</details>
+
+<details open>
+<summary><code>src/haz3lcore/derived/TermData.re</code> · The term's range from `find_p_opt`.</summary>
+
+<!-- changetour:hunk file="src/haz3lcore/derived/TermData.re" summary="The term's range from `find_p_opt`." baseBlob="324ca3636b46903cbd0d80d563ceffe1ce8ac382" -->
+
+```diff
+@@ -69,11 +69,11 @@ let extreme_measures = (id: Id.t, data: t, measured: Measured.t) =>
+   switch (extremes_opt(id, data)) {
+   | Some((l, r)) =>
+     switch (
+-      Measured.find_p(l, measured).origin,
+-      Measured.find_p(r, measured).last,
++      Measured.find_p_opt(l, measured),
++      Measured.find_p_opt(r, measured),
+     ) {
+-    | exception _ => None
+-    | (l, r) => Some((l, r))
++    | (Some(l), Some(r)) => Some((l.origin, r.last))
++    | _ => None
+     }
+   | None => None
+   };
+```
+
+</details>
+
+In CanonicalCompletion's `derive_insertions`, three `Hashtbl` calls are spelled `Stdlib.Hashtbl`, matching the `Stdlib.Hashtbl.create` that already starts the function. No change in behaviour.
+
+<details open>
+<summary><code>src/haz3lcore/derived/CanonicalCompletion.re</code></summary>
+
+<!-- changetour:hunk file="src/haz3lcore/derived/CanonicalCompletion.re" baseBlob="50abf78d27a8f7da7bfd824f57bbd8971edd585b" -->
+
+```diff
+@@ -2479,7 +2479,7 @@ let derive_insertions =
+     List.iter(
+       ~f=
+         (p: Piece.t) => {
+-          Hashtbl.replace(orig_ids, Piece.id(p), ());
++          Stdlib.Hashtbl.replace(orig_ids, Piece.id(p), ());
+           switch (p) {
+           | Tile(t) => List.iter(~f=collect, t.children)
+           | _ => ()
+```
+
+</details>
+
+<details open>
+<summary><code>src/haz3lcore/derived/CanonicalCompletion.re</code></summary>
+
+<!-- changetour:hunk file="src/haz3lcore/derived/CanonicalCompletion.re" baseBlob="50abf78d27a8f7da7bfd824f57bbd8971edd585b" -->
+
+```diff
+@@ -2491,7 +2491,7 @@ let derive_insertions =
+   let rec_of = (tid: Id.t) =>
+     List.find(~f=(r: shard_record) => Id.equal(r.tile_id, tid), records);
+   let originals_of = (t: Tile.t): list(int) =>
+-    Hashtbl.mem(orig_ids, t.id)
++    Stdlib.Hashtbl.mem(orig_ids, t.id)
+       ? switch (rec_of(t.id)) {
+         | Some(r) => r.original_shards
+         | None => t.shards
+```
+
+</details>
+
+<details open>
+<summary><code>src/haz3lcore/derived/CanonicalCompletion.re</code></summary>
+
+<!-- changetour:hunk file="src/haz3lcore/derived/CanonicalCompletion.re" baseBlob="50abf78d27a8f7da7bfd824f57bbd8971edd585b" -->
+
+```diff
+@@ -2528,7 +2528,7 @@ let derive_insertions =
+                 @ weave(rest, chrest);
+               };
+             weave(t.shards, t.children);
+-          | p => [(LPiece(p), Hashtbl.mem(orig_ids, Piece.id(p)))]
++          | p => [(LPiece(p), Stdlib.Hashtbl.mem(orig_ids, Piece.id(p)))]
+           },
+       sg,
+     );
 ```
 
 </details>
