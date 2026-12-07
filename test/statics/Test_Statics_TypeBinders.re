@@ -8,10 +8,15 @@ open Test_Statics_Prelude;
 /* The (rec binder, alias binder) id pairs the alias [name] has in the
    contexts statics recorded for [code]. */
 let rec_binder_ids = (name: string, code: string): list((Id.t, Id.t)) => {
-  let x = TyVar.of_written(name);
   Id.Map.fold(
     (_, info: Info.t, pairs) => {
       let ctx = Info.ctx_of(info);
+      /* the binding the written name means in ctx */
+      let x =
+        Typ.var_of(
+          Typ.resolve_vars(ctx, Var(TyVar.of_written(name)) |> Typ.temp),
+        )
+        |> Option.value(~default=TyVar.of_written(name));
       switch (Ctx.lookup_alias(ctx, x), Ctx.lookup_tvar_id(ctx, x)) {
       | (Some({term: Rec(tp, _), _}), Some(id)) => [
           (TPat.rep_id(tp), id),

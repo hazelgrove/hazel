@@ -2034,14 +2034,13 @@ let renamed_binder_tests = (
     ),
     /* A binder written where its name was free can end up, by substitution,
        around a renaming of that name. Its whole scope is in the term, so
-       it is the one printed apart; the renaming keeps `T1` for where it
-       prints apart itself. */
+       it is the one printed apart, with the lowest number free. */
     test_case(
       "a written binder under a renaming of its name that its scope uses prints apart",
       `Quick,
       () =>
       prints_as(
-        "typfun T -> typfun T2 -> (? : T)",
+        "typfun T -> typfun T1 -> (? : T)",
         parse_renaming(
           [("Ta", TyVar_Util.renamed("T", 1))],
           "typfun Ta -> typfun T -> (? : Ta)",
@@ -2053,7 +2052,7 @@ let renamed_binder_tests = (
       `Quick,
       () =>
       prints_as(
-        "typfun T2 -> (? : T)",
+        "typfun T1 -> (? : T)",
         parse_renaming(
           [("Ta", TyVar_Util.renamed("T", 1))],
           "typfun T -> (? : Ta)",
@@ -2079,7 +2078,7 @@ let renamed_binder_tests = (
       `Quick,
       () =>
       prints_as(
-        "typfun T2 -> fun (x : T -> (T(Int) + C(T2))) -> x",
+        "typfun T1 -> fun (x : T -> (T(Int) + C(T1))) -> x",
         parse_renaming(
           [("Ta", TyVar_Util.renamed("T", 1))],
           "typfun T -> fun (x : Ta -> (T(Int) + C(T))) -> x",

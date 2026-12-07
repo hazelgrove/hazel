@@ -3,10 +3,9 @@ open Language;
 
 /*Create a testable type for dhexp which requires
   an equal function (dhexp_eq) and a print function (dhexp_print) */
-let dhexp_typ =
-  testable(
-    Fmt.using(Exp.show, Fmt.string),
-    // This is syntactic with ignore_wrappers=true
+let dhexp_typ = {
+  // This is syntactic with ignore_wrappers=true
+  let equal =
     Equality.(
       equality({
         ...syntactic_settings,
@@ -15,8 +14,13 @@ let dhexp_typ =
         ignore_unknown_provenance: true,
       })
     ).
-      exp,
+      exp;
+  /* Expectations are written in plain names, and statics names each type
+     binding by its site, so elaborations are compared as written. */
+  testable(Fmt.using(Exp.show, Fmt.string), (a, b) =>
+    equal(TyVar_Util.exp_as_written(a), TyVar_Util.exp_as_written(b))
   );
+};
 
 let dhexp_of_uexp = u => {
   let (_, elab) =

@@ -16,6 +16,21 @@ let compare: (t, t) => int;
 /* A type variable as written. */
 let of_written: string => t;
 
+/* Where a binding is written: a binder in the program, by its id, or the
+   builtins. */
+type site =
+  | Builtin
+  | Binder(Id.t);
+
+/* The binding written as [x] at the site. Statics names every binding it
+   puts in a context this way, so two bindings of one written name are
+   different variables wherever they are read, and a type naming one is
+   never read as naming the other. */
+let at: (string, site) => t;
+
+/* The site of a binding named by `at`; None for any other variable. */
+let site: t => option(site);
+
 /* The name the type variable was written as. */
 let written: t => string;
 
@@ -33,7 +48,8 @@ let tag: t => option(string);
 
 /* Names to print binders of the type variables [xs] apart by: for a
    variable another of [xs] is written as, its written name followed by a
-   number, a name none of [xs] is written as and no other of them gets; a
-   renaming takes its own number where no name has it. Any other variable,
-   in [xs] or not, gets its written name. */
+   number, a name none of [xs] is written as and no other of them gets:
+   the lowest free when it is first asked for, a renaming starting from
+   its own number. Any other variable, in [xs] or not, gets its written
+   name. */
 let written_apart: (list(t), t) => string;

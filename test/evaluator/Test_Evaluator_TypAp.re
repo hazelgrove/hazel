@@ -45,7 +45,7 @@ map@<T>@<Int>(fun e -> string_length(e), ["hello","bar"])|},
       )
     ),
     /* Test_Statics_Polymorphism pins the type this result has to agree with. */
-    /* The binder is numbered by statics since `y` is in scope (Typ.unshadow). */
+    /* The binder is another variable than the alias, though written alike. */
     test_case(
       "typfun binder shadows a type alias, so the body keeps `y` (#1717)",
       `Quick,
@@ -54,11 +54,8 @@ map@<T>@<Int>(fun e -> string_length(e), ["hello","bar"])|},
         "type y = Int in typfun y -> (? : y)",
         Language.IdTagged.FreshGrammar.(
           Exp.typ_fun(
-            Language.TPat.rename(TyVar_Util.renamed("y", 1), TPat.var("y")),
-            Exp.asc(
-              Exp.empty_hole(),
-              Language.Typ.temp(Var(TyVar_Util.renamed("y", 1))),
-            ),
+            TPat.var("y"),
+            Exp.asc(Exp.empty_hole(), Typ.var("y")),
             None,
           )
         ),

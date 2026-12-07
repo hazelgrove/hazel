@@ -3,10 +3,11 @@ open Language;
 
 module UG = Grammar.UnitGrammar;
 
+/* Expectations are written in plain names, and statics names each type
+   binding by its site, so results are compared as written. */
 let testable_exp =
-    (~ignore_constructor_types=false, ~ignore_dynamic_errors=false, ()) =>
-  testable(
-    Fmt.using(Exp.show, Fmt.string),
+    (~ignore_constructor_types=false, ~ignore_dynamic_errors=false, ()) => {
+  let equal =
     Equality.(
       equality({
         ...syntactic_settings,
@@ -19,8 +20,11 @@ let testable_exp =
         ignore_constructor_types,
       })
     ).
-      exp,
+      exp;
+  testable(Fmt.using(Exp.show, Fmt.string), (a, b) =>
+    equal(TyVar_Util.exp_as_written(a), TyVar_Util.exp_as_written(b))
   );
+};
 let evaluate = unevaluated => {
   let (result, _) = Evaluator.evaluate(~env=Builtins.env_init, unevaluated);
   result;

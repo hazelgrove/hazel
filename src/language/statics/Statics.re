@@ -606,8 +606,7 @@ and uexp_to_info_map =
   /* `type T = def`, [typat] naming [name], before the scope it binds over
      is analyzed: the definition is read with its own name abstract, then
      bound with its constructors over the scope. It binds through
-     Typ.bind_tvar, renamed when its name is bound, so it captures
-     nothing. */
+     Typ.bind_tvar, named by its binding site, so it captures nothing. */
   let alias_binding =
       (
         ~ctx,

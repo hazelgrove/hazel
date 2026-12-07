@@ -74,7 +74,7 @@ let find_tvar_refs =
     (id, info: Info.t, acc) =>
       switch (info) {
       | InfoTyp({user_term: {term: Var(n), _}, _})
-          when TyVar.equal(n, TyVar.of_written(name)) => [
+          when String.equal(TyVar.written(n), name) => [
           (id, info),
           ...acc,
         ]

@@ -16,10 +16,10 @@ type kind =
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type var_entry = {
-  /* A value bound under a name already bound is renamed (see
-     Typ.bind_var), as a type variable is: a type's path root names its
-     binder exactly (`m` in `m.T`), so a later `m` cannot capture it. An
-     expression looks a value up by its written name. */
+  /* A value is named by its binding site (see Typ.bind_var), as a type
+     variable is: a type's path root names its binder exactly (`m` in
+     `m.T`), so a later `m` cannot capture it. An expression looks a value
+     up by its written name. */
   name: TyVar.t,
   id: Id.t,
   typ: TermBase.typ_t,
@@ -64,8 +64,8 @@ let extend_tvar = (ctx: t, tvar_entry: tvar_entry): t =>
   extend(ctx, TVarEntry(tvar_entry));
 
 /* Raw: binds the name as given, so an alias bound here captures earlier
-   types' references to its name. Bind only a name Typ.unshadow has made
-   fresh, as Typ.bind_tvar does. */
+   types' references to that name. Bind only a name its binding site
+   distinguishes, as Typ.bind_tvar does. */
 let extend_alias = (ctx: t, name: TyVar.t, id: Id.t, ty: TermBase.Typ.t): t =>
   extend_tvar(
     ctx,
@@ -154,9 +154,9 @@ let newest_var_or_ctr =
   );
 
 /* The binding of [name] as a type or a value, as a resolved path root
-   (`M` in `M.T`) names it. A binder is renamed when its name is bound in
-   either namespace, so at most one entry of each kind has [name]; the
-   newer of the two is the one in scope. */
+   (`M` in `M.T`) names it. A binder is named by its binding site, so one
+   site's entries are all that have [name]; the newest of them, of either
+   kind, is the one in scope. */
 let newest_tvar_or_var =
     (ctx: t, name: TyVar.t)
     : option(
@@ -287,7 +287,7 @@ let added_bindings = (ctx_after: t, ctx_before: t): t => {
 module VarSet = Stdlib.Set.Make(Var);
 
 /* Removes shadowed variables from the context. A type variable is shadowed
-   by a later one with the same written name, renamed apart or not. */
+   by a later one with the same written name, whatever site binds it. */
 let filter_shadowed = (ctx: t): t => {
   ...ctx,
   entries:

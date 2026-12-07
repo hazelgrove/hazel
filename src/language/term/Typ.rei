@@ -147,31 +147,25 @@ let non_contractive: t => option(TPat.t);
    that names neither a type nor a value. */
 let unbound_to_unknown: (Ctx.t, t) => t;
 
-/* When `name` is bound in ctx, the renaming of it to bind it under
-   instead, the first ctx does not bind (`TyVar.fresh`). No written name
-   refers to a renaming, so it captures nothing in the binder's scope.
-   None when the name binds as written. */
-let unshadow: (Ctx.t, TyVar.t) => option(TyVar.t);
-
 /* Bind the type variable [tp], a pattern naming [name], over a scope, as
-   [kind]. Every binder statics reads binds through here, or through
-   bind_named once it is named: when [name] is bound in ctx the binder is
-   renamed (unshadow), so it captures nothing. Returns ctx extended, and
-   the name and pattern it is bound as, which are what the scope's types
-   name it by. */
+   [kind]. Every binder of an expression binds through here, or through
+   bind_named once it is named: it is named by its site (TyVar.at), the
+   id of [tp], so no type naming another binding of its written name comes
+   to mean this one, and no type naming this one comes to mean another.
+   Returns ctx extended, and the name and pattern it is bound as, which
+   are what the scope's types name it by. */
 let bind_tvar:
   (Ctx.t, ~name: TyVar.t, TPat.t, Ctx.kind) => (Ctx.t, TyVar.t, TPat.t);
 
-/* ctx extended with [tp] bound as [name], a binder that is already named
-   apart from ctx: by bind_tvar in this ctx, or by resolve_vars, which
-   renamed it, and the types in its scope, as bind_tvar would. It is not
-   renamed again, since its scope already names it [name]. */
+/* ctx extended with [tp] bound as [name]: a binder bind_tvar has already
+   named, or the binder of a `rec` or `forall` inside a type, which binds
+   as written over its body alone. */
 let bind_named: (Ctx.t, ~name: TyVar.t, TPat.t, Ctx.kind) => Ctx.t;
 
-/* Bind a value written as [name], renamed by `unshadow` when its name is
-   bound, so no type already naming an earlier binding (a path's root)
-   comes to mean this one. An expression still finds it by its written
-   name. Returns ctx extended and the name it is bound as. */
+/* Bind a value written as [name], named by its site, [id], as a type
+   variable is, so a type's path root (`m` in `m.T`) names one binding
+   wherever it is read. An expression still finds it by its written name.
+   Returns ctx extended and the name it is bound as. */
 let bind_var:
   (
     Ctx.t,
@@ -184,12 +178,13 @@ let bind_var:
   (Ctx.t, TyVar.t);
 
 /* ty, written where ctx is in scope, with each type variable named as the
-   binding it refers to. A binder inside ty whose name is bound is renamed
-   by `unshadow`, as statics binds it; a signature's members keep their
-   names, which are its labels. A path's root names a type variable only
-   when the newest binding of its name is one. A name ctx does not bind is
-   left as written. The expression of a ProofOf type is resolved when
-   statics checks it. */
+   binding it refers to. A binder inside ty, of a `rec` or a `forall`,
+   keeps its written name, and so do the variables it binds: ctx binds
+   nothing under a written name, so they are read as nothing else. A
+   signature's members keep their names, which are its labels. A path's
+   root names a type variable only when the newest binding of its name is
+   one. A name ctx does not bind is left as written. The expression of a
+   ProofOf type is resolved when statics checks it. */
 let resolve_vars: (Ctx.t, t) => t;
 
 /* How a type variable in a type shown to the user reads. */
@@ -299,9 +294,8 @@ let as_sig: (Ctx.t, t) => option(ClosedSig.t(Sig.t));
    type names a value outside its scope. */
 let leave_scope: (~inner: Ctx.t, ~outer: Ctx.t, t) => t;
 
-/* [tvar]'s variable bound over the body of a binder in a type
-   `resolve_vars` has resolved, which renamed it apart from ctx, so it binds
-   as it is named (bind_named); a hole binds nothing. */
+/* [tvar]'s variable bound over the body of a binder in a type, as it is
+   named (bind_named); a hole binds nothing. */
 let extend_tvar_of_utpat: (Ctx.t, TPat.t, Ctx.kind) => Ctx.t;
 
 /* Members of a signature a type-level path may continue through
@@ -378,8 +372,8 @@ let sig_item_scopes: (Ctx.t, list(Sig.t)) => list(sig_item_scope);
    expands alias heads lazily, only where the comparison actually reaches
    them (the OCaml/GHC discipline: peel one layer on demand; a compact
    alias meeting itself or its own expansion never unrolls the body).
-   Heads are resolved with weak_head_normalize; Rec/Poly binders shadow
-   their name via a dummy tvar exactly as normalize does.
+   Heads are resolved with weak_head_normalize; Rec/Poly binders bind
+   their name as abstract exactly as normalize does.
    Two conservative divergences from the normalize-then-compare original,
    both returning false where it might have said true (callers use the
    result to decide ascription-wrapping/marks, where a false negative is
@@ -388,9 +382,12 @@ let sig_item_scopes: (Ctx.t, list(Sig.t)) => list(sig_item_scope);
 let equal_up_to_aliases: (Ctx.t, t, t) => bool;
 
 /* Whether a type alias bound by [tpat] is recursive, given its definition
-   [def]: Recursive(`rec tpat -> def`) when [def] mentions the alias's name,
+   [def]: Recursive(`rec x -> def`) when [def] mentions the alias's name,
    and Plain, with [def] standing as written, otherwise. The `rec` binds
-   [tpat] itself, so the alias and its recursive type share one binder.
+   a variable of its own, written as the alias is, which [def]'s mentions
+   of the alias become: the alias is a binding in the context and the
+   `rec` a binder in a type, and a type under that binder may still name
+   the alias.
    `type T = T` is Recursive, with the non-contractive `rec T -> T`. Only
    [def]'s own free variables are read, so a definition reaching the alias
    through another alias, as in `type y = x in type x = y`, is Plain. */

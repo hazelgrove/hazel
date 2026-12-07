@@ -313,8 +313,16 @@ let alias_cycle_tests = {
 /* Typ.normalize of a type whose binder is named as something in ctx. */
 let normalize_binder_tests = {
   module F = IdTagged.FreshGrammar;
+  /* As statics binds an alias: named by its site, its definition read
+     where the earlier aliases are in scope. */
   let alias = (ctx, name, id, ty) =>
-    Ctx.extend_alias(ctx, TyVar.of_written(name), id, ty);
+    Ctx.extend_alias(
+      ctx,
+      TyVar.at(name, Binder(id)),
+      id,
+      Typ.resolve_vars(ctx, ty),
+    );
+  let read = Typ.resolve_vars;
   (
     "Typ.normalize under binders",
     [
@@ -332,7 +340,7 @@ let normalize_binder_tests = {
               typ,
               "is_b is Int",
               over(wrap, F.Typ.int()),
-              Typ.normalize(ctx, over(wrap, F.Typ.var("is_b"))),
+              Typ.normalize(ctx, read(ctx, over(wrap, F.Typ.var("is_b")))),
             )
           );
         },
@@ -351,10 +359,10 @@ let normalize_binder_tests = {
             ),
             "L",
             list,
-            Typ.normalize(
-              alias(Ctx.empty, "L", TPat.rep_id(tpat), list),
-              F.Typ.var("L"),
-            ),
+            {
+              let ctx = alias(Ctx.empty, "L", TPat.rep_id(tpat), list);
+              Typ.normalize(ctx, read(ctx, F.Typ.var("L")));
+            },
           );
         },
       ),
@@ -375,7 +383,7 @@ let normalize_binder_tests = {
             ),
             "L",
             list(F.Typ.int()),
-            Typ.normalize(ctx, F.Typ.var("L")),
+            Typ.normalize(ctx, read(ctx, F.Typ.var("L"))),
           );
         },
       ),
@@ -392,7 +400,13 @@ let normalize_binder_tests = {
           /* The alias's own binder over a body that reaches the alias: the
              alias there is the list, so the type is not recursive. */
           let other =
-            F.Typ.rec_(tpat, F.Typ.prod([F.Typ.var("is_L"), F.Typ.bool()]));
+            read(
+              ctx,
+              F.Typ.rec_(
+                tpat,
+                F.Typ.prod([F.Typ.var("is_L"), F.Typ.bool()]),
+              ),
+            );
           check(
             bool,
             "normalize reads is_L as the list",
@@ -481,29 +495,64 @@ let unshadow_tests = {
     );
   };
   (
-    "Typ.unshadow",
+    "Typ.bind_tvar",
     [
-      test_case("a name not in scope binds as written", `Quick, () =>
-        check(option(tyvar), "T", None, Typ.unshadow(Ctx.empty, t))
-      ),
       test_case(
-        "a name in scope is renamed, keeping only its written name",
+        "a binder is named by its site",
         `Quick,
         () => {
-          let r = Option.value_exn(Typ.unshadow(in_scope([t]), t));
-          check(bool, "not the written name", false, TyVar.equal(r, t));
-          check(string, "written", "T", TyVar.written(r));
-          check(option(string), "as written", None, TyVar.as_written(r));
+          let tp = Var(t) |> TPat.fresh;
+          let (ctx, name, bound) =
+            Typ.bind_tvar(Ctx.empty, ~name=t, tp, Abstract);
+          check(bool, "not the written name", false, TyVar.equal(name, t));
+          check(string, "written", "T", TyVar.written(name));
+          check(option(string), "as written", None, TyVar.as_written(name));
+          check(
+            option(tyvar),
+            "the pattern names it",
+            Some(name),
+            TPat.tyvar_of_utpat(bound),
+          );
+          check(bool, "bound", true, Ctx.is_abstract(ctx, name));
+          check(bool, "T is not", false, Ctx.is_abstract(ctx, t));
         },
       ),
       test_case(
-        "the renaming is none ctx binds",
+        "two binders of one written name are different variables",
         `Quick,
         () => {
-          let r1 = Option.value_exn(Typ.unshadow(in_scope([t]), t));
-          let r2 = Option.value_exn(Typ.unshadow(in_scope([t, r1]), t));
-          check(bool, "not T", false, TyVar.equal(r2, t));
-          check(bool, "not the first renaming", false, TyVar.equal(r2, r1));
+          let bind = ctx => {
+            let (ctx, name, _) =
+              Typ.bind_tvar(ctx, ~name=t, Var(t) |> TPat.fresh, Abstract);
+            (ctx, name);
+          };
+          let (ctx, outer) = bind(Ctx.empty);
+          let (ctx, inner) = bind(ctx);
+          check(bool, "apart", false, TyVar.equal(outer, inner));
+          check(
+            bool,
+            "outer still bound",
+            true,
+            Ctx.is_abstract(ctx, outer),
+          );
+          check(
+            typ,
+            "T is the inner one",
+            var(inner),
+            Typ.resolve_vars(ctx, var(t)),
+          );
+        },
+      ),
+      test_case(
+        "one binder bound again is the same variable",
+        `Quick,
+        () => {
+          let tp = Var(t) |> TPat.fresh;
+          let (_, first, _) =
+            Typ.bind_tvar(Ctx.empty, ~name=t, tp, Abstract);
+          let (_, again, _) =
+            Typ.bind_tvar(Ctx.empty, ~name=t, tp, Abstract);
+          check(tyvar, "same", first, again);
         },
       ),
       test_case(
@@ -2033,31 +2082,38 @@ let meet_rec_binder_tests = {
      is an alias of, when `is_b` is read under a binder named `b`. Each pair
      is met both ways. */
   let binder_capture_cases = {
+    /* As statics binds an alias: named by its site, its definition read
+       where the earlier aliases are in scope. */
+    let alias = (ctx, name, ty) => {
+      let id = Id.mk();
+      Ctx.extend_alias(
+        ctx,
+        TyVar.at(name, Binder(id)),
+        id,
+        Typ.resolve_vars(ctx, ty),
+      );
+    };
     let ctx =
       List.fold_left(["x", "b"], ~init=ctx, ~f=(ctx, name) =>
-        Ctx.extend_alias(
-          ctx,
-          TyVar.of_written(name),
-          Id.invalid,
-          F.Typ.int(),
-        )
+        alias(ctx, name, F.Typ.int())
       )
-      |> Ctx.extend_alias(
-           _,
-           TyVar.of_written("is_b"),
-           Id.invalid,
-           F.Typ.var("b"),
-         );
+      |> alias(_, "is_b", F.Typ.var("b"));
     let consistent = (name, ty1, ty2, expected) =>
-      test_case(name, `Quick, () =>
-        List.iter([(ty1, ty2), (ty2, ty1)], ~f=((ty1, ty2)) =>
-          check(
-            bool,
-            name,
-            expected,
-            Option.is_some(Typ.meet(ctx, ty1, ty2)),
-          )
-        )
+      test_case(
+        name,
+        `Quick,
+        () => {
+          let ty1 = Typ.resolve_vars(ctx, ty1);
+          let ty2 = Typ.resolve_vars(ctx, ty2);
+          List.iter([(ty1, ty2), (ty2, ty1)], ~f=((ty1, ty2)) =>
+            check(
+              bool,
+              name,
+              expected,
+              Option.is_some(Typ.meet(ctx, ty1, ty2)),
+            )
+          );
+        },
       );
     let hole_rec = body => F.Typ.rec_(F.TPat.empty_hole(), body);
     [
