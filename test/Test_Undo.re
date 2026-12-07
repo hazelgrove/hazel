@@ -199,6 +199,147 @@ let tests = (
       },
     ),
     test_case(
+      "slimming Tutorial entries replaces every editor's syntax",
+      `Quick,
+      () => {
+        let m = mk_model();
+        let globals = m.current.globals;
+        let spec = List.hd_exn(TutorialSettings.lessons);
+        let editors: Editors.Model.t =
+          Tutorial({
+            current: 0,
+            exercises: [
+              TutorialMode.Model.of_spec(
+                ~settings=globals.settings.core,
+                ~instructor_mode=false,
+                spec,
+              ),
+            ],
+          });
+        let page: Page.Model.t = {
+          ...m.current,
+          editors,
+          selection: Editors.Selection.default_selection(editors),
+        };
+        let stale = Lazy.force(History.stale_syntax);
+        switch (History.slim(page).editors) {
+        | Tutorial({exercises: [ex], _}) =>
+          check(
+            bool,
+            "part editors hold the placeholder",
+            true,
+            phys_equal(ex.editors.your_impl.syntax, stale),
+          );
+          check(
+            bool,
+            "stitched cells hold the placeholder",
+            true,
+            phys_equal(ex.cells.user_impl.editor.editor.syntax, stale)
+            && phys_equal(ex.cells.hidden_tests.editor.editor.syntax, stale),
+          );
+          check(
+            bool,
+            "stitched cells have no statics",
+            true,
+            phys_equal(
+              ex.cells.user_impl.editor.statics,
+              Haz3lcore.CachedStatics.empty,
+            ),
+          );
+        | _ => fail("expected one Tutorial exercise")
+        };
+      },
+    ),
+    test_case(
+      "slimming Config entries replaces the syntax and honors drop_results",
+      `Quick,
+      () => {
+        let m = mark_results(mk_model());
+        let cell = ref(None);
+        let _ =
+          map_cell(
+            c => {
+              cell := Some(c);
+              c;
+            },
+            m.current,
+          );
+        let cell = Option.value_exn(cell^);
+        let editors: Editors.Model.t =
+          Config({
+            current: 0,
+            configs: [(ColorScheme, cell)],
+          });
+        let page: Page.Model.t = {
+          ...m.current,
+          editors,
+          selection: Editors.Selection.default_selection(editors),
+        };
+        let config_cell = (p: Page.Model.t) =>
+          switch (p.editors) {
+          | Config({configs: [(_, c)], _}) => c
+          | _ => failwith("expected one Config slide")
+          };
+        let kept = config_cell(History.slim(page));
+        check(
+          bool,
+          "syntax is the placeholder",
+          true,
+          phys_equal(
+            kept.editor.editor.syntax,
+            Lazy.force(History.stale_syntax),
+          ),
+        );
+        check(
+          bool,
+          "results are kept by default",
+          true,
+          !List.is_empty(kept.result.pending_eval_ids),
+        );
+        check(
+          bool,
+          "results are dropped on request",
+          true,
+          List.is_empty(
+            config_cell(History.slim(~drop_results=true, page)).result.
+              pending_eval_ids,
+          ),
+        );
+      },
+    ),
+    test_case(
+      "slimming leaves Exercises entries whole",
+      `Quick,
+      () => {
+        let m = mk_model();
+        let editors: Editors.Model.t =
+          Exercises({
+            current: 0,
+            exercises: [],
+          });
+        let page: Page.Model.t = {
+          ...m.current,
+          editors,
+          selection: Editors.Selection.default_selection(editors),
+        };
+        check(
+          bool,
+          "editors are physically unchanged",
+          true,
+          phys_equal(History.slim(page).editors, editors),
+        );
+        check(
+          bool,
+          "also when dropping results",
+          true,
+          phys_equal(
+            History.slim(~drop_results=true, page).editors,
+            editors,
+          ),
+        );
+      },
+    ),
+    test_case(
       "the undo stack is capped, whatever the old setting says",
       `Quick,
       () => {
