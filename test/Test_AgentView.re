@@ -96,11 +96,11 @@ let golden = (name, expected, actual) =>
     check(string, name, expected, actual);
   };
 
-/* a golden file under test/golden, from the repo root or the test dir;
+/* a golden file under test/goldens, from the repo root or the test dir;
    HAZEL_GOLDEN=1 writes it instead */
 let golden_file = (name: string, actual: string): unit => {
-  let path = "test/golden/" ++ name;
-  let path = Stdlib.Sys.file_exists(path) ? path : "golden/" ++ name;
+  let path = "test/goldens/" ++ name;
+  let path = Stdlib.Sys.file_exists(path) ? path : "goldens/" ++ name;
   if (Poly.equal(Stdlib.Sys.getenv_opt("HAZEL_GOLDEN"), Some("1"))) {
     let oc = Stdlib.open_out_bin(path);
     Stdlib.output_string(oc, actual ++ "\n");

@@ -13,7 +13,7 @@
  (alias runtest)
  (deps
   (glob_files programs/*.hz)
-  (glob_files golden/*.txt))
+  (glob_files goldens/*.txt))
  (action
   (setenv
    IDB_STUB
@@ -27,7 +27,7 @@
  (alias test-quick)
  (deps
   (glob_files programs/*.hz)
-  (glob_files golden/*.txt))
+  (glob_files goldens/*.txt))
  (action
   (setenv
    IDB_STUB

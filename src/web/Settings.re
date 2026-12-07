@@ -29,8 +29,6 @@ module Model = {
     agent_globals: AgentGlobals.Model.t,
     line_numbers: bool,
     relative_line_numbers: bool,
-    /* unused; kept so saved settings parse */
-    cap_undo_stack: bool,
     show_row_lines: bool,
     /* grey re-evaluation-progress backings after edits ("Eval Progress") */
     [@sexp.default false]
@@ -117,7 +115,6 @@ module Model = {
     agent_globals: AgentGlobals.init(),
     line_numbers: false,
     relative_line_numbers: false,
-    cap_undo_stack: false,
     show_row_lines: false,
     show_incremental_deco: false,
     shortcut_overrides: [],

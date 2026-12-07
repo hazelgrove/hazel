@@ -242,7 +242,6 @@ module Update = {
           },
           ...model.undo_stack,
         ];
-        /* capped even when cap_undo_stack is off */
         let undo_stack =
           List.filteri(~f=(i, _) => i < capped_undo_stack_size, new_stack);
         {
