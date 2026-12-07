@@ -725,12 +725,7 @@ module Transition = (EV: EV_MODE) => {
               /* Inherit name for user clarity */
               DHExp.ty_subst(tau, utpat, tfbody),
               Option.map(
-                ~f=
-                  x =>
-                    x
-                    ++ "@<"
-                    ++ Typ.pretty_print(Typ.surface_names(tau))
-                    ++ ">",
+                ~f=x => x ++ "@<" ++ Typ.pretty_print(tau) ++ ">",
                 name,
               ),
             ),

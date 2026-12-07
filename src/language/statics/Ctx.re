@@ -332,9 +332,9 @@ let added_bindings = (ctx_after: t, ctx_before: t): t => {
 };
 
 module VarSet = Stdlib.Set.Make(Var);
-module TyVarSet = Stdlib.Set.Make(TyVar);
 
-/* Removes shadowed variables from the context */
+/* Removes shadowed variables from the context. A type variable is shadowed
+   by a later one with the same written name, renamed apart or not. */
 let filter_shadowed = (ctx: t): t => {
   ...ctx,
   entries:
@@ -350,9 +350,10 @@ let filter_shadowed = (ctx: t): t => {
                  ? (ctx, term_set, typ_set)
                  : ([entry, ...ctx], VarSet.add(name, term_set), typ_set);
              | TVarEntry({name, _}) =>
-               TyVarSet.mem(name, typ_set)
+               let written = TyVar.written(name);
+               VarSet.mem(written, typ_set)
                  ? (ctx, term_set, typ_set)
-                 : ([entry, ...ctx], term_set, TyVarSet.add(name, typ_set))
+                 : ([entry, ...ctx], term_set, VarSet.add(written, typ_set));
              | LivelitEntry({name, _}) =>
                VarSet.mem(name, term_set)
                  ? (ctx, term_set, typ_set)
@@ -362,7 +363,7 @@ let filter_shadowed = (ctx: t): t => {
              | ImplicitEntry(_) => ([entry, ...ctx], term_set, typ_set)
              }
            },
-         ~init=([], VarSet.empty, TyVarSet.empty),
+         ~init=([], VarSet.empty, VarSet.empty),
        )
     |> (((ctx, _, _)) => List.rev(ctx)),
 };

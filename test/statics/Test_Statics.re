@@ -13,6 +13,7 @@ let tests =
     Test_Statics_TypeBinders.tests,
     Test_Statics_BuiltinsModules.tests,
     Test_Statics_Implicits.tests,
+    Test_Ctx.tests,
   ]
   @ Test_Statics_BuiltinsTupleOperations.tests
   @ [
