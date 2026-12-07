@@ -1066,24 +1066,14 @@ and gen_pat_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(pat) =
       )
     );
 
-/* Shrinks a string by dropping whole UTF-8 characters, never single bytes. */
-let shrink_utf_8_string: QCheck.Shrink.t(string) =
-  s => {
-    let rec chars = i =>
-      if (i >= Stdlib.String.length(s)) {
-        [];
-      } else {
-        let n =
-          Stdlib.Uchar.utf_decode_length(
-            Stdlib.String.get_utf_8_uchar(s, i),
-          );
-        [Stdlib.String.sub(s, i, n), ...chars(i + n)];
-      };
+/* Shrinks a string by dropping whole grapheme clusters, so a shrink never
+   splits what a user sees as one character (an emoji ZWJ sequence, say). */
+let shrink_string_literal: QCheck.Shrink.t(string) =
+  s =>
     QCheck.Iter.map(
-      Stdlib.String.concat(""),
-      QCheck.Shrink.list(chars(0)),
+      String.concat,
+      QCheck.Shrink.list(Util.Unicode.to_list(s)),
     );
-  };
 
 /* A generated name is a single character (see gen_ident), so the one shrink
    worth trying is the plainest valid name. */
@@ -1114,7 +1104,7 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
               | None => Iter.empty
               }
             | String(s) =>
-              shrink_utf_8_string(s) >|= ((s: string) => Atom(String(s)))
+              shrink_string_literal(s) >|= ((s: string) => Atom(String(s)))
             | Bool(b) => Shrink.bool(b) >|= ((b: bool) => Atom(Bool(b)))
             | Nat(n) =>
               if (Bigint.(<)(n, Bigint.of_int(2))) {
@@ -1532,7 +1522,7 @@ and shrink_pat: QCheck.Shrink.t(pat) =
               | None => Iter.empty
               }
             | String(s) =>
-              shrink_utf_8_string(s)
+              shrink_string_literal(s)
               >|= ((s: string) => AtomPat(String(s)))
             | Bool(b) => Shrink.bool(b) >|= ((b: bool) => AtomPat(Bool(b)))
             | Nat(n) =>

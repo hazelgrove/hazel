@@ -2,7 +2,7 @@
  (name menhirParser)
  (flags
   (:standard -open Core))
- (libraries core language qcheck-alcotest)
+ (libraries core language qcheck-alcotest util)
  (modules AST Conversion Interface Lexer Parser)
  (instrumentation
   (backend bisect_ppx))
