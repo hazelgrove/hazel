@@ -52,7 +52,8 @@ let expansion = (sort: Sort.t, t: Token.t, z: t): (Label.t, Direction.t) => {
    Default: local-first (try local sort, fall back to parent).
    Special cases:
    - Semicolon with Mod parent prefers Mod (for ModSeq over CellJoin)
-   - Mod context falls back to Exp since bare expressions are valid module items */
+   - Mod context (local, or the parent's when Mod can't expand the token)
+     falls back to Exp since bare expressions are valid module items */
 let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
   let local_sort = Relatives.sort(~root, z.relatives);
   let parent_sort = Ancestors.sort(root, z.relatives.ancestors);
@@ -68,12 +69,16 @@ let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
     | None =>
       /* In Mod context, here or the parent's, try Exp since bare
          expressions are valid module items. This mirrors remold_mod
-         which also falls back to Exp. */
-      let in_mod =
-        local_sort == Sort.Mod
-        || parent_sort == Sort.Mod
-        && Form.Expansion.try_get(Sort.Mod, t) == None;
-      switch (in_mod ? Form.Expansion.try_get(Exp, t) : None) {
+         which also falls back to Exp. With a Mod parent, Mod's own
+         expansions (`let`, `type`, `module`) still win over Exp's. */
+      let local_mod = local_sort == Sort.Mod;
+      let parent_mod_no_expansion =
+        parent_sort == Sort.Mod
+        && Option.is_none(Form.Expansion.try_get(Sort.Mod, t));
+      switch (
+        local_mod || parent_mod_no_expansion
+          ? Form.Expansion.try_get(Exp, t) : None
+      ) {
       | Some(_) => Exp
       | None => parent_sort
       };

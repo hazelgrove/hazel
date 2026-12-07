@@ -1027,10 +1027,11 @@ module MenhirElaborationTests = {
       dynamic_error_hole_uexp,
     );
 
-  let undef_str = "undefined";
-  let undef_uexp: Exp.t = Exp.undefined();
+  /* `undefined` is the keyword (below); `undef` is a plain variable */
+  let undef_str = "undef";
+  let undef_uexp: Exp.t = Exp.var("undef");
   let undef_menhir = () =>
-    alco_check_menhir("Undef test (menhir)", undef_str, undef_uexp);
+    alco_check_menhir("Undef is a variable (menhir)", undef_str, undef_uexp);
 
   let test_str = "test 1 end";
   let test_uexp: Exp.t = Exp.(test(int(1)));
@@ -1131,6 +1132,7 @@ x
     test_case("Bin op (menhir)", `Quick, bin_op_menhir),
     test_case("Inconsistent case (menhir)", `Quick, inconsistent_case_menhir),
     test_case("Consistent if (menhir)", `Quick, consistent_if_menhir),
+    test_case("Undef is a variable (menhir)", `Quick, undef_menhir),
     test_case("Undefined test (menhir)", `Quick, undefined_menhir),
     test_case("List exp (menhir)", `Quick, list_exp_menhir),
     test_case("Invalid test (menhir)", `Quick, invalid_menhir),

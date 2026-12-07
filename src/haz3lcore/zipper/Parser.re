@@ -103,7 +103,8 @@ let is_split_point = (~root: Sort.t, c: string, z: Zipper.t): bool =>
         )
       ) {
       | Some(Tile(t)) => Tile.is_semi(t)
-      | _ => false
+      | None
+      | Some(Grout(_) | Projector(_) | Secondary(_)) => false
       }
     )
   );

@@ -89,9 +89,9 @@ let semantic = (name, txt) =>
     },
   );
 
-/* typed key by key at the caret (¦) of a loaded program: each `(` typed
-   is a paren */
-let parens_typed_in = (name, marked, typed) =>
+/* typed key by key at the caret (¦) of a loaded program: each `(`, `[`
+   or `{` typed opens its delimited form */
+let delims_typed_in = (name, marked, typed) =>
   test_case(
     name ++ " (typed in place)",
     `Quick,
@@ -105,13 +105,14 @@ let parens_typed_in = (name, marked, typed) =>
         List.exists(seg, ~f=(p: Piece.t) =>
           switch (p) {
           | Tile(t) =>
-            Tile.label(t) == ["("] || List.exists(t.children, ~f=lone)
+            List.mem([["("], ["["], ["{"]], Tile.label(t), ~equal=(==))
+            || List.exists(t.children, ~f=lone)
           | _ => false
           }
         );
       check(
         bool,
-        "a `(` without its paren form",
+        "an opening delimiter without its form",
         false,
         lone(Zipper.unselect_and_zip(z)),
       );
@@ -252,10 +253,34 @@ let tests = (
         check(int, "members", 1, List.length(members));
       },
     ),
-    parens_typed_in(
+    test_case(
+      "at a Mod root the typing parser still splits after a member's `;`",
+      `Quick,
+      () => {
+        let split_after = txt =>
+          Parser.is_split_point(
+            ~root=Mod,
+            " ",
+            Option.value_exn(Parser.to_zipper(~root=Mod, txt)),
+          );
+        check(bool, "after `;`", true, split_after("let a = 1; "));
+        check(bool, "in a definition", false, split_after("let a = 1 + "));
+      },
+    ),
+    delims_typed_in(
       "a case's scrutinee in parens, among members",
       "let m = {\n  let a = 1;\n  ¦\n} in m",
       "case (a)",
+    ),
+    delims_typed_in(
+      "a case's scrutinee a list, among members",
+      "let m = {\n  let a = 1;\n  ¦\n} in m",
+      "case [a]",
+    ),
+    delims_typed_in(
+      "a case's scrutinee a module, among members",
+      "let m = {\n  let a = 1;\n  ¦\n} in m",
+      "case {let b = a}",
     ),
     semantic("case with ctor pats", "case a | Down(x, y) => x | Up => 0 end"),
     rejected("unbalanced brace", "let m = { let a = 1 in m"),
