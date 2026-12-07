@@ -626,7 +626,9 @@ let chunk = (u, n: node, ~line_w: int): int =>
           incr(i);
         };
       };
-      max(1, i^ - 1);
+      /* all of them fit: nothing to count. Otherwise one back, for the
+         `…+N` */
+      i^ >= count ? Int.max_value : max(1, i^ - 1);
     } else {
       10;
     };

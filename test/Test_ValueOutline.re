@@ -139,6 +139,70 @@ let test_user_folds_layer_on_fit = () => {
   check(int, "folding the root leaves one row", 1, List.length(root_folded));
 };
 
+/* A list the user opens shows a chunk; when the whole list fits in the
+   chunk, there is nothing to count. */
+let test_reopened_list_shows_whole = () => {
+  let in_pair = {|let squares: Int -> [Int] = fun n -> if n == 0 then [] else squares(n - 1) @ [n * n] in ^^probe((squares(20), 1))|};
+  let ls =
+    show(
+      ~folds={
+        opened: [("0", true)],
+        shown: [],
+      },
+      value(in_pair),
+    );
+  check(
+    bool,
+    "no count when every item fits",
+    false,
+    List.exists(ls, ~f=contains("…")),
+  );
+  check(
+    bool,
+    "the last square shows",
+    true,
+    List.exists(ls, ~f=contains("400")),
+  );
+  let reopened =
+    show(
+      ~folds={
+        opened: [("", true)],
+        shown: [],
+      },
+      value(squares(60)),
+    );
+  check(
+    bool,
+    "a 60-item list reopened ends in its last item",
+    true,
+    List.exists(reopened, ~f=contains("3600")),
+  );
+};
+
+/* chunk: about six packed rows of a long list, everything of a short one */
+let test_chunk = () => {
+  let node = code => ValueOutline.tree(value(code));
+  check(
+    int,
+    "a list of 14 or fewer shows whole",
+    Int.max_value,
+    chunk(u, node(squares(14)), ~line_w=78),
+  );
+  check(
+    int,
+    "a list that fits in six rows shows whole",
+    Int.max_value,
+    chunk(u, node(squares(20)), ~line_w=78),
+  );
+  let c = chunk(u, node(squares(600)), ~line_w=78);
+  check(
+    bool,
+    "a long list shows part, leaving room for the count",
+    true,
+    c > 14 && c < 600,
+  );
+};
+
 let test_fill_packs_short_items = () => {
   let ls = show(value(squares(60)));
   check(int, "60 squares pack into 7 rows", 7, List.length(ls));
@@ -414,6 +478,12 @@ let tests = (
       `Quick,
       test_user_folds_layer_on_fit,
     ),
+    test_case(
+      "a reopened list shows whole",
+      `Quick,
+      test_reopened_list_shows_whole,
+    ),
+    test_case("chunk", `Quick, test_chunk),
     test_case("fill packs short items", `Quick, test_fill_packs_short_items),
     test_case(
       "long list stops at a count",
