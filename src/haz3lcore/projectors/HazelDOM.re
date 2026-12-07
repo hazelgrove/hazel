@@ -444,21 +444,22 @@ let render_attr = (mvu: t, d: DHExp.t): Attr.t => {
             },
           xs,
         );
-      Attr.property(
-        "ops",
-        Js_of_ocaml.Js.Unsafe.inject(
-          Js_of_ocaml.Js.array(
-            Array.of_list(
-              List.map(
-                f =>
-                  Js_of_ocaml.Js.Unsafe.inject(
-                    Js_of_ocaml.Js.number_of_float(f),
-                  ),
-                nums,
-              ),
+      /* as a function returning the array (see HazelJitDOM's Ops) */
+      let arr =
+        Js_of_ocaml.Js.array(
+          Array.of_list(
+            List.map(
+              f =>
+                Js_of_ocaml.Js.Unsafe.inject(
+                  Js_of_ocaml.Js.number_of_float(f),
+                ),
+              nums,
             ),
           ),
-        ),
+        );
+      Attr.property(
+        "ops",
+        Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.wrap_callback(() => arr)),
       );
     // === Generic attributes (escape hatches) ===
     | ("Create", p) =>

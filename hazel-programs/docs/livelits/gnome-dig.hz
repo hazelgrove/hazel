@@ -1,0 +1,391 @@
+# Gnome Dig, step one (^ticket(998)): Gnome world's gnome, drawn by its #
+# own Hazel drawing on a canvas #
+# The drawing writes canvas calls as numbers (hazeljs-examples #
+# world/draw); here each drawing function takes the numbers written so far #
+# and returns them with its own on (make_ops.py), and the view hands the #
+# list to a <hazel-canvas>, which replays it. The model is the clock, a #
+# tick each animation frame, so the gnome walks #
+type GnomeArgs = (x = Float, y = Float, u = Float, d = Int, ready = Bool, moving = Bool, now = Float, diving = Bool, loves = Bool, lamp = Bool, cheer = Bool, swim = Bool, stroke = Bool, poseT = Float, hasPose = Bool, tail = Bool, wag = Float, shod = Bool, finned = Bool, pi = Float) in
+type Look = (size = Float, cap = Float, capDk = Float, brim = Float, coat = Float, coatDk = Float, cuff = Float, legFar = Float, hair = Float, hair2 = Float, hairDk = Float, brow = Float, nose = Float, beard = Bool, dress = Bool, apron = Float, braids = Bool, pigtails = Bool, ponytail = Bool, fringe = Bool, lashes = Bool, freckles = Bool, striped = Bool, stripe = Float) in
+let ^dig = {
+  type Model = Float;
+  type Action = + Tick(Float);
+  type Expansion = Float;
+  let init = Pure(0.);
+  let update = fun _m : Model -> fun a : Action -> case a | Tick(t) => Pure(t) end;
+  let subs = fun _m : Model -> Sub.animation_frame_clock(fun t -> Tick(t));
+  # The gnome, facing us, drawn in Hazel (^ticket(908), the twenty-fifth component of Gnome world's drawing ported from JavaScript, 0.0.206; Matthew, 2026-11-30, of the creatures: "Let's do this next, within our limits for 5 hour and week"): the hero, standing or climbing, facing us or with his back to us, as dad, mom, the girl or the boy: the boots stepping (red running shoes, swim flippers), the diving tank, the tunic and belt or the dress and apron, the arms and hands, the lantern lit when it is ready, the braids, pigtails or ponytail, the face with its ears or long hair, sideburns, the beard and its locks, eyes and brows, the mouth or a cheer, the moustache and round nose, the diving mask, the hair curling out under the tall cap, the fringe, the cap with its stripes and brim. As the page's gnome draws him, in its cell of 40 units, call for call. Its look (the hero's colours and marks), what he wears and does, are the page's, handed over with him; so are two things the page draws in the middle of him, its own: the cat tail, behind him (call 58), and the love shooter in his hand (empty for now: only its save, move and restore). Its calls: the shared ones, 27 a rounded rectangle, the transforms as pairs #
+  # the buffer's writers (as one binding: a module's top-level definitions nest, and Chrome's stack builds about 70 of them; bundled, the helpers count as two): a number at a time; a number as two 32-bit floats, its nearest and what is left over; negation #
+  # the writers, pure (^ticket(998), make_ops.py): each conses its numbers onto the list written so far, newest first; a number as a pair, itself and 0 #
+  let w1 : ([Float], Float, Float) -> [Float] = fun (buf, at, a) -> a :: buf;
+  let w2 : ([Float], Float, Float, Float) -> [Float] = fun (buf, at, a, b) -> b :: a :: buf;
+  let w3 : ([Float], Float, Float, Float, Float) -> [Float] = fun (buf, at, a, b, c) -> c :: b :: a :: buf;
+  let w5 : ([Float], Float, Float, Float, Float, Float, Float) -> [Float] = fun (buf, at, a, b, c, d, e) -> e :: d :: c :: b :: a :: buf;
+  let w6 : ([Float], Float, Float, Float, Float, Float, Float, Float) -> [Float] = fun (buf, at, a, b, c, d, e, f) -> f :: e :: d :: c :: b :: a :: buf;
+  let w7 : ([Float], Float, Float, Float, Float, Float, Float, Float, Float) -> [Float] = fun (buf, at, a, b, c, d, e, f, g) -> g :: f :: e :: d :: c :: b :: a :: buf;
+  let w8 : ([Float], Float, Float, Float, Float, Float, Float, Float, Float, Float) -> [Float] = fun (buf, at, a, b, c, d, e, f, g, h) -> h :: g :: f :: e :: d :: c :: b :: a :: buf;
+  let wp : ([Float], Float, Float) -> [Float] = fun (buf, at, x) -> 0. :: x :: buf;
+  let neg : Float -> Float = fun x -> use Float in 0 - x;
+  # the shapes and transforms the gnome is drawn with, and an ellipse filled (the page's E), packed or with an opacity #
+  let move : ([Float], Float, Float, Float) -> [Float] = fun (buf, at, x, y) -> let buf = w1(buf, at, 38.) in let buf = wp(buf, at, x) in wp(buf, at, y);
+  let turn : ([Float], Float, Float) -> [Float] = fun (buf, at, a) -> let buf = w1(buf, at, 39.) in wp(buf, at, a);
+  let scaleBy : ([Float], Float, Float, Float) -> [Float] = fun (buf, at, sx, sy) -> let buf = w1(buf, at, 43.) in let buf = wp(buf, at, sx) in wp(buf, at, sy);
+  let mv : ([Float], Float, Float, Float) -> [Float] = fun (buf, at, x, y) -> w3(buf, at, 7., x, y);
+  let ln : ([Float], Float, Float, Float) -> [Float] = fun (buf, at, x, y) -> w3(buf, at, 8., x, y);
+  let qd : ([Float], Float, Float, Float, Float, Float) -> [Float] = fun (buf, at, a, b, x, y) -> w5(buf, at, 19., a, b, x, y);
+  let arcTo : ([Float], Float, Float, Float, Float, Float, Float) -> [Float] = fun (buf, at, x, y, r, a0, a1) -> w6(buf, at, 28., x, y, r, a0, a1);
+  let fill : ([Float], Float, Float) -> [Float] = fun (buf, at, col) -> w3(buf, at, 1., col, 6.);
+  let rr : ([Float], Float, Float, Float, Float, Float, Float) -> [Float] = fun (buf, at, x, y, w, h, r) -> w6(buf, at, 27., x, y, w, h, r);
+  let rect : ([Float], Float, Float, Float, Float, Float) -> [Float] = fun (buf, at, x, y, w, h) -> w5(buf, at, 5., x, y, w, h);
+  let line : ([Float], Float, Float, Float) -> [Float] = fun (buf, at, col, lw) -> let buf = w2(buf, at, 24., col) in w3(buf, at, 4., lw, 6.);
+  let lineA : ([Float], Float, (Float, Float, Float, Float), Float) -> [Float] = fun (buf, at, rgba, lw) -> let (r, g, b, a) = rgba in let buf = w5(buf, at, 3., r, g, b, a) in w3(buf, at, 4., lw, 6.);
+  let el : ([Float], Float, Float, Float, Float, Float, Float, Float) -> [Float] = fun (buf, at, cx, cy, rx, ry, col, rot) ->
+    let buf = fill(buf, at, col) in let buf = w8(buf, at, 29., cx, cy, rx, ry, rot, 0., 7.) in w1(buf, at, 10.);
+  let elA : ([Float], Float, Float, Float, Float, Float, (Float, Float, Float, Float), Float) -> [Float] = fun (buf, at, cx, cy, rx, ry, rgba, rot) ->
+    let (r, g, b, a) = rgba in
+    let buf = w6(buf, at, 2., r, g, b, a, 6.) in let buf = w8(buf, at, 29., cx, cy, rx, ry, rot, 0., 7.) in w1(buf, at, 10.);
+  # ---- his boots, a step at a time, fur at the top; the running shoes, red, white-soled, a white stripe; in the water, the flippers #
+  let flipper : ([Float], Float, Float, Float) -> [Float] = fun (buf, at, bx, lift) ->
+    let buf = fill(buf, at, 1357990.) in let buf = mv(buf, at, (use Float in bx - 0.5), (use Float in 16.5 + lift)) in
+    let buf = ln(buf, at, (use Float in bx + 9.5), (use Float in 16.5 + lift)) in let buf = ln(buf, at, (use Float in bx + 13), (use Float in 25 + lift)) in
+    let buf = qd(buf, at, (use Float in bx + 4.5), (use Float in 27 + lift), (use Float in bx - 4), (use Float in 25 + lift)) in let buf = w2(buf, at, 9., 10.) in
+    let buf = lineA(buf, at, (255., 255., 255., 550.), 0.7) in
+    let buf = mv(buf, at, (use Float in bx + 4.5), (use Float in 17.5 + lift)) in let buf = ln(buf, at, (use Float in bx + 4.5 + neg(0.6) * 8), (use Float in 25.5 + lift)) in
+    let buf = mv(buf, at, (use Float in bx + 4.5), (use Float in 17.5 + lift)) in let buf = ln(buf, at, (use Float in bx + 4.5 + 0 * 8), (use Float in 25.5 + lift)) in
+    let buf = mv(buf, at, (use Float in bx + 4.5), (use Float in 17.5 + lift)) in let buf = ln(buf, at, (use Float in bx + 4.5 + 0.6 * 8), (use Float in 25.5 + lift)) in w1(buf, at, 11.);
+  let boot : ([Float], Float, GnomeArgs, Float, Float) -> [Float] = fun (buf, at, g, step, s2) ->
+    let lift = (use Float in if s2 * step > 0 then neg(2) * abs_float(step) else 0) in
+    let bx = (use Float in s2 * 6 - 4 + (if s2 > 0 then 1 else 0 - 1)) in
+    let buf = fill(buf, at, (if g.shod then 14427686. else 5913122.)) in let buf = rr(buf, at, bx, (use Float in 13 + lift), 9., 6., 2.5) in let buf = w1(buf, at, 10.) in
+    let buf = fill(buf, at, (if g.shod then 16317180. else 8017462.)) in let buf = rr(buf, at, (use Float in s2 * 6 - 4), (use Float in 11.5 + lift), 8., 3., 1.5) in let buf = w1(buf, at, 10.) in
+    let buf = (if g.shod then (let buf = w1(buf, at, 6.) in let buf = rr(buf, at, (use Float in bx - 0.3), (use Float in 17.3 + lift), 9.6, 1.9, 0.9) in let buf = w1(buf, at, 10.) in
+        rect(buf, at, (use Float in bx + 2.2), (use Float in 15 + lift), 4.6, 1.)) else buf) in
+    if g.finned then flipper(buf, at, bx, lift) else buf;
+  # the diving tank on his back: behind him, or, his back to us, on it #
+  let tank : ([Float], Float, Bool) -> [Float] = fun (buf, at, back) ->
+    let buf = fill(buf, at, 16436245.) in let buf = rr(buf, at, (if back then neg(5) else neg(15)), neg(7), (if back then 10. else 7.), 17., 3.5) in let buf = w1(buf, at, 10.) in
+    let buf = w2(buf, at, 1., 10576391.) in rect(buf, at, (if back then neg(1.5) else neg(13)), neg(9.5), 3., 3.);
+  # a ponytail, from (x0, y0) to (x1, y1), w wide, swinging by sw: its locks #
+  let ponytail : ([Float], Float, Look, Float, Float, Float, Float, Float, Float) -> [Float] = fun (buf, at, l, x0, y0, x1, y1, w, sw) ->
+    let (mx, my) = (use Float in ((x0 + x1) / 2 + sw, (y0 + y1) / 2)) in
+    let buf = fill(buf, at, l.hair2) in let buf = mv(buf, at, (use Float in x0 - w), y0) in
+    let buf = qd(buf, at, (use Float in mx - w * 1.1), my, x1, y1) in let buf = qd(buf, at, (use Float in mx + w * 1.1), my, (use Float in x0 + w), y0) in let buf = w2(buf, at, 9., 10.) in
+    let buf = line(buf, at, l.hairDk, 0.5) in
+    let buf = mv(buf, at, (use Float in x0 + neg(0.5) * w), (use Float in y0 + 0.5)) in let buf = qd(buf, at, (use Float in mx + neg(0.5) * w * 0.8), my, (use Float in x1 + neg(0.5) * 0.4), (use Float in y1 - 1)) in
+    let buf = mv(buf, at, (use Float in x0 + 0 * w), (use Float in y0 + 0.5)) in let buf = qd(buf, at, (use Float in mx + 0 * w * 0.8), my, (use Float in x1 + 0 * 0.4), (use Float in y1 - 1)) in
+    let buf = mv(buf, at, (use Float in x0 + 0.5 * w), (use Float in y0 + 0.5)) in let buf = qd(buf, at, (use Float in mx + 0.5 * w * 0.8), my, (use Float in x1 + 0.5 * 0.4), (use Float in y1 - 1)) in
+    w1(buf, at, 11.);
+  # ---- the tunic, its darker side and the belt; or the dress, longer and fuller, the apron over its front, or its bow at the back #
+  let apronLines : ([Float], Float, Look, Float) -> [Float] = fun (buf, at, l, hem) ->
+    let buf = lineA(buf, at, (120., 90., 60., 350.), 0.6) in
+    let buf = mv(buf, at, neg(3), 6.) in let buf = qd(buf, at, neg(3.5), 10., neg(3.2), (use Float in hem - 1)) in
+    let buf = mv(buf, at, 2.5, 6.) in let buf = qd(buf, at, 3., 10., 2.8, (use Float in hem - 1)) in let buf = w1(buf, at, 11.) in
+    let buf = w2(buf, at, 1., l.apron) in let buf = rect(buf, at, neg(10), 2.4, 20., 2.2) in
+    let buf = w5(buf, at, 2., 120., 90., 60., 250.) in rect(buf, at, neg(10), 4.2, 20., 0.5);
+  let apronFront : ([Float], Float, Look, Float) -> [Float] = fun (buf, at, l, hem) ->
+    let buf = fill(buf, at, l.apron) in let buf = mv(buf, at, neg(6.5), 3.) in let buf = ln(buf, at, 6.5, 3.) in
+    let buf = qd(buf, at, 8.5, 10., 7.5, (use Float in hem - 0.5)) in let buf = qd(buf, at, 0., (use Float in hem + 1.2), neg(7.5), (use Float in hem - 0.5)) in
+    let buf = qd(buf, at, neg(8.5), 10., neg(6.5), 3.) in let buf = w1(buf, at, 10.) in
+    apronLines(buf, at, l, hem);
+  let tunicShape : ([Float], Float, Look, Float, Float) -> [Float] = fun (buf, at, l, hem, flare) ->
+    let buf = fill(buf, at, l.coat) in let buf = mv(buf, at, neg(9), neg(3)) in let buf = ln(buf, at, 9., neg(3)) in let buf = ln(buf, at, flare, hem) in
+    let buf = qd(buf, at, 0., (use Float in hem + 2), neg(flare), hem) in let buf = w2(buf, at, 9., 10.) in
+    let buf = fill(buf, at, l.coatDk) in let buf = mv(buf, at, 3., neg(3)) in let buf = ln(buf, at, 9., neg(3)) in let buf = ln(buf, at, flare, hem) in
+    let buf = qd(buf, at, 7., (use Float in hem + 1.3), 4., (use Float in hem + 1.5)) in w2(buf, at, 9., 10.);
+  let tunic : ([Float], Float, GnomeArgs, Look, Bool) -> [Float] = fun (buf, at, g, l, back) ->
+    let (hem, flare) = (if l.dress then (16., 13.5) else (13., 12.)) in
+    let buf = tunicShape(buf, at, l, hem, flare) in
+    let buf = (if !l.dress then (let buf = w2(buf, at, 1., 6044186.) in rect(buf, at, neg(11.5), 4.6, 23., 5.))
+      else if !back then apronFront(buf, at, l, hem)
+      else (let buf = w2(buf, at, 1., l.apron) in let buf = rect(buf, at, neg(10), 2.4, 20., 2.2) in let buf = el(buf, at, 0., 3.5, 2.2, 1.6, l.apron, 0.) in
+        let buf = el(buf, at, neg(2.6), 6., 1., 2.6, l.apron, 0.3) in el(buf, at, 2.6, 6., 1., 2.6, l.apron, neg(0.3)))) in
+    let buf = (if g.diving && back then tank(buf, at, true) else buf) in
+    if !back && !l.dress then
+      (let buf = fill(buf, at, 14264634.) in let buf = rr(buf, at, neg(3.6), 3.9, 7.2, 6.4, 1.2) in let buf = w1(buf, at, 10.) in
+        let buf = w2(buf, at, 1., 6044186.) in let buf = rect(buf, at, neg(1.8), 5.6, 3.6, 3.) in let buf = w2(buf, at, 1., 15913594.) in rect(buf, at, neg(3.2), 4.2, 6.4, 0.9))
+    else buf;
+  # ---- a hand at a cuff of the sleeve: the cuff, darker, its edge; a palm, a thumb, four fingers curled #
+  let cuff : ([Float], Float, Look, GnomeArgs, Float, Float, Float) -> [Float] = fun (buf, at, l, g, x0, y0, s2) ->
+    let buf = el(buf, at, x0, y0, 2.9, 1.7, l.cuff, (use Float in s2 * 0.6)) in
+    let buf = lineA(buf, at, (0., 0., 0., 180.), 0.4) in
+    let buf = w8(buf, at, 29., x0, y0, 2.9, 1.7, (use Float in s2 * 0.6), 0.2, (use Float in g.pi - 0.2)) in w1(buf, at, 11.);
+  let finger : ([Float], Float, Float, Float, Float, Float) -> [Float] = fun (buf, at, x0, y0, s2, k) ->
+    let buf = mv(buf, at, (use Float in x0 - s2 * 2.1), (use Float in y0 + k)) in
+    qd(buf, at, (use Float in x0 - s2 * 0.8), (use Float in y0 + k + 0.35), (use Float in x0 + s2 * 0.7), (use Float in y0 + k * 1.05 + 0.25));
+  let hand : ([Float], Float, Float, Float, Float) -> [Float] = fun (buf, at, x0, y0, s2) ->
+    let buf = el(buf, at, x0, y0, 2.5, 2.3, 15911328., 0.) in
+    let buf = el(buf, at, (use Float in x0 + s2 * 1.7), (use Float in y0 - 1.1), 1.05, 1.45, 15449491., (use Float in s2 * neg(0.6))) in
+    let buf = w2(buf, at, 24., 13209452.) in let buf = w5(buf, at, 4., 0.42, 32., 1., 6.) in
+    let buf = finger(buf, at, x0, y0, s2, neg(0.8)) in let buf = finger(buf, at, x0, y0, s2, 0.1) in let buf = finger(buf, at, x0, y0, s2, 1.0) in
+    w3(buf, at, 11., 32., 0.);
+  # ---- the lantern: its glow when it is ready; its ring handle, a little roof and a knob on it, its glass lit, the flame on its wick, four posts and a crossbar, a glint, a base plate #
+  let lanternGlass : ([Float], Float, Float, Float, Bool) -> [Float] = fun (buf, at, cx, tp, ready) ->
+    let buf = w2(buf, at, 1., (if ready then 16707722. else 11569722.)) in let buf = rect(buf, at, (use Float in cx - 2.6), (use Float in tp + 1.7), 5.2, 7.6) in
+    if ready then
+      (let buf = fill(buf, at, 16096779.) in let buf = mv(buf, at, cx, (use Float in tp + 3.2)) in
+        let buf = qd(buf, at, (use Float in cx + 1.5), (use Float in tp + 5.8), cx, (use Float in tp + 7.2)) in let buf = qd(buf, at, (use Float in cx - 1.5), (use Float in tp + 5.8), cx, (use Float in tp + 3.2)) in let buf = w1(buf, at, 10.) in
+        let buf = fill(buf, at, 16776171.) in let buf = mv(buf, at, cx, (use Float in tp + 4.4)) in
+        let buf = qd(buf, at, (use Float in cx + 0.7), (use Float in tp + 6), cx, (use Float in tp + 6.9)) in let buf = qd(buf, at, (use Float in cx - 0.7), (use Float in tp + 6), cx, (use Float in tp + 4.4)) in w1(buf, at, 10.))
+    else buf;
+  let lanternBase : ([Float], Float, Float, Float) -> [Float] = fun (buf, at, cx, tp) ->
+    let buf = fill(buf, at, 2500134.) in let buf = mv(buf, at, (use Float in cx - 3.2), (use Float in tp + 9.3)) in let buf = ln(buf, at, (use Float in cx + 3.2), (use Float in tp + 9.3)) in
+    let buf = ln(buf, at, (use Float in cx + 3.6), (use Float in tp + 10.6)) in let buf = ln(buf, at, (use Float in cx - 3.6), (use Float in tp + 10.6)) in w2(buf, at, 9., 10.);
+  let lanternFrame : ([Float], Float, Float, Float) -> [Float] = fun (buf, at, cx, tp) ->
+    let buf = w2(buf, at, 1., 2500134.) in let buf = rect(buf, at, (use Float in cx - 0.5), (use Float in tp + 7.1), 1., 1.2) in
+    let buf = rect(buf, at, (use Float in cx - 3), (use Float in tp + 1.5), 0.75, 8.2) in let buf = rect(buf, at, (use Float in cx + 2.3), (use Float in tp + 1.5), 0.75, 8.2) in
+    let buf = rect(buf, at, (use Float in cx - 0.3), (use Float in tp + 1.7), 0.6, 7.6) in let buf = rect(buf, at, (use Float in cx - 2.9), (use Float in tp + 5.3), 5.8, 0.5) in
+    let buf = w5(buf, at, 2., 255., 255., 255., 550.) in let buf = rect(buf, at, (use Float in cx - 2.1), (use Float in tp + 2.3), 0.6, 2.4) in
+    lanternBase(buf, at, cx, tp);
+  let lanternGlow : ([Float], Float, GnomeArgs, Float, Float) -> [Float] = fun (buf, at, g, lx, ly) ->
+    if g.ready then (let buf = w1(buf, at, 41.) in let buf = wp(buf, at, (use Float in lx + 1)) in let buf = wp(buf, at, (use Float in ly + 7)) in let buf = wp(buf, at, 12.) in
+        let buf = w6(buf, at, 2., 0., 254., 240., 138., 750.) in let buf = w6(buf, at, 1000., 254., 240., 138., 0., 6.) in
+        let buf = arcTo(buf, at, (use Float in lx + 1), (use Float in ly + 7), 12., 0., 7.) in w1(buf, at, 10.)) else buf;
+  let lantern : ([Float], Float, GnomeArgs, Float, Float) -> [Float] = fun (buf, at, g, lx, ly) ->
+    let buf = lanternGlow(buf, at, g, lx, ly) in
+    let (cx, tp) = (use Float in (lx + 1, ly + 3)) in
+    let buf = line(buf, at, 2500134., 0.9) in let buf = mv(buf, at, (use Float in cx - 2.4), (use Float in tp + 0.6)) in
+    let buf = qd(buf, at, (use Float in cx - 2.2), (use Float in tp - 3.4), cx, (use Float in tp - 3.4)) in let buf = qd(buf, at, (use Float in cx + 2.2), (use Float in tp - 3.4), (use Float in cx + 2.4), (use Float in tp + 0.6)) in let buf = w1(buf, at, 11.) in
+    let buf = fill(buf, at, 2500134.) in let buf = mv(buf, at, (use Float in cx - 3.3), (use Float in tp + 1.7)) in let buf = ln(buf, at, (use Float in cx - 1.5), (use Float in tp - 0.1)) in
+    let buf = ln(buf, at, (use Float in cx + 1.5), (use Float in tp - 0.1)) in let buf = ln(buf, at, (use Float in cx + 3.3), (use Float in tp + 1.7)) in let buf = w2(buf, at, 9., 10.) in
+    let buf = el(buf, at, cx, (use Float in tp - 0.5), 0.8, 0.7, 3815994., 0.) in
+    let buf = lanternGlass(buf, at, cx, tp, g.ready) in lanternFrame(buf, at, cx, tp);
+  # ---- his arms: the sleeves out to the hands, one with the lantern; where the hands are, by what he does: cheering, both up; swimming the crawl, windmilling; treading at the surface, the lantern held up #
+  let arms : ([Float], Float, GnomeArgs, Look, Float) -> [Float] = fun (buf, at, g, l, wave) ->
+    let side = g.d == 1 || g.d == 3 in
+    let lx0 = (if g.cheer then 15. else if side then 14. else 13.) in
+    let ly0 = (if g.cheer then (use Float in neg(19) - wave) else if side then 2. else 5.) in
+    let hx0 = (if g.cheer then neg(14) else neg(11)) in
+    let hy0 = (if g.cheer then (use Float in neg(16) + wave) else 8.) in
+    let a = (use Float in g.poseT / 170) in
+    let (lx, ly, hx, hy) = (if g.swim && g.stroke then (use Float in (10 + 13 * cos(a), neg(1) + 13 * sin(a), neg(6) + 13 * cos(a + g.pi), neg(1) + 13 * sin(a + g.pi)))
+      else if g.swim then (use Float in (13, 0 - 16, neg(13) + 2.5 * sin(a * 2), 3 + 1.5 * cos(a * 2)))
+      else (lx0, ly0, hx0, hy0)) in
+    let buf = w2(buf, at, 24., l.coat) in let buf = w5(buf, at, 4., 4.5, 32., 1., 6.) in
+    let buf = mv(buf, at, neg(8), neg(1)) in let buf = ln(buf, at, hx, (use Float in hy - 1)) in let buf = mv(buf, at, 8., neg(1)) in let buf = ln(buf, at, (use Float in lx - 2), ly) in let buf = w1(buf, at, 11.) in
+    let buf = cuff(buf, at, l, g, (use Float in hx + 0.9), (use Float in hy - 1.6), neg(1)) in let buf = hand(buf, at, hx, hy, neg(1)) in
+    let buf = cuff(buf, at, l, g, (use Float in lx - 2.6), (use Float in ly - 1.0), 1.) in
+    let buf = (if g.loves && !(g.d == 0) then (let buf = w1(buf, at, 14.) in let buf = move(buf, at, (use Float in hx - 1), (use Float in hy + 1)) in w1(buf, at, 16.)) else buf) in
+    let buf = (if g.lamp then lantern(buf, at, g, lx, ly) else buf) in
+    hand(buf, at, (use Float in lx - 1.4), (use Float in ly + 0.2), 1.);
+  # ---- braids, pigtails: a plait of n lumps from (x0, y0) to (x1, y1), each smaller, alternately darker, a line round each #
+  let plait : ([Float], Float, Look, Float, Float, Float, Float, Int, Float, Int) -> [Float] = fun (buf, at, l, x0, y0, x1, y1, n, r0, i) ->
+    if i >= n then buf
+    else (let (fi, fn1) = (float_of_int(i), float_of_int(n - 1)) in
+      let t = (use Float in fi / fn1) in
+      let (px, py, r) = (use Float in (x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, r0 * (1 - 0.3 * t))) in
+      let buf = el(buf, at, px, py, r, (use Float in r * 0.8), (if i - (i / 2) * 2 == 1 then l.hair2 else l.hair), 0.) in
+      let buf = line(buf, at, l.hairDk, 0.45) in let buf = arcTo(buf, at, px, py, (use Float in r * 0.75), 0.4, 2.7) in let buf = w1(buf, at, 11.) in
+      plait(buf, at, l, x0, y0, x1, y1, n, r0, i + 1));
+  let pigtail : ([Float], Float, Look, Float, Float) -> [Float] = fun (buf, at, l, ox, s2) ->
+    let bx = (use Float in ox + s2 * 9.5) in
+    let buf = plait(buf, at, l, bx, neg(13), (use Float in bx + s2 * 4.5), neg(6), 4, 2.3, 0) in
+    let buf = el(buf, at, (use Float in bx + s2 * 5.2), neg(5), 1.4, 2.2, l.hair, (use Float in s2 * neg(0.5))) in
+    el(buf, at, (use Float in bx + s2 * 1.6), neg(11.2), 1.6, 1.1, l.cap, 0.);
+  let pigtails : ([Float], Float, Look, Bool) -> [Float] = fun (buf, at, l, side) ->
+    let ox = (if side then 1.5 else 0.) in let buf = pigtail(buf, at, l, ox, neg(1)) in pigtail(buf, at, l, ox, 1.);
+  let braid : ([Float], Float, Look, Float, Float) -> [Float] = fun (buf, at, l, ox, s2) ->
+    let bx = (use Float in ox + s2 * 7.2) in
+    let buf = plait(buf, at, l, bx, neg(8), (use Float in bx + s2 * 1.2), 4.5, 6, 2.1, 0) in
+    let buf = el(buf, at, (use Float in bx + s2 * 1.3), 6.2, 1.6, 1.1, l.capDk, 0.) in
+    el(buf, at, (use Float in bx + s2 * 1.4), 7.6, 1.1, 1.6, l.hair2, 0.);
+  let braids : ([Float], Float, Look, Bool) -> [Float] = fun (buf, at, l, side) ->
+    let ox = (if side then 1.5 else 0.) in let buf = braid(buf, at, l, ox, neg(1)) in braid(buf, at, l, ox, 1.);
+  # ---- his back: the beard at either side under the cap; her hair down her back, the braids or pigtails; the hair under the cap, its strands; the boy's ponytail #
+  let strandsBack : ([Float], Float, Look) -> [Float] = fun (buf, at, l) ->
+    let tip = (if l.braids then 0. else neg(4)) in
+    let buf = line(buf, at, l.hairDk, 0.8) in
+    let buf = mv(buf, at, neg(5), neg(14)) in let buf = qd(buf, at, neg(4), neg(9), neg(5), tip) in let buf = mv(buf, at, neg(2), neg(14)) in let buf = qd(buf, at, neg(1), neg(9), neg(2), tip) in
+    let buf = mv(buf, at, 1., neg(14)) in let buf = qd(buf, at, 2., neg(9), 1., tip) in let buf = mv(buf, at, 4., neg(14)) in let buf = qd(buf, at, 5., neg(9), 4., tip) in w1(buf, at, 11.);
+  let backTail : ([Float], Float, GnomeArgs, Look) -> [Float] = fun (buf, at, g, l) ->
+    let buf = (if l.pigtails then pigtails(buf, at, l, false) else buf) in
+    if l.ponytail then (let buf = ponytail(buf, at, l, 0., neg(6.5), 0.8, 7., 3.2, (use Float in sin(g.now / 300) * 0.6)) in el(buf, at, 0., neg(6.5), 2.6, 1.3, l.capDk, 0.)) else buf;
+  let backHead : ([Float], Float, GnomeArgs, Look) -> [Float] = fun (buf, at, g, l) ->
+    let buf = (if l.beard then (let buf = el(buf, at, neg(7.5), neg(6), 3.5, 6., l.hair, 0.3) in el(buf, at, 7.5, neg(6), 3.5, 6., l.hair, neg(0.3))) else buf) in
+    let buf = (if l.braids then (let buf = fill(buf, at, l.hair2) in let buf = mv(buf, at, neg(8), neg(14)) in let buf = qd(buf, at, neg(9.5), neg(4), neg(6), 1.) in
+        let buf = ln(buf, at, 6., 1.) in let buf = qd(buf, at, 9.5, neg(4), 8., neg(14)) in w2(buf, at, 9., 10.)) else buf) in
+    let buf = fill(buf, at, l.hair2) in let buf = w8(buf, at, 29., 0., neg(9.5), 8., 6.5, 0., 0., 7.) in let buf = w1(buf, at, 10.) in
+    let buf = strandsBack(buf, at, l) in
+    backTail(buf, at, g, l);
+  # ---- his face: long hair behind it (mom's, the girl's), else his ears; the face; his sideburns; rosy cheeks; freckles #
+  let ear : ([Float], Float, Bool, Float) -> [Float] = fun (buf, at, side, s2) ->
+    let ex3 = (use Float in (if side then 1.5 else 0) + s2 * (if side && s2 < 0 then 7.6 else 8.4)) in
+    let sc3 = (use Float in if side && s2 < 0 then 0.8 else 1) in
+    let buf = el(buf, at, ex3, neg(10.6), (use Float in 1.9 * sc3), 2.8, 15712148., (use Float in s2 * 0.15)) in
+    el(buf, at, (use Float in ex3 + s2 * 0.3), neg(10.4), (use Float in 0.9 * sc3), 1.6, 14260854., (use Float in s2 * 0.15));
+  let sideburn : ([Float], Float, Look, Bool, Float) -> [Float] = fun (buf, at, l, side, s2) ->
+    let sx = (use Float in (if side then 1.5 else 0) + s2 * (if side && s2 > 0 then 6.4 else 6.9)) in
+    let buf = fill(buf, at, l.hair) in let buf = mv(buf, at, (use Float in sx - 1.6), neg(15)) in
+    let buf = qd(buf, at, (use Float in sx - s2 * 0.4), neg(11), (use Float in sx - 1.4 * s2 + (if s2 < 0 then 0 else 0)), neg(6.5)) in
+    let buf = ln(buf, at, (use Float in sx + s2 * 1.8), neg(7)) in let buf = qd(buf, at, (use Float in sx + s2 * 2.2), neg(11), (use Float in sx + 1.6), neg(15)) in w2(buf, at, 9., 10.);
+  let freckles : ([Float], Float, Float) -> [Float] = fun (buf, at, ox) ->
+    let dot : (Float, Float) -> [Float] = fun (x, y) -> let buf = w1(buf, at, 6.) in let buf = arcTo(buf, at, (use Float in x + ox), y, 0.42, 0., 7.) in w1(buf, at, 10.) in
+    let buf = w5(buf, at, 2., 150., 85., 45., 550.) in
+    let buf = dot(neg(5.6), neg(8.6)) in let buf = dot(neg(4.2), neg(7.6)) in let buf = dot(neg(6.2), neg(7.4)) in
+    let buf = dot(4.6, neg(8.6)) in let buf = dot(6., neg(7.6)) in dot(3.8, neg(7.4));
+  let faceBase : ([Float], Float, Look, Bool) -> [Float] = fun (buf, at, l, side) ->
+    let ox = (if side then 1.5 else 0.) in
+    let buf = (if l.braids || l.pigtails then (let low = (if l.braids then neg(3) else neg(6)) in
+        let buf = fill(buf, at, l.hair2) in let buf = mv(buf, at, (use Float in ox - 9), neg(15)) in let buf = qd(buf, at, (use Float in ox - 10.5), neg(8), (use Float in ox - 8), low) in
+        let buf = ln(buf, at, (use Float in ox + 8), low) in let buf = qd(buf, at, (use Float in ox + 10.5), neg(8), (use Float in ox + 9), neg(15)) in w2(buf, at, 9., 10.))
+      else (let buf = ear(buf, at, side, neg(1)) in ear(buf, at, side, 1.))) in
+    let buf = fill(buf, at, 15911328.) in
+    let buf = w8(buf, at, 29., ox, (if l.beard then neg(10.5) else neg(10.1)), 7.5, (if l.beard then 6.5 else 7.), 0., 0., 7.) in let buf = w1(buf, at, 10.) in
+    let buf = (if l.beard then (let buf = sideburn(buf, at, l, side, neg(1)) in sideburn(buf, at, l, side, 1.)) else buf) in
+    let buf = elA(buf, at, (if side then neg(3) else neg(5)), neg(8), 2.2, 1.6, (244., 114., 114., 450.), 0.) in
+    let buf = elA(buf, at, (if side then 6. else 5.), neg(8), 2.2, 1.6, (244., 114., 114., 450.), 0.) in
+    if l.freckles then freckles(buf, at, ox) else buf;
+  # the beard: white, down over the tunic; its locks, wavy, down to curls along its hem #
+  let beardLocks : ([Float], Float, Float) -> [Float] = fun (buf, at, ox) ->
+    let lock : (Float, Float) -> [Float] = fun (bx, by) -> el(buf, at, (use Float in bx + ox), by, 1.7, 1.5, 15857145., (use Float in bx * 0.08)) in
+    let buf = lock(neg(6.6), 0.5) in let buf = lock(neg(4.6), 5.2) in let buf = lock(neg(2.2), 9.4) in let buf = lock(2.4, 9.4) in let buf = lock(4.8, 5.2) in lock(6.8, 0.5);
+  let strand : ([Float], Float, Float, Float) -> [Float] = fun (buf, at, ox, bx) ->
+    let buf = mv(buf, at, (use Float in bx * 0.9 + ox), neg(4)) in
+    w7(buf, at, 33., (use Float in bx * 0.9 + ox + 1), neg(1), (use Float in bx * 0.75 + ox - 1), 3., (use Float in bx * 0.55 + ox + 0.5), (use Float in 7 - abs_float(bx) * 0.6));
+  let curl : ([Float], Float, Float, Float, Float) -> [Float] = fun (buf, at, ox, bx, by) ->
+    let buf = mv(buf, at, (use Float in bx + ox + 0.9), (use Float in by - 0.5)) in arcTo(buf, at, (use Float in bx + ox), by, 0.9, neg(0.5), 2.6);
+  let beardLines : ([Float], Float, Float) -> [Float] = fun (buf, at, ox) ->
+    let buf = w2(buf, at, 24., 13358561.) in let buf = w5(buf, at, 4., 0.7, 32., 1., 6.) in
+    let buf = strand(buf, at, ox, neg(5)) in let buf = strand(buf, at, ox, neg(3)) in let buf = strand(buf, at, ox, neg(1)) in
+    let buf = strand(buf, at, ox, 1.) in let buf = strand(buf, at, ox, 3.) in let buf = strand(buf, at, ox, 5.) in
+    let buf = curl(buf, at, ox, neg(6.6), 0.5) in let buf = curl(buf, at, ox, neg(4.6), 5.2) in let buf = curl(buf, at, ox, neg(2.2), 9.4) in
+    let buf = curl(buf, at, ox, 2.4, 9.4) in let buf = curl(buf, at, ox, 4.8, 5.2) in let buf = curl(buf, at, ox, 6.8, 0.5) in
+    w3(buf, at, 11., 32., 0.);
+  let beard : ([Float], Float, Bool) -> [Float] = fun (buf, at, side) ->
+    let (o1, o2) = (if side then (1., 2.) else (0., 0.)) in
+    let ox = (if side then 1.5 else 0.) in
+    let buf = fill(buf, at, 16317180.) in let buf = mv(buf, at, (use Float in neg(8) + o1), neg(8)) in let buf = qd(buf, at, neg(10), 3., o2, 12.) in
+    let buf = qd(buf, at, 10., 3., (use Float in 8 + o2), neg(8)) in let buf = qd(buf, at, o2, neg(2), (use Float in neg(8) + o1), neg(8)) in let buf = w1(buf, at, 10.) in
+    let buf = beardLocks(buf, at, ox) in
+    beardLines(buf, at, ox);
+  # an eye with a glint (or shut, cheering), under a bushy brow (his) or a fine arch (hers), a lash flicked up at its corner #
+  let brow : ([Float], Float, GnomeArgs, Look, Float, Float) -> [Float] = fun (buf, at, g, l, ex2, s2) ->
+    if l.beard then
+      (let buf = fill(buf, at, l.brow) in let buf = w8(buf, at, 29., (use Float in ex2 + s2 * 0.5), (if g.cheer then neg(14.2) else neg(13.4)), 3., 1.4, (use Float in s2 * 0.3), 0., 7.) in let buf = w1(buf, at, 10.) in
+        let buf = line(buf, at, l.hairDk, 0.5) in let buf = mv(buf, at, (use Float in ex2 - 2), neg(13.2)) in let buf = ln(buf, at, (use Float in ex2 + 2.4), neg(13.8)) in w1(buf, at, 11.))
+    else (let buf = w2(buf, at, 24., l.brow) in let buf = w5(buf, at, 4., 0.55, 32., 1., 6.) in
+      let buf = arcTo(buf, at, (use Float in ex2 + s2 * 0.3), (if g.cheer then neg(11.4) else neg(10.8)), 3.2, (use Float in g.pi * 1.3), (use Float in g.pi * 1.7)) in let buf = w1(buf, at, 11.) in
+      let buf = (if l.lashes && !g.cheer then (let buf = line(buf, at, 2042167., 0.4) in let buf = mv(buf, at, (use Float in ex2 + s2 * 1.3), neg(12.4)) in
+          let buf = qd(buf, at, (use Float in ex2 + s2 * 2.1), neg(12.7), (use Float in ex2 + s2 * 2.5), neg(13.3)) in w1(buf, at, 11.)) else buf) in
+      w2(buf, at, 32., 0.));
+  let eye : ([Float], Float, GnomeArgs, Look, Float, Float) -> [Float] = fun (buf, at, g, l, fx, s2) ->
+    let ex2 = (use Float in fx + s2 * 3.2) in
+    let buf = (if g.cheer then (let buf = line(buf, at, 2042167., 1.1) in let buf = arcTo(buf, at, ex2, neg(10.4), 1.7, (use Float in g.pi * 1.12), (use Float in g.pi * 1.88)) in w1(buf, at, 11.))
+      else (let buf = el(buf, at, ex2, neg(11.2), 1.5, 1.7, 2042167., 0.) in el(buf, at, (use Float in ex2 + 0.5), neg(11.8), 0.5, 0.5, 16777215., 0.))) in
+    brow(buf, at, g, l, ex2, s2);
+  # the mouth: a cheer, open wide; else lips just showing under the moustache, or a smile under the nose #
+  let mouth : ([Float], Float, GnomeArgs, Look, Float) -> [Float] = fun (buf, at, g, l, fx) ->
+    if g.cheer then
+      (let buf = fill(buf, at, 8330525.) in let buf = arcTo(buf, at, fx, neg(5), 3.4, 0.08, (use Float in g.pi - 0.08)) in let buf = w2(buf, at, 9., 10.) in
+        el(buf, at, fx, neg(2.5), 1.9, 1., 16020150., 0.))
+    else if l.beard then
+      (let buf = el(buf, at, fx, neg(3.3), 1.7, 0.75, 14251882., 0.) in let buf = w2(buf, at, 24., 9120298.) in let buf = w5(buf, at, 4., 0.9, 32., 1., 6.) in
+        let buf = arcTo(buf, at, fx, neg(5.0), 2.0, 0.4, (use Float in g.pi - 0.4)) in w3(buf, at, 11., 32., 0.))
+    else (let buf = el(buf, at, fx, neg(4.7), 1.5, 0.6, 14251882., 0.) in let buf = w2(buf, at, 24., 9120298.) in let buf = w5(buf, at, 4., 0.75, 32., 1., 6.) in
+      let buf = arcTo(buf, at, fx, neg(6.6), 1.9, 0.45, (use Float in g.pi - 0.45)) in w3(buf, at, 11., 32., 0.));
+  # the moustache sweeping out from under the nose; the round nose and its shine; the diving mask over his eyes, its strap #
+  let diveMask : ([Float], Float, Float) -> [Float] = fun (buf, at, fx) ->
+      (let buf = line(buf, at, 988970., 1.3) in let buf = mv(buf, at, (use Float in fx - 7), neg(11.5)) in let buf = ln(buf, at, neg(9.5), neg(11)) in let buf = w1(buf, at, 11.) in
+        let buf = fill(buf, at, 165063.) in let buf = rr(buf, at, (use Float in fx - 7.5), neg(15.2), 15., 7.6, 3.) in let buf = w1(buf, at, 10.) in
+        let buf = w6(buf, at, 2., 224., 242., 254., 620., 6.) in let buf = rr(buf, at, (use Float in fx - 6), neg(14), 12., 5.2, 2.2) in let buf = w1(buf, at, 10.) in
+        elA(buf, at, (use Float in fx - 3.5), neg(13), 1.6, 0.7, (255., 255., 255., 850.), neg(0.3)));
+  let noseMask : ([Float], Float, GnomeArgs, Look, Float, Bool) -> [Float] = fun (buf, at, g, l, fx, side) ->
+    let buf = (if l.beard then (let buf = el(buf, at, (use Float in fx - 3.6), neg(6.4), 4.6, 2.2, l.hair, 0.35) in let buf = el(buf, at, (use Float in fx + 3.6), neg(6.4), 4.6, 2.2, l.hair, neg(0.35)) in
+        let buf = line(buf, at, l.hairDk, 0.6) in let buf = mv(buf, at, fx, neg(7)) in let buf = ln(buf, at, (use Float in fx - 6.5), neg(5.2)) in
+        let buf = mv(buf, at, fx, neg(7)) in let buf = ln(buf, at, (use Float in fx + 6.5), neg(5.2)) in w1(buf, at, 11.)) else buf) in
+    let nz = l.nose in
+    let ny = (if l.beard then neg(8.6) else neg(8.9)) in
+    let buf = el(buf, at, (use Float in fx + (if side then 1 else 0)), ny, nz, (use Float in nz * 0.9), 15767933., 0.) in
+    let buf = elA(buf, at, (use Float in fx + (if side then 0.2 else 0 - 0.8)), (use Float in ny - 0.8 * nz / 2.9), (use Float in 0.9 * nz / 2.9), (use Float in 0.7 * nz / 2.9), (255., 255., 255., 600.), 0.) in
+    if g.diving then diveMask(buf, at, fx) else buf;
+  let face : ([Float], Float, GnomeArgs, Look, Bool) -> [Float] = fun (buf, at, g, l, side) ->
+    let buf = faceBase(buf, at, l, side) in
+    let buf = (if l.beard then beard(buf, at, side) else buf) in
+    let buf = (if l.braids then braids(buf, at, l, side) else buf) in
+    let fx = (if side then 2.5 else 0.) in
+    let buf = eye(buf, at, g, l, fx, neg(1)) in let buf = eye(buf, at, g, l, fx, 1.) in
+    let buf = mouth(buf, at, g, l, fx) in
+    noseMask(buf, at, g, l, fx, side);
+  # ---- the hair curling out under the cap at each side; the boy's fringe, or her hair parted, under the cap #
+  let curls : ([Float], Float, Look, Bool, Float) -> [Float] = fun (buf, at, l, side, s2) ->
+    let hx2 = (use Float in (if side then 1.5 else 0) + s2 * 8.2) in
+    let buf = el(buf, at, (use Float in hx2 + 0), neg(14.2), 2.1, (use Float in 2.1 * 0.85), l.hair, 0.) in
+    let buf = el(buf, at, (use Float in hx2 + s2 * 1.1), neg(12.6), 1.7, (use Float in 1.7 * 0.85), l.hair, 0.) in
+    let buf = el(buf, at, (use Float in hx2 + neg(s2) * 1.4), neg(14.8), 1.6, (use Float in 1.6 * 0.85), l.hair, 0.) in
+    let buf = line(buf, at, l.hairDk, 0.5) in let buf = arcTo(buf, at, hx2, neg(14.2), 1.2, 0.3, 2.8) in
+    let buf = arcTo(buf, at, (use Float in hx2 + s2 * 1.1), neg(12.6), 0.9, 0.3, 2.8) in w1(buf, at, 11.);
+  let fringeFrom : ([Float], Float, Float, Int) -> [Float] = fun (buf, at, ox, i) ->
+    if i > 6 then buf
+    else (let xx = (use Float in ox - 7.5 + float_of_int(i) * 2.5) in
+      let more = (if i < 6 then 0.6 else 0.) in
+      let buf = qd(buf, at, (use Float in xx + 1.25), neg(15.4), (use Float in xx + 1.25 + more), (if i - (i / 2) * 2 == 1 then neg(12.4) else neg(12.9))) in
+      fringeFrom(buf, at, ox, i + 1));
+  let underCap : ([Float], Float, Look, Bool) -> [Float] = fun (buf, at, l, side) ->
+    let ox = (if side then 1.5 else 0.) in
+    let buf = fill(buf, at, l.hair) in
+    let buf = (if l.fringe then (let buf = mv(buf, at, (use Float in ox - 7.5), neg(14.6)) in let buf = fringeFrom(buf, at, ox, 0) in ln(buf, at, (use Float in ox + 7.5), neg(14.6)))
+      else (let buf = mv(buf, at, (use Float in ox - 7.6), neg(14.4)) in let buf = qd(buf, at, (use Float in ox - 3.5), neg(14.6), ox, neg(13.2)) in
+        let buf = qd(buf, at, (use Float in ox + 3.5), neg(14.6), (use Float in ox + 7.6), neg(14.4)) in
+        let buf = ln(buf, at, (use Float in ox + 7.6), neg(15.4)) in ln(buf, at, (use Float in ox - 7.6), neg(15.4)))) in
+    let buf = w2(buf, at, 9., 10.) in
+    if l.pigtails then pigtails(buf, at, l, side) else buf;
+  # ---- the tall cap, pulled down over the brows, its tip bending back; the girl's stripes round it; its darker side, a shine, its brim #
+  let capPath : ([Float], Float) -> [Float] = fun (buf, at) ->
+    let buf = mv(buf, at, neg(10), neg(14.5)) in let buf = qd(buf, at, neg(7), neg(25), neg(1), neg(34)) in let buf = qd(buf, at, 2., neg(36), 4., neg(32.5)) in
+    let buf = qd(buf, at, 7., neg(24), 10., neg(14.5)) in qd(buf, at, 0., neg(16), neg(10), neg(14.5));
+  let stripes : ([Float], Float, Int) -> [Float] = fun (buf, at, k) ->
+    if k >= 4 then buf
+    else (let y0 = (use Float in neg(18.5) - float_of_int(k) * 4.6) in
+      let buf = mv(buf, at, neg(12), (use Float in y0 + 1.6)) in let buf = qd(buf, at, 0., (use Float in y0 - 1.4), 12., (use Float in y0 - 2.4)) in stripes(buf, at, k + 1));
+  let capEdge : ([Float], Float, Look) -> [Float] = fun (buf, at, l) ->
+    let buf = fill(buf, at, l.capDk) in let buf = mv(buf, at, 3., neg(33)) in let buf = qd(buf, at, 7., neg(24), 10., neg(14.5)) in
+    let buf = qd(buf, at, 6., neg(15.3), 4., neg(15.5)) in let buf = qd(buf, at, 4., neg(24), 3., neg(33)) in let buf = w1(buf, at, 10.) in
+    let buf = lineA(buf, at, (255., 255., 255., 250.), 1.) in let buf = mv(buf, at, neg(6), neg(17.5)) in let buf = qd(buf, at, neg(4), neg(26), neg(0.5), neg(32)) in let buf = w1(buf, at, 11.) in
+    let buf = w2(buf, at, 24., l.brim) in let buf = w5(buf, at, 4., 2., 32., 1., 6.) in
+    let buf = mv(buf, at, neg(9.6), neg(15.3)) in let buf = qd(buf, at, 0., neg(16.8), 9.6, neg(15.3)) in w3(buf, at, 11., 32., 0.);
+  let cap : ([Float], Float, Look) -> [Float] = fun (buf, at, l) ->
+    let buf = fill(buf, at, l.cap) in let buf = capPath(buf, at) in let buf = w1(buf, at, 10.) in
+    let buf = (if l.striped then (let buf = w2(buf, at, 14., 6.) in let buf = capPath(buf, at) in let buf = w1(buf, at, 15.) in
+        let buf = line(buf, at, l.stripe, 2.4) in let buf = stripes(buf, at, 0) in w2(buf, at, 11., 16.)) else buf) in
+    capEdge(buf, at, l);
+  # ---- the gnome, facing us (d 2), his back to us (0), or to the side (1 right, 3 left: still drawn facing us, turned a little), in his cell of 40 units: placed, sized and bobbing as he steps; swimming the crawl, lying forward; his shadow; the cat tail (the page's) behind him; the boy's ponytail; his boots; the tank behind him; his tunic; his arms and the lantern; his head; the cap #
+  let gnomeBody : ([Float], Float, GnomeArgs, Look, Bool, Bool, Float, Float) -> [Float] = fun (buf, at, g, l, back, side, step, wave) ->
+    let g2 = g in
+    let buf = (if l.ponytail && !back then ponytail(buf, at, l, (if side then 6.5 else 7.), neg(10), (if side then 10.5 else 9.5), 3.5, 2.6, 1.5) else buf) in
+    let buf = boot(buf, at, g2, step, neg(1)) in let buf = boot(buf, at, g2, step, 1.) in
+    let buf = (if g.diving && !back then tank(buf, at, false) else buf) in
+    let buf = tunic(buf, at, g2, l, back) in
+    let buf = arms(buf, at, g2, l, wave) in
+    let buf = (if back then backHead(buf, at, g2, l) else face(buf, at, g2, l, side)) in
+    let buf = (if back && g.diving then (let buf = line(buf, at, 988970., 1.3) in let buf = mv(buf, at, neg(8), neg(11.5)) in let buf = ln(buf, at, 8., neg(11.5)) in w1(buf, at, 11.)) else buf) in
+    let buf = (if !back then (let buf = curls(buf, at, l, side, neg(1)) in curls(buf, at, l, side, 1.)) else buf) in
+    let buf = (if !back && !l.beard then underCap(buf, at, l, side) else buf) in
+    let buf = cap(buf, at, l) in
+    w1(buf, at, 16.);
+  let gnome : (GnomeArgs, Look, [Float], Float) -> [Float] = fun (g, l, buf, at) ->
+    let d = (if g.cheer then 2 else g.d) in
+    let moving = g.moving && !g.cheer in
+    let back = d == 0 in
+    let side = d == 1 || d == 3 in
+    let flip = (if d == 3 then neg(1) else 1.) in
+    let step = (if moving then (use Float in sin(g.now / 70)) else 0.) in
+    let bob = (if g.cheer then (use Float in neg(abs_float(sin(g.now / 150))) * 6) else if moving then (use Float in neg(abs_float(step)) * 1.4) else 0.) in
+    let wave = (if g.cheer then (use Float in sin(g.now / 110) * 2.5) else 0.) in
+    let g2 = (x = g.x, y = g.y, u = g.u, d = d, ready = g.ready, moving = moving, now = g.now, diving = g.diving, loves = g.loves, lamp = g.lamp, cheer = g.cheer, swim = g.swim, stroke = g.stroke, poseT = g.poseT, hasPose = g.hasPose, tail = g.tail, wag = g.wag, shod = g.shod, finned = g.finned, pi = g.pi) in
+    let buf = w1(buf, at, 14.) in let buf = move(buf, at, g.x, g.y) in let buf = scaleBy(buf, at, (use Float in flip * g.u / 40), (use Float in g.u / 40)) in let buf = move(buf, at, 0., bob) in
+    let buf = (if (use Float in l.size != 1) then (let buf = move(buf, at, 0., 19.) in let buf = scaleBy(buf, at, l.size, l.size) in move(buf, at, 0., neg(19))) else buf) in
+    let buf = (if g.swim && g.stroke then (let buf = move(buf, at, 0., 6.) in let buf = turn(buf, at, 1.0) in move(buf, at, 0., neg(6))) else buf) in
+    let buf = (if g.hasPose then buf else elA(buf, at, 0., (use Float in 19 - bob), 13., 3.4, (0., 0., 0., 320.), 0.)) in
+    let buf = (if g.tail then (let buf = w1(buf, at, 58.) in wp(buf, at, g.wag)) else buf) in
+    gnomeBody(buf, at, g2, l, back, side, step, wave);
+  let rev_onto : ([Float], [Float]) -> [Float] = fun (xs, acc) -> case xs | [] => acc | x :: r => rev_onto(r, x :: acc) end;
+  let look : Look = (size = 1., cap = 13382451., capDk = 10027008., brim = 10027008., coat = 3368601., coatDk = 2236962., cuff = 15658734., legFar = 3355443., hair = 15658734., hair2 = 13421772., hairDk = 10066329., brow = 10066329., nose = 2.9, beard = true, dress = false, apron = 0., braids = false, pigtails = false, ponytail = false, fringe = false, lashes = false, freckles = false, striped = false, stripe = 0.);
+  let args : Float -> GnomeArgs = fun now -> (x = 240., y = 150., u = 120., d = 2, ready = true, moving = true, now = now, diving = false, loves = false, lamp = true, cheer = false, swim = false, stroke = false, poseT = 0., hasPose = false, tail = false, wag = 0., shod = false, finned = false, pi = 3.14159);
+  let view = fun m : Model -> Pure(
+    Html.node("hazel-canvas", [Attr.create("width", "480"), Attr.create("height", "320"), Attr.ops(rev_onto(gnome(args(m), look, [], 0.), []))], []));
+  let expand = Functional(fun m : Model -> m);
+  let shape = Block(50, 22)
+} in
+
+# A gnome, walking #
+let t = ^^livelit(^dig(0.)) in
+t

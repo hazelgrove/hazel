@@ -119,6 +119,7 @@
               case 19: ctx.quadraticCurveTo(b[i + 1], b[i + 2], b[i + 3], b[i + 4]); i += 5; break;
               case 20: ctx.globalAlpha = b[i + 1]; i += 2; break;
               case 22: ctx.fillStyle = `rgba(${b[i + 1]},${b[i + 2]},${b[i + 3]},${b[i + 4].toFixed(b[i + 5])})`; i += 6; break;
+              case 24: ctx.strokeStyle = rgb(b[i + 1]); i += 2; break;
               case 27: ctx.roundRect(b[i + 1], b[i + 2], b[i + 3], b[i + 4], b[i + 5]); i += 6; break;
               case 28: ctx.arc(b[i + 1], b[i + 2], b[i + 3], b[i + 4], b[i + 5]); i += 6; break;
               case 29: ctx.ellipse(b[i + 1], b[i + 2], b[i + 3], b[i + 4], b[i + 5], b[i + 6], b[i + 7]); i += 8; break;
@@ -167,7 +168,8 @@
           static get observedAttributes() { return ["width", "height"]; }
           attributeChangedCallback() { this.draw(); }
           get ops() { return this._ops; }
-          set ops(v) { if (v === this._ops) return; this._ops = v; this.draw(); }
+          // (a function returning the array: the virtual DOM diffs an object-valued property key by key, so a livelit hands one over)
+          set ops(v) { if (typeof v === "function") v = v(); if (v === this._ops) return; this._ops = v; this.draw(); }
           draw() {
             const w = +this.getAttribute("width") || 300, h = +this.getAttribute("height") || 150, cv = this._cv;
             if (cv.width !== w) cv.width = w; if (cv.height !== h) cv.height = h;

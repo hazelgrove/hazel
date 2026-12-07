@@ -275,7 +275,10 @@ let attr = (mvu: HazelDOM.t, types, v: any): Attr.t => {
           ),
         ),
       );
-    Attr.property("ops", Js.Unsafe.inject(arr));
+    /* as a function returning the array: the virtual DOM diffs an object-valued
+       property key by key, so an array set again each frame reached the
+       element as a patch of the changed indices; a function is set as it is */
+    Attr.property("ops", Js.Unsafe.inject(Js.wrap_callback(() => arr)));
   | "Create" => Attr.create(str(at(body, 0)), str(at(body, 1)))
   | "BoolAttr" =>
     let k = str(at(body, 0));
