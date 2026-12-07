@@ -187,7 +187,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
               Cons(d1', d2') |> DHExp.fresh,
             ),
           );
-    | (TypFun(tp, body, name), Poly(tp', t')) =>
+    | (TypFun(tp, body, name), Poly(_, t')) =>
       let new_ty: Typ.t =
         switch (TPat.tyvar_of_utpat(tp)) {
         | Some(tyvar) => Var(tyvar) |> Typ.temp
@@ -198,7 +198,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           DHExp.rep_id(e),
           TypFun(
             tp,
-            recur(Asc(body, Typ.subst(new_ty, tp', t')) |> DHExp.fresh),
+            recur(Asc(body, Typ.open_with(new_ty, t')) |> DHExp.fresh),
             name,
           )
           |> DHExp.fresh,

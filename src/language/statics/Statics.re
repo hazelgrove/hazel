@@ -2117,10 +2117,10 @@ and uexp_to_info_map =
         TypAp(fn_elab, Typ.normalize(ctx, utyp_info.ty)) |> rewrap;
       let (option_name, ty_body) = MatchedTyp.poly_pair_tolerant(ctx, fn.ty);
       switch (option_name) {
-      | Some(name) =>
+      | Some(_) =>
         add(
           ~elab_term,
-          ~elab_syn_ty=Typ.subst(arg_ty, name, ty_body),
+          ~elab_syn_ty=Typ.open_with(arg_ty, ty_body),
           ~marks=[],
           ~co_ctx=fn.co_ctx,
           ~probe_targets=fn.probe_targets,
@@ -2292,31 +2292,37 @@ and uexp_to_info_map =
         m,
       );
     | TypFun(utpat, body, tfname) =>
-      let (name_expected_opt, item) =
-        MatchedTyp.poly_pair_tolerant(ctx, ana);
+      let (_, item) = MatchedTyp.poly_pair_tolerant(ctx, ana);
       let m =
         utpat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utpat, m)
         |> snd;
-      let (utpat, mode_body, ctx_body) =
+      /* The body is checked against the expected body at this binder's
+         variable, and its type goes back under the binder. A binder that
+         names no variable stands for an unknown type. */
+      let (utpat, mode_body, ctx_body, close) =
         switch (TPat.tyvar_of_utpat(utpat)) {
         | Some(name) when !Ctx.is_base_typ(name) =>
           let (ctx_body, name, utpat) =
             Typ.bind_tvar(ctx, ~name, utpat, Abstract);
-          let mode_body = {
-            switch (name_expected_opt) {
-            | Some(name_expected) =>
-              Typ.subst(Var(name) |> Typ.temp, name_expected, item)
-            | None => item
-            };
-          };
-          (utpat, mode_body, ctx_body);
+          (
+            utpat,
+            Typ.open_with(Var(name) |> Typ.temp, item),
+            ctx_body,
+            Typ.close_over(name),
+          );
         | Some(_)
-        | None => (utpat, item, ctx)
+        | None => (
+            utpat,
+            Typ.open_with(Unknown(Internal) |> Typ.temp, item),
+            ctx,
+            Fn.id,
+          )
         };
       let (body, body_elab, m) = go(~ctx=ctx_body, ~ana=mode_body, body, m);
       add(
         ~elab_term=TypFun(utpat, body_elab, tfname) |> rewrap,
-        ~elab_syn_ty=Poly(utpat, body.elab_syn_ty) |> Typ.temp,
+        ~elab_syn_ty=
+          Poly(TPat.as_written(utpat), close(body.elab_syn_ty)) |> Typ.temp,
         ~marks=[],
         ~co_ctx=body.co_ctx,
         ~probe_targets=body.probe_targets,
@@ -4219,8 +4225,8 @@ and utyp_to_ty_and_info_map =
   (info, Typ.unbound_to_unknown(ctx, info.ty), m);
 }
 /* Info for a type resolve_vars has already resolved: ctx binds each name
-   it refers to as resolve_vars resolved it, and its binders, named apart
-   there, bind as they are named. */
+   it refers to as resolve_vars resolved it, and each of its binders is
+   opened (Typ.open_binder) to read the body it scopes over. */
 and resolved_utyp_to_info_map =
     (
       ~ctx,
@@ -4678,11 +4684,11 @@ and resolved_utyp_to_info_map =
       );
     add(~ty=Sum(List.rev(closed)) |> rewrap, m);
   | Poly(utpat, tbody) =>
-    let body_ctx = Typ.extend_tvar_of_utpat(ctx, utpat, Abstract);
+    let o = Typ.open_binder(ctx, utpat);
     let (body, m) =
       resolved_utyp_to_info_map(
-        tbody,
-        ~ctx=body_ctx,
+        o.enter(tbody),
+        ~ctx=o.ctx,
         ~ancestors=ancestors_inclusive,
         ~expects=TypeExpected,
         m,
@@ -4695,7 +4701,7 @@ and resolved_utyp_to_info_map =
         m,
       )
       |> snd;
-    add(~ty=Poly(utpat, body.ty) |> rewrap, m);
+    add(~ty=Poly(utpat, o.leave(body.ty)) |> rewrap, m);
   | ProofOf(e) =>
     let (_, _, m) =
       uexp_to_info_map(
@@ -4710,11 +4716,11 @@ and resolved_utyp_to_info_map =
     /* The body is read with the binder standing for the whole type,
        closed, so whatever it expands to is closed. */
     let ty = Typ.close(ctx, utyp);
-    let body_ctx = Typ.extend_tvar_of_utpat(ctx, utpat, Singleton(ty));
+    let o = Typ.open_binder(~kind=Singleton(ty), ctx, utpat);
     let m =
       resolved_utyp_to_info_map(
-        tbody,
-        ~ctx=body_ctx,
+        o.enter(tbody),
+        ~ctx=o.ctx,
         ~ancestors=ancestors_inclusive,
         ~expects=TypeExpected,
         m,

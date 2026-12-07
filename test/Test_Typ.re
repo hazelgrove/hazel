@@ -1,7 +1,12 @@
 open Alcotest;
 open Language;
 
-let typ = testable(Fmt.using(Typ.show, Fmt.string), Typ.fast_equal);
+/* Types up to the names of their own binders, whether each refers to them
+   by number, as statics holds it, or by name, as it is written. */
+let typ =
+  testable(Fmt.using(Typ.show, Fmt.string), (a, b) =>
+    Typ.fast_equal(Typ.named(a), Typ.named(b))
+  );
 
 /* [Typ.free_vars] by written name, for types with no renamed variable. */
 let free_vars = (~binder=?, ty) =>
@@ -14,22 +19,18 @@ let meet_tests = (
       "Typ meet on polymorphic types",
       `Quick,
       () => {
-        let t =
-          Typ.meet(
-            Builtins.ctx_init(Some(Int)),
+        let id = x =>
+          Typ.resolve_vars(
+            Ctx.empty,
             Poly(
-              Var(TyVar.of_written("a")) |> TPat.temp,
-              Var(TyVar.of_written("a")) |> Typ.temp,
-            )
-            |> Typ.temp,
-            Poly(
-              Var(TyVar.of_written("b")) |> TPat.temp,
-              Var(TyVar.of_written("b")) |> Typ.temp,
+              Var(TyVar.of_written(x)) |> TPat.temp,
+              Var(TyVar.of_written(x)) |> Typ.temp,
             )
             |> Typ.temp,
           );
+        let t = Typ.meet(Builtins.ctx_init(Some(Int)), id("a"), id("b"));
         check(
-          option(testable(Fmt.using(Typ.show, Fmt.string), Typ.fast_equal)),
+          option(typ),
           "Type all alpha equivalent",
           Some(
             Poly(
@@ -312,7 +313,7 @@ let alias_cycle_tests = {
 
 /* Typ.normalize of a type whose binder is named as something in ctx. */
 let normalize_binder_tests = {
-  module F = IdTagged.FreshGrammar;
+  module F = TyVar_Util.Resolved;
   /* As statics binds an alias: named by its site, its definition read
      where the earlier aliases are in scope. */
   let alias = (ctx, name, id, ty) =>
@@ -556,19 +557,24 @@ let unshadow_tests = {
         },
       ),
       test_case(
-        "Typ.subst renames a clashing binder apart from the substituted name",
+        "a binder captures nothing Typ.subst puts under it",
         `Quick,
-        () =>
-        check(
-          typ,
-          "poly U -> U",
-          poly(written("U"), u => u),
-          Typ.subst(
-            var(t),
-            Var(renamed("T", 1)) |> TPat.temp,
-            poly(t, t => t),
-          ),
-        )
+        () => {
+          let x = written("X");
+          check(
+            typ,
+            "poly T/1 -> T -> T/1",
+            poly(renamed("T", 1), bound => arrow(var(t), bound)),
+            Typ.subst(
+              var(t),
+              Var(x) |> TPat.temp,
+              Typ.resolve_vars(
+                in_scope([x]),
+                poly(t, bound => arrow(var(x), bound)),
+              ),
+            ),
+          );
+        },
       ),
       test_case(
         "Typ.unbound_to_unknown makes only the names ctx does not bind unknown",
@@ -595,7 +601,7 @@ let unshadow_tests = {
         )
       ),
       test_case(
-        "Typ.resolve_vars names the latest binding and renames a shadowing binder",
+        "Typ.resolve_vars names the latest binding, and a type's own binder apart from it",
         `Quick,
         () =>
         check(
@@ -840,15 +846,22 @@ let unshadow_tests = {
         },
       ),
       test_case(
-        "Typ.subst keeps the id of a binder it renames apart",
+        "Typ.named keeps the id of a binder it names apart",
         `Quick,
         () => {
           let binder = Id.mk();
+          let (a, b) = (written("A"), written("B"));
+          /* poly B -> B -> A, with the B in scope outside it put for A */
           let renamed =
-            Typ.subst(
-              var(written("B")),
-              Var(written("A")) |> TPat.temp,
-              poly_at(binder, written("B"), var(written("A"))),
+            Typ.named(
+              Typ.subst(
+                var(b),
+                Var(a) |> TPat.temp,
+                Typ.resolve_vars(
+                  in_scope([a]),
+                  poly_at(binder, b, arrow(var(b), var(a))),
+                ),
+              ),
             );
           switch (Typ.term_of(renamed)) {
           | Poly(tp, _) =>
@@ -1508,7 +1521,7 @@ let diff_tests = (
   ],
 );
 
-module F = IdTagged.FreshGrammar;
+module F = TyVar_Util.Resolved;
 let sv = (x, ty) => F.Sig.sig_let(F.Pat.asc(F.Pat.var(x), ty));
 let st = (t, ty) => F.Sig.sig_type(F.TPat.var(t), ty);
 let sg = items => F.Typ.sig_(items);
@@ -2069,7 +2082,7 @@ let subst_tests = {
 };
 
 let meet_rec_binder_tests = {
-  module F = IdTagged.FreshGrammar;
+  module F = TyVar_Util.Resolved;
   let ctx = Builtins.ctx_init(None);
   let rec_ = (x, body) => F.Typ.rec_(F.TPat.var(x), body(F.Typ.var(x)));
   let poly = (x, body) => F.Typ.poly(F.TPat.var(x), body(F.Typ.var(x)));
@@ -2208,7 +2221,7 @@ let alias_def =
   );
 
 let recursive_def_tests = {
-  module F = IdTagged.FreshGrammar;
+  module F = TyVar_Util.Resolved;
   let int_and = ty => F.Typ.prod([F.Typ.int(), ty]);
   let case = (name, alias, def, expected) =>
     test_case(name, `Quick, () =>
@@ -2292,7 +2305,7 @@ let recursive_def_tests = {
 };
 
 let unroll_tests = {
-  module F = IdTagged.FreshGrammar;
+  module F = TyVar_Util.Resolved;
   let x = F.TPat.var("x");
   let y = F.TPat.var("y");
   let int_list = F.Typ.rec_(x, F.Typ.prod([F.Typ.int(), F.Typ.var("x")]));
@@ -2351,31 +2364,39 @@ let unroll_tests = {
         ),
       ),
       {
-        let inner =
-          F.Typ.rec_(y, F.Typ.prod([F.Typ.var("x"), F.Typ.var("y")]));
-        let outer = F.Typ.rec_(x, F.Typ.prod([F.Typ.var("x"), inner]));
+        /* each binder stands for the type it binds: the outer for the
+           whole, the inner for the outer's body at the whole */
+        let whole =
+          F.Typ.rec_(
+            x,
+            F.Typ.rec_(y, F.Typ.prod([F.Typ.var("x"), F.Typ.var("y")])),
+          );
         case(
           "nested binders unroll to the first non-Rec head",
           Some(
             F.Typ.prod([
-              outer,
-              F.Typ.rec_(y, F.Typ.prod([outer, F.Typ.var("y")])),
+              whole,
+              F.Typ.rec_(y, F.Typ.prod([whole, F.Typ.var("y")])),
             ]),
           ),
-          F.Typ.rec_(x, inner),
+          whole,
         );
       },
-      case(
-        "a binder with a hole unrolls to its body",
-        Some(F.Typ.prod([F.Typ.int(), int_list])),
-        F.Typ.rec_(
-          x,
+      {
+        let whole =
           F.Typ.rec_(
-            F.TPat.empty_hole(),
-            F.Typ.prod([F.Typ.int(), F.Typ.var("x")]),
-          ),
-        ),
-      ),
+            x,
+            F.Typ.rec_(
+              F.TPat.empty_hole(),
+              F.Typ.prod([F.Typ.int(), F.Typ.var("x")]),
+            ),
+          );
+        case(
+          "a binder with a hole unrolls to its body",
+          Some(F.Typ.prod([F.Typ.int(), whole])),
+          whole,
+        );
+      },
       case(
         "a non-recursive type is unchanged",
         Some(F.Typ.int()),
@@ -2386,7 +2407,7 @@ let unroll_tests = {
 };
 
 let meet_rec_tests = {
-  module F = IdTagged.FreshGrammar;
+  module F = TyVar_Util.Resolved;
   let ctx = Builtins.ctx_init(None);
   let t = F.TPat.var("T");
   let unknown = () => F.Typ.unknown(Internal);
@@ -2449,7 +2470,7 @@ let meet_rec_tests = {
 /* Pairs that regenerate themselves when unrolled: the comparison must come
    back to a pair it has seen and stop there. */
 let meet_out_of_phase_tests = {
-  module F = IdTagged.FreshGrammar;
+  module F = TyVar_Util.Resolved;
   let ctx = Builtins.ctx_init(None);
   let b = F.TPat.var("b");
   /* rec b -> Int -> Int -> b */
@@ -2487,7 +2508,230 @@ let meet_out_of_phase_tests = {
   );
 };
 
+/* A type's own binders (rec, poly) are referred to by number where
+   statics holds the type. */
+let own_binder_tests = {
+  module W = IdTagged.FreshGrammar;
+  let resolve = Typ.resolve_vars(Ctx.empty);
+  /* What each type variable in [ty] is: the number of the binder of [ty]
+     it refers to, or None for a name. Each in the order it is written. */
+  let indices = (ty: Typ.t): list(option(int)) => {
+    let found = ref([]);
+    let _ =
+      Typ.map_term(
+        ~f_typ=
+          (continue, ty) =>
+            switch (ty.term) {
+            | Var(x) =>
+              found := [TyVar.index(x), ...found^];
+              ty;
+            | _ => continue(ty)
+            },
+        ty,
+      );
+    List.rev(found^);
+  };
+  let a = W.TPat.var("a");
+  let b = W.TPat.var("b");
+  let t = W.TPat.var("T");
+  let pair = (x, y) => W.Typ.prod([W.Typ.var(x), W.Typ.var(y)]);
+  let int_list =
+    W.Typ.rec_(W.TPat.var("L"), W.Typ.prod([W.Typ.int(), W.Typ.var("L")]));
+  let body = (ty: Typ.t): Typ.t =>
+    switch (ty.term) {
+    | Poly(_, body)
+    | Rec(_, body) => body
+    | _ => fail("expected a type that binds")
+    };
+  (
+    "Typ own binders",
+    [
+      test_case(
+        "a reference counts the binders between it and its own", `Quick, () =>
+        check(
+          list(option(int)),
+          "poly a -> poly b -> (a, b, c)",
+          [Some(1), Some(0), None],
+          indices(
+            resolve(
+              W.Typ.poly(
+                a,
+                W.Typ.poly(
+                  b,
+                  W.Typ.prod([
+                    W.Typ.var("a"),
+                    W.Typ.var("b"),
+                    W.Typ.var("c"),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+        )
+      ),
+      test_case("the nearest binder of a name is the one it means", `Quick, () =>
+        check(
+          list(option(int)),
+          "rec T -> (T, rec T -> T)",
+          [Some(0), Some(0)],
+          indices(
+            resolve(
+              W.Typ.rec_(
+                t,
+                W.Typ.prod([
+                  W.Typ.var("T"),
+                  W.Typ.rec_(t, W.Typ.var("T")),
+                ]),
+              ),
+            ),
+          ),
+        )
+      ),
+      test_case(
+        "a signature member written nearer than a binder is what its name means",
+        `Quick,
+        () =>
+        check(
+          list(option(int)),
+          "rec T -> {type T = Int; let x : (T, rec T -> T)}",
+          [None, Some(0)],
+          indices(
+            resolve(
+              W.Typ.rec_(
+                t,
+                W.Typ.sig_([
+                  W.Sig.sig_type(t, W.Typ.int()),
+                  W.Sig.sig_let(
+                    W.Pat.asc(
+                      W.Pat.var("x"),
+                      W.Typ.prod([
+                        W.Typ.var("T"),
+                        W.Typ.rec_(t, W.Typ.var("T")),
+                      ]),
+                    ),
+                  ),
+                ]),
+              ),
+            ),
+          ),
+        )
+      ),
+      test_case(
+        "a binder in scope where a type is resolved does not capture a name in it",
+        `Quick,
+        () => {
+          let id = Id.mk();
+          let outer = TyVar.at("T", Binder(id));
+          let ctx =
+            Ctx.extend_tvar(
+              Ctx.empty,
+              {
+                name: outer,
+                id,
+                kind: Abstract,
+              },
+            );
+          check(
+            list(option(int)),
+            "(T, rec T -> T)",
+            [None, Some(0)],
+            indices(
+              Typ.resolve_vars(
+                ctx,
+                W.Typ.prod([
+                  W.Typ.var("T"),
+                  W.Typ.rec_(t, W.Typ.var("T")),
+                ]),
+              ),
+            ),
+          );
+        },
+      ),
+      test_case(
+        "open_with puts the argument for the binder under the binders between",
+        `Quick,
+        () =>
+        check(
+          typ,
+          "poly b -> (rec L -> (Int, L), b)",
+          resolve(W.Typ.poly(b, W.Typ.prod([int_list, W.Typ.var("b")]))),
+          Typ.open_with(
+            resolve(int_list),
+            body(resolve(W.Typ.poly(a, W.Typ.poly(b, pair("a", "b"))))),
+          ),
+        )
+      ),
+      test_case(
+        "an argument naming a variable as a binder under it does is not captured",
+        `Quick,
+        () => {
+          let free_b = Typ.temp(Var(TyVar.at("b", Binder(Id.mk()))));
+          check(
+            list(option(int)),
+            "poly b -> (b, b), the first the argument",
+            [None, Some(0)],
+            indices(
+              Typ.open_with(
+                free_b,
+                body(
+                  resolve(W.Typ.poly(a, W.Typ.poly(b, pair("a", "b")))),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+      test_case(
+        "close_over puts a variable's mentions under a binder, and open_with takes them out",
+        `Quick,
+        () => {
+          let x = TyVar.at("x", Binder(Id.mk()));
+          let var_x = Typ.temp(Var(x));
+          let ty =
+            Typ.temp(
+              Prod([var_x, resolve(W.Typ.poly(b, W.Typ.var("b")))]),
+            );
+          let closed = Typ.close_over(x, Typ.temp(Poly(b, ty)));
+          check(
+            list(option(int)),
+            "poly b -> (x, poly b -> b), under x's binder",
+            [Some(1), Some(0)],
+            indices(closed),
+          );
+          check(
+            typ,
+            "back",
+            Typ.temp(Poly(b, ty)),
+            Typ.open_with(var_x, closed),
+          );
+        },
+      ),
+      test_case(
+        "types that differ only in what their binders are called meet as one",
+        `Quick,
+        () =>
+        check(
+          option(typ),
+          "rec L -> (Int, L) and rec M -> (Int, M)",
+          Some(resolve(int_list)),
+          Typ.meet(
+            Ctx.empty,
+            resolve(int_list),
+            resolve(
+              W.Typ.rec_(
+                W.TPat.var("M"),
+                W.Typ.prod([W.Typ.int(), W.Typ.var("M")]),
+              ),
+            ),
+          ),
+        )
+      ),
+    ],
+  );
+};
+
 let tests = [
+  own_binder_tests,
   meet_tests,
   fun_in_tests,
   normalize_binder_tests,

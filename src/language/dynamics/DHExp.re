@@ -74,10 +74,10 @@ let ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
             | Some(x') when TyVar.equal(x, x') => exp
             | Some(_)
             | None => continue(exp)
-            /* Capture avoidance inside embedded types is handled by
-               `Typ.subst`, which alpha-renames clashing binders. The
-               `TypFun` binder here is on the expression side, not the
-               type side, so it cannot capture free type variables in `s`. */
+            /* A binder inside an embedded type binds no name, so it
+               captures nothing of `s` (see Typ.subst). The `TypFun` binder
+               here is on the expression side, not the type side, so it
+               cannot capture free type variables in `s`. */
             }
           | Asc(_)
           | FixF(_)
