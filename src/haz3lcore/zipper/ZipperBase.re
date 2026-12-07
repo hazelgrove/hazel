@@ -120,7 +120,14 @@ module MapPiece = {
      the caret (ProjectorPerform.update, through fast_local_seg's general
      case) walks the whole zipper, and rebuilding every tile it passed made
      the whole program new objects, for the copy and for every layer
-     downstream that keys on piece identity (Segment.ptr_eq). */
+     downstream that keys on piece identity (Segment.ptr_eq).
+
+     Contract for updaters: return [p] itself (the same object) for a piece
+     you leave alone; an equal-but-fresh copy counts as a change, which is
+     safe but loses the sharing. Order: the pass is depth first and
+     interleaved, f(p0), then p0's children, then f(p1), and so on, so an
+     updater must not depend on seeing every piece of a segment before any
+     recursion into children. */
   let rec of_segment = (f: updater, seg: Segment.t): Segment.t => {
     let changed = ref(false);
     let out =

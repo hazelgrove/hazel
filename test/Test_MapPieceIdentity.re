@@ -29,7 +29,9 @@ let rec last_tile = (seg: Segment.t): option(Tile.t) =>
       | Some(inner) => Some(inner)
       | None => Some(t)
       }
-    | _ => acc
+    | Grout(_)
+    | Projector(_)
+    | Secondary(_) => acc
     }
   );
 
@@ -44,6 +46,21 @@ let replace_by_copy = (id: Id.t, p: Piece.t): Segment.t =>
     ]
   | p => [p]
   };
+
+/* The first tile satisfying pred, depth-first, innermost first. */
+let rec find_tile = (pred: Tile.t => bool, seg: Segment.t): option(Tile.t) =>
+  List.find_map(seg, ~f=(p: Piece.t) =>
+    switch (p) {
+    | Tile(t) =>
+      switch (List.find_map(t.children, ~f=find_tile(pred))) {
+      | Some(inner) => Some(inner)
+      | None => pred(t) ? Some(t) : None
+      }
+    | Grout(_)
+    | Projector(_)
+    | Secondary(_) => None
+    }
+  );
 
 let program = "let a = 1 in\nlet b = (2 + 3) * a in\nlet c = [a, b] in\nc";
 
@@ -85,6 +102,8 @@ let tests = (
           true,
           phys_equal(List.hd_exn(out), List.hd_exn(seg)),
         );
+        /* The change is in the last item, so every top-level piece before
+           the last `let` is kept. */
         let kept =
           List.length(
             List.filter(
@@ -92,11 +111,187 @@ let tests = (
               List.zip_exn(out, seg),
             ),
           );
+        let last_let_index =
+          List.foldi(seg, ~init=0, ~f=(i, acc, p: Piece.t) =>
+            switch (p) {
+            | Tile(t) when !List.is_empty(t.children) => i
+            | Tile(_)
+            | Grout(_)
+            | Projector(_)
+            | Secondary(_) => acc
+            }
+          );
         check(
           bool,
-          "most top-level pieces are kept",
+          "every top-level piece before the changed item is kept",
           true,
-          kept >= List.length(seg) - 2,
+          kept >= last_let_index,
+        );
+        check(
+          bool,
+          "the changed piece is not kept",
+          true,
+          kept < List.length(seg),
+        );
+      },
+    ),
+    test_case(
+      "an updater that deletes a piece",
+      `Quick,
+      () => {
+        let seg = segment_of(program);
+        let target =
+          switch (last_tile(seg)) {
+          | Some(t) => t.id
+          | None => fail("no tile")
+          };
+        let out =
+          ZipperBase.MapPiece.of_segment(
+            (p: Piece.t) =>
+              switch (p) {
+              | Tile(t) when Id.equal(t.id, target) => []
+              | Tile(_)
+              | Grout(_)
+              | Projector(_)
+              | Secondary(_) => [p]
+              },
+            seg,
+          );
+        check(bool, "the segment changed", false, phys_equal(out, seg));
+        check(
+          bool,
+          "the first piece is the same object",
+          true,
+          phys_equal(List.hd_exn(out), List.hd_exn(seg)),
+        );
+        check(
+          bool,
+          "the target is gone",
+          true,
+          switch (last_tile(out)) {
+          | Some(t) => !Id.equal(t.id, target)
+          | None => true
+          },
+        );
+      },
+    ),
+    test_case(
+      "an updater that expands a piece to several",
+      `Quick,
+      () => {
+        let seg = segment_of(program);
+        let first = List.hd_exn(seg);
+        let out =
+          ZipperBase.MapPiece.of_segment(
+            p => phys_equal(p, first) ? [p, p] : [p],
+            seg,
+          );
+        check(bool, "the segment changed", false, phys_equal(out, seg));
+        check(
+          int,
+          "one more piece",
+          List.length(seg) + 1,
+          List.length(out),
+        );
+        check(
+          bool,
+          "both copies are the original piece",
+          true,
+          phys_equal(List.nth_exn(out, 0), first)
+          && phys_equal(List.nth_exn(out, 1), first),
+        );
+        check(
+          bool,
+          "the rest is kept",
+          true,
+          phys_equal(List.nth_exn(out, 2), List.nth_exn(seg, 1)),
+        );
+      },
+    ),
+    test_case(
+      "a change in a tile's second child keeps the first child",
+      `Quick,
+      () => {
+        let seg = segment_of("if a + 1 then b + 2 else 3");
+        let two_kids = (t: Tile.t) => List.length(t.children) >= 2;
+        let list_tile =
+          switch (find_tile(two_kids, seg)) {
+          | Some(t) => t
+          | None => fail("no tile with two children")
+          };
+        let second = List.nth_exn(list_tile.children, 1);
+        let target =
+          switch (last_tile(second)) {
+          | Some(t) => t.id
+          | None => fail("no tile in second child")
+          };
+        let out =
+          ZipperBase.MapPiece.of_segment(replace_by_copy(target), seg);
+        check(bool, "the segment changed", false, phys_equal(out, seg));
+        let list_tile' =
+          switch (find_tile(two_kids, out)) {
+          | Some(t) => t
+          | None => fail("no tile with two children in the output")
+          };
+        check(
+          bool,
+          "the first child is the same object",
+          true,
+          phys_equal(
+            List.nth_exn(list_tile'.children, 0),
+            List.nth_exn(list_tile.children, 0),
+          ),
+        );
+        check(
+          bool,
+          "the second child changed",
+          false,
+          phys_equal(
+            List.nth_exn(list_tile'.children, 1),
+            List.nth_exn(list_tile.children, 1),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "go over a zipper: no change keeps the siblings, a change does not",
+      `Quick,
+      () => {
+        let z =
+          switch (
+            PersistentZipper.parse_text(~source="t", ~root=Exp, program)
+          ) {
+          | Some(z) => z
+          | None => fail("did not parse")
+          };
+        let z' = ZipperBase.MapPiece.go(p => [p], z);
+        check(
+          bool,
+          "left siblings are the same object",
+          true,
+          phys_equal(fst(z'.relatives.siblings), fst(z.relatives.siblings)),
+        );
+        check(
+          bool,
+          "right siblings are the same object",
+          true,
+          phys_equal(snd(z'.relatives.siblings), snd(z.relatives.siblings)),
+        );
+        let target =
+          switch (last_tile(Zipper.unselect_and_zip(z))) {
+          | Some(t) => t.id
+          | None => fail("no tile")
+          };
+        let z'' = ZipperBase.MapPiece.go(replace_by_copy(target), z);
+        check(
+          bool,
+          "a change shows up in the siblings",
+          false,
+          phys_equal(fst(z''.relatives.siblings), fst(z.relatives.siblings))
+          && phys_equal(
+               snd(z''.relatives.siblings),
+               snd(z.relatives.siblings),
+             ),
         );
       },
     ),
