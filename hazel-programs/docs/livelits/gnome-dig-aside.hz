@@ -348,6 +348,149 @@ let ^dig = {
       (let nearest : [Mon] -> Float = fun ms -> case ms | [] => 100 | m :: more => (let v = (if m.stun > 0 then 100 else absi(m.c - c) + absi(m.r - r)) in let u = nearest(more) in if v < u then v else u) end in nearest(g.mons))) in
     let pick : (Float, Float, Float) -> Float = fun (d, bd, bv) -> if d > 3 then bd else (let v = far(d) in if v > bv then pick(d + 1, d, v) else pick(d + 1, bd, bv)) in
     (dir = pick(0, 0 - 1, 0 - 1), flash = fl, blast = false);
+  # Gnome dig's scene (0.0.63; Matthew: "let's add trees and other veg on top. Let's add lots of realistic tree roots as background. let's generate that geometry for roots with more Hazel code. also add mushrooms and myclieum, and underground ants, and other burrowing inspects. also add burrowing animals"): a level's trees, bushes, plants and mushrooms on top; and below, each tree's roots, the mycelium spreading out from each mushroom, an ant nest, a rabbit's burrow, a mole's run, a badger's sett, and the worms, grubs and beetles in the earth; all from the level's seed. The page draws it behind the game; the game's rules (Dig) never see it #
+  # (0.0.163) Its numbers are Floats, under use Float in, as JavaScript's are doubles: every one a whole number far under 2^53, so exact (the largest, a seed times 48271 in next, about 1.0e14; exact for any seed under 1.8e11, and the page's are under 2.1e9). A division is the floor of its quotient where the number divided is never below zero (a seed, a length, a width, a count); quot, the quotient truncated toward zero as an Int division's was, where it might be (a cosine or a sine times a length, as a root or a tunnel heads up or to the left); and md the remainder after quot, with the sign of the number divided, as with Ints, since a direction may be below zero (not float_mod, which the interpreter works out inexactly) #
+  let quot : (Float, Float) -> Float = fun (a, b) -> use Float in if a < 0 then 0 - floor((0 - a) / b) else floor(a / b);
+  let md : (Float, Float) -> Float = fun (a, b) -> use Float in a - quot(a, b) * b;
+  let next : Float -> Float = fun s -> use Float in md(s * 48271, 2147483647);
+  let at : ([Float], Float) -> Float = fun (xs, i) -> use Float in case xs | [] => 0 | x :: rest => if i <= 0 then x else at(rest, i - 1) end;
+  # ---- Directions, every 10 degrees: 0 to the right, 9 straight down, 18 to the left (y grows downward); their cosines and sines, in thousandths ---- #
+  let cosines : [Float] = [1000., 985., 940., 866., 766., 643., 500., 342., 174., 0., 0. -. 174., 0. -. 342., 0. -. 500., 0. -. 643., 0. -. 766., 0. -. 866., 0. -. 940., 0. -. 985., 0. -. 1000., 0. -. 985., 0. -. 940., 0. -. 866., 0. -. 766., 0. -. 643., 0. -. 500., 0. -. 342., 0. -. 174., 0., 174., 342., 500., 643., 766., 866., 940., 985.];
+  let cosd : Float -> Float = fun a -> use Float in at(cosines, md(md(a, 36) + 36, 36));
+  let sind : Float -> Float = fun a -> use Float in cosd(a - 9);
+  # ---- Growing a root, or a thread of mycelium, a segment at a time ---- #
+  # from x, y heading a, segments len long and w wide (these two in hundredths of the scene's units, so that taking a little off each segment, in whole numbers, does not take off a whole unit: 0.0.65), n more of them; the lines onto acc. A root (kind 0) wanders a little, is drawn downward a third of the time, grows thinner and shorter, and 30 segments in 100 put out a side root, 30 to 50 degrees off, thinner; a taproot (kind 2) the same, but drawn downward two times in three, so it goes deep (0.0.65, Matthew: "the roots should go as deep as the screen"), its side roots ordinary roots; a thread (kind 1) wanders more, stays as fine all along, and 30 in 100 branch. Either stops at the edges, at the surface and at the bottom #
+  let grow : (Float, Float, Float, Float, Float, Float, Float, Float, [Line]) -> [Line] = fun (x, y, a, len, w, n, seed, kind, acc) -> use Float in
+    if n <= 0 || w < 200 || y > 1595 || y < 100 || x < 0 || x > 1400 then acc else
+    let s1 = next(seed) in
+    let wander = (if kind == 1 then md(floor(s1 / 11), 5) - 2 else md(floor(s1 / 11), 3) - 1) in
+    let pull = (if (kind == 0 && md(floor(s1 / 13), 3) == 0) || (kind == 2 && md(floor(s1 / 13), 3) != 0) then (if a < 9 then 1 else if a > 9 then 0 - 1 else 0) else 0) in
+    let a1 = (let b = a + wander + pull in if b < 1 then 1 else if b > 17 then 17 else b) in
+    let x1 = x + quot(cosd(a1) * len, 100000) in let y1 = y + quot(sind(a1) * len, 100000) in
+    let line = (x0 = x, y0 = y, x1 = x1, y1 = y1, w = floor(w / 100)) in
+    let side = (if md(floor(s1 / 211), 2) == 0 then 1 else 0 - 1) in
+    let acc1 = (if n > 2 && md(floor(s1 / 101), 100) < 30
+                then grow(x1, y1, a1 + side * (3 + md(floor(s1 / 307), 3)), floor(len * 8 / 10), (if kind == 1 then w else floor(w * 6 / 10)), floor(n / 2), next(s1 + 7), (if kind == 2 then 0 else kind), line :: acc)
+                else line :: acc) in
+    grow(x1, y1, a1, floor(len * (if kind == 1 then 970 else 985) / 1000), (if kind == 1 then w else floor(w * 965 / 1000)), n - 1, s1, kind, acc1);
+  # a tree's roots: a taproot straight down from the foot of its trunk, as deep as the ground goes, and six side roots spreading out and down from it, 10, 20 and 40 degrees below level either way; a bigger tree's thicker and longer #
+  let tree_roots : ([Thing], Float, [Line]) -> [Line] = fun (ts, seed, acc) -> use Float in
+    case ts
+    | [] => acc
+    | t :: rest =>
+      let k = t.size in
+      let side : (Float, Float, [Line]) -> [Line] = fun (a, s, l) -> grow(t.x, 100, a, 55 * k, 15 * k, 30, s, 0, l) in
+      let s1 = next(seed + t.x) in
+      let l0 = grow(t.x, 100, 9, 58 * k, 22 * k, 60, s1, 2, acc) in
+      let l1 = side(1, next(s1 + 1), side(17, next(s1 + 2), l0)) in
+      let l2 = side(2, next(s1 + 3), side(16, next(s1 + 4), l1)) in
+      tree_roots(rest, next(s1 + 9), side(4, next(s1 + 5), side(14, next(s1 + 6), l2)))
+    end;
+  # a mushroom's mycelium: seven fine threads spreading out under it, from straight across to straight down #
+  let mycelium : ([Thing], Float, [Line]) -> [Line] = fun (ms, seed, acc) -> use Float in
+    case ms
+    | [] => acc
+    | m :: rest =>
+      let one : (Float, Float, [Line]) -> [Line] = fun (a, s, l) -> grow(m.x, 104, a, 2400, 300, 14, s, 1, l) in
+      let s1 = next(seed + m.x) in
+      mycelium(rest, next(s1 + 9), one(1, next(s1 + 1), one(4, next(s1 + 2), one(7, next(s1 + 3), one(9, next(s1 + 4), one(11, next(s1 + 5), one(14, next(s1 + 6), one(17, next(s1 + 7), acc))))))))
+    end;
+  # ---- Things by chance ---- #
+  let append_things : ([Thing], [Thing]) -> [Thing] = fun (xs, ys) -> case xs | [] => ys | x :: rest => x :: append_things(rest, ys) end;
+  # n things of a kind, x from x0 up to x1 and y from y0 up to y1, sizes from 70 to 130; and the seed after them #
+  let scatter : (Float, Float, Float, Float, Float, Float, Float, [Thing]) -> ([Thing], Float) = fun (n, kind, x0, x1, y0, y1, seed, acc) -> use Float in
+    if n <= 0 then (acc, seed) else
+    let s1 = next(seed) in
+    scatter(n - 1, kind, x0, x1, y0, y1, s1, (kind = kind, x = x0 + md(floor(s1 / 7), x1 - x0), y = y0 + md(floor(s1 / 1000), y1 - y0), size = 70 + md(floor(s1 / 31), 61), v = md(floor(s1 / 97), 1000)) :: acc);
+  # the trees: of the places along the surface (none over the shaft in the middle), each one in two, an oak, a pine or a birch; at least two #
+  let trees : ([Float], Float, [Thing]) -> ([Thing], Float) = fun (xs, seed, acc) -> use Float in
+    case xs
+    | [] => (acc, seed)
+    | x :: rest =>
+      let s1 = next(seed) in
+      let have = (case acc | [] => 0 | _ :: more => (case more | [] => 1 | _ :: _ => 2 end) end) in
+      if md(floor(s1 / 7), 2) == 0 || (have < 2 && (case rest | [] => true | _ :: more => (case more | [] => true | _ :: _ => false end) end))
+      then trees(rest, s1, (kind = md(floor(s1 / 13), 3), x = x + md(floor(s1 / 101), 60) - 30, y = 100, size = 80 + md(floor(s1 / 31), 40), v = md(floor(s1 / 97), 1000)) :: acc)
+      else trees(rest, s1, acc)
+    end;
+  # ---- The burrows ---- #
+  # a tunnel from x, y heading a, n segments len long and w wide, wandering by up to a step either way within lo and hi; its lines onto acc, and where it ends #
+  let tunnel : (Float, Float, Float, Float, Float, Float, Float, Float, Float, [Line]) -> ([Line], Float, Float) = fun (x, y, a, lo, hi, len, w, n, seed, acc) -> use Float in
+    if n <= 0 then (acc, x, y) else
+    let s1 = next(seed) in
+    let a1 = (let b = a + md(floor(s1 / 11), 3) - 1 in if b < lo then lo else if b > hi then hi else b) in
+    let x1 = (let v = x + quot(cosd(a1) * len, 1000) in if v < 40 then 40 else if v > 1360 then 1360 else v) in
+    let y1 = y + quot(sind(a1) * len, 1000) in
+    tunnel(x1, y1, a1, lo, hi, len, w, n - 1, s1, (x0 = x, y0 = y, x1 = x1, y1 = y1, w = w) :: acc);
+  # the ants' nest: a gallery down from the anthill at x, a chamber off it every other segment, to one side and the other #
+  let nest : (Float, Float, Float, Float, Float, [Line], [Thing]) -> ([Line], [Thing]) = fun (x, y, k, n, seed, lines, rooms) -> use Float in
+    if k >= n then (lines, rooms) else
+    let s1 = next(seed) in
+    let (l1, x1, y1) = tunnel(x, y, 9, 7, 11, 60, 9, 1, s1, lines) in
+    if md(k, 2) == 1 then
+      (let dir = (if md(k, 4) == 1 then 1 else 0 - 1) in
+       let (l2, cx, cy) = tunnel(x1, y1, (if dir > 0 then 2 else 16), (if dir > 0 then 0 else 14), (if dir > 0 then 4 else 18), 45, 7, 2, next(s1 + 3), l1) in
+       nest(x1, y1, k + 1, n, s1, l2, (kind = 11, x = cx, y = cy, size = 60 + md(floor(s1 / 31), 30), v = md(floor(s1 / 97), 1000)) :: rooms))
+    else nest(x1, y1, k + 1, n, s1, l1, rooms);
+  # ---- The scene ---- #
+  # (0.0.68) where an animal of a kind is, in the scene's units (the middle of its cell, a little low), from the game's animals #
+  let spot : ([Animal], Float) -> (Float, Float) = fun (ans, k) -> use Float in case ans | [] => (700, 600) | a :: rest => if a.kind == k then (a.c * 100 + 50, a.r * 100 + 55) else spot(rest, k) end;
+  # a level's scene from its seed: the trees, the bushes, grass, flowers, ferns and mushrooms on top; the anthill and its nest; (0.0.68) the rabbit's burrow up from its chamber to the surface, the mole's run across from its chamber and the badger's sett from its, these three where the game's animals are (ans; the page draws the animals themselves, where the rules have them); the trees' roots and the mushrooms' mycelium; worms, grubs and beetles here and there #
+  let scene : (Float, Float, [Animal]) -> Scene = fun (seed, level, ans) -> use Float in
+    let s0 = next(seed + 17 + level * 101) in
+    let left = md(floor(s0 / 7), 2) == 0 in
+    let ax = (if left then 160 + md(floor(s0 / 11), 200) else 1040 + md(floor(s0 / 11), 200)) in
+    let (ts, s1) = trees([70, 230, 390, 530, 970, 1120, 1300], next(s0 + 1), []) in
+    let (bushes, s2) = scatter(2, 3, 40, 1360, 100, 101, s1, []) in
+    let (grass, s3) = scatter(22, 4, 10, 1390, 100, 101, s2, []) in
+    let (flowers, s4) = scatter(8, 5, 20, 1380, 100, 101, s3, []) in
+    let (ferns, s5) = scatter(3, 6, 30, 1370, 100, 101, s4, []) in
+    let (reds, s6) = scatter(2, 7, 40, 620, 100, 101, s5, []) in
+    let (browns, s7) = scatter(2, 8, 880, 1360, 100, 101, s6, []) in
+    let anthill = (kind = 9, x = ax, y = 100, size = 100, v = 0) in
+    let (ant_lines, chambers) = nest(ax, 100, 0, 6, next(s7 + 3), [], []) in
+    let (rcx, rcy) = spot(ans, 17) in
+    let (rab0, ex0, ey0) = tunnel(rcx, rcy, (if rcx < 700 then 30 else 24), (if rcx < 700 then 29 else 22), (if rcx < 700 then 32 else 25), 70, 40, (let n = quot(rcy - 130, 60) in if n < 1 then 1 else n), next(s7 + 5), []) in
+    let rab_lines = (if ey0 > 100 then (x0 = ex0, y0 = ey0, x1 = ex0, y1 = 100, w = 40) :: rab0 else rab0) in
+    let (mx, my) = spot(ans, 15) in
+    let (run_lines, ex, ey) = tunnel(mx, my, (if md(floor(s7 / 37), 2) == 0 then 0 else 18), (if md(floor(s7 / 37), 2) == 0 then 0 - 1 else 17), (if md(floor(s7 / 37), 2) == 0 then 1 else 19), 60, 30, 8, next(s7 + 7), []) in
+    let (bx, by) = spot(ans, 19) in
+    let (sett_lines, sx, sy) = tunnel(bx, by, (if bx < 700 then 0 else 18), (if bx < 700 then 0 - 1 else 17), (if bx < 700 then 1 else 19), 70, 46, 3, next(s7 + 9), rab_lines) in
+    let (worms, s8) = scatter(9, 12, 60, 1340, 230, 1560, next(s7 + 11), []) in
+    let (grubs, s9) = scatter(5, 13, 60, 1340, 300, 1500, s8, worms) in
+    let (beetles, s10) = scatter(4, 14, 60, 1340, 260, 1520, s9, grubs) in
+    let shrooms = (case reds | [] => browns | r :: more => r :: (case more | [] => browns | r2 :: _ => r2 :: browns end) end) in
+    (above = anthill :: append_things(ts, append_things(bushes, append_things(ferns, append_things(shrooms, append_things(flowers, grass))))), roots = tree_roots(ts, next(s10 + 1), []), threads = mycelium(shrooms, next(s10 + 2), []), burrows = sett_lines, ants = ant_lines, run = run_lines,
+     below = (kind = 16, x = mx, y = my, size = 100, v = 0) :: (kind = 18, x = rcx, y = rcy, size = 100, v = 0) :: (kind = 20, x = bx, y = by, size = 100, v = 0) :: append_things(chambers, beetles));
+  # ---- Where things fall (0.0.67; Matthew: "when the dirt is removed, the worms and moles, etc, should drop down") ---- #
+  # the first n of a list, and the rest after them #
+  let take : ([Float], Float) -> [Float] = fun (xs, n) -> use Float in if n <= 0 then [] else case xs | [] => [] | x :: rest => x :: take(rest, n - 1) end;
+  let drop : ([Float], Float) -> [Float] = fun (xs, n) -> use Float in if n <= 0 then xs else case xs | [] => [] | _ :: rest => drop(rest, n - 1) end;
+  let append_ints : ([Float], [Float]) -> [Float] = fun (xs, ys) -> case xs | [] => ys | x :: rest => x :: append_ints(rest, ys) end;
+  # one row's landings, r its number, from its cells, the cells of the row below and that row's landings: a cell of earth or a gem (or a boulder, as the page passes it) holds a thing in it where it is (-1); a dug cell lets it drop, to rest on its own floor if the cell below is solid, or on down to where a thing dropped in the cell below comes to rest #
+  let land_row : (Float, [Float], [Float], [Float]) -> [Float] = fun (r, row, under, lands) -> use Float in
+    case row
+    | [] => []
+    | v :: rest =>
+      case under
+      | [] => []
+      | u :: urest =>
+        case lands
+        | [] => []
+        | l :: lrest => (if v != 0 then 0 - 1 else if u != 0 then r else l) :: land_row(r, rest, urest, lrest)
+        end
+      end
+    end;
+  # below the bottom row, solid #
+  let solid : [Float] = [1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1.];
+  # the landings of rows r to the bottom, from their cells, worked out from the bottom row up #
+  let land_from : ([Float], Float) -> [Float] = fun (cs, r) -> use Float in
+    if r > 15 then [] else
+    let rest = drop(cs, 14) in
+    let below = land_from(rest, r + 1) in
+    append_ints(land_row(r, take(cs, 14), (if r == 15 then solid else take(rest, 14)), (if r == 15 then solid else take(below, 14))), below);
+  # the ground's landings: for each of its cells (14 by 16, row by row, as Dig's cells; 0 dug out), the row a thing let go in it comes to rest in, on that row's floor, or -1 if the earth there holds it. The page drops the creatures with these, as the gnome digs #
+  let landing : [Float] -> [Float] = fun cells -> use Float in land_from(cells, 0);
   # The gnome, facing us, drawn in Hazel (^ticket(908), the twenty-fifth component of Gnome world's drawing ported from JavaScript, 0.0.206; Matthew, 2026-11-30, of the creatures: "Let's do this next, within our limits for 5 hour and week"): the hero, standing or climbing, facing us or with his back to us, as dad, mom, the girl or the boy: the boots stepping (red running shoes, swim flippers), the diving tank, the tunic and belt or the dress and apron, the arms and hands, the lantern lit when it is ready, the braids, pigtails or ponytail, the face with its ears or long hair, sideburns, the beard and its locks, eyes and brows, the mouth or a cheer, the moustache and round nose, the diving mask, the hair curling out under the tall cap, the fringe, the cap with its stripes and brim. As the page's gnome draws him, in its cell of 40 units, call for call. Its look (the hero's colours and marks), what he wears and does, are the page's, handed over with him; so are two things the page draws in the middle of him, its own: the cat tail, behind him (call 58), and the love shooter in his hand (empty for now: only its save, move and restore). Its calls: the shared ones, 27 a rounded rectangle, the transforms as pairs #
   # the buffer's writers (as one binding: a module's top-level definitions nest, and Chrome's stack builds about 70 of them; bundled, the helpers count as two): a number at a time; a number as two 32-bit floats, its nearest and what is left over; negation #
   # the writers, pure (^ticket(998), make_ops.py): each conses its numbers onto the list written so far, newest first; a number as a pair, itself and 0 #
@@ -714,11 +857,13 @@ let ^dig = {
 
   # ---- The page's part, in Hazel: the clock, the keys, the drawing ---- #
   # The keys held: the way to go (4 for none, a literal in the use's text, where -1 would be an expression), and the lantern and the love blast, each pressed once #
-  type Model = (play = DigPlay, dir = Float, flash = Bool, blast = Bool, clock = Float);
+  # the roots of the level being played (the scene's, made once a level: Scene.hz), and that level (99 for none yet) #
+  # and the drawing that changes only with the ground (made again when the ground's signature, sig, changes): the back layer (the ground, gems, roots in the cut face, the dug walls, the sun's shafts) and the front one (the roots crossing the holes), as the page keeps them on canvases of their own; 2,685 roots on level 1, too many to draw again each frame #
+  type Model = (play = DigPlay, dir = Float, flash = Bool, blast = Bool, clock = Float, roots = [Line], rlevel = Float, back = [[Float]], front = [[Float]], sig = Float);
   type Action = + Tick(Float) + KeyDown(String) + KeyUp(String) + NewGame(Float);
   # The query's answer: the game now (score, gems left, lives, level, over) #
   type Expansion = (score = Float, gems = Float, lives = Float, level = Float, over = Bool);
-  let init = Pure((play = Waiting, dir = 4., flash = false, blast = false, clock = 0.));
+  let init = Pure((play = Waiting, dir = 4., flash = false, blast = false, clock = 0., roots = [], rlevel = 99., back = [], front = [], sig = 0.));
   # the game being played, or the first one, made from the clock, before the first step #
   let game_of : Model -> Game = fun m -> case m.play | Waiting => start(7.) | Playing(g) => g end;
   let way_of : String -> Float = fun k ->
@@ -726,18 +871,10 @@ let ^dig = {
     else if k == "ArrowDown" || k == "s" then 2. else if k == "ArrowLeft" || k == "a" then 3. else 4.;
   # the way to go as the rules take it, -1 for none #
   let want : Float -> Float = fun d -> if d >=. 4. then 0. -. 1. else d;
-  let with_keys : (Model, Float, Bool, Bool) -> Model = fun (m, d, fl, bl) -> (play = m.play, dir = d, flash = fl, blast = bl, clock = m.clock);
-  let update = fun m : Model -> fun a : Action ->
-    case a
-    | Tick(now) =>
-      Pure((play = Playing(step(game_of(m), want(m.dir), m.flash, m.blast)), dir = m.dir, flash = false, blast = false, clock = now))
-    | KeyDown(k) =>
-      Pure(if k == "f" || k == " " then with_keys(m, m.dir, true, m.blast)
-           else if k == "l" then with_keys(m, m.dir, m.flash, true)
-           else (let d = way_of(k) in if d <. 4. then with_keys(m, d, m.flash, m.blast) else m))
-    | KeyUp(k) => Pure(if way_of(k) ==. m.dir then with_keys(m, 4., m.flash, m.blast) else m)
-    | NewGame(seed) => Pure((play = Playing(start(seed)), dir = 4., flash = false, blast = false, clock = m.clock))
-    end;
+  let with_keys : (Model, Float, Bool, Bool) -> Model = fun (m, d, fl, bl) -> (play = m.play, dir = d, flash = fl, blast = bl, clock = m.clock, roots = m.roots, rlevel = m.rlevel, back = m.back, front = m.front, sig = m.sig);
+  # a level's roots, made again only when the level changes #
+  let take_lines : ([Line], Float) -> [Line] = fun (ls, n) -> if n <=. 0. then [] else (case ls | [] => [] | l :: rest => l :: take_lines(rest, n -. 1.) end);
+  let roots_for : (Model, Game) -> ([Line], Float) = fun (m, g) -> if g.level ==. m.rlevel then (m.roots, m.rlevel) else (take_lines((scene(7., g.level, g.animals)).roots, 100000.), g.level);
   let subs = fun _m : Model -> Sub.animation_frame_clock(fun t -> Tick(t));
   # a cell's size on the canvas, in pixels #
   let u : Float = 40.;
@@ -762,33 +899,157 @@ let ^dig = {
        if v == 2 then gem_ops(b1, x + u / 2, y + u / 2) else b1);
   let cells_ops : ([Float], [Float], Float) -> [Float] = fun (buf, cs, i) ->
     case cs | [] => buf | v :: rest => cells_ops(cell_ops(buf, i, v), rest, i +. 1.) end;
-  # a boulder: a grey disc, darker below #
+  # a boulder, as Dig's page draws it: a grey stone with a lighter patch #
   let rock_ops : ([Float], [Rock]) -> [Float] = fun (buf, rs) -> use Float in
     case rs
     | [] => buf
     | k :: rest =>
       let x = (k.c + 0.5) * u in
       let y = (k.r + 0.5) * u in
-      let b = el(buf, 0., x, y + 2, 17, 15, 5263440., 0) in
-      rock_ops(el(b, 0., x - 2, y - 2, 15, 13, 9211020., 0), rest)
+      let b = el(buf, 0., x, y, u * 0.44, u * 0.4, 7893356, 0) in
+      rock_ops(el(b, 0., x - u * 0.12, y - u * 0.12, u * 0.18, u * 0.12, 11051678, neg(0.4)), rest)
     end;
-  # a ghost: a round head, a wavy hem, two eyes; blue and still when stunned #
-  let ghost_ops : ([Float], [Mon]) -> [Float] = fun (buf, ms) -> use Float in
+  # a disc, filled (an arc all the way round) #
+  let disc : ([Float], Float, Float, Float, Float) -> [Float] = fun (buf, col, x, y, r) ->
+    w1(arcTo(fill(buf, 0., col), 0., x, y, r, 0., 7.), 0., 10.);
+  # a short line, stroked #
+  let stroke_line : ([Float], Float, Float, Float, Float, Float, Float) -> [Float] = fun (buf, col, lw, x0, y0, x1, y1) ->
+    w1(ln(mv(line(buf, 0., col, lw), 0., x0, y0), 0., x1, y1), 0., 11.);
+  # a gold star, four points, going round over a stunned ghost #
+  let star : ([Float], Float, Float, Float) -> [Float] = fun (buf, sx, sy, z) -> use Float in
+    let b = fill(buf, 0., 16638023) in
+    let b = mv(b, 0., sx, sy - z) in let b = ln(b, 0., sx + z * 0.3, sy - z * 0.3) in let b = ln(b, 0., sx + z, sy) in
+    let b = ln(b, 0., sx + z * 0.3, sy + z * 0.3) in let b = ln(b, 0., sx, sy + z) in let b = ln(b, 0., sx - z * 0.3, sy + z * 0.3) in
+    let b = ln(b, 0., sx - z, sy) in let b = ln(b, 0., sx - z * 0.3, sy - z * 0.3) in
+    w1(w1(b, 0., 9.), 0., 10.);
+  # the ghosts, as Dig's page draws them (Matthew: "let's show the ghosts with a scared face when they run, and an exclamation point"): red, two dark eyes; stunned, violet, eyes crossed, three gold stars going round; scared (in the sun's reach, or near the love shooter), pale and trembling, eyes wide, mouth an O, brows up, a yellow bubble with a red ! over it #
+  let ghost_one : ([Float], Mon, Bool, Float) -> [Float] = fun (buf, m, scared, now) -> use Float in
+    let x = (m.c + 0.5) * u + (if scared then sin(now / 25) * u * 0.025 else 0) in
+    let y = (m.r + 0.5) * u in
+    let bob = sin(now / 160 + m.c) * u * 0.04 in
+    let col = (if m.stun > 0 then 12891645 else if scared then 16557477 else 15680580) in
+    let b = arcTo(fill(buf, 0., col), 0., x, y + bob, u * 0.38, 3.14159, 0) in
+    let b = ln(b, 0., x + u * 0.38, y + u * 0.36) in
+    let b = ln(b, 0., x + u * 0.33, y + u * 0.36) in let b = ln(b, 0., x + u * 0.11, y + u * 0.26) in
+    let b = ln(b, 0., x - u * 0.11, y + u * 0.36) in let b = ln(b, 0., x - u * 0.33, y + u * 0.26) in
+    let b = w1(w1(b, 0., 9.), 0., 10.) in
+    let ey = y - u * 0.05 + bob in
+    if m.stun > 0 then
+      (let b = disc(disc(b, 16777215, x - u * 0.13, ey, u * 0.1), 16777215, x + u * 0.13, ey, u * 0.1) in
+       let z = u * 0.05 in
+       let b = stroke_line(b, 1120295, u * 0.035, x - u * 0.13 - z, ey - z, x - u * 0.13 + z, ey + z) in
+       let b = stroke_line(b, 1120295, u * 0.035, x - u * 0.13 + z, ey - z, x - u * 0.13 - z, ey + z) in
+       let b = stroke_line(b, 1120295, u * 0.035, x + u * 0.13 - z, ey - z, x + u * 0.13 + z, ey + z) in
+       let b = stroke_line(b, 1120295, u * 0.035, x + u * 0.13 + z, ey - z, x + u * 0.13 - z, ey + z) in
+       let a0 = now / 260 in
+       let b = star(b, x + cos(a0) * u * 0.3, y - u * 0.52 + sin(a0) * u * 0.08, u * 0.08) in
+       let b = star(b, x + cos(a0 + 2.094) * u * 0.3, y - u * 0.52 + sin(a0 + 2.094) * u * 0.08, u * 0.08) in
+       star(b, x + cos(a0 + 4.189) * u * 0.3, y - u * 0.52 + sin(a0 + 4.189) * u * 0.08, u * 0.08))
+    else if scared then
+      (let sy = y - u * 0.07 + bob in
+       let b = disc(disc(b, 16777215, x - u * 0.13, sy, u * 0.12), 16777215, x + u * 0.13, sy, u * 0.12) in
+       let b = disc(disc(b, 1120295, x - u * 0.13, sy, u * 0.035), 1120295, x + u * 0.13, sy, u * 0.035) in
+       let b = el(b, 0., x, y + u * 0.13 + bob, u * 0.06, u * 0.08, 1120295, 0) in
+       let b = stroke_line(b, 8330525, u * 0.03, x - u * 0.24, y - u * 0.27 + bob, x - u * 0.06, y - u * 0.22 + bob) in
+       let b = stroke_line(b, 8330525, u * 0.03, x + u * 0.24, y - u * 0.27 + bob, x + u * 0.06, y - u * 0.22 + bob) in
+       let by = y - u * 0.72 + bob + sin(now / 90) * u * 0.03 in
+       let b = el(b, 0., x, by, u * 0.15, u * 0.2, 16707722, 0) in
+       let b = rect(fill(b, 0., 12131356), 0., x - u * 0.025, by - u * 0.12, u * 0.05, u * 0.15) in
+       disc(b, 12131356, x, by + u * 0.09, u * 0.03))
+    else
+      disc(disc(b, 1120295, x - u * 0.11, y - u * 0.04 + bob, u * 0.05), 1120295, x + u * 0.15, y - u * 0.04 + bob, u * 0.05);
+  let ghost_ops : ([Float], [Mon], Game, Float) -> [Float] = fun (buf, ms, g, now) -> use Float in
     case ms
     | [] => buf
     | m :: rest =>
-      let x = (m.c + 0.5) * u in
-      let y = (m.r + 0.5) * u in
-      let col = (if m.stun > 0 then 7184383. else 15790320.) in
-      let b = fill(buf, 0., col) in
-      let b = arcTo(b, 0., x, y - 2, 13, 3.14159, 0) in
-      let b = ln(b, 0., x + 13, y + 14) in let b = ln(b, 0., x + 8, y + 10) in let b = ln(b, 0., x + 4, y + 14) in
-      let b = ln(b, 0., x, y + 10) in let b = ln(b, 0., x - 4, y + 14) in let b = ln(b, 0., x - 8, y + 10) in
-      let b = ln(b, 0., x - 13, y + 14) in
-      let b = w1(w1(b, 0., 9.), 0., 10.) in
-      let b = el(b, 0., x - 5, y - 4, 2.6, 3.4, 1579032., 0) in
-      ghost_ops(el(b, 0., x + 5, y - 4, 2.6, 3.4, 1579032., 0), rest)
+      let scared = m.stun <= 0 && (sunlit(g.cells, g.rocks, m.c, m.r) || (g.loves && absi(m.c - g.px) + absi(m.r - g.py) <= 3)) in
+      ghost_ops(ghost_one(buf, m, scared, now), rest, g, now)
     end;
+  # ---- the roots, the dug cells' walls, and the sun's shafts (as Dig's page draws them; hundredths of a cell to pixels: v * u / 100) #
+  let px : Float -> Float = fun v -> use Float in v * u / 100;
+  # a path of squares, the cells that pass a test, to clip to: earth (dug false) or dug out (dug true) #
+  let cell_rects : ([Float], [Float], Float, Bool) -> [Float] = fun (buf, cs, i, dug) -> use Float in
+    case cs
+    | [] => buf
+    | v :: rest =>
+      let r = floor(i / w) in
+      let c = md(i, w) in
+      let keep = r >= 1 && (if dug then v == 0 else v != 0) in
+      cell_rects((if keep then w5(buf, 0., 47., c * u, r * u, u + 0.5, u + 0.5) else buf), rest, i + 1, dug)
+    end;
+  let clip_cells : ([Float], [Float], Bool) -> [Float] = fun (buf, cs, dug) ->
+    w1(cell_rects(w1(w1(buf, 0., 14.), 0., 6.), cs, 0., dug), 0., 15.);
+  # one root, a stroke from end to end, moved by (dx, dy) #
+  let root_line : ([Float], Line, Float, Float) -> [Float] = fun (buf, l, dx, dy) -> use Float in
+    w1(ln(mv(buf, 0., px(l.x0) + dx, px(l.y0) + dy), 0., px(l.x1) + dx, px(l.y1) + dy), 0., 11.);
+  let roots_cut : ([Float], [Line]) -> [Float] = fun (buf, ls) -> use Float in
+    case ls
+    | [] => buf
+    | l :: rest =>
+      let lw = (if px(l.w) < 1 then 1 else px(l.w)) in
+      let b = root_line(line(buf, 0., 2364938, lw), l, 0, 0) in
+      let b = (if l.w >= 9 then root_line(line(b, 0., 4006932, (if px(l.w) * 0.35 < 0.6 then 0.6 else px(l.w) * 0.35)), l, neg(1), neg(1)) else b) in
+      roots_cut(b, rest)
+    end;
+  let roots_faint : ([Float], [Line]) -> [Float] = fun (buf, ls) -> use Float in
+    case ls | [] => buf | l :: rest => roots_faint(root_line(line(buf, 0., 11569763, (if px(l.w) < 1 then 1 else px(l.w))), l, 0, px(45)), rest) end;
+  # the roots that ran where a hole is, still crossing it, nearest of all, the gnome and the ghosts behind them (Matthew: "in the dug out holes, let's retain foreground roots too, to make multiple layers"): a shadow on the wall behind, the wood, a lighter top #
+  let roots_front : ([Float], [Line]) -> [Float] = fun (buf, ls) -> use Float in
+    case ls
+    | [] => buf
+    | l :: rest =>
+      if l.w < 5 then roots_front(buf, rest) else
+      let lw = px(l.w) in
+      let b = root_line(lineA(buf, 0., (5., 2., 1., 450.), lw * 1.05), l, u * 0.05, u * 0.07) in
+      let b = root_line(line(b, 0., 5978658, lw), l, 0, 0) in
+      let b = (if lw * 0.35 >= 0.8 then root_line(line(b, 0., 9069632, lw * 0.35), l, neg(u * 0.012), neg(u * 0.012)) else b) in
+      roots_front(b, rest)
+    end;
+  # each root's strokes a chunk of its own, newest first: a layer is a list of chunks, none long (a compiled view's argument is walked recursively at its entry, and one list 100,000 long overflows the stack; Attr.ops_rev_chunks flattens them) #
+  let chunks_of : ([[Float]], [Line], Line -> [Float]) -> [[Float]] = fun (acc, ls, f) ->
+    case ls | [] => acc | l :: rest => chunks_of(f(l) :: acc, rest, f) end;
+  let root_cut_one : Line -> [Float] = fun l -> roots_cut([], [l]);
+  let root_faint_one : Line -> [Float] = fun l -> roots_faint([], [l]);
+  let root_front_one : Line -> [Float] = fun l -> roots_front([], [l]);
+  # a dug cell's back wall: its depth's earth, darker #
+  let wall_ops : ([Float], [Float], Float) -> [Float] = fun (buf, cs, i) -> use Float in
+    case cs
+    | [] => buf
+    | v :: rest =>
+      let r = floor(i / w) in
+      wall_ops((if r >= 1 && v == 0 then rect(fill(buf, 0., (if r < 5 then 3746580 else if r < 10 then 3156240 else 2565652)), 0., md(i, w) * u, r * u, u + 0.5, u + 0.5) else buf), rest, i + 1)
+    end;
+  # the sun's shafts (the sun 12.2 cells across, 2.1 above the ground): into every dug cell the sun reaches (the rules' sunlit, at its middle), a beam from each open cell of the top row, a warm light fading down, three brighter rays in each #
+  let lit_rects : ([Float], Game, [Float], Float) -> [Float] = fun (buf, g, cs, i) -> use Float in
+    case cs
+    | [] => buf
+    | v :: rest =>
+      let r = floor(i / w) in
+      let c = md(i, w) in
+      lit_rects((if r >= 1 && v == 0 && !rock_at(g.rocks, c, r) && sunlit(g.cells, g.rocks, c, r) then w5(buf, 0., 47., c * u, r * u, u + 0.5, u + 0.5) else buf), g, rest, i + 1)
+    end;
+  let ray : ([Float], Float, Float, Float, Float, Float, Float) -> [Float] = fun (buf, k, f, wd, sx, t, far) -> use Float in
+    let ox = (k + f) * u in
+    w1(ln(mv(lineA(buf, 0., (255., 250., 225., 230.), u * wd), 0., ox, u), 0., sx + (ox - sx) * t, far), 0., 11.);
+  let beams : ([Float], Game, Float) -> [Float] = fun (buf, g, k) -> use Float in
+    if k >= w then buf else
+    if cell(g.cells, k, 1) != 0 || rock_at(g.rocks, k, 1) then beams(buf, g, k + 1) else
+    let sx = 12.2 * u in
+    let sy = neg(2.1) * u in
+    let far = h * u + u in
+    let t = (far - sy) / (u - sy) in
+    let ax = k * u in
+    let bx = (k + 1) * u in
+    let b = w8(w1(buf, 0., 6.), 0., 30., u, far, 255, 240, 190, 320, 60) in
+    let b = mv(b, 0., ax, u) in
+    let b = ln(b, 0., bx, u) in
+    let b = ln(b, 0., sx + (bx - sx) * t, far) in
+    let b = ln(b, 0., sx + (ax - sx) * t, far) in
+    let b = w1(w1(b, 0., 9.), 0., 10.) in
+    beams(ray(ray(ray(b, k, 0.2, 0.05, sx, t, far), k, 0.5, 0.09, sx, t, far), k, 0.8, 0.04, sx, t, far), g, k + 1);
+  let shafts_ops : ([Float], Game) -> [Float] = fun (buf, g) ->
+    let b = lit_rects(w1(w1(buf, 0., 14.), 0., 6.), g, g.cells, 0.) in
+    w1(beams(w1(b, 0., 15.), g, 0.), 0., 16.);
   # the gnome, Gnome world's, in his cell, facing the way he faces #
   let look : Look = (size = 1., cap = 13382451., capDk = 10027008., brim = 10027008., coat = 3368601., coatDk = 2236962., cuff = 15658734., legFar = 3355443., hair = 15658734., hair2 = 13421772., hairDk = 10066329., brow = 10066329., nose = 2.9, beard = true, dress = false, apron = 0., braids = false, pigtails = false, ponytail = false, fringe = false, lashes = false, freckles = false, striped = false, stripe = 0.);
   let gnome_args : (Game, Float, Bool) -> GnomeArgs = fun (g, now, moving) -> use Float in
@@ -796,12 +1057,48 @@ let ^dig = {
      ready = g.flash <= 0, moving = moving, now = now, diving = g.diving, loves = g.loves, lamp = true, cheer = false, swim = false,
      stroke = false, poseT = 0, hasPose = false, tail = false, wag = 0, shod = false, finned = false, pi = 3.14159);
   let rev_onto : ([Float], [Float]) -> [Float] = fun (xs, acc) -> case xs | [] => acc | x :: r => rev_onto(r, x :: acc) end;
-  let ground_ops : Model -> [Float] = fun m ->
+  # the ground's signature: its cells (each weighted by its place) and the boulders' places; the back and front layers are made again only when it changes #
+  let sig_cells : ([Float], Float, Float) -> Float = fun (cs, i, acc) -> use Float in case cs | [] => acc | v :: rest => sig_cells(rest, i + 1, acc + v * (i + 1)) end;
+  let sig_rocks : ([Rock], Float) -> Float = fun (rs, acc) -> use Float in case rs | [] => acc | k :: rest => sig_rocks(rest, acc * 3 + k.r * 14 + k.c + 1) end;
+  let ground_sig : Game -> Float = fun g -> use Float in sig_cells(g.cells, 0, 0) + sig_rocks(g.rocks, 0) * 1000;
+  let back_ops : (Game, [Line]) -> [[Float]] = fun (g, rs) ->
+    let a1 = [cells_ops([], g.cells, 0.)] in
+    let a2 = w2(clip_cells([], g.cells, false), 0., 32., 1.) :: a1 in
+    let a3 = chunks_of(a2, rs, root_cut_one) in
+    let a4 = w1([], 0., 16.) :: a3 in
+    let a5 = wall_ops([], g.cells, 0.) :: a4 in
+    let a6 = w2(w2(clip_cells([], g.cells, true), 0., 20., 0.2), 0., 32., 1.) :: a5 in
+    let a7 = chunks_of(a6, rs, root_faint_one) in
+    let a8 = w1([], 0., 16.) :: a7 in
+    shafts_ops([], g) :: a8;
+  let front_ops : (Game, [Line]) -> [[Float]] = fun (g, rs) ->
+    let a1 = [w2(w2(clip_cells([], g.cells, true), 0., 20., 0.92), 0., 32., 1.)] in
+    w1([], 0., 16.) :: chunks_of(a1, rs, root_front_one);
+  # what moves, drawn each frame: the boulders, the ghosts, the gnome #
+  let mid_ops : Model -> [Float] = fun m ->
     let g = game_of(m) in
-    let b = cells_ops([], g.cells, 0.) in
-    let b = rock_ops(b, g.rocks) in
-    let b = ghost_ops(b, g.mons) in
-    rev_onto(gnome(gnome_args(g, m.clock, m.dir <. 4.), look, b, 0.), []);
+    let b = rock_ops([], g.rocks) in
+    let b = ghost_ops(b, g.mons, g, m.clock) in
+    gnome(gnome_args(g, m.clock, m.dir <. 4.), look, b, 0.);
+  let layer = fun ops : [Float] ->
+    Html.node("hazel-canvas", [Attr.create("width", "560"), Attr.create("height", "640"), Attr.style([("position", "absolute"), ("left", "0"), ("top", "0")]), Attr.ops_rev(ops)], []);
+  let layer_chunks = fun ops : [[Float]] ->
+    Html.node("hazel-canvas", [Attr.create("width", "560"), Attr.create("height", "640"), Attr.style([("position", "absolute"), ("left", "0"), ("top", "0")]), Attr.ops_rev_chunks(ops)], []);
+  let update = fun m : Model -> fun a : Action ->
+    case a
+    | Tick(now) =>
+      let g2 = step(game_of(m), want(m.dir), m.flash, m.blast) in
+      let (rs, rl) = roots_for(m, g2) in
+      let sg = ground_sig(g2) in
+      let (bk, fr) = (if sg ==. m.sig && rl ==. m.rlevel && m.rlevel <. 99. then (m.back, m.front) else (back_ops(g2, rs), front_ops(g2, rs))) in
+      Pure((play = Playing(g2), dir = m.dir, flash = false, blast = false, clock = now, roots = rs, rlevel = rl, back = bk, front = fr, sig = sg))
+    | KeyDown(k) =>
+      Pure(if k == "f" || k == " " then with_keys(m, m.dir, true, m.blast)
+           else if k == "l" then with_keys(m, m.dir, m.flash, true)
+           else (let d = way_of(k) in if d <. 4. then with_keys(m, d, m.flash, m.blast) else m))
+    | KeyUp(k) => Pure(if way_of(k) ==. m.dir then with_keys(m, 4., m.flash, m.blast) else m)
+    | NewGame(seed) => Pure((play = Playing(start(seed)), dir = 4., flash = false, blast = false, clock = m.clock, roots = m.roots, rlevel = 99., back = [], front = [], sig = 0.))
+    end;
   let num : Float -> String = fun x -> string_of_int(int_of_float(x));
   let new_game_style : Bool -> [(String, String)] = fun over ->
     if over then [("background", "#ffd166"), ("color", "#3b2a00"), ("font-weight", "700"), ("border", "2px solid #b8860b")] else [];
@@ -811,7 +1108,7 @@ let ^dig = {
       Html.div([Attr.create("tabindex", "0"), Attr.title("click, then: arrows to dig, F the lantern, L the love blast"),
                 Attr.on_key_down(fun (e : Attr.KeyEvent) -> KeyDown(e.key)),
                 Attr.on_key_up(fun (e : Attr.KeyEvent) -> KeyUp(e.key))], [
-        Html.node("hazel-canvas", [Attr.create("width", "560"), Attr.create("height", "640"), Attr.ops(ground_ops(m))], [])
+        Html.div([Attr.style([("position", "relative"), ("width", "560px"), ("height", "640px")])], [layer_chunks(m.back), layer(mid_ops(m)), layer_chunks(m.front)])
       ]),
       Html.div([Attr.style([("display", "flex"), ("flex-direction", "column"), ("gap", "0.4em")])], [
         Html.div([Attr.style([("font-weight", "600")])], [Html.text("Gnome Dig, level " ++ num(g.level +. 1.))]),
@@ -827,5 +1124,5 @@ let ^dig = {
 
 # The game, its state aside, under this key #
 let aside = fun (key : String, snapshot) -> snapshot in
-let dig = ^^livelit(^dig(aside("8d3f2c71-5a4e-4b9d-9e26-0c7f3a1b2998", (play = Waiting, dir = 4., flash = false, blast = false, clock = 0.)))) in
+let dig = ^^livelit(^dig(aside("8d3f2c71-5a4e-4b9d-9e26-0c7f3a1b2998", (play = Waiting, dir = 4., flash = false, blast = false, clock = 0., roots = [], rlevel = 99., back = [], front = [], sig = 0.)))) in
 dig

@@ -433,7 +433,42 @@ let render_attr = (mvu: t, d: DHExp.t): Attr.t => {
     | ("OnChange", handler) => Attr.on_change(on_input(mvu, handler))
 
     // (^ticket(998)) a <hazel-canvas>'s display list, its `ops` property
-    | ("Ops", {term: ListLit(xs), _}) =>
+    | ("OpsRevChunks", {term: ListLit(cs), _}) =>
+      /* chunks, newest first, each newest first: flattened, then reversed */
+      let nums =
+        List.concat_map(
+          (c: DHExp.t) =>
+            switch (c.term) {
+            | ListLit(xs) =>
+              List.filter_map(
+                (x: DHExp.t) =>
+                  switch (x.term) {
+                  | Atom(Float(f)) => Some(f)
+                  | Atom(Int(n)) => Some(Bigint.to_float(n))
+                  | _ => None
+                  },
+                xs,
+              )
+            | _ => []
+            },
+          cs,
+        )
+        |> List.rev;
+      let arr =
+        Js_of_ocaml.Js.array(
+          Array.map(
+            f =>
+              Js_of_ocaml.Js.Unsafe.inject(
+                Js_of_ocaml.Js.number_of_float(f),
+              ),
+            Array.of_list(nums),
+          ),
+        );
+      Attr.property(
+        "ops",
+        Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.wrap_callback(() => arr)),
+      );
+    | (("Ops" | "OpsRev") as nm, {term: ListLit(xs), _}) =>
       let nums =
         List.filter_map(
           (x: DHExp.t) =>
@@ -445,16 +480,16 @@ let render_attr = (mvu: t, d: DHExp.t): Attr.t => {
           xs,
         );
       /* as a function returning the array (see HazelJitDOM's Ops) */
+      let nums = nm == "OpsRev" ? List.rev(nums) : nums;
+      /* by arrays, not List.map: a layer is about 100,000 numbers */
       let arr =
         Js_of_ocaml.Js.array(
-          Array.of_list(
-            List.map(
-              f =>
-                Js_of_ocaml.Js.Unsafe.inject(
-                  Js_of_ocaml.Js.number_of_float(f),
-                ),
-              nums,
-            ),
+          Array.map(
+            f =>
+              Js_of_ocaml.Js.Unsafe.inject(
+                Js_of_ocaml.Js.number_of_float(f),
+              ),
+            Array.of_list(nums),
           ),
         );
       Attr.property(
