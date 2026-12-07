@@ -231,7 +231,14 @@ let attr = (mvu: HazelDOM.t, types, v: any): Attr.t => {
   | "OnKeyDown" =>
     state();
     let f = fn(body);
-    Attr.on_keydown(evt => payload(f, SubManager.key_event_of_js(evt)));
+    Attr.on_keydown(evt =>
+      SubManager.scrolls_page(evt)
+        ? Effect.Many([
+            Effect.Prevent_default,
+            payload(f, SubManager.key_event_of_js(evt)),
+          ])
+        : payload(f, SubManager.key_event_of_js(evt))
+    );
   | "OnKeyUp" =>
     state();
     let f = fn(body);

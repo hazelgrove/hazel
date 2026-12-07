@@ -405,7 +405,12 @@ let render_attr = (mvu: t, d: DHExp.t): Attr.t => {
     | ("OnWheelAt", handler) => Attr.on_wheel(on_wheel_at(mvu, handler))
 
     // === Keyboard event handlers (payload: KeyEvent) ===
-    | ("OnKeyDown", handler) => Attr.on_keydown(on_key(mvu, handler))
+    | ("OnKeyDown", handler) =>
+      Attr.on_keydown(evt =>
+        SubManager.scrolls_page(evt)
+          ? Effect.Many([Effect.Prevent_default, on_key(mvu, handler, evt)])
+          : on_key(mvu, handler, evt)
+      )
     | ("OnKeyUp", handler) => Attr.on_keyup(on_key(mvu, handler))
     | ("OnKeyPress", handler) => Attr.on_keypress(on_key(mvu, handler))
 

@@ -44,6 +44,36 @@ let apply_handler = (ctx: context, handler: DHExp.t, args: list(DHExp.t)) => {
 
 // Build a KeyEvent value (labeled tuple, see BuiltinsADT.Event.key)
 // from a JS keyboard event
+/* A key whose default action scrolls the page (arrows, space, page and
+   home/end), pressed outside a text field. A livelit's key handler takes
+   such a key for itself: pinball's Down pulls the plunger, and the page
+   must not scroll under it. Text fields keep their own arrows and space. */
+let scrolls_page = evt => {
+  open Js_of_ocaml;
+  let key = Js.to_string(Js.Optdef.get(evt##.key, () => Js.string("")));
+  let tag: string =
+    try(
+      Js.to_string(Js.Unsafe.get(Js.Unsafe.get(evt, "target"), "tagName"))
+    ) {
+    | _ => ""
+    };
+  List.mem(
+    key,
+    [
+      "ArrowUp",
+      "ArrowDown",
+      "ArrowLeft",
+      "ArrowRight",
+      " ",
+      "PageUp",
+      "PageDown",
+      "Home",
+      "End",
+    ],
+  )
+  && !List.mem(tag, ["INPUT", "TEXTAREA", "SELECT"]);
+};
+
 let key_event_of_js = evt => {
   open Js_of_ocaml;
   let get_key = evt =>
