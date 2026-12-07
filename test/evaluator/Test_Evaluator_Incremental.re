@@ -1815,9 +1815,8 @@ let one_walk_lexemes_test =
     },
   );
 
-/* Where the one-walk check and the trace check it replaced disagree (and,
- * since Cyrus's review, the wrapped literals where they once did). The
- * corner left is safe: a stricter answer only loses a reuse, and a laxer one
+/* Where the one-walk check and the trace check it replaced disagree (and
+ * the wrapped literals, where they once did). The corner left is safe: a stricter answer only loses a reuse, and a laxer one
  * pairs (e) with e, which evaluate to the same value (a replayed step count
  * can differ by the parentheses' one step). Pinned so that a change to
  * either check is noticed, and the PR's description kept true. */
@@ -1831,9 +1830,9 @@ let one_walk_corners_test =
         | Some(seg) => Haz3lcore.MakeTerm.go(seg).term
         | None => Alcotest.fail("parse failed")
         };
-      /* (Cyrus's review of #2673) a wrapper the walk unwraps, its literal
-         under new ids: once a corner (the one-walk check said unequal, and
-         every enclosing let lost its reuse), now both checks agree */
+      /* A wrapper the walk unwraps, its literal under new ids: once a
+         corner (the one-walk check said unequal, and every enclosing let
+         lost its reuse), now both checks agree */
       let new_ids = text => {
         let e = parse(text);
         (e, Exp.replace_all_ids(e));
@@ -1849,6 +1848,10 @@ let one_walk_corners_test =
         wrapped(
           "a parenthesized pattern under new ids",
           "let ((a)) = 1 in a",
+        ),
+        wrapped(
+          "a parenthesized type hole under new ids",
+          "let z : (?) = 1 in z",
         ),
         (
           "(e) against e",
@@ -1879,12 +1882,57 @@ let one_walk_corners_test =
     },
   );
 
+/* A slider (a projector) around a let's literal, with the let's
+ * definition under new ids, as when a livelit's cell is elaborated again:
+ * elaboration keeps the projector, and the reuse check must see through it
+ * (its lexeme included) for the root let to be reused. */
+let slider_new_ids_test =
+  test_case(
+    "a slider around a literal under new ids keeps the root let's reuse",
+    `Quick,
+    () => {
+      let slider = (e: Exp.t): Exp.t => {
+        term:
+          Grammar.Projector(
+            {
+              kind: ProjectorKind.Slider,
+              model: "",
+            },
+            e,
+          ),
+        annotation: IdTagged.IdTag.fresh(),
+      };
+      let with_def = (f, e: Exp.t): Exp.t =>
+        switch (e.term) {
+        | Let(p, def, body) => {
+            ...e,
+            term: Let(p, f(def), body),
+          }
+        | _ => Alcotest.fail("not a let")
+        };
+      let prog =
+        with_def(slider, parse_exp("let s = 5 in let t = s + 1 in t"));
+      let (r1, _, prev) = eval_incr(prog);
+      let edited = with_def(Exp.replace_all_ids, prog);
+      let (_, elab) = statics_and_elab(edited);
+      let (r2, _, _, plan) = eval_incr_with_plan(~prev, edited);
+      check(dhexp_typ, "the same result", r1, r2);
+      check(
+        bool,
+        "the root let is reused",
+        true,
+        directly_reused(Exp.rep_id(elab), plan),
+      );
+    },
+  );
+
 let tests = (
   "Evaluator.Incremental",
   [
     lexeme_edit_test,
     one_walk_lexemes_test,
     one_walk_corners_test,
+    slider_new_ids_test,
     test_case(
       "Top-level cast call: incremental reuse preserves result",
       `Quick,

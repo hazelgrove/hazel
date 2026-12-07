@@ -112,7 +112,12 @@ let identity_alphas = (alphas: Alphas.t): bool =>
    lookup. For comparisons that are mostly of near-copies and repeat on
    subterms, like the eval worker's reuse check, which compares every
    node's elaboration with the cached one. Off when the settings carry
-   environments or a free-variable handler. */
+   environments, a free-variable handler or expression wildcards.
+   Identical terms are then always equal, even where the walk alone would
+   say not: a NaN float against itself, or a module let whose pattern has
+   a label, hole or projector (pat_names_equal). Such a term is the same
+   term, so that answer is the right one for a reuse check, but the
+   shortcut does not always agree with the walk. */
 let equality =
     (
       ~hash_shortcut=false,
@@ -145,13 +150,14 @@ let equality =
     ();
   };
   /* Identical terms are equal only when both sides are read alike: no
-     environments to look free variables up in, and no handler deciding
-     them. */
+     environments to look free variables up in, no handler deciding them,
+     and no wildcards (a matcher, not an equality). */
   let hash_shortcut =
     hash_shortcut
     && Option.is_none(env1)
     && Option.is_none(env2)
-    && Option.is_none(free_var_handler);
+    && Option.is_none(free_var_handler)
+    && Option.is_none(use_expr_wildcards);
   /* Without alpha-equivalence, renamings only ever pair a name with
      itself, so there is nothing to check. */
   let identity = (alpha, alphas) => !alpha || identity_alphas(alphas);
@@ -186,11 +192,11 @@ let equality =
   let rec exp =
           (alphas_exp: Alphas.t, alphas_typ: Alphas.t, e1: Exp.t, e2: Exp.t) =>
     shortcut(exp_lex, alphas_exp, alphas_typ, e1, e2)
-  /* (Cyrus's review of #2673: the lexeme was compared before a wrapper the
-     walk ignores was unwrapped, so a parenthesized literal under new ids,
-     or a slider's, compared the literal's lexeme with the wrapper's and
-     lost every enclosing let's reuse) a node the walk is about to unwrap
-     has its lexeme skipped; the node inside is compared as usual */
+  /* A node the walk is about to unwrap has its lexeme skipped; the node
+     inside is compared as usual. Otherwise a wrapped literal under new ids
+     (a parenthesized 1, or a slider's 5) would compare the literal's
+     lexeme with the wrapper's, and every enclosing let would lose its
+     reuse. These lists match the unwrapping arms at the top of each walk. */
   and unwraps_exp = (e: Exp.t): bool =>
     switch (e |> Annotated.term_of) {
     | DynamicErrorHole(_) => ignore_dynamic_errors
@@ -198,7 +204,49 @@ let equality =
     | Projector(_) => ignore_projectors
     | Asc(_) => ignore_ascriptions
     | Filter(_) => ignore_filters
-    | _ => false
+    | TupLabel({term: ExplicitNonlabel, _}, _) => ignore_explicit_unlabelling
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | TupLabel(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Closure(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Module(_)
+    | ModuleExp(_) => false
     }
   and exp_lex =
       (alphas_exp: Alphas.t, alphas_typ: Alphas.t, e1: Exp.t, e2: Exp.t) =>
@@ -610,7 +658,21 @@ let equality =
     switch (p |> Annotated.term_of) {
     | Parens(_) => ignore_parens
     | Projector(_) => ignore_projectors
-    | _ => false
+    | Asc(_) => ignore_ascriptions
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Wild
+    | ExplicitNonlabel
+    | Atom(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Cons(_)
+    | Var(_)
+    | Tuple(_)
+    | Label(_)
+    | TupLabel(_)
+    | Ap(_) => false
     }
   and pat_walk =
       (alphas_exp: Alphas.t, alphas_typ: Alphas.t, p1: Pat.t, p2: Pat.t)
@@ -728,7 +790,31 @@ let equality =
     shortcut(typ_lex, alphas_exp, alphas_typ, t1, t2)
   and typ_lex =
       (alphas_exp: Alphas.t, alphas_typ: Alphas.t, t1: Typ.t, t2: Typ.t) =>
-    lex(t1, t2) && typ_walk(alphas_exp, alphas_typ, t1, t2)
+    (unwraps_typ(t1) || unwraps_typ(t2) || lex(t1, t2))
+    && typ_walk(alphas_exp, alphas_typ, t1, t2)
+  and unwraps_typ = (t: Typ.t): bool =>
+    switch (t |> Annotated.term_of) {
+    | Parens(_) => ignore_parens
+    | Projector(_) => ignore_projectors
+    | TupLabel({term: ExplicitNonlabel, _}, _) => ignore_explicit_unlabelling
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | TupLabel(_)
+    | Rec(_)
+    | Poly(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => false
+    }
   and typ_walk =
       (alphas_exp: Alphas.t, alphas_typ: Alphas.t, t1: Typ.t, t2: Typ.t): bool => {
     // This function takes alphas_exp for the theorem keyword branches which have expressions in types.
