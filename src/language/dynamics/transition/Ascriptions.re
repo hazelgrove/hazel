@@ -62,7 +62,7 @@ let unrolled_consistent = (ty_rec: Typ.t, ty: Typ.t): bool =>
   | None => false
   };
 
-/* Data values already found to have a type, by the type's hash. A push
+/* Values already found to have a type, by the type's hash. A push
    through a value that already has the type gives the value back, but it
    still walks all of it. A value is pushed through at every call of a
    function whose parameter is annotated (`fun x : T -> ...`), so one value
@@ -74,46 +74,112 @@ let unrolled_consistent = (ty_rec: Typ.t, ty: Typ.t): bool =>
    back, that value has the type for good, and the next push through it is
    one lookup.
 
+   Mostly these are data values, but any term a push gives back unchanged
+   is remembered: anything at `?`, and a BinOp, UnOp or Test whose
+   ascription step drops. Terms are immutable too, so that is as sound.
+
    Keyed by the value's term, which a variable lookup keeps when it copies
    the value's outer record (fast_copy). A list's tail is a new ListLit
    (Unboxing) around the same OCaml list cells, so a list is keyed by its
    cells, and when a list has the type, so has every tail of it. The
    context is always Ctx.empty, as for consistent_memo, so the answer
-   depends only on the value and the type's hash. */
+   depends only on the value and the type's hash. Like consistent_memo, it
+   assumes two different types never share a hash (TypHash): a collision
+   would let a value remembered at one type pass unchanged at the other.
+
+   The table lives for the whole session, across evaluations and editors;
+   entries die with their keys. forget_known_types empties it. */
 let has_type: Util.IdentityTable.t(Obj.t, list(TypHash.t)) =
   Util.IdentityTable.create();
+let forget_known_types = (): unit => Util.IdentityTable.clear(has_type);
 /* Only values with parts are remembered: an atom or a bare constructor
    is checked in one match, cheaper than a lookup, and remembering every
    number in a picture's points cost more than it saved in Firefox (the
    livelits branch's woods picture). */
-let type_key = (d: DHExp.t): option(Obj.t) =>
-  switch (DHExp.term_of(d)) {
+let type_key = (d: DHExp.t): option(Obj.t) => {
+  let term = DHExp.term_of(d);
+  switch (term) {
   | ListLit([_, ..._] as ds) => Some(Obj.repr(ds))
   | ListLit([])
   | Atom(_)
   | Constructor(_) => None
-  | term => Obj.is_block(Obj.repr(term)) ? Some(Obj.repr(term)) : None
+  /* Immediates: a WeakMap cannot key them. */
+  | EmptyHole
+  | Undefined
+  | ExplicitNonlabel => None
+  | Invalid(_)
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | DrvQuote(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | Label(_)
+  | TupLabel(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Parens(_)
+  | Projector(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Module(_)
+  | ModuleExp(_) => Some(Obj.repr(term))
+  };
+};
+let same_hash = ((a, b, c): TypHash.t, (x, y, z): TypHash.t): bool =>
+  Int.equal(a, x) && Int.equal(b, y) && Int.equal(c, z);
+let known = (k: Obj.t, h: TypHash.t): bool =>
+  switch (Util.IdentityTable.find_opt(has_type, k)) {
+  | Some(hs) => List.exists(hs, ~f=same_hash(h))
+  | None => false
   };
 let known_to_have = (d: DHExp.t, t: Typ.t): bool =>
-  switch (type_key(d), TypHash.hash(t)) {
-  | (Some(k), Some(h)) =>
-    switch (Util.IdentityTable.find_opt(has_type, k)) {
-    | Some(hs) => List.mem(hs, h, ~equal=Poly.equal)
+  switch (type_key(d)) {
+  | None => false
+  | Some(k) =>
+    switch (TypHash.hash(t)) {
+    | Some(h) => known(k, h)
     | None => false
     }
-  | _ => false
   };
 let remember_has = (key: Obj.t, h: TypHash.t): unit => {
   let hs =
     Util.IdentityTable.find_opt(has_type, key) |> Option.value(~default=[]);
-  if (!List.mem(hs, h, ~equal=Poly.equal)) {
+  if (!List.exists(hs, ~f=same_hash(h))) {
     Util.IdentityTable.replace(has_type, key, [h, ...hs]);
   };
 };
-/* After a recursive push of Asc(e, t): if it gave e back, e has t. */
-let noted = (e: DHExp.t, t: Typ.t, r: option(DHExp.t)): option(DHExp.t) => {
-  switch (r, TypHash.hash(t)) {
-  | (Some(r'), Some(h)) when phys_equal(r', e) =>
+/* After a recursive push of Asc(e, t), e keyed by k and t hashed to h: if
+   the push gave e back, e has t. */
+let noted =
+    (e: DHExp.t, k: Obj.t, h: TypHash.t, r: option(DHExp.t))
+    : option(DHExp.t) => {
+  switch (r) {
+  | Some(r') when phys_equal(r', e) =>
     switch (DHExp.term_of(e)) {
     | ListLit([_, ..._] as ds) =>
       let rec tails = (l: list(DHExp.t)) =>
@@ -124,23 +190,29 @@ let noted = (e: DHExp.t, t: Typ.t, r: option(DHExp.t)): option(DHExp.t) => {
           tails(tl);
         };
       tails(ds);
-    | _ =>
-      switch (type_key(e)) {
-      | Some(k) => remember_has(k, h)
-      | None => ()
-      }
+    | _ => remember_has(k, h)
     }
-  | _ => ()
+  | Some(_)
+  | None => ()
   };
   r;
 };
 
 /* A recursive push through a value known to have the type gives it back
-   without walking it (has_type). */
+   without walking it (has_type). The value's key is looked at first, as
+   it is cheaper than the type's hash, and the hash is taken only once. */
 let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) =>
   switch (DHExp.term_of(d)) {
-  | Asc(e, t) when recursive && known_to_have(e, t) => Some(e)
-  | Asc(e, t) when recursive => noted(e, t, step(~recursive, d))
+  | Asc(e, t) when recursive =>
+    switch (type_key(e)) {
+    | None => step(~recursive, d)
+    | Some(k) =>
+      switch (TypHash.hash(t)) {
+      | None => step(~recursive, d)
+      | Some(h) when known(k, h) => Some(e)
+      | Some(h) => noted(e, k, h, step(~recursive, d))
+      }
+    }
   | _ => step(~recursive, d)
   }
 and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
