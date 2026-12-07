@@ -374,7 +374,7 @@ let split =
       |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Left, char)
       |> move_into_string_or_comment(char)
     };
-  remold_maybe_regrout(~regrout, Right, z, ~root);
+  remold_regrout(~regrout, Right, z, ~root);
 };
 
 /* If the caret is precisely between two tokens, which
@@ -404,7 +404,7 @@ let merge_or_noop = (~regrout: bool=true, z: t, ~root): t =>
       |> Option.value_exn;
     let z = Caret.set(Inner(Token.length(l) - 1), z);
     /* Regrouting direction needed to merge prefixs into infix eg ! */
-    remold_maybe_regrout(~regrout, Right, z, ~root);
+    remold_regrout(~regrout, Right, z, ~root);
   | None => z
   };
 
@@ -439,7 +439,7 @@ let insert_or_append =
      * would escape the enclosing tile/form (e.g. length(¦oo) + f). */
     Caret.set(Inner(0), z)
     |> replace_shard_inplace(Right, t, ~root)
-    |> Option.map(~f=remold_maybe_regrout(~regrout, Right, ~root))
+    |> Option.map(~f=remold_regrout(~regrout, Right, ~root))
   | appendability =>
     let z =
       Caret.set(
@@ -467,7 +467,7 @@ let insert_or_append =
     let z_final =
       z_init
       |> move_into_string_or_comment(char)
-      |> remold_maybe_regrout(~regrout, Left, ~root)
+      |> remold_regrout(~regrout, Left, ~root)
       |> merge_or_noop(~regrout, ~root);
     adjust_caret_pos(~z_final, ~z_init);
   };
@@ -692,7 +692,7 @@ let go =
           |> Option.map(
                ~f=
                  Token.is_secondary(new_token)
-                   ? Fn.id : remold_maybe_regrout(~regrout, Right, ~root),
+                   ? Fn.id : remold_regrout(~regrout, Right, ~root),
              )
         : split(~auto_indent, ~regrout, z, char, idx, t, ~root);
     | (Inner(_), (_, None)) => None
@@ -702,7 +702,11 @@ let go =
 };
 
 /* This is a wrapper intended to effectuate after-insertion conditional
- * operations. See Triggers.re for more details */
+ * operations. See Triggers.re for more details.
+ * ~regrout=false is for Parser.to_zipper ~by_run only. It defaults to true
+ * here and on the other functions called from outside this module
+ * (replace_shard, merge_or_noop, Zipper.put_down_target), and is required
+ * on the helpers only this module calls, so none of them can drop it. */
 let go =
     (
       ~auto_indent: bool=true,
