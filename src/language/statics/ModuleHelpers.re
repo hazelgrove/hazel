@@ -213,8 +213,10 @@ let type_exports_alias_type =
   | _ => Some(type_exports_type(exports))
   };
 
-let rec collect_type_exports =
-        (ctx: Ctx.t, items: list(Mod.t)): list((Var.t, Typ.t)) =>
+/* A module's type exports in order, each with the id of the item that
+   defines it (the `type` or nested `module` name), for binding sites. */
+let rec collect_type_defs =
+        (ctx: Ctx.t, items: list(Mod.t)): list((Var.t, Id.t, Typ.t)) =>
   items
   |> List.fold(
        ~f=
@@ -227,7 +229,7 @@ let rec collect_type_exports =
                  switch (Typ.recursive_def(name, typ)) {
                  | Typ.Recursive(ty_rec) => (ty_rec, ty_rec)
                  | Typ.Plain =>
-                   let locals = List.map(~f=fst, acc);
+                   let locals = List.map(~f=((n, _, _)) => n, acc);
                    (
                      Typ.normalize(
                        ~expand=n => List.mem(locals, n, ~equal=String.equal),
@@ -239,14 +241,17 @@ let rec collect_type_exports =
                  };
                let ctx =
                  Ctx.extend_alias(ctx, name, TPat.rep_id(tpat), alias_ty);
-               (ctx, [(name, resolved), ...acc]);
-             | _ => (ctx, acc)
+               (ctx, [(name, TPat.rep_id(tpat), resolved), ...acc]);
+             | Invalid(_)
+             | EmptyHole
+             | MultiHole(_) => (ctx, acc)
              }
            | ModuleMod(mp, def) =>
              let rhs_exports_ty =
                switch (Exp.strip_wrappers(def).term) {
                | Module(inner_items) =>
-                 collect_type_exports(ctx, inner_items)
+                 collect_type_defs(ctx, inner_items)
+                 |> List.map(~f=((n, _, ty)) => (n, ty))
                  |> type_exports_alias_type
                | Var(rhs)
                | Constructor(rhs, _) =>
@@ -260,15 +265,23 @@ let rec collect_type_exports =
              | ([name], Some(exports_ty)) =>
                let ctx =
                  Ctx.extend_alias(ctx, name, MPat.rep_id(mp), exports_ty);
-               (ctx, [(name, exports_ty), ...acc]);
+               (ctx, [(name, MPat.rep_id(mp), exports_ty), ...acc]);
              | _ => (ctx, acc)
              };
-           | _ => (ctx, acc)
+           | ModLet(_)
+           | ModExp(_)
+           | Invalid(_)
+           | EmptyHole
+           | MultiHole(_) => (ctx, acc)
            },
        ~init=(ctx, []),
      )
   |> snd
   |> List.rev;
+
+let collect_type_exports =
+    (ctx: Ctx.t, items: list(Mod.t)): list((Var.t, Typ.t)) =>
+  collect_type_defs(ctx, items) |> List.map(~f=((n, _, ty)) => (n, ty));
 
 /* Funlet patterns are deliberately left unascribed: Asc(f(args), member_ty)
    would be read by FunctionSugar.detect as a RETURN-type annotation. */
