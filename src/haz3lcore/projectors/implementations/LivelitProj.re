@@ -1689,6 +1689,7 @@ module M: Projector = {
      names it (subs_frame), so a use whose slide was left, or which was
      deleted, is found gone at its next message. (Not a timer: a page busy
      evaluating for a second or two would look like a use that is gone.) */
+  let subs_missing: Hashtbl.t(Id.t, float) = Hashtbl.create(8);
   let on_page = (id: Id.t): bool =>
     Js_of_ocaml.Js.Opt.test(
       Js_of_ocaml.Dom_html.document##querySelector(
@@ -1730,9 +1731,20 @@ module M: Projector = {
       let deliver = (msg: DHExp.t): Ui_effect.t(unit) =>
         switch (Hashtbl.find_opt(subs_inject, id)) {
         | Some(_) when !on_page(id) =>
-          unsubscribe(id);
+          /* not on the page: skipped, and dropped once it has been missing
+             for three seconds (a first tick can come before the view that
+             subscribed is mounted) */
+          let now = Util.BenchMarks.now();
+          switch (Hashtbl.find_opt(subs_missing, id)) {
+          | None => Hashtbl.replace(subs_missing, id, now)
+          | Some(since) when now -. since > 3000. =>
+            Hashtbl.remove(subs_missing, id);
+            unsubscribe(id);
+          | Some(_) => ()
+          };
           Ui_effect.Ignore;
         | Some((inj, _)) =>
+          Hashtbl.remove(subs_missing, id);
           let t0 = Util.BenchMarks.now();
           let e = inj(tick_gesture^, msg);
           let dt = Util.BenchMarks.now() -. t0;
