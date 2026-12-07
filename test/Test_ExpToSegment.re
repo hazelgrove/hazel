@@ -1943,6 +1943,32 @@ let renamed_binder_tests = (
         ),
       )
     ),
+    /* A sum's constructor is not a type variable: it neither makes a binder
+       of its name print apart nor prints as one. */
+    test_case(
+      "a renamed binder whose scope holds a constructor of its name prints as written",
+      `Quick,
+      () =>
+      prints_as(
+        "typfun T -> fun (x : T(Int) + C(T)) -> x",
+        parse_renaming(
+          [("Ta", TyVar_Util.renamed("T", 1))],
+          "typfun Ta -> fun (x : T(Int) + C(Ta)) -> x",
+        ),
+      )
+    ),
+    test_case(
+      "a constructor named as a binder printed apart keeps its name",
+      `Quick,
+      () =>
+      prints_as(
+        "typfun T2 -> fun (x : T -> (T(Int) + C(T2))) -> x",
+        parse_renaming(
+          [("Ta", TyVar_Util.renamed("T", 1))],
+          "typfun T -> fun (x : Ta -> (T(Int) + C(T))) -> x",
+        ),
+      )
+    ),
     test_case("a renaming apart takes no name the term writes", `Quick, () =>
       prints_as(
         "typfun T2 -> ((? : T), (? : T1), (? : T2))",

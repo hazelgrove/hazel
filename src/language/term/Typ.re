@@ -928,6 +928,56 @@ let var_of = (ty: t): option(TyVar.t) =>
   | Sig(_) => None
   };
 
+/* [f_typ], for a walk with these hooks, kept from a sum's constructors:
+   map_term walks each as a type variable of its name
+   (TermBase.Typ.map_term), which it is not. Their arguments are walked. */
+let rec past_ctrs =
+        (
+          ~f_exp:
+             (TermBase.Exp.t => TermBase.Exp.t, TermBase.Exp.t) =>
+             TermBase.Exp.t,
+          ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t,
+          f_typ: (t => t, t) => t,
+          continue: t => t,
+          ty: t,
+        )
+        : t =>
+  f_typ(
+    ty => {
+      let (term, rewrap) = unwrap(ty);
+      switch (term) {
+      | Sum(sm) =>
+        let walk = arg =>
+          map_term(
+            ~f_exp,
+            ~f_typ=past_ctrs(~f_exp, ~f_tpat, f_typ),
+            ~f_tpat,
+            arg,
+          );
+        Sum(ConstructorMap.map_preserving(walk, sm)) |> rewrap;
+      | Var(_)
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | ExplicitNonlabel
+      | Label(_)
+      | ProofOf(_)
+      | Rec(_)
+      | Poly(_)
+      | Parens(_)
+      | Projector(_)
+      | List(_)
+      | TupLabel(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | Arrow(_)
+      | Prod(_)
+      | Sig(_) => continue(ty)
+      };
+    },
+    ty,
+  );
+
 let written_apart_by =
     (
       ~exp_binder: TermBase.Exp.t => option(TPat.t),
@@ -949,18 +999,22 @@ let written_apart_by =
   let vars_by = (map, node) => {
     let vars = ref([]);
     let note = x => vars := [x, ...vars^];
+    let f_tpat = (continue, tp) => {
+      Option.iter(TPat.tyvar_of_utpat(tp), ~f=note);
+      continue(tp);
+    };
     let _ =
       map(
         ~f_typ=
-          (continue, ty) => {
-            Option.iter(var_of(ty), ~f=note);
-            continue(ty);
-          },
-        ~f_tpat=
-          (continue, tp) => {
-            Option.iter(TPat.tyvar_of_utpat(tp), ~f=note);
-            continue(tp);
-          },
+          past_ctrs(
+            ~f_exp=(continue, exp) => continue(exp),
+            ~f_tpat,
+            (continue, ty) => {
+              Option.iter(var_of(ty), ~f=note);
+              continue(ty);
+            },
+          ),
+        ~f_tpat,
         node,
       );
     vars^;
@@ -1015,20 +1069,24 @@ let written_apart_by =
       bound := outside;
       walked;
     };
+    let f_exp = (continue, exp) =>
+      under(Option.to_list(exp_binder(exp)), () => continue(exp));
     let _ =
       map(
-        ~f_exp=
-          (continue, exp) =>
-            under(Option.to_list(exp_binder(exp)), () => continue(exp)),
+        ~f_exp,
         ~f_typ=
-          (continue, ty) => {
-            Option.iter(var_of(ty), ~f=y =>
-              if (!List.mem(bound^, y, ~equal=TyVar.equal)) {
-                free := [y, ...free^];
-              }
-            );
-            under(typ_binders(ty), () => continue(ty));
-          },
+          past_ctrs(
+            ~f_exp,
+            ~f_tpat=(continue, tp) => continue(tp),
+            (continue, ty) => {
+              Option.iter(var_of(ty), ~f=y =>
+                if (!List.mem(bound^, y, ~equal=TyVar.equal)) {
+                  free := [y, ...free^];
+                }
+              );
+              under(typ_binders(ty), () => continue(ty));
+            },
+          ),
         node,
       );
     free^;
@@ -1076,16 +1134,22 @@ let written_apart_by =
         free_by((~f_exp, ~f_typ, exp) =>
           TermBase.Exp.map_term(~f_exp, ~f_typ, exp)
         );
+      let f_exp = (continue, exp) =>
+        switch (exp_binder(exp)) {
+        | Some(tp) =>
+          within([tp], lazy(free_of_exp(exp)), () => continue(exp))
+        | None => continue(exp)
+        };
+      let f_tpat = (continue, tp) =>
+        continue(
+          Option.value_map(TPat.tyvar_of_utpat(tp), ~default=tp, ~f=x =>
+            TPat.rename(TyVar.of_written(printed(x)), tp)
+          ),
+        );
       map(
-        ~f_exp=
-          (continue, exp) =>
-            switch (exp_binder(exp)) {
-            | Some(tp) =>
-              within([tp], lazy(free_of_exp(exp)), () => continue(exp))
-            | None => continue(exp)
-            },
+        ~f_exp,
         ~f_typ=
-          (continue, ty) =>
+          past_ctrs(~f_exp, ~f_tpat, (continue, ty) =>
             switch (var_of(ty)) {
             | Some(x) =>
               let (_, rewrap) = Annotated.unwrap(ty);
@@ -1096,14 +1160,9 @@ let written_apart_by =
               within(typ_binders(ty), lazy(free_of_typ(ty)), () =>
                 continue(ty)
               )
-            },
-        ~f_tpat=
-          (continue, tp) =>
-            continue(
-              Option.value_map(TPat.tyvar_of_utpat(tp), ~default=tp, ~f=x =>
-                TPat.rename(TyVar.of_written(printed(x)), tp)
-              ),
-            ),
+            }
+          ),
+        ~f_tpat,
         x,
       );
     };
