@@ -215,21 +215,21 @@ in
 let update(m: Model, action: Action): Model =
   case action
   | SelectSeed(idx) =>
-      (
-        grove = m.grove,
-        currentSeed = nth(m.seedInventory, idx),
-        seedInventory = m.seedInventory
-      )
+    (
+      grove = m.grove,
+      currentSeed = nth(m.seedInventory, idx),
+      seedInventory = m.seedInventory
+    )
   | PlantSeed(row, col) =>
-      updateGrove(m, fun g -> setCell(g, row, col, m.currentSeed))
+    updateGrove(m, fun g -> setCell(g, row, col, m.currentSeed))
   | Uproot(row, col) =>
-      updateGrove(m, fun g -> setCell(g, row, col, ""))
+    updateGrove(m, fun g -> setCell(g, row, col, ""))
   | ClearGrove =>
-      updateGrove(m, fun g -> setAll(g, ""))
+    updateGrove(m, fun g -> setAll(g, ""))
   | PlantRow(row) =>
-      updateGrove(m, fun g -> setRow(g, row, m.currentSeed))
+    updateGrove(m, fun g -> setRow(g, row, m.currentSeed))
   | PlantCol(col) =>
-      updateGrove(m, fun g -> setCol(g, col, m.currentSeed))
+    updateGrove(m, fun g -> setCol(g, col, m.currentSeed))
   end
 in
 

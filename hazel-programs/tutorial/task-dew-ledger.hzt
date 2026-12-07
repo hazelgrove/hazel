@@ -114,16 +114,16 @@ let init : Model = (dew = 0, jars = 0) in
 
 # Apply one action to the ledger #
 let update(m: Model, action: Action): Model =
-    case action
-    | Collect(n) =>
-        (dew = m.dew + n, jars = m.jars)
-    | Bottle =>
-        if m.dew < 10
-        then m  # not enough to fill a jar #
-        else (dew = m.dew - 10, jars = m.jars + 1)
-    | Spill =>
-        (dew = m.dew / 2, jars = m.jars)
-    end
+  case action
+  | Collect(n) =>
+    (dew = m.dew + n, jars = m.jars)
+  | Bottle =>
+    if m.dew < 10
+    then m  # not enough to fill a jar #
+    else (dew = m.dew - 10, jars = m.jars + 1)
+  | Spill =>
+    (dew = m.dew / 2, jars = m.jars)
+  end
 in
 
 # ===== TESTS ===== #

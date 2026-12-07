@@ -43,7 +43,7 @@ let watering_amount(
     | New => 50
     | Waxing => 20
     | Full => -30
-    | _ => 0
+    | Waning => 0
     end
   in
   base + adjust
@@ -69,7 +69,7 @@ let watering_amount(
     | New => 50
     | Waxing => 20
     | Full => -30
-    | _ => 0
+    | Waning => 0
     end
   in
   base + adjust
