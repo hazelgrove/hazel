@@ -438,6 +438,32 @@ let tests =
           ();
         },
       ),
+      /* The converse of the two tests around it: the memo key must not be so
+       * coarse that an edit, or a different ~root, returns a stale term. */
+      test_case("Semantic term follows the source", `Quick, () =>
+        switch (
+          Haz3lcore.Parser.to_zipper(~root=Exp, "let x = 1 in x + 2"),
+          Haz3lcore.Parser.to_zipper(~root=Exp, "let x = 1 in x + 3"),
+        ) {
+        | (Some(z), Some(edited)) =>
+          check(
+            Alcotest.bool,
+            "an edited source gives a different term",
+            false,
+            phys_equal(
+              Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp),
+              Haz3lcore.MakeTerm.from_zip_for_sem(edited, ~root=Exp),
+            ),
+          );
+          check(
+            exp_typ,
+            "a different root still returns an equal term",
+            Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
+            Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Any).term,
+          );
+        | _ => Alcotest.fail("failed to parse")
+        }
+      ),
       /* Regression: the memo was keyed on the zipper alone, so it cached
        * a partial application and every call reran completion and
        * MakeTerm (Tutorial stitches the program on every calculate). */

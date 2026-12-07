@@ -13,6 +13,28 @@ let same = (name: string, f: unit => 'a): unit =>
     phys_equal(f(), f()),
   );
 
+/* The converse: a different key must miss, so a key that is too coarse
+   (an argument left out of the tuple) would return a stale value. */
+let differs = (name: string, f: unit => 'a, g: unit => 'a): unit =>
+  check(
+    bool,
+    name ++ ": a different key does not return the cached value",
+    false,
+    phys_equal(f(), g()),
+  );
+
+let of_delim' = (~token="let", ~plurality=3, ~is_complete=true, ()) =>
+  Code.of_delim'((
+    token,
+    plurality,
+    Sort.Exp,
+    true,
+    false,
+    is_complete,
+    false,
+    FontMetrics.init,
+  ));
+
 let tests = (
   "Memo",
   [
@@ -51,6 +73,89 @@ let tests = (
     test_case("Card per sort and card", `Quick, () =>
       same("CardView.Card.view", () =>
         CardView.Card.view((Exp, (Hearts, Ace)))
+      )
+    ),
+    test_case("Measured misses on a different key", `Quick, () =>
+      switch (
+        Parser.to_segment(~root=Exp, "let x = 1 in x + 2"),
+        Parser.to_segment(~root=Exp, "let x = 1 in x + 3"),
+      ) {
+      | (Some(seg), Some(other)) =>
+        let measure = (seg, shapes, rows, ()) =>
+          Measured.of_segment(seg, shapes, rows);
+        let no_shapes = ProjectorCore.Shape.Map.empty;
+        let one_shape =
+          Id.Map.singleton(Id.mk(), ProjectorCore.Shape.inline(3));
+        let one_row = Id.Map.singleton(Id.mk(), 1);
+        differs(
+          "different segment",
+          measure(seg, no_shapes, Id.Map.empty),
+          measure(other, no_shapes, Id.Map.empty),
+        );
+        differs(
+          "different shape_map",
+          measure(seg, no_shapes, Id.Map.empty),
+          measure(seg, one_shape, Id.Map.empty),
+        );
+        differs(
+          "different refractor_rows",
+          measure(seg, no_shapes, Id.Map.empty),
+          measure(seg, no_shapes, one_row),
+        );
+      | _ => Alcotest.fail("failed to parse")
+      }
+    ),
+    test_case("Measured evicts past its bound", `Quick, () =>
+      switch (Parser.to_segment(~root=Exp, "let x = 1 in x + 2")) {
+      | None => Alcotest.fail("failed to parse")
+      | Some(seg) =>
+        let measure = rows => Measured.of_segment(seg, Id.Map.empty, rows);
+        let first = measure(Id.Map.empty);
+        /* The bound is 16; this many fresh keys must push the first out. */
+        for (_ in 1 to 20) {
+          ignore(measure(Id.Map.singleton(Id.mk(), 1)));
+        };
+        check(
+          bool,
+          "the oldest entry was evicted",
+          false,
+          phys_equal(first, measure(Id.Map.empty)),
+        );
+      }
+    ),
+    test_case(
+      "Code token misses on a different key",
+      `Quick,
+      () => {
+        differs(
+          "token",
+          () => of_delim'(),
+          () => of_delim'(~token="in", ()),
+        );
+        differs(
+          "plurality",
+          () => of_delim'(),
+          () => of_delim'(~plurality=2, ()),
+        );
+        differs(
+          "is_complete",
+          () => of_delim'(),
+          () => of_delim'(~is_complete=false, ()),
+        );
+      },
+    ),
+    test_case("Empty hole glyph misses on a different shape", `Quick, () =>
+      differs(
+        "EmptyHoleDec.view",
+        () => EmptyHoleDec.view((FontMetrics.init, Concave)),
+        () => EmptyHoleDec.view((FontMetrics.init, Convex)),
+      )
+    ),
+    test_case("Card misses on a different card", `Quick, () =>
+      differs(
+        "CardView.Card.view",
+        () => CardView.Card.view((Exp, (Hearts, Ace))),
+        () => CardView.Card.view((Exp, (Spades, Ace))),
       )
     ),
   ],
