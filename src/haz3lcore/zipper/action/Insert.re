@@ -667,6 +667,8 @@ let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
                && Token.string_quote_is_escaped(t, idx + 1)
              ) =>
       z |> Caret.set(Outer) |> Zipper.move(Right)
+    | (Outer, (_, Some(t))) when Token.closing_stringlit_or_comment(char, t) =>
+      z |> Zipper.move(Right)
     | (Outer, (Some(t), _)) when Token.closing_stringlit_or_comment(char, t) =>
       Some(z)
     | (Inner(idx), (_, Some(t))) =>
