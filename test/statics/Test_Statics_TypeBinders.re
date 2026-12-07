@@ -25,9 +25,38 @@ let rec_binder_ids = (name: string, code: string): list((Id.t, Id.t)) => {
   );
 };
 
+/* The names statics marks as unbound in [code]. */
+let unbound_names = (code: string): list(string) =>
+  Id.Map.fold(
+    (_, info: Info.t, names) =>
+      List.filter_map(Info.marks_of(info), ~f=mark =>
+        switch (mark) {
+        | Mark.TypFreeTypeVariable(name) => Some(name)
+        | _ => None
+        }
+      )
+      @ names,
+    statics(parse_exp(code)),
+    [],
+  );
+
 let tests = (
   "Statics.TypeBinders",
   [
+    test_case(
+      "an alias is in scope in its definition where its recursion is not seen",
+      `Quick,
+      () =>
+      check(
+        list(string),
+        "unbound names",
+        [],
+        /* The second T's definition names it inside a hole, which
+           recursive_def does not look into, so it is not recursive; the
+           T there still means the alias being defined. */
+        unbound_names("type T = Int in type T = T T in 1"),
+      )
+    ),
     test_case(
       "a recursive alias's rec type is bound by the alias's own pattern",
       `Quick,
