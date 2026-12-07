@@ -4,8 +4,9 @@
 # members of a user-defined livelit, with what the page's JavaScript #
 # did around them (the frame loop, the keys, the drawing) written in #
 # Hazel too: a tick each animation frame, the flipper and plunger keys, #
-# and the table drawn as SVG. Keys: Left or Z, Right or /, Down to pull #
-# the plunger (hold it, then let go). #
+# and the table drawn as SVG. Play it at the bottom of the slide: hold #
+# the buttons under the table, or click the table and use the keys, Left #
+# or Z, Right or /, and Down held to pull the plunger, then let go. #
 
 # Pinball's vocabulary, which the module sees #
 # (0.0.163) Its numbers are Floats, as JavaScript's are doubles: the boards' pieces, a game's places and speeds in thousandths, angles, points, counts and steps, each a whole number far under 2^53, so exact; inside a step, the physics is in Floats as it always was #
@@ -335,14 +336,16 @@ let ^pinball = {
     | NewGame(i) => fresh(i)
     end);
 
-  # The subscriptions: a tick each animation frame, and the keys, at the #
-  # document, so the table need not have the focus #
-  let subs = fun m : Model ->
-    Sub.batch([
-      Sub.animation_frame(fun _ -> Tick),
-      Sub.on_document_key_down(fun (e : Attr.KeyEvent) -> KeyDown(e.key)),
-      Sub.on_document_key_up(fun (e : Attr.KeyEvent) -> KeyUp(e.key))
-    ]);
+  # The subscription: a tick each animation frame. The keys are the #
+  # table's own (click it first), so typing never reaches the code #
+  let subs = fun m : Model -> Sub.animation_frame(fun _ -> Tick);
+
+  # A button held down: pressed on the mouse's down, let go on its up or #
+  # when the mouse leaves it #
+  let hold = fun (label : String, key : String) ->
+    Html.button([Attr.on_mouse_down(fun _ -> KeyDown(key)), Attr.on_mouse_up(fun _ -> KeyUp(key)),
+                 Attr.on_mouse_leave(KeyUp(key)), Attr.style([("min-width", "4.5em"), ("padding", "0.4em")])],
+                [Html.text(label)]);
 
   # ---- Drawing: the table as SVG, 600 by 1000 units, y down ---- #
   let num : Float -> String = fun x -> string_of_int(int_of_float(x));
@@ -385,7 +388,15 @@ let ^pinball = {
     let b = board(m.board) in
     let g = (case m.play | Ready => start(m.board) | Playing(g) => g end) in
     Html.div([Attr.style([("display", "flex"), ("gap", "0.8em"), ("align-items", "flex-start"), ("font-family", "system-ui, sans-serif")])], [
-      table(b, g, m.pull),
+      Html.div([Attr.create("tabindex", "0"), Attr.title("click, then: Left or Z, Right or /, hold Down to pull"),
+                Attr.on_key_down(fun (e : Attr.KeyEvent) -> KeyDown(e.key)),
+                Attr.on_key_up(fun (e : Attr.KeyEvent) -> KeyUp(e.key)),
+                Attr.style([("display", "flex"), ("flex-direction", "column"), ("gap", "0.4em"), ("align-items", "center")])], [
+        table(b, g, m.pull),
+        Html.div([Attr.style([("display", "flex"), ("gap", "0.4em")])], [
+          hold("◀ flip", "ArrowLeft"), hold("launch", "ArrowDown"), hold("flip ▶", "ArrowRight")
+        ])
+      ]),
       Html.div([Attr.style([("display", "flex"), ("flex-direction", "column"), ("gap", "0.4em")])], [
         Html.text(b.name),
         Html.text("score " ++ num(g.score)),
