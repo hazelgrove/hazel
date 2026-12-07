@@ -67,10 +67,16 @@ let equal = fast_equal;
    and stuck-application semantics) and shard-provenance masks (typing the
    `)` of `f(5` completes the tile). Paired with fast_equal, which
    guarantees aligned structure. Mask ids are left out, as fast_equal
-   ignores ids. */
-let annotation_trace =
-    (e: t)
-    : list((option(string), list((list(int), list((int, int)))))) => {
+   ignores ids; that is safe because aligned structure means a mask cannot
+   move between nodes, and the per-node mask list is compared in order. */
+[@deriving eq]
+type annotation_entry = {
+  lexeme: option(string),
+  /* per incomplete tile: (present shards, [(shard, len)] prefixes) */
+  masks: list((list(int), list((int, int)))),
+};
+
+let annotation_trace = (e: t): list(annotation_entry) => {
   let acc = ref([]);
   let f = (continue, t: IdTagged.t(_)) => {
     let masks =
@@ -83,7 +89,14 @@ let annotation_trace =
           ),
         )
       );
-    acc := [(t.annotation.lexeme, masks), ...acc^];
+    acc :=
+      [
+        {
+          lexeme: t.annotation.lexeme,
+          masks,
+        },
+        ...acc^,
+      ];
     continue(t);
   };
   let _ =
@@ -104,8 +117,13 @@ let annotation_trace =
 /* fast_equal plus annotation_trace. Recompute/caching gates must use this
    variant, or lexeme-only and completion-only edits serve stale results
    (cf. IncrEval.reuse_check). */
-let fast_equal_with_lexemes = (a: t, b: t): bool =>
-  fast_equal(a, b) && Poly.equal(annotation_trace(a), annotation_trace(b));
+let fast_equal_with_annotations = (a: t, b: t): bool =>
+  fast_equal(a, b)
+  && List.equal(
+       equal_annotation_entry,
+       annotation_trace(a),
+       annotation_trace(b),
+     );
 
 let temp: term => t =
   term => {

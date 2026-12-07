@@ -197,7 +197,7 @@ module F =
       );
     let elab_scrut_raw =
       Calc.set(
-        ~eq=Exp.fast_equal_with_lexemes,
+        ~eq=Exp.fast_equal_with_annotations,
         CodeEditable.Model.get_statics(scrut).elaborated,
         elab_scrut_raw,
       );
@@ -263,7 +263,7 @@ module F =
       );
     let join_exp =
       Calc.set(
-        ~eq=Exp.fast_equal_with_lexemes,
+        ~eq=Exp.fast_equal_with_annotations,
         new_join_exp |> Option.value(~default=Exp.fresh(EmptyHole)),
         join_exp,
       );

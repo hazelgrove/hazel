@@ -267,7 +267,7 @@ module Update = {
       cached_settings
       |> Calc.set(settings, ~eq=CoreSettings.eq_ignoring_stepper_modals);
     let elab =
-      Calc.set(~eq=Exp.fast_equal_with_lexemes, statics.elaborated, elab);
+      Calc.set(~eq=Exp.fast_equal_with_annotations, statics.elaborated, elab);
     let targets =
       Calc.set(
         ~eq=Id.Map.equal(Sample.equal_capture_spec),

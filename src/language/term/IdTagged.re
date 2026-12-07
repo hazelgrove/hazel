@@ -49,7 +49,7 @@ module IdTag = {
        literal spellings are gated at display instead
        (ExpToSegment.Settings.use_literal_lexemes).
      Cache/recompute gates comparing terms must not use annotation-blind
-     equality — see Exp.fast_equal_with_lexemes. */
+     equality — see Exp.fast_equal_with_annotations. */
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
   type t = {
     [@show.opaque]

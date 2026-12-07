@@ -349,7 +349,7 @@ let reuse_check =
     );
 
   let elab_same =
-    Exp.fast_equal_with_lexemes(entry.prev_elab, info.elab_term);
+    Exp.fast_equal_with_annotations(entry.prev_elab, info.elab_term);
   let* () = OptUtil.some_if(elab_same, ());
 
   let* () =
