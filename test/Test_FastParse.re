@@ -357,6 +357,29 @@ let tests = (
       },
     ),
     test_case(
+      "probe_drawer option round-trips",
+      `Quick,
+      () => {
+        let text = "let a = 1 in\n^^probe_drawer(a + 1)";
+        let z = PersistentZipper.from_backup_text(text, ~root=Exp);
+        let (_, entry: ZipperBase.Refractor.entry) =
+          List.hd_exn(z.refractors.manuals);
+        check(
+          bool,
+          "model opens the drawer",
+          true,
+          ProbeProj.probe_model_of_sexp(Sexplib.Sexp.of_string(entry.model)).
+            drawer_mode,
+        );
+        check(
+          string,
+          "_drawer reprints",
+          text,
+          String.strip(MarkerParse.to_text(z)),
+        );
+      },
+    ),
+    test_case(
       "edge whitespace: writer's final newline stripped, blank lines kept",
       `Quick,
       () => {
