@@ -115,6 +115,22 @@ let is_typ_bsum = is_nary(Any.is_typ, is_plus_form);
 let is_mod_seq = is_nary(Any.is_mod, is_semi_form);
 let is_sig_seq = is_nary(Any.is_sig, is_semi_form);
 
+/* a term the parse makes itself (a singleton labeled tuple, a cross-sort
+   hole, a stray module or signature item) gets an id derived from the
+   piece it wraps, not a fresh one, so two parses of the same pieces agree.
+   Every caller passes the wrapped term's ids, which hold its tile's id; the
+   fresh id for [] only costs determinism, not correctness */
+let derived = (~salt: string, ids: list(Id.t), term: 'a): IdTagged.t('a) =>
+  IdTagged.mk_internal(
+    [
+      switch (ids) {
+      | [id, ..._] => Id.derive(~salt, id)
+      | [] => Id.mk()
+      },
+    ],
+    term,
+  );
+
 /* Flatten a module term into a list of module items.
    Module sequences (from semicolons) are stored as MultiHole([Mod(m1), Mod(m2)])
    during parsing and need to be flattened into a proper list for Module(items).
@@ -131,10 +147,14 @@ let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
            fun
            | Grammar.Mod(m) => flatten_mod(m)
            | Grammar.Exp(e) => [Mod.of_exp(e)]
-           | other => [
+           | (
+               Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Sig(_) | MPat(_) |
+               Any(_)
+             ) as other => [
                Mod.of_exp(
-                 IdTagged.mk_internal(
-                   [Id.derive(~salt="mod-other", Any.rep_id(other))],
+                 derived(
+                   ~salt="mod-other",
+                   [Any.rep_id(other)],
                    MultiHole([other]): Exp.term,
                  ),
                ),
@@ -153,7 +173,8 @@ let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
 /* Flatten a signature term into a list of signature items.
    Signature sequences (from semicolons) are stored as MultiHole([Sig(s1), Sig(s2)])
    during parsing and need to be flattened into a proper list for Sig(items).
-   Non-Sig children are wrapped to isolate breakage, matching flatten_mod. */
+   Non-Sig children are wrapped to isolate breakage, matching flatten_mod,
+   with an id derived from the stray child's. */
 let rec flatten_sig = (s: TermBase.Sig.t): list(TermBase.Sig.t) =>
   switch (s.term) {
   | MultiHole(kids) =>
@@ -162,7 +183,17 @@ let rec flatten_sig = (s: TermBase.Sig.t): list(TermBase.Sig.t) =>
          ~f=
            fun
            | (Grammar.Sig(s): TermBase.Any.t) => flatten_sig(s)
-           | other => [Sig.fresh(MultiHole([other]))],
+           | (
+               Exp(_) | Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) |
+               MPat(_) |
+               Any(_)
+             ) as other => [
+               derived(
+                 ~salt="sig-other",
+                 [Any.rep_id(other)],
+                 MultiHole([other]): Sig.term,
+               ),
+             ],
        )
     |> List.concat
   | SigLet(_)
@@ -539,19 +570,6 @@ let is_pat_kid: Any.t => bool =
   | Pat(_) => true
   | _ => false;
 
-/* a term the parse makes itself (a singleton labeled tuple, a cross-sort
-   hole) gets an id derived from the piece it wraps, not a fresh one, so
-   two parses of the same pieces agree */
-let derived = (~salt: string, ids: list(Id.t), term: 'a): IdTagged.t('a) =>
-  IdTagged.mk_internal(
-    [
-      switch (ids) {
-      | [id, ..._] => Id.derive(~salt, id)
-      | [] => Id.mk()
-      },
-    ],
-    term,
-  );
 let derived_hole = (hole: list(Any.t) => 'a, kid: Any.t): IdTagged.t('a) =>
   derived(~salt="cross-sort", [Any.rep_id(kid)], hole([kid]));
 

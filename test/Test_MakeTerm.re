@@ -19,6 +19,26 @@ let parse_exp = (s: string) => {
 let exp_check = (expected, actual) =>
   check(exp_typ, actual, expected, parse_exp(actual));
 
+/* Parse [s] twice: every output, ids included, must agree. Terms the
+   parse builds itself get ids derived from the pieces they wrap. */
+let parses_agree = (s: string) => {
+  let seg =
+    Haz3lcore.Parser.to_segment(~root=Exp, s)
+    |> Option.value_exn(~message="Failed to parse: " ++ s);
+  let a = Haz3lcore.MakeTerm.go_impl(seg);
+  let b = Haz3lcore.MakeTerm.go_impl(seg);
+  check(bool, "term", true, Poly.equal(a.term, b.term));
+  check(bool, "terms", true, Poly.equal(a.terms, b.terms));
+  check(bool, "term_data", true, Poly.equal(a.term_data, b.term_data));
+  check(bool, "projectors", true, Poly.equal(a.projectors, b.projectors));
+  check(
+    bool,
+    "projector_list",
+    true,
+    Poly.equal(a.projector_list, b.projector_list),
+  );
+};
+
 let tests =
   Fresh.(
     "MakeTerm",
@@ -493,6 +513,20 @@ let tests =
             ),
           );
         },
+      ),
+      test_case("Two parses agree: a stray item in a signature", `Quick, () =>
+        parses_agree({|let s : { let x : Int; (a=1) } = ? in s|})
+      ),
+      test_case("Two parses agree: a stray item in a module", `Quick, () =>
+        parses_agree({|{ let x = 1; Int }|})
+      ),
+      test_case("Two parses agree: labeled tuples and holes", `Quick, () =>
+        parses_agree(
+          "let t = (a=1) in\nlet f = fun (b=x) -> x in\nlet ty : (c=Int) = (c=2) in\nlet l : [(e=Int)] = [d=3] in\n(if ? then ? else ?)",
+        )
+      ),
+      test_case("Two parses agree: a projector", `Quick, () =>
+        parses_agree({|let b = ^^check(true) in (x=^^check(false))|})
       ),
     ],
   );
