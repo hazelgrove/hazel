@@ -629,9 +629,6 @@ and Typ: {
     | Prod(ts) => TupleType(List.map(~f=of_core, ts))
     | List(t) => ArrayType(of_core(t))
     | Arrow(t1, t2) => ArrowType(of_core(t1), of_core(t2))
-    /* Menhir's AST has only Internal and EmptyHole unknowns (both print as
-       `?`), plus InvalidTyp for invalid tokens. A MultiHole that is no chain
-       of types (a shrunk one, say) is a `?`. */
     | Unknown(Hole(MultiHole(ts))) =>
       BinHoleChain.of_items(
         ~project=
@@ -642,7 +639,9 @@ and Typ: {
         ~mk=(l, r) => AST.BinHoleTyp(l, r),
         ts,
       )
-      |> Option.value(~default=AST.UnknownType(EmptyHole))
+      |> Option.value_or_thunk(~default=BinHoleChain.unsupported)
+    /* Otherwise Menhir's AST has only Internal and EmptyHole unknowns (both
+       print as `?`), plus InvalidTyp for invalid tokens. */
     | Unknown(Hole(Invalid(s))) => InvalidTyp(s)
     | Unknown(Internal) => UnknownType(Internal)
     | Unknown(Hole(EmptyHole) | SynSwitch) => UnknownType(EmptyHole)
