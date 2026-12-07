@@ -201,6 +201,54 @@ let tests = (
       },
     ),
     test_case(
+      "A module let binder's ascription is skipped when ascriptions are ignored",
+      `Quick,
+      () => {
+        let asc = () => Pat.asc(Pat.var("x"), Typ.int());
+        let bare = () => Pat.var("x");
+        check(
+          bool,
+          "x : Int vs x, ignoring ascriptions",
+          true,
+          Equality.ignoring_ascriptions.exp(
+            mod_with(asc()),
+            mod_with(bare()),
+          ),
+        );
+        check(
+          bool,
+          "x : Int vs x, semantic",
+          false,
+          Equality.semantic.exp(mod_with(asc()), mod_with(bare())),
+        );
+      },
+    ),
+    test_case(
+      "A module let binder's constructor argument types compare",
+      `Quick,
+      () => {
+        let c = t => Pat.constructor("C", Some(Some(t())));
+        check(
+          bool,
+          "C : Int vs C : Int",
+          true,
+          Equality.semantic.exp(
+            mod_with(c(Typ.int)),
+            mod_with(c(Typ.int)),
+          ),
+        );
+        check(
+          bool,
+          "C : Int vs C : String",
+          false,
+          Equality.semantic.exp(
+            mod_with(c(Typ.int)),
+            mod_with(c(Typ.string)),
+          ),
+        );
+      },
+    ),
+    test_case(
       "let alpha equivalence",
       `Quick,
       () => {
