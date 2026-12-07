@@ -99,8 +99,6 @@ let term_view = (~globals: Globals.t, ~force_error=false, ci) => {
   );
 };
 
-let elements_noun = Cls.elements_noun;
-
 let code_view_settings: Haz3lcore.ExpToSegment.Settings.t = {
   secondary: AutoFormat,
   parenthesization: Defensive,
@@ -258,7 +256,7 @@ let core_mark_err_view =
     | ExpectationMismatch({ana, syn}) => expectation_view(~ana, ~syn)
     | NoMeet(PolyEq, tys)
     | NoMeet(_, tys) when ana.term == Unknown(SynSwitch) => [
-        text(elements_noun(cls) ++ " have inconsistent types:"),
+        text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
         ...ListUtil.join(
              text(","),
              List.map(~f=view_type, Typ.of_source(tys)),
@@ -469,7 +467,7 @@ let common_ok_view =
       ]
     | (_, Ana(InternallyInconsistent({ana, nomeet: tys}))) =>
       [
-        text(elements_noun(cls) ++ " have inconsistent types:"),
+        text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
         ...ListUtil.join(text(","), List.map(~f=view_type, tys)),
       ]
       @ [text("but consistent with expected"), view_type(ana)]
@@ -724,7 +722,7 @@ let exp_mark_err_view =
       let cls_str = String.uncapitalize(cls_str);
       div_err([
         div_err([
-          text(elements_noun(cls) ++ " have inconsistent types:"),
+          text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
           ...ListUtil.join(text(","), List.map(~f=view_type, tys)),
         ])
         |> code_box_container,
