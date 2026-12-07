@@ -1603,23 +1603,53 @@ let big_int_tests = [
   agreement("string_of_float(0.1 +. 0.2)", "string_of_float(0.1 +. 0.2)"),
   agreement("string_of_float(1. /. 3.)", "string_of_float(1. /. 3.)"),
   agreement("string_of_float(2. /. 3.)", "string_of_float(2. /. 3.)"),
-  agreement("string_of_float(12345678901.25)", "string_of_float(12345678901.25)"),
-  agreement("string_of_float(1234567890125.)", "string_of_float(1234567890125.)"),
-  agreement("string_of_float(123456789012.)", "string_of_float(123456789012.)"),
+  agreement(
+    "string_of_float(12345678901.25)",
+    "string_of_float(12345678901.25)",
+  ),
+  agreement(
+    "string_of_float(1234567890125.)",
+    "string_of_float(1234567890125.)",
+  ),
+  agreement(
+    "string_of_float(123456789012.)",
+    "string_of_float(123456789012.)",
+  ),
   agreement("string_of_float(0.0001)", "string_of_float(0.0001)"),
   agreement("string_of_float(0.00001)", "string_of_float(0.00001)"),
   agreement("string_of_float(0.000012345)", "string_of_float(0.000012345)"),
-  agreement("string_of_float(1000000000000000000000.)", "string_of_float(1000000000000000000000.)"),
-  agreement("string_of_float(999999999999999900000.)", "string_of_float(999999999999999900000.)"),
-  agreement("string_of_float(100000000000.)", "string_of_float(100000000000.)"),
+  agreement(
+    "string_of_float(1000000000000000000000.)",
+    "string_of_float(1000000000000000000000.)",
+  ),
+  agreement(
+    "string_of_float(999999999999999900000.)",
+    "string_of_float(999999999999999900000.)",
+  ),
+  agreement(
+    "string_of_float(100000000000.)",
+    "string_of_float(100000000000.)",
+  ),
   agreement("string_of_float(0. -. 2.5)", "string_of_float(0. -. 2.5)"),
-  agreement("string_of_float((0. -. 1.) *. 0.)", "string_of_float((0. -. 1.) *. 0.)"),
+  agreement(
+    "string_of_float((0. -. 1.) *. 0.)",
+    "string_of_float((0. -. 1.) *. 0.)",
+  ),
   agreement("string_of_float(nan)", "string_of_float(nan)"),
   agreement("string_of_float(infinity)", "string_of_float(infinity)"),
   agreement("string_of_float(neg_infinity)", "string_of_float(neg_infinity)"),
-  agreement("string_of_float(3.14159265358979 *. 1000000.)", "string_of_float(3.14159265358979 *. 1000000.)"),
-  agreement("string_of_float(0.000123456789012345)", "string_of_float(0.000123456789012345)"),
-  agreement("string_of_float(1. /. 3000000000000.)", "string_of_float(1. /. 3000000000000.)"),
+  agreement(
+    "string_of_float(3.14159265358979 *. 1000000.)",
+    "string_of_float(3.14159265358979 *. 1000000.)",
+  ),
+  agreement(
+    "string_of_float(0.000123456789012345)",
+    "string_of_float(0.000123456789012345)",
+  ),
+  agreement(
+    "string_of_float(1. /. 3000000000000.)",
+    "string_of_float(1. /. 3000000000000.)",
+  ),
   test_case("dividing by zero stops the compiled run", `Quick, () =>
     switch (
       HazelJit.try_compile(

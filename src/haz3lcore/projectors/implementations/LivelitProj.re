@@ -1818,8 +1818,11 @@ module M: Projector = {
     | Parens(e) => aside_key(e)
     | Ap(_, {term: Var("aside"), _}, arg) =>
       switch (arg.term) {
-      | Atom(String(k)) => Some(k)
-      | Parens({term: Atom(String(k)), _}) => Some(k)
+      | Atom(String(k))
+      | Parens({term: Atom(String(k)), _})
+      | Tuple([{term: Atom(String(k)), _}, ..._])
+      | Parens({term: Tuple([{term: Atom(String(k)), _}, ..._]), _}) =>
+        Some(k)
       | _ => None
       }
     | _ => None
@@ -1954,11 +1957,110 @@ module M: Projector = {
           }
       );
 
+  /* (^ticket(994)) How often the program asks to see a state aside: the
+     variables bound by a let whose definition holds the use's key, applied
+     to a number literal (score(2.)), the shortest of those periods, in
+     seconds. Read from the program the page draws livelits from, once per
+     program. None: no query, so the state stays aside and is never
+     committed. */
+  let periods:
+    ref((option(TermBase.Exp.t), Hashtbl.t(string, option(float)))) =
+    ref((None, Hashtbl.create(4)));
+  let rec bare = (e: TermBase.Exp.t): TermBase.Exp.t =>
+    switch (e.term) {
+    | Parens(inner)
+    | Asc(inner, _) => bare(inner)
+    | _ => e
+    };
+  let requested_period = (key: string): option(float) =>
+    switch (HazelJitRun.program^) {
+    | None => None
+    | Some(prog) =>
+      let (seen, table) = periods^;
+      let table =
+        switch (seen) {
+        | Some(p) when p === prog => table
+        | _ =>
+          let t = Hashtbl.create(4);
+          periods := (Some(prog), t);
+          t;
+        };
+      switch (Hashtbl.find_opt(table, key)) {
+      | Some(found) => found
+      | None =>
+        let holds_key = (def: TermBase.Exp.t): bool => {
+          let found = ref(false);
+          let _ =
+            TermBase.Exp.map_term(
+              ~f_exp=
+                (continue, e: TermBase.Exp.t) =>
+                  switch (e.term) {
+                  | Atom(String(k)) when k == key =>
+                    found := true;
+                    e;
+                  | _ => continue(e)
+                  },
+              def,
+            );
+          found^;
+        };
+        let names = ref([]);
+        let _ =
+          TermBase.Exp.map_term(
+            ~f_exp=
+              (continue, e: TermBase.Exp.t) =>
+                switch (e.term) {
+                | Let({term: Var(n), _}, def, _) when holds_key(def) =>
+                  names := [n, ...names^];
+                  continue(e);
+                | _ => continue(e)
+                },
+            prog,
+          );
+        let best = ref(None);
+        let note = (p: float) =>
+          if (p > 0.) {
+            best :=
+              (
+                switch (best^) {
+                | Some(b) when b <= p => best^
+                | _ => Some(p)
+                }
+              );
+          };
+        let _ =
+          TermBase.Exp.map_term(
+            ~f_exp=
+              (continue, e: TermBase.Exp.t) =>
+                switch (e.term) {
+                | Ap(_, f, arg) =>
+                  switch (bare(f).term, bare(arg).term) {
+                  | (Var(x), Atom(Float(p))) when List.mem(x, names^) =>
+                    note(p)
+                  | (Var(x), Atom(Int(i))) when List.mem(x, names^) =>
+                    note(Bigint.to_float(i))
+                  | _ => ()
+                  };
+                  continue(e);
+                | _ => continue(e)
+                },
+            prog,
+          );
+        Hashtbl.replace(table, key, best^);
+        best^;
+      };
+    };
+  /* when each state aside was last committed, by key */
+  let checkpoints: Hashtbl.t(string, float) = Hashtbl.create(4);
+
   /* One action on the state aside, then a repaint: no commit */
   let aside_inject =
       (
         ~id: Id.t,
         ~key: string,
+        ~commit_model:
+           (~effects: list(SpliceStore.effect), TermBase.Exp.t) =>
+           Ui_effect.t(unit),
         ~def_elab: TermBase.Exp.t,
         ~repaint: unit => Ui_effect.t(unit),
         _gesture: HazelDOM.gesture,
@@ -2048,7 +2150,34 @@ module M: Projector = {
            or the repaint draws the cached view and the game shows only
            when something else redraws it */
         touch(id);
-        repaint();
+        /* a checkpoint, when the program asks to see this state and its
+           period has passed: the state written into the use's text as
+           aside(key, snapshot), which is that snapshot to the program */
+        let now = Util.BenchMarks.now();
+        switch (requested_period(key)) {
+        | Some(p)
+            when
+              now
+              -. Option.value(
+                   ~default=0.,
+                   Hashtbl.find_opt(checkpoints, key),
+                 )
+              >= p
+              *. 1000. =>
+          Hashtbl.replace(checkpoints, key, now);
+          let snapshot = as_hazel(def_elab, st');
+          let term =
+            IdTagged.FreshGrammar.Exp.ap(
+              Forward,
+              IdTagged.FreshGrammar.Exp.var("aside"),
+              IdTagged.FreshGrammar.Exp.tuple([
+                IdTagged.FreshGrammar.Exp.string(key),
+                snapshot,
+              ]),
+            );
+          Ui_effect.Many([repaint(), commit_model(~effects=[], term)]);
+        | _ => repaint()
+        };
       | Error(e) =>
         print_endline("LivelitProj: aside update: " ++ e);
         Ui_effect.Ignore;
@@ -2061,6 +2190,9 @@ module M: Projector = {
       (
         ~id: Id.t,
         ~key: string,
+        ~commit_model:
+           (~effects: list(SpliceStore.effect), TermBase.Exp.t) =>
+           Ui_effect.t(unit),
         ~def_elab: TermBase.Exp.t,
         ~repaint: unit => Ui_effect.t(unit),
         ~view_term: TermBase.Exp.t => Node.t,
@@ -2072,7 +2204,7 @@ module M: Projector = {
         ~attrs=[Attr.classes(["livelit-user-error"])],
         [Node.text(msg)],
       );
-    let inject = aside_inject(~id, ~key, ~def_elab, ~repaint);
+    let inject = aside_inject(~id, ~key, ~commit_model, ~def_elab, ~repaint);
     let mvu: HazelDOM.t = {
       inject,
       view_term,
@@ -2172,6 +2304,7 @@ module M: Projector = {
         aside_view(
           ~id,
           ~key,
+          ~commit_model,
           ~def_elab,
           ~repaint,
           ~view_term,

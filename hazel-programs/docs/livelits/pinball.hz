@@ -31,6 +31,9 @@ type Game = (x = Float, y = Float, vx = Float, vy = Float, flips = [Float], scor
 type Ball = (x = Float, y = Float, vx = Float, vy = Float) in
 # How a game is going, before its first step and after #
 type Play = + Ready + Playing(Game) in
+# A finished game: when it began (milliseconds since the epoch, UTC), the #
+# board, how long it lasted (seconds) and its score. The dataset is these #
+type Row = (date = Float, board = String, seconds = Float, score = Float) in
 
 let ^pinball = {
   # Pinball: ten boards as data, and one step of the game, 1/60 of a second: the flippers turned as their buttons are held, then in four small steps gravity, the walls, the bumpers, the flippers and the portals, then the drain. One module: in hazeljs a call into another module costs the build seconds. Round two (ticket 805): chambers with flippers of their own, portals that hold the ball a moment, a ball save, a launch from soft to full; round three: bumpers that ride tracks; round four: mezzanines over the back half (a second level), reached and left by wire ramps, lifts and holes #
@@ -299,15 +302,33 @@ let ^pinball = {
      warp = 0, gate = 0 - 1, save = (if waiting && launch > 0 && save == 0 then 480 else save), t = g.t + 1, lv = g.lv);
 
   # ---- The livelit: its model, its actions, and what it does with them ---- #
-  # The model: the board, the play (Ready before the first tick, so the #
-  # use's text needs no game written out), the buttons held, and the #
-  # plunger (held, how far pulled, and the launch the next step takes) #
-  type Model = (board = Float, play = Play, left = Bool, right = Bool, pulling = Bool, pull = Float, launch = Float, win_h = Float, strikes = [(Float, Float, Float, Float, Float)]);
-  type Action = + Tick + KeyDown(String) + KeyUp(String) + NewGame(Float) + Resize(Float, Float);
-  type Expansion = Float;
+  # The model: the board; the play (Ready before the first tick, so the #
+  # use's text needs no game written out); the keys (the buttons held and #
+  # the plunger: held, how far pulled, the launch the next step takes); the #
+  # window's height; the strikes being drawn; and the log (the wall clock, #
+  # when this game began, and every finished game: the dataset) #
+  type Keys = (left = Bool, right = Bool, pulling = Bool, pull = Float, launch = Float);
+  type Strike = (Float, Float, Float, Float, Float);
+  type Log = (clock = Float, started = Float, history = [Row]);
+  type Model = (board = Float, play = Play, keys = Keys, win_h = Float, strikes = [Strike], log = Log);
+  type Action = + Tick(Float) + KeyDown(String) + KeyUp(String) + NewGame(Float) + Resize(Float, Float);
+  # What a use means to the program: a query, given how often it may be #
+  # refreshed (seconds; the editor reads the shortest period written as a #
+  # number where the use's variable is applied). The current game, and #
+  # the dataset: every finished game #
+  type Current = (board = String, score = Float, balls = Float, over = Bool, seconds = Float);
+  type Expansion = Float -> (current = Current, history = [Row]);
 
-  let fresh : (Float, Float) -> Model = fun (i, wh) -> (board = i, play = Ready, left = false, right = false, pulling = false, pull = 0., launch = 0., win_h = wh, strikes = []);
-  let init = Pure(fresh(0., 0.));
+  let no_keys : Keys = (left = false, right = false, pulling = false, pull = 0., launch = 0.);
+  let fresh : (Float, Float, Log) -> Model = fun (i, wh, log) ->
+    (board = i, play = Ready, keys = no_keys, win_h = wh, strikes = [], log = log);
+  let init = Pure(fresh(0., 0., (clock = 0., started = 0., history = [])));
+  let with_play : (Model, Play, [Strike], Log) -> Model = fun (m, p, ss, log) ->
+    (board = m.board, play = p, keys = m.keys, win_h = m.win_h, strikes = ss, log = log);
+  let with_keys : (Model, Keys) -> Model = fun (m, k) ->
+    (board = m.board, play = m.play, keys = k, win_h = m.win_h, strikes = m.strikes, log = m.log);
+  let with_win : (Model, Float) -> Model = fun (m, h) ->
+    (board = m.board, play = m.play, keys = m.keys, win_h = h, strikes = m.strikes, log = m.log);
 
   let is_left : String -> Bool = fun k -> k == "ArrowLeft" || k == "z" || k == "Z";
   let is_right : String -> Bool = fun k -> k == "ArrowRight" || k == "/";
@@ -317,12 +338,12 @@ let ^pinball = {
   # the ball's speed, less what gravity adds, is the push a surface gave #
   # it: past a threshold, a strike, its direction the surface's normal, #
   # at the ball's edge against it. Each kept 12 steps, the newest first #
-  let recent : ([(Float, Float, Float, Float, Float)], Float) -> [(Float, Float, Float, Float, Float)] = fun (ss, t) -> use Float in
+  let recent : ([Strike], Float) -> [Strike] = fun (ss, t) -> use Float in
     case ss
     | [] => []
     | (x, y, nx, ny, t0) :: rest => if t - t0 < 12 then (x, y, nx, ny, t0) :: recent(rest, t) else recent(rest, t)
     end;
-  let struck : (Model, Game, Game) -> [(Float, Float, Float, Float, Float)] = fun (m, g, g2) -> use Float in
+  let struck : (Model, Game, Game) -> [Strike] = fun (m, g, g2) -> use Float in
     let kept = recent(m.strikes, g2.t) in
     if g.warp > 0 || g2.warp > 0 then kept else
     let dvx = g2.vx - g.vx in
@@ -332,35 +353,45 @@ let ^pinball = {
     let nx = dvx / mag in
     let ny = dvy / mag in
     (g2.x / 1000 - 12 * nx, g2.y / 1000 - 12 * ny, nx, ny, g2.t) :: kept;
-  let tick : Model -> Model = fun m ->
+
+  # One frame, at wall-clock time `now` (milliseconds since the epoch): a #
+  # game starts at its first frame; one that ends adds its row #
+  let tick : (Model, Float) -> Model = fun (m, now) ->
+    let k = m.keys in
     case m.play
-    | Ready => (board = m.board, play = Playing(start(m.board)), left = m.left, right = m.right, pulling = m.pulling, pull = m.pull, launch = m.launch, win_h = m.win_h, strikes = m.strikes)
+    | Ready => with_play(m, Playing(start(m.board)), m.strikes, (clock = now, started = now, history = m.log.history))
     | Playing(g) =>
-      if g.over then m else
-      let g2 = step(m.board, g, m.left, m.right, m.launch) in
-      (board = m.board, play = Playing(g2), left = m.left, right = m.right,
-       pulling = m.pulling, pull = (if m.pulling then (if m.pull >=. 98. then 100. else m.pull +. 2.) else m.pull), launch = 0., win_h = m.win_h, strikes = struck(m, g, g2))
+      if g.over then with_play(m, m.play, m.strikes, (clock = now, started = m.log.started, history = m.log.history)) else
+      let g2 = step(m.board, g, k.left, k.right, k.launch) in
+      let ended = g2.over in
+      let row = (date = m.log.started, board = board(m.board).name, seconds = (now -. m.log.started) /. 1000., score = g2.score) in
+      let log = (clock = now, started = m.log.started, history = (if ended then row :: m.log.history else m.log.history)) in
+      let keys = (left = k.left, right = k.right, pulling = k.pulling,
+                  pull = (if k.pulling then (if k.pull >=. 98. then 100. else k.pull +. 2.) else k.pull), launch = 0.) in
+      with_keys(with_play(m, Playing(g2), struck(m, g, g2), log), keys)
     end;
 
   let update = fun m : Model -> fun a : Action -> Pure(
+    let k = m.keys in
     case a
-    | Tick => tick(m)
-    | KeyDown(k) =>
-      (board = m.board, play = m.play, left = m.left || is_left(k), right = m.right || is_right(k),
-       pulling = m.pulling || is_plunger(k), pull = m.pull, launch = m.launch, win_h = m.win_h, strikes = m.strikes)
-    | KeyUp(k) =>
-      let released = m.pulling && is_plunger(k) in
-      (board = m.board, play = m.play, left = m.left && !is_left(k), right = m.right && !is_right(k),
-       pulling = m.pulling && !is_plunger(k), pull = (if released then 0. else m.pull),
-       launch = (if released then (if m.pull <. 1. then 1. else m.pull) else m.launch), win_h = m.win_h, strikes = m.strikes)
-    | NewGame(i) => fresh(i, m.win_h)
-    | Resize(_, h) => (board = m.board, play = m.play, left = m.left, right = m.right, pulling = m.pulling, pull = m.pull, launch = m.launch, win_h = h, strikes = m.strikes)
+    | Tick(now) => tick(m, now)
+    | KeyDown(key) =>
+      with_keys(m, (left = k.left || is_left(key), right = k.right || is_right(key),
+                    pulling = k.pulling || is_plunger(key), pull = k.pull, launch = k.launch))
+    | KeyUp(key) =>
+      let released = k.pulling && is_plunger(key) in
+      with_keys(m, (left = k.left && !is_left(key), right = k.right && !is_right(key),
+                    pulling = k.pulling && !is_plunger(key), pull = (if released then 0. else k.pull),
+                    launch = (if released then (if k.pull <. 1. then 1. else k.pull) else k.launch)))
+    | NewGame(i) => fresh(i, m.win_h, (clock = m.log.clock, started = m.log.clock, history = m.log.history))
+    | Resize(_, h) => with_win(m, h)
     end);
 
-  # The subscription: a tick each animation frame. The keys are the #
-  # table's own (click it first), so typing never reaches the code #
+  # The subscriptions: a tick each animation frame, with the wall clock's #
+  # time (for the dataset's dates), and the window's size. The keys are #
+  # the table's own (click it first), so typing never reaches the code #
   let subs = fun m : Model ->
-    Sub.batch([Sub.animation_frame(fun _ -> Tick),
+    Sub.batch([Sub.animation_frame_clock(fun t -> Tick(t)),
                Sub.on_resize(fun (w, h) -> Resize(float_of_int(w), float_of_int(h)))]);
 
   # A button held down: pressed on the mouse's down, let go on its up or #
@@ -486,7 +517,7 @@ let ^pinball = {
                 Attr.on_key_down(fun (e : Attr.KeyEvent) -> KeyDown(e.key)),
                 Attr.on_key_up(fun (e : Attr.KeyEvent) -> KeyUp(e.key)),
                 Attr.style([("display", "flex"), ("flex-direction", "column"), ("gap", "0.4em"), ("align-items", "center")])], [
-        table(b, g, m.pull, m.strikes),
+        table(b, g, m.keys.pull, m.strikes),
         Html.div([Attr.style([("display", "flex"), ("gap", "0.4em")])], [
           hold("◀ flip", "ArrowLeft"), hold("launch", "ArrowDown"), hold("flip ▶", "ArrowRight")
         ])
@@ -500,7 +531,11 @@ let ^pinball = {
       ])
     ]));
 
-  let expand = Functional(fun m : Model -> case m.play | Ready => 0. | Playing(g) => g.score end);
+  let expand = Functional(fun m : Model -> fun (every : Float) ->
+    let g = (case m.play | Ready => start(m.board) | Playing(g) => g end) in
+    (current = (board = board(m.board).name, score = g.score, balls = g.balls, over = g.over,
+                seconds = (m.log.clock -. m.log.started) /. 1000.),
+     history = m.log.history));
   # The table is as tall as the window allows, up to 1,000 pixels (CSS, #
   # below); the block the editor sets aside is a literal, so the editor #
   # reads it without running anything, and as big as that table needs #
@@ -508,5 +543,8 @@ let ^pinball = {
 } in
 
 # A table, its state in the text. The expansion is the score: #
-let score = ^^livelit(^pinball((board = 0., play = Ready, left = false, right = false, pulling = false, pull = 0., launch = 0., win_h = 0., strikes = []))) in
-score
+let score = ^^livelit(^pinball((board = 0., play = Ready, keys = (left = false, right = false, pulling = false, pull = 0., launch = 0.), win_h = 0., strikes = [], log = (clock = 0., started = 0., history = [])))) in
+
+# A query: the current game and every finished game #
+let q = score(2.) in
+q
