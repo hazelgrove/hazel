@@ -579,8 +579,130 @@ let sweep_tests =
     sweep,
   );
 
+/* ------------------------------------------------------------ edge paths */
+
+/* The id of the first tile (depth-first) whose label is exactly `label`. */
+let rec tile_id = (label: list(string), seg: Segment.t): option(Id.t) =>
+  List.find_map(
+    (p: Piece.t) =>
+      switch (p) {
+      | Tile(t) when Tile.label(t) == label => Some(t.id)
+      | Tile(t) => List.find_map(tile_id(label), t.children)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => None
+      },
+    seg,
+  );
+
+/* One level holding 60 `let`s plus the whitespace between them: comfortably
+   past `lcs_budget`, so the LCS is skipped there and pairing is positional. */
+let many_lets =
+  String.concat(
+    "",
+    List.init(60, i =>
+      Printf.sprintf("let f%d = fun x -> x + %d in\n", i, i)
+    ),
+  )
+  ++ "f0(1)";
+
+let edge_tests = [
+  test_case(
+    "forbidden ids are never transplanted",
+    `Quick,
+    () => {
+      let old_seg = seg_of("(21, 22)");
+      let new_seg = seg_of("(21, 22)");
+      let live =
+        switch (tile_id(["22"], old_seg)) {
+        | Some(id) => id
+        | None => failwith("Test_IdMatch: no 22 tile")
+        };
+      let (out, stats) =
+        IdMatch.transplant_with_stats(
+          ~policy=IdMatch.Policy.default,
+          ~forbidden=Id.Set.singleton(live),
+          ~old_seg,
+          ~new_seg,
+          (),
+        );
+      check(bool, "match was accepted", false, stats.rejected);
+      check(int, "every other id preserved", 4, stats.preserved);
+      check(
+        bool,
+        "the forbidden id is not in the result",
+        false,
+        List.exists(Id.equal(live), IdMatch.ids_seg(out)),
+      );
+    },
+  ),
+  test_case(
+    "unchanged text with the LCS skipped keeps every id",
+    `Quick,
+    () => {
+      let stats =
+        measure_seg(
+          ~policy={
+            ...IdMatch.Policy.default,
+            lcs_budget: 0,
+          },
+          "(1, (2, (3, 4)))",
+          "(1, (2, (3, 4)))",
+        );
+      check(int, "ids preserved", stats.new_nodes, stats.preserved);
+    },
+  ),
+  test_case(
+    "unchanged text above the LCS budget keeps every id",
+    `Quick,
+    () => {
+      let top = List.length(seg_of(many_lets));
+      check(
+        bool,
+        "top level exceeds lcs_budget",
+        true,
+        top * top > IdMatch.Policy.default.lcs_budget,
+      );
+      let stats =
+        measure_seg(~policy=IdMatch.Policy.default, many_lets, many_lets);
+      check(int, "ids preserved", stats.new_nodes, stats.preserved);
+    },
+  ),
+  /* Re-parsing identical text must hand back every old id: anything less is
+     a miss on the easiest possible input, anything rejected is a bug. */
+  QCheck_alcotest.to_alcotest(
+    QCheck.Test.make(
+      ~name="IdMatch: re-parse of unchanged text keeps every id",
+      ~count=100,
+      QCheck_Util.arb_exp(~minimal_idents=true, 12),
+      exp => {
+        let code = QCheck_Util.show_core_exp(exp);
+        switch (
+          Parser.to_segment(code, ~root=Exp),
+          Parser.to_segment(code, ~root=Exp),
+        ) {
+        | (Some(old_seg), Some(new_seg)) =>
+          let (out, stats) =
+            IdMatch.transplant_with_stats(
+              ~policy=IdMatch.Policy.default,
+              ~old_seg,
+              ~new_seg,
+              (),
+            );
+          !stats.rejected
+          && stats.preserved == stats.new_nodes
+          && IdMatch.duplicate_ids(out) == []
+          && IdMatch.same_seg(new_seg, out);
+        | _ => QCheck.assume_fail()
+        };
+      },
+    ),
+  ),
+];
+
 let tests = [
   ("IdMatch.segment", case_tests),
   ("IdMatch.end_to_end", end_to_end),
   ("IdMatch.sweep", sweep_tests),
+  ("IdMatch.edge", edge_tests),
 ];
