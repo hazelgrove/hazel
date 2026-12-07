@@ -1132,41 +1132,38 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
       | _ => ret(Sig(flatten_sig(body)))
       }
     | ([(_id, tile)], []) =>
-      switch (tile) {
-      | (["SPLICE_WRAP", "SPLICE_WRAP"], [Typ(body)]) => ret(body.term)
-      | _ =>
-        ret(
-          switch (tile) {
-          | ([t], []) when Token.is_empty_tuple(t) => Prod([])
-          | ([t], []) when Token.is_empty_module(t) => Sig([])
-          | (["Bool"], []) => Atom(Bool)
-          | (["Int"], []) => Atom(Int)
-          | (["SInt"], []) => Atom(SInt)
-          | (["Float"], []) => Atom(Float)
-          | (["String"], []) => Atom(String)
-          | (["Nat"], []) => Atom(Nat)
-          | (["Void"], []) => Sum([])
-          | (["DrvJdmt"], []) => DrvQuoteTy(Jdmt)
-          | (["DrvCtx"], []) => DrvQuoteTy(Ctx)
-          | (["DrvProp"], []) => DrvQuoteTy(Prop)
-          | (["ALFAExp"], []) => DrvQuoteTy(Exp)
-          | (["DrvPat"], []) => DrvQuoteTy(Pat)
-          | (["ALFATyp"], []) => DrvQuoteTy(Typ)
-          | (["DrvTPat"], []) => DrvQuoteTy(TPat)
-          | (["_"], []) => ExplicitNonlabel
-          | (["proof_of", "end"], [Exp(exp)]) => ProofOf(exp)
-          | ([t], []) when Token.is_typ_var(t) => Var(t)
-          | ([t], []) when Token.is_quoted_label(t) =>
-            Label(Token.sub(t, 1, Token.length(t) - 2))
-          | (["(", ")"], [Typ(body)]) => Parens(body)
-          | (["PROJ_WRAP", "PROJ_WRAP"], [Typ(body)]) => body.term
-          | (["[", "]"], [Typ(body)]) => List(body)
-          | ([t], []) when is_hole_label(t) => hole(tm)
-          | ([t], []) => Unknown(Hole(Invalid(t)))
-          | _ => hole(tm)
-          },
-        )
-      }
+      ret(
+        switch (tile) {
+        | ([t], []) when Token.is_empty_tuple(t) => Prod([])
+        | ([t], []) when Token.is_empty_module(t) => Sig([])
+        | (["Bool"], []) => Atom(Bool)
+        | (["Int"], []) => Atom(Int)
+        | (["SInt"], []) => Atom(SInt)
+        | (["Float"], []) => Atom(Float)
+        | (["String"], []) => Atom(String)
+        | (["Nat"], []) => Atom(Nat)
+        | (["Void"], []) => Sum([])
+        | (["DrvJdmt"], []) => DrvQuoteTy(Jdmt)
+        | (["DrvCtx"], []) => DrvQuoteTy(Ctx)
+        | (["DrvProp"], []) => DrvQuoteTy(Prop)
+        | (["ALFAExp"], []) => DrvQuoteTy(Exp)
+        | (["DrvPat"], []) => DrvQuoteTy(Pat)
+        | (["ALFATyp"], []) => DrvQuoteTy(Typ)
+        | (["DrvTPat"], []) => DrvQuoteTy(TPat)
+        | (["_"], []) => ExplicitNonlabel
+        | (["proof_of", "end"], [Exp(exp)]) => ProofOf(exp)
+        | ([t], []) when Token.is_typ_var(t) => Var(t)
+        | ([t], []) when Token.is_quoted_label(t) =>
+          Label(Token.sub(t, 1, Token.length(t) - 2))
+        | (["(", ")"], [Typ(body)]) => Parens(body)
+        | (["PROJ_WRAP", "PROJ_WRAP"], [Typ(body)])
+        | (["SPLICE_WRAP", "SPLICE_WRAP"], [Typ(body)]) => body.term
+        | (["[", "]"], [Typ(body)]) => List(body)
+        | ([t], []) when is_hole_label(t) => hole(tm)
+        | ([t], []) => Unknown(Hole(Invalid(t)))
+        | _ => hole(tm)
+        },
+      )
     | _ => ret(hole(tm))
     }
   | Post(Typ(_t), tiles) as tm =>
@@ -1452,7 +1449,16 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
             term: Splice(t),
             annotation: IdTagged.IdTag.mk([id], get_secondary([id])),
           })
-        | _ => inner
+        /* Only Exp, Pat and Typ have a Splice term constructor. Content of
+         * any other sort passes through unwrapped, so the splice id gets no
+         * term of its own. Nothing creates such splices yet. */
+        | Grammar.TPat(_)
+        | Grammar.Rul(_)
+        | Grammar.Drv(_)
+        | Grammar.Mod(_)
+        | Grammar.Sig(_)
+        | Grammar.MPat(_)
+        | Grammar.Any(_) => inner
         };
       [wrapped];
     | Projector({id, kind, model, syntax} as pr) =>

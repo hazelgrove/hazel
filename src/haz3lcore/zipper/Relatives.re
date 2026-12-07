@@ -239,7 +239,10 @@ let exit_splice = (d: Direction.t, rs: t): option(t) => {
         walk_to_projector(new_seg, rest);
       | [(Ancestor.Projector(pr_anc), outer_sibs), ...rest] =>
         Some((active_seg, pr_anc, outer_sibs, rest))
-      | _ => None
+      /* A splice always sits inside a projector's syntax, so reaching the
+       * root, or another splice before a projector, breaks that invariant. */
+      | []
+      | [(Ancestor.Splice(_), _), ..._] => None
       };
     switch (walk_to_projector(splice_active_seg, rest_ancs)) {
     | None => None
