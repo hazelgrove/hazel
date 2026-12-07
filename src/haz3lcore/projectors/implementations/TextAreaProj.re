@@ -125,8 +125,8 @@ module M: Projector = {
   let elaborate_syntax = false;
   let placeholder = (_, info) => {
     let str = info |> get;
-    /* Rows and widest line in display columns (StringUtil.max_line_width
-     * counts grapheme clusters, which undercounts wide glyphs). */
+    /* Rows and widest line in display columns, so wide glyphs count
+     * twice. */
     let (rows, cols) = Unicode.Width.bounding_box_for(str);
     ProjectorCore.Shape.{
       vertical: Block(rows),

@@ -59,12 +59,6 @@ let plain_split: (string, string) => list(string) =
   (str, sep) =>
     Js_of_ocaml.Regexp.split(Js_of_ocaml.Regexp.regexp_string(sep), str);
 
-let plain_match: (string, string) => bool =
-  regexp => match(Js_of_ocaml.Regexp.regexp(regexp));
-
-let plain_replace: (string, string, string) => string =
-  regexp => replace(Js_of_ocaml.Regexp.regexp(regexp));
-
 /* a LITERAL substring search: the needle is quoted, not compiled as a
    pattern — the insert tools search for the code they were given, and
    `let count : [Monster] -> Int =` as a regexp is a syntax error */
@@ -76,15 +70,6 @@ let plain_search: (string, string, int) => int =
     };
 
 let to_lines = s => String.split(s, ~on='\n');
-
-/* Grapheme clusters per line. For LAYOUT widths use
-   Unicode.Width.columns_of_string, which counts the two columns a wide
-   cluster occupies. */
-let line_widths = (s: string): list(int) =>
-  s |> to_lines |> List.map(~f=Unicode.length);
-
-let max_line_width = (s: string): int =>
-  s |> line_widths |> List.fold_left(~f=max, ~init=0);
 
 let num_linebreaks = (s: string) => {
   String.count(s, ~f=Char.equal('\n'));
@@ -129,16 +114,6 @@ let decompress = (s: string): string =>
 
 let sanitize_filename = (s: string): string => {
   replace(regexp("[^a-zA-Z0-9_-]"), s, "");
-};
-
-/* Trailing whitespace per line, which String.rstrip alone does not do
-   (it would only strip the end of the whole string). */
-let trim_trailing_whitespace = (str: string): string => {
-  let is_trailing_ws = (c: char): bool =>
-    Char.equal(c, ' ') || Char.equal(c, '\t') || Char.equal(c, '\r');
-  String.split(str, ~on='\n')
-  |> List.map(~f=String.rstrip(~drop=is_trailing_ws))
-  |> String.concat(~sep="\n");
 };
 
 /* Every non-empty prefix, cut on grapheme boundaries. */

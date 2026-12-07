@@ -5,6 +5,16 @@ open Poly;
 
 let print_seg = Printer.of_segment(~holes="?", ~refractors=[]);
 
+/* Trailing whitespace per line, which String.rstrip alone does not do
+   (it would only strip the end of the whole string). */
+let trim_trailing_whitespace = (str: string): string => {
+  let is_trailing_ws = (c: char): bool =>
+    Char.equal(c, ' ') || Char.equal(c, '\t') || Char.equal(c, '\r');
+  String.split(str, ~on='\n')
+  |> List.map(~f=String.rstrip(~drop=is_trailing_ws))
+  |> String.concat(~sep="\n");
+};
+
 // Id ignoring equality for tiles
 let rec equal_segment = (a: segment, b: segment) => {
   List.equal(equal_piece, a, b);

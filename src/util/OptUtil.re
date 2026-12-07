@@ -3,10 +3,6 @@ let get_or_fail = (s, o) =>
 let get_or_raise = (e, o) =>
   Option.value_or_thunk(o, ~default=() => raise(e));
 
-let unzip = (o: option(('a, 'b))): (option('a), option('b)) => (
-  Option.map(o, ~f=fst),
-  Option.map(o, ~f=snd),
-);
 let traverse = (f: 'a => option('b), l: list('a)): option(list('b)) =>
   Option.all(List.map(l, ~f));
 

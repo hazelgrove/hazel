@@ -2,7 +2,6 @@
 
 let get_or_fail: (string, option('a)) => 'a;
 let get_or_raise: (exn, option('a)) => 'a;
-let unzip: option(('a, 'b)) => (option('a), option('b));
 /** `None` if the function gives `None` for any element. */
 let traverse: ('a => option('b), list('a)) => option(list('b));
 /** The function's result, or the argument unchanged where it gives `None`. */

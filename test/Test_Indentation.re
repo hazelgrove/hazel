@@ -1,4 +1,3 @@
-open Util;
 open Alcotest;
 open Haz3lcore;
 open Test_Editing;
@@ -10,8 +9,8 @@ let test_indent = (~name, ~init, ~goal): test_case(_) => {
     check(
       testable(Fmt.string, (a, b) => {
         String.equal(
-          StringUtil.trim_trailing_whitespace(a),
-          StringUtil.trim_trailing_whitespace(b),
+          EditingPrelude.trim_trailing_whitespace(a),
+          EditingPrelude.trim_trailing_whitespace(b),
         )
       }),
       goal,
@@ -38,8 +37,8 @@ let test_indent_after_format = (~name, ~init, ~goal): test_case(_) => {
     check(
       testable(Fmt.string, (a, b) => {
         String.equal(
-          StringUtil.trim_trailing_whitespace(a),
-          StringUtil.trim_trailing_whitespace(b),
+          EditingPrelude.trim_trailing_whitespace(a),
+          EditingPrelude.trim_trailing_whitespace(b),
         )
       }),
       goal,

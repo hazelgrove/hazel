@@ -79,26 +79,6 @@ let tests = (
         StringUtil.sanitize_filename("Gregory Croisdale Jr."),
       )
     }),
-    test_case(
-      "trim trailing whitespace should not trim leading whitespace", `Quick, () => {
-      check(
-        string,
-        "trim trailing whitespace",
-        " let a =\n\n  let b = 2 in\n\n  b",
-        StringUtil.trim_trailing_whitespace(
-          " let a = \n  \n  let b = 2 in  \n\n  b",
-        ),
-      )
-    }),
-    test_case(
-      "trim trailing whitespace strips tabs and CR at line end", `Quick, () => {
-      check(
-        string,
-        "tabs and cr trimmed at eol",
-        "x\ny",
-        StringUtil.trim_trailing_whitespace("x\t\r\ny \t"),
-      )
-    }),
     test_case("trim leading strips tabs after newline", `Quick, () => {
       check(
         string,

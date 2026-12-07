@@ -56,32 +56,6 @@ let tests = (
       },
     ),
     test_case(
-      "unzip with Some",
-      `Quick,
-      () => {
-        let o = Some((2, 3));
-        check(
-          pair(option(int), option(int)),
-          "Some tuple",
-          (Some(2), Some(3)),
-          OptUtil.unzip(o),
-        );
-      },
-    ),
-    test_case(
-      "unzip with None",
-      `Quick,
-      () => {
-        let o = None;
-        check(
-          pair(option(int), option(int)),
-          "None",
-          (None, None),
-          OptUtil.unzip(o),
-        );
-      },
-    ),
-    test_case(
       "traverse with empty list",
       `Quick,
       () => {
