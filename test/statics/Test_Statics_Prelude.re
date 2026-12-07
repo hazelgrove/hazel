@@ -418,16 +418,26 @@ let synthesizes = (~normalize=false, name, serialized, expected) =>
     },
   );
 
-let skip_known_bug = (message: string, expression: string) =>
-  test_case("Known Bug: " ++ message, `Quick, () => {
-    [@warning "-21"]
-    {
+/* A known bug: skipped. With [~fixed_errors], the number of nodes the
+   program reports errors on once the bug is fixed, it fails instead when
+   the program reports that many, so the branch that fixes the bug makes it
+   an ordinary test. Without it, statics is not run, so a bug that crashes
+   statics stays skipped. */
+let skip_known_bug =
+    (~fixed_errors: option(int)=?, message: string, expression: string) =>
+  test_case(
+    "Known Bug: " ++ message,
+    `Quick,
+    () => {
       let uexp = parse_exp(expression);
-      Alcotest.skip();
-      let _ = statics(uexp);
-      ();
-    }
-  });
+      switch (fixed_errors) {
+      | Some(count) when List.length(errors(statics(uexp))) == count =>
+        Alcotest.fail(message ++ " is fixed: make it an ordinary test")
+      | Some(_)
+      | None => Alcotest.skip()
+      };
+    },
+  );
 
 // FactoryInfoError
 module FIError =

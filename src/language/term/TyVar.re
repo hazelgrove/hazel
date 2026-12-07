@@ -49,6 +49,37 @@ let compare = (x: t, y: t): int =>
   | (Renamed(_), Written(_)) => 1
   };
 
+let written_apart = (xs: list(t)): (t => string) => {
+  let xs = List.dedup_and_sort(xs, ~compare);
+  let clashes = x =>
+    List.exists(xs, ~f=y =>
+      !equal(x, y) && String.equal(written(x), written(y))
+    );
+  let taken = ref(List.map(xs, ~f=written));
+  let numbered = (name, n) => {
+    let rec from = n => {
+      let name' = name ++ Int.to_string(n);
+      List.mem(taken^, name', ~equal=String.equal) ? from(n + 1) : name';
+    };
+    let name' = from(n);
+    taken := [name', ...taken^];
+    name';
+  };
+  /* Renamings first, so each takes its own number where it is free. */
+  let (renamings, writtens) =
+    List.partition_tf(xs, ~f=x => Option.is_none(as_written(x)));
+  let named =
+    List.map(renamings @ writtens, ~f=x =>
+      switch (x) {
+      | Renamed(name, n) when clashes(x) => (x, numbered(name, n))
+      | Written(name) when clashes(x) => (x, numbered(name, 1))
+      | Written(_)
+      | Renamed(_) => (x, written(x))
+      }
+    );
+  x => Option.value(List.Assoc.find(named, x, ~equal), ~default=written(x));
+};
+
 /* For debugging only: a renaming prints with its number after a `/`. */
 let pp = (fmt: Format.formatter, x: t): unit =>
   switch (x) {
