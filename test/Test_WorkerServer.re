@@ -201,6 +201,150 @@ let test_supersede_keeps_other_keys = () =>
     },
   );
 
+/* Shared fixtures for the supersede tests: callbacks that log which caller
+ * each key's reply, timeout, ack and stream was routed to. */
+let supersede_value = (): WorkerServer.Request.value => {
+  expr: parse("1"),
+  eval_info_map: EvalInfo.empty,
+  prev: IncrEval.empty,
+};
+
+let logging_callbacks =
+    (log: ref(list((string, string, string))), caller)
+    : Web.WorkerClient.callbacks => {
+  let keys = items => List.map(items, ~f=fst);
+  let note = (kind, key) => log := log^ @ [(caller, kind, key)];
+  {
+    on_result: r => List.iter(keys(r), ~f=note("result")),
+    on_timeout: b => List.iter(keys(b), ~f=note("timeout")),
+    on_ack: a => List.iter(keys(a), ~f=note("ack")),
+    on_stream: (key, _) => note("stream", key),
+  };
+};
+
+let latest_of = (id, keys, callbacks): Web.WorkerClient.latest => {
+  request: {
+    request_id: id,
+    batch: List.map(keys, ~f=key => (key, supersede_value())),
+  },
+  callbacks,
+  ack_retries: 0,
+};
+
+/* Fire every callback for [keys], in a fixed order. */
+let fire_all = (callbacks: Web.WorkerClient.callbacks, keys) => {
+  let ok = Ok((parse("1"), EvaluatorState.empty));
+  callbacks.on_result(List.map(keys, ~f=key => (key, ok)));
+  callbacks.on_timeout(List.map(keys, ~f=key => (key, supersede_value())));
+  callbacks.on_ack(List.map(keys, ~f=key => (key, IncrEval.empty)));
+  List.iter(keys, ~f=key => callbacks.on_stream(key, IncrEval.empty_outbox));
+};
+
+let test_supersede_routes_all_callbacks = () =>
+  test_case(
+    "supersede routes timeout, ack and stream like results",
+    `Quick,
+    () => {
+      let log = ref([]);
+      let prev =
+        latest_of(1, ["hidden", "impl"], logging_callbacks(log, "old"));
+      let (_, merged) =
+        Web.WorkerClient.supersede(
+          Some(prev),
+          [("impl", supersede_value())],
+          logging_callbacks(log, "new"),
+        );
+      fire_all(merged, ["impl", "hidden"]);
+      check(
+        list(triple(string, string, string)),
+        "each kind of callback goes to the caller that asked",
+        [
+          ("old", "result", "hidden"),
+          ("new", "result", "impl"),
+          ("old", "timeout", "hidden"),
+          ("new", "timeout", "impl"),
+          ("old", "ack", "hidden"),
+          ("new", "ack", "impl"),
+          ("new", "stream", "impl"),
+          ("old", "stream", "hidden"),
+        ],
+        log^,
+      );
+    },
+  );
+
+let test_supersede_nothing_to_carry = () =>
+  test_case(
+    "supersede with nothing to carry returns the new request unchanged",
+    `Quick,
+    () => {
+      let log = ref([]);
+      let fresh = logging_callbacks(log, "new");
+      let batch = [("a", supersede_value()), ("b", supersede_value())];
+      let keys = b => List.map(b, ~f=fst);
+      /* no request in flight */
+      let (b0, c0) = Web.WorkerClient.supersede(None, batch, fresh);
+      check(list(string), "no prev: batch", ["a", "b"], keys(b0));
+      fire_all(c0, ["a"]);
+      /* the new batch covers every old key: old callbacks are dropped */
+      let prev = latest_of(1, ["a"], logging_callbacks(log, "old"));
+      let (b1, c1) = Web.WorkerClient.supersede(Some(prev), batch, fresh);
+      check(list(string), "covered: batch", ["a", "b"], keys(b1));
+      fire_all(c1, ["a"]);
+      check(
+        bool,
+        "old callbacks never fire",
+        true,
+        List.for_all(log^, ~f=((who, _, _)) => String.equal(who, "new")),
+      );
+      check(int, "all four callbacks fired, twice", 8, List.length(log^));
+    },
+  );
+
+let test_supersede_twice = () =>
+  test_case(
+    "supersede twice keeps each key with its original caller",
+    `Quick,
+    () => {
+      let log = ref([]);
+      let a = latest_of(1, ["x", "y", "z"], logging_callbacks(log, "A"));
+      let (batch_b, cb_b) =
+        Web.WorkerClient.supersede(
+          Some(a),
+          [("y", supersede_value())],
+          logging_callbacks(log, "B"),
+        );
+      let b: Web.WorkerClient.latest = {
+        request: {
+          request_id: 2,
+          batch: batch_b,
+        },
+        callbacks: cb_b,
+        ack_retries: 0,
+      };
+      let (batch_c, cb_c) =
+        Web.WorkerClient.supersede(
+          Some(b),
+          [("z", supersede_value())],
+          logging_callbacks(log, "C"),
+        );
+      check(
+        list(string),
+        "keys: C's first, then B's y, then A's x",
+        ["z", "y", "x"],
+        List.map(batch_c, ~f=fst),
+      );
+      let ok = Ok((parse("1"), EvaluatorState.empty));
+      cb_c.on_result([("x", ok), ("y", ok), ("z", ok)]);
+      check(
+        list(triple(string, string, string)),
+        "x to A, y to B, z to C",
+        [("A", "result", "x"), ("B", "result", "y"), ("C", "result", "z")],
+        log^,
+      );
+    },
+  );
+
 /* The cost gate: a request takes the incremental path when its program is
  * large or its previous evaluation was expensive. Uses id-preserving edits —
  * re-parsing would mint fresh ids and nothing could be reused regardless of
@@ -380,7 +524,15 @@ let test_cheap_small_program_skips_prepass = (): test_case(_) =>
   );
 
 let tests = [
-  ("WorkerClient", [test_supersede_keeps_other_keys()]),
+  (
+    "WorkerClient",
+    [
+      test_supersede_keeps_other_keys(),
+      test_supersede_routes_all_callbacks(),
+      test_supersede_nothing_to_carry(),
+      test_supersede_twice(),
+    ],
+  ),
   (
     "WorkerServer cost gate",
     [
