@@ -375,13 +375,60 @@ let ^pinball = {
         :: draw_flippers(frest, arest, ink)
     | _ => []
     end;
+  # Links (portals, wire ramps, lifts, holes), drawn as the page draws #
+  # them, and the ball along one while the rules hold it (warp steps left) #
+  let nth_f : ([Float], Float) -> Float = fun (xs, i) -> use Float in
+    case xs | [] => 0 | x :: rest => if i <= 0 then x else nth_f(rest, i - 1) end;
+  let len_f : [Float] -> Float = fun xs -> use Float in case xs | [] => 0 | _ :: rest => 1 + len_f(rest) end;
+  let along : ([Float], Float, Float, Float) -> (Float, Float) = fun (path, u, tx, ty) -> use Float in
+    let n = len_f(path) / 2 in
+    if n < 2 then (tx, ty) else
+    let f = u * (n - 1) in
+    let i = floor(f) in
+    let k = f - i in
+    let j = (if i + 1 >= n then i else i + 1) in
+    let ax = nth_f(path, 2 * i) in
+    let ay = nth_f(path, 2 * i + 1) in
+    let bx = nth_f(path, 2 * j) in
+    let by = nth_f(path, 2 * j + 1) in
+    (ax + (bx - ax) * k, ay + (by - ay) * k);
+  let points : [Float] -> String = fun xs ->
+    case xs | x :: y :: rest => num(x) ++ "," ++ num(y) ++ " " ++ points(rest) | _ => "" end;
+  let portal_at : ([Portal], Float) -> Portal = fun (ps, k) -> use Float in
+    case ps | [] => link(0, 0, 0, 0, 0, 0, 0, 0, 0, 40, 0, 0, []) | x :: rest => if k <= 0 then x else portal_at(rest, k - 1) end;
+  let draw_links : ([Portal], String) -> [Html.T] = fun (ps, glow) -> use Float in
+    case ps
+    | [] => []
+    | p :: rest =>
+      (if p.kind == 0 then
+         [Html.node("circle", [at("cx", p.x), at("cy", p.y), at("r", p.r), Attr.create("fill", "none"), Attr.create("stroke", glow), Attr.create("stroke-width", "4")], []),
+          Html.node("circle", [at("cx", p.tx), at("cy", p.ty), Attr.create("r", "8"), Attr.create("fill", "none"), Attr.create("stroke", glow), Attr.create("stroke-dasharray", "4 4")], [])]
+       else
+         [Html.node("polyline", [Attr.create("points", points(p.path)), Attr.create("fill", "none"),
+                                 Attr.create("stroke", if p.kind == 3 then glow else "#e2e8f0"), Attr.create("stroke-width", "3"),
+                                 Attr.create("stroke-opacity", "0.45"), Attr.create("stroke-dasharray", if p.kind == 3 then "3 7" else "none")], []),
+          Html.node("circle", [at("cx", p.x), at("cy", p.y), at("r", p.r), Attr.create("fill", "none"), Attr.create("stroke", "#e2e8f0"), Attr.create("stroke-width", "2.5")], [])])
+      @ draw_links(rest, glow)
+    end;
+  # where the ball is drawn: its place, or along the link that holds it #
+  let ball_at : (Board, Game) -> (Float, Float) = fun (b, g) -> use Float in
+    if g.warp > 0 && g.gate >= 0 then
+      let p = portal_at(b.portals, g.gate) in
+      let hold = (if p.hold > 0 then p.hold else 40) in
+      let u = (hold - g.warp) / hold in
+      (if p.kind == 0 then (p.x + (p.tx - p.x) * u, p.y + (p.ty - p.y) * u) else along(p.path, u, p.tx, p.ty))
+    else (g.x / 1000, g.y / 1000);
   let table = fun (b : Board, g : Game, pull : Float) ->
     Html.node("svg", [Attr.create("viewBox", "0 0 600 1000"), Attr.width("240"), Attr.height("400"),
                       Attr.style([("background", b.bg), ("border-radius", "8px")])],
+      (case b.glass | [] => [] | _ => [Html.node("polygon", [Attr.create("points", points(b.glass)), Attr.create("fill", b.glow),
+                                     Attr.create("fill-opacity", "0.07"), Attr.create("stroke", b.glow), Attr.create("stroke-opacity", "0.5")], [])] end) @
+      draw_links(b.portals, b.glow) @
       draw_walls(b.walls, b.ink) @ draw_bumpers(b.bumpers, b.tracks, g.t, b.glow) @ draw_flippers(b.flippers, g.flips, b.ink) @
       [Html.node("rect", [Attr.create("x", "551"), at("y", 968. +. pull *. 0.22), Attr.create("width", "24"), Attr.create("height", "10"),
                           Attr.create("fill", b.ink)], []),
-       Html.node("circle", [at("cx", g.x /. 1000.), at("cy", g.y /. 1000.), Attr.create("r", "12"), Attr.create("fill", "#e8e8e8"),
+       let (bx, by) = ball_at(b, g) in
+       Html.node("circle", [at("cx", bx), at("cy", by), Attr.create("r", "12"), Attr.create("fill", "#e8e8e8"),
                             Attr.create("stroke", "#888888"), Attr.create("stroke-width", "2")], [])]);
 
   let view = fun m : Model -> Pure(
