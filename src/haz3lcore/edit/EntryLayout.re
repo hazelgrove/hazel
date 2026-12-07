@@ -576,7 +576,11 @@ let is_test = (lv: S.level, k: int): bool =>
   switch (EntryPath.entry(lv, k).kind) {
   | Test
   | Stmt => true
-  | _ => false
+  | Def
+  | Type
+  | Module
+  | Use
+  | Tail => false
   };
 
 /* the linebreaks between entries [j] and [j + 1]. [apart]: the lower

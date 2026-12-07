@@ -829,13 +829,35 @@ let decide =
     | Mod(ModLet) => message_single(ModLetDecl.single)
     | Mod(ModType) => message_single(ModTypeDecl.single)
     | Mod(ModuleMod) => message_single(ModuleKeywordDecl.single)
-    | _ => Prose("Module item")
+    | Mod(Invalid | EmptyHole | MultiHole | ModExp | ModVal)
+    | Drv(_)
+    | Exp(_)
+    | Pat(_)
+    | Typ(_)
+    | TPat(_)
+    | Rul(_)
+    | Secondary(_)
+    | Sig(_)
+    | MPat(_) => Prose("Module item")
     }
   | Some(InfoSig({cls, _})) =>
     switch (cls) {
     | Sig(SigLet) => message_single(SigLetDecl.single)
     | Sig(SigType) => message_single(SigTypeDecl.single)
-    | _ => Prose("Signature item")
+    | Sig(SigModule) =>
+      Prose(
+        "A module declaration in a signature specifies the signature of a module member.",
+      )
+    | Sig(Invalid | EmptyHole | MultiHole)
+    | Drv(_)
+    | Exp(_)
+    | Pat(_)
+    | Typ(_)
+    | TPat(_)
+    | Rul(_)
+    | Secondary(_)
+    | Mod(_)
+    | MPat(_) => Prose("Signature item")
     }
   | Some(InfoMPat(_)) => Prose("Module name")
   | Some(InfoExp({user_term: term, _})) =>
