@@ -189,7 +189,9 @@ module Update = {
         ~settings: Language.CoreSettings.t,
         ~autoprobe_mode: AutoProbe.t,
         ~is_edited,
-        /* see ProbeFocus: false while the evaluation behind new_dynamics streams */
+        /* see ProbeFocus: false unless new_dynamics come from a successfully
+           finished evaluation (so also while one streams, after a failure,
+           and when dynamics are off) */
         ~dynamics_complete: bool,
         statics: CachedStatics.t,
         new_dynamics: Dynamics.Map.t,

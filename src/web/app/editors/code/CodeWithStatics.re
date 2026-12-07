@@ -155,7 +155,7 @@ module Update = {
         ~ctx=?,
         ~stitch,
         ~dynamics: Language.Dynamics.Map.t,
-        ~dynamics_complete=true,
+        ~dynamics_complete: bool,
         ~is_dynamic_term,
         ~ana=?,
         {editor, statics, context_menu, _}: Model.t,

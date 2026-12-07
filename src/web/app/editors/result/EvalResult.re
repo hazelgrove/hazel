@@ -473,6 +473,7 @@ module Update = {
                    ~is_dynamic_term=true,
                    ~stitch=_ => exp,
                    ~dynamics=Dynamics.Map.empty,
+                   ~dynamics_complete=true,
                    ~is_edited=is_edited || result_changed,
                    editor,
                  ),

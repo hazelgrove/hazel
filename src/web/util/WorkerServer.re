@@ -506,7 +506,9 @@ let post_reuse_plan = (model, request: Request.t) =>
  * clamp made evaluation several times slower (Growth Plotter: 800 ms
  * against 130 ms of slices). A request that arrives meanwhile is queued
  * ahead of the next slice, as before. Made on first use: the page and the
- * test binary link this module too. */
+ * test binary link this module too. A FIFO of closures is safe because at
+ * most one slice is ever in flight (`slice_already_scheduled`), so each
+ * message dequeues the slice that was just posted. */
 let slice_queue: Queue.t(unit => unit) = Queue.create();
 let slice_port: ref(option(Js.Unsafe.any)) = ref(None);
 

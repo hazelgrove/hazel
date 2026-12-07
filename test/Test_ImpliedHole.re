@@ -182,6 +182,7 @@ let tests = [
               ~statics_mode,
               ~stitch=Fn.id,
               ~dynamics=Language.Dynamics.Map.empty,
+              ~dynamics_complete=true,
               ~is_dynamic_term=true,
               model,
             );

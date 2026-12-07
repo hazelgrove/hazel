@@ -320,5 +320,46 @@ let early = run(0, [1, 2]) in
         );
       },
     ),
+    /* Pins and the focus are judged only on a successfully finished run:
+       not before the first result, and not after a failure (a timeout). */
+    test_case(
+      "dynamics are complete only for a successful result",
+      `Quick,
+      () => {
+        let after = (r: ProgramResult.t(ProgramResult.inner)) =>
+          Web.EvalResult.Model.dynamics_complete(
+            Web.EvalResult.Update.update(
+              ~settings=Web.Settings.Model.init,
+              UpdateResult(r),
+              Web.EvalResult.Model.init,
+            ).
+              model,
+          );
+        check(
+          bool,
+          "awaiting the worker",
+          false,
+          Web.EvalResult.Model.dynamics_complete(Web.EvalResult.Model.init),
+        );
+        check(bool, "evaluating", false, after(ProgramResult.evaluating));
+        check(
+          bool,
+          "failed",
+          false,
+          after(ResultFail(ProgramResult.Timeout)),
+        );
+        check(
+          bool,
+          "ok",
+          true,
+          after(
+            ResultOk({
+              result: Exp.fresh(EmptyHole),
+              state: EvaluatorState.empty,
+            }),
+          ),
+        );
+      },
+    ),
   ],
 );

@@ -273,6 +273,8 @@ let editor_effects =
       z: Zipper.t,
     )
     : Zipper.t => {
+  /* resolve_pending_focus is not gated: it needs an exact call-stack match,
+     so partial samples cannot mislead it. */
   let when_complete = f => complete ? f : Fn.id;
   z
   |> ProbePerform.remove_colliding_probes(~syntax)
