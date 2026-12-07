@@ -496,6 +496,84 @@ let simple_arm =
 open Util.WebUtil;
 
 module Errors = {
+  /* The nodes drawn for one error/warning id; empty if the id has no
+   * on-screen measurements (e.g. inside a fold). */
+  let nodes_of_id =
+      (
+        ~refine_sort: (Id.t, Sort.t) => Sort.t=(_, sort) => sort,
+        ~is_warning=false,
+        ~simple_indication=false,
+        ~font_metrics: FontMetrics.t,
+        ~syntax: CachedSyntax.t,
+        ~completion: Lazy.t(CanonicalCompletion.completion_result),
+        id: Id.t,
+      ) =>
+    switch (Id.Map.find_opt(id, syntax.projectors)) {
+    | Some(p) =>
+      /* Special case for projectors as they are not in tile map */
+      switch (Id.Map.find_opt(id, syntax.measured.projectors)) {
+      | Some(measurement) => [
+          ShardDec.simple(
+            {
+              font_metrics,
+              tips: p |> ProjectorCore.shapes |> ShardDec.tips_of_shapes,
+              measurement,
+            },
+            [is_warning ? "warning" : "error"],
+          ),
+        ]
+      | None =>
+        /* This is caused by the statics overloading for exercise mode. The overriding
+         * Exercise mode statics maps are calculated based on splicing together multiple
+         * editors, but error_ids are extracted generically from the statics map, so
+         * there may be error holes that don't occur in the editor being rendered */
+        []
+      }
+    | None =>
+      switch (TermData.root_tile(id, syntax.term_data)) {
+      /* Simplified style: bare term arm (like indication) in the
+       * error/warning color, over a strokeless term-shaped backing (the
+       * red/orange analog of the probe refractor backing). */
+      | Some(t) when simple_indication =>
+        switch (term_range(~syntax, Piece.Tile(t))) {
+        /* Not measured, e.g. inside a fold (or an exercise-mode editor that
+         * doesn't contain the term). Checking the term's two end points is
+         * enough for the backing below too: a term's segment is either
+         * entirely measured or entirely inside a fold. */
+        | None => []
+        | Some(range) =>
+          let backing =
+            switch (TermData.segment(id, syntax.term_data)) {
+            | Some(seg) =>
+              Highlight.of_segment(
+                ~measured=syntax.measured,
+                ~shape_map=syntax.shape_map,
+                ~font_metrics,
+                ~shape_init=Some(Convex),
+                ~clss=["simple-backing", is_warning ? "warning" : "error"],
+                seg,
+              )
+            | None => []
+            };
+          backing
+          @ simple_arm(
+              ~font_metrics,
+              ~rows=syntax.measured.rows,
+              ~path_cls=[
+                "child-line",
+                "simple",
+                is_warning ? "warning" : "error",
+              ],
+              range,
+            );
+        }
+      | Some(t) =>
+        let clip_right = completion_clip(~syntax, ~completion, t);
+        term(~refine_sort, ~syntax, ~font_metrics, ~clip_right, t);
+      | None => []
+      }
+    };
+
   let of_id =
       (
         ~refine_sort: (Id.t, Sort.t) => Sort.t=(_, sort) => sort,
@@ -508,68 +586,15 @@ module Errors = {
       ) =>
     div_c(
       is_warning ? "warnings-piece" : "errors-piece",
-      switch (Id.Map.find_opt(id, syntax.projectors)) {
-      | Some(p) =>
-        /* Special case for projectors as they are not in tile map */
-        switch (Id.Map.find_opt(id, syntax.measured.projectors)) {
-        | Some(measurement) => [
-            ShardDec.simple(
-              {
-                font_metrics,
-                tips: p |> ProjectorCore.shapes |> ShardDec.tips_of_shapes,
-                measurement,
-              },
-              [is_warning ? "warning" : "error"],
-            ),
-          ]
-        | None =>
-          /* This is caused by the statics overloading for exercise mode. The overriding
-           * Exercise mode statics maps are calculated based on splicing together multiple
-           * editors, but error_ids are extracted generically from the statics map, so
-           * there may be error holes that don't occur in the editor being rendered */
-          []
-        }
-      | None =>
-        switch (TermData.root_tile(id, syntax.term_data)) {
-        /* Simplified style: bare term arm (like indication) in the
-         * error/warning color, over a strokeless term-shaped backing (the
-         * red/orange analog of the probe refractor backing). */
-        | Some(t) when simple_indication =>
-          switch (term_range(~syntax, Piece.Tile(t))) {
-          /* not measured, e.g. inside a fold */
-          | None => []
-          | Some(range) =>
-            let backing =
-              switch (TermData.segment(id, syntax.term_data)) {
-              | Some(seg) =>
-                Highlight.of_segment(
-                  ~measured=syntax.measured,
-                  ~shape_map=syntax.shape_map,
-                  ~font_metrics,
-                  ~shape_init=Some(Convex),
-                  ~clss=["simple-backing", is_warning ? "warning" : "error"],
-                  seg,
-                )
-              | None => []
-              };
-            backing
-            @ simple_arm(
-                ~font_metrics,
-                ~rows=syntax.measured.rows,
-                ~path_cls=[
-                  "child-line",
-                  "simple",
-                  is_warning ? "warning" : "error",
-                ],
-                range,
-              );
-          }
-        | Some(t) =>
-          let clip_right = completion_clip(~syntax, ~completion, t);
-          term(~refine_sort, ~syntax, ~font_metrics, ~clip_right, t);
-        | None => []
-        }
-      },
+      nodes_of_id(
+        ~refine_sort,
+        ~is_warning,
+        ~simple_indication,
+        ~font_metrics,
+        ~syntax,
+        ~completion,
+        id,
+      ),
     );
 
   let of_ids =
