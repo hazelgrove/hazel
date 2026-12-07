@@ -1291,9 +1291,8 @@ let should_add_space = (s1, s2) =>
         String.equal(s2, ".")
         && (
           Token.is_quoted_label(s1)
-          /* a path root, tagged where it means another binding: `M~6d7.T` */
-          || Token.is_var(fst(Typ.split_tag(s1)))
-          || Token.is_ctr(fst(Typ.split_tag(s1)))
+          || Token.is_var(s1)
+          || Token.is_ctr(s1)
           || String.is_suffix(s1, ~suffix=")")
           /* a module or signature literal projected: `{ let x = 1 }.x` */
           || String.is_suffix(s1, ~suffix="}")
@@ -3794,13 +3793,22 @@ let strip_if_incomplete = (any: Any.t, seg: Segment.t): Segment.t => {
 /* Types built from source repeat ids -- statics puts one alias body in every position that mentions the
    alias, and Typ.replace_temp only rewrites the Id.invalid sentinel -- and a
    repeat prints as two tiles that uniquify_repeated_tiles below then tells apart
-   by minting an id no type holds, leaving that tile unnameable. */
-let uniquify_typ_ids = (ty: Typ.t): Typ.t => {
+   by minting an id no type holds, leaving that tile unnameable. Returns,
+   with the type, the id each id it minted replaces. */
+let uniquify_typ_ids = (ty: Typ.t): (Typ.t, Id.Map.t(Id.t)) => {
   let seen = ref(Id.Set.empty);
+  let replaced = ref(Id.Map.empty);
   let distinct = id => {
-    let id = Id.Set.mem(id, seen^) ? Id.mk() : id;
-    seen := Id.Set.add(id, seen^);
-    id;
+    let distinct =
+      if (Id.Set.mem(id, seen^)) {
+        let fresh = Id.mk();
+        replaced := Id.Map.add(fresh, id, replaced^);
+        fresh;
+      } else {
+        id;
+      };
+    seen := Id.Set.add(distinct, seen^);
+    distinct;
   };
   let f:
     'a.
@@ -3814,7 +3822,8 @@ let uniquify_typ_ids = (ty: Typ.t): Typ.t => {
           ids: List.map(~f=distinct, node.annotation.ids),
         },
       });
-  Typ.map_term(~f_typ=f, ~f_tpat=f, ty);
+  let ty = Typ.map_term(~f_typ=f, ~f_tpat=f, ty);
+  (ty, replaced^);
 };
 
 /* Display segments must never contain two tile pieces claiming the same
@@ -3866,6 +3875,7 @@ let exp_to_segment =
     (~already_paren=false, ~settings: Settings.t, exp: Exp.t): Segment.t => {
   let exp =
     exp
+    |> Exp.written_apart
     |> parenthesize(
          ~parenthesization=settings.parenthesization,
          ~already_paren,
@@ -3883,6 +3893,7 @@ let any_to_segment =
     (~already_paren=false, ~settings: Settings.t, any: Any.t): Segment.t => {
   let any =
     any
+    |> Any.written_apart
     |> parenthesize_any(
          ~parenthesization=settings.parenthesization,
          ~already_paren,

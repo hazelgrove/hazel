@@ -108,5 +108,14 @@ let tests = (
         "Expecting type M.T but got inconsistent type M~[0-9a-f][0-9a-f][0-9a-f]\\.T$",
       )
     ),
+    test_case(
+      "a type in a message that expects no particular type is tagged too",
+      `Quick,
+      () =>
+      reports(
+        "type T = Int in let x : T = 1 in type T = Bool in x(1)",
+        "but got inconsistent type T~[0-9a-f][0-9a-f][0-9a-f]$",
+      )
+    ),
   ],
 );
