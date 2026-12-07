@@ -46,7 +46,7 @@ let is_var = (x, e: Exp.t) =>
   | _ => false
   };
 
-let check_shown_small = (msg, e: Exp.t) => {
+let check_shown_small = (~callee="f9", msg, e: Exp.t) => {
   let size = count_exps(_ => true, e);
   if (size > 100) {
     fail(Printf.sprintf("%s: %d terms", msg, size));
@@ -55,8 +55,31 @@ let check_shown_small = (msg, e: Exp.t) => {
     bool,
     msg ++ " names a nested callee",
     true,
-    count_exps(is_var("f9"), e) > 0,
+    count_exps(is_var(callee), e) > 0,
   );
+};
+
+/* A chain of 10 levels where each level calls the previous one twice,
+   with the functions wrapped as `wrap` says, then `render`ed (stuck). */
+let stuck_chain = (~prelude="", ~wrap, ~call, ()) => {
+  let level = i =>
+    Printf.sprintf(
+      "let f%d = %s in\n",
+      i,
+      wrap(
+        Printf.sprintf(
+          "fun x -> %s(%s(x))",
+          call(Printf.sprintf("f%d", i - 1)),
+          call(Printf.sprintf("f%d", i - 1)),
+        ),
+      ),
+    );
+  prelude
+  ++ "let f0 = "
+  ++ wrap("fun x -> x + 1")
+  ++ " in\n"
+  ++ String.concat(List.init(10, ~f=i => level(i + 1)))
+  ++ "render(f10)";
 };
 
 let tests = (
@@ -85,6 +108,61 @@ let tests = (
       check_shown_small(
         "result",
         parse_and_evaluate(stuck_over_module ++ "render(M.go)"),
+      )
+    ),
+    test_case("stuck result names ascribed callees", `Quick, () =>
+      check_shown_small(
+        ~callee="f8",
+        "result",
+        parse_and_evaluate(
+          stuck_chain(
+            ~wrap=f => "(" ++ f ++ " : Int -> Int)",
+            ~call=f => f,
+            (),
+          ),
+        ),
+      )
+    ),
+    test_case("stuck result names constructor-wrapped callees", `Quick, () =>
+      check_shown_small(
+        ~callee="f8",
+        "result",
+        parse_and_evaluate(
+          stuck_chain(
+            ~prelude=
+              "type W = + W(Int -> Int) in\n"
+              ++ "let ap = fun w -> case w | W(f) => f end in\n",
+            ~wrap=f => "W(" ++ f ++ ")",
+            ~call=f => "ap(" ++ f ++ ")",
+            (),
+          ),
+        ),
+      )
+    ),
+    test_case("stuck result names list-wrapped callees", `Quick, () =>
+      check_shown_small(
+        ~callee="f8",
+        "result",
+        parse_and_evaluate(
+          stuck_chain(
+            ~prelude=
+              "let hd = fun l -> case l | f :: _ => f | [] => fun x -> x end in\n",
+            ~wrap=f => "[" ++ f ++ "]",
+            ~call=f => "hd(" ++ f ++ ")",
+            (),
+          ),
+        ),
+      )
+    ),
+    /* The result's own function inlines its callees once; their callees
+       stay names. */
+    test_case("stuck result inlines callees once", `Quick, () =>
+      parse_and_evaluate_test(
+        "render(fun x -> (fun x -> f0(f0(x)))((fun x -> f0(f0(x)))(x)))",
+        {|let f0 = fun x -> x + 1 in
+          let f1 = fun x -> f0(f0(x)) in
+          let f2 = fun x -> f1(f1(x)) in
+          render(f2)|},
       )
     ),
     test_case(

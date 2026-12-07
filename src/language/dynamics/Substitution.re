@@ -23,24 +23,70 @@
 /* How far to inline function values. A closed term needs them
    everywhere; a term only shown (a result, a probe sample) inlines
    them once: inside an inlined function, the functions it calls (and
-   modules, records of functions) stay names. Inlining them there
-   copies each callee into every call site at every level of calls,
-   which for a stuck term over a module grows exponentially. */
+   modules, records, constructor applications and lists holding
+   functions) stay names. Inlining them there copies each callee into
+   every call site at every level of calls, which for a stuck term over
+   a module grows exponentially.
+   Terms substituted with Shown or Named may mention names bound
+   nowhere in the term: they are for display only, never to be
+   evaluated or typechecked again. */
 type fns =
   | Inline
   | Shown
   | Named;
 
+/* Whether a value holds a function, and so is kept as a name inside an
+   inlined function (see fns). */
 let rec names_fn = (v: Exp.t): bool =>
   switch (v.term) {
   | Fun(_)
   | FixF(_)
+  | TypFun(_)
   | BuiltinFun(_) => true
   | Closure(_, v)
   | TupLabel(_, v)
-  | Parens(v) => names_fn(v)
-  | Tuple(vs) => List.exists(vs, ~f=names_fn)
-  | _ => false
+  | Parens(v)
+  | Projector(_, v)
+  | Asc(v, _)
+  | TypAp(v, _) => names_fn(v)
+  // Data (and stuck applications) holding a function
+  | Ap(_, v1, v2)
+  | Cons(v1, v2)
+  | ListConcat(v1, v2) => names_fn(v1) || names_fn(v2)
+  | Tuple(vs)
+  | ListLit(vs) => List.exists(vs, ~f=names_fn)
+  | DeferredAp(v, vs) => List.exists([v, ...vs], ~f=names_fn)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | Constructor(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | TyAlias(_)
+  | Use(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | UnOp(_)
+  | BinOp(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Module(_)
+  | ModuleExp(_) => false
   };
 
 let rec in_exp = (~fns=Inline, env: Environment.t(Exp.t), exp: Exp.t) =>
@@ -54,14 +100,14 @@ let rec in_exp = (~fns=Inline, env: Environment.t(Exp.t), exp: Exp.t) =>
         | Var(x) =>
           switch (Environment.lookup(env, x)) {
           | Some({term: Var(y), _}) when String.equal(y, x) => e
-          | Some(v) when Poly.equal(fns, Named) && names_fn(v) => e
           | Some(v) =>
-            v
-            |> Exp.replace_all_ids
-            |> in_exp(
-                 ~fns=!Poly.equal(fns, Inline) && names_fn(v) ? Named : fns,
-                 Environment.empty,
-               )
+            let inline = fns =>
+              v |> Exp.replace_all_ids |> in_exp(~fns, Environment.empty);
+            switch (fns) {
+            | Inline => inline(Inline)
+            | Shown => inline(names_fn(v) ? Named : Shown)
+            | Named => names_fn(v) ? e : inline(Named)
+            };
           | None => e
           }
 

@@ -64,6 +64,8 @@ module Env = {
     | FixF(_)
     | Closure(_)
     | BuiltinFun(_) => Opaque
+    /* Everything else is kept, including any new function-like form:
+       add it above to make it opaque. */
     | _ =>
       Val(
         d |> DHExp.strip_ascriptions |> Substitution.in_exp(~fns=Shown, env),
