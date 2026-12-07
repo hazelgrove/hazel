@@ -369,6 +369,9 @@ module HTML = {
       ("OnInput", Some(arrow(string(), unknown(Internal)))),
       ("OnChange", Some(arrow(string(), unknown(Internal)))),
       // === Generic attribute escape hatches ===
+      /* (^ticket(998)) a <hazel-canvas>'s display list: the numbers Gnome
+         world's drawing writes, replayed onto its canvas (index.html) */
+      ("Ops", Some(list(float()))),
       ("Create", Some(prod([string(), string()]))), // generic attr(name, value)
       ("BoolAttr", Some(prod([string(), bool()]))) // generic bool attr
     ]);

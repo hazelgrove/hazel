@@ -432,6 +432,34 @@ let render_attr = (mvu: t, d: DHExp.t): Attr.t => {
       }
     | ("OnChange", handler) => Attr.on_change(on_input(mvu, handler))
 
+    // (^ticket(998)) a <hazel-canvas>'s display list, its `ops` property
+    | ("Ops", {term: ListLit(xs), _}) =>
+      let nums =
+        List.filter_map(
+          (x: DHExp.t) =>
+            switch (x.term) {
+            | Atom(Float(f)) => Some(f)
+            | Atom(Int(n)) => Some(Bigint.to_float(n))
+            | _ => None
+            },
+          xs,
+        );
+      Attr.property(
+        "ops",
+        Js_of_ocaml.Js.Unsafe.inject(
+          Js_of_ocaml.Js.array(
+            Array.of_list(
+              List.map(
+                f =>
+                  Js_of_ocaml.Js.Unsafe.inject(
+                    Js_of_ocaml.Js.number_of_float(f),
+                  ),
+                nums,
+              ),
+            ),
+          ),
+        ),
+      );
     // === Generic attributes (escape hatches) ===
     | ("Create", p) =>
       switch (of_pair(p)) {

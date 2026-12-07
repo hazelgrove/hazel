@@ -263,6 +263,19 @@ let attr = (mvu: HazelDOM.t, types, v: any): Attr.t => {
     let f = fn(body);
     Attr.on_change((_, s) => on_payload(mvu, types, f, V.jstr(s)));
   /* escape hatches */
+  /* (^ticket(998)) a display list, handed to the element as an array of
+     numbers, its `ops` property (a <hazel-canvas> replays it) */
+  | "Ops" =>
+    let arr =
+      Js.array(
+        Array.of_list(
+          List.map(
+            x => Js.Unsafe.inject(Js.number_of_float(num(x))),
+            list(body),
+          ),
+        ),
+      );
+    Attr.property("ops", Js.Unsafe.inject(arr));
   | "Create" => Attr.create(str(at(body, 0)), str(at(body, 1)))
   | "BoolAttr" =>
     let k = str(at(body, 0));
