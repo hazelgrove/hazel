@@ -776,3 +776,66 @@ let find_by_id = (id: Id.t, exp: t): option(t) => {
 let add_name = (name: option(string), exp: t): t => {
   map_fn_name(_ => name, exp);
 };
+
+/* Does any name in `vs` occur free in `e`, given `bound` already in scope?
+ *
+ * Binding structure follows the statics: a `let`'s binder scopes over its
+ * body only (a recursive definition is elaborated to a `FixF`, which binds
+ * the name itself), and a theorem's name scopes over its body. As in the
+ * statics, `Closure(env, body)` looks only at `body`: expanding `env`
+ * would inline the whole environment, the blow-up this walk exists to
+ * avoid.
+ *
+ * Non-binding forms fall through to `map_term`'s generic traversal,
+ * which also walks expressions nested inside patterns (`Asc`) under the
+ * enclosing scope, as `Substitution.in_pat` does. */
+let occurs_free_any = (~bound: list(Var.t)=[], vs: list(Var.t), e: t): bool => {
+  let found = ref(false);
+  let rec f_exp = (bound: list(Var.t), cont, e: t): t => {
+    if (! found^) {
+      let under = (bound', es) => List.iter(~f=go(bound'), es);
+      switch (e |> term_of) {
+      | Var(x) =>
+        if (List.mem(vs, x, ~equal=String.equal)
+            && !List.mem(bound, x, ~equal=String.equal)) {
+          found := true;
+        }
+      | Fun(p, body, t, _) =>
+        Option.iter(~f=go_typ(bound), t);
+        go_pat(bound, p);
+        under(Pat.bound_vars(p) @ bound, [body]);
+      | FixF(p, body, _) =>
+        go_pat(bound, p);
+        under(Pat.bound_vars(p) @ bound, [body]);
+      | Let(p, def, body) =>
+        go_pat(bound, p);
+        go(bound, def);
+        under(Pat.bound_vars(p) @ bound, [body]);
+      | Theorem(p, stmt, body) =>
+        go_pat(bound, p);
+        go(bound, stmt);
+        under(Pat.bound_vars(p) @ bound, [body]);
+      | Forall(p, body) =>
+        go_pat(bound, p);
+        under(Pat.bound_vars(p) @ bound, [body]);
+      | Match(scrut, cases) =>
+        go(bound, scrut);
+        List.iter(
+          ~f=
+            ((p, body)) => {
+              go_pat(bound, p);
+              under(Pat.bound_vars(p) @ bound, [body]);
+            },
+          cases,
+        );
+      | _ => ignore(cont(e))
+      };
+    };
+    e;
+  }
+  and go = (bound, e) => ignore(map_term(~f_exp=f_exp(bound), e))
+  and go_pat = (bound, p) => ignore(Pat.map_term(~f_exp=f_exp(bound), p))
+  and go_typ = (bound, t) => ignore(Typ.map_term(~f_exp=f_exp(bound), t));
+  go(bound, e);
+  found^;
+};
