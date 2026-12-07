@@ -2099,6 +2099,34 @@ let test_later_module_shadows_alias_in_path =
     {|type Point = (x = Int) in module Point = { type T = Int } in let p : Point.T = 1 in p|},
   );
 
+/* A binder inside a type is named apart only from the context it is
+   written in, so a module bound later can share its name. Under the binder
+   a path rooted at that name still reaches the module: X is Int below. */
+let test_module_bound_after_poly_binder_roots_paths_under_it =
+  reports_errors(
+    1,
+    "A module bound after a poly binder of its name roots its type paths under that binder",
+    {|let id : poly M -> M -> M = typfun M -> fun x -> x in
+module M = { type T = Int } in type X = M.T in
+(id : poly M -> M -> X)@<Bool>(true) + 1|},
+  );
+
+let test_module_bound_after_rec_binder_roots_paths_under_it =
+  reports_errors(
+    1,
+    "A module bound after a rec binder of its name roots its type paths under that binder",
+    {|fun (f : (rec M -> (M, M)) -> Int) ->
+module M = { type T = Int } in type X = M.T in (f : (rec M -> (X, M)) -> Int)|},
+  );
+
+let test_module_bound_after_rec_binder_is_still_its_definition =
+  reports_errors(
+    0,
+    "A module bound after a rec binder of its name is still its definition under that binder",
+    {|fun (f : (rec M -> (Int, M)) -> Int) ->
+module M = { type T = Int } in type X = M.T in (f : (rec M -> (X, M)) -> Int)|},
+  );
+
 let test_member_before_type_member_means_outer =
   no_marks_test(
     "A member declared before the signature's type member means the outer one",
@@ -3603,6 +3631,9 @@ let tests = (
     test_recursive_sig_type_member,
     test_alias_cycle_through_path,
     test_later_module_shadows_alias_in_path,
+    test_module_bound_after_poly_binder_roots_paths_under_it,
+    test_module_bound_after_rec_binder_roots_paths_under_it,
+    test_module_bound_after_rec_binder_is_still_its_definition,
     test_member_before_type_member_means_outer,
     test_member_before_type_member_mismatch,
     test_nested_member_keeps_outer_meaning,

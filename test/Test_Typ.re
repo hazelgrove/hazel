@@ -358,6 +358,73 @@ let normalize_binder_tests = {
           );
         },
       ),
+      test_case(
+        "the binder of a recursive alias whose body names another alias keeps its name",
+        `Quick,
+        () => {
+          let tpat = F.TPat.var("L");
+          let list = elem =>
+            F.Typ.rec_(tpat, F.Typ.prod([elem, F.Typ.var("L")]));
+          let ctx =
+            alias(Ctx.empty, "Elem", Id.mk(), F.Typ.int())
+            |> alias(_, "L", TPat.rep_id(tpat), list(F.Typ.var("Elem")));
+          check(
+            testable(
+              Fmt.using(Typ.show, Fmt.string),
+              Equality.syntactic.typ,
+            ),
+            "L",
+            list(F.Typ.int()),
+            Typ.normalize(ctx, F.Typ.var("L")),
+          );
+        },
+      ),
+      test_case(
+        "another body under a recursive alias's binder does not capture the alias",
+        `Quick,
+        () => {
+          let tpat = F.TPat.var("L");
+          let list =
+            F.Typ.rec_(tpat, F.Typ.prod([F.Typ.int(), F.Typ.var("L")]));
+          let ctx =
+            alias(Ctx.empty, "L", TPat.rep_id(tpat), list)
+            |> alias(_, "is_L", Id.mk(), F.Typ.var("L"));
+          /* The alias's own binder over a body that reaches the alias: the
+             alias there is the list, so the type is not recursive. */
+          let other =
+            F.Typ.rec_(tpat, F.Typ.prod([F.Typ.var("is_L"), F.Typ.bool()]));
+          check(
+            bool,
+            "normalize reads is_L as the list",
+            true,
+            Option.is_some(
+              Typ.meet(
+                Ctx.empty,
+                Typ.normalize(ctx, other),
+                F.Typ.prod([list, F.Typ.bool()]),
+              ),
+            ),
+          );
+          /* A type recursive through that position is another type. */
+          let knot =
+            F.Typ.rec_(
+              F.TPat.var("L"),
+              F.Typ.prod([F.Typ.var("L"), F.Typ.bool()]),
+            );
+          check(
+            bool,
+            "meet reads is_L as the list",
+            true,
+            Option.is_none(Typ.meet(ctx, other, knot)),
+          );
+          check(
+            bool,
+            "meet reads is_L as the list, the other way",
+            true,
+            Option.is_none(Typ.meet(ctx, knot, other)),
+          );
+        },
+      ),
     ],
   );
 };

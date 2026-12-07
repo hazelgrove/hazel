@@ -1795,15 +1795,42 @@ let occurs = (x: TyVar.t, ty: t): bool => {
   found^;
 };
 
+/* Whether ctx binds the name of [tp], the binder of [bodies] in a type
+   read where ctx is in scope, as something else. A binder is named apart
+   only from the context it was written in, so ctx may since have bound its
+   name, as a type or as a value, which roots paths (`m` in `m.T`), and an
+   alias expanded under the binder may mention that binding, which the
+   binder must not capture. The alias a recursive type is bound as
+   (recursive_def) is not something else while [bodies] are that type's
+   own body: the alias and the binder stand for the same type. Another
+   body under the same binder, an instance of it or one side of a
+   comparison, is read as any other. */
+let shadows = (ctx: Ctx.t, tp: TPat.t, bodies: list(t)): bool =>
+  switch (TPat.tyvar_of_utpat(tp)) {
+  | None => false
+  | Some(name) =>
+    let own_alias =
+      switch (Ctx.lookup_tvar(ctx, name)) {
+      | Some(Singleton({term: Rec(tp_alias, body_alias), _})) =>
+        Option.equal(TyVar.equal, TPat.tyvar_of_utpat(tp_alias), Some(name))
+        && Option.is_none(Ctx.lookup_var_named(ctx, name))
+        && List.for_all(bodies, ~f=body =>
+             phys_equal(body, body_alias) || fast_equal(body, body_alias)
+           )
+      | Some(Singleton(_) | Abstract)
+      | None => false
+      };
+    is_bound(ctx, name) && !own_alias;
+  };
+
 /* The binder of a `Rec` or `Poly` bound for a walk over its [bodies]: the
    ctx to walk them in, the binder as bound, and what to apply to each body
    before walking it. Like every binder, it gets a name nothing in ctx has:
-   when its name is bound, it is renamed apart (unshadow), to a name that
-   occurs nowhere in the bodies, so the renaming captures nothing. A body
-   naming only the binder looks nothing else up in ctx, so it cannot reach
-   a type that mentions the outer binding; then the binder binds as it is.
-   A recursive alias's `Rec` binder is the alias's own name, which is bound
-   wherever the alias is used; this keeps that from renaming at every use. */
+   when its name shadows (shadows), it is renamed apart (unshadow), to a
+   name that occurs nowhere in the bodies, so the renaming captures
+   nothing. A body naming only the binder looks nothing else up in ctx, so
+   it cannot reach a type that mentions the outer binding; then the binder
+   binds as it is. */
 let enter_binder =
     (ctx: Ctx.t, tp: TPat.t, bodies: list(t)): (Ctx.t, TPat.t, t => t) => {
   let bind = (name, tp) =>
@@ -1820,7 +1847,7 @@ let enter_binder =
   | Some(name) =>
     let names_other = body =>
       List.exists(free_vars(body), ~f=v => !TyVar.equal(v, name));
-    if (is_bound(ctx, name) && List.exists(bodies, ~f=names_other)) {
+    if (shadows(ctx, tp, bodies) && List.exists(bodies, ~f=names_other)) {
       let fresh =
         TyVar.fresh(
           ~taken=n => is_bound(ctx, n) || List.exists(bodies, ~f=occurs(n)),
