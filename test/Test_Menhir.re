@@ -1356,3 +1356,95 @@ let concave_marker_group = (
   "MenhirParser.ConcaveMarker",
   concave_marker_tests,
 );
+
+/* Menhir AST shrinkers, and converting core types to Menhir's AST. */
+let shrink_and_convert_group = {
+  let typ = testable(MenhirParser.AST.pp_typ, MenhirParser.AST.equal_typ);
+  let of_core = (t: Typ.t) =>
+    t
+    |> Grammar.map_typ_annotation(_ => false)
+    |> MenhirParser.Conversion.Typ.of_core;
+  (
+    "MenhirParser.ShrinkAndConvert",
+    [
+      /* A shrinker that yields its own input never stops shrinking. */
+      test_case(
+        "Shrinking ExplicitNonlabel ends",
+        `Quick,
+        () => {
+          let again = ref(false);
+          MenhirParser.AST.shrink_exp(MenhirParser.AST.ExplicitNonlabel, e =>
+            if (Poly.equal(e, MenhirParser.AST.ExplicitNonlabel)) {
+              again := true;
+            }
+          );
+          check(bool, "shrinks to itself", false, again^);
+        },
+      ),
+      test_case(
+        "Shrinking a string literal drops whole characters",
+        `Quick,
+        () => {
+          let shrunk = ref([]);
+          MenhirParser.AST.shrink_exp(Atom(String("a日b")), e =>
+            switch (e) {
+            | Atom(String(s)) => shrunk := [s, ...shrunk^]
+            | _ => ()
+            }
+          );
+          check(
+            list(string),
+            "shrinks",
+            ["a日", "b", "ab", "日b"],
+            List.rev(shrunk^),
+          );
+        },
+      ),
+      test_case(
+        "Shrinking a name gives x",
+        `Quick,
+        () => {
+          let shrunk = ref([]);
+          MenhirParser.AST.shrink_ident("日", s =>
+            shrunk := [s, ...shrunk^]
+          );
+          check(list(string), "shrinks", ["x"], shrunk^);
+        },
+      ),
+      /* Statics leaves SynSwitch types behind; Menhir's AST takes them as holes. */
+      test_case("A SynSwitch type converts to a hole", `Quick, () =>
+        check(
+          typ,
+          "converts",
+          UnknownType(EmptyHole),
+          of_core(Typ.fresh(Unknown(SynSwitch))),
+        )
+      ),
+      test_case("An invalid type converts to its token", `Quick, () =>
+        check(
+          typ,
+          "converts",
+          InvalidTyp("@"),
+          of_core(Typ.fresh(Unknown(Hole(Invalid("@"))))),
+        )
+      ),
+      test_case(
+        "A type multi-hole that is no chain of types converts to a hole",
+        `Quick,
+        () =>
+        check(
+          typ,
+          "converts",
+          UnknownType(EmptyHole),
+          of_core(
+            Typ.fresh(
+              Unknown(
+                Hole(MultiHole([Grammar.Typ(Typ.fresh(Atom(Int)))])),
+              ),
+            ),
+          ),
+        )
+      ),
+    ],
+  );
+};

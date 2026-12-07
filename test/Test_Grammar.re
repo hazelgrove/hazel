@@ -272,62 +272,6 @@ let tests = (
       `Quick,
       full_generator_coverage,
     ),
-    /* A shrinker that yields its own input never stops shrinking. */
-    test_case(
-      "Shrinking ExplicitNonlabel ends",
-      `Quick,
-      () => {
-        let again = ref(false);
-        MenhirParser.AST.shrink_exp(MenhirParser.AST.ExplicitNonlabel, e =>
-          if (Poly.equal(e, MenhirParser.AST.ExplicitNonlabel)) {
-            again := true;
-          }
-        );
-        check(bool, "shrinks to itself", false, again^);
-      },
-    ),
-    /* Statics leaves SynSwitch types behind; Menhir's AST takes them as holes. */
-    test_case(
-      "A SynSwitch type converts to Menhir's AST",
-      `Quick,
-      () => {
-        let _ =
-          Typ.fresh(Unknown(SynSwitch))
-          |> Grammar.map_typ_annotation(_ => false)
-          |> MenhirParser.Conversion.Typ.of_core;
-        ();
-      },
-    ),
-    test_case(
-      "Shrinking a string literal drops whole characters",
-      `Quick,
-      () => {
-        let shrunk = ref([]);
-        MenhirParser.AST.shrink_exp(Atom(String("a日b")), e =>
-          switch (e) {
-          | Atom(String(s)) => shrunk := [s, ...shrunk^]
-          | _ => ()
-          }
-        );
-        check(
-          list(string),
-          "shrinks",
-          ["a日", "b", "ab", "日b"],
-          List.rev(shrunk^),
-        );
-      },
-    ),
-    test_case(
-      "Shrinking a name gives x",
-      `Quick,
-      () => {
-        let shrunk = ref([]);
-        MenhirParser.AST.shrink_non_empty_string("日", s =>
-          shrunk := [s, ...shrunk^]
-        );
-        check(list(string), "shrinks", ["x"], shrunk^);
-      },
-    ),
     test_case(
       "Expression classes are correct",
       `Quick,

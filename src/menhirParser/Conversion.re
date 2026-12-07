@@ -201,8 +201,9 @@ module Operators = {
    `a ⧖ b ⧖ c` left-nested; the term has ONE flat MultiHole (MakeTerm
    parity: `1 ⧖ 2 ⧖ 3` zips to a single hole), so conversion flattens
    the chain, and a MultiHole whose items are all of one sort prints
-   back as a chain. Mixed-sort MultiHoles have no textual spelling and
-   stay unsupported. One helper per direction, shared by every sort. */
+   back as a chain. Mixed-sort MultiHoles have no textual spelling, so
+   each sort chooses what they become. One helper per direction, shared
+   by every sort. */
 module BinHoleChain = {
   /* left-nested AST chain -> its converted operands, in order */
   let flatten =
@@ -221,7 +222,7 @@ module BinHoleChain = {
   };
 
   /* MultiHole items, all of the sort [project] accepts -> left-nested
-     AST chain */
+     AST chain; None if they aren't at least two items of that sort */
   let of_items =
       (
         ~project: Language.Grammar.any_t('a) => option('term),
@@ -229,16 +230,20 @@ module BinHoleChain = {
         ~mk: ('ast, 'ast) => 'ast,
         items: list(Language.Grammar.any_t('a)),
       )
-      : 'ast =>
+      : option('ast) =>
     switch (Option.all(List.map(~f=project, items))) {
     | Some([x1, x2, ...rest]) =>
-      List.fold_left(
-        ~f=(acc, x) => mk(acc, conv(x)),
-        ~init=mk(conv(x1), conv(x2)),
-        rest,
+      Some(
+        List.fold_left(
+          ~f=(acc, x) => mk(acc, conv(x)),
+          ~init=mk(conv(x1), conv(x2)),
+          rest,
+        ),
       )
-    | _ => raise(Failure("MultiHole not supported"))
+    | _ => None
     };
+
+  let unsupported = () => raise(Failure("MultiHole not supported"));
 };
 
 module rec Exp: {
@@ -458,6 +463,7 @@ module rec Exp: {
         ~mk=(l, r) => AST.BinHole(l, r),
         es,
       )
+      |> Option.value_or_thunk(~default=BinHoleChain.unsupported)
     | Closure(_) => raise(Failure("Closure not supported"))
     | Parens(e) => ParenExp(of_core(e))
     | Constructor(s, typ) =>
@@ -607,15 +613,10 @@ and Typ: {
     | Prod(ts) => TupleType(List.map(~f=of_core, ts))
     | List(t) => ArrayType(of_core(t))
     | Arrow(t1, t2) => ArrowType(of_core(t1), of_core(t2))
-    | Unknown(Hole(MultiHole([_, _, ..._] as ts)))
-        when
-          List.for_all(
-            ts,
-            ~f=
-              fun
-              | Language.Grammar.Typ(_) => true
-              | _ => false,
-          ) =>
+    /* Menhir's AST has only Internal and EmptyHole unknowns (both print as
+       `?`), plus InvalidTyp for invalid tokens. A MultiHole that is no chain
+       of types (a shrunk one, say) is a `?`. */
+    | Unknown(Hole(MultiHole(ts))) =>
       BinHoleChain.of_items(
         ~project=
           fun
@@ -625,13 +626,10 @@ and Typ: {
         ~mk=(l, r) => AST.BinHoleTyp(l, r),
         ts,
       )
-    /* Otherwise Menhir's AST has only Internal and EmptyHole unknowns (both
-       print as `?`), plus InvalidTyp for invalid tokens. A MultiHole that is
-       no chain of types (a shrunk one, say) is a `?`. */
+      |> Option.value(~default=AST.UnknownType(EmptyHole))
     | Unknown(Hole(Invalid(s))) => InvalidTyp(s)
     | Unknown(Internal) => UnknownType(Internal)
-    | Unknown(Hole(EmptyHole | MultiHole(_)) | SynSwitch) =>
-      UnknownType(EmptyHole)
+    | Unknown(Hole(EmptyHole) | SynSwitch) => UnknownType(EmptyHole)
     | Poly(tp, t) => PolyType(TPat.of_core(tp), of_core(t))
     | Rec(tp, t) => RecType(TPat.of_core(tp), of_core(t))
     | ProofOf(e) => ProofOfType(Exp.of_core(e))
@@ -702,6 +700,7 @@ and TPat: {
         ~mk=(l, r) => AST.BinHoleTPat(l, r),
         ts,
       )
+      |> Option.value_or_thunk(~default=BinHoleChain.unsupported)
     };
   };
 }
@@ -792,6 +791,7 @@ and Pat: {
         ~mk=(l, r) => AST.BinHolePat(l, r),
         ps,
       )
+      |> Option.value_or_thunk(~default=BinHoleChain.unsupported)
     | Asc(p, t) => AscPat(of_core(p), Typ.of_core(t))
     | Parens(p) => ParenPat(of_core(p))
     | Label(s) => LabelPat(s)
