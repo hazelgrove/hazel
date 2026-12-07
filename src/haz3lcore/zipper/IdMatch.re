@@ -89,7 +89,11 @@ module Policy = {
     match_grout: bool,
     /* Skip the LCS (and so the whole isomorphic phase at that level) when
        the two segments are big enough that the O(n*m) table is not worth
-       it. Segments at one level are tens of pieces in practice. */
+       it. Most levels are tens of pieces, but a program's top-level `let`
+       sequence is a single level, so a body of roughly 50 definitions
+       (fewer with blank lines between them) exceeds this. Above the budget
+       every piece at that level falls into one gap and is paired purely by
+       position from both ends (`align_gap`). */
     lcs_budget: int,
   };
 
@@ -157,8 +161,9 @@ and same_seg = (a: Segment.t, b: Segment.t): bool =>
    *
    * Memoized on piece id, which is unique within a segment. Without the memo
    * the descent re-hashes each surviving sibling subtree once per level it
-   * descends, which is quadratic on a deep tree; with it the whole match is
-   * linear in the number of pieces. The memo cannot make a match WRONG --- at
+   * descends, which is quadratic on a deep tree; with it hashing is linear in
+   * the number of pieces. (The match as a whole is not: the LCS is O(n*m) per
+   * level, capped by `lcs_budget`.) The memo cannot make a match WRONG --- at
    * worst a stale entry costs a missed or wasted pairing, and `same_piece`
    * still has the final word. */
 type memo = Hashtbl.t(Id.t, int);
@@ -480,12 +485,13 @@ let no_stats = (old_seg: Segment.t, new_seg: Segment.t) => {
 
 /* Transplant ids from `old_seg` (the syntax being replaced) onto `new_seg` (the
  * freshly parsed replacement). `forbidden` holds ids that are still live
- * elsewhere in the program and so must not be taken.
+ * elsewhere in the program and so must not be taken. `policy` defaults to
+ * `Policy.current`, the same policy `for_selection` (and so the editor) runs.
  *
  * Returns `new_seg` untouched if anything is off. */
 let transplant_with_stats =
     (
-      ~policy: Policy.t=Policy.default,
+      ~policy: Policy.t=Policy.current^,
       ~forbidden: Id.Set.t=Id.Set.empty,
       ~old_seg: Segment.t,
       ~new_seg: Segment.t,
@@ -541,7 +547,7 @@ let transplant_with_stats =
 
 let transplant =
     (
-      ~policy: Policy.t=Policy.default,
+      ~policy: Policy.t=Policy.current^,
       ~forbidden: Id.Set.t=Id.Set.empty,
       ~old_seg: Segment.t,
       ~new_seg: Segment.t,
@@ -559,13 +565,8 @@ let transplant =
  * edit is about to trigger, and it is the check that rules out the one failure
  * mode that would be a correctness bug rather than a missed speedup. */
 let for_selection =
-    (~policy: option(Policy.t)=?, z: ZipperBase.t, new_seg: Segment.t)
-    : Segment.t => {
-  let policy =
-    switch (policy) {
-    | Some(p) => p
-    | None => Policy.current^
-    };
+    (~policy: Policy.t=Policy.current^, z: ZipperBase.t, new_seg: Segment.t)
+    : Segment.t =>
   switch (z.selection.content) {
   | [] => new_seg
   | old_seg =>
@@ -573,4 +574,3 @@ let for_selection =
       Id.Set.of_list(ids_seg(Relatives.zip(~sel=[], z.relatives)));
     transplant(~policy, ~forbidden, ~old_seg, ~new_seg, ());
   };
-};
