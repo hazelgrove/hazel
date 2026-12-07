@@ -447,36 +447,73 @@ let equality =
     };
   }
   /* Compare patterns with literal variable names (no alpha-renaming).
-     Used for ModLet/SigLet where binding names become labels. */
+     Used for ModLet/SigLet where binding names become labels. Otherwise
+     follows `pat`: same wrappers, holes and settings. */
   and pat_names_equal =
       (alphas_exp: Alphas.t, alphas_typ: Alphas.t, p1: Pat.t, p2: Pat.t): bool => {
     let pne = pat_names_equal(alphas_exp, alphas_typ);
+    let pnes = (ps1, ps2) =>
+      List.length(ps1) == List.length(ps2)
+      && List.for_all2_exn(ps1, ps2, ~f=pne);
     let typ' = typ(alphas_exp, alphas_typ);
+    let any' = any(alphas_exp, alphas_typ);
     switch (p1 |> Annotated.term_of, p2 |> Annotated.term_of) {
+    // Wrappers when ignored: unwrap.
     | (Parens(x), _) when ignore_parens => pne(x, p2)
     | (_, Parens(x)) when ignore_parens => pne(p1, x)
-    | (Var(x), Var(y)) => String.equal(x, y)
-    | (Wild, Wild) => true
-    | (EmptyHole, EmptyHole) => true
+    | (Projector(_, x), _) when ignore_projectors => pne(x, p2)
+    | (_, Projector(_, x)) when ignore_projectors => pne(p1, x)
+    | (Asc(x, _), _) when ignore_ascriptions => pne(x, p2)
+    | (_, Asc(x, _)) when ignore_ascriptions => pne(p1, x)
+
+    // Wrappers otherwise: compare.
     | (Parens(x), Parens(y)) => pne(x, y)
+    | (Parens(_), _) => false
+    | (Projector(d1, x), Projector(d2, y)) => d1 == d2 && pne(x, y)
+    | (Projector(_), _) => false
     | (Asc(p, t1), Asc(q, t2)) => pne(p, q) && typ'(t1, t2)
-    | (Tuple(ps1), Tuple(ps2)) =>
-      List.length(ps1) == List.length(ps2)
-      && List.for_all2_exn(ps1, ps2, ~f=pne)
-    | (TupLabel(l1, p1), TupLabel(l2, p2)) => pne(l1, l2) && pne(p1, p2)
+    | (Asc(_), _) => false
+
+    // Holes: equal if provenance is ignored
+    | (
+        EmptyHole | MultiHole(_) | Invalid(_),
+        EmptyHole | MultiHole(_) | Invalid(_),
+      )
+        when ignore_unknown_provenance =>
+      true
+    | (EmptyHole, EmptyHole) => true
+    | (EmptyHole, _) => false
+    | (Invalid(s1), Invalid(s2)) => String.equal(s1, s2)
+    | (Invalid(_), _) => false
+    | (MultiHole(xs1), MultiHole(xs2)) =>
+      List.length(xs1) == List.length(xs2) && List.equal(any', xs1, xs2)
+    | (MultiHole(_), _) => false
+
+    // Names, compared literally
+    | (Var(x), Var(y)) => String.equal(x, y)
+    | (Var(_), _) => false
     | (Label(l1), Label(l2)) => String.equal(l1, l2)
+    | (Label(_), _) => false
     | (Constructor(c1, _), Constructor(c2, _)) => String.equal(c1, c2)
-    /* Non-name-binding pattern forms still need structural equality —
-       without these, identical literal/list/cons member patterns
-       compared unequal (reflexivity bug caught by the Menhir/MakeTerm
-       equivalence property). */
+    | (Constructor(_), _) => false
+
+    // Other forms
+    | (Wild, Wild) => true
+    | (Wild, _) => false
+    | (ExplicitNonlabel, ExplicitNonlabel) => true
+    | (ExplicitNonlabel, _) => false
     | (Atom(c1), Atom(c2)) => c1 == c2
+    | (Atom(_), _) => false
+    | (Tuple(ps1), Tuple(ps2)) => pnes(ps1, ps2)
+    | (Tuple(_), _) => false
+    | (TupLabel(l1, p1), TupLabel(l2, p2)) => pne(l1, l2) && pne(p1, p2)
+    | (TupLabel(_), _) => false
+    | (ListLit(ps1), ListLit(ps2)) => pnes(ps1, ps2)
+    | (ListLit(_), _) => false
     | (Cons(h1, t1), Cons(h2, t2)) => pne(h1, h2) && pne(t1, t2)
-    | (ListLit(ps1), ListLit(ps2)) =>
-      List.length(ps1) == List.length(ps2)
-      && List.for_all2_exn(ps1, ps2, ~f=pne)
+    | (Cons(_), _) => false
     | (Ap(f1, a1), Ap(f2, a2)) => pne(f1, f2) && pne(a1, a2)
-    | _ => false
+    | (Ap(_), _) => false
     };
   }
   and mod_ =

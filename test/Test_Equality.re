@@ -235,6 +235,51 @@ let tests = (
       },
     ),
     test_case(
+      "a member pattern of any form equals itself",
+      `Quick,
+      () => {
+        let member = p => Exp.module_([Mod.mod_let(p, Exp.int(1))]);
+        let fold = p =>
+          Pat.projector(
+            {
+              kind: Fold,
+              model: "",
+            },
+            p,
+          );
+        List.iter(
+          [
+            ("invalid", Pat.invalid("$")),
+            ("multi-hole", Pat.multi_hole([Pat(Pat.var("a"))])),
+            (
+              "explicit non-label",
+              Pat.tuple([
+                Pat.tup_label(Pat.explicit_non_label(), Pat.var("a")),
+              ]),
+            ),
+            ("projector", fold(Pat.var("a"))),
+          ],
+          ~f=((name, p)) =>
+          check(
+            bool,
+            name,
+            true,
+            Equality.syntactic.exp(member(p), member(p)),
+          )
+        );
+        /* fast_equal ignores projectors, here as at `let … in` */
+        check(
+          bool,
+          "{let ⦗a⦘ = 1} == {let a = 1}",
+          true,
+          Language.Exp.fast_equal(
+            member(fold(Pat.var("a"))),
+            member(Pat.var("a")),
+          ),
+        );
+      },
+    ),
+    test_case(
       "module keyword - MPat uses literal name comparison",
       `Quick,
       () => {
