@@ -295,27 +295,28 @@ let is_operator_prefix: Token.t => bool = {
  *   the next operand, so `+-1` and `!!b` split, while an unknown run like
  *   `===` or `@@@` stays one token rather than splitting into operators
  *   with holes between them (except around type application brackets).
- * The answer depends only on the characters, never on typing order.
- * Insertion, deletion, paste, and the typing parser ask this. */
+ * Splits at `,`/`;` and before `-`/`!` come out the same whichever order
+ * a run is typed in. Others need not: the accepted set is closed under
+ * prefixes but not suffixes, so runs with `>`, `@<` or `|-` can differ
+ * (`=>>` typed left to right is one token, right to left `=>` `>`).
+ * Insertion, deletion, paste, and the fallback typing parser ask this;
+ * FastParse's Menhir lexer has its own rules. */
 let is_potential_token = (t: Token.t): bool =>
   if (Token.is_potential_operator(t)) {
-    let n = String.length(t);
-    let rec prefix_op_after = i =>
-      i < n
-      && (
-        Char.equal(t.[i], '-')
-        || Char.equal(t.[i], '!')
-        || prefix_op_after(i + 1)
+    /* Byte indexing is safe: it only looks for ASCII characters, which
+       never occur inside a multi-byte UTF-8 character. */
+    let prefix_op_after_first =
+      String.existsi(t, ~f=(i, c) =>
+        i > 0 && (Char.equal(c, '-') || Char.equal(c, '!'))
       );
     /* Type application's `@<` and `>` act as brackets (`>` closes one),
        so a run around them never clumps: `f@<A>@<B>` keeps `>` `@<`. */
     let bracket_like =
-      Char.equal(t.[0], '>')
-      || Util.StringUtil.match(Util.StringUtil.regexp("@<"), t);
+      Char.equal(t.[0], '>') || String.is_substring(t, ~substring="@<");
     Token.length(t) == 1
     || !String.contains(t, ',')
     && !String.contains(t, ';')
-    && (is_operator_prefix(t) || !bracket_like && !prefix_op_after(1));
+    && (is_operator_prefix(t) || !bracket_like && !prefix_op_after_first);
   } else {
     Token.is_empty_tuple(t)
     || Token.is_empty_list(t)

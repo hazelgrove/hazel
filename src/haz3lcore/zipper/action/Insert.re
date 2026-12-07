@@ -324,8 +324,10 @@ let move_into_string_or_comment = (char: string, z: t): t =>
       }
     : z;
 
-/* Split creates three tokens; two from splitting the existing one,
- * and a new single-character token (or grout) in the middle. */
+/* Split the existing token at idx around the typed character. If the
+ * character joins the left or right part (for any token class, not only
+ * operators), that makes two tokens; otherwise three, with the character
+ * as a new single-character token (or grout) in the middle. */
 let split =
     (~auto_indent: bool, z: t, char: string, idx: int, t: Token.t, ~root)
     : option(t) => {
