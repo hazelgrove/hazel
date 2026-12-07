@@ -385,7 +385,6 @@ and uexp_to_info_map =
   };
   let go_pat =
     upat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, ~probe_ids);
-  let go_typ = utyp_to_info_map(~ctx, ~ancestors=ancestors_inclusive);
   /* `let p = def` before the scope it binds over is analyzed. The
      definition is analyzed against the pattern's own type, the parts the
      pattern leaves open taken from [ana_pat]: the signature's expectation
@@ -644,14 +643,16 @@ and uexp_to_info_map =
     let def_written = Typ.resolve_vars(ctx_self, utyp);
     let ty_def =
       Typ.alias_def(ctx, bound, def_written) |> Typ.unbound_to_unknown(ctx);
-    let (ctx_def, _, _) =
-      Typ.bind_tvar(ctx, ~name, bound, Singleton(ty_def));
+    let ctx_def = Typ.bind_named(ctx, ~name, bound, Singleton(ty_def));
     let ctx_scope =
       switch (Typ.get_sum_constructors(ctx, ty_def)) {
       | Some(sm) => Ctx.add_ctrs(ctx_def, name, sm)
       | None => ctx_def
       };
-    let (def_info, m) = utyp_to_info_map(~ctx=ctx_def, ~ancestors, utyp, m);
+    /* The definition as resolved above, where the alias binds itself, so
+       the info names each binder as ty_def does. */
+    let (def_info, m) =
+      resolved_utyp_to_info_map(~ctx=ctx_def, ~ancestors, def_written, m);
     let typ_refs =
       ModuleHelpers.collect_module_refs_in_typ(ctx, Typ.rep_id(utyp), utyp);
     (
@@ -800,8 +801,8 @@ and uexp_to_info_map =
         m,
       );
     | Asc(e, t2) =>
-      let (t, m) = go_typ(t2, ~expects=TypExpectation.TypeExpected, m);
-      let t_ty = Typ.unbound_to_unknown(ctx, t.ty);
+      let (t, t_ty, m) =
+        utyp_to_ty_and_info_map(~ctx, ~ancestors=ancestors_inclusive, t2, m);
       let (e, e_elab, m) = go(~ana=t_ty, ~coercible=true, ~ctx=t.ctx, e, m);
       let typ_refs =
         ModuleHelpers.collect_module_refs_in_typ(ctx, Typ.rep_id(t2), t2);
@@ -2206,8 +2207,13 @@ and uexp_to_info_map =
     | TypAp(fn, utyp) =>
       let typfn_ana = Poly(EmptyHole |> TPat.fresh, syn) |> Typ.temp;
       let (fn, fn_elab, m) = go(~ana=typfn_ana, fn, m);
-      let (utyp_info, m) =
-        utyp_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utyp, m);
+      let (utyp_info, arg_ty, m) =
+        utyp_to_ty_and_info_map(
+          ~ctx,
+          ~ancestors=ancestors_inclusive,
+          utyp,
+          m,
+        );
       let elab_term =
         TypAp(fn_elab, Typ.normalize(ctx, utyp_info.ty)) |> rewrap;
       let (option_name, ty_body) = MatchedTyp.poly_pair_tolerant(ctx, fn.ty);
@@ -2215,12 +2221,7 @@ and uexp_to_info_map =
       | Some(name) =>
         add(
           ~elab_term,
-          ~elab_syn_ty=
-            Typ.subst(
-              Typ.unbound_to_unknown(ctx, utyp_info.ty),
-              name,
-              ty_body,
-            ),
+          ~elab_syn_ty=Typ.subst(arg_ty, name, ty_body),
           ~marks=[],
           ~co_ctx=fn.co_ctx,
           ~probe_targets=fn.probe_targets,
@@ -4356,9 +4357,8 @@ and upat_to_info_map =
         m,
       );
     | Asc(p, ann) =>
-      let (ann, m) =
-        utyp_to_info_map(~ctx, ~ancestors=ancestors_inclusive, ann, m);
-      let ann_ty = Typ.unbound_to_unknown(ctx, ann.ty);
+      let (_, ann_ty, m) =
+        utyp_to_ty_and_info_map(~ctx, ~ancestors=ancestors_inclusive, ann, m);
       let (p, p_elab, m) =
         go(~ctx, ~under_ascription=true, ~ana=ann_ty, p, m);
       add(
@@ -4423,6 +4423,18 @@ and utyp_to_info_map =
     Typ.resolve_vars(ctx, utyp),
     m,
   )
+/* utyp_to_info_map, and the type the written type stands for, as a type
+   statics checks against: the type it denotes, its signatures closed
+   (Info.typ's [ty]), with each name ctx does not bind unknown, so a
+   binding in scope where the type is used cannot capture it. */
+and utyp_to_ty_and_info_map =
+    (~ctx, ~ancestors, utyp: Typ.t, m: Map.t): (Info.typ, Typ.t, Map.t) => {
+  let (info, m) = utyp_to_info_map(~ctx, ~ancestors, utyp, m);
+  (info, Typ.unbound_to_unknown(ctx, info.ty), m);
+}
+/* Info for a type resolve_vars has already resolved: ctx binds each name
+   it refers to as resolve_vars resolved it, and its binders, named apart
+   there, bind as they are named. */
 and resolved_utyp_to_info_map =
     (
       ~ctx,

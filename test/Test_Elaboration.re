@@ -1,6 +1,5 @@
 open Alcotest;
 open Language;
-open Poly;
 
 /*Create a testable type for dhexp which requires
   an equal function (dhexp_eq) and a print function (dhexp_print) */
@@ -934,21 +933,9 @@ in 1|},
         exp => {
         switch (dhexp_of_uexp(exp)) {
         | _ => true
-        | exception (Failure(msg) as e) =>
-          switch (msg) {
-          | _
-              when
-                List.exists(
-                  ~f=(==)(msg),
-                  [
-                    "normalize exceeded 1000 recursive calls", // https://github.com/hazelgrove/hazel/issues/1627
-                    "weak_head_normalize exceeded 1000 recursive calls",
-                  ],
-                ) =>
-            print_endline("Known failure: " ++ Exn.to_string(e));
-            true;
-          | _ => raise(e)
-          }
+        /* normalize no longer throws at its cap (#1627), so no failure is
+           known: let any through. */
+        | exception (Failure(_) as e) => raise(e)
         | exception e =>
           print_endline("Skipping statics: " ++ Exn.to_string(e));
           true;

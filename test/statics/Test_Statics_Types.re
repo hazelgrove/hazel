@@ -651,6 +651,50 @@ let x : A = 1 in
       "an alias under a poly binder shadowing its name in an annotation keeps its meaning",
       {|typfun T -> type X = T in fun (g : poly T -> T) -> (g : poly T -> X)|},
     ),
+    /* Dev reports nothing and runs to the stuck `true + 1`. */
+    reports_errors(
+      1,
+      "an alias under a poly binder shadowing a plain alias's name in an annotation keeps its meaning",
+      {|type T = Int in type X = T in
+let id : poly T -> T -> T = typfun T -> fun x -> x in
+let g : poly T -> T -> X = id in
+g@<Bool>(true) + 1|},
+    ),
+    /* A binder inside a type is named apart from the context it is written
+       in, so an alias bound later can share its name; the types below are
+       compared where that alias is in scope. Dev reports nothing for the
+       first two and runs the first to the stuck `true + 1`. */
+    reports_errors(
+      1,
+      "an alias bound after a poly binder of its name keeps its meaning under that binder",
+      {|let id : poly T -> T -> T = typfun T -> fun x -> x in
+type T = Int in type X = T in
+(id : poly T -> T -> X)@<Bool>(true) + 1|},
+    ),
+    reports_errors(
+      1,
+      "a type function variable bound after a poly binder of its name keeps its meaning under that binder",
+      {|type T = Int in
+let id : poly T -> T -> T = typfun T -> fun x -> x in
+typfun T -> type X = T in (id : poly T -> T -> X)|},
+    ),
+    reports_errors(
+      1,
+      "an alias bound after a rec binder of its name keeps its meaning under that binder",
+      {|fun (f : (rec T -> (T, T)) -> Int) ->
+type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
+    ),
+    reports_errors(
+      0,
+      "an alias bound after a rec binder of its name is still its definition under that binder",
+      {|fun (f : (rec T -> (Int, T)) -> Int) ->
+type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
+    ),
+    reports_errors(
+      1,
+      "an alias bound after a poly binder of its name keeps its meaning under that binder in a list",
+      {|fun (f : [poly T -> T]) -> typfun T -> type X = T in (f : [poly T -> X])|},
+    ),
     reports_errors(
       1,
       "a type function returning the shadowed variable returns it whatever it is applied to",

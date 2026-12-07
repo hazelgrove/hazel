@@ -135,56 +135,50 @@ let view_any = (~globals, any: Any.t) =>
   |> code_box_container;
 
 /* A type as it reads at the cursor among the types shown with it,
-   [together] (by default just itself; see Typ.surface_names_in). Each type
+   [together] (by default just itself; see Typ.show_vars_in). Each type
    variable the program binds is a link to where it is bound. */
 let view_type =
     (~globals: Globals.t, ~ctx: Ctx.t, ~together=?, typ: Typ.t): Node.t => {
   let tys = Option.value(together, ~default=[typ]);
-  let binders = Typ.binding_sites_in(~ctx, tys, typ);
-  let index = name =>
-    List.findi(binders, ~f=(_, (shown, _)) => String.equal(shown, name))
-    |> Option.map(~f=fst);
-  let (segment, vars, binder_tiles) =
-    Haz3lcore.TypToSegment.typ_to_segment_with_var_ids(
+  let (segment, vars) =
+    Haz3lcore.TypToSegment.typ_to_segment_shown(
       ~settings=code_view_settings,
-      Typ.surface_names_in(~ctx, tys, typ),
+      ~show=Typ.show_vars_in(~ctx, tys),
+      typ,
     );
-  let links =
-    List.filter_map(vars @ binder_tiles, ~f=((name, tile)) =>
-      index(name) |> Option.map(~f=i => (tile, i))
-    );
-  let classes = tile =>
-    switch (List.Assoc.find(links, tile, ~equal=Id.equal)) {
-    | Some(i) => ["binding-link", "binding-link-" ++ Int.to_string(i)]
-    | None => []
+  /* The click is the link's alone: a type is also shown inside things that
+     are themselves clicked, such as a row of the problems sidebar. */
+  let link = site => [
+    Attr.class_("binding-link"),
+    Attr.on_click(_ =>
+      Effect.Many([
+        Effect.Stop_propagation,
+        globals.inject_global(JumpToTileInActiveEditor(site)),
+      ])
+    ),
+  ];
+  let after_tag = tag => [span_c("binder-tag", [text(tag)])];
+  let extras = (tile: Id.t): option(Code.extras) =>
+    switch (Id.Map.find_opt(tile, vars)) {
+    | Some({site: None, tag: None, _})
+    | None => None
+    | Some({site, tag, _}) =>
+      Some({
+        attrs: Option.value_map(site, ~default=[], ~f=link),
+        after: Option.value_map(tag, ~default=[], ~f=after_tag),
+      })
     };
-  let jump = evt =>
-    switch (
-      Util.JsUtil.class_at_target(~prefix="binding-link-", evt)
-      |> Option.bind(~f=Int.of_string_opt)
-      |> Option.bind(~f=List.nth(binders))
-    ) {
-    | Some((_, id)) => globals.inject_global(JumpToTileInActiveEditor(id))
-    | None => Effect.Ignore
-    };
-  /* A name with a tag (see Typ.split_tag) does not parse as a type, so the
-     sort its token shows as is said here. */
-  let is_tile = (tiles, id) =>
-    List.exists(tiles, ~f=((_, t)) => Id.equal(t, id));
-  let refine_sort = (id, sort: Haz3lcore.Sort.t): Haz3lcore.Sort.t =>
-    if (is_tile(vars, id)) {
-      Typ;
-    } else if (is_tile(binder_tiles, id)) {
-      TPat;
-    } else {
-      sort;
-    };
-  div(
-    ~attrs=[Attr.on_click(jump)],
-    [CodeViewable.view_segment(~classes, ~refine_sort, ~globals, segment)],
-  )
-  |> code_box_container;
+  CodeViewable.view_segment(~extras, ~globals, segment) |> code_box_container;
 };
+
+/* A name shown as type syntax that refers to no type variable in scope: a
+   sum's constructor, or the binder at the cursor. Unlike view_type, it
+   neither links to a binding nor carries a tag. */
+let view_typ_name = (~globals, name: string): Node.t =>
+  Var(TyVar.of_written(name))
+  |> Typ.fresh
+  |> CodeViewable.view_typ(~globals, ~settings=code_view_settings)
+  |> code_box_container;
 
 let core_mark_err_view =
     (
@@ -384,8 +378,7 @@ let label_not_found_view = (~view_type, name, labels): list(Node.t) =>
     Haz3lcore.ErrorPrint.label_not_found_parts(name, labels),
   );
 
-let common_warn_view =
-    (~globals, ~ctx: Ctx.t, warning: Warning.list_item): list(Node.t) =>
+let common_warn_view = (~globals, warning: Warning.list_item): list(Node.t) =>
   switch (warning) {
   | Pat(UnusedVar(name)) => [
       text("Warning: Variable"),
@@ -394,7 +387,7 @@ let common_warn_view =
     ]
   | TPat(NonContractive(name)) => [
       text("Warning: Type"),
-      view_type(~globals, ~ctx, Var(TyVar.of_written(name)) |> Typ.fresh),
+      view_typ_name(~globals, name),
       text("is defined as itself."),
     ]
   | Typ(NonContractive(name)) => [
@@ -408,14 +401,13 @@ let common_warn_view =
 let warn_or_ok_view =
     (
       ~globals: Globals.t,
-      ~ctx: Ctx.t,
       warnings: list(Warning.list_item),
       ok: list(Node.t),
     )
     : Node.t =>
   switch (warnings) {
   | [_, ..._] when globals.settings.core.display_warnings =>
-    div_warn(List.concat_map(warnings, ~f=common_warn_view(~globals, ~ctx)))
+    div_warn(List.concat_map(warnings, ~f=common_warn_view(~globals)))
   | _ => div_ok(ok)
   };
 let common_ok_view =
@@ -632,7 +624,7 @@ let typ_ok_view = (~globals, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
       text("is an abstract type: its definition is hidden by the signature"),
     ]
   | Variant(name, sum_ty) => [
-      view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
+      view_typ_name(~globals, name),
       text("is a sum type constuctor of type"),
       view_type(sum_ty),
     ]
@@ -673,7 +665,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
       label_view(name),
     ]
   | TypDuplicateConstructor(name) => [
-      view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
+      view_typ_name(~globals, name),
       text("already used in this sum"),
     ]
   | TypParseFailure => [text("Parse failure")]
@@ -1209,7 +1201,7 @@ let pat_view =
           cls,
           ok,
         );
-      warn_or_ok_view(~globals, ~ctx=info.ctx, info.warnings, ok_view);
+      warn_or_ok_view(~globals, info.warnings, ok_view);
     };
 };
 
@@ -1229,7 +1221,6 @@ let typ_view =
     | Some(TypOk(o)) =>
       warn_or_ok_view(
         ~globals,
-        ~ctx,
         warnings,
         typ_ok_view(~globals, ~ctx, cls, o),
       )
@@ -1299,7 +1290,6 @@ let tpat_view =
     | Some(TPatOk(Var(name))) =>
       warn_or_ok_view(
         ~globals,
-        ~ctx,
         warnings,
         [ContextInspector.alias_view(name)],
       )
