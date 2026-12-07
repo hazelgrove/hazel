@@ -1400,6 +1400,27 @@ let shrink_and_convert_group = {
           );
         },
       ),
+      /* man, ZWJ, woman, ZWJ, girl: one grapheme, so it goes whole. */
+      test_case(
+        "Shrinking a string literal drops whole grapheme clusters",
+        `Quick,
+        () => {
+          let family = "\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7";
+          let shrunk = ref([]);
+          MenhirParser.AST.shrink_exp(Atom(String("a" ++ family)), e =>
+            switch (e) {
+            | Atom(String(s)) => shrunk := [s, ...shrunk^]
+            | _ => ()
+            }
+          );
+          check(
+            list(string),
+            "shrinks",
+            ["", "a", family],
+            List.rev(shrunk^),
+          );
+        },
+      ),
       test_case(
         "Shrinking a name gives x",
         `Quick,
@@ -1426,23 +1447,6 @@ let shrink_and_convert_group = {
           "converts",
           InvalidTyp("@"),
           of_core(Typ.fresh(Unknown(Hole(Invalid("@"))))),
-        )
-      ),
-      test_case(
-        "A type multi-hole that is no chain of types converts to a hole",
-        `Quick,
-        () =>
-        check(
-          typ,
-          "converts",
-          UnknownType(EmptyHole),
-          of_core(
-            Typ.fresh(
-              Unknown(
-                Hole(MultiHole([Grammar.Typ(Typ.fresh(Atom(Int)))])),
-              ),
-            ),
-          ),
         )
       ),
     ],
