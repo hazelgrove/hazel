@@ -860,6 +860,22 @@ module Selection = {
         }
       );
     let shown: Stdlib.Hashtbl.t(Id.t, unit) = Stdlib.Hashtbl.create(64);
+    /* The functions shown: those on the path, then each shown call's. A
+       later call of one shows nothing, even when its lines are disjoint
+       from the shown call's (the two arms of an if, probed alone). */
+    let shown_fns: Stdlib.Hashtbl.t(Id.t, unit) = Stdlib.Hashtbl.create(16);
+    List.iter(path, ~f=(f: CallStack.frame) =>
+      Option.iter(f.fn_def_id, ~f=fn =>
+        Stdlib.Hashtbl.replace(shown_fns, fn, ())
+      )
+    );
+    /* a call's function: its innermost frame's, shared by its samples */
+    let fn_of = (c: call): option(Id.t) =>
+      switch (c.samples) {
+      | [{call_stack: [f, ..._], _}, ..._] => f.fn_def_id
+      | [{call_stack: [], _}, ..._]
+      | [] => None
+      };
     let instances = ref([]);
     Id.Map.iter(
       (probe_id, samples) =>
@@ -933,12 +949,15 @@ module Selection = {
         chosen;
       } else {
         let samples = List.rev(c.samples);
+        let fn = fn_of(c);
         if (inside_shown(c)
+            && !Option.exists(fn, ~f=fn => Stdlib.Hashtbl.mem(shown_fns, fn))
             && !
                  List.exists(samples, ~f=(s: t) =>
                    Stdlib.Hashtbl.mem(shown, s.syntax_id)
                  )) {
           c.status = Some(true);
+          Option.iter(fn, ~f=fn => Stdlib.Hashtbl.replace(shown_fns, fn, ()));
           let chosen =
             List.fold(samples, ~init=chosen, ~f=(chosen, s: t) =>
               Id.Map.mem(s.syntax_id, chosen)

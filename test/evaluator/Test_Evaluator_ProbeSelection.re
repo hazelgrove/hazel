@@ -1678,6 +1678,67 @@ f(10)|},
     },
   ),
   test_case(
+    "Below the focus, one call per function even when its lines are disjoint",
+    `Quick,
+    () => {
+      /* only the two arms are probed: classify(-1) runs one, classify(5)
+         the other, so no line is shared between the calls */
+      let all =
+        get_probes_map(
+          {|let classify = fun x ->
+  if x < 0 then ^^probe("neg") else ^^probe("pos")
+in
+let run = fun xs -> map(xs, classify) in
+run([-1, 5])|},
+        );
+      let (neg, pos) =
+        switch (
+          Id.Map.bindings(all)
+          |> List.sort(~compare=((_, a), (_, b)) =>
+               compare(
+                 List.hd_exn(a).Sample.step_start,
+                 List.hd_exn(b).Sample.step_start,
+               )
+             )
+        ) {
+        | [neg, pos] => (neg, pos)
+        | _ => failwith("expected two probes")
+        };
+      let cursor = mk_cursor([]);
+      check(
+        bool,
+        "neg shows classify(-1), the first call",
+        true,
+        coordinated_pick(~cursor, all, neg) != None,
+      );
+      check(
+        bool,
+        "pos ran only in classify(5): no sample",
+        true,
+        coordinated_pick(~cursor, all, pos) == None,
+      );
+      /* moved up from classify(5) to the top: the path remembers it, so
+         classify's lines show that call, and neg (not reached) shows none */
+      let pos_stack = List.hd_exn(snd(pos)).call_stack;
+      let cursor = {
+        ...mk_cursor(pos_stack),
+        index: 0,
+      };
+      check(
+        bool,
+        "remembered classify(5): pos shows its sample",
+        true,
+        coordinated_pick(~cursor, all, pos) != None,
+      );
+      check(
+        bool,
+        "remembered classify(5): neg shows none",
+        true,
+        coordinated_pick(~cursor, all, neg) == None,
+      );
+    },
+  ),
+  test_case(
     "A recursive helper's lines show its outermost call (running sum)",
     `Quick,
     () => {
