@@ -50,8 +50,17 @@ let work = (~prev=?, exp: Exp.t): (Exp.t, EvaluatorState.incr_eval, int) => {
   (result, cache, steps);
 };
 
+type work_kind =
+  | Steps
+  | Nodes;
+
 let within_budget =
-    (name: string, ~what="steps", ~budget: int, count: int): unit => {
+    (name: string, ~what=Steps, ~budget: int, count: int): unit => {
+  let what =
+    switch (what) {
+    | Steps => "steps"
+    | Nodes => "nodes"
+    };
   /* in the test's log, so a run shows where each count stands */
   Printf.printf("PERF %s: %d %s (budget %d)\n", name, count, what, budget);
   if (count > budget) {
@@ -153,20 +162,25 @@ let nodes_test = () => {
   let exp = parse_exp(program(~rounds=3, ~fib=10));
   let (_, prev, _, cold) = work_and_nodes(exp);
   /* 17,464 nodes on 2026-10-16 */
-  within_budget("cold run", ~what="nodes", ~budget=19_200, cold);
+  within_budget("nodes: cold run", ~what=Nodes, ~budget=19_200, cold);
   let edited = replace_int_lit(~from=1000, ~to_=2000, exp);
   let (_, _, _, rerun) = work_and_nodes(~prev, edited);
   /* 90 nodes on 2026-10-16 */
-  within_budget("re-run after an edit", ~what="nodes", ~budget=100, rerun);
+  within_budget(
+    "nodes: re-run after an edit",
+    ~what=Nodes,
+    ~budget=100,
+    rerun,
+  );
 };
 
 /* A list of labeled tuples passed again and again through a typed
    parameter, the tail at each call too: data that already has the type
    should cross as itself (#2679). Before #2679 each crossing copied the
    list, cell by cell and field by field: one step, so the step budgets
-   cannot see it. With dev's Ascriptions (2026-10-16) this program takes
-   the same 195,319 steps but builds 27,777 nodes, not 21,155, and fails
-   its budget. */
+   cannot see it. Measured 2026-10-16, before #2679 this program took
+   the same 195,319 steps but built 27,777 nodes, not 21,155, and would
+   fail its budget. */
 let typed_rows = (~n: int, ~passes: int) =>
   Printf.sprintf(
     {|let rows : [(a=Int, b=Int)] = [%s] in
@@ -192,9 +206,12 @@ let typed_test = () => {
   let (result, _, steps, nodes) =
     work_and_nodes(parse_exp(typed_rows(~n=100, ~passes=10)));
   check(dhexp_typ, "the program's value", parse_exp("1000"), result);
-  Printf.printf("PERF typed rows: %d steps\n", steps);
+  /* 195,319 steps on 2026-10-16: the same with or without #2679, which is
+     the point of the nodes budget above, but a step regression here
+     should still fail */
+  within_budget("typed rows", ~budget=215_000, steps);
   /* 21,155 nodes on 2026-10-16, with #2679 */
-  within_budget("typed rows", ~what="nodes", ~budget=23_300, nodes);
+  within_budget("nodes: typed rows", ~what=Nodes, ~budget=23_300, nodes);
 };
 
 let tests = (
