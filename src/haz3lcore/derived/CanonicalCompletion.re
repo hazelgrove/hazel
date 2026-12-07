@@ -2007,6 +2007,8 @@ let rec complete_segment =
              t,
            )
          )
+      /* Core's min_elt keeps the first element on a tie, matching the
+         earlier fold; don't swap in something that doesn't. */
       |> List.min_elt(~compare=((r1, p1, _), (r2, p2, _)) =>
            switch (Int.compare(r1, r2)) {
            | 0 => Int.compare(p2, p1)

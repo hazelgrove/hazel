@@ -1,4 +1,5 @@
 open Zipper;
+open Util;
 open Poly;
 
 /* Classification of a line's content with respect to comments */
@@ -50,7 +51,7 @@ let insert_text = (z: t, text: string, ~root): t =>
   if (String.length(text) == 0) {
     z;
   } else {
-    Util.OptUtil.fold_left_opt(
+    OptUtil.fold_left_opt(
       (z, c) => Insert.go(c, z, ~root),
       Token.to_list(text),
       z,
@@ -66,8 +67,8 @@ let insert_text = (z: t, text: string, ~root): t =>
 let select_line = (z: t): t => {
   let z = Zipper.unselect(z);
   z
-  |> Util.OptUtil.replace(Move.to_linebreak_raw(Left))
-  |> Util.OptUtil.replace(Select.to_linebreak(Right));
+  |> OptUtil.replace(Move.to_linebreak_raw(Left))
+  |> OptUtil.replace(Select.to_linebreak(Right));
 };
 
 /* Uncomment: extract content from comment pieces, destroy
@@ -128,7 +129,7 @@ let classify_lines = (seg: Segment.t): line_class => {
  * Move back to start of first line, then select forward to end of
  * last line, so the toggled region remains selected. */
 let reselect_lines = (z: t, num_newlines: int): t => {
-  let or_stay = Util.OptUtil.replace;
+  let or_stay = OptUtil.replace;
   /* Move to start of current (last) line. Use raw variant so we land
    * at the literal line edge (not past leading indent), keeping the
    * subsequent Select.to_linebreak symmetric. */
@@ -167,9 +168,9 @@ let toggle_multi = (z: t, ~root): option(t) => {
    * Must set focus to match the extension direction,
    * since to_linebreak moves the focus end. */
   let z = Zipper.set_focus(z, Left);
-  let z = Util.OptUtil.replace(Select.to_linebreak(Left), z);
+  let z = OptUtil.replace(Select.to_linebreak(Left), z);
   let z = Zipper.set_focus(z, Right);
-  let z = Util.OptUtil.replace(Select.to_linebreak(Right), z);
+  let z = OptUtil.replace(Select.to_linebreak(Right), z);
   let content = z.selection.content;
   switch (classify_lines(content)) {
   | Empty

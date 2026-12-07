@@ -568,10 +568,7 @@ module Selection = {
        *    question — this rule is the one to delete if the latter. */
       let (ps, pe) = Option.value_exn(pinned_interval);
       let is_pinned_probe =
-        switch (
-          Option.bind(pinned, ~f=pinned_stack => List.hd(pinned_stack)),
-          ap_id,
-        ) {
+        switch (Option.bind(pinned, ~f=List.hd), ap_id) {
         | (Some(head), Some(ap)) => Id.equal(head.id, ap)
         | _ => false
         };
@@ -734,6 +731,7 @@ module Selection = {
       | (None, None) => None
       | _ =>
         List.mapi(~f=(i, s: t) => (i, List.length(s.call_stack)), samples)
+        /* Core's min_elt keeps the first (lowest-index) sample on a tie */
         |> List.min_elt(~compare=((_, d1), (_, d2)) =>
              Int.compare(d1, d2)
            )

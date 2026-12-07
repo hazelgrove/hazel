@@ -364,7 +364,7 @@ let refractor_seg_to_seg_with =
 
     /* Check if this term needs to be wrapped with a refractor invocation */
     let root_id = Segment.root_id(skel, seg);
-    switch (List.Assoc.find(map, root_id, ~equal=Poly.equal)) {
+    switch (List.Assoc.find(map, root_id, ~equal=Id.equal)) {
     | Some(entry) => (
         List.Assoc.remove(map, root_id, ~equal=Id.equal),
         wrapper(entry, result),

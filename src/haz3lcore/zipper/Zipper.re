@@ -902,7 +902,7 @@ let insert_segment = (z: t, seg: Segment.t, ~root): t =>
 let adj_pos = (d: Direction.t, z: t): t =>
   switch (d) {
   | Left => z
-  | Right => OptUtil.replace(move(Left), z)
+  | Right => Option.value(move(Left, z), ~default=z)
   };
 
 /* Unselect with the caret Outer: directional_unselect would step an Inner

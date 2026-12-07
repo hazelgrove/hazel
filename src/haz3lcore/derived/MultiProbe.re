@@ -1,4 +1,5 @@
-open Util.OptUtil.Syntax;
+open Util;
+open OptUtil.Syntax;
 open Poly;
 /* MULTI PROBE PLACEMENT
  * This module determines which term on each line should receive a multi probe.
@@ -464,7 +465,7 @@ let extract_candidate_with_end =
       (target_row, target_col): (int, int),
     )
     : option((Id.t, list(Id.t))) =>
-  Util.ListUtil.find_with_rest(
+  ListUtil.find_with_rest(
     id =>
       switch (term_end_position(id, env)) {
       | Some((row_value, col_value))

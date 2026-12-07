@@ -223,5 +223,36 @@ let tests = (
         check(option(int), "let+ with None", None, result);
       },
     ),
+    test_case(
+      "syntax and+ with Some",
+      `Quick,
+      () => {
+        let result = {
+          open OptUtil.Syntax;
+          let+ x = Some(2)
+          and+ y = Some("a");
+          (x, y);
+        };
+        check(
+          option(pair(int, string)),
+          "and+ pairs both",
+          Some((2, "a")),
+          result,
+        );
+      },
+    ),
+    test_case(
+      "syntax and+ with None",
+      `Quick,
+      () => {
+        let result = {
+          open OptUtil.Syntax;
+          let+ x = Some(2)
+          and+ y: option(string) = None;
+          (x, y);
+        };
+        check(option(pair(int, string)), "and+ with None", None, result);
+      },
+    ),
   ],
 );

@@ -785,7 +785,7 @@ let incr_eval =
     pending_eval_ids |> ranged_ids_of |> List.sort(~compare=range_compare);
   let active_ids =
     if (show_active_eval) {
-      List.take(pending_eval_ranges, 1);
+      List.hd(pending_eval_ranges) |> Option.to_list;
     } else {
       [];
     };

@@ -4,6 +4,10 @@ open Poly;
 
 /* Test helpers */
 
+/* Fmt.string, not Alcotest.string: failures print multi-line printer
+   output as-is instead of as one escaped line. */
+let string_testable = testable(Fmt.string, String.equal);
+
 let segment_testable =
   testable(Fmt.using(Segment.show, Fmt.string), Segment.equal);
 
@@ -59,7 +63,7 @@ let reassemble_tests = [
       let seg = must_parse("let x = 1 in x");
       let result = Segment.reassemble(seg);
       let output = print_seg(result);
-      check(string, "unchanged", "let x = 1 in x", output);
+      check(string_testable, "unchanged", "let x = 1 in x", output);
     },
   ),
   test_case(
@@ -763,7 +767,7 @@ let run_baseline_tests =
          () => {
            let seg = must_parse(input);
            let output = print_seg(seg);
-           check(string, name, expected, output);
+           check(string_testable, name, expected, output);
          },
        )
      );
@@ -781,7 +785,7 @@ let run_completion_tests = (tests: list(completion_test)) =>
            let result =
              CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
            let output = print_seg(result.completed_seg);
-           check(string, name, expected_output, output);
+           check(string_testable, name, expected_output, output);
 
            /* Verify no incomplete tiles remain */
            check(
@@ -897,7 +901,7 @@ let run_wrap_seg_tests =
            let result =
              CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
            let output = print_seg(result.completed_seg);
-           check(string, name, expected, output);
+           check(string_testable, name, expected, output);
            check(
              Alcotest.int,
              "no incomplete",
@@ -1043,7 +1047,7 @@ let edit_complete = (acts: list(Action.t)): string => {
 };
 let edit_case = (~name, ~acts, ~expected) =>
   test_case(name, `Quick, () =>
-    check(string, name, expected, edit_complete(acts))
+    check(string_testable, name, expected, edit_complete(acts))
   );
 
 let case_repair_tests = [
@@ -1269,9 +1273,9 @@ let leading_witness_roundtrip_tests = [
       let masks = CanonicalCompletion.masks_of_records(result.shard_records);
       let term = MakeTerm.go_impl(~masks, result.completed_seg).term;
       let seg2 = Test_ExpToSegment.exp_to_segment_roundtrip(term);
-      check(string, "buffer", "typ~ T = Int in 2", print_seg(seg));
+      check(string_testable, "buffer", "typ~ T = Int in 2", print_seg(seg));
       check(
-        string,
+        string_testable,
         "reprint (one extra space: OPEN)",
         "typ ~ T = Int in 2",
         print_seg(seg2),
@@ -1353,7 +1357,7 @@ let probe_raw = (acts: list(Action.t)): string => {
 };
 let probe_case = (~name, ~acts, ~expected) =>
   test_case(name, `Quick, () =>
-    check(string, name, expected, probe_raw(acts))
+    check(string_testable, name, expected, probe_raw(acts))
   );
 /* Reassociation guards: delete + retype the l of a NON-FIRST let
    must re-pair with its orphaned =/in (rescan matches singletons
@@ -1405,7 +1409,7 @@ let probe_ins = (acts: list(Action.t)): string => {
 };
 let ins_case = (~name, ~acts, ~expected) =>
   test_case(name, `Quick, () =>
-    check(string, name, expected, probe_ins(acts))
+    check(string_testable, name, expected, probe_ins(acts))
   );
 let ordering_tests = [
   ins_case(
@@ -1457,7 +1461,7 @@ let probe_tydi = (acts: list(Action.t)): string => {
 };
 let tydi_case = (~name, ~acts, ~expected) =>
   test_case(name, `Quick, () =>
-    check(string, name, expected, probe_tydi(acts))
+    check(string_testable, name, expected, probe_tydi(acts))
   );
 let tydi_probe_tests = [
   tydi_case(
@@ -1514,7 +1518,7 @@ let sel_case = (~name, ~acts, ~expected) =>
     `Quick,
     () => {
       let z = Test_Editing.perform(Zipper.init(), acts);
-      check(string, name, expected, print_seg(z.selection.content));
+      check(string_testable, name, expected, print_seg(z.selection.content));
     },
   );
 let rule_selection_tests = [
@@ -1556,7 +1560,7 @@ let tab_dispatch = (~tabs=1, acts: list(Action.t)): string => {
 
 let tab_case = (~name, ~acts, ~tabs=1, ~expected, ()) =>
   test_case(name, `Quick, () =>
-    check(string, name, expected, tab_dispatch(~tabs, acts))
+    check(string_testable, name, expected, tab_dispatch(~tabs, acts))
   );
 
 let tab_dispatch_tests = [
@@ -1647,7 +1651,7 @@ let tabs_vs_materialize = (~name, ~acts, ()) =>
         tab_out(z0, 8)
         |> Zipper.unselect_and_zip(~erase_buffer=true)
         |> print_seg;
-      check(string, name, strip_ws(via_mat), strip_ws(via_tabs));
+      check(string_testable, name, strip_ws(via_mat), strip_ws(via_tabs));
     },
   );
 
@@ -1690,7 +1694,7 @@ let materialize_tests = [
         Test_Editing.perform(Zipper.init(), Test_Editing.mk("let x = 1¦"));
       let z = Test_Editing.perform(z, [ApplyCompletion(All)]);
       check(
-        string,
+        string_testable,
         "all",
         "let x = 1 in?",
         print_seg(Zipper.unselect_and_zip(~erase_buffer=true, z)),
@@ -1715,7 +1719,7 @@ let materialize_tests = [
         |> ((t: Tile.t) => t.id);
       let z = Test_Editing.perform(z, [ApplyCompletion(One(case_id))]);
       check(
-        string,
+        string_testable,
         "one",
         "(case x | 1 => 2 end",
         print_seg(Zipper.unselect_and_zip(~erase_buffer=true, z)),
