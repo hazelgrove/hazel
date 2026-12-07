@@ -120,6 +120,7 @@ type sig_ = {
   ctx: Ctx.t,
   ancestors,
   marks: list(Mark.t),
+  member: option(Sig.member) /* the member the item declares, closed */
 };
 
 [@deriving (show({with_path: false}), sexp, yojson)]
@@ -375,6 +376,21 @@ let get_binding_site = (info: t): option(Id.t) => {
       let* entry = Ctx.lookup_var(ctx, name);
       Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
     }
+  /* A path's root (`N` in `N.T`) names the newest type or value of its
+     name, as statics reads it: a module is a value. */
+  | InfoTyp({
+      user_term: {term: Var(name), _},
+      expects: ProductExpected,
+      ctx,
+      _,
+    }) =>
+    let* id =
+      switch (Ctx.newest_tvar_or_var(ctx, name)) {
+      | Some(`TVar({id, _}))
+      | Some(`Var({id, _})) => Some(id)
+      | None => None
+      };
+    Id.equal(id, Id.invalid) ? None : Some(id);
   | InfoTyp({user_term: {term: Var(name), _}, ctx, _}) =>
     let* id = Ctx.lookup_tvar_id(ctx, name);
     Id.equal(id, Id.invalid) ? None : Some(id);

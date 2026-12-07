@@ -121,7 +121,7 @@ let test_member_not_found_on_label =
 
 let test_member_label_is_the_member =
   Alcotest.test_case(
-    "The label of `m.x` is a label at the member's type, under a module projection",
+    "The label of `m.x` is a module member at the member's type, under a module projection",
     `Quick,
     () => {
       let src = {|let m = { let x = 1 } in m.x|};
@@ -129,7 +129,7 @@ let test_member_label_is_the_member =
         exp_infos_at(src, is_label("x"))
         |> List.for_all(~f=(info: Language.Info.exp) =>
              switch (info.cls, Language.Typ.term_of(info.ty)) {
-             | (Exp(Label), Atom(Int)) => true
+             | (Exp(ModuleMember), Atom(Int)) => true
              | _ => false
              }
            );
@@ -366,6 +366,56 @@ let test_value_shadowing_tuple_alias_hides_its_labels =
     fun
     | Language.Mark.TypWantModule({name: "pt", _}) => true
     | _ => false,
+  );
+
+/* Go to definition on a path's root (`N` in `N.T`) finds the module it
+   names, a value, as statics reads the root. */
+let path_root_binding_site = (program: string, root: string): option(string) => {
+  let map = statics(parse_exp(program));
+  let root_infos =
+    Language.Id.Map.fold(
+      (_, info: Language.Info.t, acc) =>
+        switch (info) {
+        | InfoTyp({
+            user_term: {term: Var(x), _},
+            expects: ProductExpected,
+            _,
+          })
+            when String.equal(Language.TyVar.written(x), root) => [
+            info,
+            ...acc,
+          ]
+        | _ => acc
+        },
+      map,
+      [],
+    );
+  switch (root_infos) {
+  | [info] =>
+    Language.Info.get_binding_site(info)
+    |> Option.bind(~f=id => Language.Statics.Map.lookup_pat(id, map))
+    |> Option.bind(~f=(p: Language.Info.pat) =>
+         switch (p.user_term.term) {
+         | Var(x)
+         | Constructor(x, _) => Some(x)
+         | _ => None
+         }
+       )
+  | _ => Alcotest.fail("expected one root " ++ root)
+  };
+};
+
+let test_path_root_goes_to_its_module =
+  Alcotest.test_case(
+    "Go to definition on a path's root finds its module", `Quick, () =>
+    Alcotest.(check(option(string)))(
+      "the binding site is the pattern binding `N`",
+      path_root_binding_site(
+        {|module M = {type T = Bool} in module N = M in (true : N.T)|},
+        "N",
+      ),
+      Some("N"),
+    )
   );
 
 let test_unknown_typed_root_is_not_an_error =
@@ -1074,6 +1124,17 @@ let test_sig_type_member_matches =
     "Signature manifest type member matches the module's",
     {|let m : { type T = Int; let x : T } = { type T = Int; let x = 1 } in m|},
     Some(sig_([type_("T", int()), val_("x", int())])),
+  );
+
+/* Sec 13c: A signature as a type argument stands for what it does as an
+   annotation, so a module ascribed it is an argument of that type */
+let test_sig_type_argument =
+  fully_consistent_typecheck(
+    "Signature as a type argument matches it as an annotation",
+    {|let f = typfun A -> fun x : A -> x in
+let m : { let y : Int } = { let y = 1 } in
+f@<{ let y : Int }>(m)|},
+    Some(sig_([val_("y", int())])),
   );
 
 /* Where the module's own definition of a type member is not yet in scope,
@@ -1925,6 +1986,78 @@ let test_typfun_binder_info_consistent =
     },
   );
 
+/* As above, with the expected value member naming the parameter: the
+   module's own `type X` is renamed apart from a typfun binder `X`, so the
+   expectation `v : X -> Int`, read inside the module, still means the
+   parameter, and `v` mismatches it as it does with the binder named `Y`. */
+let typfun_parameter_source = binder =>
+  Printf.sprintf(
+    {|let h : poly a -> {type X = Int; let v : a -> Int} =
+  typfun %s -> {type X = Int; let v = fun (x : Int) -> 1} in
+h|},
+    binder,
+  );
+
+let test_typfun_binder_not_captured_inside_module =
+  Alcotest.test_case(
+    "A module's type member named like a typfun binder does not capture it",
+    `Quick,
+    () => {
+      let kinds = binder =>
+        marks_of(typfun_parameter_source(binder))
+        |> List.map(~f=Language.Mark.Variants.to_name)
+        |> List.sort(~compare=String.compare);
+      Alcotest.(check(bool))(
+        "the binder named Y has mismatches",
+        true,
+        !List.is_empty(kinds("Y")),
+      );
+      Alcotest.(check(list(string)))(
+        "the same marks as with the binder named Y",
+        kinds("Y"),
+        kinds("X"),
+      );
+    },
+  );
+
+/* A module applied where a sum is expected. Its name is read as the
+   module (the newest binding of the name), so the application localizes
+   errors as any function's does, even when the expected sum has a
+   constructor of that name: the argument "s" is not analyzed against the
+   constructor's Int. */
+let applied_module_source = (name, args) =>
+  Printf.sprintf(
+    {|module %s = {let p : Int = 1} in
+(%s(%s) : (+ T(Int)))|},
+    name,
+    name,
+    args,
+  );
+
+let test_applied_module_named_like_constructor = args =>
+  Alcotest.test_case(
+    "A module applied as "
+    ++ args
+    ++ " has the same marks named as a constructor",
+    `Quick,
+    () => {
+      let kinds = name =>
+        marks_of(applied_module_source(name, args))
+        |> List.map(~f=Language.Mark.Variants.to_name)
+        |> List.sort(~compare=String.compare);
+      Alcotest.(check(bool))(
+        "the module named M has errors",
+        true,
+        !List.is_empty(kinds("M")),
+      );
+      Alcotest.(check(list(string)))(
+        "the same marks as the module named M",
+        kinds("M"),
+        kinds("T"),
+      );
+    },
+  );
+
 let test_typfun_binder_without_collision_is_clean =
   no_marks_test(
     "A typfun binder with no same-named type member is clean",
@@ -1956,7 +2089,7 @@ let test_alias_cycle_through_path =
     "An alias cycle through a type path is an error, not a hang",
     {|type A = B.x in type B = A in let y : A = 1 in y|},
     fun
-    | Language.Mark.TypWantProduct(_) => true
+    | Language.Mark.TypFreePathRoot("B") => true
     | _ => false,
   );
 
@@ -2067,12 +2200,12 @@ let f = fun (x : M.P.U) -> x in f|};
         Language.Id.Map.bindings(statics(parse_exp(src)))
         |> List.find_map(~f=((_, info)) => message_of_path_to("P", info))
       ) {
-      | Some(Some(Language.Message.TypOk(Type(ty)))) =>
+      | Some(Some(Language.Message.TypOk(ModulePath({signature, _})))) =>
         Alcotest.check(
           testable_typ,
           "M.P is P's signature",
           closed_sig_([type_("U", int())]),
-          ty,
+          signature,
         )
       | _ => Alcotest.fail("M.P is not read as a type")
       };
@@ -2823,6 +2956,363 @@ let test_renamed_type_item_is_member_by_name =
     Some(poly(TPat.var("A"), int())),
   );
 
+/* A path's root names its binder, so a module bound under a name in scope
+   captures no type naming the earlier one, such as an expected type carried
+   into its scope. */
+let test_module_shadowing_module_keeps_expected_type =
+  reports_errors(
+    3,
+    "An expected type naming a module keeps its meaning under a module shadowing it",
+    {|module B = { type T = Int } in
+let x : B.T = (module B = { type T = Bool } in true) in
+1|},
+  );
+
+let test_value_shadowing_module_keeps_expected_type =
+  reports_errors(
+    3,
+    "An expected type naming a module keeps its meaning under a value shadowing it",
+    {|let m = { type T = Int } in
+let x : m.T = (let m = { type T = Bool } in true) in
+x|},
+  );
+
+let test_module_type_escaping_its_scope =
+  reports_errors(
+    4,
+    "A module's type escaping its scope is not read as the module it shadows",
+    {|module B = { type T = Int } in
+let x : B.T = (module B = { type T = Bool } in (true : B.T)) in
+1|},
+  );
+
+/* A type leaving a module's scope has the member's type in place of the
+   path, so no other module of that name reads it. */
+let test_let_type_leaving_module_scope_is_member =
+  fully_consistent_typecheck(
+    "A let's type naming its own module's member leaves its scope as that member",
+    {|let m = { type T = Int } in
+let y = (let m = { type T = Bool } in (true : m.T)) in
+!y|},
+    Some(bool()),
+  );
+
+let test_let_type_leaving_module_scope_mismatch =
+  reports_errors(
+    1,
+    "A let's type naming its own module's member is not the outer module's",
+    {|let m = { type T = Int } in
+let y = (let m = { type T = Bool } in (true : m.T)) in
+(y : m.T)|},
+  );
+
+let test_let_type_leaving_unshadowed_module_scope =
+  reports_errors(
+    1,
+    "A let's type naming its own module's member is that member outside it",
+    {|let y = (let m = { type T = Bool } in (true : m.T)) in
+y + 1|},
+  );
+
+let test_fun_result_leaving_module_scope =
+  reports_errors(
+    1,
+    "A function's result naming its module argument's member is that member outside it",
+    {|let m = { type T = Int } in
+let f = fun (m : { type T = Bool }) -> (true : m.T) in
+(f({ type T = Bool }) : m.T)|},
+  );
+
+let test_case_rule_leaving_module_scope =
+  reports_errors(
+    1,
+    "A case rule's type naming its bound module's member is that member outside it",
+    {|let y = (case { type T = Bool } | m => (true : m.T) end) in
+y + 1|},
+  );
+
+let test_sig_member_keeps_outer_alias_def =
+  fully_consistent_typecheck(
+    "A signature's type member does not capture its name in an outer alias's definition",
+    {|type A = Int in
+type T = A in
+let f = fun (s : { type A = Bool; let y : T; type T = Int }) -> s.y + 1 in
+1|},
+    Some(int()),
+  );
+
+let test_sig_member_keeps_outer_alias_def_mismatch =
+  reports_errors(
+    1,
+    "A signature's type member named like an outer alias's definition is not it",
+    {|type A = Int in
+type T = A in
+let f = fun (s : { type A = Bool; let y : T; type T = Int }) -> if s.y then 1 else 2 in
+1|},
+  );
+
+let test_sig_module_member_keeps_outer_path_root =
+  fully_consistent_typecheck(
+    "A signature's module member does not capture the root of an outer alias's path",
+    {|module M = { type U = Int } in
+type T = M.U in
+let f = fun (s : { module M : { type U = Bool }; let y : T; type T = Int; let z : M.U }) -> !(s.z) && (s.y + 1 == 2) in
+1|},
+    Some(int()),
+  );
+
+let test_renamed_sig_member_is_found_by_siblings =
+  fully_consistent_typecheck(
+    "A signature's renamed type member is the one its later items and nested signatures name",
+    {|type A = Int in
+let f = fun (s : { type A = Bool; let y : A; let w : { type A = Int; let v : A } }) -> !(s.y) && (s.w.v + 1 == 2) in
+1|},
+    Some(int()),
+  );
+
+/* ===== WHAT THE INSPECTOR IS TOLD ABOUT A PATH ===== */
+
+let typ_infos_at =
+    (source, pred: Language.Info.typ => bool): list(Language.Info.typ) =>
+  switch (
+    Language.Id.Map.bindings(statics(parse_exp(source)))
+    |> List.filter_map(~f=((_, info: Language.Info.t)) =>
+         switch (info) {
+         | InfoTyp(t) when pred(t) => Some(t)
+         | _ => None
+         }
+       )
+    |> List.dedup_and_sort(~compare=(a: Language.Info.typ, b) =>
+         Language.Id.compare(
+           Language.Typ.rep_id(a.user_term),
+           Language.Typ.rep_id(b.user_term),
+         )
+       )
+  ) {
+  | [] => Alcotest.fail("No type node matches the predicate in " ++ source)
+  | infos => infos
+  };
+let is_root = (name, info: Language.Info.typ) =>
+  switch (info.user_term.term, info.expects) {
+  | (Var(x), ProductExpected) =>
+    String.equal(Language.TyVar.written(x), name)
+  | _ => false
+  };
+let is_path_to = (label, info: Language.Info.typ) =>
+  switch (info.user_term.term) {
+  | ProdProjection(_, {term: Label(l), _}) => String.equal(l, label)
+  | _ => false
+  };
+let is_path_label = (label, info: Language.Info.typ) =>
+  switch (info.user_term.term, info.expects) {
+  | (Label(l), ModuleMemberExpected(_) | LabelProjectionExpected(_)) =>
+    String.equal(l, label)
+  | _ => false
+  };
+let cls_at = (source, pred) =>
+  typ_infos_at(source, pred)
+  |> List.map(~f=(info: Language.Info.typ) => Language.Cls.show(info.cls));
+let message_at = (source, pred) =>
+  switch (typ_infos_at(source, pred)) {
+  | [info] => info.message
+  | _ => Alcotest.fail("Expected one type node in " ++ source)
+  };
+
+let test_module_path_parts_classes =
+  Alcotest.test_case(
+    "A module path's root, projections and labels have module classes",
+    `Quick,
+    () => {
+      let check = (what, source, pred, expected) =>
+        Alcotest.(check(list(string)))(
+          what,
+          [expected],
+          cls_at(source, pred),
+        );
+      let src = {|module M = { module P = { type T = Int } } in
+let x : M.P.T = 1 in x|};
+      check("root", src, is_root("M"), "Module reference");
+      check("middle", src, is_path_to("P"), "Module projection");
+      check("end", src, is_path_to("T"), "Module projection");
+      check("sub-module label", src, is_path_label("P"), "Module member");
+      check("type member label", src, is_path_label("T"), "Module member");
+      /* A value of unknown type, and an unbound name, may be modules. */
+      check(
+        "unknown root",
+        {|fun m -> let x : m.T = 1 in x|},
+        is_root("m"),
+        "Module reference",
+      );
+      check(
+        "unknown root's projection",
+        {|fun m -> let x : m.T = 1 in x|},
+        is_path_to("T"),
+        "Module projection",
+      );
+      check(
+        "unbound root",
+        {|let x : N.T = 1 in x|},
+        is_root("N"),
+        "Module reference",
+      );
+      /* A tuple alias root stays a type. */
+      let tuple = {|type pt = (x = Int, y = Int) in let a : pt.x = 1 in a|};
+      check("tuple alias root", tuple, is_root("pt"), "Type variable");
+      check("tuple projection", tuple, is_path_to("x"), "Tuple projection");
+      check("tuple label", tuple, is_path_label("x"), "Label");
+    },
+  );
+
+let test_module_path_root_messages =
+  Alcotest.test_case(
+    "A path's root is described as a module, or as the alias it is",
+    `Quick,
+    () => {
+      switch (
+        message_at(
+          {|module M = { type T = Int } in let x : M.T = 1 in x|},
+          is_root("M"),
+        )
+      ) {
+      | Some(TypOk(ModulePath({signature, _}))) =>
+        Alcotest.check(
+          testable_typ,
+          "M's signature",
+          closed_sig_([type_("T", int())]),
+          signature,
+        )
+      | _ => Alcotest.fail("M is not described as a module")
+      };
+      switch (message_at({|fun m -> let x : m.T = 1 in x|}, is_root("m"))) {
+      | Some(TypOk(ModulePath({signature: {term: Unknown(_), _}, _}))) =>
+        ()
+      | _ => Alcotest.fail("m is not described as a possible module")
+      };
+      switch (
+        message_at(
+          {|type pt = (x = Int, y = Int) in let a : pt.x = 1 in a|},
+          is_root("pt"),
+        )
+      ) {
+      | Some(TypOk(TypeAlias(_, {term: Prod(_), _}))) => ()
+      | _ => Alcotest.fail("pt is not described as an alias of a tuple")
+      };
+      switch (
+        message_at(
+          {|type MT = { type T = Int } in let a : MT.T = 1 in a|},
+          is_root("MT"),
+        )
+      ) {
+      | Some(TypOk(TypeAlias(_, {term: Sig(_), _}))) => ()
+      | _ => Alcotest.fail("MT is not described as an alias of a signature")
+      };
+    },
+  );
+
+let test_unbound_path_root =
+  single_mark_test(
+    "An unbound path root is reported once, on the root",
+    {|let x : N.T = 1 in x|},
+    fun
+    | Language.Mark.TypFreePathRoot("N") => true
+    | _ => false,
+  );
+
+let test_missing_sub_module_message =
+  Alcotest.test_case(
+    "A missing sub-module in the middle of a path is described as one",
+    `Quick,
+    () =>
+    switch (
+      message_at(
+        {|module M = {} in let a : M.P.T = 1 in a|},
+        is_path_to("P"),
+      )
+    ) {
+    | Some(
+        TypOk(
+          TypeUnderdetermined(
+            ModuleMemberMissing(SubModule, {name: "P", _}),
+          ),
+        ),
+      ) =>
+      ()
+    | _ => Alcotest.fail("M.P is not described as a missing sub-module")
+    }
+  );
+
+let test_sig_items_carry_their_members =
+  Alcotest.test_case(
+    "A signature item's info carries the member it declares, closed",
+    `Quick,
+    () => {
+      let members =
+        Language.Id.Map.bindings(
+          statics(
+            parse_exp(
+              {|let m : { type T = Int; let x : T } = { type T = Int; let x = 1 } in m|},
+            ),
+          ),
+        )
+        |> List.filter_map(~f=((_, info: Language.Info.t)) =>
+             switch (info) {
+             | InfoSig({member: Some(TypeManifest(name, ty)), _}) =>
+               Some(("type " ++ name, ty))
+             | InfoSig({member: Some(Val(name, ty)), _}) =>
+               Some(("let " ++ name, ty))
+             | _ => None
+             }
+           )
+        |> List.dedup_and_sort(~compare=((a, _), (b, _)) =>
+             String.compare(a, b)
+           );
+      Alcotest.(check(list(pair(string, testable_typ))))(
+        "members",
+        [("let x", int()), ("type T", int())],
+        members,
+      );
+    },
+  );
+
+/* A module's type item is resolved where it is written: the [S] in [T]
+   names the second, renamed [S], so [N.T] is Bool, as [N.x] is. Reading
+   the item as written would find the first [S] instead, Int. */
+let test_module_type_item_names_renamed_alias =
+  fully_consistent_typecheck(
+    "A module's type item names the renamed alias in scope where it is written",
+    {|type S = Int in
+type S = Bool in
+module N = { type T = S; let x : T = true } in
+let y : N.T = N.x in
+y|},
+    Some(bool()),
+  );
+
+/* [N] is unbound where [U] is written, so [M.U] is unknown, and the later
+   [type N] does not capture it: the one error is the unbound name. */
+let test_module_type_item_unbound_name_not_captured =
+  reports_errors(
+    1,
+    "An unbound name in a module's type item is not captured by a later alias",
+    {|module M = { type U = N } in
+type N = Int in
+let x : M.U = true in
+x|},
+  );
+
+/* The [T] in [x]'s type names the signature's own member [type T = Bool],
+   not an outer [T], so [m.x] is Bool. */
+let test_sig_item_names_its_own_type_member =
+  fully_consistent_typecheck(
+    "A signature's item names its own type member, not an outer alias",
+    {|type T = Int in
+type T = String in
+let f = fun (m : {type T = Bool; let x : T}) -> m.x in
+let y : Bool = f(?) in
+y|},
+    Some(bool()),
+  );
+
 let tests = (
   "Statics.Modules",
   [
@@ -2864,6 +3354,7 @@ let tests = (
     test_matching_sig_annotation,
     test_matching_sig_multi,
     test_sig_type_member_matches,
+    test_sig_type_argument,
     test_sig_type_member_defined_later,
     test_sig_type_member_defined_later_mismatch,
     test_sig_type_member_redefined_later,
@@ -2884,6 +3375,11 @@ let tests = (
     test_type_member_not_found_mark,
     test_no_type_members_mark,
     test_member_label_is_the_member,
+    test_module_path_parts_classes,
+    test_module_path_root_messages,
+    test_unbound_path_root,
+    test_missing_sub_module_message,
+    test_sig_items_carry_their_members,
     test_tuple_projection_class,
     test_tuple_label_not_found_on_label,
     test_tuple_label_at_element_type,
@@ -2893,6 +3389,7 @@ let tests = (
     test_value_shadowing_tuple_alias_roots_path,
     test_value_shadowing_tuple_alias_hides_its_labels,
     test_unknown_typed_root_is_not_an_error,
+    test_path_root_goes_to_its_module,
     /* Hole binders */
     test_holes_assume_missing_members,
     test_signature_hole_declares_extra_members,
@@ -3005,6 +3502,9 @@ let tests = (
     test_abstract_argument_without_collision_is_clean,
     test_typfun_binder_not_captured_by_member,
     test_typfun_binder_info_consistent,
+    test_typfun_binder_not_captured_inside_module,
+    test_applied_module_named_like_constructor({|"s"|}),
+    test_applied_module_named_like_constructor({|"s", _|}),
     test_typfun_binder_without_collision_is_clean,
     test_alias_definition_not_captured_by_member,
     /* Signature scoping */
@@ -3072,9 +3572,24 @@ let tests = (
     test_sig_parenthesized_ascription,
     test_alias_loop_through_module_name,
     test_module_shadowing_tvar_reports_mismatch,
+    test_module_shadowing_module_keeps_expected_type,
+    test_value_shadowing_module_keeps_expected_type,
+    test_module_type_escaping_its_scope,
+    test_let_type_leaving_module_scope_is_member,
+    test_let_type_leaving_module_scope_mismatch,
+    test_let_type_leaving_unshadowed_module_scope,
+    test_fun_result_leaving_module_scope,
+    test_case_rule_leaving_module_scope,
     test_type_item_does_not_capture_abstract_tvar,
     test_type_item_does_not_capture_abstract_tvar_in_arithmetic,
     test_nested_type_item_does_not_capture_abstract_tvar,
     test_renamed_type_item_is_member_by_name,
+    test_sig_member_keeps_outer_alias_def,
+    test_sig_member_keeps_outer_alias_def_mismatch,
+    test_sig_module_member_keeps_outer_path_root,
+    test_renamed_sig_member_is_found_by_siblings,
+    test_module_type_item_names_renamed_alias,
+    test_module_type_item_unbound_name_not_captured,
+    test_sig_item_names_its_own_type_member,
   ],
 );

@@ -18,13 +18,42 @@ module Print = {
     Printer.of_segment(~holes, ~caret=None, segment);
   };
 
-  let term = (term: Any.t): string => {
-    let settings =
-      ExpToSegment.Settings.of_core(~inline=false, CoreSettings.off);
+  let settings =
+    ExpToSegment.Settings.of_core(~inline=false, CoreSettings.off);
+
+  let term = (term: Any.t): string =>
     term |> ExpToSegment.any_to_pretty(~settings) |> seg(~holes="");
+
+  /* [ty], shown among other types as [show] says (see Typ.show_vars_in): a
+     type variable's tag follows its name, as `T~3f2`. */
+  let typ_among = (show: Typ.t => Id.Map.t(Typ.shown_var), ty: Typ.t) => {
+    let ty = Typ.replace_temp(ty);
+    let shown = show(ty);
+    let tagged: ZipperBase.MapPiece.updater =
+      fun
+      | Tile(t) as piece =>
+        switch (Id.Map.find_opt(t.id, shown)) {
+        | Some({written, tag: Some(tag), _}) =>
+          let (form, sort) =
+            Form.classify_label(t.sort, [written ++ "~" ++ tag]);
+          [
+            Tile({
+              ...t,
+              form,
+              sort,
+            }),
+          ];
+        | Some({tag: None, _})
+        | None => [piece]
+        }
+      | (Grout(_) | Secondary(_) | Projector(_)) as piece => [piece];
+    Typ(ty)
+    |> ExpToSegment.any_to_pretty(~settings)
+    |> ZipperBase.MapPiece.of_segment(tagged)
+    |> seg(~holes="");
   };
 
-  let typ = (ty: Typ.t): string => term(Typ(Typ.surface_names(ty)));
+  let typ = (ty: Typ.t): string => typ_among(Typ.show_vars_in([ty]), ty);
 };
 
 let prn = sprintf;
@@ -88,6 +117,46 @@ let module_extra_members_parts = (names: list(Var.t)): list(part) => [
   ...codes(names),
 ];
 
+/* A labeled tuple, in a term or a type, lacking the label projected. */
+let label_not_found_parts =
+    (name: LabeledTuple.label, labels: list(LabeledTuple.label)): list(part) =>
+  [Text("Label "), Label(name)]
+  @ (
+    switch (labels) {
+    | [] => [Text(" not found; the tuple has no labels")]
+    | _ => [
+        Text(" not found; the tuple's labels are "),
+        ...Util.ListUtil.join(
+             Text(", "),
+             List.map(~f=l => Label(l), labels),
+           ),
+      ]
+    }
+  );
+
+let dot_requires_module_or_tuple_parts: list(part) = [
+  Text("Expected a module or tuple on the left of the dot"),
+];
+
+/* The root of a type path (`N` in `N.T`). */
+let free_path_root_parts = (name: Var.t): list(part) => [
+  Text("Module or type "),
+  Code(name),
+  Text(" is not bound"),
+];
+
+let want_module_parts = (name: Var.t, typ: Typ.t): list(part) => [
+  Code(name),
+  Text(" is a value of type "),
+  Type(typ),
+  Text(", not a module"),
+];
+
+let want_product_parts = (ty: Typ.t): list(part) => [
+  Text("Expected a module or tuple type, found type "),
+  Type(ty),
+];
+
 let module_member_is_type_parts = (name: Var.t): list(part) => [
   Code(name),
   Text(
@@ -126,11 +195,11 @@ let type_member_mismatch_string = (name, ~expected, ~actual) =>
 let core_mark_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   let ana = Statics.ana_skip_explicit_nonlabel(ana);
   let expectation = (ana: Typ.t, syn: Typ.t) => {
-    let shown = Typ.surface_names_in(~ctx, [ana, syn]);
+    let shown = Typ.show_vars_in(~ctx, [ana, syn]);
     prn(
       "Expecting type %s but got inconsistent type %s",
-      Print.typ(shown(ana)),
-      Print.typ(shown(syn)),
+      Print.typ_among(shown, ana),
+      Print.typ_among(shown, syn),
     );
   };
   switch (m) {
@@ -151,10 +220,7 @@ let core_mark_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
       "Expecting branches to have consistent types but got types: %s",
       {
         let tys = Typ.of_source(tys);
-        List.map(
-          ~f=ty => Print.typ(Typ.surface_names_in(~ctx, tys, ty)),
-          tys,
-        )
+        List.map(~f=Print.typ_among(Typ.show_vars_in(~ctx, tys)), tys)
         |> String.concat(~sep=", ");
       },
     )
@@ -228,13 +294,15 @@ let exp_mark_to_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
     )
   | BadTrivAp(ty) =>
     prn("Function argument type \"%s\" inconsistent with ()", Print.typ(ty))
-  | DotOperatorRequiresTuple => "Expected a module or tuple"
+  | DotOperatorRequiresTuple =>
+    string_of_parts(dot_requires_module_or_tuple_parts)
   | TupleExtensionRequiresTuples => "Expected tuples for both arguments"
   | BadOperator(_) => "Invalid operator"
   | BadLivelitModel(_) => "Bad internal livelit model"
   | BadTheorem(typ) =>
     prn("Theorem pattern is not of the form p : t, got %s", Print.typ(typ))
-  | LabelNotFound(_, _) => "Label not found"
+  | LabelNotFound(name, labels) =>
+    string_of_parts(label_not_found_parts(name, labels))
   | ModuleMissingMembers(names) =>
     string_of_parts(module_missing_members_parts(names))
   | ModuleExtraMembers(names) =>
@@ -258,6 +326,7 @@ let exp_mark_to_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   | TypWantProduct(_)
   | ModuleTypeMemberNotFound(_)
   | TypWantModule(_)
+  | TypFreePathRoot(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TypParseFailure
@@ -312,11 +381,7 @@ let typ_mark_string: Mark.t => string =
   | TypWantLabel => "Expected a label"
   | TypParseFailure => "Parse failure"
   | InvalidLabel(name, labels) =>
-    prn(
-      "Label %s is not valid. Valid labels are: %s",
-      name,
-      String.concat(~sep=", ", labels),
-    )
+    string_of_parts(label_not_found_parts(name, labels))
   | TypDuplicateLabels(labels, ty) =>
     prn(
       "Duplicate labels in type %s: %s",
@@ -324,15 +389,15 @@ let typ_mark_string: Mark.t => string =
       String.concat(~sep=", ", labels),
     )
   | DuplicateLabel(name, _) => prn("Type %s is already defined", name)
-  | TypWantProduct(ty) =>
-    prn("Expected a module or tuple type, found type %s", Print.typ(ty))
+  | TypWantProduct(ty) => string_of_parts(want_product_parts(ty))
   | ModuleTypeMemberNotFound(member, not_found) =>
     member_not_found_string(
       TypExpectation.module_member_to_string(member),
       not_found,
     )
   | TypWantModule({name, typ}) =>
-    prn("%s is a value of type %s, not a module", name, Print.typ(typ))
+    string_of_parts(want_module_parts(name, typ))
+  | TypFreePathRoot(name) => string_of_parts(free_path_root_parts(name))
   | ModuleTypeMemberMismatch({name, expected, actual}) =>
     type_member_mismatch_string(name, ~expected, ~actual)
   | _ => "(static error)";
