@@ -208,6 +208,13 @@ let equality =
           };
         }
       )
+    | (Var(x), _)
+        when
+          List.exists(
+            ~f=((bound, _)) => String.equal(bound, x),
+            alphas_exp,
+          ) =>
+      false
     | (Var(x), _) =>
       open OptUtil.Syntax;
       let lookup1 = {
@@ -222,6 +229,13 @@ let equality =
         | None => false // If no handler, just check if they are equal.
         }
       };
+    | (_, Var(y))
+        when
+          List.exists(
+            ~f=((_, bound)) => String.equal(bound, y),
+            alphas_exp,
+          ) =>
+      false
     | (_, Var(y)) =>
       open OptUtil.Syntax;
       let lookup2 = {
