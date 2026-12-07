@@ -104,17 +104,27 @@ let take_run = (chars: list(string)): option((string, list(string))) => {
 let to_zipper =
     (~by_run=false, ~root, ~zipper_init=Zipper.init(), str: string)
     : option(Zipper.t) => {
-  let insert = (z: Zipper.t, c: string): option(Zipper.t) =>
+  /* Insert.go's first arm reads a quote or `#` typed just left of a
+     string or comment as closing it, and skips over it. An unclosed
+     comment leaves a stray `##` right of the caret. Typing regrouts after
+     each insertion, which puts grout between the caret and that `##` as
+     soon as the text needs a hole, so a later `#` opens a new comment.
+     So while the caret sits just left of a string or comment, ~by_run
+     loads as typing does (a character at a time, each regrouted), or the
+     next comment would load as code. Well-formed text has the caret there
+     only inside a string or comment, where it is Inner. */
+  let before_string_or_comment = (z: Zipper.t): bool =>
+    z.caret == Outer
+    && (
+      switch (Siblings.neighbor(Right, z.relatives.siblings)) {
+      | Some(p) =>
+        Option.exists(Piece.token_of(p), ~f=Token.is_string_or_comment)
+      | None => false
+      }
+    );
+  let insert = (~regrout, z: Zipper.t, c: string): option(Zipper.t) =>
     /* Disable auto_indent so Parser faithfully reproduces input without adding spaces */
-    try(
-      Insert.go(
-        ~auto_indent=false,
-        ~regrout=!by_run,
-        line_ending(c),
-        z,
-        ~root,
-      )
-    ) {
+    try(Insert.go(~auto_indent=false, ~regrout, line_ending(c), z, ~root)) {
     | exn =>
       print_endline("WARN: Parser.to_zipper: " ++ Exn.to_string(exn));
       None;
@@ -123,9 +133,10 @@ let to_zipper =
     switch (chars) {
     | [] => Some(z)
     | [c, ...rest] =>
+      let as_typed = !by_run || before_string_or_comment(z);
       let (s, rest) =
         switch (
-          by_run && z.caret == Outer && z.selection.content == []
+          !as_typed && z.caret == Outer && z.selection.content == []
             ? take_run(chars) : None
         ) {
         | Some(run) => run
@@ -135,13 +146,15 @@ let to_zipper =
          `let*` it was a call inside Option.bind's closure: a stack frame per
          run of characters, each holding the zipper it started from, so a
          20 KB slide overflowed the stack or ran out of memory. */
-      switch (insert(z, s)) {
+      switch (insert(~regrout=as_typed, z, s)) {
       | None => None
       | Some(z) => go(z, rest)
       };
     };
   let+ z = go(zipper_init, Token.to_list(str));
-  /* ~by_run skipped every per-insertion regrout; do it once here. */
+  /* ~by_run skipped most per-insertion regrouts (all but those
+     before_string_or_comment asks for, and rescan_reassemble's when a
+     rescan changed something); do it once here. */
   let z = by_run ? Zipper.remold_regrout(Left, z, ~root) : z;
   Zipper.rescan_reassemble(~with_parent=true, Left, z, ~root);
 };
