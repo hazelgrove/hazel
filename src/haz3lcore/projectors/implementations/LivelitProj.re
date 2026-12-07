@@ -2146,6 +2146,14 @@ module M: Projector = {
     };
   /* when each state aside was last committed, by key */
   let checkpoints: Hashtbl.t(string, float) = Hashtbl.create(4);
+  /* the program each key's last checkpoint ran against, and the run's
+     retirements then: a new program (an edit anywhere, a zone chosen in
+     the history table) or retired answers are run with the literal in the
+     text, the game's first state, so the next tick makes a checkpoint at
+     once rather than at the period's end (Matthew's history table went
+     blank for 4 s after each zone click, 2026-12-07) */
+  let checkpoint_program: Hashtbl.t(string, (option(TermBase.Exp.t), int)) =
+    Hashtbl.create(4);
 
   /* One action on the state aside, then a repaint: no commit */
   /* (^ticket(994)) for a check in a browser: the state under each key
@@ -2284,10 +2292,26 @@ module M: Projector = {
            period has passed: the state written into the use's text as
            aside(key, snapshot), which is that snapshot to the program */
         let now = Util.BenchMarks.now();
+        let stale =
+          switch (Hashtbl.find_opt(checkpoint_program, key)) {
+          | Some((p, r)) =>
+            !(
+              r == HazelJitRun.retired^
+              && (
+                switch (p, HazelJitRun.program^) {
+                | (Some(a), Some(b)) => a === b
+                | (None, None) => true
+                | _ => false
+                }
+              )
+            )
+          | None => false
+          };
         switch (requested_period(key)) {
         | Some(p)
             when
-              now
+              stale
+              || now
               -. Option.value(
                    ~default=0.,
                    Hashtbl.find_opt(checkpoints, key),
@@ -2295,6 +2319,11 @@ module M: Projector = {
               >= p
               *. 1000. =>
           Hashtbl.replace(checkpoints, key, now);
+          Hashtbl.replace(
+            checkpoint_program,
+            key,
+            (HazelJitRun.program^, HazelJitRun.retired^),
+          );
           /* (Matthew, 2026-12-07: "those spikes seem like regular intervals";
              "make that fix") First, the slide's compiled run with the snapshot
              given to this use's parameter (aside(key, literal) is one: HazelJit's
