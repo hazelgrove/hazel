@@ -4,7 +4,7 @@ open Test_Evaluator_Prelude;
 
 /* Mutable arrays, cells, objects and actions (BuiltinsAct), and the syntax for actions (ActSugar, made by MakeTerm):
      let p <- m in e    bind(m, fun p -> e)
-     m; e               bind(m, fun _ -> e), when m is an action by its form
+     m; e               bind(m, fun _ -> e), when m is an action by its type (Act(T) or ST(s, T))
      a[i]               get(cell(a, i))
      c := v             set(c, v), and a[i] := v is set(cell(a, i), v)
    Each program is run by the interpreter and its answer compared with the one expected. */
@@ -59,6 +59,11 @@ let seq_by_type = [
     "1.",
   ),
   desugars("a value before ; is still a sequence", "(1; 2)", "2"),
+  evaluates_to(
+    "a scoped action, ST(s, T), before ;",
+    "run_in@<Float>(typfun s -> bind_in@<s>@<Floats32In(s)>@<Float>(floats32_in@<s>(1), fun a -> set_in@<s>(cell_in@<s>(a, 0), 5.); get_in@<s>(cell_in@<s>(a, 0))))",
+    "5.",
+  ),
 ];
 
 let arrays = [
