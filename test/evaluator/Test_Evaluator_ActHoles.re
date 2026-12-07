@@ -155,6 +155,38 @@ let test_incremental = () => {
   );
 };
 
+/* (#2873 review, bug 2) an object under the incremental evaluator: the program edited (5 to 7, ids kept), given the
+   first run's cache, answers as it does from scratch. Before the fix, obj's result was cached, so the edited program
+   read the first run's object (x = 6) and answered 13 */
+let test_incremental_obj = () => {
+  let src = "let o = obj((x = 1)) in run_act(bind(get(field(o, \"x\")), fun v -> bind(set(field(o, \"x\"), v + 5), fun _ -> get(field(o, \"x\")))))";
+  let first = parse_exp(src);
+  let edited =
+    Test_Evaluator_Incremental.replace_int_lit(~from=5, ~to_=7, first);
+  let (r1, _, incr1) = Test_Evaluator_Incremental.eval_incr(first);
+  let (r2, _, _) = Test_Evaluator_Incremental.eval_incr(~prev=incr1, edited);
+  let (r3, _, _) = Test_Evaluator_Incremental.eval_incr(edited);
+  check(dhexp_typ, "first run", parse_and_evaluate("6"), r1);
+  check(dhexp_typ, "edited, with the cache", parse_and_evaluate("8"), r2);
+  check(dhexp_typ, "edited, from scratch", parse_and_evaluate("8"), r3);
+};
+
+/* (#2873 review, bug 3) the stepper's listing of the next steps writes nothing: get_status on run_act(set(a[0], 5.))
+   leaves a as it was. Before the fix, it left a at [5] with no step taken */
+let test_stepper_status = () => {
+  let (h, a) = floats([0.]);
+  let m = apply("fun a -> set(cell(a, 0), 5.)", a);
+  let run =
+    Exp.fresh(Ap(Operators.Forward, Exp.fresh(BuiltinFun("run_act")), m));
+  let _ =
+    EvaluatorStep.get_status(
+      ~settings=CoreSettings.on,
+      run,
+      Builtins.env_init,
+    );
+  check(string, "the array after get_status", "[0]", contents(h));
+};
+
 let tests = (
   "Evaluator: an action with a hole",
   [
@@ -191,6 +223,16 @@ let tests = (
       "incremental: the program filled, after it ran with the hole, answers as the complete program",
       `Quick,
       test_incremental,
+    ),
+    test_case(
+      "incremental: an object, the program edited, answers as from scratch",
+      `Quick,
+      test_incremental_obj,
+    ),
+    test_case(
+      "the stepper's listing of the next steps writes nothing",
+      `Quick,
+      test_stepper_status,
     ),
   ],
 );
