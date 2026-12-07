@@ -110,19 +110,24 @@ let format_diagnostic_with_location =
   };
 };
 
-/* Syntax a projector folds away has no position of its own: report it at
-   the nearest enclosing term that has one. */
-let located_id = (measured: Haz3lcore.Measured.t, info: Language.Info.t) =>
-  List.find(
-    [Language.Info.id_of(info), ...Language.Info.ancestors_of(info)], ~f=id =>
-    Option.is_some(Haz3lcore.Measured.find_opt_by_id(id, measured))
-  )
-  |> Option.value(~default=Language.Info.id_of(info));
+/* Syntax a projector folds away has no position of its own: report it where
+   the editor shows it, at the nearest enclosing term that has one. */
+let located_id =
+    (
+      ~info_map: Language.Statics.Map.t,
+      measured: Haz3lcore.Measured.t,
+      info: Language.Info.t,
+    ) => {
+  let id = Language.Info.id_of(info);
+  Haz3lcore.ErrorSites.located(~info_map, ~measured, id)
+  |> Option.value(~default=id);
+};
 
 let format_error_with_location =
     (
       ~source: string,
       ~path: string,
+      ~info_map: Language.Statics.Map.t,
       measured: Haz3lcore.Measured.t,
       info: Language.Info.t,
     )
@@ -141,7 +146,7 @@ let format_error_with_location =
           ~source,
           ~path,
           measured,
-          located_id(measured, info),
+          located_id(~info_map, measured, info),
         ),
       );
     }
@@ -151,6 +156,7 @@ let format_warning_with_location =
     (
       ~source: string,
       ~path: string,
+      ~info_map: Language.Statics.Map.t,
       measured: Haz3lcore.Measured.t,
       info: Language.Info.t,
     )
@@ -168,7 +174,7 @@ let format_warning_with_location =
           ~source,
           ~path,
           measured,
-          located_id(measured, info),
+          located_id(~info_map, measured, info),
         ),
       );
     }

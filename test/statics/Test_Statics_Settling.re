@@ -245,6 +245,11 @@ let programs = [
   "let x : String = 4 in x",
   {|if false then 1 else ("" : ?)|},
   "module M = { let x = 1 } in M + 1",
+  /* From hazel-programs/docs/reference/modules.hz: a module whose members
+     do not fit its signature. */
+  "module M : {let x : Int} = {let x = true} in M.x",
+  "module M : {let x : Int; let y : Bool} = {let x = 1; let y = 2} in M.y",
+  "let tm : (x=Int) = {let x = true} in tm",
 ];
 
 let tests = (

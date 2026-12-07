@@ -748,6 +748,7 @@ module View = {
           ~editor_active=selected,
           ~elaborated=Some(model.statics.elaborated),
           ~error_ids=model.statics.error_ids,
+          ~warning_ids=model.statics.warning_ids,
         ),
         model.editor.syntax.projector_list,
       );

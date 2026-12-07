@@ -105,8 +105,9 @@ let mk_data =
              ~editor_active,
              ~indicated,
              ~selection_ids,
-             ~info,
              ~error=Option.exists(info.statics, ~f=Language.Info.is_error),
+             ~warning=
+               Option.exists(info.statics, ~f=Language.Info.is_warning),
              ~id,
            ),
          statics_map: statics,
