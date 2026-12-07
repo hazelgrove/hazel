@@ -87,6 +87,8 @@ let rec pat_name = (p: TermBase.Pat.t): option(string) =>
 type def = {
   members: list((string, TermBase.Exp.t)), /* member -> bound syntax */
   model_t: TermBase.Typ.t,
+  /* every type member, by name (^ticket(994)) */
+  types: list((string, TermBase.Typ.t)),
   action_t: TermBase.Typ.t,
   expansion_t: TermBase.Typ.t,
   /* The type parameter of a `typfun A -> { ... }` definition. */
@@ -334,6 +336,7 @@ let rec detect =
       Ok({
         members,
         model_t: List.assoc("Model", types),
+        types,
         action_t: List.assoc("Action", types),
         expansion_t: List.assoc("Expansion", types),
         tparam: None,
@@ -1004,11 +1007,12 @@ let mk =
     : (option(LivelitCtx.raw_livelit), list(Mark.t)) =>
   switch (detect(~ctx, ~m, def_user)) {
   | Error(mark) => (None, [mark])
-  | Ok({members, model_t, action_t, expansion_t, tparam, vparam}) => (
+  | Ok({members, model_t, types, action_t, expansion_t, tparam, vparam}) => (
       Some({
         LivelitCtx.name,
         id,
         model_t,
+        model_types: types,
         model_default: Exp.replace_all_ids(List.assoc("init", members)),
         expansion_t,
         expand: mk_expand_dot(~name, ~expansion_t),

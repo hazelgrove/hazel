@@ -31,6 +31,60 @@
         }
       } catch (e) {}
     </script>
+    <!-- (^ticket(994)) Frame statistics for the pinball comparison: each
+         animation frame's interval and the time its callbacks took, in
+         hazelFrames (hazelFrames.report() summarizes, hazelFrames.reset()
+         starts again). ?frames=timer replaces requestAnimationFrame with a
+         16 ms timer, so a page in a hidden tab or pane still draws and ticks. -->
+    <script>
+      (function () {
+        var native = window.requestAnimationFrame.bind(window);
+        var cancel = window.cancelAnimationFrame.bind(window);
+        var timer = /[?&]frames=timer(&|$)/.test(location.search);
+        var F = { intervals: [], busy: [], last: 0, timer: timer };
+        F.reset = function () { F.intervals = []; F.busy = []; F.last = 0; };
+        F.report = function () {
+          function stats(xs) {
+            var s = xs.slice().sort(function (a, b) { return a - b; });
+            var n = s.length, sum = 0;
+            for (var i = 0; i < n; i++) sum += s[i];
+            function q(p) { return n ? s[Math.min(n - 1, Math.floor(p * n))] : 0; }
+            return { n: n, mean: n ? sum / n : 0, p50: q(0.5), p95: q(0.95), max: n ? s[n - 1] : 0 };
+          }
+          var iv = stats(F.intervals);
+          return { timer: F.timer, frames: iv.n, fps: iv.mean ? 1000 / iv.mean : 0,
+                   interval: iv, busy: stats(F.busy),
+                   over50: F.intervals.filter(function (x) { return x > 50; }).length };
+        };
+        var queue = [], nextId = 1, pending = false;
+        function frame(t) {
+          if (F.last) F.intervals.push(t - F.last);
+          F.last = t;
+        }
+        function runQueue() {
+          pending = false;
+          var q = queue; queue = [];
+          var t = performance.now();
+          frame(t);
+          for (var i = 0; i < q.length; i++) { try { q[i][1](t); } catch (e) { setTimeout(function () { throw e; }); } }
+          F.busy.push(performance.now() - t);
+        }
+        window.requestAnimationFrame = function (cb) {
+          var id = nextId++;
+          queue.push([id, cb]);
+          if (!pending) {
+            pending = true;
+            if (timer) setTimeout(runQueue, 16); else native(function () { runQueue(); });
+          }
+          return id;
+        };
+        window.cancelAnimationFrame = function (id) {
+          queue = queue.filter(function (e) { return e[0] !== id; });
+        };
+        void cancel;
+        window.hazelFrames = F;
+      })();
+    </script>
     <link rel="icon" type="image/svg" href = "img/hazelnut.svg">
     <link rel="preconnect" href="https://fonts.gstatic.com/" crossorigin />
     <link

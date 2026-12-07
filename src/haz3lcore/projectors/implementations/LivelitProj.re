@@ -1891,6 +1891,25 @@ module M: Projector = {
     } else {
       None;
     };
+  let aside_defs: Hashtbl.t(string, TermBase.Exp.t) = Hashtbl.create(4);
+  /* (^ticket(994)) each aside use's Model type, from statics (the livelit's
+     entry): the compiled definition's own table of type names is empty (the
+     elaborated definition keeps no type members), and without the type a
+     JS state carried back made each whole Float an Int (board = 0) */
+  let aside_model_ts:
+    Hashtbl.t(string, (TermBase.Typ.t, list((string, TermBase.Typ.t)))) =
+    Hashtbl.create(4);
+  let note_aside_model_t =
+      (
+        model: TermBase.Exp.t,
+        t: TermBase.Typ.t,
+        types: list((string, TermBase.Typ.t)),
+      )
+      : unit =>
+    switch (aside_key(model)) {
+    | Some(k) => Hashtbl.replace(aside_model_ts, k, (t, types))
+    | None => ()
+    };
   let model_type = (v: HazelJitValue.view) => {
     aside_types :=
       String.concat(
@@ -1905,7 +1924,31 @@ module M: Projector = {
     | AsJs(js) =>
       timed(aside_convert_ms, () =>
         switch (aside_compiled(def_elab, true)) {
-        | Some(v) => HazelJitValue.of_js(v.types, model_type(v), js)
+        | Some(v) =>
+          let from_statics =
+            Hashtbl.fold(
+              (k, d, acc) =>
+                acc == None && d === def_elab
+                  ? Hashtbl.find_opt(aside_model_ts, k) : acc,
+              aside_defs,
+              None,
+            );
+          switch (from_statics) {
+          | Some((t, types)) =>
+            /* the compiled definition's tables, with the livelit's own
+               type names added, so Keys and Log are seen through */
+            let aliases = Hashtbl.copy(v.types.aliases);
+            List.iter(((n, ty)) => Hashtbl.replace(aliases, n, ty), types);
+            HazelJitValue.of_js(
+              {
+                ...v.types,
+                aliases,
+              },
+              Some(t),
+              js,
+            );
+          | None => HazelJitValue.of_js(v.types, model_type(v), js)
+          };
         | None => failwith("aside: a JS state with no compiled definition")
         }
       )
@@ -1917,7 +1960,12 @@ module M: Projector = {
     };
   let aside_get =
       (k: string, def_elab: TermBase.Exp.t): result(aside_state, string) =>
-    switch (Hashtbl.find_opt(aside_store, k)) {
+    switch (
+      {
+        Hashtbl.replace(aside_defs, k, def_elab);
+        Hashtbl.find_opt(aside_store, k);
+      }
+    ) {
     | Some(st) => Ok(st)
     | None =>
       switch (UpdateCmdRunner.init_model(unsealed(def_elab))) {
@@ -1932,6 +1980,39 @@ module M: Projector = {
      twice a second per use (the carrying is the cost) */
   let aside_shapes: Hashtbl.t(string, (float, option(ProjectorShape.t))) =
     Hashtbl.create(4);
+  /* The definition's shape member, read once per definition (by identity):
+     a literal shape kept for good, a function kept to be applied. Evaluating
+     the definition for it at each look was the cost: pinball's, about
+     150,000 nodes, took 130 to 420 ms on the laptop, twice a second, the
+     long frames of the aside slide (2026-12-07). */
+  let aside_shape_members:
+    ref(
+      option(
+        (TermBase.Exp.t, option(TermBase.Exp.t), option(ProjectorShape.t)),
+      ),
+    ) =
+    ref(None);
+  let aside_shape_member = (def_elab: TermBase.Exp.t) =>
+    switch (aside_shape_members^) {
+    | Some((d, f, literal)) when d === def_elab => (f, literal)
+    | _ =>
+      let (f, literal) =
+        switch (MvuShape.safe_evaluate_open(unsealed(def_elab))) {
+        | Error(_) => (None, None)
+        | Ok(record) =>
+          switch (MvuShape.record_field_open(record, "shape")) {
+          | None => (None, None)
+          | Some(f) =>
+            switch (MvuShape.strip_wrappers(f).term) {
+            | Fun(_)
+            | FixF(_) => (Some(f), None)
+            | _ => (None, UserLivelit.shape_of(MvuShape.close_value(f)))
+            }
+          }
+        };
+      aside_shape_members := Some((def_elab, f, literal));
+      (f, literal);
+    };
   let () =
     aside_shape_hook :=
       (
@@ -1942,39 +2023,30 @@ module M: Projector = {
             switch (Hashtbl.find_opt(aside_store, k)) {
             | None => None
             | Some(st) =>
-              let now = Util.BenchMarks.now();
-              switch (Hashtbl.find_opt(aside_shapes, k)) {
-              | Some((at, shape)) when now -. at < 500. => Some(shape)
-              | _ =>
-                let shape =
-                  switch (MvuShape.safe_evaluate_open(unsealed(def_elab))) {
-                  | Error(_) => None
-                  | Ok(record) =>
-                    switch (MvuShape.record_field_open(record, "shape")) {
-                    | None => None
-                    | Some(f) =>
-                      switch (MvuShape.strip_wrappers(f).term) {
-                      | Fun(_)
-                      | FixF(_) =>
-                        switch (
-                          MvuShape.safe_evaluate(
-                            IdTagged.FreshGrammar.Exp.ap(
-                              Forward,
-                              f,
-                              MvuShape.close_value(as_hazel(def_elab, st)),
-                            ),
-                          )
-                        ) {
-                        | Ok(v) => UserLivelit.shape_of(v)
-                        | Error(_) => None
-                        }
-                      | _ => UserLivelit.shape_of(MvuShape.close_value(f))
-                      }
-                    }
-                  };
-                Hashtbl.replace(aside_shapes, k, (now, shape));
-                Some(shape);
-              };
+              switch (aside_shape_member(def_elab)) {
+              | (None, literal) => Some(literal)
+              | (Some(f), _) =>
+                let now = Util.BenchMarks.now();
+                switch (Hashtbl.find_opt(aside_shapes, k)) {
+                | Some((at, shape)) when now -. at < 500. => Some(shape)
+                | _ =>
+                  let shape =
+                    switch (
+                      MvuShape.safe_evaluate(
+                        IdTagged.FreshGrammar.Exp.ap(
+                          Forward,
+                          f,
+                          MvuShape.close_value(as_hazel(def_elab, st)),
+                        ),
+                      )
+                    ) {
+                    | Ok(v) => UserLivelit.shape_of(v)
+                    | Error(_) => None
+                    };
+                  Hashtbl.replace(aside_shapes, k, (now, shape));
+                  Some(shape);
+                };
+              }
             }
           }
       );
@@ -2076,6 +2148,42 @@ module M: Projector = {
   let checkpoints: Hashtbl.t(string, float) = Hashtbl.create(4);
 
   /* One action on the state aside, then a repaint: no commit */
+  /* (^ticket(994)) for a check in a browser: the state under each key
+     carried back to Hazel and printed, with the type names the compiled
+     definition knows (globalThis.hazelAsideSnapshot()) */
+  let () =
+    Js_of_ocaml.Js.Unsafe.set(
+      Js_of_ocaml.Js.Unsafe.global,
+      "hazelAsideSnapshot",
+      Js_of_ocaml.Js.wrap_callback(() =>
+        Js_of_ocaml.Js.string(
+          Hashtbl.fold(
+            (k, def_elab, acc) =>
+              switch (Hashtbl.find_opt(aside_store, k)) {
+              | None => acc
+              | Some(st) =>
+                let printed =
+                  switch (as_hazel(def_elab, st)) {
+                  | e =>
+                    let s = DHExp.show(e);
+                    String.sub(s, 0, min(String.length(s), 4000000));
+                  | exception exn => "failed: " ++ Printexc.to_string(exn)
+                  };
+                let types =
+                  switch (aside_compiled(def_elab, true)) {
+                  | Some(v) =>
+                    ignore(model_type(v));
+                    aside_types^;
+                  | None => "(no compiled definition)"
+                  };
+                acc ++ k ++ "\ntypes: " ++ types ++ "\n" ++ printed ++ "\n";
+              },
+            aside_defs,
+            "",
+          ),
+        )
+      ),
+    );
   let aside_inject =
       (
         ~id: Id.t,
@@ -3253,10 +3361,11 @@ module M: Projector = {
         };
 
         switch (ll) {
-        | Some({user_def: Some(def_elab), _}) =>
+        | Some({user_def: Some(def_elab), model_t, model_types, _}) =>
           /* (^ticket(722)) this use's definition, for the slide's compiled
              run to call view on where its expansion holds none (a macro's) */
           HazelJitRun.note_def(info.id, def_elab);
+          note_aside_model_t(model, model_t, model_types);
           let view_term = term =>
             Exp(term)
             |> info.utility.term_to_seg(~inline=true)

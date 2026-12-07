@@ -19,6 +19,10 @@ type raw_livelit = {
   name: string,
   id: Id.t,
   model_t: TermBase.Typ.t,
+  /* (^ticket(994)) a user livelit's own type members (type Keys = ...),
+     by name, which model_t may name: for carrying a JS model back to Hazel
+     with each number's type. Empty for a builtin. */
+  model_types: list((string, TermBase.Typ.t)),
   model_default: model_exp,
   expansion_t: TermBase.Typ.t,
   expand: model_exp => option(expansion_exp),
@@ -78,6 +82,7 @@ let raw_of_builtin = (module B: BuiltinLivelit): raw_livelit => {
   name: B.name,
   id: Id.mk_str(B.name),
   model_t: B.hazel_model_t,
+  model_types: [],
   model_default: B.model_to_hazel(B.model_default),
   expansion_t: B.hazel_expansion_t,
   expand: (exp: model_exp) =>
