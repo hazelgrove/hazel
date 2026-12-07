@@ -247,7 +247,9 @@ let keep_textarea_focus = (): unit => {
         Js.Unsafe.set(area, "selectionDirection", Js.string(direction));
       | None => kept_textarea := None
       }
-    | _ => kept_textarea := None
+    | Some(TextAreaFocus(_))
+    | Some(EditorFocus)
+    | None => kept_textarea := None
     };
   };
 };

@@ -1067,14 +1067,9 @@ module Caret = {
       }
     };
 
-  /* Compute inner offset using a known token (avoids generalized_neighbor
-   * which unselects and gives wrong results during char-level selection). */
-  let inner_offset_for_token = (idx: int, token: Token.t): int =>
-    token_offset(token, idx);
-
-  /* Like inner_offset_for_token but counts GRAPHEMES, not display columns: a
-     wide char (e.g. an emoji) is one grapheme but two columns. Used for
-     clipboard text slicing, where the column count would over-trim. */
+  /* Inner offset in GRAPHEMES, not display columns: a wide char (e.g. an
+     emoji) is one grapheme but two columns. Used for clipboard text
+     slicing, where the column count would over-trim. */
   let inner_grapheme_offset = (idx: int): int => idx + 1;
 
   /* Grid position of the caret */

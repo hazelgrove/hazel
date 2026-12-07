@@ -254,7 +254,9 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
             && m.last.row >= first
             && m.origin.row <= last;
           | Tile(t) => List.exists(t.children, ~f=contains_comment)
-          | _ => false
+          | Secondary(_)
+          | Grout(_)
+          | Projector(_) => false
           },
       seg,
     );
@@ -290,19 +292,16 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
                  if (offset == 0 || !affected(row)) {
                    (next, line);
                  } else {
-                   let n = ref(0);
-                   while (n^ < String.length(line) && line.[n^] == ' ') {
-                     incr(n);
-                   };
-                   let k = d == Direction.Right ? n^ + 2 : max(0, n^ - 2);
-                   record(row, k - n^);
+                   let n = Token.leading_spaces(line);
+                   let k = d == Direction.Right ? n + 2 : max(0, n - 2);
+                   record(row, k - n);
                    (
                      next,
                      String.make(k, ' ')
                      ++ String.sub(
                           line,
-                          ~pos=n^,
-                          ~len=String.length(line) - n^,
+                          ~pos=n,
+                          ~len=String.length(line) - n,
                         ),
                    );
                  };
@@ -715,15 +714,11 @@ let rec go =
       let comment_join =
         switch (d, settings.indentation_ux, comment_indent_prefix(z)) {
         | (Local(Left, ByChar), true, Some((prefix, spaces, suffix))) =>
-          let previous = ListUtil.last(String.split(prefix, ~on='\n'));
-          let n = ref(0);
-          while (n^ < String.length(previous)
-                 && Char.equal(previous.[n^], ' ')) {
-            incr(n);
-          };
           let indent =
             if (String.contains(prefix, '\n')) {
-              n^;
+              Token.leading_spaces(
+                ListUtil.last(String.split(prefix, ~on='\n')),
+              );
             } else {
               switch (Zipper.generalized_neighbor(Right, z)) {
               | Some(p) => Measured.find_p(p, syntax.measured).origin.col

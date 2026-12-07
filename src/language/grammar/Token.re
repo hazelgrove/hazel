@@ -120,6 +120,15 @@ let is_string_or_comment = t =>
 let is_string_or_comment_delim = t =>
   is_string_delim(t) || is_comment_delim(t) || is_quoted_label_delim(t);
 
+/* Number of leading ASCII spaces in one line of a token's text. */
+let leading_spaces = (line: string): int => {
+  let n = ref(0);
+  while (n^ < String.length(line) && Char.equal(line.[n^], ' ')) {
+    incr(n);
+  };
+  n^;
+};
+
 /* Source indentation is recomputed for code, but leading whitespace inside
    a comment is content. Scan ASCII delimiters without changing UTF-8 bytes;
    hashes in strings or quoted labels must not open comments. */

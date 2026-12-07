@@ -254,7 +254,8 @@ let inner_locator_of_piece = (p: option(Piece.t)): option(inner_locator) =>
     | _ => None
     }
   | Some(Secondary(s)) => Some(SecondaryId(s.id))
-  | _ => None
+  | Some(Grout(_) | Projector(_))
+  | None => None
   };
 
 /* Navigate so the right-generalized neighbor is the shard identified

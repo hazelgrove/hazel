@@ -70,8 +70,17 @@ module Update = {
              | Format(_)
              | AdjustIndent(_, _)
              | ApplyCompletion(_)
-             | ToggleLineComment => Always
-             | Project(_)
+             | ToggleLineComment
+             /* These change the layout and move the caret */
+             | Project(NewlineInString | JoinTextLines(_)) => Always
+             | Project(
+                 SampleFocus(_) | SetIndicated(_) | RemoveIndicated |
+                 SetSyntax(_) |
+                 SetModel(_) |
+                 Focus(_) |
+                 Escape(_) |
+                 EscapeToLineEnd(_),
+               )
              | Unselect(_)
              | Structural(_)
              | Probe(_) => Never

@@ -680,12 +680,7 @@ let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
               | None => 0
               };
             } else {
-              let line = Util.ListUtil.last(lines);
-              let n = ref(0);
-              while (n^ < String.length(line) && line.[n^] == ' ') {
-                incr(n);
-              };
-              n^;
+              Token.leading_spaces(Util.ListUtil.last(lines));
             };
           "\n" ++ String.make(indent, ' ');
         } else {
