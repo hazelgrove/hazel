@@ -174,9 +174,9 @@ module Ctr = {
     | Unknown => false
     | Infinite => false
     | Finite(all_ctrs) =>
-      Map.for_alli(all_ctrs, ~f=(~key, ~data as _) =>
-        Core.Set.mem(seen_ctrs, key)
-      )
+      Map.for_alli(all_ctrs, ~f=(~key, ~data as _)
+        /* `Core.` because `Set` is shadowed by `Ctr.Set` above. */
+        => Core.Set.mem(seen_ctrs, key))
     };
   };
 };
@@ -215,6 +215,8 @@ module Matrix = {
   let rev = (m: t): t => List.rev(m);
 };
 
+/* Holds Core sets, which carry comparator closures: do not derive eq or
+   compare, or use `==` / `=`, on `Seen.t`. */
 module Seen = {
   // [@deriving (show({with_path: false}), sexp, yojson)]
   type t = {
