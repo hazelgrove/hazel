@@ -88,7 +88,15 @@ let select_line = (z: t): t => {
 /* Uncomment: extract content from comment pieces, destroy
  * selection, and re-insert the content as code. */
 let uncomment = (z: t, ~root): option(t) => {
-  let text = uncommented_text(z.selection.content);
+  /* insert_text auto-indents each linebreak it inserts, so a continuation
+   * row's own leading spaces would be added on top of that indent. */
+  let text =
+    uncommented_text(z.selection.content)
+    |> String.split(~on='\n')
+    |> List.mapi(~f=(i, line) =>
+         i == 0 ? line : String.lstrip(~drop=Char.equal(' '), line)
+       )
+    |> String.concat(~sep="\n");
   let z = Zipper.destroy_selection(z);
   Some(insert_text(z, text, ~root));
 };
@@ -239,8 +247,11 @@ let go = (z: t, ~root): option(t) =>
   if (z.selection.content != []) {
     toggle_multi(z, ~root);
   } else {
-    switch (z.caret, Zipper.generalized_neighbor(Right, z)) {
-    | (Inner(_), Some(Piece.Secondary(w)))
+    /* Inside a multiline comment, or just before it: unwrap the whole
+     * comment. toggle_single would select only the current row, since
+     * Select.to_linebreak stops at the comment's internal newline. */
+    switch (Zipper.generalized_neighbor(Right, z)) {
+    | Some(Piece.Secondary(w))
         when
           Secondary.is_comment(w)
           && String.contains(Secondary.get_string(w.content), '\n') =>
@@ -248,6 +259,7 @@ let go = (z: t, ~root): option(t) =>
       | Some(z) => uncomment(z, ~root)
       | None => None
       }
-    | _ => toggle_single(z, ~root)
+    | Some(Secondary(_) | Tile(_) | Grout(_) | Projector(_))
+    | None => toggle_single(z, ~root)
     };
   };

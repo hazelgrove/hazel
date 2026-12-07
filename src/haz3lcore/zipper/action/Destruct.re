@@ -186,13 +186,26 @@ let destruct_with_cleanup = (d: Direction.t, z: t, ~root): option(t) => {
   Zipper.rescan_reassemble(d, z, ~root);
 };
 
-/* Delete from caret to start of line (Cmd+Backspace). */
+/* Delete from caret to start of line (Cmd+Backspace). On a continuation row
+ * of a multiline comment, Select.to_linebreak steps by character and stops
+ * at the comment's internal linebreak, so the selection stays inside the
+ * comment and normalizing keeps the rest of it. Elsewhere select by token. */
 let delete_to_line_start = (z: t, ~root): option(t) => {
   let z = Zipper.unselect(z);
-  let* z = Zipper.do_until_linebreak(Select.local(Left), Left, z);
+  let on_continuation_row =
+    switch (z.caret, Zipper.caret_token(z)) {
+    | (Inner(idx), Some(token)) when Zipper.multiline_step(Left, z) =>
+      String.contains(fst(Token.split_nth(token, idx + 1)), '\n')
+    | (Inner(_) | Outer, _) => false
+    };
+  let* z =
+    on_continuation_row
+      ? Select.to_linebreak(Left, z)
+      : Zipper.do_until_linebreak(Select.local(Left), Left, z);
   if (Selection.is_empty(z.selection)) {
     Some(z);
   } else {
+    let z = Zipper.normalize_char_selection(z);
     let z = capture(z);
     let z = destroy_selection(z);
     let z =

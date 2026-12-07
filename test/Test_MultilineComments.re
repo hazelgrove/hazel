@@ -361,6 +361,36 @@ let tests = (
       let z = at("#1 +\n2#", 1, 1) |> perform(_, [ToggleLineComment]);
       check(string, "uncommented", "1 +\n2", printed(z));
     }),
+    run(
+      "toggle just before a multiline comment unwraps the entire comment", () => {
+      let z = at("#1 +\n2# + 3", 0, 0) |> perform(_, [ToggleLineComment]);
+      check(string, "at row start", "1 +\n2 + 3", printed(z));
+      let text = "let f = fun x ->\n  #1 +\n  2# in f";
+      let z = at(text, 1, 2) |> perform(_, [ToggleLineComment]);
+      check(
+        string,
+        "after indentation",
+        "let f = fun x ->\n  1 +\n  2 in f",
+        printed(z),
+      );
+    }),
+    run("uncommenting does not indent continuation rows twice", () => {
+      let text = "let f = fun x ->\n  #1 +\n  2# in f";
+      let z = at(text, 1, 4) |> perform(_, [ToggleLineComment]);
+      check(
+        string,
+        "continuation keeps its indent",
+        "let f = fun x ->\n  1 +\n  2 in f",
+        printed(z),
+      );
+    }),
+    run("Cmd+Backspace on a continuation row stops at the row start", () => {
+      let z =
+        at("# first\n  second third # 1", 1, 10)
+        |> perform(_, [Destruct(Line(Left))]);
+      check(string, "row prefix deleted", "# first\nhird # 1", printed(z));
+      check_point(1, 0, z);
+    }),
     run("joining an internal newline preserves the closing delimiter", () => {
       let z =
         at("#first\nsecond# 1", 1, 0)
