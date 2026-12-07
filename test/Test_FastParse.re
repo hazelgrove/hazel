@@ -226,6 +226,11 @@ let tests = (
       "bare tuples at a member",
       "let m = {\n  let a, b = 1, 2;\n  let c = a, b\n} in m",
     ),
+    semantic("a labeled bare tuple at a let", "let a = x=1, y=2 in a.y"),
+    semantic(
+      "a labeled bare tuple at a member",
+      "let m = {\n  let a = x=1, y=2;\n  let b, c = 1, z=3\n} in m",
+    ),
     semantic(
       "a member destructuring a labeled tuple",
       "let m = {\n  let (a, b=c) = (1, b=2)\n} in m",

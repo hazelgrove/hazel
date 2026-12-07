@@ -473,6 +473,10 @@ let tests =
          Equivalence against MakeTerm is the contract that matters. */
       menhir_maketerm_equivalent_test("multi-param fun", "fun a, b -> a + b"),
       menhir_maketerm_equivalent_test(
+        "a labeled bare tuple at a let",
+        "let a, b = x=1, 2 in a",
+      ),
+      menhir_maketerm_equivalent_test(
         "a module's last member a hole",
         "let m = {\n  let a = 1;\n  ?\n} in m",
       ),
