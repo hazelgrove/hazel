@@ -4352,6 +4352,74 @@ let char_selection_tests = [
     },
   ),
   test_case(
+    "Copy selection starting mid-line keeps later lines' indentation",
+    `Quick,
+    () => {
+      let before = "let x =\n  let y =\n    ";
+      let selected = "1\n  in y\nin x";
+      let after = "";
+      check(
+        testable(Fmt.string, String.equal),
+        "clipboard",
+        selected,
+        copied_text(
+          parse_zipper(before ++ "§" ++ selected ++ "¦" ++ after),
+        ),
+      );
+    },
+  ),
+  test_case(
+    "Copy multi-line tuple keeps its indentation",
+    `Quick,
+    () => {
+      let before = "let t = ";
+      let selected = "(\n  1,\n  2\n)";
+      let after = " in t";
+      check(
+        testable(Fmt.string, String.equal),
+        "clipboard",
+        selected,
+        copied_text(
+          parse_zipper(before ++ "§" ++ selected ++ "¦" ++ after),
+        ),
+      );
+    },
+  ),
+  test_case(
+    "Copy multi-line module keeps its indentation",
+    `Quick,
+    () => {
+      let before = "let m = ";
+      let selected = "{\n  let x = 1;\n  let y = 2\n}";
+      let after = " in m";
+      check(
+        testable(Fmt.string, String.equal),
+        "clipboard",
+        selected,
+        copied_text(
+          parse_zipper(before ++ "§" ++ selected ++ "¦" ++ after),
+        ),
+      );
+    },
+  ),
+  test_case(
+    "Copy selection through a module starting mid-line",
+    `Quick,
+    () => {
+      let before = "let m = {\n  let x = ";
+      let selected = "1;\n  let y = 2\n} in m";
+      let after = "";
+      check(
+        testable(Fmt.string, String.equal),
+        "clipboard",
+        selected,
+        copied_text(
+          parse_zipper(before ++ "§" ++ selected ++ "¦" ++ after),
+        ),
+      );
+    },
+  ),
+  test_case(
     "Probe text keeps the program's indentation",
     `Quick,
     () => {

@@ -20,6 +20,9 @@ let insert_string = (s: string, point: Point.t, rows: list(string)) => {
   };
 };
 
+/* Point columns come from Measured on the raw segment, so they include
+ * the real indentation (Secondary space pieces) and line up exactly with
+ * the printed rows. No extra indent offset is needed. */
 let add_caret =
     (
       ~caret: option((string, Point.t)),
