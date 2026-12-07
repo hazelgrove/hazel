@@ -406,7 +406,7 @@ module Chooser = {
       };
     switch (action |> update(SyntaxTerm.get(info)) |> SyntaxTerm.put(info)) {
     | None => Effect.Ignore
-    | Some(term) => parent(SetTerm(term, false))
+    | Some(term) => parent(SetTerm(term))
     };
   };
 

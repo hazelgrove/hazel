@@ -199,10 +199,6 @@ let find_t = (t: Tile.t, map): measurement => {
     last: last.last,
   };
 };
-let find_splice_info = (~msg="", s: Base.splice, map): splice_info =>
-  try(Id.Map.find(s.id, map.splices)) {
-  | _ => failwith("find_splice_info: " ++ msg)
-  };
 let find_splice_info_opt = (s: Base.splice, map): option(splice_info) =>
   Id.Map.find_opt(s.id, map.splices);
 
@@ -641,7 +637,8 @@ let rec splice_sizes = (seg: Segment.t): Id.Map.t(Point.t) =>
           acc,
           t.children,
         )
-      | _ => acc
+      | Base.Grout(_)
+      | Base.Secondary(_) => acc
       },
     Id.Map.empty,
     seg,

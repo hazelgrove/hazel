@@ -3141,18 +3141,11 @@ let any_to_segment =
   p |> PrettySegment.select;
 };
 
-let rec collect_splices = (acc: Id.Map.t(Piece.t), seg: Segment.t) =>
+let splice_map = (seg: Segment.t): Id.Map.t(Piece.t) =>
   List.fold_left(
-    (acc, p: Piece.t) =>
-      switch (p) {
-      | Splice(s) => collect_splices(Id.Map.add(s.id, p, acc), s.content)
-      | Tile(t) => List.fold_left(collect_splices, acc, t.children)
-      | Projector(pr) => collect_splices(acc, pr.syntax)
-      | Grout(_)
-      | Secondary(_) => acc
-      },
-    acc,
-    seg,
+    (acc, s: Base.splice) => Id.Map.add(s.id, Piece.Splice(s), acc),
+    Id.Map.empty,
+    Segment.splices(seg),
   );
 
 let rec reuse_splices =
@@ -3196,7 +3189,7 @@ let any_to_projector_segment =
     : Segment.t => {
   let seg = any_to_segment(~already_paren, ~settings, any);
   if (preserve_splices) {
-    reuse_splices(collect_splices(Id.Map.empty, original_syntax), seg);
+    reuse_splices(splice_map(original_syntax), seg);
   } else {
     seg;
   };

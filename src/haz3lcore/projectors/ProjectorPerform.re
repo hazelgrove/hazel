@@ -407,12 +407,16 @@ let go =
         Ok(update(f, id, z));
       };
     };
-  | SetTerm(idx, term, preserve_splices) =>
+  | SetTerm(idx, term) =>
     let id = projector_idx_to_id(idx);
     let f = (p: Base.projector) => {
       ...p,
       syntax:
-        term_to_segment(~original_syntax=p.syntax, ~preserve_splices, term),
+        term_to_segment(
+          ~original_syntax=p.syntax,
+          ~preserve_splices=false,
+          term,
+        ),
     };
     Ok(
       inside_projector(id, z)

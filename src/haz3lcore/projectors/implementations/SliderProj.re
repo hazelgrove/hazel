@@ -57,9 +57,7 @@ module M: Projector = {
   let view = ({info, parent, _}: View.args(model, action)) =>
     View.mk(
       Util.WebUtil.range(
-        ~attrs=[
-          Attr.on_input((_, v) => parent(SetTerm(put(info, v), false))),
-        ],
+        ~attrs=[Attr.on_input((_, v) => parent(SetTerm(put(info, v))))],
         info |> get |> Bigint.to_string,
       ),
     );

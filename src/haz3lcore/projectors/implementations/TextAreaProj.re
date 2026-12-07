@@ -81,7 +81,7 @@ let textarea =
       Attr.id(Id.cls(info.id)),
       Attr.on_keydown(key_handler(info.id, ~parent)),
       Attr.on_input((_, str) =>
-        Effect.(Many([parent(SetTerm(str |> put(info), false))]))
+        Effect.(Many([parent(SetTerm(str |> put(info)))]))
       ),
       /* Note: adding these handlers below because
        * currently these are handled on page level.

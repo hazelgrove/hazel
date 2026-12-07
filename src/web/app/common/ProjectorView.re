@@ -357,8 +357,7 @@ let handle = (idx, kind, action: external_action): Action.t =>
   | EscapeToLineEnd(kind) => Project(EscapeToLineEnd(idx, kind))
   | SetSyntax(f) => Project(SetSyntax(idx, kind, f))
   | SampleFocus(sc) => Project(SampleFocus(sc))
-  | SetTerm(term, preserve_splices) =>
-    Project(SetTerm(idx, term, preserve_splices))
+  | SetTerm(term) => Project(SetTerm(idx, term))
   | Probe(p) => Probe(p)
   | FocusById(_) => failwith("FocusById: intercepted in parent closure")
   };
@@ -541,22 +540,9 @@ let mk_view =
     ViewCache.misses := ViewCache.misses^ + 1;
     let (module P) = ProjectorInit.to_module(p.kind);
     let idx = List.find_index(x => x == p.id, projector_list) |> Option.get;
-    /* Walk the projector's syntax (including tile children) collecting every
-     * splice regardless of nesting. Splices inside nested projectors are not
-     * collected — those belong to the inner projector. */
-    let rec collect_splices = (seg: Base.segment): list(Base.splice) =>
-      List.concat_map(
-        (p: Base.piece) =>
-          switch (p) {
-          | Splice(s) => [s, ...collect_splices(s.content)]
-          | Tile(t) => List.concat_map(collect_splices, t.children)
-          | Projector(_)
-          | Grout(_)
-          | Secondary(_) => []
-          },
-        seg,
-      );
-    let splices = collect_splices(p.syntax);
+    /* Every splice in the projector's syntax regardless of nesting, except
+     * those inside nested projectors (they belong to the inner projector). */
+    let splices = Segment.direct_splices(p.syntax);
     let splice_view = (id: Id.t) =>
       switch (List.find_index((s: Base.splice) => s.id == id, splices)) {
       | None => span_c("splice-missing", [Node.text("?")])

@@ -107,7 +107,7 @@ module M: Projector = {
               );
 
             switch (updated_term) {
-            | Some(s) => parent(SetTerm(s, false))
+            | Some(s) => parent(SetTerm(s))
             | None =>
               print_endline("Warning - LivelitProj.view: lift_term failed");
               Ui_effect.Ignore;

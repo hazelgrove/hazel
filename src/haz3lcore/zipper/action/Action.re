@@ -80,7 +80,7 @@ type project =
   | SetIndicated(chooser) /* Project syntax at caret */
   | RemoveIndicated /* Remove projector at caret */
   | SetSyntax(int, ProjectorCore.Kind.t, Base.segment) /* Set underlying syntax */
-  | SetTerm(int, Language.Any.t, bool) /* Set underlying term, optionally preserving original splices */
+  | SetTerm(int, Language.Any.t) /* Set underlying term (splices get fresh ids) */
   | SetModel(int, ProjectorCore.Kind.t, string) /* Set serialized model (projector or refractor) */
   | Focus(int, ProjectorCore.Kind.t, option(Util.Direction.t)) /* Pass control to projector */
   | Escape(int, Direction.t) /* Pass control to parent editor */

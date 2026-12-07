@@ -60,7 +60,7 @@ module M: Projector = {
         ~attrs=
           [
             Attr.create("type", "checkbox"),
-            Attr.on_input((_, _) => parent(SetTerm(toggle(info), false))),
+            Attr.on_input((_, _) => parent(SetTerm(toggle(info)))),
           ]
           @ (info |> get ? [Attr.checked] : []),
         (),

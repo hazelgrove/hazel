@@ -188,7 +188,7 @@ module M: Projector = {
                             content,
                           }),
                         ),
-                        parent(SetTerm(put(info, csv_data), false)),
+                        parent(SetTerm(put(info, csv_data))),
                       ]),
                     );
                   },
@@ -207,7 +207,7 @@ module M: Projector = {
                     Attr.on_click(_ => {
                       Effect.Many([
                         local(Reset),
-                        parent(SetTerm(reset_syntax(info), false)),
+                        parent(SetTerm(reset_syntax(info))),
                       ])
                     }),
                     Attr.class_("reset-button"),
@@ -237,7 +237,7 @@ module M: Projector = {
                         };
                       Effect.Many([
                         local(ToggleHeaders),
-                        parent(SetTerm(put(info, csv_data), false)),
+                        parent(SetTerm(put(info, csv_data))),
                       ]);
                     }),
                     Attr.title("Toggle headers"),
