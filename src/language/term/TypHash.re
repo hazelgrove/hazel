@@ -12,14 +12,16 @@
    whose Html views are trees of such applications, the answers were 88% of
    a click on a drawing editor in Firefox.
 
-   Three independent 30-bit hashes make the key, about 90 bits: two
-   different types sharing one is negligible at any size, and the price of
-   it would be one wrong cached answer to a question about those two types.
-   Each lane runs its own finalizer after every step, so a difference in
-   any bit of a part reaches every bit of the lane, and two parts that
-   differ the same way cannot cancel. (With a multiply alone, a difference
-   only moved toward the high bits: two of three parts flipped in bit 28 or
-   29 hashed alike.)
+   Three 30-bit lanes make the key, about 90 bits: two different types
+   sharing one is negligible at any size, and the price of it would be one
+   wrong cached answer to a question about those two types. Each lane runs
+   its own finalizer after every step, so a difference in any bit of a part
+   reaches every bit of the lane, and two parts that differ the same way
+   cannot cancel. (With a multiply alone, a difference only moved toward
+   the high bits: two of three parts flipped in bit 28 or 29 hashed alike.)
+   The lanes are independent only above the leaves: a leaf is one int, and
+   all three lanes are derived from it (of_int). Names become leaves by
+   interning (of_string), so source text cannot choose them.
 
    A type holding an expression, a signature or projector data gets no hash
    (None), and callers then compute as if there were no cache. Binder names
@@ -50,6 +52,8 @@ let mix = ((a, b, c): t, (x, y, z): t): t => (
   fin1(b lxor y),
   fin2(c lxor z),
 );
+/* A leaf: all three lanes from one 30-bit int, each lane a bijection of
+   it, so two leaves meet only if their ints do. */
 let of_int = (n: int): t => (
   fin0(n land mask),
   fin1(n lxor 0x2545f491 land mask),
@@ -77,7 +81,15 @@ let tag = (n: int): t => of_int(n * 1009 + 17);
 let combine = (n: int, parts: list(t)): t =>
   List.fold(parts, ~init=tag(n), ~f=mix);
 
-/* The WeakMap, made on first use: native builds never evaluate. */
+/* The WeakMap, made on first use. Only under js_of_ocaml: elsewhere
+   [hash] gives None and callers compute as if there were no cache. */
+let on_js =
+  switch (Stdlib.Sys.backend_type) {
+  | Other("js_of_ocaml") => true
+  | Native
+  | Bytecode
+  | Other(_) => false
+  };
 let table: Lazy.t(Js.Unsafe.any) =
   lazy(Js.Unsafe.new_obj(Js.Unsafe.get(Js.Unsafe.global, "WeakMap"), [||]));
 
@@ -102,9 +114,13 @@ let remember = (ty: TermBase.Typ.t, h: option(t)): option(t) => {
 };
 
 let rec hash = (ty: TermBase.Typ.t): option(t) =>
-  switch (remembered(ty)) {
-  | Some(h) => h
-  | None => remember(ty, compute(ty))
+  if (!on_js) {
+    None;
+  } else {
+    switch (remembered(ty)) {
+    | Some(h) => h
+    | None => remember(ty, compute(ty))
+    };
   }
 and compute = (ty: TermBase.Typ.t): option(t) => {
   open Util.OptUtil.Syntax;
