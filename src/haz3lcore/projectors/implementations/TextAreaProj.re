@@ -5,7 +5,7 @@ open ProjectorBase;
 let string_of = (any: Language.Any.t): option(string) =>
   switch (any) {
   | Exp({term: Atom(String(s)), _}) =>
-    Some(StringUtil.unescape_linebreaks(s))
+    Some(s)
   | _ => None
   };
 
@@ -27,7 +27,7 @@ let put = (info, s: string): Base.segment =>
       | Exp(any) =>
         Exp({
           ...any,
-          term: Atom(String(StringUtil.escape_linebreaks(s))),
+          term: Atom(String(s)),
         })
       | _any => failwith("TextArea: put: not string literal"),
       info.syntax,
