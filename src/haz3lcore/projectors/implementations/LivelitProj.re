@@ -1891,6 +1891,7 @@ module M: Projector = {
   /* One action on the state aside, then a repaint: no commit */
   let aside_inject =
       (
+        ~id: Id.t,
         ~key: string,
         ~def_elab: TermBase.Exp.t,
         ~repaint: unit => Ui_effect.t(unit),
@@ -1977,6 +1978,10 @@ module M: Projector = {
         Hashtbl.replace(aside_store, key, st');
         incr(aside_updates);
         publish_aside();
+        /* the use's view is cached by its version (version_of): bump it,
+           or the repaint draws the cached view and the game shows only
+           when something else redraws it */
+        touch(id);
         repaint();
       | Error(e) =>
         print_endline("LivelitProj: aside update: " ++ e);
@@ -2001,7 +2006,7 @@ module M: Projector = {
         ~attrs=[Attr.classes(["livelit-user-error"])],
         [Node.text(msg)],
       );
-    let inject = aside_inject(~key, ~def_elab, ~repaint);
+    let inject = aside_inject(~id, ~key, ~def_elab, ~repaint);
     let mvu: HazelDOM.t = {
       inject,
       view_term,
