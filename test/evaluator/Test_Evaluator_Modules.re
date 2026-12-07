@@ -111,7 +111,8 @@ let test_module_sum_payload_in_another_module =
     )
   });
 
-/* ...shadowing an outer type of the same name */
+/* A module's sum shadows an outer type of the same name, and a match on its
+   constructors runs */
 let test_module_sum_shadows_outer_type =
   test_case(
     "A module's sum shadows an outer type of the same name", `Quick, () => {
