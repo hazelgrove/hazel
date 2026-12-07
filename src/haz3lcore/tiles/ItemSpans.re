@@ -1,6 +1,6 @@
 open Util;
 
-/* A program's items by piece structure alone (plans/hierarchical-spans.md):
+/* A program's items by piece structure alone:
    the one division the per-item layers and the cells share. A level is the
    program's top level, a module literal's member list or a member that is
    a let chain, and on demand a definition's body; its spans are its items,
@@ -134,7 +134,9 @@ let right_operand = (p: Piece.t): Precedence.t =>
     } else {
       Precedence.min;
     };
-  | _ => Precedence.max
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => Precedence.max
   };
 
 /* a function body shares its segment with its `fun x ->` head */
@@ -641,7 +643,8 @@ let build =
              chain's first item */
           | (Stmt, _, None) when sort == Sort.Mod && opens_chain(arr, c0, c1) =>
             Id.derive(~salt="chain", Piece.id(arr[f]))
-          | _ => Piece.id(arr[f])
+          | (Def | Use, None, None)
+          | (Stmt | Tail, _, None) => Piece.id(arr[f])
           };
         /* the slot's start: its first line's, with the comment lines
            directly above */
@@ -697,7 +700,8 @@ let build =
             Option.bind(site_at(arr, h, c1), s =>
               Option.map(((_, b: Tile.t)) => b.id, brace_of(arr, s))
             )
-          | _ => None
+          | (Def, None)
+          | (Use | Stmt | Tail, _) => None
           };
         {
           anchor,
@@ -849,7 +853,8 @@ let head = (lv: level, k: int): option((int, Tile.t)) => {
 let site_of = (lv: level, k: int): option(site) =>
   switch (lv.spans[k].kind, head(lv, k)) {
   | (Def, Some((h, _))) => site_at(lv.pieces, h, snd(lv.spans[k].core))
-  | _ => None
+  | (Def, None)
+  | (Use | Stmt | Tail, _) => None
   };
 
 /* the member level of a module literal's members, in a level starting at
@@ -955,7 +960,7 @@ let chain = (lv: level, k: int): option(level) => {
         )
       ),
     );
-  | _ => None
+  | (_, Stmt | Def | Use | Tail) => None
   };
 };
 

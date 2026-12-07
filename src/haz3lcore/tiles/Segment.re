@@ -1453,8 +1453,9 @@ let is_in_tile = (p: Piece.t): bool =>
   | _ => false
   };
 /* top-level item slices: each ends with an `…in` tile or top-level `;`
-   (the rest is the tail). Per-item completion's unit, and ItemPersist's,
-   whose store keys are persisted; MakeTerm cuts by ItemSpans */
+   (the rest is the tail). Per-item completion's unit
+   (CanonicalCompletion.complete_items). ItemSpans cuts at a subset of
+   these (Test_ItemSpans) */
 let top_items = (seg: t): list(t) => {
   let arr = Array.of_list(seg);
   let len = Array.length(arr);

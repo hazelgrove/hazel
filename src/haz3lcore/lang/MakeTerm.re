@@ -2042,7 +2042,9 @@ let go =
 
 /* a Mod-rooted editor's Module wrapper: statics/elab reuse and DefStatics'
    per-document slot key on its id, so it is derived from the first item's
-   (stable per document, distinct across documents) */
+   (stable per document, distinct across documents). Every empty Mod-rooted
+   document shares the one fixed id: harmless while CompositionGo is the
+   only Mod-rooted editor */
 let empty_mod_wrap_id: Id.t = Id.mk();
 let wrap_module = (items: list(Mod.t)): Exp.t => {
   let id =
