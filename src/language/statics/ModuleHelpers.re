@@ -44,7 +44,8 @@ let rec collect_pat_type_refs = (ctx: Ctx.t, pat: Pat.t): CoCtx.t =>
       collect_pat_type_refs(ctx, p2),
     ])
   | Parens(p)
-  | Projector(_, p) => collect_pat_type_refs(ctx, p)
+  | Projector(_, p)
+  | Splice(p) => collect_pat_type_refs(ctx, p)
   | _ => CoCtx.empty
   };
 
@@ -93,7 +94,8 @@ let rec pat_for_bound_name = (name: Var.t, pat: Pat.t): Pat.t =>
       pat;
     }
   | Parens(inner)
-  | Projector(_, inner) => pat_for_bound_name(name, inner)
+  | Projector(_, inner)
+  | Splice(inner) => pat_for_bound_name(name, inner)
   | _ => pat
   };
 

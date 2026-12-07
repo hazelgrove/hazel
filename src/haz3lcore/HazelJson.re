@@ -59,7 +59,8 @@ module JsonADT = {
     | Closure(_, inner)
     | Filter(_, inner)
     | Asc(inner, _)
-    | Projector(_, inner) => strip_wrappers(inner)
+    | Projector(_, inner)
+    | Splice(inner) => strip_wrappers(inner)
     | _ => exp
     };
 

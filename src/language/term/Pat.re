@@ -41,7 +41,7 @@ let hole = (tms: list(TermBase.Any.t)): TermBase.Pat.term =>
   | [_, ..._] => MultiHole(tms)
   };
 
-let cls_of_term: Grammar.pat_term('a) => cls =
+let rec cls_of_term: type a. Grammar.pat_term(a) => cls =
   fun
   | Invalid(_) => Invalid
   | EmptyHole => EmptyHole
@@ -57,8 +57,9 @@ let cls_of_term: Grammar.pat_term('a) => cls =
   | TupLabel(_) => TupLabel
   | Tuple(_) => Tuple
   | Parens(_) => Parens
-  | Projector(_)
-  | Splice(_) => Projector
+  | Projector(_) => Projector
+  /* Splices are transparent, as in Exp.cls_of_term. */
+  | Splice(p) => cls_of_term(p.term)
   | Ap({term: Constructor(_), _}, _) => ApCons
   | Ap(_) => ApFunc
   | Asc(_) => Asc;

@@ -77,7 +77,7 @@ let hole = (tms: list(TermBase.Any.t)): TermBase.Typ.term =>
   | [_, ..._] => Unknown(Hole(MultiHole(tms)))
   };
 
-let cls_of_term: Grammar.typ_term('a) => cls =
+let rec cls_of_term: type a. Grammar.typ_term(a) => cls =
   fun
   | Unknown(Hole(Invalid(_))) => Invalid
   | Unknown(Hole(EmptyHole)) => EmptyHole
@@ -94,8 +94,9 @@ let cls_of_term: Grammar.typ_term('a) => cls =
   | Label(_) => Label
   | ExplicitNonlabel => ExplicitNonlabel
   | Parens(_) => Parens
-  | Projector(_)
-  | Splice(_) => Projector
+  | Projector(_) => Projector
+  /* Splices are transparent, as in Exp.cls_of_term. */
+  | Splice(t) => cls_of_term(t.term)
   | Sum(_) => Sum
   | Rec(_) => Rec
   | Poly(_) => Poly
@@ -647,8 +648,8 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
   };
   switch (term_of(ty)) {
   | Parens(t)
-  | Projector(_, t) =>
-    weak_head_normalize(~rec_counter=rec_counter + 1, ctx, t)
+  | Projector(_, t)
+  | Splice(t) => weak_head_normalize(~rec_counter=rec_counter + 1, ctx, t)
   | Var(x) =>
     switch (Ctx.lookup_alias(ctx, x)) {
     | Some(ty) => weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty)
@@ -813,7 +814,8 @@ let rec desugar_sig = (ctx: Ctx.t, ty: t): t => {
     | _ => Prod(fields) |> rewrap
     };
   | Parens(t) => Parens(desugar_sig(ctx, t)) |> rewrap
-  | Projector(_, t) => desugar_sig(ctx, t)
+  | Projector(_, t)
+  | Splice(t) => desugar_sig(ctx, t)
   | Arrow(t1, t2) =>
     Arrow(desugar_sig(ctx, t1), desugar_sig(ctx, t2)) |> rewrap
   | Prod(ts) => Prod(List.map(desugar_sig(ctx), ts)) |> rewrap
@@ -1146,7 +1148,8 @@ let rec is_arrow_like = (ty: t): bool =>
   | Arrow(_, _) => true
   | Poly(_, t) => is_arrow_like(t)
   | Parens(t)
-  | Projector(_, t) => is_arrow_like(t)
+  | Projector(_, t)
+  | Splice(t) => is_arrow_like(t)
   | _ => false
   };
 

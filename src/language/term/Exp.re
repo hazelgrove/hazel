@@ -83,7 +83,8 @@ let strip_projectors =
     ~f_exp=
       (continue, exp) =>
         switch (term_of(exp)) {
-        | Projector(_, e) => continue(e)
+        | Projector(_, e)
+        | Splice(e) => continue(e)
         | _ => continue(exp)
         },
     _,
