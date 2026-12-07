@@ -2201,7 +2201,7 @@ and uexp_to_info_map =
         && CoCtx.has_any(
              CoCtx.union([
                def.co_ctx,
-               CoCtx.mk(ctx, p_ana_ctx, body.co_ctx),
+               CoCtx.mk(ctx, p_ana.ctx, body.co_ctx),
                pat_typ_refs,
              ]),
              Pat.bound_vars(p),
@@ -2251,7 +2251,17 @@ and uexp_to_info_map =
                 }),
                 m,
               )
-            | _ => m
+            /* go always writes an InfoExp at a definition's id, so this
+               arm is unreachable; if it ever ran, reuse at fun_id would
+               quietly fail, as without this patch, rather than go wrong. */
+            | Some(
+                Info.InfoDrv(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) |
+                InfoMod(_) |
+                InfoSig(_) |
+                InfoMPat(_) |
+                Secondary(_),
+              )
+            | None => m
             };
           (Let(p_elab, fixf, body_elab) |> rewrap, m);
         };
@@ -2265,7 +2275,10 @@ and uexp_to_info_map =
            around a recursive let -- a module of recursive helpers, a
            function with one inside -- read a name that has no provenance
            in any reuse map, so none of it was ever reused, nor anything
-           that reads it. */
+           that reads it. When an outer binding has the same name, the name
+           did have provenance, but the wrong one: the let depended on that
+           outer binding, which it never reads, and editing it redid the
+           let. */
         ~co_ctx=
           CoCtx.union([
             requires_fixf ? CoCtx.mk(ctx, p_ana.ctx, def.co_ctx) : def.co_ctx,
