@@ -1753,6 +1753,298 @@ module M: Projector = {
     };
   };
 
+  /* (^ticket(994)) A use whose model is written aside("...") keeps its
+     state aside: not in the syntax, but in this table, keyed by that string
+     (a UUID). The text never changes as the state does, so no event commits,
+     and no edit re-runs the statics, the elaboration or the worker; the state
+     starts from the definition's init, is stepped by its update and drawn by
+     its view, each compiled (hazel-jit) or interpreted as ?jit_update and
+     ?jit_view say, and is kept as the last step left it: a JS value after a
+     compiled update, a Hazel value after an interpreted one, carried across
+     only when the other side needs it. What `aside` means to the program is
+     the program's (the slide defines it as the fresh model): the worker's run
+     cannot see this table. */
+  type aside_state =
+    | AsJs(Js_of_ocaml.Js.Unsafe.any)
+    | AsHazel(DHExp.t);
+  let aside_store: Hashtbl.t(string, aside_state) = Hashtbl.create(4);
+  let rec aside_key = (model: TermBase.Exp.t): option(string) =>
+    switch (model.term) {
+    | Parens(e) => aside_key(e)
+    | Ap(_, {term: Var("aside"), _}, arg) =>
+      switch (arg.term) {
+      | Atom(String(k)) => Some(k)
+      | Parens({term: Atom(String(k)), _}) => Some(k)
+      | _ => None
+      }
+    | _ => None
+    };
+  /* what the side's update and view cost, for globalThis.hazelLivelitAside */
+  let aside_updates = ref(0);
+  let aside_update_ms = ref(0.);
+  let aside_views = ref(0);
+  let aside_view_ms = ref(0.);
+  let aside_convert_ms = ref(0.);
+  let publish_aside = () =>
+    Js_of_ocaml.Js.Unsafe.set(
+      Js_of_ocaml.Js.Unsafe.global,
+      "hazelLivelitAside",
+      Js_of_ocaml.Js.Unsafe.obj([|
+        ("updates", Js_of_ocaml.Js.Unsafe.inject(aside_updates^)),
+        ("update_ms", Js_of_ocaml.Js.Unsafe.inject(aside_update_ms^)),
+        ("views", Js_of_ocaml.Js.Unsafe.inject(aside_views^)),
+        ("view_ms", Js_of_ocaml.Js.Unsafe.inject(aside_view_ms^)),
+        ("convert_ms", Js_of_ocaml.Js.Unsafe.inject(aside_convert_ms^)),
+        (
+          "update_compiled",
+          Js_of_ocaml.Js.Unsafe.inject(
+            HazelJitValue.enabled^ && HazelJitValue.update_on^,
+          ),
+        ),
+        (
+          "view_compiled",
+          Js_of_ocaml.Js.Unsafe.inject(
+            HazelJitValue.enabled^ && HazelJitValue.view_on^,
+          ),
+        ),
+      |]),
+    );
+  let timed = (r: ref(float), f: unit => 'a): 'a => {
+    let t0 = Util.BenchMarks.now();
+    let x = f();
+    r := r^ +. (Util.BenchMarks.now() -. t0);
+    x;
+  };
+  /* the compiled definition, when the switches let it be used */
+  let aside_compiled = (def_elab: TermBase.Exp.t, on: bool) =>
+    if (HazelJitValue.enabled^ && on) {
+      switch (HazelJitValue.view_of_def(~env=Builtins.env_init, def_elab)) {
+      | Ok(v) => Some(v)
+      | Error(why) =>
+        jit_warn(why);
+        None;
+      };
+    } else {
+      None;
+    };
+  let model_type = (v: HazelJitValue.view) =>
+    Hashtbl.find_opt(v.types.aliases, "Model");
+  let as_hazel = (def_elab, st: aside_state): DHExp.t =>
+    switch (st) {
+    | AsHazel(e) => e
+    | AsJs(js) =>
+      timed(aside_convert_ms, () =>
+        switch (aside_compiled(def_elab, true)) {
+        | Some(v) => HazelJitValue.of_js(v.types, model_type(v), js)
+        | None => failwith("aside: a JS state with no compiled definition")
+        }
+      )
+    };
+  let as_js = (st: aside_state): Js_of_ocaml.Js.Unsafe.any =>
+    switch (st) {
+    | AsJs(js) => js
+    | AsHazel(e) => timed(aside_convert_ms, () => HazelJitValue.to_js(e))
+    };
+  let aside_get =
+      (k: string, def_elab: TermBase.Exp.t): result(aside_state, string) =>
+    switch (Hashtbl.find_opt(aside_store, k)) {
+    | Some(st) => Ok(st)
+    | None =>
+      switch (UpdateCmdRunner.init_model(unsealed(def_elab))) {
+      | Ok(m) =>
+        Hashtbl.replace(aside_store, k, AsHazel(m));
+        Ok(AsHazel(m));
+      | Error(e) => Error(e)
+      }
+    };
+  /* One action on the state aside, then a repaint: no commit */
+  let aside_inject =
+      (
+        ~key: string,
+        ~def_elab: TermBase.Exp.t,
+        ~repaint: unit => Ui_effect.t(unit),
+        _gesture: HazelDOM.gesture,
+        action: DHExp.t,
+      )
+      : Ui_effect.t(unit) =>
+    switch (aside_get(key, def_elab)) {
+    | Error(e) =>
+      print_endline("LivelitProj: aside: " ++ e);
+      Ui_effect.Ignore;
+    | Ok(st) =>
+      let compiled =
+        switch (aside_compiled(def_elab, HazelJitValue.update_on^)) {
+        | None => None
+        | Some(v) =>
+          let update = HazelJitValue.get(v.members, "update");
+          if (HazelJitValue.typeof(update) != "function"
+              || HazelJitValue.has(update, "$missing")) {
+            None;
+          } else {
+            let m = as_js(st);
+            let a =
+              timed(aside_convert_ms, () => HazelJitValue.to_js(action));
+            switch (
+              timed(aside_update_ms, () =>
+                Js_of_ocaml.Js.Unsafe.fun_call(
+                  Js_of_ocaml.Js.Unsafe.fun_call(update, [|m|]),
+                  [|a|],
+                )
+              )
+            ) {
+            | cmd
+                when
+                  HazelJitValue.has(cmd, "c")
+                  && Js_of_ocaml.Js.to_string(
+                       Js_of_ocaml.Js.Unsafe.coerce(
+                         HazelJitValue.get(cmd, "c"),
+                       ),
+                     )
+                  == "Pure" =>
+              Some(AsJs(HazelJitValue.get(cmd, "v")))
+            | _ => None
+            | exception exn =>
+              jit_warn(Printexc.to_string(exn));
+              None;
+            };
+          };
+        };
+      let next =
+        switch (compiled) {
+        | Some(st') => Ok(st')
+        | None =>
+          switch (MvuShape.safe_evaluate_open(unsealed(def_elab))) {
+          | Error(e) => Error(e)
+          | Ok(record) =>
+            switch (MvuShape.record_field_open(record, "update")) {
+            | None => Error("no update")
+            | Some(update_fn) =>
+              let m = as_hazel(def_elab, st);
+              timed(aside_update_ms, () =>
+                switch (
+                  MvuShape.safe_evaluate(
+                    IdTagged.FreshGrammar.Exp.ap(
+                      Forward,
+                      IdTagged.FreshGrammar.Exp.ap(Forward, update_fn, m),
+                      action,
+                    ),
+                  )
+                ) {
+                | Error(_) as err => err
+                | Ok(cmd) =>
+                  switch (UpdateCmdRunner.run(cmd)) {
+                  | Ok((m', _)) => Ok(AsHazel(m'))
+                  | Error(e) => Error(e)
+                  }
+                }
+              );
+            }
+          }
+        };
+      switch (next) {
+      | Ok(st') =>
+        Hashtbl.replace(aside_store, key, st');
+        incr(aside_updates);
+        publish_aside();
+        repaint();
+      | Error(e) =>
+        print_endline("LivelitProj: aside update: " ++ e);
+        Ui_effect.Ignore;
+      };
+    };
+
+  /* A use whose state is aside: drawn from the table, by the compiled view
+     or the interpreter's, its events and ticks sent to aside_inject */
+  let aside_view =
+      (
+        ~id: Id.t,
+        ~key: string,
+        ~def_elab: TermBase.Exp.t,
+        ~repaint: unit => Ui_effect.t(unit),
+        ~view_term: TermBase.Exp.t => Node.t,
+        ~splice_view_at: string => option(Node.t),
+      )
+      : Node.t => {
+    let fail = msg =>
+      Node.div(
+        ~attrs=[Attr.classes(["livelit-user-error"])],
+        [Node.text(msg)],
+      );
+    let inject = aside_inject(~key, ~def_elab, ~repaint);
+    let mvu: HazelDOM.t = {
+      inject,
+      view_term,
+      splice_view: splice_view_at,
+      commit: HazelDOM.State,
+    };
+    switch (aside_get(key, def_elab)) {
+    | Error(e) => fail("aside: " ++ e)
+    | Ok(st) =>
+      ensure_subs(
+        ~id,
+        ~def_elab,
+        ~model_value=
+          Hashtbl.mem(subs_active, id)
+            ? None : Some(as_hazel(def_elab, st)),
+        ~inject,
+      );
+      incr(aside_views);
+      let compiled =
+        switch (aside_compiled(def_elab, HazelJitValue.view_on^)) {
+        | None => None
+        | Some(v) =>
+          switch (
+            timed(aside_view_ms, () =>
+              HazelJitDOM.go(
+                mvu,
+                v.types,
+                Js_of_ocaml.Js.Unsafe.fun_call(v.fn, [|as_js(st)|]),
+              )
+            )
+          ) {
+          | node => Some(node)
+          | exception exn =>
+            jit_warn(Printexc.to_string(exn));
+            None;
+          }
+        };
+      let node =
+        switch (compiled) {
+        | Some(node) => Ok(node)
+        | None =>
+          switch (MvuShape.safe_evaluate_open(unsealed(def_elab))) {
+          | Error(e) => Error(e)
+          | Ok(record) =>
+            switch (MvuShape.record_field_open(record, "view")) {
+            | None => Error("no view")
+            | Some(view_fn) =>
+              let m = as_hazel(def_elab, st);
+              timed(aside_view_ms, () =>
+                switch (
+                  MvuShape.safe_evaluate_open(
+                    IdTagged.FreshGrammar.Exp.ap(Forward, view_fn, m),
+                  )
+                ) {
+                | Error(_) as err => err
+                | Ok(cmd) =>
+                  switch (ViewCmdRunner.run(cmd)) {
+                  | Ok(html) =>
+                    Ok(HazelDOM.go(~elide_errors=true, mvu, html))
+                  | Error(_) as err => err
+                  }
+                }
+              );
+            }
+          }
+        };
+      publish_aside();
+      switch (node) {
+      | Ok(n) => n
+      | Error(e) => fail("aside view: " ++ e)
+      };
+    };
+  };
+
   let user_view =
       (
         ~stepping: bool,
@@ -1771,311 +2063,321 @@ module M: Projector = {
         ~live: option(TermBase.Exp.t),
       )
       : Node.t => {
-    let err = msg =>
-      switch (Hashtbl.find_opt(last_good_view, id)) {
-      | Some(node) =>
-        Node.div(~attrs=[Attr.classes(["livelit-pending"])], [node])
-      | None =>
-        Node.div(
-          ~attrs=[Attr.classes(["livelit-user-error"])],
-          [Node.text(msg)],
-        )
-      };
-    /* the last good view dimmed, or nothing yet to show */
-    let err_or_pending = () =>
-      Node.div(
-        ~attrs=[Attr.classes(["livelit-pending"])],
-        Option.to_list(Hashtbl.find_opt(last_good_view, id)),
-      );
-    let ok = (node: Node.t): Node.t => {
-      Hashtbl.replace(last_good_view, id, node);
-      node;
-    };
-    /* From the model in the SYNTAX -- `seed` shadows `model` below, and
-       the optimistic path deliberately passes the evaluated value. */
-    let seed = (~model, ~model_value): HazelDOM.t => {
-      inject:
-        event_inject(
-          ~stepping,
-          ~id,
-          ~print_term,
-          ~ll_name,
-          ~def_elab,
-          ~model,
-          ~model_value,
-          ~commit_model,
-          ~repaint,
-        ),
-      view_term,
-      splice_view: splice_view_at,
-      commit: HazelDOM.State,
-    };
-    ensure_subs(
-      ~id,
-      ~def_elab,
-      ~model_value,
-      ~inject=
-        event_inject(
-          ~stepping,
-          ~id,
-          ~print_term,
-          ~ll_name,
-          ~def_elab,
-          ~model,
-          ~model_value,
-          ~commit_model,
-          ~repaint,
-        ),
-    );
-    /* Optimistic entry: render it (interactive, full brightness) until
-       the authoritative sample content-converges with it or the syntax
-       model stops matching what we committed (external edit / undo). */
-    let opt =
-      switch (Hashtbl.find_opt(optimistic, id)) {
-      | None => None
-      | Some(entry) =>
-        /* An ephemeral entry never converges: no commit is in flight, so
-           the sample forever reflects the stale syntax — yielding to it
-           would silently revert the state. Converging also needs the
-           evaluated model: once the entry is gone, handlers compose from
-           model_value, which is keyed by the model term's id, and every
-           commit renews that id. Until the evaluator has run on the new
-           text it is None, and an event in that gap composes from the
-           SYNTAX model, whose splices are code rather than refs. A slow
-           browser lands events in the gap. */
-        /* Converged means the run has caught up with the optimistic
-           MODEL, not only its picture: a transient step that changes
-           nothing visible (a drag's Down, which only records that the
-           pointer is held) draws the same HTML as the stale sample, and
-           yielding to it then threw the step away -- the next MoveTo
-           composed from the pre-drag model, and the drag did nothing. */
-        /* the run has caught up with the optimistic model */
-        let caught_up =
-          switch (model_value) {
-          | Some(mv) =>
-            squish(print_term(mv)) == squish(print_term(entry.opt_model))
-          | None => false
-          };
-        /* (^ticket(722)) and so the compiled run's answers from this
-           livelit's event are no longer ahead of the worker's: kept while
-           the compiled run still holds for the page's program, else
-           retired (HazelJitRun.caught_up), whether or not the entry
-           converges (on a slide the run samples no view, so `live` is
-           None and it never does) */
-        if (caught_up) {
-          HazelJitRun.caught_up(~projector=id);
-        };
-        let converged =
-          !entry.opt_ephemeral
-          && caught_up
-          && (
-            switch (live) {
-            /* (made Hazel only here, once the models agree) */
-            | Some(l) =>
-              switch (Lazy.force(entry.opt_view.html)) {
-              | Ok(html) => Exp.fast_equal(l, html)
-              | Error(_) => false
-              }
-            | None => false
-            }
-          );
-        let model_print = squish(print_term(model));
-        /* The syntax's state among ours: first at or after the one matched
-           last, and only then earlier (an undo). A step back to a value
-           held before (28 to 30 and back to 28) is the commit just made,
-           at the end of the list; the first match found the 28 the
-           entry began from, took it for an undo and dropped the entry
-           (^report(49), the steps back). */
-        let idx = {
-          let rec find = (~from, i, xs) =>
-            switch (xs) {
-            | [] => None
-            | [x, ..._] when i >= from && x == model_print => Some(i)
-            | [_, ...rest] => find(~from, i + 1, rest)
-            };
-          switch (find(~from=entry.opt_matched, 0, entry.opt_outstanding)) {
-          | Some(i) => Some(i)
-          | None => find(~from=0, 0, entry.opt_outstanding)
-          };
-        };
-        let drop = () => {
-          touch(id);
-          Hashtbl.remove(optimistic, id);
-          None;
-        };
-        switch (idx) {
-        | _ when converged => drop()
+    switch (aside_key(model)) {
+    | Some(key) =>
+      aside_view(~id, ~key, ~def_elab, ~repaint, ~view_term, ~splice_view_at)
+    | None =>
+      let err = msg =>
+        switch (Hashtbl.find_opt(last_good_view, id)) {
+        | Some(node) =>
+          Node.div(~attrs=[Attr.classes(["livelit-pending"])], [node])
         | None =>
-          /* syntax shows something we never committed: external edit */
-          drop()
-        | Some(i) when i < entry.opt_matched =>
-          /* syntax rewound to an earlier state: undo */
-          drop()
-        | Some(i) =>
-          entry.opt_matched = i;
-          Some(entry);
-        };
-      };
-    /* (^ticket(722)) the compiled run's answer for this use, drawn
-       straight from its JS, while the run still holds for the page's
-       program (HazelJitRun.answer; ^report(50)'s next step 4: kept after
-       the worker's run catches up) */
-    let from_run =
-      switch (opt) {
-      | Some(_) => None
-      | None =>
-        switch (
-          HazelJitRun.answer(~fresh=src => Hashtbl.mem(optimistic, src), id)
-        ) {
-        | None => None
-        | Some((js, types)) =>
-          switch (HazelJitDOM.go(seed(~model, ~model_value), types, js)) {
-          | node =>
-            HazelJitValue.count("drawn from the compiled run");
-            Some(node);
-          | exception (HazelJit.Unsupported(why)) =>
-            jit_warn(
-              "the compiled run's answer drawn from the sample: " ++ why,
-            );
-            None;
-          | exception exn =>
-            jit_warn(
-              "the compiled run's answer drawn from the sample: "
-              ++ Printexc.to_string(exn),
-            );
-            None;
-          }
-        }
-      };
-    switch (opt, live) {
-    | (Some(entry), _) =>
-      switch (
-        draw_answer(
-          ~stepping,
-          seed(~model=entry.opt_model, ~model_value=Some(entry.opt_model)),
-          entry.opt_view,
-        )
-      ) {
-      | Ok(node) => ok(node)
-      | Error(e) => err(e)
-      }
-    | (None, _) when Option.is_some(from_run) => ok(Option.get(from_run))
-    | (None, Some(html)) =>
-      HazelJitValue.count("drawn from the run's sample");
-      ok(HazelDOM.go(~elide_errors=true, seed(~model, ~model_value), html));
-    | (None, None) =>
-      /* The run's model value when there is one: in the surface term
-         a marked field is only its code, not the ref it becomes. The
-         view is drawn from that value, but the handlers are seeded
-         with the SYNTAX model, as on the live path: a transient
-         event records the seed's print as the syntax state that is
-         "ours", and the evaluated value prints its splices as
-         SpliceRef(id, value) where the syntax prints their code. Seeded
-         with the value, that record never matched, so every preview
-         was dropped as an external edit -- and a drag, whose release
-         is a no-op on the pre-drag model, was lost entirely.
-         An unchanged definition and model draw what they drew last time,
-         without evaluating either (view_memo). */
-      let view_model = Option.value(model_value, ~default=model);
-      let view_fn = () =>
-        switch (MvuShape.safe_evaluate_open(def_elab)) {
-        | Error(e) => Error("livelit definition error: " ++ e)
-        | Ok(record) =>
-          switch (record_field(record, "view")) {
-          | None => Error("livelit definition is missing view")
-          | Some(view_fn) => Ok(view_fn)
-          }
-        };
-      let answer =
-        memo_view(~id, ~def_elab, ~view_model, () =>
-          eval_view_answer(~def_elab, view_fn, view_model)
-        );
-      /* (^report(46)'s next step 3) this view, again on the same model,
-         both ways, for a check in a browser to time
-         (globalThis.hazelJit.bench) */
-      HazelJitValue.register_bench(
-        /* (one entry for each use of the livelit, and apart from it the
-           same use drawn before the program's first run, whose model
-           still holds a splice's code, which stays on the interpreter) */
-        ll_name
-        ++ " "
-        ++ String.sub(Id.to_string(id), 0, 8)
-        ++ (model_value == None ? " (before the run)" : ""),
-        ~compiled=
-          () => {
-            let a = eval_view_answer(~def_elab, view_fn, view_model);
-            switch (
-              a.js,
-              draw_answer(~stepping, seed(~model, ~model_value), a),
-            ) {
-            | (Some(_), Ok(_)) => "compiled"
-            | (None, Ok(_)) => "on the interpreter"
-            | (_, Error(e)) => "error: " ++ e
-            };
-          },
-        ~view_only=
-          () =>
-            switch (
-              HazelJitValue.view_of_def(~env=Builtins.env_init, def_elab)
-            ) {
-            | Ok(v) =>
-              switch (HazelJitValue.call_view(v, view_model)) {
-              | Ok(js) =>
-                ignore(HazelJitDOM.run(v.types, js));
-                "compiled";
-              | Error(why) => "not compiled: " ++ why
-              }
-            | Error(why) => "not compiled: " ++ why
-            },
-        ~interpreted=
-          () =>
-            switch (
-              draw_answer(
-                ~stepping,
-                seed(~model, ~model_value),
-                eval_view_answer(view_fn, view_model),
-              )
-            ) {
-            | Ok(_) => "on the interpreter"
-            | Error(e) => "error: " ++ e
-            },
-      );
-      /* (the definition's own errors keep their words, as before) */
-      let worded = e =>
-        String.starts_with(~prefix="livelit definition", e)
-        || String.starts_with(~prefix="livelit view did not", e)
-          ? e : "livelit view error: " ++ e;
-      switch (answer.js) {
-      /* (^ticket(714)) ran compiled: drawn from its JS, or else through Hazel */
-      | Some(_) =>
-        switch (draw_answer(~stepping, seed(~model, ~model_value), answer)) {
-        | Ok(node) => ok(node)
-        | Error(e) => err(worded(e))
-        }
-      | None =>
-        let evaluated =
-          switch (Lazy.force(answer.html)) {
-          | Error(e) => Error(worded(e))
-          | Ok(html) => Ok(html)
-          };
-        switch (evaluated) {
-        /* (^ticket(620)) Not run yet, and the model holds a splice: in the
-           syntax a splice is only its code, and the run is what turns it
-           into the ref the view reads, so a view that reads one fails here
-           until then. On a big slide that is the first many seconds. That
-           is waiting, not an error. */
-        | Error(_) when model_value == None && has_splice(model) =>
-          err_or_pending()
-        | Error(e) => err(e)
-        | Ok(html) when MvuShape.is_html(html) =>
-          ok(
-            HazelDOM.go(
-              ~elide_errors=true,
-              seed(~model, ~model_value),
-              html,
-            ),
+          Node.div(
+            ~attrs=[Attr.classes(["livelit-user-error"])],
+            [Node.text(msg)],
           )
-        | Ok(_) => err("livelit view did not produce HTML")
+        };
+      /* the last good view dimmed, or nothing yet to show */
+      let err_or_pending = () =>
+        Node.div(
+          ~attrs=[Attr.classes(["livelit-pending"])],
+          Option.to_list(Hashtbl.find_opt(last_good_view, id)),
+        );
+      let ok = (node: Node.t): Node.t => {
+        Hashtbl.replace(last_good_view, id, node);
+        node;
+      };
+      /* From the model in the SYNTAX -- `seed` shadows `model` below, and
+         the optimistic path deliberately passes the evaluated value. */
+      let seed = (~model, ~model_value): HazelDOM.t => {
+        inject:
+          event_inject(
+            ~stepping,
+            ~id,
+            ~print_term,
+            ~ll_name,
+            ~def_elab,
+            ~model,
+            ~model_value,
+            ~commit_model,
+            ~repaint,
+          ),
+        view_term,
+        splice_view: splice_view_at,
+        commit: HazelDOM.State,
+      };
+      ensure_subs(
+        ~id,
+        ~def_elab,
+        ~model_value,
+        ~inject=
+          event_inject(
+            ~stepping,
+            ~id,
+            ~print_term,
+            ~ll_name,
+            ~def_elab,
+            ~model,
+            ~model_value,
+            ~commit_model,
+            ~repaint,
+          ),
+      );
+      /* Optimistic entry: render it (interactive, full brightness) until
+         the authoritative sample content-converges with it or the syntax
+         model stops matching what we committed (external edit / undo). */
+      let opt =
+        switch (Hashtbl.find_opt(optimistic, id)) {
+        | None => None
+        | Some(entry) =>
+          /* An ephemeral entry never converges: no commit is in flight, so
+             the sample forever reflects the stale syntax — yielding to it
+             would silently revert the state. Converging also needs the
+             evaluated model: once the entry is gone, handlers compose from
+             model_value, which is keyed by the model term's id, and every
+             commit renews that id. Until the evaluator has run on the new
+             text it is None, and an event in that gap composes from the
+             SYNTAX model, whose splices are code rather than refs. A slow
+             browser lands events in the gap. */
+          /* Converged means the run has caught up with the optimistic
+             MODEL, not only its picture: a transient step that changes
+             nothing visible (a drag's Down, which only records that the
+             pointer is held) draws the same HTML as the stale sample, and
+             yielding to it then threw the step away -- the next MoveTo
+             composed from the pre-drag model, and the drag did nothing. */
+          /* the run has caught up with the optimistic model */
+          let caught_up =
+            switch (model_value) {
+            | Some(mv) =>
+              squish(print_term(mv)) == squish(print_term(entry.opt_model))
+            | None => false
+            };
+          /* (^ticket(722)) and so the compiled run's answers from this
+             livelit's event are no longer ahead of the worker's: kept while
+             the compiled run still holds for the page's program, else
+             retired (HazelJitRun.caught_up), whether or not the entry
+             converges (on a slide the run samples no view, so `live` is
+             None and it never does) */
+          if (caught_up) {
+            HazelJitRun.caught_up(~projector=id);
+          };
+          let converged =
+            !entry.opt_ephemeral
+            && caught_up
+            && (
+              switch (live) {
+              /* (made Hazel only here, once the models agree) */
+              | Some(l) =>
+                switch (Lazy.force(entry.opt_view.html)) {
+                | Ok(html) => Exp.fast_equal(l, html)
+                | Error(_) => false
+                }
+              | None => false
+              }
+            );
+          let model_print = squish(print_term(model));
+          /* The syntax's state among ours: first at or after the one matched
+             last, and only then earlier (an undo). A step back to a value
+             held before (28 to 30 and back to 28) is the commit just made,
+             at the end of the list; the first match found the 28 the
+             entry began from, took it for an undo and dropped the entry
+             (^report(49), the steps back). */
+          let idx = {
+            let rec find = (~from, i, xs) =>
+              switch (xs) {
+              | [] => None
+              | [x, ..._] when i >= from && x == model_print => Some(i)
+              | [_, ...rest] => find(~from, i + 1, rest)
+              };
+            switch (find(~from=entry.opt_matched, 0, entry.opt_outstanding)) {
+            | Some(i) => Some(i)
+            | None => find(~from=0, 0, entry.opt_outstanding)
+            };
+          };
+          let drop = () => {
+            touch(id);
+            Hashtbl.remove(optimistic, id);
+            None;
+          };
+          switch (idx) {
+          | _ when converged => drop()
+          | None =>
+            /* syntax shows something we never committed: external edit */
+            drop()
+          | Some(i) when i < entry.opt_matched =>
+            /* syntax rewound to an earlier state: undo */
+            drop()
+          | Some(i) =>
+            entry.opt_matched = i;
+            Some(entry);
+          };
+        };
+      /* (^ticket(722)) the compiled run's answer for this use, drawn
+         straight from its JS, while the run still holds for the page's
+         program (HazelJitRun.answer; ^report(50)'s next step 4: kept after
+         the worker's run catches up) */
+      let from_run =
+        switch (opt) {
+        | Some(_) => None
+        | None =>
+          switch (
+            HazelJitRun.answer(
+              ~fresh=src => Hashtbl.mem(optimistic, src),
+              id,
+            )
+          ) {
+          | None => None
+          | Some((js, types)) =>
+            switch (HazelJitDOM.go(seed(~model, ~model_value), types, js)) {
+            | node =>
+              HazelJitValue.count("drawn from the compiled run");
+              Some(node);
+            | exception (HazelJit.Unsupported(why)) =>
+              jit_warn(
+                "the compiled run's answer drawn from the sample: " ++ why,
+              );
+              None;
+            | exception exn =>
+              jit_warn(
+                "the compiled run's answer drawn from the sample: "
+                ++ Printexc.to_string(exn),
+              );
+              None;
+            }
+          }
+        };
+      switch (opt, live) {
+      | (Some(entry), _) =>
+        switch (
+          draw_answer(
+            ~stepping,
+            seed(~model=entry.opt_model, ~model_value=Some(entry.opt_model)),
+            entry.opt_view,
+          )
+        ) {
+        | Ok(node) => ok(node)
+        | Error(e) => err(e)
+        }
+      | (None, _) when Option.is_some(from_run) => ok(Option.get(from_run))
+      | (None, Some(html)) =>
+        HazelJitValue.count("drawn from the run's sample");
+        ok(
+          HazelDOM.go(~elide_errors=true, seed(~model, ~model_value), html),
+        );
+      | (None, None) =>
+        /* The run's model value when there is one: in the surface term
+           a marked field is only its code, not the ref it becomes. The
+           view is drawn from that value, but the handlers are seeded
+           with the SYNTAX model, as on the live path: a transient
+           event records the seed's print as the syntax state that is
+           "ours", and the evaluated value prints its splices as
+           SpliceRef(id, value) where the syntax prints their code. Seeded
+           with the value, that record never matched, so every preview
+           was dropped as an external edit -- and a drag, whose release
+           is a no-op on the pre-drag model, was lost entirely.
+           An unchanged definition and model draw what they drew last time,
+           without evaluating either (view_memo). */
+        let view_model = Option.value(model_value, ~default=model);
+        let view_fn = () =>
+          switch (MvuShape.safe_evaluate_open(def_elab)) {
+          | Error(e) => Error("livelit definition error: " ++ e)
+          | Ok(record) =>
+            switch (record_field(record, "view")) {
+            | None => Error("livelit definition is missing view")
+            | Some(view_fn) => Ok(view_fn)
+            }
+          };
+        let answer =
+          memo_view(~id, ~def_elab, ~view_model, () =>
+            eval_view_answer(~def_elab, view_fn, view_model)
+          );
+        /* (^report(46)'s next step 3) this view, again on the same model,
+           both ways, for a check in a browser to time
+           (globalThis.hazelJit.bench) */
+        HazelJitValue.register_bench(
+          /* (one entry for each use of the livelit, and apart from it the
+             same use drawn before the program's first run, whose model
+             still holds a splice's code, which stays on the interpreter) */
+          ll_name
+          ++ " "
+          ++ String.sub(Id.to_string(id), 0, 8)
+          ++ (model_value == None ? " (before the run)" : ""),
+          ~compiled=
+            () => {
+              let a = eval_view_answer(~def_elab, view_fn, view_model);
+              switch (
+                a.js,
+                draw_answer(~stepping, seed(~model, ~model_value), a),
+              ) {
+              | (Some(_), Ok(_)) => "compiled"
+              | (None, Ok(_)) => "on the interpreter"
+              | (_, Error(e)) => "error: " ++ e
+              };
+            },
+          ~view_only=
+            () =>
+              switch (
+                HazelJitValue.view_of_def(~env=Builtins.env_init, def_elab)
+              ) {
+              | Ok(v) =>
+                switch (HazelJitValue.call_view(v, view_model)) {
+                | Ok(js) =>
+                  ignore(HazelJitDOM.run(v.types, js));
+                  "compiled";
+                | Error(why) => "not compiled: " ++ why
+                }
+              | Error(why) => "not compiled: " ++ why
+              },
+          ~interpreted=
+            () =>
+              switch (
+                draw_answer(
+                  ~stepping,
+                  seed(~model, ~model_value),
+                  eval_view_answer(view_fn, view_model),
+                )
+              ) {
+              | Ok(_) => "on the interpreter"
+              | Error(e) => "error: " ++ e
+              },
+        );
+        /* (the definition's own errors keep their words, as before) */
+        let worded = e =>
+          String.starts_with(~prefix="livelit definition", e)
+          || String.starts_with(~prefix="livelit view did not", e)
+            ? e : "livelit view error: " ++ e;
+        switch (answer.js) {
+        /* (^ticket(714)) ran compiled: drawn from its JS, or else through Hazel */
+        | Some(_) =>
+          switch (draw_answer(~stepping, seed(~model, ~model_value), answer)) {
+          | Ok(node) => ok(node)
+          | Error(e) => err(worded(e))
+          }
+        | None =>
+          let evaluated =
+            switch (Lazy.force(answer.html)) {
+            | Error(e) => Error(worded(e))
+            | Ok(html) => Ok(html)
+            };
+          switch (evaluated) {
+          /* (^ticket(620)) Not run yet, and the model holds a splice: in the
+             syntax a splice is only its code, and the run is what turns it
+             into the ref the view reads, so a view that reads one fails here
+             until then. On a big slide that is the first many seconds. That
+             is waiting, not an error. */
+          | Error(_) when model_value == None && has_splice(model) =>
+            err_or_pending()
+          | Error(e) => err(e)
+          | Ok(html) when MvuShape.is_html(html) =>
+            ok(
+              HazelDOM.go(
+                ~elide_errors=true,
+                seed(~model, ~model_value),
+                html,
+              ),
+            )
+          | Ok(_) => err("livelit view did not produce HTML")
+          };
         };
       };
     };

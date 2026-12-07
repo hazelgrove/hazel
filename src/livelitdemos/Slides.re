@@ -67,6 +67,9 @@ let all_slides: list((string, Haz3lcore.PersistentZipper.t)) =
     /* (^ticket(994)) a game as a livelit: pinball's rules, its frame loop
        and keys (a `subs` member) and its table drawn as SVG */
     ("Pinball", [%blob "pinball.hz"]),
+    /* the same livelit, its use's state kept aside (a placeholder,
+       aside(key), in the text; the state in LivelitProj's table) */
+    ("Pinball, State Aside", [%blob "pinball-aside.hz"]),
   ]
   |> List.map(((name, text)) =>
        (

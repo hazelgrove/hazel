@@ -399,6 +399,6 @@ let ^pinball = {
   let shape = Block(44, 22)
 } in
 
-# A table. The expansion is the score: #
+# A table, its state in the text. The expansion is the score: #
 let score = ^^livelit(^pinball((board = 0., play = Ready, left = false, right = false, pulling = false, pull = 0., launch = 0.))) in
 score
