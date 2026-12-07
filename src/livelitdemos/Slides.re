@@ -70,9 +70,11 @@ let all_slides: list((string, Haz3lcore.PersistentZipper.t)) =
     /* the same livelit, its use's state kept aside (a placeholder,
        aside(key), in the text; the state in LivelitProj's table) */
     ("Pinball, State Aside", [%blob "pinball-aside.hz"]),
-    /* (^ticket(998)) Gnome Dig, step one: Gnome world's gnome, its own Hazel
-       drawing made pure, on a <hazel-canvas> */
+    /* (^ticket(998)) Gnome Dig: its Hazel rules as a livelit, drawn on a
+       <hazel-canvas>, its gnome by Gnome world's own drawing made pure */
     ("Gnome Dig", [%blob "gnome-dig.hz"]),
+    /* the same, its use's state kept aside */
+    ("Gnome Dig, State Aside", [%blob "gnome-dig-aside.hz"]),
   ]
   |> List.map(((name, text)) =>
        (

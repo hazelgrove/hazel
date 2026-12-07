@@ -1,19 +1,353 @@
-# Gnome Dig, step one (^ticket(998)): Gnome world's gnome, drawn by its #
-# own Hazel drawing on a canvas #
-# The drawing writes canvas calls as numbers (hazeljs-examples #
-# world/draw); here each drawing function takes the numbers written so far #
-# and returns them with its own on (make_ops.py), and the view hands the #
-# list to a <hazel-canvas>, which replays it. The model is the clock, a #
-# tick each animation frame, so the gnome walks #
+# Gnome Dig (^ticket(998)): Gnome dig's rules as a livelit, its ground and #
+# ghosts drawn by the slide, its gnome by Gnome world's own Hazel drawing, #
+# all on a canvas (a <hazel-canvas> replaying a list of numbers). Click #
+# the ground, then: arrows to dig, F the lantern, L the love blast #
 type GnomeArgs = (x = Float, y = Float, u = Float, d = Int, ready = Bool, moving = Bool, now = Float, diving = Bool, loves = Bool, lamp = Bool, cheer = Bool, swim = Bool, stroke = Bool, poseT = Float, hasPose = Bool, tail = Bool, wag = Float, shod = Bool, finned = Bool, pi = Float) in
 type Look = (size = Float, cap = Float, capDk = Float, brim = Float, coat = Float, coatDk = Float, cuff = Float, legFar = Float, hair = Float, hair2 = Float, hairDk = Float, brow = Float, nose = Float, beard = Bool, dress = Bool, apron = Float, braids = Bool, pigtails = Bool, ponytail = Bool, fringe = Bool, lashes = Bool, freckles = Bool, striped = Bool, stripe = Float) in
+# Gnome dig's vocabulary, which the module sees #
+# (0.0.163) Its numbers are Floats, as JavaScript's are doubles: every one a whole number (a cell, a count, a step, a seed, a place in hundredths of a cell) far under 2^53, so exact #
+# The ground: 14 cells across and 16 down, row 0 the surface (open sky), a cell numbered row by row (row times 14 plus column); each cell 0 dug out, 1 earth, 2 a gem in the earth, (0.0.72) 3 bedrock, which nothing digs. A direction: 0 up, 1 right, 2 down, 3 left #
+# A boulder: its cell; the steps until it falls (-1 resting), and whether it is falling (then the steps to its next drop) #
+type Rock = (c = Float, r = Float, wob = Float, falling = Bool) in
+# A monster: its cell, and the steps it is still stunned #
+type Mon = (c = Float, r = Float, stun = Float) in
+# (0.0.68) An animal in the ground: its kind (as in the scene: 15 the mole, 17 the rabbit, 19 the badger), its cell, the steps to its next drop as it falls (-1 resting), and (0.0.69) the steps to its next move away from the sunlight in a hole (-1 none) #
+type Animal = (kind = Float, c = Float, r = Float, fall = Float, walk = Float) in
+# A game: you (your cell, the way you face, the steps to your next move), the ground, the boulders, the monsters, the gems left, the points, the lives, the level, the stream's seed, the steps until the lantern flashes again, the steps to the monsters' next move and how many between their moves, the steps you still wait after being caught, whether the game is over, what happened this step (0 nothing, 1 a gem, 2 you caught, 3 a level cleared, 4 a monster caught, 5 a monster squashed, 6 a boulder landed, 7 a flash; 0.0.68: 8 a boulder fell on an animal, the level lost, 9 out of breath under the water, 10 the diving gear found; 0.0.70: 11 a monster burnt up in the sunlight; 0.0.71: 12 the love shooter found; 0.0.73: 13 the lantern found; 0.0.74: 14 monsters won over by the love blast), and the steps; (0.0.68) the animals, the row the ground water starts at (16 none), the diving gear's cell (-1 none, or taken), whether you have it, and your breath (100 steps of it); (0.0.71) the love shooter's cell (-1 none, or taken), and whether you have it; (0.0.73) the lantern's cell (-1 none, or taken), and whether you have it; (0.0.74) the steps until the love blast can fire again, and how many cells its hearts flew this step (-1 none fired) #
+type Game = (px = Float, py = Float, pd = Float, pwait = Float, cells = [Float], rocks = [Rock], mons = [Mon], gems = Float, score = Float, lives = Float, level = Float, seed = Float, flash = Float, mwait = Float, mpace = Float, dead = Float, over = Bool, hit = Float, t = Float, animals = [Animal], wt = Float, gear = Float, diving = Bool, air = Float, lover = Float, loves = Bool, lamp = Float, lantern = Bool, blast = Float, beam = Float) in
+# The robot's choice for a step: a way to go (-1 none), whether to flash the lantern, and (0.0.74) whether to fire the love blast #
+type Choice = (dir = Float, flash = Bool, blast = Bool) in
+# (0.0.63) The scene the page draws behind the game, which the rules do not see (module Scene). A line of it (a root, a thread of mycelium, a tunnel of a burrow): from x0, y0 to x1, y1, and its width, all in hundredths of a cell (x 0 to 1400 across; y 100 the ground's surface, 1600 the bottom, the sky above 100) #
+type Line = (x0 = Float, y0 = Float, x1 = Float, y1 = Float, w = Float) in
+# A thing in it: its kind (on top, 0 an oak, 1 a pine, 2 a birch, 3 a bush, 4 grass, 5 a flower, 6 a fern, 7 a red-capped mushroom, 8 a brown one, 9 an anthill; below, 11 an ants' chamber, 12 a worm, 13 a grub, 14 a beetle, 15 a mole, 16 its chamber, 17 a rabbit, 18 its chamber, 19 a badger, 20 its sett's chamber), where it is, its size, and a number to vary it by #
+type Thing = (kind = Float, x = Float, y = Float, size = Float, v = Float) in
+# A level's scene: the things on top; the roots, the threads of mycelium, the burrows' tunnels, the ants' tunnels, the mole's run; the things below #
+type Scene = (above = [Thing], roots = [Line], threads = [Line], burrows = [Line], ants = [Line], run = [Line], below = [Thing]) in
+# A game waiting for its first step, or being played #
+type DigPlay = + Waiting + Playing(Game) in
+
 let ^dig = {
-  type Model = Float;
-  type Action = + Tick(Float);
-  type Expansion = Float;
-  let init = Pure(0.);
-  let update = fun _m : Model -> fun a : Action -> case a | Tick(t) => Pure(t) end;
-  let subs = fun _m : Model -> Sub.animation_frame_clock(fun t -> Tick(t));
+  # Gnome dig (Deep dig until 0.0.61): a level's ground made by chance (earth, gems, boulders, monsters in their pockets), and one step of the game (1/60 of a second): you dig a cell at a time; a boulder dug under wobbles, then falls, squashing what it lands on; the monsters follow the tunnels toward you, now and then burrowing (never into a gem); your lantern's flash stuns every monster within three cells of you, and a stunned one is caught by walking into it; and a robot that plays it, for 🤖 Hazel plays. (0.0.60, Matthew: "if the AI cannot clear every level, that implies that the levels that are too challenging to clear need a redesign to be clearable": the lantern all around you, at most four monsters, never faster than you dig, burrowing half as often; the robot clears every level of 200 grounds each, the first twelve) #
+  # (0.0.163) Its numbers are Floats, under use Float in, as JavaScript's are doubles: every one a whole number far under 2^53, so exact (the largest, a seed times 48271 in next, about 1.0e14; exact for any seed under 1.8e11, and the page's are under 2.1e9). A division is the floor of its quotient, and md the remainder after it, where the number divided is never below zero (a seed, a cell, a level, the steps: so every md here), the same as an Int division's; and quot, the quotient truncated toward zero as an Int division's was, where it might be (not float_mod, which the interpreter works out inexactly) #
+  let w : Float = 14;
+  let h : Float = 16;
+  let md : (Float, Float) -> Float = fun (a, b) -> use Float in a - floor(a / b) * b;
+  let quot : (Float, Float) -> Float = fun (a, b) -> use Float in if a < 0 then 0 - floor((0 - a) / b) else floor(a / b);
+  let next : Float -> Float = fun s -> use Float in md(s * 48271, 2147483647);
+  let absi : Float -> Float = fun v -> use Float in if v < 0 then 0 - v else v;
+  let at : ([Float], Float) -> Float = fun (xs, i) -> use Float in case xs | [] => 1 | x :: rest => if i <= 0 then x else at(rest, i - 1) end;
+  let set_at : ([Float], Float, Float) -> [Float] = fun (xs, i, v) -> use Float in case xs | [] => [] | x :: rest => if i <= 0 then v :: rest else x :: set_at(rest, i - 1, v) end;
+  let dx : Float -> Float = fun d -> use Float in if d == 1 then 1 else if d == 3 then 0 - 1 else 0;
+  let dy : Float -> Float = fun d -> use Float in if d == 0 then 0 - 1 else if d == 2 then 1 else 0;
+  let inside : (Float, Float) -> Bool = fun (c, r) -> use Float in c >= 0 && c < w && r >= 0 && r < h;
+  let cell : ([Float], Float, Float) -> Float = fun (cs, c, r) -> use Float in if inside(c, r) then at(cs, r * w + c) else 1;
+  let rock_at : ([Rock], Float, Float) -> Bool = fun (rs, c, r) -> case rs | [] => false | x :: rest => (x.c == c && x.r == r) || rock_at(rest, c, r) end;
+  let mon_at : ([Mon], Float, Float) -> Bool = fun (ms, c, r) -> case ms | [] => false | m :: rest => (m.c == c && m.r == r) || mon_at(rest, c, r) end;
+  let awake_at : ([Mon], Float, Float) -> Bool = fun (ms, c, r) -> use Float in case ms | [] => false | m :: rest => (m.c == c && m.r == r && m.stun <= 0) || awake_at(rest, c, r) end;
+  # (0.0.68) an animal in a cell #
+  let animal_at : ([Animal], Float, Float) -> Bool = fun (ans, c, r) -> case ans | [] => false | a :: rest => (a.c == c && a.r == r) || animal_at(rest, c, r) end;
+  let count_gems : [Float] -> Float = fun cs -> use Float in case cs | [] => 0 | x :: rest => (if x == 2 then 1 else 0) + count_gems(rest) end;
+  # ---- A level's ground ---- #
+  let ground_from : Float -> [Float] = fun i -> use Float in if i >= w * h then [] else (if i < w then 0 else 1) :: ground_from(i + 1);
+  # n monsters by chance, each in a pocket of three dug cells (rows 5 to 14) #
+  let pockets : (Float, Float, [Float], [Mon]) -> ([Float], [Mon], Float) = fun (n, seed, cs, ms) -> use Float in
+    if n <= 0 then (cs, ms, seed) else
+    let s1 = next(seed) in
+    let c = 1 + md(floor(s1 / 7), w - 4) in let r = 5 + md(floor(s1 / 1000), 10) in
+    if cell(cs, c + 1, r) == 0 then pockets(n, s1, cs, ms) else
+    pockets(n - 1, s1, set_at(set_at(set_at(cs, r * w + c, 0), r * w + c + 1, 0), r * w + c + 2, 0), (c = c + 1, r = r, stun = 0) :: ms);
+  # n gems by chance in the earth (rows 2 to 15) #
+  let gems_in : (Float, Float, [Float]) -> ([Float], Float) = fun (n, seed, cs) -> use Float in
+    if n <= 0 then (cs, seed) else
+    let s1 = next(seed) in
+    let c = md(floor(s1 / 7), w) in let r = 2 + md(floor(s1 / 1000), h - 2) in
+    if cell(cs, c, r) != 1 then gems_in(n, s1, cs) else gems_in(n - 1, s1, set_at(cs, r * w + c, 2));
+  # n boulders by chance in the earth (rows 2 to 12), each resting in a cell of its own #
+  let rocks_in : (Float, Float, [Float], [Rock]) -> ([Float], [Rock], Float) = fun (n, seed, cs, rs) -> use Float in
+    if n <= 0 then (cs, rs, seed) else
+    let s1 = next(seed) in
+    let c = md(floor(s1 / 7), w) in let r = 2 + md(floor(s1 / 1000), 11) in
+    if cell(cs, c, r) != 1 || cell(cs, c, r + 1) != 1 || rock_at(rs, c, r) then rocks_in(n, s1, cs, rs) else
+    rocks_in(n - 1, s1, set_at(cs, r * w + c, 0), (c = c, r = r, wob = 0 - 1, falling = false) :: rs);
+  # (0.0.68; Matthew: "if a rock falls on an animal in the ground (not a ghost), we lose the level") the animals, each by chance in a cell of earth of its own: the rabbit in rows 2 to 4, the mole in rows 5 to 8, the badger in rows 12 to 14, or, with ground water at row wt, in the three rows just above it; never in the diving gear's column, gc #
+  let animals_in : ([Float], Float, [Float], Float, Float, [Animal]) -> ([Animal], Float) = fun (kinds, seed, cs, wt, gc, acc) -> use Float in
+    case kinds
+    | [] => (acc, seed)
+    | k :: rest =>
+      let s1 = next(seed) in
+      let c = md(floor(s1 / 7), w) in
+      let r = (if k == 17 then 2 + md(floor(s1 / 1000), 3) else if k == 15 then 5 + md(floor(s1 / 1000), 4) else if wt < h then wt - 3 + md(floor(s1 / 1000), 3) else 12 + md(floor(s1 / 1000), 3)) in
+      if cell(cs, c, r) != 1 || c == gc || animal_at(acc, c, r) then animals_in(kinds, s1, cs, wt, gc, acc)
+      else animals_in(rest, s1, cs, wt, gc, (kind = k, c = c, r = r, fall = 0 - 1, walk = 0 - 1) :: acc)
+    end;
+  # (0.0.72; Matthew: "let's also add, for more challenging levels (more so in later levels), some squares of 'bedrock' that cannot be dug --- preventing sunlight from reaching ghosts under them") a level's bedrock (cells of 3), over earth only: from the second level on, over each monster's pocket, by chance, a run of it in the row above, five long, as likely as the level is high in tens (on the tenth level and after, always); and then k runs more by chance, 2 to 4 long, in rows 3 to 14. Nothing digs it, the light does not pass it. A run is left out where it would touch bedrock already laid, even at a corner, so that no runs join into a wall that would cut some of the ground off #
+  let bedrock : ([Float], [Mon], Float, Float, Float) -> ([Float], Float) = fun (cs, ms, k, lv, seed) -> use Float in
+    let lay : ([Float], Float, Float, Float) -> [Float] = fun (l, c, r, n) -> if n <= 0 then l else lay((if inside(c, r) && cell(l, c, r) == 1 then set_at(l, r * w + c, 3) else l), c + 1, r, n - 1) in
+    let near : ([Float], Float, Float, Float) -> Bool = fun (l, c, r, n) -> if n < 0 - 1 then false else (cell(l, c + n, r - 1) == 3 || cell(l, c + n, r) == 3 || cell(l, c + n, r + 1) == 3 || near(l, c, r, n - 1)) in
+    let slab : ([Float], Float, Float, Float) -> [Float] = fun (l, c, r, n) -> if near(l, c, r, n) then l else lay(l, c, r, n) in
+    case ms
+    | m :: rest => (let s1 = next(seed) in bedrock((if lv >= 1 && md(floor(s1 / 7), 10) < lv then slab(cs, m.c - 2, m.r - 1, 5) else cs), rest, k, lv, s1))
+    | [] => if k <= 0 then (cs, seed) else (let s1 = next(seed) in bedrock(slab(cs, md(floor(s1 / 7), w), 3 + md(floor(s1 / 1000), 12), 2 + md(floor(s1 / 31), 3)), [], k - 1, lv, s1))
+    end;
+  # (0.0.72) the cells you can get to from the top (cell 7, row 0), round the bedrock and the boulders: a list as long as the ground, 1 for each, spreading from the frontier #
+  let reach : ([Float], [Rock], [Float], [Float]) -> [Float] = fun (cs, rs, frontier, got) -> use Float in
+    case frontier
+    | [] => got
+    | i :: rest =>
+      let c = md(i, w) in let r = floor(i / w) in
+      let add : ([Float], [Float], Float) -> ([Float], [Float]) = fun (f, gt, d) -> (let c1 = c + dx(d) in let r1 = r + dy(d) in let k = r1 * w + c1 in
+        if inside(c1, r1) && at(gt, k) == 0 && cell(cs, c1, r1) != 3 && !rock_at(rs, c1, r1) then (k :: f, set_at(gt, k, 1)) else (f, gt)) in
+      let (f0, g0) = add(rest, got, 0) in let (f1, g1) = add(f0, g0, 1) in let (f2, g2) = add(f1, g1, 2) in let (f3, g3) = add(f2, g2, 3) in
+      reach(cs, rs, f3, g3)
+    end;
+  # a level: the surface open, a shaft down from the middle, then monsters (2, one more every other level, up to 4), gems (10, two more a level, up to 18) and boulders (5, one more a level, up to 8); the monsters move a cell every 14 steps on the first level, 13 on the second, then 12 (as long as you take to dig a cell). (0.0.68; Matthew: "let's include a ground-water element on some levels -- not all of them. the ground water forces the gnome to need diving equipment that's set in that level, at place where the gnome can get it before drowning, by expert play") From the second level on, half the levels by chance have ground water from row 10 or 11 down: every dug cell there is under water. Their diving gear lies three or four cells under the water, in a column no boulder is in (and no bedrock: any there is earth again), so that from the cell above the water, digging straight down to it takes 36 or 48 steps of your 100 steps of breath. (0.0.73; Matthew: "let's have the lantern stun be another thing to get in the level -- not there by default, except in first 3 levels") On the first three levels you have your lantern from the start; from the fourth on, it lies in the earth near the top, rows 2 to 4, columns 3 to 11 (a short way from the shaft you start in, to get before the monsters come up), in a cell you can get to from the top round the bedrock and the boulders (not an animal's, not the gear's column, not the love shooter's), and you have it once you walk into it. (0.0.72) A gem that cannot be got to from the top, round the bedrock and the boulders, is earth again. Then the animals. (0.0.71; Matthew: "let's also have a love shooter --- another item in some levels") From the second level on, half the levels by chance have a love shooter, in a cell of earth in rows 3 to 8 (not an animal's, not the gear's column). hit: what to show as the level starts #
+  let level_of : (Float, Float, Float, Float, Float, Float) -> Game = fun (lv, seed, score, lives, t, hit) -> use Float in
+    let mini : (Float, Float) -> Float = fun (a, b) -> if a < b then a else b in
+    let cs0 = set_at(set_at(ground_from(0), w + 7, 0), 2 * w + 7, 0) in
+    let (cs1, ms, s1) = pockets(mini(2 + floor(lv / 2), 4), next(seed + 1), cs0, []) in
+    let (csb, sb) = bedrock(cs1, ms, mini(floor(lv / 2), 6), lv, s1) in
+    let (cs2, s2) = gems_in(mini(10 + 2 * lv, 18), sb, csb) in
+    let (cs3a, rs, s3) = rocks_in(mini(5 + lv, 8), s2, cs2, []) in
+    let zeros : Float -> [Float] = fun i -> if i >= w * h then [] else 0 :: zeros(i + 1) in
+    let prune : ([Float], [Float]) -> [Float] = fun (l, o) -> case l | [] => [] | v :: rest => (case o | [] => [] | x :: orest => (if v == 2 && x == 0 then 1 else v) :: prune(rest, orest) end) end in
+    let okmap = reach(cs3a, rs, [7], set_at(zeros(0), 7, 1)) in
+    let cs3 = (if lv >= 1 then prune(cs3a, okmap) else cs3a) in
+    let wt = (if lv >= 1 && md(floor(s3 / 13), 2) == 0 then 10 + md(floor(s3 / 17), 2) else h) in
+    let free_col : Float -> Float = fun c -> (let rocky : [Rock] -> Bool = fun l -> case l | [] => false | x :: more => x.c == md(c, w) || rocky(more) end in if rocky(rs) then free_col(c + 1) else md(c, w)) in
+    let gc = (if wt < h then free_col(md(floor(s3 / 19), w)) else 0 - 1) in
+    let unstone : ([Float], Float) -> [Float] = fun (l, r) -> if r >= h then l else unstone((if cell(l, gc, r) == 3 then set_at(l, r * w + gc, 1) else l), r + 1) in
+    let cs4 = (if gc >= 0 then unstone(cs3, 0) else cs3) in
+    let (ans, s4) = animals_in([17, 15, 19], next(s3 + 5), cs4, wt, gc, []) in
+    let spot : Float -> Float = fun s -> (let s1 = next(s) in let c = md(floor(s1 / 7), w) in let r = 3 + md(floor(s1 / 1000), 6) in
+      if cell(cs4, c, r) == 1 && !animal_at(ans, c, r) && c != gc then r * w + c else spot(s1)) in
+    let lamp_spot : (Float, Float) -> Float = fun (s, n) -> (let s1 = next(s) in let c = 3 + md(floor(s1 / 7), 9) in let r = 2 + md(floor(s1 / 1000), 3) in
+      if cell(cs4, c, r) == 1 && !animal_at(ans, c, r) && c != gc && (n > 400 || at(okmap, r * w + c) == 1) then r * w + c else lamp_spot(s1, n + 1)) in
+    let love = (if lv >= 1 && md(floor(s3 / 29), 2) == 0 then spot(s3 + 11) else 0 - 1) in
+    (px = 7, py = 0, pd = 2, pwait = 0, cells = cs4, rocks = rs, mons = ms, gems = count_gems(cs4), score = score, lives = lives, level = lv, seed = s4,
+     flash = 0, mwait = 30, mpace = (let p = 14 - lv in if p < 12 then 12 else p), dead = 0, over = false, hit = hit, t = t,
+     animals = ans, wt = wt, gear = (if wt < h then (wt + 2 + md(floor(s3 / 23), 2)) * w + gc else 0 - 1), diving = false, air = 100,
+     lover = love, loves = false,
+     lamp = (if lv < 3 then 0 - 1 else (let l = lamp_spot(s3 + 13, 0) in if l == love then lamp_spot(s3 + 17, 0) else l)), lantern = lv < 3, blast = 0, beam = 0 - 1);
+  let start : Float -> Game = fun seed -> use Float in level_of(0, seed, 0, 3, 0, 0);
+  # ---- The boulders ---- #
+  # each boulder a step on: resting over a dug cell (no boulder there), it wobbles 40 steps, then falls a cell every 4 steps ((0.0.74; Matthew: "things like rocks and creatures should fall slower in water") every 10 under the ground water, row wt and down); a monster it lands on is squashed (200 points); on you, you are caught; on an animal (0.0.68), the level is lost; where it cannot fall further it crumbles. The boulders, the monsters left, the points, whether you were caught, whether one squashed (5), landed (6) or fell on an animal (8) #
+  let roll : ([Rock], [Rock], [Float], [Mon], [Animal], Float, Float, Float, Float, Bool, Float) -> ([Rock], [Mon], Float, Bool, Float) = fun (rs, kept, cs, ms, ans, wt, px, py, score, hurt, ev) -> use Float in
+    case rs
+    | [] => (kept, ms, score, hurt, ev)
+    | x :: rest =>
+      let open = cell(cs, x.c, x.r + 1) == 0 && !rock_at(rest, x.c, x.r + 1) && !rock_at(kept, x.c, x.r + 1) in
+      if !x.falling then
+        (if !open then roll(rest, (c = x.c, r = x.r, wob = 0 - 1, falling = false) :: kept, cs, ms, ans, wt, px, py, score, hurt, ev)
+         else if x.wob < 0 then roll(rest, (c = x.c, r = x.r, wob = 40, falling = false) :: kept, cs, ms, ans, wt, px, py, score, hurt, ev)
+         else if x.wob <= 1 then roll(rest, (c = x.c, r = x.r, wob = (if x.r >= wt then 10 else 4), falling = true) :: kept, cs, ms, ans, wt, px, py, score, hurt, ev)
+         else roll(rest, (c = x.c, r = x.r, wob = x.wob - 1, falling = false) :: kept, cs, ms, ans, wt, px, py, score, hurt, ev))
+      else if x.wob > 1 then roll(rest, (c = x.c, r = x.r, wob = x.wob - 1, falling = true) :: kept, cs, ms, ans, wt, px, py, score, hurt, ev)
+      else if !open then roll(rest, kept, cs, ms, ans, wt, px, py, score, hurt, (if ev == 0 then 6 else ev))
+      else
+        (let r1 = x.r + 1 in
+         let squash = mon_at(ms, x.c, r1) in
+         let ms2 = (if squash then (let drop : [Mon] -> [Mon] = fun l -> case l | [] => [] | m :: more => if m.c == x.c && m.r == r1 then drop(more) else m :: drop(more) end in drop(ms)) else ms) in
+         roll(rest, (c = x.c, r = r1, wob = (if r1 >= wt then 10 else 4), falling = true) :: kept, cs, ms2, ans, wt, px, py, score + (if squash then 200 else 0), hurt || (px == x.c && py == r1),
+              (if ev == 8 || animal_at(ans, x.c, r1) then 8 else if squash then 5 else ev)))
+    end;
+  # (0.0.69; Matthew: "can we make shafts of light that come into the holes, from the actual position of the sun", "the animals move away from the light in the hole") whether the sun shines into a cell: a straight line from its middle to the sun (as the page draws it, 1220 across and 210 above the ground, in hundredths of a cell), in steps of a sixth of a cell or so, passing through nothing but dug cells with no boulder, until it is above the ground #
+  let sunlit : ([Float], [Rock], Float, Float) -> Bool = fun (cs, rs, c, r) -> use Float in
+    let x0 = c * 100 + 50 in let y0 = r * 100 + 50 in
+    let ex = 1220 - x0 in let ey = 0 - 210 - y0 in
+    let n = (let a = absi(ex) in let b = absi(ey) in floor((if a > b then a else b) / 16) + 1) in
+    let go : Float -> Bool = fun i -> if i > n then true else
+      (let qx = x0 + quot(ex * i, n) in let qy = y0 + quot(ey * i, n) in
+       if qy < 100 then true else if qx < 0 || qx >= 1400 then false else
+       if cell(cs, floor(qx / 100), floor(qy / 100)) != 0 || rock_at(rs, floor(qx / 100), floor(qy / 100)) then false else go(i + 1)) in
+    go(1);
+  # (0.0.68; Matthew: "when the dirt is removed, the worms and moles, etc, should drop down") the animals a step on: one whose own cell is dug out, over a dug cell (no boulder, no animal in it), drops into it, then a cell every 4 steps (0.0.74: every 10 under the ground water). (0.0.69) One lying in a hole in the sunlight gets up and, every 20 steps, walks a cell along to the side (0.0.72: never under a loose or falling boulder): to a dug cell in the shade, the one away from the sun first, or else, none in the shade, away from the sun; in the shade, or held by the earth, it rests #
+  let settle : ([Animal], [Animal], [Float], [Rock], Float) -> [Animal] = fun (ans, all, cs, rs, wt) -> use Float in
+    case ans
+    | [] => []
+    | a :: rest =>
+      let open = cell(cs, a.c, a.r) == 0 && cell(cs, a.c, a.r + 1) == 0 && !rock_at(rs, a.c, a.r + 1) && !animal_at(all, a.c, a.r + 1) in
+      let still : Float -> Animal = fun wk -> (kind = a.kind, c = a.c, r = a.r, fall = 0 - 1, walk = wk) in
+      (if open then (if a.fall > 1 then (kind = a.kind, c = a.c, r = a.r, fall = a.fall - 1, walk = 0 - 1) else (kind = a.kind, c = a.c, r = a.r + 1, fall = (if a.r + 1 >= wt then 10 else 4), walk = 0 - 1))
+       else if cell(cs, a.c, a.r) != 0 || !sunlit(cs, rs, a.c, a.r) then still(0 - 1)
+       else if a.walk > 1 then still(a.walk - 1)
+       else if a.walk < 0 then still(20)
+       else
+         (let loose : ([Rock], Float) -> Bool = fun (l, k) -> case l | [] => false | x :: more => (x.c == k && x.r < a.r && (x.falling || x.wob >= 0)) || loose(more, k) end in
+          let free : Float -> Bool = fun d -> (let k = a.c + d in inside(k, a.r) && cell(cs, k, a.r) == 0 && !rock_at(rs, k, a.r) && !animal_at(all, k, a.r) && !loose(rs, k)) in
+          let shade : Float -> Bool = fun d -> free(d) && !sunlit(cs, rs, a.c + d, a.r) in
+          let back = (if a.c * 100 + 50 < 1220 then 0 - 1 else 1) in
+          let d = (if shade(back) then back else if shade(0 - back) then 0 - back else if free(back) then back else if free(0 - back) then 0 - back else 0) in
+          (kind = a.kind, c = a.c + d, r = a.r, fall = 0 - 1, walk = 20))) :: settle(rest, all, cs, rs, wt)
+    end;
+  # ---- The monsters ---- #
+  # a monster's move: of the four ways, the dug cells (no boulder) nearer you, (0.0.70; Matthew: "let's have the ghosts run away from sunlight too", "or burn in it") but never into the sunlight, and (0.0.71; Matthew: "when the gnome has it, they automatically shoot love at the ghosts when they are nearby and they run away like sunlight") with your love shooter, within three cells of you, away from you, to the shaded cell farthest; now and then (an eighth of its moves, by chance) it burrows a cell through the earth toward you, digging it, but never into a gem, bedrock or an animal; a stunned one waits. One caught in the sunlight (the ground dug open round it) runs from it, to the cell in the shade nearest you; with none, or stunned, it burns up (true) #
+  let toward : (Mon, [Float], [Rock], [Animal], Float, Float, Float, Bool) -> (Mon, [Float], Bool) = fun (m, cs, rs, ans, px, py, luck, loves) -> use Float in
+    let dist : Float -> Float = fun d -> (let c = m.c + dx(d) in let r = m.r + dy(d) in absi(c - px) + absi(r - py)) in
+    let free : Float -> Bool = fun d -> (let c = m.c + dx(d) in let r = m.r + dy(d) in inside(c, r) && cell(cs, c, r) == 0 && !rock_at(rs, c, r)) in
+    let shade : Float -> Bool = fun d -> free(d) && !sunlit(cs, rs, m.c + dx(d), m.r + dy(d)) in
+    let best : (Float, Float, Float) -> Float = fun (d, bd, bv) -> if d > 3 then bd else (let v = dist(d) in if shade(d) && v < bv then best(d + 1, d, v) else best(d + 1, bd, bv)) in
+    if sunlit(cs, rs, m.c, m.r) then
+      (let d1 = best(0, 0 - 1, 1000) in
+       if m.stun <= 0 && d1 >= 0 then ((c = m.c + dx(d1), r = m.r + dy(d1), stun = 0), cs, false) else (m, cs, true)) else
+    if m.stun > 0 then (m, cs, false) else
+    let now = absi(m.c - px) + absi(m.r - py) in
+    if loves && now <= 3 then
+      (let far : (Float, Float, Float) -> Float = fun (d, bd, bv) -> if d > 3 then bd else (let v = dist(d) in if shade(d) && v > bv then far(d + 1, d, v) else far(d + 1, bd, bv)) in
+       let d3 = far(0, 0 - 1, now) in
+       if d3 >= 0 then ((c = m.c + dx(d3), r = m.r + dy(d3), stun = 0), cs, false) else (m, cs, false)) else
+    let d = best(0, 0 - 1, now + (if md(luck, 3) == 0 then 1 else 0)) in
+    if d >= 0 then ((c = m.c + dx(d), r = m.r + dy(d), stun = 0), cs, false) else
+    if md(floor(luck / 3), 8) == 0 then
+      (let dd = (if absi(m.c - px) > absi(m.r - py) then (if px > m.c then 1 else 3) else (if py > m.r then 2 else 0)) in
+       let c = m.c + dx(dd) in let r = m.r + dy(dd) in
+       if inside(c, r) && !rock_at(rs, c, r) && r > 0 && cell(cs, c, r) <= 1 && !animal_at(ans, c, r) then ((c = c, r = r, stun = 0), set_at(cs, r * w + c, 0), false) else (m, cs, false))
+    else (m, cs, false);
+  # (the monsters, each a move; those burnt up gone, and how many) #
+  let move_mons : ([Mon], [Float], [Rock], [Animal], Float, Float, Float, Bool) -> ([Mon], [Float], Float) = fun (ms, cs, rs, ans, px, py, seed, loves) -> use Float in
+    case ms | [] => ([], cs, 0) | m :: rest => (let (m2, cs2, burnt) = toward(m, cs, rs, ans, px, py, md(floor(seed / 11), 1000), loves) in let (more, cs3, n) = move_mons(rest, cs2, rs, ans, px, py, next(seed), loves) in ((if burnt then more else m2 :: more), cs3, n + (if burnt then 1 else 0))) end;
+  let tick_stun : [Mon] -> [Mon] = fun ms -> use Float in case ms | [] => [] | m :: rest => (c = m.c, r = m.r, stun = (if m.stun > 0 then m.stun - 1 else 0)) :: tick_stun(rest) end;
+  # the lantern's flash: every monster within three cells of you (across and down together), whatever is between, stunned for 180 steps #
+  let reach : (Mon, Float, Float) -> Float = fun (m, px, py) -> use Float in absi(m.c - px) + absi(m.r - py);
+  let stun_near : ([Mon], Float, Float) -> [Mon] = fun (ms, px, py) -> use Float in
+    case ms | [] => [] | m :: rest => (let d = reach(m, px, py) in (c = m.c, r = m.r, stun = (if d >= 1 && d <= 3 then 180 else m.stun))) :: stun_near(rest, px, py) end;
+  let catch_at : ([Mon], Float, Float) -> [Mon] = fun (ms, c, r) -> use Float in case ms | [] => [] | m :: rest => if m.c == c && m.r == r && m.stun > 0 then rest else m :: catch_at(rest, c, r) end;
+  # (0.0.74; Matthew, on making the love shooter "more powerful" than the lantern: yes to a blast) how far the love blast's hearts fly from cell (c, r) the way d: the dug cells, with no boulder, straight on from it, until earth, bedrock, a boulder or the edge #
+  let ray : ([Float], [Rock], Float, Float, Float) -> Float = fun (cs, rs, c, r, d) -> use Float in
+    let c1 = c + dx(d) in let r1 = r + dy(d) in
+    if inside(c1, r1) && cell(cs, c1, r1) == 0 && !rock_at(rs, c1, r1) then 1 + ray(cs, rs, c1, r1, d) else 0;
+  # ---- One step ---- #
+  # want: a way to go (-1 none): you turn to it, and every 8 steps move a cell, digging earth (12 steps) and taking a gem (50 points); not into a boulder or bedrock. A stunned monster walked into is caught (100 points). flash: the lantern, every 60 steps, (0.0.73) once you have it. Then the boulders, the animals, then the monsters (every mpace steps); an awake monster in your cell catches you: a life gone, 90 steps waiting, then back at the top; the last life ends the game. (0.0.68) Under the ground water without the diving gear you hold your breath, 100 steps of it, back again as soon as you are out; out of breath, you are caught as by a monster. Walking into the gear's cell, you have it for the rest of the level. A boulder falling on an animal loses the level: a life gone, and the level begins again, new. (0.0.70) A monster burnt up in the sunlight: 150 points. (0.0.71) Walking into the love shooter's cell, you have it for the rest of the level, with the diving gear too. (0.0.74) blast: with the love shooter, every 120 steps, a stream of hearts from your cell straight on the way you face, as far as the dug cells go (ray); every monster in them, stunned or not, is won over and leaves the level, 200 points each. Every gem taken: the next level, 300 points #
+  let step : (Game, Float, Bool, Bool) -> Game = fun (g, want, flash, blast) -> use Float in
+    if g.over then g else
+    if g.dead > 0 then
+      (px = (if g.dead == 1 then 7 else g.px), py = (if g.dead == 1 then 0 else g.py), pd = g.pd, pwait = 0, cells = g.cells, rocks = g.rocks, mons = g.mons, gems = g.gems,
+       score = g.score, lives = g.lives, level = g.level, seed = g.seed, flash = g.flash, mwait = g.mwait, mpace = g.mpace, dead = g.dead - 1, over = false, hit = 0, t = g.t + 1,
+       animals = settle(g.animals, g.animals, g.cells, g.rocks, g.wt), wt = g.wt, gear = g.gear, diving = g.diving, air = 100, lover = g.lover, loves = g.loves, lamp = g.lamp, lantern = g.lantern, blast = g.blast, beam = 0 - 1)
+    else
+    let pd = (if want >= 0 && want <= 3 then want else g.pd) in
+    let go = g.pwait <= 0 && want >= 0 && want <= 3 in
+    let nc = g.px + dx(pd) in let nr = g.py + dy(pd) in
+    let can = go && inside(nc, nr) && !rock_at(g.rocks, nc, nr) && cell(g.cells, nc, nr) != 3 in
+    let kind = (if can then cell(g.cells, nc, nr) else 0) in
+    let px = (if can then nc else g.px) in let py = (if can then nr else g.py) in
+    let cs0 = (if can && kind != 0 then set_at(g.cells, nr * w + nc, 0) else g.cells) in
+    let gem = can && kind == 2 in
+    let caught_mon = can && mon_at(g.mons, px, py) && !awake_at(g.mons, px, py) in
+    let ms0 = (if caught_mon then catch_at(g.mons, px, py) else g.mons) in
+    let pwait = (if can then (if kind != 0 then 12 else 8) else if g.pwait > 0 then g.pwait - 1 else 0) in
+    let got_lamp = g.lamp >= 0 && py * w + px == g.lamp in
+    let lantern = g.lantern || got_lamp in
+    let flashing = flash && g.flash <= 0 && lantern in
+    let firing = blast && g.loves && g.blast <= 0 in
+    let beam = (if firing then ray(cs0, g.rocks, px, py, pd) else 0 - 1) in
+    let struck : Mon -> Bool = fun m -> (let k = (m.c - px) * dx(pd) + (m.r - py) * dy(pd) in k >= 1 && k <= beam && (if dx(pd) == 0 then m.c == px else m.r == py)) in
+    let sift : [Mon] -> ([Mon], Float) = fun l -> case l | [] => ([], 0) | m :: more => (let (kept, n) = sift(more) in if struck(m) then (kept, n + 1) else (m :: kept, n)) end in
+    let (msw, won) = (if firing then sift(ms0) else (ms0, 0)) in
+    let ms1 = tick_stun(if flashing then stun_near(msw, px, py) else msw) in
+    let (rs, ms2, sc1, squashed_me, rev) = roll(g.rocks, [], cs0, ms1, g.animals, g.wt, px, py, g.score + (if gem then 50 else 0) + (if caught_mon then 100 else 0) + 200 * won, false, 0) in
+    let ans = settle(g.animals, g.animals, cs0, rs, g.wt) in
+    let moving = g.mwait <= 1 in
+    let s1 = next(g.seed) in
+    let got_love = g.lover >= 0 && py * w + px == g.lover in
+    let loves = g.loves || got_love in
+    let (ms3, cs1, burnt) = (if moving then move_mons(ms2, cs0, rs, ans, px, py, s1, loves) else (ms2, cs0, 0)) in
+    let sc2 = sc1 + 150 * burnt in
+    let got = g.gear >= 0 && py * w + px == g.gear in
+    let diving = g.diving || got in
+    let wet = py >= g.wt && !diving in
+    let air = (if wet then g.air - 1 else 100) in
+    let mon_caught = squashed_me || awake_at(ms3, px, py) in
+    let caught = mon_caught || (wet && air <= 0) in
+    let lost = rev == 8 in
+    let gems = count_gems(cs1) in
+    let lives = (if caught || lost then g.lives - 1 else g.lives) in
+    if lost && lives > 0 then level_of(g.level, s1, sc2, lives, g.t + 1, 8) else
+    if gems == 0 && !caught && !lost then level_of(g.level + 1, s1, sc2 + 300, lives, g.t + 1, 3) else
+    (px = px, py = py, pd = pd, pwait = pwait, cells = cs1, rocks = rs, mons = ms3, gems = gems, score = sc2, lives = lives, level = g.level, seed = s1,
+     flash = (if flashing then 60 else if g.flash > 0 then g.flash - 1 else 0), mwait = (if moving then g.mpace else g.mwait - 1), mpace = g.mpace,
+     dead = (if caught then 90 else 0), over = lives <= 0,
+     hit = (if lost then 8 else if mon_caught then 2 else if caught then 9 else if rev == 5 then 5 else if won > 0 then 14 else if burnt > 0 then 11 else if got then 10 else if got_love then 12 else if got_lamp then 13 else if caught_mon then 4 else if gem then 1 else if flashing then 7 else rev), t = g.t + 1,
+     animals = ans, wt = g.wt, gear = (if got then 0 - 1 else g.gear), diving = diving, air = air, lover = (if got_love then 0 - 1 else g.lover), loves = loves, lamp = (if got_lamp then 0 - 1 else g.lamp), lantern = lantern,
+     blast = (if firing then 120 else if g.blast > 0 then g.blast - 1 else 0), beam = beam);
+  # ---- The robot (🤖 Hazel plays) ---- #
+  let has : ([Float], Float) -> Bool = fun (l, v) -> case l | [] => false | x :: more => x == v || has(more, v) end;
+  # (0.0.73) the robot's danger: the cells an awake monster could get to in k moves, going round the bedrock and the boulders (digging through earth as it might), from every awake monster; k 2 while the lantern charges or with no lantern yet, else 1. (Counting cells straight across, a monster under a slab of bedrock seemed near to cells it could not come to, and the robot went to and fro for ever) #
+  let danger : (Game, [Mon], Float) -> [Float] = fun (g, ms, k) -> use Float in
+    let ok : (Float, Float) -> Bool = fun (c, r) -> inside(c, r) && cell(g.cells, c, r) != 3 && !rock_at(g.rocks, c, r) in
+    let more : ([Float], [Float]) -> [Float] = fun (src, acc) -> case src | [] => acc | x :: rest =>
+      (let c = md(x, w) in let r = floor(x / w) in
+       let add : ([Float], Float) -> [Float] = fun (a, d) -> (let c1 = c + dx(d) in let r1 = r + dy(d) in let k1 = r1 * w + c1 in if ok(c1, r1) && !has(a, k1) then k1 :: a else a) in
+       more(rest, add(add(add(add(acc, 0), 1), 2), 3))) end in
+    let grow : ([Float], Float) -> [Float] = fun (l, n) -> if n <= 0 then l else grow(more(l, l), n - 1) in
+    let cat : ([Float], [Float]) -> [Float] = fun (a, b) -> case a | [] => b | x :: rest => x :: cat(rest, b) end in
+    case ms | [] => [] | m :: rest => cat((if m.stun > 0 then [] else grow([m.r * w + m.c], k)), danger(g, rest, k)) end;
+  # a cell under a loose or falling boulder (the three cells below it) #
+  let under_loose : (Game, Float, Float) -> Bool = fun (g, c, r) -> use Float in
+    let under : [Rock] -> Bool = fun rs -> case rs | [] => false | x :: more => (x.c == c && r > x.r && r <= x.r + 3 && (x.falling || x.wob >= 0)) || under(more) end in under(g.rocks);
+  # (0.0.68) a cell the robot keeps out of, whatever the monsters: off the ground, a boulder, under a loose or falling boulder; an animal's cell of earth with a boulder anywhere above it (digging it would let the animal go, and the boulder might come down on it; 0.0.72: with none above, the robot may dig through); a cell under a resting boulder whose digging would let the boulder fall onto an animal; and, without the diving gear, the ground water, but for the gear's own column, down to the gear #
+  let blocked : (Game, Float, Float) -> Bool = fun (g, c, r) -> use Float in
+    let down : Float -> Bool = fun k -> if k >= h || (k > r && cell(g.cells, c, k) != 0) then false else animal_at(g.animals, c, k) || down(k + 1) in
+    !inside(c, r) || rock_at(g.rocks, c, r) || under_loose(g, c, r) || cell(g.cells, c, r) == 3
+    || (animal_at(g.animals, c, r) && cell(g.cells, c, r) != 0 && (let above : [Rock] -> Bool = fun l -> case l | [] => false | x :: more => (x.c == c && x.r < r) || above(more) end in above(g.rocks)))
+    || (rock_at(g.rocks, c, r - 1) && cell(g.cells, c, r) != 0 && down(r))
+    || (!g.diving && r >= g.wt && !(g.gear >= 0 && c == md(g.gear, w) && r <= floor(g.gear / w)));
+  # a cell the robot will not go into: a blocked one; an awake monster or beside one; while the lantern is still charging, or (0.0.73) with no lantern yet, within two cells of an awake monster #
+  let risky : (Game, [Float], Float, Float) -> Bool = fun (g, dz, c, r) -> use Float in blocked(g, c, r) || has(dz, r * w + c);
+  # the gems not beside an awake monster #
+  let gem_cells : (Game, [Float], [Float], Float) -> [Float] = fun (g, dz, cs, i) -> use Float in case cs | [] => [] | x :: rest => if x == 2 && !risky(g, dz, md(i, w), floor(i / w)) then i :: gem_cells(g, dz, rest, i + 1) else gem_cells(g, dz, rest, i + 1) end;
+  # a search spreading out from every cell of the frontier at once (the gems, the diving gear, or the monsters), a layer at a time, until it reaches your cell: the cell it came from, the next cell on the shortest way; -1 if none can be reached. It goes round the risky cells, or, plain, only round the blocked ones #
+  let spread : (Game, [Float], [Float], [Float], [Float], Bool) -> Float = fun (g, dz, frontier, seen, out, plain) -> use Float in
+    case frontier
+    | [] => (case out | [] => 0 - 1 | _ :: _ => spread(g, dz, out, seen, [], plain) end)
+    | x :: rest =>
+      let c = md(x, w) in let r = floor(x / w) in
+      let near : Float -> Bool = fun d -> (c + dx(d) == g.px && r + dy(d) == g.py) in
+      if near(0) || near(1) || near(2) || near(3) then x else
+      let add : ([Float], [Float], Float) -> ([Float], [Float]) = fun (sn, o, d) ->
+        (let c1 = c + dx(d) in let r1 = r + dy(d) in let k = r1 * w + c1 in
+         if !inside(c1, r1) || has(sn, k) || (if plain then blocked(g, c1, r1) else risky(g, dz, c1, r1)) then (sn, o) else (k :: sn, k :: o)) in
+      let (s0, o0) = add(seen, out, 0) in let (s1, o1) = add(s0, o0, 1) in let (s2, o2) = add(s1, o1, 2) in let (s3, o3) = add(s2, o2, 3) in
+      spread(g, dz, rest, s3, o3, plain)
+    end;
+  # the robot's choice: (0.0.74) with the love shooter and the blast ready, while it waits to move, turning to fire it along a straight tunnel with a monster in it; (0.0.73) with no lantern, first toward it (in the hunting stretch, past the monsters if it must), and no flash till then; a flash when an awake monster is within three cells; a stunned monster beside you, caught; (0.0.72) for one stretch of 300 steps in every 1800, the lantern charged, first toward the nearest awake monster, to stun it and catch it (a monster guarding the last gems, as it can behind bedrock, would else keep the robot going to and fro for ever); (0.0.68) under the water without the gear and short of the breath to dig on down to it, up; else a step toward the nearest gem it can reach without risk (or, 0.0.71, the love shooter, as if a gem) (and, turning straight back, now and then on ahead instead, where that is safe: no going round in circles); else toward the diving gear; (0.0.72) else toward a stunned monster, to catch it; else, the lantern charged, toward the nearest awake monster, to stun it; else away from the nearest awake monster #
+  let robot : Game -> Choice = fun g -> use Float in
+    if g.over || g.dead > 0 then (dir = 0 - 1, flash = false, blast = false) else
+    let way : (Game, Float) -> Float = fun (g, x) -> (let c = md(x, w) in let r = floor(x / w) in if c > g.px then 1 else if c < g.px then 3 else if r > g.py then 2 else 0) in
+    let awake_cells : [Mon] -> [Float] = fun ms -> case ms | [] => [] | m :: rest => if m.stun <= 0 then (m.r * w + m.c) :: awake_cells(rest) else awake_cells(rest) end in
+    let dz = danger(g, g.mons, (if g.flash > 0 || !g.lantern then 2 else 1)) in
+    let threat : [Mon] -> Bool = fun ms -> case ms | [] => false | m :: more => (m.stun <= 0 && reach(m, g.px, g.py) >= 1 && reach(m, g.px, g.py) <= 3) || threat(more) end in
+    let fl = g.lantern && g.flash <= 0 && threat(g.mons) in
+    let stunned_dir : Float -> Float = fun d -> if d > 3 then 0 - 1 else (if mon_at(g.mons, g.px + dx(d), g.py + dy(d)) && !awake_at(g.mons, g.px + dx(d), g.py + dy(d)) && !blocked(g, g.px + dx(d), g.py + dy(d)) then d else stunned_dir(d + 1)) in
+    let sd = stunned_dir(0) in
+    if sd >= 0 then (dir = sd, flash = fl, blast = false) else
+    let lined : (Float, Float) -> Bool = fun (d, n) -> (let on : [Mon] -> Bool = fun ms -> case ms | [] => false | m :: more => (let k = (m.c - g.px) * dx(d) + (m.r - g.py) * dy(d) in k >= 1 && k <= n && (if dx(d) == 0 then m.c == g.px else m.r == g.py)) || on(more) end in on(g.mons)) in
+    let aim : Float -> Float = fun d -> if d > 3 then 0 - 1 else (if lined(d, ray(g.cells, g.rocks, g.px, g.py, d)) then d else aim(d + 1)) in
+    let bd = (if g.loves && g.blast <= 0 && g.pwait > 0 then aim(0) else 0 - 1) in
+    if bd >= 0 then (dir = bd, flash = fl, blast = true) else
+    if g.pwait > 0 then (dir = 0 - 1, flash = fl, blast = false) else
+    if !g.diving && g.py >= g.wt && g.air < 12 * (quot(g.gear, w) - g.py + 1) + 16 && !rock_at(g.rocks, g.px, g.py - 1) then (dir = 0, flash = fl, blast = false) else
+    let am = awake_cells(g.mons) in
+    let y0 = (if md(floor(g.t / 300), 6) == 5 && g.lantern && g.flash <= 0 then (case am | [] => 0 - 1 | _ :: _ => spread(g, dz, am, am, [], true) end) else 0 - 1) in
+    if y0 >= 0 && !has(am, y0) then (dir = way(g, y0), flash = fl, blast = false) else
+    let xl = (if g.lamp >= 0 && !g.lantern then (let a = spread(g, dz, [g.lamp], [g.lamp], [], false) in if a >= 0 || md(floor(g.t / 300), 6) != 5 then a else spread(g, dz, [g.lamp], [g.lamp], [], true)) else 0 - 1) in
+    if xl >= 0 then (dir = way(g, xl), flash = fl, blast = false) else
+    let gs = (let gs0 = gem_cells(g, dz, g.cells, 0) in if g.lover >= 0 && !g.loves && !risky(g, dz, md(g.lover, w), floor(g.lover / w)) then g.lover :: gs0 else gs0) in
+    let x = spread(g, dz, gs, gs, [], false) in
+    if x >= 0 then
+      (let d0 = way(g, x) in
+       if d0 == md(g.pd + 2, 4) && md(floor(g.seed / 7), 3) == 0 && !risky(g, dz, g.px + dx(g.pd), g.py + dy(g.pd)) then (dir = g.pd, flash = fl, blast = false) else (dir = d0, flash = fl, blast = false)) else
+    let xg = (if g.gear >= 0 && !g.diving then spread(g, dz, [g.gear], [g.gear], [], false) else 0 - 1) in
+    if xg >= 0 then (dir = way(g, xg), flash = fl, blast = false) else
+    let stunned_cells : [Mon] -> [Float] = fun ms -> case ms | [] => [] | m :: rest => if m.stun > 0 then (m.r * w + m.c) :: stunned_cells(rest) else stunned_cells(rest) end in
+    let sm = stunned_cells(g.mons) in
+    let z = (case sm | [] => 0 - 1 | _ :: _ => spread(g, dz, sm, sm, [], false) end) in
+    if z >= 0 then (dir = way(g, z), flash = fl, blast = false) else
+    let y = (if g.lantern && g.flash <= 0 then (case am | [] => 0 - 1 | _ :: _ => spread(g, dz, am, am, [], true) end) else 0 - 1) in
+    if y >= 0 && !has(am, y) then (dir = way(g, y), flash = fl, blast = false) else
+    let far : Float -> Float = fun d -> (let c = g.px + dx(d) in let r = g.py + dy(d) in if blocked(g, c, r) || awake_at(g.mons, c, r) then 0 - 1 else
+      (let nearest : [Mon] -> Float = fun ms -> case ms | [] => 100 | m :: more => (let v = (if m.stun > 0 then 100 else absi(m.c - c) + absi(m.r - r)) in let u = nearest(more) in if v < u then v else u) end in nearest(g.mons))) in
+    let pick : (Float, Float, Float) -> Float = fun (d, bd, bv) -> if d > 3 then bd else (let v = far(d) in if v > bv then pick(d + 1, d, v) else pick(d + 1, bd, bv)) in
+    (dir = pick(0, 0 - 1, 0 - 1), flash = fl, blast = false);
   # The gnome, facing us, drawn in Hazel (^ticket(908), the twenty-fifth component of Gnome world's drawing ported from JavaScript, 0.0.206; Matthew, 2026-11-30, of the creatures: "Let's do this next, within our limits for 5 hour and week"): the hero, standing or climbing, facing us or with his back to us, as dad, mom, the girl or the boy: the boots stepping (red running shoes, swim flippers), the diving tank, the tunic and belt or the dress and apron, the arms and hands, the lantern lit when it is ready, the braids, pigtails or ponytail, the face with its ears or long hair, sideburns, the beard and its locks, eyes and brows, the mouth or a cheer, the moustache and round nose, the diving mask, the hair curling out under the tall cap, the fringe, the cap with its stripes and brim. As the page's gnome draws him, in its cell of 40 units, call for call. Its look (the hero's colours and marks), what he wears and does, are the page's, handed over with him; so are two things the page draws in the middle of him, its own: the cat tail, behind him (call 58), and the love shooter in his hand (empty for now: only its save, move and restore). Its calls: the shared ones, 27 a rounded rectangle, the transforms as pairs #
   # the buffer's writers (as one binding: a module's top-level definitions nest, and Chrome's stack builds about 70 of them; bundled, the helpers count as two): a number at a time; a number as two 32-bit floats, its nearest and what is left over; negation #
   # the writers, pure (^ticket(998), make_ops.py): each conses its numbers onto the list written so far, newest first; a number as a pair, itself and 0 #
@@ -377,15 +711,120 @@ let ^dig = {
     let buf = (if g.hasPose then buf else elA(buf, at, 0., (use Float in 19 - bob), 13., 3.4, (0., 0., 0., 320.), 0.)) in
     let buf = (if g.tail then (let buf = w1(buf, at, 58.) in wp(buf, at, g.wag)) else buf) in
     gnomeBody(buf, at, g2, l, back, side, step, wave);
-  let rev_onto : ([Float], [Float]) -> [Float] = fun (xs, acc) -> case xs | [] => acc | x :: r => rev_onto(r, x :: acc) end;
+
+  # ---- The page's part, in Hazel: the clock, the keys, the drawing ---- #
+  # The keys held: the way to go (4 for none, a literal in the use's text, where -1 would be an expression), and the lantern and the love blast, each pressed once #
+  type Model = (play = DigPlay, dir = Float, flash = Bool, blast = Bool, clock = Float);
+  type Action = + Tick(Float) + KeyDown(String) + KeyUp(String) + NewGame(Float);
+  # The query's answer: the game now (score, gems left, lives, level, over) #
+  type Expansion = (score = Float, gems = Float, lives = Float, level = Float, over = Bool);
+  let init = Pure((play = Waiting, dir = 4., flash = false, blast = false, clock = 0.));
+  # the game being played, or the first one, made from the clock, before the first step #
+  let game_of : Model -> Game = fun m -> case m.play | Waiting => start(7.) | Playing(g) => g end;
+  let way_of : String -> Float = fun k ->
+    if k == "ArrowUp" || k == "w" then 0. else if k == "ArrowRight" || k == "d" then 1.
+    else if k == "ArrowDown" || k == "s" then 2. else if k == "ArrowLeft" || k == "a" then 3. else 4.;
+  # the way to go as the rules take it, -1 for none #
+  let want : Float -> Float = fun d -> if d >=. 4. then 0. -. 1. else d;
+  let with_keys : (Model, Float, Bool, Bool) -> Model = fun (m, d, fl, bl) -> (play = m.play, dir = d, flash = fl, blast = bl, clock = m.clock);
+  let update = fun m : Model -> fun a : Action ->
+    case a
+    | Tick(now) =>
+      Pure((play = Playing(step(game_of(m), want(m.dir), m.flash, m.blast)), dir = m.dir, flash = false, blast = false, clock = now))
+    | KeyDown(k) =>
+      Pure(if k == "f" || k == " " then with_keys(m, m.dir, true, m.blast)
+           else if k == "l" then with_keys(m, m.dir, m.flash, true)
+           else (let d = way_of(k) in if d <. 4. then with_keys(m, d, m.flash, m.blast) else m))
+    | KeyUp(k) => Pure(if way_of(k) ==. m.dir then with_keys(m, 4., m.flash, m.blast) else m)
+    | NewGame(seed) => Pure((play = Playing(start(seed)), dir = 4., flash = false, blast = false, clock = m.clock))
+    end;
+  let subs = fun _m : Model -> Sub.animation_frame_clock(fun t -> Tick(t));
+  # a cell's size on the canvas, in pixels #
+  let u : Float = 40.;
+  # the ground's colours: the sky, earth by depth, a dug cell, bedrock, a gem #
+  let earth : Float -> Float = fun r -> if r <. 5. then 9136424. else if r <. 10. then 7562018. else 5987867.;
+  # a gem: a diamond, light blue, with a white glint #
+  let gem_ops : ([Float], Float, Float) -> [Float] = fun (buf, x, y) -> use Float in
+    let b = fill(buf, 0., 6737151.) in
+    let b = mv(b, 0., x, y - 9) in let b = ln(b, 0., x + 8, y) in let b = ln(b, 0., x, y + 9) in let b = ln(b, 0., x - 8, y) in
+    let b = w1(w1(b, 0., 9.), 0., 10.) in
+    rect(fill(b, 0., 16777215.), 0., x - 2, y - 5, 3, 3);
+  let cell_ops : ([Float], Float, Float) -> [Float] = fun (buf, i, v) -> use Float in
+    let c = md(i, w) in
+    let r = floor(i / w) in
+    let x = c * u in
+    let y = r * u in
+    if r == 0 then rect(fill(buf, 0., 8900331.), 0., x, y, u, u)
+    else if v == 0 then rect(fill(buf, 0., 2433049.), 0., x, y, u, u)
+    else if v == 3 then rect(fill(buf, 0., 6908265.), 0., x, y, u, u)
+    else
+      (let b1 = rect(fill(buf, 0., earth(r)), 0., x, y, u, u) in
+       if v == 2 then gem_ops(b1, x + u / 2, y + u / 2) else b1);
+  let cells_ops : ([Float], [Float], Float) -> [Float] = fun (buf, cs, i) ->
+    case cs | [] => buf | v :: rest => cells_ops(cell_ops(buf, i, v), rest, i +. 1.) end;
+  # a boulder: a grey disc, darker below #
+  let rock_ops : ([Float], [Rock]) -> [Float] = fun (buf, rs) -> use Float in
+    case rs
+    | [] => buf
+    | k :: rest =>
+      let x = (k.c + 0.5) * u in
+      let y = (k.r + 0.5) * u in
+      let b = el(buf, 0., x, y + 2, 17, 15, 5263440., 0) in
+      rock_ops(el(b, 0., x - 2, y - 2, 15, 13, 9211020., 0), rest)
+    end;
+  # a ghost: a round head, a wavy hem, two eyes; blue and still when stunned #
+  let ghost_ops : ([Float], [Mon]) -> [Float] = fun (buf, ms) -> use Float in
+    case ms
+    | [] => buf
+    | m :: rest =>
+      let x = (m.c + 0.5) * u in
+      let y = (m.r + 0.5) * u in
+      let col = (if m.stun > 0 then 7184383. else 15790320.) in
+      let b = fill(buf, 0., col) in
+      let b = arcTo(b, 0., x, y - 2, 13, 3.14159, 0) in
+      let b = ln(b, 0., x + 13, y + 14) in let b = ln(b, 0., x + 8, y + 10) in let b = ln(b, 0., x + 4, y + 14) in
+      let b = ln(b, 0., x, y + 10) in let b = ln(b, 0., x - 4, y + 14) in let b = ln(b, 0., x - 8, y + 10) in
+      let b = ln(b, 0., x - 13, y + 14) in
+      let b = w1(w1(b, 0., 9.), 0., 10.) in
+      let b = el(b, 0., x - 5, y - 4, 2.6, 3.4, 1579032., 0) in
+      ghost_ops(el(b, 0., x + 5, y - 4, 2.6, 3.4, 1579032., 0), rest)
+    end;
+  # the gnome, Gnome world's, in his cell, facing the way he faces #
   let look : Look = (size = 1., cap = 13382451., capDk = 10027008., brim = 10027008., coat = 3368601., coatDk = 2236962., cuff = 15658734., legFar = 3355443., hair = 15658734., hair2 = 13421772., hairDk = 10066329., brow = 10066329., nose = 2.9, beard = true, dress = false, apron = 0., braids = false, pigtails = false, ponytail = false, fringe = false, lashes = false, freckles = false, striped = false, stripe = 0.);
-  let args : Float -> GnomeArgs = fun now -> (x = 240., y = 150., u = 120., d = 2, ready = true, moving = true, now = now, diving = false, loves = false, lamp = true, cheer = false, swim = false, stroke = false, poseT = 0., hasPose = false, tail = false, wag = 0., shod = false, finned = false, pi = 3.14159);
+  let gnome_args : (Game, Float, Bool) -> GnomeArgs = fun (g, now, moving) -> use Float in
+    (x = (g.px + 0.5) * u, y = (g.py + 0.3) * u, u = u, d = (if g.pd == 0 then 0 else if g.pd == 1 then 1 else if g.pd == 3 then 3 else 2),
+     ready = g.flash <= 0, moving = moving, now = now, diving = g.diving, loves = g.loves, lamp = true, cheer = false, swim = false,
+     stroke = false, poseT = 0, hasPose = false, tail = false, wag = 0, shod = false, finned = false, pi = 3.14159);
+  let rev_onto : ([Float], [Float]) -> [Float] = fun (xs, acc) -> case xs | [] => acc | x :: r => rev_onto(r, x :: acc) end;
+  let ground_ops : Model -> [Float] = fun m ->
+    let g = game_of(m) in
+    let b = cells_ops([], g.cells, 0.) in
+    let b = rock_ops(b, g.rocks) in
+    let b = ghost_ops(b, g.mons) in
+    rev_onto(gnome(gnome_args(g, m.clock, m.dir <. 4.), look, b, 0.), []);
+  let num : Float -> String = fun x -> string_of_int(int_of_float(x));
+  let new_game_style : Bool -> [(String, String)] = fun over ->
+    if over then [("background", "#ffd166"), ("color", "#3b2a00"), ("font-weight", "700"), ("border", "2px solid #b8860b")] else [];
   let view = fun m : Model -> Pure(
-    Html.node("hazel-canvas", [Attr.create("width", "480"), Attr.create("height", "320"), Attr.ops(rev_onto(gnome(args(m), look, [], 0.), []))], []));
-  let expand = Functional(fun m : Model -> m);
-  let shape = Block(50, 22)
+    let g = game_of(m) in
+    Html.div([Attr.style([("display", "flex"), ("gap", "0.8em"), ("align-items", "flex-start"), ("font-family", "system-ui, sans-serif")])], [
+      Html.div([Attr.create("tabindex", "0"), Attr.title("click, then: arrows to dig, F the lantern, L the love blast"),
+                Attr.on_key_down(fun (e : Attr.KeyEvent) -> KeyDown(e.key)),
+                Attr.on_key_up(fun (e : Attr.KeyEvent) -> KeyUp(e.key))], [
+        Html.node("hazel-canvas", [Attr.create("width", "560"), Attr.create("height", "640"), Attr.ops(ground_ops(m))], [])
+      ]),
+      Html.div([Attr.style([("display", "flex"), ("flex-direction", "column"), ("gap", "0.4em")])], [
+        Html.div([Attr.style([("font-weight", "600")])], [Html.text("Gnome Dig, level " ++ num(g.level +. 1.))]),
+        Html.div([], [Html.text("score " ++ num(g.score))]),
+        Html.div([], [Html.text("gems left " ++ num(g.gems))]),
+        Html.div([], [Html.text("lives " ++ num(g.lives) ++ (if g.over then ", game over" else ""))]),
+        Html.button([Attr.on_click(NewGame(m.clock)), Attr.style(new_game_style(g.over))], [Html.text("new game")])
+      ])
+    ]));
+  let expand = Functional(fun m : Model -> let g = game_of(m) in (score = g.score, gems = g.gems, lives = g.lives, level = g.level, over = g.over));
+  let shape = Block(90, 42)
 } in
 
-# A gnome, walking #
-let t = ^^livelit(^dig(0.)) in
-t
+# The game, its state in the text #
+let dig = ^^livelit(^dig((play = Waiting, dir = 4., flash = false, blast = false, clock = 0.))) in
+dig
