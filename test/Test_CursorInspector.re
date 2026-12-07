@@ -55,7 +55,8 @@ let plain = (text: string): token => {
 };
 
 /* The tokens of the inspector's view of [info], in order. A link's target
-   is read by clicking it. */
+   is read by clicking it, and the click must go no further than the link:
+   the view is also shown inside things that are themselves clicked. */
 let inspect = (info: Info.t): list(token) => {
   let injected = ref([]);
   let globals =
@@ -97,9 +98,22 @@ let inspect = (info: Info.t): list(token) => {
     };
   let jumps_to = (link: H.t): Id.t => {
     injected := [];
-    H.trigger(link, ~event_name="onclick");
+    let stopped = ref(false);
+    H.User_actions.click_on(
+      link,
+      ~extra_event_fields=[
+        (
+          "stopPropagation",
+          Js_of_ocaml.Js.Unsafe.inject(
+            Js_of_ocaml.Js.wrap_callback(() => stopped := true),
+          ),
+        ),
+      ],
+    );
     switch (injected^) {
-    | [JumpToTileInActiveEditor(site)] => site
+    | [JumpToTileInActiveEditor(site)] when stopped^ => site
+    | [JumpToTileInActiveEditor(_)] =>
+      fail("a click on a binding link stops at the link")
     | _ => fail("a binding link jumps to one binding")
     };
   };
@@ -197,6 +211,65 @@ let tests = (
           ),
         );
         check(bool, "tagged", true, Option.is_some(outer_t.tag));
+      },
+    ),
+    test_case(
+      "a shadowed builtin shows a prime tag and is not a link",
+      `Quick,
+      () => {
+        /* At `u : U`, a written `Option` means the user's alias, so U's
+           `Option`, the builtin, is told apart; a builtin is bound nowhere
+           in the program, so there is nowhere to jump. */
+        let builtin =
+          find(
+            infos(
+              "type U = [Option] in type Option = Bool in let u : U = [] in u",
+            ),
+            ~f=info =>
+            switch (info) {
+            | InfoTyp({message: Some(TypOk(TypeAlias(name, _))), _}) =>
+              String.equal(TyVar.written(name), "U")
+            | _ => false
+            }
+          )
+          |> inspect
+          |> List.find_exn(~f=t => String.equal(t.text, "Option"));
+        check(
+          token,
+          "Option",
+          {
+            text: "Option",
+            jumps_to: None,
+            tag: Some("'"),
+          },
+          builtin,
+        );
+      },
+    ),
+    test_case(
+      "a linked tag shows the binder's id after one `~`",
+      `Quick,
+      () => {
+        let infos =
+          infos(
+            "type T = Int in type U = [T] in type T = Bool in let u : U = [1] in u",
+          );
+        let first_t = binder(infos, "T", ~shadows=false);
+        check(
+          option(string),
+          "tag",
+          Some(Id.str3(first_t)),
+          find(infos, ~f=info =>
+            switch (info) {
+            | InfoTyp({message: Some(TypOk(TypeAlias(name, _))), _}) =>
+              String.equal(TyVar.written(name), "U")
+            | _ => false
+            }
+          )
+          |> inspect
+          |> List.find_exn(~f=t => String.equal(t.text, "T"))
+          |> (t => t.tag),
+        );
       },
     ),
     test_case(

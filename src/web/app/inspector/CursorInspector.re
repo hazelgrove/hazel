@@ -146,13 +146,18 @@ let view_type =
       ~show=Typ.show_vars_in(~ctx, tys),
       typ,
     );
+  /* The click is the link's alone: a type is also shown inside things that
+     are themselves clicked, such as a row of the problems sidebar. */
   let link = site => [
     Attr.class_("binding-link"),
     Attr.on_click(_ =>
-      globals.inject_global(JumpToTileInActiveEditor(site))
+      Effect.Many([
+        Effect.Stop_propagation,
+        globals.inject_global(JumpToTileInActiveEditor(site)),
+      ])
     ),
   ];
-  let after_tag = tag => [span_c("binder-tag", [text("~" ++ tag)])];
+  let after_tag = tag => [span_c("binder-tag", [text(tag)])];
   let extras = (tile: Id.t): option(Code.extras) =>
     switch (Id.Map.find_opt(tile, vars)) {
     | Some({site: None, tag: None, _})

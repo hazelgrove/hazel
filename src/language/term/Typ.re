@@ -456,7 +456,8 @@ let rec subst = (~binder: binder=`TVar, s: t, x: TPat.t, ty: t): t =>
         let taken = [str, ...free_vars(s)] @ free_vars(body);
         let fresh =
           TyVar.fresh(~taken=List.mem(taken, ~equal=TyVar.equal), name);
-        let tp2': TPat.t = Var(fresh) |> TPat.fresh;
+        /* The binder keeps its id: renamed, it is still the one written there. */
+        let tp2' = TPat.rename(fresh, tp2);
         (tp2', subst(Var(fresh) |> temp, tp2, body));
       | _ => (tp2, body)
       };
@@ -827,7 +828,7 @@ type shown_var = {
 };
 
 let show_vars_in =
-    (~ctx: Ctx.t=Ctx.empty, tys: list(t)): (t => Id.Map.t(shown_var)) => {
+    (~ctx: Ctx.t=Ctx.empty, tys: list(t)): (t => (t, Id.Map.t(shown_var))) => {
   let names =
     List.dedup_and_sort(
       List.concat_map(tys, ~f=var_names),
@@ -849,95 +850,462 @@ let show_vars_in =
     | (None, [_]) => true
     | (None, _) => Option.is_some(TyVar.as_written(x))
     };
-  let shown = (~alone: bool, ~binder: option(Id.t), x: TyVar.t): shown_var => {
-    let id =
-      switch (binder) {
-      | Some(_) => binder
-      | None => binder_id(ctx, x)
-      };
-    {
-      written: TyVar.written(x),
-      tag:
-        alone || reads_as_itself(x)
-          ? None
-          : Option.value_map(id, ~default=TyVar.tag(x), ~f=id =>
-              Some(Id.str3(id))
-            ),
-      site: Option.filter(id, ~f=id => !Id.equal(id, Id.invalid)),
+  /* Shows the type variables of one type, [minted] holding the ids it
+     was given in place of the temporary one, and [site_tag] giving what a
+     tag shows of its site's id. A binder's id is a site only if the
+     program holds it: not the temporary id, nor a builtin's. */
+  let show_type =
+      (~site_tag: Id.t => string, minted: Id.Set.t, ty: t)
+      : list((Id.t, shown_var)) => {
+    let in_program = id =>
+      !Id.equal(id, Id.invalid) && !Id.Set.mem(id, minted);
+    /* Siteless binders of each written name tagged so far, and the tag of
+       each such variable bound in ctx. */
+    let siteless = ref([]);
+    let ctx_tags = ref([]);
+    let primes = x => {
+      let written = TyVar.written(x);
+      let n =
+        1
+        + Option.value(
+            List.Assoc.find(siteless^, written, ~equal=String.equal),
+            ~default=0,
+          );
+      siteless := List.Assoc.add(siteless^, written, n, ~equal=String.equal);
+      String.make(n, '\'');
     };
+    let shown = (~alone: bool, ~binder: option(Id.t), x: TyVar.t): shown_var => {
+      let site =
+        Option.filter(
+          switch (binder) {
+          | Some(_) => binder
+          | None => binder_id(ctx, x)
+          },
+          ~f=in_program,
+        );
+      let siteless_tag = () =>
+        switch (binder) {
+        | Some(_) => primes(x)
+        | None =>
+          switch (List.Assoc.find(ctx_tags^, x, ~equal=TyVar.equal)) {
+          | Some(tag) => tag
+          | None =>
+            let tag = primes(x);
+            ctx_tags := [(x, tag), ...ctx_tags^];
+            tag;
+          }
+        };
+      {
+        written: TyVar.written(x),
+        tag:
+          alone || reads_as_itself(x)
+            ? None
+            : Some(
+                switch (site) {
+                | Some(id) => "~" ++ site_tag(id)
+                | None => siteless_tag()
+                },
+              ),
+        site,
+      };
+    };
+    /* Binder [tp] of [x] over a scope holding [scope]'s names. */
+    let bind = (x, tp, scope) =>
+      shown(
+        ~alone=
+          !
+            List.exists(scope, ~f=y =>
+              !TyVar.equal(y, x) && same_written(x, y)
+            ),
+        ~binder=Some(TPat.rep_id(tp)),
+        x,
+      );
+    let rec go =
+            (env: list((TyVar.t, shown_var)), ty: t)
+            : list((Id.t, shown_var)) =>
+      switch (term_of(ty)) {
+      | Var(x) =>
+        let shown =
+          switch (List.Assoc.find(env, x, ~equal=TyVar.equal)) {
+          | Some(shown) => shown
+          | None => shown(~alone=false, ~binder=None, x)
+          };
+        [(rep_id(ty), shown)];
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | ExplicitNonlabel
+      | Label(_)
+      | ProofOf(_) => []
+      | Rec(tp, body)
+      | Poly(tp, body) =>
+        switch (TPat.tyvar_of_utpat(tp)) {
+        | Some(x) =>
+          let shown = bind(x, tp, var_names(body));
+          [(TPat.rep_id(tp), shown), ...go([(x, shown), ...env], body)];
+        | None => go(env, body)
+        }
+      | Parens(ty)
+      | Projector(_, ty)
+      | List(ty)
+      | TupLabel(_, ty)
+      | ProdProjection(ty, _) => go(env, ty)
+      | ProdExtension(t1, t2)
+      | Arrow(t1, t2) => go(env, t1) @ go(env, t2)
+      | Sum(sm) => ConstructorMap.free_variables(go(env), sm)
+      | Prod(tys) => List.concat_map(tys, ~f=go(env))
+      | Sig(s) =>
+        let items = Sig.items(s);
+        let scope = var_names(ty);
+        let bound =
+          List.filter_map(items, ~f=(item: Sig.t) =>
+            switch (item.term) {
+            | SigType(tp, _) =>
+              TPat.tyvar_of_utpat(tp)
+              |> Option.map(~f=x =>
+                   (TPat.rep_id(tp), x, bind(x, tp, scope))
+                 )
+            | SigLet(_)
+            | SigModule(_)
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_) => None
+            }
+          );
+        let env = List.map(bound, ~f=((_, x, shown)) => (x, shown)) @ env;
+        List.map(bound, ~f=((id, _, shown)) => (id, shown))
+        @ List.concat_map(items, ~f=item =>
+            List.concat_map(item_types(item), ~f=go(env))
+          );
+      };
+    go([], ty);
   };
-  /* Binder [tp] of [x] over a scope holding [scope]'s names. */
-  let bind = (x, tp, scope) =>
-    shown(
-      ~alone=
-        !
-          List.exists(scope, ~f=y =>
-            !TyVar.equal(y, x) && same_written(x, y)
+  /* A tag shows the start of its site's id: three characters, or as many
+     more as tell apart the sites tagged under one written name. */
+  let site_tag = {
+    let tagged =
+      List.concat_map(
+        tys,
+        ~f=show_type(~site_tag=id => Id.to_string(id), Id.Set.empty),
+      )
+      |> List.filter_map(~f=((_, {written, tag, site})) =>
+           switch (tag, site) {
+           | (Some(_), Some(site)) => Some((written, site))
+           | (None, Some(_) | None)
+           | (Some(_), None) => None
+           }
+         )
+      |> List.dedup_and_sort(~compare=((_, id), (_, id')) =>
+           Id.compare(id, id')
+         );
+    let start = (len, id) => String.prefix(Id.to_string(id), len);
+    let tells_apart = len =>
+      !
+        List.contains_dup(
+          List.map(tagged, ~f=((written, id)) =>
+            written ++ "~" ++ start(len, id)
           ),
-      ~binder=Some(TPat.rep_id(tp)),
+          ~compare=String.compare,
+        );
+    let rec from = len => tells_apart(len) ? len : from(len + 1);
+    start(from(3));
+  };
+  ty => {
+    let minted = ref(Id.Set.empty);
+    let f:
+      'a.
+      (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
+     =
+      (continue, node) => {
+        let replaced = IdTagged.replace_temp(node);
+        if (List.equal(Id.equal, IdTagged.ids(node), [Id.invalid])) {
+          minted := Id.Set.add(IdTagged.rep_id(replaced), minted^);
+        };
+        continue(replaced);
+      };
+    let ty = map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f, ty);
+    (
+      ty,
+      List.fold(
+        show_type(~site_tag, minted^, ty),
+        ~init=Id.Map.empty,
+        ~f=(map, (id, shown)) =>
+        Id.Map.add(id, shown, map)
+      ),
+    );
+  };
+};
+
+/* The variable a type is, if it is one. */
+let var_of = (ty: t): option(TyVar.t) =>
+  switch (term_of(ty)) {
+  | Var(x) => Some(x)
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | ProofOf(_)
+  | Rec(_)
+  | Poly(_)
+  | Parens(_)
+  | Projector(_)
+  | List(_)
+  | TupLabel(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Arrow(_)
+  | Sum(_)
+  | Prod(_)
+  | Sig(_) => None
+  };
+
+/* [f_typ], for a walk with these hooks, kept from a sum's constructors:
+   map_term walks each as a type variable of its name
+   (TermBase.Typ.map_term), which it is not. Their arguments are walked. */
+let rec past_ctrs =
+        (
+          ~f_exp:
+             (TermBase.Exp.t => TermBase.Exp.t, TermBase.Exp.t) =>
+             TermBase.Exp.t,
+          ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t,
+          f_typ: (t => t, t) => t,
+          continue: t => t,
+          ty: t,
+        )
+        : t =>
+  f_typ(
+    ty => {
+      let (term, rewrap) = unwrap(ty);
+      switch (term) {
+      | Sum(sm) =>
+        let walk = arg =>
+          map_term(
+            ~f_exp,
+            ~f_typ=past_ctrs(~f_exp, ~f_tpat, f_typ),
+            ~f_tpat,
+            arg,
+          );
+        Sum(ConstructorMap.map_preserving(walk, sm)) |> rewrap;
+      | Var(_)
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | ExplicitNonlabel
+      | Label(_)
+      | ProofOf(_)
+      | Rec(_)
+      | Poly(_)
+      | Parens(_)
+      | Projector(_)
+      | List(_)
+      | TupLabel(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | Arrow(_)
+      | Prod(_)
+      | Sig(_) => continue(ty)
+      };
+    },
+    ty,
+  );
+
+let written_apart_by =
+    (
+      ~exp_binder: TermBase.Exp.t => option(TPat.t),
+      map:
+        (
+          ~f_exp:
+            (TermBase.Exp.t => TermBase.Exp.t, TermBase.Exp.t) =>
+            TermBase.Exp.t,
+          ~f_typ: (t => t, t) => t,
+          ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t,
+          'a
+        ) =>
+        'a,
+      x: 'a,
+    )
+    : 'a => {
+  /* Every type variable in a node, each use and each binder, as [map]
+     walks a node of its sort. */
+  let vars_by = (map, node) => {
+    let vars = ref([]);
+    let note = x => vars := [x, ...vars^];
+    let f_tpat = (continue, tp) => {
+      Option.iter(TPat.tyvar_of_utpat(tp), ~f=note);
+      continue(tp);
+    };
+    let _ =
+      map(
+        ~f_typ=
+          past_ctrs(
+            ~f_exp=(continue, exp) => continue(exp),
+            ~f_tpat,
+            (continue, ty) => {
+              Option.iter(var_of(ty), ~f=note);
+              continue(ty);
+            },
+          ),
+        ~f_tpat,
+        node,
+      );
+    vars^;
+  };
+  let all =
+    vars_by(
+      (~f_typ, ~f_tpat, x) =>
+        map(~f_exp=(continue, e) => continue(e), ~f_typ, ~f_tpat, x),
       x,
     );
-  let rec go =
-          (env: list((TyVar.t, shown_var)), ty: t)
-          : list((Id.t, shown_var)) =>
+  /* The type binders a type scopes over all of itself. */
+  let typ_binders = (ty: t): list(TPat.t) =>
     switch (term_of(ty)) {
-    | Var(x) =>
-      let shown =
-        switch (List.Assoc.find(env, x, ~equal=TyVar.equal)) {
-        | Some(shown) => shown
-        | None => shown(~alone=false, ~binder=None, x)
-        };
-      [(rep_id(ty), shown)];
+    | Rec(tp, _)
+    | Poly(tp, _) => [tp]
+    | Sig(s) =>
+      List.filter_map(Sig.items(s), ~f=(item: Sig.t) =>
+        switch (item.term) {
+        | SigType(tp, _) => Some(tp)
+        | SigLet(_)
+        | SigModule(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_) => None
+        }
+      )
+    | Var(_)
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
     | ExplicitNonlabel
     | Label(_)
-    | ProofOf(_) => []
-    | Rec(tp, body)
-    | Poly(tp, body) =>
-      switch (TPat.tyvar_of_utpat(tp)) {
-      | Some(x) =>
-        let shown = bind(x, tp, var_names(body));
-        [(TPat.rep_id(tp), shown), ...go([(x, shown), ...env], body)];
-      | None => go(env, body)
-      }
-    | Parens(ty)
-    | Projector(_, ty)
-    | List(ty)
-    | TupLabel(_, ty)
-    | ProdProjection(ty, _) => go(env, ty)
-    | ProdExtension(t1, t2)
-    | Arrow(t1, t2) => go(env, t1) @ go(env, t2)
-    | Sum(sm) => ConstructorMap.free_variables(go(env), sm)
-    | Prod(tys) => List.concat_map(tys, ~f=go(env))
-    | Sig(s) =>
-      let items = Sig.items(s);
-      let scope = var_names(ty);
-      let bound =
-        List.filter_map(items, ~f=(item: Sig.t) =>
-          switch (item.term) {
-          | SigType(tp, _) =>
-            TPat.tyvar_of_utpat(tp)
-            |> Option.map(~f=x => (TPat.rep_id(tp), x, bind(x, tp, scope)))
-          | SigLet(_)
-          | SigModule(_)
-          | Invalid(_)
-          | EmptyHole
-          | MultiHole(_) => None
-          }
-        );
-      let env = List.map(bound, ~f=((_, x, shown)) => (x, shown)) @ env;
-      List.map(bound, ~f=((id, _, shown)) => (id, shown))
-      @ List.concat_map(items, ~f=item =>
-          List.concat_map(item_types(item), ~f=go(env))
-        );
+    | ProofOf(_)
+    | Parens(_)
+    | Projector(_)
+    | List(_)
+    | TupLabel(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_) => []
     };
-  ty =>
-    List.fold(go([], ty), ~init=Id.Map.empty, ~f=(map, (id, shown)) =>
-      Id.equal(id, Id.invalid) ? map : Id.Map.add(id, shown, map)
-    );
+  /* The type variables free in a node: those no binder in the node binds
+     where they are used, as [map] walks a node of its sort. */
+  let free_by = (map, node) => {
+    let free = ref([]);
+    let bound = ref([]);
+    let under = (binders: list(TPat.t), walk) => {
+      let outside = bound^;
+      bound := List.filter_map(binders, ~f=TPat.tyvar_of_utpat) @ bound^;
+      let walked = walk();
+      bound := outside;
+      walked;
+    };
+    let f_exp = (continue, exp) =>
+      under(Option.to_list(exp_binder(exp)), () => continue(exp));
+    let _ =
+      map(
+        ~f_exp,
+        ~f_typ=
+          past_ctrs(
+            ~f_exp,
+            ~f_tpat=(continue, tp) => continue(tp),
+            (continue, ty) => {
+              Option.iter(var_of(ty), ~f=y =>
+                if (!List.mem(bound^, y, ~equal=TyVar.equal)) {
+                  free := [y, ...free^];
+                }
+              );
+              under(typ_binders(ty), () => continue(ty));
+            },
+          ),
+        node,
+      );
+    free^;
+  };
+  List.for_all(all, ~f=x => Option.is_some(TyVar.as_written(x)))
+    ? x
+    : {
+      let apart = TyVar.written_apart(all);
+      /* The names of the binders whose scope the walk is in. A
+         variable no binder in [x] binds prints as written: the names in
+         scope where [x] is read are not known here, and a number could
+         make it one of them. */
+      let scoped = ref([]);
+      let printed = x =>
+        Option.value_or_thunk(
+          List.Assoc.find(scoped^, x, ~equal=TyVar.equal), ~default=() =>
+          TyVar.written(x)
+        );
+      /* Walks a node where [binders] bind, [free] giving the variables
+         free in it. A binder prints as written unless a variable free in
+         the node already prints so, which it would capture; then as
+         apart. */
+      let within = (binders: list(TPat.t), free, walk) => {
+        let outside = scoped^;
+        List.iter(binders, ~f=tp =>
+          Option.iter(
+            TPat.tyvar_of_utpat(tp),
+            ~f=x => {
+              let written = TyVar.written(x);
+              let captures =
+                List.exists(Lazy.force(free), ~f=y =>
+                  String.equal(printed(y), written)
+                );
+              scoped := [(x, captures ? apart(x) : written), ...scoped^];
+            },
+          )
+        );
+        let walked = walk();
+        scoped := outside;
+        walked;
+      };
+      let free_of_typ =
+        free_by((~f_exp, ~f_typ, ty) => map_term(~f_exp, ~f_typ, ty));
+      let free_of_exp =
+        free_by((~f_exp, ~f_typ, exp) =>
+          TermBase.Exp.map_term(~f_exp, ~f_typ, exp)
+        );
+      let f_exp = (continue, exp) =>
+        switch (exp_binder(exp)) {
+        | Some(tp) =>
+          within([tp], lazy(free_of_exp(exp)), () => continue(exp))
+        | None => continue(exp)
+        };
+      let f_tpat = (continue, tp) =>
+        continue(
+          Option.value_map(TPat.tyvar_of_utpat(tp), ~default=tp, ~f=x =>
+            TPat.rename(TyVar.of_written(printed(x)), tp)
+          ),
+        );
+      map(
+        ~f_exp,
+        ~f_typ=
+          past_ctrs(~f_exp, ~f_tpat, (continue, ty) =>
+            switch (var_of(ty)) {
+            | Some(x) =>
+              let (_, rewrap) = Annotated.unwrap(ty);
+              continue(
+                (Var(TyVar.of_written(printed(x))): term) |> rewrap,
+              );
+            | None =>
+              within(typ_binders(ty), lazy(free_of_typ(ty)), () =>
+                continue(ty)
+              )
+            }
+          ),
+        ~f_tpat,
+        x,
+      );
+    };
 };
+
+let written_apart =
+  written_apart_by(
+    ~exp_binder=_ => None,
+    (~f_exp, ~f_typ, ~f_tpat, ty) => map_term(~f_exp, ~f_typ, ~f_tpat, ty),
+  );
 
 let rec unroll = (ty: t): option(t) =>
   switch (term_of(ty)) {
@@ -1906,7 +2274,8 @@ and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => 
 /* One binder to compare the bodies of two binding forms under, [body1]
    bound by [tp1] and [body2] by [tp2], with each body renamed to it. Its
    name must not be free in either form, or renaming would capture that
-   free variable: the second binder, else the first, else a fresh name. */
+   free variable: the second binder, else the first, else one of them
+   renamed apart. */
 let shared_binder =
     (tp1: TPat.t, body1: t, tp2: TPat.t, body2: t): (TPat.t, t, t) => {
   let free = (tp, body) =>
@@ -1915,6 +2284,17 @@ let shared_binder =
   let free_in = (x, free) =>
     List.mem(Lazy.force(free), x, ~equal=TyVar.equal);
   let rename = (x, tp, body) => subst(Var(x) |> temp, tp, body);
+  /* [tp], of name [x], renamed apart from both forms; it keeps its id, so
+     the shared binder is still one written in the program. */
+  let fresh_binder = (x, tp) => {
+    let fresh_name =
+      TyVar.fresh(~taken=x' => free_in(x', free1) || free_in(x', free2), x);
+    (
+      TPat.rename(fresh_name, tp),
+      rename(fresh_name, tp1, body1),
+      rename(fresh_name, tp2, body2),
+    );
+  };
   switch (TPat.tyvar_of_utpat(tp1), TPat.tyvar_of_utpat(tp2)) {
   | (Some(x1), Some(x2)) when TyVar.equal(x1, x2) => (tp1, body1, body2) /* no renaming needed */
   | (_, Some(x2)) when !free_in(x2, free1) => (
@@ -1927,16 +2307,8 @@ let shared_binder =
       body1,
       rename(x1, tp2, body2),
     )
-  | (Some(x), _)
-  | (None, Some(x)) =>
-    let fresh_name =
-      TyVar.fresh(~taken=x' => free_in(x', free1) || free_in(x', free2), x);
-    let fresh_tp = Var(fresh_name) |> TPat.fresh;
-    (
-      fresh_tp,
-      rename(fresh_name, tp1, body1),
-      rename(fresh_name, tp2, body2),
-    );
+  | (Some(x), _) => fresh_binder(x, tp1)
+  | (None, Some(x)) => fresh_binder(x, tp2)
   | (None, None) => (tp2, body1, body2)
   };
 };
@@ -2349,10 +2721,11 @@ let pretty_print_tvar = (tv: TPat.t): string =>
   | MultiHole(_) => "?"
   };
 
-let rec pretty_print = (ty: t): string =>
+/* [ty] printed with each type variable as written. */
+let rec print_written = (ty: t): string =>
   switch (term_of(ty)) {
   | Parens(ty)
-  | Projector(_, ty) => pretty_print(ty)
+  | Projector(_, ty) => print_written(ty)
   | Unknown(_) => "?"
   | Atom(Int) => "Int"
   | Atom(Float) => "Float"
@@ -2362,8 +2735,8 @@ let rec pretty_print = (ty: t): string =>
   | Atom(Nat) => "Nat"
   | Atom(SInt) => "SInt"
   | Var(tvar) => TyVar.written(tvar)
-  | List(t) => "[" ++ pretty_print(t) ++ "]"
-  | Arrow(t1, t2) => paren_pretty_print(t1) ++ " -> " ++ pretty_print(t2)
+  | List(t) => "[" ++ print_written(t) ++ "]"
+  | Arrow(t1, t2) => paren_pretty_print(t1) ++ " -> " ++ print_written(t2)
   | Sum(sm) =>
     switch (sm) {
     | [] => "+?"
@@ -2379,22 +2752,22 @@ let rec pretty_print = (ty: t): string =>
   | Prod([t0, ...ts]) =>
     "("
     ++ List.fold_left(
-         ~f=(acc, t) => acc ++ ", " ++ pretty_print(t),
-         ~init=pretty_print(t0),
+         ~f=(acc, t) => acc ++ ", " ++ print_written(t),
+         ~init=print_written(t0),
          ts,
        )
     ++ ")"
   | ProdProjection(t, label) =>
-    pretty_print(t) ++ "." ++ pretty_print(label)
+    print_written(t) ++ "." ++ print_written(label)
   | ProdExtension(t, label) =>
-    pretty_print(t) ++ " + " ++ pretty_print(label)
+    print_written(t) ++ " + " ++ print_written(label)
   | Label(name) => name
   | ExplicitNonlabel => "_"
-  | TupLabel(label, t) => pretty_print(label) ++ "=" ++ pretty_print(t)
+  | TupLabel(label, t) => print_written(label) ++ "=" ++ print_written(t)
   | Rec(tv, t) =>
-    "rec " ++ pretty_print_tvar(tv) ++ " -> " ++ pretty_print(t)
+    "rec " ++ pretty_print_tvar(tv) ++ " -> " ++ print_written(t)
   | Poly(tv, t) =>
-    "poly " ++ pretty_print_tvar(tv) ++ " -> " ++ pretty_print(t)
+    "poly " ++ pretty_print_tvar(tv) ++ " -> " ++ print_written(t)
   | ProofOf(_e) => "yes <e> indeed"
   | Sig(s) =>
     let sig_item_str = (item: Sig.t) =>
@@ -2412,17 +2785,17 @@ let rec pretty_print = (ty: t): string =>
               }
             )
             ++ " : "
-            ++ pretty_print(t)
+            ++ print_written(t)
           | _ => "?"
           }
         )
       | SigType(tp, t) =>
-        "type " ++ pretty_print_tvar(tp) ++ " = " ++ pretty_print(t)
+        "type " ++ pretty_print_tvar(tp) ++ " = " ++ print_written(t)
       | SigModule(mp) =>
         let rec mpat_str = (mp: TermBase.MPat.t) =>
           switch (IdTagged.term_of(mp)) {
           | Var(x) => x
-          | Asc(inner, t) => mpat_str(inner) ++ " : " ++ pretty_print(t)
+          | Asc(inner, t) => mpat_str(inner) ++ " : " ++ print_written(t)
           | Invalid(_)
           | EmptyHole
           | MultiHole(_) => "?"
@@ -2440,14 +2813,16 @@ and ctr_pretty_print =
   fun
   | ConstructorMap.Variant(ctr, _, None) => ctr
   | ConstructorMap.Variant(ctr, _, Some(t)) =>
-    ctr ++ "(" ++ pretty_print(t) ++ ")"
+    ctr ++ "(" ++ print_written(t) ++ ")"
   | ConstructorMap.BadEntry(_) => "?"
 and paren_pretty_print = typ =>
   if (needs_parens(typ)) {
-    "(" ++ pretty_print(typ) ++ ")";
+    "(" ++ print_written(typ) ++ ")";
   } else {
-    pretty_print(typ);
+    print_written(typ);
   };
+
+let pretty_print = (ty: t): string => print_written(written_apart(ty));
 
 let to_product = (tys: list(t)): t => TempGrammar.Typ.(prod(tys));
 
