@@ -411,29 +411,36 @@ let ^pinball = {
   # ---- Drawing: the table as SVG, 600 by 1000 units, y down ---- #
   let num : Float -> String = fun x -> string_of_int(int_of_float(x));
   let at = fun (k : String, x : Float) -> Attr.create(k, num(x));
+  # a piece on a mezzanine (level 1) in bright gold, outlined dark brown, a cousin of the paler gold ball up there but not it; on the table, the board's own colours (Matthew: "color-code the obstacles depending on their level", "a variation of the ball that's different -- add stroked outlines at least", "like bright gold, with outlines") #
+  let mez_fill : String = "#ffc400";
+  let mez_edge : String = "#5c3d00";
+  # a line drawn, with a dark outline under it on a mezzanine #
+  let level_line : (Float, Float, Float, Float, Float, String, Float) -> [Html.T] = fun (x1, y1, x2, y2, level, ink, wd) ->
+    let line = fun (col : String, width : Float) ->
+      Html.node("line", [at("x1", x1), at("y1", y1), at("x2", x2), at("y2", y2), Attr.create("stroke", col),
+                         at("stroke-width", width), Attr.create("stroke-linecap", "round")], []) in
+    if level >=. 1. then [line(mez_edge, wd +. 4.), line(mez_fill, wd)] else [line(ink, wd)];
   let draw_walls : ([Wall], String) -> [Html.T] = fun (ws, ink) ->
     case ws
     | [] => []
-    | v :: rest =>
-      Html.node("line", [at("x1", v.ax), at("y1", v.ay), at("x2", v.bx), at("y2", v.by),
-                         Attr.create("stroke", ink), Attr.create("stroke-width", if v.kick >. 0. then "6" else "4"),
-                         Attr.create("stroke-linecap", "round")], []) :: draw_walls(rest, ink)
+    | v :: rest => level_line(v.ax, v.ay, v.bx, v.by, v.level, ink, if v.kick >. 0. then 6. else 4.) @ draw_walls(rest, ink)
     end;
   let draw_bumpers : ([Bumper], [Track], Float, String) -> [Html.T] = fun (bs, ts, t, glow) ->
     case bs
     | [] => []
     | p :: rest =>
       let (x, y, _, _) = spot(ts, p, t) in
-      Html.node("circle", [at("cx", x), at("cy", y), at("r", p.r), Attr.create("fill", glow), Attr.create("fill-opacity", "0.7")], [])
+      let up = p.level >=. 1. in
+      Html.node("circle", [at("cx", x), at("cy", y), at("r", p.r), Attr.create("fill", if up then mez_fill else glow),
+                           Attr.create("fill-opacity", if up then "0.85" else "0.7"), Attr.create("stroke", if up then mez_edge else "none"),
+                           Attr.create("stroke-width", "3")], [])
         :: draw_bumpers(rest, ts, t, glow)
     end;
   let draw_flippers : ([Flipper], [Float], String) -> [Html.T] = fun (fs, angles, ink) ->
     case (fs, angles)
     | (f :: frest, a :: arest) =>
       let (tx, ty) = tip(f, a /. 1000.) in
-      Html.node("line", [at("x1", f.x), at("y1", f.y), at("x2", tx), at("y2", ty),
-                         Attr.create("stroke", ink), Attr.create("stroke-width", "14"), Attr.create("stroke-linecap", "round")], [])
-        :: draw_flippers(frest, arest, ink)
+      level_line(f.x, f.y, tx, ty, f.level, ink, 14.) @ draw_flippers(frest, arest, ink)
     | _ => []
     end;
   # Links (portals, wire ramps, lifts, holes), drawn as the page draws #
