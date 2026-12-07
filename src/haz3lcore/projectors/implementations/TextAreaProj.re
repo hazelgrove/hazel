@@ -4,8 +4,7 @@ open ProjectorBase;
 
 let string_of = (any: Language.Any.t): option(string) =>
   switch (any) {
-  | Exp({term: Atom(String(s)), _}) =>
-    Some(s)
+  | Exp({term: Atom(String(s)), _}) => Some(s)
   | _ => None
   };
 

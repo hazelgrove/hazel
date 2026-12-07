@@ -340,7 +340,10 @@ let gen_tpat: (~minimal_idents: bool) => QCheck.Gen.t(tpat) =
 let gen_string_literal: QCheck.Gen.t(string) =
   // TODO This should be anything printable other than `"`
   QCheck.Gen.(
-    let* ascii = string_small_of(char_range('a', 'z'));
+    let* ascii =
+      string_small_of(
+        oneof([char_range('a', 'z'), pure('"'), pure('\\')]),
+      );
     let+ extra = nonascii_name_suffix;
     ascii ++ extra
   );
