@@ -174,12 +174,10 @@ let jump_to_binding_data =
         Action.Move(Goal(BindingSiteOfIndicatedVar)),
       ),
     ]
-  | _ => []
+  | None => []
   };
 
-/* (Matthew, 2026-11-06: "goto first use / goto next use in the RHS menu
-   for the def, and each use other than the last, respectively") A
-   definition with uses: its first use. A use before the last of its
+/* A definition with uses: its first use. A use before the last of its
    definition's: the next one. The uses are the terms whose "Goto
    definition" leads to that definition, in the order they appear. */
 let jump_to_uses_data =

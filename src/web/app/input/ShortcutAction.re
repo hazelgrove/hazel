@@ -161,7 +161,7 @@ let meta = (a: t): action_meta =>
       default_binding: Bound([], "F12"),
     }
   | GoToNextUsage => {
-      label: "Go to Next Usage",
+      label: "Go to Next Use",
       section: Navigation,
       mdIcon: "arrow_forward",
       default_binding: Bound([Shift], "F12"),

@@ -356,7 +356,7 @@ module Selection = {
         alt: Up,
         _,
       }
-        /* Shift+F12 is Go to Next Usage */
+        /* Shift+F12 is Go to Next Use */
         when Keyboard.is_f_key(key) && key != "F12" =>
       Some(Update.DebugConsole(key))
     | k =>

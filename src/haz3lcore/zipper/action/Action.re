@@ -20,7 +20,8 @@ type goal =
      order they appear) */
   | FirstUseOfIndicatedBinding
   | NextUseOfIndicatedVar
-  /* Keyboard version: first use from a definition, else next use, wrapping */
+  /* Keyboard version (Shift+F12): first use from a definition, else next
+     use, wrapping */
   | CycleUsesOfIndicatedBinding;
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]

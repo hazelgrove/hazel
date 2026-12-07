@@ -6061,7 +6061,7 @@ let menu_items = (name, init, expected) =>
 let cycle_use = [Move(Goal(CycleUsesOfIndicatedBinding))];
 
 let goto_uses_tests = [
-  /* Shift+F12 (folded in from #2731 by john-yang-11): wraps around */
+  /* Shift+F12: wraps around */
   test_from_parse(
     ~name="cycle: from the definition, the first use",
     ~init="let ¦x = 1 in x + x",
@@ -6076,9 +6076,21 @@ let goto_uses_tests = [
   ),
   test_from_parse(
     ~name="cycle: shadowed, only the same binding's uses",
-    ~init="let x = 1 in\nlet x = ¦x + 1 in\nx",
+    ~init="let x = 1 in\nlet x = x + 1 in\n¦x + x",
     ~acts=cycle_use,
-    ~goal="let x = 1 in\nlet x = ¦x + 1 in\nx",
+    ~goal="let x = 1 in\nlet x = x + 1 in\nx + ¦x",
+  ),
+  test_from_parse(
+    ~name="cycle: shadowed, wraps within the inner binding's uses",
+    ~init="let x = 1 in\nlet x = x + 1 in\n¦x + x",
+    ~acts=cycle_use @ cycle_use,
+    ~goal="let x = 1 in\nlet x = x + 1 in\n¦x + x",
+  ),
+  test_from_parse(
+    ~name="cycle: an only use wraps to itself",
+    ~init="let x = 1 in\n¦x",
+    ~acts=cycle_use,
+    ~goal="let x = 1 in\n¦x",
   ),
   test_case(
     "cycle: an unused definition has nowhere to go",
@@ -6202,6 +6214,154 @@ let goto_uses_tests = [
     ~init="let ¦f = fun n -> if n == 0 then 0 else f(n - 1) in\nf(3)",
     ~acts=first_use @ next_use,
     ~goal="let f = fun n -> if n == 0 then 0 else f(n - 1) in\n¦f(3)",
+  ),
+  /* Constructors (definition, expression and pattern uses) and type names */
+  test_from_parse(
+    ~name="constructor: first use, from its definition",
+    ~init="type T = ¦A + B in\nlet v = A in\nv",
+    ~acts=first_use,
+    ~goal="type T = A + B in\nlet v = ¦A in\nv",
+  ),
+  test_from_parse(
+    ~name="constructor: a pattern use follows the expression use",
+    ~init="type T = ¦A + B in\nlet v = A in\ncase v | A => 1 | B => 2 end",
+    ~acts=first_use @ next_use,
+    ~goal="type T = A + B in\nlet v = A in\ncase v | ¦A => 1 | B => 2 end",
+  ),
+  test_from_parse(
+    ~name="constructor: cycle wraps from the pattern use",
+    ~init="type T = A + B in\nlet v = A in\ncase v | ¦A => 1 | B => 2 end",
+    ~acts=cycle_use,
+    ~goal="type T = A + B in\nlet v = ¦A in\ncase v | A => 1 | B => 2 end",
+  ),
+  test_from_parse(
+    ~name="type name: first use, then next use",
+    ~init="type ¦T = A + B in\nlet v : T = A in\nlet w : T = v in\nw",
+    ~acts=first_use @ next_use,
+    ~goal="type T = A + B in\nlet v : T = A in\nlet w : ¦T = v in\nw",
+  ),
+  menu_items(
+    "menu: a constructor's definition offers its first use",
+    "type T = ¦A + B in\nlet v = A in\nv",
+    ["Goto first use"],
+  ),
+  menu_items("menu: a free variable offers nothing", "¦y + 1", []),
+  /* Moves that find nothing fail (Cant_move) rather than moving the caret */
+  test_case(
+    "a free variable and a literal: the moves fail",
+    `Quick,
+    () => {
+      let fails = (init, goal) => {
+        let z = parse_zipper(init);
+        let statics =
+          Lazy.force(derive(~settings=default_settings, z).statics);
+        switch (
+          Perform.go(
+            ~settings=default_settings,
+            ~statics,
+            ~syntax=CachedSyntax.init(z),
+            Move(Goal(goal)),
+            {
+              zipper: z,
+              col_target: None,
+            },
+            ~root=Exp,
+          )
+        ) {
+        | Error(_) => ()
+        | Ok(_) => Alcotest.fail("moved, in: " ++ init)
+        };
+      };
+      fails("¦y + 1", FirstUseOfIndicatedBinding);
+      fails("¦y + 1", NextUseOfIndicatedVar);
+      fails("¦y + 1", CycleUsesOfIndicatedBinding);
+      fails("let x = ¦1 in x", FirstUseOfIndicatedBinding);
+    },
+  ),
+  /* The menu items run the right moves (the label filter above would not
+     notice an item with the wrong action) */
+  test_case(
+    "menu: the items perform first use, next use and definition",
+    `Quick,
+    () => {
+      let run = (init, label) => {
+        let z = parse_with_caret(init);
+        let statics =
+          Lazy.force(derive(~settings=default_settings, z).statics);
+        let acts =
+          Web.ContextMenu.get_all_items(
+            ~info_map=statics.info_map,
+            ~elaborated=statics.elaborated,
+            z,
+          )
+          |> List.filter_map(~f=(item: Menu.item(_)) =>
+               switch (item) {
+               | Action({label: l, action: Web.ContextMenu.Perform(a), _})
+                   when String.equal(l, label) =>
+                 Some(a)
+               | _ => None
+               }
+             );
+        printer(perform(z, acts));
+      };
+      let s = testable(Fmt.string, String.equal);
+      check(
+        s,
+        "first use",
+        "let x = 1 in ¦x + x",
+        run("let ¦x = 1 in x + x", "Goto first use"),
+      );
+      check(
+        s,
+        "next use",
+        "let x = 1 in x + ¦x",
+        run("let x = 1 in ¦x + x", "Goto next use"),
+      );
+      check(
+        s,
+        "definition",
+        "let ¦x = 1 in x + x",
+        run("let x = 1 in x + ¦x", "Goto definition"),
+      );
+    },
+  ),
+  /* The keyboard path: Shift+F12 is Go to Next Use, plain F12 is Go to
+     Definition */
+  test_case(
+    "keyboard: Shift+F12 cycles uses, F12 goes to the definition",
+    `Quick,
+    () => {
+      let f12 = (shift): option(Action.t) =>
+        Web.Keyboard.handle_key_event({
+          key: Key.D("F12"),
+          code: "F12",
+          sys: Key.PC,
+          shift,
+          meta: Key.Up,
+          ctrl: Key.Up,
+          alt: Key.Up,
+        });
+      check(
+        bool,
+        "Shift+F12",
+        true,
+        Option.equal(
+          Action.equal,
+          f12(Key.Down),
+          Some(Move(Goal(CycleUsesOfIndicatedBinding))),
+        ),
+      );
+      check(
+        bool,
+        "F12",
+        true,
+        Option.equal(
+          Action.equal,
+          f12(Key.Up),
+          Some(Move(Goal(BindingSiteOfIndicatedVar))),
+        ),
+      );
+    },
   ),
 ];
 
