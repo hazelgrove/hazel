@@ -14,7 +14,10 @@ let testable_typ = testable(Fmt.using(Typ.show, Fmt.string), typ_equal);
 
 /* An expected type is written as source: read it as statics reads a written
    type, its signatures closed. */
-let expected_typ = Typ.close(Builtins.ctx_init(Some(Int)));
+let expected_typ = (ty: Typ.t): Typ.t => {
+  let ctx = Builtins.ctx_init(Some(Int));
+  Typ.close(ctx, Typ.resolve_vars(ctx, ty));
+};
 
 [@deriving show({with_path: false})]
 type issue =

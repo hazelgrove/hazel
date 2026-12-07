@@ -1528,6 +1528,10 @@ let sg = items => F.Typ.sig_(items);
 /* A signature already closed, as Typ.close leaves one. */
 let cs = items => Typ.temp(Sig(Closed(ClosedSig.of_items(items))));
 
+/* A written type closed as statics closes it: resolved first, so each
+   mention of a signature member names the member it means. */
+let close = (ctx, ty) => Typ.close(ctx, Typ.resolve_vars(ctx, ty));
+
 /* Signature types: consistency is exact (same member names), normalization
    keeps the Sig constructor, and member projection substitutes the
    signature's own type members. */
@@ -1553,7 +1557,7 @@ let sig_tests = {
         `Quick,
         () => {
           let s =
-            Typ.close(
+            close(
               ctx,
               sg([st("T", ti), sv("x", F.Typ.var("T")), st("T", tb)]),
             );
@@ -1694,7 +1698,7 @@ let sig_tests = {
           typ,
           "closed",
           cs([st("T", ti), sv("x", ti)]),
-          Typ.close(ctx, sg([st("T", ti), sv("x", F.Typ.var("T"))])),
+          close(ctx, sg([st("T", ti), sv("x", F.Typ.var("T"))])),
         )
       ),
       test_case(
@@ -1707,7 +1711,7 @@ let sig_tests = {
             typ,
             "closed",
             cs([sv("x", tb), st("T", ti)]),
-            Typ.close(ctx, sg([sv("x", F.Typ.var("T")), st("T", ti)])),
+            close(ctx, sg([sv("x", F.Typ.var("T")), st("T", ti)])),
           );
         },
       ),
@@ -1721,10 +1725,7 @@ let sig_tests = {
             typ,
             "closed",
             cs([st("T", rec_t), sv("x", rec_t)]),
-            Typ.close(
-              ctx,
-              sg([st("T", pair_t), sv("x", F.Typ.var("T"))]),
-            ),
+            close(ctx, sg([st("T", pair_t), sv("x", F.Typ.var("T"))])),
           );
         },
       ),
@@ -1739,10 +1740,7 @@ let sig_tests = {
             typ,
             "closed",
             cs([sm("P", cs([st("U", ti)])), sv("y", ti)]),
-            Typ.close(
-              ctx,
-              sg([sm("P", sg([st("U", ti)])), sv("y", p_u)]),
-            ),
+            close(ctx, sg([sm("P", sg([st("U", ti)])), sv("y", p_u)])),
           );
         },
       ),
@@ -1767,7 +1765,7 @@ let sig_tests = {
             "closed: nothing free",
             [],
             free_vars(
-              Typ.close(ctx, sg([st("T", ti), sv("x", F.Typ.var("T"))])),
+              close(ctx, sg([st("T", ti), sv("x", F.Typ.var("T"))])),
             ),
           );
           let p_u = F.Typ.prod_projection(F.Typ.var("P"), F.Typ.label("U"));
@@ -1788,7 +1786,7 @@ let sig_tests = {
             typ,
             "closed",
             cs([st("T", cs([st("T", ti), sv("x", ti)]))]),
-            Typ.close(ctx, sg([st("T", inner)])),
+            close(ctx, sg([st("T", inner)])),
           );
         },
       ),
@@ -1797,7 +1795,7 @@ let sig_tests = {
         `Quick,
         () => {
           let s = cs([st("T", ti), sv("x", F.Typ.var("T"))]);
-          check(typ, "x keeps the outer T", s, Typ.close(ctx, s));
+          check(typ, "x keeps the outer T", s, close(ctx, s));
         },
       ),
       test_case(
@@ -2730,8 +2728,142 @@ let own_binder_tests = {
   );
 };
 
+/* A mention of a signature member is named by the site that declares the
+   member where the signature enters statics. */
+let member_site_tests = {
+  module W = IdTagged.FreshGrammar;
+  /* The site each type variable in [ty] is named by, in the order they are
+     written; None for one named no site. */
+  let sites = (ty: Typ.t): list(option(Id.t)) => {
+    let found = ref([]);
+    let _ =
+      Typ.map_term(
+        ~f_typ=
+          (continue, ty) =>
+            switch (ty.term) {
+            | Var(x) =>
+              let site =
+                switch (TyVar.site(x)) {
+                | Some(Binder(id)) => Some(id)
+                | Some(Builtin | Opened(_))
+                | None => None
+                };
+              found := [site, ...found^];
+              ty;
+            | _ => continue(ty)
+            },
+        ty,
+      );
+    List.rev(found^);
+  };
+  let member = (id, name, def) =>
+    W.Sig.sig_type(
+      IdTagged.mk_internal([id], Var(TyVar.of_written(name)): TPat.term),
+      def,
+    );
+  let value = (x, ty) => W.Sig.sig_let(W.Pat.asc(W.Pat.var(x), ty));
+  let t = () => W.Typ.var("T");
+  let resolve = Typ.resolve_vars(Ctx.empty);
+  let site = option(testable_id);
+  (
+    "Typ.resolve_vars on signature members",
+    [
+      test_case(
+        "a mention after a type member is named by the member's site",
+        `Quick,
+        () => {
+          let m = Id.mk();
+          check(
+            list(site),
+            "{let a : T; type T = Int; let b : T}",
+            [None, Some(m)],
+            sites(
+              resolve(
+                W.Typ.sig_([
+                  value("a", t()),
+                  member(m, "T", W.Typ.int()),
+                  value("b", t()),
+                ]),
+              ),
+            ),
+          );
+        },
+      ),
+      test_case(
+        "a type member is in scope in its own definition",
+        `Quick,
+        () => {
+          let m = Id.mk();
+          check(
+            list(site),
+            "{type T = (Int, T)}",
+            [Some(m)],
+            sites(
+              resolve(
+                W.Typ.sig_([
+                  member(m, "T", W.Typ.prod([W.Typ.int(), t()])),
+                ]),
+              ),
+            ),
+          );
+        },
+      ),
+      test_case(
+        "a repeated member declares nothing, so its name goes on meaning the first",
+        `Quick,
+        () => {
+          let (first, second) = (Id.mk(), Id.mk());
+          check(
+            list(site),
+            "{type T = Int; type T = T; let x : T}",
+            [Some(first), Some(first)],
+            sites(
+              resolve(
+                W.Typ.sig_([
+                  member(first, "T", W.Typ.int()),
+                  member(second, "T", t()),
+                  value("x", t()),
+                ]),
+              ),
+            ),
+          );
+        },
+      ),
+      test_case(
+        "a nested signature's member shadows an outer one from where it is declared",
+        `Quick,
+        () => {
+          let (outer, inner) = (Id.mk(), Id.mk());
+          check(
+            list(site),
+            "{type T = Int; let n : {let a : T; type T = Bool; let b : T}; let c : T}",
+            [Some(outer), Some(inner), Some(outer)],
+            sites(
+              resolve(
+                W.Typ.sig_([
+                  member(outer, "T", W.Typ.int()),
+                  value(
+                    "n",
+                    W.Typ.sig_([
+                      value("a", t()),
+                      member(inner, "T", W.Typ.bool()),
+                      value("b", t()),
+                    ]),
+                  ),
+                  value("c", t()),
+                ]),
+              ),
+            ),
+          );
+        },
+      ),
+    ],
+  );
+};
+
 let tests = [
   own_binder_tests,
+  member_site_tests,
   meet_tests,
   fun_in_tests,
   normalize_binder_tests,

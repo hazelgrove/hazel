@@ -215,12 +215,14 @@ let bind_var:
    binding it refers to. A reference to a binder inside ty, of a `rec` or a
    `forall`, becomes a reference by number (TyVar.bound): the nearest
    binder of that name around it, unless a signature member of the name is
-   written nearer. The binder keeps its pattern. A signature's members
-   keep their names, which are its labels. A path's root names a type
-   variable only when the newest binding of its name is one. A name
-   nothing binds is left as written. The expression of a ProofOf type is
-   resolved when statics checks it. Resolving a resolved type changes
-   nothing. */
+   written nearer. The binder keeps its pattern. A mention of a member of
+   a signature written around it is named by the site that declares the
+   member, the first of its name and kind in that signature, which is what
+   closing the signature binds it as (sig_item_scopes); the member itself
+   keeps its name, which is its label. A path's root names a type variable
+   only when the newest binding of its name is one. A name nothing binds
+   is left as written. The expression of a ProofOf type is resolved when
+   statics checks it. Resolving a resolved type changes nothing. */
 let resolve_vars: (Ctx.t, t) => t;
 
 /* How a type variable in a type shown to the user reads. */

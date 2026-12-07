@@ -755,38 +755,49 @@ let lookup_root = (ctx: Ctx.t, x: TyVar.t): option(TyVar.t) =>
 /* What a written name inside a type may refer to before anything ctx
    binds, the innermost first: the type's own binders, each of which a
    reference numbers whether or not it binds a name, and the members of
-   the signatures written between them, which shadow them. A value member
-   shadows only as a path's root. */
+   the signatures written around it that are declared before it, each
+   with the id of the syntax that declares it. A value member is referred
+   to only as a path's root. */
 type local =
   | Own(option(string))
-  | MemberType(string)
-  | MemberValue(string);
+  | MemberType(string, Id.t)
+  | MemberValue(string, Id.t);
 
-/* The number of the own binder [x] refers to among [locals], if it is
-   one that nothing nearer shadows. */
-let own_index = (~root: bool, locals: list(local), x: string): option(int) => {
+/* What [x], written among [locals], refers to, if it is one of them: an
+   own binder by number, a member by the site that declares it, as
+   bind_sig_item binds it. */
+let local_ref =
+    (~root: bool, locals: list(local), x: string): option(TyVar.t) => {
   let rec go = (n, locals) =>
     switch (locals) {
     | [] => None
-    | [Own(Some(y)), ..._] when String.equal(x, y) => Some(n)
-    | [MemberType(y), ..._] when String.equal(x, y) => None
-    | [MemberValue(y), ..._] when root && String.equal(x, y) => None
+    | [Own(Some(y)), ..._] when String.equal(x, y) =>
+      Some(TyVar.bound(x, n))
+    | [MemberType(y, id), ..._] when String.equal(x, y) =>
+      Some(TyVar.at(x, Binder(id)))
+    | [MemberValue(y, id), ..._] when root && String.equal(x, y) =>
+      Some(TyVar.at(x, Binder(id)))
     | [Own(_), ...locals] => go(n + 1, locals)
     | [MemberType(_) | MemberValue(_), ...locals] => go(n, locals)
     };
   go(0, locals);
 };
 
+/* Whether two members are the same name of the same kind (Sig.same_kind). */
+let same_member = (a: local, b: local): bool =>
+  switch (a, b) {
+  | (MemberType(x, _), MemberType(y, _))
+  | (MemberValue(x, _), MemberValue(y, _)) => String.equal(x, y)
+  | (Own(_) | MemberType(_) | MemberValue(_), _) => false
+  };
+
 let rec resolve_locals = (locals: list(local), ctx: Ctx.t, ty: t): t =>
   map_term(
     ~f_typ=
       (continue, ty) => {
         let (term, rewrap) = unwrap(ty);
-        let own = (~root, x) =>
-          Option.bind(TyVar.as_written(x), ~f=written =>
-            own_index(~root, locals, written)
-            |> Option.map(~f=TyVar.bound(written))
-          );
+        let local = (~root, x) =>
+          Option.bind(TyVar.as_written(x), ~f=local_ref(~root, locals));
         let under = (tp, body) =>
           resolve_locals(
             [
@@ -798,7 +809,7 @@ let rec resolve_locals = (locals: list(local), ctx: Ctx.t, ty: t): t =>
           );
         switch (term) {
         | Var(x) =>
-          switch (own(~root=false, x)) {
+          switch (local(~root=false, x)) {
           | Some(name) => Var(name) |> rewrap
           | None =>
             switch (lookup_written(ctx, x)) {
@@ -808,7 +819,7 @@ let rec resolve_locals = (locals: list(local), ctx: Ctx.t, ty: t): t =>
           }
         | ProdProjection({term: Var(x), _} as root, label) =>
           let name =
-            switch (own(~root=true, x)) {
+            switch (local(~root=true, x)) {
             | Some(name) => Some(name)
             | None => lookup_root(ctx, x)
             };
@@ -844,10 +855,17 @@ and resolve_vars_in_item =
     item,
   )
 /* Written items scope sequentially. A type member is in scope in its own
-   definition and binds as written, since its name is its label; a value
-   member roots the paths after it. */
+   definition; a value member roots the paths after it. The first item
+   declaring a name and kind is the member, as sig_item_scopes reads it; a
+   later one of them declares nothing, so the name goes on meaning the
+   first. */
 and resolve_vars_in_items =
-    (locals: list(local), ctx: Ctx.t, items: list(TermBase.Sig.t))
+    (
+      ~declared: list(local)=[],
+      locals: list(local),
+      ctx: Ctx.t,
+      items: list(TermBase.Sig.t),
+    )
     : list(TermBase.Sig.t) =>
   switch (items) {
   | [] => []
@@ -858,36 +876,28 @@ and resolve_vars_in_items =
       | SigType(tp, _) => TPat.rep_id(tp)
       | _ => IdTagged.rep_id(item)
       };
-    let (item, locals, ctx) =
-      switch (Sig.member_of_item(item)) {
-      | Some(TypeManifest(name, _)) =>
-        let locals = [MemberType(name), ...locals];
-        let ctx =
-          Ctx.extend_tvar(
-            ctx,
-            {
-              name: TyVar.of_written(name),
-              id,
-              kind: Abstract,
-            },
-          );
-        (resolve_vars_in_item(locals, ctx, item), locals, ctx);
-      | Some(Val(name, _)) => (
+    let member =
+      (
+        switch (Sig.member_of_item(item)) {
+        | Some(TypeManifest(name, _)) => Some(MemberType(name, id))
+        | Some(Val(name, _)) => Some(MemberValue(name, id))
+        | None => None
+        }
+      )
+      |> Option.filter(~f=m => !List.exists(declared, ~f=same_member(m)));
+    let (item, locals, declared) =
+      switch (member) {
+      | Some(MemberType(_) as m) =>
+        let locals = [m, ...locals];
+        (resolve_vars_in_item(locals, ctx, item), locals, [m, ...declared]);
+      | Some((MemberValue(_) | Own(_)) as m) => (
           resolve_vars_in_item(locals, ctx, item),
-          [MemberValue(name), ...locals],
-          Ctx.extend(
-            ctx,
-            VarEntry({
-              name: TyVar.of_written(name),
-              id,
-              typ: Unknown(Internal) |> temp,
-              custom_statics: None,
-            }),
-          ),
+          [m, ...locals],
+          [m, ...declared],
         )
-      | None => (resolve_vars_in_item(locals, ctx, item), locals, ctx)
+      | None => (resolve_vars_in_item(locals, ctx, item), locals, declared)
       };
-    [item, ...resolve_vars_in_items(locals, ctx, items)];
+    [item, ...resolve_vars_in_items(~declared, locals, ctx, items)];
   };
 
 let resolve_vars = (ctx: Ctx.t, ty: t): t => resolve_locals([], ctx, ty);
@@ -1822,115 +1832,23 @@ let leave_scope = (~inner: Ctx.t, ~outer: Ctx.t, ty: t): t =>
   | sigma => apply_sig_subst(sigma, ty) |> project_sigs
   };
 
-/* A signature member bound under a renaming of its written name, and
-   which of the later items' mentions of it are still to be renamed: a type
-   member's type variables and path roots, a value member's path roots. */
-type member_renaming = {
-  kind: binder,
-  from: TyVar.t,
-  to_: TyVar.t,
-  vars: bool,
-  roots: bool,
-};
-
-/* [ty], read in the scope of the member [r] renames, with its mentions of
-   the member renamed. A member of that name in a written signature ends
-   the renaming in its scope: a type member for both kinds of mention, a
-   value member for path roots. A binder inside [ty] ends nothing: what it
-   binds refers to it by number. */
-let rec rename_member = (r: member_renaming, ty: t): t =>
-  !r.vars && !r.roots
-    ? ty
-    : map_term(
-        ~f_typ=
-          (continue, ty) => {
-            let (term, rewrap) = unwrap(ty);
-            switch (term) {
-            | Var(x) when r.vars && TyVar.equal(x, r.from) =>
-              Var(r.to_) |> rewrap
-            | ProdProjection({term: Var(x), _} as root, label) =>
-              let root =
-                r.roots && TyVar.equal(x, r.from)
-                  ? {
-                    ...root,
-                    term: (Var(r.to_): term),
-                  }
-                  : root;
-              ProdProjection(root, rename_member(r, label)) |> rewrap;
-            | Sig(Open(items)) =>
-              Sig(Open(rename_member_in_items(~top=false, r, items)))
-              |> rewrap
-            | ProofOf(_) => ty
-            | _ => continue(ty)
-            };
-          },
-        ty,
-      )
-/* Written items scope sequentially. A later member of the renamed one's
-   name ends the renaming from where its scope begins, except at the top of
-   the renamed member's own signature ([top]), where one of its kind only
-   repeats it and binds nothing. */
-and rename_member_in_items =
-    (~top: bool, r: member_renaming, items: list(Sig.t)): list(Sig.t) =>
-  switch (items) {
-  | [] => []
-  | [item, ...items] =>
-    let in_item = r =>
-      TermBase.Sig.map_term(~f_typ=(_, ty) => rename_member(r, ty), item);
-    let named = n => TyVar.equal(TyVar.of_written(n), r.from);
-    let repeats = kind => top && Poly.equal(kind, r.kind);
-    switch (Sig.member_of_item(item)) {
-    /* in scope in its own definition */
-    | Some(TypeManifest(n, _)) when named(n) && !repeats(`TVar) =>
-      let r = {
-        ...r,
-        vars: false,
-        roots: false,
-      };
-      [in_item(r), ...rename_member_in_items(~top, r, items)];
-    | Some(Val(n, _)) when named(n) && !repeats(`Var) => [
-        in_item(r),
-        ...rename_member_in_items(
-             ~top,
-             {
-               ...r,
-               roots: false,
-             },
-             items,
-           ),
-      ]
-    | _ => [in_item(r), ...rename_member_in_items(~top, r, items)]
-    };
-  };
-
 /* Bind the member declared by a closed signature item, if any, under the
-   name of its binding site, so it captures no mention of its written name
-   in the types ctx holds. Its label stays as written. The renaming is for
-   the later items' mentions of it. */
-let bind_sig_item =
-    (ctx: Ctx.t, item: Sig.t): (Ctx.t, option(member_renaming)) => {
-  let renaming = (~kind, from: TyVar.t, (ctx, to_: TyVar.t)) => (
-    ctx,
-    TyVar.equal(from, to_)
-      ? None
-      : Some({
-          kind,
-          from,
-          to_,
-          vars: Poly.equal(kind, `TVar),
-          roots: true,
-        }),
-  );
+   name of its binding site, which is what resolve_vars names each mention
+   of it, so it captures no mention of its written name in the types ctx
+   holds. Its label stays as written. Also the name it is bound as, if it
+   is a type member. */
+let bind_sig_item = (ctx: Ctx.t, item: Sig.t): (Ctx.t, option(TyVar.t)) =>
   switch (item.term) {
   | SigType({term: Var(name), _} as tp, ty) =>
     let (ctx, bound, _) = bind_tvar(ctx, ~name, tp, Singleton(ty));
-    renaming(~kind=`TVar, name, (ctx, bound));
+    (ctx, Some(bound));
   | SigLet(_)
   | SigModule(_) =>
     switch (Sig.member_of_item(item)) {
-    | Some(Val(name, typ)) =>
-      bind_var(ctx, ~name, ~id=IdTagged.rep_id(item), ~typ, ())
-      |> renaming(~kind=`Var, TyVar.of_written(name))
+    | Some(Val(name, typ)) => (
+        fst(bind_var(ctx, ~name, ~id=IdTagged.rep_id(item), ~typ, ())),
+        None,
+      )
     | Some(TypeManifest(_))
     | None => (ctx, None)
     }
@@ -1939,7 +1857,6 @@ let bind_sig_item =
   | EmptyHole
   | MultiHole(_) => (ctx, None)
   };
-};
 
 let extend_tvar_of_utpat = (ctx: Ctx.t, tvar: TPat.t, kind: Ctx.kind): Ctx.t =>
   switch (TPat.tyvar_of_utpat(tvar)) {
@@ -2243,16 +2160,19 @@ and alias_def = (ctx: Ctx.t, tp: TPat.t, def: t): t => {
 }
 and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => {
   let type_members = Sig.type_names(Sig.members(items));
-  /* Expanded wherever an item mentions it: a type member, as written or
-     as [renamed] binds it, and an outer alias named like one. */
-  let close_item = (~renamed, ctx, item: Sig.t) => {
-    let is_type_member = n =>
-      List.mem(renamed, n, ~equal=TyVar.equal)
-      || Option.exists(TyVar.as_written(n), ~f=x =>
-           List.exists(~f=String.equal(x), type_members)
-         );
+  /* Expanded wherever an item mentions it: a type member bound so far,
+     one of [members], and an outer alias written as a type member is, so
+     the closed signature never shows one that reads as the member. A
+     type member's own definition is read as an alias's is, its name the
+     one its mentions have. */
+  let close_item = (~members, ctx, item: Sig.t) => {
+    let expand = n =>
+      List.mem(members, n, ~equal=TyVar.equal)
+      || List.mem(type_members, TyVar.written(n), ~equal=String.equal);
     let closed =
       switch (item.term) {
+      | SigType({term: Var(name), _} as tp, _) =>
+        alias_def(ctx, TPat.rename(named_at(name, TPat.rep_id(tp)), tp))
       | SigType(tp, _) => alias_def(ctx, tp)
       | SigLet(_)
       | SigModule(_)
@@ -2260,21 +2180,17 @@ and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => 
       | EmptyHole
       | MultiHole(_) => close(ctx)
       };
-    Sig.map_typ(
-      ty => normalize(~expand=is_type_member, ctx, closed(ty)),
-      item,
-    );
+    Sig.map_typ(ty => normalize(~expand, ctx, closed(ty)), item);
   };
   /* The first item declaring a name and kind is the member. A later one,
      and a `let` that names no member, are marked where they are written
-     (Statics) and are left out here. A member renamed as it binds has its
-     later mentions renamed to match, in [written] as Statics reads it. */
-  let rec go = (ctx, seen, renamed, items) =>
+     (Statics) and are left out here. */
+  let rec go = (ctx, seen, members, items) =>
     switch (items) {
     | [] => []
     | [written, ...rest] =>
-      let closed = close_item(~renamed, ctx, written);
-      let (closed, seen, (ctx_after, renaming)) =
+      let closed = close_item(~members, ctx, written);
+      let (closed, seen, (ctx_after, bound)) =
         switch (Sig.read_item(closed)) {
         | Member(m) when List.exists(~f=Sig.same_kind(m), seen) => (
             Duplicate(m),
@@ -2291,31 +2207,14 @@ and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => 
         };
       /* A type member's name is in scope in its own definition; a value
          or module member's is not. */
-      let (read_in, written) =
+      let read_in =
         switch (written.term) {
-        | SigType(tp, def) => (
-            ctx_after,
-            switch (renaming) {
-            | Some(r) => {
-                ...written,
-                term: (SigType(tp, rename_member(r, def)): Sig.term),
-              }
-            | None => written
-            },
-          )
+        | SigType(_) => ctx_after
         | SigLet(_)
         | SigModule(_)
         | Invalid(_)
         | EmptyHole
-        | MultiHole(_) => (ctx, written)
-        };
-      let (rest, renamed) =
-        switch (renaming) {
-        | Some(r) => (
-            rename_member_in_items(~top=true, r, rest),
-            r.vars ? [r.to_, ...renamed] : renamed,
-          )
-        | None => (rest, renamed)
+        | MultiHole(_) => ctx
         };
       [
         {
@@ -2323,7 +2222,7 @@ and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => 
           closed,
           ctx: read_in,
         },
-        ...go(ctx_after, seen, renamed, rest),
+        ...go(ctx_after, seen, Option.to_list(bound) @ members, rest),
       ];
     };
   go(ctx, [], [], items);
