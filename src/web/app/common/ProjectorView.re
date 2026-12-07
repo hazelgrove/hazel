@@ -170,17 +170,15 @@ module Model = {
         ~editor_active: bool,
         ~indicated: option(Indicated.piece),
         ~selection_ids: list(Id.t),
-        ~info: ProjectorBase.info,
         ~error: bool,
+        ~warning: bool,
         ~id: Id.t,
         ~sort: Sort.t,
       )
       : status => {
     sort,
     error,
-    warning:
-      Option.map(~f=Language.Info.is_warning, info.statics)
-      |> Option.value(~default=false),
+    warning,
     kind: p.kind,
     indication: editor_active ? indication(indicated, id) : None,
     selected:
@@ -197,16 +195,19 @@ module Model = {
         ~editor_active: bool,
         ~elaborated: option(Language.Exp.t),
         ~error_ids: list(Id.t),
+        ~warning_ids: list(Id.t),
       ) => {
     let {projectors, measured, term_data, selection_ids, _}: CachedSyntax.t = syntax;
-    /* Where the editor shows each error. A projector hides its syntax, so
-       an error anywhere in it, projectors it folds included, is shown at
-       the projector, as next/previous problem finds it. */
-    let errors_shown_at =
+    /* Where the editor shows each error and warning. A projector hides its
+       syntax, so a problem anywhere in it, projectors it folds included, is
+       shown at the projector, as next/previous problem finds it. */
+    let shown_at = ids =>
       List.filter_map(
-        error_ids,
+        ids,
         ~f=ErrorSites.located(~info_map=statics, ~measured),
       );
+    let errors_shown_at = shown_at(error_ids);
+    let warnings_shown_at = shown_at(warning_ids);
     List.filter_map(
       ~f=
         ((id, _)) => {
@@ -233,8 +234,8 @@ module Model = {
                 ~editor_active,
                 ~indicated,
                 ~selection_ids,
-                ~info,
                 ~error=List.mem(errors_shown_at, id, ~equal=Id.equal),
+                ~warning=List.mem(warnings_shown_at, id, ~equal=Id.equal),
                 ~id,
               ),
             statics_map: statics,
