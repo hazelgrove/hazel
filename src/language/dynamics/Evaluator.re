@@ -294,60 +294,32 @@ let rec evaluate =
         env,
         exp: DHExp.t,
       ) => {
+    /* Delegation law: at most one observation span per (source id,
+     * call-stack instance). A delegating administrative step declares the
+     * continuation (see eval_2); an evaluation matching a declared key
+     * CONTINUES that span — no second SpanOpen, no second sample. The
+     * span-opening evaluation mints on close: full step range, post-cast
+     * value, enter-data attached to the open span by the trace fold.
+     * (The different-stack flavor of this smear is still handled
+     * heuristically by ascription dominance in Sample.Map.dominated,
+     * applied by the trace fold — unifying it needs delegation markers
+     * that scope over subtree re-evaluation; deferred.) */
     switch (Id.Map.find_opt(expr_id, eval_info.targets)) {
-    | None =>
-      /* not a probe target: nothing to record around it, so no bind
-         (a bind that only returns its value costs a step and three
-         allocations, at every node) */
-      eval_2_until_final(
-        ~reuse_map,
-        ~in_closure?,
-        ~call_stack,
-        ~delegations,
-        ~state,
-        env,
-        exp,
-      )
-    | Some(_) =>
-      let current_step_count = state^.step_count;
-
-      /* Save original call_stack before update. For probed compound expressions
-       * (Uneval case), we need this because:
-       * - The updated call_stack (after RecordStackFrame) should be passed to
-       *   recursive evaluation so inner expressions see the app_id
-       * - But the probe sample for THIS expression should use the original
-       *   call_stack (what it was before entering the function) */
-      let original_call_stack = call_stack;
-
-      /* Delegation law: at most one observation span per (source id,
-       * call-stack instance). A delegating administrative step declares the
-       * continuation (see eval_2); an evaluation matching a declared key
-       * CONTINUES that span — no second SpanOpen, no second sample. The
-       * span-opening evaluation mints on close: full step range, post-cast
-       * value, enter-data attached to the open span by the trace fold.
-       * (The different-stack flavor of this smear is still handled
-       * heuristically by ascription dominance in Sample.Map.dominated,
-       * applied by the trace fold — unifying it needs delegation markers
-       * that scope over subtree re-evaluation; deferred.) */
-      let is_target = Id.Map.find_opt(expr_id, eval_info.targets);
-      let continues_delegated_span =
-        switch (is_target) {
-        | None => false
-        | Some(_) => continues_delegation(expr_id, call_stack, delegations)
-        };
-      switch (is_target) {
-      | Some(_) when !continues_delegated_span =>
-        state :=
-          EvaluatorState.record_event(
-            state^,
-            ObsTrace.SpanOpen({
-              syntax_id: expr_id,
-              stack: original_call_stack,
-              step: current_step_count,
-            }),
-          )
-      | _ => ()
-      };
+    | Some(probe)
+        when !continues_delegation(expr_id, call_stack, delegations) =>
+      /* The probe sample for THIS expression uses the call_stack it was
+       * entered with, before any RecordStackFrame inside it; the updated
+       * call_stack is what recursive evaluation passes to inner
+       * expressions, so they see the app_id. */
+      state :=
+        EvaluatorState.record_event(
+          state^,
+          ObsTrace.SpanOpen({
+            syntax_id: expr_id,
+            stack: call_stack,
+            step: state^.step_count,
+          }),
+        );
 
       let.trampoline final_value =
         eval_2_until_final(
@@ -360,28 +332,37 @@ let rec evaluate =
           exp,
         );
 
-      // Record probe sample when the span this evaluation opened closes
-      switch (is_target) {
-      | Some(probe) when !continues_delegated_span =>
-        /* Closing the span mints the sample: record_event runs the trace
-         * fold, which pops the open span (start step, stack, enter-data)
-         * and lands the sample in state.probes. */
-        state :=
-          EvaluatorState.record_event(
-            state^,
-            ObsTrace.SpanClose({
-              syntax_id: expr_id,
-              value: final_value,
-              env,
-              spec: probe,
-              step: state^.step_count - 1,
-            }),
-          );
-        update_outbox_current(state^);
-      | _ => ()
-      };
-
+      /* Closing the span mints the sample: record_event runs the trace
+       * fold, which pops the open span (start step, stack, enter-data)
+       * and lands the sample in state.probes. */
+      state :=
+        EvaluatorState.record_event(
+          state^,
+          ObsTrace.SpanClose({
+            syntax_id: expr_id,
+            value: final_value,
+            env,
+            spec: probe,
+            step: state^.step_count - 1,
+          }),
+        );
+      update_outbox_current(state^);
       Trampoline.return(final_value);
+    | None
+    | Some(_) =>
+      /* not a probe target, or continuing a span a delegating step
+         opened: nothing to record around it, so no bind (a bind that
+         only returns its value costs a step and three allocations, at
+         every node) */
+      eval_2_until_final(
+        ~reuse_map,
+        ~in_closure?,
+        ~call_stack,
+        ~delegations,
+        ~state,
+        env,
+        exp,
+      )
     };
   };
 
@@ -398,7 +379,8 @@ let rec evaluate =
       : Trampoline.t(DHExp.t) =>
     if (!List.is_empty(call_stack)) {
       /* inside a call: reuse_check refuses and no entry is recorded, so
-         the result passes straight through, with no bind */
+         the result passes straight through, with no bind. If reuse_check
+         ever allows reuse inside calls, this shortcut must go. */
       eval_3_record_probe_sample(
         ~call_stack,
         ~delegations,
@@ -449,13 +431,7 @@ let rec evaluate =
           );
 
         // Record incremental entry if required
-        let info_snapshot =
-          if (!List.is_empty(call_stack)) {
-            None;
-          } else {
-            EvalInfo.find_opt(expr_id, eval_info);
-          };
-        switch (info_snapshot) {
+        switch (EvalInfo.find_opt(expr_id, eval_info)) {
         | None => Trampoline.return(final_value)
         | Some({
             elab_term: prev_elab,
