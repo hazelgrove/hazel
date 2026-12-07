@@ -109,8 +109,9 @@ let caret_nearest_ephemeral =
 };
 
 /* Whether the probe already shows a sample under the current focus, rather
- * than ⊖: the Single-mode test of ProbeProj.select_samples. Only asked while
- * unpinned, so the pin filter just drops print samples. */
+ * than ⊖: the Single-mode test of ProbeProj.select_samples. The caller passes
+ * samples already filtered by any pin, so the filter here only drops print
+ * samples. */
 let shows_aligned_sample =
     (
       ~ap_id: option(Id.t),
@@ -138,18 +139,6 @@ let shows_aligned_sample =
  * shows ⊖, but each shows its own first sample, possibly from different
  * calls, so an automatic request sets a focus rather than only filling
  * gaps. */
-/* The pinned span's step interval (as ProjectorInfo.pinned_interval). */
-let pinned_interval =
-    (~focus: Sample.Focus.t, dynamics: Dynamics.Map.t): option((int, int)) =>
-  switch (focus.pinned_span) {
-  | None => None
-  | Some(r) =>
-    Dynamics.Map.lookup(r.probe_id, dynamics)
-    |> Option.value(~default=[])
-    |> List.find(~f=s => Sample.ref_matches(r, s))
-    |> Option.map(~f=(s: Sample.t) => (s.step_start, s.step_end))
-  };
-
 let has_focus = (z: Zipper.t): bool =>
   Option.is_some(z.refractors.sample_focus.anchor)
   || !List.is_empty(z.refractors.sample_focus.call_stack);
@@ -242,19 +231,18 @@ let resolve_pending_probe_cursor =
           /* Under a pin, only samples inside the pinned evaluation can take
              the focus: capturing one outside it would leave the pinned
              lines with nothing to show. */
-          let focus = z.refractors.sample_focus;
-          let pinned =
-            Option.is_some(focus.pinned_stack)
-            || Option.is_some(focus.pinned_span);
+          let sample_focus = z.refractors.sample_focus;
+          /* pinned as auto_focus reads it: a pin always sets the stack */
           let samples =
-            pinned
-              ? Sample.Selection.filter_by_pin(
+            ProbePerform.auto_focus(z)
+              ? samples
+              : Sample.Selection.filter_by_pin(
                   ~ap_id,
-                  ~pinned=focus.pinned_stack,
-                  ~pinned_interval=pinned_interval(~focus, dynamics),
+                  ~pinned=sample_focus.pinned_stack,
+                  ~pinned_interval=
+                    ProjectorInfo.pinned_interval(~sample_focus, dynamics),
                   samples,
-                )
-              : samples;
+                );
           if (gap_only
               && has_focus(z)
               && shows_aligned_sample(

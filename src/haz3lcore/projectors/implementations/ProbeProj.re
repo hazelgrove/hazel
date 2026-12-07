@@ -2078,6 +2078,7 @@ let prepare_offside =
            ↑/↓ also reaches a line showing ⊖, where Cmd+Enter aligns it. */
         Sample.Selection.most_aligned_index(
           ~ap_id,
+          ~below=Sample.Selection.PerLine,
           dynamics.sample_focus,
           filtered_samples,
         )

@@ -100,6 +100,14 @@ type origin =
   | Probe
   | Print; /* Print statements for probes study */
 
+/* Whether a sample comes from a probe line, which selection and alignment
+   read; print samples are shown apart. */
+let is_probe_origin = (o: origin): bool =>
+  switch (o) {
+  | Probe => true
+  | Print => false
+  };
+
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type t = {
   id: int, /* Primary ID (unique-ish) */
@@ -567,7 +575,7 @@ module Selection = {
       )
       : list(t) => {
     let samples =
-      List.filter(~f=(s: t) => !equal_origin(s.origin, Print), samples);
+      List.filter(~f=(s: t) => is_probe_origin(s.origin), samples);
     switch (pinned) {
     | Some(_) when Option.is_some(pinned_interval) =>
       /* Pinned-interval semantics, three rules:
@@ -658,7 +666,7 @@ module Selection = {
           List.iter(samples, ~f=(s: t) =>
             switch (s.call_stack) {
             | [{fn_def_id: Some(fn), _}, ..._]
-                when !equal_origin(s.origin, Print) =>
+                when is_probe_origin(s.origin) =>
               Stdlib.Hashtbl.replace(fns, fn, ())
             | _ => ()
             }
@@ -860,14 +868,30 @@ module Selection = {
         }
       );
     let shown: Stdlib.Hashtbl.t(Id.t, unit) = Stdlib.Hashtbl.create(64);
+    /* The functions shown: those on the path, then each shown call's. A
+       later call of one shows nothing, even when its lines are disjoint
+       from the shown call's (the two arms of an if, probed alone). */
+    let shown_fns: Stdlib.Hashtbl.t(Id.t, unit) = Stdlib.Hashtbl.create(16);
+    List.iter(path, ~f=(f: CallStack.frame) =>
+      Option.iter(f.fn_def_id, ~f=fn =>
+        Stdlib.Hashtbl.replace(shown_fns, fn, ())
+      )
+    );
+    /* a call's function: its innermost frame's, shared by its samples */
+    let fn_of = (c: call): option(Id.t) =>
+      switch (c.samples) {
+      | [{call_stack: [f, ..._], _}, ..._] => f.fn_def_id
+      | [{call_stack: [], _}, ..._]
+      | [] => None
+      };
     let instances = ref([]);
     Id.Map.iter(
-      (probe_id, samples) =>
+      (_, samples) =>
         List.iter(samples, ~f=(s: t) =>
-          if (!equal_origin(s.origin, Print)) {
+          if (is_probe_origin(s.origin)) {
             let c = call_of(s.call_stack);
             if (Stdlib.Hashtbl.mem(on_path, c.uid)) {
-              Stdlib.Hashtbl.replace(shown, probe_id, ());
+              Stdlib.Hashtbl.replace(shown, s.syntax_id, ());
             };
             if (!List.is_empty(c.samples)) {
               c.samples = [s, ...c.samples];
@@ -933,12 +957,15 @@ module Selection = {
         chosen;
       } else {
         let samples = List.rev(c.samples);
+        let fn = fn_of(c);
         if (inside_shown(c)
+            && !Option.exists(fn, ~f=fn => Stdlib.Hashtbl.mem(shown_fns, fn))
             && !
                  List.exists(samples, ~f=(s: t) =>
                    Stdlib.Hashtbl.mem(shown, s.syntax_id)
                  )) {
           c.status = Some(true);
+          Option.iter(fn, ~f=fn => Stdlib.Hashtbl.replace(shown_fns, fn, ()));
           let chosen =
             List.fold(samples, ~init=chosen, ~f=(chosen, s: t) =>
               Id.Map.mem(s.syntax_id, chosen)
@@ -1091,7 +1118,8 @@ module Selection = {
           )
         || ListUtil.is_suffix_of(r_ids, CallStack.ids_of_stack(path))
         && !shadowed_stack(~path, r.stack);
-      | _ => true
+      | (Coordinated(_), None)
+      | (PerLine, _) => true
       };
     switch (anchor_on_path ? by_ref(cursor.anchor) : None) {
     | Some(_) as res => res
