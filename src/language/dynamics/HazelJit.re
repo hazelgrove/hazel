@@ -107,7 +107,10 @@ let no_type_hole = (t: Typ.t): unit => {
   };
 };
 
-/* What a compiled term needs at run time, passed to the compiled function as $R (Runtime.source is its JS text). */
+/* What a compiled term needs at run time, passed to the compiled function as $R (Runtime.source is its JS text).
+   Invariant: no Hazel value is undefined in compiled code. The Dot fast path, act's get and set, and inlined peek read
+   a[i] !== undefined as "i is in bounds" (for a typed array, a record or a tuple), so a value that could be undefined
+   would read as out of bounds. */
 module Runtime = {
   let source = {|{
   /* (^ticket(909), ^report(71); the hybrid of ^report(54) and hazel-jit-lists, again) A list is null or a node, its head in $h

@@ -829,8 +829,7 @@ let mixed_measured = (~parse=parse_exp, name, src) =>
                 around(sg),
               );
         };
-      /* (and on the trail CI prints after the tests: dune cut the middle of the test output, where this was printed,
-         CI run 44337523695) */
+      /* (and on the trail: dune cuts the middle of long test output, where this is printed) */
       if (!same) {
         trail(line ++ parted);
       };
@@ -899,6 +898,40 @@ let mixed_tests = [
   mixed_agrees(
     "mixed: an array a compiled function gives back",
     "let mk : Int -> Floats32 = fun n -> floats32(n) in size(mk(3))",
+  ),
+  /* arrays and objects as arguments, functions as parameters, and polymorphic answers: each call compiled or fallen
+     back, the answer is the interpreter's */
+  mixed_agrees(
+    "mixed: an array passed to a compiled function",
+    "let a = floats32(3) in let n : Floats32 -> Int = fun b -> size(b) in n(a)",
+  ),
+  mixed_agrees(
+    "mixed: an array a compiled function writes",
+    "let a = floats32(2) in let w : Floats32 -> Float = fun b -> let r = run_act(set(cell(b, 1), 2.5)) in peek(b, 1) in (w(a), peek(a, 1))",
+  ),
+  mixed_agrees(
+    "mixed: an array passed to a compiled function, its size used",
+    "let a = floats32(3) in let n : Floats32 -> Int = fun b -> size(b) + 1 in n(a)",
+  ),
+  mixed_agrees(
+    "mixed: an object passed to a compiled function",
+    {|let o : Obj((x = Int, y = Float)) = obj((x = 1, y = 2.)) in let g : Obj((x = Int, y = Float)) -> (x = Int, y = Float) = fun p -> run_act(fields(p)) in g(o)|},
+  ),
+  mixed_agrees(
+    "mixed: a function as a parameter",
+    "let twice : ((Int -> Int), Int) -> Int = fun (f, x) -> f(f(x)) in twice(fun y -> y * 3, 2)",
+  ),
+  mixed_agrees(
+    "mixed: a compiled function as a parameter",
+    "let inc : Int -> Int = fun x -> x + 1 in let twice : ((Int -> Int), Int) -> Int = fun (f, x) -> f(f(x)) in twice(inc, 2)",
+  ),
+  mixed_agrees(
+    "mixed: a polymorphic function's answer, at two types",
+    "let id = typfun A -> fun (x : A) -> x in let k : Int -> (Int, Bool) = fun n -> (id@<Int>(n), id@<Bool>(true)) in k(4)",
+  ),
+  mixed_agrees(
+    "mixed: an unannotated helper's answer, at two types",
+    "let k : Int -> (Int, Bool) = fun n -> let id = fun x -> x in (id(n), id(true)) in k(4)",
   ),
   test_case(
     "mixed: a program rewritten after another, the first still runs",
@@ -1546,14 +1579,27 @@ let random_programs =
 /* (^ticket(903)) A floor on what the sweep compiles: a change that leaves more of the evaluator's programs to the
    interpreter fails here, where before it went unnoticed (a program not compiled cannot disagree). The floor is the count
    of 2026-11-27 (CI run 46079274764: 234 of 289 compiled; mixed mode, 6 programs with a function compiled); raise it as
-   more compiles. Checked only when the whole sweep ran (a run of some tests alone sweeps fewer). This suite runs after
-   the evaluator's (haz3ltest.re), so the sweep is done. */
+   more compiles. Checked when the whole suite ran, or the whole sweep did (a run of some tests alone, `test NAME`,
+   sweeps fewer); a whole run that sweeps fewer than swept_floor fails, so removing evaluator tests cannot quietly turn
+   the floor off. This suite runs after the evaluator's (haz3ltest.re), so the sweep is done. */
 let compiled_floor = 234;
 let mixed_floor = 6;
+let swept_floor = 289;
+let whole_run = !Array.exists(Stdlib.Sys.argv, ~f=a => a == "test");
 let floor_test =
   test_case(
     "the sweep compiles no fewer programs than before (ticket 903)", `Quick, () =>
-    if (swept^ >= 289) {
+    if (whole_run || swept^ >= swept_floor) {
+      check(
+        bool,
+        Printf.sprintf(
+          "swept %d evaluator programs; the floor is %d",
+          swept^,
+          swept_floor,
+        ),
+        true,
+        swept^ >= swept_floor,
+      );
       check(
         bool,
         Printf.sprintf(
@@ -1576,6 +1622,65 @@ let floor_test =
         mixed_programs^ >= mixed_floor,
       );
     }
+  );
+
+/* Every OCaml builtin either has a JS twin in the runtime (Runtime.builtins), is an operator compiled as its own code
+   (op_fun), is an action compiled in act mode (act_names), or is listed here as not compiled yet (a program that uses
+   it is left to the interpreter). A builtin added to Builtins fails this test until it is one of these, so the JS
+   runtime cannot fall behind unnoticed. */
+let not_in_runtime = [
+  "bool_of_float",
+  "bool_of_int",
+  "bool_of_nat",
+  "bool_of_sint",
+  "bool_of_string",
+  "color_darken",
+  "color_fade",
+  "color_lighten",
+  "color_lightness",
+  "color_mix",
+  "color_rotate",
+  "color_saturate",
+  "color_with_lightness",
+  "float_clamp",
+  "float_of_bool",
+  "group_by_label",
+  "int_of_bool",
+  "int_of_nat",
+  "is_infinite",
+  "monus",
+  "nat_mod",
+  "nat_of_bool",
+  "nat_of_float",
+  "nat_of_int",
+  "nat_of_sint",
+  "nat_of_string",
+  "print",
+  "sint_of_bool",
+  "sint_of_nat",
+  "sint_of_string",
+  "string_unescaped",
+];
+let builtins_covered =
+  test_case(
+    "every builtin is in the runtime, or listed as not",
+    `Quick,
+    () => {
+      let missing =
+        List.filter_map(Builtins.forms_init, ~f=((name, _)) =>
+          List.mem(HazelJit.Runtime.builtins, name, ~equal=String.equal)
+          || Option.is_some(HazelJit.op_fun(name))
+          || List.mem(HazelJit.act_names, name, ~equal=String.equal)
+          || List.mem(not_in_runtime, name, ~equal=String.equal)
+            ? None : Some(name)
+        );
+      check(
+        list(string),
+        "builtins neither in the runtime nor listed",
+        [],
+        missing,
+      );
+    },
   );
 
 let tests = (
@@ -2006,5 +2111,5 @@ let tests = (
       "a type hole",
     ),
   ]
-  @ [floor_test, random_programs],
+  @ [builtins_covered, floor_test, random_programs],
 );

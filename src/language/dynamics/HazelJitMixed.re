@@ -15,7 +15,12 @@
    declared result type. On any stop (an argument that will not carry, a hole in it say; an invalid operation; the
    budget; an answer that will not carry back) it falls back for that call alone: it gives back the application of the
    interpreter's own closure to the same argument, and the interpreter evaluates that as it would have anyway.
-   Evaluation has no effects, so running a call again is safe.
+   Running a call again is safe because a compiled run changes nothing the interpreter can see. Actions (BuiltinsAct)
+   do write arrays and objects, so this rests on an invariant: the interpreter's arrays and objects never cross into
+   compiled code. An argument holding one's handle (a constructor %arr:N or %obj:N) does not carry into JS
+   (HazelJitValue.to_js), so the call falls back before it runs; and arrays, cells and objects that compiled code made
+   never come back (HazelJitValue.is_record rejects them, so the call falls back). A change that lets either cross
+   must make the fallback undo the compiled run's writes, or stop falling back after one.
 
    Not yet: a setting in the app, and anything but the evaluator tests' sweep (Test_HazelJit_Agree) and Test_HazelJit
    using it. A function's own probes, and the stepper's view of its calls, are the interpreter's no longer once it is
@@ -183,7 +188,14 @@ let fall_back = (why: string, entry: entry, arg: Exp.t): option(Exp.t) => {
         ),
       ),
     )
-  | None => None
+  /* the keep-builtin runs before the compiled one is bound, so this cannot happen; were it to, a stuck builtin call
+     would hide it */
+  | None =>
+    raise(
+      EvaluatorError.Exception(
+        InvalidBuiltin("%jit: fell back before its closure was kept"),
+      ),
+    )
   };
 };
 
