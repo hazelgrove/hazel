@@ -309,24 +309,44 @@ let ^pinball = {
   # The model: the board, the play (Ready before the first tick, so the #
   # use's text needs no game written out), the buttons held, and the #
   # plunger (held, how far pulled, and the launch the next step takes) #
-  type Model = (board = Float, play = Play, left = Bool, right = Bool, pulling = Bool, pull = Float, launch = Float, win_h = Float);
+  type Model = (board = Float, play = Play, left = Bool, right = Bool, pulling = Bool, pull = Float, launch = Float, win_h = Float, strikes = [(Float, Float, Float, Float, Float)]);
   type Action = + Tick + KeyDown(String) + KeyUp(String) + NewGame(Float) + Resize(Float, Float);
   type Expansion = Float;
 
-  let fresh : (Float, Float) -> Model = fun (i, wh) -> (board = i, play = Ready, left = false, right = false, pulling = false, pull = 0., launch = 0., win_h = wh);
+  let fresh : (Float, Float) -> Model = fun (i, wh) -> (board = i, play = Ready, left = false, right = false, pulling = false, pull = 0., launch = 0., win_h = wh, strikes = []);
   let init = Pure(fresh(0., 0.));
 
   let is_left : String -> Bool = fun k -> k == "ArrowLeft" || k == "z" || k == "Z";
   let is_right : String -> Bool = fun k -> k == "ArrowRight" || k == "/";
   let is_plunger : String -> Bool = fun k -> k == "ArrowDown" || k == " ";
 
+  # ---- Strikes: no sound yet, so a strike is seen. One step's change in #
+  # the ball's speed, less what gravity adds, is the push a surface gave #
+  # it: past a threshold, a strike, its direction the surface's normal, #
+  # at the ball's edge against it. Each kept 12 steps, the newest first #
+  let recent : ([(Float, Float, Float, Float, Float)], Float) -> [(Float, Float, Float, Float, Float)] = fun (ss, t) -> use Float in
+    case ss
+    | [] => []
+    | (x, y, nx, ny, t0) :: rest => if t - t0 < 12 then (x, y, nx, ny, t0) :: recent(rest, t) else recent(rest, t)
+    end;
+  let struck : (Model, Game, Game) -> [(Float, Float, Float, Float, Float)] = fun (m, g, g2) -> use Float in
+    let kept = recent(m.strikes, g2.t) in
+    if g.warp > 0 || g2.warp > 0 then kept else
+    let dvx = g2.vx - g.vx in
+    let dvy = g2.vy - g.vy - board(m.board).gravity in
+    let mag = sqrt(dvx * dvx + dvy * dvy) in
+    if mag < 2500 then kept else
+    let nx = dvx / mag in
+    let ny = dvy / mag in
+    (g2.x / 1000 - 12 * nx, g2.y / 1000 - 12 * ny, nx, ny, g2.t) :: kept;
   let tick : Model -> Model = fun m ->
     case m.play
-    | Ready => (board = m.board, play = Playing(start(m.board)), left = m.left, right = m.right, pulling = m.pulling, pull = m.pull, launch = m.launch, win_h = m.win_h)
+    | Ready => (board = m.board, play = Playing(start(m.board)), left = m.left, right = m.right, pulling = m.pulling, pull = m.pull, launch = m.launch, win_h = m.win_h, strikes = m.strikes)
     | Playing(g) =>
       if g.over then m else
-      (board = m.board, play = Playing(step(m.board, g, m.left, m.right, m.launch)), left = m.left, right = m.right,
-       pulling = m.pulling, pull = (if m.pulling then (if m.pull >=. 98. then 100. else m.pull +. 2.) else m.pull), launch = 0., win_h = m.win_h)
+      let g2 = step(m.board, g, m.left, m.right, m.launch) in
+      (board = m.board, play = Playing(g2), left = m.left, right = m.right,
+       pulling = m.pulling, pull = (if m.pulling then (if m.pull >=. 98. then 100. else m.pull +. 2.) else m.pull), launch = 0., win_h = m.win_h, strikes = struck(m, g, g2))
     end;
 
   let update = fun m : Model -> fun a : Action -> Pure(
@@ -334,14 +354,14 @@ let ^pinball = {
     | Tick => tick(m)
     | KeyDown(k) =>
       (board = m.board, play = m.play, left = m.left || is_left(k), right = m.right || is_right(k),
-       pulling = m.pulling || is_plunger(k), pull = m.pull, launch = m.launch, win_h = m.win_h)
+       pulling = m.pulling || is_plunger(k), pull = m.pull, launch = m.launch, win_h = m.win_h, strikes = m.strikes)
     | KeyUp(k) =>
       let released = m.pulling && is_plunger(k) in
       (board = m.board, play = m.play, left = m.left && !is_left(k), right = m.right && !is_right(k),
        pulling = m.pulling && !is_plunger(k), pull = (if released then 0. else m.pull),
-       launch = (if released then (if m.pull <. 1. then 1. else m.pull) else m.launch), win_h = m.win_h)
+       launch = (if released then (if m.pull <. 1. then 1. else m.pull) else m.launch), win_h = m.win_h, strikes = m.strikes)
     | NewGame(i) => fresh(i, m.win_h)
-    | Resize(_, h) => (board = m.board, play = m.play, left = m.left, right = m.right, pulling = m.pulling, pull = m.pull, launch = m.launch, win_h = h)
+    | Resize(_, h) => (board = m.board, play = m.play, left = m.left, right = m.right, pulling = m.pulling, pull = m.pull, launch = m.launch, win_h = h, strikes = m.strikes)
     end);
 
   # The subscription: a tick each animation frame. The keys are the #
@@ -428,7 +448,29 @@ let ^pinball = {
       let u = (hold - g.warp) / hold in
       (if p.kind == 0 then (p.x + (p.tx - p.x) * u, p.y + (p.ty - p.y) * u) else along(p.path, u, p.tx, p.ty))
     else (g.x / 1000, g.y / 1000);
-  let table = fun (b : Board, g : Game, pull : Float) ->
+  # a strike drawn: seven thin lines from where the ball met the surface, #
+  # fanned into it (from straight in to nearly along it, either way), #
+  # moving outward and fading over its 12 steps #
+  let fan : [(Float, Float)] = [(0.17, 0. -. 0.98), (0.64, 0. -. 0.77), (0.94, 0. -. 0.34), (1., 0.), (0.94, 0.34), (0.64, 0.77), (0.17, 0.98)];
+  let strike_lines : (Float, Float, Float, Float, Float, [(Float, Float)]) -> [Html.T] = fun (x, y, nx, ny, a, cs) -> use Float in
+    case cs
+    | [] => []
+    | (c, sn) :: rest =>
+      let dx = (0 - nx) * c + (0 - ny) * sn in
+      let dy = (0 - ny) * c + nx * sn in
+      let r1 = 3 + 3 * a in
+      let r2 = r1 + 16 - a in
+      Html.node("line", [at("x1", x + dx * r1), at("y1", y + dy * r1), at("x2", x + dx * r2), at("y2", y + dy * r2),
+                         Attr.create("stroke", "#ffffff"), Attr.create("stroke-width", "3"), Attr.create("stroke-linecap", "round"),
+                         Attr.create("stroke-opacity", string_of_float(1 - a / 12))], [])
+        :: strike_lines(x, y, nx, ny, a, rest)
+    end;
+  let draw_strikes : ([(Float, Float, Float, Float, Float)], Float) -> [Html.T] = fun (ss, t) -> use Float in
+    case ss
+    | [] => []
+    | (x, y, nx, ny, t0) :: rest => strike_lines(x, y, nx, ny, t - t0, fan) @ draw_strikes(rest, t)
+    end;
+  let table = fun (b : Board, g : Game, pull : Float, strikes : [(Float, Float, Float, Float, Float)]) ->
     Html.node("svg", [Attr.create("viewBox", "0 0 600 1000"),
                       Attr.style([("height", "max(400px, calc(100vh - 240px))"), ("aspect-ratio", "3 / 5"),
                                   ("background", b.bg), ("border-radius", "8px")])],
@@ -440,7 +482,8 @@ let ^pinball = {
                           Attr.create("fill", b.ink)], []),
        let (bx, by) = ball_at(b, g) in
        Html.node("circle", [at("cx", bx), at("cy", by), Attr.create("r", "12"), Attr.create("fill", "#e8e8e8"),
-                            Attr.create("stroke", "#888888"), Attr.create("stroke-width", "2")], [])]);
+                            Attr.create("stroke", "#888888"), Attr.create("stroke-width", "2")], [])] @
+      draw_strikes(strikes, g.t));
 
   let view = fun m : Model -> Pure(
     let b = board(m.board) in
@@ -450,7 +493,7 @@ let ^pinball = {
                 Attr.on_key_down(fun (e : Attr.KeyEvent) -> KeyDown(e.key)),
                 Attr.on_key_up(fun (e : Attr.KeyEvent) -> KeyUp(e.key)),
                 Attr.style([("display", "flex"), ("flex-direction", "column"), ("gap", "0.4em"), ("align-items", "center")])], [
-        table(b, g, m.pull),
+        table(b, g, m.pull, m.strikes),
         Html.div([Attr.style([("display", "flex"), ("gap", "0.4em")])], [
           hold("◀ flip", "ArrowLeft"), hold("launch", "ArrowDown"), hold("flip ▶", "ArrowRight")
         ])
@@ -475,7 +518,7 @@ let ^pinball = {
 } in
 
 # The placeholder: what the program sees, a fresh model, whatever the key #
-let aside = fun (key : String) -> (board = 0., play = Ready, left = false, right = false, pulling = false, pull = 0., launch = 0., win_h = 0.) in
+let aside = fun (key : String) -> (board = 0., play = Ready, left = false, right = false, pulling = false, pull = 0., launch = 0., win_h = 0., strikes = []) in
 
 # A table, its state aside, under this key. The score below stays 0: #
 # the program sees the placeholder, a fresh model, never the game #
