@@ -1514,5 +1514,121 @@ let f : Obj((n = Float)) -> Act(()) = fun o -> call(o, "every", callback(fun dt 
         check(bool, "compiled", true, same(oc, rc));
       },
     ),
+    /* (^ticket(985), 2026-12-05) a page's array declared Obj(T) crosses as itself too: refused, every call answering one ran
+       again by the interpreter, and an empty one came out of it as null (Gnome world's level runs, once all their targets were
+       taken) */
+    test_case(
+      "jitProgram: a page's array declared Obj(T), empty or not, comes back as itself",
+      `Quick,
+      () => {
+        let spec =
+          one_module(
+            {|let f : Obj((x = Int)) -> Obj((x = Int)) = fun o -> o|},
+          );
+        let f = field(field(HazelLibCore.jit_program(spec), "value"), "f");
+        List.iter(
+          ~f=
+            src => {
+              let a = js(src);
+              let r = call(f, [a]);
+              check(
+                bool,
+                src,
+                true,
+                Js.to_bool(
+                  Js.Unsafe.fun_call(
+                    Js.Unsafe.pure_js_expr("Object.is"),
+                    [|a, r|],
+                  ),
+                ),
+              );
+            },
+          ["([])", "([1, 2])"],
+        );
+      },
+    ),
+    /* (^ticket(932), 2026-12-05) null for an Obj(T) crosses as itself: it went the old way, which read the other arguments */
+    test_case(
+      "jitProgram: null for an Obj(T) crosses as itself, the other arguments not read",
+      `Quick,
+      () => {
+        let spec =
+          one_module(
+            {|let f : (Obj((x = Int)), Obj((x = Int))) -> Int = fun (a, b) -> 1|},
+          );
+        let f = field(field(HazelLibCore.jit_program(spec), "value"), "f");
+        let o =
+          js(
+            "(globalThis.__reads932 = 0, { get x() { globalThis.__reads932++; return 1; } })",
+          );
+        let r = call(f, [o, js("null")]);
+        check(
+          float(0.),
+          "the answer",
+          1.,
+          Js.float_of_number(Js.Unsafe.coerce(r)),
+        );
+        check(
+          float(0.),
+          "the object's field not read",
+          0.,
+          Js.float_of_number(Js.Unsafe.coerce(js("globalThis.__reads932"))),
+        );
+      },
+    ),
+    /* (^ticket(932)) an object that refers to itself, read with no type to go by: read once, not again till the stack overflowed */
+    test_case(
+      "jitProgram: an object that refers to itself, untyped, is read without overflowing",
+      `Quick,
+      () => {
+        let spec = one_module({|let f = fun o -> 1|});
+        let prog = HazelLibCore.jit_program(spec);
+        let g = field(field(prog, "value"), "f");
+        if (!
+              String.equal(
+                Js.to_string(Js.typeof(Js.Unsafe.coerce(g))),
+                "function",
+              )) {
+          print_endline(
+            "[932] "
+            ++ "g is not a function: "
+            ++ Js.to_string(
+                 Js.Unsafe.coerce(
+                   Js.Unsafe.fun_call(
+                     Js.Unsafe.js_expr("JSON.stringify"),
+                     [|prog|],
+                   ),
+                 ),
+               ),
+          );
+          Alcotest.fail("g is not a function");
+        };
+        let o =
+          js(
+            "(() => { const o = { x: 1, xs: [] }; o.self = o; o.xs.push(o); return o; })()",
+          );
+        let r =
+          switch (call(g, [o])) {
+          | r => r
+          | exception e =>
+            print_endline("[932] raised: " ++ Exn.to_string(e));
+            Alcotest.fail("raised: " ++ Exn.to_string(e));
+          };
+        print_endline(
+          "[932] answer: "
+          ++ Js.to_string(
+               Js.Unsafe.coerce(
+                 Js.Unsafe.fun_call(Js.Unsafe.js_expr("String"), [|r|]),
+               ),
+             ),
+        );
+        check(
+          float(0.),
+          "the answer",
+          1.,
+          Js.float_of_number(Js.Unsafe.coerce(r)),
+        );
+      },
+    ),
   ],
 );
