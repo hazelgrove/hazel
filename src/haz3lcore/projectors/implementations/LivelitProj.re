@@ -416,6 +416,10 @@ let shape_def_ms = ref(0.);
 let shape_value_ms = ref(0.);
 let shape_values_walked = ref(0);
 
+/* (^ticket(994)) how a livelit's subscription messages enter (see
+   ensure_subs): set by a link, ?ticks=commit or ?ticks=transient (DeepLink) */
+let tick_gesture: ref(HazelDOM.gesture) = ref(HazelDOM.Transient);
+
 module M: Projector = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type model = unit;
@@ -1100,7 +1104,7 @@ module M: Projector = {
       };
     let compiled =
       switch (def_elab) {
-      | Some(d) when HazelJitValue.enabled^ =>
+      | Some(d) when HazelJitValue.enabled^ && HazelJitValue.view_on^ =>
         switch (HazelJitValue.view_of_def(~env=Builtins.env_init, d)) {
         | Error(why) =>
           jit_warn(why);
@@ -1165,7 +1169,8 @@ module M: Projector = {
       | Error(_) as err => err
       };
     switch (a.js) {
-    | Some((js, types)) when HazelJitValue.enabled^ && !stepping =>
+    | Some((js, types))
+        when HazelJitValue.enabled^ && HazelJitValue.view_on^ && !stepping =>
       switch (HazelJitDOM.go(mvu, types, js)) {
       | node =>
         HazelJitValue.count("drawn from JS");
@@ -1506,7 +1511,7 @@ module M: Projector = {
        definition is not evaluated for it. Anything else runs on the
        interpreter, as before. */
     let compiled_update =
-      HazelJitValue.enabled^
+      HazelJitValue.enabled^ && HazelJitValue.update_on^
         ? switch (HazelJitValue.view_of_def(~env=Builtins.env_init, def_elab)) {
           | Error(_) => None
           | Ok(v) =>
@@ -1642,6 +1647,112 @@ module M: Projector = {
       a;
     };
 
+  /* (^ticket(994)) A livelit's subscriptions: its optional `subs` member,
+     Model -> Sub.T, as an MVU app's (SubManager), so a livelit can tick
+     each animation frame and hear the document's keys. Subscribed once per
+     use, from its model's first value, and kept while the definition is the
+     same; a message enters as an event of the use through the newest inject,
+     refreshed at every draw, so it never composes from a stale model. A use
+     not drawn for a second (its slide left, the use deleted) is
+     unsubscribed at its next message. How a tick enters is the experiment:
+     ?ticks=commit commits each one to the syntax (the model in the AST, as
+     a livelit's state always is); ?ticks=transient (the default) keeps them
+     in the optimistic table, beside the AST, until a gesture commits. */
+  let subs_active: Hashtbl.t(Id.t, (TermBase.Exp.t, SubManager.active_subs)) =
+    Hashtbl.create(8);
+  let subs_inject:
+    Hashtbl.t(
+      Id.t,
+      ((HazelDOM.gesture, DHExp.t) => Ui_effect.t(unit), float),
+    ) =
+    Hashtbl.create(8);
+  /* what each message cost, synchronously (the update, the view, the
+     compiled run), for globalThis.hazelLivelitTicks */
+  let tick_count = ref(0);
+  let tick_ms = ref(0.);
+  let tick_max_ms = ref(0.);
+  let publish_ticks = () =>
+    Js_of_ocaml.Js.Unsafe.set(
+      Js_of_ocaml.Js.Unsafe.global,
+      "hazelLivelitTicks",
+      Js_of_ocaml.Js.Unsafe.obj([|
+        ("n", Js_of_ocaml.Js.Unsafe.inject(tick_count^)),
+        ("ms", Js_of_ocaml.Js.Unsafe.inject(tick_ms^)),
+        ("max", Js_of_ocaml.Js.Unsafe.inject(tick_max_ms^)),
+        (
+          "commit",
+          Js_of_ocaml.Js.Unsafe.inject(tick_gesture^ == HazelDOM.Commit),
+        ),
+      |]),
+    );
+  let unsubscribe = (id: Id.t) => {
+    switch (Hashtbl.find_opt(subs_active, id)) {
+    | Some((_, handles)) => SubManager.cleanup(handles)
+    | None => ()
+    };
+    Hashtbl.remove(subs_active, id);
+    Hashtbl.remove(subs_inject, id);
+  };
+  let ensure_subs =
+      (
+        ~id: Id.t,
+        ~def_elab: TermBase.Exp.t,
+        ~model_value: option(TermBase.Exp.t),
+        ~inject: (HazelDOM.gesture, DHExp.t) => Ui_effect.t(unit),
+      )
+      : unit => {
+    Hashtbl.replace(subs_inject, id, (inject, Util.BenchMarks.now()));
+    switch (Hashtbl.find_opt(subs_active, id), model_value) {
+    | (Some((d, _)), _) when d === def_elab || Exp.fast_equal(d, def_elab) =>
+      ()
+    | (_, None) => ()
+    | (prev, Some(m)) =>
+      Option.iter(((_, hs)) => SubManager.cleanup(hs), prev);
+      let deliver = (msg: DHExp.t): Ui_effect.t(unit) =>
+        switch (Hashtbl.find_opt(subs_inject, id)) {
+        | Some((_, drawn)) when Util.BenchMarks.now() -. drawn > 1000. =>
+          unsubscribe(id);
+          Ui_effect.Ignore;
+        | Some((inj, _)) =>
+          let t0 = Util.BenchMarks.now();
+          let e = inj(tick_gesture^, msg);
+          let dt = Util.BenchMarks.now() -. t0;
+          incr(tick_count);
+          tick_ms := tick_ms^ +. dt;
+          if (dt > tick_max_ms^) {
+            tick_max_ms := dt;
+          };
+          publish_ticks();
+          e;
+        | None => Ui_effect.Ignore
+        };
+      let handles =
+        switch (MvuShape.safe_evaluate_open(unsealed(def_elab))) {
+        | Error(_) => []
+        | Ok(record) =>
+          switch (MvuShape.record_field_open(record, "subs")) {
+          | None => []
+          | Some(f) =>
+            switch (
+              MvuShape.safe_evaluate(
+                IdTagged.FreshGrammar.Exp.ap(
+                  Forward,
+                  f,
+                  MvuShape.close_value(m),
+                ),
+              )
+            ) {
+            | Ok(sub) => SubManager.subscribe({inject: deliver}, sub)
+            | Error(why) =>
+              print_endline("LivelitProj: subs: " ++ why);
+              [];
+            }
+          }
+        };
+      Hashtbl.replace(subs_active, id, (def_elab, handles));
+    };
+  };
+
   let user_view =
       (
         ~stepping: bool,
@@ -1699,6 +1810,23 @@ module M: Projector = {
       splice_view: splice_view_at,
       commit: HazelDOM.State,
     };
+    ensure_subs(
+      ~id,
+      ~def_elab,
+      ~model_value,
+      ~inject=
+        event_inject(
+          ~stepping,
+          ~id,
+          ~print_term,
+          ~ll_name,
+          ~def_elab,
+          ~model,
+          ~model_value,
+          ~commit_model,
+          ~repaint,
+        ),
+    );
     /* Optimistic entry: render it (interactive, full brightness) until
        the authoritative sample content-converges with it or the syntax
        model stops matching what we committed (external edit / undo). */

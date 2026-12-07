@@ -17,6 +17,11 @@
 /* The setting (Settings: Compiled views): on, a livelit's view runs as JS compiled from its Hazel */
 let enabled = ref(true);
 
+/* (^ticket(994)) The setting in two halves, for pinball's comparison: a livelit's view compiled, and its update
+   compiled, each only while the whole is on. A link sets them: ?jit_view=off, ?jit_update=off (DeepLink). */
+let view_on = ref(true);
+let update_on = ref(true);
+
 /* (^ticket(716)) What ran how, counted in the page (globalThis.hazelJit: counts by what, and the reasons a view or an
    update went to the interpreter or through Hazel), for a check in a browser to read; nothing else reads it */
 let note: Lazy.t(Js_of_ocaml.Js.Unsafe.any) =

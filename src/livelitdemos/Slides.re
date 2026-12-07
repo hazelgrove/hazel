@@ -64,6 +64,9 @@ let all_slides: list((string, Haz3lcore.PersistentZipper.t)) =
     /* Livelits / Advanced: the least typical livelits, at the end of
        the deck (hazel-programs/docs/livelits/advanced). */
     ("Advanced / JavaScript", [%blob "javascript.hz"]),
+    /* (^ticket(994)) a game as a livelit: pinball's rules, its frame loop
+       and keys (a `subs` member) and its table drawn as SVG */
+    ("Pinball", [%blob "pinball.hz"]),
   ]
   |> List.map(((name, text)) =>
        (

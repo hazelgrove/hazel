@@ -20,6 +20,8 @@ module Sidebar = SidebarModel.Settings;
  *   ?outline=ux                    the slide's outline in UX mode (or dev)
  *   ?ux=arm_length,drawn           the rows UX mode shows, by their labels
  *   ?jit=off                       Compiled views off (on: on), for this visit
+ *   ?jit_view=off, ?jit_update=off a livelit's view, or its update, not compiled
+ *   ?ticks=commit                  livelit subscription ticks committed (transient: kept aside)
  *
  * Lines and columns are 1-based, the way the gutter numbers them, and a
  * column past the end of its line lands at the end of the line -- so
@@ -144,6 +146,28 @@ let settings = (settings: Settings.Model.t): Settings.Model.t => {
   /* (^ticket(716)) `jit=on` or `jit=off`: Compiled views (hazel-jit), so a
      link can show a slide's livelits on the interpreter or compiled, and a
      check can compare the two */
+  /* (^ticket(994)) pinball's comparison: the compiled view and the compiled
+     update each on or off (only while Compiled views is on), and how a
+     livelit's subscription ticks enter, committed to the syntax or kept
+     beside it. Set as a side effect: they are not stored settings. */
+  let on_off = name =>
+    switch (param(name) |> Option.map(key)) {
+    | Some("off" | "0" | "false" | "no" | "interpreter") => Some(false)
+    | Some("on" | "1" | "true" | "yes" | "compiled") => Some(true)
+    | _ => None
+    };
+  Option.iter(b => Language.HazelJitValue.view_on := b, on_off("jit_view"));
+  Option.iter(
+    b => Language.HazelJitValue.update_on := b,
+    on_off("jit_update"),
+  );
+  switch (param("ticks") |> Option.map(key)) {
+  | Some("commit") =>
+    Haz3lcore.LivelitProj.tick_gesture := Haz3lcore.HazelDOM.Commit
+  | Some("transient") =>
+    Haz3lcore.LivelitProj.tick_gesture := Haz3lcore.HazelDOM.Transient
+  | _ => ()
+  };
   let jit_views =
     switch (param("jit") |> Option.map(key)) {
     | Some("off" | "0" | "false" | "no" | "interpreter") => false
