@@ -82,7 +82,7 @@ type settings = {
   ignore_function_types: bool,
   ignore_constructor_types: bool,
   ignore_function_names: bool,
-  ignore_explicit_unlabelling: bool, // TupLabel(ExplicitNonlabel, e) ≈ e
+  ignore_explicit_unlabelling: bool,
   closures_by_id: bool, /* Currently "false" option is not implemented.
                            compares closures by their IDs to save time
                            traversing through massive closures */
@@ -447,7 +447,11 @@ let equality =
     };
   }
   /* Compare patterns with literal variable names (no alpha-renaming).
-     Used for ModLet/SigLet where binding names become labels. */
+     Used for ModLet/SigLet where binding names become labels. Every pattern
+     form is handled structurally here (not just name-binding ones), so a
+     module item's pattern equals itself; without this, identical
+     literal/list/cons patterns compared unequal (reflexivity bug caught by
+     the Menhir/MakeTerm equivalence property). */
   and pat_names_equal =
       (alphas_exp: Alphas.t, alphas_typ: Alphas.t, p1: Pat.t, p2: Pat.t): bool => {
     let pne = pat_names_equal(alphas_exp, alphas_typ);
@@ -473,7 +477,9 @@ let equality =
       List.length(xs1) == List.length(xs2)
       && List.for_all2_exn(~f=any', xs1, xs2)
     | (Parens(x), Parens(y)) => pne(x, y)
-    | (Projector(d1, x), Projector(d2, y)) when d1 == d2 => pne(x, y)
+    | (Projector(d1, x), Projector(d2, y))
+        when Grammar.equal_projector_data(d1, d2) =>
+      pne(x, y)
     | (Asc(p, t1), Asc(q, t2)) => pne(p, q) && typ'(t1, t2)
     | (Label(l1), Label(l2)) => l1 == l2
     | (Tuple(ps1), Tuple(ps2)) =>
@@ -481,10 +487,6 @@ let equality =
       && List.for_all2_exn(ps1, ps2, ~f=pne)
     | (TupLabel(l1, p1), TupLabel(l2, p2)) => pne(l1, l2) && pne(p1, p2)
     | (Constructor(c1, _), Constructor(c2, _)) => String.equal(c1, c2)
-    /* Non-name-binding pattern forms still need structural equality —
-       without these, identical literal/list/cons member patterns
-       compared unequal (reflexivity bug caught by the Menhir/MakeTerm
-       equivalence property). */
     | (Atom(c1), Atom(c2)) => c1 == c2
     | (Cons(h1, t1), Cons(h2, t2)) => pne(h1, h2) && pne(t1, t2)
     | (ListLit(ps1), ListLit(ps2)) =>

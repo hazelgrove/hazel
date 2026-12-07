@@ -3,26 +3,200 @@ open Alcotest;
 open Language;
 open IdTagged.FreshGrammar;
 
+/* A module whose single item is `let <p> = 1`. */
+let mod_with = p => Exp.module_([Mod.mod_let(p, Exp.int(1))]);
+/* The pattern `(l=x)`. */
+let label_pat = (l, x) =>
+  Pat.tuple([Pat.tup_label(Pat.label(l), Pat.var(x))]);
+
 let tests = (
   "Equality",
   [
-    /* A module item's pattern compares form by form, labels included. */
+    /* A module item's pattern compares form by form. Each case builds two
+       separate terms, so equality cannot come from sharing a value or an id. */
     test_case(
-      "A module's labeled let binder equals itself",
+      "A module's labeled let binder equals an identical one",
       `Quick,
       () => {
-        let m =
-          Exp.module_([
-            Mod.mod_let(
-              Pat.tuple([Pat.tup_label(Pat.label("a"), Pat.var("x"))]),
-              Exp.int(1),
-            ),
+        let m = () => mod_with(label_pat("a", "x"));
+        check(bool, "syntactic", true, Equality.syntactic.exp(m(), m()));
+        check(bool, "semantic", true, Equality.semantic.exp(m(), m()));
+      },
+    ),
+    test_case(
+      "A module let binder compares labels and names literally",
+      `Quick,
+      () => {
+        let both = (msg, expected, p1, p2) => {
+          check(
+            bool,
+            msg ++ " (syntactic)",
+            expected,
+            Equality.syntactic.exp(mod_with(p1()), mod_with(p2())),
+          );
+          check(
+            bool,
+            msg ++ " (semantic)",
+            expected,
+            Equality.semantic.exp(mod_with(p1()), mod_with(p2())),
+          );
+        };
+        let nonlabel = () =>
+          Pat.tuple([
+            Pat.tup_label(Pat.explicit_non_label(), Pat.var("x")),
           ]);
+        both(
+          "(a=x) vs (b=x)",
+          false,
+          () => label_pat("a", "x"),
+          () => label_pat("b", "x"),
+        );
+        both(
+          "(a=x) vs (a=y)",
+          false,
+          () => label_pat("a", "x"),
+          () => label_pat("a", "y"),
+        );
+        both("_=x vs _=x", true, nonlabel, nonlabel);
+        both("_=x vs (a=x)", false, nonlabel, () => label_pat("a", "x"));
+        both("hole vs hole", true, Pat.empty_hole, Pat.empty_hole);
+      },
+    ),
+    test_case(
+      "A module let binder's invalid tokens and multiholes",
+      `Quick,
+      () => {
+        let eq = (settings: Equality.equality, p1, p2) =>
+          settings.exp(mod_with(p1), mod_with(p2));
         check(
           bool,
-          "{ let (a=x) = 1 } === itself",
+          "same invalid token, syntactic",
           true,
-          Equality.semantic.exp(m, m),
+          eq(Equality.syntactic, Pat.invalid("1x"), Pat.invalid("1x")),
+        );
+        check(
+          bool,
+          "different invalid tokens, syntactic",
+          false,
+          eq(Equality.syntactic, Pat.invalid("1x"), Pat.invalid("2y")),
+        );
+        check(
+          bool,
+          "different invalid tokens, semantic (unknown provenance ignored)",
+          true,
+          eq(Equality.semantic, Pat.invalid("1x"), Pat.invalid("2y")),
+        );
+        check(
+          bool,
+          "hole vs invalid, syntactic",
+          false,
+          eq(Equality.syntactic, Pat.empty_hole(), Pat.invalid("1x")),
+        );
+        check(
+          bool,
+          "hole vs invalid, semantic",
+          true,
+          eq(Equality.semantic, Pat.empty_hole(), Pat.invalid("1x")),
+        );
+        let mh = n =>
+          Pat.multi_hole(List.init(n, ~f=_ => Grammar.Exp(Exp.int(1))));
+        check(
+          bool,
+          "same multihole, syntactic",
+          true,
+          eq(Equality.syntactic, mh(2), mh(2)),
+        );
+        check(
+          bool,
+          "multihole lengths differ, syntactic",
+          false,
+          eq(Equality.syntactic, mh(1), mh(2)),
+        );
+        check(
+          bool,
+          "multihole lengths differ, semantic (unknown provenance ignored)",
+          true,
+          eq(Equality.semantic, mh(1), mh(2)),
+        );
+      },
+    ),
+    test_case(
+      "A module let binder's projectors",
+      `Quick,
+      () => {
+        let proj = (model, p) =>
+          Pat.projector(
+            {
+              kind: ProjectorKind.Fold,
+              model,
+            },
+            p,
+          );
+        let eq = (settings: Equality.equality, p1, p2) =>
+          settings.exp(mod_with(p1), mod_with(p2));
+        check(
+          bool,
+          "same projector data, syntactic",
+          true,
+          eq(
+            Equality.syntactic,
+            proj("m", Pat.var("x")),
+            proj("m", Pat.var("x")),
+          ),
+        );
+        check(
+          bool,
+          "different projector data, syntactic",
+          false,
+          eq(
+            Equality.syntactic,
+            proj("m", Pat.var("x")),
+            proj("n", Pat.var("x")),
+          ),
+        );
+        check(
+          bool,
+          "projector vs bare pattern, syntactic",
+          false,
+          eq(Equality.syntactic, proj("m", Pat.var("x")), Pat.var("x")),
+        );
+        check(
+          bool,
+          "projector vs bare pattern, semantic (projectors ignored)",
+          true,
+          eq(Equality.semantic, proj("m", Pat.var("x")), Pat.var("x")),
+        );
+        check(
+          bool,
+          "different projector data, semantic (projectors ignored)",
+          true,
+          eq(
+            Equality.semantic,
+            proj("m", Pat.var("x")),
+            proj("n", Pat.var("x")),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "A signature's labeled let item compares like a module item",
+      `Quick,
+      () => {
+        let sig_ty = p =>
+          Language.Typ.temp(Sig([Language.Sig.temp(SigLet(p))]));
+        let eq = (settings: Equality.equality, p1, p2) =>
+          settings.typ(sig_ty(p1), sig_ty(p2));
+        check(
+          bool,
+          "(a=x) vs (a=x)",
+          true,
+          eq(Equality.semantic, label_pat("a", "x"), label_pat("a", "x")),
+        );
+        check(
+          bool,
+          "(a=x) vs (b=x)",
+          false,
+          eq(Equality.semantic, label_pat("a", "x"), label_pat("b", "x")),
         );
       },
     ),
