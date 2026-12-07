@@ -164,6 +164,35 @@ let rec subscribe = (ctx: context, sub: DHExp.t): list(sub_handle) => {
       | _ => []
       }
 
+    | Some(("AnimationFrameClock", handler)) =>
+      /* (^ticket(994)) as AnimationFrame, each frame's time on the wall clock:
+         the page's start (performance.timeOrigin) plus the frame's timestamp,
+         milliseconds since the epoch, UTC */
+      let running = ref(true);
+      let origin =
+        Js.to_float(
+          Js.Unsafe.get(
+            Js.Unsafe.get(Dom_html.window, "performance"),
+            "timeOrigin",
+          ),
+        );
+      let rec request_frame = () =>
+        if (running^) {
+          let _ =
+            Dom_html.window##requestAnimationFrame(
+              Js.wrap_callback(timestamp =>
+                if (running^) {
+                  let ts = Js.to_float(timestamp);
+                  apply_handler(ctx, handler, [Exp.float(origin +. ts)]);
+                  request_frame();
+                }
+              ),
+            );
+          ();
+        };
+      request_frame();
+      [EventHandle(() => running := false)];
+
     | Some(("AnimationFrame", handler)) =>
       // Recursive animation frame loop with cleanup via running flag
       let running = ref(true);

@@ -22,6 +22,7 @@ module Sidebar = SidebarModel.Settings;
  *   ?jit=off                       Compiled views off (on: on), for this visit
  *   ?jit_view=off, ?jit_update=off a livelit's view, or its update, not compiled
  *   ?ticks=commit                  livelit subscription ticks committed (transient: kept aside)
+ *   ?fresh=1                       the ?slide opens as shipped, its saved copy passed over
  *
  * Lines and columns are 1-based, the way the gutter numbers them, and a
  * column past the end of its line lands at the end of the line -- so
@@ -156,6 +157,18 @@ let settings = (settings: Settings.Model.t): Settings.Model.t => {
     | Some("on" | "1" | "true" | "yes" | "compiled") => Some(true)
     | _ => None
     };
+  /* (^ticket(994)) ?fresh with ?slide: that slide opens as shipped, its saved copy passed over */
+  switch (param("fresh"), slide()) {
+  | (Some(v), Some(want))
+      when !List.mem(key(v), ["off", "0", "false", "no"]) =>
+    SlideFresh.fresh :=
+      (
+        name =>
+          key(name) == key(want)
+          || String.ends_with(~suffix=key(want), key(name))
+      )
+  | _ => ()
+  };
   Option.iter(b => Language.HazelJitValue.view_on := b, on_off("jit_view"));
   Option.iter(
     b => Language.HazelJitValue.update_on := b,

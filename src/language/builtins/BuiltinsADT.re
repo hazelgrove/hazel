@@ -442,6 +442,10 @@ module Sub = {
         ),
         // AnimationFrame: Float -> msg
         ("AnimationFrame", Some(arrow(float(), unknown(Internal)))),
+        // (^ticket(994)) AnimationFrameClock: Float -> msg, each frame's wall-clock
+        // time, in milliseconds since the epoch (UTC): for timestamps a program
+        // keeps, where AnimationFrame's are milliseconds since the page loaded
+        ("AnimationFrameClock", Some(arrow(float(), unknown(Internal)))),
       ]),
     );
 };

@@ -609,7 +609,7 @@ let save_current = (prefix: string, model: Model.t): unit =>
 
 let load_scratchpad = (~settings, prefix: string, name: string): Scratchpad.t => {
   stage_side(prefix, name);
-  switch (load_slide_kind(prefix, name)) {
+  switch (SlideFresh.fresh^(name) ? None : load_slide_kind(prefix, name)) {
   | Some(CodePersist({editor: e, agent})) =>
     let persisted =
       switch (e) {
