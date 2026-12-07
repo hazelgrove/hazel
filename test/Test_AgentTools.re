@@ -5827,6 +5827,82 @@ let module_member_tests = (
       },
     ),
     test_case(
+      "members after leading items; tight modules; comments",
+      `Quick,
+      () => {
+        /* a leading item before a nested module: M/N/z resolves */
+        check_edits(
+          "module M = { 1; module N = { 2; let z = 1 }; let x = N.z } in M.x",
+          [
+            (
+              Update(Definition, "M/N/z", "7"),
+              "module M = { 1; module N = { 2; let z = 7 }; let x = N.z } in M.x",
+            ),
+          ],
+        );
+        /* insert and delete next to a leading test item */
+        check_edits(
+          "module M = { test 1 == 1 end; let x = 1; let y = 2 } in M.x",
+          [
+            (
+              Insert(After, "M/x", "let z = 9"),
+              "module M = { test 1 == 1 end; let x = 1; let z = 9; let y = 2 } in M.x",
+            ),
+            (
+              Delete(BindingClause, "M/x"),
+              "module M = { test 1 == 1 end; let y = 2 } in M.x",
+            ),
+          ],
+        );
+        /* a test item between members */
+        check_edits(
+          "module M = { let x = 1; test 1 == 1 end; let y = 2 } in M.x",
+          [
+            (
+              Insert(After, "M/x", "let z = 9"),
+              "module M = { let x = 1; let z = 9; test 1 == 1 end; let y = 2 } in M.x",
+            ),
+            (
+              Delete(BindingClause, "M/y"),
+              "module M = { let x = 1; test 1 == 1 end } in M.x",
+            ),
+          ],
+        );
+        /* KNOWN LIMITATION (review bug 3, not a regression; dev is worse): a
+           comment before a deleted member's `;` ends up flush against the
+           next member */
+        check_edits(
+          "module M = {\n  let x = 1;\n  let y = 2 # c #;\n  let w = 3\n} in\nM.x",
+          [
+            (
+              Delete(BindingClause, "M/y"),
+              "module M = {\n  let x = 1;\n  # c #let w = 3\n} in\nM.x",
+            ),
+          ],
+        );
+        /* KNOWN LIMITATION (review bug 2, not a regression; same as dev): an
+           edit inside a tight module respaces its old joins */
+        check_edits(
+          "module M = {let x = 1;let y = 2} in M.x",
+          [
+            (
+              Insert(After, "M/x", "let z = 9"),
+              "module M = { let x = 1; let z = 9; let y = 2} in M.x",
+            ),
+          ],
+        );
+        check_edits(
+          "let q = 1 in\nmodule M = {let x = 1;let y = 2} in M.x",
+          [
+            (
+              Update(Definition, "M/x", "5"),
+              "let q = 1 in\nmodule M = { let x = 5; let y = 2} in M.x",
+            ),
+          ],
+        );
+      },
+    ),
+    test_case(
       "renaming an exported member used outside is rejected", `Quick, () => {
       switch (
         run_agent_action(
