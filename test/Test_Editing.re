@@ -4463,7 +4463,9 @@ let crop_plotter_select_all_copy_paste = () => {
   let z1 = perform(z0, [Select(All)]);
   let clipboard = copy_selection(z1);
   let z2 = perform(z1, [Paste(StringUtil.trim_leading(clipboard))]);
-  /* Paste re-indents the pasted region, so compare the lines' content */
+  /* Paste re-indents the pasted region (known: it also re-indents the
+     `update` case arms, out of scope for #2707, see #2708), so compare
+     the lines' content rather than the exact text */
   let lines = z =>
     MarkerParse.to_text(z)
     |> String.split(~on='\n')
@@ -4483,12 +4485,33 @@ let crop_plotter_select_all_copy_paste = () => {
   check(list(string), "same lines", lines(z0), lines(z2));
 };
 
+/* boundary_merges on a char-level selection: Perform normalizes first, so
+   this guard is only reachable by calling it directly */
+let boundary_merges_char_selection = () => {
+  let z = perform(Zipper.init(), mk({|foo¦bar|}) @ sel_r(3));
+  check(bool, "char selection merges", true, Parser.boundary_merges("1", z));
+  check(
+    bool,
+    "whole-piece selection does not",
+    false,
+    Parser.boundary_merges(
+      "1 +",
+      perform(Zipper.init(), mk({|x = ¦foo + bar|}) @ sel_r(3)),
+    ),
+  );
+};
+
 let paste_over_selection_tests =
   [
     test_case(
       "Crop Plotter: select all, copy, paste keeps the program",
       `Quick,
       crop_plotter_select_all_copy_paste,
+    ),
+    test_case(
+      "boundary_merges treats a char selection as a merge",
+      `Quick,
+      boundary_merges_char_selection,
     ),
   ]
   /* Char-level selections: the unselected rest of the word survives */
@@ -4527,6 +4550,27 @@ let paste_over_selection_tests =
       ~acts=mk({|foob¦ar + baz|}) @ sel_r(8),
       ~text="(1 + 2)",
       ~goal={|foob(1 + 2)¦|},
+    )
+  /* Selection starting inside a keyword shard */
+  @ paste_both(
+      ~name="Paste over a selection starting inside a keyword",
+      ~acts=mk({|le¦t x = 1 in x|}) @ sel_r(4),
+      ~text="y",
+      ~goal={|ley¦= 1 in x|},
+    )
+  /* Clipboards the splice path rejects (unbalanced) or that span lines,
+     pasted over a char-level selection */
+  @ paste_both(
+      ~name="Paste unbalanced text over a char selection",
+      ~acts=mk({|foo¦bar + 1|}) @ sel_r(3),
+      ~text="(1 +",
+      ~goal={|foo(1 +¦? + 1|},
+    )
+  @ paste_both(
+      ~name="Paste multi-line text over a char selection",
+      ~acts=mk({|foo¦bar + 1|}) @ sel_r(3),
+      ~text="1 +\n2",
+      ~goal="foo1 +\n2¦ + 1",
     )
   /* No selection */
   @ paste_both(

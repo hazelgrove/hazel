@@ -23,13 +23,11 @@ let set_segment_cache = (seg: option(Segment.t), str: string): unit =>
    characters — so it counts as a merge; Perform's Paste splits such a
    selection off (normalize_char_selection) before any path runs. */
 let boundary_merges = (text: string, z: Zipper.t): bool => {
-  let chars = Token.to_list(text);
-  switch (chars) {
+  switch (Token.to_list(text)) {
   | _ when Zipper.has_char_selection(z) => true
   | [] => false
-  | _ =>
+  | [first_char, ..._] as chars =>
     let z = Zipper.destroy_selection(z);
-    let first_char = List.hd_exn(chars);
     let last_char = Util.ListUtil.last(chars);
     let left =
       switch (Zipper.neighbor_token(Left, z)) {
