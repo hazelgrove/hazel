@@ -1442,6 +1442,68 @@ let arg_tests = [
 ];
 
 /* (^ticket(853)) constructors without arguments made once, a module's members by name, == against a literal */
+/* of_js reads a JS number or BigInt back only at a type a number can have, or with no type to go by: at any other, the
+   compiled code went wrong, and it says so (Unsupported, so a mixed call falls back) rather than making an Int */
+let no_types: HazelJitValue.types = {
+  ctors: Stdlib.Hashtbl.create(1),
+  aliases: Stdlib.Hashtbl.create(1),
+  funs: Stdlib.Hashtbl.create(1),
+};
+let number_back = (name, ty: option(Typ.term), js: string, expected) =>
+  test_case(name, `Quick, () =>
+    switch (
+      HazelJitValue.of_js(
+        no_types,
+        Option.map(ty, ~f=Typ.fresh),
+        Js.Unsafe.pure_js_expr(js),
+      )
+    ) {
+    | exception (HazelJit.Unsupported(_)) =>
+      check(option(string), "the value", expected, None)
+    | v => check(option(string), "the value", expected, Some(compact(v)))
+    }
+  );
+let number_back_tests = [
+  number_back(
+    "a JS number with no type: a whole one an Int",
+    None,
+    "3",
+    Some(compact(Exp.fresh(Atom(Int(Bigint.of_int(3)))))),
+  ),
+  number_back(
+    "a JS number at Float",
+    Some(Atom(Float)),
+    "3",
+    Some(compact(Exp.fresh(Atom(Float(3.))))),
+  ),
+  number_back(
+    "a JS number at Bool: unsupported",
+    Some(Atom(Bool)),
+    "1",
+    None,
+  ),
+  number_back(
+    "a JS number at a list type: unsupported",
+    Some(List(Typ.fresh(Atom(Int)))),
+    "1",
+    None,
+  ),
+  number_back(
+    "a JS BigInt at Int",
+    Some(Atom(Int)),
+    "9007199254740993n",
+    Some(
+      compact(Exp.fresh(Atom(Int(Bigint.of_string("9007199254740993"))))),
+    ),
+  ),
+  number_back(
+    "a JS BigInt at Float: unsupported",
+    Some(Atom(Float)),
+    "9007199254740993n",
+    None,
+  ),
+];
+
 let more_tests = [
   agreement(
     "constructors without arguments, one constant each",
@@ -2111,5 +2173,6 @@ let tests = (
       "a type hole",
     ),
   ]
+  @ number_back_tests
   @ [builtins_covered, floor_test, random_programs],
 );

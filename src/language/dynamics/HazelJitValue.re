@@ -441,7 +441,27 @@ let rec of_js =
       | Some(Atom(SInt)) => G.Exp.sint(int_of_float(f))
       | Some(Atom(Nat)) => G.Exp.nat(whole(f))
       | Some(Atom(Int)) => G.Exp.big_int(whole(f))
-      | _ => Float.is_integer(f) ? G.Exp.big_int(whole(f)) : G.Exp.float(f)
+      /* no type to go by (shape gives None for a type variable or an unknown type), or one shape does not see
+         through: a whole number is an Int, any other a Float */
+      | None
+      | Some(
+          Unknown(_) | Var(_) | Parens(_) | Rec(_) | Poly(_) | Projector(_) |
+          ProdProjection(_) |
+          ProdExtension(_),
+        ) =>
+        Float.is_integer(f) ? G.Exp.big_int(whole(f)) : G.Exp.float(f)
+      /* a type no number has: the compiled code went wrong, and the call is the interpreter's */
+      | Some(
+          Atom(Bool | String) | DrvQuoteTy(_) | List(_) | Named(_) | Arrow(_) |
+          Sum(_) |
+          Prod(_) |
+          ExplicitNonlabel |
+          Label(_) |
+          TupLabel(_) |
+          ProofOf(_) |
+          Sig(_),
+        ) =>
+        unsupported("a JS number where the type is not a number's")
       };
     /* (^ticket(757)) an Int or a Nat past a safe integer */
     | "bigint" =>
@@ -453,7 +473,28 @@ let rec of_js =
         );
       switch (Option.map(ty, ~f=(t: Typ.t) => t.term)) {
       | Some(Atom(Nat)) => G.Exp.nat(n)
-      | _ => G.Exp.big_int(n)
+      | None
+      | Some(
+          Atom(Int) | Unknown(_) | Var(_) | Parens(_) | Rec(_) | Poly(_) |
+          Projector(_) |
+          ProdProjection(_) |
+          ProdExtension(_),
+        ) =>
+        G.Exp.big_int(n)
+      /* a BigInt is only ever an Int or a Nat past a safe integer */
+      | Some(
+          Atom(Float | SInt | Bool | String) | DrvQuoteTy(_) | List(_) |
+          Named(_) |
+          Arrow(_) |
+          Sum(_) |
+          Prod(_) |
+          ExplicitNonlabel |
+          Label(_) |
+          TupLabel(_) |
+          ProofOf(_) |
+          Sig(_),
+        ) =>
+        unsupported("a JS BigInt where the type is not an Int's or a Nat's")
       };
     | "string" => G.Exp.string(Js.to_string(Js.Unsafe.coerce(v)))
     | "boolean" => G.Exp.bool(Js.to_bool(Js.Unsafe.coerce(v)))
