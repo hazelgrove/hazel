@@ -1,6 +1,5 @@
 open Alcotest;
 open Language;
-open Poly;
 
 /*Create a testable type for dhexp which requires
   an equal function (dhexp_eq) and a print function (dhexp_print) */
