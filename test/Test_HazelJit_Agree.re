@@ -458,9 +458,9 @@ type timing = {
   run_n: int,
 };
 let timings: ref(list(timing)) = ref([]);
-/* (CI runs 44146528138 and 44165874889: the full tests ran past their 100 minutes, and a run killed at its limit prints
-   nothing of its tests) A trail, appended to as the run goes, so a killed run still shows where its time went; CI prints
-   it after the tests, pass or fail (checks.yml) */
+/* A trail, appended to as the run goes, so a run killed at a time limit (which prints nothing of its tests) still shows
+   where its time went. It is written to the current directory: under dune, _build/default/test. No CI step prints it
+   yet. */
 let trail = (line: string): unit =>
   switch (
     Stdlib.open_out_gen(
@@ -523,10 +523,11 @@ let time_interp = (elab: Exp.t): (float, int) => {
 let sweep_one =
     (~interp_ms: option(float)=?, test: string, elab: Exp.t, result: Exp.t)
     : unit => {
-  /* (^ticket(903)) mixed mode's verdict, kept for the end: the sweep's own trouble (not a parting) is passed over, as before */
+  /* (^ticket(903)) mixed mode's verdict, kept for the end; a crash in the sweep itself fails the test too, so it is not
+     only a number in the log */
   let mixed =
     try(mixed_sweep(test, elab, result)) {
-    | _ => None
+    | exn => Some("the mixed sweep itself threw: " ++ Exn.to_string(exn))
     };
   let verdict =
     try(
@@ -635,9 +636,9 @@ let sweep_one =
         };
       }
     ) {
-    | _ =>
+    | exn =>
       incr(sweep_failed);
-      Fine;
+      Parts("the sweep itself threw: " ++ Exn.to_string(exn));
     };
   /* (outside the guard above, which would catch Alcotest's failure too) */
   switch (verdict, mixed) {

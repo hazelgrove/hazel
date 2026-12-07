@@ -309,6 +309,13 @@ let rec to_js = (v: Exp.t): Js.Unsafe.any =>
   | Constructor(name, _) =>
     switch (Option.bind(page_array^, ~f=find => find(name))) {
     | Some(a) => a
+    /* an interpreter array's or object's handle: compiled code would read the bare constructor as the array or object
+       itself (fields of it gave (c = "%obj:7"), size of it NaN), so it does not cross, and a mixed call falls back */
+    | None
+        when
+          String.is_prefix(name, ~prefix=BuiltinsAct.handle_prefix)
+          || String.is_prefix(name, ~prefix=BuiltinsAct.obj_prefix) =>
+      unsupported("an interpreter array or object, " ++ name)
     | None => Js.Unsafe.obj([|("$c", jstr(name))|])
     }
   | Ap(Forward, {term: Constructor(name, _), _}, arg) =>

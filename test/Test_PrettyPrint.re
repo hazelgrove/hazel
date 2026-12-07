@@ -1395,8 +1395,26 @@ let let_bind_test =
     },
   );
 
+/* (#2873 review) an index a[i] is printed tight, as an application f(x) is:
+   the formatter used to print a [ 0 ] */
+let index_test =
+  test_case(
+    "a[i] keeps its [ against the array",
+    `Quick,
+    () => {
+      let out =
+        format_seg("let a = floats32(2) in run_act(a[0] := 2.5; a[0])");
+      check(
+        string,
+        "formatted",
+        "let a = floats32(2) in\nrun_act(a[0] := 2.5; a[0])",
+        out,
+      );
+    },
+  );
+
 let tests = [
-  ("PrettyPrint.LetBind", [let_bind_test]),
+  ("PrettyPrint.LetBind", [let_bind_test, index_test]),
   ("PrettyPrint.TrailingHoles", trailing_hole_tests),
   ("PrettyPrint.BlockFormBody", block_form_body_tests),
   ("PrettyPrint.Flat", flat_tests),

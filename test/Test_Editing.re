@@ -6009,7 +6009,39 @@ let delim_prefix_class_tests = [
   ),
 ];
 
+/* Select.term with ~defs_exclude_bodies selects a definition without its body: let p = e in, and (#2873) the action
+   syntax's let p <- m in, read from text as only text gives it */
+let defs_exclude_bodies_test = (text: string, expected: string) =>
+  test_case(
+    text,
+    `Quick,
+    () => {
+      let z =
+        Zipper.unzip(Option.value_exn(FastParse.of_text(~root=Exp, text)));
+      let MakeTerm.{term, term_data, _} =
+        MakeTerm.from_zip_for_sem(z, ~root=Exp);
+      let selected =
+        Select.term(
+          ~defs_exclude_bodies=true,
+          ~case_rules=false,
+          term_data,
+          Language.IdTagged.rep_id(term),
+          z,
+        )
+        |> Option.map(~f=z => String.strip(Printer.selected_text(z)));
+      check(option(string), text, Some(expected), selected);
+    },
+  );
+let defs_exclude_bodies_tests = [
+  defs_exclude_bodies_test("let x = 1 in x", "let x = 1 in"),
+  defs_exclude_bodies_test(
+    "let x <- pure(1) in pure(x)",
+    "let x <- pure(1) in",
+  ),
+];
+
 let tests = [
+  ("Editing.DefsExcludeBodies", defs_exclude_bodies_tests),
   ("Editing.PendingDelim", pending_delim_tests),
   ("Editing.DelimPrefixClass", delim_prefix_class_tests),
   ("Editing.DragToZeroWidth", drag_to_zero_width_tests),

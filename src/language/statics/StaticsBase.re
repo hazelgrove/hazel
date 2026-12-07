@@ -486,9 +486,12 @@ module type ExpressionStatics = {
    every case, and each local any case adds is in every call's frame, so the
    check's locals there made every level of the statics' recursion deeper.
    Gnome world's Items module, which had compiled within a browser's stack (984
-   KB), then needed over 984 (node/items-check.mjs) */
+   KB), then needed over 984 (node/items-check.mjs). A scoped action, ST(s, T),
+   binds the same way: bind_in builds the same %Bind as bind, and its type
+   applications are erased when run. */
 let seq_elab = (ctx: Ctx.t, m_ty: Typ.t, m: Exp.t, e: Exp.t): Exp.term =>
   switch (Typ.weak_head_normalize(ctx, m_ty).term) {
-  | Named("Act", [_]) => ActSugar.seq_bind(m, e)
+  | Named("Act", [_])
+  | Named("ST", [_, _]) => ActSugar.seq_bind(m, e)
   | _ => Seq(m, e)
   };
