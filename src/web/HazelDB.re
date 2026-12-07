@@ -65,9 +65,13 @@ let saves_suspended = ref(false);
    Chrome drops IndexedDB writes made while the page unloads, so the
    page-leave flush (kv_journal) writes the entries that changed since the
    last save to localStorage, which is synchronous; the next load moves
-   them into the database. A normal save of a key drops its entry. */
+   them into the database. A normal save of a key drops its entry.
+   Entries are scoped to this build's database (db_name, then a space,
+   which a git branch name can't contain), so builds of other branches
+   sharing this origin's localStorage never replay each other's state.
+   Deletes are not journaled: only saves made since the last autosave. */
 
-let journal_prefix = "hazel-unsaved:";
+let journal_prefix = "hazel-unsaved:" ++ db_name ++ " ";
 let journaling = ref(false);
 let journaled: ref(Util.Maps.StringMap.t(unit)) =
   ref(Util.Maps.StringMap.empty);
@@ -78,17 +82,19 @@ let local_storage = () =>
 let journal_set = (key: string, value: string): unit =>
   switch (local_storage()) {
   | Some(ls) =>
+    let jk = Js_of_ocaml.Js.string(journal_prefix ++ key);
     try(
       {
-        ls##setItem(
-          Js_of_ocaml.Js.string(journal_prefix ++ key),
-          Js_of_ocaml.Js.string(value),
-        );
+        ls##setItem(jk, Js_of_ocaml.Js.string(value));
         journaled := Util.Maps.StringMap.add(key, (), journaled^);
       }
     ) {
-    | _ => () /* over quota: best effort */
-    }
+    | _ =>
+      /* Over quota: best effort, but don't leave an older journaled value
+         to be replayed over newer data in the database. */
+      journaled := Util.Maps.StringMap.remove(key, journaled^);
+      ls##removeItem(jk);
+    };
   | None => ()
   };
 
@@ -134,6 +140,8 @@ let recover_journal = (): unit =>
   | None => ()
   | Some(ls) =>
     let n = String.length(journal_prefix);
+    /* Snapshot the keys first: removing items below shifts localStorage
+       indices. */
     List.init(ls##.length, ~f=i => Js_of_ocaml.Js.Opt.to_option(ls##key(i)))
     |> List.filter_map(~f=k => Option.map(k, ~f=Js_of_ocaml.Js.to_string))
     |> List.filter(~f=String.is_prefix(~prefix=journal_prefix))
@@ -176,7 +184,8 @@ let kv_load_all = (callback: list((string, string)) => unit): unit =>
             pairs,
           );
         recover_journal();
-        callback(pairs);
+        /* Hand back the recovered view, not the pre-recovery `pairs`. */
+        callback(Util.Maps.StringMap.bindings(cache^));
       },
     );
   });

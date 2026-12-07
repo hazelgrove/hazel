@@ -21,4 +21,143 @@ let name_tests =
        )
      );
 
-let tests = [("HazelDB.db_name_for_branch", name_tests)];
+/* The unload journal lives in localStorage, shared by every build on the
+   same origin. Node has none, so install a minimal fake whose setItem can
+   be made to fail (a full quota). */
+let fake_storage = () =>
+  ignore(
+    Js_of_ocaml.Js.Unsafe.eval_string(
+      {|
+      (function () {
+        var items = {};
+        globalThis.__fail_set = false;
+        globalThis.localStorage = {
+          get length() { return Object.keys(items).length; },
+          key: function (i) { var k = Object.keys(items)[i]; return k === undefined ? null : k; },
+          getItem: function (k) { return k in items ? items[k] : null; },
+          setItem: function (k, v) { if (globalThis.__fail_set) throw new Error("quota"); items[k] = v; },
+          removeItem: function (k) { delete items[k]; },
+          clear: function () { items = {}; },
+        };
+      })()
+      |},
+    ),
+  );
+
+/* (This test library has no js_of_ocaml ppx, so no `##`.) */
+let storage = () =>
+  Js_of_ocaml.Js.Unsafe.get(Js_of_ocaml.Js.Unsafe.global, "localStorage");
+
+let get_item = (k: string): option(string) =>
+  Js_of_ocaml.Js.Opt.to_option(
+    Js_of_ocaml.Js.Unsafe.meth_call(
+      storage(),
+      "getItem",
+      [|Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.string(k))|],
+    ),
+  )
+  |> Option.map(~f=Js_of_ocaml.Js.to_string);
+
+let set_item = (k: string, v: string): unit =>
+  Js_of_ocaml.Js.Unsafe.meth_call(
+    storage(),
+    "setItem",
+    [|
+      Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.string(k)),
+      Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.string(v)),
+    |],
+  );
+
+let set_fail = (b: bool): unit =>
+  Js_of_ocaml.Js.Unsafe.set(
+    Js_of_ocaml.Js.Unsafe.global,
+    "__fail_set",
+    Js_of_ocaml.Js.bool(b),
+  );
+
+let journal_tests = [
+  test_case(
+    "journal keys are scoped to this build's database",
+    `Quick,
+    () => {
+      fake_storage();
+      HazelDB.kv_journal(() => HazelDB.kv_save("scoped", "v1"));
+      check(
+        option(string),
+        "scoped entry",
+        Some("v1"),
+        get_item(HazelDB.journal_prefix ++ "scoped"),
+      );
+      check(
+        option(string),
+        "no unscoped entry",
+        None,
+        get_item("hazel-unsaved:scoped"),
+      );
+    },
+  ),
+  test_case(
+    "recovery replays only this build's entries",
+    `Quick,
+    () => {
+      fake_storage();
+      set_item(HazelDB.journal_prefix ++ "mine", "ours");
+      set_item("hazel-unsaved:hazel:other/branch theirs", "foreign");
+      set_item("hazel-unsaved:SENTINEL", "legacy-unscoped");
+      HazelDB.recover_journal();
+      check(option(string), "own", Some("ours"), HazelDB.kv_get("mine"));
+      check(
+        option(string),
+        "consumed",
+        None,
+        get_item(HazelDB.journal_prefix ++ "mine"),
+      );
+      check(
+        option(string),
+        "foreign not replayed",
+        None,
+        HazelDB.kv_get("theirs"),
+      );
+      check(
+        option(string),
+        "SENTINEL not replayed",
+        None,
+        HazelDB.kv_get("SENTINEL"),
+      );
+      check(
+        option(string),
+        "foreign left in place",
+        Some("foreign"),
+        get_item("hazel-unsaved:hazel:other/branch theirs"),
+      );
+    },
+  ),
+  test_case(
+    "a journal write that fails drops the older journaled value",
+    `Quick,
+    () => {
+      fake_storage();
+      HazelDB.kv_journal(() => HazelDB.kv_save("quota", "old"));
+      check(
+        option(string),
+        "old journaled",
+        Some("old"),
+        get_item(HazelDB.journal_prefix ++ "quota"),
+      );
+      set_fail(true);
+      HazelDB.kv_journal(() => HazelDB.kv_save("quota", "new"));
+      set_fail(false);
+      check(
+        option(string),
+        "old value gone",
+        None,
+        get_item(HazelDB.journal_prefix ++ "quota"),
+      );
+    },
+  ),
+];
+
+let tests = [
+  ("HazelDB.db_name_for_branch", name_tests),
+  ("HazelDB.journal", journal_tests),
+];
