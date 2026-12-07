@@ -41,6 +41,11 @@ let mk_cursor =
   pinned_span: None,
 };
 
+/* Selection.select with no ~below, i.e. PerLine: each line below the
+ * sightline picks its own first related sample. The tests through this
+ * helper cover that line-by-line reading, which the sidebar legend and the
+ * unpinned ↑/↓ test still use; probe lines in the editor render with the
+ * coordinated choice, covered by coordinated_below_tests. */
 let run_select =
     (
       ~mode=Sample.Window.Single,
@@ -1735,6 +1740,53 @@ run([-1, 5])|},
         "remembered classify(5): neg shows none",
         true,
         coordinated_pick(~cursor, all, neg) == None,
+      );
+    },
+  ),
+  test_case(
+    "Mutual recursion: each function's lines show one call",
+    `Quick,
+    () => {
+      /* is_even(4) -> is_odd(3) -> is_even(2) -> is_odd(1) -> is_even(0) */
+      let all =
+        get_probes_map(
+          {|let (is_even, is_odd) : (Int -> Bool, Int -> Bool) = (
+  fun n -> if ^^probe(n) == 0 then true else is_odd(n - 1),
+  fun n -> if ^^probe(n + 0) == 0 then false else is_even(n - 1)
+) in
+is_even(4)|},
+        );
+      let even = with_count(3, all);
+      let odd = with_count(2, all);
+      let depth = (pick: option(Sample.t)) =>
+        List.length(Option.value_exn(pick).call_stack);
+      let cursor = mk_cursor([]);
+      check(
+        int,
+        "is_even: its first call, is_even(4)",
+        1,
+        depth(coordinated_pick(~cursor, all, even)),
+      );
+      check(
+        int,
+        "is_odd: the call is_even(4) makes, is_odd(3)",
+        2,
+        depth(coordinated_pick(~cursor, all, odd)),
+      );
+      /* focused on is_odd(1): is_even's lines show is_even(2), the deeper
+         call on the path, not is_even(4) above it or is_even(0) below */
+      let cursor = mk_cursor(deepest(snd(odd)).call_stack);
+      check(
+        int,
+        "focused on is_odd(1): is_odd shows it",
+        4,
+        depth(coordinated_pick(~cursor, all, odd)),
+      );
+      check(
+        int,
+        "focused on is_odd(1): is_even shows is_even(2)",
+        3,
+        depth(coordinated_pick(~cursor, all, even)),
       );
     },
   ),

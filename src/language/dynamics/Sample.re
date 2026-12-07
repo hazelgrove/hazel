@@ -100,6 +100,14 @@ type origin =
   | Probe
   | Print; /* Print statements for probes study */
 
+/* Whether a sample comes from a probe line, which selection and alignment
+   read; print samples are shown apart. */
+let is_probe_origin = (o: origin): bool =>
+  switch (o) {
+  | Probe => true
+  | Print => false
+  };
+
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type t = {
   id: int, /* Primary ID (unique-ish) */
@@ -567,7 +575,7 @@ module Selection = {
       )
       : list(t) => {
     let samples =
-      List.filter(~f=(s: t) => !equal_origin(s.origin, Print), samples);
+      List.filter(~f=(s: t) => is_probe_origin(s.origin), samples);
     switch (pinned) {
     | Some(_) when Option.is_some(pinned_interval) =>
       /* Pinned-interval semantics, three rules:
@@ -658,7 +666,7 @@ module Selection = {
           List.iter(samples, ~f=(s: t) =>
             switch (s.call_stack) {
             | [{fn_def_id: Some(fn), _}, ..._]
-                when !equal_origin(s.origin, Print) =>
+                when is_probe_origin(s.origin) =>
               Stdlib.Hashtbl.replace(fns, fn, ())
             | _ => ()
             }
@@ -878,12 +886,12 @@ module Selection = {
       };
     let instances = ref([]);
     Id.Map.iter(
-      (probe_id, samples) =>
+      (_, samples) =>
         List.iter(samples, ~f=(s: t) =>
-          if (!equal_origin(s.origin, Print)) {
+          if (is_probe_origin(s.origin)) {
             let c = call_of(s.call_stack);
             if (Stdlib.Hashtbl.mem(on_path, c.uid)) {
-              Stdlib.Hashtbl.replace(shown, probe_id, ());
+              Stdlib.Hashtbl.replace(shown, s.syntax_id, ());
             };
             if (!List.is_empty(c.samples)) {
               c.samples = [s, ...c.samples];
@@ -1110,7 +1118,8 @@ module Selection = {
           )
         || ListUtil.is_suffix_of(r_ids, CallStack.ids_of_stack(path))
         && !shadowed_stack(~path, r.stack);
-      | _ => true
+      | (Coordinated(_), None)
+      | (PerLine, _) => true
       };
     switch (anchor_on_path ? by_ref(cursor.anchor) : None) {
     | Some(_) as res => res
