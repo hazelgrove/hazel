@@ -1273,6 +1273,35 @@ let ex5 = list_of_mylist(x) in
         {|module Int = 1 in 2|},
       ),
       full_parser_test(
+        "Module binder named Void",
+        Fresh.Exp.(module_exp(Fresh.MPat.var("Void"), int(1), int(2))),
+        {|module Void = 1 in 2|},
+      ),
+      full_parser_test(
+        "Module item binder with ascription",
+        Fresh.Exp.(
+          module_([
+            Fresh.Mod.module_mod(
+              Fresh.MPat.(asc(var("M"), Fresh.Typ.var("T"))),
+              int(1),
+            ),
+          ])
+        ),
+        {|{ module M : T = 1 }|},
+      ),
+      test_case("Invalid module binder prints as its token", `Quick, () =>
+        Alcotest.check(
+          Alcotest.string,
+          "printed",
+          "module _ = 1 in 2",
+          print_exp(
+            Fresh.Exp.(
+              module_exp(Fresh.MPat.invalid("_"), int(1), int(2))
+            ),
+          ),
+        )
+      ),
+      full_parser_test(
         "Module binder hole",
         Fresh.Exp.(module_exp(Fresh.MPat.empty_hole(), int(1), int(2))),
         {|module ? = 1 in 2|},

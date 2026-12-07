@@ -581,8 +581,11 @@ mpat:
     | FLOAT_TYPE { VarMPat("Float") }
     | BOOL_TYPE { VarMPat("Bool") }
     | STRING_TYPE { VarMPat("String") }
+    | VOID_TYPE { VarMPat("Void") }
     | QUESTION { EmptyHoleMPat }
     | WILD { InvalidMPat("_") }
+    /* Left-recursive on purpose: `M : A : B` is Asc(Asc(M, A), B), as in
+       MakeTerm. */
     | mp = mpat; COLON; t = typ { AscMPat(mp, t) }
 
 modItem:
