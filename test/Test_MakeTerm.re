@@ -452,5 +452,42 @@ let tests =
           ();
         },
       ),
+      /* Regressions (text-parse path, as the CLI takes it): a rule's
+       * `|` landing at a sort with no rule row used to crash on the
+       * childless mold. Each parses without raising. */
+      test_case(
+        "Text parse: rule inside an if-without-else then-branch",
+        `Quick,
+        () => {
+          let e = parse_exp("case 1 | 1 => if true then 2  3 | _ => 4 end");
+          check(
+            Alcotest.bool,
+            "parsed a case",
+            true,
+            String.is_substring(Language.Exp.show(e), ~substring="Match"),
+          );
+        },
+      ),
+      test_case(
+        "Text parse: case with rules inside a fun pattern",
+        `Quick,
+        () => {
+          let _ = parse_exp("let f = fun (case 1 | 2 => 3 end) -> 1 in f");
+          ();
+        },
+      ),
+      test_case(
+        "Text parse: `case fun in | x => 1 end`",
+        `Quick,
+        () => {
+          let e = parse_exp("case fun in | x => 1 end");
+          check(
+            Alcotest.bool,
+            "parsed a case",
+            true,
+            String.is_substring(Language.Exp.show(e), ~substring="Match"),
+          );
+        },
+      ),
     ],
   );

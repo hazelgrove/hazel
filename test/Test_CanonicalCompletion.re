@@ -1083,11 +1083,12 @@ let nth_crash_tests = [
          unguarded; before the fix this raised Failure("nth") */
       let term = MakeTerm.from_zip_for_sem(z, ~root=Sort.Exp).term;
       let shown = Language.Exp.show(term);
+      /* pin the shape: a Match, not some other bad parse */
       check(
         Alcotest.bool,
-        "sem term is produced without raising",
+        "sem term is a Match",
         true,
-        String.length(shown) > 0,
+        String.is_substring(shown, ~substring="Match"),
       );
     },
   ),

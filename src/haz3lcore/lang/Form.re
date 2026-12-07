@@ -784,18 +784,21 @@ let unmolded_mold = (label: Label.t, sort: Sort.t): Mold.t =>
   | _ => Mold.mk_op(sort, [])
   };
 
-/* The mold of a form at the tile's stored sort. Compound: the family
- * row with that out sort. With no row there (in particular sort=Any
- * always — no form has out=Any): Parens wraps one child at the
- * requested sort; a multi-token family keeps one of its OWN rows, so
- * that a tile with children never wears a childless mold (that row's
- * out sort is kept, so the mold's out can differ from the tile's
- * stored sort); a single-token family gets the Any-fallback. Tok:
- * the first atomic-candidate mold with that out sort (atomic_form
- * declaration order), else the fallback at the stored sort
- * (editor-classified fallbacks store Any; printer-built leaves store
- * a concrete sort). TokInfix: the InfixDelimiterPrefix bin, uniformly
- * at any sort. */
+/* The mold of a form at the tile's stored sort. By case:
+ * - Compound with a family row at that out sort: that row.
+ * - Compound, no row there (in particular sort=Any always: no form has
+ *   out=Any):
+ *   - Parens: wraps one child at the requested sort.
+ *   - multi-token family: keeps one of its OWN rows, so a tile with
+ *     children never wears a childless mold. That row's out sort is
+ *     kept, so the mold's out can differ from the tile's stored sort
+ *     (callers testing `mold.out` see the row's sort, not Any).
+ *   - single-token family: the Any-fallback.
+ * - Tok: the first atomic-candidate mold with that out sort
+ *   (atomic_form declaration order), else the fallback at the stored
+ *   sort (editor-classified fallbacks store Any; printer-built leaves
+ *   store a concrete sort).
+ * - TokInfix: the InfixDelimiterPrefix bin, uniformly at any sort. */
 let mold_of = (f: t, sort: Sort.t): Mold.t =>
   switch (f) {
   | Compound(fam) =>
@@ -821,7 +824,15 @@ let mold_of = (f: t, sort: Sort.t): Mold.t =>
         let is_drv = (s: Sort.t) =>
           switch (s) {
           | Drv(_) => true
-          | _ => false
+          | Any
+          | Pat
+          | Typ
+          | TPat
+          | Rul
+          | Exp
+          | Mod
+          | Sig
+          | MPat => false
           };
         let want_drv = is_drv(sort);
         switch (
@@ -832,7 +843,11 @@ let mold_of = (f: t, sort: Sort.t): Mold.t =>
         | Some(d) => d.mold
         | None => first.mold
         };
-      | _ => unmolded_mold(label, Sort.Any)
+      /* a multi-token family with no rows would bring back the childless
+       * mold (and the nth crash); every such family has rows */
+      | ([_, _, ..._], []) =>
+        failwith("Form.mold_of: multi-token family without rows")
+      | ([] | [_], _) => unmolded_mold(label, Sort.Any)
       };
     }
   | Tok(t) =>

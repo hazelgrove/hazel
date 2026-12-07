@@ -16,7 +16,10 @@ and tile = {
   id: Id.t,
   form: Form.t,
   // the local sort guess cached at insertion classification / remold
-  // (the only writers); mold = Form.mold_of(form, sort)
+  // (the only writers); mold = Form.mold_of(form, sort). The mold is a
+  // row of the form, but for a misplaced compound (stored sort Any) its
+  // out sort is that row's, not the stored sort: don't treat
+  // `mold.out == Rul` as "this is a rule" (see Tile.is_case_rule)
   [@sexp.default Sort.Exp] [@sexp_drop_default.sexp]
   sort: Sort.t,
   // the sexp defaults spell the complete arity-1 tile, the common case
