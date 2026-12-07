@@ -10,6 +10,14 @@ let ty_int = () => t(Atom(Int));
 let ty_bool = () => t(Atom(Bool));
 let arrow = (a, b) => t(Arrow(a, b));
 let labeled = (l, ty) => t(TupLabel(t(Label(l)), ty));
+let sum = (cs: list((string, option(Typ.t)))): Typ.t =>
+  t(
+    Sum(
+      List.map(cs, ~f=((c, ty)) =>
+        ConstructorMap.Variant(c, ConstructorMap.empty_variant_ann, ty)
+      ),
+    ),
+  );
 
 let hash = (ty: Typ.t): TypHash.t =>
   switch (TypHash.hash(ty)) {
@@ -157,9 +165,13 @@ let remembered_is_direct =
         QCheck_Util.arb_typ(~minimal_idents=true, 5),
       ),
       ((a, b)) => {
-        let direct = (x, y) => Typ.is_consistent(Ctx.empty, x, y);
-        let memo = (x, y) =>
-          Ascriptions.consistent_by_hash(x, y, () => direct(x, y));
+        /* consistent_by_hash's question, asked with no memo */
+        let direct = (x, y) =>
+          switch (Typ.unroll(y)) {
+          | Some(y) => Ascriptions.unrolled_consistent(x, y)
+          | None => false
+          };
+        let memo = Ascriptions.consistent_by_hash;
         List.for_all(
           ~f=((x, y)) => Bool.equal(memo(x, y), direct(x, y)),
           [(a, b), (twin(a), twin(b)), (b, a), (twin(b), twin(a))],
@@ -198,7 +210,40 @@ let tests = (
         );
       },
     ),
-    differ("two labels", labeled("x", ty_int()), labeled("y", ty_int())),
+    /* (Cyrus's review of #2661) two names found to collide under
+       Hashtbl.hash and both seeded hashes, before names were interned */
+    test_case(
+      "two names that collided under Hashtbl.hash hash apart", `Quick, () =>
+      check(
+        bool,
+        "hash apart",
+        false,
+        Poly.equal(
+          TypHash.of_string("NPdr亿佴Ɩ"),
+          TypHash.of_string("NPdr8jॽ4Pp"),
+        ),
+      )
+    ),
+    differ(
+      "sums whose constructor names collided under Hashtbl.hash",
+      sum([("NPdr亿佴Ɩ", Some(ty_int())), ("D", Some(ty_int()))]),
+      sum([("NPdr8jॽ4Pp", Some(ty_int())), ("D", Some(ty_int()))]),
+    ),
+    differ(
+      "sums that differ in one constructor's name",
+      sum([("A", Some(ty_int())), ("B", None)]),
+      sum([("A", Some(ty_int())), ("C", None)]),
+    ),
+    differ(
+      "sums that differ in one constructor's payload",
+      sum([("A", Some(ty_int())), ("B", None)]),
+      sum([("A", Some(ty_bool())), ("B", None)]),
+    ),
+    differ(
+      "a constructor with and without a payload",
+      sum([("A", Some(ty_int())), ("B", None)]),
+      sum([("A", None), ("B", None)]),
+    ),
     remembered_is_direct,
     same(
       "two copies of a type",
@@ -272,6 +317,37 @@ let tests = (
           );
         }
       ),
+    test_case(
+      "a sum with a projector in it gets no hash, and is still answered",
+      `Quick,
+      () => {
+        let folded =
+          t(
+            Projector(
+              {
+                kind: Fold,
+                model: "",
+              },
+              ty_int(),
+            ),
+          );
+        let a = sum([("A", Some(folded)), ("B", None)]);
+        let b = sum([("A", Some(ty_int())), ("B", None)]);
+        check(bool, "None", true, Option.is_none(TypHash.hash(a)));
+        check(
+          bool,
+          "consistent, computed",
+          true,
+          Ascriptions.consistent_by_hash(a, b),
+        );
+        check(
+          bool,
+          "inconsistent, computed",
+          false,
+          Ascriptions.consistent_by_hash(a, sum([("A", None)])),
+        );
+      },
+    ),
     test_case("a type holding an expression gets no hash", `Quick, () =>
       check(
         bool,
