@@ -55,6 +55,21 @@ let check_parity = (~sort=Sort.Exp, name: string, seg: Segment.t): unit => {
     records_sorted(whole.shard_records)
     == records_sorted(items.shard_records),
   );
+  /* the chips and Tab read insertions, derived per item here; the whole
+     reading derives them as the editor used to */
+  let whole_insertions =
+    CanonicalCompletion.derive_insertions(
+      ~original=seg,
+      ~records=whole.shard_records,
+      whole.completed_seg,
+    );
+  check(
+    bool,
+    name ++ ": same insertions",
+    true,
+    List.sort(compare, whole_insertions)
+    == List.sort(compare, items.insertions),
+  );
   /* items needing no completion keep their pieces, except the ones a
      widening merged into an incomplete predecessor's block, or that an
      open tile above molded into its slot */
