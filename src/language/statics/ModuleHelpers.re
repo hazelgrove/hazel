@@ -283,6 +283,21 @@ let collect_type_exports =
     (ctx: Ctx.t, items: list(Mod.t)): list((Var.t, Typ.t)) =>
   collect_type_defs(ctx, items) |> List.map(~f=((n, _, ty)) => (n, ty));
 
+/* The ids of a module's own `type` items, as collect_type_defs keeps them:
+   these, not nested modules' names, are what the module opens. */
+let type_item_ids = (items: list(Mod.t)): list(Id.t) =>
+  List.filter_map(items, ~f=(item: Mod.t) =>
+    switch (item.term) {
+    | ModType(tpat, _) => Some(TPat.rep_id(tpat))
+    | ModuleMod(_)
+    | ModLet(_)
+    | ModExp(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => None
+    }
+  );
+
 /* Funlet patterns are deliberately left unascribed: Asc(f(args), member_ty)
    would be read by FunctionSugar.detect as a RETURN-type annotation. */
 let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
