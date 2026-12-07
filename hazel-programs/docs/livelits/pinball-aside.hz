@@ -560,4 +560,114 @@ let score = ^^livelit(^pinball(aside("5f0c2a9e-6b1d-4c37-9a8e-2d41b7c3e994", (bo
 # A query: the current game and every finished game, refreshed at most #
 # every 2 seconds #
 let q = score(2.) in
-q
+
+# ---- The dataset, shown: a table of finished games, newest first, its #
+# dates in the time zone its switch picks. The zone is the table's own #
+# state (its model), not the data's: the dataset keeps UTC #
+type Zone = + Cambridge + AnnArbor + Boulder + California in
+
+let ^history = {
+  type Model = (zone = Zone, rows = SpliceRef);
+  type Action = Zone;
+  type Expansion = Zone;
+  let init = do r <- new_splice((AnyT, None)) in Pure((zone = Boulder, rows = r));
+  let update = fun m : Model -> fun a : Action -> Pure((zone = a, rows = m.rows));
+  let zones : [(String, Zone)] =
+    [("Cambridge UK (Cyrus)", Cambridge), ("Ann Arbor (the lab)", AnnArbor),
+     ("Boulder (Matthew)", Boulder), ("California (Andrew)", California)];
+
+  # The calendar, after Howard Hinnant's days_from_civil and #
+  # civil_from_days: a day number (days since 1970-01-01) and a date #
+  let days_from_civil : (Int, Int, Int) -> Int = fun (y0, m, d) ->
+    let y = (if m <= 2 then y0 - 1 else y0) in
+    let era = (if y >= 0 then y else y - 399) / 400 in
+    let yoe = y - era * 400 in
+    let doy = (153 * (if m > 2 then m - 3 else m + 9) + 2) / 5 + d - 1 in
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy in
+    era * 146097 + doe - 719468;
+  let civil_from_days : Int -> (Int, Int, Int) = fun z0 ->
+    let z = z0 + 719468 in
+    let era = (if z >= 0 then z else z - 146096) / 146097 in
+    let doe = z - era * 146097 in
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365 in
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100) in
+    let mp = (5 * doy + 2) / 153 in
+    let d = doy - (153 * mp + 2) / 5 + 1 in
+    let m = (if mp < 10 then mp + 3 else mp - 9) in
+    ((if m <= 2 then yoe + era * 400 + 1 else yoe + era * 400), m, d);
+  # a day's weekday, 0 for Sunday (1970-01-01 was a Thursday) #
+  let weekday : Int -> Int = fun days -> int_mod((days + 4, 7));
+  # the n-th Sunday of a month, as a day number; n = 0: its last #
+  let sunday : (Int, Int, Int) -> Int = fun (y, m, n) ->
+    if n == 0 then
+      (let last = (if m == 12 then days_from_civil((y + 1, 1, 1)) else days_from_civil((y, m + 1, 1))) - 1 in
+       last - weekday(last))
+    else
+      (let first = days_from_civil((y, m, 1)) in
+       first + int_mod((7 - weekday(first), 7)) + 7 * (n - 1));
+  # a zone's offset from UTC at a moment (seconds since the epoch), and #
+  # its name then: the UK's summer time from the last Sunday of March to #
+  # the last of October, at 01:00 UTC; the US's from the second Sunday of #
+  # March to the first of November, at 2:00 local #
+  let offset : (Zone, Int) -> (Int, String) = fun (z, t) ->
+    let (y, _, _) = civil_from_days(t / 86400) in
+    case z
+    | Cambridge =>
+      let starts = sunday((y, 3, 0)) * 86400 + 3600 in
+      let ends = sunday((y, 10, 0)) * 86400 + 3600 in
+      (if t >= starts && t < ends then (3600, "BST") else (0, "GMT"))
+    | _ =>
+      let (std, sname, dname) =
+        (case z | AnnArbor => (0 - 5, "EST", "EDT") | Boulder => (0 - 7, "MST", "MDT") | _ => (0 - 8, "PST", "PDT") end) in
+      let starts = sunday((y, 3, 2)) * 86400 + 7200 - std * 3600 in
+      let ends = sunday((y, 11, 1)) * 86400 + 7200 - (std + 1) * 3600 in
+      (if t >= starts && t < ends then ((std + 1) * 3600, dname) else (std * 3600, sname))
+    end;
+  let pad2 : Int -> String = fun n -> if n < 10 then "0" ++ string_of_int(n) else string_of_int(n);
+  # a moment (milliseconds since the epoch) as a date in a zone #
+  let date_in : (Zone, Float) -> String = fun (z, ms) ->
+    let t = int_of_float(ms /. 1000.) in
+    let (off, name) = offset(z, t) in
+    let local = t + off in
+    let days = local / 86400 in
+    let secs = local - days * 86400 in
+    let (y, m, d) = civil_from_days(days) in
+    string_of_int(y) ++ "-" ++ pad2(m) ++ "-" ++ pad2(d) ++ " " ++ pad2(secs / 3600) ++ ":"
+      ++ pad2((secs - (secs / 3600) * 3600) / 60) ++ " " ++ name;
+  let duration : Float -> String = fun s ->
+    let n = int_of_float(s) in
+    string_of_int(n / 60) ++ ":" ++ pad2(n - (n / 60) * 60);
+
+  let cell = fun (text : String, align : String) ->
+    Html.td([Attr.style([("padding", "0.2em 0.8em"), ("text-align", align), ("white-space", "nowrap")])], [Html.text(text)]);
+  let head = fun (text : String, align : String) ->
+    Html.th([Attr.style([("padding", "0.2em 0.8em"), ("text-align", align), ("border-bottom", "1px solid currentColor")])], [Html.text(text)]);
+  # the newest twenty rows #
+  let shown : ([Row], Int) -> [Row] = fun (rs, n) ->
+    case rs | [] => [] | r :: rest => if n <= 0 then [] else r :: shown((rest, n - 1)) end;
+  let row_html = fun (z, r) : (Zone, Row) ->
+    Html.tr([], [cell((date_in((z, r.date)), "left")), cell((r.board, "left")),
+                 cell((duration(r.seconds), "right")), cell((string_of_int(int_of_float(r.score)), "right"))]);
+  let table = fun (z, rows) : (Zone, [Row]) ->
+    Html.div([Attr.style([("display", "flex"), ("flex-direction", "column"), ("gap", "0.5em"), ("font-family", "system-ui, sans-serif")])], [
+      Html.div([Attr.style([("display", "flex"), ("gap", "0.3em"), ("flex-wrap", "wrap")])],
+        map((zones, fun (label, y) : (String, Zone) -> Html.button([Attr.disabled(y == z), Attr.on_click(y)], [Html.text(label)])))),
+      (case rows
+       | [] => Html.text("No finished games yet: play one to the end, and it appears here.")
+       | _ =>
+         Html.table([Attr.style([("border-collapse", "collapse")])], [
+           Html.thead([], [Html.tr([], [head(("began", "left")), head(("board", "left")), head(("time", "right")), head(("score", "right"))])]),
+           Html.tbody([], map((shown((rows, 20)), fun r : Row -> row_html((z, r)))))
+         ])
+       end)
+    ]);
+  let view = fun m : Model ->
+    do v <- eval_splice(m.rows) in
+    Pure(case v | Some(Val(rows)) => table((m.zone, rows)) | _ => table((m.zone, [])) end);
+  let expand = Functional(fun m : Model -> m.zone);
+  let shape = Block(72, 26)
+} in
+
+# The history, in the zone its switch picks: #
+let zone = ^^livelit(^history((zone = Boulder, rows = (q.history)))) in
+q.current
