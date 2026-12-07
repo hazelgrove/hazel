@@ -631,6 +631,119 @@ let fns: list(fn) = [
     custom_statics: None,
   },
   {
+    /* a host's method called, as an action: call(o, "m", args) does o.m(...args) when run, args a
+       tuple (each part an argument), () (none) or one value; its answer the method's. A host's object only: here, in
+       the interpreter, it has no host to call, and stays as it is */
+    name: "call",
+    arg: Prod([q(), string(), q()]),
+    ret: Named("Act", [q()]),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    /* a function a host can call: callback(f), f taking one value (several arguments come as a tuple, none
+       as ()) to an action, is a host function that runs f's action each time it is called, and answers the action's answer
+       (none for ()). So Hazel can hand a host what calls it back later: an event's handler, a frame's, a timer's, a promise's
+       then. A host's function only: here, in the interpreter, it has no host to be called by, and stays as it is */
+    name: "callback",
+    arg: Arrow(q(), act_of(q())),
+    ret: Unknown(Internal),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    /* (ticket 924-930, ^report(82); Matthew, 2026-12-02: "Work on those features") what the host's last code waits on. Each a host's
+       only: here, in the interpreter, there is no host, and each stays as it is */
+
+    /* (ticket 926) try_act(m, d): run the action m; if a host's call in it throws (not one of hazel-jit's own invalid
+       operations, which still propagate), answer d instead */
+    name: "try_act",
+    arg: Prod([act_of(q()), q()]),
+    ret: Named("Act", [q()]),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    /* (ticket 926) try_catch(m, h): as try_act, but the handler h is given what was thrown, as a string (its message), and its
+       action answers instead */
+    name: "try_catch",
+    arg: Prod([act_of(q()), arrow(string(), act_of(q()))]),
+    ret: Named("Act", [q()]),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    /* (ticket 924) try_finally(m, f): run the action m, then the action f whether m answered or threw; m's answer, or
+       what it threw, thrown on (JavaScript's try ... finally) */
+    name: "try_finally",
+    arg: Prod([act_of(q()), act_of(prod([]))]),
+    ret: Named("Act", [q()]),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    /* (ticket 927) host(name): the host's global of that name (Array, Map, Proxy, ...), as an action */
+    name: "host",
+    arg: Atom(String),
+    ret: Named("Act", [q()]),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    /* (ticket 927) construct(c, args): JavaScript's new c(...args), args a tuple, () or one value, as an action */
+    name: "construct",
+    arg: Prod([q(), q()]),
+    ret: Named("Act", [q()]),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    /* (ticket 929) defined(o, "f"): whether o has the field f, neither missing nor null */
+    name: "defined",
+    arg: Prod([q(), string()]),
+    ret: Named("Act", [bool()]),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    /* (ticket 929) field_or(o, "f", d): o's field f, or d where it is missing or null */
+    name: "field_or",
+    arg: Prod([q(), string(), q()]),
+    ret: Named("Act", [q()]),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    /* (ticket 930) obj_with(o, r): a new object, o's fields and r's over them ({...o, ...r}) */
+    name: "obj_with",
+    arg: Prod([q(), q()]),
+    ret: Named("Act", [q()]),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    /* (ticket 928) js_string(x): JavaScript's String(x); js_number(s): its Number(s) (hex with 0x); to_fixed(x, n): x.toFixed(n) */
+    name: "js_string",
+    arg: Atom(Float),
+    ret: Atom(String),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    name: "js_number",
+    arg: Atom(String),
+    ret: Atom(Float),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
+    name: "to_fixed",
+    arg: Prod([float(), int()]),
+    ret: Atom(String),
+    imp: _ => None,
+    custom_statics: None,
+  },
+  {
     /* a run with a scope: the types here have the type variables poly_vars quantifies */
 
     name: "run_in",
