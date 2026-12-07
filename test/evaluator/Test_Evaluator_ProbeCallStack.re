@@ -507,7 +507,7 @@ in apply(add(_, 10), 5)|},
 /* One source-level call mints exactly one sample, with args and a
  * navigable frame, including a call through an arrow cast (which used to
  * be rebuilt under the call's id and evaluated a second time). */
-let span_suppression_tests = [
+let one_sample_per_call_tests = [
   test_case(
     "Cast-distributed call mints a single fully-resolved sample",
     `Quick,
@@ -560,6 +560,23 @@ go(3)|},
       check(int, "three recursive probe hits", 3, List.length(samples));
     },
   ),
+  /* Pins the one place that still evaluates a node more than once under
+     the same call stack: a recursive let with a tuple pattern binds each
+     name to a let that re-evaluates the whole fixpoint, under its own id,
+     at every lookup. Each run mints a sample: f(3) looks up f, g, f, g,
+     f, g, f, so 7 samples for one call. The runs are in sequence, not
+     nested, so spans still pair up. */
+  test_case(
+    "A tuple-bound recursive function mints a sample per lookup",
+    `Quick,
+    () => {
+      let samples =
+        get_all_samples(
+          {|let (f, g) = (^^probe(fun n -> if n == 0 then 0 else g(n - 1)), fun n -> f(n)) in f(3)|},
+        );
+      check(int, "samples", 7, List.length(samples));
+    },
+  ),
 ];
 
 let tests = (
@@ -570,6 +587,6 @@ let tests = (
     app_vs_body_tests,
     module_function_tests,
     step_into_frame_tests,
-    span_suppression_tests,
+    one_sample_per_call_tests,
   ]),
 );

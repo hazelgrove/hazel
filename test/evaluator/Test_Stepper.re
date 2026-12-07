@@ -63,5 +63,28 @@ let tests = (
         ),
       )
     }),
+    /* A call through an arrow cast is one step: the function is called on
+       the cast argument and its result is cast, with no separate step that
+       first pushes the casts into the call. (A builtin, since a lambda
+       would absorb the cast into its parameter and body.) */
+    test_case("Single step call through an arrow cast", `Quick, () => {
+      check(
+        option(dhexp_typ),
+        "(string_length : String -> Int)(\"ab\") -> 2 : Int",
+        Some(parse_exp({|2 : Int|})),
+        single_step(
+          IdTagged.FreshGrammar.(
+            Exp.ap(
+              Forward,
+              Exp.asc(
+                Exp.builtin_fun("string_length"),
+                Typ.arrow(Typ.string(), Typ.int()),
+              ),
+              Exp.string("ab"),
+            )
+          ),
+        ),
+      )
+    }),
   ],
 );

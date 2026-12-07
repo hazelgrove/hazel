@@ -563,7 +563,8 @@ module Transition = (EV: EV_MODE) => {
       let fix_env =
         switch (fix_env, mode) {
         | (None, `Environment) => Some(env)
-        | (_, _) => fix_env
+        | (Some(_), _)
+        | (None, `Substitution) => fix_env
         };
       let env' =
         switch (Pat.is_var(dp)) {
@@ -698,6 +699,10 @@ module Transition = (EV: EV_MODE) => {
         switch (f.term) {
         | Asc(f, {term: Arrow(t1, t2), _}) =>
           peel(f, [(t1, t2), ...casts])
+        /* Anything else stops the peel, including a cast to a non-Arrow
+           type: types are normalized and aliases expanded before they
+           reach the evaluator, so such a cast is not a function cast and is
+           left in place. */
         | _ => (f, casts)
         };
       let (fn, casts) = peel(d1', []);
@@ -846,6 +851,8 @@ module Transition = (EV: EV_MODE) => {
       switch (casts, applied) {
       | ([], _) => applied
       | (_, Step(step)) =>
+        /* Never final, even when the call's own step is (as `print`'s is):
+           the result casts still have to run. */
         Step({
           ...step,
           expr: cast_result(step.expr),
@@ -857,7 +864,7 @@ module Transition = (EV: EV_MODE) => {
         Step({
           expr:
             Ascriptions.transition_multiple(
-              cast_result(Ap(Forward, fn, arg) |> rewrap),
+              cast_result(Ap(dir, fn, arg) |> rewrap),
             ),
           side_effects: [],
           kind: Ascription,
