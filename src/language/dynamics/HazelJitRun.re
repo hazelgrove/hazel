@@ -682,7 +682,20 @@ let take_answered = (~ms: float): bool => {
 
 /* A livelit's event: its new model given to its parameter and the program run; every livelit's view answer kept.
    The number of answers, or why there are none. */
-let step = (~projector: Id.t, ~model: Exp.t): result(int, string) =>
+/* A step with the new model already in JS (^ticket(994): a state kept aside, given as the store holds it, so no number
+   passes through a Hazel value without its type), or as a Hazel value, carried into JS first */
+let rec step = (~projector: Id.t, ~model: Exp.t): result(int, string) =>
+  switch (HazelJitValue.to_js(model)) {
+  | exception exn =>
+    let why =
+      "a livelit's new model has no JS form: " ++ HazelJitValue.message(exn);
+    if (HazelJitValue.enabled^) {
+      warn(why);
+    };
+    Error(why);
+  | m => step_js(~projector, ~model=m)
+  }
+and step_js = (~projector: Id.t, ~model as m: U.any): result(int, string) =>
   if (! HazelJitValue.enabled^) {
     Error("compiled views are off");
   } else {
@@ -710,14 +723,8 @@ let step = (~projector: Id.t, ~model: Exp.t): result(int, string) =>
         warn(why);
         Error(why);
       | Some(mid) =>
-        switch (HazelJitValue.to_js(model)) {
-        | exception exn =>
-          let why =
-            "a livelit's new model has no JS form: "
-            ++ HazelJitValue.message(exn);
-          warn(why);
-          Error(why);
-        | m =>
+        switch () {
+        | () =>
           U.set(c.params, Js.string(mid), m);
           Hashtbl.replace(c.given, mid, print_js(m));
           let r = Lazy.force(HazelJitValue.runtime);

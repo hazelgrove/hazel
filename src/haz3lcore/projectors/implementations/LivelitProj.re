@@ -1833,6 +1833,14 @@ module M: Projector = {
   let aside_views = ref(0);
   let aside_view_ms = ref(0.);
   let aside_convert_ms = ref(0.);
+  /* checkpoints: by a step of the compiled run (the text untouched), or
+     written into the text when the run could not; and the steps' time */
+  let aside_steps = ref(0);
+  let aside_commits = ref(0);
+  let aside_step_ms = ref(0.);
+  let aside_untyped = ref(0);
+  /* the type names the compiled definition knows, for a check to read */
+  let aside_types = ref("");
   let publish_aside = () =>
     Js_of_ocaml.Js.Unsafe.set(
       Js_of_ocaml.Js.Unsafe.global,
@@ -1843,6 +1851,14 @@ module M: Projector = {
         ("views", Js_of_ocaml.Js.Unsafe.inject(aside_views^)),
         ("view_ms", Js_of_ocaml.Js.Unsafe.inject(aside_view_ms^)),
         ("convert_ms", Js_of_ocaml.Js.Unsafe.inject(aside_convert_ms^)),
+        ("checkpoint_steps", Js_of_ocaml.Js.Unsafe.inject(aside_steps^)),
+        ("checkpoint_commits", Js_of_ocaml.Js.Unsafe.inject(aside_commits^)),
+        ("checkpoint_step_ms", Js_of_ocaml.Js.Unsafe.inject(aside_step_ms^)),
+        ("checkpoint_untyped", Js_of_ocaml.Js.Unsafe.inject(aside_untyped^)),
+        (
+          "types",
+          Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.string(aside_types^)),
+        ),
         (
           "update_compiled",
           Js_of_ocaml.Js.Unsafe.inject(
@@ -1875,8 +1891,14 @@ module M: Projector = {
     } else {
       None;
     };
-  let model_type = (v: HazelJitValue.view) =>
+  let model_type = (v: HazelJitValue.view) => {
+    aside_types :=
+      String.concat(
+        " ",
+        Hashtbl.fold((k, _, acc) => [k, ...acc], v.types.aliases, []),
+      );
     Hashtbl.find_opt(v.types.aliases, "Model");
+  };
   let as_hazel = (def_elab, st: aside_state): DHExp.t =>
     switch (st) {
     | AsHazel(e) => e
@@ -2165,17 +2187,59 @@ module M: Projector = {
               >= p
               *. 1000. =>
           Hashtbl.replace(checkpoints, key, now);
-          let snapshot = as_hazel(def_elab, st');
-          let term =
-            IdTagged.FreshGrammar.Exp.ap(
-              Forward,
-              IdTagged.FreshGrammar.Exp.var("aside"),
-              IdTagged.FreshGrammar.Exp.tuple([
-                IdTagged.FreshGrammar.Exp.string(key),
-                snapshot,
-              ]),
-            );
-          Ui_effect.Many([repaint(), commit_model(~effects=[], term)]);
+          /* (Matthew, 2026-12-07: "those spikes seem like regular intervals";
+             "make that fix") First, the slide's compiled run with the snapshot
+             given to this use's parameter (aside(key, literal) is one: HazelJit's
+             model_literal): every livelit's view answered again, the history
+             table's included, in a few ms, the text untouched. A text edit
+             here cost 210 to 290 ms on the laptop, about 100 in Firefox: the
+             whole slide parsed, checked and run again every period. Only when
+             the run cannot (compiled views off, a run that failed or did not
+             compile) is the snapshot written into the text, as before. */
+          switch (
+            HazelJitValue.enabled^
+              ? timed(aside_step_ms, () =>
+                  HazelJitRun.step_js(~projector=id, ~model=as_js(st'))
+                )
+              : Error("compiled views are off")
+          ) {
+          | Ok(_) =>
+            incr(aside_steps);
+            List.iter(touch_key, HazelJitRun.changed^);
+            publish_aside();
+            repaint();
+          /* written into the text only when every number can be given
+             its type: a JS state carried back without its Model type made
+             each whole Float an Int (board = 0), and the program then had
+             type errors (seen 2026-12-07) */
+          | Error(_)
+              when
+                switch (st') {
+                | AsHazel(_) => false
+                | AsJs(_) =>
+                  switch (aside_compiled(def_elab, true)) {
+                  | Some(v) => model_type(v) == None
+                  | None => true
+                  }
+                } =>
+            incr(aside_untyped);
+            publish_aside();
+            repaint();
+          | Error(_) =>
+            let snapshot = as_hazel(def_elab, st');
+            incr(aside_commits);
+            publish_aside();
+            let term =
+              IdTagged.FreshGrammar.Exp.ap(
+                Forward,
+                IdTagged.FreshGrammar.Exp.var("aside"),
+                IdTagged.FreshGrammar.Exp.tuple([
+                  IdTagged.FreshGrammar.Exp.string(key),
+                  snapshot,
+                ]),
+              );
+            Ui_effect.Many([repaint(), commit_model(~effects=[], term)]);
+          };
         | _ => repaint()
         };
       | Error(e) =>
