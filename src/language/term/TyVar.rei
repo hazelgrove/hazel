@@ -30,3 +30,10 @@ let fresh: (~taken: t => bool, t) => t;
 /* For display only: a short text telling a renaming apart from its written
    name and from the other renamings of it. None for a written name. */
 let tag: t => option(string);
+
+/* Names to print binders of the type variables [xs] apart by: for a
+   variable another of [xs] is written as, its written name followed by a
+   number, a name none of [xs] is written as and no other of them gets; a
+   renaming takes its own number where no name has it. Any other variable,
+   in [xs] or not, gets its written name. */
+let written_apart: (list(t), t) => string;
