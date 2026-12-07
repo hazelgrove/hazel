@@ -126,6 +126,8 @@ let rec exp_to_pat = (exp: Exp.t): Pat.t => {
   | BuiltinFun(_)
   | Match(_)
   | TupleExtension(_)
+  | FilterAction(_)
+  | FilterSelector(_)
   | Module(_)
   | ModuleExp(_) => MultiHole([Exp(exp)]) |> Pat.fresh
   };
@@ -515,6 +517,8 @@ let rec replace_exp =
         | ProofObject(_)
         | Asc(_, _)
         | ExplicitNonlabel
+        | FilterAction(_)
+        | FilterSelector(_)
         | Module(_)
         | ModuleExp(_) => continue(exp)
         };
