@@ -544,8 +544,65 @@ let tests = (
           "module M = x +. (0.000000 -. 1.000000) in x +. (0.000000 -. 1.000000)",
           print_seg(exp_to_segment(me)),
         );
+        /* The other item forms: a nested module definition, an item
+           multihole, and a type alias, whose type is parenthesized too. */
+        let items =
+          Exp.module_([
+            Mod.module_mod(MPat.var("N"), neg),
+            Mod.multi_hole([Exp(neg)]),
+            Mod.mod_type(
+              TPat.var("T"),
+              Typ.(arrow(arrow(int(), int()), int())),
+            ),
+          ]);
+        check(
+          string,
+          "ModuleMod, MultiHole and ModType items text",
+          "{ module N = x +. (0.000000 -. 1.000000); x +. (0.000000 -. 1.000000); type T = (Int -> Int) -> Int }",
+          print_seg(exp_to_segment(items)),
+        );
       },
     ),
+    test_case("Module items print to a fixed point", `Quick, ()
+      /* Print with parenthesize, parse the print, and print again: the
+         parens parenthesize adds to module items must read back as the
+         same term. */
+      =>
+        List.iter(
+          ~f=
+            ((src, goal)) =>
+              switch (Parser.to_term(src, ~root=Exp)) {
+              | Some(e) =>
+                let printed = print_seg(exp_to_segment(e));
+                check(string, "print: " ++ src, goal, printed);
+                switch (Parser.to_term(printed, ~root=Exp)) {
+                | Some(e') =>
+                  check(
+                    string,
+                    "reprint: " ++ src,
+                    goal,
+                    print_seg(exp_to_segment(e')),
+                  )
+                | None => Alcotest.fail("Failed to reparse: " ++ printed)
+                };
+              | None => Alcotest.fail("Failed to parse: " ++ src)
+              },
+          [
+            (
+              "{ let x = let y = 1 in y; 1 + 2 }",
+              "{ let x = (let y = 1 in y); 1 + 2 }",
+            ),
+            (
+              "{ type T = Int -> Int; module N = { let x = 1 } }",
+              "{ type T = Int -> Int; module N = { let x = 1 } }",
+            ),
+            (
+              "module M = { let f = fun x -> x } in M",
+              "module M = { let f = fun x -> x } in M",
+            ),
+          ],
+        )
+      ),
     test_case("Dot operator on float", `Quick, () => {
       check(
         string,

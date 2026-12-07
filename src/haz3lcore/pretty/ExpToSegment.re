@@ -753,10 +753,13 @@ let rec parenthesize =
     |> rewrap
   | Module(items) =>
     /* A member's definition is the trailing operand of `let x =` /
-       `module M =`, so it is parenthesized like a let body, and the
-       rewrites parenthesize performs (float negation as `0. -. e`,
-       filters, closures) must reach into it: printing a module whose
-       member negated a float used to raise (#2554). */
+       `module M =`, with no `in` to close it, so it is parenthesized at
+       let_ like a let body (a nested `let ... in` gets parens). That is
+       stricter than an expression-level Let's definition, which `in`
+       closes and so is parenthesized at min. The rewrites parenthesize
+       performs (float negation as `0. -. e`, filters, closures) must
+       reach into items: printing a module whose member negated a float
+       used to raise (#2554). */
     let paren_def = e => parenthesize(e) |> paren_at(Precedence.let_);
     Module(
       items
