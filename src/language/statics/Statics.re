@@ -1136,6 +1136,9 @@ and uexp_to_info_map =
                       ),
                     ~syn_ty=syn_tl,
                     ~marks=label_invalid ? entry_marks : cms_tl,
+                    /* A label error on the entry already says why it
+                       does not fit. */
+                    ~mark_mismatch=List.is_empty(cms_tl),
                     ~co_ctx=value_info.co_ctx,
                     ~probe_targets=value_info.probe_targets,
                     ~label_inference=None,
@@ -3658,6 +3661,9 @@ and upat_to_info_map =
                       ),
                     ~syn_ty=syn_tl,
                     ~marks=label_invalid ? entry_marks : cms_tl,
+                    /* A label error on the entry already says why it
+                       does not fit. */
+                    ~mark_mismatch=List.is_empty(cms_tl),
                     ~constraint_,
                     ~label_inference=None,
                     ~inferred_label,
