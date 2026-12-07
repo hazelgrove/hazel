@@ -555,11 +555,12 @@ let test_error_qualified_type_unknown =
    the vocabulary of Messed Up Dress Up's game scripts, whose rules are
    modules sharing a Common one. */
 
-/* A constructor built and matched outside the module that declares it */
+/* A constructor built (in a synthetic position) and matched outside the
+   module that declares it */
 let test_module_sum_constructors_outside =
   fully_consistent_typecheck(
     "A module's sum constructors, outside it",
-    {|module Common = { type Dir = + N + E + S + W; let opp = fun d : Dir -> case d | N => S | S => N | E => W | W => E end } in case Common.opp(N) | S => 1 | _ => 0 end|},
+    {|module Common = { type Dir = + N + E + S + W; let opp = fun d : Dir -> case d | N => S | S => N | E => W | W => E end } in let n = N in case Common.opp(n) | S => 1 | _ => 0 end|},
     Some(int()),
   );
 
@@ -664,6 +665,36 @@ let test_known_bug_shadowed_sum_name =
   skip_known_bug(
     "An outer sum's constructor passes as a module's sum of the same name",
     {|type Dir = + A + B in module Common = { type Dir = + N + E } in let f = fun (d : Dir) -> case d | N => 1 | E => 2 end in f(A)|},
+  );
+
+/* A match on an opened sum is checked for exhaustiveness */
+let test_error_module_sum_not_exhaustive =
+  inconsistent_typecheck(
+    "A match on a module's sum, outside it, is checked for exhaustiveness",
+    {|module M = { type T = + A + B } in case A | A => 1 end|} |> parse_exp,
+  );
+
+/* A type name defined twice in one module: the later definition is the one
+   opened, as with M.T */
+let test_module_sum_redefined_later_wins =
+  fully_consistent_typecheck(
+    "A module's type defined twice: the later one comes out",
+    {|module M = { type T = + A; type T = + B } in let f = fun (t : T) -> case t | B => 1 end in f(B)|},
+    Some(int()),
+  );
+
+let test_error_module_sum_redefined_not_exhaustive =
+  inconsistent_typecheck(
+    "A module's type defined twice: the earlier one's match is not exhaustive",
+    {|module M = { type T = + A; type T = + B } in let f = fun (t : T) -> case t | A => 1 end in f(B)|}
+    |> parse_exp,
+  );
+
+let test_module_sum_redefined_qualified_agrees =
+  fully_consistent_typecheck(
+    "A module's type defined twice: T and M.T agree",
+    {|module M = { type T = + A; type T = + B } in let x : M.T = B in let y : T = x in 1|},
+    Some(int()),
   );
 
 /* ===== QUALIFIED TYPE ACCESS: ALIASING TESTS (Phase 1b) ===== */
@@ -885,6 +916,10 @@ let tests = (
     test_error_nested_module_sum_constructors,
     test_nested_module_name_outside,
     test_known_bug_shadowed_sum_name,
+    test_error_module_sum_not_exhaustive,
+    test_module_sum_redefined_later_wins,
+    test_error_module_sum_redefined_not_exhaustive,
+    test_module_sum_redefined_qualified_agrees,
     /* Qualified type access aliasing tests (Phase 1b) */
     test_qualified_type_var_alias,
     test_qualified_type_module_alias,
