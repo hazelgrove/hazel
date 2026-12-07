@@ -17,8 +17,6 @@ let tests = (
       "Printed: Nat, SInt and Int literals and operators are equal",
       `Quick,
       () => {
-        let one_plus_one = (op: Operators.op_bin, one) =>
-          Exp.bin_op(op, one, Exp.int(1));
         printing_loses("1 as a Nat ≈ 1 as an Int", eq =>
           eq.exp(Exp.nat(Bigint.of_int(1)), Exp.int(1))
         );
@@ -27,8 +25,8 @@ let tests = (
         );
         printing_loses("Nat + ≈ Int +", eq =>
           eq.exp(
-            one_plus_one(Nat(Plus), Exp.int(1)),
-            one_plus_one(Int(Plus), Exp.int(1)),
+            Exp.bin_op(Nat(Plus), Exp.nat(Bigint.of_int(1)), Exp.int(1)),
+            Exp.bin_op(Int(Plus), Exp.int(1), Exp.int(1)),
           )
         );
         printing_loses("SInt - ≈ Int -", eq =>
@@ -118,6 +116,138 @@ let tests = (
           Exp.module_([Mod.mod_type(TPat.var("T"), Typ.unknown(unknown))]);
         printing_loses("{ type T = <internal> } ≈ { type T = ? }", eq =>
           eq.exp(module_of(Internal), module_of(Hole(EmptyHole)))
+        );
+      },
+    ),
+    test_case(
+      "Printed: the lost distinctions stay distinct otherwise",
+      `Quick,
+      () => {
+        let differ = (msg, e1, e2) =>
+          check(bool, msg, false, Equality.printed.exp(e1, e2));
+        differ(
+          "Float(+) vs Int(+)",
+          Exp.bin_op(Float(Plus), Exp.float(1.), Exp.float(1.)),
+          Exp.bin_op(Int(Plus), Exp.int(1), Exp.int(1)),
+        );
+        differ(
+          "Nat(3) vs Float(3.)",
+          Exp.nat(Bigint.of_int(3)),
+          Exp.float(3.),
+        );
+        differ(
+          "BuiltinFun(sin) vs Var(cos)",
+          Exp.builtin_fun("sin"),
+          Exp.var("cos"),
+        );
+        check(
+          bool,
+          "+ a vs + b",
+          false,
+          Equality.printed.typ(
+            Typ.sum([BadEntry(Typ.var("a"))]),
+            Typ.sum([BadEntry(Typ.var("b"))]),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "Printed: a bound variable is not the builtin of its name",
+      `Quick,
+      () => {
+        /* fun sin -> sin  vs  fun x -> <builtin sin>, with alpha equivalence on */
+        let eq =
+          Equality.equality({
+            ...Equality.semantic_settings,
+            builtins_as_vars: true,
+          });
+        check(
+          bool,
+          "bound sin is not the builtin",
+          false,
+          eq.exp(
+            Exp.fn(Pat.var("sin"), Exp.var("sin"), None, None),
+            Exp.fn(Pat.var("x"), Exp.builtin_fun("sin"), None, None),
+          ),
+        );
+        check(
+          bool,
+          "free sin is the builtin",
+          true,
+          eq.exp(Exp.var("sin"), Exp.builtin_fun("sin")),
+        );
+      },
+    ),
+    test_case(
+      "Semantic: a pattern's `_=` field equals the bare pattern",
+      `Quick,
+      () => {
+        let labeled =
+          Pat.tuple([
+            Pat.tup_label(
+              Language.Pat.fresh(ExplicitNonlabel),
+              Pat.var("x"),
+            ),
+            Pat.var("y"),
+          ]);
+        let bare = Pat.tuple([Pat.var("x"), Pat.var("y")]);
+        check(
+          bool,
+          "let (_=x, y) = 1 in x === let (x, y) = 1 in x",
+          true,
+          Equality.semantic.exp(
+            Exp.let_(labeled, Exp.int(1), Exp.var("x")),
+            Exp.let_(bare, Exp.int(1), Exp.var("x")),
+          ),
+        );
+        check(
+          bool,
+          "{ let (_=x, y) = 1 } === { let (x, y) = 1 }",
+          true,
+          Equality.semantic.exp(
+            Exp.module_([Mod.mod_let(labeled, Exp.int(1))]),
+            Exp.module_([Mod.mod_let(bare, Exp.int(1))]),
+          ),
+        );
+        check(
+          bool,
+          "syntactic still tells them apart",
+          false,
+          Equality.syntactic.exp(
+            Exp.let_(labeled, Exp.int(1), Exp.var("x")),
+            Exp.let_(bare, Exp.int(1), Exp.var("x")),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "Printed: a module's let binder loses the same things as a pattern",
+      `Quick,
+      () => {
+        let module_let = p => Exp.module_([Mod.mod_let(p, Exp.int(1))]);
+        printing_loses("{ let (_=x, y) } ≈ { let (x, y) }", eq =>
+          eq.exp(
+            module_let(
+              Pat.tuple([
+                Pat.tup_label(
+                  Language.Pat.fresh(ExplicitNonlabel),
+                  Pat.var("x"),
+                ),
+                Pat.var("y"),
+              ]),
+            ),
+            module_let(Pat.tuple([Pat.var("x"), Pat.var("y")])),
+          )
+        );
+        printing_loses("{ let a=x } ≈ { let (a=x) }", eq => {
+          let field = Pat.tup_label(Pat.label("a"), Pat.var("x"));
+          eq.exp(module_let(field), module_let(Pat.tuple([field])));
+        });
+        printing_loses("{ let _ } ≈ { let <ExplicitNonlabel> }", eq =>
+          eq.exp(
+            module_let(Pat.wild()),
+            module_let(Language.Pat.fresh(ExplicitNonlabel)),
+          )
         );
       },
     ),

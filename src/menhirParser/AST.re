@@ -168,10 +168,14 @@ let gen_string_literal: QCheck.Gen.t(string) =
  *
  * String payloads stay lexically valid via [@gen ...]. List payloads are
  * overridden because the ppx default can reach ~10k elements and explode
- * recursive terms; they draw from a size budget (gen_ppx_list). */
+ * recursive terms; they draw from a size budget (gen_ppx_list).
+ * The [@gen ...] payloads use names internal to ppx_deriving_qcheck: `n`
+ * (the fuel) and the derived `gen_<t>_sized`. If the ppx renames them, these
+ * stop compiling. */
 
-/* Names for the derived generators. Half are one name and a sixth a second,
- * so binders and their uses often meet; the rest are fresh. */
+/* Names for the derived generators. At least half are one name and a sixth
+ * a second (a fresh name can also be one of them), so binders and their uses
+ * often meet; the rest are fresh. */
 let gen_name = (~first, ~second, fresh: QCheck.Gen.t(string)) =>
   QCheck.Gen.(
     frequency([(3, pure(first)), (1, pure(second)), (2, fresh)])
@@ -226,8 +230,8 @@ let gen_ppx_error: QCheck.Gen.t(string) =
 
 /* Junk tokens MakeTerm classifies as Invalid: single operand-shaped tiles
  * that aren't a real form. Operator-shaped junk (`!!!`) molds as an infix
- * with holes instead. Lexer.invalid_face recognizes exactly this set, so
- * print→parse round-trips. */
+ * with holes instead. The lexer's invalid_face rule (added in #2884) reads
+ * exactly this set as INVALID, so print→parse round-trips. */
 let invalid_token_examples: list(string) = [
   "^o^",
   "^_^",
