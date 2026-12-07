@@ -628,6 +628,15 @@ let x : A = 1 in
       "an alias under a poly binder shadowing its name in an annotation keeps its meaning",
       {|typfun T -> type X = T in fun (g : poly T -> T) -> (g : poly T -> X)|},
     ),
+    /* Dev reports nothing and runs to the stuck `true + 1`. */
+    reports_errors(
+      1,
+      "an alias under a poly binder shadowing a plain alias's name in an annotation keeps its meaning",
+      {|type T = Int in type X = T in
+let id : poly T -> T -> T = typfun T -> fun x -> x in
+let g : poly T -> T -> X = id in
+g@<Bool>(true) + 1|},
+    ),
     reports_errors(
       1,
       "a type function returning the shadowed variable returns it whatever it is applied to",

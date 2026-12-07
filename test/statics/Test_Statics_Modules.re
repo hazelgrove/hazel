@@ -767,6 +767,41 @@ let t' = { type u = Int } in
     Some(bool()),
   );
 
+/* A module with no type items binds no type path, so its name leaves the
+   renamed alias in place. Scope renaming stopped at any module-defining
+   let or module and read [t] as the first alias (AI review of #2732, B1). */
+let test_renamed_alias_survives_let_bound_module_without_types =
+  fully_consistent_typecheck(
+    "A renamed alias keeps its meaning past a let-bound module with no type items of its name",
+    {|type t = Int in
+type t = Bool in
+let t = { let v = 1 } in
+(true : t)|},
+    Some(bool()),
+  );
+
+let test_renamed_alias_survives_module_without_types =
+  fully_consistent_typecheck(
+    "A renamed alias keeps its meaning past a module with no type items of its name",
+    {|type N = Int in
+type N = Bool in
+module N = { let v = 1 } in
+(true : N)|},
+    Some(bool()),
+  );
+
+/* A module-defining let inside module braces roots [m.T] at itself, not at
+   the renamed alias [m] (AI review of #2732, B2). */
+let test_module_item_let_bound_module_roots_paths =
+  fully_consistent_typecheck(
+    "A let-bound module inside module braces roots later paths past a renamed alias",
+    {|type m = Int in
+type m = Bool in
+module M = { let m = { type T = String }; let y : m.T = "a" } in
+string_length(M.y)|},
+    Some(int()),
+  );
+
 /* Alias loops through a module name crashed statics before aliases
    resolved lexically (found by #2431's generators, listed on #2686). */
 let test_alias_loop_through_module_name =
@@ -992,6 +1027,9 @@ let tests = (
     test_renamed_alias_leaves_let_bound_module,
     test_renamed_alias_leaves_let_bound_module_alias,
     test_renamed_alias_avoids_let_bound_module_name,
+    test_renamed_alias_survives_let_bound_module_without_types,
+    test_renamed_alias_survives_module_without_types,
+    test_module_item_let_bound_module_roots_paths,
     /* Parenthesized / folded module definitions */
     test_qualified_type_parenthesized_module,
     test_qualified_type_folded_module,
