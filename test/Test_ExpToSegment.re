@@ -1942,9 +1942,167 @@ let idempotence_tests = (
 
 /* A type binder statics renamed (Typ.unshadow) prints as the user wrote it,
    so results and the stepper show the program's own names. */
+/* [text], parsed, with each type variable written as a key of
+   [renamings] renamed to its value. */
+let parse_renaming = (renamings, text) => {
+  let rename = x =>
+    List.Assoc.find(renamings, TyVar.written(x), ~equal=String.equal)
+    |> Option.value(~default=x);
+  switch (Parser.to_term(text, ~root=Exp)) {
+  | Some(exp) =>
+    Exp.map_term(
+      ~f_typ=
+        (continue, ty) =>
+          continue(
+            switch (Typ.var_of(ty)) {
+            | Some(x) => {
+                ...ty,
+                term: (Var(rename(x)): Typ.term),
+              }
+            | None => ty
+            },
+          ),
+      ~f_tpat=
+        (continue, tp) =>
+          continue(
+            Option.value_map(TPat.tyvar_of_utpat(tp), ~default=tp, ~f=x =>
+              TPat.rename(rename(x), tp)
+            ),
+          ),
+      exp,
+    )
+  | None => fail("parse failure: " ++ text)
+  };
+};
+
+let prints_as = (expected, exp) =>
+  check(
+    string,
+    expected,
+    print_seg(exp_to_segment(parse_renaming([], expected))),
+    print_seg(exp_to_segment(exp)),
+  );
+
 let renamed_binder_tests = (
   "ExpToSegment.RenamedBinder",
   [
+    test_case(
+      "renamed binders print as written where nothing in scope prints so",
+      `Quick,
+      () =>
+      prints_as(
+        "typfun T -> (? : T -> poly T -> T)",
+        parse_renaming(
+          [
+            ("Ta", TyVar_Util.renamed("T", 1)),
+            ("Tb", TyVar_Util.renamed("T", 2)),
+          ],
+          "typfun Ta -> (? : Ta -> poly Tb -> Tb)",
+        ),
+      )
+    ),
+    test_case(
+      "a renamed binder whose scope uses its written name prints apart",
+      `Quick,
+      () =>
+      prints_as(
+        "typfun T1 -> ((? : T), (? : T1))",
+        parse_renaming(
+          [("Ta", TyVar_Util.renamed("T", 1))],
+          "typfun Ta -> ((? : T), (? : Ta))",
+        ),
+      )
+    ),
+    /* The printer does not know what is in scope where the term is read,
+       so a number could make the name one bound there. */
+    test_case(
+      "a renaming bound outside the term prints as written", `Quick, () =>
+      prints_as(
+        "((? : T), (? : T))",
+        parse_renaming(
+          [("Ta", TyVar_Util.renamed("T", 1))],
+          "((? : T), (? : Ta))",
+        ),
+      )
+    ),
+    test_case(
+      "a renamed binder whose scope uses another renaming of its name prints apart",
+      `Quick,
+      () =>
+      prints_as(
+        "typfun T2 -> ((? : T), (? : T2))",
+        parse_renaming(
+          [
+            ("Ta", TyVar_Util.renamed("T", 1)),
+            ("Tb", TyVar_Util.renamed("T", 2)),
+          ],
+          "typfun Tb -> ((? : Ta), (? : Tb))",
+        ),
+      )
+    ),
+    /* A binder written where its name was free can end up, by substitution,
+       around a renaming of that name. Its whole scope is in the term, so
+       it is the one printed apart; the renaming keeps `T1` for where it
+       prints apart itself. */
+    test_case(
+      "a written binder under a renaming of its name that its scope uses prints apart",
+      `Quick,
+      () =>
+      prints_as(
+        "typfun T -> typfun T2 -> (? : T)",
+        parse_renaming(
+          [("Ta", TyVar_Util.renamed("T", 1))],
+          "typfun Ta -> typfun T -> (? : Ta)",
+        ),
+      )
+    ),
+    test_case(
+      "a written binder whose scope uses a renaming bound outside the term prints apart",
+      `Quick,
+      () =>
+      prints_as(
+        "typfun T2 -> (? : T)",
+        parse_renaming(
+          [("Ta", TyVar_Util.renamed("T", 1))],
+          "typfun T -> (? : Ta)",
+        ),
+      )
+    ),
+    /* A sum's constructor is not a type variable: it neither makes a binder
+       of its name print apart nor prints as one. */
+    test_case(
+      "a renamed binder whose scope holds a constructor of its name prints as written",
+      `Quick,
+      () =>
+      prints_as(
+        "typfun T -> fun (x : T(Int) + C(T)) -> x",
+        parse_renaming(
+          [("Ta", TyVar_Util.renamed("T", 1))],
+          "typfun Ta -> fun (x : T(Int) + C(Ta)) -> x",
+        ),
+      )
+    ),
+    test_case(
+      "a constructor named as a binder printed apart keeps its name",
+      `Quick,
+      () =>
+      prints_as(
+        "typfun T2 -> fun (x : T -> (T(Int) + C(T2))) -> x",
+        parse_renaming(
+          [("Ta", TyVar_Util.renamed("T", 1))],
+          "typfun T -> fun (x : Ta -> (T(Int) + C(T))) -> x",
+        ),
+      )
+    ),
+    test_case("a renaming apart takes no name the term writes", `Quick, () =>
+      prints_as(
+        "typfun T2 -> ((? : T), (? : T1), (? : T2))",
+        parse_renaming(
+          [("Ta", TyVar_Util.renamed("T", 1))],
+          "typfun Ta -> ((? : T), (? : T1), (? : Ta))",
+        ),
+      )
+    ),
     test_case(
       "a renamed type binder prints as written",
       `Quick,

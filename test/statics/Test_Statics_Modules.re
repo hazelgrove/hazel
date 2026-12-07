@@ -1166,6 +1166,17 @@ let test_sig_type_member_matches =
     Some(sig_([type_("T", int()), val_("x", var("T"))])),
   );
 
+/* Sec 13c: A signature as a type argument stands for what it does as an
+   annotation, so a module ascribed it is an argument of that type */
+let test_sig_type_argument =
+  fully_consistent_typecheck(
+    "Signature as a type argument matches it as an annotation",
+    {|let f = typfun A -> fun x : A -> x in
+let m : { let y : Int } = { let y = 1 } in
+f@<{ let y : Int }>(m)|},
+    Some(sig_([val_("y", int())])),
+  );
+
 /* Where the module's own definition of a type member is not yet in scope,
    its value members expect the signature's definition. */
 let test_sig_type_member_defined_later =
@@ -3378,6 +3389,41 @@ let t' = { type u = Int } in
     Some(bool()),
   );
 
+/* A module with no type items binds no type path, so its name leaves the
+   renamed alias in place. Scope renaming stopped at any module-defining
+   let or module and read [t] as the first alias (AI review of #2732, B1). */
+let test_renamed_alias_survives_let_bound_module_without_types =
+  fully_consistent_typecheck(
+    "A renamed alias keeps its meaning past a let-bound module with no type items of its name",
+    {|type t = Int in
+type t = Bool in
+let t = { let v = 1 } in
+(true : t)|},
+    Some(bool()),
+  );
+
+let test_renamed_alias_survives_module_without_types =
+  fully_consistent_typecheck(
+    "A renamed alias keeps its meaning past a module with no type items of its name",
+    {|type N = Int in
+type N = Bool in
+module N = { let v = 1 } in
+(true : N)|},
+    Some(bool()),
+  );
+
+/* A module-defining let inside module braces roots [m.T] at itself, not at
+   the renamed alias [m] (AI review of #2732, B2). */
+let test_module_item_let_bound_module_roots_paths =
+  fully_consistent_typecheck(
+    "A let-bound module inside module braces roots later paths past a renamed alias",
+    {|type m = Int in
+type m = Bool in
+module M = { let m = { type T = String }; let y : m.T = "a" } in
+string_length(M.y)|},
+    Some(int()),
+  );
+
 /* A path root names the newest type or value of its name, so where a value
    of the renamed name is bound, which may be a module, its paths are left
    alone; a bare type of that name still means the renamed alias. */
@@ -4127,6 +4173,102 @@ let test_sig_items_carry_their_members =
     },
   );
 
+/* A module's type item is resolved where it is written: the [S] in [T]
+   names the second, renamed [S], so [N.T] is Bool, as [N.x] is. Reading
+   the item as written would find the first [S] instead, Int. */
+let test_module_type_item_names_renamed_alias =
+  fully_consistent_typecheck(
+    "A module's type item names the renamed alias in scope where it is written",
+    {|type S = Int in
+type S = Bool in
+module N = { type T = S; let x : T = true } in
+let y : N.T = N.x in
+y|},
+    Some(bool()),
+  );
+
+/* [N] is unbound where [U] is written, so [M.U] is unknown, and the later
+   [type N] does not capture it: the one error is the unbound name. */
+let test_module_type_item_unbound_name_not_captured =
+  reports_errors(
+    1,
+    "An unbound name in a module's type item is not captured by a later alias",
+    {|module M = { type U = N } in
+type N = Int in
+let x : M.U = true in
+x|},
+  );
+
+/* The [T] in [x]'s type names the signature's own member [type T = Bool],
+   not an outer [T], so [m.x] is Bool. */
+let test_sig_item_names_its_own_type_member =
+  fully_consistent_typecheck(
+    "A signature's item names its own type member, not an outer alias",
+    {|type T = Int in
+type T = String in
+let f = fun (m : {type T = Bool; let x : T}) -> m.x in
+let y : Bool = f(?) in
+y|},
+    Some(bool()),
+  );
+
+/* A module's name is bound as a value only, never as a type alias too, so
+   it takes over no type of its name, and a type naming one module is not
+   read against another. */
+
+/* [x]'s [N] is the type variable, not the module [N] bound after it, so
+   the ascription is a mismatch. */
+let test_module_shadowing_tvar_keeps_variable_types =
+  reports_errors(
+    3,
+    "A module shadowing an abstract type variable leaves the types of earlier variables",
+    {|typfun N -> fun (x : N) -> module N = { type U = Int } in (x : (U = Int))|},
+  );
+
+/* The expected [B.T] names the outer [B], Int, not the inner one, Bool, so
+   [true] does not check, and the inner [B.T] leaving its module's scope is
+   reported too. */
+let test_ascription_under_shadowing_module_keeps_expected_type =
+  reports_errors(
+    4,
+    "A module shadowing a module leaves an expected type naming the outer one",
+    {|module B = { type T = Int } in
+let x : B.T = (module B = { type T = Bool } in (true : B.T)) in
+x|},
+  );
+
+/* [P.A]'s [B] is [M]'s item, Int, not the later alias [B], Bool. */
+let test_nested_module_type_keeps_enclosing_item =
+  fully_consistent_typecheck(
+    "A nested module's type naming an item of its enclosing module is not captured by a later alias",
+    {|module M = { type B = Int; module P = { type A = B } } in
+type B = Bool in
+let z : M.P.A = 1 in
+z + 1|},
+    Some(int()),
+  );
+
+/* [L]'s [A] is [M]'s item, Int, not the later alias [A], Bool. */
+let test_module_recursive_type_keeps_earlier_item =
+  reports_errors(
+    0,
+    "A module's recursive type naming an earlier item of the module is not captured by a later alias",
+    {|module M = { type A = Int; type L = Nil + Cons(A, L) } in
+type A = Bool in
+let l : M.L = Cons(1, Nil) in
+l|},
+  );
+
+/* [x] is bound as a value, so the ascription's [x] is an unbound type: a
+   let whose definition is a variable aliases no type of that variable's
+   name. */
+let test_let_of_variable_is_not_a_type_alias =
+  reports_errors(
+    1,
+    "A let whose definition is a variable does not alias a type of that name", // https://github.com/hazelgrove/hazel/issues/2956
+    {|let y = 1 in type y = Bool in let x = y in (true : x)|},
+  );
+
 let tests = (
   "Statics.Modules",
   [
@@ -4168,6 +4310,7 @@ let tests = (
     test_matching_sig_annotation,
     test_matching_sig_multi,
     test_sig_type_member_matches,
+    test_sig_type_argument,
     test_sig_type_member_defined_later,
     test_sig_type_member_defined_later_mismatch,
     test_sig_type_member_redefined_later,
@@ -4447,6 +4590,9 @@ let tests = (
     test_renamed_alias_leaves_let_bound_module,
     test_renamed_alias_leaves_let_bound_module_alias,
     test_renamed_alias_avoids_let_bound_module_name,
+    test_renamed_alias_survives_let_bound_module_without_types,
+    test_renamed_alias_survives_module_without_types,
+    test_module_item_let_bound_module_roots_paths,
     test_renamed_alias_leaves_module_parameter_paths,
     test_renamed_alias_leaves_signature_member_paths,
     test_renamed_alias_leaves_module_member_paths,
@@ -4490,5 +4636,13 @@ let tests = (
     test_sig_member_keeps_outer_alias_def_mismatch,
     test_sig_module_member_keeps_outer_path_root,
     test_renamed_sig_member_is_found_by_siblings,
+    test_module_type_item_names_renamed_alias,
+    test_module_type_item_unbound_name_not_captured,
+    test_sig_item_names_its_own_type_member,
+    test_module_shadowing_tvar_keeps_variable_types,
+    test_ascription_under_shadowing_module_keeps_expected_type,
+    test_nested_module_type_keeps_enclosing_item,
+    test_module_recursive_type_keeps_earlier_item,
+    test_let_of_variable_is_not_a_type_alias,
   ],
 );
