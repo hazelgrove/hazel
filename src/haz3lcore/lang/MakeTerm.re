@@ -276,7 +276,13 @@ let term_data: ref(TermData.t) = ref(Id.Map.empty);
 
 /* the levels this parse reads, by first piece: secondary collection
    records each one's pieces and skel, so the parse indexes an array and
-   doesn't build the skel again */
+   doesn't build the skel again. The table outlives a parse: [fresh]
+   replaces it, but [for_projection] parses outside [fresh], reading and
+   adding to the last parse's table. Both are safe because [level_of]
+   takes an entry only for the very segment ([phys_equal]) it recorded.
+   First-piece ids are not unique across levels: a projector and the first
+   piece of its unparenthesized syntax share an id, so those two levels
+   evict each other and one of them misses; that costs only the reuse */
 let levels: ref(Segment.SecondaryCollection.levels) =
   ref(Stdlib.Hashtbl.create(1));
 
@@ -304,7 +310,10 @@ let has_concave_grout =
   Array.exists(~f=(p: Piece.t) =>
     switch (p) {
     | Grout({shape: Concave, _}) => true
-    | _ => false
+    | Grout({shape: Convex, _})
+    | Tile(_)
+    | Secondary(_)
+    | Projector(_) => false
     }
   );
 
@@ -2018,9 +2027,10 @@ let consolidate_adopted = (): unit => {
      });
 };
 
-/* every parse runs inside [fresh]: accumulators start empty; masks and
- * any stray lexeme are cleared on exit, even on a raise, while the
- * accumulators stay readable */
+/* every whole-program parse runs inside [fresh] ([for_projection] does
+ * not; see [levels]): accumulators start empty; masks and any stray lexeme
+ * are cleared on exit, even on a raise, while the accumulators stay
+ * readable */
 let fresh =
     (
       ~masks: Id.Map.t(IdTagged.IdTag.incomplete_mask)=Id.Map.empty,
@@ -2080,8 +2090,11 @@ let for_projection =
    * Specifically, it ensures there are no incomplete tiles in the segment, and
    * that no contained sub-segment is non-convex. However, there can still be convex
    * holes, singleton multiholes representing sort errors, non-singleton multiholes
-   * representing missing infix operators, and invalid tokens. */
-  Core.Memo.general(~cache_size_bound=8, (seg: Segment.t) =>
+   * representing missing infix operators, and invalid tokens.
+   * Large bound, unlike [go]: each key is one projector's syntax, and
+   * projector views ask for every projector on the page, so a small LRU
+   * misses on every call once a page has more projectors than the bound. */
+  Core.Memo.general(~cache_size_bound=1000, (seg: Segment.t) =>
     if (!Segment.deep_tile_complete(seg)) {
       None; /* Returns None if any subsegment contains incomplete tiles */
     } else if (Segment.is_padded(seg)) {
@@ -2113,10 +2126,7 @@ let for_projection =
           | {term: Prod(_), _} => None
           | _ => Some(Typ(typ(unsorted)))
           }
-        | TPat =>
-          switch (tpat(unsorted)) {
-          | _ => Some(TPat(tpat(unsorted)))
-          }
+        | TPat => Some(TPat(tpat(unsorted)))
         /* Rul case below prevents returning pseudo-terms
          * consisting of case scrutinee + rule(s) */
         | Rul => None
@@ -2169,7 +2179,9 @@ let from_zip_for_sem_with_completion = (z: Zipper.t, ~root: Sort.t) => {
 };
 
 let from_zip_for_sem_with_completion =
-  /* small for the same reason as [go]: keys pin zippers */
+  /* keyed on [z] alone, this caches the closure awaiting [~root], so the
+     body runs on every call and the memo never hits (nor did it at bound
+     1000); the small bound only limits the zippers it pins */
   Core.Memo.general(~cache_size_bound=8, from_zip_for_sem_with_completion);
 
 let from_zip_for_sem = (z, ~root) =>

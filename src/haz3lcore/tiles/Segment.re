@@ -1531,7 +1531,7 @@ module SecondaryCollection = {
         | Piece.Tile(t) => Some(t.id)
         | Piece.Projector(p) => Some(p.id)
         | Piece.Grout(g) => Some(g.id)
-        | _ => None
+        | Piece.Secondary(_) => None
         }
       );
 
@@ -1570,7 +1570,7 @@ module SecondaryCollection = {
                 );
             | Piece.Grout({id, _}) =>
               acc := Id.Map.add(id, (before, after), acc^)
-            | _ => ()
+            | Piece.Secondary(_) => ()
             };
           },
       arr,
