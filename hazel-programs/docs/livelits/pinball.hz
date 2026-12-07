@@ -505,8 +505,10 @@ let ^pinball = {
       [Html.node("rect", [Attr.create("x", "551"), at("y", 968. +. pull *. 0.22), Attr.create("width", "24"), Attr.create("height", "10"),
                           Attr.create("fill", b.ink)], []),
        let (bx, by) = ball_at(b, g) in
-       Html.node("circle", [at("cx", bx), at("cy", by), Attr.create("r", "12"), Attr.create("fill", "#e8e8e8"),
-                            Attr.create("stroke", "#888888"), Attr.create("stroke-width", "2")], [])] @
+       # the ball: gold on a mezzanine (level 1), light grey on the table below (Matthew: "a different ball color for in mezzanine versus under it") #
+       let up = g.lv >=. 1. in
+       Html.node("circle", [at("cx", bx), at("cy", by), Attr.create("r", "12"), Attr.create("fill", if up then "#ffd166" else "#e8e8e8"),
+                            Attr.create("stroke", if up then "#b8860b" else "#888888"), Attr.create("stroke-width", "2")], [])] @
       draw_strikes(strikes, g.t));
 
   let view = fun m : Model -> Pure(
