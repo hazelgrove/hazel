@@ -260,12 +260,12 @@ let go_region =
 let rec completed_rule_lines =
         (completed: Id.Map.t(unit), seg: Segment.t): list(Id.t) => {
   let settled = lazy(Id.Map.is_empty(incomplete_ids(seg)));
-  let rec go = (lb: option(Id.t), seg: Segment.t) =>
+  let rec scan = (lb: option(Id.t), seg: Segment.t) =>
     switch (seg) {
     | [] => []
     | [Piece.Secondary(w), ...rest] when Secondary.is_linebreak(w) =>
-      go(Some(w.id), rest)
-    | [Secondary(w), ...rest] when Secondary.is_space(w) => go(lb, rest)
+      scan(Some(w.id), rest)
+    | [Secondary(w), ...rest] when Secondary.is_space(w) => scan(lb, rest)
     | [Tile(t), ...rest] =>
       let here =
         switch (lb) {
@@ -280,10 +280,10 @@ let rec completed_rule_lines =
         };
       here
       @ List.concat_map(t.children, ~f=completed_rule_lines(completed))
-      @ go(None, rest);
-    | [_, ...rest] => go(None, rest)
+      @ scan(None, rest);
+    | [_, ...rest] => scan(None, rest)
     };
-  go(None, seg);
+  scan(None, seg);
 };
 
 let go = (~before: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>

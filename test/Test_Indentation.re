@@ -1223,6 +1223,31 @@ let block_end_enter_tests = [
     ~typed="+ 1",
     ~expected="let f =\n  fun y ->\n    y\n    + 1\nin\nf",
   ),
+  block_end_enter(
+    ~name="case: last arm still goes to arm level for the next `|`",
+    ~init="case x\n| A => 1\n| B => 2¦\nend",
+    ~typed="| C => 3",
+    ~expected="case x\n| A => 1\n| B => 2\n| C => 3\nend",
+  ),
+  block_end_enter(
+    ~name="empty line: Enter on a blank line above `in`",
+    ~init="let x =\n  1\n¦\nin\nx",
+    ~typed="+ 2",
+    ~expected="let x =\n  1\n\n  + 2\nin\nx",
+  ),
+  block_end_enter(
+    ~name="module member: new line stays inside the braces",
+    ~init="module M = {\n  let a = 1;\n  let b = 2;¦\n}\nin\n1",
+    ~typed="let c = 3;",
+    ~expected=
+      "module M = {\n  let a = 1;\n  let b = 2;\n  let c = 3;?\n}\nin\n1",
+  ),
+  block_end_enter(
+    ~name="list: new element above `]` gets the element level",
+    ~init="[\n  1,\n  2¦\n]",
+    ~typed=", 3",
+    ~expected="[\n  1,\n  2\n  , 3\n]",
+  ),
 ];
 
 let tests = [

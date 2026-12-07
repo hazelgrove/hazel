@@ -118,6 +118,27 @@ let reformat_tests = [
     },
   ),
   test_case(
+    "typed rule keeps its indent with auto_reindent off",
+    `Quick,
+    () => {
+      /* the arm-level fix is part of LocalReformat, so it is gated too */
+      let got =
+        Test_Editing.perform(
+          Test_Editing.parse_with_caret(
+            "case x\n| A =>\n  1¦\n# todo #\nend",
+          ),
+          type_all("\n| B =>\n2"),
+        )
+        |> text_of;
+      check(
+        string,
+        "rule stays at body level",
+        "case x\n| A =>\n  1\n  | B =>\n  2\n# todo #\nend",
+        got,
+      );
+    },
+  ),
+  test_case(
     "unsettled child is preserved as typed",
     `Quick,
     () => {
