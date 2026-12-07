@@ -70,7 +70,8 @@ let _ = ^^probe_drawer(tree) in
 # A probe inside a function has a sample per call. #
 # Double-click a sample to show all of them. #
 # Folds are shared by path: open `visits` in one sample #
-# and it opens in every sample. #
+# and it opens in every sample. A group short enough to #
+# fit on its line shows whole, open or not. #
 # Width: resizing the first sample resizes them all. A #
 # later sample resizes alone, so it stays under the pointer. #
 let plots = [

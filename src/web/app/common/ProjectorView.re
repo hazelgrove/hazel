@@ -371,11 +371,11 @@ let below_wrapper =
           -. (font_metrics.col_width *. float_of_int(origin_col)),
           /* in code-line units, as the content is (font_metrics.row_height
              can differ in the last decimal and show a needless scrollbar),
-             plus the 1px top border (border-box) */
+             plus the 2px top border (border-box; proj-probe.css) */
           switch (rows) {
           | Some(n) =>
             Printf.sprintf(
-              " max-height: calc(%d * var(--line-height) * var(--base-font-size) + 1px);",
+              " max-height: calc(%d * var(--line-height) * var(--base-font-size) + 2px);",
               n,
             )
           | None => ""
