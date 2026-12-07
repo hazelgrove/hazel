@@ -9,7 +9,9 @@ let evaluate:
   ) =>
   (Exp.t, EvaluatorState.t);
 
-/* Doesn't include steps in re-used evaluation. Used in perf testing. */
+/* evaluate, also returning the work done: the steps the trampoline
+   actually took, a reused result counting as one. Unlike the state's
+   step_count, it drops when results are reused. For Test_PerfBudgets. */
 let evaluate_counting_trampoline_steps:
   (
     ~prev: EvaluatorState.incr_eval=?,

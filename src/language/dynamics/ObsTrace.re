@@ -12,9 +12,13 @@ open Util;
  *   without renumbering. Closes pair with opens by bracket structure.
  * - Enter-data (arg + call frame, observable only when the Ap steps)
  *   attaches to the matching OPEN span, so its lifetime is bracket-scoped
- *   — no side table. A node is evaluated at most once per call-stack
- *   instance (no step rebuilds a redex under its own id), so at most one
- *   span per (id, stack) key is open and the match is unambiguous.
+ *   — no side table. While a node's span is open, the node is not
+ *   evaluated again under the same call-stack instance, so at most one
+ *   span per (id, stack) key is open and the match is unambiguous. A node
+ *   can still be evaluated more than once in sequence: a recursive let
+ *   with a tuple pattern re-evaluates its fixpoint, under the fixpoint's
+ *   id, at each lookup of a bound name (Transition's FixF), and each run
+ *   mints its own sample. Those spans close before the next opens.
  *
  * Events are transient evaluation data: carried on EvaluatorState,
  * merged by `append` (segments splice at top-level boundaries with
