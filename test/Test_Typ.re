@@ -333,6 +333,58 @@ let alias_cycle_tests = {
   );
 };
 
+/* Typ.normalize of a type whose binder is named as something in ctx. */
+let normalize_binder_tests = {
+  module F = IdTagged.FreshGrammar;
+  let alias = (ctx, name, id, ty) =>
+    Ctx.extend_alias(ctx, TyVar.of_written(name), id, ty);
+  (
+    "Typ.normalize under binders",
+    [
+      test_case(
+        "an alias of a binder's name is still its definition under the binder",
+        `Quick,
+        () => {
+          let ctx =
+            alias(Ctx.empty, "b", Id.mk(), F.Typ.int())
+            |> alias(_, "is_b", Id.mk(), F.Typ.var("b"));
+          let over = (wrap, body) =>
+            wrap(F.TPat.var("b"), F.Typ.arrow(F.Typ.var("b"), body));
+          List.iter([F.Typ.poly, F.Typ.rec_], ~f=wrap =>
+            check(
+              typ,
+              "is_b is Int",
+              over(wrap, F.Typ.int()),
+              Typ.normalize(ctx, over(wrap, F.Typ.var("is_b"))),
+            )
+          );
+        },
+      ),
+      test_case(
+        "the binder of the recursive type an alias is bound as keeps its name",
+        `Quick,
+        () => {
+          let tpat = F.TPat.var("L");
+          let list =
+            F.Typ.rec_(tpat, F.Typ.prod([F.Typ.int(), F.Typ.var("L")]));
+          check(
+            testable(
+              Fmt.using(Typ.show, Fmt.string),
+              Equality.syntactic.typ,
+            ),
+            "L",
+            list,
+            Typ.normalize(
+              alias(Ctx.empty, "L", TPat.rep_id(tpat), list),
+              F.Typ.var("L"),
+            ),
+          );
+        },
+      ),
+    ],
+  );
+};
+
 let testable_id = testable(Fmt.using(Id.show, Fmt.string), Id.equal);
 
 let unshadow_tests = {
@@ -1292,7 +1344,9 @@ let meet_rec_binder_tests = {
       check(option(typ), name, expected, Typ.meet(ctx, ty1, ty2))
     );
   /* With `x` and `b` aliases of Int, a free `x` or `b` is Int, and must not
-     become the other type's bound variable. Each pair is met both ways. */
+     become the other type's bound variable; nor must the `b` that `is_b`
+     is an alias of, when `is_b` is read under a binder named `b`. Each pair
+     is met both ways. */
   let binder_capture_cases = {
     let ctx =
       List.fold_left(["x", "b"], ~init=ctx, ~f=(ctx, name) =>
@@ -1302,7 +1356,13 @@ let meet_rec_binder_tests = {
           Id.invalid,
           F.Typ.int(),
         )
-      );
+      )
+      |> Ctx.extend_alias(
+           _,
+           TyVar.of_written("is_b"),
+           Id.invalid,
+           F.Typ.var("b"),
+         );
     let consistent = (name, ty1, ty2, expected) =>
       test_case(name, `Quick, () =>
         List.iter([(ty1, ty2), (ty2, ty1)], ~f=((ty1, ty2)) =>
@@ -1347,6 +1407,24 @@ let meet_rec_binder_tests = {
           F.TPat.empty_hole(),
           F.Typ.prod([F.Typ.var("x"), F.Typ.int()]),
         ),
+        false,
+      ),
+      consistent(
+        "an alias of a binder's name is not that binder's variable",
+        poly("b", b => F.Typ.arrow(b, b)),
+        poly("a", a => F.Typ.arrow(a, F.Typ.var("is_b"))),
+        false,
+      ),
+      consistent(
+        "an alias of a binder's name is still its definition under the binder",
+        rec_("b", b => F.Typ.prod([b, F.Typ.int()])),
+        rec_("a", a => F.Typ.prod([a, F.Typ.var("is_b")])),
+        true,
+      ),
+      consistent(
+        "an alias of the name both binders share is neither's variable",
+        poly("b", b => F.Typ.arrow(b, b)),
+        poly("b", b => F.Typ.arrow(b, F.Typ.var("is_b"))),
         false,
       ),
       consistent(
@@ -1670,6 +1748,7 @@ let meet_out_of_phase_tests = {
 
 let tests = [
   meet_tests,
+  normalize_binder_tests,
   meet_rec_binder_tests,
   meet_rec_tests,
   meet_out_of_phase_tests,

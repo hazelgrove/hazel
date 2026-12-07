@@ -484,6 +484,103 @@ let bind_tvar =
   (bind_named(ctx, ~name, tp, kind), name, tp);
 };
 
+/* Whether ctx binds the name of [tp], a binder inside a type read where
+   ctx is in scope, as something else. A binder is named apart only from
+   the context it was written in, so ctx may since have bound its name,
+   and an alias expanded under the binder may mention that binding, which
+   the binder must not capture. The alias a recursive type is bound as
+   (recursive_def) is not something else: the alias and the binder stand
+   for the same type. */
+let shadows = (ctx: Ctx.t, tp: TPat.t): bool =>
+  switch (TPat.tyvar_of_utpat(tp)) {
+  | None => false
+  | Some(name) =>
+    switch (Ctx.lookup_tvar(ctx, name)) {
+    | None => false
+    | Some(Abstract) => true
+    | Some(Singleton(_)) =>
+      !
+        Option.equal(
+          Id.equal,
+          Ctx.lookup_tvar_id(ctx, name),
+          Some(TPat.rep_id(tp)),
+        )
+    }
+  };
+
+/* ctx extended to read [body] under its binder [tp], with the binder and
+   body to read: a binder that shadows is first renamed apart from ctx and
+   from the body. */
+let under_binder = (ctx: Ctx.t, tp: TPat.t, body: t): (Ctx.t, TPat.t, t) => {
+  let (tp, body) =
+    switch (TPat.tyvar_of_utpat(tp)) {
+    | Some(name) when shadows(ctx, tp) =>
+      let free = free_vars(body);
+      let fresh =
+        TyVar.fresh(
+          ~taken=
+            x => is_bound(ctx, x) || List.mem(free, x, ~equal=TyVar.equal),
+          name,
+        );
+      (TPat.rename(fresh, tp), subst(Var(fresh) |> temp, tp, body));
+    | Some(_)
+    | None => (tp, body)
+    };
+  (Ctx.extend_dummy_tvar(ctx, tp), tp, body);
+};
+
+/* One binder to compare the bodies of two binding forms under where ctx
+   is in scope, [body1] bound by [tp1] and [body2] by [tp2], with each body
+   renamed to it. Its name must not be free in either form, or renaming
+   would capture that free variable, and it must not shadow: the second
+   binder, else the first, else one of them renamed apart. */
+let shared_binder =
+    (ctx: Ctx.t, tp1: TPat.t, body1: t, tp2: TPat.t, body2: t)
+    : (TPat.t, t, t) => {
+  let free = (tp, body) =>
+    lazy(free_vars(~bound=Option.to_list(TPat.tyvar_of_utpat(tp)), body));
+  let (free1, free2) = (free(tp1, body1), free(tp2, body2));
+  let free_in = (x, free) =>
+    List.mem(Lazy.force(free), x, ~equal=TyVar.equal);
+  let rename = (x, tp, body) => subst(Var(x) |> temp, tp, body);
+  /* [tp], of name [x], renamed apart from both forms and from ctx; it keeps
+     its id, so the shared binder is still one written in the program. */
+  let fresh_binder = (x, tp) => {
+    let fresh_name =
+      TyVar.fresh(
+        ~taken=
+          x' =>
+            is_bound(ctx, x') || free_in(x', free1) || free_in(x', free2),
+        x,
+      );
+    (
+      TPat.rename(fresh_name, tp),
+      rename(fresh_name, tp1, body1),
+      rename(fresh_name, tp2, body2),
+    );
+  };
+  switch (TPat.tyvar_of_utpat(tp1), TPat.tyvar_of_utpat(tp2)) {
+  | (Some(x1), Some(x2)) when TyVar.equal(x1, x2) && !shadows(ctx, tp1) => (
+      tp1,
+      body1,
+      body2,
+    ) /* no renaming needed */
+  | (_, Some(x2)) when !free_in(x2, free1) && !shadows(ctx, tp2) => (
+      tp2,
+      rename(x2, tp1, body1),
+      body2,
+    )
+  | (Some(x1), _) when !free_in(x1, free2) && !shadows(ctx, tp1) => (
+      tp1,
+      body1,
+      rename(x1, tp2, body2),
+    )
+  | (Some(x), _) => fresh_binder(x, tp1)
+  | (None, Some(x)) => fresh_binder(x, tp2)
+  | (None, None) => (tp2, body1, body2)
+  };
+};
+
 /* The type variable that `x`, written where ctx is in scope, refers to:
    the latest one bound under that written name. A renaming refers to
    itself. None when nothing in ctx is bound under `x`. */
@@ -1320,9 +1417,11 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
     /* NOTE: Dummy tvar added has fake id but shouldn't matter
        as in current implementation Recs do not occur in the
        surface syntax, so we won't try to jump to them. */
-    Rec(tpat, normalize(Ctx.extend_dummy_tvar(ctx, tpat), ty)) |> rewrap
-  | Poly(name, ty) =>
-    Poly(name, normalize(Ctx.extend_dummy_tvar(ctx, name), ty)) |> rewrap
+    let (ctx, tpat, ty) = under_binder(ctx, tpat, ty);
+    Rec(tpat, normalize(ctx, ty)) |> rewrap;
+  | Poly(tpat, ty) =>
+    let (ctx, tpat, ty) = under_binder(ctx, tpat, ty);
+    Poly(tpat, normalize(ctx, ty)) |> rewrap;
   | ProofOf(_) => ty // Todo: should we normalize this?
   | Sig(items) =>
     /* Desugar signature to labeled tuple type:
@@ -1446,7 +1545,8 @@ let has_fun_up_to_aliases = (ctx: Ctx.t, ty: t): bool => {
         | ExplicitNonlabel => false
         | List(t) => go(~depth=depth + 1, ctx, t)
         | Rec(tp, t) =>
-          go(~depth=depth + 1, Ctx.extend_dummy_tvar(ctx, tp), t)
+          let (ctx, _, t) = under_binder(ctx, tp, t);
+          go(~depth=depth + 1, ctx, t);
         | Sum(sm) =>
           List.exists(
             ~f=
@@ -1496,7 +1596,8 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
       | (Poly(tp1, x), Poly(tp2, y)) =>
         switch (TPat.tyvar_of_utpat(tp1), TPat.tyvar_of_utpat(tp2)) {
         | (Some(n1), Some(n2)) when TyVar.equal(n1, n2) =>
-          go(Ctx.extend_dummy_tvar(ctx, tp1), x, y)
+          let (tp, x, y) = shared_binder(ctx, tp1, x, tp2, y);
+          go(Ctx.extend_dummy_tvar(ctx, tp), x, y);
         | _ => fast_equal(a, b)
         }
       /* Atoms, Unknowns, Labels, and anything alias-free: fast_equal
@@ -1523,48 +1624,6 @@ let recursive_def = (tpat: TPat.t, def: t): alias_def =>
 
 let canonicalize = (ctx: Ctx.t, ty: t): t =>
   normalize(~expand=_ => false, ctx, ty);
-
-/* One binder to compare the bodies of two binding forms under, [body1]
-   bound by [tp1] and [body2] by [tp2], with each body renamed to it. Its
-   name must not be free in either form, or renaming would capture that
-   free variable: the second binder, else the first, else one of them
-   renamed apart. */
-let shared_binder =
-    (tp1: TPat.t, body1: t, tp2: TPat.t, body2: t): (TPat.t, t, t) => {
-  let free = (tp, body) =>
-    lazy(free_vars(~bound=Option.to_list(TPat.tyvar_of_utpat(tp)), body));
-  let (free1, free2) = (free(tp1, body1), free(tp2, body2));
-  let free_in = (x, free) =>
-    List.mem(Lazy.force(free), x, ~equal=TyVar.equal);
-  let rename = (x, tp, body) => subst(Var(x) |> temp, tp, body);
-  /* [tp], of name [x], renamed apart from both forms; it keeps its id, so
-     the shared binder is still one written in the program. */
-  let fresh_binder = (x, tp) => {
-    let fresh_name =
-      TyVar.fresh(~taken=x' => free_in(x', free1) || free_in(x', free2), x);
-    (
-      TPat.rename(fresh_name, tp),
-      rename(fresh_name, tp1, body1),
-      rename(fresh_name, tp2, body2),
-    );
-  };
-  switch (TPat.tyvar_of_utpat(tp1), TPat.tyvar_of_utpat(tp2)) {
-  | (Some(x1), Some(x2)) when TyVar.equal(x1, x2) => (tp1, body1, body2) /* no renaming needed */
-  | (_, Some(x2)) when !free_in(x2, free1) => (
-      tp2,
-      rename(x2, tp1, body1),
-      body2,
-    )
-  | (Some(x1), _) when !free_in(x1, free2) => (
-      tp1,
-      body1,
-      rename(x1, tp2, body2),
-    )
-  | (Some(x), _) => fresh_binder(x, tp1)
-  | (None, Some(x)) => fresh_binder(x, tp2)
-  | (None, None) => (tp2, body1, body2)
-  };
-};
 
 let rec meet =
         (~seen: list((t, t))=[], ctx: Ctx.t, ty1: t, ty2: t): option(t) => {
@@ -1626,7 +1685,7 @@ let rec meet =
   | (ProdExtension(_), _) => meet'(weak_head_normalize(ctx, ty1), ty2)
   | (_, ProdExtension(_)) => meet'(ty1, weak_head_normalize(ctx, ty2))
   | (Rec(tp1, body1), Rec(tp2, body2)) =>
-    let (tp, body1, body2) = shared_binder(tp1, body1, tp2, body2);
+    let (tp, body1, body2) = shared_binder(ctx, tp1, body1, tp2, body2);
     let+ ty_body = meet(~seen, Ctx.extend_dummy_tvar(ctx, tp), body1, body2);
     Rec(tp, ty_body) |> temp;
   /* A recursive type meets a structural one through its unrolling; a
@@ -1636,7 +1695,7 @@ let rec meet =
   | (_, Rec(_)) =>
     through_unrolling(ty2, ty1, (~seen, ty2') => meet(~seen, ctx, ty1, ty2'))
   | (Poly(tp1, body1), Poly(tp2, body2)) =>
-    let (tp, body1, body2) = shared_binder(tp1, body1, tp2, body2);
+    let (tp, body1, body2) = shared_binder(ctx, tp1, body1, tp2, body2);
     let+ ty_body = meet(~seen, Ctx.extend_dummy_tvar(ctx, tp), body1, body2);
     Poly(tp, ty_body) |> temp;
   | (Poly(_), _) => None
