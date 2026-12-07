@@ -258,21 +258,21 @@ let fast_equal_tests = (
    and the aliases cycle; bound with Typ.extend_alias, A's B stays the
    unbound name it was where A was defined. */
 let alias_cycle_tests = {
-  let pp = Fmt.using(Typ.show, Fmt.string);
-  /* which name the cap stops on depends on its parity */
-  let stuck =
-    testable(pp, (_, ty) =>
-      switch (Typ.term_of(ty)) {
-      | Var(x) =>
-        List.mem(["A", "B"], TyVar.written(x), ~equal=String.equal)
-      | _ => false
-      }
-    );
+  /* Which name the cap stops on depends on its parity, so either is
+     stuck. */
+  let check_stuck = (msg, ty) =>
+    switch (Typ.term_of(ty)) {
+    | Var(x)
+        when List.mem(["A", "B"], TyVar.written(x), ~equal=String.equal) =>
+      ()
+    | _ => failf("%s: expected A or B unexpanded, got %s", msg, Typ.show(ty))
+    };
   /* fast_equal ignores unknowns' provenance, which is what is under test */
-  let invalid = name =>
-    testable(pp, (_, ty) =>
-      switch (Typ.term_of(ty)) {
-      | Unknown(Hole(Invalid(n))) => String.equal(n, name)
+  let invalid =
+    testable(Fmt.using(Typ.show, Fmt.string), (expected, actual) =>
+      switch (Typ.term_of(expected), Typ.term_of(actual)) {
+      | (Unknown(Hole(Invalid(n))), Unknown(Hole(Invalid(m)))) =>
+        String.equal(n, m)
       | _ => false
       }
     );
@@ -297,12 +297,9 @@ let alias_cycle_tests = {
                  Var(TyVar.of_written("A")) |> Typ.temp,
                );
           let var_a = Var(TyVar.of_written("A")) |> Typ.temp;
-          let expected = Var(TyVar.of_written("B")) |> Typ.temp;
-          check(stuck, "normalize", expected, Typ.normalize(ctx, var_a));
-          check(
-            stuck,
+          check_stuck("normalize", Typ.normalize(ctx, var_a));
+          check_stuck(
             "weak_head_normalize",
-            expected,
             Typ.weak_head_normalize(ctx, var_a),
           );
         },
@@ -325,7 +322,7 @@ let alias_cycle_tests = {
                  Var(TyVar.of_written("A")) |> Typ.temp,
                );
           check(
-            invalid("B"),
+            invalid,
             "A means an invalid type",
             Unknown(Hole(Invalid("B"))) |> Typ.temp,
             Typ.normalize(ctx, Var(TyVar.of_written("A")) |> Typ.temp),
