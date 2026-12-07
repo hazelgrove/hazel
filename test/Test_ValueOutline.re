@@ -425,10 +425,90 @@ let test_reset_restores_drawer = () => {
   );
 };
 
+/* A shift-drag and Shift+Left/Right share one narrowest width, so a step
+   from a dragged width never jumps. */
+let test_drawer_width_floor = () => {
+  let (module P) = ProjectorInit.to_module(Probe);
+  let str = sexp => Sexplib.Sexp.to_string(sexp);
+  let width_after = (w: int): option(int) =>
+    P.update(
+      str(ProbeProj.sexp_of_probe_model(ProbeProj.init_probe_model)),
+      {
+        id: Id.invalid,
+        syntax: [],
+        statics: None,
+        dynamics: None,
+        elaborated: None,
+        utility: u,
+      },
+      str(ProbeProj.sexp_of_action(SetDrawerWidth(w))),
+    )
+    |> Sexplib.Sexp.of_string
+    |> ProbeProj.probe_model_of_sexp
+    |> (m => m.drawer_width);
+  check(
+    option(int),
+    "a narrow drag stops at the floor",
+    Some(min_width),
+    width_after(12),
+  );
+  check(option(int), "a wider one is kept", Some(36), width_after(36));
+};
+
+/* A long list inside a record; a root tuple too wide to open; a root
+   leaf that isn't a group. */
+let nested_long = {|let squares: Int -> [Int] = fun n -> if n == 0 then [] else squares(n - 1) @ [n * n] in ^^probe((xs = squares(300), y = 1))|};
+let wide_tuple =
+  "^^probe(("
+  ++ String.concat(
+       ~sep=", ",
+       List.init(18, ~f=i => Printf.sprintf({|"string number %d"|}, i)),
+     )
+  ++ "))";
+let root_leaf = "^^probe(42)";
+
+let test_other_shapes = () => {
+  check_lines("a root number is one row", ["42"], show(value(root_leaf)));
+  let nested = show(value(nested_long));
+  check(
+    bool,
+    "a nested long list stays within the drawer",
+    true,
+    List.length(nested) <= 15,
+  );
+  check(
+    bool,
+    "and still shows its first items",
+    true,
+    List.exists(nested, ~f=contains("xs = [1, 4, ")),
+  );
+  let wide = show(value(wide_tuple));
+  check(
+    bool,
+    "a wide root tuple stays within the drawer",
+    true,
+    List.length(wide) <= 15,
+  );
+  check(
+    bool,
+    "and shows its first item",
+    true,
+    List.exists(wide, ~f=contains("string number 0")),
+  );
+};
+
 /* Every row fits the width, at any width, for every value. */
 let test_rows_fit_width = () =>
   List.iter(
-    [beds, squares(60), squares(600), tree],
+    [
+      beds,
+      squares(60),
+      squares(600),
+      tree,
+      nested_long,
+      wide_tuple,
+      root_leaf,
+    ],
     ~f=code => {
       let v = value(code);
       List.iter([24, 32, 40, 50, 64, 80, 110], ~f=width =>
@@ -449,7 +529,15 @@ let test_rows_fit_width = () =>
 /* The fit never needs more rows than the cap (from 3 rows up). */
 let test_fit_within_cap = () =>
   List.iter(
-    [beds, squares(60), squares(600), tree],
+    [
+      beds,
+      squares(60),
+      squares(600),
+      tree,
+      nested_long,
+      wide_tuple,
+      root_leaf,
+    ],
     ~f=code => {
       let v = value(code);
       List.iter(
@@ -511,6 +599,8 @@ let tests = (
       `Quick,
       test_reset_restores_drawer,
     ),
+    test_case("drawer width floor", `Quick, test_drawer_width_floor),
+    test_case("other shapes", `Quick, test_other_shapes),
     test_case("rows fit the width", `Quick, test_rows_fit_width),
     test_case("fit stays within the cap", `Quick, test_fit_within_cap),
   ],

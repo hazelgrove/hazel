@@ -391,13 +391,6 @@ let select_samples =
 let seg_of_exp = ProbeUtil.seg_of_exp;
 let abbreviated_seg_of = ProbeUtil.abbreviated_seg_of;
 
-let pretty_seg_of_value =
-    (utility: utility, ~width: int, exp: Exp.t): Segment.t => {
-  let seg =
-    utility.term_to_seg(~inline=false, Exp(exp |> DHExp.strip_ascriptions));
-  PrettySegment.prettify(~width, seg);
-};
-
 /* rich content at most this many rows renders IN the offside row;
    taller content lives in the drawer instead (an explicit activation
    auto-opens it) */
@@ -412,15 +405,12 @@ module DrawerHeight = {
   /* Cap until the drawer's edge is dragged; taller content scrolls
      inside `.below-wrapper`. */
   let max_rows = 15;
+  /* the range a drag of the edge sets */
+  let min_rows = 2;
+  let most_rows = 60;
 
   let cap = (model: probe_model): int =>
     Option.value(model.drawer_rows, ~default=max_rows);
-
-  /* Row count via Measured (a naive top-level linebreak scan undercounts
-   * because reassemble re-nests the formatter's flat output). */
-  let row_count = (seg: Segment.t): int =>
-    Measured.of_segment(seg, ProjectorCore.Shape.Map.empty, Id.Map.empty)
-    |> Measured.total_rows;
 
   /* The first sample's width is the probe's, and resizing it resizes them
      all. A later sample can be resized on its own: resizing it for all
@@ -1942,7 +1932,7 @@ let key_handler =
       );
     let step = dir == "ArrowRight" ? 4 : (-4);
     Many([
-      local(SetDrawerWidth(max(20, width + step))),
+      local(SetDrawerWidth(width + step)),
       Stop_propagation,
       Prevent_default,
     ]);
@@ -2529,9 +2519,17 @@ module DrawerEdge = {
   /* The drawer's bottom edge. Dragging it sets the probe's height cap; the
      fit then opens or folds groups to use the rows. Moves are tracked on
      the document, since a captured pointer sends no mousemove. */
+  /* the document listeners of the drag in progress; a pointerup lost
+     outside the window leaves them here until the next drag starts */
+  let listeners = ref([]);
+  let stop = () => {
+    List.iter(listeners^, ~f=Dom_html.removeEventListener);
+    listeners := [];
+  };
   let view =
       (~model: probe_model, ~focus: unit => Effect.t(unit), local): Node.t => {
     let start = (e: Js.t(Dom_html.pointerEvent)) => {
+      stop();
       let wrapper: option(Js.t(Dom_html.element)) =
         Js.Opt.to_option(e##.currentTarget)
         |> Option.bind(~f=edge =>
@@ -2549,15 +2547,16 @@ module DrawerEdge = {
         let top = w##getBoundingClientRect##.top;
         let (_, row_height) = JsUtil.font_metrics_from_specimen();
         let last = ref(DrawerHeight.cap(model));
-        let listeners = ref([]);
-        let stop = () => {
-          List.iter(listeners^, ~f=Dom_html.removeEventListener);
-          listeners := [];
-        };
         let move = (ev: Js.t(Dom_html.pointerEvent)) => {
           let y = float_of_int(ev##.clientY) -. top;
           let r =
-            max(2, min(60, int_of_float(Float.round(y /. row_height))));
+            max(
+              DrawerHeight.min_rows,
+              min(
+                DrawerHeight.most_rows,
+                int_of_float(Float.round(y /. row_height)),
+              ),
+            );
           if (r != last^) {
             last := r;
             Ui_effect.Expert.handle(local(SetDrawerRows(r)));
@@ -2697,13 +2696,13 @@ module M: Projector = {
       }
     | SetDrawerRows(n) => {
         ...model,
-        drawer_rows: Some(max(2, n)),
+        drawer_rows: Some(max(DrawerHeight.min_rows, n)),
       }
     | SetDrawerWidth(w) =>
       Settings.version := Settings.version^ + 1;
       {
         ...model,
-        drawer_width: Some(max(8, w)),
+        drawer_width: Some(max(ValueOutline.min_width, w)),
       };
     | ToggleDropdown(did) =>
       Settings.set_open_dropdown(

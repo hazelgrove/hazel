@@ -106,7 +106,56 @@ let rec build = (e: Exp.t): node => {
       }
     | _ => mk(Leaf)
     }
-  | _ => mk(Leaf)
+  /* aggregates that could fold but print flat for now: an indeterminate
+     list, a module, a tuple extension, a deferred application */
+  | Cons(_)
+  | ListConcat(_)
+  | Module(_)
+  | ModuleExp(_)
+  | TupleExtension(_)
+  | DeferredAp(_)
+  /* the rest have no items */
+  | ListLit([])
+  | Tuple([])
+  | Ap(Reverse, _, _)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | TupLabel(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | TypAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Parens(_)
+  | Projector(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | Asc(_) => mk(Leaf)
   };
 };
 
@@ -185,25 +234,61 @@ let rec summary = (u, n: node, b: int): string =>
     "";
   } else {
     switch (n.shape) {
-    /* names and numbers don't shorten; strings and code do */
     | Leaf =>
       switch (Exp.term_of(n.exp)) {
+      /* strings and code shorten */
       | Atom(String(_))
       | Fun(_)
       | Closure(_)
       | TypFun(_)
+      | FixF(_)
       | Cons(_)
       | ListConcat(_)
+      | TupleExtension(_)
+      | TupLabel(_)
       | BinOp(_)
       | UnOp(_)
       | Ap(_)
+      | DeferredAp(_)
+      | TypAp(_)
+      | Dot(_)
       | If(_)
       | Let(_)
-      | Match(_) =>
+      | Match(_)
+      | Seq(_)
+      | Test(_)
+      | HintedTest(_)
+      | Filter(_)
+      | TyAlias(_)
+      | Use(_)
+      | Asc(_)
+      | Parens(_)
+      | Projector(_)
+      | Module(_)
+      | ModuleExp(_)
+      | Theorem(_)
+      | ProofObject(_)
+      | Forall(_)
+      | DrvQuote(_)
+      | MultiHole(_)
+      | DynamicErrorHole(_) =>
         let (seg, _) = ProbeUtil.abbreviated_seg_of(u, b, n.exp);
         let s = one_line(u.seg_to_string(seg));
         cols(s) <= b ? s : ellipsis;
-      | _ => ellipsis
+      /* names, numbers and holes don't */
+      | Atom(Int(_) | SInt(_) | Nat(_) | Float(_) | Bool(_))
+      | Var(_)
+      | Constructor(_)
+      | Label(_)
+      | LivelitName(_)
+      | BuiltinFun(_)
+      | ListLit(_)
+      | Tuple(_)
+      | ExplicitNonlabel
+      | EmptyHole
+      | Deferral(_)
+      | Undefined
+      | Invalid(_) => ellipsis
       }
     | Group(kind, items) =>
       let (o, c) = delims(kind);
@@ -356,6 +441,10 @@ let can_fold_leaf = (key: string): bool => key != "";
 let key_depth = (key: string): int =>
   key == "" ? 0 : List.length(String.split(key, ~on='.'));
 
+/* The narrowest drawer: opened leaves pretty-print at least this wide, and
+   the probe's width doesn't go below it. */
+let min_width = 20;
+
 type cfg = {
   width: int,
   is_open: (string, node) => bool,
@@ -367,6 +456,8 @@ type cfg = {
   folded: ref(list((string, int))),
 };
 
+/* Row count via Measured (a naive top-level linebreak scan undercounts
+   because reassemble re-nests the formatter's flat output). */
 let row_count = (seg: Segment.t): int =>
   Measured.of_segment(seg, ProjectorCore.Shape.Map.empty, Id.Map.empty)
   |> Measured.total_rows;
@@ -455,7 +546,7 @@ let rec emit =
       cfg.is_open(key, n)
         ? {
           let (seg, r) =
-            pretty(u, n, max(20, cfg.width - indent - cols(pre)));
+            pretty(u, n, max(min_width, cfg.width - indent - cols(pre)));
           Row(label, Pretty(key, seg, r), suffix);
         }
         : Row(
