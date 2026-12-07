@@ -523,6 +523,8 @@ let rec without_inserted_ascription = (d: Exp.t): Exp.t =>
     | Match(_)
     | TupleExtension(_)
     | Asc(_)
+    | FilterAction(_)
+    | FilterSelector(_)
     | Module(_)
     | ModuleExp(_) => d
     };
