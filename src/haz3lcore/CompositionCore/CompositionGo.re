@@ -313,7 +313,9 @@ module Local = {
       List.exists(seg, ~f=(p: Piece.t) =>
         switch (p) {
         | Tile(t) => List.exists(t.children, ~f=spans_lines)
-        | p => is_linebreak(p)
+        | Grout(_)
+        | Projector(_) => false
+        | Secondary(_) as p => is_linebreak(p)
         }
       );
     let is_binding_tile = (p: Piece.t): bool =>
@@ -524,7 +526,9 @@ module Local = {
       let content = (p: Piece.t) =>
         switch (p) {
         | Secondary(s) => Some(s.content)
-        | _ => None
+        | Tile(_)
+        | Grout(_)
+        | Projector(_) => None
         };
       List.map(mine, ~f=content) == List.map(theirs, ~f=content)
         ? mine
@@ -535,7 +539,7 @@ module Local = {
                 ...s,
                 id: Id.mk(),
               })
-            | p => p
+            | (Tile(_) | Grout(_) | Projector(_)) as p => p
             }
           );
     };
@@ -586,6 +590,9 @@ module Local = {
         | [p, ...rest] when is_ws(p) => drop_ws(rest)
         | _ => ps
         };
+      /* Relies on the first arm: the caller only reaches here when the next
+         member token is a `;`, so the general arm stops there rather than
+         walking on to a later `;`. */
       let rec drop_join_after = ps =>
         switch (ps) {
         | [] => []
@@ -692,7 +699,9 @@ module Local = {
         | Grout(_) =>
           (k == 0 || is_semi(toks[k - 1]))
           && (k == n - 1 || is_semi(toks[k + 1]))
-        | _ => false
+        | Tile(_)
+        | Secondary(_)
+        | Projector(_) => false
         };
       let sources =
         List.filter(joins, ~f=((_, k)) =>
@@ -884,7 +893,9 @@ module Local = {
 
     /* Materialize the edit's completions. The spacing repair skips what
        the edit left unchanged: that text was lexed, so a bare junction
-       there (`{let`) is authored, not a glom. */
+       there (`{let`) is authored, not a glom. `unchanged` compares each
+       piece with its old version, so on a changed spine it is
+       O(size × depth); fine at slide sizes. */
     let materialize = (~before: Zipper.t, z: Zipper.t): Zipper.t => {
       let originals = EditIdentity.index(Zipper.unselect_and_zip(before));
       let unchanged = (p: Piece.t) =>
@@ -1314,9 +1325,9 @@ module Local = {
     };
     /* Insert a new module member adjacent to an existing one. Collapse the
        member's span to the near edge, then let the separator anchor the
-       splice: after → ";\n" ++ code (the member's original following `;` —
-       or `}` for the last member — ends the new code), before → code ++
-       ";\n". `introduce` trims leading whitespace, so the `;` must lead.
+       splice: after → ";" ++ ws ++ code (ws a space or newline; the member's
+       original following `;` — or `}` for the last member — ends the new
+       code), before → code ++ ";" ++ ws. `introduce` trims leading whitespace, so the `;` must lead.
        The new join then copies a neighbouring one (copy_joins); the
        joiner here is the fallback for a body with no other join. */
     /* Member boundaries: `;` at bracket depth 0, outside strings and

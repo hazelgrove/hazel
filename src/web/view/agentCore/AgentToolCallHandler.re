@@ -96,7 +96,8 @@ let apply_overlay_action =
         ),
       );
     } else {
-      let new_z = Materialize.all(new_z, ~root=Exp);
+      let new_z =
+        CompositionGo.Local.PerformUtils.materialize(~before=z, new_z);
       let new_editor_model = Editor.Model.mk(new_z, ~root=Exp);
       let new_cws =
         CodeWithStatics.Model.mk(~dynamics=editor.dynamics, new_editor_model);
