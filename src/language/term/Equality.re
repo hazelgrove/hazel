@@ -177,18 +177,31 @@ let equality =
       | Var(name) => Some(name)
       | Parens(t) when ignore_parens => bare_var(t)
       | Projector(_, t) when ignore_projectors => bare_var(t)
-      | _ => None
+      | Parens(_)
+      | Projector(_)
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | List(_)
+      | Arrow(_)
+      | Sum(_)
+      | Prod(_)
+      | ExplicitNonlabel
+      | Label(_)
+      | TupLabel(_)
+      | Rec(_)
+      | Poly(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | ProofOf(_)
+      | Sig(_) => None
       };
     let variant = (v: ConstructorMap.variant(Typ.t)) =>
       switch (v) {
       | BadEntry(t) =>
         switch (bare_var(t)) {
         | Some(name) =>
-          ConstructorMap.Variant(
-            name,
-            ConstructorMap.mk_variant_ann(~ids=IdTagged.ids(t), ()),
-            None,
-          )
+          ConstructorMap.Variant(name, ConstructorMap.empty_variant_ann, None)
         | None => v
         }
       | Variant(_) => v
@@ -222,12 +235,6 @@ let equality =
     | (TupLabel(_), Tuple([{term: TupLabel(_), _} as field]))
         when labeled_field_as_tuple =>
       exp'(e1, field)
-    | (
-        TupLabel({term: ExplicitNonlabel, _}, e1),
-        TupLabel({term: ExplicitNonlabel, _}, e2),
-      )
-        when ignore_explicit_unlabelling =>
-      exp'(e1, e2)
     | (TupLabel({term: ExplicitNonlabel, _}, e1), _)
         when ignore_explicit_unlabelling =>
       exp'(e1, e2)
@@ -249,8 +256,13 @@ let equality =
         * 3. Free variable handler:  if the variable on the left is free, we give it to the free variable handler
         *    which is used by match_exp to handle matching variables.
      */
+    /* A bound variable is not the builtin of the same name, so only a free
+       one matches. */
     | (BuiltinFun(f), Var(x))
-    | (Var(x), BuiltinFun(f)) when builtins_as_vars => String.equal(f, x)
+    | (Var(x), BuiltinFun(f))
+        when
+          builtins_as_vars && Alphas.are_alpha_equiv(x, x, alphas_exp) == Free =>
+      String.equal(f, x)
     | (Var(x), Var(y)) =>
       OptUtil.Syntax.(
         switch (Alphas.are_alpha_equiv(x, y, alphas_exp)) {
@@ -543,12 +555,6 @@ let equality =
     | (_, Parens(x)) when ignore_parens => pne(p1, x)
     | (Projector(_, x), _) when ignore_projectors => pne(x, p2)
     | (_, Projector(_, x)) when ignore_projectors => pne(p1, x)
-    | (
-        TupLabel({term: ExplicitNonlabel, _}, x),
-        TupLabel({term: ExplicitNonlabel, _}, y),
-      )
-        when ignore_explicit_unlabelling =>
-      pne(x, y)
     | (Tuple([{term: TupLabel(_), _} as field]), TupLabel(_))
         when labeled_field_as_tuple =>
       pne(field, p2)
@@ -596,7 +602,23 @@ let equality =
       List.length(ps1) == List.length(ps2)
       && List.for_all2_exn(ps1, ps2, ~f=pne)
     | (Ap(f1, a1), Ap(f2, a2)) => pne(f1, f2) && pne(a1, a2)
-    | _ => false
+    | (
+        Invalid(_) | EmptyHole | MultiHole(_) | Wild | ExplicitNonlabel |
+        Atom(_) |
+        ListLit(_) |
+        Constructor(_) |
+        Cons(_) |
+        Var(_) |
+        Tuple(_) |
+        Label(_) |
+        TupLabel(_) |
+        Parens(_) |
+        Projector(_) |
+        Ap(_) |
+        Asc(_),
+        _,
+      ) =>
+      false
     };
   }
   and mod_ =
@@ -651,12 +673,6 @@ let equality =
     | (_, Projector(_, x)) when ignore_projectors => pat'(p1, x)
     | (Asc(x, _), _) when ignore_ascriptions => pat'(x, p2)
     | (_, Asc(x, _)) when ignore_ascriptions => pat'(p1, x)
-    | (
-        TupLabel({term: ExplicitNonlabel, _}, x),
-        TupLabel({term: ExplicitNonlabel, _}, y),
-      )
-        when ignore_explicit_unlabelling =>
-      pat'(x, y)
     | (Tuple([{term: TupLabel(_), _} as field]), TupLabel(_))
         when labeled_field_as_tuple =>
       pat'(field, p2)
@@ -788,12 +804,6 @@ let equality =
     | (TupLabel(_), Prod([{term: TupLabel(_), _} as field]))
         when labeled_field_as_tuple =>
       typ'(t1, field)
-    | (
-        TupLabel({term: ExplicitNonlabel, _}, t1),
-        TupLabel({term: ExplicitNonlabel, _}, t2),
-      )
-        when ignore_explicit_unlabelling =>
-      typ'(t1, t2)
     | (TupLabel({term: ExplicitNonlabel, _}, t1), _)
         when ignore_explicit_unlabelling =>
       typ'(t1, t2)
