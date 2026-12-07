@@ -420,6 +420,13 @@ let shape_values_walked = ref(0);
    ensure_subs): set by a link, ?ticks=commit or ?ticks=transient (DeepLink) */
 let tick_gesture: ref(HazelDOM.gesture) = ref(HazelDOM.Transient);
 
+/* (^ticket(994)) a use whose state is aside: its shape from the stored
+   state, not from the placeholder in the text (set inside M, where the
+   store is) */
+let aside_shape_hook:
+  ref((TermBase.Exp.t, TermBase.Exp.t) => option(option(ProjectorShape.t))) =
+  ref((_, _) => None);
+
 module M: Projector = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type model = unit;
@@ -723,7 +730,14 @@ module M: Projector = {
       (TermBase.Exp.t, TermBase.Exp.t, option(ProjectorShape.t), bool),
     ) =
     Hashtbl.create(16);
-  let model_shape =
+  let rec model_shape =
+          (info: info, def_elab: TermBase.Exp.t, model: TermBase.Exp.t)
+          : option(ProjectorShape.t) =>
+    switch (aside_shape_hook^(def_elab, model)) {
+    | Some(shape) => shape
+    | None => model_shape_of_sample(info, def_elab, model)
+    }
+  and model_shape_of_sample =
       (info: info, def_elab: TermBase.Exp.t, model: TermBase.Exp.t)
       : option(ProjectorShape.t) => {
     let latest =
@@ -1888,6 +1902,58 @@ module M: Projector = {
       | Error(e) => Error(e)
       }
     };
+  /* the shape of a use whose state is aside, from its stored state: the
+     state carried to a Hazel value and the shape member applied, at most
+     twice a second per use (the carrying is the cost) */
+  let aside_shapes: Hashtbl.t(string, (float, option(ProjectorShape.t))) =
+    Hashtbl.create(4);
+  let () =
+    aside_shape_hook :=
+      (
+        (def_elab, model) =>
+          switch (aside_key(model)) {
+          | None => None
+          | Some(k) =>
+            switch (Hashtbl.find_opt(aside_store, k)) {
+            | None => None
+            | Some(st) =>
+              let now = Util.BenchMarks.now();
+              switch (Hashtbl.find_opt(aside_shapes, k)) {
+              | Some((at, shape)) when now -. at < 500. => Some(shape)
+              | _ =>
+                let shape =
+                  switch (MvuShape.safe_evaluate_open(unsealed(def_elab))) {
+                  | Error(_) => None
+                  | Ok(record) =>
+                    switch (MvuShape.record_field_open(record, "shape")) {
+                    | None => None
+                    | Some(f) =>
+                      switch (MvuShape.strip_wrappers(f).term) {
+                      | Fun(_)
+                      | FixF(_) =>
+                        switch (
+                          MvuShape.safe_evaluate(
+                            IdTagged.FreshGrammar.Exp.ap(
+                              Forward,
+                              f,
+                              MvuShape.close_value(as_hazel(def_elab, st)),
+                            ),
+                          )
+                        ) {
+                        | Ok(v) => UserLivelit.shape_of(v)
+                        | Error(_) => None
+                        }
+                      | _ => UserLivelit.shape_of(MvuShape.close_value(f))
+                      }
+                    }
+                  };
+                Hashtbl.replace(aside_shapes, k, (now, shape));
+                Some(shape);
+              };
+            }
+          }
+      );
+
   /* One action on the state aside, then a repaint: no commit */
   let aside_inject =
       (
