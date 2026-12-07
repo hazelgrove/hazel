@@ -652,7 +652,8 @@ let decide_deduction =
                            switch (Tile.mold(t).nibs) {
                            | ({shape: Convex, _}, {shape: Convex, _}) =>
                              true
-                           | _ => false
+                           | ({shape: Concave(_), _}, _)
+                           | (_, {shape: Concave(_), _}) => false
                            } =>
                        let label = Tile.label(t) |> List.hd_exn;
                        let (_, syntax) = Map.find_exn(map, label);
@@ -669,7 +670,10 @@ let decide_deduction =
                              ),
                            ),
                        });
-                     | _ => cont(piece)
+                     | Tile(_)
+                     | Grout(_)
+                     | Secondary(_)
+                     | Projector(_) => cont(piece)
                      }
                    }),
                )
