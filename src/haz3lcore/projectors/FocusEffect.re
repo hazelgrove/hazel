@@ -154,7 +154,23 @@ let blur_expected: ref(bool) = ref(false);
 /* A press outside the kept probe since the last frame. */
 let pressed_elsewhere: ref(bool) = ref(false);
 
+/* Text projector views can also be moved by a later evaluation render. Keep
+ * the native selection as well as focus when that DOM move drops them. */
+let kept_textarea: ref(option(snapshot)) = ref(None);
+/* A press outside the kept textarea since the last frame. */
+let textarea_pressed_elsewhere: ref(bool) = ref(false);
+
 let expect_blur = (): unit => blur_expected := true;
+
+let pressed_outside = (id: string, target): bool =>
+  switch (JsUtil.get_elem_by_id_opt(id)) {
+  | Some(el) =>
+    !
+      Js.to_bool(
+        Js.Unsafe.meth_call(el, "contains", [|Js.Unsafe.inject(target)|]),
+      )
+  | None => true
+  };
 
 /* Both a vdom drop and a press on plain text leave focus on #page; only the
    press is deliberate (it may be starting a text selection). Capture phase,
@@ -166,22 +182,19 @@ let install_press_tracking = (): unit => {
       Dom_html.Event.make("pointerdown"),
       ~capture=Js._true,
       Dom_html.handler((evt: Js.t(Dom_html.event)) => {
-        switch (kept^, Js.Opt.to_option(evt##.target)) {
-        | (Some(id), Some(target)) =>
-          let inside =
-            switch (JsUtil.get_elem_by_id_opt(id)) {
-            | Some(el) =>
-              Js.to_bool(
-                Js.Unsafe.meth_call(
-                  el,
-                  "contains",
-                  [|Js.Unsafe.inject(target)|],
-                ),
-              )
-            | None => false
-            };
-          pressed_elsewhere := !inside;
-        | _ => ()
+        switch (Js.Opt.to_option(evt##.target)) {
+        | Some(target) =>
+          switch (kept^) {
+          | Some(id) => pressed_elsewhere := pressed_outside(id, target)
+          | None => ()
+          };
+          switch (kept_textarea^) {
+          | Some(TextAreaFocus(id, _, _, _)) =>
+            textarea_pressed_elsewhere := pressed_outside(id, target)
+          | Some(EditorFocus)
+          | None => ()
+          };
+        | None => ()
         };
         Js._true;
       }),
@@ -199,10 +212,6 @@ let focus_no_scroll = (elem: Js.t(Dom_html.element)): unit =>
       ),
     |],
   );
-
-/* Text projector views can also be moved by a later evaluation render. Keep
- * the native selection as well as focus when that DOM move drops them. */
-let kept_textarea: ref(option(snapshot)) = ref(None);
 
 let remember_textarea = (id: Id.t): unit => {
   let area = WebUtil.TextArea.get(Id.cls(id));
@@ -233,7 +242,10 @@ let keep_textarea_focus = (): unit => {
       };
     switch (kept_textarea^) {
     | Some(TextAreaFocus(id, start, finish, direction))
-        when fell_to_nothing && ! blur_expected^ =>
+        /* A press elsewhere (e.g. on the blank editor area) is a deliberate
+           blur, not a vdom drop: let focus go. */
+        when
+          fell_to_nothing && ! blur_expected^ && ! textarea_pressed_elsewhere^ =>
       switch (
         JsUtil.get_elem_by_id_opt(id)
         |> Option.bind(~f=el =>
@@ -293,4 +305,5 @@ let keep_focus = (): unit => {
     }
   };
   pressed_elsewhere := false;
+  textarea_pressed_elsewhere := false;
 };
