@@ -1625,8 +1625,30 @@ let decide =
       Prose(
         "`Act(T)` is the type of an action answering a `T`: reads and writes of cells, done in order when the action is run (`run_act`). `pure`, `bind` and `each` build actions from others.",
       )
-    | Named(name, _) =>
-      Prose("`" ++ name ++ "(T)` is a builtin type with a parameter.")
+    | Named("Obj", _) =>
+      Prose(
+        "`Obj(T)` is the type of an object: a record `T` that can be written. Make one with `obj(r)`; `field(o, \"x\")` is the cell of its field `x`, and `fields(o)` is the action that reads the whole record.",
+      )
+    | Named("ST", _) =>
+      Prose(
+        "`ST(s, T)` is the type of an action answering a `T` in a run with the scope `s` (`run_in`). Its arrays, of type `Floats32In(s)`, cannot leave the run.",
+      )
+    | Named("Floats32In", _) =>
+      Prose(
+        "`Floats32In(s)` is the type of an array of 32-bit floats made in a run with the scope `s` (`floats32_in`).",
+      )
+    | Named("CellIn", _) =>
+      Prose(
+        "`CellIn(s, T)` is the type of a cell holding a `T` in an array of the scope `s` (`cell_in`); `get_in` and `set_in` read and write it.",
+      )
+    | Named(name, ts) =>
+      Prose(
+        "`"
+        ++ name
+        ++ "("
+        ++ String.concat(~sep=", ", List.map(ts, ~f=_ => "_"))
+        ++ ")` is a builtin type with parameters.",
+      )
     | Sum(_) => get_message(SumTyp.labelled_sum_typs)
     | Unknown(Hole(Invalid(_))) => Prose("Not a type or type operator")
     | ProdProjection(_) => get_message(DotTyp.dot)

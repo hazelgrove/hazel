@@ -105,7 +105,7 @@ let undo = (t: transaction): unit => {
   t.undo = [];
 };
 /* the store as it was when the innermost transaction began, if a run in it stopped (before a host's arrays get the
-   table's contents back) */
+   table's contents back). Unused here: for the host API (#2859) */
 let undo_if_stopped = (): unit =>
   switch (transactions^) {
   | [t, ..._] when t.stopped => undo(t)
@@ -217,7 +217,8 @@ let new_array = (k: kind, n: int): DHExp.t => {
   Stdlib.Hashtbl.replace(arrays, h, (k, Array.create(~len=max(n, 0), 0.)));
   Fresh.Exp.constructor(handle_prefix ++ string_of_int(h), None);
 };
-/* an existing array's contents under a new handle: a host's array, handed over */
+/* an existing array's contents under a new handle: a host's array, handed over (the host API, #2859; here only
+   tests use it) */
 let adopt = (k: kind, xs: array(float)): (int, DHExp.t) => {
   incr(touches);
   let h = next^;

@@ -483,7 +483,7 @@ let segment_starts_with_block = (seg: Segment.t): bool =>
 let is_paren_or_bracket = (p: Piece.t): bool =>
   switch (p) {
   | Tile({
-      form: Form.Compound(Parens | Ap | ListLit | ApExpTyp),
+      form: Form.Compound(Parens | Ap | Index | ListLit | ApExpTyp),
       shards,
       children,
       _,
@@ -854,7 +854,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
     }
 
   /* Delimiter pairs: (...), [...], {...} */
-  | Form.Compound(Parens | Ap | ListLit | ModBody) =>
+  | Form.Compound(Parens | Ap | Index | ListLit | ModBody) =>
     switch (triples) {
     | [(_, content_child, _)] =>
       let {edge, soft_semis} = delimited_breaks(t, content_child);
