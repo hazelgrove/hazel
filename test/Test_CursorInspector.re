@@ -55,7 +55,8 @@ let plain = (text: string): token => {
 };
 
 /* The tokens of the inspector's view of [info], in order. A link's target
-   is read by clicking it. */
+   is read by clicking it, and the click must go no further than the link:
+   the view is also shown inside things that are themselves clicked. */
 let inspect = (info: Info.t): list(token) => {
   let injected = ref([]);
   let globals =
@@ -97,9 +98,22 @@ let inspect = (info: Info.t): list(token) => {
     };
   let jumps_to = (link: H.t): Id.t => {
     injected := [];
-    H.trigger(link, ~event_name="onclick");
+    let stopped = ref(false);
+    H.User_actions.click_on(
+      link,
+      ~extra_event_fields=[
+        (
+          "stopPropagation",
+          Js_of_ocaml.Js.Unsafe.inject(
+            Js_of_ocaml.Js.wrap_callback(() => stopped := true),
+          ),
+        ),
+      ],
+    );
     switch (injected^) {
-    | [JumpToTileInActiveEditor(site)] => site
+    | [JumpToTileInActiveEditor(site)] when stopped^ => site
+    | [JumpToTileInActiveEditor(_)] =>
+      fail("a click on a binding link stops at the link")
     | _ => fail("a binding link jumps to one binding")
     };
   };
