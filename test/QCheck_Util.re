@@ -133,9 +133,10 @@ let arb_typ_full = (~size=?, ()) => {
 
 /* Statics doesn't finish on a name whose type alias reaches back to it
    through another binding (`{ type y = x; module x = y; type z = x }`,
-   #2570): normalizing hits its cap. A property skips such a term.
-   TODO: delete when #2686 and #2732 land (its pinned test in
-   Test_Statics_Types goes red). */
+   #2570, #1627): normalizing hits its cap. A property skips such a term.
+   Test_Elaboration's crash property matches the same two messages; #2907
+   moves it onto this helper and pins the loop in a test there.
+   TODO: delete when #2686 and #2732 land (that pinned test goes red). */
 let is_alias_loop = (e: exn): bool =>
   switch (e) {
   | Failure(msg) =>
