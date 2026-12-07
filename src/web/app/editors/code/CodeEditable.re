@@ -19,20 +19,23 @@ module Update = {
 
   exception CantReset;
 
-  /* Setting or clearing a pin is an undo step; other focus moves aren't. */
+  /* Setting, changing or clearing a pin is an undo step, whichever action
+   * did it. Other focus moves stay out of history, as Action.is_historic
+   * says: this deliberately overrides it for SampleFocus. */
   let pin_step =
-      (action: Action.t, before: Model.t, u: Updated.t(Model.t))
-      : Updated.t(Model.t) => {
+      (before: Model.t, u: Updated.t(Model.t)): Updated.t(Model.t) => {
     let pin = (m: Model.t) => {
       let f = m.editor.state.zipper.refractors.sample_focus;
       (f.pinned_stack, f.pinned_span);
     };
-    switch (action) {
-    | Project(SampleFocus(_)) => {
-        ...u,
-        historic: pin(u.model) != pin(before),
-      }
-    | _ => u
+    let (stack_b, span_b) = pin(before);
+    let (stack_a, span_a) = pin(u.model);
+    let changed =
+      !Option.equal(Language.CallStack.equal, stack_a, stack_b)
+      || !Option.equal(Language.Sample.equal_span_ref, span_a, span_b);
+    {
+      ...u,
+      historic: u.historic || changed,
     };
   };
 
@@ -95,7 +98,7 @@ module Update = {
              };
            },
          )
-      |> pin_step(action, model);
+      |> pin_step(model);
     switch (action) {
     | Perform(action) =>
       /* Rapid input snaps instead of gliding: every qualifying action

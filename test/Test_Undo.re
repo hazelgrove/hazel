@@ -351,6 +351,89 @@ let tests = (
       },
     ),
     test_case(
+      "re-pinning to a different call is an undo step; undo restores the first pin",
+      `Quick,
+      () => {
+        let m1 = apply(mk_model(), insert("1"));
+        let other: Language.CallStack.t = [
+          {
+            id: Haz3lcore.Id.mk(),
+            name: Some("g"),
+            fn_def_id: None,
+          },
+        ];
+        let m2 = apply(m1, pin);
+        let m3 = apply(m2, focus_action(TogglePin(other, None)));
+        check(int, "re-pin pushed an entry", 3, undo_len(m3));
+        check(
+          bool,
+          "pin changed",
+          false,
+          Language.Sample.Focus.equal(focus_of(m3), focus_of(m2)),
+        );
+        let m4 = apply(m3, undo);
+        check(
+          bool,
+          "undo restores the first pin",
+          true,
+          Language.Sample.Focus.equal(focus_of(m4), focus_of(m2)),
+        );
+        check(
+          string,
+          "and leaves the code alone",
+          text_of(m1),
+          text_of(m4),
+        );
+      },
+    ),
+    test_case(
+      "Capture while pinned is a real focus move but not an undo step",
+      `Quick,
+      () => {
+        let m1 = apply(mk_model(), insert("1"));
+        let m2 = apply(m1, pin);
+        let capture: Language.Sample.Capture.t = {
+          probe_id: Haz3lcore.Id.mk(),
+          time: 1.0,
+          seq: 7,
+          call_stack,
+          step_start: 0,
+          step_end: 1,
+        };
+        let m3 = apply(m2, focus_action(Capture(capture, None)));
+        check(
+          bool,
+          "focus changed",
+          false,
+          Language.Sample.Focus.equal(focus_of(m3), focus_of(m2)),
+        );
+        check(bool, "still pinned", true, pinned(m3));
+        check(int, "pushed nothing", undo_len(m2), undo_len(m3));
+      },
+    ),
+    test_case(
+      "pin via Probe(Pin) then Reset: undo twice unpins and leaves the code alone",
+      `Quick,
+      () => {
+        let m1 = apply(mk_model(), insert("1"));
+        let m2 =
+          apply(
+            m1,
+            Globals(
+              ActiveEditor(Probe(Pin(call_stack, Haz3lcore.Id.mk()))),
+            ),
+          );
+        check(bool, "pinned", true, pinned(m2));
+        let m3 = apply(m2, focus_action(Reset));
+        check(bool, "unpinned", false, pinned(m3));
+        let m4 = apply(m3, undo);
+        check(bool, "first undo re-pins", true, pinned(m4));
+        let m5 = apply(m4, undo);
+        check(bool, "second undo unpins", false, pinned(m5));
+        check(string, "code untouched", text_of(m1), text_of(m5));
+      },
+    ),
+    test_case(
       "undo after pinning unpins; focus moves are not undo steps",
       `Quick,
       () => {

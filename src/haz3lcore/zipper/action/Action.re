@@ -247,7 +247,8 @@ let is_edit: t => bool =
     }
   | Probe(_) => true;
 
-/* Determines whether undo/redo skips action */
+/* Determines whether undo/redo skips action. SampleFocus is false here,
+ * but CodeEditable.Update.pin_step makes it historic when the pin changes. */
 let is_historic: t => bool =
   fun
   | Copy
