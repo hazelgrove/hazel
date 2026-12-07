@@ -112,8 +112,8 @@ let strip_trailing_grout = (seg: Segment.t): Segment.t => {
 /* Segmented parser: splits into independent segments at top-level
    delimiter-complete boundaries to avoid O(n^2) scaling. Each segment
    is parsed independently; trailing grout (from Zipper.init) is
-   stripped, segments are concatenated, and a final top-level regrout
-   ensures shape consistency across boundaries. */
+   stripped, segments are concatenated, and a final top-level remold and
+   regrout ensures shape consistency across boundaries. */
 let to_segment_with_manuals =
     (str: string, ~root): option((Segment.t, Refractors.RefractorList.t)) => {
   let chars = str |> Token.to_list;
@@ -192,13 +192,9 @@ let to_zipper_segmented = (~root, str: string): option(Zipper.t) => {
   let+ (seg, manuals) = to_segment_with_manuals(str, ~root);
   Zipper.unzip(seg)
   |> Zipper.rescan_reassemble(~with_parent=true, Left, _, ~root)
-  |> ZipperBase.update_manuals(existing =>
-       manuals
-       @ List.filter(
-           ~f=((id, _)) => !List.Assoc.mem(manuals, ~equal=Id.equal, id),
-           existing,
-         )
-     );
+  /* unzip starts from Refractor.init and rescan_reassemble keeps it, so
+     the pieces' pins are the only manuals. */
+  |> ZipperBase.update_manuals(_ => manuals);
 };
 
 /* Quick O(n) check that clipboard has balanced parens/brackets/braces.

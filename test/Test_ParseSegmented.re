@@ -91,7 +91,7 @@ let fresh_prose = () => {
   );
 };
 
-/* (^report(21), ^ticket(411)) As terms too, not only as printed text: a
+/* As terms too, not only as printed text: a
    binary and a unary minus print the same `-`. Ids, parentheses and
    projectors aside (Exp.fast_equal). */
 let term_of = (z: option(Haz3lcore.Zipper.t)) =>
@@ -106,7 +106,8 @@ let same_terms = (text, by_char, segmented) =>
     switch (term_of(by_char), term_of(segmented)) {
     | (Some(a), Some(b)) => Language.Exp.fast_equal(a, b)
     | (None, None) => true
-    | _ => false
+    | (Some(_), None)
+    | (None, Some(_)) => false
     },
   );
 
