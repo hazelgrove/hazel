@@ -938,6 +938,32 @@ let type_deps = [
       [token(~at=`First, "Int", "Bool")],
     ),
   ),
+  /* the ascription's names are the module item's inputs too: retyping
+     the signature must re-check the members against it */
+  test_case(
+    "a signature alias's ascribed module",
+    `Quick,
+    script(
+      "type S = {let x : Int; let y : Int} in\nmodule M : S = { let x = 180; let y = 2 } in\nM.x",
+      [token(~at=`First, "Int", "Bool"), token(~at=`First, "Bool", "Int")],
+    ),
+  ),
+  test_case(
+    "a signature alias's ascribed let-bound module",
+    `Quick,
+    script(
+      "type S = {let x : Int; let y : Int} in\nlet m : S = { let x = 180; let y = 2 } in\nm.x",
+      [token(~at=`First, "Int", "Bool"), token(~at=`First, "Bool", "Int")],
+    ),
+  ),
+  test_case(
+    "a signature alias's ascribed member module",
+    `Quick,
+    script(
+      "type S = {let x : Int; let y : Int} in\nmodule O = {\n  module M : S = { let x = 180; let y = 2 }\n} in\nO.M.x",
+      [token(~at=`First, "Int", "Bool"), token(~at=`First, "Bool", "Int")],
+    ),
+  ),
 ];
 
 /* a literal edit keeps its id, as typing into a token does: seeded

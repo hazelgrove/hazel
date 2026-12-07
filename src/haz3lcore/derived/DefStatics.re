@@ -1988,6 +1988,54 @@ and calc_module_item =
       | Some(s) => (s.s_errors, s.s_warnings, s.s_unused, s.s_free, s.s_tfree)
       | None => ([], [], [], [], [])
       };
+    /* the binder's ascription is an input too, as calc_plain_item reads
+       its annotations: a retyped signature alias re-checks the members */
+    let (asc_free, asc_tfree) = {
+      let binder =
+        switch (site) {
+        | Top(p) => Some(p)
+        | Member(_, {term: ModLet(p, _), _}) => Some(p)
+        | Member(_, {term: ModuleMod(mp, _), _}) => Some(MPat.to_pat(mp))
+        | Member(
+            _,
+            {
+              term:
+                Invalid(_) | EmptyHole | MultiHole(_) | ModType(_) | ModExp(_) |
+                ModVal(_),
+              _,
+            },
+          ) =>
+          None
+        };
+      let rec asc_tnames = (p: Pat.t): list(string) =>
+        switch (p.term) {
+        | Asc(p, ann) => Typ.free_vars(ann) @ asc_tnames(p)
+        | Parens(p)
+        | Projector(_, p) => asc_tnames(p)
+        /* bound_literal's binders: a name, or a name ascribed */
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_)
+        | Wild
+        | ExplicitNonlabel
+        | Atom(_)
+        | ListLit(_)
+        | Constructor(_)
+        | Cons(_)
+        | Var(_)
+        | Tuple(_)
+        | Label(_)
+        | TupLabel(_)
+        | Ap(_) => []
+        };
+      switch (binder) {
+      | Some(p) => (
+          CoCtx.names(ModuleHelpers.collect_pat_type_refs(ctx_in, p)),
+          asc_tnames(p),
+        )
+      | None => ([], [])
+      };
+    };
     (
       {
         d_id: Exp.rep_id(node),
@@ -1999,8 +2047,8 @@ and calc_module_item =
         d_warning_ids: warnings @ unused @ sur.u_warnings,
         d_exports: Ctx.added_bindings(ctx_out, ctx_in).entries,
         /* the members' frees minus module-internal bindings */
-        d_free: free,
-        d_tfree: tfree,
+        d_free: free @ asc_free,
+        d_tfree: tfree @ asc_tfree,
         d_ctx_out: ctx_out,
         /* the binding of the module's value, as the `let` or the member
            elaborates it */
