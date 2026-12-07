@@ -23,8 +23,7 @@ let separate_and_keep_labels:
   (list(option(label)), list('a))
  =
   (get_label, es) => {
-    /* (^ticket(791)) built backwards and turned round once: appending each element to the end made this quadratic, and
-       Typ.meet calls it on both tuples at every meet (with get_duplicate_labels, 13% of building Gnome world's rules) */
+    // Cons onto the front and reverse once: appending to the end is quadratic.
     let (ls, ns) =
       List.fold_left(
         ~f=
@@ -48,7 +47,7 @@ let intersect = (xs: list(label), ys: list(label)) => {
 // Can also be modified to get unique labels.
 let get_duplicate_labels_base: list(label) => list(label) =
   labels => {
-    /* (^ticket(791)) as before, the duplicates in the order they are first met again; built backwards, no appending */
+    // Duplicates are returned in the order each is first seen again.
     let (duplicates, _seen) =
       List.fold_left(
         ~f=
@@ -70,8 +69,8 @@ let get_duplicate_labels:
   ('a => option((label, 'b)), list('a)) => list(label)
  =
   (get_label, es) => {
-    /* (^ticket(791)) the labels in order, in one pass: not both of separate_and_keep_labels's lists, of which this kept
-       only the labels present */
+    // Same label extraction as separate_and_keep_labels, but one pass and
+    // keeping only the labels; update both if the extraction rule changes.
     es
     |> List.filter_map(~f=e => Option.map(get_label(e), ~f=fst))
     |> get_duplicate_labels_base;
