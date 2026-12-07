@@ -134,12 +134,17 @@ let print_settings = (globals: Globals.t) =>
    (":", "lifted to"). */
 let panel_columns = (globals: Globals.t): int => {
   let px = float_of_int(Js_of_ocaml.Dom_html.window##.innerWidth) -. 64.;
-  max(30, int_of_float(px /. globals.font_metrics.col_width) - 4);
+  /* a zero column width (before the font is measured) would divide to
+     infinity */
+  let col_width = Float.max(1., globals.font_metrics.col_width);
+  max(30, int_of_float(px /. col_width) - 4);
 };
 
 /* In the panel, a term or type is laid out to the panel's width, broken
    over lines and indented, so it scrolls down and never across. A layout
-   that fails leaves it on one line rather than losing the view. */
+   that fails (the prettifier's Failure or Invalid_argument) leaves it on
+   one line rather than losing the view; other exceptions, such as running
+   out of stack or memory, are not hidden. */
 let view_segment = (~globals: Globals.t, seg) => {
   let seg =
     globals.settings.inspector_expanded
@@ -149,7 +154,8 @@ let view_segment = (~globals: Globals.t, seg) => {
             seg,
           )
         ) {
-        | _ => seg
+        | Failure(_)
+        | Invalid_argument(_) => seg
         }
       : seg;
   CodeViewable.view_segment(~globals, seg);
@@ -213,9 +219,11 @@ let alias_expansion = (~globals: Globals.t, typ: Typ.t): list(Node.t) =>
             ),
           ];
         };
-    | exception _ => []
+    /* normalize fails after 1000 nested expansions */
+    | exception (Failure(_)) => []
     }
-  | _ => []
+  | Some(_)
+  | None => []
   };
 
 let view_type = (~globals, typ: Typ.t) => {
@@ -1304,18 +1312,23 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
       }
     | _ => None
     };
-  switch (info_for_view(~quiver=globals.settings.quiver, cursor)) {
-  | _ when !globals.settings.core.statics => div_empty
-  | None => err_view("Whitespace or Comment")
-  | Some(ci) =>
-    /* Show projector error instead of normal status,
-     * unless there's a statics error (which takes priority) */
-    switch (projector_err) {
-    | Some((_, err)) when !Info.is_error(ci) =>
-      bar_view([projector_error_inspector(~globals, ci, err)])
-    | _ => bar_view([inspector_view(~globals, ci)])
-    }
-  };
+  let bar =
+    switch (info_for_view(~quiver=globals.settings.quiver, cursor)) {
+    | _ when !globals.settings.core.statics => div_empty
+    | None => err_view("Whitespace or Comment")
+    | Some(ci) =>
+      /* Show projector error instead of normal status,
+       * unless there's a statics error (which takes priority) */
+      switch (projector_err) {
+      | Some((_, err)) when !Info.is_error(ci) =>
+        bar_view([projector_error_inspector(~globals, ci, err)])
+      | _ => bar_view([inspector_view(~globals, ci)])
+      }
+    };
+  /* with statics off no bar_view ran, so the toggle is still set: clear it,
+     or the next type printed elsewhere would take it */
+  bar_toggle := Stdlib.Option.none;
+  bar;
 };
 
 /* The panel's height once its top edge has been dragged, in pixels. Until
@@ -1374,7 +1387,11 @@ let resize_grip = (): Node.t => {
 let expanded_view =
     (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)): Node.t =>
   switch (globals.settings.inspector_expanded, globals.settings.core.statics) {
-  | (false, _)
+  | (false, _) =>
+    /* a dragged height is for this opening only: a smaller window later
+       must not inherit a panel taller than it */
+    panel_height := Stdlib.Option.none;
+    div_empty;
   | (_, false) => div_empty
   | (true, true) =>
     switch (info_for_view(~quiver=globals.settings.quiver, cursor)) {
