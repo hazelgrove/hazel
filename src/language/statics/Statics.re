@@ -4091,7 +4091,7 @@ and resolved_utyp_to_info_map =
         m,
       )
       |> snd;
-    add(m); // TODO: check with andrew
+    add(m);
   | Poly(utpat, tbody) =>
     let m =
       resolved_utyp_to_info_map(
@@ -4104,7 +4104,7 @@ and resolved_utyp_to_info_map =
       |> snd;
     let m =
       utpat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utpat, m) |> snd;
-    add(m); // TODO: check with andrew
+    add(m);
   | ProofOf(e) =>
     let (_, _, m) =
       uexp_to_info_map(
@@ -4134,7 +4134,7 @@ and resolved_utyp_to_info_map =
         m,
       )
       |> snd;
-    add(~warnings=Warning.rec_type(utpat, utyp), m); // TODO: check with andrew
+    add(~warnings=Warning.rec_type(utpat, utyp), m);
   | Rec(utpat, tbody) =>
     let m =
       resolved_utyp_to_info_map(
@@ -4147,7 +4147,7 @@ and resolved_utyp_to_info_map =
       |> snd;
     let m =
       utpat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utpat, m) |> snd;
-    add(m); // TODO: check with andrew
+    add(m);
   | Sig(items) =>
     let m =
       List.fold_left(

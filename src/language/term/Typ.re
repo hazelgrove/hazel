@@ -1178,8 +1178,12 @@ let remove_duplicate_labels =
 
 let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t => {
   switch (term_of(ty)) {
-  /* Out of fuel the type comes back unreduced. Aliases bound by extend_tvar
-     form no cycles; this caps contexts built with raw Ctx.extend_alias. */
+  /* Out of fuel the type comes back unreduced. Statics binds aliases so
+     they form no cycles: an alias's definition is resolved where it is
+     written, so it names only older bindings or its own rec type
+     (bind_tvar), and a module's name rewrites what it shadows
+     (extend_tvar). This caps contexts built with raw Ctx.extend_alias,
+     as builtins and tests do, and types nested past the cap. */
   | _ when rec_counter > 1000 => ty
   | Parens(t)
   | Projector(_, t) =>
