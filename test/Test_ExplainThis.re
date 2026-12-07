@@ -755,9 +755,101 @@ let golden_case = ((name, src)) =>
     },
   );
 
+/* `narrow_color_map` keeps one id's entry (or none, for an absent id) when
+   the highlight setting names one, and harvests nothing when highlighting is
+   off or the sidebar is collapsed. */
+let narrow_with = (~highlight, ~sidebar_show) => {
+  let settings = Web.Settings.Model.init;
+  let globals =
+    Web.Globals.Model.init(
+      ~settings={
+        ...settings,
+        explainThis: {
+          ...settings.explainThis,
+          highlight,
+        },
+        sidebar: {
+          ...settings.sidebar,
+          show: sidebar_show,
+        },
+      },
+      (),
+    );
+  let id_a = Id.mk_str("a");
+  let id_b = Id.mk_str("b");
+  let harvested = ref(false);
+  let result =
+    ET.narrow_color_map(
+      ~globals,
+      () => {
+        harvested := true;
+        Id.Map.of_alist_exn([(id_a, "red"), (id_b, "blue")]);
+      },
+    );
+  (
+    harvested^,
+    Option.map(result, ~f=map =>
+      Id.Map.to_alist(map)
+      |> List.map(~f=((id, c)) => (Id.equal(id, id_a) ? "a" : "b", c))
+      |> List.sort(~compare=Poly.compare)
+    ),
+  );
+};
+
+let narrow_result =
+  Alcotest.(pair(bool, option(list(pair(string, string)))));
+
+let narrow_color_map_tests = [
+  Alcotest.test_case(
+    "narrow_color_map One(id) keeps only that entry", `Quick, () =>
+    Alcotest.check(
+      narrow_result,
+      "result",
+      (true, Some([("b", "blue")])),
+      narrow_with(~highlight=One(Id.mk_str("b")), ~sidebar_show=true),
+    )
+  ),
+  Alcotest.test_case(
+    "narrow_color_map One(absent id) is an empty map", `Quick, () =>
+    Alcotest.check(
+      narrow_result,
+      "result",
+      (true, Some([])),
+      narrow_with(~highlight=One(Id.mk_str("zzz")), ~sidebar_show=true),
+    )
+  ),
+  Alcotest.test_case("narrow_color_map All keeps every entry", `Quick, () =>
+    Alcotest.check(
+      narrow_result,
+      "result",
+      (true, Some([("a", "red"), ("b", "blue")])),
+      narrow_with(~highlight=All, ~sidebar_show=true),
+    )
+  ),
+  Alcotest.test_case(
+    "narrow_color_map does not harvest when off or collapsed",
+    `Quick,
+    () => {
+      Alcotest.check(
+        narrow_result,
+        "no highlight",
+        (false, None),
+        narrow_with(~highlight=NoHighlight, ~sidebar_show=true),
+      );
+      Alcotest.check(
+        narrow_result,
+        "sidebar collapsed",
+        (false, None),
+        narrow_with(~highlight=All, ~sidebar_show=false),
+      );
+    },
+  ),
+];
+
 let tests = (
   "ExplainThis",
-  [
+  narrow_color_map_tests
+  @ [
     QCheck_alcotest.to_alcotest(qcheck_explainthis_does_not_crash),
     Alcotest.test_case("negation labels re-kind by class", `Quick, () =>
       negation_labels()

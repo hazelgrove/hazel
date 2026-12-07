@@ -727,7 +727,16 @@ let has_mod_cls = (id, info_map) =>
       }),
     ) =>
     true
-  | _ => false
+  | Some(
+      Language.Statics.Info.(
+        InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) |
+        InfoMod(_) |
+        InfoSig(_) |
+        InfoMPat(_) |
+        Secondary(_)
+      ),
+    )
+  | None => false
   };
 
 /* Check if from_id is the body of the definition at parent_id.

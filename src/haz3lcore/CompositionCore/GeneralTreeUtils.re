@@ -368,7 +368,13 @@ let name_occurs_within =
         | Var(n) => String.equal(n, name)
         | _ => false
         }
-      | _ => false
+      | InfoDrv(_)
+      | InfoTyp(_)
+      | InfoTPat(_)
+      | InfoMod(_)
+      | InfoSig(_)
+      | InfoMPat(_)
+      | Secondary(_) => false
       }
     )
   );

@@ -90,6 +90,62 @@ let tests = (
       )
     ),
     test_case(
+      "Id.Map iterates keys in Id.compare order, whatever the insertion order",
+      `Quick,
+      () => {
+        let ids = List.init(50, ~f=i => Id.mk_str(Int.to_string(i * 7919)));
+        let sorted = List.sort(ids, ~compare=Id.compare);
+        let map =
+          List.fold_left(List.rev(ids), ~init=Id.Map.empty, ~f=(map, id) =>
+            Id.Map.set(map, ~key=id, ~data=())
+          );
+        let keys = List.map(Id.Map.to_alist(map), ~f=fst);
+        check(bool, "to_alist", true, List.equal(Id.equal, sorted, keys));
+        check(
+          bool,
+          "fold",
+          true,
+          List.equal(
+            Id.equal,
+            sorted,
+            List.rev(
+              Id.Map.fold(map, ~init=[], ~f=(~key, ~data as _, acc) =>
+                [key, ...acc]
+              ),
+            ),
+          ),
+        );
+        check(
+          bool,
+          "min_elt_exn",
+          true,
+          Id.equal(List.hd_exn(sorted), fst(Id.Map.min_elt_exn(map))),
+        );
+      },
+    ),
+    test_case(
+      "Id.Map.add_all combines (existing, added) on a shared id",
+      `Quick,
+      () => {
+        let a = Id.mk_str("a");
+        let b = Id.mk_str("b");
+        let c = Id.mk_str("c");
+        let merged =
+          Id.Map.add_all(
+            Id.Map.of_alist_exn([(a, "a1"), (b, "b1")]),
+            Id.Map.of_alist_exn([(b, "b2"), (c, "c2")]),
+            ~combine=(~key as _, existing, added) =>
+            existing ++ "+" ++ added
+          );
+        check(
+          list(string),
+          "values by id",
+          ["a1", "b1+b2", "c2"],
+          List.map([a, b, c], ~f=id => Id.Map.find_exn(merged, id)),
+        );
+      },
+    ),
+    test_case(
       "equal compares keys and values",
       `Quick,
       () => {

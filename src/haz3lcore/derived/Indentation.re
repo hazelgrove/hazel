@@ -214,7 +214,10 @@ let is_incrementor = (p: Piece.t): bool =>
 /* Exception for short-circuit lookup of single linebreak's indentation */
 exception Found_indent(int);
 
-/* Adds each linebreak's level in `seg` to `into`. */
+/* Adds each linebreak's level in `seg` to `into`. `go` only ever `set`s into
+   the accumulator and never reads it, so threading it down through the
+   children is the same as merging each child's map back up. Keep it that way:
+   a lookup in `into` would see a different map under the two shapes. */
 let rec go =
         (
           ~not_top,

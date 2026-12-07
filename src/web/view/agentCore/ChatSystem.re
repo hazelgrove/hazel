@@ -61,10 +61,17 @@ module Utils = {
   };
 
   let delete_chat = (id: Id.t, model: Model.t): Model.t => {
+    let chat_map = Id.Map.remove(model.chat_map, id);
     {
       ...model,
-      chat_map: Id.Map.remove(model.chat_map, id),
-      current: Id.Map.min_elt_exn(model.chat_map) |> fst,
+      chat_map,
+      /* Switch to the first remaining chat. Deleting the last chat leaves
+         `current` where it was: there is nothing to switch to. */
+      current:
+        switch (Id.Map.min_elt(chat_map)) {
+        | Some((first, _)) => first
+        | None => model.current
+        },
     };
   };
 

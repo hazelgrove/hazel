@@ -314,7 +314,7 @@ let return = (wrap, ~lexeme=None, ids, term) => {
       get_secondary(ids),
       term,
     );
-  map := TermMap.add_all(ids, wrap(tm), map^);
+  map := TermMap.set_all(ids, wrap(tm), map^);
   tm;
 };
 

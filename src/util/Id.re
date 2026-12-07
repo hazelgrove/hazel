@@ -169,13 +169,12 @@ module Key = {
 module Set = {
   include Set.Make_tree(Key);
 
-  module T = Core.Set.Tree;
-  let mem = (s, id) => T.mem(~comparator=Key.comparator, s, id);
-  let add = (s, id) => T.add(~comparator=Key.comparator, s, id);
+  let mem = (s, id) => Core.Set.Tree.mem(~comparator=Key.comparator, s, id);
+  let add = (s, id) => Core.Set.Tree.add(~comparator=Key.comparator, s, id);
   let is_subset = (s, ~of_) =>
-    T.is_subset(~comparator=Key.comparator, s, ~of_);
-  let is_empty = T.is_empty;
-  let to_list = T.to_list;
+    Core.Set.Tree.is_subset(~comparator=Key.comparator, s, ~of_);
+  let is_empty = Core.Set.Tree.is_empty;
+  let to_list = Core.Set.Tree.to_list;
 };
 
 module Map = {

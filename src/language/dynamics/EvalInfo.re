@@ -65,7 +65,14 @@ let of_info_map =
           co_ctx,
           probe_targets: probe_all ? ProbeAll : ProbeTargets(probe_targets),
         })
-      | _ => None
+      | InfoDrv(_)
+      | InfoPat(_)
+      | InfoTyp(_)
+      | InfoTPat(_)
+      | InfoMod(_)
+      | InfoSig(_)
+      | InfoMPat(_)
+      | Secondary(_) => None
       }
     ),
   targets,

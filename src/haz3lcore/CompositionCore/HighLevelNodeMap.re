@@ -927,21 +927,18 @@ let build = (zipper: Zipper.t, info_map: Id.Map.t(Info.t)): option(t) => {
   | Some(top_level_term) =>
     let oldest_ancestor = Utils.get_oldest_ancestor(top_level_term, info_map);
     let dummy_root = Id.mk();
+    // This info is NEVER used, just for the sake of the algorithm and
+    // to avoid making this an optional type solely for the dummy root...
+    let dummy_node: node = {
+      info: oldest_ancestor,
+      path: [dummy_root],
+      children: [],
+      siblings: [],
+      sibling_idx: (-1),
+      name: "{dummy root}",
+    };
     let node_map: t =
-      Id.Map.set(
-        Id.Map.empty,
-        ~key=dummy_root,
-        ~data={
-                // This info is NEVER used, just for the sake of the algorithm and
-                // to avoid making this an optional type solely for the dummy root...
-                info: oldest_ancestor,
-                path: [dummy_root],
-                children: [],
-                siblings: [],
-                sibling_idx: (-1),
-                name: "{dummy root}",
-              }: node,
-      );
+      Id.Map.set(Id.Map.empty, ~key=dummy_root, ~data=dummy_node);
     let node_map =
       build_children(oldest_ancestor, [dummy_root], node_map, info_map);
     // Build siblings for all nodes and trim dummy root from paths

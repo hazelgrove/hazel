@@ -101,7 +101,15 @@ module Persistent = {
             Id.Map.map(chat.message_map, ~f=(msg: Message.Model.t) =>
               switch (msg.role) {
               | System(Prompt) => f(msg)
-              | _ => msg
+              | System(
+                  ApiFailure | DeveloperNotes | Context | RetryNote |
+                  ResponseCancelled |
+                  SlashCommandOutput(_) |
+                  CompactionSummary(_),
+                )
+              | Agent(_)
+              | ToolResult(_)
+              | User => msg
               }
             ),
         }
