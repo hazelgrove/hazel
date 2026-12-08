@@ -430,7 +430,12 @@ let landing = [
         },
         landed,
       );
-      check(bool, "no action", true, Option.is_none(DeepLink.action(landed)));
+      check(
+        bool,
+        "no action",
+        true,
+        Option.is_none(DeepLink.action(landed)),
+      );
     },
   ),
   test_case("no slide opened: the place is dropped", `Quick, () =>
