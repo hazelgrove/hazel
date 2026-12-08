@@ -860,11 +860,11 @@ let ^dig = {
   # The keys held: the way to go (4 for none, a literal in the use's text, where -1 would be an expression), and the lantern and the love blast, each pressed once #
   # the roots of the level being played (the scene's, made once a level: Scene.hz), and that level (99 for none yet) #
   # and the drawing that changes only with the ground (made again when the ground's signature, sig, changes): the back layer (the ground, gems, roots in the cut face, the dug walls, the sun's shafts) and the front one (the roots crossing the holes), as the page keeps them on canvases of their own; 2,685 roots on level 1, too many to draw again each frame #
-  type Model = (play = DigPlay, dir = Float, flash = Bool, blast = Bool, clock = Float, roots = [Line], rlevel = Float, back = [[Float]], front = [[Float]], sig = Float, bot = Bool);
+  type Model = (play = DigPlay, dir = Float, flash = Bool, blast = Bool, clock = Float, roots = [Line], rlevel = Float, back = [[Float]], front = [[Float]], sig = Float, bot = Bool, last = Float);
   type Action = + Tick(Float) + KeyDown(String) + KeyUp(String) + NewGame(Float) + Robot;
   # The query's answer: the game now (score, gems left, lives, level, over) #
   type Expansion = (score = Float, gems = Float, lives = Float, level = Float, over = Bool);
-  let init = Pure((play = Waiting, dir = 4., flash = false, blast = false, clock = 0., roots = [], rlevel = 99., back = [], front = [], sig = 0., bot = false));
+  let init = Pure((play = Waiting, dir = 4., flash = false, blast = false, clock = 0., roots = [], rlevel = 99., back = [], front = [], sig = 0., bot = false, last = 0.));
   # the game being played, or the first one, made from the clock, before the first step #
   let game_of : Model -> Game = fun m -> case m.play | Waiting => start(7.) | Playing(g) => g end;
   let way_of : String -> Float = fun k ->
@@ -872,7 +872,7 @@ let ^dig = {
     else if k == "ArrowDown" || k == "s" then 2. else if k == "ArrowLeft" || k == "a" then 3. else 4.;
   # the way to go as the rules take it, -1 for none #
   let want : Float -> Float = fun d -> if d >=. 4. then 0. -. 1. else d;
-  let with_keys : (Model, Float, Bool, Bool) -> Model = fun (m, d, fl, bl) -> (play = m.play, dir = d, flash = fl, blast = bl, clock = m.clock, roots = m.roots, rlevel = m.rlevel, back = m.back, front = m.front, sig = m.sig, bot = m.bot);
+  let with_keys : (Model, Float, Bool, Bool) -> Model = fun (m, d, fl, bl) -> (play = m.play, dir = d, flash = fl, blast = bl, clock = m.clock, roots = m.roots, rlevel = m.rlevel, back = m.back, front = m.front, sig = m.sig, bot = m.bot, last = m.last);
   # a level's roots, made again only when the level changes #
   let take_lines : ([Line], Float) -> [Line] = fun (ls, n) -> if n <=. 0. then [] else (case ls | [] => [] | l :: rest => l :: take_lines(rest, n -. 1.) end);
   let roots_for : (Model, Game) -> ([Line], Float) = fun (m, g) -> if g.level ==. m.rlevel then (m.roots, m.rlevel) else (take_lines((scene(7., g.level, g.animals)).roots, 100000.), g.level);
@@ -1086,25 +1086,36 @@ let ^dig = {
     Html.node("hazel-canvas", [Attr.create("width", "560"), Attr.create("height", "640"), Attr.style([("position", "absolute"), ("left", "0"), ("top", "0")]), Attr.ops_rev(ops)], []);
   let layer_chunks = fun ops : [[Float]] ->
     Html.node("hazel-canvas", [Attr.create("width", "560"), Attr.create("height", "640"), Attr.style([("position", "absolute"), ("left", "0"), ("top", "0")]), Attr.ops_rev_chunks(ops)], []);
+  # one game step (1/60 s); ticks, below, takes as many as the wall clock says #
+  let tick1 : (Model, Float) -> Model = fun (m, now) ->
+      let g = game_of(m) in
+    # (^ticket(1002)) 🤖 Hazel plays: Dig's own robot chooses the step's way, lantern and blast #
+    let c = (if m.bot then robot(g) else (dir = want(m.dir), flash = m.flash, blast = m.blast)) in
+    let g2 = step(g, c.dir, c.flash, c.blast) in
+    let (rs, rl) = roots_for(m, g2) in
+    let sg = ground_sig(g2) in
+    let (bk, fr) = (if sg ==. m.sig && rl ==. m.rlevel && m.rlevel <. 99. then (m.back, m.front) else (back_ops(g2, rs), front_ops(g2, rs))) in
+    (play = Playing(g2), dir = m.dir, flash = false, blast = false, clock = now, roots = rs, rlevel = rl, back = bk, front = fr, sig = sg, bot = m.bot, last = m.last);
+  let step_ms = 1000. /. 60.;
+  let with_last : (Model, Float) -> Model = fun (m, t) -> (play = m.play, dir = m.dir, flash = m.flash, blast = m.blast, clock = m.clock, roots = m.roots, rlevel = m.rlevel, back = m.back, front = m.front, sig = m.sig, bot = m.bot, last = t);
+  let run_ticks : (Model, Float, Float) -> Model = fun (m, now, n) -> if n <=. 0. then m else run_ticks(tick1(m, now), now, n -. 1.);
+  # A fixed step: a game step for each 1/60 s of the wall clock, at most 4 a frame, whatever the display's rate (one step a frame ran the game 2.75 times fast on a 165 Hz screen) #
+  let ticks : (Model, Float) -> Model = fun (m, now) ->
+    let gap = now -. m.last in
+    if m.last <=. 0. || gap >. 250. || gap <. 0. then with_last(tick1(m, now), now) else
+    let n = floor(gap /. step_ms) in
+    if n <. 1. then m else with_last(run_ticks(m, now, (if n >. 4. then 4. else n)), m.last +. n *. step_ms);
   let update = fun m : Model -> fun a : Action ->
     case a
-    | Tick(now) =>
-      let g = game_of(m) in
-      # (^ticket(1002)) 🤖 Hazel plays: Dig's own robot chooses the step's way, lantern and blast #
-      let c = (if m.bot then robot(g) else (dir = want(m.dir), flash = m.flash, blast = m.blast)) in
-      let g2 = step(g, c.dir, c.flash, c.blast) in
-      let (rs, rl) = roots_for(m, g2) in
-      let sg = ground_sig(g2) in
-      let (bk, fr) = (if sg ==. m.sig && rl ==. m.rlevel && m.rlevel <. 99. then (m.back, m.front) else (back_ops(g2, rs), front_ops(g2, rs))) in
-      Pure((play = Playing(g2), dir = m.dir, flash = false, blast = false, clock = now, roots = rs, rlevel = rl, back = bk, front = fr, sig = sg, bot = m.bot))
+    | Tick(now) => Pure(ticks(m, now))
     | KeyDown(k) =>
       Pure(if k == "f" || k == " " then with_keys(m, m.dir, true, m.blast)
            else if k == "l" then with_keys(m, m.dir, m.flash, true)
-           else if k == "r" then (play = m.play, dir = 4., flash = false, blast = false, clock = m.clock, roots = m.roots, rlevel = m.rlevel, back = m.back, front = m.front, sig = m.sig, bot = !m.bot)
+           else if k == "r" then (play = m.play, dir = 4., flash = false, blast = false, clock = m.clock, roots = m.roots, rlevel = m.rlevel, back = m.back, front = m.front, sig = m.sig, bot = !m.bot, last = m.last)
            else (let d = way_of(k) in if d <. 4. then with_keys(m, d, m.flash, m.blast) else m))
     | KeyUp(k) => Pure(if way_of(k) ==. m.dir then with_keys(m, 4., m.flash, m.blast) else m)
-    | NewGame(seed) => Pure((play = Playing(start(seed)), dir = 4., flash = false, blast = false, clock = m.clock, roots = m.roots, rlevel = 99., back = [], front = [], sig = 0., bot = m.bot))
-    | Robot => Pure((play = m.play, dir = 4., flash = false, blast = false, clock = m.clock, roots = m.roots, rlevel = m.rlevel, back = m.back, front = m.front, sig = m.sig, bot = !m.bot))
+    | NewGame(seed) => Pure((play = Playing(start(seed)), dir = 4., flash = false, blast = false, clock = m.clock, roots = m.roots, rlevel = 99., back = [], front = [], sig = 0., bot = m.bot, last = m.last))
+    | Robot => Pure((play = m.play, dir = 4., flash = false, blast = false, clock = m.clock, roots = m.roots, rlevel = m.rlevel, back = m.back, front = m.front, sig = m.sig, bot = !m.bot, last = m.last))
     end;
   let num : Float -> String = fun x -> string_of_int(int_of_float(x));
   let new_game_style : Bool -> [(String, String)] = fun over ->
@@ -1131,5 +1142,5 @@ let ^dig = {
 } in
 
 # The game, its state in the text #
-let dig = ^^livelit(^dig((play = Waiting, dir = 4., flash = false, blast = false, clock = 0., roots = [], rlevel = 99., back = [], front = [], sig = 0., bot = false))) in
+let dig = ^^livelit(^dig((play = Waiting, dir = 4., flash = false, blast = false, clock = 0., roots = [], rlevel = 99., back = [], front = [], sig = 0., bot = false, last = 0.))) in
 dig
