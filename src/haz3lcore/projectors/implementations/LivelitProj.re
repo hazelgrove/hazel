@@ -1798,17 +1798,19 @@ module M: Projector = {
     };
   };
 
-  /* (^ticket(994)) A use whose model is written aside("...") keeps its
-     state aside: not in the syntax, but in this table, keyed by that string
-     (a UUID). The text never changes as the state does, so no event commits,
+  /* (^ticket(994); docs/livelits-aside.md) A use whose model is written
+     aside("<key>", snapshot) keeps its state aside: not in the syntax, but
+     in this table, keyed by that string (a UUID written in the slide). The
+     text never changes as the state does, so no event commits,
      and no edit re-runs the statics, the elaboration or the worker; the state
      starts from the definition's init, is stepped by its update and drawn by
      its view, each compiled (hazel-jit) or interpreted as ?jit_update and
      ?jit_view say, and is kept as the last step left it: a JS value after a
      compiled update, a Hazel value after an interpreted one, carried across
      only when the other side needs it. What `aside` means to the program is
-     the program's (the slide defines it as the fresh model): the worker's run
-     cannot see this table. */
+     the program's (the slide defines it, fun (key, snapshot) -> snapshot):
+     the worker's run cannot see this table, and the program sees the state
+     only at checkpoints (requested_period, below). */
   type aside_state =
     | AsJs(Js_of_ocaml.Js.Unsafe.any)
     | AsHazel(DHExp.t);
@@ -2396,8 +2398,9 @@ module M: Projector = {
            when something else redraws it */
         touch(id);
         /* a checkpoint, when the program asks to see this state and its
-           period has passed: the state written into the use's text as
-           aside(key, snapshot), which is that snapshot to the program */
+           period has passed (or the program is new): a step of the compiled
+           run with the state as this use's model, or, when that run cannot be
+           used, the state written into the use's text as aside(key, snapshot) */
         let now = Util.BenchMarks.now();
         let stale =
           switch (Hashtbl.find_opt(checkpoint_program, key)) {
