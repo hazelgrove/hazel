@@ -345,6 +345,54 @@ let test_supersede_twice = () =>
     },
   );
 
+let test_cancel_drops_in_flight = () =>
+  test_case(
+    "cancel is idempotent when idle and stops supersede from carrying old keys",
+    `Quick,
+    () => {
+      /* Idempotent with nothing in flight (and safe without a DOM window). */
+      Web.WorkerClient.cancel();
+      Web.WorkerClient.cancel();
+      check(
+        bool,
+        "latest_request stays None",
+        true,
+        Option.is_none(Web.WorkerClient.latest_request^),
+      );
+      /* With a request in flight, cancel clears it so the next mode's request
+       * does not carry the old mode's keys or invoke its callbacks. */
+      let log = ref([]);
+      Web.WorkerClient.latest_request :=
+        Some(latest_of(1, ["old_cell"], logging_callbacks(log, "old")));
+      Web.WorkerClient.cancel();
+      check(
+        bool,
+        "latest_request cleared",
+        true,
+        Option.is_none(Web.WorkerClient.latest_request^),
+      );
+      let (batch, cb) =
+        Web.WorkerClient.supersede(
+          Web.WorkerClient.latest_request^,
+          [("new_cell", supersede_value())],
+          logging_callbacks(log, "new"),
+        );
+      check(
+        list(string),
+        "only new keys are sent",
+        ["new_cell"],
+        List.map(batch, ~f=fst),
+      );
+      fire_all(cb, ["new_cell"]);
+      check(
+        bool,
+        "old callbacks never fire",
+        true,
+        List.for_all(log^, ~f=((who, _, _)) => String.equal(who, "new")),
+      );
+    },
+  );
+
 /* The cost gate: a request takes the incremental path when its program is
  * large or its previous evaluation was expensive. Uses id-preserving edits —
  * re-parsing would mint fresh ids and nothing could be reused regardless of
@@ -531,6 +579,7 @@ let tests = [
       test_supersede_routes_all_callbacks(),
       test_supersede_nothing_to_carry(),
       test_supersede_twice(),
+      test_cancel_drops_in_flight(),
     ],
   ),
   (
