@@ -206,6 +206,37 @@ let meet_tests = (
         );
       },
     ),
+    /* An unbound type name is made unknown with its name as the token, for
+       messages to show; meeting it with an unknown statics made keeps it. */
+    test_case(
+      "Typ meet keeps the token of a written unknown",
+      `Quick,
+      () => {
+        let written = Typ.temp(Unknown(Hole(Invalid("T"))): Typ.term);
+        List.iter(
+          [(Unknown(SynSwitch): Typ.term), Unknown(Internal)],
+          ~f=other => {
+            let other = Typ.temp(other);
+            List.iter(
+              [
+                Typ.meet(Ctx.empty, written, other),
+                Typ.meet(Ctx.empty, other, written),
+              ],
+              ~f=met =>
+              check(
+                Alcotest.bool,
+                "Unknown(Hole(Invalid(\"T\")))",
+                true,
+                switch (Option.map(~f=Typ.term_of, met)) {
+                | Some(Unknown(Hole(Invalid("T")))) => true
+                | _ => false
+                },
+              )
+            );
+          },
+        );
+      },
+    ),
   ],
 );
 

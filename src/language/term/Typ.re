@@ -216,6 +216,11 @@ let meet_type_provenance =
   | (SynSwitch, Hole(EmptyHole)) => Hole(EmptyHole)
   | (SynSwitch, Internal)
   | (Internal, SynSwitch) => SynSwitch
+  /* An unknown the user wrote as a token (an unbound type name, made
+     unknown by unbound_to_unknown, or an invalid one) keeps the token,
+     so a message about a type built from it can show what was written. */
+  | (Hole(Invalid(_)) as written, SynSwitch | Internal)
+  | (SynSwitch | Internal, Hole(Invalid(_)) as written) => written
   | (Internal | Hole(_), _)
   | (_, Hole(_)) => Internal
   | (SynSwitch, SynSwitch) => SynSwitch
