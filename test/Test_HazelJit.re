@@ -1596,7 +1596,7 @@ let big_int_tests = [
   /* string_of_float compiled as js_of_ocaml runs OCaml's (%.12g, its roundings, "3." for 3), the interpreter beside it */
   agreement(
     "string_of_float, many at once",
-    "let xs = [0., 1., 0. -. 1., 7., 0.25, 100., 15000000000., 602000000000000000000000., 0.00000000000000000016, 2. /. 7.] in List.map(fun x -> string_of_float(x), xs)",
+    "let xs = [0., 1., 0. -. 1., 7., 0.25, 100., 15000000000., 602000000000000000000000., 0.00000000000000000016, 2. /. 7.] in let map = fun (f, xs) -> case xs | [] => [] | x :: rest => f(x) :: map(f, rest) end in map(fun x -> string_of_float(x), xs)",
   ),
   agreement("string_of_float(3.)", "string_of_float(3.)"),
   agreement("string_of_float(0.5)", "string_of_float(0.5)"),
