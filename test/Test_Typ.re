@@ -2869,6 +2869,43 @@ let own_binder_tests = {
     "Typ own binders",
     [
       test_case(
+        "Typ.named keeps an outer reference under an unused binder of its name",
+        `Quick,
+        () => {
+          let outer = W.TPat.var("T");
+          let use = Typ.fresh(Var(TyVar.bound("T", 1)));
+          let ty = W.Typ.poly(outer, W.Typ.poly(W.TPat.var("T"), use));
+          check(
+            bool,
+            "the occurrence still refers to the outer binder",
+            true,
+            Typ.fast_equal(
+              Typ.named(ty),
+              W.Typ.poly(
+                outer,
+                W.Typ.poly(W.TPat.var("U"), W.Typ.var("T")),
+              ),
+            ),
+          );
+          let (_, shown) = Typ.show_vars_in([ty], ty);
+          let shown = Id.Map.find_opt(Typ.rep_id(use), shown);
+          check(
+            option(testable_id),
+            "display links to the outer binder",
+            Some(TPat.rep_id(outer)),
+            Option.bind(shown, ~f=(v: Typ.shown_var) => v.site),
+          );
+          check(
+            bool,
+            "the shadowed occurrence is tagged",
+            true,
+            Option.exists(shown, ~f=(v: Typ.shown_var) =>
+              Option.is_some(v.tag)
+            ),
+          );
+        },
+      ),
+      test_case(
         "a reference counts the binders between it and its own", `Quick, () =>
         check(
           list(option(int)),
@@ -3185,7 +3222,278 @@ let member_site_tests = {
   );
 };
 
+/* Written types with a small name pool, so nested binders and signature
+   members frequently shadow. Shrinking happens before resolution. */
+let binder_property_tests = {
+  module W = IdTagged.FreshGrammar;
+  module Binding = {
+    type t =
+      | Own(int)
+      | Free(TyVar.t)
+      | Dangling(int);
+    let equal = (a, b) =>
+      switch (a, b) {
+      | (Own(n), Own(m))
+      | (Dangling(n), Dangling(m)) => Int.equal(n, m)
+      | (Free(x), Free(y)) => TyVar.equal(x, y)
+      | (Own(_) | Free(_) | Dangling(_), _) => false
+      };
+  };
+  let value = (name, ty) => W.Sig.sig_let(W.Pat.asc(W.Pat.var(name), ty));
+  let children = (ty: Typ.t): list(Typ.t) =>
+    switch (ty.term) {
+    | Poly(_, body)
+    | Rec(_, body)
+    | List(body)
+    | ProdProjection(body, _) => [body]
+    | Arrow(a, b) => [a, b]
+    | Prod(tys) => tys
+    | Sig(s) =>
+      List.filter_map(Sig.items(s), ~f=item =>
+        switch (Sig.member_of_item(item)) {
+        | Some(Val(_, ty) | TypeManifest(_, ty)) => Some(ty)
+        | None => None
+        }
+      )
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | ProofOf(_)
+    | Var(_)
+    | Parens(_)
+    | Projector(_)
+    | Sum(_)
+    | TupLabel(_)
+    | ProdExtension(_) => []
+    };
+  let gen =
+    QCheck.Gen.(
+      sized_size(
+        int_range(1, 9),
+        fix((self, n) => {
+          let name = oneofl(["T", "U", "M"]);
+          let leaf =
+            frequency([
+              (4, map(W.Typ.var, name)),
+              (
+                1,
+                map(
+                  name =>
+                    W.Typ.prod_projection(
+                      W.Typ.var(name),
+                      W.Typ.label("T"),
+                    ),
+                  name,
+                ),
+              ),
+              (1, return(W.Typ.int())),
+              (1, return(W.Typ.unknown(Hole(EmptyHole)))),
+            ]);
+          let pattern =
+            frequency([
+              (5, map(W.TPat.var, name)),
+              (1, return(TPat.fresh(EmptyHole))),
+            ]);
+          n <= 0
+            ? leaf
+            : frequency([
+                (2, leaf),
+                (3, map2(W.Typ.poly, pattern, self(n - 1))),
+                (2, map2(W.Typ.rec_, pattern, self(n - 1))),
+                (2, map2(W.Typ.arrow, self(n / 2), self(n / 2))),
+                (1, map(W.Typ.list, self(n - 1))),
+                (
+                  2,
+                  map3(
+                    (name, def, ty) =>
+                      Typ.fresh(
+                        Sig(
+                          Open([
+                            value("before", ty),
+                            W.Sig.sig_type(W.TPat.var(name), def),
+                            Sig.fresh(EmptyHole),
+                            value("after", ty),
+                            W.Sig.sig_module(
+                              W.MPat.asc(
+                                W.MPat.var("M"),
+                                Typ.fresh(Sig(Open([value("x", ty)]))),
+                              ),
+                            ),
+                          ]),
+                        ),
+                      ),
+                    name,
+                    self(n / 2),
+                    self(n / 2),
+                  ),
+                ),
+              ]);
+        }),
+      )
+    );
+  let rec shrink = (ty: Typ.t): list(Typ.t) => {
+    let (_, rewrap) = Typ.unwrap(ty);
+    let under =
+      switch (ty.term) {
+      | Poly(tp, body) =>
+        List.map(shrink(body), ~f=body => rewrap(Poly(tp, body)))
+      | Rec(tp, body) =>
+        List.map(shrink(body), ~f=body => rewrap(Rec(tp, body)))
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | ExplicitNonlabel
+      | Label(_)
+      | ProofOf(_)
+      | Var(_)
+      | Parens(_)
+      | Projector(_)
+      | Sum(_)
+      | TupLabel(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | List(_)
+      | Arrow(_)
+      | Prod(_)
+      | Sig(_) => []
+      };
+    children(ty) @ under;
+  };
+  let arbitrary =
+    QCheck.make(
+      ~print=QCheck_Util.show_core_typ,
+      ~shrink=ty => QCheck.Iter.of_list(shrink(ty)),
+      gen,
+    );
+  let ctx =
+    List.fold(
+      ["T", "U", "M"],
+      ~init=Ctx.empty,
+      ~f=(ctx, name) => {
+        let tp = W.TPat.var(name);
+        let (ctx, _, _) =
+          Typ.bind_tvar(ctx, ~name=TyVar.of_written(name), tp, Abstract);
+        ctx;
+      },
+    );
+  let resolved = Typ.resolve_vars(ctx);
+  let closed = ty => Typ.close(ctx, resolved(ty));
+  /* Number binders in traversal order, independently of their names and
+     node ids. A displayed occurrence must still refer to the same binder
+     (or the same context variable) as its numeric original. Closed
+     signatures have no sibling references and introduce no binders. */
+  let bindings = (ty: Typ.t): list(Binding.t) => {
+    let next = ref(0);
+    let rec go = (bound, ty: Typ.t) =>
+      switch (ty.term) {
+      | Poly(tp, body)
+      | Rec(tp, body) =>
+        let n = next^;
+        next := n + 1;
+        go([(TPat.tyvar_of_utpat(tp), n), ...bound], body);
+      | Var(x) => [
+          switch (TyVar.index(x)) {
+          | Some(n) =>
+            switch (List.nth(bound, n)) {
+            | Some((_, binder)) => Binding.Own(binder)
+            | None => Dangling(n)
+            }
+          | None =>
+            switch (
+              List.find(bound, ~f=((name, _)) =>
+                Option.equal(TyVar.equal, name, Some(x))
+              )
+            ) {
+            | Some((_, binder)) => Own(binder)
+            | None => Free(x)
+            }
+          },
+        ]
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | ExplicitNonlabel
+      | Label(_)
+      | ProofOf(_)
+      | Parens(_)
+      | Projector(_)
+      | Sum(_)
+      | TupLabel(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | List(_)
+      | Arrow(_)
+      | Prod(_)
+      | Sig(_) => List.concat_map(children(ty), ~f=go(bound))
+      };
+    go([], ty);
+  };
+  let property = (name, holds) =>
+    QCheck_alcotest.to_alcotest(
+      QCheck.Test.make(~name, ~count=2000, arbitrary, holds),
+    );
+  (
+    "Typ binding properties",
+    [
+      property(
+        "resolve_vars is idempotent, including signature member sites", ty => {
+        let ty = resolved(ty);
+        Equality.syntactic.typ(ty, resolved(ty));
+      }),
+      property(
+        "opening a closed-over context variable returns the original type", ty => {
+        let x =
+          switch (Typ.var_of(resolved(W.Typ.var("T")))) {
+          | Some(x) => x
+          | None => fail("expected a context variable")
+          };
+        let ty = Typ.temp(Prod([Typ.temp(Var(x)), closed(ty)]));
+        Typ.fast_equal(
+          ty,
+          Typ.open_with(Typ.temp(Var(x)), Typ.close_over(x, ty)),
+        );
+      }),
+      property(
+        "open_binder enter and leave round-trip nested binder bodies", ty => {
+        let ty = closed(W.Typ.poly(W.TPat.var("T"), ty));
+        switch (ty.term) {
+        | Poly(tp, body) =>
+          let o = Typ.open_binder(ctx, tp);
+          Typ.fast_equal(body, o.leave(o.enter(body)));
+        | _ => false
+        };
+      }),
+      property(
+        "show_vars_in preserves every binding, including repeated type instances",
+        ty => {
+        let ty = closed(ty);
+        let ty = Typ.temp(Prod([ty, ty]));
+        let (shown, _) = Typ.show_vars_in(~ctx, [ty], ty);
+        let describe = ty =>
+          List.map(
+            bindings(ty),
+            ~f=
+              fun
+              | Binding.Own(n) => "own " ++ Int.to_string(n)
+              | Free(x) => "free " ++ TyVar.show(x)
+              | Dangling(n) => "dangling " ++ Int.to_string(n),
+          )
+          |> String.concat(~sep=", ");
+        if (!List.equal(Binding.equal, bindings(ty), bindings(shown))) {
+          QCheck.Test.fail_report(
+            "before: " ++ describe(ty) ++ "\nafter: " ++ describe(shown),
+          );
+        };
+        true;
+      }),
+    ],
+  );
+};
+
 let tests = [
+  binder_property_tests,
   own_binder_tests,
   member_site_tests,
   meet_tests,

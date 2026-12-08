@@ -1008,22 +1008,29 @@ let item_types = (item: Sig.t): list(t) =>
   | MultiHole(_) => []
   };
 
-let rec named = (ty: t): t =>
+let rec name_binders = (opened: list(TyVar.t), ty: t): t =>
   map_term(
     ~f_typ=
       (continue, ty) => {
         let (term, rewrap) = unwrap(ty);
-        /* The binder's name, unless a variable free in its scope has it. */
+        /* An unused binder must not capture a name introduced for an outer
+           numeric binder either. */
         let name = (tp, body) =>
           switch (TPat.tyvar_of_utpat(tp)) {
-          | Some(x) when refers_to_binder(body) =>
-            let free = free_vars(body);
+          | Some(x)
+              when
+                refers_to_binder(body)
+                || List.mem(opened, x, ~equal=TyVar.equal) =>
+            let free = opened @ free_vars(body);
             let taken = List.mem(free, ~equal=TyVar.equal);
             let x = taken(x) ? TyVar.fresh(~taken, x) : x;
-            (TPat.rename(x, tp), named(open_as(x, body)));
+            (
+              TPat.rename(x, tp),
+              name_binders([x, ...opened], open_as(x, body)),
+            );
           /* nothing to name: a body as written refers to it by name */
           | Some(_)
-          | None => (tp, named(body))
+          | None => (tp, name_binders(opened, body))
           };
         switch (term) {
         | Rec(tp, body) =>
@@ -1053,6 +1060,8 @@ let rec named = (ty: t): t =>
       },
     ty,
   );
+
+let named = name_binders([]);
 
 /* The id of the binder [x] names in ctx: a type variable's, or a value's,
    which roots paths. */
