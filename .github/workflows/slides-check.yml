@@ -16,26 +16,26 @@ jobs:
     timeout-minutes: 120
     permissions:
       contents: read
+      actions: read
     steps:
       - name: Checkout the hazel repo
         uses: actions/checkout@v4
 
-      - uses: ./.github/actions/setup-hazel-toolchain
-
-      - name: Build Release
+      # (no build here: the branch's own deploy is opened, build.hazel.org/<branch>/, once it has this commit)
+      - name: Wait for this commit's deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          export DUNE_CACHE=enabled
-          dune build src --profile release
-
-      - name: Serve the build
-        run: |
-          nohup python3 scripts/dev_serve.py --port 8111 > serve.log 2>&1 &
-          for i in $(seq 1 60); do python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:8111/', timeout=2)" && break; sleep 1; done
+          for i in $(seq 1 60); do
+            s=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow deploy.yml --commit "$GITHUB_SHA" --json status,conclusion -q '.[0] | .status + " " + .conclusion')
+            echo "deploy: $s"; case "$s" in "completed success") break;; "completed "*) exit 1;; esac; sleep 20
+          done
+          sleep 30
 
       - name: Each game, each pace
         run: |
           firefox --version
-          python3 scripts/robot_paces.py --port 8111 --out robot-paces.json 2>&1 | tee paces.log
+          python3 scripts/robot_paces.py --origin https://build.hazel.org/${GITHUB_REF_NAME} --out robot-paces.json 2>&1 | tee paces.log
         timeout-minutes: 60
 
       - uses: actions/upload-artifact@v4
@@ -45,4 +45,3 @@ jobs:
           path: |
             robot-paces.json
             paces.log
-            serve.log

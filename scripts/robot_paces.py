@@ -23,12 +23,13 @@ def sample(d, pat):
         return {"answer_s": round(time.time() - t0, 2), "error": str(e)[:200]}
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument("--port", type=int, default=8111); ap.add_argument("--out", default="robot-paces.json")
+    ap = argparse.ArgumentParser(); ap.add_argument("--port", type=int, default=8111); ap.add_argument("--out", default="robot-paces.json"); ap.add_argument("--origin", default="")
     a = ap.parse_args()
     out = []
     for name, slide, pat in SLIDES:
         for pace, label in PACES:
             d = D.Driver(a.port, 4444)
+            if a.origin: d.origin = a.origin.rstrip("/")
             rec = {"game": name, "pace": pace, "samples": []}
             try:
                 d.goto(f"/?slide={slide}&fresh=1")
