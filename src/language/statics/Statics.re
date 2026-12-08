@@ -2154,14 +2154,28 @@ and uexp_to_info_map =
         | Some(items) =>
           switch (ModuleHelpers.single_bound_var(p)) {
           | Some(name) =>
-            let exports_ty =
-              ModuleHelpers.collect_type_exports(ctx, items)
-              |> ModuleHelpers.type_exports_alias_type;
-            switch (exports_ty) {
-            | Some(exports_ty) =>
-              Ctx.extend_alias(p_ana_ctx, name, Pat.rep_id(p), exports_ty)
-            | None => p_ana_ctx
-            };
+            let defs = ModuleHelpers.collect_type_defs(ctx, items);
+            let exports = List.map(defs, ~f=((n, _, ty)) => (n, ty));
+            let p_ana_ctx =
+              switch (ModuleHelpers.type_exports_alias_type(exports)) {
+              | Some(exports_ty) =>
+                Ctx.extend_alias(p_ana_ctx, name, Pat.rep_id(p), exports_ty)
+              | None => p_ana_ctx
+              };
+            /* Also open the module's types by their own names, with a sum's
+               constructors, as if defined here. In order, so a later
+               definition of a name shadows an earlier one, as `M.T` does. */
+            List.fold_left(
+              defs,
+              ~init=p_ana_ctx,
+              ~f=(ctx, (tname, id, ty)) => {
+                let ctx = Ctx.extend_alias(ctx, tname, id, ty);
+                switch (Typ.get_sum_constructors(ctx, ty)) {
+                | Some(sm) => Ctx.add_ctrs(ctx, tname, sm)
+                | None => ctx
+                };
+              },
+            );
           | None => p_ana_ctx
           }
         | None =>
