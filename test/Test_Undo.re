@@ -56,11 +56,36 @@ let text_of = (model: History.Model.t): string =>
 let undo_len = (model: History.Model.t) => List.length(model.undo_stack);
 let redo_len = (model: History.Model.t) => List.length(model.redo_stack);
 
-let rejected = (label, model, action) =>
-  switch (apply(model, action)) {
-  | _ => fail(label ++ " should raise InvalidAction")
-  | exception Updated.InvalidAction => ()
-  };
+let rejected = (label, model, action) => {
+  let updated =
+    History.Update.update(
+      ~import_log=_ => (),
+      ~get_log_and=_ => (),
+      ~schedule_action=_ => (),
+      action,
+      model,
+    );
+  check(
+    bool,
+    label ++ " leaves model unchanged",
+    true,
+    phys_equal(updated.model, model),
+  );
+  check(bool, label ++ " is not an edit", false, updated.is_edit);
+  check(bool, label ++ " does not recalculate", false, updated.recalculate);
+  check(bool, label ++ " is not logged", false, updated.logged);
+  check(bool, label ++ " is not historic", false, updated.historic);
+  check(
+    bool,
+    label ++ " does not scroll",
+    true,
+    switch (updated.scroll) {
+    | Updated.Never => true
+    | Updated.Always
+    | Updated.IfCaretVisible => false
+    },
+  );
+};
 
 /* Slides: a tutorial of two Probes lessons, applying what each action
    schedules (a slide's defaults on arrival) as the app does. */
@@ -244,10 +269,7 @@ let tests = (
       `Quick,
       () => {
         let m0 = mk_model();
-        switch (apply(m0, undo)) {
-        | _ => fail("undo on an empty stack should raise InvalidAction")
-        | exception Updated.InvalidAction => ()
-        };
+        rejected("undo on an empty stack", m0, undo);
       },
     ),
     test_case(
@@ -268,10 +290,7 @@ let tests = (
         );
         check(int, "redo moved the entry back to undo", 1, undo_len(m3));
         check(int, "redo stack is empty again", 0, redo_len(m3));
-        switch (apply(m3, redo)) {
-        | _ => fail("redo with nothing to redo should raise InvalidAction")
-        | exception Updated.InvalidAction => ()
-        };
+        rejected("redo with nothing to redo", m3, redo);
       },
     ),
     test_case(

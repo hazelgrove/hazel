@@ -154,9 +154,7 @@ module Update = {
             ],
           },
         }
-      | _ =>
-        print_endline("Cannot undo");
-        model |> Updated.raise_invalid_action;
+      | _ => model |> Updated.return_quiet
       }
     | Globals(Redo) =>
       switch (model.redo_stack) {
@@ -177,9 +175,7 @@ module Update = {
             redo_stack: rest,
           },
         }
-      | _ =>
-        print_endline("Cannot redo");
-        model |> Updated.raise_invalid_action;
+      | _ => model |> Updated.return_quiet
       }
     | action =>
       let current =
