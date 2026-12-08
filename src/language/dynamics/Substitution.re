@@ -22,6 +22,12 @@
 
  POSTCONDITIONS:
   - The resulting expression never contains closures (so this can be used to remove closures after evaluation)
+
+ KNOWN LIMITATIONS:
+  - Names inside a Closure's environment are not seen when deciding
+    renames, so a variable free only there can still be captured:
+    `let f = (fun z -> fun w -> z)(x) in fun x -> f` gives
+    `fun x -> fun w -> x`. See issue #3019.
  */
 
 /* Every variable name in `e`, free or bound, in expressions and patterns. */
@@ -90,7 +96,6 @@ and go = (env: Environment.t(Exp.t), mentions: Lazy.t(mentions), exp: Exp.t) =>
       (cont, e) => {
         let (term, rewrap) = Exp.unwrap(e);
         let bind = (p, scope) => bind(env, mentions, p, scope);
-        let go = env' => go(env', mentions);
         switch (term) {
         // Variables: lookup if bound
         | Var(x) =>
@@ -110,30 +115,31 @@ and go = (env: Environment.t(Exp.t), mentions: Lazy.t(mentions), exp: Exp.t) =>
         // FixF, which binds the name itself.
         | Fun(p, e, t, n) =>
           let t' = Option.map(~f=in_typ(env), t);
-          let (env', p') = bind(p, [e]);
-          Fun(p', go(env', e), t', n) |> rewrap;
+          let (env', mentions', p') = bind(p, [e]);
+          Fun(p', go(env', mentions', e), t', n) |> rewrap;
         | FixF(p, e, None) =>
-          let (env', p') = bind(p, [e]);
-          FixF(p', go(env', e), None) |> rewrap;
+          let (env', mentions', p') = bind(p, [e]);
+          FixF(p', go(env', mentions', e), None) |> rewrap;
         | Let(p, e1, e2) =>
-          let (env', p') = bind(p, [e2]);
-          Let(p', go(env, e1), go(env', e2)) |> rewrap;
+          let (env', mentions', p') = bind(p, [e2]);
+          Let(p', go(env, mentions, e1), go(env', mentions', e2)) |> rewrap;
         | Match(e, cases) =>
           Match(
-            go(env, e),
+            go(env, mentions, e),
             cases
             |> List.map(~f=((p, e)) => {
-                 let (env', p') = bind(p, [e]);
-                 (p', go(env', e));
+                 let (env', mentions', p') = bind(p, [e]);
+                 (p', go(env', mentions', e));
                }),
           )
           |> rewrap
         | Theorem(p, e1, e2) =>
-          let (env', p') = bind(p, [e2]);
-          Theorem(p', go(env, e1), go(env', e2)) |> rewrap;
+          let (env', mentions', p') = bind(p, [e2]);
+          Theorem(p', go(env, mentions, e1), go(env', mentions', e2))
+          |> rewrap;
         | Forall(pat, e) =>
-          let (env', pat') = bind(pat, [e]);
-          Forall(pat', go(env', e)) |> rewrap;
+          let (env', mentions', pat') = bind(pat, [e]);
+          Forall(pat', go(env', mentions', e)) |> rewrap;
 
         // Other cases: recurse
         | Invalid(_)
@@ -180,9 +186,11 @@ and go = (env: Environment.t(Exp.t), mentions: Lazy.t(mentions), exp: Exp.t) =>
     exp,
   )
 
-/* The pattern `p` binds over `scope`. Returns the environment for `scope`
- * and the pattern, with each binder that would capture renamed. Types in
- * the pattern are substituted in the outer `env`. */
+/* The pattern `p` binds over `scope`. Returns the environment and
+ * mentions for `scope`, and the pattern, with each binder that would
+ * capture renamed. Types in the pattern are substituted in the outer `env`.
+ * A rename x to x' is itself a substitution of x' for x, so x' joins the
+ * mentions: a binder under it can't take the name x' too. */
 and bind =
     (
       env: Environment.t(Exp.t),
@@ -190,7 +198,7 @@ and bind =
       p: Pat.t,
       scope: list(Exp.t),
     )
-    : (Environment.t(Exp.t), Pat.t) => {
+    : (Environment.t(Exp.t), Lazy.t(mentions), Pat.t) => {
   let bound =
     List.dedup_and_sort(~compare=String.compare, Pat.bound_vars(p));
   let is_bound = x => List.mem(bound, x, ~equal=String.equal);
@@ -263,7 +271,22 @@ and bind =
           },
       p,
     );
-  (env', p');
+  let mentions' =
+    switch (renames) {
+    | [] => mentions
+    | [_, ..._] =>
+      lazy(
+        List.fold_left(
+          renames, ~init=Lazy.force(mentions), ~f=(acc, (x, x')) =>
+          Util.Maps.StringMap.update(
+            x',
+            xs => Some([x, ...Option.value(xs, ~default=[])]),
+            acc,
+          )
+        )
+      )
+    };
+  (env', mentions', p');
 }
 
 and in_typ = (env: Environment.t(Exp.t), typ: Typ.t) =>
