@@ -1924,36 +1924,44 @@ module M: Projector = {
     switch (st) {
     | AsHazel(e) => e
     | AsJs(js) =>
-      timed(aside_convert_ms, () =>
-        switch (aside_compiled(def_elab, true)) {
-        | Some(v) =>
-          let from_statics =
-            Hashtbl.fold(
-              (k, d, acc) =>
-                acc == None && d === def_elab
-                  ? Hashtbl.find_opt(aside_model_ts, k) : acc,
-              aside_defs,
-              None,
-            );
-          switch (from_statics) {
-          | Some((t, types)) =>
-            /* the compiled definition's tables, with the livelit's own
-               type names added, so Keys and Log are seen through */
-            let aliases = Hashtbl.copy(v.types.aliases);
-            List.iter(((n, ty)) => Hashtbl.replace(aliases, n, ty), types);
-            HazelJitValue.of_js(
-              {
-                ...v.types,
-                aliases,
-              },
-              Some(t),
-              js,
-            );
-          | None => HazelJitValue.of_js(v.types, model_type(v), js)
-          };
-        | None => failwith("aside: a JS state with no compiled definition")
-        }
-      )
+      timed(aside_convert_ms, ()
+        /* (the compiled definition's type tables, whatever the switches say:
+           a state left in JS by a compiled update must still come back when
+           compiled views are turned off; it failed then) */
+        =>
+          switch (HazelJitValue.view_of_def(~env=Builtins.env_init, def_elab)) {
+          | Ok(v) =>
+            let from_statics =
+              Hashtbl.fold(
+                (k, d, acc) =>
+                  acc == None && d === def_elab
+                    ? Hashtbl.find_opt(aside_model_ts, k) : acc,
+                aside_defs,
+                None,
+              );
+            switch (from_statics) {
+            | Some((t, types)) =>
+              /* the compiled definition's tables, with the livelit's own
+                 type names added, so Keys and Log are seen through */
+              let aliases = Hashtbl.copy(v.types.aliases);
+              List.iter(
+                ((n, ty)) => Hashtbl.replace(aliases, n, ty),
+                types,
+              );
+              HazelJitValue.of_js(
+                {
+                  ...v.types,
+                  aliases,
+                },
+                Some(t),
+                js,
+              );
+            | None => HazelJitValue.of_js(v.types, model_type(v), js)
+            };
+          | Error(why) =>
+            failwith("aside: a JS state with no compiled definition: " ++ why)
+          }
+        )
     };
   let as_js = (st: aside_state): Js_of_ocaml.Js.Unsafe.any =>
     switch (st) {
@@ -2094,15 +2102,16 @@ module M: Projector = {
      the definition for it at each look was the cost: pinball's, about
      150,000 nodes, took 130 to 420 ms on the laptop, twice a second, the
      long frames of the aside slide (2026-12-07). */
+  /* (by key: one slot thrashed between two aside uses, pinball's and the
+     history table's, and evaluated a definition at every look) */
   let aside_shape_members:
-    ref(
-      option(
-        (TermBase.Exp.t, option(TermBase.Exp.t), option(ProjectorShape.t)),
-      ),
+    Hashtbl.t(
+      string,
+      (TermBase.Exp.t, option(TermBase.Exp.t), option(ProjectorShape.t)),
     ) =
-    ref(None);
-  let aside_shape_member = (def_elab: TermBase.Exp.t) =>
-    switch (aside_shape_members^) {
+    Hashtbl.create(4);
+  let aside_shape_member = (k: string, def_elab: TermBase.Exp.t) =>
+    switch (Hashtbl.find_opt(aside_shape_members, k)) {
     | Some((d, f, literal)) when d === def_elab => (f, literal)
     | _ =>
       let (f, literal) =
@@ -2119,7 +2128,7 @@ module M: Projector = {
             }
           }
         };
-      aside_shape_members := Some((def_elab, f, literal));
+      Hashtbl.replace(aside_shape_members, k, (def_elab, f, literal));
       (f, literal);
     };
   let () =
@@ -2132,7 +2141,7 @@ module M: Projector = {
             switch (Hashtbl.find_opt(aside_store, k)) {
             | None => None
             | Some(st) =>
-              switch (aside_shape_member(def_elab)) {
+              switch (aside_shape_member(k, def_elab)) {
               | (None, literal) => Some(literal)
               | (Some(f), _) =>
                 let now = Util.BenchMarks.now();
@@ -2262,6 +2271,10 @@ module M: Projector = {
      once rather than at the period's end (Matthew's history table went
      blank for 4 s after each zone click, 2026-12-07) */
   let checkpoint_program: Hashtbl.t(string, (option(TermBase.Exp.t), int)) =
+    Hashtbl.create(4);
+  /* the program current when a checkpoint wrote the text, by key, until
+     the program that write makes replaces it */
+  let own_commits: Hashtbl.t(string, option(TermBase.Exp.t)) =
     Hashtbl.create(4);
 
   /* One action on the state aside, then a repaint: no commit */
@@ -2403,19 +2416,34 @@ module M: Projector = {
            used, the state written into the use's text as aside(key, snapshot) */
         let now = Util.BenchMarks.now();
         let stale =
-          switch (Hashtbl.find_opt(checkpoint_program, key)) {
-          | Some((p, r)) =>
-            !(
-              r == HazelJitRun.retired^
-              && (
-                switch (p, HazelJitRun.program^) {
-                | (Some(a), Some(b)) => a === b
-                | (None, None) => true
-                | _ => false
-                }
+          switch (Hashtbl.find_opt(own_commits, key)) {
+          /* the program our own text write made is not news: without this, a
+             run that keeps failing wrote the text again at every tick */
+          | Some(p0) =>
+            if (HazelJitRun.program^ !== p0) {
+              Hashtbl.remove(own_commits, key);
+              Hashtbl.replace(
+                checkpoint_program,
+                key,
+                (HazelJitRun.program^, HazelJitRun.retired^),
+              );
+            };
+            false;
+          | None =>
+            switch (Hashtbl.find_opt(checkpoint_program, key)) {
+            | Some((p, r)) =>
+              !(
+                r == HazelJitRun.retired^
+                && (
+                  switch (p, HazelJitRun.program^) {
+                  | (Some(a), Some(b)) => a === b
+                  | (None, None) => true
+                  | _ => false
+                  }
+                )
               )
-            )
-          | None => false
+            | None => false
+            }
           };
         switch (requested_period(key)) {
         | Some(p)
@@ -2482,6 +2510,7 @@ module M: Projector = {
             let snapshot = as_hazel(def_elab, st');
             incr(aside_commits);
             publish_aside();
+            Hashtbl.replace(own_commits, key, HazelJitRun.program^);
             let term =
               IdTagged.FreshGrammar.Exp.ap(
                 Forward,

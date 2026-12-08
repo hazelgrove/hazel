@@ -230,12 +230,22 @@ let rec to_js = (v: Exp.t): Js.Unsafe.any =>
   | Constructor(name, _) => Js.Unsafe.obj([|("c", jstr(name))|])
   | Ap(Forward, {term: Constructor(name, _), _}, arg) =>
     Js.Unsafe.obj([|("c", jstr(name)), ("v", to_js(arg))|])
-  | _ =>
-    let s = Exp.show(v);
+  /* (^ticket(994)) a use whose state is aside: aside(key, snapshot) is the
+     snapshot (HazelJit.model_literal makes it a run parameter), so a program
+     that differs only there runs as the old one, not compiled again */
+  | Ap(Forward, {term: Var("aside"), _}, arg) =>
+    switch (Exp.term_of(arg)) {
+    | Tuple([_, snapshot])
+    | Parens({term: Tuple([_, snapshot]), _}) => to_js(snapshot)
+    | _ => unsupported("a value hazel-jit does not carry into JS: aside(...)")
+    }
+  | t =>
+    /* (named by its form: printing a whole model, ~106,000 numbers for
+       Gnome Dig, to keep 80 characters of it cost more than the run) */
     unsupported(
       "a value hazel-jit does not carry into JS: "
-      ++ (String.length(s) > 80 ? String.sub(s, 0, 80) ++ "..." : s),
-    );
+      ++ Exp.show_cls(Exp.cls_of_term(t)),
+    )
   }
 and tuple = (vs: list(Exp.t)): Js.Unsafe.any => {
   let parts =

@@ -991,20 +991,28 @@ and exp_inner =
   | Let(p, e1, e2) =>
     let tmp = fresh(st, scope, "let");
     let v1 = {
-      if (params_on^ && pat_is("%model", p)) {
-        last_model_spliced := has_splice_ref(e1);
+      /* (set after go(e1), as last_param is: a livelit use nested in the
+         model's splices compiles its own %model, and would leave the flag
+         as its own) */
+      let is_model = params_on^ && pat_is("%model", p);
+      let spliced = is_model && has_splice_ref(e1);
+      let v =
+        switch (is_model, model_literal(e1)) {
+        | (true, true) =>
+          let mid = Id.to_string(Exp.rep_id(e1));
+          let v = "$R.param(" ++ js_string(mid) ++ ", " ++ go(e1) ++ ")";
+          last_param := Some(mid);
+          v;
+        | (true, false) =>
+          let v = go(e1);
+          last_param := None;
+          v;
+        | (false, _) => go(e1)
+        };
+      if (is_model) {
+        last_model_spliced := spliced;
       };
-      switch (params_on^ && pat_is("%model", p), model_literal(e1)) {
-      | (true, true) =>
-        let mid = Id.to_string(Exp.rep_id(e1));
-        let v = "$R.param(" ++ js_string(mid) ++ ", " ++ go(e1) ++ ")";
-        last_param := Some(mid);
-        v;
-      | (true, false) =>
-        last_param := None;
-        go(e1);
-      | (false, _) => go(e1)
-      };
+      v;
     };
     let (tests, binds, lex') = pat(st, scope, lex, p, tmp);
     let check =
