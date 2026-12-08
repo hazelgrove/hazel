@@ -3,7 +3,38 @@ open Language;
 
 let exp = testable(Fmt.using(Exp.show, Fmt.string), Equality.semantic.exp);
 
+/* Binder names compared exactly, everything else as in `exp`. */
+let named =
+  testable(
+    Fmt.using(Test_Menhir.print_exp, Fmt.string),
+    Equality.equality({
+      ...Equality.semantic_settings,
+      exp_alpha: false,
+    }).
+      exp,
+  );
+
 open IdTagged.FreshGrammar;
+
+let named_case = (name, bindings, into, expected) => {
+  let parse = Test_Evaluator_Prelude.parse_exp;
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let env =
+        Environment.of_bindings(
+          List.map(~f=((x, v)) => (x, parse(v)), bindings),
+        );
+      check(
+        named,
+        into,
+        parse(expected),
+        Substitution.in_exp(env, parse(into)),
+      );
+    },
+  );
+};
 
 let tests = (
   "Substitution",
@@ -98,6 +129,54 @@ let tests = (
           );
         check(exp, "x -> 1 in let x = (x, 2) in x", expected, result);
       },
+    ),
+    named_case(
+      "an argument's free variable is not captured",
+      [("x", "y")],
+      "fun y -> x",
+      "fun y' -> y",
+    ),
+    named_case(
+      "a closed argument renames nothing",
+      [("l", "[1, 2]")],
+      "case l | [] => 0 | x :: xs => x + sum(xs) end",
+      "case [1, 2] | [] => 0 | x :: xs => x + sum(xs) end",
+    ),
+    named_case(
+      "a renamed binder avoids the body's own free variables",
+      [("y", "x")],
+      "fun x -> (x, x', y)",
+      "fun x'' -> (x'', x', x)",
+    ),
+    named_case(
+      "a binder under a renamed one doesn't take the renamed one's new name",
+      [("a", "y"), ("b", "y'")],
+      "fun y -> fun y' -> (a, b, y)",
+      "fun y'' -> fun y''' -> (y, y', y'')",
+    ),
+    named_case(
+      "every capturing binder of a pattern is renamed",
+      [("z", "(x, y)")],
+      "fun (x, y, w) -> (z, w)",
+      "fun (x', y', w) -> ((x, y), w)",
+    ),
+    named_case(
+      "a let's definition is outside its binder",
+      [("y", "x")],
+      "let x = y in (x, y)",
+      "let x' = x in (x', x)",
+    ),
+    named_case(
+      "a forall's binder is renamed like a function's",
+      [("y", "x")],
+      "forall x -> (x, y)",
+      "forall x' -> (x', x)",
+    ),
+    named_case(
+      "a case's scrutinee is outside its binders",
+      [("y", "x")],
+      "case y | x => (x, y) end",
+      "case x | x' => (x', x) end",
     ),
   ],
 );
