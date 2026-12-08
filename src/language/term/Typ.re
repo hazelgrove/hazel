@@ -1738,10 +1738,10 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
           go(bind_apart(ctx, tp), x, y);
         | _ => fast_equal(a, b)
         }
-      /* Atoms, Unknowns, Labels, and anything alias-free: fast_equal
-         already said false above, and heads are now alias-resolved, so
-         differing constructors are genuinely unequal. */
-      | _ => false
+      /* Atoms, Unknowns, Labels, and anything alias-free: compared as
+         they are, now that their heads are alias-resolved (an alias of
+         Int is Int only once resolved, so fast_equal above missed it). */
+      | _ => fast_equal(a, b)
       };
     };
   go(~depth=0, ctx, a, b);

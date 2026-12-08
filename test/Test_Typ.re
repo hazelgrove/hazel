@@ -416,6 +416,127 @@ let normalize_binder_tests = {
   );
 };
 
+/* Typ.has_fun_up_to_aliases and Typ.equal_up_to_aliases, which expand
+   alias heads where they reach them, under binders that may be named as
+   an alias in ctx. */
+let up_to_aliases_tests = {
+  module F = IdTagged.FreshGrammar;
+  let alias = (ctx, name, ty) =>
+    Ctx.extend_alias(ctx, TyVar.of_written(name), Id.mk(), ty);
+  let int_to_int = F.Typ.arrow(F.Typ.int(), F.Typ.int());
+  /* F is a function type; G is F under another name. */
+  let ctx =
+    alias(Ctx.empty, "F", int_to_int)
+    |> alias(_, "G", F.Typ.var("F"))
+    |> alias(_, "I", F.Typ.int());
+  let has_fun = (name, ty, expected) =>
+    test_case(name, `Quick, () =>
+      check(bool, name, expected, Typ.has_fun_up_to_aliases(ctx, ty))
+    );
+  let equal = (name, a, b, expected) =>
+    test_case(
+      name,
+      `Quick,
+      () => {
+        check(bool, name, expected, Typ.equal_up_to_aliases(ctx, a, b));
+        check(
+          bool,
+          name ++ " (swapped)",
+          expected,
+          Typ.equal_up_to_aliases(ctx, b, a),
+        );
+      },
+    );
+  (
+    "Typ.up_to_aliases",
+    [
+      has_fun("has_fun: a function type", int_to_int, true),
+      has_fun("has_fun: an alias of a function type", F.Typ.var("G"), true),
+      has_fun("has_fun: an alias of Int", F.Typ.var("I"), false),
+      has_fun(
+        "has_fun: a function type inside a list and a tuple",
+        F.Typ.list(F.Typ.prod([F.Typ.int(), F.Typ.var("F")])),
+        true,
+      ),
+      has_fun(
+        "has_fun: an unbound name is not a function",
+        F.Typ.var("Nope"),
+        false,
+      ),
+      has_fun(
+        "has_fun: a recursive type's binder named as an alias is not the alias",
+        F.Typ.rec_(
+          F.TPat.var("F"),
+          F.Typ.prod([F.Typ.int(), F.Typ.var("F")]),
+        ),
+        false,
+      ),
+      has_fun(
+        "has_fun: an alias under a binder of its name still means the alias",
+        F.Typ.rec_(
+          F.TPat.var("F"),
+          F.Typ.prod([F.Typ.var("F"), F.Typ.var("G")]),
+        ),
+        true,
+      ),
+      equal(
+        "equal: an alias and its definition",
+        F.Typ.var("I"),
+        F.Typ.int(),
+        true,
+      ),
+      equal(
+        "equal: an alias of an alias and the definition",
+        F.Typ.var("G"),
+        int_to_int,
+        true,
+      ),
+      equal(
+        "equal: different aliases",
+        F.Typ.var("I"),
+        F.Typ.var("F"),
+        false,
+      ),
+      equal(
+        "equal: aliases inside a structure",
+        F.Typ.list(F.Typ.var("G")),
+        F.Typ.list(F.Typ.arrow(F.Typ.var("I"), F.Typ.int())),
+        true,
+      ),
+      equal(
+        "equal: a binder named as an alias is not the alias",
+        F.Typ.poly(F.TPat.var("I"), F.Typ.var("I")),
+        F.Typ.poly(F.TPat.var("I"), F.Typ.int()),
+        false,
+      ),
+      equal(
+        "equal: an alias under a binder of its name still means the alias",
+        F.Typ.poly(
+          F.TPat.var("F"),
+          F.Typ.arrow(F.Typ.var("F"), F.Typ.var("G")),
+        ),
+        F.Typ.poly(
+          F.TPat.var("F"),
+          F.Typ.arrow(F.Typ.var("F"), int_to_int),
+        ),
+        true,
+      ),
+      equal(
+        "equal: the same under a recursive binder named as an alias",
+        F.Typ.rec_(
+          F.TPat.var("F"),
+          F.Typ.prod([F.Typ.var("F"), F.Typ.var("G")]),
+        ),
+        F.Typ.rec_(
+          F.TPat.var("F"),
+          F.Typ.prod([F.Typ.var("F"), int_to_int]),
+        ),
+        true,
+      ),
+    ],
+  );
+};
+
 let testable_id = testable(Fmt.using(Id.show, Fmt.string), Id.equal);
 
 let unshadow_tests = {
@@ -1831,6 +1952,7 @@ let meet_out_of_phase_tests = {
 let tests = [
   meet_tests,
   normalize_binder_tests,
+  up_to_aliases_tests,
   meet_rec_binder_tests,
   meet_rec_tests,
   meet_out_of_phase_tests,
