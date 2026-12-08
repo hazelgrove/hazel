@@ -1958,23 +1958,130 @@ module M: Projector = {
     | AsJs(js) => js
     | AsHazel(e) => timed(aside_convert_ms, () => HazelJitValue.to_js(e))
     };
-  let aside_get =
-      (k: string, def_elab: TermBase.Exp.t): result(aside_state, string) =>
-    switch (
-      {
-        Hashtbl.replace(aside_defs, k, def_elab);
-        Hashtbl.find_opt(aside_store, k);
+  /* (^ticket(994)) An aside model that holds splices (the history table's
+     rows = (q.history)): its splices are the program's, so each get takes
+     them from the latest run, and the rest of it (the zone) from the table.
+     The latest run is the page's compiled run, which samples such a model
+     under "<projector id>/model" (HazelJit.last_model_spliced); before any
+     compiled run, the interpreter's model value. Either seeds the table too:
+     init would make a fresh splice, not the one in the text. A model with no
+     splice is never kept here, so a game's state costs nothing more. */
+  let aside_runs: Hashtbl.t(string, TermBase.Exp.t) = Hashtbl.create(4);
+  let aside_pids: Hashtbl.t(string, string) = Hashtbl.create(4);
+  let rec aside_has_splice = (e: TermBase.Exp.t): bool =>
+    UserLivelit.ref_id(e) != None
+    || (
+      switch (UserLivelit.strip_value(e).term) {
+      | Tuple(es) => List.exists(aside_has_splice, es)
+      | TupLabel(_, x) => aside_has_splice(x)
+      | Ap(_, _, x) => aside_has_splice(x)
+      | _ => false
       }
-    ) {
-    | Some(st) => Ok(st)
+    );
+  let rec with_run_splices =
+          (stored: TermBase.Exp.t, run: TermBase.Exp.t): TermBase.Exp.t =>
+    switch (UserLivelit.ref_id(run)) {
+    | Some(_) => run
     | None =>
-      switch (UpdateCmdRunner.init_model(unsealed(def_elab))) {
-      | Ok(m) =>
-        Hashtbl.replace(aside_store, k, AsHazel(m));
-        Ok(AsHazel(m));
-      | Error(e) => Error(e)
-      }
+      let s = UserLivelit.strip_value(stored);
+      let r = UserLivelit.strip_value(run);
+      switch (s.term, r.term) {
+      | (Tuple(a), Tuple(b)) when List.length(a) == List.length(b) => {
+          ...s,
+          term: Tuple(List.map2(with_run_splices, a, b)),
+        }
+      | (TupLabel(l, a), TupLabel(_, b)) => {
+          ...s,
+          term: TupLabel(l, with_run_splices(a, b)),
+        }
+      | (Ap(d, f, a), Ap(_, _, b)) => {
+          ...s,
+          term: Ap(d, f, with_run_splices(a, b)),
+        }
+      | _ => stored
+      };
     };
+  /* the same in JS, a state aside against the compiled run's model: a
+     SpliceRef ({c: "SpliceRef", v}) the run's; a tuple (an array, its labels
+     its own properties) or a constructor's argument, part by part */
+  let js_with_run_splices:
+    (Js_of_ocaml.Js.Unsafe.any, Js_of_ocaml.Js.Unsafe.any) =>
+    Js_of_ocaml.Js.Unsafe.any =
+    (s, r) =>
+      Js_of_ocaml.Js.Unsafe.fun_call(
+        Js_of_ocaml.Js.Unsafe.js_expr(
+          {|(function merge(s, r) {
+              const obj = x => x !== null && typeof x === "object";
+              if (obj(r) && r.c === "SpliceRef") return r;
+              if (Array.isArray(s) && Array.isArray(r) && s.length === r.length) {
+                const out = s.map((x, i) => merge(x, r[i]));
+                for (const k of Object.keys(s)) if (!/^[0-9]+$/.test(k)) {
+                  const i = s.indexOf(s[k]); out[k] = i >= 0 ? out[i] : s[k];
+                }
+                return out;
+              }
+              if (obj(s) && obj(r) && "c" in s && s.c === r.c && "v" in s) return {c: s.c, v: merge(s.v, r.v)};
+              return s;
+            })|},
+        ),
+        [|s, r|],
+      );
+  let note_aside_run =
+      (k: string, pid: string, model_value: option(TermBase.Exp.t)) => {
+    Hashtbl.replace(aside_pids, k, pid);
+    switch (model_value) {
+    | Some(mv) when aside_has_splice(mv) =>
+      Hashtbl.replace(aside_runs, k, mv)
+    | _ => ()
+    };
+  };
+  let run_model_js = (k: string): option(Js_of_ocaml.Js.Unsafe.any) =>
+    switch (Hashtbl.find_opt(aside_pids, k)) {
+    | Some(pid) => Hashtbl.find_opt(HazelJitRun.answers, pid ++ "/model")
+    | None => None
+    };
+  let aside_get =
+      (k: string, def_elab: TermBase.Exp.t): result(aside_state, string) => {
+    let got =
+      switch (
+        {
+          Hashtbl.replace(aside_defs, k, def_elab);
+          Hashtbl.find_opt(aside_store, k);
+        }
+      ) {
+      | Some(st) =>
+        switch (Hashtbl.find_opt(aside_runs, k)) {
+        | Some(run) when run_model_js(k) == None =>
+          Ok(AsHazel(with_run_splices(as_hazel(def_elab, st), run)))
+        | _ => Ok(st)
+        }
+      | None =>
+        switch (Hashtbl.find_opt(aside_runs, k)) {
+        | Some(run) => Ok(AsHazel(run))
+        | None =>
+          switch (UpdateCmdRunner.init_model(unsealed(def_elab))) {
+          | Ok(m) => Ok(AsHazel(m))
+          | Error(e) => Error(e)
+          }
+        }
+      };
+    /* (a state that cannot be carried into JS, as init's, whose fresh
+       splice has no value, gives way to the run's model) */
+    let got =
+      switch (got, run_model_js(k)) {
+      | (Ok(st), Some(r)) =>
+        switch (as_js(st)) {
+        | js => Ok(AsJs(js_with_run_splices(js, r)))
+        | exception _ => Ok(AsJs(r))
+        }
+      | _ => got
+      };
+    switch (got) {
+    | Ok(st) => Hashtbl.replace(aside_store, k, st)
+    | Error(_) => ()
+    };
+    got;
+  };
   /* the shape of a use whose state is aside, from its stored state: the
      state carried to a Hazel value and the shape member applied, at most
      twice a second per use (the carrying is the cost) */
@@ -2508,6 +2615,7 @@ module M: Projector = {
     (
       switch (aside_key(model)) {
       | Some(key) =>
+        note_aside_run(key, Id.to_string(id), model_value);
         aside_view(
           ~id,
           ~key,
@@ -2516,7 +2624,7 @@ module M: Projector = {
           ~repaint,
           ~view_term,
           ~splice_view_at,
-        )
+        );
       | None =>
         let err = msg =>
           switch (Hashtbl.find_opt(last_good_view, id)) {

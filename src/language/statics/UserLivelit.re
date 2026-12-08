@@ -584,6 +584,31 @@ let expose_splice_refs =
           }
         | _ => v
         }
+      /* (^ticket(994)) aside(key, model): a use whose state the editor
+         keeps aside, the model written for the program's run. Its splices
+         read as they would written bare, so a table's rows = (q.history)
+         is the program's while its zone is kept aside (LivelitProj's
+         aside_runs). */
+      | (
+          Ap(
+            Forward,
+            {term: Var("aside"), _} as f,
+            {term: Tuple([k, m]), _} as a,
+          ),
+          _,
+        ) => {
+          ...v,
+          term: (
+            Ap(
+              Forward,
+              f,
+              {
+                ...a,
+                term: (Tuple([k, expose(ty, m)]): TermBase.Exp.term),
+              },
+            ): TermBase.Exp.term
+          ),
+        }
       | _ => v
       }
     };

@@ -346,8 +346,10 @@ let score = ^^livelit(^pinball(aside("5f0c2a9e-6b1d-4c37-9a8e-2d41b7c3e994", (bo
 # A query: the current game and every finished game, refreshed at most #
 # every 2 seconds #
 let q = score(2.) in
-'''+HISTORY+'''# The history, in the zone its switch picks: #
-let zone = ^^livelit(^history((zone = Boulder, rows = (q.history)))) in
+'''+HISTORY+'''# The history, in the zone its switch picks, the zone kept aside too: #
+# a click redraws the table and leaves the text alone; its rows stay a #
+# splice of the program's (q.history), refreshed from each run #
+let zone = ^^livelit(^history(aside("3b8e1f60-2c4d-4a7e-9f15-6d0a2e7c9994", (zone = Boulder, rows = (q.history))))) in
 q.current
 '''
 else:

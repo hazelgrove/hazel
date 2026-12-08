@@ -670,6 +670,19 @@ let params_on: ref(bool) = ref(false);
    to give a projector's new model to the right parameter; a use whose model is not a literal has none */
 let param_of_projector: Hashtbl.t(string, string) = Hashtbl.create(64);
 let last_param: ref(option(string)) = ref(None);
+/* (^ticket(994)) whether the use's model holds a SpliceRef (a table's rows = (q.history)): then the run samples the model
+   too, under "<projector id>/model", so a use whose state is aside can take its splices' values from the latest run */
+let last_model_spliced: ref(bool) = ref(false);
+let rec has_splice_ref = (e: Exp.t): bool =>
+  switch (Exp.term_of(e)) {
+  | Constructor("SpliceRef", _) => true
+  | Ap(_, f, a) => has_splice_ref(f) || has_splice_ref(a)
+  | Tuple(es)
+  | ListLit(es) => List.exists(has_splice_ref, es)
+  | TupLabel(_, x)
+  | Parens(x) => has_splice_ref(x)
+  | _ => false
+  };
 
 let rec model_literal = (e: Exp.t): bool =>
   switch (Exp.term_of(e)) {
@@ -851,12 +864,22 @@ and exp_inner =
       | None => ()
       };
       last_param := None;
+      let spliced = last_model_spliced^;
+      last_model_spliced := false;
       "$R.sample("
       ++ js_string(Id.to_string(Exp.rep_id(e)))
       ++ ", ("
       ++ go(f)
       ++ ")("
-      ++ go(arg)
+      ++ (
+        spliced
+          ? "$R.sample("
+            ++ js_string(Id.to_string(Exp.rep_id(e)) ++ "/model")
+            ++ ", "
+            ++ go(arg)
+            ++ ")"
+          : go(arg)
+      )
       ++ "))";
     | _ => "(" ++ go(f) ++ ")(" ++ go(arg) ++ ")"
     }
@@ -967,7 +990,10 @@ and exp_inner =
     };
   | Let(p, e1, e2) =>
     let tmp = fresh(st, scope, "let");
-    let v1 =
+    let v1 = {
+      if (params_on^ && pat_is("%model", p)) {
+        last_model_spliced := has_splice_ref(e1);
+      };
       switch (params_on^ && pat_is("%model", p), model_literal(e1)) {
       | (true, true) =>
         let mid = Id.to_string(Exp.rep_id(e1));
@@ -979,6 +1005,7 @@ and exp_inner =
         go(e1);
       | (false, _) => go(e1)
       };
+    };
     let (tests, binds, lex') = pat(st, scope, lex, p, tmp);
     let check =
       tests == [] ? [] : ["(" ++ conj(tests) ++ ") || $R.nomatch(\"let\")"];
