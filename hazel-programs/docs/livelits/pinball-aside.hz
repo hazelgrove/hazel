@@ -319,7 +319,7 @@ let ^pinball = {
   type Keys = (left = Bool, right = Bool, pulling = Bool, pull = Float, launch = Float, bot = Bool, hold = Float, bl = Bool, br = Bool, bpull = Float);
   type Strike = (Float, Float, Float, Float, Float);
   type Log = (clock = Float, started = Float, history = [Row]);
-  type Model = (board = Float, play = Play, keys = Keys, win_h = Float, strikes = [Strike], log = Log);
+  type Model = (board = Float, play = Play, keys = Keys, win_h = Float, strikes = [Strike], log = Log, last = Float);
   type Action = + Tick(Float) + KeyDown(String) + KeyUp(String) + NewGame(Float) + Resize(Float, Float) + Robot;
   # What a use means to the program: a query, given how often it may be #
   # refreshed (seconds; the editor reads the shortest period written as a #
@@ -333,14 +333,16 @@ let ^pinball = {
   let with_bot : (Keys, Float, Bool, Bool, Float) -> Keys = fun (k, hold, l, r, pull) ->
     (left = k.left, right = k.right, pulling = k.pulling, pull = k.pull, launch = k.launch, bot = k.bot, hold = hold, bl = l, br = r, bpull = pull);
   let fresh : (Float, Float, Log) -> Model = fun (i, wh, log) ->
-    (board = i, play = Ready, keys = no_keys, win_h = wh, strikes = [], log = log);
+    (board = i, play = Ready, keys = no_keys, win_h = wh, strikes = [], log = log, last = 0.);
   let init = Pure(fresh(0., 0., (clock = 0., started = 0., history = [])));
   let with_play : (Model, Play, [Strike], Log) -> Model = fun (m, p, ss, log) ->
-    (board = m.board, play = p, keys = m.keys, win_h = m.win_h, strikes = ss, log = log);
+    (board = m.board, play = p, keys = m.keys, win_h = m.win_h, strikes = ss, log = log, last = m.last);
   let with_keys : (Model, Keys) -> Model = fun (m, k) ->
-    (board = m.board, play = m.play, keys = k, win_h = m.win_h, strikes = m.strikes, log = m.log);
+    (board = m.board, play = m.play, keys = k, win_h = m.win_h, strikes = m.strikes, log = m.log, last = m.last);
   let with_win : (Model, Float) -> Model = fun (m, h) ->
-    (board = m.board, play = m.play, keys = m.keys, win_h = h, strikes = m.strikes, log = m.log);
+    (board = m.board, play = m.play, keys = m.keys, win_h = h, strikes = m.strikes, log = m.log, last = m.last);
+  let with_last : (Model, Float) -> Model = fun (m, t) ->
+    (board = m.board, play = m.play, keys = m.keys, win_h = m.win_h, strikes = m.strikes, log = m.log, last = t);
 
   let is_left : String -> Bool = fun k -> k == "ArrowLeft" || k == "z" || k == "Z";
   let is_right : String -> Bool = fun k -> k == "ArrowRight" || k == "/";
@@ -456,10 +458,22 @@ let ^pinball = {
       with_keys(with_play(m, Playing(g2), struck(m, g, g2), log), keys)
     end;
 
+  # A fixed step: a game step for each 1/60 s of the wall clock, at most 4 a #
+  # frame, whatever the display's rate (one step a frame ran the game 2.75 #
+  # times fast on a 165 Hz screen); last is the time the last step stood for #
+  let step_ms = 1000. /. 60.;
+  let run_ticks : (Model, Float, Float) -> Model = fun (m, now, n) ->
+    if n <=. 0. then m else run_ticks(tick(m, now), now, n -. 1.);
+  let ticks : (Model, Float) -> Model = fun (m, now) ->
+    let gap = now -. m.last in
+    if m.last <=. 0. || gap >. 250. || gap <. 0. then with_last(tick(m, now), now) else
+    let n = floor(gap /. step_ms) in
+    if n <. 1. then m else with_last(run_ticks(m, now, (if n >. 4. then 4. else n)), m.last +. n *. step_ms);
+
   let update = fun m : Model -> fun a : Action -> Pure(
     let k = m.keys in
     case a
-    | Tick(now) => tick(m, now)
+    | Tick(now) => ticks(m, now)
     | KeyDown(key) =>
       with_keys(m, (left = k.left || is_left(key), right = k.right || is_right(key),
                     pulling = k.pulling || is_plunger(key), pull = k.pull, launch = k.launch,
@@ -706,7 +720,7 @@ let ^pinball = {
 let aside = fun (key : String, snapshot) -> snapshot in
 
 # A table, its state aside, under this key #
-let score = ^^livelit(^pinball(aside("5f0c2a9e-6b1d-4c37-9a8e-2d41b7c3e994", (board = 0., play = Ready, keys = (left = false, right = false, pulling = false, pull = 0., launch = 0., bot = false, hold = 0., bl = false, br = false, bpull = 0.), win_h = 0., strikes = [], log = (clock = 0., started = 0., history = []))))) in
+let score = ^^livelit(^pinball(aside("5f0c2a9e-6b1d-4c37-9a8e-2d41b7c3e994", (board = 0., play = Ready, keys = (left = false, right = false, pulling = false, pull = 0., launch = 0., bot = false, hold = 0., bl = false, br = false, bpull = 0.), win_h = 0., strikes = [], log = (clock = 0., started = 0., history = []), last = 0.)))) in
 
 # A query: the current game and every finished game, refreshed at most #
 # every 2 seconds #
