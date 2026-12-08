@@ -218,7 +218,7 @@ module F =
         | None =>
           raise(Failure("Missing type info for induction step scrutinee"))
         };
-      Calc.set(~eq=Typ.fast_equal, self_ty, scrut_ty);
+      Calc.set(~eq=Typ.fast_equal_with_annotations, self_ty, scrut_ty);
     };
     let scrut_co_ctx = {
       let self_co_ctx =
