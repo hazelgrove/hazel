@@ -46,6 +46,19 @@ module Model = {
   };
 
   let to_string = (model: t) => model.editor |> CodeEditable.Model.to_string;
+
+  let map_editor = (f: Editor.t => Editor.t, model: t): t => {
+    let ed = f(model.editor.editor);
+    phys_equal(ed, model.editor.editor)
+      ? model
+      : {
+        ...model,
+        editor: {
+          ...model.editor,
+          editor: ed,
+        },
+      };
+  };
 };
 
 module Update = {

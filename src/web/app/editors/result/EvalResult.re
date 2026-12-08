@@ -120,6 +120,51 @@ module Model = {
   let get_elaboration = (model: t): option(Exp.t) =>
     model.elab |> Calc.get_saved_opt;
 
+  /* Drop derived evaluation caches (result, dynamics, elaboration, incremental
+     state, evaluation display, and theorem eval contexts) while keeping
+     user-authored state (an open stepper or theorem proofs). Cells with
+     neither return [init] directly. */
+  let drop_results = (model: t): t => {
+    let theorems =
+      Id.Map.is_empty(model.theorems.thm_map)
+        ? Theorems.Model.init
+        : {
+          thm_map:
+            Id.Map.map(
+              (thm: Theorems.Model.theorem) =>
+                {
+                  ...thm,
+                  ctx: Calc.Pending,
+                  env: Calc.Pending,
+                  sem_ctx: Calc.Pending,
+                  goal_exp: Calc.Pending,
+                  stepper_view: {
+                    ...thm.stepper_view,
+                    cached_elab_subst: Calc.Pending,
+                  },
+                },
+              model.theorems.thm_map,
+            ),
+          thms: Calc.Pending,
+        };
+    switch (model.display) {
+    | Evaluation(_) when phys_equal(theorems, Theorems.Model.init) => init
+    | Evaluation(_) => {
+        ...init,
+        theorems,
+      }
+    | Stepper(stepper) => {
+        ...init,
+        display:
+          Stepper({
+            ...stepper,
+            cached_elab_subst: Calc.Pending,
+          }),
+        theorems,
+      }
+    };
+  };
+
   /* The evaluated value, however the model came to hold it. `UpdateResult`
      announces a FRESH evaluation, which is the right signal for work that
      should happen once per evaluation; anything that has to track the value

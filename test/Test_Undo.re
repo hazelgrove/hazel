@@ -58,61 +58,36 @@ let redo_len = (model: History.Model.t) => List.length(model.redo_stack);
 
 /* Evaluation results are what the newest few undo entries keep (see
    History.entries_with_results). A model has none until the page
-   evaluates, so mark the current Scratch cell with a pending eval id
+   evaluates, so mark every cell with a pending eval id
    (EvalResult.Model.init has none) and look for the mark in entries. */
 let marker_id = Haz3lcore.Id.mk();
-let map_cell =
+let map_cells =
     (f: CellEditor.Model.t => CellEditor.Model.t, m: Page.Model.t)
-    : Page.Model.t =>
-  switch (m.editors) {
-  | Scratch(sm) => {
-      ...m,
-      editors:
-        Scratch({
-          ...sm,
-          scratchpads:
-            List.mapi(sm.scratchpads, ~f=(i, sp: ScratchMode.Scratchpad.t) =>
-              switch (sp.kind) {
-              | Code(code) when i == sm.current => {
-                  ...sp,
-                  kind:
-                    Code({
-                      ...code,
-                      editor: f(code.editor),
-                    }),
-                }
-              | Code(_)
-              | Drv(_) => sp
-              }
-            ),
-        }),
-    }
-  | Documentation(_)
-  | Config(_)
-  | Tutorial(_)
-  | Exercises(_) => m
-  };
+    : Page.Model.t => {
+  ...m,
+  editors: Editors.Model.map_editors(~cell=f, m.editors),
+};
+let mark_cell = (c: CellEditor.Model.t): CellEditor.Model.t => {
+  ...c,
+  result: {
+    ...c.result,
+    pending_eval_ids: [marker_id],
+  },
+};
+let mark_page_results = (m: Page.Model.t): Page.Model.t =>
+  map_cells(mark_cell, m);
 let mark_results = (model: History.Model.t): History.Model.t => {
   ...model,
-  current:
-    map_cell(
-      c =>
-        {
-          ...c,
-          result: {
-            ...c.result,
-            pending_eval_ids: [marker_id],
-          },
-        },
-      model.current,
-    ),
+  current: mark_page_results(model.current),
 };
 let has_results = (e: Updated.t(Page.Model.t)): bool => {
   let found = ref(false);
   let _ =
-    map_cell(
+    map_cells(
       c => {
-        found := !List.is_empty(c.result.pending_eval_ids);
+        if (!List.is_empty(c.result.pending_eval_ids)) {
+          found := true;
+        };
         c;
       },
       e.model,
@@ -255,16 +230,15 @@ let tests = (
       `Quick,
       () => {
         let m = mark_results(mk_model());
-        let cell = ref(None);
-        let _ =
-          map_cell(
-            c => {
-              cell := Some(c);
-              c;
-            },
-            m.current,
-          );
-        let cell = Option.value_exn(cell^);
+        let cell =
+          switch (m.current.editors) {
+          | Scratch({scratchpads, current}) =>
+            switch (List.nth_exn(scratchpads, current).kind) {
+            | Code({editor, _}) => editor
+            | Drv(_) => failwith("expected Code scratchpad")
+            }
+          | _ => failwith("expected Scratch mode")
+          };
         let editors: Editors.Model.t =
           Config({
             current: 0,
@@ -308,34 +282,391 @@ let tests = (
       },
     ),
     test_case(
-      "slimming leaves Exercises entries whole",
+      "slimming Exercises entries slims Code, Derivation, and Theorem exercises",
       `Quick,
       () => {
         let m = mk_model();
+        let globals = m.current.globals;
+        let stale = Lazy.force(History.stale_syntax);
+        let is_stale_editor = (e: Haz3lcore.Editor.t) =>
+          phys_equal(e.syntax, stale);
+        let is_slim_cell = (~dropped: bool, c: CellEditor.Model.t) =>
+          is_stale_editor(c.editor.editor)
+          && phys_equal(c.editor.statics, Haz3lcore.CachedStatics.empty)
+          && Bool.equal(List.is_empty(c.result.pending_eval_ids), dropped);
+        let thm_id = Haz3lcore.Id.mk();
+        let sample_thm: Theorems.Model.theorem = {
+          ...Theorems.Model.theorem_init("rev_rev"),
+          ctx: Util.Calc.Calculated(Language.Ctx.empty),
+        };
+        let exercises =
+          List.map(ExerciseSettings.exercises, ~f=spec =>
+            switch (
+              ExercisesMode.Model.exercise_of_spec(
+                ~settings=globals.settings.core,
+                ~instructor_mode=false,
+                spec,
+              )
+            ) {
+            | Theorem(tm) =>
+              ExercisesMode.Model.Theorem({
+                ...tm,
+                cells: {
+                  ...tm.cells,
+                  theorem: {
+                    ...tm.cells.theorem,
+                    result: {
+                      ...tm.cells.theorem.result,
+                      theorems: {
+                        thm_map:
+                          Language.Id.Map.singleton(thm_id, sample_thm),
+                        thms: Util.Calc.Calculated([thm_id]),
+                      },
+                    },
+                  },
+                },
+              })
+            | other => other
+            }
+          );
         let editors: Editors.Model.t =
           Exercises({
             current: 0,
-            exercises: [],
+            exercises,
           });
-        let page: Page.Model.t = {
-          ...m.current,
-          editors,
-          selection: Editors.Selection.default_selection(editors),
-        };
-        check(
-          bool,
-          "editors are physically unchanged",
-          true,
-          phys_equal(History.slim(page).editors, editors),
-        );
-        check(
-          bool,
-          "also when dropping results",
-          true,
-          phys_equal(
-            History.slim(~drop_results=true, page).editors,
+        let page: Page.Model.t =
+          mark_page_results({
+            ...m.current,
             editors,
-          ),
+            selection: Editors.Selection.default_selection(editors),
+          });
+        let check_exercises = (~drop_results: bool) => {
+          let slimmed = History.slim(~drop_results, page);
+          let saw_code = ref(false);
+          let saw_drv = ref(false);
+          let saw_thm = ref(false);
+          switch (slimmed.editors) {
+          | Exercises({exercises, _}) =>
+            List.iter(
+              exercises,
+              ~f=
+                fun
+                | Code(ex) => {
+                    saw_code := true;
+                    check(
+                      bool,
+                      "Code part editors hold stale placeholder",
+                      true,
+                      List.for_all(
+                        CodeExercise.editors(ex.editors),
+                        ~f=is_stale_editor,
+                      ),
+                    );
+                    let cells = [
+                      ex.cells.test_validation,
+                      ex.cells.user_impl,
+                      ex.cells.user_tests,
+                      ex.cells.prelude,
+                      ex.cells.instructor,
+                      ex.cells.hidden_tests,
+                      ...ex.cells.hidden_bugs,
+                    ];
+                    check(
+                      bool,
+                      "Code stitched cells are slimmed",
+                      true,
+                      List.for_all(
+                        cells,
+                        ~f=is_slim_cell(~dropped=drop_results),
+                      ),
+                    );
+                  }
+                | Derivation(ex) => {
+                    saw_drv := true;
+                    check(
+                      bool,
+                      "Derivation part editors hold stale placeholder",
+                      true,
+                      List.for_all(
+                        DerivationExercise.editors(ex.editors),
+                        ~f=is_stale_editor,
+                      ),
+                    );
+                    let tree_cells =
+                      ex.cells.trees
+                      |> List.concat_map(~f=Util.Tree.flatten)
+                      |> List.filter_map(~f=Fn.id);
+                    check(
+                      bool,
+                      "Derivation has non-empty tree cells",
+                      true,
+                      !List.is_empty(tree_cells),
+                    );
+                    let cells = [
+                      ex.cells.prelude,
+                      ex.cells.setup,
+                      ...tree_cells,
+                    ];
+                    check(
+                      bool,
+                      "Derivation stitched cells are slimmed",
+                      true,
+                      List.for_all(
+                        cells,
+                        ~f=is_slim_cell(~dropped=drop_results),
+                      ),
+                    );
+                  }
+                | Theorem(ex) => {
+                    saw_thm := true;
+                    let cells = [
+                      ex.cells.prelude,
+                      ex.cells.lemmas,
+                      ex.cells.theorem,
+                    ];
+                    check(
+                      bool,
+                      "Theorem cells are slimmed",
+                      true,
+                      List.for_all(
+                        cells,
+                        ~f=is_slim_cell(~dropped=drop_results),
+                      ),
+                    );
+                    let thms = ex.cells.theorem.result.theorems;
+                    let preserved =
+                      Language.Id.Map.find_opt(thm_id, thms.thm_map);
+                    check(
+                      bool,
+                      "Theorem proof map entry is preserved",
+                      true,
+                      Option.is_some(preserved),
+                    );
+                    if (drop_results) {
+                      check(
+                        bool,
+                        "Theorem eval caches (thms/ctx) are cleared on drop_results",
+                        true,
+                        Option.is_none(Util.Calc.get_saved_opt(thms.thms))
+                        && Option.is_none(
+                             Util.Calc.get_saved_opt(
+                               Option.value_exn(preserved).ctx,
+                             ),
+                           ),
+                      );
+                    };
+                  },
+            );
+            check(
+              bool,
+              "covered Code, Derivation, and Theorem exercises",
+              true,
+              saw_code^ && saw_drv^ && saw_thm^,
+            );
+          | _ => fail("expected Exercises mode")
+          };
+        };
+        check_exercises(~drop_results=false);
+        check_exercises(~drop_results=true);
+      },
+    ),
+    test_case(
+      "Exercises mode undo/redo bounds results and rebuilds syntax on restore",
+      `Quick,
+      () => {
+        let base = mk_model();
+        let globals = base.current.globals;
+        let code_spec =
+          List.find_exn(
+            ExerciseSettings.exercises,
+            ~f=
+              fun
+              | Exercise.Code(_) => true
+              | _ => false,
+          );
+        let editors: Editors.Model.t =
+          Exercises({
+            current: 0,
+            exercises: [
+              ExercisesMode.Model.exercise_of_spec(
+                ~settings=globals.settings.core,
+                ~instructor_mode=false,
+                code_spec,
+              ),
+            ],
+          });
+        let m0: History.Model.t = {
+          current:
+            mark_page_results({
+              ...base.current,
+              editors,
+              selection:
+                Exercises(Code(Cell(CodeExercise.YourImpl, MainEditor))),
+            }),
+          undo_stack: [],
+          redo_stack: [],
+        };
+        let t0 = text_of(m0);
+        let m = edits(m0, 20);
+        check(
+          int,
+          "Exercises undo stack keeps results on only the newest entries",
+          History.entries_with_results,
+          with_results(m.undo_stack),
+        );
+        let m = repeat(m, undo, 15);
+        check(
+          bool,
+          "Exercises redo stack also bounds results",
+          true,
+          with_results(m.redo_stack) <= History.entries_with_results,
+        );
+        let m = repeat(m, undo, 5);
+        check(
+          string,
+          "undoing all edits restores original text",
+          t0,
+          text_of(m),
+        );
+        let calc =
+          History.Update.calculate(
+            ~schedule_action=_ => (),
+            ~is_edited=true,
+            ~dynamics=false,
+            m,
+          );
+        check(
+          bool,
+          "calculate rebuilds fresh syntax after Exercises restore",
+          false,
+          Page.Update.get_editor(calc.current).editor.syntax.old,
+        );
+      },
+    ),
+    test_case(
+      "slimming derivation slides in Scratch and Documentation",
+      `Quick,
+      () => {
+        let base = mk_model();
+        let globals = base.current.globals;
+        let stale = Lazy.force(History.stale_syntax);
+        let drv_name = List.hd_exn(Init.documentation_drv_slide_names());
+        let drv_spec =
+          Option.value_exn(Init.find_documentation_drv_spec(drv_name));
+        let drv_model =
+          DerivationExerciseMode.Model.of_spec(
+            ~settings=globals.settings.core,
+            ~instructor_mode=false,
+            drv_spec,
+          );
+        let sp: ScratchMode.Scratchpad.t = {
+          name: drv_name,
+          kind: Drv(drv_model),
+          dormant: false,
+        };
+        let scratch_model: ScratchMode.Model.t = {
+          current: 0,
+          scratchpads: [sp],
+        };
+        let check_drv_mode =
+            (mk_editors: ScratchMode.Model.t => Editors.Model.t) => {
+          let editors = mk_editors(scratch_model);
+          let page =
+            mark_page_results({
+              ...base.current,
+              editors,
+              selection:
+                Scratch(Drv(InCell(DerivationExercise.Setup, MainEditor))),
+            });
+          let extract_drv = (p: Page.Model.t) =>
+            switch (p.editors) {
+            | Scratch({scratchpads: [{kind: Drv(dm), _}], _})
+            | Documentation({scratchpads: [{kind: Drv(dm), _}], _}) => dm
+            | _ => failwith("expected one Drv slide")
+            };
+          let check_one = (~drop_results: bool) => {
+            let dm = extract_drv(History.slim(~drop_results, page));
+            check(
+              bool,
+              "derivation slide part editors hold stale placeholder",
+              true,
+              List.for_all(DerivationExercise.editors(dm.editors), ~f=e =>
+                phys_equal(e.syntax, stale)
+              ),
+            );
+            let tree_cells =
+              dm.cells.trees
+              |> List.concat_map(~f=Util.Tree.flatten)
+              |> List.filter_map(~f=Fn.id);
+            check(
+              bool,
+              "derivation slide has tree cells",
+              true,
+              !List.is_empty(tree_cells),
+            );
+            let all_cells = [dm.cells.prelude, dm.cells.setup, ...tree_cells];
+            check(
+              bool,
+              "derivation slide cells are slimmed and honor drop_results",
+              true,
+              List.for_all(all_cells, ~f=c =>
+                phys_equal(c.editor.editor.syntax, stale)
+                && phys_equal(
+                     c.editor.statics,
+                     Haz3lcore.CachedStatics.empty,
+                   )
+                && Bool.equal(
+                     List.is_empty(c.result.pending_eval_ids),
+                     drop_results,
+                   )
+              ),
+            );
+          };
+          check_one(~drop_results=false);
+          check_one(~drop_results=true);
+        };
+        check_drv_mode(sm => Scratch(sm));
+        check_drv_mode(sm => Documentation(sm));
+        /* Edit + undo + calculate on a Scratch derivation slide */
+        let editors: Editors.Model.t = Scratch(scratch_model);
+        let m0: History.Model.t = {
+          current: {
+            ...base.current,
+            editors,
+            selection:
+              Scratch(Drv(InCell(DerivationExercise.Setup, MainEditor))),
+          },
+          undo_stack: [],
+          redo_stack: [],
+        };
+        let t0 = text_of(m0);
+        let m1 = apply(m0, insert("1"));
+        let entry = List.hd_exn(m1.undo_stack).model;
+        check(
+          bool,
+          "derivation undo entry stores stale placeholder",
+          true,
+          phys_equal(Page.Update.get_editor(entry).editor.syntax, stale),
+        );
+        let m2 = apply(m1, undo);
+        check(
+          string,
+          "undo restores derivation setup text",
+          t0,
+          text_of(m2),
+        );
+        let calc =
+          History.Update.calculate(
+            ~schedule_action=_ => (),
+            ~is_edited=true,
+            ~dynamics=false,
+            m2,
+          );
+        check(
+          bool,
+          "calculate rebuilds fresh derivation syntax on restore",
+          false,
+          Page.Update.get_editor(calc.current).editor.syntax.old,
         );
       },
     ),

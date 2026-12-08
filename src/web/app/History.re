@@ -34,68 +34,26 @@ let slim_cell =
     (~drop_results: bool, c: CellEditor.Model.t): CellEditor.Model.t => {
   editor: {
     ...c.editor,
-    editor: slim_editor(c.editor.editor),
     statics: Haz3lcore.CachedStatics.empty,
     dynamics: drop_results ? Language.Dynamics.Map.empty : c.editor.dynamics,
   },
-  result: drop_results ? EvalResult.Model.init : c.result,
+  result: drop_results ? EvalResult.Model.drop_results(c.result) : c.result,
 };
 
-/* Tutorial stitching reads terms from the zippers, and calculate rebuilds
-   stale syntax in both the cells and the part editors. */
-let slim_tutorial =
-    (~drop_results: bool, m: TutorialMode.Model.t): TutorialMode.Model.t => {
-  ...m,
-  editors: Tutorial.map(m.editors, slim_editor, slim_editor),
-  cells:
-    Tutorial.map_stitched((_, c) => slim_cell(~drop_results, c), m.cells),
-};
-
-/* Every slide is slimmed, but only the current one is recalculated after a
-   restore (ScratchMode.calculate). Other slides keep the placeholder syntax
-   and empty statics until they become current; switching slides goes through
-   Persist.hydrate_current, which rebuilds them. */
-let slim_scratch =
-    (~drop_results: bool, m: ScratchMode.Model.t): ScratchMode.Model.t => {
-  ...m,
-  scratchpads:
-    List.map(m.scratchpads, ~f=(sp: ScratchMode.Scratchpad.t) =>
-      switch (sp.kind) {
-      | Code(code) => {
-          ...sp,
-          kind:
-            Code({
-              ...code,
-              editor: slim_cell(~drop_results, code.editor),
-            }),
-        }
-      | Drv(_) => sp
-      }
-    ),
-};
-
-/* Exercise models are left whole. */
+/* Slim every editor and cell in the page through one mode-agnostic pass.
+   Restoring an entry runs calculate on the active slide/exercise (with
+   forced statics), which rebuilds stale syntax and empty statics from the
+   zippers; non-current slides/exercises keep the placeholder until switched
+   to, when their switch action triggers calculate (and, for dormant
+   scratchpads, Persist.hydrate_current). */
 let slim = (~drop_results=false, m: Page.Model.t): Page.Model.t => {
   ...m,
   editors:
-    switch (m.editors) {
-    | Scratch(sm) => Scratch(slim_scratch(~drop_results, sm))
-    | Documentation(sm) => Documentation(slim_scratch(~drop_results, sm))
-    | Config(cm) =>
-      Config({
-        ...cm,
-        configs:
-          List.map(cm.configs, ~f=((ty, c)) =>
-            (ty, slim_cell(~drop_results, c))
-          ),
-      })
-    | Tutorial(tm) =>
-      Tutorial({
-        ...tm,
-        exercises: List.map(tm.exercises, ~f=slim_tutorial(~drop_results)),
-      })
-    | Exercises(_) as e => e
-    },
+    Editors.Model.map_editors(
+      ~editor=slim_editor,
+      ~cell=slim_cell(~drop_results),
+      m.editors,
+    ),
 };
 
 /* Push an entry onto an undo or redo stack. Pushing shifts every older entry

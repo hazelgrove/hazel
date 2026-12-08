@@ -74,6 +74,18 @@ module Model = {
     } else {
       exercise.editors.title;
     };
+
+  let map_editors =
+      (
+        ~editor: Editor.t => Editor.t,
+        ~cell: CellEditor.Model.t => CellEditor.Model.t,
+        model: t,
+      )
+      : t => {
+    ...model,
+    editors: Tutorial.map(model.editors, editor, editor),
+    cells: Tutorial.map_stitched((_, c) => cell(c), model.cells),
+  };
 };
 
 module Update = {

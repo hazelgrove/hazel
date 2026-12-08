@@ -117,6 +117,16 @@ module Model = {
     (Some("Lemmas"), [model.cells.lemmas.editor]),
     (Some("Theorem"), [model.cells.theorem.editor]),
   ];
+
+  let map_editors =
+      (~cell: CellEditor.Model.t => CellEditor.Model.t, model: t): t => {
+    ...model,
+    cells: {
+      prelude: cell(model.cells.prelude),
+      lemmas: cell(model.cells.lemmas),
+      theorem: cell(model.cells.theorem),
+    },
+  };
 };
 
 module Update = {
