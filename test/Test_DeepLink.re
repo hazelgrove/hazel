@@ -108,6 +108,15 @@ let parsing = [
       parse([("slide", "intro"), ("caret", "5,5"), ("select", "1,1-2,2")]),
     )
   ),
+  test_case(
+    "a selection that does not read falls back to the caret", `Quick, () =>
+    check(
+      request,
+      "caret",
+      on_slide(~position=Caret(pt(4, 4)), "intro"),
+      parse([("slide", "intro"), ("caret", "5,5"), ("select", "junk")]),
+    )
+  ),
   test_case("a caret with no slide or share is ignored", `Quick, () =>
     check(request, "none", DeepLink.none, parse([("caret", "12,4")]))
   ),
@@ -387,4 +396,73 @@ let applying = [
   ),
 ];
 
-let tests = ("DeepLink", parsing @ round_trips @ applying);
+/* #2583's review, bug 1: a link to a slide that is not there opens the
+   stored editor, and its caret must not move that editor */
+let landing = [
+  test_case(
+    "the named slide opened: the place stands",
+    `Quick,
+    () => {
+      let link = on_slide(~position=Caret(pt(1, 2)), "livelits-builtins");
+      check(
+        request,
+        "kept",
+        link,
+        DeepLink.landed(~slide=Some("Livelits / Builtins"), link),
+      );
+    },
+  ),
+  test_case(
+    "another slide opened: the place is dropped",
+    `Quick,
+    () => {
+      let link: DeepLink.request = {
+        ...on_slide(~position=Caret(pt(1, 2)), "nonexistent-slide"),
+        panel: Some(Closed),
+      };
+      let landed = DeepLink.landed(~slide=Some("Holes"), link);
+      check(
+        request,
+        "dropped, panel kept",
+        {
+          place: None,
+          panel: Some(Closed),
+        },
+        landed,
+      );
+      check(bool, "no action", true, Option.is_none(DeepLink.action(landed)));
+    },
+  ),
+  test_case("no slide opened: the place is dropped", `Quick, () =>
+    check(
+      request,
+      "dropped",
+      DeepLink.none,
+      DeepLink.landed(
+        ~slide=None,
+        on_slide(~position=Caret(pt(1, 2)), "intro"),
+      ),
+    )
+  ),
+  test_case(
+    "a share lands in its own scratchpad: kept",
+    `Quick,
+    () => {
+      let link: DeepLink.request = {
+        place:
+          Some({
+            target:
+              Scratchpad({
+                name: "n",
+                text: "1",
+              }),
+            position: Some(Caret(pt(0, 0))),
+          }),
+        panel: None,
+      };
+      check(request, "kept", link, DeepLink.landed(~slide=None, link));
+    },
+  ),
+];
+
+let tests = ("DeepLink", parsing @ round_trips @ applying @ landing);

@@ -759,6 +759,19 @@ module QueryParams = {
       url |> clear_fragment |> set_arguments(_, args) |> Url.string_of_url
     };
 
+  /* The address bar with exactly these parameters, one history entry: a
+     link written there replaces every parameter, so none left from the
+     link that brought the reader here rides along (#2583's review). */
+  let set_params = (args: list((string, string))) =>
+    Url.Current.get()
+    |> Option.iter(~f=url =>
+         Dom_html.window##.history##pushState(
+           Js.null,
+           Js.string(""),
+           Js.some(Js.string(Url.string_of_url(set_arguments(url, args)))),
+         )
+       );
+
   let set_param = (name: string, value: string) => {
     Url.Current.get()
     |> Option.iter(~f=url => {

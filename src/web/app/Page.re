@@ -251,6 +251,16 @@ module Update = {
       }
       |> return_quiet
     | FollowDeepLink(link) =>
+      let link =
+        DeepLink.landed(
+          ~slide=
+            switch (model.editors) {
+            | Documentation(m) =>
+              Some(List.nth_exn(m.scratchpads, m.current).name)
+            | _ => None
+            },
+          link,
+        );
       DeepLink.action(link)
       |> Option.iter(~f=a => schedule_action(Globals(ActiveEditor(a))));
       {
@@ -260,7 +270,15 @@ module Update = {
           settings: DeepLink.settings(link, model.globals.settings),
         },
       }
-      |> return(~historic=false, ~scroll=Never);
+      /* not logged: the editor's move is its own logged action, so a replay
+         would move twice, and the log would keep a share's whole text; no
+         recalculation, for a panel (#2583's review) */
+      |> return(
+           ~historic=false,
+           ~scroll=Never,
+           ~logged=false,
+           ~recalculate=false,
+         );
     | CopyDeepLink({position, text}) =>
       /* A documentation slide has a name to point at. Anywhere else the link
          carries the editor's text, and lands in a new scratchpad. */

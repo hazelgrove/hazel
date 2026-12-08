@@ -627,9 +627,7 @@ module Update = {
           }),
         panel: None,
       })
-      |> List.iter(~f=((name, value)) =>
-           JsUtil.QueryParams.set_param(name, value)
-         )
+      |> JsUtil.QueryParams.set_params
     | Drv(_) => ()
     };
   };

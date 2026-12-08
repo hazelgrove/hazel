@@ -129,12 +129,15 @@ let parse = (lookup: string => option(string)): request => {
     | (None, Some(slide)) => Some(Documentation(slide))
     | (None, None) => None
     };
+  /* a selection that does not read falls back to a caret that does */
+  let caret = () =>
+    param("caret")
+    |> Option.bind(~f=point(~default_col=1))
+    |> Option.map(~f=p => Caret(p));
   let position =
-    switch (param("select"), param("caret")) {
-    | (Some(s), _) => select(s)
-    | (None, Some(c)) =>
-      point(~default_col=1, c) |> Option.map(~f=p => Caret(p))
-    | (None, None) => None
+    switch (param("select") |> Option.bind(~f=select)) {
+    | Some(_) as selected => selected
+    | None => caret()
     };
   let panel =
     switch (param("panel") |> Option.map(~f=loose_name)) {
@@ -160,6 +163,22 @@ let parse = (lookup: string => option(string)): request => {
 let current = (): request => parse(JsUtil.QueryParams.get_param);
 
 /* --- Applying --- */
+
+/* The request as it applies to what opened. A slide that matched none
+   opened the stored editor instead, and the place, with its caret or
+   selection, is dropped there: it was meant for another editor. `slide` is
+   the name of the documentation slide that opened, if one did. */
+let landed = (~slide: option(string), request: request): request =>
+  switch (request.place, slide) {
+  | (Some({target: Documentation(wanted), _}), Some(opened))
+      when String.equal(loose_name(wanted), loose_name(opened)) => request
+  | (Some({target: Documentation(_), _}), _) => {
+      ...request,
+      place: None,
+    }
+  | (Some({target: Scratchpad(_), _}), _)
+  | (None, _) => request
+  };
 
 /* Which of `names` is `slide`, if any. */
 let slide_index = (~slide: string, names: list(string)): option(int) =>
@@ -239,7 +258,8 @@ let to_params = (request: request): list((string, string)) => {
     | Some({position: Some(Select({from, to_})), _}) => [
         ("select", point_param(from) ++ "-" ++ point_param(to_)),
       ]
-    | _ => []
+    | None
+    | Some({position: None, _}) => []
     };
   target @ panel @ position;
 };
