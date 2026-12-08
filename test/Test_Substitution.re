@@ -195,6 +195,12 @@ let tests = (
       "fun x'' -> (x'', x', x)",
     ),
     named_case(
+      "a binder under a renamed one doesn't take the renamed one's new name",
+      [("a", "y"), ("b", "y'")],
+      "fun y -> fun y' -> (a, b, y)",
+      "fun y'' -> fun y''' -> (y, y', y'')",
+    ),
+    named_case(
       "every capturing binder of a pattern is renamed",
       [("z", "(x, y)")],
       "fun (x, y, w) -> (z, w)",
@@ -205,6 +211,12 @@ let tests = (
       [("y", "x")],
       "let x = y in (x, y)",
       "let x' = x in (x', x)",
+    ),
+    named_case(
+      "a forall's binder is renamed like a function's",
+      [("y", "x")],
+      "forall x -> (x, y)",
+      "forall x' -> (x', x)",
     ),
     named_case(
       "a case's scrutinee is outside its binders",
