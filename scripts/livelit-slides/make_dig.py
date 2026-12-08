@@ -26,11 +26,11 @@ GLUE = r'''
 # The keys held: the way to go (4 for none, a literal in the use's text, where -1 would be an expression), and the lantern and the love blast, each pressed once #
 # the roots of the level being played (the scene's, made once a level: Scene.hz), and that level (99 for none yet) #
 # and the drawing that changes only with the ground (made again when the ground's signature, sig, changes): the back layer (the ground, gems, roots in the cut face, the dug walls, the sun's shafts) and the front one (the roots crossing the holes), as the page keeps them on canvases of their own; 2,685 roots on level 1, too many to draw again each frame #
-type Model = (play = DigPlay, dir = Float, flash = Bool, blast = Bool, clock = Float, roots = [Line], rlevel = Float, back = [[Float]], front = [[Float]], sig = Float);
-type Action = + Tick(Float) + KeyDown(String) + KeyUp(String) + NewGame(Float);
+type Model = (play = DigPlay, dir = Float, flash = Bool, blast = Bool, clock = Float, roots = [Line], rlevel = Float, back = [[Float]], front = [[Float]], sig = Float, bot = Bool);
+type Action = + Tick(Float) + KeyDown(String) + KeyUp(String) + NewGame(Float) + Robot;
 # The query's answer: the game now (score, gems left, lives, level, over) #
 type Expansion = (score = Float, gems = Float, lives = Float, level = Float, over = Bool);
-let init = Pure((play = Waiting, dir = 4., flash = false, blast = false, clock = 0., roots = [], rlevel = 99., back = [], front = [], sig = 0.));
+let init = Pure((play = Waiting, dir = 4., flash = false, blast = false, clock = 0., roots = [], rlevel = 99., back = [], front = [], sig = 0., bot = false));
 # the game being played, or the first one, made from the clock, before the first step #
 let game_of : Model -> Game = fun m -> case m.play | Waiting => start(7.) | Playing(g) => g end;
 let way_of : String -> Float = fun k ->
@@ -38,7 +38,7 @@ let way_of : String -> Float = fun k ->
   else if k == "ArrowDown" || k == "s" then 2. else if k == "ArrowLeft" || k == "a" then 3. else 4.;
 # the way to go as the rules take it, -1 for none #
 let want : Float -> Float = fun d -> if d >=. 4. then 0. -. 1. else d;
-let with_keys : (Model, Float, Bool, Bool) -> Model = fun (m, d, fl, bl) -> (play = m.play, dir = d, flash = fl, blast = bl, clock = m.clock, roots = m.roots, rlevel = m.rlevel, back = m.back, front = m.front, sig = m.sig);
+let with_keys : (Model, Float, Bool, Bool) -> Model = fun (m, d, fl, bl) -> (play = m.play, dir = d, flash = fl, blast = bl, clock = m.clock, roots = m.roots, rlevel = m.rlevel, back = m.back, front = m.front, sig = m.sig, bot = m.bot);
 # a level's roots, made again only when the level changes #
 let take_lines : ([Line], Float) -> [Line] = fun (ls, n) -> if n <=. 0. then [] else (case ls | [] => [] | l :: rest => l :: take_lines(rest, n -. 1.) end);
 let roots_for : (Model, Game) -> ([Line], Float) = fun (m, g) -> if g.level ==. m.rlevel then (m.roots, m.rlevel) else (take_lines((scene(7., g.level, g.animals)).roots, ROOTS_MAX), g.level);
@@ -255,17 +255,22 @@ let layer_chunks = fun ops : [[Float]] ->
 let update = fun m : Model -> fun a : Action ->
   case a
   | Tick(now) =>
-    let g2 = step(game_of(m), want(m.dir), m.flash, m.blast) in
+    let g = game_of(m) in
+    # (^ticket(1002)) 🤖 Hazel plays: Dig's own robot chooses the step's way, lantern and blast #
+    let c = (if m.bot then robot(g) else (dir = want(m.dir), flash = m.flash, blast = m.blast)) in
+    let g2 = step(g, c.dir, c.flash, c.blast) in
     let (rs, rl) = roots_for(m, g2) in
     let sg = ground_sig(g2) in
     let (bk, fr) = (if sg ==. m.sig && rl ==. m.rlevel && m.rlevel <. 99. then (m.back, m.front) else (back_ops(g2, rs), front_ops(g2, rs))) in
-    Pure((play = Playing(g2), dir = m.dir, flash = false, blast = false, clock = now, roots = rs, rlevel = rl, back = bk, front = fr, sig = sg))
+    Pure((play = Playing(g2), dir = m.dir, flash = false, blast = false, clock = now, roots = rs, rlevel = rl, back = bk, front = fr, sig = sg, bot = m.bot))
   | KeyDown(k) =>
     Pure(if k == "f" || k == " " then with_keys(m, m.dir, true, m.blast)
          else if k == "l" then with_keys(m, m.dir, m.flash, true)
+         else if k == "r" then (play = m.play, dir = 4., flash = false, blast = false, clock = m.clock, roots = m.roots, rlevel = m.rlevel, back = m.back, front = m.front, sig = m.sig, bot = !m.bot)
          else (let d = way_of(k) in if d <. 4. then with_keys(m, d, m.flash, m.blast) else m))
   | KeyUp(k) => Pure(if way_of(k) ==. m.dir then with_keys(m, 4., m.flash, m.blast) else m)
-  | NewGame(seed) => Pure((play = Playing(start(seed)), dir = 4., flash = false, blast = false, clock = m.clock, roots = m.roots, rlevel = 99., back = [], front = [], sig = 0.))
+  | NewGame(seed) => Pure((play = Playing(start(seed)), dir = 4., flash = false, blast = false, clock = m.clock, roots = m.roots, rlevel = 99., back = [], front = [], sig = 0., bot = m.bot))
+  | Robot => Pure((play = m.play, dir = 4., flash = false, blast = false, clock = m.clock, roots = m.roots, rlevel = m.rlevel, back = m.back, front = m.front, sig = m.sig, bot = !m.bot))
   end;
 let num : Float -> String = fun x -> string_of_int(int_of_float(x));
 let new_game_style : Bool -> [(String, String)] = fun over ->
@@ -273,7 +278,7 @@ let new_game_style : Bool -> [(String, String)] = fun over ->
 let view = fun m : Model -> Pure(
   let g = game_of(m) in
   Html.div([Attr.style([("display", "flex"), ("gap", "0.8em"), ("align-items", "flex-start"), ("font-family", "system-ui, sans-serif")])], [
-    Html.div([Attr.create("tabindex", "0"), Attr.title("click, then: arrows to dig, F the lantern, L the love blast"),
+    Html.div([Attr.create("tabindex", "0"), Attr.title("click, then: arrows to dig, F the lantern, L the love blast, R the robot"),
               Attr.on_key_down(fun (e : Attr.KeyEvent) -> KeyDown(e.key)),
               Attr.on_key_up(fun (e : Attr.KeyEvent) -> KeyUp(e.key))], [
       Html.div([Attr.style([("position", "relative"), ("width", "560px"), ("height", "640px")])], [layer_chunks(m.back), layer(mid_ops(m)), layer_chunks(m.front)])
@@ -283,7 +288,8 @@ let view = fun m : Model -> Pure(
       Html.div([], [Html.text("score " ++ num(g.score))]),
       Html.div([], [Html.text("gems left " ++ num(g.gems))]),
       Html.div([], [Html.text("lives " ++ num(g.lives) ++ (if g.over then ", game over" else ""))]),
-      Html.button([Attr.on_click(NewGame(m.clock)), Attr.style(new_game_style(g.over))], [Html.text("new game")])
+      Html.button([Attr.on_click(NewGame(m.clock)), Attr.style(new_game_style(g.over))], [Html.text("new game")]),
+      Html.button([Attr.on_click(Robot), Attr.title("Dig's robot, in Hazel, plays (R)")], [Html.text(if m.bot then "🤖 stop" else "🤖 Hazel plays")])
     ])
   ]));
 let expand = Functional(fun m : Model -> let g = game_of(m) in (score = g.score, gems = g.gems, lives = g.lives, level = g.level, over = g.over));
@@ -293,10 +299,10 @@ let shape = Block(90, 42)
 head = ("# Gnome Dig (^ticket(998)): Gnome dig's rules as a livelit, its ground and #\n"
         "# ghosts drawn by the slide, its gnome by Gnome world's own Hazel drawing, #\n"
         "# all on a canvas (a <hazel-canvas> replaying a list of numbers). Click #\n"
-        "# the ground, then: arrows to dig, F the lantern, L the love blast #\n")
+        "# the ground, then: arrows to dig, F the lantern, L the love blast, R for #\n# the robot (🤖 Hazel plays, Dig's own robot in Hazel) #\n")
 uses = {
- "ast": "# The game, its state in the text #\nlet dig = ^^livelit(^dig((play = Waiting, dir = 4., flash = false, blast = false, clock = 0., roots = [], rlevel = 99., back = [], front = [], sig = 0.))) in\ndig\n",
- "aside": "# The game, its state aside, under this key #\nlet aside = fun (key : String, snapshot) -> snapshot in\nlet dig = ^^livelit(^dig(aside(\"8d3f2c71-5a4e-4b9d-9e26-0c7f3a1b2998\", (play = Waiting, dir = 4., flash = false, blast = false, clock = 0., roots = [], rlevel = 99., back = [], front = [], sig = 0.)))) in\ndig\n",
+ "ast": "# The game, its state in the text #\nlet dig = ^^livelit(^dig((play = Waiting, dir = 4., flash = false, blast = false, clock = 0., roots = [], rlevel = 99., back = [], front = [], sig = 0., bot = false))) in\ndig\n",
+ "aside": "# The game, its state aside, under this key #\nlet aside = fun (key : String, snapshot) -> snapshot in\nlet dig = ^^livelit(^dig(aside(\"8d3f2c71-5a4e-4b9d-9e26-0c7f3a1b2998\", (play = Waiting, dir = 4., flash = false, blast = false, clock = 0., roots = [], rlevel = 99., back = [], front = [], sig = 0., bot = false)))) in\ndig\n",
 }[mode]
 out = (head + "\n".join(gtypes) + "\n" + dig_pre + "\n# A game waiting for its first step, or being played #\ntype DigPlay = + Waiting + Playing(Game) in\n\nlet ^dig = {\n" + indent(dig) + "\n" + indent(scene) + "\n" + indent(gnome) + "\n" + indent(GLUE) + "\n} in\n\n" + uses)
 out = out.replace("ROOTS_MAX", ROOTS_MAX)
