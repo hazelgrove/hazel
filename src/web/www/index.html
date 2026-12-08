@@ -35,7 +35,7 @@
          animation frame's interval and the time its callbacks took, in
          hazelFrames (hazelFrames.report() summarizes, hazelFrames.reset()
          starts again). ?frames=timer replaces requestAnimationFrame with a
-         16 ms timer, so a page in a hidden tab or pane still draws and ticks. -->
+         timer that starts a frame every 16.7 ms, as vsync would, when the work fits, so a page in a hidden tab or pane still draws and ticks. -->
     <script>
       (function () {
         var native = window.requestAnimationFrame.bind(window);
@@ -74,7 +74,8 @@
           queue.push([id, cb]);
           if (!pending) {
             pending = true;
-            if (timer) setTimeout(runQueue, 16); else native(function () { runQueue(); });
+            if (timer) setTimeout(runQueue, Math.max(0, F.last + 1000 / 60 - performance.now()));
+            else native(function () { runQueue(); });
           }
           return id;
         };

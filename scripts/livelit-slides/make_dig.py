@@ -226,7 +226,8 @@ let gnome_args : (Game, Float, Bool) -> GnomeArgs = fun (g, now, moving) -> use 
 let rev_onto : ([Float], [Float]) -> [Float] = fun (xs, acc) -> case xs | [] => acc | x :: r => rev_onto(r, x :: acc) end;
 # the ground's signature: its cells (each weighted by its place) and the boulders' places; the back and front layers are made again only when it changes #
 let sig_cells : ([Float], Float, Float) -> Float = fun (cs, i, acc) -> use Float in case cs | [] => acc | v :: rest => sig_cells(rest, i + 1, acc + v * (i + 1)) end;
-let sig_rocks : ([Rock], Float) -> Float = fun (rs, acc) -> use Float in case rs | [] => acc | k :: rest => sig_rocks(rest, acc * 3 + k.r * 14 + k.c + 1) end;
+# the boulders' places as a sum, the same in any order: a step gives the boulders back in reverse order (Dig's roll), and a sum that weighed their order changed at every step, so both layers, about 106,000 numbers, were made again each frame (^ticket(998)) #
+let sig_rocks : ([Rock], Float) -> Float = fun (rs, acc) -> use Float in case rs | [] => acc | k :: rest => let p = k.r * 14 + k.c + 1 in sig_rocks(rest, acc + p * p) end;
 let ground_sig : Game -> Float = fun g -> use Float in sig_cells(g.cells, 0, 0) + sig_rocks(g.rocks, 0) * 1000;
 let back_ops : (Game, [Line]) -> [[Float]] = fun (g, rs) ->
   let a1 = [cells_ops([], g.cells, 0.)] in

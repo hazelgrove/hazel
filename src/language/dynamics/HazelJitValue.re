@@ -661,10 +661,11 @@ let runtime: Lazy.t(Js.Unsafe.any) =
   lazy(Js.Unsafe.eval_string("(" ++ HazelJit.Runtime.source ++ ")"));
 
 /* A compiled term's value: its source run as new Function("$R", src)(runtime) */
+/* each compiled program named (hazel-jit-N.js), so a profiler shows its functions */
 let instantiate = (src: string): Js.Unsafe.any =>
   Js.Unsafe.fun_call(
     Js.Unsafe.pure_js_expr(
-      "(function (src, R) { return new Function('$R', src)(R); })",
+      "(function (src, R) { const n = (globalThis.hazelJitScripts = (globalThis.hazelJitScripts || 0) + 1); return new Function('$R', src + '\\n//# sourceURL=hazel-jit-' + n + '.js')(R); })",
     ),
     [|jstr(src), Lazy.force(runtime)|],
   );
