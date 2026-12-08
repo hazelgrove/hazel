@@ -120,8 +120,49 @@ let view_any = (~globals, any: Any.t) =>
   |> CodeViewable.view_any(~globals, ~settings=code_view_settings)
   |> code_box_container;
 
-let view_type = (~globals, typ: Typ.t) =>
-  typ
+/* A type as it reads at the cursor among the types shown with it,
+   [together] (by default just itself; see Typ.show_vars_in). Each type
+   variable the program binds is a link to where it is bound. */
+let view_type =
+    (~globals: Globals.t, ~ctx: Ctx.t, ~together=?, typ: Typ.t): Node.t => {
+  let tys = Option.value(together, ~default=[typ]);
+  let (segment, vars) =
+    Haz3lcore.TypToSegment.typ_to_segment_shown(
+      ~settings=code_view_settings,
+      ~show=Typ.show_vars_in(~ctx, tys),
+      typ,
+    );
+  /* The click is the link's alone: a type is also shown inside things that
+     are themselves clicked, such as a row of the problems sidebar. */
+  let link = site => [
+    Attr.class_("binding-link"),
+    Attr.on_click(_ =>
+      Effect.Many([
+        Effect.Stop_propagation,
+        globals.inject_global(JumpToTileInActiveEditor(site)),
+      ])
+    ),
+  ];
+  let after_tag = tag => [span_c("binder-tag", [text(tag)])];
+  let extras = (tile: Id.t): option(Code.extras) =>
+    switch (Id.Map.find_opt(tile, vars)) {
+    | Some({site: None, tag: None, _})
+    | None => None
+    | Some({site, tag, _}) =>
+      Some({
+        attrs: Option.value_map(site, ~default=[], ~f=link),
+        after: Option.value_map(tag, ~default=[], ~f=after_tag),
+      })
+    };
+  CodeViewable.view_segment(~extras, ~globals, segment) |> code_box_container;
+};
+
+/* A name shown as type syntax that refers to no type variable in scope: a
+   sum's constructor, or the binder at the cursor. Unlike view_type, it
+   neither links to a binding nor carries a tag. */
+let view_typ_name = (~globals, name: string): Node.t =>
+  Var(TyVar.of_written(name))
+  |> Typ.fresh
   |> CodeViewable.view_typ(~globals, ~settings=code_view_settings)
   |> code_box_container;
 
@@ -137,7 +178,7 @@ let core_mark_err_view =
       cls: Cls.t,
       m: Mark.t,
     ) => {
-  let view_type = view_type(~globals);
+  let view_type = view_type(~globals, ~ctx);
   let view_any = view_any(~globals);
   let ana = Statics.ana_skip_explicit_nonlabel(ana);
   let shape_mismatch = (~ana, ~syn) =>
@@ -152,16 +193,20 @@ let core_mark_err_view =
         code(an_label),
       ]
     | (None, _, _) =>
+      let together = [syn, ana, ...Option.to_list(lifted_ty)];
       colon_prefix(show_type_colon)
       @ [
-        view_type(syn) |> code_box_container,
+        view_type(~together, syn) |> code_box_container,
         text("inconsistent with expected type"),
-        view_type(ana) |> code_box_container,
+        view_type(~together, ana) |> code_box_container,
       ]
       @ (
         switch (lifted_ty) {
         | None => []
-        | Some(lifted) => [text(" lifted to"), view_type(lifted)]
+        | Some(lifted) => [
+            text(" lifted to"),
+            view_type(~together, lifted),
+          ]
         }
       )
       @ (
@@ -176,7 +221,7 @@ let core_mark_err_view =
                ),
           ]
         }
-      )
+      );
     };
   (
     switch (m) {
@@ -259,7 +304,10 @@ let core_mark_err_view =
         text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
         ...ListUtil.join(
              text(","),
-             List.map(~f=view_type, Typ.of_source(tys)),
+             {
+               let tys = Typ.of_source(tys);
+               List.map(~f=ty => view_type(~together=tys, ty), tys);
+             },
            ),
       ]
     | NoMeet(wrap, _) =>
@@ -319,7 +367,7 @@ let common_warn_view = (~globals, warning: Warning.list_item): list(Node.t) =>
     ]
   | TPat(NonContractive(name)) => [
       text("Warning: Type"),
-      view_type(~globals, Var(name) |> Typ.fresh),
+      view_typ_name(~globals, name),
       text("is defined as itself."),
     ]
   | Typ(NonContractive(name)) => [
@@ -346,6 +394,7 @@ let warn_or_ok_view =
 let common_ok_view =
     (
       ~globals,
+      ~ctx: Ctx.t,
       ~show_type_colon=true,
       ~reordered: bool,
       ~introduced_labels: list(LabeledTuple.label),
@@ -355,7 +404,7 @@ let common_ok_view =
       cls: Cls.t,
       ok: Message.ok_common,
     ) => {
-  let view_type = view_type(~globals);
+  let view_type = view_type(~globals, ~ctx);
   (
     switch (cls, ok) {
     | (Pat(EmptyHole), _) when label_sort => []
@@ -468,7 +517,10 @@ let common_ok_view =
     | (_, Ana(InternallyInconsistent({ana, nomeet: tys}))) =>
       [
         text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
-        ...ListUtil.join(text(","), List.map(~f=view_type, tys)),
+        ...ListUtil.join(
+             text(","),
+             List.map(~f=ty => view_type(~together=tys, ty), tys),
+           ),
       ]
       @ [text("but consistent with expected"), view_type(ana)]
     }
@@ -482,8 +534,8 @@ let common_ok_view =
 };
 
 let underdetermined_typ_view =
-    (~globals, underdetermined: Message.underdetermined_typ) => {
-  let view_type = view_type(~globals);
+    (~globals, ~ctx: Ctx.t, underdetermined: Message.underdetermined_typ) => {
+  let view_type = view_type(~globals, ~ctx);
   switch (underdetermined) {
   | ProdExtensionUnderdetermined(tys) => [
       text("Cannot determine type of product extension with argument types:"),
@@ -526,8 +578,8 @@ let underdetermined_typ_view =
   };
 };
 
-let typ_ok_view = (~globals, cls: Cls.t, ok: Message.ok_typ) => {
-  let view_type = view_type(~globals);
+let typ_ok_view = (~globals, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
+  let view_type = view_type(~globals, ~ctx);
   switch (ok) {
   | EmptyLabel => []
   | Type(_) when cls == Typ(EmptyHole) => [text("Fillable by any type")]
@@ -551,20 +603,20 @@ let typ_ok_view = (~globals, cls: Cls.t, ok: Message.ok_typ) => {
       view_type(whnormalized),
     ]
   | Variant(name, sum_ty) => [
-      view_type(Var(name) |> Typ.fresh),
+      view_typ_name(~globals, name),
       text("is a sum type constuctor of type"),
       view_type(sum_ty),
     ]
   | TypeUnderdetermined(underdetermined) =>
-    underdetermined_typ_view(~globals, underdetermined)
+    underdetermined_typ_view(~globals, ~ctx, underdetermined)
   };
 };
 
-let typ_mark_err_view = (~globals, m: Mark.t) => {
-  let view_type = view_type(~globals);
+let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
+  let view_type = view_type(~globals, ~ctx);
   switch (m) {
   | TypFreeTypeVariable(name) => [
-      view_type(Var(name) |> Typ.fresh),
+      view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
       text("not found"),
     ]
   | BadToken(token) => [code(token), text("not a type or type operator")]
@@ -595,7 +647,7 @@ let typ_mark_err_view = (~globals, m: Mark.t) => {
       label_view(name),
     ]
   | TypDuplicateConstructor(name) => [
-      view_type(Var(name) |> Typ.fresh),
+      view_typ_name(~globals, name),
       text("already used in this sum"),
     ]
   | TypParseFailure => [text("Parse failure")]
@@ -640,7 +692,7 @@ let exp_mark_err_view =
     | _ => None
     };
   let inferred_label = info.inferred_label;
-  let view_type = view_type(~globals);
+  let view_type = view_type(~globals, ~ctx=info.ctx);
   let view_any = view_any(~globals);
   let ctx = info.ctx;
   let ana = info.ana;
@@ -685,7 +737,10 @@ let exp_mark_err_view =
       div_err([
         div_err([
           text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
-          ...ListUtil.join(text(","), List.map(~f=view_type, tys)),
+          ...ListUtil.join(
+               text(","),
+               List.map(~f=ty => view_type(~together=tys, ty), tys),
+             ),
         ])
         |> code_box_container,
         text(
@@ -854,6 +909,7 @@ let exp_view =
       div_ok(
         common_ok_view(
           ~globals,
+          ~ctx=info.ctx,
           ~show_type_colon,
           ~lifted_ty,
           ~reordered,
@@ -865,12 +921,16 @@ let exp_view =
         ),
       )
     | Exp(AnaDeferralConsistent(ana)) =>
-      div_ok([text("Expecting type"), view_type(~globals, ana)])
+      div_ok([
+        text("Expecting type"),
+        view_type(~globals, ~ctx=info.ctx, ana),
+      ])
     | Exp(Common(ok)) =>
       div_ok_or_neutral(
         ok,
         common_ok_view(
           ~globals,
+          ~ctx=info.ctx,
           ~show_type_colon,
           ~lifted_ty,
           ~reordered,
@@ -1005,6 +1065,7 @@ let pat_view =
       let ok_view =
         common_ok_view(
           ~globals,
+          ~ctx=info.ctx,
           ~show_type_colon,
           ~lifted_ty,
           ~reordered=
@@ -1030,6 +1091,7 @@ let pat_view =
 let typ_view =
     (
       ~globals: Globals.t,
+      ~ctx: Ctx.t,
       cls: Cls.t,
       ~marks: list(Mark.t),
       ~message: option(Message.t),
@@ -1040,14 +1102,18 @@ let typ_view =
   | [] =>
     switch (message) {
     | Some(TypOk(o)) =>
-      warn_or_ok_view(~globals, warnings, typ_ok_view(~globals, cls, o))
+      warn_or_ok_view(
+        ~globals,
+        warnings,
+        typ_ok_view(~globals, ~ctx, cls, o),
+      )
     | Some(Pat(_) | Exp(_) | TPatOk(_)) =>
       div_err([text("(internal) expected TypOk")])
     | None => div_err([text("(internal) missing type ok payload")])
     }
   | ms =>
     switch (Mark.highest(ms)) {
-    | Some(m) => div_err(typ_mark_err_view(~globals, m))
+    | Some(m) => div_err(typ_mark_err_view(~globals, ~ctx, m))
     | None => div_err([text("(internal) missing type mark")])
     }
   };
@@ -1055,13 +1121,14 @@ let typ_view =
 let tpat_view =
     (
       ~globals: Globals.t,
+      ~ctx: Ctx.t,
       _: Cls.t,
       ~marks: list(Mark.t),
       ~message: option(Message.t),
       ~warnings: list(Warning.list_item),
     )
     : Node.t => {
-  let view_type = view_type(~globals);
+  let view_type = view_type(~globals, ~ctx);
   switch (marks) {
   | [] =>
     switch (message) {
@@ -1088,17 +1155,17 @@ let tpat_view =
       | TPatShadowsType(name, BaseTyp) =>
         div_err([
           text("Can't shadow base type"),
-          view_type(Var(name) |> Typ.fresh),
+          view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
         ])
       | TPatShadowsType(name, TyAlias) =>
         div_err([
           text("Can't shadow existing alias"),
-          view_type(Var(name) |> Typ.fresh),
+          view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
         ])
       | TPatShadowsType(name, TyVar) =>
         div_err([
           text("Can't shadow existing type variable"),
-          view_type(Var(name) |> Typ.fresh),
+          view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
         ])
       | _ => div_err([text("Type pattern error")])
       }
@@ -1117,10 +1184,10 @@ let view_of_info = (~globals, ci): list(Node.t) => {
     wrapper(exp_view(~globals, cls, message, ie))
   | InfoPat({cls, message, _} as ip) =>
     wrapper(pat_view(~globals, cls, message, ip))
-  | InfoTyp({cls, marks, message, warnings, _}) =>
-    wrapper(typ_view(~globals, cls, ~marks, ~message, ~warnings))
-  | InfoTPat({cls, marks, message, warnings, _}) =>
-    wrapper(tpat_view(~globals, cls, ~marks, ~message, ~warnings))
+  | InfoTyp({cls, marks, message, ctx, warnings, _}) =>
+    wrapper(typ_view(~globals, ~ctx, cls, ~marks, ~message, ~warnings))
+  | InfoTPat({cls, marks, message, ctx, warnings, _}) =>
+    wrapper(tpat_view(~globals, ~ctx, cls, ~marks, ~message, ~warnings))
   | InfoDrv(ci) => wrapper(DrvCursorInspector.drv_view(~globals, ci))
   };
 };
