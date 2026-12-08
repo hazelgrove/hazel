@@ -1,4 +1,3 @@
-open Poly;
 /* ErrorPrint renders unknown types as "?" (issue #2977), never as nothing. */
 open Alcotest;
 open Haz3lcore;
