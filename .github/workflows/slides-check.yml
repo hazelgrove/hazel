@@ -32,6 +32,10 @@ jobs:
           done
           sleep 30
 
+      - name: Deep links, by where the caret goes
+        run: python3 scripts/deeplink_load.py --origin https://build.hazel.org/${GITHUB_REF_NAME} --out deeplink-load.json 2>&1 | tee deeplink.log
+        timeout-minutes: 25
+
       - name: Each game, each pace
         run: |
           firefox --version
@@ -44,4 +48,6 @@ jobs:
           name: robot-paces
           path: |
             robot-paces.json
+            deeplink-load.json
+            deeplink.log
             paces.log
