@@ -513,6 +513,24 @@ let shadows = (ctx: Ctx.t, tp: TPat.t): bool =>
     }
   };
 
+/* ctx with [tp] bound as an abstract type variable, as it is. Only for a
+   binder already named apart from ctx (by under_binder or shared_binder):
+   bound as it is, a binder that shadows would capture types in ctx that
+   mention the name it shadows. */
+let bind_apart = (ctx: Ctx.t, tp: TPat.t): Ctx.t =>
+  switch (TPat.tyvar_of_utpat(tp)) {
+  | Some(name) =>
+    Ctx.extend_tvar(
+      ctx,
+      {
+        kind: Abstract,
+        name,
+        id: Id.invalid,
+      },
+    )
+  | None => ctx
+  };
+
 /* ctx extended to read [body] under its binder [tp], with the binder and
    body to read: a binder that shadows is first renamed apart from ctx and
    from the body. */
@@ -531,7 +549,7 @@ let under_binder = (ctx: Ctx.t, tp: TPat.t, body: t): (Ctx.t, TPat.t, t) => {
     | Some(_)
     | None => (tp, body)
     };
-  (Ctx.extend_dummy_tvar(ctx, tp), tp, body);
+  (bind_apart(ctx, tp), tp, body);
 };
 
 /* One binder to compare the bodies of two binding forms under where ctx
@@ -600,7 +618,10 @@ let lookup_written = (ctx: Ctx.t, x: TyVar.t): option(TyVar.t) => {
     ~f=
       fun
       | Ctx.TVarEntry({name, _}) when refers_to(name) => Some(name)
-      | _ => None,
+      | TVarEntry(_)
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | LivelitEntry(_) => None,
   );
 };
 
@@ -630,7 +651,22 @@ let rec resolve_vars = (ctx: Ctx.t, ty: t): t =>
           Rec(tp, resolve_vars(ctx, body)) |> rewrap;
         | Sig(items) => Sig(resolve_vars_in_sig(ctx, items)) |> rewrap
         | ProofOf(_) => ty
-        | _ => continue(ty)
+        /* Leaves: no type variables in them. */
+        | Atom(_)
+        | DrvQuoteTy(_)
+        | ExplicitNonlabel
+        | Label(_) => ty
+        /* A multihole may hold types. */
+        | Unknown(_)
+        | List(_)
+        | Arrow(_)
+        | Sum(_)
+        | Prod(_)
+        | TupLabel(_)
+        | Parens(_)
+        | Projector(_)
+        | ProdProjection(_)
+        | ProdExtension(_) => continue(ty)
         };
       },
     ty,
@@ -1199,7 +1235,9 @@ let extend_tvar = (ctx: Ctx.t, entry: Ctx.tvar_entry): Ctx.t => {
   let stale =
     fun
     | Ctx.TVarEntry(e) => mentions(e.kind)
-    | _ => false;
+    | VarEntry(_)
+    | ConstructorEntry(_)
+    | LivelitEntry(_) => false;
   let shadowed = Ctx.lookup_tvar(ctx, entry.name);
   let shadows_alias =
     switch (shadowed) {
@@ -1227,7 +1265,8 @@ let extend_tvar = (ctx: Ctx.t, entry: Ctx.tvar_entry): Ctx.t => {
           ...e,
           kind: Singleton(refresh_typ(ty)),
         }
-      | _ => e
+      | Singleton(_)
+      | Abstract => e
       };
     let (_, entries) =
       List.fold_map(
@@ -1696,7 +1735,7 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
         switch (TPat.tyvar_of_utpat(tp1), TPat.tyvar_of_utpat(tp2)) {
         | (Some(n1), Some(n2)) when TyVar.equal(n1, n2) =>
           let (tp, x, y) = shared_binder(ctx, tp1, x, tp2, y);
-          go(Ctx.extend_dummy_tvar(ctx, tp), x, y);
+          go(bind_apart(ctx, tp), x, y);
         | _ => fast_equal(a, b)
         }
       /* Atoms, Unknowns, Labels, and anything alias-free: fast_equal
@@ -1785,7 +1824,7 @@ let rec meet =
   | (_, ProdExtension(_)) => meet'(ty1, weak_head_normalize(ctx, ty2))
   | (Rec(tp1, body1), Rec(tp2, body2)) =>
     let (tp, body1, body2) = shared_binder(ctx, tp1, body1, tp2, body2);
-    let+ ty_body = meet(~seen, Ctx.extend_dummy_tvar(ctx, tp), body1, body2);
+    let+ ty_body = meet(~seen, bind_apart(ctx, tp), body1, body2);
     Rec(tp, ty_body) |> temp;
   /* A recursive type meets a structural one through its unrolling; a
      non-contractive type has no unrolling and meets nothing. */
@@ -1795,7 +1834,7 @@ let rec meet =
     through_unrolling(ty2, ty1, (~seen, ty2') => meet(~seen, ctx, ty1, ty2'))
   | (Poly(tp1, body1), Poly(tp2, body2)) =>
     let (tp, body1, body2) = shared_binder(ctx, tp1, body1, tp2, body2);
-    let+ ty_body = meet(~seen, Ctx.extend_dummy_tvar(ctx, tp), body1, body2);
+    let+ ty_body = meet(~seen, bind_apart(ctx, tp), body1, body2);
     Poly(tp, ty_body) |> temp;
   | (Poly(_), _) => None
   | (Atom(c1), Atom(c2)) when Atom.equal_cls(c1, c2) => Some(ty1)
