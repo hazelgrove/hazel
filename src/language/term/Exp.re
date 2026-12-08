@@ -814,7 +814,7 @@ let written_apart =
     map_term(~f_exp, ~f_typ, ~f_tpat, exp)
   );
 
-/* Does any name in `vs` occur free in `e`, given `bound` already in scope?
+/* Does any name in `vs` occur free in `e`?
  *
  * Binding structure follows the statics: a `let`'s binder scopes over its
  * body only (a recursive definition is elaborated to a `FixF`, which binds
@@ -825,8 +825,10 @@ let written_apart =
  *
  * Non-binding forms fall through to `map_term`'s generic traversal,
  * which also walks expressions nested inside patterns (`Asc`) under the
- * enclosing scope, as `Substitution.in_pat` does. */
-let occurs_free_any = (~bound: list(Var.t)=[], vs: list(Var.t), e: t): bool => {
+ * enclosing scope, as `Substitution.bind` does. Forms whose binders aren't
+ * tracked here (type binders, module items) fall through too, which can
+ * only report a bound name as free. */
+let occurs_free_any = (vs: list(Var.t), e: t): bool => {
   let found = ref(false);
   let rec f_exp = (bound: list(Var.t), cont, e: t): t => {
     if (! found^) {
@@ -865,7 +867,47 @@ let occurs_free_any = (~bound: list(Var.t)=[], vs: list(Var.t), e: t): bool => {
             },
           cases,
         );
-      | _ => ignore(cont(e))
+      // Only the body, as above: names in the env's values aren't seen.
+      | Closure(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | DynamicErrorHole(_)
+      | Deferral(_)
+      | Undefined
+      | Atom(_)
+      | DrvQuote(_)
+      | ListLit(_)
+      | Constructor(_)
+      | TypFun(_)
+      | Tuple(_)
+      | Label(_)
+      | ExplicitNonlabel
+      | TupLabel(_)
+      | Dot(_)
+      | LivelitName(_)
+      | ProofObject(_)
+      | TyAlias(_)
+      | Use(_)
+      | Ap(_)
+      | TypAp(_)
+      | DeferredAp(_)
+      | If(_)
+      | Seq(_)
+      | Test(_)
+      | HintedTest(_)
+      | Filter(_)
+      | Parens(_)
+      | Projector(_)
+      | Cons(_)
+      | ListConcat(_)
+      | UnOp(_)
+      | BinOp(_)
+      | BuiltinFun(_)
+      | TupleExtension(_)
+      | Asc(_)
+      | Module(_)
+      | ModuleExp(_) => ignore(cont(e))
       };
     };
     e;
@@ -873,6 +915,6 @@ let occurs_free_any = (~bound: list(Var.t)=[], vs: list(Var.t), e: t): bool => {
   and go = (bound, e) => ignore(map_term(~f_exp=f_exp(bound), e))
   and go_pat = (bound, p) => ignore(Pat.map_term(~f_exp=f_exp(bound), p))
   and go_typ = (bound, t) => ignore(Typ.map_term(~f_exp=f_exp(bound), t));
-  go(bound, e);
+  go([], e);
   found^;
 };
