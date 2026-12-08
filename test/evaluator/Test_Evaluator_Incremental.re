@@ -31,12 +31,7 @@ open Test_Evaluator_Prelude;
 /* Statics.mk now returns the info_map AND the elaborated expression
  * together (Elaborator.re was merged into statics on dev), so we always
  * grab both at once. */
-let statics_and_elab = (exp: Exp.t): (Statics.Map.t, Exp.t) =>
-  Statics.mk(
-    CoreSettings.on,
-    Builtins.ctx_init(Some(Operators.default_mode)),
-    exp,
-  );
+let statics_and_elab = StandaloneProgram.statics_and_elab;
 
 /* Run the incremental evaluator end-to-end, returning the evaluated Exp.t,
  * final EvaluatorState, and resulting incr_eval map (for test-readability we
@@ -44,13 +39,7 @@ let statics_and_elab = (exp: Exp.t): (Statics.Map.t, Exp.t) =>
 let eval_incr =
     (~prev: EvaluatorState.incr_eval=IncrEval.empty, exp: Exp.t)
     : (Exp.t, EvaluatorState.t, EvaluatorState.incr_eval) => {
-  let (info_map, elab) = statics_and_elab(exp);
-  let eval_info =
-    EvalInfo.of_info_map(
-      ~probe_all=CoreSettings.on.probe_all,
-      ~targets=Id.Map.empty,
-      info_map,
-    );
+  let (elab, eval_info) = StandaloneProgram.prepare(exp);
   let (result, state) =
     Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, elab);
   (result, state, state.incr_eval);
@@ -124,12 +113,7 @@ let test_populates_entries = () => {
   );
 };
 
-let eval_info_of_statics = info_map =>
-  EvalInfo.of_info_map(
-    ~probe_all=CoreSettings.on.probe_all,
-    ~targets=Id.Map.empty,
-    info_map,
-  );
+let eval_info_of_statics = StandaloneProgram.eval_info;
 
 let reuse_plan =
     (~prev: EvaluatorState.incr_eval=IncrEval.empty, exp: Exp.t)
