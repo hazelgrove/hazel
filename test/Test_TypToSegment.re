@@ -486,18 +486,21 @@ let rec token_tiles = (s: Segment.t): list((Id.t, string)) =>
       | Projector(_) => [],
   );
 
-/* Each token [typ] prints for a type variable, with the name it shows,
-   by typ_to_segment_shown. */
-let printed_vars = (typ: Typ.t): list((string, string)) => {
+/* Each token [typ], shown where [ctx] is in scope, prints for a type
+   variable, with the name it shows and then its tag, by
+   typ_to_segment_shown. */
+let printed_vars = (~ctx=?, typ: Typ.t): list((string, string)) => {
   let (segment, shown) =
     TypToSegment.typ_to_segment_shown(
       ~settings,
-      ~show=Typ.show_vars_in([typ]),
+      ~show=Typ.show_vars_in(~ctx?, [typ]),
       typ,
     );
   List.filter_map(token_tiles(segment), ~f=((id, token)) =>
     Id.Map.find_opt(id, shown)
-    |> Option.map(~f=(var: Typ.shown_var) => (token, var.written))
+    |> Option.map(~f=({written, tag, _}: Typ.shown_var) =>
+         (token, written ++ Option.value(tag, ~default=""))
+       )
   );
 };
 
@@ -526,6 +529,51 @@ let shown_var_tests = [
         "each token printed for a type variable, and the name it shows",
         List.init(4, ~f=_ => ("E", "E")),
         printed_vars(Prod([rec_e, rec_e]) |> Typ.temp),
+      );
+    },
+  ),
+  test_case(
+    "a binder the type repeats shows by where each copy is",
+    `Quick,
+    () => {
+      /* `poly A -> poly X -> (A, X)` applied to an `X` in scope and to
+         `Int`: both instances keep the ids of the type they instantiate,
+         and the first's binder is renamed apart from its argument. */
+      let (outer, binder, use) = (Id.mk(), Id.mk(), Id.mk());
+      let x = TyVar.of_written("X");
+      let instance = (bound, arg) =>
+        Poly(
+          IdTagged.mk_internal([binder], Var(bound): TPat.term),
+          Prod([arg, IdTagged.mk_internal([use], Var(bound): Typ.term)])
+          |> Typ.temp,
+        )
+        |> Typ.temp;
+      check(
+        list(pair(string, string)),
+        "each token printed for a type variable, and how it shows",
+        [
+          ("X", "X"),
+          ("X", "X~" ++ Id.str3(outer)),
+          ("X", "X"),
+          ("X", "X"),
+          ("X", "X"),
+        ],
+        printed_vars(
+          ~ctx=
+            Ctx.extend_tvar(
+              Ctx.empty,
+              {
+                name: x,
+                id: outer,
+                kind: Abstract,
+              },
+            ),
+          Prod([
+            instance(TyVar_Util.renamed("X", 1), Var(x) |> Typ.temp),
+            instance(x, Atom(Int) |> Typ.temp),
+          ])
+          |> Typ.temp,
+        ),
       );
     },
   ),

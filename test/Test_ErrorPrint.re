@@ -48,6 +48,9 @@ let reports = (code: string, pattern: string) => {
   );
 };
 
+/* A tag naming the site of a binding, as a pattern for [reports]. */
+let tag = "~[0-9a-f][0-9a-f][0-9a-f]";
+
 let contains = (needle: string, hay: string): bool =>
   String.is_substring(hay, ~substring=needle);
 
@@ -110,6 +113,68 @@ let tests = [
         reports(
           "typfun T -> type X = T in fun (g : poly T -> T) -> (g : poly T -> X)",
           "Expecting type poly T -> X but got inconsistent type poly T -> T$",
+        )
+      ),
+      test_case(
+        "a name a binder inside the type shadows is tagged, the binder is not",
+        `Quick,
+        () =>
+        reports(
+          "typfun T -> fun (x : T) -> ((typfun T -> x) : Int)",
+          "inconsistent type poly T -> T" ++ tag ++ "$",
+        )
+      ),
+      test_case(
+        "each binding shadowed inside a type is tagged where it is shadowed",
+        `Quick,
+        () =>
+        reports(
+          "(typfun T -> fun (a : T) -> typfun T -> fun (b : T) -> typfun T -> fun (c : T) -> (a, b, c)) : Int",
+          "inconsistent type poly T -> T -> (poly T -> T -> (poly T -> T -> (T"
+          ++ tag
+          ++ ", T"
+          ++ tag
+          ++ ", T)))$",
+        )
+      ),
+      /* The instances of a polymorphic type share the ids of its
+         annotation, and only an instance whose argument mentions its
+         binder's name has that binder renamed apart. */
+      test_case(
+        "instances of one polymorphic type each tag what their own binder shadows",
+        `Quick,
+        () => {
+          let f = "let f : poly A -> poly X -> (A, X) = ? in typfun X -> ";
+          reports(
+            f ++ "((f@<X>, f@<Int>) : Bool)",
+            "inconsistent type ((poly X -> (X"
+            ++ tag
+            ++ ", X)), (poly X -> (Int, X)))$",
+          );
+          reports(
+            f ++ "((f@<Int>, f@<X>) : Bool)",
+            "inconsistent type ((poly X -> (Int, X)), (poly X -> (X"
+            ++ tag
+            ++ ", X)))$",
+          );
+        },
+      ),
+      test_case(
+        "a binding shadowed in several instances has one tag", `Quick, () =>
+        reports(
+          "let f : poly A -> poly X -> (A, X) = ? in typfun X -> typfun Y -> ((f@<X>, f@<Y>, f@<(X, Y)>) : Int)",
+          "inconsistent type ((poly X -> (X\\("
+          ++ tag
+          ++ "\\), X)), (poly X -> (Y, X)), (poly X -> ((X\\1, Y), X)))$",
+        )
+      ),
+      test_case(
+        "an argument instantiated outside and inside a binder of its name is tagged only inside",
+        `Quick,
+        () =>
+        reports(
+          "let f : poly A -> (A, poly X -> (A, X)) = ? in typfun X -> (f@<X> : Int)",
+          "inconsistent type (X, (poly X -> (X" ++ tag ++ ", X)))$",
         )
       ),
       /* https://github.com/hazelgrove/hazel/issues/2478 */

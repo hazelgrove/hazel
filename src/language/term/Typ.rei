@@ -53,6 +53,13 @@ let all_ids_temp: t => t;
 
 let replace_temp: t => t;
 
+/* ty with each type and type pattern node's ids its own: an id an earlier
+   node holds is replaced by a fresh one. With it, the id each fresh id
+   replaces. A type built from source repeats ids: statics puts one alias
+   body in every position that mentions the alias, and instantiating a
+   polymorphic type copies its nodes. */
+let uniquify_ids: t => (t, Id.Map.t(Id.t));
+
 let hole: list(TermBase.Any.t) => term;
 
 let cls_of_term: Grammar.typ_term('a) => cls;
@@ -152,10 +159,10 @@ let resolve_vars: (Ctx.t, t) => t;
 type shown_var = {
   /* The name the user wrote for it. */
   written: string,
-  /* Set when [written], where the type is shown, would read as another
-     binding: text to show after it, telling the two apart. For a variable
-     with a site, `~` and the start of the site's id, as much of it as
-     tells apart the sites of that name in the types shown together;
+  /* Set when [written], read where the variable occurs, would mean
+     another binding: text to show after it, telling the two apart. For a
+     variable with a site, `~` and the start of the site's id, as much of
+     it as tells apart the sites of that name in the types shown together;
      otherwise primes, one more for each such binding of the name in the
      type. */
   tag: option(string),
@@ -168,14 +175,16 @@ type shown_var = {
 
 /* For types shown together, [tys], where [ctx] is in scope: how each type
    variable in one of them shows, by the id of each use and each binder. A
-   use shows as its binder does. A name is tagged when its written name
-   would read as another binding: in ctx, as the binding it means there;
-   otherwise, where two bindings in the types share it, as the one written
-   as is. A binder with nothing else of its written name in its scope is
-   not tagged. A signature's type member is taken to scope over the whole
-   signature. Each node with the temporary id, Id.invalid, gets its own
-   first, as replace_temp gives it: the function returns the type with
-   them, which the map names. */
+   use is read as written where it occurs, under ctx and the binders of the
+   type around it, and is tagged when its written name means another
+   binding there: one a later binding in ctx or a binder around it
+   shadows. A binder is not tagged. A signature's type member is taken to
+   scope over the whole signature. Of the names nothing binds that share a
+   written name, all but the one written as is are tagged. Each node gets
+   ids of its own first, in place of the temporary id, Id.invalid, as
+   replace_temp gives them, and of ids an earlier node holds, as
+   uniquify_ids does: the function returns the type with them, which the
+   map names. */
 let show_vars_in: (~ctx: Ctx.t=?, list(t), t) => (t, Id.Map.t(shown_var));
 
 /* The variable a type is, if it is one. */
