@@ -546,13 +546,62 @@ let inserted_ascription = (d: Exp.t): option(Exp.t) =>
   };
 
 /* `d` without the ascription `ascribe` inserted on it, looking through
-   parentheses for it. */
+   parentheses and projectors for it. */
 let rec without_inserted_ascription = (d: Exp.t): Exp.t =>
-  switch (inserted_ascription(d), Exp.unwrap(d)) {
-  | (Some(inner), _) => inner
-  | (None, (Parens(inner), rewrap)) =>
-    Parens(without_inserted_ascription(inner)) |> rewrap
-  | (None, _) => d
+  switch (inserted_ascription(d)) {
+  | Some(inner) => inner
+  | None =>
+    let (term, rewrap) = Exp.unwrap(d);
+    switch (term) {
+    | Parens(inner) => Parens(without_inserted_ascription(inner)) |> rewrap
+    | Projector(data, inner) =>
+      Projector(data, without_inserted_ascription(inner)) |> rewrap
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | TupLabel(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_)
+    | ModuleExp(_) => d
+    };
   };
 
 /* Fold patterns with expected modes using the provided analyzer callback. */
