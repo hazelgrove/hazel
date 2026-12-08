@@ -82,9 +82,19 @@ let whitespace_token =
 /* The extra classes a tile carries, by id. */
 let no_classes = (_: Id.t) => [];
 
+/* What a viewer adds to a tile: attributes on a span around it, and nodes
+   shown after it, in that span. */
+type extras = {
+  attrs: list(Attr.t),
+  after: list(t),
+};
+
+let no_extras = (_: Id.t): option(extras) => None;
+
 let view =
     (
       ~classes=no_classes,
+      ~extras=no_extras,
       ~measured: Measured.t,
       ~settings: Settings.Model.t,
       ~shape_map: ProjectorCore.Shape.Map.t,
@@ -203,9 +213,12 @@ let view =
                 ();
               | None => ()
               };
-            switch (classes(t.id)) {
-            | [] => nodes
-            | clss => [span(~attrs=[Attr.classes(clss)], nodes)]
+            switch (classes(t.id), extras(t.id)) {
+            | ([], None) => nodes
+            | (clss, None) => [span(~attrs=[Attr.classes(clss)], nodes)]
+            | (clss, Some({attrs, after})) => [
+                span(~attrs=[Attr.classes(clss), ...attrs], nodes @ after),
+              ]
             };
           }
         | Grout(g) => [of_grout(g)]
