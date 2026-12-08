@@ -268,12 +268,12 @@ let tests = (
     marked_once(
       "A tuple that is not of the expected type is marked with its type",
       "(a=1, b=1) : Int",
-      "Expecting type Int but got inconsistent type a=Int, b=Int",
+      "Expecting type Int but got inconsistent type (a=Int, b=Int)",
     ),
     marked_once(
       "Parentheses do not repeat the mark of what they enclose",
       "((a=1, b=1)) : Int",
-      "Expecting type Int but got inconsistent type a=Int, b=Int",
+      "Expecting type Int but got inconsistent type (a=Int, b=Int)",
     ),
     marked_once(
       "A list that is not of the expected type is marked with its type",

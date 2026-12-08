@@ -326,7 +326,6 @@ and uexp_to_info_map =
   };
   let go_pat =
     upat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, ~probe_ids);
-  let go_typ = utyp_to_info_map(~ctx, ~ancestors=ancestors_inclusive);
   /* Analyze an expression in label position. Adds info for the label
      directly (like TupLabel does for its children) and returns
      the label name if valid. Used by CustomStatics for builtin label args. */
@@ -457,9 +456,8 @@ and uexp_to_info_map =
         m,
       );
     | Asc(e, t2) =>
-      let (t, m) = go_typ(t2, ~expects=TypExpectation.TypeExpected, m);
-      /* Desugar any Sig types in the annotation without full normalization */
-      let t_ty = Typ.desugar_sig(ctx, t.user_term);
+      let (t, t_ty, m) =
+        utyp_to_ty_and_info_map(~ctx, ~ancestors=ancestors_inclusive, t2, m);
       let (e, e_elab, m) = go(~ana=t_ty, ~ctx=t.ctx, e, m);
       /* The annotation carries the expectation, so an ascription the body's
          rule added to settle on it would only repeat it. */
@@ -467,7 +465,7 @@ and uexp_to_info_map =
       let typ_refs =
         ModuleHelpers.collect_module_refs_in_typ(ctx, Typ.rep_id(t2), t2);
       add(
-        ~elab_term=Asc(e_elab, Typ.normalize(ctx, t2)) |> rewrap,
+        ~elab_term=Asc(e_elab, Typ.normalize(ctx, t.user_term)) |> rewrap,
         ~elab_syn_ty=t_ty,
         ~marks=[],
         ~co_ctx=CoCtx.union([e.co_ctx, typ_refs]),
@@ -1867,8 +1865,14 @@ and uexp_to_info_map =
     | TypAp(fn, utyp) =>
       let typfn_ana = Poly(EmptyHole |> TPat.fresh, syn) |> Typ.temp;
       let (fn, fn_elab, m) = go(~ana=typfn_ana, fn, m);
-      let (_, m) =
-        utyp_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utyp, m);
+      let (utyp_info, arg_ty, m) =
+        utyp_to_ty_and_info_map(
+          ~ctx,
+          ~ancestors=ancestors_inclusive,
+          utyp,
+          m,
+        );
+      let utyp = utyp_info.user_term;
       let elab_term = TypAp(fn_elab, Typ.normalize(ctx, utyp)) |> rewrap;
       let (option_name, ty_body) =
         MatchedTyp.poly_pair_tolerant(ctx, fn.elab_syn_ty);
@@ -1876,7 +1880,7 @@ and uexp_to_info_map =
       | Some(name) =>
         add(
           ~elab_term,
-          ~elab_syn_ty=Typ.subst(utyp, name, ty_body),
+          ~elab_syn_ty=Typ.subst(arg_ty, name, ty_body),
           ~marks=[],
           ~co_ctx=fn.co_ctx,
           ~probe_targets=fn.probe_targets,
@@ -2064,9 +2068,14 @@ and uexp_to_info_map =
     | TypFun(utpat, body, tfname) =>
       let (name_expected_opt, item) =
         MatchedTyp.poly_pair_tolerant(ctx, ana);
-      let (mode_body, ctx_body) =
+      let m =
+        utpat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utpat, m)
+        |> snd;
+      let (utpat, mode_body, ctx_body) =
         switch (TPat.tyvar_of_utpat(utpat)) {
         | Some(name) when !Ctx.is_base_typ(name) =>
+          let (ctx_body, name, utpat) =
+            Typ.bind_tvar(ctx, ~name, utpat, Abstract);
           let mode_body = {
             switch (name_expected_opt) {
             | Some(name_expected) =>
@@ -2074,22 +2083,10 @@ and uexp_to_info_map =
             | _ => item
             };
           };
-          let ctx_body =
-            Ctx.extend_tvar(
-              ctx,
-              {
-                name,
-                id: TPat.rep_id(utpat),
-                kind: Abstract,
-              },
-            );
-          (mode_body, ctx_body);
+          (utpat, mode_body, ctx_body);
         | Some(_)
-        | None => (item, ctx)
+        | None => (utpat, item, ctx)
         };
-      let m =
-        utpat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utpat, m)
-        |> snd;
       let (body, body_elab, m) = go(~ctx=ctx_body, ~ana=mode_body, body, m);
       add(
         ~elab_term=TypFun(utpat, body_elab, tfname) |> rewrap,
@@ -2251,7 +2248,12 @@ and uexp_to_info_map =
               |> ModuleHelpers.type_exports_alias_type;
             switch (exports_ty) {
             | Some(exports_ty) =>
-              Ctx.extend_alias(p_ana_ctx, name, Pat.rep_id(p), exports_ty)
+              Typ.extend_alias(
+                p_ana_ctx,
+                TyVar.of_written(name),
+                Pat.rep_id(p),
+                exports_ty,
+              )
             | None => p_ana_ctx
             };
           | None => p_ana_ctx
@@ -2260,9 +2262,14 @@ and uexp_to_info_map =
           /* Phase 1b: variable aliasing — propagate TVarEntry from RHS */
           switch (ModuleHelpers.single_bound_var(p), def_rhs_var) {
           | (Some(name), Some(rhs)) =>
-            switch (Ctx.lookup_tvar(ctx, rhs)) {
+            switch (Ctx.lookup_tvar(ctx, TyVar.of_written(rhs))) {
             | Some(Singleton(exports_ty)) =>
-              Ctx.extend_alias(p_ana_ctx, name, Pat.rep_id(p), exports_ty)
+              Typ.extend_alias(
+                p_ana_ctx,
+                TyVar.of_written(name),
+                Pat.rep_id(p),
+                exports_ty,
+              )
             | _ => p_ana_ctx
             }
           | _ => p_ana_ctx
@@ -2641,40 +2648,36 @@ and uexp_to_info_map =
         m,
       );
     | TyAlias(typat, utyp, body) =>
-      /* Desugar Sig types so that type aliases like `type T = {let x : Int}`
-         store Prod([TupLabel(...)]) rather than Sig([...]) in the context.
-         This ensures meet/join can unify them with module expression types. */
-      let utyp_desugared = Typ.desugar_sig(ctx, utyp);
-      let alias =
-        switch (typat.term) {
-        | Var(name) when !Ctx.is_base_typ(name) =>
-          Some((name, Typ.recursive_def(name, utyp_desugared)))
-        | Var(_)
-        | Invalid(_)
-        | EmptyHole
-        | MultiHole(_) => None
-        };
-      let warnings =
-        switch (alias) {
-        | Some((name, def)) => Warning.type_binding(name, def)
-        | None => []
-        };
-      let m =
-        utpat_to_info_map(
-          ~ctx,
-          ~ancestors=ancestors_inclusive,
-          ~warnings,
-          typat,
-          m,
-        )
-        |> snd;
-      switch (alias) {
-      | Some((name, def)) =>
-        let bind = ty => Ctx.extend_alias(ctx, name, TPat.rep_id(typat), ty);
+      switch (typat.term) {
+      | Var(written) when !Ctx.is_base_typ(written) =>
+        /* The definition may refer to the alias itself. */
+        let (ctx_self, name, bound) =
+          Typ.bind_tvar(ctx, ~name=written, typat, Abstract);
+        let def_written = Typ.resolve_vars(ctx_self, utyp);
+        /* Desugar Sig types so that type aliases like `type T = {let x : Int}`
+           store Prod([TupLabel(...)]) rather than Sig([...]) in the context.
+           This ensures meet/join can unify them with module expression types. */
+        let utyp_desugared = Typ.desugar_sig(ctx, def_written);
+        let def = Typ.recursive_def(bound, utyp_desugared);
+        let m =
+          utpat_to_info_map(
+            ~ctx,
+            ~ancestors=ancestors_inclusive,
+            ~warnings=Warning.type_binding(written, def),
+            typat,
+            m,
+          )
+          |> snd;
+        let bind = ty => Typ.bind_named(ctx, ~name, bound, Singleton(ty));
+        /* ctx_def: where the definition's info is read. The alias is in
+           scope there, as it was where its names were resolved. */
         let (ty_def, ctx_def, ctx_body) =
           switch (def) {
-          | Plain => (utyp_desugared, ctx, bind(utyp_desugared))
+          | Plain =>
+            let ty = Typ.unbound_to_unknown(ctx, utyp_desugared);
+            (ty, ctx_self, bind(ty));
           | Recursive(ty_rec) =>
+            let ty_rec = Typ.unbound_to_unknown(ctx, ty_rec);
             let ctx_def = bind(ty_rec);
             (ty_rec, ctx_def, ctx_def);
           };
@@ -2696,12 +2699,14 @@ and uexp_to_info_map =
         ) =
           go(~ctx=ctx_body, ~ana, body, m);
         /* Make sure types don't escape their scope */
-        let ty_escape = Typ.subst(ty_def, typat, ty_body);
+        let ty_escape = Typ.subst(ty_def, bound, ty_body);
+        /* The definition as resolved above, where the alias binds itself,
+           so the info names each binder as ty_def does. */
         let m =
-          utyp_to_info_map(
+          resolved_utyp_to_info_map(
             ~ctx=ctx_def,
             ~ancestors=ancestors_inclusive,
-            utyp,
+            def_written,
             m,
           )
           |> snd;
@@ -2720,7 +2725,13 @@ and uexp_to_info_map =
           ~probe_targets,
           m,
         );
-      | None =>
+      | Var(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) =>
+        let m =
+          utpat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, typat, m)
+          |> snd;
         let (
           {
             co_ctx,
@@ -2751,7 +2762,7 @@ and uexp_to_info_map =
           ~probe_targets,
           m,
         );
-      };
+      }
     | Use(typ, body) =>
       let (typ, m) =
         utyp_to_info_map(~ctx, ~ancestors=ancestors_inclusive, typ, m);
@@ -2815,17 +2826,13 @@ and uexp_to_info_map =
          annotations, and the Module's own add() checks the overall type against
          ana. Using ~ana here would double-count type inconsistencies (once on
          the expansion's inner tuple, once on the Module expression). */
-      let lowered = ModuleHelpers.lower(~ctx, ~ana, items);
+      let lowered = ModuleHelpers.lower(~ana, items);
       let (expanded_info, expanded_elab, m) = go(lowered.expanded, m);
       let m = ModuleHelpers.reclassify_expanded_module_items(items, m);
       /* Build actual Prod type from module's exported bindings, rather than
          using the expanded body's type, which ana would settle. */
       let actual_ty =
-        ModuleHelpers.module_actual_type(
-          ~local_names=List.map(~f=fst, lowered.type_exports),
-          lowered.value_exports,
-          m,
-        );
+        ModuleHelpers.module_actual_type(~ctx, lowered.value_exports, m);
       let module_elab =
         ModuleHelpers.module_elab(
           ~module_exp_id=Exp.rep_id(uexp),
@@ -3854,10 +3861,8 @@ and upat_to_info_map =
         m,
       );
     | Asc(p, ann) =>
-      let (ann, m) =
-        utyp_to_info_map(~ctx, ~ancestors=ancestors_inclusive, ann, m);
-      /* Desugar any Sig types in the annotation without full normalization */
-      let ann_ty = Typ.desugar_sig(ctx, ann.user_term);
+      let (ann, ann_ty, m) =
+        utyp_to_ty_and_info_map(~ctx, ~ancestors=ancestors_inclusive, ann, m);
       let (p, p_elab, m) =
         go(~ctx, ~under_ascription=true, ~ana=ann_ty, p, m);
       add(
@@ -3903,7 +3908,41 @@ and upat_to_info_map =
     };
   };
 }
+/* Info for a type written where ctx is in scope. Its names are first
+   resolved to the bindings they refer to (Typ.resolve_vars), so the info
+   and every type statics takes from it name bindings, not text. */
 and utyp_to_info_map =
+    (
+      ~ctx,
+      ~expects=TypExpectation.TypeExpected,
+      ~ancestors,
+      utyp: Typ.t,
+      m: Map.t,
+    )
+    : (Info.typ, Map.t) =>
+  resolved_utyp_to_info_map(
+    ~ctx,
+    ~expects,
+    ~ancestors,
+    Typ.resolve_vars(ctx, utyp),
+    m,
+  )
+/* utyp_to_info_map, and the type the written type stands for, as a type
+   statics checks against: its signatures desugared to labeled tuples,
+   which meet and join unify with module types, without the rest of
+   normalization, and each name ctx does not bind unknown, so a binding
+   in scope where the type is used cannot capture it. */
+and utyp_to_ty_and_info_map =
+    (~ctx, ~ancestors, utyp: Typ.t, m: Map.t): (Info.typ, Typ.t, Map.t) => {
+  let (info, m) = utyp_to_info_map(~ctx, ~ancestors, utyp, m);
+  let ty =
+    Typ.desugar_sig(ctx, info.user_term) |> Typ.unbound_to_unknown(ctx);
+  (info, ty, m);
+}
+/* Info for a type resolve_vars has already resolved: ctx binds each name
+   it refers to as resolve_vars resolved it, and its binders, named apart
+   there, bind as they are named. */
+and resolved_utyp_to_info_map =
     (
       ~ctx,
       ~expects=TypExpectation.TypeExpected,
@@ -4012,15 +4051,15 @@ and utyp_to_info_map =
     | (_, Unknown(Hole(MultiHole(_tms)))) => err(TypParseFailure)
     | (VariantExpected(Unique, sum_ty), Var(name))
     | (ConstructorExpected(Unique, sum_ty), Var(name)) =>
-      ok(Message.Variant(name, sum_ty))
+      ok(Message.Variant(TyVar.written(name), sum_ty))
     | (VariantExpected(Duplicate, _), Var(name))
     | (ConstructorExpected(Duplicate, _), Var(name)) =>
-      err(TypDuplicateConstructor(name))
+      err(TypDuplicateConstructor(TyVar.written(name)))
     | (TypeExpected, Var(name)) =>
       switch (Ctx.is_alias(ctx, name)) {
       | false =>
         switch (Ctx.is_abstract(ctx, name)) {
-        | false => err(TypFreeTypeVariable(name))
+        | false => err(TypFreeTypeVariable(TyVar.written(name)))
         | true => ok(Message.Type(Var(name) |> Typ.temp))
         }
       | true =>
@@ -4076,7 +4115,13 @@ and utyp_to_info_map =
   let _ = ancestors;
   let go =
       (~ctx=ctx, ~expects=TypExpectation.TypeExpected, t: Typ.t, m: Map.t) =>
-    utyp_to_info_map(~ctx, ~ancestors=ancestors_inclusive, ~expects, t, m);
+    resolved_utyp_to_info_map(
+      ~ctx,
+      ~ancestors=ancestors_inclusive,
+      ~expects,
+      t,
+      m,
+    );
   switch (term) {
   | Unknown(Hole(MultiHole(tms))) =>
     let (_, _, m) = multi(~ctx, ~ancestors=ancestors_inclusive, m, tms);
@@ -4190,17 +4235,18 @@ and utyp_to_info_map =
       );
     add(m);
   | Poly({term: Var(name), _} as utpat, tbody) =>
-    let body_ctx =
-      Ctx.extend_tvar(
-        ctx,
-        {
-          name,
-          id: TPat.rep_id(utpat),
-          kind: Abstract,
-        },
-      );
+    /* The binder's own info shows it as written. */
     let m =
-      utyp_to_info_map(
+      utpat_to_info_map(
+        ~ctx,
+        ~ancestors=ancestors_inclusive,
+        TPat.rename(TyVar.of_written(TyVar.written(name)), utpat),
+        m,
+      )
+      |> snd;
+    let body_ctx = Typ.bind_named(ctx, ~name, utpat, Abstract);
+    let m =
+      resolved_utyp_to_info_map(
         tbody,
         ~ctx=body_ctx,
         ~ancestors=ancestors_inclusive,
@@ -4208,12 +4254,10 @@ and utyp_to_info_map =
         m,
       )
       |> snd;
-    let m =
-      utpat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utpat, m) |> snd;
-    add(m); // TODO: check with andrew
+    add(m);
   | Poly(utpat, tbody) =>
     let m =
-      utyp_to_info_map(
+      resolved_utyp_to_info_map(
         tbody,
         ~ctx,
         ~ancestors=ancestors_inclusive,
@@ -4223,7 +4267,7 @@ and utyp_to_info_map =
       |> snd;
     let m =
       utpat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utpat, m) |> snd;
-    add(m); // TODO: check with andrew
+    add(m);
   | ProofOf(e) =>
     let (_, _, m) =
       uexp_to_info_map(
@@ -4235,17 +4279,17 @@ and utyp_to_info_map =
       );
     add(m);
   | Rec({term: Var(name), _} as utpat, tbody) =>
-    let body_ctx =
-      Ctx.extend_tvar(
-        ctx,
-        {
-          name,
-          id: TPat.rep_id(utpat),
-          kind: Singleton(utyp),
-        },
-      );
     let m =
-      utyp_to_info_map(
+      utpat_to_info_map(
+        ~ctx,
+        ~ancestors=ancestors_inclusive,
+        TPat.rename(TyVar.of_written(TyVar.written(name)), utpat),
+        m,
+      )
+      |> snd;
+    let body_ctx = Typ.bind_named(ctx, ~name, utpat, Singleton(utyp));
+    let m =
+      resolved_utyp_to_info_map(
         tbody,
         ~ctx=body_ctx,
         ~ancestors=ancestors_inclusive,
@@ -4253,12 +4297,10 @@ and utyp_to_info_map =
         m,
       )
       |> snd;
-    let m =
-      utpat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utpat, m) |> snd;
-    add(~warnings=Warning.rec_type(utpat, utyp), m); // TODO: check with andrew
+    add(~warnings=Warning.rec_type(utpat, utyp), m);
   | Rec(utpat, tbody) =>
     let m =
-      utyp_to_info_map(
+      resolved_utyp_to_info_map(
         tbody,
         ~ctx,
         ~ancestors=ancestors_inclusive,
@@ -4268,7 +4310,7 @@ and utyp_to_info_map =
       |> snd;
     let m =
       utpat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utpat, m) |> snd;
-    add(m); // TODO: check with andrew
+    add(m);
   | Sig(items) =>
     let m =
       List.fold_left(
@@ -4299,10 +4341,10 @@ and utpat_to_info_map =
     switch (utpat.term) {
     | EmptyHole => ([], Some(Message.Empty))
     | Var(name) when Ctx.is_base_typ(name) => (
-        [TPatShadowsType(name, BaseTyp)],
+        [TPatShadowsType(TyVar.written(name), BaseTyp)],
         None,
       )
-    | Var(name) => ([], Some(Message.Var(name)))
+    | Var(name) => ([], Some(Message.Var(TyVar.written(name))))
     | Invalid(_) => ([TPatNotAVar(NotCapitalized)], None)
     | MultiHole(_) => ([TPatNotAVar(Other)], None)
     };
@@ -4340,7 +4382,7 @@ and variant_to_info_map =
       uty: ConstructorMap.variant(Typ.t),
     ) => {
   open TypExpectation;
-  let go = expects => utyp_to_info_map(~ctx, ~ancestors, ~expects);
+  let go = expects => resolved_utyp_to_info_map(~ctx, ~ancestors, ~expects);
   switch (uty) {
   | BadEntry(uty) =>
     let m = go(VariantExpected(Unique, ty_sum), uty, m) |> snd;
@@ -4353,7 +4395,7 @@ and variant_to_info_map =
           ty_sum,
         ),
         {
-          term: Var(ctr),
+          term: Var(TyVar.of_written(ctr)),
           annotation: IdTagged.IdTag.mk_internal(ann.ids),
         },
         m,
