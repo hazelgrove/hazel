@@ -174,18 +174,14 @@ let ascribes_constructor = (name, program, ctr) =>
     },
   );
 
-/* The elaboration of `program` has `n` ascriptions. */
-let ascriptions = (name, program, n) =>
+/* The elaboration of `exp` has `n` ascriptions. */
+let ascriptions_exp = (name, exp, n) =>
   test_case(
     name,
     `Quick,
     () => {
       let (_, elab) =
-        Statics.mk(
-          CoreSettings.on,
-          Builtins.ctx_init(Some(Int)),
-          parse_exp(program),
-        );
+        Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
       let count = ref(0);
       let _ =
         Exp.map_term(
@@ -202,6 +198,10 @@ let ascriptions = (name, program, n) =>
       check(int, "ascriptions", n, count^);
     },
   );
+
+/* The elaboration of `program` has `n` ascriptions. */
+let ascriptions = (name, program, n) =>
+  ascriptions_exp(name, parse_exp(program), n);
 
 let programs = [
   "let f : Int -> Bool = fun x -> x + 1 in f(1)",
@@ -439,6 +439,24 @@ let tests = (
     ascriptions(
       "An annotation does not repeat the ascription inside its parentheses",
       "(1, 2) : (Int, Int, Int)",
+      1,
+    ),
+    ascriptions_exp(
+      "An annotation does not repeat the ascription inside a projector",
+      Exp.fresh(
+        Asc(
+          Exp.fresh(
+            Projector(
+              {
+                kind: Fold,
+                model: "",
+              },
+              parse_exp("(1, 2)"),
+            ),
+          ),
+          T.(prod([int(), int(), int()])),
+        ),
+      ),
       1,
     ),
     ascribes_constructor(

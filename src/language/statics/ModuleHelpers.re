@@ -270,8 +270,10 @@ let rec collect_type_exports =
   |> snd
   |> List.rev;
 
-/* Funlet patterns are deliberately left unascribed: Asc(f(args), member_ty)
-   would be read by FunctionSugar.detect as a RETURN-type annotation. */
+/* Ascribe a module `let` pattern with its expected type from the signature
+   (`ana_labels`). For function shorthands (`f(x)`), annotate the function
+   name (`(f : T)(x)`) rather than the whole pattern, because `Asc(f(x), T)`
+   would be read by `FunctionSugar.detect` as a return-type annotation. */
 let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
   switch (Pat.strip_wrappers(pat).term) {
   | Var(name) =>
@@ -279,18 +281,32 @@ let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
     | Some(expected_type) => Pat.fresh(Asc(pat, expected_type))
     | None => pat
     }
-  /* A function shorthand, f(x): its name is annotated, as (f : T)(x), since
-     an annotation on the whole binder would be read as the return type. */
   | Ap(_) =>
-    let rec annotate_name = (p: Pat.t): option(Pat.t) =>
-      switch (Pat.unwrap(p)) {
-      | (Ap(fn, arg), rewrap) =>
+    let rec annotate_name = (p: Pat.t): option(Pat.t) => {
+      let (term, rewrap) = Pat.unwrap(p);
+      switch (term) {
+      | Ap(fn, arg) =>
         annotate_name(fn) |> Option.map(~f=fn => Ap(fn, arg) |> rewrap)
-      | (Var(name), _) =>
+      | Var(name) =>
         List.Assoc.find(ana_labels, name, ~equal=String.equal)
         |> Option.map(~f=expected_type => Pat.fresh(Asc(p, expected_type)))
-      | _ => None
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | Wild
+      | ExplicitNonlabel
+      | Atom(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Cons(_)
+      | Tuple(_)
+      | Label(_)
+      | TupLabel(_)
+      | Parens(_)
+      | Projector(_)
+      | Asc(_) => None
       };
+    };
     annotate_name(pat) |> Option.value(~default=pat);
   | Invalid(_)
   | EmptyHole
