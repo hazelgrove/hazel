@@ -1,7 +1,8 @@
-# (^ticket(1002)) The game slides compiled by hazel-jit on a runner, not the laptop: cli jit --views on each, its time
-# and peak memory, the new slides beside the last ones that played (04c60dfbbf). On the laptop this compile crashed the
-# machine (2026-12-08), so it runs here. Runs on a push to trial/1002-*.
-name: Game slides, compiled
+# (^ticket(1002)) The games' robot paces in a real Firefox on a runner, not the laptop (on the laptop a flat-out page froze
+# the session, and compiling the slides crashed the machine, 2026-12-08): scripts/robot_paces.py loads each aside slide,
+# switches on each pace, and reads the score, the frames and how quickly the page answers. Runs on a push to trial/1002-*.
+# (Its first version compiled each slide with cli jit, new beside 04c60dfbbf's: the same time and memory, run 48114323243.)
+name: Game slides, robot paces
 
 on:
   workflow_dispatch:
@@ -10,7 +11,7 @@ on:
       - "trial/1002-*"
 
 jobs:
-  Slides:
+  Paces:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -18,36 +19,30 @@ jobs:
     steps:
       - name: Checkout the hazel repo
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 50
 
       - uses: ./.github/actions/setup-hazel-toolchain
 
-      - name: Build the CLI
+      - name: Build Release
         run: |
           export DUNE_CACHE=enabled
-          dune build src/CLI --profile release
+          dune build src --profile release
 
-      - name: Compile each slide, new and old
+      - name: Serve the build
         run: |
-          git fetch -q origin 04c60dfbbf || true
-          mkdir -p old
-          for f in pinball pinball-aside gnome-dig gnome-dig-aside; do
-            git show 04c60dfbbf:hazel-programs/docs/livelits/$f.hz > old/$f.hz || true
-          done
-          for f in pinball-aside gnome-dig-aside pinball gnome-dig; do
-            for which in old new; do
-              p=hazel-programs/docs/livelits/$f.hz; [ $which = old ] && p=old/$f.hz
-              echo "== $which $f"
-              /usr/bin/time -f "TIME %e s, peak %M KB" timeout 900 node --stack-size=8000 -r ./src/CLI/polyfill.js \
-                _build/default/src/CLI/cli.bc.js jit --views $p 2>&1 | grep -v "SLOW PARSE" | tail -12
-              echo "exit ${PIPESTATUS[0]}"
-            done
-          done 2>&1 | tee slides.log
-        timeout-minutes: 100
+          nohup python3 scripts/dev_serve.py --port 8111 > serve.log 2>&1 &
+          for i in $(seq 1 60); do python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:8111/', timeout=2)" && break; sleep 1; done
+
+      - name: Each game, each pace
+        run: |
+          firefox --version
+          python3 scripts/robot_paces.py --port 8111 --out robot-paces.json 2>&1 | tee paces.log
+        timeout-minutes: 60
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: slides-check
-          path: slides.log
+          name: robot-paces
+          path: |
+            robot-paces.json
+            paces.log
+            serve.log
