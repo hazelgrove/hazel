@@ -218,7 +218,8 @@ let meet_type_provenance =
   | (Internal, SynSwitch) => SynSwitch
   /* An unknown the user wrote as a token (an unbound type name, made
      unknown by unbound_to_unknown, or an invalid one) keeps the token,
-     so a message about a type built from it can show what was written. */
+     which says what the unknown was written as. A displayed type does
+     not show it (forget_tokens). */
   | (Hole(Invalid(_)) as written, SynSwitch | Internal)
   | (SynSwitch | Internal, Hole(Invalid(_)) as written) => written
   | (Internal | Hole(_), _)
@@ -461,6 +462,40 @@ let unbound_to_unknown = (ctx: Ctx.t, ty: t): t =>
           Var(name) |> TPat.fresh,
           ty,
         )
+  );
+
+let forget_tokens = (ty: t): t =>
+  map_term(
+    ~f_typ=
+      (continue, ty: t) =>
+        switch (ty.term) {
+        | Unknown(Hole(Invalid(_))) => {
+            ...ty,
+            term: Unknown(Internal),
+          }
+        /* Terms as the user wrote them, tokens included */
+        | Unknown(Hole(MultiHole(_)))
+        | ProofOf(_) => ty
+        | Unknown(Hole(EmptyHole) | SynSwitch | Internal)
+        | Atom(_)
+        | DrvQuoteTy(_)
+        | Var(_)
+        | List(_)
+        | Arrow(_)
+        | Sum(_)
+        | Prod(_)
+        | ExplicitNonlabel
+        | Label(_)
+        | TupLabel(_)
+        | Parens(_)
+        | Projector(_)
+        | Rec(_)
+        | Poly(_)
+        | ProdProjection(_)
+        | ProdExtension(_)
+        | Sig(_) => continue(ty)
+        },
+    ty,
   );
 
 let unshadow = (ctx: Ctx.t, name: TyVar.t): option(TyVar.t) =>

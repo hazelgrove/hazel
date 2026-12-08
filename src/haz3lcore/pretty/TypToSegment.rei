@@ -1,6 +1,7 @@
 /* Printing a type as a segment, and naming the tokens it printed as.
 
-   A type is first put into the form it prints in -- Sig desugared to labeled
+   A type is first put into the form it prints in -- an unknown written as
+   a token made a plain unknown (Typ.forget_tokens), Sig desugared to labeled
    tuples, parens inserted as real nodes, every node carrying the ids PadIds
    says printing it consumes, each naming one node. Preparing adds nodes that
    carry tokens of their own, so the ids here name that form, not the type

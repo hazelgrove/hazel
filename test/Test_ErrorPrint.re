@@ -131,40 +131,59 @@ let tests = [
           "but got inconsistent type T~[0-9a-f][0-9a-f][0-9a-f]$",
         )
       ),
-      /* An unbound type name is unknown to statics, but a message shows it
-         as written, as it did when statics kept it a type variable. */
+      /* An unbound type name is unknown to statics, and a message shows it
+         as any unknown: shown by name, it would read as a type of that
+         name, which a type bound later, and shown beside it, may be. */
       test_case(
-        "an unbound type name in a parameter's type is shown by name",
+        "an unbound type name in an annotation is shown as unknown", `Quick, () =>
+        reports(
+          "let f : T -> Int = fun x -> 1 in (f : Bool)",
+          "Expecting type Bool but got inconsistent type \\? -> Int$",
+        )
+      ),
+      test_case(
+        "an unbound type name inside a list type is shown as unknown",
         `Quick,
         () =>
         reports(
-          "let f = fun (x : T) -> x in (f : Int)",
-          "Expecting type Int but got inconsistent type T -> T$",
-        )
-      ),
-      test_case(
-        "an unbound type name in an annotation is shown by name", `Quick, () =>
-        reports(
-          "let f : T -> Int = fun x -> 1 in (f : Bool)",
-          "Expecting type Bool but got inconsistent type T -> Int$",
-        )
-      ),
-      test_case(
-        "an unbound type name inside a list type is shown by name", `Quick, () =>
-        reports(
           "let xs : [T] = [] in (xs : Int)",
-          "Expecting type Int but got inconsistent type \\[T\\]$",
+          "Expecting type Int but got inconsistent type \\[\\?\\]$",
         )
       ),
-      /* Only the name is pinned: the written unknown reads as ? (T -> ? -> ?)
-         once #3018 prints unknown types as ?, and as nothing before it. */
       test_case(
-        "an unbound type name beside a written unknown is shown by name",
+        "an unbound type name beside a written unknown is shown as it is",
         `Quick,
         () =>
         reports(
           "let f = fun (x : T) -> fun (y : ?) -> y in (f : Int)",
-          "Expecting type Int but got inconsistent type T -> ",
+          "Expecting type Int but got inconsistent type \\? -> \\? -> \\?$",
+        )
+      ),
+      test_case(
+        "an unbound type name is not shown as the type bound to its name later",
+        `Quick,
+        () =>
+        reports(
+          "let f = fun (x : T) -> x in type T = Int in let h : T = f in h",
+          "Expecting type T but got inconsistent type \\? -> \\?$",
+        )
+      ),
+      test_case(
+        "an unknown from an unbound type name is told from a bound type of its name",
+        `Quick,
+        () =>
+        reports(
+          "let f = fun (x : T) -> x in type T = Int in let g = fun (y : T) -> (f(1), y) in (g : Bool)",
+          "Expecting type Bool but got inconsistent type T -> (\\?, T)$",
+        )
+      ),
+      test_case(
+        "an unbound type name in a let annotation is told from a bound type of its name",
+        `Quick,
+        () =>
+        reports(
+          "let xs : [T] = [] in type T = Int in let ys : [T] = [1] in ((xs, ys) : Bool)",
+          "Expecting type Bool but got inconsistent type (\\[\\?\\], \\[T\\])$",
         )
       ),
     ],
@@ -173,11 +192,10 @@ let tests = [
   (
     "ErrorPrint unknown types",
     [
-      test_case(
-        "unbound type variable keeps its name (T -> T), not blank", `Quick, () =>
+      test_case("unbound type name prints ? (? -> ?), not blank", `Quick, () =>
         check_has(
           "let f = fun (x : T) -> x in (f : Int)",
-          "got inconsistent type T -> T",
+          "got inconsistent type ? -> ?",
         )
       ),
       test_case(

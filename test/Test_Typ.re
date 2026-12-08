@@ -206,8 +206,9 @@ let meet_tests = (
         );
       },
     ),
-    /* An unbound type name is made unknown with its name as the token, for
-       messages to show; meeting it with an unknown statics made keeps it. */
+    /* An unbound type name is made unknown with its name as the token, which
+       says what it was written as; meeting it with an unknown statics made
+       keeps it. */
     test_case(
       "Typ meet keeps the token of a written unknown",
       `Quick,
@@ -652,6 +653,30 @@ let unshadow_tests = {
             ),
           ),
         )
+      ),
+      test_case(
+        "Typ.forget_tokens makes an unknown written as a token a plain unknown",
+        `Quick,
+        () => {
+          let token = Typ.temp(Unknown(Hole(Invalid("T"))): Typ.term);
+          check(
+            Alcotest.bool,
+            "T -> [T], with T unbound, is ? -> [?]",
+            true,
+            switch (
+              Typ.term_of(
+                Typ.forget_tokens(arrow(token, Typ.temp(List(token)))),
+              )
+            ) {
+            | Arrow(
+                {term: Unknown(Internal), _},
+                {term: List({term: Unknown(Internal), _}), _},
+              ) =>
+              true
+            | _ => false
+            },
+          );
+        },
       ),
       test_case(
         "Typ.resolve_vars names the latest binding and renames a shadowing binder",

@@ -112,6 +112,13 @@ let non_contractive: t => option(TPat.t);
    so a binding added to ctx later cannot capture it. */
 let unbound_to_unknown: (Ctx.t, t) => t;
 
+/* ty as it is displayed: each unknown that keeps the token it was written
+   as (an unbound type name, or an invalid one) made an unknown that keeps
+   none. Displayed, the token would read as a type of that name, which a
+   bound type shown beside it may be. Terms held as the user wrote them (a
+   multihole's, a proof type's) keep theirs. */
+let forget_tokens: t => t;
+
 /* When `name` is bound in ctx, the renaming of it to bind it under
    instead, the first ctx does not bind (`TyVar.fresh`). No written name
    refers to a renaming, so it captures nothing in the binder's scope.
