@@ -470,8 +470,10 @@ module Runtime = {
        several as a tuple, none as (); its answer the action's, none for () */
     /* (tickets 926-930, ^report(82)) what the host's last code waits on: a host's exception caught (not hazel-jit's own), the host's
        globals and its new, a field that may be missing or null, a copy with fields changed, numbers and strings as JavaScript's */
-    try_act: ([m, d]) => () => { try { return m(); } catch (e) { if (e && e.$invalid) throw e; return d; } },
-    try_catch: ([m, h]) => () => { try { return m(); } catch (e) { if (e && e.$invalid) throw e; const r = h(String((e && e.message) || e)); return typeof r === "function" ? r() : r; } },
+    /* (a host's exception is caught; hazel-jit's own are not: an invalid operation, an indeterminate value, the step
+       limit, a pattern with no match, code not compiled, each of which stops the run or falls back to the interpreter) */
+    try_act: ([m, d]) => () => { try { return m(); } catch (e) { if (e && (e.$invalid || e.$indet || e.$limit || String(e.message).startsWith("hazel-jit:"))) throw e; return d; } },
+    try_catch: ([m, h]) => () => { try { return m(); } catch (e) { if (e && (e.$invalid || e.$indet || e.$limit || String(e.message).startsWith("hazel-jit:"))) throw e; const r = h(String((e && e.message) || e)); return typeof r === "function" ? r() : r; } },
     try_finally: ([m, f]) => () => { try { return m(); } finally { const r = f; if (typeof r === "function") r(); } },
     host: name => () => globalThis[name],
     construct: ([c, a]) => () => Reflect.construct(c, Array.isArray(a) ? a : [a]),
