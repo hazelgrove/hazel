@@ -2121,22 +2121,25 @@ let meet_out_of_phase_tests = {
   );
 };
 
-/* Printed as the cursor inspector prints types */
-let print_typ = (t: Typ.t): string =>
-  Haz3lcore.TypToSegment.typ_to_segment(
-    ~settings=Web.CursorInspector.code_view_settings,
-    t,
-  )
+/* Printed as the cursor inspector prints types (through its shared helper) */
+let print_inspector_typ =
+    (~ctx: Ctx.t, ~keep_outer_rec=false, t: Typ.t): string =>
+  Web.CursorInspector.typ_to_segment(~ctx, ~keep_outer_rec, t)
+  |> fst
   |> Haz3lcore.Printer.of_segment(~holes="?", ~refractors=[]);
 
-let print_abstracted = (abstract: Typ.t => Typ.t, src: string): string =>
+let parse_typ_exn = (src: string): Typ.t =>
   switch (
     Haz3lcore.Parser.to_segment(src, ~root=Typ)
     |> Option.map(~f=Haz3lcore.MakeTerm.for_projection)
   ) {
-  | Some(Some(Typ(t))) => t |> abstract |> print_typ
+  | Some(Some(Typ(t))) => t
   | _ => Alcotest.failf("could not parse the type `%s`", src)
   };
+
+let print_abstracted =
+    (~ctx: Ctx.t=Ctx.empty, ~keep_outer_rec=false, src: string): string =>
+  parse_typ_exn(src) |> print_inspector_typ(~ctx, ~keep_outer_rec);
 
 let info_map = (src: string): Statics.Map.t =>
   switch (Haz3lcore.Parser.to_term(src, ~root=Exp)) {
@@ -2154,10 +2157,27 @@ let info_map = (src: string): Statics.Map.t =>
 /* The types the inspector shows for the expressions is_target picks */
 let exp_types = (~is_target: Exp.term => bool, src: string): list(string) =>
   Id.Map.fold(
-    (_, info: Info.t, acc) =>
+    (id, info: Info.t, acc) =>
       switch (info) {
-      | InfoExp({user_term, ty, _}) when is_target(user_term.term) => [
-          ty |> Typ.abstract_rec_types |> print_typ,
+      | InfoExp({user_term, ty, ctx, _})
+          when Id.equal(id, Info.id_of(info)) && is_target(user_term.term) => [
+          print_inspector_typ(~ctx, ty),
+          ...acc,
+        ]
+      | _ => acc
+      },
+    info_map(src),
+    [],
+  );
+
+/* The expected types the inspector shows on holes is_target picks */
+let exp_ana_types = (~is_target: Exp.term => bool, src: string): list(string) =>
+  Id.Map.fold(
+    (id, info: Info.t, acc) =>
+      switch (info) {
+      | InfoExp({user_term, ana, ctx, _})
+          when Id.equal(id, Info.id_of(info)) && is_target(user_term.term) => [
+          print_inspector_typ(~ctx, ana),
           ...acc,
         ]
       | _ => acc
@@ -2169,11 +2189,13 @@ let exp_types = (~is_target: Exp.term => bool, src: string): list(string) =>
 /* What the inspector shows the alias `name` is equal to */
 let alias_definitions = (name: string, src: string): list(string) =>
   Id.Map.fold(
-    (_, info: Info.t, acc) =>
+    (id, info: Info.t, acc) =>
       switch (info) {
-      | InfoTyp({message: Some(TypOk(TypeAlias(n, ty))), _})
-          when String.equal(TyVar.written(n), name) => [
-          ty |> Typ.abstract_inner_rec_types |> print_typ,
+      | InfoTyp({message: Some(TypOk(TypeAlias(n, ty))), ctx, _})
+          when
+            Id.equal(id, Info.id_of(info))
+            && String.equal(TyVar.written(n), name) => [
+          print_inspector_typ(~ctx, ~keep_outer_rec=true, ty),
           ...acc,
         ]
       | _ => acc
@@ -2182,8 +2204,9 @@ let alias_definitions = (name: string, src: string): list(string) =>
     [],
   );
 
-/* The cursor inspector prints recursive types by their binder, so a
-   recursive alias reads as `List` rather than its unrolled definition */
+/* The cursor inspector prints a recursive type by an alias name only when
+   that alias is in scope in ctx and stands for that exact type (up to alpha);
+   otherwise the rec prints in full. */
 let abstract_rec_tests = {
   let list_rec = () =>
     Typ.fresh(
@@ -2197,18 +2220,39 @@ let abstract_rec_tests = {
         ),
       ),
     );
+  let ctx_with_alias = (name: string, def: Typ.t): Ctx.t =>
+    Ctx.extend_alias(Ctx.empty, TyVar.of_written(name), Id.mk(), def);
+  let ctx_list = ctx_with_alias("List", list_rec());
   (
     "Typ.abstract_rec_types",
     [
-      test_case("a rec type prints as its binder", `Quick, () =>
+      test_case("an in-scope rec alias prints as its alias name", `Quick, () =>
         check(
           typ,
           "abstracted",
           Typ.fresh(Var(TyVar.of_written("List"))),
-          Typ.abstract_rec_types(list_rec()),
+          Typ.abstract_rec_types(ctx_list, list_rec()),
         )
       ),
-      test_case("rec types inside an arrow are abstracted", `Quick, () =>
+      test_case(
+        "an out-of-scope rec type is kept in full",
+        `Quick,
+        () => {
+          let t = list_rec();
+          check(typ, "unchanged", t, Typ.abstract_rec_types(Ctx.empty, t));
+        },
+      ),
+      test_case(
+        "an in-scope alias matches an alpha-equivalent rec type", `Quick, () =>
+        check(
+          string,
+          "alpha-equivalent",
+          "List",
+          print_abstracted(~ctx=ctx_list, "rec A -> (Int, A)"),
+        )
+      ),
+      test_case(
+        "rec types inside an arrow are abstracted when in scope", `Quick, () =>
         check(
           typ,
           "abstracted",
@@ -2218,7 +2262,10 @@ let abstract_rec_tests = {
               Typ.fresh(Var(TyVar.of_written("List"))),
             ),
           ),
-          Typ.abstract_rec_types(Typ.fresh(Arrow(list_rec(), list_rec()))),
+          Typ.abstract_rec_types(
+            ctx_list,
+            Typ.fresh(Arrow(list_rec(), list_rec())),
+          ),
         )
       ),
       test_case(
@@ -2229,7 +2276,7 @@ let abstract_rec_tests = {
             Typ.fresh(
               Arrow(Typ.fresh(Atom(Int)), Typ.fresh(Atom(Bool))),
             );
-          check(typ, "unchanged", t, Typ.abstract_rec_types(t));
+          check(typ, "unchanged", t, Typ.abstract_rec_types(ctx_list, t));
         },
       ),
       test_case(
@@ -2238,27 +2285,55 @@ let abstract_rec_tests = {
         () => {
           let t =
             Typ.fresh(Rec(TPat.fresh(EmptyHole), Typ.fresh(Atom(Int))));
-          check(typ, "unchanged", t, Typ.abstract_rec_types(t));
+          check(typ, "unchanged", t, Typ.abstract_rec_types(ctx_list, t));
         },
       ),
-      test_case("rec types are abstracted wherever they occur", `Quick, () =>
-        List.iter(
-          ~f=
-            ((src, expected)) =>
-              check(
-                string,
-                src,
-                expected,
-                print_abstracted(Typ.abstract_rec_types, src),
-              ),
-          [
-            ("[rec L -> (Int, L)]", "[L]"),
-            ("+ C(rec L -> (Int, L)) + D", "+ C(L) + D"),
-            ("poly A -> rec L -> (A, L)", "poly A -> L"),
-            /* Ignores scope: different rec types with one binder name
-               print the same */
-            ("(rec T -> (Int, T), rec T -> (Bool, T))", "(T, T)"),
-          ],
+      test_case(
+        "in-scope rec aliases are abstracted wherever they occur",
+        `Quick,
+        () => {
+          let ctx_l =
+            ctx_with_alias("L", parse_typ_exn("rec L -> (Int, L)"));
+          List.iter(
+            ~f=
+              ((src, expected)) =>
+                check(
+                  string,
+                  src,
+                  expected,
+                  print_abstracted(~ctx=ctx_l, src),
+                ),
+            [
+              ("[rec L -> (Int, L)]", "[L]"),
+              ("+ C(rec L -> (Int, L)) + D", "+ C(L) + D"),
+              ("poly A -> rec L -> (Int, L)", "poly A -> L"),
+            ],
+          );
+        },
+      ),
+      test_case(
+        "two different hand-written rec T types print in full, not both as T",
+        `Quick,
+        () =>
+        check(
+          string,
+          "same-name collision",
+          "((rec T -> (Int, T)), (rec T -> (Bool, T)))",
+          print_abstracted("(rec T -> (Int, T), rec T -> (Bool, T))"),
+        )
+      ),
+      test_case(
+        "a rec whose binder shadows an alias is not abbreviated to that alias inside its body",
+        `Quick,
+        () =>
+        check(
+          string,
+          "shadowed by enclosing rec binder",
+          "rec List -> (List, (rec A -> (Int, A)))",
+          print_abstracted(
+            ~ctx=ctx_list,
+            "rec List -> (List, rec A -> (Int, A))",
+          ),
         )
       ),
       test_case("a tuple payload keeps one pair of parentheses", `Quick, () =>
@@ -2266,26 +2341,37 @@ let abstract_rec_tests = {
           string,
           "printed",
           "+ A(Int, Bool) + B",
-          print_abstracted(Typ.abstract_rec_types, "+ A(Int, Bool) + B"),
+          print_abstracted("+ A(Int, Bool) + B"),
         )
       ),
-      test_case("abstract_inner_rec_types keeps the outermost rec", `Quick, () =>
-        List.iter(
-          ~f=
-            ((src, expected)) =>
-              check(
-                string,
-                src,
-                expected,
-                print_abstracted(Typ.abstract_inner_rec_types, src),
-              ),
-          [
-            ("rec A -> (Int, A)", "rec A -> (Int, A)"),
-            ("(rec A -> (Int, A))", "(rec A -> (Int, A))"),
-            ("rec A -> (Int, rec B -> (A, B))", "rec A -> (Int, B)"),
-            ("Int -> rec A -> (Int, A)", "Int -> A"),
-          ],
-        )
+      test_case(
+        "abstract_inner_rec_types keeps the outermost rec while abbreviating in-scope inner aliases",
+        `Quick,
+        () => {
+          let ctx_ab =
+            Ctx.extend_alias(
+              ctx_with_alias("A", parse_typ_exn("rec A -> (Int, A)")),
+              TyVar.of_written("B"),
+              Id.mk(),
+              parse_typ_exn("rec B -> (Bool, B)"),
+            );
+          List.iter(
+            ~f=
+              ((src, expected)) =>
+                check(
+                  string,
+                  src,
+                  expected,
+                  print_abstracted(~ctx=ctx_ab, ~keep_outer_rec=true, src),
+                ),
+            [
+              ("rec A -> (Int, A)", "rec A -> (Int, A)"),
+              ("(rec A -> (Int, A))", "(rec A -> (Int, A))"),
+              ("rec A -> (Int, rec B -> (Bool, B))", "rec A -> (Int, B)"),
+              ("Int -> rec A -> (Int, A)", "Int -> A"),
+            ],
+          );
+        },
       ),
       /* The inspector's messages, from statics */
       test_case("a constructor's type names its recursive alias", `Quick, () =>
@@ -2299,6 +2385,20 @@ let abstract_rec_tests = {
               | Constructor("Cons", _) => true
               | _ => false,
             "type List = + Nil + Cons(Int, List) in Cons(1, Nil)",
+          ),
+        )
+      ),
+      test_case("a case-bound tail names its recursive alias", `Quick, () =>
+        check(
+          list(string),
+          "type of xs",
+          ["List"],
+          exp_types(
+            ~is_target=
+              fun
+              | Var("xs") => true
+              | _ => false,
+            "type List = + Nil + Cons(Int, List) in case Cons(1, Nil) | Cons(x, xs) => xs end",
           ),
         )
       ),
@@ -2317,6 +2417,72 @@ let abstract_rec_tests = {
           alias_definitions(
             "List",
             "type List = + Nil + Cons(Int, List) in let t : List = Cons(1, Nil) in t",
+          ),
+        )
+      ),
+      test_case(
+        "a hole with an anonymous rec expected type prints the full rec",
+        `Quick,
+        () =>
+        check(
+          list(string),
+          "expected type on ?",
+          ["rec A -> (Int, A)"],
+          exp_ana_types(
+            ~is_target=
+              fun
+              | EmptyHole => true
+              | _ => false,
+            "let p : rec A -> (Int, A) = ? in p",
+          ),
+        )
+      ),
+      test_case(
+        "an out-of-scope recursive alias prints the rec in full",
+        `Quick,
+        () => {
+          let prog_x = "let x = (type List = + Nil + Cons(Int, List) in Cons(1, Nil)) in x";
+          let prog_list = "let x = (type List = + Nil + Cons(Int, List) in Cons(1, Nil)) in [x]";
+          check(
+            list(string),
+            "type of x",
+            ["rec List -> (+ Nil + Cons(Int, List))"],
+            exp_types(
+              ~is_target=
+                fun
+                | Var("x") => true
+                | _ => false,
+              prog_x,
+            ),
+          );
+          check(
+            list(string),
+            "type of [x]",
+            ["[rec List -> (+ Nil + Cons(Int, List))]"],
+            exp_types(
+              ~is_target=
+                fun
+                | ListLit(_) => true
+                | _ => false,
+              prog_list,
+            ),
+          );
+        },
+      ),
+      test_case(
+        "a hand-written rec whose binder collides with an unrelated alias in scope prints in full",
+        `Quick,
+        () =>
+        check(
+          list(string),
+          "expected type on ?",
+          ["rec T -> (Int, T)"],
+          exp_ana_types(
+            ~is_target=
+              fun
+              | EmptyHole => true
+              | _ => false,
+            "type T = + A + B(T) in let p : rec T -> (Int, T) = ? in p",
           ),
         )
       ),

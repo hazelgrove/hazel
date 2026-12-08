@@ -87,14 +87,16 @@ let inspect = (info: Info.t): list(token) => {
         ~message,
         ~warnings,
       )
-    | InfoExp(_)
-    | InfoPat(_)
+    | InfoExp({cls, message, _} as ie) =>
+      Web.CursorInspector.exp_view(~globals, cls, message, ie)
+    | InfoPat({cls, message, _} as ip) =>
+      Web.CursorInspector.pat_view(~globals, cls, message, ip)
     | InfoDrv(_)
     | InfoMod(_)
     | InfoSig(_)
     | InfoMPat(_)
     | Secondary(_) =>
-      fail("the inspector's type views show types and binders")
+      fail("the inspector view only supports exp, pat, typ, and tpat infos")
     };
   let jumps_to = (link: H.t): Id.t => {
     injected := [];
@@ -173,6 +175,10 @@ let binder = (infos: list(Info.t), name: string, ~shadows: bool): Id.t =>
 
 /* The token an inspector message is about: its first. */
 let subject = (info: Info.t): token => List.hd_exn(inspect(info));
+
+/* The texts of the tokens rendered in the inspector's view of [info]. */
+let token_texts = (info: Info.t): list(string) =>
+  List.map(inspect(info), ~f=t => t.text);
 
 /* A second `Foo` alias, which statics renames apart from the first. */
 let shadowed_foo = "type Foo = Int in type Foo = Foo(Int) + Bar in let v : Foo = Foo(3) in v";
@@ -347,6 +353,234 @@ let tests = (
             }
           )
           |> subject,
+        );
+      },
+    ),
+    test_case(
+      "hole with anonymous rec expected type prints the full rec", `Quick, () =>
+      check(
+        list(string),
+        "tokens on ?",
+        ["rec", "A", "->", "(", "Int", ",", "A", ")"],
+        find(infos("let p : rec A -> (Int, A) = ? in p"), ~f=info =>
+          switch (info) {
+          | InfoExp({user_term: {term: EmptyHole, _}, _}) => true
+          | _ => false
+          }
+        )
+        |> token_texts,
+      )
+    ),
+    test_case(
+      "constructor of in-scope recursive alias abbreviates to linked alias",
+      `Quick,
+      () => {
+        let infos = infos("type List = + Nil + Cons(Int, List) in Cons");
+        let list_binder = binder(infos, "List", ~shadows=false);
+        let cons_tokens =
+          find(infos, ~f=info =>
+            switch (info) {
+            | InfoExp({user_term: {term: Constructor("Cons", _), _}, _}) =>
+              true
+            | _ => false
+            }
+          )
+          |> inspect;
+        check(
+          list(string),
+          "Cons tokens",
+          ["(", "Int", ",", "List", ")", "->", "List"],
+          List.map(cons_tokens, ~f=t => t.text),
+        );
+        let list_tokens =
+          List.filter(cons_tokens, ~f=t => String.equal(t.text, "List"));
+        check(
+          list(token),
+          "both List tokens link to the alias",
+          [
+            {
+              text: "List",
+              jumps_to: Some(list_binder),
+              tag: None,
+            },
+            {
+              text: "List",
+              jumps_to: Some(list_binder),
+              tag: None,
+            },
+          ],
+          list_tokens,
+        );
+      },
+    ),
+    test_case(
+      "recursive alias definition still expands its outermost rec",
+      `Quick,
+      () => {
+        let expected = [
+          "List",
+          "rec",
+          "List",
+          "->",
+          "(",
+          "+",
+          "Nil",
+          "+",
+          "Cons",
+          "(",
+          "Int",
+          ",",
+          "List",
+          ")",
+          ")",
+        ];
+        let alias_views =
+          infos(
+            "type List = + Nil + Cons(Int, List) in let t : List = Nil in t",
+          )
+          |> List.filter(~f=(info: Info.t) =>
+               switch (info) {
+               | InfoTyp({message: Some(TypOk(TypeAlias(_))), _}) => true
+               | _ => false
+               }
+             )
+          |> List.map(~f=token_texts);
+        check(
+          list(list(string)),
+          "TypeAlias tokens (in definition and annotation)",
+          [expected, expected],
+          alias_views,
+        );
+      },
+    ),
+    test_case(
+      "out-of-scope recursive alias prints in full on x and [x]",
+      `Quick,
+      () => {
+        let infos =
+          infos(
+            "let x = (type List = + Nil + Cons(Int, List) in Cons(1, Nil)) in [x]",
+          );
+        let full_rec = [
+          "rec",
+          "List",
+          "->",
+          "(",
+          "+",
+          "Nil",
+          "+",
+          "Cons",
+          "(",
+          "Int",
+          ",",
+          "List",
+          ")",
+          ")",
+        ];
+        check(
+          list(string),
+          "tokens on x",
+          full_rec,
+          find(infos, ~f=info =>
+            switch (info) {
+            | InfoExp({user_term: {term: Var("x"), _}, _}) => true
+            | _ => false
+            }
+          )
+          |> token_texts,
+        );
+        check(
+          list(string),
+          "tokens on [x]",
+          ["["] @ full_rec @ ["]"],
+          find(infos, ~f=info =>
+            switch (info) {
+            | InfoExp({user_term: {term: ListLit(_), _}, _}) => true
+            | _ => false
+            }
+          )
+          |> token_texts,
+        );
+      },
+    ),
+    test_case(
+      "two hand-written rec T types with same binder name both print in full",
+      `Quick,
+      () =>
+      check(
+        list(string),
+        "tokens on ?",
+        [
+          "(",
+          "(",
+          "rec",
+          "T",
+          "->",
+          "(",
+          "Int",
+          ",",
+          "T",
+          ")",
+          ")",
+          ",",
+          "(",
+          "rec",
+          "T",
+          "->",
+          "(",
+          "Bool",
+          ",",
+          "T",
+          ")",
+          ")",
+          ")",
+        ],
+        find(
+          infos("let p : (rec T -> (Int, T), rec T -> (Bool, T)) = ? in p"),
+          ~f=info =>
+          switch (info) {
+          | InfoExp({user_term: {term: EmptyHole, _}, _}) => true
+          | _ => false
+          }
+        )
+        |> token_texts,
+      )
+    ),
+    test_case(
+      "shadowed recursive alias in scope abbreviates with tag and link",
+      `Quick,
+      () => {
+        let infos =
+          infos(
+            "type List = + Nil + Cons(Int, List) in let c = Cons in type List = Int in c",
+          );
+        let first_list = binder(infos, "List", ~shadows=false);
+        let c_tokens =
+          find(infos, ~f=info =>
+            switch (info) {
+            | InfoExp({user_term: {term: Var("c"), _}, _}) => true
+            | _ => false
+            }
+          )
+          |> inspect;
+        let list_tokens =
+          List.filter(c_tokens, ~f=t => String.equal(t.text, "List"));
+        check(
+          list(token),
+          "both List tokens are tagged and jump to the outer List",
+          [
+            {
+              text: "List",
+              jumps_to: Some(first_list),
+              tag: Some(Id.str3(first_list)),
+            },
+            {
+              text: "List",
+              jumps_to: Some(first_list),
+              tag: Some(Id.str3(first_list)),
+            },
+          ],
+          list_tokens,
         );
       },
     ),

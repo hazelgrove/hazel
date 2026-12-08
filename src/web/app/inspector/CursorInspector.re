@@ -121,32 +121,46 @@ let view_any = (~globals, any: Any.t) =>
   |> CodeViewable.view_any(~globals, ~settings=code_view_settings)
   |> code_box_container;
 
+/* Turns a type into the segment and shown-variable map the inspector
+   renders: each `rec` type is abbreviated to a type alias in scope in [ctx]
+   that stands for that exact type (equal up to alpha), and printed in full
+   otherwise. [~keep_outer_rec] keeps an outermost `rec` whole, for a type
+   shown as a definition (`List is equal to rec List -> ...`). */
+let typ_to_segment =
+    (
+      ~ctx: Ctx.t,
+      ~keep_outer_rec=false,
+      ~together: option(list(Typ.t))=?,
+      typ: Typ.t,
+    )
+    : (Haz3lcore.Segment.t, Id.Map.t(Typ.shown_var)) => {
+  let abstract =
+    keep_outer_rec
+      ? Typ.abstract_inner_rec_types(ctx) : Typ.abstract_rec_types(ctx);
+  let typ = abstract(typ);
+  let tys =
+    Option.value_map(together, ~default=[typ], ~f=List.map(~f=abstract));
+  Haz3lcore.TypToSegment.typ_to_segment_shown(
+    ~settings=code_view_settings,
+    ~show=Typ.show_vars_in(~ctx, tys),
+    typ,
+  );
+};
+
 /* A type as it reads at the cursor among the types shown with it,
-   [together] (by default just itself; see Typ.show_vars_in). Recursive types
-   print by their binder (Typ.abstract_rec_types); ~definition keeps an
-   outermost rec, for a type shown as what a type is or is equal to, which
-   would otherwise read as itself (`List is equal to List`). Each type
+   [together] (by default just itself; see Typ.show_vars_in). Each type
    variable the program binds is a link to where it is bound. */
 let view_type =
     (
       ~globals: Globals.t,
       ~ctx: Ctx.t,
-      ~definition=false,
+      ~keep_outer_rec=false,
       ~together=?,
       typ: Typ.t,
     )
     : Node.t => {
-  let abstract =
-    definition ? Typ.abstract_inner_rec_types : Typ.abstract_rec_types;
-  let typ = abstract(typ);
-  let tys =
-    Option.value_map(together, ~default=[typ], ~f=List.map(~f=abstract));
   let (segment, vars) =
-    Haz3lcore.TypToSegment.typ_to_segment_shown(
-      ~settings=code_view_settings,
-      ~show=Typ.show_vars_in(~ctx, tys),
-      typ,
-    );
+    typ_to_segment(~ctx, ~keep_outer_rec, ~together?, typ);
   /* The click is the link's alone: a type is also shown inside things that
      are themselves clicked, such as a row of the problems sidebar. */
   let link = site => [
@@ -311,7 +325,7 @@ let core_mark_err_view =
       | Some(_) => [text("Type error")]
       | None =>
         switch (ana.term, syn.term) {
-        | (Label(_), _) => [text("Malformed Label: "), view_any(Typ(syn))]
+        | (Label(_), _) => [text("Malformed Label: "), view_type(syn)]
         | _ => expectation_view(~ana, ~syn)
         }
       };
@@ -566,12 +580,12 @@ let underdetermined_typ_view =
 };
 
 let typ_ok_view = (~globals, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
-  let view_type = view_type(~globals, ~ctx, ~definition=true);
+  let view_type = view_type(~globals, ~ctx);
   switch (ok) {
   | EmptyLabel => []
   | Type(_) when cls == Typ(EmptyHole) => [text("Fillable by any type")]
   | Type(ty) =>
-    [view_type(ty)]
+    [view_type(~keep_outer_rec=true, ty)]
     @ (
       switch (cls) {
       | Typ(Label) => []
@@ -582,7 +596,7 @@ let typ_ok_view = (~globals, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
   | TypeAlias(name, ty_lookup) => [
       view_type(Var(name) |> Typ.fresh),
       text("is equal to"),
-      view_type(ty_lookup),
+      view_type(~keep_outer_rec=true, ty_lookup),
     ]
   | WHNormalizedTo({unnormalized, whnormalized}) => [
       view_type(unnormalized),
