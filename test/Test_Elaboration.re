@@ -119,6 +119,17 @@ module PlainTests = {
     | None => Alcotest.fail("Failed to parse expression: " ++ s)
     };
   };
+
+  let statics_info = source => {
+    let (info, _) =
+      Statics.mk(
+        CoreSettings.on,
+        Builtins.ctx_init(Some(Int)),
+        parse_exp(source),
+      );
+    Id.Map.bindings(info) |> List.map(~f=snd);
+  };
+
   let u1: Exp.t = Exp.int(8);
   let single_integer = () =>
     alco_check("Integer literal 8", u1, dhexp_of_uexp(u1));
@@ -530,26 +541,45 @@ module PlainTests = {
       singleton_labeled_tuple_elaborates_labels,
     ),
     test_case("Singleton labeled tuple", `Quick, singleton_labeled_tuple),
-    test_case(
-      "Recursive singleton labeled tuple accepts a hole definition",
-      `Quick,
-      () => {
-        let program = parse_exp("let m : rec T -> (x = T) = ? in 1");
-        let (info, _) =
-          Statics.mk(
-            CoreSettings.on,
-            Builtins.ctx_init(Some(Int)),
-            program,
-          );
+    test_case("Recursive singleton labeled tuples accept holes", `Quick, () => {
+      List.iter(
+        [
+          "let m : rec T -> (x = T) = ? in 1",
+          "type T = (x = T) in let m : T = ? in m",
+          "let m : rec T -> (x = T) = (x = ?) in m",
+        ],
+        ~f=source =>
         check(
           bool,
-          "elaboration reports no static errors",
+          source,
           false,
-          Id.Map.bindings(info)
-          |> List.exists(~f=((_, i)) => Info.is_error(i)),
-        );
-      },
-    ),
+          statics_info(source) |> List.exists(~f=Info.is_error),
+        )
+      )
+    }),
+    test_case(
+      "Recursive singleton labeled tuples report type mismatches", `Quick, () => {
+      List.iter(
+        [
+          "let m : rec T -> (x = T) = 1 in 1",
+          "type T = (x = T) in let m : T = (x = 1) in m",
+        ],
+        ~f=source =>
+        check(
+          bool,
+          source,
+          true,
+          statics_info(source)
+          |> List.concat_map(~f=Info.marks_of)
+          |> List.exists(
+               ~f=
+                 fun
+                 | Mark.ExpectationMismatch(_) => true
+                 | _ => false,
+             ),
+        )
+      )
+    }),
     test_case(
       "Singleton labeled tuple analysis adds label",
       `Quick,
