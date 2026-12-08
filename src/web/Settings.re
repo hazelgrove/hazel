@@ -83,8 +83,8 @@ module Model = {
       highlight: NoHighlight,
     },
     sidebar: {
-      panel: TaskReference,
-      show: true,
+      panel: LanguageDocumentation,
+      show: false,
       problems: {
         collapsed: [],
         collapsed_editors: [],

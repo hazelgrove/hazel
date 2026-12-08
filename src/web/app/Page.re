@@ -22,12 +22,40 @@ module Model = {
 
   let equal = phys_equal;
 
+  /* On first visit (no saved settings), only Tutorial opens a sidebar
+     (its task reference); every other mode starts with no sidebar open. */
+  let default_settings_for_mode = (mode: Editors.Model.mode): Settings.Model.t =>
+    switch (mode) {
+    | Tutorial => {
+        ...Settings.Model.init,
+        sidebar: {
+          ...Settings.Model.init.sidebar,
+          panel: TaskReference,
+          show: true,
+        },
+      }
+    | Scratch
+    | Documentation
+    | Exercises
+    | Config => Settings.Model.init
+    };
+
+  let resolve_initial_settings =
+      (~saved: option(Settings.Model.t), ~mode: Editors.Model.mode)
+      : Settings.Model.t =>
+    switch (saved) {
+    | Some(settings) => settings
+    | None => default_settings_for_mode(mode)
+    };
+
   let reset = (~font_metrics=?, ()) => {
-    let globals = Globals.Model.init(~font_metrics?, ());
-    let settings = globals.settings;
-    let instructor_mode = globals.settings.instructor_mode;
     let editors =
-      Editors.Store.reset(~settings=settings.core, ~instructor_mode);
+      Editors.Store.reset(
+        ~settings=Settings.Model.init.core,
+        ~instructor_mode=Settings.Model.init.instructor_mode,
+      );
+    let settings = default_settings_for_mode(Editors.Model.mode_of(editors));
+    let globals = Globals.Model.init(~settings, ~font_metrics?, ());
     {
       globals,
       editors,
@@ -39,12 +67,19 @@ module Model = {
 
 module Store = {
   let load = (): Model.t => {
-    let globals = Globals.Model.load();
+    let saved = Settings.Store.load_opt();
+    let base_settings = Option.value(saved, ~default=Settings.Model.init);
     let editors =
       Editors.Store.load(
-        ~settings=globals.settings.core,
-        ~instructor_mode=globals.settings.instructor_mode,
+        ~settings=base_settings.core,
+        ~instructor_mode=base_settings.instructor_mode,
       );
+    let settings =
+      Model.resolve_initial_settings(
+        ~saved,
+        ~mode=Editors.Model.mode_of(editors),
+      );
+    let globals = Globals.Model.init(~settings, ());
     let explain_this = ExplainThisModel.Store.load();
     {
       editors,
@@ -363,6 +398,47 @@ module Update = {
     };
   };
 
+  /* Entering Tutorial opens its task reference panel. Leaving Tutorial while
+     on TaskReference (which only exists in Tutorial) closes the sidebar
+     instead of falling back to another panel; any other panel the user
+     explicitly chose stays as it was. */
+  let sidebar_on_mode_change =
+      (
+        ~from_mode: Editors.Model.mode,
+        ~to_mode: Editors.Model.mode,
+        sidebar: SidebarModel.Settings.t,
+      )
+      : SidebarModel.Settings.t =>
+    if (Editors.Model.equal_mode(from_mode, to_mode)) {
+      sidebar;
+    } else {
+      switch (to_mode) {
+      | Tutorial => {
+          ...sidebar,
+          panel: TaskReference,
+          show: true,
+        }
+      | Scratch
+      | Documentation
+      | Exercises
+      | Config =>
+        switch (sidebar.panel) {
+        | TaskReference => {
+            ...sidebar,
+            panel: LanguageDocumentation,
+            show: false,
+          }
+        | LanguageDocumentation
+        | HelpfulAssistant
+        | Probes
+        | LogControl
+        | Problems
+        | DebugInfo
+        | Settings => sidebar
+        }
+      };
+    };
+
   let update_model =
       (
         ~import_log,
@@ -399,6 +475,22 @@ module Update = {
             visible_rows: None,
           }
           : model.globals;
+      let sidebar =
+        sidebar_on_mode_change(
+          ~from_mode=Editors.Model.mode_of(model.editors),
+          ~to_mode=Editors.Model.mode_of(editors),
+          globals.settings.sidebar,
+        );
+      let globals =
+        phys_equal(sidebar, globals.settings.sidebar)
+          ? globals
+          : {
+            ...globals,
+            settings: {
+              ...globals.settings,
+              sidebar,
+            },
+          };
       {
         ...model,
         editors,
