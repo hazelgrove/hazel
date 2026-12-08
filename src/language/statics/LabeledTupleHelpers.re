@@ -4,78 +4,88 @@
 
 /* Align an elaborated expression with an expected labeled tuple type.
    Recursively rearranges and wraps tuple elements to match the expected labels. */
-let rec align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t =>
-  switch (Typ.term_of(MatchedTyp.head(ctx, expected_ty))) {
-  | Prod(tys) =>
-    let align_entry = (expected_entry, exp_entry) =>
-      switch (Typ.match_tup_label(expected_entry)) {
-      | Some((label, inner_ty)) =>
-        switch (Exp.match_tup_label(exp_entry)) {
-        | Some((label', inner_exp)) when String.equal(label, label') =>
-          TupLabel(
-            Label(label) |> Exp.fresh,
-            align_exp(ctx, inner_ty, inner_exp),
-          )
-          |> Exp.fresh
-        | _ =>
-          TupLabel(
-            Label(label) |> Exp.fresh,
-            align_exp(ctx, inner_ty, exp_entry),
-          )
-          |> Exp.fresh
-        }
-      | None => align_exp(ctx, expected_entry, exp_entry)
-      };
-    switch (exp.term) {
-    | Parens(inner) => align_exp(ctx, expected_ty, inner)
-    | Tuple(ds) =>
-      let arranged =
-        LabeledTuple.rearrange(
-          Typ.match_tup_label, Exp.match_tup_label, tys, ds, (label, body) => {
-          TupLabel(Label(label) |> Exp.fresh, body) |> Exp.fresh
+let align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t => {
+  let rec align = (ty, exp) => Option.value(go([], ty, exp), ~default=exp)
+  and go = (seen, expected_ty, exp: Exp.t): option(Exp.t) =>
+    switch (Typ.term_of(MatchedTyp.head(ctx, expected_ty))) {
+    | Prod(tys) =>
+      let align_entry = (expected_entry, exp_entry) =>
+        switch (Typ.match_tup_label(expected_entry)) {
+        | Some((label, inner_ty)) =>
+          switch (Exp.match_tup_label(exp_entry)) {
+          | Some((label', inner_exp)) when String.equal(label, label') =>
+            TupLabel(Label(label) |> Exp.fresh, align(inner_ty, inner_exp))
+            |> Exp.fresh
+          | _ =>
+            TupLabel(Label(label) |> Exp.fresh, align(inner_ty, exp_entry))
+            |> Exp.fresh
+          }
+        | None => align(expected_entry, exp_entry)
+        };
+      switch (exp.term) {
+      | Parens(inner) => Some(align(expected_ty, inner))
+      | Tuple(ds) =>
+        let arranged =
+          LabeledTuple.rearrange(
+            Typ.match_tup_label, Exp.match_tup_label, tys, ds, (label, body) => {
+            TupLabel(Label(label) |> Exp.fresh, body) |> Exp.fresh
+          });
+        let arranged =
+          List.length(tys) == List.length(arranged)
+            ? List.map2_exn(tys, arranged, ~f=align_entry) : arranged;
+        Some({
+          /* Preserve the input Tuple's id on the rearranged outer. This puts
+           * the rearranged result under a user-source id that's in info_map,
+           * so the incremental evaluator can cache it and `newly_dirty_vars`
+           * can detect value changes by comparing at this id directly (without
+           * having to walk every descendant). */
+          ...exp,
+          term: Tuple(arranged),
         });
-      let arranged =
-        List.length(tys) == List.length(arranged)
-          ? List.map2_exn(tys, arranged, ~f=align_entry) : arranged;
-      {
-        /* Preserve the input Tuple's id on the rearranged outer. This puts
-         * the rearranged result under a user-source id that's in info_map,
-         * so the incremental evaluator can cache it and `newly_dirty_vars`
-         * can detect value changes by comparing at this id directly (without
-         * having to walk every descendant). */
-        ...exp,
-        term: Tuple(arranged),
-      };
-    | _ =>
-      switch (tys) {
-      | [ty] =>
-        switch (Typ.match_tup_label(ty), Exp.match_tup_label(exp)) {
-        | (Some((label, inner_ty)), Some((label', inner_exp)))
-            when String.equal(label, label') =>
-          Tuple([
-            TupLabel(
-              Label(label) |> Exp.fresh,
-              align_exp(ctx, inner_ty, inner_exp),
+      | _ =>
+        switch (tys) {
+        | [ty] =>
+          switch (Typ.match_tup_label(ty), Exp.match_tup_label(exp)) {
+          | (Some((label, inner_ty)), Some((label', inner_exp)))
+              when String.equal(label, label') =>
+            Some(
+              Tuple([
+                TupLabel(
+                  Label(label) |> Exp.fresh,
+                  align(inner_ty, inner_exp),
+                )
+                |> Exp.fresh,
+              ])
+              |> Exp.fresh,
             )
-            |> Exp.fresh,
-          ])
-          |> Exp.fresh
-        | (Some((label, inner_ty)), _) =>
-          Tuple([
-            TupLabel(
-              Label(label) |> Exp.fresh,
-              align_exp(ctx, inner_ty, exp),
-            )
-            |> Exp.fresh,
-          ])
-          |> Exp.fresh
-        | _ => exp
+          | (Some((label, inner_ty)), _) =>
+            /* Implicit wrapping keeps the same expression. If it cycles
+               through a recursive type, abandon those wrappers. Recursing
+               into a real child starts a fresh chain via align. */
+            let normalized = Typ.weak_head_normalize(ctx, expected_ty);
+            let next_seen =
+              switch (Typ.term_of(normalized)) {
+              | Rec(_) when List.exists(seen, ~f=Typ.equal(normalized)) =>
+                None
+              | Rec(_) => Some([normalized, ...seen])
+              | _ => Some(seen)
+              };
+            Option.bind(next_seen, ~f=seen => go(seen, inner_ty, exp))
+            |> Option.map(~f=inner =>
+                 Tuple([
+                   TupLabel(Label(label) |> Exp.fresh, inner) |> Exp.fresh,
+                 ])
+                 |> Exp.fresh
+               );
+          | _ => Some(exp)
+          }
+        | _ => Some(exp)
         }
-      | _ => exp
-      }
+      };
+    | _ => Some(exp)
     };
-  | _ => exp
-  };
+  align(expected_ty, exp);
+};
 
 /* Check if an elaborated expression already matches the expected labeled tuple shape. */
 let rec is_aligned_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): bool =>

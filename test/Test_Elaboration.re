@@ -531,6 +531,26 @@ module PlainTests = {
     ),
     test_case("Singleton labeled tuple", `Quick, singleton_labeled_tuple),
     test_case(
+      "Recursive singleton labeled tuple accepts a hole definition",
+      `Quick,
+      () => {
+        let program = parse_exp("let m : rec T -> (x = T) = ? in 1");
+        let (info, _) =
+          Statics.mk(
+            CoreSettings.on,
+            Builtins.ctx_init(Some(Int)),
+            program,
+          );
+        check(
+          bool,
+          "elaboration reports no static errors",
+          false,
+          Id.Map.bindings(info)
+          |> List.exists(~f=((_, i)) => Info.is_error(i)),
+        );
+      },
+    ),
+    test_case(
       "Singleton labeled tuple analysis adds label",
       `Quick,
       () => {
