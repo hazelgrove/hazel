@@ -57,7 +57,7 @@ let plain = (text: string): token => {
 /* The tokens of the inspector's view of [info], in order. A link's target
    is read by clicking it, and the click must go no further than the link:
    the view is also shown inside things that are themselves clicked. */
-let inspect = (info: Info.t): list(token) => {
+let inspect = (~sidebar=false, ~text_out=ref(""), info: Info.t): list(token) => {
   let injected = ref([]);
   let globals =
     Web.Globals.Model.{
@@ -68,34 +68,54 @@ let inspect = (info: Info.t): list(token) => {
       },
     };
   let view =
-    switch (info) {
-    | InfoTyp({cls, marks, message, ctx, warnings, _}) =>
-      Web.CursorInspector.typ_view(
-        ~globals,
-        ~ctx,
-        cls,
-        ~marks,
-        ~message,
-        ~warnings,
-      )
-    | InfoTPat({cls, marks, message, ctx, warnings, _}) =>
-      Web.CursorInspector.tpat_view(
-        ~globals,
-        ~ctx,
-        cls,
-        ~marks,
-        ~message,
-        ~warnings,
-      )
-    | InfoExp(_)
-    | InfoPat(_)
-    | InfoDrv(_)
-    | InfoMod(_)
-    | InfoSig(_)
-    | InfoMPat(_)
-    | Secondary(_) =>
-      fail("the inspector's type views show types and binders")
-    };
+    sidebar
+      ? Web.ProblemSidebar.problem_status_view(~globals, info)
+      : (
+        switch (info) {
+        | InfoTyp({cls, marks, message, ctx, warnings, _}) =>
+          Web.CursorInspector.typ_view(
+            ~globals,
+            ~ctx,
+            cls,
+            ~marks,
+            ~message,
+            ~warnings,
+          )
+        | InfoTPat({cls, marks, message, ctx, warnings, _}) =>
+          Web.CursorInspector.tpat_view(
+            ~globals,
+            ~ctx,
+            cls,
+            ~marks,
+            ~message,
+            ~warnings,
+          )
+        | InfoExp({cls, message, _} as ie) =>
+          Web.CursorInspector.exp_view(
+            ~globals,
+            ~show_type_colon=false,
+            cls,
+            message,
+            ie,
+          )
+        | InfoMod({cls, user_term, marks, ty, ctx, _}) =>
+          Web.CursorInspector.mod_view(
+            ~globals,
+            ~ctx,
+            cls,
+            ~user_term,
+            ~marks,
+            ~ty,
+          )
+        | InfoSig({cls, marks, member, ctx, _}) =>
+          Web.CursorInspector.sig_view(~globals, ~ctx, cls, ~marks, ~member)
+        | InfoPat(_)
+        | InfoDrv(_)
+        | InfoMPat(_)
+        | Secondary(_) =>
+          fail("the inspector's type views show types and binders")
+        }
+      );
   let jumps_to = (link: H.t): Id.t => {
     injected := [];
     let stopped = ref(false);
@@ -145,7 +165,9 @@ let inspect = (info: Info.t): list(token) => {
           : go(~jumps_to=link, child)
       );
     };
-  go(~jumps_to=None, H.unsafe_convert_exn(view));
+  let node = H.unsafe_convert_exn(view);
+  text_out := H.inner_text(node);
+  go(~jumps_to=None, node);
 };
 
 /* The id of the binder of type [name] that is bound where [name] already
@@ -177,9 +199,207 @@ let subject = (info: Info.t): token => List.hd_exn(inspect(info));
 /* A second `Foo` alias, which statics renames apart from the first. */
 let shadowed_foo = "type Foo = Int in type Foo = Foo(Int) + Bar in let v : Foo = Foo(3) in v";
 
+/* All three presentation routes must retain the same source diagnostics.
+   Comparing tokens retains binding identity; inspect actually clicks links. */
+let module_diagnostic_tests =
+  List.map(
+    [
+      ("missing value", {|module M = {let x = 1} in M.absent|}),
+      ("missing type", {|module M = {type T = Int} in (1 : M.Absent)|}),
+      (
+        "missing submodule",
+        {|module M = {module N = {type T = Int}} in (1 : M.Absent.T)|},
+      ),
+      (
+        "duplicate signature member",
+        {|type S = {let x : Int; let x : Bool} in 1|},
+      ),
+      ("type used as value", {|module M = {type T = Int} in M.T|}),
+      (
+        "incompatible member",
+        {|module M : {let x : Bool} = {let x = 1} in M.x|},
+      ),
+      (
+        "shadowed module path",
+        {|module M = {type T = Int} in let x : M.T = 1 in module M = {type T = Bool} in (x : M.T)|},
+      ),
+    ],
+    ~f=((name, code)) =>
+    test_case(
+      name,
+      `Quick,
+      () => {
+        let (_, problems) = Test_ProblemCollection.from_string_exn(code);
+        let errors =
+          List.filter_map(
+            problems, ~f=(p: Haz3lcore.ProblemCollection.problem) =>
+            switch (p.category, p.source) {
+            | (Static, FromInfo(info)) => Some(info)
+            | _ => None
+            }
+          );
+        check(int, "exactly one static diagnostic", 1, List.length(errors));
+        let ids = List.map(errors, ~f=Info.id_of);
+        check(
+          int,
+          "one diagnostic per source",
+          List.length(ids),
+          List.length(List.dedup_and_sort(ids, ~compare=Id.compare)),
+        );
+        List.iter(
+          errors,
+          ~f=info => {
+            let inspector_text = ref("");
+            let sidebar_text = ref("");
+            let tokens = inspect(~text_out=inspector_text, info);
+            check(
+              list(token),
+              "sidebar and inspector preserve text, tags, and links",
+              tokens,
+              inspect(~sidebar=true, ~text_out=sidebar_text, info),
+            );
+            check(
+              string,
+              "complete diagnostic text",
+              inspector_text^,
+              sidebar_text^,
+            );
+            let subject =
+              switch (name) {
+              | "missing value" => "absent"
+              | "missing type"
+              | "missing submodule" => "Absent"
+              | "type used as value" => "T"
+              | "incompatible member" => "Bool"
+              | "duplicate signature member" => "declared more than once"
+              | _ => "M"
+              };
+            check(
+              bool,
+              "diagnostic names its subject: " ++ inspector_text^,
+              true,
+              String.is_substring(inspector_text^, ~substring=subject),
+            );
+            check(
+              bool,
+              "CLI error text is not empty",
+              true,
+              !
+                String.is_empty(
+                  Haz3lcore.ErrorPrint.string_of_marks(
+                    info,
+                    Info.marks_of(info),
+                  ),
+                ),
+            );
+          },
+        );
+      },
+    )
+  );
+
+let module_member_views =
+  test_case(
+    "module and signature members render their types",
+    `Quick,
+    () => {
+      let all =
+        infos(
+          "module M : {type T = Int; let x : Int} = {type T = Int; let x = 1} in M.x",
+        );
+      List.iter(
+        [true, false],
+        ~f=is_sig => {
+          let members =
+            List.filter(all, ~f=info =>
+              switch (info) {
+              | InfoSig(_) => is_sig
+              | InfoMod(_) => !is_sig
+              | _ => false
+              }
+            );
+          check(int, "two members", 2, List.length(members));
+          List.iter(
+            members,
+            ~f=info => {
+              let shown = ref("");
+              let ts = inspect(~text_out=shown, info);
+              check(
+                bool,
+                "member's Int type is visible: " ++ shown^,
+                true,
+                String.is_substring(shown^, ~substring="Int"),
+              );
+              check(
+                list(token),
+                "sidebar member links",
+                ts,
+                inspect(~sidebar=true, info),
+              );
+            },
+          );
+        },
+      );
+    },
+  );
+
+let module_path_links =
+  test_case(
+    "shadowed paths link to two distinct module bindings",
+    `Quick,
+    () => {
+      let all =
+        infos(
+          "module M = {type T = Int} in let x : M.T = 1 in module M = {type T = Bool} in (x : M.T)",
+        );
+      let roots =
+        List.filter_map(all, ~f=info =>
+          switch (info) {
+          | InfoTyp({
+              user_term: {term: Var(v), _},
+              expects: ProductExpected,
+              _,
+            })
+              when String.equal(TyVar.written(v), "M") =>
+            Info.get_binding_site(info)
+          | _ => None
+          }
+        );
+      let roots = List.dedup_and_sort(roots, ~compare=Id.compare);
+      check(int, "two distinct source bindings", 2, List.length(roots));
+      let error = find(all, ~f=info => !List.is_empty(Info.marks_of(info)));
+      List.iter(
+        [false, true],
+        ~f=sidebar => {
+          let names =
+            List.filter(inspect(~sidebar, error), ~f=t =>
+              String.equal(t.text, "M")
+            );
+          check(int, "both module roots are printed", 2, List.length(names));
+          let sites =
+            List.filter_map(names, ~f=t => t.jumps_to)
+            |> List.dedup_and_sort(~compare=Id.compare);
+          check(
+            bool,
+            "links resolve to the two source declarations",
+            true,
+            List.equal(Id.equal, roots, sites),
+          );
+          check(
+            int,
+            "only the outer binding needs a distinguishing tag",
+            1,
+            List.count(names, ~f=t => Option.is_some(t.tag)),
+          );
+        },
+      );
+    },
+  );
+
 let tests = (
   "CursorInspector",
-  [
+  [module_path_links, module_member_views, ...module_diagnostic_tests]
+  @ [
     test_case(
       "a type variable shadowed at the cursor shows its tag",
       `Quick,

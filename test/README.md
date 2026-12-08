@@ -173,3 +173,38 @@ the editor and evaluator; see [docs/performance.md](../docs/performance.md).
 - CI status can be viewed on the repository main page.
 - The test suite uses [junit_alcotest](https://github.com/Khady/ocaml-junit) to generate a `junit.xml` report, which is picked up by CI for test result reporting.
 - Coverage information is uploaded to [Codecov](https://about.codecov.io/) to provide coverage metrics on pull requests.
+
+### Module diagnostic contracts
+
+The part 1 module tests cover inspector/sidebar binding links, source diagnostic
+counts, CLI messages and original-source spans, and incremental annotation edits.
+The CLI tests run under `dune runtest`; to run just those tests:
+
+```sh
+dune build src/CLI/cli.bc.js
+python3 -m unittest discover -s test/cli -v
+```
+
+The alpha-renaming generator includes manifest signatures with internal member
+references and nested signatures. Member labels stay fixed during renaming.
+Run `./run_tests test 'Statics.AlphaRenaming'` without `-q` to include the property.
+
+Two disabled statics properties need narrower specifications before enabling:
+
+- **Re-synthesizing an elaborated term preserves its full source type:**
+  `{type T = Int}` elaborates to `{}`. Type-member erasure makes exact source
+  signature equality inappropriate. The active deterministic test instead checks
+  that `{type T = Int; let x : T = 1}` retains the runtime interface `{let x:Int}`.
+  Re-enabling the original property with seed 1 also shrank to
+  `(r=(let x = {type y = Void; type y = Float} in fun B -> x))`.
+  This explains a minimal counterexample, not every possible failure: the
+  older unreduced report involving an invalid-`y` hole remains unclassified.
+- **Every subexpression synthesizes the type recorded by its parent:** besides
+  erased module members, `(). (())` is a counterexample. The invalid projection
+  records `?` for its label; checking the label independently gives `()`.
+  Any replacement law must account for error recovery and analysis context,
+  as well as runtime type erasure. Seed 1 reproduces and shrinks this case.
+
+These observations do not justify changing the implementation or claiming a
+full preservation theorem. The broad properties remain disabled pending a
+source/runtime type relation and a specification for error-containing programs.

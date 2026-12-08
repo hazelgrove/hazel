@@ -115,10 +115,15 @@ let qcheck_elaboration_preserves_type =
     },
   );
 
-/* Disabled: a `let`-bound module ascribed by name synthesizes a different type
-   before and after elaboration -- under QCHECK_SEED=1 the user term gives
-   `Unknown(Hole(Invalid "y"))` where its elaboration gives `(x = + B, y = ())`.
-   Seed-dependent, and did not reduce to a short program: most seeds pass. */
+/* Disabled: equality of source and re-synthesized elaborated types is too
+   strong for modules. Minimal witness: `{type T = Int}` elaborates to `{}`;
+   its manifest type member is intentionally erased. With `{type T = Int;
+   let x : T = 1}`, the value member keeps Int while the type member disappears.
+   A preservation contract needs a runtime-type projection, not fast_equal
+   on source signature types. See module_erasure_contract below.
+   This does not explain away the previously reported seed-1 case with an
+   invalid-y hole versus a tuple type; that older unreduced witness remains
+   unclassified. */
 let qcheck_elaboration_preserves_type_disabled =
   Alcotest.test_case("Elaboration preserves type (disabled)", `Quick, () => {
     [@warning "-21"]
@@ -225,10 +230,13 @@ let qcheck_subexp_synthesis_agrees =
     },
   );
 
-/* Disabled: a negation analyzed against Float keeps an Int `elab_term`, so the
-   two sides disagree -- `(()) +. - []` reports parent Float, fresh Int.
-   Module member types are a second witness class. Fails on ~0.3% of generated
-   programs. */
+/* Disabled: `{type T = Int}` already disagrees because elaboration erases
+   its type member. Independently, `(). (())` records ? for its invalid
+   projection label, whereas synthesizing that label alone gives (). Thus
+   even removing erased members is insufficient: this invariant also needs
+   to account for error recovery and analysis-dependent subterms.
+   The existing Float-negation witness `(()) +. - []` (parent Float, fresh
+   Int) remains another case. */
 let qcheck_subexp_synthesis_agrees_disabled =
   Alcotest.test_case(
     "Sub-expression synthesis agrees with a fresh run (disabled)", `Quick, () => {
@@ -319,9 +327,48 @@ let qcheck_elab_term_ids_in_user_term_disabled =
     }
   });
 
+/* This is a source-to-runtime contract, not equality of source signatures
+   before and after erasing their type members. */
+let module_erasure_contract =
+  Alcotest.test_case(
+    "elaboration erases manifest members and preserves value member types",
+    `Quick,
+    () => {
+      let source = parse_exp("{type T = Int; let x : T = 1}");
+      let (before, elab) =
+        Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), source);
+      let (after, _) =
+        Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), elab);
+      let reference = parse_exp("{let x = 1}");
+      let (reference_map, _) =
+        Statics.mk(
+          CoreSettings.on,
+          Builtins.ctx_init(Some(Int)),
+          reference,
+        );
+      Alcotest.check(
+        testable_typ,
+        "remaining value interface",
+        Option.value_exn(elab_type_of(reference_map, reference)),
+        Option.value_exn(elab_type_of(after, elab)),
+      );
+      Alcotest.check(
+        Alcotest.bool,
+        "source signature contains erased information",
+        false,
+        Option.equal(
+          Typ.fast_equal,
+          elab_type_of(before, source),
+          elab_type_of(after, elab),
+        ),
+      );
+    },
+  );
+
 let tests = (
   "Statics.Properties",
   [
+    module_erasure_contract,
     QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
     qcheck_elaboration_preserves_type_disabled,
     qcheck_subexp_synthesis_agrees_disabled,
