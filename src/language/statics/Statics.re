@@ -3009,7 +3009,15 @@ and uexp_to_info_map =
                 item,
                 m,
               );
-            /* A type item has no runtime content. */
+            /* Retain a closed manifest definition for stepping. Expand aliases
+               now, while their lexical context is available: later value
+               substitution must not capture names in this type. */
+            let c =
+              with_item(
+                c,
+                item,
+                ModType(tpat, Typ.normalize(ctx, a.ty_def)),
+              );
             (
               {
                 ...c,

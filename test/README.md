@@ -189,22 +189,31 @@ The alpha-renaming generator includes manifest signatures with internal member
 references and nested signatures. Member labels stay fixed during renaming.
 Run `./run_tests test 'Statics.AlphaRenaming'` without `-q` to include the property.
 
-Two disabled statics properties need narrower specifications before enabling:
+### Retained-type experiment
 
-- **Re-synthesizing an elaborated term preserves its full source type:**
-  `{type T = Int}` elaborates to `{}`. Type-member erasure makes exact source
-  signature equality inappropriate. The active deterministic test instead checks
-  that `{type T = Int; let x : T = 1}` retains the runtime interface `{let x:Int}`.
-  Re-enabling the original property with seed 1 also shrank to
-  `(r=(let x = {type y = Void; type y = Float} in fun B -> x))`.
-  This explains a minimal counterexample, not every possible failure: the
-  older unreduced report involving an invalid-`y` hole remains unclassified.
-- **Every subexpression synthesizes the type recorded by its parent:** besides
-  erased module members, `(). (())` is a counterexample. The invalid projection
-  records `?` for its label; checking the label independently gives `()`.
-  Any replacement law must account for error recovery and analysis context,
-  as well as runtime type erasure. Seed 1 reproduces and shrinks this case.
+Manifest type members now survive elaboration and evaluation as inert module
+items. Their definitions are normalized in the lexical context at elaboration;
+sealing retains the signature's manifest types and hides unexported types (unless
+its hole permits extras). Runtime equality still compares only value members.
 
-These observations do not justify changing the implementation or claiming a
-full preservation theorem. The broad properties remain disabled pending a
-source/runtime type relation and a specification for error-containing programs.
+`Evaluator.Modules` includes the stepper regression from PR #2493 comment
+7533270296, checks that every intermediate term is free of static errors, and
+checks its final result is `3`. A 500-case property checks the entire manifest
+interface after elaboration and every step, plus evaluator/stepper agreement.
+Additional checks cover visible type members, polymorphic instantiation,
+module-path definitions, sealing, and unchanged value equality.
+
+Both previously disabled statics properties are enabled for this experiment:
+
+- Elaboration preserves the semantic type, including manifest members. It uses
+  `Typ.equal_up_to_aliases` because a nested `module` declaration elaborates to a
+  value binding; structural signature equality would reject that equivalent
+  interface. Seeds 1 and 42 pass (1,000 generated expressions each).
+- Independent subexpression synthesis still fails on invalid projections:
+  seed 1 shrinks to `(). (())`, and seed 42 to `[? . (())]`. The parent records
+  `?` for a label whose standalone type is `()`. Retaining module types does
+  not resolve this separate error-recovery contract. This property is left
+  failing so its unresolved specification is visible.
+
+The older unreduced invalid-`y` report has not been classified. Passing these
+samples does not establish a general preservation theorem.
