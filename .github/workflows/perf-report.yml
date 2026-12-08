@@ -51,12 +51,24 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
 
+      # From the same commit as this workflow file (no ref:), matching the
+      # comment jobs: PR branches that predate the report tooling still have
+      # the current scripts, tests, and harness, while PRs that edit bench/
+      # test their own changes. Under _perf, which dune ignores.
+      - name: Checkout the report tooling
+        uses: actions/checkout@v4
+        with:
+          path: _perf/tooling
+          sparse-checkout: bench/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
       # Seconds, before minutes of building: a broken comparison or comment
       # script fails here rather than misreport.
       - name: Test the report tooling
         run: |
-          python3 -m unittest discover -s bench -p 'test_*.py'
-          node --test bench/test_perf_comment.js
+          python3 -m unittest discover -s _perf/tooling/bench -p 'test_*.py'
+          node --test _perf/tooling/bench/test_perf_comment.js
 
       # From the base commit recorded in the event, not dev's live tip: dev
       # moving on mid-run (or the PR being merged) must not change what this
@@ -89,8 +101,15 @@ jobs:
 
       # Rounds, reps and timeout are bench/perf_report.py's defaults.
       # DUNE_CACHE lets the second build reuse the first's unchanged modules.
+      # Report scripts (and missing harness files, on PRs that predate them)
+      # come from _perf/tooling/bench so branches behind dev still run.
       - name: Measure base and head
         run: |
+          mkdir -p bench
+          cp -p _perf/tooling/bench/perf-compare.sh _perf/tooling/bench/perf_report.py bench/
+          for f in dune perf_work.re hazel_bench.re eval-bench.hz; do
+            [ -f "bench/$f" ] || cp -p "_perf/tooling/bench/$f" "bench/$f"
+          done
           export DUNE_CACHE=enabled
           bench/perf-compare.sh --out _perf/report _perf/base
 
