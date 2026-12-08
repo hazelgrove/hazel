@@ -319,8 +319,12 @@ let ^pinball = {
   type Keys = (left = Bool, right = Bool, pulling = Bool, pull = Float, launch = Float, bot = Bool, hold = Float, bl = Bool, br = Bool, bpull = Float);
   type Strike = (Float, Float, Float, Float, Float);
   type Log = (clock = Float, started = Float, history = [Row]);
-  type Model = (board = Float, play = Play, keys = Keys, win_h = Float, strikes = [Strike], log = Log, last = Float);
-  type Action = + Tick(Float) + KeyDown(String) + KeyUp(String) + NewGame(Float) + Resize(Float, Float) + Robot;
+  # (Matthew, 2026-12-08: robot play "human-paced" and "robot-paced") the #
+  # robot's pace: flat out or not, the steps it takes a frame, and the #
+  # quickest frame lately, which the steps a frame grow toward #
+  type Pace = (flat = Bool, burst = Float, gmin = Float);
+  type Model = (board = Float, play = Play, keys = Keys, win_h = Float, strikes = [Strike], log = Log, last = Float, pace = Pace);
+  type Action = + Tick(Float) + KeyDown(String) + KeyUp(String) + NewGame(Float) + Resize(Float, Float) + Robot + FlatOut;
   # What a use means to the program: a query, given how often it may be #
   # refreshed (seconds; the editor reads the shortest period written as a #
   # number where the use's variable is applied). The current game, and #
@@ -330,19 +334,22 @@ let ^pinball = {
 
   let bot_keys : Bool -> Keys = fun on -> (left = false, right = false, pulling = false, pull = 0., launch = 0., bot = on, hold = 0., bl = false, br = false, bpull = 0.);
   let no_keys : Keys = bot_keys(false);
+  let paced : Pace = (flat = false, burst = 1., gmin = 100.);
   let with_bot : (Keys, Float, Bool, Bool, Float) -> Keys = fun (k, hold, l, r, pull) ->
     (left = k.left, right = k.right, pulling = k.pulling, pull = k.pull, launch = k.launch, bot = k.bot, hold = hold, bl = l, br = r, bpull = pull);
   let fresh : (Float, Float, Log) -> Model = fun (i, wh, log) ->
-    (board = i, play = Ready, keys = no_keys, win_h = wh, strikes = [], log = log, last = 0.);
+    (board = i, play = Ready, keys = no_keys, win_h = wh, strikes = [], log = log, last = 0., pace = paced);
   let init = Pure(fresh(0., 0., (clock = 0., started = 0., history = [])));
   let with_play : (Model, Play, [Strike], Log) -> Model = fun (m, p, ss, log) ->
-    (board = m.board, play = p, keys = m.keys, win_h = m.win_h, strikes = ss, log = log, last = m.last);
+    (board = m.board, play = p, keys = m.keys, win_h = m.win_h, strikes = ss, log = log, last = m.last, pace = m.pace);
   let with_keys : (Model, Keys) -> Model = fun (m, k) ->
-    (board = m.board, play = m.play, keys = k, win_h = m.win_h, strikes = m.strikes, log = m.log, last = m.last);
+    (board = m.board, play = m.play, keys = k, win_h = m.win_h, strikes = m.strikes, log = m.log, last = m.last, pace = m.pace);
   let with_win : (Model, Float) -> Model = fun (m, h) ->
-    (board = m.board, play = m.play, keys = m.keys, win_h = h, strikes = m.strikes, log = m.log, last = m.last);
+    (board = m.board, play = m.play, keys = m.keys, win_h = h, strikes = m.strikes, log = m.log, last = m.last, pace = m.pace);
   let with_last : (Model, Float) -> Model = fun (m, t) ->
-    (board = m.board, play = m.play, keys = m.keys, win_h = m.win_h, strikes = m.strikes, log = m.log, last = t);
+    (board = m.board, play = m.play, keys = m.keys, win_h = m.win_h, strikes = m.strikes, log = m.log, last = t, pace = m.pace);
+  let with_pace : (Model, Pace) -> Model = fun (m, p) ->
+    (board = m.board, play = m.play, keys = m.keys, win_h = m.win_h, strikes = m.strikes, log = m.log, last = m.last, pace = p);
 
   let is_left : String -> Bool = fun k -> k == "ArrowLeft" || k == "z" || k == "Z";
   let is_right : String -> Bool = fun k -> k == "ArrowRight" || k == "/";
@@ -464,7 +471,40 @@ let ^pinball = {
   let step_ms = 1000. /. 60.;
   let run_ticks : (Model, Float, Float) -> Model = fun (m, now, n) ->
     if n <=. 0. then m else run_ticks(tick(m, now), now, n -. 1.);
+  let is_over : Model -> Bool = fun m -> case m.play | Playing(g) => g.over | Ready => false end;
+  # a step's work, for a frame's budget flat out: a step the robot looks #
+  # ahead for (near a flipper, its plan run out) plays about 300 steps of #
+  # the rules; a batch counted in steps froze the page when the ball came #
+  # down to the flippers #
+  let step_work : Model -> Float = fun m ->
+    case m.play
+    | Playing(g) => if m.keys.hold <=. 0. && near_flipper(board(m.board).flippers, g) then 300. else 1.
+    | Ready => 1.
+    end;
+  let run_work : (Model, Float, Float) -> Model = fun (m, now, budget) ->
+    if budget <=. 0. || is_over(m) then m else run_work(tick(m, now), now, budget -. step_work(m));
+  # R: off, then at your pace, then flat out, then off #
+  let robot_next : Model -> Model = fun m ->
+    if !m.keys.bot then with_pace(with_keys(m, bot_keys(true)), paced)
+    else if !m.pace.flat then with_pace(with_keys(m, bot_keys(true)), (flat = true, burst = 1., gmin = 100.))
+    else with_pace(with_keys(m, bot_keys(false)), paced);
+  # the robot plays on: a game over, a new one on the same board #
+  let restart : Model -> Model = fun m ->
+    with_pace(with_keys(fresh(m.board, m.win_h, (clock = m.log.clock, started = m.log.clock, history = m.log.history)), bot_keys(true)), m.pace);
+  # Flat out: as many steps a frame as keep the frames as quick as the #
+  # quickest lately (the display's own rate); a quick frame grows them by a #
+  # quarter, a slow one cuts them by a fifth #
+  let flat_out : (Model, Float) -> Model = fun (m, now) ->
+    let p = m.pace in
+    let gap = (if m.last <=. 0. then 16. else now -. m.last) in
+    let gmin = (if gap <. p.gmin then gap else p.gmin *. 1.01 +. 0.01) in
+    let grown = p.burst *. 1.25 +. 1. in
+    let cut = p.burst *. 0.8 in
+    let burst = (if gap <=. gmin *. 1.25 +. 1. then (if grown >. 5000. then 5000. else grown) else (if cut <. 1. then 1. else cut)) in
+    with_pace(with_last(run_work(m, now, p.burst), now), (flat = true, burst = burst, gmin = gmin));
   let ticks : (Model, Float) -> Model = fun (m, now) ->
+    if m.keys.bot && is_over(m) then restart(m) else
+    if m.keys.bot && m.pace.flat then flat_out(m, now) else
     let gap = now -. m.last in
     if m.last <=. 0. || gap >. 250. || gap <. 0. then with_last(tick(m, now), now) else
     let n = floor(gap /. step_ms) in
@@ -475,9 +515,10 @@ let ^pinball = {
     case a
     | Tick(now) => ticks(m, now)
     | KeyDown(key) =>
+      if key == "r" || key == "R" then robot_next(m) else
       with_keys(m, (left = k.left || is_left(key), right = k.right || is_right(key),
                     pulling = k.pulling || is_plunger(key), pull = k.pull, launch = k.launch,
-                    bot = (if key == "r" || key == "R" then !k.bot else k.bot), hold = 0., bl = false, br = false, bpull = 0.))
+                    bot = k.bot, hold = k.hold, bl = k.bl, br = k.br, bpull = k.bpull))
     | KeyUp(key) =>
       let released = k.pulling && is_plunger(key) in
       with_keys(m, (left = k.left && !is_left(key), right = k.right && !is_right(key),
@@ -486,9 +527,10 @@ let ^pinball = {
                     bot = k.bot, hold = k.hold, bl = k.bl, br = k.br, bpull = k.bpull))
     | NewGame(i) =>
       let history = (case m.play | Playing(g) => (if g.over then m.log.history else game_row(m, g) :: m.log.history) | Ready => m.log.history end) in
-      with_keys(fresh(i, m.win_h, (clock = m.log.clock, started = m.log.clock, history = history)), bot_keys(k.bot))
+      with_pace(with_keys(fresh(i, m.win_h, (clock = m.log.clock, started = m.log.clock, history = history)), bot_keys(k.bot)), m.pace)
     | Resize(_, h) => with_win(m, h)
-    | Robot => with_keys(m, bot_keys(!k.bot))
+    | Robot => if k.bot && !m.pace.flat then with_keys(m, bot_keys(false)) else with_pace(with_keys(m, bot_keys(true)), paced)
+    | FlatOut => if k.bot && m.pace.flat then with_pace(with_keys(m, bot_keys(false)), paced) else with_pace(with_keys(m, bot_keys(true)), (flat = true, burst = 1., gmin = 100.))
     end);
 
   # The subscriptions: a tick each animation frame, with the wall clock's #
@@ -690,7 +732,8 @@ let ^pinball = {
         table(b, g, m.keys.pull, m.strikes),
         Html.div([Attr.style([("display", "flex"), ("gap", "0.4em")])], [
           hold("◀ flip", "ArrowLeft"), hold("launch", "ArrowDown"), hold("flip ▶", "ArrowRight"),
-          Html.button([Attr.on_click(Robot), Attr.title("pinball's robot, in Hazel, plays (R)")], [Html.text(if m.keys.bot then "🤖 stop" else "🤖 Hazel plays")])
+          Html.button([Attr.on_click(Robot), Attr.title("pinball's robot, in Hazel, plays at the game's own speed (R; again to stop)"), Attr.style(if m.keys.bot && !m.pace.flat then [("font-weight", "700")] else [])], [Html.text(if m.keys.bot && !m.pace.flat then "🤖 stop" else "🤖 at your pace")]),
+          Html.button([Attr.on_click(FlatOut), Attr.title("the robot plays as fast as it can, as many steps a frame as keep the frames quick (R twice; again to stop)"), Attr.style(if m.keys.bot && m.pace.flat then [("font-weight", "700")] else [])], [Html.text(if m.keys.bot && m.pace.flat then "🤖 stop" else "🤖 flat out")])
         ])
       ]),
       Html.div([Attr.style([("display", "flex"), ("flex-direction", "column"), ("gap", "0.4em")])], [
@@ -720,7 +763,7 @@ let ^pinball = {
 let aside = fun (key : String, snapshot) -> snapshot in
 
 # A table, its state aside, under this key #
-let score = ^^livelit(^pinball(aside("5f0c2a9e-6b1d-4c37-9a8e-2d41b7c3e994", (board = 0., play = Ready, keys = (left = false, right = false, pulling = false, pull = 0., launch = 0., bot = false, hold = 0., bl = false, br = false, bpull = 0.), win_h = 0., strikes = [], log = (clock = 0., started = 0., history = []), last = 0.)))) in
+let score = ^^livelit(^pinball(aside("5f0c2a9e-6b1d-4c37-9a8e-2d41b7c3e994", (board = 0., play = Ready, keys = (left = false, right = false, pulling = false, pull = 0., launch = 0., bot = false, hold = 0., bl = false, br = false, bpull = 0.), win_h = 0., strikes = [], log = (clock = 0., started = 0., history = []), last = 0., pace = (flat = false, burst = 1., gmin = 100.))))) in
 
 # A query: the current game and every finished game, refreshed at most #
 # every 2 seconds #

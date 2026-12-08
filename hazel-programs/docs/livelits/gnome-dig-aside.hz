@@ -860,11 +860,13 @@ let ^dig = {
   # The keys held: the way to go (4 for none, a literal in the use's text, where -1 would be an expression), and the lantern and the love blast, each pressed once #
   # the roots of the level being played (the scene's, made once a level: Scene.hz), and that level (99 for none yet) #
   # and the drawing that changes only with the ground (made again when the ground's signature, sig, changes): the back layer (the ground, gems, roots in the cut face, the dug walls, the sun's shafts) and the front one (the roots crossing the holes), as the page keeps them on canvases of their own; 2,685 roots on level 1, too many to draw again each frame #
-  type Model = (play = DigPlay, dir = Float, flash = Bool, blast = Bool, clock = Float, roots = [Line], rlevel = Float, back = [[Float]], front = [[Float]], sig = Float, bot = Bool, last = Float);
-  type Action = + Tick(Float) + KeyDown(String) + KeyUp(String) + NewGame(Float) + Robot;
+  # (Matthew, 2026-12-08: robot play "human-paced" and "robot-paced") the robot's pace: flat out or not, the steps it takes a frame, and the quickest frame lately, which the steps a frame grow toward #
+  type Pace = (flat = Bool, burst = Float, gmin = Float);
+  type Model = (play = DigPlay, dir = Float, flash = Bool, blast = Bool, clock = Float, roots = [Line], rlevel = Float, back = [[Float]], front = [[Float]], sig = Float, bot = Bool, last = Float, pace = Pace);
+  type Action = + Tick(Float) + KeyDown(String) + KeyUp(String) + NewGame(Float) + Robot + FlatOut;
   # The query's answer: the game now (score, gems left, lives, level, over) #
   type Expansion = (score = Float, gems = Float, lives = Float, level = Float, over = Bool);
-  let init = Pure((play = Waiting, dir = 4., flash = false, blast = false, clock = 0., roots = [], rlevel = 99., back = [], front = [], sig = 0., bot = false, last = 0.));
+  let init = Pure((play = Waiting, dir = 4., flash = false, blast = false, clock = 0., roots = [], rlevel = 99., back = [], front = [], sig = 0., bot = false, last = 0., pace = (flat = false, burst = 1., gmin = 100.)));
   # the game being played, or the first one, made from the clock, before the first step #
   let game_of : Model -> Game = fun m -> case m.play | Waiting => start(7.) | Playing(g) => g end;
   let way_of : String -> Float = fun k ->
@@ -872,7 +874,7 @@ let ^dig = {
     else if k == "ArrowDown" || k == "s" then 2. else if k == "ArrowLeft" || k == "a" then 3. else 4.;
   # the way to go as the rules take it, -1 for none #
   let want : Float -> Float = fun d -> if d >=. 4. then 0. -. 1. else d;
-  let with_keys : (Model, Float, Bool, Bool) -> Model = fun (m, d, fl, bl) -> (play = m.play, dir = d, flash = fl, blast = bl, clock = m.clock, roots = m.roots, rlevel = m.rlevel, back = m.back, front = m.front, sig = m.sig, bot = m.bot, last = m.last);
+  let with_keys : (Model, Float, Bool, Bool) -> Model = fun (m, d, fl, bl) -> (play = m.play, dir = d, flash = fl, blast = bl, clock = m.clock, roots = m.roots, rlevel = m.rlevel, back = m.back, front = m.front, sig = m.sig, bot = m.bot, last = m.last, pace = m.pace);
   # a level's roots, made again only when the level changes #
   let take_lines : ([Line], Float) -> [Line] = fun (ls, n) -> if n <=. 0. then [] else (case ls | [] => [] | l :: rest => l :: take_lines(rest, n -. 1.) end);
   let roots_for : (Model, Game) -> ([Line], Float) = fun (m, g) -> if g.level ==. m.rlevel then (m.roots, m.rlevel) else (take_lines((scene(7., g.level, g.animals)).roots, 100000.), g.level);
@@ -1087,22 +1089,42 @@ let ^dig = {
   let layer_chunks = fun ops : [[Float]] ->
     Html.node("hazel-canvas", [Attr.create("width", "560"), Attr.create("height", "640"), Attr.style([("position", "absolute"), ("left", "0"), ("top", "0")]), Attr.ops_rev_chunks(ops)], []);
   # one game step (1/60 s); ticks, below, takes as many as the wall clock says #
-  let tick1 : (Model, Float) -> Model = fun (m, now) ->
+  let tick1 : (Model, Float, Bool) -> Model = fun (m, now, layers) ->
       let g = game_of(m) in
     # (^ticket(1002)) 🤖 Hazel plays: Dig's own robot chooses the step's way, lantern and blast #
     let c = (if m.bot then robot(g) else (dir = want(m.dir), flash = m.flash, blast = m.blast)) in
     let g2 = step(g, c.dir, c.flash, c.blast) in
     let (rs, rl) = roots_for(m, g2) in
     let sg = ground_sig(g2) in
-    let (bk, fr) = (if sg ==. m.sig && rl ==. m.rlevel && m.rlevel <. 99. then (m.back, m.front) else (back_ops(g2, rs), front_ops(g2, rs))) in
-    (play = Playing(g2), dir = m.dir, flash = false, blast = false, clock = now, roots = rs, rlevel = rl, back = bk, front = fr, sig = sg, bot = m.bot, last = m.last);
+    # (the drawing's layers only for a step that is drawn: flat out, a frame's steps but the last keep the last layers and their signature, so the last step makes them once) #
+    let same = !layers || (sg ==. m.sig && rl ==. m.rlevel && m.rlevel <. 99.) in
+    let (bk, fr) = (if same then (m.back, m.front) else (back_ops(g2, rs), front_ops(g2, rs))) in
+    (play = Playing(g2), dir = m.dir, flash = false, blast = false, clock = now, roots = rs, rlevel = rl, back = bk, front = fr, sig = (if layers then sg else m.sig), bot = m.bot, last = m.last, pace = m.pace);
   let step_ms = 1000. /. 60.;
-  let with_last : (Model, Float) -> Model = fun (m, t) -> (play = m.play, dir = m.dir, flash = m.flash, blast = m.blast, clock = m.clock, roots = m.roots, rlevel = m.rlevel, back = m.back, front = m.front, sig = m.sig, bot = m.bot, last = t);
-  let run_ticks : (Model, Float, Float) -> Model = fun (m, now, n) -> if n <=. 0. then m else run_ticks(tick1(m, now), now, n -. 1.);
+  let with_last : (Model, Float) -> Model = fun (m, t) -> (play = m.play, dir = m.dir, flash = m.flash, blast = m.blast, clock = m.clock, roots = m.roots, rlevel = m.rlevel, back = m.back, front = m.front, sig = m.sig, bot = m.bot, last = t, pace = m.pace);
+  let run_ticks : (Model, Float, Float) -> Model = fun (m, now, n) -> if n <=. 0. then m else run_ticks(tick1(m, now, n <=. 1.), now, n -. 1.);
   # A fixed step: a game step for each 1/60 s of the wall clock, at most 4 a frame, whatever the display's rate (one step a frame ran the game 2.75 times fast on a 165 Hz screen) #
+  let paced : Pace = (flat = false, burst = 1., gmin = 100.);
+  let with_bot : (Model, Bool, Pace) -> Model = fun (m, b, p) -> (play = m.play, dir = 4., flash = false, blast = false, clock = m.clock, roots = m.roots, rlevel = m.rlevel, back = m.back, front = m.front, sig = m.sig, bot = b, last = m.last, pace = p);
+  # R: off, then at your pace, then flat out, then off #
+  let robot_next : Model -> Model = fun m ->
+    if !m.bot then with_bot(m, true, paced) else if !m.pace.flat then with_bot(m, true, (flat = true, burst = 1., gmin = 100.)) else with_bot(m, false, paced);
+  # Flat out: as many steps a frame as keep the frames as quick as the quickest lately (the display's own rate); a quick frame grows them by a quarter, a slow one cuts them by a fifth #
+  let flat_out : (Model, Float) -> Model = fun (m, now) ->
+    let p = m.pace in
+    let gap = (if m.last <=. 0. then 16. else now -. m.last) in
+    let gmin = (if gap <. p.gmin then gap else p.gmin *. 1.01 +. 0.01) in
+    let grown = p.burst *. 1.25 +. 1. in
+    let cut = p.burst *. 0.8 in
+    let burst = (if gap <=. gmin *. 1.25 +. 1. then (if grown >. 5000. then 5000. else grown) else (if cut <. 1. then 1. else cut)) in
+    let m2 = with_last(run_ticks(m, now, floor(p.burst)), now) in
+    with_bot(m2, true, (flat = true, burst = burst, gmin = gmin));
   let ticks : (Model, Float) -> Model = fun (m, now) ->
+    # the robot plays on: a game over, a new one #
+    if m.bot && game_of(m).over then with_bot((play = Playing(start(now)), dir = 4., flash = false, blast = false, clock = m.clock, roots = m.roots, rlevel = 99., back = [], front = [], sig = 0., bot = true, last = m.last, pace = m.pace), true, m.pace) else
+    if m.bot && m.pace.flat then flat_out(m, now) else
     let gap = now -. m.last in
-    if m.last <=. 0. || gap >. 250. || gap <. 0. then with_last(tick1(m, now), now) else
+    if m.last <=. 0. || gap >. 250. || gap <. 0. then with_last(tick1(m, now, true), now) else
     let n = floor(gap /. step_ms) in
     if n <. 1. then m else with_last(run_ticks(m, now, (if n >. 4. then 4. else n)), m.last +. n *. step_ms);
   let update = fun m : Model -> fun a : Action ->
@@ -1111,11 +1133,12 @@ let ^dig = {
     | KeyDown(k) =>
       Pure(if k == "f" || k == " " then with_keys(m, m.dir, true, m.blast)
            else if k == "l" then with_keys(m, m.dir, m.flash, true)
-           else if k == "r" then (play = m.play, dir = 4., flash = false, blast = false, clock = m.clock, roots = m.roots, rlevel = m.rlevel, back = m.back, front = m.front, sig = m.sig, bot = !m.bot, last = m.last)
+           else if k == "r" || k == "R" then robot_next(m)
            else (let d = way_of(k) in if d <. 4. then with_keys(m, d, m.flash, m.blast) else m))
     | KeyUp(k) => Pure(if way_of(k) ==. m.dir then with_keys(m, 4., m.flash, m.blast) else m)
-    | NewGame(seed) => Pure((play = Playing(start(seed)), dir = 4., flash = false, blast = false, clock = m.clock, roots = m.roots, rlevel = 99., back = [], front = [], sig = 0., bot = m.bot, last = m.last))
-    | Robot => Pure((play = m.play, dir = 4., flash = false, blast = false, clock = m.clock, roots = m.roots, rlevel = m.rlevel, back = m.back, front = m.front, sig = m.sig, bot = !m.bot, last = m.last))
+    | NewGame(seed) => Pure((play = Playing(start(seed)), dir = 4., flash = false, blast = false, clock = m.clock, roots = m.roots, rlevel = 99., back = [], front = [], sig = 0., bot = m.bot, last = m.last, pace = m.pace))
+    | Robot => Pure(if m.bot && !m.pace.flat then with_bot(m, false, paced) else with_bot(m, true, paced))
+    | FlatOut => Pure(if m.bot && m.pace.flat then with_bot(m, false, paced) else with_bot(m, true, (flat = true, burst = 1., gmin = 100.)))
     end;
   let num : Float -> String = fun x -> string_of_int(int_of_float(x));
   let new_game_style : Bool -> [(String, String)] = fun over ->
@@ -1134,7 +1157,8 @@ let ^dig = {
         Html.div([], [Html.text("gems left " ++ num(g.gems))]),
         Html.div([], [Html.text("lives " ++ num(g.lives) ++ (if g.over then ", game over" else ""))]),
         Html.button([Attr.on_click(NewGame(m.clock)), Attr.style(new_game_style(g.over))], [Html.text("new game")]),
-        Html.button([Attr.on_click(Robot), Attr.title("Dig's robot, in Hazel, plays (R)")], [Html.text(if m.bot then "🤖 stop" else "🤖 Hazel plays")])
+        Html.button([Attr.on_click(Robot), Attr.title("Dig's robot, in Hazel, plays at the game's own speed (R; again to stop)"), Attr.style(if m.bot && !m.pace.flat then [("font-weight", "700")] else [])], [Html.text(if m.bot && !m.pace.flat then "🤖 stop" else "🤖 at your pace")]),
+        Html.button([Attr.on_click(FlatOut), Attr.title("the robot plays as fast as it can, as many steps a frame as keep the frames quick (R twice; again to stop)"), Attr.style(if m.bot && m.pace.flat then [("font-weight", "700")] else [])], [Html.text(if m.bot && m.pace.flat then "🤖 stop" else "🤖 flat out")])
       ])
     ]));
   let expand = Functional(fun m : Model -> let g = game_of(m) in (score = g.score, gems = g.gems, lives = g.lives, level = g.level, over = g.over));
@@ -1143,5 +1167,5 @@ let ^dig = {
 
 # The game, its state aside, under this key #
 let aside = fun (key : String, snapshot) -> snapshot in
-let dig = ^^livelit(^dig(aside("8d3f2c71-5a4e-4b9d-9e26-0c7f3a1b2998", (play = Waiting, dir = 4., flash = false, blast = false, clock = 0., roots = [], rlevel = 99., back = [], front = [], sig = 0., bot = false, last = 0.)))) in
+let dig = ^^livelit(^dig(aside("8d3f2c71-5a4e-4b9d-9e26-0c7f3a1b2998", (play = Waiting, dir = 4., flash = false, blast = false, clock = 0., roots = [], rlevel = 99., back = [], front = [], sig = 0., bot = false, last = 0., pace = (flat = false, burst = 1., gmin = 100.))))) in
 dig

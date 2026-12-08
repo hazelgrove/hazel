@@ -1,0 +1,53 @@
+# (^ticket(1002)) The game slides compiled by hazel-jit on a runner, not the laptop: cli jit --views on each, its time
+# and peak memory, the new slides beside the last ones that played (04c60dfbbf). On the laptop this compile crashed the
+# machine (2026-12-08), so it runs here. Runs on a push to trial/1002-*.
+name: Game slides, compiled
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "trial/1002-*"
+
+jobs:
+  Slides:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the hazel repo
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 50
+
+      - uses: ./.github/actions/setup-hazel-toolchain
+
+      - name: Build the CLI
+        run: |
+          export DUNE_CACHE=enabled
+          dune build src/CLI --profile release
+
+      - name: Compile each slide, new and old
+        run: |
+          git fetch -q origin 04c60dfbbf || true
+          mkdir -p old
+          for f in pinball pinball-aside gnome-dig gnome-dig-aside; do
+            git show 04c60dfbbf:hazel-programs/docs/livelits/$f.hz > old/$f.hz || true
+          done
+          for f in pinball-aside gnome-dig-aside pinball gnome-dig; do
+            for which in old new; do
+              p=hazel-programs/docs/livelits/$f.hz; [ $which = old ] && p=old/$f.hz
+              echo "== $which $f"
+              /usr/bin/time -f "TIME %e s, peak %M KB" timeout 900 node --stack-size=8000 -r ./src/CLI/polyfill.js \
+                _build/default/src/CLI/cli.bc.js jit --views $p 2>&1 | grep -v "SLOW PARSE" | tail -12
+              echo "exit ${PIPESTATUS[0]}"
+            done
+          done 2>&1 | tee slides.log
+        timeout-minutes: 100
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: slides-check
+          path: slides.log
