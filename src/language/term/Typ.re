@@ -71,6 +71,37 @@ let replace_temp = {
   ty => map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f, ty);
 };
 
+let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
+  let seen = ref(Id.Set.empty);
+  let replaced = ref(Id.Map.empty);
+  let distinct = id => {
+    let distinct =
+      if (Id.Set.mem(id, seen^)) {
+        let fresh = Id.mk();
+        replaced := Id.Map.add(fresh, id, replaced^);
+        fresh;
+      } else {
+        id;
+      };
+    seen := Id.Set.add(distinct, seen^);
+    distinct;
+  };
+  let f:
+    'a.
+    (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
+   =
+    (cont, node) =>
+      cont({
+        ...node,
+        annotation: {
+          ...node.annotation,
+          ids: List.map(~f=distinct, node.annotation.ids),
+        },
+      });
+  let ty = map_term(~f_typ=f, ~f_tpat=f, ty);
+  (ty, replaced^);
+};
+
 let hole = (tms: list(TermBase.Any.t)): TermBase.Typ.term =>
   switch (tms) {
   | [] => Unknown(Hole(EmptyHole))
@@ -234,6 +265,12 @@ let meet_type_provenance =
   | (SynSwitch, Hole(EmptyHole)) => Hole(EmptyHole)
   | (SynSwitch, Internal)
   | (Internal, SynSwitch) => SynSwitch
+  /* An unknown the user wrote as a token (an unbound type name, made
+     unknown by unbound_to_unknown, or an invalid one) keeps the token,
+     which says what the unknown was written as. A displayed type does
+     not show it (forget_tokens). */
+  | (Hole(Invalid(_)) as written, SynSwitch | Internal)
+  | (SynSwitch | Internal, Hole(Invalid(_)) as written) => written
   | (Internal | Hole(_), _)
   | (_, Hole(_)) => Internal
   | (SynSwitch, SynSwitch) => SynSwitch
@@ -644,6 +681,40 @@ let named_at = (name: TyVar.t, id: Id.t): TyVar.t =>
   | None => TyVar.at(TyVar.written(name), Binder(id))
   };
 
+let forget_tokens = (ty: t): t =>
+  map_term(
+    ~f_typ=
+      (continue, ty: t) =>
+        switch (ty.term) {
+        | Unknown(Hole(Invalid(_))) => {
+            ...ty,
+            term: Unknown(Internal),
+          }
+        /* Terms as the user wrote them, tokens included */
+        | Unknown(Hole(MultiHole(_)))
+        | ProofOf(_) => ty
+        | Unknown(Hole(EmptyHole) | SynSwitch | Internal)
+        | Atom(_)
+        | DrvQuoteTy(_)
+        | Var(_)
+        | List(_)
+        | Arrow(_)
+        | Sum(_)
+        | Prod(_)
+        | ExplicitNonlabel
+        | Label(_)
+        | TupLabel(_)
+        | Parens(_)
+        | Projector(_)
+        | Rec(_)
+        | Poly(_)
+        | ProdProjection(_)
+        | ProdExtension(_)
+        | Sig(_) => continue(ty)
+        },
+    ty,
+  );
+
 let bind_named =
     (ctx: Ctx.t, ~name: TyVar.t, tp: TPat.t, kind: Ctx.kind): Ctx.t =>
   Ctx.extend_tvar(
@@ -728,7 +799,10 @@ let lookup_written = (ctx: Ctx.t, x: TyVar.t): option(TyVar.t) => {
     ~f=
       fun
       | Ctx.TVarEntry({name, _}) when refers_to(name) => Some(name)
-      | _ => None,
+      | TVarEntry(_)
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | LivelitEntry(_) => None,
   );
 };
 
@@ -843,7 +917,22 @@ let rec resolve_locals = (locals: list(local), ctx: Ctx.t, ty: t): t =>
           )
           |> rewrap
         | ProofOf(_) => ty
-        | _ => continue(ty)
+        /* Leaves: no type variables in them. */
+        | Atom(_)
+        | DrvQuoteTy(_)
+        | ExplicitNonlabel
+        | Label(_) => ty
+        /* A multihole may hold types. */
+        | Unknown(_)
+        | List(_)
+        | Arrow(_)
+        | Sum(_)
+        | Prod(_)
+        | TupLabel(_)
+        | Parens(_)
+        | Projector(_)
+        | ProdProjection(_)
+        | ProdExtension(_) => continue(ty)
         };
       },
     ty,
@@ -919,45 +1008,6 @@ let item_types = (item: Sig.t): list(t) =>
   | MultiHole(_) => []
   };
 
-/* Every type variable name in a type: each use, and each binder. */
-let rec var_names = (ty: t): list(TyVar.t) => {
-  let binder = tp => Option.to_list(TPat.tyvar_of_utpat(tp));
-  switch (term_of(ty)) {
-  | Var(x) => [x]
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | ExplicitNonlabel
-  | Label(_)
-  | ProofOf(_) => []
-  | Rec(tp, ty)
-  | Poly(tp, ty) => binder(tp) @ var_names(ty)
-  | Parens(ty)
-  | Projector(_, ty)
-  | List(ty)
-  | TupLabel(_, ty)
-  | ProdProjection(ty, _) => var_names(ty)
-  | ProdExtension(t1, t2)
-  | Arrow(t1, t2) => var_names(t1) @ var_names(t2)
-  | Sum(sm) => ConstructorMap.free_variables(var_names, sm)
-  | Prod(tys) => List.concat_map(tys, ~f=var_names)
-  | Sig(s) =>
-    List.concat_map(Sig.items(s), ~f=(item: Sig.t) =>
-      (
-        switch (item.term) {
-        | SigType(tp, _) => binder(tp)
-        | SigLet(_)
-        | SigModule(_)
-        | Invalid(_)
-        | EmptyHole
-        | MultiHole(_) => []
-        }
-      )
-      @ List.concat_map(item_types(item), ~f=var_names)
-    )
-  };
-};
-
 let rec named = (ty: t): t =>
   map_term(
     ~f_typ=
@@ -1019,173 +1069,120 @@ type shown_var = {
   site: option(Id.t),
 };
 
+/* A type variable where it occurs in a type being shown. */
+type var_occurrence = {
+  node: Id.t,
+  var: TyVar.t,
+  /* The id it is bound under there, a binder's being its own node's. None
+     when nothing binds it. */
+  bound_at: option(Id.t),
+  /* Whether its written name, read there, means another binding. */
+  shadowed: bool,
+};
+
 let show_vars_in =
     (~ctx: Ctx.t=Ctx.empty, tys: list(t)): (t => (t, Id.Map.t(shown_var))) => {
   let tys = List.map(tys, ~f=named);
-  let names =
-    List.dedup_and_sort(
-      List.concat_map(tys, ~f=var_names),
-      ~compare=TyVar.compare,
-    );
   let same_written = (x, y) =>
     String.equal(TyVar.written(x), TyVar.written(y));
-  /* The binding x's written name means in ctx: a value's name is read as
-     a path's root, the newest type or value of that name. */
-  let meant = x => {
+  /* The names in the types that nothing binds. */
+  let unbound =
+    List.concat_map(tys, ~f=ty => free_vars(ty))
+    |> List.filter(~f=x => !is_bound(ctx, x));
+  /* The binding x's written name means where ctx is in scope: a value's
+     name is read as a path's root, the newest type or value of that name. */
+  let meant = (ctx, x) => {
     let written = TyVar.of_written(TyVar.written(x));
     Option.is_some(Ctx.lookup_var_named(ctx, x))
       ? lookup_root(ctx, written) : lookup_written(ctx, written);
   };
-  /* Whether x's written name, read where the types are shown, means x. */
-  let reads_as_itself = x =>
-    switch (meant(x), List.filter(names, ~f=same_written(x))) {
-    | (Some(y), _) => TyVar.equal(x, y)
-    | (None, [_]) => true
-    | (None, _) => Option.is_some(TyVar.as_written(x))
+  /* Whether x's written name, read where ctx is in scope, means x. Of the
+     names nothing binds that share a written name, the one written as is
+     means itself. */
+  let reads_as_itself = (ctx, x) =>
+    switch (meant(ctx, x)) {
+    | Some(y) => TyVar.equal(x, y)
+    | None =>
+      Option.is_some(TyVar.as_written(x))
+      || !
+           List.exists(unbound, ~f=y =>
+             !TyVar.equal(y, x) && same_written(x, y)
+           )
     };
-  /* Shows the type variables of one type, [minted] holding the ids it
-     was given in place of the temporary one, and [site_tag] giving what a
-     tag shows of its site's id. A binder's id is a site only if the
-     program holds it: not the temporary id, nor a builtin's. */
-  let show_type =
-      (~site_tag: Id.t => string, minted: Id.Set.t, ty: t)
-      : list((Id.t, shown_var)) => {
-    let in_program = id =>
-      !Id.equal(id, Id.invalid) && !Id.Set.mem(id, minted);
-    /* Siteless binders of each written name tagged so far, and the tag of
-       each such variable bound in ctx. */
-    let siteless = ref([]);
-    let ctx_tags = ref([]);
-    let primes = x => {
-      let written = TyVar.written(x);
-      let n =
-        1
-        + Option.value(
-            List.Assoc.find(siteless^, written, ~equal=String.equal),
-            ~default=0,
-          );
-      siteless := List.Assoc.add(siteless^, written, n, ~equal=String.equal);
-      String.make(n, '\'');
+  let binder = (tp: TPat.t): option(var_occurrence) =>
+    TPat.tyvar_of_utpat(tp)
+    |> Option.map(~f=var =>
+         {
+           node: TPat.rep_id(tp),
+           var,
+           bound_at: Some(TPat.rep_id(tp)),
+           shadowed: false,
+         }
+       );
+  let bind = (ctx, tp: TPat.t) =>
+    switch (TPat.tyvar_of_utpat(tp)) {
+    | Some(name) => bind_named(ctx, ~name, tp, Abstract)
+    | None => ctx
     };
-    let shown = (~alone: bool, ~binder: option(Id.t), x: TyVar.t): shown_var => {
-      let site =
-        Option.filter(
-          switch (binder) {
-          | Some(_) => binder
-          | None => binder_id(ctx, x)
-          },
-          ~f=in_program,
-        );
-      let siteless_tag = () =>
-        switch (binder) {
-        | Some(_) => primes(x)
-        | None =>
-          switch (List.Assoc.find(ctx_tags^, x, ~equal=TyVar.equal)) {
-          | Some(tag) => tag
-          | None =>
-            let tag = primes(x);
-            ctx_tags := [(x, tag), ...ctx_tags^];
-            tag;
+  /* The type variables of [ty], read where ctx is in scope. */
+  let rec occurrences = (ctx: Ctx.t, ty: t): list(var_occurrence) =>
+    switch (term_of(ty)) {
+    | Var(var) => [
+        {
+          node: rep_id(ty),
+          var,
+          bound_at: binder_id(ctx, var),
+          shadowed: !reads_as_itself(ctx, var),
+        },
+      ]
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | ProofOf(_) => []
+    | Rec(tp, body)
+    | Poly(tp, body) =>
+      Option.to_list(binder(tp)) @ occurrences(bind(ctx, tp), body)
+    | Parens(ty)
+    | Projector(_, ty)
+    | List(ty)
+    | TupLabel(_, ty)
+    | ProdProjection(ty, _) => occurrences(ctx, ty)
+    | ProdExtension(t1, t2)
+    | Arrow(t1, t2) => occurrences(ctx, t1) @ occurrences(ctx, t2)
+    | Sum(sm) => ConstructorMap.free_variables(occurrences(ctx), sm)
+    | Prod(tys) => List.concat_map(tys, ~f=occurrences(ctx))
+    | Sig(s) =>
+      let items = Sig.items(s);
+      let binders =
+        List.filter_map(items, ~f=(item: Sig.t) =>
+          switch (item.term) {
+          | SigType(tp, _) => Some(tp)
+          | SigLet(_)
+          | SigModule(_)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) => None
           }
-        };
-      {
-        written: TyVar.written(x),
-        tag:
-          alone || reads_as_itself(x)
-            ? None
-            : Some(
-                switch (site) {
-                | Some(id) => "~" ++ site_tag(id)
-                | None => siteless_tag()
-                },
-              ),
-        site,
-      };
+        );
+      let ctx = List.fold(binders, ~init=ctx, ~f=bind);
+      List.filter_map(binders, ~f=binder)
+      @ List.concat_map(items, ~f=item =>
+          List.concat_map(item_types(item), ~f=occurrences(ctx))
+        );
     };
-    /* Binder [tp] of [x] over a scope holding [scope]'s names. */
-    let bind = (x, tp, scope) =>
-      shown(
-        ~alone=
-          !
-            List.exists(scope, ~f=y =>
-              !TyVar.equal(y, x) && same_written(x, y)
-            ),
-        ~binder=Some(TPat.rep_id(tp)),
-        x,
-      );
-    let rec go =
-            (env: list((TyVar.t, shown_var)), ty: t)
-            : list((Id.t, shown_var)) =>
-      switch (term_of(ty)) {
-      | Var(x) =>
-        let shown =
-          switch (List.Assoc.find(env, x, ~equal=TyVar.equal)) {
-          | Some(shown) => shown
-          | None => shown(~alone=false, ~binder=None, x)
-          };
-        [(rep_id(ty), shown)];
-      | Unknown(_)
-      | Atom(_)
-      | DrvQuoteTy(_)
-      | ExplicitNonlabel
-      | Label(_)
-      | ProofOf(_) => []
-      | Rec(tp, body)
-      | Poly(tp, body) =>
-        switch (TPat.tyvar_of_utpat(tp)) {
-        | Some(x) =>
-          let shown = bind(x, tp, var_names(body));
-          [(TPat.rep_id(tp), shown), ...go([(x, shown), ...env], body)];
-        | None => go(env, body)
-        }
-      | Parens(ty)
-      | Projector(_, ty)
-      | List(ty)
-      | TupLabel(_, ty)
-      | ProdProjection(ty, _) => go(env, ty)
-      | ProdExtension(t1, t2)
-      | Arrow(t1, t2) => go(env, t1) @ go(env, t2)
-      | Sum(sm) => ConstructorMap.free_variables(go(env), sm)
-      | Prod(tys) => List.concat_map(tys, ~f=go(env))
-      | Sig(s) =>
-        let items = Sig.items(s);
-        let scope = var_names(ty);
-        let bound =
-          List.filter_map(items, ~f=(item: Sig.t) =>
-            switch (item.term) {
-            | SigType(tp, _) =>
-              TPat.tyvar_of_utpat(tp)
-              |> Option.map(~f=x =>
-                   (TPat.rep_id(tp), x, bind(x, tp, scope))
-                 )
-            | SigLet(_)
-            | SigModule(_)
-            | Invalid(_)
-            | EmptyHole
-            | MultiHole(_) => None
-            }
-          );
-        let env = List.map(bound, ~f=((_, x, shown)) => (x, shown)) @ env;
-        List.map(bound, ~f=((id, _, shown)) => (id, shown))
-        @ List.concat_map(items, ~f=item =>
-            List.concat_map(item_types(item), ~f=go(env))
-          );
-      };
-    go([], ty);
-  };
   /* A tag shows the start of its site's id: three characters, or as many
      more as tell apart the sites tagged under one written name. */
   let site_tag = {
     let tagged =
-      List.concat_map(
-        tys,
-        ~f=show_type(~site_tag=id => Id.to_string(id), Id.Set.empty),
-      )
-      |> List.filter_map(~f=((_, {written, tag, site})) =>
-           switch (tag, site) {
-           | (Some(_), Some(site)) => Some((written, site))
-           | (None, Some(_) | None)
-           | (Some(_), None) => None
+      List.concat_map(tys, ~f=occurrences(ctx))
+      |> List.filter_map(~f=({var, bound_at, shadowed, _}) =>
+           switch (bound_at) {
+           | Some(id) when shadowed && !Id.equal(id, Id.invalid) =>
+             Some((TyVar.written(var), id))
+           | Some(_)
+           | None => None
            }
          )
       |> List.dedup_and_sort(~compare=((_, id), (_, id')) =>
@@ -1203,6 +1200,61 @@ let show_vars_in =
     let rec from = len => tells_apart(len) ? len : from(len + 1);
     start(from(3));
   };
+  /* How each of a type's variables shows, [site] giving where the program
+     binds what the type or ctx binds under an id. */
+  let show =
+      (~site: Id.t => option(Id.t), occurrences: list(var_occurrence))
+      : list((Id.t, shown_var)) => {
+    let site_of = ({bound_at, _}) => Option.bind(bound_at, ~f=site);
+    let binding = ({var, bound_at, _}) => (var, bound_at);
+    let same_binding = ((x, id), (x', id')) =>
+      TyVar.equal(x, x') && Option.equal(Id.equal, id, id');
+    /* The tag of each shadowed binding with no site. */
+    let primes =
+      List.fold(occurrences, ~init=[], ~f=(primes, occurrence) =>
+        !occurrence.shadowed
+        || Option.is_some(site_of(occurrence))
+        || List.Assoc.mem(primes, binding(occurrence), ~equal=same_binding)
+          ? primes
+          : [
+            (
+              binding(occurrence),
+              String.make(
+                1
+                + List.count(primes, ~f=(((x, _), _)) =>
+                    same_written(x, occurrence.var)
+                  ),
+                '\'',
+              ),
+            ),
+            ...primes,
+          ]
+      );
+    List.map(
+      occurrences,
+      ~f=occurrence => {
+        let site = site_of(occurrence);
+        (
+          occurrence.node,
+          {
+            written: TyVar.written(occurrence.var),
+            tag:
+              switch (occurrence.shadowed, site) {
+              | (false, Some(_) | None) => None
+              | (true, Some(id)) => Some("~" ++ site_tag(id))
+              | (true, None) =>
+                List.Assoc.find(
+                  primes,
+                  binding(occurrence),
+                  ~equal=same_binding,
+                )
+              },
+            site,
+          },
+        );
+      },
+    );
+  };
   ty => {
     let minted = ref(Id.Set.empty);
     let f:
@@ -1216,17 +1268,20 @@ let show_vars_in =
         };
         continue(replaced);
       };
-    let ty =
-      map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f, named(ty));
-    (
-      ty,
-      List.fold(
-        show_type(~site_tag, minted^, ty),
-        ~init=Id.Map.empty,
-        ~f=(map, (id, shown)) =>
-        Id.Map.add(id, shown, map)
-      ),
-    );
+    let (ty, repeats) =
+      map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f, named(ty))
+      |> uniquify_ids;
+    /* A binder's id is a site only if the program holds it: not the
+       temporary id, nor a builtin's. A repeated binder's site is that of
+       the binder it repeats. */
+    let site = id => {
+      let id = Option.value(Id.Map.find_opt(id, repeats), ~default=id);
+      Option.some_if(
+        !Id.equal(id, Id.invalid) && !Id.Set.mem(id, minted^),
+        id,
+      );
+    };
+    (ty, Id.Map.of_list(show(~site, occurrences(ctx, ty))));
   };
 };
 
