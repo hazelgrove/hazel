@@ -36,6 +36,7 @@ let typ_view:
 let tpat_view:
   (
     ~globals: Globals.t,
+    ~ctx: Language.Ctx.t,
     Language.Cls.t,
     ~marks: list(Language.Mark.t),
     ~message: option(Language.Message.t),

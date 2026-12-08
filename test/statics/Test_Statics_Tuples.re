@@ -51,7 +51,7 @@ module ShapeMessages = {
     tuple_message(
       "A tuple against the empty tuple has a type mismatch, not a shape",
       "(1, 2) : ()",
-      "Expecting type () but got inconsistent type Int, Int",
+      "Expecting type () but got inconsistent type (Int, Int)",
     ),
     tuple_message(
       "A recursive tuple type is unrolled to count its elements",
