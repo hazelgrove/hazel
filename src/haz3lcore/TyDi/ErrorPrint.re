@@ -21,6 +21,7 @@ module Print = {
   let settings =
     ExpToSegment.Settings.of_core(~inline=false, CoreSettings.off);
 
+  /* User-written terms: an empty hole is shown as nothing. */
   let term = (term: Any.t): string =>
     term
     |> Any.written_apart
@@ -28,10 +29,13 @@ module Print = {
     |> seg(~holes="");
 
   /* [ty], shown among other types as [show] says (see Typ.show_vars_in): a
-     type variable's tag follows its name, as `T~3f2` or `T'`. */
+     type variable's tag follows its name, as `T~3f2` or `T'`. Types in
+     messages go through the editor's own type printer (parenthesized
+     tuples, etc.); an unknown type or type hole is shown as "?". */
   let typ_among =
       (show: Typ.t => (Typ.t, Id.Map.t(Typ.shown_var)), ty: Typ.t) => {
-    let (ty, shown) = show(ty);
+    let (segment, shown) =
+      TypToSegment.typ_to_segment_shown(~settings, ~show, ty);
     let tagged: ZipperBase.MapPiece.updater =
       fun
       | Tile(t) as piece =>
@@ -49,10 +53,7 @@ module Print = {
         | None => [piece]
         }
       | (Grout(_) | Secondary(_) | Projector(_)) as piece => [piece];
-    Typ(ty)
-    |> ExpToSegment.any_to_pretty(~settings)
-    |> ZipperBase.MapPiece.of_segment(tagged)
-    |> seg(~holes="");
+    segment |> ZipperBase.MapPiece.of_segment(tagged) |> seg(~holes="?");
   };
 
   let typ = (ty: Typ.t): string => typ_among(Typ.show_vars_in([ty]), ty);
