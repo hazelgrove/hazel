@@ -49,7 +49,7 @@ let misc_fns: list(BuiltinsUtil.fn) = [
   {
     /* Println for probes study */
 
-    name: BuiltinFun.Print,
+    name: Print,
     arg: Unknown(Internal),
     ret: Prod([]),
     imp: _ => Some(Fresh.Exp.tuple([])),
@@ -59,7 +59,7 @@ let misc_fns: list(BuiltinsUtil.fn) = [
 
 let numeric_fns: list(BuiltinsUtil.fn) = [
   {
-    name: BuiltinFun.IsFinite,
+    name: IsFinite,
     arg: Atom(Float),
     ret: Atom(Bool),
     imp: d => {
@@ -69,7 +69,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: BuiltinFun.IsInfinite,
+    name: IsInfinite,
     arg: Atom(Float),
     ret: Atom(Bool),
     imp: d => {
@@ -79,7 +79,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: BuiltinFun.IsNan,
+    name: IsNan,
     arg: Atom(Float),
     ret: Atom(Bool),
     imp: d => {
@@ -89,7 +89,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: BuiltinFun.Abs,
+    name: Abs,
     arg: Atom(Int),
     ret: Atom(Int),
     imp: d => {
@@ -99,98 +99,98 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: BuiltinFun.AbsFloat,
+    name: AbsFloat,
     arg: Atom(Float),
     ret: Atom(Float),
     imp: float_op(Stdlib.abs_float),
     custom_statics: None,
   },
   {
-    name: BuiltinFun.Ceil,
+    name: Ceil,
     arg: Atom(Float),
     ret: Atom(Float),
     imp: float_op(Stdlib.ceil),
     custom_statics: None,
   },
   {
-    name: BuiltinFun.Floor,
+    name: Floor,
     arg: Atom(Float),
     ret: Atom(Float),
     imp: float_op(Stdlib.floor),
     custom_statics: None,
   },
   {
-    name: BuiltinFun.Exp,
+    name: Exp,
     arg: Atom(Float),
     ret: Atom(Float),
     imp: float_op(Stdlib.exp),
     custom_statics: None,
   },
   {
-    name: BuiltinFun.Log,
+    name: Log,
     arg: Atom(Float),
     ret: Atom(Float),
     imp: float_op(Stdlib.log),
     custom_statics: None,
   },
   {
-    name: BuiltinFun.Log10,
+    name: Log10,
     arg: Atom(Float),
     ret: Atom(Float),
     imp: float_op(Stdlib.log10),
     custom_statics: None,
   },
   {
-    name: BuiltinFun.Sqrt,
+    name: Sqrt,
     arg: Atom(Float),
     ret: Atom(Float),
     imp: float_op(Stdlib.sqrt),
     custom_statics: None,
   },
   {
-    name: BuiltinFun.Sin,
+    name: Sin,
     arg: Atom(Float),
     ret: Atom(Float),
     imp: float_op(Stdlib.sin),
     custom_statics: None,
   },
   {
-    name: BuiltinFun.Cos,
+    name: Cos,
     arg: Atom(Float),
     ret: Atom(Float),
     imp: float_op(Stdlib.cos),
     custom_statics: None,
   },
   {
-    name: BuiltinFun.Tan,
+    name: Tan,
     arg: Atom(Float),
     ret: Atom(Float),
     imp: float_op(Stdlib.tan),
     custom_statics: None,
   },
   {
-    name: BuiltinFun.Asin,
+    name: Asin,
     arg: Atom(Float),
     ret: Atom(Float),
     imp: float_op(Stdlib.asin),
     custom_statics: None,
   },
   {
-    name: BuiltinFun.Acos,
+    name: Acos,
     arg: Atom(Float),
     ret: Atom(Float),
     imp: float_op(Stdlib.acos),
     custom_statics: None,
   },
   {
-    name: BuiltinFun.Atan,
+    name: Atan,
     arg: Atom(Float),
     ret: Atom(Float),
     imp: float_op(Stdlib.atan),
     custom_statics: None,
   },
   {
-    name: BuiltinFun.Monus,
+    name: Monus,
     arg: Prod([nat(), nat()]),
     ret: Atom(Nat),
     imp:
@@ -206,7 +206,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: BuiltinFun.IntMod,
+    name: IntMod,
     arg: Prod([int(), int()]),
     ret: Atom(Int),
     imp:
@@ -217,7 +217,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
         if (Bigint.equal(n, Bigint.zero)) {
           Some(
             dynamic_error_hole(
-              ap(Forward, builtin_fun(BuiltinFun.IntMod), tuple([d1, d2])),
+              ap(Forward, builtin_fun(IntMod), tuple([d1, d2])),
               DivideByZero,
             ),
           );
@@ -228,7 +228,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: BuiltinFun.SIntMod,
+    name: SIntMod,
     arg: Prod([sint(), sint()]),
     ret: Atom(SInt),
     imp:
@@ -239,7 +239,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
         if (n == 0) {
           Some(
             dynamic_error_hole(
-              ap(Forward, builtin_fun(BuiltinFun.SIntMod), tuple([d1, d2])),
+              ap(Forward, builtin_fun(SIntMod), tuple([d1, d2])),
               DivideByZero,
             ),
           );
@@ -250,7 +250,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: BuiltinFun.NatMod,
+    name: NatMod,
     arg: Prod([nat(), nat()]),
     ret: Atom(Nat),
     imp:
@@ -261,7 +261,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
         if (Bigint.equal(n, Bigint.zero)) {
           Some(
             dynamic_error_hole(
-              ap(Forward, builtin_fun(BuiltinFun.NatMod), tuple([d1, d2])),
+              ap(Forward, builtin_fun(NatMod), tuple([d1, d2])),
               DivideByZero,
             ),
           );
@@ -272,7 +272,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: BuiltinFun.FloatMod,
+    name: FloatMod,
     arg: Prod([float(), float()]),
     ret: Atom(Float),
     imp:
@@ -283,11 +283,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
         if (Float.equal(n, 0.0)) {
           Some(
             dynamic_error_hole(
-              ap(
-                Forward,
-                builtin_fun(BuiltinFun.FloatMod),
-                tuple([d1, d2]),
-              ),
+              ap(Forward, builtin_fun(FloatMod), tuple([d1, d2])),
               DivideByZero,
             ),
           );
@@ -299,14 +295,14 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
   },
   {
     /* Rounds half away from zero, matching OCaml's Float.round. */
-    name: BuiltinFun.Round,
+    name: Round,
     arg: Atom(Float),
     ret: Atom(Float),
     imp: float_op(Stdlib.Float.round),
     custom_statics: None,
   },
   {
-    name: BuiltinFun.FloatMin,
+    name: FloatMin,
     arg: Prod([float(), float()]),
     ret: Atom(Float),
     imp:
@@ -318,7 +314,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: BuiltinFun.FloatMax,
+    name: FloatMax,
     arg: Prod([float(), float()]),
     ret: Atom(Float),
     imp:
@@ -332,7 +328,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
   {
     /* clamp(x, lo, hi). Bounds are ordered defensively so a caller passing
        them the wrong way round still gets a value inside the interval. */
-    name: BuiltinFun.FloatClamp,
+    name: FloatClamp,
     arg: Prod([float(), float(), float()]),
     ret: Atom(Float),
     imp:
@@ -349,7 +345,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
 
 let string_fns: list(BuiltinsUtil.fn) = [
   {
-    name: BuiltinFun.StringLength,
+    name: StringLength,
     arg: Atom(String),
     ret: Atom(Int),
     imp: d => {
@@ -359,7 +355,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: BuiltinFun.StringTrim,
+    name: StringTrim,
     arg: Atom(String),
     ret: Atom(String),
     imp: d => {
@@ -369,7 +365,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: BuiltinFun.StringEscaped,
+    name: StringEscaped,
     arg: Atom(String),
     ret: Atom(String),
     imp: d => {
@@ -379,7 +375,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: BuiltinFun.StringUnescaped,
+    name: StringUnescaped,
     arg: Atom(String),
     ret: Atom(String),
     imp: d => {
@@ -389,7 +385,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: BuiltinFun.StringUppercase,
+    name: StringUppercase,
     arg: Atom(String),
     ret: Atom(String),
     imp: d => {
@@ -399,7 +395,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: BuiltinFun.StringLowercase,
+    name: StringLowercase,
     arg: Atom(String),
     ret: Atom(String),
     imp: d => {
@@ -409,7 +405,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: BuiltinFun.StringCapitalize,
+    name: StringCapitalize,
     arg: Atom(String),
     ret: Atom(String),
     imp: d => {
@@ -419,7 +415,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: BuiltinFun.StringUncapitalize,
+    name: StringUncapitalize,
     arg: Atom(String),
     ret: Atom(String),
     imp: d => {
@@ -429,7 +425,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: BuiltinFun.StringJoin,
+    name: StringJoin,
     arg: Prod([string(), list(string())]),
     ret: Atom(String),
     imp:
@@ -447,7 +443,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: BuiltinFun.StringSub,
+    name: StringSub,
     arg: Prod([string(), int(), int()]),
     ret: Atom(String),
     imp:
@@ -468,11 +464,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
         | None =>
           Some(
             dynamic_error_hole(
-              ap(
-                Forward,
-                builtin_fun(BuiltinFun.StringSub),
-                tuple([d1, d2, d3]),
-              ),
+              ap(Forward, builtin_fun(StringSub), tuple([d1, d2, d3])),
               IndexOutOfBounds,
             ),
           )
@@ -481,7 +473,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: BuiltinFun.StringSplit,
+    name: StringSplit,
     arg: Prod([string(), string()]),
     ret: List(string()),
     imp:
@@ -496,7 +488,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: BuiltinFun.StringMatch,
+    name: StringMatch,
     arg: Prod([string(), string()]),
     ret: Atom(Bool),
     imp:
@@ -508,7 +500,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: BuiltinFun.StringReplace,
+    name: StringReplace,
     arg: Prod([string(), string(), string()]),
     ret: Atom(String),
     imp:
@@ -521,7 +513,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: BuiltinFun.StringSearch,
+    name: StringSearch,
     arg: Prod([string(), string(), int()]),
     ret: Atom(Int),
     imp:
@@ -546,7 +538,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
 
 let pair_fns: list(BuiltinsUtil.fn) = [
   {
-    name: BuiltinFun.Fst,
+    name: Fst,
     arg: Prod([unknown(Internal), unknown(Internal)]),
     ret: Unknown(Internal),
     imp: d => {
@@ -559,7 +551,7 @@ let pair_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: BuiltinFun.Snd,
+    name: Snd,
     arg: Prod([unknown(Internal), unknown(Internal)]),
     ret: Unknown(Internal),
     imp: d => {

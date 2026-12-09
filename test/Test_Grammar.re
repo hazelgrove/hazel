@@ -83,7 +83,7 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
       | Cons => cons(empty_hole(), empty_hole())
       | UnOp(op) => un_op(op, empty_hole())
       | BinOp(op) => bin_op(op, empty_hole(), empty_hole())
-      | BuiltinFun => builtin_fun(BuiltinFun.Compare(Atom.String))
+      | BuiltinFun => builtin_fun(Compare(String))
       | Match => match(empty_hole(), [])
       | Asc => asc(empty_hole(), Typ.string())
       | ListConcat => list_concat(empty_hole(), empty_hole())

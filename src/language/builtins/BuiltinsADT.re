@@ -779,7 +779,7 @@ let of_atom_compare =
     : BuiltinsUtil.fn => {
   let ty = Typ.fresh_atom(Atom.cls_of_kind(kind));
   BuiltinsUtil.{
-    name: BuiltinFun.Compare(cls),
+    name: Compare(cls),
     arg: Prod([ty, ty]),
     ret: Ord.t.term,
     imp:
@@ -802,7 +802,7 @@ let of_atom_compare =
  * comparator without a second pass to reverse the list. */
 let invert_ord: BuiltinsUtil.fn =
   BuiltinsUtil.{
-    name: BuiltinFun.InvertOrd,
+    name: InvertOrd,
     arg: Ord.t.term,
     ret: Ord.t.term,
     imp: d =>

@@ -7,14 +7,12 @@ let builtins =
   @ List.map(~f=fn_builtin, BuiltinsBase.string_fns)
   @ List.map(~f=fn_builtin, BuiltinsBase.pair_fns)
   @ List.map(
-      ~f=
-        (((from, to_), b)) =>
-          of_atom_builtin((BuiltinFun.Convert(from, to_), b)),
+      ~f=(((from, to_), b)) => of_atom_builtin((Convert(from, to_), b)),
       Atom.converter_builtins,
     )
   @ List.map(~f=fn_builtin, BuiltinsADT.ord_builtins)
   @ List.map(
-      ~f=((op, b)) => of_atom_builtin((BuiltinFun.Op(op), b)),
+      ~f=((op, b)) => of_atom_builtin((Op(op), b)),
       Operators.builtins,
     )
   @ List.map(~f=hazel_fn_builtin, BuiltinsList.builtins)

@@ -109,26 +109,26 @@ let color_unary = (name, f): BuiltinsUtil.fn => {
 let builtins: list(BuiltinsUtil.fn) = [
   /* Lightness in percentage POINTS, not a ratio: lighten(c, 10.) is ten
      points up the L axis. Negative darkens, so darken is the mirror. */
-  color_unary(BuiltinFun.ColorLighten, (c, by) =>
+  color_unary(ColorLighten, (c, by) =>
     map_oklch(((l, ch, h)) => (l +. by, ch, h), c)
   ),
-  color_unary(BuiltinFun.ColorDarken, (c, by) =>
+  color_unary(ColorDarken, (c, by) =>
     map_oklch(((l, ch, h)) => (l -. by, ch, h), c)
   ),
   /* Chroma is scaled, not offset — chroma ranges differ by hue, so a
      multiplier keeps a saturation change proportionate. */
-  color_unary(BuiltinFun.ColorSaturate, (c, by) =>
+  color_unary(ColorSaturate, (c, by) =>
     map_oklch(((l, ch, h)) => (l, ch *. by, h), c)
   ),
-  color_unary(BuiltinFun.ColorRotate, (c, by) =>
+  color_unary(ColorRotate, (c, by) =>
     map_oklch(((l, ch, h)) => (l, ch, h +. by), c)
   ),
   /* Sets the lightness outright, for pinning a color to a known step. */
-  color_unary(BuiltinFun.ColorWithLightness, (c, l') =>
+  color_unary(ColorWithLightness, (c, l') =>
     map_oklch(((_, ch, h)) => (l', ch, h), c)
   ),
   {
-    name: BuiltinFun.ColorFade,
+    name: ColorFade,
     arg: Prod([C.typ, float()]),
     ret: ty,
     imp:
@@ -146,7 +146,7 @@ let builtins: list(BuiltinsUtil.fn) = [
        program place a color RELATIVE to a scheme's own background and text,
        instead of against hardcoded lightnesses that only suit one polarity. */
 
-    name: BuiltinFun.ColorLightness,
+    name: ColorLightness,
     arg: ty,
     ret: Atom(Float),
     imp: d =>
@@ -157,7 +157,7 @@ let builtins: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: BuiltinFun.ColorMix,
+    name: ColorMix,
     arg: Prod([C.typ, C.typ, float()]),
     ret: ty,
     imp:
