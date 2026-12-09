@@ -168,5 +168,17 @@ let tests = (
         StringUtil.levenshtein_list_distance(["a", "b"], ["c", "d"]),
       )
     }),
+    test_case("snake_case", `Quick, () =>
+      List.iter(
+        [
+          ("Print", "print"),
+          ("WithLightness", "with_lightness"),
+          ("Log10", "log10"),
+          ("", ""),
+        ],
+        ~f=((camel, snake)) =>
+        check(string, camel, snake, StringUtil.snake_case(camel))
+      )
+    ),
   ],
 );

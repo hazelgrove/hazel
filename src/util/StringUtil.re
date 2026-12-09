@@ -163,6 +163,14 @@ let prefixes = (s: string): list(string) => {
   };
 };
 
+/* "WithLightness" -> "with_lightness": an underscore before each capital
+   but the first, then lowercase. */
+let snake_case = (s: string): string =>
+  String.concat_mapi(s, ~f=(i, c) =>
+    (i > 0 && Char.is_uppercase(c) ? "_" : "")
+    ++ String.of_char(Char.lowercase(c))
+  );
+
 let levenshtein_distance = (a: string, b: string): int => {
   let a_len = String.length(a);
   let b_len = String.length(b);

@@ -47,6 +47,9 @@ let trim_trailing_whitespace: string => string;
 /** Every non-empty prefix, shortest first, cut on grapheme boundaries;
     `[""]` for the empty string. */
 let prefixes: string => list(string);
+/** "WithLightness" is "with_lightness": an underscore before each capital
+    but the first, then lowercase. */
+let snake_case: string => string;
 let levenshtein_distance: (string, string) => int;
 /** Edit distance with whole strings as the symbols. */
 let levenshtein_list_distance: (list(string), list(string)) => int;
