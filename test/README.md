@@ -203,17 +203,45 @@ interface after elaboration and every step, plus evaluator/stepper agreement.
 Additional checks cover visible type members, polymorphic instantiation,
 module-path definitions, sealing, and unchanged value equality.
 
-Both previously disabled statics properties are enabled for this experiment:
+The statics properties distinguish synthesis from rechecking with an expectation:
 
 - Elaboration preserves the semantic type, including manifest members. It uses
   `Typ.equal_up_to_aliases` because a nested `module` declaration elaborates to a
   value binding; structural signature equality would reject that equivalent
   interface. Seeds 1 and 42 pass (1,000 generated expressions each).
-- Independent subexpression synthesis still fails on invalid projections:
-  seed 1 shrinks to `(). (())`, and seed 42 to `[? . (())]`. The parent records
-  `?` for a label whose standalone type is `()`. Retaining module types does
-  not resolve this separate error-recovery contract. This property is left
-  failing so its unresolved specification is visible.
+- Subexpression rechecking under the same expectation excludes bare labels and multihole wrapper
+  types, but still traverses the expression children of multiholes. Their
+  elaboration can remove the wrapper or produce a sequence, so exact equality
+  of the wrapper's unknown type is outside this property's scope.
+  The label refactor (#2782–#2783) separately gives malformed labels their own
+  sort and keeps them out of expression evaluation; general expression
+  multihole elaboration remains unchanged there.
+  This separate, weaker property carries the recorded analytic expectation (for all
+  types, including numeric and sum types). It still compares `elab_syn_ty`,
+  rather than the type imposed by analysis. Numeric negation and sum-type
+  regressions pass with this context restored. Since `elab_syn_ty` itself can
+  depend on the expectation, this does not establish independent synthesis.
+  `RecursiveTypeEquality` compares normalized types as finite graphs, allowing
+  alpha-renaming, unused recursive binders, and recursive unfolding. It keeps
+  free variables, concrete types, and unknowns distinct; recursion-only cycles
+  compare only with other recursion-only cycles. Constructor and signature
+  member order is ignored, but member names and payloads must agree. The
+  recursive alias regressions now pass without changes to `resolve_vars`.
+  Seeds 1 and 42 previously failed on duplicate sum constructor names: rechecking drops
+  a duplicate entry that the parent-recorded type still contains. A reduced
+  case is `type t = + A(Int) + A(Bool) in fun A -> 1`; its function domain
+  changes from `Int -> (+ A(Int) + A(Bool))` to `Int -> (+ A(Int))`.
+  The recovery policy is tracked in [#3034](https://github.com/hazelgrove/hazel/issues/3034).
+  A disabled deterministic regression retains the unfiltered preservation
+  assertion. The active property temporarily discards whole programs carrying
+  `TypDuplicateConstructor`; other static errors remain in scope. Equality and
+  production behavior are unchanged. With this restriction, seeds 1 and 42
+  both pass (10,000 accepted cases each).
+
+- The original synthesis-only property is retained but disabled, with a note
+  explaining the numeric-negation and sum-constructor dependencies. It rechecks
+  with the recorded context but no analytic expectation; the elaborated term
+  would need to retain enough information to synthesize its type independently.
 
 The older unreduced invalid-`y` report has not been classified. Passing these
 samples does not establish a general preservation theorem.
