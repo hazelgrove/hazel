@@ -170,3 +170,30 @@ let of_atom_builtin = ((name: BuiltinFun.t, b: Atom.builtin)): builtin => {
     })
   };
 };
+
+/* The mod builtin for one class, from Atom.mod_of_cls. Its DivideByZero hole
+   holds the whole call. */
+let of_atom_mod_builtin =
+    ((cls, Atom.Mod(kind, rem)): (Atom.cls, Atom.mod_entry)): fn => {
+  name: Mod(cls),
+  arg: Prod([Atom(cls) |> Typ.fresh, Atom(cls) |> Typ.fresh]),
+  ret: Atom(cls),
+  imp:
+    binary((d1, d2) => {
+      let-unbox m = (Atom(kind), d1);
+      let-unbox n = (Atom(kind), d2);
+      Some(
+        switch (rem(m, n)) {
+        | Ok(r) => Atom(Atom.repack(kind, r)) |> Exp.fresh
+        | Error(err) =>
+          Fresh.Exp.(
+            dynamic_error_hole(
+              ap(Forward, builtin_fun(Mod(cls)), tuple([d1, d2])),
+              err,
+            )
+          )
+        },
+      );
+    }),
+  custom_statics: None,
+};

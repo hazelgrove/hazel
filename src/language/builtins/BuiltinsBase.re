@@ -57,291 +57,205 @@ let misc_fns: list(BuiltinsUtil.fn) = [
   },
 ];
 
-let numeric_fns: list(BuiltinsUtil.fn) = [
-  {
-    name: IsFinite,
-    arg: Atom(Float),
-    ret: Atom(Bool),
-    imp: d => {
-      let-unbox f = (Atom(Float), d);
-      Some(Exp.bool(Float.is_finite(f)));
+let numeric_fns: list(BuiltinsUtil.fn) =
+  [
+    {
+      name: IsFinite,
+      arg: Atom(Float),
+      ret: Atom(Bool),
+      imp: d => {
+        let-unbox f = (Atom(Float), d);
+        Some(Exp.bool(Float.is_finite(f)));
+      },
+      custom_statics: None,
     },
-    custom_statics: None,
-  },
-  {
-    name: IsInfinite,
-    arg: Atom(Float),
-    ret: Atom(Bool),
-    imp: d => {
-      let-unbox f = (Atom(Float), d);
-      Some(Exp.bool(Float.is_inf(f)));
+    {
+      name: IsInfinite,
+      arg: Atom(Float),
+      ret: Atom(Bool),
+      imp: d => {
+        let-unbox f = (Atom(Float), d);
+        Some(Exp.bool(Float.is_inf(f)));
+      },
+      custom_statics: None,
     },
-    custom_statics: None,
-  },
-  {
-    name: IsNan,
-    arg: Atom(Float),
-    ret: Atom(Bool),
-    imp: d => {
-      let-unbox f = (Atom(Float), d);
-      Some(Exp.bool(Float.is_nan(f)));
+    {
+      name: IsNan,
+      arg: Atom(Float),
+      ret: Atom(Bool),
+      imp: d => {
+        let-unbox f = (Atom(Float), d);
+        Some(Exp.bool(Float.is_nan(f)));
+      },
+      custom_statics: None,
     },
-    custom_statics: None,
-  },
-  {
-    name: Abs,
-    arg: Atom(Int),
-    ret: Atom(Int),
-    imp: d => {
-      let-unbox n = (Atom(Int), d);
-      Some(Exp.big_int(Bigint.abs(n)));
+    {
+      name: Abs,
+      arg: Atom(Int),
+      ret: Atom(Int),
+      imp: d => {
+        let-unbox n = (Atom(Int), d);
+        Some(Exp.big_int(Bigint.abs(n)));
+      },
+      custom_statics: None,
     },
-    custom_statics: None,
-  },
-  {
-    name: AbsFloat,
-    arg: Atom(Float),
-    ret: Atom(Float),
-    imp: float_op(Stdlib.abs_float),
-    custom_statics: None,
-  },
-  {
-    name: Ceil,
-    arg: Atom(Float),
-    ret: Atom(Float),
-    imp: float_op(Stdlib.ceil),
-    custom_statics: None,
-  },
-  {
-    name: Floor,
-    arg: Atom(Float),
-    ret: Atom(Float),
-    imp: float_op(Stdlib.floor),
-    custom_statics: None,
-  },
-  {
-    name: Exp,
-    arg: Atom(Float),
-    ret: Atom(Float),
-    imp: float_op(Stdlib.exp),
-    custom_statics: None,
-  },
-  {
-    name: Log,
-    arg: Atom(Float),
-    ret: Atom(Float),
-    imp: float_op(Stdlib.log),
-    custom_statics: None,
-  },
-  {
-    name: Log10,
-    arg: Atom(Float),
-    ret: Atom(Float),
-    imp: float_op(Stdlib.log10),
-    custom_statics: None,
-  },
-  {
-    name: Sqrt,
-    arg: Atom(Float),
-    ret: Atom(Float),
-    imp: float_op(Stdlib.sqrt),
-    custom_statics: None,
-  },
-  {
-    name: Sin,
-    arg: Atom(Float),
-    ret: Atom(Float),
-    imp: float_op(Stdlib.sin),
-    custom_statics: None,
-  },
-  {
-    name: Cos,
-    arg: Atom(Float),
-    ret: Atom(Float),
-    imp: float_op(Stdlib.cos),
-    custom_statics: None,
-  },
-  {
-    name: Tan,
-    arg: Atom(Float),
-    ret: Atom(Float),
-    imp: float_op(Stdlib.tan),
-    custom_statics: None,
-  },
-  {
-    name: Asin,
-    arg: Atom(Float),
-    ret: Atom(Float),
-    imp: float_op(Stdlib.asin),
-    custom_statics: None,
-  },
-  {
-    name: Acos,
-    arg: Atom(Float),
-    ret: Atom(Float),
-    imp: float_op(Stdlib.acos),
-    custom_statics: None,
-  },
-  {
-    name: Atan,
-    arg: Atom(Float),
-    ret: Atom(Float),
-    imp: float_op(Stdlib.atan),
-    custom_statics: None,
-  },
-  {
-    name: Monus,
-    arg: Prod([nat(), nat()]),
-    ret: Atom(Nat),
-    imp:
-      binary((d1, d2) => {
-        let-unbox m = (Atom(Nat), d1);
-        let-unbox n = (Atom(Nat), d2);
-        if (Bigint.(<=)(m, n)) {
-          Some(Exp.nat(Bigint.zero));
-        } else {
-          Some(Exp.nat(Bigint.(m - n)));
-        };
-      }),
-    custom_statics: None,
-  },
-  {
-    name: IntMod,
-    arg: Prod([int(), int()]),
-    ret: Atom(Int),
-    imp:
-      binary((d1, d2) => {
-        open Exp;
-        let-unbox m = (Atom(Int), d1);
-        let-unbox n = (Atom(Int), d2);
-        if (Bigint.equal(n, Bigint.zero)) {
-          Some(
-            dynamic_error_hole(
-              ap(Forward, builtin_fun(IntMod), tuple([d1, d2])),
-              DivideByZero,
-            ),
-          );
-        } else {
-          Some(big_int(Bigint.(%)(m, n)));
-        };
-      }),
-    custom_statics: None,
-  },
-  {
-    name: SIntMod,
-    arg: Prod([sint(), sint()]),
-    ret: Atom(SInt),
-    imp:
-      binary((d1, d2) => {
-        open Exp;
-        let-unbox m = (Atom(SInt), d1);
-        let-unbox n = (Atom(SInt), d2);
-        if (n == 0) {
-          Some(
-            dynamic_error_hole(
-              ap(Forward, builtin_fun(SIntMod), tuple([d1, d2])),
-              DivideByZero,
-            ),
-          );
-        } else {
-          Some(sint(m mod n));
-        };
-      }),
-    custom_statics: None,
-  },
-  {
-    name: NatMod,
-    arg: Prod([nat(), nat()]),
-    ret: Atom(Nat),
-    imp:
-      binary((d1, d2) => {
-        open Exp;
-        let-unbox m = (Atom(Nat), d1);
-        let-unbox n = (Atom(Nat), d2);
-        if (Bigint.equal(n, Bigint.zero)) {
-          Some(
-            dynamic_error_hole(
-              ap(Forward, builtin_fun(NatMod), tuple([d1, d2])),
-              DivideByZero,
-            ),
-          );
-        } else {
-          Some(nat(Bigint.(%)(m, n)));
-        };
-      }),
-    custom_statics: None,
-  },
-  {
-    name: FloatMod,
-    arg: Prod([float(), float()]),
-    ret: Atom(Float),
-    imp:
-      binary((d1, d2) => {
-        open Exp;
-        let-unbox m = (Atom(Float), d1);
-        let-unbox n = (Atom(Float), d2);
-        if (Float.equal(n, 0.0)) {
-          Some(
-            dynamic_error_hole(
-              ap(Forward, builtin_fun(FloatMod), tuple([d1, d2])),
-              DivideByZero,
-            ),
-          );
-        } else {
-          Some(float((Stdlib.modf(m /. n) |> fst) *. n));
-        };
-      }),
-    custom_statics: None,
-  },
-  {
-    /* Rounds half away from zero, matching OCaml's Float.round. */
-    name: Round,
-    arg: Atom(Float),
-    ret: Atom(Float),
-    imp: float_op(Stdlib.Float.round),
-    custom_statics: None,
-  },
-  {
-    name: FloatMin,
-    arg: Prod([float(), float()]),
-    ret: Atom(Float),
-    imp:
-      binary((d1, d2) => {
-        let-unbox m = (Atom(Float), d1);
-        let-unbox n = (Atom(Float), d2);
-        Some(Exp.float(Stdlib.Float.min(m, n)));
-      }),
-    custom_statics: None,
-  },
-  {
-    name: FloatMax,
-    arg: Prod([float(), float()]),
-    ret: Atom(Float),
-    imp:
-      binary((d1, d2) => {
-        let-unbox m = (Atom(Float), d1);
-        let-unbox n = (Atom(Float), d2);
-        Some(Exp.float(Stdlib.Float.max(m, n)));
-      }),
-    custom_statics: None,
-  },
-  {
-    /* clamp(x, lo, hi). Bounds are ordered defensively so a caller passing
-       them the wrong way round still gets a value inside the interval. */
-    name: FloatClamp,
-    arg: Prod([float(), float(), float()]),
-    ret: Atom(Float),
-    imp:
-      ternary((d1, d2, d3) => {
-        let-unbox x = (Atom(Float), d1);
-        let-unbox a = (Atom(Float), d2);
-        let-unbox b = (Atom(Float), d3);
-        let (lo, hi) = (Stdlib.Float.min(a, b), Stdlib.Float.max(a, b));
-        Some(Exp.float(Stdlib.Float.min(hi, Stdlib.Float.max(lo, x))));
-      }),
-    custom_statics: None,
-  },
-];
+    {
+      name: AbsFloat,
+      arg: Atom(Float),
+      ret: Atom(Float),
+      imp: float_op(Stdlib.abs_float),
+      custom_statics: None,
+    },
+    {
+      name: Ceil,
+      arg: Atom(Float),
+      ret: Atom(Float),
+      imp: float_op(Stdlib.ceil),
+      custom_statics: None,
+    },
+    {
+      name: Floor,
+      arg: Atom(Float),
+      ret: Atom(Float),
+      imp: float_op(Stdlib.floor),
+      custom_statics: None,
+    },
+    {
+      name: Exp,
+      arg: Atom(Float),
+      ret: Atom(Float),
+      imp: float_op(Stdlib.exp),
+      custom_statics: None,
+    },
+    {
+      name: Log,
+      arg: Atom(Float),
+      ret: Atom(Float),
+      imp: float_op(Stdlib.log),
+      custom_statics: None,
+    },
+    {
+      name: Log10,
+      arg: Atom(Float),
+      ret: Atom(Float),
+      imp: float_op(Stdlib.log10),
+      custom_statics: None,
+    },
+    {
+      name: Sqrt,
+      arg: Atom(Float),
+      ret: Atom(Float),
+      imp: float_op(Stdlib.sqrt),
+      custom_statics: None,
+    },
+    {
+      name: Sin,
+      arg: Atom(Float),
+      ret: Atom(Float),
+      imp: float_op(Stdlib.sin),
+      custom_statics: None,
+    },
+    {
+      name: Cos,
+      arg: Atom(Float),
+      ret: Atom(Float),
+      imp: float_op(Stdlib.cos),
+      custom_statics: None,
+    },
+    {
+      name: Tan,
+      arg: Atom(Float),
+      ret: Atom(Float),
+      imp: float_op(Stdlib.tan),
+      custom_statics: None,
+    },
+    {
+      name: Asin,
+      arg: Atom(Float),
+      ret: Atom(Float),
+      imp: float_op(Stdlib.asin),
+      custom_statics: None,
+    },
+    {
+      name: Acos,
+      arg: Atom(Float),
+      ret: Atom(Float),
+      imp: float_op(Stdlib.acos),
+      custom_statics: None,
+    },
+    {
+      name: Atan,
+      arg: Atom(Float),
+      ret: Atom(Float),
+      imp: float_op(Stdlib.atan),
+      custom_statics: None,
+    },
+    {
+      name: Monus,
+      arg: Prod([nat(), nat()]),
+      ret: Atom(Nat),
+      imp:
+        binary((d1, d2) => {
+          let-unbox m = (Atom(Nat), d1);
+          let-unbox n = (Atom(Nat), d2);
+          if (Bigint.(<=)(m, n)) {
+            Some(Exp.nat(Bigint.zero));
+          } else {
+            Some(Exp.nat(Bigint.(m - n)));
+          };
+        }),
+      custom_statics: None,
+    },
+    {
+      /* Rounds half away from zero, matching OCaml's Float.round. */
+      name: Round,
+      arg: Atom(Float),
+      ret: Atom(Float),
+      imp: float_op(Stdlib.Float.round),
+      custom_statics: None,
+    },
+    {
+      name: FloatMin,
+      arg: Prod([float(), float()]),
+      ret: Atom(Float),
+      imp:
+        binary((d1, d2) => {
+          let-unbox m = (Atom(Float), d1);
+          let-unbox n = (Atom(Float), d2);
+          Some(Exp.float(Stdlib.Float.min(m, n)));
+        }),
+      custom_statics: None,
+    },
+    {
+      name: FloatMax,
+      arg: Prod([float(), float()]),
+      ret: Atom(Float),
+      imp:
+        binary((d1, d2) => {
+          let-unbox m = (Atom(Float), d1);
+          let-unbox n = (Atom(Float), d2);
+          Some(Exp.float(Stdlib.Float.max(m, n)));
+        }),
+      custom_statics: None,
+    },
+    {
+      /* clamp(x, lo, hi). Bounds are ordered defensively so a caller passing
+         them the wrong way round still gets a value inside the interval. */
+      name: FloatClamp,
+      arg: Prod([float(), float(), float()]),
+      ret: Atom(Float),
+      imp:
+        ternary((d1, d2, d3) => {
+          let-unbox x = (Atom(Float), d1);
+          let-unbox a = (Atom(Float), d2);
+          let-unbox b = (Atom(Float), d3);
+          let (lo, hi) = (Stdlib.Float.min(a, b), Stdlib.Float.max(a, b));
+          Some(Exp.float(Stdlib.Float.min(hi, Stdlib.Float.max(lo, x))));
+        }),
+      custom_statics: None,
+    },
+  ]
+  @ List.map(Atom.mod_builtins, ~f=of_atom_mod_builtin);
 
 let string_fns: list(BuiltinsUtil.fn) = [
   {

@@ -24,10 +24,6 @@ type t =
   | Acos
   | Atan
   | Monus
-  | IntMod
-  | SIntMod
-  | NatMod
-  | FloatMod
   | Round
   | FloatMin
   | FloatMax
@@ -73,7 +69,9 @@ type t =
   /* Convert(from, to_), e.g. Convert(Float, Int) is int_of_float. */
   | Convert(Atom.cls, Atom.cls)
   /* Compare(cls), e.g. int_compare, returning an Ord. */
-  | Compare(Atom.cls);
+  | Compare(Atom.cls)
+  /* Mod(cls), e.g. int_mod: the remainder, an error when dividing by zero. */
+  | Mod(Atom.cls);
 
 /* Every builtin, each once. */
 let all: list(t);
