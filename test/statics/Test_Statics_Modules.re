@@ -4579,13 +4579,13 @@ let test_module_sig_rechecked_unresolved =
   );
 
 /* The signature's [T] is the outer one, Int, not the module's own [T],
-   Bool, so [x] matches it: only the item the signature does not declare
-   is reported, on the two nodes that report it with no outer [T] either. */
+   Bool, so [x] matches it, and the annotated binder seals the module's
+   extra type item away. Were [T] captured, [x = 1] would not be a Bool. */
 let test_sig_annotation_not_captured_by_module_item =
-  reports_errors(
-    2,
+  fully_consistent_typecheck(
     "A signature annotation's type is not captured by the module's own type item",
     {|type T = Int in let m : { let x : T } = { type T = Bool; let x = 1 } in m.x + 1|},
+    Some(int()),
   );
 
 let tests = (
