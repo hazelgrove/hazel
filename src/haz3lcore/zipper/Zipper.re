@@ -338,7 +338,8 @@ let has_char_selection = (z: t): bool =>
   && (
     switch (char_selection_offsets(z)) {
     | (None, None) => false
-    | _ => true
+    | (Some(_), _)
+    | (_, Some(_)) => true
     }
   );
 
@@ -601,6 +602,12 @@ let normalize_char_selection = (z: t): t =>
       };
     };
   };
+
+/* Typing or pasting over a selection: keep the unselected characters of a
+ * char-level selection, then delete the selected pieces. Shared by Insert
+ * and Perform's Paste so the two stay in step. */
+let normalize_and_destroy_selection = (z: t): t =>
+  normalize_char_selection(z) |> destroy_selection;
 
 let unselect_and_zip = (~erase_buffer=false, z: t): Segment.t =>
   z |> unselect(~erase_buffer) |> zip;
