@@ -39,7 +39,9 @@
     (run bash %{dep:run_node.sh} -q)))))
 
 ; Exercise the actual CLI, including source spans and process exit status.
+
 (rule
  (alias runtest)
  (deps ../src/CLI/cli.bc.js ../src/CLI/polyfill.js)
- (action (run python3 %{dep:cli/test_modules_diagnostics.py} -v)))
+ (action
+  (run python3 %{dep:cli/test_modules_diagnostics.py} -v)))

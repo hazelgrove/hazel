@@ -216,9 +216,14 @@ let differing_subs =
 let has_duplicate_sum_constructor = (info_map: Statics.Map.t): bool =>
   Id.Map.fold(
     (_, info: Info.t, found) =>
-      found || List.exists(Info.marks_of(info), ~f=fun
-        | Mark.TypDuplicateConstructor(_) => true
-        | _ => false),
+      found
+      || List.exists(
+           Info.marks_of(info),
+           ~f=
+             fun
+             | Mark.TypDuplicateConstructor(_) => true
+             | _ => false,
+         ),
     info_map,
     false,
   );
@@ -258,8 +263,7 @@ let qcheck_subexp_recheck_preserves_type =
       check_no_violations(
         ~violations=differing_subs_without_duplicate_sums,
         ~show=show_syn_disagreement,
-        ~msg=
-          "rechecking under the recorded expectation preserves elab_syn_ty",
+        ~msg="rechecking under the recorded expectation preserves elab_syn_ty",
         exp,
       );
       true;
@@ -281,7 +285,8 @@ let qcheck_subexp_synthesis_agrees =
       check_no_violations(
         ~violations=differing_subs(~keep_expectation=false),
         ~show=show_syn_disagreement,
-        ~msg="synthesis without the recorded expectation preserves elab_syn_ty",
+        ~msg=
+          "synthesis without the recorded expectation preserves elab_syn_ty",
         exp,
       );
       true;
