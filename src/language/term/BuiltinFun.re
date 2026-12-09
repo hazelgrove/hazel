@@ -1,3 +1,5 @@
+open Util;
+
 /* The builtin functions a BuiltinFun term can name. Programs refer to a
    builtin by its string name (to_string), which is how it is bound in the
    initial context; everything after elaboration refers to it by this type.
@@ -88,79 +90,15 @@ type t =
   /* Mod(cls), e.g. int_mod: the remainder, an error when dividing by zero. */
   | Mod(Atom.cls);
 
-let num_name: num_fn => string =
-  fun
-  | IsFinite => "is_finite"
-  | IsInfinite => "is_infinite"
-  | IsNan => "is_nan"
-  | Abs => "abs"
-  | AbsFloat => "abs_float"
-  | Ceil => "ceil"
-  | Floor => "floor"
-  | Exp => "exp"
-  | Log => "log"
-  | Log10 => "log10"
-  | Sqrt => "sqrt"
-  | Sin => "sin"
-  | Cos => "cos"
-  | Tan => "tan"
-  | Asin => "asin"
-  | Acos => "acos"
-  | Atan => "atan"
-  | Monus => "monus"
-  | Round => "round"
-  | FloatMin => "float_min"
-  | FloatMax => "float_max"
-  | FloatClamp => "float_clamp";
-
-let string_name: string_fn => string =
-  fun
-  | Length => "length"
-  | Trim => "trim"
-  | Escaped => "escaped"
-  | Unescaped => "unescaped"
-  | Uppercase => "uppercase"
-  | Lowercase => "lowercase"
-  | Capitalize => "capitalize"
-  | Uncapitalize => "uncapitalize"
-  | Join => "join"
-  | Sub => "sub"
-  | Split => "split"
-  | Match => "match"
-  | Replace => "replace"
-  | Search => "search";
-
-let labels_name: labels_fn => string =
-  fun
-  | GroupByLabel => "group_by_label"
-  | ToLvs => "to_lvs"
-  | FromLvs => "from_lvs"
-  | ProjectLabels => "project_labels"
-  | SelectLabels => "select_labels"
-  | OmitLabels => "omit_labels"
-  | OmitAllLabels => "omit_all_labels";
-
-let color_name: color_fn => string =
-  fun
-  | Lighten => "lighten"
-  | Darken => "darken"
-  | Saturate => "saturate"
-  | Rotate => "rotate"
-  | WithLightness => "with_lightness"
-  | Fade => "fade"
-  | Lightness => "lightness"
-  | Mix => "mix";
-
+/* Each builtin's name is its constructor's in snake_case, under its group's
+   prefix. Renaming a constructor renames the builtin programs call. */
 let to_string: t => string =
   fun
-  | Print => "print"
-  | Fst => "fst"
-  | Snd => "snd"
-  | InvertOrd => "invert_ord"
-  | Num(f) => num_name(f)
-  | String(f) => "string_" ++ string_name(f)
-  | Labels(f) => labels_name(f)
-  | Color(f) => "color_" ++ color_name(f)
+  | (Print | Fst | Snd | InvertOrd) as f => StringUtil.snake_case(show(f))
+  | Num(f) => StringUtil.snake_case(show_num_fn(f))
+  | String(f) => "string_" ++ StringUtil.snake_case(show_string_fn(f))
+  | Labels(f) => StringUtil.snake_case(show_labels_fn(f))
+  | Color(f) => "color_" ++ StringUtil.snake_case(show_color_fn(f))
   | Op(op) => Operators.op_name(op)
   | Convert(from, to_) =>
     Atom.cls_string_lower(to_) ++ "_of_" ++ Atom.cls_string_lower(from)
