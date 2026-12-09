@@ -1183,7 +1183,7 @@ A
             if (Option.is_none(alias_ty^)) {
               switch (info) {
               | Info.InfoExp({ctx, _}) =>
-                switch (Ctx.lookup_tvar(ctx, "MyEither")) {
+                switch (Ctx.lookup_tvar(ctx, TyVar.of_written("MyEither"))) {
                 | Some(Singleton(t)) => alias_ty := Some(t)
                 | Some(Abstract)
                 | None => ()

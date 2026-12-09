@@ -3021,7 +3021,8 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
           )
       };
     wrap(typ, seg);
-  | Var(v) => wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, v))
+  | Var(v) =>
+    wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, TyVar.written(v)))
   | Atom(a) =>
     wrap(
       typ,
@@ -3351,7 +3352,11 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
           )
       };
     wrap(tpat, seg);
-  | Var(v) => wrap(tpat, text_to_pretty(tpat |> TPat.rep_id, Sort.TPat, v))
+  | Var(v) =>
+    wrap(
+      tpat,
+      text_to_pretty(tpat |> TPat.rep_id, Sort.TPat, TyVar.written(v)),
+    )
   | Param(head, params) =>
     let app_id = tpat |> TPat.rep_id;
     let mk_form = mk_form(~secondary=settings.secondary, ~sort=Sort.TPat);
@@ -3761,31 +3766,6 @@ let strip_if_incomplete = (any: Any.t, seg: Segment.t): Segment.t => {
   Id.Map.is_empty(masks) ? seg : seg |> strip_synthesized_shards(masks);
 };
 
-/* Types built from source repeat ids -- statics puts one alias body in every position that mentions the
-   alias, and Typ.replace_temp only rewrites the Id.invalid sentinel -- and a
-   repeat prints as two tiles that uniquify_repeated_tiles below then tells apart
-   by minting an id no type holds, leaving that tile unnameable. */
-let uniquify_typ_ids = (ty: Typ.t): Typ.t => {
-  let seen = ref(Id.Set.empty);
-  let distinct = id => {
-    let id = Id.Set.mem(id, seen^) ? Id.mk() : id;
-    seen := Id.Set.add(id, seen^);
-    id;
-  };
-  Typ.map_term(
-    ~f_typ=
-      (cont, ty) =>
-        cont({
-          ...ty,
-          annotation: {
-            ...ty.annotation,
-            ids: List.map(~f=distinct, ty.annotation.ids),
-          },
-        }),
-    ty,
-  );
-};
-
 /* Display segments must never contain two tile pieces claiming the same
    (id, shard): Segment.reassemble (run by PrettySegment.format during
    drawer layout, and by editor init on result views) groups tile pieces
@@ -3835,6 +3815,7 @@ let exp_to_segment =
     (~already_paren=false, ~settings: Settings.t, exp: Exp.t): Segment.t => {
   let exp =
     exp
+    |> Exp.written_apart
     |> parenthesize(
          ~parenthesization=settings.parenthesization,
          ~already_paren,
@@ -3852,6 +3833,7 @@ let any_to_segment =
     (~already_paren=false, ~settings: Settings.t, any: Any.t): Segment.t => {
   let any =
     any
+    |> Any.written_apart
     |> parenthesize_any(
          ~parenthesization=settings.parenthesization,
          ~already_paren,

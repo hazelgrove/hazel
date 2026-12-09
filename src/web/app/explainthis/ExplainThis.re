@@ -535,7 +535,9 @@ let binder_names = (tpat: TPat.t): list((string, Id.t)) =>
   TPat.binders_of(tpat)
   |> List.map(~f=(b: TPat.t) =>
        (
-         Option.value(~default="?", TPat.tyvar_of_utpat(b)),
+         TPat.tyvar_of_utpat(b)
+         |> Option.map(~f=TyVar.written)
+         |> Option.value(~default="?"),
          IdTagged.rep_id(b),
        )
      );
@@ -1667,8 +1669,8 @@ let decide =
       | _ => basic(TupleTyp.tuple(~n))
       };
     | Var(c) when Info.typ_is_constructor_expected(typ_info) =>
-      get_message(SumTyp.sum_typ_nullary_constructor_defs(c))
-    | Var(v) => get_message(TerminalTyp.var(v))
+      get_message(SumTyp.sum_typ_nullary_constructor_defs(TyVar.written(c)))
+    | Var(v) => get_message(TerminalTyp.var(TyVar.written(v)))
     | Sum(_) => get_message(SumTyp.labelled_sum_typs)
     | Unknown(Hole(Invalid(_))) => Prose("Not a type or type operator")
     | ProdProjection(_) => get_message(DotTyp.dot)
@@ -1711,7 +1713,7 @@ let decide =
     | Invalid(_) => Prose("Type names must begin with a capital letter")
     | EmptyHole => get_message(HoleTPat.empty_hole_tpats)
     | MultiHole(_) => get_message(HoleTPat.multi_hole_tpats)
-    | Var(v) => get_message(VarTPat.var_typ_pats(v))
+    | Var(v) => get_message(VarTPat.var_typ_pats(TyVar.written(v)))
     | Param(head, params) =>
       get_message(
         ParamTPat.param_tpats(

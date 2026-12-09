@@ -253,7 +253,7 @@ module Namer = {
 
   let rec mk_name_from_tpat = (tpat: TermBase.tpat_t) => {
     switch (tpat.term) {
-    | Var(name)
+    | Var(name) => TyVar.written(name)
     | Invalid(name) => name
     | Param(head, _) => mk_name_from_tpat(head)
     | Tuple(tps) =>

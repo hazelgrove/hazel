@@ -257,7 +257,7 @@ f(Mk(1)) + g(Mk(1, 2))|},
       () => {
         let arity =
           Mark.TypParamApplyArityMismatch({
-            callee: Var("E") |> Typ.temp,
+            callee: Var(TyVar.of_written("E")) |> Typ.temp,
             callee_kind:
               TypKind.Arrow([TypKind.Type, TypKind.Type], TypKind.Type),
             expected: 2,
@@ -318,6 +318,49 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
         no_errors(
           "under a poly",
           {|let f : poly a -> ?(a) -> a = typfun a -> fun x -> ? in f@<Int>(3)|},
+        );
+      },
+    ),
+    /* Parameterized aliases, type parameters, and multi-binder forms
+       resolve names where written (#2732). */
+    test_case(
+      "resolve-at-entry for parameterized types and multi-binders",
+      `Quick,
+      () => {
+        no_errors(
+          "parameterized alias parameter shadows outer alias",
+          {|type T = Int in type Box(T) = (T, T) in let x : Box(Bool) = (true, false) in x|},
+        );
+        no_errors(
+          "outer alias inside parameterized alias survives later shadowing",
+          {|type T = Int in type PairWithT(a) = (T, a) in type T = Bool in let x : PairWithT(String) = (1, "hi") in x|},
+        );
+        no_errors(
+          "abs binder shadows outer alias",
+          {|type a = Int in type Box = abs a -> (a, a) in let x : Box(Bool) = (true, false) in x|},
+        );
+        no_errors(
+          "multi-binder typfun shadows outer alias",
+          {|type a = Int in let f : poly a, b -> a -> b -> (a, b) = typfun a, b -> fun (x : a) -> fun (y : b) -> (x, y) in f@<Bool, String>(true)("hi")|},
+        );
+        no_errors(
+          "recursive parameterized alias shadows outer alias of same name",
+          {|type L(a) = (a, a) in type L(a) = + Nil + Cons(a, L(a)) in let xs : L(Int) = Cons(1, Nil) in xs|},
+        );
+        no_errors(
+          "shadowed parameterized sums sharing a constructor resolve by ana",
+          {|type Box(a) = + Mk(a) in let f = fun (x : Box(Int)) -> case x | Mk(n) => n end in type Box(a, b) = + Mk(a, b) in let y : Box(Int, Bool) = Mk(1, true) in f(Mk(42))|},
+        );
+        check(
+          bool,
+          "shadowed parameterized alias is distinct from earlier one",
+          true,
+          !
+            List.is_empty(
+              static_errors(
+                {|type Box(a) = (a, a) in let mk : poly a -> a -> Box(a) = typfun a -> fun x -> (x, x) in type Box(a) = [a] in let b : Box(Int) = mk@<Int>(3) in b|},
+              ),
+            ),
         );
       },
     ),

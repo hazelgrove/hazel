@@ -58,7 +58,7 @@ let find_tvar_binding =
       | None =>
         switch (info) {
         | InfoTPat({user_term: {term: Var(n), _}, _})
-            when String.equal(n, name) =>
+            when TyVar.equal(n, TyVar.of_written(name)) =>
           Some((id, info))
         | _ => None
         }
@@ -74,7 +74,7 @@ let find_tvar_refs =
     (id, info: Info.t, acc) =>
       switch (info) {
       | InfoTyp({user_term: {term: Var(n), _}, _})
-          when String.equal(n, name) => [
+          when TyVar.equal(n, TyVar.of_written(name)) => [
           (id, info),
           ...acc,
         ]
@@ -380,7 +380,7 @@ let find_ctr_def =
             expects: ConstructorExpected(_, _) | VariantExpected(_),
             _,
           })
-            when String.equal(n, name) =>
+            when TyVar.equal(n, TyVar.of_written(name)) =>
           Some((id, info))
         | _ => None
         }
@@ -656,7 +656,8 @@ let test_qualified_type_label_highlight_parameterized =
           ~f=
             id =>
               switch (Id.Map.find_opt(id, info_map)) {
-              | Some(InfoTPat({user_term: {term: Var("PList"), _}, _})) =>
+              | Some(InfoTPat({user_term: {term: Var(v), _}, _}))
+                  when String.equal(TyVar.written(v), "PList") =>
                 true
               | _ => false
               },
@@ -747,10 +748,11 @@ let test_ctr_type_directed_disambiguation =
           (id, info: Info.t, acc) =>
             switch (info) {
             | InfoTyp({
-                user_term: {term: Var("B"), _},
+                user_term: {term: Var(v), _},
                 expects: ConstructorExpected(_, _) | VariantExpected(_),
                 _,
-              }) => [
+              })
+                when String.equal(TyVar.written(v), "B") => [
                 id,
                 ...acc,
               ]

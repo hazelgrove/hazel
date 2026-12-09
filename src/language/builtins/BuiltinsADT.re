@@ -13,6 +13,11 @@ let sum_type = (variants: list((string, option(Typ.t)))): Typ.t =>
      )
   |> sum;
 
+/* The binder of a builtin recursive type. Its temporary id says that no
+   program holds it, so the binder is never shown as a link to a site. */
+let builtin_binder = (name: string): TPat.t =>
+  Var(TyVar.of_written(name)) |> TPat.temp;
+
 let meta_type: Typ.t = sum_type([("$e", None), ("$v", None)]);
 
 module Ord = {
@@ -21,7 +26,7 @@ module Ord = {
      so the cursor inspector displays `(?, ?) -> Ord` rather than
      `(?, ?) -> + Lt + Eq + Gt`. Not parameterized, so the named
      form is just `Var("Ord")`. */
-  let named: Typ.t = (Var("Ord"): Typ.term) |> Typ.fresh;
+  let named: Typ.t = (Var(TyVar.of_written("Ord")): Typ.term) |> Typ.fresh;
 
   open IdTagged.FreshGrammar;
   let lt = Exp.constructor("Lt", Some(Some(t)));
@@ -48,8 +53,9 @@ module Ord = {
    the applied form `Option(?)` / `Either(?, ?)` (which normalizes
    to a `Sum` whose payloads are `?`), and the constructor
    annotations baked into their `imp` Exps follow suit. */
-let var_typ = (name: string): Typ.t => Var(name) |> Typ.fresh;
-let var_tpat = (name: string): TPat.t => Var(name) |> TPat.fresh;
+let var_typ = (name: string): Typ.t =>
+  Var(TyVar.of_written(name)) |> Typ.fresh;
+let var_tpat = (name: string): TPat.t => builtin_binder(name);
 let unknown_internal = Unknown(Internal) |> Typ.fresh;
 
 module Option = {
@@ -255,7 +261,7 @@ module JSON = {
      + Null */
   let t: Typ.t =
     rec_(
-      Fresh.TPat.var("JSON"),
+      builtin_binder("JSON"),
       sum_type([
         ("Assoc", Some(list(prod([string(), self])))),
         ("Bool", Some(bool())),
@@ -447,7 +453,7 @@ module Color = {
      + Transparent */
   let typ: Typ.t =
     rec_(
-      Fresh.TPat.var("ColorValue"),
+      builtin_binder("ColorValue"),
       sum_type([
         ("Oklch", Some(prod([float(), float(), float()]))),
         ("Fade", Some(prod([self, float()]))),
@@ -813,7 +819,7 @@ let parameterized_aliases: list((string, list(TPat.t), Typ.t, Typ.t)) = [
 let create_type_alias =
     (~params: list(TPat.t)=[], name: string, typ: Typ.t): Ctx.entry =>
   Ctx.TVarEntry({
-    name,
+    name: TyVar.of_written(name),
     id: Id.invalid,
     kind: Ctx.Singleton(typ),
     typ_kind: TypKind.of_param_count(List.length(params)),
@@ -849,7 +855,7 @@ let constructors: Ctx.t = {
           };
         Ctx.add_ctrs_with_params(
           ctx,
-          name,
+          TyVar.of_written(name),
           List.is_empty(params) ? [] : [params],
           cons_map,
         );

@@ -89,7 +89,8 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
         view_type(typ),
       ],
     )
-  | TVarEntry({name, kind, _}) => div(~attrs, view_tvar_entry(name, kind))
+  | TVarEntry({name, kind, _}) =>
+    div(~attrs, view_tvar_entry(Language.TyVar.written(name), kind))
   | LivelitEntry({name, expansion_t, _}) =>
     div(
       ~attrs=[
