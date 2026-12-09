@@ -411,6 +411,24 @@ let grouping_tests = [
     /* the fold stands in for the parens in the term */
     ~term="^^fold(1 + 2) * 3",
   ),
+  test_load(
+    ~name="Probe on a sum under * inside a module",
+    ~code="module M = { let x = ^^probe(1 + 2) * 3 } in M.x",
+    ~term="module M = { let x = (1 + 2) * 3 } in M.x",
+    ~printed="module M = { let x = (^^probe(1 + 2)) * 3 } in M.x",
+  ),
+  test_load(
+    ~name="Probe on a cons pattern under type ascription",
+    ~code="let ^^probe(x :: xs) : [Int] = [1, 2] in x",
+    ~term="let (x :: xs) : [Int] = [1, 2] in x",
+    ~printed="let (^^probe(x :: xs)) : [Int] = [1, 2] in x",
+  ),
+  test_load(
+    ~name="Statics on an arrow type as the domain of ->",
+    ~code="let f : ^^statics(Int -> Bool) -> String = ? in f",
+    ~term="let f : (Int -> Bool) -> String = ? in f",
+    ~printed="let f : (^^statics(Int -> Bool)) -> String = ? in f",
+  ),
   /* Pinned fallback (#2965): menhir rejects a trigger on a bare tuple,
      so the text goes through the typing parser, which splices the
      tuple's elements into the enclosing tuple. If the grammar learns

@@ -1211,7 +1211,11 @@ let mk_duo = (sort: Sort.t, seg: t): Piece.t =>
 let parenthesize = (~sort: option(Sort.t)=?, seg: t): Piece.t => {
   /* If piece is anything other than a Tile, and override sort is not
    * specified, sort will be Any (see Piece.Sort) */
-  let sort = Option.value(sort, ~default=sort_of(skel(seg), seg));
+  let sort =
+    switch (sort) {
+    | Some(sort) => sort
+    | None => sort_of(skel(seg), seg)
+    };
   mk_duo(sort, seg);
 };
 
@@ -1272,27 +1276,47 @@ let rec group_refractor_targets =
         let target = ListUtil.sublist((i, j + 1), seg);
         /* the skel counts only solid pieces, so judge the solid ends */
         let solid = p => !Piece.is_secondary(p);
-        let grouped =
-          switch (
-            ListUtil.findi_opt(solid, target),
-            ListUtil.findi_opt(solid, List.rev(target)),
-          ) {
-          | (Some((a, _)), Some((b, _))) =>
+        switch (
+          ListUtil.findi_opt(solid, target),
+          ListUtil.findi_opt(solid, List.rev(target)),
+        ) {
+        | (Some((a, first_p)), Some((b, _))) =>
+          let grouped =
             switch (Skel.has_range((i + a, j - b), Lazy.force(seg_skel))) {
             | grouped => grouped
             | exception (
-                          Skel.Nonconvex_segment | Skel.Input_contains_secondary
+                          Skel.Nonconvex_segment | Skel.Input_contains_secondary |
+                          Failure(_)
                         ) =>
+              /* Skel.push_output raises Failure on concave-edged segments */
               true
-            }
-          | (None, _)
-          | (_, None) => true
+            };
+          if (grouped) {
+            None;
+          } else {
+            /* A target sliced from a remolded segment (e.g. paste after an
+               operand) may start with a token that remolded concave-left
+               (binary `-`, `Ap`, `ApEmpty`). Remold it at its own concave
+               boundary before parenthesizing so it regains its standalone
+               mold and skel succeeds. */
+            let target =
+              switch (Piece.shapes(first_p)) {
+              | Some((Concave(_), _)) =>
+                remold(target, fst(Piece.sort(first_p)))
+              | Some((Convex, _))
+              | None => target
+              };
+            switch (parenthesize(target)) {
+            | parens => Some(((i, j), parens))
+            | exception (
+                          Skel.Nonconvex_segment | Skel.Input_contains_secondary |
+                          Failure(_)
+                        ) =>
+              None
+            };
           };
-        switch (grouped ? None : Some(parenthesize(target))) {
-        | None
-        | exception (Skel.Nonconvex_segment | Skel.Input_contains_secondary) =>
-          None
-        | Some(parens) => Some(((i, j), parens))
+        | (None, _)
+        | (_, None) => None
         };
       | _ => None
       };
@@ -1381,15 +1405,15 @@ let rec group_refractor_targets =
 
 /* The root of each target's own pieces, wherever in the segment they are:
    the term a refractor on the target pins. One pass maps every piece to
-   the segment holding it (and that segment's sort), so this is linear in
-   the segment plus the targets' own segments. */
+   the segment holding it, its index in that segment, and that segment's
+   sort, avoiding a whole-tree search per target. */
 let target_roots = (targets: list(extent), seg: t): list(option(Id.t)) => {
   let rec holders = (sort, m, seg: t) =>
-    List.fold(
+    List.foldi(
       seg,
       ~init=m,
-      ~f=(m, p: Piece.t) => {
-        let m = Id.Map.add(Piece.id(p), (sort, seg), m);
+      ~f=(i, m, p: Piece.t) => {
+        let m = Id.Map.add(Piece.id(p), (sort, seg, i), m);
         switch (p) {
         | Tile(t) =>
           List.foldi(t.children, ~init=m, ~f=(k, m, child) =>
@@ -1403,19 +1427,19 @@ let target_roots = (targets: list(extent), seg: t): list(option(Id.t)) => {
     );
   let holders = holders(Sort.Exp, Id.Map.empty, seg);
   List.map(targets, ~f=((first, last)) =>
-    switch (Id.Map.find_opt(first, holders)) {
-    | None => None
-    | Some((sort, seg)) =>
-      switch (index_of_piece(first, seg), index_of_piece(last, seg)) {
-      | (Some(i), Some(j)) when i <= j =>
-        let sub = ListUtil.sublist((i, j + 1), seg);
-        switch (root_id(skel(~sort, sub), sub)) {
-        | id => Some(id)
-        | exception (Skel.Nonconvex_segment | Skel.Input_contains_secondary) =>
-          None
-        };
-      | _ => None
-      }
+    switch (Id.Map.find_opt(first, holders), Id.Map.find_opt(last, holders)) {
+    | (Some((sort, seg, i)), Some((_, seg', j)))
+        when phys_equal(seg, seg') && i <= j =>
+      let sub = ListUtil.sublist((i, j + 1), seg);
+      switch (root_id(skel(~sort, sub), sub)) {
+      | id => Some(id)
+      | exception (
+                    Skel.Nonconvex_segment | Skel.Input_contains_secondary |
+                    Failure(_)
+                  ) =>
+        None
+      };
+    | _ => None
     }
   );
 };

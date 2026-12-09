@@ -6391,6 +6391,48 @@ let refractor_tests = [
     ~term="let chips = 10 + 10 in chips",
     (),
   ),
+  test_refractor(
+    ~name="Paste probe on a negation after an operand",
+    ~acts=mk("1 ¦") @ [Paste("^^probe(-1)")],
+    ~printed="1 (^^probe(-1))",
+    ~term="1 (-1)",
+    (),
+  ),
+  test_refractor(
+    ~name="Paste probe on a sum starting with negation after an operand",
+    ~acts=mk("1 ¦") @ [Paste("^^probe(-1 + 2)")],
+    ~printed="1 (^^probe(-1 + 2))",
+    ~term="1 (-1 + 2)",
+    (),
+  ),
+  test_refractor(
+    ~name="Paste probe on a parenthesized expression after an operand",
+    ~acts=mk("f ¦") @ [Paste("^^probe((1))")],
+    ~printed="f (^^probe((1)))",
+    ~term="f ((1))",
+    (),
+  ),
+  test_refractor(
+    ~name="Paste probe on a sum starting with parens after an operand",
+    ~acts=mk("f ¦") @ [Paste("^^probe((1) + 2)")],
+    ~printed="f (^^probe((1) + 2))",
+    ~term="f ((1) + 2)",
+    (),
+  ),
+  test_refractor(
+    ~name="Paste probe on unit after an operand",
+    ~acts=mk("f ¦") @ [Paste("^^probe(())")],
+    ~printed="f (^^probe(()))",
+    ~term="f (())",
+    (),
+  ),
+  test_refractor(
+    ~name="Paste probe on a negation after an operator needs no parens",
+    ~acts=mk("2 * ¦") @ [Paste("^^probe(-1)")],
+    ~printed="2 * ^^probe(-1)",
+    ~term="2 * -1",
+    (),
+  ),
 ];
 
 let fold = Action.Project(SetIndicated(Specific(Fold)));

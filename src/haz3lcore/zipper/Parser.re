@@ -237,21 +237,40 @@ let fast_paste_blocker =
    wrapped first, which puts the inner targets in a new segment), and
    wrapping a target never moves its own root. */
 let group_pasted_targets =
-    (targets: list(Segment.extent), z: Zipper.t): Zipper.t =>
-  Zipper.update_siblings(
-    ((l, r)) => {
-      let (seg, _) = Segment.group_refractor_targets(targets, l @ r);
-      switch (r) {
-      | [] => (seg, [])
-      | [first_r, ..._] =>
-        switch (Segment.index_of_piece(Piece.id(first_r), seg)) {
-        | Some(i) => Util.ListUtil.split_n(i, seg)
-        | None => (l, r)
-        }
-      };
-    },
-    z,
-  );
+    (~root, targets: list(Segment.extent), z: Zipper.t): Zipper.t =>
+  if (targets == []) {
+    z;
+  } else {
+    let changed = ref(false);
+    let z =
+      Zipper.update_siblings(
+        ((l, r)) => {
+          let orig = l @ r;
+          let (seg, _) = Segment.group_refractor_targets(targets, orig);
+          if (seg == orig) {
+            (l, r);
+          } else {
+            switch (r) {
+            | [] =>
+              changed := true;
+              (seg, []);
+            | [first_r, ..._] =>
+              switch (Segment.index_of_piece(Piece.id(first_r), seg)) {
+              | Some(i) =>
+                changed := true;
+                Util.ListUtil.split_n(i, seg);
+              | None => (l, r)
+              }
+            };
+          };
+        },
+        z,
+      );
+    /* Re-remold and regrout when parens were added: e.g. parens wrapped
+       around a pasted target after an operand (`f ¦` + `^^probe((1) + 2)`)
+       must remold to `Ap` and drop any now-redundant grout. */
+    changed^ ? Zipper.remold_regrout(Left, ~root, z) : z;
+  };
 
 /* Fast paste: linear Menhir zip of the clipboard spliced at the caret.
    A failed attempt costs ~1ms, and a hit turns the worst paste case (a
@@ -287,7 +306,7 @@ let fast_paste =
           |> Zipper.replace_selection(Right, segment)
           |> Zipper.unselect
           |> Zipper.remold_regrout(Left, ~root)
-          |> group_pasted_targets(targets),
+          |> group_pasted_targets(~root, targets),
           ~root,
         )
         |> Triggers.apply_refractors(refractors),
