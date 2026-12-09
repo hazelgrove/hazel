@@ -80,7 +80,7 @@ let ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
           switch (term_of(exp)) {
           | TypFun(utpat, _, _) =>
             switch (TPat.tyvar_of_utpat(utpat)) {
-            | Some(x') when String.equal(x, x') => exp
+            | Some(x') when TyVar.equal(x, x') => exp
             | Some(_)
             | None => continue(exp)
             /* Capture avoidance inside embedded types is handled by

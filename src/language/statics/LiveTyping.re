@@ -13,7 +13,7 @@ type sample = {exp: Exp.t};
 [@deriving (show({with_path: false}), sexp, yojson)]
 type type_instantiation = {
   tpat_id: Id.t,
-  type_var: string,
+  type_var: TyVar.t,
   instantiated_type: Typ.t,
 };
 
@@ -120,13 +120,8 @@ let rec reabstract = (ctx: Ctx.t, slice: Typ.t, syn: Typ.t): Typ.t => {
   | (Prod(ss), Prod(ts)) when List.length(ss) == List.length(ts) =>
     Grammar.Prod(List.map2_exn(ss, ts, ~f=reabstract(ctx))) |> rewrap
   | (Poly(sx, s), Poly(tx, t)) =>
-    let s' =
-      switch (TPat.tyvar_of_utpat(tx)) {
-      | Some(x) => Typ.subst(Grammar.Var(x) |> Typ.temp, sx, s)
-      | None => s
-      };
-    Grammar.Poly(tx, reabstract(Ctx.extend_dummy_tvar(ctx, tx), s', t))
-    |> rewrap;
+    let (tp, s', t') = Typ.shared_binder(ctx, sx, s, tx, t);
+    Grammar.Poly(tp, reabstract(Typ.bind_apart(ctx, tp), s', t')) |> rewrap;
   /* Structural mismatch, Unknown slice, Sum, Rec, aliases, …: keep the
      refined type. Conservative — identical to today's behavior. */
   | _ => syn

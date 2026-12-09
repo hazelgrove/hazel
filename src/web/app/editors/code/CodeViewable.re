@@ -6,6 +6,7 @@ open Haz3lcore;
 
 let view =
     (
+      ~extras=?,
       ~globals: Globals.t,
       ~measured,
       ~term_data,
@@ -19,6 +20,7 @@ let view =
     : Node.t => {
   let code =
     Code.view(
+      ~extras?,
       ~measured,
       ~settings=globals.settings,
       ~shape_map,
@@ -34,11 +36,17 @@ let view =
 };
 
 let view_segment =
-    (~globals: Globals.t, ~classes=(_: Id.t) => [], segment: Segment.t) => {
+    (
+      ~extras=?,
+      ~globals: Globals.t,
+      ~classes=(_: Id.t) => [],
+      segment: Segment.t,
+    ) => {
   let shape_map = ProjectorCore.Shape.Map.empty; // assume no projectors
   let refractor_rows = Id.Map.empty; //assume no refractors
   let term_data = TermData.empty; //assume no indication/selection decoratinos
   view(
+    ~extras?,
     ~globals,
     ~measured=Measured.of_segment(segment, shape_map, refractor_rows),
     ~term_data,

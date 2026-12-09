@@ -11,7 +11,7 @@ module TypeInstantiation = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t = {
     tpat_id: Id.t, /* ID of the type pattern */
-    type_var: string, /* Variable name (e.g., "a") */
+    type_var: TyVar.t, /* The type variable, e.g. `a` */
     instantiated_type: Typ.t, /* The concrete type (e.g., String) */
     call_stack: list(Id.t), /* Call stack at instantiation time */
     time: float /* Timestamp */

@@ -473,3 +473,13 @@
 .status-indicator.digits-3 span {
   font-size: 6px;
 }
+
+/* A type variable shown in a type is a link to where it is bound */
+#page .binding-link,
+#page .binding-link * {
+  cursor: pointer;
+}
+
+#page .binding-link:hover {
+  text-decoration: underline;
+}

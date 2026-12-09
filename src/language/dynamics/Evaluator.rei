@@ -32,6 +32,20 @@ let evaluate_counting_work:
   ) =>
   ((Exp.t, EvaluatorState.t), int);
 
+/* evaluate_counting_work under a step limit: None if the program has not
+   finished after step_limit steps. One evaluation both guards against a
+   program that diverges and counts the work of one that does not
+   (bench/perf_work.re). */
+let evaluate_counting_work_limited:
+  (
+    ~step_limit: int,
+    ~prev: EvaluatorState.incr_eval=?,
+    ~eval_info: EvalInfo.t=?,
+    ~env: Environment.t(Exp.t),
+    Exp.t
+  ) =>
+  option(((Exp.t, EvaluatorState.t), int));
+
 let evaluate_and_limit:
   (
     ~step_limit: int,
