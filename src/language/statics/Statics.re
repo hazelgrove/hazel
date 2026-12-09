@@ -2992,21 +2992,13 @@ and uexp_to_info_map =
             let (a, m) = alias_binding(~ctx, ~ancestors, tpat, name, def, m);
             let label = TyVar.written(name);
             /* The last declaration of the name is the member the signature
-               sees; a definition with holes is not compared, to stay
-               gradual. The mark lands on the definition. */
+               sees. Inconsistent definitions are marked on the definition. */
             let (mismatched, m) =
               switch (Sig.find_type_def(expected, label)) {
               | Some(expected)
                   when
                     !ModuleHelpers.type_declared_later(label, rest)
-                    && !Typ.contains_unknown(expected)
-                    && !Typ.contains_unknown(a.ty_def)
-                    && !
-                         Typ.equal_up_to_aliases(
-                           a.ctx_scope,
-                           a.ty_def,
-                           expected,
-                         ) => (
+                    && !Typ.is_consistent(a.ctx_scope, a.ty_def, expected) => (
                   [label],
                   add_info(
                     IdTagged.ids(def),
