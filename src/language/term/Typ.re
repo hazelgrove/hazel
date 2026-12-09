@@ -42,6 +42,28 @@ let temp: term => t =
     annotation: IdTagged.IdTag.temp(),
   };
 
+let valid_ids = (ids: list(Id.t)): list(Id.t) =>
+  List.fold(ids, ~init=[], ~f=(acc, id) =>
+    Id.equal(id, Id.invalid) || List.mem(acc, id, ~equal=Id.equal)
+      ? acc : [id, ...acc]
+  )
+  |> List.rev;
+
+let with_sources_of = (other: t, ty: t): t =>
+  switch (valid_ids(IdTagged.ids(ty) @ IdTagged.ids(other))) {
+  | [] => ty
+  | ids =>
+    List.equal(Id.equal, ids, IdTagged.ids(ty))
+      ? ty
+      : {
+        ...ty,
+        annotation: {
+          ...ty.annotation,
+          ids,
+        },
+      }
+  };
+
 let all_ids_temp = {
   let f:
     'a.
@@ -1800,6 +1822,8 @@ let canonicalize = (ctx: Ctx.t, ty: t): t =>
 let rec meet =
         (~seen: list((t, t))=[], ctx: Ctx.t, ty1: t, ty2: t): option(t) => {
   let meet' = meet(~seen, ctx);
+  let joined = term =>
+    temp(term) |> with_sources_of(ty1) |> with_sources_of(ty2);
   /* [ty_rec] against [ty] through [ty_rec]'s unrolling, which [meet_unrolled]
      meets in [ty_rec]'s position. A pair already in [seen] is consistent: the
      only way back to it is through heads that matched (Amadio and Cardelli),
@@ -1827,12 +1851,12 @@ let rec meet =
   | (TupLabel({term: ExplicitNonlabel, _}, ty1'), _) => meet'(ty1', ty2)
   | (_, TupLabel({term: ExplicitNonlabel, _}, ty2')) => meet'(ty1, ty2')
   | (Unknown(p1), Unknown(p2)) =>
-    Some(Unknown(meet_type_provenance(p1, p2)) |> temp)
+    Some(Unknown(meet_type_provenance(p1, p2)) |> joined)
   | (Unknown(_), _) => Some(ty2)
   | (_, Unknown(_)) => Some(ty1)
   | (Var(n1), Var(n2)) =>
     if (TyVar.equal(n1, n2)) {
-      Some(ty1);
+      Some(ty1 |> with_sources_of(ty2));
     } else {
       let ty1' = Ctx.lookup_alias(ctx, n1);
       let ty2' = Ctx.lookup_alias(ctx, n2);
@@ -1859,7 +1883,7 @@ let rec meet =
   | (Rec(tp1, body1), Rec(tp2, body2)) =>
     let (tp, body1, body2) = shared_binder(ctx, tp1, body1, tp2, body2);
     let+ ty_body = meet(~seen, bind_apart(ctx, tp), body1, body2);
-    Rec(tp, ty_body) |> temp;
+    Rec(tp, ty_body) |> joined;
   /* A recursive type meets a structural one through its unrolling; a
      non-contractive type has no unrolling and meets nothing. */
   | (Rec(_), _) =>
@@ -1869,25 +1893,27 @@ let rec meet =
   | (Poly(tp1, body1), Poly(tp2, body2)) =>
     let (tp, body1, body2) = shared_binder(ctx, tp1, body1, tp2, body2);
     let+ ty_body = meet(~seen, bind_apart(ctx, tp), body1, body2);
-    Poly(tp, ty_body) |> temp;
+    Poly(tp, ty_body) |> joined;
   | (Poly(_), _) => None
-  | (Atom(c1), Atom(c2)) when Atom.equal_cls(c1, c2) => Some(ty1)
+  | (Atom(c1), Atom(c2)) when Atom.equal_cls(c1, c2) =>
+    Some(ty1 |> with_sources_of(ty2))
   | (Atom(_), _) => None
-  | (DrvQuoteTy(d1), DrvQuoteTy(d2)) when DrvSort.equal(d1, d2) => Some(ty1)
+  | (DrvQuoteTy(d1), DrvQuoteTy(d2)) when DrvSort.equal(d1, d2) =>
+    Some(ty1 |> with_sources_of(ty2))
   | (DrvQuoteTy(_), _) => None
   | (Label(name1), Label(name2))
       when LabeledTuple.equal_label(name1, name2) =>
-    Some(ty1)
+    Some(ty1 |> with_sources_of(ty2))
   | (Label(_), _) => None
   | (Arrow(ty1, ty2), Arrow(ty1', ty2')) =>
     let* ty1 = meet'(ty1, ty1');
     let+ ty2 = meet'(ty2, ty2');
-    Arrow(ty1, ty2) |> temp;
+    Arrow(ty1, ty2) |> joined;
   | (Arrow(_), _) => None
   | (TupLabel(lab1, ty1'), TupLabel(lab2, ty2')) =>
     let* lab = meet'(lab1, lab2);
     let+ ty = meet'(ty1', ty2');
-    TupLabel(lab, ty) |> temp;
+    TupLabel(lab, ty) |> joined;
   | (TupLabel(_), _) => None
   | (Prod(tys1), Prod(tys2)) =>
     let tys1 =
@@ -1908,16 +1934,16 @@ let rec meet =
     } else {
       let* tys = ListUtil.map2_opt(meet', tys1, tys2);
       let+ tys = OptUtil.sequence(tys);
-      Prod(tys) |> temp;
+      Prod(tys) |> joined;
     };
   | (Prod(_), _) => None
   | (Sum(sm1), Sum(sm2)) =>
     let+ sm' = ConstructorMap.meet(equal, meet(~seen, ctx), sm1, sm2);
-    Sum(sm') |> temp;
+    Sum(sm') |> joined;
   | (Sum(_), _) => None
   | (List(ty1), List(ty2)) =>
     let+ ty = meet'(ty1, ty2);
-    List(ty) |> temp;
+    List(ty) |> joined;
   | (List(_), _) => None
   | (ProofOf(e1), ProofOf(e2)) =>
     Equality.semantic.exp(e1, e2) ? Some(ty1) : None

@@ -202,6 +202,7 @@ and uexp_to_info_map =
       m: Map.t,
     )
     : (Info.exp, Exp.t, Map.t) => {
+  let ana = TypSource.stamp_below(ancestors, ana);
   let ids = IdTagged.ids(uexp);
   let (term, rewrap) = Exp.unwrap(uexp);
   let add =
@@ -224,6 +225,7 @@ and uexp_to_info_map =
         m: Map.t,
       )
       : (Info.exp, Exp.t, Map.t) => {
+    let elab_syn_ty = TypSource.stamp_at(Exp.rep_id(user_term), elab_syn_ty);
     let marks =
       switch (expectation_mismatch_mark(ctx, ana, elab_syn_ty)) {
       | None => marks
@@ -2861,6 +2863,7 @@ and upat_to_info_map =
       m: Map.t,
     )
     : (Info.pat, Pat.t, Map.t) => {
+  let ana = TypSource.stamp_below(ancestors, ana);
   let ids = IdTagged.ids(upat);
   let (term, rewrap) = Pat.unwrap(upat);
   let ancestors_inclusive = [Pat.rep_id(upat)] @ ancestors;
@@ -2883,6 +2886,7 @@ and upat_to_info_map =
         m: Id.Map.t(Info.t),
       )
       : (Info.pat, Pat.t, Map.t) => {
+    let elab_syn_ty = TypSource.stamp_at(Pat.rep_id(user_term), elab_syn_ty);
     let marks =
       if (!List.is_empty(marks)) {
         marks;
@@ -3224,7 +3228,9 @@ and upat_to_info_map =
       /* NOTE: The self type assigned to pattern variables (Unknown)
          may be SynSwitch, but SynSwitch is never added to the context;
          Unknown(Internal) is used in this case */
-      let ctx_typ = fixed_typ(ctx, ana, Unknown(Internal) |> Typ.temp);
+      let ctx_typ =
+        fixed_typ(ctx, ana, Unknown(Internal) |> Typ.temp)
+        |> TypSource.stamp_at(Pat.rep_id(upat));
       let entry =
         Ctx.VarEntry({
           name,
