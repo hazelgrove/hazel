@@ -138,13 +138,21 @@ module Local = {
     };
 
   module Printer = {
+    /* Operator holes print as `⧖`, the marker the editor saves them
+       with (and HazelSyntaxNotes explains), not as a space or a real
+       operator token. */
     let print_segment = (segment: Segment.t): string =>
-      Printer.of_segment(~holes="?", ~projector_to_segment, segment);
+      Printer.of_segment(
+        ~holes="?",
+        ~concave_holes=Token.concave_hole_marker,
+        ~projector_to_segment,
+        segment,
+      );
 
     let print_zipper = (z: Zipper.t): string =>
       Printer.of_zipper(
         ~holes="?",
-        ~concave_holes="~",
+        ~concave_holes=Token.concave_hole_marker,
         ~projector_to_segment,
         z,
       );

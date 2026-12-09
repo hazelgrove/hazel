@@ -100,7 +100,7 @@ and typ_term('a) =
   | Unknown(type_provenance('a))
   | Atom(Atom.cls)
   | DrvQuoteTy(DrvSort.t)
-  | Var(string)
+  | Var(TyVar.t)
   | List(typ_t('a))
   | Arrow(typ_t('a), typ_t('a))
   | Sum(ConstructorMap.t(typ_t('a)))
@@ -121,7 +121,7 @@ and tpat_term('a) =
   | Invalid(string)
   | EmptyHole
   | MultiHole(list(any_t('a)))
-  | Var(string)
+  | Var(TyVar.t)
 and tpat_t('a) = Annotated.t(tpat_term('a), 'a)
 and rul_term('a) =
   | Invalid(string)
@@ -922,7 +922,7 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       annotation: default_annotation(ann),
     };
     let var = (~ann=?, s): typ_t(DefaultAnnotation.t) => {
-      term: Var(s),
+      term: Var(TyVar.of_written(s)),
       annotation: default_annotation(ann),
     };
     let list = (~ann=?, t): typ_t(DefaultAnnotation.t) => {
@@ -1001,7 +1001,7 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       annotation: default_annotation(ann),
     };
     let var = (~ann=?, s): tpat_t(DefaultAnnotation.t) => {
-      term: Var(s),
+      term: Var(TyVar.of_written(s)),
       annotation: default_annotation(ann),
     };
   };

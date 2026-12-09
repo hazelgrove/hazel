@@ -77,6 +77,7 @@ type typ_provenance =
 type tpat =
   | InvalidTPat(string)
   | EmptyHoleTPat
+  | BinHoleTPat(tpat, tpat) /* concave grout (the `⧖` marker) */
   | VarTPat(string);
 
 [@deriving (show({with_path: false}), sexp, eq)]
@@ -94,6 +95,7 @@ type typ =
   | TupleType(list(typ))
   | ArrayType(typ)
   | ArrowType(typ, typ)
+  | BinHoleTyp(typ, typ) /* concave grout (the `⧖` marker) */
   | TypVar(string)
   | InvalidTyp(string)
   | PolyType(tpat, typ)
@@ -115,6 +117,7 @@ and pat =
   | ParenPat(pat)
   | AscPat(pat, typ)
   | EmptyHolePat
+  | BinHolePat(pat, pat) /* concave grout (the `⧖` marker) */
   | WildPat
   | AtomPat(Language.Atom.t)
   | VarPat(string)
@@ -155,6 +158,7 @@ and exp =
   | FixF(pat, exp)
   | Asc(exp, typ)
   | EmptyHole
+  | BinHole(exp, exp) /* concave grout: an operator hole (the `⧖` marker) */
   | Filter(filter_action, exp, exp)
   | BuiltinFun(string)
   | Undefined
@@ -356,6 +360,10 @@ let gen_label: QCheck.Gen.t(string) = gen_ident(~minimal_idents=false);
  *
  * This function is currently used for property tests between MakeTerm and the Menhir parser,
  * so it's not currently set up to generate every possible expression.
+ * It does not generate concave grout (BinHole and friends): ExpToSegment
+ * parenthesizes a MultiHole's operands without regard to the hole's
+ * precedence, so `(if a then b else c) ⧖ d` prints without its parens
+ * and reparses with the hole in the else branch.
  */
 let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
   open QCheck.Gen;
@@ -1198,6 +1206,7 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
         | Undefined
         | InvalidExp(_)
         | LivelitName(_)
+        | BinHole(_) /* not generated; see gen_exp_sized */
         | Module(_) => Iter.empty
         }
       )
@@ -1303,6 +1312,7 @@ and shrink_pat: QCheck.Shrink.t(pat) =
         | InvalidPat(_)
         | IndicationPat(_)
         | WildPat
+        | BinHolePat(_) /* not generated; see gen_exp_sized */
         | EmptyHolePat => Iter.empty
         }
       )
@@ -1426,6 +1436,7 @@ and shrink_typ: QCheck.Shrink.t(typ) =
         | IndicationTyp(_)
         | UnknownType(_)
         | InvalidTyp(_)
+        | BinHoleTyp(_) /* not generated; see gen_exp_sized */
         | Sig(_) => Iter.empty
         }
       )
