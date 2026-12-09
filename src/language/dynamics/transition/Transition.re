@@ -1395,7 +1395,7 @@ module Transition = (EV: EV_MODE) => {
       });
     | Module(items) =>
       /* Items evaluate in order, each binding scoping over the items after
-         it; a module whose items are all ModVal is a value. */
+         it; manifest type items are inert, and evaluated value bindings are ModVal. */
       switch (Mod.split_pending(items)) {
       | (prefix, None) =>
         let. _ =
@@ -1499,7 +1499,7 @@ module Transition = (EV: EV_MODE) => {
           });
         | ModLet(dp, d1) => bind(dp, d1)
         /* Elaboration turns a `module` item into a `let` item, as
-           ModuleExp into Let, and drops a `type` item. */
+           ModuleExp into Let. Type items are skipped by split_pending. */
         | ModuleMod(_, _)
         | ModType(_, _) =>
           let. _ = otherwise(env, d);
