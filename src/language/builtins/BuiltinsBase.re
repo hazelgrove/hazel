@@ -45,22 +45,17 @@ let numeric_constants =
     },
   ];
 
-let misc_fns: list(BuiltinsUtil.fn) = [
-  {
-    /* Println for probes study */
+/* Println for probes study */
+let print_fn: BuiltinsUtil.fn = {
+  arg: Unknown(Internal),
+  ret: Prod([]),
+  imp: _ => Some(Fresh.Exp.tuple([])),
+  custom_statics: None,
+};
 
-    name: Print,
-    arg: Unknown(Internal),
-    ret: Prod([]),
-    imp: _ => Some(Fresh.Exp.tuple([])),
-    custom_statics: None,
-  },
-];
-
-let numeric_fns: list(BuiltinsUtil.fn) =
-  [
-    {
-      name: IsFinite,
+let num_fn: BuiltinFun.num_fn => BuiltinsUtil.fn =
+  fun
+  | IsFinite => {
       arg: Atom(Float),
       ret: Atom(Bool),
       imp: d => {
@@ -68,9 +63,8 @@ let numeric_fns: list(BuiltinsUtil.fn) =
         Some(Exp.bool(Float.is_finite(f)));
       },
       custom_statics: None,
-    },
-    {
-      name: IsInfinite,
+    }
+  | IsInfinite => {
       arg: Atom(Float),
       ret: Atom(Bool),
       imp: d => {
@@ -78,9 +72,8 @@ let numeric_fns: list(BuiltinsUtil.fn) =
         Some(Exp.bool(Float.is_inf(f)));
       },
       custom_statics: None,
-    },
-    {
-      name: IsNan,
+    }
+  | IsNan => {
       arg: Atom(Float),
       ret: Atom(Bool),
       imp: d => {
@@ -88,9 +81,8 @@ let numeric_fns: list(BuiltinsUtil.fn) =
         Some(Exp.bool(Float.is_nan(f)));
       },
       custom_statics: None,
-    },
-    {
-      name: Abs,
+    }
+  | Abs => {
       arg: Atom(Int),
       ret: Atom(Int),
       imp: d => {
@@ -98,100 +90,86 @@ let numeric_fns: list(BuiltinsUtil.fn) =
         Some(Exp.big_int(Bigint.abs(n)));
       },
       custom_statics: None,
-    },
-    {
-      name: AbsFloat,
+    }
+  | AbsFloat => {
       arg: Atom(Float),
       ret: Atom(Float),
       imp: float_op(Stdlib.abs_float),
       custom_statics: None,
-    },
-    {
-      name: Ceil,
+    }
+  | Ceil => {
       arg: Atom(Float),
       ret: Atom(Float),
       imp: float_op(Stdlib.ceil),
       custom_statics: None,
-    },
-    {
-      name: Floor,
+    }
+  | Floor => {
       arg: Atom(Float),
       ret: Atom(Float),
       imp: float_op(Stdlib.floor),
       custom_statics: None,
-    },
-    {
-      name: Exp,
+    }
+  | Exp => {
       arg: Atom(Float),
       ret: Atom(Float),
       imp: float_op(Stdlib.exp),
       custom_statics: None,
-    },
-    {
-      name: Log,
+    }
+  | Log => {
       arg: Atom(Float),
       ret: Atom(Float),
       imp: float_op(Stdlib.log),
       custom_statics: None,
-    },
-    {
-      name: Log10,
+    }
+  | Log10 => {
       arg: Atom(Float),
       ret: Atom(Float),
       imp: float_op(Stdlib.log10),
       custom_statics: None,
-    },
-    {
-      name: Sqrt,
+    }
+  | Sqrt => {
       arg: Atom(Float),
       ret: Atom(Float),
       imp: float_op(Stdlib.sqrt),
       custom_statics: None,
-    },
-    {
-      name: Sin,
+    }
+  | Sin => {
       arg: Atom(Float),
       ret: Atom(Float),
       imp: float_op(Stdlib.sin),
       custom_statics: None,
-    },
-    {
-      name: Cos,
+    }
+  | Cos => {
       arg: Atom(Float),
       ret: Atom(Float),
       imp: float_op(Stdlib.cos),
       custom_statics: None,
-    },
-    {
-      name: Tan,
+    }
+  | Tan => {
       arg: Atom(Float),
       ret: Atom(Float),
       imp: float_op(Stdlib.tan),
       custom_statics: None,
-    },
-    {
-      name: Asin,
+    }
+  | Asin => {
       arg: Atom(Float),
       ret: Atom(Float),
       imp: float_op(Stdlib.asin),
       custom_statics: None,
-    },
-    {
-      name: Acos,
+    }
+  | Acos => {
       arg: Atom(Float),
       ret: Atom(Float),
       imp: float_op(Stdlib.acos),
       custom_statics: None,
-    },
-    {
-      name: Atan,
+    }
+  | Atan => {
       arg: Atom(Float),
       ret: Atom(Float),
       imp: float_op(Stdlib.atan),
       custom_statics: None,
-    },
-    {
-      name: Monus,
+    }
+  | Monus => {
       arg: Prod([nat(), nat()]),
       ret: Atom(Nat),
       imp:
@@ -205,17 +183,15 @@ let numeric_fns: list(BuiltinsUtil.fn) =
           };
         }),
       custom_statics: None,
-    },
-    {
+    }
+  | Round => {
       /* Rounds half away from zero, matching OCaml's Float.round. */
-      name: Round,
       arg: Atom(Float),
       ret: Atom(Float),
       imp: float_op(Stdlib.Float.round),
       custom_statics: None,
-    },
-    {
-      name: FloatMin,
+    }
+  | FloatMin => {
       arg: Prod([float(), float()]),
       ret: Atom(Float),
       imp:
@@ -225,9 +201,8 @@ let numeric_fns: list(BuiltinsUtil.fn) =
           Some(Exp.float(Stdlib.Float.min(m, n)));
         }),
       custom_statics: None,
-    },
-    {
-      name: FloatMax,
+    }
+  | FloatMax => {
       arg: Prod([float(), float()]),
       ret: Atom(Float),
       imp:
@@ -237,11 +212,10 @@ let numeric_fns: list(BuiltinsUtil.fn) =
           Some(Exp.float(Stdlib.Float.max(m, n)));
         }),
       custom_statics: None,
-    },
-    {
+    }
+  | FloatClamp => {
       /* clamp(x, lo, hi). Bounds are ordered defensively so a caller passing
          them the wrong way round still gets a value inside the interval. */
-      name: FloatClamp,
       arg: Prod([float(), float(), float()]),
       ret: Atom(Float),
       imp:
@@ -253,228 +227,211 @@ let numeric_fns: list(BuiltinsUtil.fn) =
           Some(Exp.float(Stdlib.Float.min(hi, Stdlib.Float.max(lo, x))));
         }),
       custom_statics: None,
-    },
-  ]
-  @ List.map(Atom.mod_builtins, ~f=of_atom_mod_builtin);
+    };
 
-let string_fns: list(BuiltinsUtil.fn) = [
-  {
-    name: StringLength,
-    arg: Atom(String),
-    ret: Atom(Int),
-    imp: d => {
-      let-unbox s = (Atom(String), d);
-      Some(Exp.int(HazelString.length(s)));
-    },
-    custom_statics: None,
-  },
-  {
-    name: StringTrim,
-    arg: Atom(String),
-    ret: Atom(String),
-    imp: d => {
-      let-unbox s = (Atom(String), d);
-      Some(Exp.string(HazelString.trim(s)));
-    },
-    custom_statics: None,
-  },
-  {
-    name: StringEscaped,
-    arg: Atom(String),
-    ret: Atom(String),
-    imp: d => {
-      let-unbox s = (Atom(String), d);
-      Some(Exp.string(HazelString.escaped(s)));
-    },
-    custom_statics: None,
-  },
-  {
-    name: StringUnescaped,
-    arg: Atom(String),
-    ret: Atom(String),
-    imp: d => {
-      let-unbox s = (Atom(String), d);
-      Some(Exp.string(Scanf.unescaped(s)));
-    },
-    custom_statics: None,
-  },
-  {
-    name: StringUppercase,
-    arg: Atom(String),
-    ret: Atom(String),
-    imp: d => {
-      let-unbox s = (Atom(String), d);
-      Some(Exp.string(HazelString.uppercase(s)));
-    },
-    custom_statics: None,
-  },
-  {
-    name: StringLowercase,
-    arg: Atom(String),
-    ret: Atom(String),
-    imp: d => {
-      let-unbox s = (Atom(String), d);
-      Some(Exp.string(HazelString.lowercase(s)));
-    },
-    custom_statics: None,
-  },
-  {
-    name: StringCapitalize,
-    arg: Atom(String),
-    ret: Atom(String),
-    imp: d => {
-      let-unbox s = (Atom(String), d);
-      Some(Exp.string(HazelString.capitalize(s)));
-    },
-    custom_statics: None,
-  },
-  {
-    name: StringUncapitalize,
-    arg: Atom(String),
-    ret: Atom(String),
-    imp: d => {
-      let-unbox s = (Atom(String), d);
-      Some(Exp.string(HazelString.uncapitalize(s)));
-    },
-    custom_statics: None,
-  },
-  {
-    name: StringJoin,
-    arg: Prod([string(), list(string())]),
-    ret: Atom(String),
-    imp:
-      binary((d1, d2) => {
-        let string_of: DHExp.t => option(string) =
-          d => {
-            let-unbox s = (Atom(String), d);
-            Some(s);
+let string_fn: BuiltinFun.string_fn => BuiltinsUtil.fn =
+  fun
+  | Length => {
+      arg: Atom(String),
+      ret: Atom(Int),
+      imp: d => {
+        let-unbox s = (Atom(String), d);
+        Some(Exp.int(HazelString.length(s)));
+      },
+      custom_statics: None,
+    }
+  | Trim => {
+      arg: Atom(String),
+      ret: Atom(String),
+      imp: d => {
+        let-unbox s = (Atom(String), d);
+        Some(Exp.string(HazelString.trim(s)));
+      },
+      custom_statics: None,
+    }
+  | Escaped => {
+      arg: Atom(String),
+      ret: Atom(String),
+      imp: d => {
+        let-unbox s = (Atom(String), d);
+        Some(Exp.string(HazelString.escaped(s)));
+      },
+      custom_statics: None,
+    }
+  | Unescaped => {
+      arg: Atom(String),
+      ret: Atom(String),
+      imp: d => {
+        let-unbox s = (Atom(String), d);
+        Some(Exp.string(Scanf.unescaped(s)));
+      },
+      custom_statics: None,
+    }
+  | Uppercase => {
+      arg: Atom(String),
+      ret: Atom(String),
+      imp: d => {
+        let-unbox s = (Atom(String), d);
+        Some(Exp.string(HazelString.uppercase(s)));
+      },
+      custom_statics: None,
+    }
+  | Lowercase => {
+      arg: Atom(String),
+      ret: Atom(String),
+      imp: d => {
+        let-unbox s = (Atom(String), d);
+        Some(Exp.string(HazelString.lowercase(s)));
+      },
+      custom_statics: None,
+    }
+  | Capitalize => {
+      arg: Atom(String),
+      ret: Atom(String),
+      imp: d => {
+        let-unbox s = (Atom(String), d);
+        Some(Exp.string(HazelString.capitalize(s)));
+      },
+      custom_statics: None,
+    }
+  | Uncapitalize => {
+      arg: Atom(String),
+      ret: Atom(String),
+      imp: d => {
+        let-unbox s = (Atom(String), d);
+        Some(Exp.string(HazelString.uncapitalize(s)));
+      },
+      custom_statics: None,
+    }
+  | Join => {
+      arg: Prod([string(), list(string())]),
+      ret: Atom(String),
+      imp:
+        binary((d1, d2) => {
+          let string_of: DHExp.t => option(string) = (
+            d => {
+              let-unbox s = (Atom(String), d);
+              Some(s);
+            }
+          );
+          let-unbox s1 = (Atom(String), d1);
+          let-unbox xs = (ListLit, d2);
+          let* xs' = List.map(~f=string_of, xs) |> Util.OptUtil.sequence;
+          Some(Exp.string(String.concat(~sep=s1, xs')));
+        }),
+      custom_statics: None,
+    }
+  | Sub => {
+      arg: Prod([string(), int(), int()]),
+      ret: Atom(String),
+      imp:
+        /* Offsets and lengths are in graphemes, so a slice never splits a
+           cluster; out-of-range slices still land in an IndexOutOfBounds hole. */
+        ternary((d1, d2, d3) => {
+          open Exp;
+          let-unbox s = (Atom(String), d1);
+          let-unbox idx = (Atom(Int), d2);
+          let-unbox len = (Atom(Int), d3);
+          let sliced =
+            switch (Bigint.to_int(idx), Bigint.to_int(len)) {
+            | (Some(idx), Some(len)) => HazelString.sub(s, idx, len)
+            | _ => None
+            };
+          switch (sliced) {
+          | Some(sliced) => Some(string(sliced))
+          | None =>
+            Some(
+              dynamic_error_hole(
+                ap(Forward, builtin_fun(String(Sub)), tuple([d1, d2, d3])),
+                IndexOutOfBounds,
+              ),
+            )
           };
-        let-unbox s1 = (Atom(String), d1);
-        let-unbox xs = (ListLit, d2);
-        let* xs' = List.map(~f=string_of, xs) |> Util.OptUtil.sequence;
-        Some(Exp.string(String.concat(~sep=s1, xs')));
-      }),
-    custom_statics: None,
-  },
-  {
-    name: StringSub,
-    arg: Prod([string(), int(), int()]),
-    ret: Atom(String),
-    imp:
-      /* Offsets and lengths are in graphemes, so a slice never splits a
-         cluster; out-of-range slices still land in an IndexOutOfBounds hole. */
-      ternary((d1, d2, d3) => {
-        open Exp;
-        let-unbox s = (Atom(String), d1);
-        let-unbox idx = (Atom(Int), d2);
-        let-unbox len = (Atom(Int), d3);
-        let sliced =
-          switch (Bigint.to_int(idx), Bigint.to_int(len)) {
-          | (Some(idx), Some(len)) => HazelString.sub(s, idx, len)
-          | _ => None
-          };
-        switch (sliced) {
-        | Some(sliced) => Some(string(sliced))
-        | None =>
+        }),
+      custom_statics: None,
+    }
+  | Split => {
+      arg: Prod([string(), string()]),
+      ret: List(string()),
+      imp:
+        /* d1 is the (literal) separator, d2 the string being split. */
+        binary((d1, d2) => {
+          open Exp;
+          let-unbox sep = (Atom(String), d1);
+          let-unbox s = (Atom(String), d2);
+          let parts =
+            HazelString.split(sep, s) |> List.map(~f=s => string(s));
+          Some(list_lit(parts));
+        }),
+      custom_statics: None,
+    }
+  | Match => {
+      arg: Prod([string(), string()]),
+      ret: Atom(Bool),
+      imp:
+        binary((d1, d2) => {
+          let-unbox regexp = (Atom(String), d1);
+          let-unbox str = (Atom(String), d2);
+          Some(Exp.bool(HazelString.matches(regexp, str)));
+        }),
+      custom_statics: None,
+    }
+  | Replace => {
+      arg: Prod([string(), string(), string()]),
+      ret: Atom(String),
+      imp:
+        ternary((d1, d2, d3) => {
+          let-unbox regexp = (Atom(String), d1);
+          let-unbox str = (Atom(String), d2);
+          let-unbox repl = (Atom(String), d3);
+          Some(Exp.string(HazelString.replace(regexp, str, repl)));
+        }),
+      custom_statics: None,
+    }
+  | Search => {
+      arg: Prod([string(), string(), int()]),
+      ret: Atom(Int),
+      imp:
+        ternary((d1, d2, d3) => {
+          /* Start index and result are both grapheme offsets, so the result
+             feeds straight into string_sub. -1 if not found. */
+          let-unbox regexp = (Atom(String), d1);
+          let-unbox str = (Atom(String), d2);
+          let-unbox idx = (Atom(Int), d3);
           Some(
-            dynamic_error_hole(
-              ap(Forward, builtin_fun(StringSub), tuple([d1, d2, d3])),
-              IndexOutOfBounds,
+            Exp.int(
+              switch (Bigint.to_int(idx)) {
+              | None => (-1)
+              | Some(idx) => HazelString.search(regexp, str, idx)
+              },
             ),
-          )
-        };
-      }),
-    custom_statics: None,
-  },
-  {
-    name: StringSplit,
-    arg: Prod([string(), string()]),
-    ret: List(string()),
-    imp:
-      /* d1 is the (literal) separator, d2 the string being split. */
-      binary((d1, d2) => {
-        open Exp;
-        let-unbox sep = (Atom(String), d1);
-        let-unbox s = (Atom(String), d2);
-        let parts = HazelString.split(sep, s) |> List.map(~f=s => string(s));
-        Some(list_lit(parts));
-      }),
-    custom_statics: None,
-  },
-  {
-    name: StringMatch,
-    arg: Prod([string(), string()]),
-    ret: Atom(Bool),
-    imp:
-      binary((d1, d2) => {
-        let-unbox regexp = (Atom(String), d1);
-        let-unbox str = (Atom(String), d2);
-        Some(Exp.bool(HazelString.matches(regexp, str)));
-      }),
-    custom_statics: None,
-  },
-  {
-    name: StringReplace,
-    arg: Prod([string(), string(), string()]),
-    ret: Atom(String),
-    imp:
-      ternary((d1, d2, d3) => {
-        let-unbox regexp = (Atom(String), d1);
-        let-unbox str = (Atom(String), d2);
-        let-unbox repl = (Atom(String), d3);
-        Some(Exp.string(HazelString.replace(regexp, str, repl)));
-      }),
-    custom_statics: None,
-  },
-  {
-    name: StringSearch,
-    arg: Prod([string(), string(), int()]),
-    ret: Atom(Int),
-    imp:
-      ternary((d1, d2, d3) => {
-        /* Start index and result are both grapheme offsets, so the result
-           feeds straight into string_sub. -1 if not found. */
-        let-unbox regexp = (Atom(String), d1);
-        let-unbox str = (Atom(String), d2);
-        let-unbox idx = (Atom(Int), d3);
-        Some(
-          Exp.int(
-            switch (Bigint.to_int(idx)) {
-            | None => (-1)
-            | Some(idx) => HazelString.search(regexp, str, idx)
-            },
-          ),
-        );
-      }),
-    custom_statics: None,
-  },
-];
+          );
+        }),
+      custom_statics: None,
+    };
 
-let pair_fns: list(BuiltinsUtil.fn) = [
-  {
-    name: Fst,
-    arg: Prod([unknown(Internal), unknown(Internal)]),
-    ret: Unknown(Internal),
-    imp: d => {
-      let-unbox t = (Tuple(2), d);
-      switch (t) {
-      | [x, _] => Some(x)
-      | _ => None
-      };
-    },
-    custom_statics: None,
+let fst_fn: BuiltinsUtil.fn = {
+  arg: Prod([unknown(Internal), unknown(Internal)]),
+  ret: Unknown(Internal),
+  imp: d => {
+    let-unbox t = (Tuple(2), d);
+    switch (t) {
+    | [x, _] => Some(x)
+    | _ => None
+    };
   },
-  {
-    name: Snd,
-    arg: Prod([unknown(Internal), unknown(Internal)]),
-    ret: Unknown(Internal),
-    imp: d => {
-      let-unbox t = (Tuple(2), d);
-      switch (t) {
-      | [_, y] => Some(y)
-      | _ => None
-      };
-    },
-    custom_statics: None,
+  custom_statics: None,
+};
+
+let snd_fn: BuiltinsUtil.fn = {
+  arg: Prod([unknown(Internal), unknown(Internal)]),
+  ret: Unknown(Internal),
+  imp: d => {
+    let-unbox t = (Tuple(2), d);
+    switch (t) {
+    | [_, y] => Some(y)
+    | _ => None
+    };
   },
-];
+  custom_statics: None,
+};

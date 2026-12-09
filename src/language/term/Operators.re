@@ -437,15 +437,10 @@ let op_name = (op: op_bin): string =>
   | Poly(NotEquals) => "poly_neq"
   };
 
-let builtins = {
-  Atom.(
-    all_of_op_bin
-    |> List.filter_map(~f=op =>
-         switch (semantics_of_bin_op(op)) {
-         | Undefined(_) => None
-         | DefinedPoly(_) => None
-         | Defined(x, y, z, f) => Some((op, TwoFun(x, y, z, f)))
-         }
-       )
-  );
-};
+/* The operator as a builtin function, when it has fixed atom types. */
+let builtin_of_op = (op: op_bin): option(Atom.builtin) =>
+  switch (semantics_of_bin_op(op)) {
+  | Undefined(_)
+  | DefinedPoly(_) => None
+  | Defined(x, y, z, f) => Some(Atom.TwoFun(x, y, z, f))
+  };

@@ -7,14 +7,9 @@ let ord_eq_testable: testable(DHExp.t) =
     DHExp.term_of(a) == DHExp.term_of(b)
   );
 
-let builtin_fun = testable(BuiltinFun.pp, BuiltinFun.equal);
-
 let invert_ord_tests = {
   let imp = BuiltinsADT.invert_ord.imp;
   [
-    test_case("invert_ord name is InvertOrd", `Quick, () =>
-      check(builtin_fun, "name", InvertOrd, BuiltinsADT.invert_ord.name)
-    ),
     test_case("invert_ord(Lt) = Gt", `Quick, () =>
       check(
         option(ord_eq_testable),
@@ -52,17 +47,10 @@ let invert_ord_tests = {
 
 let of_atom_compare_tests = {
   /* of_atom_compare on an Int compare entry */
-  let fn =
-    BuiltinsADT.of_atom_compare((
-      Atom.Int,
-      Atom.Cmp(Atom.Int, Bigint.compare),
-    ));
+  let fn = BuiltinsADT.of_atom_compare(Atom.Cmp(Atom.Int, Bigint.compare));
   let big = i => IdTagged.FreshGrammar.Exp.big_int(Bigint.of_int(i));
   let pair = (a, b) => IdTagged.FreshGrammar.Exp.tuple([big(a), big(b)]);
   [
-    test_case("of_atom_compare: preserves the name", `Quick, () =>
-      check(builtin_fun, "name", Compare(Int), fn.name)
-    ),
     test_case("of_atom_compare: 1 < 2 returns Lt", `Quick, () =>
       check(
         option(ord_eq_testable),

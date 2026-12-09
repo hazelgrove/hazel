@@ -817,11 +817,8 @@ module Transition = (EV: EV_MODE) => {
             });
           } else {
             let builtin =
-              List.Assoc.find(
-                Builtins.forms_init,
-                ~equal=BuiltinFun.equal,
-                ident,
-              )
+              Builtins.fn_of(ident)
+              |> Option.map(~f=(fn: BuiltinsUtil.fn) => fn.imp)
               |> OptUtil.get(() => {
                    /* This exception should never be raised because there is
                       no way for the user to create a BuiltinFun. They are all
