@@ -3,9 +3,6 @@ open Language;
 
 let builtin_fun = testable(BuiltinFun.pp, BuiltinFun.equal);
 
-let names = (fs: list(BuiltinFun.t)): list(string) =>
-  List.map(fs, ~f=BuiltinFun.to_string) |> List.sort(~compare=String.compare);
-
 let tests = (
   "BuiltinFun",
   [
@@ -50,18 +47,9 @@ let tests = (
         )
       )
     ),
-    test_case("of_string: names with no builtin", `Quick, () =>
-      List.iter(
-        ["poly_eq", "int_of_int", "bool_compare", "bool_mod", "mod"], ~f=s =>
+    test_case("of_string: names of no variant", `Quick, () =>
+      List.iter(["mod", "string_nope", ""], ~f=s =>
         check(option(builtin_fun), s, None, BuiltinFun.of_string(s))
-      )
-    ),
-    test_case("all is exactly the implemented builtins", `Quick, () =>
-      check(
-        list(string),
-        "names",
-        names(List.map(Builtins.forms_init, ~f=fst)),
-        names(BuiltinFun.all),
       )
     ),
   ],

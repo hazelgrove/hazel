@@ -50,7 +50,7 @@ let evaluation_tests = [
     dynamic_error_hole(
       ap(
         Forward,
-        builtin_fun(StringSub),
+        builtin_fun(String(Sub)),
         tuple([string("abc"), int(5), int(2)]),
       ),
       IndexOutOfBounds,

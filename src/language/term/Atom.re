@@ -244,12 +244,6 @@ let compare_of_cls: cls => option(compare_entry) =
   | String => Some(Cmp(String, String.compare))
   | Bool => None;
 
-let compare_builtins: list((cls, compare_entry)) =
-  all_of_cls
-  |> List.filter_map(~f=cls =>
-       compare_of_cls(cls) |> Option.map(~f=entry => (cls, entry))
-     );
-
 /* Remainder per class, for the mod builtins; dividing by zero is an error.
  * Exhaustive on cls, like compare_of_cls. Bool and String have no mod. */
 type mod_entry =
@@ -278,29 +272,16 @@ let mod_of_cls: cls => option(mod_entry) = {
   | String => None;
 };
 
-let mod_builtins: list((cls, mod_entry)) =
-  all_of_cls
-  |> List.filter_map(~f=cls =>
-       mod_of_cls(cls) |> Option.map(~f=entry => (cls, entry))
-     );
-
 /* The classes a value of class from_ converts to. */
 let conversions_from = (from_: cls): list(cls) =>
   all_of_cls |> List.filter(~f=to_ => !equal_cls(from_, to_));
 
-/* Each conversion as (from, to_) with its implementation. */
-let converter_builtins: list(((cls, cls), builtin)) =
-  all_of_cls
-  |> List.concat_map(~f=cls1 =>
-       conversions_from(cls1)
-       |> List.map(~f=cls2 =>
-            (
-              (cls1, cls2),
-              {
-                let.cls W(cls1) = cls1;
-                let.cls W(cls2) = cls2;
-                OneFun(cls1, cls2, convert(cls1, cls2));
-              },
-            )
-          )
-     );
+/* The conversion from one class to another; None from a class to itself. */
+let converter = (from: cls, to_: cls): option(builtin) =>
+  if (equal_cls(from, to_)) {
+    None;
+  } else {
+    let.cls W(k1) = from;
+    let.cls W(k2) = to_;
+    Some(OneFun(k1, k2, convert(k1, k2)));
+  };

@@ -24,22 +24,5 @@ let tests = (
         )
       )
     ),
-    test_case(
-      "compare_builtins: every class but Bool has a compare", `Quick, () =>
-      check(
-        list(cls),
-        "classes",
-        [Int, SInt, Nat, Float, String],
-        List.map(Atom.compare_builtins, ~f=fst),
-      )
-    ),
-    test_case("mod_builtins: the number classes have a mod", `Quick, () =>
-      check(
-        list(cls),
-        "classes",
-        [Int, SInt, Nat, Float],
-        List.map(Atom.mod_builtins, ~f=fst),
-      )
-    ),
   ],
 );

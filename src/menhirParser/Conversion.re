@@ -312,7 +312,10 @@ module rec Exp: {
       )
     | Use(t, e) => use(Typ.of_menhir_ast(t), of_menhir_ast(e))
     | BuiltinFun(s) =>
-      switch (Language.BuiltinFun.of_string(s)) {
+      switch (
+        Language.BuiltinFun.of_string(s)
+        |> Option.filter(~f=f => Option.is_some(Language.Builtins.fn_of(f)))
+      ) {
       | Some(f) => builtin_fun(f)
       | None => invalid(s)
       }

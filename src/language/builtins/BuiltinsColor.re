@@ -91,8 +91,7 @@ let mix = (c1: C.t, c2: C.t, t: float): C.t => {
 
 /* --- builtin wrappers --- */
 
-let color_unary = (name, f): BuiltinsUtil.fn => {
-  name,
+let color_unary = (f): BuiltinsUtil.fn => {
   arg: Prod([C.typ, float()]),
   ret: ty,
   imp:
@@ -106,68 +105,59 @@ let color_unary = (name, f): BuiltinsUtil.fn => {
   custom_statics: None,
 };
 
-let builtins: list(BuiltinsUtil.fn) = [
+let color_fn: BuiltinFun.color_fn => BuiltinsUtil.fn =
+  fun
   /* Lightness in percentage POINTS, not a ratio: lighten(c, 10.) is ten
      points up the L axis. Negative darkens, so darken is the mirror. */
-  color_unary(ColorLighten, (c, by) =>
-    map_oklch(((l, ch, h)) => (l +. by, ch, h), c)
-  ),
-  color_unary(ColorDarken, (c, by) =>
-    map_oklch(((l, ch, h)) => (l -. by, ch, h), c)
-  ),
+  | Lighten =>
+    color_unary((c, by) => map_oklch(((l, ch, h)) => (l +. by, ch, h), c))
+  | Darken =>
+    color_unary((c, by) => map_oklch(((l, ch, h)) => (l -. by, ch, h), c))
   /* Chroma is scaled, not offset — chroma ranges differ by hue, so a
      multiplier keeps a saturation change proportionate. */
-  color_unary(ColorSaturate, (c, by) =>
-    map_oklch(((l, ch, h)) => (l, ch *. by, h), c)
-  ),
-  color_unary(ColorRotate, (c, by) =>
-    map_oklch(((l, ch, h)) => (l, ch, h +. by), c)
-  ),
+  | Saturate =>
+    color_unary((c, by) => map_oklch(((l, ch, h)) => (l, ch *. by, h), c))
+  | Rotate =>
+    color_unary((c, by) => map_oklch(((l, ch, h)) => (l, ch, h +. by), c))
   /* Sets the lightness outright, for pinning a color to a known step. */
-  color_unary(ColorWithLightness, (c, l') =>
-    map_oklch(((_, ch, h)) => (l', ch, h), c)
-  ),
-  {
-    name: ColorFade,
-    arg: Prod([C.typ, float()]),
-    ret: ty,
-    imp:
-      binary((d1, d2) => {
-        let-unbox a = (Atom(Float), d2);
-        switch (C.of_exp(d1)) {
-        | Some(c) => Some(C.exp_of(C.Fade(c, clamp(0., 100., a))))
+  | WithLightness =>
+    color_unary((c, l') => map_oklch(((_, ch, h)) => (l', ch, h), c))
+  | Fade => {
+      arg: Prod([C.typ, float()]),
+      ret: ty,
+      imp:
+        binary((d1, d2) => {
+          let-unbox a = (Atom(Float), d2);
+          switch (C.of_exp(d1)) {
+          | Some(c) => Some(C.exp_of(C.Fade(c, clamp(0., 100., a))))
+          | None => None
+          };
+        }),
+      custom_statics: None,
+    }
+  | Lightness => {
+      /* The only component a derivation actually needs to read: it is what lets a
+         program place a color RELATIVE to a scheme's own background and text,
+         instead of against hardcoded lightnesses that only suit one polarity. */
+      arg: ty,
+      ret: Atom(Float),
+      imp: d =>
+        switch (C.of_exp(d)) {
+        | Some(c) => Some(Fresh.Exp.float(lightness(c)))
         | None => None
-        };
-      }),
-    custom_statics: None,
-  },
-  {
-    /* The only component a derivation actually needs to read: it is what lets a
-       program place a color RELATIVE to a scheme's own background and text,
-       instead of against hardcoded lightnesses that only suit one polarity. */
-
-    name: ColorLightness,
-    arg: ty,
-    ret: Atom(Float),
-    imp: d =>
-      switch (C.of_exp(d)) {
-      | Some(c) => Some(Fresh.Exp.float(lightness(c)))
-      | None => None
-      },
-    custom_statics: None,
-  },
-  {
-    name: ColorMix,
-    arg: Prod([C.typ, C.typ, float()]),
-    ret: ty,
-    imp:
-      ternary((d1, d2, d3) => {
-        let-unbox t = (Atom(Float), d3);
-        switch (C.of_exp(d1), C.of_exp(d2)) {
-        | (Some(c1), Some(c2)) => Some(C.exp_of(mix(c1, c2, t)))
-        | _ => None
-        };
-      }),
-    custom_statics: None,
-  },
-];
+        },
+      custom_statics: None,
+    }
+  | Mix => {
+      arg: Prod([C.typ, C.typ, float()]),
+      ret: ty,
+      imp:
+        ternary((d1, d2, d3) => {
+          let-unbox t = (Atom(Float), d3);
+          switch (C.of_exp(d1), C.of_exp(d2)) {
+          | (Some(c1), Some(c2)) => Some(C.exp_of(mix(c1, c2, t)))
+          | _ => None
+          };
+        }),
+      custom_statics: None,
+    };

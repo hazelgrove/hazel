@@ -72,7 +72,7 @@ let tests = (
         bool(true),
         ap(
           Forward,
-          builtin_fun(StringMatch),
+          builtin_fun(String(Match)),
           tuple([string("hazel"), string("hazel")]),
         ),
       )
@@ -83,7 +83,7 @@ let tests = (
         bool(false),
         ap(
           Forward,
-          builtin_fun(StringMatch),
+          builtin_fun(String(Match)),
           tuple([string("hazel"), string("world")]),
         ),
       )
@@ -94,7 +94,7 @@ let tests = (
         string("worldworld"),
         ap(
           Forward,
-          builtin_fun(StringReplace),
+          builtin_fun(String(Replace)),
           tuple([string("ha*zel"), string("hazelhzel"), string("world")]),
         ),
       )
@@ -105,7 +105,7 @@ let tests = (
         int(0),
         ap(
           Forward,
-          builtin_fun(StringSearch),
+          builtin_fun(String(Search)),
           tuple([string("h.+z"), string("hazel"), int(0)]),
         ),
       )
@@ -116,7 +116,7 @@ let tests = (
         int(-1),
         ap(
           Forward,
-          builtin_fun(StringSearch),
+          builtin_fun(String(Search)),
           tuple([string("foo"), string("hazel"), int(0)]),
         ),
       )

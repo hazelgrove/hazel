@@ -1,11 +1,10 @@
 /* The builtin functions a BuiltinFun term can name. Programs refer to a
    builtin by its string name (to_string), which is how it is bound in the
-   initial context; everything after elaboration refers to it by this type. */
+   initial context; everything after elaboration refers to it by this type.
+   Builtins.fn_of maps each to its implementation. */
 
 [@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
-type t =
-  | Print
-  /* numbers */
+type num_fn =
   | IsFinite
   | IsInfinite
   | IsNan
@@ -27,43 +26,59 @@ type t =
   | Round
   | FloatMin
   | FloatMax
-  | FloatClamp
-  /* strings */
-  | StringLength
-  | StringTrim
-  | StringEscaped
-  | StringUnescaped
-  | StringUppercase
-  | StringLowercase
-  | StringCapitalize
-  | StringUncapitalize
-  | StringJoin
-  | StringSub
-  | StringSplit
-  | StringMatch
-  | StringReplace
-  | StringSearch
-  /* pairs and labeled tuples */
-  | Fst
-  | Snd
+  | FloatClamp;
+
+/* Each is named string_<name>. */
+[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+type string_fn =
+  | Length
+  | Trim
+  | Escaped
+  | Unescaped
+  | Uppercase
+  | Lowercase
+  | Capitalize
+  | Uncapitalize
+  | Join
+  | Sub
+  | Split
+  | Match
+  | Replace
+  | Search;
+
+/* Operations on labeled tuples. */
+[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+type labels_fn =
   | GroupByLabel
   | ToLvs
   | FromLvs
   | ProjectLabels
   | SelectLabels
   | OmitLabels
-  | OmitAllLabels
-  /* Ord */
+  | OmitAllLabels;
+
+/* Each is named color_<name>. */
+[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+type color_fn =
+  | Lighten
+  | Darken
+  | Saturate
+  | Rotate
+  | WithLightness
+  | Fade
+  | Lightness
+  | Mix;
+
+[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+type t =
+  | Print
+  | Fst
+  | Snd
   | InvertOrd
-  /* colors */
-  | ColorLighten
-  | ColorDarken
-  | ColorSaturate
-  | ColorRotate
-  | ColorWithLightness
-  | ColorFade
-  | ColorLightness
-  | ColorMix
+  | Num(num_fn)
+  | String(string_fn)
+  | Labels(labels_fn)
+  | Color(color_fn)
   /* A binary operator as a function, e.g. int_plus. */
   | Op(Operators.op_bin)
   /* Convert(from, to_), e.g. Convert(Float, Int) is int_of_float. */
@@ -73,9 +88,8 @@ type t =
   /* Mod(cls), e.g. int_mod: the remainder, an error when dividing by zero. */
   | Mod(Atom.cls);
 
-let to_string: t => string =
+let num_name: num_fn => string =
   fun
-  | Print => "print"
   | IsFinite => "is_finite"
   | IsInfinite => "is_infinite"
   | IsNan => "is_nan"
@@ -97,71 +111,61 @@ let to_string: t => string =
   | Round => "round"
   | FloatMin => "float_min"
   | FloatMax => "float_max"
-  | FloatClamp => "float_clamp"
-  | StringLength => "string_length"
-  | StringTrim => "string_trim"
-  | StringEscaped => "string_escaped"
-  | StringUnescaped => "string_unescaped"
-  | StringUppercase => "string_uppercase"
-  | StringLowercase => "string_lowercase"
-  | StringCapitalize => "string_capitalize"
-  | StringUncapitalize => "string_uncapitalize"
-  | StringJoin => "string_join"
-  | StringSub => "string_sub"
-  | StringSplit => "string_split"
-  | StringMatch => "string_match"
-  | StringReplace => "string_replace"
-  | StringSearch => "string_search"
-  | Fst => "fst"
-  | Snd => "snd"
+  | FloatClamp => "float_clamp";
+
+let string_name: string_fn => string =
+  fun
+  | Length => "length"
+  | Trim => "trim"
+  | Escaped => "escaped"
+  | Unescaped => "unescaped"
+  | Uppercase => "uppercase"
+  | Lowercase => "lowercase"
+  | Capitalize => "capitalize"
+  | Uncapitalize => "uncapitalize"
+  | Join => "join"
+  | Sub => "sub"
+  | Split => "split"
+  | Match => "match"
+  | Replace => "replace"
+  | Search => "search";
+
+let labels_name: labels_fn => string =
+  fun
   | GroupByLabel => "group_by_label"
   | ToLvs => "to_lvs"
   | FromLvs => "from_lvs"
   | ProjectLabels => "project_labels"
   | SelectLabels => "select_labels"
   | OmitLabels => "omit_labels"
-  | OmitAllLabels => "omit_all_labels"
+  | OmitAllLabels => "omit_all_labels";
+
+let color_name: color_fn => string =
+  fun
+  | Lighten => "lighten"
+  | Darken => "darken"
+  | Saturate => "saturate"
+  | Rotate => "rotate"
+  | WithLightness => "with_lightness"
+  | Fade => "fade"
+  | Lightness => "lightness"
+  | Mix => "mix";
+
+let to_string: t => string =
+  fun
+  | Print => "print"
+  | Fst => "fst"
+  | Snd => "snd"
   | InvertOrd => "invert_ord"
-  | ColorLighten => "color_lighten"
-  | ColorDarken => "color_darken"
-  | ColorSaturate => "color_saturate"
-  | ColorRotate => "color_rotate"
-  | ColorWithLightness => "color_with_lightness"
-  | ColorFade => "color_fade"
-  | ColorLightness => "color_lightness"
-  | ColorMix => "color_mix"
+  | Num(f) => num_name(f)
+  | String(f) => "string_" ++ string_name(f)
+  | Labels(f) => labels_name(f)
+  | Color(f) => "color_" ++ color_name(f)
   | Op(op) => Operators.op_name(op)
   | Convert(from, to_) =>
     Atom.cls_string_lower(to_) ++ "_of_" ++ Atom.cls_string_lower(from)
   | Compare(cls) => Atom.cls_string_lower(cls) ++ "_compare"
   | Mod(cls) => Atom.cls_string_lower(cls) ++ "_mod";
-
-/* Only the parameterized constructors can name something that is not a
-   builtin (e.g. Op(Poly(Equals)), Convert(Int, Int)); the generated lists that
-   Builtins registers decide which of their values are. */
-let all =
-  List.filter(
-    all,
-    ~f=
-      fun
-      | Op(op) =>
-        List.exists(Operators.builtins, ~f=((o, _)) =>
-          Operators.equal_op_bin(o, op)
-        )
-      | Convert(from, to_) =>
-        List.exists(Atom.converter_builtins, ~f=(((f, t), _)) =>
-          Atom.equal_cls(f, from) && Atom.equal_cls(t, to_)
-        )
-      | Compare(cls) =>
-        List.exists(Atom.compare_builtins, ~f=((c, _)) =>
-          Atom.equal_cls(c, cls)
-        )
-      | Mod(cls) =>
-        List.exists(Atom.mod_builtins, ~f=((c, _)) =>
-          Atom.equal_cls(c, cls)
-        )
-      | _ => true,
-  );
 
 let of_string = (name: string): option(t) =>
   List.find(all, ~f=b => String.equal(to_string(b), name));
