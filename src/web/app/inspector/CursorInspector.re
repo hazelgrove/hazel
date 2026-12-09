@@ -121,12 +121,82 @@ let view_any = (~globals, any: Any.t) =>
   |> CodeViewable.view_any(~globals, ~settings=code_view_settings)
   |> code_box_container;
 
+let relabel = (typ: Typ.t): (Typ.t, Id.Map.t(list(Id.t))) => {
+  let stamps = ref(Id.Map.empty);
+  let f = (continue, node: Typ.t) => {
+    let ids =
+      List.init(Haz3lcore.PadIds.necessary_ids(node), ~f=_ => Id.mk());
+    stamps :=
+      List.fold(ids, ~init=stamps^, ~f=(acc, id) =>
+        Id.Map.add(id, IdTagged.ids(node), acc)
+      );
+    continue({
+      ...node,
+      annotation: {
+        ...node.annotation,
+        ids,
+      },
+    });
+  };
+  let typ = Typ.map_term(~f_typ=f, typ);
+  (typ, stamps^);
+};
+
+let held_tint =
+    (held: list(Globals.TypeSources.held), stamps: list(Id.t)): option(int) =>
+  List.find_map(held, ~f=(h: Globals.TypeSources.held) =>
+    List.exists(stamps, ~f=id => Id.Set.mem(id, TypSource.marks([h.source])))
+      ? Some(h.tint) : None
+  );
+
+let source_attrs =
+    (~globals: Globals.t, ~clickable: bool, stamps: list(Id.t))
+    : list(Attr.t) => {
+  let tint =
+    switch (held_tint(globals.type_sources.held, stamps)) {
+    | Some(tint) => [
+        "type-source-held",
+        "type-source-" ++ Globals.TypeSources.tint_name(tint),
+      ]
+    | None => []
+    };
+  [
+    clss(["type-source", ...tint]),
+    Attr.on_contextmenu(evt =>
+      Effect.Many([
+        Effect.Stop_propagation,
+        Effect.Prevent_default,
+        globals.inject_global(
+          OpenTypeSourceMenu(
+            Float.of_int(evt##.clientX),
+            Float.of_int(evt##.clientY),
+            stamps,
+          ),
+        ),
+      ])
+    ),
+  ]
+  @ (
+    clickable
+      ? [
+        Attr.on_click(_ =>
+          Effect.Many([
+            Effect.Stop_propagation,
+            globals.inject_global(ToggleTypeSource(stamps)),
+          ])
+        ),
+      ]
+      : []
+  );
+};
+
 /* A type as it reads at the cursor among the types shown with it,
    [together] (by default just itself; see Typ.show_vars_in). Each type
    variable the program binds is a link to where it is bound. */
 let view_type =
     (~globals: Globals.t, ~ctx: Ctx.t, ~together=?, typ: Typ.t): Node.t => {
   let tys = Option.value(together, ~default=[typ]);
+  let (typ, stamps) = relabel(typ);
   let (segment, vars) =
     Haz3lcore.TypToSegment.typ_to_segment_shown(
       ~settings=code_view_settings,
@@ -145,18 +215,132 @@ let view_type =
     ),
   ];
   let after_tag = tag => [span_c("binder-tag", [text(tag)])];
+  let sources = tile =>
+    switch (Id.Map.find_opt(tile, stamps)) {
+    | Some(stamps) when !List.is_empty(Typ.valid_ids(stamps)) =>
+      Some(Typ.valid_ids(stamps))
+    | _ => None
+    };
   let extras = (tile: Id.t): option(Code.extras) =>
-    switch (Id.Map.find_opt(tile, vars)) {
-    | Some({site: None, tag: None, _})
-    | None => None
-    | Some({site, tag, _}) =>
+    switch (Id.Map.find_opt(tile, vars), sources(tile)) {
+    | (Some({site: None, tag: None, _}) | None, None) => None
+    | (Some({site: None, tag: None, _}) | None, Some(stamps)) =>
       Some({
-        attrs: Option.value_map(site, ~default=[], ~f=link),
+        attrs: source_attrs(~globals, ~clickable=true, stamps),
+        after: [],
+      })
+    | (Some({site, tag, _}), stamps) =>
+      Some({
+        attrs:
+          Option.value_map(site, ~default=[], ~f=link)
+          @ Option.value_map(stamps, ~default=[], ~f=stamps =>
+              source_attrs(~globals, ~clickable=Option.is_none(site), stamps)
+            ),
         after: Option.value_map(tag, ~default=[], ~f=after_tag),
       })
     };
   CodeViewable.view_segment(~extras, ~globals, segment) |> code_box_container;
 };
+
+let source_menu_view = (~globals: Globals.t): list(Node.t) =>
+  switch (globals.type_sources.menu) {
+  | None => []
+  | Some(menu) =>
+    let item = (label, action: Globals.Action.t) =>
+      div(
+        ~attrs=[
+          clss(["named-menu-item"]),
+          Attr.on_pointerdown(_ =>
+            Effect.Many([
+              Effect.Stop_propagation,
+              Effect.Prevent_default,
+              globals.inject_global(action),
+            ])
+          ),
+        ],
+        [text(label)],
+      );
+    let held =
+      List.exists(
+        menu.sources,
+        ~f=Globals.TypeSources.is_held(globals.type_sources.held),
+      );
+    let jumps =
+      List.mapi(menu.sources, ~f=(i, source) =>
+        item(
+          List.length(menu.sources) > 1
+            ? Printf.sprintf("jump to source %d", i + 1) : "jump to source",
+          JumpToTypeSource(menu.sources, source),
+        )
+      );
+    let binders =
+      List.map(menu.binders, ~f=((binder, name)) =>
+        item("jump to binder " ++ name, JumpToTile(binder))
+      );
+    let toggle =
+      List.is_empty(menu.sources)
+        ? []
+        : [
+          item(
+            held ? "deselect type source" : "select type source",
+            ToggleTypeSource(menu.sources),
+          ),
+        ];
+    let clear =
+      Globals.TypeSources.tints_held(globals.type_sources.held) > 1
+        ? [item("deselect all type sources", ClearTypeSources)] : [];
+    let items = jumps @ binders @ toggle @ clear;
+    let close =
+      Effect.Many([
+        Effect.Stop_propagation,
+        globals.inject_global(CloseTypeSourceMenu),
+      ]);
+    [
+      div(
+        ~attrs=[
+          clss(["context-menu-backdrop"]),
+          Attr.on_pointerdown(_ => close),
+          Attr.on_contextmenu(_ =>
+            Effect.Many([Effect.Prevent_default, close])
+          ),
+        ],
+        [],
+      ),
+      div(
+        ~attrs=[
+          clss([
+            "type-source-menu",
+            "context-menu",
+            "nut-menu",
+            menu.y > Float.of_int(Js_of_ocaml.Dom_html.window##.innerHeight)
+            /. 2.
+              ? "open-up-right" : "open-down-right",
+          ]),
+          Attr.create(
+            "style",
+            Printf.sprintf(
+              "position: fixed; left: %fpx; top: %fpx;",
+              menu.x,
+              menu.y,
+            ),
+          ),
+        ],
+        [
+          div(
+            ~attrs=[clss(["group"])],
+            [
+              div(
+                ~attrs=[clss(["contents"])],
+                List.is_empty(items)
+                  ? [item("no type source here", CloseTypeSourceMenu)]
+                  : items,
+              ),
+            ],
+          ),
+        ],
+      ),
+    ];
+  };
 
 /* A name shown as type syntax that refers to no type variable in scope: a
    sum's constructor, or the binder at the cursor. Unlike view_type, it
@@ -1197,7 +1381,11 @@ let info_for_view = (~quiver: bool, cursor: Cursor.cursor('action)) =>
   };
 
 let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
-  let bar_view = div(~attrs=[Attr.id("bottom-bar")]);
+  let bar_view = nodes =>
+    div(
+      ~attrs=[Attr.id("bottom-bar")],
+      nodes @ source_menu_view(~globals),
+    );
   let err_view = err =>
     bar_view([
       div(

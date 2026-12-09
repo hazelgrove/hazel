@@ -43,6 +43,74 @@ module VisibleRows = {
     };
 };
 
+module TypeSources = {
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  type held = {
+    source: Haz3lcore.Id.t,
+    tint: int,
+  };
+
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  type menu = {
+    x: float,
+    y: float,
+    sources: list(Haz3lcore.Id.t),
+    binders: list((Haz3lcore.Id.t, string)),
+  };
+
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  type t = {
+    held: list(held),
+    menu: option(menu),
+  };
+
+  let init = {
+    held: [],
+    menu: None,
+  };
+
+  let tints = ["a", "b", "c", "d", "e", "f"];
+
+  let tint_name = (tint: int): string =>
+    List.nth_exn(tints, tint mod List.length(tints));
+
+  let is_held = (held: list(held), source: Haz3lcore.Id.t): bool =>
+    List.exists(held, ~f=h => Haz3lcore.Id.equal(h.source, source));
+
+  let next_tint = (held: list(held)): int => {
+    let rec free = tint =>
+      List.exists(held, ~f=h => h.tint == tint) ? free(tint + 1) : tint;
+    free(0);
+  };
+
+  let toggle =
+      (sources: list(Haz3lcore.Id.t), held: list(held)): list(held) =>
+    switch (sources) {
+    | [] => held
+    | _ when List.exists(sources, ~f=is_held(held)) =>
+      List.filter(held, ~f=h =>
+        !List.mem(sources, h.source, ~equal=Haz3lcore.Id.equal)
+      )
+    | _ =>
+      let tint = next_tint(held);
+      held
+      @ List.map(sources, ~f=source =>
+          {
+            source,
+            tint,
+          }
+        );
+    };
+
+  let hold = (sources: list(Haz3lcore.Id.t), held: list(held)): list(held) =>
+    List.exists(sources, ~f=is_held(held)) ? held : toggle(sources, held);
+
+  let tints_held = (held: list(held)): int =>
+    List.map(held, ~f=h => h.tint)
+    |> List.dedup_and_sort(~compare=Int.compare)
+    |> List.length;
+};
+
 module Action = {
   [@deriving (show({with_path: false}), yojson, sexp)]
   type log =
@@ -74,6 +142,11 @@ module Action = {
     | SetMetaDown(bool)
     | SetSettingsFilter(string)
     | UpdateVisibleRows(VisibleRows.t)
+    | ToggleTypeSource(list(Haz3lcore.Id.t))
+    | JumpToTypeSource(list(Haz3lcore.Id.t), Haz3lcore.Id.t)
+    | OpenTypeSourceMenu(float, float, list(Haz3lcore.Id.t))
+    | CloseTypeSourceMenu
+    | ClearTypeSources
     | RethrowException
     | ClearException
     | RestoreLastKnownGood;
@@ -90,6 +163,7 @@ module Model = {
     visible_rows: option(VisibleRows.t),
     /* the settings panel's filter text; not saved */
     settings_filter: string,
+    type_sources: TypeSources.t,
     // Calculated:
     color_highlights: option(ColorSteps.colorMap),
     // Other:
@@ -116,6 +190,7 @@ module Model = {
     meta_down: false,
     visible_rows: None,
     settings_filter: "",
+    type_sources: TypeSources.init,
     color_highlights: None,
     inject_global: _ =>
       failwith("Cannot use inject_global outside of the main view function!"),
