@@ -1439,18 +1439,19 @@ module Transition = (EV: EV_MODE) => {
               ModuleBind(
                 env' |> List.map(~f=fst) |> String.concat(~sep=", "),
               );
-            switch (suffix) {
-            | [] =>
-              /* A value: a probed literal keeps its id, so re-traversing
-                 would sample it twice. */
+            switch (Mod.split_pending(suffix)) {
+            | (_, None) =>
+              /* A value, once only inert type items follow: a probed
+                 literal keeps its id, so re-traversing would sample it
+                 twice. */
               Step({
-                expr: Module(prefix') |> rewrap,
+                expr: Module(prefix' @ suffix) |> rewrap,
                 side_effects,
                 kind,
                 is_value: true,
                 at: Some(Mod.rep_id(item)),
               })
-            | _ =>
+            | (_, Some(_)) =>
               /* Fresh id: a probe on the module samples its value once, at
                  this level. The new bindings scope over the items after
                  this one, not the members already evaluated before it. */

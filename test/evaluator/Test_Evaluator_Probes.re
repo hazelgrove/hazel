@@ -1122,6 +1122,11 @@ in m.f(5)|},
     {|let m = ^^probe({ let x = 5 }) in m.x|},
     [(0, ["{ let x = 5 }"])],
   ),
+  probe_line_test(
+    "Probed literal member samples once",
+    {|let m = { let y = ^^probe(2); type T = Int } in m.y|},
+    [(0, ["2"])],
+  ),
 ];
 
 let spread_tests = [
