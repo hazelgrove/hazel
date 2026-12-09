@@ -10,10 +10,13 @@ let tests =
     Test_Statics_Void.tests,
     Test_Statics_Types.tests,
     Test_Statics_Modules.tests,
+    Test_Statics_TypeBinders.tests,
+    Test_Ctx.tests,
   ]
   @ Test_Statics_BuiltinsTupleOperations.tests
   @ [
     Test_Statics_Fixpoint.tests,
     Test_Statics_Properties.tests,
+    Test_Statics_AlphaRenaming.tests,
     Test_Statics_Parens.tests,
   ];
