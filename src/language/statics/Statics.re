@@ -548,9 +548,28 @@ and uexp_to_info_map =
       };
     let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, b.p);
     let scope_co_ctx = CoCtx.mk(ctx, p_ana.ctx, scope_co_ctx);
-    let co_ctx = CoCtx.union([b.def.co_ctx, scope_co_ctx, pat_typ_refs]);
     let requires_fixf =
-      b.is_rec && CoCtx.has_any(co_ctx, Pat.bound_vars(b.p));
+      b.is_rec
+      && CoCtx.has_any(
+           CoCtx.union([b.def.co_ctx, scope_co_ctx, pat_typ_refs]),
+           Pat.bound_vars(b.p),
+         );
+    /* A fixpoint binds the pattern in its definition too, so the names
+       the definition uses recursively are not free in the let, as they
+       are not at fun_id below. Leaving them in made every expression
+       around a recursive let -- a module of recursive helpers, a
+       function with one inside -- read a name that has no provenance
+       in any reuse map, so none of it was ever reused, nor anything
+       that reads it. When an outer binding has the same name, the name
+       did have provenance, but the wrong one: the let depended on that
+       outer binding, which it never reads, and editing it redid the
+       let. */
+    let co_ctx =
+      CoCtx.union([
+        requires_fixf ? CoCtx.mk(ctx, p_ana.ctx, b.def.co_ctx) : b.def.co_ctx,
+        scope_co_ctx,
+        pat_typ_refs,
+      ]);
     let def_elab =
       LabeledTupleHelpers.align_exp_if_needed(ctx, b.def_ana, b.def_elab);
     let (def_elab, m) =
@@ -595,7 +614,17 @@ and uexp_to_info_map =
               }),
               m,
             )
-          | _ => m
+          /* go always writes an InfoExp at a definition's id, so this
+             arm is unreachable; if it ever ran, reuse at fun_id would
+             quietly fail, as without this patch, rather than go wrong. */
+          | Some(
+              Info.InfoDrv(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) |
+              InfoMod(_) |
+              InfoSig(_) |
+              InfoMPat(_) |
+              Secondary(_),
+            )
+          | None => m
           };
         (fixf, m);
       };
@@ -3172,7 +3201,15 @@ and uexp_to_info_map =
                 item,
                 m,
               );
-            /* A type item has no runtime content. */
+            /* Retain a closed manifest definition for stepping. Expand aliases
+               now, while their lexical context is available: later value
+               substitution must not capture names in this type. */
+            let c =
+              with_item(
+                c,
+                item,
+                ModType(tpat, Typ.normalize(ctx, a.ty_def)),
+              );
             (
               {
                 ...c,

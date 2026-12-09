@@ -698,7 +698,7 @@ let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
     /* Normal path: normalize char selection then delete (if any) */
     let z =
       z.selection.content != []
-        ? Zipper.normalize_char_selection(z) |> Zipper.destroy_selection : z;
+        ? Zipper.normalize_and_destroy_selection(z) : z;
     switch (z.caret, neighbor_tokens(z)) {
     /* If we try to insert a quote inside an existing string, or a #
      * in a comment, we are instead moved to the righthand side of
