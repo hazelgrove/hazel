@@ -130,7 +130,7 @@ let drv_error: DrvInfo.error => string =
 let exp_mark_to_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   let common_from_core = () => core_mark_string(ctx, ana, m);
   switch (m) {
-  | Free("abs") when Typ.is_arrow(ana) => "Variable abs is not bound (for integer absolute value, use abs_int)"
+  | Free("abs") when Typ.is_arrow(Typ.weak_head_normalize(ctx, ana)) => "Variable abs is not bound (for integer absolute value, use abs_int)"
   | Free(name) => "Variable " ++ name ++ " is not bound"
   | InexhaustiveMatch(_) => "Match is not exhaustive"
   | IsDeferral(InAp) => "(internal)"

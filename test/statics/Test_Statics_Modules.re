@@ -562,6 +562,34 @@ let test_qualified_type_parameterized_recursive =
     Some(int()),
   );
 
+let test_qualified_type_parameterized_recursive_local_alias =
+  fully_consistent_typecheck(
+    "Qualified type access: recursive parameterized type using module-local alias",
+    {|module M = { type A = Int; type L(a) = + Nil + Cons(A, a, L(a)) } in let x : M.L(Bool) = Cons(1, true, Nil) in 0|},
+    Some(int()),
+  );
+
+let test_error_qualified_type_parameterized_recursive_local_alias =
+  inconsistent_typecheck(
+    "Qualified type access: recursive parameterized type rejects wrong type for module-local alias",
+    {|module M = { type A = Int; type L(a) = + Nil + Cons(A, a, L(a)) } in let x : M.L(Bool) = Cons("WRONG", true, Nil) in x|}
+    |> parse_exp,
+  );
+
+let test_error_qualified_type_parameterized_recursive_shadowing_local_alias =
+  inconsistent_typecheck(
+    "Qualified type access: recursive parameterized type expands shadowing module-local alias",
+    {|type A = String in module M = { type A = Int; type L(a) = + Nil + Cons(A, a, L(a)) } in let x : M.L(Bool) = Cons("WRONG", true, Nil) in x|}
+    |> parse_exp,
+  );
+
+let test_error_qualified_type_recursive_local_alias =
+  inconsistent_typecheck(
+    "Qualified type access: recursive type expands module-local alias",
+    {|module M = { type A = Int; type L = + Nil + Cons(A, L) } in let x : M.L = Cons("WRONG", Nil) in x|}
+    |> parse_exp,
+  );
+
 let test_qualified_type_parameterized_shadowed_outer =
   fully_consistent_typecheck(
     "Qualified type access: parameterized export preserves shadowed outer alias",
@@ -944,12 +972,11 @@ let z : M.P.A = 1 in
 z + 1|},
   );
 
-/* [L]'s [A] is [M]'s item, Int. A recursive type item is exported without
-   its earlier items expanded, so the later alias [A], Bool, captures it:
-   false errors. */
+/* [L]'s [A] is [M]'s item, Int. Recursive type items expand earlier module
+   items on export, so the later alias [A], Bool, does not capture it. */
 let test_module_recursive_type_keeps_earlier_item =
-  skip_known_bug(
-    ~fixed_errors=0,
+  reports_errors(
+    0,
     "A module's recursive type naming an earlier item of the module is not captured by a later alias",
     {|module M = { type A = Int; type L = Nil + Cons(A, L) } in
 type A = Bool in
@@ -1093,6 +1120,10 @@ let tests = (
     /* Qualified type access aliasing tests (Phase 1b) */
     test_qualified_type_parameterized,
     test_qualified_type_parameterized_recursive,
+    test_qualified_type_parameterized_recursive_local_alias,
+    test_error_qualified_type_parameterized_recursive_local_alias,
+    test_error_qualified_type_parameterized_recursive_shadowing_local_alias,
+    test_error_qualified_type_recursive_local_alias,
     test_qualified_type_parameterized_shadowed_outer,
     test_qualified_recursive_type,
     test_qualified_type_var_alias,

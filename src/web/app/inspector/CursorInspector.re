@@ -727,7 +727,7 @@ let exp_mark_err_view =
       ),
     );
   switch (m) {
-  | Free("abs") when Typ.is_arrow(ana) =>
+  | Free("abs") when Typ.is_arrow(Typ.weak_head_normalize(ctx, ana)) =>
     div_err([
       code("abs"),
       text("not found; for integer absolute value, use"),

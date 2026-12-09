@@ -42,7 +42,9 @@ type typ =
   | Bool
   | Var(names)
   | Arrow(typ, typ)
-  | Poly(names, typ)
+  | Poly(list(names), typ)
+  | TypAbs(list(names), typ)
+  | TypParamAp(typ, list(typ))
   | Rec(names, typ);
 
 type exp =
@@ -52,12 +54,12 @@ type exp =
   | Asc(exp, typ)
   | If(exp, exp, exp)
   | Ap(exp, exp)
-  | TypAp(exp, typ)
-  | TypFun(names, exp)
+  | TypAp(exp, list(typ))
+  | TypFun(list(names), exp)
   | Fun(names, typ, exp)
-  /* `type a = t in e`: [t] is in [a]'s scope, so the alias may be
-     recursive. */
-  | Alias(names, typ, exp)
+  /* `type a(p1, …) = t in e`: [t] is in [a] and [p1, …]'s scope, so the
+     alias may be recursive. */
+  | Alias(names, list(names), typ, exp)
   /* `let x : t = d in e`, with [d] one [defines_let] accepts: [x] is not
      in scope in [d]. */
   | Let(names, typ, exp, exp)
@@ -98,15 +100,29 @@ let defines_let = (d: exp): bool =>
 module Print = {
   module AST = MenhirParser.AST;
 
+  let tpat_of = (side, bs: list(names)): AST.tpat =>
+    switch (bs) {
+    | [b] => VarTPat(on(side, b))
+    | bs => TupleTPat(List.map(bs, ~f=b => AST.VarTPat(on(side, b))))
+    };
+
   let rec typ = (side, t: typ): AST.typ =>
     switch (t) {
     | Int => IntType
     | Bool => BoolType
     | Var(a) => TypVar(on(side, a))
     | Arrow(t1, t2) => ParenTyp(ArrowType(typ(side, t1), typ(side, t2)))
-    | Poly(a, t) =>
-      ParenTyp(PolyType(VarTPat(on(side, a)), typ(side, t)))
+    | Poly(bs, t) => ParenTyp(PolyType(tpat_of(side, bs), typ(side, t)))
+    | TypAbs(bs, t) =>
+      ParenTyp(TypAbsType(tpat_of(side, bs), typ(side, t)))
+    | TypParamAp(t, args) =>
+      ParenTyp(TypParamAp(typ(side, t), typ_arg(side, args)))
     | Rec(a, t) => ParenTyp(RecType(VarTPat(on(side, a)), typ(side, t)))
+    }
+  and typ_arg = (side, ts: list(typ)): AST.typ =>
+    switch (ts) {
+    | [t] => typ(side, t)
+    | ts => TypTuple(List.map(ts, ~f=typ(side)))
     };
 
   let rec exp = (side, e: exp): AST.exp => {
@@ -122,10 +138,18 @@ module Print = {
     | Asc(e, t) => ParenExp(Asc(exp(e), typ(t)))
     | If(c, e1, e2) => ParenExp(If(exp(c), exp(e1), exp(e2)))
     | Ap(e1, e2) => ParenExp(ApExp(exp(e1), exp(e2)))
-    | TypAp(e, t) => ParenExp(TypAp(exp(e), typ(t)))
-    | TypFun(a, e) => ParenExp(TypFun(tvar(a), exp(e)))
+    | TypAp(e, args) => ParenExp(TypAp(exp(e), typ_arg(side, args)))
+    | TypFun(bs, e) => ParenExp(TypFun(tpat_of(side, bs), exp(e)))
     | Fun(x, t, e) => ParenExp(fun_(x, t, exp(e)))
-    | Alias(a, t, e) => ParenExp(TyAlias(tvar(a), typ(t), exp(e)))
+    | Alias(a, [], t, e) => ParenExp(TyAlias(tvar(a), typ(t), exp(e)))
+    | Alias(a, ps, t, e) =>
+      ParenExp(
+        TyAlias(
+          ParamTPat(on(side, a), List.map(ps, ~f=tvar)),
+          typ(t),
+          exp(e),
+        ),
+      )
     | Let(x, t, d, e) =>
       ParenExp(Let(AscPat(var(x), typ(t)), exp(d), exp(e)))
     | LetFun(f, t1, t2, x, d, e) =>
@@ -199,22 +223,49 @@ let some = (g: Gen.t('a)): choice('a) => rs => Some(g(rs));
 
 /* A binder of [sort], named on each side from its pool two times in
    three, else apart. [counter] numbers the names apart. */
-let binder = (counter, sort, rs): bound => {
-  let pick = () =>
-    if (Gen.int_bound(2, rs) < 2) {
-      Gen.oneofl(pool(sort), rs);
+let binder_avoiding = (counter, sort, ~avoid_left, ~avoid_right, rs): bound => {
+  let pick = avoid => {
+    let avail =
+      List.filter(pool(sort), ~f=n =>
+        !List.mem(avoid, n, ~equal=String.equal)
+      );
+    if (!List.is_empty(avail) && Gen.int_bound(2, rs) < 2) {
+      Gen.oneofl(avail, rs);
     } else {
       incr(counter);
       "n" ++ string_of_int(counter^);
     };
-  let left = pick();
+  };
+  let left = pick(avoid_left);
   {
     sort,
     names: {
       left,
-      right: pick(),
+      right: pick(avoid_right),
     },
   };
+};
+
+let binder = (counter, sort, rs): bound =>
+  binder_avoiding(counter, sort, ~avoid_left=[], ~avoid_right=[], rs);
+
+/* [n] binders of [sort] with distinct names on each side, so a multi-binder
+   list (`poly a, b`, `type T(a, b)`) never gets a DuplicateVar error on one
+   side alone. */
+let binders = (counter, sort, n, rs): list(bound) => {
+  let rec go = (k, avoid_left, avoid_right, acc) =>
+    if (k <= 0) {
+      List.rev(acc);
+    } else {
+      let b = binder_avoiding(counter, sort, ~avoid_left, ~avoid_right, rs);
+      go(
+        k - 1,
+        [b.names.left, ...avoid_left],
+        [b.names.right, ...avoid_right],
+        [b, ...acc],
+      );
+    };
+  go(n, [], [], []);
 };
 
 /* A reference of [sort] to a binder in [scope] that no newer binder it
@@ -267,14 +318,30 @@ let rec typ = (counter, scope, fuel, rs): typ => {
   let free = rs =>
     Option.map(unbound(Type, scope, rs), ~f=(a): typ => Var(a));
   let arrow = some(rs => Arrow(sub(rs), sub(rs)));
-  let binding = (mk, rs) => {
-    let a = binder(counter, Type, rs);
-    Some(mk(a.names, sub(~scope=[a, ...scope], rs)));
+  let multi_binding = (mk, rs) => {
+    let bs = binders(counter, Type, 1 + Gen.int_bound(1, rs), rs);
+    let ns = List.map(bs, ~f=b => b.names);
+    Some(mk(ns, sub(~scope=List.rev(bs) @ scope, rs)));
   };
-  let poly = binding((a, t) => Poly(a, t));
-  let rec_ = binding((a, t) => Rec(a, t));
+  let poly = multi_binding((bs, t) => Poly(bs, t));
+  let typ_abs = multi_binding((bs, t) => TypAbs(bs, t));
+  let typ_param_ap =
+    some(rs => {
+      let callee = sub(rs);
+      let args = List.init(1 + Gen.int_bound(1, rs), ~f=_ => sub(rs));
+      TypParamAp(callee, args);
+    });
+  let rec_ = rs => {
+    let a = binder(counter, Type, rs);
+    Some(Rec(a.names, sub(~scope=[a, ...scope], rs)));
+  };
   let leaves = [some(leaf), var, var, free];
-  pick(rs, fuel <= 1 ? leaves : leaves @ [arrow, arrow, poly, rec_], ~leaf);
+  pick(
+    rs,
+    fuel <= 1
+      ? leaves : leaves @ [arrow, arrow, poly, typ_abs, typ_param_ap, rec_],
+    ~leaf,
+  );
 };
 
 /* An expression in [scope]: a function only if [fn], a variable only if
@@ -295,11 +362,17 @@ let rec exp = (counter, scope, fuel, ~fn=true, ~var=true, rs): exp => {
   let ascribe = some(rs => Asc(sub(~fn, rs), typ(rs)));
   let if_ = some(rs => If(sub(rs), sub(rs), sub(rs)));
   let ap = some(rs => Ap(sub(rs), sub(rs)));
-  let typ_ap = some(rs => TypAp(sub(rs), typ(rs)));
+  let typ_ap =
+    some(rs => {
+      let e = sub(rs);
+      let args = List.init(1 + Gen.int_bound(1, rs), ~f=_ => typ(rs));
+      TypAp(e, args);
+    });
   let typfun =
     some(rs => {
-      let a = binder(counter, Type, rs);
-      TypFun(a.names, body(under([a]), rs));
+      let bs = binders(counter, Type, 1 + Gen.int_bound(1, rs), rs);
+      let ns = List.map(bs, ~f=b => b.names);
+      TypFun(ns, body(under(List.rev(bs)), rs));
     });
   let fun_ =
     some(rs => {
@@ -309,8 +382,10 @@ let rec exp = (counter, scope, fuel, ~fn=true, ~var=true, rs): exp => {
   let alias =
     some(rs => {
       let a = binder(counter, Type, rs);
-      let t = typ(~scope=under([a]), rs);
-      Alias(a.names, t, body(under([a]), rs));
+      let ps = binders(counter, Type, Gen.int_bound(2, rs), rs);
+      let pns = List.map(ps, ~f=b => b.names);
+      let t = typ(~scope=under(List.rev(ps) @ [a]), rs);
+      Alias(a.names, pns, t, body(under([a]), rs));
     });
   let let_ =
     some(rs => {
@@ -348,6 +423,16 @@ let program: Gen.t(exp) =
 module Shrink = {
   open QCheck.Iter;
 
+  let rec shrink_nonempty = (s: QCheck.Shrink.t('a), xs: list('a)) =>
+    switch (xs) {
+    | [] => empty
+    | [x] => s(x) >|= (x => [x])
+    | [x, ...rest] =>
+      return(rest)
+      <+> (s(x) >|= (x => [x, ...rest]))
+      <+> (shrink_nonempty(s, rest) >|= (rest => [x, ...rest]))
+    };
+
   let rec typ: QCheck.Shrink.t(typ) =
     fun
     | Int => empty
@@ -357,7 +442,12 @@ module Shrink = {
       of_list([Int, t1, t2])
       <+> (typ(t1) >|= (t1 => Arrow(t1, t2)))
       <+> (typ(t2) >|= (t2 => Arrow(t1, t2)))
-    | Poly(a, t) => return(Int) <+> (typ(t) >|= (t => Poly(a, t)))
+    | Poly(bs, t) => return(Int) <+> (typ(t) >|= (t => Poly(bs, t)))
+    | TypAbs(bs, t) => return(Int) <+> (typ(t) >|= (t => TypAbs(bs, t)))
+    | TypParamAp(t, args) =>
+      of_list([Int, t, ...args])
+      <+> (typ(t) >|= (t => TypParamAp(t, args)))
+      <+> (shrink_nonempty(typ, args) >|= (args => TypParamAp(t, args)))
     | Rec(a, t) => return(Int) <+> (typ(t) >|= (t => Rec(a, t)));
 
   let rec exp: QCheck.Shrink.t(exp) =
@@ -378,19 +468,19 @@ module Shrink = {
       of_list([One, e1, e2])
       <+> (exp(e1) >|= (e1 => Ap(e1, e2)))
       <+> (exp(e2) >|= (e2 => Ap(e1, e2)))
-    | TypAp(e, t) =>
+    | TypAp(e, args) =>
       of_list([One, e])
-      <+> (exp(e) >|= (e => TypAp(e, t)))
-      <+> (typ(t) >|= (t => TypAp(e, t)))
-    | TypFun(a, e) => return(One) <+> (exp(e) >|= (e => TypFun(a, e)))
+      <+> (exp(e) >|= (e => TypAp(e, args)))
+      <+> (shrink_nonempty(typ, args) >|= (args => TypAp(e, args)))
+    | TypFun(bs, e) => return(One) <+> (exp(e) >|= (e => TypFun(bs, e)))
     | Fun(x, t, e) =>
       return(One)
       <+> (typ(t) >|= (t => Fun(x, t, e)))
       <+> (exp(e) >|= (e => Fun(x, t, e)))
-    | Alias(a, t, e) =>
+    | Alias(a, ps, t, e) =>
       return(One)
-      <+> (typ(t) >|= (t => Alias(a, t, e)))
-      <+> (exp(e) >|= (e => Alias(a, t, e)))
+      <+> (typ(t) >|= (t => Alias(a, ps, t, e)))
+      <+> (exp(e) >|= (e => Alias(a, ps, t, e)))
     | Let(x, t, d, e) =>
       of_list([One, d])
       <+> (typ(t) >|= (t => Let(x, t, d, e)))

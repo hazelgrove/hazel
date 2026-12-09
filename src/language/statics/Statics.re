@@ -2773,8 +2773,9 @@ and uexp_to_info_map =
         let extend_bound_params = (ctx, params) =>
           List.fold_left(params, ~init=ctx, ~f=(ctx, param) =>
             switch (TPat.tyvar_of_utpat(param)) {
-            | Some(param_name) =>
+            | Some(param_name) when !Ctx.is_base_typ(param_name) =>
               Typ.bind_named(ctx, ~name=param_name, param, Abstract)
+            | Some(_)
             | None => ctx
             }
           );
@@ -2837,12 +2838,50 @@ and uexp_to_info_map =
           | Parens(ty)
           | Rec(_, ty) => defines_sum(ty)
           | Sum(_) => true
-          | _ => false
+          | Unknown(_)
+          | Atom(_)
+          | DrvQuoteTy(_)
+          | Label(_)
+          | ExplicitNonlabel
+          | Var(_)
+          | Projector(_)
+          | ProdProjection(_)
+          | List(_)
+          | Arrow(_)
+          | TupLabel(_)
+          | ProdExtension(_)
+          | Prod(_)
+          | Poly(_)
+          | ProofOf(_)
+          | Sig(_)
+          | TypTuple(_)
+          | TypAbs(_)
+          | TypParamAp(_) => false
           };
         let ty_def_inner =
           switch (Typ.term_of(ty_def)) {
           | Rec(_, inner) => inner
-          | _ => ty_def
+          | Unknown(_)
+          | Atom(_)
+          | DrvQuoteTy(_)
+          | Label(_)
+          | ExplicitNonlabel
+          | Var(_)
+          | Parens(_)
+          | Projector(_)
+          | ProdProjection(_)
+          | List(_)
+          | Arrow(_)
+          | TupLabel(_)
+          | ProdExtension(_)
+          | Prod(_)
+          | Sum(_)
+          | Poly(_)
+          | ProofOf(_)
+          | Sig(_)
+          | TypTuple(_)
+          | TypAbs(_)
+          | TypParamAp(_) => ty_def
           };
         let (param_groups, def_body) = Typ.typabs_binders(ty_def_inner);
         let ctrs =
@@ -4120,12 +4159,16 @@ and resolved_utyp_to_info_map =
       | ({term: Prod(tys), _}, Label(l)) =>
         switch (Typ.project_type(tys, l)) {
         | Some(ty') =>
-          ok(
-            Message.WHNormalizedTo({
-              unnormalized: utyp,
-              whnormalized: ty',
-            }),
-          )
+          switch (kind_marks_for_expected_type(~expects, utyp)) {
+          | [] =>
+            ok(
+              Message.WHNormalizedTo({
+                unnormalized: utyp,
+                whnormalized: ty',
+              }),
+            )
+          | [mark, ..._] => err(mark)
+          }
         | None =>
           ok(
             Message.TypeUnderdetermined(
@@ -4486,7 +4529,7 @@ and resolved_utyp_to_info_map =
       };
     let m = go(~expects=LabelProjectionExpected(labels), label, m) |> snd;
     let m = go(~expects=ProductExpected, t, m) |> snd;
-    add(~expects=TypeExpected, m);
+    add(m);
   | ProdExtension(t1, t2) =>
     let m = go(~expects=ProductExpected, t1, m) |> snd;
     let m = go(~expects=ProductExpected, t2, m) |> snd;

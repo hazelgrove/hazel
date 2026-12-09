@@ -364,5 +364,61 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
         );
       },
     ),
+    test_case(
+      "unapplied parameterized module export is a kind error",
+      `Quick,
+      () => {
+        check_marks(
+          "unapplied M.Box reports TypKindMismatch",
+          [kind_mismatch(type_to_type)],
+          {|module M = { type Box(a) = (a, a) } in let x : M.Box = 1 in x|},
+        );
+        check_marks(
+          "unapplied recursive M.L reports TypKindMismatch",
+          [kind_mismatch(type_to_type)],
+          {|module M = { type L(a) = + Nil + Cons(a, L(a)) } in let x : M.L = 1 in x|},
+        );
+        no_errors(
+          "aliasing a parameterized module export is fine",
+          {|module M = { type Box(a) = (a, a) } in type B = M.Box in let x : B(Int) = (1, 2) in x|},
+        );
+      },
+    ),
+    test_case(
+      "multi-hole poly binder enforces arity",
+      `Quick,
+      () => {
+        check(
+          bool,
+          "poly ?, ? -> Int rejects 3-binder typfun",
+          true,
+          !
+            List.is_empty(
+              static_errors(
+                {|let f : poly ?, ? -> Int = typfun a, b, c -> 1 in f|},
+              ),
+            ),
+        );
+        check(
+          bool,
+          "poly ?, ? -> Int rejects 1-binder typfun",
+          true,
+          !
+            List.is_empty(
+              static_errors(
+                {|let f : poly ?, ? -> Int = typfun a -> 1 in f|},
+              ),
+            ),
+        );
+        no_errors(
+          "poly ?, ? -> Int accepts 2-binder typfun",
+          {|let f : poly ?, ? -> Int = typfun a, b -> 1 in f|},
+        );
+        no_errors(
+          "single-hole poly ? -> Int accepts multi-binder typfun (TypAp wildcard)",
+          {|let f : poly ? -> Int = typfun a, b -> 1 in f|},
+        );
+      },
+    ),
   ],
 );

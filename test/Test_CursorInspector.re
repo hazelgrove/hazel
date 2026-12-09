@@ -361,28 +361,32 @@ let tests = (
       "abs( call suggests abs_int in cursor inspector",
       `Quick,
       () => {
-        let info =
-          find(infos("abs(0 - 3)"), ~f=info =>
-            switch (info) {
-            | InfoExp({user_term: {term: Var("abs"), _}, _}) => true
-            | _ => false
-            }
-          );
-        switch (info) {
-        | InfoExp({cls, message, _} as exp_info) =>
-          let globals =
-            Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
-          let view =
-            Web.CursorInspector.exp_view(~globals, cls, message, exp_info);
-          let rendered = H.inner_text(H.unsafe_convert_exn(view));
-          check(
-            bool,
-            "mentions abs_int: " ++ rendered,
-            true,
-            String.is_substring(rendered, ~substring="abs_int"),
-          );
-        | _ => fail("expected InfoExp")
+        let check_abs_hint = code => {
+          let info =
+            find(infos(code), ~f=info =>
+              switch (info) {
+              | InfoExp({user_term: {term: Var("abs"), _}, _}) => true
+              | _ => false
+              }
+            );
+          switch (info) {
+          | InfoExp({cls, message, _} as exp_info) =>
+            let globals =
+              Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
+            let view =
+              Web.CursorInspector.exp_view(~globals, cls, message, exp_info);
+            let rendered = H.inner_text(H.unsafe_convert_exn(view));
+            check(
+              bool,
+              "mentions abs_int: " ++ rendered,
+              true,
+              String.is_substring(rendered, ~substring="abs_int"),
+            );
+          | _ => fail("expected InfoExp")
+          };
         };
+        check_abs_hint("abs(0 - 3)");
+        check_abs_hint("type F = Int -> Int in let f : F = abs in f");
       },
     ),
   ],

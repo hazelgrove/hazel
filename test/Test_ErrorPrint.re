@@ -284,6 +284,7 @@ let tests = [
         `Quick,
         () => {
           check_has("abs(0 - 3)", "abs_int");
+          check_has("type F = Int -> Int in let f : F = abs in f", "abs_int");
           /* Bare `abs` not in call position reports the plain free-var error. */
           let errs = errors_of("let x = abs in x");
           check(

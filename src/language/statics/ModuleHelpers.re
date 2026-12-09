@@ -279,21 +279,19 @@ let rec collect_type_exports =
                    TypAbs(TPat.fresh(Tuple(bound_params)), def) |> Typ.temp
                  };
                let kind = Kinding.kind_of_typ(ctx_self, ty_fun);
+               let expand_locals =
+                 Typ.normalize(
+                   ~expand=n => List.mem(locals, n, ~equal=TyVar.equal),
+                   ctx,
+                 );
                let (resolved, alias_ty) =
                  switch (Typ.recursive_def(bound, ty_fun)) {
                  | Typ.Recursive(ty_rec) =>
                    let ty_rec = Typ.unbound_to_unknown(ctx, ty_rec);
-                   (ty_rec, ty_rec);
+                   (expand_locals(ty_rec), ty_rec);
                  | Typ.Plain =>
                    let ty_fun = Typ.unbound_to_unknown(ctx, ty_fun);
-                   (
-                     Typ.normalize(
-                       ~expand=n => List.mem(locals, n, ~equal=TyVar.equal),
-                       ctx,
-                       ty_fun,
-                     ),
-                     ty_fun,
-                   );
+                   (expand_locals(ty_fun), ty_fun);
                  };
                let ctx =
                  Typ.bind_named(

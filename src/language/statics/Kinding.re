@@ -113,7 +113,27 @@ let well_kinded_ap =
   let arg_kinds =
     switch (arg.term) {
     | TypTuple(ts) => List.map(~f=kind_of_typ(ctx), ts)
-    | _ => [kind_of_typ(ctx, arg)]
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | Var(_)
+    | Parens(_)
+    | Projector(_)
+    | ProdProjection(_)
+    | List(_)
+    | Arrow(_)
+    | TupLabel(_)
+    | ProdExtension(_)
+    | Prod(_)
+    | Sum(_)
+    | Poly(_)
+    | ProofOf(_)
+    | Sig(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | Rec(_) => [kind_of_typ(ctx, arg)]
     };
   switch (kind_of_typ(ctx, fn)) {
   | TypKind.Unknown => true

@@ -794,7 +794,11 @@ let under_binder = (ctx: Ctx.t, tp: TPat.t, body: t): (Ctx.t, TPat.t, t) => {
           },
         );
       (ctx, (Tuple(List.rev(rev_tps)): TPat.term) |> rewrap, body);
-    | _ =>
+    | Var(_)
+    | Param(_, _)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) =>
       let (tp, body) =
         switch (TPat.tyvar_of_utpat(tp)) {
         | Some(name) when shadows(ctx, tp) =>
@@ -872,22 +876,18 @@ let shared_binder =
 
 /* [shared_binder] for binders that may bind several variables
    (`poly a, b -> …`), compared element-wise; None when the binder counts
-   differ. A binder of holes only, as in the `poly ? -> ?` that a type
+   differ. A single hole binder, as in the `poly ? -> ?` that a type
    application's callee is analyzed against, takes the other side's. */
 let shared_binders =
     (ctx: Ctx.t, tp1: TPat.t, body1: t, tp2: TPat.t, body2: t)
     : option((TPat.t, t, t)) => {
-  let holes = (tp: TPat.t) =>
-    List.for_all(
-      ~f=b => Option.is_none(TPat.tyvar_of_utpat(b)),
-      TPat.binders_of(tp),
-    );
+  let is_hole = b => Option.is_none(TPat.tyvar_of_utpat(b));
   switch (TPat.binders_of(tp1), TPat.binders_of(tp2)) {
   | ([_], [_]) => Some(shared_binder(ctx, tp1, body1, tp2, body2))
-  | _ when holes(tp1) =>
+  | ([b], _) when is_hole(b) =>
     let (_, tp2, body2) = under_binder(ctx, tp2, body2);
     Some((tp2, body1, body2));
-  | _ when holes(tp2) =>
+  | (_, [b]) when is_hole(b) =>
     let (_, tp1, body1) = under_binder(ctx, tp1, body1);
     Some((tp1, body1, body2));
   | (bs1, bs2) when List.length(bs1) == List.length(bs2) =>
@@ -1076,7 +1076,12 @@ and resolve_vars_in_sig =
               term: SigType(tp, resolve_vars(rhs_ctx, ty)),
             }: TermBase.Sig.t,
           );
-        | _ =>
+        | Var(_)
+        | Tuple(_)
+        | Parens(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_) =>
           let ctx =
             switch (TPat.tyvar_of_utpat(tp)) {
             | Some(name) =>
@@ -1209,7 +1214,12 @@ let show_vars_in =
             let (head, params) =
               switch (tp.term) {
               | Param(head, params) => (head, params)
-              | _ => (tp, [])
+              | Var(_)
+              | Tuple(_)
+              | Parens(_)
+              | Invalid(_)
+              | EmptyHole
+              | MultiHole(_) => (tp, [])
               };
             Some((head, params, ty));
           | Invalid(_)
@@ -1473,7 +1483,12 @@ let written_apart_by =
   let flatten_tpat = (tp: TPat.t): list(TPat.t) =>
     switch (tp.term) {
     | Param(head, params) => [head, ...params]
-    | _ => TPat.binders_of(tp)
+    | Var(_)
+    | Tuple(_)
+    | Parens(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => TPat.binders_of(tp)
     };
   let typ_binders = (ty: t): list(TPat.t) =>
     switch (term_of(ty)) {
