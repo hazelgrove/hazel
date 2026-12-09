@@ -1,17 +1,52 @@
 #!/usr/bin/env bash
 # Builds the test JS and runs it, forwarding any CLI arguments.
+# Skipped test ([SKIP]) lines are hidden by default; pass --show-skips or set
+# SHOW_SKIPS=1 to include them.
 # Examples:
-#   ./run_tests                        # Run all tests
-#   ./run_tests test 'Statics.*' -q    # Run Statics tests, quick output
-#   ./run_tests test 'Evaluator' 19    # Run only Evaluator test 19
+#   ./run_tests                                    # Run all tests
+#   ./run_tests test 'Statics.*' -q                # Run Statics tests, quick output
+#   ./run_tests test 'Evaluator' 19                # Run only Evaluator test 19
+#   ./run_tests --show-skips test 'Evaluator' 19   # Include [SKIP] lines
+#   SHOW_SKIPS=1 ./run_tests test 'Evaluator' 19   # Same via env var
 
-set -e
+set -eo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+show_skips=0
+case "${SHOW_SKIPS:-0}" in
+  0|false|FALSE|no|NO|"") show_skips=0 ;;
+  *) show_skips=1 ;;
+esac
+
+ARGS=()
+for arg in "$@"; do
+  if [ "$arg" = "--show-skips" ]; then
+    show_skips=1
+  else
+    ARGS+=("$arg")
+  fi
+done
 
 # Build the JS and the idb stub by explicit path: `dune build test` only builds
 # the @default alias, and idb_stub.js reaches _build solely as a dep of the
 # @runtest/@test-quick alias rules, so it would otherwise be missing here.
 dune build test/haz3ltest.bc.js test/idb_stub.js --profile dev
 
-"$SCRIPT_DIR/test/run_node.sh" "$@"
+if [ "$show_skips" -eq 1 ]; then
+  "$SCRIPT_DIR/test/run_node.sh" "${ARGS[@]+"${ARGS[@]}"}"
+else
+  # Preserve ANSI colors when stdout is a terminal, since piping disables auto-color.
+  if [ -t 1 ] && [ -z "${ALCOTEST_COLOR:-}" ]; then
+    export ALCOTEST_COLOR=always
+  fi
+  "$SCRIPT_DIR/test/run_node.sh" "${ARGS[@]+"${ARGS[@]}"}" | awk '
+    {
+      line = $0
+      gsub(/\033\[[0-9;]*m/, "", line)
+      if (line ~ /^[[:space:]]*\[SKIP\]([[:space:]]|$)/) next
+      print
+      fflush()
+    }
+  '
+fi
