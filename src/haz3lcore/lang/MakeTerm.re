@@ -266,8 +266,11 @@ let get_secondary = (ids: list(Id.t)): IdTagged.IdTag.secondary_runs =>
 /* Shard provenance from canonical completion: tile id -> shard mask
  * (physically present indices + partially-typed prefixes). Empty
  * unless parsing a canonically completed segment. OWNERSHIP: only
- * go_impl / from_zip_for_sem may write it (set before the descent,
- * reset after); everything else reads via get_incomplete. Not
+ * go_impl may write it (set before the descent and left in place until
+ * the next go_impl; it is not reset after, so for_projection, which does
+ * not call go_impl, sees whatever the last parse left, and a memo hit on
+ * of_semantic_source skips go_impl and leaves it from an earlier parse);
+ * everything else reads via get_incomplete. Not
  * exception-safe: a raise mid-descent leaks the mask into the next
  * parse, like the file's other accumulator refs. */
 let shard_masks: ref(Id.Map.t(IdTagged.IdTag.incomplete_mask)) =
@@ -2029,26 +2032,53 @@ let semantic_source = (z: Zipper.t): Segment.t =>
   |> Zipper.clear_unparsed_buffer
   |> Zipper.unselect_and_zip(~erase_buffer=true);
 
+/* The semantic term depends on the caret-free source alone, so it is
+   memoized on that segment: a caret move or a selection changes the zipper
+   but not its source, and reuses the parse. (Tutorial mode restitches its
+   program on every calculate, caret moves included.) A hit returns the
+   earlier result as is, so ids minted during completion (grout) are stable
+   across caret moves rather than fresh on each call. */
+let of_semantic_source =
+  Core.Memo.general(
+    ~cache_size_bound=16,
+    (seg: Segment.t) => {
+      let result =
+        CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
+      let masks = CanonicalCompletion.masks_of_records(result.shard_records);
+      (
+        go_impl(~masks, result.completed_seg),
+        {
+          source: seg,
+          completed: result.completed_seg,
+        },
+      );
+    },
+  );
+
 let from_zip_for_sem_with_completion = (z: Zipper.t, ~root: Sort.t) => {
   /* Semantic terms come from the canonical completion of the visible
    * segment (caret-independent, provenance-recorded), replacing the
    * old caret-sensitive missing-shard dump. The ~root parameter matches the
    * dev signature; completion is invoked at Exp. */
   let _ = root;
-  let seg = semantic_source(z);
-  let result = CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
-  let masks = CanonicalCompletion.masks_of_records(result.shard_records);
-  (
-    go_impl(~masks, result.completed_seg),
-    {
-      source: seg,
-      completed: result.completed_seg,
-    },
-  );
+  of_semantic_source(semantic_source(z));
 };
 
-let from_zip_for_sem_with_completion =
-  Core.Memo.general(~cache_size_bound=1000, from_zip_for_sem_with_completion);
+/* Keyed on the (zipper, root) pair. Memoizing the curried function on the
+   zipper alone cached only its partial application, so every call reran
+   completion and MakeTerm (Tutorial's stitch does, on every calculate).
+   Results are whole-program terms and maps, hence the small bound. This
+   outer memo only saves a repeat semantic_source on an equal zipper; the
+   caret-move win comes from of_semantic_source. root is part of the key
+   but ignored by the body (completion is always at Exp), so different roots
+   hold separate entries with equal results. */
+let from_zip_for_sem_with_completion = {
+  let memo =
+    Core.Memo.general(~cache_size_bound=16, ((z, root)) =>
+      from_zip_for_sem_with_completion(z, ~root)
+    );
+  (z, ~root) => memo((z, root));
+};
 
 let from_zip_for_sem = (z, ~root) =>
   fst(from_zip_for_sem_with_completion(z, ~root));
