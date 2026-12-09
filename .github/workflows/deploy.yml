@@ -19,10 +19,13 @@ on:
 
 concurrency:
   # Per-branch: a global group has queue depth 1, so a third concurrent run
-  # would cancel a queued one. Newer commits supersede in-flight ones rather
-  # than deploying stale output.
-  group: deploy-${{ github.ref }}
-  cancel-in-progress: true
+  # would cancel a queued one. On feature branches (including draft PRs), newer
+  # commits supersede in-flight ones rather than deploying stale output. On
+  # dev, in-progress deploys are never cancelled; dev stays in its own single
+  # group so concurrent pushes serialize rather than race on `aws s3 sync
+  # --delete` against the same build.hazel.org/dev/ prefix.
+  group: ${{ github.ref == 'refs/heads/dev' && 'deploy-dev' || format('deploy-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/dev' }}
 
 jobs:
   Deploy:
