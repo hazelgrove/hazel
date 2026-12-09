@@ -100,11 +100,11 @@ let test_sequential_bindings =
     )
   });
 
-/* Test type alias in module: type items have no runtime content */
+/* Manifest types remain visible while their value members evaluate. */
 let test_type_alias =
-  test_case("Type alias in module is dropped at runtime", `Quick, () => {
+  test_case("Type alias in module is retained at runtime", `Quick, () => {
     parse_and_evaluate_test(
-      "{ let x = 42 }",
+      "{ type T = Int; let x = 42 }",
       {|{ type T = Int; let x = 42 : T }|},
     )
   });
@@ -174,8 +174,8 @@ let test_module_keyword_sig_annotated =
     )
   });
 
-let test_sig_type_member_erased =
-  test_case("Signature type members have no runtime content", `Quick, () => {
+let test_sig_type_member_retained =
+  test_case("Signature type members do not block value projection", `Quick, () => {
     parse_and_evaluate_test(
       "1",
       {|let m : { type T = Int; let x : T } = { type T = Int; let x = 1 } in m.x|},
@@ -320,9 +320,163 @@ let test_differing_module_values =
     )
   );
 
+/* Check the full interface after every displayed step, not just runtime
+   value equality (which deliberately ignores manifest type members). */
+let check_module_steps = code => {
+  open Language;
+  let synth = e => {
+    let (map, _) =
+      Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), e);
+    check(
+      list(string),
+      "no static errors in " ++ QCheck_Util.show_core_exp(e),
+      [],
+      Haz3lcore.ErrorPrint.all(map),
+    );
+    switch (Statics.Map.lookup_exp(Exp.rep_id(e), map)) {
+    | Some({ana, ty, ctx, _}) =>
+      Typ.match_synswitch(ana, ty) |> Typ.normalize(ctx) |> Typ.all_ids_temp
+    | None => fail("missing root type")
+    };
+  };
+  let source = parse_exp(code);
+  let expected = synth(source);
+  let elaborated = elaborate(source);
+  let check_type = e =>
+    check(
+      Alcotest.testable(
+        (fmt, t) =>
+          Format.pp_print_string(fmt, QCheck_Util.show_core_typ(t)),
+        Typ.equal_up_to_aliases(Ctx.empty),
+      ),
+      "full interface of " ++ QCheck_Util.show_core_exp(e),
+      expected,
+      synth(e),
+    );
+  let rec steps = (fuel, e) => {
+    check_type(e);
+    switch (single_step(e)) {
+    | None => e
+    | Some(next) =>
+      if (fuel == 0) {
+        fail("module stepping did not finish");
+      };
+      steps(fuel - 1, next);
+    };
+  };
+  let stepped = steps(100, elaborated);
+  let evaluated = evaluate(elaborated);
+  check_type(evaluated);
+  check(dhexp_typ, "evaluator agrees with stepper", stepped, evaluated);
+};
+
+let retained_module_programs = (n: int) => {
+  let v = string_of_int(n);
+  [
+    "{type T = Int; let x : T = " ++ v ++ " + 1}",
+    "type A = Int in {type T = A; let x : T = " ++ v ++ " + 1}",
+    "{type T = Int; type U = T; type T = Bool; let x : U = " ++ v ++ " + 1}",
+    "{module N = {type T = Int; let x : T = " ++ v ++ " + 1}}",
+    "({type T = Int; let x = " ++ v ++ " + 1} : {type T = Int; let x : T})",
+    "{type T = Int; let x = " ++ v ++ " + 1; type U = T}",
+  ];
+};
+
+let retained_module_property =
+  QCheck.Test.make(
+    ~name=
+      "Manifest module interface survives elaboration and every evaluation step",
+    ~count=500,
+    QCheck.make(
+      ~print=Fn.id,
+      rs => {
+        let n = QCheck.Gen.int_bound(100, rs);
+        QCheck.Gen.oneofl(retained_module_programs(n), rs);
+      },
+    ),
+    code => {
+      check_module_steps(code);
+      true;
+    },
+  );
+
+let retained_type_visibility =
+  test_case(
+    "type members survive evaluation and sealing",
+    `Quick,
+    () => {
+      List.iter(
+        [
+          ("{type T = Int}", "type T = Int"),
+          ("(typfun A -> {type T = A})@<Int>", "type T = Int"),
+          ("module M = {type T = Int} in {type U = M.T}", "type U = Int"),
+          ("type A = Int in {type T = A}", "type T = Int"),
+          (
+            "({type T = Int; let x = 1} : {type T = Int; let x : T})",
+            "type T = Int",
+          ),
+          (
+            "({type T = Int; type Hidden = Bool; let x = 1} : {type T = Int; let x : T; ?})",
+            "type Hidden = Bool",
+          ),
+        ],
+        ~f=((code, member)) => {
+          let actual =
+            evaluate(elaborate(parse_exp(code)))
+            |> QCheck_Util.show_core_exp;
+          check(
+            bool,
+            "visible member in " ++ actual,
+            true,
+            String.is_substring(actual, ~substring=member),
+          );
+        },
+      );
+      let sealed =
+        evaluate(
+          elaborate(
+            parse_exp(
+              "({type T = Int; type Hidden = Bool; let x = 1} : {type T = Int; let x : T})",
+            ),
+          ),
+        )
+        |> QCheck_Util.show_core_exp;
+      check(
+        bool,
+        "sealing hides unexported type",
+        false,
+        String.is_substring(sealed, ~substring="Hidden"),
+      );
+      parse_and_evaluate_test(
+        "true",
+        "{type T = Int; let x = 1} == {type T = Bool; let x = 1}",
+      );
+    },
+  );
+
+/* https://github.com/hazelgrove/hazel/pull/2493#issuecomment-7533270296 */
+let retained_type_stepper_regression =
+  test_case(
+    "module type survives substitution into a signature annotation",
+    `Quick,
+    () => {
+      let code = {|let x = {type T = Int} in
+let y : {type T = Int} = x in
+x;
+let f = fun (m : {type T = Int}) ->
+  let z : m.T = 3 in z
+in f(y)|};
+      check_module_steps(code);
+      parse_and_evaluate_test("3", code);
+    },
+  );
+
 let tests = (
   "Evaluator.Modules",
   [
+    retained_type_stepper_regression,
+    retained_type_visibility,
+    QCheck_alcotest.to_alcotest(retained_module_property),
     test_empty_module,
     test_equal_module_values,
     test_module_equality_matches_members_by_name,
@@ -358,7 +512,7 @@ let tests = (
     test_nested_module_keyword,
     test_module_keyword_annotated,
     test_module_keyword_sig_annotated,
-    test_sig_type_member_erased,
+    test_sig_type_member_retained,
     test_sealing_drops_extras,
     test_sealing_keeps_extras_under_a_signature_hole,
     test_signature_hole_member_projected,
