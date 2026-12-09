@@ -444,7 +444,7 @@ let builtins = {
          switch (semantics_of_bin_op(op)) {
          | Undefined(_) => None
          | DefinedPoly(_) => None
-         | Defined(x, y, z, f) => Some((op_name(op), TwoFun(x, y, z, f)))
+         | Defined(x, y, z, f) => Some((op, TwoFun(x, y, z, f)))
          }
        )
   );

@@ -53,7 +53,7 @@ let get_fn_info =
       (Some({js|λ|js}), Some(fn_id))
     | BuiltinFun(name) =>
       /* Built-in functions have no user-visible body */
-      (Some(name), None)
+      (Some(BuiltinFun.to_string(name)), None)
     | _ => (Some("fn"), None)
     };
   | _ => (None, None)

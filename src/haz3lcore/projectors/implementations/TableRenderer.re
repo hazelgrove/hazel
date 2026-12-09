@@ -155,7 +155,8 @@ let build_column_menu =
       switch (column_cls) {
       | Some(cls) =>
         Atom.conversions_from(cls)
-        |> List.map(~f=((func, to_)) => {
+        |> List.map(~f=to_ => {
+             let func = BuiltinFun.to_string(Convert(cls, to_));
              let display = Atom.show_cls(to_);
              leaf(~tooltip="Convert column values to " ++ display, display, () =>
                apply([convert_column(h, func)])
