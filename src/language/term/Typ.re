@@ -3386,27 +3386,49 @@ let rec coercion = (ctx: Ctx.t, ~from: t, ~to_: t): option(t) =>
 /* `from <: to_` for signatures: every member `to_` declares is provided by
    `from` with a type that coerces to it; members of `from` that `to_` does
    not declare are ignored. Members are compared resolved (see
-   `resolved_items`), so neither signature's own type names are in play. A
-   hole item in `from` stands for the members it lacks. */
+   `resolved_items`), so neither signature's own type names are in play: a
+   type name left in a member's type is one from outside both, and is read
+   as it is. A hole item in `from` stands for the members it lacks. */
 and sig_sub =
     (ctx: Ctx.t, ~from: ClosedSig.t(Sig.t), ~to_: ClosedSig.t(Sig.t)): bool => {
-  let from_items = resolved_items(~abstract=rigid_member, Closed(from));
-  let from_members = Sig.members(from_items);
-  let hole_from = Sig.has_hole_item(from_items);
+  let bound_items = resolved_items(~abstract=rigid_member, Closed(from));
+  let hole_from = Sig.has_hole_item(bound_items);
   /* `from`'s members are bound: a `to_` member typed by a path through a
      sibling (`Inner.T`) means what `from` provides for that sibling, and
-     `from`'s own abstract members are rigid. */
-  let (ctx, rename) =
+     `from`'s own abstract members are rigid, under the names they are bound
+     by. Only the paths are renamed in the members' types: renaming a type
+     name there would capture an outer type of the same name. */
+  let (ctx, rename_all, rename) =
     List.fold_left(
-      ~f=bind_sig_item_renaming,
-      ~init=(ctx, Fun.id),
-      from_items,
+      ~f=
+        ((ctx, rename_all, rename_paths), item) => {
+          let (ctx, renaming) =
+            bind_sig_item(ctx, Sig.map_typ(rename_all, item));
+          switch (renaming) {
+          | None => (ctx, rename_all, rename_paths)
+          | Some(r) => (
+              ctx,
+              (ty => rename_member(r, rename_all(ty))),
+              switch (r.kind) {
+              | `TVar
+              | `Type
+              | `TypeMember => rename_paths
+              | `Var => (ty => rename_member(r, rename_paths(ty)))
+              },
+            )
+          };
+        },
+      ~init=(ctx, Fun.id, Fun.id),
+      bound_items,
     );
+  let rigid = name => rename_all(rigid_member(name));
+  let from_members =
+    Sig.members(resolved_items(~abstract=rigid, Closed(from)));
   /* `to_`'s members typed by its abstract T are checked at `from`'s T. */
   let realized = name =>
     switch (Sig.find_type(from_members, name)) {
     | Some(TypeManifest(_, def)) => def
-    | Some(TypeAbstract(_)) => rigid_member(name)
+    | Some(TypeAbstract(_)) => rigid(name)
     | Some(Val(_))
     | None => Unknown(Internal) |> temp
     };
