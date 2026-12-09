@@ -4563,6 +4563,48 @@ let test_let_of_variable_is_not_a_type_alias =
     {|let y = 1 in type y = Bool in let x = y in (true : x)|},
   );
 
+/* With [y] bound as a type twice, [x] is still bound as a value only, so
+   the ascription's [x] is an unbound type: it aliases neither the [y] in
+   scope, Bool, nor the shadowed one, Int. One error either way, so this
+   checks which error, not how many. */
+let test_let_of_variable_aliases_shadowed_type =
+  Alcotest.test_case(
+    "A let whose definition is a variable does not alias a shadowed type of that name",
+    `Quick,
+    () =>
+    Alcotest.check(
+      testable_issue,
+      "marks",
+      Marks([TypFreeTypeVariable("x")]),
+      Marks(
+        {|let y = 1 in type y = Int in type y = Bool in let x = y in (true : x)|}
+        |> parse_exp
+        |> statics
+        |> errors
+        |> List.concat_map(~f=snd),
+      ),
+    )
+  );
+
+/* [M]'s signature names the [T] in scope, Bool, where it is written, so
+   [M] matches it. */
+let test_module_sig_rechecked_unresolved =
+  fully_consistent_typecheck(
+    "A module's signature names the type in scope where it is written",
+    {|type T = Int in type T = Bool in module M : { let x : T } = { let x = true } in !M.x|},
+    Some(bool()),
+  );
+
+/* The signature's [T] is the outer one, Int, not the module's own [T],
+   Bool, so [x] matches it: only the item the signature does not declare
+   is reported, on the two nodes that report it with no outer [T] either. */
+let test_sig_annotation_not_captured_by_module_item =
+  reports_errors(
+    2,
+    "A signature annotation's type is not captured by the module's own type item",
+    {|type T = Int in let m : { let x : T } = { type T = Bool; let x = 1 } in m.x + 1|},
+  );
+
 let tests = (
   "Statics.Modules",
   [
@@ -4968,5 +5010,8 @@ let tests = (
     test_nested_module_type_keeps_enclosing_item,
     test_module_recursive_type_keeps_earlier_item,
     test_let_of_variable_is_not_a_type_alias,
+    test_let_of_variable_aliases_shadowed_type,
+    test_module_sig_rechecked_unresolved,
+    test_sig_annotation_not_captured_by_module_item,
   ],
 );
