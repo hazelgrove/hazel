@@ -131,6 +131,78 @@ let equality =
     ();
   };
 
+  /* If [p] is a funlet pattern (`f(args)...` or `f(args)... : Ret`, matching
+     [FunctionSugar.detect]), return the function name `f`. Funlet parameters
+     are scoped to the function body, not to later module items — see
+     [ModuleHelpers.modlet_bound_vars]. */
+  let funlet_head = (p: Pat.t): option(string) => {
+    let rec strip = (p: Pat.t): Pat.t =>
+      switch (p |> Annotated.term_of) {
+      | Parens(inner) when ignore_parens => strip(inner)
+      | Projector(_, inner) when ignore_projectors => strip(inner)
+      | Asc(inner, _) when ignore_ascriptions => strip(inner)
+      | Parens(_)
+      | Projector(_, _)
+      | Asc(_, _)
+      | EmptyHole
+      | Invalid(_)
+      | MultiHole(_)
+      | Wild
+      | ExplicitNonlabel
+      | Atom(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Cons(_)
+      | Var(_)
+      | Tuple(_)
+      | Label(_)
+      | TupLabel(_, _)
+      | Ap(_, _) => p
+      };
+    let stripped = strip(p);
+    let inner =
+      switch (stripped |> Annotated.term_of) {
+      | Asc(inner, _) => strip(inner)
+      | Parens(_)
+      | Projector(_, _)
+      | EmptyHole
+      | Invalid(_)
+      | MultiHole(_)
+      | Wild
+      | ExplicitNonlabel
+      | Atom(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Cons(_)
+      | Var(_)
+      | Tuple(_)
+      | Label(_)
+      | TupLabel(_, _)
+      | Ap(_, _) => stripped
+      };
+    let rec spine = (~seen_ap: bool, p: Pat.t): option(string) =>
+      switch (strip(p) |> Annotated.term_of) {
+      | Ap(fn, _) => spine(~seen_ap=true, fn)
+      | Var(f) => seen_ap ? Some(f) : None
+      | EmptyHole
+      | Invalid(_)
+      | MultiHole(_)
+      | Wild
+      | ExplicitNonlabel
+      | Atom(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Cons(_)
+      | Tuple(_)
+      | Label(_)
+      | TupLabel(_, _)
+      | Parens(_)
+      | Projector(_, _)
+      | Asc(_, _) => None
+      };
+    spine(~seen_ap=false, inner);
+  };
+
   let rec exp =
           (
             alphas_exp: Alphas.t(string),
@@ -528,7 +600,14 @@ let equality =
     | (MultiHole(_), _) => None
     | (ModLet(p1, e1), ModLet(p2, e2)) when exp'(e1, e2) =>
       pat_names_equal(alphas_exp, alphas_typ, p1, p2)
-      |> Option.map(~f=bound => (bound, Alphas.empty))
+      |> Option.map(~f=bound => {
+           let bound =
+             switch (funlet_head(p1)) {
+             | Some(f) => Alphas.singleton(f, f)
+             | None => bound
+             };
+           (bound, Alphas.empty);
+         })
     | (ModLet(_, _), _) => None
     | (ModType(tp1, t1), ModType(tp2, t2)) when typ'(t1, t2) =>
       tpat(tp1, tp2)
@@ -777,37 +856,16 @@ let equality =
     | (ProofOf(e1), ProofOf(e2)) => exp'(e1, e2)
     | (ProofOf(_), _) => false
     | (Sig(items1), Sig(items2)) =>
-      sig_items(alphas_exp, alphas_typ, items1, items2)
+      /* Statics and Typ.desugar_sig do not currently scope SigType or SigLet
+         over later signature items, so compare each item under the enclosing
+         alphas rather than threading binders across items. */
+      List.length(items1) == List.length(items2)
+      && List.for_all2_exn(items1, items2, ~f=sig_(alphas_exp, alphas_typ))
     | (Sig(_), _) => false
     | (DrvQuoteTy(s1), DrvQuoteTy(s2)) => s1 == s2
     | (DrvQuoteTy(_), _) => false
     };
   }
-  /* Signature items bind left to right, like module items. */
-  and sig_items =
-      (
-        alphas_exp: Alphas.t(string),
-        alphas_typ: Alphas.t(TyVar.t),
-        items1: list(TermBase.Sig.t),
-        items2: list(TermBase.Sig.t),
-      )
-      : bool =>
-    switch (items1, items2) {
-    | ([], []) => true
-    | ([s1, ...rest1], [s2, ...rest2]) =>
-      switch (sig_binds(alphas_exp, alphas_typ, s1, s2)) {
-      | Some((bound_exp, bound_typ)) =>
-        sig_items(
-          Alphas.combine(bound_exp, alphas_exp),
-          Alphas.combine(bound_typ, alphas_typ),
-          rest1,
-          rest2,
-        )
-      | None => false
-      }
-    | ([], [_, ..._])
-    | ([_, ..._], []) => false
-    }
   and sig_ =
       (
         alphas_exp: Alphas.t(string),
@@ -815,40 +873,27 @@ let equality =
         s1: TermBase.Sig.t,
         s2: TermBase.Sig.t,
       )
-      : bool =>
-    sig_binds(alphas_exp, alphas_typ, s1, s2) |> Option.is_some
-  /* Compare two signature items; see [mod_binds]. SigLet and SigType names
-     become labels, so they are compared literally. */
-  and sig_binds =
-      (
-        alphas_exp: Alphas.t(string),
-        alphas_typ: Alphas.t(TyVar.t),
-        s1: TermBase.Sig.t,
-        s2: TermBase.Sig.t,
-      )
-      : option((Alphas.t(string), Alphas.t(TyVar.t))) => {
+      : bool => {
     let typ' = typ(alphas_exp, alphas_typ);
     let any' = any(alphas_exp, alphas_typ);
-    let nothing_bound = Some((Alphas.empty, Alphas.empty));
     switch (s1 |> Annotated.term_of, s2 |> Annotated.term_of) {
-    | (EmptyHole, EmptyHole) => nothing_bound
-    | (EmptyHole, _) => None
-    | (Invalid(s1), Invalid(s2)) when String.equal(s1, s2) => nothing_bound
-    | (Invalid(_), _) => None
-    | (MultiHole(xs1), MultiHole(xs2))
-        when
-          List.length(xs1) == List.length(xs2)
-          && List.for_all2_exn(xs1, xs2, ~f=any') => nothing_bound
-    | (MultiHole(_), _) => None
+    | (EmptyHole, EmptyHole) => true
+    | (EmptyHole, _) => false
+    | (Invalid(s1), Invalid(s2)) => String.equal(s1, s2)
+    | (Invalid(_), _) => false
+    | (MultiHole(xs1), MultiHole(xs2)) =>
+      List.length(xs1) == List.length(xs2)
+      && List.for_all2_exn(xs1, xs2, ~f=any')
+    | (MultiHole(_), _) => false
+    /* SigLet and SigType names become labels, so compare them literally. */
     | (SigLet(p1), SigLet(p2)) =>
-      pat_names_equal(alphas_exp, alphas_typ, p1, p2)
-      |> Option.map(~f=bound => (bound, Alphas.empty))
-    | (SigLet(_), _) => None
-    | (SigType(tp1, t1), SigType(tp2, t2)) when typ'(t1, t2) =>
+      pat_names_equal(alphas_exp, alphas_typ, p1, p2) |> Option.is_some
+    | (SigLet(_), _) => false
+    | (SigType(tp1, t1), SigType(tp2, t2)) =>
       tpat(tp1, tp2)
-      |> Option.filter(~f=Alphas.is_literal(~equal=TyVar.equal))
-      |> Option.map(~f=bound => (Alphas.empty, bound))
-    | (SigType(_, _), _) => None
+      |> Option.exists(~f=Alphas.is_literal(~equal=TyVar.equal))
+      && typ'(t1, t2)
+    | (SigType(_, _), _) => false
     };
   }
   and mpat =

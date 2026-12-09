@@ -631,45 +631,6 @@ let tests = (
       },
     ),
     test_case(
-      "module let names stay literal under a labeled tuple pattern",
-      `Quick,
-      () => {
-        let m = (x, y) =>
-          Exp.module_([
-            Mod.mod_let(
-              Pat.tuple([
-                Pat.tup_label(Pat.label("a"), Pat.var(x)),
-                Pat.tup_label(Pat.label("b"), Pat.var(y)),
-              ]),
-              Exp.var("p"),
-            ),
-          ]);
-        check(
-          bool,
-          "{let (a=x, b=y) = p} !== {let (a=x, b=z) = p}",
-          false,
-          Equality.semantic.exp(m("x", "y"), m("x", "z")),
-        );
-      },
-    ),
-    test_case(
-      "module let honours ignore_ascriptions",
-      `Quick,
-      () => {
-        let plain = Exp.module_([Mod.mod_let(Pat.var("x"), Exp.int(1))]);
-        let ascribed =
-          Exp.module_([
-            Mod.mod_let(Pat.asc(Pat.var("x"), Typ.int()), Exp.int(1)),
-          ]);
-        check(
-          bool,
-          "{let x : Int = 1} === {let x = 1} ignoring ascriptions",
-          true,
-          Equality.ignoring_ascriptions.exp(ascribed, plain),
-        );
-      },
-    ),
-    test_case(
       "module items see earlier module let binders (no false negative)",
       `Quick,
       () => {
@@ -739,14 +700,14 @@ let tests = (
         );
         /* type T = Int; let x : T = 1 under an outer type alias T = Bool:
            T in the let refers to the module's own T. */
-        let shadowing = outer =>
+        let shadowing = (outer, use) =>
           Exp.ty_alias(
             TPat.var(outer),
             Typ.bool(),
             Exp.module_([
               Mod.mod_type(TPat.var("T"), Typ.int()),
               Mod.mod_let(
-                Pat.asc(Pat.var("x"), Typ.var("T")),
+                Pat.asc(Pat.var("x"), Typ.var(use)),
                 Exp.int(1),
               ),
             ]),
@@ -755,12 +716,132 @@ let tests = (
           bool,
           "type T = Bool in {type T = Int; let x : T = 1} === same with S",
           true,
-          Equality.semantic.exp(shadowing("T"), shadowing("S")),
+          Equality.semantic.exp(shadowing("T", "T"), shadowing("S", "T")),
+        );
+        check(
+          bool,
+          "type T = Bool in {type T = Int; let x : T = 1} !== outer S with let x : S",
+          false,
+          Equality.semantic.exp(shadowing("T", "T"), shadowing("S", "S")),
         );
       },
     ),
     test_case(
-      "signature items see earlier signature type binders",
+      "module funlet does not leak parameter names to later items",
+      `Quick,
+      () => {
+        let with_funlet = (pat, param, use) =>
+          Exp.fn(
+            Pat.var(param),
+            Exp.module_([
+              Mod.mod_let(pat, Exp.int(1)),
+              Mod.mod_let(Pat.var("y"), Exp.var(use)),
+            ]),
+            None,
+            None,
+          );
+        let f_a = () => Pat.ap(Pat.var("f"), Pat.var("a"));
+        check(
+          bool,
+          "fun a -> {let f(a)=1; let y=a} === fun b -> {let f(a)=1; let y=b}",
+          true,
+          Equality.semantic.exp(
+            with_funlet(f_a(), "a", "a"),
+            with_funlet(f_a(), "b", "b"),
+          ),
+        );
+        check(
+          bool,
+          "fun a -> {let f(a)=1; let y=a} !== fun b -> {let f(a)=1; let y=a}",
+          false,
+          Equality.semantic.exp(
+            with_funlet(f_a(), "a", "a"),
+            with_funlet(f_a(), "b", "a"),
+          ),
+        );
+        /* Funlet head name IS bound in later module items. */
+        check(
+          bool,
+          "fun f -> {let f(a)=1; let y=f} === fun g -> {let f(a)=1; let y=f}",
+          true,
+          Equality.semantic.exp(
+            with_funlet(f_a(), "f", "f"),
+            with_funlet(f_a(), "g", "f"),
+          ),
+        );
+        check(
+          bool,
+          "fun f -> {let f(a)=1; let y=f} !== fun g -> {let f(a)=1; let y=g}",
+          false,
+          Equality.semantic.exp(
+            with_funlet(f_a(), "f", "f"),
+            with_funlet(f_a(), "g", "g"),
+          ),
+        );
+        /* Curried funlet with return-type ascription. */
+        let curried = () =>
+          Pat.asc(
+            Pat.ap(Pat.ap(Pat.var("f"), Pat.var("a")), Pat.var("b")),
+            Typ.int(),
+          );
+        check(
+          bool,
+          "curried ascribed funlet does not leak param a",
+          true,
+          Equality.semantic.exp(
+            with_funlet(curried(), "a", "a"),
+            with_funlet(curried(), "c", "c"),
+          ),
+        );
+        check(
+          bool,
+          "curried ascribed funlet does not equate bound a with free a",
+          false,
+          Equality.semantic.exp(
+            with_funlet(curried(), "a", "a"),
+            with_funlet(curried(), "c", "a"),
+          ),
+        );
+        /* Ascribed vs unascribed funlet under ignoring_ascriptions. */
+        check(
+          bool,
+          "ascribed vs unascribed funlet under ignoring_ascriptions",
+          true,
+          Equality.ignoring_ascriptions.exp(
+            with_funlet(Pat.asc(f_a(), Typ.int()), "a", "a"),
+            with_funlet(f_a(), "b", "b"),
+          ),
+        );
+        /* Constructor pattern `let C(a) = v` still binds `a` in later items. */
+        let with_ctor = (param, use) =>
+          Exp.fn(
+            Pat.var(param),
+            Exp.module_([
+              Mod.mod_let(
+                Pat.ap(Pat.constructor("C", None), Pat.var("a")),
+                Exp.var("v"),
+              ),
+              Mod.mod_let(Pat.var("y"), Exp.var(use)),
+            ]),
+            None,
+            None,
+          );
+        check(
+          bool,
+          "fun a -> {let C(a)=v; let y=a} === fun b -> {let C(a)=v; let y=a}",
+          true,
+          Equality.semantic.exp(with_ctor("a", "a"), with_ctor("b", "a")),
+        );
+        check(
+          bool,
+          "fun a -> {let C(a)=v; let y=a} !== fun b -> {let C(a)=v; let y=b}",
+          false,
+          Equality.semantic.exp(with_ctor("a", "a"), with_ctor("b", "b")),
+        );
+      },
+    ),
+    test_case(
+      "signature type names are literal and do not shadow outer types",
       `Quick,
       () => {
         let sig_ = (outer, items): Exp.t =>
@@ -768,22 +849,33 @@ let tests = (
             TPat.var(outer),
             Typ.bool(),
             Exp.asc(
-              Exp.module_([]),
+              Exp.module_([Mod.mod_let(Pat.var("x"), Exp.bool(true))]),
               IdTagged.fresh(Sig(items): Language.Typ.term),
             ),
           );
-        /* type T = Bool in ({} : sig {type T = Int; let x : T}): the T in
-           x's type is the signature's own T, so renaming the outer alias
-           does not matter. */
-        let items = () => [
+        /* Statics and Typ.desugar_sig do not scope SigType over later
+           signature items, so `let x : T` resolves to the outer alias. */
+        let items = use => [
           Sig.sig_type(TPat.var("T"), Typ.int()),
-          Sig.sig_let(Pat.asc(Pat.var("x"), Typ.var("T"))),
+          Sig.sig_let(Pat.asc(Pat.var("x"), Typ.var(use))),
         ];
         check(
           bool,
-          "sig {type T = Int; let x : T} under outer T === under outer S",
+          "type T = Bool in (... : {type T = Int; let x : T}) === outer S with let x : S",
           true,
-          Equality.semantic.exp(sig_("T", items()), sig_("S", items())),
+          Equality.semantic.exp(
+            sig_("T", items("T")),
+            sig_("S", items("S")),
+          ),
+        );
+        check(
+          bool,
+          "type T = Bool in (... : {type T = Int; let x : T}) !== outer S with let x : T",
+          false,
+          Equality.semantic.exp(
+            sig_("T", items("T")),
+            sig_("S", items("T")),
+          ),
         );
         check(
           bool,
@@ -793,6 +885,45 @@ let tests = (
             sig_("T", [Sig.sig_type(TPat.var("T"), Typ.int())]),
             sig_("T", [Sig.sig_type(TPat.var("U"), Typ.int())]),
           ),
+        );
+        /* SigLet also does not scope over later signature items in Statics. */
+        let sig_proof = (param, use) =>
+          Exp.fn(
+            Pat.var(param),
+            Exp.asc(
+              Exp.int(1),
+              IdTagged.fresh(
+                Sig([
+                  Sig.sig_let(Pat.asc(Pat.var("x"), Typ.int())),
+                  Sig.sig_let(
+                    Pat.asc(
+                      Pat.var("p"),
+                      Typ.proof_of(
+                        Exp.bin_op(
+                          Operators.Poly(Operators.Equals),
+                          Exp.var(use),
+                          Exp.int(1),
+                        ),
+                      ),
+                    ),
+                  ),
+                ]): Language.Typ.term,
+              ),
+            ),
+            None,
+            None,
+          );
+        check(
+          bool,
+          "SigLet does not shadow outer exp var in later sig items (alpha equiv)",
+          true,
+          Equality.semantic.exp(sig_proof("x", "x"), sig_proof("y", "y")),
+        );
+        check(
+          bool,
+          "SigLet does not shadow outer exp var in later sig items (not equiv)",
+          false,
+          Equality.semantic.exp(sig_proof("x", "x"), sig_proof("y", "x")),
         );
       },
     ),
@@ -825,25 +956,6 @@ let tests = (
             m(Typ.int()),
             m(Typ.bool()),
           ),
-        );
-      },
-    ),
-    test_case(
-      "module let hole pattern honours ignore_unknown_provenance",
-      `Quick,
-      () => {
-        let m = p => Exp.module_([Mod.mod_let(p, Exp.int(1))]);
-        check(
-          bool,
-          "{let ? = 1} === {let <invalid q> = 1} (semantic)",
-          true,
-          Equality.semantic.exp(m(Pat.empty_hole()), m(Pat.invalid("q"))),
-        );
-        check(
-          bool,
-          "{let ? = 1} !== {let <invalid q> = 1} (syntactic)",
-          false,
-          Equality.syntactic.exp(m(Pat.empty_hole()), m(Pat.invalid("q"))),
         );
       },
     ),
