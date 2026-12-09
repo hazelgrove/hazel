@@ -6,8 +6,9 @@ type t = {
   backup_text: string,
 };
 
-/* Lossless: holes print as the ¿ marker (MarkerParse destructs them on
-   read), so crash-recovery text and share links keep hole positions. */
+/* Lossless: holes print as markers, `¿` for an operand hole and `⧖` for
+   an operator hole (MarkerParse turns them back into Grout on read), so
+   crash-recovery text and share links keep hole positions. */
 let to_string = z => MarkerParse.to_text(z);
 
 /* Stored text = printed content + one final newline; readers strip
@@ -42,7 +43,7 @@ let of_slide_text = (text: string): t =>
 
 /* Fast-first text→zipper, shared by persistence load and the CLI:
    FastParse (linear, complete terms) with pin collection, then the
-   ¿-aware recovering parser. Persisted programs are complete, so the
+   marker-aware recovering parser. Persisted programs are complete, so the
    linear zip usually takes it — the simulated-typing parser is quadratic
    in program size and can hang startup on big stale-sexp slides. Returns
    None only when both parsers fail; the failure POLICY lives at the call
@@ -74,9 +75,8 @@ let parse_text = (~source: string, ~root, text: string): option(Zipper.t) => {
       |> Triggers.apply_refractors(refractors),
     )
   | Error(why) =>
-    /* MarkerParse subsumes the plain typing parse and also destructs
-       `¿` markers back into Grout (concave grout and other fast-path
-       bails land here). Console-visible: every slow parse names itself. */
+    /* MarkerParse subsumes the plain typing parse and also turns
+       `¿`/`⧖` markers back into Grout (fast-path bails land here). Console-visible: every slow parse names itself. */
     print_endline(
       "SLOW PARSE ("
       ++ source
