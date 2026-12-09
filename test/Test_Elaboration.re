@@ -778,10 +778,15 @@ in 1|},
         dhexp_of_uexp(parse_exp({|{ let x = 1; let y = true }|})),
       )
     ),
-    test_case("Module type items are dropped by elaboration", `Quick, () =>
+    test_case("Module type items are retained by elaboration", `Quick, () =>
       alco_check(
         {|{ type T = Int; let x = 1 }|},
-        Exp.(module_([Mod.mod_let(Pat.var("x"), int(1))])),
+        Exp.(
+          module_([
+            Mod.mod_type(TPat.var("T"), Typ.int()),
+            Mod.mod_let(Pat.var("x"), int(1)),
+          ])
+        ),
         dhexp_of_uexp(parse_exp({|{ type T = Int; let x = 1 }|})),
       )
     ),

@@ -129,6 +129,17 @@ let has_reuse = (ack_incr: EvaluatorState.incr_eval): bool =>
 let directly_reused = (id: Id.t, ack_incr: EvaluatorState.incr_eval): bool =>
   Id.Map.mem(id, ack_incr.entries);
 
+/* The definition of the nth (from 0) `let` in a chain of top-level lets. */
+let nth_top_level_rhs = (n, exp: Exp.t): Exp.t => {
+  let rec go = (depth, e: Exp.t) =>
+    switch (e.term) {
+    | Let(_, rhs, _) when depth == n => rhs
+    | Let(_, _, body) => go(depth + 1, body)
+    | _ => failwith("nth_top_level_rhs: fewer top-level lets")
+    };
+  go(0, exp);
+};
+
 let frozen_ids_for =
     (~prev: EvaluatorState.incr_eval, exp: Exp.t): list(Id.t) =>
   IncrEval.frozen_ids(~incr=reuse_plan(~prev, exp));
@@ -938,18 +949,8 @@ let c = {
     true,
     !Exp.fast_equal(exp1, exp2),
   );
-  /* Locate module c's RHS — the third top-level `let` (after fib, a). */
-  let rec find_c_rhs = (depth, e: Exp.t): option(Exp.t) =>
-    switch (e.term) {
-    | Let(_, rhs, _) when depth == 2 => Some(rhs)
-    | Let(_, _, body) => find_c_rhs(depth + 1, body)
-    | _ => None
-    };
-  let c_rhs =
-    switch (find_c_rhs(0, exp1)) {
-    | Some(rhs) => rhs
-    | None => failwith("could not locate module c's RHS module-block")
-    };
+  /* Module c's RHS: the third top-level `let` (after fib, a). */
+  let c_rhs = nth_top_level_rhs(2, exp1);
   /* Pull out the surface ids of the inner ModLet items: `let x = fib(b)`,
    * `let y = fib(b)`, `let z = x + y`. We assert these all end up in the
    * frozen set after the edit. (The first item `let bb = 12` becomes the
@@ -995,6 +996,98 @@ let c = {
     "all inner ModLet ids of module c land in the frozen set",
     0,
     List.length(missing),
+  );
+};
+
+/* A recursive helper inside a let's definition -- a module with a recursive
+ * member, as every Livelit Playground slide's Drawing library has; a function
+ * with a recursive helper inside -- must not stop the let from being reused.
+ * The helper's FixF binds its name, but the enclosing let's co_ctx kept it,
+ * and with no provenance for it in any reuse map, reuse_check refused the
+ * let, its binding went dirty, and so did everything reading it: on the
+ * Scenes slide every evaluation redid the whole program. */
+let test_module_with_recursive_member_reuses_after_unrelated_edit = () => {
+  let src = {|let lib = {
+  let count : [Int] -> Int =
+    fun xs -> case xs | [] => 0 | _ :: tl => 1 + count(tl) end;
+  let five = count([1, 2, 3, 4, 5])
+} in
+let r = lib.five in
+let knob = 7 in
+r + knob|};
+  let exp1 = parse_exp(src);
+  let exp2 = replace_int_lit(~from=7, ~to_=8, exp1);
+  let (_, _, incr1) = eval_incr(exp1);
+  let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
+  check(dhexp_typ, "result after the edit", parse_exp("13"), r2);
+  /* A module is a value, cached at its own id: had `count` stayed free in
+     the item, the module would read a name with no provenance and never
+     be reused. */
+  check(
+    bool,
+    "the module, unchanged, is reused",
+    true,
+    directly_reused(Exp.rep_id(nth_top_level_rhs(0, exp2)), plan2),
+  );
+  check(
+    bool,
+    "and so is r, which reads it",
+    true,
+    directly_reused(Exp.rep_id(nth_top_level_rhs(1, exp2)), plan2),
+  );
+};
+
+let test_function_with_inner_recursive_let_reuses_after_unrelated_edit = () => {
+  let src = {|let total = fun n ->
+  let go : Int -> Int = fun i -> if i == 0 then 0 else i + go(i - 1) in
+  go(n) in
+let s = total(10) in
+let knob = 7 in
+s + knob|};
+  let exp1 = parse_exp(src);
+  let exp2 = replace_int_lit(~from=7, ~to_=8, exp1);
+  let (_, _, incr1) = eval_incr(exp1);
+  let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
+  check(dhexp_typ, "result after the edit", parse_exp("63"), r2);
+  check(
+    bool,
+    "the function, unchanged, is reused",
+    true,
+    directly_reused(Exp.rep_id(nth_top_level_rhs(0, exp2)), plan2),
+  );
+  check(
+    bool,
+    "and so is its call, which reads it",
+    true,
+    directly_reused(Exp.rep_id(nth_top_level_rhs(1, exp2)), plan2),
+  );
+};
+
+/* An outer binding with the same name as an inner recursive one: the
+ * name used to stay free in the enclosing let, where it resolved to the
+ * OUTER binding, so editing that binding redid the enclosing let although
+ * it never reads it. */
+let test_inner_recursive_let_does_not_depend_on_shadowed_outer = () => {
+  let src = {|let go = fun i -> 100 in
+let h = (let go : Int -> Int = fun i -> if i == 0 then 0 else i + go(i - 1) in go(3)) in
+let r = h + 1 in
+r + go(0)|};
+  let exp1 = parse_exp(src);
+  let exp2 = replace_int_lit(~from=100, ~to_=200, exp1);
+  let (_, _, incr1) = eval_incr(exp1);
+  let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
+  check(dhexp_typ, "result after the edit", parse_exp("207"), r2);
+  check(
+    bool,
+    "h, which does not read the outer go, is reused",
+    true,
+    directly_reused(Exp.rep_id(nth_top_level_rhs(1, exp2)), plan2),
+  );
+  check(
+    bool,
+    "and so is r, which reads h",
+    true,
+    directly_reused(Exp.rep_id(nth_top_level_rhs(2, exp2)), plan2),
   );
 };
 
@@ -1806,9 +1899,53 @@ let test_module_member_moved_above_dependency = () => {
   );
 };
 
+/* Keep ids: these are annotation edits, not a freshly parsed program. */
+let module_annotation_edits =
+  List.map(
+    [
+      (
+        "module member annotation",
+        {|module M : {let x : Int} = {let x = 1} in M.x|},
+      ),
+      (
+        "nested module signature",
+        {|module M : {module N : {let x : Int}} = {module N = {let x = 1}} in M.N.x|},
+      ),
+      (
+        "signature hole becomes concrete",
+        {|module M : {let x : ?} = {let x = 1} in M.x|},
+      ),
+    ],
+    ~f=((name, code)) =>
+    test_case(
+      name,
+      `Quick,
+      () => {
+        let before = parse_exp(code);
+        let after =
+          TermBase.Exp.map_term(
+            ~f_typ=
+              (continue, t) =>
+                switch (t.term) {
+                | Atom(Int)
+                | Unknown(_) => {
+                    ...t,
+                    term: Atom(Bool),
+                  }
+                | _ => continue(t)
+                },
+            before,
+          );
+        incremental_matches_fresh(~before, ~after);
+        incremental_matches_fresh(~before=after, ~after=before);
+      },
+    )
+  );
+
 let tests = (
   "Evaluator.Incremental",
-  [
+  module_annotation_edits
+  @ [
     lexeme_edit_test,
     test_case(
       "Top-level cast call: incremental reuse preserves result",
@@ -1979,6 +2116,21 @@ let tests = (
       "SHADOWING: parenthesized recursive Fun — f(8) reuses after unrelated _=55 edit",
       `Quick,
       test_paren_recursive_fun_app_reuses_after_unrelated_edit,
+    ),
+    test_case(
+      "RECURSION INSIDE: a module with a recursive member reuses after an unrelated edit",
+      `Quick,
+      test_module_with_recursive_member_reuses_after_unrelated_edit,
+    ),
+    test_case(
+      "RECURSION INSIDE: a function with an inner recursive let, and its call, reuse after an unrelated edit",
+      `Quick,
+      test_function_with_inner_recursive_let_reuses_after_unrelated_edit,
+    ),
+    test_case(
+      "RECURSION INSIDE: editing a shadowed outer binding does not redo the let around the inner recursive one",
+      `Quick,
+      test_inner_recursive_let_does_not_depend_on_shadowed_outer,
     ),
     test_case(
       "THREE-RUN: leftmost `1+2` reuses on run 3 (1+2+3+4 -> 1+2+3+5 -> 1+2+4+5)",
