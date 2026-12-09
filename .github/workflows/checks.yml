@@ -3,19 +3,33 @@
 # entry points differ only in what triggers them.
 #
 # Three jobs, no `needs:` between them: they start together, and any can be
-# re-run alone. `Static checks` (formatting and strict warnings) is split from
+# re-run alone. Callers toggle `Static checks` and `Full tests` via inputs
+# (draft PRs run only `Fast checks`; `Full tests` runs only on `dev` and in the
+# merge queue). `Static checks` (formatting and strict warnings) is split from
 # `Fast checks` (the quick suite) even though each job re-installs the
 # toolchain: the warnings check builds in the release profile and the quick
 # suite in the dev profile, so they share no build output, and running them
 # side by side takes the warnings build off the merge queue's critical path.
-# Actions minutes are free for this public repository; wall-clock time is
-# what contributors wait on. Which checks are required is set in the `dev`
-# ruleset (Settings -> Rules), not here.
+# Which checks are required is set in the `dev` ruleset (Settings -> Rules),
+# not here.
 name: Checks
 
 on:
   workflow_call:
     inputs:
+      run-static:
+        description: >
+          Run Static checks (formatting and strict warnings). Off for draft
+          PRs; re-run when a PR is marked ready for review.
+        type: boolean
+        default: true
+      run-full:
+        description: >
+          Run Full tests (including Slow-tagged QCheck tests and Codecov
+          upload). On for merge_group and pushes to dev; off for PRs and other
+          branch pushes to avoid saturating the runner limit.
+        type: boolean
+        default: true
       upload-coverage:
         description: >
           Send the coverage report to Codecov. Off for fork pull requests: they
@@ -30,6 +44,7 @@ on:
 jobs:
   Static:
     name: Static checks
+    if: ${{ inputs.run-static }}
     runs-on: ubuntu-latest
     # Without this, GitHub's 360-min default applies.
     timeout-minutes: 45
@@ -110,6 +125,7 @@ jobs:
 
   Full:
     name: Full tests
+    if: ${{ inputs.run-full }}
     runs-on: ubuntu-latest
     # Without this, GitHub's 360-min default applies.
     timeout-minutes: 90
