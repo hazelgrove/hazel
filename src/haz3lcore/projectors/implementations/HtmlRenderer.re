@@ -152,7 +152,7 @@ let handler_syntax = (~bound: string => bool, msg: Exp.t): Exp.t => {
          `Highlight.of_tile: shard mismatch` when a tile's shards can't all be
          found. Re-mint them. */
       | Some(name) =>
-        Exp.deferred_ap(Exp.var(name), List.map(fresh_ids, args))
+        Exp.deferred_ap(Exp.var(name), List.map(args, ~f=fresh_ids))
       | None => msg
       }
     | _ =>
@@ -169,7 +169,7 @@ let handler_ref = (info: info, msg: Exp.t): Exp.t =>
     ~bound=
       name =>
         switch (info.statics) {
-        | Some(i) => Ctx.lookup_var(Info.ctx_of(i), name) != None
+        | Some(i) => Option.is_some(Ctx.lookup_var(Info.ctx_of(i), name))
         | None => false
         },
     msg,

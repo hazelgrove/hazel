@@ -22,7 +22,13 @@ let gallery_marker = "# ===== A GALLERY OF ALL FIVE KINDS ===== #";
 
 let library: string = {
   let text =
-    switch (List.assoc_opt("Charts / Charts", Charts.Slides.all_slides)) {
+    switch (
+      List.Assoc.find(
+        Charts.Slides.all_slides,
+        "Charts / Charts",
+        ~equal=String.equal,
+      )
+    ) {
     | Some({backup_text, _}: Haz3lcore.PersistentZipper.t) => backup_text
     | None => Alcotest.fail("the Charts slide is not registered")
     };
@@ -33,10 +39,11 @@ let library: string = {
         "charts.hz no longer contains the line " ++ gallery_marker,
       )
     | [line, ...rest] =>
-      String.trim(line) == gallery_marker
-        ? String.concat("\n", List.rev(acc)) : take([line, ...acc], rest)
+      String.equal(String.strip(line), gallery_marker)
+        ? String.concat(List.rev(acc), ~sep="\n")
+        : take([line, ...acc], rest)
     };
-  take([], String.split_on_char('\n', text));
+  take([], String.split(text, ~on='\n'));
 };
 
 let eval = (expr: string): Exp.t =>
@@ -50,18 +57,18 @@ let batch = (fields: list((string, string))): Lazy.t(string => Exp.t) =>
     let program =
       "("
       ++ String.concat(
-           ", ",
-           List.map(((name, expr)) => name ++ " = " ++ expr, fields),
+           List.map(fields, ~f=((name, expr)) => name ++ " = " ++ expr),
+           ~sep=", ",
          )
       ++ ")";
     let value = eval(program);
     let entries =
       switch (Shape.of_tuple(value)) {
-      | Some(elements) => List.filter_map(Shape.of_field, elements)
+      | Some(elements) => List.filter_map(elements, ~f=Shape.of_field)
       | None => Alcotest.fail("fixture batch did not evaluate to a tuple")
       };
     name =>
-      switch (List.assoc_opt(name, entries)) {
+      switch (List.Assoc.find(entries, name, ~equal=String.equal)) {
       | Some(v) => v
       | None => Alcotest.fail("no fixture named " ++ name)
       };
@@ -94,7 +101,7 @@ let node_of = (exp: Exp.t): option(node) =>
       | (Some(tag), Some(attrs), Some(kids)) =>
         Some({
           tag,
-          attrs: List.filter_map(create_pair, attrs),
+          attrs: List.filter_map(attrs, ~f=create_pair),
           kids,
         })
       | _ => None
@@ -108,7 +115,7 @@ let node_of = (exp: Exp.t): option(node) =>
 let rec elements = (exp: Exp.t): list(node) =>
   switch (node_of(exp)) {
   | None => []
-  | Some(n) => [n, ...List.concat_map(elements, n.kids)]
+  | Some(n) => [n, ...List.concat_map(n.kids, ~f=elements)]
   };
 
 let root = (exp: Exp.t): node =>
@@ -118,10 +125,10 @@ let root = (exp: Exp.t): node =>
   };
 
 let tagged = (tag: string, exp: Exp.t): list(node) =>
-  List.filter(n => n.tag == tag, elements(exp));
+  List.filter(elements(exp), ~f=n => String.equal(n.tag, tag));
 
 let attr = (n: node, k: string): option(string) =>
-  List.assoc_opt(k, n.attrs);
+  List.Assoc.find(n.attrs, k, ~equal=String.equal);
 
 let attr_f = (n: node, k: string): float =>
   switch (attr(n, k)) {
@@ -135,28 +142,27 @@ let rec text_of = (exp: Exp.t): string =>
   | Some(("Text", body)) => Option.value(Shape.of_string(body), ~default="")
   | Some(("Node", _)) =>
     switch (node_of(exp)) {
-    | Some(n) => String.concat("", List.map(text_of, n.kids))
+    | Some(n) => String.concat(List.map(n.kids, ~f=text_of), ~sep="")
     | None => ""
     }
   | _ => ""
   };
 
 let all_text = (exp: Exp.t): list(string) =>
-  List.map(
-    n => String.concat("", List.map(text_of, n.kids)),
-    elements(exp),
+  List.map(elements(exp), ~f=n =>
+    String.concat(List.map(n.kids, ~f=text_of), ~sep="")
   );
 
 /* The tooltip a mark carries, which is how a test names a specific bar. */
 let title_of = (n: node): string =>
-  switch (List.filter(k => text_of(k) != "", n.kids)) {
+  switch (List.filter(n.kids, ~f=k => !String.is_empty(text_of(k)))) {
   | [] => ""
   | [k, ..._] => text_of(k)
   };
 
 let floats = (exp: Exp.t): list(float) =>
   switch (Shape.of_list(exp)) {
-  | Some(items) => List.filter_map(Shape.of_float, items)
+  | Some(items) => List.filter_map(items, ~f=Shape.of_float)
   | None => Alcotest.fail("expected a list of floats: " ++ Exp.show(exp))
   };
 
@@ -166,10 +172,8 @@ let is_sorted_strictly = (xs: list(float)): bool =>
   | [_] => true
   | [x, ...rest] =>
     fst(
-      List.fold_left(
-        ((ok, prev), y) => (ok && prev < y, y),
-        (true, x),
-        rest,
+      List.fold_left(rest, ~init=(true, x), ~f=((ok, prev), y) =>
+        (ok && Float.(<)(prev, y), y)
       ),
     )
   };
@@ -218,7 +222,7 @@ let fixture = (name: string): Exp.t => Lazy.force(fixtures, name);
 
 /* Marks carry a tooltip; legend swatches and gridlines do not. */
 let marks = (tag: string, exp: Exp.t): list(node) =>
-  List.filter(n => title_of(n) != "", tagged(tag, exp));
+  List.filter(tagged(tag, exp), ~f=n => !String.is_empty(title_of(n)));
 
 /* === Tests === */
 
@@ -237,13 +241,13 @@ let tests = (
           bool,
           "bars run left to right",
           true,
-          is_sorted_strictly(List.map(n => attr_f(n, "x"), bars)),
+          is_sorted_strictly(List.map(bars, ~f=n => attr_f(n, "x"))),
         );
         check(
           bool,
           "every bar has positive height",
           true,
-          List.for_all(n => attr_f(n, "height") > 0.0, bars),
+          List.for_all(bars, ~f=n => Float.(>)(attr_f(n, "height"), 0.0)),
         );
       },
     ),
@@ -252,9 +256,13 @@ let tests = (
       `Quick,
       () => {
         let texts = all_text(fixture("bar"));
-        List.iter(
-          s => check(bool, "renders " ++ s, true, List.mem(s, texts)),
-          ["A", "B", "C", "0", "5"],
+        List.iter(["A", "B", "C", "0", "5"], ~f=s =>
+          check(
+            bool,
+            "renders " ++ s,
+            true,
+            List.mem(texts, s, ~equal=String.equal),
+          )
         );
       },
     ),
@@ -263,7 +271,7 @@ let tests = (
         list(string),
         "one title per bar",
         ["A: 3", "B: 5", "C: 1"],
-        List.map(title_of, tagged("rect", fixture("bar"))),
+        List.map(tagged("rect", fixture("bar")), ~f=title_of),
       )
     ),
     /* The alignment fix this library inherits from the chart projector:
@@ -279,7 +287,7 @@ let tests = (
           list(string),
           "each mark keeps its own label",
           ["A: 1", "B: 2", "B: 3", "C: 4"],
-          List.map(title_of, bars),
+          List.map(bars, ~f=title_of),
         );
         /* Series-major order over A, B, B, C: strictly increasing x holds only
            if s2 sits in B and C. Positional placement would put it in A and B,
@@ -288,7 +296,7 @@ let tests = (
           bool,
           "s2 sits in B and C, not A and B",
           true,
-          is_sorted_strictly(List.map(n => attr_f(n, "x"), bars)),
+          is_sorted_strictly(List.map(bars, ~f=n => attr_f(n, "x"))),
         );
       },
     ),
@@ -299,8 +307,18 @@ let tests = (
         let v = fixture("sharedCategory");
         check(int, "two marks", 2, List.length(marks("rect", v)));
         let texts = all_text(v);
-        check(bool, "legend names s1", true, List.mem("s1", texts));
-        check(bool, "legend names s2", true, List.mem("s2", texts));
+        check(
+          bool,
+          "legend names s1",
+          true,
+          List.mem(texts, "s1", ~equal=String.equal),
+        );
+        check(
+          bool,
+          "legend names s2",
+          true,
+          List.mem(texts, "s2", ~equal=String.equal),
+        );
       },
     ),
     test_case(
@@ -340,7 +358,7 @@ let tests = (
           bool,
           "legend pairs label and value",
           true,
-          List.mem("X  10", all_text(v)),
+          List.mem(all_text(v), "X  10", ~equal=String.equal),
         );
       },
     ),
@@ -372,19 +390,20 @@ let tests = (
           list(string),
           "and the negative is not among them",
           ["X: 10", "Z: 10"],
-          List.map(title_of, slices),
+          List.map(slices, ~f=title_of),
         );
       },
     ),
     test_case("empty data says so instead of drawing axes", `Quick, () =>
       List.iter(
-        name => {
+        ["emptyBar", "emptyLine", "emptyPie", "emptyGrouped"],
+        ~f=name => {
           let v = fixture(name);
           check(
             bool,
             name ++ ": says no data",
             true,
-            List.mem("no data", all_text(v)),
+            List.mem(all_text(v), "no data", ~equal=String.equal),
           );
           check(
             int,
@@ -399,7 +418,6 @@ let tests = (
             List.length(tagged("path", v)),
           );
         },
-        ["emptyBar", "emptyLine", "emptyPie", "emptyGrouped"],
       )
     ),
     /* A flat series has a zero-width domain; nothing may divide by it. */
@@ -408,20 +426,21 @@ let tests = (
       `Quick,
       () => {
         let values =
-          List.concat_map(
-            n => List.map(snd, n.attrs),
-            elements(fixture("flat")),
+          List.concat_map(elements(fixture("flat")), ~f=n =>
+            List.map(n.attrs, ~f=snd)
           );
         check(
           bool,
           "no attribute is nan or inf",
           false,
           List.exists(
-            v => {
-              let v = String.lowercase_ascii(v);
-              v == "nan" || v == "inf" || v == "-inf";
-            },
             values,
+            ~f=v => {
+              let v = String.lowercase(v);
+              String.equal(v, "nan")
+              || String.equal(v, "inf")
+              || String.equal(v, "-inf");
+            },
           ),
         );
       },
@@ -436,7 +455,7 @@ let tests = (
           bool,
           "both have positive height",
           true,
-          List.for_all(n => attr_f(n, "height") > 0.0, bars),
+          List.for_all(bars, ~f=n => Float.(>)(attr_f(n, "height"), 0.0)),
         );
       },
     ),
@@ -456,7 +475,7 @@ let tests = (
           bool,
           "lo and hi differ",
           true,
-          Shape.of_float(lo) != Shape.of_float(hi),
+          !Poly.equal(Shape.of_float(lo), Shape.of_float(hi)),
         )
       | _ => Alcotest.fail("Scale.nice did not return a triple")
       }

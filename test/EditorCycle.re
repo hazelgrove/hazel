@@ -189,9 +189,8 @@ let probe_info =
       (),
     );
   switch (
-    List.find_opt(
-      (d: ProjectorView.Model.projector_data) => d.p.id == id,
-      data,
+    List.find(data, ~f=(d: ProjectorView.Model.projector_data) =>
+      Id.equal(d.p.id, id)
     )
   ) {
   | Some(d) => d.info
@@ -202,12 +201,13 @@ let probe_info =
 /* The index Action.SetSyntax wants: position in the refractor list. */
 let refractor_idx = (model: CodeWithStatics.Model.t, id: Id.t): int =>
   switch (
-    List.find_index(
-      x => x == id,
-      List.map(fst, model.editor.state.zipper.refractors.manuals),
+    List.findi(
+      List.map(model.editor.state.zipper.refractors.manuals, ~f=fst),
+      ~f=(_, x) =>
+      Id.equal(x, id)
     )
   ) {
-  | Some(i) => i
+  | Some((i, _)) => i
   | None => failwith("EditorCycle.refractor_idx: not in the refractor list")
   };
 

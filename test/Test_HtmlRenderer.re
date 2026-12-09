@@ -55,7 +55,8 @@ let commit_vs_document = (~program: string) => {
     Haz3lcore.HtmlRenderer.handler_syntax(~bound=_ => true, msg);
   let doc_ids = exp_ids(document);
   let reused =
-    exp_ids(committed) |> List.filter(id => List.mem(id, doc_ids));
+    exp_ids(committed)
+    |> List.filter(~f=id => List.mem(doc_ids, id, ~equal=Id.equal));
   (List.length(reused), committed);
 };
 
@@ -92,15 +93,13 @@ let commit_segment =
 };
 
 let rec tiles_of = (seg: Haz3lcore.Base.segment): list(Haz3lcore.Tile.t) =>
-  List.concat_map(
-    (p: Haz3lcore.Base.piece) =>
-      switch (p) {
-      | Tile(t) => [t, ...List.concat_map(tiles_of, t.children)]
-      | Grout(_)
-      | Secondary(_)
-      | Projector(_) => []
-      },
-    seg,
+  List.concat_map(seg, ~f=(p: Haz3lcore.Base.piece) =>
+    switch (p) {
+    | Tile(t) => [t, ...List.concat_map(t.children, ~f=tiles_of)]
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => []
+    }
   );
 
 /* Exactly the invariant Highlight.of_tile asserts before drawing: a tile with
@@ -109,12 +108,14 @@ let shard_mismatches = (seg: Haz3lcore.Base.segment): list(string) => {
   let measured =
     Haz3lcore.Measured.of_segment(seg, Id.Map.empty, Id.Map.empty);
   tiles_of(seg)
-  |> List.filter_map((t: Haz3lcore.Tile.t) => {
+  |> List.filter_map(~f=(t: Haz3lcore.Tile.t) => {
        let found =
          switch (Haz3lcore.Measured.find_shards(t, measured)) {
          | shards =>
            List.length(
-             List.filter(((i, _)) => List.mem(i, t.shards), shards),
+             List.filter(shards, ~f=((i, _)) =>
+               List.mem(t.shards, i, ~equal=Int.equal)
+             ),
            )
          | exception _ => (-1)
          };
@@ -122,7 +123,7 @@ let shard_mismatches = (seg: Haz3lcore.Base.segment): list(string) => {
        found == expected
          ? None
          : Some(
-             String.concat("", Haz3lcore.Tile.label(t))
+             String.concat(Haz3lcore.Tile.label(t), ~sep="")
              ++ ": found "
              ++ string_of_int(found)
              ++ ", expected "
@@ -220,9 +221,12 @@ let defs_of = (program: string): string => {
       ? Alcotest.fail("no ^^probe_html in the program")
       : String.length(program)
         - i >= String.length(needle)
-        && String.sub(program, i, String.length(needle)) == needle
+        && String.equal(
+             String.sub(program, ~pos=i, ~len=String.length(needle)),
+             needle,
+           )
           ? i : scan(i - 1);
-  String.sub(program, 0, scan(String.length(program) - 1));
+  String.sub(program, ~pos=0, ~len=scan(String.length(program) - 1));
 };
 
 /* Evaluate a committed document the way the editor does: WITH probe
@@ -326,27 +330,21 @@ let rec find_onclick = (html: Language.Exp.t): option(Language.Exp.t) =>
       | Some(parts) => parts
       | None => [body]
       };
-    List.fold_left(
-      (acc, part) =>
-        switch (acc) {
-        | Some(_) => acc
-        | None =>
-          switch (Haz3lcore.MvuShape.of_list(part)) {
-          | Some(items) =>
-            List.fold_left(
-              (acc, i) =>
-                switch (acc) {
-                | Some(_) => acc
-                | None => find_onclick(i)
-                },
-              None,
-              items,
-            )
-          | None => find_onclick(part)
-          }
-        },
-      None,
-      kids,
+    List.fold_left(kids, ~init=None, ~f=(acc, part) =>
+      switch (acc) {
+      | Some(_) => acc
+      | None =>
+        switch (Haz3lcore.MvuShape.of_list(part)) {
+        | Some(items) =>
+          List.fold_left(items, ~init=None, ~f=(acc, i) =>
+            switch (acc) {
+            | Some(_) => acc
+            | None => find_onclick(i)
+            }
+          )
+        | None => find_onclick(part)
+        }
+      }
     );
   | None => None
   };
@@ -518,13 +516,6 @@ let tests = (
        has that a plain named handler does not. */
     test_case("a deferral in plain parsed syntax is well-formed", `Quick, () => {
       List.iter(
-        text =>
-          check(
-            list(string),
-            text,
-            [],
-            shard_mismatches(parsed_segment(text)),
-          ),
         [
           {|f(1)|},
           {|f(_, "1")|},
@@ -532,13 +523,27 @@ let tests = (
           {|x |> f(_, "1")|},
           {|Div([], []) |> f(_, "1")|},
         ],
+        ~f=text =>
+        check(
+          list(string),
+          text,
+          [],
+          shard_mismatches(parsed_segment(text)),
+        )
       )
     }),
     /* End to end, no browser: commit into a real document and check the
        invariant the editor checks when it draws. */
     test_case("committing into a document leaves it well-formed", `Quick, () => {
       List.iter(
-        ((label, handler)) => {
+        [
+          ("named", {|let bump = fun node -> node in bump|}),
+          (
+            "deferred",
+            {|let press = fun (node, d) -> node in press(_, "1")|},
+          ),
+        ],
+        ~f=((label, handler)) => {
           let (doc, selection, _) =
             commit_into_document(
               ~program=
@@ -558,13 +563,6 @@ let tests = (
             shard_mismatches(selection),
           );
         },
-        [
-          ("named", {|let bump = fun node -> node in bump|}),
-          (
-            "deferred",
-            {|let press = fun (node, d) -> node in press(_, "1")|},
-          ),
-        ],
       )
     }),
     /* The editor showed a committed deferred handler coming back as a stuck
@@ -584,7 +582,8 @@ let tests = (
           |};
         let program = defs ++ {|^^probe_html(mk(0))|};
         List.iter(
-          ((label, handler)) => {
+          [("named", {|mk|}), ("deferred", {|wrap(_, "1")|})],
+          ~f=((label, handler)) => {
             let v = commit_and_evaluate(~program, ~handler=defs ++ handler);
             check(
               bool,
@@ -593,7 +592,6 @@ let tests = (
               Haz3lcore.MvuShape.is_html(v),
             );
           },
-          [("named", {|mk|}), ("deferred", {|wrap(_, "1")|})],
         );
       },
     ),
@@ -612,7 +610,8 @@ let tests = (
           |};
         let program = defs ++ {|^^probe_html(mk(0))|};
         List.iter(
-          ((label, handler)) => {
+          [("named", {|mk|}), ("deferred", {|wrap(_, "1")|})],
+          ~f=((label, handler)) => {
             let (doc, _, _) =
               commit_into_document(~program, ~handler=defs ++ handler);
             let v =
@@ -627,7 +626,6 @@ let tests = (
               Haz3lcore.MvuShape.is_html(v),
             );
           },
-          [("named", {|mk|}), ("deferred", {|wrap(_, "1")|})],
         );
       },
     ),
@@ -640,7 +638,11 @@ let tests = (
       () => {
         let program =
           switch (
-            List.assoc_opt("Charts / Calculator", Charts.Slides.all_slides)
+            List.Assoc.find(
+              Charts.Slides.all_slides,
+              "Charts / Calculator",
+              ~equal=String.equal,
+            )
           ) {
           | Some({backup_text, _}: Haz3lcore.PersistentZipper.t) => backup_text
           | None => Alcotest.fail("Calculator slide not registered")
@@ -657,15 +659,15 @@ let tests = (
             Language.Exp.show(Haz3lcore.MvuShape.strip_wrappers(plain));
           print_endline(
             "PLAIN-HEAD: "
-            ++ String.sub(txt, 0, min(1400, String.length(txt))),
+            ++ String.sub(txt, ~pos=0, ~len=min(1400, String.length(txt))),
           );
           let t = Haz3lcore.Printer.of_segment(~holes="?", ~indent="", doc);
           print_endline(
             "COMMITTED-TAIL: "
             ++ String.sub(
                  t,
-                 max(0, String.length(t) - 260),
-                 min(260, String.length(t)),
+                 ~pos=max(0, String.length(t) - 260),
+                 ~len=min(260, String.length(t)),
                ),
           );
         };
@@ -695,7 +697,7 @@ let tests = (
             sem_term,
           );
         let errs = Statics.Map.error_ids(info_map);
-        if (errs != []) {
+        if (!List.is_empty(errs)) {
           print_endline(
             "STATIC-ERRORS after commit: "
             ++ string_of_int(List.length(errs)),
@@ -713,7 +715,7 @@ let tests = (
             Language.Exp.show(Haz3lcore.MvuShape.strip_wrappers(probed));
           print_endline(
             "PROBED-HEAD: "
-            ++ String.sub(txt, 0, min(900, String.length(txt))),
+            ++ String.sub(txt, ~pos=0, ~len=min(900, String.length(txt))),
           );
         };
         check(
@@ -741,7 +743,11 @@ let tests = (
                 Language.Exp.show(Haz3lcore.MvuShape.strip_wrappers(value));
               print_endline(
                 "SLICED-REUSE-HEAD: "
-                ++ String.sub(txt, 0, min(1200, String.length(txt))),
+                ++ String.sub(
+                     txt,
+                     ~pos=0,
+                     ~len=min(1200, String.length(txt)),
+                   ),
               );
             };
             check(
@@ -764,7 +770,11 @@ let tests = (
       () => {
         let program =
           switch (
-            List.assoc_opt("Charts / Calculator", Charts.Slides.all_slides)
+            List.Assoc.find(
+              Charts.Slides.all_slides,
+              "Charts / Calculator",
+              ~equal=String.equal,
+            )
           ) {
           | Some({backup_text, _}: Haz3lcore.PersistentZipper.t) => backup_text
           | None => Alcotest.fail("Calculator slide not registered")
@@ -818,7 +828,11 @@ let tests = (
                 Language.Exp.show(Haz3lcore.MvuShape.strip_wrappers(value));
               print_endline(
                 "EDITOR-CYCLE-HEAD: "
-                ++ String.sub(txt, 0, min(1200, String.length(txt))),
+                ++ String.sub(
+                     txt,
+                     ~pos=0,
+                     ~len=min(1200, String.length(txt)),
+                   ),
               );
             };
             check(
@@ -845,7 +859,11 @@ let tests = (
       () => {
         let program =
           switch (
-            List.assoc_opt("Charts / Calculator", Charts.Slides.all_slides)
+            List.Assoc.find(
+              Charts.Slides.all_slides,
+              "Charts / Calculator",
+              ~equal=String.equal,
+            )
           ) {
           | Some({backup_text, _}: Haz3lcore.PersistentZipper.t) => backup_text
           | None => Alcotest.fail("Calculator slide not registered")
@@ -884,7 +902,8 @@ let tests = (
            then evaluate the committed program against it. Sweep n so the test
            does not depend on where the cut happens to land. */
         List.iter(
-          slices => {
+          [0, 1, 2, 3, 5, 8, 13],
+          ~f=slices => {
             let prev =
               slices == 0
                 ? switch (EditorCycle.evaluate_as_worker(model)) {
@@ -910,7 +929,11 @@ let tests = (
                   "PARTIAL-PREV-HEAD("
                   ++ string_of_int(slices)
                   ++ "): "
-                  ++ String.sub(txt, 0, min(600, String.length(txt))),
+                  ++ String.sub(
+                       txt,
+                       ~pos=0,
+                       ~len=min(600, String.length(txt)),
+                     ),
                 );
               };
               check(
@@ -923,7 +946,6 @@ let tests = (
               );
             };
           },
-          [0, 1, 2, 3, 5, 8, 13],
         );
       },
     ),

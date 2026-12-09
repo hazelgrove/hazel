@@ -93,7 +93,7 @@ let view = (~globals: Globals.t, ~editor: CodeWithStatics.Model.t): Node.t => {
       projector_data,
       editor.editor.syntax.projector_list,
     )
-    |> List.map(((p, view)) =>
+    |> List.map(~f=((p, view)) =>
          card(~globals, p, view, ~undock=() =>
            inject(Action.Project(TogglePlacement))
          )
@@ -105,7 +105,7 @@ let view = (~globals: Globals.t, ~editor: CodeWithStatics.Model.t): Node.t => {
       div(~attrs=[clss(["header"])], [text("Projectors")]),
       div(
         ~attrs=[clss(["projector-panel-body"])],
-        cards == [] ? [empty_view()] : cards,
+        List.is_empty(cards) ? [empty_view()] : cards,
       ),
     ],
   );
