@@ -1020,20 +1020,14 @@ r + knob|};
   let (_, _, incr1) = eval_incr(exp1);
   let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
   check(dhexp_typ, "result after the edit", parse_exp("13"), r2);
-  /* The module elaborates to its items as nested lets, the first item
-     outermost (see test_module_c_inner_ids_in_frozen_set_after_edit_in_
-     module_a), so the module is reused when its first item has a cache
-     entry of its own. */
-  let first_item_id =
-    switch (nth_top_level_rhs(0, exp2).term) {
-    | Module([first, ..._]) => Mod.rep_id(first)
-    | _ => failwith("lib's definition is not a module")
-    };
+  /* A module is a value, cached at its own id: had `count` stayed free in
+     the item, the module would read a name with no provenance and never
+     be reused. */
   check(
     bool,
     "the module, unchanged, is reused",
     true,
-    directly_reused(first_item_id, plan2),
+    directly_reused(Exp.rep_id(nth_top_level_rhs(0, exp2)), plan2),
   );
   check(
     bool,
