@@ -244,39 +244,24 @@ let compare_of_cls: cls => option(compare_entry) =
   | String => Some(Cmp(String, String.compare))
   | Bool => None;
 
-let compare_builtin = (cls: cls): option(string) =>
-  compare_of_cls(cls)
-  |> Option.map(~f=_ => cls_string_lower(cls) ++ "_compare");
-
-let compare_builtins: list((string, compare_entry)) =
+let compare_builtins: list((cls, compare_entry)) =
   all_of_cls
   |> List.filter_map(~f=cls =>
-       compare_of_cls(cls)
-       |> Option.map(~f=entry =>
-            (cls_string_lower(cls) ++ "_compare", entry)
-          )
+       compare_of_cls(cls) |> Option.map(~f=entry => (cls, entry))
      );
 
-let conversions_from = (from_: cls): list((string, cls)) =>
-  all_of_cls
-  |> List.filter_map(~f=to_ =>
-       if (equal_cls(from_, to_)) {
-         None;
-       } else {
-         Some((
-           cls_string_lower(to_) ++ "_of_" ++ cls_string_lower(from_),
-           to_,
-         ));
-       }
-     );
+/* The classes a value of class from_ converts to. */
+let conversions_from = (from_: cls): list(cls) =>
+  all_of_cls |> List.filter(~f=to_ => !equal_cls(from_, to_));
 
-let converter_builtins =
+/* Each conversion as (from, to_) with its implementation. */
+let converter_builtins: list(((cls, cls), builtin)) =
   all_of_cls
   |> List.concat_map(~f=cls1 =>
        conversions_from(cls1)
-       |> List.map(~f=((name, cls2)) =>
+       |> List.map(~f=cls2 =>
             (
-              name,
+              (cls1, cls2),
               {
                 let.cls W(cls1) = cls1;
                 let.cls W(cls2) = cls2;

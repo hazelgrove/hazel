@@ -14,7 +14,7 @@ let mod_by_zero = (name, m, n) =>
     ap(Forward, builtin_fun(name), tuple([m, n])),
     DivideByZero,
   );
-let int_mod_hole = mod_by_zero("int_mod", int(7), int(0));
+let int_mod_hole = mod_by_zero(BuiltinFun.IntMod, int(7), int(0));
 let div_hole =
   dynamic_error_hole(bin_op(Int(Divide), int(7), int(0)), DivideByZero);
 let (nat7, nat0) = (nat(Bigint.of_int(7)), nat(Bigint.zero));
@@ -33,24 +33,28 @@ let evaluation_tests = [
   evaluates_to("int_mod(7, 0)", int_mod_hole),
   evaluates_to(
     "float_mod(7., 0.)",
-    mod_by_zero("float_mod", float(7.), float(0.)),
+    mod_by_zero(BuiltinFun.FloatMod, float(7.), float(0.)),
   ),
   term_evaluates_to(
     "sint_mod(7, 0)",
-    ap(Forward, builtin_fun("sint_mod"), tuple([sint(7), sint(0)])),
-    mod_by_zero("sint_mod", sint(7), sint(0)),
+    ap(
+      Forward,
+      builtin_fun(BuiltinFun.SIntMod),
+      tuple([sint(7), sint(0)]),
+    ),
+    mod_by_zero(BuiltinFun.SIntMod, sint(7), sint(0)),
   ),
   term_evaluates_to(
     "nat_mod(7, 0)",
-    ap(Forward, builtin_fun("nat_mod"), tuple([nat7, nat0])),
-    mod_by_zero("nat_mod", nat7, nat0),
+    ap(Forward, builtin_fun(BuiltinFun.NatMod), tuple([nat7, nat0])),
+    mod_by_zero(BuiltinFun.NatMod, nat7, nat0),
   ),
   evaluates_to(
     {|string_sub("abc", 5, 2)|},
     dynamic_error_hole(
       ap(
         Forward,
-        builtin_fun("string_sub"),
+        builtin_fun(BuiltinFun.StringSub),
         tuple([string("abc"), int(5), int(2)]),
       ),
       IndexOutOfBounds,
@@ -120,7 +124,7 @@ let final_after_one_step = (msg, d, expected) =>
 let stepper_tests = [
   final_after_one_step(
     "int_mod(7, 0)",
-    ap(Forward, builtin_fun("int_mod"), tuple([int(7), int(0)])),
+    ap(Forward, builtin_fun(BuiltinFun.IntMod), tuple([int(7), int(0)])),
     int_mod_hole,
   ),
   final_after_one_step(

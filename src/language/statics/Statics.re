@@ -1461,14 +1461,15 @@ and uexp_to_info_map =
         ~co_ctx=CoCtx.empty,
         m,
       )
-    | BuiltinFun(string) =>
+    | BuiltinFun(f) =>
+      let name = BuiltinFun.to_string(f);
       let (syn_b, marks_b) =
-        switch (Ctx.lookup_var(Builtins.ctx_init(None), string)) {
-        | None => (SynTy.unknown_internal(), [Mark.Free(string)])
+        switch (Ctx.lookup_var(Builtins.ctx_init(None), name)) {
+        | None => (SynTy.unknown_internal(), [Mark.Free(name)])
         | Some(var) => (var.typ, [])
         };
       add(
-        ~elab_term=BuiltinFun(string) |> rewrap,
+        ~elab_term=BuiltinFun(f) |> rewrap,
         ~elab_syn_ty=syn_b,
         ~marks=marks_b,
         ~co_ctx=CoCtx.empty,

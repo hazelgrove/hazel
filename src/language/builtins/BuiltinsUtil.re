@@ -9,7 +9,7 @@ type const = {
 
 [@deriving (show({with_path: false}), sexp)]
 type fn = {
-  name: Var.t,
+  name: BuiltinFun.t,
   arg: Typ.term,
   ret: Typ.term,
   imp: DHExp.t => option(DHExp.t),
@@ -32,7 +32,7 @@ type builtin =
   | HazelFn(hazel_fn);
 
 [@deriving (show({with_path: false}), sexp)]
-type forms = VarMap.t_(DHExp.t => option(DHExp.t));
+type forms = list((BuiltinFun.t, DHExp.t => option(DHExp.t)));
 
 module Fresh = IdTagged.FreshGrammar;
 
@@ -51,7 +51,7 @@ let ctx_entry_of_builtin: builtin => Ctx.entry =
     })
   | Fn({name, arg, ret, custom_statics, _}) =>
     Ctx.VarEntry({
-      name,
+      name: BuiltinFun.to_string(name),
       typ: Fresh.Typ.arrow(Typ.fresh(arg), Typ.fresh(ret)),
       id: Id.invalid,
       custom_statics,
@@ -65,7 +65,8 @@ let ctx_entry_of_builtin: builtin => Ctx.entry =
     });
 
 let form_of_builtin:
-  builtin => option((string, TermBase.exp_t => option(TermBase.exp_t))) =
+  builtin =>
+  option((BuiltinFun.t, TermBase.exp_t => option(TermBase.exp_t))) =
   fun
   | Const(_) => None
   | Fn({name, imp, _}) => Some((name, imp))
@@ -75,13 +76,16 @@ let imp_of_builtin: builtin => (string, TermBase.exp_t) =
   fun
   | Const({name, imp, _}) => (name, imp)
   | HazelFn({name, imp, _}) => (name, imp)
-  | Fn({name, _}) => (name, Fresh.Exp.builtin_fun(name));
+  | Fn({name, _}) => (
+      BuiltinFun.to_string(name),
+      Fresh.Exp.builtin_fun(name),
+    );
 
 let name_of_builtin: builtin => string =
   fun
   | Const({name, _})
-  | Fn({name, _})
-  | HazelFn({name, _}) => name;
+  | HazelFn({name, _}) => name
+  | Fn({name, _}) => BuiltinFun.to_string(name);
 
 exception BuiltinAlreadyDefined(Var.t);
 
@@ -124,7 +128,7 @@ let float_op = (fn, d) => {
   Some(Fresh.Exp.float(fn(f)));
 };
 
-let of_atom_builtin = ((name: string, b: Atom.builtin)): builtin => {
+let of_atom_builtin = ((name: BuiltinFun.t, b: Atom.builtin)): builtin => {
   switch (b) {
   | OneFun(k1, k2, f) =>
     Fn({

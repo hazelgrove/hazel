@@ -502,7 +502,7 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
       switch (exp |> Exp.term_of) {
       | Fun(_p, _e, _, Some(s)) => Invalid("<" ++ s ++ ">")
       | Fun(_p, _e, _, None) => Invalid("<function>")
-      | BuiltinFun(f) => Invalid("<" ++ f ++ ">")
+      | BuiltinFun(f) => Invalid("<" ++ BuiltinFun.to_string(f) ++ ">")
       | Tuple([e]) => Tuple([abbreviate_exp(e)])
       | DynamicErrorHole(_exp, err) =>
         Invalid("<" ++ InvalidOperationError.show(err) ++ ">")

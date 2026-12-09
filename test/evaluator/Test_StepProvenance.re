@@ -33,7 +33,7 @@ let tests = (
           FunAp,
           DeferredAp,
           TypFunAp,
-          BuiltinAp("string_length"),
+          BuiltinAp(BuiltinFun.StringLength),
           LetBind("x"),
           CaseApply,
           Conditional(true),
