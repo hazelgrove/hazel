@@ -128,7 +128,40 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
                       )
                    |> List.map(~f=((x, v)) => Mod.fresh(ModVal(x, v)))
                  : [];
-             declared @ undeclared;
+             let type_members =
+               Typ.sig_members(s)
+               |> List.filter_map(~f=(m: Sig.member) =>
+                    switch (m) {
+                    | TypeManifest(name, ty) =>
+                      Some(
+                        Mod.fresh(
+                          ModType(
+                            TPat.fresh(Var(TyVar.of_written(name))),
+                            ty,
+                          ),
+                        ),
+                      )
+                    | Val(_) => None
+                    }
+                  );
+             let extra_types =
+               Sig.has_hole_item(Sig.items(s))
+                 ? List.filter(items, ~f=(item: Mod.t) =>
+                     switch (item.term) {
+                     | ModType({term: Var(n), _}, _) =>
+                       !
+                         List.exists(Typ.sig_members(s), ~f=(m: Sig.member) =>
+                           switch (m) {
+                           | TypeManifest(name, _) =>
+                             String.equal(name, TyVar.written(n))
+                           | Val(_) => false
+                           }
+                         )
+                     | _ => false
+                     }
+                   )
+                 : [];
+             type_members @ extra_types @ declared @ undeclared;
            });
       switch (picked) {
       | Some(items') =>
