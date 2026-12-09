@@ -124,26 +124,46 @@ module Model = {
      so without this a panel toggled after an edit would be rolled back when
      the edit is undone. Returns `settings` itself when nothing differs, so
      History's physical-equality checks still hold. autoprobe_mode is not
-     here: SetAutoprobe (undoable) and ApplyAutoprobe (not) both write it. */
+     here: SetAutoprobe (undoable) and ApplyAutoprobe (not) both write it.
+     shortcut_overrides is not here: it is derived from the Shortcuts config
+     slide (which is undoable), so undo/redo must restore it with the slide. */
   let keep_non_undoable = (~from: t, settings: t): t => {
-    let same = (a, b) => phys_equal(a, b) || Poly.equal(a, b);
-    same(from.sidebar, settings.sidebar)
-    && same(from.explainThis, settings.explainThis)
+    let same = (eq, a, b) => phys_equal(a, b) || eq(a, b);
+    let show_settings_same =
+      Bool.equal(
+        from.core.evaluation.show_settings,
+        settings.core.evaluation.show_settings,
+      );
+    same(SidebarModel.Settings.equal, from.sidebar, settings.sidebar)
+    && same(
+         ExplainThisModel.Settings.equal,
+         from.explainThis,
+         settings.explainThis,
+       )
     && Bool.equal(from.show_log_panel, settings.show_log_panel)
     && Bool.equal(from.show_debug_panel, settings.show_debug_panel)
     && Bool.equal(from.benchmark, settings.benchmark)
     && Bool.equal(from.cap_undo_stack, settings.cap_undo_stack)
-    && same(from.shortcut_overrides, settings.shortcut_overrides)
+    && show_settings_same
       ? settings
       : {
         ...settings,
+        core:
+          show_settings_same
+            ? settings.core
+            : {
+              ...settings.core,
+              evaluation: {
+                ...settings.core.evaluation,
+                show_settings: from.core.evaluation.show_settings,
+              },
+            },
         sidebar: from.sidebar,
         explainThis: from.explainThis,
         show_log_panel: from.show_log_panel,
         show_debug_panel: from.show_debug_panel,
         benchmark: from.benchmark,
         cap_undo_stack: from.cap_undo_stack,
-        shortcut_overrides: from.shortcut_overrides,
       };
   };
 
@@ -231,6 +251,11 @@ module Update = {
        autosaved (and so no statics recompute), not logged. */
     | Transient;
 
+  let equal_shortcut_overrides =
+    List.equal(((a, x), (b, y)) =>
+      String.equal(a, b) && Option.equal(String.equal, x, y)
+    );
+
   /* Exhaustive on purpose: a new action has to choose its kind. Takes the
      current settings only so a no-op re-send can be Transient. */
   let kind_of = (~settings: Model.t, action: t): kind =>
@@ -239,13 +264,7 @@ module Update = {
        re-send of the current overrides is Transient (no recompute, autosave
        or log entry). */
     | SetShortcutOverrides(overrides)
-        when
-          List.equal(
-            ((a, x), (b, y)) =>
-              String.equal(a, b) && Option.equal(String.equal, x, y),
-            overrides,
-            settings.shortcut_overrides,
-          ) =>
+        when equal_shortcut_overrides(overrides, settings.shortcut_overrides) =>
       Transient
     | Captions
     | SecondaryIcons
@@ -291,7 +310,10 @@ module Update = {
        constructor so a new sidebar action has to be classified here. */
     | Sidebar(ToggleShow)
     | Sidebar(SwitchPanel(_))
-    | Sidebar(Problems(_))
+    | Sidebar(Problems(ToggleCollapsed(_, _)))
+    | Sidebar(Problems(ToggleEditorCollapsed(_)))
+    | Sidebar(Problems(ToggleFlat))
+    | Sidebar(Problems(ToggleExpanded(_)))
     | Sidebar(ToggleDebugRaw)
     | Sidebar(ToggleDebugExpanded(_))
     | Sidebar(ToggleWorkerEncoding(_))
@@ -671,10 +693,13 @@ module Update = {
           ...settings,
           show_incremental_deco: !settings.show_incremental_deco,
         }
-      | SetShortcutOverrides(overrides) => {
-          ...settings,
-          shortcut_overrides: overrides,
-        }
+      | SetShortcutOverrides(overrides) =>
+        equal_shortcut_overrides(overrides, settings.shortcut_overrides)
+          ? settings
+          : {
+            ...settings,
+            shortcut_overrides: overrides,
+          }
       | SimpleIndication => {
           ...settings,
           simple_indication: !settings.simple_indication,

@@ -41,6 +41,33 @@ let apply = (model: History.Model.t, action: Page.Update.t): History.Model.t =>
   ).
     model;
 
+let rec apply_with_scheduled =
+        (model: History.Model.t, action: Page.Update.t): History.Model.t => {
+  let queued = ref([]);
+  let updated =
+    History.Update.update(
+      ~import_log=_ => (),
+      ~get_log_and=_ => (),
+      ~schedule_action=a => queued := queued^ @ [a],
+      action,
+      model,
+    );
+  List.fold(~init=updated.model, ~f=apply_with_scheduled, queued^);
+};
+
+let calculate_with_scheduled =
+    (~is_edited=false, model: History.Model.t): History.Model.t => {
+  let queued = ref([]);
+  let calculated =
+    History.Update.calculate(
+      ~schedule_action=a => queued := queued^ @ [a],
+      ~is_edited,
+      ~dynamics=false,
+      model,
+    );
+  List.fold(~init=calculated, ~f=apply_with_scheduled, queued^);
+};
+
 let insert = (s: string): Page.Update.t =>
   Globals(ActiveEditor(Insert(s)));
 let move_right: Page.Update.t =
@@ -339,6 +366,157 @@ let tests = (
       },
     ),
     test_case(
+      "undo and redo keep stepper settings popover state",
+      `Quick,
+      () => {
+        let m0 = mk_model();
+        let m1 = apply(m0, insert("1"));
+        let m2 = apply(m1, set(Evaluation(ShowSettings)));
+        check(
+          bool,
+          "stepper settings popover opened",
+          true,
+          m2.current.globals.settings.core.evaluation.show_settings,
+        );
+        let m3 = apply(m2, undo);
+        check(
+          bool,
+          "undo kept the stepper settings popover open",
+          true,
+          m3.current.globals.settings.core.evaluation.show_settings,
+        );
+        let m4 = apply(apply(m3, set(Evaluation(ShowSettings))), redo);
+        check(
+          bool,
+          "redo kept the stepper settings popover closed",
+          false,
+          m4.current.globals.settings.core.evaluation.show_settings,
+        );
+      },
+    ),
+    test_case(
+      "undo and redo on the Shortcuts config slide restore shortcut_overrides",
+      `Quick,
+      () => {
+        let overrides_t = list(pair(string, option(string)));
+        let shortcuts_value = (binding: Language.BuiltinsADT.Shortcut.binding) =>
+          Language.IdTagged.FreshGrammar.Exp.(
+            tuple([
+              tup_label(
+                label("Edit"),
+                tuple([
+                  tup_label(
+                    label("Undo"),
+                    Language.BuiltinsADT.Shortcut.exp_of_binding(binding),
+                  ),
+                ]),
+              ),
+            ])
+          );
+        let deliver_result = (result: Language.Exp.t): Page.Update.t =>
+          Editors(
+            Configuration(
+              CellAction(
+                ResultAction(
+                  UpdateResult(
+                    ResultOk({
+                      result,
+                      state: Language.EvaluatorState.empty,
+                    }),
+                  ),
+                ),
+              ),
+            ),
+          );
+        let v0 = shortcuts_value(Bound([Meta], "z"));
+        let v1 = shortcuts_value(Unbound);
+        let o0 = ShortcutConfiguration.overrides_of_value(v0);
+        let o1 = ShortcutConfiguration.overrides_of_value(v1);
+        check(
+          bool,
+          "v0 and v1 produce distinct overrides",
+          true,
+          !
+            List.equal(
+              ((a, x), (b, y)) =>
+                String.equal(a, b) && Option.equal(String.equal, x, y),
+              o0,
+              o1,
+            ),
+        );
+        let m0 =
+          mk_model()
+          |> (m => apply_with_scheduled(m, Editors(ShowConfig(Shortcuts))))
+          |> (
+            m =>
+              apply_with_scheduled(
+                m,
+                MakeActive(Configuration(Cell(MainEditor))),
+              )
+          )
+          |> (m => apply_with_scheduled(m, deliver_result(v0)));
+        check(
+          overrides_t,
+          "initial evaluation sets shortcut_overrides",
+          o0,
+          m0.current.globals.settings.shortcut_overrides,
+        );
+        let undo0 = undo_len(m0);
+        let m1 =
+          m0
+          |> (m => apply_with_scheduled(m, insert(" ")))
+          |> (m => apply_with_scheduled(m, deliver_result(v1)));
+        check(
+          int,
+          "edit + evaluation pushed only one undo entry",
+          undo0 + 1,
+          undo_len(m1),
+        );
+        check(
+          overrides_t,
+          "post-edit evaluation updated shortcut_overrides",
+          o1,
+          m1.current.globals.settings.shortcut_overrides,
+        );
+        let m2 = apply_with_scheduled(m1, undo) |> calculate_with_scheduled;
+        check(
+          overrides_t,
+          "undo restores pre-edit shortcut_overrides",
+          o0,
+          m2.current.globals.settings.shortcut_overrides,
+        );
+        let m3 = apply_with_scheduled(m2, redo) |> calculate_with_scheduled;
+        check(
+          overrides_t,
+          "redo restores post-edit shortcut_overrides",
+          o1,
+          m3.current.globals.settings.shortcut_overrides,
+        );
+        /* ResetCurrent on the Shortcuts slide is also historic and must
+           restore the pre-reset overrides on undo. */
+        let m4 =
+          m0
+          |> (
+            m =>
+              apply_with_scheduled(m, Editors(Configuration(ResetCurrent)))
+          )
+          |> (m => apply_with_scheduled(m, deliver_result(v1)));
+        check(
+          overrides_t,
+          "post-reset evaluation updated shortcut_overrides",
+          o1,
+          m4.current.globals.settings.shortcut_overrides,
+        );
+        let m5 = apply_with_scheduled(m4, undo) |> calculate_with_scheduled;
+        check(
+          overrides_t,
+          "undo of ResetCurrent restores pre-reset shortcut_overrides",
+          o0,
+          m5.current.globals.settings.shortcut_overrides,
+        );
+      },
+    ),
+    test_case(
       "undo does not restore a stale hover highlight",
       `Quick,
       () => {
@@ -407,6 +585,12 @@ let tests = (
         check(bool, "re-send is not an edit", false, again.is_edit);
         check(bool, "re-send is not logged", false, again.logged);
         check(bool, "re-send is not historic", false, again.historic);
+        check(
+          bool,
+          "re-send returns the same settings record",
+          true,
+          phys_equal(again.model, first.model),
+        );
         let changed =
           Settings.Update.update(
             ~action=SetShortcutOverrides([("Undo", Some("meta+z"))]),
@@ -434,11 +618,13 @@ let tests = (
           [
             SidebarModel.Settings.ToggleShow,
             SwitchPanel(Probes),
-            Problems(ToggleFlat),
+            Problems(ToggleCollapsed("", Syntax)),
             Problems(ToggleEditorCollapsed("x")),
+            Problems(ToggleFlat),
             Problems(ToggleExpanded(id)),
             ToggleDebugRaw,
             ToggleDebugExpanded("x"),
+            ToggleWorkerEncoding(WorkerServer.Marshal),
             ToggleSettingsFolded("x"),
           ],
         );

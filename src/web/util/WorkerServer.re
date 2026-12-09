@@ -94,7 +94,7 @@ module ServerMessage = {
 /* Candidate encodings for the worker payloads; `Marshal` is active (see
  * `Active`), the rest are benchmarked against it (WorkerMetrics). Strings and
  * `all_of_encoding` are ppx-derived — no hand-maintained name lists. */
-[@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+[@deriving (show({with_path: false}), sexp, yojson, enumerate, eq)]
 type encoding =
   | Direct
   | Marshal
