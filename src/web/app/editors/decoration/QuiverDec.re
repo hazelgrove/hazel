@@ -132,14 +132,14 @@ let padding_nodes =
   Token.to_list(text)
   |> List.map(~f=c =>
        String.equal(c, Token.implicit_hole_marker)
-         ? EmptyHoleDec.view(
+         ? EmptyHoleDec.view((
              FontMetrics.{
                col_width: col_width *. chip_font_scale,
                row_height: row_height *. chip_font_scale,
                text_height: text_height *. chip_font_scale,
              },
              shape,
-           )
+           ))
          : Node.text(c)
      );
 };

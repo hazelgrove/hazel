@@ -42,8 +42,9 @@ let format_hazel = (implicit_hole: string, width, path) => {
   /* Parse to a zipper (not just a segment) so we recover manual refractors
      produced by `^^probe(...)` / `^^statics(...)` triggers in the input.
      The refractors are then passed to Printer.of_segment so they round-trip
-     back to their trigger syntax. Both convex and concave Grout are rendered
-     with `implicit_hole` so the marker survives a decode|format|encode pipe. */
+     back to their trigger syntax. Convex Grout renders as `implicit_hole`;
+     concave Grout gets its own marker (an operator hole has no operand
+     spelling), so a decode|format|encode pipe stays fast-parseable. */
   switch (parse_to_zipper(program)) {
   | None => failwith("Failed to parse: " ++ path)
   | Some(zipper) =>
@@ -53,7 +54,7 @@ let format_hazel = (implicit_hole: string, width, path) => {
     let output =
       Haz3lcore.Printer.of_segment(
         ~holes=implicit_hole,
-        ~concave_holes=implicit_hole,
+        ~concave_holes=Haz3lcore.Token.concave_hole_marker,
         ~refractors=zipper.refractors.manuals,
         pretty_seg,
       );
@@ -509,10 +510,12 @@ let run_cmd = {
 
 let implicit_hole_arg = {
   let doc =
-    "Character used to render implicit holes (Grout) in output. "
-    ++ "Default is `¿` (U+00BF), a single non-identifier, non-operator "
-    ++ "token that round-trips through `format` and is recognised by "
-    ++ "`slide-encode` so Grout positions are recovered on re-parse.";
+    "Character used to render implicit operand holes (convex Grout) in "
+    ++ "output. Default is `¿` (U+00BF), a single non-identifier, "
+    ++ "non-operator token that round-trips through `format` and is "
+    ++ "recognised by `slide-encode` so Grout positions are recovered on "
+    ++ "re-parse. Operator holes (concave Grout, between two operands) "
+    ++ "always print as `⧖` (U+29D6).";
   Arg.(
     value
     & opt(string, Haz3lcore.MarkerParse.default_implicit_hole)

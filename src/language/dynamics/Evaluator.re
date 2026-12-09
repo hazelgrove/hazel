@@ -686,14 +686,15 @@ let yielding_step_count = (evaluation: yielding_evaluation): int => {
    the same with or without reuse, and this is not. Deterministic for a
    given program and cache, so tests can hold it to a budget
    (Test_PerfBudgets) where a time would vary with the machine. */
-let evaluate_counting_work =
+let evaluate_counting_work_limited =
     (
+      ~step_limit: int,
       ~prev: EvaluatorState.incr_eval=IncrEval.empty,
       ~eval_info: EvalInfo.t=EvalInfo.empty,
       ~env,
       d: DHExp.t,
     )
-    : ((Exp.t, EvaluatorState.t), int) => {
+    : option(((Exp.t, EvaluatorState.t), int)) => {
   let (state, result) =
     prepare_evaluation(
       ~prev,
@@ -705,15 +706,37 @@ let evaluate_counting_work =
     );
   switch (
     Trampoline.Yielding.run_slice(
-      ~step_budget=Int.max_value,
+      ~step_budget=step_limit,
       Trampoline.Yielding.start(result),
     )
   ) {
-  | SliceDone(x, steps) => ((finish(~env, x), completed(state^)), steps)
-  /* an unbounded slice runs to the end */
-  | SliceYielded(_) => failwith("evaluate_counting_work: slice yielded")
+  | SliceDone(x, steps) =>
+    Some(((finish(~env, x), completed(state^)), steps))
+  | SliceYielded(_) => None
   };
 };
+
+let evaluate_counting_work =
+    (
+      ~prev: EvaluatorState.incr_eval=IncrEval.empty,
+      ~eval_info: EvalInfo.t=EvalInfo.empty,
+      ~env,
+      d: DHExp.t,
+    )
+    : ((Exp.t, EvaluatorState.t), int) =>
+  switch (
+    evaluate_counting_work_limited(
+      ~step_limit=Int.max_value,
+      ~prev,
+      ~eval_info,
+      ~env,
+      d,
+    )
+  ) {
+  | Some(result) => result
+  /* an unbounded slice runs to the end */
+  | None => failwith("evaluate_counting_work: slice yielded")
+  };
 
 let evaluate =
     (
