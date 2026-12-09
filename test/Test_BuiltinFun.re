@@ -37,6 +37,7 @@ let tests = (
           "int_compare",
           BuiltinFun.to_string(Compare(Int)),
         );
+        check(string, "mod", "sint_mod", BuiltinFun.to_string(Mod(SInt)));
       },
     ),
     test_case("of_string inverts to_string on every builtin", `Quick, () =>
@@ -50,7 +51,8 @@ let tests = (
       )
     ),
     test_case("of_string: names with no builtin", `Quick, () =>
-      List.iter(["poly_eq", "int_of_int", "bool_compare", "mod"], ~f=s =>
+      List.iter(
+        ["poly_eq", "int_of_int", "bool_compare", "bool_mod", "mod"], ~f=s =>
         check(option(builtin_fun), s, None, BuiltinFun.of_string(s))
       )
     ),

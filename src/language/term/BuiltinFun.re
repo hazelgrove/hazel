@@ -24,10 +24,6 @@ type t =
   | Acos
   | Atan
   | Monus
-  | IntMod
-  | SIntMod
-  | NatMod
-  | FloatMod
   | Round
   | FloatMin
   | FloatMax
@@ -73,7 +69,9 @@ type t =
   /* Convert(from, to_), e.g. Convert(Float, Int) is int_of_float. */
   | Convert(Atom.cls, Atom.cls)
   /* Compare(cls), e.g. int_compare, returning an Ord. */
-  | Compare(Atom.cls);
+  | Compare(Atom.cls)
+  /* Mod(cls), e.g. int_mod: the remainder, an error when dividing by zero. */
+  | Mod(Atom.cls);
 
 let to_string: t => string =
   fun
@@ -96,10 +94,6 @@ let to_string: t => string =
   | Acos => "acos"
   | Atan => "atan"
   | Monus => "monus"
-  | IntMod => "int_mod"
-  | SIntMod => "sint_mod"
-  | NatMod => "nat_mod"
-  | FloatMod => "float_mod"
   | Round => "round"
   | FloatMin => "float_min"
   | FloatMax => "float_max"
@@ -139,7 +133,8 @@ let to_string: t => string =
   | Op(op) => Operators.op_name(op)
   | Convert(from, to_) =>
     Atom.cls_string_lower(to_) ++ "_of_" ++ Atom.cls_string_lower(from)
-  | Compare(cls) => Atom.cls_string_lower(cls) ++ "_compare";
+  | Compare(cls) => Atom.cls_string_lower(cls) ++ "_compare"
+  | Mod(cls) => Atom.cls_string_lower(cls) ++ "_mod";
 
 /* Only the parameterized constructors can name something that is not a
    builtin (e.g. Op(Poly(Equals)), Convert(Int, Int)); the generated lists that
@@ -159,6 +154,10 @@ let all =
         )
       | Compare(cls) =>
         List.exists(Atom.compare_builtins, ~f=((c, _)) =>
+          Atom.equal_cls(c, cls)
+        )
+      | Mod(cls) =>
+        List.exists(Atom.mod_builtins, ~f=((c, _)) =>
           Atom.equal_cls(c, cls)
         )
       | _ => true,
