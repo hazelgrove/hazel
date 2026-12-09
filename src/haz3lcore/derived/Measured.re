@@ -480,7 +480,36 @@ let of_segment_inner =
   go(~top_level=true, initial_acc, seg).map;
 };
 
-let of_segment_memo = Core.Memo.general(of_segment_inner);
+/* Separate LRU caches so small, high-churn callers (ProbeProj sample
+   values, ProjectorView snippets, CodeViewable, Printer) cannot evict
+   the main editor's whole-program measurement. Each memo keys on all
+   three arguments: memoizing the curried of_segment_inner cached only
+   its partial application on the segment (and, unbounded, kept every
+   segment it saw alive), so every call measured again. */
+
+/* Generous bound for small callers: a probe-heavy program can render
+   dozens of distinct sample values and snippets on screen at once, so
+   a 16-entry cache thrashes every render. 256 keeps typical screens
+   warm while bounding memory across long editing sessions. */
+let small_cache_bound = 256;
+
+let of_segment_memo =
+  Core.Memo.general(
+    ~cache_size_bound=small_cache_bound, ((seg, shape_map, refractor_rows)) =>
+    of_segment_inner(seg, shape_map, refractor_rows)
+  );
+
+/* Dedicated small bound for whole-program measurements (CachedSyntax):
+   holds active editors (e.g. multi-cell exercises) and recent states
+   without retaining large maps indefinitely, and is isolated from
+   small-caller churn above. */
+let program_cache_bound = 16;
+
+let of_program_memo =
+  Core.Memo.general(
+    ~cache_size_bound=program_cache_bound, ((seg, shape_map, refractor_rows)) =>
+    of_segment_inner(seg, shape_map, refractor_rows)
+  );
 
 let of_segment =
     (
@@ -495,7 +524,16 @@ let of_segment =
    * compatibility with dev callers (ProjectorView, etc.) but are
    * ignored here — canonical-completion manages indentation via
    * real whitespace in the segment, not via an indent_level map. */
-  of_segment_memo(seg, shape_map, refractor_rows);
+  of_segment_memo((seg, shape_map, refractor_rows));
+
+let of_program_segment =
+    (
+      seg: Segment.t,
+      shape_map: Id.Map.t(ProjectorCore.Shape.t),
+      refractor_rows: Id.Map.t(int),
+    )
+    : t =>
+  of_program_memo((seg, shape_map, refractor_rows));
 
 /* Width in characters of row at measurement.origin */
 let start_row_width = (measurement: measurement, measured: t): int =>
