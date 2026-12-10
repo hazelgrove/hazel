@@ -48,7 +48,9 @@ let of_theorem_ctx = (~builtins, ~captured=[], ctx: Ctx.t): t => {
    * The result has to stay innermost-first, with the built-in axioms last.
    * Hypothesis names are fixed and shadow, and `lookup_rule` takes the
    * first match by name, so this order decides what a shadowed name means
-   * to a `rewrite` step. */
+   * to a `rewrite` step.
+   * It has to agree with `revert`, which resolves through
+   * `Ctx.lookup_theorem`, also first-match over these entries. */
   let (_, rev_rules) =
     List.fold_left(
       ~f=
@@ -101,7 +103,8 @@ let of_theorem_ctx = (~builtins, ~captured=[], ctx: Ctx.t): t => {
 };
 
 /* The nearest entry with this name, unless it is captured. A captured
-   entry still shadows the outer entries with its name. */
+   entry still shadows the outer entries with its name, as it does for
+   `revert`. */
 let lookup_rule = (name: string, ctx: t): option(NewProofRule.t) =>
   switch (List.find(~f=e => String.equal(e.name, name), ctx)) {
   | Some({is_captured: false, rule, _}) => Some(rule)

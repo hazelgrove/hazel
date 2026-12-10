@@ -247,7 +247,7 @@ let forall_step = (~pat_id: Id.t, ~body_id: Id.t): Simple.t => {
     ),
     explanation:
       sprintf(
-        "Names the [*variable*](%s) of a `forall` goal; the [*rest of the proof*](%s) proves the body for it, an unknown value. A theorem's outer `forall`s are named for you, so this is for a `forall` a later goal starts with, such as after `assume`.",
+        "Names the [*variable*](%s) of a `forall` goal; the [*rest of the proof*](%s) proves the body for it, an unknown value. A theorem's outer `forall`s are named for you, so this is for a `forall` a later goal starts with, such as after `assume` or `generalize`.",
         pat_id |> Id.to_string,
         body_id |> Id.to_string,
       ),
@@ -292,6 +292,100 @@ let assume = (~name_id: Id.t, ~exp_id: Id.t, ~body_id: Id.t): Simple.t => {
             "theorem t = forall x: Int -> forall y: Int -> x == 1 ==> y == 2 ==> x + y == 3 proof assume hx = x == 1 => assume hy = y == 2 => at x do rewrite hx end end; at y do rewrite hy end end; at 1 + 2 do step end; step in 0",
           ),
         message: "Each `assume` takes the goal's `P` as a fact: `hx` is `x == 1` and `hy` is `y == 2`. They rewrite `x` and `y`, and stepping closes `1 + 2 == 3`.",
+      },
+    ],
+  };
+};
+
+let generalize = (~exp_id: Id.t, ~body_id: Id.t): Simple.t => {
+  let (e, bd) = (exp("x"), proof_body());
+  {
+    group_id: ProofGeneralizeStep,
+    form_id: ProofGeneralizeStep,
+    abstract: (
+      [mk_generalize([slot(e)]), space(), bd],
+      [(Piece.id(e), exp_id), (Piece.id(bd), body_id)],
+    ),
+    explanation:
+      sprintf(
+        "Turns the named [*variable*](%s) back into a `forall`: the [*rest of the proof*](%s) proves `forall x -> goal`. Facts that mention the variable (from `assume` or `have`) leave scope inside, since they are about the old value.",
+        exp_id |> Id.to_string,
+        body_id |> Id.to_string,
+      ),
+    examples: [
+      {
+        sub_id: ProofGeneralize1,
+        term:
+          mk_example(
+            "theorem t = forall n: Int -> n == n proof generalize n => forall n => rewrite refl end in 0",
+          ),
+        message: "`generalize n` turns the goal back into `forall n -> n == n`, and `forall n` names the variable again.",
+      },
+    ],
+  };
+};
+
+// Revert
+
+let revert = (~exp_id: Id.t, ~body_id: Id.t): Simple.t => {
+  let (e, bd) = (exp("fact"), proof_body());
+  {
+    group_id: ProofRevertStep,
+    form_id: ProofRevertStep,
+    abstract: (
+      [mk_revert([slot(e)]), space(), bd],
+      [(Piece.id(e), exp_id), (Piece.id(bd), body_id)],
+    ),
+    explanation:
+      sprintf(
+        "Moves the [*fact*](%s), given by name or written out, back into the goal: the [*rest of the proof*](%s) proves `fact ==> goal`. It adds no side condition, and the fact stays in scope. It lets steps work on the fact: rewrite the antecedent to `true` and drop it, or to `false`, and the implication is `true`.",
+        exp_id |> Id.to_string,
+        body_id |> Id.to_string,
+      ),
+    examples: [
+      {
+        sub_id: ProofRevert1,
+        term:
+          mk_example(
+            "theorem t = forall x: Int -> x == 1 ==> x + 1 == 2 proof assume h = x == 1 => revert h => at x do rewrite h end end; at 1 == 1 do step end; at true ==> x + 1 == 2 do step end; at x do rewrite h end end; at 1 + 1 do step end; step in 0",
+          ),
+        message: "`revert h` puts the fact back into the goal, giving `x == 1 ==> x + 1 == 2`. Rewriting its `x` with `h` gives `1 == 1`, which evaluates to `true`, and evaluation drops the antecedent. `h` is still in scope, so it rewrites the other `x` too.",
+      },
+    ],
+  };
+};
+
+let revert_with =
+    (~exp_id: Id.t, ~var_id: Id.t, ~inst_id: Id.t, ~body_id: Id.t): Simple.t => {
+  let (e, vr, it, bd) = (exp("fact"), exp("x"), exp("e"), proof_body());
+  {
+    group_id: ProofRevertStep,
+    form_id: ProofRevertStep,
+    abstract: (
+      [mk_revert_with([slot(e), slot(vr), slot(it)]), space(), bd],
+      [
+        (Piece.id(e), exp_id),
+        (Piece.id(vr), var_id),
+        (Piece.id(it), inst_id),
+        (Piece.id(bd), body_id),
+      ],
+    ),
+    explanation:
+      sprintf(
+        "Moves one instance of the [*fact*](%s) into the goal: the fact must be a `forall` over the [*variable*](%s), which is set to the [*value*](%s), and the [*rest of the proof*](%s) gets that instance as an antecedent. The value's side conditions are added here. This is how a `forall` fact is used at a value other than its own.",
+        exp_id |> Id.to_string,
+        var_id |> Id.to_string,
+        inst_id |> Id.to_string,
+        body_id |> Id.to_string,
+      ),
+    examples: [
+      {
+        sub_id: ProofRevertWith1,
+        term:
+          mk_example(
+            "let f = fun x -> x + 1 in\ntheorem p = forall n: Int -> n == n proof rewrite refl end in\ntheorem g = f(2) == 3 proof revert p with n = 5 => at 5 == 5 do step end; at true ==> f(2) == 3 do step end; at f(2) do step end; at 2 + 1 do step end; at 3 == 3 do step end in 0",
+          ),
+        message: "`revert p with n = 5` puts the instance `5 == 5`, not the `forall`, into the goal. Evaluating it to `true` lets `step` drop the implication, leaving the original goal.",
       },
     ],
   };
@@ -357,7 +451,7 @@ let alias = (~name_id: Id.t, ~exp_id: Id.t, ~body_id: Id.t): Simple.t => {
     ),
     explanation:
       sprintf(
-        "Gives a fact in scope a second [*name*](%s) for the [*rest of the proof*](%s). The [*fact*](%s) is given by name, or written out. Nothing else changes: no side condition, and the goal stays the same. Its use is to keep a fact available when a later step will hide its name: alias an `assume`'s fact before another `assume` of the same name. Writing the proposition out is the only way to reach a fact that is already hidden.",
+        "Gives a fact in scope a second [*name*](%s) for the [*rest of the proof*](%s). The [*fact*](%s) is given as for `revert`: by name, or written out. Nothing else changes: no side condition, and the goal stays the same. Its use is to keep a fact available when a later step will hide its name: alias an `assume`'s fact before another `assume` of the same name. Writing the proposition out is the only way to reach a fact that is already hidden.",
         name_id |> Id.to_string,
         body_id |> Id.to_string,
         exp_id |> Id.to_string,
@@ -412,6 +506,17 @@ let rec single = (p: Proof.t): Simple.t =>
     alias(
       ~name_id=Pat.rep_id(h),
       ~exp_id=Exp.rep_id(e),
+      ~body_id=Proof.rep_id(body),
+    )
+  | Generalize(e, body) =>
+    generalize(~exp_id=Exp.rep_id(e), ~body_id=Proof.rep_id(body))
+  | Revert(e, None, body) =>
+    revert(~exp_id=Exp.rep_id(e), ~body_id=Proof.rep_id(body))
+  | Revert(e, Some((v, i)), body) =>
+    revert_with(
+      ~exp_id=Exp.rep_id(e),
+      ~var_id=Exp.rep_id(v),
+      ~inst_id=Exp.rep_id(i),
       ~body_id=Proof.rep_id(body),
     )
   | Have(e, h, sub, body) =>

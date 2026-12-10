@@ -192,12 +192,24 @@ and proof_term('a) =
    * shadows an enclosing one of the same name. */
   | Assume(exp_t('a), pat_t('a), proof_t('a))
   /* `alias <name> = <fact> => <proof>`: name a fact already in scope.
-   * Resolves <fact> by name, or by spelling out the proposition, and
-   * makes the same proposition citable as <name> in the sub-proof. It assumes nothing new and leaves the goal alone; it lets
+   * Resolves <fact> as `revert` does (by name, or by spelling out the
+   * proposition) and makes the same proposition citable as <name> in the
+   * sub-proof. It assumes nothing new and leaves the goal alone; it lets
    * a fact stay citable after a hypothesis of the same name shadows it.
    * An unresolvable <fact> is marked `UnknownFactReverted`, and a theorem
    * about a variable rebound since it was stated `CitesCaptured`. */
   | Alias(pat_t('a), exp_t('a), proof_t('a))
+  /* `generalize x => <proof>`: re-quantify the in-scope variable `x`, so
+   * the sub-proof's goal is `forall x -> G`. */
+  | Generalize(exp_t('a), proof_t('a))
+  /* `revert <exp> => <proof>`: move an in-scope fact back into the goal,
+   * the converse of `assume`. With goal `G` and in-scope fact `F`, the
+   * sub-proof's goal is `F ==> G`. No obligation: `F` holds here, so
+   * `(F ==> G) == G` under the Kleene reading.
+   *
+   * With the optional `with <var> = <exp>` clause, the fact must be
+   * quantified, and the antecedent is the fact instantiated at `exp`. */
+  | Revert(exp_t('a), option((exp_t('a), exp_t('a))), proof_t('a))
   /* `have <name> = <exp> proof <subproof> => <body>`: forward
    * reasoning, i.e. `assume` with a proof attached. The subproof's goal
    * is <exp>, and <body> can cite <exp> as <name>. Until the subproof
@@ -418,6 +430,8 @@ and map_proof_annotation: 'a 'b. ('a => 'b, proof_t('a)) => proof_t('b) =
         | Forall(x, body) => Forall(pat(x), proof(body))
         | Assume(e, name, body) => Assume(exp(e), pat(name), proof(body))
         | Alias(x, e, body) => Alias(pat(x), exp(e), proof(body))
+        | Generalize(e, body) => Generalize(exp(e), proof(body))
+        | Revert(e, i, body) => Revert(exp(e), inst(i), proof(body))
         | Have(e, name, sub, body) =>
           Have(exp(e), pat(name), proof(sub), proof(body))
         },
@@ -1252,6 +1266,15 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
     };
     let alias = (~ann=?, x, e, body): proof_t(DefaultAnnotation.t) => {
       term: Alias(x, e, body),
+      annotation: default_annotation(ann),
+    };
+    let generalize = (~ann=?, e, body): proof_t(DefaultAnnotation.t) => {
+      term: Generalize(e, body),
+      annotation: default_annotation(ann),
+    };
+    let revert =
+        (~ann=?, ~instantiation=None, e, body): proof_t(DefaultAnnotation.t) => {
+      term: Revert(e, instantiation, body),
       annotation: default_annotation(ann),
     };
     let have = (~ann=?, ~name, e, sub, body): proof_t(DefaultAnnotation.t) => {

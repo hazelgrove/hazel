@@ -273,6 +273,13 @@ let tests = (
       {|theorem t = forall xs: [Int] -> forall n: Int -> n == 1 ==> xs == xs proof assume h = n == 1 => induction xs | [] => at n do rewrite h end end | y :: rest => ? end in t|},
       is_free_hyp,
     ),
+    /* `generalize x` makes `x` arbitrary again, so the facts about the
+       old `x` leave scope, as in the checker. */
+    expects_mark(
+      "generalize hides the facts about its variable",
+      {|theorem t = forall x: Int -> x > 0 ==> x + 0 == x proof assume h = x > 0 => generalize x => revert h => ? in t|},
+      is_free_hyp,
+    ),
     /* --- Other forms that extend a body's scope ---------------------- */
     expects_no_mark(
       "a `have` body sees the hypothesis",

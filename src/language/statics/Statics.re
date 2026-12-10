@@ -4892,6 +4892,33 @@ and proof_to_info_map =
       };
     let (body, m) = go(~ctx=body_ctx, body, m);
     add(Alias(x_elab, e_elab, body), m);
+  | Generalize(e, body) =>
+    /* `generalize x => body` re-quantifies the in-scope variable `x`
+       (the checker rejects anything else with
+       `ProofMark.MalformedGeneralize`). The new quantifier rebinds `x` at
+       the same type, so `x` stays in the body's ctx, but the facts about
+       the old `x` don't, as in the checker. */
+    let body_ctx =
+      switch (ProofSyntax.exp_to_name(e)) {
+      | Some(x) => Ctx.forget_facts(Exp.occurs_free_any([x]), ctx)
+      | None => ctx
+      };
+    let (_, e, m) = go_exp(e, m);
+    let (body, m) = go(~ctx=body_ctx, body, m);
+    add(Generalize(e, body), m);
+  | Revert(e, instantiation, body) =>
+    /* `revert F => body` moves the in-scope fact `F`, given by name or as
+       a proposition, back into the goal. The body is checked in the
+       unchanged ctx: `F` stays citable and nothing new is bound. */
+    let (e_elab, m) =
+      switch (go_fact_name(e, m)) {
+      | Some((_, e, m)) => (e, m)
+      | None => go_prop(e, m)
+      };
+    let (instantiation, m) =
+      go_binder_instantiation(~prop=Some(e), instantiation, m);
+    let (body, m) = go(body, m);
+    add(Revert(e_elab, instantiation, body), m);
   | Have(e, name, sub, body) =>
     /* `have <name> = <exp> proof <subproof> => <body>`. The subproof
        proves `<exp>`, so it is checked without it in scope; the body can

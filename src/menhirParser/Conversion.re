@@ -750,11 +750,21 @@ and Proof: {
         Exp.of_menhir_ast(e),
         of_menhir_ast(body),
       )
+    | ProofGeneralize(e, body) =>
+      generalize(Exp.of_menhir_ast(e), of_menhir_ast(body))
+    | ProofRevert(e, body) =>
+      revert(Exp.of_menhir_ast(e), of_menhir_ast(body))
     | ProofHaveNamed(x, e, sub, body) =>
       have(
         ~name=Pat.of_menhir_ast(x),
         Exp.of_menhir_ast(e),
         of_menhir_ast(sub),
+        of_menhir_ast(body),
+      )
+    | ProofRevertWith(e, v, i, body) =>
+      revert(
+        ~instantiation=Some(inst(v, i)),
+        Exp.of_menhir_ast(e),
         of_menhir_ast(body),
       )
     | ProofAxiom(eq) => axiom(Util.Direction.Right, eq)
@@ -783,11 +793,20 @@ and Proof: {
       ProofAssumeNamed(Pat.of_core(x), Exp.of_core(e), of_core(body))
     | Alias(x, e, body) =>
       ProofAlias(Pat.of_core(x), Exp.of_core(e), of_core(body))
+    | Generalize(e, body) => ProofGeneralize(Exp.of_core(e), of_core(body))
     | Have(e, x, sub, body) =>
       ProofHaveNamed(
         Pat.of_core(x),
         Exp.of_core(e),
         of_core(sub),
+        of_core(body),
+      )
+    | Revert(e, None, body) => ProofRevert(Exp.of_core(e), of_core(body))
+    | Revert(e, Some((v, i)), body) =>
+      ProofRevertWith(
+        Exp.of_core(e),
+        Exp.of_core(v),
+        Exp.of_core(i),
         of_core(body),
       )
     | AxiomStep({direction, equality, instantiation}) =>

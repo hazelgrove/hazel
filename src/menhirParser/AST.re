@@ -194,6 +194,10 @@ and proof =
   /* `alias <name> = <fact> => <proof>`: give a known fact a second name,
      so it stays citable after its own name is shadowed. */
   | ProofAlias(pat, exp, proof)
+  | ProofGeneralize(exp, proof)
+  | ProofRevert(exp, proof)
+  /* The extra (var, exp) pair is the `with <var> = <exp>` clause. */
+  | ProofRevertWith(exp, exp, exp, proof)
   /* `have <name> = <exp> proof <subproof> => <body>`: the fact's name,
      the asserted proposition, its proof, and the body it is a hypothesis
      for. */

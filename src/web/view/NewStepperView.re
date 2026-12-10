@@ -1096,6 +1096,8 @@ module View = {
       |> Option.value_map(~default="focus", ~f=justification)
     | Forall(_) => "forall"
     | Assume(_) => "assume"
+    | Revert(_) => "revert"
+    | Generalize(_) => "generalize"
     | Have(_) => "have"
     | Alias(_) => "alias"
     | EmptyHole
@@ -2544,6 +2546,36 @@ module View = {
       | (Body(rows), Assume(e, name, _)) =>
         dark(
           arm([bar_keyword("assume")] @ named_fact(e, name), chain(rows)),
+        )
+      | (Body(rows), Revert(e, inst, _)) =>
+        let with_ =
+          switch (inst) {
+          | Some((var, value)) => [
+              bar_word("with"),
+              editor(1, Exp(var)),
+              bar_word("="),
+              editor(2, Exp(value)),
+            ]
+          | None => []
+          };
+        dark(
+          arm(
+            [bar_keyword("revert"), editor(0, Exp(e))]
+            @ with_
+            @ [bar_word("into the goal as a premise")],
+            chain(rows),
+          ),
+        );
+      | (Body(rows), Generalize(e, _)) =>
+        dark(
+          arm(
+            [
+              bar_keyword("generalize"),
+              editor(0, Exp(e)),
+              bar_word("back into a forall"),
+            ],
+            chain(rows),
+          ),
         )
       /* A `have` keeps its goal, so the goal above the block shows again
        * below it. The block says why: its top bar what is shown first, and
