@@ -126,6 +126,13 @@ module Update = {
     };
   };
 
+  let info_map = (model: Model.t): Language.StaticsBase.Map.t =>
+    get_problem_editors(model)
+    |> List.concat_map(~f=snd)
+    |> List.fold(~init=Id.Map.empty, ~f=(map, editor: CodeEditable.Model.t) =>
+         Id.Map.union((_, a, _) => Some(a), map, editor.statics.info_map)
+       );
+
   [@deriving (show({with_path: false}), sexp, yojson)]
   type benchmark_action =
     | Start
@@ -396,8 +403,7 @@ module Update = {
         };
       };
     | ToggleTypeSource(ids) =>
-      let sources =
-        Language.TypSource.sources(get_editor(model).statics.info_map, ids);
+      let sources = Language.TypSource.sources(info_map(model), ids);
       model
       |> with_type_sources(type_sources =>
            {
@@ -417,7 +423,7 @@ module Update = {
            );
       jump_to_tile(target, model);
     | OpenTypeSourceMenu(x, y, ids, definition) =>
-      let info_map = get_editor(model).statics.info_map;
+      let info_map = info_map(model);
       let focus =
         Editors.Selection.get_cursor_info(
           ~inject=_ => Ui_effect.Ignore,
