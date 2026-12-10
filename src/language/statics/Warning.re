@@ -10,11 +10,17 @@ type warning_typ =
   /* A type defined as itself: no value has it. */
   | NonContractive(string);
 
+/* A proposition outside a theorem: it types, but has no value. */
+[@deriving (show({with_path: false}), sexp, yojson, eq)]
+type warning_exp =
+  | ForallOutsideTheorem;
+
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type list_item =
   | Pat(warning_pat)
   | TPat(warning_typ)
-  | Typ(warning_typ);
+  | Typ(warning_typ)
+  | Exp(warning_exp);
 
 /* The warnings for binding type alias [name] to [def]. */
 let type_binding = (name: TyVar.t, def: Typ.alias_def): list(list_item) =>
