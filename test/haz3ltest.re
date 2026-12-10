@@ -25,6 +25,7 @@ let (suite, exit_with_test_status) =
       Test_MenhirCorpus.tests,
       Test_ListUtil.tests,
       Test_OptUtil.tests,
+      Test_MapUtil.tests,
       Test_Atom.tests,
       Test_Operators.tests,
       Test_BuiltinsADT.tests,
@@ -35,6 +36,7 @@ let (suite, exit_with_test_status) =
       Test_Abbreviate.tests,
       Test_LabeledTuple.tests,
       Test_MakeTerm.tests,
+      Test_Memo.tests,
       Test_Menhir.tests,
       Test_Menhir.concave_marker_group,
       Test_StringUtil.tests,
@@ -115,6 +117,8 @@ let (suite, exit_with_test_status) =
     @ Test_DerivationCase.tests
     @ [Test_ShardCrashRepro.tests]
     @ Test_PromptFactory.tests
+    @ Test_ErrorPrint.tests
+    @ [Test_CursorInspector.tests]
     @ Test_ShortcutConfiguration.tests
     @ Test_ColorConfiguration.tests
     @ Test_ConfigurationMode.tests
