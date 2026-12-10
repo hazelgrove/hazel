@@ -1431,4 +1431,33 @@ let stepper_justification_vars: step_kind => list(string) =
   | LetBind(xs)
   | FunAp(xs)
   | CaseApply(xs) => xs
-  | _ => [];
+  | InvalidStep
+  | VarLookup
+  | Seq
+  | TheoremBind
+  | RecordTheorem
+  | WrapClosure
+  | FixUnwrap
+  | FixClosure
+  | UpdateTest
+  | TypFunAp
+  | DeferredAp
+  | AscriptionTypAp
+  | AscriptionAp
+  | BuiltinWrap
+  | BuiltinAp(_)
+  | UnOp(_)
+  | BinOp(_)
+  | MarkIncomparable
+  | Dot
+  | Conditional(_)
+  | Projection
+  | TupleExtension
+  | ListCons
+  | ListConcat
+  | CompleteClosure
+  | CompleteFilter
+  | Ascription
+  | RemoveTypeAlias
+  | RemoveUse
+  | RemoveParens => [];
