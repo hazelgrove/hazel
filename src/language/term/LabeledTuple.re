@@ -15,17 +15,6 @@ let has_same_labels: (option((label, 'a)), option((label, 'b))) => bool =
     };
   };
 
-// This function should only be used for type checking labels
-let match_labels: (label, label) => bool =
-  (label1, label2) => {
-    switch (label1, label2) {
-    // Empty label is a placeholder for checking any label
-    | ("", _)
-    | (_, "") => true
-    | (_, _) => String.equal(label1, label2)
-    };
-  };
-
 // returns a pair containing a list of option(label) and a list of 'a
 // if 'a is a tuplabel, extracts the label but keeps the tuplabel together
 let separate_and_keep_labels:
@@ -241,16 +230,15 @@ let extension =
     )
     : list((option(label), 'a)) => {
   /* Maintain the order of the labels from e1_entries, but use the values from e2_entries if present */
-  module StringMap = Stdlib.Map.Make(String);
   let e2_map =
     List.fold_left(
       ~f=
         (acc, (lab, d)) =>
           switch (lab) {
-          | Some(l) => StringMap.add(l, d, acc)
+          | Some(l) => Map.set(acc, ~key=l, ~data=d)
           | None => acc
           },
-      ~init=StringMap.empty,
+      ~init=String.Map.empty,
       e2_entries,
     );
 
@@ -260,7 +248,7 @@ let extension =
         ((lab, d1)) =>
           switch (lab) {
           | Some(l) =>
-            switch (StringMap.find_opt(l, e2_map)) {
+            switch (Map.find(e2_map, l)) {
             | Some(d2) => (Some(l), d2)
             | None => (Some(l), d1)
             }
