@@ -941,6 +941,16 @@ let mixed_tests = [
   ),
   /* (Cyrus's follow-up review of #2859, bug 1) a builtin's name shadowed by a binding not compiled, and a compiled
      function's own definition of a builtin's name shadowed later */
+  /* (Cyrus's follow-up review of #2859, F29) a definition inside another's is walked before the body after it, so
+     a later definition of a name does not reach back into it */
+  mixed_agrees(
+    "mixed: a later definition of a builtin's name does not reach back",
+    "let m = (let g : Int -> Int = fun x -> abs(x) in g(0 - 5)) in let abs : Int -> Int = fun x -> x + 100 in m",
+  ),
+  mixed_agrees(
+    "mixed: a later definition of a name does not reach back",
+    "let f = fun x -> x + 1 in let m = (let g : Int -> Int = fun x -> f(x) in g(1)) in let f : Int -> Int = fun x -> x + 100 in m",
+  ),
   mixed_agrees(
     "mixed: a builtin's name shadowed by a binding not compiled",
     "let abs = fun x -> x + 100 in let g : Int -> Int = fun x -> abs(x) in g(1)",
