@@ -2023,8 +2023,8 @@ and uexp_to_info_map =
         go_pat(~is_synswitch=false, ~co_ctx=CoCtx.empty, ~ana=mode_pat, p, m);
       let (e, e_elab, m) = go(~ctx=p'.ctx, ~ana=mode_body, e, m);
       /* Second pass: re-analyze the pattern to attach the body's co_ctx.
-         Use `p'.ty` (the ana-meet'd type) rather than `p'.elab_syn_ty`.
-         For bare `Var`/`EmptyHole` patterns `elab_syn_ty` is `?`, which
+         Use `p'.ty` (the ana-meet'd type) rather than `p'.syn_ty`.
+         For bare `Var`/`EmptyHole` patterns `syn_ty` is `?`, which
          would erase the ana info on the pattern (breaking e.g. the
          Introduce feature and any display that relies on the pattern's
          recorded `ana`). `p'.ty` preserves the ana. */
@@ -2470,13 +2470,14 @@ and uexp_to_info_map =
     | FixF(p, e, env) =>
       let (p', _, _) =
         go_pat(~is_synswitch=false, ~co_ctx=CoCtx.empty, ~ana, p, m);
-      /* The body is checked against what the binder says it is. Where that
-         conflicts with ana, the binder is marked, and the body need not be
-         marked again for it. */
+      /* The body is checked against what the binder says it is. Where a
+         part of that conflicts with ana, the binder is marked there, and
+         the body need not be marked again for it; the other parts keep
+         what ana expects of them. */
       let body_ana =
         switch (Typ.meet(ctx, ana, p'.syn_ty)) {
         | Some(_) => p'.ty
-        | None => p'.syn_ty
+        | None => refined_where_consistent(ctx, ana, p'.syn_ty)
         };
       let (e', e_elab, m) = go(~ctx=p'.ctx, ~ana=body_ana, e, m);
       let (p'', p_elab, m) =

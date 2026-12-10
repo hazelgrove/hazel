@@ -310,9 +310,10 @@ let match_entries =
         switch (fitted) {
         | Some((matched, tys)) => (matched, Some(tys), true)
         | None =>
-          /* Matched as written, but an unexpected entry still expects
-             nothing: it must not settle into another label's place. */
-          let (matched, tys) = match_with_ana(entries);
+          /* Matched by position as above, but an unexpected entry still
+             expects nothing. Its label is set aside, so a repeated label
+             cannot take the place of the label it repeats. */
+          let (matched, tys) = positional;
           let tys =
             Option.map(tys, ~f=tys =>
               List.map2_exn(matched, tys, ~f=((_, e), ty) =>
