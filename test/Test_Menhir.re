@@ -1308,6 +1308,27 @@ let ex5 = list_of_mylist(x) in
         Fresh.Exp.(dot(var("m"), label("X"))),
         {|m.X|},
       ),
+      test_case("Conversion.Exp.of_core handles resolved Filter", `Quick, () =>
+        List.iter(
+          ~f=
+            act => {
+              let resolved =
+                Fresh.Exp.(filter(~pat=filter_selector(Exp), ~act, int(1)))
+                |> Grammar.map_exp_annotation(_ => false);
+              let expected =
+                AST.Filter(
+                  ApExp(FilterAction(act), FilterSelector(Exp)),
+                  Atom(Int(Bigint.of_int(1))),
+                );
+              Alcotest.(check(bool))(
+                "resolved filter converts to ApExp(FilterAction(act), pat)",
+                true,
+                Poly.equal(expected, Conversion.Exp.of_core(resolved)),
+              );
+            },
+          FilterAction.all,
+        )
+      ),
       QCheck_alcotest.to_alcotest(qcheck_menhir_maketerm_equivalent_test),
       QCheck_alcotest.to_alcotest(qcheck_menhir_serialized_equivalent_test),
     ],
