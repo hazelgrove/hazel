@@ -1826,7 +1826,9 @@ let lexeme_edit_test =
       let (r2, _, _) = eval_incr(~prev=incr1, exp2);
       let has_lex = (l, e: Exp.t) =>
         List.mem(
-          Exp.lexeme_trace(e),
+          List.map(Exp.annotation_trace(e), ~f=(x: Exp.annotation_entry) =>
+            x.lexeme
+          ),
           Some(l),
           ~equal=Option.equal(String.equal),
         );
@@ -1836,10 +1838,118 @@ let lexeme_edit_test =
     },
   );
 
+let parse_completed = (src: string): Exp.t =>
+  switch (Haz3lcore.Parser.to_segment(src, ~root=Exp)) {
+  | Some(seg) =>
+    let result =
+      CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
+    let masks = CanonicalCompletion.masks_of_records(result.shard_records);
+    MakeTerm.go_impl(~masks, result.completed_seg).term;
+  | None => Alcotest.fail("parse failed")
+  };
+
+/* Clear the masks of the first node that has any (`~only_first`) or of
+ * every node, simulating typing the missing closer(s). */
+let clear_masks = (~only_first: bool, e: Exp.t): Exp.t => {
+  let cleared = ref(false);
+  Exp.map_term(
+    ~f_exp=
+      (continue, t: Exp.t) =>
+        if (!List.is_empty(t.annotation.incomplete)
+            && !(only_first && cleared^)) {
+          cleared := true;
+          continue({
+            ...t,
+            annotation: {
+              ...t.annotation,
+              incomplete: [],
+            },
+          });
+        } else {
+          continue(t);
+        },
+    e,
+  );
+};
+
+/* Typing the `)` of `Water(5` completes the existing tile: structure,
+ * ids and lexemes stay the same and only the shard-provenance masks go.
+ * Reuse must notice, or the sample keeps printing `Water(5`. */
+let completion_edit_test =
+  test_case(
+    "completing a tile invalidates reuse",
+    `Quick,
+    () => {
+      let has_masks = (e: Exp.t) =>
+        !Id.Map.is_empty(ExpToSegment.collect_shard_masks(Exp(e)));
+      let exp1 =
+        parse_completed("type W = Water(Int) in let y = Water(5 in y");
+      let exp2 = clear_masks(~only_first=false, exp1);
+      check(bool, "source carries a mask", true, has_masks(exp1));
+      check(
+        bool,
+        "recompute gate sees the edit",
+        false,
+        Exp.fast_equal_with_annotations(exp1, exp2),
+      );
+      let (_, _, incr1) = eval_incr(exp1);
+      let root = Exp.rep_id(snd(statics_and_elab(exp1)));
+      check(
+        bool,
+        "unchanged program reuses the root",
+        true,
+        directly_reused(root, reuse_plan(~prev=incr1, exp1)),
+      );
+      check(
+        bool,
+        "completed program is re-evaluated",
+        false,
+        directly_reused(root, reuse_plan(~prev=incr1, exp2)),
+      );
+    },
+  );
+
+/* With several incomplete tiles, completing just one must still be seen. */
+let partial_completion_edit_test =
+  test_case(
+    "completing one of several tiles invalidates reuse",
+    `Quick,
+    () => {
+      let exp1 =
+        parse_completed(
+          "type W = Water(Int) in let y = Water(5 in let z = Water(6 in y",
+        );
+      let exp2 = clear_masks(~only_first=true, exp1);
+      let exp3 = clear_masks(~only_first=false, exp1);
+      check(
+        bool,
+        "one cleared mask is seen",
+        false,
+        Exp.fast_equal_with_annotations(exp1, exp2),
+      );
+      check(
+        bool,
+        "partial and full completion differ",
+        false,
+        Exp.fast_equal_with_annotations(exp2, exp3),
+      );
+      let (_, _, incr1) = eval_incr(exp1);
+      let root = Exp.rep_id(snd(statics_and_elab(exp1)));
+      check(
+        bool,
+        "partially completed program is re-evaluated",
+        false,
+        directly_reused(root, reuse_plan(~prev=incr1, exp2)),
+      );
+    },
+  );
+
 let tests = (
   "Evaluator.Incremental",
   [
     lexeme_edit_test,
+    completion_edit_test,
+    partial_completion_edit_test,
     test_case(
       "Top-level cast call: incremental reuse preserves result",
       `Quick,
