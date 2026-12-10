@@ -314,7 +314,7 @@ let test_supersede_keeps_other_keys = () =>
       let value: WorkerServer.Request.value = {
         expr: parse("1"),
         eval_info_map: EvalInfo.empty,
-        prev: IncrEval.empty,
+        doc: "",
       };
       let replies = ref([]);
       let callbacks = (caller): Web.WorkerClient.callbacks => {
@@ -360,7 +360,7 @@ let test_supersede_keeps_other_keys = () =>
 let supersede_value = (): WorkerServer.Request.value => {
   expr: parse("1"),
   eval_info_map: EvalInfo.empty,
-  prev: IncrEval.empty,
+  doc: "",
 };
 
 let logging_callbacks =
