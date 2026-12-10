@@ -7,9 +7,7 @@ type cls =
   | ModType
   | ModExp
   | ModuleMod;
-include (module type of {
-  include TermBase.Mod;
-});
+include (module type of TermBase.Mod);
 let equal: (TermBase.Mod.t, TermBase.Mod.t) => bool;
 let rep_id: t => Id.t;
 let fresh: term => t;

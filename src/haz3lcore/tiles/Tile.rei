@@ -1,6 +1,4 @@
-include (module type of {
-  include Base;
-});
+include (module type of Base);
 exception Ambiguous_molds;
 exception Invalid_mold;
 exception Empty_tile;

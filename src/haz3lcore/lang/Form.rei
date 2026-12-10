@@ -1,7 +1,5 @@
 module P = Precedence;
-include (module type of {
-  include Language.FormId;
-});
+include (module type of Language.FormId);
 [@deriving (show({with_path: false}), sexp, yojson)]
 type expansion =
   | Non

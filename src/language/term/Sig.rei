@@ -5,9 +5,7 @@ type cls =
   | MultiHole
   | SigLet
   | SigType;
-include (module type of {
-  include TermBase.Sig;
-});
+include (module type of TermBase.Sig);
 let fresh: term => t;
 let rep_id: t => Id.t;
 let hole: list(TermBase.Any.t) => TermBase.Sig.term;

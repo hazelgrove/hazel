@@ -1,6 +1,4 @@
-include (module type of {
-  include Base;
-});
+include (module type of Base);
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type t = piece;
 let secondary: Secondary.t => piece;

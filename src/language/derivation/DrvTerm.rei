@@ -56,9 +56,7 @@ module Exp: {
     | Roll
     | Unroll
     | ExpHole;
-  include (module type of {
-    include DrvTermBase.Exp;
-  });
+  include (module type of DrvTermBase.Exp);
   let rep_id: t => Util.Id.t;
   let term_of: t => term;
   let unwrap: t => (term, term => t);
@@ -78,9 +76,7 @@ module Pat: {
     | Ap
     | Pair
     | Parens;
-  include (module type of {
-    include DrvTermBase.Pat;
-  });
+  include (module type of DrvTermBase.Pat);
   let rep_id: t => Util.Id.t;
   let term_of: t => term;
   let unwrap: t => (term, term => t);
@@ -103,9 +99,7 @@ module Typ: {
     | Sum
     | Rec
     | TypHole;
-  include (module type of {
-    include DrvTermBase.Typ;
-  });
+  include (module type of DrvTermBase.Typ);
   let rep_id: t => Util.Id.t;
   let term_of: t => term;
   let unwrap: t => (term, term => t);
@@ -119,9 +113,7 @@ module TPat: {
     | Hole(TypeHole.cls)
     | Quote
     | Var;
-  include (module type of {
-    include DrvTermBase.TPat;
-  });
+  include (module type of DrvTermBase.TPat);
   let rep_id: t => Util.Id.t;
   let term_of: t => term;
   let unwrap: t => (term, term => t);
@@ -136,9 +128,7 @@ module Any: {
     | Pat(Pat.cls)
     | Typ(Typ.cls)
     | TPat(TPat.cls);
-  include (module type of {
-    include DrvTermBase.Any;
-  });
+  include (module type of DrvTermBase.Any);
   let rep_id: t => Id.t;
   let ids: t => list(Id.t);
   let cls_of: t => cls;

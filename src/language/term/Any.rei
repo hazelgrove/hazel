@@ -1,6 +1,4 @@
-include (module type of {
-  include TermBase.Any;
-});
+include (module type of TermBase.Any);
 let fast_equal: (Equality.Any.t, Equality.Any.t) => bool;
 let equal: (Equality.Any.t, Equality.Any.t) => bool;
 let is_exp: t => option(TermBase.Exp.t);

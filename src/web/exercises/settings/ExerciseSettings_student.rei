@@ -1,4 +1,2 @@
-include (module type of {
-  include ExerciseSettings_base;
-});
+include (module type of ExerciseSettings_base);
 let show_instructor: bool;

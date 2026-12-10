@@ -4,9 +4,7 @@ type cls =
   | EmptyHole
   | MultiHole
   | Var;
-include (module type of {
-  include TermBase.TPat;
-});
+include (module type of TermBase.TPat);
 let fast_equal: (Equality.TPat.t, Equality.TPat.t) => bool;
 let equal: (Equality.TPat.t, Equality.TPat.t) => bool;
 let rep_id: t => Id.t;

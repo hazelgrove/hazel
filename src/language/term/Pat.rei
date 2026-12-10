@@ -18,9 +18,7 @@ type cls =
   | ApFunc
   | ApCons
   | Asc;
-include (module type of {
-  include TermBase.Pat;
-});
+include (module type of TermBase.Pat);
 let fast_equal: (Equality.Pat.t, Equality.Pat.t) => bool;
 let equal: (Equality.Pat.t, Equality.Pat.t) => bool;
 let rep_id: t => Util.Id.t;

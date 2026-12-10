@@ -1,4 +1,2 @@
-include (module type of {
-  include TutorialSettings_base;
-});
+include (module type of TutorialSettings_base);
 let show_instructor: bool;

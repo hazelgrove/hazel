@@ -5,9 +5,7 @@ type cls =
   | MultiHole
   | Var
   | Asc;
-include (module type of {
-  include TermBase.MPat;
-});
+include (module type of TermBase.MPat);
 let fresh: term => t;
 let rep_id: t => Id.t;
 let names: t => list(Var.t);

@@ -48,9 +48,7 @@ type cls =
   | ListConcat
   | Module
   | ModuleExp;
-include (module type of {
-  include TermBase.Exp;
-});
+include (module type of TermBase.Exp);
 let fast_equal: (Equality.Exp.t, Equality.Exp.t) => bool;
 let equal: (Equality.Exp.t, Equality.Exp.t) => bool;
 let lexeme_trace: t => list(option(string));

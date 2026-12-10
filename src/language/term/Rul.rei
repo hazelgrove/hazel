@@ -1,6 +1,4 @@
-include (module type of {
-  include TermBase.Rul;
-});
+include (module type of TermBase.Rul);
 [@deriving (show({with_path: false}), sexp, yojson, enumerate)]
 type cls =
   | Rule;

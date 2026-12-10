@@ -1,6 +1,4 @@
-include (module type of {
-  include Grading;
-});
+include (module type of Grading);
 module TestValidationReport: {
   type t = {
     test_results: option(Language.TestResults.t),
