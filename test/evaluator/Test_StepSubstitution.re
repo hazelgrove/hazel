@@ -105,6 +105,32 @@ let tests = (
            ~hover_vars=[],
          )
     ),
+    test_case("Let binding labeled tuple preserves pattern order", `Quick, () =>
+      let_bind_of("let (b=y, a=x) = (a=1, b=2) in x + y")
+      |> check_step(
+           ~kind=LetBind(["y", "x"]),
+           ~justification="substitution for ...",
+           ~hover_vars=["y", "x"],
+         )
+    ),
+    test_case("Let binding duplicate names records both bindings", `Quick, () =>
+      let_bind_of("let (x, x) = (1, 2) in x")
+      |> check_step(
+           ~kind=LetBind(["x", "x"]),
+           ~justification="substitution for ...",
+           ~hover_vars=["x", "x"],
+         )
+    ),
+    /* Contrasts with LetBind(["x"]), whose label already names x. */
+    test_case(
+      "Function application lists its single parameter on hover", `Quick, () =>
+      fun_ap_of("(fun x -> x + 1)(1)")
+      |> check_step(
+           ~kind=FunAp(["x"]),
+           ~justification="apply function",
+           ~hover_vars=["x"],
+         )
+    ),
     test_case("Function application lists its parameters", `Quick, () =>
       fun_ap_of("(fun (x, y) -> x + y)(1, 2)")
       |> check_step(
@@ -112,6 +138,69 @@ let tests = (
            ~justification="apply function",
            ~hover_vars=["x", "y"],
          )
+    ),
+    test_case(
+      "Function application with unit pattern has no hover", `Quick, () =>
+      fun_ap_of("(fun () -> 1)()")
+      |> check_step(
+           ~kind=FunAp([]),
+           ~justification="apply function",
+           ~hover_vars=[],
+         )
+    ),
+    test_case(
+      "Function application with wildcard pattern has no hover", `Quick, () =>
+      fun_ap_of("(fun _ -> 1)(2)")
+      |> check_step(
+           ~kind=FunAp([]),
+           ~justification="apply function",
+           ~hover_vars=[],
+         )
+    ),
+    test_case(
+      "Deferred application has no hover; subsequent FunAp lists params",
+      `Quick,
+      () => {
+        let kinds = step_kinds("(fun (x, y) -> x + y)(1, _)(2)");
+        let deferred =
+          switch (
+            List.find(
+              ~f=
+                fun
+                | Transition.DeferredAp => true
+                | _ => false,
+              kinds,
+            )
+          ) {
+          | Some(k) => k
+          | None => Alcotest.fail("No DeferredAp step")
+          };
+        check_step(
+          ~kind=DeferredAp,
+          ~justification="deferred application",
+          ~hover_vars=[],
+          deferred,
+        );
+        let fun_ap =
+          switch (
+            List.find(
+              ~f=
+                fun
+                | Transition.FunAp(_) => true
+                | _ => false,
+              kinds,
+            )
+          ) {
+          | Some(k) => k
+          | None => Alcotest.fail("No FunAp step")
+          };
+        check_step(
+          ~kind=FunAp(["x", "y"]),
+          ~justification="apply function",
+          ~hover_vars=["x", "y"],
+          fun_ap,
+        );
+      },
     ),
     test_case("Case selection lists the matched rule's variables", `Quick, () =>
       case_apply_of("case [1, 2] | [] => 0 | hd :: tl => hd end")
@@ -128,6 +217,72 @@ let tests = (
            ~justification="case selection",
            ~hover_vars=[],
          )
+    ),
+    test_case(
+      "Non-binding steps have no hover variables",
+      `Quick,
+      () => {
+        first_kind(
+          fun
+          | Transition.BinOp(_) => true
+          | _ => false,
+          "1 + 2",
+        )
+        |> check_step(
+             ~kind=BinOp(Operators.Int(Operators.Plus)),
+             ~justification="arithmetic",
+             ~hover_vars=[],
+           );
+        first_kind(
+          fun
+          | Transition.Seq => true
+          | _ => false,
+          "1; 2",
+        )
+        |> check_step(~kind=Seq, ~justification="sequence", ~hover_vars=[]);
+        List.iter(
+          ~f=
+            k =>
+              check(
+                list(string),
+                Transition.show_step_kind(k),
+                [],
+                Transition.stepper_justification_vars(k),
+              ),
+          Transition.[
+            InvalidStep,
+            VarLookup,
+            Seq,
+            TheoremBind,
+            RecordTheorem,
+            WrapClosure,
+            FixUnwrap,
+            FixClosure,
+            UpdateTest,
+            TypFunAp,
+            DeferredAp,
+            AscriptionTypAp,
+            AscriptionAp,
+            BuiltinWrap,
+            BuiltinAp("string_length"),
+            UnOp(Operators.Int(Operators.Minus)),
+            BinOp(Operators.Int(Operators.Plus)),
+            MarkIncomparable,
+            Dot,
+            Conditional(true),
+            Projection,
+            TupleExtension,
+            ListCons,
+            ListConcat,
+            CompleteClosure,
+            CompleteFilter,
+            Ascription,
+            RemoveTypeAlias,
+            RemoveUse,
+            RemoveParens,
+          ],
+        );
+      },
     ),
   ],
 );
