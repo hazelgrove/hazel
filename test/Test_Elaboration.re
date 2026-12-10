@@ -188,8 +188,8 @@ module PlainTests = {
       match(
         bin_op(Poly(Equals), int(4), int(3)),
         [
-          (Pat.bool(true), asc(int(24), Typ.unknown(SynSwitch))),
-          (Pat.bool(false), asc(bool(false), Typ.unknown(SynSwitch))),
+          (Pat.bool(true), asc(int(24), Typ.unknown(Internal))),
+          (Pat.bool(false), asc(bool(false), Typ.unknown(Internal))),
         ],
       )
     );
