@@ -56,53 +56,28 @@ type cls =
 
 include TermBase.Exp;
 
-let fast_equal =
+let fast_equal_eq =
   Equality.(
     equality({
       ...syntactic_settings,
       ignore_parens: true,
       ignore_projectors: true,
     })
-  ).
-    exp;
+  );
+let fast_equal = fast_equal_eq.exp;
 let equal = fast_equal;
 
-/* In-order trace of annotation lexemes. Paired with fast_equal (which
-   guarantees aligned structure), comparing traces detects lexeme-only
-   differences — e.g. editing an unknown operator @@ -> @@@ changes
-   display and stuck-application semantics but not term structure. */
-let lexeme_trace = (e: t): list(option(string)) => {
-  let acc = ref([]);
-  let f = (continue, t: IdTagged.t(_)) => {
-    acc := [t.annotation.lexeme, ...acc^];
-    continue(t);
-  };
-  let _ =
-    map_term(
-      ~f_exp=f,
-      ~f_pat=f,
-      ~f_typ=f,
-      ~f_tpat=f,
-      ~f_rul=f,
-      ~f_mod=f,
-      ~f_sig=f,
-      ~f_mpat=f,
-      e,
-    );
-  acc^;
-};
+type annotation_entry = IdTagged.annotation_entry;
+let equal_annotation_entry = IdTagged.equal_annotation_entry;
 
-/* fast_equal plus lexeme comparison. fast_equal ignores annotations, but
-   lexemes carry display and semantics (hole flavor, stuck unknown-op
-   applications), so recompute/caching gates must use this variant or
-   lexeme-only edits serve stale results (cf. IncrEval.reuse_check). */
-let fast_equal_with_lexemes = (a: t, b: t): bool =>
-  fast_equal(a, b)
-  && List.equal(
-       Option.equal(String.equal),
-       lexeme_trace(a),
-       lexeme_trace(b),
-     );
+let annotation_trace = (e: t): list(annotation_entry) =>
+  Equality.annotation_trace(Exp(e));
+
+/* fast_equal plus annotation_trace. Recompute/caching gates must use this
+   variant, or lexeme-only and completion-only edits serve stale results
+   (cf. IncrEval.reuse_check). */
+let fast_equal_with_annotations =
+  Equality.with_annotations(fast_equal_eq).exp;
 
 let temp: term => t =
   term => {
