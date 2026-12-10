@@ -296,9 +296,23 @@ let rewrite = (program: Exp.t): Exp.t => {
   /* (Cyrus's review of #2859, bug 1) a binding not compiled still shadows: the older definitions of the names its pattern
      binds leave the chain, so a later function's unit does not take one of them for the name (with them gone, the name is
      free there, and that function is the interpreter's) */
+  /* (Cyrus's follow-up review of #2859, bug 1) and the names such a binding binds leave the builtins too: compiled
+     with every builtin in scope, a later function whose unit no longer holds its own `abs` took the builtin `abs` for
+     it and answered wrong, with no fallback. With the name gone, it is free there, so that function is the
+     interpreter's. */
+  let shadowed: ref(list(string)) = ref([]);
+  let env = () =>
+    List.is_empty(shadowed^)
+      ? Builtins.env_init
+      : Environment.of_list(
+          List.filter(Environment.to_list(Builtins.env_init), ~f=((n, _)) =>
+            !List.mem(shadowed^, n, ~equal=String.equal)
+          ),
+        );
   let shadow = (p: Pat.t): unit => {
     let names = Pat.bound_vars(p);
     if (!List.is_empty(names)) {
+      shadowed := names @ shadowed^;
       chain :=
         List.filter(chain^, ~f=((bound, _)) =>
           !List.exists(bound, ~f=n => List.mem(names, n, ~equal=String.equal))
@@ -310,9 +324,7 @@ let rewrite = (program: Exp.t): Exp.t => {
     switch (name_of(p), declared_result(p, def), is_function(strip(def))) {
     | (Some(f), Some((param, result, fn_type)), true) =>
       let unit = Exp.fresh(Let(p, def, Exp.fresh(Var(f)))) |> unit_for;
-      switch (
-        HazelJit.compile_full(~holes=true, ~env=Builtins.env_init, unit)
-      ) {
+      switch (HazelJit.compile_full(~holes=true, ~env=env(), unit)) {
       | exception (HazelJit.Unsupported(why)) =>
         not_compiled := [(f, why), ...not_compiled^];
         None;

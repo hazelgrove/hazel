@@ -883,6 +883,16 @@ let mixed_tests = [
     "mixed: a name shadowed by a binding not compiled is the newer one",
     "let f : Int -> Int = fun x -> x + 1 in let f = fun x -> x * 10 in let g : Int -> Int = fun x -> f(x) in g(1)",
   ),
+  /* (Cyrus's follow-up review of #2859, bug 1) a builtin's name shadowed by a binding not compiled, and a compiled
+     function's own definition of a builtin's name shadowed later */
+  mixed_agrees(
+    "mixed: a builtin's name shadowed by a binding not compiled",
+    "let abs = fun x -> x + 100 in let g : Int -> Int = fun x -> abs(x) in g(1)",
+  ),
+  mixed_agrees(
+    "mixed: a builtin's name defined compiled, then shadowed by a binding not compiled",
+    "let abs : Int -> Int = fun x -> x + 100 in let h : Int -> Int = fun x -> abs(x) in let abs = fun x -> x * 10 in let g : Int -> Int = fun x -> h(x) in g(1)",
+  ),
   mixed_agrees(
     "mixed: a name shadowed by a tuple pattern",
     "let f : Int -> Int = fun x -> x + 1 in let (f, _) = (fun x -> x * 10, 0) in let g : Int -> Int = fun x -> f(x) in g(1)",
