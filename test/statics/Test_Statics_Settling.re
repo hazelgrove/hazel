@@ -417,15 +417,24 @@ let tests = (
       {|case [1] | [1, "s"] => 0 | _ => 1 end|},
       "Expecting type Int but got inconsistent type String",
     ),
-    one_mark_anywhere(
-      "An unexpected label in a tuple pattern is marked on its entry only",
+    marks_anywhere(
+      "A tuple pattern with an unexpected entry is marked for its size, the entry for its label",
       "let f : (a=Int, b=Int) -> Int = fun (a=x, b=y, c=z) -> x in f",
-      "Unexpected label c; expecting labels a, b",
+      [
+        "Expecting a tuple of 2 elements but got 3 elements",
+        "Unexpected label c; expecting labels a, b",
+      ],
+    ),
+    one_mark_anywhere(
+      "A label in a tuple pattern where none is expected is marked on its entry only",
+      "let (a=x, y) : (Int, Int) = (1, 2) in x",
+      "Unexpected label a; no labels were expected",
     ),
     marks_anywhere(
       "A tuple pattern's other entries are still checked against their labels' types",
       {|let f : (a=Int, b=Int) -> Int = fun (a=x, b="s", c=z) -> x in f|},
       [
+        "Expecting a tuple of 2 elements but got 3 elements",
         "Expecting type Int but got inconsistent type String",
         "Unexpected label c; expecting labels a, b",
       ],
@@ -434,7 +443,7 @@ let tests = (
       "A tuple pattern also missing a label is marked for its shape",
       "let f : (a=Int, b=Int) -> Int = fun (a=x, c=z) -> x in f",
       [
-        "Expecting a tuple of 2 elements with labels a, b but got 2 elements with labels a, c; missing label b; unexpected label c",
+        "Missing label b; expecting labels a, b",
         "Unexpected label c; expecting labels a, b",
       ],
     ),

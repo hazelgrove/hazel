@@ -200,13 +200,13 @@ let shape_mismatch_message =
    as MatchedTyp.prod does: their expected types, and the entries with any
    labels the match inferred. An entry whose label ana does not have, or
    that repeats an earlier entry's label where ana has labels, is marked
-   itself (InvalidLabel or DuplicateLabel) and expects nothing. If the tuple fits ana
-   once those entries are left out, they are all that is wrong with its
-   shape: the rest are matched without them, so each is still checked
-   against its own type, and the third result says so. The same holds if
-   they fit by position with their labels set aside, where no label is
-   expected. Either way, the entries come back in the order they were
-   matched in. */
+   itself (InvalidLabel or DuplicateLabel) and expects nothing. If the tuple
+   fits ana once those entries are left out, the rest are matched without
+   them, so each is still checked against its own type, though the tuple is
+   still too long. If they fit by position with their labels set aside,
+   where no label is expected, their labels are all that is wrong with the
+   tuple, and the third result says so. Either way, the entries come back in
+   the order they were matched in. */
 let match_entries =
     (
       ctx: Ctx.t,
@@ -278,7 +278,9 @@ let match_entries =
               )
             }
           );
-        (matched, Some(tys), true);
+        /* Each unexpected entry is marked on its own, but the tuple still
+           has more entries than expected, which is marked on it. */
+        (matched, Some(tys), false);
       | (_, None) =>
         /* Matched by position with the unexpected labels set aside, as in
            (a=1, 2) against (Int, Int). If that fits and each unexpected
