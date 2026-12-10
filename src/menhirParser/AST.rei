@@ -1,0 +1,214 @@
+[@deriving (show({with_path: false}), sexp, eq)]
+type filter_action =
+  | Pause
+  | Debug
+  | Hide
+  | Eval;
+let gen_filter_action: QCheck.Gen.t(filter_action);
+let arb_filter_action: QCheck.arbitrary(filter_action);
+[@deriving (show({with_path: false}), sexp, eq)]
+type op_bin_float =
+  | Plus
+  | Minus
+  | Times
+  | Power
+  | Divide
+  | LessThan
+  | LessThanOrEqual
+  | GreaterThan
+  | GreaterThanOrEqual
+  | Equals
+  | NotEquals;
+let gen_op_bin_float: QCheck.Gen.t(op_bin_float);
+let arb_op_bin_float: QCheck.arbitrary(op_bin_float);
+[@deriving (show({with_path: false}), sexp, eq)]
+type op_bin_bool =
+  | And
+  | Or;
+let gen_op_bin_bool: QCheck.Gen.t(op_bin_bool);
+let arb_op_bin_bool: QCheck.arbitrary(op_bin_bool);
+[@deriving (show({with_path: false}), sexp, eq)]
+type op_bin_int =
+  | Plus
+  | Minus
+  | Times
+  | Power
+  | Divide
+  | LessThan
+  | LessThanOrEqual
+  | GreaterThan
+  | GreaterThanOrEqual;
+let gen_op_bin_int: QCheck.Gen.t(op_bin_int);
+let arb_op_bin_int: QCheck.arbitrary(op_bin_int);
+[@deriving (show({with_path: false}), sexp, eq)]
+type op_bin_string =
+  | Concat;
+let gen_op_bin_string: QCheck.Gen.t(op_bin_string);
+let arb_op_bin_string: QCheck.arbitrary(op_bin_string);
+[@deriving (show({with_path: false}), sexp, eq)]
+type op_bin_poly =
+  | Equals
+  | NotEquals;
+let gen_op_bin_poly: QCheck.Gen.t(op_bin_poly);
+let arb_op_bin_poly: QCheck.arbitrary(op_bin_poly);
+[@deriving (show({with_path: false}), sexp, eq)]
+type bin_op =
+  | IntOp(op_bin_int)
+  | FloatOp(op_bin_float)
+  | StringOp(op_bin_string)
+  | BoolOp(op_bin_bool)
+  | PolyOp(op_bin_poly);
+let gen_bin_op: QCheck.Gen.t(bin_op);
+let arb_bin_op: QCheck.arbitrary(bin_op);
+[@deriving (show({with_path: false}), sexp, eq)]
+type op_un_int =
+  | Minus;
+let gen_op_un_int: QCheck.Gen.t(op_un_int);
+let arb_op_un_int: QCheck.arbitrary(op_un_int);
+[@deriving (show({with_path: false}), sexp, eq)]
+type op_un_bool =
+  | Not;
+let gen_op_un_bool: QCheck.Gen.t(op_un_bool);
+let arb_op_un_bool: QCheck.arbitrary(op_un_bool);
+[@deriving (show({with_path: false}), sexp, eq)]
+type op_un =
+  | Int(op_un_int)
+  | Bool(op_un_bool);
+let gen_op_un: QCheck.Gen.t(op_un);
+let arb_op_un: QCheck.arbitrary(op_un);
+[@deriving (show({with_path: false}), sexp, eq)]
+type typ_provenance =
+  | Internal
+  | EmptyHole;
+let gen_typ_provenance: QCheck.Gen.t(typ_provenance);
+let arb_typ_provenance: QCheck.arbitrary(typ_provenance);
+[@deriving (show({with_path: false}), sexp, eq)]
+type tpat =
+  | InvalidTPat(string)
+  | EmptyHoleTPat
+  | BinHoleTPat(tpat, tpat)
+  | VarTPat(string);
+type typ =
+  | ParenTyp(typ)
+  | IntType
+  | SIntType
+  | StringType
+  | FloatType
+  | BoolType
+  | NatType
+  | VoidType
+  | SumTyp(sumtype)
+  | UnknownType(typ_provenance)
+  | TupleType(list(typ))
+  | ArrayType(typ)
+  | ArrowType(typ, typ)
+  | BinHoleTyp(typ, typ)
+  | TypVar(string)
+  | InvalidTyp(string)
+  | PolyType(tpat, typ)
+  | RecType(tpat, typ)
+  | ProofOfType(exp)
+  | LabelType(string)
+  | ExplicitNonlabel
+  | TupLabelType(typ, typ)
+  | IndicationTyp(typ)
+  | ProdProjection(typ, typ)
+  | ProdExtension(typ, typ)
+  | Sig(list(sig_item))
+and sumterm =
+  | Variant(string, option(typ))
+  | BadEntry(typ)
+and sumtype = list(sumterm)
+and pat =
+  | ParenPat(pat)
+  | AscPat(pat, typ)
+  | EmptyHolePat
+  | BinHolePat(pat, pat)
+  | WildPat
+  | AtomPat(Language.Atom.t)
+  | VarPat(string)
+  | ConstructorPat(string, option(option(typ)))
+  | TuplePat(list(pat))
+  | ConsPat(pat, pat)
+  | ListPat(list(pat))
+  | ApPat(pat, pat)
+  | InvalidPat(string)
+  | TupLabelPat(pat, pat)
+  | LabelPat(string)
+  | IndicationPat(pat)
+  | ExplicitNonlabel
+and exp =
+  | ParenExp(exp)
+  | Atom(Language.Atom.t)
+  | Var(string)
+  | LivelitName(string)
+  | Constructor(string, option(option(typ)))
+  | ListExp(list(exp))
+  | TupleExp(list(exp))
+  | BinExp(exp, bin_op, exp)
+  | UnOp(op_un, exp)
+  | Let(pat, exp, exp)
+  | Theorem(pat, exp, exp)
+  | ProofObject(exp)
+  | Fun(pat, exp, option(string))
+  | ForallExp(pat, exp)
+  | CaseExp(exp, list((pat, exp)))
+  | Label(string)
+  | ExplicitNonlabel
+  | TupLabel(exp, exp)
+  | Dot(exp, exp)
+  | ApExp(exp, exp)
+  | PipelineExp(exp, exp)
+  | FixF(pat, exp)
+  | Asc(exp, typ)
+  | EmptyHole
+  | BinHole(exp, exp)
+  | Filter(filter_action, exp, exp)
+  | BuiltinFun(string)
+  | Undefined
+  | Seq(exp, exp)
+  | Test(exp)
+  | HintedTest(exp, exp)
+  | Deferral
+  | TypFun(tpat, exp)
+  | Cons(exp, exp)
+  | ListConcat(exp, exp)
+  | If(exp, exp, exp)
+  | InvalidExp(string)
+  | TypAp(exp, typ)
+  | DynamicErrorHole(exp, string)
+  | TyAlias(tpat, typ, exp)
+  | Use(typ, exp)
+  | IndicationExp(exp)
+  | TupleExtension(exp, exp)
+  | Module(list(mod_item))
+  | ModuleExp(pat, exp, exp)
+and mod_item =
+  | ModItemLet(pat, exp)
+  | ModItemType(tpat, typ)
+  | ModItemExp(exp)
+  | ModItemModule(pat, exp)
+[@deriving (show({with_path: false}), sexp, eq)]
+and sig_item =
+  | SigItemLet(pat)
+  | SigItemType(tpat, typ);
+let nonascii_name_chars: list(string);
+let nonascii_name_suffix: QCheck.Gen.t(string);
+let gen_constructor_ident: (~minimal_idents: bool) => QCheck.Gen.t(string);
+let gen_ident: (~minimal_idents: bool) => QCheck.Gen.t(string);
+let gen_sized_array: int => QCheck.Gen.t(array(int));
+let gen_non_singleton_array: int => QCheck.Gen.t(array(int));
+let gen_non_empty_array: int => QCheck.Gen.t(array(int));
+let gen_tpat: (~minimal_idents: bool) => QCheck.Gen.t(tpat);
+let gen_string_literal: QCheck.Gen.t(string);
+let gen_label: QCheck.Gen.t(string);
+let gen_exp_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(exp);
+let gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ);
+let gen_pat_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(pat);
+let shrink_non_empty_string: QCheck.Shrink.t(string);
+let pat_typ_opt: pat => option(typ);
+let shrink_exp: QCheck.Shrink.t(exp);
+let shrink_pat: QCheck.Shrink.t(pat);
+let shrink_typ: QCheck.Shrink.t(typ);
+let arb_typ: (~minimal_idents: bool=?, int) => QCheck.arbitrary(typ);
+let arb_exp: (~minimal_idents: bool=?, int) => QCheck.arbitrary(exp);
