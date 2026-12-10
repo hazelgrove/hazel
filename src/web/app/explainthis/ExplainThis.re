@@ -838,6 +838,8 @@ let decide =
     | _ => Prose("Signature item")
     }
   | Some(InfoMPat(_)) => Prose("Module name")
+  | Some(InfoProof({user_term, _})) =>
+    message_single(ProofDoc.single(user_term))
   | Some(InfoExp({cls: Mod(ModLet), _})) =>
     message_single(ModLetDecl.single)
   | Some(InfoExp({cls: Mod(ModType), _})) =>
@@ -1234,11 +1236,12 @@ let decide =
         | Projector(_)
         | Asc(_) => NoDoc // Shouldn't get hit?
         };
-      | Theorem(pat, thm, body) =>
+      | Theorem(pat, thm, pf, body) =>
         let pat_id = IdTagged.rep_id(pat);
         let thm_id = IdTagged.rep_id(thm);
+        let proof_id = IdTagged.rep_id(pf);
         let body_id = IdTagged.rep_id(body);
-        get_message(TheoremExp.tests(~pat_id, ~thm_id, ~body_id));
+        get_message(TheoremExp.tests(~pat_id, ~thm_id, ~proof_id, ~body_id));
       | Forall(pat, typ) =>
         let pat_id = IdTagged.rep_id(pat);
         let body_id = IdTagged.rep_id(typ);

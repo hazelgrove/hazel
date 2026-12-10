@@ -902,6 +902,19 @@ in f(42)|},
       {|Ids stable: let/fun/case|},
       {|let f = fun x -> case x | A => 1 end in f(2)|},
     ),
+    /* The ids of an induction's `|`/`=>` rule tiles. These tiles live in
+       the induction's `PRul` child, so `MakeTerm` absorbs their ids onto
+       the `Induction` term for `ExpToSegment` to re-emit. Losing them
+       passes the id-ignoring `segments` check and fails only
+       `equiv (strict mod grout)`. `cases` keeps its rules the same way. */
+    roundtrip_ids_test(
+      {|Ids stable: proof induction rules|},
+      {|theorem x = 1 proof induction y | a => at y do rewrite y end end | b => ? end in x|},
+    ),
+    roundtrip_ids_test(
+      {|Ids stable: proof cases rules|},
+      {|theorem x = 1 proof cases y | a => at y do rewrite case_eq end end | b => ? end in x|},
+    ),
     roundtrip_test({|Sum type: spaced|}, {|type T = + A + B in T|}),
     roundtrip_test({|Sum type: compact|}, {|type T = +A+B in T|}),
     /* Bare sums: the parse's id count distinguishes `A + B` from
@@ -982,14 +995,174 @@ end|}),
     roundtrip_test({|Forall: simple|}, {|forall a -> 1|}),
     roundtrip_test({|Forall: with spaces|}, {|forall a  ->  1|}),
     roundtrip_test({|Forall: compact|}, {|forall a->1|}),
+    /* material implication */
+    roundtrip_test({|Implies: simple|}, {|true ==> false|}),
+    roundtrip_test({|Implies: with equalities|}, {|a == b ==> c == d|}),
+    roundtrip_test({|Implies: chained|}, {|a ==> b ==> c|}),
+    roundtrip_test({|Implies: left-parenthesized|}, {|(a ==> b) ==> c|}),
     /* Use expressions (use ... in) */
     roundtrip_test({|Use: simple|}, {|use Nat in 1|}),
     roundtrip_test({|Use: spaced|}, {|use Nat  in  1|}),
     roundtrip_test({|Use: compact|}, {|use Nat in 1|}),
-    /* Theorem expressions (theorem ... = ... in) */
-    roundtrip_test({|Theorem: simple|}, {|theorem x = 1 in x|}),
-    roundtrip_test({|Theorem: spaced|}, {|theorem x  =  1  in  x|}),
-    roundtrip_test({|Theorem: compact|}, {|theorem x=1 in x|}),
+    /* Theorem expressions (theorem ... = ... proof ... in ...) */
+    roundtrip_test(
+      {|Theorem: simple|},
+      {|theorem x = 1 proof at y do rewrite y end end in x|},
+    ),
+    /* Grouping parens at Proof sort. Without them, `(` in a proof slot
+       would remold as an Exp paren and the wrapping form inside it would
+       become a MultiHole. */
+    roundtrip_test(
+      {|Theorem: parenthesized proof|},
+      {|theorem x = 1 proof ( at y do rewrite y end end ) in x|},
+    ),
+    /* Control: an unwritten hole body prints back as a `?` monotile, with
+       and without the parens, as grout does elsewhere. */
+    roundtrip_test(
+      {|Theorem: forall with an unwritten hole body|},
+      {|theorem x = 1 proof forall y =>? in x|},
+    ),
+    roundtrip_test(
+      {|Theorem: parenthesized forall with an unwritten hole body|},
+      {|theorem x = 1 proof ( forall y =>? ) in x|},
+    ),
+    roundtrip_test(
+      {|Theorem: parenthesized forall with a hole body|},
+      {|theorem x = 1 proof ( forall y => ? ) in x|},
+    ),
+    roundtrip_test(
+      {|Theorem: parenthesized proof as the left arm of a `;`|},
+      {|theorem x = 1 proof ( forall y => ? ); at y do rewrite y end end in x|},
+    ),
+    roundtrip_test(
+      {|Theorem: spaced|},
+      {|theorem x  =  1  proof  at y do rewrite y end end  in  x|},
+    ),
+    roundtrip_test(
+      {|Theorem: compact|},
+      {|theorem x=1 proof at y do rewrite y end end in x|},
+    ),
+    /* Proof: induction (single case, case-like syntax — no `with` keyword) */
+    roundtrip_test(
+      {|Induction: single-case|},
+      {|theorem x = 1 proof induction y | a => at y do rewrite y end end end in x|},
+    ),
+    /* Proof: induction (multi-case) */
+    roundtrip_test(
+      {|Induction: multi-case|},
+      {|theorem x = 1 proof induction y | a => at y do rewrite y end end | b => at z do rewrite z end end end in x|},
+    ),
+    /* Proof: forall (quantified variable) */
+    roundtrip_test(
+      {|Forall: simple|},
+      {|theorem x = 1 proof forall y => at y do rewrite y end end in x|},
+    ),
+    /* Proof: assume (hypothesized proposition) */
+    roundtrip_test(
+      {|Assume: simple|},
+      {|theorem x = 1 proof assume h = 2 == 2 => at y do rewrite y end end in x|},
+    ),
+    roundtrip_test(
+      {|Assume: nested|},
+      {|theorem x = 1 proof assume h2 = 2 == 2 => assume h3 = 3 == 3 => at y do rewrite y end end in x|},
+    ),
+    /* Proof: a focus. The number after `index` keeps its whitespace. */
+    roundtrip_test(
+      {|Focus: index|},
+      {|theorem x = 1 proof at y + 1 index 1 do step end in x|},
+    ),
+    roundtrip_test(
+      {|Focus: index, spaced|},
+      {|theorem x = 1 proof at y + 1  index  1  do step end in x|},
+    ),
+    /* "index" is a prefix of `indexes`, which switches the focus to its
+       `index` form while it is typed (see `Insert.plain_of_index_variant`). */
+    roundtrip_test(
+      {|Focus: a selector starting with index|},
+      {|theorem x = 1 proof at indexes do step end in x|},
+    ),
+    roundtrip_test(
+      {|Focus: index, after a selector starting with index|},
+      {|theorem x = 1 proof at indexes index 1 do step end in x|},
+    ),
+    roundtrip_test(
+      {|Focus: nested, several steps|},
+      {|theorem x = 1 proof at y index 10 do at z do step; step end end in x|},
+    ),
+    /* Proof: explicit instantiation (`with <var> = <exp>` on a citation
+       step). Each with-variant is a distinct compound form beside its
+       plain form, so both spellings must round-trip. */
+    roundtrip_test(
+      {|AxiomWith: simple|},
+      {|theorem x = 1 proof at y do rewrite y with n = 2 end end in x|},
+    ),
+    roundtrip_test(
+      {|AxiomWith: spaced|},
+      {|theorem x = 1 proof at y do rewrite y  with  n  =  2 end end in x|},
+    ),
+    roundtrip_test(
+      {|AxiomLeft: simple|},
+      {|theorem x = 1 proof at y do rewriteleft y end end in x|},
+    ),
+    roundtrip_test(
+      {|AxiomLeftWith: simple|},
+      {|theorem x = 1 proof at y do rewriteleft y with n = 2 end end in x|},
+    ),
+    roundtrip_test(
+      {|RevertWith: simple|},
+      {|theorem x = 1 proof revert y with n = 2 => at y do rewrite y end end in x|},
+    ),
+    roundtrip_test(
+      {|RevertWith: compound instantiation|},
+      {|theorem x = 1 proof revert y with n = 2 + 3 => at y do rewrite y end end in x|},
+    ),
+    /* The plain forms must keep round-tripping unchanged: `with` is only
+       absorbed by a citation step that is still missing its own shards. */
+    roundtrip_test(
+      {|Revert: plain still round-trips|},
+      {|theorem x = 1 proof revert y => at y do rewrite y end end in x|},
+    ),
+    roundtrip_test(
+      {|Algebrite: `with` still belongs to algebra|},
+      {|theorem x = 1 proof at y do algebra z end end in x|},
+    ),
+    /* Hypothesis naming. "=" is a prefix of "==" and "=>", so these pin
+       that the naming forms survive a round trip with an equality in
+       their proposition. */
+    roundtrip_test(
+      {|AssumeNamed: names the hypothesis|},
+      {|theorem x = 1 proof assume h = y == 1 => at y do rewrite h end end in x|},
+    ),
+    roundtrip_test(
+      {|Cases: plain|},
+      {|theorem x = 1 proof cases y | true => ? | false => ? end in x|},
+    ),
+    roundtrip_test(
+      {|HaveNamed: names the fact|},
+      {|theorem x = 1 proof have h = y == 1 proof ? => at y do rewrite h end end in x|},
+    ),
+    roundtrip_test(
+      {|Assume: plain, with an equality in its proposition|},
+      {|theorem x = 1 proof assume h = y == 1 => ? in x|},
+    ),
+    roundtrip_test(
+      {|Alias: retroactive naming|},
+      {|theorem x = 1 proof alias h = hy => at y do rewrite h end end in x|},
+    ),
+    roundtrip_test(
+      {|Alias: fact spelled out as a proposition|},
+      {|theorem x = 1 proof alias h = y == 1 => at y do rewrite h end end in x|},
+    ),
+    /* An `assume` in a case body must not turn its split into the named
+       form: its `==` and `=>` pass through "=" on the way. */
+    roundtrip_test(
+      {|Cases: plain survives an assume in a case body|},
+      {|theorem x = 1 proof cases y | true => assume h = y == 1 => ? | false => ? end in x|},
+    ),
+    roundtrip_test(
+      {|Induction: plain survives an assume in a case body|},
+      {|theorem x = 1 proof induction y | true => assume h = y == 1 => ? | false => ? end in x|},
+    ),
     /* Module expressions: empty module roundtrip */
     roundtrip_test({|Module: empty|}, {|{}|}),
     /* Module text round-trip tests */

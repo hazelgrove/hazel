@@ -111,6 +111,30 @@ let menhir_roundtrip_test = (name: string, source: string) =>
     },
   );
 
+/* Compares menhir ASTs directly. Used to check `Conversion.Exp.of_core`,
+   the core -> menhir-AST direction, which `menhir_matches` never
+   exercises. */
+let ast_check =
+  (testable(Fmt.using(AST.show_exp, Fmt.string)))(AST.equal_exp)
+  |> Alcotest.check;
+
+/* Round-trip through the other direction: take the segment parser's core
+   term for `src`, render it back to a menhir AST with `of_core`, and
+   require it to equal what menhir parses from the same text. */
+let of_core_renders_test = (name: string, src: string) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let core = make_term_parse(src);
+      ast_check(
+        "of_core(MakeTerm parse) matches menhir parse",
+        Interface.parse_program(src),
+        Conversion.Exp.of_core(Grammar.map_exp_annotation(_ => false, core)),
+      );
+    },
+  );
+
 let menhir_maketerm_equivalent_test =
     (~speed_level=`Quick, name: string, actual: string) =>
   test_case(name, speed_level, () => {
@@ -464,6 +488,25 @@ let concave_marker_tests = [
   ),
 ];
 
+/* Proof keywords that are ordinary names outside proof syntax. */
+let soft_proof_keywords = [
+  "proof",
+  "assume",
+  "generalize",
+  "have",
+  "revert",
+  "cases",
+  "induction",
+  "alias",
+  "rewrite",
+  "rewriteleft",
+  "algebra",
+  "with",
+  "at",
+  "index",
+  "do",
+];
+
 let tests =
   Fresh.(
     "MenhirParser",
@@ -705,6 +748,11 @@ let tests =
         "times and divide precendence",
         bin_op(Int(Divide), bin_op(Int(Times), int(1), int(2)), int(3)),
         "1 * 2 / 3",
+      ),
+      menhir_only_test(
+        "Less than a negative, unspaced",
+        bin_op(Int(LessThan), var("x"), un_op(Int(Minus), int(1))),
+        "x<-1",
       ),
       full_parser_test(
         "plus and minus precendence",
@@ -1263,8 +1311,120 @@ let ex5 = list_of_mylist(x) in
         Fresh.Exp.(dot(var("m"), label("X"))),
         {|m.X|},
       ),
+      /* --- `==>` : right-associative, one level looser than `||` ------- */
+      full_parser_test(
+        "Implies",
+        bin_op(Bool(Implies), var("a"), var("b")),
+        "a ==> b",
+      ),
+      full_parser_test(
+        "Implies is right associative",
+        bin_op(
+          Bool(Implies),
+          var("a"),
+          bin_op(Bool(Implies), var("b"), var("c")),
+        ),
+        "a ==> b ==> c",
+      ),
+      full_parser_test(
+        "Implies binds looser than equality",
+        bin_op(
+          Bool(Implies),
+          bin_op(Poly(Equals), var("a"), var("b")),
+          bin_op(Poly(Equals), var("c"), var("d")),
+        ),
+        "a == b ==> c == d",
+      ),
+      full_parser_test(
+        "Implies binds looser than disjunction",
+        bin_op(
+          Bool(Implies),
+          bin_op(Bool(Or), var("a"), var("b")),
+          bin_op(Bool(Or), var("c"), var("d")),
+        ),
+        "a || b ==> c || d",
+      ),
+      full_parser_test(
+        "Conjunction binds tighter than implies",
+        bin_op(
+          Bool(Implies),
+          bin_op(Bool(And), var("a"), var("b")),
+          var("c"),
+        ),
+        "a && b ==> c",
+      ),
+      /* --- `forall` ---------------------------------------------------- */
+      full_parser_test(
+        "Forall",
+        forall(Pat.var("x"), bin_op(Poly(Equals), var("x"), var("x"))),
+        "forall x -> x == x",
+      ),
+      full_parser_test(
+        "Forall with ascribed binder",
+        forall(
+          Pat.asc(Pat.var("n"), Typ.int()),
+          bin_op(Poly(Equals), var("n"), int(0)),
+        ),
+        "forall n : Int -> n == 0",
+      ),
+      /* The body extends across `==>`: fun_ (37) is looser than impl (34). */
+      full_parser_test(
+        "Forall body swallows implications",
+        forall(
+          Pat.asc(Pat.var("n"), Typ.int()),
+          bin_op(
+            Bool(Implies),
+            bin_op(Poly(Equals), var("n"), int(0)),
+            bin_op(Poly(Equals), var("n"), int(1)),
+          ),
+        ),
+        "forall n : Int -> n == 0 ==> n == 1",
+      ),
+      /* --- proof prefix forms ------------------------------------------ */
+      menhir_maketerm_equivalent_test(
+        "Theorem with an empty-hole proof",
+        "theorem t = forall x -> x == x proof ? in t",
+      ),
+      /* --- core -> menhir AST (Conversion.of_core) ---------------------- */
+      of_core_renders_test("of_core: implies", "a ==> b ==> c"),
+      /* `from` was the focus's keyword; it is an ordinary name now. */
+      menhir_maketerm_equivalent_test(
+        "`from` is an ordinary name",
+        "let from = 1 in (fun (from, x) -> (from = from, x))(from, 2)",
+      ),
       QCheck_alcotest.to_alcotest(qcheck_menhir_maketerm_equivalent_test),
       QCheck_alcotest.to_alcotest(qcheck_menhir_serialized_equivalent_test),
+      ...List.concat_map(
+           ~f=
+             w =>
+               [
+                 menhir_only_test(
+                   "Proof keyword as a variable: " ++ w,
+                   let_(
+                     Pat.var(w),
+                     int(1),
+                     ap(
+                       Forward,
+                       fn(Pat.var(w), var(w), None, None),
+                       var(w),
+                     ),
+                   ),
+                   sprintf("let %s = 1 in (fun %s -> %s)(%s)", w, w, w, w),
+                 ),
+                 menhir_maketerm_equivalent_test(
+                   "Proof keyword as a name, label and tuple binder: " ++ w,
+                   sprintf(
+                     "let %s = 1 in (fun (%s, x) -> (%s = %s, x))(%s, 2)",
+                     w,
+                     w,
+                     w,
+                     w,
+                     w,
+                   ),
+                 ),
+               ],
+           soft_proof_keywords,
+         ),
     ],
   );
 
