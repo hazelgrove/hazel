@@ -212,6 +212,10 @@ and proof =
   | ProofEval
   /* `at <selector> [index <n>] do <proof> end`, <n> counting from 0 */
   | ProofFocus(option(int), exp, proof)
+  /* `cases <scrut> | <pat> => <proof> ... end` */
+  | ProofCases(exp, list((pat, proof)))
+  /* `induction <scrut> | <pat> => <proof> ... end` */
+  | ProofInduction(exp, list((pat, proof)))
 
 and mod_item =
   | ModItemLet(pat, exp)

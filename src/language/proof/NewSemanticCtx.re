@@ -172,8 +172,8 @@ let add_from_pattern =
    statics are concerned) and not in `env` (it is not a value, so
    substitution and evaluation never see it).
 
-   The name is used as given, never freshened: an inner `h` shadows
-   the outer one rather than becoming `h'`. Citation
+   The name is used as given, never freshened: an inner `case_eq`
+   shadows the outer one rather than becoming `case_eq'`. Citation
    resolves innermost-first because `Ctx.extend` prepends and
    `Ctx.lookup_theorem` takes the first match. To keep a shadowed fact
    citable, name it at introduction (`assume h = e`, `have h = e`)
