@@ -4,6 +4,24 @@ module F = IdTagged.FreshGrammar;
 let tests = (
   "TupleEntry",
   [
+    test_case(
+      "Alias-aware type equality distinguishes unknown and absent labels",
+      `Quick,
+      () => {
+        let unknown_label =
+          F.Typ.prod_entries([
+            F.Typ.labeled'(F.Label.empty_hole(), F.Typ.int()),
+            Grammar.Unlabeled(F.Typ.int()),
+          ]);
+        let unlabeled = F.Typ.prod([F.Typ.int(), F.Typ.int()]);
+        check(
+          Alcotest.bool,
+          "unknown label is not absent",
+          false,
+          Typ.equal_up_to_aliases(Ctx.empty, unknown_label, unlabeled),
+        );
+      },
+    ),
     test_case("Unknown labels survive unboxing and extension", `Quick, () => {
       List.iter(
         [
