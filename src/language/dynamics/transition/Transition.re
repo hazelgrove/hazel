@@ -1338,15 +1338,6 @@ module Transition = (EV: EV_MODE) => {
   };
 };
 
-let step_kind_is_unrenderable =
-    (~settings: CoreSettings.Evaluation.t, kind: step_kind) =>
-  switch (kind) {
-  | Ascription
-  | AscriptionAp
-  | AscriptionTypAp => !settings.show_ascriptions
-  | _ => false
-  };
-
 let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   fun
   | LetBind(_)
@@ -1372,7 +1363,7 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | VarLookup => false
   | AscriptionTypAp
   | AscriptionAp
-  | Ascription => !settings.show_ascription_steps
+  | Ascription => !settings.show_ascriptions || !settings.show_ascription_steps
   | FixUnwrap => !settings.show_fixpoints
   | CompleteClosure
   | CompleteFilter

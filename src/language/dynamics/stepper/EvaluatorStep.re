@@ -107,6 +107,42 @@ let keep = (ins_lvl, (level, act), ids, ctx): EvalCtx.t =>
         ids,
       });
 
+let is_complete_filter_kind: step_kind => bool =
+  fun
+  | CompleteFilter => true
+  | InvalidStep
+  | VarLookup
+  | Seq
+  | LetBind(_)
+  | TheoremBind
+  | RecordTheorem
+  | WrapClosure
+  | FixUnwrap
+  | FixClosure
+  | UpdateTest
+  | TypFunAp
+  | FunAp
+  | DeferredAp
+  | AscriptionTypAp
+  | AscriptionAp
+  | BuiltinWrap
+  | BuiltinAp(_)
+  | UnOp(_)
+  | BinOp(_)
+  | MarkIncomparable
+  | Dot
+  | Conditional(_)
+  | Projection
+  | TupleExtension
+  | ListCons
+  | ListConcat
+  | CaseApply
+  | CompleteClosure
+  | Ascription
+  | RemoveTypeAlias
+  | RemoveUse
+  | RemoveParens => false;
+
 let matches =
     (
       ~complete_filter=false,
@@ -138,7 +174,55 @@ let matches =
           switch (exp.term) {
           | Filter(Residue(level, act), _) =>
             bump((s.act, s.act_lvl), (act, level)) |> snd
-          | _ => s.act_lvl
+          | Filter(Filter(_) | Unresolved(_), _)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_)
+          | DynamicErrorHole(_)
+          | Deferral(_)
+          | Undefined
+          | Atom(_)
+          | DrvQuote(_)
+          | ListLit(_)
+          | Constructor(_)
+          | Fun(_)
+          | TypFun(_)
+          | Tuple(_)
+          | Label(_)
+          | ExplicitNonlabel
+          | TupLabel(_)
+          | Dot(_)
+          | LivelitName(_)
+          | Var(_)
+          | Let(_)
+          | Theorem(_)
+          | ProofObject(_)
+          | Forall(_)
+          | FixF(_)
+          | TyAlias(_)
+          | Use(_)
+          | Ap(_)
+          | TypAp(_)
+          | DeferredAp(_)
+          | If(_)
+          | Seq(_)
+          | Test(_)
+          | HintedTest(_)
+          | Closure(_)
+          | Cons(_)
+          | ListConcat(_)
+          | UnOp(_)
+          | BinOp(_)
+          | BuiltinFun(_)
+          | Match(_)
+          | TupleExtension(_)
+          | Asc(_)
+          | Parens(_)
+          | Projector(_)
+          | FilterAction(_)
+          | FilterSelector(_)
+          | Module(_)
+          | ModuleExp(_) => s.act_lvl
           };
         (
           {
@@ -311,13 +395,9 @@ let matches =
 
 let should_hide_eval_obj =
     (~settings, ~env, x: EvalObj.t): (FilterAction.action, EvalObj.t) => {
-  let (act, idx, ctx) =
+  let (act, _idx, ctx) =
     matches(
-      ~complete_filter=
-        switch (x.knd) {
-        | CompleteFilter => true
-        | _ => false
-        },
+      ~complete_filter=is_complete_filter_kind(x.knd),
       env,
       [],
       x.ctx,
@@ -331,9 +411,6 @@ let should_hide_eval_obj =
   };
   switch (act) {
   | (Eval, _) => (Eval, x)
-  // Skip over Ascription
-  | (Step, _) when step_kind_is_unrenderable(~settings, x.knd) => (Eval, x)
-  | (Step, _) when idx > 0 => (Step, x)
   | (Step, _) when should_hide_step_kind(~settings, x.knd) => (Eval, x)
   | (Step, _) => (Step, x)
   };
@@ -415,11 +492,10 @@ module Decompose = {
         | Value => List.is_empty(rq_steps) ? Result.BoxedValue : r
         | Indet => List.is_empty(rq_steps) ? Result.Indet : r
         | Step(s)
-            when
-              Poly.equal(s.kind, CompleteFilter) && !List.is_empty(rq_steps) =>
+            when is_complete_filter_kind(s.kind) && !List.is_empty(rq_steps) =>
           Result.Step(rq_steps)
         | Step(s) =>
-          Result.Step([EvalObj.mk(Mark, env, undo, s.kind), ...rq_steps])
+          Result.Step(rq_steps @ [EvalObj.mk(Mark, env, undo, s.kind)])
         // TODO: Actually show these exceptions to the user!
         | exception (EvaluatorError.Exception(_)) => Result.Indet
         };
@@ -483,7 +559,7 @@ let take_step = TakeStep.take_step;
 
 let decompose = (d: DHExp.t, env: Environment.t(Exp.t)) => {
   let rs = Decompose.decompose(env, d);
-  Decompose.Result.unbox(rs) |> List.rev;
+  Decompose.Result.unbox(rs);
 };
 
 /* ========== PUBLIC METHODS ========== */

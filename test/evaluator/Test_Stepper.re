@@ -890,7 +890,7 @@ debug stop(1 + 2) in
       },
     ),
     test_case(
-      "Stop filter on fac overrides settings-based pre-filter (regression)",
+      "Stop filter on fac pauses at each recursive FunAp call (regression)",
       `Quick,
       () => {
         let program = {|
@@ -903,13 +903,9 @@ debug stop(fac($v)) in
 fac(3)|};
         let exp = parse_exp(program) |> elaborate;
         /* CoreSettings.on has show_fixpoints=false, so FixUnwrap steps are
-           pre-filtered out of the default trace. The user-written
-           debug stop(fac($v)) must still produce a visible pause at each
-           fac(v) redex (fac(3), fac(2), fac(1) -- the recursive base case
-           returns directly). Before user filters were allowed to override
-           settings-based pre-filtering in should_hide_eval_obj, the count
-           was 0 because the filter never got a chance to see the FixUnwrap
-           redexes. */
+           always hidden. The user-written debug stop(fac($v)) pauses at
+           each FunAp call where the argument is a value: fac(3), fac(2),
+           and fac(1). */
         let steps = count_available_steps(~limit=500, exp, 0);
         check(int, "expected 3 visible fac calls", 3, steps);
       },
@@ -1077,6 +1073,140 @@ fac(3)|};
           };
         loop(500, exp);
         check(bool, "no failure during manual stepping", true, true);
+      },
+    ),
+    test_case(
+      "step filter on recursive fac does not expose FixUnwrap or RemoveParens",
+      `Quick,
+      () => {
+        let program = {|
+debug hide($e) in
+let fac : Int -> Int =
+  fun n ->
+    case n
+    | 0 => 0
+    | n => n * fac(n - 1)
+    end
+in
+debug step(fac(3)) in
+fac(5)|};
+        let exp = parse_exp(program) |> elaborate;
+        let rec loop = (remaining, exp) =>
+          if (remaining <= 0) {
+            Alcotest.fail("trace did not terminate within step limit");
+          } else {
+            switch (step_status(exp)) {
+            | AutoStep(step) =>
+              switch (EvaluatorStep.take_step(step)) {
+              | None => ()
+              | Some(exp') => loop(remaining - 1, exp')
+              }
+            | AvailableSteps([]) => ()
+            | AvailableSteps(steps) =>
+              List.iter(
+                ~f=
+                  step =>
+                    check(
+                      bool,
+                      "step must not be hidden by settings: "
+                      ++ Transition.stepper_justification(
+                           EvaluatorStep.get_step_kind(step),
+                         ),
+                      false,
+                      Transition.should_hide_step_kind(
+                        ~settings=CoreSettings.on.evaluation,
+                        EvaluatorStep.get_step_kind(step),
+                      ),
+                    ),
+                steps,
+              );
+              switch (EvaluatorStep.take_step(List.hd_exn(steps))) {
+              | None => ()
+              | Some(exp') => loop(remaining - 1, exp')
+              };
+            };
+          };
+        loop(500, exp);
+      },
+    ),
+    test_case(
+      "step filter does not expose RemoveParens on parenthesized redex",
+      `Quick,
+      () => {
+        let exp = parse_exp("debug step($e) in (1 + 2)") |> elaborate;
+        let steps = steps_until_available(~limit=20, exp);
+        let kinds =
+          List.map(
+            ~f=
+              s =>
+                Transition.stepper_justification(
+                  EvaluatorStep.get_step_kind(s),
+                ),
+            steps,
+          );
+        check(
+          bool,
+          "no RemoveParens step exposed",
+          false,
+          List.exists(~f=k => String.equal(k, "remove parentheses"), kinds),
+        );
+      },
+    ),
+    test_case(
+      "$v selector example stops at 3 * 7",
+      `Quick,
+      () => {
+        let program = "debug eval($e) in\ndebug step($v * $v) in\n(1 + 2) * (3 + 4)";
+        let exp = parse_exp(program) |> elaborate;
+        let rec first_available = (remaining, exp) =>
+          if (remaining <= 0) {
+            Alcotest.fail("trace did not pause within step limit");
+          } else {
+            switch (step_status(exp)) {
+            | AutoStep(step) =>
+              switch (EvaluatorStep.take_step(step)) {
+              | None => Alcotest.fail("unexpected stuck auto-step")
+              | Some(exp') => first_available(remaining - 1, exp')
+              }
+            | AvailableSteps(steps) => (exp, steps)
+            };
+          };
+        let (paused_exp, steps) = first_available(50, exp);
+        check(int, "one available step at 3 * 7", 1, List.length(steps));
+        IdTagged.FreshGrammar.Exp.(
+          check(
+            dhexp_typ,
+            "redex at pause is 3 * 7",
+            bin_op(Int(Times), int(3), int(7)),
+            step_redex(paused_exp, List.hd_exn(steps)),
+          )
+        );
+      },
+    ),
+    test_case(
+      "auto-stepping selects the leftmost matching skip candidate first",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar.Exp;
+        let left = bin_op(Int(Plus), int(1), int(2));
+        let right = bin_op(Int(Plus), int(3), int(4));
+        let expression =
+          filter(
+            ~pat=filter_selector(Exp),
+            ~act=(Eval, One),
+            bin_op(Int(Plus), left, right),
+          );
+        switch (step_status(expression)) {
+        | AutoStep(step) =>
+          check(
+            dhexp_typ,
+            "leftmost skip candidate is chosen",
+            left,
+            step_redex(expression, step),
+          )
+        | AvailableSteps(_) =>
+          Alcotest.fail("expected an AutoStep for eval($e)")
+        };
       },
     ),
     test_case(
