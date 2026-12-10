@@ -36,7 +36,7 @@ let rec peel_binders = (exp: Exp.t): (list(Ctx.entry), Exp.t) =>
   | Parens(e) => peel_binders(e)
   | Forall(p, e) =>
     let bindings' =
-      NewSemanticCtx.bind_pattern(p, Typ.temp(Unknown(Internal)), Ctx.empty)
+      SemanticCtx.bind_pattern(p, Typ.temp(Unknown(Internal)), Ctx.empty)
       |> Option.map(~f=(x: Ctx.t) => x.entries)
       |> OptUtil.get(() => []);
     let (bindings, core) = peel_binders(e);
@@ -244,7 +244,7 @@ module BoolReading = {
  * expression (MatchExp) and instantiating the other side. */
 module Rewrite = {
   /* The match context with every binder of the rule unassigned. */
-  let empty_bindings = (bindings: list(Ctx.entry)): NewMatchExp.match_ctx =>
+  let empty_bindings = (bindings: list(Ctx.entry)): MatchExp.match_ctx =>
     List.filter_map(
       ~f=
         (entry: Ctx.entry) =>
@@ -262,9 +262,9 @@ module Rewrite = {
    * `with <var> = <exp>` clause. `None` when `name` is not a binder of the
    * rule, which the caller reports as `UnknownInstantiationVar`. */
   let seed =
-      (name: Var.t, exp: Exp.t, bindings: NewMatchExp.match_ctx)
-      : option(NewMatchExp.match_ctx) =>
-    NewMatchExp.match_ctx_has(bindings, name)
+      (name: Var.t, exp: Exp.t, bindings: MatchExp.match_ctx)
+      : option(MatchExp.match_ctx) =>
+    MatchExp.match_ctx_has(bindings, name)
       ? Some(
           List.map(
             ~f=
@@ -278,7 +278,7 @@ module Rewrite = {
 
   /* A rewrite from a match that left a binder unassigned would bring the
    * rule's own variable into the goal free. */
-  let has_unassigned = (mctx: NewMatchExp.match_ctx): bool =>
+  let has_unassigned = (mctx: MatchExp.match_ctx): bool =>
     List.exists(
       ~f=((_, (_, assigned))) => Option.is_none(assigned),
       mctx,
@@ -292,8 +292,8 @@ module Rewrite = {
   let matches =
       (~statics, ~env, ~bindings=?, ~reverse=false, rule: t, exp: Exp.t)
       : (
-          option((Exp.t, NewMatchExp.match_ctx)),
-          option((Exp.t, NewMatchExp.match_ctx)),
+          option((Exp.t, MatchExp.match_ctx)),
+          option((Exp.t, MatchExp.match_ctx)),
         ) => {
     let bindings =
       switch (bindings) {
@@ -301,14 +301,8 @@ module Rewrite = {
       | None => empty_bindings(rule.bindings)
       };
     let via = (from, to_) =>
-      NewMatchExp.match_exp(
-        ~statics,
-        ~defs=env,
-        ~exp_r_ctx=bindings,
-        from,
-        exp,
-      )
-      |> Option.map(~f=mctx => (NewMatchExp.substitute_exp(mctx, to_), mctx));
+      MatchExp.match_exp(~statics, ~defs=env, ~exp_r_ctx=bindings, from, exp)
+      |> Option.map(~f=mctx => (MatchExp.substitute_exp(mctx, to_), mctx));
     switch (rule.conclusion) {
     /* Right matches the LHS and rewrites to the RHS. */
     | Equality(a, b) => (via(b, a), via(a, b))

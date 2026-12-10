@@ -1354,12 +1354,12 @@ let test_entries_record_scope = () => {
     | None => Alcotest.fail("no entry")
     };
   let fact_names = p =>
-    NewSemanticCtx.facts(ctx_of(p)) |> List.map(~f=((name, _, _)) => name);
+    SemanticCtx.facts(ctx_of(p)) |> List.map(~f=((name, _, _)) => name);
   check(
     bool,
     "the statement's binder is in scope",
     true,
-    Ctx.lookup_var(NewSemanticCtx.get_ctx(ctx_of(proof)), "x") != None,
+    Ctx.lookup_var(SemanticCtx.get_ctx(ctx_of(proof)), "x") != None,
   );
   check(
     bool,

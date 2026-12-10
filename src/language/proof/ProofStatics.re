@@ -2,7 +2,7 @@ open Util;
 
 /* The theorems a theorem's proof can cite: those in scope at it, innermost
  * first, and which of them are captured, being about a variable the program
- * has rebound since (as `NewProofCtx.of_theorem_ctx` reads a scope), each with
+ * has rebound since (as `ProofCtx.of_theorem_ctx` reads a scope), each with
  * the rebound variables it mentions. The builtin axioms are left out. */
 [@deriving (show({with_path: false}), sexp, yojson)]
 type namespace = {

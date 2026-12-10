@@ -142,7 +142,7 @@ let nth_pattern =
       e2: Exp.t,
     )
     : option(Exp.t) =>
-  nth_matching(NewMatchExp.matches_pattern(~statics, ~env, pat), n, e2);
+  nth_matching(MatchExp.matches_pattern(~statics, ~env, pat), n, e2);
 
 /* The subterm a selector names. Pattern matching
  * (MatchExp) and the equality `nth` uses (Equality) are different
@@ -174,7 +174,7 @@ let nth_target =
  * elaborated `Constructor(c, Some(Some(ty)))`, and the mismatch reads as
  * "target not found". This is why the theorem context records
  * elaborated statements (`Statics`' Theorem arm):
- * `NewProofCtx.of_theorem_ctx` splices a cited rule's right-hand side into
+ * `ProofCtx.of_theorem_ctx` splices a cited rule's right-hand side into
  * elaborated goals. */
 let nth_env_target =
     (
@@ -189,7 +189,7 @@ let nth_env_target =
   | Some(_) as found => found
   | None =>
     nth_matching(
-      NewMatchExp.matches_pattern(~statics, ~env, ~defs=env, selector),
+      MatchExp.matches_pattern(~statics, ~env, ~defs=env, selector),
       n,
       e2,
     )

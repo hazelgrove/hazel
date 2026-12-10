@@ -286,15 +286,14 @@ let test_unassigned_binder_shadowed = () =>
   );
 
 let test_discovery_skips_unassigned_binder = () => {
-  let rule =
-    NewProofRule.exp_to_rule(parse_exp("forall n: Int -> 0 == n * 0"));
+  let rule = ProofRule.exp_to_rule(parse_exp("forall n: Int -> 0 == n * 0"));
   let target = parse_exp("0");
   let (info_map, _) = statics_and_elab(target);
   Alcotest.check(
     Alcotest.bool,
     "not offered at a bare `0`",
     false,
-    NewProofRule.Rewrite.is_active(
+    ProofRule.Rewrite.is_active(
       ~statics=ProofStatics.of_info_map(info_map),
       ~env=Environment.empty,
       rule,
