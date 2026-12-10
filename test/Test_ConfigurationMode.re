@@ -215,6 +215,7 @@ let evaluated = (result: Language.Exp.t): Web.EvalResult.Model.t => {
     Web.EvalResult.Update.update(
       ~settings=Web.Settings.Model.init,
       UpdateResult(
+        Web.EvalResult.Model.init.request_gen,
         ResultOk({
           result,
           state: Language.EvaluatorState.empty,

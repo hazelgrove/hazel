@@ -328,7 +328,7 @@ module Update = {
         };
       | None => Updated.return_quiet(model)
       }
-    | Editor(pos, ResultAction(UpdateResult(_)) as action) =>
+    | Editor(pos, ResultAction(UpdateResult(_, _)) as action) =>
       let cell = DerivationExercise.get_stitched(pos, model.cells);
       let* new_cell = CellEditor.Update.update(~settings, action, cell);
       {
@@ -418,6 +418,11 @@ module Update = {
         stitched_elabs,
       );
 
+    let timeout_gens =
+      DerivationExercise.map_stitched(
+        (_, cell: CellEditor.Model.t) => cell.result.request_gen,
+        cells,
+      );
     EvalRequest.request(
       worker_request^,
       ~pos_of_key=DerivationExercise.pos_of_key,
@@ -428,14 +433,14 @@ module Update = {
         _ =>
           ignore(
             DerivationExercise.map_stitched(
-              (pos, _) =>
+              (pos, gen) =>
                 schedule_action(
                   Editor(
                     pos,
-                    ResultAction(UpdateResult(ResultFail(Timeout))),
+                    ResultAction(UpdateResult(gen, ResultFail(Timeout))),
                   ),
                 ),
-              model.cells,
+              timeout_gens,
             ),
           ),
     );

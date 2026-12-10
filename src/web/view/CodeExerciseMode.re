@@ -476,6 +476,11 @@ module Update = {
         model.cells,
       );
 
+    let timeout_gens =
+      CodeExercise.map_stitched(
+        (_, cell: CellEditor.Model.t) => cell.result.request_gen,
+        cells,
+      );
     EvalRequest.request(
       worker_request^,
       ~pos_of_key=CodeExercise.pos_of_key,
@@ -486,14 +491,14 @@ module Update = {
         _ =>
           ignore(
             CodeExercise.map_stitched(
-              (pos, _) =>
+              (pos, gen) =>
                 schedule_action(
                   Editor(
                     pos,
-                    ResultAction(UpdateResult(ResultFail(Timeout))),
+                    ResultAction(UpdateResult(gen, ResultFail(Timeout))),
                   ),
                 ),
-              model.cells,
+              timeout_gens,
             ),
           ),
     );
