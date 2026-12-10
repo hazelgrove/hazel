@@ -10,7 +10,8 @@ type t =
   | Mod(Mod.cls)
   | Sig(Sig.cls)
   | MPat(MPat.cls)
-  | Hyp(Hyp.cls);
+  | Hyp(Hyp.cls)
+  | Proof(Proof.cls);
 
 let show = (cls: t) =>
   switch (cls) {
@@ -25,6 +26,7 @@ let show = (cls: t) =>
   | Sig(cls) => Sig.show_cls(cls)
   | MPat(cls) => MPat.show_cls(cls)
   | Hyp(cls) => Hyp.show_cls(cls)
+  | Proof(cls) => Proof.show_cls(cls)
   };
 
 /* What the parts of a form whose types must meet are called, for messages. */

@@ -568,7 +568,7 @@ let strip_theorems = (exp: Exp.t): Exp.t => {
     ~f_exp=
       (cont, exp) => {
         switch (exp |> Exp.term_of) {
-        | Theorem(_, _, e2) => cont(e2)
+        | Theorem(_, _, _, e2) => cont(e2)
         | _ => cont(exp)
         }
       },

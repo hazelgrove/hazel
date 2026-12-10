@@ -73,6 +73,7 @@ let of_info_map =
       | InfoSig(_)
       | InfoMPat(_)
       | InfoHyp(_)
+      | InfoProof(_)
       | Secondary(_) => None
       }
     ),

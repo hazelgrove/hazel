@@ -155,7 +155,9 @@ type example_id =
   | SigLet1
   | SigType1
   | ModuleKeyword1
-  | ModuleKeywordDecl1;
+  | ModuleKeywordDecl1
+  /* Prover forms */
+  | ProofSeq1;
 
 /* No deriving: nothing serializes an `example`, `form` or `group`. Only the id
    enums need serializers, because `ExplainThisModel.t` is what `Store`
@@ -304,7 +306,12 @@ type form_id =
   | SigLetDecl
   | SigTypeDecl
   | ModuleKeywordExp
-  | ModuleKeywordDecl;
+  | ModuleKeywordDecl
+  /* Prover forms: the Proof sort's own steps. */
+  | ProofEmptyHole
+  | ProofMultiHole
+  | ProofInvalid
+  | ProofSeqStep;
 
 type form = {
   id: form_id,

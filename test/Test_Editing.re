@@ -6370,6 +6370,7 @@ let fold_tests = [
     },
   ),
 ];
+
 let tests = [
   ("Editing.Fold", fold_tests),
   ("Editing.PendingDelim", pending_delim_tests),

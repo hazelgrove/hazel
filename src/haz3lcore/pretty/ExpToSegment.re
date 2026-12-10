@@ -615,10 +615,18 @@ let rec parenthesize =
       parenthesize(e2) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
-  | Theorem(name, thm, e) =>
+  | Theorem(name, thm, pf, e) =>
     Theorem(
       name,
       parenthesize(thm),
+      /* Steps that are built, not parsed, have expressions with no
+         Parens nodes, and need defensive ones too. */
+      parenthesize_proof(
+        ~parenthesization,
+        ~show_ascriptions,
+        ~show_filters,
+        pf,
+      ),
       parenthesize(e) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
@@ -1070,6 +1078,26 @@ and parenthesize_rul =
   };
 }
 
+and parenthesize_proof =
+    (
+      ~parenthesization: Settings.parenthesization,
+      ~show_ascriptions: bool,
+      ~show_filters: bool,
+      proof: Proof.t,
+    )
+    : Proof.t => {
+  let go =
+    parenthesize_proof(~parenthesization, ~show_ascriptions, ~show_filters);
+  let (term, rewrap: Proof.term => Proof.t) = IdTagged.unwrap(proof);
+  switch (term) {
+  | EmptyHole
+  | Invalid(_)
+  | MultiHole(_) => proof
+  | Parens(p) => Parens(go(p)) |> rewrap
+  | Seq(p1, p2) => Seq(go(p1), go(p2)) |> rewrap
+  };
+}
+
 and parenthesize_any =
     (
       ~parenthesization: Settings.parenthesization,
@@ -1126,6 +1154,15 @@ and parenthesize_any =
         ~show_ascriptions,
         ~show_filters,
         r,
+      ),
+    )
+  | Proof(p) =>
+    Proof(
+      parenthesize_proof(
+        ~parenthesization,
+        ~show_ascriptions,
+        ~show_filters,
+        p,
       ),
     )
   /* Parenthesization for Drv, Mod, Sig, MPat, Hyp and Any is not yet defined.
@@ -2283,14 +2320,15 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     and+ e2 = go(e2);
     let e2 = settings.inline ? e2 : [Secondary(mk_newline(Id.mk()))] @ e2;
     wrap(exp, [mk_form(Let, id, [p, e1])] @ e2);
-  | Theorem(name, thm, e) =>
+  | Theorem(name, thm, pf, e) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
     let+ p = hyp_to_pretty(~settings: Settings.t, name)
     and+ thm = go(thm)
+    and+ pf = proof_to_pretty(~settings: Settings.t, pf)
     and+ e = go(e);
     let e = settings.inline ? e : [Secondary(mk_newline(Id.mk()))] @ e;
-    wrap(exp, [mk_form(Theorem, id, [p, thm])] @ e);
+    wrap(exp, [mk_form(Theorem, id, [p, thm, pf])] @ e);
   | FixF(p, e, _) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
@@ -3357,6 +3395,39 @@ and hyp_to_pretty = (~settings: Settings.t, h: Hyp.t): pretty => {
   | Var(v) => wrap(h, text_to_pretty(id, Sort.Hyp, v))
   };
 }
+and proof_to_pretty = (~settings: Settings.t, p: Proof.t): pretty => {
+  let go = proof_to_pretty(~settings);
+  let wrap = wrap_with_secondary(~secondary=settings.secondary);
+  let (@) = concat_segment(~secondary=settings.secondary);
+  let mk_form = (~sort=Sort.Proof, fam, id, children) =>
+    mk_form(~secondary=settings.secondary, ~sort, fam, id, children);
+  let id = p |> Proof.rep_id;
+  switch (p.term) {
+  | EmptyHole =>
+    switch (hole_lexeme(p.annotation)) {
+    | Some(tok) => wrap(p, text_to_pretty(id, Sort.Proof, tok))
+    | None =>
+      wrap(
+        p,
+        [
+          Grout({
+            id,
+            shape: Convex,
+          }),
+        ],
+      )
+    }
+  | Invalid(s) => wrap(p, invalid_to_pretty(id, Sort.Proof, s))
+  | MultiHole(_) => wrap(p, text_to_pretty(id, Sort.Proof, "?"))
+  | Parens(inner) =>
+    let+ inner = go(inner);
+    wrap(p, [mk_form(Parens, id, [inner])]);
+  | Seq(p1, p2) =>
+    let+ s1 = go(p1)
+    and+ s2 = go(p2);
+    wrap(p, s1 @ [mk_form(CellJoin, id, [])] @ s2);
+  };
+}
 and any_to_pretty = (~settings: Settings.t, any: Any.t): pretty => {
   switch (any) {
   | Exp(e) => exp_to_pretty(~settings: Settings.t, e)
@@ -3369,6 +3440,7 @@ and any_to_pretty = (~settings: Settings.t, any: Any.t): pretty => {
   | MPat(mp) => mpat_to_pretty(~settings, mp)
   | Hyp(h) => hyp_to_pretty(~settings, h)
   | Rul(r) => rul_to_pretty(~settings, r)
+  | Proof(p) => proof_to_pretty(~settings, p)
   | Any(_) =>
     let id = any |> Any.rep_id;
     p_just([

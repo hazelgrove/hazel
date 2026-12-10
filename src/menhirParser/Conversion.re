@@ -301,8 +301,13 @@ module rec Exp: {
       }
     | Let(p, e1, e2) =>
       let_(Pat.of_menhir_ast(p), of_menhir_ast(e1), of_menhir_ast(e2))
-    | Theorem(p, e1, e2) =>
-      theorem(Hyp.of_menhir_ast(p), of_menhir_ast(e1), of_menhir_ast(e2))
+    | Theorem(p, e1, pf, e2) =>
+      theorem(
+        Hyp.of_menhir_ast(p),
+        of_menhir_ast(e1),
+        Proof.of_menhir_ast(pf),
+        of_menhir_ast(e2),
+      )
     | ForallExp(p, e) => forall(Pat.of_menhir_ast(p), of_menhir_ast(e))
     | FixF(p, e) => fix_f(Pat.of_menhir_ast(p), of_menhir_ast(e), None)
     | TypFun(t, e) =>
@@ -429,8 +434,8 @@ module rec Exp: {
     | Tuple(l) => TupleExp(List.map(~f=of_core, l))
     | TupleExtension(e1, e2) => TupleExp([of_core(e1), of_core(e2)])
     | Let(p, e1, e2) => Let(Pat.of_core(p), of_core(e1), of_core(e2))
-    | Theorem(h, e1, e2) =>
-      Theorem(Hyp.of_core(h), of_core(e1), of_core(e2))
+    | Theorem(h, e1, pf, e2) =>
+      Theorem(Hyp.of_core(h), of_core(e1), Proof.of_core(pf), of_core(e2))
     | Forall(p, e) => ForallExp(Pat.of_core(p), Exp.of_core(e))
     | FixF(p, e, _) => FixF(Pat.of_core(p), of_core(e))
     | TypFun(tp, e, _) => TypFun(TPat.of_core(tp), of_core(e))
@@ -712,6 +717,31 @@ and TPat: {
         ts,
       )
       |> Option.value_or_thunk(~default=BinHoleChain.unsupported)
+    };
+  };
+}
+and Proof: {
+  let of_menhir_ast: AST.proof => IndicatedG.proof;
+  let of_core: IndicatedG.proof => AST.proof;
+} = {
+  open IndicatedG.Proof;
+  let rec of_menhir_ast = (pf: AST.proof): IndicatedG.proof => {
+    switch (pf) {
+    | EmptyHoleProof => empty_hole()
+    | ProofSeq(p1, p2) => seq(of_menhir_ast(p1), of_menhir_ast(p2))
+    | ParenProof(p) => parens(of_menhir_ast(p))
+    };
+  };
+
+  let rec of_core = (pf: IndicatedG.proof): AST.proof => {
+    switch (pf.term) {
+    | EmptyHole => EmptyHoleProof
+    /* No menhir syntax for a broken proof term; the empty hole is the
+       closest well-formed stand-in. */
+    | Invalid(_)
+    | MultiHole(_) => EmptyHoleProof
+    | Seq(p1, p2) => ProofSeq(of_core(p1), of_core(p2))
+    | Parens(p) => ParenProof(of_core(p))
     };
   };
 }

@@ -105,6 +105,7 @@ let rows_of: family => list(row) =
       mk_infix(Exp, P.semi),
       mk_infix(Mod, P.mod_seq),
       mk_infix(Sig, P.mod_seq),
+      mk_infix(Proof, P.semi),
     ]
   | Plus => [
       mk_infix(Exp, P.plus),
@@ -205,6 +206,7 @@ let rows_of: family => list(row) =
       mk_parens(Drv(Exp)),
       mk_parens(Drv(Pat)),
       mk_parens(Drv(Typ)),
+      mk_parens(Proof),
     ]
   | ApEmpty => [
       mk_post_c(LT, P.ap, Exp, []),
@@ -296,7 +298,7 @@ let rows_of: family => list(row) =
       mk_pre_c(L, P.let_, Drv(Exp), [Drv(Pat), Drv(Exp)]),
       mk_pre_c(L, P.let_, Exp, [Pat, Exp]),
     ]
-  | Theorem => [mk_pre_c(L, P.let_, Exp, [Hyp, Exp])]
+  | Theorem => [mk_pre_c(L, P.let_, Exp, [Hyp, Exp, Proof])]
   | TypeAlias => [mk_pre_c(L, P.let_, Exp, [TPat, Typ])]
   | ModBody => [mk_op_c(LT, Exp, [Mod]), mk_op_c(LT, Typ, [Sig])]
   | ModLet => [mk_pre_c'(L, P.let_, Mod, [Pat], Exp)]
@@ -386,8 +388,12 @@ let is_annoying_delim = t =>
  * delimiter */
 let infix_delimiter_ops_prefixes: list(Token.t) =
   forms
-  |> List.filter_map(~f=((_, form: def)) => {
+  |> List.filter_map(~f=((fam, form: def)) => {
        switch ((form.mold.nibs |> snd).shape) {
+       /* The theorem's `proof` delimiter would make the common short
+          variable `p` mold as an operator in broken buffers outside
+          proofs. */
+       | _ when fam == Theorem => None
        /* Only NON-leading delimiters contribute prefixes. A
           non-leading delimiter (the `in` of a let) is typed in infix
           position, where the backup infix mold smooths entry. A
@@ -493,11 +499,27 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
     )
   | ExplicitHole => (
       Token.is_explicit_hole,
-      [op(Exp), op(Pat), op(Typ), op(TPat), op(Drv(Typ)), op(Hyp)],
+      [
+        op(Exp),
+        op(Pat),
+        op(Typ),
+        op(TPat),
+        op(Drv(Typ)),
+        op(Proof),
+        op(Hyp),
+      ],
     )
   | ImplicitHoleMarker => (
       Token.is_implicit_hole_marker,
-      [op(Exp), op(Pat), op(Typ), op(TPat), op(Drv(Typ)), op(Hyp)],
+      [
+        op(Exp),
+        op(Pat),
+        op(Typ),
+        op(TPat),
+        op(Drv(Typ)),
+        op(Proof),
+        op(Hyp),
+      ],
     )
   /* the concave-grout marker is an OPERATOR hole: it molds as a bin
      at grout precedence, so the typing parse of `1 ⧖ 2` needs no
@@ -509,7 +531,10 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
       Token.is_concave_hole_marker,
       infix_delimiter_prefix_molds,
     )
-  | LLMHole => (Token.is_llm_hole, [op(Exp), op(Pat), op(Typ), op(TPat)])
+  | LLMHole => (
+      Token.is_llm_hole,
+      [op(Exp), op(Pat), op(Typ), op(TPat), op(Proof)],
+    )
   | Wild => (Token.is_wild, [op(Pat), op(Drv(Exp))])
   | String => (Token.is_string, [op(Exp), op(Pat)])
   | QuotedLabel => (Token.is_quoted_label, [op(Exp), op(Pat), op(Typ)])
@@ -607,9 +632,10 @@ module Expansion = {
 
   /* Get expansion for a token in a specific sort context.
      Returns monotile if no expansion exists for this sort.
-     Exception: Rul context is permissive - falls back to any expansion.
-     This is because Rul (case rules) contains Exp/Pat operands but has no
-     direct forms for things like parens. Other sorts remain strict. */
+     Exception: Rul context is permissive - it falls back to any
+     expansion, because rules contain operands of other sorts but have no
+     direct forms for things like parens. Proof words stay names in a
+     case's rules. Other sorts remain strict. */
   let get = (sort: Sort.t, t: Token.t): (Label.t, Direction.t) => {
     let matching =
       sorted_expansions
@@ -619,11 +645,11 @@ module Expansion = {
     | None =>
       switch (sort) {
       | Rul =>
-        /* Rul context: fall back to any expansion since rules contain
-           Exp/Pat operands but have no direct operand forms. */
         let any_match =
           sorted_expansions
-          |> List.find(~f=((tok, _, _, _)) => String.equal(tok, t));
+          |> List.find(~f=((tok, s, _, _)) =>
+               String.equal(tok, t) && s != Proof
+             );
         switch (any_match) {
         | Some((_, _, lbl, dir)) => (lbl, dir)
         | None => ([t], Right)
@@ -931,7 +957,8 @@ let parens_form = (sort: Sort.t): (t, Sort.t) =>
   | Drv(Prop)
   | Drv(Exp)
   | Drv(Pat)
-  | Drv(Typ) => (Compound(Parens), sort)
+  | Drv(Typ)
+  | Proof => (Compound(Parens), sort)
   | _ => classify_label(sort, Token.tuple_lbl)
   };
 

@@ -76,7 +76,7 @@ let ends_with_end = (t: t): bool =>
 /* definition forms: let/type/theorem/module */
 let is_definition_form = (t: t): bool =>
   switch (label(t)) {
-  | [_, "=", "in"] => true
+  | [_, "=", ..._] => ends_with_in(t)
   | _ => false
   };
 

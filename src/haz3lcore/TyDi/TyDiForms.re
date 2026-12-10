@@ -142,6 +142,7 @@ module Typ = {
             InfoSig(_) |
             InfoMPat(_) |
             InfoHyp(_) |
+            InfoProof(_) |
             Secondary(_),
           )
         | None => None
