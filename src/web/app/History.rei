@@ -1,4 +1,3 @@
-let capped_undo_stack_size: int;
 module Model: {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type state = Page.Model.t;

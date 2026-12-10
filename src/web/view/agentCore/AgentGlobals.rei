@@ -23,11 +23,9 @@ module Model: {
   };
 };
 let session_mode_label: Model.session_mode => string;
-let next_session_mode: Model.session_mode => Model.session_mode;
 let init: unit => Model.t;
 let get_active_llm_id: Model.t => option(string);
 let context_length_for_active: Model.t => option(int);
-let default_context_meter_max_tokens: int;
 let effective_context_meter_limit: int => int;
 let context_meter_limit_for_active: Model.t => option(int);
 let active_supports_reasoning: Model.t => bool;

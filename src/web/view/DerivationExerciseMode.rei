@@ -1,12 +1,3 @@
-let stitched_results:
-  DerivationExercise.stitched(CellEditor.Model.t) =>
-  DerivationExercise.stitched(option(Language.Exp.t));
-let verified_tree:
-  (
-    DerivationExercise.p(Haz3lcore.Editor.t),
-    DerivationExercise.stitched(CellEditor.Model.t)
-  ) =>
-  DrvGrading.VerifiedTree.t;
 module Model: {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type editing_flags = {

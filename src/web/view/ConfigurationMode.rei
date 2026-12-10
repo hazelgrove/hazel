@@ -43,25 +43,11 @@ module StoreConfig: {
   let export: unit => string;
   let import: string => unit;
 };
-let theme_storage_key: string;
 let colors_source: Model.persistent => Haz3lcore.PersistentZipper.t;
 let theme_key: Model.persistent => string;
-let apply_colors: list((string, string)) => unit;
 let encode_theme: (~key: string, list((string, string))) => string;
 let decode_theme: string => option((string, list((string, string))));
-let write_theme_cache: (~key: string, list((string, string))) => unit;
-let read_theme_cache: unit => option((string, list((string, string))));
 let apply_theme_at_startup: unit => unit;
-let applied_theme: ref(option(Language.Exp.t));
-let apply_color_theme: (Model.t, Language.Exp.t) => unit;
-let perform_side_effect:
-  (
-    ~schedule_global: Globals.Update.t => unit,
-    Model.t,
-    Model.config_type,
-    Language.Exp.t
-  ) =>
-  unit;
 module Update: {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t =

@@ -43,15 +43,6 @@ type timeline_node = {
   label: string,
   index: int,
 };
-let chat_messages_scroll_stamp:
-  (
-    ~chunked_chat: ChunkedUIChat.Model.t,
-    ~awaiting_dots: bool,
-    ~compaction_banner: bool,
-    ~pending_content: string,
-    ~pending_reasoning: string
-  ) =>
-  int;
 module ChatMessagesScrollHook: {
   module State: {
     type t = {

@@ -47,14 +47,6 @@ module SymbolMap: {
   let delta: Language.DrvTermBase.exp_t;
   let delta': Language.DrvTermBase.exp_t;
 };
-let settings: Haz3lcore.ExpToSegment.Settings.t;
-let f_jdmt: Language.DrvTermBase.exp_t => Haz3lcore.Segment.t;
-let f_ctx: Language.DrvTermBase.exp_t => Haz3lcore.Segment.t;
-let f_prop: Language.DrvTermBase.exp_t => Haz3lcore.Segment.t;
-let f_exp: Language.DrvTermBase.exp_t => Haz3lcore.Segment.t;
-let f_pat: Language.DrvTermBase.pat_t => Haz3lcore.Segment.t;
-let f_typ: Language.DrvTermBase.typ_t => Haz3lcore.Segment.t;
-let f_tpat: Language.DrvTermBase.tpat_t => Haz3lcore.Segment.t;
 let exp_form: Language.DrvTermBase.exp_t => (Haz3lcore.Segment.t, string);
 let typ_form: Language.DrvTermBase.typ_t => (Haz3lcore.Segment.t, string);
 let pat_form: Language.DrvTermBase.pat_t => (Haz3lcore.Segment.t, string);

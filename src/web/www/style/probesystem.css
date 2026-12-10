@@ -103,46 +103,6 @@
   position: relative;
 }
 
-#probe-sidebar .sketch {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-#probe-sidebar .sketch .sketch-toggle-image {
-  width: 200px;
-  height: 200px;
-  transition: all 0.2s ease-in-out;
-  background-image: url(/img/probe-lenses.webp);
-  background-size: contain;
-  background-repeat: no-repeat;
-  background-position: center;
-  display: inline-block;
-  filter: contrast(0.7) brightness(1.2);
-}
-
-#probe-sidebar .sketch[open] .sketch-toggle-image {
-  width: 25px;
-  height: 25px;
-  position: absolute;
-  /* top: 167px; */
-  left: 15px;
-}
-
-.sketch summary {
-  /* Disabled for now */
-  pointer-events: none;
-  /* cursor: pointer; */
-  list-style: none;
-  display: inline-flex;
-  align-items: center;
-}
-
-.sketch summary::marker,
-.sketch summary::-webkit-details-marker {
-  display: none;
-}
-
 #probe-sidebar .quick-ref {
   font-size: 0.85em;
   line-height: 1.5;

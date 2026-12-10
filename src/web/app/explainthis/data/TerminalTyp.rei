@@ -1,12 +1,3 @@
-let int_typ: ExplainThisForm.form;
-let sint_typ: ExplainThisForm.form;
-let nat_typ: ExplainThisForm.form;
-let float_typ: ExplainThisForm.form;
-let bool_typ: ExplainThisForm.form;
-let str_typ: ExplainThisForm.form;
-let void_absurd_ex: ExplainThisForm.example;
-let void_typ: ExplainThisForm.form;
-let var_typ: string => ExplainThisForm.form;
 let int: ExplainThisForm.group;
 let sint: ExplainThisForm.group;
 let nat: ExplainThisForm.group;

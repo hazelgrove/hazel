@@ -5,9 +5,6 @@ type setting_item = {
   tooltip: option(string),
 };
 let item_group: (string, list(Util.WebUtil.Node.t)) => Util.WebUtil.Node.t;
-let item_class: string;
-let dismissed_class: string;
-let dismiss: Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.mouseEvent) => unit;
 let submenu:
   (~tooltip: string, ~icon: Util.WebUtil.Node.t, list(Util.WebUtil.Node.t)) =>
   Virtual_dom.Vdom.Node.t;

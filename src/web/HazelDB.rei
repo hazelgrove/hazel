@@ -319,13 +319,6 @@ module IDBStore: {
 };
 type db = Ezjs_min.t(Ezjs_idb.Types.iDBDatabase);
 let db_name_for_branch: string => string;
-let db_name: string;
-let log_table: string;
-let kv_table: string;
-let log_store: db => IDBStore.store;
-let kv_store: db => IDBStore.store;
-let with_db: (Ezjs_min.t(Ezjs_idb.Types.iDBDatabase) => unit) => unit;
-let cache: ref(Util.Maps.StringMap.t(string));
 let kv_save: (string, string) => unit;
 let kv_get: string => option(string);
 let kv_clear: (~callback: unit => unit=?, unit) => unit;

@@ -16,7 +16,6 @@ type all_public = {
   tutorial: string,
   log: string,
 };
-let mk_all: (~core_settings: 'a, ~instructor_mode: bool, ~log: string) => all;
 let export_all:
   (~settings: 'a, ~instructor_mode: bool, ~log: string) =>
   Ppx_yojson_conv_lib.Yojson.Safe.t;

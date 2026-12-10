@@ -1,12 +1,3 @@
-let wild_pat: ExplainThisForm.form;
-let sintlit_pat: int => ExplainThisForm.form;
-let intlit_pat: string => ExplainThisForm.form;
-let floatlit_pat: float => ExplainThisForm.form;
-let boollit_pat: bool => ExplainThisForm.form;
-let strlit_pat: string => ExplainThisForm.form;
-let triv_pat: ExplainThisForm.form;
-let var_pat: string => ExplainThisForm.form;
-let ctr_pat: string => ExplainThisForm.form;
 let wild: ExplainThisForm.group;
 let intlit: Bigint.t => ExplainThisForm.group;
 let sintlit: int => ExplainThisForm.group;

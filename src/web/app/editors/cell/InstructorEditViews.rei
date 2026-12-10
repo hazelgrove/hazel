@@ -1,6 +1,3 @@
-let title_input_id: string;
-let module_name_input_id: string;
-let prompt_input_id: string;
 let title_view:
   (
     ~instructor_mode: bool,

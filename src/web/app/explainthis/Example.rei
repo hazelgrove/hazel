@@ -1,6 +1,3 @@
-let mk_tile:
-  (Haz3lcore.Form.family, Haz3lcore.Sort.t, list(list(Haz3lcore.Piece.t))) =>
-  Haz3lcore.Piece.t;
 let mk_monotile:
   (Haz3lcore.Form.family, Haz3lcore.Sort.t) => Haz3lcore.Piece.t;
 let cons_exp: unit => Haz3lcore.Piece.t;

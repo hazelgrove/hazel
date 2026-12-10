@@ -2,13 +2,6 @@ type current_exception =
   | Update(string)
   | Calculate(string)
   | View(string);
-let last_exception: ref(option(exn));
-let current_exception: ref(option(current_exception));
-let last_known_good: ref(option(Logged.Model.t));
-let set_last_exception: exn => unit;
-let clear_last_exception: unit => unit;
-let set_current_exception: current_exception => unit;
-let clear_current_exception: unit => unit;
 module Model: {
   [@deriving (sexp, yojson)]
   type state = Logged.Model.t;

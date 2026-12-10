@@ -1,4 +1,3 @@
-let format_duration_ms: float => string;
 let view:
   (
     ~globals: Globals.t,

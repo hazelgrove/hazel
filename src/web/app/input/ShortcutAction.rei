@@ -12,7 +12,6 @@ type section =
   | Export
   | Diagnostics
   | Settings;
-let all_sections: list(section);
 let section_label: section => string;
 [@deriving (show({with_path: false}), sexp, yojson, enumerate)]
 type t =
@@ -76,13 +75,10 @@ type action_meta = {
   mdIcon: string,
   default_binding: binding,
 };
-let meta: t => action_meta;
 let label: t => string;
-let section_of: t => section;
 let md_icon: t => string;
 let default_binding: t => binding;
 let in_section: section => list(t);
 let populated_sections: list(section);
 let section_string: t => option(string);
-let string_of_binding: S.binding => option(string);
 let default_hotkey: t => option(string);

@@ -87,71 +87,6 @@ module Model: {
     ) =>
     list(projector_data);
 };
-let backing_deco:
-  (
-    ~font_metrics: FontMetrics.t,
-    ~measurement: Haz3lcore.Measured.measurement,
-    Haz3lcore.ProjectorCore.t('a)
-  ) =>
-  Virtual_dom.Vdom.Node.t;
-let projector_clss: (~view_error: bool=?, Model.status) => list(string);
-let view_wrapper:
-  (
-    ~inject: Haz3lcore.Action.t => Ui_effect.t(unit),
-    ~make_active: Virtual_dom.Vdom.Effect.t(unit),
-    ~font_metrics: FontMetrics.t,
-    ~measurement: Haz3lcore.Measured.measurement,
-    ~status: Model.status,
-    ~view_error: bool=?,
-    ~idx: int,
-    ~kind: Haz3lcore.ProjectorCore.Kind.t,
-    ~id: Util.Id.t,
-    list(Util.WebUtil.Node.t)
-  ) =>
-  Virtual_dom.Vdom.Node.t;
-let handle:
-  (
-    int,
-    Haz3lcore.ProjectorCore.Kind.t,
-    Haz3lcore.ProjectorBase.external_action
-  ) =>
-  Haz3lcore.Action.t;
-let offside_wrapper:
-  (FontMetrics.t, int, ~row: int, ~origin_col: int, Util.WebUtil.Node.t) =>
-  Virtual_dom.Vdom.Node.t;
-let below_wrapper:
-  (FontMetrics.t, int, Util.WebUtil.Node.t) => Virtual_dom.Vdom.Node.t;
-let simple_code:
-  (
-    ~background: bool=?,
-    ~classes: Util.Id.t => list(string)=?,
-    ~is_single_line: bool=?,
-    FontMetrics.t,
-    'a,
-    Haz3lcore.Segment.t
-  ) =>
-  Util.WebUtil.Node.t;
-let text_code: Haz3lcore.Segment.t => Util.WebUtil.Node.t;
-let flex_code:
-  (
-    ~font_metrics: FontMetrics.t,
-    ~single_line: bool=?,
-    ~background: bool=?,
-    ~text_only: bool=?,
-    ~classes: Util.Id.t => list(string)=?,
-    'a,
-    Haz3lcore.Segment.t
-  ) =>
-  Util.WebUtil.Node.t;
-let mk_view:
-  (
-    Haz3lcore.Action.t => Ui_effect.t(unit),
-    FontMetrics.t,
-    ~core_settings: Language.CoreSettings.t,
-    Model.projector_data,
-    list(Util.Id.t)
-  ) =>
-  Haz3lcore.ProjectorBase.View.t;
 let split_views:
   (
     Haz3lcore.Action.t => Ui_effect.t(unit),
@@ -175,7 +110,6 @@ let all:
     list(Util.Id.t)
   ) =>
   list(Util.WebUtil.Node.t);
-let move_dir: Util.Key.t => option(Util.Direction.t);
 let key_handoff:
   (Haz3lcore.Editor.t, Util.Key.t, list(Util.Id.t)) =>
   option(Haz3lcore.Action.project);

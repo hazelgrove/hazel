@@ -72,11 +72,9 @@ type persistent_state = {
   syntax_tests: list(syntax_test),
   hidden_test_hints: list(string),
 };
-let clamp_idx: (p('a), int) => option(int);
 let main_editor_of_state: (~selection: pos, p('a)) => 'a;
 let put_main_editor: (~selection: pos, p('a), 'a) => p('a);
 let editors: p('a) => list('a);
-let editor_positions: p('a) => list(pos);
 let positioned_editors: p('a) => list((pos, 'a));
 [@deriving (show({with_path: false}), sexp, yojson)]
 type persistent_spec = p(Haz3lcore.PersistentZipper.t);
@@ -119,26 +117,11 @@ let get_stitched: (pos, stitched('a)) => 'a;
 let map2_stitched:
   ((pos, 'a, 'b) => 'c, stitched('a), stitched('b)) => stitched('c);
 let put_stitched: (pos, stitched('a), 'a) => stitched('a);
-let wrap_filter:
-  (Language.FilterAction.action, Language.Exp.t) => Language.Exp.t;
-let wrap: (Language.Exp.t, Haz3lcore.Editor.t) => TermItem.t;
-let term_of: Haz3lcore.Editor.t => Language.Exp.t;
-let stitch3:
-  (Haz3lcore.Editor.t, Haz3lcore.Editor.t, Haz3lcore.Editor.t) =>
-  Language.Exp.t;
 let stitch_term: p(Haz3lcore.Editor.t) => stitched(TermItem.t);
-let prelude_key: string;
-let test_validation_key: string;
-let user_impl_key: string;
-let user_tests_key: string;
-let instructor_key: string;
-let hidden_bugs_key: int => string;
-let hidden_tests_key: string;
 let key_for_statics: pos => string;
 let pos_of_key: string => pos;
 let editor_pp: (Format.formatter, Haz3lcore.Editor.t) => unit;
 let export_module: state => string;
-let transitionary_editor_pp: (Format.formatter, Haz3lcore.Editor.t) => unit;
 let export_transitionary_module: ('a, state) => string;
 let blank_spec:
   (

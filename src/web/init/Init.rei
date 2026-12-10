@@ -1,5 +1,3 @@
-let empty_cell_editor_persistent:
-  (~root: Language.Sort.t) => CellEditor.Model.persistent;
 let documentation_slides: list((string, Haz3lcore.PersistentZipper.t));
 let startup: Core.Lazy.t(PersistentData.t);
 let find_documentation_slide: string => option(CellEditor.Model.persistent);

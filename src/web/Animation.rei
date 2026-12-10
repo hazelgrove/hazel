@@ -44,27 +44,7 @@ type transition_internal = {
   animate: change => Js.animation,
   box: option(Js.box),
 };
-let tracked_elems: ref(list(transition_internal));
-let animate_elem:
-  (
-    (
-      transition_internal,
-      Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element),
-      option(Js.box),
-    )
-  ) =>
-  unit;
-let filter_visible_elements:
-  list(transition_internal) =>
-  list(
-    (
-      transition_internal,
-      Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element),
-      option(Js.box),
-    ),
-  );
 let go: unit => unit;
-let last_caret_glide: ref(float);
 let caret_glide_available: unit => bool;
 let request: list(transition) => unit;
 module Keyframes: {
@@ -73,7 +53,6 @@ module Keyframes: {
   let transform_scale_uniform: float => Js.keyframe;
   let scale_from_zero: list(Js.keyframe);
 };
-let easeOutExpo: string;
 module Actions: {
   let move: string => transition;
 };

@@ -1,13 +1,3 @@
-let measurement_of_term:
-  (Haz3lcore.Id.t, Haz3lcore.TermData.t, Haz3lcore.Measured.t) =>
-  option(Haz3lcore.Measured.measurement);
-let row_range:
-  (
-    ~refractor_rows: Haz3lcore.Id.Map.t(int),
-    Haz3lcore.Id.t,
-    Haz3lcore.Measured.measurement
-  ) =>
-  (int, int);
 let mk_data:
   (
     ~refractors: Haz3lcore.Zipper.Refractor.Map.t,

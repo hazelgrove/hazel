@@ -59,14 +59,6 @@ let get_example_feedback:
     t
   ) =>
   option(feedback_option);
-let get_form_in_group:
-  (ExplainThisForm.form_id, ExplainThisForm.group) =>
-  option(ExplainThisForm.form);
-let get_selected_option:
-  (ExplainThisForm.group, t) => option(ExplainThisForm.form);
-let get_options:
-  ExplainThisForm.group =>
-  list((ExplainThisForm.form_id, Haz3lcore.Segment.t));
 let get_form_and_options:
   (ExplainThisForm.group, t) =>
   (

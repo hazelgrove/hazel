@@ -10,9 +10,6 @@ type fdims = {
   left: float,
   top: float,
 };
-let fzero: fdims;
-let pos_str: (~d: dims, ~fudge: fdims=?, FontMetrics.t) => string;
-let abs_dims: Haz3lcore.Measured.measurement => dims;
 let abs_style:
   (
     ~font_metrics: FontMetrics.t,

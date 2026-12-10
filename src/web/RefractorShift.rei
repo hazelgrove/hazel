@@ -1,5 +1,3 @@
-let prev: ref(option((string, Haz3lcore.Id.Map.t(int))));
-let scroll_main_by: float => unit;
 let above_locus_delta_rows:
   (
     ~prev: Haz3lcore.Id.Map.t(int),

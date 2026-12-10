@@ -1,7 +1,4 @@
 let init: unit => AgentModel.Model.t;
-let append_to_chat_system:
-  (~chat_id: Haz3lcore.Id.t, Message.Model.t, ChatSystem.Model.t) =>
-  ChatSystem.Model.t;
 let append_message:
   (~chat_id: Haz3lcore.Id.t, Message.Model.t, AgentModel.Model.t) =>
   AgentModel.Model.t;
@@ -15,19 +12,6 @@ let llm_context_snapshot_text:
     Chat.Model.t
   ) =>
   string;
-let context_memo:
-  ref(
-    option(
-      (
-        Haz3lcore.Zipper.t,
-        Language.Statics.Map.t,
-        Language.Dynamics.Map.t,
-        Haz3lcore.AgentContext.Model.t,
-        string,
-        string,
-      ),
-    ),
-  );
 let update_context:
   (
     ~session_mode: AgentGlobals.Model.session_mode,
