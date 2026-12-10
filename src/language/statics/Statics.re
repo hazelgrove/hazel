@@ -1819,15 +1819,16 @@ and uexp_to_info_map =
            mismatch and settles on ana with an ascription, as for any other
            term. */
         let ctor_ty =
-          (
-            switch (expectation_mismatch_mark(ctx, ana, syn_res)) {
-            | None => fixed_typ(ctx, ana, syn_res)
-            | Some(_) => syn_res
-            }
-          )
-          |> Typ.normalize(ctx);
+          switch (expectation_mismatch_mark(ctx, ana, syn_res)) {
+          | None => fixed_typ(ctx, ana, syn_res)
+          | Some(_) => syn_res
+          };
+        /* The elaboration carries the type normalized; the recorded type
+           keeps the aliases written, so messages name them. */
         add(
-          ~elab_term=Constructor(ctr, Some(Some(ctor_ty))) |> rewrap,
+          ~elab_term=
+            Constructor(ctr, Some(Some(Typ.normalize(ctx, ctor_ty))))
+            |> rewrap,
           ~elab_syn_ty=ctor_ty,
           ~syn_ty=syn_res,
           ~marks=marks_res,
@@ -2823,7 +2824,7 @@ and uexp_to_info_map =
         add(
           ~elab_term=body_elab,
           ~elab_syn_ty=ty_escape,
-          ~syn_ty=Typ.subst(ty_def, typat, syn_ty_body),
+          ~syn_ty=Typ.subst(ty_def, bound, syn_ty_body),
           ~marks=[],
           ~co_ctx=CoCtx.union([co_ctx, typ_refs]),
           ~probe_targets,

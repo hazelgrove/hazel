@@ -359,6 +359,29 @@ let tests = (
       ~elab_syn=T.int(),
     ),
     marked_once(
+      "A known constructor that does not fit names its type alias",
+      "type T = A + B in let x : Int = A in x",
+      "Expecting type Int but got inconsistent type T",
+    ),
+    marked_once(
+      "A known constructor function that does not fit names its result's alias",
+      "type Tree = Leaf(Int) + Node(Tree, Tree) in let x : Int = Leaf in x",
+      "Expecting type Int but got inconsistent type Int -> Tree",
+    ),
+    unmarked(
+      "A type alias shadowed inside a body leaves the outer alias's terms fitting",
+      "type T = Int in let a : T = 1 in let x : T = (type T = String in a) in x",
+    ),
+    types_of(
+      "A shadowing type alias's syn type keeps the outer alias it does not bind",
+      "type T = Int in let a : T = 1 in let x : T = (type T = String in a) in x",
+      fun
+      | TyAlias(_, {term: Atom(String), _}, _) => true
+      | _ => false,
+      ~syn=T.var("T"),
+      ~elab_syn=T.var("T"),
+    ),
+    marked_once(
       "A label where none is expected is marked once, on its entry",
       "let x : (Int, Int) = (a=1, 2) in x",
       "Unexpected label a; no labels were expected",
