@@ -4283,7 +4283,8 @@ and resolved_utyp_to_info_map =
     | (LabelProjectionExpected(_), _) => err(TypWantLabel)
     | (ConstructorExpected(_), _)
     | (VariantExpected(_), _) => err(TypWantConstructorFoundType(utyp))
-    | (_, Parens(t)) => status_for_node(~expects, t)
+    | (_, Parens(t))
+    | (_, Projector(_, t)) => status_for_node(~expects, t)
     | (TypeExpected | AnyKindExpected, TypTuple(_)) =>
       /* `TypTuple` is the multi-arg bundle inside a `TypParamAp` —
          not a stand-alone type. Elements are checked at the
@@ -4439,9 +4440,9 @@ and resolved_utyp_to_info_map =
   | Var(_) =>
     /* Names are resolved in this function's status rules */
     add(m)
-  | List(t)
+  | List(t) => add(go(t, m) |> snd)
   | Parens(t)
-  | Projector(_, t) => add(go(t, m) |> snd)
+  | Projector(_, t) => add(go(~expects, t, m) |> snd)
   | Arrow(t1, t2) =>
     let m = go(t1, m) |> snd;
     let m = go(t2, m) |> snd;
@@ -4449,41 +4450,23 @@ and resolved_utyp_to_info_map =
   | TypParamAp(t1, t2) =>
     /* The callee `t1` isn't in `TypeExpected` position — its kind
        is constrained by the enclosing `TypParamAp`, not required
-       to be `Type`. We recurse with the ordinary `go` so descendants
-       still get info entries, then overwrite `t1`'s own info entry
-       with a callee-context one (drops the spurious kind-arrow
-       marks and shows a "has kind …" summary). */
+       to be `Type`. Recurse with `AnyKindExpected` so `t1` and any
+       parenthesized/projected callee inside it don't get spurious
+       `TypKindMismatch` marks, then show a "has kind …" summary
+       on `t1` when it has no marks. */
     let fn_kind = Kinding.kind_of_typ(ctx, t1);
-    let m = go(t1, m) |> snd;
-    let prior_marks =
-      switch (Map.lookup(Typ.rep_id(t1), m)) {
-      | Some(InfoTyp(info)) => info.marks
-      | _ => []
-      };
-    let kept_marks =
-      List.filter(
-        ~f=
-          fun
-          | Mark.TypKindMismatch(_)
-          | Mark.TypParamApplyNonArrowKind(_)
-          | Mark.TypParamApplyArityMismatch(_) => false
-          | _ => true,
-        prior_marks,
-      );
-    let fn_message =
-      List.is_empty(kept_marks)
-        ? Some(Message.TypOk(Message.Kind(fn_kind))) : None;
-    let fn_info: Info.typ = {
-      cls: Cls.Typ(Typ.cls_of_term(t1.term)),
-      ctx,
-      ancestors: ancestors_inclusive,
-      marks: kept_marks,
-      message: fn_message,
-      expects,
-      warnings: [],
-      user_term: t1,
-    };
-    let m = add_info(IdTagged.ids(t1), InfoTyp(fn_info), m);
+    let (fn_info, m) = go(~expects=AnyKindExpected, t1, m);
+    let m =
+      List.is_empty(fn_info.marks)
+        ? add_info(
+            IdTagged.ids(t1),
+            InfoTyp({
+              ...fn_info,
+              message: Some(Message.TypOk(Message.Kind(fn_kind))),
+            }),
+            m,
+          )
+        : m;
     let m = go(t2, m) |> snd;
     add(m);
   | TypTuple(ts) =>

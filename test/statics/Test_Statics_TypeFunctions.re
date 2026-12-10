@@ -420,5 +420,64 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
         );
       },
     ),
+    test_case(
+      "parenthesized and projected type functions preserve kind expectation",
+      `Quick,
+      () => {
+        no_errors(
+          "parenthesized alias RHS: Option",
+          {|type B = (Option) in let x : B(Int) = Some(1) in x|},
+        );
+        no_errors(
+          "nested parens alias RHS: ((Option))",
+          {|type B = ((Option)) in let x : B(Int) = Some(1) in x|},
+        );
+        no_errors(
+          "parenthesized alias RHS: M.Box",
+          {|module M = { type Box(a) = (a, a) } in type B = (M.Box) in let x : B(Int) = (1, 2) in x|},
+        );
+        no_errors(
+          "parenthesized callee: (Option)(Int)",
+          {|let x : (Option)(Int) = Some(1) in x|},
+        );
+        no_errors(
+          "parenthesized abs callee: (abs a -> (a, a))(Int)",
+          {|let x : (abs a -> (a, a))(Int) = (1, 2) in x|},
+        );
+        no_errors(
+          "parenthesized module export callee: (M.Box)(Int)",
+          {|module M = { type Box(a) = (a, a) } in let x : (M.Box)(Int) = (1, 2) in x|},
+        );
+        no_errors(
+          "parenthesized partial application callee: (R(Int))(Bool)",
+          {|type R = abs a -> abs b -> (a, b) in let x : (R(Int))(Bool) = (1, true) in x|},
+        );
+        let check_editor_no_errors = (name, src) => {
+          let marks =
+            statics(parse_exp(src))
+            |> errors
+            |> List.map(~f=snd)
+            |> List.concat;
+          check(
+            list(testable_issue),
+            name,
+            [],
+            List.map(~f=m => Marks([m]), marks),
+          );
+        };
+        check_editor_no_errors(
+          "folded alias RHS: ^^fold(Option)",
+          {|type B = ^^fold(Option) in let x : B(Int) = Some(1) in x|},
+        );
+        check_editor_no_errors(
+          "folded alias RHS: ^^fold(M.Box)",
+          {|module M = { type Box(a) = (a, a) } in type B = ^^fold(M.Box) in let x : B(Int) = (1, 2) in x|},
+        );
+        check_editor_no_errors(
+          "folded callee: ^^fold(Option)(Int)",
+          {|let x : ^^fold(Option)(Int) = Some(1) in x|},
+        );
+      },
+    ),
   ],
 );
