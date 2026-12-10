@@ -194,6 +194,12 @@ let stepper = (~globals: Globals.t): section => {
         Evaluation(EnableProof),
         "Enable proof-based stepping mode (experimental)",
       ),
+      toggle(
+        "New prover (experimental)",
+        s.new_prover,
+        Evaluation(NewProver),
+        "Check and step theorems with the new prover instead of the stepper's proofs",
+      ),
     ],
   };
 };

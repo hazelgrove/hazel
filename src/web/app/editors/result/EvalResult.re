@@ -31,9 +31,10 @@ module Model = {
     streaming_state: Calc.saved(option(EvaluatorState.t)),
     pending_eval_ids: list(Id.t),
     display,
+    theorems: NewTheorems.Model.t,
+    old_theorems: Theorems.Model.t,
     /* Bumped with each evaluation request; replies to older ones are dropped. */
     request_gen: int,
-    theorems: Theorems.Model.t,
   };
 
   [@deriving (show({with_path: false}), sexp, yojson)]
@@ -54,8 +55,9 @@ module Model = {
     streaming_state: Calc.Pending,
     pending_eval_ids: [],
     display: Evaluation(Calc.Pending),
+    theorems: NewTheorems.Model.init,
+    old_theorems: Theorems.Model.init,
     request_gen: 0,
-    theorems: Theorems.Model.init,
   };
 
   let persist = (model: t): persistent => {
@@ -64,21 +66,21 @@ module Model = {
       | Stepper(stepper) => Some(StepperView.Model.persist(stepper))
       | _ => None
       },
-    theorems: Theorems.Model.persist(model.theorems),
+    theorems: Theorems.Model.persist(model.old_theorems),
   };
 
   let unpersist = (p: persistent): t => {
-    let theorems = Theorems.Model.unpersist(p.theorems);
+    let old_theorems = Theorems.Model.unpersist(p.theorems);
     switch (p.stepper) {
     | Some(stepper) => {
         ...init,
         result: Calc.NewValue(ProgramResult.awaiting_worker_ack),
         display: Stepper(StepperView.Model.unpersist(stepper)),
-        theorems,
+        old_theorems,
       }
     | None => {
         ...init,
-        theorems,
+        old_theorems,
       }
     };
   };
@@ -111,6 +113,12 @@ module Model = {
 
   let pending_eval_ids = (model: t): list(Id.t) =>
     eval_is_pending(model) ? model.pending_eval_ids : [];
+
+  /* Proof-check results for this cell, from its last completed evaluation
+   * (empty until then, or if the cell contains no theorems). Consumed by
+   * the cursor inspector to show incoming/outgoing expressions on proof
+   * sub-terms. */
+  let proof_map = (model: t): ProofMap.t => model.theorems.proof_map;
 
   let get_elaboration = (model: t): option(Exp.t) =>
     model.elab |> Calc.get_saved_opt;
@@ -188,11 +196,11 @@ module Update = {
       };
     | (EvalEditorAction(_), _) => model |> Updated.raise_invalid_action
     | (TheoremsAction(action), _) =>
-      let* theorems =
-        Theorems.Update.update(~settings, action, model.theorems);
+      let* old_theorems =
+        Theorems.Update.update(~settings, action, model.old_theorems);
       {
         ...model,
-        theorems,
+        old_theorems,
       };
     | (UpdateResult(gen, _), _)
     | (UpdateStreamingEval(gen, _), _)
@@ -258,16 +266,34 @@ module Update = {
           streaming_state,
           pending_eval_ids,
           display,
-          request_gen,
           theorems,
+          old_theorems,
+          request_gen,
         }: Model.t,
       ) => {
     // Check whether settings / elab / targets have changed
     let settings =
       cached_settings
       |> Calc.set(settings, ~eq=CoreSettings.eq_ignoring_stepper_modals);
+    /* A program that reads the same is the same, but for its theorems:
+     * what evaluation found for them (their checks, and the theorems
+     * themselves) is kept by their ids, which an edit can change and
+     * leave the text as it was (the same text pasted over a theorem, an
+     * agent's rewrite). Those theorems are new, and are evaluated again. */
     let elab =
-      Calc.set(~eq=Exp.fast_equal_with_annotations, statics.elaborated, elab);
+      Calc.set(
+        ~eq=
+          (a, b) =>
+            phys_equal(a, b)
+            || Exp.fast_equal_with_annotations(a, b)
+            && List.equal(
+                 List.equal(Id.equal),
+                 IncrEval.theorem_ids(a),
+                 IncrEval.theorem_ids(b),
+               ),
+        statics.elaborated,
+        elab,
+      );
     let targets =
       Calc.set(
         ~eq=Id.Map.equal(Sample.equal_capture_spec),
@@ -400,6 +426,7 @@ module Update = {
         test_results:
           state |> EvaluatorState.get_tests |> TestResults.mk_results,
         theorems: state |> EvaluatorState.get_theorems,
+        proof_map: state |> EvaluatorState.get_proof_map,
       };
     let dynamics =
       dynamics
@@ -501,11 +528,21 @@ module Update = {
       | OldValue(_) => OldValue(statics)
       };
 
-    let theorems =
-      Calc.get_value(settings).dynamics
-        ? theorems
+    /* Only the prover in use follows the program. The old stepper's
+       proofs are kept while the new prover is on. */
+    let new_prover = Calc.get_value(settings).evaluation.new_prover;
+    let old_theorems =
+      Calc.get_value(settings).dynamics && !new_prover
+        ? old_theorems
           |> Theorems.Update.calculate(~settings, ~statics, ~dynamics)
-        : theorems;
+        : old_theorems;
+
+    let theorems =
+      !new_prover
+        ? NewTheorems.Model.init
+        : Calc.get_value(settings).dynamics
+            ? theorems |> NewTheorems.Update.calculate(~statics, ~dynamics)
+            : theorems;
 
     (
       {
@@ -520,8 +557,9 @@ module Update = {
         streaming_state: streaming_state |> Calc.save,
         pending_eval_ids,
         display,
-        request_gen,
         theorems,
+        old_theorems,
+        request_gen,
       }: Model.t
     );
   };
@@ -561,7 +599,7 @@ module Selection = {
         Theorems.Focus.get_cursor_info(
           ~inject=x => inject(Update.TheoremsAction(x)),
           ~focus,
-          mr.theorems,
+          mr.old_theorems,
         );
       Update.TheoremsAction(ci);
     };
@@ -778,17 +816,19 @@ module View = {
       let theorems =
         result_kind == `NoTheorems
           ? []
-          : Theorems.View.view(
-              ~globals,
-              ~take_focus=f => signal(MakeActive(Theorems(f))),
-              ~inject=a => inject(TheoremsAction(a)),
-              ~selected=
-                switch (selected) {
-                | Some(Theorems(f)) => Some(f)
-                | _ => None
-                },
-              model.theorems,
-            );
+          : globals.settings.core.evaluation.new_prover
+              ? NewTheorems.View.view(model.theorems)
+              : Theorems.View.view(
+                  ~globals,
+                  ~take_focus=f => signal(MakeActive(Theorems(f))),
+                  ~inject=a => inject(TheoremsAction(a)),
+                  ~selected=
+                    switch (selected) {
+                    | Some(Theorems(f)) => Some(f)
+                    | _ => None
+                    },
+                  model.old_theorems,
+                );
       let theorems =
         List.is_empty(theorems)
           ? [] : [WebUtil.div_c("theorems", theorems)];
