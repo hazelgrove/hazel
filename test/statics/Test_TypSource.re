@@ -357,6 +357,9 @@ let tint_tests = {
     test_case("sources picked together share a tint", `Quick, () => {
       check(list(int), "tints", [0, 0], tints(toggle([a, b], [])))
     }),
+    test_case("holding sources keeps a held one and adds the rest", `Quick, () => {
+      check(int, "held", 2, List.length(hold([a, b], toggle([a], []))))
+    }),
   ];
 };
 

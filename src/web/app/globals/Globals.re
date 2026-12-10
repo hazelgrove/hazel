@@ -104,7 +104,7 @@ module TypeSources = {
     };
 
   let hold = (sources: list(Haz3lcore.Id.t), held: list(held)): list(held) =>
-    List.exists(sources, ~f=is_held(held)) ? held : toggle(sources, held);
+    toggle(List.filter(sources, ~f=source => !is_held(held, source)), held);
 
   let tints_held = (held: list(held)): int =>
     List.map(held, ~f=h => h.tint)
