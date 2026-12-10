@@ -36,7 +36,8 @@ type cls =
   | ProdExtension
   | Sig
   | TypeMember
-  | Escaped;
+  | Escaped
+  | Implicit;
 
 include (module type of {
   include TermBase.Typ;
@@ -406,8 +407,17 @@ let freshen_escaped: (~site: Id.t, t) => t;
 
 /* [ty], found where [inner] is in scope, as read where [outer] is, [inner]
    being [outer] with some values bound: no type names one of those values
-   outside its scope (avoid). */
-let leave_scope: (~escape_to: escape_to, ~inner: Ctx.t, ~outer: Ctx.t, t) => t;
+   outside its scope (avoid), except those [keep] names, which the type
+   itself binds (an arrow's implicit binders). */
+let leave_scope:
+  (
+    ~escape_to: escape_to,
+    ~keep: list(string)=?,
+    ~inner: Ctx.t,
+    ~outer: Ctx.t,
+    t
+  ) =>
+  t;
 
 /* [ty], read where ctx is in scope, with every path rooted at one of the
    value or module members [roots], bound in ctx, rooted at that member's
@@ -415,6 +425,46 @@ let leave_scope: (~escape_to: escape_to, ~inner: Ctx.t, ~outer: Ctx.t, t) => t;
    closed item names no sibling by a variable. Such a path survives
    normalization only when the member it reaches is abstract. */
 let to_member_roots: (Ctx.t, list(string), t) => t;
+
+/* ==================== Implicit module binders ====================
+   `Implicit(mp)` is a component of an arrow domain that binds a module
+   variable, with the signature the MPat carries (`?` when unannotated), in
+   the later components of the domain and in the codomain. Everywhere else
+   the component behaves as its signature. */
+
+/* The signature an implicit binder's pattern carries, `?` when it is
+   unannotated or no binder. */
+let implicit_sig: MPat.t => t;
+
+let strip_parens: t => t;
+
+/* The binder a domain component introduces, if it is an implicit one. */
+let component_binder: t => option((string, t));
+
+/* The top-level components of an arrow domain: a tuple's items, else the
+   domain itself. */
+let dom_items: t => list(t);
+
+/* The implicit binders of an arrow domain, in order. */
+let implicit_binders: t => list((string, t));
+
+let has_implicit_binders: t => bool;
+
+let binder_names: list((string, t)) => list(string);
+
+/* Where an arrow's implicit binders are in scope: the context, the
+   renaming of the written mentions of the binders in the later components
+   and the codomain, and its inverse, for types built from them. */
+type implicit_scope = (Ctx.t, t => t, t => t);
+
+/* An implicit binder binds its name as a module of its signature [sig_]
+   (read in [scope]) for the later components of the domain and the
+   codomain, under a name nothing in ctx has (unshadow). */
+let bind_implicit: (implicit_scope, (string, t)) => implicit_scope;
+
+/* [bs] bound in order from ctx, each binder's signature read where the
+   binders before it are in scope. */
+let bind_implicits: (Ctx.t, list((string, t))) => implicit_scope;
 
 /* [tvar]'s variable bound over the body of a binder in a type
    `resolve_vars` has resolved, which renamed it apart from ctx, so it binds

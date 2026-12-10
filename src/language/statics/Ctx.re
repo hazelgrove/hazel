@@ -42,7 +42,14 @@ type entry =
   | VarEntry(var_entry)
   | ConstructorEntry(var_entry)
   | TVarEntry(tvar_entry)
-  | LivelitEntry(LivelitCtx.raw_livelit);
+  | LivelitEntry(LivelitCtx.raw_livelit)
+  /* Marks the binding [id] of [name] as an implicit instance (see
+     Implicits.re); it sits in front of the VarEntry it marks and is
+     transparent to every lookup. */
+  | ImplicitEntry({
+      name: Var.t,
+      id: Id.t,
+    });
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type t = {
@@ -107,7 +114,8 @@ let get_id: entry => Id.t =
   fun
   | VarEntry({id, _})
   | ConstructorEntry({id, _})
-  | TVarEntry({id, _}) => id
+  | TVarEntry({id, _})
+  | ImplicitEntry({id, _}) => id
   | LivelitEntry({name, _}) => Id.mk_str(name);
 
 /* The newest value written as [name], as an expression refers to it. */
@@ -173,6 +181,45 @@ let newest_tvar_or_var =
       | _ => None,
     ctx.entries,
   );
+
+/* Mark the innermost binding of [name] as an implicit instance. */
+let mark_implicit = (ctx: t, name: Var.t): t =>
+  switch (lookup_var(ctx, name)) {
+  | Some({id, _}) =>
+    extend(
+      ctx,
+      ImplicitEntry({
+        name,
+        id,
+      }),
+    )
+  | None => ctx
+  };
+
+/* The implicit instances in scope, innermost first: the marked bindings
+   whose name still resolves to the marked entry (a later ordinary binding
+   of the same name shadows the instance). */
+let implicit_instances = (ctx: t): list(var_entry) =>
+  ctx.entries
+  |> List.filter_map(
+       ~f=
+         fun
+         | ImplicitEntry({name, id}) => Some((name, id))
+         | _ => None,
+     )
+  |> List.fold_left(
+       ~f=
+         (acc, (name, id)) =>
+           List.Assoc.mem(acc, name, ~equal=String.equal)
+             ? acc : acc @ [(name, id)],
+       ~init=[],
+     )
+  |> List.filter_map(~f=((name, id)) =>
+       switch (lookup_var(ctx, name)) {
+       | Some(v) when Id.equal(v.id, id) => Some(v)
+       | _ => None
+       }
+     );
 
 let lookup_ctr = (ctx: t, name: string): option(var_entry) =>
   List.find_map(
@@ -309,6 +356,9 @@ let filter_shadowed = (ctx: t): t => {
                Set.mem(term_set, name)
                  ? (ctx, term_set, typ_set)
                  : ([entry, ...ctx], Set.add(term_set, name), typ_set)
+             /* A marker binds nothing; implicit_instances re-checks that the
+                binding it marks is still the visible one. */
+             | ImplicitEntry(_) => ([entry, ...ctx], term_set, typ_set)
              }
            },
          ~init=([], String.Set.empty, String.Set.empty),
@@ -325,7 +375,8 @@ let filter_stepper_filter_variables = (ctx: t): t => {
            (ctx, entry) => {
              let name =
                switch (entry) {
-               | LivelitEntry({name, _}) => name
+               | LivelitEntry({name, _})
+               | ImplicitEntry({name, _}) => name
                | VarEntry({name, _})
                | ConstructorEntry({name, _})
                | TVarEntry({name, _}) => TyVar.written(name)

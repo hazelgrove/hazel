@@ -158,7 +158,9 @@ type example_id =
   | ModuleDotTyp1
   | ModuleDotExp1
   | SigModule1
-  | SigTypeAbstract1;
+  | SigTypeAbstract1
+  | ImplicitPat1
+  | ImplicitTyp1;
 
 /* No deriving: nothing serializes an `example`, `form` or `group`. Only the id
    enums need serializers, because `ExplainThisModel.t` is what `Store`
@@ -315,7 +317,9 @@ type form_id =
   | ModuleMember
   | ModuleDotExp
   | SigModuleDecl
-  | SigTypeAbstractDecl;
+  | SigTypeAbstractDecl
+  | ImplicitPat
+  | ImplicitTyp;
 
 type form = {
   id: form_id,

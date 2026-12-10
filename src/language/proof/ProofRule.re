@@ -65,7 +65,10 @@ let rule_to_exp = (rule: t): Exp.t => {
           ),
         ),
       )
-    | [ConstructorEntry(_) | TVarEntry(_) | LivelitEntry(_), ...rs] =>
+    | [
+        ConstructorEntry(_) | TVarEntry(_) | LivelitEntry(_) | ImplicitEntry(_),
+        ...rs,
+      ] =>
       wrap_foralls(rs, body)
     };
   let body =
