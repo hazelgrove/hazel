@@ -1148,6 +1148,14 @@ and uexp_to_info_map =
         | List({term: Unknown(_), _}) => (List(unknown) |> Typ.temp, [], [])
         | _ => (unknown, [Mark.DotOperatorRequiresTuple], [])
         };
+      let label_marks =
+        switch (l.term) {
+        | ExplicitNonlabel => [Mark.BadLabel(Label(l)), ...label_marks]
+        | Label(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_) => label_marks
+        };
       let (_, m) =
         label_to_info_map(
           ~ctx,
