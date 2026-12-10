@@ -184,15 +184,15 @@ let add_ctrs = (ctx: t, name: TyVar.t, ctrs: TermBase.Typ.sum_map): t => {
                 id: ctr_id,
                 typ:
                   switch (typ) {
-                  | None => (Var(name): TermBase.typ_term) |> IdTagged.fresh
+                  | None => (Var(name): TermBase.typ_term) |> IdTagged.temp
                   | Some(typ) =>
                     (
                       Arrow(
                         typ,
-                        (Var(name): TermBase.typ_term) |> IdTagged.fresh,
+                        (Var(name): TermBase.typ_term) |> IdTagged.temp,
                       ): TermBase.typ_term
                     )
-                    |> IdTagged.fresh
+                    |> IdTagged.temp
                   },
                 custom_statics: None,
               }),

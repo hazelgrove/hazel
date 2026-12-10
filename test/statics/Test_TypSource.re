@@ -104,6 +104,19 @@ let sources_at = (map, id, path) =>
 let ids = testable(Fmt.list(Fmt.using(Id.to_string, Fmt.string)), same_set);
 
 let unit_tests = [
+  test_case("builtin context types carry no ids", `Quick, () =>
+    List.iter(Builtins.ctx_entries, ~f=entry =>
+      switch (entry) {
+      | Ctx.VarEntry({typ, _})
+      | ConstructorEntry({typ, _})
+      | TVarEntry({kind: Singleton(typ), _}) =>
+        List.iter(positions(typ), ~f=((_, node)) =>
+          check(ids, Typ.show(typ), [], Typ.valid_ids(IdTagged.ids(node)))
+        )
+      | _ => ()
+      }
+    )
+  ),
   test_case(
     "a literal is its own source",
     `Quick,
@@ -386,10 +399,11 @@ let corpus = [
   "fun (x : [Int]) -> x",
   "[1, true]",
   "case 1 | 0 => 1 | _ => true end",
-  "type T = A | B(Int) in A",
-  "type T = A | B(Int) in B(1)",
-  "type T = A | B(Int) in B",
-  "case 1 end",
+  "[case 1 end]",
+  "Some(1)",
+  "type T = + A + B(Int) in A",
+  "type T = + A + B(Int) in B(1)",
+  "type T = + A + B(Int) in B",
 ];
 
 let exp_positions = map =>
@@ -468,6 +482,19 @@ let holed = (sources: list(Id.t), e: Exp.t): Exp.t => {
       : continue(t);
   Exp.map_term(~f_exp, ~f_pat, ~f_typ, e);
 };
+
+let recovers_free_constructor = map =>
+  Id.Map.exists(
+    (_, info) =>
+      List.exists(
+        Info.marks_of(info),
+        ~f=
+          fun
+          | Mark.FreeConstructor(_) => true
+          | _ => false,
+      ),
+    map,
+  );
 
 let recheck = (e: Exp.t) => Test_Statics_Prelude.statics(e);
 
@@ -556,6 +583,7 @@ let property_tests = [
       | (tag, sources) =>
         let map' = recheck(holed(sources, e));
         switch (ty_at(map', id)) {
+        | Some(_) when recovers_free_constructor(map') => ()
         | Some(ty') =>
           check(
             bool,

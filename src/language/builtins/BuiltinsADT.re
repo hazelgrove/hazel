@@ -740,7 +740,7 @@ let create_type_alias = (name: string, typ: Typ.t): Ctx.entry =>
   Ctx.TVarEntry({
     name: TyVar.of_written(name),
     id: Id.invalid,
-    kind: Ctx.Singleton(typ),
+    kind: Ctx.Singleton(typ |> TypSource.unsourced),
   });
 
 // Convert type aliases to context entries
@@ -753,7 +753,7 @@ let constructors: Ctx.t = {
     ~f=
       (ctx, (name, typ)) => {
         let cons_map =
-          switch (Typ.term_of(typ)) {
+          switch (Typ.term_of(TypSource.unsourced(typ))) {
           | Sum(cons_map) => cons_map
           | Rec(_, tbody) =>
             switch (Typ.term_of(tbody)) {

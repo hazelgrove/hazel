@@ -126,6 +126,11 @@ let fresh = (term: 'a): t('a) => {
   annotation: IdTag.fresh(),
 };
 
+let temp = (term: 'a): t('a) => {
+  term,
+  annotation: IdTag.temp(),
+};
+
 /* Create term with deterministic next id and empty secondary */
 let fresh_deterministic = (prev_id, term): t('a) => {
   term,

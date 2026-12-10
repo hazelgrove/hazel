@@ -71,7 +71,7 @@ let unsourced = (ty: Typ.t): Typ.t =>
           ...node,
           annotation: {
             ...node.annotation,
-            ids: [],
+            ids: [Id.invalid],
           },
         }),
     ty,
@@ -94,6 +94,12 @@ let sources = (map: StaticsBase.Map.t, ids: list(Id.t)): list(Id.t) => {
     Id.Map.mem(id, map)
       ? Some(id) : Id.Map.find_opt(id, Lazy.force(stamped))
   )
+  |> List.filter_map(~f=id =>
+       Option.map(Id.Map.find_opt(id, map), ~f=StaticsBase.Info.id_of)
+     )
+  |> List.fold_right(~init=[], ~f=(id, acc) =>
+       List.mem(acc, id, ~equal=Id.equal) ? acc : [id, ...acc]
+     )
   |> Typ.valid_ids;
 };
 
