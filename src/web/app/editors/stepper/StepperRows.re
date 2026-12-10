@@ -388,7 +388,7 @@ let reached = (rows: list(t)): option(Exp.t) =>
   };
 
 /* The scope a step written at the row is checked in. */
-let ctx = (row: t): option(NewSemanticCtx.t) =>
+let ctx = (row: t): option(SemanticCtx.t) =>
   Option.map(~f=(e: ProofMap.entry) => e.ctx, row.entry);
 
 /* The side conditions a step row shows: the obligations its step

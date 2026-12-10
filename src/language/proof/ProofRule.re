@@ -36,7 +36,7 @@ let rec peel_binders = (exp: Exp.t): (list(Ctx.entry), Exp.t) =>
   | Parens(e) => peel_binders(e)
   | Forall(p, e) =>
     let bindings' =
-      NewSemanticCtx.bind_pattern(p, Typ.temp(Unknown(Internal)), Ctx.empty)
+      SemanticCtx.bind_pattern(p, Typ.temp(Unknown(Internal)), Ctx.empty)
       |> Option.map(~f=(x: Ctx.t) => x.entries)
       |> OptUtil.get(() => []);
     let (bindings, core) = peel_binders(e);
