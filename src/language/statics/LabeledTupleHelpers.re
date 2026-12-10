@@ -81,7 +81,24 @@ let align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t => {
               | Error(cycled) when Typ.equal(cycled, normalized) => Ok(exp)
               | Error(_) as error => error
               }
-            | _ => go(seen, inner_ty, exp) |> Result.map(~f=wrap)
+            | Unknown(_)
+            | Atom(_)
+            | DrvQuoteTy(_)
+            | Var(_)
+            | List(_)
+            | Arrow(_)
+            | Sum(_)
+            | Prod(_)
+            | ExplicitNonlabel
+            | Label(_)
+            | TupLabel(_)
+            | Parens(_)
+            | Projector(_)
+            | Poly(_)
+            | ProofOf(_)
+            | ProdProjection(_)
+            | ProdExtension(_)
+            | Sig(_) => go(seen, inner_ty, exp) |> Result.map(~f=wrap)
             };
           | _ => Ok(exp)
           }

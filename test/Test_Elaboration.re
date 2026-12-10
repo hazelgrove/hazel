@@ -598,6 +598,31 @@ module PlainTests = {
       }
     ),
     test_case(
+      "Only wrappers inside a multi-step recursive cycle are discarded",
+      `Quick,
+      () => {
+        let cases =
+          Exp.[
+            ("let m : rec T -> (x = (y = T)) = ? in m", empty_hole()),
+            (
+              "let m : (a = (b = rec T -> (x = (y = T)))) = ? in m.a.b",
+              tuple([
+                tup_label(
+                  label("a"),
+                  tuple([tup_label(label("b"), empty_hole())]),
+                ),
+              ]),
+            ),
+          ];
+        List.iter(cases, ~f=((source, expected)) =>
+          switch (dhexp_of_uexp(parse_exp(source)).term) {
+          | Let(_, def, _) => alco_check(source, expected, def)
+          | _ => fail("expected an elaborated let: " ++ source)
+          }
+        );
+      },
+    ),
+    test_case(
       "Singleton labeled tuple analysis adds label",
       `Quick,
       () => {
