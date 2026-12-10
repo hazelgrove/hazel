@@ -11,7 +11,8 @@
   menhirParser
   junit_alcotest
   bisect_ppx.runtime
-  str)
+  str
+  virtual_dom.vdom_test_helpers)
  (modes js)
  (preprocess
   (pps ppx_deriving.show ppx_sexp_conv)))

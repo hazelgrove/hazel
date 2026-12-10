@@ -1,15 +1,19 @@
 The following license applies to `src/web/www/style/fonts/IBMPlexSans-Regular.woff2`
-and `src/web/www/style/fonts/IBMPlexSans-Bold.woff2` (IBM Plex Sans, weights 400 and
-700, Latin subset), which are taken from the npm package `@fontsource/ibm-plex-sans`
-5.3.0 (https://fontsource.org/fonts/ibm-plex-sans), built from IBM's own release:
+and `src/web/www/style/fonts/IBMPlexSans-Bold.woff2` (IBM Plex Sans, weights 400
+and 700), which are IBM's own files, unmodified, from the npm package
+`@ibm/plex-sans` 2.0.0 (`fonts/complete/woff2/`), IBM's release of:
 
   https://github.com/IBM/plex
 
-Copyright 2019 IBM Corp. All rights reserved. IBMPlexSans-Italic[wdth,wght].ttf: Copyright 2019 IBM Corp. All rights reserved.
+The license below is that package's LICENSE.txt, as IBM ships it.
+
+-----------------------------------------------------------
+
+Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
-This license is copied below, and is also available with a FAQ at:
-http://scripts.sil.org/OFL
+
+This license is copied below, and is also available with a FAQ at: http://scripts.sil.org/OFL
 
 
 -----------------------------------------------------------
@@ -25,7 +29,7 @@ with others.
 
 The OFL allows the licensed fonts to be used, studied, modified and
 redistributed freely as long as they are not sold by themselves. The
-fonts, including any derivative works, can be bundled, embedded,
+fonts, including any derivative works, can be bundled, embedded, 
 redistributed and/or sold with any software provided that any reserved
 names are not used by derivative works. The fonts and derivatives,
 however, cannot be released under any other type of license. The

@@ -187,9 +187,6 @@ let rec matches =
       | Asc(ctx, ty) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         Asc(ctx, ty) |> rewrap;
-      | DynamicErrorHole(ctx, error) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        DynamicErrorHole(ctx, error) |> rewrap;
       | MatchScrut(ctx, rs) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         MatchScrut(ctx, rs) |> rewrap;
@@ -336,18 +333,8 @@ module Decompose = {
   };
 
   module Decomp = Transition(DecomposeEVMode);
-  let rec decompose = (~in_closure=?, env, exp) => {
-    switch (exp) {
-    | _ =>
-      Decomp.transition(
-        decompose,
-        ~mode=`Substitution,
-        ~in_closure?,
-        env,
-        exp,
-      )
-    };
-  };
+  let rec decompose = (~in_closure=?, env, exp) =>
+    Decomp.transition(decompose, ~mode=`Substitution, ~in_closure?, env, exp);
 };
 
 module TakeStep = {
@@ -458,7 +445,9 @@ let refresh_step =
       step: persistent,
     ) => {
   let eos =
-    decompose(exp, env)
+    /* (Cyrus's follow-up review of #2873, F2) refreshing a step writes
+       nothing either: it lists the steps as get_status does */
+    BuiltinsAct.dry_run(() => decompose(exp, env))
     |> List.map(~f=should_hide_eval_obj(~settings=settings.evaluation)); // NOTE: should_hide_eval_obj actually changes the eval obj to do filter bookkeeping!!!
   let* desired_id =
     ProofHacks.nth_exp(step.at_exp, step.exp_idx, exp)

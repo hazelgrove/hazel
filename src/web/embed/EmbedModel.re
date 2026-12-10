@@ -459,8 +459,10 @@ module Update = {
       };
     switch (ci) {
     | Some(InfoExp({user_term, _})) => path(user_term)
-    | Some(InfoPat({user_term: {term: Constructor(x, _), _}, _}))
-    | Some(InfoTyp({user_term: {term: Var(x), _}, _})) => Some(x)
+    | Some(InfoPat({user_term: {term: Constructor(x, _), _}, _})) =>
+      Some(x)
+    | Some(InfoTyp({user_term: {term: Var(x), _}, _})) =>
+      Some(Language.TyVar.written(x))
     | _ => None
     };
   };

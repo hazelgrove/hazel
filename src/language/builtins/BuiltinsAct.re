@@ -187,7 +187,7 @@ let type_names = ["Floats32", "Bytes", "Ints32"];
 let ctx_entries: list(Ctx.entry) =
   List.map(type_names, ~f=name =>
     Ctx.TVarEntry({
-      name,
+      name: TyVar.of_written(name),
       id: Id.invalid,
       kind: Ctx.Abstract,
     })
@@ -498,21 +498,21 @@ let fns: list(fn) = [
   {
     name: "floats32",
     arg: Atom(Int),
-    ret: Var("Floats32"),
+    ret: Var(TyVar.of_written("Floats32")),
     imp: new_of(F32),
     custom_statics: None,
   },
   {
     name: "bytes",
     arg: Atom(Int),
-    ret: Var("Bytes"),
+    ret: Var(TyVar.of_written("Bytes")),
     imp: new_of(U8),
     custom_statics: None,
   },
   {
     name: "ints32",
     arg: Atom(Int),
-    ret: Var("Ints32"),
+    ret: Var(TyVar.of_written("Ints32")),
     imp: new_of(I32),
     custom_statics: None,
   },
@@ -748,7 +748,7 @@ let fns: list(fn) = [
 
     name: "run_in",
     arg: Poly(Fresh.TPat.var("s"), st_of(var("s"), var("a"))),
-    ret: Var("a"),
+    ret: Var(TyVar.of_written("a")),
     /* the action for some scope (types are erased when run), run */
     imp: m => Some(run(Fresh.Exp.typ_ap(m, q()))),
     custom_statics: None,
@@ -762,7 +762,7 @@ let fns: list(fn) = [
   },
   {
     name: "pure_in",
-    arg: Var("a"),
+    arg: Var(TyVar.of_written("a")),
     ret: Named("ST", [var("s"), var("a")]),
     imp: v => Some(ctr("%Pure", v)),
     custom_statics: None,

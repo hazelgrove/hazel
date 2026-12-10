@@ -194,7 +194,7 @@ let collect_aliases = (e: Exp.t): list((string, Typ.t)) => {
         (cont, e: Exp.t) => {
           switch (e.term) {
           | TyAlias({term: Var(x), _}, ty, _) =>
-            found := [(x, ty), ...found^]
+            found := [(TyVar.written(x), ty), ...found^]
           | _ => ()
           };
           cont(e);
@@ -208,18 +208,20 @@ let collect_aliases = (e: Exp.t): list((string, Typ.t)) => {
 let rec seen = (~aliases: list((string, Typ.t)), t: Typ.t): Typ.t =>
   switch (Typ.term_of(t)) {
   | Parens(t) => seen(~aliases, t)
-  | Var(name) when List.Assoc.mem(aliases, ~equal=String.equal, name) =>
+  | Var(v)
+      when List.Assoc.mem(aliases, ~equal=String.equal, TyVar.written(v)) =>
+    let name = TyVar.written(v);
     seen(
       ~aliases=List.filter(aliases, ~f=((n, _)) => !String.equal(n, name)),
       List.Assoc.find_exn(aliases, ~equal=String.equal, name),
-    )
+    );
   | _ => t
   };
 /* (^ticket(915)) an action's type, the builtin Act */
 let is_act = (~aliases: list((string, Typ.t)), t: Typ.t): bool =>
   switch (Typ.term_of(seen(~aliases, t))) {
-  | Var("Act")
   | Named("Act", _) => true
+  | Var(v) => String.equal(TyVar.written(v), "Act")
   | _ => false
   };
 /* (trial/915-cells-fields) a record type's field, by its label; the record type T of Obj(T) */
@@ -679,11 +681,13 @@ and prod_components =
   | Parens(t) => prod_components(~aliases, t)
   | Prod(ts) => Some(ts)
   /* (^ticket(912)) an alias's name, seen through */
-  | Var(name) when List.Assoc.mem(aliases, ~equal=String.equal, name) =>
+  | Var(v)
+      when List.Assoc.mem(aliases, ~equal=String.equal, TyVar.written(v)) =>
+    let name = TyVar.written(v);
     prod_components(
       ~aliases=List.filter(aliases, ~f=((n, _)) => !String.equal(n, name)),
       List.Assoc.find_exn(aliases, ~equal=String.equal, name),
-    )
+    );
   | _ => None
   }
 /* A JS value as a Hazel value. */
@@ -783,16 +787,23 @@ and of_js_at =
   | Parens(t) => at(t, j)
   | Rec(tp, t) =>
     switch (tp.term) {
-    | Var(name) => of_js_at(~recs=[(name, ty), ...recs], t, j)
+    | Var(name) =>
+      of_js_at(~recs=[(TyVar.written(name), ty), ...recs], t, j)
     | _ => at(t, j)
     }
-  | Var(name) when List.Assoc.mem(recs, ~equal=String.equal, name) =>
-    at(List.Assoc.find_exn(recs, ~equal=String.equal, name), j)
+  | Var(v) when List.Assoc.mem(recs, ~equal=String.equal, TyVar.written(v)) =>
+    at(List.Assoc.find_exn(recs, ~equal=String.equal, TyVar.written(v)), j)
   /* (^ticket(915)) a page's typed array of the kind declared: copied into the interpreter's table, its handle the value
      (PageArrays); of another kind, or not one, read as before */
-  | Var(("Floats32" | "Bytes" | "Ints32") as name)
-      when PageArrays.fits(name, j) =>
-    PageArrays.adopt(name, j)
+  | Var(v)
+      when
+        List.mem(
+          ["Floats32", "Bytes", "Ints32"],
+          TyVar.written(v),
+          ~equal=String.equal,
+        )
+        && PageArrays.fits(TyVar.written(v), j) =>
+    PageArrays.adopt(TyVar.written(v), j)
   /* (trial/915-cells-fields) a page's object declared Obj(T): read as a record of T, copied into the interpreter's
      table of objects, its handle the value; after the call, each field written back to it by its type (PageArrays) */
   | Named("Obj", [t]) when PageArrays.plain_object(j) =>
@@ -1322,13 +1333,20 @@ module Direct = {
     | Rec(tp, body) =>
       switch (tp.term) {
       | Var(name) =>
-        "rec " ++ name ++ "." ++ tkey([(name, name), ...recs], body)
+        let name = TyVar.written(name);
+        "rec " ++ name ++ "." ++ tkey([(name, name), ...recs], body);
       | _ => raise(No)
       }
     /* (^ticket(915)) a page's typed array */
-    | Var(("Floats32" | "Bytes" | "Ints32") as name)
-        when !List.Assoc.mem(recs, ~equal=String.equal, name) =>
-      "%" ++ name
+    | Var(v)
+        when
+          List.mem(
+            ["Floats32", "Bytes", "Ints32"],
+            TyVar.written(v),
+            ~equal=String.equal,
+          )
+          && !List.Assoc.mem(recs, ~equal=String.equal, TyVar.written(v)) =>
+      "%" ++ TyVar.written(v)
     /* (^ticket(915), trial/915-cells-types) Cell(T), Act(T): a ? parameter keyed as ? */
     | Named(name, ts) =>
       "%"
@@ -1345,8 +1363,9 @@ module Direct = {
          )
       ++ ")"
     | Var(name) =>
+      let name = TyVar.written(name);
       List.Assoc.mem(recs, ~equal=String.equal, name)
-        ? "'" ++ name : "alias " ++ name
+        ? "'" ++ name : "alias " ++ name;
     | _ => raise(No)
     };
   /* the type's memo pair, K[i] in the JavaScript */
@@ -1393,8 +1412,13 @@ module Direct = {
     | Parens(t) => atom_type(t)
     | Atom(Int | Nat | SInt | Float | Bool | String) => true
     /* (^ticket(915)) a page's typed array crosses as itself; (trial/915-cells-fields) and an object, Obj(T) */
-    | Var("Floats32" | "Bytes" | "Ints32")
     | Named("Obj", _) => true
+    | Var(v) =>
+      List.mem(
+        ["Floats32", "Bytes", "Ints32"],
+        TyVar.written(v),
+        ~equal=String.equal,
+      )
     | _ => false
     };
   /* (^ticket(915)) the JS class of a page's typed array, by its Hazel type's name */
@@ -1549,12 +1573,14 @@ module Direct = {
     | Rec(tp, body) =>
       switch (tp.term) {
       | Var(name) =>
+        let name = TyVar.written(name);
         let key =
           "in rec " ++ name ++ " " ++ string_of_int(List.length(recs));
         named(st, key, x, v => inn(st, [(name, key), ...recs], body, v));
       | _ => raise(No)
       }
     | Var(name) =>
+      let name = TyVar.written(name);
       switch (List.Assoc.find(recs, ~equal=String.equal, name)) {
       | Some(key) => named(st, key, x, _ => raise(No))
       | None =>
@@ -1568,7 +1594,7 @@ module Direct = {
           | None => raise(No)
           }
         }
-      }
+      };
     /* (trial/915-cells-fields) a page's object declared Obj(T), as itself: compiled code writes its fields in place */
     | Named("Obj", _) => "$OBJ(" ++ x ++ ")"
     | _ => raise(No)
@@ -1734,12 +1760,14 @@ module Direct = {
     | Rec(tp, body) =>
       switch (tp.term) {
       | Var(name) =>
+        let name = TyVar.written(name);
         let key =
           "out rec " ++ name ++ " " ++ string_of_int(List.length(recs));
         named(st, key, y, v => out(st, [(name, key), ...recs], body, v));
       | _ => raise(No)
       }
     | Var(name) =>
+      let name = TyVar.written(name);
       switch (List.Assoc.find(recs, ~equal=String.equal, name)) {
       | Some(key) => named(st, key, y, _ => raise(No))
       | None =>
@@ -1753,7 +1781,7 @@ module Direct = {
           | None => raise(No)
           }
         }
-      }
+      };
     /* (^ticket(915), trial/915-cells-types) an action, done: its answer converted by T, or as it is for Act(?) */
     | Named("Act", [a]) =>
       switch (Typ.term_of(a)) {

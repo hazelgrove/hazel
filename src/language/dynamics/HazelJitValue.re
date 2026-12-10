@@ -405,7 +405,7 @@ let rec shape = (ts: types, depth: int, t: Typ.t): option(Typ.t) =>
   | Parens(t)
   | Rec(_, t) => shape(ts, depth, t)
   | Var(x) when depth < 8 =>
-    switch (Stdlib.Hashtbl.find_opt(ts.aliases, x)) {
+    switch (Stdlib.Hashtbl.find_opt(ts.aliases, TyVar.written(x))) {
     | Some(t) => shape(ts, depth + 1, t)
     | None => None
     }
