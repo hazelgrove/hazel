@@ -254,6 +254,7 @@ let source_menu_view = (~globals: Globals.t): list(Node.t) =>
             Effect.Many([
               Effect.Stop_propagation,
               Effect.Prevent_default,
+              globals.inject_global(CloseTypeSourceMenu),
               globals.inject_global(action),
             ])
           ),
