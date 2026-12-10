@@ -112,10 +112,7 @@ module Local = {
         (~z: Zipper.t, ~ids: list(Id.t), ~info_map: Id.Map.t(Info.t), ~root) => {
       let def_ids =
         List.filter_map(ids, ~f=(id: Id.t) =>
-          Option.bind(
-            Id.Map.find_opt(id, info_map),
-            ~f=Utils.def_id_of_binding,
-          )
+          Option.bind(Id.Map.find(info_map, id), ~f=Utils.def_id_of_binding)
         );
       collapse_terms(~z, ~ids=def_ids, ~root);
     };
@@ -167,7 +164,7 @@ module Local = {
       | None => z
       | Some(node_map) =>
         let all_top_level_ids =
-          Id.Map.bindings(node_map) |> List.map(~f=fst);
+          Id.Map.to_alist(node_map) |> List.map(~f=fst);
         let expanded_ids =
           List.filter_map(
             ~f=(path: string) => path_to_id_opt(node_map, path),

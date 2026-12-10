@@ -71,9 +71,11 @@ let check_no_violations =
 let elab_type_of =
     (info_map: Statics.Map.t, exp: Language.Exp.t): option(Typ.t) =>
   switch (Statics.Map.lookup_exp(Exp.rep_id(exp), info_map)) {
-  | Some({ana, ty, ctx, _}) =>
+  | Some({ana, elab_syn_ty, ctx, _}) =>
     Some(
-      Typ.match_synswitch(ana, ty) |> Typ.normalize(ctx) |> Typ.all_ids_temp,
+      Typ.match_synswitch(ana, elab_syn_ty)
+      |> Typ.normalize(ctx)
+      |> Typ.all_ids_temp,
     )
   | None => None
   };
@@ -215,17 +217,15 @@ let differing_subs =
 
 let has_duplicate_sum_constructor = (info_map: Statics.Map.t): bool =>
   Id.Map.fold(
-    (_, info: Info.t, found) =>
-      found
-      || List.exists(
-           Info.marks_of(info),
-           ~f=
-             fun
-             | Mark.TypDuplicateConstructor(_) => true
-             | _ => false,
-         ),
-    info_map,
-    false,
+    info_map, ~init=false, ~f=(~key as _, ~data as info: Info.t, found) =>
+    found
+    || List.exists(
+         Info.marks_of(info),
+         ~f=
+           fun
+           | Mark.TypDuplicateConstructor(_) => true
+           | _ => false,
+       )
   );
 
 /* Temporary domain restriction until the recovery policy is decided:
@@ -327,7 +327,7 @@ let show_elab_id_mismatch = ({info_id, elab_id}: elab_id_mismatch) =>
 let collect_user_term_ids = (exp: Language.Exp.t): Id.Set.t => {
   let acc = ref(Id.Set.empty);
   let f_exp = (continue, e: Language.Exp.t): Language.Exp.t => {
-    acc := Id.Set.add(Exp.rep_id(e), acc^);
+    acc := Id.Set.add(acc^, Exp.rep_id(e));
     continue(e);
   };
   let _ = TermBase.Exp.map_term(~f_exp, exp);
@@ -337,20 +337,17 @@ let collect_user_term_ids = (exp: Language.Exp.t): Id.Set.t => {
 let elab_ids_outside_user_term =
     (info_map: Statics.Map.t, exp: Language.Exp.t): list(elab_id_mismatch) => {
   let user_ids = collect_user_term_ids(exp);
-  Id.Map.fold(
-    (info_id, info, acc) =>
-      switch (info) {
-      | Info.InfoExp({elab_term, _}) =>
-        let elab_id = Exp.rep_id(elab_term);
-        let mismatch = {
-          info_id,
-          elab_id,
-        };
-        Id.Set.mem(elab_id, user_ids) ? acc : [mismatch, ...acc];
-      | _ => acc
-      },
-    info_map,
-    [],
+  Id.Map.fold(info_map, ~init=[], ~f=(~key as info_id, ~data as info, acc) =>
+    switch (info) {
+    | Info.InfoExp({elab_term, _}) =>
+      let elab_id = Exp.rep_id(elab_term);
+      let mismatch = {
+        info_id,
+        elab_id,
+      };
+      Id.Set.mem(user_ids, elab_id) ? acc : [mismatch, ...acc];
+    | _ => acc
+    }
   );
 };
 
