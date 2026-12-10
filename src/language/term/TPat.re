@@ -9,7 +9,6 @@ include TermBase.TPat;
 
 let fast_equal = Equality.syntactic.tpat;
 let equal = fast_equal;
-let fast_equal_with_annotations = Equality.syntactic_with_annotations.tpat;
 
 let rep_id: t => Id.t = IdTagged.rep_id;
 

@@ -5,6 +5,10 @@ type ok_ana =
       syn: Typ.t,
       meet: Typ.t,
     })
+  | Inconsistent({
+      ana: Typ.t,
+      syn: Typ.t,
+    })
   | InternallyInconsistent({
       ana: Typ.t,
       nomeet: list(Typ.t),

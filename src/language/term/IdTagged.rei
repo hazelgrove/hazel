@@ -35,6 +35,11 @@ module IdTag: {
     ) =>
     t;
   let rep_id: t => option(Util.Id.t);
+  [@deriving eq]
+  type annotation_entry = {
+    lexeme: option(string),
+    masks: list((list(int), list((int, int)))),
+  };
 };
 [@deriving (show({with_path: false}), sexp, yojson)]
 type t('a) = Annotated.t('a, IdTag.t);
@@ -56,6 +61,12 @@ let rep_id: Annotated.t('a, IdTag.t) => Util.Id.t;
 let fast_copy: (Util.Id.t, t('a)) => t('a);
 let ids: t('a) => list(Util.Id.t);
 let replace_temp: t('a) => t('a);
+let derived: (~salt: string, Util.Id.t, 'a) => t('a);
+type annotation_entry = IdTag.annotation_entry;
+let annotation_entry_of: t('a) => annotation_entry;
+let with_annotation_trace:
+  (~trace: 'a => list(annotation_entry), ~eq: ('a, 'a) => bool, 'a, 'a) =>
+  bool;
 module FreshGrammar: {
   type exp = Grammar.exp_t(IdTag.t);
   type pat = Grammar.pat_t(IdTag.t);

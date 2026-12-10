@@ -19,8 +19,20 @@ let format_diagnostic_with_location:
   ) =>
   string;
 let format_error_with_location:
-  (~source: string, ~path: string, Haz3lcore.Measured.t, Language.Info.t) =>
+  (
+    ~source: string,
+    ~path: string,
+    ~info_map: Language.Statics.Map.t,
+    Haz3lcore.Measured.t,
+    Language.Info.t
+  ) =>
   option(string);
 let format_warning_with_location:
-  (~source: string, ~path: string, Haz3lcore.Measured.t, Language.Info.t) =>
+  (
+    ~source: string,
+    ~path: string,
+    ~info_map: Language.Statics.Map.t,
+    Haz3lcore.Measured.t,
+    Language.Info.t
+  ) =>
   option(string);

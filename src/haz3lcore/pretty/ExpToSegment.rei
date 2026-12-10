@@ -77,3 +77,5 @@ let exp_to_segment:
   (~already_paren: bool=?, ~settings: Settings.t, Language.Exp.t) => Segment.t;
 let any_to_segment:
   (~already_paren: bool=?, ~settings: Settings.t, Language.Any.t) => Segment.t;
+let collect_shard_masks:
+  Language.Any.t => Util.Id.Map.t(Language.IdTagged.IdTag.incomplete_mask);

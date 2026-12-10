@@ -10,3 +10,4 @@ type t =
   | Mod(Mod.cls)
   | Sig(Sig.cls)
   | MPat(MPat.cls);
+let elements_noun: t => string;

@@ -8,7 +8,9 @@ let validate_label_name:
     ~duplicate_labels: list(string)
   ) =>
   (Typ.t, list(Mark.t), bool);
-let tup_label_self_type:
+let tup_label_type:
+  (~lab_name: option(string), ~label_is_empty_hole: bool, Typ.t) => Typ.t;
+let tup_label_syn_type:
   (
     ~lab_name: option(string),
     ~label_invalid: bool,
@@ -18,7 +20,7 @@ let tup_label_self_type:
     ~malformed_source: Any.t
   ) =>
   (Typ.t, list(Mark.t));
-let standalone_tup_label_self_type:
+let standalone_tup_label_syn_type:
   (
     ~lab_name: option(string),
     ~value_ty: Typ.t,
@@ -27,6 +29,8 @@ let standalone_tup_label_self_type:
   ) =>
   (Typ.t, list(Mark.t));
 let expected_labels_of_ana: (Ctx.t, Typ.t) => option(list(string));
+let shape_mismatch_message:
+  (Ctx.t, ~ana: Typ.t, ~syn: Typ.t) => option(string);
 let expand_duplicate_labels:
   (
     ~match_tup_label: 'a => option((string, 'b)),
@@ -48,7 +52,7 @@ let collect_malformed_labels:
     list('info)
   ) =>
   list(Any.t);
-let finalize_tuple_type:
+let tuple_syn_type:
   (
     ~duplicate_labels: list(string),
     ~invalid_labels: list(string),

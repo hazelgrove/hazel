@@ -21,6 +21,7 @@ type cls =
 include (module type of TermBase.Pat);
 let fast_equal: (Equality.Pat.t, Equality.Pat.t) => bool;
 let equal: (Equality.Pat.t, Equality.Pat.t) => bool;
+let fast_equal_with_annotations: (Equality.Pat.t, Equality.Pat.t) => bool;
 let rep_id: t => Util.Id.t;
 let term_of: t => TermBase.Pat.term;
 let unwrap: t => (term, term => t);

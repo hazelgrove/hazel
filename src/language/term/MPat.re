@@ -8,10 +8,6 @@ type cls =
 
 include TermBase.MPat;
 
-let fast_equal = Equality.syntactic.mpat;
-let equal = fast_equal;
-let fast_equal_with_annotations = Equality.syntactic_with_annotations.mpat;
-
 let fresh: term => t = IdTagged.fresh;
 
 let rep_id: t => Id.t = IdTagged.rep_id;

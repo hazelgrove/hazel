@@ -51,8 +51,9 @@ type cls =
 include (module type of TermBase.Exp);
 let fast_equal: (Equality.Exp.t, Equality.Exp.t) => bool;
 let equal: (Equality.Exp.t, Equality.Exp.t) => bool;
-let lexeme_trace: t => list(option(string));
-let fast_equal_with_lexemes: (t, t) => bool;
+type annotation_entry = IdTagged.annotation_entry;
+let annotation_trace: t => list(annotation_entry);
+let fast_equal_with_annotations: (t, t) => bool;
 let temp: term => t;
 let fresh: term => t;
 let hole: list(TermBase.Any.t) => term;

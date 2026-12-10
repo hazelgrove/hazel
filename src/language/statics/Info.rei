@@ -18,13 +18,13 @@ type exp = {
   ctx: Ctx.t,
   ana: Typ.t,
   elab_syn_ty: Typ.t,
+  syn_ty: Typ.t,
   marks: list(Mark.t),
   co_ctx: CoCtx.t,
   probe_targets: SubexpProbeTargets.t,
   cls: Cls.t,
   message: Message.t,
   warnings: list(Warning.list_item),
-  ty: Typ.t,
   label_inference: option(label_inference(exp)),
   inferred_label: option(LabeledTuple.label),
   label_sort: bool,
@@ -40,6 +40,7 @@ type pat = {
   probe_targets: SubexpProbeTargets.t,
   ana: Typ.t,
   elab_syn_ty: Typ.t,
+  syn_ty: Typ.t,
   marks: list(Mark.t),
   cls: Cls.t,
   message: Message.t,
@@ -135,7 +136,6 @@ let is_typable_term: option(t) => bool;
 let exp_co_ctx: exp => CoCtx.t;
 let exp_probe_targets: exp => SubexpProbeTargets.t;
 let pat_probe_targets: pat => SubexpProbeTargets.t;
-let exp_ty: exp => Typ.t;
 let pat_ctx: pat => Ctx.t;
 let pat_constraint: pat => Coverage.Constraint.t;
 let is_syntax_error: t => bool;

@@ -1,6 +1,8 @@
 include (module type of TermBase.Any);
 let fast_equal: (Equality.Any.t, Equality.Any.t) => bool;
 let equal: (Equality.Any.t, Equality.Any.t) => bool;
+let fast_equal_with_annotations: (Equality.Any.t, Equality.Any.t) => bool;
+let annotation_trace: TermBase.Any.t => list(IdTagged.annotation_entry);
 let is_exp: t => option(TermBase.Exp.t);
 let is_pat: t => option(TermBase.Pat.t);
 let is_typ: t => option(TermBase.Typ.t);

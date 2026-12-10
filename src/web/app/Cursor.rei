@@ -1,5 +1,6 @@
 type cursor('update) = {
   info: option(Language.Info.t),
+  inspected: option(Language.Info.t),
   implied_hole: Core.Lazy.t(option(Language.Info.t)),
   selected_text: option(unit => string),
   selection: option(Haz3lcore.Segment.t),

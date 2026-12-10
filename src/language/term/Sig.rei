@@ -6,6 +6,8 @@ type cls =
   | SigLet
   | SigType;
 include (module type of TermBase.Sig);
+let fast_equal: (t, t) => bool;
+let fast_equal_with_annotations: (t, t) => bool;
 let fresh: term => t;
 let rep_id: t => Id.t;
 let hole: list(TermBase.Any.t) => TermBase.Sig.term;

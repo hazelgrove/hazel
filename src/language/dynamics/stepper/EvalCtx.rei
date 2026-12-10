@@ -35,7 +35,6 @@ type term =
   | ListConcat1(t, DHExp.t)
   | ListConcat2(DHExp.t, t)
   | Asc(t, Typ.t)
-  | DynamicErrorHole(t, InvalidOperationError.t)
   | MatchScrut(t, list((Pat.t, DHExp.t)))
   | MatchRule(
       DHExp.t,

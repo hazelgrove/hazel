@@ -70,7 +70,8 @@ module Model: {
       ~editor_active: bool,
       ~indicated: option(Haz3lcore.Indicated.piece),
       ~selection_ids: list(Util.Id.t),
-      ~info: Haz3lcore.ProjectorBase.info,
+      ~error: bool,
+      ~warning: bool,
       ~id: Util.Id.t,
       ~sort: Haz3lcore.Sort.t
     ) =>
@@ -83,7 +84,9 @@ module Model: {
       ~dynamics: Language.Dynamics.Map.t,
       ~sample_focus: Language.Sample.Focus.t,
       ~editor_active: bool,
-      ~elaborated: option(Language.Exp.t)
+      ~elaborated: option(Language.Exp.t),
+      ~error_ids: list(Util.Id.t),
+      ~warning_ids: list(Util.Id.t)
     ) =>
     list(projector_data);
 };

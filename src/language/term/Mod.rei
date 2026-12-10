@@ -8,7 +8,9 @@ type cls =
   | ModExp
   | ModuleMod;
 include (module type of TermBase.Mod);
+let fast_equal: (TermBase.Mod.t, TermBase.Mod.t) => bool;
 let equal: (TermBase.Mod.t, TermBase.Mod.t) => bool;
+let fast_equal_with_annotations: (TermBase.Mod.t, TermBase.Mod.t) => bool;
 let rep_id: t => Id.t;
 let fresh: term => t;
 let hole: list(TermBase.Any.t) => TermBase.Mod.term;
