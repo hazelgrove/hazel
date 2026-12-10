@@ -117,6 +117,25 @@ let inspect = (info: Info.t): list(token) => {
     | _ => fail("a binding link jumps to one binding")
     };
   };
+  let definition = (source: H.t): option(Id.t) => {
+    injected := [];
+    let callback =
+      Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.wrap_callback(() => ()));
+    H.trigger(
+      source,
+      ~event_name="oncontextmenu",
+      ~extra_fields=[
+        ("clientX", Js_of_ocaml.Js.Unsafe.inject(0)),
+        ("clientY", Js_of_ocaml.Js.Unsafe.inject(0)),
+        ("stopPropagation", callback),
+        ("preventDefault", callback),
+      ],
+    );
+    switch (injected^) {
+    | [OpenTypeSourceMenu(_, _, _, site)] => site
+    | _ => fail("a type source opens its menu")
+    };
+  };
   let text = node => String.strip(H.inner_text(node));
   let rec go = (~jumps_to as link: option(Id.t), node: H.t): list(token) =>
     switch (node) {
@@ -125,7 +144,9 @@ let inspect = (info: Info.t): list(token) => {
     | Element({children, _}) =>
       let link =
         H.has_class(node, ~cls="binding-link")
-          ? Some(jumps_to(node)) : link;
+          ? Some(jumps_to(node))
+          : H.has_class(node, ~cls="type-source")
+              ? Option.first_some(definition(node), link) : link;
       /* A tag follows the token it tags, in the span around both. */
       let tag =
         List.find_map(children, ~f=child =>
