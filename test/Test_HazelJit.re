@@ -687,6 +687,62 @@ let step_limit_tests = [
   ),
 ];
 
+/* (Cyrus's follow-up review of #2859, bugs 2 and 3) host builtins the interpreter stops at, so compiled only:
+   to_fixed clamps its digits to 0 to 20, as the runtime had it before a second to_fixed replaced it; and a missing
+   method called directly is the invalid operation NoMethod, which try_act does not catch, as call reached another way */
+let compiled_string = (src: string): string =>
+  Js.to_string(
+    Js.Unsafe.coerce(run_js(HazelJit.Runtime.source, compiled_src(src))),
+  );
+let host_builtin_tests = [
+  test_case("to_fixed: 25 digits clamped to 20", `Quick, () =>
+    check(
+      string,
+      "to_fixed(1.5, 25)",
+      "1.50000000000000000000",
+      compiled_string("to_fixed(1.5, 25)"),
+    )
+  ),
+  test_case("to_fixed: negative digits clamped to 0", `Quick, () =>
+    check(
+      string,
+      "to_fixed(1.5, 0 - 1)",
+      "2",
+      compiled_string("to_fixed(1.5, 0 - 1)"),
+    )
+  ),
+  test_case("to_fixed: digits past 2^53 clamped to 20", `Quick, () =>
+    check(
+      string,
+      "to_fixed(1.5, 2 ** 70)",
+      "1.50000000000000000000",
+      compiled_string("to_fixed(1.5, 2 ** 70)"),
+    )
+  ),
+  test_case(
+    "a missing method called directly is NoMethod, under try_act too",
+    `Quick,
+    () =>
+    switch (
+      run_js(
+        HazelJit.Runtime.source,
+        compiled_src(
+          "let o = obj((x = 1)) in run_act(try_act(call(o, \"nope\", ()), 42))",
+        ),
+      )
+    ) {
+    | _ => fail("try_act caught a missing method")
+    | exception (Js_error.Exn(e)) =>
+      check(
+        string,
+        "the error",
+        "hazel-jit: invalid operation: no method nope",
+        Js_error.message(e),
+      )
+    }
+  ),
+];
+
 /* (^ticket(761)) undefined compiled: List.head's empty case, say; a run that reaches it stops, for the interpreter */
 let head_src = "let head = fun xs -> case xs | [] => undefined | x :: _ => x end in ";
 let undefined_tests = [
@@ -1704,6 +1760,7 @@ let tests = (
   @ partial_tests
   @ string_builtin_tests
   @ step_limit_tests
+  @ host_builtin_tests
   @ undefined_tests
   @ positional_tests
   @ label_tests
