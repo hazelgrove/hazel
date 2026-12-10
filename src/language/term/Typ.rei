@@ -464,6 +464,14 @@ let canonicalize: (Ctx.t, t) => t;
    unrolling on the way here. */
 let meet: (~seen: list((t, t))=?, Ctx.t, t, t) => option(t);
 
+/* Coercive subtyping `from ≲ to_`, checked only at coercion sites: an
+   ascription, an annotated binder, an application argument. Consistency, or,
+   structurally through tuple components, a signature with more members than
+   `to_` declares; the runtime coercion is the sealing cast in Ascriptions.re.
+   Returns the coerced expression's type: the meet, or the sealed signature.
+   Everywhere else the relation is `meet`. */
+let coercion: (Ctx.t, ~from: t, ~to_: t) => option(t);
+
 /* REQUIRES NORMALIZED TYPES
    Remove synswitches from t1 by matching against t2 */
 let match_synswitch: (t, t) => t;

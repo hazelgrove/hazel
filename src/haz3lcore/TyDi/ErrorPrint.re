@@ -115,11 +115,6 @@ let module_missing_members_parts = (names: list(Var.t)): list(part) => [
   ...codes(names),
 ];
 
-let module_extra_members_parts = (names: list(Var.t)): list(part) => [
-  Text("Module has members its signature does not declare: "),
-  ...codes(names),
-];
-
 /* A labeled tuple, in a term or a type, lacking the label projected. */
 let label_not_found_parts =
     (name: LabeledTuple.label, labels: list(LabeledTuple.label)): list(part) =>
@@ -205,11 +200,17 @@ let core_mark_string =
     | Some(message) => message
     | None =>
       let shown = Typ.show_vars_in(~ctx, [ana, syn]);
-      prn(
-        "Expecting type %s but got inconsistent type %s",
-        Print.typ_among(shown, ana),
-        Print.typ_among(shown, syn),
-      );
+      Option.is_some(Typ.coercion(ctx, ~from=syn, ~to_=ana))
+        ? prn(
+            "Expecting type %s but got the wider type %s; an ascription seals the extra members",
+            Print.typ_among(shown, ana),
+            Print.typ_among(shown, syn),
+          )
+        : prn(
+            "Expecting type %s but got inconsistent type %s",
+            Print.typ_among(shown, ana),
+            Print.typ_among(shown, syn),
+          );
     };
   switch (m) {
   | BadLabel(_) => "Invalid label"
@@ -333,8 +334,6 @@ let exp_mark_to_string =
     string_of_parts(label_not_found_parts(name, labels))
   | ModuleMissingMembers(names) =>
     string_of_parts(module_missing_members_parts(names))
-  | ModuleExtraMembers(names) =>
-    string_of_parts(module_extra_members_parts(names))
   | ModuleMemberNotFound(not_found) =>
     member_not_found_string("member", not_found)
   | ModuleMemberIsType(name) =>
