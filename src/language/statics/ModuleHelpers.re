@@ -8,7 +8,6 @@ type value_export = {
 type lowered = {
   expanded: Exp.t,
   value_exports: list(value_export),
-  type_exports: list((Var.t, Typ.t)),
 };
 
 /* Collect module variable references from type annotations.
@@ -16,6 +15,7 @@ type lowered = {
    We filter to names that are expression variables (not type aliases). */
 let collect_module_refs_in_typ = (ctx: Ctx.t, id: Id.t, typ: Typ.t): CoCtx.t => {
   Typ.free_vars(typ)
+  |> List.filter_map(~f=TyVar.as_written)
   |> List.filter_map(~f=name =>
        switch (Ctx.lookup_var(ctx, name)) {
        | Some(_) =>
@@ -57,13 +57,6 @@ let rec mpat_to_pat = (mp: MPat.t): Pat.t =>
       Pat.fresh(Asc(mpat_to_pat(inner), Typ.desugar_sig(Ctx.empty, typ))),
     )
   | _ => IdTagged.fast_copy(MPat.rep_id(mp), Pat.fresh(Wild))
-  };
-
-let rec mpat_names = (mp: MPat.t): list(Var.t) =>
-  switch (mp.term) {
-  | Var(name) => [name]
-  | Asc(inner, _) => mpat_names(inner)
-  | _ => []
   };
 
 let single_bound_var = (p: Pat.t): option(Var.t) =>
@@ -111,7 +104,7 @@ let modlet_bound_vars = (pat: Pat.t): list(Var.t) =>
 let item_bound_names = (item: Mod.t): list(Var.t) =>
   switch (item.term) {
   | ModLet(pat, _) => modlet_bound_vars(pat)
-  | ModuleMod(mp, _) => mpat_names(mp)
+  | ModuleMod(mp, _) => MPat.names(mp)
   | ModType(_, _)
   | ModExp(_)
   | Invalid(_)
@@ -147,7 +140,7 @@ let value_exports = (items: list(Mod.t)): list(value_export) => {
              );
         | ModuleMod(mp, _) =>
           let pat = mpat_to_pat(mp);
-          mpat_names(mp)
+          MPat.names(mp)
           |> List.filter(~f=keep)
           |> List.map(~f=name =>
                {
@@ -213,34 +206,49 @@ let type_exports_alias_type =
   | _ => Some(type_exports_type(exports))
   };
 
+/* Each type item is resolved where it is written, as statics binds it in
+   the lowered body: a name shadowing one in scope is renamed, its
+   definition's names refer to the latest bindings, and an unbound name is
+   unknown, so no later binding outside the module can capture it. Items
+   are exported under their written names, with the module's own earlier
+   items expanded. */
 let rec collect_type_exports =
         (ctx: Ctx.t, items: list(Mod.t)): list((Var.t, Typ.t)) =>
   items
   |> List.fold(
        ~f=
-         ((ctx, acc), item: Mod.t) =>
+         ((ctx, locals, acc), item: Mod.t) =>
            switch (item.term) {
            | ModType(tpat, typ) =>
              switch (tpat.term) {
-             | Var(name) =>
+             | Var(written) =>
+               let (ctx_self, name, bound) =
+                 Typ.bind_tvar(ctx, ~name=written, tpat, Abstract);
+               let def = Typ.resolve_vars(ctx_self, typ);
                let (resolved, alias_ty) =
-                 switch (Typ.recursive_def(name, typ)) {
-                 | Typ.Recursive(ty_rec) => (ty_rec, ty_rec)
+                 switch (Typ.recursive_def(bound, def)) {
+                 | Typ.Recursive(ty_rec) =>
+                   let ty_rec = Typ.unbound_to_unknown(ctx, ty_rec);
+                   (ty_rec, ty_rec);
                  | Typ.Plain =>
-                   let locals = List.map(~f=fst, acc);
+                   let def = Typ.unbound_to_unknown(ctx, def);
                    (
                      Typ.normalize(
-                       ~expand=n => List.mem(locals, n, ~equal=String.equal),
+                       ~expand=n => List.mem(locals, n, ~equal=TyVar.equal),
                        ctx,
-                       typ,
+                       def,
                      ),
-                     typ,
+                     def,
                    );
                  };
                let ctx =
-                 Ctx.extend_alias(ctx, name, TPat.rep_id(tpat), alias_ty);
-               (ctx, [(name, resolved), ...acc]);
-             | _ => (ctx, acc)
+                 Typ.bind_named(ctx, ~name, bound, Singleton(alias_ty));
+               (
+                 ctx,
+                 [name, ...locals],
+                 [(TyVar.written(written), resolved), ...acc],
+               );
+             | _ => (ctx, locals, acc)
              }
            | ModuleMod(mp, def) =>
              let rhs_exports_ty =
@@ -250,25 +258,25 @@ let rec collect_type_exports =
                  |> type_exports_alias_type
                | Var(rhs)
                | Constructor(rhs, _) =>
-                 switch (Ctx.lookup_tvar(ctx, rhs)) {
+                 switch (Ctx.lookup_tvar(ctx, TyVar.of_written(rhs))) {
                  | Some(Singleton(exports_ty)) => Some(exports_ty)
                  | _ => None
                  }
                | _ => None
                };
-             switch (mpat_names(mp), rhs_exports_ty) {
+             switch (MPat.names(mp), rhs_exports_ty) {
              | ([name], Some(exports_ty)) =>
+               let local = TyVar.of_written(name);
                let ctx =
-                 Ctx.extend_alias(ctx, name, MPat.rep_id(mp), exports_ty);
-               (ctx, [(name, exports_ty), ...acc]);
-             | _ => (ctx, acc)
+                 Typ.extend_alias(ctx, local, MPat.rep_id(mp), exports_ty);
+               (ctx, [local, ...locals], [(name, exports_ty), ...acc]);
+             | _ => (ctx, locals, acc)
              };
-           | _ => (ctx, acc)
+           | _ => (ctx, locals, acc)
            },
-       ~init=(ctx, []),
+       ~init=(ctx, [], []),
      )
-  |> snd
-  |> List.rev;
+  |> (((_, _, acc)) => List.rev(acc));
 
 /* Funlet patterns are deliberately left unascribed: Asc(f(args), member_ty)
    would be read by FunctionSugar.detect as a RETURN-type annotation. */
@@ -330,8 +338,7 @@ let wrap_item =
     Exp.fresh(Let(Pat.fresh(Wild), e, body));
   };
 
-let lower =
-    (~ctx: Ctx.t, ~ana: option(Typ.t)=?, items: list(Mod.t)): lowered => {
+let lower = (~ana: option(Typ.t)=?, items: list(Mod.t)): lowered => {
   let ana_labels =
     switch (ana) {
     | Some(ana) => extract_ana_labels(ana)
@@ -346,7 +353,6 @@ let lower =
         items,
       ),
     value_exports,
-    type_exports: collect_type_exports(ctx, items),
   };
 };
 
@@ -424,13 +430,11 @@ let reclassify_expanded_module_items =
     items,
   );
 
-/* Construct module export product type from lowered value exports. */
+/* Construct module export product type from lowered value exports. `ctx`
+   is the module's enclosing context: the aliases a member's context adds
+   to it are the module's own. */
 let module_actual_type =
-    (
-      ~local_names: list(string),
-      value_exports: list(value_export),
-      m: StaticsBase.Map.t,
-    )
+    (~ctx: Ctx.t, value_exports: list(value_export), m: StaticsBase.Map.t)
     : Typ.t => {
   let fields =
     value_exports
@@ -441,11 +445,19 @@ let module_actual_type =
              /* Scope escape: only module-LOCAL aliases must be inlined
                 (they are unbound outside the braces); globals/builtins
                 stay compact per the type-normalization invariant. */
+             let local_names =
+               List.filter_map(
+                 ~f=
+                   fun
+                   | Ctx.TVarEntry({name, _}) => Some(name)
+                   | _ => None,
+                 Ctx.added_bindings(pat_ctx, ctx).entries,
+               );
              Typ.normalize(
-               ~expand=n => List.mem(local_names, n, ~equal=String.equal),
+               ~expand=n => List.mem(local_names, n, ~equal=TyVar.equal),
                pat_ctx,
                ty,
-             )
+             );
            | None => Typ.temp(Unknown(Internal))
            };
          TupLabel(Label(name) |> Typ.temp, ty) |> Typ.temp;
