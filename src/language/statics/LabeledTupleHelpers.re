@@ -10,8 +10,9 @@ let align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t => {
     | Ok(aligned) => aligned
     | Error(_) => exp
     }
-  and go = (seen, expected_ty, exp: Exp.t): Result.t(Exp.t, Typ.t) =>
-    switch (Typ.term_of(MatchedTyp.head(ctx, expected_ty))) {
+  and go = (seen, expected_ty, exp: Exp.t): Result.t(Exp.t, Typ.t) => {
+    let normalized = Typ.weak_head_normalize(ctx, expected_ty);
+    switch (Typ.term_of(MatchedTyp.head_of_whnf(ctx, normalized))) {
     | Prod(tys) =>
       let align_entry = (expected_entry, exp_entry) =>
         switch (Typ.match_tup_label(expected_entry)) {
@@ -71,7 +72,6 @@ let align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t => {
                 TupLabel(Label(label) |> Exp.fresh, inner) |> Exp.fresh,
               ])
               |> Exp.fresh;
-            let normalized = Typ.weak_head_normalize(ctx, expected_ty);
             switch (Typ.term_of(normalized)) {
             | Rec(_) when List.exists(seen, ~f=Typ.equal(normalized)) =>
               Error(normalized)
@@ -107,6 +107,7 @@ let align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t => {
       };
     | _ => Ok(exp)
     };
+  };
   align(expected_ty, exp);
 };
 
