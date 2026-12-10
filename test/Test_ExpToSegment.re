@@ -2028,6 +2028,117 @@ let renamed_binder_tests = (
         );
       },
     ),
+    test_case(
+      "type-position keywords (abs, poly, rec) stay unquoted in exp labels and quoted in typ labels",
+      `Quick,
+      () => {
+        check(
+          bool,
+          "abs is not an Exp keyword",
+          false,
+          Token.is_keyword_for_sort(Sort.Exp, "abs"),
+        );
+        check(
+          bool,
+          "poly is not an Exp keyword",
+          false,
+          Token.is_keyword_for_sort(Sort.Exp, "poly"),
+        );
+        check(
+          bool,
+          "rec is not an Exp keyword",
+          false,
+          Token.is_keyword_for_sort(Sort.Exp, "rec"),
+        );
+        check(
+          bool,
+          "abs is a Typ keyword",
+          true,
+          Token.is_keyword_for_sort(Sort.Typ, "abs"),
+        );
+        check(
+          bool,
+          "poly is a Typ keyword",
+          true,
+          Token.is_keyword_for_sort(Sort.Typ, "poly"),
+        );
+        check(
+          bool,
+          "rec is a Typ keyword",
+          true,
+          Token.is_keyword_for_sort(Sort.Typ, "rec"),
+        );
+        check(
+          bool,
+          "typfun is an Exp keyword",
+          true,
+          Token.is_keyword_for_sort(Sort.Exp, "typfun"),
+        );
+        let exp_tuple =
+          IdTagged.FreshGrammar.Exp.(
+            tuple([
+              tup_label(label("abs"), int(1)),
+              tup_label(label("poly"), int(2)),
+              tup_label(label("rec"), int(3)),
+            ])
+          );
+        check(
+          string,
+          "exp record labels unquoted",
+          "(abs=1, poly=2, rec=3)",
+          print_seg(exp_to_segment(exp_tuple)),
+        );
+        let typ_tuple =
+          IdTagged.FreshGrammar.Typ.(
+            prod([
+              tup_label(label("abs"), int()),
+              tup_label(label("poly"), bool()),
+              tup_label(label("rec"), string()),
+            ])
+          );
+        check(
+          string,
+          "typ record labels quoted",
+          "(`abs`=Int, `poly`=Bool, `rec`=String)",
+          print_seg(
+            TypToSegment.typ_to_segment(
+              ~settings=exp_to_segment_settings,
+              typ_tuple,
+            ),
+          ),
+        );
+        /* Function application to `abs` has no space before `(`, while
+           parenthesized type-binder lists keep the space after `abs`/`poly`. */
+        let abs_call =
+          IdTagged.FreshGrammar.Exp.(ap(Forward, var("abs"), int(1)));
+        check(
+          string,
+          "abs(1) has no space before (",
+          "abs(1)",
+          print_seg(exp_to_segment(abs_call)),
+        );
+        let abs_parens_binder =
+          IdTagged.FreshGrammar.Typ.(
+            typ_abs(
+              IdTagged.FreshGrammar.TPat.(
+                parens(tuple([var("a"), var("b")]))
+              ),
+              var("a"),
+            )
+          );
+        check(
+          string,
+          "abs (a, b) -> a keeps space before (",
+          "abs (a, b) -> a",
+          print_seg(
+            TypToSegment.typ_to_segment(
+              ~settings=exp_to_segment_settings,
+              abs_parens_binder,
+            ),
+          ),
+        );
+      },
+    ),
   ],
 );
 

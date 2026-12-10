@@ -389,5 +389,68 @@ let tests = (
         check_abs_hint("type F = Int -> Int in let f : F = abs in f");
       },
     ),
+    test_case(
+      "abs/poly/rec highlight as keywords only in Typ sort, not Exp/Pat",
+      `Quick,
+      () => {
+        let render_delim = (token, sort) =>
+          Web.Code.of_delim'((
+            token,
+            1,
+            sort,
+            true,
+            false,
+            true,
+            false,
+            Web.FontMetrics.init,
+          ))
+          |> H.unsafe_convert_exn;
+        List.iter(
+          ["abs", "poly", "rec"],
+          ~f=tok => {
+            let exp_node = render_delim(tok, Sort.Exp);
+            let pat_node = render_delim(tok, Sort.Pat);
+            let typ_node = render_delim(tok, Sort.Typ);
+            check(
+              bool,
+              tok ++ " in Exp is not keyword",
+              false,
+              H.has_class(exp_node, ~cls="keyword"),
+            );
+            check(
+              bool,
+              tok ++ " in Exp is ref",
+              true,
+              H.has_class(exp_node, ~cls="ref"),
+            );
+            check(
+              bool,
+              tok ++ " in Pat is not keyword",
+              false,
+              H.has_class(pat_node, ~cls="keyword"),
+            );
+            check(
+              bool,
+              tok ++ " in Typ is keyword",
+              true,
+              H.has_class(typ_node, ~cls="keyword"),
+            );
+            check(
+              bool,
+              tok ++ " in Typ is not ref",
+              false,
+              H.has_class(typ_node, ~cls="ref"),
+            );
+          },
+        );
+        let typfun_exp = render_delim("typfun", Sort.Exp);
+        check(
+          bool,
+          "typfun in Exp is keyword",
+          true,
+          H.has_class(typfun_exp, ~cls="keyword"),
+        );
+      },
+    ),
   ],
 );

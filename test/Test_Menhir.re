@@ -1324,6 +1324,33 @@ let ex5 = list_of_mylist(x) in
         "Module with bare empty hole and parameterized type aliases",
         "{ ?; type c(e, k, s) = String; type r(q) = Float }",
       ),
+      /* Type-position-only keywords (`abs`, `poly`, `rec`) parse as ordinary
+         variables and record labels in expressions and patterns on the
+         Menhir fast path (no SLOW PARSE fallback). */
+      menhir_maketerm_equivalent_test(
+        "Type-position keyword abs as variable",
+        {|let abs = 3 in abs + 5|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Type-position keyword poly as variable",
+        {|let poly = 3 in poly + 5|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Type-position keyword rec as variable",
+        {|let rec = 3 in rec + 5|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Type-position keywords as record labels and dot access",
+        {|let r = (abs = 1, poly = 2, rec = 3) in r.abs + r.poly + r.rec|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Type-position keywords as labeled pattern and function param",
+        {|let (abs = x, poly = y) = (abs = 1, poly = 2) in let f = fun (rec = z) -> x + y + z in f(rec = 3)|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Calling unbound abs parses on Menhir fast path",
+        {|abs(0 - 3)|},
+      ),
       QCheck_alcotest.to_alcotest(qcheck_menhir_maketerm_equivalent_test),
       QCheck_alcotest.to_alcotest(qcheck_menhir_serialized_equivalent_test),
     ],

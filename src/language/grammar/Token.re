@@ -136,16 +136,38 @@ let keywords = [
   "else",
   "hint",
   "module",
-  /* binder keywords that may be followed by a parenthesized binder list
-     (`poly (a, b) -> …`); listing them keeps the space before the `(` */
+  /* expression-level binder keywords that may be followed by a parenthesized
+     binder list (`typfun (a, b) -> …`); listing them keeps the space before
+     the `(` */
   "typfun",
-  "poly",
-  "abs",
   "forall",
-  "rec",
 ];
 
+/* Keywords reserved only in type position: valid as variables and record
+   labels in expressions/patterns, so kept out of the global [keywords] list. */
+let typ_keywords = ["poly", "abs", "rec"];
+
 let is_keyword = match(regexp("^(" ++ concat("|", keywords) ++ ")$"));
+let is_typ_keyword =
+  match(regexp("^(" ++ concat("|", typ_keywords) ++ ")$"));
+
+let is_keyword_for_sort = (sort: Sort.t, t: t): bool =>
+  is_keyword(t)
+  || (
+    switch (sort) {
+    | Typ
+    | Drv(Typ) => is_typ_keyword(t)
+    | Any
+    | Pat
+    | TPat
+    | Rul
+    | Exp
+    | Mod
+    | Sig
+    | MPat
+    | Drv(Jdmt | Ctx | Prop | Exp | Pat | TPat) => false
+    }
+  );
 
 /* ASCII identifier-ish character classes (byte-based; a non-ASCII
  * leading byte counts as non-wordish) */
@@ -320,9 +342,11 @@ let capitalized_name_regexp =
 let is_ctr = unicode_match(capitalized_name_regexp);
 
 /* Keywords pass is_var but cannot lex as an identifier in label position,
-   so they need the quotes too (#2512). */
-let quote_label_when_necessary = (l: string): string =>
-  (is_var(l) || is_ctr(l)) && !is_keyword(l) ? l : label_quote(l);
+   so they need the quotes too (#2512). Type-position-only keywords (`abs`,
+   `poly`, `rec`) only need quoting in `Typ` sort. */
+let quote_label_when_necessary = (~sort: Sort.t=Exp, l: string): string =>
+  (is_var(l) || is_ctr(l)) && !is_keyword_for_sort(sort, l)
+    ? l : label_quote(l);
 /* Atom type names recognized by MakeTerm as Atom(...) in Typ sort,
  * plus "Void" and the Drv* names recognized as DrvQuoteTy(sort).
  * Derived from BaseAtom.table, the single home for these spellings. */

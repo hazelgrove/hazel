@@ -1204,7 +1204,7 @@ and parenthesize_any =
   | Any(_) => any
   };
 
-let should_add_space = (s1, s2) =>
+let should_add_space = (~left_sort: Sort.t=Sort.Exp, s1, s2) =>
   switch () {
   | _ when String.is_suffix(s1, ~suffix="(") => false
   | _ when String.is_suffix(s1, ~suffix="[") => false
@@ -1233,7 +1233,7 @@ let should_add_space = (s1, s2) =>
   | _
       when
         Token.is_potential_operand(s1)
-        && !Token.is_keyword(s1)
+        && !Token.is_keyword_for_sort(left_sort, s1)
         && String.is_prefix(s2, ~prefix="(") =>
     false
   | _ when String.is_suffix(s1, ~suffix="…") =>
@@ -1332,7 +1332,12 @@ let mk_form =
     | AutoFormat =>
       Aba.map_abas(
         ((l, child, r)) => {
-          let lspace = should_add_space(l, child |> Segment.first_string);
+          let lspace =
+            should_add_space(
+              ~left_sort=sort,
+              l,
+              child |> Segment.first_string,
+            );
           let rspace = should_add_space(child |> Segment.last_string, r);
           (lspace ? [Secondary(mk_space(Id.mk()))] : [])
           @ (rspace ? child @ [Secondary(mk_space(Id.mk()))] : child);
@@ -3601,7 +3606,7 @@ and label_to_pretty =
     | None =>
       if (label_only_position) {
         switch (label_format) {
-        | QuoteWhenNecessary => Token.quote_label_when_necessary(label)
+        | QuoteWhenNecessary => Token.quote_label_when_necessary(~sort, label)
         | AlwaysQuote => Token.label_quote(label)
         };
       } else {
