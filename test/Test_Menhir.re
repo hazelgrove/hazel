@@ -1388,8 +1388,24 @@ let ex5 = list_of_mylist(x) in
         "Theorem with an empty-hole proof",
         "theorem t = forall x -> x == x proof ? in t",
       ),
+      menhir_maketerm_equivalent_test(
+        "Proof assume",
+        "theorem t = forall n : Int -> n == 0 ==> n == 0 proof assume h = n == 0 => ? in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Proof revert",
+        "theorem t = forall n : Int -> n == 0 ==> 1 == 1 proof assume h = n == 0 => revert n == 0 => ? in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Proof generalize",
+        "theorem t = forall n : Int -> n == n proof forall n => generalize n => ? in t",
+      ),
       /* `assume h = e => a; b` puts the whole sequence in the body: the prefix
          forms sit at fun_ (37), looser than the proof `;` at semi (35). */
+      menhir_maketerm_equivalent_test(
+        "Proof prefix binds looser than proof sequencing",
+        "theorem t = forall x -> x == x proof assume h = x == x => ?; ? in t",
+      ),
       menhir_maketerm_equivalent_test(
         "Proof rewrite step",
         "theorem t = forall x -> x == x proof at x == x do rewrite refl end end in t",
@@ -1420,11 +1436,75 @@ let ex5 = list_of_mylist(x) in
         "theorem t = 1 == 1 proof (step) in t",
       ),
       menhir_maketerm_equivalent_test(
+        "Parenthesized chain as the left of a `;`",
+        "theorem t = 1 == 1 proof (step; assume h = 1 == 1 => ?); step in t",
+      ),
+      menhir_maketerm_equivalent_test(
         "Focus selector with a metavariable",
         "let rev = fun xs -> xs in theorem t = rev([]) == [] proof at $e([]) do step end; rewrite refl end in t",
       ),
+      /* --- full prover programs (from test/evaluator) ------------------ */
+      /* Test_Revert.ex_falso_src */
+      menhir_maketerm_equivalent_test(
+        "Full program: ex falso via assume/revert",
+        "theorem t = forall n: Int -> n == 0 ==> n == 1 ==> false proof assume h0 = n == 0 => assume h = n == 1 => revert n == 1 => at n do rewrite h0 end end; at 0 == 1 do step end; at false ==> false do step end in t",
+      ),
+      /* --- hypothesis naming -------------------------------------------
+         The menhir grammar's naming productions must agree with the
+         tile-level forms, so these compare the two parsers directly. */
+      menhir_maketerm_equivalent_test(
+        "assume <name> = ...",
+        "theorem t = forall n: Int -> n == 1 ==> n == n proof assume h = n == 1 => at n do rewrite h end end; ? in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "alias <name> = <fact>",
+        "theorem t = forall n: Int -> n == 1 ==> n == n proof assume hn = n == 1 => alias h = hn => at n do rewrite h end end; ? in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "alias with a spelled-out proposition",
+        "theorem t = forall n: Int -> n == 1 ==> n == n proof assume hn = n == 1 => alias h = n == 1 => at n do rewrite h end end; ? in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "have <name> = ...",
+        "theorem t = 1 == 1 proof have h = 1 == 1 proof ? => rewrite h end in t",
+      ),
+      /* Every `have` names its fact: the unnamed form is gone from both
+         parsers. The editor reads old text with one as a broken proof:
+         an incomplete named `have` whose name slot holds the old
+         proposition as broken pieces, so it names no fact. */
+      test_case(
+        "the unnamed have no longer parses",
+        `Quick,
+        () => {
+          let src = "theorem t = 1 == 1 proof have 1 == 1 proof ? => ? in t";
+          Alcotest.check(
+            Alcotest.bool,
+            "the text parser rejects it",
+            true,
+            switch (Interface.parse_program(src)) {
+            | _ => false
+            | exception _ => true
+            },
+          );
+          Alcotest.check(
+            Alcotest.bool,
+            "the editor reads a have that names no fact",
+            true,
+            switch (make_term_parse(src).term) {
+            | Theorem(_, _, {term: Have(_, name, _, _), _}, _) =>
+              Option.is_none(Language.Pat.get_var(name))
+            | Theorem(_) => true
+            | _ => false
+            },
+          );
+        },
+      ),
       /* --- core -> menhir AST (Conversion.of_core) ---------------------- */
       of_core_renders_test("of_core: implies", "a ==> b ==> c"),
+      of_core_renders_test(
+        "of_core: theorem with assume/revert",
+        "theorem t = forall n : Int -> n == 0 ==> 1 == 1 proof assume h = n == 0 => revert n == 0 => ? in t",
+      ),
       of_core_renders_test(
         "of_core: rewrite steps in both directions",
         "theorem t = 1 == 1 proof at 1 do rewrite h end end; at 1 do rewriteleft h with x = 1 end end; rewriteleft refl end in t",
@@ -1441,6 +1521,14 @@ let ex5 = list_of_mylist(x) in
       menhir_maketerm_equivalent_test(
         "`from` is an ordinary name",
         "let from = 1 in (fun (from, x) -> (from = from, x))(from, 2)",
+      ),
+      of_core_renders_test(
+        "of_core: parenthesized proof",
+        "theorem t = 1 == 1 proof (step; assume h = 1 == 1 => ?); step in t",
+      ),
+      of_core_renders_test(
+        "of_core: named assume and have",
+        "theorem t = forall n : Int -> n == 1 ==> n == n proof assume h = n == 1 => have k = n == 1 proof ? => ? in t",
       ),
       QCheck_alcotest.to_alcotest(qcheck_menhir_maketerm_equivalent_test),
       QCheck_alcotest.to_alcotest(qcheck_menhir_serialized_equivalent_test),

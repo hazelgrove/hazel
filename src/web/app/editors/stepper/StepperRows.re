@@ -8,8 +8,8 @@ open Poly;
  *
  * Each step of a `;` chain is a row, showing the goal the step starts
  * from. A chain that ends in a step gets one more row, the step's
- * outgoing goal, where the proof continues. A form's body and a focus's
- * steps are chains of their own, nested in the form's row. A focus of one step is
+ * outgoing goal, where the proof continues. A form's body, a have's two
+ * premises and a focus's steps are chains of their own, nested in the form's row. A focus of one step is
  * drawn as that step, so it nests nothing. */
 
 [@deriving (show({with_path: false}), sexp, yojson)]
@@ -36,7 +36,7 @@ type t = {
   /* The id in `goal` of the part the step acts on: the occurrence a focus
    * selected, or all of `goal` for a step that rewrites it whole. None
    * for a step that changes the goal's shape or closes it from facts
-   * (forall). */
+   * (forall, assume, ...). */
   acts_on: option(Id.t),
   /* Whether a step can be written at the row, in its write box: in place
    * of a hole, or after the chain's last step where the proof goes on. */
@@ -51,8 +51,12 @@ and kind =
   | End
 and nested =
   | Leaf
-  /* The body of a forall. */
+  /* The body of forall, assume, revert, generalize or alias. */
   | Body(list(t))
+  | Premises({
+      sub: list(t),
+      body: list(t),
+    })
   /* The steps of a focus of more than one step. */
   | Focus(list(t));
 
@@ -91,6 +95,12 @@ let rec split = (p: Proof.t): (Proof.t, option(Proof.t)) => {
   };
 };
 
+let is_alias = (step: Proof.t) =>
+  switch (step.term) {
+  | Alias(_) => true
+  | _ => false
+  };
+
 /* The one step of a focus drawn as that step's line: a step with no
  * nested rows of its own. */
 let single_step = (focus: Proof.t): option(Proof.t) =>
@@ -106,17 +116,25 @@ let single_step = (focus: Proof.t): option(Proof.t) =>
     | Seq(_)
     | Parens(_)
     | Focus(_)
-    | Forall(_) => None
+    | Forall(_)
+    | Assume(_)
+    | Alias(_)
+    | Generalize(_)
+    | Revert(_)
+    | Have(_) => None
     };
   | _ => None
   };
 
-/* A form proving a goal of its own (forall) passes
+/* A form proving a goal of its own (forall, assume, ...) passes
  * its goal through until its body closes it, so the proof doesn't go on
  * after it. */
 let passes_goal_through = (step: Proof.t): bool =>
   switch (unparen(step).term) {
-  | Forall(_) => true
+  | Forall(_)
+  | Assume(_)
+  | Revert(_)
+  | Generalize(_) => true
   | EmptyHole
   | Invalid(_)
   | MultiHole(_)
@@ -124,7 +142,9 @@ let passes_goal_through = (step: Proof.t): bool =>
   | Parens(_)
   | AxiomStep(_)
   | EvalStep
-  | Focus(_) => false
+  | Focus(_)
+  | Alias(_)
+  | Have(_) => false
   };
 
 /* The rows of the chain `proof`. With `open_end` off, a step can't be
@@ -157,6 +177,9 @@ let rec chain =
     | None => None
     };
   let nested = chain(~proof_map, ~open_end=true);
+  /* `have` and `alias` keep their goal, so their body is the rest of this
+   * chain. */
+  let rest = chain(~proof_map, ~open_end);
   let acts_on =
     switch (step.term) {
     /* The checker starts a focus's body from the occurrence it selected. */
@@ -171,7 +194,12 @@ let rec chain =
     | MultiHole(_)
     | Seq(_)
     | Parens(_)
-    | Forall(_) => None
+    | Forall(_)
+    | Assume(_)
+    | Revert(_)
+    | Generalize(_)
+    | Have(_)
+    | Alias(_) => None
     };
   let row = kind => {
     key: (Proof.rep_id(step), Incoming),
@@ -199,7 +227,20 @@ let rec chain =
             : Leaf,
         ),
       )
-    | Forall(_, body) => row(Step(Body(nested(body))))
+    | Forall(_, body)
+    | Assume(_, _, body)
+    | Revert(_, _, body)
+    | Generalize(_, body) => row(Step(Body(nested(body))))
+    | Alias(_, _, body) => row(Step(Body(rest(body))))
+    | Have(_, _, sub, body) =>
+      row(
+        Step(
+          Premises({
+            sub: nested(sub),
+            body: rest(body),
+          }),
+        ),
+      )
     /* `split` leaves neither at the head. */
     | Parens(_)
     | Seq(_, _) => row(Step(Leaf))
@@ -208,6 +249,10 @@ let rec chain =
   | (Some(tail), _) => [row, ...chain(~proof_map, ~open_end, tail)]
   /* A hole at the end already stands for "the proof continues here". */
   | (None, Hole) => [row]
+  /* `have` and `alias` keep their goal, so their body's own last row is
+   * where the proof continues. */
+  | (None, Step(Premises(_))) => [row]
+  | (None, Step(Body(_))) when is_alias(step) => [row]
   | (None, Step(_) | End) => [
       row,
       {
@@ -236,6 +281,13 @@ let of_theorem = (~proof_map: ProofMap.t, proof: Proof.t): list(t) => {
             kind:
               switch (row.kind) {
               | Step(Body(rows)) => Step(Body(closed(rows)))
+              | Step(Premises({sub, body})) =>
+                Step(
+                  Premises({
+                    sub: closed(sub),
+                    body: closed(body),
+                  }),
+                )
               | Step(Focus(rows)) => Step(Focus(closed(rows)))
               | Step(Leaf)
               | Hole
@@ -266,6 +318,7 @@ let rec all = (rows: list(t)): list(t) =>
           row,
           ...switch (row.kind) {
              | Step(Body(rows)) => all(rows)
+             | Step(Premises({sub, body})) => all(sub) @ all(body)
              | Step(Focus(rows)) => all(rows)
              | Step(Leaf)
              | Hole
@@ -290,22 +343,35 @@ let ctx = (row: t): option(NewSemanticCtx.t) =>
   Option.map(~f=(e: ProofMap.entry) => e.ctx, row.entry);
 
 /* The side conditions a step row shows: the obligations its step
- * incurs. */
+ * incurs. A have's two premises are drawn as its own goals, the sub-proof
+ * arm and the goal continuing below it, so it shows none. */
 let side_conditions = (row: t): list(Obligation.t) =>
   switch (row.kind, row.entry) {
+  | (Step(Premises(_)), _)
   | (Hole | End, _)
   | (Step(_), None) => []
   | (Step(Leaf | Body(_) | Focus(_)), Some(entry)) => entry.obligations
   };
 
-/* Whether the step's arms take its goal over, so that nothing follows it
- * in the chain: a form's body. (A focus hands back the rewritten one.) */
-let hands_off_goal = (row: t): bool =>
+/* The rows that carry on a step's own goal. `have` and `alias` keep the
+ * goal, so their body reads as the rest of the outer chain. */
+let continuation = (row: t): option(list(t)) =>
   switch (row.kind) {
-  | Step(Body(_)) => true
-  | Step(Leaf | Focus(_))
+  | Step(Premises({body, _})) => Some(body)
+  | Step(Body(rows)) when is_alias(row.step) => Some(rows)
+  | Step(Leaf | Body(_) | Focus(_))
   | Hole
-  | End => false
+  | End => None
+  };
+
+/* Whether the step's arms take its goal over, so that nothing follows it
+ * in the chain: a form's body. (`have` and `alias`
+ * keep the goal, and a focus hands back the rewritten one.) */
+let hands_off_goal = (row: t): bool =>
+  switch (row.kind, continuation(row)) {
+  | (Step(Body(_)), None) => true
+  | (Step(Body(_) | Leaf | Premises(_) | Focus(_)), _)
+  | (Hole | End, _) => false
   };
 
 /* How a step is drawn between its row and the next. */
@@ -327,11 +393,10 @@ let layout = (row: t, ~expanded: list(int)): layout => {
     List.dedup_and_sort(~compare=Int.compare, expanded)
     |> List.filter(~f=i => i >= 0 && i < count);
   let arms =
-    switch (row.kind) {
-    | Step(Body(_) | Focus(_)) => true
-    | Step(Leaf)
-    | Hole
-    | End => false
+    switch (row.kind, continuation(row)) {
+    | (Step(Body(_)), Some(_)) => false
+    | (Step(Body(_) | Premises(_) | Focus(_)), _) => true
+    | (Step(Leaf) | Hole | End, _) => false
     };
   conditions == [] && !arms
     ? Line

@@ -819,6 +819,16 @@ let representatives = (cls: Proof.cls): list(Proof.t) =>
       ),
     ]
   | Forall => [Proof.fresh(Forall(some_pat(), hole_proof()))]
+  | Assume => [Proof.fresh(Assume(some_exp(), some_pat(), hole_proof()))]
+  | Alias => [Proof.fresh(Alias(some_pat(), some_exp(), hole_proof()))]
+  | Generalize => [Proof.fresh(Generalize(some_exp(), hole_proof()))]
+  | Revert => [
+      Proof.fresh(Revert(some_exp(), None, hole_proof())),
+      Proof.fresh(Revert(some_exp(), inst(), hole_proof())),
+    ]
+  | Have => [
+      Proof.fresh(Have(some_exp(), some_pat(), hole_proof(), hole_proof())),
+    ]
   /* Parens are transparent: their doc is the inner form's, so the
      representative wraps a form that has a worked example. */
   | Parens => [
@@ -837,6 +847,11 @@ let example_free = (cls: Proof.cls): bool =>
   | EvalStep
   | Focus
   | Forall
+  | Assume
+  | Generalize
+  | Revert
+  | Have
+  | Alias
   | Parens => false
   };
 
@@ -928,7 +943,16 @@ let proof_sources = [
   "theorem t = (true && false) == (false && true) proof at true && false do rewrite and_comm end end in 0",
   "theorem t = (true && false) == (false && true) proof at false && true do rewriteleft and_comm end end in 0",
   "theorem t = forall x -> x == x proof forall x => at x == x do rewrite refl end end in 0",
+  "theorem t = forall n: Int -> n == 1 ==> n == 1 proof assume h = n == 1 => at n == 1 do rewrite h end end in 0",
+  "theorem t = forall x -> x == 1 proof have h = 1 == 1 proof at 1 == 1 do rewrite refl end end => ? in 0",
+  "theorem inv = forall w -> w / w == 1 proof ? in theorem t = forall n -> n / n == 1 proof generalize n => forall n => at n / n do rewrite inv end end in 0",
   "let f = fun x -> x + 1 in theorem lem = forall n: Int -> n == 1 ==> f(2) == 3 proof ? in theorem g = f(2) == 3 proof at f(2) do rewrite lem with n = 1 end end in 0",
+  "let f = fun x -> x + 1 in theorem p = forall n: Int -> n + 0 == n proof ? in theorem g = f(2) == 3 proof revert p with n = 5 => ? in 0",
+  "theorem t = forall n: Int -> forall m: Int -> n == n proof cases n > 0 | true => alias hn = case_eq => cases m > 0 | true => revert hn => ? | false => ? end | false => ? end in 0",
+  "theorem t = forall n: Int -> n > 0 ==> n != 0 proof assume h = n > 0 => cases n > 0 | true => revert case_eq => ? | false => ? end in 0",
+  "theorem t = forall x: Int -> forall y: Int -> x == 1 ==> y == 2 ==> x == x proof assume h = x == 1 => assume hy = y == 2 => revert hy => ? in 0",
+  "theorem t = forall n: Int -> n == 1 ==> n == n proof assume h = n == 1 => alias hn = h => at n == n do rewrite refl end end in 0",
+  "type Nt = +Z+S(Nt) in let pos = fun e -> case e | Z => true | S(b) => true end in theorem t = forall e: Nt -> pos(e) proof induction e | Z => at pos(Z) do step end | S(b) => revert pos(b) => at pos(b) do rewrite ih_b end end end in 0",
 ];
 
 let parse_exp = (s: string) =>
@@ -939,6 +963,9 @@ let parse_exp = (s: string) =>
 
 let test_cursor_on_proof_step_explains = () => {
   let seen = ref(0);
+  /* Assert the sources really parse into the naming forms rather than
+     degrading to holes, which the loop below would skip in silence. */
+  let named = ref([]);
   List.iter(
     ~f=
       src => {
@@ -955,6 +982,12 @@ let test_cursor_on_proof_step_explains = () => {
               | EvalStep => ()
               | _ =>
                 incr(seen);
+                switch (user_term.term) {
+                | Assume(_) => named := ["assume", ...named^]
+                | Have(_) => named := ["have", ...named^]
+                | Alias(_) => named := ["alias", ...named^]
+                | _ => ()
+                };
                 let (color_map, _) =
                   ET.color_map_of(~globals, ET.decide(~docs, Some(info)));
                 Alcotest.check(
@@ -977,6 +1010,17 @@ let test_cursor_on_proof_step_explains = () => {
     "the sources really contain proof steps",
     true,
     seen^ >= 20,
+  );
+  List.iter(
+    ~f=
+      shape =>
+        Alcotest.check(
+          Alcotest.bool,
+          shape ++ ": source parsed into the named form",
+          true,
+          List.mem(named^, shape, ~equal=String.equal),
+        ),
+    ["assume", "have", "alias"],
   );
 };
 

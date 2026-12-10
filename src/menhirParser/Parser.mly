@@ -123,6 +123,11 @@ open AST
 %token FORALL
 %token THEOREM
 %token PROOF
+%token ASSUME
+%token GENERALIZE
+%token HAVE
+%token REVERT
+%token ALIAS
 %token REWRITE
 %token REWRITELEFT
 %token WITH
@@ -142,10 +147,10 @@ open AST
 %right SUM_TYP
 %nonassoc IF_EXP
 
-/* The proof prefix form `forall p =>` binds at Precedence.fun_, which is
-   looser than the proof-sequence `;` (Precedence.semi) — so
-   `forall p => a; b` puts the whole sequence in the body, matching the
-   segment parser. */
+/* Proof prefix forms (`forall p =>`, `assume h = e =>`, `revert e =>`,
+   `generalize e =>`) bind at Precedence.fun_, which is looser than the
+   proof-sequence `;` (Precedence.semi) — so `assume h = e => a; b` puts the
+   whole sequence in the body, matching the segment parser. */
 %nonassoc PROOF_PRE
 
 /* Flat sequences - tighter than structural forms */
@@ -279,6 +284,11 @@ binExp:
 name:
     | i = IDENT { i }
     | PROOF { "proof" }
+    | ASSUME { "assume" }
+    | GENERALIZE { "generalize" }
+    | HAVE { "have" }
+    | REVERT { "revert" }
+    | ALIAS { "alias" }
     | REWRITE { "rewrite" }
     | REWRITELEFT { "rewriteleft" }
     | WITH { "with" }
@@ -517,6 +527,12 @@ proof:
     | pf1 = proof; SEMI_COLON; pf2 = proof { ProofSeq(pf1, pf2) }
     | OPEN_PAREN; pf = proof; CLOSE_PAREN { ParenProof(pf) }
     | FORALL; p = pat; EQUAL_ARROW; pf = proof { ProofForall(p, pf) } %prec PROOF_PRE
+    | ASSUME; x = name; SINGLE_EQUAL; e = exp; EQUAL_ARROW; pf = proof { ProofAssumeNamed(VarPat(x), e, pf) } %prec PROOF_PRE
+    | ALIAS; x = pat; SINGLE_EQUAL; e = exp; EQUAL_ARROW; pf = proof { ProofAlias(x, e, pf) } %prec PROOF_PRE
+    | GENERALIZE; e = exp; EQUAL_ARROW; pf = proof { ProofGeneralize(e, pf) } %prec PROOF_PRE
+    | HAVE; x = name; SINGLE_EQUAL; e = exp; PROOF; sub = proof; EQUAL_ARROW; pf = proof { ProofHaveNamed(VarPat(x), e, sub, pf) } %prec PROOF_PRE
+    | REVERT; e = exp; EQUAL_ARROW; pf = proof { ProofRevert(e, pf) } %prec PROOF_PRE
+    | REVERT; e = exp; WITH; v = exp; SINGLE_EQUAL; i = exp; EQUAL_ARROW; pf = proof { ProofRevertWith(e, v, i, pf) } %prec PROOF_PRE
     | REWRITE; eq = exp; END { ProofAxiom(eq) }
     | REWRITELEFT; eq = exp; END { ProofAxiomRev(eq) }
     | REWRITE; eq = exp; WITH; v = exp; SINGLE_EQUAL; i = exp; END { ProofAxiomWith(eq, v, i) }

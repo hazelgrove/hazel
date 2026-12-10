@@ -165,7 +165,13 @@ type example_id =
   | ProofRewrite1
   | ProofEval1
   | ProofFocus1
-  | ProofForall1;
+  | ProofForall1
+  | ProofAssume1
+  | ProofGeneralize1
+  | ProofRevert1
+  | ProofRevertWith1
+  | ProofHave1
+  | ProofAlias1;
 
 /* No deriving: nothing serializes an `example`, `form` or `group`. Only the id
    enums need serializers, because `ExplainThisModel.t` is what `Store`
@@ -325,7 +331,13 @@ type form_id =
   | ProofRewriteStep
   | ProofEvalStep
   | ProofFocusStep
-  | ProofForallStep;
+  | ProofForallStep
+  | ProofAssumeStep
+  | ProofGeneralizeStep
+  | ProofRevertStep
+  | ProofHaveStep
+  /* Hypothesis naming: `alias`. */
+  | ProofAliasStep;
 
 type form = {
   id: form_id,
