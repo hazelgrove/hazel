@@ -479,5 +479,196 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
         );
       },
     ),
+    test_case(
+      "Info.typ stores typ_kind matching Kinding.kind_of_typ across type forms",
+      `Quick,
+      () => {
+        let typ_kind_testable =
+          testable(Fmt.using(TypKind.show, Fmt.string), TypKind.equal);
+        let check_all_info_kinds = (name, info_map) =>
+          Id.Map.iter(
+            (_, info) =>
+              switch (info) {
+              | Info.InfoTyp(ti) =>
+                check(
+                  typ_kind_testable,
+                  name ++ ": " ++ Typ.pretty_print(ti.user_term),
+                  Kinding.kind_of_typ(ti.ctx, ti.user_term),
+                  ti.typ_kind,
+                )
+              | _ => ()
+              },
+            info_map,
+          );
+        let programs = [
+          (
+            "curried abs and partial ap",
+            {|type C = abs a -> abs b -> (a, b) in
+type C1 = C(Int) in
+let c : C1(Bool) = (1, true) in c|},
+          ),
+          (
+            "multi-arg alias, parens, holes, unbound",
+            {|type P = (Option) in
+let a : (Option)(Int) = Some(1) in
+let b : Either(Int, Bool) = L(1) in
+let c : ?(Int) = 1 in
+let d : Foo = ? in
+let e : Option = ? in
+(a, b, c, d, e)|},
+          ),
+          (
+            "module parameterized and recursive exports",
+            {|module M = {
+  type Box(a) = (a, a);
+  type L(a) = + Nil + Cons(a, L(a))
+} in
+type B = (M.Box) in
+let x : (M.Box)(Int) = (1, 2) in
+let y : M.L(Bool) = Nil in
+(x, y)|},
+          ),
+          (
+            "recursive type and multi-binder abs",
+            {|type R = rec x -> + Z + S(x) in
+type F = abs a, b -> (a, b) in
+let x : F(R, Int) = (Z, 1) in x|},
+          ),
+        ];
+        List.iter(
+          programs,
+          ~f=((name, src)) => {
+            let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
+            let (info_map, _) =
+              Statics.mk(
+                CoreSettings.on,
+                Builtins.ctx_init(Some(Int)),
+                exp,
+              );
+            check_all_info_kinds(name, info_map);
+          },
+        );
+        /* Also check Projector(_, t) via editor parser */
+        check_all_info_kinds(
+          "folded type function",
+          statics(
+            parse_exp(
+              {|type B = ^^fold(Option) in let x : ^^fold(Option)(Int) = Some(1) in x|},
+            ),
+          ),
+        );
+        /* Spot-check exact stored typ_kind values directly on InfoTyp entries */
+        let exp =
+          Test_Statics_ParameterizedTypes.parse_menhir_exp(
+            {|type C = abs a -> abs b -> (a, b) in
+type C1 = C(Int) in
+module M = { type Box(a) = (a, a) } in
+type B = (M.Box) in
+let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
+          );
+        let (info_map, _) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+        let find_kind = (pred, label) => {
+          let found = ref(None);
+          Id.Map.iter(
+            (_, info) =>
+              switch (info) {
+              | Info.InfoTyp(ti) when Option.is_none(found^) && pred(ti) =>
+                found := Some(ti.typ_kind)
+              | _ => ()
+              },
+            info_map,
+          );
+          switch (found^) {
+          | Some(k) => k
+          | None => fail("missing InfoTyp for " ++ label)
+          };
+        };
+        check(
+          typ_kind_testable,
+          "curried abs",
+          TypKind.Arrow([TypKind.Type], type_to_type),
+          find_kind(
+            (ti: Info.typ) =>
+              switch (ti.user_term.term) {
+              | TypAbs(_, {term: TypAbs(_, _), _}) => true
+              | _ => false
+              },
+            "curried abs",
+          ),
+        );
+        check(
+          typ_kind_testable,
+          "partial ap C(Int)",
+          type_to_type,
+          find_kind(
+            (ti: Info.typ) =>
+              switch (ti.user_term.term) {
+              | TypParamAp({term: Var(v), _}, _) =>
+                String.equal(TyVar.written(v), "C")
+              | _ => false
+              },
+            "C(Int)",
+          ),
+        );
+        check(
+          typ_kind_testable,
+          "full ap C1(Bool)",
+          TypKind.Type,
+          find_kind(
+            (ti: Info.typ) =>
+              switch (ti.user_term.term) {
+              | TypParamAp({term: Var(v), _}, _) =>
+                String.equal(TyVar.written(v), "C1")
+              | _ => false
+              },
+            "C1(Bool)",
+          ),
+        );
+        check(
+          typ_kind_testable,
+          "parenthesized module export (M.Box)",
+          type_to_type,
+          find_kind(
+            (ti: Info.typ) =>
+              switch (ti.user_term.term) {
+              | Parens({
+                  term: ProdProjection(_, {term: Label("Box"), _}),
+                  _,
+                }) =>
+                true
+              | _ => false
+              },
+            "(M.Box)",
+          ),
+        );
+        check(
+          typ_kind_testable,
+          "applied hole ?(Int)",
+          TypKind.Unknown,
+          find_kind(
+            (ti: Info.typ) =>
+              switch (ti.user_term.term) {
+              | TypParamAp({term: Unknown(_), _}, _) => true
+              | _ => false
+              },
+            "?(Int)",
+          ),
+        );
+        check(
+          typ_kind_testable,
+          "unbound var Foo",
+          TypKind.Unknown,
+          find_kind(
+            (ti: Info.typ) =>
+              switch (ti.user_term.term) {
+              | Var(v) => String.equal(TyVar.written(v), "Foo")
+              | _ => false
+              },
+            "Foo",
+          ),
+        );
+      },
+    ),
   ],
 );

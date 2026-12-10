@@ -269,13 +269,18 @@ from value-annotation positions (where the kind must be `Type`).
 partial parameterized applications used as alias bodies don't get spurious
 `expected Type, got Type -> Type` marks.
 
-The kind of a type expression is computed by `Kinding.kind_of_typ`, which
-is the single source of truth: `TyAlias` calls
-it once on the alias body and threads the result through `Ctx.extend_alias`
-(so downstream `Var(name)` references see the right kind via
-`Ctx.lookup_tvar_typ_kind`) and `utpat_to_info_map`'s `~alias_kind`
-parameter (so the cursor inspector at the alias's name shows the matching
-kind).
+During the main statics traversal (`Statics.resolved_utyp_to_info_map`), each
+type node's kind is computed bottom-up from its children and stored directly on
+`Info.typ.typ_kind`. Per-node kind checks, inspector payloads (`Message.Kind` /
+`Message.TypeFunction`), and `ExplainThis` read `typ_kind` directly from
+`Info.typ` without re-walking the type AST. `Kinding.kind_of_typ` remains for
+raw `Typ.t` queries outside the info traversal (`TyAlias`'s pre-pass before
+constructing `ctx_def`, `ModuleHelpers.collect_type_exports`, resolved
+`ProdProjection` exports, and `Kinding.erase_kind_errors`), and `TyAlias`
+threads the alias's kind through `Ctx` (so downstream `Var(name)` references
+read it in O(1) via `Ctx.lookup_tvar_typ_kind`) and `utpat_to_info_map`'s
+`~alias_kind` parameter (so the cursor inspector at the alias's name shows the
+matching kind).
 
 `Kinding.erase_kind_errors` replaces the ill-kinded parts of a type with
 `?`: an unapplied type function, or an application with the wrong number

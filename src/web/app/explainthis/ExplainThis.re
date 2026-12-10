@@ -1593,7 +1593,7 @@ let decide =
         TypAbsTyp.typabs(
           ~binders=binder_names(tpat),
           ~tbody_id=IdTagged.rep_id(body),
-          ~kind=TypKind.to_string(Kinding.kind_of_typ(typ_info.ctx, typ)),
+          ~kind=TypKind.to_string(typ_info.typ_kind),
         ),
       )
     | TypParamAp(callee, arg) =>
