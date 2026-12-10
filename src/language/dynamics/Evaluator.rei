@@ -11,10 +11,22 @@ type limited_result =
   | LimitedCompleted((Exp.t, EvaluatorState.t))
   | StepLimitExceeded;
 
+/* Incremental evaluator. Reuses entries from `prev` for non-deferred
+ * sub-expressions whose elaboration (per `eval_info`) and co-ctx
+ * dependencies are unchanged. The defaults for `prev` and `eval_info`
+ * turn reuse off.
+ *
+ * `eval_info` is a serializable projection of the statics map (see
+ * `EvalInfo.of_info_map`); the full map holds closures and can't cross
+ * postMessage. Once evaluation is done, the proofs of the theorems it
+ * reached are checked, in the order it reached them, with the statics
+ * `eval_info` carries for a program with theorems, or with `statics`,
+ * the full map, when it is given. */
 let evaluate:
   (
     ~prev: EvaluatorState.incr_eval=?,
     ~eval_info: EvalInfo.t=?,
+    ~statics: Statics.Map.t=?,
     ~env: Environment.t(Exp.t),
     Exp.t
   ) =>
@@ -51,6 +63,7 @@ let evaluate_and_limit:
     ~step_limit: int,
     ~prev: EvaluatorState.incr_eval=?,
     ~eval_info: EvalInfo.t=?,
+    ~statics: Statics.Map.t=?,
     ~env: Environment.t(Exp.t),
     ~reuse_map: IncrEval.reuse_map=?,
     ~outbox: ref(IncrEval.outbox(EvaluatorState.t))=?,

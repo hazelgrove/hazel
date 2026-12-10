@@ -5116,8 +5116,10 @@ and proof_to_info_map =
   };
 };
 
-/* The built-in axioms every program can cite. The proof checker supplies
-   their statements, hence `prop: None`. */
+/* The built-in axioms every program can cite. Their statements are rules
+   in `NewAxioms.axioms`, hence `prop: None`. The names are copied rather than
+   read from there because `NewAxioms` depends on this module; keep the
+   two in sync. */
 let initial_theorems: list(Ctx.theorem_entry) =
   ["refl", "impl_def", "and_comm"]
   |> List.map(~f=name =>

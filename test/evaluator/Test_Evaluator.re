@@ -30,4 +30,9 @@ let tests =
     Test_Evaluator_Modules.tests,
     Test_Evaluator_Incremental.tests,
     Test_Evaluator_IncrCorpus.tests,
+    Test_ProofMap.tests,
+    Test_Obligations.tests,
+    Test_Instantiation.tests,
+    Test_Focus.tests,
+    Test_FullBeta.tests,
   ];

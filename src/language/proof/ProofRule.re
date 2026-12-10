@@ -67,10 +67,24 @@ let can_eq =
   switch (rule.conclusion) {
   | Equality(a, b) =>
     let bindings = get_empty_bindings(rule.bindings);
+    let statics = ProofStatics.of_info_map(info_map);
+    let exp = Substitution.in_exp(env, exp);
     (
-      MatchExp.match_exp(~info_map, ~exp_env=env, ~exp_r_ctx=bindings, b, exp)
+      MatchExp.match_exp(
+        ~statics,
+        ~defs=Environment.empty,
+        ~exp_r_ctx=bindings,
+        b,
+        exp,
+      )
       |> Option.map(~f=MatchExp.substitute_exp(_, a)),
-      MatchExp.match_exp(~info_map, ~exp_env=env, ~exp_r_ctx=bindings, a, exp)
+      MatchExp.match_exp(
+        ~statics,
+        ~defs=Environment.empty,
+        ~exp_r_ctx=bindings,
+        a,
+        exp,
+      )
       |> Option.map(~f=MatchExp.substitute_exp(_, b)),
     );
   | Other(_) => (None, None)
