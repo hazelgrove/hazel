@@ -496,11 +496,10 @@ let test_hole_signature_declares_module_members =
     {|let m : { ? } = { let x = 1 } in m|},
   );
 
-/* A hole in a type member's definition could be what the signature
-   declares, so the definition is not compared. */
-let test_type_member_with_hole_is_not_compared =
+/* A signature hole can supply the members the expected type declares. */
+let test_type_member_with_hole_is_consistent =
   no_marks_test(
-    "A type member defined with a hole item is not compared to its signature",
+    "A type member defined with a hole item is consistent with its signature",
     {|let m : { type S = { let x : Int; let y : Int } } = { type S = { let x : Int; ? } } in m|},
   );
 
@@ -2337,6 +2336,63 @@ let test_type_member_matches_through_alias =
     )
   );
 
+let test_type_member_consistency =
+  Alcotest.test_case(
+    "Type members use consistency through aliases, binders, recursion and holes",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        ("type A = Int in ", "poly a -> a -> A", "poly b -> b -> Int"),
+        (
+          "type A = Int in ",
+          "rec a -> + Nil + Cons(A, a)",
+          "rec b -> + Nil + Cons(Int, b)",
+        ),
+        (
+          "type L = rec a -> + Nil + Cons(Int, a) in ",
+          "L",
+          "+ Nil + Cons(Int, L)",
+        ),
+        ("", "rec a -> Int", "Int"),
+        ("type A = ? in ", "A", "Int"),
+        ("", "?", "Int"),
+      ],
+      ~f=((prefix, left, right)) =>
+      List.iter(
+        [(left, right), (right, left)],
+        ~f=((expected, actual)) => {
+          let source =
+            prefix
+            ++ "module M : {type T = "
+            ++ expected
+            ++ "} = {type T = "
+            ++ actual
+            ++ "} in M";
+          Alcotest.(check(int))(source, 0, List.length(marks_of(source)));
+        },
+      )
+    )
+  );
+
+let test_type_member_inconsistent_despite_hole =
+  single_mark_test(
+    "An inconsistent type member with a hole is marked on its definition",
+    {|module M : {type T = (Int, Bool)} = {type T = (Bool, ?)} in M|},
+    fun
+    | Language.Mark.ModuleTypeMemberMismatch({name: "T", _}) => true
+    | _ => false,
+  );
+
+let test_type_member_inconsistent_under_renamed_binder =
+  single_mark_test(
+    "Renamed type member binders do not excuse inconsistent alias bodies",
+    {|type A = Bool in module M : {type T = poly a -> a -> A} = {type T = poly b -> b -> Int} in M|},
+    fun
+    | Language.Mark.ModuleTypeMemberMismatch({name: "T", _}) => true
+    | _ => false,
+  );
+
 let test_type_member_matches_reordered_signature =
   no_marks_test(
     "A type member defined as a signature matches one listing its members in another order",
@@ -3701,6 +3757,9 @@ let tests = (
     test_type_member_behind_same_named_value_continues_path,
     test_type_member_matches_through_alias,
     test_type_member_matches_reordered_signature,
+    test_type_member_consistency,
+    test_type_member_inconsistent_despite_hole,
+    test_type_member_inconsistent_under_renamed_binder,
     test_self_mentioning_sig_alias,
     test_type_argument_path_not_captured_by_sub_module,
     test_sub_module_path_does_not_collide_with_type,
@@ -3714,7 +3773,7 @@ let tests = (
     test_signature_literal_in_use_path,
     test_hole_signature_declares_type_member,
     test_hole_signature_declares_module_members,
-    test_type_member_with_hole_is_not_compared,
+    test_type_member_with_hole_is_consistent,
     test_path_continues_through_tuple_type_member,
     test_path_continues_through_unascribed_sub_module,
     test_path_continues_through_unknown_member,
