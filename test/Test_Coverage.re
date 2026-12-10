@@ -542,6 +542,34 @@ case x
 end|},
   );
 
+/* `Coverage.Seen` keeps float literals in a Core `Float.Set`. Hazel source
+   has no negative float literals, so pin the comparison directly: it agrees
+   with Stdlib's `compare` on `nan` (equal to itself) and on 0. vs -0.
+   (equal). */
+let float_set_comparison =
+  test_case(
+    "Float.Set compares nan and signed zeros like Stdlib",
+    `Quick,
+    () => {
+      let set = Float.Set.of_list([Float.nan, 0.]);
+      check(bool, "nan is a member", true, Set.mem(set, Float.nan));
+      check(bool, "-0. is 0.", true, Set.mem(set, -0.));
+      check(int, "size", 2, Set.length(set));
+      check(
+        bool,
+        "Stdlib agrees on nan",
+        true,
+        Stdlib.compare(Float.nan, Float.nan) == 0,
+      );
+      check(
+        bool,
+        "Stdlib agrees on -0.",
+        true,
+        Stdlib.compare(0., -0.) == 0,
+      );
+    },
+  );
+
 let floats_non_exhaustive =
   has_errors(
     "Floats: Non-Exhaustive",
@@ -1325,6 +1353,7 @@ let tests = (
     integers_tuple_non_exhaustive,
     integers_redundant,
     floats_exhaustive,
+    float_set_comparison,
     floats_non_exhaustive,
     floats_tuple_non_exhaustive,
     floats_redundant,
