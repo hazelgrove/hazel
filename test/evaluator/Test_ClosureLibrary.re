@@ -223,6 +223,53 @@ let test_pow_pos_partial = () => {
   };
 };
 
+/* The half that is proven: the true branch of each split reaches
+ * `true`, so "Incomplete" above is one open branch rather than a proof
+ * that never started. The split closes the branch: its goal is already
+ * `true`.
+ *
+ * The false branch's goal is the literal `false`, and
+ * `ProofMap.status_of_proof` reads a `false` outgoing as refuted, so the
+ * open branch of a partially proven boolean lemma reports `Some(false)`,
+ * not `None`. That is sound, and the theorem's own status is still
+ * Incomplete (`check_partial`): the branch has been driven to `false`,
+ * and what remains is to contradict it against the split's `case_eq`.
+ * But the stepper shows such a branch as disproven rather than
+ * unknown. */
+let test_true_branch_is_really_closed = () => {
+  let (pm, proof) = run_named("nonzero_of_pos_proved", src_nonzero_of_pos);
+  let rec find_split = (p: Proof.t): option(Proof.t) =>
+    switch (p.term) {
+    | Cases(_, _) => Some(p)
+    | Assume(_, _, b)
+    | Forall(_, b)
+    | Generalize(_, b)
+    | Revert(_, _, b) => find_split(b)
+    | Seq(a, b) =>
+      switch (find_split(a)) {
+      | Some(x) => Some(x)
+      | None => find_split(b)
+      }
+    | _ => None
+    };
+  switch (find_split(proof)) {
+  | Some({term: Cases(_, [(_, true_body), (_, false_body)]), _}) =>
+    Alcotest.check(
+      Alcotest.option(bool),
+      "the true branch proves (outgoing is literal true)",
+      Some(true),
+      ProofMap.status_of_proof(pm, true_body),
+    );
+    Alcotest.check(
+      Alcotest.option(bool),
+      "the false branch is the open one, driven to the literal `false`",
+      Some(false),
+      ProofMap.status_of_proof(pm, false_body),
+    );
+  | _ => Alcotest.fail("expected a two-case bool split\n" ++ dump(pm, proof))
+  };
+};
+
 /* --- Section C: friction pins -------------------------------------------
  *
  * The checker facts the header's conclusion rests on. Each fails if the
@@ -252,6 +299,41 @@ let test_pin_symbolic_comparison_is_stuck = () => {
     Alcotest.fail(
       "a symbolic `a1 != 0` unexpectedly stepped -- evaluation gained "
       ++ "symbolic arithmetic; revisit the closure-library verdict!\n"
+      ++ dump(pm, proof),
+    );
+  };
+};
+
+/* (C2) No numeric induction. `induction` on an Int or Nat binder is
+ * accepted, but the only patterns available are a literal and a
+ * catch-all variable: there is no successor pattern, hence no inductive
+ * hypothesis (`ih_n` is not even in scope). This is what blocks `pow_pos`:
+ * its proof wants induction on the exponent with a quantified IH, and
+ * `generalize` can supply the quantification but there is no induction
+ * principle to hand it to.
+ *
+ * Making the exponent a `Nat` doesn't help: Nat is an atom type, not an
+ * inductive one (the probe below is over Nat and still has no `ih_n`), and
+ * `**` parses to the Int operator class, so a Nat-typed variant would be
+ * a lemma about a different operator. */
+let test_pin_no_numeric_induction_hypothesis = () => {
+  let (pm, proof) =
+    run_named(
+      "t",
+      "theorem t = forall a1: Nat -> a1 != 0 proof induction a1 "
+      ++ "| 0 => ? | n => at n != 0 do rewrite ih_n end end end in t",
+    );
+  if (!
+        has_mark_kind(
+          pm,
+          proof,
+          fun
+          | ProofMark.UnknownEquality("ih_n") => true
+          | _ => false,
+        )) {
+    Alcotest.fail(
+      "a numeric induction produced an `ih_n` -- an induction principle "
+      ++ "for Nat/Int landed; pow_pos may now be provable!\n"
       ++ dump(pm, proof),
     );
   };
@@ -299,6 +381,52 @@ let ex_falso_src =
     ++ "at 0 > 0 do step end; at false ==> false do step end "
     ++ "| n => ? end end",
   );
+
+let test_zero_case_closes_by_ex_falso = () => {
+  let (pm, proof) = run_named("t", ex_falso_src);
+  check_mark_free("ex falso probe", pm, proof);
+  let rec find_revert = (p: Proof.t): option(Proof.t) =>
+    switch (p.term) {
+    | Revert(_, _, _) => Some(p)
+    | Assume(_, _, b)
+    | Forall(_, b)
+    | Generalize(_, b) => find_revert(b)
+    | Seq(a, b) =>
+      switch (find_revert(a)) {
+      | Some(x) => Some(x)
+      | None => find_revert(b)
+      }
+    | Cases(_, cases)
+    | Induction(_, cases) =>
+      List.fold_left(
+        ~f=
+          (acc, (_, body)) =>
+            switch (acc) {
+            | Some(_) => acc
+            | None => find_revert(body)
+            },
+        ~init=None,
+        cases,
+      )
+    | _ => None
+    };
+  switch (find_revert(proof)) {
+  | Some(revert_node) =>
+    Alcotest.check(
+      Alcotest.option(bool),
+      "the a1 == 0 sub-case closes outright (ex falso)",
+      Some(true),
+      ProofMap.status_of_proof(pm, revert_node),
+    )
+  | None => Alcotest.fail("no revert node found\n" ++ dump(pm, proof))
+  };
+  check_status(
+    "the lemma is still Incomplete (the catch-all branch is open)",
+    ProofMap.Incomplete,
+    pm,
+    proof,
+  );
+};
 
 /* --- Section D: closed instances --------------------------------------
  *
@@ -415,9 +543,49 @@ let tests = (
   "Evaluator.ClosureLibrary",
   [
     test_case(
+      "nonzero_of_pos: partial, blocked on symbolic order reasoning",
+      `Quick,
+      test_nonzero_of_pos_partial,
+    ),
+    test_case(
+      "nonzero_of_neg: partial, blocked on symbolic order reasoning",
+      `Quick,
+      test_nonzero_of_neg_partial,
+    ),
+    test_case(
+      "nonzero_mul: partial, blocked on symbolic product reasoning",
+      `Quick,
+      test_nonzero_mul_partial,
+    ),
+    test_case(
+      "pos_mul: partial, blocked on sign monotonicity of *",
+      `Quick,
+      test_pos_mul_partial,
+    ),
+    test_case(
+      "pos_add: partial, blocked on monotonicity of +",
+      `Quick,
+      test_pos_add_partial,
+    ),
+    test_case(
+      "pow_pos: partial; its ** domain condition discharges Remote",
+      `Quick,
+      test_pow_pos_partial,
+    ),
+    test_case(
+      "the split's true branch is genuinely closed",
+      `Quick,
+      test_true_branch_is_really_closed,
+    ),
+    test_case(
       "pin: a symbolic comparison does not step",
       `Quick,
       test_pin_symbolic_comparison_is_stuck,
+    ),
+    test_case(
+      "pin: numeric induction generates no inductive hypothesis",
+      `Quick,
+      test_pin_no_numeric_induction_hypothesis,
     ),
     test_case(
       "a nested antecedent in parentheses is introduced",
@@ -425,9 +593,19 @@ let tests = (
       test_parens_nested_antecedent_introduced,
     ),
     test_case(
+      "the a1 == 0 sub-case closes by ex falso",
+      `Quick,
+      test_zero_case_closes_by_ex_falso,
+    ),
+    test_case(
       "closed instances are fully proven, guards by evaluation",
       `Quick,
       test_instances,
+    ),
+    test_case(
+      "every obligation discharges by lookup or evaluation",
+      `Quick,
+      test_channel_distribution,
     ),
   ],
 );

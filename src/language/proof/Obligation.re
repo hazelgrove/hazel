@@ -3,8 +3,8 @@ open Util;
 /* The sequent-shaped proof obligations incurred by proof steps.
  *
  * An obligation is a sequent: a local context (the bindings visible at the
- * obligation site — obligations raised under a `forall` mention its
- * binders) plus a boolean goal. Obligations are *computed* by
+ * obligation site — obligations raised inside induction cases mention
+ * case-local binders) plus a boolean goal. Obligations are *computed* by
  * the checker on every pass and recorded in the ProofMap entry of the step
  * that incurred them; they are never stored in program text.
  *
@@ -12,8 +12,8 @@ open Util;
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type discharge =
-  /* Discharged by syntactic lookup of an in-scope fact (a hypothesis),
-   * identified by the fact's id. */
+  /* Discharged by syntactic lookup of an in-scope fact (case_eq,
+   * hypothesis), identified by the fact's id. */
   | Remote(Id.t)
   /* The goal was closed and evaluated to `true`, so the stepper can
    * replay it. */

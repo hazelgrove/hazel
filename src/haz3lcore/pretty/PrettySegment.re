@@ -744,7 +744,8 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
         let acc =
           switch (sort) {
           | Proof => cats([Group(acc), block_doc(child, idx)])
-          | Rul =>
+          | Rul
+          | PRul =>
             cats([Group(acc), Space, rules_doc(child), Break, shard(idx)])
           | Drv(_)
           | Any
@@ -1043,8 +1044,8 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
     | _ => fallback()
     }
 
-  /* Other operand forms ending in "end": case, at/do, axiom,
-     rewrite */
+  /* Other operand forms ending in "end": case, induction, at/do,
+     axiom, rewrite */
   | _ when Tile.ends_with_end(t) => tile_with_rest(keywords_doc())
 
   /* Rule |/=> (case rule tiles with children) */

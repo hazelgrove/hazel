@@ -907,6 +907,14 @@ in f(42)|},
        the `Induction` term for `ExpToSegment` to re-emit. Losing them
        passes the id-ignoring `segments` check and fails only
        `equiv (strict mod grout)`. `cases` keeps its rules the same way. */
+    roundtrip_ids_test(
+      {|Ids stable: proof induction rules|},
+      {|theorem x = 1 proof induction y | a => at y do rewrite y end end | b => ? end in x|},
+    ),
+    roundtrip_ids_test(
+      {|Ids stable: proof cases rules|},
+      {|theorem x = 1 proof cases y | a => at y do rewrite case_eq end end | b => ? end in x|},
+    ),
     roundtrip_test({|Sum type: spaced|}, {|type T = + A + B in T|}),
     roundtrip_test({|Sum type: compact|}, {|type T = +A+B in T|}),
     /* Bare sums: the parse's id count distinguishes `A + B` from
@@ -1034,6 +1042,16 @@ end|}),
       {|Theorem: compact|},
       {|theorem x=1 proof at y do rewrite y end end in x|},
     ),
+    /* Proof: induction (single case, case-like syntax — no `with` keyword) */
+    roundtrip_test(
+      {|Induction: single-case|},
+      {|theorem x = 1 proof induction y | a => at y do rewrite y end end end in x|},
+    ),
+    /* Proof: induction (multi-case) */
+    roundtrip_test(
+      {|Induction: multi-case|},
+      {|theorem x = 1 proof induction y | a => at y do rewrite y end end | b => at z do rewrite z end end end in x|},
+    ),
     /* Proof: forall (quantified variable) */
     roundtrip_test(
       {|Forall: simple|},
@@ -1112,6 +1130,10 @@ end|}),
       {|theorem x = 1 proof assume h = y == 1 => at y do rewrite h end end in x|},
     ),
     roundtrip_test(
+      {|Cases: plain|},
+      {|theorem x = 1 proof cases y | true => ? | false => ? end in x|},
+    ),
+    roundtrip_test(
       {|HaveNamed: names the fact|},
       {|theorem x = 1 proof have h = y == 1 proof ? => at y do rewrite h end end in x|},
     ),
@@ -1126,6 +1148,16 @@ end|}),
     roundtrip_test(
       {|Alias: fact spelled out as a proposition|},
       {|theorem x = 1 proof alias h = y == 1 => at y do rewrite h end end in x|},
+    ),
+    /* An `assume` in a case body must not turn its split into the named
+       form: its `==` and `=>` pass through "=" on the way. */
+    roundtrip_test(
+      {|Cases: plain survives an assume in a case body|},
+      {|theorem x = 1 proof cases y | true => assume h = y == 1 => ? | false => ? end in x|},
+    ),
+    roundtrip_test(
+      {|Induction: plain survives an assume in a case body|},
+      {|theorem x = 1 proof induction y | true => assume h = y == 1 => ? | false => ? end in x|},
     ),
     /* Module expressions: empty module roundtrip */
     roundtrip_test({|Module: empty|}, {|{}|}),

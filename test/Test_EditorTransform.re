@@ -321,6 +321,22 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "proof patch reflows induction cases onto separate lines",
+      `Quick,
+      () => {
+        let target = "theorem t = 1 == 1 proof ? in t";
+        let induction = "theorem u = 1 == 1 proof induction y | a => at y do rewrite y end end | b => at z do rewrite z end end end in u";
+        let reflowed = patch_proof(target, induction);
+        let flat = patch_proof(~reflow=false, target, induction);
+        check(
+          bool,
+          "reflow=true introduces more linebreaks than reflow=false",
+          true,
+          count_newlines(reflowed) > count_newlines(flat),
+        );
+      },
+    ),
     /* ---- Locality: a patch must not rewrite text outside its extent ---- */
     test_case(
       "proof patch preserves theorem statement byte-for-byte",
@@ -421,6 +437,46 @@ let tests = (
         check(string, "second patch is a fixed point", once, serialize(z2));
       },
     ),
+    test_case(
+      "adding then removing an induction case leaves the statement alone",
+      `Quick,
+      () => {
+        /* Re-serializing the whole program on each case add/remove would
+           grow parens on the forall's ascription. */
+        let statement = "forall x:[Int] -> x == x";
+        let one_case =
+          "theorem t = "
+          ++ statement
+          ++ " proof induction y | a => at y do rewrite y end end end in t";
+        let two_case =
+          "theorem t = "
+          ++ statement
+          ++ " proof induction y | a => at y do rewrite y end end | b => at z do rewrite z end end end in t";
+        let z = parse_zipper(one_case);
+        let z = patch_proof_zipper(z, theorem_proof(two_case));
+        check_contains(
+          ~msg="statement intact after adding a case",
+          serialize(z),
+          statement,
+        );
+        let z = patch_proof_zipper(z, theorem_proof(one_case));
+        check_contains(
+          ~msg="statement intact after removing the case",
+          serialize(z),
+          statement,
+        );
+        /* And a second add/remove cycle lands on exactly the same text. */
+        let text_after_one_cycle = serialize(z);
+        let z = patch_proof_zipper(z, theorem_proof(two_case));
+        let z = patch_proof_zipper(z, theorem_proof(one_case));
+        check(
+          string,
+          "add/remove cycle is a fixed point",
+          text_after_one_cycle,
+          serialize(z),
+        );
+      },
+    ),
     /* ---- Reparse safety: splices must preserve term structure ---- */
     test_case(
       "exp patch into operator context keeps precedence",
@@ -496,6 +552,43 @@ let tests = (
           "all three steps present in order",
           parse_exp(expected),
           zipper_term(out),
+        );
+      },
+    ),
+    test_case(
+      "patching a case body keeps the statement and the other case",
+      `Quick,
+      () => {
+        let statement = "1  ==  1";
+        let target =
+          "theorem t = "
+          ++ statement
+          ++ " proof induction y | a => at y do rewrite y end end | b => at z do rewrite z end end end in t";
+        let z = parse_zipper(target);
+        let select = (e: Exp.t) =>
+          switch (find_theorem_proof(e)) {
+          | Some(p) =>
+            switch (find_proofs(is_focus_step, p)) {
+            | [first, ..._] => Some(first)
+            | [] => None
+            }
+          | None => None
+          };
+        let replacement =
+          theorem_proof("theorem u = 1 == 1 proof at 9 do step end in u");
+        let out = patch_proof_zipper(~select, z, replacement);
+        let text = serialize(out);
+        check_contains(~msg="statement intact", text, statement);
+        check_contains(
+          ~msg="patched case body landed",
+          text,
+          "at 9 do step end",
+        );
+        /* The untouched case is still present with its tokens intact. */
+        check_contains(
+          ~msg="sibling case intact",
+          text,
+          "at z do rewrite z end end",
         );
       },
     ),

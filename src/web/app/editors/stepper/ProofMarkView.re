@@ -35,9 +35,28 @@ let view_exp = (~globals, exp: Exp.t) =>
     ],
   );
 
-let message = (~globals, m: ProofMark.t): list(Node.t) => {
+let view_any = (~globals, any: Any.t) =>
+  div(
+    ~attrs=[clss(["code-box-container"])],
+    [
+      CodeViewable.view_any(
+        ~globals,
+        ~settings=code_view_settings(globals.settings.core),
+        any,
+      ),
+    ],
+  );
+
+/* `missing`: a pattern no case covers, from the statics, which an
+   uncovered split names. */
+let message =
+    (~globals, ~missing: option(Any.t)=?, m: ProofMark.t): list(Node.t) => {
   let view_exp_box = view_exp(~globals);
   switch (m) {
+  | InductionNotExhaustive when Option.is_some(missing) => [
+      text("No case covers "),
+      view_any(~globals, Option.value_exn(missing)),
+    ]
   | MissingIncoming => [
       text("No incoming goal to act on (an earlier step failed)."),
     ]
@@ -125,6 +144,14 @@ let message = (~globals, m: ProofMark.t): list(Node.t) => {
     ]
   | MalformedGeneralize => [
       text("`generalize` expects a bare in-scope variable."),
+    ]
+  | InductionNotExhaustive => [
+      text("The cases don't cover the scrutinee's type."),
+    ]
+  | InductionScrutineeUntyped => [
+      text(
+        "The type of what this splits on is unknown, so its cases can't be checked. Split on a variable with a type, as in `forall xs: [Int] ->`.",
+      ),
     ]
   | UnknownFactReverted => [text("No fact in scope matches this `revert`.")]
   | UnknownInstantiationVar({equality, var}) => [

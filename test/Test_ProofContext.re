@@ -229,6 +229,11 @@ let tests = (
       test_checked_with_statics,
     ),
     test_case(
+      "while an edit is evaluated, proofs stay checked against the program before it",
+      `Quick,
+      test_pending_keeps_previous_check,
+    ),
+    test_case(
       "replies to a replaced request are ignored",
       `Quick,
       test_replaced_request_ignored,

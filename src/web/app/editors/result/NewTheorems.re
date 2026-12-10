@@ -394,6 +394,7 @@ module View = {
           ~is_toplevel=false,
           ~edit_syntax,
           ~backing=main_editor,
+          ~info_map=model.info_map,
           ~proof_map,
           proof,
           stepper,

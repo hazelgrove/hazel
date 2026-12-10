@@ -1432,6 +1432,10 @@ let ex5 = list_of_mylist(x) in
         "let step = fun x -> x in theorem t = step(1) == 1 proof at step(1) do step end; step in t",
       ),
       menhir_maketerm_equivalent_test(
+        "Proof induction",
+        "theorem t = forall n : Int -> n == n proof induction n | 0 => ? | m => ? end in t",
+      ),
+      menhir_maketerm_equivalent_test(
         "Parenthesized proof",
         "theorem t = 1 == 1 proof (step) in t",
       ),
@@ -1449,12 +1453,21 @@ let ex5 = list_of_mylist(x) in
         "Full program: ex falso via assume/revert",
         "theorem t = forall n: Int -> n == 0 ==> n == 1 ==> false proof assume h0 = n == 0 => assume h = n == 1 => revert n == 1 => at n do rewrite h0 end end; at 0 == 1 do step end; at false ==> false do step end in t",
       ),
+      /* Test_Revert.adt_ih_src: ADT induction with a reverted IH. */
+      menhir_maketerm_equivalent_test(
+        "Full program: ADT induction with a reverted IH",
+        "type Nt = +Z+S(Nt) in let pos = fun e -> case e | Z => true | S(b) => true end in theorem t = forall e: Nt -> pos(e) proof induction e | Z => at pos(Z) do step end | S(b) => revert pos(b) => at pos(b) do rewrite ih_b end end; at true ==> pos(S(b)) do step end; at pos(S(b)) do step end end in t",
+      ),
       /* --- hypothesis naming -------------------------------------------
          The menhir grammar's naming productions must agree with the
          tile-level forms, so these compare the two parsers directly. */
       menhir_maketerm_equivalent_test(
         "assume <name> = ...",
         "theorem t = forall n: Int -> n == 1 ==> n == n proof assume h = n == 1 => at n do rewrite h end end; ? in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "cases",
+        "theorem t = forall n: Int -> n == n proof cases n > 0 | true => at n > 0 do rewrite case_eq end end | false => ? end in t",
       ),
       menhir_maketerm_equivalent_test(
         "alias <name> = <fact>",
@@ -1499,6 +1512,12 @@ let ex5 = list_of_mylist(x) in
           );
         },
       ),
+      /* Plain `cases` keeps parsing identically with an `assume` in a
+         case body. */
+      menhir_maketerm_equivalent_test(
+        "plain cases with an assume in a case body",
+        "theorem t = forall n: Int -> n == n proof cases n > 0 | true => assume h = n == 1 => ? | false => ? end in t",
+      ),
       /* --- core -> menhir AST (Conversion.of_core) ---------------------- */
       of_core_renders_test("of_core: implies", "a ==> b ==> c"),
       of_core_renders_test(
@@ -1529,6 +1548,10 @@ let ex5 = list_of_mylist(x) in
       of_core_renders_test(
         "of_core: named assume and have",
         "theorem t = forall n : Int -> n == 1 ==> n == n proof assume h = n == 1 => have k = n == 1 proof ? => ? in t",
+      ),
+      of_core_renders_test(
+        "of_core: proof induction and generalize",
+        "theorem t = forall n : Int -> n == n proof forall n => generalize n => induction n | 0 => ? | m => ? end in t",
       ),
       QCheck_alcotest.to_alcotest(qcheck_menhir_maketerm_equivalent_test),
       QCheck_alcotest.to_alcotest(qcheck_menhir_serialized_equivalent_test),
