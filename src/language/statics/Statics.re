@@ -1493,7 +1493,17 @@ and uexp_to_info_map =
           let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn.ty);
           let num_args = List.length(args);
           switch (MatchedTyp.args(ctx, ty_in, num_args)) {
-          | Ok(ty_ins) =>
+          | Ok(fields) =>
+            let args =
+              LabeledTuple.rearrange(
+                Typ.get_label,
+                TupleEntry.get_label,
+                fields,
+                args,
+                TupleEntry.with_inferred_label,
+              );
+            let arg_values = List.map(args, ~f=TupleEntry.value);
+            let ty_ins = List.map(fields, ~f=TupleEntry.value);
             let ((args_infos, args_elabs), m) =
               map_m_go(m, ty_ins, arg_values);
             let arg_co_ctx =

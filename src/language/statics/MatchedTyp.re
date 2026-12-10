@@ -124,14 +124,16 @@ let list_tolerant = (ctx, ty) =>
 
 /* Ok: the component types at the requested arity. Error: the arity the type
    actually has, when it disagrees. */
-let rec args = (ctx, ty, arity): result(list(Typ.t), int) => {
+let rec args = (ctx, ty, arity): result(list(TupleEntry.t(Typ.t)), int) => {
   switch (term_of(head(ctx, ty))) {
   | Parens(ty) => args(ctx, ty, arity)
-  | Prod(tys) when List.length(tys) == arity =>
-    Ok(List.map(~f=TupleEntry.value, tys))
+  | Prod(tys) when List.length(tys) == arity => Ok(tys)
   | Prod(tys) => Error(List.length(tys))
-  | _ when arity == 1 => Ok([ty])
-  | Unknown(_) => Ok(List.init(arity, ~f=_ => Unknown(Internal) |> temp))
+  | _ when arity == 1 => Ok([Grammar.Unlabeled(ty)])
+  | Unknown(_) =>
+    Ok(
+      List.init(arity, ~f=_ => Grammar.Unlabeled(Unknown(Internal) |> temp)),
+    )
   | _ => Error(1)
   };
 };
