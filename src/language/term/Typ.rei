@@ -218,6 +218,11 @@ let resolve_vars: (Ctx.t, t) => t;
    itself. */
 let lookup_root: (Ctx.t, TyVar.t) => option(TyVar.t);
 
+/* The type variable that `x`, written where ctx is in scope, refers to:
+   the latest one bound under that written name. A renaming refers to
+   itself. None when nothing in ctx is bound under `x`. */
+let lookup_written: (Ctx.t, TyVar.t) => option(TyVar.t);
+
 /* How a type variable in a type shown to the user reads. */
 type shown_var = {
   /* The name the user wrote for it. */
@@ -328,13 +333,47 @@ let as_sig: (Ctx.t, t) => option(ClosedSig.t(Sig.t));
 /* The signature [ty] is, if it is one, its items as they are. */
 let head_sig: (Ctx.t, t) => option(Grammar.signature(IdTagged.IdTag.t));
 
-/* The members of a closed signature, each typed independently of the
-   others: its own `TypeMember` leaves are resolved to each member's
-   definition or, given the module path [self] the signature is read
-   through, to the member of that path (`self.T`). Every reading of a
-   member's type goes through here. */
+/* A closed signature's item refers to an earlier type member of the
+   signature only by a `TypeMember` leaf; everything else in it is written in
+   terms of the context outside the signature. [resolve_type_members(sub)]
+   substitutes for the leaves [sub] names. */
+let resolve_type_members: (list((string, t)), t) => t;
+
+/* A closed signature's items with their own `TypeMember` leaves resolved:
+   to each member's definition, so the items are independent of one another,
+   or, given the module path [self] the signature is read through, to the
+   member of that path (`self.T`). An abstract member has no definition: it
+   is the path's member, [abstract] of its name where given, else `?`. */
+let resolved_items:
+  (
+    ~self: t=?,
+    ~abstract: string => t=?,
+    Grammar.signature(IdTagged.IdTag.t)
+  ) =>
+  list(Sig.t);
+
+/* The members of a closed signature, each typed independently of the others
+   (or through [self], see `resolved_items`). Every reading of a member's
+   type goes through here. */
 let sig_members:
-  (~self: t=?, Grammar.signature(IdTagged.IdTag.t)) => list(Sig.member);
+  (
+    ~self: t=?,
+    ~abstract: string => t=?,
+    Grammar.signature(IdTagged.IdTag.t)
+  ) =>
+  list(Sig.member);
+
+/* [ty] read as the type of the module [path]: an abstract type member T of
+   its signature is the path's member `path.T`, so that an alias of the
+   module shares its abstract types (`module N = M` gives `N.T = M.T`) and a
+   member typed by T reads as `path.T`. A signature with no abstract member
+   is unchanged. */
+let strengthen: (t, ~path: t) => t;
+
+/* Whether a type path is rooted at a module value, as against a signature
+   alias or nothing: only such a path names a module whose abstract member
+   it could be. */
+let module_rooted: (Ctx.t, t) => bool;
 
 /* [ty], found where [inner] is in scope, as read where [outer] is, [inner]
    being [outer] with some values bound: each type path rooted at one of

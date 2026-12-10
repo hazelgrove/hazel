@@ -373,6 +373,7 @@ let core_mark_err_view =
     | ModuleTypeMemberNotFound(_)
     | TypWantModule(_)
     | TypFreePathRoot(_)
+    | TypAbstractMemberOfSignature(_)
     | TypWantConstructorFoundType(_)
     | TypWantConstructorFoundAp
     | TypParseFailure
@@ -599,6 +600,13 @@ let underdetermined_typ_view =
       view_type(left),
       text("is not a known module or tuple type"),
     ]
+  | AbstractMemberOfSignature(name) => [
+      label_view(name),
+      text(
+        "is abstract in this signature and no module is named here; a module M of this signature names it as M."
+        ++ name,
+      ),
+    ]
   };
 };
 
@@ -637,6 +645,10 @@ let typ_ok_view = (~globals, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
       view_type(unnormalized),
       text("is equal to"),
       view_type(whnormalized),
+    ]
+  | PathAbstract(ty) => [
+      view_type(ty),
+      text("is an abstract type: its definition is hidden by the signature"),
     ]
   | Variant(name, sum_ty) => [
       view_typ_name(~globals, name),
@@ -685,7 +697,23 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
     ]
   | TypParseFailure => [text("Parse failure")]
   | TypWantProduct(ty) =>
-    parts_view(~view_type, Haz3lcore.ErrorPrint.want_product_parts(ty))
+    switch (ty.term) {
+    | Atom(_) => [
+        view_type(ty),
+        text(
+          "is a base type, not a module; a module with the name of a type cannot start a type path",
+        ),
+      ]
+    | _ =>
+      parts_view(~view_type, Haz3lcore.ErrorPrint.want_product_parts(ty))
+    }
+  | TypAbstractMemberOfSignature(name) => [
+      label_view(name),
+      text(
+        "is an abstract member of a signature, not of a module; name it through a module of that signature, as M."
+        ++ name,
+      ),
+    ]
   | ModuleTypeMemberNotFound(member, not_found) =>
     parts_view(
       ~view_type,
@@ -924,6 +952,7 @@ let exp_mark_err_view =
   | ModuleTypeMemberNotFound(_)
   | TypWantModule(_)
   | TypFreePathRoot(_)
+  | TypAbstractMemberOfSignature(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TypParseFailure
@@ -1325,13 +1354,16 @@ let sig_view =
       div_ok([code(name), text(":"), view_type(~globals, ~ctx, ty)])
     | Some(TypeManifest(name, ty)) =>
       div_ok([code(name), text("="), view_type(~globals, ~ctx, ty)])
+    | Some(TypeAbstract(name)) =>
+      div_ok([code(name), text("is abstract")])
     | None => div_ok([text(cls |> Cls.show)])
     }
   | Some(SigDuplicateMember(member)) =>
     let (kind, name) =
       switch (member) {
       | Val(name, _) => ("Member ", name)
-      | TypeManifest(name, _) => ("Type member ", name)
+      | TypeManifest(name, _)
+      | TypeAbstract(name) => ("Type member ", name)
       };
     div_err([
       text(kind),

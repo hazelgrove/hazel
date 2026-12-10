@@ -98,7 +98,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         |> List.filter_map(~f=(m: Sig.member) =>
              switch (m) {
              | Val(x, ty) => Some((x, ty))
-             | TypeManifest(_) => None
+             | TypeManifest(_)
+             | TypeAbstract(_) => None
              }
            );
       let picked =
@@ -141,6 +142,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
                           ),
                         ),
                       )
+                    /* an abstract member has no runtime content */
+                    | TypeAbstract(_)
                     | Val(_) => None
                     }
                   );
@@ -152,7 +155,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
                        !
                          List.exists(Typ.sig_members(s), ~f=(m: Sig.member) =>
                            switch (m) {
-                           | TypeManifest(name, _) =>
+                           | TypeManifest(name, _)
+                           | TypeAbstract(name) =>
                              String.equal(name, TyVar.written(n))
                            | Val(_) => false
                            }
