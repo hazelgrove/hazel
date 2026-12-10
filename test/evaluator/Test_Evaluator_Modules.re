@@ -369,7 +369,7 @@ let check_module_steps = code => {
       Haz3lcore.ErrorPrint.all(map),
     );
     switch (Statics.Map.lookup_exp(Exp.rep_id(e), map)) {
-    | Some({ana, ty, ctx, _}) =>
+    | Some({ana, elab_syn_ty: ty, ctx, _}) =>
       Typ.match_synswitch(ana, ty) |> Typ.normalize(ctx) |> Typ.all_ids_temp
     | None => fail("missing root type")
     };
