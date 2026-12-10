@@ -36,7 +36,7 @@ type unbox_request('a) =
   | Atom(Atom.kind('a)): unbox_request('a)
   | Label: unbox_request(string)
   | Tuple(int): unbox_request(list(DHExp.t))
-  | TupleEntries(int): unbox_request(list(TupleEntry.t(DHExp.t)))
+  | TupleEntriesN(int): unbox_request(list(TupleEntry.t(DHExp.t)))
   | ListLit: unbox_request(list(DHExp.t)) // Unboxes to a known length list LITERAL. Not all list final forms land in this category (e.g. Cons: 1 :: ?)
   | ListLitn(int): unbox_request(list(DHExp.t)) // This request is used for performance reasons to prevent matching lists of the wrong length and for matching list lits against cons expressions
   | Cons: unbox_request((DHExp.t, DHExp.t))
@@ -47,8 +47,7 @@ type unbox_request('a) =
   | TupleElementPivot(LabeledTuple.label)
     : unbox_request((LabeledTuple.label, list(TupleEntry.t(DHExp.t))))
   | LabeledTupleProjection(LabeledTuple.label): unbox_request(DHExp.t)
-  | LabeledTupleEntries
-      : unbox_request(list((option(LabeledTuple.label), DHExp.t)));
+  | TupleEntries: unbox_request(list(TupleEntry.t(DHExp.t)));
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type unboxed('a) =
@@ -90,7 +89,7 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
         ListUtil.find_with_rest(
           entry =>
             switch (
-              TupleEntry.label_name(entry),
+              TupleEntry.known_label_name(entry),
               DHExp.strip_ascriptions(TupleEntry.value(entry)).term,
             ) {
             | (Some(name), Atom(String(e))) when String.equal(name, l) =>
@@ -103,15 +102,7 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
       | None => DoesNotMatch
       | Some(a) => Matches(a)
       };
-    | (LabeledTupleEntries, Tuple(ds)) =>
-      Matches(
-        List.map(
-          ~f=
-            entry =>
-              (TupleEntry.label_name(entry), TupleEntry.value(entry)),
-          ds,
-        ),
-      )
+    | (TupleEntries, Tuple(ds)) => Matches(ds)
     /* Base types are always already unboxed because of the ITCastID rule*/
     | (Atom(r), Atom(x)) =>
       switch (Atom.unbox(r, x)) {
@@ -138,8 +129,8 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
     | (Tuple(n), Tuple(t)) when List.length(t) == n =>
       Matches(List.map(~f=TupleEntry.value, t))
     | (Tuple(_), Tuple(_)) => IndetMatch
-    | (TupleEntries(n), Tuple(t)) when List.length(t) == n => Matches(t)
-    | (TupleEntries(_), Tuple(_)) => IndetMatch
+    | (TupleEntriesN(n), Tuple(t)) when List.length(t) == n => Matches(t)
+    | (TupleEntriesN(_), Tuple(_)) => IndetMatch
     /* Sum constructors can be either sum constructors or sum constructors
        applied to some value  */
     | (SumNoArg(name1), Constructor(name2, _))
@@ -187,14 +178,14 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
       | Atom(Nat)
       | Label
       | Tuple(_)
-      | TupleEntries(_)
+      | TupleEntriesN(_)
       | ListLit
       | ListLitn(_)
       | Cons
       | SumNoArg(_)
       | TupleElementPivot(_)
       | LabeledTupleProjection(_)
-      | LabeledTupleEntries
+      | TupleEntries
       | SumWithArg(_)
       | Fun
       | TypFun => IndetMatch
