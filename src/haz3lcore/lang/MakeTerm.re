@@ -809,8 +809,10 @@ and exp = unsorted => {
     let ids = ids(unsorted) @ inner_ids;
     let e: TermBase.exp_t = return(e => Exp(e), ~lexeme, ids, term);
     switch (term) {
-    | Tuple(entries) =>
-      /* A tuple owns its entries' `=` tiles, as it owns its commas */
+    | Tuple(entries)
+    | DeferredAp(_, entries) =>
+      /* A tuple owns its entries' `=` tiles, as it owns its commas; a
+         partial application takes them over from its argument tuple */
       let eq_ids = TupleEntry.eq_ids(entries);
       map := TermMap.set_all(eq_ids, Exp(e), map^);
       adopted_ids := eq_ids @ adopted_ids^;
