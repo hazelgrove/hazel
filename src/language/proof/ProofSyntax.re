@@ -32,3 +32,18 @@ let rec pat_to_name = (p: Pat.t): option(Var.t) =>
   | Asc(p1, _) => pat_to_name(p1)
   | _ => None
   };
+
+// Erasing theorems
+
+let strip_theorems = (exp: Exp.t): Exp.t => {
+  Exp.map_term(
+    ~f_exp=
+      (cont, exp) => {
+        switch (exp |> Exp.term_of) {
+        | Theorem(_, _, _, e2) => cont(e2)
+        | _ => cont(exp)
+        }
+      },
+    exp,
+  );
+};
