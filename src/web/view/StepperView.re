@@ -65,7 +65,7 @@ module Model = {
      * goal of the row above, shown until the check gives the row its own. */
     checking: bool,
     /* Where the goal editor's highlights and lines go. */
-    deco: NewStepperEditor.Deco.t,
+    deco: StepperEditor.Deco.t,
   };
 
   /* A write from a row's box, kept until the steps written are checked. */
@@ -143,7 +143,7 @@ module Model = {
  * proof as it is, not as it was when the node was drawn. */
 module Drawn = {
   type inputs = {
-    editor: NewStepperEditor.Model.t,
+    editor: StepperEditor.Model.t,
     focused: bool,
     settings: Settings.t,
     font_metrics: FontMetrics.t,
@@ -152,8 +152,8 @@ module Drawn = {
   };
 
   type handlers = {
-    signal: NewStepperEditor.View.event => Ui_effect.t(unit),
-    inject: NewStepperEditor.Update.t => Ui_effect.t(unit),
+    signal: StepperEditor.View.event => Ui_effect.t(unit),
+    inject: StepperEditor.Update.t => Ui_effect.t(unit),
     keys: Key.t => option(Ui_effect.t(unit)),
   };
 
@@ -542,7 +542,7 @@ module Update = {
       Option.bind(local.box, ~f=previewed(goal))
       |> Option.bind(~f=Picker.Goal.drawn_id(goal));
     let deco =
-      NewStepperEditor.Deco.update(
+      StepperEditor.Deco.update(
         ~syntax=goal.editor.editor.syntax,
         {
           next_steps: Picker.Goal.step_ids(goal),
@@ -790,11 +790,8 @@ module Update = {
    * at the start of a chain those of the row written from, so that the
    * chain keeps its rows, and its box, until the check lands. */
   let borrowed =
-      (
-        ~written_from: option((Exp.t, NewSemanticCtx.t)),
-        rows: list(Rows.t),
-      )
-      : list((Rows.key, (Exp.t, NewSemanticCtx.t))) => {
+      (~written_from: option((Exp.t, SemanticCtx.t)), rows: list(Rows.t))
+      : list((Rows.key, (Exp.t, SemanticCtx.t))) => {
     let rec chain = (above, rows: list(Rows.t)) =>
       List.fold_left(
         ~f=
@@ -965,9 +962,9 @@ module Update = {
                   expanded: [],
                   checking,
                   deco:
-                    NewStepperEditor.Deco.mk(
+                    StepperEditor.Deco.mk(
                       ~syntax=goal.editor.editor.syntax,
-                      NewStepperEditor.Deco.no_marks,
+                      StepperEditor.Deco.no_marks,
                     ),
                 };
               };
@@ -2013,7 +2010,7 @@ module View = {
       | (Some(x), [first, ..._]) =>
         Rows.ctx(first)
         |> Option.bind(_, ~f=ctx =>
-             Ctx.lookup_var(NewSemanticCtx.get_ctx(ctx), x)
+             Ctx.lookup_var(SemanticCtx.get_ctx(ctx), x)
            )
         |> Option.map(~f=(entry: Ctx.var_entry) =>
              [bar_word(":"), derived(Typ(entry.typ))]
@@ -2217,7 +2214,7 @@ module View = {
           keys,
         },
         ({signal, inject, keys}) =>
-        NewStepperEditor.View.view(
+        StepperEditor.View.view(
           ~globals,
           ~signal,
           ~inject,
@@ -2729,14 +2726,14 @@ module View = {
        * the inductive hypotheses. */
       let outer_facts =
         Rows.ctx(row)
-        |> Option.map(~f=NewSemanticCtx.facts)
+        |> Option.map(~f=SemanticCtx.facts)
         |> Option.value(~default=[])
         |> List.map(~f=((_, id, _)) => id);
       let hypotheses = (rows: list(Rows.t)) =>
         switch (rows) {
         | [first, ..._] =>
           Rows.ctx(first)
-          |> Option.map(~f=NewSemanticCtx.facts)
+          |> Option.map(~f=SemanticCtx.facts)
           |> Option.value(~default=[])
           |> List.filter(~f=((_, id, _)) =>
                !List.mem(outer_facts, id, ~equal=Id.equal)
@@ -2747,9 +2744,7 @@ module View = {
                  bar_word(":"),
                  derived(
                    Exp(
-                     NewProofRule.conclusion_exp(
-                       NewProofRule.exp_to_rule(fact),
-                     ),
+                     ProofRule.conclusion_exp(ProofRule.exp_to_rule(fact)),
                    ),
                  ),
                ]

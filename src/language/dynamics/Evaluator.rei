@@ -108,11 +108,6 @@ module Proofs: {
 
   /* The proof map of `proof` checked against `goal` in `ctx`. */
   let check_proof:
-    (
-      ~statics: ProofStatics.t,
-      ~ctx: NewSemanticCtx.t,
-      ~goal: Exp.t,
-      Proof.t
-    ) =>
+    (~statics: ProofStatics.t, ~ctx: SemanticCtx.t, ~goal: Exp.t, Proof.t) =>
     ProofMap.t;
 };

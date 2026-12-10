@@ -1,7 +1,7 @@
 open Alcotest;
 
-/* `NewProofRule.mentions_any` answers "does this fact mention x free?" for the
- * prover's capture tests (`NewProofCtx.of_theorem_ctx`'s `is_captured`,
+/* `ProofRule.mentions_any` answers "does this fact mention x free?" for the
+ * prover's capture tests (`ProofCtx.of_theorem_ctx`'s `is_captured`,
  * `ProofCheck`'s generalize). It walks the rule directly rather than
  * running statics on it, which overflows a browser worker's stack on
  * docs/stlc-progress-example.hazel (see `test/run_node.sh` for why the
@@ -18,8 +18,8 @@ let parse_exp = (s: string) =>
   };
 
 let mentions = (name: string, src: string): bool =>
-  Language.NewProofRule.mentions_any(
-    Language.NewProofRule.exp_to_rule(parse_exp(src)),
+  Language.ProofRule.mentions_any(
+    Language.ProofRule.exp_to_rule(parse_exp(src)),
     [name],
   );
 
@@ -33,7 +33,7 @@ let check_mentions = (~expected: bool, name, src, ()) =>
 
 let tests = [
   (
-    "NewProofRule.mentions_any",
+    "ProofRule.mentions_any",
     [
       test_case(
         "free occurrence in the conclusion",

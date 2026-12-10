@@ -174,7 +174,7 @@ let nth_target =
  * elaborated `Constructor(c, Some(Some(ty)))`, and the mismatch reads as
  * "target not found". This is why the theorem context records
  * elaborated statements (`Statics`' Theorem arm):
- * `NewProofCtx.of_theorem_ctx` splices a cited rule's right-hand side into
+ * `ProofCtx.of_theorem_ctx` splices a cited rule's right-hand side into
  * elaborated goals. */
 let nth_env_target =
     (

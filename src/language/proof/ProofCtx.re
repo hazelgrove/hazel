@@ -3,7 +3,7 @@ open Util;
 [@deriving (show({with_path: false}), sexp, yojson)]
 type entry = {
   name: string,
-  rule: NewProofRule.t,
+  rule: ProofRule.t,
   exp: Exp.t,
   is_captured: bool,
   /* Hidden by a nearer entry of the same name. Hypothesis names are fixed
@@ -18,7 +18,7 @@ type entry = {
 type t = list(entry);
 
 let add_exp = (name: string, exp: Exp.t, ctx: t) => {
-  let rule = NewProofRule.exp_to_rule(exp);
+  let rule = ProofRule.exp_to_rule(exp);
   [
     {
       name,
@@ -37,7 +37,7 @@ let add_exp = (name: string, exp: Exp.t, ctx: t) => {
  *
  * A fact stated in terms of a name that an inner binder has since rebound
  * is about the old binding, so it is marked `is_captured` and is not
- * citable. The test is a free-occurrence check (`NewProofRule.mentions_any`)
+ * citable. The test is a free-occurrence check (`ProofRule.mentions_any`)
  * against the variable names bound strictly inside the fact's own entry,
  * or the fact is among `captured`. */
 let of_theorem_ctx = (~builtins, ~captured=[], ctx: Ctx.t): t => {
@@ -58,10 +58,10 @@ let of_theorem_ctx = (~builtins, ~captured=[], ctx: Ctx.t): t => {
           switch (entry) {
           | Ctx.VarEntry({name, _}) => ([name, ...seen_vars], rules)
           | Ctx.TheoremEntry({name, id, prop: Some(prop)}) =>
-            let rule = NewProofRule.exp_to_rule(prop);
+            let rule = ProofRule.exp_to_rule(prop);
             let is_captured =
               List.Assoc.mem(captured, id, ~equal=Id.equal)
-              || NewProofRule.mentions_any(rule, seen_vars);
+              || ProofRule.mentions_any(rule, seen_vars);
             let entry = {
               name,
               rule,
@@ -105,7 +105,7 @@ let of_theorem_ctx = (~builtins, ~captured=[], ctx: Ctx.t): t => {
 /* The nearest entry with this name, unless it is captured. A captured
    entry still shadows the outer entries with its name, as it does for
    `revert`. */
-let lookup_rule = (name: string, ctx: t): option(NewProofRule.t) =>
+let lookup_rule = (name: string, ctx: t): option(ProofRule.t) =>
   switch (List.find(~f=e => String.equal(e.name, name), ctx)) {
   | Some({is_captured: false, rule, _}) => Some(rule)
   | Some({is_captured: true, _})

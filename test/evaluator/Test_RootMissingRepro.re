@@ -73,8 +73,8 @@ let test_rows_are_checked = () => {
       Web.EvalResult.Model.init,
     );
   let names =
-    Web.NewTheorems.Model.theorems(cell.theorems)
-    |> List.map(~f=((_, thm: Web.NewTheorems.Model.theorem)) => thm.name);
+    Web.Theorems.Model.theorems(cell.theorems)
+    |> List.map(~f=((_, thm: Web.Theorems.Model.theorem)) => thm.name);
   check(int, "the program has 5 theorems", 5, List.length(names));
   let violations = name => {
     let f = Test_StepperView.Fixture.of_cell(~name, statics, cell);
@@ -86,8 +86,7 @@ let test_rows_are_checked = () => {
          )
          @ (
            row.goal != None
-           && Web.NewStepperView.Model.find(row.key, f.theorem.stepper)
-           == None
+           && Web.StepperView.Model.find(row.key, f.theorem.stepper) == None
              ? [name ++ ": a row with a goal but no state"] : []
          )
        );

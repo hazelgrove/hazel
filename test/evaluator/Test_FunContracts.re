@@ -3,7 +3,7 @@ open Language;
 open Test_ProofMap.Harness;
 open Poly;
 
-/* The closure lemmas of NewAxioms.re, guarded axioms used as ordinary
+/* The closure lemmas of Axioms.re, guarded axioms used as ordinary
  * conditional rewrite rules. */
 
 let check_count = (msg, expected, obs) =>

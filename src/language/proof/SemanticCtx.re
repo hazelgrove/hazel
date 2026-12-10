@@ -210,7 +210,7 @@ let rebound = (t: t, id: Id.t): list(Var.t) =>
    whose statement is known, split into those a step can cite and the
    captured ones, which are about a binding the program has since
    replaced. Built-in axioms (`prop: None`) are supplied separately as
-   `NewAxioms.v` rule builtins. */
+   `Axioms.v` rule builtins. */
 let facts_by_capture =
     (t: t): (list((Var.t, Id.t, Exp.t)), list((Var.t, Id.t, Exp.t))) =>
   Ctx.get_theorem_entries(t.ctx)

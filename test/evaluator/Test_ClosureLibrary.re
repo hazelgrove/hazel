@@ -3,7 +3,7 @@ open Language;
 open Test_ProofMap.Harness;
 
 /* How far the six arithmetic closure lemmas of
- * `src/language/proof/NewAxioms.re` can be proved in Hazel itself, rather
+ * `src/language/proof/Axioms.re` can be proved in Hazel itself, rather
  * than trusted as axioms.
  *
  * None of the six can be, and all for the same reason. Rewriting can only
@@ -47,14 +47,14 @@ let is_evaluated = (ob: Obligation.t): bool =>
 
 /* --- Section A: the six statements ------------------------------------- */
 
-/* Each is the corresponding `NewAxioms.re` entry transcribed into surface
- * syntax, identical up to binder names (a/b -> a1/b1). The NewAxioms.re
+/* Each is the corresponding `Axioms.re` entry transcribed into surface
+ * syntax, identical up to binder names (a/b -> a1/b1). The Axioms.re
  * builder is quoted above each one so the correspondence is checkable by
  * eye. `==>` is right-associative, and the nested antecedent is written
- * without parentheses, the shape `NewAxioms.foralls` builds.
+ * without parentheses, the shape `Axioms.foralls` builds.
  *
  * The conclusions are bare booleans, read as `P == true`
- * (`NewProofRule.BoolReading`). */
+ * (`ProofRule.BoolReading`). */
 
 /* forall("a", gt0(a) ==>> neq0(a)) */
 let stmt_nonzero_of_pos = "forall a1 -> a1 > 0 ==> a1 != 0";
@@ -369,7 +369,7 @@ let test_algebrite_leaves_the_lemma_open = () => {
   );
 };
 
-/* (C4) A nested antecedent in parentheses, as `NewAxioms.re`'s `==>>`
+/* (C4) A nested antecedent in parentheses, as `Axioms.re`'s `==>>`
  * reads, is introduced as the bare one is. */
 let test_parens_nested_antecedent_introduced = () => {
   let parenthesised = "forall a1 -> forall b1 -> a1 != 0 ==> (b1 != 0 ==> a1 * b1 != 0)";
