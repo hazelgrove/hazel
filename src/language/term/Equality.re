@@ -37,6 +37,7 @@ type equality = {
   mod_: (TermBase.Mod.t, TermBase.Mod.t) => bool,
   sig_: (TermBase.Sig.t, TermBase.Sig.t) => bool,
   mpat: (TermBase.MPat.t, TermBase.MPat.t) => bool,
+  proof: (TermBase.Proof.t, TermBase.Proof.t) => bool,
   any: (Any.t, Any.t) => bool,
 };
 
@@ -300,14 +301,15 @@ let equality =
       | None => false
       }
     | (Let(_, _, _), _) => false
-    | (Theorem(p1, e1, e2), Theorem(p2, e3, e4)) =>
+    | (Theorem(p1, e1, pf1, e2), Theorem(p2, e3, pf2, e4)) =>
       switch (pat'(p1, p2)) {
       | Some(alphas_exp') =>
         exp(alphas_exp, alphas_typ, e1, e3)
+        && proof(alphas_exp, alphas_typ, pf1, pf2)
         && exp(Alphas.combine(alphas_exp', alphas_exp), alphas_typ, e2, e4)
       | None => false
       }
-    | (Theorem(_, _, _), _) => false
+    | (Theorem(_, _, _, _), _) => false
 
     // Forms with type binders
     | (TypFun(tp1, e1, _), TypFun(tp2, e2, _)) =>
@@ -442,8 +444,6 @@ let equality =
     | (ListConcat(e11, e12), ListConcat(e21, e22)) =>
       exp'(e11, e21) && exp'(e12, e22)
     | (ListConcat(_, _), _) => false
-    | (ProofObject(e1), ProofObject(e2)) => exp'(e1, e2)
-    | (ProofObject(_), _) => false
     | (Module(items1), Module(items2)) =>
       List.length(items1) == List.length(items2)
       && List.for_all2_exn(items1, items2, ~f=mod')
@@ -655,7 +655,6 @@ let equality =
       : bool => {
     // This function takes alphas_exp for the theorem keyword branches which have expressions in types.
     let any' = any(alphas_exp, alphas_typ);
-    let exp' = exp(alphas_exp, alphas_typ);
     let typ' = typ(alphas_exp, alphas_typ);
     let tpat' = tpat;
     switch (t1 |> Annotated.term_of, t2 |> Annotated.term_of) {
@@ -746,8 +745,6 @@ let equality =
     | (ProdExtension(t1, t2), ProdExtension(t1', t2')) =>
       typ'(t1, t1') && typ'(t2, t2')
     | (ProdExtension(_), _) => false
-    | (ProofOf(e1), ProofOf(e2)) => exp'(e1, e2)
-    | (ProofOf(_), _) => false
     | (Sig(items1), Sig(items2)) =>
       List.length(items1) == List.length(items2)
       && List.for_all2_exn(items1, items2, ~f=sig_(alphas_exp, alphas_typ))
@@ -928,11 +925,42 @@ let equality =
     | (MPat(mp1), MPat(mp2)) =>
       mpat(alphas_exp, alphas_typ, mp1, mp2) |> Option.is_some
     | (MPat(_), _) => false
+    | (Proof(p1), Proof(p2)) => proof(alphas_exp, alphas_typ, p1, p2)
+    | (Proof(_), _) => false
     | (Any (), Any ()) => true
     | (Any (), _) => false
     | (Drv(d1), Drv(d2)) => d1 == d2
     | (Drv(_), _) => false
     };
+  }
+  and proof =
+      (
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        p1: TermBase.Proof.t,
+        p2: TermBase.Proof.t,
+      )
+      : bool => {
+    let any' = any(alphas_exp, alphas_typ);
+    let rec proof' = (p1: TermBase.Proof.t, p2: TermBase.Proof.t): bool =>
+      switch (p1 |> Annotated.term_of, p2 |> Annotated.term_of) {
+      // Wrappers when ignored: unwrap. These cases must come first.
+      | (Parens(x), _) when ignore_parens => proof'(x, p2)
+      | (_, Parens(x)) when ignore_parens => proof'(p1, x)
+      | (Parens(x), Parens(y)) => proof'(x, y)
+      | (Parens(_), _) => false
+      | (EmptyHole, EmptyHole) => true
+      | (EmptyHole, _) => false
+      | (Invalid(s1), Invalid(s2)) => s1 == s2
+      | (Invalid(_), _) => false
+      | (MultiHole(xs1), MultiHole(xs2)) =>
+        List.length(xs1) == List.length(xs2)
+        && List.for_all2_exn(xs1, xs2, ~f=any')
+      | (MultiHole(_), _) => false
+      | (Seq(a1, a2), Seq(b1, b2)) => proof'(a1, b1) && proof'(a2, b2)
+      | (Seq(_, _), _) => false
+      };
+    proof'(p1, p2);
   };
 
   {
@@ -946,6 +974,7 @@ let equality =
     sig_: (s1, s2) => sig_(Alphas.empty, Alphas.empty, s1, s2),
     mpat: (mp1, mp2) =>
       mpat(Alphas.empty, Alphas.empty, mp1, mp2) |> Option.is_some,
+    proof: proof(Alphas.empty, Alphas.empty),
     any: any(Alphas.empty, Alphas.empty),
   };
 };
@@ -1030,6 +1059,7 @@ let annotation_trace = (any: Any.t): list(IdTagged.annotation_entry) => {
     | Mod(_)
     | Sig(_)
     | MPat(_)
+    | Proof(_)
     | Any () => continue(a)
     };
   let _ =
@@ -1071,6 +1101,7 @@ let with_annotations = (eq: equality): equality => {
     mod_: lift(m => Mod(m), eq.mod_),
     sig_: lift(s => Sig(s), eq.sig_),
     mpat: lift(mp => MPat(mp), eq.mpat),
+    proof: lift(p => Proof(p), eq.proof),
     any: lift(Fn.id, eq.any),
   };
 };

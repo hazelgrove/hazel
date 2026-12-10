@@ -52,6 +52,9 @@ let rec any_to_info_map =
   | Sig(s_term) => sig_to_info_map(~ctx, ~ancestors, ~probe_ids, s_term, m)
   | MPat(mp_term) =>
     mpat_to_info_map(~ctx, ~ancestors, ~probe_ids, mp_term, m)
+  | Proof(p_term) =>
+    let (p, m) = proof_to_info_map(~ctx, ~ancestors, p_term, m);
+    (CoCtx.empty, Proof(p), m);
   | Any () => (CoCtx.empty, Any(), m)
   }
 and multi =
@@ -196,7 +199,7 @@ and uexp_to_info_map =
       ~ctx: Ctx.t,
       ~ana=syn,
       ~is_in_filter=false,
-      /* True inside a theorem's statement, where forms with no
+      /* True inside a theorem's proposition or proof, where forms with no
          evaluation semantics (`forall`, function `==`) are legal. */
       ~in_theorem=false,
       ~ancestors,
@@ -318,6 +321,14 @@ and uexp_to_info_map =
   };
   let go_pat =
     upat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, ~probe_ids);
+  /* A theorem's statement, a proposition, and its proof. */
+  let theorem_to_info_map = (stmt: Exp.t, proof: Proof.t, m: Map.t) => {
+    let (stmt_info, stmt_elab, m) =
+      go(~in_theorem=true, ~ana=Atom(Bool) |> Typ.temp, stmt, m);
+    let (proof_elab, m) =
+      proof_to_info_map(~ctx, ~ancestors=ancestors_inclusive, proof, m);
+    (stmt_info, stmt_elab, proof_elab, m);
+  };
   /* Analyze an expression in label position. Adds info for the label
      directly (like TupLabel does for its children) and returns
      the label name if valid. Used by CustomStatics for builtin label args. */
@@ -2280,6 +2291,7 @@ and uexp_to_info_map =
                 InfoMod(_) |
                 InfoSig(_) |
                 InfoMPat(_) |
+                InfoProof(_) |
                 Secondary(_),
               )
             | None => m
@@ -2314,19 +2326,25 @@ and uexp_to_info_map =
           ]),
         m,
       );
-    | Theorem({term: Var(_), _} as p, e1, e2) =>
+    | Theorem({term: Var(x), _} as p, e1, pf, e2) =>
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
-      let (e1', e1_elab, m) =
-        go(~ctx, ~in_theorem=true, ~ana=Atom(Bool) |> Typ.temp, e1, m);
+      let (e1', e1_elab, pf_elab, m) = theorem_to_info_map(e1, pf, m);
+      /* `theorem t = ...` binds `t` in the theorem namespace only. The
+         pattern is walked for its info, but nothing it binds reaches the
+         body's variable context, so `t` in expression position is free
+         (or names some value `t`). */
       let (p', _, _) =
-        go_pat(
-          ~is_synswitch=false,
-          ~co_ctx=CoCtx.empty,
-          ~ana=Typ.fresh(ProofOf(e1)),
-          p,
-          m,
+        go_pat(~is_synswitch=false, ~co_ctx=CoCtx.empty, ~ana=syn, p, m);
+      let body_ctx =
+        Ctx.extend_theorem(
+          ctx,
+          {
+            name: x,
+            id: IdTagged.rep_id(p),
+            prop: e1_elab,
+          },
         );
-      let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, e2, m);
+      let (e2, e2_elab, m) = go(~ctx=body_ctx, ~ana, e2, m);
       let (p, p_elab, m) =
         go_pat(
           ~is_synswitch=false,
@@ -2337,16 +2355,12 @@ and uexp_to_info_map =
           m,
         );
       add(
-        ~elab_term=Theorem(p_elab, e1_elab, e2_elab) |> rewrap,
+        ~elab_term=Theorem(p_elab, e1_elab, pf_elab, e2_elab) |> rewrap,
         ~elab_syn_ty=e2.elab_syn_ty,
         ~marks=[],
-        ~co_ctx=
-          CoCtx.union([
-            p'.co_ctx,
-            e1'.co_ctx,
-            CoCtx.mk(ctx, p.ctx, e2.co_ctx),
-            pat_typ_refs,
-          ]),
+        /* No `CoCtx.mk(ctx, p.ctx, ...)`: the theorem pattern binds no
+           variable, so the body's uses are not closed off here. */
+        ~co_ctx=CoCtx.union([p'.co_ctx, e1'.co_ctx, e2.co_ctx, pat_typ_refs]),
         ~probe_targets=
           SubexpProbeTargets.union_all([
             p.probe_targets,
@@ -2355,10 +2369,9 @@ and uexp_to_info_map =
           ]),
         m,
       );
-    | Theorem(p, e1, e2) =>
+    | Theorem(p, e1, pf, e2) =>
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
-      let (e1', e1_elab, m) =
-        go(~ctx, ~in_theorem=true, ~ana=Atom(Bool) |> Typ.temp, e1, m);
+      let (e1', e1_elab, pf_elab, m) = theorem_to_info_map(e1, pf, m);
       let (p', _, _) =
         go_pat(~is_synswitch=false, ~co_ctx=CoCtx.empty, ~ana=syn, p, m);
       let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, e2, m);
@@ -2372,7 +2385,7 @@ and uexp_to_info_map =
           m,
         );
       add(
-        ~elab_term=Theorem(p_elab, e1_elab, e2_elab) |> rewrap,
+        ~elab_term=Theorem(p_elab, e1_elab, pf_elab, e2_elab) |> rewrap,
         ~elab_syn_ty=e2.elab_syn_ty,
         ~marks=[BadTheorem(e2.ty)],
         ~co_ctx=
@@ -2390,15 +2403,6 @@ and uexp_to_info_map =
           ]),
         m,
       );
-    | ProofObject(e) =>
-      let (_, e_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e, m);
-      add(
-        ~elab_term=ProofObject(e_elab) |> rewrap,
-        ~elab_syn_ty=Typ.temp(ProofOf(e)),
-        ~marks=[],
-        ~co_ctx=CoCtx.empty,
-        m,
-      ); // TODO[Matt]: do types need coctxs now?
     | FixF(p, e, env) =>
       let (p', _, _) =
         go_pat(~is_synswitch=false, ~co_ctx=CoCtx.empty, ~ana, p, m);
@@ -4141,16 +4145,6 @@ and resolved_utyp_to_info_map =
     let m =
       utpat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utpat, m) |> snd;
     add(m);
-  | ProofOf(e) =>
-    let (_, _, m) =
-      uexp_to_info_map(
-        ~ctx,
-        ~ancestors=ancestors_inclusive,
-        ~ana=Atom(Bool) |> Typ.temp,
-        e,
-        m,
-      );
-    add(m);
   | Rec({term: Var(name), _} as utpat, tbody) =>
     let m =
       utpat_to_info_map(
@@ -4464,6 +4458,49 @@ and mpat_to_info_map =
       any_to_info_map(~ctx, ~ancestors, ~probe_ids, MPat(inner), m);
     let (_, _, m) = any_to_info_map(~ctx, ~ancestors, Typ(typ), m);
     (CoCtx.empty, MPat(mp_term), add_mpat_info(m));
+  };
+}
+/* Only the statics of the expressions inside a proof, such as type errors and
+   inexhaustive patterns. Whether a step's rule applies is not checked here. */
+and proof_to_info_map =
+    (~ctx, ~ancestors, p_term: Proof.t, m: Map.t): (Proof.t, Map.t) => {
+  let ancestors_inclusive = [IdTagged.rep_id(p_term), ...ancestors];
+  /* Record this node's info, and rebuild it around its elaborated parts.
+     The ids and annotation are kept. */
+  let add = (term: Proof.term, m: Map.t): (Proof.t, Map.t) => {
+    let info =
+      Info.InfoProof({
+        id: IdTagged.rep_id(p_term),
+        user_term: p_term,
+        cls: Cls.Proof(Proof.cls_of_term(p_term.term)),
+        sort: Proof,
+        ctx,
+        ancestors,
+        marks: [],
+      });
+    (
+      {
+        ...p_term,
+        term,
+      },
+      add_info(IdTagged.ids(p_term), info, m),
+    );
+  };
+  let go = (p: Proof.t, m: Map.t): (Proof.t, Map.t) =>
+    proof_to_info_map(~ctx, ~ancestors=ancestors_inclusive, p, m);
+  switch (p_term.term) {
+  | Invalid(_)
+  | EmptyHole => add(p_term.term, m)
+  | MultiHole(tms) =>
+    let (_, _, m) = multi(~ctx, ~ancestors=ancestors_inclusive, m, tms);
+    add(p_term.term, m);
+  | Seq(p1, p2) =>
+    let (p1, m) = go(p1, m);
+    let (p2, m) = go(p2, m);
+    add(Seq(p1, p2), m);
+  | Parens(p) =>
+    let (p, m) = go(p, m);
+    add(Parens(p), m);
   };
 };
 

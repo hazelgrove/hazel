@@ -12,7 +12,8 @@ type warning_typ =
 
 /* Expression forms that have no evaluation semantics. These are legal
    propositions, so they are warnings rather than marks: they only mean
-   "this will not run" when written outside a theorem statement. */
+   "this will not run" when written outside a theorem statement or
+   proof. */
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type warning_exp =
   /* `forall` / `forall ... where ...` used as ordinary code. */

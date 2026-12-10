@@ -3,9 +3,8 @@ open Test_Statics_Prelude;
 open Language;
 
 /* Non-computable forms: `forall` is a proposition, and `==` / `!=` at a
-   type containing a function has no evaluation semantics. Inside a theorem's
-   statement they are legal; outside, `forall` warns and function `==` is a
-   type error. */
+   type containing a function has no evaluation semantics. Inside a theorem's statement or proof they are
+   legal; outside they are warnings, not marks. */
 
 let warnings = (map: Statics.Map.t): list(Warning.list_item) =>
   Id.Map.fold(
@@ -17,9 +16,7 @@ let warnings = (map: Statics.Map.t): list(Warning.list_item) =>
 let is_forall_warning =
   fun
   | Warning.Exp(ForallOutsideTheorem) => true
-  | Pat(_)
-  | TPat(_)
-  | Typ(_) => false;
+  | _ => false;
 
 let compare_fun_errors = (map: Statics.Map.t): int =>
   errors(map)
@@ -59,7 +56,7 @@ let expects_no_warning =
 
 /* --- stepper path -------------------------------------------------
    A stepper / eval-result editor re-runs statics on an already-evaluated
-   term, which may have come out of a theorem's statement. Those
+   term, which may have come out of a theorem's statement or proof. Those
    editors pass `is_dynamic_term=true`, which threads through to
    `Statics.mk(~in_theorem=true, ...)`, so the non-computable warnings must
    stay quiet there. The cell editor (`is_dynamic_term=false`) keeps warning. */
@@ -159,18 +156,18 @@ let tests = (
     /* --- `forall` inside a theorem ------------------------------------ */
     expects_no_warning(
       "forall in a theorem statement is quiet",
-      {|theorem t = forall x -> x == x in 0|},
+      {|theorem t = forall x -> x == x proof ? in 0|},
       is_forall_warning,
     ),
     expects_no_errors(
       "forall in a theorem statement is not an error",
-      {|theorem t = forall x -> x == x in 0|},
+      {|theorem t = forall x -> x == x proof ? in 0|},
     ),
     /* The continuation after `in` is ordinary code, so a `forall` there
        still warns even though it sits inside a `theorem` term. */
     expects_warning(
       "forall in the theorem continuation warns",
-      {|theorem t = true in forall x -> true|},
+      {|theorem t = true proof ? in forall x -> true|},
       is_forall_warning,
     ),
     /* --- function equality outside a theorem -------------------------- */
@@ -190,7 +187,7 @@ let tests = (
     /* --- function equality inside a theorem --------------------------- */
     expects_no_errors(
       "function == in a theorem statement is not an error",
-      {|theorem t = (fun x -> x + 1) == (fun x -> 1 + x) in 0|},
+      {|theorem t = (fun x -> x + 1) == (fun x -> 1 + x) proof ? in 0|},
     ),
     /* --- nesting ------------------------------------------------------- */
     /* The inner theorem's own statement is quiet; the program-level
@@ -199,7 +196,7 @@ let tests = (
       "nested theorem: only the outer forall warns",
       `Quick,
       () => {
-        let src = {|let p = forall x -> x == x in theorem t = forall y -> y == y in 0|};
+        let src = {|let p = forall x -> x == x in theorem t = forall y -> y == y proof ? in 0|};
         let s = statics(parse_exp(src));
         Alcotest.check(int, src, 1, count(is_forall_warning, s));
       },
