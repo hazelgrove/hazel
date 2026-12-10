@@ -9,7 +9,9 @@ open Test_Statics_Prelude;
    contexts statics recorded for [code]. */
 let rec_binder_ids = (name: string, code: string): list((Id.t, Id.t)) => {
   Id.Map.fold(
-    (_, info: Info.t, pairs) => {
+    statics(parse_exp(code)),
+    ~init=[],
+    ~f=(~key as _, ~data as info: Info.t, pairs) => {
       let ctx = Info.ctx_of(info);
       /* the binding the written name means in ctx */
       let x =
@@ -25,24 +27,22 @@ let rec_binder_ids = (name: string, code: string): list((Id.t, Id.t)) => {
       | _ => pairs
       };
     },
-    statics(parse_exp(code)),
-    [],
   );
 };
 
 /* The names statics marks as unbound in [code]. */
 let unbound_names = (code: string): list(string) =>
   Id.Map.fold(
-    (_, info: Info.t, names) =>
-      List.filter_map(Info.marks_of(info), ~f=mark =>
-        switch (mark) {
-        | Mark.TypFreeTypeVariable(name) => Some(name)
-        | _ => None
-        }
-      )
-      @ names,
     statics(parse_exp(code)),
-    [],
+    ~init=[],
+    ~f=(~key as _, ~data as info: Info.t, names) =>
+    List.filter_map(Info.marks_of(info), ~f=mark =>
+      switch (mark) {
+      | Mark.TypFreeTypeVariable(name) => Some(name)
+      | _ => None
+      }
+    )
+    @ names
   );
 
 let tests = (

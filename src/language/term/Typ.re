@@ -76,14 +76,14 @@ let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
   let replaced = ref(Id.Map.empty);
   let distinct = id => {
     let distinct =
-      if (Id.Set.mem(id, seen^)) {
+      if (Id.Set.mem(seen^, id)) {
         let fresh = Id.mk();
-        replaced := Id.Map.add(fresh, id, replaced^);
+        replaced := Id.Map.set(replaced^, ~key=fresh, ~data=id);
         fresh;
       } else {
         id;
       };
-    seen := Id.Set.add(distinct, seen^);
+    seen := Id.Set.add(seen^, distinct);
     distinct;
   };
   let f:
@@ -1273,7 +1273,7 @@ let show_vars_in =
       (continue, node) => {
         let replaced = IdTagged.replace_temp(node);
         if (List.equal(Id.equal, IdTagged.ids(node), [Id.invalid])) {
-          minted := Id.Set.add(IdTagged.rep_id(replaced), minted^);
+          minted := Id.Set.add(minted^, IdTagged.rep_id(replaced));
         };
         continue(replaced);
       };
@@ -1284,9 +1284,9 @@ let show_vars_in =
        temporary id, nor a builtin's. A repeated binder's site is that of
        the binder it repeats. */
     let site = id => {
-      let id = Option.value(Id.Map.find_opt(id, repeats), ~default=id);
+      let id = Option.value(Id.Map.find(repeats, id), ~default=id);
       Option.some_if(
-        !Id.equal(id, Id.invalid) && !Id.Set.mem(id, minted^),
+        !Id.equal(id, Id.invalid) && !Id.Set.mem(minted^, id),
         id,
       );
     };
@@ -1625,7 +1625,9 @@ let same_member_names = (a: list(Sig.member), b: list(Sig.member)): bool => {
 };
 
 let fast_equal = Equality.semantic.typ;
+let fast_equal_with_annotations = Equality.semantic_with_annotations.typ;
 let equal = (t1: t, t2: t): bool => Equality.syntactic.typ(t1, t2);
+let equal_with_annotations = Equality.syntactic_with_annotations.typ;
 
 let project_type = (tys: list(t), label: string): option(t) =>
   List.find_map(tys, ~f=ty =>
