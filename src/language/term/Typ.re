@@ -1946,7 +1946,7 @@ let rec meet =
     List(ty) |> met;
   | (List(_), _) => None
   | (ProofOf(e1), ProofOf(e2)) =>
-    Equality.semantic.exp(e1, e2) ? Some(ty1) : None
+    Equality.semantic.exp(e1, e2) ? Some(ty1 |> with_sources_of(ty2)) : None
   | (ProofOf(_), _) => None
   // We would prefer for this to be a sort difference and never appear in a meet.
   // These get marked in statics but that does not remove them from the utyp's propagated on parents.
