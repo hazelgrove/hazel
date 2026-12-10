@@ -12,11 +12,12 @@ type t = ZipperBase.t;
    stale history. */
 
 module ShardKey = {
+  [@deriving sexp_of]
   type t = (Id.t, list(int));
   let compare = Poly.compare;
 };
 
-module ShardKeySet = Stdlib.Set.Make(ShardKey);
+module ShardKeySet = Set.Make_plain(ShardKey);
 
 type request = {
   left: list(Token.t),
@@ -270,7 +271,11 @@ let freshen_ancestor_shards =
               }),
               ...acc_seg,
             ],
-            Id.Map.add(fresh_id, (ancestor_id, tile.shards), acc_map),
+            Id.Map.set(
+              acc_map,
+              ~key=fresh_id,
+              ~data=(ancestor_id, tile.shards),
+            ),
           );
         | _ => ([piece, ...acc_seg], acc_map)
         },
@@ -345,9 +350,10 @@ let repair_fresh_ids =
         ~f=
           (acc, piece) =>
             switch (piece) {
-            | Piece.Tile(tile) =>
-              ShardKeySet.add((tile.id, tile.shards), acc)
-            | _ => acc
+            | Piece.Tile(tile) => Set.add(acc, (tile.id, tile.shards))
+            | Grout(_)
+            | Secondary(_)
+            | Projector(_) => acc
             },
         ~init=ShardKeySet.empty,
         fst(siblings) @ snd(siblings),
@@ -357,17 +363,16 @@ let repair_fresh_ids =
         ~f=
           fun
           | Piece.Tile(tile) =>
-            switch (Id.Map.find_opt(tile.id, fresh_map)) {
+            switch (Id.Map.find(fresh_map, tile.id)) {
             | Some((original_id, shards))
-                when
-                  !ShardKeySet.mem((original_id, shards), stolen_originals) =>
+                when !Set.mem(stolen_originals, (original_id, shards)) =>
               Piece.Tile({
                 ...tile,
                 id: original_id,
               })
             | _ => Piece.Tile(tile)
             }
-          | piece => piece,
+          | (Piece.Grout(_) | Secondary(_) | Projector(_)) as piece => piece,
       );
     TupleUtil.map2(repair, siblings);
   };
@@ -429,7 +434,7 @@ let stats_of = (~anchors: Id.Map.t(unit), seg: Segment.t): repair_stats => {
     incomplete_multitiles,
     preserved_anchors:
       List.length(
-        List.filter(~f=id => Id.Map.mem(id, anchors), complete_ids),
+        List.filter(~f=id => Id.Map.mem(anchors, id), complete_ids),
       ),
   };
 };
@@ -455,7 +460,7 @@ let accept_candidate =
      trivially preserved in the base itself. */
   let anchors =
     List.fold_left(
-      ~f=(m, id) => Id.Map.add(id, (), m),
+      ~f=(m, id) => Id.Map.set(m, ~key=id, ~data=()),
       ~init=Id.Map.empty,
       base_complete_ids,
     );
