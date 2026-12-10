@@ -29,6 +29,8 @@ type entry = {
 type proofs = {
   /* Of each expression and pattern. */
   types: Id.Map.t(Typ.t),
+  /* What each pattern covers. */
+  covers: Id.Map.t(Coverage.Constraint.t),
   /* The theorems each theorem can cite, by its node's id. */
   namespaces: Id.Map.t(ProofStatics.namespace),
 };
@@ -103,6 +105,15 @@ let of_info_map =
             },
           info_map,
         ),
+      covers:
+        Id.Map.filter_map(
+          (_, info) =>
+            switch (info) {
+            | Info.InfoPat({constraint_, _}) => Some(constraint_)
+            | _ => None
+            },
+          info_map,
+        ),
       namespaces:
         Id.Map.filter_map(
           (_, info) =>
@@ -141,7 +152,7 @@ let of_info_map =
 let proof_statics = (map: t): option(ProofStatics.t) =>
   Option.map(
     ~f=
-      ({types, namespaces}) =>
+      ({types, covers, namespaces}) =>
         ProofStatics.{
           typ: id => Id.Map.find_opt(id, types),
           namespace: id => Id.Map.find_opt(id, namespaces),
@@ -150,6 +161,7 @@ let proof_statics = (map: t): option(ProofStatics.t) =>
               ~f=(entry: entry) => entry.co_ctx,
               find_opt(id, map),
             ),
+          pat_constraint: id => Id.Map.find_opt(id, covers),
         },
     map.proofs,
   );

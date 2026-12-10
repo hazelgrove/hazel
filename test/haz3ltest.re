@@ -87,6 +87,7 @@ let (suite, exit_with_test_status) =
     @ Test_MatchExp.tests
     @ [Test_ProofHacks.tests]
     @ Test_MatchExp.pattern_tests
+    @ [Test_InductionWildcard.tests]
     @ Test_RefractorSerialization.tests
     @ [
       Test_TableCore.tests,
@@ -132,6 +133,7 @@ let (suite, exit_with_test_status) =
     @ [Test_ExplainThis.tests]
     @ [Test_SubEditor.tests]
     @ [Test_ListCaseStep.tests]
+    @ [Test_ProofContext.tests]
     @ [Test_ContextInspector.tests]
     @ [Test_NegativeSelector.tests]
     @ [Test_DefinitionNames.tests]
