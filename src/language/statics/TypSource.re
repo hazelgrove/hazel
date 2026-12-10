@@ -88,6 +88,18 @@ let marks = (sources: list(Id.t)): Id.Set.t =>
     acc |> Id.Set.add(id) |> Id.Set.add(stamp_of(id))
   );
 
+let rec mentions = (marked: Id.Set.t, ty: Typ.t): bool =>
+  List.exists(IdTagged.ids(ty), ~f=id => Id.Set.mem(id, marked))
+  || List.exists(parts(ty), ~f=mentions(marked));
+
+let is_source = (map: StaticsBase.Map.t, id: Id.t): bool =>
+  switch (Id.Map.find_opt(id, map)) {
+  | Some(InfoTyp(_)) => true
+  | Some(InfoExp({ty, _}))
+  | Some(InfoPat({ty, _})) => mentions(marks([id]), ty)
+  | _ => false
+  };
+
 let rec strip_parens = (e: Exp.t): Exp.t =>
   switch (e.term) {
   | Parens(e) => strip_parens(e)

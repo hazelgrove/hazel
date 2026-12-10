@@ -131,6 +131,20 @@ let unit_tests = [
     },
   ),
   test_case(
+    "an introduction form is a source and a variable is not",
+    `Quick,
+    () => {
+      let (e, map) = check_exp("let x = 1 in x");
+      let (def, body) =
+        switch (e.term) {
+        | Let(_, def, body) => (Exp.rep_id(def), Exp.rep_id(body))
+        | _ => (Id.invalid, Id.invalid)
+        };
+      check(bool, "literal", true, TypSource.is_source(map, def));
+      check(bool, "variable", false, TypSource.is_source(map, body));
+    },
+  ),
+  test_case(
     "if branches are alternative sources",
     `Quick,
     () => {
