@@ -3,7 +3,7 @@ open Util;
 [@deriving (show({with_path: false}), sexp, yojson)]
 type entry = {
   name: string,
-  rule: NewProofRule.t,
+  rule: ProofRule.t,
   exp: Exp.t,
   is_captured: bool,
   /* Hidden by a nearer entry of the same name. Hypothesis names are fixed
@@ -18,7 +18,7 @@ type entry = {
 type t = list(entry);
 
 let add_exp = (name: string, exp: Exp.t, ctx: t) => {
-  let rule = NewProofRule.exp_to_rule(exp);
+  let rule = ProofRule.exp_to_rule(exp);
   [
     {
       name,
@@ -50,7 +50,7 @@ let of_theorem_ctx = (~builtins, ~captured=[], ctx: Ctx.t): t => {
           | Ctx.TheoremEntry({name, id, prop: Some(prop)}) =>
             Some({
               name,
-              rule: NewProofRule.exp_to_rule(prop),
+              rule: ProofRule.exp_to_rule(prop),
               exp: prop,
               is_captured: List.Assoc.mem(captured, id, ~equal=Id.equal),
               /* Filled in below, once the whole list is known. */
@@ -90,7 +90,7 @@ let of_theorem_ctx = (~builtins, ~captured=[], ctx: Ctx.t): t => {
 /* The nearest entry with this name, unless it is captured. A captured
    entry still shadows the outer entries with its name, as it does for
    `revert`. */
-let lookup_rule = (name: string, ctx: t): option(NewProofRule.t) =>
+let lookup_rule = (name: string, ctx: t): option(ProofRule.t) =>
   switch (List.find(~f=e => String.equal(e.name, name), ctx)) {
   | Some({is_captured: false, rule, _}) => Some(rule)
   | Some({is_captured: true, _})

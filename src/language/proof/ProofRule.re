@@ -30,7 +30,7 @@ let rec peel_binders = (exp: Exp.t): (list(Ctx.entry), Exp.t) =>
   switch (ProofSyntax.forall(exp)) {
   | Some((p, e)) =>
     let bindings' =
-      NewSemanticCtx.bind_pattern(p, Typ.temp(Unknown(Internal)), Ctx.empty)
+      SemanticCtx.bind_pattern(p, Typ.temp(Unknown(Internal)), Ctx.empty)
       |> Option.map(~f=(x: Ctx.t) => x.entries)
       |> OptUtil.get(() => []);
     let (bindings, core) = peel_binders(e);
@@ -350,4 +350,11 @@ module Rewrite = {
       };
     (determined(l), determined(r));
   };
+
+  let is_active = (~statics, ~env, rule: t, exp: Exp.t): bool =>
+    switch (apply(~statics, ~env, rule, exp)) {
+    | (Some(_), _)
+    | (_, Some(_)) => true
+    | (None, None) => false
+    };
 };
