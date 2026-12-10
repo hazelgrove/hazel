@@ -57,7 +57,9 @@ type effect =
       samples: PatternMatch.sample_closures,
     })
   | RecordTheorem(Id.t, string, Environment.t(Exp.t), Exp.t)
-  | RecordPrint(DHExp.t); /* Println for probes study */
+  | RecordPrint(DHExp.t) /* Println for probes study */
+  /* Probe samples from a compiled call (mixed mode), and how many steps they use */
+  | RecordRunTimeSamples(list((CallStack.t, int) => Sample.t), int);
 
 let empty: t = {
   initial_step_count: 0,
@@ -295,6 +297,29 @@ let update =
               Sample.empty_capture_spec,
             );
           (call_stack, record_event(state, ObsTrace.Minted(sample)));
+        | RecordRunTimeSamples(samples, steps) =>
+          /* Add each sample starting at this step, inside the call's
+           * frame, then move the step count past them (like pattern
+           * samples above) */
+          let step = state.step_count;
+          let state =
+            List.fold_left(
+              ~f=
+                (state: t, sample: (CallStack.t, int) => Sample.t) =>
+                  record_event(
+                    state,
+                    ObsTrace.Minted(sample(call_stack, step)),
+                  ),
+              ~init=state,
+              samples,
+            );
+          (
+            call_stack,
+            {
+              ...state,
+              step_count: state.step_count + steps,
+            },
+          );
         | RecordTheorem(id, name, env, goal) => (
             call_stack,
             add_theorem(state, id, name, env, goal),
