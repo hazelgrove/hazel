@@ -198,11 +198,14 @@ let extract_float_exp = (e: Exp.t): float =>
   | _ => fail("expected Atom(Float(_))")
   };
 
-let extract_float_tuple = (e: Exp.t): list(float) =>
+let extract_tuple_exps = (e: Exp.t): list(Exp.t) =>
   switch (e.term) {
-  | Tuple(es) => List.map(es, ~f=extract_float_exp)
-  | _ => fail("expected Tuple of Atom(Float(_))")
+  | Tuple(es) => es
+  | _ => fail("expected Tuple")
   };
+
+let extract_float_tuple = (e: Exp.t): list(float) =>
+  List.map(extract_tuple_exps(e), ~f=extract_float_exp);
 
 /* Every float edge case must cross the active worker encoding losslessly in
  * both request and response directions (including through structuredClone). */
@@ -328,6 +331,200 @@ let test_marshal_float_round_trip = (): test_case(_) =>
         )
       | _ => fail("expected Atom(Float(-0.0))")
       };
+    },
+  );
+
+type all_float_record = {
+  neg_zero: float,
+  pos_zero: float,
+  subnormal: float,
+};
+
+/* Exercises MarshalNegZero edge cases not covered by flat expression lists:
+ * 1. Exception rollback: when Marshal raises (e.g. on a closure), the `finally`
+ *    loop must restore every patched `-0.0` slot in the caller's graph.
+ * 2. Shared DAG node: referencing the same `Exp.t` carrying `-0.0` twice in a
+ *    `Tuple` must round-trip both slots as `-0.0` without confusing the visited
+ *    set on encode or decode.
+ * 3. `Double_array_tag` (tag 254): both `float array` and all-float records
+ *    must round-trip `-0.0` and `+0.0` bit-identically without mutating inputs
+ *    (also guards against jsoo 6's `CODE_DOUBLE_ARRAY` coercion hazard). */
+let test_marshal_neg_zero_edge_cases = (): test_case(_) =>
+  test_case(
+    "Marshal: -0.0 exception rollback, shared DAG, and Double_array_tag",
+    `Quick,
+    () => {
+      let rt_req = rt_request_of_encoding((module WorkerServer.Active));
+      let rt_resp = rt_of_encoding((module WorkerServer.Active));
+      let rt_val: 'a. 'a => 'a =
+        x =>
+          WorkerServer.MarshalNegZero.from_string(
+            structured_clone(WorkerServer.MarshalNegZero.to_string(x)),
+          );
+
+      /* 1. Exception-path rollback when Marshal raises on a closure. */
+      let neg_zero_exp = Exp.fresh(Atom(Float(-0.0)));
+      let neg_zero_arr = [|(-0.0), 0.0, (-0.0)|];
+      let unmarshalable = (neg_zero_exp, neg_zero_arr, () => ());
+      switch (WorkerServer.MarshalNegZero.to_string(unmarshalable)) {
+      | exception (Invalid_argument(_) | Failure(_)) => ()
+      | exception exn =>
+        fail(
+          "expected Invalid_argument or Failure on closure, got "
+          ++ Exn.to_string(exn),
+        )
+      | _ => fail("expected MarshalNegZero.to_string to raise on closure")
+      };
+      check_float_bits(
+        "exp -0.0 restored after Marshal exn",
+        -0.0,
+        extract_float_exp(neg_zero_exp),
+      );
+      check_float_bits(
+        "float array[0] -0.0 restored after Marshal exn",
+        -0.0,
+        neg_zero_arr[0],
+      );
+      check_float_bits(
+        "float array[1] 0.0 intact after Marshal exn",
+        0.0,
+        neg_zero_arr[1],
+      );
+      check_float_bits(
+        "float array[2] -0.0 restored after Marshal exn",
+        -0.0,
+        neg_zero_arr[2],
+      );
+
+      /* 2. Shared DAG node containing -0.0 referenced twice in a Tuple. */
+      let shared_neg_zero = Exp.fresh(Atom(Float(-0.0)));
+      let dag_exp = Exp.fresh(Tuple([shared_neg_zero, shared_neg_zero]));
+      let check_dag = (label: string, decoded: Exp.t) =>
+        switch (extract_tuple_exps(decoded)) {
+        | [e1, e2] =>
+          check_float_bits(label ++ " elem 1", -0.0, extract_float_exp(e1));
+          check_float_bits(label ++ " elem 2", -0.0, extract_float_exp(e2));
+          check(
+            bool,
+            label ++ " preserves sharing",
+            true,
+            phys_equal(e1, e2),
+          );
+        | _ => fail(label ++ ": expected 2-element Tuple")
+        };
+      let WorkerServer.ClientMessage.Evaluate({batch: req_batch, _}) =
+        rt_req(~clone=true, request_of_exp(dag_exp));
+      switch (req_batch) {
+      | [("cell", {expr: e', _})] => check_dag("req DAG", e')
+      | _ => fail("req DAG did not preserve batch shape")
+      };
+      check_float_bits(
+        "shared input unmutated after req",
+        -0.0,
+        extract_float_exp(shared_neg_zero),
+      );
+      switch (rt_resp(~clone=true, response_of_exp(dag_exp))) {
+      | WorkerServer.ServerMessage.Result({
+          response: [("cell", Ok((e', _)))],
+          _,
+        }) =>
+        check_dag("resp DAG", e')
+      | WorkerServer.ServerMessage.Result(_)
+      | WorkerServer.ServerMessage.Ack(_)
+      | WorkerServer.ServerMessage.ReusePlan(_)
+      | WorkerServer.ServerMessage.Stream(_)
+      | WorkerServer.ServerMessage.Coverage(_) =>
+        fail("resp DAG did not preserve response shape")
+      };
+      check_float_bits(
+        "shared input unmutated after resp",
+        -0.0,
+        extract_float_exp(shared_neg_zero),
+      );
+
+      /* 3. Double_array_tag (254): float array and all-float record. */
+      let farr = [|
+        (-0.0),
+        0.0,
+        (-0.0),
+        1e-310,
+        Float.infinity,
+        Float.neg_infinity,
+        Float.nan,
+      |];
+      check(
+        int,
+        "float array has Double_array_tag (254)",
+        Stdlib.Obj.double_array_tag,
+        Stdlib.Obj.tag(Stdlib.Obj.repr(farr)),
+      );
+      let farr': array(float) = rt_val(farr);
+      check(
+        int,
+        "float array length preserved",
+        Array.length(farr),
+        Array.length(farr'),
+      );
+      Array.iteri(
+        farr,
+        ~f=(i, expected) => {
+          check_float_bits(
+            Printf.sprintf("float array[%d]", i),
+            expected,
+            farr'[i],
+          );
+          check_float_bits(
+            Printf.sprintf("float array input[%d] unmutated", i),
+            expected,
+            farr[i],
+          );
+        },
+      );
+
+      let frec: all_float_record = {
+        neg_zero: (-0.0),
+        pos_zero: 0.0,
+        subnormal: (-1e-310),
+      };
+      check(
+        int,
+        "all-float record has Double_array_tag (254)",
+        Stdlib.Obj.double_array_tag,
+        Stdlib.Obj.tag(Stdlib.Obj.repr(frec)),
+      );
+      let frec': all_float_record = rt_val(frec);
+      check_float_bits("all-float record.neg_zero", -0.0, frec'.neg_zero);
+      check_float_bits("all-float record.pos_zero", 0.0, frec'.pos_zero);
+      check_float_bits(
+        "all-float record.subnormal",
+        -1e-310,
+        frec'.subnormal,
+      );
+      check_float_bits(
+        "all-float record input unmutated",
+        -0.0,
+        frec.neg_zero,
+      );
+
+      /* Mixed scalar -0.0 + float array -0.0 in one payload, top-level -0.0,
+       * and fast-path (no prefix byte) when no -0.0 is present. */
+      let (scalar', arr'): (float, array(float)) =
+        rt_val(((-0.0), [|(-0.0), 0.0|]));
+      check_float_bits("mixed scalar -0.0", -0.0, scalar');
+      check_float_bits("mixed float array[0]", -0.0, arr'[0]);
+      check_float_bits("mixed float array[1]", 0.0, arr'[1]);
+      check_float_bits("top-level -0.0", -0.0, rt_val(-0.0));
+      let no_neg_zero_wire =
+        WorkerServer.MarshalNegZero.to_string([|0.0, 1.5|]);
+      check(
+        bool,
+        "no -0.0 omits prefix byte",
+        false,
+        Char.equal(
+          no_neg_zero_wire.[0],
+          WorkerServer.MarshalNegZero.neg_zero_prefix,
+        ),
+      );
     },
   );
 
@@ -993,6 +1190,7 @@ let tests = [
     [
       test_marshal_depth_proof(),
       test_marshal_float_round_trip(),
+      test_marshal_neg_zero_edge_cases(),
       test_marshal_float_in_state_and_program(),
       test_marshal_deep_neg_zero(),
       test_worker_neg_zero_regression(),
