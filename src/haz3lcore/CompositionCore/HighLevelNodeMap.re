@@ -227,7 +227,7 @@ module Namer = {
 
   let mk_name_from_tpat = (tpat: TermBase.tpat_t) => {
     switch (tpat.term) {
-    | Var(name)
+    | Var(name) => TyVar.written(name)
     | Invalid(name) => name
     | EmptyHole => "{empty type pattern hole}"
     | MultiHole(_) => "{multi type pattern hole}"

@@ -783,3 +783,65 @@ let find_by_id = (id: Id.t, exp: t): option(t) => {
 let add_name = (name: option(string), exp: t): t => {
   map_fn_name(_ => name, exp);
 };
+
+/* The type variable an expression binds, scoping over all of it (more
+   than its scope, for a type alias's definition: printing only needs a
+   scope no smaller than the real one). */
+let tpat_binder = (exp: t): option(TPat.t) =>
+  switch (exp.term) {
+  | TypFun(tp, _, _)
+  | TyAlias(tp, _, _) => Some(tp)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | Tuple(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | TupLabel(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Parens(_)
+  | Projector(_)
+  | Module(_)
+  | ModuleExp(_) => None
+  };
+
+/* The expression with the type variables in its types printed apart (see
+   Typ.written_apart_by). */
+let written_apart =
+  Typ.written_apart_by(
+    ~exp_binder=tpat_binder, (~f_exp, ~f_typ, ~f_tpat, exp) =>
+    map_term(~f_exp, ~f_typ, ~f_tpat, exp)
+  );
