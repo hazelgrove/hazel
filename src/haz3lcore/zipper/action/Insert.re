@@ -172,6 +172,7 @@ let with_variant = (t: Tile.t): option(Form.family) =>
   switch (t.form, t.shards) {
   | (Compound(ProofAxiom), [0]) => Some(ProofAxiomWith)
   | (Compound(ProofAxiomRev), [0]) => Some(ProofAxiomRevWith)
+  | (Compound(ProofRevert), [0]) => Some(ProofRevertWith)
   | _ => None
   };
 
