@@ -465,11 +465,12 @@ let common_ok_view =
         }
       )
     | (_, Ana(InternallyInconsistent({ana, nomeet: tys}))) =>
+      let view_type = view_type(~show_implicit=true);
       [
         text(elements_noun(cls) ++ " have inconsistent types:"),
         ...ListUtil.join(text(","), List.map(~f=view_type, tys)),
       ]
-      @ [text("but consistent with expected"), view_type(ana)]
+      @ [text("but consistent with expected"), view_type(ana)];
     }
   )
   @ (
