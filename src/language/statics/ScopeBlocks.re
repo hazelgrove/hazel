@@ -46,21 +46,18 @@ let scopes_of = (info: Info.exp): list(scope) => {
 
 let of_map = (m: StaticsBase.Map.t): list(Blocks.t) => {
   let exps =
-    Id.Map.fold(
-      (id, info, acc) =>
-        switch (info) {
-        | Info.InfoExp(e) when Id.equal(id, Info.id_of(info)) => [e, ...acc]
-        | _ => acc
-        },
-      m,
-      [],
+    Id.Map.fold(m, ~init=[], ~f=(~key as id, ~data as info, acc) =>
+      switch (info) {
+      | Info.InfoExp(e) when Id.equal(id, Info.id_of(info)) => [e, ...acc]
+      | _ => acc
+      }
     );
   let scopes = List.concat_map(~f=scopes_of, exps);
   let scope_ids = Id.Set.of_list(List.map(~f=s => s.id, scopes));
   /* the scopes among `ids`; an ancestor can be listed twice (function
      sugar traverses its let twice) */
   let depth = (ids: list(Id.t)): int =>
-    Id.Set.cardinal(Id.Set.inter(scope_ids, Id.Set.of_list(ids)));
+    Core.Set.Tree.count(Id.Set.of_list(ids), ~f=Id.Set.mem(scope_ids));
   let depth_of = (id: Id.t): option(int) =>
     Option.map(
       ~f=info => depth(Info.ancestors_of(info)),
@@ -69,20 +66,20 @@ let of_map = (m: StaticsBase.Map.t): list(Blocks.t) => {
   let depths: Id.Map.t(int) =
     List.fold(scopes, ~init=Id.Map.empty, ~f=(acc, s: scope) =>
       switch (depth_of(s.id)) {
-      | Some(d) => Id.Map.add(s.id, d, acc)
+      | Some(d) => Id.Map.set(acc, ~key=s.id, ~data=d)
       | None => acc
       }
     );
   let scope_of_binder: Id.Map.t(Id.t) =
     List.fold(scopes, ~init=Id.Map.empty, ~f=(acc, s: scope) =>
       List.fold(s.binders, ~init=acc, ~f=(acc, b) =>
-        Id.Map.add(b, s.id, acc)
+        Id.Map.set(acc, ~key=b, ~data=s.id)
       )
     );
   let paint_of_binder = (b: Id.t): option(Blocks.paint) => {
     open OptUtil.Syntax;
-    let* scope = Id.Map.find_opt(b, scope_of_binder);
-    let+ d = Id.Map.find_opt(scope, depths);
+    let* scope = Id.Map.find(scope_of_binder, b);
+    let+ d = Id.Map.find(depths, scope);
     Blocks.Scope(d);
   };
   let block = (id, level, paint): Blocks.t => {
@@ -91,10 +88,8 @@ let of_map = (m: StaticsBase.Map.t): list(Blocks.t) => {
     paint,
   };
   let scope_blocks =
-    Id.Map.fold(
-      (id, d, acc) => [block(id, d, Blocks.Scope(d)), ...acc],
-      depths,
-      [],
+    Id.Map.fold(depths, ~init=[], ~f=(~key as id, ~data as d, acc) =>
+      [block(id, d, Blocks.Scope(d)), ...acc]
     );
   let binder_blocks =
     List.concat_map(

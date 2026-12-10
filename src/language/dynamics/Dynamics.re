@@ -53,7 +53,7 @@ module Map = {
     samples: Sample.Map.empty,
     evaluations: Id.Map.empty,
   };
-  let lookup = (id, {samples, _}: t) => Id.Map.find_opt(id, samples);
+  let lookup = (id, {samples, _}: t) => Id.Map.find(samples, id);
 };
 
 [@deriving (show({with_path: false}), sexp, yojson)]

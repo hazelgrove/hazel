@@ -57,7 +57,7 @@ let parent =
     ~f=
       a =>
         Id.equal(a, id)
-          ? None : Option.map(~f=p => (a, p), Id.Map.find_opt(a, painted)),
+          ? None : Option.map(~f=p => (a, p), Id.Map.find(painted, a)),
     ancestors,
   );
 
@@ -72,7 +72,7 @@ let rec level_of =
           (paint, ancestors): (paint, Info.ancestors),
         )
         : (Id.Map.t((bool, int)), (bool, int)) =>
-  switch (Id.Map.find_opt(id, levels)) {
+  switch (Id.Map.find(levels, id)) {
   | Some(r) => (levels, r)
   | None =>
     let (levels, r) =
@@ -85,13 +85,15 @@ let rec level_of =
           ? (levels, (false, parent_level))
           : (levels, (true, parent_level + 1));
       };
-    (Id.Map.add(id, r, levels), r);
+    (Id.Map.set(levels, ~key=id, ~data=r), r);
   };
 
 let nest = (painted: Id.Map.t((paint, Info.ancestors))): list(t) => {
   let (_, blocks) =
     Id.Map.fold(
-      (id, p, (levels, blocks)) => {
+      painted,
+      ~init=(Id.Map.empty, []),
+      ~f=(~key as id, ~data as p, (levels, blocks)) => {
         let (levels, (is_block, level)) = level_of(painted, levels, id, p);
         (
           levels,
@@ -107,8 +109,6 @@ let nest = (painted: Id.Map.t((paint, Info.ancestors))): list(t) => {
             : blocks,
         );
       },
-      painted,
-      (Id.Map.empty, []),
     );
   List.stable_sort(List.rev(blocks), ~compare=(a: t, b: t) =>
     Int.compare(a.level, b.level)

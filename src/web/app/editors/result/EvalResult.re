@@ -267,7 +267,7 @@ module Update = {
       cached_settings
       |> Calc.set(settings, ~eq=CoreSettings.eq_ignoring_stepper_modals);
     let elab =
-      Calc.set(~eq=Exp.fast_equal_with_lexemes, statics.elaborated, elab);
+      Calc.set(~eq=Exp.fast_equal_with_annotations, statics.elaborated, elab);
     let targets =
       Calc.set(
         ~eq=Id.Map.equal(Sample.equal_capture_spec),
@@ -724,7 +724,7 @@ module View = {
     WebUtil.div_c(
       "test-decos",
       List.filter_map(test_results.test_map, ~f=((id, insts)) =>
-        switch (Id.Map.find_opt(id, measured.tiles)) {
+        switch (Id.Map.find(measured.tiles, id)) {
         | Some(ms) => test_status_icon_view(~grid, insts, ms)
         | None => None
         }

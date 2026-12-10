@@ -31,20 +31,17 @@ let evaluations = (program: string): list((string, int)) => {
       elab,
     );
   let counts = EvaluatorState.get_evaluations(state);
-  Id.Map.fold(
-    (id, info, acc) =>
-      switch (info) {
-      | Info.InfoExp(e) when Id.equal(id, Info.id_of(info)) => [
-          (
-            text(e.user_term),
-            Option.value(Id.Map.find_opt(id, counts), ~default=0),
-          ),
-          ...acc,
-        ]
-      | _ => acc
-      },
-    info_map,
-    [],
+  Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
+    switch (info) {
+    | Info.InfoExp(e) when Id.equal(id, Info.id_of(info)) => [
+        (
+          text(e.user_term),
+          Option.value(Id.Map.find(counts, id), ~default=0),
+        ),
+        ...acc,
+      ]
+    | _ => acc
+    }
   );
 };
 
