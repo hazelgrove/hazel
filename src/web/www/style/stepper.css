@@ -225,6 +225,20 @@
   align-self: flex-start;
 }
 
+/* Each .cell-result is an isolated stacking context (dynamics.css), so an
+ * overflowing popup would paint behind later .cell-result blocks (following
+ * theorems, nested proof rows, or later cells). Raise the hovered .cell-result
+ * above sibling cells while staying below top-level menus and bars; inside a
+ * proof, raise the nested row to --proof-step-panel-z to clear proof controls. */
+.cell-result:has(.stepper-justification:hover) {
+  position: relative;
+  z-index: var(--projector-overlay-z);
+}
+
+.cell-result .cell-result:has(.stepper-justification:hover) {
+  z-index: var(--proof-step-panel-z);
+}
+
 .stepper-justification .substitutions-hint {
   cursor: help;
   text-decoration: underline dotted var(--text-muted);
@@ -236,7 +250,7 @@
   position: absolute;
   top: calc(100% + 0.2em);
   right: 0;
-  z-index: var(--projector-overlay-z);
+  z-index: var(--proof-step-panel-z);
   flex-direction: column;
   gap: 0.1em;
   width: max-content;
@@ -253,7 +267,7 @@
 
 .stepper-justification .substitutions-label {
   font-size: 0.85em;
-  color: var(--text-muted);
+  color: var(--cell-result-text);
 }
 
 .stepper-justification .substituted-var {
