@@ -435,6 +435,54 @@ module Scopes = {
       },
     ),
     test_case(
+      "revert: the body's goal is the fact implying the old goal",
+      `Quick,
+      () => {
+        let f =
+          Fixture.mk(
+            "theorem t = forall x -> x == 1 ==> x == 1 proof assume h = x == 1 => revert x == 1 => ? in t",
+          );
+        let revert = first(body(first(f.rows)));
+        check(string, "the row", "revert", kind(revert));
+        let hole = first(body(revert));
+        check(string, "the body's goal", "x == 1 ==> x == 1", goal(hole));
+        check(
+          bool,
+          "the reverted fact is still citable",
+          true,
+          List.Assoc.mem(facts(hole), "h", ~equal=String.equal),
+        );
+      },
+    ),
+    test_case(
+      "generalize: the body's goal is re-quantified, without facts about the variable",
+      `Quick,
+      () => {
+        let f =
+          Fixture.mk(
+            "theorem t = forall x -> x == 1 ==> x == x proof assume h = x == 1 => generalize x => ? in t",
+          );
+        let generalize = first(body(first(f.rows)));
+        check(
+          bool,
+          "the hypothesis is in scope before the generalize",
+          true,
+          List.Assoc.mem(facts(generalize), "h", ~equal=String.equal),
+        );
+        let hole = first(body(generalize));
+        switch (hole.goal |> Option.map(~f=Exp.term_of)) {
+        | Some(Forall(_)) => ()
+        | _ => Alcotest.fail("the body's goal is not re-quantified")
+        };
+        check(
+          bool,
+          "and gone inside it",
+          false,
+          List.Assoc.mem(facts(hole), "h", ~equal=String.equal),
+        );
+      },
+    ),
+    test_case(
       "have: the subproof is a chain rooted at the proposition",
       `Quick,
       () => {
@@ -1367,6 +1415,45 @@ module Regressions = {
       },
     ),
     test_case(
+      "a strategy's `?` argument leaves its step unfinished, not wrong",
+      `Quick,
+      () =>
+      List.iter(
+        ~f=
+          step => {
+            let f =
+              Fixture.mk(
+                "theorem t = forall n: Int -> n > 5 ==> n > 3 proof assume h = n > 5 => "
+                ++ step
+                ++ " in t",
+              );
+            check(
+              list(string),
+              step ++ ": marks",
+              [],
+              List.concat_map(
+                ~f=
+                  (row: Rows.t) =>
+                    switch (row.entry) {
+                    | Some(entry) => List.map(~f=ProofMark.show, entry.marks)
+                    | None => []
+                    },
+                Fixture.all(f),
+              ),
+            );
+            check(
+              string,
+              step ++ ": status",
+              "incomplete",
+              Web.Obligations.Status.(
+                label(of_proof(f.cell.theorems.proof_map, f.theorem.proof))
+              ),
+            );
+          },
+        ["revert ? => ?", "generalize ? => ?", "have h1 = ? proof ? => ?"],
+      )
+    ),
+    test_case(
       "theorem stepper: taking an offered step writes the checker's eval step in place of the hole",
       `Quick,
       () => {
@@ -1491,6 +1578,17 @@ module Insertion = {
       },
     ),
     test_case(
+      "Generalize with no argument writes `generalize ? =>`", `Quick, () =>
+      check_contains(
+        ~msg="the step",
+        insert(
+          ~src="theorem t = forall x -> x == x proof ? in t",
+          Picker.Terms.generalize(~exp=hole()),
+        ),
+        "generalize ?",
+      )
+    ),
+    test_case(
       "an empty-argument form reparses with a hole argument", `Quick, () =>
       switch (
         reparsed(
@@ -1555,6 +1653,14 @@ module Insertion = {
             implication,
             Picker.Terms.assume(~name="h", ~exp=hole()),
           ),
+          ("generalize", implication, Picker.Terms.generalize(~exp=hole())),
+          /* Revert is picked, not typed, but focused the same way so the
+           * pick can be adjusted. */
+          (
+            "revert",
+            implication,
+            Picker.Terms.revert(~exp=parse_exp("x == 2")),
+          ),
           (
             "have",
             "theorem t = forall x -> x == 1 proof ? in t",
@@ -1580,6 +1686,27 @@ module Insertion = {
           Picker.Terms.assume(~name="h", ~exp=parse_exp("x == 2")),
         ),
         "assume h = x == 2 =>",
+      )
+    ),
+    test_case("a picked Revert fact writes `revert <e> => ?`", `Quick, () =>
+      check_contains(
+        ~msg="the step",
+        insert(
+          ~src="theorem t = forall x -> x == 1 proof ? in t",
+          Picker.Terms.revert(~exp=parse_exp("x == 1")),
+        ),
+        "revert x == 1 =>",
+      )
+    ),
+    test_case(
+      "a picked Generalize argument writes `generalize <e> => ?`", `Quick, () =>
+      check_contains(
+        ~msg="the step",
+        insert(
+          ~src="theorem t = forall x -> x == x proof ? in t",
+          Picker.Terms.generalize(~exp=parse_exp("x")),
+        ),
+        "generalize x =>",
       )
     ),
     test_case(

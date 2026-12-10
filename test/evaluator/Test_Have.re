@@ -218,6 +218,8 @@ let rec find_have = (p: Proof.t): option(Proof.t) =>
   | Forall(_, b)
   | Assume(_, _, b)
   | Alias(_, _, b)
+  | Generalize(_, b)
+  | Revert(_, _, b)
   | Parens(b) => find_have(b)
   | EmptyHole
   | Invalid(_)
