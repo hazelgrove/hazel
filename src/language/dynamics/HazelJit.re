@@ -472,8 +472,8 @@ module Runtime = {
        globals and its new, a field that may be missing or null, a copy with fields changed, numbers and strings as JavaScript's */
     /* (a host's exception is caught; hazel-jit's own are not: an invalid operation, an indeterminate value, the step
        limit, a pattern with no match, code not compiled, each of which stops the run or falls back to the interpreter) */
-    try_act: ([m, d]) => () => { try { return m(); } catch (e) { if (e && (e.$invalid || e.$indet || e.$limit || String(e.message).startsWith("hazel-jit:"))) throw e; return d; } },
-    try_catch: ([m, h]) => () => { try { return m(); } catch (e) { if (e && (e.$invalid || e.$indet || e.$limit || String(e.message).startsWith("hazel-jit:"))) throw e; const r = h(String((e && e.message) || e)); return typeof r === "function" ? r() : r; } },
+    try_act: ([m, d]) => () => { try { return m(); } catch (e) { if (e && (e.$invalid || e.$indet || e.$limit || String(e.message).startsWith("hazel-jit:") || (e instanceof RangeError && /call stack/i.test(String(e.message))) || (typeof InternalError !== "undefined" && e instanceof InternalError))) throw e; return d; } },
+    try_catch: ([m, h]) => () => { try { return m(); } catch (e) { if (e && (e.$invalid || e.$indet || e.$limit || String(e.message).startsWith("hazel-jit:") || (e instanceof RangeError && /call stack/i.test(String(e.message))) || (typeof InternalError !== "undefined" && e instanceof InternalError))) throw e; const r = h(String((e && e.message) || e)); return typeof r === "function" ? r() : r; } },
     try_finally: ([m, f]) => () => { try { return m(); } finally { const r = f; if (typeof r === "function") r(); } },
     host: name => () => globalThis[name],
     construct: ([c, a]) => () => Reflect.construct(c, Array.isArray(a) ? a : [a]),
@@ -482,7 +482,6 @@ module Runtime = {
     obj_with: ([o, r]) => () => Object.assign({}, o, r),
     js_string: x => String(x),
     js_number: s => Number(s),
-    to_fixed: ([x, n]) => x.toFixed(n),
     callback: f => (...xs) => { const m = f(xs.length === 1 ? xs[0] : xs); const r = typeof m === "function" ? m() : m; return Array.isArray(r) && r.length === 0 ? undefined : r; },
     /* a host's method called when the action runs: args a tuple (an array), () (none) or one value */
     call: ([o, k, a]) => () => { const f = o == null ? undefined : o[k]; if (typeof f !== "function") { const e = new Error("hazel-jit: invalid operation: no method " + k); e.$invalid = "NoMethod"; throw e; }
@@ -595,7 +594,6 @@ module Runtime = {
     "obj_with",
     "js_string",
     "js_number",
-    "to_fixed",
     "run_in",
     "floats32_in",
     "pure_in",
@@ -2341,7 +2339,8 @@ and act_inner =
         let callee = "(" ++ go(o) ++ ")[" ++ go(key) ++ "](" ++ args ++ ")";
         switch (k) {
         | ADrop => callee ++ "; "
-        | _ => give("$R.unit(" ++ callee ++ ")")
+        | AReturn
+        | AInto(_) => give("$R.unit(" ++ callee ++ ")")
         };
       | ("floats32_in", _) => give("new Float32Array(" ++ go(arg) ++ ")")
       /* ("close the speed gap", 2026-11-30) an array's element read and its value tested, not its index: a typed array
