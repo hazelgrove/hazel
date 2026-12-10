@@ -902,6 +902,11 @@ in f(42)|},
       {|Ids stable: let/fun/case|},
       {|let f = fun x -> case x | A => 1 end in f(2)|},
     ),
+    /* The ids of an induction's `|`/`=>` rule tiles. These tiles live in
+       the induction's `PRul` child, so `MakeTerm` absorbs their ids onto
+       the `Induction` term for `ExpToSegment` to re-emit. Losing them
+       passes the id-ignoring `segments` check and fails only
+       `equiv (strict mod grout)`. `cases` keeps its rules the same way. */
     roundtrip_test({|Sum type: spaced|}, {|type T = + A + B in T|}),
     roundtrip_test({|Sum type: compact|}, {|type T = +A+B in T|}),
     /* Bare sums: the parse's id count distinguishes `A + B` from
@@ -979,8 +984,14 @@ end|}),
     roundtrip_test({|TypAp: simple|}, {|f@<Int>|}),
     roundtrip_test({|TypAp: with spaces|}, {|f  @<  Int  >|}),
     /* forall expression */
+    roundtrip_test({|Forall: simple|}, {|forall a -> 1|}),
     roundtrip_test({|Forall: with spaces|}, {|forall a  ->  1|}),
     roundtrip_test({|Forall: compact|}, {|forall a->1|}),
+    /* material implication */
+    roundtrip_test({|Implies: simple|}, {|true ==> false|}),
+    roundtrip_test({|Implies: with equalities|}, {|a == b ==> c == d|}),
+    roundtrip_test({|Implies: chained|}, {|a ==> b ==> c|}),
+    roundtrip_test({|Implies: left-parenthesized|}, {|(a ==> b) ==> c|}),
     /* Use expressions (use ... in) */
     roundtrip_test({|Use: simple|}, {|use Nat in 1|}),
     roundtrip_test({|Use: spaced|}, {|use Nat  in  1|}),

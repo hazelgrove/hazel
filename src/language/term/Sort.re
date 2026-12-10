@@ -9,7 +9,8 @@ type t =
   | Exp
   | Mod
   | Sig
-  | MPat;
+  | MPat
+  | Proof;
 
 let to_string =
   fun
