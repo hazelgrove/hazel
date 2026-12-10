@@ -643,7 +643,7 @@ let rec parenthesize =
     |> rewrap
   | Theorem(p, thm, pf, e) =>
     Theorem(
-      parenthesize_pat(p) |> paren_pat_at(Precedence.min),
+      p,
       parenthesize(thm) |> paren_at(Precedence.min),
       /* Steps the stepper inserts are built, not parsed, so their
          expressions have no Parens nodes and need defensive ones too. */
@@ -1164,9 +1164,8 @@ and parenthesize_proof =
       };
     Seq(p1, go(p2)) |> rewrap;
   | Forall(x, body) => Forall(go_pat(x), go(body)) |> rewrap
-  | Assume(e, name, body) =>
-    Assume(go_exp(e), go_pat(name), go(body)) |> rewrap
-  | Alias(x, e, body) => Alias(go_pat(x), go_exp(e), go(body)) |> rewrap
+  | Assume(e, name, body) => Assume(go_exp(e), name, go(body)) |> rewrap
+  | Alias(x, e, body) => Alias(x, go_exp(e), go(body)) |> rewrap
   | Generalize(e, body) => Generalize(go_exp(e), go(body)) |> rewrap
   | Revert(e, inst, body) =>
     Revert(
@@ -1176,7 +1175,7 @@ and parenthesize_proof =
     )
     |> rewrap
   | Have(e, name, sub, body) =>
-    Have(go_exp(e), go_pat(name), go(sub), go(body)) |> rewrap
+    Have(go_exp(e), name, go(sub), go(body)) |> rewrap
   | AxiomStep({direction, equality, instantiation}) =>
     AxiomStep({
       direction,
@@ -1284,6 +1283,7 @@ and parenthesize_any =
   | Mod(_) => any
   | Sig(_) => any
   | MPat(_) => any
+  | HypPat(_) => any
   | PRul(_) => any
   | Any(_) => any
   };
@@ -2416,7 +2416,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   | Theorem(p, thm, pf, e) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
-    let+ p = pat_to_pretty(~settings: Settings.t, p)
+    let+ p = hyp_pat_to_pretty(~settings: Settings.t, p)
     and+ thm = go(thm)
     and+ pf = proof_to_pretty(~settings: Settings.t, pf)
     and+ e = go(e);
@@ -3403,6 +3403,50 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
   | Var(v) => wrap(tpat, text_to_pretty(tpat |> TPat.rep_id, Sort.TPat, v))
   };
 }
+and hyp_pat_to_pretty = (~settings: Settings.t, hp: HypPat.t): pretty => {
+  let wrap = wrap_with_secondary(~secondary=settings.secondary);
+  let id = HypPat.rep_id(hp);
+  switch (hp.term) {
+  | Invalid(t) => wrap(hp, invalid_to_pretty(id, Sort.HypPat, t))
+  | EmptyHole =>
+    switch (hole_lexeme(hp.annotation)) {
+    | Some(tok) => wrap(hp, text_to_pretty(id, Sort.HypPat, tok))
+    | None =>
+      wrap(
+        hp,
+        [
+          Grout({
+            id,
+            shape: Convex,
+          }),
+        ],
+      )
+    }
+  | MultiHole(xs) =>
+    let+ xs = xs |> List.map(~f=any_to_pretty(~settings)) |> all;
+    let ids =
+      IdTagged.ids(hp) |> PadIds.pad_ids(max(0, List.length(xs) - 1));
+    let seg =
+      switch (xs) {
+      | [] => []
+      | [first, ...rest] =>
+        first
+        @ List.concat(
+            List.map2_exn(ids, rest, ~f=(id, x) =>
+              [
+                Grout({
+                  id,
+                  shape: Concave,
+                }),
+                ...x,
+              ]
+            ),
+          )
+      };
+    wrap(hp, seg);
+  | Var(v) => wrap(hp, text_to_pretty(id, Sort.HypPat, v))
+  };
+}
 and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
   let wrap_item = wrap_with_secondary(~secondary=settings.secondary);
   let mk_form = (~sort=Sort.Mod, fam, id, children) =>
@@ -3554,11 +3598,11 @@ and proof_to_pretty = (~settings: Settings.t, p: Proof.t): pretty => {
     wrap(p, [mk_form(ProofForall, id, [x])] @ b);
   | Assume(e, x, body) =>
     let+ e = exp_to_pretty(~settings, e)
-    and+ x = pat_to_pretty(~settings, x)
+    and+ x = hyp_pat_to_pretty(~settings, x)
     and+ b = go(body);
     wrap(p, [mk_form(ProofAssumeNamed, id, [x, e])] @ b);
   | Alias(x, e, body) =>
-    let+ x = pat_to_pretty(~settings, x)
+    let+ x = hyp_pat_to_pretty(~settings, x)
     and+ e = exp_to_pretty(~settings, e)
     and+ b = go(body);
     wrap(p, [mk_form(ProofAlias, id, [x, e])] @ b);
@@ -3577,7 +3621,7 @@ and proof_to_pretty = (~settings: Settings.t, p: Proof.t): pretty => {
     and+ b = go(body);
     wrap(p, [mk_form(ProofRevertWith, id, [e, v, inst])] @ b);
   | Have(e, x, sub, body) =>
-    let+ x = pat_to_pretty(~settings, x)
+    let+ x = hyp_pat_to_pretty(~settings, x)
     and+ e = exp_to_pretty(~settings, e)
     and+ sub = go(sub)
     and+ b = go(body);
@@ -3644,6 +3688,7 @@ and any_to_pretty = (~settings: Settings.t, any: Any.t): pretty => {
   | Mod(m) => mod_to_pretty(~settings, m)
   | Sig(s) => sig_to_pretty(~settings, s)
   | MPat(mp) => mpat_to_pretty(~settings, mp)
+  | HypPat(hp) => hyp_pat_to_pretty(~settings, hp)
   | Rul(r) => rul_to_pretty(~settings, r)
   | Proof(p) => proof_to_pretty(~settings, p)
   | PRul(_)

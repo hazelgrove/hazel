@@ -273,7 +273,7 @@ let tests = (
         let arg_id = Exp.rep_id(arg);
         let replacement =
           Proof.fresh(
-            Assume(arg, Pat.fresh(Var("h")), Proof.fresh(EmptyHole)),
+            Assume(arg, HypPat.fresh(Var("h")), Proof.fresh(EmptyHole)),
           );
         let out =
           patch_proof_zipper(z, ~select=find_theorem_proof, replacement);
@@ -908,7 +908,7 @@ let tests = (
             option(string),
             "the fact is named",
             Some("h"),
-            Pat.get_var(name),
+            HypPat.name(name),
           );
           check(
             bool,

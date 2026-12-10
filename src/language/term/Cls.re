@@ -11,6 +11,7 @@ type t =
   | Mod(Mod.cls)
   | Sig(Sig.cls)
   | MPat(MPat.cls)
+  | HypPat(HypPat.cls)
   | Proof(Proof.cls);
 
 let show = (cls: t) =>
@@ -26,5 +27,6 @@ let show = (cls: t) =>
   | Mod(cls) => Mod.show_cls(cls)
   | Sig(cls) => Sig.show_cls(cls)
   | MPat(cls) => MPat.show_cls(cls)
+  | HypPat(cls) => HypPat.show_cls(cls)
   | Proof(cls) => Proof.show_cls(cls)
   };

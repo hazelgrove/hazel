@@ -553,6 +553,16 @@ let mpat_view = (~globals, ~raw, m: Info.mpat): list(Node.t) =>
 let drv_view = (~globals, _: DrvInfo.t): list(Node.t) =>
   section(~globals, "InfoDrv", () => [field_str("(see DrvInfo)", "—")]);
 
+let hyp_pat_view = (~globals, ~raw, h: Info.hyp_pat): list(Node.t) =>
+  section(~globals, "InfoHypPat", () =>
+    [
+      field_str("id", id_str(h.id)),
+      field_str("cls", Cls.show(h.cls)),
+      field_str("ancestors", ancestors_str(h.ancestors)),
+      field_ctx(~globals, ~raw, "ctx", h.ctx),
+    ]
+  );
+
 let info_view = (~globals, ~raw, ci: Info.t): list(Node.t) =>
   switch (ci) {
   | InfoExp(i) => exp_view(~globals, ~raw, i)
@@ -562,6 +572,7 @@ let info_view = (~globals, ~raw, ci: Info.t): list(Node.t) =>
   | InfoMod(m) => mod_view(~globals, ~raw, m)
   | InfoSig(s) => sig_view(~globals, ~raw, s)
   | InfoMPat(m) => mpat_view(~globals, ~raw, m)
+  | InfoHypPat(h) => hyp_pat_view(~globals, ~raw, h)
   | Secondary(s) => secondary_view(~globals, s)
   | InfoDrv(d) => drv_view(~globals, d)
   | InfoProof(_) =>

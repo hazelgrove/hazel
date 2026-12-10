@@ -534,6 +534,7 @@ let rec go_s = (s: Sort.t, skel: Skel.t, seg: Segment.t): Any.t =>
   | Mod => Mod(mod_(unsorted(Mod, skel, seg))) /* Phase 1.2: proper module parsing */
   | Sig => Sig(sig_(unsorted(Sig, skel, seg)))
   | MPat => MPat(mpat(unsorted(MPat, skel, seg)))
+  | HypPat => HypPat(hyp_pat(unsorted(HypPat, skel, seg)))
   | Proof => Proof(proof(unsorted(Proof, skel, seg)))
   | Any =>
     let sort = Segment.sort_of(skel, seg);
@@ -961,8 +962,8 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         | (F(Compound(Let)), [Pat(pat), Exp(def)]) => Let(pat, def, r)
         | (F(Compound(ModuleExp)), [MPat(mp), Exp(def)]) =>
           ModuleExp(mp, def, r)
-        | (F(Compound(Theorem)), [Pat(pat), Exp(thm), Proof(pf)]) =>
-          Theorem(pat, thm, pf, r)
+        | (F(Compound(Theorem)), [HypPat(name), Exp(thm), Proof(pf)]) =>
+          Theorem(name, thm, pf, r)
         | (F(Compound(FilterHide)), [Exp(filter)]) =>
           Filter(
             Filter({
@@ -1765,6 +1766,23 @@ and mpat_term: unsorted => TermBase.MPat.term = {
   | (Pre(_) | Post(_) | Bin(_)) as tm => ret(hole(tm));
 }
 
+and hyp_pat = unsorted => {
+  let term = hyp_pat_term(unsorted);
+  let lexeme = take_lexeme();
+  let ids = ids(unsorted);
+  return(hp => HypPat(hp), ~lexeme, ids, term);
+}
+and hyp_pat_term: unsorted => HypPat.term = {
+  let hole = unsorted => HypPat.hole(kids_of_unsorted(unsorted));
+  fun
+  | Op(([(_id, (F(Tok(t)), []))], [])) when Token.is_var(t) => Var(t)
+  | Op(([(_id, (F(Tok(t)), []))], [])) as tm when is_hole_label(t) => {
+      set_lexeme(t);
+      hole(tm);
+    }
+  | Op(([(_id, (F(Tok(t)), []))], [])) => Invalid(t)
+  | (Op(_) | Pre(_) | Post(_) | Bin(_)) as tm => hole(tm);
+}
 and proof = unsorted => {
   let (term, inner_ids) = proof_term(unsorted);
   let lexeme = take_lexeme();
@@ -1878,9 +1896,12 @@ and proof_term: unsorted => (Proof.term, list(Id.t)) = {
     switch (tiles) {
     | ([(_id, (F(Compound(ProofForall)), [Pat(p)]))], []) =>
       ret(Forall(p, body))
-    | ([(_id, (F(Compound(ProofAssumeNamed)), [Pat(x), Exp(e)]))], []) =>
+    | (
+        [(_id, (F(Compound(ProofAssumeNamed)), [HypPat(x), Exp(e)]))],
+        [],
+      ) =>
       ret(Assume(e, x, body))
-    | ([(_id, (F(Compound(ProofAlias)), [Pat(x), Exp(e)]))], []) =>
+    | ([(_id, (F(Compound(ProofAlias)), [HypPat(x), Exp(e)]))], []) =>
       ret(Alias(x, e, body))
     | ([(_id, (F(Compound(ProofGeneralize)), [Exp(e)]))], []) =>
       ret(Generalize(e, body))
@@ -1895,7 +1916,7 @@ and proof_term: unsorted => (Proof.term, list(Id.t)) = {
         [
           (
             _id,
-            (F(Compound(ProofHaveNamed)), [Pat(x), Exp(e), Proof(sub)]),
+            (F(Compound(ProofHaveNamed)), [HypPat(x), Exp(e), Proof(sub)]),
           ),
         ],
         [],
@@ -2203,6 +2224,7 @@ let for_projection =
         | Mod => Some(Mod(mod_(unsorted)))
         | Sig => Some(Sig(sig_(unsorted)))
         | MPat => Some(MPat(mpat(unsorted)))
+        | HypPat => Some(HypPat(hyp_pat(unsorted)))
         | Proof => Some(Proof(proof(unsorted)))
         /* Default unresolved sort to Exp, matching go_s above.
          * Reject bare Tuple(_) for the same reason as the Exp

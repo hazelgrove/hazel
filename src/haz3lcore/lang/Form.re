@@ -294,7 +294,7 @@ let rows_of: family => list(row) =
       mk_pre_c(L, P.let_, Drv(Exp), [Drv(Pat), Drv(Exp)]),
       mk_pre_c(L, P.let_, Exp, [Pat, Exp]),
     ]
-  | Theorem => [mk_pre_c(L, P.let_, Exp, [Pat, Exp, Proof])]
+  | Theorem => [mk_pre_c(L, P.let_, Exp, [HypPat, Exp, Proof])]
   | TypeAlias => [mk_pre_c(L, P.let_, Exp, [TPat, Typ])]
   | ModBody => [mk_op_c(LT, Exp, [Mod]), mk_op_c(LT, Typ, [Sig])]
   | ModLet => [mk_pre_c'(L, P.let_, Mod, [Pat], Exp)]
@@ -322,10 +322,10 @@ let rows_of: family => list(row) =
      `have <name> = <exp> proof <subproof> => <body>`,
      `assume <name> = <exp> => <body>`. Every `have` and `assume` names
      its fact; there are no unnamed forms. */
-  | ProofHaveNamed => [mk_pre_c(L, P.fun_, Proof, [Pat, Exp, Proof])]
-  | ProofAssumeNamed => [mk_pre_c(L, P.fun_, Proof, [Pat, Exp])]
+  | ProofHaveNamed => [mk_pre_c(L, P.fun_, Proof, [HypPat, Exp, Proof])]
+  | ProofAssumeNamed => [mk_pre_c(L, P.fun_, Proof, [HypPat, Exp])]
   /* `alias <name> = <fact> => <proof>` */
-  | ProofAlias => [mk_pre_c(L, P.fun_, Proof, [Pat, Exp])]
+  | ProofAlias => [mk_pre_c(L, P.fun_, Proof, [HypPat, Exp])]
   | ProofFocus => [mk_op_c(L, Proof, [Exp, Proof])]
   /* `at <selector> index <n> do <proof> end`, the match with index <n>,
      counting from 0. */
@@ -516,18 +516,34 @@ let is_ambiguous_polymorph: Token.t => bool = {
 
 let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
   fun
-  | Var => (Token.is_var, [op(Exp), op(Pat)])
+  | Var => (Token.is_var, [op(Exp), op(Pat), op(HypPat)])
   | InfixDelimiterPrefix => (
       is_infix_delimiter_op_prefix,
       infix_delimiter_prefix_molds,
     )
   | ExplicitHole => (
       Token.is_explicit_hole,
-      [op(Exp), op(Pat), op(Typ), op(TPat), op(Drv(Typ)), op(Proof)],
+      [
+        op(Exp),
+        op(Pat),
+        op(Typ),
+        op(TPat),
+        op(Drv(Typ)),
+        op(Proof),
+        op(HypPat),
+      ],
     )
   | ImplicitHoleMarker => (
       Token.is_implicit_hole_marker,
-      [op(Exp), op(Pat), op(Typ), op(TPat), op(Drv(Typ)), op(Proof)],
+      [
+        op(Exp),
+        op(Pat),
+        op(Typ),
+        op(TPat),
+        op(Drv(Typ)),
+        op(Proof),
+        op(HypPat),
+      ],
     )
   /* the concave-grout marker is an OPERATOR hole: it molds as a bin
      at grout precedence, so the typing parse of `1 ⧖ 2` needs no

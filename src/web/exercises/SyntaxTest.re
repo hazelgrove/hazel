@@ -66,8 +66,7 @@ let rec find_fn = (name: string, uexp: Exp.t, l: list(Exp.t)): list(Exp.t) => {
   switch (uexp.term) {
   | Let(up, def, body) =>
     l |> find_in_let(name, up, def) |> find_fn(name, body)
-  | Theorem(up, def, _, body) =>
-    l |> find_in_let(name, up, def) |> find_fn(name, body)
+  | Theorem(_, _, _, body) => l |> find_fn(name, body)
   | ListLit(ul)
   | Tuple(ul) =>
     List.fold_left(~f=(acc, u1) => {find_fn(name, u1, acc)}, ~init=l, ul)
@@ -230,9 +229,8 @@ let rec var_mention = (name: string, uexp: Exp.t): bool => {
   | Let(p, def, body) =>
     (var_mention_upat(name, p) ? false : var_mention(name, body))
     || var_mention(name, def)
-  | Theorem(p, thm, _, body) =>
-    (var_mention_upat(name, p) ? false : var_mention(name, body))
-    || var_mention(name, thm)
+  | Theorem(_, thm, _, body) =>
+    var_mention(name, body) || var_mention(name, thm)
   | TypFun(_, u, _)
   | TypAp(u, _)
   | Test(u)
@@ -328,9 +326,8 @@ let rec var_applied = (name: string, uexp: Exp.t): bool => {
   | Let(p, def, body) =>
     (var_mention_upat(name, p) ? false : var_applied(name, body))
     || var_applied(name, def)
-  | Theorem(p, thm, _, body) =>
-    (var_mention_upat(name, p) ? false : var_applied(name, body))
-    || var_applied(name, thm)
+  | Theorem(_, thm, _, body) =>
+    var_applied(name, body) || var_applied(name, thm)
   | TypFun(_, u, _)
   | Test(u)
   | HintedTest(u, _)
@@ -449,9 +446,8 @@ let rec tail_check = (name: string, uexp: Exp.t): bool => {
   | Let(p, def, body) =>
     var_mention_upat(name, p) || var_mention(name, def)
       ? false : tail_check(name, body)
-  | Theorem(p, thm, _, body) =>
-    var_mention_upat(name, p) || var_mention(name, thm)
-      ? false : tail_check(name, body)
+  | Theorem(_, thm, _, body) =>
+    var_mention(name, thm) ? false : tail_check(name, body)
   | ListLit(l)
   | Tuple(l) =>
     //If l has no recursive calls then true

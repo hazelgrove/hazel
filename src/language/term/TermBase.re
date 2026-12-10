@@ -76,6 +76,10 @@ type mpat_t = Grammar.mpat_t(IdTagged.IdTag.t);
 [@deriving (show({with_path: false}), sexp, yojson)]
 type mpat_term = Grammar.mpat_term(IdTagged.IdTag.t);
 [@deriving (show({with_path: false}), sexp, yojson)]
+type hyp_pat_t = Grammar.hyp_pat_t(IdTagged.IdTag.t);
+[@deriving (show({with_path: false}), sexp, yojson)]
+type hyp_pat_term = Grammar.hyp_pat_term(IdTagged.IdTag.t);
+[@deriving (show({with_path: false}), sexp, yojson)]
 type proof_t = Grammar.proof_t(IdTagged.IdTag.t);
 [@deriving (show({with_path: false}), sexp, yojson)]
 type proof_term = Grammar.proof_term(IdTagged.IdTag.t);
@@ -264,6 +268,19 @@ module rec Any: {
             x,
           ),
         )
+      | HypPat(x) =>
+        HypPat(
+          HypPat.map_term(
+            ~f_exp,
+            ~f_pat,
+            ~f_typ,
+            ~f_tpat,
+            ~f_rul,
+            ~f_any,
+            ~f_proof,
+            x,
+          ),
+        )
       | Proof(x) =>
         Proof(
           Proof.map_term(
@@ -417,6 +434,16 @@ and Exp: {
         ~f_any,
         ~f_proof,
       );
+    let hyp_pat_map_term =
+      HypPat.map_term(
+        ~f_exp,
+        ~f_pat,
+        ~f_typ,
+        ~f_tpat,
+        ~f_rul,
+        ~f_any,
+        ~f_proof,
+      );
     let proof_map_term =
       Proof.map_term(
         ~f_exp,
@@ -476,7 +503,7 @@ and Exp: {
           Let(pat_map_term(p), exp_map_term(e1), exp_map_term(e2))
         | Theorem(p, e1, pf, e2) =>
           Theorem(
-            pat_map_term(p),
+            hyp_pat_map_term(p),
             exp_map_term(e1),
             proof_map_term(pf),
             exp_map_term(e2),
@@ -1389,6 +1416,55 @@ and MPat: {
     x |> f_mpat(rec_call);
   };
 }
+and HypPat: {
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type term = hyp_pat_term;
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type t = hyp_pat_t;
+
+  let map_term:
+    (
+      ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
+      ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
+      ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
+      ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
+      ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
+      ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
+      ~f_proof: (Proof.t => Proof.t, Proof.t) => Proof.t=?,
+      t
+    ) =>
+    t;
+} = {
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type term = hyp_pat_term;
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type t = hyp_pat_t;
+
+  let map_term =
+      (
+        ~f_exp=continue,
+        ~f_pat=continue,
+        ~f_typ=continue,
+        ~f_tpat=continue,
+        ~f_rul=continue,
+        ~f_any=continue,
+        ~f_proof=continue,
+        x: t,
+      ) => {
+    let any_map_term =
+      Any.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_rul, ~f_any, ~f_proof);
+    {
+      ...x,
+      term:
+        switch (x.term) {
+        | Invalid(_)
+        | EmptyHole
+        | Var(_) => x.term
+        | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
+        },
+    };
+  };
+}
 and Proof: {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type term = proof_term;
@@ -1430,6 +1506,16 @@ and Proof: {
       Pat.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_rul, ~f_any, ~f_proof);
     let any_map_term =
       Any.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_rul, ~f_any, ~f_proof);
+    let hyp_pat_map_term =
+      HypPat.map_term(
+        ~f_exp,
+        ~f_pat,
+        ~f_typ,
+        ~f_tpat,
+        ~f_rul,
+        ~f_any,
+        ~f_proof,
+      );
     let proof_map_term =
       Proof.map_term(
         ~f_exp,
@@ -1485,9 +1571,13 @@ and Proof: {
           )
         | Forall(x, body) => Forall(pat_map_term(x), proof_map_term(body))
         | Assume(e, name, body) =>
-          Assume(exp_map_term(e), pat_map_term(name), proof_map_term(body))
+          Assume(
+            exp_map_term(e),
+            hyp_pat_map_term(name),
+            proof_map_term(body),
+          )
         | Alias(x, e, body) =>
-          Alias(pat_map_term(x), exp_map_term(e), proof_map_term(body))
+          Alias(hyp_pat_map_term(x), exp_map_term(e), proof_map_term(body))
         | Generalize(e, body) =>
           Generalize(exp_map_term(e), proof_map_term(body))
         | Revert(e, inst, body) =>
@@ -1502,7 +1592,7 @@ and Proof: {
         | Have(e, name, sub, body) =>
           Have(
             exp_map_term(e),
-            pat_map_term(name),
+            hyp_pat_map_term(name),
             proof_map_term(sub),
             proof_map_term(body),
           )

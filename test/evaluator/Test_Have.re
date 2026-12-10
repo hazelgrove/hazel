@@ -413,9 +413,9 @@ let old_text = "theorem t = 1 == 1 proof have 1 == 1 proof ? => ? in t";
 let loaded = (z: Haz3lcore.Zipper.t): (option(string), bool, string) =>
   switch (Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term.term) {
   | Theorem(p, _, proof, body) => (
-      Pat.get_var(p),
+      HypPat.name(p),
       switch (proof.term) {
-      | Have(_, name, _, _) => Option.is_some(Pat.get_var(name))
+      | Have(_, name, _, _) => Option.is_some(HypPat.name(name))
       | _ => false
       },
       print_exp(body),

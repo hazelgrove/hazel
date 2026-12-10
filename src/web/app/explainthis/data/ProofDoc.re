@@ -592,13 +592,13 @@ let rec single = (p: Proof.t): Simple.t =>
     forall_step(~pat_id=Pat.rep_id(pat), ~body_id=Proof.rep_id(body))
   | Assume(e, h, body) =>
     assume(
-      ~name_id=Pat.rep_id(h),
+      ~name_id=HypPat.rep_id(h),
       ~exp_id=Exp.rep_id(e),
       ~body_id=Proof.rep_id(body),
     )
   | Alias(h, e, body) =>
     alias(
-      ~name_id=Pat.rep_id(h),
+      ~name_id=HypPat.rep_id(h),
       ~exp_id=Exp.rep_id(e),
       ~body_id=Proof.rep_id(body),
     )
@@ -615,7 +615,7 @@ let rec single = (p: Proof.t): Simple.t =>
     )
   | Have(e, h, sub, body) =>
     have(
-      ~name_id=Pat.rep_id(h),
+      ~name_id=HypPat.rep_id(h),
       ~exp_id=Exp.rep_id(e),
       ~sub_id=Proof.rep_id(sub),
       ~body_id=Proof.rep_id(body),

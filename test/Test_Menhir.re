@@ -1513,7 +1513,7 @@ let ex5 = list_of_mylist(x) in
             true,
             switch (make_term_parse(src).term) {
             | Theorem(_, _, {term: Have(_, name, _, _), _}, _) =>
-              Option.is_none(Language.Pat.get_var(name))
+              Option.is_none(Language.HypPat.name(name))
             | Theorem(_) => true
             | _ => false
             },

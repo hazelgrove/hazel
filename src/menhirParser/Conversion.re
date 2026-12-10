@@ -300,7 +300,7 @@ module rec Exp: {
       let_(Pat.of_menhir_ast(p), of_menhir_ast(e1), of_menhir_ast(e2))
     | Theorem(p, e1, pf, e2) =>
       theorem(
-        Pat.of_menhir_ast(p),
+        HypPat.of_menhir_ast(p),
         of_menhir_ast(e1),
         Proof.of_menhir_ast(pf),
         of_menhir_ast(e2),
@@ -432,7 +432,12 @@ module rec Exp: {
     | TupleExtension(e1, e2) => TupleExp([of_core(e1), of_core(e2)])
     | Let(p, e1, e2) => Let(Pat.of_core(p), of_core(e1), of_core(e2))
     | Theorem(p, e1, pf, e2) =>
-      Theorem(Pat.of_core(p), of_core(e1), Proof.of_core(pf), of_core(e2))
+      Theorem(
+        HypPat.of_core(p),
+        of_core(e1),
+        Proof.of_core(pf),
+        of_core(e2),
+      )
     | Forall(p, e) => ForallExp(Pat.of_core(p), Exp.of_core(e))
     | FixF(p, e, _) => FixF(Pat.of_core(p), of_core(e))
     | TypFun(tp, e, _) => TypFun(TPat.of_core(tp), of_core(e))
@@ -744,13 +749,13 @@ and Proof: {
       forall(Pat.of_menhir_ast(p), of_menhir_ast(body))
     | ProofAssumeNamed(x, e, body) =>
       assume(
-        Pat.of_menhir_ast(x),
+        HypPat.of_menhir_ast(x),
         Exp.of_menhir_ast(e),
         of_menhir_ast(body),
       )
     | ProofAlias(x, e, body) =>
       alias(
-        Pat.of_menhir_ast(x),
+        HypPat.of_menhir_ast(x),
         Exp.of_menhir_ast(e),
         of_menhir_ast(body),
       )
@@ -760,7 +765,7 @@ and Proof: {
       revert(Exp.of_menhir_ast(e), of_menhir_ast(body))
     | ProofHaveNamed(x, e, sub, body) =>
       have(
-        ~name=Pat.of_menhir_ast(x),
+        ~name=HypPat.of_menhir_ast(x),
         Exp.of_menhir_ast(e),
         of_menhir_ast(sub),
         of_menhir_ast(body),
@@ -799,13 +804,13 @@ and Proof: {
     | Parens(p) => ParenProof(of_core(p))
     | Forall(p, body) => ProofForall(Pat.of_core(p), of_core(body))
     | Assume(e, x, body) =>
-      ProofAssumeNamed(Pat.of_core(x), Exp.of_core(e), of_core(body))
+      ProofAssumeNamed(HypPat.of_core(x), Exp.of_core(e), of_core(body))
     | Alias(x, e, body) =>
-      ProofAlias(Pat.of_core(x), Exp.of_core(e), of_core(body))
+      ProofAlias(HypPat.of_core(x), Exp.of_core(e), of_core(body))
     | Generalize(e, body) => ProofGeneralize(Exp.of_core(e), of_core(body))
     | Have(e, x, sub, body) =>
       ProofHaveNamed(
-        Pat.of_core(x),
+        HypPat.of_core(x),
         Exp.of_core(e),
         of_core(sub),
         of_core(body),
@@ -928,6 +933,46 @@ and Pat: {
     | Projector(_, p) => of_core(p)
     };
   };
+}
+/* The menhir grammar writes a theorem or hypothesis name as a pattern.
+   Anything but a name, a hole or an invalid token is kept whole in a
+   multi-hole. */
+and HypPat: {
+  let of_menhir_ast: AST.pat => IndicatedG.hyp_pat;
+  let of_core: IndicatedG.hyp_pat => AST.pat;
+} = {
+  open IndicatedG.HypPat;
+  let rec of_menhir_ast = (pat: AST.pat): IndicatedG.hyp_pat =>
+    switch (pat) {
+    | VarPat(x) => var(x)
+    | EmptyHolePat => empty_hole()
+    | InvalidPat(s) => invalid(s)
+    | IndicationPat(p) => {
+        ...of_menhir_ast(p),
+        annotation: true,
+      }
+    | ParenPat(_)
+    | AscPat(_)
+    | BinHolePat(_)
+    | WildPat
+    | AtomPat(_)
+    | ConstructorPat(_)
+    | TuplePat(_)
+    | ConsPat(_)
+    | ListPat(_)
+    | ApPat(_)
+    | TupLabelPat(_)
+    | LabelPat(_)
+    | ExplicitNonlabel => multi_hole([Pat(Pat.of_menhir_ast(pat))])
+    };
+  let of_core = (hp: IndicatedG.hyp_pat): AST.pat =>
+    switch (hp.term) {
+    | Var(x) => VarPat(x)
+    | EmptyHole => EmptyHolePat
+    | Invalid(s) => InvalidPat(s)
+    | MultiHole([Pat(p)]) => Pat.of_core(p)
+    | MultiHole(_) => raise(Failure("MultiHole not supported"))
+    };
 }
 and ModItem: {
   let of_menhir_ast: AST.mod_item => IndicatedG.mod_;

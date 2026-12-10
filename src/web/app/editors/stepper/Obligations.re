@@ -202,7 +202,12 @@ module Exits = {
       };
     (
       Proof.fresh(
-        Have(goal, Pat.fresh(Var(name)), Proof.fresh(EmptyHole), region),
+        Have(
+          goal,
+          HypPat.fresh(Var(name)),
+          Proof.fresh(EmptyHole),
+          region,
+        ),
       ),
       goal,
     );
