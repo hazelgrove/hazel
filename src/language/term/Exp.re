@@ -835,7 +835,7 @@ let free_vars = (e: t): list(Var.t) => {
       go_pat(bound, p);
       go(bound, def);
       under(Pat.bound_vars(p) @ bound, [body]);
-    | Theorem(p, stmt, body) =>
+    | Theorem(p, stmt, _, body) =>
       go_pat(bound, p);
       under(bound, [stmt, body]);
     | Forall(p, body) =>
