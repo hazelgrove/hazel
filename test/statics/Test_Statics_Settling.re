@@ -487,6 +487,41 @@ let tests = (
       "Expecting type Int but got inconsistent type String",
     ),
     one_mark_anywhere(
+      "A signature that fits within a tuple type leaves the entry that does not fit to be marked",
+      "let x : (Int, { let a : Int }) = (? : (String, { let a : Int })) in x",
+      "Expecting type Int but got inconsistent type String",
+    ),
+    one_mark_anywhere(
+      "A signature that fits as an arrow's result leaves the argument to be marked",
+      "let x : Int -> { let a : Int } = (? : String -> { let a : Int }) in x",
+      "Expecting type Int but got inconsistent type String",
+    ),
+    one_mark_anywhere(
+      "A signature of the wrong shape gets the tuple shape message",
+      "let x : (a=Int, b=Int) = (? : { let a : Int; let b : Int; let c : Int }) in x",
+      "Expecting a tuple of 2 elements with labels a, b but got 3 elements with labels a, b, c; unexpected label c",
+    ),
+    one_mark_anywhere(
+      "An expected _= entry is read as its type",
+      "let x : (_=Int, Int) = (? : (String, Int)) in x",
+      "Expecting type Int but got inconsistent type String",
+    ),
+    one_mark_anywhere(
+      "An ascribed _= entry is read as its type",
+      "let x : (Int, Int) = (? : (_=String, Int)) in x",
+      "Expecting type Int but got inconsistent type String",
+    ),
+    one_mark_anywhere(
+      "A _= entry on both sides is read as its type",
+      "let x : (_=Int, Int) = (? : (_=String, Int)) in x",
+      "Expecting type Int but got inconsistent type String",
+    ),
+    one_mark_anywhere(
+      "An ascribed _= entry is stepped into to find the part that does not fit",
+      "let x : (Int -> Int, Int) = (? : (_=String -> Int, Int)) in x",
+      "Expecting type Int but got inconsistent type String",
+    ),
+    one_mark_anywhere(
       "A folded type that does not fit is marked whole, without the fold in the message",
       "let x : Int = (? : ^^fold(String)) in x",
       "Expecting type Int but got inconsistent type String",

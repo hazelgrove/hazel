@@ -434,10 +434,12 @@ let expectation_mismatch_mark =
    that does not fit `ana`, with the part of ana it was expected to be. Steps
    into parentheses, lists, arrows, labels and tuples whose entries line up,
    while ann and ana agree in form and only one of the parts within does not
-   fit. None if ann fits ana. */
+   fit. None if ann fits ana. Signatures in ann are read as the types they
+   stand for, and `_=` entries as their types. */
 let rec misfit_part =
-        (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t): option((Typ.t, Typ.t)) =>
-  switch (Typ.meet(ctx, ann, ana)) {
+        (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t): option((Typ.t, Typ.t)) => {
+  let ana = ana_skip_explicit_nonlabel(ana);
+  switch (Typ.meet(ctx, Typ.desugar_sig(ctx, ann), ana)) {
   | Some(_) => None
   | None =>
     let go = (ann, ana) => misfit_part(ctx, ~ann, ~ana);
@@ -452,7 +454,8 @@ let rec misfit_part =
       |> Option.bind(~f=((label, _)) => label);
     let within =
       switch (ann.term, Typ.weak_head_normalize(ctx, ana).term) {
-      | (Parens(inner), _) => go(inner, ana)
+      | (Parens(inner), _)
+      | (TupLabel({term: ExplicitNonlabel, _}, inner), _) => go(inner, ana)
       | (List(ann), List(ana)) => go(ann, ana)
       | (Arrow(ann_in, ann_out), Arrow(ana_in, ana_out)) =>
         only([go(ann_in, ana_in), go(ann_out, ana_out)])
@@ -472,6 +475,7 @@ let rec misfit_part =
       };
     Some(Option.value(within, ~default=(ann, ana)));
   };
+};
 
 /* Add marks to the type `t`'s info, which then has no ok message. None if
    `t` has no info of its own. */
@@ -511,7 +515,10 @@ let mark_misfit_ascription =
         [
           ExpectationMismatch({
             ana,
-            syn: Typ.strip_wrappers(part),
+            syn:
+              Typ.strip_wrappers(part)
+              |> Typ.desugar_sig(ctx)
+              |> ana_skip_explicit_nonlabel,
           }),
         ],
       )

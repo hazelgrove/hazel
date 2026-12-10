@@ -661,9 +661,9 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
     ) {
     | Some(message) => [text(message)]
     | None => [
-        view_type(syn),
+        view_type(~together=[syn, ana], syn),
         text("inconsistent with expected type"),
-        view_type(ana),
+        view_type(~together=[syn, ana], ana),
       ]
     }
   /* Not marks statics puts on a type. */

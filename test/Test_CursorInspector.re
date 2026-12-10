@@ -181,6 +181,30 @@ let tests = (
   "CursorInspector",
   [
     test_case(
+      "a part of an ascribed type that does not fit shows both types",
+      `Quick,
+      () => {
+        let marked =
+          find(
+            infos("let x : (Int, Int) = (? : (String, Int)) in x"), ~f=info =>
+            switch (info) {
+            | InfoTyp({marks: [_, ..._], _}) => true
+            | _ => false
+            }
+          );
+        check(
+          list(string),
+          "the types shown",
+          ["String", "Int"],
+          inspect(marked)
+          |> List.map(~f=t => t.text)
+          |> List.filter(~f=t =>
+               String.equal(t, "String") || String.equal(t, "Int")
+             ),
+        );
+      },
+    ),
+    test_case(
       "a type variable shadowed at the cursor shows its tag",
       `Quick,
       () => {
