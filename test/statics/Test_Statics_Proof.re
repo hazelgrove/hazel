@@ -359,6 +359,11 @@ let tests = (
     ),
     /* `x` is bound by the goal's `fun x ->` around the focused `x + 0`,
        which the checker brings into the focus body's scope. */
+    expects_no_mark(
+      "a focus body sees a binder its selector names",
+      {|theorem t = (fun x -> x + 0) == (fun x -> x) proof at x + 0 do algebra x end end; ? in 0|},
+      is_free_var,
+    ),
     expects_mark(
       "a focus body's binder names don't escape it",
       {|theorem t = (fun x -> x + 0) == (fun x -> x) proof at x + 0 do algebra x end end; algebra x in 0|},

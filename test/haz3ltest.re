@@ -1,5 +1,7 @@
 open Junit_alcotest;
 
+CasJs.install();
+
 Stdlib.Printexc.register_printer(exn => {
   switch (exn) {
   | Language.EvaluatorError.Exception(msg) =>
@@ -138,7 +140,8 @@ let (suite, exit_with_test_status) =
     @ [Test_NegativeSelector.tests]
     @ [Test_DefinitionNames.tests]
     @ [Test_ProverKnownBugs.tests]
-    @ [Test_TheoremNamespace.tests],
+    @ [Test_TheoremNamespace.tests]
+    @ [Test_AlgebraSteps.tests],
   );
 Junit.to_file(Junit.make([suite]), "junit_tests.xml");
 Bisect.Runtime.write_coverage_data();

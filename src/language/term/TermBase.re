@@ -1460,6 +1460,7 @@ and Proof: {
                 instantiation,
               ),
           })
+        | AlgebriteStep(e) => AlgebriteStep(exp_map_term(e))
         | EvalStep => EvalStep
         | Focus({index, selector, body}) =>
           Focus({
