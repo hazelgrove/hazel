@@ -93,6 +93,28 @@ let check_scopes =
 let t_about_f = "let f = fun x: Int -> x + 1 in theorem t = f(1) == 2 proof at f(1) do step end; at 1 + 1 do step end; step in ";
 let f_rebound = "let f = fun x: Int -> x + 5 in ";
 
+/* The ways a step can cite `t`: by name, as a `have` premise it
+ * discharges, through an alias, and spelled out. Each puts `f(1) == 2`
+ * into the goal as an antecedent. */
+let citations = [
+  "revert t",
+  "have h = f(1) == 2 proof ? => revert h",
+  "alias h = t => revert h",
+  "revert f(1) == 2",
+];
+
+/* Theorem `u = goal`, proved by citing `t` and evaluating the antecedent,
+ * with `f(1)` stepping to `1 + k`. With `f` rebound the antecedent is
+ * false, so this proves any goal. */
+let citing_t = (~k, ~goal, citation) =>
+  Printf.sprintf(
+    "theorem u = %s proof %s => at f(1) do step end; at 1 + %d do step end; at %d == 2 do step end; step in u",
+    goal,
+    citation,
+    k,
+    1 + k,
+  );
+
 let tests = (
   "TheoremNamespace",
   [
@@ -142,6 +164,20 @@ let tests = (
       )
     ),
     test_case(
+      "a theorem is citable while its names keep their meaning", `Quick, () =>
+      List.iter(
+        citations,
+        ~f=citation => {
+          let (pm, proof) =
+            run_named(
+              "u",
+              t_about_f ++ citing_t(~k=1, ~goal="true", citation),
+            );
+          check_proven(citation, pm, proof);
+        },
+      )
+    ),
+    test_case(
       "a theorem about a name the program has rebound can't be cited",
       `Quick,
       () => {
@@ -154,6 +190,96 @@ let tests = (
           );
         check_status("`t` is not cited", ProofMap.Incomplete, pm, proof);
       },
+    ),
+    test_case(
+      "citing a theorem about a rebound name is marked with that name",
+      `Quick,
+      () => {
+        let captured =
+          ProofMark.CitesCaptured({
+            theorem: "t",
+            rebound: ["f"],
+          });
+        List.iter(
+          [
+            "at f(1) do rewrite t end end",
+            "revert t => ?",
+            "alias h = t => ?",
+            "revert f(1) == 2 => ?",
+          ],
+          ~f=proof => {
+            let (pm, p) =
+              run_named(
+                "u",
+                t_about_f
+                ++ f_rebound
+                ++ "theorem u = f(1) == 2 proof "
+                ++ proof
+                ++ " in u",
+              );
+            Alcotest.check(
+              Alcotest.bool,
+              proof ++ " is marked\n" ++ dump(pm, p),
+              true,
+              has_mark_kind(pm, p, Poly.equal(captured)),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
+      "the mark lists every rebound name the theorem mentions, and no other",
+      `Quick,
+      () => {
+        let (pm, p) =
+          run_named(
+            "u",
+            "let f = fun x: Int -> x in let g = fun x: Int -> x in let k = 0 in "
+            ++ "theorem t = f(1) == g(1) proof ? in "
+            ++ "let g = fun x: Int -> x + 1 in let k = 1 in let f = fun x: Int -> x + 2 in "
+            ++ "theorem u = false proof revert t => ? in u",
+          );
+        Alcotest.check(
+          Alcotest.bool,
+          "marked\n" ++ dump(pm, p),
+          true,
+          has_mark_kind(
+            pm,
+            p,
+            Poly.equal(
+              ProofMark.CitesCaptured({
+                theorem: "t",
+                rebound: ["f", "g"],
+              }),
+            ),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "a theorem about a rebound name can't be cited by revert, have or alias",
+      `Quick,
+      () =>
+      List.iter(
+        citations,
+        ~f=citation => {
+          let (pm, proof) =
+            run_named(
+              "u",
+              t_about_f
+              ++ f_rebound
+              ++ citing_t(~k=5, ~goal="false", citation),
+            );
+          switch (ProofMap.full_status_of_proof(pm, proof)) {
+          | Proven =>
+            Alcotest.fail(
+              citation ++ " proves `false` from `t`\n" ++ dump(pm, proof),
+            )
+          | ProvenModulo(_)
+          | Incomplete => ()
+          };
+        },
+      )
     ),
     test_case(
       "the message names the theorem and the rebound variables",

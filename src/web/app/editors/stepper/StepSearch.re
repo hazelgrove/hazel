@@ -660,6 +660,8 @@ let generalized = (goal: Picker.Goal.t, steps: list(Proof.t)): list(Proof.t) => 
     | Forall(_)
     | Assume(_)
     | Have(_)
+    | Generalize(_)
+    | Revert(_)
     | Alias(_) => step
     };
   let (_, written) =
@@ -738,6 +740,8 @@ module Bridge = {
     | Forall(_)
     | Assume(_)
     | Have(_)
+    | Generalize(_)
+    | Revert(_)
     | Alias(_) => false
     };
 
