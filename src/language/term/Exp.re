@@ -802,6 +802,39 @@ let written_apart =
     map_term(~f_exp, ~f_typ, ~f_tpat, exp)
   );
 
+/* Read a pattern as an expression, so that the statics and the checker
+ * build a split's case equation `scrut == pat` the same way. It lives here because `Pat` can't depend on `Exp`.
+ *
+ * `Wild` has no expression counterpart; it becomes `true`. A split never
+ * reads a pattern with a wildcard this way (`Pat.has_wild`). */
+let rec of_pat = (pat: Pat.t): t => {
+  let term = pat |> Pat.term_of;
+  let rewrap: term => t =
+    term => {
+      term,
+      annotation: pat.annotation,
+    };
+  switch (term) {
+  | Invalid(x) => rewrap(Invalid(x))
+  | EmptyHole => rewrap(EmptyHole)
+  | MultiHole(xs) => rewrap(MultiHole(xs))
+  | Wild => rewrap(Atom(Bool(true)))
+  | Atom(a) => rewrap(Atom(a))
+  | ListLit(xs) => rewrap(ListLit(List.map(~f=of_pat, xs)))
+  | Constructor(c, t) => rewrap(Constructor(c, t))
+  | Cons(e1, e2) => rewrap(Cons(of_pat(e1), of_pat(e2)))
+  | Var(x) => rewrap(Var(x))
+  | Tuple(xs) => rewrap(Tuple(List.map(~f=of_pat, xs)))
+  | Parens(e) => rewrap(Parens(of_pat(e)))
+  | Projector(data, e) => rewrap(Projector(data, of_pat(e)))
+  | Ap(e1, e2) => rewrap(Ap(Forward, of_pat(e1), of_pat(e2)))
+  | Asc(e, t1) => rewrap(Asc(of_pat(e), t1))
+  | Label(l) => rewrap(Label(l))
+  | ExplicitNonlabel => rewrap(ExplicitNonlabel)
+  | TupLabel(l, e) => rewrap(TupLabel(of_pat(l), of_pat(e)))
+  };
+};
+
 /* Does any name in `vs` occur free in `e`, given `bound` already in scope?
  *
  * Binding structure follows the statics: a `let`'s binder scopes over its

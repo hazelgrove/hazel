@@ -818,6 +818,12 @@ let representatives = (cls: Proof.cls): list(Proof.t) =>
         }),
       ),
     ]
+  | Cases => [
+      Proof.fresh(Cases(some_exp(), [(some_pat(), hole_proof())])),
+    ]
+  | Induction => [
+      Proof.fresh(Induction(some_exp(), [(some_pat(), hole_proof())])),
+    ]
   | Forall => [Proof.fresh(Forall(some_pat(), hole_proof()))]
   | Assume => [Proof.fresh(Assume(some_exp(), some_pat(), hole_proof()))]
   | Alias => [Proof.fresh(Alias(some_pat(), some_exp(), hole_proof()))]
@@ -846,6 +852,8 @@ let example_free = (cls: Proof.cls): bool =>
   | AxiomStep
   | EvalStep
   | Focus
+  | Cases
+  | Induction
   | Forall
   | Assume
   | Generalize

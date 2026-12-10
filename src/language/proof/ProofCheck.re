@@ -294,6 +294,16 @@ let instantiation_conditions =
   |> List.concat_map(~f=((_, e)) => DomainConditions.scan(e))
   |> DomainConditions.dedup;
 
+/* A split's scrutinee is scanned the same way, and its conditions are
+ * obligations of the split. A bare variable scans to nothing. */
+let scrutinee_conditions =
+    (~step: step_fn, ~ctx: NewSemanticCtx.t, ~origin: Id.t, scrut: Exp.t)
+    : list(Obligation.t) =>
+  DomainConditions.scan(scrut)
+  |> List.map(
+       ~f=Discharge.obligation(~step, ~ctx, ~origin, ~kind=Definedness),
+     );
+
 // Binders
 
 /* `ctx` without the facts that mention any of `names`, for a scope in
@@ -689,6 +699,14 @@ let check_rewrite =
     }
   };
 
+/* What each case of a split gets besides its pattern's bindings: for
+ * `cases`, the case equation `scrut == pat` as `case_eq`; for
+ * `induction`, the inductive hypotheses, with the facts that mention the
+ * scrutinee out of scope. */
+type case_facts =
+  | CaseEquation
+  | InductiveHypotheses;
+
 /* Threads `incoming` through the proof tree, returning the outgoing goal
  * (if the proof propagates) and a proof map with an entry at every proof
  * sub-term id. */
@@ -785,6 +803,28 @@ let rec check =
     check_revert(~step, ~statics, ~ctx, ~id, incoming, e, instantiation, body)
   | Alias(x, e, body) =>
     check_alias(~step, ~statics, ~ctx, ~id, incoming, x, e, body)
+  | Cases(scrut, cases) =>
+    check_split(
+      ~step,
+      ~statics,
+      ~ctx,
+      ~id,
+      incoming,
+      scrut,
+      CaseEquation,
+      cases,
+    )
+  | Induction(scrut, cases) =>
+    check_split(
+      ~step,
+      ~statics,
+      ~ctx,
+      ~id,
+      incoming,
+      scrut,
+      InductiveHypotheses,
+      cases,
+    )
   };
 }
 
@@ -1118,7 +1158,7 @@ and check_have = (~step, ~statics, ~ctx, ~id, incoming, e, name, sub, body) => {
  * denoting true entails G at the ambient x.
  *
  * Capture: inside the body, every fact whose statement mentions x
- * (assume-hypotheses) is about the
+ * (assume-hypotheses, case_eq, IHs) is about the
  * old x, so those entries are removed from the body's scope. One filter
  * over the theorem namespace covers both `Discharge.lookup` and rule
  * lookup (`NewProofCtx.of_theorem_ctx`); `is_captured` would cover only rule
@@ -1195,7 +1235,7 @@ and check_generalize = (~step, ~statics, ~ctx, ~id, incoming, e, body) => {
  * The fact stays in scope and citable (by lookup and, through the
  * boolean reading, as a rewrite rule). That is what makes the ex falso
  * idiom work: revert the contradictory fact, rewrite it with other facts
- * until the antecedent evaluates to `false`, and
+ * (e.g. a `case_eq`) until the antecedent evaluates to `false`, and
  * `false ==> G` evaluates to `true`.
  *
  * With `with x = v`, the antecedent is the fact instantiated at `v`.
@@ -1258,8 +1298,8 @@ and check_revert =
 }
 
 /* `alias <name> = <fact> => <body>` names a fact after the fact.
- * Facts with the same name shadow, so a nested `assume h` hides the
- * enclosing one's `h`; this resolves `<fact>` as `revert`
+ * Auto-installed facts have fixed names and shadow, so a nested split
+ * hides the enclosing one's `case_eq`; this resolves `<fact>` as `revert`
  * does and installs the same proposition again under `<name>` for the
  * body's scope.
  *
@@ -1282,4 +1322,212 @@ and check_alias = (~step, ~statics, ~ctx, ~id, incoming, x, e, body) => {
       check(~step, ~statics, ~ctx=body_ctx, incoming, body);
     (out_body, record(~ctx, id, incoming, out_body, m));
   };
+}
+
+/* A split on `scrut` in the incoming goal: `cases` or `induction`.
+ *
+ * Each case's body is checked against the goal with `scrut` replaced by
+ * the case's pattern, in a scope extended with the pattern's bindings
+ * and the split's `case_facts`. If the cases are exhaustive, the split's
+ * outgoing is `true`; an unfinished case keeps the proof incomplete. The
+ * split node itself is marked for empty cases, non-exhaustive cases and
+ * an untyped scrutinee; per-case failures are marked on the cases.
+ *
+ * `induction` on a computed `scrut` is induction on a fresh variable
+ * standing for it: replacing `scrut` throughout the goal is the same
+ * substitution, and with no case equation and no fact about `scrut` in
+ * scope, nothing ties a case's pattern back to `scrut`'s actual value.
+ *
+ * Exhaustiveness here is stricter than the edit-time check in the
+ * statics: a column whose type is `Unknown` is refused rather than
+ * treated as vacuously covered (`Coverage.check(~strict_unknown)`),
+ * because certifying a proof is not the same as marking an error. */
+and check_split =
+    (
+      ~step,
+      ~statics,
+      ~ctx,
+      ~id,
+      incoming,
+      scrut: Exp.t,
+      case_facts: case_facts,
+      cases: list((Pat.t, Proof.t)),
+    )
+    : (option(Exp.t), ProofMap.t) => {
+  let tyctx = NewSemanticCtx.get_ctx(ctx);
+  let scrutinee_obligations =
+    scrutinee_conditions(~step, ~ctx, ~origin=id, scrut);
+  let scrut_id = Exp.rep_id(scrut);
+  /* The statics record the scrutinee's type when elaborating the
+   * theorem. When they leave the type unknown, it is read off the
+   * checker's ctx, which may bind the variable at a known type.
+   * Only a variable or an ascription is read, never the cases, so an
+   * untyped `forall b -> | true | false` stays refused. Unknown means
+   * unknown at the head: `[?]` still gives coverage a list shape. */
+  let scrut_ty = {
+    let head_unknown = ty =>
+      switch (Typ.term_of(ty)) {
+      | Unknown(_) => true
+      | _ => false
+      };
+    let rec ctx_ty = (e: Exp.t): option(Typ.t) =>
+      switch (Exp.term_of(e)) {
+      | Parens(inner) => ctx_ty(inner)
+      | Asc(inner, t) =>
+        switch (Typ.term_of(t)) {
+        | Unknown(_) => ctx_ty(inner)
+        | _ => Some(statics.typ(Exp.rep_id(e)) |> Option.value(~default=t))
+        }
+      | Var(x) =>
+        Ctx.lookup_var(tyctx, x)
+        |> Option.map(~f=(entry: Ctx.var_entry) => entry.typ)
+      | _ => None
+      };
+    let statics_ty =
+      statics.typ(scrut_id)
+      |> Option.value(~default=Typ.fresh(Unknown(Internal)));
+    switch (ctx_ty(scrut)) {
+    | Some(ty) when head_unknown(statics_ty) && !head_unknown(ty) => ty
+    | _ => statics_ty
+    };
+  };
+  let scrut_co_ctx =
+    statics.co_ctx(scrut_id) |> Option.value(~default=CoCtx.empty);
+  let induction_ctx =
+    NewSemanticCtx.map_ctx(
+      _ => Ctx.forget_facts(Induction.mentions(scrut), tyctx),
+      ctx,
+    );
+  /* The goal and scope of the case for `pat`. A pattern with a wildcard
+   * has no expression to put in the scrutinee's place, so its case proves
+   * the goal for the scrutinee as it is, with no case equation and no
+   * inductive hypotheses: proving it for an arbitrary value is stronger,
+   * so it covers whatever the other cases don't. */
+  let case = (pat: Pat.t) => {
+    let wild = Pat.has_wild(pat);
+    let added_vars = pat |> Pat.bindings |> Binding.variable_names;
+    let replace_scrut = (by: Pat.t, goal: Exp.t) =>
+      Induction.replace(
+        statics,
+        scrut,
+        scrut_co_ctx,
+        Exp.of_pat(by),
+        by |> Pat.bindings |> CoCtx.of_bindings,
+        added_vars,
+        goal,
+      );
+    let case_ctx =
+      switch (case_facts) {
+      /* The case equation, absent when the pattern's variables capture
+       * the scrutinee or it has a wildcard. */
+      | CaseEquation =>
+        let case_ctx = bind(ctx, pat, scrut_ty);
+        wild || CoCtx.has_any(scrut_co_ctx, added_vars)
+          ? case_ctx
+          : NewSemanticCtx.add_hypothesis(
+              case_ctx,
+              "case_eq",
+              Exp.fresh(BinOp(Poly(Equals), scrut, Exp.of_pat(pat))),
+            )
+            |> fst;
+      | InductiveHypotheses =>
+        let goal = incoming |> Option.value(~default=Exp.fresh(EmptyHole));
+        let ihs =
+          (wild ? [] : Induction.hypotheses(statics, scrut_ty, pat))
+          |> List.filter_map(~f=h =>
+               replace_scrut(h, goal)
+               |> Option.map(~f=ih => (Induction.hypothesis_name(h), ih))
+             );
+        List.fold_left(
+          ~f=
+            (ctx, (name, ih)) =>
+              NewSemanticCtx.add_hypothesis(ctx, name, ih) |> fst,
+          ~init=bind(induction_ctx, pat, scrut_ty),
+          ihs,
+        );
+      };
+    /* `replace_scrut` gives no goal when a pattern variable would capture
+     * a use in the goal away from the scrutinee. */
+    let case_goal =
+      wild ? incoming : Option.bind(incoming, ~f=replace_scrut(pat));
+    let captured =
+      switch (incoming, case_goal) {
+      | (Some(goal), None) =>
+        let free_in = (e, x) => Exp.occurs_free_any([x], e);
+        Some(
+          List.find(
+            ~f=x => free_in(goal, x) && !free_in(scrut, x),
+            added_vars,
+          )
+          |> Option.value(~default="?"),
+        );
+      | (Some(_), Some(_))
+      | (None, _) => None
+      };
+    (case_goal, case_ctx, captured);
+  };
+  let pats = List.map(~f=fst, cases);
+  let checked =
+    List.map(
+      ~f=
+        ((pat, body)) => {
+          let (case_goal, case_ctx, captured) = case(pat);
+          (check(~step, ~statics, ~ctx=case_ctx, case_goal, body), captured);
+        },
+      cases,
+    );
+  /* One mark per name, so each refused arm can say why. */
+  let captures =
+    List.filter_map(~f=snd, checked)
+    |> ListUtil.dedup
+    |> List.map(~f=var => ProofMark.BinderCaptures({var: var}));
+  /* Strict mode also catches nested `Unknown`s, e.g. an ADT whose
+   * payload type is a hole. */
+  let constraints =
+    List.filter_map(
+      ~f=pat => statics.pat_constraint(Pat.rep_id(pat)),
+      pats,
+    );
+  let is_exhaustive =
+    Poly.equal(
+      Coverage.check(~strict_unknown=true, constraints, scrut_ty).
+        exhaustiveness,
+      Exhaustive,
+    );
+  let marks =
+    captures
+    @ (
+      switch (is_exhaustive, Typ.term_of(scrut_ty)) {
+      | (true, _) => []
+      /* Covers a missing type too, which falls back to
+       * `Unknown(Internal)` above. */
+      | (false, Unknown(_)) => [ProofMark.InductionScrutineeUntyped]
+      | (false, _) => [ProofMark.InductionNotExhaustive]
+      }
+    );
+  /* The step's conclusion is the goal itself, so it steps to `true`
+   * whether or not its cases are finished; an open case keeps the
+   * proof incomplete (`ProofMap.status_of_proof`). A split with no
+   * cases is exhaustive only on a type with no values, where the
+   * goal holds vacuously. */
+  let outgoing =
+    is_exhaustive ? Some(Exp.temp(Atom(Bool(true)))) : incoming;
+  let m =
+    List.fold_left(
+      ~f=(acc, ((_, m), _)) => ProofMap.union(acc, m),
+      ~init=ProofMap.empty,
+      checked,
+    );
+  (
+    outgoing,
+    record(
+      ~ctx,
+      ~marks,
+      ~obligations=scrutinee_obligations,
+      id,
+      incoming,
+      outgoing,
+      m,
+    ),
+  );
 };

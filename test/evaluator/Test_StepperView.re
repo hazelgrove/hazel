@@ -155,6 +155,12 @@ let premises = (row: Rows.t): (list(Rows.t), list(Rows.t)) =>
   | _ => Alcotest.fail("not a have: " ++ kind(row))
   };
 
+let cases = (row: Rows.t): list(list(Rows.t)) =>
+  switch (row.kind) {
+  | Step(Cases(cases)) => List.map(~f=snd, cases)
+  | _ => Alcotest.fail("not an induction: " ++ kind(row))
+  };
+
 let first = (rows: list(Rows.t)): Rows.t =>
   switch (rows) {
   | [row, ..._] => row
@@ -345,6 +351,82 @@ module Walk = {
       },
     ),
     test_case(
+      "a cases row nests each case's rows",
+      `Quick,
+      () => {
+        let f =
+          Fixture.mk(
+            "theorem t = forall (b : Bool) -> b || false == b proof cases b | true => ? | false => ? end in t",
+          );
+        let cases = cases(first(f.rows));
+        check(int, "two cases", 2, List.length(cases));
+        check(
+          list(string),
+          "each case's goal has its pattern for the scrutinee",
+          ["true || false == true", "false || false == false"],
+          List.map(~f=rows => goal(first(rows)), cases),
+        );
+        check(
+          bool,
+          "each case's scope has its case equation",
+          true,
+          List.for_all(
+            ~f=
+              rows =>
+                List.Assoc.mem(
+                  facts(first(rows)),
+                  "case_eq",
+                  ~equal=String.equal,
+                ),
+            cases,
+          ),
+        );
+      },
+    ),
+    test_case(
+      "an induction case's scope has its inductive hypotheses and no case equation",
+      `Quick,
+      () => {
+        let f =
+          Fixture.mk(
+            "theorem t = forall (xs : [Int]) -> xs == xs proof induction xs | [] => ? | y :: rest => ? end in t",
+          );
+        switch (cases(first(f.rows))) {
+        | [nil, cons] =>
+          check(
+            list(string),
+            "the cons case's new facts",
+            ["ih_rest"],
+            List.map(~f=fst, facts(first(cons)))
+            |> List.filter(~f=name =>
+                 !
+                   List.Assoc.mem(
+                     facts(first(nil)),
+                     name,
+                     ~equal=String.equal,
+                   )
+               ),
+          );
+          check(
+            bool,
+            "no case has a case equation",
+            false,
+            List.Assoc.mem(
+              facts(first(nil)),
+              "case_eq",
+              ~equal=String.equal,
+            )
+            || List.Assoc.mem(
+                 facts(first(cons)),
+                 "case_eq",
+                 ~equal=String.equal,
+               ),
+          );
+        | _ => Alcotest.fail("expected two cases")
+        };
+      },
+    ),
+    test_case(
       "a step that doesn't apply is broken",
       `Quick,
       () => {
@@ -364,6 +446,63 @@ module Walk = {
             ),
           )
         };
+      },
+    ),
+    test_case(
+      "a missing case is named once, in the checker's sentence",
+      `Quick,
+      () => {
+        let globals = Web.Globals.Model.init();
+        let texts = nodes =>
+          List.filter_map(
+            ~f=
+              fun
+              | Virtual_dom.Vdom.Node.Text(s) => Some(s)
+              | _ => None,
+            nodes,
+          );
+        check(
+          list(string),
+          "with the statics' example",
+          ["No case covers "],
+          texts(
+            Web.ProofMarkView.message(
+              ~globals,
+              ~missing=Pat(Pat.fresh(Wild)): Language.Any.t,
+              InductionNotExhaustive,
+            ),
+          ),
+        );
+        check(
+          list(string),
+          "without one",
+          ["The cases don't cover the scrutinee's type."],
+          texts(Web.ProofMarkView.message(~globals, InductionNotExhaustive)),
+        );
+      },
+    ),
+    test_case(
+      "a split takes its goal over, so nothing follows it in the chain",
+      `Quick,
+      () => {
+        let hands_off = src =>
+          Rows.hands_off_goal(first(Fixture.mk(src).rows));
+        check(
+          bool,
+          "an induction",
+          true,
+          hands_off(
+            "theorem t = forall xs: [Int] -> xs @ [] == xs proof induction xs end in t",
+          ),
+        );
+        check(
+          bool,
+          "a rewrite",
+          false,
+          hands_off(
+            "theorem t = 1 + 4 == 5 proof at 1 + 4 == 5 do rewrite refl end end in t",
+          ),
+        );
       },
     ),
   ];
@@ -1415,6 +1554,40 @@ module Regressions = {
       },
     ),
     test_case(
+      "a step inside a call's argument is offered at the argument, and β at the call",
+      `Quick,
+      () => {
+        let f =
+          Fixture.mk(
+            "let len = fun xs -> case xs | [] => 0 | _ :: t => 1 + len(t) end in theorem t = forall xs: [Int] -> len(xs @ []) == len(xs) proof induction xs | [] => ? | y :: ys => ? end in t",
+          );
+        let row = first(List.hd_exn(cases(first(f.rows))));
+        let goal = Fixture.goal(f, row);
+        check(
+          list(string),
+          "offered",
+          ["len([])", "[] @ []", "len([] @ [])"],
+          offered(goal),
+        );
+        List.iteri(
+          ~f=
+            (n, _) =>
+              switch (Picker.take_step(goal, n)) {
+              | Some(pick) =>
+                check(
+                  bool,
+                  written(Picker.focused(pick)) ++ " checks",
+                  true,
+                  Picker.outgoing(goal, goal.written, Picker.focused(pick))
+                  != None,
+                )
+              | None => Alcotest.fail("an offered step writes nothing")
+              },
+          goal.eval_steps,
+        );
+      },
+    ),
+    test_case(
       "a strategy's `?` argument leaves its step unfinished, not wrong",
       `Quick,
       () =>
@@ -1953,6 +2126,30 @@ in
       },
     ),
     test_case(
+      "an arm whose pattern binds a name the goal uses is refused",
+      `Quick,
+      () => {
+        let f =
+          Fixture.mk(
+            "theorem t = forall xs: [Int] -> forall x: Int -> forall z: Int -> (xs @ [x]) @ [z] == xs @ [x, z] proof induction xs | [] => ? | [x] => ? | z :: rest => ? end in t",
+          );
+        let row = first(f.rows);
+        switch (row.kind) {
+        | Step(Cases(cases)) =>
+          check(
+            list(option(string)),
+            "refused",
+            [None, Some("x"), Some("z")],
+            List.map(
+              ~f=((pat, _)) => Rows.refused_binding(row, pat),
+              cases,
+            ),
+          )
+        | _ => Alcotest.fail("the first row is not a split")
+        };
+      },
+    ),
+    test_case(
       "a focus index counts occurrences in the goal as shown",
       `Quick,
       () => {
@@ -2162,6 +2359,48 @@ module Structure = {
           "closed again",
           [],
           Fixture.local(f, row).expanded,
+        );
+      },
+    ),
+    test_case(
+      "a form's body and an induction's cases are arms",
+      `Quick,
+      () => {
+        let forall =
+          Fixture.mk(
+            "theorem t = true ==> forall x : Int -> x == x proof assume h = true => forall x => at x == x do rewrite refl end end in t",
+          );
+        let assume = first(forall.rows);
+        check(
+          layout,
+          "assume",
+          Block({
+            conditions: [],
+            arms: true,
+          }),
+          Rows.layout(assume, ~expanded=[]),
+        );
+        check(
+          layout,
+          "forall",
+          Block({
+            conditions: [],
+            arms: true,
+          }),
+          Rows.layout(first(body(assume)), ~expanded=[]),
+        );
+        let induction =
+          Fixture.mk(
+            "theorem t = forall xs : [Int] -> xs == xs proof induction xs | [] => ? | y :: ys => ? end in t",
+          );
+        check(
+          layout,
+          "induction",
+          Block({
+            conditions: [],
+            arms: true,
+          }),
+          Rows.layout(first(induction.rows), ~expanded=[]),
         );
       },
     ),
@@ -3635,6 +3874,82 @@ module Offers = {
           |> Option.map(~f=(g: Picker.Ghost.t) =>
                print(Stepper.Update.shown_ghost(goal, g))
              ),
+        );
+      },
+    ),
+    test_case(
+      "a mouse selection of the printer's parentheses, as their two shards around what they enclose, selects what they enclose",
+      `Quick,
+      () => {
+        let f =
+          Fixture.mk(
+            "theorem t = forall y: Int -> forall xs: [Int] -> (y :: xs) @ [] == y :: xs proof induction xs | [] => ? | u :: t => at (y :: u :: t) @ [] do step end; ? end in t",
+          );
+        let row = List.nth_exn(cases(first(f.rows)), 1) |> List.last_exn;
+        let goal = Fixture.goal(f, row);
+        check(
+          string,
+          "the goal",
+          "y:: (u:: t @ []) == y:: u:: t",
+          print(goal.written),
+        );
+        let rec parens = (seg: Segment.t) =>
+          List.find_map(seg, ~f=(p: Piece.t) =>
+            switch (p) {
+            | Tile(t) when Poly.equal(t.form, Form.Compound(Parens)) =>
+              Some(t)
+            | Tile(t) => List.find_map(t.children, ~f=parens)
+            | _ => None
+            }
+          );
+        let editor = goal.editor.editor;
+        let tile =
+          switch (parens(Zipper.unselect_and_zip(editor.state.zipper))) {
+          | Some(t) => t
+          | None => Alcotest.fail("no parentheses in the goal's editor")
+          };
+        /* What a drag from before `(` to after `)` selects. */
+        let content =
+          [
+            Piece.Tile({
+              ...tile,
+              shards: [0],
+              children: [],
+            }),
+          ]
+          @ List.concat(tile.children)
+          @ [
+            Piece.Tile({
+              ...tile,
+              shards: [1],
+              children: [],
+            }),
+          ];
+        let zipper = editor.state.zipper;
+        let goal = {
+          ...goal,
+          editor: {
+            ...goal.editor,
+            editor: {
+              ...editor,
+              state: {
+                ...editor.state,
+                zipper: {
+                  ...zipper,
+                  selection: {
+                    ...zipper.selection,
+                    content,
+                  },
+                },
+              },
+            },
+          },
+        };
+        check(
+          option(string),
+          "selected",
+          Some("u:: t @ []"),
+          Option.map(~f=print, Picker.Goal.selected(goal)),
         );
       },
     ),
