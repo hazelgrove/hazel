@@ -89,10 +89,6 @@ let add_source: (list(Id.t), list(t)) => list(source);
 /* Strip location information from a list of sources */
 let of_source: list(source) => list(t);
 
-/* Parens and Projector are transparent: code that inspects the head or
-   shape of a type without normalizing it must look through them. */
-let strip_wrappers: t => t;
-
 let match_tup_optional_label: t => option((option(string), t));
 
 let match_tup_label: t => option((string, t));

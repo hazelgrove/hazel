@@ -1,6 +1,6 @@
 /* Lexical bindings used by statics, in scope order. */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving sexp]
 type custom_statics =
   | ToLvs
   | ProjectLabels
@@ -9,12 +9,10 @@ type custom_statics =
   | GroupByLabel
   | SelectLabels;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
 type kind =
   | Singleton(TermBase.typ_t)
   | Abstract;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
 type var_entry = {
   /* A value is named by its binding site (see Typ.bind_var), as a type
      variable is: a type's path root names its binder exactly (`m` in
@@ -26,14 +24,13 @@ type var_entry = {
   custom_statics: option(custom_statics),
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
 type tvar_entry = {
   name: TyVar.t,
   id: Id.t,
   kind,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (sexp, yojson)]
 type entry =
   | VarEntry(var_entry)
   | ConstructorEntry(var_entry)
@@ -101,3 +98,6 @@ let subtract_prefix: (t, t) => option(t);
 let added_bindings: (t, t) => t;
 let filter_shadowed: t => t;
 let filter_stepper_filter_variables: t => t;
+
+let pp_custom_statics: (Format.formatter, custom_statics) => unit;
+let pp_entry: (Format.formatter, entry) => unit;

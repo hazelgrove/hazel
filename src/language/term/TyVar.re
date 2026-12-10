@@ -46,13 +46,6 @@ let index =
   | Renamed(_)
   | At(_) => None;
 
-let tag =
-  fun
-  | Written(_)
-  | At(_)
-  | Bound(_) => None
-  | Renamed(_, n) => Some(Int.to_string(n));
-
 let site_rank =
   fun
   | Builtin => 0
