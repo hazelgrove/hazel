@@ -418,10 +418,9 @@ let prepend_pat_mark =
 
 let elab_ascription_salt = "elab-ascription";
 
-/* Ascribe `d`, of type `t`, with `t'` when the two differ up to aliases. The
-   ascription's id derives from `d`'s, and its type is canonical, like every
-   type embedded in an elaboration (see Typ.canonicalize). */
-/* `d`, of type `t`, cast to `ty` unless the two are the same type. */
+/* `d`, of type `t`, cast to `ty` unless the two are equal up to aliases. The
+   cast's id derives from `d`'s, and its type is canonical, like every type
+   embedded in an elaboration (see Typ.canonicalize). */
 let cast_unless_equal = (ctx: Ctx.t, d: Exp.t, t: Typ.t, ty: Typ.t): Exp.t =>
   /* Settle the common case before resolving anything: equal types need no
      ascription, and comparing normalized forms expands every alias on both
@@ -437,6 +436,7 @@ let cast_unless_equal = (ctx: Ctx.t, d: Exp.t, t: Typ.t, ty: Typ.t): Exp.t =>
     );
   };
 
+/* `d`, of type `t`, cast to `t'` if there is one, except to the internal `?`. */
 let ascribe = (ctx: Ctx.t, d: Exp.t, t: Typ.t, t': option(Typ.t)) => {
   switch (t') {
   | Some({term: Unknown(Internal), _})
