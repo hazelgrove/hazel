@@ -662,15 +662,12 @@ let tests = (
       () => {
         let info_map = statics(parse_exp("(1 + 1 = 2)"));
         let binop_marks =
-          Id.Map.fold(
-            (_id, info: Info.t, acc) =>
-              switch (info) {
-              | InfoExp({user_term: {term: BinOp(_), _}, marks, _}) =>
-                marks @ acc
-              | _ => acc
-              },
-            info_map,
-            [],
+          Id.Map.fold(info_map, ~init=[], ~f=(~key as _, ~data as info, acc) =>
+            switch (info) {
+            | Info.InfoExp({user_term: {term: BinOp(_), _}, marks, _}) =>
+              marks @ acc
+            | _ => acc
+            }
           );
         check(
           Alcotest.bool,

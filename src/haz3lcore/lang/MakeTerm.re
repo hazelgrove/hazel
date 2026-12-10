@@ -812,7 +812,7 @@ and exp = unsorted => {
     | Tuple(entries) =>
       /* A tuple owns its entries' `=` tiles, as it owns its commas */
       let eq_ids = TupleEntry.eq_ids(entries);
-      map := TermMap.add_all(eq_ids, Exp(e), map^);
+      map := TermMap.set_all(eq_ids, Exp(e), map^);
       adopted_ids := eq_ids @ adopted_ids^;
       e;
     | _ => e
@@ -907,7 +907,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
                   ]),
                 annotation: eq,
               };
-              map := TermMap.add_all(eq.ids, Exp(singleton), map^);
+              map := TermMap.set_all(eq.ids, Exp(singleton), map^);
               singleton;
             };
           (ListLit(List.map(~f=element, es)), ids);
