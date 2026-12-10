@@ -34,15 +34,12 @@ let no_warnings_test = (name, source) =>
     () => {
       let warnings =
         statics(parse_exp(source))
-        |> Id.Map.fold(
-             (_, info: Info.t, acc) =>
-               switch (info) {
-               | InfoExp({warnings, _})
-               | InfoPat({warnings, _}) => warnings @ acc
-               | _ => acc
-               },
-             _,
-             [],
+        |> Id.Map.fold(~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+             switch (info) {
+             | InfoExp({warnings, _})
+             | InfoPat({warnings, _}) => warnings @ acc
+             | _ => acc
+             }
            );
       check(int, name, 0, List.length(warnings));
     },

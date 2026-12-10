@@ -5,16 +5,13 @@ open HighLevelNodeMap.Utils;
 
 /* The entries of [info_map] at [roots] and below them. */
 let subtree_under = (roots: list(Id.t), info_map: Id.Map.t(Info.t)) =>
-  Id.Map.filter(
-    (id, child) =>
-      List.exists(~f=Id.equal(id), roots)
-      || List.exists(
-           ~f=
-             root =>
-               List.exists(~f=Id.equal(root), Info.ancestors_of(child)),
-           roots,
-         ),
-    info_map,
+  Id.Map.filteri(info_map, ~f=(~key as id, ~data as child) =>
+    List.exists(~f=Id.equal(id), roots)
+    || List.exists(
+         ~f=
+           root => List.exists(~f=Id.equal(root), Info.ancestors_of(child)),
+         roots,
+       )
   );
 
 let subtree_of =
@@ -388,25 +385,29 @@ let get_var_names_from_pat = (curr: Info.t): list(string) => {
     even one already shadowed locally — counts. */
 let name_occurs_within =
     (~root_id: Id.t, ~info_map: Id.Map.t(Info.t), name: string): bool => {
-  Id.Map.exists(
-    (_id, info: Info.t) =>
-      List.mem(Info.ancestors_of(info), root_id, ~equal=Poly.equal)
-      && (
-        switch (info) {
-        | InfoExp({user_term, _}) =>
-          switch (Exp.term_of(user_term)) {
-          | Var(n) => String.equal(n, name)
-          | _ => false
-          }
-        | InfoPat({user_term, _}) =>
-          switch (Pat.term_of(user_term)) {
-          | Var(n) => String.equal(n, name)
-          | _ => false
-          }
+  Id.Map.exists(info_map, ~f=(info: Info.t) =>
+    List.mem(Info.ancestors_of(info), root_id, ~equal=Poly.equal)
+    && (
+      switch (info) {
+      | InfoExp({user_term, _}) =>
+        switch (Exp.term_of(user_term)) {
+        | Var(n) => String.equal(n, name)
         | _ => false
         }
-      ),
-    info_map,
+      | InfoPat({user_term, _}) =>
+        switch (Pat.term_of(user_term)) {
+        | Var(n) => String.equal(n, name)
+        | _ => false
+        }
+      | InfoDrv(_)
+      | InfoTyp(_)
+      | InfoTPat(_)
+      | InfoMod(_)
+      | InfoSig(_)
+      | InfoMPat(_)
+      | Secondary(_) => false
+      }
+    )
   );
 };
 

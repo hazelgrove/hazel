@@ -1147,6 +1147,16 @@ in m.f(5)|},
     {|let m = { let y = ^^probe(2); let f = fun x -> x } in m.f(m.y)|},
     [(0, ["2"])],
   ),
+  probe_line_test(
+    "Probed literal member samples once after an expression item",
+    {|let m = { let y = ^^probe(2); 3; type T = Int } in m.y|},
+    [(0, ["2"])],
+  ),
+  probe_line_test(
+    "Probed literal member samples once after a hole item",
+    {|let m = { let y = ^^probe(2); ?; type T = Int } in m.y|},
+    [(0, ["2"])],
+  ),
 ];
 
 let spread_tests = [

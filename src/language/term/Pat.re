@@ -24,6 +24,7 @@ include TermBase.Pat;
 
 let fast_equal = Equality.syntactic.pat;
 let equal = fast_equal;
+let fast_equal_with_annotations = Equality.syntactic_with_annotations.pat;
 
 let rep_id = ({annotation: {ids, _}, _}: t) => {
   List.hd_exn(ids);
