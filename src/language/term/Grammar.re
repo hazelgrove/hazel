@@ -578,6 +578,8 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       term: MultiHole(l),
       annotation: default_annotation(ann),
     };
+    // The contents must be evaluated values (the hole is final: nothing runs
+    // or closes inside it).
     let dynamic_error_hole = (~ann=?, e, err): exp_t(DefaultAnnotation.t) => {
       term: DynamicErrorHole(e, err),
       annotation: default_annotation(ann),
