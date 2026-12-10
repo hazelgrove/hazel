@@ -350,7 +350,7 @@ let incremental_min_prev_steps = 100_000;
 
 let wants_incremental =
     (~prev: Language.EvaluatorState.incr_eval, req_value: Request.value): bool =>
-  Util.Id.Map.cardinal(req_value.eval_info_map.statics)
+  Util.Id.Map.length(req_value.eval_info_map.statics)
   >= incremental_min_statics
   || prev.steps >= incremental_min_prev_steps;
 
