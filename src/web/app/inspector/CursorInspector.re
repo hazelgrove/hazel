@@ -510,9 +510,9 @@ let common_ok_view =
     | (_, Ana(Inconsistent({ana, syn}))) =>
       colon_prefix(show_type_colon)
       @ [
-        view_type(syn),
+        view_type(~together=[syn, ana], syn),
         text("inconsistent with expected type"),
-        view_type(ana),
+        view_type(~together=[syn, ana], ana),
       ]
     | (_, Ana(InternallyInconsistent({ana, nomeet: tys}))) =>
       [
