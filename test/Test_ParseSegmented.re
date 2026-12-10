@@ -244,10 +244,14 @@ let sweep = () => {
 
 let tests = (
   "Parser.Segmented",
-  [
-    test_case("every split position of the corpus", `Slow, sweep),
-    ...List.map(~f=fallback_case, fallback_shaped),
-  ]
+  /* The sweep takes about 44 s, so it runs in the extended run only
+     (QCHECK_LONG, make ci-extended), not on every push; the fallback-shaped
+     and split cases below cover the known regressions on every push. */
+  (
+    Option.is_some(Stdlib.Sys.getenv_opt("QCHECK_LONG"))
+      ? [test_case("every split position of the corpus", `Slow, sweep)] : []
+  )
+  @ List.map(~f=fallback_case, fallback_shaped)
   @ [
     test_case("fresh prose", `Quick, fresh_prose),
     split_case("a binary minus", "- b"),
