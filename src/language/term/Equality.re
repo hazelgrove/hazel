@@ -585,7 +585,11 @@ let equality =
     | (Tuple(xs1), Tuple(xs2)) when List.length(xs1) == List.length(xs2) =>
       ListUtil.fold_left_opt(
         (alphas, (x, y)) =>
-          pat'(x, y) |> Option.map(~f=Alphas.combine(_, alphas)),
+          /* the values bind; the labels only have to agree */
+          tuple_entry(alphas_exp, alphas_typ, (_, _) => true, x, y)
+            ? pat'(TupleEntry.value(x), TupleEntry.value(y))
+              |> Option.map(~f=Alphas.combine(_, alphas))
+            : None,
         Alphas.empty,
         List.zip_exn(xs1, xs2),
       )
@@ -604,14 +608,6 @@ let equality =
       let* alphas2 = pat'(p2, p4);
       Some(Alphas.combine(alphas2, alphas1));
     | (Cons(_, _), _) => None
-    | (TupLabel(label1, d1'), TupLabel(label2, d2')) =>
-      open OptUtil.Syntax;
-      let* alphas1 = pat'(label1, label2);
-      let* alphas2 = pat'(d1', d2');
-      Some(Alphas.combine(alphas2, alphas1));
-    | (TupLabel(_, _), _) => None
-    | (ExplicitNonlabel, ExplicitNonlabel) => Some(Alphas.empty)
-    | (ExplicitNonlabel, _) => None
     | (Ap(p1, p2), Ap(p3, p4)) =>
       open OptUtil.Syntax;
       let* alphas1 = pat'(p1, p3);

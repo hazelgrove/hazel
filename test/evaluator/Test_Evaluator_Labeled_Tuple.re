@@ -8,10 +8,27 @@ open Exp;
 let tests = (
   "Evaluator.LabeledTuples",
   [
+    test_case(
+      "Unknown label keeps a named let pattern indeterminate",
+      `Quick,
+      () => {
+        let program = "let (a=x, b=y) = (?=1, b=2) in x";
+        parse_and_evaluate_test(program, program);
+      },
+    ),
     test_case("Typed let preserves an unknown field label", `Quick, () =>
       parse_and_evaluate_test(
         "(?=1, b=2).a",
         "let t : (a=Int, b=Int) = (?=1, b=2) in t.a",
+      )
+    ),
+    test_case(
+      "Unknown argument label does not reduce a function application",
+      `Quick,
+      () =>
+      parse_and_evaluate_test(
+        "(fun (a=x : Int, b=y : Int) -> x)(?=1, b=2)",
+        "let f = fun (a=x : Int, b=y : Int) -> x in f(?=1, b=2)",
       )
     ),
     test_case(
