@@ -1040,7 +1040,7 @@ and resolve_vars_in_sig =
     let (ctx, item) =
       switch (item.term) {
       | SigType(tp, ty) =>
-        switch (tp.term) {
+        switch (TPat.unwrap_parens(tp).term) {
         | Param(head, params) =>
           let ctx =
             switch (TPat.head_name_of(head)) {
@@ -1049,7 +1049,7 @@ and resolve_vars_in_sig =
                 ctx,
                 {
                   name,
-                  id: TPat.rep_id(head),
+                  id: TPat.rep_id(TPat.unwrap_parens(head)),
                   kind: Abstract,
                   typ_kind: TypKind.of_param_count(List.length(params)),
                 },
@@ -1065,15 +1065,27 @@ and resolve_vars_in_sig =
                 (ctx, [p, ...acc]);
               },
             );
-          let tp: TPat.t = {
-            ...tp,
-            term: Param(head, List.rev(rev_params)),
-          };
+          let rec map_param = (tp: TPat.t): TPat.t =>
+            switch (tp.term) {
+            | Parens(inner) => {
+                ...tp,
+                term: Parens(map_param(inner)),
+              }
+            | Param(head, _) => {
+                ...tp,
+                term: Param(head, List.rev(rev_params)),
+              }
+            | Var(_)
+            | Tuple(_)
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_) => tp
+            };
           (
             ctx,
             {
               ...item,
-              term: SigType(tp, resolve_vars(rhs_ctx, ty)),
+              term: SigType(map_param(tp), resolve_vars(rhs_ctx, ty)),
             }: TermBase.Sig.t,
           );
         | Var(_)
@@ -1212,7 +1224,7 @@ let show_vars_in =
           switch (item.term) {
           | SigType(tp, ty) =>
             let (head, params) =
-              switch (tp.term) {
+              switch (TPat.unwrap_parens(tp).term) {
               | Param(head, params) => (head, params)
               | Var(_)
               | Tuple(_)
@@ -1481,7 +1493,7 @@ let written_apart_by =
     );
   /* The type binders a type scopes over all of itself. */
   let flatten_tpat = (tp: TPat.t): list(TPat.t) =>
-    switch (tp.term) {
+    switch (TPat.unwrap_parens(tp).term) {
     | Param(head, params) => [head, ...params]
     | Var(_)
     | Tuple(_)

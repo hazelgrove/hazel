@@ -235,14 +235,16 @@ let rec collect_type_exports =
              /* As for `type` in an expression (Statics' TyAlias), a
                 parameterized alias `type T(a, b) = body` stands for the
                 type function `abs a, b -> body`. */
+             let tpat' = TPat.unwrap_parens(tpat);
              let alias =
-               switch (tpat.term) {
-               | Var(written) => Some((written, tpat, []))
+               switch (tpat'.term) {
+               | Var(written) => Some((written, tpat', []))
                | Param(head, params) =>
+                 let head = TPat.unwrap_parens(head);
                  switch (TPat.head_name_of(head)) {
                  | Some(written) => Some((written, head, params))
                  | None => None
-                 }
+                 };
                | Tuple(_)
                | Parens(_)
                | Invalid(_)

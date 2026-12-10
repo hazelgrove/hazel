@@ -2710,17 +2710,19 @@ and uexp_to_info_map =
         m,
       );
     | TyAlias(typat, utyp, body) =>
+      let typat' = TPat.unwrap_parens(typat);
       let alias =
-        switch (typat.term) {
+        switch (typat'.term) {
         | Var(written) when !Ctx.is_base_typ(written) =>
-          Some((written, typat, None))
+          Some((written, typat', None))
         | Param(head, head_params) =>
+          let head = TPat.unwrap_parens(head);
           switch (TPat.head_name_of(head)) {
           | Some(written) when !Ctx.is_base_typ(written) =>
             Some((written, head, Some(head_params)))
           | Some(_)
           | None => None
-          }
+          };
         | Var(_)
         | Tuple(_)
         | Parens(_)
@@ -4760,41 +4762,45 @@ and resolved_utyp_to_info_map =
         m,
       );
     add(~typ_kind=TypKind.Type, m);
-  | Rec({term: Var(name), _} as utpat, tbody) =>
-    let m =
-      utpat_to_info_map(
-        ~ctx,
-        ~ancestors=ancestors_inclusive,
-        TPat.rename(TyVar.of_written(TyVar.written(name)), utpat),
-        m,
-      )
-      |> snd;
-    let body_ctx = Typ.bind_named(ctx, ~name, utpat, Singleton(utyp));
-    let (body_info, m) =
-      resolved_utyp_to_info_map(
-        tbody,
-        ~ctx=body_ctx,
-        ~ancestors=ancestors_inclusive,
-        ~expects=TypeExpected,
-        m,
-      );
-    add(
-      ~typ_kind=body_info.typ_kind,
-      ~warnings=Warning.rec_type(utpat, utyp),
-      m,
-    );
   | Rec(utpat, tbody) =>
-    let (body_info, m) =
-      resolved_utyp_to_info_map(
-        tbody,
-        ~ctx,
-        ~ancestors=ancestors_inclusive,
-        ~expects=TypeExpected,
+    switch (TPat.tyvar_of_utpat(utpat)) {
+    | Some(name) =>
+      let m =
+        utpat_to_info_map(
+          ~ctx,
+          ~ancestors=ancestors_inclusive,
+          TPat.rename(TyVar.of_written(TyVar.written(name)), utpat),
+          m,
+        )
+        |> snd;
+      let body_ctx = Typ.bind_named(ctx, ~name, utpat, Singleton(utyp));
+      let (body_info, m) =
+        resolved_utyp_to_info_map(
+          tbody,
+          ~ctx=body_ctx,
+          ~ancestors=ancestors_inclusive,
+          ~expects=TypeExpected,
+          m,
+        );
+      add(
+        ~typ_kind=body_info.typ_kind,
+        ~warnings=Warning.rec_type(utpat, utyp),
         m,
       );
-    let m =
-      utpat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utpat, m) |> snd;
-    add(~typ_kind=body_info.typ_kind, m);
+    | None =>
+      let (body_info, m) =
+        resolved_utyp_to_info_map(
+          tbody,
+          ~ctx,
+          ~ancestors=ancestors_inclusive,
+          ~expects=TypeExpected,
+          m,
+        );
+      let m =
+        utpat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utpat, m)
+        |> snd;
+      add(~typ_kind=body_info.typ_kind, m);
+    }
   | Sig(items) =>
     let m =
       List.fold_left(
@@ -5092,12 +5098,13 @@ and utpat_to_info_map =
       );
     add(m);
   | Parens(inner) =>
-    /* `Parens` is transparent — propagate `at_alias_head` so e.g.
-       `type (T(a)) = …` recognizes the inner `T(a)` as an alias
-       head. */
+    /* `Parens` is transparent — propagate `at_alias_head` and `alias_kind`
+       so e.g. `type (T(a)) = …` recognizes the inner `T(a)` as an alias
+       head with the right kind. */
     let m =
       utpat_to_info_map(
         ~at_alias_head,
+        ~alias_kind?,
         ~ctx,
         ~ancestors=ancestors_inclusive,
         ~duplicate_binders,

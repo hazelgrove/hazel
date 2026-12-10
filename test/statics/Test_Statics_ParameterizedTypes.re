@@ -1321,5 +1321,84 @@ let xs : List(Int) = Cons((1, Nil)) in xs
         );
       },
     ),
+    test_case(
+      "parenthesized type alias heads and rec binders bind transparently",
+      `Quick,
+      () => {
+        let editor_errors = src =>
+          statics(parse_exp(src))
+          |> errors
+          |> List.map(~f=snd)
+          |> List.concat;
+        let no_errs = (label, src) =>
+          Alcotest.check(
+            list(testable_issue),
+            label,
+            [],
+            editor_errors(src) |> List.map(~f=ms => Marks([ms])),
+          );
+        no_errs("type (T) = Int", {|type (T) = Int in let x : T = 1 in x|});
+        no_errs(
+          "type (T(a)) = a",
+          {|type (T(a)) = a in let x : T(Int) = 1 in x|},
+        );
+        no_errs(
+          "type ((T)(a)) = a",
+          {|type ((T)(a)) = a in let x : T(Int) = 1 in x|},
+        );
+        no_errs(
+          "recursive type (L(a)) = + Nil + Cons(a, L(a))",
+          {|type (L(a)) = + Nil + Cons(a, L(a)) in let x : L(Int) = Cons(1, Nil) in x|},
+        );
+        no_errs(
+          "rec (L) -> + Nil + Cons(Int, L)",
+          {|type T = rec (L) -> + Nil + Cons(Int, L) in let x : T = Cons(1, Nil) in x|},
+        );
+        no_errs(
+          "module M = { type (T) = Int }",
+          {|module M = { type (T) = Int } in let x : M.T = 1 in x|},
+        );
+        no_errs(
+          "module M = { type (T(a)) = (a, a) }",
+          {|module M = { type (T(a)) = (a, a) } in let x : M.T(Int) = (1, 2) in x|},
+        );
+        check(
+          bool,
+          "type (Int) = Bool still marks TPatShadowsType",
+          true,
+          List.exists(
+            ~f=
+              fun
+              | Mark.TPatShadowsType("Int", BaseTyp) => true
+              | _ => false,
+            editor_errors({|type (Int) = Bool in 1|}),
+          ),
+        );
+        /* Non-contractive warning still fires on rec (L) -> L */
+        let info_map = statics(parse_exp({|type T = rec (L) -> L in ?|}));
+        let has_non_contractive =
+          Id.Map.exists(
+            (_, info) =>
+              switch (info) {
+              | Info.InfoTyp({warnings, _}) =>
+                List.exists(
+                  ~f=
+                    fun
+                    | Warning.Typ(NonContractive("L")) => true
+                    | _ => false,
+                  warnings,
+                )
+              | _ => false
+              },
+            info_map,
+          );
+        check(
+          bool,
+          "rec (L) -> L still warns NonContractive",
+          true,
+          has_non_contractive,
+        );
+      },
+    ),
   ],
 );

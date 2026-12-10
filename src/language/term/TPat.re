@@ -84,6 +84,17 @@ let temp: term => t =
     annotation: IdTagged.IdTag.temp(),
   };
 
+let rec unwrap_parens = (tp: t): t =>
+  switch (tp.term) {
+  | Parens(inner) => unwrap_parens(inner)
+  | Var(_)
+  | Param(_, _)
+  | Tuple(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => tp
+  };
+
 let rec head_name_of = (tpat: t): option(TyVar.t) =>
   switch (tpat.term) {
   | Var(name) => Some(name)
