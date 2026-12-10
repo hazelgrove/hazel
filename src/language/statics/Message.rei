@@ -1,0 +1,53 @@
+[@deriving (show({with_path: false}), sexp, yojson, eq)]
+type ok_ana =
+  | Consistent({
+      ana: Typ.t,
+      syn: Typ.t,
+      meet: Typ.t,
+    })
+  | InternallyInconsistent({
+      ana: Typ.t,
+      nomeet: list(Typ.t),
+    });
+[@deriving (show({with_path: false}), sexp, yojson, eq)]
+type ok_common =
+  | Syn(Typ.t)
+  | Ana(ok_ana);
+[@deriving (show({with_path: false}), sexp, yojson, eq)]
+type exp =
+  | Default
+  | AnaDeferralConsistent(Typ.t)
+  | Common(ok_common);
+[@deriving (show({with_path: false}), sexp, yojson, eq)]
+type pat =
+  | Default
+  | Common(ok_common);
+[@deriving (show({with_path: false}), sexp, yojson, eq)]
+type underdetermined_typ =
+  | ProdExtensionUnderdetermined(list(Typ.t))
+  | ProdProjectionMissingLabel(LabeledTuple.label, list(LabeledTuple.label))
+  | ProdProjectionBadArgs({
+      product: option(Typ.t),
+      label: option(Typ.t),
+    });
+[@deriving (show({with_path: false}), sexp, yojson, eq)]
+type ok_typ =
+  | Variant(Constructor.t, Typ.t)
+  | TypeAlias(TyVar.t, Typ.t)
+  | WHNormalizedTo({
+      unnormalized: Typ.t,
+      whnormalized: Typ.t,
+    })
+  | Type(Typ.t)
+  | EmptyLabel
+  | TypeUnderdetermined(underdetermined_typ);
+[@deriving (show({with_path: false}), sexp, yojson, eq)]
+type ok_tpat =
+  | Empty
+  | Var(string);
+[@deriving (show({with_path: false}), sexp, yojson, eq)]
+type t =
+  | Exp(exp)
+  | Pat(pat)
+  | TypOk(ok_typ)
+  | TPatOk(ok_tpat);
