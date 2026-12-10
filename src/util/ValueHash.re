@@ -2,9 +2,11 @@
    remembered per object in a JS WeakMap: two values built the same way,
    ids and all, hash alike, and two values that hash alike are built the
    same way, but for two 32-bit hashes colliding together and for numbers
-   equal under JS's `^` or their printed form (0.0 and -0.0 hash alike, as
-   do all NaNs, which Equality treats as equal anyway). Hashing a value costs a walk of the parts not seen
-   before; asking again about an object already hashed is one lookup.
+   equal under JS's `^` or their printed form (0.0 and -0.0 hash alike,
+   which Equality treats as equal; so do all NaNs, which Equality's walk,
+   using OCaml's `=`, does not, as Equality.equality's comment says).
+   Hashing a value costs a walk of the parts not seen before; asking again
+   about an object already hashed is one lookup.
 
    What it is for: recognizing that two terms are identical without
    walking them, where they come from different places -- the eval

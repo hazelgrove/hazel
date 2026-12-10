@@ -189,8 +189,7 @@ let census = () => {
    ignores (parentheses, projectors). */
 let decisions = () => {
   let old_check = (a, b) => Exp.fast_equal_with_lexemes(a, b);
-  let new_check = (a, b) =>
-    Util.ValueHash.same(a, b) || Exp.fast_equal_hashed_with_lexemes(a, b);
+  let new_check = (a, b) => Exp.fast_equal_hashed_with_lexemes(a, b);
   let laxer = ref([]);
   let stricter = ref(0);
   let pairs = ref(0);
