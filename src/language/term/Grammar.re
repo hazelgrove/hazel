@@ -185,6 +185,9 @@ and proof_term('a) =
       equality: exp_t('a),
       instantiation: option((exp_t('a), exp_t('a))),
     })
+  /* `algebra <replacement> end`: replace the goal with an expression the
+   * CAS finds equal to it. */
+  | AlgebriteStep(exp_t('a))
   /* `step`: one evaluation step at the root, a rewrite whose replacement
    * is computed. The checker takes the step function as a parameter. */
   | EvalStep
@@ -437,6 +440,7 @@ and map_proof_annotation: 'a 'b. ('a => 'b, proof_t('a)) => proof_t('b) =
             equality: exp(equality),
             instantiation: inst(instantiation),
           })
+        | AlgebriteStep(e) => AlgebriteStep(exp(e))
         | EvalStep => EvalStep
         | Focus({index, selector, body}) =>
           Focus({
@@ -1310,6 +1314,10 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
           equality,
           instantiation,
         }),
+      annotation: default_annotation(ann),
+    };
+    let algebrite_step = (~ann=?, e): proof_t(DefaultAnnotation.t) => {
+      term: AlgebriteStep(e),
       annotation: default_annotation(ann),
     };
     let eval_step = (~ann=?, ()): proof_t(DefaultAnnotation.t) => {
