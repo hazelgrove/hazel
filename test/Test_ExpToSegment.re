@@ -66,6 +66,29 @@ let tests = (
   "ExpToSegment",
   [
     test_case(
+      "Labeled tuple serialization adds exactly one pair of parens", `Quick, () => {
+      TempGrammar.Exp.(
+        List.iter(
+          [
+            (tuple_entries([labeled("a", int(1))]), "(a=1)"),
+            (
+              tuple_entries([labeled("a", int(1)), Unlabeled(int(2))]),
+              "(a=1, 2)",
+            ),
+          ],
+          ~f=((tuple, expected)) => {
+          List.iter([tuple, parens(tuple)], ~f=exp =>
+            check(
+              option(segment),
+              "labeled tuple parentheses",
+              Parser.to_segment(expected, ~root=Exp),
+              Some(exp_to_segment(exp)),
+            )
+          )
+        })
+      )
+    }),
+    test_case(
       "A constructor pattern's tuple argument is in its parentheses",
       `Quick,
       () =>
