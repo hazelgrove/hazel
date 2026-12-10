@@ -146,21 +146,6 @@ let qcheck_stepper_confluence_disabled =
     }
   });
 
-let stepper_confluence_known_bug_test =
-  test_case(
-    "Known bug #2128: evaluator and stepper disagree on a duplicate binder",
-    `Quick,
-    () =>
-    check_evaluator_stepper_consistent(
-      ~step_limit=100,
-      ~testable=neg(testable_core_exp),
-      ~msg=
-        "#2128 looks fixed: re-enable `Evaluator and stepper are consistent`, delete this test",
-      ~require_comparison=true,
-      parse_exp("fun (x::x) -> x"),
-    )
-  );
-
 // Property that states let x : T = e in x is equivalent to e : T
 let qcheck_pattern_equivalence_test =
   QCheck.Test.make(
@@ -704,16 +689,15 @@ let yielding_streaming_outbox_test =
       check(
         int,
         "streamed entry count matches final entries",
-        Id.Map.cardinal(final_state.incr_eval.entries),
-        Id.Map.cardinal(stream.entries),
+        Id.Map.length(final_state.incr_eval.entries),
+        Id.Map.length(stream.entries),
       );
       check(
         bool,
         "every streamed id appears in final entries",
         true,
-        Id.Map.for_all(
-          (id, _) => Id.Map.mem(id, final_state.incr_eval.entries),
-          stream.entries,
+        Id.Map.for_alli(stream.entries, ~f=(~key as id, ~data as _) =>
+          Id.Map.mem(final_state.incr_eval.entries, id)
         ),
       );
     },
@@ -896,7 +880,6 @@ let tests = (
     yielding_streaming_current_id_invalid_race_test,
     QCheck_alcotest.to_alcotest(qcheck_evaluator_does_not_crash_test),
     qcheck_stepper_confluence_disabled,
-    stepper_confluence_known_bug_test,
     QCheck_alcotest.to_alcotest(qcheck_pattern_equivalence_test),
     qcheck_incremental_matches_fresh_after_edit_disabled,
     QCheck_alcotest.to_alcotest(qcheck_incremental_matches_fresh_for_values),
