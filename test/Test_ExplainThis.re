@@ -870,21 +870,17 @@ let narrow_color_map_tests = [
   ),
 ];
 
-
 /* A labeled entry's `=` belongs to its tuple, so the indicated tile decides
    whether the cursor gets the labeled-entry doc or the tuple doc. */
 let labeled_entry_group = (~indicate: list(Id.t) => option(Id.t)): string => {
   let info_map = info_map_of("(a=1, b=2)");
   let tuple =
-    Id.Map.fold(
-      (_id, info: Info.t, acc) =>
-        switch (acc, info) {
-        | (None, InfoExp({user_term: {term: Tuple(entries), _}, _})) =>
-          Some((info, entries))
-        | _ => acc
-        },
-      info_map,
-      None,
+    Id.Map.fold(info_map, ~init=None, ~f=(~key as _, ~data as info, acc) =>
+      switch (acc, info) {
+      | (None, Info.InfoExp({user_term: {term: Tuple(entries), _}, _})) =>
+        Some((info, entries))
+      | _ => acc
+      }
     );
   switch (tuple) {
   | None => Alcotest.fail("no tuple info")
