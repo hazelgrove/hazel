@@ -1837,7 +1837,9 @@ let unfold_family = (ty: t): option(t) =>
   | _ => None
   };
 let fast_equal = Equality.semantic.typ;
+let fast_equal_with_annotations = Equality.semantic_with_annotations.typ;
 let equal = (t1: t, t2: t): bool => Equality.syntactic.typ(t1, t2);
+let equal_with_annotations = Equality.syntactic_with_annotations.typ;
 
 let project_type = (tys: list(t), label: string): option(t) =>
   List.find_map(tys, ~f=ty =>
