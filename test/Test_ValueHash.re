@@ -188,7 +188,7 @@ let census = () => {
    reuse, the old check says so too, or the two differ only as fast_equal
    ignores (parentheses, projectors). */
 let decisions = () => {
-  let old_check = (a, b) => Exp.fast_equal_with_lexemes(a, b);
+  let old_check = (a, b) => Exp.fast_equal_with_annotations(a, b);
   let new_check = (a, b) => Exp.fast_equal_hashed_with_lexemes(a, b);
   let laxer = ref([]);
   let stricter = ref(0);

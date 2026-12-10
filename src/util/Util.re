@@ -32,7 +32,6 @@ module Os = Os;
 module Point = Point;
 module Calc = Calc;
 module ValueHash = ValueHash;
-module Sets = Sets;
 module Maps = Maps;
 module MerkleSet = MerkleSet;
 module Id = Id;
