@@ -4,7 +4,6 @@ open Util;
 type entry = {
   name: string,
   rule: ProofRule.t,
-  typ: Typ.t,
   exp: Exp.t,
   is_captured: bool,
 };
@@ -14,12 +13,10 @@ type t = list(entry);
 
 let add_exp = (name: string, exp: Exp.t, ctx: t) => {
   let rule = ProofRule.exp_to_rule(exp);
-  let typ = ProofRule.rule_to_typ(rule);
   [
     {
       name,
       rule,
-      typ,
       exp,
       is_captured: false,
     },
@@ -37,14 +34,12 @@ let of_env = (~builtins, ~ctx: Ctx.t, env: Environment.t(Exp.t)) => {
              switch (Exp.term_of(exp)) {
              | Grammar.ProofObject(e) =>
                let rule = ProofRule.exp_to_rule(e);
-               let typ = ProofRule.rule_to_typ(rule);
                let coctx =
                  ProofRule.get_coctx(ctx, Typ.temp(Atom(Bool)), rule);
                let is_captured = CoCtx.has_any(coctx, seen_vars);
                let entry = {
                  name,
                  rule,
-                 typ,
                  exp: e,
                  is_captured,
                };
