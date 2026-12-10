@@ -621,8 +621,9 @@ let tests = (
     ),
     marks_anywhere(
       "A label repeated after a missing one binds its variable at its own label's type",
-      {|let (a=x, a=y) : (b=String, a=Int) = (b="s", a=2) in x + 1|},
+      {|let (a=x, a=y) : (b=String, a=Int) = (b="s", a=2) in x ++ "a"|},
       [
+        "Expecting type String but got inconsistent type Int",
         "Duplicate label",
         "Duplicate label",
         "Invalid tuple label",
@@ -649,6 +650,14 @@ let tests = (
     marks_anywhere(
       "A fix binder that does not fit in one part keeps ana for the others",
       {|let f : (Int, Bool) = fix (x : String, y) -> (x, "not_bool") in f|},
+      [
+        "Expecting type Bool but got inconsistent type String",
+        "Expecting type Int but got inconsistent type String",
+      ],
+    ),
+    marks_anywhere(
+      "A fix binder that does not fit within a list keeps ana for the rest",
+      {|let f : [(Int, Bool)] = fix [(x : String, y)] -> [(x, "not_bool")] in f|},
       [
         "Expecting type Bool but got inconsistent type String",
         "Expecting type Int but got inconsistent type String",
