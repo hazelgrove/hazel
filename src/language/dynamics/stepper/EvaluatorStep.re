@@ -445,7 +445,9 @@ let refresh_step =
       step: persistent,
     ) => {
   let eos =
-    decompose(exp, env)
+    /* (Cyrus's follow-up review of #2873, F2) refreshing a step writes
+       nothing either: it lists the steps as get_status does */
+    BuiltinsAct.dry_run(() => decompose(exp, env))
     |> List.map(~f=should_hide_eval_obj(~settings=settings.evaluation)); // NOTE: should_hide_eval_obj actually changes the eval obj to do filter bookkeeping!!!
   let* desired_id =
     ProofHacks.nth_exp(step.at_exp, step.exp_idx, exp)
