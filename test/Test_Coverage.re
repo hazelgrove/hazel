@@ -959,6 +959,23 @@ let f = fun (x : Tree) ->
 in ?|},
   );
 
+let seen_ctrs_then_truth_exhaustive =
+  no_errors(
+    "Seen constructors, ints and strings followed by a wildcard column",
+    {|
+type T = +A + B(Int) + C(String) in
+let f = fun (x : (T, Int)) ->
+  case x
+    | (A, 1) => 0
+    | (B(2), 2) => 0
+    | (C("s"), _) => 0
+    | (A, _) => 0
+    | (B(_), _) => 0
+    | (C(_), _) => 0
+  end
+in ?|},
+  );
+
 let multiple_holes_irredundant =
   no_errors(
     "Multiple Holes: Irredundant",
@@ -1373,6 +1390,7 @@ let tests = (
     rank_fun_inexhaustive,
     nested_constructors_inexhaustive,
     nested_constructors_exhaustive,
+    seen_ctrs_then_truth_exhaustive,
     multiple_holes_irredundant,
     unknown_scrutinee_exhaustive,
     unknown_scrutinee_redundant_vars,

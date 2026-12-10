@@ -652,10 +652,11 @@ let decide_deduction =
                            switch (Tile.mold(t).nibs) {
                            | ({shape: Convex, _}, {shape: Convex, _}) =>
                              true
-                           | _ => false
+                           | ({shape: Concave(_), _}, _)
+                           | (_, {shape: Concave(_), _}) => false
                            } =>
                        let label = Tile.label(t) |> List.hd_exn;
-                       let (_, syntax) = RuleVerify.Map.find(label, map);
+                       let (_, syntax) = Map.find_exn(map, label);
                        /* display-only markdown-link label swap; only
                         * to_string reads this tile downstream */
                        Tile({
@@ -669,7 +670,10 @@ let decide_deduction =
                              ),
                            ),
                        });
-                     | _ => cont(piece)
+                     | Tile(_)
+                     | Grout(_)
+                     | Secondary(_)
+                     | Projector(_) => cont(piece)
                      }
                    }),
                )
