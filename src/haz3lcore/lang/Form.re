@@ -314,6 +314,7 @@ let rows_of: family => list(row) =
   /* `rewriteleft h end` applies `h` right to left. */
   | ProofAxiomRev => [mk_op_c(L, Proof, [Exp])]
   | ProofAxiomRevWith => [mk_op_c(L, Proof, [Exp, Exp, Exp])]
+  | ProofAlgebrite => [mk_op_c(L, Proof, [Exp])]
   | ProofEval => [mk_op_c(L, Proof, [])]
   | ProofCases
   | ProofInduction => [mk_op_c(L, Proof, [PRul])]

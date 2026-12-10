@@ -209,6 +209,8 @@ and proof =
      end`. */
   | ProofAxiomWith(exp, exp, exp)
   | ProofAxiomRevWith(exp, exp, exp)
+  /* `algebra <replacement> end` */
+  | ProofAlgebrite(exp)
   | ProofEval
   /* `at <selector> [index <n>] do <proof> end`, <n> counting from 0 */
   | ProofFocus(option(int), exp, proof)

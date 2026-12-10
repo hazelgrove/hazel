@@ -64,6 +64,18 @@ let a = var("a");
 let b = var("b");
 let c = var("c");
 
+let nat = (n: int): Exp.t => Atom(Nat(Bigint.of_int(n))) |> Exp.fresh;
+let nat_add = (a: Exp.t, b: Exp.t): Exp.t =>
+  BinOp(Nat(Plus), a, b) |> Exp.fresh;
+let monus = (a: Exp.t, b: Exp.t): Exp.t =>
+  Ap(Forward, var("monus"), Tuple([a, b]) |> Exp.fresh) |> Exp.fresh;
+let forall_nat = (x: string, body: Exp.t): Exp.t =>
+  Forall(
+    Asc(Var(x) |> Pat.fresh, Atom(Nat) |> Typ.fresh) |> Pat.fresh,
+    body,
+  )
+  |> Exp.fresh;
+
 let axioms: list((string, Exp.t)) = [
   /* Reflexivity of equality. */
   ("refl", forall("x", eq(eq(var("x"), var("x")), tt))),
@@ -141,6 +153,24 @@ let axioms: list((string, Exp.t)) = [
   (
     "pow_pos",
     foralls(["a", "b"], gt0(a) ==>> (geq0(b) ==>> gt0(pow(a, b)))),
+  ),
+  /* --- Nat -------------------------------------------------------------
+   *
+   * What `algebra` can't check about Nat. It reasons over Int, where
+   * `m + 1 == 0` has a solution, and `monus` truncates, so it isn't a
+   * polynomial. The binders range over Nats, so both sides are defined.
+   * They are stated with Nat operators, so they don't match Int goals,
+   * where the first is false. */
+  (
+    "nat_succ_ne_zero",
+    forall_nat("m", eq(eq(nat_add(var("m"), nat(1)), nat(0)), ff)),
+  ),
+  (
+    "nat_add_sub",
+    forall_nat(
+      "a",
+      forall_nat("k", eq(monus(nat_add(a, var("k")), var("k")), a)),
+    ),
   ),
 ];
 
