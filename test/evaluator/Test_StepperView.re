@@ -309,14 +309,7 @@ module Walk = {
       "a step inserted before another heads the chain before the reparse",
       `Quick,
       () => {
-        let step = s =>
-          Proof.fresh(
-            Focus({
-              index: None,
-              selector: parse_exp(s),
-              body: Proof.fresh(EvalStep),
-            }),
-          );
+        let step = s => Proof.fresh(AlgebriteStep(parse_exp(s)));
         let (a, b, c) = (step("1"), step("2"), step("3"));
         let (head, tail) =
           Rows.split(Proof.fresh(Seq(Proof.fresh(Seq(a, b)), c)));
@@ -2150,6 +2143,24 @@ in
       },
     ),
     test_case(
+      "a focus index counts occurrences in the goal as shown",
+      `Quick,
+      () => {
+        let f =
+          Fixture.mk(
+            sum
+            ++ "theorem t = sum == fold_left(_, sum, 0) proof at 0 do algebra 0 + 0 end end in t",
+          );
+        check(list(string), "rows", ["algebra", "end"], kinds(f.rows));
+        check(
+          string,
+          "the end row",
+          "sum == fold_left(_, sum, 0 + 0)",
+          goal(last(f.rows)),
+        );
+      },
+    ),
+    test_case(
       "a row shows its goal naming the definitions",
       `Quick,
       () => {
@@ -2754,6 +2765,35 @@ module Focusing = {
       },
     ),
     test_case(
+      "a step on the whole goal underlines all of it: eval, axiom, rewrite",
+      `Quick,
+      () => {
+        let whole = (src, named) => {
+          let f = Fixture.mk(src);
+          let row =
+            switch (List.find(~f=r => kind(r) == named, Fixture.all(f))) {
+            | Some(row) => row
+            | None => Alcotest.fail("no " ++ named ++ " row")
+            };
+          check(
+            underline,
+            named,
+            (goal(row), 0),
+            underlined(Fixture.goal(f, row), row),
+          );
+        };
+        whole("theorem t = 4 == 4 proof step in t", "step");
+        whole(
+          "theorem t = forall x: Int -> x == x proof forall x => rewrite refl end in t",
+          "refl",
+        );
+        whole(
+          "theorem t = 4 / 2 == 2 proof algebra 2 == 2 end; step in t",
+          "algebra",
+        );
+      },
+    ),
+    test_case(
       "a step that changes the goal's shape underlines nothing",
       `Quick,
       () => {
@@ -2819,6 +2859,32 @@ module Focusing = {
           |> Option.map(~f=(e: Exp.t) =>
                switch (Exp.term_of(e)) {
                | Ap(_) => "application"
+               | _ => print(e)
+               }
+             ),
+        );
+      },
+    ),
+    test_case(
+      "an occurrence inside a folded function underlines the fold",
+      `Quick,
+      () => {
+        let f =
+          Fixture.mk(
+            "theorem t = (fun x: Int -> x + 0) == (fun x: Int -> x) proof at x + 0 do algebra x end end; rewrite refl end in t",
+          );
+        let row = first(f.rows);
+        let goal = Fixture.goal(f, row);
+        let term = goal.drawn;
+        check(
+          option(string),
+          "a fold",
+          Some("fold"),
+          Picker.Goal.acts_on(goal, row)
+          |> Option.bind(_, ~f=id => Exp.find_by_id(id, term))
+          |> Option.map(~f=(e: Exp.t) =>
+               switch (Exp.term_of(e)) {
+               | Projector(_) => "fold"
                | _ => print(e)
                }
              ),
@@ -3897,6 +3963,44 @@ module Offers = {
               ~acts_on=Some(call),
               parse_exp("1 + 2 == 3"),
             ),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "a goal the search reaches comes first, ahead of the names the text starts",
+      `Quick,
+      () => {
+        let f =
+          Fixture.mk("theorem t = forall n: Int -> n * 1 == n proof ? in t");
+        let row = Writing.box_row(f);
+        let part = Picking.node(Fixture.goal(f, row), "n * 1");
+        let f =
+          Fixture.act(
+            f,
+            (row.key, Goal(Select(Term(Id(Exp.rep_id(part), Right))))),
+          );
+        let f = Writing.type_(f, "n");
+        let goal = Fixture.goal(f, Writing.box_row(f));
+        let (items, highlighted) =
+          Stepper.Update.listing(goal, Writing.box(f));
+        check(
+          option(string),
+          "first",
+          Some("reach: algebra"),
+          List.hd(listed(f)),
+        );
+        check(option(int), "highlighted", Some(0), highlighted);
+        check(
+          bool,
+          "names starting with n are still listed",
+          true,
+          List.exists(items, ~f=(item: Web.StepSearch.item) =>
+            switch (item) {
+            | Complete(_) => true
+            | Use(_)
+            | Reach(_) => false
+            }
           ),
         );
       },

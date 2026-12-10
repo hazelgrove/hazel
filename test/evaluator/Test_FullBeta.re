@@ -48,6 +48,25 @@ let tests = (
   "FullBeta",
   [
     Alcotest.test_case(
+      "algebra under a forall in the goal still works", `Quick, () =>
+      check_status(
+        "Proven",
+        {|theorem t = forall x: Int -> x - x == 0 proof
+  at x - x do algebra 0 end end; rewrite refl end
+in t|},
+      )
+    ),
+    Alcotest.test_case(
+      "the pointwise statement of a function fact is provable", `Quick, () =>
+      check_status(
+        "Proven",
+        {|let f = fun (x: Int) -> x - x in
+theorem t = forall x: Int -> f(x) == 0 proof
+  at f(x) do step end; at x - x do algebra 0 end end; rewrite refl end
+in t|},
+      )
+    ),
+    Alcotest.test_case(
       "a recursive function unfolds at an unfinished argument", `Quick, () =>
       check_status(
         "Proven",

@@ -4944,6 +4944,9 @@ and proof_to_info_map =
       }),
       m,
     );
+  | AlgebriteStep(replacement) =>
+    let (_, replacement, m) = go_exp(replacement, m);
+    add(AlgebriteStep(replacement), m);
   | EvalStep => add(EvalStep, m)
   | Focus({index, selector, body}) =>
     /* The selector is a pattern over the goal. Its `$e`/`$v`/`$x`

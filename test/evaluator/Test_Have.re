@@ -276,6 +276,7 @@ let rec find_have = (p: Proof.t): option(Proof.t) =>
   | Invalid(_)
   | MultiHole(_)
   | AxiomStep(_)
+  | AlgebriteStep(_)
   | EvalStep => None
   | Focus({body, _}) => find_have(body)
   };
