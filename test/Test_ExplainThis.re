@@ -894,6 +894,7 @@ let representatives = (cls: Proof.cls): list(Proof.t) =>
               )
             )
        )
+  | AlgebriteStep => [Proof.fresh(AlgebriteStep(some_exp()))]
   | EvalStep => [Proof.fresh(EvalStep)]
   | Focus => [
       Proof.fresh(
@@ -936,6 +937,7 @@ let example_free = (cls: Proof.cls): bool =>
   | MultiHole => true
   | Seq
   | AxiomStep
+  | AlgebriteStep
   | EvalStep
   | Focus
   | Cases

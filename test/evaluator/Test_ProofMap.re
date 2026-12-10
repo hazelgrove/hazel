@@ -155,6 +155,7 @@ module Harness = {
       | Invalid(_)
       | MultiHole(_)
       | AxiomStep(_)
+      | AlgebriteStep(_)
       | EvalStep => None
       | Focus({body, _}) => find_marked_sub(pm, body)
       };
@@ -575,6 +576,86 @@ let test_trailing_auto_step_trace = () => {
   );
 };
 
+/* Rewrite (AlgebriteStep) should locate the `at_exp` pattern in the
+ * incoming goal. Here `x + x` is literally the left-hand side of the
+ * goal `x + x == 2 * x`, so occurrence 0 must be found and no
+ * PatternNotFound mark should be emitted. */
+let test_rewrite_finds_pattern = () => {
+  let src = {|theorem t = forall x -> x + x == 2 * x proof at x + x do algebra 2 * x end end in t|};
+  let uexp = parse_exp(src);
+  let (state, _, elab) = eval_with_proof(uexp);
+  let pm = EvaluatorState.get_proof_map(state);
+  let proof = proof_of(elab);
+  Alcotest.check(
+    Alcotest.bool,
+    "algebra must find `x + x` (no PatternNotFound mark)",
+    false,
+    has_mark_kind(
+      pm,
+      proof,
+      fun
+      | ProofMark.PatternNotFound(_) => true
+      | _ => false,
+    ),
+  );
+};
+
+/* A focus index counts occurrences in the goal as written: the goal
+ * `sum == fold_left(_, sum, 0)` has one `0`, though `sum`'s body has
+ * more. */
+let rewrite_zero_src = {|let plus = fun (x,y) -> x + y in
+let sum(xs) = case xs
+| [] => 0
+| x::xs => x + sum(xs)
+end
+in
+
+theorem t =
+    sum == fold_left(_, sum, 0)
+proof
+    at 0 do algebra 0 + 0 end end
+in t|};
+
+let test_rewrite_zero_as_written = () => {
+  let (state, _, elab) = rewrite_zero_src |> parse_exp |> eval_with_proof;
+  let pm = EvaluatorState.get_proof_map(state);
+  let proof = proof_of(elab);
+  let entry =
+    switch (ProofMap.lookup(Proof.rep_id(proof), pm)) {
+    | Some(entry) => entry
+    | None => Alcotest.fail("no proof-map entry for the rewrite")
+    };
+  check_exp(
+    "the goal's own `0` is the one rewritten",
+    "sum == fold_left(_, sum, 0 + 0)",
+    require_exp("expected outgoing", entry.outgoing),
+  );
+};
+
+/* Same as above but under `use Nat`, which sets the numeric operator
+ * mode to Nat, so both the goal's `x + x` and the rewrite's `at_exp`
+ * must elaborate to Nat(Plus) and still match. This needs the proof
+ * term's expressions to be elaborated too. */
+let test_rewrite_finds_pattern_nat = () => {
+  let src = {|use Nat in theorem t = forall x -> x + x == 2 * x proof at x + x do algebra 2 * x end end in t|};
+  let uexp = parse_exp(src);
+  let (state, _, elab) = eval_with_proof(uexp);
+  let pm = EvaluatorState.get_proof_map(state);
+  let proof = proof_of(elab);
+  Alcotest.check(
+    Alcotest.bool,
+    "algebra under `use Nat` must find `x + x` (no PatternNotFound mark)",
+    false,
+    has_mark_kind(
+      pm,
+      proof,
+      fun
+      | ProofMark.PatternNotFound(_) => true
+      | _ => false,
+    ),
+  );
+};
+
 /* The id of a marked step is among `error_ids`, which the code view
  * highlights. */
 let test_marked_id_is_an_error_id = () => {
@@ -666,6 +747,7 @@ let test_axiom_direction_roundtrip = () => {
     | Generalize(_)
     | Cases(_)
     | Induction(_)
+    | AlgebriteStep(_)
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
@@ -1092,6 +1174,17 @@ let tests = (
   @ outgoing_tests
   @ marked_tests
   @ [
+    test_case("algebra finds pattern", `Quick, test_rewrite_finds_pattern),
+    test_case(
+      "a focus index counts occurrences as written",
+      `Quick,
+      test_rewrite_zero_as_written,
+    ),
+    test_case(
+      "algebra finds pattern under use Nat",
+      `Quick,
+      test_rewrite_finds_pattern_nat,
+    ),
     test_case(
       "a forall step renames the goal's binder",
       `Quick,
