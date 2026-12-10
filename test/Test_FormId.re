@@ -230,10 +230,12 @@ let check_classify = (sort: Sort.t, label: Label.t): unit => {
         Mold.mk_op(Sort.Any, [Sort.Any]),
         mold,
       )
-    /* A multi-token family with rows keeps one of its OWN row molds
-       rather than the childless Any fallback (Form.mold_of), so that a
-       tile with children never wears a mold without inner sorts. */
-    | (Compound(fam), [_, _, ..._]) when !List.is_empty(Form.defs_of(fam)) =>
+    /* A multi-token family always keeps one of its OWN row molds rather
+       than the childless Any fallback (Form.mold_of), so that a tile
+       with children never wears a mold without inner sorts (and a
+       row-less multi-token family fails loudly rather than matching the
+       childless fallback below). */
+    | (Compound(fam), [_, _, ..._]) =>
       check(
         bool,
         "fallback mold is a row of the family: " ++ name,
@@ -248,7 +250,9 @@ let check_classify = (sort: Sort.t, label: Label.t): unit => {
         List.length(label) - 1,
         List.length(mold.in_),
       );
-    | _ =>
+    | (Compound(_), [] | [_])
+    | (Tok(_), _)
+    | (TokInfix(_), _) =>
       let fallback_mold =
         switch (label) {
         | [t]
@@ -459,7 +463,8 @@ let tests = (
            Drv(Exp); classify_label stamps Sort.Any when nothing fits.
            Such a tile still has children, so its mold must have inner
            sorts — a childless operand mold made MakeTerm and
-           Segment.remold_tile index past `in_` (Failure "nth"). */
+           Segment.remold_tile index past `in_`
+           (Invalid_argument("List.nth_exn ..."), formerly Failure("nth")). */
         let check_row = (fam: Form.family, sort: Sort.t) => {
           let name = Form.show_family(fam) ++ " at " ++ Sort.to_string(sort);
           let mold = Form.mold_of(Form.Compound(fam), sort);

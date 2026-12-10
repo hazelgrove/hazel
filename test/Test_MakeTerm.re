@@ -426,7 +426,8 @@ let tests =
        * at Mod root) classifies as (Compound(fam), Sort.Any). Both
        * tiles have children, so deriving a childless operand mold for
        * them ran Skel.split_kids and MakeTerm's tile kids past the
-       * mold's `in_`, and made Segment.remold_tile raise Failure "nth". */
+       * mold's `in_`, and made Segment.remold_tile raise
+       * Invalid_argument("List.nth_exn ...") (formerly Failure("nth")). */
       test_case(
         "Case rule tile at a sort with no rule row",
         `Quick,

@@ -1050,7 +1050,8 @@ let edit_case = (~name, ~acts, ~expected) =>
 
 /* `case fun in |` leaves an orphan `|` at a sort where Rule has no row.
    With a childless mold there, completion's remold and MakeTerm indexed
-   past its inner sorts: Failure("nth"). */
+   past its inner sorts: Invalid_argument("List.nth_exn ...") (formerly
+   Failure("nth")). */
 let nth_crash_acts = () =>
   Test_Editing.string_to_ltr_actions("case fun in ")
   @ Test_Editing.string_to_ltr_actions("|");
@@ -1080,7 +1081,8 @@ let nth_crash_tests = [
     () => {
       let z = Test_Editing.perform(Zipper.init(), nth_crash_acts());
       /* the exact crash site: live statics calls MakeTerm.from_zip_for_sem
-         unguarded; before the fix this raised Failure("nth") */
+         unguarded; before the fix this raised
+         Invalid_argument("List.nth_exn ...") (formerly Failure("nth")) */
       let term = MakeTerm.from_zip_for_sem(z, ~root=Sort.Exp).term;
       let shown = Language.Exp.show(term);
       /* pin the shape: a Match, not some other bad parse */
@@ -2082,7 +2084,7 @@ let tests: list((string, list(Alcotest.test_case(unit)))) = [
   ("CanonicalCompletion: tab-dispatch", tab_dispatch_tests),
   ("CanonicalCompletion: tab-materialize-equiv", tab_materialize_equiv_tests),
   ("CanonicalCompletion: joint-satisfiability", joint_tests),
-  /* Regression: Failure("nth") crash on keyword interleaves */
+  /* Regression: List.nth_exn (formerly Failure("nth")) crash on keyword interleaves */
   ("CanonicalCompletion: nth-crash-repro", nth_crash_tests),
   /* Debug test - run first to isolate crash */
   ("CanonicalCompletion: regrout-debug", regrout_debug_tests),
