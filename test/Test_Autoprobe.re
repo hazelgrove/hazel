@@ -546,6 +546,18 @@ let wrapped_head_tests = [
     ~program="let f(x: Int): Int = x + 1 in (f)(2)",
     ~probed=["(f)(2)"],
   ),
+  head_target(
+    ~name="probing f in ((f))(2) probes the call",
+    ~fn="f",
+    ~program="let f(x: Int): Int = x + 1 in ((f))(2)",
+    ~probed=["((f))(2)"],
+  ),
+  head_target(
+    ~name="probing f in ^^fold(f)(2) probes the call",
+    ~fn="f",
+    ~program="let f(x: Int): Int = x + 1 in ^^fold(f)(2)",
+    ~probed=["^^fold(f)(2)"],
+  ),
   static_step_into(
     ~name="static step-into: bare function position",
     ~program="let f(x: Int): Int = x + 1 in f(2)",
@@ -554,6 +566,16 @@ let wrapped_head_tests = [
   static_step_into(
     ~name="static step-into: parenthesized function position",
     ~program="let f(x: Int): Int = x + 1 in (f)(2)",
+    ~body="x + 1",
+  ),
+  static_step_into(
+    ~name="static step-into: nested-paren function position",
+    ~program="let f(x: Int): Int = x + 1 in ((f))(2)",
+    ~body="x + 1",
+  ),
+  static_step_into(
+    ~name="static step-into: projector-wrapped function position",
+    ~program="let f(x: Int): Int = x + 1 in ^^fold(f)(2)",
     ~body="x + 1",
   ),
 ];

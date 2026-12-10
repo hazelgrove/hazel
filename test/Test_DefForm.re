@@ -12,8 +12,9 @@ let term_of_string = (program: string): Exp.t =>
   };
 
 /* The surface families of the definition forms, with a sample program for
-   each. A new Exp-sorted `P.let_` prefix form makes the first test fail: add
-   it here, and decide in DefForm.parts whether it is a definition form. */
+   each. A new Exp- or Drv(Exp)-sorted `P.let_` prefix form makes the first
+   test fail: add it here, and decide in DefForm.parts whether it is a
+   definition form. */
 let def_families: list((Form.family, string)) = [
   (Let, "let x = 1 in x"),
   (Theorem, "theorem t = true in 1"),

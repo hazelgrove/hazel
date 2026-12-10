@@ -1841,9 +1841,21 @@ let high_level_node_map_tests = (
           build_node_map("theorem t = (let a = true in a) in let a = 1 in a");
         check(
           bool,
-          "a is unambiguous",
+          "theorem t is a node",
+          true,
+          HighLevelNodeMap.path_to_id_opt(node_map, "t") != None,
+        );
+        check(
+          bool,
+          "outer a is a node",
           true,
           HighLevelNodeMap.path_to_id_opt(node_map, "a") != None,
+        );
+        check(
+          bool,
+          "inner let inside theorem proposition is not registered at t/a",
+          true,
+          HighLevelNodeMap.path_to_id_opt(node_map, "t/a") == None,
         );
       },
     ),
