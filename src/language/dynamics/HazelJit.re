@@ -165,6 +165,10 @@ module Runtime = {
      object's own field (a cell of field(o, k)) */
   lk(k) { return k === "length" || k === "__proto__" || k[0] === "$" ? "$" + k : k; },
   has(a, i) { return typeof i === "string" ? Object.prototype.hasOwnProperty.call(a, i) : i >>> 0 < a.length; },
+  /* (Cyrus's follow-up review of #2859, bug 4) an object's field by a key known only at run time, as a literal key's:
+     its own or inherited (a host object's getter, as a canvas's fillStyle), but never Object.prototype's names unless
+     its own; and not an object, none */
+  hasf(o, k) { return o !== null && (typeof o === "object" || typeof o === "function") && (Object.prototype.hasOwnProperty.call(o, k) || (!(k in Object.prototype) && k in o)); },
   /* (^ticket(851)) a pattern by position, (a, b), met a tuple with a label at one of those positions: the statics label
      such a pattern when the matched type is labeled, so this is a type they did not know, and the interpreter binds the
      labeled entry itself (x = 5, not 5), where compiled code would read the component; so the run is the interpreter's */
@@ -2277,11 +2281,19 @@ and act_inner =
             ? "$R.has(" ++ vo ++ ", " ++ key ++ ")"
             /* asked with in, not by reading it: a host's object may answer a read by a getter that does
                work (a canvas's fillStyle writes its colour out as text), on every write of a field */
-            : "(" ++ key ++ " in " ++ vo ++ ")",
+            : "(typeof "
+              ++ vo
+              ++ " === \"object\" && "
+              ++ vo
+              ++ " !== null && "
+              ++ key
+              ++ " in "
+              ++ vo
+              ++ ")",
         );
       | _ =>
         let (pk, vk) = once("$R.lk(" ++ go(k) ++ ")");
-        (po ++ pk, vo, vk, "$R.has(" ++ vo ++ ", " ++ vk ++ ")");
+        (po ++ pk, vo, vk, "$R.hasf(" ++ vo ++ ", " ++ vk ++ ")");
       };
     | Some((_, a, i)) =>
       let (pa, va) = once(go(a));
@@ -2296,7 +2308,7 @@ and act_inner =
         i,
         "(typeof "
         ++ i
-        ++ " === \"string\" ? $R.has("
+        ++ " === \"string\" ? $R.hasf("
         ++ a
         ++ ", "
         ++ i
