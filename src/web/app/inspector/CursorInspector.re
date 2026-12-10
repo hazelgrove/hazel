@@ -272,7 +272,7 @@ let source_menu_view = (~globals: Globals.t): list(Node.t) =>
       );
     let binders =
       List.map(menu.binders, ~f=((binder, name)) =>
-        item("jump to binder " ++ name, JumpToTile(binder))
+        item("jump to binder (" ++ name ++ ")", JumpToTile(binder))
       );
     let definition =
       Option.value_map(menu.definition, ~default=[], ~f=site =>
