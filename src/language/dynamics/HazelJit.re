@@ -450,7 +450,8 @@ module Runtime = {
     int_mod: ([a, b]) => { if (b === 0 || b === 0n) { const e = new Error("hazel-jit: invalid operation: DivideByZero"); e.$invalid = "DivideByZero"; throw e; }
       if (typeof a === "number" && typeof b === "number") return a % b; const r = BigInt(a) % BigInt(b); return r <= 9007199254740991n && r >= -9007199254740991n ? Number(r) : r; },
     sint_mod: ([a, b]) => { if (b === 0) { const e = new Error("hazel-jit: invalid operation: DivideByZero"); e.$invalid = "DivideByZero"; throw e; } return a % b; },
-    float_mod: ([a, b]) => a % b,
+    /* (dev, as int_mod) a float mod by zero is the invalid operation DivideByZero, not NaN */
+    float_mod: ([a, b]) => { if (b === 0) { const e = new Error("hazel-jit: invalid operation: DivideByZero"); e.$invalid = "DivideByZero"; throw e; } return a % b; },
     to_fixed: ([x, n]) => x.toFixed(Math.min(Math.max(Number(n), 0), 20)),
     fst: p => p[0], snd: p => p[1],
     /* (^ticket(915), trial/915-cells) arrays, cells and actions (BuiltinsAct): an action is a function of nothing, done
