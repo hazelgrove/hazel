@@ -566,5 +566,181 @@ let tests =
           );
         },
       ),
+      /* Regressions (2622/F15): If and Let declare Drv(Exp) before Exp in
+       * Form.rows_of. When an `if` or `let` is classified at a non-Exp sort
+       * (e.g. Rul after `case`, or Pat/Mod), classify_label stamps Sort.Any
+       * and its fallback mold must still be the non-Drv Exp mold so its
+       * children don't get typed or remolded at Drv sorts (where
+       * same_label_rank ranks Ap ahead of Parens, mangling nested parens,
+       * applications, and list literals). */
+      test_case(
+        "Misplaced if and let tiles keep non-Drv Exp molds and children",
+        `Quick,
+        () => {
+          let rec collect_tiles =
+                  (seg: Haz3lcore.Segment.t): list(Haz3lcore.Tile.t) =>
+            List.concat_map(
+              seg,
+              ~f=
+                fun
+                | Haz3lcore.Piece.Tile(t) => [
+                    t,
+                    ...List.concat_map(t.children, ~f=collect_tiles),
+                  ]
+                | Haz3lcore.Piece.Projector(p) => collect_tiles([p.syntax])
+                | Haz3lcore.Piece.Grout(_)
+                | Haz3lcore.Piece.Secondary(_) => [],
+            );
+          /* Direct classify_label at non-Exp sorts: stored sort is Any,
+             mold must be Exp ([Exp, Exp] / [Pat, Exp]), never Drv(Exp). */
+          let mk_misplaced = (sort, label, kids) =>
+            Haz3lcore.Piece.mk_tile(
+              Haz3lcore.Form.classify_label(sort, label),
+              kids,
+            );
+          let convex = [Haz3lcore.Piece.mk_grout(Haz3lcore.Grout.Convex)];
+          let check_misplaced_tile =
+              (name, sort, label, expected_out, expected_in) => {
+            let kids = List.init(List.length(label) - 1, ~f=_ => convex);
+            let piece = mk_misplaced(sort, label, kids);
+            switch (piece) {
+            | Haz3lcore.Piece.Tile(t) =>
+              check(
+                Alcotest.bool,
+                name ++ ": stored sort is Any",
+                true,
+                Haz3lcore.Sort.equal(t.sort, Haz3lcore.Sort.Any),
+              );
+              let mold = Haz3lcore.Tile.mold(t);
+              check(
+                Alcotest.bool,
+                name ++ ": mold.out is non-Drv expected sort",
+                true,
+                Haz3lcore.Sort.equal(mold.out, expected_out),
+              );
+              check(
+                Alcotest.bool,
+                name ++ ": mold.in_ matches non-Drv child sorts",
+                true,
+                List.equal(Haz3lcore.Sort.equal, mold.in_, expected_in),
+              );
+            | Haz3lcore.Piece.Grout(_)
+            | Haz3lcore.Piece.Secondary(_)
+            | Haz3lcore.Piece.Projector(_) =>
+              Alcotest.fail(name ++ ": expected Tile")
+            };
+            let remolded =
+              Haz3lcore.Segment.remold([piece], sort)
+              |> Haz3lcore.Segment.regrout(
+                   Haz3lcore.Nib.Shape.(concave(), concave()),
+                 );
+            let _ = Haz3lcore.MakeTerm.go(remolded);
+            List.iter(collect_tiles(remolded), ~f=(t: Haz3lcore.Tile.t) =>
+              check(
+                Alcotest.bool,
+                name ++ ": remolded tile stays non-Drv",
+                false,
+                Haz3lcore.Sort.is_drv(Haz3lcore.Tile.mold(t).out),
+              )
+            );
+          };
+          check_misplaced_tile(
+            "If at Pat",
+            Haz3lcore.Sort.Pat,
+            ["if", "then", "else"],
+            Haz3lcore.Sort.Exp,
+            [Haz3lcore.Sort.Exp, Haz3lcore.Sort.Exp],
+          );
+          check_misplaced_tile(
+            "If at Mod",
+            Haz3lcore.Sort.Mod,
+            ["if", "then", "else"],
+            Haz3lcore.Sort.Exp,
+            [Haz3lcore.Sort.Exp, Haz3lcore.Sort.Exp],
+          );
+          check_misplaced_tile(
+            "Let at Pat",
+            Haz3lcore.Sort.Pat,
+            ["let", "=", "in"],
+            Haz3lcore.Sort.Exp,
+            [Haz3lcore.Sort.Pat, Haz3lcore.Sort.Exp],
+          );
+          check_misplaced_tile(
+            "Let at Mod",
+            Haz3lcore.Sort.Mod,
+            ["let", "=", "in"],
+            Haz3lcore.Sort.Exp,
+            [Haz3lcore.Sort.Pat, Haz3lcore.Sort.Exp],
+          );
+          /* Typing path: after `case`, Relatives.sort is Rul, so `if` and
+             `let` initially classify as (Compound(If/Let), Sort.Any) while
+             their children are typed. */
+          let check_case_scrutinee = (src: string) => {
+            let seg =
+              switch (Haz3lcore.Parser.to_segment(~root=Exp, src)) {
+              | Some(seg) => seg
+              | None => Alcotest.fail("Failed to parse segment: " ++ src)
+              };
+            let tiles = collect_tiles(seg);
+            List.iter(tiles, ~f=(t: Haz3lcore.Tile.t) =>
+              check(
+                Alcotest.bool,
+                src
+                ++ " tile "
+                ++ String.concat(~sep=" ", Haz3lcore.Tile.label(t))
+                ++ " stays non-Drv",
+                false,
+                Haz3lcore.Sort.is_drv(Haz3lcore.Tile.mold(t).out),
+              )
+            );
+            let _ = Haz3lcore.MakeTerm.go(seg);
+            tiles;
+          };
+          let tiles_if_let =
+            check_case_scrutinee(
+              "case if true then (let y = 1 in y) else 2 end",
+            );
+          check(
+            Alcotest.bool,
+            "nested (let y = 1 in y) stays Parens at Exp, not Drv Ap",
+            true,
+            List.exists(tiles_if_let, ~f=(t: Haz3lcore.Tile.t) =>
+              Haz3lcore.Form.equal(t.form, Haz3lcore.Form.Compound(Parens))
+              && Haz3lcore.Sort.equal(
+                   Haz3lcore.Tile.mold(t).out,
+                   Haz3lcore.Sort.Exp,
+                 )
+            ),
+          );
+          let tiles_let_list =
+            check_case_scrutinee("case let x = [1, 2] in x end");
+          check(
+            Alcotest.bool,
+            "list literal inside let stays Exp ListLit",
+            true,
+            List.exists(tiles_let_list, ~f=(t: Haz3lcore.Tile.t) =>
+              Haz3lcore.Form.equal(t.form, Haz3lcore.Form.Compound(ListLit))
+              && Haz3lcore.Sort.equal(
+                   Haz3lcore.Tile.mold(t).out,
+                   Haz3lcore.Sort.Exp,
+                 )
+            ),
+          );
+          let tiles_if_ap =
+            check_case_scrutinee("case if true then f(1) else 2 end");
+          check(
+            Alcotest.bool,
+            "f(1) inside if stays Exp Ap",
+            true,
+            List.exists(tiles_if_ap, ~f=(t: Haz3lcore.Tile.t) =>
+              Haz3lcore.Form.equal(t.form, Haz3lcore.Form.Compound(Ap))
+              && Haz3lcore.Sort.equal(
+                   Haz3lcore.Tile.mold(t).out,
+                   Haz3lcore.Sort.Exp,
+                 )
+            ),
+          );
+        },
+      ),
     ],
   );

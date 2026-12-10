@@ -485,20 +485,89 @@ let tests = (
         };
         check_row(Rule, Sort.Any);
         check_row(Case, Sort.Mod);
+        check_row(If, Sort.Any);
+        check_row(Let, Sort.Any);
+        /* and it stays in the requested language layer */
+        check(
+          sort_testable,
+          "Rule at Drv(Pat) takes the Drv row",
+          Sort.Drv(Exp),
+          Form.mold_of(Form.Compound(Rule), Sort.Drv(Pat)).out,
+        );
       },
     ),
     test_case(
-      "mold_of prefers matching row, else first declared row (Ap pin)",
+      "multi-token fallback stays in requested language layer (never Drv unless Drv requested)",
+      `Quick,
+      () =>
+      List.iter(
+        ~f=
+          fam =>
+            if (fam != Form.Parens
+                && List.length(Form.label_of(Form.Compound(fam))) >= 2) {
+              let defs = Form.defs_of(fam);
+              let first = List.hd_exn(defs);
+              let first_non_drv =
+                List.find(defs, ~f=(d: Form.def) =>
+                  !Sort.is_drv(d.mold.out)
+                );
+              let first_drv =
+                List.find(defs, ~f=(d: Form.def) => Sort.is_drv(d.mold.out));
+              let expected_non_drv =
+                Option.value(first_non_drv, ~default=first).mold;
+              let expected_drv = Option.value(first_drv, ~default=first).mold;
+              let any_mold = Form.mold_of(Form.Compound(fam), Sort.Any);
+              check(
+                mold_testable,
+                Form.show_family(fam) ++ " at Any",
+                expected_non_drv,
+                any_mold,
+              );
+              if (Option.is_some(first_non_drv)) {
+                check(
+                  bool,
+                  Form.show_family(fam) ++ " at Any is non-Drv",
+                  false,
+                  Sort.is_drv(any_mold.out),
+                );
+              };
+              List.iter(
+                ~f=
+                  sort => {
+                    let has_row =
+                      List.exists(defs, ~f=(d: Form.def) =>
+                        Sort.equal(d.mold.out, sort)
+                      );
+                    if (!has_row) {
+                      let expected =
+                        Sort.is_drv(sort) ? expected_drv : expected_non_drv;
+                      check(
+                        mold_testable,
+                        Form.show_family(fam)
+                        ++ " fallback at "
+                        ++ Sort.to_string(sort),
+                        expected,
+                        Form.mold_of(Form.Compound(fam), sort),
+                      );
+                    };
+                  },
+                all_sorts,
+              );
+            },
+        Form.all_of_family,
+      )
+    ),
+    test_case(
+      "mold_of prefers matching row, else first row in layer (If, Let, Ap, Rule pins)",
       `Quick,
       () => {
-        /* Ap declares rows at Exp, Pat, Typ, Drv(Exp), Drv(Pat).
-           When the requested sort matches a row, that row wins;
-           when no row matches, mold_of falls back to the first
-           declared row (Exp, child sort Exp). Pinning this catches
-           silent changes to misplaced-Ap child parsing if rows_of
-           is reordered. */
-        let check_ap = (label, requested, expected_out, expected_in) => {
-          let mold = Form.mold_of(Form.Compound(Ap), requested);
+        /* If and Let declare Drv(Exp) before Exp in rows_of; non-Drv /
+           Sort.Any fallbacks must still select the Exp row (never Drv
+           unless the requested sort is Drv). Ap declares Exp, Pat, Typ,
+           Drv(Exp), Drv(Pat); pinning catches silent changes to child
+           parsing if rows_of is reordered within a layer. */
+        let check_mold = (label, fam, requested, expected_out, expected_in) => {
+          let mold = Form.mold_of(Form.Compound(fam), requested);
           check(sort_testable, label ++ ": out", expected_out, mold.out);
           check(
             list(sort_testable),
@@ -507,20 +576,113 @@ let tests = (
             mold.in_,
           );
         };
-        check_ap("Ap at Exp", Sort.Exp, Sort.Exp, [Sort.Exp]);
-        check_ap("Ap at Pat", Sort.Pat, Sort.Pat, [Sort.Pat]);
-        check_ap("Ap at Typ", Sort.Typ, Sort.Typ, [Sort.Typ]);
-        check_ap(
-          "Ap at Any falls back to first row",
+        check_mold(
+          "If at Exp",
+          Form.If,
+          Sort.Exp,
+          Sort.Exp,
+          [Sort.Exp, Sort.Exp],
+        );
+        check_mold(
+          "If at Drv(Exp)",
+          Form.If,
+          Sort.Drv(Exp),
+          Sort.Drv(Exp),
+          [Sort.Drv(Exp), Sort.Drv(Exp)],
+        );
+        check_mold(
+          "If at Any falls back to Exp (non-Drv)",
+          Form.If,
+          Sort.Any,
+          Sort.Exp,
+          [Sort.Exp, Sort.Exp],
+        );
+        check_mold(
+          "If at Pat falls back to Exp (non-Drv)",
+          Form.If,
+          Sort.Pat,
+          Sort.Exp,
+          [Sort.Exp, Sort.Exp],
+        );
+        check_mold(
+          "If at Drv(Pat) falls back to Drv(Exp)",
+          Form.If,
+          Sort.Drv(Pat),
+          Sort.Drv(Exp),
+          [Sort.Drv(Exp), Sort.Drv(Exp)],
+        );
+        check_mold(
+          "Let at Exp",
+          Form.Let,
+          Sort.Exp,
+          Sort.Exp,
+          [Sort.Pat, Sort.Exp],
+        );
+        check_mold(
+          "Let at Drv(Exp)",
+          Form.Let,
+          Sort.Drv(Exp),
+          Sort.Drv(Exp),
+          [Sort.Drv(Pat), Sort.Drv(Exp)],
+        );
+        check_mold(
+          "Let at Any falls back to Exp (non-Drv)",
+          Form.Let,
+          Sort.Any,
+          Sort.Exp,
+          [Sort.Pat, Sort.Exp],
+        );
+        check_mold(
+          "Let at Pat falls back to Exp (non-Drv)",
+          Form.Let,
+          Sort.Pat,
+          Sort.Exp,
+          [Sort.Pat, Sort.Exp],
+        );
+        check_mold(
+          "Let at Drv(Pat) falls back to Drv(Exp)",
+          Form.Let,
+          Sort.Drv(Pat),
+          Sort.Drv(Exp),
+          [Sort.Drv(Pat), Sort.Drv(Exp)],
+        );
+        check_mold("Ap at Exp", Form.Ap, Sort.Exp, Sort.Exp, [Sort.Exp]);
+        check_mold("Ap at Pat", Form.Ap, Sort.Pat, Sort.Pat, [Sort.Pat]);
+        check_mold("Ap at Typ", Form.Ap, Sort.Typ, Sort.Typ, [Sort.Typ]);
+        check_mold(
+          "Ap at Any falls back to first non-Drv row",
+          Form.Ap,
           Sort.Any,
           Sort.Exp,
           [Sort.Exp],
         );
-        check_ap(
-          "Ap at Mod falls back to first row",
+        check_mold(
+          "Ap at Mod falls back to first non-Drv row",
+          Form.Ap,
           Sort.Mod,
           Sort.Exp,
           [Sort.Exp],
+        );
+        check_mold(
+          "Ap at Drv(Typ) falls back to first Drv row",
+          Form.Ap,
+          Sort.Drv(Typ),
+          Sort.Drv(Exp),
+          [Sort.Drv(Exp)],
+        );
+        check_mold(
+          "Rule at Any falls back to Rul (non-Drv)",
+          Form.Rule,
+          Sort.Any,
+          Sort.Rul,
+          [Sort.Pat],
+        );
+        check_mold(
+          "Rule at Drv(Pat) falls back to Drv(Exp)",
+          Form.Rule,
+          Sort.Drv(Pat),
+          Sort.Drv(Exp),
+          [Sort.Drv(Pat)],
         );
       },
     ),
