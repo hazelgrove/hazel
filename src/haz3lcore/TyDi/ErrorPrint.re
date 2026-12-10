@@ -89,8 +89,9 @@ let core_mark_string =
     )
   | InvalidLabel(name, expected) =>
     prn(
-      "Unexpected label %s; expecting labels %s",
+      "Unexpected label %s; expecting %s %s",
       Token.quote_label_when_necessary(name),
+      List.length(expected) == 1 ? "label" : "labels",
       String.concat(
         ~sep=", ",
         List.map(~f=Token.quote_label_when_necessary, expected),

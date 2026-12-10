@@ -333,13 +333,6 @@ let rec refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t =
 let refined_by_ana = (info: Info.exp): Typ.t =>
   fixed_typ(info.ctx, info.ana, info.elab_syn_ty);
 
-/* The type branches are each cast to, so the value has it whichever branch
-   runs: the type they meet at, `met`, or `?` where they do not meet, as
-   `marks` (the marks for their meet) say. Then the disagreement is marked
-   and the elaboration is still well-typed. */
-let branches_settle_on = (marks: list(Mark.t), met: Typ.t): Typ.t =>
-  List.is_empty(marks) ? met : Unknown(SynSwitch) |> Typ.temp;
-
 /* The syn type of several things written together (list elements, branches):
    their meet. If they have none, the type they were settled to, `settled`:
    where they disagree, the disagreement is marked on whichever of them
@@ -572,23 +565,40 @@ let elab_ascription_salt = "elab-ascription";
 /* Ascribe `d`, of type `t`, with `t'` when the two differ up to aliases. The
    ascription's id derives from `d`'s, and its type is canonical, like every
    type embedded in an elaboration (see Typ.canonicalize). */
-let ascribe = (ctx: Ctx.t, d: Exp.t, t: Typ.t, t': option(Typ.t)) => {
-  switch (t') {
-  | Some({term: Unknown(Internal), _}) => d
-  /* Settle the common case before resolving anything: equal types
-     need no ascription, and comparing normalized forms expands every
-     alias on both sides first. */
-  | Some(ty) when Typ.fast_equal(ty, t) => d
-  | Some(ty) when !Typ.equal_up_to_aliases(ctx, ty, t) =>
+/* `d`, of type `t`, cast to `ty` unless the two are the same type. */
+let cast_unless_equal = (ctx: Ctx.t, d: Exp.t, t: Typ.t, ty: Typ.t): Exp.t =>
+  /* Settle the common case before resolving anything: equal types need no
+     ascription, and comparing normalized forms expands every alias on both
+     sides first. */
+  if (Typ.fast_equal(ty, t) || Typ.equal_up_to_aliases(ctx, ty, t)) {
+    d;
+  } else {
     let ty = Typ.canonicalize(ctx, ty) |> Typ.all_ids_temp;
     IdTagged.derived(
       ~salt=elab_ascription_salt,
       Exp.rep_id(d),
       Asc(d, ty): Exp.term,
     );
-  | _ => d
+  };
+
+let ascribe = (ctx: Ctx.t, d: Exp.t, t: Typ.t, t': option(Typ.t)) => {
+  switch (t') {
+  | Some({term: Unknown(Internal), _})
+  | None => d
+  | Some(ty) => cast_unless_equal(ctx, d, t, ty)
   };
 };
+
+/* Cast a branch `d`, of type `t`, to the type the branches meet at, `met`,
+   so the value has it whichever branch runs. Where they do not meet, as
+   `marks` (the marks for their meet) say, `met` is `?` and each branch is
+   cast to it all the same: the elaboration is then well-typed, with the
+   disagreement at the mark. */
+let ascribe_branch =
+    (ctx: Ctx.t, ~marks: list(Mark.t), ~met: Typ.t, d: Exp.t, t: Typ.t)
+    : Exp.t =>
+  List.is_empty(marks)
+    ? ascribe(ctx, d, t, Some(met)) : cast_unless_equal(ctx, d, t, met);
 
 /* What `d` wraps, if `d` is an ascription that `ascribe` inserted. */
 let inserted_ascription = (d: Exp.t): option(Exp.t) =>

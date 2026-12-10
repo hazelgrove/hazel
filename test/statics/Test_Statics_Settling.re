@@ -254,6 +254,60 @@ let programs = [
 let tests = (
   "Statics.Settling",
   [
+    test_case(
+      "A ? expected to be a function counts as one for auto-probing",
+      `Quick,
+      () => {
+        let is_function = program => {
+          let map = statics(parse_exp(program));
+          let f =
+            info_where(
+              map,
+              fun
+              | Var("f") => true
+              | _ => false,
+            );
+          Haz3lcore.MultiProbe.has_function_type(
+            Exp.rep_id(f.user_term),
+            map,
+          );
+        };
+        check(
+          bool,
+          "expected to be a function",
+          true,
+          is_function("fun f -> (f : Int -> Int)"),
+        );
+        check(
+          bool,
+          "expected to be an Int",
+          false,
+          is_function("fun f -> (f : Int)"),
+        );
+      },
+    ),
+    marked_with(
+      "Branches that do not meet leave a variable bound to them unknown, not to be inferred",
+      {|let f = if true then 1 else "a" in f([1, "s"])|},
+      [
+        "Expecting branches to have consistent types but got types: Int, String",
+      ],
+    ),
+    marked_with(
+      "Cases that do not meet leave a variable bound to them unknown, not to be inferred",
+      {|let f = case 1 | 0 => (fun x -> x + 1) | _ => "a" end in f([1, "s"])|},
+      [
+        "Expecting branches to have consistent types but got types: ? -> Int, String",
+      ],
+    ),
+    marked_with(
+      "A tuple missing its one expected label says label, not labels",
+      "(a=1, 2) : (b=Int, Int)",
+      [
+        "Missing label b; expecting label b",
+        "Unexpected label a; expecting label b",
+      ],
+    ),
     marked_once(
       "A function body that fails the return type is marked, not the function",
       "let f : Int -> Bool = fun x -> x + 1 in f(1)",
