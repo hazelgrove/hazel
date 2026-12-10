@@ -910,6 +910,35 @@ let tests = (
       "3",
     ),
     test_case(
+      "Stepper Filters documentation slide steps to completion",
+      `Quick,
+      () => {
+        let slide =
+          Web.Init.find_documentation_slide("Stepper Filters")
+          |> Option.value_exn;
+        let source = slide.editor.zipper.backup_text;
+        List.iter(
+          ~f=
+            ((which, pick)) => {
+              let (final, taken) = run_stepper_view(~pick, source);
+              check(
+                dhexp_typ,
+                "final result (" ++ which ++ " step each time)",
+                parse_exp("(0, [1, 4, 9])"),
+                final,
+              );
+              check(
+                bool,
+                "takes visible steps (" ++ which ++ ")",
+                true,
+                taken > 0,
+              );
+            },
+          [("first", pick_first), ("last", pick_last)],
+        );
+      },
+    ),
+    test_case(
       "every offered step can be located again (filters and ascriptions)",
       `Quick,
       () =>

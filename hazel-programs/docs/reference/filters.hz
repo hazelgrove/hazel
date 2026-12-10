@@ -1,8 +1,7 @@
-# We want to skip over the evaluation of most expressions, ... #
-debug hide($e) in
-# So that we can explicitly stop at some point in program execution. #
+# Evaluate most expressions silently so we can focus on specific steps. #
+debug eval($e) in
 
-# Here is a buggy factorial implementation. We know that fac(3) is problematic. #
+# A buggy factorial implementation: fac(3) returns 0 instead of 6. #
 let fac : Int -> Int =
   fun n ->
     case n
@@ -11,15 +10,13 @@ let fac : Int -> Int =
     end
 in
 
-let stop_at_fac_3 = fun () ->
-  # Therefore, we can stop at the step where the program is about to evaluate fac(3): #
+let step_into_fac_3 = fun () ->
+  # Step through the entire evaluation of fac(3) inside fac(5). #
   debug step(fac(3)) in
-  # We run our debug-expression through the evaluation of fac(5) #
   fac(5)
-  # The program will stop at 5 * (4 * fac(3)), and we can take over and start stepping through the evaluation of fac(3) manually. #
 in
 
-# Now, here is a correctly implemented map function that applies function f over all elements in array xs. #
+# A map function that applies f to every element of xs. #
 let map : ([Int], Int -> Int) -> [Int] =
   fun xs, f ->
     case xs
@@ -29,15 +26,15 @@ let map : ([Int], Int -> Int) -> [Int] =
 in
 let square : Int -> Int = fun x -> x * x in
 
-# One can easily verify the function actually does such thing, by ... #
 let stop_at_square = fun () ->
-  # Stopping at each application of the function square #
+  # Stop at each application of square to a value, #
   debug stop(square($v)) in
+  # except hide the step for square(2). #
+  debug hide(square(2)) in
   map([1, 2, 3], fun x -> square(x))
-  # The program will stop at [square(1), square(2), square(3)] #
 in
 
 (
-  stop_at_fac_3(),
+  step_into_fac_3(),
   stop_at_square()
 )
