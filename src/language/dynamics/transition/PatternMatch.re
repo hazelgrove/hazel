@@ -57,15 +57,17 @@ let match_pattern =
     LabeledTuple.equal_label(name, name') ? Matches([]) : DoesNotMatch;
   | Tuple(ps) =>
     let* entries = Unboxing.unbox(TupleEntriesN(List.length(ps)), d);
-    /* a labeled entry only fails to match one with a different label */
+    /* A written unknown label cannot establish a required label match. */
     let match_entry = (p: TupleEntry.t(Pat.t), entry: TupleEntry.t(DHExp.t)) =>
-      switch (
-        TupleEntry.known_label_name(p),
-        TupleEntry.known_label_name(entry),
-      ) {
-      | (Some(l), Some(l')) when !LabeledTuple.equal_label(l, l') =>
+      switch (TupleEntry.label_status(p), TupleEntry.label_status(entry)) {
+      | (UnknownLabel, _)
+      | (Named(_), UnknownLabel) => IndetMatch
+      | (Named(l), Named(l')) when !LabeledTuple.equal_label(l, l') =>
         DoesNotMatch
-      | _ => recur(TupleEntry.value(p), TupleEntry.value(entry))
+      | (Named(_), Named(_))
+      | (NoLabel, NoLabel | Named(_) | UnknownLabel)
+      | (Named(_), NoLabel) =>
+        recur(TupleEntry.value(p), TupleEntry.value(entry))
       };
     List.map2_exn(ps, entries, ~f=match_entry)
     |> List.fold(~init=Matches([]), ~f=combine_result);
