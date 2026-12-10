@@ -6,32 +6,34 @@ module Map = {
   type t = Id.Map.t(Info.t);
 
   let empty = Id.Map.empty;
-  let lookup = Id.Map.find_opt;
+  let lookup = (id, m) => Id.Map.find(m, id);
   let add_info = (ids: list(Id.t), info: Info.t, m: t): t =>
-    ids |> List.fold_left(~f=(m, id) => Id.Map.add(id, info, m), ~init=m);
+    ids
+    |> List.fold_left(
+         ~f=(m, id) => Id.Map.set(m, ~key=id, ~data=info),
+         ~init=m,
+       );
 
   let add_missing_info = (ids: list(Id.t), info: Info.t, m: t): t =>
     ids
     |> List.fold_left(
          ~f=
            (m, id) =>
-             switch (Id.Map.find_opt(id, m)) {
+             switch (Id.Map.find(m, id)) {
              | Some(_) => m
-             | None => Id.Map.add(id, info, m)
+             | None => Id.Map.set(m, ~key=id, ~data=info)
              },
          ~init=m,
        );
 
   let error_ids = (info_map: t): list(Id.t) =>
-    Id.Map.fold(
-      (id, info, acc) =>
-        /* Second clause is to eliminate non-representative ids,
-         * which will not be found in the measurements map */
+    Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc)
+      /* Second clause is to eliminate non-representative ids,
+       * which will not be found in the measurements map */
+      =>
         Info.is_error(info) && Id.equal(id, Info.id_of(info))
-          ? [id, ...acc] : acc,
-      info_map,
-      [],
-    );
+          ? [id, ...acc] : acc
+      );
 
   /* Live-typing errors: ids whose live-run info carries a live-reportable
      mark (see Mark.is_live_reportable — witnessed misuses of observed
@@ -42,25 +44,19 @@ module Map = {
      exhaustiveness/redundancy marks recomputed from narrowed types. */
   let live_typing_error_ids =
       (~static_error_ids: list(Id.t), live_map: t): list(Id.t) =>
-    Id.Map.fold(
-      (id, info, acc) =>
-        Info.has_live_reportable_mark(info)
-        && Id.equal(id, Info.id_of(info))
-        && !List.mem(static_error_ids, id, ~equal=Id.equal)
-          ? [id, ...acc] : acc,
-      live_map,
-      [],
+    Id.Map.fold(live_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
+      Info.has_live_reportable_mark(info)
+      && Id.equal(id, Info.id_of(info))
+      && !List.mem(static_error_ids, id, ~equal=Id.equal)
+        ? [id, ...acc] : acc
     );
   let warning_ids = (info_map: t): list(Id.t) =>
-    Id.Map.fold(
-      (id, info, acc) =>
-        acc
-        |> (
-          Info.is_warning(info) && Id.equal(id, Info.id_of(info))
-            ? List.cons(id) : Fn.id
-        ),
-      info_map,
-      [],
+    Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
+      acc
+      |> (
+        Info.is_warning(info) && Id.equal(id, Info.id_of(info))
+          ? List.cons(id) : Fn.id
+      )
     );
 
   /* The ids of binding sites for for all references in term with `id` */
@@ -83,13 +79,13 @@ module Map = {
      itself. Deduplication is handled by accumulating into an `Id.Set`. */
   let ids_referencing_binding = (m: t, binding_id: Id.t): Id.Set.t =>
     Id.Map.fold(
-      (id, info, acc) =>
-        switch (Info.get_binding_site(info)) {
-        | Some(id') when Id.equal(id', binding_id) => Id.Set.add(id, acc)
-        | _ => acc
-        },
       m,
-      Id.Set.singleton(binding_id),
+      ~init=Id.Set.singleton(binding_id),
+      ~f=(~key as id, ~data as info, acc) =>
+      switch (Info.get_binding_site(info)) {
+      | Some(id') when Id.equal(id', binding_id) => Id.Set.add(acc, id)
+      | _ => acc
+      }
     );
 
   /* IDs to highlight for a variable/type/constructor reference:
@@ -116,7 +112,7 @@ module Map = {
     switch (binding_id) {
     | None => []
     | Some(binding_id) =>
-      Id.Set.elements(ids_referencing_binding(m, binding_id))
+      Id.Set.to_list(ids_referencing_binding(m, binding_id))
     };
   };
 
@@ -198,7 +194,7 @@ module Map = {
 
   let ty_of = (id: Id.t, m: t): option(Typ.t) =>
     switch (lookup(id, m)) {
-    | Some(InfoExp({ty, _}))
+    | Some(InfoExp({elab_syn_ty, _})) => Some(elab_syn_ty)
     | Some(InfoPat({ty, _})) => Some(ty)
     | _ => None
     };
@@ -304,7 +300,21 @@ let fixed_typ = (ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t): Typ.t =>
     }
   };
 
-let patch_elab_syn_ty_exp = (m: Map.t, e: Exp.t, new_syn_ty: Typ.t): Map.t =>
+/* An expression's elab syn type refined by what its parent expects. */
+let refined_by_ana = (info: Info.exp): Typ.t =>
+  fixed_typ(info.ctx, info.ana, info.elab_syn_ty);
+
+/* The syn type of several things written together (list elements, branches):
+   their meet. If they have none, the type they were settled to, `settled`:
+   where they disagree, the disagreement is marked on whichever of them
+   failed, or on the whole where they could not be settled, so it is not
+   what this node's syn type should report. */
+let meet_syn_types = (ctx: Ctx.t, ~settled: Typ.t, tys: list(Typ.t)): Typ.t =>
+  Typ.meet_all(~empty=Unknown(Internal) |> Typ.temp, ctx, tys)
+  |> Option.value(~default=settled);
+
+/* Set both of `e`'s syn types, `syn_ty` and `elab_syn_ty`, to `new_syn_ty`. */
+let patch_syn_tys_exp = (m: Map.t, e: Exp.t, new_syn_ty: Typ.t): Map.t =>
   switch (Map.lookup(Exp.rep_id(e), m)) {
   | Some(Info.InfoExp(info)) =>
     Map.add_info(
@@ -312,7 +322,7 @@ let patch_elab_syn_ty_exp = (m: Map.t, e: Exp.t, new_syn_ty: Typ.t): Map.t =>
       InfoExp({
         ...info,
         elab_syn_ty: new_syn_ty,
-        ty: fixed_typ(info.ctx, info.ana, new_syn_ty),
+        syn_ty: new_syn_ty,
       }),
       m,
     )
@@ -327,32 +337,42 @@ let rec ana_skip_explicit_nonlabel = (ty_ana: Typ.t): Typ.t =>
   | _ => ty_ana
   };
 
+/* Whether a list whose elements do not meet, so that it synthesizes
+   `syn_no_meet`, is marked for it. In synthesis it is: nothing else gives
+   its elements a type. Against an expectation its elements were each checked
+   against the element type, so they can only fail to meet where the
+   expectation is not a list, and the mark says the list does not fit. */
 let should_emit_nomeet_mark =
-    (ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t): bool =>
-  switch (
-    Typ.meet(
-      ctx,
-      ana_skip_explicit_nonlabel(ana),
-      ana_skip_explicit_nonlabel(elab_syn_ty),
+    (ctx: Ctx.t, ana: Typ.t, syn_no_meet: Typ.t): bool => {
+  let ana = ana_skip_explicit_nonlabel(ana);
+  switch (ana.term) {
+  | Unknown(SynSwitch) => true
+  | _ =>
+    Option.is_none(
+      Typ.meet(ctx, ana, ana_skip_explicit_nonlabel(syn_no_meet)),
     )
-  ) {
-  | Some(_) => false
-  | None => true
   };
+};
 
 let syn_ana_ok_common =
-    (ctx: Ctx.t, ty_ana: Typ.t, elab_syn_ty: Typ.t): Message.ok_common => {
+    (ctx: Ctx.t, ty_ana: Typ.t, syn_ty: Typ.t): Message.ok_common => {
   let ana = ana_skip_explicit_nonlabel(ty_ana);
   switch (ana.term) {
-  | Unknown(SynSwitch) => Message.Syn(elab_syn_ty)
+  | Unknown(SynSwitch) => Message.Syn(syn_ty)
   | _ =>
-    switch (Typ.meet(ctx, ana, elab_syn_ty)) {
-    | None => Message.Syn(elab_syn_ty)
+    switch (Typ.meet(ctx, ana, syn_ty)) {
+    | None =>
+      Message.Ana(
+        Message.Inconsistent({
+          ana,
+          syn: syn_ty,
+        }),
+      )
     | Some(meet) =>
       Message.Ana(
         Message.Consistent({
           ana,
-          syn: elab_syn_ty,
+          syn: syn_ty,
           meet,
         }),
       )
@@ -412,20 +432,117 @@ let prepend_pat_mark =
   };
 };
 
-/* Add an ascription wrapper if the types differ after normalization. */
-let fresh_ascription = (ctx: Ctx.t, d: Exp.t, t: Typ.t, t': option(Typ.t)) => {
-  IdTagged.FreshGrammar.Exp.(
-    switch (t') {
-    | Some({term: Unknown(Internal), _}) => d
-    /* Settle the common case before resolving anything: equal types
-       need no ascription, and comparing normalized forms expands every
-       alias on both sides first. */
-    | Some(ty) when Typ.fast_equal(ty, t) => d
-    | Some(ty) when !Typ.equal_up_to_aliases(ctx, ty, t) => asc(d, ty)
-    | _ => d
-    }
-  );
+let elab_ascription_salt = "elab-ascription";
+
+/* `d`, of type `t`, cast to `ty` unless the two are equal up to aliases. The
+   cast's id derives from `d`'s, and its type is canonical, like every type
+   embedded in an elaboration (see Typ.canonicalize). */
+let cast_unless_equal = (ctx: Ctx.t, d: Exp.t, t: Typ.t, ty: Typ.t): Exp.t =>
+  /* Settle the common case before resolving anything: equal types need no
+     ascription, and comparing normalized forms expands every alias on both
+     sides first. */
+  if (Typ.fast_equal(ty, t) || Typ.equal_up_to_aliases(ctx, ty, t)) {
+    d;
+  } else {
+    let ty = Typ.canonicalize(ctx, ty) |> Typ.all_ids_temp;
+    IdTagged.derived(
+      ~salt=elab_ascription_salt,
+      Exp.rep_id(d),
+      Asc(d, ty): Exp.term,
+    );
+  };
+
+/* `d`, of type `t`, cast to `t'` if there is one, except to the internal `?`. */
+let ascribe = (ctx: Ctx.t, d: Exp.t, t: Typ.t, t': option(Typ.t)) => {
+  switch (t') {
+  | Some({term: Unknown(Internal), _})
+  | None => d
+  | Some(ty) => cast_unless_equal(ctx, d, t, ty)
+  };
 };
+
+/* Cast a branch `d`, of type `t`, to the type the branches meet at, `met`,
+   so the value has it whichever branch runs. Where they do not meet, as
+   `marks` (the marks for their meet) say, `met` is `?` and each branch is
+   cast to it all the same: the elaboration is then well-typed, with the
+   disagreement at the mark. */
+let ascribe_branch =
+    (ctx: Ctx.t, ~marks: list(Mark.t), ~met: Typ.t, d: Exp.t, t: Typ.t)
+    : Exp.t =>
+  List.is_empty(marks)
+    ? ascribe(ctx, d, t, Some(met)) : cast_unless_equal(ctx, d, t, met);
+
+/* What `d` wraps, if `d` is an ascription that `ascribe` inserted. */
+let inserted_ascription = (d: Exp.t): option(Exp.t) =>
+  switch (d.term) {
+  | Asc(inner, _)
+      when
+        Id.equal(
+          Exp.rep_id(d),
+          Id.derive(~salt=elab_ascription_salt, Exp.rep_id(inner)),
+        ) =>
+    Some(inner)
+  | _ => None
+  };
+
+/* `d` without the ascription `ascribe` inserted on it, looking through
+   parentheses and projectors for it. */
+let rec without_inserted_ascription = (d: Exp.t): Exp.t =>
+  switch (inserted_ascription(d)) {
+  | Some(inner) => inner
+  | None =>
+    let (term, rewrap) = Exp.unwrap(d);
+    switch (term) {
+    | Parens(inner) => Parens(without_inserted_ascription(inner)) |> rewrap
+    | Projector(data, inner) =>
+      Projector(data, without_inserted_ascription(inner)) |> rewrap
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | TupLabel(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_)
+    | ModuleExp(_) => d
+    };
+  };
 
 /* Fold patterns with expected modes using the provided analyzer callback. */
 let fold_patterns_with_modes =
@@ -480,6 +597,7 @@ module type ExpressionStatics = {
       ~user_term: Exp.t=?,
       ~elab_term: Exp.t,
       ~elab_syn_ty: Typ.t,
+      ~syn_ty: Typ.t=?,
       ~marks: list(Mark.t)=?,
       ~warnings: list(Warning.list_item)=?,
       ~ctx: Ctx.t=?,
@@ -492,6 +610,7 @@ module type ExpressionStatics = {
       ~inferred_label: option(string)=?,
       ~label_sort: bool=?,
       ~dot_labels: list(string)=?,
+      ~mark_mismatch: bool=?,
       Map.t
     ) =>
     (Info.exp, Exp.t, Map.t);

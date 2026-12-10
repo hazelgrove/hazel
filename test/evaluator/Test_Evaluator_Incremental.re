@@ -127,7 +127,7 @@ let has_reuse = (ack_incr: EvaluatorState.incr_eval): bool =>
   !Id.Map.is_empty(ack_incr.entries);
 
 let directly_reused = (id: Id.t, ack_incr: EvaluatorState.incr_eval): bool =>
-  Id.Map.mem(id, ack_incr.entries);
+  Id.Map.mem(ack_incr.entries, id);
 
 /* The definition of the nth (from 0) `let` in a chain of top-level lets. */
 let nth_top_level_rhs = (n, exp: Exp.t): Exp.t => {
@@ -184,13 +184,13 @@ let test_streaming_plan_reuses_root_without_descending = () => {
     bool,
     "streaming plan records reusable root",
     true,
-    Id.Map.mem(root_id, stream.entries),
+    Id.Map.mem(stream.entries, root_id),
   );
   check(
     int,
     "streaming plan does not descend under reusable root",
     1,
-    Id.Map.cardinal(stream.entries),
+    Id.Map.length(stream.entries),
   );
 };
 
@@ -208,7 +208,7 @@ let test_streaming_plan_omits_misses_and_keeps_children = () => {
     bool,
     "streaming plan omits root cache miss",
     false,
-    Id.Map.mem(root_id, stream.entries),
+    Id.Map.mem(stream.entries, root_id),
   );
   check(
     bool,
@@ -236,13 +236,13 @@ let test_materialize_stream_state_marks_reused_entries = () => {
     bool,
     "materialized stream preserves root entry",
     true,
-    Id.Map.mem(root_id, state.incr_eval.entries),
+    Id.Map.mem(state.incr_eval.entries, root_id),
   );
   check(
     int,
     "materialized stream preserves entry count",
-    Id.Map.cardinal(stream.entries),
-    Id.Map.cardinal(state.incr_eval.entries),
+    Id.Map.length(stream.entries),
+    Id.Map.length(state.incr_eval.entries),
   );
 };
 
@@ -317,16 +317,15 @@ let check_probe_samples_survive_edit =
     check(
       int,
       count_msg,
-      Id.Map.cardinal(EvaluatorState.get_probes(fresh_state2)),
-      Id.Map.cardinal(EvaluatorState.get_probes(incr_state2)),
+      Id.Map.length(EvaluatorState.get_probes(fresh_state2)),
+      Id.Map.length(EvaluatorState.get_probes(incr_state2)),
     );
     check(
       bool,
       targets_msg,
       true,
-      Id.Map.for_all(
-        (id, _) => Id.Map.mem(id, EvaluatorState.get_probes(incr_state2)),
-        targets2,
+      Id.Map.for_alli(targets2, ~f=(~key as id, ~data as _) =>
+        Id.Map.mem(EvaluatorState.get_probes(incr_state2), id)
       ),
     );
   };
@@ -403,7 +402,7 @@ let test_nested_lets_populate_entries = () => {
   let src = "let x = 1 + 2 in let y = x + 10 in let z = y + 100 in z";
   let exp = parse_exp(src);
   let (_, _, incr) = eval_incr(exp);
-  let entry_count = Id.Map.cardinal(incr.entries);
+  let entry_count = Id.Map.length(incr.entries);
   check(
     bool,
     "At least 4 entries recorded for nested lets",
@@ -1119,8 +1118,10 @@ let test_tuple_elab_gives_distinct_tuplabel_ids = () => {
   let rhs_tuple_elts =
     switch (elab.term) {
     | Let(_, rhs, _) =>
+      /* The tuple does not fit the pattern, so it is ascribed with it. */
       switch (rhs.term) {
-      | Tuple(elts) => elts
+      | Tuple(elts)
+      | Asc({term: Tuple(elts), _}, _) => elts
       | _ => []
       }
     | _ => []
@@ -1703,7 +1704,9 @@ let test_typ_inst_survives_incremental_reuse = () => {
   let exp = parse_exp(src);
   let (_, state1, incr1) = eval_incr(exp);
   let n1 =
-    Id.Map.fold((_, l, acc) => acc + List.length(l), state1.type_insts, 0);
+    Id.Map.fold(state1.type_insts, ~init=0, ~f=(~key as _, ~data as l, acc) =>
+      acc + List.length(l)
+    );
   check(
     bool,
     "First run records at least 2 type instantiations",
@@ -1713,7 +1716,9 @@ let test_typ_inst_survives_incremental_reuse = () => {
   let (_, state2, _, plan2) = eval_incr_with_plan(~prev=incr1, exp);
   check(bool, "Second run actually reused entries", true, has_reuse(plan2));
   let n2 =
-    Id.Map.fold((_, l, acc) => acc + List.length(l), state2.type_insts, 0);
+    Id.Map.fold(state2.type_insts, ~init=0, ~f=(~key as _, ~data as l, acc) =>
+      acc + List.length(l)
+    );
   check(
     int,
     "Second run preserves type_inst count under incremental reuse",
@@ -1858,7 +1863,9 @@ let lexeme_edit_test =
       let (r2, _, _) = eval_incr(~prev=incr1, exp2);
       let has_lex = (l, e: Exp.t) =>
         List.mem(
-          Exp.lexeme_trace(e),
+          List.map(Exp.annotation_trace(e), ~f=(x: Exp.annotation_entry) =>
+            x.lexeme
+          ),
           Some(l),
           ~equal=Option.equal(String.equal),
         );
@@ -1868,10 +1875,118 @@ let lexeme_edit_test =
     },
   );
 
+let parse_completed = (src: string): Exp.t =>
+  switch (Haz3lcore.Parser.to_segment(src, ~root=Exp)) {
+  | Some(seg) =>
+    let result =
+      CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
+    let masks = CanonicalCompletion.masks_of_records(result.shard_records);
+    MakeTerm.go_impl(~masks, result.completed_seg).term;
+  | None => Alcotest.fail("parse failed")
+  };
+
+/* Clear the masks of the first node that has any (`~only_first`) or of
+ * every node, simulating typing the missing closer(s). */
+let clear_masks = (~only_first: bool, e: Exp.t): Exp.t => {
+  let cleared = ref(false);
+  Exp.map_term(
+    ~f_exp=
+      (continue, t: Exp.t) =>
+        if (!List.is_empty(t.annotation.incomplete)
+            && !(only_first && cleared^)) {
+          cleared := true;
+          continue({
+            ...t,
+            annotation: {
+              ...t.annotation,
+              incomplete: [],
+            },
+          });
+        } else {
+          continue(t);
+        },
+    e,
+  );
+};
+
+/* Typing the `)` of `Water(5` completes the existing tile: structure,
+ * ids and lexemes stay the same and only the shard-provenance masks go.
+ * Reuse must notice, or the sample keeps printing `Water(5`. */
+let completion_edit_test =
+  test_case(
+    "completing a tile invalidates reuse",
+    `Quick,
+    () => {
+      let has_masks = (e: Exp.t) =>
+        !Id.Map.is_empty(ExpToSegment.collect_shard_masks(Exp(e)));
+      let exp1 =
+        parse_completed("type W = Water(Int) in let y = Water(5 in y");
+      let exp2 = clear_masks(~only_first=false, exp1);
+      check(bool, "source carries a mask", true, has_masks(exp1));
+      check(
+        bool,
+        "recompute gate sees the edit",
+        false,
+        Exp.fast_equal_with_annotations(exp1, exp2),
+      );
+      let (_, _, incr1) = eval_incr(exp1);
+      let root = Exp.rep_id(snd(statics_and_elab(exp1)));
+      check(
+        bool,
+        "unchanged program reuses the root",
+        true,
+        directly_reused(root, reuse_plan(~prev=incr1, exp1)),
+      );
+      check(
+        bool,
+        "completed program is re-evaluated",
+        false,
+        directly_reused(root, reuse_plan(~prev=incr1, exp2)),
+      );
+    },
+  );
+
+/* With several incomplete tiles, completing just one must still be seen. */
+let partial_completion_edit_test =
+  test_case(
+    "completing one of several tiles invalidates reuse",
+    `Quick,
+    () => {
+      let exp1 =
+        parse_completed(
+          "type W = Water(Int) in let y = Water(5 in let z = Water(6 in y",
+        );
+      let exp2 = clear_masks(~only_first=true, exp1);
+      let exp3 = clear_masks(~only_first=false, exp1);
+      check(
+        bool,
+        "one cleared mask is seen",
+        false,
+        Exp.fast_equal_with_annotations(exp1, exp2),
+      );
+      check(
+        bool,
+        "partial and full completion differ",
+        false,
+        Exp.fast_equal_with_annotations(exp2, exp3),
+      );
+      let (_, _, incr1) = eval_incr(exp1);
+      let root = Exp.rep_id(snd(statics_and_elab(exp1)));
+      check(
+        bool,
+        "partially completed program is re-evaluated",
+        false,
+        directly_reused(root, reuse_plan(~prev=incr1, exp2)),
+      );
+    },
+  );
+
 let tests = (
   "Evaluator.Incremental",
   [
     lexeme_edit_test,
+    completion_edit_test,
+    partial_completion_edit_test,
     test_case(
       "Typ instantiations survive incremental reuse",
       `Quick,

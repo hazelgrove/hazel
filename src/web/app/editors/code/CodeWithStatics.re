@@ -73,6 +73,11 @@ module Model = {
     {
       info,
       live_typing_info,
+      inspected:
+        Indicated.presented_ci(
+          model.editor.state.zipper,
+          model.statics.info_map,
+        ),
       implied_hole: Lazy.from_val(None),
       indicated_piece:
         Indicated.for_decoration(model.editor.state.zipper)
@@ -418,7 +423,11 @@ module View = {
         ~font_metrics=globals.font_metrics,
         ~syntax=model.editor.syntax,
         ~completion,
-        model.statics.error_ids,
+        ErrorSites.drawn(
+          ~info_map=model.statics.info_map,
+          ~measured=model.editor.syntax.measured,
+          model.statics.error_ids,
+        ),
       );
     let warning_ids =
       globals.settings.core.display_warnings ? model.statics.warning_ids : [];
@@ -430,7 +439,11 @@ module View = {
         ~font_metrics=globals.font_metrics,
         ~syntax=model.editor.syntax,
         ~completion,
-        warning_ids,
+        ErrorSites.drawn(
+          ~info_map=model.statics.info_map,
+          ~measured=model.editor.syntax.measured,
+          warning_ids,
+        ),
       );
     let live_typing_decos =
       Arms.Errors.of_ids(

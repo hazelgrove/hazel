@@ -40,9 +40,8 @@ module Map = {
     type_inst_probes,
   };
 
-  let lookup = (id, map) => Id.Map.find_opt(id, map.exp_probes);
-  let lookup_type_inst = (id, map) =>
-    Id.Map.find_opt(id, map.type_inst_probes);
+  let lookup = (id, map) => Id.Map.find(map.exp_probes, id);
+  let lookup_type_inst = (id, map) => Id.Map.find(map.type_inst_probes, id);
 };
 
 /* Refine a synthesized/elaborated type using runtime samples gathered

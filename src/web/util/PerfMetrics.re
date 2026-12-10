@@ -249,7 +249,7 @@ let record_statics_counts =
     current :=
       {
         ...current^,
-        info_map_entries: Haz3lcore.Id.Map.cardinal(statics.info_map),
+        info_map_entries: Haz3lcore.Id.Map.length(statics.info_map),
         errors: List.length(statics.error_ids),
         warnings: List.length(statics.warning_ids),
         statics_outcome: Some(statics_outcome),
@@ -268,7 +268,7 @@ let record_live_typing_counts =
       {
         ...current^,
         live_typing_entries:
-          Haz3lcore.Id.Map.cardinal(statics.live_typing_info_map),
+          Haz3lcore.Id.Map.length(statics.live_typing_info_map),
         live_typing_errors: List.length(statics.live_typing_error_ids),
         live_typing_outcome: Some(outcome),
       }
@@ -283,7 +283,7 @@ let record_syntax_counts = (syntax: Haz3lcore.CachedSyntax.t): unit =>
       {
         ...current^,
         segment_tokens: List.length(syntax.segment),
-        tiles: Haz3lcore.Id.Map.cardinal(syntax.measured.tiles),
+        tiles: Haz3lcore.Id.Map.length(syntax.measured.tiles),
         rows: Haz3lcore.Measured.Rows.cardinal(syntax.measured.rows),
         projectors: List.length(syntax.projector_list),
       };

@@ -237,9 +237,9 @@ type live_run = {
    that call must have run exactly once, or the pin is ambiguous. */
 let pin_of_probed_call =
     (probes: Sample.Map.t, probe_targets: Sample.targets): CallStack.t =>
-  switch (Id.Map.bindings(probe_targets)) {
+  switch (Id.Map.to_alist(probe_targets)) {
   | [(ap_id, _)] =>
-    switch (Id.Map.find_opt(ap_id, probes)) {
+    switch (Id.Map.find(probes, ap_id)) {
     | Some([sample]) => CallStack.extend(ap_id, sample.call_stack)
     | Some(samples) =>
       fail(
@@ -271,7 +271,7 @@ let live_run = (~pinned: bool, program: string): live_run => {
     Haz3lcore.CachedStatics.compute_targets(
       ~settings=CoreSettings.on,
       ~info_map=static_map,
-      ~probe_ids=Id.Map.map(_ => (), probe_targets),
+      ~probe_ids=Id.Map.map(probe_targets, ~f=_ => ()),
     );
   let (_, state) =
     Evaluator.evaluate(
@@ -334,17 +334,13 @@ let probed = (call: string): string => "^^probe(" ++ call ++ ")";
 /* The info of the pattern variable `name` in `map`. Assumes `name` is bound
    only once in the program. */
 let pat_info = (name: string, map: Statics.Map.t): option(Info.pat) =>
-  Id.Map.fold(
-    (_, info, acc) =>
-      switch (info) {
-      | Info.InfoPat({user_term, _} as p)
-          when
-            Option.equal(String.equal, Pat.get_var(user_term), Some(name)) =>
-        Some(p)
-      | _ => acc
-      },
-    map,
-    None,
+  Id.Map.fold(map, ~init=None, ~f=(~key as _, ~data as info, acc) =>
+    switch (info) {
+    | Info.InfoPat({user_term, _} as p)
+        when Option.equal(String.equal, Pat.get_var(user_term), Some(name)) =>
+      Some(p)
+    | _ => acc
+    }
   );
 
 /* The synthesized type of binder `name`: the type that drives both the
@@ -388,14 +384,12 @@ let precision_property = (exp: Exp.t): bool =>
       let dynamics = live_typing_of_state(state);
       let (live_map, _) =
         Statics.mk(~dynamics, CoreSettings.on, ctx, exp_with_ids);
-      Id.Map.for_all(
-        (id, info_static) =>
-          switch (info_static, StaticsBase.Map.lookup(id, live_map)) {
-          | (Info.InfoExp(s), Some(Info.InfoExp(l))) =>
-            Typ.is_more_precise(ctx, l.elab_syn_ty, s.elab_syn_ty)
-          | _ => true
-          },
-        static_map,
+      Id.Map.for_alli(static_map, ~f=(~key as id, ~data as info_static) =>
+        switch (info_static, StaticsBase.Map.lookup(id, live_map)) {
+        | (Info.InfoExp(s), Some(Info.InfoExp(l))) =>
+          Typ.is_more_precise(ctx, l.elab_syn_ty, s.elab_syn_ty)
+        | _ => true
+        }
       );
     };
   }) {
@@ -968,16 +962,14 @@ in
            the branch-join conflict; only the reporting filter keeps it
            out of the error list. */
         let has_nomeet =
-          Id.Map.exists(
-            (_id, info) =>
-              List.exists(
-                Info.marks_of(info),
-                ~f=
-                  fun
-                  | Mark.NoMeet(_) => true
-                  | _ => false,
-              ),
-            live_map,
+          Id.Map.exists(live_map, ~f=info =>
+            List.exists(
+              Info.marks_of(info),
+              ~f=
+                fun
+                | Mark.NoMeet(_) => true
+                | _ => false,
+            )
           );
         check(
           Alcotest.bool,

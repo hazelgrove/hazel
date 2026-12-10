@@ -25,17 +25,14 @@ module TypeInstMap = {
   type t = Id.Map.t(list(TypeInstantiation.t));
 
   let empty = Id.Map.empty;
-  let lookup = Id.Map.find_opt;
+  let lookup = (id, map: t) => Id.Map.find(map, id);
 
   let extend = (id, inst: TypeInstantiation.t, map: t) => {
-    Id.Map.update(
-      id,
-      opt =>
-        switch (opt) {
-        | Some(a) => Some(a @ [inst])
-        | None => Some([inst])
-        },
-      map,
+    Id.Map.update(map, id, ~f=opt =>
+      switch (opt) {
+      | Some(a) => a @ [inst]
+      | None => [inst]
+      }
     );
   };
   let filter_type_instantiations_by_pin =
@@ -53,9 +50,8 @@ module TypeInstMap = {
     };
 
   let filter_by_focus = (sample_focus: Sample.Focus.t, map: t): t =>
-    Id.Map.map(
-      closures => filter_type_instantiations_by_pin(sample_focus, closures),
-      map,
+    Id.Map.map(map, ~f=closures =>
+      filter_type_instantiations_by_pin(sample_focus, closures)
     );
 };
 
@@ -100,20 +96,18 @@ module Map = {
   type t = Sample.Map.t;
   let empty: t = Sample.Map.empty;
   let mk: t => t = Fn.id;
-  let lookup = (id, map: t) => Id.Map.find_opt(id, map);
+  let lookup = (id, map: t) => Id.Map.find(map, id);
 
   /* Apply pin filtering to all probes in the map, using the centralized
    * Sample.Selection.filter_by_pin helper so filtering matches the
    * semantics used by probe sample selection. */
   let filter_by_focus = (focus: Sample.Focus.t, map: t): t =>
-    Id.Map.mapi(
-      (ap_id, samples) =>
-        Sample.Selection.filter_by_pin(
-          ~ap_id=Some(ap_id),
-          ~pinned=focus.pinned_stack,
-          samples,
-        ),
-      map,
+    Id.Map.mapi(map, ~f=(~key as ap_id, ~data as samples) =>
+      Sample.Selection.filter_by_pin(
+        ~ap_id=Some(ap_id),
+        ~pinned=focus.pinned_stack,
+        samples,
+      )
     );
 };
 
@@ -179,23 +173,26 @@ let filter_by_focus = (sample_focus: Sample.Focus.t, dyn: t): t => {
 let to_live_typing_map = (dyn: t): LiveTyping.Map.t =>
   LiveTyping.Map.mk(
     Id.Map.map(
-      List.map(~f=(s: Sample.t): LiveTyping.sample =>
-        {
-          exp:
-            Substitution.in_exp(Environment.empty, s.value)
-            |> DHExp.strip_root_ascriptions,
-        }
-      ),
       dyn.probe_map,
+      ~f=
+        List.map(~f=(s: Sample.t): LiveTyping.sample =>
+          {
+            exp:
+              Substitution.in_exp(Environment.empty, s.value)
+              |> DHExp.strip_root_ascriptions,
+          }
+        ),
     ),
     Id.Map.map(
-      List.map(~f=(inst: TypeInstantiation.t): LiveTyping.type_instantiation =>
-        {
-          tpat_id: inst.tpat_id,
-          type_var: inst.type_var,
-          instantiated_type: inst.instantiated_type,
-        }
-      ),
       dyn.type_inst_map,
+      ~f=
+        List.map(
+          ~f=(inst: TypeInstantiation.t): LiveTyping.type_instantiation =>
+          {
+            tpat_id: inst.tpat_id,
+            type_var: inst.type_var,
+            instantiated_type: inst.instantiated_type,
+          }
+        ),
     ),
   );

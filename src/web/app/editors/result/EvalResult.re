@@ -299,7 +299,7 @@ module Update = {
       cached_settings
       |> Calc.set(settings, ~eq=CoreSettings.eq_ignoring_stepper_modals);
     let elab =
-      Calc.set(~eq=Exp.fast_equal_with_lexemes, statics.elaborated, elab);
+      Calc.set(~eq=Exp.fast_equal_with_annotations, statics.elaborated, elab);
     let targets =
       Calc.set(
         ~eq=Id.Map.equal(Sample.equal_capture_spec),
@@ -309,11 +309,10 @@ module Update = {
     let derived_targets =
       Calc.set(
         ~eq=Id.Map.equal((_, _) => true),
-        Id.Map.filter(
-          (id, _) => !Id.Map.mem(id, statics.probe_ids),
-          statics.targets,
+        Id.Map.filter_keys(statics.targets, ~f=id =>
+          !Id.Map.mem(statics.probe_ids, id)
         )
-        |> Id.Map.map(_ => ()),
+        |> Id.Map.map(~f=_ => ()),
         cached_derived_targets,
       );
 
@@ -771,7 +770,7 @@ module View = {
       List.filter_map(
         ~f=
           ((id, insts)) =>
-            switch (Id.Map.find_opt(id, measured.tiles)) {
+            switch (Id.Map.find(measured.tiles, id)) {
             | Some(ms) => test_status_icon_view(~font_metrics, insts, ms)
             | None => None
             },
