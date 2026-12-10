@@ -174,12 +174,10 @@ let shape_mismatch_message =
               size(actual),
             ),
           );
+    let labels = names =>
+      (List.length(names) == 1 ? "label " : "labels ") ++ quoted(names);
     let missing_labels =
-      switch (missing) {
-      | [] => None
-      | [_] => Some("missing label " ++ quoted(missing))
-      | _ => Some("missing labels " ++ quoted(missing))
-      };
+      List.is_empty(missing) ? None : Some("missing " ++ labels(missing));
     switch (sizes, missing_labels) {
     | (None, None) => None
     | (Some(sizes), None) => Some(sizes)
@@ -188,8 +186,8 @@ let shape_mismatch_message =
     | (None, Some(missing_labels)) =>
       Some(
         String.capitalize(missing_labels)
-        ++ "; expecting labels "
-        ++ quoted(expected_names),
+        ++ "; expecting "
+        ++ labels(expected_names),
       )
     };
   | _ => None
