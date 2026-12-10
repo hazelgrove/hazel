@@ -704,6 +704,10 @@ and uexp_to_info_map =
       let (syn_v, marks_v) =
         switch (Ctx.lookup_var(ctx, name)) {
         | None => (SynTy.unknown_internal(), [Mark.Free(name)])
+        | Some(var) when Id.equal(var.id, Id.invalid) => (
+            TypSource.unsourced(var.typ),
+            [],
+          )
         | Some(var) => (var.typ, [])
         };
       add(

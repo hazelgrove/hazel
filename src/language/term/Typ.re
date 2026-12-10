@@ -1822,7 +1822,7 @@ let canonicalize = (ctx: Ctx.t, ty: t): t =>
 let rec meet =
         (~seen: list((t, t))=[], ctx: Ctx.t, ty1: t, ty2: t): option(t) => {
   let meet' = meet(~seen, ctx);
-  let joined = term =>
+  let met = term =>
     temp(term) |> with_sources_of(ty1) |> with_sources_of(ty2);
   /* [ty_rec] against [ty] through [ty_rec]'s unrolling, which [meet_unrolled]
      meets in [ty_rec]'s position. A pair already in [seen] is consistent: the
@@ -1851,7 +1851,7 @@ let rec meet =
   | (TupLabel({term: ExplicitNonlabel, _}, ty1'), _) => meet'(ty1', ty2)
   | (_, TupLabel({term: ExplicitNonlabel, _}, ty2')) => meet'(ty1, ty2')
   | (Unknown(p1), Unknown(p2)) =>
-    Some(Unknown(meet_type_provenance(p1, p2)) |> joined)
+    Some(Unknown(meet_type_provenance(p1, p2)) |> met)
   | (Unknown(_), _) => Some(ty2)
   | (_, Unknown(_)) => Some(ty1)
   | (Var(n1), Var(n2)) =>
@@ -1883,7 +1883,7 @@ let rec meet =
   | (Rec(tp1, body1), Rec(tp2, body2)) =>
     let (tp, body1, body2) = shared_binder(ctx, tp1, body1, tp2, body2);
     let+ ty_body = meet(~seen, bind_apart(ctx, tp), body1, body2);
-    Rec(tp, ty_body) |> joined;
+    Rec(tp, ty_body) |> met;
   /* A recursive type meets a structural one through its unrolling; a
      non-contractive type has no unrolling and meets nothing. */
   | (Rec(_), _) =>
@@ -1893,7 +1893,7 @@ let rec meet =
   | (Poly(tp1, body1), Poly(tp2, body2)) =>
     let (tp, body1, body2) = shared_binder(ctx, tp1, body1, tp2, body2);
     let+ ty_body = meet(~seen, bind_apart(ctx, tp), body1, body2);
-    Poly(tp, ty_body) |> joined;
+    Poly(tp, ty_body) |> met;
   | (Poly(_), _) => None
   | (Atom(c1), Atom(c2)) when Atom.equal_cls(c1, c2) =>
     Some(ty1 |> with_sources_of(ty2))
@@ -1908,12 +1908,12 @@ let rec meet =
   | (Arrow(ty1, ty2), Arrow(ty1', ty2')) =>
     let* ty1 = meet'(ty1, ty1');
     let+ ty2 = meet'(ty2, ty2');
-    Arrow(ty1, ty2) |> joined;
+    Arrow(ty1, ty2) |> met;
   | (Arrow(_), _) => None
   | (TupLabel(lab1, ty1'), TupLabel(lab2, ty2')) =>
     let* lab = meet'(lab1, lab2);
     let+ ty = meet'(ty1', ty2');
-    TupLabel(lab, ty) |> joined;
+    TupLabel(lab, ty) |> met;
   | (TupLabel(_), _) => None
   | (Prod(tys1), Prod(tys2)) =>
     let tys1 =
@@ -1934,16 +1934,16 @@ let rec meet =
     } else {
       let* tys = ListUtil.map2_opt(meet', tys1, tys2);
       let+ tys = OptUtil.sequence(tys);
-      Prod(tys) |> joined;
+      Prod(tys) |> met;
     };
   | (Prod(_), _) => None
   | (Sum(sm1), Sum(sm2)) =>
     let+ sm' = ConstructorMap.meet(equal, meet(~seen, ctx), sm1, sm2);
-    Sum(sm') |> joined;
+    Sum(sm') |> met;
   | (Sum(_), _) => None
   | (List(ty1), List(ty2)) =>
     let+ ty = meet'(ty1, ty2);
-    List(ty) |> joined;
+    List(ty) |> met;
   | (List(_), _) => None
   | (ProofOf(e1), ProofOf(e2)) =>
     Equality.semantic.exp(e1, e2) ? Some(ty1) : None

@@ -50,8 +50,8 @@ let arrow_tolerant = (ctx, ty) =>
   arrow(ctx, ty)
   |> Option.value(
        ~default=(
-         TypSource.expanded(ty, Unknown(Internal)),
-         TypSource.expanded(ty, Unknown(Internal)),
+         TypSource.descendant(ty, Unknown(Internal)),
+         TypSource.descendant(ty, Unknown(Internal)),
        ),
      );
 
@@ -66,7 +66,7 @@ let rec poly_pair = (ctx, ty) =>
 let poly_pair_tolerant = (ctx, ty) =>
   poly_pair(ctx, ty)
   |> Option.value(
-       ~default=(None, TypSource.expanded(ty, Unknown(Internal))),
+       ~default=(None, TypSource.descendant(ty, Unknown(Internal))),
      );
 
 let rec prod_strict:
@@ -109,7 +109,7 @@ let prod = (ctx, es, get_label_es, ty, constructor) => {
     |> Option.value(
          ~default=
            List.init(List.length(es), ~f=_ =>
-             TypSource.expanded(ty, Unknown(Internal))
+             TypSource.descendant(ty, Unknown(Internal))
            ),
        ),
   );
@@ -125,7 +125,7 @@ let rec list_strict = (ctx, ty) =>
 
 let list_tolerant = (ctx, ty) =>
   list_strict(ctx, ty)
-  |> Option.value(~default=TypSource.expanded(ty, Unknown(Internal)));
+  |> Option.value(~default=TypSource.descendant(ty, Unknown(Internal)));
 
 /* Ok: the component types at the requested arity. Error: the arity the type
    actually has, when it disagrees. */
@@ -136,7 +136,9 @@ let rec args = (ctx, ty, arity): result(list(Typ.t), int) => {
   | Prod(tys) => Error(List.length(tys))
   | _ when arity == 1 => Ok([ty])
   | Unknown(_) =>
-    Ok(List.init(arity, ~f=_ => TypSource.expanded(ty, Unknown(Internal))))
+    Ok(
+      List.init(arity, ~f=_ => TypSource.descendant(ty, Unknown(Internal))),
+    )
   | _ => Error(1)
   };
 };

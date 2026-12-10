@@ -131,6 +131,20 @@ let unit_tests = [
     },
   ),
   test_case(
+    "a builtin variable is the source of its type",
+    `Quick,
+    () => {
+      let (e, map) = check_exp("string_length(\"a\")");
+      let f =
+        switch (e.term) {
+        | Ap(_, f, _) => Exp.rep_id(f)
+        | _ => Id.invalid
+        };
+      check(ids, "source", [f], sources_at(map, Exp.rep_id(e), []));
+      check(bool, "builtin", true, TypSource.is_source(map, f));
+    },
+  ),
+  test_case(
     "an introduction form is a source and a variable is not",
     `Quick,
     () => {
@@ -289,11 +303,16 @@ let unit_tests = [
     },
   ),
   test_case(
-    "a builtin has no source in the program",
+    "a builtin variable is its own source",
     `Quick,
     () => {
       let (e, map) = check_exp("string_length");
-      check(ids, "source", [], sources_at(map, Exp.rep_id(e), []));
+      check(
+        ids,
+        "source",
+        [Exp.rep_id(e)],
+        sources_at(map, Exp.rep_id(e), []),
+      );
     },
   ),
 ];

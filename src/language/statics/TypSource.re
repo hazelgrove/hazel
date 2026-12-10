@@ -63,8 +63,22 @@ let stamp = (ids: list(Id.t), ty: Typ.t): Typ.t =>
 
 let stamp_at = (id: Id.t, ty: Typ.t): Typ.t => stamp([stamp_of(id)], ty);
 
-let expanded = (hole: Typ.t, term: Typ.term): Typ.t =>
-  Typ.temp(term) |> Typ.with_sources_of(hole);
+let unsourced = (ty: Typ.t): Typ.t =>
+  Typ.map_term(
+    ~f_typ=
+      (continue, node: Typ.t) =>
+        continue({
+          ...node,
+          annotation: {
+            ...node.annotation,
+            ids: [],
+          },
+        }),
+    ty,
+  );
+
+let descendant = (ancestor: Typ.t, term: Typ.term): Typ.t =>
+  Typ.temp(term) |> Typ.with_sources_of(ancestor);
 
 let sources = (map: StaticsBase.Map.t, ids: list(Id.t)): list(Id.t) => {
   let ids = Typ.valid_ids(ids);
