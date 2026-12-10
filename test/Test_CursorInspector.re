@@ -93,6 +93,7 @@ let inspect = (info: Info.t): list(token) => {
     | InfoMod(_)
     | InfoSig(_)
     | InfoMPat(_)
+    | InfoProof(_)
     | Secondary(_) =>
       fail("the inspector's type views show types and binders")
     };
