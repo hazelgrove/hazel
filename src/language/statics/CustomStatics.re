@@ -21,7 +21,7 @@ let mk_builtin_ap_elab =
 let append_marks_for_term = append_mark_exp;
 
 let extract_labels = (entries: tuple_type) =>
-  List.filter_map(~f=TupleEntry.label_name, entries);
+  List.filter_map(~f=TupleEntry.known_label_name, entries);
 
 let get_tuple_label = (tuple: tuple_type, label: string): Typ.t =>
   TupleEntry.find(label, tuple) |> Option.value(~default=unknown);
@@ -358,7 +358,7 @@ let omit_labels_statics =
             List.filter(
               ~f=
                 entry =>
-                  switch (TupleEntry.label_name(entry)) {
+                  switch (TupleEntry.known_label_name(entry)) {
                   | Some(lab) =>
                     !List.mem(labels_to_drop, lab, ~equal=String.equal)
                   | None => true
