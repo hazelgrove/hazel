@@ -130,7 +130,10 @@ module Update = {
     get_problem_editors(model)
     |> List.concat_map(~f=snd)
     |> List.fold(~init=Id.Map.empty, ~f=(map, editor: CodeEditable.Model.t) =>
-         Id.Map.union((_, a, _) => Some(a), map, editor.statics.info_map)
+         Id.Map.merge_skewed(
+           map, editor.statics.info_map, ~combine=(~key as _, a, _) =>
+           a
+         )
        );
 
   [@deriving (show({with_path: false}), sexp, yojson)]
@@ -437,7 +440,7 @@ module Update = {
           Language.TypSource.binders(info_map, focus)
         )
         |> List.filter_map(~f=id =>
-             switch (Id.Map.find_opt(id, info_map)) {
+             switch (Id.Map.find(info_map, id)) {
              | Some(
                  Language.Info.InfoPat({user_term: {term: Var(x), _}, _}),
                ) =>
@@ -670,7 +673,7 @@ module Update = {
         |> List.concat_map(~f=snd);
       let live = (h: Globals.TypeSources.held) =>
         List.exists(shown, ~f=(editor: CodeEditable.Model.t) =>
-          Id.Map.mem(h.source, editor.statics.info_map)
+          Id.Map.mem(editor.statics.info_map, h.source)
         );
       let model = {
         ...model,
@@ -691,10 +694,10 @@ module Update = {
               held,
               ~init=Option.value(color_highlights, ~default=Id.Map.empty),
               ~f=(acc, h) =>
-              Id.Map.add(
-                h.source,
-                "source-" ++ Globals.TypeSources.tint_name(h.tint),
+              Id.Map.set(
                 acc,
+                ~key=h.source,
+                ~data="source-" ++ Globals.TypeSources.tint_name(h.tint),
               )
             ),
           )

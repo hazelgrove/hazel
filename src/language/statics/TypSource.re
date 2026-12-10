@@ -84,18 +84,15 @@ let sources = (map: StaticsBase.Map.t, ids: list(Id.t)): list(Id.t) => {
   let ids = Typ.valid_ids(ids);
   let stamped =
     lazy(
-      Id.Map.fold(
-        (id, _, acc) => Id.Map.add(stamp_of(id), id, acc),
-        map,
-        Id.Map.empty,
+      Id.Map.fold(map, ~init=Id.Map.empty, ~f=(~key, ~data as _, acc) =>
+        Id.Map.set(acc, ~key=stamp_of(key), ~data=key)
       )
     );
   List.filter_map(ids, ~f=id =>
-    Id.Map.mem(id, map)
-      ? Some(id) : Id.Map.find_opt(id, Lazy.force(stamped))
+    Id.Map.mem(map, id) ? Some(id) : Id.Map.find(Lazy.force(stamped), id)
   )
   |> List.filter_map(~f=id =>
-       Option.map(Id.Map.find_opt(id, map), ~f=StaticsBase.Info.id_of)
+       Option.map(Id.Map.find(map, id), ~f=StaticsBase.Info.id_of)
      )
   |> List.fold_right(~init=[], ~f=(id, acc) =>
        List.mem(acc, id, ~equal=Id.equal) ? acc : [id, ...acc]
@@ -105,17 +102,18 @@ let sources = (map: StaticsBase.Map.t, ids: list(Id.t)): list(Id.t) => {
 
 let marks = (sources: list(Id.t)): Id.Set.t =>
   List.fold(sources, ~init=Id.Set.empty, ~f=(acc, id) =>
-    acc |> Id.Set.add(id) |> Id.Set.add(stamp_of(id))
+    Id.Set.add(Id.Set.add(acc, id), stamp_of(id))
   );
 
 let rec mentions = (marked: Id.Set.t, ty: Typ.t): bool =>
-  List.exists(IdTagged.ids(ty), ~f=id => Id.Set.mem(id, marked))
+  List.exists(IdTagged.ids(ty), ~f=id => Id.Set.mem(marked, id))
   || List.exists(parts(ty), ~f=mentions(marked));
 
 let is_source = (map: StaticsBase.Map.t, id: Id.t): bool =>
-  switch (Id.Map.find_opt(id, map)) {
+  switch (Id.Map.find(map, id)) {
   | Some(InfoTyp(_)) => true
-  | Some(InfoExp({ty, _}))
+  | Some(InfoExp({syn_ty, elab_syn_ty, _})) =>
+    mentions(marks([id]), syn_ty) || mentions(marks([id]), elab_syn_ty)
   | Some(InfoPat({ty, _})) => mentions(marks([id]), ty)
   | _ => false
   };
@@ -127,21 +125,21 @@ let rec strip_parens = (e: Exp.t): Exp.t =>
   };
 
 let binder_of = (map: StaticsBase.Map.t, id: Id.t): option(Id.t) =>
-  switch (Id.Map.find_opt(id, map)) {
+  switch (Id.Map.find(map, id)) {
   | Some(InfoExp({user_term: {term: Var(x), _}, ctx, _})) =>
     Ctx.lookup_var(ctx, x)
     |> Option.bind(~f=(entry: Ctx.var_entry) =>
-         Id.Map.mem(entry.id, map) ? Some(entry.id) : None
+         Id.Map.mem(map, entry.id) ? Some(entry.id) : None
        )
   | _ => None
   };
 
 let definition_of = (map: StaticsBase.Map.t, binder: Id.t): option(Id.t) =>
-  switch (Id.Map.find_opt(binder, map)) {
+  switch (Id.Map.find(map, binder)) {
   | Some(InfoPat({ancestors, _})) =>
     switch (
       List.find(ancestors, ~f=id => !Id.equal(id, binder))
-      |> Option.bind(~f=parent => Id.Map.find_opt(parent, map))
+      |> Option.bind(~f=parent => Id.Map.find(map, parent))
     ) {
     | Some(InfoExp({user_term: {term: Let(p, def, _), _}, _}))
         when Id.equal(Pat.rep_id(p), binder) =>

@@ -47,17 +47,16 @@ let same_set = (a: list(Id.t), b: list(Id.t)): bool =>
   && List.for_all(b, ~f=x => List.mem(a, x, ~equal=Id.equal));
 
 let rep_infos = (map: Statics.Map.t): list((Id.t, Info.t)) =>
-  Id.Map.bindings(map)
+  Id.Map.to_alist(map)
   |> List.filter(~f=((k, i)) => Id.equal(k, Info.id_of(i)));
 
 let ty_of_info: Info.t => option(Typ.t) =
   fun
-  | InfoExp({ty, _})
+  | InfoExp({syn_ty, _}) => Some(syn_ty)
   | InfoPat({ty, _}) => Some(ty)
   | _ => None;
 
-let ty_at = (map, id) =>
-  Id.Map.find_opt(id, map) |> Option.bind(~f=ty_of_info);
+let ty_at = (map, id) => Id.Map.find(map, id) |> Option.bind(~f=ty_of_info);
 
 let literals = map =>
   rep_infos(map)
@@ -104,6 +103,29 @@ let sources_at = (map, id, path) =>
 let ids = testable(Fmt.list(Fmt.using(Id.to_string, Fmt.string)), same_set);
 
 let unit_tests = [
+  test_case("a constructor's type comes from its declaration", `Quick, () =>
+    List.iter(
+      ["type T = + A + B(Int) in A", "type T = + A + B(Int) in B(1)"],
+      ~f=s => {
+        let (_, map) = check_exp(s);
+        rep_infos(map)
+        |> List.iter(~f=((id, info): (Id.t, Info.t)) =>
+             switch (info) {
+             | InfoExp({user_term: {term: Constructor(name, _), _}, ctx, _}) =>
+               let declared =
+                 Option.map(Ctx.lookup_ctr(ctx, name), ~f=entry => entry.id);
+               check(
+                 ids,
+                 s,
+                 Option.to_list(declared),
+                 sources_at(map, id, []),
+               );
+             | _ => ()
+             }
+           );
+      },
+    )
+  ),
   test_case("builtin context types carry no ids", `Quick, () =>
     List.iter(Builtins.ctx_entries, ~f=entry =>
       switch (entry) {
@@ -306,7 +328,7 @@ let unit_tests = [
         && List.for_all(sources, ~f=id =>
              List.mem(atom_tiles(map) @ literals(map), id, ~equal=Id.equal)
              || (
-               switch (Id.Map.find_opt(id, map)) {
+               switch (Id.Map.find(map, id)) {
                | Some(InfoTyp(_)) => true
                | _ => false
                }
@@ -410,8 +432,8 @@ let exp_positions = map =>
   rep_infos(map)
   |> List.concat_map(~f=((id, info): (Id.t, Info.t)) =>
        switch (info) {
-       | InfoExp({ty, _}) =>
-         List.map(positions(ty), ~f=((path, node)) => (id, path, node))
+       | InfoExp({syn_ty, _}) =>
+         List.map(positions(syn_ty), ~f=((path, node)) => (id, path, node))
        | _ => []
        }
      );
@@ -437,7 +459,7 @@ let head_tag = (ty: Typ.t): string =>
   };
 
 let introduces = (map, source: Id.t): option(string) =>
-  switch (Id.Map.find_opt(source, map)) {
+  switch (Id.Map.find(map, source)) {
   | Some(Info.InfoExp({user_term: {term, _}, _})) =>
     switch (term) {
     | Atom(_) => Some("atom")
@@ -484,16 +506,14 @@ let holed = (sources: list(Id.t), e: Exp.t): Exp.t => {
 };
 
 let recovers_free_constructor = map =>
-  Id.Map.exists(
-    (_, info) =>
-      List.exists(
-        Info.marks_of(info),
-        ~f=
-          fun
-          | Mark.FreeConstructor(_) => true
-          | _ => false,
-      ),
-    map,
+  Id.Map.exists(map, ~f=info =>
+    List.exists(
+      Info.marks_of(info),
+      ~f=
+        fun
+        | Mark.FreeConstructor(_) => true
+        | _ => false,
+    )
   );
 
 let recheck = (e: Exp.t) => Test_Statics_Prelude.statics(e);

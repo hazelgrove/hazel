@@ -20,4 +20,5 @@ let tests =
     Test_Statics_AlphaRenaming.tests,
     Test_Statics_Parens.tests,
     Test_TypSource.tests,
+    Test_Statics_Settling.tests,
   ];

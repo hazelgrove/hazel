@@ -114,6 +114,33 @@ let tests = (
       [(Some("a"), 1), (Some("b"), 2)],
     ),
     test_case(
+      "extension: repeated label in e2, last binding wins",
+      `Quick,
+      () => {
+        let actual =
+          LabeledTuple.extension(
+            [(Some("a"), 1), (Some("b"), 2)],
+            [
+              (Some("a"), 10),
+              (Some("a"), 20),
+              (Some("c"), 30),
+              (None, 40),
+            ],
+          );
+        check(
+          list(pair(option(string), int)),
+          "extension",
+          [
+            (Some("a"), 20),
+            (Some("b"), 2),
+            (Some("c"), 30),
+            (None, 40),
+          ],
+          actual,
+        );
+      },
+    ),
+    test_case(
       "LabeledTuple get_duplicate_and_unique_labels",
       `Quick,
       () => {

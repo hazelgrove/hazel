@@ -26,7 +26,7 @@ let relabel = (typ: Typ.t): (Typ.t, Id.Map.t(list(Id.t))) => {
       List.init(Haz3lcore.PadIds.necessary_ids(node), ~f=_ => Id.mk());
     stamps :=
       List.fold(ids, ~init=stamps^, ~f=(acc, id) =>
-        Id.Map.add(id, IdTagged.ids(node), acc)
+        Id.Map.set(acc, ~key=id, ~data=IdTagged.ids(node))
       );
     continue({
       ...node,
@@ -43,7 +43,7 @@ let relabel = (typ: Typ.t): (Typ.t, Id.Map.t(list(Id.t))) => {
 let held_tint =
     (held: list(Globals.TypeSources.held), stamps: list(Id.t)): option(int) =>
   List.find_map(held, ~f=(h: Globals.TypeSources.held) =>
-    List.exists(stamps, ~f=id => Id.Set.mem(id, TypSource.marks([h.source])))
+    List.exists(stamps, ~f=id => Id.Set.mem(TypSource.marks([h.source]), id))
       ? Some(h.tint) : None
   );
 
@@ -103,13 +103,13 @@ let view = (~globals: Globals.t, ~ctx: Ctx.t, ~together=?, typ: Typ.t): Node.t =
   ];
   let after_tag = tag => [span_c("binder-tag", [text(tag)])];
   let sources = tile =>
-    switch (Id.Map.find_opt(tile, stamps)) {
+    switch (Id.Map.find(stamps, tile)) {
     | Some(stamps) when !List.is_empty(Typ.valid_ids(stamps)) =>
       Some(Typ.valid_ids(stamps))
     | _ => None
     };
   let extras = (tile: Id.t): option(Code.extras) =>
-    switch (Id.Map.find_opt(tile, vars), sources(tile)) {
+    switch (Id.Map.find(vars, tile), sources(tile)) {
     | (Some({site: None, tag: None, _}) | None, None) => None
     | (Some({site: None, tag: None, _}) | None, Some(stamps)) =>
       Some({

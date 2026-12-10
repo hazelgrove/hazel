@@ -770,7 +770,19 @@ let constructors: Ctx.t = {
 };
 
 let builtins = Option.builtins;
-let constructor_entries = constructors.entries @ types;
+let constructor_entries =
+  List.map(
+    constructors.entries,
+    ~f=
+      fun
+      | Ctx.ConstructorEntry(entry) =>
+        Ctx.ConstructorEntry({
+          ...entry,
+          typ: TypSource.unsourced(entry.typ),
+        })
+      | entry => entry,
+  )
+  @ types;
 
 /* Build an Ord-returning compare builtin from an Atom.compare_entry, the
  * same way of_atom_builtin handles atom-to-atom conversions. */

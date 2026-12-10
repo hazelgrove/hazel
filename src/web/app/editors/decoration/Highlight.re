@@ -735,7 +735,7 @@ let color_tile =
         | _ => None,
     );
   switch (Option.bind(TermData.segment(id, syntax.term_data), ~f=find)) {
-  | Some(t) when !Id.Map.mem(t.id, syntax.measured.tiles) => []
+  | Some(t) when !Id.Map.mem(syntax.measured.tiles, t.id) => []
   | Some(t) =>
     List.concat_map(t.shards, ~f=i =>
       of_segment(
