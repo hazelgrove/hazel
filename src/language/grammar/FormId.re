@@ -139,7 +139,19 @@ type family =
   | ModType
   | ModuleExp
   | ModuleMod
-  | SigLet;
+  | SigLet
+  /* Proof steps. Typing a leading delimiter expands to the first family
+     whose label starts with it, so each plain step comes before the
+     variants that share its leading token (`rewrite` before
+     `rewrite ... with`). */
+  | ProofForall
+  | ProofAxiom
+  | ProofAxiomWith
+  | ProofAxiomRev
+  | ProofAxiomRevWith
+  | ProofEval
+  | ProofFocus
+  | ProofFocusAt;
 
 /* A form identity, sort-free: label is derived from the form alone;
  * the mold is derived from (form, sort) where sort is the tile's
@@ -254,7 +266,15 @@ let label_of_family: family => Label.t =
   | ModType => ["type", "="]
   | ModuleExp => ["module", "=", "in"]
   | ModuleMod => ["module", "="]
-  | SigLet => ["let"];
+  | SigLet => ["let"]
+  | ProofForall => ["forall", "=>"]
+  | ProofAxiom => ["rewrite", "end"]
+  | ProofAxiomWith => ["rewrite", "with", "=", "end"]
+  | ProofAxiomRev => ["rewriteleft", "end"]
+  | ProofAxiomRevWith => ["rewriteleft", "with", "=", "end"]
+  | ProofEval => ["step"]
+  | ProofFocus => ["at", "do", "end"]
+  | ProofFocusAt => ["at", "index", "do", "end"];
 
 let label_of: t => Label.t =
   fun
