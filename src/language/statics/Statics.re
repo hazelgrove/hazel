@@ -908,7 +908,7 @@ and uexp_to_info_map =
     | Tuple(es) =>
       let expected_labels =
         LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ana);
-      let original_labels = List.map(~f=TupleEntry.label_name, es);
+      let original_labels = List.map(~f=TupleEntry.known_label_name, es);
       /* Line the entries up with the analyzed type; an unlabeled entry
          matched to a labeled field records the label it is inferred to have */
       let (inferred_es, ana_tys) =
@@ -926,7 +926,7 @@ and uexp_to_info_map =
         List.map(
           ~f=
             ((inferred, e)) =>
-              switch (TupleEntry.label_name(e)) {
+              switch (TupleEntry.known_label_name(e)) {
               | Some(_) as label => label
               | None => inferred
               },
@@ -2900,7 +2900,7 @@ and upat_to_info_map =
     | Tuple(ps) =>
       let expected_labels =
         LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ana);
-      let original_labels = List.map(~f=TupleEntry.label_name, ps);
+      let original_labels = List.map(~f=TupleEntry.known_label_name, ps);
       /* Line the entries up with the analyzed type; an unlabeled entry
          matched to a labeled field records the label it is inferred to have */
       let (inferred_ps, modes) =
@@ -2917,7 +2917,7 @@ and upat_to_info_map =
         List.map(
           ~f=
             ((inferred, p)) =>
-              switch (TupleEntry.label_name(p)) {
+              switch (TupleEntry.known_label_name(p)) {
               | Some(_) as label => label
               | None => inferred
               },
