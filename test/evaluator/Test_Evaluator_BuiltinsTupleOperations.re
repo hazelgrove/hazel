@@ -232,6 +232,19 @@ filter@<(label=String, value=Bool)>(fun a,b ->b, lvs).label|};
       },
     ),
     test_case(
+      "Omit several labels keeps the rest",
+      `Quick,
+      () => {
+        let program = {|omit_labels((a=1, b=2, c=3, 4), `a`, `c`)|};
+        check(
+          dhexp_typ,
+          program,
+          parse_exp({|(b=2, 4)|}),
+          parse_and_evaluate(program),
+        );
+      },
+    ),
+    test_case(
       "Omit labels to unlabeled singleton",
       `Quick,
       () => {

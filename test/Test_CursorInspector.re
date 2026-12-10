@@ -9,10 +9,10 @@ module H = Virtual_dom_test_helpers.Node_helpers;
 /* Each info statics gives [code], once. */
 let infos = (code: string): list(Info.t) =>
   Id.Map.fold(
-    (id, info, infos) =>
-      Id.equal(id, Info.id_of(info)) ? [info, ...infos] : infos,
     statics(parse_exp(code)),
-    [],
+    ~init=[],
+    ~f=(~key as id, ~data as info, infos) =>
+    Id.equal(id, Info.id_of(info)) ? [info, ...infos] : infos
   );
 
 /* The one info in [infos] that [f] holds of. Ids are minted at parsing, so

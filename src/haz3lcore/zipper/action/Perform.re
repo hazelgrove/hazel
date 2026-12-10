@@ -198,7 +198,7 @@ let adjust_indent = (d: Direction.t, z: Zipper.t): Zipper.t => {
     switch (seg) {
     | [] => []
     | [Piece.Secondary(w) as p, ...rest]
-        when Secondary.is_linebreak(w) && Id.Set.mem(w.id, affected) => [
+        when Secondary.is_linebreak(w) && Id.Set.mem(affected, w.id) => [
         p,
         ...level(adjust_run(rest)),
       ]
@@ -250,6 +250,14 @@ let rec go =
     |> return(CantIntroduce)
   | Paste(clipboard) =>
     let clipboard = Unicode.nfc_outside_strings(clipboard);
+    /* A char-level selection (one starting or ending inside a token) holds
+       whole pieces, but only part of them is selected: split off and keep
+       the unselected characters first, as typing over it does
+       (Insert.go), so every paste path below sees a token-aligned caret
+       and never replaces the unselected rest of a token. */
+    let z =
+      Zipper.has_char_selection(z)
+        ? Zipper.normalize_and_destroy_selection(z) : z;
     /* pasted material can complete enclosing tiles (the completion
        trigger) AND carries its source indentation (the region
        trigger re-indents the pasted lines themselves) */
@@ -368,7 +376,7 @@ let rec go =
   | Project(a) =>
     let refractor_list =
       List.map(~f=fst, z.refractors.manuals)
-      @ List.map(~f=fst, Id.Map.to_list(z.refractors.multis.ephemerals));
+      @ List.map(~f=fst, Id.Map.to_alist(z.refractors.multis.ephemerals));
     ProjectorPerform.go(
       syntax.term_data,
       a,
