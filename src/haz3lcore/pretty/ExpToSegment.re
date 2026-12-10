@@ -387,6 +387,8 @@ let external_precedence_proof = (p: Proof.t) =>
   | Forall(_, _)
   | Assume(_, _, _)
   | Alias(_, _, _)
+  | Generalize(_, _)
+  | Revert(_, _, _)
   | Have(_, _, _, _) => Precedence.fun_
   /* Prints as a single `?` (see proof_to_pretty) */
   | MultiHole(_) => Precedence.max
@@ -1147,6 +1149,14 @@ and parenthesize_proof =
   | Forall(x, body) => Forall(go_pat(x), go(body)) |> rewrap
   | Assume(e, name, body) => Assume(go_exp(e), name, go(body)) |> rewrap
   | Alias(x, e, body) => Alias(x, go_exp(e), go(body)) |> rewrap
+  | Generalize(e, body) => Generalize(go_exp(e), go(body)) |> rewrap
+  | Revert(e, inst, body) =>
+    Revert(
+      go_exp(e),
+      Option.map(~f=((v, i)) => (go_exp(v), go_exp(i)), inst),
+      go(body),
+    )
+    |> rewrap
   | Have(e, name, sub, body) =>
     Have(go_exp(e), name, go(sub), go(body)) |> rewrap
   | AxiomStep({direction, equality, instantiation}) =>
@@ -3515,6 +3525,20 @@ and proof_to_pretty = (~settings: Settings.t, p: Proof.t): pretty => {
     and+ e = exp_to_pretty(~settings, e)
     and+ b = go(body);
     wrap(p, [mk_form(ProofAlias, id, [x, e])] @ b);
+  | Generalize(e, body) =>
+    let+ e = exp_to_pretty(~settings, e)
+    and+ b = go(body);
+    wrap(p, [mk_form(ProofGeneralize, id, [e])] @ b);
+  | Revert(e, None, body) =>
+    let+ e = exp_to_pretty(~settings, e)
+    and+ b = go(body);
+    wrap(p, [mk_form(ProofRevert, id, [e])] @ b);
+  | Revert(e, Some((v, inst)), body) =>
+    let+ e = exp_to_pretty(~settings, e)
+    and+ v = exp_to_pretty(~settings, v)
+    and+ inst = exp_to_pretty(~settings, inst)
+    and+ b = go(body);
+    wrap(p, [mk_form(ProofRevertWith, id, [e, v, inst])] @ b);
   | Have(e, x, sub, body) =>
     let+ x = hyp_to_pretty(~settings, x)
     and+ e = exp_to_pretty(~settings, e)

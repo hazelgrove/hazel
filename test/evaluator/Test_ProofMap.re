@@ -131,7 +131,9 @@ module Harness = {
       | Parens(body)
       | Forall(_, body)
       | Assume(_, _, body)
-      | Alias(_, _, body) => find_marked_sub(pm, body)
+      | Alias(_, _, body)
+      | Generalize(_, body)
+      | Revert(_, _, body) => find_marked_sub(pm, body)
       | Have(_, _, sub, body) =>
         switch (find_marked_sub(pm, sub)) {
         | Some(_) as s => s
@@ -170,6 +172,12 @@ module Harness = {
     let (pm, proof) = run(src);
     (pm, proof, ProofMap.obligations_of_proof(pm, proof));
   };
+
+  let incoming_of = (pm: ProofMap.t, p: Proof.t): Exp.t =>
+    switch (ProofMap.lookup(Proof.rep_id(p), pm)) {
+    | Some({incoming: Some(e), _}) => e
+    | _ => Alcotest.fail("no incoming goal recorded for the proof node")
+    };
 
   let contains = (haystack: string, needle: string): bool => {
     let hl = String.length(haystack);
@@ -265,6 +273,21 @@ module Harness = {
         ++ ProofMap.show_full_status(expected)
         ++ "\ngot:      "
         ++ ProofMap.show_full_status(actual)
+        ++ "\n--- proof dump ---\n"
+        ++ dump(pm, proof),
+      );
+    };
+  };
+
+  let check_obligation_count = (msg, expected: int, pm, proof) => {
+    let count = List.length(ProofMap.obligations_of_proof(pm, proof));
+    if (count != expected) {
+      Alcotest.fail(
+        msg
+        ++ "\nexpected "
+        ++ string_of_int(expected)
+        ++ " obligations, got "
+        ++ string_of_int(count)
         ++ "\n--- proof dump ---\n"
         ++ dump(pm, proof),
       );
@@ -627,6 +650,8 @@ let test_axiom_direction_roundtrip = () => {
     | Assume(_)
     | Have(_)
     | Alias(_)
+    | Revert(_)
+    | Generalize(_)
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
@@ -975,6 +1000,33 @@ let test_have_premise_needs_closed_cases = () => {
   );
 };
 
+/* A `forall` step names the goal's binder: a different name renames it,
+ * unless the goal already uses that name. */
+let test_forall_renames_the_binder = () => {
+  let (pm, proof) =
+    run(
+      {|theorem t = forall a: Int -> a == a proof generalize a => forall b => at b == b do rewrite refl end end in t|},
+    );
+  check_status("renamed", ProofMap.Proven, pm, proof);
+  let (pm, _) =
+    run(
+      {|theorem t = forall a: Int -> forall b: Int -> a + b == a + b proof generalize a => forall b => ? in t|},
+    );
+  Alcotest.check(
+    Alcotest.bool,
+    "a name the goal uses is refused",
+    true,
+    List.mem(
+      List.concat_map(
+        ~f=((_, entry: ProofMap.entry)) => entry.marks,
+        Id.Map.to_alist(pm),
+      ),
+      ProofMark.BinderCaptures({var: "b"}),
+      ~equal=Poly.equal,
+    ),
+  );
+};
+
 /* An implication in parentheses is still one: `assume` introduces its
  * antecedent, and a lemma stated with one is a conditional rule. */
 let test_implication_through_parens = () => {
@@ -1009,6 +1061,17 @@ let test_implication_through_parens = () => {
   };
 };
 
+/* `==` is reflexive at `nan`, so `refl` instantiated there proves only
+ * what is true. */
+let test_refl_at_nan = () => {
+  let (pm, proof) =
+    run_named(
+      "bad",
+      {|theorem refl_f = forall x: Float -> x == x proof rewrite refl end in theorem bad = false proof revert refl_f with x = nan => at $e == $e do step end; step in bad|},
+    );
+  check_status("not proven", ProofMap.Incomplete, pm, proof);
+};
+
 let tests = (
   "Evaluator.ProofMap",
   proven_tests
@@ -1016,10 +1079,16 @@ let tests = (
   @ marked_tests
   @ [
     test_case(
+      "a forall step renames the goal's binder",
+      `Quick,
+      test_forall_renames_the_binder,
+    ),
+    test_case(
       "an implication in parentheses is an implication",
       `Quick,
       test_implication_through_parens,
     ),
+    test_case("refl at nan proves nothing false", `Quick, test_refl_at_nan),
     test_case(
       "assuming a goal's antecedent steps to true",
       `Quick,
