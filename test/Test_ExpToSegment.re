@@ -66,6 +66,29 @@ let tests = (
   "ExpToSegment",
   [
     test_case(
+      "Labeled tuple serialization adds exactly one pair of parens", `Quick, () => {
+      TempGrammar.Exp.(
+        List.iter(
+          [
+            (tuple_entries([labeled("a", int(1))]), "(a=1)"),
+            (
+              tuple_entries([labeled("a", int(1)), Unlabeled(int(2))]),
+              "(a=1, 2)",
+            ),
+          ],
+          ~f=((tuple, expected)) => {
+          List.iter([tuple, parens(tuple)], ~f=exp =>
+            check(
+              option(segment),
+              "labeled tuple parentheses",
+              Parser.to_segment(expected, ~root=Exp),
+              Some(exp_to_segment(exp)),
+            )
+          )
+        })
+      )
+    }),
+    test_case(
       "A constructor pattern's tuple argument is in its parentheses",
       `Quick,
       () =>
@@ -225,7 +248,7 @@ let tests = (
           option(segment),
           "Singleton Labeled",
           Parser.to_segment("(x=1)", ~root=Exp),
-          Some(exp_to_segment(tuple([tup_label(label("x"), int(1))]))),
+          Some(exp_to_segment(tuple_entries([labeled("x", int(1))]))),
         );
         equivalent_to_make_term({|(x=1, y=2)|});
       },
@@ -520,7 +543,12 @@ let tests = (
         {|1.230000 . 4.560000|},
         print_seg(
           exp_to_segment(
-            IdTagged.FreshGrammar.Exp.(dot(float(1.23), float(4.56))),
+            IdTagged.FreshGrammar.(
+              Exp.dot(
+                Exp.float(1.23),
+                Label.multi_hole([Exp(Exp.float(4.56))]),
+              )
+            ),
           ),
         ),
       )
@@ -1830,7 +1858,9 @@ let pad_ids_tests = (
             ),
           );
         let ids =
-          Exp.fresh(Tuple([case(1, 2), case(3, 4)]))
+          Exp.fresh(
+            Tuple([Unlabeled(case(1, 2)), Unlabeled(case(3, 4))]),
+          )
           |> exp_to_segment
           |> tile_ids;
         Alcotest.(check(int))(

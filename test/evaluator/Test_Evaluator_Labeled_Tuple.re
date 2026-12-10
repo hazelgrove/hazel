@@ -8,6 +8,42 @@ open Exp;
 let tests = (
   "Evaluator.LabeledTuples",
   [
+    test_case("Typed let preserves an unknown field label", `Quick, () =>
+      parse_and_evaluate_test(
+        "(?=1, b=2).a",
+        "let t : (a=Int, b=Int) = (?=1, b=2) in t.a",
+      )
+    ),
+    test_case(
+      "Equality after extension keeps unknown labels indeterminate", `Quick, () =>
+      parse_and_evaluate_test(
+        "(?=1, b=2) == (?=1, b=2)",
+        "((?=1) ... (b=2)) == ((?=1) ... (b=2))",
+      )
+    ),
+    test_case("Tuple extension preserves an unknown label", `Quick, () =>
+      parse_and_evaluate_test("(?=1, b=2)", "(?=1) ... (b=2)")
+    ),
+    test_case(
+      "Tuple extension preserves a right-hand unknown label", `Quick, () =>
+      parse_and_evaluate_test("(a=1, ?=2)", "(a=1) ... (?=2)")
+    ),
+    test_case("Omitting a known label preserves unknown labels", `Quick, () =>
+      parse_and_evaluate_test("(?=1)", "omit_labels((?=1, b=2), `b`)")
+    ),
+    test_case("Reordered labeled partial application evaluates", `Quick, () =>
+      parse_and_evaluate_test(
+        "1",
+        "let f = fun (a=x : Int, b=y : String) -> x in f(b=_, a=1)(\"hi\")",
+      )
+    ),
+    test_case(
+      "Multiple reordered deferrals evaluate in parameter order", `Quick, () =>
+      parse_and_evaluate_test(
+        "1",
+        "let f = fun (a=x : Int, b=y : String) -> x in f(b=_, a=_)(1, \"hi\")",
+      )
+    ),
     test_case(
       "Automatic label insertion in pattern for labeled tuple", `Quick, () =>
       parse_and_evaluate_test(
@@ -66,12 +102,12 @@ in fn("hello")|},
         "(a=1, b=2, c=?).a",
         int(1),
         dot(
-          tuple([
-            tup_label(label("a"), int(1)),
-            tup_label(label("b"), int(2)),
-            tup_label(label("c"), empty_hole()),
+          tuple_entries([
+            labeled("a", int(1)),
+            labeled("b", int(2)),
+            labeled("c", empty_hole()),
           ]),
-          label("a"),
+          Label.label("a"),
         ),
       )
     ),
