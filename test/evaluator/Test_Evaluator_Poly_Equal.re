@@ -6,6 +6,9 @@ open Exp;
 let tests = (
   "Evaluator.Poly_Equal",
   [
+    test_case("Unknown tuple labels keep equality indeterminate", `Quick, () =>
+      parse_and_evaluate_test("(?=1) == (?=1)", "(?=1) == (?=1)")
+    ),
     test_case(
       "Basic Polymorphic",
       `Quick,
