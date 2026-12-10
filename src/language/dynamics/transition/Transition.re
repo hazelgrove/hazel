@@ -699,7 +699,9 @@ module Transition = (EV: EV_MODE) => {
       };
       switch (DHExp.term_of(d')) {
       | Constructor(name, Some(Some({term: Poly(tpat, body), _}))) =>
-        /* A polymorphic constructor is specialized in place. */
+        /* A polymorphic constructor is specialized in place, keeping the
+           enclosing `TypAp`'s id (`rewrap`, not `fresh`) so probes on
+           constructors preserve their identity through specialization. */
         let (binders, args) = DHExp.type_args(tpat, tau);
         Step({
           expr:
@@ -707,7 +709,7 @@ module Transition = (EV: EV_MODE) => {
               name,
               Some(Some(Typ.subst_many(args, binders, body))),
             )
-            |> DHExp.fresh,
+            |> rewrap,
           side_effects: [],
           kind: TypFunAp,
           is_value: true,

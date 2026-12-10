@@ -196,12 +196,15 @@ let schema_arity = (ty: Typ.t): int => {
 
 /* Build a `TypAp` around `ctor` that supplies `args` as a single
    tuple-argument bundle (`TypAp(ctor, arg)` for one arg, else
-   `TypAp(ctor, TypTuple(args))`). */
-let wrap_typ_param_aps = (ctor: Exp.t, args: list(Typ.t)): Exp.t =>
+   `TypAp(ctor, TypTuple(args))`). The outer node uses `rewrap` so it
+   preserves the source constructor's id for probes. */
+let wrap_typ_param_aps =
+    (~rewrap: Exp.term => Exp.t=Exp.fresh, ctor: Exp.t, args: list(Typ.t))
+    : Exp.t =>
   switch (args) {
   | [] => ctor
-  | [arg] => TypAp(ctor, arg) |> Exp.fresh
-  | _ => TypAp(ctor, TypTuple(args) |> Typ.fresh) |> Exp.fresh
+  | [arg] => TypAp(ctor, arg) |> rewrap
+  | _ => TypAp(ctor, TypTuple(args) |> Typ.fresh) |> rewrap
   };
 
 /* Resolve surface wrappers and kind-`Type` aliases without unrolling
