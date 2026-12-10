@@ -21,13 +21,13 @@ debug stop(fib($v)) in
 debug hide(fib(2)) in
 fib(3)|},
     ),
-  message: "Here `hide` makes the next evaluation step of any expression matching the pattern invisible: the step still happens, it is just not shown. This is especially useful to un-stop expressions matched by an earlier `stop` or `step` filter, as with `fib(2)` above.",
+  message: "Here hide makes the next evaluation step of any expression matching the pattern invisible: the step still happens, it is just not shown. This is especially useful to un-stop expressions matched by an earlier stop or step filter, as with fib(2) above.",
 };
 
 let filter_eval_example = {
   sub_id: Filter(Eval),
   term: mk_example("debug eval(1 + 2) in\n(1 + 2) + (3 + 4)"),
-  message: "Here `eval` means any expression matching the pattern `1 + 2` is evaluated to completion silently, while the rest of the program (like `3 + 4`) still steps normally. Using the pattern `$e` would instead evaluate the whole program silently.",
+  message: "Here eval means any expression matching the pattern 1 + 2 is evaluated to completion silently, while the rest of the program (like 3 + 4) still steps normally. Using the pattern $e would instead evaluate the whole program silently.",
 };
 
 let filter_stop_example = {
@@ -47,7 +47,7 @@ in
 debug stop(fib($v)) in
 fib(3)|},
     ),
-  message: "Here `stop` means we want to stop at the evaluation of such expression, and resume immediately.",
+  message: "Here stop pauses the stepper at any expression matching the pattern, then resumes the surrounding filter behavior after this one step.",
 };
 
 let filter_step_example = {
@@ -63,11 +63,11 @@ let fib : Int -> Int = fun n ->
     | n => fib(n - 1) + fib(n - 2)
   end
 in
-# stop at application of fib function, and resume after evaluation of current expression. #
+# step through the evaluation of fib(2), then resume previous behavior #
 debug step(fib(2)) in
 fib(3)|},
     ),
-  message: "Here `step` means we want to step through the evaluation of such expression. Once such expression finish evaluating, the stepper will resume to the stepping behavior it used to have.",
+  message: "Here step tells the stepper to step through the evaluation of any expression matching the pattern. Once that expression finishes evaluating, the stepper resumes its previous stepping behavior.",
 };
 
 let pat = exp("pat");
@@ -107,7 +107,7 @@ let filter_action_exp = (act: Language.FilterAction.t): form => {
   syntactic_form: [Language.FilterAction.string_of_t(act) |> exp],
   colorings: [],
   expandable_id: None,
-  explanation: "Filter action, can be one of `eval`, `hide`, `step`, or `stop`.",
+  explanation: "Filter action: must be one of eval, hide, step, or stop.",
   examples: [],
 };
 
@@ -202,20 +202,63 @@ let filter_step_exp = (~act_id: Id.t, ~pat_id: Id.t, ~body_id: Id.t): form => {
   };
 };
 
-let filter_exp = (~act_id: Id.t, ~pat_id: Id.t, ~body_id: Id.t): group => {
-  id: FilterExp((Eval, All)),
-  forms: [
-    filter_eval_exp(~act_id, ~pat_id, ~body_id),
-    filter_hide_exp(~act_id, ~pat_id, ~body_id),
-    filter_step_exp(~act_id, ~pat_id, ~body_id),
-    filter_stop_exp(~act_id, ~pat_id, ~body_id),
-  ],
+let filter_exp =
+    (
+      ~act: Language.FilterAction.t,
+      ~act_id: Id.t,
+      ~pat_id: Id.t,
+      ~body_id: Id.t,
+    )
+    : group => {
+  let eval_form = filter_eval_exp(~act_id, ~pat_id, ~body_id);
+  let hide_form = filter_hide_exp(~act_id, ~pat_id, ~body_id);
+  let step_form = filter_step_exp(~act_id, ~pat_id, ~body_id);
+  let stop_form = filter_stop_exp(~act_id, ~pat_id, ~body_id);
+  let forms =
+    switch (act) {
+    | (Eval, All) => [eval_form, hide_form, step_form, stop_form]
+    | (Eval, One) => [hide_form, eval_form, step_form, stop_form]
+    | (Step, All) => [step_form, stop_form, eval_form, hide_form]
+    | (Step, One) => [stop_form, step_form, eval_form, hide_form]
+    };
+  {
+    id: FilterExp(act),
+    forms,
+  };
+};
+
+let filter_unresolved_exp = (~cond_id: Id.t, ~body_id: Id.t): group => {
+  let cond = exp("act(pat)");
+  let explanation =
+    sprintf(
+      "A debug filter controls which steps are shown in the stepper inside [*body*](%s). Write [*act(pat)*](%s) using one of the actions eval, hide, step, or stop applied to a pattern.",
+      Id.to_string(body_id),
+      Id.to_string(cond_id),
+    );
+  let syntactic_form = [
+    mk_filter([[space(), cond, space()]]),
+    linebreak(),
+    body,
+  ];
+  singleton({
+    id: FilterUnresolved,
+    syntactic_form,
+    colorings: [(Piece.id(cond), cond_id), (Piece.id(body), body_id)],
+    expandable_id: None,
+    explanation,
+    examples: [
+      filter_eval_example,
+      filter_hide_example,
+      filter_step_example,
+      filter_stop_example,
+    ],
+  });
 };
 
 let filter_selector_exp_example = {
   sub_id: FilterSelector(Exp),
   term: mk_example("debug eval($e) in\n1 + 2 + 3 + 4"),
-  message: "Here `$e` matches any expression when applying `eval` filter to an expression, which is `1 + 2` in this case, as it is the immediately next expression to be evaluated.",
+  message: "Here $e matches any expression when applying the eval filter, starting with 1 + 2 as the next expression to be evaluated.",
 };
 
 let filter_selector_exp_exp: form = {
@@ -225,7 +268,7 @@ let filter_selector_exp_exp: form = {
     syntactic_form: [e],
     colorings: [],
     expandable_id: Some((Piece.id(e), [e])),
-    explanation: "Matches expression, i.e. anything when apply filters to an expression.",
+    explanation: "Matches any expression when applying filters to an expression.",
     examples: [filter_selector_exp_example],
   };
 };
@@ -234,15 +277,15 @@ let filter_selector_val_example = {
   sub_id: FilterSelector(Val),
   term:
     mk_example(
-      "debug eval($e) in\ndebug step($v + $v) in\n(1 + 2) * (3 + 4)",
+      "debug eval($e) in\ndebug step($v * $v) in\n(1 + 2) * (3 + 4)",
     ),
-  message: {|Here `$v` matches any value when applying `step` filter to an expression.
+  message: {|Here $v matches any value when applying the step filter to an expression.
 
-For example, `$v` matches `3`, but does not match `1 + 2` because it is an expression, not a value;
+For example, $v matches 3, but does not match 1 + 2 because it is an expression, not a value.
 
-`$v * $v` matches `3 * 4`, but does not match `(1 + 2) * (3 + 4)` because it both left hand side and right hand side of the multiplication are expressions, not values.
+$v * $v matches 3 * 7, but does not match (1 + 2) * (3 + 4) because both the left-hand side and right-hand side of the multiplication are expressions, not values.
 
-In this case, the two `$v`s match the two values which are `3` (first `$v`) and `7` (second `$v`), thus the stepper stops when it evaluates to `3 * 7`.|},
+In this case, the two $v selectors match the values 3 and 7, so the stepper stops when the expression evaluates to 3 * 7.|},
 };
 
 let filter_selector_val_exp: form = {
@@ -252,7 +295,7 @@ let filter_selector_val_exp: form = {
     syntactic_form: [v],
     colorings: [],
     expandable_id: Some((Piece.id(v), [v])),
-    explanation: "Matches value, i.e. fully evaluated expressions when apply filters to an expression.",
+    explanation: "Matches any value (fully evaluated expression) when applying filters to an expression.",
     examples: [filter_selector_val_example],
   };
 };

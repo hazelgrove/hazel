@@ -1332,23 +1332,36 @@ let decide =
         let exp1_id = IdTagged.rep_id(left);
         let exp2_id = IdTagged.rep_id(right);
         get_message(SeqExp.seqs(~exp1_id, ~exp2_id));
-      | Filter(Filter({act: _, pat, ids: act_ids}), body)
+      | Filter(Filter({act, pat, ids: act_ids}), body)
       | Filter(
           Unresolved({
             term:
-              Ap(Forward, {term: FilterAction(_), annotation: act_ids}, pat),
+              Ap(
+                Forward,
+                {term: FilterAction(act), annotation: act_ids},
+                pat,
+              ),
             _,
           }),
           body,
         ) =>
         get_message(
           FilterExp.filter_exp(
-            ~act_id=List.hd_exn(act_ids.ids),
+            ~act,
+            ~act_id=
+              List.hd(act_ids.ids) |> Option.value(~default=Id.invalid),
             ~pat_id=Exp.rep_id(pat),
             ~body_id=Exp.rep_id(body),
           ),
         )
-      | Filter(_) => Prose("Internal expression")
+      | Filter(Unresolved(fexp), body) =>
+        get_message(
+          FilterExp.filter_unresolved_exp(
+            ~cond_id=Exp.rep_id(fexp),
+            ~body_id=Exp.rep_id(body),
+          ),
+        )
+      | Filter(Residue(_), _) => Prose("Internal expression")
       | Test(body) =>
         let body_id = IdTagged.rep_id(body);
         get_message(TestExp.tests(~body_id));

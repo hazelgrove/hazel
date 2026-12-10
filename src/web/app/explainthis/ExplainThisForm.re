@@ -301,6 +301,7 @@ type form_id =
   | VarTPat
   | PipelineExp
   | FilterExp(Language.FilterAction.t)
+  | FilterUnresolved
   | FilterAction
   | FilterSelector(Language.FilterSelector.t)
   | AscExp
