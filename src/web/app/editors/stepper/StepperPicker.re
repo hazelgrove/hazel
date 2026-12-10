@@ -47,6 +47,12 @@ module Terms = {
   let assume = (~name: Var.t, ~exp: Exp.t): TermBase.Proof.term =>
     Assume(embed_exp(exp), Pat.fresh(Var(name)), Proof.fresh(EmptyHole));
 
+  let revert = (~exp: Exp.t): TermBase.Proof.term =>
+    Revert(embed_exp(exp), None, Proof.fresh(EmptyHole));
+
+  let generalize = (~exp: Exp.t): TermBase.Proof.term =>
+    Generalize(embed_exp(exp), Proof.fresh(EmptyHole));
+
   /* `have <name> = <exp> proof ? => ?`: the subproof starts as a hole
    * too. The name is in the text, where the step's bar edits it. */
   let have = (~name: Var.t, ~exp: Exp.t): TermBase.Proof.term =>
@@ -66,6 +72,8 @@ module Terms = {
     | Parens(inner) => arg_id(inner.term)
     | Assume(e, _, _)
     | Alias(_, e, _)
+    | Revert(e, _, _)
+    | Generalize(e, _)
     | Have(e, _, _, _) => Some(Exp.rep_id(e))
     | Forall(p, _) => Some(Pat.rep_id(p))
     | EmptyHole

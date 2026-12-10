@@ -821,6 +821,11 @@ let representatives = (cls: Proof.cls): list(Proof.t) =>
   | Forall => [Proof.fresh(Forall(some_pat(), hole_proof()))]
   | Assume => [Proof.fresh(Assume(some_exp(), some_pat(), hole_proof()))]
   | Alias => [Proof.fresh(Alias(some_pat(), some_exp(), hole_proof()))]
+  | Generalize => [Proof.fresh(Generalize(some_exp(), hole_proof()))]
+  | Revert => [
+      Proof.fresh(Revert(some_exp(), None, hole_proof())),
+      Proof.fresh(Revert(some_exp(), inst(), hole_proof())),
+    ]
   | Have => [
       Proof.fresh(Have(some_exp(), some_pat(), hole_proof(), hole_proof())),
     ]
@@ -843,6 +848,8 @@ let example_free = (cls: Proof.cls): bool =>
   | Focus
   | Forall
   | Assume
+  | Generalize
+  | Revert
   | Have
   | Alias
   | Parens => false
