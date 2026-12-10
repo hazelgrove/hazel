@@ -69,12 +69,16 @@ let outgoing_is = (b: bool, pm: t, proof: Proof.t): bool =>
   |> Option.bind(~f=(entry: entry) => entry.outgoing)
   |> is_bool(b);
 
-/* The body of every `assume` that steps to `true` reaches `true`. An
- * `assume` of the goal's antecedent steps to `true` before its body is
- * finished. */
+/* Every case of a split in the subtree reaches `true`, and so does the
+ * body of every `assume` that steps to `true`. Both step to `true` before
+ * their bodies are finished: a split as soon as its cases cover the
+ * scrutinee, an `assume` of the goal's antecedent at once. */
 let rec cases_closed = (pm: t, proof: Proof.t): bool =>
   (
     switch (proof.term) {
+    | Cases(_, cases)
+    | Induction(_, cases) =>
+      List.for_all(~f=((_, body)) => outgoing_is(true, pm, body), cases)
     | Assume(_, _, body) =>
       !outgoing_is(true, pm, proof) || outgoing_is(true, pm, body)
     | Invalid(_)
@@ -96,11 +100,11 @@ let rec cases_closed = (pm: t, proof: Proof.t): bool =>
 
 /* UI status derived from a proof map for a given proof term:
  * - `Some(true)` (proven) iff the proof's outgoing expression is the
- *   literal `true`, no step in the proof is broken and every `assume`
- *   body reaches `true`.
+ *   literal `true`, no step in the proof is broken and every induction
+ *   case reaches `true`.
  * - `Some(false)` (disproven) iff the proof's outgoing expression is the
  *   literal `false` and no step in the proof is broken.
- * - `None` otherwise — incomplete proofs (holes, open `assume` bodies),
+ * - `None` otherwise — incomplete proofs (holes, open induction cases),
  *   broken steps (marks in the subtree), or any other non-boolean
  *   outgoing. A
  *   concrete-but-incorrect proof is not a disproof.

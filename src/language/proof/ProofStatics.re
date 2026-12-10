@@ -61,6 +61,8 @@ type t = {
   ana: Id.t => option(Typ.t),
   /* The free variables of an expression. */
   co_ctx: Id.t => option(CoCtx.t),
+  /* What a case pattern covers. */
+  pat_constraint: Id.t => option(Coverage.Constraint.t),
   /* The namespace at a theorem's node. */
   namespace: Id.t => option(namespace),
 };
@@ -69,6 +71,7 @@ let empty: t = {
   typ: _ => None,
   ana: _ => None,
   co_ctx: _ => None,
+  pat_constraint: _ => None,
   namespace: _ => None,
 };
 
@@ -93,6 +96,8 @@ let of_info_map = (m: StaticsBase.Map.t): t => {
   co_ctx: id =>
     StaticsBase.Map.lookup_exp(id, m)
     |> Option.map(~f=(info: Info.exp) => info.co_ctx),
+  pat_constraint: id =>
+    StaticsBase.Map.lookup_pat(id, m) |> Option.map(~f=Info.pat_constraint),
   namespace: id =>
     StaticsBase.Map.lookup_exp(id, m)
     |> Option.map(~f=(info: Info.exp) => namespace_of_ctx(info.ctx)),

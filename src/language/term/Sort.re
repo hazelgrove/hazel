@@ -11,7 +11,8 @@ type t =
   | Sig
   | MPat
   | Hyp
-  | Proof;
+  | Proof
+  | PRul;
 
 let to_string =
   fun
@@ -36,6 +37,7 @@ let is_drv =
   | Sig
   | MPat
   | Hyp
+  | PRul
   | Proof => false;
 
 let all =

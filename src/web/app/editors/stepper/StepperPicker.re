@@ -80,6 +80,8 @@ module Terms = {
     | Invalid(_)
     | MultiHole(_)
     | Seq(_, _)
+    | Cases(_, _)
+    | Induction(_, _)
     | AxiomStep(_)
     | EvalStep
     | Focus(_) => None

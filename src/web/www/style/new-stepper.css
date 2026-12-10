@@ -344,8 +344,8 @@
   background-color: var(--stepper-lozenge-bkg);
 }
 
-/* A context menu opened inside a proof (in a form's argument or the
- * write box) shares the proof's stacking context, so it
+/* A context menu opened inside a proof (in a case pattern, the induction
+ * scrutinee or the write box) shares the proof's stacking context, so it
  * and its backdrop are raised above the proof's step panels. */
 .cell-result .context-menu-backdrop {
   z-index: calc(var(--proof-step-panel-z) + 1);
@@ -639,7 +639,7 @@
 /* Per-row delete: rides the transition band next to the justification.
  * Subtle until the row is hovered — it's a destructive affordance, not
  * information. Hover is keyed to the row's own display line (not
- * .step-border, which for forall wraps every nested row and
+ * .step-border, which for induction/forall wraps every nested row and
  * would light up all the trash cans at once). */
 .step-transition .step-delete {
   opacity: 0;
@@ -655,7 +655,7 @@
   opacity: 1;
 }
 
-/* Nested steppers (forall bodies, target-box rows) sit
+/* Nested steppers (induction cases, forall bodies, target-box rows) sit
  * inside their parent row's .step-border, which insets them on the
  * right by its padding, compounding per nesting level. Cancel the
  * parent's inset, so every row's right edge (and with it the transition
@@ -777,7 +777,7 @@
 
 /* Prover: a step's block ------------------------------------------------
  *
- * A step with goals of its own (a form's body, have's
+ * A step with goals of its own (a form's body, induction's cases, have's
  * sub-proof) or with side conditions shown open draws a block in place of
  * the line to the next row: a C open to the right, with the step's
  * lozenge on its top edge, in the column the other lozenges use. Each
@@ -899,6 +899,22 @@
 .step-arm-bar .step-arm-code,
 .step-arm-bar .inline-editor-wrapper {
   font-size: calc(1em / 0.85);
+}
+
+/* A case's facts, `(where ih_t : …)`, one run that wraps as a whole. */
+.step-arm-where {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4em;
+}
+
+/* A refused arm's lozenge, at the end of its bar: drawn as a step's, in
+ * the page's text rather than the bar's. */
+.step-arm-bar > .step-justification-wrap {
+  margin-left: auto;
+  color: var(--text-default);
 }
 
 /* Code printed in a dark bar takes the bar's light text, all tokens

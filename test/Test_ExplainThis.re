@@ -904,6 +904,12 @@ let representatives = (cls: Proof.cls): list(Proof.t) =>
         }),
       ),
     ]
+  | Cases => [
+      Proof.fresh(Cases(some_exp(), [(some_pat(), hole_proof())])),
+    ]
+  | Induction => [
+      Proof.fresh(Induction(some_exp(), [(some_pat(), hole_proof())])),
+    ]
   | Forall => [Proof.fresh(Forall(some_pat(), hole_proof()))]
   | Assume => [Proof.fresh(Assume(some_exp(), some_hyp(), hole_proof()))]
   | Alias => [Proof.fresh(Alias(some_hyp(), some_exp(), hole_proof()))]
@@ -932,6 +938,8 @@ let example_free = (cls: Proof.cls): bool =>
   | AxiomStep
   | EvalStep
   | Focus
+  | Cases
+  | Induction
   | Forall
   | Assume
   | Generalize
@@ -1122,6 +1130,11 @@ let tests = (
       "every prover form has a real message",
       `Quick,
       test_proof_forms_documented,
+    ),
+    Alcotest.test_case(
+      "cursor on a proof step gets a real message",
+      `Quick,
+      test_cursor_on_proof_step_explains,
     ),
     ...List.map(~f=golden_case, corpus),
   ],

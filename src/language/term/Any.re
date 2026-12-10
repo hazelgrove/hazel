@@ -63,6 +63,7 @@ let is_module_or_sig: t => bool =
   | MPat(_)
   | Hyp(_)
   | Proof(_)
+  | PRul(_)
   | Any () => false;
 
 let rec ids: TermBase.any_t => list(Id.t) =
@@ -73,6 +74,7 @@ let rec ids: TermBase.any_t => list(Id.t) =
   | TPat(tm) => IdTagged.ids(tm)
   | Rul(tm) => Rul.ids(~any_ids=ids, tm)
   | Drv(tm) => Drv.Any.ids(tm)
+  | PRul(tm) => PRul.ids(~any_ids=ids, tm)
   | Mod(tm) => IdTagged.ids(tm)
   | Sig(tm) => IdTagged.ids(tm)
   | MPat(tm) => IdTagged.ids(tm)
@@ -99,6 +101,7 @@ let rep_id =
   | TPat(tm) => TPat.rep_id(tm)
   | Rul(tm) => Rul.rep_id(~any_ids=ids, tm)
   | Drv(tm) => Drv.Any.rep_id(tm)
+  | PRul(tm) => PRul.rep_id(~any_ids=ids, tm)
   | Mod(tm) => IdTagged.rep_id(tm)
   | Sig(tm) => IdTagged.rep_id(tm)
   | MPat(tm) => IdTagged.rep_id(tm)

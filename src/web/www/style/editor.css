@@ -120,6 +120,9 @@
 .code .token.Proof {
   color: var(--token-proof);
 }
+.code .token.PRul {
+  color: var(--token-prul);
+}
 
 .code .token.poly,
 .code .token.keyword {
@@ -275,6 +278,11 @@ svg.shard.indicated.Proof {
     var(--off-x) var(--off-y) var(--blur) var(--shard-lines-proof)
   );
 }
+svg.shard.indicated.PRul {
+  filter: drop-shadow(
+    var(--off-x) var(--off-y) var(--blur) var(--shard-lines-prul)
+  );
+}
 
 svg.shard.indicated.Any > path {
   fill: var(--shard-any);
@@ -310,6 +318,9 @@ svg.shard.indicated.MPat > path {
 svg.shard.indicated.Proof > path {
   fill: var(--shard-proof);
 }
+svg.shard.indicated.PRul > path {
+  fill: var(--shard-prul);
+}
 
 svg.shard.indicated.caret.Exp > path {
   fill: var(--shard-caret-exp);
@@ -335,6 +346,9 @@ svg.shard.indicated.caret.MPat > path {
 }
 svg.shard.indicated.caret.Proof > path {
   fill: var(--shard-caret-proof);
+}
+svg.shard.indicated.caret.PRul > path {
+  fill: var(--shard-caret-prul);
 }
 
 svg.shard.selected {
@@ -575,6 +589,9 @@ svg:has(.child-line) {
 }
 .child-line.Proof {
   stroke: var(--shard-lines-proof);
+}
+.child-line.PRul {
+  stroke: var(--shard-lines-prul);
 }
 
 /* Invisible backdrop to capture clicks outside context menu */

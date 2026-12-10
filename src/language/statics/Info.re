@@ -229,6 +229,7 @@ let refine_sort_from_mold =
   | Sig
   | MPat
   | Hyp
+  | PRul
   | Proof => mold_out
   };
 
