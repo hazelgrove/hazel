@@ -434,15 +434,6 @@ let split_invoke_opt = (body: t): (t, option(t)) =>
   | None => (body, None)
   };
 
-/* The option a trigger token selects, if it carries one.
-   "^^probe_table" ==> Some("table")
-   "^^probe"       ==> None
-   "let"           ==> None   (not a trigger at all) */
-let of_projector_invoke_opt = (input: t): option(t) =>
-  Option.bind(of_projector_invoke(input), ~f=body =>
-    snd(split_invoke_opt(body))
-  );
-
 /* The kind name a trigger token names, with any option stripped.
    "^^probe_table" ==> Some("probe")
    "^^probe"       ==> Some("probe")

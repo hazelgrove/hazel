@@ -1,0 +1,16 @@
+[@deriving (show({with_path: false}), sexp, yojson, eq)]
+type state = {
+  zipper: Zipper.t,
+  col_target: option(int),
+};
+let reindent_zipper: Zipper.t => Zipper.t;
+let go:
+  (
+    ~settings: Language.CoreSettings.t,
+    ~statics: CachedStatics.t,
+    ~syntax: CachedSyntax.t,
+    ~root: Sort.t,
+    Action.t,
+    state
+  ) =>
+  Action.Result.t(Zipper.t);

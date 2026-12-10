@@ -1,0 +1,12 @@
+module Sexp = Sexplib.Sexp;
+let renderers: list(RichProbe.packed_renderer);
+let find: string => option(RichProbe.packed_renderer);
+exception Unknown_renderer(string);
+let sexp_of_packed_model: RichProbe.packed_model => Sexp.t;
+let packed_model_of_sexp: Sexp.t => RichProbe.packed_model;
+let yojson_of_packed_model: RichProbe.packed_model => Yojson.Safe.t;
+let packed_model_of_yojson: Yojson.Safe.t => RichProbe.packed_model;
+let sexp_of_packed_action: RichProbe.packed_action => Sexp.t;
+let packed_action_of_sexp: Sexp.t => RichProbe.packed_action;
+let yojson_of_packed_action: RichProbe.packed_action => Yojson.Safe.t;
+let packed_action_of_yojson: Yojson.Safe.t => RichProbe.packed_action;

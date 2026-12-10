@@ -1,0 +1,5 @@
+let view:
+  Core.Memo.fn(
+    (FontMetrics.t, Haz3lcore.Grout.shape),
+    Virtual_dom.Vdom.Node.t,
+  );

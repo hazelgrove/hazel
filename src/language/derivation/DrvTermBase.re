@@ -40,8 +40,6 @@ module rec Any: {
 
   let annotation_trace: t => list(IdTagged.annotation_entry);
 
-  let eq_with_annotations: (t, t, ~skip_hole: bool) => bool;
-
   let sort: t => DrvSort.t;
 } = {
   [@deriving (show({with_path: false}), sexp, yojson)]
@@ -91,14 +89,6 @@ module rec Any: {
     let _ = map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, any);
     acc^;
   };
-
-  let eq_with_annotations = (x: t, y: t, ~skip_hole: bool): bool =>
-    IdTagged.with_annotation_trace(
-      ~trace=annotation_trace,
-      ~eq=eq(~skip_hole),
-      x,
-      y,
-    );
 
   let sort = (any: t): DrvSort.t =>
     switch (any) {
@@ -473,8 +463,6 @@ and Pat: {
     t;
 
   let eq: (t, t, ~skip_hole: bool) => bool;
-
-  let eq_with_annotations: (t, t, ~skip_hole: bool) => bool;
 } = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type term = pat_term;
@@ -537,14 +525,6 @@ and Pat: {
     | (Pair(_), _) => false
     };
   };
-
-  let eq_with_annotations = (x: t, y: t, ~skip_hole: bool): bool =>
-    IdTagged.with_annotation_trace(
-      ~trace=p => Any.annotation_trace(Pat(p)),
-      ~eq=eq(~skip_hole),
-      x,
-      y,
-    );
 }
 and Typ: {
   [@deriving (show({with_path: false}), sexp, yojson)]
@@ -568,8 +548,6 @@ and Typ: {
   let glb: (t, t) => t;
 
   let eq: (t, t, ~skip_hole: bool) => bool;
-
-  let eq_with_annotations: (t, t, ~skip_hole: bool) => bool;
 } = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type term = typ_term;
@@ -674,14 +652,6 @@ and Typ: {
     };
   };
 
-  let eq_with_annotations = (x: t, y: t, ~skip_hole: bool): bool =>
-    IdTagged.with_annotation_trace(
-      ~trace=t => Any.annotation_trace(Typ(t)),
-      ~eq=eq(~skip_hole),
-      x,
-      y,
-    );
-
   let rec glb = (t1: t, t2: t): t => {
     switch (t1 |> IdTagged.term_of, t2 |> IdTagged.term_of) {
     | _ when eq(t1, t2, ~skip_hole=false) => t1
@@ -715,8 +685,6 @@ and TPat: {
     t;
 
   let eq: (t, t, ~skip_hole: bool) => bool;
-
-  let eq_with_annotations: (t, t, ~skip_hole: bool) => bool;
 } = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type term = tpat_term;
@@ -760,12 +728,4 @@ and TPat: {
     | (Var(_), _) => false
     };
   };
-
-  let eq_with_annotations = (x: t, y: t, ~skip_hole: bool): bool =>
-    IdTagged.with_annotation_trace(
-      ~trace=tp => Any.annotation_trace(TPat(tp)),
-      ~eq=eq(~skip_hole),
-      x,
-      y,
-    );
 };

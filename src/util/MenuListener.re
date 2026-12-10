@@ -34,6 +34,17 @@ module type Config = {
   let close_on_scroll: bool;
 };
 
+module type S = {
+  let sync:
+    (
+      ~menu_open: bool,
+      ~on_close: unit => Effect.t(unit),
+      ~handle_key: string => option(Effect.t(unit))=?,
+      unit
+    ) =>
+    unit;
+};
+
 let has_ancestor_with_class =
     (elem: Js.t(Dom_html.element), class_name: string): bool => {
   let class_js = Js.string(class_name);

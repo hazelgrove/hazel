@@ -59,25 +59,6 @@ let model_string_for_renderer = (rid: string): option(string) =>
        |> Sexplib.Sexp.to_string
      );
 
-/* Canvas wells pass their stored model (or the default) through this to
-   turn on automatic rich rendering. */
-let model_string_auto_rich = (stored: option(string)): string => {
-  let m =
-    switch (stored) {
-    | Some(s) =>
-      try(probe_model_of_sexp(Sexplib.Sexp.of_string(s))) {
-      | _ => init_probe_model
-      }
-    | None => init_probe_model
-    };
-  {
-    ...m,
-    auto_rich: true,
-  }
-  |> sexp_of_probe_model
-  |> Sexplib.Sexp.to_string;
-};
-
 let renderer_of_model_string = (model: string): option(string) =>
   switch (probe_model_of_sexp(Sexplib.Sexp.of_string(model))) {
   | {active_renderer: Some(PModel(rid, _, _)), _} => Some(rid)
@@ -825,36 +806,6 @@ let value_view =
   );
 };
 
-/* Standalone rich rendering for ONE value, outside any probe: the
-   in-chip auto logic (first non-table matching renderer, inert) without
-   the sample-stream machinery. Aggregate/type wells use this — mixing
-   samples from different probes into one navigable stream would break
-   the indication/window invariants, so they render value chips instead. */
-let standalone_rich =
-    (~info: info, ~sort: Sort.t, ~view_seg, value: Exp.t): option(Node.t) => {
-  let pick =
-    List.find(renderers, ~f=(r: packed_renderer) =>
-      r.auto_applies(sort, value)
-    );
-  switch (pick) {
-  | Some(r) =>
-    switch (r.init_model(sort, value)) {
-    | Some(pm) =>
-      r.render_model(
-        pm,
-        ~info,
-        ~exp=value,
-        ~view_seg,
-        ~local=_ => Ui_effect.Ignore,
-        ~parent=_ => Ui_effect.Ignore,
-        ~sort,
-        (),
-      )
-    | None => None
-    }
-  | None => None
-  };
-};
 /* Hard cap for code in the sample dropdown (env values + call args), so a
  * wide sample doesn't make them uselessly long. */
 let dropdown_value_width = 50;

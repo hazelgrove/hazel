@@ -480,13 +480,6 @@ let is_paren_or_bracket = (p: Piece.t): bool =>
   | _ => false
   };
 
-/* Does the segment start with a prefix-arrow form (fun/typfun/...)? */
-let starts_with_arrow_prefix = (seg: list(Piece.t)): bool =>
-  switch (seg) {
-  | [Tile(t), ..._] => Tile.is_prefix_arrow_form(t)
-  | _ => false
-  };
-
 let is_right_convex = (p: Piece.t): bool =>
   switch (p) {
   | Tile(t) =>
