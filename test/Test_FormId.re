@@ -485,12 +485,42 @@ let tests = (
         };
         check_row(Rule, Sort.Any);
         check_row(Case, Sort.Mod);
-        /* and it stays in the requested language layer */
-        check(
-          sort_testable,
-          "Rule at Drv(Pat) takes the Drv row",
-          Sort.Drv(Exp),
-          Form.mold_of(Form.Compound(Rule), Sort.Drv(Pat)).out,
+      },
+    ),
+    test_case(
+      "mold_of prefers matching row, else first declared row (Ap pin)",
+      `Quick,
+      () => {
+        /* Ap declares rows at Exp, Pat, Typ, Drv(Exp), Drv(Pat).
+           When the requested sort matches a row, that row wins;
+           when no row matches, mold_of falls back to the first
+           declared row (Exp, child sort Exp). Pinning this catches
+           silent changes to misplaced-Ap child parsing if rows_of
+           is reordered. */
+        let check_ap = (label, requested, expected_out, expected_in) => {
+          let mold = Form.mold_of(Form.Compound(Ap), requested);
+          check(sort_testable, label ++ ": out", expected_out, mold.out);
+          check(
+            list(sort_testable),
+            label ++ ": in_",
+            expected_in,
+            mold.in_,
+          );
+        };
+        check_ap("Ap at Exp", Sort.Exp, Sort.Exp, [Sort.Exp]);
+        check_ap("Ap at Pat", Sort.Pat, Sort.Pat, [Sort.Pat]);
+        check_ap("Ap at Typ", Sort.Typ, Sort.Typ, [Sort.Typ]);
+        check_ap(
+          "Ap at Any falls back to first row",
+          Sort.Any,
+          Sort.Exp,
+          [Sort.Exp],
+        );
+        check_ap(
+          "Ap at Mod falls back to first row",
+          Sort.Mod,
+          Sort.Exp,
+          [Sort.Exp],
         );
       },
     ),

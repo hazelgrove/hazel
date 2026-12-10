@@ -758,19 +758,6 @@ let defs_tbl: Hashtbl.t(family, list(def)) = {
   tbl;
 };
 let defs_of = (fam: family): list(def) => Hashtbl.find(defs_tbl, fam);
-let is_drv_sort = (s: Sort.t): bool =>
-  switch (s) {
-  | Drv(_) => true
-  | Any
-  | Pat
-  | Typ
-  | TPat
-  | Rul
-  | Exp
-  | Mod
-  | Sig
-  | MPat => false
-  };
 
 let unmolded_mold = (label: Label.t, sort: Sort.t): Mold.t =>
   switch (label) {
@@ -781,28 +768,20 @@ let unmolded_mold = (label: Label.t, sort: Sort.t): Mold.t =>
   };
 
 /* Fallback mold for a compound family asked for at a sort it has no row
- * at. A multi-token family keeps one of its OWN rows (staying in the
- * requested Drv / non-Drv layer when possible) so a tile with children
- * never wears a childless mold: a childless fallback has no inner sorts,
- * which made MakeTerm and Segment.remold_tile index past `in_` and raise
+ * at (in practice stored sort Sort.Any, from classify_label on a
+ * misplaced compound). A multi-token family falls back to its first
+ * declared row (rows_of / defs_of order — e.g. Exp for Ap and ListLit,
+ * Rul for Rule) so a tile with children never wears a childless mold: a
+ * childless fallback has no inner sorts, which made MakeTerm and
+ * Segment.remold_tile index past `in_` and raise
  * Invalid_argument("List.nth_exn ...") (formerly Failure("nth") — e.g.
  * a case rule in a module member parsed at Mod root). The sort mismatch
  * is for statics to report, not for the mold to erase. A single-token
  * family gets the Any-fallback. */
-let fallback_mold_of_family = (fam: family, ~want_drv: bool): Mold.t => {
+let fallback_mold_of_family = (fam: family): Mold.t => {
   let label = label_of_family(fam);
   switch (label, defs_of(fam)) {
-  | ([_, _, ..._], [first, ..._] as defs) =>
-    /* stay in the requested language layer: a `|`…`=>` asked for
-     * outside Drv is the case rule, not the derivation rule */
-    switch (
-      List.find(defs, ~f=(d: def) =>
-        Bool.equal(is_drv_sort(d.mold.out), want_drv)
-      )
-    ) {
-    | Some(d) => d.mold
-    | None => first.mold
-    }
+  | ([_, _, ..._], [first, ..._]) => first.mold
   /* a multi-token family with no rows would bring back the childless
    * mold (and the List.nth_exn crash); every such family has rows */
   | ([_, _, ..._], []) =>
@@ -834,7 +813,7 @@ let family_mold_tbl: Hashtbl.t((family, Sort.t), Mold.t) = {
           let any_mold =
             f == Parens
               ? Mold.mk_op(Sort.Any, [Sort.Any])
-              : fallback_mold_of_family(f, ~want_drv=false);
+              : fallback_mold_of_family(f);
           Hashtbl.add(tbl, (f, Sort.Any), any_mold);
         };
       },
@@ -844,14 +823,18 @@ let family_mold_tbl: Hashtbl.t((family, Sort.t), Mold.t) = {
 };
 
 /* The mold of a form at the tile's stored sort. By case:
- * - Compound with a family row at that out sort: that row.
- * - Compound, no row there (in particular sort=Any always: no form has
- *   out=Any; cached in family_mold_tbl under (fam, Any) at startup):
+ * - Compound with a family row whose out sort matches the requested
+ *   sort: that row (preferred via family_mold_tbl lookup).
+ * - Compound, no row matching the requested sort (in particular
+ *   sort=Any always: no form has out=Any; cached in family_mold_tbl
+ *   under (fam, Any) at startup):
  *   - Parens: wraps one child at the requested sort.
- *   - multi-token family: keeps one of its OWN rows, so a tile with
- *     children never wears a childless mold. That row's out sort is
- *     kept, so the mold's out can differ from the tile's stored sort
- *     (callers testing `mold.out` see the row's sort, not Any).
+ *   - multi-token family: falls back to the first declared row in
+ *     rows_of / defs_of order (e.g. Exp for Ap and ListLit, Rul for
+ *     Rule), so a tile with children never wears a childless mold. That
+ *     row's out sort is kept, so the mold's out can differ from the
+ *     tile's stored sort (callers testing `mold.out` see the row's
+ *     sort, not Any).
  *   - single-token family: the Any-fallback.
  * - Tok: the first atomic-candidate mold with that out sort
  *   (atomic_form declaration order), else the fallback at the stored
@@ -861,6 +844,9 @@ let family_mold_tbl: Hashtbl.t((family, Sort.t), Mold.t) = {
 let mold_of = (f: t, sort: Sort.t): Mold.t =>
   switch (f) {
   | Compound(fam) =>
+    /* Prefer the row whose out sort matches the requested sort; fall
+     * back to the cached Sort.Any entry (first declared row for
+     * multi-token families) only when no row matches. */
     switch (Hashtbl.find_opt(family_mold_tbl, (fam, sort))) {
     | Some(mold) => mold
     /* parens wrap one child at every sort, but the family table only
@@ -868,16 +854,7 @@ let mold_of = (f: t, sort: Sort.t): Mold.t =>
      * childless fallback would crash parenthesize at unregistered
      * sorts (Test_MakeTerm parenthesize-at-Any regression) */
     | None when fam == Parens => Mold.mk_op(sort, [sort])
-    | None =>
-      if (is_drv_sort(sort)) {
-        fallback_mold_of_family(fam, ~want_drv=true);
-      } else {
-        /* Non-Drv fallback matches the cached Sort.Any entry */
-        Hashtbl.find(
-          family_mold_tbl,
-          (fam, Sort.Any),
-        );
-      }
+    | None => Hashtbl.find(family_mold_tbl, (fam, Sort.Any))
     }
   | Tok(t) =>
     switch (
