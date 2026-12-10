@@ -19,11 +19,15 @@ let semi_token () =
 (* The prover's keywords. Matching them as separate rules overflows
    ocamllex's transition table, so `identifier` looks them up instead.
    The parser's `name` rule accepts most of them as names too; a word added
-   here needs an arm there. *)
+   here needs an arm there. `step` is not a keyword: the parser reads it as
+   a proof step from an IDENT. *)
 let prover_keywords : (string, token) Stdlib.Hashtbl.t =
   let t = Stdlib.Hashtbl.create 32 in
   List.iter ~f:(fun (k, v) -> Stdlib.Hashtbl.replace t k v)
-    [ ("theorem", THEOREM); ("proof", PROOF); ("forall", FORALL) ];
+    [ ("theorem", THEOREM); ("proof", PROOF); ("forall", FORALL);
+      ("rewrite", REWRITE); ("rewriteleft", REWRITELEFT);
+      ("with", WITH);
+      ("at", AT); ("index", INDEX); ("do", DO) ];
   t
 
 let advance_line lexbuf =

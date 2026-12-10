@@ -2276,10 +2276,180 @@ let renamed_binder_tests = (
   ],
 );
 
+/* Expressions embedded in proof steps get the same defensive parens as
+   any other expression. Steps inserted by the stepper UI are built, not
+   parsed, so they carry no explicit Parens node: `parenthesize` has to
+   descend through the proof to add them, otherwise a `fun`
+   in application-head position reparses as the argument being applied
+   inside the body (`(fun x -> 100 / x)(y)` printing as
+   `fun x -> 100 / x(y)`). */
+let built_fun_ap = (): Exp.t => {
+  let body = Test_Evaluator_Prelude.parse_exp({|100 / x|});
+  let pat = Pat.fresh(Var("x"));
+  let f = Exp.fresh(Fun(pat, body, None, None));
+  Exp.fresh(Ap(Forward, f, Test_Evaluator_Prelude.parse_exp({|y|})));
+};
+
+let theorem_around = (pf: TermBase.Proof.term): Exp.t =>
+  Exp.fresh(
+    Theorem(
+      Pat.fresh(Var("t")),
+      Test_Evaluator_Prelude.parse_exp({|1 == 1|}),
+      Proof.fresh(pf),
+      Exp.fresh(Var("t")),
+    ),
+  );
+
+let proof_paren_test =
+    (name: string, pf: TermBase.Proof.term, expected: string) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let printed = editable_print(theorem_around(pf));
+      check(string, "printed with defensive parens", expected, printed);
+      /* and it reparses to the same text */
+      switch (Parser.to_term(printed, ~root=Exp)) {
+      | Some(t) =>
+        check(string, "reparse fixed point", printed, editable_print(t))
+      | None => Alcotest.fail("failed to reparse: " ++ printed)
+      };
+    },
+  );
+
+let proof_embedded_paren_tests = {
+  let focus = (selector, step: TermBase.Proof.term): TermBase.Proof.term =>
+    Focus({
+      index: None,
+      selector,
+      body: Proof.fresh(step),
+    });
+  let refl: TermBase.Proof.term =
+    AxiomStep({
+      direction: Util.Direction.Right,
+      equality: Exp.fresh(Var("refl")),
+      instantiation: None,
+    });
+  (
+    "Defensive Parens: Proof-Embedded Expressions",
+    [
+      proof_paren_test(
+        {|focus selector: plain fun in application head|},
+        focus(built_fun_ap(), refl),
+        {|theorem t = 1 == 1 proof at (fun x -> 100 / x)(y) do rewrite refl end end in t|},
+      ),
+      /* A built `Seq` whose left arm is a wrapping form: the wrapping
+         form's body slot extends rightward (P.fun_ is looser than P.semi),
+         so without grouping parens `forall y => ?; step` reparses as
+         `Forall(y, Seq(?, eval))`. */
+      proof_paren_test(
+        {|Seq left arm: a wrapping form is parenthesized|},
+        Seq(
+          Proof.fresh(
+            Forall(Pat.fresh(Var("y")), Proof.fresh(EmptyHole)),
+          ),
+          Proof.fresh(EvalStep),
+        ),
+        {|theorem t = 1 == 1 proof(forall y => ?); step in t|},
+      ),
+      /* Control: `;` is associative and right-associative, so a
+         left-nested Seq still prints flat — no parens churn. */
+      proof_paren_test(
+        {|Seq left arm: a nested Seq still prints flat|},
+        Seq(
+          Proof.fresh(
+            Seq(
+              Proof.fresh(focus(Exp.fresh(Var("a")), EvalStep)),
+              Proof.fresh(focus(Exp.fresh(Var("b")), EvalStep)),
+            ),
+          ),
+          Proof.fresh(focus(Exp.fresh(Var("c")), EvalStep)),
+        ),
+        {|theorem t = 1 == 1 proof at a do step end; at b do step end; at c do step end in t|},
+      ),
+    ],
+  );
+};
+
+/* A focus's selector reads back as the same term from its `at … do`
+   slot, whatever form it is: the slot is delimited, so the selector needs
+   no parentheses. Checked with both parsers, and with the linebreaks the
+   printer puts in. */
+let selector_roundtrip_test = (~index=?, selector: string) =>
+  test_case(
+    selector,
+    `Quick,
+    () => {
+      let exp =
+        theorem_around(
+          Focus({
+            index: Option.map(~f=IdTagged.fresh, index),
+            selector: Test_Evaluator_Prelude.parse_exp(selector),
+            body: Proof.fresh(EvalStep),
+          }),
+        );
+      List.iter(
+        ~f=
+          inline => {
+            let printed =
+              print_seg(
+                ExpToSegment.exp_to_segment(
+                  exp,
+                  ~settings=ExpToSegment.Settings.editable(~inline),
+                ),
+              );
+            let reads_back = (parser: string, reparsed: option(Exp.t)) =>
+              switch (reparsed) {
+              | Some(reparsed) =>
+                check(
+                  Test_Evaluator_Prelude.dhexp_typ,
+                  parser ++ ": " ++ printed,
+                  exp,
+                  reparsed,
+                )
+              | None =>
+                Alcotest.fail(parser ++ " failed to reparse: " ++ printed)
+              };
+            reads_back("typing parser", Parser.to_term(printed, ~root=Exp));
+            reads_back(
+              "fast parser",
+              PersistentZipper.parse_text(~source="test", ~root=Exp, printed)
+              |> Option.map(~f=z =>
+                   MakeTerm.from_zip_for_sem(z, ~root=Exp).term
+                 ),
+            );
+          },
+        [true, false],
+      );
+    },
+  );
+
+let selector_roundtrip_tests = (
+  "Round-Trip: Focus Selectors",
+  [
+    selector_roundtrip_test("x"),
+    selector_roundtrip_test("f(x) + 1"),
+    selector_roundtrip_test("a == b"),
+    selector_roundtrip_test("a == b && c == d"),
+    selector_roundtrip_test("if a then b else c"),
+    selector_roundtrip_test("if $e then $e else $e"),
+    selector_roundtrip_test("case x | 0 => 1 | _ => 2 end"),
+    selector_roundtrip_test("fun x -> x + 1"),
+    selector_roundtrip_test("let y = 1 in y + 1"),
+    selector_roundtrip_test("a; b"),
+    selector_roundtrip_test("1 + (if a then b else c)"),
+    selector_roundtrip_test(~index=1, "x + 1"),
+    selector_roundtrip_test(~index=1, "if a then b else c"),
+    selector_roundtrip_test(~index=1, "let y = 1 in y + 1"),
+  ],
+);
+
 let all = [
   renamed_binder_tests,
   tests,
   pad_ids_tests,
+  proof_embedded_paren_tests,
+  selector_roundtrip_tests,
   roundtrip_tests,
   roundtrip_incomplete_tests,
   roundtrip_defensive_paren_tests,

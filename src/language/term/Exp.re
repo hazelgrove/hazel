@@ -802,7 +802,7 @@ let written_apart =
     map_term(~f_exp, ~f_typ, ~f_tpat, exp)
   );
 
-/* Does any name in `vs` occur free in `e`?
+/* Does any name in `vs` occur free in `e`, given `bound` already in scope?
  *
  * Binding structure follows the statics: a `let`'s binder scopes over its
  * body only (a recursive definition is elaborated to a `FixF`, which binds
@@ -816,7 +816,7 @@ let written_apart =
  * enclosing scope. Forms whose binders aren't tracked here (type binders,
  * module items) fall through too, which can only report a bound name as
  * free. */
-let occurs_free_any = (vs: list(Var.t), e: t): bool => {
+let occurs_free_any = (~bound: list(Var.t)=[], vs: list(Var.t), e: t): bool => {
   let found = ref(false);
   let rec f_exp = (bound: list(Var.t), cont, e: t): t => {
     if (! found^) {
@@ -901,6 +901,6 @@ let occurs_free_any = (vs: list(Var.t), e: t): bool => {
   and go = (bound, e) => ignore(map_term(~f_exp=f_exp(bound), e))
   and go_pat = (bound, p) => ignore(Pat.map_term(~f_exp=f_exp(bound), p))
   and go_typ = (bound, t) => ignore(Typ.map_term(~f_exp=f_exp(bound), t));
-  go([], e);
+  go(bound, e);
   found^;
 };

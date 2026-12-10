@@ -33,15 +33,18 @@ type node_or_list =
   | Node(Virtual_dom.Vdom.Node.t)
   | List(list(Virtual_dom.Vdom.Node.t));
 
-/* The theorem namespace. A theorem entry names a proposition, not a
-   value. Like the type namespace (`TVarEntry`), it is separate from
-   variables: a theorem and a variable of the same name don't shadow each
-   other. */
+/* The theorem namespace. A theorem entry names a judgment, not a value:
+   theorems and axioms. Like the type namespace (`TVarEntry`), it is
+   separate from variables: a theorem and a variable of the same name
+   don't shadow each other. */
 [@deriving (show({with_path: false}), sexp, yojson)]
 type theorem_entry = {
   name: Var.t,
   id: Id.t,
-  prop: TermBase.exp_t,
+  /* The proposition this entry asserts. `None` for the built-in axioms,
+     whose statements are rules in `NewAxioms.re` (see
+     `Statics.initial_theorems`). */
+  prop: option(TermBase.exp_t),
 };
 
 [@deriving (show({with_path: false}), sexp, yojson)]
@@ -73,6 +76,24 @@ let extend_tvar = (ctx: t, tvar_entry: tvar_entry): t =>
 
 let extend_theorem = (ctx: t, thm_entry: theorem_entry): t =>
   extend(ctx, TheoremEntry(thm_entry));
+
+/* `ctx` without the facts `about` holds of. The built-in axioms state no
+   proposition here, so they stay. */
+let forget_facts = (about: TermBase.exp_t => bool, ctx: t): t => {
+  ...ctx,
+  entries:
+    List.filter(
+      ~f=
+        fun
+        | TheoremEntry({prop: Some(fact), _}) => !about(fact)
+        | TheoremEntry({prop: None, _})
+        | VarEntry(_)
+        | ConstructorEntry(_)
+        | TVarEntry(_)
+        | LivelitEntry(_) => true,
+      ctx.entries,
+    ),
+};
 
 /* Raw: binds the name as given, so an alias bound here captures earlier
    types' references to its name. Statics binds a written binder through
@@ -111,6 +132,15 @@ let lookup_livelit = (ctx: t, name: string): option(LivelitCtx.raw_livelit) =>
     ~f=
       fun
       | LivelitEntry(v) when String.equal(v.name, name) => Some(v)
+      | _ => None,
+    ctx.entries,
+  );
+
+let lookup_theorem = (ctx: t, name: Var.t): option(theorem_entry) =>
+  List.find_map(
+    ~f=
+      fun
+      | TheoremEntry(h) when String.equal(h.name, name) => Some(h)
       | _ => None,
     ctx.entries,
   );
