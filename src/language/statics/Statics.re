@@ -1047,7 +1047,10 @@ and uexp_to_info_map =
                 | (false, []) => (acc_es, acc_tys, rest)
                 }
               );
-            (inferred_es, Some(ana_tys), true);
+            /* Each unexpected entry is marked on its own, but the tuple
+               still has more entries than expected, which is marked on
+               it. */
+            (inferred_es, Some(ana_tys), false);
           | (_, None) =>
             /* Matched by position with the unexpected labels set aside, as
                in (a=1, 2) against (Int, Int). If that fits and each
@@ -2600,10 +2603,9 @@ and uexp_to_info_map =
           [cons.elab_syn_ty, alt.elab_syn_ty],
           branch_ids,
         );
-      /* Each branch is cast to the type the branches meet at, so the value
-         has that type whichever branch runs. */
+      let branch_ty = branches_settle_on(cms_if, syn_if);
       let branch_elab = (branch: Info.exp, elab) =>
-        ascribe(ctx, elab, branch.elab_syn_ty, Some(syn_if));
+        ascribe(ctx, elab, branch.elab_syn_ty, Some(branch_ty));
       add(
         ~elab_term=
           If(
@@ -2612,9 +2614,9 @@ and uexp_to_info_map =
             branch_elab(alt, alt_elab),
           )
           |> rewrap,
-        ~elab_syn_ty=syn_if,
+        ~elab_syn_ty=branch_ty,
         ~syn_ty=
-          meet_syn_types(ctx, ~settled=syn_if, [cons.syn_ty, alt.syn_ty]),
+          meet_syn_types(ctx, ~settled=branch_ty, [cons.syn_ty, alt.syn_ty]),
         ~marks=cms_if,
         ~co_ctx=CoCtx.union([cond.co_ctx, cons.co_ctx, alt.co_ctx]),
         ~probe_targets=
@@ -2731,20 +2733,20 @@ and uexp_to_info_map =
           @ List.map(~f=Info.pat_probe_targets, ps')
           @ List.map(~f=Info.exp_probe_targets, es),
         );
-      /* Each branch is cast to the type the branches meet at, as for If. */
+      let branch_ty = branches_settle_on(marks_match, syn_ty_match);
       let es_elabs =
         List.map2_exn(es, es_elabs, ~f=(e: Info.exp, elab) =>
-          ascribe(ctx, elab, e.elab_syn_ty, Some(syn_ty_match))
+          ascribe(ctx, elab, e.elab_syn_ty, Some(branch_ty))
         );
       let elab_term =
         Match(scrut_elab, List.zip_exn(ps_elabs, es_elabs)) |> rewrap;
       add(
         ~elab_term,
-        ~elab_syn_ty=syn_ty_match,
+        ~elab_syn_ty=branch_ty,
         ~syn_ty=
           meet_syn_types(
             ctx,
-            ~settled=syn_ty_match,
+            ~settled=branch_ty,
             List.map(~f=(e: Info.exp) => e.syn_ty, es),
           ),
         ~marks=marks_match',

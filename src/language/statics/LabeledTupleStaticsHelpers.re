@@ -115,8 +115,9 @@ let expected_labels_of_ana = (ctx: Ctx.t, ana: Typ.t): option(list(string)) =>
 
 /* Why a tuple of type `syn` does not fit the tuple type `ana`, when their
    shapes differ: their sizes and, if the tuple has labels, the labels it is
-   missing or should not have. None when either is not a tuple, or is the
-   empty one, or their shapes agree: the types say more. */
+   missing. A label it should not have is not said here: it is marked on its
+   own entry. None when either is not a tuple, or is the empty one, or their
+   sizes agree and no label is missing: the types say more. */
 let shape_mismatch_message =
     (ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t): option(string) => {
   let labels = (ty: Typ.t) =>
@@ -154,40 +155,42 @@ let shape_mismatch_message =
     let missing =
       List.is_empty(actual_names)
         ? [] : List.filter(expected_names, ~f=not_in(actual_names));
-    let unexpected = List.filter(actual_names, ~f=not_in(expected_names));
-    if (List.length(expected) == List.length(actual)
-        && List.is_empty(missing)
-        && List.is_empty(unexpected)) {
-      None;
-    } else {
-      let size = labels => {
-        let n = List.length(labels);
-        Printf.sprintf("%d element%s", n, n == 1 ? "" : "s");
-      };
-      let quoted = names =>
-        String.concat(
-          ~sep=", ",
-          List.map(names, ~f=Token.quote_label_when_necessary),
-        );
-      let with_labels = names =>
-        List.is_empty(names) ? "" : " with labels " ++ quoted(names);
-      let extra = (what, names) =>
-        switch (names) {
-        | [] => ""
-        | [_] => Printf.sprintf("; %s label %s", what, quoted(names))
-        | _ => Printf.sprintf("; %s labels %s", what, quoted(names))
-        };
-      Some(
-        Printf.sprintf(
-          "Expecting a tuple of %s%s but got %s%s%s%s",
-          size(expected),
-          with_labels(expected_names),
-          size(actual),
-          with_labels(actual_names),
-          extra("missing", missing),
-          extra("unexpected", unexpected),
-        ),
+    let size = labels => {
+      let n = List.length(labels);
+      Printf.sprintf("%d element%s", n, n == 1 ? "" : "s");
+    };
+    let quoted = names =>
+      String.concat(
+        ~sep=", ",
+        List.map(names, ~f=Token.quote_label_when_necessary),
       );
+    let sizes =
+      List.length(expected) == List.length(actual)
+        ? None
+        : Some(
+            Printf.sprintf(
+              "Expecting a tuple of %s but got %s",
+              size(expected),
+              size(actual),
+            ),
+          );
+    let missing_labels =
+      switch (missing) {
+      | [] => None
+      | [_] => Some("missing label " ++ quoted(missing))
+      | _ => Some("missing labels " ++ quoted(missing))
+      };
+    switch (sizes, missing_labels) {
+    | (None, None) => None
+    | (Some(sizes), None) => Some(sizes)
+    | (Some(sizes), Some(missing_labels)) =>
+      Some(sizes ++ "; " ++ missing_labels)
+    | (None, Some(missing_labels)) =>
+      Some(
+        String.capitalize(missing_labels)
+        ++ "; expecting labels "
+        ++ quoted(expected_names),
+      )
     };
   | _ => None
   };

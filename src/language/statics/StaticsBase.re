@@ -289,6 +289,13 @@ let fixed_typ = (ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t): Typ.t =>
 let refined_by_ana = (info: Info.exp): Typ.t =>
   fixed_typ(info.ctx, info.ana, info.elab_syn_ty);
 
+/* The type branches are each cast to, so the value has it whichever branch
+   runs: the type they meet at, `met`, or `?` where they do not meet, as
+   `marks` (the marks for their meet) say. Then the disagreement is marked
+   and the elaboration is still well-typed. */
+let branches_settle_on = (marks: list(Mark.t), met: Typ.t): Typ.t =>
+  List.is_empty(marks) ? met : Unknown(SynSwitch) |> Typ.temp;
+
 /* The syn type of several things written together (list elements, branches):
    their meet. If they have none, the type they were settled to, `settled`:
    where they disagree, the disagreement is marked on whichever of them
