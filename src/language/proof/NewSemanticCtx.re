@@ -167,6 +167,39 @@ let add_from_pattern =
   };
 };
 
+/* A hypothesis goes only in the theorem namespace: not in the variable
+   namespace (no `Ctx.VarEntry`, so its name is free as far as the
+   statics are concerned) and not in `env` (it is not a value, so
+   substitution and evaluation never see it).
+
+   The name is used as given, never freshened: an inner `h` shadows
+   the outer one rather than becoming `h'`. Citation
+   resolves innermost-first because `Ctx.extend` prepends and
+   `Ctx.lookup_theorem` takes the first match. To keep a shadowed fact
+   citable, name it at introduction (`assume h = e`, `have h = e`)
+   or re-bind it with `alias h = <fact> => ...`. */
+let add_hypothesis = (t: t, name: Var.t, hyp: Exp.t): (t, Binding.t) => {
+  let id = Id.mk();
+  (
+    {
+      ...t,
+      ctx:
+        Ctx.extend_theorem(
+          t.ctx,
+          {
+            name,
+            id,
+            prop: Some(hyp),
+          },
+        ),
+    },
+    {
+      id,
+      name,
+    },
+  );
+};
+
 /* The variables the theorem with this id mentions that the program has
    rebound since it was stated, or none if it is not captured. */
 let rebound = (t: t, id: Id.t): list(Var.t) =>
@@ -187,6 +220,7 @@ let facts_by_capture =
   |> List.partition_tf(~f=((_, id, _)) => List.is_empty(rebound(t, id)));
 
 let facts = (t: t) => fst(facts_by_capture(t));
+let captured_facts = (t: t) => snd(facts_by_capture(t));
 
 /* The statement of the fact `name` cites, the nearest theorem-namespace
    entry of that name, or the variables it mentions that the program has

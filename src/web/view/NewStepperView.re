@@ -807,6 +807,8 @@ module Update = {
               switch (row.kind) {
               | Step(Body(rows))
               | Step(Focus(rows)) => chain(None, rows)
+              | Step(Premises({sub, body})) =>
+                chain(None, sub) @ chain(None, body)
               | Step(Leaf)
               | Hole
               | End => []
@@ -1011,10 +1013,12 @@ module Update = {
 };
 
 module Focus = {
-  /* Which sub-editor of a step: a form's argument. */
+  /* Which sub-editor of a step: a form's argument, or the name it gives a
+   * fact. */
   [@deriving (show({with_path: false}), sexp, yojson)]
   type slot =
-    | Arg;
+    | Arg
+    | Name;
 
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t =
@@ -1091,6 +1095,11 @@ module View = {
       Rows.single_step(step)
       |> Option.value_map(~default="focus", ~f=justification)
     | Forall(_) => "forall"
+    | Assume(_) => "assume"
+    | Revert(_) => "revert"
+    | Generalize(_) => "generalize"
+    | Have(_) => "have"
+    | Alias(_) => "alias"
     | EmptyHole
     | Invalid(_)
     | MultiHole(_)
@@ -1988,6 +1997,9 @@ module View = {
         |> Option.value(~default=[])
       | _ => []
       };
+    /* Punctuation that hugs the word before it: `,` and `)`. */
+    let bar_punct = text =>
+      div_c("step-arm-word step-arm-punct", [Node.text(text)]);
     /* The steps written for `steps` at `row`: bridged to the step after a
      * hole, with each focus's selector generalized. */
     let final_steps = (row: Rows.t, steps: list(Proof.t)) =>
@@ -2046,6 +2058,19 @@ module View = {
         step.term,
       ) {
       | (None, _, _, _) => Ui_effect.Ignore
+      /* The bar of an `assume` or `have` has a box to type the
+       * proposition into only while it is a hole; once written, the bar
+       * names the fact. */
+      | (
+          Some(patch),
+          None,
+          Some(arg_id),
+          Assume({term: EmptyHole, _}, _, _) |
+          Have({term: EmptyHole, _}, _, _, _),
+        ) =>
+        into(patch, arg_id, Arg)
+      | (Some(patch), None, Some(_), Assume(_) | Have(_)) =>
+        write_patch(row, steps, patch)
       | (Some(patch), None, Some(arg_id), _) => into(patch, arg_id, Arg)
       | (Some(patch), None, None, _)
       | (Some(patch), Some(_), _, _) => write_patch(row, steps, patch)
@@ -2333,6 +2358,17 @@ module View = {
           ~dots,
           ~block,
           (),
+        )
+        @ (
+          switch (Rows.continuation(row)) {
+          | Some(rows) =>
+            rows_view(
+              ~top,
+              ~prev_broken=Rows.Status.broken_mark(status),
+              rows,
+            )
+          | None => []
+          }
         );
       | Hole
       | End =>
@@ -2484,13 +2520,20 @@ module View = {
       ];
       let dark = sections => [div_c("step-section arm", sections)];
       /* The step's `i`-th child in the proof text, edited in place. */
-      let editor = (i, fallback) =>
+      let editor = (~slot=Focus.Arg, i, fallback) =>
         splice(
           ~step,
-          ~slot=Arg,
+          ~slot,
           ~target=SubEditor.Target.child(~anchor=Proof.rep_id(step), i),
           fallback,
         );
+      /* `assume`'s fact: its proposition, then its name. The named form
+       * puts the name first in the text, at child 0. */
+      let named_fact = (prop: Exp.t, name: Pat.t) => [
+        editor(1, Exp(prop)),
+        bar_word("as"),
+        editor(~slot=Name, 0, Pat(name)),
+      ];
       switch (nested, step.term) {
       | (Body(rows), Forall(p, _)) =>
         dark(
@@ -2500,10 +2543,68 @@ module View = {
             chain(rows),
           ),
         )
+      | (Body(rows), Assume(e, name, _)) =>
+        dark(
+          arm([bar_keyword("assume")] @ named_fact(e, name), chain(rows)),
+        )
+      | (Body(rows), Revert(e, inst, _)) =>
+        let with_ =
+          switch (inst) {
+          | Some((var, value)) => [
+              bar_word("with"),
+              editor(1, Exp(var)),
+              bar_word("="),
+              editor(2, Exp(value)),
+            ]
+          | None => []
+          };
+        dark(
+          arm(
+            [bar_keyword("revert"), editor(0, Exp(e))]
+            @ with_
+            @ [bar_word("into the goal as a premise")],
+            chain(rows),
+          ),
+        );
+      | (Body(rows), Generalize(e, _)) =>
+        dark(
+          arm(
+            [
+              bar_keyword("generalize"),
+              editor(0, Exp(e)),
+              bar_word("back into a forall"),
+            ],
+            chain(rows),
+          ),
+        )
+      /* A `have` keeps its goal, so the goal above the block shows again
+       * below it. The block says why: its top bar what is shown first, and
+       * its foot, closing the block, the fact the goal below is proved
+       * with. The proposition is edited in the top bar, the name in the
+       * foot. */
+      | (Premises({sub, _}), Have(e, name, _, _)) =>
+        let prop = editor(1, Exp(e));
+        let name = editor(~slot=Name, 0, Pat(name));
+        dark(
+          arm([bar_keyword("first show"), prop], chain(sub))
+          @ [
+            div_c(
+              "step-arm-bar step-arm-foot",
+              [
+                bar_keyword("then, assuming"),
+                name,
+                bar_word(":"),
+                derived(Exp(e)),
+                bar_punct(","),
+                bar_word("continue:"),
+              ],
+            ),
+          ],
+        );
       /* Not an arm: the part the goal above underlines, rewritten in a box
        * an arrow runs to from that part, as the write box's does. */
       | (Focus(rows), Focus(_)) => focus_box(row, rows)
-      | (Leaf | Body(_) | Focus(_), _) => []
+      | (Leaf | Body(_) | Premises(_) | Focus(_), _) => []
       };
     }
     /* A focus's steps, in a box an arrow runs to from the part they

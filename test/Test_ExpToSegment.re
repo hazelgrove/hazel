@@ -1317,6 +1317,53 @@ let defensive_idempotence_tests = (
       {|Forall with arrow-type ascription|},
       {|forall f:(Int -> Int) -> f == f|},
     ),
+    /* The stepper builds left-nested chains. */
+    test_case(
+      {|Left-nested proof chain ending in an assume keeps its scope|},
+      `Quick,
+      () => {
+        let flatten_left = (p: Proof.t): Proof.t =>
+          switch (p.term) {
+          | Seq({term: Parens(inner), _}, rest) => {
+              ...p,
+              term: Seq(inner, rest),
+            }
+          | _ => p
+          };
+        let grouped =
+          Test_Evaluator_Prelude.parse_exp(
+            {|theorem t = 1 == 1 proof (step; assume h = 1 == 1 => ?); step in t|},
+          );
+        let left_nested =
+          grouped
+          |> Exp.map_term(~f_exp=(continue, e) =>
+               switch (e.term) {
+               | Theorem(p, stmt, proof, body) => {
+                   ...e,
+                   term: Theorem(p, stmt, flatten_left(proof), body),
+                 }
+               | _ => continue(e)
+               }
+             );
+        let reread =
+          Test_Evaluator_Prelude.parse_exp(editable_print(left_nested));
+        check(
+          bool,
+          "reads back with parens around the chain",
+          true,
+          Equality.(
+            equality({
+              ...syntactic_settings,
+              ignore_parens: false,
+            }).
+              exp
+          )(
+            reread,
+            grouped,
+          ),
+        );
+      },
+    ),
     defensive_idempotence_test(
       {|Fun with ascribed pattern|},
       {|fun (x : Int) -> x|},
@@ -2339,6 +2386,15 @@ let proof_embedded_paren_tests = {
         {|focus selector: plain fun in application head|},
         focus(built_fun_ap(), refl),
         {|theorem t = 1 == 1 proof at (fun x -> 100 / x)(y) do rewrite refl end end in t|},
+      ),
+      proof_paren_test(
+        {|assume hypothesis: fun in application head|},
+        Assume(
+          built_fun_ap(),
+          Pat.fresh(Var("h")),
+          Proof.fresh(EmptyHole),
+        ),
+        {|theorem t = 1 == 1 proof assume h = (fun x -> 100 / x)(y) => ? in t|},
       ),
       /* A built `Seq` whose left arm is a wrapping form: the wrapping
          form's body slot extends rightward (P.fun_ is looser than P.semi),

@@ -6314,6 +6314,57 @@ let proof_word_tests = {
     | _ => None
     };
   };
+  /* The proof typed into a theorem's proof hole, as a term. `assume` has
+   * only its named form, so typing the keyword alone gives its name,
+   * proposition and body slots. */
+  let typed_proof = (text: string): Language.Proof.t => {
+    let z =
+      perform(
+        parse_with_caret("theorem t = 1 == 1 proof ¦ in t"),
+        string_to_ltr_actions(text),
+      );
+    switch (MakeTerm.from_zip_for_sem(z, ~root=Exp).term.term) {
+    | Theorem(_, _, proof, _) => proof
+    | _ => fail("not a theorem: " ++ text)
+    };
+  };
+  let assume_test = (text, expected) =>
+    test_case("`" ++ text ++ "` typed in a proof is an assume", `Quick, () =>
+      check(
+        option(triple(string, string, string)),
+        text,
+        Some(expected),
+        switch (typed_proof(text).term) {
+        | Assume(e, x, body) =>
+          Some((
+            Language.Exp.show_term(e.term),
+            Language.Pat.show_term(x.term),
+            Language.Proof.show_term(body.term),
+          ))
+        | _ => None
+        },
+      )
+    );
+  /* `have` has only its named form, so typing the keyword alone gives
+   * its name, proposition, subproof and body slots. */
+  let have_test = (text, expected) =>
+    test_case("`" ++ text ++ "` typed in a proof is a have", `Quick, () =>
+      check(
+        option(list(string)),
+        text,
+        Some(expected),
+        switch (typed_proof(text).term) {
+        | Have(e, x, sub, body) =>
+          Some([
+            Language.Pat.show_term(x.term),
+            Language.Exp.show_term(e.term),
+            Language.Proof.show_term(sub.term),
+            Language.Proof.show_term(body.term),
+          ])
+        | _ => None
+        },
+      )
+    );
   let rewrite_test = (proof, expected) =>
     test_case(proof, `Quick, () =>
       check(
@@ -6323,23 +6374,75 @@ let proof_word_tests = {
         typed_rewrite(proof),
       )
     );
+  /* A focus typed by hand, and its index: `index` switches the focus to
+   * its indexed form, and a name it is a prefix of switches it back. */
+  let focus_test = (text, expected: option(int)) =>
+    test_case("`" ++ text ++ "` typed in a proof is a focus", `Quick, () =>
+      check(
+        option(option(int)),
+        text,
+        Some(expected),
+        switch (typed_proof(text).term) {
+        | Focus({index, _}) =>
+          Some(Option.map(~f=Language.Annotated.term_of, index))
+        | _ => None
+        },
+      )
+    );
   [
-    in_case_rule("from"),
+    focus_test("at 1 + 1 do step end", None),
+    focus_test("at 1 + 1 index 1 do step end", Some(1)),
+    focus_test("at 1 + 1 index 0 do step end", Some(0)),
+    focus_test("at indexes do step end", None),
+    focus_test("at indexes index 2 do step end", Some(2)),
+    in_case_rule("at"),
     in_case_rule("rewrite"),
     in_case_rule("rewriteleft"),
+    in_case_rule("assume"),
+    assume_test("assume", ("EmptyHole", "EmptyHole", "EmptyHole")),
+    have_test("have", ["EmptyHole", "EmptyHole", "EmptyHole", "EmptyHole"]),
+    have_test(
+      "have h = true proof step => ?",
+      ["(Var \"h\")", "(Atom (Bool true))", "EvalStep", "EmptyHole"],
+    ),
+    /* "=" is a prefix of "==" and "=>": typed after the name's "=", they
+     * stay in the proposition and the body. */
+    test_case(
+      "`have h = 1 == 1 proof ? => ?` typed in a proof keeps its equality",
+      `Quick,
+      () =>
+      check(
+        bool,
+        "a have named h proving an equation",
+        true,
+        switch (typed_proof("have h = 1 == 1 proof ? => ?").term) {
+        | Have(
+            {term: BinOp(Poly(Equals), _, _), _},
+            {term: Var("h"), _},
+            {term: EmptyHole, _},
+            {term: EmptyHole, _},
+          ) =>
+          true
+        | _ => false
+        },
+      )
+    ),
+    assume_test(
+      "assume h = true => ?",
+      ("(Atom (Bool true))", "(Var \"h\")", "EmptyHole"),
+    ),
     rewrite_test("rewrite h end", ("Right", false)),
     rewrite_test("rewriteleft h end", ("Left", false)),
     rewrite_test("rewrite h with n = 1 end", ("Right", true)),
     rewrite_test("rewriteleft h with n = 1 end", ("Left", true)),
-    test_case(
-      "`from` typed in an induction's rule is a proof step", `Quick, () =>
+    test_case("`at` typed in an induction's rule is a proof step", `Quick, () =>
       check(
         list(string),
-        "from",
+        "at",
         ["Proof"],
         typed_at(
           "theorem t = 1 == 1 proof induction n | 0 => ¦ end in t",
-          "from",
+          "at",
         ),
       )
     ),
