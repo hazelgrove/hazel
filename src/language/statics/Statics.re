@@ -1548,7 +1548,18 @@ and uexp_to_info_map =
         | None =>
           let num_args = List.length(args);
           switch (MatchedTyp.args(ctx, ty_in, num_args)) {
-          | Ok(ty_ins) =>
+          | Ok(fields) =>
+            let args =
+              LabeledTuple.rearrange(
+                Typ.match_tup_label,
+                TupleEntry.get_label,
+                fields,
+                args,
+                TupleEntry.with_inferred_label,
+              );
+            let arg_values = List.map(args, ~f=TupleEntry.value);
+            let ty_ins =
+              List.map(fields, ~f=LabeledTupleStaticsHelpers.value_ana(ctx));
             let ((args_infos, args_elabs), m) =
               map_m_go(
                 m,
