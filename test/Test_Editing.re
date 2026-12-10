@@ -3501,7 +3501,7 @@ let label_sort_tests = {
                    Tile.mold(t).out,
                    TermData.sort(t.id, syntax.term_data),
                  );
-                 switch (Id.Map.find_opt(t.id, syntax.terms)) {
+                 switch (Id.Map.find(syntax.terms, t.id)) {
                  | Some(Exp(_)) => ()
                  | Some(any) =>
                    fail(text ++ ": term is " ++ Language.Any.show(any))
