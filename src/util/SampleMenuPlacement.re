@@ -31,20 +31,40 @@ let place = (menu: Js.t(Dom_html.element)): unit =>
     Menu.set_open_class(menu, Some(dir));
   };
 
-let update_all = (): unit => {
-  let menus =
-    Dom_html.document##querySelectorAll(
-      Js.string(".sample-context-menu:not(.floating-fixed)"),
-    );
-  for (i in 0 to menus##.length - 1) {
-    switch (menus##item(i) |> Js.Opt.to_option) {
-    | Some(menu) =>
-      let menu: Js.t(Dom_html.element) = Js.Unsafe.coerce(menu);
-      /* Shown: open (dropdown-active) or the sticky ('/') focal sample's */
-      if (menu##getClientRects##.length > 0) {
-        place(menu);
+let place_if_shown = (menu: Js.t(Dom_html.element)): unit =>
+  /* Shown: open (dropdown-active) or the sticky ('/') focal sample's */
+  if (menu##getClientRects##.length > 0) {
+    place(menu);
+  };
+
+/* ProbeProj only renders `.sample-context-menu` while `open_id` is Some or
+ * `sticky` ('/') is on. Skip DOM work on idle frames, look up a single open
+ * menu by id, and scan with querySelectorAll only in sticky mode. */
+let update_all = (~open_id: option(string), ~sticky: bool): unit =>
+  if (sticky) {
+    let menus =
+      Dom_html.document##querySelectorAll(
+        Js.string(".sample-context-menu:not(.floating-fixed)"),
+      );
+    for (i in 0 to menus##.length - 1) {
+      switch (menus##item(i) |> Js.Opt.to_option) {
+      | Some(menu) => place_if_shown(Js.Unsafe.coerce(menu))
+      | None => ()
       };
+    };
+  } else {
+    switch (open_id) {
     | None => ()
+    | Some(id) =>
+      switch (JsUtil.get_elem_by_id_opt(id)) {
+      | Some(menu)
+          when
+            !
+              Js.to_bool(
+                menu##.classList##contains(Js.string("floating-fixed")),
+              ) =>
+        place_if_shown(menu)
+      | _ => ()
+      }
     };
   };
-};
