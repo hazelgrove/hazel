@@ -22,27 +22,26 @@ module Model = {
     },
     result: EvalResult.Model.init,
   };
+  /* Saved cells may also hold a `result` field (stepper and theorem state),
+     which is ignored: a cell is re-evaluated when it loads. */
   [@deriving (show({with_path: false}), sexp, yojson)]
-  type persistent = {
-    editor: CodeEditable.Model.persistent,
-    result: EvalResult.Model.persistent,
-  };
+  [@sexp.allow_extra_fields]
+  [@yojson.allow_extra_fields]
+  type persistent = {editor: CodeEditable.Model.persistent};
 
   let persist = (model: t): persistent => {
     editor: model.editor |> CodeEditable.Model.persist,
-    result: model.result |> EvalResult.Model.persist,
   };
 
-  let unpersist = (~settings as _=?, {editor, result}: persistent): t => {
+  let unpersist = (~settings as _=?, {editor}: persistent): t => {
     editor: CodeEditable.Model.unpersist(editor),
-    result: EvalResult.Model.unpersist(result),
+    result: EvalResult.Model.init,
   };
 
   /* A cell holding a slide's stored source, with an un-run result.
      Slide sources are text-backed zippers (see PersistentZipper). */
   let from_persistent_zipper = (~root, zipper: PersistentZipper.t): persistent => {
     editor: zipper |> Editor.Model.mk_persistent(~root),
-    result: EvalResult.Model.init |> EvalResult.Model.persist,
   };
 
   let to_string = (model: t) => model.editor |> CodeEditable.Model.to_string;

@@ -68,7 +68,6 @@ module Model = {
         show_settings: false,
         show_hidden_steps: false,
         enable_proof: false,
-        new_prover: false,
         project_tables: false,
       },
     },
@@ -138,7 +137,6 @@ module Update = {
     | ShowRecord
     | ForceShowRecord
     | EnableProof
-    | NewProver
     | ShowCaseClauses
     | ShowFnBodies
     | ShowAscriptionSteps
@@ -281,10 +279,6 @@ module Update = {
           | EnableProof => {
               ...evaluation,
               enable_proof: !evaluation.enable_proof,
-            }
-          | NewProver => {
-              ...evaluation,
-              new_prover: !evaluation.new_prover,
             }
           | ProjectTables => {
               ...evaluation,

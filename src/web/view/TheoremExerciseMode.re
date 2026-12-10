@@ -37,10 +37,13 @@ module Model = {
     editing_flags,
   };
 
+  /* Saved exercises may also hold a `theorem` field (the theorem cell's
+     evaluation state), which is ignored: that cell is re-evaluated. */
   [@deriving (show({with_path: false}), sexp, yojson)]
+  [@sexp.allow_extra_fields]
+  [@yojson.allow_extra_fields]
   type persistent = {
     lemmas: CellEditor.Model.persistent,
-    theorem: EvalResult.Model.persistent,
     /* The theorem cell, where the student writes the proof. Exercises
        saved without it start from the spec's theorem. */
     [@sexp.default None] [@yojson.default None]
@@ -49,7 +52,6 @@ module Model = {
 
   let persist = (model: t): persistent => {
     lemmas: model.cells.lemmas |> CellEditor.Model.persist,
-    theorem: model.cells.theorem.result |> EvalResult.Model.persist,
     theorem_editor:
       Some(model.cells.theorem.editor |> CodeEditable.Model.persist),
   };
@@ -74,7 +76,7 @@ module Model = {
               CellEditor.Model.mk(Editor.Model.mk(spec.theorem, ~root=Exp)).
                 editor
             },
-          result: persistent.theorem |> EvalResult.Model.unpersist,
+          result: EvalResult.Model.init,
         },
       },
       editing_flags: editing_flags_false,
@@ -347,7 +349,7 @@ module Update = {
       |> EditorUtil.append_exp(
            _,
            just_prelude_term
-           |> Language.ProofHacks.strip_theorems
+           |> Language.ProofSyntax.strip_theorems
            |> Language.Exp.replace_all_ids,
          )
       |> EditorUtil.append_exp(_, just_theorem_term);
@@ -607,15 +609,7 @@ module View = {
 
     let score_view =
       Grading.score_view(
-        (
-          globals.settings.core.evaluation.new_prover
-            ? NewTheorems.Model.get_score(
-                model.cells.theorem.result.theorems,
-              )
-            : Theorems.Model.get_score(
-                model.cells.theorem.result.old_theorems,
-              )
-        )
+        NewTheorems.Model.get_score(model.cells.theorem.result.theorems)
         |> Option.value(~default=(Float.nan, Float.nan)),
       );
 
