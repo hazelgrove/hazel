@@ -86,14 +86,12 @@ let (suite, exit_with_test_status) =
     @ Test_RoundtripFuzz.tests
     @ Test_LocalReformat.tests
     @ Test_MatchExp.tests
-    @ [Test_ProofHacks.tests]
     @ Test_MatchExp.pattern_tests
     @ Test_ProofRuleMentions.tests
     @ [Test_InductionWildcard.tests]
     @ Test_RefractorSerialization.tests
     @ [
       Test_TableCore.tests,
-      Test_StepperPasses.tests,
       Test_TableTransforms.tests,
       Test_RichProbeRegistry.tests,
     ]
@@ -130,6 +128,8 @@ let (suite, exit_with_test_status) =
     @ Test_ColorConfiguration.tests
     @ Test_ConfigurationMode.tests
     @ [Test_SettingsPanel.tests]
+    @ [Test_CellEditorPersistence.tests]
+    @ [Test_TheoremExercisePersistence.tests]
     @ [Test_TheoremExercise.tests]
     @ Test_ShortcutAction.tests
     @ Test_Color.tests

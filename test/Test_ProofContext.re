@@ -9,13 +9,7 @@ open Poly;
  * reference is the evaluator checking the same program with its full
  * statics. */
 
-let settings = {
-  ...CoreSettings.on,
-  evaluation: {
-    ...CoreSettings.on.evaluation,
-    new_prover: true,
-  },
-};
+let settings = CoreSettings.on;
 
 let cached_statics = (term: Exp.t): CachedStatics.t =>
   CachedStatics.init_from_term(~settings, ~is_dynamic_term=false, term);
