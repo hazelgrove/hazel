@@ -1111,6 +1111,98 @@ let nth_crash_tests = [
       );
     },
   ),
+  test_case(
+    "stray rule at non-Exp sort: completion ignores it",
+    `Quick,
+    () => {
+      /* A misplaced Compound(Rule) tile carries stored sort Any while its
+         fallback mold has out = Rul. At a non-Exp sort (e.g. Mod),
+         completion leaves the stray rule untouched rather than wrapping
+         or crashing on it. */
+      let stray_rule =
+        Piece.mk_tile(
+          Form.classify_label(Sort.Mod, ["|", "=>"]),
+          [[Piece.mk_tile(Form.classify_label(Sort.Pat, ["x"]), [])]],
+        );
+      let seg = [
+        Piece.mk_tile(Form.classify_label(Sort.Exp, ["1"]), []),
+        stray_rule,
+        Piece.mk_tile(Form.classify_label(Sort.Exp, ["2"]), []),
+      ];
+      let result =
+        CanonicalCompletion.complete_segment_deep(~sort=Sort.Mod, seg);
+      check(
+        Alcotest.int,
+        "no insertions",
+        0,
+        List.length(result.insertions),
+      );
+      check(
+        Alcotest.int,
+        "no shard records",
+        0,
+        List.length(result.shard_records),
+      );
+      check(
+        string_testable,
+        "segment unchanged (no case wrap)",
+        "1|x=>2",
+        print_seg(result.completed_seg),
+      );
+    },
+  ),
+  test_case(
+    "stray rule walls off an incomplete opener (Tile.is_case_rule)",
+    `Quick,
+    () => {
+      /* A misplaced rule tile (form = Compound(Rule), stored sort = Any)
+         is recognized by Tile.is_case_rule, so completion of a preceding
+         incomplete opener stops before the stray rule instead of
+         swallowing it. */
+      let stray_rule =
+        Piece.mk_tile(
+          Form.classify_label(Sort.Exp, ["|", "=>"]),
+          [[Piece.mk_tile(Form.classify_label(Sort.Pat, ["x"]), [])]],
+        );
+      let open_paren =
+        Piece.Tile({
+          id: Id.mk(),
+          form: Form.Compound(Parens),
+          sort: Sort.Exp,
+          shards: [0],
+          children: [],
+        });
+      let seg = [
+        open_paren,
+        Piece.mk_tile(Form.classify_label(Sort.Exp, ["1"]), []),
+        stray_rule,
+        Piece.mk_tile(Form.classify_label(Sort.Exp, ["2"]), []),
+      ];
+      let result =
+        CanonicalCompletion.complete_segment_deep(~sort=Sort.Rul, seg);
+      check(
+        string_testable,
+        "paren closes before stray rule",
+        "(1)|x=>2",
+        print_seg(result.completed_seg),
+      );
+    },
+  ),
+  test_case(
+    "stray rule inside if-without-else: else stops before rule",
+    `Quick,
+    () => {
+      let seg = must_parse("case 1 | 1 => if true then 2  3 | _ => 4 end");
+      let result =
+        CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
+      check(
+        string_testable,
+        "if completes before stray rule",
+        "case 1 | 1 => if true then 2  ~3else? | _ => 4 end",
+        print_seg(result.completed_seg),
+      );
+    },
+  ),
 ];
 
 let case_repair_tests = [
