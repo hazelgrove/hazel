@@ -130,7 +130,7 @@ let tutorials_keep_indentation = () =>
          |> List.iter(~f=line =>
               check(
                 bool,
-                rel ++ " " ++ part ++ ": " ++ Stdlib.String.escaped(line),
+                rel ++ " " ++ part ++ ": " ++ String.escaped(line),
                 true,
                 List.mem(source_lines, line, ~equal=String.equal),
               )
