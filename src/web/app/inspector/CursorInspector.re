@@ -150,7 +150,7 @@ let held_tint =
   );
 
 let source_attrs =
-    (~globals: Globals.t, ~clickable: bool, stamps: list(Id.t))
+    (~globals: Globals.t, ~definition: option(Id.t), stamps: list(Id.t))
     : list(Attr.t) => {
   let tint =
     switch (held_tint(globals.type_sources.held, stamps)) {
@@ -171,23 +171,18 @@ let source_attrs =
             Float.of_int(evt##.clientX),
             Float.of_int(evt##.clientY),
             stamps,
+            definition,
           ),
         ),
       ])
     ),
-  ]
-  @ (
-    clickable
-      ? [
-        Attr.on_click(_ =>
-          Effect.Many([
-            Effect.Stop_propagation,
-            globals.inject_global(ToggleTypeSource(stamps)),
-          ])
-        ),
-      ]
-      : []
-  );
+    Attr.on_click(_ =>
+      Effect.Many([
+        Effect.Stop_propagation,
+        globals.inject_global(ToggleTypeSource(stamps)),
+      ])
+    ),
+  ];
 };
 
 /* A type as it reads at the cursor among the types shown with it,
@@ -226,16 +221,17 @@ let view_type =
     | (Some({site: None, tag: None, _}) | None, None) => None
     | (Some({site: None, tag: None, _}) | None, Some(stamps)) =>
       Some({
-        attrs: source_attrs(~globals, ~clickable=true, stamps),
+        attrs: source_attrs(~globals, ~definition=None, stamps),
         after: [],
       })
-    | (Some({site, tag, _}), stamps) =>
+    | (Some({site, tag, _}), None) =>
       Some({
-        attrs:
-          Option.value_map(site, ~default=[], ~f=link)
-          @ Option.value_map(stamps, ~default=[], ~f=stamps =>
-              source_attrs(~globals, ~clickable=Option.is_none(site), stamps)
-            ),
+        attrs: Option.value_map(site, ~default=[], ~f=link),
+        after: Option.value_map(tag, ~default=[], ~f=after_tag),
+      })
+    | (Some({site, tag, _}), Some(stamps)) =>
+      Some({
+        attrs: source_attrs(~globals, ~definition=site, stamps),
         after: Option.value_map(tag, ~default=[], ~f=after_tag),
       })
     };
@@ -278,6 +274,10 @@ let source_menu_view = (~globals: Globals.t): list(Node.t) =>
       List.map(menu.binders, ~f=((binder, name)) =>
         item("jump to binder " ++ name, JumpToTile(binder))
       );
+    let definition =
+      Option.value_map(menu.definition, ~default=[], ~f=site =>
+        [item("jump to type definition", JumpToTileInActiveEditor(site))]
+      );
     let toggle =
       List.is_empty(menu.sources)
         ? []
@@ -290,7 +290,7 @@ let source_menu_view = (~globals: Globals.t): list(Node.t) =>
     let clear =
       Globals.TypeSources.tints_held(globals.type_sources.held) > 1
         ? [item("deselect all type sources", ClearTypeSources)] : [];
-    let items = jumps @ binders @ toggle @ clear;
+    let items = jumps @ definition @ binders @ toggle @ clear;
     let close =
       Effect.Many([
         Effect.Stop_propagation,

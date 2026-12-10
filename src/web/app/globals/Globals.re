@@ -56,6 +56,7 @@ module TypeSources = {
     y: float,
     sources: list(Haz3lcore.Id.t),
     binders: list((Haz3lcore.Id.t, string)),
+    definition: option(Haz3lcore.Id.t),
   };
 
   [@deriving (show({with_path: false}), sexp, yojson, eq)]
@@ -144,7 +145,12 @@ module Action = {
     | UpdateVisibleRows(VisibleRows.t)
     | ToggleTypeSource(list(Haz3lcore.Id.t))
     | JumpToTypeSource(list(Haz3lcore.Id.t), Haz3lcore.Id.t)
-    | OpenTypeSourceMenu(float, float, list(Haz3lcore.Id.t))
+    | OpenTypeSourceMenu(
+        float,
+        float,
+        list(Haz3lcore.Id.t),
+        option(Haz3lcore.Id.t),
+      )
     | CloseTypeSourceMenu
     | ClearTypeSources
     | RethrowException

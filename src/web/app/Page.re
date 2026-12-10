@@ -416,7 +416,7 @@ module Update = {
              }
            );
       jump_to_tile(target, model);
-    | OpenTypeSourceMenu(x, y, ids) =>
+    | OpenTypeSourceMenu(x, y, ids, definition) =>
       let info_map = get_editor(model).statics.info_map;
       let focus =
         Editors.Selection.get_cursor_info(
@@ -449,6 +449,7 @@ module Update = {
                  y,
                  sources: Language.TypSource.sources(info_map, ids),
                  binders,
+                 definition,
                }),
            }
          )
