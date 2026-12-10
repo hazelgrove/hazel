@@ -669,7 +669,7 @@ module Transition = (EV: EV_MODE) => {
         });
       };
 
-    | Theorem({term: Var(n), _} as dp, e, _pf, d1) =>
+    | Theorem({term: Var(n), _}, e, _pf, d1) =>
       let. _ = otherwise(env, d);
       let e' = Substitution.in_exp(env, e);
       /* A theorem is a judgment, not a value, so its name binds nothing
@@ -678,14 +678,7 @@ module Transition = (EV: EV_MODE) => {
          stepper (`Theorems.re`). */
       Step({
         expr: subst_env(env, d1),
-        side_effects: [
-          RecordTheorem(DHExp.rep_id(d), n, env, e'),
-          RecordPatMatch({
-            pat: dp,
-            rhs: e,
-            samples: [],
-          }),
-        ],
+        side_effects: [RecordTheorem(DHExp.rep_id(d), n, env, e')],
         kind: TheoremBind,
         is_value: false,
       });

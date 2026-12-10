@@ -145,6 +145,7 @@ let of_info_map =
         | InfoMod(_)
         | InfoSig(_)
         | InfoMPat(_)
+        | InfoHypPat(_)
         | InfoProof(_)
         | Secondary(_) => None
         }

@@ -3035,10 +3035,10 @@ module View = {
         );
       /* `assume`'s fact: its proposition, then its name. The named form
        * puts the name first in the text, at child 0. */
-      let named_fact = (prop: Exp.t, name: Pat.t) => [
+      let named_fact = (prop: Exp.t, name: HypPat.t) => [
         editor(1, Exp(prop)),
         bar_word("as"),
-        editor(~slot=Name, 0, Pat(name)),
+        editor(~slot=Name, 0, HypPat(name)),
       ];
       switch (nested, step.term) {
       | (Body(rows), Forall(p, _)) =>
@@ -3090,7 +3090,7 @@ module View = {
        * foot. */
       | (Premises({sub, _}), Have(e, name, _, _)) =>
         let prop = editor(1, Exp(e));
-        let name = editor(~slot=Name, 0, Pat(name));
+        let name = editor(~slot=Name, 0, HypPat(name));
         dark(
           arm([bar_keyword("first show"), prop], chain(sub))
           @ [

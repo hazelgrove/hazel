@@ -137,6 +137,15 @@ type mpat = {
 };
 
 [@deriving (show({with_path: false}), sexp, yojson)]
+type hyp_pat = {
+  id: Id.t,
+  user_term: HypPat.t,
+  cls: Cls.t,
+  ctx: Ctx.t,
+  ancestors,
+};
+
+[@deriving (show({with_path: false}), sexp, yojson)]
 type proof = {
   id: Id.t,
   user_term: Proof.t,
@@ -166,6 +175,7 @@ type t =
   | InfoMod(mod_)
   | InfoSig(sig_)
   | InfoMPat(mpat)
+  | InfoHypPat(hyp_pat)
   | InfoProof(proof)
   | Secondary(secondary);
 
@@ -182,6 +192,7 @@ let sort_of: t => Sort.t =
   | InfoMod(_) => Mod
   | InfoSig(_) => Sig
   | InfoMPat(_) => MPat
+  | InfoHypPat(_) => HypPat
   | InfoProof(_) => Proof
   | Secondary(s) => s.sort;
 
@@ -201,6 +212,7 @@ let refine_sort_from_mold =
         InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
         InfoSig(_) |
         InfoMPat(_) |
+        InfoHypPat(_) |
         InfoProof(_) |
         Secondary(_),
       )
@@ -216,7 +228,8 @@ let refine_sort_from_mold =
   | Sig
   | MPat
   | PRul
-  | Proof => mold_out
+  | Proof
+  | HypPat => mold_out
   };
 
 let class_of: t => string =
@@ -234,6 +247,7 @@ let cls_of: t => Cls.t =
   | InfoMod({cls, _})
   | InfoSig({cls, _})
   | InfoMPat({cls, _})
+  | InfoHypPat({cls, _})
   | InfoProof({cls, _})
   | Secondary({cls, _}) => cls;
 
@@ -260,6 +274,7 @@ let any_of: t => option(Any.t) =
   | InfoMod({user_term, _}) => Some(Mod(user_term))
   | InfoSig({user_term, _}) => Some(Sig(user_term))
   | InfoMPat({user_term, _}) => Some(MPat(user_term))
+  | InfoHypPat({user_term, _}) => Some(HypPat(user_term))
   | InfoProof({user_term, _}) => Some(Proof(user_term))
   | Secondary(_) => None;
 
@@ -273,6 +288,7 @@ let ctx_of: t => Ctx.t =
   | InfoMod({ctx, _})
   | InfoSig({ctx, _})
   | InfoMPat({ctx, _})
+  | InfoHypPat({ctx, _})
   | InfoProof({ctx, _})
   | Secondary({ctx, _}) => ctx;
 
@@ -358,6 +374,12 @@ let map_ctx = (f: Ctx.t => option(Ctx.t), info: t): option(t) => {
       ...i,
       ctx,
     });
+  | InfoHypPat(i) =>
+    let+ ctx = f(i.ctx);
+    InfoHypPat({
+      ...i,
+      ctx,
+    });
   | InfoProof(i) =>
     let+ ctx = f(i.ctx);
     InfoProof({
@@ -383,6 +405,7 @@ let ancestors_of: t => ancestors =
   | InfoMod({ancestors, _})
   | InfoSig({ancestors, _})
   | InfoMPat({ancestors, _})
+  | InfoHypPat({ancestors, _})
   | InfoProof({ancestors, _}) => ancestors
   | Secondary(_) => []; //TODO
 
@@ -399,6 +422,7 @@ let id_of: t => Id.t =
   | InfoMod({id, _})
   | InfoSig({id, _})
   | InfoMPat({id, _})
+  | InfoHypPat({id, _})
   | InfoProof({id, _}) => id
   | Secondary(s) => s.id;
 
@@ -413,6 +437,7 @@ let marks_of: t => list(Mark.t) =
   | InfoMod(_)
   | InfoSig(_)
   | InfoMPat(_)
+  | InfoHypPat(_)
   | Secondary(_) => [];
 
 /* Determines whether any term is in an error hole. Drv info uses its own
@@ -433,6 +458,7 @@ let warnings_of: t => list(Warning.list_item) =
   | InfoMod(_)
   | InfoSig(_)
   | InfoMPat(_)
+  | InfoHypPat(_)
   | InfoProof(_)
   | Secondary(_) => [];
 
@@ -454,6 +480,7 @@ let is_typable_term: option(t) => bool =
   | Some(
       InfoTyp(_) | InfoTPat(_) | InfoMod(_) | InfoSig(_) | InfoMPat(_) |
       InfoDrv(_) |
+      InfoHypPat(_) |
       InfoProof(_) |
       Secondary(_),
     ) =>

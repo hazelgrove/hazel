@@ -6428,7 +6428,7 @@ let proof_word_tests = {
         | Assume(e, x, body) =>
           Some((
             Language.Exp.show_term(e.term),
-            Language.Pat.show_term(x.term),
+            Language.HypPat.show_term(x.term),
             Language.Proof.show_term(body.term),
           ))
         | _ => None
@@ -6446,7 +6446,7 @@ let proof_word_tests = {
         switch (typed_proof(text).term) {
         | Have(e, x, sub, body) =>
           Some([
-            Language.Pat.show_term(x.term),
+            Language.HypPat.show_term(x.term),
             Language.Exp.show_term(e.term),
             Language.Proof.show_term(sub.term),
             Language.Proof.show_term(body.term),

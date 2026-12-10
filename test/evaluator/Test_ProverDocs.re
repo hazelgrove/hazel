@@ -28,7 +28,7 @@ let theorem_names = (e: Exp.t): list(string) => {
   let f_exp = (continue, e: Exp.t) => {
     switch (e.term) {
     | Theorem(p, _, _, _) =>
-      names := Option.to_list(pat_var_name(p)) @ names^
+      names := Option.to_list(HypPat.name(p)) @ names^
     | _ => ()
     };
     continue(e);

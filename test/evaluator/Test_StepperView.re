@@ -4138,7 +4138,7 @@ module Offers = {
         ~f_exp=
           (continue, e) => {
             switch (Exp.term_of(e)) {
-            | Theorem(p, s, _, _) when Pat.get_var(p) == Some(name) =>
+            | Theorem(p, s, _, _) when HypPat.name(p) == Some(name) =>
               found := Some(s)
             | _ => ()
             };

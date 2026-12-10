@@ -733,6 +733,7 @@ let has_mod_cls = (id, info_map) =>
         InfoMod(_) |
         InfoSig(_) |
         InfoMPat(_) |
+        InfoHypPat(_) |
         InfoProof(_) |
         Secondary(_)
       ),

@@ -188,6 +188,7 @@ let rec remold = (~shape=Nib.Shape.concave(), seg: t, s: Sort.t) =>
   | Mod => remold_mod(shape, seg)
   | Sig => remold_sig(shape, seg)
   | MPat => remold_mpat(shape, seg)
+  | HypPat => remold_hyp_pat(shape, seg)
   | Proof => remold_proof(shape, seg)
   }
 and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
@@ -867,6 +868,23 @@ and remold_mpat = (shape, seg: t): t =>
         | _ => [Tile(t), ...remold_mpat(snd(Tile.shapes(t)), tl)]
         }
       }
+    }
+  }
+/* A hypothesis name is a single token, so nothing in it opens a slot. */
+and remold_hyp_pat = (shape, seg: t): t =>
+  switch (seg) {
+  | [] => []
+  | [hd, ...tl] =>
+    switch (hd) {
+    | Secondary(_)
+    | Grout(_) => [hd, ...remold_hyp_pat(shape, tl)]
+    | Projector(p) => [
+        hd,
+        ...remold_hyp_pat(snd(ProjectorCore.shapes(p)), tl),
+      ]
+    | Tile(t) =>
+      let t = remold_tile(HypPat, shape, t) |> Option.value(~default=t);
+      [Tile(t), ...remold_hyp_pat(snd(Tile.shapes(t)), tl)];
     }
   }
 and remold_proof_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>

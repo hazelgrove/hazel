@@ -10,6 +10,7 @@ type t =
   | Mod
   | Sig
   | MPat
+  | HypPat
   | Proof
   | PRul;
 
@@ -36,7 +37,8 @@ let is_drv =
   | Sig
   | MPat
   | PRul
-  | Proof => false;
+  | Proof
+  | HypPat => false;
 
 let all =
   (DrvSort.all |> List.map(~f=s => Drv(s))) @ [Any, Pat, Typ, Rul, Exp, TPat];

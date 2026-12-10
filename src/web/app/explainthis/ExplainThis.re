@@ -845,6 +845,7 @@ let decide =
     | _ => Prose("Signature item")
     }
   | Some(InfoMPat(_)) => Prose("Module name")
+  | Some(InfoHypPat(_)) => Prose("Hypothesis name")
   | Some(InfoProof({user_term, _})) =>
     message_single(ProofDoc.single(user_term))
   | Some(InfoExp({cls: Mod(ModLet), _})) =>

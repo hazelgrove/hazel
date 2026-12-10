@@ -771,7 +771,8 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
           | Exp
           | Mod
           | Sig
-          | MPat => child_slot()
+          | MPat
+          | HypPat => child_slot()
           };
         go(acc, slots);
       };

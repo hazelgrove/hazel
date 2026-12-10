@@ -82,20 +82,11 @@ module Harness = {
 
   /* Find the proof of the theorem bound to `name`, for programs with
    * several theorems (e.g. a guarded lemma and its use site). */
-  let rec pat_var_name = (p: Pat.t): option(string) =>
-    switch (p.term) {
-    | Var(x) => Some(x)
-    | Parens(p)
-    | Projector(_, p)
-    | Asc(p, _) => pat_var_name(p)
-    | _ => None
-    };
-
   let find_theorem_proof_named = (name: string, e: Exp.t): option(Proof.t) => {
     let found = ref(None);
     let f_exp = (continue, e: Exp.t): Exp.t => {
       switch (e.term) {
-      | Theorem(p, _, proof, _) when pat_var_name(p) == Some(name) =>
+      | Theorem(p, _, proof, _) when HypPat.name(p) == Some(name) =>
         if (found^ == None) {
           found := Some(proof);
         };

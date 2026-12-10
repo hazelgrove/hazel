@@ -68,7 +68,6 @@ type t =
   | BadOperator(string)
   | BadAddPattern(bad_add_pattern)
   | BadLivelitModel(Typ.t)
-  | BadTheorem(Typ.t)
   | IsLivelitName({
       name: string,
       exp_t: Typ.t,

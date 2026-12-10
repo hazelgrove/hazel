@@ -63,7 +63,8 @@
   background-color: var(--ci-icon-bkg);
 }
 
-#cursor-inspector .Pat .gamma {
+#cursor-inspector .Pat .gamma,
+#cursor-inspector .HypPat .gamma {
   background-color: var(--token-pat);
 }
 
@@ -168,7 +169,8 @@
   background-color: var(--surface-accent);
 }
 
-#cursor-inspector .ci-header.ok.Pat .toggle-switch.active {
+#cursor-inspector .ci-header.ok.Pat .toggle-switch.active,
+#cursor-inspector .ci-header.ok.HypPat .toggle-switch.active {
   background-color: var(--token-pat);
 }
 
@@ -200,7 +202,8 @@
   color: var(--text-accent);
 }
 
-#cursor-inspector .ci-header.ok.Pat .toggle-switch .toggle-knob {
+#cursor-inspector .ci-header.ok.Pat .toggle-switch .toggle-knob,
+#cursor-inspector .ci-header.ok.HypPat .toggle-switch .toggle-knob {
   color: var(--token-pat);
 }
 
@@ -239,7 +242,8 @@
   color: var(--text-accent);
 }
 
-#cursor-inspector .ci-header.ok.Pat {
+#cursor-inspector .ci-header.ok.Pat,
+#cursor-inspector .ci-header.ok.HypPat {
   background-color: var(--shard-pat);
   color: var(--token-pat);
 }
@@ -290,7 +294,8 @@
 #cursor-inspector.warning .divider {
   color: var(--warning-hole-stroke) !important;
 }
-#cursor-inspector .Pat .divider {
+#cursor-inspector .Pat .divider,
+#cursor-inspector .HypPat .divider {
   color: var(--token-pat);
 }
 

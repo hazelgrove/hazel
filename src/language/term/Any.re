@@ -63,6 +63,7 @@ let is_module_or_sig: t => bool =
   | MPat(_)
   | Proof(_)
   | PRul(_)
+  | HypPat(_)
   | Any () => false;
 
 let rec ids: TermBase.any_t => list(Id.t) =
@@ -77,6 +78,7 @@ let rec ids: TermBase.any_t => list(Id.t) =
   | Mod(tm) => IdTagged.ids(tm)
   | Sig(tm) => IdTagged.ids(tm)
   | MPat(tm) => IdTagged.ids(tm)
+  | HypPat(tm) => IdTagged.ids(tm)
   | Proof(tm) => IdTagged.ids(tm)
   | Any () => [];
 
@@ -103,6 +105,7 @@ let rep_id =
   | Mod(tm) => IdTagged.rep_id(tm)
   | Sig(tm) => IdTagged.rep_id(tm)
   | MPat(tm) => IdTagged.rep_id(tm)
+  | HypPat(tm) => IdTagged.rep_id(tm)
   | Proof(tm) => IdTagged.rep_id(tm)
   | Any () => raise(Invalid_argument("Term.rep_id"));
 
