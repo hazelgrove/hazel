@@ -1489,9 +1489,36 @@ let ex5 = list_of_mylist(x) in
         "have <name> = ...",
         "theorem t = 1 == 1 proof have h = 1 == 1 proof ? => rewrite h end in t",
       ),
-      menhir_maketerm_equivalent_test(
-        "Citing a have by its default name",
-        "theorem t = 1 == 1 proof have 1 == 1 proof ? => rewrite have end in t",
+      /* Every `have` names its fact: the unnamed form is gone from both
+         parsers. The editor reads old text with one as a broken proof:
+         an incomplete named `have` whose name slot holds the old
+         proposition as broken pieces, so it names no fact. */
+      test_case(
+        "the unnamed have no longer parses",
+        `Quick,
+        () => {
+          let src = "theorem t = 1 == 1 proof have 1 == 1 proof ? => ? in t";
+          Alcotest.check(
+            Alcotest.bool,
+            "the text parser rejects it",
+            true,
+            switch (Interface.parse_program(src)) {
+            | _ => false
+            | exception _ => true
+            },
+          );
+          Alcotest.check(
+            Alcotest.bool,
+            "the editor reads a have that names no fact",
+            true,
+            switch (make_term_parse(src).term) {
+            | Theorem(_, _, {term: Have(_, name, _, _), _}, _) =>
+              Option.is_none(Language.Pat.get_var(name))
+            | Theorem(_) => true
+            | _ => false
+            },
+          );
+        },
       ),
       /* Plain `cases` keeps parsing identically with an `assume` in a
          case body. */

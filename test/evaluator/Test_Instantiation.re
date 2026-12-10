@@ -8,10 +8,13 @@ open Poly;
  *
  *   `rewrite <name> with <x> = <e> end`
  *   `rewriteleft <name> with <x> = <e> end`
+ *   `revert <fact> with <x> = <e> => <proof>`
  *
  * For the axiom step the binding is seeded into `MatchExp`'s match
  * context before matching, so `UnderdeterminedInstantiation` only fires
- * on metavariables still unresolved after seeding.
+ * on metavariables still unresolved after seeding. For `revert` the
+ * named binder of the (quantified) in-scope fact is eliminated and the
+ * instantiated fact is what moves into the goal.
  *
  * The supplied expression's domain conditions become obligations, as a
  * matched one's do. */
@@ -153,6 +156,92 @@ let test_axiom_with_domain_condition = () => {
   );
 };
 
+/* --- revert + with ------------------------------------------------------- */
+
+/* `p` is a quantified fact in scope. `revert p with n = 5` moves the
+   instance `5 + 0 == 5` into the goal, not the quantified statement. */
+let quantified = "theorem p = forall n: Int -> n + 0 == n proof ? in ";
+
+let test_revert_with_instantiates = () => {
+  let (pm, proof) =
+    run_named(
+      "g",
+      prelude
+      ++ quantified
+      ++ "theorem g = f(2) == 3 proof revert p with n = 5 => at 5 + 0 do step end; at 5 == 5 do step end; at true ==> f(2) == 3 do step end; at f(2) do step end; at 2 + 1 do step end; at 3 == 3 do step end in g",
+    );
+  check_mark_free("revert+with", pm, proof);
+  check_status("revert+with closes the goal", ProofMap.Proven, pm, proof);
+};
+
+/* A quantified inductive hypothesis, cited by name and instantiated, as
+   in Test_Milestone_STLC. It covers two things the spelled-out form
+   doesn't: by-name resolution of a fact, and identification of a binder
+   whose installed name carries substitution-renaming primes the source
+   never shows. */
+let ih_src = (cite: string): string =>
+  "type L = +Nil+Cons(L) in "
+  ++ "let sz = fun l -> case l | Nil => 0 | Cons(r) => sz(r) + 1 end in "
+  ++ "theorem ihp = forall l0: L -> forall k0: Int -> sz(l0) == k0 ==> sz(l0) >= 0 proof generalize k0 => induction l0 "
+  ++ "| Nil => ? | Cons(r0) => forall k0 => "
+  ++ cite
+  ++ " end in ihp";
+
+let test_revert_ih_by_name = () => {
+  let (pm, proof) = run_named("ihp", ih_src("revert ih_r0 => ?"));
+  if (has_mark_kind(
+        pm,
+        proof,
+        fun
+        | ProofMark.UnknownFactReverted => true
+        | _ => false,
+      )) {
+    Alcotest.fail(
+      "a quantified IH should be revertible BY NAME\n" ++ dump(pm, proof),
+    );
+  };
+};
+
+let test_revert_ih_with_instantiation = () => {
+  let (pm, proof) =
+    run_named("ihp", ih_src("revert ih_r0 with k0 = 7 => ?"));
+  check_mark_free("revert ih_r0 with k0 = 7", pm, proof);
+  /* The antecedent moved into the goal is the instance at 7: the
+     quantifier is gone and `7` has replaced the binder. */
+  let d = dump(pm, proof);
+  if (!contains(d, "== 7 ==>")) {
+    Alcotest.fail(
+      "expected the instantiated antecedent `... == 7 ==> ...` in the "
+      ++ "goal:\n"
+      ++ d,
+    );
+  };
+};
+
+/* Naming a binder the fact does not quantify over is marked. */
+let test_revert_with_unknown_binder = () => {
+  let (pm, proof) =
+    run_named(
+      "g",
+      prelude
+      ++ quantified
+      ++ "theorem g = f(2) == 3 proof revert p with q = 5 => ? in g",
+    );
+  if (!
+        has_mark_kind(
+          pm,
+          proof,
+          fun
+          | ProofMark.RevertFactNotQuantified(_) => true
+          | _ => false,
+        )) {
+    Alcotest.fail(
+      "`revert p with q = ...` should report a non-quantified binder\n"
+      ++ dump(pm, proof),
+    );
+  };
+};
+
 /* --- Every binder assigned ----------------------------------------------
 
    `z`'s binder `n` occurs only on its right-hand side, so citing it at a
@@ -241,6 +330,26 @@ let tests = (
       "gate: domain condition becomes an obligation",
       `Quick,
       test_axiom_with_domain_condition,
+    ),
+    test_case(
+      "revert+with cashes in the instance",
+      `Quick,
+      test_revert_with_instantiates,
+    ),
+    test_case(
+      "revert: a quantified IH is citable by name",
+      `Quick,
+      test_revert_ih_by_name,
+    ),
+    test_case(
+      "revert+with: an IH instantiates by name",
+      `Quick,
+      test_revert_ih_with_instantiation,
+    ),
+    test_case(
+      "revert+with: non-quantified binder is marked",
+      `Quick,
+      test_revert_with_unknown_binder,
     ),
     test_case(
       "a binder only in the conclusion must be assigned",

@@ -149,6 +149,12 @@ let body = (row: Rows.t): list(Rows.t) =>
   | _ => Alcotest.fail("not a form with a body: " ++ kind(row))
   };
 
+let premises = (row: Rows.t): (list(Rows.t), list(Rows.t)) =>
+  switch (row.kind) {
+  | Step(Premises({sub, body})) => (sub, body)
+  | _ => Alcotest.fail("not a have: " ++ kind(row))
+  };
+
 let first = (rows: list(Rows.t)): Rows.t =>
   switch (rows) {
   | [row, ..._] => row
@@ -338,6 +344,240 @@ module Walk = {
         check(string, "it proves the goal", "true", goal(last(f.rows)));
       },
     ),
+    test_case(
+      "a step that doesn't apply is broken",
+      `Quick,
+      () => {
+        let f =
+          Fixture.mk(
+            "theorem t = forall x: Int -> x == 1 ==> 1 + 1 == 2 proof assume h = x == 1 => at 1 do rewrite h end end in t",
+          );
+        let row = first(body(first(f.rows)));
+        switch (Rows.Status.of_row(row)) {
+        | Broken(RuleDoesNotApply(_)) => ()
+        | status =>
+          Alcotest.fail(
+            "status: "
+            ++ (
+              Rows.Status.broken_mark(status)
+              |> Option.value_map(~default="not broken", ~f=ProofMark.show)
+            ),
+          )
+        };
+      },
+    ),
+  ];
+};
+
+/* A form's body, and a have's premises, are chains of their own, with
+ * the goal and scope the checker gave them. */
+module Scopes = {
+  let assume_src = {|theorem t = forall x -> x == 1 ==> x == 1 proof assume h = x == 1 => at x do rewrite h end end; at 1 == 1 do rewrite refl end end in t|};
+  let have_src = {|theorem t = forall x -> x == 1 proof have h = 1 == 1 proof ? => ? in t|};
+
+  let tests = [
+    test_case(
+      "assume: the body renders as nested rows",
+      `Quick,
+      () => {
+        let f = Fixture.mk(assume_src);
+        check(
+          list(string),
+          "outer rows",
+          ["assume", "end"],
+          kinds(f.rows),
+        );
+        check(
+          list(string),
+          "body rows",
+          ["h", "refl", "end"],
+          kinds(body(first(f.rows))),
+        );
+      },
+    ),
+    test_case(
+      "assume: the body's scope has the `h` hypothesis",
+      `Quick,
+      () => {
+        let f = Fixture.mk(assume_src);
+        check(
+          option(string),
+          "the hypothesis",
+          Some("x == 1"),
+          List.Assoc.find(
+            facts(first(body(first(f.rows)))),
+            "h",
+            ~equal=String.equal,
+          ),
+        );
+        check(
+          bool,
+          "and the assume itself is checked without it",
+          false,
+          List.Assoc.mem(facts(first(f.rows)), "h", ~equal=String.equal),
+        );
+      },
+    ),
+    test_case(
+      "assume: implication intro strips the antecedent from the body's goal",
+      `Quick,
+      () => {
+        let f =
+          Fixture.mk(
+            "theorem t = forall x -> x == 2 ==> x + 1 == 3 proof assume h = x == 2 => ? in t",
+          );
+        check(
+          string,
+          "the body's goal",
+          "x + 1 == 3",
+          goal(first(body(first(f.rows)))),
+        );
+      },
+    ),
+    test_case(
+      "revert: the body's goal is the fact implying the old goal",
+      `Quick,
+      () => {
+        let f =
+          Fixture.mk(
+            "theorem t = forall x -> x == 1 ==> x == 1 proof assume h = x == 1 => revert x == 1 => ? in t",
+          );
+        let revert = first(body(first(f.rows)));
+        check(string, "the row", "revert", kind(revert));
+        let hole = first(body(revert));
+        check(string, "the body's goal", "x == 1 ==> x == 1", goal(hole));
+        check(
+          bool,
+          "the reverted fact is still citable",
+          true,
+          List.Assoc.mem(facts(hole), "h", ~equal=String.equal),
+        );
+      },
+    ),
+    test_case(
+      "generalize: the body's goal is re-quantified, without facts about the variable",
+      `Quick,
+      () => {
+        let f =
+          Fixture.mk(
+            "theorem t = forall x -> x == 1 ==> x == x proof assume h = x == 1 => generalize x => ? in t",
+          );
+        let generalize = first(body(first(f.rows)));
+        check(
+          bool,
+          "the hypothesis is in scope before the generalize",
+          true,
+          List.Assoc.mem(facts(generalize), "h", ~equal=String.equal),
+        );
+        let hole = first(body(generalize));
+        switch (hole.goal |> Option.map(~f=Exp.term_of)) {
+        | Some(Forall(_)) => ()
+        | _ => Alcotest.fail("the body's goal is not re-quantified")
+        };
+        check(
+          bool,
+          "and gone inside it",
+          false,
+          List.Assoc.mem(facts(hole), "h", ~equal=String.equal),
+        );
+      },
+    ),
+    test_case(
+      "have: the subproof is a chain rooted at the proposition",
+      `Quick,
+      () => {
+        let f = Fixture.mk(have_src);
+        let (sub, _) = premises(first(f.rows));
+        check(list(string), "the subproof's rows", ["hole"], kinds(sub));
+        check(string, "its goal", "1 == 1", goal(first(sub)));
+        check(
+          bool,
+          "a row to write in: it has state",
+          true,
+          Stepper.Model.find(first(sub).key, f.theorem.stepper) != None,
+        );
+      },
+    ),
+    test_case(
+      "have: a completed subproof renders its rows and reaches true",
+      `Quick,
+      () => {
+        let f =
+          Fixture.mk(
+            {|theorem t = forall x -> x == 1 proof have h = 1 == 1 proof at 1 == 1 do rewrite refl end end => ? in t|},
+          );
+        let (sub, _) = premises(first(f.rows));
+        check(
+          list(string),
+          "the subproof's rows",
+          ["refl", "end"],
+          kinds(sub),
+        );
+        check(
+          option(string),
+          "it reaches true",
+          Some("true"),
+          Rows.reached(sub) |> Option.map(~f=print),
+        );
+      },
+    ),
+    test_case(
+      "have: the body continues the outer goal, with the have's fact in scope",
+      `Quick,
+      () => {
+        let f = Fixture.mk(have_src);
+        let (_, body) = premises(first(f.rows));
+        check(list(string), "the body's rows", ["hole"], kinds(body));
+        check(string, "its goal", "x == 1", goal(first(body)));
+        check(
+          option(string),
+          "the hypothesis",
+          Some("1 == 1"),
+          List.Assoc.find(facts(first(body)), "h", ~equal=String.equal),
+        );
+      },
+    ),
+    test_case(
+      "have: the subproof is checked in the enclosing scope",
+      `Quick,
+      () => {
+        let f =
+          Fixture.mk(
+            {|theorem t = forall x -> x == 1 proof have h1 = 1 == 1 proof have h2 = 2 == 2 proof ? => ? => ? in t|},
+          );
+        let (sub, _) = premises(first(f.rows));
+        let (_, inner_body) = premises(first(sub));
+        let haves =
+          facts(first(inner_body))
+          |> List.filter(~f=((name, _)) => name == "h1" || name == "h2")
+          |> List.map(~f=snd);
+        check(
+          list(string),
+          "only the inner have's hypothesis",
+          ["2 == 2"],
+          haves,
+        );
+      },
+    ),
+    test_case(
+      "have: the obligation panel's Prove-here shape has both premises' rows",
+      `Quick,
+      () => {
+        let f =
+          Fixture.mk(
+            "let f = fun x -> 100 / x in theorem t = forall y -> f(y) == f(y) proof have nz = y != 0 proof ? => ? in t",
+          );
+        let (sub, body) = premises(first(f.rows));
+        check(string, "the subproof's goal", "y != 0", goal(first(sub)));
+        check(string, "the body's goal", "f(y) == f(y)", goal(first(body)));
+        check(
+          list(string),
+          "both are holes",
+          ["hole", "hole"],
+          kinds([first(sub), first(body)]),
+        );
+      },
+    ),
   ];
 };
 
@@ -495,7 +735,7 @@ module State = {
       () => {
         let f =
           Fixture.mk(
-            {|theorem t = 1 + 1 == 2 proof at 1 + 1 do step end in t|},
+            {|theorem t = forall x -> x == 1 proof have h = 1 == 1 proof ? => at 1 + 1 do step end in t|},
           );
         let f = Fixture.act(f, (first(f.rows).key, Goal(Move(Start))));
         let again =
@@ -745,6 +985,46 @@ module State = {
           )
           == None,
         );
+      },
+    ),
+    test_case(
+      "a step just written has its row before the next check",
+      `Quick,
+      () => {
+        /* Its argument's sub-editor has to be there to take focus. */
+        let term = parse_exp("theorem t = 1 + 4 == 5 proof ? in t");
+        let statics = Fixture.statics_of_term(term);
+        let cell =
+          Fixture.calculate(
+            ~is_edited=true,
+            statics,
+            Web.EvalResult.Model.init,
+          );
+        let edited =
+          Exp.map_term(
+            ~f_proof=
+              (cont, p: Proof.t) =>
+                switch (p.term) {
+                | EmptyHole =>
+                  Proof.fresh(
+                    Picker.Terms.assume(
+                      ~name="h",
+                      ~exp=Exp.fresh(EmptyHole),
+                    ),
+                  )
+                | _ => cont(p)
+                },
+            term,
+          );
+        let statics = Fixture.statics_of_term(edited);
+        let f =
+          Fixture.of_cell(
+            ~name="t",
+            statics,
+            Fixture.calculate(~pending=true, ~is_edited=true, statics, cell),
+          );
+        check(list(string), "rows", ["assume", "end"], kinds(f.rows));
+        check(bool, "not checked yet", true, first(f.rows).goal == None);
       },
     ),
     test_case(
@@ -1135,6 +1415,45 @@ module Regressions = {
       },
     ),
     test_case(
+      "a strategy's `?` argument leaves its step unfinished, not wrong",
+      `Quick,
+      () =>
+      List.iter(
+        ~f=
+          step => {
+            let f =
+              Fixture.mk(
+                "theorem t = forall n: Int -> n > 5 ==> n > 3 proof assume h = n > 5 => "
+                ++ step
+                ++ " in t",
+              );
+            check(
+              list(string),
+              step ++ ": marks",
+              [],
+              List.concat_map(
+                ~f=
+                  (row: Rows.t) =>
+                    switch (row.entry) {
+                    | Some(entry) => List.map(~f=ProofMark.show, entry.marks)
+                    | None => []
+                    },
+                Fixture.all(f),
+              ),
+            );
+            check(
+              string,
+              step ++ ": status",
+              "incomplete",
+              Web.Obligations.Status.(
+                label(of_proof(f.cell.theorems.proof_map, f.theorem.proof))
+              ),
+            );
+          },
+        ["revert ? => ?", "generalize ? => ?", "have h1 = ? proof ? => ?"],
+      )
+    ),
+    test_case(
       "theorem stepper: taking an offered step writes the checker's eval step in place of the hole",
       `Quick,
       () => {
@@ -1241,6 +1560,115 @@ module Insertion = {
   let implication = "theorem t = forall x -> x == 2 ==> x == 2 proof ? in t";
 
   let tests = [
+    test_case(
+      "Assume with no argument writes `assume h = ? =>`",
+      `Quick,
+      () => {
+        let out =
+          insert(
+            ~src=implication,
+            Picker.Terms.assume(~name="h", ~exp=hole()),
+          );
+        check_contains(~msg="the step", out, "assume h = ? =>");
+        check_contains(
+          ~msg="the statement survives",
+          out,
+          "forall x -> x == 2 ==> x == 2",
+        );
+      },
+    ),
+    test_case(
+      "Generalize with no argument writes `generalize ? =>`", `Quick, () =>
+      check_contains(
+        ~msg="the step",
+        insert(
+          ~src="theorem t = forall x -> x == x proof ? in t",
+          Picker.Terms.generalize(~exp=hole()),
+        ),
+        "generalize ?",
+      )
+    ),
+    test_case(
+      "an empty-argument form reparses with a hole argument", `Quick, () =>
+      switch (
+        reparsed(
+          insert(
+            ~src=implication,
+            Picker.Terms.assume(~name="h", ~exp=hole()),
+          ),
+        )
+      ) {
+      | {
+          term:
+            Assume(
+              {term: EmptyHole, _},
+              {term: Var("h"), _},
+              {term: EmptyHole, _},
+            ),
+          _,
+        } =>
+        ()
+      | p => Alcotest.fail("reparsed as " ++ Proof.show(p))
+      }
+    ),
+    test_case(
+      "a new form's argument hole is a caret target, and the form keeps its id",
+      `Quick,
+      () =>
+      List.iter(
+        ~f=
+          ((label, src, term)) => {
+            let arg_id =
+              switch (Picker.Terms.arg_id(term)) {
+              | Some(id) => id
+              | None => Alcotest.fail(label ++ ": no argument id")
+              };
+            let step = Proof.fresh(term);
+            let z = parse_zipper(src);
+            let z =
+              EditorTransform.apply_patch(
+                z,
+                EditorTransform.mk_proof_patch(
+                  ~target_id=Proof.rep_id(theorem_proof(z)),
+                  step,
+                ),
+              );
+            check(
+              bool,
+              label ++ ": the caret can jump to the argument",
+              true,
+              Move.jump_to_id_indicated(z, arg_id) != None,
+            );
+            /* The view focuses the new step's argument by the step's id. */
+            check(
+              bool,
+              label ++ ": the step keeps its id",
+              true,
+              Proof.rep_id(theorem_proof(z)) == Proof.rep_id(step),
+            );
+          },
+        [
+          (
+            "assume",
+            implication,
+            Picker.Terms.assume(~name="h", ~exp=hole()),
+          ),
+          ("generalize", implication, Picker.Terms.generalize(~exp=hole())),
+          /* Revert is picked, not typed, but focused the same way so the
+           * pick can be adjusted. */
+          (
+            "revert",
+            implication,
+            Picker.Terms.revert(~exp=parse_exp("x == 2")),
+          ),
+          (
+            "have",
+            "theorem t = forall x -> x == 1 proof ? in t",
+            Picker.Terms.have(~name="h", ~exp=hole()),
+          ),
+        ],
+      )
+    ),
     test_case("a step with no argument has no argument id", `Quick, () =>
       check(
         bool,
@@ -1248,6 +1676,105 @@ module Insertion = {
         true,
         Picker.Terms.arg_id(Proof.fresh(EmptyHole).term) == None,
       )
+    ),
+    test_case(
+      "a picked Assume argument writes `assume h = <e> => ?`", `Quick, () =>
+      check_contains(
+        ~msg="the step",
+        insert(
+          ~src=implication,
+          Picker.Terms.assume(~name="h", ~exp=parse_exp("x == 2")),
+        ),
+        "assume h = x == 2 =>",
+      )
+    ),
+    test_case("a picked Revert fact writes `revert <e> => ?`", `Quick, () =>
+      check_contains(
+        ~msg="the step",
+        insert(
+          ~src="theorem t = forall x -> x == 1 proof ? in t",
+          Picker.Terms.revert(~exp=parse_exp("x == 1")),
+        ),
+        "revert x == 1 =>",
+      )
+    ),
+    test_case(
+      "a picked Generalize argument writes `generalize <e> => ?`", `Quick, () =>
+      check_contains(
+        ~msg="the step",
+        insert(
+          ~src="theorem t = forall x -> x == x proof ? in t",
+          Picker.Terms.generalize(~exp=parse_exp("x")),
+        ),
+        "generalize x =>",
+      )
+    ),
+    test_case(
+      "Have with no argument writes `have h = ? proof ? =>`",
+      `Quick,
+      () => {
+        let out =
+          insert(
+            ~src="theorem t = forall x -> x == 1 proof ? in t",
+            Picker.Terms.have(~name="h", ~exp=hole()),
+          );
+        check_contains(~msg="the name and proposition", out, "have h = ?");
+        check_contains(~msg="an open subproof", out, "proof ?");
+        check_contains(~msg="the arrow", out, "=>");
+      },
+    ),
+    test_case(
+      "an empty-argument have reparses with its name and three holes",
+      `Quick,
+      () =>
+      switch (
+        reparsed(
+          insert(
+            ~src="theorem t = forall x -> x == 1 proof ? in t",
+            Picker.Terms.have(~name="h", ~exp=hole()),
+          ),
+        )
+      ) {
+      | {
+          term:
+            Have(
+              {term: EmptyHole, _},
+              {term: Var("h"), _},
+              {term: EmptyHole, _},
+              {term: EmptyHole, _},
+            ),
+          _,
+        } =>
+        ()
+      | p => Alcotest.fail("reparsed as " ++ Proof.show(p))
+      }
+    ),
+    test_case(
+      "a picked Have proposition writes `have h = <e> proof ? => ?`",
+      `Quick,
+      () =>
+      check_contains(
+        ~msg="the step",
+        insert(
+          ~src="theorem t = forall x -> x == 1 proof ? in t",
+          Picker.Terms.have(~name="h", ~exp=parse_exp("1 == 1")),
+        ),
+        "have h = 1 == 1 proof ?",
+      )
+    ),
+    test_case("an inserted form reparses as that form", `Quick, () =>
+      switch (
+        reparsed(
+          insert(
+            ~src=implication,
+            Picker.Terms.assume(~name="h", ~exp=parse_exp("x == 2")),
+          ),
+        )
+      ) {
+      | {term: Assume(e, {term: Var("h"), _}, {term: EmptyHole, _}), _} =>
+        check(string, "the argument", "x == 2", print(e))
+      | p => Alcotest.fail("reparsed as " ++ Proof.show(p))
+      }
     ),
     test_case(
       "a step picked on a hole replaces it, on a step goes before it, on an end row extends the chain",
@@ -1413,6 +1940,14 @@ in
           [],
           unproven(
             "theorem t = (2 + 3) * 2 == 10 proof at (2 + 3) * 2 do at 2 + 3 do step end; step end; step in t",
+          ),
+        );
+        check(
+          list(string),
+          "after an unfinished assume",
+          ["end"],
+          unproven(
+            "theorem t = forall x: Int -> x == 1 ==> x + 0 == 1 proof assume h = x == 1 => ? in t",
           ),
         );
       },
@@ -1627,6 +2162,56 @@ module Structure = {
           "closed again",
           [],
           Fixture.local(f, row).expanded,
+        );
+      },
+    ),
+    test_case(
+      "have and alias keep their goal: the body continues the chain",
+      `Quick,
+      () => {
+        let have =
+          Fixture.mk(
+            "theorem t = forall z -> 8 / z == 8 / z proof have nz = z != 0 proof ? => at 8 / z == 8 / z do rewrite refl end end in t",
+          );
+        let row = first(have.rows);
+        check(
+          list(string),
+          "no end row after the have",
+          ["have"],
+          kinds(have.rows),
+        );
+        check(list(string), "its premises are its arms", [], kinds_of(row));
+        check(
+          layout,
+          "a block with the sub-proof",
+          Block({
+            conditions: [],
+            arms: true,
+          }),
+          Rows.layout(row, ~expanded=[]),
+        );
+        check(
+          option(list(string)),
+          "continued by its body",
+          Some(["refl", "end"]),
+          Rows.continuation(row) |> Option.map(~f=kinds),
+        );
+        let alias =
+          Fixture.mk(
+            "theorem t = forall x -> x == 1 ==> x == 1 proof assume hx = x == 1 => alias h = x == 1 => ? in t",
+          );
+        let row = first(body(first(alias.rows)));
+        check(
+          layout,
+          "alias is a line",
+          Line,
+          Rows.layout(row, ~expanded=[]),
+        );
+        check(
+          option(list(string)),
+          "continued by its body",
+          Some(["hole"]),
+          Rows.continuation(row) |> Option.map(~f=kinds),
         );
       },
     ),
@@ -3299,6 +3884,7 @@ module Offers = {
 let tests = (
   "StepperView",
   Walk.tests
+  @ Scopes.tests
   @ State.tests
   @ Picking.tests
   @ Regressions.tests

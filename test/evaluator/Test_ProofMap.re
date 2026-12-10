@@ -138,7 +138,16 @@ module Harness = {
         | None => find_marked_sub(pm, p2)
         }
       | Parens(body)
-      | Forall(_, body) => find_marked_sub(pm, body)
+      | Forall(_, body)
+      | Assume(_, _, body)
+      | Alias(_, _, body)
+      | Generalize(_, body)
+      | Revert(_, _, body) => find_marked_sub(pm, body)
+      | Have(_, _, sub, body) =>
+        switch (find_marked_sub(pm, sub)) {
+        | Some(_) as s => s
+        | None => find_marked_sub(pm, body)
+        }
       | EmptyHole
       | Invalid(_)
       | MultiHole(_)
@@ -891,6 +900,22 @@ let check_assume_stays_pending = (prefix: string, fact: string, ()) => {
 
 let countdown = "let r = fun (n : Int) -> if n == 0 then 0 else r(n - 1) in ";
 
+/* (b) The assumed equation is used: citing the hypothesis name `h`
+ * rewrites the goal with the assumed equation, so the theorem is
+ * ProvenModulo its single pending obligation. */
+let test_assume_hypothesis_used = () => {
+  let src = {|theorem t = forall x -> x == 1 ==> x == 1 proof assume h = x == 1 => at x do rewrite h end end; at 1 == 1 do rewrite refl end end in t|};
+  let (state, _, elab) = src |> parse_exp |> eval_with_proof;
+  let pm = EvaluatorState.get_proof_map(state);
+  let proof = proof_of(elab);
+  Alcotest.check(
+    Alcotest.string,
+    "proven by citing the hypothesis",
+    "Proven",
+    ProofMap.show_full_status(ProofMap.full_status_of_proof(pm, proof)),
+  );
+};
+
 /* (c) A nested assume of an identical proposition: the inner obligation
  * discharges Remote against the outer hypothesis by lookup, so two
  * obligations are recorded but only one is pending. (`1 == 2` evaluates
@@ -961,11 +986,76 @@ let test_implies_parse_and_roundtrip = () => {
   roundtrip("(a ==> b) ==> c");
 };
 
+/* Implication intro via assume: when the assumed exp is the antecedent of
+ * the incoming `A ==> B` goal, the checker strips it (the body's incoming
+ * is B) and no obligation is incurred. A complete proof goes through with
+ * full status Proven and zero obligations. */
+let test_impl_intro_via_assume = () => {
+  let src = {|theorem t = forall x -> x == 2 ==> x + 1 == 3 proof assume h = x == 2 => at x do rewrite h end end; at 2 + 1 do step end; at 3 == 3 do rewrite refl end end in t|};
+  let (state, _, elab) = src |> parse_exp |> eval_with_proof;
+  let pm = EvaluatorState.get_proof_map(state);
+  let proof = proof_of(elab);
+  Alcotest.check(
+    Alcotest.int,
+    "intro incurs ZERO obligations",
+    0,
+    List.length(ProofMap.obligations_of_proof(pm, proof)),
+  );
+  Alcotest.check(
+    Alcotest.bool,
+    "full status is Proven",
+    true,
+    ProofMap.full_status_of_proof(pm, proof) == ProofMap.Proven,
+  );
+};
+
+/* A non-matching assume against an implication goal is not an intro:
+ * the goal keeps its antecedent, so the proof can't strip it, and the
+ * assume incurs its obligation. */
+/* `assume` is implication introduction only: on a goal that isn't
+ * `P ==> Q` with P the written proposition it is refused, and incurs
+ * nothing. A hole for P assumes nothing yet and isn't refused. */
+let test_assume_needs_an_implication = () => {
+  let assume_marks = src => {
+    let (pm, proof) = run(src);
+    (
+      ProofMap.marks_of(Proof.rep_id(proof), pm),
+      ProofMap.obligations_of_proof(pm, proof),
+    );
+  };
+  let refused = src =>
+    switch (assume_marks(src)) {
+    | ([ProofMark.ExpectedImplicationGoal(_)], []) => true
+    | _ => false
+    };
+  Alcotest.check(
+    Alcotest.bool,
+    "refused when P isn't the antecedent",
+    true,
+    refused(
+      {|theorem t = forall x -> x == 2 ==> x + 1 == 3 proof assume h = x == 5 => ? in t|},
+    ),
+  );
+  Alcotest.check(
+    Alcotest.bool,
+    "refused when the goal isn't an implication",
+    true,
+    refused({|theorem t = 1 == 1 proof assume h = 1 == 2 => ? in t|}),
+  );
+  Alcotest.check(
+    Alcotest.bool,
+    "a hole isn't refused",
+    true,
+    assume_marks({|theorem t = 1 == 1 proof assume h = ? => ? in t|})
+    == ([], []),
+  );
+};
+
 /* Conditional rule via `==>`: a use site with a closed
  * instantiation incurs the instantiated antecedent, which closed evaluation
  * discharges (`Evaluated`), so full status is Proven. */
 let test_conditional_rule_closed_discharges = () => {
-  let src = {|theorem inv = forall x -> x != 0 ==> x == x proof ? in theorem u = 2 == 2 proof at 2 do rewrite inv end end; at 2 == 2 do rewrite refl end end in u|};
+  let src = {|theorem inv = forall x -> x != 0 ==> x == x proof assume h = x != 0 => at x == x do rewrite refl end end in theorem u = 2 == 2 proof at 2 do rewrite inv end end; at 2 == 2 do rewrite refl end end in u|};
   let (state, _, elab) = src |> parse_exp |> eval_with_proof;
   let pm = EvaluatorState.get_proof_map(state);
   let use_proof = proof_of_named("u", elab);
@@ -999,7 +1089,7 @@ let test_conditional_rule_closed_discharges = () => {
  * evaluated (open goals never are) and nothing in scope covers it, so it
  * is Pending and the use is ProvenModulo. */
 let test_conditional_rule_open_pending = () => {
-  let src = {|theorem inv = forall x -> x != 0 ==> x == x proof ? in theorem u = forall y -> y == y proof at y do rewrite inv end end; at y == y do rewrite refl end end in u|};
+  let src = {|theorem inv = forall x -> x != 0 ==> x == x proof assume h = x != 0 => at x == x do rewrite refl end end in theorem u = forall y -> y == y proof at y do rewrite inv end end; at y == y do rewrite refl end end in u|};
   let (state, _, elab) = src |> parse_exp |> eval_with_proof;
   let pm = EvaluatorState.get_proof_map(state);
   let use_proof = proof_of_named("u", elab);
@@ -1235,6 +1325,43 @@ let test_theorem_body_is_ordinary_code = () => {
   );
 };
 
+/* Each step records the scope it was checked in: a form's own node has
+ * the enclosing scope, its body the scope the form opens. */
+let test_entries_record_scope = () => {
+  let src = {|theorem t = forall (x : Int) -> x == 1 ==> x == x proof assume h = x == 1 => ? in t|};
+  let (pm, proof) = run(src);
+  let hole =
+    switch (proof.term) {
+    | Assume(_, _, body) => body
+    | _ => Alcotest.fail("not assume h = _ => ?")
+    };
+  let ctx_of = (p: Proof.t) =>
+    switch (ProofMap.lookup(Proof.rep_id(p), pm)) {
+    | Some(entry) => entry.ctx
+    | None => Alcotest.fail("no entry")
+    };
+  let fact_names = p =>
+    NewSemanticCtx.facts(ctx_of(p)) |> List.map(~f=((name, _, _)) => name);
+  check(
+    bool,
+    "the statement's binder is in scope",
+    true,
+    Ctx.lookup_var(NewSemanticCtx.get_ctx(ctx_of(proof)), "x") != None,
+  );
+  check(
+    bool,
+    "the assume is checked without its hypothesis",
+    false,
+    List.mem(fact_names(proof), "h", ~equal=String.equal),
+  );
+  check(
+    bool,
+    "the assume's body has the hypothesis",
+    true,
+    List.mem(fact_names(hole), "h", ~equal=String.equal),
+  );
+};
+
 /* An induction steps to its conclusion, `true`, once its cases cover the
  * scrutinee, so the row after it never repeats the goal; a case still
  * open keeps the proof incomplete. */
@@ -1252,9 +1379,153 @@ let test_unfinished_induction_steps_to_true = () => {
   check_status("an open case", ProofMap.Incomplete, pm, proof);
 };
 
+/* Assuming a goal's antecedent steps to `true`, as a split does, so the
+ * assume's body result never stands in for the implication; an
+ * unfinished body keeps the proof incomplete. */
+let test_assume_of_antecedent_steps_to_true = () => {
+  let (pm, proof) =
+    run({|theorem t = 1 == 2 ==> false proof assume h = 1 == 2 => ? in t|});
+  check_status("an unfinished body", ProofMap.Incomplete, pm, proof);
+  let (pm, proof) =
+    run(
+      {|theorem t = forall x: Int -> x == 1 ==> 2 == 2 proof assume h = x == 1 => step in t|},
+    );
+  check_status("a finished body", ProofMap.Proven, pm, proof);
+  /* In a focus, the body's result would replace the implication. */
+  let (pm, proof) =
+    run_named(
+      "bad",
+      {|theorem bad = forall x: Int -> (!(x == 0) || x == 1) == false proof at !(x == 0) || x == 1 do rewriteleft impl_def end; assume h = x == 0 => at x do rewrite h end end; step end; step in bad|},
+    );
+  check_status("in a focus", ProofMap.Incomplete, pm, proof);
+};
+
+/* A `have`'s premise is proven only when its subproof's splits and
+ * assumes are finished too. */
+let test_have_premise_needs_closed_cases = () => {
+  let pending = src => {
+    let (_, _, obs) = obligations(src);
+    List.length(List.filter(~f=Obligation.is_pending, obs));
+  };
+  Alcotest.check(
+    Alcotest.int,
+    "an open induction case",
+    1,
+    pending(
+      {|theorem t = 1 == 1 proof have hp = 1 == 2 proof induction [1] | [] => ? | h :: rest => ? end => step in t|},
+    ),
+  );
+  Alcotest.check(
+    Alcotest.int,
+    "an unfinished assume",
+    1,
+    pending(
+      {|theorem t = forall x: Int -> 1 == 1 proof have hp = x == 2 ==> x == 3 proof assume h = x == 2 => ? => step in t|},
+    ),
+  );
+};
+
+/* A `forall` step names the goal's binder: a different name renames it,
+ * unless the goal already uses that name. */
+let test_forall_renames_the_binder = () => {
+  let (pm, proof) =
+    run(
+      {|theorem t = forall a: Int -> a == a proof generalize a => forall b => at b == b do rewrite refl end end in t|},
+    );
+  check_status("renamed", ProofMap.Proven, pm, proof);
+  let (pm, _) =
+    run(
+      {|theorem t = forall a: Int -> forall b: Int -> a + b == a + b proof generalize a => forall b => ? in t|},
+    );
+  Alcotest.check(
+    Alcotest.bool,
+    "a name the goal uses is refused",
+    true,
+    List.mem(
+      List.concat_map(
+        ~f=((_, entry: ProofMap.entry)) => entry.marks,
+        Id.Map.bindings(pm),
+      ),
+      ProofMark.BinderCaptures({var: "b"}),
+      ~equal=Poly.equal,
+    ),
+  );
+};
+
+/* An implication in parentheses is still one: `assume` introduces its
+ * antecedent, and a lemma stated with one is a conditional rule. */
+let test_implication_through_parens = () => {
+  let (pm, proof) =
+    run(
+      {|theorem t = forall x: Int -> x == x ==> (forall y: Int -> (y == x ==> y == x)) proof assume h = x == x => forall y => assume h = y == x => ? in t|},
+    );
+  Alcotest.check(
+    Alcotest.int,
+    "assume: no pending obligation",
+    0,
+    List.length(
+      List.filter(
+        ~f=Obligation.is_pending,
+        ProofMap.obligations_of_proof(pm, proof),
+      ),
+    ),
+  );
+  let (pm, proof) =
+    run_named(
+      "u",
+      {|theorem inv = forall x -> (x != 0 ==> x == x) proof assume h = x != 0 => at x == x do rewrite refl end end in theorem u = forall y -> y == y proof at y do rewrite inv end end; at y == y do rewrite refl end end in u|},
+    );
+  switch (ProofMap.full_status_of_proof(pm, proof)) {
+  | ProvenModulo([ob]) =>
+    check_exp("a cited lemma's antecedent", "y != 0", ob.goal)
+  | other =>
+    Alcotest.fail(
+      "expected the antecedent pending, got "
+      ++ ProofMap.show_full_status(other),
+    )
+  };
+};
+
+/* `==` is reflexive at `nan`, so `refl` instantiated there proves only
+ * what is true. */
+let test_refl_at_nan = () => {
+  let (pm, proof) =
+    run_named(
+      "bad",
+      {|theorem refl_f = forall x: Float -> x == x proof rewrite refl end in theorem bad = false proof revert refl_f with x = nan => at $e == $e do step end; step in bad|},
+    );
+  check_status("false stays false", ProofMap.Refuted, pm, proof);
+};
+
 let tests = (
   "Evaluator.ProofMap",
   [
+    test_case(
+      "a forall step renames the goal's binder",
+      `Quick,
+      test_forall_renames_the_binder,
+    ),
+    test_case(
+      "an implication in parentheses is an implication",
+      `Quick,
+      test_implication_through_parens,
+    ),
+    test_case("refl at nan proves nothing false", `Quick, test_refl_at_nan),
+    test_case(
+      "assuming a goal's antecedent steps to true",
+      `Quick,
+      test_assume_of_antecedent_steps_to_true,
+    ),
+    test_case(
+      "a have's premise needs its subproof's cases closed",
+      `Quick,
+      test_have_premise_needs_closed_cases,
+    ),
+    test_case(
+      "each step records the scope it was checked in",
+      `Quick,
+      test_entries_record_scope,
+    ),
     test_case(
       "one eval step's outgoing feeds the goal",
       `Quick,
@@ -1345,6 +1616,11 @@ let tests = (
       test_axiom_direction_roundtrip,
     ),
     test_case(
+      "assumed hypothesis is citable and rewrites the goal",
+      `Quick,
+      test_assume_hypothesis_used,
+    ),
+    test_case(
       "assume-free proof is Proven with no obligations",
       `Quick,
       test_no_assume_full_status_proven,
@@ -1371,6 +1647,16 @@ let tests = (
       "==> parses and round-trips",
       `Quick,
       test_implies_parse_and_roundtrip,
+    ),
+    test_case(
+      "implication intro via assume (no obligation)",
+      `Quick,
+      test_impl_intro_via_assume,
+    ),
+    test_case(
+      "assume h = needs a goal P ==> Q",
+      `Quick,
+      test_assume_needs_an_implication,
     ),
     test_case(
       "conditional rule: closed instantiation discharges Evaluated",
