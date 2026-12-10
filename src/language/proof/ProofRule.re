@@ -16,7 +16,7 @@ let rec exp_to_rule = (exp: Exp.t): t =>
   switch (exp |> Exp.strip_wrappers |> Exp.term_of) {
   | Forall(p, e) =>
     let bindings' =
-      ProofHacks.dhpat_extend_ctx(p, Typ.temp(Unknown(Internal)), Ctx.empty)
+      SemanticCtx.bind_pattern(p, Typ.temp(Unknown(Internal)), Ctx.empty)
       |> Option.map(~f=(x: Ctx.t) => x.entries)
       |> OptUtil.get(() => []);
     let {bindings, conclusion} = exp_to_rule(e);
