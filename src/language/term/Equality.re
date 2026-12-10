@@ -1040,3 +1040,77 @@ let ignoring_ascriptions =
     ...semantic_settings,
     ignore_ascriptions: true,
   });
+
+/* In-order trace of the display-significant annotation fields (lexemes and
+   shard-provenance masks) across every IdTagged node of any term sort.
+   Paired with structural equality (which guarantees aligned structure),
+   comparing traces detects lexeme-only edits (e.g. @@ -> @@@) and
+   tile-completion-only edits (e.g. typing `)` in `Water(5`, `[x`, `[Int`)
+   for every sort. */
+let annotation_trace = (any: Any.t): list(IdTagged.annotation_entry) => {
+  let acc = ref([]);
+  let f = (continue, t: IdTagged.t(_)) => {
+    acc := [IdTagged.annotation_entry_of(t), ...acc^];
+    continue(t);
+  };
+  let f_any = (continue, a: Any.t) =>
+    switch (a) {
+    | Drv(d) =>
+      let _ =
+        DrvTermBase.Any.map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, d);
+      a;
+    | Exp(_)
+    | Pat(_)
+    | Typ(_)
+    | TPat(_)
+    | Rul(_)
+    | Mod(_)
+    | Sig(_)
+    | MPat(_)
+    | Any () => continue(a)
+    };
+  let _ =
+    TermBase.Any.map_term(
+      ~f_exp=f,
+      ~f_pat=f,
+      ~f_typ=f,
+      ~f_tpat=f,
+      ~f_rul=f,
+      ~f_mod=f,
+      ~f_sig=f,
+      ~f_mpat=f,
+      ~f_any,
+      any,
+    );
+  acc^;
+};
+
+/* Lift any Equality.equality record so every sort also compares
+   display-significant annotations (lexemes and shard-provenance masks).
+   Recompute/caching gates comparing terms must use an annotation-aware
+   equality (e.g. `fast_equal_with_annotations`) rather than annotation-blind
+   structural equality. */
+let with_annotations = (eq: equality): equality => {
+  let lift: 'a. ('a => Any.t, ('a, 'a) => bool, 'a, 'a) => bool =
+    (wrap, cmp, a, b) =>
+      IdTagged.with_annotation_trace(
+        ~trace=x => annotation_trace(wrap(x)),
+        ~eq=cmp,
+        a,
+        b,
+      );
+  {
+    exp: lift(e => Exp(e), eq.exp),
+    pat: lift(p => Pat(p), eq.pat),
+    typ: lift(t => Typ(t), eq.typ),
+    tpat: lift(tp => TPat(tp), eq.tpat),
+    rul: lift(r => Rul(r), eq.rul),
+    mod_: lift(m => Mod(m), eq.mod_),
+    sig_: lift(s => Sig(s), eq.sig_),
+    mpat: lift(mp => MPat(mp), eq.mpat),
+    any: lift(Fn.id, eq.any),
+  };
+};
+
+let syntactic_with_annotations = with_annotations(syntactic);
+let semantic_with_annotations = with_annotations(semantic);

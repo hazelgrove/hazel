@@ -960,8 +960,9 @@ module Transition = (EV: EV_MODE) => {
             // operator was successful
             generated(Atom(Atom.repack(out_ty, return_value)))
           | Error(error) =>
-            // e.g. divide by zero
-            dynamic_error_hole(UnOp(op, d1) |> rewrap, error)
+            // e.g. divide by zero; d1' is a final value, so the hole's
+            // contents are closed and never run again
+            dynamic_error_hole(UnOp(op, d1') |> rewrap, error)
           };
         Step({
           expr,
@@ -1295,13 +1296,13 @@ module Transition = (EV: EV_MODE) => {
     | EmptyHole
     | Invalid(_) =>
       let. _ = otherwise(env, d);
-      // let.wrap_closure _ = env;  // uncomment for hole closures
       Indet;
-    | DynamicErrorHole(d, err) =>
-      let. _ = otherwise(env, d => DynamicErrorHole(d, err) |> rewrap)
-      and. _ =
-        req_final(req(env), d1 => DynamicErrorHole(d1, err) |> wrap_ctx, d);
-      let.wrap_closure _ = (env, d);
+    /* A dynamic error is final, like the holes above. Its contents are the
+       operation or call that failed, built from already-computed values,
+       so nothing in it runs again (re-running it would only raise the same
+       error inside the hole). */
+    | DynamicErrorHole(_) =>
+      let. _ = otherwise(env, d);
       Indet;
     | Asc(d', t) =>
       switch (Ascriptions.transition(d)) {
@@ -1405,6 +1406,10 @@ module Transition = (EV: EV_MODE) => {
       | (prefix, Some((item, suffix))) =>
         let rebuild = (item: Mod.t) =>
           Module(prefix @ [item] @ suffix) |> rewrap;
+        /* Whether this is the last pending item: only inert type items
+           follow, so once it is done the module is a value. A probed literal
+           keeps its id, so re-traversing the module would sample it twice. */
+        let is_last = Option.is_none(snd(Mod.split_pending(suffix)));
         /* A binding item: its definition evaluated, then matched against
            the pattern, the bindings scoping over the items after it. */
         let bind = (dp: Pat.t, d1) => {
@@ -1439,19 +1444,15 @@ module Transition = (EV: EV_MODE) => {
               ModuleBind(
                 env' |> List.map(~f=fst) |> String.concat(~sep=", "),
               );
-            switch (Mod.split_pending(suffix)) {
-            | (_, None) =>
-              /* A value, once only inert type items follow: a probed
-                 literal keeps its id, so re-traversing would sample it
-                 twice. */
+            if (is_last) {
               Step({
                 expr: Module(prefix' @ suffix) |> rewrap,
                 side_effects,
                 kind,
                 is_value: true,
                 at: Some(Mod.rep_id(item)),
-              })
-            | (_, Some(_)) =>
+              });
+            } else {
               /* Fresh id: a probe on the module samples its value once, at
                  this level. The new bindings scope over the items after
                  this one, not the members already evaluated before it. */
@@ -1470,7 +1471,7 @@ module Transition = (EV: EV_MODE) => {
                 kind,
                 is_value: false,
                 at: Some(Mod.rep_id(item)),
-              })
+              });
             };
           };
         };
@@ -1487,7 +1488,7 @@ module Transition = (EV: EV_MODE) => {
             expr: Module(prefix @ suffix) |> rewrap,
             side_effects: [],
             kind: ModuleDiscardExp,
-            is_value: List.is_empty(suffix),
+            is_value: is_last,
             /* The item is rendered as its expression. */
             at: Some(DHExp.rep_id(d1')),
           });
@@ -1508,7 +1509,7 @@ module Transition = (EV: EV_MODE) => {
             expr: Module(prefix @ suffix) |> rewrap,
             side_effects: [],
             kind: ModuleDiscardExp,
-            is_value: List.is_empty(suffix),
+            is_value: is_last,
             at: Some(Mod.rep_id(item)),
           });
         | ModVal(_, _) =>
