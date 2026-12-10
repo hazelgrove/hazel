@@ -21,7 +21,7 @@ let empty_hole: Simple.t = {
   group_id: ProofEmptyHole,
   form_id: ProofEmptyHole,
   abstract: ([proof("?")], []),
-  explanation: "An unfinished proof: the goal it is handed stays open, so the theorem reads incomplete.",
+  explanation: "An unfinished proof: the goal it is handed stays open, so the theorem reads incomplete. In the stepper, the write box here offers the steps that apply to this goal.",
   examples: [],
 };
 
@@ -37,7 +37,7 @@ let invalid: Simple.t = {
   group_id: ProofInvalid,
   form_id: ProofInvalid,
   abstract: ([proof("?")], []),
-  explanation: "Not a proof step: this text isn't any of the step forms, so nothing is checked here and the goal stays open.",
+  explanation: "Not a proof step: this text isn't any of the step forms, so nothing is checked here and the goal stays open. In the stepper, the write box here offers the steps that apply to this goal.",
   examples: [],
 };
 

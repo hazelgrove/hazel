@@ -15,7 +15,8 @@ type discharge =
   /* Discharged by syntactic lookup of an in-scope fact (a hypothesis),
    * identified by the fact's id. */
   | Remote(Id.t)
-  /* The goal was closed and evaluated to `true`. */
+  /* The goal was closed and evaluated to `true`, so the stepper can
+   * replay it. */
   | Evaluated
   | Pending;
 
@@ -37,6 +38,30 @@ type t = {
   goal: Exp.t,
   discharge,
 };
+
+/* For a `Remote` discharge, the covering fact's name and statement,
+ * found by id among the obligation's own bindings (`Ctx.TheoremEntry`s).
+ * `None` for any other discharge, or if the id is not among the
+ * bindings. */
+let remote_fact = (ob: t): option((Var.t, Exp.t)) =>
+  switch (ob.discharge) {
+  | Remote(fact_id) =>
+    ob.bindings
+    |> List.find_map(~f=(e: Ctx.entry) =>
+         switch (e) {
+         | TheoremEntry({id, name, prop: Some(fact)})
+             when Id.compare(id, fact_id) == 0 =>
+           Some((name, fact))
+         | TheoremEntry(_)
+         | VarEntry(_)
+         | ConstructorEntry(_)
+         | TVarEntry(_)
+         | LivelitEntry(_) => None
+         }
+       )
+  | Evaluated
+  | Pending => None
+  };
 
 let is_pending = (ob: t): bool =>
   switch (ob.discharge) {

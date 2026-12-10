@@ -54,7 +54,15 @@ module Update = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t =
     | MainEditor(CodeEditable.Update.t)
-    | ResultAction(EvalResult.Update.t);
+    | ResultAction(EvalResult.Update.t)
+    /* Apply a syntactic rewrite to the main editor's zipper. Emitted by
+     * proof-stepper views (via the `~edit_syntax` callback plumbed
+     * through EvalResult / Theorems / StepperView) when a step UI
+     * commits a structural change to the underlying `Theorem` / `Proof.t`
+     * tree. The patch is consumed via `EditorTransform.apply_patch`,
+     * which re-segments the rewritten expression and threads it back
+     * through `CaretPreserving.transform` so the user's caret survives. */
+    | PatchMainEditor(EditorTransform.patch);
 
   let update = (~settings, action, model: Model.t) => {
     switch (action) {
@@ -92,6 +100,22 @@ module Update = {
           result: updated.model,
         },
       };
+    /* A patch comes from a click elsewhere, which leaves the caret where it
+     * was, so the view stays where the user is rather than going back to
+     * the caret. */
+    | PatchMainEditor(patch) =>
+      CodeWithStatics.StaticsDebounce.force_on_next := true; // Avoid debounce because these are triggered by clicks.
+      let new_zipper =
+        EditorTransform.apply_patch(model.editor.editor.state.zipper, patch);
+      let new_inner_editor = Editor.Model.mk(~root=Exp, new_zipper);
+      {
+        ...model,
+        editor: {
+          ...model.editor,
+          editor: new_inner_editor,
+        },
+      }
+      |> Updated.return(~scroll=IfCaretVisible);
     };
   };
 
@@ -257,6 +281,14 @@ module View = {
             Effect.Many([
               signal(MakeActive(MainEditor)),
               inject(MainEditor(Perform(Move(Goal(TileId(id)))))),
+            ])
+          | ReturnToEditor =>
+            Effect.Many([
+              signal(MakeActive(MainEditor)),
+              Effect.of_sync_fun(
+                () => Haz3lcore.FocusEffect.schedule_cell(),
+                (),
+              ),
             ]),
         ~inject=a => inject(ResultAction(a)),
         ~selected={
@@ -267,6 +299,16 @@ module View = {
         },
         ~result_kind?,
         ~locked,
+        ~edit_syntax=patch => inject(PatchMainEditor(patch)),
+        /* Sub-editor capability: proof-stepper views render slices of
+         * this cell's main editor (scrutinees, case patterns) as live
+         * splices, and route their edits back through MainEditor —
+         * the same model + inject the top editor view uses below. */
+        ~main_editor=
+          CodeEditable.Channel.{
+            model: model.editor,
+            inject: action => inject(MainEditor(action)),
+          },
         model.result,
       );
     let editor =
