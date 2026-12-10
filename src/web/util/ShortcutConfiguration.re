@@ -101,7 +101,7 @@ let overrides_of_value = (value: Exp.t): list((string, option(string))) =>
         ~f=
           entry =>
             switch (
-              TupleEntry.label_name(entry),
+              TupleEntry.known_label_name(entry),
               S.binding_of_exp(TupleEntry.value(entry)),
             ) {
             | (Some(action_name), Some(b)) =>

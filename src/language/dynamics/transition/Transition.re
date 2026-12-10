@@ -881,7 +881,7 @@ module Transition = (EV: EV_MODE) => {
             if (n_args == 1) {
               Matches([Grammar.Unlabeled(d2')]);
             } else {
-              Unboxing.unbox(TupleEntries(n_args), d2');
+              Unboxing.unbox(TupleEntriesN(n_args), d2');
             };
           /* A deferral takes the next argument; a labeled deferral keeps
              its own label */
@@ -1080,7 +1080,7 @@ module Transition = (EV: EV_MODE) => {
               List.filter_map(ds, ~f=entry =>
                 Option.equal(
                   String.equal,
-                  TupleEntry.label_name(entry),
+                  TupleEntry.known_label_name(entry),
                   Some(name),
                 )
                   ? Some(TupleEntry.value(entry)) : None
@@ -1135,19 +1135,11 @@ module Transition = (EV: EV_MODE) => {
         req_final(req(env), e1 => TupleExtension1(e1, e2) |> wrap_ctx, e1)
       and. e2' =
         req_final(req(env), e2 => TupleExtension2(e1, e2) |> wrap_ctx, e2);
-      let-unbox e1_entries = (LabeledTupleEntries, e1');
-      let-unbox e2_entries = (LabeledTupleEntries, e2');
+      let-unbox e1_entries = (TupleEntries, e1');
+      let-unbox e2_entries = (TupleEntries, e2');
 
-      let tuple: Grammar.exp_t(IdTagged.IdTag.t) =
-        tuple_entries(
-          List.map(
-            LabeledTuple.extension(e1_entries, e2_entries), ~f=((lab, d)) =>
-            switch (lab) {
-            | Some(l) => TupleEntry.labeled(l, d)
-            | None => Grammar.Unlabeled(d)
-            }
-          ),
-        );
+      let tuple =
+        tuple_entries(TupleEntry.extension(e1_entries, e2_entries));
 
       Step({
         expr: tuple,

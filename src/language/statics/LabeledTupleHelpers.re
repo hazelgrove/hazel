@@ -10,7 +10,7 @@ let rec align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t =>
     let align_entry = (expected_entry, entry: TupleEntry.t(Exp.t)) =>
       switch (Typ.match_tup_label(expected_entry)) {
       | Some((label, inner_ty)) =>
-        switch (TupleEntry.label_name(entry)) {
+        switch (TupleEntry.known_label_name(entry)) {
         | Some(label') when String.equal(label, label') =>
           TupleEntry.map(align_exp(ctx, inner_ty), entry)
         | _ =>
@@ -67,7 +67,7 @@ let rec is_aligned_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): bool =>
       && List.for_all2_exn(tys, ds, ~f=(expected_entry, entry) =>
            switch (Typ.match_tup_label(expected_entry)) {
            | Some((label, inner_ty)) =>
-             switch (TupleEntry.label_name(entry)) {
+             switch (TupleEntry.known_label_name(entry)) {
              | Some(label') when String.equal(label, label') =>
                is_aligned_exp(ctx, inner_ty, TupleEntry.value(entry))
              | _ => false
