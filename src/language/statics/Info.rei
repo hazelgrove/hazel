@@ -1,0 +1,146 @@
+[@deriving (show({with_path: false}), sexp, yojson)]
+type ancestors = list(Util.Id.t);
+[@deriving (show({with_path: false}), sexp, yojson)]
+type label_inference('a) =
+  | SingletonLabelInference({
+      label: LabeledTuple.label,
+      pre_labeled_info: 'a,
+    })
+  | MultiLabelInference({
+      reordered: bool,
+      introduced_labels: list(LabeledTuple.label),
+    });
+[@deriving (show({with_path: false}), sexp, yojson)]
+type exp = {
+  user_term: Exp.t,
+  elab_term: Exp.t,
+  ancestors,
+  ctx: Ctx.t,
+  ana: Typ.t,
+  elab_syn_ty: Typ.t,
+  marks: list(Mark.t),
+  co_ctx: CoCtx.t,
+  probe_targets: SubexpProbeTargets.t,
+  cls: Cls.t,
+  message: Message.t,
+  warnings: list(Warning.list_item),
+  ty: Typ.t,
+  label_inference: option(label_inference(exp)),
+  inferred_label: option(LabeledTuple.label),
+  label_sort: bool,
+  dot_labels: list(string),
+};
+[@deriving (show({with_path: false}), sexp, yojson)]
+type pat = {
+  user_term: Pat.t,
+  elab_term: Pat.t,
+  ancestors,
+  ctx: Ctx.t,
+  co_ctx: CoCtx.t,
+  probe_targets: SubexpProbeTargets.t,
+  ana: Typ.t,
+  elab_syn_ty: Typ.t,
+  marks: list(Mark.t),
+  cls: Cls.t,
+  message: Message.t,
+  warnings: list(Warning.list_item),
+  ty: Typ.t,
+  constraint_: Coverage.Constraint.t,
+  label_inference: option(label_inference(pat)),
+  inferred_label: option(LabeledTuple.label),
+  label_sort: bool,
+};
+[@deriving (show({with_path: false}), sexp, yojson)]
+type typ = {
+  user_term: Typ.t,
+  ancestors,
+  ctx: Ctx.t,
+  expects: TypExpectation.t,
+  cls: Cls.t,
+  marks: list(Mark.t),
+  message: option(Message.t),
+  warnings: list(Warning.list_item),
+};
+[@deriving (show({with_path: false}), sexp, yojson)]
+type tpat = {
+  user_term: TPat.t,
+  ancestors,
+  ctx: Ctx.t,
+  cls: Cls.t,
+  marks: list(Mark.t),
+  message: option(Message.t),
+  warnings: list(Warning.list_item),
+};
+[@deriving (show({with_path: false}), sexp, yojson)]
+type mod_ = {
+  id: Util.Id.t,
+  user_term: Mod.t,
+  cls: Cls.t,
+  sort: Sort.t,
+  ctx: Ctx.t,
+  ancestors,
+};
+[@deriving (show({with_path: false}), sexp, yojson)]
+type sig_ = {
+  id: Util.Id.t,
+  user_term: Sig.t,
+  cls: Cls.t,
+  sort: Sort.t,
+  ctx: Ctx.t,
+  ancestors,
+};
+[@deriving (show({with_path: false}), sexp, yojson)]
+type mpat = {
+  id: Util.Id.t,
+  user_term: MPat.t,
+  cls: Cls.t,
+  sort: Sort.t,
+  ctx: Ctx.t,
+  ancestors,
+};
+[@deriving (show({with_path: false}), sexp, yojson)]
+type secondary = {
+  id: Util.Id.t,
+  cls: Cls.t,
+  sort: Sort.t,
+  ctx: Ctx.t,
+};
+[@deriving (show({with_path: false}), sexp, yojson)]
+type t =
+  | InfoDrv(DrvInfo.t)
+  | InfoExp(exp)
+  | InfoPat(pat)
+  | InfoTyp(typ)
+  | InfoTPat(tpat)
+  | InfoMod(mod_)
+  | InfoSig(sig_)
+  | InfoMPat(mpat)
+  | Secondary(secondary);
+let sort_of: t => Sort.t;
+let refine_sort_from_mold:
+  (~info_map: Util.Id.Map.t(t), ~id: Util.Id.t, Sort.t) => Sort.t;
+let class_of: t => string;
+let cls_of: t => Cls.t;
+let cls_label: t => string;
+let any_of: t => option(Any.t);
+let ctx_of: t => Ctx.t;
+let ancestors_of: t => ancestors;
+let parent_id_of: t => option(Util.Id.t);
+let id_of: t => Util.Id.t;
+let marks_of: t => list(Mark.t);
+let is_error: t => bool;
+let warnings_of: t => list(Warning.list_item);
+let is_warning: t => bool;
+let is_typable_term: option(t) => bool;
+let exp_co_ctx: exp => CoCtx.t;
+let exp_probe_targets: exp => SubexpProbeTargets.t;
+let pat_probe_targets: pat => SubexpProbeTargets.t;
+let exp_ty: exp => Typ.t;
+let pat_ctx: pat => Ctx.t;
+let pat_constraint: pat => Coverage.Constraint.t;
+let is_syntax_error: t => bool;
+let is_label: t => bool;
+let projector_kind_of: t => option(ProjectorKind.t);
+let get_binding_site: t => option(Util.Id.t);
+let typ_is_constructor_expected: typ => bool;
+let pre_labeled_info: t => t;

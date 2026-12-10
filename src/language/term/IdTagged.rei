@@ -1,0 +1,447 @@
+module IdTag: {
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  type secondary_runs = (list(Secondary.t), list(Secondary.t));
+  let empty_secondary: secondary_runs;
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  type shard_prefix = {
+    shard: int,
+    len: int,
+    token_id: Util.Id.t,
+    debris: option(Util.Id.t),
+  };
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  type incomplete_mask = {
+    present: list(int),
+    prefixes: list(shard_prefix),
+  };
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  type incomplete_tiles = list((Util.Id.t, incomplete_mask));
+  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  type t = {
+    ids: list(Util.Id.t),
+    secondary: secondary_runs,
+    incomplete: incomplete_tiles,
+    lexeme: option(string),
+  };
+  let fresh: unit => t;
+  let temp: unit => t;
+  let mk_internal: list(Util.Id.t) => t;
+  let mk:
+    (
+      ~incomplete: incomplete_tiles=?,
+      ~lexeme: option(string)=?,
+      list(Util.Id.t),
+      secondary_runs
+    ) =>
+    t;
+  let rep_id: t => option(Util.Id.t);
+};
+[@deriving (show({with_path: false}), sexp, yojson)]
+type t('a) = Annotated.t('a, IdTag.t);
+let fresh: 'a => t('a);
+let fresh_deterministic: (Util.Id.t, 'a) => t('a);
+let mk_internal: (list(Util.Id.t), 'a) => t('a);
+let mk:
+  (
+    ~incomplete: IdTag.incomplete_tiles=?,
+    ~lexeme: option(string)=?,
+    list(Util.Id.t),
+    IdTag.secondary_runs,
+    'a
+  ) =>
+  t('a);
+let term_of: Annotated.t('a, 'b) => 'a;
+let unwrap: t('a) => ('a, 'b => Annotated.t('b, IdTag.t));
+let rep_id: Annotated.t('a, IdTag.t) => Util.Id.t;
+let fast_copy: (Util.Id.t, t('a)) => t('a);
+let ids: t('a) => list(Util.Id.t);
+let replace_temp: t('a) => t('a);
+module FreshGrammar: {
+  type exp = Grammar.exp_t(IdTag.t);
+  type pat = Grammar.pat_t(IdTag.t);
+  type typ = Grammar.typ_t(IdTag.t);
+  type tpat = Grammar.tpat_t(IdTag.t);
+  type typ_provenance = Grammar.type_provenance(IdTag.t);
+  type mod_ = Grammar.mod_t(IdTag.t);
+  let default_annotation: option(IdTag.t) => IdTag.t;
+  module DrvGrammar: {
+    let placeholder: (~ann: IdTag.t=?, unit) => DrvGrammar.any_t(IdTag.t);
+  };
+  module Exp: {
+    type t = Grammar.exp_t(IdTag.t);
+    let invalid: (~ann: IdTag.t=?, string) => Grammar.exp_t(IdTag.t);
+    let empty_hole: (~ann: IdTag.t=?, unit) => Grammar.exp_t(IdTag.t);
+    let multi_hole:
+      (~ann: IdTag.t=?, list(Grammar.any_t(IdTag.t))) =>
+      Grammar.exp_t(IdTag.t);
+    let dynamic_error_hole:
+      (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t), InvalidOperationError.t) =>
+      Grammar.exp_t(IdTag.t);
+    let deferral:
+      (~ann: IdTag.t=?, Grammar.deferral_position_t) => Grammar.exp_t(IdTag.t);
+    let undefined: (~ann: IdTag.t=?, unit) => Grammar.exp_t(IdTag.t);
+    let basic: (~ann: IdTag.t=?, Atom.t) => Grammar.exp_t(IdTag.t);
+    let bool: (~ann: IdTag.t=?, bool) => Grammar.exp_t(IdTag.t);
+    let big_int: (~ann: IdTag.t=?, Util.Bigint.t) => Grammar.exp_t(IdTag.t);
+    let int: (~ann: IdTag.t=?, int) => Grammar.exp_t(IdTag.t);
+    let sint: (~ann: IdTag.t=?, int) => Grammar.exp_t(IdTag.t);
+    let float: (~ann: IdTag.t=?, float) => Grammar.exp_t(IdTag.t);
+    let string: (~ann: IdTag.t=?, string) => Grammar.exp_t(IdTag.t);
+    let nat: (~ann: IdTag.t=?, Util.Bigint.t) => Grammar.exp_t(IdTag.t);
+    let drv_exp:
+      (~ann: IdTag.t=?, Language__DrvGrammar.any_t(IdTag.t), DrvSort.t) =>
+      Grammar.exp_t(IdTag.t);
+    let list_lit:
+      (~ann: IdTag.t=?, list(Grammar.exp_t(IdTag.t))) =>
+      Grammar.exp_t(IdTag.t);
+    let constructor:
+      (~ann: IdTag.t=?, string, option(option(Grammar.typ_t(IdTag.t)))) =>
+      Grammar.exp_t(IdTag.t);
+    let fn:
+      (
+        ~ann: IdTag.t=?,
+        Grammar.pat_t(IdTag.t),
+        Grammar.exp_t(IdTag.t),
+        option(Grammar.typ_t(IdTag.t)),
+        option(Var.t)
+      ) =>
+      Grammar.exp_t(IdTag.t);
+    let typ_fun:
+      (
+        ~ann: IdTag.t=?,
+        Grammar.tpat_t(IdTag.t),
+        Grammar.exp_t(IdTag.t),
+        option(Var.t)
+      ) =>
+      Grammar.exp_t(IdTag.t);
+    let tuple:
+      (~ann: IdTag.t=?, list(Grammar.exp_t(IdTag.t))) =>
+      Grammar.exp_t(IdTag.t);
+    let explicit_non_label: (~ann: IdTag.t=?, unit) => Grammar.exp_t(IdTag.t);
+    let label: (~ann: IdTag.t=?, string) => Grammar.exp_t(IdTag.t);
+    let tup_label:
+      (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t), Grammar.exp_t(IdTag.t)) =>
+      Grammar.exp_t(IdTag.t);
+    let dot:
+      (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t), Grammar.exp_t(IdTag.t)) =>
+      Grammar.exp_t(IdTag.t);
+    let tuple_extension:
+      (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t), Grammar.exp_t(IdTag.t)) =>
+      Grammar.exp_t(IdTag.t);
+    let var: (~ann: IdTag.t=?, Var.t) => Grammar.exp_t(IdTag.t);
+    let livelit_name: (~ann: IdTag.t=?, string) => Grammar.exp_t(IdTag.t);
+    let livelit_ap:
+      (
+        ~ann: IdTag.t=?,
+        Operators.ap_direction,
+        Grammar.exp_t(IdTag.t),
+        Grammar.exp_t(IdTag.t)
+      ) =>
+      Grammar.exp_t(IdTag.t);
+    let let_:
+      (
+        ~ann: IdTag.t=?,
+        Grammar.pat_t(IdTag.t),
+        Grammar.exp_t(IdTag.t),
+        Grammar.exp_t(IdTag.t)
+      ) =>
+      Grammar.exp_t(IdTag.t);
+    let theorem:
+      (
+        ~ann: IdTag.t=?,
+        Grammar.pat_t(IdTag.t),
+        Grammar.exp_t(IdTag.t),
+        Grammar.exp_t(IdTag.t)
+      ) =>
+      Grammar.exp_t(IdTag.t);
+    let proof_object:
+      (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t)) => Grammar.exp_t(IdTag.t);
+    let forall:
+      (~ann: IdTag.t=?, Grammar.pat_t(IdTag.t), Grammar.exp_t(IdTag.t)) =>
+      Grammar.exp_t(IdTag.t);
+    let fix_f:
+      (
+        ~ann: IdTag.t=?,
+        Grammar.pat_t(IdTag.t),
+        Grammar.exp_t(IdTag.t),
+        option(Environment.t(Grammar.exp_t(IdTag.t)))
+      ) =>
+      Grammar.exp_t(IdTag.t);
+    let ty_alias:
+      (
+        ~ann: IdTag.t=?,
+        Grammar.tpat_t(IdTag.t),
+        Grammar.typ_t(IdTag.t),
+        Grammar.exp_t(IdTag.t)
+      ) =>
+      Grammar.exp_t(IdTag.t);
+    let use:
+      (~ann: IdTag.t=?, Grammar.typ_t(IdTag.t), Grammar.exp_t(IdTag.t)) =>
+      Grammar.exp_t(IdTag.t);
+    let ap:
+      (
+        ~ann: IdTag.t=?,
+        Operators.ap_direction,
+        Grammar.exp_t(IdTag.t),
+        Grammar.exp_t(IdTag.t)
+      ) =>
+      Grammar.exp_t(IdTag.t);
+    let typ_ap:
+      (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
+      Grammar.exp_t(IdTag.t);
+    let deferred_ap:
+      (
+        ~ann: IdTag.t=?,
+        Grammar.exp_t(IdTag.t),
+        list(Grammar.exp_t(IdTag.t))
+      ) =>
+      Grammar.exp_t(IdTag.t);
+    let if_:
+      (
+        ~ann: IdTag.t=?,
+        Grammar.exp_t(IdTag.t),
+        Grammar.exp_t(IdTag.t),
+        Grammar.exp_t(IdTag.t)
+      ) =>
+      Grammar.exp_t(IdTag.t);
+    let seq:
+      (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t), Grammar.exp_t(IdTag.t)) =>
+      Grammar.exp_t(IdTag.t);
+    let test:
+      (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t)) => Grammar.exp_t(IdTag.t);
+    let hinted_test:
+      (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t), Grammar.exp_t(IdTag.t)) =>
+      Grammar.exp_t(IdTag.t);
+    let filter:
+      (
+        ~ann: IdTag.t=?,
+        Grammar.stepper_filter_kind_t(IdTag.t),
+        Grammar.exp_t(IdTag.t)
+      ) =>
+      Grammar.exp_t(IdTag.t);
+    let closure:
+      (
+        ~ann: IdTag.t=?,
+        Environment.t(Grammar.exp_t(IdTag.t)),
+        Grammar.exp_t(IdTag.t)
+      ) =>
+      Grammar.exp_t(IdTag.t);
+    let parens:
+      (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t)) => Grammar.exp_t(IdTag.t);
+    let projector:
+      (~ann: IdTag.t=?, Grammar.projector_data, Grammar.exp_t(IdTag.t)) =>
+      Grammar.exp_t(IdTag.t);
+    let cons:
+      (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t), Grammar.exp_t(IdTag.t)) =>
+      Grammar.exp_t(IdTag.t);
+    let list_concat:
+      (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t), Grammar.exp_t(IdTag.t)) =>
+      Grammar.exp_t(IdTag.t);
+    let un_op:
+      (~ann: IdTag.t=?, Operators.op_un, Grammar.exp_t(IdTag.t)) =>
+      Grammar.exp_t(IdTag.t);
+    let bin_op:
+      (
+        ~ann: IdTag.t=?,
+        Operators.op_bin,
+        Grammar.exp_t(IdTag.t),
+        Grammar.exp_t(IdTag.t)
+      ) =>
+      Grammar.exp_t(IdTag.t);
+    let builtin_fun: (~ann: IdTag.t=?, string) => Grammar.exp_t(IdTag.t);
+    let match:
+      (
+        ~ann: IdTag.t=?,
+        Grammar.exp_t(IdTag.t),
+        list((Grammar.pat_t(IdTag.t), Grammar.exp_t(IdTag.t)))
+      ) =>
+      Grammar.exp_t(IdTag.t);
+    let asc:
+      (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
+      Grammar.exp_t(IdTag.t);
+    let module_:
+      (~ann: IdTag.t=?, list(Grammar.mod_t(IdTag.t))) =>
+      Grammar.exp_t(IdTag.t);
+    let module_exp:
+      (
+        ~ann: IdTag.t=?,
+        Grammar.mpat_t(IdTag.t),
+        Grammar.exp_t(IdTag.t),
+        Grammar.exp_t(IdTag.t)
+      ) =>
+      Grammar.exp_t(IdTag.t);
+  };
+  module Pat: {
+    let invalid: (~ann: IdTag.t=?, string) => Grammar.pat_t(IdTag.t);
+    let empty_hole: (~ann: IdTag.t=?, unit) => Grammar.pat_t(IdTag.t);
+    let multi_hole:
+      (~ann: IdTag.t=?, list(Grammar.any_t(IdTag.t))) =>
+      Grammar.pat_t(IdTag.t);
+    let wild: (~ann: IdTag.t=?, unit) => Grammar.pat_t(IdTag.t);
+    let basic: (~ann: IdTag.t=?, Atom.t) => Grammar.pat_t(IdTag.t);
+    let big_int: (~ann: IdTag.t=?, Util.Bigint.t) => Grammar.pat_t(IdTag.t);
+    let int: (~ann: IdTag.t=?, int) => Grammar.pat_t(IdTag.t);
+    let sint: (~ann: IdTag.t=?, int) => Grammar.pat_t(IdTag.t);
+    let float: (~ann: IdTag.t=?, float) => Grammar.pat_t(IdTag.t);
+    let bool: (~ann: IdTag.t=?, bool) => Grammar.pat_t(IdTag.t);
+    let string: (~ann: IdTag.t=?, string) => Grammar.pat_t(IdTag.t);
+    let nat: (~ann: IdTag.t=?, Util.Bigint.t) => Grammar.pat_t(IdTag.t);
+    let list_lit:
+      (~ann: IdTag.t=?, list(Grammar.pat_t(IdTag.t))) =>
+      Grammar.pat_t(IdTag.t);
+    let constructor:
+      (~ann: IdTag.t=?, string, option(option(Grammar.typ_t(IdTag.t)))) =>
+      Grammar.pat_t(IdTag.t);
+    let cons:
+      (~ann: IdTag.t=?, Grammar.pat_t(IdTag.t), Grammar.pat_t(IdTag.t)) =>
+      Grammar.pat_t(IdTag.t);
+    let var: (~ann: IdTag.t=?, Var.t) => Grammar.pat_t(IdTag.t);
+    let tuple:
+      (~ann: IdTag.t=?, list(Grammar.pat_t(IdTag.t))) =>
+      Grammar.pat_t(IdTag.t);
+    let explicit_non_label: (~ann: IdTag.t=?, unit) => Grammar.pat_t(IdTag.t);
+    let label: (~ann: IdTag.t=?, string) => Grammar.pat_t(IdTag.t);
+    let tup_label:
+      (~ann: IdTag.t=?, Grammar.pat_t(IdTag.t), Grammar.pat_t(IdTag.t)) =>
+      Grammar.pat_t(IdTag.t);
+    let parens:
+      (~ann: IdTag.t=?, Grammar.pat_t(IdTag.t)) => Grammar.pat_t(IdTag.t);
+    let projector:
+      (~ann: IdTag.t=?, Grammar.projector_data, Grammar.pat_t(IdTag.t)) =>
+      Grammar.pat_t(IdTag.t);
+    let ap:
+      (~ann: IdTag.t=?, Grammar.pat_t(IdTag.t), Grammar.pat_t(IdTag.t)) =>
+      Grammar.pat_t(IdTag.t);
+    let asc:
+      (~ann: IdTag.t=?, Grammar.pat_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
+      Grammar.pat_t(IdTag.t);
+  };
+  module Typ: {
+    let unknown:
+      (~ann: IdTag.t=?, Grammar.type_provenance(IdTag.t)) =>
+      Grammar.typ_t(IdTag.t);
+    let int: (~ann: IdTag.t=?, unit) => Grammar.typ_t(IdTag.t);
+    let sint: (~ann: IdTag.t=?, unit) => Grammar.typ_t(IdTag.t);
+    let float: (~ann: IdTag.t=?, unit) => Grammar.typ_t(IdTag.t);
+    let bool: (~ann: IdTag.t=?, unit) => Grammar.typ_t(IdTag.t);
+    let string: (~ann: IdTag.t=?, unit) => Grammar.typ_t(IdTag.t);
+    let nat: (~ann: IdTag.t=?, unit) => Grammar.typ_t(IdTag.t);
+    let drv_typ: (~ann: IdTag.t=?, DrvSort.t) => Grammar.typ_t(IdTag.t);
+    let var: (~ann: IdTag.t=?, string) => Grammar.typ_t(IdTag.t);
+    let list:
+      (~ann: IdTag.t=?, Grammar.typ_t(IdTag.t)) => Grammar.typ_t(IdTag.t);
+    let arrow:
+      (~ann: IdTag.t=?, Grammar.typ_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
+      Grammar.typ_t(IdTag.t);
+    let sum:
+      (~ann: IdTag.t=?, ConstructorMap.t(Grammar.typ_t(IdTag.t))) =>
+      Grammar.typ_t(IdTag.t);
+    let prod:
+      (~ann: IdTag.t=?, list(Grammar.typ_t(IdTag.t))) =>
+      Grammar.typ_t(IdTag.t);
+    let prod_projection:
+      (~ann: IdTag.t=?, Grammar.typ_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
+      Grammar.typ_t(IdTag.t);
+    let prod_extension:
+      (~ann: IdTag.t=?, Grammar.typ_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
+      Grammar.typ_t(IdTag.t);
+    let label: (~ann: IdTag.t=?, string) => Grammar.typ_t(IdTag.t);
+    let explicit_non_label: (~ann: IdTag.t=?, unit) => Grammar.typ_t(IdTag.t);
+    let tup_label:
+      (~ann: IdTag.t=?, Grammar.typ_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
+      Grammar.typ_t(IdTag.t);
+    let parens:
+      (~ann: IdTag.t=?, Grammar.typ_t(IdTag.t)) => Grammar.typ_t(IdTag.t);
+    let projector:
+      (~ann: IdTag.t=?, Grammar.projector_data, Grammar.typ_t(IdTag.t)) =>
+      Grammar.typ_t(IdTag.t);
+    let rec_:
+      (~ann: IdTag.t=?, Grammar.tpat_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
+      Grammar.typ_t(IdTag.t);
+    let poly:
+      (~ann: IdTag.t=?, Grammar.tpat_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
+      Grammar.typ_t(IdTag.t);
+    let proof_of:
+      (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t)) => Grammar.typ_t(IdTag.t);
+    let empty_hole: (~ann: IdTag.t=?, unit) => Grammar.typ_t(IdTag.t);
+  };
+  module TPat: {
+    let invalid: (~ann: IdTag.t=?, string) => Grammar.tpat_t(IdTag.t);
+    let empty_hole: (~ann: IdTag.t=?, unit) => Grammar.tpat_t(IdTag.t);
+    let multi_hole:
+      (~ann: IdTag.t=?, list(Grammar.any_t(IdTag.t))) =>
+      Grammar.tpat_t(IdTag.t);
+    let var: (~ann: IdTag.t=?, string) => Grammar.tpat_t(IdTag.t);
+  };
+  module Rul: {
+    let rul_invalid: (~ann: IdTag.t=?, string) => Grammar.rul_t(IdTag.t);
+    let rul_hole:
+      (~ann: IdTag.t=?, list(Grammar.any_t(IdTag.t))) =>
+      Grammar.rul_t(IdTag.t);
+    let rul_rules:
+      (
+        ~ann: IdTag.t=?,
+        Grammar.exp_t(IdTag.t),
+        list((Grammar.pat_t(IdTag.t), Grammar.exp_t(IdTag.t)))
+      ) =>
+      Grammar.rul_t(IdTag.t);
+  };
+  module Mod: {
+    let invalid: (~ann: IdTag.t=?, string) => Grammar.mod_t(IdTag.t);
+    let empty_hole: (~ann: IdTag.t=?, unit) => Grammar.mod_t(IdTag.t);
+    let multi_hole:
+      (~ann: IdTag.t=?, list(Grammar.any_t(IdTag.t))) =>
+      Grammar.mod_t(IdTag.t);
+    let mod_let:
+      (~ann: IdTag.t=?, Grammar.pat_t(IdTag.t), Grammar.exp_t(IdTag.t)) =>
+      Grammar.mod_t(IdTag.t);
+    let mod_type:
+      (~ann: IdTag.t=?, Grammar.tpat_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
+      Grammar.mod_t(IdTag.t);
+    let mod_exp:
+      (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t)) => Grammar.mod_t(IdTag.t);
+    let module_mod:
+      (~ann: IdTag.t=?, Grammar.mpat_t(IdTag.t), Grammar.exp_t(IdTag.t)) =>
+      Grammar.mod_t(IdTag.t);
+  };
+  module Sig: {
+    let invalid: (~ann: IdTag.t=?, string) => Grammar.sig_t(IdTag.t);
+    let empty_hole: (~ann: IdTag.t=?, unit) => Grammar.sig_t(IdTag.t);
+    let multi_hole:
+      (~ann: IdTag.t=?, list(Grammar.any_t(IdTag.t))) =>
+      Grammar.sig_t(IdTag.t);
+    let sig_let:
+      (~ann: IdTag.t=?, Grammar.pat_t(IdTag.t)) => Grammar.sig_t(IdTag.t);
+    let sig_type:
+      (~ann: IdTag.t=?, Grammar.tpat_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
+      Grammar.sig_t(IdTag.t);
+  };
+  module MPat: {
+    let invalid: (~ann: IdTag.t=?, string) => Grammar.mpat_t(IdTag.t);
+    let empty_hole: (~ann: IdTag.t=?, unit) => Grammar.mpat_t(IdTag.t);
+    let multi_hole:
+      (~ann: IdTag.t=?, list(Grammar.any_t(IdTag.t))) =>
+      Grammar.mpat_t(IdTag.t);
+    let var: (~ann: IdTag.t=?, Var.t) => Grammar.mpat_t(IdTag.t);
+    let asc:
+      (~ann: IdTag.t=?, Grammar.mpat_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
+      Grammar.mpat_t(IdTag.t);
+  };
+  module StepperFilter: {
+    let filter:
+      Grammar.filter(IdTag.t) => Grammar.stepper_filter_kind_t(IdTag.t);
+    let residue:
+      (int, FilterAction.t) => Grammar.stepper_filter_kind_t(IdTag.t);
+  };
+  module TypeHole: {
+    let invalid: string => Grammar.type_hole(IdTag.t);
+    let empty_hole: unit => Grammar.type_hole(IdTag.t);
+    let multi_hole:
+      list(Grammar.any_t(IdTag.t)) => Grammar.type_hole(IdTag.t);
+  };
+  module TypeProvenance: {
+    let syn_switch: unit => Grammar.type_provenance(IdTag.t);
+    let hole: Grammar.type_hole(IdTag.t) => Grammar.type_provenance(IdTag.t);
+    let internal: unit => Grammar.type_provenance(IdTag.t);
+  };
+};

@@ -1,0 +1,13 @@
+module Fresh = IdTagged.FreshGrammar;
+let color: unit => Grammar.typ_t(IdTagged.IdTag.t);
+let record: list((string, Typ.t)) => Typ.t;
+let colors: list(string) => Typ.t;
+let seeds: list(string);
+let derived: list(string);
+let palette: list(string);
+let role_groups: list((string, list(string)));
+let polarity_field: string;
+let contrast_field: string;
+let scheme: list((string, Typ.t));
+let type_aliases: list((string, Typ.t));
+let typ: Typ.t;
