@@ -461,6 +461,18 @@ module PlainTests = {
       }
     });
   let tests = [
+    test_case(
+      "Let alignment preserves written unknown labels",
+      `Quick,
+      () => {
+        let program = parse_exp("let (a=x, b=y) = (?=1, b=2) in x");
+        alco_check(
+          "unknown label survives elaboration",
+          program,
+          dhexp_of_uexp(program),
+        );
+      },
+    ),
     test_case("Single integer", `Quick, single_integer),
     test_case("Empty hole", `Quick, empty_hole),
     test_case("Free variable", `Quick, free_var),
