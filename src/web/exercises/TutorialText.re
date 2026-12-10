@@ -91,10 +91,10 @@ let parse_flags = (s: sections, body: string): sections => {
 };
 
 /* The section a marker line opens (the line syntax is HztText's). Text
-   before any marker is `Code`. Adding a section here is a type error in
-   `marker_of_name` until its marker text is given, and a section is read
-   back out under the same constructor it was filed under, so there is no
-   second spelling to keep in step. */
+   before any marker is `Code`. Each constructor is paired with its marker
+   name in `marker_of_name`, and a section is read back out under the same
+   constructor it was filed under, so there is no second spelling to keep
+   in step. */
 [@deriving eq]
 type marker =
   | Title

@@ -55,8 +55,9 @@ let slide_keeps_indentation = () => {
 };
 
 /* Every editor of every bundled exercise (Exercises mode) and derivation
-   slide (Documentation › Derivations), as loaded. These ship as stored
-   zippers, so their indentation is whatever spaces were stored. */
+   slide (Documentation › Derivations), as loaded. Code and theorem
+   exercises load from .hzt text (hazel-programs/exercises/), while
+   derivation exercises and slides ship as stored zippers. */
 let bundled_exercise_editors = (): list((string, Zipper.t)) => {
   let drv = (title, s: Web.DerivationExercise.spec) => {
     let acc = ref([]);

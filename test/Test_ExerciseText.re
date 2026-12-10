@@ -45,7 +45,8 @@ let code_specs =
   List.filter_map(bundled, ~f=((rel, _, e: Exercise.t)) =>
     switch (e) {
     | Code(s) => Some((rel, s))
-    | _ => None
+    | Theorem(_)
+    | Derivation(_) => None
     }
   );
 
@@ -179,31 +180,66 @@ let grading_tests =
 
 /* ---------- loading and round trips ---------- */
 
+let exercises_dir = () =>
+  switch (
+    List.find(
+      [
+        "hazel-programs/exercises",
+        "../hazel-programs/exercises",
+        "../../../hazel-programs/exercises",
+      ],
+      ~f=Stdlib.Sys.file_exists,
+    )
+  ) {
+  | Some(dir) => dir
+  | None => fail("could not locate hazel-programs/exercises/")
+  };
+
 let loading_tests =
-  bundled
-  |> List.concat_map(~f=((rel, src, e)) =>
-       [
-         /* The file is what printing its exercise gives: every editor
-            loads as the program written in it, indentation included, and a
-            file exported from the app reads like a committed one. */
-         test_case(rel ++ ": prints back to its source", `Quick, () =>
-           check(string, rel, src, to_text(e))
-         ),
-         test_case(rel ++ ": the id is the file's id= flag", `Quick, () =>
-           check(
-             bool,
-             rel,
-             true,
-             Util.StringUtil.match(
-               Util.StringUtil.regexp(
-                 "id=" ++ Id.to_string(Exercise.id_of(e)),
+  [
+    test_case(
+      "every hazel-programs/exercises/*.hzt is listed in ExerciseSettings_base.sources",
+      `Quick,
+      () => {
+        let on_disk =
+          Stdlib.Sys.readdir(exercises_dir())
+          |> Array.to_list
+          |> List.filter(~f=f => Filename.check_suffix(f, ".hzt"))
+          |> List.sort(~compare=String.compare);
+        let listed =
+          ExerciseSettings_base.sources
+          |> List.map(~f=fst)
+          |> List.sort(~compare=String.compare);
+        check(list(string), "bundled .hzt files", on_disk, listed);
+      },
+    ),
+  ]
+  @ (
+    bundled
+    |> List.concat_map(~f=((rel, src, e)) =>
+         [
+           /* The file is what printing its exercise gives: every editor
+              loads as the program written in it, indentation included, and a
+              file exported from the app reads like a committed one. */
+           test_case(rel ++ ": prints back to its source", `Quick, () =>
+             check(string, rel, src, to_text(e))
+           ),
+           test_case(rel ++ ": the id is the file's id= flag", `Quick, () =>
+             check(
+               bool,
+               rel,
+               true,
+               Util.StringUtil.match(
+                 Util.StringUtil.regexp(
+                   "id=" ++ Id.to_string(Exercise.id_of(e)),
+                 ),
+                 src,
                ),
-               src,
-             ),
-           )
-         ),
-       ]
-     );
+             )
+           ),
+         ]
+       )
+  );
 
 let fails_to_load = (src: string): bool =>
   switch (ExerciseText.of_text(~rel="t.hzt", src)) {
@@ -246,11 +282,17 @@ let format_tests = [
         },
       };
       let e = Exercise.Code(spec);
+      let (rel, src) =
+        switch (ExerciseText.to_file(e)) {
+        | Some(file) => file
+        | None => fail("expected file")
+        };
+      check(string, "to_file filename", "my_odd_name.hzt", rel);
       check(
         string,
         "describe",
         describe(e),
-        describe(ExerciseText.of_text(~rel="my-odd-name.hzt", to_text(e))),
+        describe(ExerciseText.of_text(~rel, src)),
       );
     },
   ),
@@ -286,6 +328,38 @@ let format_tests = [
         "oddly-recursive.hzt",
         ExerciseText.filename_of("Ex_OddlyRecursive"),
       );
+      check(
+        string,
+        "filename_of bare Ex_",
+        "exercise.hzt",
+        ExerciseText.filename_of("Ex_"),
+      );
+      check(
+        string,
+        "filename_of empty",
+        "exercise.hzt",
+        ExerciseText.filename_of(""),
+      );
+      check(
+        string,
+        "filename_of underscores",
+        "my_odd_name.hzt",
+        ExerciseText.filename_of("My_Odd_Name"),
+      );
+      check(
+        string,
+        "filename_of hyphens",
+        "my-odd-name.hzt",
+        ExerciseText.filename_of("My-Odd-Name"),
+      );
+      check(
+        bool,
+        "to_file returns None for Derivation",
+        true,
+        Option.is_none(
+          ExerciseText.to_file(Ex_EvaluationDerivation.exercise),
+        ),
+      );
     },
   ),
   test_case("sections parse in any order; bugs keep theirs", `Quick, () =>
@@ -304,14 +378,77 @@ let format_tests = [
           b.hint
         ),
       )
-    | _ => fail("expected a code exercise")
+    | Theorem(_)
+    | Derivation(_) => fail("expected a code exercise")
     }
+  ),
+  test_case(
+    "CRLF endings, preamble, and column-0 @ Hazel lines parse cleanly",
+    `Quick,
+    () => {
+      let src =
+        "ignored preamble line\r\n"
+        ++ "another preamble line\r\n"
+        ++ "@title\r\nCRLF Title\r\n"
+        ++ "@flags\r\nid=3335e34d-d211-4332-91e2-815e9e183885\r\n"
+        ++ "@solution\r\nlet xs = [1]\r\n@ [2]\r\nin xs\r\n";
+      switch (ExerciseText.of_text(~rel="t.hzt", src)) {
+      | Code(s) =>
+        check(string, "title", "CRLF Title", s.title);
+        check(
+          bool,
+          "solution keeps column-0 @ list concat",
+          true,
+          String.is_substring(text(s.correct_impl), ~substring="@ [2]"),
+        );
+      | Theorem(_)
+      | Derivation(_) => fail("expected a code exercise")
+      };
+    },
   ),
   test_case(
     "malformed sources fail to load",
     `Quick,
     () => {
       check(bool, "no id", true, fails_to_load("@title\nT\n"));
+      check(
+        bool,
+        "empty @title",
+        true,
+        fails_to_load(
+          "@title\n   \n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n",
+        ),
+      );
+      check(
+        bool,
+        "invalid UUID",
+        true,
+        fails_to_load("@title\nT\n@flags\nid=not-a-uuid\n"),
+      );
+      check(
+        bool,
+        "non-integer @flags setting",
+        true,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885 required_tests=abc\n",
+        ),
+      );
+      check(
+        bool,
+        "non-integer @points setting",
+        true,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@points\nimpl_grading=two\n",
+        ),
+      );
+      check(
+        bool,
+        "non-integer theorem @points max",
+        true,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@points\nmax=nope\n@theorem\n¿\n",
+        ),
+      );
       check(
         bool,
         "unknown flag",

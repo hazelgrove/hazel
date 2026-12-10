@@ -51,7 +51,38 @@ let takes_arg =
   fun
   | Bug
   | Syntax => true
-  | _ => false;
+  | Title
+  | Flags
+  | Points
+  | Prompt
+  | Prelude
+  | Code
+  | YourTests
+  | Solution
+  | Test
+  | Hints
+  | Lemmas
+  | Theorem
+  | Preamble => false;
+
+/* Markers that belong only to code exercises (rejected in theorem files). */
+let is_code_only =
+  fun
+  | Code
+  | YourTests
+  | Solution
+  | Bug
+  | Test
+  | Hints
+  | Syntax => true
+  | Title
+  | Flags
+  | Points
+  | Prompt
+  | Prelude
+  | Lemmas
+  | Theorem
+  | Preamble => false;
 
 let marker_of = (name: string, arg: string): option(marker) =>
   List.find(all_of_marker, ~f=m =>
@@ -152,12 +183,7 @@ let of_text = (~rel: string, text: string): Exercise.t => {
     };
   let is_theorem = has(Lemmas) || has(Theorem);
   if (is_theorem) {
-    switch (
-      List.find(
-        [Code, YourTests, Solution, Bug, Test, Hints, Syntax],
-        ~f=has,
-      )
-    ) {
+    switch (List.find(all_of_marker, ~f=m => is_code_only(m) && has(m))) {
     | Some(m) =>
       fail("@" ++ name_of(m) ++ " is not part of a theorem exercise")
     | None => ()

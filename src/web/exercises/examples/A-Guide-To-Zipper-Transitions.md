@@ -7,7 +7,7 @@ them. This guide is for the derivation exercises.
 The shipped derivation modules (`src/web/exercises/examples/Ex_*.ml`,
 `src/web/derivation/examples/Ex_*.ml`) store each editor as a
 `PersistentZipper.t` literal — `{zipper = "<Zipper sexp>"; backup_text =
-"<program text>"}` — and load it through `<Kind>Exercise.of_persistent`.
+"<program text>"}` — and load it through `DerivationExercise.of_persistent`.
 So when the `Zipper.t` datatype changes, they keep loading: the sexp
 decode fails and the loader re-parses `backup_text`, printing
 `Warning: using backup text! ...` once per editor. Nothing becomes
@@ -31,7 +31,7 @@ A module exported from the app with "Export Exercise Module" is a plain
 `Zipper.t` record literal instead: it compiles against the current
 datatype but becomes ill-typed at the next change. To carry such a module
 across a change, use "Export Transitionary Exercise Module" in the old
-build (string components, loaded via `<Kind>Exercise.transition`), then
+build (string components, loaded via `DerivationExercise.transition`), then
 re-export it in the new build or run the exporter above.
 
 NOTE: the text parser is a little quirky with spacing around
