@@ -268,6 +268,9 @@ module Runtime = {
   /* An operation the interpreter stops at with an error (Error: Divide by Zero, a stuck term): the compiled run stops
      too, and its caller falls back to the interpreter, which makes the stuck term (^ticket(759)) */
   invalid(err) { const e = new Error("hazel-jit: invalid operation: " + err); e.$invalid = err; throw e; },
+  /* (Cyrus's follow-up review of #2859, bug 3) a method called directly is checked as call checks it: a missing one is
+     an invalid operation, which try_act does not catch, not the host's TypeError, which it did */
+  method(o, k) { const f = o == null ? undefined : o[k]; if (typeof f !== "function") { const e = new Error("hazel-jit: invalid operation: no method " + k); e.$invalid = "NoMethod"; throw e; } },
   /* (^ticket(761)) undefined, reached: the interpreter's result is indeterminate there, so the compiled run stops and its
      caller falls back to the interpreter, as for an invalid operation. Not reached (List.head's empty case, on a list
      with a head), it costs nothing. */
@@ -2348,11 +2351,14 @@ and act_inner =
           | (None, Tuple([])) => ""
           | (None, _) => "...$R.args(" ++ go(a) ++ ")"
           };
-        let callee = "(" ++ go(o) ++ ")[" ++ go(key) ++ "](" ++ args ++ ")";
+        let (po, vo) = once(go(o));
+        let (pk, vk) = once(go(key));
+        let check = po ++ pk ++ "$R.method(" ++ vo ++ ", " ++ vk ++ "); ";
+        let callee = vo ++ "[" ++ vk ++ "](" ++ args ++ ")";
         switch (k) {
-        | ADrop => callee ++ "; "
+        | ADrop => check ++ callee ++ "; "
         | AReturn
-        | AInto(_) => give("$R.unit(" ++ callee ++ ")")
+        | AInto(_) => check ++ give("$R.unit(" ++ callee ++ ")")
         };
       | ("floats32_in", _) => give("new Float32Array(" ++ go(arg) ++ ")")
       /* ("close the speed gap", 2026-11-30) an array's element read and its value tested, not its index: a typed array
