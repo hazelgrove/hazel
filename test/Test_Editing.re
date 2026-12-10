@@ -3736,56 +3736,65 @@ let comment_toggle_tests = [
     "Uncomment with a character selected inside a comment above code",
     `Quick,
     () => {
-      List.iter(
-        ~f=input =>
+    List.iter(
+      ~f=
+        input =>
           check(
             string,
             input,
             "§1+2~¦\n1",
-            [Action.ToggleLineComment] |> perform(mk_zipper(input)) |> printer,
+            [Action.ToggleLineComment]
+            |> perform(mk_zipper(input))
+            |> printer,
           ),
-        ["#§1¦+2#\n1", "§#¦1+2#\n1", "#1+¦2§#\n1"],
-      );
-    },
-  ),
+      ["#§1¦+2#\n1", "§#¦1+2#\n1", "#1+¦2§#\n1"],
+    )
+  }),
   test_case(
-    "Toggling a mixed line leaves a caret that can edit",
-    `Quick,
-    () => {
-      let z = mk_zipper("§x + #1¦+2#\n1");
-      let toggled = perform(z, [ToggleLineComment]);
-      let expected = mk_zipper("x + #1+2#¦\n1");
-      check(
-        string,
-        "Mixed line is unchanged",
-        printer(expected),
-        printer(toggled),
-      );
-      List.iter(
-        ~f=action =>
+    "Toggling mixed selections leaves a caret that can edit", `Quick, () => {
+    List.iter(
+      ~f=
+        ((input, expected)) => {
+          let toggled = perform(mk_zipper(input), [ToggleLineComment]);
+          check(string, input, printer(expected), printer(toggled));
+          List.iter(
+            ~f=
+              action =>
+                check(
+                  string,
+                  Action.show(action),
+                  printer(perform(expected, [action])),
+                  printer(perform(toggled, [action])),
+                ),
+            [Insert("a"), Destruct(Local(Left, ByChar))],
+          );
+        },
+      [
+        ("§x + #1¦+2#\n1", mk_zipper("x + #1+2#¦\n1")),
+        ("§x\n#1¦+2#\n1", perform(mk_zipper("x\n#1+2#\n¦1"), mv_l(2))),
+      ],
+    )
+  }),
+  test_case("Comment all lines touched by a partial selection", `Quick, () => {
+    List.iter(
+      ~f=
+        ((selected, goal)) =>
           check(
             string,
-            Action.show(action),
-            printer(perform(expected, [action])),
-            printer(perform(toggled, [action])),
+            printer(selected),
+            goal,
+            [ToggleLineComment] |> perform(selected) |> printer,
           ),
-        [Insert("a"), Destruct(Local(Left, ByChar))],
-      );
-    },
-  ),
-  test_case(
-    "Comment all lines touched by a partial selection",
-    `Quick,
-    () => {
-      let z = mk_zipper("a + §b\nhe¦llo");
-      check(
-        string,
-        "Both lines are commented",
-        "§?#a + b#\n# hello#¦",
-        [ToggleLineComment] |> perform(z) |> printer,
-      );
-    },
-  ),
+      [
+        (mk_zipper("h§e¦llo\n1"), "§#hello#¦\n1"),
+        (mk_zipper("a + §b\nhe¦llo"), "§?#a + b#\n# hello#¦"),
+        (
+          mk_zipper("a + §b\n+ c\n+ he¦llo"),
+          "§?#a + b#\n#+ c#\n#+ hello#¦",
+        ),
+      ],
+    )
+  }),
   /* Multi-line: mixed state does nothing */
   test(
     ~name="Multi: mixed code and comment is no-op",
