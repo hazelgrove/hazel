@@ -1332,7 +1332,44 @@ module FromLvs = {
     ),
   ];
 };
+module PositionalArguments = {
+  let tests =
+    List.concat_map(
+      ["select_labels", "project_labels", "omit_labels"], ~f=name =>
+      [
+        test_case(name ++ " rejects named arguments", `Quick, () =>
+          List.iter(
+            ["tup=(a=1, b=2), `a`", "(a=1, b=2), lab=`a`"],
+            ~f=args => {
+              let program = name ++ "(" ++ args ++ ")";
+              check(
+                Alcotest.bool,
+                program,
+                true,
+                !List.is_empty(errors(statics(parse_exp(program)))),
+              );
+            },
+          )
+        ),
+        test_case(name ++ " accepts explicit positional arguments", `Quick, () =>
+          List.iter(
+            ["(a=1, b=2), `a`", "_=(a=1, b=2), _=`a`"],
+            ~f=args => {
+              let program = name ++ "(" ++ args ++ ")";
+              check(
+                Alcotest.bool,
+                program,
+                true,
+                List.is_empty(errors(statics(parse_exp(program)))),
+              );
+            },
+          )
+        ),
+      ]
+    );
+};
 let tests = [
+  ("Statics.Builtins.positional_arguments", PositionalArguments.tests),
   ("Statics.Builtins.to_lvs", ToLvsOperation.tests),
   ("Statics.Builtins.project_labels", ProjectLabels.tests),
   ("Statics.Builtins.select_labels", SelectLabels.tests),
