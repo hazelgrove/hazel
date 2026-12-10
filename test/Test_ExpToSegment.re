@@ -1122,6 +1122,10 @@ end|}),
       {|Revert: plain still round-trips|},
       {|theorem x = 1 proof revert y => at y do rewrite y end end in x|},
     ),
+    roundtrip_test(
+      {|Algebrite: `with` still belongs to algebra|},
+      {|theorem x = 1 proof at y do algebra z end end in x|},
+    ),
     /* Hypothesis naming. "=" is a prefix of "==" and "=>", so these pin
        that the naming forms survive a round trip with an equality in
        their proposition. */

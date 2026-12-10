@@ -1423,6 +1423,10 @@ let ex5 = list_of_mylist(x) in
         "theorem t = 1 + 1 == 2 proof at 1 + 1 do step end in t",
       ),
       menhir_maketerm_equivalent_test(
+        "Proof algebra step",
+        "theorem t = 1 + 1 == 2 proof at 1 + 1 do algebra 2 end end in t",
+      ),
+      menhir_maketerm_equivalent_test(
         "Proof step at the root",
         "theorem t = 2 == 2 proof step in t",
       ),
@@ -1430,6 +1434,10 @@ let ex5 = list_of_mylist(x) in
       menhir_maketerm_equivalent_test(
         "A function named step, focused on and stepped",
         "let step = fun x -> x in theorem t = step(1) == 1 proof at step(1) do step end; step in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Proof focus at an occurrence, with two steps",
+        "theorem t = (1 + 1) * (1 + 1) == 4 proof at 1 + 1 index 1 do step; algebra 2 end end in t",
       ),
       menhir_maketerm_equivalent_test(
         "Proof induction",
@@ -1523,6 +1531,10 @@ let ex5 = list_of_mylist(x) in
       of_core_renders_test(
         "of_core: theorem with assume/revert",
         "theorem t = forall n : Int -> n == 0 ==> 1 == 1 proof assume h = n == 0 => revert n == 0 => ? in t",
+      ),
+      of_core_renders_test(
+        "of_core: proof steps",
+        "theorem t = 1 + 1 == 2 proof at 1 + 1 do step end; at 1 + 1 do algebra 2 end end; at 2 == 2 do rewrite refl end end in t",
       ),
       of_core_renders_test(
         "of_core: rewrite steps in both directions",
