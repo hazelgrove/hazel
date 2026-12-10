@@ -731,7 +731,10 @@ let narrow_color_map =
   switch (globals.settings.explainThis.highlight) {
   | All when globals.settings.sidebar.show => Some(harvest())
   | One(id) when globals.settings.sidebar.show =>
-    Some(Id.Map.filter((id', _) => id == id', harvest()))
+    Some(
+      Id.Map.find(harvest(), id)
+      |> Option.value_map(~default=Id.Map.empty, ~f=Id.Map.singleton(id)),
+    )
   | _ => None
   };
 
@@ -1291,10 +1294,10 @@ let decide =
           let color_deferred = List.nth_exn(ColorSteps.child_colors, 2);
           let add = (mapping, arg: Exp.t) => {
             let arg_id = IdTagged.rep_id(arg);
-            Haz3lcore.Id.Map.add(
-              arg_id,
-              Exp.is_deferral(arg) ? color_deferred : color_supplied,
+            Haz3lcore.Id.Map.set(
               mapping,
+              ~key=arg_id,
+              ~data=Exp.is_deferral(arg) ? color_deferred : color_supplied,
             );
           };
           let mapping = Haz3lcore.Id.Map.singleton(x_id, color_fn);

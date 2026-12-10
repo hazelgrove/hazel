@@ -1841,9 +1841,51 @@ let streaming_markdown_tests = [
   ),
 ];
 
+/* -------------------------------------------------------------------------- */
+/* ChatSystem.Utils.delete_chat */
+
+let chat_system_tests = {
+  let two_chats = () => {
+    let sys = ChatSystem.Utils.init(~system_prompt="s", ~dev_notes="d");
+    ChatSystem.Utils.new_chat(~system_prompt="s", ~dev_notes="d", sys);
+  };
+  [
+    test_case(
+      "ChatSystem.delete_chat: deleting the first chat switches to a chat that exists",
+      `Quick,
+      () => {
+        let sys = two_chats();
+        let (first, _) = Id.Map.min_elt_exn(sys.chat_map);
+        let (second, _) = Id.Map.max_elt_exn(sys.chat_map);
+        let sys' = ChatSystem.Utils.delete_chat(first, sys);
+        check_bool(
+          "deleted chat is gone",
+          false,
+          Id.Map.mem(sys'.chat_map, first),
+        );
+        check_bool(
+          "current is a remaining chat",
+          true,
+          Id.equal(sys'.current, second),
+        );
+      },
+    ),
+    test_case(
+      "ChatSystem.delete_chat: deleting the only chat does not raise",
+      `Quick,
+      () => {
+        let sys = ChatSystem.Utils.init(~system_prompt="s", ~dev_notes="d");
+        let sys' = ChatSystem.Utils.delete_chat(sys.current, sys);
+        check_bool("no chats left", true, Id.Map.is_empty(sys'.chat_map));
+      },
+    ),
+  ];
+};
+
 let tests = (
   "Agent UX",
   slash_command_tests
+  @ chat_system_tests
   @ slash_menu_tests
   @ dialogue_slice_tests
   @ chat_context_meter_tests
