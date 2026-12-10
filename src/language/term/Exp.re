@@ -12,7 +12,7 @@ type cls =
   | Constructor
   | Fun
   | TypFun
-  | Label
+  | LabelLit
   | TupleExtension
   | Tuple
   | Dot
@@ -121,7 +121,7 @@ let rec strip_wrappers = (e: t): t =>
   | Fun(_)
   | TypFun(_)
   | Tuple(_)
-  | Label(_)
+  | LabelLit(_)
   | Dot(_)
   | LivelitName(_)
   | Var(_)
@@ -169,7 +169,7 @@ let rec cls_of_term: type a. Grammar.exp_term(a) => cls =
   | TypFun(_) => TypFun
   | Tuple(_) => Tuple
   | TupleExtension(_) => TupleExtension
-  | Label(_) => Label
+  | LabelLit(_) => LabelLit
   | Dot(_) => Dot
   | Var(_) => Var
   | Let(_) => Let
@@ -227,7 +227,7 @@ let show_cls: cls => string =
   | Fun => "Function literal"
   | TypFun => "Type Function Literal"
   | Tuple => "Tuple literal"
-  | Label => "Label"
+  | LabelLit => "Label literal"
   | TupleExtension => "Tuple Extension"
   | Dot => "Dot operator"
   | Var => "Variable reference"
@@ -299,7 +299,7 @@ let rec is_fun = (e: t) => {
   | Undefined
   | Atom(_)
   | DrvQuote(_)
-  | Label(_)
+  | LabelLit(_)
   | ListLit(_)
   | Tuple(_)
   | TupleExtension(_)
@@ -354,7 +354,7 @@ let rec is_tuple_of_functions = (e: t) =>
     | Undefined
     | Atom(_)
     | DrvQuote(_)
-    | Label(_)
+    | LabelLit(_)
     | ListLit(_)
     | TupleExtension(_)
     | Fun(_)
@@ -406,7 +406,7 @@ let rec ctr_name = (e: t): option(Constructor.t) =>
   | Fun(_)
   | TypFun(_)
   | Tuple(_)
-  | Label(_)
+  | LabelLit(_)
   | Dot(_)
   | LivelitName(_)
   | Var(_)
@@ -465,7 +465,7 @@ let rec get_num_of_functions = (e: t) =>
     | Deferral(_)
     | Undefined
     | Atom(_)
-    | Label(_)
+    | LabelLit(_)
     | ListLit(_)
     | TupleExtension(_)
     | Fun(_)
@@ -553,7 +553,7 @@ let rec get_fn_name = (e: t) => {
   | ListLit(_)
   | Constructor(_)
   | Tuple(_)
-  | Label(_)
+  | LabelLit(_)
   | Dot(_)
   | LivelitName(_)
   | Var(_)
@@ -607,7 +607,7 @@ let rec map_fn_name = (f: option(Var.t) => option(Var.t), e: t): t => {
   | ListLit(_)
   | Constructor(_)
   | Tuple(_)
-  | Label(_)
+  | LabelLit(_)
   | Dot(_)
   | LivelitName(_)
   | Var(_)
@@ -698,7 +698,7 @@ let tpat_binder = (exp: t): option(TPat.t) =>
   | Constructor(_)
   | Fun(_)
   | Tuple(_)
-  | Label(_)
+  | LabelLit(_)
   | Dot(_)
   | LivelitName(_)
   | Var(_)
