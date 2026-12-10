@@ -8,16 +8,12 @@ let caret_to_start: t => t;
 let regrout: (Util.Direction.t, t) => t;
 let remold: (t, ~root: Sort.t) => t;
 let remold_regrout: (Util.Direction.t, t, ~root: Sort.t) => t;
-let rescan_parent_shards: t => t;
 let rescan_reassemble:
   (~with_parent: bool=?, Util.Direction.t, t, ~root: Sort.t) => t;
 let clear_unparsed_buffer: t => t;
-let mk_remainder_piece: Token.t => Piece.t;
 let destroy_selection: t => t;
 let char_selection_offsets: t => (option(int), option(int));
 let has_char_selection: t => bool;
-let splittable_token: Piece.t => option(Token.t);
-let split_piece: (Piece.t, Token.t) => Piece.t;
 let split_char_selection: t => (Segment.t, Segment.t, Segment.t);
 let normalize_char_selection: t => t;
 let normalize_and_destroy_selection: t => t;
@@ -47,7 +43,6 @@ let missing_shards_hd: t => option(Tile.t);
 let find_missing_shard: (Token.t, t) => option(Tile.t);
 let insert_segment: (t, Segment.t, ~root: Sort.t) => t;
 let adj_pos: (Util.Direction.t, t) => t;
-let put_down_core: (Segment.t, t) => t;
 let put_down_no_reassemble: (Segment.t, t) => t;
 let put_down_seg: (Util.Direction.t, Segment.t, t) => t;
 let can_put_down: t => bool;
@@ -57,7 +52,6 @@ let delete: (Util.Direction.t, t) => option(t);
 let adjacent_monotile_id: (Util.Direction.t, t) => option(Util.Id.t);
 let adjacent_monotile_or_new_id: (Util.Direction.t, t) => Util.Id.t;
 let representative_piece: t => option((Piece.t, Util.Direction.t));
-let base_point: (Measured.t, t) => Util.Point.t;
 module Caret: {
   let token_offset: (Token.t, int) => int;
   let inner_offset: (int, t) => int;
@@ -70,7 +64,6 @@ module Caret: {
   let point: (Measured.t, t) => Util.Point.t;
   type t = ZipperBase.caret;
 };
-let selection_trim_offsets: t => (int, int);
 let trim_selected_text: (t, string) => string;
 let do_towards_point:
   (
@@ -84,4 +77,3 @@ let do_towards_point:
   option(t);
 let selection_anchor_point: (Measured.t, t) => option(Util.Point.t);
 let set_buffer: (t, ~mode: Selection.buffer, ~content: Segment.t) => t;
-let is_linebreak_to_right_of_caret: t => bool;

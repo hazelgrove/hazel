@@ -1,6 +1,3 @@
-let build:
-  (Zipper.t, Language.Id.Map.t(Language.Statics.Info.t)) =>
-  option(HighLevelNodeMap.t);
 type node_map = HighLevelNodeMap.t;
 type node = HighLevelNodeMap.node;
 module Local: {

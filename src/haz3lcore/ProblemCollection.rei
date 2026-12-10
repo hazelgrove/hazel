@@ -39,8 +39,6 @@ let make_problem_context:
     ~syntax: CachedSyntax.t
   ) =>
   problem_context;
-let collect_category:
-  (problem_context, problem_category) => Core.Sequence.t(problem);
 let collect_all_problems: problem_context => list(problem);
 type editor_source = {
   statics: CachedStatics.t,

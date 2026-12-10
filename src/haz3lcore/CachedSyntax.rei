@@ -21,16 +21,6 @@ let sexp_of_t: 'a => 'b;
 let t_of_sexp: 'a => 'b;
 let yojson_of_t: 'a => 'b;
 let t_of_yojson: 'a => 'b;
-let refractor_syntax_piece: (Id.t, TermData.t) => Base.piece;
-let mk_refractor_rows:
-  (
-    Zipper.t,
-    TermData.t,
-    Language.Statics.Map.t,
-    Language.Dynamics.Map.t,
-    ~elaborated: option(Language.Exp.t)
-  ) =>
-  Id.Map.t(int);
 let mk:
   (
     ~info_map: Language.Statics.Map.t,
@@ -41,15 +31,6 @@ let mk:
   t;
 let init: Zipper.t => t;
 let mark_old: t => t;
-let refresh_shapes:
-  (
-    Zipper.t,
-    Language.Statics.Map.t,
-    Language.Dynamics.Map.t,
-    ~elaborated: option(Language.Exp.t)=?,
-    t
-  ) =>
-  t;
 let elaborated_phys_eq:
   (option(Language.Exp.t), option(Language.Exp.t)) => bool;
 let calculate:

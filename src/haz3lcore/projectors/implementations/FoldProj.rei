@@ -4,5 +4,4 @@ type t = {
   expanded: bool,
   always_render: bool,
 };
-let default: t;
 module M: ProjectorBase.Projector;

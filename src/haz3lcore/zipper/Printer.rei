@@ -1,16 +1,4 @@
-let remove_projector: Piece.t => Segment.t;
 let measured_no_projectors: Segment.t => Measured.t;
-let insert_string: (string, Util.Point.t, list(string)) => list(string);
-let add_caret:
-  (
-    ~caret: option((string, Util.Point.t)),
-    ~selection_anchor: option((string, Util.Point.t)),
-    list(string)
-  ) =>
-  list(string);
-let add_indent: (Measured.t, string, int, string) => string;
-let add_indents:
-  (Segment.t, option(Measured.t), string, list(string)) => list(string);
 let of_segment:
   (
     ~holes: string=?,

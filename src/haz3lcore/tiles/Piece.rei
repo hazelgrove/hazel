@@ -4,7 +4,6 @@ include (module type of {
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type t = piece;
 let secondary: Secondary.t => piece;
-let grout: Grout.t => piece;
 let get:
   (Secondary.t => 'a, Grout.t => 'a, tile => 'a, projector => 'a, t) => 'a;
 let id: t => Util.Id.t;

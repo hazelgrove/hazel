@@ -12,7 +12,6 @@ let mk: (Piece.t, Sort.t, Skel.t, Segment.t) => data;
 let root_piece: (Util.Id.t, t) => option(Piece.t);
 let root_tile: (Util.Id.t, t) => option(Tile.t);
 let sort: (Util.Id.t, t) => Sort.t;
-let extremes_opt: (Util.Id.t, t) => option((Base.piece, Base.piece));
 let extremes_shards: (Util.Id.t, t) => option((Piece.t, Piece.t));
 let extreme_ids: (Util.Id.t, t) => option((Util.Id.t, Util.Id.t));
 let extreme_measures:

@@ -6,8 +6,6 @@ let clear_autoprobe:
   Zipper.t;
 let current_toplevel_def:
   (Language.Statics.Map.t, Zipper.t) => option(Language.Id.t);
-let root_id_segment: ref(option(Segment.t));
-let root_id_result: ref(option(Language.Id.t));
 let program_root_id: CachedSyntax.t => option(Language.Id.t);
 let update_autoprobe:
   (

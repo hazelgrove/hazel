@@ -1,6 +1,5 @@
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type t = (Segment.t, Segment.t);
-let unzip: (int, Segment.t) => t;
 let zip: (~sel: Segment.t=?, t) => list(Base.piece);
 let prepend: (Util.Direction.t, Segment.t, t) => t;
 let concat: list(t) => t;

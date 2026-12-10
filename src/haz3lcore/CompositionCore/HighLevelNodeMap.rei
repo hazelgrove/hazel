@@ -54,43 +54,17 @@ type t = HighLevelNodeMapModel.t;
 let id_of: node => Util.Id.t;
 let find: (t, Language.Id.t) => HighLevelNodeMapModel.node;
 let id_to_name: (t, Language.Id.t) => string;
-let parent_id_from_path: list(Language.Id.t) => option(Language.Id.t);
-let parent_id_of: node => option(Language.Id.t);
 let parent_of: (t, node) => option(node);
 let children_of: (t, node) => list(node);
 let descendants_of: (t, node) => list(list(Language.Id.t));
 let siblings_of: (t, node) => list(node);
 let next_sibling_of: node => option(Language.Id.t);
 let prev_sibling_of: node => option(Language.Id.t);
-let lowest_enclosing_node_of: (Language.Statics.Info.t, t) => option(node);
-let add_child: (t, Language.Id.t, Language.Id.t) => t;
-let init_node: (Language.Statics.Info.t, list(Language.Id.t), t) => t;
-let build_children:
-  (
-    Language.Statics.Info.t,
-    list(Language.Id.t),
-    t,
-    Language.Id.Map.t(Language.Statics.Info.t)
-  ) =>
-  t;
-let sibling_idx_of: (list(Language.Id.t), Language.Id.t) => int;
-let build_siblings_and_trim: t => t;
 let gather_top_level: t => list(Language.Id.t);
-let split_path: string => list(string);
-let id_path_to_name_path: (list(Language.Id.t), t) => list(string);
-let split_disambiguator: string => (string, option(int));
-let sort_ids_in_program_order:
-  (t, list(Language.Id.t)) => list(Language.Id.t);
-let matches_for_path: (t, list(string)) => list(Language.Id.t);
-let ambiguous_path_message: (string, list(Language.Id.t)) => string;
 let path_to_id_opt: (t, string) => option(Language.Id.t);
-let binding_id_to_syntax_projector_target_id:
-  (t, Language.Id.t) => option(Language.Id.t);
 let path_to_syntax_projector_target_id_opt:
   (t, string) => option(Language.Id.t);
 let closest_valid_path_to_ill_path: (t, string) => string;
-let all_path_strings: t => list(string);
-let unique_suffix_match: (t, string) => option(string);
 let path_to_id: (t, string) => Language.Id.t;
 let path_to_node: (t, string) => node;
 let node_of_cursor:

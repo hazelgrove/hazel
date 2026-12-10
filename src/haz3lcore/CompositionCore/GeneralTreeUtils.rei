@@ -10,8 +10,6 @@ let subtree_of:
 let get_refs_to:
   (Language.Statics.Info.t, Language.Id.Map.t(Language.Statics.Info.t)) =>
   Language.CoCtx.t;
-let var_names_of_pat:
-  Language.Grammar.pat_t(Language.IdTagged.IdTag.t) => list(string);
 let get_refs_to_after_pattern_edit:
   (
     ~pre_edit_let_info: Language.Statics.Info.t,
@@ -27,8 +25,6 @@ let name_occurs_within:
     string
   ) =>
   bool;
-let update_use_sites_of_var:
-  (Zipper.t, Language.CoCtx.t, string, string) => Zipper.t;
 let update_use_sites_of_pat:
   (
     ~z: Zipper.t,

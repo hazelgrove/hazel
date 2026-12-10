@@ -17,7 +17,6 @@ type multi_state = {
   suppressed: Util.Id.Map.t(unit),
   ephemerals: Map.t,
 };
-let empty_multi_state: multi_state;
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type t = {
   manuals: RefractorList.t,
@@ -27,7 +26,6 @@ type t = {
   pending_probe_cursor: option(list(Util.Id.t)),
 };
 let init: t;
-let persist: t => string;
 let for_serialization: t => t;
 let mk_entry: (~model: string=?, ProjectorCore.Kind.t) => entry;
 let to_projector: (Base.piece, Util.Id.t, entry) => Base.projector;

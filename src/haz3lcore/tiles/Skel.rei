@@ -10,7 +10,6 @@ exception Input_contains_secondary;
 exception Nonconvex_segment;
 [@deriving show({with_path: false})]
 type ip = (int, Piece.t);
-let is_chainable: (Piece.t, Piece.t) => bool;
 module Stacks: {
   [@deriving show({with_path: false})]
   type skel = t;

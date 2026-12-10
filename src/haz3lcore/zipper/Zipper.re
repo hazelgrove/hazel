@@ -1369,11 +1369,3 @@ let set_buffer = (z: t, ~mode: Selection.buffer, ~content: Segment.t): t => {
   ...z,
   selection: Selection.mk_buffer(mode, content),
 };
-
-let is_linebreak_to_right_of_caret =
-    ({relatives: {siblings: (_, r), _}, _}: t): bool => {
-  switch (r) {
-  | [Secondary(s), ..._] when Secondary.is_linebreak(s) => true
-  | _ => false
-  };
-};

@@ -11,5 +11,4 @@ let toggle_pin_call:
 let reset: Zipper.t => Zipper.t;
 let resolve_pending_focus:
   (Zipper.t, list(Language.Sample.t), Language.CallStack.t) => Zipper.t;
-let set_index: (Zipper.t, int) => Zipper.t;
 let go: (Zipper.t, Action.sample_focus) => Zipper.t;

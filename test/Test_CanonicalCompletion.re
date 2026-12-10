@@ -1539,7 +1539,7 @@ let rule_selection_tests = [
 ];
 
 /* Tab dispatch: the caret pinned to a quiver chip discharges that
-   obligation via obligation_at_caret -> ApplyCompletion(One) — no
+   obligation via ApplyCompletion(One) — no
    inline buffer needed (buffers only appear on edits; Tab must work
    after pure movement too). */
 let move_l = Action.Move(Local(Left, ByChar));

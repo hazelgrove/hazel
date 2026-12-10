@@ -10,9 +10,6 @@ type probe_status =
   | Non;
 let probe_status:
   (Language.Id.t, Language.Statics.Map.t, Zipper.Refractor.t) => probe_status;
-let expansion_inputs:
-  ref(option((TermData.t, TermMap.t, Measured.t, Language.Statics.Map.t)));
-let expansion_results: ref(list((Language.Id.t, list(Language.Id.t))));
 let ids_from_term:
   (
     ~syntax: CachedSyntax.t,

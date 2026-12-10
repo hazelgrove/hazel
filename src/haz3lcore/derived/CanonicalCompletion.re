@@ -508,10 +508,6 @@ let complete_middle_shards = (t: Tile.t): Tile.t => {
   };
 };
 
-/* Fallback: all openers at partition start, later-closer outermost. */
-let leading_from_incomplete = (incomplete: list(Tile.t)): list(Piece.t) =>
-  List.rev(incomplete) |> List.concat_map(~f=leading_shards);
-
 /* === Opener placement ===
  * An opener's position is the start of its closer's LEFT-OPERAND SPAN in
  * the partition skel: the maximal span the completed form absorbs

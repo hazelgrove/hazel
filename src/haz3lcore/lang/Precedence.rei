@@ -1,7 +1,5 @@
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
 type t = int;
-let left_associative: t => t;
-let right_associative: t => t;
 let max: t;
 let type_sum_ap: int;
 let type_plus: t;
@@ -35,6 +33,5 @@ let mod_seq: int;
 let ann: int;
 let min: int;
 let compare: (t, t) => int;
-let associativity_map: Util.IntMap.t(Util.Direction.t);
 let associativity: t => option(Util.Direction.t);
 let of_bin_op: Language.Operators.op_bin => t;

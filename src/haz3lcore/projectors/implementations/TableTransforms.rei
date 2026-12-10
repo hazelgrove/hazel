@@ -5,67 +5,6 @@ let get_column_type_from_ty:
   (Language.Typ.t, string) => option(Language.Typ.t);
 let get_columns: Language.Typ.t => option(list(string));
 let is_option_type: Language.Typ.t => bool;
-let strip_parens:
-  (
-    ~f_pat:
-      (
-        Language.TermBase.Pat.t => Language.TermBase.Pat.t,
-        Language.TermBase.Pat.t
-      ) =>
-      Language.TermBase.Pat.t
-        =?,
-    ~f_typ:
-      (
-        Language.TermBase.Typ.t => Language.TermBase.Typ.t,
-        Language.TermBase.Typ.t
-      ) =>
-      Language.TermBase.Typ.t
-        =?,
-    ~f_tpat:
-      (
-        Language.TermBase.TPat.t => Language.TermBase.TPat.t,
-        Language.TermBase.TPat.t
-      ) =>
-      Language.TermBase.TPat.t
-        =?,
-    ~f_rul:
-      (
-        Language.TermBase.Rul.t => Language.TermBase.Rul.t,
-        Language.TermBase.Rul.t
-      ) =>
-      Language.TermBase.Rul.t
-        =?,
-    ~f_mod:
-      (
-        Language.TermBase.Mod.t => Language.TermBase.Mod.t,
-        Language.TermBase.Mod.t
-      ) =>
-      Language.TermBase.Mod.t
-        =?,
-    ~f_sig:
-      (
-        Language.TermBase.Sig.t => Language.TermBase.Sig.t,
-        Language.TermBase.Sig.t
-      ) =>
-      Language.TermBase.Sig.t
-        =?,
-    ~f_mpat:
-      (
-        Language.TermBase.MPat.t => Language.TermBase.MPat.t,
-        Language.TermBase.MPat.t
-      ) =>
-      Language.TermBase.MPat.t
-        =?,
-    ~f_any:
-      (
-        Language.TermBase.Any.t => Language.TermBase.Any.t,
-        Language.TermBase.Any.t
-      ) =>
-      Language.TermBase.Any.t
-        =?,
-    Language.Exp.t
-  ) =>
-  Language.Exp.t;
 let get_type_from_info: ProjectorBase.info => option(Language.Typ.t);
 let get_dynamic_type: Language.Exp.t => option(Language.Typ.t);
 let can_move_column: (option(list(string)), string, bool) => bool;

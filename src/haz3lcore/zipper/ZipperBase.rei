@@ -19,9 +19,7 @@ let update_ephemerals: (Refractor.Map.t => Refractor.Map.t, t) => t;
 let update_suppressed: (Util.Id.Map.t(unit) => Util.Id.Map.t(unit), t) => t;
 let update_refractor:
   (Util.Id.t, option(Refractors.entry) => option(Refractors.entry), t) => t;
-let update_relatives: (Relatives.t => Relatives.t, t) => t;
 let update_siblings: (Siblings.t => Siblings.t, t) => t;
-let put_siblings: (Siblings.t, t) => t;
 let parent: t => option(Piece.t);
 let sibs_with_sel: t => Siblings.t;
 module MapPiece: {
