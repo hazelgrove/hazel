@@ -188,27 +188,55 @@ module Proofs = {
     check_proof(~statics, ~ctx, ~goal, proof);
   };
 
-  /* The proofs of the theorems evaluation reached. */
+  /* The proofs of the theorems evaluation reached, and the checks to
+   * cache.
+   *
+   * A check in `prev` is reused while the theorem, its scope and the
+   * values it names are the same. `inputs` has
+   * the provenance of the values each theorem names where evaluation
+   * reached it. A theorem it lacks was replayed from a reused node, and
+   * a node is reused only when the values its theorems name are the same
+   * (their proofs' variables are in its co-context). */
   let check_theorems =
-      (~statics: ProofStatics.t, ~elaborated: Exp.t, theorems): ProofMap.t =>
-    List.fold_left(
-      ~f=
-        (proof_map, (id, _, env, _)) =>
-          switch (Exp.find_by_id(id, elaborated)) {
-          | Some({term: Theorem(_, statement, proof, _), _}) =>
-            let namespace =
-              statics.namespace(id)
-              |> Option.value(~default=ProofStatics.empty_namespace);
+      (
+        ~statics: ProofStatics.t,
+        ~prev: IncrEval.t('state),
+        ~inputs: Id.Map.t(IncrEval.CheckedProofs.input),
+        ~elaborated: Exp.t,
+        theorems,
+      )
+      : (ProofMap.t, Id.Map.t(IncrEval.checked_proof)) => {
+    let check = ((proof_map, checks), (id, _, env, _)) =>
+      switch (Exp.find_by_id(id, elaborated)) {
+      | Some({term: Theorem(_, statement, proof, _), _} as theorem) =>
+        let namespace =
+          statics.namespace(id)
+          |> Option.value(~default=ProofStatics.empty_namespace);
+        let input = Id.Map.find_opt(id, inputs);
+        let key = IncrEval.CheckedProofs.key(~namespace, theorem);
+        let checked =
+          switch (IncrEval.CheckedProofs.find(~prev, ~input, id, key)) {
+          | Some(proof_map) => proof_map
+          | None =>
             let scope = TheoremNamespace.scope(~env, namespace);
-            ProofMap.union(
-              proof_map,
-              check_theorem(~statics, ~scope, ~statement, proof),
-            );
-          | _ => proof_map
-          },
-      ~init=ProofMap.empty,
+            check_theorem(~statics, ~scope, ~statement, proof);
+          };
+        let checks =
+          switch (
+            IncrEval.CheckedProofs.entry(~prev, ~input, id, key, checked)
+          ) {
+          | Some(entry) => Id.Map.add(id, entry, checks)
+          | None => checks
+          };
+        (ProofMap.union(proof_map, checked), checks);
+      | _ => (proof_map, checks)
+      };
+    List.fold_left(
+      ~f=check,
+      ~init=(ProofMap.empty, Id.Map.empty),
       List.rev(theorems),
     );
+  };
 };
 
 let rec evaluate =
@@ -229,6 +257,9 @@ let rec evaluate =
           // Outputs
           ~parent_state: ref(EvaluatorState.t),
           ~outbox: option(ref(IncrEval.outbox(EvaluatorState.t))),
+          /* What evaluation found where it reached each theorem, for
+           * reusing the theorem's check (`Proofs.check_theorems`). */
+          ~theorem_inputs: ref(Id.Map.t(IncrEval.CheckedProofs.input)),
           ~current_top_id: option(Id.t),
         )
         : Trampoline.t(DHExp.t) => {
@@ -237,8 +268,28 @@ let rec evaluate =
    * running. */
 
   let evaluate =
-    evaluate(~prev, ~track_reuse, ~reused_ids, ~eval_info, ~outbox);
+    evaluate(
+      ~prev,
+      ~track_reuse,
+      ~reused_ids,
+      ~eval_info,
+      ~outbox,
+      ~theorem_inputs,
+    );
   let expr_id = DHExp.rep_id(exp);
+  /* What a theorem's check depends on in the env, for reusing it once
+   * evaluation is done (`Proofs.check_theorems`). */
+  switch (exp.term) {
+  | Theorem(_) =>
+    theorem_inputs :=
+      Id.Map.add(
+        expr_id,
+        List.is_empty(call_stack)
+          ? IncrEval.CheckedProofs.reached(reuse_map, exp) : InCall,
+        theorem_inputs^,
+      )
+  | _ => ()
+  };
   /* Outbox publication keys only on proper program nodes
    * (EvalInfo.is_program_node).
    * Administrative/stepped intermediates never publish: doing so either
@@ -637,10 +688,12 @@ let proof_statics =
     : Some(ProofStatics.of_info_map(statics));
 
 /* `completed`, with the proofs of the theorems evaluation reached checked,
- * in the order it reached them. */
+ * in the order it reached them, and their checks cached. */
 let completed_with_proofs =
     (
       ~proofs: option(ProofStatics.t),
+      ~prev: EvaluatorState.incr_eval,
+      ~inputs: Id.Map.t(IncrEval.CheckedProofs.input),
       elaborated: DHExp.t,
       state: EvaluatorState.t,
     )
@@ -648,13 +701,22 @@ let completed_with_proofs =
   switch (proofs) {
   | None => completed(state)
   | Some(statics) =>
-    let proof_map =
+    let (proof_map, checks) =
       Proofs.check_theorems(
         ~statics,
+        ~prev,
+        ~inputs,
         ~elaborated,
         EvaluatorState.get_theorems(state),
       );
-    completed(EvaluatorState.merge_proof_map(state, proof_map));
+    let state = completed(EvaluatorState.merge_proof_map(state, proof_map));
+    {
+      ...state,
+      incr_eval: {
+        ...state.incr_eval,
+        proofs: checks,
+      },
+    };
   };
 
 let finish = (~env, e: DHExp.t): Exp.t =>
@@ -675,7 +737,11 @@ let prepare_evaluation =
       ~outbox,
       d: DHExp.t,
     )
-    : (ref(EvaluatorState.t), Trampoline.t(DHExp.t)) => {
+    : (
+        ref(EvaluatorState.t),
+        ref(Id.Map.t(IncrEval.CheckedProofs.input)),
+        Trampoline.t(DHExp.t),
+      ) => {
   /* The reuse map is only ever consumed by reuse_check or by incr-entry
    * snapshots, both of which need statics in eval_info (reuse_check also
    * needs a non-empty prev). When neither can fire — e.g. `hazel run`,
@@ -691,6 +757,7 @@ let prepare_evaluation =
         ? IncrEval.clean_reuse_map_of_env(env) : IncrEval.empty_reuse_map
     };
   let state = ref(EvaluatorState.empty);
+  let theorem_inputs = ref(Id.Map.empty);
   /* The pre-pass only yields entries via reuse_check, which needs both a
    * non-empty prev and statics; otherwise it is a full walk of the program
    * for a guaranteed-empty result. */
@@ -719,11 +786,12 @@ let prepare_evaluation =
       ~reused_ids,
       ~parent_state=state,
       ~outbox,
+      ~theorem_inputs,
       ~current_top_id=None,
       env,
       d,
     );
-  (state, result);
+  (state, theorem_inputs, result);
 };
 
 let evaluate_and_limit =
@@ -738,7 +806,7 @@ let evaluate_and_limit =
       d: DHExp.t,
     )
     : limited_result => {
-  let (state, result) =
+  let (state, theorem_inputs, result) =
     prepare_evaluation(~prev, ~eval_info, ~env, ~reuse_map, ~outbox, d);
   switch (
     Trampoline.Yielding.run_slice(
@@ -751,6 +819,8 @@ let evaluate_and_limit =
       finish(~env, x),
       completed_with_proofs(
         ~proofs=proof_statics(~statics, eval_info),
+        ~prev,
+        ~inputs=theorem_inputs^,
         d,
         state^,
       ),
@@ -761,9 +831,11 @@ let evaluate_and_limit =
 
 type yielding_evaluation = {
   env: Environment.t(Exp.t),
+  prev: EvaluatorState.incr_eval,
   eval_info: EvalInfo.t,
   elaborated: DHExp.t,
   state: ref(EvaluatorState.t),
+  theorem_inputs: ref(Id.Map.t(IncrEval.CheckedProofs.input)),
   outbox: ref(IncrEval.outbox(EvaluatorState.t)),
   continuation: Trampoline.Yielding.continuation(DHExp.t),
 };
@@ -783,7 +855,7 @@ let start_yielding_evaluation =
     )
     : yielding_evaluation => {
   let outbox = ref(IncrEval.empty_outbox);
-  let (state, result) =
+  let (state, theorem_inputs, result) =
     prepare_evaluation(
       ~prev,
       ~eval_info,
@@ -795,9 +867,11 @@ let start_yielding_evaluation =
     );
   {
     env,
+    prev,
     eval_info,
     elaborated: d,
     state,
+    theorem_inputs,
     outbox,
     continuation: Trampoline.Yielding.start(result),
   };
@@ -820,6 +894,8 @@ let run_yielding_slice =
       finish(~env=evaluation.env, x),
       completed_with_proofs(
         ~proofs=proof_statics(~statics=Id.Map.empty, evaluation.eval_info),
+        ~prev=evaluation.prev,
+        ~inputs=evaluation.theorem_inputs^,
         evaluation.elaborated,
         evaluation.state^,
       ),
@@ -853,7 +929,7 @@ let evaluate_counting_work_limited =
       d: DHExp.t,
     )
     : option(((Exp.t, EvaluatorState.t), int)) => {
-  let (state, result) =
+  let (state, _, result) =
     prepare_evaluation(
       ~prev,
       ~eval_info,
@@ -905,7 +981,7 @@ let evaluate =
       d: DHExp.t,
     )
     : (Exp.t, EvaluatorState.t) => {
-  let (state, result) =
+  let (state, theorem_inputs, result) =
     prepare_evaluation(
       ~prev,
       ~eval_info,
@@ -921,6 +997,8 @@ let evaluate =
     value,
     completed_with_proofs(
       ~proofs=proof_statics(~statics, eval_info),
+      ~prev,
+      ~inputs=theorem_inputs^,
       d,
       state^,
     ),
