@@ -311,7 +311,7 @@ let canonicalize: (Ctx.t, t) => t;
 
 /* [seen] holds the (recursive type, other type) pairs being met through an
    unrolling on the way here. */
-let meet: (~seen: list((t, t))=?, Ctx.t, t, t) => option(t);
+let meet: (~seen: list((t, t, TyVar.t))=?, Ctx.t, t, t) => option(t);
 
 /* REQUIRES NORMALIZED TYPES
    Remove synswitches from t1 by matching against t2 */
