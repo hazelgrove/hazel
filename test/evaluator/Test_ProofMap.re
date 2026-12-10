@@ -164,6 +164,7 @@ module Harness = {
       | Invalid(_)
       | MultiHole(_)
       | AxiomStep(_)
+      | AlgebriteStep(_)
       | EvalStep => None
       | Focus({body, _}) => find_marked_sub(pm, body)
       };
@@ -1587,6 +1588,11 @@ let tests = (
       test_pattern_not_found_mark,
     ),
     test_case("algebra finds pattern", `Quick, test_rewrite_finds_pattern),
+    test_case(
+      "a focus index counts occurrences as written",
+      `Quick,
+      test_rewrite_zero_as_written,
+    ),
     test_case(
       "algebra finds pattern under use Nat",
       `Quick,

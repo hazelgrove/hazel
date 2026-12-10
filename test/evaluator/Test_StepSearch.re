@@ -34,9 +34,12 @@ let typed = (goal: Picker.Goal.t, text: string): Exp.t =>
   | None => Alcotest.fail("can't parse " ++ text)
   };
 
-let search = (goal, text) =>
+let no_algebra = (_, _) => false;
+
+let search = (~algebra=no_algebra, goal, text) =>
   Search.run(
     ~continue_=() => true,
+    ~algebra,
     goal,
     Search.start(goal, ~selected=None, ~wanted=typed(goal, text)),
   );
@@ -141,6 +144,7 @@ let tests = (
           let f = Fixture.mk(src);
           let row = first(f.rows);
           Search.Bridge.steps(
+            ~algebra=no_algebra,
             ~proof=f.theorem.proof,
             Fixture.goal(f, row),
             row,
@@ -186,6 +190,7 @@ let tests = (
           "the step after the next is left without its part",
           ["at 2 + 3 do step end", "?"],
           Search.Bridge.steps(
+            ~algebra=no_algebra,
             ~proof=f.theorem.proof,
             Fixture.goal(f, row),
             row,
@@ -194,6 +199,14 @@ let tests = (
           |> List.map(~f=written),
         );
       },
+    ),
+    test_case("a part with a call is left to other steps", `Quick, () =>
+      check(
+        bool,
+        "a part with a call isn't arithmetic",
+        false,
+        Search.arithmetic(Test_Evaluator_Prelude.parse_exp("0 + len(ys)")),
+      )
     ),
     test_case(
       "one eval step reaches the typed goal, written where the checker takes it",
@@ -313,9 +326,210 @@ let tests = (
       },
     ),
     test_case(
+      "an arithmetic part the algebra check equates is rewritten to what was typed",
+      `Quick,
+      () => {
+        let g =
+          goal("theorem t = forall (x : Int) -> x + x == 2 * x proof ? in t");
+        let algebra = (a, b) =>
+          Test_ProofMap.print_exp(a) == "x + x"
+          && Test_ProofMap.print_exp(b) == "2 * x";
+        check(
+          steps,
+          "steps",
+          Some(["at x + x do algebra 2 * x end end"]),
+          found(search(~algebra, g, "2 * x == 2 * x")),
+        );
+        check(
+          steps,
+          "not without it",
+          None,
+          found(search(g, "2 * x == 2 * x")),
+        );
+      },
+    ),
+    test_case(
+      "with part of the goal selected, the step acts on that part, though it works on a smaller one",
+      `Quick,
+      () => {
+        let g =
+          goal(
+            "theorem t = forall (x : Int) -> (x + 0) + (x + 0) == x + (x + 0) proof ? in t",
+          );
+        let algebra = (_, _) => true;
+        check(
+          steps,
+          "nothing selected",
+          Some(["at (x + 0) do algebra x end end"]),
+          found(search(~algebra, g, "x + (x + 0) == x + (x + 0)")),
+        );
+        let left =
+          switch (
+            List.find(Occurrence.children(g.written), ~f=e =>
+              Test_ProofMap.print_exp(e) == "(x + 0) + (x + 0)"
+            )
+          ) {
+          | Some(left) => left
+          | None => Alcotest.fail("no left side")
+          };
+        check(
+          steps,
+          "the left side selected",
+          Some(["at (x + 0) + (x + 0) do algebra x + (x + 0) end end"]),
+          found(
+            Search.run(
+              ~continue_=() => true,
+              ~algebra,
+              g,
+              Search.start(
+                g,
+                ~selected=Some((Exp.rep_id(left), typed(g, "x + (x + 0)"))),
+                ~wanted=typed(g, "x + (x + 0) == x + (x + 0)"),
+              ),
+            ),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "arithmetic with a type ascription in it is still arithmetic the algebra check rewrites",
+      `Quick,
+      () => {
+        /* Stepping a call leaves ascriptions on what it substitutes, as
+         * `total((d + n, j))` gives `d + n + 10 * j:Int`, which prints
+         * without them. */
+        let g =
+          goal(
+            "theorem t = forall (d : Int) -> forall (j : Int) -> d + 10 * (j : Int) == 10 * j + d proof ? in t",
+          );
+        check(
+          steps,
+          "steps",
+          Some(["at d + 10 * (j:Int) do algebra 10 * j + d end end"]),
+          found(
+            search(~algebra=(_, _) => true, g, "10 * j + d == 10 * j + d"),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "Nat sums, products and powers are arithmetic the algebra check rewrites",
+      `Quick,
+      () => {
+        let g =
+          goal(
+            "use Nat in theorem t = forall a: Nat -> forall s: Nat -> 2 * (a + s) == 2 * a + 2 * s proof ? in 0",
+          );
+        let algebra = (a, b) =>
+          Test_ProofMap.print_exp(a) == "2 * (a + s)"
+          && Test_ProofMap.print_exp(b) == "2 * a + 2 * s";
+        check(
+          steps,
+          "steps",
+          Some(["at 2 * (a + s) do algebra 2 * a + 2 * s end end"]),
+          found(search(~algebra, g, "2 * a + 2 * s == 2 * a + 2 * s")),
+        );
+        let arithmetic = text =>
+          Search.arithmetic(DHExp.strip_ascriptions(typed(g, text)));
+        check(bool, "a power", true, arithmetic("(a + 1) ** 2"));
+        /* Nat subtraction truncates and Nat division rounds down, which
+         * the algebra check knows nothing of. */
+        check(bool, "not a difference", false, arithmetic("a - s"));
+        check(bool, "not a quotient", false, arithmetic("a / 2"));
+      },
+    ),
+    test_case(
+      "arithmetic with no variables the algebra check equates is rewritten, though no steps get there",
+      `Quick,
+      () => {
+        let g = goal("theorem t = 1 + 2 + 3 + 4 == 10 proof ? in t");
+        let algebra = (a, b) =>
+          Test_ProofMap.print_exp(a) == "1 + 2 + 3"
+          && Test_ProofMap.print_exp(b) == "1 + 5";
+        check(
+          steps,
+          "algebra",
+          Some(["at 1 + 2 + 3 do algebra 1 + 5 end end"]),
+          found(search(~algebra, g, "1 + 5 + 4 == 10")),
+        );
+        check(
+          steps,
+          "steps alone don't",
+          None,
+          found(search(g, "1 + 5 + 4 == 10")),
+        );
+      },
+    ),
+    test_case(
+      "where steps reach the typed goal as soon as algebra does, the steps are found",
+      `Quick,
+      () => {
+        let g = goal("theorem t = 1 + 2 + 3 == 6 proof ? in t");
+        check(
+          steps,
+          "step",
+          Some(["at 1 + 2 do step end"]),
+          found(search(~algebra=(_, _) => true, g, "3 + 3 == 6")),
+        );
+      },
+    ),
+    test_case(
+      "`true` typed for an arithmetic equation is algebra of one side to the other, then reflexivity",
+      `Quick,
+      () => {
+        let src = "theorem t = forall (a : Int) -> forall (b : Int) -> a + b == b + a proof ? in t";
+        let algebra = (x, y) =>
+          List.mem(
+            ~equal=String.equal,
+            ["a + b", "b + a"],
+            Test_ProofMap.print_exp(x),
+          )
+          && List.mem(
+               ~equal=String.equal,
+               ["a + b", "b + a"],
+               Test_ProofMap.print_exp(y),
+             );
+        check(
+          steps,
+          "two steps",
+          Some(["at a + b do algebra b + a end end", "rewrite refl end"]),
+          found(search(~algebra, goal(src), "true")),
+        );
+        check(
+          steps,
+          "not without the algebra check",
+          None,
+          found(search(goal(src), "true")),
+        );
+        /* With the whole equation selected, the first step acts inside
+         * it. */
+        let selected = (g: Picker.Goal.t, text) =>
+          found(
+            Search.run(
+              ~continue_=() => true,
+              ~algebra,
+              g,
+              Search.start(
+                g,
+                ~selected=Some((Exp.rep_id(g.written), typed(g, text))),
+                ~wanted=typed(g, text),
+              ),
+            ),
+          );
+        check(
+          steps,
+          "the equation selected",
+          Some(["at a + b do algebra b + a end end", "rewrite refl end"]),
+          selected(goal(src), "true"),
+        );
+      },
+    ),
+    test_case(
       "typing into a row's box starts a search, its slices find the steps, and they are written one row each",
       `Quick,
       () => {
+        /* The part that differs is a list, not arithmetic, so `algebra`
+         * can't take it in one step. */
         let f =
           Fixture.mk("theorem t = [1 + 1, 2 * 3] == [2, 6] proof ? in t");
         let row = first(f.rows);
@@ -491,6 +705,7 @@ let tests = (
                     budget := budget^ - 1;
                     budget^ >= 0;
                   },
+                ~algebra=no_algebra,
                 g,
                 s,
               ),
@@ -501,6 +716,29 @@ let tests = (
         let (n, s) = slices(0, Search.start(g, ~selected=None, ~wanted));
         check(bool, "several slices", true, n > 1);
         check(steps, "steps", found(search(g, "true")), found(s));
+      },
+    ),
+    test_case(
+      "typing nat_ completes to the Nat rules",
+      `Quick,
+      () => {
+        let g =
+          goal(
+            "use Nat in theorem t = forall (m : Nat) -> (m + 1 == 0) == false proof ? in t",
+          );
+        check(
+          list(string),
+          "completions",
+          ["nat_add_sub", "nat_succ_ne_zero"],
+          Search.items(g, ~typed_name=Some("nat_"), None)
+          |> List.filter_map(~f=(item: Search.item) =>
+               switch (item) {
+               | Complete(name) => Some(name)
+               | Use(_)
+               | Reach(_) => None
+               }
+             ),
+        );
       },
     ),
     test_case(

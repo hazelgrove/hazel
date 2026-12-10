@@ -215,6 +215,11 @@ let tests = (
   "Evaluator.Generalize",
   [
     test_case(
+      "generalize re-quantifies the goal and the theorem proves",
+      `Quick,
+      test_mechanics_requantified_goal,
+    ),
+    test_case(
       "a captured hypothesis is not citable inside generalize",
       `Quick,
       test_captured_hypothesis_not_citable,

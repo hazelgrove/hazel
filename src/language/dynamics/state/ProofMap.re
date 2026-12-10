@@ -84,6 +84,7 @@ let rec cases_closed = (pm: t, proof: Proof.t): bool =>
     | Seq(_)
     | Parens(_)
     | AxiomStep(_)
+    | AlgebriteStep(_)
     | EvalStep
     | Focus(_)
     | Forall(_)

@@ -380,6 +380,7 @@ let external_precedence_proof = (p: Proof.t) =>
   | Invalid(_)
   | Parens(_)
   | AxiomStep(_)
+  | AlgebriteStep(_)
   | EvalStep
   | Focus(_)
   | Cases(_, _)
@@ -1184,6 +1185,7 @@ and parenthesize_proof =
         Option.map(~f=((v, i)) => (go_exp(v), go_exp(i)), instantiation),
     })
     |> rewrap
+  | AlgebriteStep(e) => AlgebriteStep(go_exp(e)) |> rewrap
   | EvalStep => proof
   | Focus({index, selector, body}) =>
     Focus({
@@ -3603,6 +3605,9 @@ and proof_to_pretty = (~settings: Settings.t, p: Proof.t): pretty => {
       | (Left, Some(_)) => ProofAxiomRevWith
       };
     wrap(p, [mk_form(fam, id, [eq, ...inst])]);
+  | AlgebriteStep(e) =>
+    let+ e = exp_to_pretty(~settings, e);
+    wrap(p, [mk_form(ProofAlgebrite, id, [e])]);
   | EvalStep => p_just(wrap(p, [mk_form(ProofEval, id, [])]))
   | Focus({index, selector, body}) =>
     let+ sel = exp_to_pretty(~settings, selector)

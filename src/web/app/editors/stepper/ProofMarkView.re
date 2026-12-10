@@ -112,6 +112,15 @@ let message =
         ++ "\" matched, but quantified variables remain undetermined; supply an explicit instantiation.",
       ),
     ]
+  | FloatAlgebrite => [
+      text("Algebraic rewrites are refused on float-typed expressions."),
+    ]
+  | AlgebraDiffers => [text("Algebra finds these are not equal.")]
+  | AlgebraUnverified => [
+      text(
+        "Algebra can't check this: it checks Int and Nat arithmetic (+, -, *, and powers by a number) over variables of that type.",
+      ),
+    ]
   | PatternNotFound({selector, index: 0}) => [
       text("Could not find "),
       view_exp_box(selector),

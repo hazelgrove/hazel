@@ -12,6 +12,11 @@ open Poly;
 let check_count = (msg, expected, obs) =>
   Alcotest.check(Alcotest.int, msg, expected, List.length(obs));
 
+let is_float_algebrite: ProofMark.t => bool =
+  fun
+  | ProofMark.FloatAlgebrite => true
+  | _ => false;
+
 /* An open instantiation containing division: `x := y / z` scans to the
  * denominator condition `z != 0`, which stays Pending (open goals are
  * never evaluated). */
@@ -283,6 +288,46 @@ let test_unknown_element_type_still_proven = () => {
 
 /* --- Algebrite gate ----------------------------------------------------- */
 
+/* Division is outside what the CAS verifies, so a rewrite with it is
+ * refused, and incurs no obligations. */
+let test_algebrite_division_refused = () => {
+  let src = {|theorem t = forall a -> forall b -> a / b == a / b proof at a / b do algebra a / b end end in t|};
+  let (pm, proof, obs) = obligations(src);
+  check_count("no obligations", 0, obs);
+  Alcotest.check(
+    Alcotest.bool,
+    "refused as unverified",
+    true,
+    has_mark_kind(
+      pm,
+      proof,
+      fun
+      | ProofMark.AlgebraUnverified => true
+      | _ => false,
+    ),
+  );
+  Alcotest.check(
+    Alcotest.bool,
+    "integer rewrite is not refused as float",
+    false,
+    has_mark_kind(pm, proof, is_float_algebrite),
+  );
+};
+
+/* Float-typed Algebrite rewrites are refused: CAS field laws are false
+ * for IEEE floats. */
+let test_algebrite_float_refused = () => {
+  let src = {|theorem t = forall x -> x +. 1. ==. x +. 1. proof at x +. 1. do algebra 1. +. x end end in t|};
+  let (pm, proof, obs) = obligations(src);
+  Alcotest.check(
+    Alcotest.bool,
+    "FloatAlgebrite mark is emitted",
+    true,
+    has_mark_kind(pm, proof, is_float_algebrite),
+  );
+  check_count("a refused rewrite incurs no obligations", 0, obs);
+};
+
 /* --- Float division is total ----------------------------------------- */
 
 /* Float division is IEEE-total: `1. /. 0.` is the value infinity.
@@ -490,6 +535,16 @@ let tests = (
       "unknown element type does not block a list split",
       `Quick,
       test_unknown_element_type_still_proven,
+    ),
+    test_case(
+      "algebrite rewrite emits denominator obligations",
+      `Quick,
+      test_algebrite_division_refused,
+    ),
+    test_case(
+      "float-typed algebrite rewrite is refused",
+      `Quick,
+      test_algebrite_float_refused,
     ),
     test_case(
       "float division is IEEE-total: no obligation",

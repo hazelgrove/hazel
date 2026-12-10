@@ -708,7 +708,13 @@ module Update = {
               ~f=
                 (search: StepSearch.t) =>
                   search.status == Searching
-                    ? StepSearch.run(~continue_, local.goal, search) : search,
+                    ? StepSearch.run(
+                        ~continue_,
+                        ~algebra=RewriteChecker.check_rewrite,
+                        local.goal,
+                        search,
+                      )
+                    : search,
               box.search,
             ),
           suggestions:
@@ -1094,6 +1100,7 @@ module View = {
     | AxiomStep({equality, direction, _}) =>
       (direction == Left ? "← " : "")
       ++ (ProofSyntax.exp_to_name(equality) |> Option.value(~default=""))
+    | AlgebriteStep(_) => "algebra"
     | EvalStep => "step"
     | Focus(_) =>
       Rows.single_step(step)
@@ -2022,7 +2029,13 @@ module View = {
     let final_steps = (row: Rows.t, steps: list(Proof.t)) =>
       switch (Model.find(row.key, model)) {
       | Some(local) =>
-        StepSearch.Bridge.steps(~proof, local.goal, row, steps)
+        StepSearch.Bridge.steps(
+          ~algebra=RewriteChecker.check_rewrite,
+          ~proof,
+          local.goal,
+          row,
+          steps,
+        )
         |> StepSearch.generalized(local.goal)
       | None => steps
       };
