@@ -717,5 +717,67 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
         );
       },
     ),
+    test_case(
+      "ill-kinded type application argument is reported once (not duplicated on TypParamAp)",
+      `Quick,
+      () => {
+        let two_arg_kind =
+          TypKind.Arrow([TypKind.Type, TypKind.Type], TypKind.Type);
+        check_marks(
+          "Option(Option) reports a single TypKindMismatch",
+          [kind_mismatch(type_to_type)],
+          {|let x : Option(Option) = ? in x|},
+        );
+        check_marks(
+          "Option(Option) = 1 still erases kind error without cascading",
+          [kind_mismatch(type_to_type)],
+          {|let x : Option(Option) = 1 in x|},
+        );
+        check_marks(
+          "Either(Option, Int) reports a single TypKindMismatch on Option",
+          [kind_mismatch(type_to_type)],
+          {|let x : Either(Option, Int) = ? in x|},
+        );
+        let both_marks =
+          static_errors({|let x : Either(Option, Either) = ? in x|});
+        check(
+          int,
+          "Either(Option, Either) reports exactly 2 marks (once per bad arg)",
+          2,
+          List.length(both_marks),
+        );
+        check(
+          bool,
+          "Either(Option, Either) marks Option",
+          true,
+          List.exists(
+            both_marks,
+            ~f=
+              fun
+              | Mark.TypKindMismatch({expected: Type, actual}) =>
+                TypKind.equal(actual, type_to_type)
+              | _ => false,
+          ),
+        );
+        check(
+          bool,
+          "Either(Option, Either) marks Either",
+          true,
+          List.exists(
+            both_marks,
+            ~f=
+              fun
+              | Mark.TypKindMismatch({expected: Type, actual}) =>
+                TypKind.equal(actual, two_arg_kind)
+              | _ => false,
+          ),
+        );
+        check_marks(
+          "partially applied R(Option) still reports both bad arg and unapplied result",
+          [kind_mismatch(type_to_type), kind_mismatch(type_to_type)],
+          {|type R = abs e -> abs o -> + Err(e) + Ok(o) in let x : R(Option) = ? in x|},
+        );
+      },
+    ),
   ],
 );

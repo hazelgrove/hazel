@@ -4330,12 +4330,15 @@ and resolved_utyp_to_info_map =
               actual: n_actual,
             }),
           );
-        } else if (!
-                     List.for_all2_exn(
-                       expected,
-                       arg_kinds,
-                       ~f=TypKind.consistent,
-                     )) {
+        } else if (/* Each argument was already visited under `TypeExpected`
+                      (including elements of `TypTuple`), so an ill-kinded
+                      argument where `Type` is expected already carries its own
+                      `TypKindMismatch`. Only flag on the application itself if
+                      a parameter expects a non-`Type` kind. */
+                   List.exists2_exn(expected, arg_kinds, ~f=(exp_k, act_k) =>
+                     !TypKind.equal(exp_k, TypKind.Type)
+                     && !TypKind.consistent(exp_k, act_k)
+                   )) {
           err(
             Mark.TypKindMismatch({
               expected:
