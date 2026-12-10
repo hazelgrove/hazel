@@ -285,9 +285,10 @@ let fixed_typ = (ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t): Typ.t =>
   };
 
 /* `syn` refined by `ana` where the two agree: their meet if they have one;
-   otherwise, for products of one size, arrows, or entries with one label,
-   each part refined on its own; otherwise `syn`. So a binder that conflicts
-   with `ana` in one part still has what `ana` expects of the others. */
+   otherwise, for products of one size, arrows, lists, or entries with one
+   label, each part refined on its own; otherwise `syn`. So a binder that
+   conflicts with `ana` in one part still has what `ana` expects of the
+   others. */
 let rec refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t =>
   switch (Typ.meet(ctx, ana, syn)) {
   | Some(ty) => ty
@@ -308,6 +309,8 @@ let rec refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t =
         Prod(List.map2_exn(anas, syns, ~f=refine)) |> Typ.temp
       | (Arrow(ana_in, ana_out), Arrow(syn_in, syn_out)) =>
         Arrow(refine(ana_in, syn_in), refine(ana_out, syn_out)) |> Typ.temp
+      | (List(ana_elem), List(syn_elem)) =>
+        List(refine(ana_elem, syn_elem)) |> Typ.temp
       | (
           Prod(_) | Arrow(_) | Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) |
           List(_) |
