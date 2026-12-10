@@ -748,7 +748,7 @@ and uexp_to_info_map =
       add(
         ~elab_term=FilterSelector(sel) |> rewrap,
         ~elab_syn_ty=SynTy.unknown_internal(),
-        ~marks=[],
+        ~marks=is_in_filter ? [] : [FilterSelectorOutsideFilter],
         ~co_ctx=CoCtx.empty,
         m,
       )
@@ -756,7 +756,7 @@ and uexp_to_info_map =
       add(
         ~elab_term=FilterAction(act) |> rewrap,
         ~elab_syn_ty=SynTy.unknown_internal(),
-        ~marks=[],
+        ~marks=is_in_filter ? [] : [InvalidFilter],
         ~co_ctx=CoCtx.empty,
         m,
       )
@@ -1722,11 +1722,16 @@ and uexp_to_info_map =
     | Filter(Unresolved(fexp), body) =>
       /* Recognize the parsed Ap form `act(pat)` as a resolved filter; lift
          it into Filter(Filter({...})). Anything else stays Unresolved
-         (typed as syn for display) and we still descend into body. */
+         (with an InvalidFilter mark) and we still descend into body. */
       switch (fexp.term) {
       | Ap(Forward, {term: FilterAction(act), annotation: act_ann}, pat) =>
-        let (_, _, m) = go(~ana=syn, fexp, m, ~is_in_filter=true);
-        let (cond, cond_elab, m) = go(~ana=syn, pat, m, ~is_in_filter=true);
+        let (fexp_info, fexp_elab, m) =
+          go(~ana=syn, fexp, m, ~is_in_filter=true);
+        let cond_elab =
+          switch (fexp_elab.term) {
+          | Ap(Forward, _, pat_elab) => pat_elab
+          | _ => pat
+          };
         let (body, body_elab, m) = go(~ana, body, m);
         add(
           ~elab_term=
@@ -1740,8 +1745,14 @@ and uexp_to_info_map =
             )
             |> rewrap,
           ~elab_syn_ty=body.elab_syn_ty,
+          ~syn_ty=body.syn_ty,
           ~marks=[],
-          ~co_ctx=CoCtx.union([cond.co_ctx, body.co_ctx]),
+          ~co_ctx=CoCtx.union([fexp_info.co_ctx, body.co_ctx]),
+          ~probe_targets=
+            SubexpProbeTargets.union_all([
+              fexp_info.probe_targets,
+              body.probe_targets,
+            ]),
           m,
         );
       | _ =>
@@ -1751,8 +1762,14 @@ and uexp_to_info_map =
         add(
           ~elab_term=Filter(Unresolved(fexp_elab), body_elab) |> rewrap,
           ~elab_syn_ty=body.elab_syn_ty,
-          ~marks=[],
+          ~syn_ty=body.syn_ty,
+          ~marks=[InvalidFilter],
           ~co_ctx=CoCtx.union([fexp_info.co_ctx, body.co_ctx]),
+          ~probe_targets=
+            SubexpProbeTargets.union_all([
+              fexp_info.probe_targets,
+              body.probe_targets,
+            ]),
           m,
         );
       }

@@ -181,6 +181,87 @@ let tests = (
       "selectors in arithmetic patterns have no static errors",
       "debug stop($e + $v) in debug hide($v * $e) in (1 + 2) * 3",
     ),
+    test_case(
+      "$e outside a filter produces FilterSelectorOutsideFilter",
+      `Quick,
+      () => {
+        let errs = parse_exp("1 + $e") |> statics |> errors;
+        check(
+          bool,
+          "reports FilterSelectorOutsideFilter",
+          true,
+          List.exists(
+            ~f=
+              ((_, ms)) =>
+                List.exists(
+                  ~f=equal_mark(Mark.FilterSelectorOutsideFilter),
+                  ms,
+                ),
+            errs,
+          ),
+        );
+      },
+    ),
+    test_case(
+      "$v outside a filter produces FilterSelectorOutsideFilter",
+      `Quick,
+      () => {
+        let errs = parse_exp("let x = $v in x") |> statics |> errors;
+        check(
+          bool,
+          "reports FilterSelectorOutsideFilter",
+          true,
+          List.exists(
+            ~f=
+              ((_, ms)) =>
+                List.exists(
+                  ~f=equal_mark(Mark.FilterSelectorOutsideFilter),
+                  ms,
+                ),
+            errs,
+          ),
+        );
+      },
+    ),
+    test_case(
+      "non-action debug condition produces InvalidFilter",
+      `Quick,
+      () => {
+        let errs = parse_exp("debug 1 + 2 in 3") |> statics |> errors;
+        check(
+          bool,
+          "reports InvalidFilter",
+          true,
+          List.exists(
+            ~f=
+              ((_, ms)) =>
+                List.exists(~f=equal_mark(Mark.InvalidFilter), ms),
+            errs,
+          ),
+        );
+      },
+    ),
+    test_case(
+      "ordinary function head in debug condition produces InvalidFilter",
+      `Quick,
+      () => {
+        let errs =
+          parse_exp("let f = fun x -> x in debug f(1) in 2")
+          |> statics
+          |> errors;
+        check(
+          bool,
+          "reports InvalidFilter",
+          true,
+          List.exists(
+            ~f=
+              ((_, ms)) =>
+                List.exists(~f=equal_mark(Mark.InvalidFilter), ms),
+            errs,
+          ),
+        );
+      },
+    ),
     filter_preserves_type(
       "unresolved filter preserves the body type",
       "debug 1 in true",

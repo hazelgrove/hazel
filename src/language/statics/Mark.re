@@ -63,6 +63,8 @@ type t =
   | BadOperator(string)
   | BadLivelitModel(Typ.t)
   | BadTheorem(Typ.t)
+  | FilterSelectorOutsideFilter
+  | InvalidFilter
   | IsLivelitName({
       name: string,
       exp_t: Typ.t,
