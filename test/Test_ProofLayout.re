@@ -182,6 +182,72 @@ t|},
     (),
   ),
   layout(
+    ~name="induction is laid out as case is",
+    ~input=
+      "theorem t = 1 == 1 proof induction xs | [] => step | y :: t => at rev(y :: t) do rewrite rev_cons end end; rewrite refl end end in t",
+    ~expected=
+      {|theorem t = 1 == 1 proof
+  induction xs
+  | [] => step
+  | y :: t =>
+    at rev(y :: t) do rewrite rev_cons end end;
+    rewrite refl end
+  end
+in
+t|},
+    (),
+  ),
+  layout(
+    ~name="cases with one short case still gives it a line",
+    ~input="theorem t = 1 == 1 proof cases f(b) | true => step end in t",
+    ~expected=
+      {|theorem t = 1 == 1 proof
+  cases f(b)
+  | true => step
+  end
+in
+t|},
+    (),
+  ),
+  layout(
+    ~name="an induction inside a case of another",
+    ~input=
+      "theorem t = 1 == 1 proof induction xs | [] => induction ys | [] => step | z :: zs => step; step end | y :: t => step end in t",
+    ~expected=
+      {|theorem t = 1 == 1 proof
+  induction xs
+  | [] =>
+    induction ys
+    | [] => step
+    | z :: zs =>
+      step;
+      step
+    end
+  | y :: t => step
+  end
+in
+t|},
+    (),
+  ),
+  layout(
+    ~name="a wrapped induction, its cases wrapped in turn",
+    ~input=
+      "theorem t = 1 == 1 proof generalize acc => induction xs | [] => forall acc => step; step | y :: t => forall acc => step end in t",
+    ~expected=
+      {|theorem t = 1 == 1 proof
+  generalize acc =>
+    induction xs
+    | [] =>
+      forall acc =>
+        step;
+        step
+    | y :: t => forall acc => step
+    end
+in
+t|},
+    (),
+  ),
+  layout(
     ~name="a citation too long for its line breaks before its keywords",
     ~width=30,
     ~input=
@@ -474,6 +540,14 @@ module Edit = {
     | _ => p
     };
 
+  /* The last step of the `i`th case of a split. */
+  let last_of_case = (i: int, p: Proof.t): Proof.t =>
+    switch (p.term) {
+    | Cases(_, cases)
+    | Induction(_, cases) => last_step(snd(List.nth_exn(cases, i)))
+    | _ => Alcotest.fail("not a split")
+    };
+
   /* Replaces the node `target` picks from the proof of `name`. */
   let patch =
       (
@@ -539,6 +613,56 @@ module Edit = {
       },
     ),
     test_case(
+      "a step added inside an induction's case adds one line",
+      `Quick,
+      () => {
+        let z = Lazy.force(examples_zipper);
+        check(
+          string,
+          "invol",
+          replace_first(
+            ~before="    rewrite refl end\n  | x :: t =>",
+            ~after="    rewrite refl end;\n    step\n  | x :: t =>",
+            serialize(z),
+          ),
+          serialize(
+            patch(
+              ~target=last_of_case(0),
+              ~replacement=last => Proof.fresh(Seq(last, eval_step())),
+              "invol",
+              z,
+            ),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "a removed step takes its line with it",
+      `Quick,
+      () => {
+        let z = Lazy.force(examples_zipper);
+        let step = last_of_case(1, proof_of("snoc", zipper_term(z)));
+        check(
+          string,
+          "snoc",
+          replace_first(
+            ~before=
+              "    at rev(y :: t) do rewrite rev_cons end end;\n    rewrite refl end\n  end",
+            ~after="    at rev(y :: t) do rewrite rev_cons end end\n  end",
+            serialize(z),
+          ),
+          serialize(
+            Haz3lcore.EditorTransform.apply_patch(
+              z,
+              Haz3lcore.EditorTransform.mk_proof_remove_patch(
+                ~target_id=Proof.rep_id(step),
+              ),
+            ),
+          ),
+        );
+      },
+    ),
+    test_case(
       "a first step stays on the theorem's line, a second makes a block",
       `Quick,
       () => {
@@ -578,8 +702,336 @@ module Edit = {
   ];
 };
 
+/* What each stepper write leaves of the text the user wrote: comments
+   and hand layout around and inside the edited steps stay, and only the
+   new text is laid out. Each test checks the whole text after the write,
+   that every comment survives, and that the text parses to the program
+   the write makes. */
+module KeepText = {
+  module Patches = Web.StepperPicker.Patches;
+  module Terms = Web.StepperPicker.Terms;
+  module Rewrite = Haz3lcore.EditorTransform.Rewrite;
+  let serialize = Edit.serialize;
+  let zipper_term = Edit.zipper_term;
+
+  let program = {|# about t #
+theorem t = forall xs: [Int] -> rev(rev(xs)) == xs proof
+  # first #
+  induction xs  # scrut #
+  | [] =>
+    at rev([]) do rewrite rev_nil end end;  # base one #
+    at rev([]) do  rewrite rev_nil  end end;   rewrite refl end
+  | x :: t =>
+    # step #
+    at rev(x :: t) do rewrite rev_cons end end;
+    at rev(rev(t)) do
+      rewrite ih_t end;   # in focus #
+      step
+    end;
+    rewrite refl end  # last #
+  end
+in t|};
+
+  let rec steps = (p: Proof.t): list(Proof.t) =>
+    switch (p.term) {
+    | Seq(a, b) => steps(a) @ steps(b)
+    | _ => [p]
+    };
+
+  let induction = (z): Proof.t => Edit.proof_of("t", zipper_term(z));
+
+  /* The steps of the induction's `i`th case. */
+  let case = (i: int, z): list(Proof.t) =>
+    switch (induction(z).term) {
+    | Cases(_, cases)
+    | Induction(_, cases) => steps(snd(List.nth_exn(cases, i)))
+    | _ => Alcotest.fail("not a split")
+    };
+
+  let row = (kind: Web.StepperRows.kind, step: Proof.t): Web.StepperRows.t => {
+    key: (Proof.rep_id(step), kind == End ? Outgoing : Incoming),
+    step,
+    kind,
+    entry: None,
+    goal: None,
+    acts_on: None,
+    continues: true,
+  };
+
+  let comments = (text: string): list(string) => {
+    let rec from = pos =>
+      switch (Stdlib.String.index_from_opt(text, pos, '#')) {
+      | None => []
+      | Some(start) =>
+        switch (Stdlib.String.index_from_opt(text, start + 1, '#')) {
+        | None => []
+        | Some(stop) => [
+            String.sub(text, ~pos=start, ~len=stop - start + 1),
+            ...from(stop + 1),
+          ]
+        }
+      };
+    from(0) |> List.sort(~compare);
+  };
+
+  /* The program the patch makes, printed fresh and parsed back. */
+  let patched = (z, patch: Haz3lcore.EditorTransform.patch): Exp.t => {
+    let root = zipper_term(z);
+    let proof = (target_id, replacement) =>
+      Rewrite.proof_in_exp(~target_id, replacement, root);
+    let new_root =
+      switch (patch) {
+      | ExpPatch({target_id, replacement, _}) =>
+        Rewrite.exp(~target_id, replacement, root) |> Option.map(~f=snd)
+      | ProofPatch({target_id, replacement, _}) =>
+        proof(target_id, replacement) |> Option.map(~f=snd)
+      | ProofRemovePatch({target_id}) =>
+        let (target_id, replacement) =
+          Rewrite.step_removal(
+            ~target_id,
+            Rewrite.seq_parent_in_exp(~target_id, root),
+          );
+        proof(target_id, replacement) |> Option.map(~f=snd);
+      };
+    switch (new_root) {
+    | Some(e) =>
+      e
+      |> Haz3lcore.ExpToSegment.exp_to_segment(
+           ~settings=Haz3lcore.ExpToSegment.Settings.editable(~inline=true),
+         )
+      |> Haz3lcore.Printer.of_segment(~holes="?", ~refractors=[])
+      |> parse_exp
+    | None => Alcotest.fail("the patch's target isn't in the program")
+    };
+  };
+
+  let check_write =
+      (
+        ~src=program,
+        ~lost: list(string)=[],
+        ~expected: string,
+        patch: Haz3lcore.Zipper.t => Haz3lcore.EditorTransform.patch,
+      ) => {
+    let z = parse_zipper(src);
+    let patch = patch(z);
+    let out = serialize(Haz3lcore.EditorTransform.apply_patch(z, patch));
+    check(string, "text", expected, out);
+    check(
+      list(string),
+      "comments",
+      List.filter(
+        ~f=c => !List.mem(lost, c, ~equal=String.equal),
+        comments(src),
+      ),
+      comments(out),
+    );
+    check(
+      bool,
+      "parses to the patched program",
+      true,
+      Exp.fast_equal(patched(z, patch), parse_exp(out)),
+    );
+  };
+
+  let eval = () => Proof.fresh(EvalStep);
+
+  let tests = [
+    test_case("Enter after a case's last step adds one line", `Quick, () =>
+      check_write(
+        ~expected=
+          Edit.replace_first(
+            ~before="   rewrite refl end\n",
+            ~after="   rewrite refl end;\n    step\n",
+            program,
+          ),
+        z =>
+        Patches.write(row(End, Util.ListUtil.last(case(0, z))), eval())
+      )
+    ),
+    test_case(
+      "Enter after a line ending in a comment leaves the comment there",
+      `Quick,
+      () =>
+      check_write(
+        ~expected=
+          Edit.replace_first(
+            ~before="rewrite refl end  # last #\n",
+            ~after="rewrite refl end;  # last #\n    step\n",
+            program,
+          ),
+        z =>
+        Patches.write(row(End, Util.ListUtil.last(case(1, z))), eval())
+      )
+    ),
+    test_case("Tab before a step adds one line above it", `Quick, () =>
+      check_write(
+        ~expected=
+          Edit.replace_first(
+            ~before="    at rev(rev(t)) do\n",
+            ~after="    step;\n    at rev(rev(t)) do\n",
+            program,
+          ),
+        z =>
+        Patches.write(
+          row(Step(Leaf), List.nth_exn(case(1, z), 1)),
+          eval(),
+        )
+      )
+    ),
+    test_case("a step joined to a focus's steps adds one line", `Quick, () =>
+      check_write(
+        ~expected=
+          Edit.replace_first(
+            ~before="      step\n    end;",
+            ~after="      step;\n      step\n    end;",
+            program,
+          ),
+        z =>
+        switch (List.nth_exn(case(1, z), 1).term) {
+        | Focus({body, _}) => Patches.join(body, eval())
+        | _ => Alcotest.fail("not a focus")
+        }
+      )
+    ),
+    test_case(
+      "a strategy's wrapping form goes in above the step and its comment",
+      `Quick,
+      () =>
+      check_write(
+        ~expected=
+          Edit.replace_first(
+            ~before="  | x :: t =>\n",
+            ~after=
+              "  | x :: t =>\n    (\n      generalize t =>\n        ?\n    );\n",
+            program,
+          ),
+        z =>
+        Patches.write(
+          row(Step(Leaf), List.hd_exn(case(1, z))),
+          Proof.fresh(Terms.generalize(~exp=Exp.fresh(Var("t")))),
+        )
+      )
+    ),
+    test_case("removing a step removes it and its `;` only", `Quick, () =>
+      check_write(
+        ~expected=
+          Edit.replace_first(
+            ~before="\n    at rev([]) do  rewrite rev_nil  end end;   rewrite",
+            ~after="\n    rewrite",
+            program,
+          ),
+        z =>
+        Patches.remove(List.nth_exn(case(0, z), 1))
+      )
+    ),
+    test_case("removing a chain's last step removes its `;`", `Quick, () =>
+      check_write(
+        ~expected=
+          Edit.replace_first(
+            ~before="    end;\n    rewrite refl end  # last #\n",
+            ~after="    end  # last #\n",
+            program,
+          ),
+        z =>
+        Patches.remove(Util.ListUtil.last(case(1, z)))
+      )
+    ),
+    test_case("a second step turns a one-line proof into a block", `Quick, () =>
+      check_write(
+        ~src="theorem t = 1 == 1 proof  step # done # in t",
+        ~expected="theorem t = 1 == 1 proof\n  step;\n  step # done #\nin t",
+        z =>
+        Patches.write(row(End, Edit.proof_of("t", zipper_term(z))), eval())
+      )
+    ),
+    test_case("Tab keeps steps the user put on one line", `Quick, () =>
+      check_write(
+        ~src=
+          "theorem t = (1 + 1) * (1 + 1) == 4 proof\n  at 1 + 1 index 1 do step end;   at 1 + 1 do step end;\n  step\nin t",
+        ~expected=
+          "theorem t = (1 + 1) * (1 + 1) == 4 proof\n  at 1 + 1 index 1 do step end;   at 1 + 1 do step end;\n  step;\n  step\nin t",
+        z =>
+        Patches.write(
+          row(End, Edit.last_step(Edit.proof_of("t", zipper_term(z)))),
+          eval(),
+        )
+      )
+    ),
+    test_case(
+      "flipping an axiom's direction rewrites only its keyword", `Quick, () =>
+      check_write(
+        ~src="theorem t = 1 == 1 proof\n  rewrite  # which #  refl end\nin t",
+        ~expected=
+          "theorem t = 1 == 1 proof\n  rewriteleft  # which #  refl end\nin t",
+        z => {
+          let step = Edit.proof_of("t", zipper_term(z));
+          switch (step.term) {
+          | AxiomStep(a) =>
+            Haz3lcore.EditorTransform.mk_proof_patch(
+              ~target_id=Proof.rep_id(step),
+              {
+                ...step,
+                term:
+                  AxiomStep({
+                    ...a,
+                    direction: Util.Direction.toggle(a.direction),
+                  }),
+              },
+            )
+          | _ => Alcotest.fail("not an axiom step")
+          };
+        },
+      )
+    ),
+    test_case(
+      "the caret stays by the text it was at",
+      `Quick,
+      () => {
+        let with_caret = (z: Haz3lcore.Zipper.t) =>
+          Haz3lcore.Printer.of_zipper(~holes="?", ~caret="¦", z);
+        let at = (step: Proof.t, z) =>
+          switch (
+            Haz3lcore.Move.jump_to_side_of_id(Left, z, Proof.rep_id(step))
+          ) {
+          | Some(z) => z
+          | None => Alcotest.fail("can't put the caret at the step")
+          };
+        let write = z =>
+          Haz3lcore.EditorTransform.apply_patch(
+            z,
+            Patches.write(
+              row(End, Util.ListUtil.last(case(0, z))),
+              eval(),
+            ),
+          );
+        let z = parse_zipper(program);
+        let edited = Util.ListUtil.last(case(0, z));
+        let later = List.nth_exn(case(1, z), 1);
+        List.iter(
+          ~f=
+            ((name, step, before)) =>
+              check_contains(
+                ~msg=name,
+                with_caret(write(at(step, z))),
+                "¦" ++ before,
+              ),
+          [
+            (
+              "at the step written after",
+              edited,
+              "rewrite refl end;\n    step",
+            ),
+            ("at a later step", later, "at rev(rev(t)) do"),
+          ],
+        );
+      },
+    ),
+  ];
+};
+
 let tests = [
   ("ProofLayout.Forms", form_tests),
   ("ProofLayout.Examples", examples_tests),
   ("ProofLayout.Edits", Edit.tests),
+  ("ProofLayout.KeepText", KeepText.tests),
 ];

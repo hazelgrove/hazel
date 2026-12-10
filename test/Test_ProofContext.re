@@ -200,5 +200,10 @@ let tests = (
       `Quick,
       test_checked_with_statics,
     ),
+    test_case(
+      "while an edit is evaluated, proofs stay checked against the program before it",
+      `Quick,
+      test_pending_keeps_previous_check,
+    ),
   ],
 );
