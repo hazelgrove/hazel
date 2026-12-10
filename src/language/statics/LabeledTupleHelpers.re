@@ -17,15 +17,8 @@ let align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t => {
       let align_entry = (expected_entry, entry: TupleEntry.t(Exp.t)) =>
         switch (Typ.match_tup_label(expected_entry)) {
         | Some((label, inner_ty)) =>
-          switch (TupleEntry.known_label_name(entry)) {
-          | Some(label') when String.equal(label, label') =>
-            TupleEntry.map(align(inner_ty), entry)
-          | _ =>
-            TupleEntry.labeled(
-              label,
-              align(inner_ty, TupleEntry.value(entry)),
-            )
-          }
+          TupleEntry.with_inferred_label(label, entry)
+          |> TupleEntry.map(align(inner_ty))
         | None => TupleEntry.map(align(expected_entry), entry)
         };
       switch (exp.term) {
@@ -33,8 +26,11 @@ let align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t => {
       | Tuple(ds) =>
         let arranged =
           LabeledTuple.rearrange(
-            Typ.match_tup_label, TupleEntry.get_label, tys, ds, (label, entry) =>
-            TupleEntry.labeled(label, TupleEntry.value(entry))
+            Typ.match_tup_label,
+            TupleEntry.get_label,
+            tys,
+            ds,
+            TupleEntry.with_inferred_label,
           );
         let arranged =
           List.length(tys) == List.length(arranged)
