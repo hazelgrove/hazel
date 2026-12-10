@@ -450,6 +450,21 @@ let tests = (
   "Equivalence inductions",
   [
     test_case(
+      "A: len/fold/add1 defining equations close by eval",
+      `Quick,
+      test_a_defining_equations_prove,
+    ),
+    test_case(
+      "A: generalize acc + induction proves acc + len(xs) == fold_left(xs, add1, acc)",
+      `Quick,
+      test_generalized_accumulator_proves,
+    ),
+    test_case(
+      "A: the same theorem closes with the IH cited forward",
+      `Quick,
+      test_forward_ih_accumulator_proves,
+    ),
+    test_case(
       "A: fold_cons closes by eval + refl",
       `Quick,
       test_fold_cons_proves_by_eval,
@@ -463,6 +478,11 @@ let tests = (
       "A: a curried accumulator's cons equation closes by focusing on its head",
       `Quick,
       test_curried_accumulator_equation_closes_by_focus,
+    ),
+    test_case(
+      "A: the uncurried accumulator theorem proves with no hole lemmas",
+      `Quick,
+      test_uncurried_accumulator_hole_free,
     ),
     test_case(
       "B: rev defining equations close by eval",

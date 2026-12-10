@@ -33,4 +33,28 @@ let statics_marks = (src): list(Mark.t) => {
   Id.Map.fold((_, info, acc) => Info.marks_of(info) @ acc, statics, []);
 };
 
-let tests = ("ProverKnownBugs", []);
+let tests = (
+  "ProverKnownBugs",
+  [
+    Alcotest.test_case(
+      "PROVER-STATICS-FOCUS-BINDERS: a focus body can't name a goal binder its selector doesn't",
+      `Quick,
+      () => {
+        let src = "theorem t = true && (forall x: Int -> x + 0 == x + (x - x)) proof at 0 do algebra x - x end end in t";
+        let (pm, proof) = run_named("t", src);
+        Alcotest.check(
+          Alcotest.bool,
+          "the checker binds `x` in the body",
+          true,
+          Option.is_none(find_marked_sub(pm, proof)),
+        );
+        Alcotest.check(
+          Alcotest.bool,
+          "PROVER-STATICS-FOCUS-BINDERS still behaves as filed",
+          true,
+          List.mem(statics_marks(src), Mark.Free("x"), ~equal=Poly.equal),
+        );
+      },
+    ),
+  ],
+);

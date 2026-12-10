@@ -130,6 +130,19 @@ t|},
     (),
   ),
   layout(
+    ~name="a wrapping form's steps are indented below it, as a fun's body is",
+    ~input=
+      "theorem t = 1 == 1 proof forall n => at n + 0 do algebra n end end; rewrite refl end in t",
+    ~expected=
+      {|theorem t = 1 == 1 proof
+  forall n =>
+    at n + 0 do algebra n end end;
+    rewrite refl end
+in
+t|},
+    (),
+  ),
+  layout(
     ~name="a wrapping form after other steps takes the steps after it",
     ~input="theorem t = 1 == 1 proof step; forall x => step; step in t",
     ~expected=
@@ -508,6 +521,65 @@ let examples_tests = [
       ),
     )
   ),
+  test_case(
+    "the examples' proofs, formatted",
+    `Quick,
+    () => {
+      let formatted = Lazy.force(formatted_examples);
+      /* A statement that fits its line leaves the proof as it was written. */
+      check_contains(
+        ~msg="nested",
+        formatted,
+        {|theorem nested = (2 + 3) * 2 == 10 proof
+  at (2 + 3) * 2 do
+    at 2 + 3 do step end;
+    step
+  end;
+  step
+in|},
+      );
+      check_contains(
+        ~msg="snoc",
+        formatted,
+        {|theorem snoc = forall xs : [Int] ->
+  forall x : Int -> rev(xs @ [x]) == x :: rev(xs)
+proof
+  induction xs
+  | [] =>
+    at rev([]) do rewrite rev_nil end end;
+    at rev([] @ [x]) do
+      at [] @ [x] do step end;
+      step;
+      at rev([]) do step end;
+      step
+    end;
+    at x :: [] do step end;
+    rewrite refl end
+  | y :: t =>
+    at (y :: t) @ [x] do rewrite app_cons end end;
+    at rev(y :: (t @ [x])) do rewrite rev_cons end end;
+    at rev(t @ [x]) do rewrite ih_t end end;
+    at (x :: rev(t)) @ [y] do rewrite app_cons end end;
+    at rev(y :: t) do rewrite rev_cons end end;
+    rewrite refl end
+  end
+in|},
+      );
+      check_contains(~msg="fold_cons", formatted, fold_cons_proof);
+      check_contains(~msg="total_acc", formatted, total_acc_proof);
+      check_contains(
+        ~msg="app_assoc",
+        formatted,
+        {|proof
+  induction xs
+  | [] => ?
+  | x :: t => ?
+  end
+in
+0|},
+      );
+    },
+  ),
 ];
 
 // Edits
@@ -580,6 +652,24 @@ module Edit = {
     Str.replace_first(Str.regexp_string(before), after, text);
 
   let tests = [
+    test_case(
+      "laying out a proof that is already laid out changes nothing",
+      `Quick,
+      () => {
+        let z = Lazy.force(examples_zipper);
+        List.iter(
+          ~f=
+            name =>
+              check(
+                string,
+                name,
+                serialize(z),
+                serialize(patch(~replacement=p => p, name, z)),
+              ),
+          canonical_theorems,
+        );
+      },
+    ),
     test_case(
       "an edit that changes nothing keeps the proof's hand layout",
       `Quick,

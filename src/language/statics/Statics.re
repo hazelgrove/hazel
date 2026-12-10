@@ -4938,6 +4938,9 @@ and proof_to_info_map =
       }),
       m,
     );
+  | AlgebriteStep(replacement) =>
+    let (_, replacement, m) = go_exp(replacement, m);
+    add(AlgebriteStep(replacement), m);
   | EvalStep => add(EvalStep, m)
   | Focus({index, selector, body}) =>
     /* The selector is a pattern over the goal. It may use the wildcards
@@ -5120,6 +5123,9 @@ let initial_theorems: list(Ctx.theorem_entry) =
     "impl_true",
     "true_impl",
     "false_impl",
+    /* Nat. */
+    "nat_succ_ne_zero",
+    "nat_add_sub",
   ]
   |> List.map(~f=name =>
        Ctx.{
