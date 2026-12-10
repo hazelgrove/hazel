@@ -581,6 +581,23 @@ module PlainTests = {
       )
     }),
     test_case(
+      "Implicit outer tuple wrapping survives an inner recursive cycle",
+      `Quick,
+      () =>
+      switch (
+        dhexp_of_uexp(parse_exp("let m : (a = rec T -> (x = T)) = ? in m.a")).
+          term
+      ) {
+      | Let(_, def, _) =>
+        alco_check(
+          "the definition keeps its outer label around the hole",
+          Exp.(tuple([tup_label(label("a"), empty_hole())])),
+          def,
+        )
+      | _ => fail("expected an elaborated let")
+      }
+    ),
+    test_case(
       "Singleton labeled tuple analysis adds label",
       `Quick,
       () => {

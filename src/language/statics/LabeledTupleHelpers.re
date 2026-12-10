@@ -5,8 +5,12 @@
 /* Align an elaborated expression with an expected labeled tuple type.
    Recursively rearranges and wraps tuple elements to match the expected labels. */
 let align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t => {
-  let rec align = (ty, exp) => Option.value(go([], ty, exp), ~default=exp)
-  and go = (seen, expected_ty, exp: Exp.t): option(Exp.t) =>
+  let rec align = (ty, exp) =>
+    switch (go([], ty, exp)) {
+    | Ok(aligned) => aligned
+    | Error(_) => exp
+    }
+  and go = (seen, expected_ty, exp: Exp.t): Result.t(Exp.t, Typ.t) =>
     switch (Typ.term_of(MatchedTyp.head(ctx, expected_ty))) {
     | Prod(tys) =>
       let align_entry = (expected_entry, exp_entry) =>
@@ -23,7 +27,7 @@ let align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t => {
         | None => align(expected_entry, exp_entry)
         };
       switch (exp.term) {
-      | Parens(inner) => Some(align(expected_ty, inner))
+      | Parens(inner) => Ok(align(expected_ty, inner))
       | Tuple(ds) =>
         let arranged =
           LabeledTuple.rearrange(
@@ -33,7 +37,7 @@ let align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t => {
         let arranged =
           List.length(tys) == List.length(arranged)
             ? List.map2_exn(tys, arranged, ~f=align_entry) : arranged;
-        Some({
+        Ok({
           /* Preserve the input Tuple's id on the rearranged outer. This puts
            * the rearranged result under a user-source id that's in info_map,
            * so the incremental evaluator can cache it and `newly_dirty_vars`
@@ -48,7 +52,7 @@ let align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t => {
           switch (Typ.match_tup_label(ty), Exp.match_tup_label(exp)) {
           | (Some((label, inner_ty)), Some((label', inner_exp)))
               when String.equal(label, label') =>
-            Some(
+            Ok(
               Tuple([
                 TupLabel(
                   Label(label) |> Exp.fresh,
@@ -59,30 +63,32 @@ let align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t => {
               |> Exp.fresh,
             )
           | (Some((label, inner_ty)), _) =>
-            /* Implicit wrapping keeps the same expression. If it cycles
-               through a recursive type, abandon those wrappers. Recursing
-               into a real child starts a fresh chain via align. */
+            /* Implicit wrapping keeps the same expression. Unwind to the
+               first visit to the repeated type so wrappers outside the
+               cycle can still be added. */
+            let wrap = inner =>
+              Tuple([
+                TupLabel(Label(label) |> Exp.fresh, inner) |> Exp.fresh,
+              ])
+              |> Exp.fresh;
             let normalized = Typ.weak_head_normalize(ctx, expected_ty);
-            let next_seen =
-              switch (Typ.term_of(normalized)) {
-              | Rec(_) when List.exists(seen, ~f=Typ.equal(normalized)) =>
-                None
-              | Rec(_) => Some([normalized, ...seen])
-              | _ => Some(seen)
-              };
-            Option.bind(next_seen, ~f=seen => go(seen, inner_ty, exp))
-            |> Option.map(~f=inner =>
-                 Tuple([
-                   TupLabel(Label(label) |> Exp.fresh, inner) |> Exp.fresh,
-                 ])
-                 |> Exp.fresh
-               );
-          | _ => Some(exp)
+            switch (Typ.term_of(normalized)) {
+            | Rec(_) when List.exists(seen, ~f=Typ.equal(normalized)) =>
+              Error(normalized)
+            | Rec(_) =>
+              switch (go([normalized, ...seen], inner_ty, exp)) {
+              | Ok(inner) => Ok(wrap(inner))
+              | Error(cycled) when Typ.equal(cycled, normalized) => Ok(exp)
+              | Error(_) as error => error
+              }
+            | _ => go(seen, inner_ty, exp) |> Result.map(~f=wrap)
+            };
+          | _ => Ok(exp)
           }
-        | _ => Some(exp)
+        | _ => Ok(exp)
         }
       };
-    | _ => Some(exp)
+    | _ => Ok(exp)
     };
   align(expected_ty, exp);
 };
