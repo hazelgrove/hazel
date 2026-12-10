@@ -1370,19 +1370,7 @@ let project_type = (tys: list(TupleEntry.t(t)), label: string): option(t) =>
 
 let product_extension =
     (tys1: list(TupleEntry.t(t)), tys2: list(TupleEntry.t(t))): term => {
-  /* Entries without a well-formed label, such as a hole label, are kept
-     whole and in place */
-  let keyed = (entry: TupleEntry.t(t)) => (
-    TupleEntry.label_name(entry),
-    entry,
-  );
-  Prod(
-    LabeledTuple.extension(
-      List.map(~f=keyed, tys1),
-      List.map(~f=keyed, tys2),
-    )
-    |> List.map(~f=snd),
-  );
+  Prod(TupleEntry.extension(tys1, tys2));
 };
 
 let remove_duplicate_labels =
@@ -1732,10 +1720,12 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
       | (Prod(xs), Prod(ys)) =>
         List.length(xs) == List.length(ys)
         && List.for_all2_exn(xs, ys, ~f=(x, y) =>
-             Option.equal(
-               String.equal,
-               TupleEntry.label_name(x),
-               TupleEntry.label_name(y),
+             (
+               switch (TupleEntry.labels_agree(x, y)) {
+               | Some(true) => true
+               | Some(false)
+               | None => false
+               }
              )
              && go(ctx, TupleEntry.value(x), TupleEntry.value(y))
            )
@@ -2399,8 +2389,8 @@ let rec diff =
                 !
                   Option.equal(
                     String.equal,
-                    TupleEntry.label_name(e1),
-                    TupleEntry.label_name(e2),
+                    TupleEntry.known_label_name(e1),
+                    TupleEntry.known_label_name(e2),
                   ) =>
             Label.ids(l)
           | Labeled(_)

@@ -131,7 +131,7 @@ module IntroduceExp: Introducable with type t = Exp.t = {
           let tuple_entry = (t: TupleEntry.t(TermBase.Typ.t)) => {
             let hole = empty_hole();
             (
-              switch (TupleEntry.label_name(t)) {
+              switch (TupleEntry.known_label_name(t)) {
               | Some(l) => labeled(l, hole)
               | None => Unlabeled(hole)
               },
