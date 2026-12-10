@@ -541,6 +541,7 @@ module View = {
         ~predicted_reuse: option(Language.EvaluatorState.incr_eval)=?,
         ~pending_eval_ids: list(Id.t)=[],
         ~show_active_eval: bool=false,
+        ~proof_map: Language.ProofMap.t=Language.ProofMap.empty,
         ~expand_selection=?,
         model: Model.t,
       ) => {
@@ -784,7 +785,13 @@ module View = {
       @ projectors
       @ refractors_model;
     let code_view =
-      CodeWithStatics.View.view(~globals, ~overlays, ~cull, model);
+      CodeWithStatics.View.view(
+        ~globals,
+        ~overlays,
+        ~cull,
+        ~proof_map,
+        model,
+      );
 
     let loc = (e: Pointer.Event.t) =>
       FontMetrics.get_goal(

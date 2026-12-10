@@ -9,7 +9,7 @@ let parse_exp = (s: string) => {
 
 let match_check_terms =
     (
-      ~info_map=Language.Statics.Map.empty,
+      ~statics=Language.ProofStatics.empty,
       ~ctx_in=[],
       ~name,
       exp_r',
@@ -37,17 +37,17 @@ let match_check_terms =
     name,
     expected,
     Language.MatchExp.match_exp(
-      ~info_map,
-      ~exp_env=Language.Environment.empty,
+      ~statics,
+      ~defs=Language.Environment.empty,
       ~exp_r_ctx=ctx_in,
       exp_r',
       exp',
     ),
   );
 
-let match_check = (~info_map=?, ~ctx_in=?, exp_r, exp, expected, ()) =>
+let match_check = (~statics=?, ~ctx_in=?, exp_r, exp, expected, ()) =>
   match_check_terms(
-    ~info_map?,
+    ~statics?,
     ~ctx_in?,
     ~name=exp_r ++ " against " ++ exp,
     parse_exp(exp_r),

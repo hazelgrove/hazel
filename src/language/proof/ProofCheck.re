@@ -1,0 +1,832 @@
+open Util;
+
+/* Proof checker (big-step).
+ *
+ * Walks a proof term, threading an "incoming" goal through each sub-form
+ * and producing an "outgoing" goal (if the proof propagates through).
+ * The walk also builds a ProofMap keyed by each proof sub-term id,
+ * recording the (incoming, outgoing) pair seen at that node, the
+ * `ProofMark.t` errors of the step and the obligations it incurs.
+ *
+ * A step that fails records its mark but passes the incoming goal
+ * through, so later steps are still checked against the last good goal.
+ * Because that can carry `true` past a broken step, proven status also
+ * requires a mark-free proof subtree
+ * (`ProofMap.status_of_proof`).
+ *
+ * This module doesn't depend on the dynamics (`Transition`,
+ * `Evaluator`): when the checker needs to take an evaluation step, it
+ * calls the injected `step_fn`, which the evaluator supplies when it
+ * invokes the checker.
+ */
+
+/* Where a `step_fn` takes its step: at the first redex in evaluation
+ * order, or only at the root of the expression it is given. */
+type redex_at =
+  | Anywhere
+  | Root;
+
+type step_fn =
+  (~env: Environment.t(Exp.t), ~at: redex_at, Exp.t) => option(Exp.t);
+
+let record =
+    (
+      ~ctx: NewSemanticCtx.t,
+      ~marks: list(ProofMark.t)=[],
+      ~obligations: list(Obligation.t)=[],
+      id: Id.t,
+      incoming: option(Exp.t),
+      outgoing: option(Exp.t),
+      m: ProofMap.t,
+    )
+    : ProofMap.t =>
+  ProofMap.add(
+    id,
+    {
+      incoming,
+      outgoing,
+      marks,
+      obligations,
+      ctx,
+    },
+    m,
+  );
+
+let is_true = ProofMap.is_bool(true);
+
+/* Discharging an obligation's goal: by lookup of a fact in scope, then by
+ * closed evaluation, and by nothing else, so a user can always see why
+ * an obligation was discharged. */
+module Discharge = {
+  /* The only normalization in the discharge relation: `P == true` and
+   * `true == P` normalize to `P`, recursively, so a fact and a goal
+   * that differ only in that way match. */
+  let rec strip_eq_true = (e: Exp.t): Exp.t =>
+    switch (ProofSyntax.equation(e)) {
+    | Some((a, b)) when is_true(Some(b)) => strip_eq_true(a)
+    | Some((a, b)) when is_true(Some(a)) => strip_eq_true(b)
+    | Some(_)
+    | None => e
+    };
+
+  /* The fact among `among` (by default the facts in scope,
+   * `NewSemanticCtx.facts`) equal to `goal`, up to `strip_eq_true`: as
+   * written, or else once the definitions they name are unfolded where
+   * they differ. */
+  let lookup =
+      (~among=?, ctx: NewSemanticCtx.t, goal: Exp.t)
+      : option((Var.t, Id.t, Exp.t)) => {
+    let among =
+      Option.value_or_thunk(among, ~default=() => NewSemanticCtx.facts(ctx));
+    let goal_nf = strip_eq_true(goal);
+    let find = same =>
+      List.find(among, ~f=((_name, _id, fact)) =>
+        same(fact, goal) || same(strip_eq_true(fact), goal_nf)
+      );
+    switch (find(Exp.fast_equal)) {
+    | Some(_) as found => found
+    | None => find(MatchExp.equal_modulo(~defs=NewSemanticCtx.get_env(ctx)))
+    };
+  };
+
+  let has_subterm = (matches: Exp.t => bool, e: Exp.t): bool => {
+    let found = ref(false);
+    let _: Exp.t =
+      Exp.map_term(
+        ~f_exp=
+          (continue, e) =>
+            if (matches(e)) {
+              found := true;
+              e;
+            } else {
+              continue(e);
+            },
+        e,
+      );
+    found^;
+  };
+
+  /* Runs `step` to a fixpoint. The fuel bound is generous, since
+   * `step_fn` has no termination signal.
+   *
+   * It stops at the first term holding a dynamic error (`1 / 0`). Each
+   * `step` starts afresh, so it would redo the failed operation inside
+   * the error hole and wrap a new hole around it: the term grows on every
+   * step and never gets anywhere. Stopping only leaves a goal pending,
+   * since a term with an error in it isn't `true`. */
+  let evaluate = (~step: step_fn, ~env, e: Exp.t): Exp.t => {
+    let is_error = (e: Exp.t) =>
+      switch (Exp.term_of(e)) {
+      | DynamicErrorHole(_) => true
+      | _ => false
+      };
+    let rec go = (fuel, e) =>
+      switch (fuel <= 0 ? None : step(~env, ~at=Anywhere, e)) {
+      | Some(outgoing) when has_subterm(is_error, outgoing) => outgoing
+      | Some(outgoing) => go(fuel - 1, outgoing)
+      | None => e
+      };
+    go(1000, e);
+  };
+
+  /* How `goal` is discharged: by lookup, or else by closed evaluation to
+   * `true`. Only a goal whose free variables are all definitions
+   * (`2 != 0`, `f(2) > 0`) is evaluated, and not one that calls a
+   * recursive function: only explicit steps (`step`) run those. Both are
+   * judged on a copy with the definitions substituted. */
+  let find = (~step: step_fn, ~ctx: NewSemanticCtx.t, goal: Exp.t) => {
+    let substituted =
+      lazy(Substitution.in_exp(NewSemanticCtx.get_env(ctx), goal));
+    let is_closed = () =>
+      List.is_empty(Exp.free_vars(Lazy.force(substituted)));
+    /* With its definitions substituted, every recursive function a goal
+     * can call (written in the goal, in a user's closure or in a builtin)
+     * is a `FixF` node in it. */
+    let has_fixpoint = () =>
+      has_subterm(
+        e =>
+          switch (Exp.term_of(e)) {
+          | FixF(_) => true
+          | _ => false
+          },
+        Lazy.force(substituted),
+      );
+    switch (lookup(ctx, goal)) {
+    | Some((_, fact_id, _)) => Obligation.Remote(fact_id)
+    | None when is_closed() && !has_fixpoint() =>
+      is_true(
+        Some(evaluate(~step, ~env=NewSemanticCtx.get_env(ctx), goal)),
+      )
+        ? Obligation.Evaluated : Obligation.Pending
+    | None => Obligation.Pending
+    };
+  };
+
+  /* The obligation to prove `goal`, incurred at step `origin` and
+   * discharged if it can be. */
+  let obligation =
+      (
+        ~step: step_fn,
+        ~ctx: NewSemanticCtx.t,
+        ~origin: Id.t,
+        ~kind: Obligation.kind,
+        goal: Exp.t,
+      )
+      : Obligation.t =>
+    Obligation.{
+      origin,
+      kind,
+      bindings: NewSemanticCtx.get_ctx(ctx).entries,
+      goal,
+      discharge: find(~step, ~ctx, goal),
+    };
+};
+
+/* The statement of the fact a step cites by `name`, if a fact has that
+ * name. A captured theorem is refused, with the variables it mentions
+ * that the program has rebound since. */
+let cited_name =
+    (~ctx: NewSemanticCtx.t, name: Var.t)
+    : result(option(Exp.t), ProofMark.t) =>
+  switch (NewSemanticCtx.lookup_fact(ctx, name)) {
+  | Some(Ok(prop)) => Ok(Some(prop))
+  | Some(Error(rebound)) =>
+    Error(
+      ProofMark.CitesCaptured({
+        theorem: name,
+        rebound,
+      }),
+    )
+  | None => Ok(None)
+  };
+
+// Binders
+
+/* `ctx` without the facts that mention any of `names`, for a scope in
+ * which those names are rebound: the facts are about the old binding.
+ * Unlike `ProofCtx`'s capture check, this also hides them from
+ * `Discharge.lookup`. */
+let forget_facts_mentioning =
+    (names: list(Var.t), ctx: NewSemanticCtx.t): NewSemanticCtx.t =>
+  NewSemanticCtx.map_ctx(Ctx.forget_facts(Exp.occurs_free_any(names)), ctx);
+
+/* `ctx` extended with the variables `p` binds, at type `ty`. Every proof
+ * binder goes through here. Names in goals and facts are resolved by
+ * scope, so a fact that mentions a rebound name is about what the name
+ * meant outside, and is dropped. That covers a binder that shadows a
+ * definition (`forall len ->`) as well as one that shadows an earlier
+ * binder. */
+let bind = (ctx: NewSemanticCtx.t, p: Pat.t, ty: Typ.t): NewSemanticCtx.t =>
+  NewSemanticCtx.add_from_pattern(
+    forget_facts_mentioning(p |> Pat.bindings |> Binding.variable_names, ctx),
+    p,
+    ty,
+  );
+
+/* Peel the outermost binder from a "for all pat, P" goal, for the
+ * `Forall` proof form: the binder, its type and the body. */
+let peel_binder = (goal: Exp.t): option((Pat.t, Typ.t, Exp.t)) =>
+  switch (ProofSyntax.shape(goal)) {
+  | Fun(p, body, t, _) =>
+    let t = OptUtil.get(() => Typ.fresh(Unknown(Internal)), t);
+    Some((p, t, body));
+  | Forall(p, body) => Some((p, Typ.fresh(Unknown(Internal)), body))
+  | _ => None
+  };
+
+/* Introduce a theorem statement's outer binders: extend the semantic ctx
+ * with each binder's variables, and return the remaining core goal,
+ * which keeps any `==>` antecedents. Used by the evaluator to seed the
+ * proof goal. */
+let rec peel_stmt_binders =
+        (ctx: NewSemanticCtx.t, goal: Exp.t): (NewSemanticCtx.t, Exp.t) =>
+  switch (ProofSyntax.forall(goal)) {
+  | Some((p, body)) =>
+    let ctx = bind(ctx, p, Typ.fresh(Unknown(Internal)));
+    peel_stmt_binders(ctx, body);
+  | None => (ctx, goal)
+  };
+
+// Rewrite steps
+
+/* `rewrite <rule> end`: rewrite the goal with a rule in scope. */
+module Axiom = {
+  /* The rewritten goal, with the rule's assumptions instantiated by the
+   * match (the conditions the step incurs as obligations).
+   *
+   * Every binder of the rule must be assigned, by the match or by a
+   * `with <var> = <exp>` clause (`~instantiation`), or the step is
+   * refused (`UnderdeterminedInstantiation`). The `with` binding is
+   * seeded into the match context before matching. */
+  let apply =
+      (
+        ~statics: ProofStatics.t,
+        ~ctx: NewSemanticCtx.t,
+        ~direction: Direction.t,
+        ~equality: string,
+        ~instantiation: option((Var.t, Exp.t))=None,
+        goal: Exp.t,
+      )
+      : result((Exp.t, list(Exp.t)), ProofMark.t) => {
+    open Result.Syntax;
+    let env = NewSemanticCtx.get_env(ctx);
+    let proof_ctx =
+      NewProofCtx.of_theorem_ctx(
+        ~builtins=NewAxioms.v,
+        ~captured=ctx.captured,
+        NewSemanticCtx.get_ctx(ctx),
+      );
+    let* rule =
+      NewProofCtx.lookup_rule(equality, proof_ctx)
+      |> Result.of_option(~error=ProofMark.UnknownEquality(equality));
+    let* bindings =
+      switch (instantiation) {
+      | None => Ok(None)
+      | Some((var, inst)) =>
+        NewProofRule.Rewrite.seed(
+          var,
+          inst,
+          NewProofRule.Rewrite.empty_bindings(rule.bindings),
+        )
+        |> Option.map(~f=Option.some)
+        |> Result.of_option(
+             ~error=
+               ProofMark.UnknownInstantiationVar({
+                 equality,
+                 var,
+               }),
+           )
+      };
+    let (l, r) =
+      NewProofRule.Rewrite.matches(~statics, ~env, ~bindings?, rule, goal);
+    let rewrite =
+      switch (direction) {
+      | Direction.Left => l
+      | Direction.Right => r
+      };
+    switch (rewrite) {
+    | None =>
+      Error(
+        RuleDoesNotApply({
+          equality,
+          direction,
+        }),
+      )
+    | Some((_, mctx)) when NewProofRule.Rewrite.has_unassigned(mctx) =>
+      Error(UnderdeterminedInstantiation({equality: equality}))
+    | Some((w, mctx)) =>
+      let conditions =
+        List.map(~f=MatchExp.substitute_exp(mctx), rule.assumptions);
+      Ok((Exp.replace_all_ids(w), conditions));
+    };
+  };
+
+  /* The step as written: the rule's instantiated assumptions are its
+   * obligations. */
+  let check =
+      (
+        ~step: step_fn,
+        ~statics: ProofStatics.t,
+        ~ctx: NewSemanticCtx.t,
+        ~origin: Id.t,
+        ~direction: Direction.t,
+        ~equality: Exp.t,
+        ~instantiation: option((Exp.t, Exp.t)),
+        goal: Exp.t,
+      )
+      : result((Exp.t, list(Obligation.t)), ProofMark.t) => {
+    open Result.Syntax;
+    let* equality =
+      ProofSyntax.exp_to_name(equality)
+      |> Result.of_option(~error=ProofMark.MalformedEqualityName);
+    let* _ = cited_name(~ctx, equality);
+    /* A non-variable `with <var>` slot is reported like an unknown binder
+     * name. */
+    let* instantiation =
+      switch (instantiation) {
+      | None => Ok(None)
+      | Some((var, inst)) =>
+        switch (ProofSyntax.exp_to_name(var)) {
+        | Some(var) => Ok(Some((var, inst)))
+        | None =>
+          Error(
+            ProofMark.UnknownInstantiationVar({
+              equality,
+              var: "?",
+            }),
+          )
+        }
+      };
+    let* (out, conditions) =
+      apply(~statics, ~ctx, ~direction, ~equality, ~instantiation, goal);
+    let obligations =
+      List.map(
+        ~f=Discharge.obligation(~step, ~ctx, ~origin, ~kind=Premise),
+        conditions,
+      );
+    Ok((out, obligations));
+  };
+};
+
+/* Full β: a redex contracts whatever its argument is, a diverging or
+ * unfinished one included, since there is no function extensionality to
+ * make that unsound. The redexes, at the root of the goal:
+ *   - a lambda, or a named function, recursive or not, applied to
+ *     anything. A recursive definition is unrolled once, and the goal
+ *     names it again afterwards (`Definitions.fold`), so `len(x :: t)`
+ *     steps to `1 + len(t)` whatever `t` is;
+ *   - a `let` binding one variable;
+ *   - a `case` whose scrutinee shows enough structure for an arm to be
+ *     chosen: `x :: app(xs, ys)` matches `y :: t` with `t` bound to
+ *     `app(xs, ys)` unevaluated, but nothing is chosen when an earlier
+ *     arm's pattern needs to see inside an unfinished part.
+ * A contracted call whose body is such a `case` on its parameter
+ * chooses the arm in the same step, as evaluation does. The parameter
+ * must be a variable: a destructuring one needs its argument's shape.
+ * One contraction per step, never a normal form: `loop(0)` unfolds
+ * forever. */
+module Beta = {
+  /* The arm of `case scrut | rules` chosen, with its variables bound. */
+  let choose = (scrut: Exp.t, rules: list((Pat.t, Exp.t))): option(Exp.t) => {
+    let rec go =
+      fun
+      | [] => None
+      | [(p, branch), ...rest] =>
+        switch (PatternMatch.matches(Id.Map.empty, p, scrut).matches) {
+        | Matches(bindings) =>
+          Some(
+            Substitution.in_exp(Environment.of_bindings(bindings), branch),
+          )
+        | DoesNotMatch => go(rest)
+        | IndetMatch => None
+        };
+    go(rules);
+  };
+
+  /* A function value as a parameter and a body: a lambda, or a
+   * fixpoint unrolled once. Not through a closure: its body's names mean
+   * what its environment says, not what the goal's scope does. */
+  let rec lambda = (f: Exp.t): option((Pat.t, Exp.t)) =>
+    switch (Exp.term_of(Exp.strip_wrappers(~ascriptions=true, f))) {
+    | Fun(p, body, _, _) => Some((p, body))
+    | FixF(p, inner, _) =>
+      switch (ProofSyntax.pat_to_name(p)) {
+      | Some(self) =>
+        lambda(
+          Substitution.in_exp(Environment.of_bindings([(self, f)]), inner),
+        )
+      | None => None
+      }
+    | _ => None
+    };
+
+  /* `body` with what `arg` gives the pattern `p`'s variables, without
+   * capturing a variable of `arg`. */
+  let substitute = (p: Pat.t, arg: Exp.t, body: Exp.t): option(Exp.t) =>
+    ProofSyntax.pattern_bindings(p, arg)
+    |> Option.map(~f=bindings =>
+         Substitution.in_exp(Environment.of_bindings(bindings), body)
+       );
+
+  /* A body that is a `case` on what was just substituted chooses its
+   * arm now, when it can, and so does a `case` that arm is. */
+  let rec and_choose = (e: Exp.t): Exp.t =>
+    switch (Exp.term_of(ProofSyntax.unwrap(e))) {
+    | Match(scrut, rules) =>
+      choose(scrut, rules) |> Option.value_map(~default=e, ~f=and_choose)
+    | _ => e
+    };
+
+  /* The root of `e` contracted, if it is a redex. */
+  let redex = (~env: Environment.t(Exp.t), e: Exp.t): option(Exp.t) => {
+    open OptUtil.Syntax;
+    let+ contracted =
+      switch (Exp.term_of(ProofSyntax.unwrap(e))) {
+      | Ap(Forward, f, arg) =>
+        let* head =
+          switch (ProofSyntax.exp_to_name(f)) {
+          | Some(name) => Definitions.unfold(env, name)
+          | None => Some(f)
+          };
+        let* (p, body) = lambda(head);
+        let+ body = substitute(p, arg, body);
+        and_choose(body);
+      | Let(p, def, body) =>
+        switch (Exp.term_of(ProofSyntax.unwrap(def))) {
+        | FixF(_) => None
+        | _ => substitute(p, def, body)
+        }
+      | Match(scrut, rules) => choose(scrut, rules)
+      | Ap(Reverse, _, _)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | DynamicErrorHole(_)
+      | Deferral(_)
+      | Wildcard(_)
+      | Undefined
+      | Atom(_)
+      | DrvQuote(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Fun(_)
+      | TypFun(_)
+      | Tuple(_)
+      | Label(_)
+      | ExplicitNonlabel
+      | TupLabel(_)
+      | Dot(_)
+      | LivelitName(_)
+      | Var(_)
+      | Theorem(_)
+      | Forall(_)
+      | FixF(_)
+      | TyAlias(_)
+      | Use(_)
+      | TypAp(_)
+      | DeferredAp(_)
+      | If(_)
+      | Seq(_)
+      | Test(_)
+      | HintedTest(_)
+      | Filter(_)
+      | Closure(_)
+      | Cons(_)
+      | ListConcat(_)
+      | UnOp(_)
+      | BinOp(_)
+      | BuiltinFun(_)
+      | TupleExtension(_)
+      | Parens(_)
+      | Projector(_)
+      | Asc(_)
+      | Module(_)
+      | ModuleExp(_) => None
+      };
+    Exp.replace_all_ids(contracted);
+  };
+};
+
+/* `step`: one evaluation step at the root of the goal, or, where
+ * evaluation takes none, the redex there contracted (`Beta`). Evaluation
+ * contracts a lambda or `let` itself whatever the argument, as a variable
+ * pattern matches anything, but not a named function whose argument isn't
+ * a value yet. The evaluator inlines the definitions it looks up, and the
+ * goals it leaves name them again (`Definitions.fold`). */
+module Eval = {
+  let check =
+      (~step: step_fn, ~env: Environment.t(Exp.t), goal: Exp.t)
+      : result((Exp.t, list(Obligation.t)), ProofMark.t) => {
+    let fold = Definitions.fold(env);
+    switch (step(~env, ~at=Root, goal)) {
+    | Some(outgoing) => Ok((fold(outgoing), []))
+    | None =>
+      switch (Beta.redex(~env, goal)) {
+      | Some(contracted) => Ok((fold(contracted), []))
+      | None => Error(ProofMark.NothingToStep)
+      }
+    };
+  };
+};
+
+// The walk
+
+/* A rewrite or a step rewrites the goal at its root. With no
+ * goal there is nothing to rewrite; a step that doesn't apply is marked
+ * and passes the goal through. */
+let check_rewrite =
+    (
+      ~ctx: NewSemanticCtx.t,
+      ~id: Id.t,
+      incoming: option(Exp.t),
+      apply: Exp.t => result((Exp.t, list(Obligation.t)), ProofMark.t),
+    )
+    : (option(Exp.t), ProofMap.t) =>
+  switch (incoming) {
+  | None => (
+      None,
+      record(
+        ~ctx,
+        ~marks=[ProofMark.MissingIncoming],
+        id,
+        None,
+        None,
+        ProofMap.empty,
+      ),
+    )
+  | Some(goal) =>
+    switch (apply(goal)) {
+    | Ok((outgoing, obligations)) =>
+      let outgoing = Some(outgoing);
+      (
+        outgoing,
+        record(~ctx, ~obligations, id, incoming, outgoing, ProofMap.empty),
+      );
+    | Error(mark) => (
+        incoming,
+        record(~ctx, ~marks=[mark], id, incoming, incoming, ProofMap.empty),
+      )
+    }
+  };
+
+/* Threads `incoming` through the proof tree, returning the outgoing goal
+ * (if the proof propagates) and a proof map with an entry at every proof
+ * sub-term id. */
+let rec check =
+        (
+          ~step: step_fn,
+          ~statics: ProofStatics.t,
+          ~ctx: NewSemanticCtx.t,
+          incoming: option(Exp.t),
+          proof: Proof.t,
+        )
+        : (option(Exp.t), ProofMap.t) => {
+  let id = Proof.rep_id(proof);
+  switch (proof.term) {
+  /* A hole is an unfinished proof, not an error: it passes the goal
+   * through unmarked, so later steps keep working. */
+  | EmptyHole => (
+      incoming,
+      record(~ctx, id, incoming, incoming, ProofMap.empty),
+    )
+  /* Unparseable proof text, or a multi-hole, whose children aren't proof
+   * terms. */
+  | Invalid(_)
+  | MultiHole(_) => (
+      incoming,
+      record(
+        ~ctx,
+        ~marks=[ProofMark.MalformedProofTerm],
+        id,
+        incoming,
+        incoming,
+        ProofMap.empty,
+      ),
+    )
+  | Seq(p1, p2) =>
+    let (out1, m1) = check(~step, ~statics, ~ctx, incoming, p1);
+    let (out2, m2) = check(~step, ~statics, ~ctx, out1, p2);
+    (out2, record(~ctx, id, incoming, out2, ProofMap.union(m1, m2)));
+  /* The parens node records the inner step's outgoing too, so the UI can
+   * key off either id. */
+  | Parens(p) =>
+    let (out, m) = check(~step, ~statics, ~ctx, incoming, p);
+    (out, record(~ctx, id, incoming, out, m));
+  | AxiomStep({direction, equality, instantiation}) =>
+    check_rewrite(
+      ~ctx,
+      ~id,
+      incoming,
+      Axiom.check(
+        ~step,
+        ~statics,
+        ~ctx,
+        ~origin=id,
+        ~direction,
+        ~equality,
+        ~instantiation,
+      ),
+    )
+  | EvalStep =>
+    check_rewrite(
+      ~ctx,
+      ~id,
+      incoming,
+      Eval.check(~step, ~env=NewSemanticCtx.get_env(ctx)),
+    )
+  | Focus({index, selector, body}) =>
+    check_focus(
+      ~step,
+      ~statics,
+      ~ctx,
+      ~id,
+      incoming,
+      index |> Option.map(~f=Annotated.term_of) |> Option.value(~default=0),
+      selector,
+      body,
+    )
+  | Forall(pat, body) =>
+    check_forall(~step, ~statics, ~ctx, ~id, incoming, pat, body)
+  };
+}
+
+/* A form whose body proves a goal of its own instead of the incoming one
+ * (a peeled binder's body). The body's partial result is about that goal,
+ * so the form discharges the incoming goal only when the body reaches `true`;
+ * otherwise the incoming goal passes through. */
+and check_subgoal =
+    (
+      ~step,
+      ~statics,
+      ~ctx,
+      ~body_ctx=ctx,
+      ~id,
+      ~marks=[],
+      ~obligations=[],
+      incoming,
+      subgoal: option(Exp.t),
+      body,
+    )
+    : (option(Exp.t), ProofMap.t) => {
+  let (out_body, m) = check(~step, ~statics, ~ctx=body_ctx, subgoal, body);
+  let outgoing = is_true(out_body) ? out_body : incoming;
+  (outgoing, record(~ctx, ~marks, ~obligations, id, incoming, outgoing, m));
+}
+
+/* `at <selector> index <n> do <body> end`: the body is a chain of its
+ * own whose incoming goal is the selected occurrence, and the focus's
+ * outgoing is the goal with that occurrence replaced by the body's
+ * outgoing. Every step of the body relates its goals by `==`, so by
+ * congruence the replaced goal equals the incoming one. The body's
+ * outgoing keeps its ids in the result; its ids are the occurrence's own
+ * or fresh, since every rewrite step freshens what it writes.
+ *
+ * The occurrence may sit under binders of the goal (a `fun`, a
+ * `forall`, a `let` body, a case arm). In the body each variable they
+ * bind is fresh and arbitrary: it is bound to itself in the env and the
+ * facts that mention its name are dropped, since they are about an
+ * outer variable of that name.
+ *
+ * A selector with no such occurrence is marked, the goal passes through,
+ * and the body is checked with no goal. */
+and check_focus =
+    (~step, ~statics, ~ctx, ~id, incoming, index, selector, body)
+    : (option(Exp.t), ProofMap.t) => {
+  let env = NewSemanticCtx.get_env(ctx);
+  let target =
+    Option.bind(incoming, ~f=goal =>
+      Occurrence.nth_env_target(~statics, ~env, selector, index, goal)
+      |> Option.map(~f=target => (goal, target))
+    );
+  switch (incoming, target) {
+  | (None, _) =>
+    check_subgoal(
+      ~step,
+      ~statics,
+      ~ctx,
+      ~id,
+      ~marks=[ProofMark.MissingIncoming],
+      None,
+      None,
+      body,
+    )
+  | (Some(_), None) =>
+    let (_, m) = check(~step, ~statics, ~ctx, None, body);
+    (
+      incoming,
+      record(
+        ~ctx,
+        ~marks=[
+          ProofMark.PatternNotFound({
+            selector,
+            index,
+          }),
+        ],
+        id,
+        incoming,
+        incoming,
+        m,
+      ),
+    );
+  | (Some(_), Some((goal, target))) =>
+    let binders = Occurrence.binders(Exp.rep_id(target), goal);
+    let body_ctx =
+      List.fold_left(
+        ~f=(ctx, p: Pat.t) => bind(ctx, p, Typ.fresh(Unknown(Internal))),
+        ~init=ctx,
+        binders,
+      );
+    let (out_body, m) =
+      check(~step, ~statics, ~ctx=body_ctx, Some(target), body);
+    let outgoing =
+      switch (out_body) {
+      | Some(out) =>
+        Some(Occurrence.replace_by_id(Exp.rep_id(target), goal, out))
+      | None => incoming
+      };
+    (outgoing, record(~ctx, id, incoming, outgoing, m));
+  };
+}
+
+/* The binder comes from the incoming goal. A different name written in
+ * the proof renames it, unless the goal already uses that name. */
+and check_forall = (~step, ~statics, ~ctx, ~id, incoming, pat, body) =>
+  switch (Option.map(~f=peel_binder, incoming)) {
+  | None =>
+    check_subgoal(
+      ~step,
+      ~statics,
+      ~ctx,
+      ~id,
+      ~marks=[ProofMark.MissingIncoming],
+      None,
+      None,
+      body,
+    )
+  | Some(Some((p, t, inner))) =>
+    let open_body = (p, inner) =>
+      check_subgoal(
+        ~step,
+        ~statics,
+        ~ctx,
+        ~body_ctx=bind(ctx, p, t),
+        ~id,
+        incoming,
+        Some(inner),
+        body,
+      );
+    switch (ProofSyntax.pat_to_name(p), ProofSyntax.pat_to_name(pat)) {
+    | (Some(from), Some(to_)) when !String.equal(from, to_) =>
+      if (Exp.occurs_free_any([to_], inner)) {
+        check_subgoal(
+          ~step,
+          ~statics,
+          ~ctx,
+          ~id,
+          ~marks=[ProofMark.BinderCaptures({var: to_})],
+          incoming,
+          incoming,
+          body,
+        );
+      } else {
+        let renamed =
+          Pat.map_term(
+            ~f_pat=
+              (continue, q: Pat.t) =>
+                switch (Pat.term_of(q)) {
+                | Var(x) when String.equal(x, from) => {
+                    ...q,
+                    term: Var(to_),
+                  }
+                | _ => continue(q)
+                },
+            p,
+          );
+        /* `to_` maps to itself so that substitution renames an inner
+         * binder that would capture it. */
+        let inner =
+          Substitution.in_exp(
+            Environment.of_bindings([
+              (to_, Exp.fresh(Var(to_))),
+              (from, Exp.fresh(Var(to_))),
+            ]),
+            inner,
+          );
+        open_body(renamed, inner);
+      }
+    | _ => open_body(p, inner)
+    };
+  /* No binder to peel: mark it, but let the body keep working on the goal
+   * as is. */
+  | Some(None) =>
+    check_subgoal(
+      ~step,
+      ~statics,
+      ~ctx,
+      ~id,
+      ~marks=[ProofMark.ExpectedForallGoal],
+      incoming,
+      incoming,
+      body,
+    )
+  };
