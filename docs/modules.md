@@ -345,8 +345,11 @@ After checking:
   disagree (the disagreement having been reported there); any other member
   keeps its own, so the module-level meet reports it. The exported
   signature is closed: the body's own type names are expanded in it.
-- A `type T = ...` item whose definition differs from the signature's is
-  marked on the definition (`Mark.ModuleTypeMemberMismatch`).
+- A `type T = ...` item whose definition is inconsistent with the signature's
+  is marked on the definition (`Mark.ModuleTypeMemberMismatch`). This uses
+  `Typ.is_consistent`, as ordinary type checking does, including alias
+  expansion, binder renaming, recursive unfolding and holes. A hole does not
+  excuse an inconsistent part elsewhere in the definition.
 - `ModuleHelpers.missing_items` produces `Mark.ModuleMissingMembers` on the
   module node (an abstract type member the module does not define counts
   as missing); members the signature does not declare are sealed away by

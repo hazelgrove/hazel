@@ -83,10 +83,10 @@ let span_of_ids =
   /* Only ids with a measurement: find_by_id warns on a miss, and a term
      inside a folded projector has none. */
   let measured_id = id =>
-    Util.Id.Map.mem(id, measured.tiles)
-    || Util.Id.Map.mem(id, measured.grout)
-    || Util.Id.Map.mem(id, measured.secondary)
-    || Util.Id.Map.mem(id, measured.projectors);
+    Util.Id.Map.mem(measured.tiles, id)
+    || Util.Id.Map.mem(measured.grout, id)
+    || Util.Id.Map.mem(measured.secondary, id)
+    || Util.Id.Map.mem(measured.projectors, id);
   ids
   |> List.filter(~f=measured_id)
   |> List.filter_map(~f=id => Haz3lcore.Measured.find_by_id(id, measured))
@@ -160,10 +160,39 @@ let format_diagnostic_with_location =
   };
 };
 
+/* Syntax a projector folds away has no position of its own: report it where
+   the editor shows it, at the nearest enclosing term that has one. */
+let located_id =
+    (
+      ~info_map: Language.Statics.Map.t,
+      measured: Haz3lcore.Measured.t,
+      info: Language.Info.t,
+    ) => {
+  let id = Language.Info.id_of(info);
+  Haz3lcore.ErrorSites.located(~info_map, ~measured, id)
+  |> Option.value(~default=id);
+};
+
+/* The whole span of the term when the editor shows it, else the nearest
+   enclosing term that has a position. */
+let located_ids =
+    (
+      ~info_map: Language.Statics.Map.t,
+      measured: Haz3lcore.Measured.t,
+      info: Language.Info.t,
+    ) => {
+  let ids = ids_of_info(info);
+  switch (span_of_ids(measured, ids)) {
+  | Some(_) => ids
+  | None => [located_id(~info_map, measured, info)]
+  };
+};
+
 let format_error_with_location =
     (
       ~source: string,
       ~path: string,
+      ~info_map: Language.Statics.Map.t,
       measured: Haz3lcore.Measured.t,
       info: Language.Info.t,
     )
@@ -182,7 +211,7 @@ let format_error_with_location =
           ~source,
           ~path,
           measured,
-          ids_of_info(info),
+          located_ids(~info_map, measured, info),
         ),
       );
     }
@@ -192,6 +221,7 @@ let format_warning_with_location =
     (
       ~source: string,
       ~path: string,
+      ~info_map: Language.Statics.Map.t,
       measured: Haz3lcore.Measured.t,
       info: Language.Info.t,
     )
@@ -209,7 +239,7 @@ let format_warning_with_location =
           ~source,
           ~path,
           measured,
-          ids_of_info(info),
+          located_ids(~info_map, measured, info),
         ),
       );
     }
