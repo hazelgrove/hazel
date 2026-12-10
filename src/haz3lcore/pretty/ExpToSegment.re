@@ -346,7 +346,7 @@ let external_precedence_typ = (tp: Typ.t) =>
   | Label(_)
   | ExplicitNonlabel
   | TupLabel(_) => Precedence.max
-  | ProdProjection(_) => Precedence.dot
+  | ProdProjection(_) => Precedence.type_dot
   | ProdExtension(_) => Precedence.ap
   // Same goes for forms which are already surrounded
   | Parens(_)
@@ -926,8 +926,8 @@ and parenthesize_typ =
     |> rewrap
   | ProdProjection(t1, t2) =>
     ProdProjection(
-      parenthesize_typ(t1) |> paren_typ_at(Precedence.dot),
-      parenthesize_typ(t2) |> paren_typ_at(Precedence.dot),
+      parenthesize_typ(t1) |> paren_typ_at(Precedence.type_dot),
+      parenthesize_typ(t2) |> paren_typ_at(Precedence.type_dot),
     )
     |> rewrap
   | ProdExtension(t1, t2) =>
@@ -1145,6 +1145,7 @@ and parenthesize_any =
   | Mod(_) => any
   | Sig(_) => any
   | MPat(_) => any
+  | Label(_) => any
   | Any(_) => any
   };
 
@@ -2201,21 +2202,16 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     )
   | TupLabel(l, e) =>
     let* l =
-      switch (l.term) {
-      | Label(l') =>
-        wrap(
-          l,
-          label_to_pretty(
-            ~label_format=settings.label_format,
-            ~label_only_position=true,
-            ~lexeme=settings.use_literal_lexemes ? l.annotation.lexeme : None,
-            Sort.Exp,
-            l',
-            l |> Exp.rep_id,
-          ),
-        )
-      | _ => go(l)
-      }
+      label_position_to_seg(
+        ~settings,
+        ~otherwise=() => go(l),
+        l.annotation,
+        switch (l.term) {
+        | Label(name) => Some(Label(name))
+        | ExplicitNonlabel => Some(ExplicitNonlabel)
+        | _ => None
+        },
+      )
     and* e = go(e);
 
     wrap(
@@ -2247,21 +2243,16 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   | Dot(e, l) =>
     let* e = go(e)
     and* l =
-      switch (l.term) {
-      | Label(l') =>
-        wrap(
-          l,
-          label_to_pretty(
-            ~label_format=settings.label_format,
-            ~label_only_position=true,
-            ~lexeme=settings.use_literal_lexemes ? l.annotation.lexeme : None,
-            Sort.Exp,
-            l',
-            l |> Exp.rep_id,
-          ),
-        )
-      | _ => go(l)
-      };
+      label_position_to_seg(
+        ~settings,
+        ~otherwise=() => go(l),
+        l.annotation,
+        switch (l.term) {
+        | Label(name) => Some(Label(name))
+        | ExplicitNonlabel => Some(ExplicitNonlabel)
+        | _ => None
+        },
+      );
     wrap(exp, e @ [mk_form(Dot, exp |> Exp.rep_id, [])] @ l);
   | Let(p, e1, e2) =>
     // TODO: Add optional newlines
@@ -2739,21 +2730,16 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
     );
   | TupLabel(l, p) =>
     let* l =
-      switch (l.term) {
-      | Label(l') =>
-        wrap(
-          l,
-          label_to_pretty(
-            ~label_format=settings.label_format,
-            ~label_only_position=true,
-            ~lexeme=settings.use_literal_lexemes ? l.annotation.lexeme : None,
-            Sort.Pat,
-            l',
-            l |> Pat.rep_id,
-          ),
-        )
-      | _ => go(l)
-      }
+      label_position_to_seg(
+        ~settings,
+        ~otherwise=() => go(l),
+        l.annotation,
+        switch (l.term) {
+        | Label(name) => Some(Label(name))
+        | ExplicitNonlabel => Some(ExplicitNonlabel)
+        | _ => None
+        },
+      )
     and* p = go(p);
     wrap(
       pat,
@@ -3011,21 +2997,16 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     )
   | TupLabel(l, t) =>
     let+ l =
-      switch (l.term) {
-      | Label(l') =>
-        wrap(
-          l,
-          label_to_pretty(
-            ~label_format=settings.label_format,
-            ~label_only_position=true,
-            ~lexeme=settings.use_literal_lexemes ? l.annotation.lexeme : None,
-            Sort.Typ,
-            l',
-            l |> Typ.rep_id,
-          ),
-        )
-      | _ => go(l)
-      }
+      label_position_to_seg(
+        ~settings,
+        ~otherwise=() => go(l),
+        l.annotation,
+        switch (l.term) {
+        | Label(name) => Some(Label(name))
+        | ExplicitNonlabel => Some(ExplicitNonlabel)
+        | _ => None
+        },
+      )
     and+ t = go(t);
 
     wrap(
@@ -3057,21 +3038,16 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   | ProdProjection(t1, t2) =>
     let* t1 = go(t1)
     and* t2 =
-      switch (t2.term) {
-      | Label(l') =>
-        wrap(
-          t2,
-          label_to_pretty(
-            ~label_format=settings.label_format,
-            ~label_only_position=true,
-            ~lexeme=settings.use_literal_lexemes ? t2.annotation.lexeme : None,
-            Sort.Typ,
-            l',
-            t2 |> Typ.rep_id,
-          ),
-        )
-      | _ => go(t2)
-      };
+      label_position_to_seg(
+        ~settings,
+        ~otherwise=() => go(t2),
+        t2.annotation,
+        switch (t2.term) {
+        | Label(name) => Some(Label(name))
+        | ExplicitNonlabel => Some(ExplicitNonlabel)
+        | _ => None
+        },
+      );
     wrap(typ, t1 @ [mk_form(Dot, typ |> Typ.rep_id, [])] @ t2);
   | ProdExtension(t1, t2) =>
     let+ t1 = go(t1)
@@ -3358,6 +3334,61 @@ and sig_to_pretty = (~settings: Settings.t, item: Sig.t): pretty => {
 and mpat_to_pretty = (~settings: Settings.t, mp: MPat.t): pretty => {
   p_just(mpat_to_seg(~settings, mp));
 }
+and label_to_seg = (~settings: Settings.t, l: Label.t): Segment.t => {
+  let wrap = wrap_with_secondary(~secondary=settings.secondary);
+  let id = l |> Label.rep_id;
+  let content =
+    switch (l.term) {
+    | Label(name) =>
+      label_to_pretty(
+        ~label_format=settings.label_format,
+        ~label_only_position=true,
+        ~lexeme=settings.use_literal_lexemes ? l.annotation.lexeme : None,
+        Sort.Label,
+        name,
+        id,
+      )
+    | ExplicitNonlabel => text_to_pretty(id, Sort.Label, Token.wild)
+    | Invalid(t) => invalid_to_pretty(id, Sort.Label, t)
+    | EmptyHole =>
+      switch (hole_lexeme(l.annotation)) {
+      | Some(tok) => text_to_pretty(id, Sort.Label, tok)
+      | None =>
+        settings.hole_tiles
+          ? text_to_pretty(id, Sort.Label, "?")
+          : p_just([
+              Grout({
+                id,
+                shape: Convex,
+              }),
+            ])
+      }
+    | MultiHole(kids) => List.concat_map(~f=any_to_pretty(~settings), kids)
+    };
+  wrap(l, content);
+}
+/* Transitional, until each sort stores its labels as a Label.t: a label
+   name or `_` in a sort's label position prints as the Label it stands
+   for, and anything else at its own sort */
+and label_position_to_seg =
+    (
+      ~settings: Settings.t,
+      ~otherwise: unit => Segment.t,
+      annotation: IdTagged.IdTag.t,
+      label: option(Label.term),
+    )
+    : Segment.t =>
+  switch (label) {
+  | Some(term) =>
+    label_to_seg(
+      ~settings,
+      {
+        term,
+        annotation,
+      },
+    )
+  | None => otherwise()
+  }
 and any_to_pretty = (~settings: Settings.t, any: Any.t): pretty => {
   switch (any) {
   | Exp(e) => exp_to_pretty(~settings: Settings.t, e)
@@ -3368,6 +3399,7 @@ and any_to_pretty = (~settings: Settings.t, any: Any.t): pretty => {
   | Mod(m) => mod_to_pretty(~settings, m)
   | Sig(s) => sig_to_pretty(~settings, s)
   | MPat(mp) => mpat_to_pretty(~settings, mp)
+  | Label(l) => p_just(label_to_seg(~settings, l))
   | Rul(r) => rul_to_pretty(~settings, r)
   | Any(_) =>
     let id = any |> Any.rep_id;
@@ -3507,6 +3539,7 @@ let collect_shard_masks =
       ~f_mod=f,
       ~f_sig=f,
       ~f_mpat=f,
+      ~f_label=f,
       any,
     );
   acc^;

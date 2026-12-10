@@ -3310,20 +3310,21 @@ let segment_cache_tests = [
    as Exp instead of Typ. */
 
 /* Recursively find all tiles with a given label in a segment. */
-let rec find_tiles_by_label =
-        (label: list(string), seg: Segment.t): list(Tile.t) =>
+let rec find_tiles = (pred: Tile.t => bool, seg: Segment.t): list(Tile.t) =>
   List.concat_map(
     ~f=
       fun
       | Piece.Tile(t) => {
-          let matches = Tile.has_label(t, label) ? [t] : [];
+          let matches = pred(t) ? [t] : [];
           let child_matches =
-            List.concat_map(~f=find_tiles_by_label(label), t.children);
+            List.concat_map(~f=find_tiles(pred), t.children);
           matches @ child_matches;
         }
       | _ => [],
     seg,
   );
+let find_tiles_by_label = (label: list(string)) =>
+  find_tiles(t => Tile.has_label(t, label));
 
 let remold_sort_tests = [
   /* BUG: Type `1:(Int)`, place caret inside parens at `1:(Int|)`,
@@ -3384,6 +3385,192 @@ let remold_sort_tests = [
     },
   ),
 ];
+
+/* A label is the operand before a labeled-tuple `=` or after a `.`, and
+   remolding has to settle on Label for exactly those tokens however the
+   program was typed. */
+let label_sort_tests = {
+  let sort = testable(Fmt.of_to_string(Sort.show), Sort.equal);
+  /* A Label-molded tile must also parse as a label, or the editor shows
+     it as sort-inconsistent */
+  let check_label_tiles_parse_as_labels = (z: Zipper.t) => {
+    let syntax = CachedSyntax.init(z);
+    find_tiles(t => Sort.equal(Tile.mold(t).out, Label), Zipper.zip(z))
+    |> List.iter(~f=(t: Tile.t) => {
+         check(
+           sort,
+           "term_data sort",
+           Label,
+           TermData.sort(t.id, syntax.term_data),
+         );
+         switch (Id.Map.find(syntax.terms, t.id)) {
+         | Some(Label(_)) => ()
+         | Some(any) =>
+           fail("label tile's term is " ++ Language.Any.show(any))
+         | None => fail("label tile has no term")
+         };
+       });
+  };
+  let check_sorts = (~token, ~expected, acts) => {
+    let z = acts |> perform(Zipper.init());
+    check(
+      list(sort),
+      token ++ " tile sorts",
+      expected,
+      find_tiles_by_label([token], Zipper.zip(z))
+      |> List.map(~f=t => Tile.mold(t).out),
+    );
+    check_label_tiles_parse_as_labels(z);
+  };
+  let typed = (~token, ~expected, text) =>
+    test_case(text, `Quick, () =>
+      check_sorts(~token, ~expected, mk(text ++ "¦"))
+    );
+  [
+    typed(~token="x", ~expected=[Label], "x=1"),
+    typed(~token="a", ~expected=[Label, Label], "(a=1, a=2)"),
+    typed(~token="a", ~expected=[Label], "e.a"),
+    typed(~token="`a b`", ~expected=[Label], "(`a b`=1)"),
+    typed(~token="_", ~expected=[Label], "(_=1)"),
+    typed(~token="a", ~expected=[Label], "fun (a=x) -> x"),
+    typed(
+      ~token="a",
+      ~expected=[Label, Label],
+      "let t : (a=Int) = ? in t.a",
+    ),
+    typed(~token="x", ~expected=[Exp], "x==1"),
+    /* operators tighter than `=` take the operand before it */
+    typed(~token="x", ~expected=[Exp], "(y + x = 1)"),
+    typed(~token="x", ~expected=[Exp], "(-x = 1)"),
+    typed(~token="a", ~expected=[Exp], "fun x -> a = x"),
+    typed(~token="a", ~expected=[Typ], "let t : (Int -> a = Int) = ? in t"),
+    /* the `=` typed on the way to `=>` briefly makes A a label */
+    typed(~token="A", ~expected=[Pat], "case x | A => 1 end"),
+    /* the `=` of `let` is a shard as soon as it is typed */
+    typed(~token="y", ~expected=[Pat, Exp], "let y = 1 in y"),
+    test_case("Deleting what took the operand remolds the label", `Quick, () =>
+      check_sorts(
+        ~token="x",
+        ~expected=[Label],
+        mk("(x + y¦=1)")
+        @ List.init(3, ~f=_ => Action.Destruct(Local(Left, ByChar))),
+      )
+    ),
+    test_case("Deleting the = remolds the label", `Quick, () =>
+      check_sorts(
+        ~token="x",
+        ~expected=[Exp],
+        mk("x =¦ 1") @ [Destruct(Local(Left, ByChar))],
+      )
+    ),
+    test_case(
+      "A label opening a module item",
+      `Quick,
+      () => {
+        let z = Option.value_exn(Parser.to_zipper(~root=Mod, "a = 1"));
+        check(
+          list(sort),
+          "a tile sorts",
+          [Label],
+          find_tiles_by_label(["a"], Zipper.zip(z))
+          |> List.map(~f=t => Tile.mold(t).out),
+        );
+        check_label_tiles_parse_as_labels(z);
+      },
+    ),
+    /* as an expression, or the editor shows its root tile as
+       sort-inconsistent */
+    test_case("A form left of a lone = parses at its own sort", `Quick, () =>
+      [
+        ("(x + y =", ["+"]),
+        ("fun x -> a = x", ["fun", "->"]),
+        ("typfun a -> x = 1", ["typfun", "->"]),
+      ]
+      |> List.iter(~f=((text, label)) => {
+           let z = mk(text ++ "¦") |> perform(Zipper.init());
+           let syntax = CachedSyntax.init(z);
+           switch (find_tiles_by_label(label, Zipper.zip(z))) {
+           | [] => fail("no " ++ String.concat(label) ++ " tile in " ++ text)
+           | tiles =>
+             List.iter(
+               tiles,
+               ~f=(t: Tile.t) => {
+                 check(
+                   sort,
+                   text ++ ": term_data sort",
+                   Tile.mold(t).out,
+                   TermData.sort(t.id, syntax.term_data),
+                 );
+                 switch (Id.Map.find(syntax.terms, t.id)) {
+                 | Some(Exp(_)) => ()
+                 | Some(any) =>
+                   fail(text ++ ": term is " ++ Language.Any.show(any))
+                 | None => fail(text ++ ": no term")
+                 };
+               },
+             )
+           };
+         })
+    ),
+    /* so the label's errors land on tiles, and on the same ids each parse */
+    test_case(
+      "A malformed label has the ids of the term it holds",
+      `Quick,
+      () => {
+        let z = mk("(x + y = 1)¦") |> perform(Zipper.init());
+        let plus_ids =
+          find_tiles_by_label(["+"], Zipper.zip(z))
+          |> List.map(~f=(t: Tile.t) => t.id);
+        switch (MakeTerm.from_zip_for_sem(z, ~root=Exp).term.term) {
+        | Parens({term: Tuple([{term: TupLabel(label, _), _}]), _}) =>
+          check(
+            list(testable(Fmt.of_to_string(Id.to_string), Id.equal)),
+            "label ids",
+            plus_ids,
+            Language.IdTagged.ids(label),
+          )
+        | _ => fail("not a parenthesized labeled tuple")
+        };
+      },
+    ),
+    /* rather than its operands, which drops the grout between them */
+    test_case(
+      "A missing operator in a label is held as one term",
+      `Quick,
+      () => {
+        let z = mk("(x y = 1)¦") |> perform(Zipper.init());
+        switch (MakeTerm.from_zip_for_sem(z, ~root=Exp).term.term) {
+        | Parens({
+            term:
+              Tuple([
+                {
+                  term:
+                    TupLabel(
+                      {
+                        term:
+                          MultiHole([
+                            Label({
+                              term:
+                                MultiHole([Exp({term: MultiHole(_), _})]),
+                              _,
+                            }),
+                          ]),
+                        _,
+                      },
+                      _,
+                    ),
+                  _,
+                },
+              ]),
+            _,
+          }) =>
+          ()
+        | term => fail("label is " ++ Language.Exp.show_term(term))
+        };
+      },
+    ),
+  ];
+};
 
 /* === Selection Wrapping Tests ===
  * Test wrapping selected content in delimiters by typing the
@@ -6303,6 +6490,7 @@ let tests = [
   ("Editing.ShardTheft", shard_theft_tests),
   ("Editing.SegmentCache", segment_cache_tests),
   ("Editing.RemoldSort", remold_sort_tests),
+  ("Editing.LabelSort", label_sort_tests),
   ("Editing.WrapSelection", wrap_selection_tests),
   ("Editing.WrapCalculate", wrap_calculate_test),
   ("Editing.UnwrapQuote", unwrap_quote_tests),

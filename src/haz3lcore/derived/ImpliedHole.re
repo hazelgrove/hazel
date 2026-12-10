@@ -48,6 +48,7 @@ let at_caret =
             | InfoMod(_)
             | InfoSig(_)
             | InfoMPat(_)
+            | InfoLabel(_)
             | Secondary(_) => None
             };
           | _ => None
