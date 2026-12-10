@@ -7,6 +7,41 @@ let meet_tests = (
   "Typ.meet",
   IdTagged.FreshGrammar.Typ.[
     test_case(
+      "Parenthesized holes are unlabeled product entries",
+      `Quick,
+      () => {
+        let known = prod_entries([labeled("a", int()), Unlabeled(int())]);
+        let plain = prod([unknown(Internal), int()]);
+        let wrapped = prod([parens(unknown(Internal)), int()]);
+        /* A bare hole may stand for a labeled entry. Parentheses constrain
+           the hole to the type of an unlabeled entry instead. */
+        check(
+          option(typ),
+          "bare hole meets labeled entry",
+          Some(known),
+          Typ.meet(Ctx.empty, plain, known),
+        );
+        check(
+          option(typ),
+          "labeled entry meets bare hole",
+          Some(known),
+          Typ.meet(Ctx.empty, known, plain),
+        );
+        check(
+          option(typ),
+          "parenthesized hole cannot acquire a label",
+          None,
+          Typ.meet(Ctx.empty, wrapped, known),
+        );
+        check(
+          option(typ),
+          "label cannot meet parenthesized hole",
+          None,
+          Typ.meet(Ctx.empty, known, wrapped),
+        );
+      },
+    ),
+    test_case(
       "Typ meet on polymorphic types",
       `Quick,
       () => {
@@ -44,7 +79,7 @@ let meet_tests = (
       "An empty label meets only itself",
       `Quick,
       () => {
-        let labeled_int = l => prod([tup_label(label(l), int())]);
+        let labeled_int = l => prod_entries([labeled(l, int())]);
         check(
           option(typ),
           "`` and a",
@@ -78,11 +113,8 @@ let meet_tests = (
             Builtins.ctx_init(None),
             int(),
             prod_projection(
-              prod([
-                tup_label(label("a"), int()),
-                tup_label(label("b"), bool()),
-              ]),
-              label("a"),
+              prod_entries([labeled("a", int()), labeled("b", bool())]),
+              IdTagged.FreshGrammar.Label.label("a"),
             ),
           );
         check(option(typ), "Meet product projections", Some(int()), t);
@@ -96,7 +128,10 @@ let meet_tests = (
           Typ.meet(
             Builtins.ctx_init(None),
             int(),
-            prod_projection(unknown(Internal), label("a")),
+            prod_projection(
+              unknown(Internal),
+              IdTagged.FreshGrammar.Label.label("a"),
+            ),
           );
         check(
           option(typ),
@@ -115,11 +150,8 @@ let meet_tests = (
             Builtins.ctx_init(None),
             int(),
             prod_projection(
-              prod([
-                tup_label(label("a"), int()),
-                tup_label(label("b"), bool()),
-              ]),
-              unknown(Internal),
+              prod_entries([labeled("a", int()), labeled("b", bool())]),
+              IdTagged.FreshGrammar.Label.empty_hole(),
             ),
           );
         check(
@@ -138,35 +170,35 @@ let meet_tests = (
           Typ.meet(
             Builtins.ctx_init(None),
             prod_extension(
-              prod([
-                tup_label(label("a"), int()),
-                bool(),
-                tup_label(label("b"), float()),
+              prod_entries([
+                labeled("a", int()),
+                Unlabeled(bool()),
+                labeled("b", float()),
               ]),
-              prod([
-                tup_label(label("c"), string()),
-                tup_label(label("b"), bool()),
-                nat(),
+              prod_entries([
+                labeled("c", string()),
+                labeled("b", bool()),
+                Unlabeled(nat()),
               ]),
             ),
-            prod([
-              tup_label(unknown(Internal), int()),
-              unknown(Internal),
-              tup_label(label("b"), unknown(Internal)),
-              unknown(Internal),
-              nat(),
+            prod_entries([
+              labeled'(IdTagged.FreshGrammar.Label.empty_hole(), int()),
+              Unlabeled(unknown(Internal)),
+              labeled("b", unknown(Internal)),
+              Unlabeled(unknown(Internal)),
+              Unlabeled(nat()),
             ]),
           );
         check(
           option(typ),
           "Meet product extensions",
           Some(
-            prod([
-              tup_label(label("a"), int()),
-              bool(),
-              tup_label(label("b"), bool()),
-              tup_label(label("c"), string()),
-              nat(),
+            prod_entries([
+              labeled("a", int()),
+              Unlabeled(bool()),
+              labeled("b", bool()),
+              labeled("c", string()),
+              Unlabeled(nat()),
             ]),
           ),
           t,
@@ -181,25 +213,22 @@ let meet_tests = (
           Typ.meet(
             Builtins.ctx_init(None),
             prod_extension(
-              prod([
-                tup_label(label("a"), int()),
-                tup_label(label("b"), bool()),
-              ]),
-              prod([string(), tup_label(label("b"), float())]),
+              prod_entries([labeled("a", int()), labeled("b", bool())]),
+              prod_entries([Unlabeled(string()), labeled("b", float())]),
             ),
             prod_extension(
-              prod([tup_label(label("a"), int())]),
-              prod([tup_label(label("b"), float()), string()]),
+              prod_entries([labeled("a", int())]),
+              prod_entries([labeled("b", float()), Unlabeled(string())]),
             ),
           );
         check(
           option(typ),
           "Meet product extensions",
           Some(
-            prod([
-              tup_label(label("a"), int()),
-              tup_label(label("b"), float()),
-              string(),
+            prod_entries([
+              labeled("a", int()),
+              labeled("b", float()),
+              Unlabeled(string()),
             ]),
           ),
           t,
@@ -758,8 +787,10 @@ let unshadow_tests = {
           let (beside, under) = (Id.mk(), Id.mk());
           let ty =
             Prod([
-              var_at(beside, t),
-              poly_at(Id.mk(), renamed("T", 1), var_at(under, t)),
+              Unlabeled(var_at(beside, t)),
+              Unlabeled(
+                poly_at(Id.mk(), renamed("T", 1), var_at(under, t)),
+              ),
             ])
             |> Typ.temp;
           check(
@@ -780,7 +811,10 @@ let unshadow_tests = {
             |> Ctx.extend_tvar(_, abstract(renamed("T", 1)));
           let (use_renamed, use_t) = (Id.mk(), Id.mk());
           let ty =
-            Prod([var_at(use_renamed, renamed("T", 1)), var_at(use_t, t)])
+            Prod([
+              Unlabeled(var_at(use_renamed, renamed("T", 1))),
+              Unlabeled(var_at(use_t, t)),
+            ])
             |> Typ.temp;
           check(
             list(option(string)),
@@ -818,9 +852,11 @@ let unshadow_tests = {
           let (use_t, use_b, use_u) = (Id.mk(), Id.mk(), Id.mk());
           let ty =
             Prod([
-              var_at(use_t, t),
-              var_at(use_b, written("B")),
-              poly_at(inner, written("U"), var_at(use_u, written("U"))),
+              Unlabeled(var_at(use_t, t)),
+              Unlabeled(var_at(use_b, written("B"))),
+              Unlabeled(
+                poly_at(inner, written("U"), var_at(use_u, written("U"))),
+              ),
             ])
             |> Typ.temp;
           check(
@@ -841,7 +877,10 @@ let unshadow_tests = {
             |> Ctx.extend_tvar(_, abstract(~id=inner, renamed("T", 1)));
           let (use_t, use_renamed) = (Id.mk(), Id.mk());
           let ty =
-            Prod([var_at(use_t, t), var_at(use_renamed, renamed("T", 1))])
+            Prod([
+              Unlabeled(var_at(use_t, t)),
+              Unlabeled(var_at(use_renamed, renamed("T", 1))),
+            ])
             |> Typ.temp;
           check(
             list(option(testable_id)),
@@ -866,7 +905,10 @@ let unshadow_tests = {
           let (first, second) = (Id.mk(), Id.mk());
           let (use_first, use_second) = (Id.mk(), Id.mk());
           let ty =
-            Prod([sibling(first, use_first), sibling(second, use_second)])
+            Prod([
+              Unlabeled(sibling(first, use_first)),
+              Unlabeled(sibling(second, use_second)),
+            ])
             |> Typ.temp;
           check(
             list(option(testable_id)),
@@ -895,8 +937,8 @@ let unshadow_tests = {
               ~ctx=twice_shadowed,
               [use_first, use_second],
               Prod([
-                var_at(use_first, t),
-                var_at(use_second, renamed("T", 1)),
+                Unlabeled(var_at(use_first, t)),
+                Unlabeled(var_at(use_second, renamed("T", 1))),
               ])
               |> Typ.temp,
             ),
@@ -954,7 +996,6 @@ let unshadow_tests = {
           | Unknown(_)
           | Atom(_)
           | DrvQuoteTy(_)
-          | ExplicitNonlabel
           | Label(_)
           | ProofOf(_)
           | Var(_)
@@ -962,7 +1003,6 @@ let unshadow_tests = {
           | Parens(_)
           | Projector(_)
           | List(_)
-          | TupLabel(_)
           | ProdProjection(_)
           | ProdExtension(_)
           | Arrow(_)
@@ -984,7 +1024,9 @@ let unshadow_tests = {
               poly_at(Id.mk(), renamed("T", 1), var_at(use, t)),
             )
             |> Typ.temp;
-          let ty = Prod([lost(first), lost(second)]) |> Typ.temp;
+          let ty =
+            Prod([Unlabeled(lost(first)), Unlabeled(lost(second))])
+            |> Typ.temp;
           check(
             list(option(testable_id)),
             "no sites",
@@ -1146,13 +1188,11 @@ let references = (ty: Typ.t): list(reference) => {
       )
     | Atom(_)
     | DrvQuoteTy(_)
-    | ExplicitNonlabel
     | Label(_)
     | ProofOf(_)
     | Parens(_)
     | Projector(_)
     | List(_)
-    | TupLabel(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | Sum(_)
@@ -1401,8 +1441,8 @@ let diff_tests = (
           "diff on (Int, a) ~ (Int, String)",
           expected,
           Typ.diff(
-            Typ.fresh(Prod([int_typ, var_a])),
-            Typ.fresh(Prod([int_typ, string_typ])),
+            Typ.fresh(Prod([Unlabeled(int_typ), Unlabeled(var_a)])),
+            Typ.fresh(Prod([Unlabeled(int_typ), Unlabeled(string_typ)])),
           ),
         );
       },
@@ -1504,8 +1544,8 @@ let diff_tests = (
                 Singleton(
                   Typ.fresh(
                     Prod([
-                      Typ.fresh(Atom(Atom.Int)),
-                      Typ.fresh(Atom(Atom.Bool)),
+                      Unlabeled(Typ.fresh(Atom(Atom.Int))),
+                      Unlabeled(Typ.fresh(Atom(Atom.Bool))),
                     ]),
                   ),
                 ),
@@ -1513,7 +1553,12 @@ let diff_tests = (
           );
         let string_typ = Typ.fresh(Atom(Atom.String));
         let static_typ =
-          Typ.fresh(Prod([Typ.fresh(Atom(Atom.Int)), string_typ]));
+          Typ.fresh(
+            Prod([
+              Unlabeled(Typ.fresh(Atom(Atom.Int))),
+              Unlabeled(string_typ),
+            ]),
+          );
         let dynamic_typ = Typ.fresh(Var(TyVar.of_written("Pair")));
         /* The Bool in Pair's expansion differs from String, so the alias
            differs -- but it prints as the single token `Pair`, so the ids
@@ -1873,19 +1918,19 @@ let recursive_def_tests = {
       case(
         "a definition mentioning the alias only through a projection is recursive, as written",
         "M",
-        F.Typ.prod([
-          F.Typ.tup_label(
-            F.Typ.label("T"),
-            F.Typ.prod_projection(F.Typ.var("M"), F.Typ.label("T")),
+        F.Typ.prod_entries([
+          F.Typ.labeled(
+            "T",
+            F.Typ.prod_projection(F.Typ.var("M"), F.Label.label("T")),
           ),
         ]),
         Typ.Recursive(
           F.Typ.rec_(
             F.TPat.var("M"),
-            F.Typ.prod([
-              F.Typ.tup_label(
-                F.Typ.label("T"),
-                F.Typ.prod_projection(F.Typ.var("M"), F.Typ.label("T")),
+            F.Typ.prod_entries([
+              F.Typ.labeled(
+                "T",
+                F.Typ.prod_projection(F.Typ.var("M"), F.Label.label("T")),
               ),
             ]),
           ),
@@ -1974,14 +2019,6 @@ let unroll_tests = {
             },
             F.Typ.var("x"),
           ),
-        ),
-      ),
-      case(
-        "a self-loop under a non-label has no unrolling",
-        None,
-        F.Typ.rec_(
-          x,
-          F.Typ.tup_label(F.Typ.explicit_non_label(), F.Typ.var("x")),
         ),
       ),
       {

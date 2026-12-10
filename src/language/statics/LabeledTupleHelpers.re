@@ -12,14 +12,18 @@ let rec align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t =>
       | Some((label, inner_ty)) =>
         TupleEntry.with_inferred_label(label, entry)
         |> TupleEntry.map(align_exp(ctx, inner_ty))
-      | None => TupleEntry.map(align_exp(ctx, expected_entry), entry)
+      | None =>
+        TupleEntry.map(
+          align_exp(ctx, TupleEntry.value(expected_entry)),
+          entry,
+        )
       };
     switch (exp.term) {
     | Parens(inner) => align_exp(ctx, expected_ty, inner)
     | Tuple(ds) =>
       let arranged =
         LabeledTuple.rearrange(
-          Typ.match_tup_label,
+          Typ.get_label,
           TupleEntry.get_label,
           tys,
           ds,
@@ -69,7 +73,11 @@ let rec is_aligned_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): bool =>
              | _ => false
              }
            | None =>
-             is_aligned_exp(ctx, expected_entry, TupleEntry.value(entry))
+             is_aligned_exp(
+               ctx,
+               TupleEntry.value(expected_entry),
+               TupleEntry.value(entry),
+             )
            }
          )
     | _ => false

@@ -14,9 +14,7 @@ type cls =
   | Internal
   | Arrow
   | Prod
-  | TupLabel
   | Label
-  | ExplicitNonlabel
   | Sum
   | List
   | Var
@@ -87,9 +85,22 @@ let of_source: list(source) => list(t);
    shape of a type without normalizing it must look through them. */
 let strip_wrappers: t => t;
 
-let match_tup_optional_label: t => option((option(string), t));
+let match_tup_optional_label:
+  TupleEntry.t(t) => option((option(LabeledTuple.label), t));
 
-let match_tup_label: t => option((string, t));
+/* A product entry's label and type, if it is labeled */
+let match_tup_label: TupleEntry.t(t) => option((LabeledTuple.label, t));
+
+/* match_tup_label in the shape LabeledTuple's helpers take */
+let get_label:
+  TupleEntry.t(t) => option((LabeledTuple.label, TupleEntry.t(t)));
+
+/* The ids ty's statics info is stored under: a product also owns its
+   entries' `=` tiles */
+let info_ids: t => list(Id.t);
+
+/* A product entry labeled by statics rather than written by the user */
+let labeled_entry: (LabeledTuple.label, t) => TupleEntry.t(t);
 
 let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
 
@@ -237,9 +248,10 @@ let equal: (t, t) => bool;
 
 let equal_with_annotations: (t, t) => bool;
 
-let project_type: (list(t), string) => option(t);
+let project_type: (list(TupleEntry.t(t)), string) => option(t);
 
-let product_extension: (list(t), list(t)) => term;
+let product_extension:
+  (list(TupleEntry.t(t)), list(TupleEntry.t(t))) => term;
 
 /**
  * Removes duplicate labels from a given list of types inside a tuple.
@@ -253,7 +265,8 @@ let product_extension: (list(t), list(t)) => term;
  *         is kept (with type Unknown(Internal)), and all subsequent occurrences are removed.
  */
 let remove_duplicate_labels:
-  (~duplicate_labels: list(string), list(t)) => list(t);
+  (~duplicate_labels: list(LabeledTuple.label), list(TupleEntry.t(t))) =>
+  list(TupleEntry.t(t));
 
 let weak_head_normalize: (~rec_counter: int=?, Ctx.t, t) => t;
 
