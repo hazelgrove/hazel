@@ -1,3 +1,5 @@
+/* SVG icons and the 2D geometry (points, vectors, rects, paths) to draw them. */
+
 let icon_size: float;
 let simple_icon:
   (~transform: string=?, ~view: string, list(string)) =>

@@ -1,3 +1,6 @@
+/* The OpenRouter chat API: request payloads, replies, prompt-cache
+   diagnostics, the model list, credits and key info. */
+
 module Reply: {
   module Model: {
     [@deriving (show({with_path: false}), sexp, yojson)]

@@ -1,3 +1,6 @@
+/* Keyboard events, decoded from the DOM: which key, its direction, and the
+   modifiers held. */
+
 [@deriving (show({with_path: false}), yojson)]
 type dir =
   | KeyUp
@@ -24,19 +27,6 @@ type t = {
   ctrl: held,
   alt: held,
 };
-let get_key:
-  Js_of_ocaml.Js.t({
-    ..
-    key:
-      Js_of_ocaml.Js.gen_prop({
-        ..
-        get:
-          Js_of_ocaml.Js.Optdef.t(
-            Js_of_ocaml.Js.t(Js_of_ocaml.Js.js_string),
-          ),
-      }),
-  }) =>
-  string;
 let ctrl_held:
   Js_of_ocaml.Js.t({
     ..
@@ -61,36 +51,6 @@ let meta_held:
     metaKey: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.t(bool)}),
   }) =>
   bool;
-let key_of:
-  (
-    dir,
-    Js_of_ocaml.Js.t({
-      ..
-      key:
-        Js_of_ocaml.Js.gen_prop({
-          ..
-          get:
-            Js_of_ocaml.Js.Optdef.t(
-              Js_of_ocaml.Js.t(Js_of_ocaml.Js.js_string),
-            ),
-        }),
-    })
-  ) =>
-  key;
-let to_held: bool => held;
-let get_code:
-  Js_of_ocaml.Js.t({
-    ..
-    code:
-      Js_of_ocaml.Js.gen_prop({
-        ..
-        get:
-          Js_of_ocaml.Js.Optdef.t(
-            Js_of_ocaml.Js.t(Js_of_ocaml.Js.js_string),
-          ),
-      }),
-  }) =>
-  string;
 let mk:
   (
     dir,
@@ -119,7 +79,10 @@ let mk:
     })
   ) =>
   t;
+/* A key handler for a focusable element; adds tabindex(0). */
 let handler:
   (~f: t => Virtual_dom.Vdom.Effect.t(unit)) => Virtual_dom.Vdom.Attr.t;
+/* A key listener without tabindex, for an element that catches bubbled
+   key events but should not itself take focus. */
 let listener:
   (~f: t => Virtual_dom.Vdom.Effect.t(unit)) => Virtual_dom.Vdom.Attr.t;

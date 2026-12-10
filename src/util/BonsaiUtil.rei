@@ -1,3 +1,6 @@
+/* Bonsai components: an alarm, an effect run on startup, and an element
+   size observer. */
+
 module Alarm: {
   module Action: {
     [@deriving sexp]

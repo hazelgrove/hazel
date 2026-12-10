@@ -589,7 +589,7 @@ let packed_renderer_tests = {
         );
         let m1 = renderer.update_model(m0, pack_action(ShowMenu(1)));
         switch (extract_model(m1).menu_state) {
-        | Some((1, Some({selected_idx: 0, path: []}))) => ()
+        | Some((1, menu)) when Util.Menu.equal(menu, Util.Menu.opened) => ()
         | _ =>
           fail(
             "Expected menu_state = Some((1, Menu.opened)) after ShowMenu(1)",

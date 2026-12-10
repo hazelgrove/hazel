@@ -1,3 +1,8 @@
+/* Incremental recomputation. A `t` is a value marked old or new (changed
+   since the last pass); a `saved` is a cached result, or Pending before the
+   first computation. `let.calc` recomputes a saved result only when one of
+   its inputs is new or nothing is saved yet. */
+
 [@deriving (show({with_path: false}), sexp, yojson)]
 type t('a) =
   | OldValue('a)

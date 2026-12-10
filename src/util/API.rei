@@ -1,10 +1,10 @@
-type request = Js_of_ocaml.Js.t(Js_of_ocaml.XmlHttpRequest.xmlHttpRequest);
+/* JSON requests over XMLHttpRequest, plus a server-sent-events stream. */
+
 type method =
   | GET
   | POST
   | PUT
   | DELETE;
-let string_of_method: method => string;
 module Json: {
   type t = Yojson.Safe.t;
   let t_of_yojson: 'a => 'a;
@@ -37,7 +37,8 @@ module Json: {
     let get_string_list: (t, string) => list(string);
   };
 };
-let receive: (~debug: bool=?, request) => option(Json.t);
+/* Calls back once the request completes, with the parsed response body,
+   or None when there is none. The HTTP status is not checked. */
 let request:
   (
     ~debug: bool=?,
@@ -49,9 +50,11 @@ let request:
     option(Json.t) => unit
   ) =>
   unit;
-let parse_sse_line: string => option(Json.t);
 type streaming_handle = {abort: unit => unit};
-let split_sse_lines: string => (list(string), string);
+/* Calls `on_chunk` for each parsed SSE data line and `on_done` exactly once
+   when the response ends, naturally or by `abort`. A network failure or a
+   non-2xx status calls `on_error` (status 0 when no response arrived), then
+   `on_done`. */
 let request_streaming:
   (
     ~with_credentials: bool=?,

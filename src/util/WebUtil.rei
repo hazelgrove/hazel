@@ -1,3 +1,5 @@
+/* Virtual_dom shorthands and small widgets shared across the UI. */
+
 module Node = Virtual_dom.Vdom.Node;
 module Attr = Virtual_dom.Vdom.Attr;
 let clss: list(string) => Attr.t;

@@ -23,14 +23,14 @@ open WebUtil;
  * State
  * ============================================================ */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({with_path: false}), sexp, yojson, eq)]
 type state = {
   selected_idx: int,
   path: list(string),
 };
 
 /* None = closed; Some({selected_idx, path}) = open. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({with_path: false}), sexp, yojson, eq)]
 type t = option(state);
 
 [@deriving (show({with_path: false}), sexp, yojson)]
