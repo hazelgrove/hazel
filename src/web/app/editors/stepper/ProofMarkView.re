@@ -93,6 +93,15 @@ let message = (~globals, m: ProofMark.t): list(Node.t) => {
         ++ "\" matched, but quantified variables remain undetermined; supply an explicit instantiation.",
       ),
     ]
+  | PossiblyDivergentInstantiation({equality, var}) => [
+      text(
+        "Applying \""
+        ++ equality
+        ++ "\" here instantiates "
+        ++ var
+        ++ " at an expression that may not terminate.",
+      ),
+    ]
   | PatternNotFound({selector, index: 0}) => [
       text("Could not find "),
       view_exp_box(selector),

@@ -97,8 +97,8 @@ let term_view =
         ),
       ),
     ],
-    [ctx_toggle(~globals)]
-    @ [
+    [
+      ctx_toggle(~globals),
       div(~attrs=[clss(["term-tag"])], [text(sort_text)]),
       div(~attrs=[clss(["divider"])], [text("/")]),
       cls_view(ci),

@@ -13,8 +13,9 @@ open Poly;
  * context before matching, so `UnderdeterminedInstantiation` only fires
  * on metavariables still unresolved after seeding.
  *
- * The supplied expression's domain conditions become obligations, as a
- * matched one's do. */
+ * The instantiation gate applies to the supplied expression as it does
+ * to a matched one: possible divergence is refused, domain conditions
+ * become obligations. */
 
 let one_line = (s: string): string =>
   String.map(~f=c => c == '\n' ? ' ' : c, s);
@@ -46,6 +47,10 @@ let check_has_obligation = (msg, needle: string, pm, proof) => {
    cited fact need not be proven to be cited. */
 
 let prelude = "let f = fun x -> x + 1 in ";
+
+/* A general-recursive function the totality checker cannot accept: the
+   recursive call's argument is arithmetic, not a strict subterm. */
+let diverger = "let bad = fun x -> bad(x + 1) in ";
 
 let lem = "theorem lem = forall n: Int -> n == 1 ==> f(2) == 3 proof ? in ";
 
@@ -134,6 +139,33 @@ let test_axiom_with_unknown_var = () => {
 };
 
 /* --- The gates apply to the supplied expression ------------------------- */
+
+/* Divergence is refused, never an obligation: a supplied expression
+   whose call graph reaches a non-structural fix can't be used to
+   instantiate. */
+let test_axiom_with_divergent_is_refused = () => {
+  let (pm, proof) =
+    run_named(
+      "g",
+      prelude
+      ++ diverger
+      ++ lem
+      ++ "theorem g = f(2) == 3 proof at f(2) do rewrite lem with n = bad(1) end end in g",
+    );
+  if (!
+        has_mark_kind(
+          pm,
+          proof,
+          fun
+          | ProofMark.PossiblyDivergentInstantiation(_) => true
+          | _ => false,
+        )) {
+    Alcotest.fail(
+      "a divergent supplied instantiation should be refused\n"
+      ++ dump(pm, proof),
+    );
+  };
+};
 
 /* A domain error is an obligation: instantiating at `6 / d` incurs
    `d != 0` through the ordinary scan. */
@@ -236,6 +268,11 @@ let tests = (
       "axiom+with: unknown binder name is marked",
       `Quick,
       test_axiom_with_unknown_var,
+    ),
+    test_case(
+      "gate: divergent instantiation is refused",
+      `Quick,
+      test_axiom_with_divergent_is_refused,
     ),
     test_case(
       "gate: domain condition becomes an obligation",

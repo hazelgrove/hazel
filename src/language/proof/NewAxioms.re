@@ -14,11 +14,11 @@
  * a term that unfolds into an equation no value satisfies, like a
  * recursive `p()` that steps to `!p()`, and a law that fails at some
  * value of its type, like a division law at a zero divisor. What guards
- * the second is the check on what a rule's variables are matched to
- * (`ProofCheck.instantiation_conditions`: DomainConditions incurs the
- * domain conditions of the partial operations in it). Nothing guards
- * the first yet. To test an axiom, try to derive `true == false`, with
- * a self-negating call like `p` above.
+ * both is the check on what a rule's variables are matched to
+ * (`ProofCheck.Gate.instantiations`: Totality refuses a possibly
+ * divergent term, and DomainConditions incurs the domain conditions of
+ * the partial operations in it). To test an axiom, try to derive
+ * `true == false`, with a self-negating call like `p` above.
  *
  * Keep the name list in sync with `Statics.initial_theorems`. */
 

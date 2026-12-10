@@ -241,16 +241,73 @@ let cited_name =
   | None => Ok(None)
   };
 
-/* Domain errors (err) can be stated as booleans: the domain scan's
- * conditions of the instantiations an axiom or lemma step's match bound
- * are incurred as ordinary obligations. Eval steps have no gates: they
- * preserve denotation. Common instantiations (x := y, x := 2,
- * x := a + b) scan to nothing. */
-let instantiation_conditions =
-    (instantiations: list((Var.t, Exp.t))): list(Exp.t) =>
-  instantiations
-  |> List.concat_map(~f=((_, e)) => DomainConditions.scan(e))
-  |> DomainConditions.dedup;
+/* Definedness gates.
+ *
+ * Divergence (⊥) is never a boolean obligation: a failed
+ * structural-totality check refuses the step (the PossiblyDivergent*
+ * marks). Domain errors (err) can be stated as booleans: the domain
+ * scan's conditions are incurred as ordinary obligations. Eval steps
+ * have no gates: they preserve denotation. */
+module Gate = {
+  /* For the instantiations an axiom or lemma step's match bound: each
+   * must be structurally total; `Error(var)` names the first that is not,
+   * and the step is refused. Otherwise `Ok(conditions)` carries the
+   * domain scan of the instantiations. Common instantiations (x := y,
+   * x := 2, x := a + b) pass and scan to nothing. */
+  let instantiations =
+      (
+        ~statics: ProofStatics.t,
+        ~ctx: NewSemanticCtx.t,
+        instantiations: list((Var.t, Exp.t)),
+      )
+      : result(list(Exp.t), Var.t) => {
+    let env = NewSemanticCtx.get_env(ctx);
+    /* Totality reads the bodies of the definitions an instantiation
+     * calls, so it checks a copy with them substituted: recursive ones
+     * surface their FixF spine, and quantified binders stay bare Vars. */
+    let divergent =
+      List.find_map(
+        ~f=
+          ((n, e)) =>
+            switch (
+              NewSemanticCtx.unevaluated_in(ctx, e)
+              |> Option.map(~f=_ => Error("unevaluated"))
+              |> Option.value_or_thunk(~default=() =>
+                   Totality.check(
+                     ~statics,
+                     ~ctx=NewSemanticCtx.get_ctx(ctx),
+                     Substitution.in_exp(env, e),
+                   )
+                 )
+            ) {
+            | Ok () => None
+            | Error(_) => Some(n)
+            },
+        instantiations,
+      );
+    switch (divergent) {
+    | Some(n) => Error(n)
+    | None =>
+      Ok(
+        instantiations
+        |> List.concat_map(~f=((_, e)) => DomainConditions.scan(e))
+        |> DomainConditions.dedup,
+      )
+    };
+  };
+};
+
+/* Does `e` denote a value in `ctx`: no possibly-unevaluated variable,
+ * and structurally total? */
+let denotes_value = (~statics, ~ctx: NewSemanticCtx.t, e: Exp.t): bool =>
+  Option.is_none(NewSemanticCtx.unevaluated_in(ctx, e))
+  && Result.is_ok(
+       Totality.check(
+         ~statics,
+         ~ctx=NewSemanticCtx.get_ctx(ctx),
+         Substitution.in_exp(NewSemanticCtx.get_env(ctx), e),
+       ),
+     );
 
 // Binders
 
@@ -323,7 +380,7 @@ module Axiom = {
   /* The rewritten goal, with the rule's assumptions instantiated by the
    * match (the conditions the step incurs as obligations) and the
    * metavariable instantiations the match bound (for
-   * `instantiation_conditions`).
+   * `Gate.instantiations`).
    *
    * Every binder of the rule must be assigned, by the match or by a
    * `with <var> = <exp>` clause (`~instantiation`), or the step is
@@ -450,28 +507,39 @@ module Axiom = {
       };
     let* (out, conditions, instantiations) =
       apply(~statics, ~ctx, ~direction, ~equality, ~instantiation, goal);
-    /* A condition that is both a premise and a domain condition is
-     * shown once, as the premise the rule states. */
-    let premises = DomainConditions.dedup(conditions);
-    let domain_conditions =
-      instantiation_conditions(instantiations)
-      |> List.filter(~f=c => !List.exists(~f=Exp.fast_equal(c), premises));
-    let obligations =
-      List.map(
-        ~f=Discharge.obligation(~step, ~ctx, ~origin, ~kind=Premise),
-        premises,
+    switch (Gate.instantiations(~statics, ~ctx, instantiations)) {
+    | Error(var) =>
+      Error(
+        PossiblyDivergentInstantiation({
+          equality,
+          var,
+        }),
       )
-      @ List.map(
-          ~f=Discharge.obligation(~step, ~ctx, ~origin, ~kind=Definedness),
-          domain_conditions,
-        );
-    Ok((rewritten(out), obligations));
+    | Ok(domain_conditions) =>
+      /* A condition that is both a premise and a domain condition is
+       * shown once, as the premise the rule states. */
+      let premises = DomainConditions.dedup(conditions);
+      let domain_conditions =
+        DomainConditions.dedup(domain_conditions)
+        |> List.filter(~f=c => !List.exists(~f=Exp.fast_equal(c), premises));
+      let obligations =
+        List.map(
+          ~f=Discharge.obligation(~step, ~ctx, ~origin, ~kind=Premise),
+          premises,
+        )
+        @ List.map(
+            ~f=Discharge.obligation(~step, ~ctx, ~origin, ~kind=Definedness),
+            domain_conditions,
+          );
+      Ok((rewritten(out), obligations));
+    };
   };
 };
 
 /* Full β: a redex contracts whatever its argument is, a diverging or
  * unfinished one included, since there is no function extensionality to
- * make that unsound. The redexes, at the root of the goal:
+ * make that unsound (a `fun`'s parameter is never taken to be a value:
+ * `check_focus`). The redexes, at the root of the goal:
  *   - a lambda, or a named function, recursive or not, applied to
  *     anything. A recursive definition is unrolled once, and the goal
  *     names it again afterwards (`Definitions.fold`), so `len(x :: t)`
@@ -762,7 +830,16 @@ and check_subgoal =
  * `forall`, a `let` body, a case arm). In the body each variable they
  * bind is fresh and arbitrary: it is bound to itself in the env and the
  * facts that mention its name are dropped, since they are about an
- * outer variable of that name.
+ * outer variable of that name. A `forall` binds a value, as
+ * `forall x =>` does, so the body's steps holding for every value is
+ * enough. A `fun`'s parameter is not a value: β contracts a lambda at
+ * any argument, a diverging one included, so the body's steps must hold
+ * for that too. Its variables are marked unevaluated, and the steps
+ * that need a value (`algebra`, a split, an instantiation) refuse them.
+ * Otherwise `(fun x -> x - x)(loop(0))` would rewrite to `0` under the
+ * lambda and, by β, `loop(0) - loop(0) == 0`. A `let` or case-arm
+ * variable is a value when what it destructures is (`denotes_value`).
+ * Steps that hold at any term (`refl`, `step`, β) stay free.
  *
  * A selector with no such occurrence is marked, the goal passes through,
  * and the body is checked with no goal. */
@@ -809,7 +886,22 @@ and check_focus =
     let binders = Occurrence.binders(Exp.rep_id(target), goal);
     let body_ctx =
       List.fold_left(
-        ~f=(ctx, p: Pat.t) => bind(ctx, p, Typ.fresh(Unknown(Internal))),
+        ~f=
+          (ctx, (p, source): (Pat.t, Occurrence.binder_source)) => {
+            let value =
+              switch (source) {
+              | Quantified => true
+              | Parameter => false
+              | Destructures(e) => denotes_value(~statics, ~ctx, e)
+              };
+            let ctx = bind(ctx, p, Typ.fresh(Unknown(Internal)));
+            value
+              ? ctx
+              : NewSemanticCtx.mark_unevaluated(
+                  p |> Pat.bindings |> Binding.variable_names,
+                  ctx,
+                );
+          },
         ~init=ctx,
         binders,
       );
