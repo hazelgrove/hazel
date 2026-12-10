@@ -8,8 +8,9 @@ open Poly;
  *
  * Each step of a `;` chain is a row, showing the goal the step starts
  * from. A chain that ends in a step gets one more row, the step's
- * outgoing goal, where the proof continues. A form's body, a have's two
- * premises and a focus's steps are chains of their own, nested in the form's row. A focus of one step is
+ * outgoing goal, where the proof continues. A form's body, an
+ * induction's cases, a have's two premises and a focus's steps are
+ * chains of their own, nested in the form's row. A focus of one step is
  * drawn as that step, so it nests nothing. */
 
 [@deriving (show({with_path: false}), sexp, yojson)]
@@ -36,7 +37,7 @@ type t = {
   /* The id in `goal` of the part the step acts on: the occurrence a focus
    * selected, or all of `goal` for a step that rewrites it whole. None
    * for a step that changes the goal's shape or closes it from facts
-   * (forall, assume, ...). */
+   * (forall, induction, ...). */
   acts_on: option(Id.t),
   /* Whether a step can be written at the row, in its write box: in place
    * of a hole, or after the chain's last step where the proof goes on. */
@@ -53,6 +54,7 @@ and nested =
   | Leaf
   /* The body of forall, assume, revert, generalize or alias. */
   | Body(list(t))
+  | Cases(list((Pat.t, list(t))))
   | Premises({
       sub: list(t),
       body: list(t),
@@ -116,6 +118,8 @@ let single_step = (focus: Proof.t): option(Proof.t) =>
     | Seq(_)
     | Parens(_)
     | Focus(_)
+    | Cases(_)
+    | Induction(_)
     | Forall(_)
     | Assume(_)
     | Alias(_)
@@ -126,7 +130,7 @@ let single_step = (focus: Proof.t): option(Proof.t) =>
   | _ => None
   };
 
-/* A form proving a goal of its own (forall, assume, ...) passes
+/* A form proving a goal of its own (forall, assume, a split, ...) passes
  * its goal through until its body closes it, so the proof doesn't go on
  * after it. */
 let passes_goal_through = (step: Proof.t): bool =>
@@ -134,7 +138,9 @@ let passes_goal_through = (step: Proof.t): bool =>
   | Forall(_)
   | Assume(_)
   | Revert(_)
-  | Generalize(_) => true
+  | Generalize(_)
+  | Cases(_)
+  | Induction(_) => true
   | EmptyHole
   | Invalid(_)
   | MultiHole(_)
@@ -199,7 +205,9 @@ let rec chain =
     | Revert(_)
     | Generalize(_)
     | Have(_)
-    | Alias(_) => None
+    | Alias(_)
+    | Cases(_)
+    | Induction(_) => None
     };
   let row = kind => {
     key: (Proof.rep_id(step), Incoming),
@@ -232,6 +240,15 @@ let rec chain =
     | Revert(_, _, body)
     | Generalize(_, body) => row(Step(Body(nested(body))))
     | Alias(_, _, body) => row(Step(Body(rest(body))))
+    | Cases(_, cases)
+    | Induction(_, cases) =>
+      row(
+        Step(
+          Cases(
+            List.map(~f=((pat, body)) => (pat, nested(body)), cases),
+          ),
+        ),
+      )
     | Have(_, _, sub, body) =>
       row(
         Step(
@@ -281,6 +298,15 @@ let of_theorem = (~proof_map: ProofMap.t, proof: Proof.t): list(t) => {
             kind:
               switch (row.kind) {
               | Step(Body(rows)) => Step(Body(closed(rows)))
+              | Step(Cases(cases)) =>
+                Step(
+                  Cases(
+                    List.map(
+                      ~f=((pat, rows)) => (pat, closed(rows)),
+                      cases,
+                    ),
+                  ),
+                )
               | Step(Premises({sub, body})) =>
                 Step(
                   Premises({
@@ -309,6 +335,23 @@ let is_unproven = (~proof_map: ProofMap.t, row: t): bool =>
   && passes_goal_through(row.step)
   && ProofMap.status_of_proof(proof_map, row.step) != Some(true);
 
+/* The name a split's arm binds that the checker refused, as the goal
+ * already uses it: the arm's goal would capture that use, so the arm's
+ * steps aren't checked. */
+let refused_binding = (split: t, pat: Pat.t): option(Var.t) => {
+  let bound = pat |> Pat.bindings |> Binding.variable_names;
+  Option.value_map(split.entry, ~default=[], ~f=(e: ProofMap.entry) =>
+    e.marks
+  )
+  |> List.find_map(~f=(mark: ProofMark.t) =>
+       switch (mark) {
+       | BinderCaptures({var}) when List.mem(bound, var, ~equal=String.equal) =>
+         Some(var)
+       | _ => None
+       }
+     );
+};
+
 /* Every row, nested chains included. */
 let rec all = (rows: list(t)): list(t) =>
   List.concat_map(
@@ -318,6 +361,8 @@ let rec all = (rows: list(t)): list(t) =>
           row,
           ...switch (row.kind) {
              | Step(Body(rows)) => all(rows)
+             | Step(Cases(cases)) =>
+               List.concat_map(~f=((_, c)) => all(c), cases)
              | Step(Premises({sub, body})) => all(sub) @ all(body)
              | Step(Focus(rows)) => all(rows)
              | Step(Leaf)
@@ -350,7 +395,8 @@ let side_conditions = (row: t): list(Obligation.t) =>
   | (Step(Premises(_)), _)
   | (Hole | End, _)
   | (Step(_), None) => []
-  | (Step(Leaf | Body(_) | Focus(_)), Some(entry)) => entry.obligations
+  | (Step(Leaf | Body(_) | Cases(_) | Focus(_)), Some(entry)) =>
+    entry.obligations
   };
 
 /* The rows that carry on a step's own goal. `have` and `alias` keep the
@@ -359,16 +405,17 @@ let continuation = (row: t): option(list(t)) =>
   switch (row.kind) {
   | Step(Premises({body, _})) => Some(body)
   | Step(Body(rows)) when is_alias(row.step) => Some(rows)
-  | Step(Leaf | Body(_) | Focus(_))
+  | Step(Leaf | Body(_) | Cases(_) | Focus(_))
   | Hole
   | End => None
   };
 
 /* Whether the step's arms take its goal over, so that nothing follows it
- * in the chain: a form's body. (`have` and `alias`
+ * in the chain: a split's cases, or a form's body. (`have` and `alias`
  * keep the goal, and a focus hands back the rewritten one.) */
 let hands_off_goal = (row: t): bool =>
   switch (row.kind, continuation(row)) {
+  | (Step(Cases(_)), _)
   | (Step(Body(_)), None) => true
   | (Step(Body(_) | Leaf | Premises(_) | Focus(_)), _)
   | (Hole | End, _) => false
@@ -395,7 +442,7 @@ let layout = (row: t, ~expanded: list(int)): layout => {
   let arms =
     switch (row.kind, continuation(row)) {
     | (Step(Body(_)), Some(_)) => false
-    | (Step(Body(_) | Premises(_) | Focus(_)), _) => true
+    | (Step(Body(_) | Cases(_) | Premises(_) | Focus(_)), _) => true
     | (Step(Leaf) | Hole | End, _) => false
     };
   conditions == [] && !arms
@@ -414,8 +461,8 @@ module Status = {
     /* Checked, with no marks. Says nothing about whether the goal is
      * proven. */
     | Clean
-    /* Clean, but the step's own arguments hold a hole: a forall
-     * binder, an axiom target.
+    /* Clean, but the step's own arguments hold a hole: an induction
+     * case's pattern or scrutinee, a forall binder, an axiom target.
      * Holes in nested proofs don't count: each has a row of its own. */
     | Incomplete
     /* At fault: the highest-priority mark. */

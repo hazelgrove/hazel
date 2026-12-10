@@ -381,7 +381,9 @@ let external_precedence_proof = (p: Proof.t) =>
   | Parens(_)
   | AxiomStep(_)
   | EvalStep
-  | Focus(_) => Precedence.max
+  | Focus(_)
+  | Cases(_, _)
+  | Induction(_, _) => Precedence.max
   | Seq(_, _) => Precedence.semi
   | Forall(_, _)
   | Assume(_, _, _)
@@ -1190,6 +1192,18 @@ and parenthesize_proof =
       body: go(body),
     })
     |> rewrap
+  | Cases(scrut, cases) =>
+    Cases(
+      go_exp(~level=Precedence.rule_sep, scrut),
+      List.map(~f=((pat, body)) => (go_pat(pat), go(body)), cases),
+    )
+    |> rewrap
+  | Induction(scrut, cases) =>
+    Induction(
+      go_exp(~level=Precedence.rule_sep, scrut),
+      List.map(~f=((pat, body)) => (go_pat(pat), go(body)), cases),
+    )
+    |> rewrap
   };
 }
 
@@ -1260,13 +1274,15 @@ and parenthesize_any =
         p,
       ),
     )
-  /* Parenthesization for Drv, Mod, Sig, MPat, and Any is not yet defined.
-     Pretty-printing produces the term as-is; this is sound (never adds
-     invalid parens) but may omit disambiguating parens in nested contexts. */
+  /* Parenthesization for Drv, Mod, Sig, MPat, PRul, and Any is not yet
+     defined. Pretty-printing produces the term as-is; this is sound (never
+     adds invalid parens) but may omit disambiguating parens in nested
+     contexts. */
   | Drv(_) => any
   | Mod(_) => any
   | Sig(_) => any
   | MPat(_) => any
+  | PRul(_) => any
   | Any(_) => any
   };
 
@@ -3480,6 +3496,37 @@ and proof_to_pretty = (~settings: Settings.t, p: Proof.t): pretty => {
   let mk_form = (~sort=Sort.Proof, fam, id, children) =>
     mk_form(~secondary=settings.secondary, ~sort, fam, id, children);
   let id = p |> Proof.rep_id;
+  /* The PRul child is `<scrut> | p => body | ...`. */
+  let split = (~family: Form.family, scrut, cases) => {
+    let+ s = exp_to_pretty(~settings, scrut)
+    and+ rendered_cases: list((Segment.t, Segment.t)) =
+      cases
+      |> List.map(~f=((pat, body)) =>
+           (pat_to_pretty(~settings, pat), go(body))
+         )
+      |> all;
+    /* ids = [split tile, rule tiles...]: MakeTerm absorbs the rule tiles'
+       ids into the split's term, as with Match. */
+    let rule_ids =
+      (
+        switch (IdTagged.ids(p)) {
+        | [_, ...rest] => rest
+        | [] => []
+        }
+      )
+      |> PadIds.pad_ids(
+           ~forbidden=[id],
+           ~base=id,
+           List.length(rendered_cases),
+         );
+    let cases_seg: Segment.t =
+      List.map2_exn(
+        rule_ids, rendered_cases, ~f=(rule_id, (pat_seg, body_seg)) =>
+        [mk_form(~sort=Sort.PRul, Rule, rule_id, [pat_seg])] @ body_seg
+      )
+      |> List.concat;
+    wrap(p, [mk_form(family, id, [s @ cases_seg])]);
+  };
   switch (p.term) {
   | EmptyHole =>
     switch (hole_lexeme(p.annotation)) {
@@ -3583,6 +3630,8 @@ and proof_to_pretty = (~settings: Settings.t, p: Proof.t): pretty => {
     | None => wrap(p, [mk_form(ProofFocus, id, [sel, b])])
     | Some(index) => wrap(p, [mk_form(ProofFocusAt, id, [sel, index, b])])
     };
+  | Cases(scrut, cases) => split(~family=ProofCases, scrut, cases)
+  | Induction(scrut, cases) => split(~family=ProofInduction, scrut, cases)
   };
 }
 and any_to_pretty = (~settings: Settings.t, any: Any.t): pretty => {
@@ -3597,6 +3646,7 @@ and any_to_pretty = (~settings: Settings.t, any: Any.t): pretty => {
   | MPat(mp) => mpat_to_pretty(~settings, mp)
   | Rul(r) => rul_to_pretty(~settings, r)
   | Proof(p) => proof_to_pretty(~settings, p)
+  | PRul(_)
   | Any(_) =>
     let id = any |> Any.rep_id;
     p_just([

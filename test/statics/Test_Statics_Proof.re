@@ -144,10 +144,41 @@ let tests = (
       {|theorem t = forall x -> x == x proof at x == x do rewrite refl end end in 0|},
       is_free_var,
     ),
+    /* Proof induction must be exhaustive: a list induction with only the
+       empty-list case is inexhaustive, even when the scrutinee is an
+       unannotated forall variable (type Unknown refined from the patterns). */
+    expects_mark(
+      "induction on unannotated forall var flags inexhaustive",
+      {|theorem t = forall xs -> xs == xs proof induction xs | [] => ? end in t|},
+      is_inexhaustive,
+    ),
     /* Covering both list constructors is exhaustive (no mark). */
     expects_no_mark(
       "induction covering [] and :: is exhaustive",
       {|theorem t = forall xs -> xs == xs proof induction xs | [] => ? | y :: ys => ? end in t|},
+      is_inexhaustive,
+    ),
+    /* A proof induction with no cases proves nothing -> inexhaustive. */
+    expects_mark(
+      "induction with no cases flags inexhaustive",
+      {|theorem t = forall xs -> xs == xs proof induction xs end in t|},
+      is_inexhaustive,
+    ),
+    /* Induction with two identical patterns should flag redundancy. */
+    expects_mark(
+      "induction flags redundant rows",
+      {|theorem t = true proof induction 1 | 1 => ? | 1 => ? end in t|},
+      is_redundant,
+    ),
+    /* Induction with a non-exhaustive match should flag inexhaustiveness. */
+    expects_mark(
+      "induction flags inexhaustive match",
+      {|theorem t = true proof induction 1 | 0 => ? end in t|},
+      is_inexhaustive,
+    ),
+    expects_mark(
+      "cases flags inexhaustive match",
+      {|theorem t = true proof cases 1 | 0 => ? end in t|},
       is_inexhaustive,
     ),
     /* `assume` introduces a hypothesis citable in its body: an axiom step
@@ -256,13 +287,35 @@ let tests = (
       snoc_citing("ih_rest"),
       is_free_hyp,
     ),
+    cites_fact_in_scope("ih_rest", snoc_citing("ih_rest")),
+    expects_mark(
+      "`ih_rest` is not in scope in a base case",
+      {|theorem t = forall xs: [Int] -> xs == xs proof induction xs | [] => at xs do rewrite ih_rest end end | y :: rest => ? end in t|},
+      is_free_hyp,
+    ),
     expects_no_mark(
       "`case_eq` is in scope in a `cases` case",
       snoc_citing(~split="cases", "case_eq"),
       is_free_hyp,
     ),
+    cites_fact_in_scope("case_eq", snoc_citing(~split="cases", "case_eq")),
+    expects_mark(
+      "`case_eq` is not in scope in an `induction` case",
+      snoc_citing("case_eq"),
+      is_free_hyp,
+    ),
+    expects_mark(
+      "`ih_rest` is not in scope in a `cases` case",
+      snoc_citing(~split="cases", "ih_rest"),
+      is_free_hyp,
+    ),
     /* An induction case is about a fresh value in the scrutinee's place,
        so a fact about the scrutinee is out of scope there. */
+    expects_mark(
+      "an `induction` case can't cite a fact about the scrutinee",
+      {|theorem t = forall xs: [Int] -> xs == [] ==> xs == xs proof assume h = xs == [] => induction xs | [] => at xs do rewrite h end end | y :: rest => ? end in t|},
+      is_free_hyp,
+    ),
     expects_no_mark(
       "a `cases` case can cite a fact about the scrutinee",
       {|theorem t = forall xs: [Int] -> xs == [] ==> xs == xs proof assume h = xs == [] => cases xs | [] => at xs do rewrite h end end | y :: rest => ? end in t|},
@@ -273,11 +326,23 @@ let tests = (
       {|theorem t = forall xs: [Int] -> forall n: Int -> n == 1 ==> xs == xs proof assume h = n == 1 => induction xs | [] => at n do rewrite h end end | y :: rest => ? end in t|},
       is_free_hyp,
     ),
+    /* The case equation `xs == y :: xs` would mention the pattern's own
+       `xs`, not the scrutinee, so the checker doesn't install it. */
+    expects_mark(
+      "no `case_eq` when the pattern rebinds the scrutinee",
+      {|theorem t = forall xs: [Int] -> xs == xs proof cases xs | [] => ? | y :: xs => at xs do rewrite case_eq end end end in t|},
+      is_free_hyp,
+    ),
     /* `generalize x` makes `x` arbitrary again, so the facts about the
        old `x` leave scope, as in the checker. */
     expects_mark(
       "generalize hides the facts about its variable",
       {|theorem t = forall x: Int -> x > 0 ==> x + 0 == x proof assume h = x > 0 => generalize x => revert h => ? in t|},
+      is_free_hyp,
+    ),
+    expects_mark(
+      "an unknown name in a case still errors",
+      snoc_citing("nosuchfact"),
       is_free_hyp,
     ),
     /* --- Other forms that extend a body's scope ---------------------- */

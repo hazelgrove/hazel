@@ -732,6 +732,10 @@ and Proof: {
         ~instantiation,
         (),
       );
+    let cases =
+      List.map(~f=((p, body)) =>
+        (Pat.of_menhir_ast(p), of_menhir_ast(body))
+      );
     switch (pf) {
     | EmptyHoleProof => empty_hole()
     | ProofSeq(p1, p2) => seq(of_menhir_ast(p1), of_menhir_ast(p2))
@@ -776,6 +780,10 @@ and Proof: {
     | ProofEval => eval_step()
     | ProofFocus(index, selector, body) =>
       focus(~index, Exp.of_menhir_ast(selector), of_menhir_ast(body))
+    | ProofCases(scrut, cs) =>
+      IndicatedG.Proof.cases(Exp.of_menhir_ast(scrut), cases(cs))
+    | ProofInduction(scrut, cs) =>
+      induction(Exp.of_menhir_ast(scrut), cases(cs))
     };
   };
 
@@ -827,6 +835,22 @@ and Proof: {
         Option.map(~f=Language.Annotated.term_of, index),
         Exp.of_core(selector),
         of_core(body),
+      )
+    | Cases(scrut, cases) =>
+      ProofCases(
+        Exp.of_core(scrut),
+        List.map(
+          ~f=((p, body)) => (Pat.of_core(p), of_core(body)),
+          cases,
+        ),
+      )
+    | Induction(scrut, cases) =>
+      ProofInduction(
+        Exp.of_core(scrut),
+        List.map(
+          ~f=((p, body)) => (Pat.of_core(p), of_core(body)),
+          cases,
+        ),
       )
     };
   };

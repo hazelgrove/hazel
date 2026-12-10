@@ -72,6 +72,9 @@ let rec find_revert = (p: Proof.t): option(Proof.t) =>
     | Some(_) as r => r
     | None => find_revert(b)
     }
+  | Cases(_, cases)
+  | Induction(_, cases) =>
+    List.find_map(~f=((_, b)) => find_revert(b), cases)
   | EmptyHole
   | Invalid(_)
   | MultiHole(_)
@@ -193,9 +196,66 @@ let two_splits = (outer: string, inner: string, cite: string): string =>
   ++ cite
   ++ " => ? | false => ? end | false => ? end in t";
 
+let test_bare_case_eq_at_depth_is_the_inner_one = () => {
+  let (pm, proof) = run(two_splits("", "", "case_eq"));
+  check_resolves_to(
+    "at depth the bare `case_eq` is the INNER split's equation",
+    ~name_denotes="m > 0",
+    pm,
+    proof,
+  );
+};
+
+/* Aliased, the outer split's equation is citable from the deep leaf, as
+ * in Test_Milestone_STLC's `progress`. */
+let test_aliased_split_cited_from_deep_leaf = () => {
+  let (pm, proof) = run(two_splits("alias hn = case_eq => ", "", "hn"));
+  check_resolves_to(
+    "an aliased outer equation is citable inside a nested split",
+    ~name_denotes="n > 0",
+    pm,
+    proof,
+  );
+  check_mark_free("citing an aliased outer equation is mark-free", pm, proof);
+};
+
 /* --- 4. duplicate names shadow too --------------------------------- */
 
+/* Naming is not a uniqueness constraint. Two aliases may take the same
+ * name; the inner one shadows the outer, exactly as the fixed names do. */
+let test_duplicate_name_shadows = () => {
+  let (pm, proof) =
+    run(two_splits("alias h = case_eq => ", "alias h = case_eq => ", "h"));
+  check_resolves_to(
+    "a duplicate name shadows: it denotes the inner split",
+    ~name_denotes="m > 0",
+    pm,
+    proof,
+  );
+};
+
 /* --- 5. `alias`: naming a fact past a shadow ------------------------- */
+
+/* The outer split is unnamed, so inside the inner split its `case_eq` is
+ * shadowed. An `alias` taken in the outer scope, where the name still
+ * resolves to it, carries it in under a name the inner split doesn't
+ * take. */
+let test_alias_keeps_outer_fact_past_a_shadow = () => {
+  let (pm, proof) =
+    run(
+      "theorem t = forall n: Int -> forall m: Int -> n == n proof "
+      ++ "cases n > 0 | true => alias hn = case_eq => "
+      ++ "cases m > 0 | true => revert hn => ? "
+      ++ "| false => ? end | false => ? end in t",
+    );
+  check_resolves_to(
+    "an alias taken before the shadowing split keeps the outer fact",
+    ~name_denotes="n > 0",
+    pm,
+    proof,
+  );
+  check_mark_free("alias is mark-free", pm, proof);
+};
 
 /* An alias resolves its fact the way `revert` does, so it also accepts
  * the proposition spelled out. That is the only way to reach a fact that
@@ -265,6 +325,73 @@ let test_alias_incurs_no_obligation = () => {
 
 /* --- 6. names that were never introduced ---------------------------- */
 
+let test_unknown_name_is_unknown_equality = () => {
+  let (pm, proof) =
+    run(
+      "theorem t = forall n: Int -> n == n proof "
+      ++ "cases n > 0 | true => rewrite hzz end; ? "
+      ++ "| false => ? end in t",
+    );
+  check_has_unknown_equality(
+    "citing a name that was never introduced",
+    "hzz",
+    pm,
+    proof,
+  );
+};
+
+/* A fact's name is scoped to the form that introduced it. */
+/* A sub-pattern in parens or a projector is the same hypothesis as the
+ * bare one, so it is named for its variable. */
+let test_wrapped_sub_pattern_is_named_for_its_variable = () =>
+  List.iter(
+    ~f=
+      pat_src => {
+        let exp =
+          Test_Evaluator_Prelude.parse_exp(
+            "case (? : (rec t -> +Z+S(t))) | "
+            ++ pat_src
+            ++ " => 0 | _ => 1 end",
+          );
+        let statics = ProofStatics.of_info_map(fst(statics_and_elab(exp)));
+        let pat =
+          switch (exp.term) {
+          | Match(_, [(p, _), ..._]) => p
+          | _ => fail("expected a case expression: " ++ pat_src)
+          };
+        let t =
+          switch (statics.typ(Pat.rep_id(pat))) {
+          | Some(t) => t
+          | None => fail("no type for pattern: " ++ pat_src)
+          };
+        check(
+          list(string),
+          pat_src,
+          ["ih_n"],
+          List.map(
+            ~f=Induction.hypothesis_name,
+            Induction.hypotheses(statics, t, pat),
+          ),
+        );
+      },
+    ["S(n)", "S((n))", "S(^^fold(n))"],
+  );
+
+let test_name_is_scoped_to_its_form = () => {
+  let (pm, proof) =
+    run(
+      "theorem t = forall n: Int -> n == n proof "
+      ++ "cases n > 0 | true => alias hn = case_eq => ? | false => ? end; "
+      ++ "rewrite hn end in t",
+    );
+  check_has_unknown_equality(
+    "a fact's name does not escape its form",
+    "hn",
+    pm,
+    proof,
+  );
+};
+
 let tests = (
   "HypothesisNaming",
   [
@@ -289,6 +416,22 @@ let tests = (
       test_assume_name_denotes_its_own_fact,
     ),
     test_case(
+      "bare case_eq at depth is the inner split's",
+      `Quick,
+      test_bare_case_eq_at_depth_is_the_inner_one,
+    ),
+    test_case(
+      "aliased split cited from a deep leaf",
+      `Quick,
+      test_aliased_split_cited_from_deep_leaf,
+    ),
+    test_case("duplicate names shadow", `Quick, test_duplicate_name_shadows),
+    test_case(
+      "alias keeps an outer fact past a shadow",
+      `Quick,
+      test_alias_keeps_outer_fact_past_a_shadow,
+    ),
+    test_case(
       "alias resolves a spelled-out proposition",
       `Quick,
       test_alias_by_spelled_out_proposition,
@@ -302,6 +445,21 @@ let tests = (
       "alias incurs no obligation",
       `Quick,
       test_alias_incurs_no_obligation,
+    ),
+    test_case(
+      "a name never introduced is UnknownEquality",
+      `Quick,
+      test_unknown_name_is_unknown_equality,
+    ),
+    test_case(
+      "a fact's name does not escape its form",
+      `Quick,
+      test_name_is_scoped_to_its_form,
+    ),
+    test_case(
+      "a wrapped sub-pattern is named for its variable",
+      `Quick,
+      test_wrapped_sub_pattern_is_named_for_its_variable,
     ),
   ],
 );

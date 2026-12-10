@@ -153,6 +153,8 @@ type family =
   | ProofAxiomRev
   | ProofAxiomRevWith
   | ProofEval
+  | ProofCases
+  | ProofInduction
   | ProofHaveNamed
   | ProofAssumeNamed
   | ProofAlias
@@ -282,6 +284,8 @@ let label_of_family: family => Label.t =
   | ProofAxiomRev => ["rewriteleft", "end"]
   | ProofAxiomRevWith => ["rewriteleft", "with", "=", "end"]
   | ProofEval => ["step"]
+  | ProofCases => ["cases", "end"]
+  | ProofInduction => ["induction", "end"]
   | ProofHaveNamed => ["have", "=", "proof", "=>"]
   | ProofAssumeNamed => ["assume", "=", "=>"]
   | ProofAlias => ["alias", "=", "=>"]

@@ -120,6 +120,16 @@ let tests = (
       )
     ),
     Alcotest.test_case(
+      "case pattern: a variable the goal uses outside the scrutinee is marked",
+      `Quick,
+      () =>
+      check_marked(
+        "captures",
+        captures,
+        "let k = 0 in theorem t = forall xs: [Int] -> xs == [] || k == 0 proof induction xs | [] => ? | k :: rest => ? end in t",
+      )
+    ),
+    Alcotest.test_case(
       "case pattern: facts about a rebound name are hidden", `Quick, () =>
       check_status(
         ~theorem="bad",

@@ -10,7 +10,8 @@ type t =
   | Mod
   | Sig
   | MPat
-  | Proof;
+  | Proof
+  | PRul;
 
 let to_string =
   fun

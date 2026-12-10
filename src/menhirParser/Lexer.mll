@@ -27,6 +27,7 @@ let prover_keywords : (string, token) Stdlib.Hashtbl.t =
     [ ("theorem", THEOREM); ("proof", PROOF); ("forall", FORALL);
       ("assume", ASSUME);
       ("generalize", GENERALIZE); ("have", HAVE); ("revert", REVERT);
+      ("cases", CASES); ("induction", INDUCTION);
       ("alias", ALIAS); ("rewrite", REWRITE); ("rewriteleft", REWRITELEFT);
       ("with", WITH);
       ("at", AT); ("index", INDEX); ("do", DO) ];

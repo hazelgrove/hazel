@@ -204,6 +204,45 @@ let split_probe_src = {|theorem t = forall z: Int -> 8 / z == 8 / z
 proof cases z != 0 | true => at 8 / z == 8 / z do rewrite refl end end | false => ? end
 in t|};
 
+/* The obligations panel's split exit, end to end: in the `true` branch
+ * the case equation `(z != 0) == true` covers the branch's `z != 0`
+ * obligation by lookup (modulo `ProofCheck.Discharge.strip_eq_true`). The `false`
+ * branch is left to the user, so the theorem is Incomplete. */
+let test_split_discharges_in_true_branch = () => {
+  let (pm, proof) = run(split_probe_src);
+  let obs = ProofMap.obligations_of_proof(pm, proof);
+  let dump = dump_obligations(obs);
+  int_check("one obligation:\n" ++ dump, 1, List.length(obs));
+  bool_check(
+    "discharged against the case equation:\n" ++ dump,
+    true,
+    List.for_all(
+      ~f=
+        (ob: Obligation.t) =>
+          switch (ob.discharge) {
+          | Remote(_) => true
+          | Evaluated
+          | Pending => false
+          },
+      obs,
+    ),
+  );
+  switch (obs) {
+  | [ob] =>
+    switch (Obligation.remote_fact(ob)) {
+    | Some((name, _)) =>
+      bool_check(
+        "the receipt names the case equation, got " ++ name,
+        true,
+        String.length(name) >= 7
+        && String.sub(name, ~pos=0, ~len=7) == "case_eq",
+      )
+    | None => Alcotest.fail("Remote discharge with no recoverable receipt")
+    }
+  | _ => ()
+  };
+};
+
 /* The (first) `have` node in a proof term. The theorem's proof root is
  * not necessarily the have itself (binder peeling, `;` chains), and the
  * obligation's `origin` is the have's own rep_id. */
@@ -221,6 +260,18 @@ let rec find_have = (p: Proof.t): option(Proof.t) =>
   | Generalize(_, b)
   | Revert(_, _, b)
   | Parens(b) => find_have(b)
+  | Cases(_, cases)
+  | Induction(_, cases) =>
+    List.fold_left(
+      ~f=
+        (acc, (_, b)) =>
+          switch (acc) {
+          | Some(_) => acc
+          | None => find_have(b)
+          },
+      ~init=None,
+      cases,
+    )
   | EmptyHole
   | Invalid(_)
   | MultiHole(_)
@@ -486,6 +537,11 @@ let tests = (
       "form round-trips through the printer",
       `Quick,
       test_form_roundtrips,
+    ),
+    test_case(
+      "split discharges the obligation in the true branch",
+      `Quick,
+      test_split_discharges_in_true_branch,
     ),
   ],
 );

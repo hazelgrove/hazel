@@ -34,8 +34,8 @@ type node_or_list =
   | List(list(Virtual_dom.Vdom.Node.t));
 
 /* The theorem namespace. A theorem entry names a judgment, not a value:
-   theorems, axioms, and the hypotheses that `assume`/`have`
-   install. Like the type namespace (`TVarEntry`), it is
+   theorems, axioms, and the hypotheses that `assume`, `have`, `case_eq`
+   and `ih_<var>` install. Like the type namespace (`TVarEntry`), it is
    separate from variables: a theorem and a variable of the same name
    don't shadow each other. */
 [@deriving (show({with_path: false}), sexp, yojson)]
