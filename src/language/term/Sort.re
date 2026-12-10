@@ -10,7 +10,8 @@ type t =
   | Mod
   | Sig
   | MPat
-  | Proof;
+  | Proof
+  | PRul;
 
 let to_string =
   fun
@@ -34,6 +35,7 @@ let is_drv =
   | Mod
   | Sig
   | MPat
+  | PRul
   | Proof => false;
 
 let all =

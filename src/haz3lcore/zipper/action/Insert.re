@@ -24,13 +24,40 @@ let expansion = (sort: Sort.t, t: Token.t, z: t): (Label.t, Direction.t) => {
     | Some(a) when Form.has_label_of(a.form, Case) => true
     | _ => false
     };
+  /* `cases` and `induction` own their case rules as case does. */
+  let is_induction = (f: Form.t): bool =>
+    switch (f) {
+    | Form.Compound(ProofCases | ProofInduction) => true
+    | _ => false
+    };
+  let before_induction_shard = (z: t): bool =>
+    List.exists(
+      ~f=
+        (p: Piece.t) =>
+          switch (p) {
+          | Tile({form, shards: [0], _}) => is_induction(form)
+          | _ => false
+          },
+      z.relatives.siblings |> fst,
+    );
+  let inside_induction = (z: t): bool =>
+    switch (Ancestors.parent(z.relatives.ancestors)) {
+    | Some(a) => is_induction(a.form)
+    | None => false
+    };
   switch (t) {
   | _ when Token.is_string_delim(t) || Token.is_quoted_label_delim(t) =>
     /* Special case for constructing string/label literals. */
     ([t ++ t], Left)
-  | "|" when before_case_shard(z) || inside_case(z) =>
-    /* SPECIAL CASE: Case rule delimiter.
-       Inside a case, always expand | to Rule form regardless of local sort.
+  | "|"
+      when
+        before_case_shard(z)
+        || inside_case(z)
+        || before_induction_shard(z)
+        || inside_induction(z) =>
+    /* SPECIAL CASE: Case and induction rule delimiter.
+       Inside a case or induction, always expand | to Rule form regardless
+       of local sort; remolding then picks its Rul or PRul row.
 
        Why this is needed: The Rule form's left nib is Exp (it expects an
        expression). But rule bodies can have type ascriptions like `expr : Type`,

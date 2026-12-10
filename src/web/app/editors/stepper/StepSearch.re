@@ -662,7 +662,9 @@ let generalized = (goal: Picker.Goal.t, steps: list(Proof.t)): list(Proof.t) => 
     | Have(_)
     | Generalize(_)
     | Revert(_)
-    | Alias(_) => step
+    | Alias(_)
+    | Cases(_)
+    | Induction(_) => step
     };
   let (_, written) =
     List.fold_left(
@@ -742,7 +744,9 @@ module Bridge = {
     | Have(_)
     | Generalize(_)
     | Revert(_)
-    | Alias(_) => false
+    | Alias(_)
+    | Cases(_)
+    | Induction(_) => false
     };
 
   /* What writing `steps` at `row`, whose goal is `goal`, writes: the steps
