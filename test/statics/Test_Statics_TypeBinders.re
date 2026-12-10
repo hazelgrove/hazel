@@ -10,7 +10,9 @@ open Test_Statics_Prelude;
 let rec_binder_ids = (name: string, code: string): list((Id.t, Id.t)) => {
   let x = TyVar.of_written(name);
   Id.Map.fold(
-    (_, info: Info.t, pairs) => {
+    statics(parse_exp(code)),
+    ~init=[],
+    ~f=(~key as _, ~data as info: Info.t, pairs) => {
       let ctx = Info.ctx_of(info);
       switch (Ctx.lookup_alias(ctx, x), Ctx.lookup_tvar_id(ctx, x)) {
       | (Some({term: Rec(tp, _), _}), Some(id)) => [
@@ -20,24 +22,22 @@ let rec_binder_ids = (name: string, code: string): list((Id.t, Id.t)) => {
       | _ => pairs
       };
     },
-    statics(parse_exp(code)),
-    [],
   );
 };
 
 /* The names statics marks as unbound in [code]. */
 let unbound_names = (code: string): list(string) =>
   Id.Map.fold(
-    (_, info: Info.t, names) =>
-      List.filter_map(Info.marks_of(info), ~f=mark =>
-        switch (mark) {
-        | Mark.TypFreeTypeVariable(name) => Some(name)
-        | _ => None
-        }
-      )
-      @ names,
     statics(parse_exp(code)),
-    [],
+    ~init=[],
+    ~f=(~key as _, ~data as info: Info.t, names) =>
+    List.filter_map(Info.marks_of(info), ~f=mark =>
+      switch (mark) {
+      | Mark.TypFreeTypeVariable(name) => Some(name)
+      | _ => None
+      }
+    )
+    @ names
   );
 
 let tests = (
