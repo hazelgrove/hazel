@@ -23,7 +23,6 @@ type effect =
 let empty: t;
 let empty_at: int => t;
 let get_step_count: t => int;
-let shift_sample: (int, Sample.t) => Sample.t;
 let append: (t, t) => t;
 let rebase: t => t;
 let clear_transient: t => t;

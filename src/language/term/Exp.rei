@@ -66,10 +66,8 @@ let strip_wrappers: t => t;
 let cls_of_term: Grammar.exp_term('a) => cls;
 let match_tup_label:
   Grammar.exp_t(IdTagged.IdTag.t) => option((LabeledTuple.label, t));
-let dot_tuple_entry: (t, t) => option(t);
 let get_label: t => option(LabeledTuple.label);
 let is_fun: t => bool;
-let is_tuple_of_functions: t => bool;
 let ctr_name: t => option(Constructor.t);
 let is_deferral: t => bool;
 let get_num_of_functions: t => option(int);

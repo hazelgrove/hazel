@@ -173,7 +173,6 @@ type t('a) = M_Annotated.t('a, IdTagged.IdTag.t);
 [@deriving (show({with_path: false}), sexp, yojson)]
 type term('a) = M_Annotated.term('a, IdTagged.IdTag.t);
 let get_symbols: t('a) => list(string);
-let get_symbols_term: term('a) => list(string);
 module M_Id: {
   module M_Id: {
     type term('a, 'b) =

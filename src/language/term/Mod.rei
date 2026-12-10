@@ -10,7 +10,6 @@ type cls =
 include (module type of {
   include TermBase.Mod;
 });
-let fast_equal: (TermBase.Mod.t, TermBase.Mod.t) => bool;
 let equal: (TermBase.Mod.t, TermBase.Mod.t) => bool;
 let rep_id: t => Id.t;
 let fresh: term => t;

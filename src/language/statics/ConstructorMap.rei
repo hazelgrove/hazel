@@ -1,6 +1,5 @@
 [@deriving (show({with_path: false}), sexp, yojson)]
 type secondary_runs = (list(Secondary.t), list(Secondary.t));
-let empty_secondary: secondary_runs;
 [@deriving (show({with_path: false}), sexp, yojson)]
 type variant_ann = {
   ids: list(Util.Id.t),
@@ -18,15 +17,10 @@ type t('a) = list(variant('a));
 let equal_constructor: (('a, 'a) => bool, variant('a), variant('a)) => bool;
 let is_empty: t('a) => bool;
 let same_constructor: (('a, 'a) => bool, variant('a), variant('a)) => bool;
-let has_bad_entry: t('a) => bool;
-let has_good_entry: t('a) => bool;
 let free_variables: ('a => list('b), list(variant('a))) => list('b);
 let venn_regions:
   (('a, 'a) => bool, list('a), list('a)) =>
   (list(('a, 'a)), list('a), list('a));
-let meet_entry:
-  (('a, 'a) => option('a), (variant('a), variant('a))) =>
-  option(variant('a));
 let meet:
   (('a, 'a) => bool, ('a, 'a) => option('a), t('a), t('a)) =>
   option(t('a));

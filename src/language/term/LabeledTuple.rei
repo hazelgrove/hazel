@@ -3,9 +3,6 @@ exception Exception;
 type label = string;
 let equal_label: (string, string) => bool;
 let has_same_labels: (option((label, 'a)), option((label, 'b))) => bool;
-let get_labels:
-  ('a => option((label, 'b)), list('a)) => list(option(label));
-let intersect: (list(label), list(label)) => list(label);
 let get_duplicate_labels_base: list(label) => list(label);
 let get_duplicate_labels:
   ('a => option((label, 'b)), list('a)) => list(label);

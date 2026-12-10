@@ -32,7 +32,6 @@ let strip_wrappers: t => t;
 let ctr_name: Grammar.pat_t('a) => option(Constructor.t);
 let cls_of_term: Grammar.pat_term('a) => cls;
 let is_var: t => option(Var.t);
-let is_tuple_of_vars: t => bool;
 let get_var: t => option(Var.t);
 let get_num_of_vars: t => option(int);
 let match_tup_label:

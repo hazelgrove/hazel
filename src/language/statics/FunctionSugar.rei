@@ -1,4 +1,3 @@
-let match_inner_binder: Pat.t => option((Pat.t, list(Pat.t)));
 let detect: Pat.t => option((Pat.t, list(Pat.t), option(Typ.t)));
 let rewrite:
   (

@@ -63,15 +63,9 @@ let frozen_ids: (~incr: t('state)) => list(Util.Id.t);
 let equal_provenance: (provenance, provenance) => bool;
 let make_clean: reuse_map => reuse_map;
 let equal_reuse_map: (reuse_map, reuse_map) => bool;
-let is_runtime_dependency: string => bool;
 let restrict_to_co_ctx: (reuse_map, CoCtx.t) => reuse_map;
-let reuse_map_for_co_ctx: (reuse_map, CoCtx.t) => option(reuse_map);
 let clean_reuse_map_of_env: Environment.t(Exp.t) => reuse_map;
-let remove_pat_bindings: (Pat.t, reuse_map) => reuse_map;
-let pat_label: Pat.t => option(string);
 let pat_provenance: (~source_id: Util.Id.t, ~flag: flag, Pat.t) => reuse_map;
-let with_pat_provenance:
-  (~source_id: Util.Id.t, ~flag: flag, Pat.t, reuse_map) => reuse_map;
 let update_maps_after_binding:
   (~rhs_reused: bool, ~source_id: Util.Id.t, Pat.t, ~reuse_map: reuse_map) =>
   reuse_map;

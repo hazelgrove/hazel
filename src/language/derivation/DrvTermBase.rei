@@ -1,4 +1,3 @@
-let continue: 'a => 'a;
 [@deriving (show({with_path: false}), sexp, yojson)]
 type any_t = DrvGrammar.any_t(IdTagged.IdTag.t);
 [@deriving (show({with_path: false}), sexp, yojson)]

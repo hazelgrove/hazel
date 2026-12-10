@@ -39,7 +39,6 @@ type op_bin_float =
   | GreaterThanOrEqual
   | Equals
   | NotEquals;
-let op_bin_float_of_num: op_bin_num => op_bin_float;
 [@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
 type op_bin_string =
   | Concat;
@@ -98,14 +97,5 @@ type bin_semantics =
   | DefinedPoly(op_bin_poly)
   | Undefined(string);
 let just: (('a, 'b) => 'c, 'a, 'b) => Core._result('c, 'd);
-let int_power:
-  (Util.Bigint.t, Util.Bigint.t) =>
-  Core._result(Util.Bigint.t, InvalidOperationError.t);
-let sint_power: (int, int) => Core._result(int, InvalidOperationError.t);
-let int_divide:
-  (Util.Bigint.t, Util.Bigint.t) =>
-  Core._result(Util.Bigint.t, InvalidOperationError.t);
-let sint_divide: (int, int) => Core._result(int, InvalidOperationError.t);
 let semantics_of_bin_op: op_bin => bin_semantics;
-let op_name: op_bin => string;
 let builtins: list((string, Atom.builtin));

@@ -8,11 +8,8 @@ type t = {
   conclusion,
 };
 let exp_to_rule: Exp.t => t;
-let rule_to_exp: t => Exp.t;
 let rule_to_typ: t => Typ.t;
 let conclusion_exp: t => Exp.t;
-let get_empty_bindings:
-  list(Ctx.entry) => list((Var.t, (TermBase.typ_t, option('a))));
 let can_eq:
   (~info_map: Statics.Map.t, ~env: Environment.t(Exp.t), t, Exp.t) =>
   (option(Exp.t), option(Exp.t));

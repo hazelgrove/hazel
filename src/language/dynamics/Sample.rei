@@ -45,7 +45,6 @@ type t = {
   step_start: int,
   step_end: int,
 };
-let seq_counter: ref(int);
 let mk:
   (
     ~origin: origin=?,

@@ -1,7 +1,4 @@
 module Fresh = IdTagged.FreshGrammar;
-let sum_type: list((string, option(Typ.t))) => Typ.t;
-let builtin_binder: string => TPat.t;
-let meta_type: Typ.t;
 module Ord: {
   let t: Typ.t;
   let lt: Grammar.exp_t(IdTagged.IdTag.t);
@@ -78,10 +75,7 @@ module Color: {
   let rgb_of_css: string => option((int, int, int));
   let oklch_of_css: string => option((float, float, float));
 };
-let type_aliases: list((string, Typ.t));
 let create_type_alias: (string, Typ.t) => Ctx.entry;
-let types: list(Ctx.entry);
-let constructors: Ctx.t;
 let builtins: list(BuiltinsUtil.hazel_fn);
 let constructor_entries: list(Ctx.entry);
 let of_atom_compare: ((string, Atom.compare_entry)) => BuiltinsUtil.fn;

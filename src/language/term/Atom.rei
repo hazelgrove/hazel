@@ -23,7 +23,6 @@ type t =
   | String(string);
 let cls_of_kind: kind('a) => cls;
 let cls_of_t: t => cls;
-let cls_string_lower: cls => string;
 let unbox: (kind('a), t) => option('a);
 type wrapper =
   | V('a, kind('a)): wrapper;
@@ -32,8 +31,6 @@ let repack: (kind('a), 'a) => t;
 type cls_wrapper =
   | W(kind('a)): cls_wrapper;
 let (let.cls): (cls, cls_wrapper => 'b) => 'b;
-let convert:
-  (kind('a), kind('b), 'a) => Core.result('b, InvalidOperationError.t);
 let to_literal: t => string;
 type builtin =
   | OneFun(

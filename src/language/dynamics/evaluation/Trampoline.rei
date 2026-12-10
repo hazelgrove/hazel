@@ -6,7 +6,6 @@ type callstack('a, 'b) =
   | Finished: callstack('a, 'a)
   | Continue('a => t('b), callstack('b, 'c)): callstack('a, 'c);
 let return: 'a => t('a);
-let bind: (t('a), 'a => t('b)) => t('b);
 module Syntax: {
   let (let.trampoline): (t('a), 'a => t('b)) => t('b);
 };

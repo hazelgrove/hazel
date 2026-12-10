@@ -25,6 +25,4 @@ let id_of: t => Util.Id.t;
 let error_of: t => option(error);
 let is_error: t => bool;
 let ancestors_of: t => ancestors;
-let sorts_of_exp: Drv.Exp.cls => list(DrvSort.t);
-let status: (Drv.Any.t, ~sort: DrvSort.t) => status;
 let derived: (Drv.Any.t, ~ancestors: ancestors, ~sort: DrvSort.t) => t;

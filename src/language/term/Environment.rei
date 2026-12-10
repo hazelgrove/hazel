@@ -20,8 +20,6 @@ let extend: (~id: Util.Id.t=?, t('a), (Var.t, 'a)) => t('a);
 [@deriving (show({with_path: false}), sexp, yojson)]
 type serialized_t('a) =
   | A(serialized_t'('a, serialized_t('a)));
-let serialized_of_t: t('a) => serialized_t('a);
-let t_of_serialized: serialized_t('a) => t('a);
 let pp: ((Format.formatter, 'a) => unit, Format.formatter, t('a)) => unit;
 let sexp_of_t: ('a => Sexplib.Sexp.t, t('a)) => Sexplib0.Sexp.t;
 let t_of_sexp: (Sexplib.Sexp.t => 'a, Sexplib.Sexp.t) => t('a);

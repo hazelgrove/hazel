@@ -10,10 +10,6 @@ let add_wrapping_function:
 let remove_wrapping_function: Exp.t => Pat.t;
 let dhpat_extend_ctx: (DHPat.t, Typ.t, Ctx.t) => option(Ctx.t);
 let get_inductive_hypotheses: (Statics.Map.t, Typ.t, Pat.t) => list(Pat.t);
-let get_inductive_hypotheses_inner':
-  (Statics.Map.t, Typ.t, Pat.t) => list(Pat.t);
-let get_inductive_hypotheses_inner:
-  (Statics.Map.t, Typ.t, Grammar.pat_t(IdTagged.IdTag.t)) => list(Pat.t);
 exception BlacklistVarFound;
 let replace_exp:
   (

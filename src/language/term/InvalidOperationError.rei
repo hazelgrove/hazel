@@ -7,4 +7,3 @@ type t =
   | NegativeNat
   | IntegerTooBig
   | Incomparable;
-let err_msg: t => string;
