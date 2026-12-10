@@ -277,7 +277,11 @@ let unroll: t => option(t);
    Other types may be equivalent but this will not detect so if they are not normalized. */
 let fast_equal: (t, t) => bool;
 
+let fast_equal_with_annotations: (t, t) => bool;
+
 let equal: (t, t) => bool;
+
+let equal_with_annotations: (t, t) => bool;
 
 let project_type: (list(t), string) => option(t);
 
