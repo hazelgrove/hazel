@@ -1,4 +1,11 @@
-/* How theorems and their proofs are laid out by the pretty printer. */
+open Alcotest;
+open Language;
+open Test_Evaluator_Prelude;
+open Poly;
+
+/* How theorems and their proofs are laid out: by the pretty printer over a
+   whole program, and after an edit to a proof, which lays out only that
+   theorem's proof. */
 
 let layout = Test_PrettyPrint.test_format_seg;
 
@@ -294,4 +301,441 @@ f|},
   ),
 ];
 
-let tests = [("ProofLayout.Forms", form_tests)];
+/* A hand-formatted program of theorems about lists. It has no `$e`
+   selectors: the fast parser doesn't read them, and the typing parser
+   takes seconds on a program this long. */
+let examples = {|let rev = fun xs -> case xs | [] => [] | x :: t => rev(t) @ [x] end in
+let total = fun prices -> case prices | [] => 0 | p :: rest => p + total(rest) end in
+let add = fun (acc, p) -> acc + p in
+
+# Warm-ups #
+theorem occurrences = (1 + 1) * (1 + 1) == 4 proof
+  at 1 + 1 index 1 do step end;
+  at 1 + 1 do step end;
+  at 2 * 2 do step end;
+  step
+in
+theorem nested = (2 + 3) * 2 == 10 proof
+  at (2 + 3) * 2 do
+    at 2 + 3 do step end;
+    step
+  end;
+  step
+in
+theorem algebra = 4 / 2 == 2 proof
+  at 4 / 2 do algebra 2 end end;
+  step
+in
+# Under a binder x is a fixed, arbitrary Int. #
+theorem under_fun = (fun x: Int -> x + 0) == (fun x: Int -> x) proof
+  at x + 0 do algebra x end end;
+  rewrite refl end
+in
+
+# Lists #
+theorem rev_nil = rev([]) == [] proof
+  at rev([]) do step end;
+  rewrite refl end
+in
+theorem rev_cons = forall x: Int -> forall t: [Int] -> rev(x :: t) == rev(t) @ [x] proof
+  at rev(x :: t) do step end;
+  rewrite refl end
+in
+theorem app_cons = forall y: Int -> forall l: [Int] -> forall m: [Int] -> (y :: l) @ m == y :: (l @ m) proof
+  at (y :: l) @ m do step end;
+  rewrite refl end
+in
+theorem snoc = forall xs: [Int] -> forall x: Int -> rev(xs @ [x]) == x :: rev(xs) proof
+  induction xs
+  | [] =>
+    at rev([]) do rewrite rev_nil end end;
+    at rev([] @ [x]) do
+      at [] @ [x] do step end;
+      step;
+      at rev([]) do step end;
+      step
+    end;
+    at x :: [] do step end;
+    rewrite refl end
+  | y :: t =>
+    at (y :: t) @ [x] do rewrite app_cons end end;
+    at rev(y :: (t @ [x])) do rewrite rev_cons end end;
+    at rev(t @ [x]) do rewrite ih_t end end;
+    at (x :: rev(t)) @ [y] do rewrite app_cons end end;
+    at rev(y :: t) do rewrite rev_cons end end;
+    rewrite refl end
+  end
+in
+theorem invol = forall xs: [Int] -> rev(rev(xs)) == xs proof
+  induction xs
+  | [] =>
+    at rev([]) do rewrite rev_nil end end;
+    at rev([]) do rewrite rev_nil end end;
+    rewrite refl end
+  | x :: t =>
+    at rev(x :: t) do rewrite rev_cons end end;
+    at rev(rev(t) @ [x]) do rewrite snoc end end;
+    at rev(rev(t)) do rewrite ih_t end end;
+    rewrite refl end
+  end
+in
+
+# A simple total and a fold-based fast total agree #
+theorem total_nil = total([]) == 0 proof
+  at total([]) do step end;
+  rewrite refl end
+in
+theorem total_cons = forall p: Int -> forall rest: [Int] -> total(p :: rest) == p + total(rest) proof
+  at total(p :: rest) do step end;
+  rewrite refl end
+in
+theorem fold_nil = forall a: Int -> fold_left([], add, a) == a proof
+  at fold_left([], add, a) do step end;
+  rewrite refl end
+in
+theorem fold_cons = forall h: Int -> forall t: [Int] -> forall a: Int -> fold_left(h :: t, add, a) == fold_left(t, add, a + h) proof
+  at fold_left(h :: t, add, a) do step; at add(a, h) do step end; step end;
+  at fold_left(t, add, a + h) do step end;
+  rewrite refl end
+in
+theorem shuffle = forall a: Int -> forall b: Int -> forall c: Int -> a + (b + c) == (a + b) + c proof
+  at a + (b + c) do algebra (a + b) + c end end;
+  rewrite refl end
+in
+theorem total_acc = forall prices: [Int] -> forall acc: Int -> acc + total(prices) == fold_left(prices, add, acc) proof
+  generalize acc => induction prices
+  | [] => forall acc =>
+    at total([]) do rewrite total_nil end end;
+    at fold_left([], add, acc) do rewrite fold_nil end end;
+    at acc + 0 do algebra acc end end;
+    rewrite refl end
+  | p :: rest => forall acc =>
+    at total(p :: rest) do rewrite total_cons end end;
+    at fold_left(p :: rest, add, acc) do rewrite fold_cons end end;
+    at acc + (p + total(rest)) do rewrite shuffle end end;
+    at fold_left(rest, add, acc + p) do rewriteleft ih_rest end end;
+    rewrite refl end
+  end
+in
+theorem totals_agree = forall prices: [Int] -> total(prices) == fold_left(prices, add, 0) proof
+  at fold_left(prices, add, 0) do rewriteleft total_acc end end;
+  at 0 + total(prices) do algebra total(prices) end end;
+  rewrite refl end
+in
+
+# To try: #
+theorem app_assoc = forall xs: [Int] -> forall ys: [Int] -> forall zs: [Int] -> (xs @ ys) @ zs == xs @ (ys @ zs) proof
+  induction xs
+  | [] => ?
+  | x :: t => ?
+  end
+in
+0|};
+
+/* The theorems of `examples` whose proofs are written as the pretty printer
+   lays them out. */
+let canonical_theorems = [
+  "occurrences",
+  "nested",
+  "algebra",
+  "under_fun",
+  "rev_nil",
+  "rev_cons",
+  "app_cons",
+  "snoc",
+  "invol",
+  "total_nil",
+  "total_cons",
+  "fold_nil",
+  "shuffle",
+  "totals_agree",
+  "app_assoc",
+];
+
+let fold_cons_proof = {|proof
+  at fold_left(h :: t, add, a) do
+    step;
+    at add(a, h) do step end;
+    step
+  end;
+  at fold_left(t, add, a + h) do step end;
+  rewrite refl end
+in|};
+
+let total_acc_proof = {|proof
+  generalize acc =>
+    induction prices
+    | [] =>
+      forall acc =>
+        at total([]) do rewrite total_nil end end;
+        at fold_left([], add, acc) do rewrite fold_nil end end;
+        at acc + 0 do algebra acc end end;
+        rewrite refl end
+    | p :: rest =>
+      forall acc =>
+        at total(p :: rest) do rewrite total_cons end end;
+        at fold_left(p :: rest, add, acc) do rewrite fold_cons end end;
+        at acc + (p + total(rest)) do rewrite shuffle end end;
+        at fold_left(rest, add, acc + p) do rewriteleft ih_rest end end;
+        rewrite refl end
+    end
+in|};
+
+let check_contains = Test_EditorTransform.check_contains;
+
+/* Parses as the editor does when it loads text, which takes a fraction of
+   the time that typing the examples in does. */
+let parse_zipper = (text: string): Haz3lcore.Zipper.t =>
+  switch (
+    Haz3lcore.PersistentZipper.parse_text(~source="test", ~root=Exp, text)
+  ) {
+  | Some(z) => z
+  | None => Alcotest.fail("Failed to parse: " ++ text)
+  };
+
+let examples_zipper = lazy(parse_zipper(examples));
+
+let format = (z: Haz3lcore.Zipper.t): string =>
+  Haz3lcore.Zipper.unselect_and_zip(z)
+  |> Haz3lcore.PrettySegment.prettify
+  |> Haz3lcore.Printer.of_segment(~holes="?");
+
+let formatted_examples = lazy(format(Lazy.force(examples_zipper)));
+
+let examples_tests = [
+  test_case(
+    "formatting the examples twice changes nothing",
+    `Quick,
+    () => {
+      let once = Lazy.force(formatted_examples);
+      check(string, "idempotent", once, format(parse_zipper(once)));
+    },
+  ),
+  test_case("the formatted examples parse to the same program", `Quick, () =>
+    check(
+      dhexp_typ,
+      "same term",
+      Test_EditorTransform.zipper_term(Lazy.force(examples_zipper)),
+      Test_EditorTransform.zipper_term(
+        parse_zipper(Lazy.force(formatted_examples)),
+      ),
+    )
+  ),
+  test_case(
+    "the examples' proofs, formatted",
+    `Quick,
+    () => {
+      let formatted = Lazy.force(formatted_examples);
+      /* A statement that fits its line leaves the proof as it was written. */
+      check_contains(
+        ~msg="nested",
+        formatted,
+        {|theorem nested = (2 + 3) * 2 == 10 proof
+  at (2 + 3) * 2 do
+    at 2 + 3 do step end;
+    step
+  end;
+  step
+in|},
+      );
+      check_contains(
+        ~msg="snoc",
+        formatted,
+        {|theorem snoc = forall xs : [Int] ->
+  forall x : Int -> rev(xs @ [x]) == x :: rev(xs)
+proof
+  induction xs
+  | [] =>
+    at rev([]) do rewrite rev_nil end end;
+    at rev([] @ [x]) do
+      at [] @ [x] do step end;
+      step;
+      at rev([]) do step end;
+      step
+    end;
+    at x :: [] do step end;
+    rewrite refl end
+  | y :: t =>
+    at (y :: t) @ [x] do rewrite app_cons end end;
+    at rev(y :: (t @ [x])) do rewrite rev_cons end end;
+    at rev(t @ [x]) do rewrite ih_t end end;
+    at (x :: rev(t)) @ [y] do rewrite app_cons end end;
+    at rev(y :: t) do rewrite rev_cons end end;
+    rewrite refl end
+  end
+in|},
+      );
+      check_contains(~msg="fold_cons", formatted, fold_cons_proof);
+      check_contains(~msg="total_acc", formatted, total_acc_proof);
+      check_contains(
+        ~msg="app_assoc",
+        formatted,
+        {|proof
+  induction xs
+  | [] => ?
+  | x :: t => ?
+  end
+in
+0|},
+      );
+    },
+  ),
+];
+
+// Edits
+
+module Edit = {
+  let zipper_term = Test_EditorTransform.zipper_term;
+  let serialize = Test_EditorTransform.serialize;
+
+  /* The proof of the theorem named `name`. */
+  let proof_of = (name: string, e: Exp.t): Proof.t => {
+    let found = ref(None);
+    let f_exp = (continue, e: Exp.t): Exp.t => {
+      switch (e.term) {
+      | Theorem({term: Var(x), _}, _, proof, _) when x == name =>
+        found := Some(proof)
+      | _ => ()
+      };
+      continue(e);
+    };
+    let _ = TermBase.Exp.map_term(~f_exp, e);
+    switch (found^) {
+    | Some(proof) => proof
+    | None => Alcotest.fail("no theorem named " ++ name)
+    };
+  };
+
+  let rec last_step = (p: Proof.t): Proof.t =>
+    switch (p.term) {
+    | Seq(_, rest) => last_step(rest)
+    | _ => p
+    };
+
+  /* Replaces the node `target` picks from the proof of `name`. */
+  let patch =
+      (
+        ~target: Proof.t => Proof.t=p => p,
+        ~replacement: Proof.t => Proof.t,
+        name: string,
+        z: Haz3lcore.Zipper.t,
+      )
+      : Haz3lcore.Zipper.t => {
+    let target = target(proof_of(name, zipper_term(z)));
+    Haz3lcore.EditorTransform.apply_patch(
+      z,
+      Haz3lcore.EditorTransform.mk_proof_patch(
+        ~target_id=Proof.rep_id(target),
+        replacement(target),
+      ),
+    );
+  };
+
+  /* What the stepper does to take a step at the end of a proof. */
+  let add_step = (step: Proof.t) =>
+    patch(~target=last_step, ~replacement=last =>
+      Proof.fresh(Seq(last, step))
+    );
+
+  let eval_step = () => Proof.fresh(EvalStep);
+
+  /* `text` with the first `before` replaced by `after`. */
+  let replace_first = (~before: string, ~after: string, text: string) =>
+    Str.replace_first(Str.regexp_string(before), after, text);
+
+  let tests = [
+    test_case(
+      "laying out a proof that is already laid out changes nothing",
+      `Quick,
+      () => {
+        let z = Lazy.force(examples_zipper);
+        List.iter(
+          ~f=
+            name =>
+              check(
+                string,
+                name,
+                serialize(z),
+                serialize(patch(~replacement=p => p, name, z)),
+              ),
+          canonical_theorems,
+        );
+      },
+    ),
+    test_case(
+      "an edit that changes nothing keeps the proof's hand layout",
+      `Quick,
+      () => {
+        /* The examples write fold_cons's first focus on one line, where
+           the printer would make it a block. */
+        let z = Lazy.force(examples_zipper);
+        check(
+          string,
+          "fold_cons",
+          serialize(z),
+          serialize(patch(~replacement=p => p, "fold_cons", z)),
+        );
+      },
+    ),
+    test_case(
+      "a step added to a proof of several adds one line",
+      `Quick,
+      () => {
+        let z = Lazy.force(examples_zipper);
+        check(
+          string,
+          "occurrences",
+          replace_first(
+            ~before="  at 2 * 2 do step end;\n  step\nin",
+            ~after="  at 2 * 2 do step end;\n  step;\n  step\nin",
+            serialize(z),
+          ),
+          serialize(add_step(eval_step(), "occurrences", z)),
+        );
+      },
+    ),
+    test_case(
+      "a first step stays on the theorem's line, a second makes a block",
+      `Quick,
+      () => {
+        let z = parse_zipper("theorem t = 1 == 1 proof ? in t");
+        let z = patch(~replacement=_ => eval_step(), "t", z);
+        check(
+          string,
+          "one step",
+          "theorem t = 1 == 1 proof step in t",
+          serialize(z),
+        );
+        let z = add_step(eval_step(), "t", z);
+        check(
+          string,
+          "two steps",
+          "theorem t = 1 == 1 proof\n  step;\n  step\nin t",
+          serialize(z),
+        );
+      },
+    ),
+    test_case(
+      "a proof is indented from where its theorem sits",
+      `Quick,
+      () => {
+        let z =
+          parse_zipper(
+            "let f = fun x ->\n  theorem t = 1 == 1 proof step in\n  t\nin f",
+          );
+        check(
+          string,
+          "nested theorem",
+          "let f = fun x ->\n  theorem t = 1 == 1 proof\n    step;\n    step\n  in\n  t\nin f",
+          serialize(add_step(eval_step(), "t", z)),
+        );
+      },
+    ),
+  ];
+};
+
+let tests = [
+  ("ProofLayout.Forms", form_tests),
+  ("ProofLayout.Examples", examples_tests),
+  ("ProofLayout.Edits", Edit.tests),
+];

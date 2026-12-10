@@ -1,0 +1,395 @@
+open Util;
+open Language;
+open Poly;
+
+/* The stepper's rows, read off the proof syntax and the checker's
+ * ProofMap. Nothing here is stored: the view and the state pass walk the
+ * proof again each time.
+ *
+ * Each step of a `;` chain is a row, showing the goal the step starts
+ * from. A chain that ends in a step gets one more row, the step's
+ * outgoing goal, where the proof continues. A form's body and a focus's
+ * steps are chains of their own, nested in the form's row. A focus of one step is
+ * drawn as that step, so it nests nothing. */
+
+[@deriving (show({with_path: false}), sexp, yojson)]
+type side =
+  | Incoming
+  | Outgoing;
+
+/* A step's own row is keyed by the step's id on the incoming side. The
+ * row after a chain's last step is keyed by that step's id on the
+ * outgoing side. */
+[@deriving (show({with_path: false}), sexp, yojson)]
+type key = (Id.t, side);
+
+type t = {
+  key,
+  /* The step the row shows, or for an `End` row the step it follows. */
+  step: Proof.t,
+  kind,
+  /* The checker's entry for `step`; None until the proof is checked. */
+  entry: option(ProofMap.entry),
+  /* The goal the row shows, as the checker wrote it. None when there is
+   * none to show: nothing checked yet, or an earlier step broke. */
+  goal: option(Exp.t),
+  /* The id in `goal` of the part the step acts on: the occurrence a focus
+   * selected, or all of `goal` for a step that rewrites it whole. None
+   * for a step that changes the goal's shape or closes it from facts
+   * (forall). */
+  acts_on: option(Id.t),
+  /* Whether a step can be written at the row, in its write box: in place
+   * of a hole, or after the chain's last step where the proof goes on. */
+  continues: bool,
+}
+and kind =
+  /* A written `?` or unparseable text. A step picked here replaces it. */
+  | Hole
+  /* A step. A step picked here goes in before it. */
+  | Step(nested)
+  /* Past the chain's last step. A step picked here extends the chain. */
+  | End
+and nested =
+  | Leaf
+  /* The body of a forall. */
+  | Body(list(t))
+  /* The steps of a focus of more than one step. */
+  | Focus(list(t));
+
+/* Grouping parens are transparent: `( forall x => ? )` is a forall row. */
+let rec unparen = (p: Proof.t): Proof.t =>
+  switch (p.term) {
+  | Parens(inner) => unparen(inner)
+  | _ => p
+  };
+
+/* The step a proof starts with, and the rest of its `;` chain. */
+let rec split = (p: Proof.t): (Proof.t, option(Proof.t)) => {
+  let p = unparen(p);
+  switch (p.term) {
+  | Seq(head, tail) =>
+    switch (unparen(head)) {
+    /* Inserting a step before another writes `Seq(Seq(new, old), tail)`
+     * until a reparse flattens it, so re-associate it to keep the head a
+     * single step. The rebuilt node reuses the inner Seq's ids, which no
+     * row reads. */
+    | {term: Seq(a, b), _} as inner =>
+      split({
+        ...p,
+        term:
+          Seq(
+            a,
+            {
+              ...inner,
+              term: Seq(b, tail),
+            },
+          ),
+      })
+    | head => (head, Some(tail))
+    }
+  | _ => (p, None)
+  };
+};
+
+/* The one step of a focus drawn as that step's line: a step with no
+ * nested rows of its own. */
+let single_step = (focus: Proof.t): option(Proof.t) =>
+  switch (focus.term) {
+  | Focus({body, _}) =>
+    let inner = unparen(body);
+    switch (inner.term) {
+    | AxiomStep(_)
+    | EvalStep => Some(inner)
+    | EmptyHole
+    | Invalid(_)
+    | MultiHole(_)
+    | Seq(_)
+    | Parens(_)
+    | Focus(_)
+    | Forall(_) => None
+    };
+  | _ => None
+  };
+
+/* A form proving a goal of its own (forall) passes
+ * its goal through until its body closes it, so the proof doesn't go on
+ * after it. */
+let passes_goal_through = (step: Proof.t): bool =>
+  switch (unparen(step).term) {
+  | Forall(_) => true
+  | EmptyHole
+  | Invalid(_)
+  | MultiHole(_)
+  | Seq(_)
+  | Parens(_)
+  | AxiomStep(_)
+  | EvalStep
+  | Focus(_) => false
+  };
+
+/* The rows of the chain `proof`. With `open_end` off, a step can't be
+ * written after the chain's last one: the chain is a focus's steps, and
+ * more steps follow the focus, so a step there would go between rows. */
+let rec chain =
+        (~proof_map: ProofMap.t, ~open_end=true, proof: Proof.t): list(t) => {
+  let (step, tail) = split(proof);
+  let lookup = p => ProofMap.lookup(Proof.rep_id(p), proof_map);
+  /* A one-step focus's row is its step's: the step's marks and side
+   * conditions, unless the focus itself is at fault. */
+  let entry =
+    switch (lookup(step), Option.bind(single_step(step), ~f=lookup)) {
+    | (Some(focus), Some(inner)) =>
+      Some({
+        ...focus,
+        marks: focus.marks == [] ? inner.marks : focus.marks,
+        obligations: focus.obligations @ inner.obligations,
+      })
+    | (entry, _) => entry
+    };
+  let goal =
+    switch (entry) {
+    /* After any automatic steps the checker took first. */
+    | Some({incoming: Some(incoming), auto_incoming, _}) =>
+      Some(
+        List.fold_left(~f=(_, (_, e)) => e, ~init=incoming, auto_incoming),
+      )
+    | Some({incoming: None, _})
+    | None => None
+    };
+  let nested = chain(~proof_map, ~open_end=true);
+  let acts_on =
+    switch (step.term) {
+    /* The checker starts a focus's body from the occurrence it selected. */
+    | Focus({body, _}) =>
+      lookup(body)
+      |> Option.bind(_, ~f=(e: ProofMap.entry) => e.incoming)
+      |> Option.map(~f=Exp.rep_id)
+    | AxiomStep(_)
+    | EvalStep => Option.map(~f=Exp.rep_id, goal)
+    | EmptyHole
+    | Invalid(_)
+    | MultiHole(_)
+    | Seq(_)
+    | Parens(_)
+    | Forall(_) => None
+    };
+  let row = kind => {
+    key: (Proof.rep_id(step), Incoming),
+    step,
+    kind,
+    entry,
+    goal,
+    acts_on,
+    continues: kind == Hole,
+  };
+  let row =
+    switch (step.term) {
+    | EmptyHole
+    | Invalid(_)
+    | MultiHole(_) => row(Hole)
+    | AxiomStep(_)
+    | EvalStep => row(Step(Leaf))
+    | Focus({body, _}) =>
+      row(
+        Step(
+          single_step(step) == None
+            ? Focus(
+                chain(~proof_map, ~open_end=open_end && tail == None, body),
+              )
+            : Leaf,
+        ),
+      )
+    | Forall(_, body) => row(Step(Body(nested(body))))
+    /* `split` leaves neither at the head. */
+    | Parens(_)
+    | Seq(_, _) => row(Step(Leaf))
+    };
+  switch (tail, row.kind) {
+  | (Some(tail), _) => [row, ...chain(~proof_map, ~open_end, tail)]
+  /* A hole at the end already stands for "the proof continues here". */
+  | (None, Hole) => [row]
+  | (None, Step(_) | End) => [
+      row,
+      {
+        key: (Proof.rep_id(step), Outgoing),
+        step,
+        kind: End,
+        entry,
+        goal: Option.bind(entry, ~f=(e: ProofMap.entry) => e.outgoing),
+        acts_on: None,
+        continues: open_end && !passes_goal_through(step),
+      },
+    ]
+  };
+};
+
+/* The rows of a theorem's proof. A proof that reads Refuted can't go on,
+ * as one at `true` can't, so none of its rows continues. */
+let of_theorem = (~proof_map: ProofMap.t, proof: Proof.t): list(t) => {
+  let rec closed = (rows: list(t)): list(t) =>
+    List.map(
+      ~f=
+        row =>
+          {
+            ...row,
+            continues: false,
+            kind:
+              switch (row.kind) {
+              | Step(Body(rows)) => Step(Body(closed(rows)))
+              | Step(Focus(rows)) => Step(Focus(closed(rows)))
+              | Step(Leaf)
+              | Hole
+              | End => row.kind
+              },
+          },
+      rows,
+    );
+  let rows = chain(~proof_map, proof);
+  ProofMap.full_status_of_proof(proof_map, proof) == Refuted
+    ? closed(rows) : rows;
+};
+
+/* Whether the row shows a goal still to prove: the goal a form passes on
+ * after its body, until the body proves it. The last row of a focus's
+ * chain is the focused part rewritten, which is no goal. */
+let is_unproven = (~proof_map: ProofMap.t, row: t): bool =>
+  row.kind == End
+  && passes_goal_through(row.step)
+  && ProofMap.status_of_proof(proof_map, row.step) != Some(true);
+
+/* Every row, nested chains included. */
+let rec all = (rows: list(t)): list(t) =>
+  List.concat_map(
+    ~f=
+      row =>
+        [
+          row,
+          ...switch (row.kind) {
+             | Step(Body(rows)) => all(rows)
+             | Step(Focus(rows)) => all(rows)
+             | Step(Leaf)
+             | Hole
+             | End => []
+             },
+        ],
+    rows,
+  );
+
+/* The goal a chain's rows reach: its last step's outgoing goal. A
+ * trailing hole passes its incoming goal through. */
+let reached = (rows: list(t)): option(Exp.t) =>
+  switch (ListUtil.last_opt(rows)) {
+  | Some({kind: End, goal, _}) => goal
+  | Some({kind: Hole | Step(_), entry, _}) =>
+    Option.bind(entry, ~f=(e: ProofMap.entry) => e.outgoing)
+  | None => None
+  };
+
+/* The scope a step written at the row is checked in. */
+let ctx = (row: t): option(NewSemanticCtx.t) =>
+  Option.map(~f=(e: ProofMap.entry) => e.ctx, row.entry);
+
+/* The side conditions a step row shows: the obligations its step
+ * incurs. */
+let side_conditions = (row: t): list(Obligation.t) =>
+  switch (row.kind, row.entry) {
+  | (Hole | End, _)
+  | (Step(_), None) => []
+  | (Step(Leaf | Body(_) | Focus(_)), Some(entry)) => entry.obligations
+  };
+
+/* Whether the step's arms take its goal over, so that nothing follows it
+ * in the chain: a form's body. (A focus hands back the rewritten one.) */
+let hands_off_goal = (row: t): bool =>
+  switch (row.kind) {
+  | Step(Body(_)) => true
+  | Step(Leaf | Focus(_))
+  | Hole
+  | End => false
+  };
+
+/* How a step is drawn between its row and the next. */
+type layout =
+  /* A line, with the step's lozenge on it. */
+  | Line
+  /* The line opened into a block: the side conditions shown open, by
+   * index into `side_conditions`, then, with `arms`, the goals the step
+   * creates. */
+  | Block({
+      conditions: list(int),
+      arms: bool,
+    });
+
+/* `expanded` is the indices of the side conditions the user opened. */
+let layout = (row: t, ~expanded: list(int)): layout => {
+  let count = List.length(side_conditions(row));
+  let conditions =
+    List.dedup_and_sort(~compare=Int.compare, expanded)
+    |> List.filter(~f=i => i >= 0 && i < count);
+  let arms =
+    switch (row.kind) {
+    | Step(Body(_) | Focus(_)) => true
+    | Step(Leaf)
+    | Hole
+    | End => false
+    };
+  conditions == [] && !arms
+    ? Line
+    : Block({
+        conditions,
+        arms,
+      });
+};
+
+type row = t;
+
+/* A row's status, from the marks the checker recorded for its step. */
+module Status = {
+  type t =
+    /* Checked, with no marks. Says nothing about whether the goal is
+     * proven. */
+    | Clean
+    /* Clean, but the step's own arguments hold a hole: a forall
+     * binder, an axiom target.
+     * Holes in nested proofs don't count: each has a row of its own. */
+    | Incomplete
+    /* At fault: the highest-priority mark. */
+    | Broken(ProofMark.t)
+    /* An earlier row is at fault, so this one has no incoming goal. */
+    | Blocked
+    /* Not checked yet. */
+    | Pending;
+
+  let of_row = (row: row): t =>
+    switch (row.kind, row.entry) {
+    /* An `End` row has no step of its own to be at fault. */
+    | (End, _) => Clean
+    | (Hole | Step(_), None) => Pending
+    | (Hole | Step(_), Some({marks, _})) =>
+      let blocked =
+        List.mem(marks, ProofMark.MissingIncoming, ~equal=Poly.equal);
+      switch (blocked, ProofMark.highest(marks), row.kind) {
+      | (true, _, _) => Blocked
+      | (false, Some(m), _) => Broken(m)
+      | (false, None, Step(_))
+          when
+            Proof.args_have_hole(row.step)
+            || Option.value_map(
+                 single_step(row.step),
+                 ~default=false,
+                 ~f=Proof.args_have_hole,
+               ) =>
+        Incomplete
+      | (false, None, _) => Clean
+      };
+    };
+
+  let broken_mark = (status: t): option(ProofMark.t) =>
+    switch (status) {
+    | Broken(mark) => Some(mark)
+    | Clean
+    | Incomplete
+    | Blocked
+    | Pending => None
+    };
+};

@@ -637,8 +637,8 @@ let rec parenthesize =
     Theorem(
       parenthesize_pat(p) |> paren_pat_at(Precedence.min),
       parenthesize(thm) |> paren_at(Precedence.min),
-      /* Steps that are built, not parsed, have expressions with no
-         Parens nodes, and need defensive ones too. */
+      /* Steps the stepper inserts are built, not parsed, so their
+         expressions have no Parens nodes and need defensive ones too. */
       parenthesize_proof(
         ~parenthesization,
         ~show_ascriptions,
