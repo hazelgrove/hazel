@@ -265,7 +265,8 @@ let rec collect_type_exports =
                    params,
                    ~init=(ctx_self, []),
                    ~f=((ctx, acc), p) => {
-                     let (ctx, p) = Typ.bind_tpat_abstract(ctx, p);
+                     let (ctx, p) =
+                       Typ.bind_tpat_abstract(~skip_base=true, ctx, p);
                      (ctx, [p, ...acc]);
                    },
                  );

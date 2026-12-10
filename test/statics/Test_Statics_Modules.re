@@ -1041,6 +1041,36 @@ let test_sig_annotation_not_captured_by_module_item =
     {|type T = Int in let m : { let x : T } = { type T = Bool; let x = 1 } in m.x + 1|},
   );
 
+let test_module_param_base_typ_not_bound =
+  Alcotest.test_case(
+    "module parameterized alias with base-type parameter reports shadow cleanly",
+    `Quick,
+    () => {
+      let check_shadow = (name, src) => {
+        let marks =
+          src |> parse_exp |> statics |> errors |> List.concat_map(~f=snd);
+        Alcotest.check(
+          Alcotest.list(testable_issue),
+          name,
+          [Marks([Language.Mark.TPatShadowsType("Int", BaseTyp)])],
+          List.map(~f=m => Marks([m]), marks),
+        );
+      };
+      check_shadow(
+        "single base-type param in module sum",
+        {|module M = { type T(Int) = + Mk(Int) } in 1|},
+      );
+      check_shadow(
+        "base-type param alongside normal param in module",
+        {|module M = { type T(Int, a) = + Mk(Int, a) } in 1|},
+      );
+      check_shadow(
+        "base-type param in module alias does not corrupt body Int",
+        {|module M = { type T(Int, a) = (Int, a) } in let x : M.T(Bool, String) = (1, "hi") in x|},
+      );
+    },
+  );
+
 let tests = (
   "Statics.Modules",
   [
@@ -1168,5 +1198,6 @@ let tests = (
     test_let_of_variable_aliases_shadowed_type,
     test_module_sig_rechecked_unresolved,
     test_sig_annotation_not_captured_by_module_item,
+    test_module_param_base_typ_not_bound,
   ],
 );
