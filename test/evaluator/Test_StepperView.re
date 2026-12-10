@@ -11,24 +11,7 @@ module Stepper = Web.NewStepperView;
 let parse_exp = Test_Evaluator_Prelude.parse_exp;
 let print = Test_ProofMap.print_exp;
 
-/* The new prover is behind a flag; these tests turn it on. */
-let settings = {
-  ...CoreSettings.on,
-  evaluation: {
-    ...CoreSettings.on.evaluation,
-    new_prover: true,
-  },
-};
-let web_settings = {
-  ...Web.Settings.Model.init,
-  core: {
-    ...Web.Settings.Model.init.core,
-    evaluation: {
-      ...Web.Settings.Model.init.core.evaluation,
-      new_prover: true,
-    },
-  },
-};
+let settings = CoreSettings.on;
 
 /* A cell evaluated and checked as the editor does it. */
 module Fixture = {
@@ -100,7 +83,7 @@ module Fixture = {
   let act = (f: t, action: Stepper.Update.t): t => {
     let updated =
       Web.EvalResult.Update.update(
-        ~settings=web_settings,
+        ~settings=Web.Settings.Model.init,
         TheoremsAction(TheoremUpdate(f.id, action)),
         f.cell,
       );
@@ -1490,14 +1473,17 @@ module Regressions = {
       Fixture.calculate(~is_edited=true, statics, Web.EvalResult.Model.init);
     let update = (action, cell) => {
       let updated =
-        Web.EvalResult.Update.update(~settings=web_settings, action, cell);
+        Web.EvalResult.Update.update(
+          ~settings=Web.Settings.Model.init,
+          action,
+          cell,
+        );
       Fixture.calculate(~is_edited=false, statics, updated.model);
     };
     let stepper = (cell: Web.EvalResult.Model.t) =>
       switch (cell.display) {
       | Stepper(s) => s
-      | Evaluation(_)
-      | OldStepper(_) => Alcotest.fail("the stepper is off")
+      | Evaluation(_) => Alcotest.fail("the stepper is off")
       };
     let rows = cell =>
       Rows.chain(
@@ -3364,7 +3350,7 @@ module Scrolling = {
           true,
           not_always(
             Web.CellEditor.Update.update(
-              ~settings=web_settings,
+              ~settings=Web.Settings.Model.init,
               PatchMainEditor(patch),
               Web.CellEditor.Model.mk(Editor.Model.mk(~root=Exp, z)),
             ),
@@ -3384,7 +3370,11 @@ module Scrolling = {
             Web.EvalResult.Model.init,
           );
         let update = (action, cell) =>
-          Web.EvalResult.Update.update(~settings=web_settings, action, cell);
+          Web.EvalResult.Update.update(
+            ~settings=Web.Settings.Model.init,
+            action,
+            cell,
+          );
         let toggled = update(ToggleStepper, cell);
         check(bool, "ToggleStepper", true, not_always(toggled));
         let cell =
@@ -3392,8 +3382,7 @@ module Scrolling = {
         let stepper =
           switch (cell.display) {
           | Stepper(s) => s
-          | Evaluation(_)
-          | OldStepper(_) => Alcotest.fail("the stepper is off")
+          | Evaluation(_) => Alcotest.fail("the stepper is off")
           };
         let row =
           last(
@@ -3425,7 +3414,7 @@ module Scrolling = {
         let row = first(f.rows);
         let update = action =>
           Stepper.Update.update(
-            ~settings=web_settings,
+            ~settings=Web.Settings.Model.init,
             (row.key, action),
             f.theorem.stepper,
           );
@@ -3729,7 +3718,7 @@ module Offers = {
         ~is_edited=false,
         statics,
         Web.EvalResult.Update.update(
-          ~settings=web_settings,
+          ~settings=Web.Settings.Model.init,
           ToggleStepper,
           cell,
         ).
@@ -3748,8 +3737,7 @@ module Offers = {
       | Some(local) => local.goal
       | None => Alcotest.fail("the last row has no state")
       };
-    | Evaluation(_)
-    | OldStepper(_) => Alcotest.fail("the stepper is off")
+    | Evaluation(_) => Alcotest.fail("the stepper is off")
     };
   };
 
