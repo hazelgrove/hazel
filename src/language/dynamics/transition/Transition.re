@@ -566,7 +566,9 @@ module Transition = (EV: EV_MODE) => {
       let. _ = otherwise(env, d);
       let e' = Substitution.in_exp(env, e);
       /* A theorem is a judgment, not a value, so its name binds nothing
-         in `env`. The statement is recorded as a side effect. */
+         in `env`; citations resolve through the theorem namespace in
+         `Ctx`. The statement is recorded as a side effect for the theorem
+         stepper (`NewTheorems.re`). */
       Step({
         expr: subst_env(env, d1),
         side_effects: [RecordTheorem(DHExp.rep_id(d), n, env, e')],

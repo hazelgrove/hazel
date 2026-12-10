@@ -90,7 +90,14 @@ type settings = {
   ignore_unknown_provenance: bool, // Treats all holes as equal, including multiholes, emptyholes, invalid and synswitch
   use_expr_wildcards: option((Environment.t(Exp.t), Exp.t) => bool), // In order to turn this setting on, you must provide a function that decides whether something is a value (i.e. whether it matches $v)
   ignore_fixpoints: bool, // Hideously unsound, used to hide function steps in the stepper
-  free_var_handler: option((Alphas.t(string), string, Exp.t) => bool), // Note[Matt]: to be used in MatchExp
+  /* Decides a comparison where a variable no env defines meets the other
+     side, in place of comparing names. `compare` continues under the
+     binders passed. */
+  free_var_handler:
+    option(
+      (~compare: (Exp.t, Exp.t) => bool, Alphas.t(string), Exp.t, Exp.t) =>
+      bool,
+    ),
   /* The following two options shouldn't really be `settings' but they're
      packaged with settings because they remain the same throughout a single
       equality check */
@@ -202,7 +209,7 @@ let equality =
           | (None, Some(v2)) => exp'(e1, v2)
           | (None, None) =>
             switch (free_var_handler) {
-            | Some(handler) => handler(alphas_exp, x, e2)
+            | Some(handler) => handler(~compare=exp', alphas_exp, e1, e2)
             | None => String.equal(x, y) // If no handler, just check if they are equal.
             }
           };
@@ -218,8 +225,8 @@ let equality =
       | Some(v1) => exp'(v1, e2)
       | None =>
         switch (free_var_handler) {
-        | Some(handler) => handler(alphas_exp, x, e2)
-        | None => false // If no handler, just check if they are equal.
+        | Some(handler) => handler(~compare=exp', alphas_exp, e1, e2)
+        | None => false
         }
       };
     | (_, Var(y)) =>
@@ -228,9 +235,10 @@ let equality =
         let* env2 = env2;
         Environment.lookup(env2, y);
       };
-      switch (lookup2) {
-      | Some(v2) => exp'(e1, v2)
-      | None => false
+      switch (lookup2, free_var_handler) {
+      | (Some(v2), _) => exp'(e1, v2)
+      | (None, Some(handler)) => handler(~compare=exp', alphas_exp, e1, e2)
+      | (None, None) => false
       };
 
     // Wrappers otherwise: compare.

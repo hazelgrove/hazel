@@ -22,14 +22,29 @@ type entry = {
   probe_targets,
 };
 
+/* What the proof checker reads, for a program with theorems. Types are
+ * normalized: there is no typing context to resolve an alias against
+ * where the evaluator runs. */
+[@deriving (show({with_path: false}), sexp, yojson)]
+type proofs = {
+  /* Of each expression and pattern. */
+  types: Id.Map.t(Typ.t),
+  /* What each expression is expected to be. */
+  anas: Id.Map.t(Typ.t),
+  /* The theorems each theorem can cite, by its node's id. */
+  namespaces: Id.Map.t(ProofStatics.namespace),
+};
+
 [@deriving (show({with_path: false}), sexp, yojson)]
 type t = {
   statics: Id.Map.t(entry),
+  proofs: option(proofs),
   targets: Sample.targets /* IDs of expressions/patterns to sample */
 };
 
 let empty: t = {
   statics: Id.Map.empty,
+  proofs: None,
   targets: Sample.no_targets,
 };
 
@@ -56,26 +71,96 @@ let of_targets = (targets: Sample.targets): t => {
 let of_info_map =
     (~probe_all: bool, ~targets: Sample.targets, info_map: StaticsBase.Map.t)
     : t => {
-  statics:
-    Id.Map.filter_map(info_map, ~f=info =>
+  let has_theorem =
+    Id.Map.exists(info_map, ~f=info =>
       switch (info) {
-      | Info.InfoExp({elab_term, co_ctx, probe_targets, _}) =>
-        Some({
-          elab_term,
-          co_ctx,
-          probe_targets: probe_all ? ProbeAll : ProbeTargets(probe_targets),
-        })
-      | InfoDrv(_)
-      | InfoPat(_)
-      | InfoTyp(_)
-      | InfoTPat(_)
-      | InfoMod(_)
-      | InfoSig(_)
-      | InfoMPat(_)
-      | InfoHyp(_)
-      | InfoProof(_)
-      | Secondary(_) => None
+      | Info.InfoExp({elab_term: {term: Theorem(_), _}, _}) => true
+      | _ => false
       }
-    ),
-  targets,
+    );
+  let proofs = () => {
+    /* Normalizing copies every alias it expands, so equal types are made
+     * one value again, which the worker message then sends once. The
+     * copies keep the alias's ids, so they are equal as values. */
+    let seen = Stdlib.Hashtbl.create(64);
+    let normalize = (ctx, ty) => {
+      let ty = Typ.normalize(ctx, ty);
+      switch (Stdlib.Hashtbl.find_opt(seen, ty)) {
+      | Some(same) => same
+      | None =>
+        Stdlib.Hashtbl.add(seen, ty, ty);
+        ty;
+      };
+    };
+    {
+      types:
+        Id.Map.filter_map(info_map, ~f=info =>
+          switch (info) {
+          | Info.InfoExp(info) =>
+            Some(normalize(info.ctx, StaticsBase.refined_by_ana(info)))
+          | Info.InfoPat({ctx, ty, _}) => Some(normalize(ctx, ty))
+          | _ => None
+          }
+        ),
+      anas:
+        Id.Map.filter_map(info_map, ~f=info =>
+          switch (info) {
+          | Info.InfoExp({ctx, ana, _}) => Some(normalize(ctx, ana))
+          | _ => None
+          }
+        ),
+      namespaces:
+        Id.Map.filter_map(info_map, ~f=info =>
+          switch (info) {
+          | Info.InfoExp({elab_term: {term: Theorem(_), _}, ctx, _}) =>
+            Some(ProofStatics.namespace_of_ctx(ctx))
+          | _ => None
+          }
+        ),
+    };
+  };
+  {
+    statics:
+      Id.Map.filter_map(info_map, ~f=info =>
+        switch (info) {
+        | Info.InfoExp({elab_term, co_ctx, probe_targets, _}) =>
+          Some({
+            elab_term,
+            co_ctx,
+            probe_targets: probe_all ? ProbeAll : ProbeTargets(probe_targets),
+          })
+        | InfoDrv(_)
+        | InfoPat(_)
+        | InfoTyp(_)
+        | InfoTPat(_)
+        | InfoMod(_)
+        | InfoSig(_)
+        | InfoMPat(_)
+        | InfoHyp(_)
+        | InfoProof(_)
+        | Secondary(_) => None
+        }
+      ),
+    proofs: has_theorem ? Some(proofs()) : None,
+    targets,
+  };
 };
+
+/* The checker's view of the statics. None for a program without theorems,
+ * where there is nothing to check. */
+let proof_statics = (map: t): option(ProofStatics.t) =>
+  Option.map(
+    ~f=
+      ({types, anas, namespaces}) =>
+        ProofStatics.{
+          typ: id => Id.Map.find(types, id),
+          ana: id => Id.Map.find(anas, id),
+          namespace: id => Id.Map.find(namespaces, id),
+          co_ctx: id =>
+            Option.map(
+              ~f=(entry: entry) => entry.co_ctx,
+              find_opt(id, map),
+            ),
+        },
+    map.proofs,
+  );

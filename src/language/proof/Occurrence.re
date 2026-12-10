@@ -4,7 +4,9 @@ open Util;
  *
  * `at <exp> index <n> do` selects the subterm of the goal that equals
  * `<exp>` with index `<n>`, counting from 0, left to right in the source
- * and not descending into a counted match. */
+ * and not descending into a counted match. The stepper and the checker
+ * both count from 0; the checker reads the occurrence back with
+ * `nth_env_target`. */
 
 /* Immediate expression children, in `map_term` order, including those
  * inside patterns. */
@@ -134,13 +136,14 @@ let nth = (e1: Exp.t, n: int, e2: Exp.t): option(Exp.t) =>
  * indexing among matches generalizes indexing among occurrences. */
 let nth_pattern =
     (
+      ~statics: ProofStatics.t=ProofStatics.empty,
       ~env: Environment.t(Exp.t)=Environment.empty,
       pat: Exp.t,
       n: int,
       e2: Exp.t,
     )
     : option(Exp.t) =>
-  nth_matching(MatchExp.matches_pattern(~env, pat), n, e2);
+  nth_matching(MatchExp.matches_pattern(~statics, ~env, pat), n, e2);
 
 /* The subterm a selector names. Pattern matching
  * (MatchExp) and the equality `nth` uses (Equality) are different
@@ -148,6 +151,7 @@ let nth_pattern =
  * through the matcher; a ground target is compared with Equality. */
 let nth_target =
     (
+      ~statics: ProofStatics.t=ProofStatics.empty,
       ~env: Environment.t(Exp.t)=Environment.empty,
       selector: Exp.t,
       n: int,
@@ -158,7 +162,42 @@ let nth_target =
     in_source_order(~stop=_ => false, selector),
     ~f=Exp.is_wildcard,
   )
-    ? nth_pattern(~env, selector, n, e2) : nth(selector, n, e2);
+    ? nth_pattern(~statics, ~env, selector, n, e2) : nth(selector, n, e2);
+
+/* `nth_target` modulo the definitions in `env`. The goal is searched as
+ * written first. Only if it has too few occurrences there is it searched
+ * again, unfolding a name where it hides structure the selector has
+ * (`MatchExp`'s `~defs`).
+ *
+ * Equality compares up to parens/projectors, ascriptions,
+ * alpha-renaming (expression and type), function names, filters and
+ * hole provenance, but not up to elaboration-supplied type information.
+ * Two same-named constructors at different types are different terms,
+ * and a step must not retarget across them. So both sides must be
+ * elaborated: an unelaborated `Constructor(c, None)` never equals its
+ * elaborated `Constructor(c, Some(Some(ty)))`, and the mismatch reads as
+ * "target not found". This is why the theorem context records
+ * elaborated statements (`Statics`' Theorem arm):
+ * `ProofCheck.Axiom.apply` splices a cited rule's right-hand side into
+ * elaborated goals. */
+let nth_env_target =
+    (
+      ~statics: ProofStatics.t,
+      ~env: Environment.t(Exp.t),
+      selector: Exp.t,
+      n: int,
+      e2: Exp.t,
+    )
+    : option(Exp.t) =>
+  switch (nth_target(~statics, ~env, selector, n, e2)) {
+  | Some(_) as found => found
+  | None =>
+    nth_matching(
+      MatchExp.matches_pattern(~statics, ~env, ~defs=env, selector),
+      n,
+      e2,
+    )
+  };
 
 /* `exp` with the node whose id is `id` replaced by `new_exp`, ids and
  * all, so `new_exp` can be found again in the result. The caller ensures
@@ -169,3 +208,76 @@ let replace_by_id = (id: Id.t, exp: Exp.t, new_exp: Exp.t) =>
       (cont, exp) => Id.equal(Exp.rep_id(exp), id) ? new_exp : cont(exp),
     exp,
   );
+
+/* The patterns binding variables around the node with id `id` in `e`,
+ * outermost first: the parameters of the
+ * `fun`s, `fix`es and `forall`s it is inside, the patterns of the
+ * `let`s whose body it is in, and of the case arms it is in. Empty if
+ * `id` isn't in `e`. */
+let binders = (id: Id.t, e: Exp.t): list(Pat.t) => {
+  let rec go = (outer, e: Exp.t) =>
+    if (Id.equal(Exp.rep_id(e), id)) {
+      Some(List.rev(outer));
+    } else {
+      let under = p => go([p, ...outer]);
+      switch (Exp.term_of(e)) {
+      | Fun(p, _, _, _)
+      | FixF(p, _, _)
+      | Forall(p, _) => List.find_map(~f=under(p), children(e))
+      | Let(p, def, body) =>
+        switch (go(outer, def)) {
+        | Some(_) as found => found
+        | None => under(p, body)
+        }
+      | Match(scrut, rules) =>
+        switch (go(outer, scrut)) {
+        | Some(_) as found => found
+        | None =>
+          List.find_map(~f=((p, branch)) => under(p, branch), rules)
+        }
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | DynamicErrorHole(_)
+      | Deferral(_)
+      | Wildcard(_)
+      | Undefined
+      | Atom(_)
+      | DrvQuote(_)
+      | ListLit(_)
+      | Constructor(_)
+      | TypFun(_)
+      | Tuple(_)
+      | Label(_)
+      | ExplicitNonlabel
+      | TupLabel(_)
+      | Dot(_)
+      | LivelitName(_)
+      | Var(_)
+      | Theorem(_)
+      | TyAlias(_)
+      | Use(_)
+      | Ap(_)
+      | TypAp(_)
+      | DeferredAp(_)
+      | If(_)
+      | Seq(_)
+      | Test(_)
+      | HintedTest(_)
+      | Filter(_)
+      | Closure(_)
+      | Cons(_)
+      | ListConcat(_)
+      | UnOp(_)
+      | BinOp(_)
+      | BuiltinFun(_)
+      | TupleExtension(_)
+      | Asc(_)
+      | Module(_)
+      | ModuleExp(_)
+      | Parens(_)
+      | Projector(_) => List.find_map(~f=go(outer), children(e))
+      };
+    };
+  go([], e) |> Option.value(~default=[]);
+};

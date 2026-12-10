@@ -41,8 +41,9 @@ type node_or_list =
 type theorem_entry = {
   name: Var.t,
   id: Id.t,
-  /* The proposition this entry asserts. `None` for the built-in axioms
-     (see `Statics.initial_theorems`). */
+  /* The proposition this entry asserts. `None` for the built-in axioms,
+     whose statements are rules in `NewAxioms.re` (see
+     `Statics.initial_theorems`). */
   prop: option(TermBase.exp_t),
 };
 

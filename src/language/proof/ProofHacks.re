@@ -480,11 +480,11 @@ let find_refls = (~info_map, ~env, e) => {
           | BinOp(Poly(Equals), e1, e2)
               when
                 MatchExp.match_exp(
-                  ~info_map,
-                  ~exp_env=env,
+                  ~statics=ProofStatics.of_info_map(info_map),
+                  ~defs=Environment.empty,
                   ~exp_r_ctx=[],
                   e1,
-                  e2,
+                  Substitution.in_exp(env, e2),
                 )
                 |> Option.is_some =>
             refls := [exp, ...refls^];

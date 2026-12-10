@@ -583,7 +583,15 @@ module View = {
 
     let score_view =
       Grading.score_view(
-        Theorems.Model.get_score(model.cells.theorem.result.theorems)
+        (
+          globals.settings.core.evaluation.new_prover
+            ? NewTheorems.Model.get_score(
+                model.cells.theorem.result.theorems,
+              )
+            : Theorems.Model.get_score(
+                model.cells.theorem.result.old_theorems,
+              )
+        )
         |> Option.value(~default=(Float.nan, Float.nan)),
       );
 
