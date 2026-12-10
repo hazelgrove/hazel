@@ -4,8 +4,9 @@ open Util.WebUtil;
 open Util;
 open Language;
 
-/* Proof-check marks (ProofMark.t) as messages, for the cursor
-   inspector. */
+/* Proof-check marks (ProofMark.t) as messages, shared by the cursor
+   inspector, the stepper and the obligations panel so a failure reads the
+   same everywhere. */
 
 /* How the prover's read-only views show expressions: inline, with the
  * user's display settings. A read-only view draws no projectors, so a
