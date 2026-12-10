@@ -34,7 +34,6 @@
 
    */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
 let sexp_of_t: Uuidm.t => Sexplib.Sexp.t =
   t => Sexplib.Sexp.Atom(Uuidm.to_string(t));
 
