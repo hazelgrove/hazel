@@ -707,18 +707,23 @@ let evaluate_counting_work_limited =
       ~outbox=None,
       d,
     );
-  switch (
-    BuiltinsAct.transaction(() =>
+  /* (Cyrus's follow-up review of #2873, F8) a transaction around the whole
+     run, as evaluate_and_limit has it: cut off at its limit, an evaluation
+     leaves the store as it was */
+  BuiltinsAct.transaction(() =>
+    switch (
       Trampoline.Yielding.run_slice(
         ~step_budget=step_limit,
         Trampoline.Yielding.start(result),
       )
-    )
-  ) {
-  | SliceDone(x, steps) =>
-    Some(((finish(~env, x), completed(state^)), steps))
-  | SliceYielded(_) => None
-  };
+    ) {
+    | SliceDone(x, steps) =>
+      Some(((finish(~env, x), completed(state^)), steps))
+    | SliceYielded(_) =>
+      BuiltinsAct.note_stop();
+      None;
+    }
+  );
 };
 
 let evaluate_counting_work =
