@@ -162,6 +162,20 @@ let collect_errors = (map: Statics.Map.t): errors_map =>
     }
   );
 
+/* The Info of an expression in `map` of the form `matches` picks out. */
+let info_where = (map: Statics.Map.t, matches: Exp.term => bool): Info.exp =>
+  switch (
+    Id.Map.fold(map, ~init=None, ~f=(~key as _, ~data as info: Info.t, found) =>
+      switch (info) {
+      | InfoExp(info) when matches(info.user_term.term) => Some(info)
+      | _ => found
+      }
+    )
+  ) {
+  | Some(info) => info
+  | None => fail("no expression of the expected form")
+  };
+
 let parse_exp = (s: string) => {
   switch (Haz3lcore.Parser.to_term(s, ~root=Exp)) {
   | Some(e) => e
