@@ -24,7 +24,7 @@ let match_check =
       Fmt.using(
         fun
         | None => "None"
-        | Some(x) => Language.NewMatchExp.show_match_ctx(x),
+        | Some(x) => Language.MatchExp.show_match_ctx(x),
         Fmt.string,
       ),
       Option.equal((l1, l2) =>
@@ -38,7 +38,7 @@ let match_check =
     ),
     exp_r ++ " against " ++ exp,
     expected,
-    Language.NewMatchExp.match_exp(
+    Language.MatchExp.match_exp(
       ~statics,
       ~alphas,
       ~defs=Language.Environment.empty,
@@ -209,11 +209,7 @@ let pattern_check = (~env=Language.Environment.empty, pat, exp, expected, ()) =>
     Alcotest.bool,
     pat ++ " matches " ++ exp,
     expected,
-    Language.NewMatchExp.matches_pattern(
-      ~env,
-      parse_exp(pat),
-      parse_exp(exp),
-    ),
+    Language.MatchExp.matches_pattern(~env, parse_exp(pat), parse_exp(exp)),
   );
 
 /* `Occurrence.nth_pattern` indexes among pattern matches. Returns the

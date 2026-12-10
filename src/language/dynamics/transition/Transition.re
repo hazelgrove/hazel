@@ -568,7 +568,7 @@ module Transition = (EV: EV_MODE) => {
       /* A theorem is a judgment, not a value, so its name binds nothing
          in `env`; citations resolve through the theorem namespace in
          `Ctx`. The statement is recorded as a side effect for the theorem
-         stepper (`NewTheorems.re`). */
+         stepper (`Theorems.re`). */
       Step({
         expr: subst_env(env, d1),
         side_effects: [

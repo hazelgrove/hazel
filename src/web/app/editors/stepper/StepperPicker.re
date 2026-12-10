@@ -303,14 +303,13 @@ module Program = {
     ProofStatics.of_info_map(program.info_map);
 
   /* What an expression in `scope` is typed in. */
-  let typing_ctx = (program: t, scope: NewSemanticCtx.t): Ctx.t =>
-    NewSemanticCtx.with_typing(program.typing, scope)
-    |> NewSemanticCtx.get_ctx;
+  let typing_ctx = (program: t, scope: SemanticCtx.t): Ctx.t =>
+    SemanticCtx.with_typing(program.typing, scope) |> SemanticCtx.get_ctx;
 
   /* `proof` checked from `goal` in `scope`, rather than as part of its
    * theorem. */
   let checked =
-      (program: t, ~scope: NewSemanticCtx.t, ~goal: Exp.t, proof: Proof.t)
+      (program: t, ~scope: SemanticCtx.t, ~goal: Exp.t, proof: Proof.t)
       : ProofMap.t =>
     Evaluator.Proofs.check_proof(
       ~statics=statics(program),
@@ -322,7 +321,7 @@ module Program = {
   /* `proof` checked as `checked` does, or None if the checker marks any
    * step of it. */
   let check =
-      (program: t, ~scope: NewSemanticCtx.t, ~goal: Exp.t, proof: Proof.t)
+      (program: t, ~scope: SemanticCtx.t, ~goal: Exp.t, proof: Proof.t)
       : option(ProofMap.t) => {
     let checked = checked(program, ~scope, ~goal, proof);
     ProofMap.error_ids(checked) == [] ? Some(checked) : None;
@@ -333,7 +332,7 @@ module Program = {
    * `step` on `int_of_string("abc")` looks up the builtin and wraps the
    * call in an error hole, and both print as before. */
   let outgoing =
-      (program: t, ~scope: NewSemanticCtx.t, ~goal: Exp.t, proof: Proof.t)
+      (program: t, ~scope: SemanticCtx.t, ~goal: Exp.t, proof: Proof.t)
       : option(Exp.t) => {
     open OptUtil.Syntax;
     let rec shown = (e: Exp.t) =>
@@ -388,7 +387,7 @@ module Goal = {
   type t = {
     written: Exp.t,
     /* The scope the checker checks the goal's steps in. */
-    ctx: NewSemanticCtx.t,
+    ctx: SemanticCtx.t,
     program: Program.t,
     editor: CodeSelectable.Model.t,
     /* `written` as the editor draws it: its text read back as a term,
@@ -403,7 +402,7 @@ module Goal = {
     settings: CoreSettings.t,
   };
 
-  let env = (goal: t) => NewSemanticCtx.get_env(goal.ctx);
+  let env = (goal: t) => SemanticCtx.get_env(goal.ctx);
 
   let statics = (goal: t): ProofStatics.t => Program.statics(goal.program);
 
@@ -492,11 +491,11 @@ module Goal = {
       (
         ~settings: CoreSettings.t,
         ~program: Program.t,
-        ~ctx: NewSemanticCtx.t,
+        ~ctx: SemanticCtx.t,
         written: Exp.t,
       )
       : t => {
-    let env = NewSemanticCtx.get_env(ctx);
+    let env = SemanticCtx.get_env(ctx);
     /* The editor draws `written` printed, and its statics are those of
      * `written` itself, as a result's are of its value. The text read
      * back is another term: its `+` is an Int's again, whatever number
@@ -533,7 +532,7 @@ module Goal = {
          );
     let step_ids = List.map(~f=(o: EvalSteps.offer) => o.source, eval_steps);
     let refls =
-      NewMatchExp.find_refls(
+      MatchExp.find_refls(
         ~statics=Program.statics(program),
         ~defs=env,
         written,
@@ -556,7 +555,7 @@ module Goal = {
    * parts. The checker reads those by id, and a goal kept from an earlier
    * check may have ids of its own. */
   let is_for =
-      (goal: t, ~program: Program.t, ~ctx: NewSemanticCtx.t, written: Exp.t)
+      (goal: t, ~program: Program.t, ~ctx: SemanticCtx.t, written: Exp.t)
       : bool => {
     let rec text = (e: Exp.t): Exp.t =>
       switch (Exp.term_of(e)) {
@@ -587,8 +586,8 @@ module Goal = {
         && Option.equal(Exp.fast_equal, a.prop, b.prop)
         && List.equal(
              String.equal,
-             NewSemanticCtx.rebound(goal.ctx, a.id),
-             NewSemanticCtx.rebound(ctx, b.id),
+             SemanticCtx.rebound(goal.ctx, a.id),
+             SemanticCtx.rebound(ctx, b.id),
            )
       | (VarEntry(a), VarEntry(b)) =>
         String.equal(a.name, b.name) && Typ.fast_equal(a.typ, b.typ)
@@ -616,7 +615,7 @@ module Goal = {
       && List.for_all2_exn(a_kids, b_kids, ~f=same_types);
     };
     let before = env(goal);
-    let after = NewSemanticCtx.get_env(ctx);
+    let after = SemanticCtx.get_env(ctx);
     let rec same_definitions = (seen, todo) =>
       switch (todo) {
       | [] => true
@@ -635,7 +634,7 @@ module Goal = {
     let fact_names =
       List.concat_map(
         ~f=((_, _, fact)) => names(fact),
-        NewSemanticCtx.facts(ctx),
+        SemanticCtx.facts(ctx),
       );
     Exp.fast_equal(goal.written, written)
     && (
@@ -883,17 +882,16 @@ let outgoing = (goal: Goal.t, written: Exp.t, proof: Proof.t): option(Exp.t) =>
   Program.outgoing(goal.program, ~scope=goal.ctx, ~goal=written, proof);
 
 /* A scope's citable rules: its own facts and theorems, then the builtin
- * axioms, which `NewProofCtx.of_theorem_ctx` lists last. */
+ * axioms, which `ProofCtx.of_theorem_ctx` lists last. */
 let scope_and_axioms =
-    (ctx: NewSemanticCtx.t)
-    : (list(NewProofCtx.entry), list(NewProofCtx.entry)) => {
+    (ctx: SemanticCtx.t): (list(ProofCtx.entry), list(ProofCtx.entry)) => {
   let all =
-    NewProofCtx.of_theorem_ctx(
-      ~builtins=NewAxioms.v,
+    ProofCtx.of_theorem_ctx(
+      ~builtins=Axioms.v,
       ~captured=ctx.captured,
-      NewSemanticCtx.get_ctx(ctx),
+      SemanticCtx.get_ctx(ctx),
     );
-  ListUtil.split_n(List.length(all) - List.length(NewAxioms.v), all);
+  ListUtil.split_n(List.length(all) - List.length(Axioms.v), all);
 };
 
 // The write box

@@ -118,7 +118,7 @@ let comparable = (e: Exp.t): Exp.t =>
  * definitions they name are unfolded where they differ. */
 let reaches = (goal: Picker.Goal.t, e: Exp.t, wanted: Exp.t): bool =>
   same(e, wanted)
-  || NewMatchExp.equal_modulo(~defs=Picker.Goal.env(goal), e, wanted);
+  || MatchExp.equal_modulo(~defs=Picker.Goal.env(goal), e, wanted);
 
 let rec unwrap = (e: Exp.t): Exp.t =>
   switch (Exp.term_of(e)) {
@@ -266,15 +266,15 @@ let rule_uses =
   let (scope, axioms) = Picker.scope_and_axioms(goal.ctx);
   scope
   @ axioms
-  |> List.filter(~f=(entry: NewProofCtx.entry) =>
+  |> List.filter(~f=(entry: ProofCtx.entry) =>
        !entry.is_captured
        && !entry.is_shadowed
        && !String.equal(entry.name, "refl")
        && Option.value_map(only, ~default=true, ~f=String.equal(entry.name))
      )
-  |> List.concat_map(~f=(entry: NewProofCtx.entry) => {
+  |> List.concat_map(~f=(entry: ProofCtx.entry) => {
        let rule =
-         NewProofRule.BoolReading.apply(~statics=Some(statics), entry.rule);
+         ProofRule.BoolReading.apply(~statics=Some(statics), entry.rule);
        /* A side that is just one of the rule's variables matches every
         * part, as `rewriteleft and_true` rewrites any `a` to `a && true`.
         * Such a step only wraps the goal, so it isn't proposed. */
@@ -322,7 +322,7 @@ let rule_uses =
                applies(side, compared)
                  ? {
                    let (l, r) =
-                     NewProofRule.Rewrite.apply(
+                     ProofRule.Rewrite.apply(
                        ~statics,
                        ~env=Picker.Goal.env(goal),
                        rule,
@@ -398,7 +398,7 @@ let candidates =
          |> Option.bind(_, ~f=node => at(node, EvalStep))
        );
   let refls =
-    NewMatchExp.find_refls(~statics, ~defs=env, part_compared)
+    MatchExp.find_refls(~statics, ~defs=env, part_compared)
     |> List.filter_map(~f=e => Exp.find_by_id(Exp.rep_id(e), part))
     |> List.filter_map(~f=node =>
          at(
@@ -650,10 +650,10 @@ let names =
   let (scope, axioms) = Picker.scope_and_axioms(goal.ctx);
   let named = (kind, entries) =>
     entries
-    |> List.filter(~f=(entry: NewProofCtx.entry) =>
+    |> List.filter(~f=(entry: ProofCtx.entry) =>
          !entry.is_captured && !entry.is_shadowed
        )
-    |> List.map(~f=(entry: NewProofCtx.entry) => (entry.name, kind));
+    |> List.map(~f=(entry: ProofCtx.entry) => (entry.name, kind));
   named(`Scope, scope) @ named(`Axiom, axioms);
 };
 

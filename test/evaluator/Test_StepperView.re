@@ -6,7 +6,7 @@ open Poly;
 
 module Rows = Web.StepperRows;
 module Picker = Web.StepperPicker;
-module Stepper = Web.NewStepperView;
+module Stepper = Web.StepperView;
 
 let parse_exp = Test_Evaluator_Prelude.parse_exp;
 let print = Test_ProofMap.print_exp;
@@ -20,7 +20,7 @@ module Fixture = {
     statics: CachedStatics.t,
     cell: Web.EvalResult.Model.t,
     id: Id.t,
-    theorem: Web.NewTheorems.Model.theorem,
+    theorem: Web.Theorems.Model.theorem,
     rows: list(Rows.t),
   };
 
@@ -46,8 +46,8 @@ module Fixture = {
       (~settings=settings, ~name, statics, cell: Web.EvalResult.Model.t): t => {
     let theorems = cell.theorems;
     switch (
-      Web.NewTheorems.Model.theorems(theorems)
-      |> List.find(~f=((_, thm: Web.NewTheorems.Model.theorem)) =>
+      Web.Theorems.Model.theorems(theorems)
+      |> List.find(~f=((_, thm: Web.Theorems.Model.theorem)) =>
            thm.name == name
          )
     ) {
@@ -121,7 +121,7 @@ let kind = (row: Rows.t): string =>
   switch (row.kind) {
   | Hole => "hole"
   | End => "end"
-  | Step(_) => Web.NewStepperView.View.justification(row.step)
+  | Step(_) => Web.StepperView.View.justification(row.step)
   };
 
 let kinds = (rows: list(Rows.t)) => List.map(~f=kind, rows);
@@ -160,7 +160,7 @@ let last = (rows: list(Rows.t)): Rows.t =>
 let facts = (row: Rows.t): list((string, string)) =>
   switch (Rows.ctx(row)) {
   | Some(ctx) =>
-    NewSemanticCtx.facts(ctx)
+    SemanticCtx.facts(ctx)
     |> List.map(~f=((name, _, e)) => (name, print(e)))
   | None => Alcotest.fail("the row has no scope")
   };
@@ -856,7 +856,7 @@ module State = {
         let again =
           Stepper.Update.calculate(
             ~program=f.theorem.program,
-            ~settings=Web.NewTheorems.with_proof_settings(settings),
+            ~settings=Web.Theorems.with_proof_settings(settings),
             f.rows,
             f.theorem.stepper,
           );
@@ -1149,10 +1149,8 @@ module State = {
         let names = src =>
           Fixture.statics(src)
           |> Fixture.calculate(~is_edited=true, _, Web.EvalResult.Model.init)
-          |> (cell => Web.NewTheorems.Model.theorems(cell.theorems))
-          |> List.map(~f=((_, thm: Web.NewTheorems.Model.theorem)) =>
-               thm.name
-             );
+          |> (cell => Web.Theorems.Model.theorems(cell.theorems))
+          |> List.map(~f=((_, thm: Web.Theorems.Model.theorem)) => thm.name);
         let t = "theorem t = 1 == 1 proof ? in ";
         let u = "theorem u = 2 == 2 proof ? in ";
         check(
@@ -1193,7 +1191,7 @@ module State = {
           int,
           "two theorems",
           2,
-          List.length(Web.NewTheorems.Model.theorems(f.cell.theorems)),
+          List.length(Web.Theorems.Model.theorems(f.cell.theorems)),
         );
         let statics = Fixture.statics("theorem t = 1 == 1 proof ? in t");
         let cell = Fixture.calculate(~is_edited=true, statics, f.cell);
@@ -1202,9 +1200,7 @@ module State = {
           "only t is left",
           ["t"],
           Id.Map.bindings(cell.theorems.thm_map)
-          |> List.map(~f=((_, thm: Web.NewTheorems.Model.theorem)) =>
-               thm.name
-             ),
+          |> List.map(~f=((_, thm: Web.Theorems.Model.theorem)) => thm.name),
         );
       },
     ),
@@ -3317,7 +3313,7 @@ module Recreated = {
           bool,
           "and still proven",
           true,
-          Web.NewTheorems.Model.get_score(again.theorems) == Some((1., 1.)),
+          Web.Theorems.Model.get_score(again.theorems) == Some((1., 1.)),
         );
       },
     ),
@@ -3592,7 +3588,7 @@ module Redrawing = {
         let again =
           Stepper.Update.calculate(
             ~program=f.theorem.program,
-            ~settings=Web.NewTheorems.with_proof_settings(settings),
+            ~settings=Web.Theorems.with_proof_settings(settings),
             f.rows,
             f.theorem.stepper,
           );
@@ -3623,7 +3619,7 @@ module Redrawing = {
         let row = last(f.rows);
         let local = Fixture.local(f, row);
         let taken = ref([]);
-        let take = (render, event: Web.NewStepperEditor.View.event) =>
+        let take = (render, event: Web.StepperEditor.View.event) =>
           switch (event) {
           | TakeStep(i) =>
             Ui_effect.of_sync_fun(
