@@ -78,6 +78,17 @@ let test_status = () => {
     "incomplete",
     status({|theorem t = 1 + 1 == 2 proof ? in t|}),
   );
+  let score = src =>
+    Web.NewTheorems.Model.get_score(
+      Test_StepperView.Fixture.mk(src).cell.theorems,
+    );
+  let score_t = Alcotest.(option(pair(float(0.), float(0.))));
+  Alcotest.check(
+    score_t,
+    "an open condition scores 0",
+    Some((0., 1.)),
+    score(repro),
+  );
 };
 
 /* End to end: the repro theorem's goal reaches `true` but one obligation
