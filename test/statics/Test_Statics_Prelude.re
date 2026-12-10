@@ -308,6 +308,21 @@ let annotated_tree_test =
   );
 };
 
+/* The marks on the sub-expression whose term satisfies [pred]. */
+let subexp_marks =
+    (source, pred: Language.Exp.term => bool): list(Language.Mark.t) =>
+  Language.Id.Map.fold(
+    statics(parse_exp(source)),
+    ~init=None,
+    ~f=(~key as _, ~data as info: Language.Info.t, acc) =>
+    switch (acc, info) {
+    | (None, InfoExp({user_term, marks, _})) when pred(user_term.term) =>
+      Some(marks)
+    | _ => acc
+    }
+  )
+  |> Option.value(~default=[]);
+
 let inconsistent_typecheck = (name, exp) => {
   test_case(
     name,

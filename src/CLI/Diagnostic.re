@@ -55,6 +55,56 @@ let warning_string = (item: Language.Warning.list_item): string =>
    context. `severity` is the header prefix ("error" / "warning"). `fallback`
    is appended after the header when no source position can be resolved
    (used by errors to print the offending term). */
+/* Every id of the diagnosed term, so the caret spans the whole term (an
+   infix form such as `m.x` or `a + b` includes its operands) rather than
+   only the tile carrying the term's own id. */
+let ids_of_info = (info: Language.Info.t): list(Util.Id.t) =>
+  switch (Language.Info.any_of(info)) {
+  | None => [Language.Info.id_of(info)]
+  | Some(any) =>
+    let ids = ref([]);
+    let _ =
+      Language.Grammar.map_any_annotation(
+        (ann: Language.IdTagged.IdTag.t) => {
+          ids := ann.ids @ ids^;
+          ann;
+        },
+        any,
+      );
+    List.is_empty(ids^) ? [Language.Info.id_of(info)] : ids^;
+  };
+
+/* The smallest span covering the measured positions of [ids]. */
+let span_of_ids =
+    (measured: Haz3lcore.Measured.t, ids: list(Util.Id.t))
+    : option((Haz3lcore.Measured.Point.t, Haz3lcore.Measured.Point.t)) => {
+  let before = (a: Haz3lcore.Measured.Point.t, b: Haz3lcore.Measured.Point.t) =>
+    a.row < b.row || a.row == b.row && a.col <= b.col;
+  /* Only ids with a measurement: find_by_id warns on a miss, and a term
+     inside a folded projector has none. */
+  let measured_id = id =>
+    Util.Id.Map.mem(measured.tiles, id)
+    || Util.Id.Map.mem(measured.grout, id)
+    || Util.Id.Map.mem(measured.secondary, id)
+    || Util.Id.Map.mem(measured.projectors, id);
+  ids
+  |> List.filter(~f=measured_id)
+  |> List.filter_map(~f=id => Haz3lcore.Measured.find_by_id(id, measured))
+  |> List.fold_left(
+       ~f=
+         (acc, m: Haz3lcore.Measured.measurement) =>
+           switch (acc) {
+           | None => Some((m.origin, m.last))
+           | Some((origin, last)) =>
+             Some((
+               before(m.origin, origin) ? m.origin : origin,
+               before(last, m.last) ? m.last : last,
+             ))
+           },
+       ~init=None,
+     );
+};
+
 let format_diagnostic_with_location =
     (
       ~severity: string,
@@ -63,12 +113,12 @@ let format_diagnostic_with_location =
       ~source: string,
       ~path: string,
       measured: Haz3lcore.Measured.t,
-      id: Util.Id.t,
+      ids: list(Util.Id.t),
     )
     : string => {
   let header = severity ++ ": " ++ message;
-  switch (Haz3lcore.Measured.find_by_id(id, measured)) {
-  | Some({origin, last}) =>
+  switch (span_of_ids(measured, ids)) {
+  | Some((origin, last)) =>
     let lines = lines_of_string(source);
     let row = origin.row;
     let col = origin.col;
@@ -123,6 +173,21 @@ let located_id =
   |> Option.value(~default=id);
 };
 
+/* The whole span of the term when the editor shows it, else the nearest
+   enclosing term that has a position. */
+let located_ids =
+    (
+      ~info_map: Language.Statics.Map.t,
+      measured: Haz3lcore.Measured.t,
+      info: Language.Info.t,
+    ) => {
+  let ids = ids_of_info(info);
+  switch (span_of_ids(measured, ids)) {
+  | Some(_) => ids
+  | None => [located_id(~info_map, measured, info)]
+  };
+};
+
 let format_error_with_location =
     (
       ~source: string,
@@ -146,7 +211,7 @@ let format_error_with_location =
           ~source,
           ~path,
           measured,
-          located_id(~info_map, measured, info),
+          located_ids(~info_map, measured, info),
         ),
       );
     }
@@ -174,7 +239,7 @@ let format_warning_with_location =
           ~source,
           ~path,
           measured,
-          located_id(~info_map, measured, info),
+          located_ids(~info_map, measured, info),
         ),
       );
     }
