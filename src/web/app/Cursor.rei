@@ -1,0 +1,19 @@
+type cursor('update) = {
+  info: option(Language.Info.t),
+  implied_hole: Core.Lazy.t(option(Language.Info.t)),
+  selected_text: option(unit => string),
+  selection: option(Haz3lcore.Segment.t),
+  indicated_piece: option(Haz3lcore.Piece.t),
+  editor: option(Haz3lcore.Editor.t),
+  editor_read_only: bool,
+  editor_action: Haz3lcore.Action.t => option('update),
+  undo_action: option('update),
+  redo_action: option('update),
+  error_ids: list(Util.Id.t),
+  contextual_actions: list(ContextualAction.t),
+};
+let map: ('a => 'b, cursor('a)) => cursor('b);
+let map_opt: ('a => option('b), cursor('a)) => cursor('b);
+let empty: cursor('a);
+let with_actions: (list(ContextualAction.t), cursor('a)) => cursor('a);
+let (let+): (cursor('a), 'a => 'b) => cursor('b);

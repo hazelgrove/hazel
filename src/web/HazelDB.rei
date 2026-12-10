@@ -1,0 +1,336 @@
+module IDBStore: {
+  type store =
+    Ezjs_min.t(
+      Ezjs_idb.Types.iDBObjectStore(
+        Ezjs_idb.StringTr.js,
+        Ezjs_idb.StringTr.js,
+      ),
+    );
+  type keys =
+    Ezjs_idb.Store(Ezjs_idb.StringTr)(Ezjs_idb.StringTr).keys =
+      | K(Ezjs_idb.StringTr.t)
+      | KR(Ezjs_min.t(Ezjs_idb.Types.iDBKeyRange(Ezjs_idb.StringTr.js)));
+  let create:
+    (
+      ~options: Ezjs_idb.db_options=?,
+      Ezjs_min.t(Ezjs_idb.Types.iDBDatabase),
+      string
+    ) =>
+    store;
+  let store:
+    (
+      ~mode: Ezjs_idb.mode=?,
+      Ezjs_min.t(Ezjs_idb.Types.iDBDatabase),
+      string
+    ) =>
+    store;
+  let add:
+    (
+      ~callback: Ezjs_idb.StringTr.t => unit=?,
+      ~error:
+        Js_of_ocaml.Js.t(Ezjs_idb.Types.iDBRequest(Ezjs_idb.StringTr.js)) =>
+        unit
+          =?,
+      ~key: Ezjs_idb.StringTr.t=?,
+      store,
+      Ezjs_idb.StringTr.t
+    ) =>
+    unit;
+  let put:
+    (
+      ~callback: Ezjs_idb.StringTr.js => unit=?,
+      ~error:
+        Js_of_ocaml.Js.t(Ezjs_idb.Types.iDBRequest(Ezjs_idb.StringTr.js)) =>
+        unit
+          =?,
+      ~key: Ezjs_idb.StringTr.t=?,
+      store,
+      Ezjs_idb.StringTr.t
+    ) =>
+    unit;
+  let range:
+    (
+      ~olower: bool=?,
+      ~oupper: bool=?,
+      ~lower: Ezjs_idb.StringTr.t=?,
+      ~upper: Ezjs_idb.StringTr.t=?,
+      unit
+    ) =>
+    keys;
+  let count:
+    (
+      ~error: Js_of_ocaml.Js.t(Ezjs_idb.Types.iDBRequest(int)) => unit=?,
+      ~key: keys=?,
+      store,
+      int => unit
+    ) =>
+    unit;
+  let get:
+    (
+      ~error:
+        Js_of_ocaml.Js.t(
+          Ezjs_idb.Types.iDBRequest(Ezjs_min.aopt(Ezjs_idb.StringTr.js)),
+        ) =>
+        unit
+          =?,
+      Ezjs_min.t(
+        Ezjs_idb.Types.iDBObjectStore(
+          Ezjs_idb.StringTr.js,
+          Ezjs_idb.StringTr.js,
+        ),
+      ),
+      option(Ezjs_idb.StringTr.t) => unit,
+      keys
+    ) =>
+    unit;
+  let get_all:
+    (
+      ~error:
+        Js_of_ocaml.Js.t(
+          Ezjs_idb.Types.iDBRequest(
+            Ezjs_min.t(Ezjs_min.js_array(Ezjs_idb.StringTr.js)),
+          ),
+        ) =>
+        unit
+          =?,
+      ~key: keys=?,
+      ~count: int=?,
+      Ezjs_min.t(
+        Ezjs_idb.Types.iDBObjectStore(
+          Ezjs_idb.StringTr.js,
+          Ezjs_idb.StringTr.js,
+        ),
+      ),
+      list(Ezjs_idb.StringTr.t) => unit
+    ) =>
+    unit;
+  let get_key:
+    (
+      ~error:
+        Js_of_ocaml.Js.t(
+          Ezjs_idb.Types.iDBRequest(Ezjs_min.aopt(Ezjs_idb.StringTr.js)),
+        ) =>
+        unit
+          =?,
+      Ezjs_min.t(Ezjs_idb.Types.iDBObjectStore(Ezjs_idb.StringTr.js, 'a)),
+      option(Ezjs_idb.StringTr.t) => unit,
+      keys
+    ) =>
+    unit;
+  let get_all_keys:
+    (
+      ~error:
+        Js_of_ocaml.Js.t(
+          Ezjs_idb.Types.iDBRequest(
+            Ezjs_min.t(Ezjs_min.js_array(Ezjs_idb.StringTr.js)),
+          ),
+        ) =>
+        unit
+          =?,
+      ~key: keys=?,
+      ~count: int=?,
+      Ezjs_min.t(Ezjs_idb.Types.iDBObjectStore(Ezjs_idb.StringTr.js, 'a)),
+      list(Ezjs_idb.StringTr.t) => unit
+    ) =>
+    unit;
+  let delete:
+    (
+      ~callback: Ezjs_min.aopt(unit) => unit=?,
+      ~error:
+        Js_of_ocaml.Js.t(Ezjs_idb.Types.iDBRequest(Ezjs_min.aopt(unit))) =>
+        unit
+          =?,
+      Ezjs_min.t(Ezjs_idb.Types.iDBObjectStore(Ezjs_idb.StringTr.js, 'a)),
+      keys
+    ) =>
+    unit;
+  let iter:
+    (
+      ~error:
+        Js_of_ocaml.Js.t(
+          Ezjs_idb.Types.iDBRequest(
+            Ezjs_min.aopt(
+              Ezjs_min.t(
+                Ezjs_idb.Types.iDBCursorWithValue(
+                  Ezjs_idb.StringTr.js,
+                  Ezjs_idb.StringTr.js,
+                ),
+              ),
+            ),
+          ),
+        ) =>
+        unit
+          =?,
+      ~key: keys=?,
+      ~direction: Ezjs_idb.direction=?,
+      Ezjs_min.t(
+        Ezjs_idb.Types.iDBObjectStore(
+          Ezjs_idb.StringTr.js,
+          Ezjs_idb.StringTr.js,
+        ),
+      ),
+      (Ezjs_idb.StringTr.t, Ezjs_idb.StringTr.t) => unit
+    ) =>
+    unit;
+  let fold:
+    (
+      ~error:
+        Js_of_ocaml.Js.t(
+          Ezjs_idb.Types.iDBRequest(
+            Ezjs_min.aopt(
+              Ezjs_min.t(
+                Ezjs_idb.Types.iDBCursorWithValue(
+                  Ezjs_idb.StringTr.js,
+                  Ezjs_idb.StringTr.js,
+                ),
+              ),
+            ),
+          ),
+        ) =>
+        unit
+          =?,
+      ~key: keys=?,
+      ~direction: Ezjs_idb.direction=?,
+      Ezjs_min.t(
+        Ezjs_idb.Types.iDBObjectStore(
+          Ezjs_idb.StringTr.js,
+          Ezjs_idb.StringTr.js,
+        ),
+      ),
+      (Ezjs_idb.StringTr.t, Ezjs_idb.StringTr.t, 'a) => 'a,
+      'a,
+      'a => unit
+    ) =>
+    unit;
+  let iter_keys:
+    (
+      ~error:
+        Js_of_ocaml.Js.t(
+          Ezjs_idb.Types.iDBRequest(
+            Ezjs_min.aopt(
+              Ezjs_min.t(
+                Ezjs_idb.Types.iDBCursor(
+                  Ezjs_idb.StringTr.js,
+                  Ezjs_idb.StringTr.js,
+                ),
+              ),
+            ),
+          ),
+        ) =>
+        unit
+          =?,
+      ~key: keys=?,
+      ~direction: Ezjs_idb.direction=?,
+      Ezjs_min.t(
+        Ezjs_idb.Types.iDBObjectStore(
+          Ezjs_idb.StringTr.js,
+          Ezjs_idb.StringTr.js,
+        ),
+      ),
+      Ezjs_idb.StringTr.t => unit
+    ) =>
+    unit;
+  let fold_keys:
+    (
+      ~error:
+        Js_of_ocaml.Js.t(
+          Ezjs_idb.Types.iDBRequest(
+            Ezjs_min.aopt(
+              Ezjs_min.t(
+                Ezjs_idb.Types.iDBCursor(
+                  Ezjs_idb.StringTr.js,
+                  Ezjs_idb.StringTr.js,
+                ),
+              ),
+            ),
+          ),
+        ) =>
+        unit
+          =?,
+      ~key: keys=?,
+      ~direction: Ezjs_idb.direction=?,
+      Ezjs_min.t(
+        Ezjs_idb.Types.iDBObjectStore(
+          Ezjs_idb.StringTr.js,
+          Ezjs_idb.StringTr.js,
+        ),
+      ),
+      (Ezjs_idb.StringTr.t, 'a) => 'a,
+      'a,
+      'a => unit
+    ) =>
+    unit;
+  let clear:
+    (
+      ~error:
+        Js_of_ocaml.Js.t(Ezjs_idb.Types.iDBRequest(Ezjs_min.aopt(unit))) =>
+        unit
+          =?,
+      ~callback: unit => unit=?,
+      Ezjs_min.t(
+        Ezjs_idb.Types.iDBObjectStore(
+          Ezjs_idb.StringTr.js,
+          Ezjs_idb.StringTr.js,
+        ),
+      )
+    ) =>
+    unit;
+  let create_index_options:
+    Ezjs_idb.index_options => Ezjs_min.t(Ezjs_idb.Types.create_index_options);
+  let create_index:
+    (
+      ~options: Ezjs_idb.index_options=?,
+      Ezjs_min.t(
+        Ezjs_idb.Types.iDBObjectStore(
+          Ezjs_idb.StringTr.js,
+          Ezjs_idb.StringTr.js,
+        ),
+      ),
+      string,
+      string
+    ) =>
+    Ezjs_min.t(
+      Ezjs_idb.Types.iDBIndex(Ezjs_idb.StringTr.js, Ezjs_idb.StringTr.js),
+    );
+  let delete_index:
+    (
+      Ezjs_min.t(
+        Ezjs_idb.Types.iDBObjectStore(
+          Ezjs_idb.StringTr.js,
+          Ezjs_idb.StringTr.js,
+        ),
+      ),
+      string
+    ) =>
+    unit;
+  let get_index:
+    (
+      Ezjs_min.t(
+        Ezjs_idb.Types.iDBObjectStore(
+          Ezjs_idb.StringTr.js,
+          Ezjs_idb.StringTr.js,
+        ),
+      ),
+      string
+    ) =>
+    Ezjs_min.t(
+      Ezjs_idb.Types.iDBIndex(Ezjs_idb.StringTr.js, Ezjs_idb.StringTr.js),
+    );
+};
+type db = Ezjs_min.t(Ezjs_idb.Types.iDBDatabase);
+let db_name_for_branch: string => string;
+let db_name: string;
+let log_table: string;
+let kv_table: string;
+let log_store: db => IDBStore.store;
+let kv_store: db => IDBStore.store;
+let with_db: (Ezjs_min.t(Ezjs_idb.Types.iDBDatabase) => unit) => unit;
+let cache: ref(Util.Maps.StringMap.t(string));
+let kv_save: (string, string) => unit;
+let kv_get: string => option(string);
+let kv_clear: (~callback: unit => unit=?, unit) => unit;
+let kv_load_all: (list((string, string)) => unit) => unit;
+let log_add: (string, string) => unit;
+let log_get_all: (list(string) => unit) => unit;
+let log_clear: (~callback: unit => unit=?, unit) => unit;
+let clear_all: (~callback: unit => unit=?, unit) => unit;

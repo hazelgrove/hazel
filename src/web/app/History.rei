@@ -1,0 +1,46 @@
+let capped_undo_stack_size: int;
+module Model: {
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type state = Page.Model.t;
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type t = {
+    current: state,
+    undo_stack: list(Updated.t(state)),
+    redo_stack: list(Updated.t(state)),
+  };
+  let equal: ('a, 'a) => bool;
+  let load: unit => t;
+  let reset: (~font_metrics: FontMetrics.t=?, unit) => t;
+};
+module Update: {
+  let keep_environment: (~from: Model.state, Model.state) => Model.state;
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type t = Page.Update.t;
+  let update:
+    (
+      ~import_log: string => unit,
+      ~get_log_and: (string => unit) => unit,
+      ~schedule_action: t => unit,
+      t,
+      Model.t
+    ) =>
+    Updated.t(Model.t);
+  let calculate:
+    (
+      ~schedule_action: t => unit,
+      ~is_edited: bool,
+      ~dynamics: bool,
+      Model.t
+    ) =>
+    Model.t;
+};
+module View: {
+  let view:
+    (
+      ~get_log_and: (string => unit) => unit,
+      ~inject: Update.t => Ui_effect.t(unit),
+      Model.t,
+      ~log_model: LogSidebar.Model.t
+    ) =>
+    Virtual_dom.Vdom.Node.t;
+};
