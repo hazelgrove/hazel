@@ -15,6 +15,15 @@ let tests = (
       )
     ),
     test_case(
+      "Unknown argument label does not reduce a function application",
+      `Quick,
+      () =>
+      parse_and_evaluate_test(
+        "(fun (a=x : Int, b=y : Int) -> x)(?=1, b=2)",
+        "let f = fun (a=x : Int, b=y : Int) -> x in f(?=1, b=2)",
+      )
+    ),
+    test_case(
       "Equality after extension keeps unknown labels indeterminate", `Quick, () =>
       parse_and_evaluate_test(
         "(?=1, b=2) == (?=1, b=2)",

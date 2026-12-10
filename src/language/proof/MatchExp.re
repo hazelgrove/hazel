@@ -334,10 +334,12 @@ and match_pat = (pat_r: Pat.t, pat: Pat.t): option(alphas) =>
   | (Tuple(xs), Tuple(ys)) when List.length(xs) == List.length(ys) =>
     ListUtil.fold_left_opt(
       (alphas, (x, y)) =>
-        Option.equal(
-          String.equal,
-          TupleEntry.label_name(x),
-          TupleEntry.label_name(y),
+        (
+          switch (TupleEntry.labels_agree(x, y)) {
+          | Some(true) => true
+          | Some(false)
+          | None => false
+          }
         )
           ? match_pat(TupleEntry.value(x), TupleEntry.value(y))
             |> Option.map(~f=alphas1 => alphas1 @ alphas)

@@ -194,7 +194,10 @@ let dhpat_extend_ctx = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) =>
         );
       /* an entry fits a field with no label or its own label */
       let entry_var_entry = (entry, typ: Typ.t) =>
-        switch (TupleEntry.label_name(entry), Typ.match_tup_label(typ)) {
+        switch (
+          TupleEntry.known_label_name(entry),
+          Typ.match_tup_label(typ),
+        ) {
         | (Some(l), Some((l', _))) when !LabeledTuple.equal_label(l, l') =>
           None
         | _ => dhpat_var_entry(TupleEntry.value(entry), typ)
