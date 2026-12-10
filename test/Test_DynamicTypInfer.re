@@ -221,7 +221,7 @@ let uncoloured_tiles_test = (name: string, code: string) =>
         [],
         Test_TypToSegment.tile_ids(seg)
         |> List.filter(~f=id => !Id.Set.mem(dynamic_ids, id))
-        |> List.map(~f=id => Id.str8(id)),
+        |> List.map(~f=Id.str8),
       );
     },
   );

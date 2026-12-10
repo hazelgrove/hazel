@@ -101,11 +101,7 @@ module M: Projector = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type action = unit;
 
-  let init = (any: Language.Any.t) =>
-    switch (string_of(any)) {
-    | Some(_) => Some()
-    | None => None
-    };
+  let init = (any: Language.Any.t) => Option.map(string_of(any), ~f=ignore);
 
   let focus_keyboard = (id: Id.t, d: Direction.t) => {
     JsUtil.get_elem_by_id(Id.cls(id))##focus;
@@ -129,8 +125,8 @@ module M: Projector = {
   let elaborate_syntax = false;
   let placeholder = (_, info) => {
     let str = info |> get;
-    /* Rows and widest line in display columns (StringUtil.max_line_width
-     * counts grapheme clusters, which undercounts wide glyphs). */
+    /* Rows and widest line in display columns, so wide glyphs count
+     * twice. */
     let (rows, cols) = Unicode.Width.bounding_box_for(str);
     ProjectorCore.Shape.{
       vertical: Block(rows),
