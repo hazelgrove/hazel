@@ -452,5 +452,156 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "cursor inspector displays kinds for parameterized types and kind errors",
+      `Quick,
+      () => {
+        let globals =
+          Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
+        let render_typ = (info: Info.t): string =>
+          switch (info) {
+          | InfoTyp({cls, marks, message, ctx, warnings, _}) =>
+            Web.CursorInspector.typ_view(
+              ~globals,
+              ~ctx,
+              cls,
+              ~marks,
+              ~message,
+              ~warnings,
+            )
+            |> H.unsafe_convert_exn
+            |> H.inner_text
+          | InfoTPat({cls, marks, message, ctx, warnings, _}) =>
+            Web.CursorInspector.tpat_view(
+              ~globals,
+              ~ctx,
+              cls,
+              ~marks,
+              ~message,
+              ~warnings,
+            )
+            |> H.unsafe_convert_exn
+            |> H.inner_text
+          | _ => fail("expected InfoTyp or InfoTPat")
+          };
+        /* Type-level function shows its kind */
+        let abs_infos = infos("type F = abs a -> [a] in 1");
+        let abs_typ =
+          find(abs_infos, ~f=info =>
+            switch (info) {
+            | InfoTyp({user_term: {term: TypAbs(_), _}, _}) => true
+            | _ => false
+            }
+          );
+        let abs_text = render_typ(abs_typ);
+        check(
+          bool,
+          "abs shows type function kind: " ++ abs_text,
+          true,
+          String.is_substring(abs_text, ~substring="type function of kind")
+          && String.is_substring(abs_text, ~substring="Type -> Type"),
+        );
+        /* Unapplied parameterized alias reports kind mismatch */
+        let unapplied_infos = infos("let x : Option = 1 in x");
+        let unapplied_opt =
+          find(unapplied_infos, ~f=info =>
+            switch (info) {
+            | InfoTyp({user_term: {term: Var(v), _}, _}) =>
+              String.equal(TyVar.written(v), "Option")
+            | _ => false
+            }
+          );
+        let unapplied_text = render_typ(unapplied_opt);
+        check(
+          bool,
+          "unapplied Option shows kind mismatch: " ++ unapplied_text,
+          true,
+          String.is_substring(
+            unapplied_text,
+            ~substring="Expected a type, found a type function of kind",
+          )
+          && String.is_substring(unapplied_text, ~substring="Type -> Type"),
+        );
+        /* Wrong arity reports expected vs actual arguments */
+        let arity_infos = infos("let x : Either(Int) = 1 in x");
+        let arity_ap =
+          find(arity_infos, ~f=info =>
+            switch (info) {
+            | InfoTyp({user_term: {term: TypParamAp(_), _}, _}) => true
+            | _ => false
+            }
+          );
+        let arity_text = render_typ(arity_ap);
+        check(
+          bool,
+          "Either(Int) shows arity mismatch: " ++ arity_text,
+          true,
+          String.is_substring(arity_text, ~substring="expects")
+          && String.is_substring(arity_text, ~substring="2")
+          && String.is_substring(arity_text, ~substring="got")
+          && String.is_substring(arity_text, ~substring="1"),
+        );
+        /* Parameterized alias head distinguishes Type alias vs Type parameter */
+        let param_infos =
+          infos(
+            "type Pair(a, b) = (a, b) in let x : Pair(Int, Bool) = (1, true) in x",
+          );
+        let param_a =
+          find(param_infos, ~f=info =>
+            switch (info) {
+            | InfoTPat({user_term: {term: Var(v), _}, _}) =>
+              String.equal(TyVar.written(v), "a")
+            | _ => false
+            }
+          );
+        check(
+          string,
+          "parameter a cls_label",
+          "Type parameter",
+          Info.cls_label(param_a),
+        );
+        let alias_pair =
+          find(param_infos, ~f=info =>
+            switch (info) {
+            | InfoTPat({user_term: {term: Var(v), _}, _}) =>
+              String.equal(TyVar.written(v), "Pair")
+            | _ => false
+            }
+          );
+        check(
+          string,
+          "alias Pair cls_label",
+          "Type alias",
+          Info.cls_label(alias_pair),
+        );
+        /* Module parameterized type M.L(Int): M links to module binding */
+        let mod_infos =
+          infos(
+            "module M = { type L(a) = + Nil + Cons(a, L(a)) } in let x : M.L(Int) = Nil in x",
+          );
+        let m_binding =
+          find(mod_infos, ~f=info =>
+            switch (info) {
+            | InfoPat({user_term: {term: Var("M"), _}, _}) => true
+            | _ => false
+            }
+          )
+          |> Info.id_of;
+        let m_typ_use =
+          find(mod_infos, ~f=info =>
+            switch (info) {
+            | InfoTyp({user_term: {term: Var(v), _}, _}) =>
+              String.equal(TyVar.written(v), "M")
+            | _ => false
+            }
+          );
+        check(
+          option(testable(Id.pp, Id.equal)),
+          "M in M.L(Int) jumps to module M",
+          Some(m_binding),
+          Info.get_binding_site(m_typ_use),
+        );
+      },
+    ),
   ],
 );
