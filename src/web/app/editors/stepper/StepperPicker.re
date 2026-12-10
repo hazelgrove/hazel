@@ -28,6 +28,9 @@ module Terms = {
       instantiation: None,
     });
 
+  let algebrite_step = (~replacement: Exp.t): TermBase.Proof.term =>
+    AlgebriteStep(embed_exp(replacement));
+
   /* `at <selector> index <index> do <step> end`, selecting the match of
    * `selector` with 0-based `index`; index 0 is written with no index. */
   let focus =
@@ -83,6 +86,7 @@ module Terms = {
     | Cases(_, _)
     | Induction(_, _)
     | AxiomStep(_)
+    | AlgebriteStep(_)
     | EvalStep
     | Focus(_) => None
     };

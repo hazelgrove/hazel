@@ -783,6 +783,7 @@ and Proof: {
       axiom(Util.Direction.Right, ~instantiation=inst(v, i), eq)
     | ProofAxiomRevWith(eq, v, i) =>
       axiom(Util.Direction.Left, ~instantiation=inst(v, i), eq)
+    | ProofAlgebrite(e) => algebrite_step(Exp.of_menhir_ast(e))
     | ProofEval => eval_step()
     | ProofFocus(index, selector, body) =>
       focus(~index, Exp.of_menhir_ast(selector), of_menhir_ast(body))
@@ -835,6 +836,7 @@ and Proof: {
       | (Left, Some((v, i))) =>
         AST.ProofAxiomRevWith(eq, Exp.of_core(v), Exp.of_core(i))
       };
+    | AlgebriteStep(e) => ProofAlgebrite(Exp.of_core(e))
     | EvalStep => ProofEval
     | Focus({index, selector, body}) =>
       ProofFocus(
