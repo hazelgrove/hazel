@@ -236,3 +236,7 @@
 .highlight-code-source-f {
   fill: var(--text-doc-6);
 }
+
+svg.shard[class*="highlight-code-source-"] {
+  z-index: calc(var(--select-z) + 1);
+}
