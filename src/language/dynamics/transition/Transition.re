@@ -1341,10 +1341,39 @@ module Transition = (EV: EV_MODE) => {
 let step_kind_is_unrenderable =
     (~settings: CoreSettings.Evaluation.t, kind: step_kind) =>
   switch (kind) {
+  | LetBind(_)
+  | TheoremBind
+  | Seq
+  | UpdateTest
+  | TypFunAp
+  | FunAp
+  | DeferredAp
+  | BuiltinAp(_)
+  | BinOp(_)
+  | Dot
+  | UnOp(_)
+  | ListCons
+  | ListConcat
+  | TupleExtension
+  | CaseApply
+  | Projection
+  | Conditional(_)
+  | RemoveTypeAlias
+  | RemoveUse
+  | InvalidStep
+  | VarLookup => false
   | Ascription
   | AscriptionAp
   | AscriptionTypAp => !settings.show_ascriptions
-  | _ => false
+  | FixUnwrap => !settings.show_fixpoints
+  | CompleteClosure
+  | CompleteFilter
+  | BuiltinWrap
+  | WrapClosure
+  | FixClosure
+  | MarkIncomparable
+  | RecordTheorem
+  | RemoveParens => true
   };
 
 let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
