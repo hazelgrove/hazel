@@ -187,6 +187,36 @@ let test_stepper_status = () => {
   check(string, "the array after get_status", "[0]", contents(h));
 };
 
+/* (#2873 follow-up review, F2) refreshing a step the stepper kept writes
+   nothing either: refresh_step lists the steps as get_status does. Before
+   the fix, it left a at [5] with no step taken */
+let test_stepper_refresh = () => {
+  let (h, a) = floats([0.]);
+  let m = apply("fun a -> set(cell(a, 0), 5.)", a);
+  let run =
+    Exp.fresh(Ap(Operators.Forward, Exp.fresh(BuiltinFun("run_act")), m));
+  let step =
+    switch (
+      EvaluatorStep.get_status(
+        ~settings=CoreSettings.on,
+        run,
+        Builtins.env_init,
+      )
+    ) {
+    | EvaluatorStep.AutoStep(step)
+    | EvaluatorStep.AvailableSteps([step, ..._]) => step
+    | AvailableSteps([]) => fail("no step to refresh")
+    };
+  let _ =
+    EvaluatorStep.refresh_step(
+      ~settings=CoreSettings.on,
+      run,
+      Builtins.env_init,
+      EvaluatorStep.persist(step),
+    );
+  check(string, "the array after refresh_step", "[0]", contents(h));
+};
+
 let tests = (
   "Evaluator: an action with a hole",
   [
@@ -233,6 +263,11 @@ let tests = (
       "the stepper's listing of the next steps writes nothing",
       `Quick,
       test_stepper_status,
+    ),
+    test_case(
+      "the stepper's refresh of a kept step writes nothing",
+      `Quick,
+      test_stepper_refresh,
     ),
   ],
 );
