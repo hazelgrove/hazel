@@ -1509,98 +1509,104 @@ and uexp_to_info_map =
           }
         );
 
-      switch (custom_statics) {
-      | Some(kind) =>
-        CustomStatics.custom_statics_deferred_ap(
-          ~elab_term=DeferredAp(fn_elab, args) |> rewrap,
-          ~ctx,
-          ~ancestors=ancestors_inclusive,
-          ~fn_info=fn,
-          kind,
-          (module
-           {
-             let uexp_to_info_map =
-                 (~ctx, ~ana=?, ~is_in_filter=?, ~ancestors=?, exp, m) =>
-               go(~ctx, ~ana?, ~is_in_filter?, ~ancestors?, exp, m);
-             let add = add;
-           }),
-          m,
-          arg_values,
-        )
-      | None =>
-        let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn.ty);
-        let num_args = List.length(args);
-        switch (MatchedTyp.args(ctx, ty_in, num_args)) {
-        | Ok(ty_ins) =>
-          let ((args_infos, args_elabs), m) =
-            map_m_go(
+      let (info, elab, m) =
+        switch (custom_statics) {
+        | Some(kind) =>
+          CustomStatics.custom_statics_deferred_ap(
+            ~elab_term=DeferredAp(fn_elab, args) |> rewrap,
+            ~ctx,
+            ~ancestors=ancestors_inclusive,
+            ~fn_info=fn,
+            kind,
+            (module
+             {
+               let uexp_to_info_map =
+                   (~ctx, ~ana=?, ~is_in_filter=?, ~ancestors=?, exp, m) =>
+                 go(~ctx, ~ana?, ~is_in_filter?, ~ancestors?, exp, m);
+               let add = add;
+             }),
+            m,
+            arg_values,
+          )
+        | None =>
+          let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn.ty);
+          let num_args = List.length(args);
+          switch (MatchedTyp.args(ctx, ty_in, num_args)) {
+          | Ok(ty_ins) =>
+            let ((args_infos, args_elabs), m) =
+              map_m_go(
+                m,
+                List.map(
+                  ~f=LabeledTupleStaticsHelpers.value_ana(ctx),
+                  ty_ins,
+                ),
+                arg_values,
+              );
+            let arg_co_ctx =
+              CoCtx.union(List.map(~f=Info.exp_co_ctx, args_infos));
+            let arg_probe_targets =
+              SubexpProbeTargets.union_all(
+                List.map(~f=Info.exp_probe_targets, args_infos),
+              );
+            let ty_in' =
+              List.zip_exn(ty_ins, arg_values)
+              |> List.filter(~f=((_, e)) => Exp.is_deferral(e))
+              |> List.map(~f=fst)
+              |> (
+                fun
+                | [x] => x
+                | xs => Prod(xs) |> Typ.temp
+              );
+            add(
+              ~elab_term=
+                DeferredAp(fn_elab, TupleEntry.with_values(args, args_elabs))
+                |> rewrap,
+              ~elab_syn_ty=Arrow(ty_in', ty_out) |> Typ.temp,
+              ~marks=[],
+              ~co_ctx=CoCtx.union([fn.co_ctx, arg_co_ctx]),
+              ~probe_targets=
+                SubexpProbeTargets.union_all([
+                  fn.probe_targets,
+                  arg_probe_targets,
+                ]),
               m,
-              List.map(~f=LabeledTupleStaticsHelpers.value_ana(ctx), ty_ins),
-              arg_values,
             );
-          let arg_co_ctx =
-            CoCtx.union(List.map(~f=Info.exp_co_ctx, args_infos));
-          let arg_probe_targets =
-            SubexpProbeTargets.union_all(
-              List.map(~f=Info.exp_probe_targets, args_infos),
+          | Error(expected) =>
+            let ty_ins =
+              List.init(num_args, ~f=_ => Unknown(Internal) |> Typ.temp);
+            let ((arg_infos, args_elabs), m) =
+              map_m_go(m, ty_ins, arg_values);
+            let arg_co_ctx =
+              CoCtx.union(List.map(~f=Info.exp_co_ctx, arg_infos));
+            let arg_probe_targets =
+              SubexpProbeTargets.union_all(
+                List.map(~f=Info.exp_probe_targets, arg_infos),
+              );
+            add(
+              ~elab_term=
+                DeferredAp(fn_elab, TupleEntry.with_values(args, args_elabs))
+                |> rewrap,
+              ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
+              ~marks=[
+                IsBadPartialAp(
+                  ArityMismatch({
+                    expected,
+                    actual: num_args,
+                  }),
+                ),
+              ],
+              ~co_ctx=CoCtx.union([fn.co_ctx, arg_co_ctx]),
+              ~probe_targets=
+                SubexpProbeTargets.union_all([
+                  fn.probe_targets,
+                  arg_probe_targets,
+                ]),
+              m,
             );
-          let ty_in' =
-            List.zip_exn(ty_ins, arg_values)
-            |> List.filter(~f=((_, e)) => Exp.is_deferral(e))
-            |> List.map(~f=fst)
-            |> (
-              fun
-              | [x] => x
-              | xs => Prod(xs) |> Typ.temp
-            );
-          add(
-            ~elab_term=
-              DeferredAp(fn_elab, TupleEntry.with_values(args, args_elabs))
-              |> rewrap,
-            ~elab_syn_ty=Arrow(ty_in', ty_out) |> Typ.temp,
-            ~marks=[],
-            ~co_ctx=CoCtx.union([fn.co_ctx, arg_co_ctx]),
-            ~probe_targets=
-              SubexpProbeTargets.union_all([
-                fn.probe_targets,
-                arg_probe_targets,
-              ]),
-            m,
-          );
-        | Error(expected) =>
-          let ty_ins =
-            List.init(num_args, ~f=_ => Unknown(Internal) |> Typ.temp);
-          let ((arg_infos, args_elabs), m) =
-            map_m_go(m, ty_ins, arg_values);
-          let arg_co_ctx =
-            CoCtx.union(List.map(~f=Info.exp_co_ctx, arg_infos));
-          let arg_probe_targets =
-            SubexpProbeTargets.union_all(
-              List.map(~f=Info.exp_probe_targets, arg_infos),
-            );
-          add(
-            ~elab_term=
-              DeferredAp(fn_elab, TupleEntry.with_values(args, args_elabs))
-              |> rewrap,
-            ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
-            ~marks=[
-              IsBadPartialAp(
-                ArityMismatch({
-                  expected,
-                  actual: num_args,
-                }),
-              ),
-            ],
-            ~co_ctx=CoCtx.union([fn.co_ctx, arg_co_ctx]),
-            ~probe_targets=
-              SubexpProbeTargets.union_all([
-                fn.probe_targets,
-                arg_probe_targets,
-              ]),
-            m,
-          );
+          };
         };
-      };
+      /* The application owns its arguments' `=` tiles, as a tuple does */
+      (info, elab, add_info(TupleEntry.eq_ids(args), InfoExp(info), m));
     | Fun(p, e, typ, n) =>
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
       let (mode_pat, mode_body) = MatchedTyp.arrow_tolerant(ctx, ana);
