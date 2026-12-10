@@ -858,6 +858,141 @@ let golden_case = ((name, src)) =>
     },
   );
 
+let parameterized_types_vdom_case =
+  Alcotest.test_case(
+    "ExplainThis Vdom renders typfun, abs, and poly entries cleanly",
+    `Quick,
+    () => {
+      module H = Virtual_dom_test_helpers.Node_helpers;
+      let render_info = (info: Info.t): string =>
+        switch (ET.decide(~docs, Some(info))) {
+        | ET.Doc({group, form, explanation, _}) =>
+          let (node, _color_map) =
+            ET.mk_explanation(
+              ~globals,
+              ~inject=_ => Ui_effect.Ignore,
+              group.id,
+              form.id,
+              explanation,
+              docs,
+            );
+          node |> H.unsafe_convert_exn |> H.inner_text;
+        | _ => Alcotest.fail("expected ExplainThis Doc decision")
+        };
+      let find_info = (src: string, pred: Info.t => bool): Info.t => {
+        let info_map = info_map_of(src);
+        let found =
+          Id.Map.fold(
+            (id, info, acc) =>
+              Id.equal(id, Info.id_of(info)) && pred(info)
+                ? [info, ...acc] : acc,
+            info_map,
+            [],
+          );
+        switch (found) {
+        | [info] => info
+        | _ =>
+          Alcotest.failf(
+            "expected 1 matching info in %s, found %d",
+            src,
+            List.length(found),
+          )
+        };
+      };
+      let typfun_text =
+        render_info(
+          find_info(
+            "let swap : poly a, b -> (a, b) -> (b, a) = typfun a, b -> fun (x, y) -> (y, x) in swap@<Int, Bool>",
+            fun
+            | InfoExp({user_term: {term: TypFun(_), _}, _}) => true
+            | _ => false,
+          ),
+        );
+      Alcotest.(check(bool))(
+        "typfun explanation mentions type abstraction and poly: "
+        ++ typfun_text,
+        true,
+        String.is_substring(typfun_text, ~substring="type abstraction")
+        && String.is_substring(typfun_text, ~substring="poly"),
+      );
+      let abs_text =
+        render_info(
+          find_info(
+            "type F = abs a -> [a] in let x : F(Int) = [1] in x",
+            fun
+            | InfoTyp({user_term: {term: TypAbs(_), _}, _}) => true
+            | _ => false,
+          ),
+        );
+      Alcotest.(check(bool))(
+        "abs explanation mentions type function and kind Type -> Type: "
+        ++ abs_text,
+        true,
+        String.is_substring(abs_text, ~substring="type function")
+        && String.is_substring(abs_text, ~substring="Type -> Type"),
+      );
+      let poly_text =
+        render_info(
+          find_info(
+            "let f : poly a, b -> (a, b) -> a = typfun a, b -> fun (x, _) -> x in f@<Int, Bool>",
+            fun
+            | InfoTyp({user_term: {term: Poly(_), _}, _}) => true
+            | _ => false,
+          ),
+        );
+      Alcotest.(check(bool))(
+        "poly explanation mentions polymorphic type and typfun: " ++ poly_text,
+        true,
+        String.is_substring(poly_text, ~substring="polymorphic type")
+        && String.is_substring(poly_text, ~substring="typfun"),
+      );
+      /* Every embedded example on typfun/abs/poly forms analyzes error-free. */
+      let check_examples = (src: string, pred: Info.t => bool) => {
+        let info = find_info(src, pred);
+        switch (doc_of(~docs, info)) {
+        | None => Alcotest.fail("expected ExplainThis doc for " ++ src)
+        | Some(d) =>
+          List.iter(
+            d.form.examples,
+            ~f=(ex: Web.ExplainThisForm.example) => {
+              let exp = MakeTerm.go(Lazy.force(ex.term)).term;
+              let info_map = statics(exp);
+              let error_count =
+                Id.Map.fold(
+                  (_, i, acc) => Info.is_error(i) ? acc + 1 : acc,
+                  info_map,
+                  0,
+                );
+              Alcotest.(check(int))(
+                "example has 0 static errors: " ++ ex.message,
+                0,
+                error_count,
+              );
+            },
+          )
+        };
+      };
+      check_examples(
+        "typfun a -> fun x : a -> x",
+        fun
+        | InfoExp({user_term: {term: TypFun(_), _}, _}) => true
+        | _ => false,
+      );
+      check_examples(
+        "type F = abs a -> [a] in 1",
+        fun
+        | InfoTyp({user_term: {term: TypAbs(_), _}, _}) => true
+        | _ => false,
+      );
+      check_examples(
+        "type T(a, b) = (a, b) in let x : T(Int, Bool) = (1, true) in x",
+        fun
+        | InfoExp({user_term: {term: TyAlias(_), _}, _}) => true
+        | _ => false,
+      );
+    },
+  );
+
 let tests = (
   "ExplainThis",
   [
@@ -867,6 +1002,7 @@ let tests = (
     ),
     coverage_case,
     pairing_case,
+    parameterized_types_vdom_case,
     ...List.map(~f=golden_case, corpus),
   ],
 );
