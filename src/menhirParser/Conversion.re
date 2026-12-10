@@ -447,7 +447,8 @@ module rec Exp: {
     | Cons(e1, e2) => Cons(of_core(e1), of_core(e2))
     | ListConcat(e1, e2) => ListConcat(of_core(e1), of_core(e2))
     | Filter(Unresolved(e), body) => Filter(of_core(e), of_core(body))
-    | Filter(Filter(_), _)
+    | Filter(Filter({act, pat, ids: _}), body) =>
+      Filter(ApExp(FilterAction(act), of_core(pat)), of_core(body))
     | Filter(Residue(_), _) => raise(Failure("Residue not supported"))
     | TypAp(e, ty) => TypAp(of_core(e), Typ.of_core(ty))
     | UnOp(op, e) => UnOp(Operators.of_core_op_un(op), of_core(e))
