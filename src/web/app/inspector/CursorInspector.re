@@ -174,7 +174,7 @@ let view_type =
   ];
   let after_tag = tag => [span_c("binder-tag", [text(tag)])];
   let extras = (tile: Id.t): option(Code.extras) =>
-    switch (Id.Map.find_opt(tile, vars)) {
+    switch (Id.Map.find(vars, tile)) {
     | Some({site: None, tag: None, _})
     | None => None
     | Some({site, tag, _}) =>
@@ -1237,7 +1237,7 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
   let projector_err =
     switch (cursor.indicated_piece, cursor.editor) {
     | (Some(Projector({id, kind, _})), Some(editor)) =>
-      switch (Id.Map.find_opt(id, editor.syntax.projector_errors)) {
+      switch (Id.Map.find(editor.syntax.projector_errors, id)) {
       | Some(err) => Some((kind, err))
       | None => None
       }
