@@ -381,6 +381,12 @@ let corpus = [
   "let x : (Int, Bool) = (1, true) in x",
   "let f : Int -> Int = fun x -> x in f",
   "fun (x : [Int]) -> x",
+  "[1, true]",
+  "case 1 | 0 => 1 | _ => true end",
+  "type T = A | B(Int) in A",
+  "type T = A | B(Int) in B(1)",
+  "type T = A | B(Int) in B",
+  "case 1 end",
 ];
 
 let exp_positions = map =>
