@@ -381,13 +381,19 @@ let rewrite = (program: Exp.t): Exp.t => {
       None;
     | _ => None
     };
+  /* (Cyrus's follow-up review of #2859, F29) a definition is walked before the body after it, each bound in its
+     own let: OCaml evaluates a constructor's arguments right to left, so Let(p, into(def), go(body)) walked the body
+     first, and a later definition's chain reached an earlier one's functions, a wrong answer with no fallback */
   let rec go = (e: Exp.t): Exp.t =>
     switch (Exp.term_of(e)) {
     /* (dev: module M = { ... } in body is its own form) the module's members, then the rest */
-    | ModuleExp(mp, def, body) => {
+    | ModuleExp(mp, def, body) =>
+      let def = into(def);
+      let body = go(body);
+      {
         ...e,
-        term: ModuleExp(mp, into(def), go(body)),
-      }
+        term: ModuleExp(mp, def, body),
+      };
     | TyAlias(tp, t, body) =>
       chain := [([], (b => Exp.fresh(TyAlias(tp, t, b)))), ...chain^];
       {
@@ -396,15 +402,20 @@ let rewrite = (program: Exp.t): Exp.t => {
       };
     | Let(p, def, body) =>
       switch (accept(p, def)) {
-      | Some((p', def')) => {
-          ...e,
-          term: Let(p', def', go(body)),
-        }
-      | None =>
-        shadow(p);
+      | Some((p', def')) =>
+        let body = go(body);
         {
           ...e,
-          term: Let(p, into(def), go(body)),
+          term: Let(p', def', body),
+        };
+      | None =>
+        /* the definition sees what was in scope before it; its own names shadow only what comes after */
+        let def = into(def);
+        shadow(p);
+        let body = go(body);
+        {
+          ...e,
+          term: Let(p, def, body),
         };
       }
     | _ => e
@@ -422,8 +433,10 @@ let rewrite = (program: Exp.t): Exp.t => {
       }
     | Module(items) =>
       let saved = chain^;
+      let saved_shadowed = shadowed^;
       let items = List.map(items, ~f=member);
       chain := saved;
+      shadowed := saved_shadowed;
       {
         ...def,
         term: Module(items),
@@ -433,8 +446,10 @@ let rewrite = (program: Exp.t): Exp.t => {
     | Let(_)
     | TyAlias(_) =>
       let saved = chain^;
+      let saved_shadowed = shadowed^;
       let def = go(def);
       chain := saved;
+      shadowed := saved_shadowed;
       def;
     | _ => def
     }
@@ -447,10 +462,11 @@ let rewrite = (program: Exp.t): Exp.t => {
           term: ModLet(p', def'),
         }
       | None =>
+        let def = into(def);
         shadow(p);
         {
           ...item,
-          term: ModLet(p, into(def)),
+          term: ModLet(p, def),
         };
       }
     | ModType(tp, t) =>
