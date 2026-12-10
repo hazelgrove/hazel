@@ -10,11 +10,116 @@ open Poly;
 
 /* This file follows conventions in [docs/ui-architecture.md] */
 
+/* The cell's stepper is the theorem stepper over a hidden editor holding
+ * `theorem cell = ? proof <steps> in ?`. Its proof is real syntax, so
+ * picking a step patches it, its sub-editors splice into it, and the
+ * checker checks it, as in a theorem. Its goal is the cell's elaborated
+ * program rather than the statement. */
+module CellStepper = {
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type t = {
+    goal: Exp.t,
+    editor: CodeEditable.Model.t,
+    /* The hidden editor changed since its proof was last checked. */
+    edited: bool,
+    proof_map: ProofMap.t,
+    stepper: NewStepperView.Model.t,
+  };
+
+  let init = (elab: Exp.t): t => {
+    let zipper =
+      Haz3lcore.Parser.to_zipper(~root=Exp, "theorem cell = ? proof ? in ?")
+      |> Option.value(~default=Haz3lcore.Zipper.init());
+    {
+      goal:
+        elab |> Substitution.in_exp(Builtins.env_init) |> Exp.replace_all_ids,
+      editor:
+        CodeEditable.Model.mk(Haz3lcore.Editor.Model.mk(~root=Exp, zipper)),
+      edited: true,
+      proof_map: ProofMap.empty,
+      stepper: NewStepperView.Model.init,
+    };
+  };
+
+  let ctx =
+    NewSemanticCtx.of_ctx_and_env(
+      Builtins.ctx_init(None),
+      Builtins.closure_env,
+    );
+
+  let theorem_proof = (e: Exp.t): option(Proof.t) =>
+    switch (Exp.term_of(e)) {
+    | Theorem(_, _, proof, _) => Some(proof)
+    | _ => None
+    };
+
+  /* The proof as written. */
+  let proof = (cell: t): Proof.t =>
+    CodeEditable.Model.get_statics(cell.editor).term
+    |> theorem_proof
+    |> Option.value(~default=Proof.fresh(EmptyHole));
+
+  let calculate = (~settings: CoreSettings.t, cell: t): t =>
+    if (!cell.edited) {
+      cell;
+    } else {
+      let editor =
+        CodeEditable.Update.calculate(
+          ~settings,
+          ~is_edited=true,
+          ~stitch=x => x,
+          ~dynamics=Dynamics.Map.empty,
+          ~is_dynamic_term=false,
+          cell.editor,
+        );
+      let statics = CodeEditable.Model.get_statics(editor);
+      /* The checker checks the elaborated proof, which keeps the written
+       * proof's ids. */
+      let proof_map =
+        switch (
+          Option.bind(
+            Exp.find_by_id(Exp.rep_id(statics.term), statics.elaborated),
+            ~f=theorem_proof,
+          )
+        ) {
+        | Some(elaborated) =>
+          Evaluator.Proofs.check_proof(
+            ~statics=ProofStatics.of_info_map(statics.info_map),
+            ~ctx,
+            ~goal=cell.goal,
+            elaborated,
+          )
+        | None => ProofMap.empty
+        };
+      let cell = {
+        ...cell,
+        editor,
+        edited: false,
+        proof_map,
+      };
+      {
+        ...cell,
+        stepper:
+          NewStepperView.Update.calculate(
+            ~settings,
+            ~program={
+              info_map: statics.info_map,
+              typing: Ctx.empty,
+            },
+            StepperRows.chain(~proof_map, proof(cell)),
+            cell.stepper,
+          ),
+      };
+    };
+};
+
 module Model = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type display =
     | Evaluation(Calc.saved(option((Exp.t, CodeSelectable.Model.t))))
-    | Stepper(StepperView.Model.t);
+    | Stepper(CellStepper.t)
+    /* The stepper the new prover replaces, while it is off. */
+    | OldStepper(StepperView.Model.t);
 
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t = {
@@ -35,8 +140,16 @@ module Model = {
     old_theorems: Theorems.Model.t,
     /* Bumped with each evaluation request; replies to older ones are dropped. */
     request_gen: int,
+    /* The statics the latest request was built from. */
+    request_statics: option(Haz3lcore.CachedStatics.t),
+    /* The latest completed evaluation and the statics of its request,
+     * which Theorems checks proofs with. While a newer request is pending,
+     * or after it fails, the pair stays, so a proof is never checked
+     * against one program's statics and another's environment. */
+    checked: Calc.saved(option((Haz3lcore.CachedStatics.t, Dynamics.t))),
   };
 
+  /* What is saved: the old stepper's state. */
   [@deriving (show({with_path: false}), sexp, yojson)]
   type persistent = {
     stepper: option(StepperView.Model.persistent),
@@ -58,12 +171,14 @@ module Model = {
     theorems: NewTheorems.Model.init,
     old_theorems: Theorems.Model.init,
     request_gen: 0,
+    request_statics: None,
+    checked: Calc.Pending,
   };
 
   let persist = (model: t): persistent => {
     stepper:
       switch (model.display) {
-      | Stepper(stepper) => Some(StepperView.Model.persist(stepper))
+      | OldStepper(stepper) => Some(StepperView.Model.persist(stepper))
       | _ => None
       },
     theorems: Theorems.Model.persist(model.old_theorems),
@@ -74,8 +189,7 @@ module Model = {
     switch (p.stepper) {
     | Some(stepper) => {
         ...init,
-        result: Calc.NewValue(ProgramResult.awaiting_worker_ack),
-        display: Stepper(StepperView.Model.unpersist(stepper)),
+        display: OldStepper(StepperView.Model.unpersist(stepper)),
         old_theorems,
       }
     | None => {
@@ -142,12 +256,18 @@ module Update = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t =
     | ToggleStepper
-    | StepperAction(StepperView.Update.t)
+    | StepperAction(NewStepperView.Update.t)
+    /* Edits to the cell stepper's hidden editor: a picked step, or typing
+     * in one of its sub-editors. */
+    | StepperPatch(Haz3lcore.EditorTransform.patch)
+    | StepperEditorAction(CodeEditable.Update.t)
+    | OldStepperAction(StepperView.Update.t)
     | EvalEditorAction(CodeSelectable.Update.t)
-    | TheoremsAction(Theorems.Update.t)
     | UpdateResult(int, ProgramResult.t(ProgramResult.inner))
     | UpdateStreamingEval(int, IncrEval.outbox(EvaluatorState.t))
-    | MergeStreamingEval(int, IncrEval.outbox(EvaluatorState.t));
+    | MergeStreamingEval(int, IncrEval.outbox(EvaluatorState.t))
+    | TheoremsAction(NewTheorems.Update.t)
+    | OldTheoremsAction(Theorems.Update.t);
 
   /* Whether a cell the user can't edit still takes this action: evaluation
      results arrive as these whether or not the cell is editable. Exhaustive on
@@ -159,32 +279,89 @@ module Update = {
     | MergeStreamingEval(_) => true
     | ToggleStepper
     | StepperAction(_)
+    | StepperPatch(_)
+    | StepperEditorAction(_)
+    | OldStepperAction(_)
     | EvalEditorAction(_)
-    | TheoremsAction(_) => false
+    | TheoremsAction(_)
+    | OldTheoremsAction(_) => false
     };
 
   // Update is meant to make minimal changes to the model, and calculate will do the rest.
   let update = (~settings, action, model: Model.t): Updated.t(Model.t) => {
     switch (action, model) {
-    | (ToggleStepper, {display: Stepper(_), _}) =>
+    /* Toggling the stepper and its patches, from clicks in the stepper,
+     * leave the caret where it was, so they don't take the view back to
+     * it. */
+    | (ToggleStepper, {display: Stepper(_) | OldStepper(_), _}) =>
       {
         ...model,
         display: Evaluation(Calc.Pending),
       }
-      |> Updated.return
-    | (ToggleStepper, {display: Evaluation(_), _}) =>
+      |> Updated.return(~scroll=IfCaretVisible)
+    | (ToggleStepper, {display: Evaluation(_), _})
+        when !(settings: Settings.Model.t).core.evaluation.new_prover =>
       {
         ...model,
-        display: Stepper(StepperView.Model.init),
+        display: OldStepper(StepperView.Model.init),
       }
-      |> Updated.return
-    | (StepperAction(a), {display: Stepper(stepper), _}) =>
+      |> Updated.return(~scroll=IfCaretVisible)
+    | (ToggleStepper, {display: Evaluation(_), _}) =>
+      let elab = model.elab |> Calc.get_saved(Exp.fresh(EmptyHole));
+      {
+        ...model,
+        display: Stepper(CellStepper.init(elab)),
+      }
+      |> Updated.return(~scroll=IfCaretVisible);
+    | (StepperAction(a), {display: Stepper(cell), _}) =>
+      let* stepper = NewStepperView.Update.update(~settings, a, cell.stepper);
+      {
+        ...model,
+        display:
+          Stepper({
+            ...cell,
+            stepper,
+          }),
+      };
+    | (StepperPatch(patch), {display: Stepper(cell), _}) =>
+      let zipper =
+        Haz3lcore.EditorTransform.apply_patch(
+          cell.editor.editor.state.zipper,
+          patch,
+        );
+      {
+        ...model,
+        display:
+          Stepper({
+            ...cell,
+            editor: {
+              ...cell.editor,
+              editor: Haz3lcore.Editor.Model.mk(~root=Exp, zipper),
+            },
+            edited: true,
+          }),
+      }
+      |> Updated.return(~scroll=IfCaretVisible);
+    | (StepperEditorAction(a), {display: Stepper(cell), _}) =>
+      let* editor = CodeEditable.Update.update(~settings, a, cell.editor);
+      {
+        ...model,
+        display:
+          Stepper({
+            ...cell,
+            editor,
+            edited: true,
+          }),
+      };
+    | (StepperAction(_) | StepperPatch(_) | StepperEditorAction(_), _) =>
+      model |> Updated.raise_invalid_action
+    | (OldStepperAction(a), {display: OldStepper(stepper), _}) =>
       let* stepper = StepperView.Update.update(~settings, a, stepper);
       {
         ...model,
-        display: Stepper(stepper),
+        display: OldStepper(stepper),
       };
-    | (StepperAction(_), _) => model |> Updated.raise_invalid_action
+    | (OldStepperAction(_), _) => model |> Updated.raise_invalid_action
     | (
         EvalEditorAction(a),
         {display: Evaluation(Calculated(Some((exp, editor)))), _},
@@ -196,6 +373,13 @@ module Update = {
       };
     | (EvalEditorAction(_), _) => model |> Updated.raise_invalid_action
     | (TheoremsAction(action), _) =>
+      let* theorems =
+        NewTheorems.Update.update(~settings, action, model.theorems);
+      {
+        ...model,
+        theorems,
+      };
+    | (OldTheoremsAction(action), _) =>
       let* old_theorems =
         Theorems.Update.update(~settings, action, model.old_theorems);
       {
@@ -269,6 +453,8 @@ module Update = {
           theorems,
           old_theorems,
           request_gen,
+          request_statics,
+          checked,
         }: Model.t,
       ) => {
     // Check whether settings / elab / targets have changed
@@ -304,6 +490,7 @@ module Update = {
     let new_request =
       Calc.is_new(elab) || Calc.is_new(settings) || Calc.is_new(targets);
     let request_gen = new_request ? request_gen + 1 : request_gen;
+    let request_statics = new_request ? Some(statics) : request_statics;
 
     /* Previous incremental map, if the last evaluation produced one. Pull
      * from the saved field so it survives intermediate pending states
@@ -444,6 +631,14 @@ module Update = {
         };
       };
 
+    let checked =
+      switch (result, request_statics, checked) {
+      | (NewValue(ProgramResult.ResultOk({state, _})), Some(statics), _) =>
+        Calc.NewValue(Some((statics, dynamics_of_state(state))))
+      | (_, _, Calculated(checked)) => Calc.OldValue(checked)
+      | (_, _, Pending) => Calc.NewValue(None)
+      };
+
     let incr_eval =
       incr_eval
       |> {
@@ -461,7 +656,17 @@ module Update = {
         };
       };
 
+    /* Only the prover in use follows the program. The old stepper's
+       proofs are kept while the new prover is on. */
+    let new_prover = Calc.get_value(settings).evaluation.new_prover;
+
     // Calculate the display
+    let display =
+      switch (display) {
+      | Stepper(_) when !new_prover => Model.Evaluation(Calc.Pending)
+      | OldStepper(_) when new_prover => Model.Evaluation(Calc.Pending)
+      | display => display
+      };
     let display =
       switch (display) {
       | Evaluation(ev_display) =>
@@ -504,8 +709,15 @@ module Update = {
            )
         |> Calc.save
         |> (x => Model.Evaluation(x));
-      | Stepper(stepper) =>
+      /* A new program starts its proof over. */
+      | Stepper(cell) =>
+        let cell =
+          Calc.is_new(elab) ? CellStepper.init(Calc.get_value(elab)) : cell;
         Model.Stepper(
+          CellStepper.calculate(~settings=Calc.get_value(settings), cell),
+        );
+      | OldStepper(stepper) =>
+        Model.OldStepper(
           StepperView.Update.calculate(
             ~settings,
             ~ctx=
@@ -522,26 +734,37 @@ module Update = {
       };
 
     // HACK[Matt]: say that statics is updated iff dynamics is updated
-    let statics: Calc.t('a) =
+    let old_statics: Calc.t('a) =
       switch (dynamics) {
       | NewValue(_) => NewValue(statics)
       | OldValue(_) => OldValue(statics)
       };
-
-    /* Only the prover in use follows the program. The old stepper's
-       proofs are kept while the new prover is on. */
-    let new_prover = Calc.get_value(settings).evaluation.new_prover;
     let old_theorems =
       Calc.get_value(settings).dynamics && !new_prover
         ? old_theorems
-          |> Theorems.Update.calculate(~settings, ~statics, ~dynamics)
+          |> Theorems.Update.calculate(
+               ~settings,
+               ~statics=old_statics,
+               ~dynamics,
+             )
         : old_theorems;
 
     let theorems =
       !new_prover
         ? NewTheorems.Model.init
         : Calc.get_value(settings).dynamics
-            ? theorems |> NewTheorems.Update.calculate(~statics, ~dynamics)
+            ? NewTheorems.Update.calculate(
+                ~settings,
+                ~statics=Calc.map(_ => statics, elab),
+                ~checked,
+                ~checking=
+                  switch (Calc.get_value(result)) {
+                  | ResultPending(_) => true
+                  | ResultOk(_)
+                  | ResultFail(_) => false
+                  },
+                theorems,
+              )
             : theorems;
 
     (
@@ -560,6 +783,8 @@ module Update = {
         theorems,
         old_theorems,
         request_gen,
+        request_statics,
+        checked: checked |> Calc.save,
       }: Model.t
     );
   };
@@ -570,8 +795,10 @@ module Selection = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t =
     | Evaluation(CodeSelectable.Selection.t)
-    | Stepper(StepperView.Focus.t)
-    | Theorems(Theorems.Focus.t);
+    | Stepper(NewStepperView.Focus.t)
+    | Theorems(NewTheorems.Focus.t)
+    | OldStepper(StepperView.Focus.t)
+    | OldTheorems(Theorems.Focus.t);
 
   let get_cursor_info =
       (~inject, ~selection: t, mr: Model.t): cursor(Update.t) =>
@@ -584,22 +811,39 @@ module Selection = {
           editor,
         );
       Update.EvalEditorAction(ci);
-    | (Stepper(focus), Stepper(s)) =>
+    | (Stepper(focus), Stepper(cell)) =>
+      let+ ci =
+        NewStepperView.Focus.get_cursor_info(
+          ~inject=x => inject(Update.StepperAction(x)),
+          ~focus,
+          cell.stepper,
+        );
+      Update.StepperAction(ci);
+    | (OldStepper(focus), OldStepper(s)) =>
       let+ ci =
         StepperView.Focus.get_cursor_info(
-          ~inject=x => inject(Update.StepperAction(x)),
+          ~inject=x => inject(Update.OldStepperAction(x)),
           ~focus,
           s,
         );
-      Update.StepperAction(ci);
+      Update.OldStepperAction(ci);
     | (Evaluation(_), _) => Cursor.empty
     | (Stepper(_), _) => Cursor.empty
-    | (Theorems(focus), _) =>
+    | (OldStepper(_), _) => Cursor.empty
+    | (OldTheorems(focus), _) =>
       let+ ci =
         Theorems.Focus.get_cursor_info(
-          ~inject=x => inject(Update.TheoremsAction(x)),
+          ~inject=x => inject(Update.OldTheoremsAction(x)),
           ~focus,
           mr.old_theorems,
+        );
+      Update.OldTheoremsAction(ci);
+    | (Theorems(focus), _) =>
+      let+ ci =
+        NewTheorems.Focus.get_cursor_info(
+          ~inject=x => inject(Update.TheoremsAction(x)),
+          ~focus,
+          mr.theorems,
         );
       Update.TheoremsAction(ci);
     };
@@ -611,7 +855,9 @@ module View = {
 
   type event =
     | MakeActive(Selection.t)
-    | JumpTo(Id.t);
+    | JumpTo(Id.t)
+    /* Focus leaves the result for the cell's editor. */
+    | ReturnToEditor;
 
   let error_msg = (err: ProgramResult.error) =>
     switch (err) {
@@ -727,21 +973,70 @@ module View = {
           editor |> Calc.get_saved_exc(~print="result editor missing"),
         ),
       ]
-    | Stepper(s) =>
+    | OldStepper(s) =>
       StepperView.View.view(
         ~globals,
         ~selected=
           switch (selected) {
-          | Some(Stepper(s)) => Some(s)
+          | Some(OldStepper(s)) => Some(s)
           | _ => None
           },
         ~signal=
           fun
           | HideStepper => inject(ToggleStepper)
-          | MakeActive(s) => signal(MakeActive(Stepper(s))),
-        ~inject=x => inject(StepperAction(x)),
+          | MakeActive(s) => signal(MakeActive(OldStepper(s))),
+        ~inject=x => inject(OldStepperAction(x)),
         s,
       )
+    | Stepper(cell) =>
+      let stepper_view =
+        NewStepperView.View.view(
+          ~globals,
+          ~selected=
+            switch (selected) {
+            | Some(Stepper(s)) => Some(s)
+            | _ => None
+            },
+          ~signal=
+            fun
+            | HideStepper => inject(ToggleStepper)
+            | MakeActive(s) => signal(MakeActive(Stepper(s)))
+            | ReturnToEditor => signal(ReturnToEditor),
+          ~inject=x => inject(StepperAction(x)),
+          ~is_toplevel=true,
+          ~edit_syntax=patch => inject(StepperPatch(patch)),
+          ~backing={
+            model: cell.editor,
+            inject: a => inject(StepperEditorAction(a)),
+          },
+          ~proof_map=cell.proof_map,
+          CellStepper.proof(cell),
+          cell.stepper,
+        );
+      /* The stepper renders from the last proof map / elaboration it saw,
+       * so on evaluation failure it silently shows stale rows; surface the
+       * failure above them. */
+      switch (model.result |> Calc.get_value) {
+      | ResultFail(err) => [
+          div(
+            ~attrs=[
+              Attr.classes(["cell-item", "cell-result", "stepper-stale"]),
+            ],
+            [
+              div(
+                ~attrs=[Attr.classes(["error-msg"])],
+                [text(error_msg(err))],
+              ),
+              div(
+                ~attrs=[Attr.classes(["stale-note"])],
+                [text("Steps below show the last successful evaluation.")],
+              ),
+            ],
+          ),
+          ...stepper_view,
+        ]
+      | _ => stepper_view
+      };
     };
 
   let test_status_icon_view =
@@ -792,6 +1087,10 @@ module View = {
            | `Custom(Node.t)
          ]=`EvalResults,
         ~locked: bool,
+        /* Writes a patch into the cell's program. */
+        ~edit_syntax: Haz3lcore.EditorTransform.patch => Ui_effect.t(unit),
+        /* The cell's editor, which theorem steppers splice into. */
+        ~main_editor: CodeEditable.Channel.t,
         model: Model.t,
       ) =>
     switch (result_kind) {
@@ -807,7 +1106,7 @@ module View = {
         | Some(result) => [
             test_result_layer(
               ~font_metrics=globals.font_metrics,
-              ~measured=editor.syntax.measured,
+              ~measured=Haz3lcore.CachedSyntax.measured(editor.syntax),
               result,
             ),
           ]
@@ -816,18 +1115,31 @@ module View = {
       let theorems =
         result_kind == `NoTheorems
           ? []
-          : globals.settings.core.evaluation.new_prover
-              ? NewTheorems.View.view(model.theorems)
-              : Theorems.View.view(
+          : !globals.settings.core.evaluation.new_prover
+              ? Theorems.View.view(
+                  ~globals,
+                  ~take_focus=f => signal(MakeActive(OldTheorems(f))),
+                  ~inject=a => inject(OldTheoremsAction(a)),
+                  ~selected=
+                    switch (selected) {
+                    | Some(OldTheorems(f)) => Some(f)
+                    | _ => None
+                    },
+                  model.old_theorems,
+                )
+              : NewTheorems.View.view(
                   ~globals,
                   ~take_focus=f => signal(MakeActive(Theorems(f))),
+                  ~return_to_editor=signal(ReturnToEditor),
                   ~inject=a => inject(TheoremsAction(a)),
                   ~selected=
                     switch (selected) {
                     | Some(Theorems(f)) => Some(f)
                     | _ => None
                     },
-                  model.old_theorems,
+                  ~edit_syntax,
+                  ~main_editor,
+                  model.theorems,
                 );
       let theorems =
         List.is_empty(theorems)
@@ -862,7 +1174,7 @@ module View = {
         | Some(result) => [
             test_result_layer(
               ~font_metrics=globals.font_metrics,
-              ~measured=editor.syntax.measured,
+              ~measured=Haz3lcore.CachedSyntax.measured(editor.syntax),
               result,
             ),
           ]
@@ -885,7 +1197,7 @@ module View = {
             | Some(result) => [
                 test_result_layer(
                   ~font_metrics=globals.font_metrics,
-                  ~measured=editor.syntax.measured,
+                  ~measured=Haz3lcore.CachedSyntax.measured(editor.syntax),
                   result,
                 ),
               ]
@@ -902,7 +1214,7 @@ module View = {
         | Some(result) => [
             test_result_layer(
               ~font_metrics=globals.font_metrics,
-              ~measured=editor.syntax.measured,
+              ~measured=Haz3lcore.CachedSyntax.measured(editor.syntax),
               result,
             ),
           ]

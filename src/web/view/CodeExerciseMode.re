@@ -383,17 +383,25 @@ module Update = {
         };
       | None => Updated.return_quiet(model)
       }
-    | Editor(pos, ResultAction(result_action) as action)
+    | Editor(pos, (ResultAction(_) | PatchMainEditor(_)) as action)
         when
           CodeExercise.is_editable(pos, ~instructor_mode)
-          || EvalResult.Update.applies_to_read_only(result_action) =>
+          || (
+            switch (action) {
+            | ResultAction(result_action) =>
+              EvalResult.Update.applies_to_read_only(result_action)
+            | MainEditor(_)
+            | PatchMainEditor(_) => false
+            }
+          ) =>
       let cell = CodeExercise.get_stitched(pos, model.cells);
       let* new_cell = CellEditor.Update.update(~settings, action, cell);
       {
         ...model,
         cells: CodeExercise.put_stitched(pos, model.cells, new_cell),
       };
-    | Editor(_, ResultAction(_)) => Updated.raise_invalid_action(model) // TODO: I think this case should never happen
+    | Editor(_, ResultAction(_) | PatchMainEditor(_)) =>
+      Updated.raise_invalid_action(model) // TODO: I think this case should never happen
     | RefreshStatics =>
       CodeWithStatics.StaticsDebounce.force_on_next := true;
       model |> Updated.return_quiet(~recalculate=true);

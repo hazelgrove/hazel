@@ -178,7 +178,9 @@ module Proofs = {
   /* A theorem's proof checked in `scope`: the statement's outer `forall`s
    * are introduced first, so their variables enter the proof's context,
    * and the proof is checked against the rest, including any `==>`
-   * antecedents (which the proof introduces with `assume`). */
+   * antecedents (which the proof introduces with `assume`). The
+   * per-theorem stepper (`NewTheorems.re`) seeds its goal the same way, so
+   * the two agree. */
   let check_theorem =
       (~statics: ProofStatics.t, ~scope: NewSemanticCtx.t, ~statement, proof)
       : ProofMap.t => {
