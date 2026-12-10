@@ -2121,6 +2121,17 @@ let semantic_source = (z: Zipper.t): Segment.t =>
   |> Zipper.clear_unparsed_buffer
   |> Zipper.unselect_and_zip(~erase_buffer=true);
 
+/* A module body as the expression `{ body }`: a ModBody tile around the
+   segment, as FastParse reads text at the Mod root. */
+let mod_body_tile = (seg: Segment.t): Piece.t =>
+  Tile({
+    id: Id.mk(),
+    form: Form.Compound(ModBody),
+    sort: Sort.Exp,
+    shards: [0, 1],
+    children: [seg],
+  });
+
 /* The semantic term depends on the caret-free source alone, so it is
    memoized on that segment: a caret move or a selection changes the zipper
    but not its source, and reuses the parse. (Tutorial mode restitches its
@@ -2147,10 +2158,53 @@ let of_semantic_source =
 let from_zip_for_sem_with_completion = (z: Zipper.t, ~root: Sort.t) => {
   /* Semantic terms come from the canonical completion of the visible
    * segment (caret-independent, provenance-recorded), replacing the
-   * old caret-sensitive missing-shard dump. The ~root parameter matches the
-   * dev signature; completion is invoked at Exp. */
-  let _ = root;
-  of_semantic_source(semantic_source(z));
+   * old caret-sensitive missing-shard dump. Completion runs at Exp.
+   * An editor rooted at Mod holds a module body (members, no `in`): it
+   * is completed and read inside a ModBody tile, so its term is the
+   * Exp Module(items), the items carrying the editor's own ids, and
+   * the braces a fresh one. Every other root is read as Exp. */
+  let seg = semantic_source(z);
+  switch (root) {
+  | Sort.Mod =>
+    let result =
+      CanonicalCompletion.complete_segment_deep(
+        ~sort=Sort.Exp,
+        [mod_body_tile(seg)],
+      );
+    let masks = CanonicalCompletion.masks_of_records(result.shard_records);
+    /* the snapshot describes the editor's own segment, so without the
+       braces */
+    let completed =
+      switch (result.completed_seg) {
+      | [Tile({children: [inner], _})] => inner
+      | completed => completed
+      };
+    let made = go_impl(~masks, result.completed_seg);
+    /* A body with nothing written in it (whitespace, comments, and the
+       empty editor's own hole) is the empty module, not a module of one
+       hole */
+    let nothing_written =
+      List.for_all(seg, ~f=(p: Piece.t) =>
+        Piece.is_secondary(p) || Piece.is_grout(p)
+      );
+    (
+      nothing_written
+        ? {
+          ...made,
+          term: {
+            ...made.term,
+            term: Module([]),
+          },
+        }
+        : made,
+      {
+        source: seg,
+        completed,
+      },
+    );
+  /* memoized on the source, so a caret move reuses the parse (dev) */
+  | _ => of_semantic_source(seg)
+  };
 };
 
 /* Keyed on the (zipper, root) pair. Memoizing the curried function on the
@@ -2158,9 +2212,9 @@ let from_zip_for_sem_with_completion = (z: Zipper.t, ~root: Sort.t) => {
    completion and MakeTerm (Tutorial's stitch does, on every calculate).
    Results are whole-program terms and maps, hence the small bound. This
    outer memo only saves a repeat semantic_source on an equal zipper; the
-   caret-move win comes from of_semantic_source. root is part of the key
-   but ignored by the body (completion is always at Exp), so different roots
-   hold separate entries with equal results. */
+   caret-move win comes from of_semantic_source. root is part of the key:
+   an editor rooted at Mod is read inside a ModBody tile, every other root
+   as Exp. */
 let from_zip_for_sem_with_completion = {
   let memo =
     Core.Memo.general(~cache_size_bound=16, ((z, root)) =>
