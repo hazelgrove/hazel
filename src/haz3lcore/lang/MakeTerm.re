@@ -509,6 +509,7 @@ let rec go_s = (s: Sort.t, skel: Skel.t, seg: Segment.t): Any.t =>
   | Sig => Sig(sig_(unsorted(Sig, skel, seg)))
   | MPat => MPat(mpat(unsorted(MPat, skel, seg)))
   | Hyp => Hyp(hyp(unsorted(Hyp, skel, seg)))
+  | Proof => Proof(proof(unsorted(Proof, skel, seg)))
   | Any =>
     let sort = Segment.sort_of(skel, seg);
     if (sort == Any) {
@@ -935,8 +936,8 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         | (F(Compound(Let)), [Pat(pat), Exp(def)]) => Let(pat, def, r)
         | (F(Compound(ModuleExp)), [MPat(mp), Exp(def)]) =>
           ModuleExp(mp, def, r)
-        | (F(Compound(Theorem)), [Hyp(name), Exp(thm)]) =>
-          Theorem(name, thm, r)
+        | (F(Compound(Theorem)), [Hyp(name), Exp(thm), Proof(pf)]) =>
+          Theorem(name, thm, pf, r)
         | (F(Compound(FilterHide)), [Exp(filter)]) =>
           Filter(
             Filter({
@@ -1758,6 +1759,39 @@ and hyp_term: unsorted => TermBase.Hyp.term = {
   | (Op(_) | Pre(_) | Post(_) | Bin(_)) as tm => hole(tm);
 }
 
+and proof = unsorted => {
+  let term = proof_term(unsorted);
+  let lexeme = take_lexeme();
+  return(p => Proof(p), ~lexeme, ids(unsorted), term);
+}
+and proof_term: unsorted => Proof.term = {
+  let hole = unsorted => Proof.hole(kids_of_unsorted(unsorted));
+  fun
+  | Op(tiles) as tm =>
+    switch (tiles) {
+    | ([(_id, tile)], []) =>
+      switch (tile) {
+      | (F(Tok(t)), []) when is_hole_label(t) =>
+        set_lexeme(t);
+        hole(tm);
+      | (F(Compound(Parens)), [Proof(body)]) => Parens(body)
+      | (F(Compound(Parens)), [kid]) =>
+        /* Cross-sort parens (see the exp case) */
+        Parens(IdTagged.mk_internal([Id.mk()], Proof.hole([kid])))
+      | (F(Tok(t)), []) when t != " " && !Token.is_explicit_hole(t) =>
+        Invalid(t)
+      | _ => hole(tm)
+      }
+    | _ => hole(tm)
+    }
+  | Bin(Proof(p1), tiles, Proof(p2)) as tm =>
+    switch (tiles) {
+    | ([(_id, (F(Compound(CellJoin)), []))], []) => Seq(p1, p2)
+    | _ => hole(tm)
+    }
+  | (Pre(_) | Post(_) | Bin(_)) as tm => hole(tm);
+}
+
 and rul = (unsorted): Rul.t => {
   let e = exp(unsorted);
   let mk_rules = (scrut: Exp.t, rules, ids): Rul.t => {
@@ -1844,7 +1878,14 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
     | Tile({shards, children, _} as t) =>
       Aba.aba_triples(Aba.mk(shards, children))
       |> List.map(~f=((l, kid, r)) => {
-           let s = l + 1 == r ? List.nth_exn(Tile.mold(t).in_, l) : Sort.Any;
+           /* A tile stranded at a sort where its form has no row keeps
+              its shards but gets the Any-fallback mold, with no child
+              sorts, so a missing child sort is Any too. */
+           let s =
+             l + 1 == r
+               ? List.nth(Tile.mold(t).in_, l)
+                 |> Option.value(~default=Sort.Any)
+               : Sort.Any;
            go_s(s, Segment.skel(~sort=s, kid), kid);
          })
     };
@@ -1998,13 +2039,14 @@ let for_projection =
           switch (tpat(unsorted)) {
           | _ => Some(TPat(tpat(unsorted)))
           }
-        /* Rul case below prevents returning pseudo-terms
+        /* Rul cases below prevent returning pseudo-terms
          * consisting of case scrutinee + rule(s) */
         | Rul => None
         | Mod => Some(Mod(mod_(unsorted)))
         | Sig => Some(Sig(sig_(unsorted)))
         | MPat => Some(MPat(mpat(unsorted)))
         | Hyp => Some(Hyp(hyp(unsorted)))
+        | Proof => Some(Proof(proof(unsorted)))
         /* Default unresolved sort to Exp, matching go_s above.
          * Reject bare Tuple(_) for the same reason as the Exp
          * branch: at top level it isn't well-structured in

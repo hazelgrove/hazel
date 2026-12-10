@@ -562,7 +562,7 @@ module Transition = (EV: EV_MODE) => {
         });
       };
 
-    | Theorem({term: Var(n), _}, e, d1) =>
+    | Theorem({term: Var(n), _}, e, _pf, d1) =>
       let. _ = otherwise(env, d);
       let e' = Substitution.in_exp(env, e);
       /* A theorem is a judgment, not a value, so its name binds nothing

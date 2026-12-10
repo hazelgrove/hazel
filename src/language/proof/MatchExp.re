@@ -147,7 +147,7 @@ let rec match_exp =
     let* ctx = match_exp(alphas, ctx, d1, d2);
     match_exp(alphas' @ alphas, ctx, e1, e2);
   | (Let(_, _, _), _) => None
-  | (Theorem(h1, e3, e1), Theorem(h2, e4, e2)) =>
+  | (Theorem(h1, e3, _pf1, e1), Theorem(h2, e4, _pf2, e2)) =>
     let* () =
       OptUtil.some_if(
         Option.equal(String.equal, Hyp.name(h1), Hyp.name(h2)),

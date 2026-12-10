@@ -75,6 +75,7 @@ module Shape = {
     | MPat(_)
     | Hyp(_)
     | Drv(_)
+    | Proof(_)
     | Any () =>
       print_endline("Warning - LivelitProj.replace_model_term: not an Exp");
       start_term;
@@ -99,6 +100,7 @@ module M: Projector = {
     | Some(InfoSig(_))
     | Some(InfoMPat(_))
     | Some(InfoHyp(_))
+    | Some(InfoProof(_))
     | Some(Secondary(_))
     | None => None
     };
@@ -119,6 +121,7 @@ module M: Projector = {
     | MPat(_)
     | Hyp(_)
     | Drv(_)
+    | Proof(_)
     | Any () => None
     };
 

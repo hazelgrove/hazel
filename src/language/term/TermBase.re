@@ -80,6 +80,10 @@ type hyp_t = Grammar.hyp_t(IdTagged.IdTag.t);
 [@deriving (show({with_path: false}), sexp, yojson)]
 type hyp_term = Grammar.hyp_term(IdTagged.IdTag.t);
 [@deriving (show({with_path: false}), sexp, yojson)]
+type proof_t = Grammar.proof_t(IdTagged.IdTag.t);
+[@deriving (show({with_path: false}), sexp, yojson)]
+type proof_term = Grammar.proof_term(IdTagged.IdTag.t);
+[@deriving (show({with_path: false}), sexp, yojson)]
 type stepper_filter_kind_t = Grammar.stepper_filter_kind_t(IdTagged.IdTag.t);
 [@deriving (show({with_path: false}), sexp, yojson)]
 type type_hole = Grammar.type_hole(IdTagged.IdTag.t);
@@ -105,6 +109,7 @@ module rec Any: {
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
+      ~f_proof: (Proof.t => Proof.t, Proof.t) => Proof.t=?,
       t
     ) =>
     t;
@@ -123,6 +128,7 @@ module rec Any: {
         ~f_sig=continue,
         ~f_mpat=continue,
         ~f_any=continue,
+        ~f_proof=continue,
         x: any_t,
       ) => {
     let rec_call = (y: any_t): any_t =>
@@ -139,6 +145,7 @@ module rec Any: {
             ~f_sig,
             ~f_mpat,
             ~f_any,
+            ~f_proof,
             x,
           ),
         )
@@ -154,6 +161,7 @@ module rec Any: {
             ~f_sig,
             ~f_mpat,
             ~f_any,
+            ~f_proof,
             x,
           ),
         )
@@ -169,6 +177,7 @@ module rec Any: {
             ~f_sig,
             ~f_mpat,
             ~f_any,
+            ~f_proof,
             x,
           ),
         )
@@ -184,6 +193,7 @@ module rec Any: {
             ~f_sig,
             ~f_mpat,
             ~f_any,
+            ~f_proof,
             x,
           ),
         )
@@ -199,6 +209,7 @@ module rec Any: {
             ~f_sig,
             ~f_mpat,
             ~f_any,
+            ~f_proof,
             x,
           ),
         )
@@ -217,6 +228,7 @@ module rec Any: {
             ~f_sig,
             ~f_mpat,
             ~f_any,
+            ~f_proof,
             x,
           ),
         )
@@ -232,6 +244,7 @@ module rec Any: {
             ~f_sig,
             ~f_mpat,
             ~f_any,
+            ~f_proof,
             x,
           ),
         )
@@ -247,6 +260,20 @@ module rec Any: {
             ~f_sig,
             ~f_mpat,
             ~f_any,
+            ~f_proof,
+            x,
+          ),
+        )
+      | Proof(x) =>
+        Proof(
+          Proof.map_term(
+            ~f_exp,
+            ~f_pat,
+            ~f_typ,
+            ~f_tpat,
+            ~f_rul,
+            ~f_any,
+            ~f_proof,
             x,
           ),
         )
@@ -288,6 +315,7 @@ and Exp: {
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
+      ~f_proof: (Proof.t => Proof.t, Proof.t) => Proof.t=?,
       t
     ) =>
     t;
@@ -310,6 +338,7 @@ and Exp: {
         ~f_sig=continue,
         ~f_mpat=continue,
         ~f_any=continue,
+        ~f_proof=continue,
         x,
       ) => {
     let exp_map_term =
@@ -323,6 +352,7 @@ and Exp: {
         ~f_sig,
         ~f_mpat,
         ~f_any,
+        ~f_proof,
       );
     let pat_map_term =
       Pat.map_term(
@@ -335,6 +365,7 @@ and Exp: {
         ~f_sig,
         ~f_mpat,
         ~f_any,
+        ~f_proof,
       );
     let typ_map_term =
       Typ.map_term(
@@ -347,6 +378,7 @@ and Exp: {
         ~f_sig,
         ~f_mpat,
         ~f_any,
+        ~f_proof,
       );
     let tpat_map_term =
       TPat.map_term(
@@ -359,6 +391,7 @@ and Exp: {
         ~f_sig,
         ~f_mpat,
         ~f_any,
+        ~f_proof,
       );
     let any_map_term =
       Any.map_term(
@@ -371,6 +404,7 @@ and Exp: {
         ~f_sig,
         ~f_mpat,
         ~f_any,
+        ~f_proof,
       );
     let mpat_map_term =
       MPat.map_term(
@@ -383,6 +417,17 @@ and Exp: {
         ~f_sig,
         ~f_mpat,
         ~f_any,
+        ~f_proof,
+      );
+    let proof_map_term =
+      Proof.map_term(
+        ~f_exp,
+        ~f_pat,
+        ~f_typ,
+        ~f_tpat,
+        ~f_rul,
+        ~f_any,
+        ~f_proof,
       );
     let hyp_map_term =
       Hyp.map_term(
@@ -407,6 +452,7 @@ and Exp: {
         ~f_sig,
         ~f_mpat,
         ~f_any,
+        ~f_proof,
       );
     let rec_call = ({term, _} as exp: t) => {
       ...exp,
@@ -442,8 +488,13 @@ and Exp: {
         | Dot(e1, e2) => Dot(exp_map_term(e1), exp_map_term(e2))
         | Let(p, e1, e2) =>
           Let(pat_map_term(p), exp_map_term(e1), exp_map_term(e2))
-        | Theorem(p, e1, e2) =>
-          Theorem(hyp_map_term(p), exp_map_term(e1), exp_map_term(e2))
+        | Theorem(p, e1, pf, e2) =>
+          Theorem(
+            hyp_map_term(p),
+            exp_map_term(e1),
+            proof_map_term(pf),
+            exp_map_term(e2),
+          )
         | Forall(p, e) => Forall(pat_map_term(p), exp_map_term(e))
         | FixF(p, e, env) => FixF(pat_map_term(p), exp_map_term(e), env)
         | TyAlias(tp, t, e) =>
@@ -492,6 +543,7 @@ and Exp: {
                   ~f_sig,
                   ~f_mpat,
                   ~f_any,
+                  ~f_proof,
                 ),
               items,
             ),
@@ -524,6 +576,7 @@ and Pat: {
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
+      ~f_proof: (Proof.t => Proof.t, Proof.t) => Proof.t=?,
       t
     ) =>
     t;
@@ -544,6 +597,7 @@ and Pat: {
         ~f_sig=continue,
         ~f_mpat=continue,
         ~f_any=continue,
+        ~f_proof=continue,
         x,
       ) => {
     let pat_map_term =
@@ -557,6 +611,7 @@ and Pat: {
         ~f_sig,
         ~f_mpat,
         ~f_any,
+        ~f_proof,
       );
     let typ_map_term =
       Typ.map_term(
@@ -569,6 +624,7 @@ and Pat: {
         ~f_sig,
         ~f_mpat,
         ~f_any,
+        ~f_proof,
       );
     let any_map_term =
       Any.map_term(
@@ -581,6 +637,7 @@ and Pat: {
         ~f_sig,
         ~f_mpat,
         ~f_any,
+        ~f_proof,
       );
     let rec_call = ({term, _} as exp: t) => {
       ...exp,
@@ -628,6 +685,7 @@ and Typ: {
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
+      ~f_proof: (Proof.t => Proof.t, Proof.t) => Proof.t=?,
       t
     ) =>
     t;
@@ -650,6 +708,7 @@ and Typ: {
         ~f_sig=continue,
         ~f_mpat=continue,
         ~f_any=continue,
+        ~f_proof=continue,
         x,
       ) => {
     let typ_map_term =
@@ -663,6 +722,7 @@ and Typ: {
         ~f_sig,
         ~f_mpat,
         ~f_any,
+        ~f_proof,
       );
     let any_map_term =
       Any.map_term(
@@ -675,6 +735,7 @@ and Typ: {
         ~f_sig,
         ~f_mpat,
         ~f_any,
+        ~f_proof,
       );
     let tpat_map_term =
       TPat.map_term(
@@ -687,6 +748,7 @@ and Typ: {
         ~f_sig,
         ~f_mpat,
         ~f_any,
+        ~f_proof,
       );
     let rec_call = ({term, _} as exp: t) => {
       ...exp,
@@ -762,6 +824,7 @@ and Typ: {
                   ~f_sig,
                   ~f_mpat,
                   ~f_any,
+                  ~f_proof,
                 ),
               items,
             ),
@@ -788,6 +851,7 @@ and TPat: {
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
+      ~f_proof: (Proof.t => Proof.t, Proof.t) => Proof.t=?,
       t
     ) =>
     t;
@@ -810,6 +874,7 @@ and TPat: {
         ~f_sig=continue,
         ~f_mpat=continue,
         ~f_any=continue,
+        ~f_proof=continue,
         x,
       ) => {
     let any_map_term =
@@ -823,6 +888,7 @@ and TPat: {
         ~f_sig,
         ~f_mpat,
         ~f_any,
+        ~f_proof,
       );
     let rec_call = ({term, _} as exp: t) => {
       ...exp,
@@ -860,6 +926,7 @@ and Rul: {
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
+      ~f_proof: (Proof.t => Proof.t, Proof.t) => Proof.t=?,
       t
     ) =>
     t;
@@ -880,6 +947,7 @@ and Rul: {
         ~f_sig=continue,
         ~f_mpat=continue,
         ~f_any=continue,
+        ~f_proof=continue,
         x,
       ) => {
     let exp_map_term =
@@ -893,6 +961,7 @@ and Rul: {
         ~f_sig,
         ~f_mpat,
         ~f_any,
+        ~f_proof,
       );
     let pat_map_term =
       Pat.map_term(
@@ -905,6 +974,7 @@ and Rul: {
         ~f_sig,
         ~f_mpat,
         ~f_any,
+        ~f_proof,
       );
     let any_map_term =
       Any.map_term(
@@ -917,6 +987,7 @@ and Rul: {
         ~f_sig,
         ~f_mpat,
         ~f_any,
+        ~f_proof,
       );
     let rec_call = ({term, _} as exp: t) => {
       ...exp,
@@ -954,6 +1025,7 @@ and Mod: {
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
+      ~f_proof: (Proof.t => Proof.t, Proof.t) => Proof.t=?,
       t
     ) =>
     t;
@@ -974,6 +1046,7 @@ and Mod: {
         ~f_sig=continue,
         ~f_mpat=continue,
         ~f_any=continue,
+        ~f_proof=continue,
         x,
       ) => {
     let exp_map_term =
@@ -987,6 +1060,7 @@ and Mod: {
         ~f_sig,
         ~f_mpat,
         ~f_any,
+        ~f_proof,
       );
     let pat_map_term =
       Pat.map_term(
@@ -999,6 +1073,7 @@ and Mod: {
         ~f_sig,
         ~f_mpat,
         ~f_any,
+        ~f_proof,
       );
     let typ_map_term =
       Typ.map_term(
@@ -1011,6 +1086,7 @@ and Mod: {
         ~f_sig,
         ~f_mpat,
         ~f_any,
+        ~f_proof,
       );
     let tpat_map_term =
       TPat.map_term(
@@ -1023,6 +1099,7 @@ and Mod: {
         ~f_sig,
         ~f_mpat,
         ~f_any,
+        ~f_proof,
       );
     let any_map_term =
       Any.map_term(
@@ -1035,6 +1112,7 @@ and Mod: {
         ~f_sig,
         ~f_mpat,
         ~f_any,
+        ~f_proof,
       );
     let mpat_map_term =
       MPat.map_term(
@@ -1047,6 +1125,7 @@ and Mod: {
         ~f_sig,
         ~f_mpat,
         ~f_any,
+        ~f_proof,
       );
     let rec_call = ({term, _} as m: t) => {
       ...m,
@@ -1081,6 +1160,7 @@ and Sig: {
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
+      ~f_proof: (Proof.t => Proof.t, Proof.t) => Proof.t=?,
       t
     ) =>
     t;
@@ -1101,6 +1181,7 @@ and Sig: {
         ~f_sig=continue,
         ~f_mpat=continue,
         ~f_any=continue,
+        ~f_proof=continue,
         x,
       ) => {
     let pat_map_term =
@@ -1114,6 +1195,7 @@ and Sig: {
         ~f_sig,
         ~f_mpat,
         ~f_any,
+        ~f_proof,
       );
     let typ_map_term =
       Typ.map_term(
@@ -1126,6 +1208,7 @@ and Sig: {
         ~f_sig,
         ~f_mpat,
         ~f_any,
+        ~f_proof,
       );
     let tpat_map_term =
       TPat.map_term(
@@ -1138,6 +1221,7 @@ and Sig: {
         ~f_sig,
         ~f_mpat,
         ~f_any,
+        ~f_proof,
       );
     let any_map_term =
       Any.map_term(
@@ -1150,6 +1234,7 @@ and Sig: {
         ~f_sig,
         ~f_mpat,
         ~f_any,
+        ~f_proof,
       );
     let rec_call = ({term, _} as s: t) => {
       ...s,
@@ -1183,6 +1268,7 @@ and MPat: {
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
+      ~f_proof: (Proof.t => Proof.t, Proof.t) => Proof.t=?,
       t
     ) =>
     t;
@@ -1203,6 +1289,7 @@ and MPat: {
         ~f_sig=continue,
         ~f_mpat=continue,
         ~f_any=continue,
+        ~f_proof=continue,
         x,
       ) => {
     let _ = (f_exp, f_pat, f_typ, f_tpat, f_rul);
@@ -1217,6 +1304,7 @@ and MPat: {
         ~f_sig,
         ~f_mpat,
         ~f_any,
+        ~f_proof,
       );
     let typ_map_term =
       Typ.map_term(
@@ -1229,6 +1317,7 @@ and MPat: {
         ~f_sig,
         ~f_mpat,
         ~f_any,
+        ~f_proof,
       );
     let rec rec_call = ({term, _} as mp: t) => {
       ...mp,
@@ -1307,6 +1396,67 @@ and Hyp: {
     };
   };
 }
+and Proof: {
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type term = proof_term;
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type t = proof_t;
+
+  let map_term:
+    (
+      ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
+      ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
+      ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
+      ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
+      ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
+      ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
+      ~f_proof: (Proof.t => Proof.t, Proof.t) => Proof.t=?,
+      t
+    ) =>
+    t;
+} = {
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type term = proof_term;
+  [@deriving (show({with_path: false}), sexp, yojson)]
+  type t = proof_t;
+
+  let map_term =
+      (
+        ~f_exp=continue,
+        ~f_pat=continue,
+        ~f_typ=continue,
+        ~f_tpat=continue,
+        ~f_rul=continue,
+        ~f_any=continue,
+        ~f_proof=continue,
+        x,
+      ) => {
+    let any_map_term =
+      Any.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_rul, ~f_any, ~f_proof);
+    let proof_map_term =
+      Proof.map_term(
+        ~f_exp,
+        ~f_pat,
+        ~f_typ,
+        ~f_tpat,
+        ~f_rul,
+        ~f_any,
+        ~f_proof,
+      );
+    let rec_call = ({term, _} as p: t) => {
+      ...p,
+      term:
+        switch (term) {
+        | EmptyHole
+        | Invalid(_) => term
+        | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
+        | Seq(p1, p2) => Seq(proof_map_term(p1), proof_map_term(p2))
+        | Parens(p) => Parens(proof_map_term(p))
+        },
+    };
+    x |> f_proof(rec_call);
+  };
+}
 and StepperFilterKind: {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t = stepper_filter_kind_t;
@@ -1322,6 +1472,7 @@ and StepperFilterKind: {
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
+      ~f_proof: (Proof.t => Proof.t, Proof.t) => Proof.t=?,
       t
     ) =>
     t;
@@ -1353,6 +1504,7 @@ and StepperFilterKind: {
         ~f_sig=continue,
         ~f_mpat=continue,
         ~f_any=continue,
+        ~f_proof=continue,
       ) => {
     let exp_map_term =
       Exp.map_term(
@@ -1365,6 +1517,7 @@ and StepperFilterKind: {
         ~f_sig,
         ~f_mpat,
         ~f_any,
+        ~f_proof,
       );
     (
       fun

@@ -706,6 +706,21 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
     | _ => cats([tile_doc, Break, Group(segment_to_doc(s, rest))])
     };
 
+  /* A slot of steps is a block, bracketed by the keywords around it as
+     delimiters bracket their contents: the steps go on lines of their own
+     and `closer` starts the line after them, unless the group fits on one
+     line.
+       theorem t = s proof
+         a;
+         b
+       in */
+  let block_doc = (steps: Segment.t, closer: int): doc =>
+    cats([
+      Nest(indent_unit, cats([Break, child_doc(s, steps)])),
+      Break,
+      shard(closer),
+    ]);
+
   /* A slot of rules, `<scrutinee> | p => body | ...`: the scrutinee stays
      on its keyword's line and every rule starts a line. */
   let rules_doc = (rules: Segment.t): doc =>
@@ -724,7 +739,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
      starts a line; `closer` goes before the last one, so a Space makes it
      trail instead (`fun x ->`).
 
-     A slot of rules is the tile's body. What precedes it is
+     A slot of steps or rules is the tile's body. What precedes it is
      grouped apart, so that the header stays on one line when the body
      breaks, and the keyword closing a body always starts a line. */
   let keywords = (~closer: doc): doc => {
@@ -732,10 +747,21 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
       switch (slots) {
       | [] => acc
       | [(s_idx, (sort, child)), ...slots] =>
-        let is_rules =
+        let rules_slot = () =>
+          cats([Group(acc), Space, rules_doc(child), Break, shard(s_idx)]);
+        let child_slot = () =>
+          cats([
+            acc,
+            Space,
+            Nest(indent_unit, child_doc(s, child)),
+            slots == [] ? closer : Break,
+            shard(s_idx),
+          ]);
+        let acc =
           switch (sort) {
-          | Rul => true
-          | Drv(Exp) => Tile.is_case(t)
+          | Proof => cats([Group(acc), block_doc(child, s_idx)])
+          | Rul => rules_slot()
+          | Drv(Exp) => Tile.is_case(t) ? rules_slot() : child_slot()
           | Drv(Jdmt | Ctx | Prop | Pat | Typ | TPat)
           | Any
           | Pat
@@ -745,24 +771,8 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
           | Mod
           | Sig
           | MPat
-          | Hyp => false
+          | Hyp => child_slot()
           };
-        let acc =
-          is_rules
-            ? cats([
-                Group(acc),
-                Space,
-                rules_doc(child),
-                Break,
-                shard(s_idx),
-              ])
-            : cats([
-                acc,
-                Space,
-                Nest(indent_unit, child_doc(s, child)),
-                slots == [] ? closer : Break,
-                shard(s_idx),
-              ]);
         go(acc, slots);
       };
     switch (t.shards) {
@@ -777,10 +787,10 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
   let keywords_doc = (): doc => Group(keywords(~closer=Break));
 
   switch (t.form) {
-  /* Definition forms: let/=/in, type/=/in, theorem/=/in, module/=/in */
+  /* Definition forms: let/=/in, type/=/in, module/=/in, theorem/=/proof/in */
   | _ when Tile.is_definition_form(t) =>
     switch (triples) {
-    | [(_, pat_child, _), (_, binding_child, _)] =>
+    | [(_, pat_child, _), (_, binding_child, _), ...steps] =>
       let prefix =
         cats([
           shard(0),
@@ -792,7 +802,10 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
       /* Hanging style: let x = (\n...\n) in
          Otherwise:      let x =\n  (...) in */
       let binding_content = strip_whitespace(binding_child);
-      let in_suffix = cats([Space, shard(last_shard_idx)]);
+      /* The keyword after the binding trails it when it closes the form
+         (` in`). A theorem's `proof` opens the block of its steps instead,
+         and starts a line when the statement breaks. */
+      let in_suffix = cats([steps == [] ? Space : Break, shard(2)]);
       /* Hanging lambda: keep `= fun ... ->` on the binding line when
          prefix + fun header fit the width budget (static decision —
          the greedy fits lookahead cannot express this preference
@@ -856,7 +869,13 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
           }
         };
       let let_in_doc = Group(cats([prefix, binding_doc]));
-      Group(cats([let_in_doc, body_doc(true)]));
+      let definition =
+        switch (steps) {
+        | [] => let_in_doc
+        | [(_, steps, _), ..._] =>
+          Group(cats([let_in_doc, block_doc(steps, last_shard_idx)]))
+        };
+      Group(cats([definition, body_doc(true)]));
     | _ => fallback()
     }
 

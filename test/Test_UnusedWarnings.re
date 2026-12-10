@@ -41,6 +41,7 @@ let theorem_name = (input): Info.hyp => {
       | InfoMod(_)
       | InfoSig(_)
       | InfoMPat(_)
+      | InfoProof(_)
       | InfoDrv(_)
       | Secondary(_) => acc
       }
@@ -380,6 +381,25 @@ let tests = (
     check_unused(
       "tuple extension: both operands use different variables",
       "let x = (a=1, b=2) in let y = 3 in x ... (a=y)",
+      [],
+    ),
+    check_unused(
+      "theorem with a proof: a statement binder the statement uses",
+      "theorem t = forall x : [Int] -> x == x @ [] proof ? in t",
+      [],
+    ),
+    check_unused(
+      "theorem with a proof: an unused statement binder still warns",
+      "theorem t = forall (x : Int) -> true proof ? in t",
+      ["x"],
+    ),
+    check_unused(
+      "proof: induction case binders",
+      {|theorem t = forall x : [Int] -> x == x @ [] proof
+induction x
+| [] => at [] @ [] do step end; at $e do step end
+| u :: us => at u :: us @ [] do step end
+end in t|},
       [],
     ),
   ],

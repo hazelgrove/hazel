@@ -147,6 +147,17 @@ type hyp = {
 };
 
 [@deriving (show({with_path: false}), sexp, yojson)]
+type proof = {
+  id: Id.t,
+  user_term: Proof.t,
+  cls: Cls.t,
+  sort: Sort.t,
+  ctx: Ctx.t,
+  ancestors,
+  marks: list(Mark.t) /* Statics errors on the proof node itself */,
+};
+
+[@deriving (show({with_path: false}), sexp, yojson)]
 type secondary = {
   id: Id.t, // Id of term static info is sourced from
   cls: Cls.t, // Cls of secondary, not source term
@@ -166,6 +177,7 @@ type t =
   | InfoSig(sig_)
   | InfoMPat(mpat)
   | InfoHyp(hyp)
+  | InfoProof(proof)
   | Secondary(secondary);
 
 /* ==================================== Getters ==================================== */
@@ -182,6 +194,7 @@ let sort_of: t => Sort.t =
   | InfoSig(_) => Sig
   | InfoMPat(_) => MPat
   | InfoHyp(_) => Hyp
+  | InfoProof(_) => Proof
   | Secondary(s) => s.sort;
 
 /* The grammar's mold system uses a single `Drv(Exp)` outer sort for all of
@@ -201,6 +214,7 @@ let refine_sort_from_mold =
         InfoSig(_) |
         InfoMPat(_) |
         InfoHyp(_) |
+        InfoProof(_) |
         Secondary(_),
       )
     | None => mold_out
@@ -214,7 +228,8 @@ let refine_sort_from_mold =
   | Mod
   | Sig
   | MPat
-  | Hyp => mold_out
+  | Hyp
+  | Proof => mold_out
   };
 
 let class_of: t => string =
@@ -233,6 +248,7 @@ let cls_of: t => Cls.t =
   | InfoSig({cls, _})
   | InfoMPat({cls, _})
   | InfoHyp({cls, _})
+  | InfoProof({cls, _})
   | Secondary({cls, _}) => cls;
 
 /* Display label for a term's cls. The parser always builds numeric
@@ -259,6 +275,7 @@ let any_of: t => option(Any.t) =
   | InfoSig({user_term, _}) => Some(Sig(user_term))
   | InfoMPat({user_term, _}) => Some(MPat(user_term))
   | InfoHyp({user_term, _}) => Some(Hyp(user_term))
+  | InfoProof({user_term, _}) => Some(Proof(user_term))
   | Secondary(_) => None;
 
 let ctx_of: t => Ctx.t =
@@ -272,6 +289,7 @@ let ctx_of: t => Ctx.t =
   | InfoSig({ctx, _})
   | InfoMPat({ctx, _})
   | InfoHyp({ctx, _})
+  | InfoProof({ctx, _})
   | Secondary({ctx, _}) => ctx;
 
 /* Replace every ctx an info holds, including those of the pre-labeled
@@ -362,6 +380,12 @@ let map_ctx = (f: Ctx.t => option(Ctx.t), info: t): option(t) => {
       ...i,
       ctx,
     });
+  | InfoProof(i) =>
+    let+ ctx = f(i.ctx);
+    InfoProof({
+      ...i,
+      ctx,
+    });
   | Secondary(i) =>
     let+ ctx = f(i.ctx);
     Secondary({
@@ -381,7 +405,8 @@ let ancestors_of: t => ancestors =
   | InfoMod({ancestors, _})
   | InfoSig({ancestors, _})
   | InfoMPat({ancestors, _})
-  | InfoHyp({ancestors, _}) => ancestors
+  | InfoHyp({ancestors, _})
+  | InfoProof({ancestors, _}) => ancestors
   | Secondary(_) => []; //TODO
 
 let parent_id_of: t => option(Id.t) =
@@ -397,7 +422,8 @@ let id_of: t => Id.t =
   | InfoMod({id, _})
   | InfoSig({id, _})
   | InfoMPat({id, _})
-  | InfoHyp({id, _}) => id
+  | InfoHyp({id, _})
+  | InfoProof({id, _}) => id
   | Secondary(s) => s.id;
 
 let marks_of: t => list(Mark.t) =
@@ -406,6 +432,7 @@ let marks_of: t => list(Mark.t) =
   | InfoPat({marks, _}) => marks
   | InfoTyp({marks, _})
   | InfoTPat({marks, _}) => marks
+  | InfoProof({marks, _}) => marks
   | InfoDrv(_) /* Drv errors are tracked separately via DrvInfo.error_of. */
   | InfoMod(_)
   | InfoSig(_)
@@ -432,6 +459,7 @@ let warnings_of: t => list(Warning.list_item) =
   | InfoSig(_)
   | InfoMPat(_)
   | InfoHyp(_)
+  | InfoProof(_)
   | Secondary(_) => [];
 
 let is_warning = (ci: t): bool => !List.is_empty(warnings_of(ci));
@@ -453,6 +481,7 @@ let is_typable_term: option(t) => bool =
       InfoTyp(_) | InfoTPat(_) | InfoMod(_) | InfoSig(_) | InfoMPat(_) |
       InfoHyp(_) |
       InfoDrv(_) |
+      InfoProof(_) |
       Secondary(_),
     ) =>
     false
