@@ -825,7 +825,7 @@ and uexp_to_info_map =
         | None =>
           add(
             ~elab_term=elab_poly,
-            ~elab_syn_ty=Atom(Bool) |> Typ.fresh,
+            ~elab_syn_ty=Atom(Bool) |> Typ.temp,
             ~marks=[NoMeet(PolyEq, Typ.add_source(ids, tys))],
             ~co_ctx=co_poly,
             ~probe_targets=probe_targets_poly,
@@ -834,7 +834,7 @@ and uexp_to_info_map =
         | Some(ty) when Typ.has_fun_up_to_aliases(ctx, ty) =>
           add(
             ~elab_term=elab_poly,
-            ~elab_syn_ty=Atom(Bool) |> Typ.fresh,
+            ~elab_syn_ty=Atom(Bool) |> Typ.temp,
             ~marks=[CompareFun(ty)],
             ~co_ctx=co_poly,
             ~probe_targets=probe_targets_poly,
@@ -843,7 +843,7 @@ and uexp_to_info_map =
         | Some(_) =>
           add(
             ~elab_term=elab_poly,
-            ~elab_syn_ty=Atom(Bool) |> Typ.fresh,
+            ~elab_syn_ty=Atom(Bool) |> Typ.temp,
             ~marks=[],
             ~co_ctx=co_poly,
             ~probe_targets=probe_targets_poly,
@@ -1449,7 +1449,7 @@ and uexp_to_info_map =
           | Some(typ) =>
             add(
               ~elab_term=dot_elab,
-              ~elab_syn_ty=List(typ) |> Typ.fresh,
+              ~elab_syn_ty=List(typ) |> Typ.temp,
               ~marks=[],
               ~dot_labels=available_labels,
               ~co_ctx=dot_co_ctx,
@@ -2309,7 +2309,7 @@ and uexp_to_info_map =
         go_pat(
           ~is_synswitch=false,
           ~co_ctx=CoCtx.empty,
-          ~ana=Typ.fresh(ProofOf(e1)),
+          ~ana=Typ.temp(ProofOf(e1)),
           p,
           m,
         );
@@ -3205,7 +3205,7 @@ and upat_to_info_map =
          performed for `Let` patterns once the def's type is known. */
       let (hd, hd_elab, m) = go(~ctx, ~ana=refined_inner, hd, m);
       let (tl, tl_elab, m) =
-        go(~ctx=hd.ctx, ~ana=List(refined_inner) |> Typ.fresh, tl, m);
+        go(~ctx=hd.ctx, ~ana=List(refined_inner) |> Typ.temp, tl, m);
       add(
         ~elab_term=Cons(hd_elab, tl_elab) |> rewrap,
         ~elab_syn_ty=List(hd.elab_syn_ty) |> Typ.temp,

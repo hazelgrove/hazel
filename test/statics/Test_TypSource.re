@@ -118,6 +118,19 @@ let unit_tests = [
     },
   ),
   test_case(
+    "an equality is the source of its boolean",
+    `Quick,
+    () => {
+      let (e, map) = check_exp("let b = 1 == 2 in b");
+      let eq =
+        switch (e.term) {
+        | Let(_, def, _) => Exp.rep_id(def)
+        | _ => Id.invalid
+        };
+      check(ids, "source", [eq], sources_at(map, Exp.rep_id(e), []));
+    },
+  ),
+  test_case(
     "if branches are alternative sources",
     `Quick,
     () => {
