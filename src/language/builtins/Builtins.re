@@ -63,11 +63,7 @@ let ctx_entries = {
           },
       ctx_entries,
     );
-  let resolve =
-    Typ.resolve_vars({
-      use_mode: None,
-      entries: named,
-    });
+  let resolve = Typ.resolve_vars(Ctx.of_entries(named));
   List.map(
     ~f=
       (entry: Ctx.entry) =>
@@ -95,10 +91,7 @@ let ctx_entries = {
 };
 
 let ctx_init: option(Operators.mode) => Ctx.t =
-  use_mode => {
-    use_mode,
-    entries: ctx_entries,
-  };
+  use_mode => Ctx.of_entries(~use_mode, ctx_entries);
 
 let forms_init: forms = List.filter_map(~f=form_of_builtin, builtins);
 

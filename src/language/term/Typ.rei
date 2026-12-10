@@ -158,11 +158,12 @@ let close_over: (TyVar.t, t) => t;
    [leave] gives a type made under the binder its references back, to go
    under the binder again. A binder that names no variable opens to
    nothing. */
-type opening = {
-  ctx: Ctx.t,
-  enter: t => t,
-  leave: t => t,
-};
+type opening =
+  pri {
+    ctx: Ctx.t,
+    enter: t => t,
+    leave: t => t,
+  };
 
 /* Every walk that carries a context opens each binder it goes under, so
    that no reference by number is ever looked up in a context or moved from
@@ -388,11 +389,12 @@ type sig_item_closed =
 /* An item of a signature as written, its closed form, and the context it is
    read in: the one outside the signature extended with the earlier members,
    closed. */
-type sig_item_scope = {
-  written: Sig.t,
-  closed: sig_item_closed,
-  ctx: Ctx.t,
-};
+type sig_item_scope =
+  pri {
+    written: Sig.t,
+    closed: sig_item_closed,
+    ctx: Ctx.t,
+  };
 
 /* The closed items of [scopes], as a closed signature. */
 let closed_of_scopes: list(sig_item_scope) => ClosedSig.t(Sig.t);

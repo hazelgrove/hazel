@@ -33,10 +33,6 @@ type tvar_entry = {
   kind,
 };
 
-type node_or_list =
-  | Node(Virtual_dom.Vdom.Node.t)
-  | List(list(Virtual_dom.Vdom.Node.t));
-
 [@deriving (show({with_path: false}), sexp, yojson)]
 type entry =
   | VarEntry(var_entry)
@@ -50,10 +46,12 @@ type t = {
   entries: list(entry),
 };
 
-let empty: t = {
-  use_mode: None,
-  entries: [],
+let of_entries = (~use_mode=None, entries: list(entry)): t => {
+  use_mode,
+  entries,
 };
+
+let empty: t = of_entries([]);
 
 let extend = (ctx: t, entry): t => {
   ...ctx,
