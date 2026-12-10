@@ -43,7 +43,7 @@ type theorem_entry = {
   name: Var.t,
   id: Id.t,
   /* The proposition this entry asserts. `None` for the built-in axioms,
-     whose statements are rules in `NewAxioms.re` (see
+     whose statements are rules in `Axioms.re` (see
      `Statics.initial_theorems`). */
   prop: option(TermBase.exp_t),
 };

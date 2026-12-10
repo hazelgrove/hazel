@@ -37,7 +37,7 @@ type step_fn =
 
 let record =
     (
-      ~ctx: NewSemanticCtx.t,
+      ~ctx: SemanticCtx.t,
       ~marks: list(ProofMark.t)=[],
       ~auto_incoming: list((string, Exp.t))=[],
       ~auto_outgoing: list((Exp.t, string))=[],
@@ -80,14 +80,14 @@ module Discharge = {
     };
 
   /* The fact among `among` (by default the facts in scope,
-   * `NewSemanticCtx.facts`) equal to `goal`, up to `strip_eq_true`: as
+   * `SemanticCtx.facts`) equal to `goal`, up to `strip_eq_true`: as
    * written, or else once the definitions they name are unfolded where
    * they differ. */
   let lookup =
-      (~among=?, ctx: NewSemanticCtx.t, goal: Exp.t)
+      (~among=?, ctx: SemanticCtx.t, goal: Exp.t)
       : option((Var.t, Id.t, Exp.t)) => {
     let among =
-      Option.value_or_thunk(among, ~default=() => NewSemanticCtx.facts(ctx));
+      Option.value_or_thunk(among, ~default=() => SemanticCtx.facts(ctx));
     let goal_nf = strip_eq_true(goal);
     let find = same =>
       List.find(among, ~f=((_name, _id, fact)) =>
@@ -95,7 +95,7 @@ module Discharge = {
       );
     switch (find(Exp.fast_equal)) {
     | Some(_) as found => found
-    | None => find(MatchExp.equal_modulo(~defs=NewSemanticCtx.get_env(ctx)))
+    | None => find(MatchExp.equal_modulo(~defs=SemanticCtx.get_env(ctx)))
     };
   };
 
@@ -144,9 +144,9 @@ module Discharge = {
    * (`2 != 0`, `f(2) > 0`) is evaluated, and not one that calls a
    * recursive function: only explicit steps (`step`) run those. Both are
    * judged on a copy with the definitions substituted. */
-  let find = (~step: step_fn, ~ctx: NewSemanticCtx.t, goal: Exp.t) => {
+  let find = (~step: step_fn, ~ctx: SemanticCtx.t, goal: Exp.t) => {
     let substituted =
-      lazy(Substitution.in_exp(NewSemanticCtx.get_env(ctx), goal));
+      lazy(Substitution.in_exp(SemanticCtx.get_env(ctx), goal));
     let is_closed = () =>
       List.is_empty(Exp.free_vars(Lazy.force(substituted)));
     /* With its definitions substituted, every recursive function a goal
@@ -164,9 +164,7 @@ module Discharge = {
     switch (lookup(ctx, goal)) {
     | Some((_, fact_id, _)) => Obligation.Remote(fact_id)
     | None when is_closed() && !has_fixpoint() =>
-      is_true(
-        Some(evaluate(~step, ~env=NewSemanticCtx.get_env(ctx), goal)),
-      )
+      is_true(Some(evaluate(~step, ~env=SemanticCtx.get_env(ctx), goal)))
         ? Obligation.Evaluated : Obligation.Pending
     | None => Obligation.Pending
     };
@@ -177,7 +175,7 @@ module Discharge = {
   let obligation =
       (
         ~step: step_fn,
-        ~ctx: NewSemanticCtx.t,
+        ~ctx: SemanticCtx.t,
         ~origin: Id.t,
         ~kind: Obligation.kind,
         goal: Exp.t,
@@ -186,7 +184,7 @@ module Discharge = {
     Obligation.{
       origin,
       kind,
-      bindings: NewSemanticCtx.get_ctx(ctx).entries,
+      bindings: SemanticCtx.get_ctx(ctx).entries,
       goal,
       discharge: find(~step, ~ctx, goal),
     };
@@ -196,9 +194,8 @@ module Discharge = {
  * name. A captured theorem is refused, with the variables it mentions
  * that the program has rebound since. */
 let cited_name =
-    (~ctx: NewSemanticCtx.t, name: Var.t)
-    : result(option(Exp.t), ProofMark.t) =>
-  switch (NewSemanticCtx.lookup_fact(ctx, name)) {
+    (~ctx: SemanticCtx.t, name: Var.t): result(option(Exp.t), ProofMark.t) =>
+  switch (SemanticCtx.lookup_fact(ctx, name)) {
   | Some(Ok(prop)) => Ok(Some(prop))
   | Some(Error(rebound)) =>
     Error(
@@ -216,8 +213,7 @@ let cited_name =
  * proposition as spelled out. A spelled-out proposition that only a
  * captured theorem states gets that theorem's mark, which says why it
  * can't be used. */
-let cited_fact =
-    (~ctx: NewSemanticCtx.t, e: Exp.t): result(Exp.t, ProofMark.t) => {
+let cited_fact = (~ctx: SemanticCtx.t, e: Exp.t): result(Exp.t, ProofMark.t) => {
   open Result.Syntax;
   let* named =
     switch (ProofSyntax.exp_to_name(e)) {
@@ -229,13 +225,13 @@ let cited_fact =
   | Some(_) => Ok(fact)
   | None =>
     switch (
-      Discharge.lookup(~among=NewSemanticCtx.captured_facts(ctx), ctx, fact)
+      Discharge.lookup(~among=SemanticCtx.captured_facts(ctx), ctx, fact)
     ) {
     | Some((theorem, id, _)) =>
       Error(
         ProofMark.CitesCaptured({
           theorem,
-          rebound: NewSemanticCtx.rebound(ctx, id),
+          rebound: SemanticCtx.rebound(ctx, id),
         }),
       )
     | None => Error(ProofMark.UnknownFactReverted)
@@ -259,8 +255,8 @@ let is_hole = (e: Exp.t): bool =>
  * Unlike `ProofCtx`'s capture check, this also hides them from
  * `Discharge.lookup`. */
 let forget_facts_mentioning =
-    (names: list(Var.t), ctx: NewSemanticCtx.t): NewSemanticCtx.t =>
-  NewSemanticCtx.map_ctx(Ctx.forget_facts(Exp.occurs_free_any(names)), ctx);
+    (names: list(Var.t), ctx: SemanticCtx.t): SemanticCtx.t =>
+  SemanticCtx.map_ctx(Ctx.forget_facts(Exp.occurs_free_any(names)), ctx);
 
 /* `ctx` extended with the variables `p` binds, at type `ty`. Every proof
  * binder goes through here. Names in goals and facts are resolved by
@@ -268,8 +264,8 @@ let forget_facts_mentioning =
  * meant outside, and is dropped. That covers a binder that shadows a
  * definition (`forall len ->`) as well as one that shadows an earlier
  * binder. */
-let bind = (ctx: NewSemanticCtx.t, p: Pat.t, ty: Typ.t): NewSemanticCtx.t =>
-  NewSemanticCtx.add_from_pattern(
+let bind = (ctx: SemanticCtx.t, p: Pat.t, ty: Typ.t): SemanticCtx.t =>
+  SemanticCtx.add_from_pattern(
     forget_facts_mentioning(p |> Pat.bindings |> Binding.variable_names, ctx),
     p,
     ty,
@@ -292,7 +288,7 @@ let peel_binder = (goal: Exp.t): option((Pat.t, Typ.t, Exp.t)) =>
  * `assume`). Used by the evaluator and the stepper to seed the proof
  * goal. */
 let rec peel_stmt_binders =
-        (ctx: NewSemanticCtx.t, goal: Exp.t): (NewSemanticCtx.t, Exp.t) =>
+        (ctx: SemanticCtx.t, goal: Exp.t): (SemanticCtx.t, Exp.t) =>
   switch (ProofSyntax.forall(goal)) {
   | Some((p, body)) =>
     let ctx = bind(ctx, p, Typ.fresh(Unknown(Internal)));
@@ -321,7 +317,7 @@ module Axiom = {
   let apply =
       (
         ~statics: ProofStatics.t,
-        ~ctx: NewSemanticCtx.t,
+        ~ctx: SemanticCtx.t,
         ~direction: Direction.t,
         ~equality: string,
         ~instantiation: option((Var.t, Exp.t))=None,
@@ -329,28 +325,28 @@ module Axiom = {
       )
       : result((Exp.t, list(Exp.t)), ProofMark.t) => {
     open Result.Syntax;
-    let env = NewSemanticCtx.get_env(ctx);
+    let env = SemanticCtx.get_env(ctx);
     let proof_ctx =
-      NewProofCtx.of_theorem_ctx(
-        ~builtins=NewAxioms.v,
+      ProofCtx.of_theorem_ctx(
+        ~builtins=Axioms.v,
         ~captured=ctx.captured,
-        NewSemanticCtx.get_ctx(ctx),
+        SemanticCtx.get_ctx(ctx),
       );
     let* rule =
-      NewProofCtx.lookup_rule(equality, proof_ctx)
+      ProofCtx.lookup_rule(equality, proof_ctx)
       |> Result.of_option(~error=ProofMark.UnknownEquality(equality));
     /* A cited rule with a boolean conclusion `P` reads as `P == true`.
      * `~statics` settles conclusions whose shape doesn't (a plain
      * variable, a Bool-typed application). */
-    let rule = NewProofRule.BoolReading.apply(~statics=Some(statics), rule);
+    let rule = ProofRule.BoolReading.apply(~statics=Some(statics), rule);
     let* bindings =
       switch (instantiation) {
       | None => Ok(None)
       | Some((var, inst)) =>
-        NewProofRule.Rewrite.seed(
+        ProofRule.Rewrite.seed(
           var,
           inst,
-          NewProofRule.Rewrite.empty_bindings(rule.bindings),
+          ProofRule.Rewrite.empty_bindings(rule.bindings),
         )
         |> Option.map(~f=Option.some)
         |> Result.of_option(
@@ -365,7 +361,7 @@ module Axiom = {
      * `true |-> P` direction is offered here although rule discovery
      * suppresses it. */
     let (l, r) =
-      NewProofRule.Rewrite.matches(
+      ProofRule.Rewrite.matches(
         ~statics,
         ~env,
         ~bindings?,
@@ -386,7 +382,7 @@ module Axiom = {
           direction,
         }),
       )
-    | Some((_, mctx)) when NewProofRule.Rewrite.has_unassigned(mctx) =>
+    | Some((_, mctx)) when ProofRule.Rewrite.has_unassigned(mctx) =>
       Error(UnderdeterminedInstantiation({equality: equality}))
     | Some((w, mctx)) =>
       let conditions =
@@ -401,7 +397,7 @@ module Axiom = {
       (
         ~step: step_fn,
         ~statics: ProofStatics.t,
-        ~ctx: NewSemanticCtx.t,
+        ~ctx: SemanticCtx.t,
         ~origin: Id.t,
         ~direction: Direction.t,
         ~equality: Exp.t,
@@ -464,14 +460,14 @@ module Algebrite = {
     | Unverified;
 
   let verify =
-      (~statics: ProofStatics.t, ~ctx: NewSemanticCtx.t, goal, replacement)
+      (~statics: ProofStatics.t, ~ctx: SemanticCtx.t, goal, replacement)
       : verdict => {
     /* By the statics at this occurrence, or else by the checker's binder
      * for it: the statics type a proof's `forall x =>` binder `Unknown`,
      * where the checker binds it at the goal's type. */
     let has_cls = (cls: Atom.cls, x: Exp.t, name: Var.t): bool => {
       let binder_typ = () =>
-        Ctx.lookup_var(NewSemanticCtx.get_ctx(ctx), name)
+        Ctx.lookup_var(SemanticCtx.get_ctx(ctx), name)
         |> Option.map(~f=(entry: Ctx.var_entry) =>
              Typ.term_of(Typ.normalize(Ctx.empty, entry.typ))
            );
@@ -521,7 +517,7 @@ module Algebrite = {
       | _ => None
       };
     };
-    let substituted = Substitution.in_exp(NewSemanticCtx.get_env(ctx));
+    let substituted = Substitution.in_exp(SemanticCtx.get_env(ctx));
     let printed = (cls: Atom.cls) =>
       OptUtil.zip(
         print(cls, substituted(goal)),
@@ -546,7 +542,7 @@ module Algebrite = {
   let check =
       (
         ~statics: ProofStatics.t,
-        ~ctx: NewSemanticCtx.t,
+        ~ctx: SemanticCtx.t,
         ~replacement: Exp.t,
         goal: Exp.t,
       )
@@ -765,7 +761,7 @@ module Eval = {
  * and passes the goal through. */
 let check_rewrite =
     (
-      ~ctx: NewSemanticCtx.t,
+      ~ctx: SemanticCtx.t,
       ~id: Id.t,
       incoming: option(Exp.t),
       apply:
@@ -823,7 +819,7 @@ let rec check =
         (
           ~step: step_fn,
           ~statics: ProofStatics.t,
-          ~ctx: NewSemanticCtx.t,
+          ~ctx: SemanticCtx.t,
           incoming: option(Exp.t),
           proof: Proof.t,
         )
@@ -886,7 +882,7 @@ let rec check =
       ~ctx,
       ~id,
       incoming,
-      Eval.check(~step, ~env=NewSemanticCtx.get_env(ctx)),
+      Eval.check(~step, ~env=SemanticCtx.get_env(ctx)),
     )
   | Focus({index, selector, body}) =>
     check_focus(
@@ -996,7 +992,7 @@ and check_subgoal =
 and check_focus =
     (~step, ~statics, ~ctx, ~id, incoming, index, selector, body)
     : (option(Exp.t), ProofMap.t) => {
-  let env = NewSemanticCtx.get_env(ctx);
+  let env = SemanticCtx.get_env(ctx);
   let target =
     Option.bind(incoming, ~f=goal =>
       Occurrence.nth_env_target(~statics, ~env, selector, index, goal)
@@ -1146,7 +1142,7 @@ and check_assume = (~step, ~statics, ~ctx, ~id, incoming, e, name, body) => {
     | Some((a, b))
         when
           Exp.fast_equal(a, e)
-          || MatchExp.equal_modulo(~defs=NewSemanticCtx.get_env(ctx), a, e) =>
+          || MatchExp.equal_modulo(~defs=SemanticCtx.get_env(ctx), a, e) =>
       Some(b)
     | Some(_)
     | None => None
@@ -1157,7 +1153,7 @@ and check_assume = (~step, ~statics, ~ctx, ~id, incoming, e, name, body) => {
      * in the name slot binds nothing. */
     let body_ctx =
       switch (Hyp.name(name)) {
-      | Some(h) => NewSemanticCtx.add_hypothesis(ctx, h, e) |> fst
+      | Some(h) => SemanticCtx.add_hypothesis(ctx, h, e) |> fst
       | None => ctx
       };
     let (_, m) = check(~step, ~statics, ~ctx=body_ctx, Some(b), body);
@@ -1227,7 +1223,7 @@ and check_have = (~step, ~statics, ~ctx, ~id, incoming, e, name, sub, body) => {
    * and a hole in the name slot binds nothing. */
   let body_ctx =
     switch (Hyp.name(name)) {
-    | Some(h) => NewSemanticCtx.add_hypothesis(ctx, h, e) |> fst
+    | Some(h) => SemanticCtx.add_hypothesis(ctx, h, e) |> fst
     | None => ctx
     };
   let (out_body, m_body) =
@@ -1240,7 +1236,7 @@ and check_have = (~step, ~statics, ~ctx, ~id, incoming, e, name, sub, body) => {
         Obligation.{
           origin: id,
           kind: Premise,
-          bindings: NewSemanticCtx.get_ctx(body_ctx).entries,
+          bindings: SemanticCtx.get_ctx(body_ctx).entries,
           goal,
           discharge: Pending,
         },
@@ -1269,14 +1265,14 @@ and check_have = (~step, ~statics, ~ctx, ~id, incoming, e, name, sub, body) => {
  * (assume-hypotheses, case_eq, IHs) is about the
  * old x, so those entries are removed from the body's scope. One filter
  * over the theorem namespace covers both `Discharge.lookup` and rule
- * lookup (`NewProofCtx.of_theorem_ctx`). The test is free occurrence, so a
+ * lookup (`ProofCtx.of_theorem_ctx`). The test is free occurrence, so a
  * lemma `forall x -> ...` that binds its own x stays available. */
 and check_generalize = (~step, ~statics, ~ctx, ~id, incoming, e, body) => {
   /* Every variable in scope, the proof's binders included, is in the env. */
   let in_scope =
     ProofSyntax.exp_to_name(e)
     |> OptUtil.filter(x =>
-         Option.is_some(Environment.lookup(NewSemanticCtx.get_env(ctx), x))
+         Option.is_some(Environment.lookup(SemanticCtx.get_env(ctx), x))
        );
   switch (incoming, in_scope) {
   | (None, _) =>
@@ -1306,7 +1302,7 @@ and check_generalize = (~step, ~statics, ~ctx, ~id, incoming, e, body) => {
     /* The binder keeps x's type, so the body's re-peel binds x as it was
      * bound, and an `algebra` step can still verify arithmetic on it. */
     let binder =
-      switch (Ctx.lookup_var(NewSemanticCtx.get_ctx(ctx), x)) {
+      switch (Ctx.lookup_var(SemanticCtx.get_ctx(ctx), x)) {
       | Some({typ: {term: Unknown(_), _}, _})
       | None => Pat.fresh(Var(x))
       | Some({typ, _}) => Pat.fresh(Asc(Pat.fresh(Var(x)), typ))
@@ -1361,7 +1357,7 @@ and check_revert =
       |> Result.of_option(
            ~error=ProofMark.RevertFactNotQuantified({var: "?"}),
          );
-    NewProofRule.instantiate_binder(x, inst, fact)
+    ProofRule.instantiate_binder(x, inst, fact)
     |> Result.of_option(~error=ProofMark.RevertFactNotQuantified({var: x}));
   };
   let fail = mark =>
@@ -1411,7 +1407,7 @@ and check_alias = (~step, ~statics, ~ctx, ~id, incoming, x, e, body) => {
   | (Ok(fact), name) =>
     let body_ctx =
       switch (name) {
-      | Some(h) => NewSemanticCtx.add_hypothesis(ctx, h, fact) |> fst
+      | Some(h) => SemanticCtx.add_hypothesis(ctx, h, fact) |> fst
       | None => ctx
       };
     let (out_body, m) =
@@ -1450,7 +1446,7 @@ and check_split =
       cases: list((Pat.t, Proof.t)),
     )
     : (option(Exp.t), ProofMap.t) => {
-  let tyctx = NewSemanticCtx.get_ctx(ctx);
+  let tyctx = SemanticCtx.get_ctx(ctx);
   let scrut_id = Exp.rep_id(scrut);
   /* The statics record the scrutinee's type when elaborating the
    * theorem. When they leave the type unknown, it is read off the
@@ -1488,7 +1484,7 @@ and check_split =
   let scrut_co_ctx =
     statics.co_ctx(scrut_id) |> Option.value(~default=CoCtx.empty);
   let induction_ctx =
-    NewSemanticCtx.map_ctx(
+    SemanticCtx.map_ctx(
       _ => Ctx.forget_facts(Induction.mentions(scrut), tyctx),
       ctx,
     );
@@ -1518,7 +1514,7 @@ and check_split =
         let case_ctx = bind(ctx, pat, scrut_ty);
         wild || CoCtx.has_any(scrut_co_ctx, added_vars)
           ? case_ctx
-          : NewSemanticCtx.add_hypothesis(
+          : SemanticCtx.add_hypothesis(
               case_ctx,
               "case_eq",
               Exp.fresh(BinOp(Poly(Equals), scrut, Exp.of_pat(pat))),
@@ -1535,7 +1531,7 @@ and check_split =
         List.fold_left(
           ~f=
             (ctx, (name, ih)) =>
-              NewSemanticCtx.add_hypothesis(ctx, name, ih) |> fst,
+              SemanticCtx.add_hypothesis(ctx, name, ih) |> fst,
           ~init=bind(induction_ctx, pat, scrut_ty),
           ihs,
         );
