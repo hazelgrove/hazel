@@ -102,6 +102,25 @@ let tests = (
       )
     ),
     Alcotest.test_case(
+      "case pattern: a variable the goal uses outside the scrutinee is marked",
+      `Quick,
+      () =>
+      check_marked(
+        "captures",
+        captures,
+        "let k = 0 in theorem t = forall xs: [Int] -> xs == [] || k == 0 proof induction xs | [] => ? | k :: rest => ? end in t",
+      )
+    ),
+    Alcotest.test_case(
+      "case pattern: facts about a rebound name are hidden", `Quick, () =>
+      check_status(
+        ~theorem="bad",
+        "Incomplete",
+        "let hd0 = fun l -> case l | [] => true | y :: _ => y == 0 end in "
+        ++ "theorem bad = forall x: Int -> forall xs: [Int] -> x == 0 ==> hd0(xs) proof assume h = x == 0 => induction xs | [] => ? | x :: t => step; rewrite h end in bad",
+      )
+    ),
+    Alcotest.test_case(
       "focus: under a lambda, lemmas about a definition it shadows are hidden",
       `Quick,
       () =>

@@ -225,6 +225,16 @@ let tests = (
       test_captured_fact_does_not_discharge,
     ),
     test_case(
+      "quantified IH end-to-end: generalize + induction proves",
+      `Quick,
+      test_quantified_ih_proves,
+    ),
+    test_case(
+      "control: the unquantified IH is too weak",
+      `Quick,
+      test_unquantified_ih_too_weak,
+    ),
+    test_case(
       "generalize of a literal is marked malformed",
       `Quick,
       test_generalize_literal_marked,

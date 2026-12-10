@@ -35,6 +35,15 @@ let both_nil =
 let first_goal = (f: Fixture.t): Picker.Goal.t =>
   Fixture.goal(f, Test_StepperView.first(f.rows));
 
+/* The first row of induction case `i`. */
+let case_row = (f: Fixture.t, i): Rows.t =>
+  switch (
+    List.nth(Test_StepperView.cases(Test_StepperView.first(f.rows)), i)
+  ) {
+  | Some(rows) => Test_StepperView.first(rows)
+  | None => Alcotest.fail("no case " ++ string_of_int(i))
+  };
+
 let offered = (goal: Picker.Goal.t): list(EvaluatorStep.step) =>
   List.filter_map(
     ~f=
@@ -149,6 +158,29 @@ let test_taking_it_writes_a_checked_step = () => {
   };
 };
 
+/* Takes the first offered step in induction case `i`, writes it into the
+ * case's hole, and checks the written step. */
+let take_in_case = (i, ~hole, ~exp, ~outgoing) => {
+  let f = Fixture.mk(~name="every", every_by_cases);
+  let goal = Fixture.goal(f, case_row(f, i));
+  let (selector, idx) =
+    switch (offered(goal)) {
+    | [_, ..._] => written_focus(goal, 0, ~exp)
+    | [] => Alcotest.fail("no step offered")
+    };
+  let src =
+    replace_once(
+      ~sub=hole ++ " => ?",
+      ~by=hole ++ " => " ++ focused_eval(~exp=selector, ~idx),
+      every_by_cases,
+    );
+  switch (case_row(Fixture.mk(~name="every", src), i)) {
+  | {kind: Step(_), step: {term: Focus(_), _}, entry: Some(entry), _} =>
+    check_entry(entry, ~outgoing)
+  | _ => Alcotest.fail("the case is not a checked eval step")
+  };
+};
+
 /* One step per side, each highlighting its side and writing the index
  * under which the checker reduces that side. */
 let test_each_occurrence_writes_its_index = () => {
@@ -192,6 +224,17 @@ let tests = (
       "taking it writes an eval step that checks",
       `Quick,
       test_taking_it_writes_a_checked_step,
+    ),
+    test_case("in the [] case body", `Quick, () =>
+      take_in_case(
+        0,
+        ~hole="[]",
+        ~exp="all_lists([])",
+        ~outgoing=Some("true == true"),
+      )
+    ),
+    test_case("in the x :: t case body", `Quick, () =>
+      take_in_case(1, ~hole="x :: t", ~exp="all_lists(x:: t)", ~outgoing=None)
     ),
     test_case(
       "equal occurrences each write their own index",

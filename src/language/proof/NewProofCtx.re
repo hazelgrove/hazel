@@ -7,8 +7,8 @@ type entry = {
   exp: Exp.t,
   is_captured: bool,
   /* Hidden by a nearer entry of the same name. Hypothesis names are fixed
-     and shadow, so a scope can hold several facts named `h` and only the
-     innermost is reachable by that name. A shadowed entry is kept so
+     and shadow, so a scope can hold several `case_eq`s or `ih_t`s and only
+     the innermost is reachable by that name. A shadowed entry is kept so
      the UI can show the fact, which is still in scope and still true,
      while saying that its name does not reach it. */
   is_shadowed: bool,

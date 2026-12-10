@@ -61,6 +61,15 @@ let exp_to_rule = (exp: Exp.t): t => {
   };
 };
 
+/* The rule's conclusion as written: a `BoolFact` is the bare boolean,
+ * not the equation it is read as. */
+let conclusion_exp = (rule: t): Exp.t =>
+  switch (rule.conclusion) {
+  | Equality(e1, e2) => Exp.fresh(BinOp(Poly(Equals), e1, e2))
+  | BoolFact(e)
+  | Other(e) => e
+  };
+
 // Instantiating a binder
 
 /* Eliminate the quantifier over `x` in a proposition by substituting
@@ -96,8 +105,8 @@ let rec instantiate_binder = (x: Var.t, e: Exp.t, prop: Exp.t): option(Exp.t) =>
  * trailing `== true`.
  *
  * The reading is applied where a rule is used, never inside
- * `exp_to_rule`: goal classification must see the proposition as
- * written. */
+ * `exp_to_rule`: goal classification and `conclusion_exp` must see the
+ * proposition as written. */
 module BoolReading = {
   /* A syntactic answer to "is this expression boolean-valued?". `Unclear`
    * is the answer for a variable, an application, a `case` or an `if`,

@@ -102,7 +102,11 @@
 
   /* Proof sort */
   --token-proof: oklch(55% 0.17 150);
+  --token-prul: var(--token-proof);
   --shard-caret-proof: oklch(from var(--token-proof) 95% calc(c/4) h);
   --shard-proof: var(--shard-caret-proof);
   --shard-lines-proof: oklch(from var(--token-proof) 80% calc(c/2) h);
+  --shard-prul: var(--shard-proof);
+  --shard-caret-prul: var(--shard-caret-proof);
+  --shard-lines-prul: var(--shard-lines-proof);
 }

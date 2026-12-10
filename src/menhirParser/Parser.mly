@@ -129,6 +129,8 @@ open AST
 %token GENERALIZE
 %token HAVE
 %token REVERT
+%token INDUCTION
+%token CASES
 %token ALIAS
 %token REWRITE
 %token REWRITELEFT
@@ -290,6 +292,8 @@ name:
     | GENERALIZE { "generalize" }
     | HAVE { "have" }
     | REVERT { "revert" }
+    | CASES { "cases" }
+    | INDUCTION { "induction" }
     | ALIAS { "alias" }
     | REWRITE { "rewrite" }
     | REWRITELEFT { "rewriteleft" }
@@ -524,6 +528,10 @@ funExp:
 forallExp:
     | FORALL; p = funPat; DASH_ARROW; e = exp; { ForallExp (p, e) }
 
+(* Proof case: `| <pat> => <proof>`, the PRul analogue of `rul`. *)
+prul:
+    | TURNSTILE; p = pat; EQUAL_ARROW; pf = proof; { (p, pf) }
+
 proof:
     | QUESTION { EmptyHoleProof }
     | pf1 = proof; SEMI_COLON; pf2 = proof { ProofSeq(pf1, pf2) }
@@ -542,6 +550,8 @@ proof:
     | x = IDENT { if String.equal x "step" then ProofEval else failwith ("Parse error: not a proof step: " ^ x) }
     | AT; sel = exp; DO; pf = proof; END { ProofFocus(None, sel, pf) }
     | AT; sel = exp; INDEX; n = INT; DO; pf = proof; END { ProofFocus(Some(Bigint.to_int_exn n), sel, pf) }
+    | CASES; e = exp; cases = list(prul); END { ProofCases(e, cases) }
+    | INDUCTION; e = exp; cases = list(prul); END { ProofInduction(e, cases) }
 
 
 %inline ifExp:

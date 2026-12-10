@@ -76,6 +76,7 @@ module Shape = {
     | Hyp(_)
     | Drv(_)
     | Proof(_)
+    | PRul(_)
     | Any () =>
       print_endline("Warning - LivelitProj.replace_model_term: not an Exp");
       start_term;
@@ -122,6 +123,7 @@ module M: Projector = {
     | Hyp(_)
     | Drv(_)
     | Proof(_)
+    | PRul(_)
     | Any () => None
     };
 
