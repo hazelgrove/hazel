@@ -1,5 +1,6 @@
 open Alcotest;
 open Language;
+open Test_Evaluator_Prelude;
 open Test_ProofMap.Harness;
 open Poly;
 
@@ -260,6 +261,23 @@ let test_unassigned_binder_shadowed = () =>
     "theorem g = forall n: Int -> 0 == 0 proof at 0 do rewrite z end end in g",
   );
 
+let test_discovery_skips_unassigned_binder = () => {
+  let rule = ProofRule.exp_to_rule(parse_exp("forall n: Int -> 0 == n * 0"));
+  let target = parse_exp("0");
+  let (info_map, _) = statics_and_elab(target);
+  Alcotest.check(
+    Alcotest.bool,
+    "not offered at a bare `0`",
+    false,
+    ProofRule.Rewrite.is_active(
+      ~statics=ProofStatics.of_info_map(info_map),
+      ~env=Environment.empty,
+      rule,
+      target,
+    ),
+  );
+};
+
 let tests = (
   "Evaluator.Instantiation",
   [
@@ -312,6 +330,11 @@ let tests = (
       "a shadowing proof variable doesn't assign a binder",
       `Quick,
       test_unassigned_binder_shadowed,
+    ),
+    test_case(
+      "discovery doesn't offer an unassigned binder",
+      `Quick,
+      test_discovery_skips_unassigned_binder,
     ),
   ],
 );

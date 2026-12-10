@@ -171,17 +171,17 @@ module Proofs = {
     };
 
   let check_proof =
-      (~statics: ProofStatics.t, ~ctx: NewSemanticCtx.t, ~goal: Exp.t, proof)
+      (~statics: ProofStatics.t, ~ctx: SemanticCtx.t, ~goal: Exp.t, proof)
       : ProofMap.t =>
     ProofCheck.check(~step, ~statics, ~ctx, Some(goal), proof) |> snd;
 
   /* A theorem's proof checked in `scope`: the statement's outer `forall`s
    * are introduced first, so their variables enter the proof's context,
    * and the proof is checked against the rest, including any `==>`
-   * antecedents. The per-theorem stepper (`NewTheorems.re`) seeds its
+   * antecedents. The per-theorem stepper (`Theorems.re`) seeds its
    * goal the same way, so the two agree. */
   let check_theorem =
-      (~statics: ProofStatics.t, ~scope: NewSemanticCtx.t, ~statement, proof)
+      (~statics: ProofStatics.t, ~scope: SemanticCtx.t, ~statement, proof)
       : ProofMap.t => {
     let (ctx, goal) = ProofCheck.peel_stmt_binders(scope, statement);
     check_proof(~statics, ~ctx, ~goal, proof);
