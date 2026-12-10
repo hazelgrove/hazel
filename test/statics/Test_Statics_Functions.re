@@ -63,6 +63,26 @@ let tests = (
       },
     ),
     fully_consistent_typecheck(
+      "Deferred labeled arguments align with parameter types",
+      "let f = fun (a=x : Int, b=y : String) -> x in f(b=_, a=1)",
+      Some(arrow(string(), int())),
+    ),
+    fully_consistent_typecheck(
+      "Multiple deferred labels follow parameter order",
+      "let f = fun (a=x : Int, b=y : String) -> x in f(b=_, a=_)",
+      Some(arrow(prod([int(), string()]), int())),
+    ),
+    fully_consistent_typecheck(
+      "Single deferred labeled argument has an unlabeled domain",
+      "let f = fun (a=x : Int, b=y : Int) -> x in f(a=_, b=2)",
+      Some(arrow(int(), int())),
+    ),
+    fully_consistent_typecheck(
+      "Multiple deferred labeled arguments have an unlabeled domain",
+      "let f = fun (a=x : Int, b=y : Int) -> x in f(a=_, b=_)",
+      Some(arrow(prod([int(), int()]), int())),
+    ),
+    fully_consistent_typecheck(
       "Function with unknown param",
       "fun x -> 4 + 5",
       Some(Typ.(arrow(unknown(Internal), int()))),
