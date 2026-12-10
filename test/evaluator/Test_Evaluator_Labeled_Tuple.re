@@ -8,6 +8,12 @@ open Exp;
 let tests = (
   "Evaluator.LabeledTuples",
   [
+    test_case("Typed let preserves an unknown field label", `Quick, () =>
+      parse_and_evaluate_test(
+        "(?=1, b=2).a",
+        "let t : (a=Int, b=Int) = (?=1, b=2) in t.a",
+      )
+    ),
     test_case(
       "Equality after extension keeps unknown labels indeterminate", `Quick, () =>
       parse_and_evaluate_test(
