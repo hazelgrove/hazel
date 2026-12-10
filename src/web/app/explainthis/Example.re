@@ -34,6 +34,7 @@ let exp = v => operand(Sort.Exp, v);
 let pat = v => operand(Sort.Pat, v);
 let typ = t => operand(Sort.Typ, t);
 let tpat = v => operand(Sort.TPat, v);
+let proof = v => operand(Sort.Proof, v);
 let mk_list_exp = mk_tile(ListLit, Exp);
 let mk_list_pat = mk_tile(ListLit, Pat);
 let mk_list_typ = mk_tile(ListLit, Typ);
@@ -99,7 +100,7 @@ let mk_pause = mk_tile(FilterPause, Exp);
 let mk_debug = mk_tile(FilterDebug, Exp);
 let mk_theorem = mk_tile(Theorem, Exp);
 let mk_forall = mk_tile(Forall, Exp);
-let mk_proof_of = mk_tile(ProofOf, Typ);
+let proof_seq = () => mk_monotile(CellJoin, Proof);
 let linebreak = () => Piece.Secondary(Secondary.mk_newline(Id.mk()));
 let space = () => Piece.Secondary(Secondary.mk_space(Id.mk()));
 

@@ -131,6 +131,12 @@ let tests = (
       },
     ),
     named_case(
+      "a theorem's name binds no variable",
+      [("t", "5")],
+      "theorem t = 1 == 1 proof step in t + 1",
+      "theorem t = 1 == 1 proof step in 5 + 1",
+    ),
+    named_case(
       "an argument's free variable is not captured",
       [("x", "y")],
       "fun y -> x",

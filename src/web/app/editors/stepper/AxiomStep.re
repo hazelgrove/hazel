@@ -105,11 +105,7 @@ module F =
         and.calc info_map = info_map;
         let* e = ProofHacks.nth_exp(at_exp, at_idx, exp);
         let proof_ctx =
-          ProofCtx.of_env(
-            ~builtins=Axioms.v,
-            ~ctx=SemanticCtx.get_ctx(ctx),
-            SemanticCtx.get_env(ctx),
-          );
+          ProofCtx.of_ctx(~builtins=Axioms.v, SemanticCtx.get_ctx(ctx));
         let* proofrule = ProofCtx.lookup_rule(equality, proof_ctx);
         let (l, r) =
           ProofRule.can_eq(
