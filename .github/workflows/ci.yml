@@ -1,30 +1,111 @@
-# Checks for everything that lands in this repository: every branch push, and
-# every merge group once a queue is enabled. Fork pull requests go through
-# fork-ci.yml instead, since a fork's push happens in the fork, not here.
+# Checks for everything that lands in this repository: every branch push,
+# same-repo PRs transitioning from draft to ready_for_review, and every merge
+# group in the merge queue. Fork pull requests go through fork-ci.yml instead,
+# since a fork's push happens in the fork, not here.
 #
-# Both triggers are load-bearing and neither substitutes for the other. A merge
-# queue does push its gh-readonly-queue/** branch, but Actions status checks are
-# only reported into the queue from a `merge_group` run -- so the trigger is
-# what makes the queue's checks exist, and the branches-ignore below is what
-# stops the same commit being checked twice.
+# Both `push` and `merge_group` are load-bearing and neither substitutes for
+# the other. A merge queue does push its gh-readonly-queue/** branch, but
+# Actions status checks are only reported into the queue from a `merge_group`
+# run -- so the trigger is what makes the queue's checks exist, and the
+# branches-ignore below is what stops the same commit being checked twice.
 #
-# There is no `pull_request` trigger on purpose. A same-repo pull request would
-# fire it *and* `push` for the same commit, running the full suite twice.
+# `pull_request` listens ONLY to `ready_for_review` on purpose: normal PR
+# pushes already trigger `push` (listening to opened/synchronize would run
+# twice on every commit), while converting a draft PR to ready produces no
+# `push` event and must re-run `Static checks` + `Fast checks` on the head
+# commit so the dev ruleset's required checks are satisfied.
+#
+# There is no `paths` filter on purpose: CSS-only and docs-only commits must
+# still report the required checks so PRs never stall entering the merge queue.
 name: CI
 
 on:
   push:
     branches-ignore:
       - "gh-readonly-queue/**"
+  pull_request:
+    types:
+      - ready_for_review
   merge_group:
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Feature branches and same-repo ready_for_review runs share a per-branch
+  # group with cancel-in-progress so superseded pushes (or a draft run when the
+  # PR becomes ready) stop immediately. Merge-queue runs and pushes to dev get
+  # unique, non-cancelling groups so they are never cancelled or queue-evicted.
+  # Fork PRs hitting ready_for_review are skipped below and get a unique group
+  # so they cannot cancel an in-repo branch of the same name.
+  group: >-
+    ${{
+    github.event_name == 'merge_group' && format('ci-merge-group-{0}', github.run_id) ||
+    (github.event_name == 'push' && github.ref == 'refs/heads/dev') && format('ci-dev-{0}', github.run_id) ||
+    (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && format('ci-fork-skip-{0}', github.run_id) ||
+    format('ci-branch-{0}', github.event_name == 'pull_request' && github.head_ref || github.ref_name)
+    }}
+  cancel-in-progress: >-
+    ${{
+    github.event_name != 'merge_group' &&
+    !(github.event_name == 'push' && github.ref == 'refs/heads/dev') &&
+    !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)
+    }}
 
 jobs:
+  # `push` events do not carry PR draft status, so for non-dev branch pushes
+  # check whether the branch currently has only draft PRs open. Draft PRs run
+  # only `Fast checks` (skipping `Static checks`); plain branch pushes and
+  # ready PRs run both required checks. Skipped on `dev`, `merge_group`, and
+  # `ready_for_review` so those start `checks` immediately.
+  classify:
+    name: Check draft status
+    if: github.event_name == 'push' && github.ref != 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      run-static: ${{ steps.check.outputs.run-static }}
+    steps:
+      - name: Check whether this branch has only draft PRs
+        id: check
+        uses: actions/github-script@v7
+        env:
+          BRANCH_NAME: ${{ github.ref_name }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const branch = process.env.BRANCH_NAME;
+            try {
+              const pulls = await github.paginate(github.rest.pulls.list, {
+                owner,
+                repo,
+                state: 'open',
+                head: `${owner}:${branch}`,
+                per_page: 100,
+              });
+              const isDraftOnly = pulls.length > 0 && pulls.every((pr) => pr.draft);
+              core.info(
+                `Branch ${branch}: ${pulls.length} open PR(s), draft-only=${isDraftOnly}`
+              );
+              core.setOutput('run-static', isDraftOnly ? 'false' : 'true');
+            } catch (err) {
+              core.warning(
+                `Failed to query open PRs for ${branch} (${err.status || '?'} ${err.message}); defaulting to running Static checks.`
+              );
+              core.setOutput('run-static', 'true');
+            }
+
   # Check names (for the dev ruleset's required checks) are reported as
   # "checks / Static checks", "checks / Fast checks" and "checks / Full tests".
+  # `Full tests` runs only in `merge_group` and on `dev` so feature branches
+  # do not saturate the repository's concurrent runner limit.
   checks:
+    needs: classify
+    if: >-
+      !cancelled() &&
+      (needs.classify.result == 'success' || needs.classify.result == 'skipped') &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     uses: ./.github/workflows/checks.yml
+    with:
+      run-static: ${{ needs.classify.outputs.run-static != 'false' }}
+      run-full: ${{ github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
     secrets: inherit

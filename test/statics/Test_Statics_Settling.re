@@ -97,25 +97,22 @@ let self_typed = (name, program) =>
   );
 
 let elab_ids = (map: Statics.Map.t): list(Id.t) =>
-  Id.Map.fold(
-    (_, info: Info.t, acc) =>
-      switch (info) {
-      | InfoExp({elab_term, _}) =>
-        let ids = ref([]);
-        let _ =
-          Exp.map_term(
-            ~f_exp=
-              (cont, e) => {
-                ids := IdTagged.ids(e) @ ids^;
-                cont(e);
-              },
-            elab_term,
-          );
-        ids^ @ acc;
-      | _ => acc
-      },
-    map,
-    [],
+  Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+    switch (info) {
+    | InfoExp({elab_term, _}) =>
+      let ids = ref([]);
+      let _ =
+        Exp.map_term(
+          ~f_exp=
+            (cont, e) => {
+              ids := IdTagged.ids(e) @ ids^;
+              cont(e);
+            },
+          elab_term,
+        );
+      ids^ @ acc;
+    | _ => acc
+    }
   )
   |> List.dedup_and_sort(~compare=Id.compare);
 

@@ -26,13 +26,13 @@ let equal_errors_map_coverage = Id.Map.equal(equal_issue_for_coverage);
 
 let issue_map_of_marks_map =
     (m: Id.Map.t(list(Mark.t))): Id.Map.t(Test_Statics_Prelude.issue) =>
-  Id.Map.map(ms => Marks(ms), m);
+  Id.Map.map(m, ~f=ms => Marks(ms));
 
 let testable_error_map =
   testable(
     Fmt.using(
       m =>
-        Id.Map.bindings(m)
+        Id.Map.to_alist(m)
         |> List.sort(~compare=(a, b) => Id.compare(fst(a), fst(b)))
         |> List.map(~f=((id, iss)) =>
              Id.show(id) ++ " => " ++ show_issue(iss)
@@ -79,7 +79,7 @@ let has_errors =
         };
 
       let show_error_map = (m: Id.Map.t(Test_Statics_Prelude.issue)): string =>
-        Id.Map.bindings(m)
+        Id.Map.to_alist(m)
         |> List.sort(~compare=(a, b) => Id.compare(fst(a), fst(b)))
         |> List.map(~f=((id, iss)) =>
              Id.show(id) ++ " => " ++ show_issue(iss)
@@ -542,6 +542,34 @@ case x
 end|},
   );
 
+/* `Coverage.Seen` keeps float literals in a Core `Float.Set`. Hazel source
+   has no negative float literals, so pin the comparison directly: it agrees
+   with Stdlib's `compare` on `nan` (equal to itself) and on 0. vs -0.
+   (equal). */
+let float_set_comparison =
+  test_case(
+    "Float.Set compares nan and signed zeros like Stdlib",
+    `Quick,
+    () => {
+      let set = Float.Set.of_list([Float.nan, 0.]);
+      check(bool, "nan is a member", true, Set.mem(set, Float.nan));
+      check(bool, "-0. is 0.", true, Set.mem(set, -0.));
+      check(int, "size", 2, Set.length(set));
+      check(
+        bool,
+        "Stdlib agrees on nan",
+        true,
+        Stdlib.compare(Float.nan, Float.nan) == 0,
+      );
+      check(
+        bool,
+        "Stdlib agrees on -0.",
+        true,
+        Stdlib.compare(0., -0.) == 0,
+      );
+    },
+  );
+
 let floats_non_exhaustive =
   has_errors(
     "Floats: Non-Exhaustive",
@@ -931,6 +959,23 @@ let f = fun (x : Tree) ->
 in ?|},
   );
 
+let seen_ctrs_then_truth_exhaustive =
+  no_errors(
+    "Seen constructors, ints and strings followed by a wildcard column",
+    {|
+type T = +A + B(Int) + C(String) in
+let f = fun (x : (T, Int)) ->
+  case x
+    | (A, 1) => 0
+    | (B(2), 2) => 0
+    | (C("s"), _) => 0
+    | (A, _) => 0
+    | (B(_), _) => 0
+    | (C(_), _) => 0
+  end
+in ?|},
+  );
+
 let multiple_holes_irredundant =
   no_errors(
     "Multiple Holes: Irredundant",
@@ -1306,6 +1351,7 @@ let tests = (
     integers_tuple_non_exhaustive,
     integers_redundant,
     floats_exhaustive,
+    float_set_comparison,
     floats_non_exhaustive,
     floats_tuple_non_exhaustive,
     floats_redundant,
@@ -1325,6 +1371,7 @@ let tests = (
     rank_fun_inexhaustive,
     nested_constructors_inexhaustive,
     nested_constructors_exhaustive,
+    seen_ctrs_then_truth_exhaustive,
     multiple_holes_irredundant,
     unknown_scrutinee_exhaustive,
     unknown_scrutinee_redundant_vars,
