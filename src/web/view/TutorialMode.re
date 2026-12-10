@@ -257,6 +257,15 @@ module Update = {
         stitched_elabs,
         model.cells,
       );
+    /* A timeout fails every cell, tagged with the generation each had when
+     * this batch was enqueued, so a cell that has re-requested since
+     * ignores it. */
+    let timeout_gens =
+      Tutorial.map_stitched(
+        (_, cell: CellEditor.Model.t) =>
+          EvalResult.Model.request_gen(cell.result),
+        cells,
+      );
     EvalRequest.request(
       worker_request^,
       ~pos_of_key=Tutorial.pos_of_key,
@@ -267,14 +276,14 @@ module Update = {
         _ =>
           ignore(
             Tutorial.map_stitched(
-              (pos, _) =>
+              (pos, gen) =>
                 schedule_action(
                   Editor(
                     pos,
-                    ResultAction(UpdateResult(ResultFail(Timeout))),
+                    ResultAction(UpdateResult(gen, ResultFail(Timeout))),
                   ),
                 ),
-              model.cells,
+              timeout_gens,
             ),
           ),
     );
