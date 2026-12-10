@@ -662,6 +662,26 @@ module Update = {
             )
           }
         );
+      let shown =
+        get_problem_editors({
+          ...model,
+          editors,
+        })
+        |> List.concat_map(~f=snd);
+      let live = (h: Globals.TypeSources.held) =>
+        List.exists(shown, ~f=(editor: CodeEditable.Model.t) =>
+          Id.Map.mem(h.source, editor.statics.info_map)
+        );
+      let model = {
+        ...model,
+        globals: {
+          ...model.globals,
+          type_sources: {
+            ...model.globals.type_sources,
+            held: List.filter(model.globals.type_sources.held, ~f=live),
+          },
+        },
+      };
       let color_highlights =
         switch (model.globals.type_sources.held) {
         | [] => color_highlights
