@@ -10,7 +10,7 @@ let scan_tvar = (ctx: Ctx.t, name) =>
   List.find_map(
     ~f=
       fun
-      | Ctx.TVarEntry(v) when String.equal(v.name, name) => Some(v.kind)
+      | Ctx.TVarEntry(v) when TyVar.equal(v.name, name) => Some(v.kind)
       | _ => None,
     ctx.entries,
   );
@@ -44,8 +44,8 @@ let entry_name: Ctx.entry => string =
   fun
   | VarEntry({name, _})
   | ConstructorEntry({name, _})
-  | TVarEntry({name, _})
-  | LivelitEntry({name, _}) => name;
+  | LivelitEntry({name, _}) => name
+  | TVarEntry({name, _}) => TyVar.written(name);
 
 /* Every ctx statics records for a program. */
 let ctxs_of = (name, text): list(Ctx.t) =>
@@ -90,7 +90,10 @@ let check_ctxs = (~indexed=true, what, ctxs) => {
             name => {
               incr(checked);
               let ok =
-                same(Ctx.lookup_tvar(ctx, name), scan_tvar(ctx, name))
+                same(
+                  Ctx.lookup_tvar(ctx, TyVar.of_written(name)),
+                  scan_tvar(ctx, TyVar.of_written(name)),
+                )
                 && same(Ctx.lookup_var(ctx, name), scan_var(ctx, name))
                 && same(Ctx.lookup_ctr(ctx, name), scan_ctr(ctx, name));
               if (!ok) {
