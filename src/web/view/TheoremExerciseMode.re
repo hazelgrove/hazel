@@ -41,11 +41,17 @@ module Model = {
   type persistent = {
     lemmas: CellEditor.Model.persistent,
     theorem: EvalResult.Model.persistent,
+    /* The theorem cell, where the student writes the proof. Exercises
+       saved without it start from the spec's theorem. */
+    [@sexp.default None] [@yojson.default None]
+    theorem_editor: option(CodeEditable.Model.persistent),
   };
 
   let persist = (model: t): persistent => {
     lemmas: model.cells.lemmas |> CellEditor.Model.persist,
     theorem: model.cells.theorem.result |> EvalResult.Model.persist,
+    theorem_editor:
+      Some(model.cells.theorem.editor |> CodeEditable.Model.persist),
   };
 
   let unpersist =
@@ -62,8 +68,12 @@ module Model = {
         lemmas: persistent.lemmas |> CellEditor.Model.unpersist(~settings),
         theorem: {
           editor:
-            CellEditor.Model.mk(Editor.Model.mk(spec.theorem, ~root=Exp)).
-              editor,
+            switch (persistent.theorem_editor) {
+            | Some(editor) => CodeEditable.Model.unpersist(editor)
+            | None =>
+              CellEditor.Model.mk(Editor.Model.mk(spec.theorem, ~root=Exp)).
+                editor
+            },
           result: persistent.theorem |> EvalResult.Model.unpersist,
         },
       },
