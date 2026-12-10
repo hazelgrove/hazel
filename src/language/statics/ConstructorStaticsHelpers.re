@@ -65,54 +65,81 @@ let ctr_ana_typ =
   );
 };
 
-/* The declaration id of the constructor [name] in the sum that the
-   expected type [ana] (or its result, for `C(arg)`) denotes. */
-let ana_ctr_decl_id =
-    (ctx: Ctx.t, name: Constructor.t, ana: Typ.t): option(Id.t) => {
-  let rec result = (ty: Typ.t): Typ.t =>
+type ana_ctr_decl =
+  | NotInAna
+  | DeclaredInAna(option(Id.t));
+
+/* Whether the sum that the expected type [ana] (or its result, for
+   `C(arg)`) denotes declares a constructor named [name], and if so,
+   that variant's declaration id (when valid). */
+let ana_ctr_decl = (ctx: Ctx.t, name: Constructor.t, ana: Typ.t): ana_ctr_decl => {
+  let rec result = (ty: Typ.t): Typ.t => {
+    let ty = Typ.weak_head_normalize(ctx, ty);
     switch (Typ.term_of(ty)) {
     | Arrow(_, out) => result(out)
-    | Parens(inner)
-    | Projector(_, inner) => result(inner)
-    | _ => ty
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Sum(_)
+    | Prod(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | TupLabel(_)
+    | Parens(_)
+    | Projector(_)
+    | Rec(_)
+    | Poly(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Sig(_) => ty
     };
-  Option.bind(Typ.get_sum_constructors(ctx, result(ana)), ~f=ctrs =>
-    List.find_map(ctrs, ~f=(v: ConstructorMap.variant(Typ.t)) =>
-      switch (v) {
-      | Variant(ctr, {ids: [id, ..._], _}, _)
-          when String.equal(ctr, name) && !Id.equal(id, Id.invalid) =>
-        Some(id)
-      | Variant(_)
-      | BadEntry(_) => None
-      }
-    )
-  );
+  };
+  switch (Typ.get_sum_constructors(ctx, result(ana))) {
+  | None => NotInAna
+  | Some(ctrs) =>
+    switch (
+      List.find_map(ctrs, ~f=(v: ConstructorMap.variant(Typ.t)) =>
+        switch (v) {
+        | Variant(ctr, {ids, _}, _) when String.equal(ctr, name) =>
+          switch (ids) {
+          | [id, ..._] when !Id.equal(id, Id.invalid) => Some(Some(id))
+          | []
+          | [_, ..._] => Some(None)
+          }
+        | Variant(_)
+        | BadEntry(_) => None
+        }
+      )
+    ) {
+    | None => NotInAna
+    | Some(id_opt) => DeclaredInAna(id_opt)
+    }
+  };
 };
 
 /* The constructor entry named [name] that the expected type [ana]
-   selects. When several sum types in scope declare [name], take the one
-   declared in the sum [ana] denotes, as the non-parameterized case does
-   by reading the constructor off the expected sum. Otherwise the
-   innermost entry: without an expected sum, the newest declaration
-   shadows the others. */
+   selects. When [ana] denotes a sum that declares [name], return only
+   the ctx entry matching that declaration's id — returning [None] if
+   [ana] declares its own [name] not in [ctx] (e.g. an anonymous sum or
+   module type reusing a prelude constructor name). When [ana] does not
+   declare [name], fall back to the innermost entry in [ctx]. */
 let lookup_ctr_for_ana =
     (ctx: Ctx.t, name: Constructor.t, ana: Typ.t): option(Ctx.var_entry) =>
   switch (Ctx.lookup_ctrs(ctx, name)) {
   | [] => None
-  | [entry] => Some(entry)
   | [innermost, ..._] as entries =>
-    let declared_in_ana =
-      switch (ana_ctr_decl_id(ctx, name, ana)) {
-      | Some(id) =>
-        List.find(entries, ~f=(entry: Ctx.var_entry) =>
-          Id.equal(entry.id, id)
-        )
-      | None => None
-      };
-    switch (declared_in_ana) {
-    | Some(_) => declared_in_ana
-    | None => Some(innermost)
-    };
+    switch (ana_ctr_decl(ctx, name, ana)) {
+    | NotInAna => Some(innermost)
+    | DeclaredInAna(Some(id)) =>
+      List.find(entries, ~f=(entry: Ctx.var_entry) => Id.equal(entry.id, id))
+    | DeclaredInAna(None) => None
+    }
   };
 
 let syn_marks_ctr =

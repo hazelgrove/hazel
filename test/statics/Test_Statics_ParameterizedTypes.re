@@ -1255,5 +1255,71 @@ let xs : List(Int) = Cons((1, Nil)) in xs
         |> List.map(~f=ms => Marks([ms])),
       )
     }),
+    test_case(
+      "sum type reusing prelude constructor names (None/Some/L/R)",
+      `Quick,
+      () => {
+        let no_errs = (label, src) =>
+          Alcotest.check(
+            list(testable_issue),
+            label,
+            [],
+            static_errors(src) |> List.map(~f=ms => Marks([ms])),
+          );
+        no_errs(
+          "anonymous sum reusing None",
+          {|let x : + None + Other = None in x|},
+        );
+        no_errs(
+          "anonymous sum reusing Some",
+          {|let x : + Some(Int) + Nada = Some(1) in x|},
+        );
+        no_errs(
+          "anonymous sum reusing L and R",
+          {|let x : + L(Int) + R(Bool) = L(1) in x|},
+        );
+        no_errs(
+          "module monomorphic sum reusing None",
+          {|module M = { type T = + None + Other } in let x : M.T = None in x|},
+        );
+        let no_errs_editor = (label, src) =>
+          Alcotest.check(
+            list(testable_issue),
+            label,
+            [],
+            statics(parse_exp(src))
+            |> errors
+            |> List.map(~f=snd)
+            |> List.concat
+            |> List.map(~f=ms => Marks([ms])),
+          );
+        no_errs_editor(
+          "module parameterized sum reusing None",
+          {|module M = { type T(a) = + None + Other(a) } in let x : M.T(Int) = None in x|},
+        );
+        no_errs(
+          "anonymous sum reusing None when multiple None entries exist in ctx",
+          {|type A(a) = + None + A1(a) in let x : + None + Other = None in x|},
+        );
+        no_errs(
+          "alias to arrow returning anonymous sum reusing Some",
+          {|type F = Int -> (+ Some(Int) + Nada) in let f : F = Some in f(1)|},
+        );
+        no_errs(
+          "prelude Option(Int) still resolves None when another None is in scope",
+          {|type A(a) = + None + A1(a) in let x : Option(Int) = None in x|},
+        );
+        /* Wrong constructor name for an anonymous sum still errors via prelude fallback */
+        check(
+          bool,
+          "wrong constructor None against + Some(Int) + Nada still errors",
+          true,
+          !
+            List.is_empty(
+              static_errors({|let x : + Some(Int) + Nada = None in x|}),
+            ),
+        );
+      },
+    ),
   ],
 );
