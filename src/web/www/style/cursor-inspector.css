@@ -453,3 +453,7 @@
 #page .type-source-f {
   background-color: var(--surface-highlight-f);
 }
+
+.context-inspector .context-entry .context-entry-type {
+  cursor: default;
+}
