@@ -129,14 +129,6 @@ let ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
   };
 };
 
-/* `_ = e` and plain `e` are both unlabeled */
-let same_entry_label = (e1: TupleEntry.t(t), e2: TupleEntry.t(t)): bool =>
-  Option.equal(
-    String.equal,
-    TupleEntry.label_name(e1),
-    TupleEntry.label_name(e2),
-  );
-
 let rec ty_comparable = (d1, d2) => {
   switch (term_of(d1), term_of(d2)) {
   | (Invalid(_), _)
@@ -209,8 +201,12 @@ let rec ty_comparable = (d1, d2) => {
   | (Tuple(ds1), Tuple(ds2)) =>
     List.length(ds1) == List.length(ds2)
     && List.for_all2_exn(ds1, ds2, ~f=(e1, e2) =>
-         same_entry_label(e1, e2)
-         && ty_comparable(TupleEntry.value(e1), TupleEntry.value(e2))
+         switch (TupleEntry.labels_agree(e1, e2)) {
+         | Some(false) => false
+         /* an unknown label may become the other's, like a hole */
+         | Some(true)
+         | None => ty_comparable(TupleEntry.value(e1), TupleEntry.value(e2))
+         }
        )
   | (Tuple(_), _) => false
   | (
@@ -314,8 +310,12 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (Tuple(ds1), Tuple(ds2)) when List.length(ds1) == List.length(ds2) =>
     ListUtil.forall2_opt(
       (e1, e2) =>
-        same_entry_label(e1, e2)
-          ? poly_equal(TupleEntry.value(e1), TupleEntry.value(e2)) : None,
+        switch (TupleEntry.labels_agree(e1, e2)) {
+        | Some(true) =>
+          poly_equal(TupleEntry.value(e1), TupleEntry.value(e2))
+        | Some(false)
+        | None => None
+        },
       ds1,
       ds2,
     )
