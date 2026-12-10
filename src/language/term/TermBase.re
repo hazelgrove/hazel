@@ -811,6 +811,18 @@ and TPat: {
         ~f_mpat,
         ~f_any,
       );
+    let tpat_map_term =
+      TPat.map_term(
+        ~f_exp,
+        ~f_pat,
+        ~f_typ,
+        ~f_tpat,
+        ~f_rul,
+        ~f_mod,
+        ~f_sig,
+        ~f_mpat,
+        ~f_any,
+      );
     let rec_call = ({term, _} as exp: t) => {
       ...exp,
       term:
@@ -820,17 +832,9 @@ and TPat: {
         | Var(_) => term
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
         | Param(head, params) =>
-          let recurse =
-            TPat.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_rul, ~f_any);
-          Param(recurse(head), List.map(~f=recurse, params));
-        | Tuple(tps) =>
-          let recurse =
-            TPat.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_rul, ~f_any);
-          Tuple(List.map(~f=recurse, tps));
-        | Parens(tp) =>
-          let recurse =
-            TPat.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_rul, ~f_any);
-          Parens(recurse(tp));
+          Param(tpat_map_term(head), List.map(~f=tpat_map_term, params))
+        | Tuple(tps) => Tuple(List.map(~f=tpat_map_term, tps))
+        | Parens(tp) => Parens(tpat_map_term(tp))
         },
     };
     x |> f_tpat(rec_call);

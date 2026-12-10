@@ -850,5 +850,55 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "TPat.map_term forwards ~f_mod, ~f_sig, ~f_mpat through Param, Tuple, and Parens",
+      `Quick,
+      () => {
+        let mod_node = Mod.empty_hole();
+        let sig_node = Sig.empty_hole();
+        let mpat_node = MPat.empty_hole();
+        let hole_with_all =
+          TPat.multi_hole([Mod(mod_node), Sig(sig_node), MPat(mpat_node)]);
+        let check_callbacks = (label: string, tp: Language.TPat.t) => {
+          let saw_mod = ref(0);
+          let saw_sig = ref(0);
+          let saw_mpat = ref(0);
+          let _ =
+            Language.TPat.map_term(
+              ~f_mod=
+                (cont, m) => {
+                  incr(saw_mod);
+                  cont(m);
+                },
+              ~f_sig=
+                (cont, s) => {
+                  incr(saw_sig);
+                  cont(s);
+                },
+              ~f_mpat=
+                (cont, mp) => {
+                  incr(saw_mpat);
+                  cont(mp);
+                },
+              tp,
+            );
+          check(int, label ++ ": f_mod called", 1, saw_mod^);
+          check(int, label ++ ": f_sig called", 1, saw_sig^);
+          check(int, label ++ ": f_mpat called", 1, saw_mpat^);
+        };
+        check_callbacks(
+          "Param",
+          Language.TPat.fresh(Param(TPat.var("T"), [hole_with_all])),
+        );
+        check_callbacks(
+          "Tuple",
+          Language.TPat.fresh(Tuple([TPat.var("a"), hole_with_all])),
+        );
+        check_callbacks(
+          "Parens",
+          Language.TPat.fresh(Parens(hole_with_all)),
+        );
+      },
+    ),
   ],
 );
