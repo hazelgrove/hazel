@@ -480,6 +480,53 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
       },
     ),
     test_case(
+      "parenthesized and folded sum variants report TypWantConstructorFoundType",
+      `Quick,
+      () => {
+        let editor_marks = (src: string): list(Mark.t) =>
+          statics(parse_exp(src))
+          |> errors
+          |> List.map(~f=snd)
+          |> List.concat;
+        let want_ctr_rank =
+          Mark.Variants.to_rank(
+            Mark.TypWantConstructorFoundType(Unknown(Internal) |> Typ.temp),
+          );
+        let has_want_ctr = (marks: list(Mark.t)): bool =>
+          List.exists(marks, ~f=m =>
+            Mark.Variants.to_rank(m) == want_ctr_rank
+          );
+        check(
+          bool,
+          "parenthesized sum variant: + (A) + B",
+          true,
+          has_want_ctr(editor_marks({|type T = + (A) + B in 1|})),
+        );
+        check(
+          bool,
+          "parenthesized sum variant naming alias in scope: type A = Int in + (A) + B",
+          true,
+          has_want_ctr(
+            editor_marks({|type A = Int in type T = + (A) + B in 1|}),
+          ),
+        );
+        check(
+          bool,
+          "folded sum variant: + ^^fold(A) + B",
+          true,
+          has_want_ctr(editor_marks({|type T = + ^^fold(A) + B in 1|})),
+        );
+        check(
+          bool,
+          "folded sum variant naming alias in scope: type A = Int in + ^^fold(A) + B",
+          true,
+          has_want_ctr(
+            editor_marks({|type A = Int in type T = + ^^fold(A) + B in 1|}),
+          ),
+        );
+      },
+    ),
+    test_case(
       "Info.typ stores typ_kind matching Kinding.kind_of_typ across type forms",
       `Quick,
       () => {

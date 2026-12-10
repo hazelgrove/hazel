@@ -4458,13 +4458,28 @@ and resolved_utyp_to_info_map =
   | List(t) => add(~typ_kind=TypKind.Type, go(t, m) |> snd)
   | Parens(t)
   | Projector(_, t) =>
-    let (inner_info, m) = go(~expects, t, m);
-    add_with_status(
-      ~typ_kind=inner_info.typ_kind,
-      ~marks=inner_info.marks,
-      ~message=inner_info.message,
-      m,
-    );
+    switch (expects) {
+    | TypeExpected
+    | AnyKindExpected
+    | ProductExpected =>
+      let (inner_info, m) = go(~expects, t, m);
+      add_with_status(
+        ~typ_kind=inner_info.typ_kind,
+        ~marks=inner_info.marks,
+        ~message=inner_info.message,
+        m,
+      );
+    | VariantExpected(_)
+    | ConstructorExpected(_)
+    | LabelExpected(_)
+    | LabelProjectionExpected(_) =>
+      /* Parenthesized or projected forms are not valid constructor
+         variants or labels; analyze the inner type as a normal type
+         and let `status_for_node` report `TypWantConstructorFoundType`
+         or `TypWantLabel` on the wrapper. */
+      let (inner_info, m) = go(t, m);
+      add(~typ_kind=inner_info.typ_kind, m);
+    }
   | Arrow(t1, t2) =>
     let m = go(t1, m) |> snd;
     let m = go(t2, m) |> snd;

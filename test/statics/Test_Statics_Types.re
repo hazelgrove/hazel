@@ -469,6 +469,108 @@ let derive_typ_tests = [
       );
     },
   ),
+  test_case(
+    "Parens and Projector under VariantExpected/ConstructorExpected => WantConstructorFoundType",
+    `Quick,
+    () => {
+      let ctx = Builtins.ctx_init(Some(Int));
+      let sum_ty =
+        Option.value_exn(Ctx.lookup_alias(ctx, TyVar.of_written("Option")));
+      let fold_data: Grammar.projector_data = {
+        kind: ProjectorKind.Fold,
+        model: "",
+      };
+      let inner = Var(TyVar.of_written("Some")) |> Typ.temp;
+      let parens_ty = Parens(inner) |> Typ.temp;
+      let proj_ty = Projector(fold_data, inner) |> Typ.temp;
+      check(
+        typ_status_testable,
+        "Parens(Var) under VariantExpected",
+        ([Mark.TypWantConstructorFoundType(parens_ty)], None),
+        DeriveTypStatus.derive(
+          ctx,
+          VariantExpected(Unique, sum_ty),
+          parens_ty,
+        ),
+      );
+      check(
+        typ_status_testable,
+        "Parens(Var) under ConstructorExpected",
+        ([Mark.TypWantConstructorFoundType(parens_ty)], None),
+        DeriveTypStatus.derive(
+          ctx,
+          ConstructorExpected(Unique, sum_ty),
+          parens_ty,
+        ),
+      );
+      check(
+        typ_status_testable,
+        "Projector(Var) under VariantExpected",
+        ([Mark.TypWantConstructorFoundType(proj_ty)], None),
+        DeriveTypStatus.derive(
+          ctx,
+          VariantExpected(Unique, sum_ty),
+          proj_ty,
+        ),
+      );
+      check(
+        typ_status_testable,
+        "Projector(Var) under ConstructorExpected",
+        ([Mark.TypWantConstructorFoundType(proj_ty)], None),
+        DeriveTypStatus.derive(
+          ctx,
+          ConstructorExpected(Unique, sum_ty),
+          proj_ty,
+        ),
+      );
+    },
+  ),
+  test_case(
+    "Parens and Projector under LabelExpected/LabelProjectionExpected => WantLabel",
+    `Quick,
+    () => {
+      let ctx = Builtins.ctx_init(Some(Int));
+      let fold_data: Grammar.projector_data = {
+        kind: ProjectorKind.Fold,
+        model: "",
+      };
+      let inner = Label("a") |> Typ.temp;
+      let parens_ty = Parens(inner) |> Typ.temp;
+      let proj_ty = Projector(fold_data, inner) |> Typ.temp;
+      check(
+        typ_status_testable,
+        "Parens(Label) under LabelExpected",
+        ([Mark.TypWantLabel], None),
+        DeriveTypStatus.derive(ctx, LabelExpected(Unique, []), parens_ty),
+      );
+      check(
+        typ_status_testable,
+        "Parens(Label) under LabelProjectionExpected",
+        ([Mark.TypWantLabel], None),
+        DeriveTypStatus.derive(
+          ctx,
+          LabelProjectionExpected(Some(["a"])),
+          parens_ty,
+        ),
+      );
+      check(
+        typ_status_testable,
+        "Projector(Label) under LabelExpected",
+        ([Mark.TypWantLabel], None),
+        DeriveTypStatus.derive(ctx, LabelExpected(Unique, []), proj_ty),
+      );
+      check(
+        typ_status_testable,
+        "Projector(Label) under LabelProjectionExpected",
+        ([Mark.TypWantLabel], None),
+        DeriveTypStatus.derive(
+          ctx,
+          LabelProjectionExpected(Some(["a"])),
+          proj_ty,
+        ),
+      );
+    },
+  ),
 ];
 
 let warned = item => Some(Warnings([item]));
