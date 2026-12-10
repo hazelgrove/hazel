@@ -695,11 +695,29 @@ let tests = (
           ~completed=parse_completed("(5)"),
         );
 
-        /* Pat: completing `)` in `Water(x` (exact InductionCase pipeline)
-           and `]` in `[x` */
-        let pat_ap_inc1 = ProofHacks.exp_to_pat(parse_completed("Water(x"));
-        let pat_ap_inc2 = ProofHacks.exp_to_pat(parse_completed("Water(x"));
-        let pat_ap_done = ProofHacks.exp_to_pat(parse_completed("Water(x)"));
+        /* An expression read as a pattern, as the old stepper's induction
+           cases read one. */
+        let rec exp_to_pat = (exp: Language.Exp.t): Language.Pat.t => {
+          let rewrap = (term: Language.Pat.term): Language.Pat.t => {
+            term,
+            annotation: exp.annotation,
+          };
+          switch (Language.Exp.term_of(exp)) {
+          | Invalid(x) => rewrap(Invalid(x))
+          | EmptyHole => rewrap(EmptyHole)
+          | MultiHole(xs) => rewrap(MultiHole(xs))
+          | Var(x) => rewrap(Var(x))
+          | Constructor(c, t) => rewrap(Constructor(c, t))
+          | ListLit(xs) => rewrap(ListLit(List.map(~f=exp_to_pat, xs)))
+          | Parens(e) => rewrap(Parens(exp_to_pat(e)))
+          | Ap(_, e1, e2) => rewrap(Ap(exp_to_pat(e1), exp_to_pat(e2)))
+          | _ => Alcotest.fail("not a pattern")
+          };
+        };
+        /* Pat: completing `)` in `Water(x` and `]` in `[x` */
+        let pat_ap_inc1 = exp_to_pat(parse_completed("Water(x"));
+        let pat_ap_inc2 = exp_to_pat(parse_completed("Water(x"));
+        let pat_ap_done = exp_to_pat(parse_completed("Water(x)"));
         check_completion_gate(
           ~label="Pat (Water(x -> Water(x))",
           ~blind_eq=Language.Pat.fast_equal,
@@ -709,9 +727,9 @@ let tests = (
           ~incomplete_2=pat_ap_inc2,
           ~completed=pat_ap_done,
         );
-        let pat_list_inc1 = ProofHacks.exp_to_pat(parse_completed("[x"));
-        let pat_list_inc2 = ProofHacks.exp_to_pat(parse_completed("[x"));
-        let pat_list_done = ProofHacks.exp_to_pat(parse_completed("[x]"));
+        let pat_list_inc1 = exp_to_pat(parse_completed("[x"));
+        let pat_list_inc2 = exp_to_pat(parse_completed("[x"));
+        let pat_list_done = exp_to_pat(parse_completed("[x]"));
         check_completion_gate(
           ~label="Pat ([x -> [x])",
           ~blind_eq=Language.Pat.fast_equal,
