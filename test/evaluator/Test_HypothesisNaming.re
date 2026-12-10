@@ -9,7 +9,7 @@ open Test_ProofMap.Harness;
  *   1. Every auto-installed fact takes its base name (`case_eq`,
  *      `ih_<var>`, `have`) with no freshening, and an `assume` takes the
  *      name it is given, so a second introduction of a name in an inner
- *      scope shadows the first (`NewSemanticCtx.add_hypothesis`).
+ *      scope shadows the first (`SemanticCtx.add_hypothesis`).
  *   2. Citation resolves innermost first, because `Ctx.extend` prepends
  *      and `Ctx.lookup_theorem` takes the first match. Citing a shadowed
  *      name is not an error: it denotes the nearest enclosing
@@ -132,7 +132,7 @@ let test_shadowed_name_resolves_innermost = () => {
 
 /* The same claim on the other lookup path. `revert` resolves a name
  * through `SemanticCtx`/`Ctx.lookup_theorem`; an axiom step resolves it
- * through `NewProofCtx.lookup_rule` over `NewProofCtx.of_theorem_ctx`. Both
+ * through `ProofCtx.lookup_rule` over `ProofCtx.of_theorem_ctx`. Both
  * have to agree, or a name would mean one thing to `revert` and another
  * to `rewrite`. Here the two candidate facts have different left-hand
  * sides, so only the innermost reading can rewrite the target `m`. */

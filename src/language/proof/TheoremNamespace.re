@@ -3,8 +3,8 @@
  * builtin axioms. */
 let scope =
     (~env: Environment.t(Exp.t), namespace: ProofStatics.namespace)
-    : NewSemanticCtx.t =>
-  NewSemanticCtx.of_ctx_and_env(
+    : SemanticCtx.t =>
+  SemanticCtx.of_ctx_and_env(
     ~captured=namespace.captured,
     {
       ...Ctx.empty,

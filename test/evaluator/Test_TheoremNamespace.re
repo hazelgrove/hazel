@@ -15,8 +15,8 @@ let scopes = (src: string) => {
   let (state, statics, elab) = src |> parse_exp |> eval_with_proof;
   let proof_map = EvaluatorState.get_proof_map(state);
   let facts = (~captured=[], ctx) =>
-    NewProofCtx.of_theorem_ctx(~builtins=[], ~captured, ctx)
-    |> List.map(~f=(e: NewProofCtx.entry) =>
+    ProofCtx.of_theorem_ctx(~builtins=[], ~captured, ctx)
+    |> List.map(~f=(e: ProofCtx.entry) =>
          (e.name, e.is_captured, e.is_shadowed)
        );
   let proofs = ref([]);
@@ -41,7 +41,7 @@ let scopes = (src: string) => {
           |> Option.map(~f=(entry: ProofMap.entry) =>
                facts(
                  ~captured=entry.ctx.captured,
-                 NewSemanticCtx.get_ctx(entry.ctx),
+                 SemanticCtx.get_ctx(entry.ctx),
                )
              );
         let static =

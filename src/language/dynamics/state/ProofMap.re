@@ -21,7 +21,7 @@ type entry = {
   /* The scope the checker checked this step in: the variables and facts
    * a step written here can use. A form's body is recorded under the
    * body's own id, with the scope the form opens for it. */
-  ctx: NewSemanticCtx.t,
+  ctx: SemanticCtx.t,
 };
 
 [@deriving (show({with_path: false}), sexp, yojson)]

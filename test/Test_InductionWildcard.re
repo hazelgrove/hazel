@@ -31,7 +31,7 @@ let printed = (e: Exp.t): string =>
 let fact_names = (pm: ProofMap.t, body: Proof.t): list(string) =>
   switch (ProofMap.lookup(Proof.rep_id(body), pm)) {
   | Some({ctx, _}) =>
-    NewSemanticCtx.facts(ctx) |> List.map(~f=((n, _, _)) => n)
+    SemanticCtx.facts(ctx) |> List.map(~f=((n, _, _)) => n)
   | None => Alcotest.fail("no scope recorded for the case")
   };
 

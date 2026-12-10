@@ -29,7 +29,7 @@ module Model = {
     proof: Proof.t,
     /* The program its proof was checked in. */
     program: StepperPicker.Program.t,
-    stepper: NewStepperView.Model.t,
+    stepper: StepperView.Model.t,
   };
 
   [@deriving (show({with_path: false}), sexp, yojson)]
@@ -84,7 +84,7 @@ module Drawn = {
     theorem: Model.theorem,
     proof_map: ProofMap.t,
     info_map: Statics.Map.t,
-    selected: option(NewStepperView.Focus.t),
+    selected: option(StepperView.Focus.t),
     main_editor: CodeEditable.Model.t,
     settings: Settings.t,
     font_metrics: FontMetrics.t,
@@ -151,7 +151,7 @@ module Update = {
 
   [@deriving (show({with_path: false}), sexp, yojson)]
   type t =
-    | TheoremUpdate(Id.t, NewStepperView.Update.t);
+    | TheoremUpdate(Id.t, StepperView.Update.t);
 
   let update =
       (~settings: Settings.t, action, model: Model.t): Updated.t(Model.t) => {
@@ -164,7 +164,7 @@ module Update = {
       switch (Id.Map.find(model.thm_map, id)) {
       | Some(thm) =>
         let* stepper =
-          NewStepperView.Update.update(~settings, action, thm.stepper);
+          StepperView.Update.update(~settings, action, thm.stepper);
         {
           ...model,
           thm_map:
@@ -209,9 +209,9 @@ module Update = {
           model.thm_map, ~f=(~key as id, ~data as thm: Model.theorem) =>
           if (!Id.Map.mem(after.thm_map, id)) {
             Stdlib.Hashtbl.remove(Drawn.entries, id);
-            NewStepperView.Drawn.prune(
+            StepperView.Drawn.prune(
               ~before=thm.stepper,
-              ~after=NewStepperView.Model.init,
+              ~after=StepperView.Model.init,
             );
           }
         );
@@ -255,11 +255,11 @@ module Update = {
             let stepper =
               switch (last) {
               | Some(thm) => thm.stepper
-              | None => NewStepperView.Model.init
+              | None => StepperView.Model.init
               };
             let program = program(id);
             let stepper =
-              NewStepperView.Update.calculate(
+              StepperView.Update.calculate(
                 ~settings,
                 ~program,
                 ~checking,
@@ -281,7 +281,7 @@ module Update = {
                 name,
                 proof: Proof.fresh(EmptyHole),
                 program: program(id),
-                stepper: NewStepperView.Model.init,
+                stepper: StepperView.Model.init,
               },
             )
           };
@@ -300,13 +300,13 @@ module Focus = {
   open Cursor;
 
   [@deriving (show({with_path: false}), sexp, yojson)]
-  type t = (Id.t, NewStepperView.Focus.t);
+  type t = (Id.t, StepperView.Focus.t);
 
   let get_cursor_info = (~inject, ~focus as (id, focus): t, model: Model.t) =>
     switch (Id.Map.find(model.thm_map, id)) {
     | Some(thm) =>
       let+ c =
-        NewStepperView.Focus.get_cursor_info(
+        StepperView.Focus.get_cursor_info(
           ~inject=x => inject(Update.TheoremUpdate(id, x)),
           ~focus,
           thm.stepper,
@@ -377,7 +377,7 @@ module View = {
           ],
         );
       let stepper =
-        NewStepperView.View.view(
+        StepperView.View.view(
           ~globals,
           ~signal=
             fun

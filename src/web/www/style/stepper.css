@@ -522,7 +522,7 @@
   min-height: 1.2em;
 }
 
-/* Per-row status (see NewStepperView.View.Row) shows on the step's lozenge:
+/* Per-row status (see StepperView.View.Row) shows on the step's lozenge:
  * a red border for a broken step, a dotted lighter red one for a step
  * waiting on a broken step above. Clicking it opens a popup with the
  * message and repair actions. The lozenges line up on the right, so they
