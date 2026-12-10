@@ -35,7 +35,8 @@ type cls =
   | ProdProjection
   | ProdExtension
   | Sig
-  | TypeMember;
+  | TypeMember
+  | Escaped;
 
 include (module type of {
   include TermBase.Typ;
@@ -348,6 +349,7 @@ let resolved_items:
   (
     ~self: t=?,
     ~abstract: string => t=?,
+    ~value: string => option(t)=?,
     Grammar.signature(IdTagged.IdTag.t)
   ) =>
   list(Sig.t);
@@ -359,6 +361,7 @@ let sig_members:
   (
     ~self: t=?,
     ~abstract: string => t=?,
+    ~value: string => option(t)=?,
     Grammar.signature(IdTagged.IdTag.t)
   ) =>
   list(Sig.member);
@@ -375,12 +378,43 @@ let strengthen: (t, ~path: t) => t;
    it could be. */
 let module_rooted: (Ctx.t, t) => bool;
 
+/* The roots of every type path in [ty]: the modules, named as written,
+   the paths are rooted at. */
+let path_roots: t => list(string);
+
+/* What an escaping abstract path becomes where nothing names it: an escaped
+   abstract type whose identity comes from a site, or plain unknown, which is
+   what a failed implicit resolution wants, since the failure is already
+   reported and opacity would only cascade. */
+type escape_to =
+  | EscapesAt(Id.t)
+  | ErasesToUnknown;
+
+/* [ty] read outside the scope of the values [escaping] bind, named as they
+   are bound: a type path rooted at one of them (`m.T`) is replaced by what
+   it denotes in [ctx], the scope's context, or, where it denotes nothing
+   there, by what [escape_to] says: an escaped abstract type identified by
+   that site and the path, or plain unknown. */
+let avoid: (Ctx.t, ~escape_to: escape_to, ~escaping: list(TyVar.t), t) => t;
+
+/* Give every distinct escaped abstract type in [ty] an id derived from
+   [site] and its old id, so each application site sees its own abstract
+   types (the generative reading: two calls of the same function return
+   incomparable types) while the same site stays stable across statics
+   passes, which is what keeps re-checking an elaboration type-equal. */
+let freshen_escaped: (~site: Id.t, t) => t;
+
 /* [ty], found where [inner] is in scope, as read where [outer] is, [inner]
-   being [outer] with some values bound: each type path rooted at one of
-   those values (`m` in `m.T`) is replaced by what it denotes in [inner], or
-   by `?` where it denotes nothing there, so no type names a value outside
-   its scope. */
-let leave_scope: (~inner: Ctx.t, ~outer: Ctx.t, t) => t;
+   being [outer] with some values bound: no type names one of those values
+   outside its scope (avoid). */
+let leave_scope: (~escape_to: escape_to, ~inner: Ctx.t, ~outer: Ctx.t, t) => t;
+
+/* [ty], read where ctx is in scope, with every path rooted at one of the
+   value or module members [roots], bound in ctx, rooted at that member's
+   leaf instead: in a closed signature the name means the sibling, and a
+   closed item names no sibling by a variable. Such a path survives
+   normalization only when the member it reaches is abstract. */
+let to_member_roots: (Ctx.t, list(string), t) => t;
 
 /* [tvar]'s variable bound over the body of a binder in a type
    `resolve_vars` has resolved, which renamed it apart from ctx, so it binds

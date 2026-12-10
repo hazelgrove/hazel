@@ -2408,6 +2408,11 @@ and uexp_to_info_map =
         | None =>
           let (ty_in, ty_out) =
             MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
+          /* Generativity: an abstract type that escaped the function's own
+             scope is a fresh one at every call, so two calls of the same
+             function return incomparable types. Deriving the identity from
+             this application's id keeps it stable across passes. */
+          let ty_out = Typ.freshen_escaped(~site=Exp.rep_id(uexp), ty_out);
           let (arg, arg_elab, m) = go(~ana=ty_in, ~coercible=true, arg, m);
           let elab_term = Ap(dir, fn_elab, arg_elab) |> rewrap;
           let co_ap = CoCtx.union([fn.co_ctx, arg.co_ctx]);
@@ -2581,9 +2586,20 @@ and uexp_to_info_map =
          recorded `ana`). `p'.ty` preserves the ana. */
       let (p, p_elab, m) =
         go_pat(~is_synswitch=false, ~co_ctx=e.co_ctx, ~ana=p'.ty, p, m);
-      let leave = Typ.leave_scope(~inner=p.ctx, ~outer=ctx);
+      let leave =
+        Typ.leave_scope(
+          ~escape_to=EscapesAt(Exp.rep_id(uexp)),
+          ~inner=p.ctx,
+          ~outer=ctx,
+        );
       /* At a coercion site the body is sealed to the codomain: its own add
-         settles it on the coerced type and casts its elaboration. */
+         settles it on the coerced type and casts its elaboration. Paths
+         rooted at the parameter cannot leave the body (Typ.avoid), and that
+         includes the later components of the parameter itself: a component
+         annotated `x : m.T` says nothing to a caller, who cannot name `m`.
+         Only this copy of the domain is closed; `p.ty` keeps the precise type
+         for the coverage check and for the elaborated ascription, so runtime
+         casts do not move. */
       let elab_syn_ty_fun =
         Arrow(leave(p.ty), leave(e.elab_syn_ty)) |> Typ.temp;
       /* Irrefutable patterns exhaust any type: skip the coverage check
@@ -2672,8 +2688,19 @@ and uexp_to_info_map =
       add(
         ~elab_term=Let(f.p_elab, f.def_elab, body_elab) |> rewrap,
         ~elab_syn_ty=
-          Typ.leave_scope(~inner=b.ctx_scope, ~outer=ctx, body.elab_syn_ty),
-        ~syn_ty=Typ.leave_scope(~inner=b.ctx_scope, ~outer=ctx, body.syn_ty),
+          Typ.leave_scope(
+            ~escape_to=EscapesAt(Exp.rep_id(uexp)),
+            ~inner=b.ctx_scope,
+            ~outer=ctx,
+            body.elab_syn_ty,
+          ),
+        ~syn_ty=
+          Typ.leave_scope(
+            ~escape_to=EscapesAt(Exp.rep_id(uexp)),
+            ~inner=b.ctx_scope,
+            ~outer=ctx,
+            body.syn_ty,
+          ),
         ~marks=f.marks,
         ~co_ctx=f.co_ctx,
         ~probe_targets=
@@ -2855,10 +2882,18 @@ and uexp_to_info_map =
           p_ctxs,
         );
 
-      let e_syn_tys =
+      /* A branch's types as they leave its arm: paths rooted at the arm's
+         binders cannot. */
+      let leave_arm = (ty_of: Info.exp => Typ.t) =>
         List.map2_exn(es, p_ctxs, ~f=(e: Info.exp, inner) =>
-          Typ.leave_scope(~inner, ~outer=ctx, e.elab_syn_ty)
+          Typ.leave_scope(
+            ~escape_to=EscapesAt(Exp.rep_id(e.user_term)),
+            ~inner,
+            ~outer=ctx,
+            ty_of(e),
+          )
         );
+      let e_syn_tys = leave_arm(e => e.elab_syn_ty);
       let e_co_ctxs = List.map(~f=Info.exp_co_ctx, es);
       let (syn_ty_match, marks_match) =
         ConstructorStaticsHelpers.syn_marks_match(ctx, e_syn_tys, branch_ids);
@@ -2950,7 +2985,7 @@ and uexp_to_info_map =
           meet_syn_types(
             ctx,
             ~settled=syn_ty_match,
-            List.map(~f=(e: Info.exp) => e.syn_ty, es),
+            leave_arm(e => e.syn_ty),
           ),
         ~marks=marks_match',
         ~co_ctx,
@@ -3145,21 +3180,36 @@ and uexp_to_info_map =
       let position: Id.Map.t(int) =
         List.mapi(~f=(i, item) => (Mod.rep_id(item), i), items)
         |> Id.Map.of_alist_exn;
+      /* The value names each item binds, by position: a later item's type
+         may go through one of them (`Inner.T`). */
+      let value_binders: list((Var.t, int)) =
+        List.concat(
+          List.mapi(
+            ~f=
+              (i, item: Mod.t) =>
+                List.map(~f=name => (name, i), Mod.bound_names(item)),
+            items,
+          ),
+        );
       let export = (~item: Mod.t, ctx, ty) => {
-        let before =
+        let declared_before = (names: list((Var.t, int))) =>
           switch (Id.Map.find(position, Mod.rep_id(item))) {
           | Some(i) =>
             List.filter_map(
               ~f=((name, j)) => j < i ? Some(name) : None,
-              last_declared,
+              names,
             )
           | None => []
           };
-        Typ.normalize(
-          ~expand=
-            n => List.exists(~f=String.equal(TyVar.written(n)), declared),
+        Typ.to_member_roots(
           ctx,
-          Typ.to_type_members(ctx, before, ty),
+          declared_before(value_binders),
+          Typ.normalize(
+            ~expand=
+              n => List.exists(~f=String.equal(TyVar.written(n)), declared),
+            ctx,
+            Typ.to_type_members(ctx, declared_before(last_declared), ty),
+          ),
         );
       };
       /* Each item with the names it exports: those it binds that no later
@@ -4980,7 +5030,10 @@ and resolved_utyp_to_info_map =
   | Atom(_)
   | Label(_)
   | Var(_)
-  | TypeMember(_) =>
+  | TypeMember(_)
+  /* Not surface syntax: only avoidance produces it, so no node of the
+     user's program is ever an escaped type. */
+  | Escaped(_) =>
     /* Names are resolved in this function's status rules */
     add(~ty=utyp, m)
   | List(t) =>
