@@ -160,11 +160,14 @@ let inspect = (info: Info.t): list(token) => {
   tokens_of_node(~injected, H.unsafe_convert_exn(view));
 };
 
-/* Each entry rendered by ContextInspector for [info], as (name, sep, tokens),
-   where [sep] is ":" for value/constructor entries and "::" for type aliases. */
-let inspect_context = (info: Info.t): list((string, string, list(token))) => {
+/* Each entry rendered by ContextInspector for [ctx] (abbreviating types
+   against [~scope_ctx] when given), as (name, sep, tokens), where [sep]
+   is ":" for value/constructor entries and "::" for type aliases. */
+let inspect_ctx =
+    (~scope_ctx: option(Ctx.t)=?, ctx: Ctx.t)
+    : list((string, string, list(token))) => {
   let (globals, injected) = make_globals();
-  let view = Web.ContextInspector.ctx_view(~globals, Info.ctx_of(info));
+  let view = Web.ContextInspector.ctx_view(~globals, ~scope_ctx?, ctx);
   switch (H.unsafe_convert_exn(view)) {
   | Element({children, _}) =>
     List.filter_map(children, ~f=entry =>
@@ -182,6 +185,9 @@ let inspect_context = (info: Info.t): list((string, string, list(token))) => {
   | _ => fail("expected context-inspector root element")
   };
 };
+
+let inspect_context = (info: Info.t): list((string, string, list(token))) =>
+  inspect_ctx(Info.ctx_of(info));
 
 let context_entry =
     (~sep=":", entries: list((string, string, list(token))), name: string)
@@ -850,6 +856,81 @@ let context_tests = (
             },
           ],
           context_entry(entries, "x"),
+        );
+      },
+    ),
+    test_case(
+      "ctx_view uses scope_ctx to abbreviate recursive aliases omitted from a suffix context",
+      `Quick,
+      () => {
+        /* Mirrors CodeExerciseMode: prelude binds List, suffix binds only xs. */
+        let infos =
+          infos(
+            "type List = + Nil + Cons(Int, List) in let xs = Cons(1, Nil) in xs",
+          );
+        let list_binder = binder(infos, "List", ~shadows=false);
+        let prelude_ctx =
+          find(infos, ~f=info =>
+            switch (info) {
+            | InfoExp({user_term: {term: Constructor("Cons", _), _}, _}) =>
+              true
+            | _ => false
+            }
+          )
+          |> Info.ctx_of;
+        let full_ctx =
+          find(infos, ~f=info =>
+            switch (info) {
+            | InfoExp({user_term: {term: Var("xs"), _}, _}) => true
+            | _ => false
+            }
+          )
+          |> Info.ctx_of;
+        let suffix_ctx =
+          switch (Ctx.subtract_prefix(full_ctx, prelude_ctx)) {
+          | Some(ctx) => ctx
+          | None => fail("expected prelude_ctx to be a prefix of full_ctx")
+          };
+        let without_scope = inspect_ctx(suffix_ctx);
+        check(
+          list(string),
+          "without scope_ctx, xs prints full rec",
+          [
+            "rec",
+            "List",
+            "->",
+            "(",
+            "+",
+            "Nil",
+            "+",
+            "Cons",
+            "(",
+            "Int",
+            ",",
+            "List",
+            ")",
+            ")",
+          ],
+          List.map(context_entry(without_scope, "xs"), ~f=t => t.text),
+        );
+        let with_scope = inspect_ctx(~scope_ctx=full_ctx, suffix_ctx);
+        check(
+          list(string),
+          "only suffix entries are shown",
+          ["xs"],
+          List.map(with_scope, ~f=((name, _, _)) => name),
+        );
+        check(
+          list(token),
+          "with scope_ctx, xs abbreviates to List and links to prelude binder",
+          [
+            {
+              text: "List",
+              jumps_to: Some(list_binder),
+              tag: None,
+            },
+          ],
+          context_entry(with_scope, "xs"),
         );
       },
     ),

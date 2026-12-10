@@ -9,7 +9,24 @@ type t = {
 let is_rec_def = (def: Typ.t): bool =>
   switch (Typ.term_of(Typ.strip_wrappers(def))) {
   | Rec(_) => true
-  | _ => false
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Prod(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Poly(_)
+  | ProofOf(_)
+  | Parens(_)
+  | Projector(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => false
   };
 
 /* The latest type variable in [ctx] bound under [written]. */
@@ -161,7 +178,22 @@ let rec abstract_inner_rec_types = (ctx: Ctx.t, t: Typ.t): Typ.t =>
       ...t,
       term: Projector(data, abstract_inner_rec_types(ctx, inner)),
     }
-  | _ => abstract_rec_types(ctx, t)
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Prod(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => abstract_rec_types(ctx, t)
   };
 
 let abbreviate =

@@ -321,6 +321,58 @@ let tests = [
           "Expecting type Int but got inconsistent type List" ++ tag ++ "$",
         )
       ),
+      test_case(
+        "InfoTyp TypWantProduct prints in-scope recursive alias by name",
+        `Quick,
+        () =>
+        check_has(
+          "type List = + Nil + Cons(Int, List) in let x : List.a = ? in x",
+          "Expected a tuple type, found type List",
+        )
+      ),
+      test_case(
+        "InfoTyp TypDuplicateLabels prints in-scope recursive alias by name",
+        `Quick,
+        () => {
+          let list_rec =
+            Typ.fresh(
+              Rec(
+                TPat.fresh(Var(TyVar.of_written("List"))),
+                Typ.fresh(
+                  Prod([
+                    Typ.fresh(Atom(Int)),
+                    Typ.fresh(Var(TyVar.of_written("List"))),
+                  ]),
+                ),
+              ),
+            );
+          let ctx =
+            Ctx.extend_alias(
+              Ctx.empty,
+              TyVar.of_written("List"),
+              Id.mk(),
+              list_rec,
+            );
+          let dup_ty =
+            Typ.fresh(
+              Prod([
+                Typ.fresh(TupLabel(Typ.fresh(Label("a")), list_rec)),
+                Typ.fresh(
+                  TupLabel(Typ.fresh(Label("a")), Typ.fresh(Atom(Int))),
+                ),
+              ]),
+            );
+          check(
+            string,
+            "TypDuplicateLabels message",
+            "Duplicate labels in type (a=List, a=Int): a",
+            ErrorPrint.typ_mark_string(
+              ctx,
+              Mark.TypDuplicateLabels(["a"], dup_ty),
+            ),
+          );
+        },
+      ),
     ],
   ),
 ];

@@ -889,6 +889,93 @@ let abstract_rec_tests = {
           );
         },
       ),
+      test_case(
+        "Sig types abbreviate in-scope rec aliases and respect SigType shadowing",
+        `Quick,
+        () => {
+          let sig_ty =
+            Typ.fresh(
+              Sig([
+                Sig.fresh(
+                  SigLet(
+                    Pat.fresh(Asc(Pat.fresh(Var("xs")), list_rec())),
+                  ),
+                ),
+              ]),
+            );
+          check(
+            string,
+            "SigLet containing in-scope rec abbreviates",
+            "(xs=List)",
+            print_shown_typ(~ctx=ctx_list, sig_ty),
+          );
+          let shadowed_sig =
+            Typ.fresh(
+              Sig([
+                Sig.fresh(
+                  SigType(
+                    TPat.fresh(Var(TyVar.of_written("List"))),
+                    Typ.fresh(Atom(Bool)),
+                  ),
+                ),
+                Sig.fresh(
+                  SigLet(
+                    Pat.fresh(
+                      Asc(Pat.fresh(Var("xs")), typ("rec A -> (Int, A)")),
+                    ),
+                  ),
+                ),
+              ]),
+            );
+          check(
+            string,
+            "SigType shadowing outer List keeps alpha-equivalent rec expanded",
+            "(xs=(rec A -> (Int, A)))",
+            print_shown_typ(~ctx=ctx_list, shadowed_sig),
+          );
+        },
+      ),
+      test_case(
+        "typ_to_segment and typ_to_segment_with_diff_ids skip shadowed aliases when matching by fallback",
+        `Quick,
+        () => {
+          let src = "type List = (Int, List) in type List = Int in let p : rec A -> (Int, A) = ? in p";
+          let (ctx, ana) =
+            Id.Map.fold(
+              info_map(src),
+              ~init=None,
+              ~f=(~key as id, ~data as info: Info.t, acc) =>
+              switch (info) {
+              | InfoExp({user_term: {term: EmptyHole, _}, ana, ctx, _})
+                  when Id.equal(id, Info.id_of(info)) =>
+                Some((ctx, ana))
+              | _ => acc
+              }
+            )
+            |> Option.value_exn;
+          let printed =
+            ProjectorInfo.utility.typ_to_seg(~inline=true, ~ctx, ana)
+            |> Printer.of_segment(~holes="?", ~refractors=[]);
+          check(
+            string,
+            "TypeProj does not abbreviate to shadowed List",
+            "rec A -> (Int, A)",
+            printed,
+          );
+          check(
+            list(region),
+            "TypeProj diff_ids keeps rec expanded and dynamic against ?",
+            [d("rec A -> (Int, A)")],
+            classify_regions(~ctx, Typ.fresh(Unknown(Internal)), ana),
+          );
+          check(
+            list(region),
+            "TypeProj diff_ids keeps identical rec static",
+            [s("rec A -> (Int, A)")],
+            classify_regions(~ctx, ana, ana),
+          );
+        },
+      ),
       /* Messages from statics */
       test_case("a constructor's type names its recursive alias", `Quick, () =>
         check(
