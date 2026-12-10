@@ -76,10 +76,6 @@ let rule_to_exp = (rule: t): Exp.t => {
   );
 };
 
-let rule_to_typ = (rule: t): Typ.t => {
-  rule |> rule_to_exp |> (x => Typ.fresh(ProofOf(x)));
-};
-
 let conclusion_exp = (rule: t): Exp.t =>
   switch (rule.conclusion) {
   | Equality(e1, e2) => Exp.fresh(BinOp(Poly(Equals), e1, e2))
