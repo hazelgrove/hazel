@@ -84,8 +84,9 @@ let (suite, exit_with_test_status) =
     @ Test_RoundtripFuzz.tests
     @ Test_LocalReformat.tests
     @ Test_MatchExp.tests
-    @ Test_MatchExp.pattern_tests
     @ [Test_ProofHacks.tests]
+    @ Test_MatchExp.pattern_tests
+    @ Test_ProofRuleMentions.tests
     @ Test_RefractorSerialization.tests
     @ [
       Test_TableCore.tests,
@@ -128,7 +129,11 @@ let (suite, exit_with_test_status) =
     @ [Test_SettingsPanel.tests]
     @ Test_ShortcutAction.tests
     @ Test_Color.tests
-    @ [Test_ExplainThis.tests],
+    @ [Test_ExplainThis.tests]
+    @ [Test_ProofContext.tests]
+    @ [Test_DefinitionNames.tests]
+    @ [Test_ProverKnownBugs.tests]
+    @ [Test_TheoremNamespace.tests],
   );
 Junit.to_file(Junit.make([suite]), "junit_tests.xml");
 Bisect.Runtime.write_coverage_data();
