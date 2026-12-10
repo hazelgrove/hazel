@@ -303,7 +303,8 @@ module Update = {
           queue_worker({
             expr: elab,
             eval_info_map,
-            /* the mode's queue_worker sets doc */
+            /* the mode's queue_worker sets doc, in a mode with several
+               documents (Scratch, Tutorial, the exercises, Configuration) */
             doc: "",
           });
           ProgramResult.awaiting_worker_ack;
