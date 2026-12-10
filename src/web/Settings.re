@@ -183,7 +183,9 @@ module Update = {
     | SetShortcutOverrides(list((string, option(string))))
     | SimpleIndication;
 
-  let update = (~action, ~settings: Model.t): Updated.t(Model.t) => {
+  let update =
+      (~tutorial_reference_available: bool, ~action, ~settings: Model.t)
+      : Updated.t(Model.t) => {
     (
       switch (action) {
       | Statics => {
@@ -334,10 +336,29 @@ module Update = {
         };
       | Sidebar(ToggleShow) => {
           ...settings,
-          sidebar: {
-            ...settings.sidebar,
-            show: !settings.sidebar.show,
-          },
+          sidebar:
+            switch (settings.sidebar.panel) {
+            /* When TaskReference has no reference panel to display, the
+               sidebar is visually closed regardless of `show`; toggling
+               opens LanguageDocumentation instead of silently flipping an
+               invisible panel. */
+            | TaskReference when !tutorial_reference_available => {
+                ...settings.sidebar,
+                panel: LanguageDocumentation,
+                show: true,
+              }
+            | TaskReference
+            | LanguageDocumentation
+            | HelpfulAssistant
+            | Probes
+            | LogControl
+            | Problems
+            | DebugInfo
+            | Settings => {
+                ...settings.sidebar,
+                show: !settings.sidebar.show,
+              }
+            },
         }
       | Sidebar(SwitchPanel(windowToSwitchTo)) => {
           ...settings,

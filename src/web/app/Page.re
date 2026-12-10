@@ -40,11 +40,59 @@ module Model = {
     | Config => Settings.Model.init
     };
 
+  let tutorial_reference_of =
+      (editors: Editors.Model.t): option(TutorialReferencePanel.context) =>
+    switch (editors) {
+    | Tutorial(t) =>
+      TutorialReferencePanel.of_lesson(
+        TutorialsMode.Model.get_current(t).editors,
+      )
+    | Scratch(_)
+    | Documentation(_)
+    | Exercises(_)
+    | Config(_) => None
+    };
+
+  /* TaskReference only exists in Tutorial; outside Tutorial, normalize it to
+     a closed LanguageDocumentation sidebar so ToggleShow always opens a valid
+     panel and startup autosave never persists TaskReference in another mode. */
+  let normalize_sidebar_for_mode =
+      (~mode: Editors.Model.mode, sidebar: SidebarModel.Settings.t)
+      : SidebarModel.Settings.t =>
+    switch (mode) {
+    | Tutorial => sidebar
+    | Scratch
+    | Documentation
+    | Exercises
+    | Config =>
+      switch (sidebar.panel) {
+      | TaskReference => {
+          ...sidebar,
+          panel: LanguageDocumentation,
+          show: false,
+        }
+      | LanguageDocumentation
+      | HelpfulAssistant
+      | Probes
+      | LogControl
+      | Problems
+      | DebugInfo
+      | Settings => sidebar
+      }
+    };
+
   let resolve_initial_settings =
       (~saved: option(Settings.Model.t), ~mode: Editors.Model.mode)
       : Settings.Model.t =>
     switch (saved) {
-    | Some(settings) => settings
+    | Some(settings) =>
+      let sidebar = normalize_sidebar_for_mode(~mode, settings.sidebar);
+      phys_equal(sidebar, settings.sidebar)
+        ? settings
+        : {
+          ...settings,
+          sidebar,
+        };
     | None => default_settings_for_mode(mode)
     };
 
@@ -234,8 +282,14 @@ module Update = {
       }
       |> Updated.return_quiet(~scroll=IfCaretVisible)
     | Set(action) =>
+      let tutorial_reference_available =
+        Option.is_some(Model.tutorial_reference_of(model.editors));
       let* settings =
-        Settings.Update.update(~action, ~settings=model.globals.settings);
+        Settings.Update.update(
+          ~tutorial_reference_available,
+          ~action,
+          ~settings=model.globals.settings,
+        );
       {
         ...model,
         globals: {
@@ -458,21 +512,7 @@ module Update = {
       | Scratch
       | Documentation
       | Exercises
-      | Config =>
-        switch (sidebar.panel) {
-        | TaskReference => {
-            ...sidebar,
-            panel: LanguageDocumentation,
-            show: false,
-          }
-        | LanguageDocumentation
-        | HelpfulAssistant
-        | Probes
-        | LogControl
-        | Problems
-        | DebugInfo
-        | Settings => sidebar
-        }
+      | Config => Model.normalize_sidebar_for_mode(~mode=to_mode, sidebar)
       };
     };
 
@@ -1043,14 +1083,7 @@ module View = {
       export_all: Export.export_all,
     };
     let bottom_bar = CursorInspector.view(~globals, cursor);
-    let tutorial_reference =
-      switch (editors) {
-      | Tutorial(t) =>
-        TutorialReferencePanel.of_lesson(
-          TutorialsMode.Model.get_current(t).editors,
-        )
-      | _ => None
-      };
+    let tutorial_reference = Model.tutorial_reference_of(editors);
     let sidebar =
       Sidebar.view(
         ~globals,
