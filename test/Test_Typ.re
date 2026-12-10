@@ -7,6 +7,41 @@ let meet_tests = (
   "Typ.meet",
   IdTagged.FreshGrammar.Typ.[
     test_case(
+      "Parenthesized holes are unlabeled product entries",
+      `Quick,
+      () => {
+        let known = prod_entries([labeled("a", int()), Unlabeled(int())]);
+        let plain = prod([unknown(Internal), int()]);
+        let wrapped = prod([parens(unknown(Internal)), int()]);
+        /* A bare hole may stand for a labeled entry. Parentheses constrain
+           the hole to the type of an unlabeled entry instead. */
+        check(
+          option(typ),
+          "bare hole meets labeled entry",
+          Some(known),
+          Typ.meet(Ctx.empty, plain, known),
+        );
+        check(
+          option(typ),
+          "labeled entry meets bare hole",
+          Some(known),
+          Typ.meet(Ctx.empty, known, plain),
+        );
+        check(
+          option(typ),
+          "parenthesized hole cannot acquire a label",
+          None,
+          Typ.meet(Ctx.empty, wrapped, known),
+        );
+        check(
+          option(typ),
+          "label cannot meet parenthesized hole",
+          None,
+          Typ.meet(Ctx.empty, known, wrapped),
+        );
+      },
+    ),
+    test_case(
       "Typ meet on polymorphic types",
       `Quick,
       () => {
