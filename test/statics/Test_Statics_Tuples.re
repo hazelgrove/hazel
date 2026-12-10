@@ -249,6 +249,38 @@ let tests = (
   "Statics.Tuples",
   [
     test_case(
+      "Partial application equals tiles have info",
+      `Quick,
+      () => {
+        open Haz3lcore;
+        let z =
+          Option.value_exn(
+            Parser.to_zipper(
+              ~root=Exp,
+              "let f = fun (a=x, b=y) -> x in f(a=_, b=2)",
+            ),
+          );
+        let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+        let (infos, _) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+        let tiles = Test_Editing.find_tiles_by_label(["="], Zipper.zip(z));
+        check(
+          Alcotest.int,
+          "both pattern and argument equals tiles are present",
+          4,
+          List.length(tiles),
+        );
+        List.iter(tiles, ~f=(tile: Tile.t) =>
+          check(
+            Alcotest.bool,
+            "equals tile has statics info",
+            true,
+            Option.is_some(Id.Map.find(infos, tile.id)),
+          )
+        );
+      },
+    ),
+    test_case(
       "Typechecking fails for unlabeled variable being assigned to labeled tuple",
       `Quick,
       () => {
