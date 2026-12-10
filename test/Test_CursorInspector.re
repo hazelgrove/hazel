@@ -153,7 +153,9 @@ let inspect = (info: Info.t): list(token) => {
 let binder = (infos: list(Info.t), name: string, ~shadows: bool): Id.t =>
   find(infos, ~f=info =>
     switch (info) {
-    | InfoTPat({message: Some(TPatOk(Var(n))), ctx, _})
+    /* a type alias's binder says what it stands for (Alias); any other
+       binder, only its name (Var) */
+    | InfoTPat({message: Some(TPatOk(Var(n) | Alias(n, _))), ctx, _})
         when String.equal(n, name) =>
       Bool.equal(
         shadows,
