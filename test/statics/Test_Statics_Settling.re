@@ -523,10 +523,62 @@ let tests = (
         "Match is not exhaustive",
       ],
     ),
+    marks_anywhere(
+      "A repeated label after a missing one in a tuple pattern is a duplicate, not a mismatch",
+      "let (a=x, a=y) : (b=Int, a=Int) = (b=1, a=2) in x",
+      [
+        "Duplicate label",
+        "Duplicate label",
+        "Invalid tuple label",
+        "Invalid tuple label",
+        "Invalid tuple label",
+      ],
+    ),
+    marks_anywhere(
+      "A repeated label after a missing one in a tuple is a duplicate, not a mismatch",
+      "let x : (b=Int, a=Int) = (a=1, a=2) in x",
+      [
+        "Duplicate label",
+        "Duplicate label",
+        "Invalid tuple label",
+        "Invalid tuple label",
+        "Invalid tuple label",
+      ],
+    ),
+    marks_anywhere(
+      "A label repeated after a missing one binds its variable at its own label's type",
+      {|let (a=x, a=y) : (b=String, a=Int) = (b="s", a=2) in x + 1|},
+      [
+        "Duplicate label",
+        "Duplicate label",
+        "Invalid tuple label",
+        "Invalid tuple label",
+        "Invalid tuple label",
+      ],
+    ),
+    marks_anywhere(
+      "A repeated label does not move another label's entry",
+      "let (c=z, a=x, a=y) : (b=Int, a=Int, c=Int) = (b=1, a=2, c=3) in x",
+      [
+        "Duplicate label",
+        "Duplicate label",
+        "Invalid tuple label",
+        "Invalid tuple label",
+        "Invalid tuple label",
+      ],
+    ),
     one_mark_anywhere(
       "A fix whose binder does not fit is marked once",
       "let x : Int = fix (f : Bool) -> true in x",
       "Expecting type Int but got inconsistent type Bool",
+    ),
+    marks_anywhere(
+      "A fix binder that does not fit in one part keeps ana for the others",
+      {|let f : (Int, Bool) = fix (x : String, y) -> (x, "not_bool") in f|},
+      [
+        "Expecting type Bool but got inconsistent type String",
+        "Expecting type Int but got inconsistent type String",
+      ],
     ),
     types_of(
       "A function's syn type keeps its body's error",
