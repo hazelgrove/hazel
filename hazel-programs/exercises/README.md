@@ -69,8 +69,8 @@ zero
 
 ## Sections
 
-A marker line, *exactly* `@name` (or `@name <hint>` for `@bug` and
-`@syntax`), opens a section that runs to the next marker line. The syntax is
+A marker line at column 0 — `@name` (or `@name <hint>` for `@bug` and
+`@syntax`) — opens a section that runs to the next marker line. The syntax is
 the tutorial lessons' (`HztText.re`); the blank lines around a program are
 not part of it, its indentation is. Sections may come in any order, except
 that `@bug`s and `@syntax`es keep theirs. Text before the first marker is
@@ -88,7 +88,7 @@ ignored.
 | `@solution` | `correct_impl` | instructor-only (as in a tutorial lesson) |
 | `@bug <hint>` | one of `hidden_bugs` | instructor-only; one section per bug, the hint on the marker line |
 | `@test` | `hidden_tests.tests` | instructor-only (as in a tutorial lesson) |
-| `@hints` | `hidden_tests.hints` | one hint per non-empty line, in test order |
+| `@hints` | `hidden_tests.hints` | one hint per line, in test order (blank lines leave an earlier test unhinted; trailing blank lines are ignored) |
 | `@syntax <hint>` | one of `syntax_tests` | the predicate as an s-expression: `(IsRecursive f)`, `(IsNotRecursive f)`, `(IsTailRecursive f)`, `(VarApplied f)` |
 
 A file with `@lemmas` or `@theorem` is a **theorem** exercise instead:

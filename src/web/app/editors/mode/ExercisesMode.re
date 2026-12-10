@@ -131,19 +131,29 @@ module Model = {
     | Theorem(e) => e.module_name
     };
 
-  let module_name_or_default = (e: exercise): string =>
-    StringUtil.isEmptyOrWhitespace(get_exercise_module_name(e))
-      ? "UnnamedExerciseModule" : get_exercise_module_name(e);
+  let module_name_or_default = (e: exercise): string => {
+    let name =
+      get_exercise_module_name(e)
+      |> String.split_on_chars(~on=[' ', '\t', '\r', '\n'])
+      |> List.filter(~f=part => !String.is_empty(part))
+      |> String.concat(~sep="_");
+    String.is_empty(name) ? "UnnamedExerciseModule" : name;
+  };
 
   /* (filename, contents) of "Export Exercise Module": a code or theorem
      exercise's .hzt source, for hazel-programs/exercises/ (see
      ExerciseText); a derivation exercise's OCaml module. */
   let export_exercise_file = (e: exercise): (string, string) => {
     let module_name = module_name_or_default(e);
+    let to_hzt = (spec: Exercise.t) =>
+      switch (ExerciseText.to_file(spec)) {
+      | Some(file) => file
+      | None => failwith("export_exercise_file: expected code or theorem")
+      };
     switch (e) {
-    | Code(c) => (
-        ExerciseText.filename_of(module_name),
-        ExerciseText.code_to_text(
+    | Code(c) =>
+      to_hzt(
+        Code(
           CodeExercise.map(
             {
               ...c.editors,
@@ -154,9 +164,9 @@ module Model = {
           ),
         ),
       )
-    | Theorem(t) => (
-        ExerciseText.filename_of(module_name),
-        ExerciseText.theorem_to_text({
+    | Theorem(t) =>
+      to_hzt(
+        Theorem({
           ...TheoremExerciseMode.Model.spec_of_t(t),
           module_name,
         }),

@@ -336,6 +336,217 @@ let format_tests = [
           "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@syntax h\nIsRecursive f\n",
         ),
       );
+      check(
+        bool,
+        "empty module= flag",
+        true,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885 module=\n",
+        ),
+      );
+    },
+  ),
+  test_case(
+    "empty positional @hints preserve test indices",
+    `Quick,
+    () => {
+      let spec: CodeExercise.spec = {
+        ...blank,
+        hidden_tests: {
+          ...blank.hidden_tests,
+          hints: ["", "handles negative input"],
+        },
+      };
+      let txt = ExerciseText.code_to_text(spec);
+      switch (ExerciseText.of_text(~rel="blank.hzt", txt)) {
+      | Code(loaded) =>
+        check(
+          list(string),
+          "leading empty hint kept",
+          ["", "handles negative input"],
+          loaded.hidden_tests.hints,
+        )
+      | Theorem(_)
+      | Derivation(_) => fail("expected a code exercise")
+      };
+      let spec2: CodeExercise.spec = {
+        ...blank,
+        hidden_tests: {
+          ...blank.hidden_tests,
+          hints: ["first", "", "third"],
+        },
+      };
+      switch (
+        ExerciseText.of_text(
+          ~rel="blank.hzt",
+          ExerciseText.code_to_text(spec2),
+        )
+      ) {
+      | Code(loaded) =>
+        check(
+          list(string),
+          "internal empty hint kept",
+          ["first", "", "third"],
+          loaded.hidden_tests.hints,
+        )
+      | Theorem(_)
+      | Derivation(_) => fail("expected a code exercise")
+      };
+      let spec3: CodeExercise.spec = {
+        ...blank,
+        hidden_tests: {
+          ...blank.hidden_tests,
+          hints: ["", "   "],
+        },
+      };
+      switch (
+        ExerciseText.of_text(
+          ~rel="blank.hzt",
+          ExerciseText.code_to_text(spec3),
+        )
+      ) {
+      | Code(loaded) =>
+        check(
+          list(string),
+          "all-empty hints omitted",
+          [],
+          loaded.hidden_tests.hints,
+        )
+      | Theorem(_)
+      | Derivation(_) => fail("expected a code exercise")
+      };
+    },
+  ),
+  test_case(
+    "whitespace in module_name and cleared title export parseable .hzt",
+    `Quick,
+    () => {
+      let spec: CodeExercise.spec = {
+        ...blank,
+        title: "   ",
+        module_name: "My Exercise",
+        hidden_bugs: [
+          {
+            impl: blank.your_impl,
+            hint: "  \n  ",
+          },
+        ],
+      };
+      let (rel, txt) =
+        switch (ExerciseText.to_file(Code(spec))) {
+        | Some(f) => f
+        | None => fail("expected file")
+        };
+      check(string, "sanitized filename", "my_exercise.hzt", rel);
+      check(
+        bool,
+        "whitespace-only bug hint emits no trailing space",
+        false,
+        String.is_substring(txt, ~substring="@bug "),
+      );
+      switch (ExerciseText.of_text(~rel, txt)) {
+      | Code(loaded) =>
+        check(string, "fallback title", "Untitled Exercise", loaded.title);
+        check(
+          string,
+          "sanitized module_name",
+          "My_Exercise",
+          loaded.module_name,
+        );
+      | Theorem(_)
+      | Derivation(_) => fail("expected a code exercise")
+      };
+      let trailing: CodeExercise.spec = {
+        ...blank,
+        module_name: "Ex_OddlyRecursive ",
+      };
+      let (rel2, txt2) =
+        switch (ExerciseText.to_file(Code(trailing))) {
+        | Some(f) => f
+        | None => fail("expected file")
+        };
+      check(string, "trimmed filename", "oddly-recursive.hzt", rel2);
+      switch (ExerciseText.of_text(~rel=rel2, txt2)) {
+      | Code(loaded) =>
+        check(
+          string,
+          "trimmed module_name",
+          "Ex_OddlyRecursive",
+          loaded.module_name,
+        )
+      | Theorem(_)
+      | Derivation(_) => fail("expected a code exercise")
+      };
+      let thm: TheoremExercise.spec =
+        TheoremExercise.blank_spec(~title="", ~module_name="My Theorem");
+      let (trel, ttxt) =
+        switch (ExerciseText.to_file(Theorem(thm))) {
+        | Some(f) => f
+        | None => fail("expected file")
+        };
+      check(string, "theorem filename", "my_theorem.hzt", trel);
+      switch (ExerciseText.of_text(~rel=trel, ttxt)) {
+      | Theorem(loaded) =>
+        check(
+          string,
+          "theorem fallback title",
+          "Untitled Exercise",
+          loaded.title,
+        );
+        check(
+          string,
+          "theorem module_name",
+          "My_Theorem",
+          loaded.module_name,
+        );
+      | Code(_)
+      | Derivation(_) => fail("expected a theorem exercise")
+      };
+    },
+  ),
+  test_case(
+    "indented @ lines do not hijack sections and tabs split markers/tokens",
+    `Quick,
+    () => {
+      let src =
+        "@title\nT\n"
+        ++ "@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\trequired_tests=3\n"
+        ++ "@points\ntest_validation=1\timpl_grading=2\n"
+        ++ "@prompt\nSee:\n  @code\n  @bug example\n"
+        ++ "@solution\nlet xs = [1]\n  @bug @ [2]\nin xs\n"
+        ++ "@bug\ttab hint\n1\n";
+      switch (ExerciseText.of_text(~rel="t.hzt", src)) {
+      | Code(s) =>
+        check(int, "required_tests via tab", 3, s.your_tests.required);
+        check(
+          int,
+          "impl_grading via tab",
+          2,
+          s.point_distribution.impl_grading,
+        );
+        check(
+          string,
+          "prompt preserves indented @ lines",
+          "See:\n  @code\n  @bug example",
+          s.prompt,
+        );
+        check(
+          list(string),
+          "only real column-0 @bug parsed",
+          ["tab hint"],
+          List.map(s.hidden_bugs, ~f=(b: CodeExercise.wrong_impl(Zipper.t)) =>
+            b.hint
+          ),
+        );
+        check(
+          bool,
+          "solution kept @bug line",
+          true,
+          String.is_substring(text(s.correct_impl), ~substring="in xs"),
+        );
+      | Theorem(_)
+      | Derivation(_) => fail("expected a code exercise")
+      };
     },
   ),
 ];

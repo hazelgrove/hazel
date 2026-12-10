@@ -3,11 +3,11 @@
  * lessons (TutorialText, hazel-programs/tutorial) and exercises
  * (ExerciseText, hazel-programs/exercises).
  *
- * A file is a sequence of sections. A marker line opens one: a line whose
- * trimmed text is `@name`, or `@name <argument>` for a marker that takes an
- * argument (an exercise's `@bug <hint>`). Every line after it, up to the
- * next marker line, is the section's body. Lines before the first marker
- * belong to the reader's default section.
+ * A file is a sequence of sections. A marker line opens one: a line starting
+ * at column 0 with `@name`, or `@name <argument>` (separated by spaces or
+ * tabs) for a marker that takes an argument (an exercise's `@bug <hint>`).
+ * Every line after it, up to the next marker line, is the section's body.
+ * Lines before the first marker belong to the reader's default section.
  *
  * Only names the reader knows are markers, so a program line that happens
  * to begin with `@` (Hazel's list append) is body text.
@@ -21,16 +21,22 @@ type section('m) = {
   lines: list(string),
 };
 
-/* `@name` / `@name arg` split into (name, arg), or None if the line is not
-   shaped like a marker line. */
+let is_hspace = (c: char): bool =>
+  Char.equal(c, ' ') || Char.equal(c, '\t');
+
+let is_blank = (line: string): bool => String.is_empty(String.strip(line));
+
+/* `@name` / `@name arg` at column 0 split into (name, arg), or None if the
+   line is not shaped like a marker line. */
 let split_marker_line = (line: string): option((string, string)) => {
-  let t = String.strip(line);
+  let t = String.rstrip(line);
   let n = String.length(t);
   if (n < 2 || !Char.equal(t.[0], '@')) {
     None;
   } else {
-    switch (String.index(t, ' ')) {
+    switch (String.lfindi(t, ~f=(_, c) => is_hspace(c))) {
     | None => Some((String.sub(t, ~pos=1, ~len=n - 1), ""))
+    | Some(1) => None
     | Some(i) =>
       Some((
         String.sub(t, ~pos=1, ~len=i - 1),
@@ -97,13 +103,10 @@ let sections =
        );
   switch (List.rev(close(cur, acc))) {
   /* an empty preamble is not a section */
-  | [{lines, _}, ...rest]
-      when List.for_all(lines, ~f=l => String.is_empty(String.strip(l))) => rest
+  | [{lines, _}, ...rest] when List.for_all(lines, ~f=is_blank) => rest
   | all => all
   };
 };
-
-let is_blank = (line: string): bool => String.is_empty(String.strip(line));
 
 /* Prose (a title, a markdown prompt): the lines, trimmed as a whole. */
 let prose = (lines: list(string)): string =>
@@ -125,10 +128,10 @@ let code = (lines: list(string)): string => {
   |> String.concat(~sep="\n");
 };
 
-/* Space/newline-separated tokens (a `@flags` or `@points` body). */
+/* Space/tab/newline-separated tokens (a `@flags` or `@points` body). */
 let tokens = (lines: list(string)): list(string) =>
   lines
-  |> List.concat_map(~f=String.split(~on=' '))
+  |> List.concat_map(~f=String.split_on_chars(~on=[' ', '\t']))
   |> List.map(~f=String.strip)
   |> List.filter(~f=t => !String.is_empty(t));
 

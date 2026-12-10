@@ -71,21 +71,43 @@ let module_name_of = (rel: string): string =>
     |> String.concat(~sep="")
   );
 
+/* Normalize a module name so it is a single `@flags` token (no whitespace). */
+let sanitize_module_name = (module_name: string): string =>
+  module_name
+  |> String.split_on_chars(~on=[' ', '\t', '\r', '\n'])
+  |> List.filter(~f=part => !String.is_empty(part))
+  |> String.concat(~sep="_");
+
 /* The inverse, for exporting: "Ex_OddlyRecursive" -> "oddly-recursive.hzt". */
 let filename_of = (module_name: string): string => {
-  let base = String.chop_prefix_if_exists(module_name, ~prefix="Ex_");
+  let base =
+    sanitize_module_name(module_name)
+    |> String.chop_prefix_if_exists(~prefix="Ex_");
   let buf = Stdlib.Buffer.create(String.length(base) + 8);
   String.iteri(
     base,
     ~f=(i, c) => {
       if (i > 0 && Char.is_uppercase(c)) {
-        Stdlib.Buffer.add_char(buf, '-');
+        let prev = base.[i - 1];
+        if (!Char.equal(prev, '_') && !Char.equal(prev, '-')) {
+          Stdlib.Buffer.add_char(buf, '-');
+        };
       };
       Stdlib.Buffer.add_char(buf, Char.lowercase(c));
     },
   );
   (Stdlib.Buffer.length(buf) == 0 ? "exercise" : Stdlib.Buffer.contents(buf))
   ++ ".hzt";
+};
+
+/* Drop trailing empty lines (such as section-separating blank lines) while
+   keeping earlier empty entries so positional hints stay aligned with tests. */
+let drop_trailing_empty = (xs: list(string)): list(string) => {
+  let rec drop =
+    fun
+    | ["", ...rest] => drop(rest)
+    | rest => rest;
+  xs |> List.rev |> drop |> List.rev;
 };
 
 /* ---------- text -> spec ---------- */
@@ -167,8 +189,11 @@ let of_text = (~rel: string, text: string): Exercise.t => {
       }
     };
   let module_name =
-    List.Assoc.find(flags, "module", ~equal=String.equal)
-    |> Option.value(~default=module_name_of(rel));
+    switch (List.Assoc.find(flags, "module", ~equal=String.equal)) {
+    | None => module_name_of(rel)
+    | Some("") => fail("@flags: module= must not be empty")
+    | Some(m) => m
+    };
   let title =
     switch (HztText.prose(lines(Title))) {
     | "" => fail("@title is missing")
@@ -222,9 +247,7 @@ let of_text = (~rel: string, text: string): Exercise.t => {
       hidden_tests: {
         tests: editor_of(Test),
         hints:
-          lines(Hints)
-          |> List.map(~f=String.strip)
-          |> List.filter(~f=h => !String.is_empty(h)),
+          lines(Hints) |> List.map(~f=String.strip) |> drop_trailing_empty,
       },
       syntax_tests:
         all(Syntax)
@@ -253,22 +276,33 @@ let of_text = (~rel: string, text: string): Exercise.t => {
 let one_line = (s: string): string =>
   String.split(s, ~on='\n')
   |> List.map(~f=String.strip)
+  |> List.filter(~f=line => !String.is_empty(line))
   |> String.concat(~sep=" ");
 
-let section = (~arg="", m: marker, body: string): string =>
+let title_or_default = (title: string): string =>
+  switch (one_line(title)) {
+  | "" => "Untitled Exercise"
+  | t => t
+  };
+
+let section = (~arg="", m: marker, body: string): string => {
+  let arg = one_line(arg);
   "@"
   ++ name_of(m)
-  ++ (String.is_empty(arg) ? "" : " " ++ one_line(arg))
+  ++ (String.is_empty(arg) ? "" : " " ++ arg)
   ++ "\n"
   ++ body
   ++ "\n";
+};
 
 let program = (z: Zipper.t): string => MarkerParse.to_text(z);
 
 /* `module=` only when the filename would not give it back. */
 let flags = (~id, ~module_name, settings: list((string, string))): string => {
+  let module_name = sanitize_module_name(module_name);
   let module_flag =
-    String.equal(module_name_of(filename_of(module_name)), module_name)
+    String.is_empty(module_name)
+    || String.equal(module_name_of(filename_of(module_name)), module_name)
       ? [] : [("module", module_name)];
   [("id", Id.to_string(id)), ...module_flag]
   @ settings
@@ -278,7 +312,7 @@ let flags = (~id, ~module_name, settings: list((string, string))): string => {
 
 let code_to_text = (s: CodeExercise.spec): string =>
   [
-    section(Title, s.title),
+    section(Title, title_or_default(s.title)),
     section(
       Flags,
       flags(
@@ -312,9 +346,7 @@ let code_to_text = (s: CodeExercise.spec): string =>
   @ [section(Test, program(s.hidden_tests.tests))]
   @ (
     switch (
-      s.hidden_tests.hints
-      |> List.map(~f=one_line)
-      |> List.filter(~f=h => !String.is_empty(h))
+      s.hidden_tests.hints |> List.map(~f=one_line) |> drop_trailing_empty
     ) {
     | [] => []
     | hints => [section(Hints, String.concat(~sep="\n", hints))]
@@ -331,7 +363,7 @@ let code_to_text = (s: CodeExercise.spec): string =>
 
 let theorem_to_text = (s: TheoremExercise.spec): string =>
   [
-    section(Title, s.title),
+    section(Title, title_or_default(s.title)),
     section(Flags, flags(~id=s.id, ~module_name=s.module_name, [])),
     section(Points, "max=" ++ string_of_int(s.max_points)),
     section(Prompt, String.strip(s.prompt)),
