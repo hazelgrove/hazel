@@ -217,6 +217,31 @@ let test_stepper_refresh = () => {
   check(string, "the array after refresh_step", "[0]", contents(h));
 };
 
+/* (#2873 follow-up review, F8) an evaluation cut off at its step limit
+   leaves the store as it was: a[0] is written, then the program runs past its
+   limit, and evaluate_counting_work_limited, which answers None, leaves a at
+   [0]. Before the fix, it left a at [5] */
+let test_limited_cut_off = () => {
+  let (h, a) = floats([0.]);
+  let f =
+    evaluate(
+      elaborate(
+        parse_exp(
+          "fun a -> let _ = run_act(set(cell(a, 0), 5.)) in let loop = fun n -> if n == 0 then 0 else loop(n - 1) in loop(100000)",
+        ),
+      ),
+    );
+  let run = Exp.fresh(Ap(Operators.Forward, f, a));
+  let answer =
+    Evaluator.evaluate_counting_work_limited(
+      ~step_limit=500,
+      ~env=Builtins.env_init,
+      run,
+    );
+  check(bool, "cut off at the limit", true, Option.is_none(answer));
+  check(string, "the array after the cut-off run", "[0]", contents(h));
+};
+
 let tests = (
   "Evaluator: an action with a hole",
   [
@@ -263,6 +288,11 @@ let tests = (
       "the stepper's listing of the next steps writes nothing",
       `Quick,
       test_stepper_status,
+    ),
+    test_case(
+      "an evaluation cut off at its step limit writes nothing",
+      `Quick,
+      test_limited_cut_off,
     ),
     test_case(
       "the stepper's refresh of a kept step writes nothing",
