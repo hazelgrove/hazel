@@ -148,6 +148,18 @@ module Harness = {
         | Some(_) as s => s
         | None => find_marked_sub(pm, body)
         }
+      | Cases(_, cases)
+      | Induction(_, cases) =>
+        let rec scan = (
+          fun
+          | [] => None
+          | [(_p, body), ...rest] =>
+            switch (find_marked_sub(pm, body)) {
+            | Some(_) as s => s
+            | None => scan(rest)
+            }
+        );
+        scan(cases);
       | EmptyHole
       | Invalid(_)
       | MultiHole(_)
@@ -1517,6 +1529,11 @@ let tests = (
       test_assume_of_antecedent_steps_to_true,
     ),
     test_case(
+      "a have's premise needs its subproof's cases closed",
+      `Quick,
+      test_have_premise_needs_closed_cases,
+    ),
+    test_case(
       "each step records the scope it was checked in",
       `Quick,
       test_entries_record_scope,
@@ -1712,6 +1729,11 @@ let tests = (
       "namespace separation: theorem body is ordinary code",
       `Quick,
       test_theorem_body_is_ordinary_code,
+    ),
+    test_case(
+      "an unfinished induction steps to true and stays incomplete",
+      `Quick,
+      test_unfinished_induction_steps_to_true,
     ),
   ],
 );

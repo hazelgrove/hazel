@@ -218,5 +218,7 @@ let tests = (
       `Quick,
       test_non_bool_conclusion_stays_inert,
     ),
+    test_case("recursive-ADT induction installs IHs", `Quick, test_adt_ih),
+    test_case("IH revert negative control", `Quick, test_adt_ih_negative),
   ],
 );

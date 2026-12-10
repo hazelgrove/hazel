@@ -87,6 +87,7 @@ let (suite, exit_with_test_status) =
     @ [Test_ProofHacks.tests]
     @ Test_MatchExp.pattern_tests
     @ Test_ProofRuleMentions.tests
+    @ [Test_InductionWildcard.tests]
     @ Test_RefractorSerialization.tests
     @ [
       Test_TableCore.tests,

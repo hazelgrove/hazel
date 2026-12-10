@@ -342,6 +342,11 @@ let tests = (
       test_revert_ih_by_name,
     ),
     test_case(
+      "revert+with: an IH instantiates by name",
+      `Quick,
+      test_revert_ih_with_instantiation,
+    ),
+    test_case(
       "revert+with: non-quantified binder is marked",
       `Quick,
       test_revert_with_unknown_binder,
