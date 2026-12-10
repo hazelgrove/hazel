@@ -2809,17 +2809,14 @@ and uexp_to_info_map =
               (
                 Id.Map.add(
                   Mod.rep_id(item),
-                  List.filter(
-                    ~f=x => !Sets.StringSet.mem(x, rebound),
-                    names,
-                  ),
+                  List.filter(~f=x => !Set.mem(rebound, x), names),
                   by_item,
                 ),
-                Sets.StringSet.add_seq(Stdlib.List.to_seq(names), rebound),
+                List.fold(names, ~init=rebound, ~f=Set.add),
               );
             },
           items,
-          ~init=(Id.Map.empty, Sets.StringSet.empty),
+          ~init=(Id.Map.empty, Set.empty((module String))),
         )
         |> fst;
       let exported_by = (item: Mod.t): list(Var.t) =>
