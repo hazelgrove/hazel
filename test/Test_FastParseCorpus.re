@@ -72,7 +72,8 @@ let bundled_exercise_editors = (): list((string, Zipper.t)) => {
   };
   let named = (title, zs) =>
     List.mapi(zs, ~f=(i, z) => (title ++ " #" ++ Int.to_string(i), z));
-  List.concat_map(Web.ExerciseSettings_base.exercises, ~f=(e: Web.Exercise.t) =>
+  List.concat_map(
+    Web.ExerciseSettings_base.exercises(), ~f=(e: Web.Exercise.t) =>
     switch (e) {
     | Code(s) => named(s.title, Web.CodeExercise.editors(s))
     | Theorem(s) => named(s.title, [s.prelude, s.lemmas, s.theorem])
@@ -104,7 +105,7 @@ let exercises_keep_indentation = () => {
        )
      );
   let prelude =
-    switch (List.hd_exn(Web.ExerciseSettings_base.exercises)) {
+    switch (List.hd_exn(Web.ExerciseSettings_base.exercises())) {
     | Code(s) => s.prelude
     | _ => fail("expected Oddly Recursive first")
     };

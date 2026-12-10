@@ -274,7 +274,7 @@ let registry_warnings = (): list(string) => {
         | Code(_)
         | Theorem(_) => None
         },
-    ExerciseSettings_base.exercises,
+    ExerciseSettings_base.exercises(),
   )
   @ List.filter_map(
       ~f=

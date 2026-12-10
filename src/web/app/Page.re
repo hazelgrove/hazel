@@ -300,7 +300,7 @@ module Update = {
       Export.import_all(
         ~import_log,
         data,
-        ~exercise_specs=ExerciseSettings.exercises,
+        ~exercise_specs=ExerciseSettings.exercises(),
         ~tutorial_specs=TutorialSettings.lessons,
       );
       Store.load() |> return;

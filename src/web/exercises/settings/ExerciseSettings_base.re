@@ -12,7 +12,13 @@ let sources: list((string, string)) = [
 ];
 
 /* Exercise order is this list's order. Derivation exercises have no text
-   form yet and stay OCaml modules. */
-let exercises: list(Exercise.t) =
-  List.map(sources, ~f=((rel, text)) => ExerciseText.of_text(~rel, text))
-  @ [Ex_EvaluationDerivation.exercise];
+   form yet and stay OCaml modules. Parsed lazily on first use so CLI
+   commands that link Web (such as `hazel run`) do not parse bundled
+   exercises at module initialization. */
+let exercises_lazy: Lazy.t(list(Exercise.t)) =
+  lazy(
+    List.map(sources, ~f=((rel, text)) => ExerciseText.of_text(~rel, text))
+    @ [Ex_EvaluationDerivation.exercise]
+  );
+
+let exercises = (): list(Exercise.t) => Lazy.force(exercises_lazy);

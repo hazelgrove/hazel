@@ -90,9 +90,10 @@ module Model = {
     };
 
   let unpersist = (~settings, ~instructor_mode, persistent: persistent) => {
+    let specs = ExerciseSettings.exercises();
     let exercises =
       List.map2_exn(
-        ExerciseSettings.exercises, // TODO: Move this
+        specs, // TODO: Move this
         persistent.exercise_data |> List.map(~f=snd),
         ~f=unpersist_exercise(~settings, ~instructor_mode),
       );
@@ -100,7 +101,7 @@ module Model = {
       ListUtil.findi_opt(
         (spec: exercise_spec) =>
           Id.equal(id_of_spec(spec), persistent.cur_exercise),
-        ExerciseSettings.exercises,
+        specs,
       )
       |> Option.map(~f=fst)
       |> Option.value(~default=0);
@@ -231,7 +232,7 @@ module StoreExerciseKey =
     [@deriving (show({with_path: false}), sexp, yojson)]
     type t = Haz3lcore.Id.t;
     let default = () =>
-      List.nth_exn(ExerciseSettings.exercises, 0) |> Model.id_of_spec;
+      List.nth_exn(ExerciseSettings.exercises(), 0) |> Model.id_of_spec;
     let key = Store.CurrentExercise;
   });
 
@@ -291,7 +292,7 @@ module Store = {
             let key = Model.id_of_spec(spec);
             (key, load_exercise(~settings, key, spec, ~instructor_mode));
           },
-        ExerciseSettings.exercises,
+        ExerciseSettings.exercises(),
       );
     {
       cur_exercise,
@@ -309,7 +310,7 @@ module Store = {
               let key = Model.id_of_spec(spec);
               (key, load_exercise(~settings, key, spec, ~instructor_mode));
             },
-          ExerciseSettings.exercises,
+          ExerciseSettings.exercises(),
         ),
     }
     |> sexp_of_exercise_export
@@ -348,7 +349,7 @@ module Store = {
           let _ = init_exercise(~settings, spec, ~instructor_mode);
           ();
         },
-      ExerciseSettings.exercises,
+      ExerciseSettings.exercises(),
     );
   };
 };
