@@ -36,17 +36,17 @@ module ShapeMessages = {
     tuple_message(
       "A tuple with a wrong label says which labels are missing",
       "(a=1, c=2) : (a=Int, b=Int)",
-      "Expecting a tuple of 2 elements with labels a, b but got 2 elements with labels a, c; missing label b; unexpected label c",
+      "Missing label b; expecting labels a, b",
     ),
     tuple_message(
       "A tuple with no labels is not told the labels it is missing",
       {|("a", 1, true) : (name=String, age=Int)|},
-      "Expecting a tuple of 2 elements with labels name, age but got 3 elements",
+      "Expecting a tuple of 2 elements but got 3 elements",
     ),
     tuple_message(
       "A label that is not an identifier is quoted",
-      {|(`favorite color`="red", age=1) : (name=String, age=Int)|},
-      "Expecting a tuple of 2 elements with labels name, age but got 2 elements with labels `favorite color`, age; missing label name; unexpected label `favorite color`",
+      {|(name="red", age=1) : (`favorite color`=String, age=Int)|},
+      "Missing label `favorite color`; expecting labels `favorite color`, age",
     ),
     tuple_message(
       "A tuple against the empty tuple has a type mismatch, not a shape",
