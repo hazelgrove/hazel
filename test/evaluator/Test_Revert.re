@@ -89,7 +89,7 @@ let fwd_src = "theorem t = 7 * 0 != 1 proof at 7 * 0 != 1 do rewrite lem end end
 /* Reverse (`rewriteleft`): a `true` in the goal rewrites to the conclusion
  * instance. Enabled for explicit citations only; rule discovery
  * suppresses it, since `true` occurs everywhere
- * (`NewProofRule.Rewrite.matches`). The `with` clause supplies the
+ * (`ProofRule.Rewrite.matches`). The `with` clause supplies the
  * instantiation that matching on a bare `true` can't recover, and
  * evaluation then brings the instance back to `true`. */
 let rev_src = "theorem t = true proof at true do rewriteleft lem with x = 3 end end; at 3 * 0 do step end; at 0 != 1 do step end in t";

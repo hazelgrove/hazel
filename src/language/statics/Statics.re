@@ -5119,7 +5119,7 @@ and proof_to_info_map =
 };
 
 /* The built-in axioms every program can cite. Their statements are rules
-   in `NewAxioms.axioms`, hence `prop: None`. The names are copied rather than
+   in `Axioms.axioms`, hence `prop: None`. The names are copied rather than
    read from there because `Axioms` depends on this module (through
    `ProofCtx` and `ProofRule`); keep the two in sync. */
 let initial_theorems: list(Ctx.theorem_entry) =
