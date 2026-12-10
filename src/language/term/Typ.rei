@@ -361,14 +361,3 @@ let to_product: list(t) => t;
    it; descending into a component starts over. */
 let diff:
   (~ctx: Ctx.t=?, ~expanded_aliases: list(TyVar.t)=?, t, t) => list(Id.t);
-
-/* Replaces each `rec X -> ...` with the name of a type alias in scope in
- * [ctx] that stands for that exact type (equal up to alpha), so the cursor
- * inspector prints a recursive alias by name (`(Int, List) -> List`) rather
- * than unrolled, while keeping hand-written or out-of-scope `rec` types in
- * full. For printing only. */
-let abstract_rec_types: (Ctx.t, t) => t;
-
-/* Like [abstract_rec_types], except that an outermost `rec` is kept whole
- * (with recursive types in its body abstracted under its binder). */
-let abstract_inner_rec_types: (Ctx.t, t) => t;

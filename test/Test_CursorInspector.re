@@ -54,10 +54,7 @@ let plain = (text: string): token => {
   tag: None,
 };
 
-/* The tokens of the inspector's view of [info], in order. A link's target
-   is read by clicking it, and the click must go no further than the link:
-   the view is also shown inside things that are themselves clicked. */
-let inspect = (info: Info.t): list(token) => {
+let make_globals = () => {
   let injected = ref([]);
   let globals =
     Web.Globals.Model.{
@@ -67,37 +64,11 @@ let inspect = (info: Info.t): list(token) => {
         Ui_effect.Ignore;
       },
     };
-  let view =
-    switch (info) {
-    | InfoTyp({cls, marks, message, ctx, warnings, _}) =>
-      Web.CursorInspector.typ_view(
-        ~globals,
-        ~ctx,
-        cls,
-        ~marks,
-        ~message,
-        ~warnings,
-      )
-    | InfoTPat({cls, marks, message, ctx, warnings, _}) =>
-      Web.CursorInspector.tpat_view(
-        ~globals,
-        ~ctx,
-        cls,
-        ~marks,
-        ~message,
-        ~warnings,
-      )
-    | InfoExp({cls, message, _} as ie) =>
-      Web.CursorInspector.exp_view(~globals, cls, message, ie)
-    | InfoPat({cls, message, _} as ip) =>
-      Web.CursorInspector.pat_view(~globals, cls, message, ip)
-    | InfoDrv(_)
-    | InfoMod(_)
-    | InfoSig(_)
-    | InfoMPat(_)
-    | Secondary(_) =>
-      fail("the inspector view only supports exp, pat, typ, and tpat infos")
-    };
+  (globals, injected);
+};
+
+let tokens_of_node =
+    (~injected: ref(list(Web.Globals.Update.t)), node: H.t): list(token) => {
   let jumps_to = (link: H.t): Id.t => {
     injected := [];
     let stopped = ref(false);
@@ -147,8 +118,82 @@ let inspect = (info: Info.t): list(token) => {
           : go(~jumps_to=link, child)
       );
     };
-  go(~jumps_to=None, H.unsafe_convert_exn(view));
+  go(~jumps_to=None, node);
 };
+
+/* The tokens of the inspector's view of [info], in order. A link's target
+   is read by clicking it, and the click must go no further than the link:
+   the view is also shown inside things that are themselves clicked. */
+let inspect = (info: Info.t): list(token) => {
+  let (globals, injected) = make_globals();
+  let view =
+    switch (info) {
+    | InfoTyp({cls, marks, message, ctx, warnings, _}) =>
+      Web.CursorInspector.typ_view(
+        ~globals,
+        ~ctx,
+        cls,
+        ~marks,
+        ~message,
+        ~warnings,
+      )
+    | InfoTPat({cls, marks, message, ctx, warnings, _}) =>
+      Web.CursorInspector.tpat_view(
+        ~globals,
+        ~ctx,
+        cls,
+        ~marks,
+        ~message,
+        ~warnings,
+      )
+    | InfoExp({cls, message, _} as ie) =>
+      Web.CursorInspector.exp_view(~globals, cls, message, ie)
+    | InfoPat({cls, message, _} as ip) =>
+      Web.CursorInspector.pat_view(~globals, cls, message, ip)
+    | InfoDrv(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | Secondary(_) =>
+      fail("the inspector view only supports exp, pat, typ, and tpat infos")
+    };
+  tokens_of_node(~injected, H.unsafe_convert_exn(view));
+};
+
+/* Each entry rendered by ContextInspector for [info], as (name, sep, tokens),
+   where [sep] is ":" for value/constructor entries and "::" for type aliases. */
+let inspect_context = (info: Info.t): list((string, string, list(token))) => {
+  let (globals, injected) = make_globals();
+  let view = Web.ContextInspector.ctx_view(~globals, Info.ctx_of(info));
+  switch (H.unsafe_convert_exn(view)) {
+  | Element({children, _}) =>
+    List.filter_map(children, ~f=entry =>
+      switch (entry) {
+      | H.Element({children: [name_node, sep_node, type_node], _})
+          when H.has_class(entry, ~cls="context-entry") =>
+        Some((
+          String.strip(H.inner_text(name_node)),
+          String.strip(H.inner_text(sep_node)),
+          tokens_of_node(~injected, type_node),
+        ))
+      | _ => None
+      }
+    )
+  | _ => fail("expected context-inspector root element")
+  };
+};
+
+let context_entry =
+    (~sep=":", entries: list((string, string, list(token))), name: string)
+    : list(token) =>
+  switch (
+    List.find(entries, ~f=((n, s, _)) =>
+      String.equal(n, name) && String.equal(s, sep)
+    )
+  ) {
+  | Some((_, _, tokens)) => tokens
+  | None => failf("missing context inspector entry %S (%s)", name, sep)
+  };
 
 /* The id of the binder of type [name] that is bound where [name] already
    is, when [shadows], or where it is not. */
@@ -581,6 +626,230 @@ let tests = (
             },
           ],
           list_tokens,
+        );
+      },
+    ),
+  ],
+);
+
+let context_tests = (
+  "ContextInspector",
+  [
+    test_case(
+      "abbreviates in-scope recursive alias in constructors and variables while keeping alias definition expanded",
+      `Quick,
+      () => {
+        let infos =
+          infos(
+            "type List = + Nil + Cons(Int, List) in let xs = Cons(1, Nil) in xs",
+          );
+        let list_binder = binder(infos, "List", ~shadows=false);
+        let entries =
+          find(infos, ~f=info =>
+            switch (info) {
+            | InfoExp({user_term: {term: Var("xs"), _}, _}) => true
+            | _ => false
+            }
+          )
+          |> inspect_context;
+        let cons_tokens = context_entry(entries, "Cons");
+        check(
+          list(string),
+          "Cons type",
+          ["(", "Int", ",", "List", ")", "->", "List"],
+          List.map(cons_tokens, ~f=t => t.text),
+        );
+        check(
+          list(token),
+          "Cons List tokens link to List binder",
+          [
+            {
+              text: "List",
+              jumps_to: Some(list_binder),
+              tag: None,
+            },
+            {
+              text: "List",
+              jumps_to: Some(list_binder),
+              tag: None,
+            },
+          ],
+          List.filter(cons_tokens, ~f=t => String.equal(t.text, "List")),
+        );
+        check(
+          list(token),
+          "Nil type",
+          [
+            {
+              text: "List",
+              jumps_to: Some(list_binder),
+              tag: None,
+            },
+          ],
+          context_entry(entries, "Nil"),
+        );
+        check(
+          list(token),
+          "xs type",
+          [
+            {
+              text: "List",
+              jumps_to: Some(list_binder),
+              tag: None,
+            },
+          ],
+          context_entry(entries, "xs"),
+        );
+        check(
+          list(string),
+          "List definition keeps outermost rec",
+          [
+            "rec",
+            "List",
+            "->",
+            "(",
+            "+",
+            "Nil",
+            "+",
+            "Cons",
+            "(",
+            "Int",
+            ",",
+            "List",
+            ")",
+            ")",
+          ],
+          List.map(context_entry(~sep="::", entries, "List"), ~f=t => t.text),
+        );
+      },
+    ),
+    test_case(
+      "alias definition keeps its own outer rec while abbreviating inner in-scope recursive aliases",
+      `Quick,
+      () => {
+        let infos =
+          infos(
+            "type List = + Nil + Cons(Int, List) in type Tree = + Leaf + Node(List, Tree) in Leaf",
+          );
+        let list_binder = binder(infos, "List", ~shadows=false);
+        let entries =
+          find(infos, ~f=info =>
+            switch (info) {
+            | InfoExp({user_term: {term: Constructor("Leaf", _), _}, _}) =>
+              true
+            | _ => false
+            }
+          )
+          |> inspect_context;
+        let tree_tokens = context_entry(~sep="::", entries, "Tree");
+        check(
+          list(string),
+          "Tree definition",
+          [
+            "rec",
+            "Tree",
+            "->",
+            "(",
+            "+",
+            "Leaf",
+            "+",
+            "Node",
+            "(",
+            "List",
+            ",",
+            "Tree",
+            ")",
+            ")",
+          ],
+          List.map(tree_tokens, ~f=t => t.text),
+        );
+        check(
+          list(token),
+          "inner List inside Tree definition links to List binder",
+          [
+            {
+              text: "List",
+              jumps_to: Some(list_binder),
+              tag: None,
+            },
+          ],
+          List.filter(tree_tokens, ~f=t => String.equal(t.text, "List")),
+        );
+        check(
+          list(string),
+          "Node constructor",
+          ["(", "List", ",", "Tree", ")", "->", "Tree"],
+          List.map(context_entry(entries, "Node"), ~f=t => t.text),
+        );
+      },
+    ),
+    test_case(
+      "out-of-scope recursive alias prints in full in context inspector",
+      `Quick,
+      () => {
+        let entries =
+          find(
+            infos(
+              "let x = (type List = + Nil + Cons(Int, List) in Cons(1, Nil)) in x",
+            ),
+            ~f=info =>
+            switch (info) {
+            | InfoExp({user_term: {term: Var("x"), _}, _}) => true
+            | _ => false
+            }
+          )
+          |> inspect_context;
+        check(
+          list(string),
+          "x type prints full rec",
+          [
+            "rec",
+            "List",
+            "->",
+            "(",
+            "+",
+            "Nil",
+            "+",
+            "Cons",
+            "(",
+            "Int",
+            ",",
+            "List",
+            ")",
+            ")",
+          ],
+          List.map(context_entry(entries, "x"), ~f=t => t.text),
+        );
+      },
+    ),
+    test_case(
+      "shadowed recursive alias is tagged and linked in context inspector",
+      `Quick,
+      () => {
+        let infos =
+          infos(
+            "type List = + Nil + Cons(Int, List) in let x = Nil in type List = Int in x",
+          );
+        let first_list = binder(infos, "List", ~shadows=false);
+        let entries =
+          find(infos, ~f=info =>
+            switch (info) {
+            | InfoExp({user_term: {term: Var("x"), _}, _}) => true
+            | _ => false
+            }
+          )
+          |> inspect_context;
+        check(
+          list(token),
+          "x type shows tagged outer List",
+          [
+            {
+              text: "List",
+              jumps_to: Some(first_list),
+              tag: Some(Id.str3(first_list)),
+            },
+          ],
+          context_entry(entries, "x"),
         );
       },
     ),

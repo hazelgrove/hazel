@@ -155,7 +155,7 @@ module M: Projector = {
         ((id => Id.Set.mem(dynamic_ids, id) ? ["dynamic"] : []), seg);
       | OfTyp(typ) => (
           (_ => []),
-          utility.term_to_seg(~inline=true, Typ(typ)),
+          utility.typ_to_seg(~inline=true, ~ctx, typ),
         )
       };
     div(

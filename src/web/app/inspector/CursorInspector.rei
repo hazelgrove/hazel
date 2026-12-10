@@ -48,20 +48,6 @@ let view:
   (~globals: Globals.t, Cursor.cursor(Editors.Update.t)) =>
   Virtual_dom.Vdom.Node.t;
 
-/** The settings the bar prints code and types with. Exported for Test_Typ. */
-let code_view_settings: Haz3lcore.ExpToSegment.Settings.t;
-
-/** Turns a type into the segment and shown-variable map the bar renders.
-    Exported for Test_Typ. */
-let typ_to_segment:
-  (
-    ~ctx: Language.Ctx.t,
-    ~keep_outer_rec: bool=?,
-    ~together: list(Language.Typ.t)=?,
-    Language.Typ.t
-  ) =>
-  (Haz3lcore.Segment.t, Util.Id.Map.t(Language.Typ.shown_var));
-
 /** The info the bar describes: the implied hole's when quiver is on, else
     the cursor's. Exported for Test_ImpliedHole. */
 let info_for_view:

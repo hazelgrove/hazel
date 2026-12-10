@@ -121,35 +121,9 @@ let view_any = (~globals, any: Any.t) =>
   |> CodeViewable.view_any(~globals, ~settings=code_view_settings)
   |> code_box_container;
 
-/* Turns a type into the segment and shown-variable map the inspector
-   renders: each `rec` type is abbreviated to a type alias in scope in [ctx]
-   that stands for that exact type (equal up to alpha), and printed in full
-   otherwise. [~keep_outer_rec] keeps an outermost `rec` whole, for a type
-   shown as a definition (`List is equal to rec List -> ...`). */
-let typ_to_segment =
-    (
-      ~ctx: Ctx.t,
-      ~keep_outer_rec=false,
-      ~together: option(list(Typ.t))=?,
-      typ: Typ.t,
-    )
-    : (Haz3lcore.Segment.t, Id.Map.t(Typ.shown_var)) => {
-  let abstract =
-    keep_outer_rec
-      ? Typ.abstract_inner_rec_types(ctx) : Typ.abstract_rec_types(ctx);
-  let typ = abstract(typ);
-  let tys =
-    Option.value_map(together, ~default=[typ], ~f=List.map(~f=abstract));
-  Haz3lcore.TypToSegment.typ_to_segment_shown(
-    ~settings=code_view_settings,
-    ~show=Typ.show_vars_in(~ctx, tys),
-    typ,
-  );
-};
-
 /* A type as it reads at the cursor among the types shown with it,
-   [together] (by default just itself; see Typ.show_vars_in). Each type
-   variable the program binds is a link to where it is bound. */
+   [together] (by default just itself; see TypToSegment.typ_to_segment_shown).
+   Each type variable the program binds is a link to where it is bound. */
 let view_type =
     (
       ~globals: Globals.t,
@@ -158,33 +132,16 @@ let view_type =
       ~together=?,
       typ: Typ.t,
     )
-    : Node.t => {
-  let (segment, vars) =
-    typ_to_segment(~ctx, ~keep_outer_rec, ~together?, typ);
-  /* The click is the link's alone: a type is also shown inside things that
-     are themselves clicked, such as a row of the problems sidebar. */
-  let link = site => [
-    Attr.class_("binding-link"),
-    Attr.on_click(_ =>
-      Effect.Many([
-        Effect.Stop_propagation,
-        globals.inject_global(JumpToTileInActiveEditor(site)),
-      ])
-    ),
-  ];
-  let after_tag = tag => [span_c("binder-tag", [text(tag)])];
-  let extras = (tile: Id.t): option(Code.extras) =>
-    switch (Id.Map.find(vars, tile)) {
-    | Some({site: None, tag: None, _})
-    | None => None
-    | Some({site, tag, _}) =>
-      Some({
-        attrs: Option.value_map(site, ~default=[], ~f=link),
-        after: Option.value_map(tag, ~default=[], ~f=after_tag),
-      })
-    };
-  CodeViewable.view_segment(~extras, ~globals, segment) |> code_box_container;
-};
+    : Node.t =>
+  CodeViewable.view_typ_shown(
+    ~globals,
+    ~settings=code_view_settings,
+    ~ctx,
+    ~keep_outer_rec,
+    ~together?,
+    typ,
+  )
+  |> code_box_container;
 
 /* A name shown as type syntax that refers to no type variable in scope: a
    sum's constructor, or the binder at the cursor. Unlike view_type, it
