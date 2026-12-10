@@ -479,17 +479,30 @@ end
     |},
       // |> parse_exp,
     ),
-    // Issue #1609
-    skip_known_bug(
-      // inconsistent_typecheck(
-      "invalid constructor",
-      // #err: invalid#
-      {|
-    type BadCons =
-      + notvalid
-    in ?
-    |},
-      // |> parse_exp,
+    Alcotest.test_case(
+      "Known Bug: missing error on lowercase constructor definition (#2951)",
+      `Quick,
+      () => {
+        let exp = parse_exp("type BadCons = + notvalid in ?");
+        switch (exp.term) {
+        | TyAlias(
+            _,
+            {term: Sum([Variant("notvalid", {ids, _}, None)]), _},
+            _,
+          ) =>
+          let diagnostics = errors(statics(exp));
+          let has_definition_error =
+            List.exists(diagnostics, ~f=((id, _)) =>
+              List.mem(ids, id, ~equal=Id.equal)
+            );
+          if (has_definition_error) {
+            Alcotest.fail("#2951 is fixed: make this an ordinary test");
+          } else {
+            Alcotest.skip();
+          };
+        | _ => Alcotest.fail("expected a sum with one lowercase constructor")
+        };
+      },
     ),
   ],
 );
