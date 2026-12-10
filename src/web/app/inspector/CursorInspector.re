@@ -356,6 +356,11 @@ let common_warn_view = (~globals, warning: Warning.list_item): list(Node.t) =>
       code("rec " ++ name),
       text("is defined as itself."),
     ]
+  | Exp(ForallOutsideTheorem) => [
+      text(
+        "Warning: forall is a proposition, not a value; it only runs as part of a theorem statement.",
+      ),
+    ]
   };
 
 /* [warnings] when there are any and warnings are displayed, else [ok]. */
@@ -850,7 +855,7 @@ let exp_mark_err_view =
 
 let exp_view =
     (
-      ~globals,
+      ~globals: Globals.t,
       ~show_type_colon=true,
       cls: Cls.t,
       message: Message.t,
@@ -875,8 +880,20 @@ let exp_view =
     };
   let inferred_label = info.inferred_label;
   let marks = info.marks;
-  switch (marks != []) {
-  | false =>
+  let exp_warning =
+    List.find(
+      ~f=
+        fun
+        | Warning.Exp(_) => true
+        | Pat(_)
+        | TPat(_)
+        | Typ(_) => false,
+      info.warnings,
+    );
+  switch (marks != [], exp_warning) {
+  | (false, Some(warning)) when globals.settings.core.display_warnings =>
+    div_warn(common_warn_view(~globals, warning))
+  | (false, _) =>
     switch (message) {
     | Exp(Default) =>
       div_ok(
@@ -918,7 +935,7 @@ let exp_view =
     | TPatOk(_) =>
       failwith("CursorInspector.exp_view: expected Message.Exp(...)")
     }
-  | true =>
+  | (true, _) =>
     switch (Mark.highest(marks)) {
     | Some(m) => exp_mark_err_view(~globals, ~show_type_colon, cls, m, info)
     | None =>
