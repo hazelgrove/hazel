@@ -181,6 +181,125 @@ let tests = (
       "selectors in arithmetic patterns have no static errors",
       "debug stop($e + $v) in debug hide($v * $e) in (1 + 2) * 3",
     ),
+    test_case(
+      "$e outside a filter produces FilterSelectorOutsideFilter",
+      `Quick,
+      () => {
+        let errs = parse_exp("1 + $e") |> statics |> errors;
+        check(
+          bool,
+          "reports FilterSelectorOutsideFilter",
+          true,
+          List.exists(
+            ~f=
+              ((_, ms)) =>
+                List.exists(
+                  ~f=equal_mark(Mark.FilterSelectorOutsideFilter),
+                  ms,
+                ),
+            errs,
+          ),
+        );
+      },
+    ),
+    test_case(
+      "$v outside a filter produces FilterSelectorOutsideFilter",
+      `Quick,
+      () => {
+        let errs = parse_exp("let x = $v in x") |> statics |> errors;
+        check(
+          bool,
+          "reports FilterSelectorOutsideFilter",
+          true,
+          List.exists(
+            ~f=
+              ((_, ms)) =>
+                List.exists(
+                  ~f=equal_mark(Mark.FilterSelectorOutsideFilter),
+                  ms,
+                ),
+            errs,
+          ),
+        );
+      },
+    ),
+    test_case(
+      "empty-hole debug condition produces no static errors",
+      `Quick,
+      () => {
+        check(
+          int,
+          "debug ? in 1 has no errors",
+          0,
+          parse_exp("debug ? in 1") |> statics |> errors |> List.length,
+        );
+        check(
+          int,
+          "debug ? in ? has no errors",
+          0,
+          parse_exp("debug ? in ?") |> statics |> errors |> List.length,
+        );
+      },
+    ),
+    test_case(
+      "non-action debug condition produces InvalidFilter on condition",
+      `Quick,
+      () => {
+        let e = parse_exp("debug 1 + 2 in 3");
+        let info_map = statics(e);
+        let cond_id =
+          switch (e.term) {
+          | Filter(Unresolved(cond), _) => Exp.rep_id(cond)
+          | _ => Alcotest.fail("expected Unresolved filter")
+          };
+        let errs = errors(info_map);
+        check(
+          bool,
+          "reports InvalidFilter on condition",
+          true,
+          List.exists(
+            ~f=
+              ((id, ms)) =>
+                Id.equal(id, cond_id)
+                && List.exists(~f=equal_mark(Mark.InvalidFilter), ms),
+            errs,
+          ),
+        );
+        check(
+          bool,
+          "does not report InvalidFilter on outer debug form",
+          false,
+          List.exists(
+            ~f=
+              ((id, ms)) =>
+                Id.equal(id, Exp.rep_id(e))
+                && List.exists(~f=equal_mark(Mark.InvalidFilter), ms),
+            errs,
+          ),
+        );
+      },
+    ),
+    test_case(
+      "ordinary function head in debug condition produces InvalidFilter",
+      `Quick,
+      () => {
+        let errs =
+          parse_exp("let f = fun x -> x in debug f(1) in 2")
+          |> statics
+          |> errors;
+        check(
+          bool,
+          "reports InvalidFilter",
+          true,
+          List.exists(
+            ~f=
+              ((_, ms)) =>
+                List.exists(~f=equal_mark(Mark.InvalidFilter), ms),
+            errs,
+          ),
+        );
+      },
+    ),
     filter_preserves_type(
       "unresolved filter preserves the body type",
       "debug 1 in true",
