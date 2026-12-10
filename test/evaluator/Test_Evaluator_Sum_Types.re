@@ -228,8 +228,8 @@ let tests = (
               ),
               Typ.bool(),
             ),
-            bool(false),
-            constructor("A", Some(None)),
+            asc(bool(false), Typ.unknown(SynSwitch)),
+            asc(constructor("A", Some(None)), Typ.unknown(SynSwitch)),
           ),
           elaborate(
             parse_exp("type y = + B(Float) in if B then false else A"),

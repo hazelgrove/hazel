@@ -244,6 +244,8 @@ let programs = [
   "let p : (a=Int, b=Int) = (a=1, c=3) in p",
   "let x : String = 4 in x",
   {|if false then 1 else ("" : ?)|},
+  {|if true then 1 else "a"|},
+  {|case 1 | 0 => true | _ => "a" end|},
   "module M = { let x = 1 } in M + 1",
   /* From hazel-programs/docs/reference/modules.hz: a module whose members
      do not fit its signature. */
@@ -299,15 +301,27 @@ let tests = (
       "Against an unknown type, elements need not meet",
       {|let f : ? -> ? = fun x -> x in f([1, "s"])|},
     ),
-    marked_once(
-      "An unexpected tuple label is marked on its entry only",
+    marked_with(
+      "A tuple with an unexpected entry is marked for its size, the entry for its label",
       "let p : (a=Int, b=Int) = (a=1, b=2, c=3) in p",
-      "Unexpected label c; expecting labels a, b",
+      [
+        "Expecting a tuple of 2 elements but got 3 elements",
+        "Unexpected label c; expecting labels a, b",
+      ],
+    ),
+    marked_with(
+      "A label where none is expected does not hide that the tuple is too long",
+      "let x : (Int, Int) = (a=1, 2, 3) in x",
+      [
+        "Expecting a tuple of 2 elements but got 3 elements",
+        "Unexpected label a; no labels were expected",
+      ],
     ),
     marked_with(
       "The other entries are still checked against their labels' types",
       {|let p : (a=Int, b=Int) = (a=1, b="s", c=3) in p|},
       [
+        "Expecting a tuple of 2 elements but got 3 elements",
         "Expecting type Int but got inconsistent type String",
         "Unexpected label c; expecting labels a, b",
       ],
@@ -316,7 +330,7 @@ let tests = (
       "A tuple also missing a label is marked for its shape",
       "let p : (a=Int, b=Int) = (a=1, c=3) in p",
       [
-        "Expecting a tuple of 2 elements with labels a, b but got 2 elements with labels a, c; missing label b; unexpected label c",
+        "Missing label b; expecting labels a, b",
         "Unexpected label c; expecting labels a, b",
       ],
     ),
@@ -464,7 +478,7 @@ let tests = (
     one_mark_anywhere(
       "A tuple type with the wrong labels is marked for its shape",
       "let x : (a=Int, b=Int) = (? : (a=Int, c=Int)) in x",
-      "Expecting a tuple of 2 elements with labels a, b but got 2 elements with labels a, c; missing label b; unexpected label c",
+      "Missing label b; expecting labels a, b",
     ),
     one_mark_anywhere(
       "An arrow type wrong in both its parts is marked once, as a whole",
@@ -499,7 +513,7 @@ let tests = (
     one_mark_anywhere(
       "A signature of the wrong shape gets the tuple shape message",
       "let x : (a=Int, b=Int) = (? : { let a : Int; let b : Int; let c : Int }) in x",
-      "Expecting a tuple of 2 elements with labels a, b but got 3 elements with labels a, b, c; unexpected label c",
+      "Expecting a tuple of 2 elements but got 3 elements",
     ),
     one_mark_anywhere(
       "An expected _= entry is read as its type",
@@ -526,15 +540,24 @@ let tests = (
       "let x : Int = (? : ^^fold(String)) in x",
       "Expecting type Int but got inconsistent type String",
     ),
-    one_mark_anywhere(
-      "An unexpected label in a tuple pattern is marked on its entry only",
+    marks_anywhere(
+      "A tuple pattern with an unexpected entry is marked for its size, the entry for its label",
       "let f : (a=Int, b=Int) -> Int = fun (a=x, b=y, c=z) -> x in f",
-      "Unexpected label c; expecting labels a, b",
+      [
+        "Expecting a tuple of 2 elements but got 3 elements",
+        "Unexpected label c; expecting labels a, b",
+      ],
+    ),
+    one_mark_anywhere(
+      "A label in a tuple pattern where none is expected is marked on its entry only",
+      "let (a=x, y) : (Int, Int) = (1, 2) in x",
+      "Unexpected label a; no labels were expected",
     ),
     marks_anywhere(
       "A tuple pattern's other entries are still checked against their labels' types",
       {|let f : (a=Int, b=Int) -> Int = fun (a=x, b="s", c=z) -> x in f|},
       [
+        "Expecting a tuple of 2 elements but got 3 elements",
         "Expecting type Int but got inconsistent type String",
         "Unexpected label c; expecting labels a, b",
       ],
@@ -543,7 +566,7 @@ let tests = (
       "A tuple pattern also missing a label is marked for its shape",
       "let f : (a=Int, b=Int) -> Int = fun (a=x, c=z) -> x in f",
       [
-        "Expecting a tuple of 2 elements with labels a, b but got 2 elements with labels a, c; missing label b; unexpected label c",
+        "Missing label b; expecting labels a, b",
         "Unexpected label c; expecting labels a, b",
       ],
     ),
@@ -753,6 +776,16 @@ let tests = (
           ])
         ),
       ~elab_syn=T.int(),
+    ),
+    ascriptions(
+      "Branches of an if that do not meet are each cast to ?",
+      {|if true then 1 else "a"|},
+      2,
+    ),
+    ascriptions(
+      "Branches of a case that do not meet are each cast to ?",
+      {|case 1 | 0 => true | _ => "a" end|},
+      2,
     ),
     ascriptions(
       "An annotation does not repeat the ascription inside its parentheses",
