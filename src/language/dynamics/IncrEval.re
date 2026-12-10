@@ -337,6 +337,9 @@ let reuse_check =
     : option(entry('state)) => {
   open OptUtil.Syntax;
 
+  /* No reuse inside a call. Evaluator's eval_4_reuse relies on this: it
+     skips reuse_check (and the bind around it) when the call stack is not
+     empty, so lifting this guard means changing eval_4_reuse too. */
   let* () =
     OptUtil.some_if(List.is_empty(call_stack) && !is_empty(prev), ());
   let* entry = Id.Map.find_opt(id, prev.entries);
