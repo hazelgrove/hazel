@@ -248,6 +248,25 @@ module ExplicitlyUnlabeledTuples = {
 let tests = (
   "Statics.Tuples",
   [
+    test_case("Dot rejects explicit nonlabels", `Quick, () =>
+      List.iter(["(a=1)._", "[(a=1)]._", "[?]._"], ~f=program =>
+        check(
+          Alcotest.bool,
+          program,
+          true,
+          List.exists(
+            errors(statics(parse_exp(program))), ~f=((_, marks)) =>
+            List.exists(
+              marks,
+              ~f=
+                fun
+                | Mark.BadLabel(_) => true
+                | _ => false,
+            )
+          ),
+        )
+      )
+    ),
     test_case(
       "Partial application equals tiles have info",
       `Quick,

@@ -230,12 +230,15 @@ let handle_tuple_operation =
       arg: Exp.t,
     ) => {
   S.(
-    switch (arg.term) {
-    | Tuple([tup, ...labs]) when List.length(labs) > 0 =>
-      let (tup, labs) = (
-        TupleEntry.value(tup),
-        List.map(~f=TupleEntry.value, labs),
-      );
+    let args =
+      switch (arg.term) {
+      | Tuple(entries) =>
+        Util.OptUtil.traverse(TupleEntry.unlabeled_value, entries)
+      | _ => None
+      };
+    switch (args) {
+    | Some([tup, lab, ...labs]) =>
+      let labs = [lab, ...labs];
       /* Ensure all source tuple nodes get baseline info entries before
          specialized builtin tuple/label analysis rewrites parts of the arg. */
       let (_, arg_elab, m) = uexp_to_info_map(~ctx, ~ana=syn, arg, m);
@@ -280,7 +283,9 @@ let handle_tuple_operation =
         ~co_ctx=CoCtx.union([fn_info.co_ctx, tup_info.co_ctx]),
         m,
       );
-    | _ =>
+    | Some([])
+    | Some([_])
+    | None =>
       invalid_args_fallback(
         (module S),
         ~annotation,
@@ -290,7 +295,7 @@ let handle_tuple_operation =
         m,
         arg,
       )
-    }
+    };
   );
 };
 
