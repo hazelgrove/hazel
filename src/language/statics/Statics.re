@@ -977,14 +977,14 @@ and uexp_to_info_map =
     | Tuple(es) =>
       let expected_labels =
         LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ana);
-      let original_labels = List.map(~f=TupleEntry.label_name, es);
+      let original_labels = List.map(~f=TupleEntry.known_label_name, es);
       /* Entries whose label the expected tuple does not have are marked on
          their labels (InvalidLabel), and expect nothing. If the tuple fits
          ana once they are left out, the rest are matched with the expected
          entries without them, so each is still checked against its own
          type, though the tuple is still too long. */
       let unexpected = (e: TupleEntry.t(Exp.t)) =>
-        switch (TupleEntry.label_name(e), expected_labels) {
+        switch (TupleEntry.known_label_name(e), expected_labels) {
         | (Some(name), Some(expected)) =>
           !List.mem(expected, name, ~equal=String.equal)
         | _ => false
@@ -1056,7 +1056,7 @@ and uexp_to_info_map =
                   unexpected(e) ? (inferred, e) : (Some(name), e),
               );
             let own_label_on = (e: TupleEntry.t(Exp.t), ty: Typ.t) =>
-              switch (TupleEntry.label_name(e), Typ.match_tup_label(ty)) {
+              switch (TupleEntry.known_label_name(e), Typ.match_tup_label(ty)) {
               | (Some(name), None) =>
                 Some(TupLabel(Label(name) |> Typ.temp, ty) |> Typ.temp)
               | _ => None
@@ -1102,7 +1102,7 @@ and uexp_to_info_map =
       let es = List.map(~f=snd, inferred_es);
       let new_labels =
         List.map(inferred_es, ~f=((inferred, e)) =>
-          switch (TupleEntry.label_name(e)) {
+          switch (TupleEntry.known_label_name(e)) {
           | Some(_) as label => label
           | None => inferred
           }

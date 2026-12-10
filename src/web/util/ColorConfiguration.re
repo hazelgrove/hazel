@@ -426,7 +426,7 @@ let colors_of_group =
     (group_name: string, group: Exp.t): list((string, string)) =>
   List.concat_map(entries_of(group), ~f=entry =>
     switch (
-      TupleEntry.label_name(entry),
+      TupleEntry.known_label_name(entry),
       C.of_exp(TupleEntry.value(entry)),
     ) {
     | (Some(name), Some(c)) =>
@@ -444,7 +444,7 @@ let decoded_vars = (value: Exp.t): list((string, string)) =>
     entries_of(value),
     ~f=section => {
       let body = TupleEntry.value(section);
-      switch (TupleEntry.label_name(section)) {
+      switch (TupleEntry.known_label_name(section)) {
       | Some("palette") => colors_of_group("palette", body)
       | Some(l) when String.equal(l, CS.polarity_field) =>
         switch (Unboxing.unbox(Atom(Bool), body)) {
@@ -461,7 +461,7 @@ let decoded_vars = (value: Exp.t): list((string, string)) =>
         List.concat_map(
           ~f=
             g =>
-              switch (TupleEntry.label_name(g)) {
+              switch (TupleEntry.known_label_name(g)) {
               | Some(gname) => colors_of_group(gname, TupleEntry.value(g))
               | None => []
               },

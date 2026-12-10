@@ -47,10 +47,12 @@ let rec match_exp =
   let match_entries = (alphas, ctx, xs, ys) =>
     ListUtil.fold_left_opt(
       (ctx, (x, y)) =>
-        Option.equal(
-          String.equal,
-          TupleEntry.label_name(x),
-          TupleEntry.label_name(y),
+        (
+          switch (TupleEntry.labels_agree(x, y)) {
+          | Some(true) => true
+          | Some(false)
+          | None => false
+          }
         )
           ? match_exp(
               alphas,
