@@ -44,7 +44,13 @@ else
     {
       line = $0
       gsub(/\033\[[0-9;]*m/, "", line)
-      if (line ~ /^[[:space:]]*\[SKIP\]([[:space:]]|$)/) next
+      if (line ~ /^[[:space:]]*\[SKIP\]([[:space:]]|$)/) {
+        if ($0 ~ /^\033\[0m/) {
+          printf "\033[0m"
+          fflush()
+        }
+        next
+      }
       print
       fflush()
     }
