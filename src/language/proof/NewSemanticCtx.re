@@ -1,0 +1,207 @@
+open Util;
+
+/*
+     This module is a combination of a Ctx.t and a ClosureEnvironment.t
+     It is used in places where we need to associate both types and values
+     with variables, such as in the stepper.
+
+     Hypotheses live only in the theorem namespace of `ctx`
+     (`Ctx.TheoremEntry`), never in `env`. Goals and facts name the
+     program's definitions, and `env` is what those names mean
+     (`Definitions`).
+ */
+
+[@deriving (show({with_path: false}), sexp, yojson)]
+type t = {
+  ctx: Ctx.t,
+  env: Environment.t(Exp.t),
+  /* Theorems in `ctx` that are about a variable since rebound by the
+   * program, which `ctx` has no binder for, each with the rebound
+   * variables it mentions. */
+  captured: list((Id.t, list(Var.t))),
+};
+
+let of_ctx_and_env = (~captured=[], ctx: Ctx.t, env: Environment.t(Exp.t)): t => {
+  ctx,
+  env,
+  captured,
+};
+
+/* `t` with the types, constructors and variables of `typing` under its
+ * own entries, for typing an expression in its scope. The facts stay
+ * `t`'s. */
+let with_typing = (typing: Ctx.t, t: t): t => {
+  ...t,
+  ctx: {
+    ...t.ctx,
+    entries:
+      t.ctx.entries
+      @ List.filter(
+          ~f=
+            fun
+            | Ctx.TheoremEntry(_) => false
+            | VarEntry(_)
+            | ConstructorEntry(_)
+            | TVarEntry(_)
+            | LivelitEntry(_) => true,
+          typing.entries,
+        ),
+  },
+};
+
+let map_ctx = (f: Ctx.t => Ctx.t, t: t): t => {
+  ...t,
+  ctx: f(t.ctx),
+};
+
+/* `ctx` with the variables `pat` binds, at their types when `pat` has type
+   `ty`. `None` when `pat` can't have that type. */
+let bind_pattern = (pat: Pat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) => {
+  open OptUtil.Syntax;
+  let rec var_entries = (pat: Pat.t, ty: Typ.t): option(list(Ctx.entry)) => {
+    let labelled_inner =
+      switch (Typ.term_of(ty)) {
+      | TupLabel(_, inner) => Some(inner)
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Var(_)
+      | List(_)
+      | Arrow(_)
+      | Sum(_)
+      | Prod(_)
+      | ExplicitNonlabel
+      | Label(_)
+      | Parens(_)
+      | Projector(_)
+      | Rec(_)
+      | Poly(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | Sig(_) => None
+      };
+    let unlabelled = Option.value(labelled_inner, ~default=ty);
+    switch (Pat.term_of(pat)) {
+    | Var(name) =>
+      Some([
+        Ctx.VarEntry({
+          name,
+          id: Id.invalid,
+          typ: unlabelled,
+          custom_statics: None,
+        }),
+      ])
+    | Label(name) =>
+      Typ.equal(unlabelled, Label(name) |> Typ.temp) ? Some([]) : None
+    | ExplicitNonlabel => None
+    | TupLabel({term: ExplicitNonlabel, _}, p) => var_entries(p, unlabelled)
+    | TupLabel(_, p) =>
+      switch (labelled_inner) {
+      | Some(inner)
+          when
+            LabeledTuple.has_same_labels(
+              Pat.match_tup_label(pat),
+              Typ.match_tup_label(ty),
+            ) =>
+        var_entries(p, inner)
+      | Some(_) => None
+      | None => var_entries(p, ty)
+      }
+    | Tuple(ps) =>
+      let (ps, tys) =
+        MatchedTyp.prod(ctx, ps, Pat.match_tup_label, unlabelled, (name, p) =>
+          TupLabel(Label(name) |> Pat.fresh, p) |> Pat.fresh
+        );
+      let+ entries =
+        List.map2_exn(ps, tys, ~f=var_entries) |> OptUtil.sequence;
+      List.concat(entries);
+    | Cons(hd, tl) =>
+      let* elem = MatchedTyp.list_strict(ctx, unlabelled);
+      let* hd = var_entries(hd, elem);
+      let+ tl = var_entries(tl, List(elem) |> Typ.temp);
+      hd @ tl;
+    | ListLit(ps) =>
+      let* elem = MatchedTyp.list_strict(ctx, unlabelled);
+      let+ entries =
+        List.map(ps, ~f=p => var_entries(p, elem)) |> OptUtil.sequence;
+      List.concat(entries);
+    | Ap(ctr, arg) =>
+      let* name = Pat.ctr_name(ctr);
+      let* ctrs = Typ.get_sum_constructors(ctx, unlabelled);
+      let* arg_ty = ConstructorMap.get_entry(name, ctrs) |> Option.join;
+      var_entries(arg, arg_ty);
+    | EmptyHole
+    | Wild
+    | Invalid(_)
+    | MultiHole(_) => Some([])
+    | Parens(p)
+    | Projector(_, p) => var_entries(p, unlabelled)
+    | Atom(c) =>
+      Typ.equal(unlabelled, Atom(Atom.cls_of_t(c)) |> Typ.temp)
+        ? Some([]) : None
+    | Constructor(_) => Some([]) // TODO: check the constructor against `ty`
+    | Asc(p, asc) => var_entries(p, asc)
+    };
+  };
+  let+ entries = var_entries(pat, ty);
+  List.fold_left(entries, ~init=ctx, ~f=Ctx.extend);
+};
+
+let add_from_pattern =
+    ({ctx, env, _} as t: t, pattern: Pat.t, pat_typ: Typ.t) => {
+  let ctx =
+    bind_pattern(pattern, pat_typ, ctx) |> Option.value(~default=ctx);
+  let env =
+    List.fold_left(
+      ~f=Environment.extend,
+      ~init=env,
+      List.map(
+        ~f=v => (v, Exp.fresh(Var(v))),
+        pattern |> Pat.bindings |> Binding.variable_names,
+      ),
+    );
+  {
+    ...t,
+    ctx,
+    env,
+  };
+};
+
+/* The variables the theorem with this id mentions that the program has
+   rebound since it was stated, or none if it is not captured. */
+let rebound = (t: t, id: Id.t): list(Var.t) =>
+  List.Assoc.find(t.captured, id, ~equal=Id.equal)
+  |> Option.value(~default=[]);
+
+/* The facts in this scope, innermost first: the theorem-namespace entries
+   whose statement is known, split into those a step can cite and the
+   captured ones, which are about a binding the program has since
+   replaced. Built-in axioms (`prop: None`) are supplied separately as
+   `NewAxioms.v` rule builtins. */
+let facts_by_capture =
+    (t: t): (list((Var.t, Id.t, Exp.t)), list((Var.t, Id.t, Exp.t))) =>
+  Ctx.get_theorem_entries(t.ctx)
+  |> List.filter_map(~f=(e: Ctx.theorem_entry) =>
+       Option.map(e.prop, ~f=prop => (e.name, e.id, prop))
+     )
+  |> List.partition_tf(~f=((_, id, _)) => List.is_empty(rebound(t, id)));
+
+let facts = (t: t) => fst(facts_by_capture(t));
+
+/* The statement of the fact `name` cites, the nearest theorem-namespace
+   entry of that name, or the variables it mentions that the program has
+   rebound since, if it is captured. A captured entry still hides the
+   outer ones of its name. */
+let lookup_fact = (t: t, name: Var.t): option(result(Exp.t, list(Var.t))) =>
+  switch (Ctx.lookup_theorem(t.ctx, name)) {
+  | Some({id, prop: Some(prop), _}) =>
+    switch (rebound(t, id)) {
+    | [] => Some(Ok(prop))
+    | names => Some(Error(names))
+    }
+  | Some({prop: None, _})
+  | None => None
+  };
+
+let get_ctx = (t: t): Ctx.t => t.ctx;
+let get_env = (t: t): Environment.t(Exp.t) => t.env;

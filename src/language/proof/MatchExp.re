@@ -23,6 +23,9 @@ let rec are_alpha_equiv = (alphas: alphas, x: string, y: string): bool =>
 let is_in_alphas_l = (alphas: alphas, x: string): bool =>
   List.exists(~f=((x1, _)) => String.equal(x, x1), alphas);
 
+let is_in_alphas_r = (alphas: alphas, y: string): bool =>
+  List.exists(~f=((_, y1)) => y == y1, alphas);
+
 /* Match exp against another pattern exp_r.
 
      - alphas: list of alpha equivalences, e.g. [("x", "y")] means x in exp_r
@@ -31,19 +34,23 @@ let is_in_alphas_l = (alphas: alphas, x: string): bool =>
        None if not matched but can be matched.
      - exp_r: the pattern expression to match against.
      - exp: the expression to match.
+     - defs: the definitions a free name on either side may be unfolded to,
+       where the other side has structure the name hides. Names are
+       compared as written first.
    */
 
 let rec match_exp =
         (
-          ~info_map: Statics.Map.t,
+          ~statics: ProofStatics.t,
           ~meta: option(MetaVar.env)=None,
+          ~defs: Environment.t(Exp.t)=Environment.empty,
           alphas: alphas,
           ctx: match_ctx,
           exp_r: Exp.t,
           exp: Exp.t,
         )
         : option(match_ctx) => {
-  let match_exp = match_exp(~info_map, ~meta);
+  let match_exp = match_exp(~statics, ~meta, ~defs);
   switch (exp_r |> Exp.term_of, exp |> Exp.term_of) {
   /* Parens */
   | (Parens(e1), _)
@@ -74,12 +81,14 @@ let rec match_exp =
   | (Var(x), _) when match_ctx_has(ctx, x) && !is_in_alphas_l(alphas, x) =>
     let (typ, assigned_exp) =
       List.Assoc.find_exn(ctx, x, ~equal=String.equal);
-    let exp_typ = Statics.Map.ty_of(Exp.rep_id(exp), info_map);
+    let exp_typ = statics.typ(Exp.rep_id(exp));
+    /* The binder's type is as the rule writes it, and an alias in it can't
+     * be resolved here, so only a type without one is compared. */
     switch (exp_typ) {
     | Some(exp_typ)
-        when {
-          !Typ.is_consistent(Ctx.empty, exp_typ, typ);
-        } =>
+        when
+          Typ.free_vars(typ) == []
+          && !Typ.is_consistent(Ctx.empty, exp_typ, typ) =>
       None
     | _ =>
       switch (assigned_exp) {
@@ -93,13 +102,24 @@ let rec match_exp =
           ),
         )
       | Some(e) =>
-        print_endline("ASSIGNED");
-        print_endline("assigned exp: " ++ Exp.show(e));
-        Equality.ignoring_ascriptions.exp(e, exp) ? Some(ctx) : None;
+        /* Bound by an earlier occurrence or by an explicit `with`
+         * instantiation; this occurrence must agree. */
+        Equality.ignoring_ascriptions.exp(e, exp) ? Some(ctx) : None
       }
     };
   | (Var(x), Var(y)) when are_alpha_equiv(alphas, x, y) => Some(ctx)
+  | (Var(x), _) when !is_in_alphas_l(alphas, x) =>
+    switch (Definitions.unfold(defs, x)) {
+    | Some(value) => match_exp(alphas, ctx, value, exp)
+    | None => None
+    }
   | (Var(_), _) => None
+  | (_, Var(y))
+      when !is_in_alphas_r(alphas, y) && Definitions.is_definition(defs, y) =>
+    switch (Definitions.unfold(defs, y)) {
+    | Some(value) => match_exp(alphas, ctx, exp_r, value)
+    | None => None
+    }
   /* Forms with binders */
   /* Forms without binders */
   | (Invalid(x), Invalid(y)) when String.equal(x, y) => Some(ctx)
@@ -408,31 +428,49 @@ let meta_ctx = (pat: Exp.t): match_ctx =>
 /* Match `pat` against `exp`, returning the metavariable assignments.
  * `env` is used only to decide `$v`. */
 let match_pattern =
-    (~env: Environment.t(Exp.t)=Environment.empty, pat: Exp.t, exp: Exp.t)
+    (
+      ~statics: ProofStatics.t=ProofStatics.empty,
+      ~env: Environment.t(Exp.t)=Environment.empty,
+      ~defs: Environment.t(Exp.t)=Environment.empty,
+      ~alphas: alphas=[],
+      pat: Exp.t,
+      exp: Exp.t,
+    )
     : option(match_ctx) =>
   match_exp(
-    ~info_map=Statics.Map.empty,
+    ~statics,
     ~meta=Some(meta_env(~env)),
-    [],
+    ~defs,
+    alphas,
     meta_ctx(pat),
     pat,
     exp,
   );
 
-let matches_pattern = (~env=Environment.empty, pat: Exp.t, exp: Exp.t): bool =>
-  match_pattern(~env, pat, exp) |> Option.is_some;
+let matches_pattern =
+    (
+      ~statics=ProofStatics.empty,
+      ~env=Environment.empty,
+      ~defs=Environment.empty,
+      pat: Exp.t,
+      exp: Exp.t,
+    )
+    : bool =>
+  match_pattern(~statics, ~env, ~defs, pat, exp) |> Option.is_some;
 
-/* TODO[Matt]: we can probably make this faster by avoiding substituting
-   if we know it doesn't match */
 let match_exp =
     (
-      ~info_map,
+      ~statics,
       ~alphas=[],
-      ~exp_env: Environment.t(Exp.t),
+      ~defs: Environment.t(Exp.t),
       ~exp_r_ctx: match_ctx,
       exp_r: Exp.t,
       exp: Exp.t,
-    ) => {
-  let exp = Substitution.in_exp(exp_env, exp);
-  match_exp(~info_map, alphas, exp_r_ctx, exp_r, exp);
-};
+    ) =>
+  match_exp(~statics, ~defs, alphas, exp_r_ctx, exp_r, exp);
+
+/* Whether `a` and `b` are the same term once the definitions in `defs`
+ * they name are unfolded. */
+let equal_modulo = (~defs: Environment.t(Exp.t), a: Exp.t, b: Exp.t): bool =>
+  match_exp(~statics=ProofStatics.empty, ~defs, ~exp_r_ctx=[], a, b)
+  |> Option.is_some;
