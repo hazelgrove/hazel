@@ -1249,13 +1249,13 @@ and uexp_to_info_map =
       let labels_of = ts =>
         List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst);
       let dot_labels =
-        switch (whnf_dot(info_e1.ty).term) {
+        switch (whnf_dot(info_e1.elab_syn_ty).term) {
         | Prod(ts)
         | List({term: Prod(ts), _}) => labels_of(ts)
         | _ => []
         };
       let (ty, m) =
-        switch (info_e1.ty.term, l.term) {
+        switch (info_e1.elab_syn_ty.term, l.term) {
         | (Unknown(_), Label(name)) =>
           // This is so that the statics will result in Unknown(Internal)
           let ty =
@@ -1269,7 +1269,7 @@ and uexp_to_info_map =
             |> Typ.temp;
           let (_, _, m) = go(~ana=ty, e1, m);
           (ty, m);
-        | _ => (whnf_dot(info_e1.ty), m)
+        | _ => (whnf_dot(info_e1.elab_syn_ty), m)
         };
       /* The field's type, or why the label names no field */
       let field = (ts): (option(Typ.t), list(Mark.t)) =>
@@ -1669,13 +1669,30 @@ and uexp_to_info_map =
         };
       let (fn, fn_elab, m) = go(~ana=fn_ana, fn, m);
       let arg_values = List.map(~f=TupleEntry.value, args);
+      let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
+      let expected_labels =
+        LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ty_in);
+      let duplicate_labels =
+        LabeledTuple.get_duplicate_labels(TupleEntry.get_label, args);
       let m =
         List.fold(args, ~init=m, ~f=(m, arg) =>
           switch (arg) {
           | Grammar.Labeled(_, l, _) =>
+            let (marks, _) =
+              LabeledTupleStaticsHelpers.check_label(
+                ~expected_labels,
+                ~duplicate_labels,
+                l,
+              );
             snd(
-              label_to_info_map(~ctx, ~ancestors=ancestors_inclusive, l, m),
-            )
+              label_to_info_map(
+                ~ctx,
+                ~ancestors=ancestors_inclusive,
+                ~marks,
+                l,
+                m,
+              ),
+            );
           | Unlabeled(_) => m
           }
         );
@@ -1700,7 +1717,6 @@ and uexp_to_info_map =
             arg_values,
           )
         | None =>
-          let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
           let num_args = List.length(args);
           switch (MatchedTyp.args(ctx, ty_in, num_args)) {
           | Ok(ty_ins) =>
