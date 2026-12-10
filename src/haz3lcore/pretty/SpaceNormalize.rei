@@ -1,0 +1,16 @@
+let tight_after: list(string);
+let tight_before: list(string);
+let self_delim: list(string);
+let is_symbolic: Token.t => bool;
+let spaced: Token.t => bool;
+let tight_junction: (Token.t, Token.t) => bool;
+let is_ap_open: Piece.t => bool;
+let is_list_separator: Piece.t => bool;
+let is_infix_op: Piece.t => bool;
+let canonical_sep: (Piece.t, Token.t, Piece.t, Token.t) => option(bool);
+let needs_space: (Token.t, Token.t) => bool;
+let space: unit => Piece.piece;
+let last_token: Piece.t => option(Token.t);
+let first_token: Piece.t => option(Token.t);
+let go: (~canonicalize: bool=?, Segment.t) => Segment.t;
+let normalize_piece: (~canonicalize: bool=?, Piece.t) => Piece.t;

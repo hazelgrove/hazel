@@ -1,0 +1,16 @@
+let update_definition_description: string;
+let update_definition: Util.API.Json.t;
+let update_body_description: string;
+let update_body: Util.API.Json.t;
+let update_pattern_description: string;
+let update_pattern: Util.API.Json.t;
+let update_binding_clause_description: string;
+let update_binding_clause: Util.API.Json.t;
+let delete_binding_clause_description: string;
+let delete_binding_clause: Util.API.Json.t;
+let delete_body_description: string;
+let delete_body: Util.API.Json.t;
+let insert_after_description: string;
+let insert_after: Util.API.Json.t;
+let insert_before_description: string;
+let insert_before: Util.API.Json.t;
