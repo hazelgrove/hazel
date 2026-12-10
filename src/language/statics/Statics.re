@@ -263,7 +263,7 @@ and uexp_to_info_map =
     let self_id = Exp.rep_id(user_term);
     let probe_targets =
       SubexpProbeTargets.add_self(
-        ~is_probed=Id.Map.mem(self_id, probe_ids),
+        ~is_probed=Id.Map.mem(probe_ids, self_id),
         self_id,
         probe_targets,
       );
@@ -2417,7 +2417,7 @@ and uexp_to_info_map =
         && CoCtx.has_any(
              CoCtx.union([
                def.co_ctx,
-               CoCtx.mk(ctx, p_ana_ctx, body.co_ctx),
+               CoCtx.mk(ctx, p_ana.ctx, body.co_ctx),
                pat_typ_refs,
              ]),
              Pat.bound_vars(p),
@@ -2457,7 +2457,7 @@ and uexp_to_info_map =
            * because the recursive name has no provenance in any reuse_map,
            * and every transitive cache hit downstream dies with it. */
           let m =
-            switch (Id.Map.find_opt(fun_id, m)) {
+            switch (Id.Map.find(m, fun_id)) {
             | Some(Info.InfoExp(info)) =>
               add_info(
                 [fun_id],
@@ -2467,7 +2467,17 @@ and uexp_to_info_map =
                 }),
                 m,
               )
-            | _ => m
+            /* go always writes an InfoExp at a definition's id, so this
+               arm is unreachable; if it ever ran, reuse at fun_id would
+               quietly fail, as without this patch, rather than go wrong. */
+            | Some(
+                Info.InfoDrv(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) |
+                InfoMod(_) |
+                InfoSig(_) |
+                InfoMPat(_) |
+                Secondary(_),
+              )
+            | None => m
             };
           (Let(p_elab, fixf, body_elab) |> rewrap, m);
         };
@@ -2476,9 +2486,19 @@ and uexp_to_info_map =
         ~elab_syn_ty=syn_ty_let,
         ~syn_ty=body.syn_ty,
         ~marks=marks_let,
+        /* A fixpoint binds the pattern in its definition too, so the names
+           the definition uses recursively are not free in the let, as they
+           are not at fun_id above. Leaving them in made every expression
+           around a recursive let -- a module of recursive helpers, a
+           function with one inside -- read a name that has no provenance
+           in any reuse map, so none of it was ever reused, nor anything
+           that reads it. When an outer binding has the same name, the name
+           did have provenance, but the wrong one: the let depended on that
+           outer binding, which it never reads, and editing it redid the
+           let. */
         ~co_ctx=
           CoCtx.union([
-            def.co_ctx,
+            requires_fixf ? CoCtx.mk(ctx, p_ana.ctx, def.co_ctx) : def.co_ctx,
             CoCtx.mk(ctx, p_ana.ctx, body.co_ctx),
             pat_typ_refs,
           ]),
@@ -2710,7 +2730,7 @@ and uexp_to_info_map =
           ~f=
             (m, row) => {
               let p = List.nth_exn(ps, row);
-              switch (Id.Map.find(IdTagged.rep_id(p), m)) {
+              switch (Id.Map.find_exn(m, IdTagged.rep_id(p))) {
               | Info.InfoPat(info) =>
                 let info =
                   prepend_pat_mark(info, Mark.Redundant, ~warnings=[], ());
@@ -2973,7 +2993,7 @@ and uexp_to_info_map =
       let (expanded_info, expanded_elab, m) = go(~ana, expanded, m);
       /* Override cls to show "Module binding" */
       let m =
-        switch (Id.Map.find_opt(Exp.rep_id(uexp), m)) {
+        switch (Id.Map.find(m, Exp.rep_id(uexp))) {
         | Some(Info.InfoExp(info)) =>
           add_info(
             ids,
@@ -3099,7 +3119,7 @@ and upat_to_info_map =
     let self_id = Pat.rep_id(user_term);
     let probe_targets =
       SubexpProbeTargets.add_self(
-        ~is_probed=Id.Map.mem(self_id, probe_ids),
+        ~is_probed=Id.Map.mem(probe_ids, self_id),
         self_id,
         probe_targets,
       );
@@ -4672,7 +4692,7 @@ let mk =
         Grammar.map_exp_annotation(
           ({ids, _}: IdTagged.IdTag.t) => {
             let info_opt =
-              List.find_map(~f=id => Id.Map.find_opt(id, m_ref^), ids);
+              List.find_map(~f=id => Id.Map.find(m_ref^, id), ids);
             switch (info_opt) {
             | Some(info) => m_ref := add_missing_info(ids, info, m_ref^)
             | None => ()

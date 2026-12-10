@@ -404,7 +404,7 @@ let error_inside_fold_located_at_projector = (src: string, ()) => {
       true,
       switch (shown) {
       | Some(id) =>
-        Haz3lcore.Id.Map.mem(id, editor.syntax.projectors)
+        Haz3lcore.Id.Map.mem(editor.syntax.projectors, id)
         && Haz3lcore.Measured.find_opt_by_id(id, editor.syntax.measured)
         != None
       | None => false

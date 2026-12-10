@@ -1646,7 +1646,10 @@ let arb_segment_fixpoint =
         && List.equal(String.equal, tile_ids(seg), tile_ids(seg2))
         && Segment.equiv_mod_grout(seg, seg2)
         /* P3 closure: reparsing the print gives the same term */
-        && Language.Exp.fast_equal_with_lexemes(term, MakeTerm.go(seg2).term);
+        && Language.Exp.fast_equal_with_annotations(
+             term,
+             MakeTerm.go(seg2).term,
+           );
       };
     },
   );
@@ -1713,7 +1716,10 @@ let arb_perturbed_fixpoint =
         && List.equal(String.equal, tile_ids(seg), tile_ids(seg2))
         && Segment.equiv_mod_grout(seg, seg2)
         /* P3 closure: reparsing the print gives the same term */
-        && Language.Exp.fast_equal_with_lexemes(term, MakeTerm.go(seg2).term);
+        && Language.Exp.fast_equal_with_annotations(
+             term,
+             MakeTerm.go(seg2).term,
+           );
       };
     },
   );
