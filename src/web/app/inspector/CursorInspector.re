@@ -624,7 +624,7 @@ let typ_ok_view = (~globals, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
     )
 
   | TypeAlias(name, ty_lookup) => [
-      view_type(Var(name) |> Typ.fresh),
+      view_type(Var(name) |> Typ.temp),
       text("is equal to"),
       view_type(ty_lookup),
     ]
@@ -647,7 +647,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
   let view_type = view_type(~globals, ~ctx);
   switch (m) {
   | TypFreeTypeVariable(name) => [
-      view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
+      view_type(Var(TyVar.of_written(name)) |> Typ.temp),
       text("not found"),
     ]
   | BadToken(token) => [code(token), text("not a type or type operator")]
@@ -844,7 +844,7 @@ let exp_mark_err_view =
       text("Function argument type"),
       view_type(ty),
       text("inconsistent with"),
-      view_type(Prod([]) |> Typ.fresh),
+      view_type(Prod([]) |> Typ.temp),
     ])
   | TupleExtensionRequiresTuples =>
     div_err([text("Tuple extension requires tuple")])
@@ -1180,17 +1180,17 @@ let tpat_view =
       | TPatShadowsType(name, BaseTyp) =>
         div_err([
           text("Can't shadow base type"),
-          view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
+          view_type(Var(TyVar.of_written(name)) |> Typ.temp),
         ])
       | TPatShadowsType(name, TyAlias) =>
         div_err([
           text("Can't shadow existing alias"),
-          view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
+          view_type(Var(TyVar.of_written(name)) |> Typ.temp),
         ])
       | TPatShadowsType(name, TyVar) =>
         div_err([
           text("Can't shadow existing type variable"),
-          view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
+          view_type(Var(TyVar.of_written(name)) |> Typ.temp),
         ])
       | _ => div_err([text("Type pattern error")])
       }
