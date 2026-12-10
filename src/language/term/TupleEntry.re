@@ -9,7 +9,7 @@ let value: t('e) => 'e =
   | Unlabeled(v) => v;
 
 /* The entry's label name, if it is labeled with a well-formed one */
-let label_name: t('e) => option(LabeledTuple.label) =
+let known_label_name: t('e) => option(LabeledTuple.label) =
   fun
   | Labeled(_, l, _) => Label.name(l)
   | Unlabeled(_) => None;
@@ -47,9 +47,9 @@ let labels_agree = (e1: t('e1), e2: t('e2)): option(bool) =>
   | (NoLabel, Named(_)) => Some(false)
   };
 
-/* label_name in the shape LabeledTuple's helpers take */
+/* known_label_name in the shape LabeledTuple's helpers take */
 let get_label = (entry: t('e)): option((LabeledTuple.label, t('e))) =>
-  label_name(entry) |> Option.map(~f=name => (name, entry));
+  known_label_name(entry) |> Option.map(~f=name => (name, entry));
 
 let map = (f: 'e1 => 'e2, entry: t('e1)): t('e2) =>
   switch (entry) {
@@ -82,3 +82,29 @@ let eq_ids = (entries: list(t('e))): list(Id.t) =>
 /* The entries with their values replaced, in order */
 let with_values = (entries: list(t('e1)), vs: list('e2)): list(t('e2)) =>
   List.map2_exn(entries, vs, ~f=(entry, v) => map(_ => v, entry));
+
+/* Only entries known to have no label can be positional arguments. */
+let unlabeled_value = (entry: t('e)): option('e) =>
+  switch (label_status(entry)) {
+  | NoLabel => Some(value(entry))
+  | Named(_)
+  | UnknownLabel => None
+  };
+
+/* Inference may label a plain entry, but never overwrites a written label,
+   including a hole or an explicit non-label. */
+let with_inferred_label = (name, entry: t('e)): t('e) =>
+  switch (entry) {
+  | Unlabeled(v) => labeled(name, v)
+  | Labeled(_) => entry
+  };
+
+/* Keep whole entries: an unknown label is not an absent label. */
+let extension = (left: list(t('e)), right: list(t('e))): list(t('e)) => {
+  let keyed = entry => (known_label_name(entry), entry);
+  LabeledTuple.extension(
+    List.map(left, ~f=keyed),
+    List.map(right, ~f=keyed),
+  )
+  |> List.map(~f=snd);
+};

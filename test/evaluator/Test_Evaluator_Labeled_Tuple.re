@@ -9,6 +9,23 @@ let tests = (
   "Evaluator.LabeledTuples",
   [
     test_case(
+      "Equality after extension keeps unknown labels indeterminate", `Quick, () =>
+      parse_and_evaluate_test(
+        "(?=1, b=2) == (?=1, b=2)",
+        "((?=1) ... (b=2)) == ((?=1) ... (b=2))",
+      )
+    ),
+    test_case("Tuple extension preserves an unknown label", `Quick, () =>
+      parse_and_evaluate_test("(?=1, b=2)", "(?=1) ... (b=2)")
+    ),
+    test_case(
+      "Tuple extension preserves a right-hand unknown label", `Quick, () =>
+      parse_and_evaluate_test("(a=1, ?=2)", "(a=1) ... (?=2)")
+    ),
+    test_case("Omitting a known label preserves unknown labels", `Quick, () =>
+      parse_and_evaluate_test("(?=1)", "omit_labels((?=1, b=2), `b`)")
+    ),
+    test_case(
       "Automatic label insertion in pattern for labeled tuple", `Quick, () =>
       parse_and_evaluate_test(
         "2",

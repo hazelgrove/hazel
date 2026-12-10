@@ -59,6 +59,16 @@ let tests = [
     "MatchExp",
     [
       test_case(
+        "A label hole is not an absent label",
+        `Quick,
+        match_check("(?=1, b=2)", "(1, b=2)", None),
+      ),
+      test_case(
+        "Two unknown labels do not establish a rule match",
+        `Quick,
+        match_check("(?=1)", "(?=1)", None),
+      ),
+      test_case(
         "Match a variable",
         `Quick,
         match_check(

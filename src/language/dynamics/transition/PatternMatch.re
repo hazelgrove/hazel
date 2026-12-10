@@ -65,9 +65,9 @@ let match_pattern =
      an entry with a different label */
   | TupLabel(_, x) => recur(x, d)
   | Tuple(ps) =>
-    let* entries = Unboxing.unbox(TupleEntries(List.length(ps)), d);
+    let* entries = Unboxing.unbox(TupleEntriesN(List.length(ps)), d);
     let match_entry = (p: Pat.t, entry: TupleEntry.t(DHExp.t)) =>
-      switch (Pat.match_tup_label(p), TupleEntry.label_name(entry)) {
+      switch (Pat.match_tup_label(p), TupleEntry.known_label_name(entry)) {
       | (Some((l, _)), Some(l')) when !LabeledTuple.equal_label(l, l') =>
         DoesNotMatch
       | (Some((_, x)), _) => recur(x, TupleEntry.value(entry))
