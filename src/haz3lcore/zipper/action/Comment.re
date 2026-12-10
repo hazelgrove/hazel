@@ -183,6 +183,17 @@ let reselect_lines = (z: t, num_newlines: int): t => {
  * individually from top to bottom. Result remains selected. */
 let toggle_multi = (z: t, ~root): option(t) => {
   let maybe_reassoc = Reassociate.go;
+  /* Expand from whole pieces so character offsets cannot collapse the
+   * selection during expansion or leave an invalid caret after unselecting. */
+  let z = {
+    ...z,
+    caret: Outer,
+    selection: {
+      ...z.selection,
+      anchor_caret: Outer,
+      smart_rounded: false,
+    },
+  };
   /* Extend selection to cover full lines.
    * Must set focus to match the extension direction,
    * since to_linebreak moves the focus end. */
