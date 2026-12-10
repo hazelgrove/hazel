@@ -25,6 +25,19 @@ let tests = (
     test_case("Omitting a known label preserves unknown labels", `Quick, () =>
       parse_and_evaluate_test("(?=1)", "omit_labels((?=1, b=2), `b`)")
     ),
+    test_case("Reordered labeled partial application evaluates", `Quick, () =>
+      parse_and_evaluate_test(
+        "1",
+        "let f = fun (a=x : Int, b=y : String) -> x in f(b=_, a=1)(\"hi\")",
+      )
+    ),
+    test_case(
+      "Multiple reordered deferrals evaluate in parameter order", `Quick, () =>
+      parse_and_evaluate_test(
+        "1",
+        "let f = fun (a=x : Int, b=y : String) -> x in f(b=_, a=_)(1, \"hi\")",
+      )
+    ),
     test_case(
       "Automatic label insertion in pattern for labeled tuple", `Quick, () =>
       parse_and_evaluate_test(
