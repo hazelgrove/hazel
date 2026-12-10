@@ -1,6 +1,4 @@
-include (module type of {
-  include StaticsBase;
-});
+include (module type of StaticsBase);
 let multi:
   (
     ~ctx: Ctx.t,
