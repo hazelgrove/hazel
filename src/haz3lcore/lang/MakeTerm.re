@@ -513,7 +513,7 @@ let is_pat_kid: Any.t => bool =
 /* A tuple owns its entries' `=` tiles, as it owns its commas */
 let own_eq_tiles = (entries: list(TupleEntry.t('v)), tuple: Any.t): unit => {
   let eq_ids = TupleEntry.eq_ids(entries);
-  map := TermMap.add_all(eq_ids, tuple, map^);
+  map := TermMap.set_all(eq_ids, tuple, map^);
   adopted_ids := eq_ids @ adopted_ids^;
 };
 
@@ -533,7 +533,7 @@ let list_element =
       term: tuple([Labeled(IdTagged.IdTag.mk_internal(eq.ids), l, v)]),
       annotation: eq,
     };
-    map := TermMap.add_all(eq.ids, any(singleton), map^);
+    map := TermMap.set_all(eq.ids, any(singleton), map^);
     singleton;
   };
 
