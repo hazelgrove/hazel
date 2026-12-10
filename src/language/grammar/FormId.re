@@ -142,10 +142,13 @@ type family =
   | SigLet
   /* Proof steps. Typing a leading delimiter expands to the first family
      whose label starts with it, so each plain step comes before the
-     variants that share its leading token (`rewrite` before
-     `rewrite ... with`). `assume` and `have` have only their named forms. */
+     variants that share its leading token (`revert` before `revert ...
+     with`). `assume` and `have` have only their named forms. */
   | ProofForall
+  | ProofGeneralize
+  | ProofRevert
   | ProofAxiom
+  | ProofRevertWith
   | ProofAxiomWith
   | ProofAxiomRev
   | ProofAxiomRevWith
@@ -271,7 +274,10 @@ let label_of_family: family => Label.t =
   | ModuleMod => ["module", "="]
   | SigLet => ["let"]
   | ProofForall => ["forall", "=>"]
+  | ProofGeneralize => ["generalize", "=>"]
+  | ProofRevert => ["revert", "=>"]
   | ProofAxiom => ["rewrite", "end"]
+  | ProofRevertWith => ["revert", "with", "=", "=>"]
   | ProofAxiomWith => ["rewrite", "with", "=", "end"]
   | ProofAxiomRev => ["rewriteleft", "end"]
   | ProofAxiomRevWith => ["rewriteleft", "with", "=", "end"]

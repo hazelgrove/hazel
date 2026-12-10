@@ -51,7 +51,7 @@ and kind =
   | End
 and nested =
   | Leaf
-  /* The body of forall, assume or alias. */
+  /* The body of forall, assume, revert, generalize or alias. */
   | Body(list(t))
   | Premises({
       sub: list(t),
@@ -119,6 +119,8 @@ let single_step = (focus: Proof.t): option(Proof.t) =>
     | Forall(_)
     | Assume(_)
     | Alias(_)
+    | Generalize(_)
+    | Revert(_)
     | Have(_) => None
     };
   | _ => None
@@ -130,7 +132,9 @@ let single_step = (focus: Proof.t): option(Proof.t) =>
 let passes_goal_through = (step: Proof.t): bool =>
   switch (unparen(step).term) {
   | Forall(_)
-  | Assume(_) => true
+  | Assume(_)
+  | Revert(_)
+  | Generalize(_) => true
   | EmptyHole
   | Invalid(_)
   | MultiHole(_)
@@ -192,6 +196,8 @@ let rec chain =
     | Parens(_)
     | Forall(_)
     | Assume(_)
+    | Revert(_)
+    | Generalize(_)
     | Have(_)
     | Alias(_) => None
     };
@@ -222,7 +228,9 @@ let rec chain =
         ),
       )
     | Forall(_, body)
-    | Assume(_, _, body) => row(Step(Body(nested(body))))
+    | Assume(_, _, body)
+    | Revert(_, _, body)
+    | Generalize(_, body) => row(Step(Body(nested(body))))
     | Alias(_, _, body) => row(Step(Body(rest(body))))
     | Have(_, _, sub, body) =>
       row(

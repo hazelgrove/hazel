@@ -1392,6 +1392,14 @@ let ex5 = list_of_mylist(x) in
         "Proof assume",
         "theorem t = forall n : Int -> n == 0 ==> n == 0 proof assume h = n == 0 => ? in t",
       ),
+      menhir_maketerm_equivalent_test(
+        "Proof revert",
+        "theorem t = forall n : Int -> n == 0 ==> 1 == 1 proof assume h = n == 0 => revert n == 0 => ? in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Proof generalize",
+        "theorem t = forall n : Int -> n == n proof forall n => generalize n => ? in t",
+      ),
       /* `assume h = e => a; b` puts the whole sequence in the body: the prefix
          forms sit at fun_ (37), looser than the proof `;` at semi (35). */
       menhir_maketerm_equivalent_test(
@@ -1434,6 +1442,12 @@ let ex5 = list_of_mylist(x) in
       menhir_maketerm_equivalent_test(
         "Focus selector with a metavariable",
         "let rev = fun xs -> xs in theorem t = rev([]) == [] proof at $e([]) do step end; rewrite refl end in t",
+      ),
+      /* --- full prover programs (from test/evaluator) ------------------ */
+      /* Test_Revert.ex_falso_src */
+      menhir_maketerm_equivalent_test(
+        "Full program: ex falso via assume/revert",
+        "theorem t = forall n: Int -> n == 0 ==> n == 1 ==> false proof assume h0 = n == 0 => assume h = n == 1 => revert n == 1 => at n do rewrite h0 end end; at 0 == 1 do step end; at false ==> false do step end in t",
       ),
       /* --- hypothesis naming -------------------------------------------
          The menhir grammar's naming productions must agree with the
@@ -1487,6 +1501,10 @@ let ex5 = list_of_mylist(x) in
       ),
       /* --- core -> menhir AST (Conversion.of_core) ---------------------- */
       of_core_renders_test("of_core: implies", "a ==> b ==> c"),
+      of_core_renders_test(
+        "of_core: theorem with assume/revert",
+        "theorem t = forall n : Int -> n == 0 ==> 1 == 1 proof assume h = n == 0 => revert n == 0 => ? in t",
+      ),
       of_core_renders_test(
         "of_core: rewrite steps in both directions",
         "theorem t = 1 == 1 proof at 1 do rewrite h end end; at 1 do rewriteleft h with x = 1 end end; rewriteleft refl end in t",

@@ -84,6 +84,8 @@ let rec cases_closed = (pm: t, proof: Proof.t): bool =>
     | Focus(_)
     | Forall(_)
     | Alias(_)
+    | Generalize(_)
+    | Revert(_)
     | Have(_) => true
     }
   )

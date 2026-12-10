@@ -124,7 +124,9 @@ open AST
 %token THEOREM
 %token PROOF
 %token ASSUME
+%token GENERALIZE
 %token HAVE
+%token REVERT
 %token ALIAS
 %token REWRITE
 %token REWRITELEFT
@@ -145,7 +147,8 @@ open AST
 %right SUM_TYP
 %nonassoc IF_EXP
 
-/* Proof prefix forms (`forall p =>`, `assume h = e =>`) bind at Precedence.fun_, which is looser than the
+/* Proof prefix forms (`forall p =>`, `assume h = e =>`, `revert e =>`,
+   `generalize e =>`) bind at Precedence.fun_, which is looser than the
    proof-sequence `;` (Precedence.semi) — so `assume h = e => a; b` puts the
    whole sequence in the body, matching the segment parser. */
 %nonassoc PROOF_PRE
@@ -282,7 +285,9 @@ name:
     | i = IDENT { i }
     | PROOF { "proof" }
     | ASSUME { "assume" }
+    | GENERALIZE { "generalize" }
     | HAVE { "have" }
+    | REVERT { "revert" }
     | ALIAS { "alias" }
     | REWRITE { "rewrite" }
     | REWRITELEFT { "rewriteleft" }
@@ -524,7 +529,10 @@ proof:
     | FORALL; p = pat; EQUAL_ARROW; pf = proof { ProofForall(p, pf) } %prec PROOF_PRE
     | ASSUME; x = name; SINGLE_EQUAL; e = exp; EQUAL_ARROW; pf = proof { ProofAssumeNamed(VarPat(x), e, pf) } %prec PROOF_PRE
     | ALIAS; x = pat; SINGLE_EQUAL; e = exp; EQUAL_ARROW; pf = proof { ProofAlias(x, e, pf) } %prec PROOF_PRE
+    | GENERALIZE; e = exp; EQUAL_ARROW; pf = proof { ProofGeneralize(e, pf) } %prec PROOF_PRE
     | HAVE; x = name; SINGLE_EQUAL; e = exp; PROOF; sub = proof; EQUAL_ARROW; pf = proof { ProofHaveNamed(VarPat(x), e, sub, pf) } %prec PROOF_PRE
+    | REVERT; e = exp; EQUAL_ARROW; pf = proof { ProofRevert(e, pf) } %prec PROOF_PRE
+    | REVERT; e = exp; WITH; v = exp; SINGLE_EQUAL; i = exp; EQUAL_ARROW; pf = proof { ProofRevertWith(e, v, i, pf) } %prec PROOF_PRE
     | REWRITE; eq = exp; END { ProofAxiom(eq) }
     | REWRITELEFT; eq = exp; END { ProofAxiomRev(eq) }
     | REWRITE; eq = exp; WITH; v = exp; SINGLE_EQUAL; i = exp; END { ProofAxiomWith(eq, v, i) }

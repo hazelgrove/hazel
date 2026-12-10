@@ -1838,6 +1838,15 @@ and proof_term: unsorted => (Proof.term, list(Id.t)) = {
       ret(Assume(e, x, body))
     | ([(_id, (F(Compound(ProofAlias)), [Pat(x), Exp(e)]))], []) =>
       ret(Alias(x, e, body))
+    | ([(_id, (F(Compound(ProofGeneralize)), [Exp(e)]))], []) =>
+      ret(Generalize(e, body))
+    | ([(_id, (F(Compound(ProofRevert)), [Exp(e)]))], []) =>
+      ret(Revert(e, None, body))
+    | (
+        [(_id, (F(Compound(ProofRevertWith)), [Exp(e), Exp(v), Exp(i)]))],
+        [],
+      ) =>
+      ret(Revert(e, Some((v, i)), body))
     | (
         [
           (

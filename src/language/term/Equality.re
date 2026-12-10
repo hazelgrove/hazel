@@ -985,6 +985,12 @@ let equality =
       | (Alias(x1, e1, b1), Alias(x2, e2, b2)) =>
         Option.is_some(pat'(x1, x2)) && exp'(e1, e2) && proof'(b1, b2)
       | (Alias(_, _, _), _) => false
+      | (Generalize(e1, b1), Generalize(e2, b2)) =>
+        exp'(e1, e2) && proof'(b1, b2)
+      | (Generalize(_, _), _) => false
+      | (Revert(e1, n1, b1), Revert(e2, n2, b2)) =>
+        exp'(e1, e2) && inst'(n1, n2) && proof'(b1, b2)
+      | (Revert(_, _, _), _) => false
       | (Have(e1, a1, s1, b1), Have(e2, a2, s2, b2)) =>
         exp'(e1, e2)
         && Option.is_some(pat'(a1, a2))

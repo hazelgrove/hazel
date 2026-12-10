@@ -167,6 +167,9 @@ type example_id =
   | ProofFocus1
   | ProofForall1
   | ProofAssume1
+  | ProofGeneralize1
+  | ProofRevert1
+  | ProofRevertWith1
   | ProofHave1
   | ProofAlias1;
 
@@ -330,6 +333,8 @@ type form_id =
   | ProofFocusStep
   | ProofForallStep
   | ProofAssumeStep
+  | ProofGeneralizeStep
+  | ProofRevertStep
   | ProofHaveStep
   /* Hypothesis naming: `alias`. */
   | ProofAliasStep;
