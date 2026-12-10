@@ -436,16 +436,15 @@ let type_source_data =
     )
     : list(Menu.item(command)) =>
   switch (ci) {
-  | Some(info)
-      when Language.TypSource.is_source(info_map, Language.Info.id_of(info)) =>
+  | Some((InfoExp(_) | InfoPat(_) | InfoTyp(_)) as info) =>
     let id = Language.Info.id_of(info);
-    [
-      command_item(
-        List.mem(held_sources, id, ~equal=Id.equal)
-          ? "Deselect type source" : "Select type source",
-        ToggleTypeSource(id),
-      ),
-    ];
+    if (List.mem(held_sources, id, ~equal=Id.equal)) {
+      [command_item("Deselect type source", ToggleTypeSource(id))];
+    } else if (Language.TypSource.is_source(info_map, id)) {
+      [command_item("Select type source", ToggleTypeSource(id))];
+    } else {
+      [];
+    };
   | _ => []
   };
 
