@@ -197,16 +197,6 @@ module Operators = {
   };
 };
 
-/* Convert an indicated Pat to an indicated MPat for module name position */
-let rec mpat_of_pat = (p: IndicatedG.pat): Language.Grammar.mpat_t(bool) => {
-  switch (p.term) {
-  | Var(name) => IndicatedG.MPat.var(name)
-  | Asc(inner, typ) => IndicatedG.MPat.asc(mpat_of_pat(inner), typ)
-  | Parens(inner) => mpat_of_pat(inner)
-  | _ => IndicatedG.MPat.empty_hole()
-  };
-};
-
 /* Concave grout (the `⧖` operator-hole marker). Menhir parses a chain
    `a ⧖ b ⧖ c` left-nested; the term has ONE flat MultiHole (MakeTerm
    parity: `1 ⧖ 2 ⧖ 3` zips to a single hole), so conversion flattens
@@ -259,7 +249,6 @@ module BinHoleChain = {
 module rec Exp: {
   let of_menhir_ast: AST.exp => IndicatedG.exp;
   let of_core: IndicatedG.exp => AST.exp;
-  let pat_of_mpat: Language.Grammar.mpat_t(bool) => AST.pat;
   let get_indicated_ids:
     IndicatedG.exp => (Language.Exp.t, list(Language.Id.t));
 } = {
@@ -274,7 +263,8 @@ module rec Exp: {
       livelit_name(String.sub(l, ~pos=1, ~len=String.length(l) - 1))
     | Constructor(x, ty) =>
       constructor(x, Option.map(~f=Option.map(~f=Typ.of_menhir_ast), ty))
-    | Deferral => deferral(InAp)
+    /* Bare `_` is OutsideAp in MakeTerm; InAp is only for kids of DeferredAp. */
+    | Deferral => deferral(OutsideAp)
     | ListExp(l) => list_lit(List.map(~f=of_menhir_ast, l))
     | ParenExp(TupleExp([TupLabel(_) as tl])) =>
       parens(tuple([of_menhir_ast(tl)]))
@@ -292,13 +282,23 @@ module rec Exp: {
     | ExplicitNonlabel => explicit_non_label()
     | TupLabel(e1, e2) => tup_label(of_menhir_ast(e1), of_menhir_ast(e2))
     | Dot(e1, e2) =>
-      switch (e2) {
+      /* Peel singleton tuples before classifying the field tip, as MakeTerm
+         does. Parens stay: a parenthesized tip is not a field name in either
+         parser, so `x.(y)` is a MultiHole. */
+      let rec peel_dot_rhs = (e: AST.exp): AST.exp =>
+        switch (e) {
+        | TupleExp([inner])
+        | IndicationExp(inner) => peel_dot_rhs(inner)
+        | _ => e
+        };
+      switch (peel_dot_rhs(e2)) {
       | Var(s)
       | Label(s)
       | Constructor(s, None) => dot(of_menhir_ast(e1), label(s))
       | EmptyHole => dot(of_menhir_ast(e1), empty_hole())
-      | _ => dot(of_menhir_ast(e1), multi_hole([Exp(of_menhir_ast(e2))]))
-      }
+      | e2' =>
+        dot(of_menhir_ast(e1), multi_hole([Exp(of_menhir_ast(e2'))]))
+      };
     | Let(p, e1, e2) =>
       let_(Pat.of_menhir_ast(p), of_menhir_ast(e1), of_menhir_ast(e2))
     | Theorem(p, e1, e2) =>
@@ -327,24 +327,39 @@ module rec Exp: {
       /* e1 |> e2 reads as applying e2 to e1 (MakeTerm: Ap(Reverse, r, l)) */
       ap(Language.Operators.Reverse, of_menhir_ast(e2), of_menhir_ast(e1))
     | ApExp(e1, args) =>
+      /* A `_` argument, or `_` as a tuple field, makes a DeferredAp, as
+         MakeTerm reads `f(_)`. ExplicitNonlabel prints as `_`, and a
+         one-field TupleExp, an IndicationExp and a DynamicErrorHole print
+         nothing of their own. `f((_))` is no DeferredAp: MakeTerm does not
+         peel parens in Exp.is_deferral. */
+      let rec is_underscore = (a: AST.exp): bool =>
+        switch (a) {
+        | Deferral
+        | ExplicitNonlabel => true
+        | TupleExp([a])
+        | IndicationExp(a)
+        | DynamicErrorHole(a, _) => is_underscore(a)
+        | _ => false
+        };
+      let of_ap_arg = (a: AST.exp): IndicatedG.exp =>
+        is_underscore(a)
+          ? {
+            ...of_menhir_ast(a),
+            term: Deferral(InAp),
+          }
+          : of_menhir_ast(a);
       switch (args) {
-      | TupleExp(l) =>
-        List.mem(l, AST.Deferral, ~equal=Poly.equal)
-          ? deferred_ap(of_menhir_ast(e1), List.map(~f=of_menhir_ast, l))
-          : ap(
-              Language.Operators.Forward,
-              of_menhir_ast(e1),
-              of_menhir_ast(args),
-            )
-      | Deferral => deferred_ap(of_menhir_ast(e1), [args |> of_menhir_ast])
-
+      | _ when is_underscore(args) =>
+        deferred_ap(of_menhir_ast(e1), [of_ap_arg(args)])
+      | TupleExp([_, _, ..._] as l) when List.exists(~f=is_underscore, l) =>
+        deferred_ap(of_menhir_ast(e1), List.map(~f=of_ap_arg, l))
       | _ =>
         ap(
           Language.Operators.Forward,
           of_menhir_ast(e1),
           of_menhir_ast(args),
         )
-      }
+      };
     | BinExp(e1, op, e2) =>
       bin_op(
         Operators.of_menhir_ast(op),
@@ -405,30 +420,27 @@ module rec Exp: {
         term: of_menhir_ast(e).term,
       }
     | Module(items) => module_(List.map(~f=ModItem.of_menhir_ast, items))
-    | ModuleExp(p, e1, e2) =>
-      let mp = mpat_of_pat(Pat.of_menhir_ast(p));
-      module_exp(mp, of_menhir_ast(e1), of_menhir_ast(e2));
-    };
-  };
-
-  let rec pat_of_mpat = (mp: Language.Grammar.mpat_t(bool)): AST.pat => {
-    switch (mp.term) {
-    | Var(name) => VarPat(name)
-    | Asc(inner, typ) => AscPat(pat_of_mpat(inner), Typ.of_core(typ))
-    | _ => WildPat
+    | ModuleExp(mp, e1, e2) =>
+      module_exp(
+        MPat.of_menhir_ast(mp),
+        of_menhir_ast(e1),
+        of_menhir_ast(e2),
+      )
     };
   };
 
   let rec of_core = (exp: IndicatedG.exp): AST.exp => {
     switch (exp.term) {
-    | Invalid(_) => InvalidExp("Invalid")
+    /* Keep the payload: the printer emits it verbatim, and shrinking converts
+       through here via `~rev`. */
+    | Invalid(s) => InvalidExp(s)
     | Atom(c) => Atom(c)
     | Var(x) => Var(x)
     | LivelitName(s) => LivelitName("^" ++ s)
     | Deferral(InAp) => Deferral
     | ListLit(l) => ListExp(List.map(~f=of_core, l))
     | Tuple(l) => TupleExp(List.map(~f=of_core, l))
-    | TupleExtension(e1, e2) => TupleExp([of_core(e1), of_core(e2)])
+    | TupleExtension(e1, e2) => TupleExtension(of_core(e1), of_core(e2))
     | Let(p, e1, e2) => Let(Pat.of_core(p), of_core(e1), of_core(e2))
     | Theorem(p, e1, e2) =>
       Theorem(Pat.of_core(p), of_core(e1), of_core(e2))
@@ -484,6 +496,9 @@ module rec Exp: {
     | Parens(e) => ParenExp(of_core(e))
     | Constructor(s, typ) =>
       Constructor(s, Option.map(~f=Option.map(~f=Typ.of_core), typ))
+    /* `f(_)` takes its argument bare: `ApExp(f, TupleExp([Deferral]))` is
+       `f((_))`, which is not a partial application. */
+    | DeferredAp(e, [arg]) => ApExp(of_core(e), of_core(arg))
     | DeferredAp(e, es) =>
       ApExp(of_core(e), TupleExp(List.map(~f=of_core, es)))
     | Fun(p, e, _, name_opt) => Fun(Pat.of_core(p), of_core(e), name_opt)
@@ -499,7 +514,7 @@ module rec Exp: {
     | Projector(_, e) => of_core(e)
     | Module(items) => Module(List.map(~f=ModItem.of_core, items))
     | ModuleExp(mp, def, body) =>
-      ModuleExp(pat_of_mpat(mp), of_core(def), of_core(body))
+      ModuleExp(MPat.of_core(mp), of_core(def), of_core(body))
     };
   };
 
@@ -575,14 +590,21 @@ and Typ: {
           ),
         ),
       )
+    /* MakeTerm turns `.ident` into Label; Menhir parses ident as TypVar.
+       Parens stay, as on the `.` tip of an expression. */
     | ProdProjection(t1, t2) =>
-      let t2 =
-        switch (t2) {
-        | TypVar(s) => label(s)
-        | LabelType(s) => label(s)
-        | _ => of_menhir_ast(t2)
+      let rec proj_field = (t: AST.typ): option(string) =>
+        switch (t) {
+        | TypVar(name)
+        | LabelType(name) => Some(name)
+        | TupleType([inner])
+        | IndicationTyp(inner) => proj_field(inner)
+        | _ => None
         };
-      prod_projection(of_menhir_ast(t1), t2);
+      switch (proj_field(t2)) {
+      | Some(name) => prod_projection(of_menhir_ast(t1), label(name))
+      | None => prod_projection(of_menhir_ast(t1), of_menhir_ast(t2))
+      };
     | ProdExtension(t1, t2) =>
       prod_extension(of_menhir_ast(t1), of_menhir_ast(t2))
     | SumTyp(sumterms) =>
@@ -719,6 +741,30 @@ and TPat: {
     };
   };
 }
+and MPat: {
+  let of_menhir_ast: AST.mpat => Language.Grammar.mpat_t(bool);
+  let of_core: Language.Grammar.mpat_t(bool) => AST.mpat;
+} = {
+  open IndicatedG.MPat;
+  let rec of_menhir_ast = (mp: AST.mpat): Language.Grammar.mpat_t(bool) => {
+    switch (mp) {
+    | InvalidMPat(s) => invalid(s)
+    | EmptyHoleMPat => empty_hole()
+    | VarMPat(x) => var(x)
+    | AscMPat(mp, t) => asc(of_menhir_ast(mp), Typ.of_menhir_ast(t))
+    };
+  };
+
+  let rec of_core = (mp: Language.Grammar.mpat_t(bool)): AST.mpat => {
+    switch (mp.term) {
+    | Invalid(s) => InvalidMPat(s)
+    | EmptyHole => EmptyHoleMPat
+    | Var(x) => VarMPat(x)
+    | Asc(mp, t) => AscMPat(of_core(mp), Typ.of_core(t))
+    | MultiHole(_) => raise(Failure("MultiHole not supported"))
+    };
+  };
+}
 and Pat: {
   let of_menhir_ast: AST.pat => IndicatedG.pat;
   let of_core: IndicatedG.pat => AST.pat;
@@ -761,7 +807,8 @@ and Pat: {
   };
   let rec of_core = (pat: IndicatedG.pat): AST.pat => {
     switch (pat.term) {
-    | Invalid(_) => InvalidPat("Invalid")
+    /* Keep the payload — see Exp.of_core's Invalid case. */
+    | Invalid(s) => InvalidPat(s)
     | Atom(c) => AtomPat(c)
     | Var(x) => VarPat(x)
     | Constructor(x, ty) =>
@@ -803,10 +850,23 @@ and ModItem: {
       mod_let(Pat.of_menhir_ast(p), Exp.of_menhir_ast(e))
     | ModItemType(tp, t) =>
       mod_type(TPat.of_menhir_ast(tp), Typ.of_menhir_ast(t))
-    | ModItemExp(e) => mod_exp(Exp.of_menhir_ast(e))
-    | ModItemModule(p, e) =>
-      let mp = mpat_of_pat(Pat.of_menhir_ast(p));
-      module_mod(mp, Exp.of_menhir_ast(e));
+    | ModItemExp(e) =>
+      /* MakeTerm reads a module item that is a `?` or an invalid token as a
+         Mod-sorted hole, not an expression. A DynamicErrorHole or an
+         IndicationExp around it doesn't print. */
+      let rec unwrapped = (e: AST.exp): AST.exp =>
+        switch (e) {
+        | DynamicErrorHole(e, _)
+        | IndicationExp(e) => unwrapped(e)
+        | _ => e
+        };
+      switch (unwrapped(e)) {
+      | EmptyHole => empty_hole()
+      | InvalidExp(s) => invalid(s)
+      | _ => mod_exp(Exp.of_menhir_ast(e))
+      };
+    | ModItemModule(mp, e) =>
+      module_mod(MPat.of_menhir_ast(mp), Exp.of_menhir_ast(e))
     };
   };
 
@@ -815,9 +875,8 @@ and ModItem: {
     | ModLet(p, e) => ModItemLet(Pat.of_core(p), Exp.of_core(e))
     | ModType(tp, t) => ModItemType(TPat.of_core(tp), Typ.of_core(t))
     | ModExp(e) => ModItemExp(Exp.of_core(e))
-    | ModuleMod(mp, e) =>
-      ModItemModule(Exp.pat_of_mpat(mp), Exp.of_core(e))
-    | Invalid(_)
+    | ModuleMod(mp, e) => ModItemModule(MPat.of_core(mp), Exp.of_core(e))
+    | Invalid(s) => ModItemExp(InvalidExp(s))
     | EmptyHole
     | MultiHole(_) => ModItemExp(EmptyHole)
     };

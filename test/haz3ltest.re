@@ -38,7 +38,6 @@ let (suite, exit_with_test_status) =
       Test_LabeledTuple.tests,
       Test_MakeTerm.tests,
       Test_Memo.tests,
-      Test_Menhir.tests,
       Test_Menhir.concave_marker_group,
       Test_Menhir.shrink_and_convert_group,
       Test_StringUtil.tests,
@@ -50,6 +49,7 @@ let (suite, exit_with_test_status) =
       Test_Substitution.tests,
       Test_TypHash.tests,
     ]
+    @ Test_Menhir.tests
     @ Test_Unicode.tests
     @ Test_WorkerServer.tests
     @ [Test_AgentPersist.tests, Test_AgentHardening.tests]
