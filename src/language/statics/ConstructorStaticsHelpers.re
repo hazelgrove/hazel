@@ -194,24 +194,21 @@ let schema_arity = (ty: Typ.t): int => {
   go(ty, 0);
 };
 
-/* Build an implicit `TypAp` around `ctor` that supplies `args` as a single
+/* Build a `TypAp` around `ctor` that supplies `args` as a single
    tuple-argument bundle (`TypAp(ctor, arg)` for one arg, else
-   `TypAp(ctor, TypTuple(args))`). The outer `TypAp` carries an implicit id
-   derived from `ctor`'s id so display and stepper predicates
-   (`ImplicitQuantification.is_implicit_typap`) can hide or dim it, while
-   `ctor` itself keeps its source id for probes. */
-let wrap_typ_param_aps = (ctor: Exp.t, args: list(Typ.t)): Exp.t => {
-  let wrap = (term: Exp.term): Exp.t =>
-    IdTagged.mk_internal(
-      [Id.derive_implicit(~salt="implicit-typap", Exp.rep_id(ctor))],
-      term,
-    );
+   `TypAp(ctor, TypTuple(args))`). The outer node uses `rewrap` so it
+   preserves the source constructor's id for probes (opening the probe span
+   before specialization and closing with the specialized `Constructor`).
+   Callers inserting an implicit instantiation give the inner `ctor` an
+   implicit id so `ImplicitQuantification.is_implicit_typap` recognizes it. */
+let wrap_typ_param_aps =
+    (~rewrap: Exp.term => Exp.t=Exp.fresh, ctor: Exp.t, args: list(Typ.t))
+    : Exp.t =>
   switch (args) {
   | [] => ctor
-  | [arg] => TypAp(ctor, arg) |> wrap
-  | _ => TypAp(ctor, TypTuple(args) |> Typ.temp) |> wrap
+  | [arg] => TypAp(ctor, arg) |> rewrap
+  | _ => TypAp(ctor, TypTuple(args) |> Typ.temp) |> rewrap
   };
-};
 
 /* Resolve surface wrappers and kind-`Type` aliases without unrolling
    `Rec` or unfolding type-constructor aliases. Used by constructor

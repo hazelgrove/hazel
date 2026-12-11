@@ -57,10 +57,64 @@ let is_implicit_tpat = (tp: TPat.t): bool =>
 
 /* Whether a type application (`e@<T>`) was inserted by elaboration
    (e.g. polymorphic constructor instantiation) rather than written by the
-   user. */
+   user. For polymorphic constructor instantiation, the outer `TypAp` keeps
+   the source constructor's id (so probes observe the post-specialization
+   value) while the inner `Constructor` carries an implicit id. */
 let is_implicit_typap = (e: Exp.t): bool =>
   switch (e.term) {
-  | TypAp(_, _) => has_implicit_id(e.annotation.ids)
+  | TypAp(fn, _) =>
+    has_implicit_id(e.annotation.ids)
+    || (
+      switch (fn.term) {
+      | Constructor(_, _) => has_implicit_id(fn.annotation.ids)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | DynamicErrorHole(_)
+      | Deferral(_)
+      | Undefined
+      | Atom(_)
+      | DrvQuote(_)
+      | ListLit(_)
+      | Fun(_)
+      | TypFun(_)
+      | Tuple(_)
+      | Label(_)
+      | ExplicitNonlabel
+      | TupLabel(_)
+      | Dot(_)
+      | LivelitName(_)
+      | Var(_)
+      | Let(_)
+      | Theorem(_)
+      | ProofObject(_)
+      | Forall(_)
+      | FixF(_)
+      | TyAlias(_)
+      | Use(_)
+      | Ap(_)
+      | TypAp(_)
+      | DeferredAp(_)
+      | If(_)
+      | Seq(_)
+      | Test(_)
+      | HintedTest(_)
+      | Filter(_)
+      | Closure(_)
+      | Cons(_)
+      | ListConcat(_)
+      | UnOp(_)
+      | BinOp(_)
+      | BuiltinFun(_)
+      | Match(_)
+      | TupleExtension(_)
+      | Asc(_)
+      | Parens(_)
+      | Projector(_)
+      | Module(_)
+      | ModuleExp(_) => false
+      }
+    )
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -637,7 +691,13 @@ let rec strip_exp_f = (continue, e: Exp.t): Exp.t =>
   | TypFun(tp, body, _) when is_implicit_tpat(tp) =>
     Exp.map_term(~f_exp=strip_exp_f, ~f_typ=strip_typ_f, body)
   | TypAp(fn, _) when is_implicit_typap(e) =>
-    Exp.map_term(~f_exp=strip_exp_f, ~f_typ=strip_typ_f, fn)
+    let fn = Exp.map_term(~f_exp=strip_exp_f, ~f_typ=strip_typ_f, fn);
+    has_implicit_id(e.annotation.ids)
+      ? fn
+      : {
+        ...fn,
+        annotation: e.annotation,
+      };
   | _ => continue(e)
   }
 /* At the root of a type in a term: its insides are left alone. */

@@ -1953,7 +1953,11 @@ and uexp_to_info_map_core =
                 |> Typ.all_ids_temp
               );
             ConstructorStaticsHelpers.wrap_typ_param_aps(
-              Constructor(ctr, Some(Some(schema))) |> rewrap,
+              ~rewrap,
+              IdTagged.mk_internal(
+                [Id.derive_implicit(~salt="elab-ctor", Exp.rep_id(uexp))],
+                Constructor(ctr, Some(Some(schema))): Exp.term,
+              ),
               elab_type_args,
             );
           };

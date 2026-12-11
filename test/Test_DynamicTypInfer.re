@@ -188,6 +188,19 @@ in let f = fun b -> ^^probe(if b then A(1) else B(2))
 in [f(true), f(false)]|},
     Some("+ A(Int) + B(Int)"),
   ),
+  /* Regression (2955/F5): probing an implicitly instantiated polymorphic
+     constructor must capture the specialized value, not the unspecialized
+     `poly` schema before `TypAp` reduction. */
+  dynamic_typ_test(
+    "Polymorphic nullary constructor None specializes dynamic type",
+    {|let x : Option(Int) = ^^probe(None) in x|},
+    Some("+ None + Some(Int)"),
+  ),
+  dynamic_typ_test(
+    "Polymorphic payload constructor Some specializes dynamic type",
+    {|let x : Option(Int) = ^^probe(Some)(1) in x|},
+    Some("Int -> (+ None + Some(Int))"),
+  ),
 ];
 
 /* === Colouring the printed dynamic type === */
