@@ -1,6 +1,5 @@
 open Alcotest;
 open Language;
-open Poly;
 
 /*Create a testable type for dhexp which requires
   an equal function (dhexp_eq) and a print function (dhexp_print) */
@@ -200,8 +199,8 @@ module PlainTests = {
       match(
         bin_op(Poly(Equals), int(4), int(3)),
         [
-          (Pat.bool(true), asc(int(24), Typ.unknown(SynSwitch))),
-          (Pat.bool(false), asc(bool(false), Typ.unknown(SynSwitch))),
+          (Pat.bool(true), asc(int(24), Typ.unknown(Internal))),
+          (Pat.bool(false), asc(bool(false), Typ.unknown(Internal))),
         ],
       )
     );
@@ -505,21 +504,27 @@ module PlainTests = {
     test_case("Inconsistent let ascription", `Quick, () =>
       alco_check(
         {|let x : String = 4  in x|},
-        Exp.(let_(Pat.(asc(var("x"), Typ.string())), int(4), var("x"))),
+        Exp.(
+          let_(
+            Pat.(asc(var("x"), Typ.string())),
+            asc(int(4), Typ.string()),
+            var("x"),
+          )
+        ),
         dhexp_of_uexp(parse_exp({|let x : String = 4 in x|})),
       )
     ),
     test_case("Inconsistent list ascription", `Quick, () =>
       alco_check(
         {|[1,2,3] : [String]|},
-        parse_exp({|[1,2,3] : [String]|}),
+        parse_exp({|[1 : String, 2 : String, 3 : String] : [String]|}),
         dhexp_of_uexp(parse_exp({|[1,2,3] : [String]|})),
       )
     ),
     test_case("Inlines type aliases", `Quick, () =>
       alco_check(
         {|type T = [String] in [1,2,3] : T|},
-        parse_exp({|[1,2,3] : [String]|}),
+        parse_exp({|[1 : String, 2 : String, 3 : String] : [String]|}),
         dhexp_of_uexp(parse_exp({|type T = [String] in [1,2,3] : T|})),
       )
     ),
@@ -946,21 +951,9 @@ in 1|},
         exp => {
         switch (dhexp_of_uexp(exp)) {
         | _ => true
-        | exception (Failure(msg) as e) =>
-          switch (msg) {
-          | _
-              when
-                List.exists(
-                  ~f=(==)(msg),
-                  [
-                    "normalize exceeded 1000 recursive calls", // https://github.com/hazelgrove/hazel/issues/1627
-                    "weak_head_normalize exceeded 1000 recursive calls",
-                  ],
-                ) =>
-            print_endline("Known failure: " ++ Exn.to_string(e));
-            true;
-          | _ => raise(e)
-          }
+        /* normalize no longer throws at its cap (#1627), so no failure is
+           known: let any through. */
+        | exception (Failure(_) as e) => raise(e)
         | exception e =>
           print_endline("Skipping statics: " ++ Exn.to_string(e));
           true;
@@ -1004,7 +997,7 @@ module MenhirElaborationTests = {
   //Menhir test for a binary operation
   let bin_op_uexp: Exp.t = Exp.(bin_op(Int(Plus), bool(false), var("y")));
 
-  let bin_op_str = "false + y";
+  let bin_op_str = "(false : Int) + y";
 
   let bin_op_menhir = () =>
     alco_check_menhir(
@@ -1124,7 +1117,7 @@ module MenhirElaborationTests = {
   let undef_menhir = () =>
     alco_check_menhir("Undef test (menhir)", undef_str, undef_uexp);
 
-  let test_str = "test 1 end";
+  let test_str = "test (1 : Bool) end";
   let test_uexp: Exp.t = Exp.(test(int(1)));
   let test_menhir = () =>
     alco_check_menhir("Test failed (menhir)", test_str, test_uexp);
