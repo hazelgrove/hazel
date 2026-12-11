@@ -17,7 +17,6 @@ install-hooks:
 # incremental's build runs sed over non-UTF-8 sources, which macOS sed rejects
 # in a UTF-8 locale.
 deps: install-hooks
-	opam repo add archive git+https://github.com/ocaml/opam-repository-archive
 	scripts/opam-repos.sh
 	opam update
 	LC_ALL=C opam install ./hazel.opam.locked --deps-only --with-test --with-doc
