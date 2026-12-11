@@ -275,14 +275,19 @@ module F =
         and.calc ctx = ctx
         and.calc scrut_ty = scrut_ty;
         let constraints = List.filter_map(~f=Fn.id, constraints);
-        Poly.equal(
-          Coverage.check(
-            constraints,
-            Typ.normalize(SemanticCtx.get_ctx(ctx), scrut_ty),
-          ).
-            exhaustiveness,
-          Exhaustive,
-        );
+        let scrut_ty = Typ.normalize(SemanticCtx.get_ctx(ctx), scrut_ty);
+        /* Coverage treats a scrutinee whose constructors are unknown (e.g.
+           induction on `?`) as exhaustive, which suits gradual matches but
+           not proofs: we cannot do induction without knowing the cases. */
+        switch (Coverage.Ctr.all_ctrs_of_typ(scrut_ty)) {
+        | Unknown => false
+        | Infinite
+        | Finite(_) =>
+          Poly.equal(
+            Coverage.check(constraints, scrut_ty).exhaustiveness,
+            Exhaustive,
+          )
+        };
       };
 
     let validity =

@@ -525,6 +525,38 @@ let tests = (
       },
     ),
     test_case(
+      "induction step: no cases on a hole is neither exhaustive nor valid",
+      `Quick,
+      () => {
+        // Regression test for #2052: induction on `?` with no cases was
+        // reported exhaustive, so the step (and the proof) counted as complete.
+        let step_kind =
+          StepKindHelpers.mk_induction_step(~exp=parse_exp("?"), ());
+        let step = mk_test_step(~step_kind, ());
+
+        let (model, _, validity) =
+          test_calculate(~exp=parse_exp("true"), step);
+
+        switch (model.step_kind) {
+        | StepperBase.InductionStep(ind_model) =>
+          check(
+            bool,
+            "induction on a hole is not exhaustive",
+            false,
+            ind_model.is_exhaustive
+            |> Calc.get_saved_exc(~print="is_exhaustive not calculated"),
+          );
+          check(
+            option(bool),
+            "induction on a hole is not valid",
+            None,
+            Calc.get_value(validity),
+          );
+        | _ => failwith("Expected InductionStep")
+        };
+      },
+    ),
+    test_case(
       "induction step: calculate result expression",
       `Quick,
       () => {
