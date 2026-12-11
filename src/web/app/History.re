@@ -37,7 +37,9 @@ module Update = {
      range belongs to the live editor, so it is kept only when the restored
      state shows the same editor; otherwise it is reset to None for
      Main.seed_visible_rows to re-measure, as Page.update_model does on a
-     slide or mode switch. */
+     slide or mode switch. Agent settings are not undoable either (see
+     Page's SetAgentGlobals), so the live ones are kept rather than rolled
+     back with the program. */
   let keep_environment = (~from: Model.state, state: Model.state): Model.state => {
     let (f, g) = (from.globals, state.globals);
     let visible_rows =
@@ -49,6 +51,7 @@ module Update = {
     FontMetrics.equal(f.font_metrics, g.font_metrics)
     && Bool.equal(f.meta_down, g.meta_down)
     && Option.equal(Globals.VisibleRows.equal, visible_rows, g.visible_rows)
+    && phys_equal(f.settings.agent_globals, g.settings.agent_globals)
       ? state
       : {
         ...state,
@@ -57,6 +60,10 @@ module Update = {
           font_metrics: f.font_metrics,
           meta_down: f.meta_down,
           visible_rows,
+          settings: {
+            ...g.settings,
+            agent_globals: f.settings.agent_globals,
+          },
         },
       };
   };

@@ -346,5 +346,35 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "agent settings changes are not undoable",
+      `Quick,
+      () => {
+        let mode = (m: History.Model.t) =>
+          AgentGlobals.session_mode_label(
+            m.current.globals.settings.agent_globals.session_mode,
+          );
+        let m0 = mk_model();
+        let t0 = text_of(m0);
+        let m1 = apply(m0, insert("1"));
+        let m2 = apply(m1, Globals(SetAgentGlobals(CycleSessionMode)));
+        check(string, "session mode changed", "converse", mode(m2));
+        check(int, "no undo entry for the agent setting", 1, undo_len(m2));
+        let m3 = apply(m2, undo);
+        check(string, "undo reverts the edit", t0, text_of(m3));
+        check(string, "undo keeps the agent setting", "converse", mode(m3));
+        /* An agent setting changed while undone leaves redo intact */
+        let m4 = apply(m3, Globals(SetAgentGlobals(ToggleShowThinking)));
+        check(int, "redo stack survives", 1, redo_len(m4));
+        let m5 = apply(m4, redo);
+        check(
+          bool,
+          "redo keeps the agent setting",
+          false,
+          m5.current.globals.settings.agent_globals.show_thinking,
+        );
+        check(string, "redo keeps the session mode", "converse", mode(m5));
+      },
+    ),
   ],
 );
