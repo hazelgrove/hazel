@@ -76,7 +76,7 @@ let statics = (z: Zipper.t): CachedStatics.t =>
 let syntax = (z: Zipper.t, st: CachedStatics.t): CachedSyntax.t =>
   CachedSyntax.mk(
     ~info_map=st.info_map,
-    ~dyn_map=Id.Map.empty,
+    ~dyn_map=Language.Dynamics.Map.empty,
     ~elaborated=Some(st.elaborated),
     z,
   );
