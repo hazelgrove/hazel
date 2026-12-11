@@ -40,12 +40,14 @@ If the above pre-requisites don't apply, please follow the step-by-step installa
 ### Build Warnings
 You may see the following harmless warnings when building.
 
-#### joo_global_object
+#### missing-effects-backend
 ```
-'joo_global_object' is being deprecated, please use `globalThis` instead
+Warning [missing-effects-backend]: your program contains effect handlers; you should probably run js_of_ocaml with option '--effects=cps'
 ```
 
-This is due various [upstream library issues](https://github.com/hazelgrove/hazel/issues/1796) and can be ignored. 
+Jane Street's `basement` library contains an effect handler, but Hazel's
+build patches it (see [opam-overlay/README.md](opam-overlay/README.md)) so
+that it is never used under js_of_ocaml. This warning can be ignored.
 
 ## Running Hazel
 
