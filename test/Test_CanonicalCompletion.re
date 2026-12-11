@@ -1893,15 +1893,16 @@ let clippable_guard_tests = {
     Alcotest.test_case("form-table sort coverage", `Quick, () =>
       Alcotest.(check(string))(
         "coverage",
-        /* Pat 8 -> 9: negative literal patterns (#2419) gave `-` a
-           Pat mold. Re-decided, not repinned blindly: 9/88 is still
-           real signal, so clippable_sort stands.
-           Typ 14 -> 15, TPat 2 -> 4: #2448's symbolic delimiter-prefix
-           backup molds (Form.symbolic_delim_prefixes = `-`, `=`) reach
-           the InfixDelimiterPrefix atomic, which molds at all four
-           sorts. Re-decided: both frontiers stay far from vacuous, so
-           clippable_sort stands. */
-        "Exp 67/86 | Pat 9/86 | Typ 14/86 | TPat 4/86 | Rul 1/86",
+        /* If this drifts, re-make the `clippable_sort` decision (pinned
+           by the next test) rather than bumping the number. An Exp
+           frontier is vacuous (68 of 103 labels carry an Exp mold),
+           while Pat, Typ and TPat stay narrow. Pat counts negative
+           literal patterns; Typ and TPat count the
+           symbolic delimiter-prefix backup molds
+           (Form.symbolic_delim_prefixes = `-`, `=`), which mold at all
+           four sorts. All four also count the proof's one-token `step`,
+           which as a bare word takes the atomic molds. */
+        "Exp 68/94 | Pat 10/94 | Typ 15/94 | TPat 5/94 | Rul 1/94",
         table,
       )
     ),

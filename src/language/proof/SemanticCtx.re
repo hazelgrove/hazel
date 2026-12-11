@@ -93,7 +93,7 @@ let add_hypothesis = (t: t, name: Var.t, hyp: Exp.t): (t, Binding.t) => {
           {
             name,
             id,
-            prop: hyp,
+            prop: Some(hyp),
           },
         ),
     },

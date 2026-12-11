@@ -442,8 +442,8 @@ let is_compound_prefix = (p: Piece.t): bool =>
   };
 
 /* Is the infix operator `op` inside the body of `p`? True when `p` is a
-   rule or a prefix form that takes a body (fun, if, let) and binds looser
-   than `op`. */
+   rule or a prefix form that takes a body (fun, if, let, the proof forms
+   that wrap the rest of a proof) and binds looser than `op`. */
 let takes_into_body = (op: Piece.t, p: Piece.t): bool =>
   switch (p, infix_precedence(op)) {
   | (Tile(t), Some(op_prec))
@@ -768,8 +768,8 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
     go(shard(0), 1, Tile.sorted_children(t));
   };
 
-  /* The Group keeps the tile flat when it fits, even when the surrounding
-     context breaks. */
+  /* The Group keeps the tile flat when it fits (`rewrite refl end`) even
+     when the surrounding context breaks, e.g. a proof step before a `;`. */
   let keywords_doc = (): doc => Group(keywords(~closer=Break));
 
   switch (t.form) {
@@ -908,7 +908,8 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
     | _ => fallback()
     }
 
-  /* Prefix arrow forms: fun/->, fix/->, typfun/->, poly/->, forall/->, rec/-> */
+  /* Prefix arrow forms: fun/->, fix/->, typfun/->, poly/->, forall/->,
+     rec/->, and the forms that wrap the rest of a proof (forall x =>) */
   | _ when Tile.is_prefix_arrow_form(t) =>
     let header = keywords(~closer=Space);
     if (s.break_fun_params) {
@@ -1041,7 +1042,8 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
     | _ => fallback()
     }
 
-  /* Other operand forms ending in "end", like case */
+  /* Other operand forms ending in "end": case, at/do, axiom,
+     rewrite */
   | _ when Tile.ends_with_end(t) => tile_with_rest(keywords_doc())
 
   /* Rule |/=> (case rule tiles with children) */

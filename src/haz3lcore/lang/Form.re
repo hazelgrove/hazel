@@ -303,7 +303,18 @@ let rows_of: family => list(row) =
     ]
   | ModuleExp => [mk_pre_c'(L, P.let_, Exp, [MPat, Exp], Exp)]
   | ModuleMod => [mk_pre_c'(L, P.let_, Mod, [MPat], Exp)]
-  | SigLet => [mk_pre_c'(L, P.let_, Sig, [], Pat)];
+  | SigLet => [mk_pre_c'(L, P.let_, Sig, [], Pat)]
+  | ProofForall => [mk_pre_c(L, P.fun_, Proof, [Pat])]
+  | ProofAxiom => [mk_op_c(L, Proof, [Exp])]
+  | ProofAxiomWith => [mk_op_c(L, Proof, [Exp, Exp, Exp])]
+  /* `rewriteleft h end` applies `h` right to left. */
+  | ProofAxiomRev => [mk_op_c(L, Proof, [Exp])]
+  | ProofAxiomRevWith => [mk_op_c(L, Proof, [Exp, Exp, Exp])]
+  | ProofEval => [mk_op_c(L, Proof, [])]
+  | ProofFocus => [mk_op_c(L, Proof, [Exp, Proof])]
+  /* `at <selector> index <n> do <proof> end`, the match with index <n>,
+     counting from 0. */
+  | ProofFocusAt => [mk_op_c(L, Proof, [Exp, Exp, Proof])];
 
 /* Join a family's rows with its label (FormId.label_of_family, the
  * label's single home). Failfast: a mold whose child count disagrees
@@ -385,9 +396,10 @@ let infix_delimiter_ops_prefixes: list(Token.t) =
   forms
   |> List.filter_map(~f=((fam, form: def)) => {
        switch ((form.mold.nibs |> snd).shape) {
-       /* The theorem's `proof` delimiter would make the common short
-          variable `p` mold as an operator in broken buffers outside
-          proofs. */
+       /* The prover's delimiters (`at`, `do`, `with`, `proof`) would
+          make common short variables (`a`, `d`, `w`, `p`) mold as
+          operators in broken buffers outside proofs. */
+       | _ when form.mold.out == Proof => None
        | _ when fam == Theorem => None
        /* Only NON-leading delimiters contribute prefixes. A
           non-leading delimiter (the `in` of a let) is typed in infix

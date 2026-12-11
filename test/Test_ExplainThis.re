@@ -781,6 +781,9 @@ let contains = (hay: string, needle: string): bool => {
 };
 
 let hole_proof = () => Proof.fresh(EmptyHole);
+let some_exp = (): Exp.t => Exp.fresh(EmptyHole);
+let some_pat = (): Pat.t => Pat.fresh(EmptyHole);
+let inst = () => Some((some_exp(), some_exp()));
 
 /* Representative terms, one per constructor (and one per shape of the
    optional `with` clause, which selects a different message). Exhaustive
@@ -791,10 +794,35 @@ let representatives = (cls: Proof.cls): list(Proof.t) =>
   | EmptyHole => [Proof.fresh(EmptyHole)]
   | MultiHole => [Proof.fresh(MultiHole([]))]
   | Seq => [Proof.fresh(Seq(hole_proof(), hole_proof()))]
+  | AxiomStep =>
+    [Util.Direction.Right, Util.Direction.Left]
+    |> List.concat_map(~f=direction =>
+         [None, inst()]
+         |> List.map(~f=instantiation =>
+              Proof.fresh(
+                AxiomStep({
+                  direction,
+                  equality: some_exp(),
+                  instantiation,
+                }),
+              )
+            )
+       )
+  | EvalStep => [Proof.fresh(EvalStep)]
+  | Focus => [
+      Proof.fresh(
+        Focus({
+          index: None,
+          selector: some_exp(),
+          body: hole_proof(),
+        }),
+      ),
+    ]
+  | Forall => [Proof.fresh(Forall(some_pat(), hole_proof()))]
   /* Parens are transparent: their doc is the inner form's, so the
      representative wraps a form that has a worked example. */
   | Parens => [
-      Proof.fresh(Parens(Proof.fresh(Seq(hole_proof(), hole_proof())))),
+      Proof.fresh(Parens(Proof.fresh(Forall(some_pat(), hole_proof())))),
     ]
   };
 
@@ -805,6 +833,10 @@ let example_free = (cls: Proof.cls): bool =>
   | EmptyHole
   | MultiHole => true
   | Seq
+  | AxiomStep
+  | EvalStep
+  | Focus
+  | Forall
   | Parens => false
   };
 
@@ -890,7 +922,14 @@ let test_proof_forms_documented = () =>
    in these programs asserts that the dispatch reaches ProofDoc rather than
    a stub. Between them the sources cover every step form that takes
    children. */
-let proof_sources = ["theorem t = 1 + 4 == 5 proof ?; ? in 0"];
+let proof_sources = [
+  "theorem t = 1 + 4 == 5 proof at 1 + 4 do step end; at 5 == 5 do step end in 0",
+  "theorem t = 1 + 1 == 2 proof at 1 + 1 do algebra 2 end end in 0",
+  "theorem t = (true && false) == (false && true) proof at true && false do rewrite and_comm end end in 0",
+  "theorem t = (true && false) == (false && true) proof at false && true do rewriteleft and_comm end end in 0",
+  "theorem t = forall x -> x == x proof forall x => at x == x do rewrite refl end end in 0",
+  "let f = fun x -> x + 1 in theorem lem = forall n: Int -> n == 1 ==> f(2) == 3 proof ? in theorem g = f(2) == 3 proof at f(2) do rewrite lem with n = 1 end end in 0",
+];
 
 let parse_exp = (s: string) =>
   switch (Haz3lcore.Parser.to_term(s, ~root=Exp)) {
@@ -909,10 +948,11 @@ let test_cursor_on_proof_step_explains = () => {
             switch (info) {
             | InfoProof({user_term, _}) =>
               switch (user_term.term) {
-              /* The degenerate forms have no children to color. */
+              /* The degenerate forms and `step` have no children to color. */
               | EmptyHole
               | MultiHole(_)
-              | Invalid(_) => ()
+              | Invalid(_)
+              | EvalStep => ()
               | _ =>
                 incr(seen);
                 let (color_map, _) =
@@ -936,7 +976,7 @@ let test_cursor_on_proof_step_explains = () => {
     Alcotest.bool,
     "the sources really contain proof steps",
     true,
-    seen^ >= 1,
+    seen^ >= 20,
   );
 };
 
