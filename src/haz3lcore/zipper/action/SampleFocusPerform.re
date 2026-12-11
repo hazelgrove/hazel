@@ -9,12 +9,21 @@ let update = (z: Zipper.t, f: Sample.Focus.t => Sample.Focus.t) =>
     }
   );
 
+/* pinned_span is the pinned sample's identity, so it goes with the pin:
+ * when f drops the pin, the span is cleared too. */
 let update_pinned_call =
     (z: Zipper.t, f: option(CallStack.t) => option(CallStack.t)) =>
   update(z, sample_focus =>
-    {
-      ...sample_focus,
-      pinned_stack: f(sample_focus.pinned_stack),
+    switch (f(sample_focus.pinned_stack)) {
+    | None => {
+        ...sample_focus,
+        pinned_stack: None,
+        pinned_span: None,
+      }
+    | Some(_) as pinned_stack => {
+        ...sample_focus,
+        pinned_stack,
+      }
     }
   );
 
