@@ -20,6 +20,7 @@ let of_segment =
   let* id = TermData.get_root_id_using_ranges(selection, term_data, measured);
   let+ node = Language.Exp.find_by_id(id, term);
   Language.Occurrence.of_selection(
+    ~laws=Language.Laws.builtin,
     ~ids=Segment.IDs.all(selection),
     ~goal=term,
     node,
@@ -43,7 +44,7 @@ let segment =
     (~term_data: TermData.t, part: Language.Occurrence.t): option(Segment.t) =>
   switch (part) {
   | Node(node) => TermData.segment(Language.Exp.rep_id(node), term_data)
-  | Run({op, chain, operands, _}) =>
+  | Run({law: {head: op, _}, chain, operands, _}) =>
     open OptUtil.Syntax;
     let rec bare = (e: Language.Exp.t) =>
       switch (Language.Exp.term_of(e)) {

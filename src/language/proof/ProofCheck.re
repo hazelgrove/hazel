@@ -264,6 +264,20 @@ let is_hole = (e: Exp.t): bool =>
   | _ => false
   };
 
+/* A step citing `name` rests on its statement while its proof isn't
+ * finished, so the statement is one of the step's obligations. */
+let unfinished_citation =
+    (~step, ~ctx: SemanticCtx.t, ~origin: Id.t, name: Var.t)
+    : list(Obligation.t) =>
+  switch (Ctx.lookup_theorem(SemanticCtx.get_ctx(ctx), name)) {
+  | Some({id, prop: Some(statement), _})
+      when Poly.equal(SemanticCtx.verdict(ctx, id), Some(Unfinished)) => [
+      Discharge.obligation(~step, ~ctx, ~origin, ~kind=Citation, statement),
+    ]
+  | Some(_)
+  | None => []
+  };
+
 /* Where a step needs a term to be standard: an instantiation of a
  * cited rule's binder, since quantifiers range over standard values, and
  * a split's computed scrutinee, so that its case equation is an
@@ -712,21 +726,6 @@ module Axiom = {
         ~f=c => !List.exists(~f=Exp.fast_equal(c), premises),
         domain_conditions,
       );
-    let citation =
-      switch (cited) {
-      | Some({id, prop: Some(statement), _})
-          when Poly.equal(SemanticCtx.verdict(ctx, id), Some(Unfinished)) => [
-          Discharge.obligation(
-            ~step,
-            ~ctx,
-            ~origin,
-            ~kind=Citation,
-            statement,
-          ),
-        ]
-      | Some(_)
-      | None => []
-      };
     Ok((
       rewritten(out),
       List.map(
@@ -739,7 +738,7 @@ module Axiom = {
           ~origin,
           (domain_conditions, standardness),
         )
-      @ citation,
+      @ unfinished_citation(~step, ~ctx, ~origin, equality),
       relation,
     ));
   };
@@ -1803,11 +1802,11 @@ and check_subgoal =
  * functions are shown equal only by steps that hold at every term; there
  * is no pointwise proof.
  *
- * A selector can also name a run of operands of an associative operator
- * (`b + c` in `a + b + c`). The body starts from the run, grouped as the
- * selector is, and the chain is put back together as the parser groups
- * it. Regrouping these operators keeps the operands in order, so it
- * changes neither the value nor which error comes first.
+ * A selector can also name a run of operands of a chain whose operator
+ * has an assoc law in scope (`b + c` in `a + b + c`, `Laws`). The body
+ * starts from the run, grouped as the selector is, and the chain is put
+ * back together as the parser groups it. Regrouping cites the law, which
+ * is an obligation while its proof isn't finished.
  *
  * A selector with no such occurrence is marked, the goal passes through,
  * and the body is checked with no goal. */
@@ -1815,9 +1814,10 @@ and check_focus =
     (~step, ~statics, ~ctx, ~expected, ~id, incoming, index, selector, body)
     : (option(Exp.t), ProofMap.t) => {
   let env = SemanticCtx.get_env(ctx);
+  let laws = Laws.of_ctx(ctx);
   let target =
     Option.bind(incoming, ~f=goal =>
-      Occurrence.nth_env_target(~statics, ~env, selector, index, goal)
+      Occurrence.nth_env_target(~laws, ~statics, ~env, selector, index, goal)
       |> Option.map(~f=target => (goal, target))
     );
   switch (incoming, target) {
@@ -1851,6 +1851,11 @@ and check_focus =
       ),
     );
   | (Some(_), Some((goal, target))) =>
+    let obligations =
+      switch (target) {
+      | Node(_) => []
+      | Run(run) => unfinished_citation(~step, ~ctx, ~origin=id, run.law.name)
+      };
     let unknown = Typ.fresh(Unknown(Internal));
     let typ_of = (e: Exp.t) =>
       statics.typ(Exp.rep_id(e)) |> Option.value(~default=unknown);
@@ -1949,11 +1954,20 @@ and check_focus =
     switch (out_body, lifted) {
     | (Some(out), Ok(relation)) =>
       let outgoing = Some(Occurrence.replace(target, goal, out));
-      (outgoing, record(~ctx, ~relation, id, incoming, outgoing, m));
+      (
+        outgoing,
+        record(~ctx, ~relation, ~obligations, id, incoming, outgoing, m),
+      );
     | (Some(_), Error(mark)) =>
       let marks = ProofMap.proof_is_clean(m, body) ? [mark] : [];
-      (incoming, record(~ctx, ~marks, id, incoming, incoming, m));
-    | (None, _) => (incoming, record(~ctx, id, incoming, incoming, m))
+      (
+        incoming,
+        record(~ctx, ~marks, ~obligations, id, incoming, incoming, m),
+      );
+    | (None, _) => (
+        incoming,
+        record(~ctx, ~obligations, id, incoming, incoming, m),
+      )
     };
   };
 }
@@ -2078,7 +2092,14 @@ and check_assume = (~step, ~statics, ~ctx, ~id, incoming, e, name, body) => {
      * in the name slot binds nothing. */
     let body_ctx =
       switch (HypPat.name(name)) {
-      | Some(h) => SemanticCtx.add_hypothesis(ctx, h, e) |> fst
+      | Some(h) =>
+        SemanticCtx.add_hypothesis(
+          ~kind=?Law.declared_kind(name, e),
+          ctx,
+          h,
+          e,
+        )
+        |> fst
       | None => ctx
       };
     let (_, m) = check(~step, ~statics, ~ctx=body_ctx, Some(b), body);
@@ -2155,7 +2176,14 @@ and check_have = (~step, ~statics, ~ctx, ~id, incoming, e, name, sub, body) => {
    * and a hole in the name slot binds nothing. */
   let body_ctx =
     switch (HypPat.name(name)) {
-    | Some(h) => SemanticCtx.add_hypothesis(ctx, h, e) |> fst
+    | Some(h) =>
+      SemanticCtx.add_hypothesis(
+        ~kind=?Law.declared_kind(name, e),
+        ctx,
+        h,
+        e,
+      )
+      |> fst
     | None => ctx
     };
   let (out_body, m_body) =
@@ -2351,7 +2379,14 @@ and check_alias = (~step, ~statics, ~ctx, ~id, incoming, x, e, body) => {
   | (Ok(fact), name) =>
     let body_ctx =
       switch (name) {
-      | Some(h) => SemanticCtx.add_hypothesis(ctx, h, fact) |> fst
+      | Some(h) =>
+        SemanticCtx.add_hypothesis(
+          ~kind=?Law.declared_kind(x, fact),
+          ctx,
+          h,
+          fact,
+        )
+        |> fst
       | None => ctx
       };
     let (out_body, m) =

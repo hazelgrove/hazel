@@ -574,6 +574,7 @@ module Goal = {
   let env = (goal: t) => SemanticCtx.get_env(goal.ctx);
 
   let statics = (goal: t): ProofStatics.t => Program.statics(goal.program);
+  let laws = (goal: t): Laws.t => Laws.of_ctx(goal.ctx);
 
   /* What the goal is typed in. The goal is a checked term, so its numbers
    * and operators already have the format `use` gave them. */
@@ -601,6 +602,7 @@ module Goal = {
         | Node(node) => Occurrence.index(node, goal.written)
         | Run(_) =>
           Occurrence.index_of(
+            ~laws=laws(goal),
             ~statics=statics(goal),
             ~env=env(goal),
             occurrence,
@@ -609,6 +611,7 @@ module Goal = {
         };
       let (selector, index) =
         Occurrence.generalize(
+          ~laws=laws(goal),
           ~statics=statics(goal),
           ~env=env(goal),
           ~index=Option.value(index, ~default=0),
@@ -904,7 +907,7 @@ module Goal = {
       let (first, last) =
         switch (
           Exp.find_by_id(Exp.rep_id(part), row_goal),
-          Occurrence.Chain.op_of(part),
+          Occurrence.Chain.head(part),
         ) {
         | (None, Some(op)) =>
           let operands =
@@ -1339,7 +1342,7 @@ module Ghost = {
         let* (_, rest) =
           ListUtil.split_n_opt(
             List.length(run.before),
-            Occurrence.Chain.operands(run.op, chain),
+            Occurrence.Chain.operands(run.law.head, chain),
           );
         let* (operands, _) =
           ListUtil.split_n_opt(
@@ -1348,7 +1351,7 @@ module Ghost = {
           );
         switch (operands) {
         | [first, ...others] =>
-          Some(Occurrence.Chain.join_all(run.op, first.exp, others))
+          Some(Occurrence.Chain.join_all(run.law.head, first.exp, others))
         | [] => None
         };
       };
