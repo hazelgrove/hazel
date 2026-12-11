@@ -750,6 +750,28 @@ let tests = (
       check(string, "from the focus", "1 + #rst\nsecond #\n2", printed(z));
       check_point(0, 5, z);
     }),
+    run("uncommenting juxtaposed rows adds holes, not spaces", () => {
+      /* `a b 1` needs operator holes, which print as spaces; typing or
+         parsing the same text gives the same holes */
+      let shape = z =>
+        Zipper.unselect_and_zip(z)
+        |> List.map(~f=(p: Piece.t) =>
+             switch (p) {
+             | Grout({shape: Concave, _}) => "_"
+             | _ => Option.value(Piece.token_of(p), ~default="?")
+             }
+           )
+        |> String.concat;
+      List.iter(
+        [0, 1],
+        ~f=col => {
+          let z =
+            at("#a\nb#\n1", 0, col) |> perform(_, [ToggleLineComment]);
+          check(string, "no space pieces", "a\n_b_\n1", shape(z));
+        },
+      );
+      check(string, "parsed", "a\n_b\n_1", shape(parse("a\nb\n1")));
+    }),
     Test_FastParse.verbatim(
       "fast parse keeps multiline comment",
       "let x = # a\n\n  b # 1 in x",
