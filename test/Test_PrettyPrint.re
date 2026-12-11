@@ -1357,6 +1357,51 @@ f(2)",
   ),
 ];
 
+/* === Incomplete multi-shard tiles (#3052) ===
+   A tile missing trailing shards (e.g. `if true then` without `else`)
+   doesn't match its form's specialized layout, so it takes the generic
+   interleaved layout and must keep the space before what follows. */
+let incomplete_tile_tests = [
+  test_format_seg(
+    ~name="if/then without else",
+    ~input="if true then 2",
+    ~expected="if true then 2",
+    (),
+  ),
+  test_format_seg(
+    ~name="if/then without else, extra spaces",
+    ~input="if   true   then 2",
+    ~expected="if true then 2",
+    (),
+  ),
+  /* The concave grout between `2` and `3` prints as a blank here */
+  test_format_seg(
+    ~name="if/then without else, then juxtaposition",
+    ~input="if true then 2 3",
+    ~expected="if true then 2   3",
+    (),
+  ),
+  test_format_seg(
+    ~name="let/= without in",
+    ~input="let x = 1",
+    ~expected="let x = 1",
+    (),
+  ),
+  test_format_seg(
+    ~name="hint/test without end",
+    ~input="hint \"m\" test 1",
+    ~expected="hint \"m\" test 1",
+    (),
+  ),
+  test_format_seg(
+    ~name="if/then without else, trailing hole",
+    ~input="if c then ?",
+    ~expected={|if c then
+?|},
+    (),
+  ),
+];
+
 let tests = [
   ("PrettyPrint.TrailingHoles", trailing_hole_tests),
   ("PrettyPrint.BlockFormBody", block_form_body_tests),
@@ -1376,4 +1421,5 @@ let tests = [
   ("PrettyPrint.LabeledTuple", labeled_tuple_tests),
   ("PrettyPrint.Respace", respace_tests),
   ("PrettyPrint.NestedParenBreak", nested_paren_break_tests),
+  ("PrettyPrint.IncompleteTiles", incomplete_tile_tests),
 ];
