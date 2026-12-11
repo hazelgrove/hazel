@@ -671,6 +671,123 @@ let tests = (
       },
     ),
     test_case(
+      "dropping results keeps an open stepper and clears its caches",
+      `Quick,
+      () => {
+        let stepper: StepperView.Model.t = {
+          cached_elab_subst:
+            Util.Calc.Calculated(Language.Exp.fresh(EmptyHole)),
+          root: StepperBase.init_step,
+        };
+        let model: EvalResult.Model.t = {
+          ...EvalResult.Model.init,
+          elab: Util.Calc.Calculated(Language.Exp.fresh(EmptyHole)),
+          pending_eval_ids: [marker_id],
+          display: Stepper(stepper),
+        };
+        let dropped = EvalResult.Model.drop_results(model);
+        switch (dropped.display) {
+        | Stepper(s) =>
+          check(
+            bool,
+            "stepper steps kept",
+            true,
+            phys_equal(s.root, stepper.root),
+          );
+          check(
+            bool,
+            "stepper elaboration cache cleared",
+            true,
+            Poly.equal(s.cached_elab_subst, Util.Calc.Pending),
+          );
+        | Evaluation(_) => fail("stepper was replaced by evaluation")
+        };
+        check(
+          bool,
+          "elaboration dropped",
+          true,
+          Poly.equal(dropped.elab, Util.Calc.Pending),
+        );
+        check(
+          bool,
+          "pending eval ids dropped",
+          true,
+          List.is_empty(dropped.pending_eval_ids),
+        );
+      },
+    ),
+    test_case(
+      "a restored derivation exercise takes the forced statics refresh",
+      `Quick,
+      () => {
+        let globals = Globals.Model.init();
+        let spec =
+          List.find_exn(
+            ExerciseSettings.exercises,
+            ~f=
+              fun
+              | Exercise.Derivation(_) => true
+              | _ => false,
+          );
+        let model: ExercisesMode.Model.t = {
+          current: 0,
+          exercises: [
+            ExercisesMode.Model.exercise_of_spec(
+              ~settings=globals.settings.core,
+              ~instructor_mode=false,
+              spec,
+            ),
+          ],
+        };
+        let slimmed =
+          Editors.Model.map_editors(
+            ~editor=History.slim_editor,
+            ~cell=History.slim_cell(~drop_results=true),
+            Exercises(model),
+          );
+        let setup_info_map = (force: bool) => {
+          CodeWithStatics.StaticsDebounce.force_on_next := force;
+          let calculated =
+            switch (slimmed) {
+            | Exercises(m) =>
+              ExercisesMode.Update.calculate(
+                ~settings={
+                  ...globals.settings.core,
+                  dynamics: false,
+                },
+                ~autoprobe_mode=globals.settings.autoprobe_mode,
+                ~is_edited=false,
+                ~schedule_action=_ => (),
+                m,
+              )
+            | _ => fail("expected Exercises")
+            };
+          check(
+            bool,
+            "the flag is consumed",
+            false,
+            CodeWithStatics.StaticsDebounce.force_on_next^,
+          );
+          switch (calculated.exercises) {
+          | [Derivation(e)] => e.cells.setup.editor.statics.info_map
+          | _ => fail("expected one derivation exercise")
+          };
+        };
+        check(
+          bool,
+          "without the flag, an unedited calculate keeps the empty statics",
+          true,
+          Language.Id.Map.is_empty(setup_info_map(false)),
+        );
+        check(
+          bool,
+          "with the flag, statics are rebuilt",
+          false,
+          Language.Id.Map.is_empty(setup_info_map(true)),
+        );
+      },
+    ),
+    test_case(
       "the undo stack is capped, whatever the old setting says",
       `Quick,
       () => {
