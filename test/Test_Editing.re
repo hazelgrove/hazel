@@ -4078,7 +4078,6 @@ let assert_no_incomplete = (~skip=false, ~name, input: string) =>
       let clipboard =
         Printer.of_segment(
           ~holes=convex_char,
-          ~indent="",
           z_sel.selection.content,
         );
       let z =
@@ -4133,7 +4132,6 @@ let cut_paste_sort_recovery_tests = [
       let clipboard =
         Printer.of_segment(
           ~holes=convex_char,
-          ~indent="",
           z_sel.selection.content,
         );
       let z = perform(z_sel, [Cut, Paste(clipboard)]);
@@ -4257,7 +4255,6 @@ let cut_paste_sort_recovery_tests = [
       let clipboard =
         Printer.of_segment(
           ~holes=convex_char,
-          ~indent="",
           z_sel.selection.content,
         );
       let z =
