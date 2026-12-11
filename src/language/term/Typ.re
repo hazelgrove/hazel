@@ -2000,32 +2000,9 @@ let rec get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
   | Sum(sm) => Some(sm)
   | Rec(_) =>
     /* Unrolled so that the constructor types do not mention the rec
-       parameter. */
-    switch (unroll(ty)) {
-    | None => None
-    | Some(ty) =>
-      switch (term_of(ty)) {
-      | Sum(sm) => Some(sm)
-      | Unknown(_)
-      | Atom(_)
-      | DrvQuoteTy(_)
-      | Var(_)
-      | List(_)
-      | Arrow(_)
-      | Prod(_)
-      | ExplicitNonlabel
-      | Label(_)
-      | TupLabel(_)
-      | Parens(_)
-      | Projector(_)
-      | Rec(_)
-      | Poly(_)
-      | ProofOf(_)
-      | ProdProjection(_)
-      | ProdExtension(_)
-      | Sig(_) => None
-      }
-    }
+       parameter. The unrolled body may itself be parenthesized or an
+       alias, so look through it the same way. */
+    unroll(ty) |> OptUtil.and_then(get_sum_constructors(ctx))
   | _ => None
   };
 };
