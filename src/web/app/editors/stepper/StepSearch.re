@@ -721,17 +721,33 @@ let items =
 let generalized = (goal: Picker.Goal.t, steps: list(Proof.t)): list(Proof.t) => {
   let statics = Picker.Goal.statics(goal);
   let env = Picker.Goal.env(goal);
+  let laws = Picker.Goal.laws(goal);
   let generalize = (from: Exp.t, step: Proof.t): Proof.t =>
     switch (step.term) {
     | Focus({index, selector, body}) =>
       let index =
         index |> Option.map(~f=Annotated.term_of) |> Option.value(~default=0);
       switch (
-        Occurrence.nth_env_target(~statics, ~env, selector, index, from)
+        Occurrence.nth_env_target(
+          ~laws,
+          ~statics,
+          ~env,
+          selector,
+          index,
+          from,
+        )
       ) {
       | Some(part) =>
         let (selector, index) =
-          Occurrence.generalize(~statics, ~env, ~index, selector, part, from);
+          Occurrence.generalize(
+            ~laws,
+            ~statics,
+            ~env,
+            ~index,
+            selector,
+            part,
+            from,
+          );
         Proof.fresh(Picker.Terms.focus(~selector, ~index, body));
       | None => step
       };

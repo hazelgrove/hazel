@@ -506,6 +506,7 @@ module Goal = {
   let env = (goal: t) => SemanticCtx.get_env(goal.ctx);
 
   let statics = (goal: t): ProofStatics.t => Program.statics(goal.program);
+  let laws = (goal: t): Laws.t => Laws.of_ctx(goal.ctx);
 
   /* What the goal is typed in. The goal is a checked term, so its numbers
    * and operators already have the format `use` gave them. */
@@ -528,6 +529,7 @@ module Goal = {
       : {
         let (selector, index) =
           Occurrence.generalize(
+            ~laws=laws(goal),
             ~statics=statics(goal),
             ~env=env(goal),
             ~index=

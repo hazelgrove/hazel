@@ -183,35 +183,22 @@ let replace_by_id = (id: Id.t, exp: Exp.t, new_exp: Exp.t) =>
 
 /* A chain of an associative operator, read as its list of operands. */
 module Chain = {
-  /* An operator whose grouping can't change a value or an error, named
-   * by its `+` for a sum. Int and SInt sums subtract too, since
-   * `(a + b) - c` is `a + (b - c)`; Nat's `-` stops at 0, so Nat sums
-   * don't. Float arithmetic isn't regrouped: it rounds. */
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
-  type op =
-    | Bin(Operators.op_bin)
-    | ListConcat;
-
-  let rec op_of = (e: Exp.t): option(op) =>
-    switch (Exp.term_of(e)) {
-    | Parens(inner) => op_of(inner)
-    | BinOp(Int(Plus | Minus), _, _) => Some(Bin(Int(Plus)))
-    | BinOp(SInt(Plus | Minus), _, _) => Some(Bin(SInt(Plus)))
-    | BinOp(
-        (
-          Int(Times) | SInt(Times) | Nat(Plus | Times) | Bool(And | Or) |
-          String(Concat)
-        ) as op,
-        _,
-        _,
-      ) =>
-      Some(Bin(op))
-    | ListConcat(_) => Some(ListConcat)
-    | _ => None
+  /* `e`'s head, with Int and SInt `-` read as their `+`: `(a + b) - c` is
+   * `a + (b - c)`, so a sum takes in what it subtracts. */
+  let head = (e: Exp.t): option(Law.head) =>
+    switch (Law.split(e)) {
+    | Some((Op(Int(Minus)), _, _)) => Some(Op(Int(Plus)))
+    | Some((Op(SInt(Minus)), _, _)) => Some(Op(SInt(Plus)))
+    | Some((head, _, _)) => Some(head)
+    | None => None
     };
 
-  let is = (op: op, e: Exp.t): bool =>
-    Option.equal(equal_op, op_of(e), Some(op));
+  /* The law in scope saying `e`'s head is associative. */
+  let law_of = (~laws: Laws.t, e: Exp.t): option(Laws.law) =>
+    Option.bind(head(e), ~f=Laws.assoc(laws));
+
+  let is = (op: Law.head, e: Exp.t): bool =>
+    Option.equal(Law.equal_head, head(e), Some(op));
 
   let subtracts = (e: Exp.t): bool =>
     switch (Exp.term_of(e)) {
@@ -230,10 +217,10 @@ module Chain = {
   /* An operand keeps its own parentheses; those around a part of the
    * chain are looked through. What is subtracted is one operand, so
    * `a - (b + c)` has two. */
-  let rec operands = (op: op, e: Exp.t): list(operand) =>
-    switch (Exp.term_of(e)) {
-    | Parens(inner) when is(op, inner) => operands(op, inner)
-    | BinOp(_, l, r) when is(op, e) && subtracts(e) =>
+  let rec operands = (op: Law.head, e: Exp.t): list(operand) =>
+    switch (Exp.term_of(e), Law.split(e)) {
+    | (Parens(inner), _) when is(op, inner) => operands(op, inner)
+    | (_, Some((_, l, r))) when is(op, e) && subtracts(e) =>
       operands(op, l)
       @ [
         {
@@ -241,8 +228,8 @@ module Chain = {
           subtracted: true,
         },
       ]
-    | BinOp(_, l, r)
-    | ListConcat(l, r) when is(op, e) => operands(op, l) @ operands(op, r)
+    | (_, Some((_, l, r))) when is(op, e) =>
+      operands(op, l) @ operands(op, r)
     | _ => [
         {
           exp: e,
@@ -251,24 +238,27 @@ module Chain = {
       ]
     };
 
-  let join = (op: op, l: Exp.t, r: operand): Exp.t =>
-    Exp.fresh(
-      switch (op) {
-      | Bin(Int(_)) when r.subtracted => BinOp(Int(Minus), l, r.exp)
-      | Bin(SInt(_)) when r.subtracted => BinOp(SInt(Minus), l, r.exp)
-      | Bin(op) => BinOp(op, l, r.exp)
-      | ListConcat => ListConcat(l, r.exp)
-      },
-    );
+  let join = (op: Law.head, l: Exp.t, r: operand): Exp.t =>
+    switch (op) {
+    | Op(Int(_)) when r.subtracted =>
+      Exp.fresh(BinOp(Int(Minus), l, r.exp))
+    | Op(SInt(_)) when r.subtracted =>
+      Exp.fresh(BinOp(SInt(Minus), l, r.exp))
+    | Op(_)
+    | ListConcat
+    | Fn(_) => Law.join(op, l, r.exp)
+    };
 
   /* `first` and `rest` joined as the parser groups them (Precedence.re):
-   * arithmetic to the left, the others to the right. Only arithmetic
+   * arithmetic to the left, the other operators to the right. A function
+   * is grouped to the left, as `f(f(a, b), c)`. Only arithmetic
    * subtracts, so a right-grouped chain has nothing subtracted. */
-  let rec join_all = (op: op, first: Exp.t, rest: list(operand)): Exp.t => {
+  let rec join_all = (op: Law.head, first: Exp.t, rest: list(operand)): Exp.t => {
     let to_left =
       switch (op) {
-      | Bin(Int(_) | SInt(_) | Nat(_)) => true
-      | Bin(Float(_) | Bool(_) | String(_) | Poly(_))
+      | Op(Int(_) | SInt(_) | Nat(_))
+      | Fn(_) => true
+      | Op(Float(_) | Bool(_) | String(_) | Poly(_))
       | ListConcat => false
       };
     switch (rest) {
@@ -290,24 +280,21 @@ module Chain = {
   /* `operands` joined as `like`, a chain with as many operands, is
    * grouped, with its operators. None unless `like` subtracts the same
    * operands, as only then are the two equal. */
-  let group_like = (op: op, like: Exp.t, run: list(operand)): option(Exp.t) => {
+  let group_like =
+      (op: Law.head, like: Exp.t, run: list(operand)): option(Exp.t) => {
     let rec go = (like: Exp.t, run: list(operand)) =>
-      switch (Exp.term_of(like), run) {
-      | (Parens(inner), _) when is(op, inner) => go(inner, run)
-      | (BinOp(o, l, r), _) when is(op, like) =>
+      switch (Exp.term_of(like), Law.split(like), run) {
+      | (Parens(inner), _, _) when is(op, inner) => go(inner, run)
+      | (_, Some((head, l, r)), _) when is(op, like) =>
         let (l, run) = go(l, run);
         let (r, run) =
           switch (subtracts(like), run) {
           | (true, [operand, ...run]) => (operand.exp, run)
           | _ => go(r, run)
           };
-        (Exp.fresh(BinOp(o, l, r)), run);
-      | (ListConcat(l, r), _) when is(op, like) =>
-        let (l, run) = go(l, run);
-        let (r, run) = go(r, run);
-        (Exp.fresh(ListConcat(l, r)), run);
-      | (_, [operand, ...run]) => (operand.exp, run)
-      | (_, []) => (like, [])
+        (Law.join(head, l, r), run);
+      | (_, _, [operand, ...run]) => (operand.exp, run)
+      | (_, _, []) => (like, [])
       };
     let signs = List.map(~f=o => o.subtracted);
     List.equal(Bool.equal, signs(operands(op, like)), signs(run))
@@ -315,23 +302,19 @@ module Chain = {
   };
 
   /* `e` and the parts of it that are chains of `op` too. */
-  let rec spine = (op: op, e: Exp.t): list(Exp.t) =>
-    switch (Exp.term_of(e)) {
-    | Parens(inner) when is(op, inner) => [e, ...spine(op, inner)]
-    | BinOp(_, l, r) when is(op, e) => [
+  let rec spine = (op: Law.head, e: Exp.t): list(Exp.t) =>
+    switch (Exp.term_of(e), Law.split(e)) {
+    | (Parens(inner), _) when is(op, inner) => [e, ...spine(op, inner)]
+    | (_, Some((_, l, r))) when is(op, e) => [
         e,
         ...spine(op, l) @ (subtracts(e) ? [] : spine(op, r)),
-      ]
-    | ListConcat(l, r) when is(op, e) => [
-        e,
-        ...spine(op, l) @ spine(op, r),
       ]
     | _ => []
     };
 
   /* The chains of `op` in `e` that aren't part of a larger one: outer
    * chains before the chains in their operands. */
-  let rec all = (op: op, e: Exp.t): list(Exp.t) =>
+  let rec all = (op: Law.head, e: Exp.t): list(Exp.t) =>
     in_source_order(~stop=is(op), e)
     |> List.filter(~f=is(op))
     |> List.concat_map(~f=chain =>
@@ -350,7 +333,8 @@ type t =
    * node of it. */
   | Run(run)
 and run = {
-  op: Chain.op,
+  /* The law that lets the chain regroup; its head is the chain's. */
+  law: Laws.law,
   /* The whole chain, a node of the goal. */
   chain: Exp.t,
   before: list(Chain.operand),
@@ -392,7 +376,7 @@ let same = (t1: t, t2: t): bool =>
 let replace = (target: t, goal: Exp.t, e: Exp.t): Exp.t =>
   switch (target) {
   | Node(node) => replace_by_id(Exp.rep_id(node), goal, e)
-  | Run({op, chain, before, after, _}) =>
+  | Run({law: {head: op, _}, chain, before, after, _}) =>
     let joined =
       switch (before @ Chain.operands(op, e) @ after) {
       | [first, ...rest] => Chain.join_all(op, first.exp, rest)
@@ -406,10 +390,13 @@ let replace = (target: t, goal: Exp.t, e: Exp.t): Exp.t =>
  * operand. A run that is a node `matches` accepts is left out, as the
  * search for subterms finds it. So is a run whose first operand is
  * subtracted: as a node of its own it would be added. */
-let runs = (~matches: Exp.t => bool, selector: Exp.t, goal: Exp.t): list(run) =>
-  switch (Chain.op_of(selector)) {
+let runs =
+    (~laws: Laws.t, ~matches: Exp.t => bool, selector: Exp.t, goal: Exp.t)
+    : list(run) =>
+  switch (Chain.law_of(~laws, selector)) {
   | None => []
-  | Some(op) =>
+  | Some(law) =>
+    let op = law.head;
     let length = List.length(Chain.operands(op, selector));
     let ids = List.map(~f=(o: Chain.operand) => Exp.rep_id(o.exp));
     let in_chain = (chain: Exp.t) => {
@@ -426,7 +413,7 @@ let runs = (~matches: Exp.t => bool, selector: Exp.t, goal: Exp.t): list(run) =>
           Chain.group_like(op, selector, operands)
           |> Option.map(~f=exp =>
                {
-                 op,
+                 law,
                  chain,
                  before,
                  operands,
@@ -470,6 +457,7 @@ let runs = (~matches: Exp.t => bool, selector: Exp.t, goal: Exp.t): list(run) =>
  * elaborated goals. */
 let nth_env_target =
     (
+      ~laws: Laws.t,
       ~statics: ProofStatics.t,
       ~env: Environment.t(Exp.t),
       selector: Exp.t,
@@ -491,7 +479,12 @@ let nth_env_target =
     | Some(node) => Some(Node(node))
     | None =>
       List.nth(
-        runs(~matches=e => as_written(e) || unfolding(e), selector, e2),
+        runs(
+          ~laws,
+          ~matches=e => as_written(e) || unfolding(e),
+          selector,
+          e2,
+        ),
         n - max(List.length(written), List.length(unfolded)),
       )
       |> Option.map(~f=run => Run(run))
@@ -508,6 +501,7 @@ let nth_env_target =
  * tried. */
 let generalize =
     (
+      ~laws: Laws.t,
       ~statics: ProofStatics.t,
       ~env: Environment.t(Exp.t),
       ~index: int,
@@ -519,7 +513,7 @@ let generalize =
   let index_of = candidate =>
     List.init(index + 1, ~f=n => n)
     |> List.find(~f=n =>
-         switch (nth_env_target(~statics, ~env, candidate, n, goal)) {
+         switch (nth_env_target(~laws, ~statics, ~env, candidate, n, goal)) {
          | Some(found) => same(found, target)
          | None => false
          }

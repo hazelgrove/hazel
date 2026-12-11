@@ -50,5 +50,6 @@ let tests =
     Test_Equiv_Inductions.tests,
     Test_ListFoldLibrary.tests,
     Test_Focus.tests,
+    Test_Laws.tests,
     Test_FullBeta.tests,
   ];
