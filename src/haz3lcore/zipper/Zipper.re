@@ -466,44 +466,54 @@ let normalize_char_selection = (z: t): t =>
         }
       };
 
-    /* For strings and comments, preserve delimiters that would be
-     * destroyed. If the selection includes an opening/closing delimiter,
-     * add it back to the corresponding remainder. */
+    /* A string or comment cut by a selection boundary must stay closed:
+     * add back each of its delimiters that falls inside the selection.
+     * Within one piece, the opening delimiter is selected iff the
+     * selection starts at the piece's edge, and likewise the closing one.
+     * Across pieces, a first piece cut partway loses its closing
+     * delimiter and a last piece cut partway loses its opening one. */
+    let delims = (p: Piece.t): option((Token.t, Token.t)) =>
+      switch (Piece.token_of(p)) {
+      | Some(tok) when Token.is_string_or_comment(tok) =>
+        let (opening, _) = Token.split_nth(tok, 1);
+        let (_, closing) = Token.split_nth(tok, Token.length(tok) - 1);
+        Some((opening, closing));
+      | Some(_)
+      | None => None
+      };
+    let with_opening = (opening, rem) =>
+      Some(opening ++ Option.value(rem, ~default=""));
+    let with_closing = (rem, closing) =>
+      Some(Option.value(rem, ~default="") ++ closing);
     let (left_remainder, right_remainder) =
       switch (content) {
-      | [p] when Option.is_some(Piece.token_of(p)) =>
-        let tok = Option.value_exn(Piece.token_of(p));
-        if (Token.is_string_or_comment(tok)) {
-          let tok_len = Token.length(tok);
-          let (opening, _) = Token.split_nth(tok, 1);
-          let (_, closing) = Token.split_nth(tok, tok_len - 1);
-          /* Check if opening delimiter is in the selected (deleted) range */
-          let left_remainder =
-            switch (left_offset) {
-            | None when tok_len > 0 =>
-              /* Selection starts at piece boundary → includes opening delimiter */
-              switch (left_remainder) {
-              | None => Some(opening)
-              | Some(r) => Some(opening ++ r)
-              }
-            | _ => left_remainder
-            };
-          /* Check if closing delimiter is in the selected (deleted) range */
-          let right_remainder =
-            switch (right_offset) {
-            | None when tok_len > 0 =>
-              /* Selection ends at piece boundary → includes closing delimiter */
-              switch (right_remainder) {
-              | None => Some(closing)
-              | Some(r) => Some(r ++ closing)
-              }
-            | _ => right_remainder
-            };
-          (left_remainder, right_remainder);
-        } else {
-          (left_remainder, right_remainder);
-        };
-      | _ => (left_remainder, right_remainder)
+      | [] => (left_remainder, right_remainder)
+      | [p] =>
+        switch (delims(p)) {
+        | None => (left_remainder, right_remainder)
+        | Some((opening, closing)) => (
+            Option.is_none(left_offset)
+              ? with_opening(opening, left_remainder) : left_remainder,
+            Option.is_none(right_offset)
+              ? with_closing(right_remainder, closing) : right_remainder,
+          )
+        }
+      | [first, ...rest] =>
+        let (_, last) = ListUtil.split_last(rest);
+        (
+          switch (left_offset, delims(first)) {
+          | (Some(_), Some((_, closing))) =>
+            with_closing(left_remainder, closing)
+          | (None, _)
+          | (_, None) => left_remainder
+          },
+          switch (right_offset, delims(last)) {
+          | (Some(_), Some((opening, _))) =>
+            with_opening(opening, right_remainder)
+          | (None, _)
+          | (_, None) => right_remainder
+          },
+        );
       };
 
     let left_str = Option.value(left_remainder, ~default="");
