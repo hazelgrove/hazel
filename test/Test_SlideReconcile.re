@@ -129,6 +129,25 @@ let tests = (
           "c",
           List.nth(names(r), r.current),
         );
+        check(
+          bool,
+          "old is still remembered as a default",
+          true,
+          List.mem("old", r.known_defaults),
+        );
+      },
+    ),
+    test_case(
+      "a default lost before defaults were remembered leaves too",
+      `Quick,
+      () => {
+        let lost = "Livelits / Pinball, State Aside";
+        let m = meta(~known=defaults, ["a", "b", lost, "c", "d"]);
+        check_names(
+          "the State Aside slide is gone",
+          defaults,
+          P.reconcile_names(~default_names=defaults, m) |> names,
+        );
       },
     ),
     test_case(
