@@ -10,6 +10,11 @@ open Example;
  * step adds a side condition, in the words the Prover slides use, because
  * that is what a user sitting on the step needs to write the next one. */
 
+/* A child slot, padded so the tile's shards read as delimiters. */
+let slot = (p: Piece.t): Segment.t => [space(), p, space()];
+
+let proof_body = () => proof("proof");
+
 // Degenerate forms
 
 let empty_hole: Simple.t = {
@@ -56,8 +61,204 @@ let seq = (~fst_id: Id.t, ~snd_id: Id.t): Simple.t => {
     examples: [
       {
         sub_id: ProofSeq1,
-        term: mk_example("theorem t = 1 + 4 == 5 proof ?; ? in 0"),
-        message: "A proof of two steps, neither written yet.",
+        term:
+          mk_example(
+            "theorem t = 1 + 4 == 5 proof at 1 + 4 do step end; step in 0",
+          ),
+        message: "The first step evaluates `1 + 4`, leaving the goal `5 == 5`; the second evaluates that to `true`.",
+      },
+    ],
+  };
+};
+
+// Citation: rewrite / rewriteleft, with and without `with`
+
+let axiom = (~name_id: Id.t): Simple.t => {
+  let nm = exp("fact");
+  {
+    group_id: ProofAxiomStep,
+    form_id: ProofAxiomStep,
+    abstract: ([mk_axiom([slot(nm)])], [(Piece.id(nm), name_id)]),
+    explanation:
+      sprintf(
+        "Uses the [*fact*](%s) — a theorem or a builtin rule — as a rule: on a goal that matches its left side, replaces the goal with its right side; inside an `at`, rewrites just the focused part. A fact that is a proposition `P` rather than an equation reads as `P == true`, so it rewrites `P` to `true`. A name means the nearest fact with that name. A rule with `==>` conditions adds them as side conditions of this step. Add `with x = e` when matching can't determine one of the rule's variables.",
+        name_id |> Id.to_string,
+      ),
+    examples: [
+      {
+        sub_id: ProofAxiom1,
+        term:
+          mk_example(
+            "theorem t = (true && false) == (false && true) proof at true && false do rewrite and_comm end end; rewrite refl end in 0",
+          ),
+        message: "`and_comm` is a builtin rule, `a && b == b && a`. Rewriting the focused `true && false` with it makes the two sides equal, and `refl` closes the goal.",
+      },
+    ],
+  };
+};
+
+let axiom_with = (~name_id: Id.t, ~var_id: Id.t, ~inst_id: Id.t): Simple.t => {
+  let (nm, vr, it) = (exp("fact"), exp("x"), exp("e"));
+  {
+    group_id: ProofAxiomStep,
+    form_id: ProofAxiomStep,
+    abstract: (
+      [mk_axiom_with([slot(nm), slot(vr), slot(it)])],
+      [
+        (Piece.id(nm), name_id),
+        (Piece.id(vr), var_id),
+        (Piece.id(it), inst_id),
+      ],
+    ),
+    explanation:
+      sprintf(
+        "Uses the [*fact*](%s) as `rewrite` does, with its [*variable*](%s) set to the [*value*](%s) before matching. Write it when the variable appears only in the rule's conditions, so matching the goal can't determine it. The value's own side conditions, such as `e != 0` for a divisor, are added to this step.",
+        name_id |> Id.to_string,
+        var_id |> Id.to_string,
+        inst_id |> Id.to_string,
+      ),
+    examples: [
+      {
+        sub_id: ProofAxiomWith1,
+        term:
+          mk_example(
+            "let f = fun x -> x + 1 in\ntheorem lem = forall n: Int -> n == 1 ==> f(2) == 3 proof ? in\ntheorem g = f(2) == 3 proof at f(2) do rewrite lem with n = 1 end end; step in 0",
+          ),
+        message: "`lem`'s variable `n` appears only in its condition, so matching `f(2)` can't determine it, and without `with` the step is refused. `with n = 1` sets it; the condition `1 == 1` is this step's side condition, which evaluation closes.",
+      },
+    ],
+  };
+};
+
+let axiomrev = (~name_id: Id.t): Simple.t => {
+  let nm = exp("fact");
+  {
+    group_id: ProofAxiomRevStep,
+    form_id: ProofAxiomRevStep,
+    abstract: ([mk_axiom_rev([slot(nm)])], [(Piece.id(nm), name_id)]),
+    explanation:
+      sprintf(
+        "`rewrite` right to left: on a goal that matches the [*fact*](%s)'s right side, replaces the goal with its left side; inside an `at`, rewrites just the focused part. On a fact that is a proposition `P`, it rewrites `true` to `P`; since `true` is everywhere, that is only done for a fact you name.",
+        name_id |> Id.to_string,
+      ),
+    examples: [
+      {
+        sub_id: ProofAxiomRev1,
+        term:
+          mk_example(
+            "theorem t = (true && false) == (false && true) proof at false && true do rewriteleft and_comm end end; rewrite refl end in 0",
+          ),
+        message: "`and_comm` states `a && b == b && a`. Right to left on the focused `false && true`, it gives `true && false`, so the two sides are equal and `refl` closes the goal.",
+      },
+    ],
+  };
+};
+
+let axiomrev_with = (~name_id: Id.t, ~var_id: Id.t, ~inst_id: Id.t): Simple.t => {
+  let (nm, vr, it) = (exp("fact"), exp("x"), exp("e"));
+  {
+    group_id: ProofAxiomRevStep,
+    form_id: ProofAxiomRevStep,
+    abstract: (
+      [mk_axiom_rev_with([slot(nm), slot(vr), slot(it)])],
+      [
+        (Piece.id(nm), name_id),
+        (Piece.id(vr), var_id),
+        (Piece.id(it), inst_id),
+      ],
+    ),
+    explanation:
+      sprintf(
+        "`rewriteleft` with the [*fact*](%s)'s [*variable*](%s) set to the [*value*](%s) before matching. Matching a rule's right side often leaves more of its variables undetermined than matching its left, so this direction needs `with` more often. The value is checked as for `rewrite ... with`.",
+        name_id |> Id.to_string,
+        var_id |> Id.to_string,
+        inst_id |> Id.to_string,
+      ),
+    examples: [
+      {
+        sub_id: ProofAxiomRevWith1,
+        term:
+          mk_example(
+            "let f = fun x -> x + 1 in\ntheorem lem = forall n: Int -> n == 1 ==> f(2) == 3 proof ? in\ntheorem g = 3 == f(2) proof at 3 do rewriteleft lem with n = 1 end end; rewrite refl end in 0",
+          ),
+        message: "Right to left, `lem` turns the `3` into `f(2)`, so the two sides are equal. `lem`'s `n` appears in neither side, so `with n = 1` is what lets it apply; its condition `1 == 1` is this step's side condition.",
+      },
+    ],
+  };
+};
+
+// Step / focus
+
+let eval_step: Simple.t = {
+  group_id: ProofEvalStep,
+  form_id: ProofEvalStep,
+  abstract: ([mk_eval_step([])], []),
+  explanation: "Takes one evaluation step at the root of the goal, or of the focused part inside an `at`: unfolds a definition, applies a function, or takes a branch. A function or `let` there takes its argument as it is, value or not, so `(fun x -> x + 1)(2 + 3)` becomes `2 + 3 + 1`, and `len(x :: app(xs, ys))` becomes `1 + len(app(xs, ys))`. A `case` takes the arm its scrutinee shows enough of. Otherwise the step is refused: focus on a part that can. The step adds no side condition.",
+  examples: [
+    {
+      sub_id: ProofEval1,
+      term:
+        mk_example(
+          "theorem t = 2 + 3 == 5 proof at 2 + 3 do step end; step in 0",
+        ),
+      message: "The root `2 + 3 == 5` can't step while `2 + 3` isn't a value, so the first step focuses on `2 + 3` and evaluates it to `5`. The second evaluates `5 == 5` to `true`.",
+    },
+  ],
+};
+
+let focus = (~selector_id: Id.t, ~body_id: Id.t): Simple.t => {
+  let (sl, bd) = (exp("selector"), proof("steps"));
+  {
+    group_id: ProofFocusStep,
+    form_id: ProofFocusStep,
+    abstract: (
+      [mk_focus([slot(sl), slot(bd)])],
+      [(Piece.id(sl), selector_id), (Piece.id(bd), body_id)],
+    ),
+    explanation:
+      sprintf(
+        "Focuses on the first part of the goal that matches the [*selector*](%s), or another with `index n`, counting matches from 0 left to right, and runs the [*steps*](%s) on that part alone. Their result goes back into the goal in its place. In the selector, `$e` matches any expression, `$v` any value and `$x` any variable. It can match under a `fun`, a `forall`, a `let` body or a case arm, and facts about an outer variable of the same name don't apply there. A `forall`'s variable is an unknown value, as under `forall x =>`. A `fun`'s parameter may stand for an unfinished computation, so citing a theorem at it is refused there: state facts about functions for each argument, as `forall x -> f(x) == g(x)`. The steps' side conditions are their own.",
+        selector_id |> Id.to_string,
+        body_id |> Id.to_string,
+      ),
+    examples: [
+      {
+        sub_id: ProofFocus1,
+        term:
+          mk_example(
+            "theorem t = (1 + 2) + (3 + 4) == 10 proof at $v + $v index 1 do step end; at $v + $v do step end; at 3 + 7 do step end; step in 0",
+          ),
+        message: "`$v + $v` matches an addition of two values. `index 1` picks the second, so the first focus evaluates `3 + 4`, leaving `(1 + 2) + 7 == 10`; the second evaluates `1 + 2`. Then `3 + 7` evaluates to `10`, and `10 == 10` to `true`.",
+      },
+    ],
+  };
+};
+
+// Binder manipulation
+
+let forall_step = (~pat_id: Id.t, ~body_id: Id.t): Simple.t => {
+  let (pt, bd) = (pat("x"), proof_body());
+  {
+    group_id: ProofForallStep,
+    form_id: ProofForallStep,
+    abstract: (
+      [mk_proof_forall([slot(pt)]), space(), bd],
+      [(Piece.id(pt), pat_id), (Piece.id(bd), body_id)],
+    ),
+    explanation:
+      sprintf(
+        "Names the [*variable*](%s) of a `forall` goal; the [*rest of the proof*](%s) proves the body for it, an unknown value. A theorem's outer `forall`s are named for you, so this is for a `forall` a later goal starts with.",
+        pat_id |> Id.to_string,
+        body_id |> Id.to_string,
+      ),
+    examples: [
+      {
+        sub_id: ProofForall1,
+        term:
+          mk_example(
+            "theorem t = if true then (forall x: Int -> x == x) else false proof step; forall x => rewrite refl end in 0",
+          ),
+        message: "`step` leaves the goal `forall x: Int -> x == x`; `forall x` names its variable, and `refl` closes `x == x`.",
       },
     ],
   };
@@ -75,4 +276,19 @@ let rec single = (p: Proof.t): Simple.t =>
   /* Grouping only: explain the form inside the parens. */
   | Parens(inner) => single(inner)
   | Seq(p1, p2) => seq(~fst_id=Proof.rep_id(p1), ~snd_id=Proof.rep_id(p2))
+  | AxiomStep({direction, equality, instantiation}) =>
+    let name_id = Exp.rep_id(equality);
+    switch (direction, instantiation) {
+    | (Right, None) => axiom(~name_id)
+    | (Left, None) => axiomrev(~name_id)
+    | (Right, Some((v, i))) =>
+      axiom_with(~name_id, ~var_id=Exp.rep_id(v), ~inst_id=Exp.rep_id(i))
+    | (Left, Some((v, i))) =>
+      axiomrev_with(~name_id, ~var_id=Exp.rep_id(v), ~inst_id=Exp.rep_id(i))
+    };
+  | EvalStep => eval_step
+  | Focus({selector, body, _}) =>
+    focus(~selector_id=Exp.rep_id(selector), ~body_id=Proof.rep_id(body))
+  | Forall(pat, body) =>
+    forall_step(~pat_id=Pat.rep_id(pat), ~body_id=Proof.rep_id(body))
   };

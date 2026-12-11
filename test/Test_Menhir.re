@@ -1311,6 +1311,9 @@ let ex5 = list_of_mylist(x) in
         Fresh.Exp.(dot(var("m"), label("X"))),
         {|m.X|},
       ),
+      /* ===================================================================
+         Prover syntax
+         =================================================================== */
       /* --- `==>` : right-associative, one level looser than `||` ------- */
       full_parser_test(
         "Implies",
@@ -1385,12 +1388,155 @@ let ex5 = list_of_mylist(x) in
         "Theorem with an empty-hole proof",
         "theorem t = forall x -> x == x proof ? in t",
       ),
+      menhir_maketerm_equivalent_test(
+        "Proof assume",
+        "theorem t = forall n : Int -> n == 0 ==> n == 0 proof assume h = n == 0 => ? in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Proof revert",
+        "theorem t = forall n : Int -> n == 0 ==> 1 == 1 proof assume h = n == 0 => revert n == 0 => ? in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Proof generalize",
+        "theorem t = forall n : Int -> n == n proof forall n => generalize n => ? in t",
+      ),
+      /* `assume h = e => a; b` puts the whole sequence in the body: the prefix
+         forms sit at fun_ (37), looser than the proof `;` at semi (35). */
+      menhir_maketerm_equivalent_test(
+        "Proof prefix binds looser than proof sequencing",
+        "theorem t = forall x -> x == x proof assume h = x == x => ?; ? in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Proof rewrite step",
+        "theorem t = forall x -> x == x proof at x == x do rewrite refl end end in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Proof rewriteleft step",
+        "theorem t = forall x -> x == x proof at x == x do rewriteleft refl end end in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Proof rewriteleft step with an instantiation",
+        "theorem t = forall x -> x == x proof at x == x do rewriteleft refl with x = 1 end end in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Proof eval step",
+        "theorem t = 1 + 1 == 2 proof at 1 + 1 do step end in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Proof algebra step",
+        "theorem t = 1 + 1 == 2 proof at 1 + 1 do algebra 2 end end in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Proof step at the root",
+        "theorem t = 2 == 2 proof step in t",
+      ),
+      /* `step` is a proof step only where a step goes. */
+      menhir_maketerm_equivalent_test(
+        "A function named step, focused on and stepped",
+        "let step = fun x -> x in theorem t = step(1) == 1 proof at step(1) do step end; step in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Proof focus at an occurrence, with two steps",
+        "theorem t = (1 + 1) * (1 + 1) == 4 proof at 1 + 1 index 1 do step; algebra 2 end end in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Proof induction",
+        "theorem t = forall n : Int -> n == n proof induction n | 0 => ? | m => ? end in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Parenthesized proof",
+        "theorem t = 1 == 1 proof (step) in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Parenthesized chain as the left of a `;`",
+        "theorem t = 1 == 1 proof (step; assume h = 1 == 1 => ?); step in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Focus selector with a metavariable",
+        "let rev = fun xs -> xs in theorem t = rev([]) == [] proof at $e([]) do step end; rewrite refl end in t",
+      ),
+      /* --- full prover programs (from test/evaluator) ------------------ */
+      /* Test_Revert.ex_falso_src */
+      menhir_maketerm_equivalent_test(
+        "Full program: ex falso via assume/revert",
+        "theorem t = forall n: Int -> n == 0 ==> n == 1 ==> false proof assume h0 = n == 0 => assume h = n == 1 => revert n == 1 => at n do rewrite h0 end end; at 0 == 1 do step end; at false ==> false do step end in t",
+      ),
+      /* Test_Revert.adt_ih_src: ADT induction with a reverted IH. */
+      menhir_maketerm_equivalent_test(
+        "Full program: ADT induction with a reverted IH",
+        "type Nt = +Z+S(Nt) in let pos = fun e -> case e | Z => true | S(b) => true end in theorem t = forall e: Nt -> pos(e) proof induction e | Z => at pos(Z) do step end | S(b) => revert pos(b) => at pos(b) do rewrite ih_b end end; at true ==> pos(S(b)) do step end; at pos(S(b)) do step end end in t",
+      ),
+      /* --- hypothesis naming -------------------------------------------
+         The menhir grammar's naming productions must agree with the
+         tile-level forms, so these compare the two parsers directly. */
+      menhir_maketerm_equivalent_test(
+        "assume <name> = ...",
+        "theorem t = forall n: Int -> n == 1 ==> n == n proof assume h = n == 1 => at n do rewrite h end end; ? in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "cases",
+        "theorem t = forall n: Int -> n == n proof cases n > 0 | true => at n > 0 do rewrite case_eq end end | false => ? end in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "alias <name> = <fact>",
+        "theorem t = forall n: Int -> n == 1 ==> n == n proof assume hn = n == 1 => alias h = hn => at n do rewrite h end end; ? in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "alias with a spelled-out proposition",
+        "theorem t = forall n: Int -> n == 1 ==> n == n proof assume hn = n == 1 => alias h = n == 1 => at n do rewrite h end end; ? in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "have <name> = ...",
+        "theorem t = 1 == 1 proof have h = 1 == 1 proof ? => rewrite h end in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Citing a have by its default name",
+        "theorem t = 1 == 1 proof have 1 == 1 proof ? => rewrite have end in t",
+      ),
+      /* Plain `cases` keeps parsing identically with an `assume` in a
+         case body. */
+      menhir_maketerm_equivalent_test(
+        "plain cases with an assume in a case body",
+        "theorem t = forall n: Int -> n == n proof cases n > 0 | true => assume h = n == 1 => ? | false => ? end in t",
+      ),
       /* --- core -> menhir AST (Conversion.of_core) ---------------------- */
       of_core_renders_test("of_core: implies", "a ==> b ==> c"),
+      of_core_renders_test(
+        "of_core: theorem with assume/revert",
+        "theorem t = forall n : Int -> n == 0 ==> 1 == 1 proof assume h = n == 0 => revert n == 0 => ? in t",
+      ),
+      of_core_renders_test(
+        "of_core: proof steps",
+        "theorem t = 1 + 1 == 2 proof at 1 + 1 do step end; at 1 + 1 do algebra 2 end end; at 2 == 2 do rewrite refl end end in t",
+      ),
+      of_core_renders_test(
+        "of_core: rewrite steps in both directions",
+        "theorem t = 1 == 1 proof at 1 do rewrite h end end; at 1 do rewriteleft h with x = 1 end end; rewriteleft refl end in t",
+      ),
+      of_core_renders_test(
+        "of_core: a focus with an index",
+        "theorem t = 1 + 1 == 1 + 1 proof at 1 + 1 index 1 do step end; ? in t",
+      ),
+      menhir_maketerm_equivalent_test(
+        "a focus with an index, counting from 0",
+        "theorem t = (1 + 1) * (1 + 1) == 4 proof at 1 + 1 index 1 do step end; at 1 + 1 index 0 do step end; ? in t",
+      ),
       /* `from` was the focus's keyword; it is an ordinary name now. */
       menhir_maketerm_equivalent_test(
         "`from` is an ordinary name",
         "let from = 1 in (fun (from, x) -> (from = from, x))(from, 2)",
+      ),
+      of_core_renders_test(
+        "of_core: parenthesized proof",
+        "theorem t = 1 == 1 proof (step; assume h = 1 == 1 => ?); step in t",
+      ),
+      of_core_renders_test(
+        "of_core: named assume and have",
+        "theorem t = forall n : Int -> n == 1 ==> n == n proof assume h = n == 1 => have k = n == 1 proof ? => ? in t",
+      ),
+      of_core_renders_test(
+        "of_core: proof induction and generalize",
+        "theorem t = forall n : Int -> n == n proof forall n => generalize n => induction n | 0 => ? | m => ? end in t",
       ),
       QCheck_alcotest.to_alcotest(qcheck_menhir_maketerm_equivalent_test),
       QCheck_alcotest.to_alcotest(qcheck_menhir_serialized_equivalent_test),

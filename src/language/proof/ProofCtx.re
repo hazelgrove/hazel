@@ -32,7 +32,7 @@ let of_ctx = (~builtins: t, ctx: Ctx.t): t => {
     List.fold(ctx.entries, ~init=([], []), ~f=((rebound, rules), entry) =>
       switch (entry) {
       | Ctx.VarEntry({name, _}) => ([name, ...rebound], rules)
-      | TheoremEntry({name, prop: exp, _}) =>
+      | TheoremEntry({name, prop: Some(exp), _}) =>
         let rule = ProofRule.exp_to_rule(exp);
         let coctx = ProofRule.get_coctx(ctx, Typ.temp(Atom(Bool)), rule);
         let entry = {
@@ -42,6 +42,7 @@ let of_ctx = (~builtins: t, ctx: Ctx.t): t => {
           is_captured: CoCtx.has_any(coctx, rebound),
         };
         (rebound, [entry, ...rules]);
+      | TheoremEntry({prop: None, _})
       | ConstructorEntry(_)
       | TVarEntry(_)
       | LivelitEntry(_) => (rebound, rules)
