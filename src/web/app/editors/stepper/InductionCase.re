@@ -122,7 +122,7 @@ module F = (Stepper: STEPPER) => {
 
     let elab_pattern =
       Calc.set(
-        ~eq=Pat.fast_equal,
+        ~eq=Pat.fast_equal_with_annotations,
         CodeEditable.Model.get_statics(pattern).elaborated
         |> ProofHacks.remove_wrapping_function,
         model.elab_pattern,

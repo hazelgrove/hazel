@@ -198,7 +198,7 @@ module F =
       );
     let elab_scrut_raw =
       Calc.set(
-        ~eq=Exp.fast_equal_with_lexemes,
+        ~eq=Exp.fast_equal_with_annotations,
         CodeEditable.Model.get_statics(scrut).elaborated,
         elab_scrut_raw,
       );
@@ -219,7 +219,7 @@ module F =
         | None =>
           raise(Failure("Missing type info for induction step scrutinee"))
         };
-      Calc.set(~eq=Typ.fast_equal, self_ty, scrut_ty);
+      Calc.set(~eq=Typ.fast_equal_with_annotations, self_ty, scrut_ty);
     };
     let scrut_co_ctx = {
       let self_co_ctx =
@@ -264,7 +264,7 @@ module F =
       );
     let join_exp =
       Calc.set(
-        ~eq=Exp.fast_equal_with_lexemes,
+        ~eq=Exp.fast_equal_with_annotations,
         new_join_exp |> Option.value(~default=Exp.fresh(EmptyHole)),
         join_exp,
       );
