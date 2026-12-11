@@ -129,6 +129,7 @@ let (suite, exit_with_test_status) =
     @ Test_ShortcutAction.tests
     @ Test_Color.tests
     @ [Test_ExplainThis.tests]
+    @ [Test_ContextInspector.tests]
     @ [Test_DefinitionNames.tests]
     @ [Test_ProverKnownBugs.tests]
     @ [Test_TheoremNamespace.tests],
