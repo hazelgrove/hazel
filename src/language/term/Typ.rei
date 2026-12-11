@@ -147,6 +147,20 @@ let bind_tvar:
    renamed again, since its scope already names it [name]. */
 let bind_named: (Ctx.t, ~name: TyVar.t, TPat.t, Ctx.kind) => Ctx.t;
 
+/* ctx with [tp] bound as an abstract type variable, as it is. Only for a
+   binder already named apart from ctx (e.g. by shared_binder): bound as it
+   is, a binder that shadows would capture types in ctx that mention the
+   name it shadows. */
+let bind_apart: (Ctx.t, TPat.t) => Ctx.t;
+
+/* One binder to compare the bodies of two binding forms under where ctx
+   is in scope, [body1] bound by [tp1] and [body2] by [tp2], with each body
+   renamed to it. Its name must not be free in either form, or renaming
+   would capture that free variable, must not shadow, and must not name a
+   base type: the second binder, else the first, else one of them renamed
+   apart. */
+let shared_binder: (Ctx.t, TPat.t, t, TPat.t, t) => (TPat.t, t, t);
+
 /* ty, written where ctx is in scope, with each type variable named as the
    binding it refers to. A binder inside ty whose name is bound is renamed
    by `unshadow`, as statics binds it; a signature's type members keep
