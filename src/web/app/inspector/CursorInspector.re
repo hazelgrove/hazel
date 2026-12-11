@@ -1224,6 +1224,13 @@ let info_for_view = (~quiver: bool, cursor: Cursor.cursor('action)) =>
   | None => cursor.inspected
   };
 
+/* What the inspector says about the errors a projector hides. */
+let hidden_errors_message = (n: int): string =>
+  switch (n) {
+  | 1 => "1 hidden error"
+  | _ => Printf.sprintf("%d hidden errors", n)
+  };
+
 let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
   let bar_view = div(~attrs=[Attr.id("bottom-bar")]);
   let err_view = err =>
@@ -1257,10 +1264,7 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
         projector_error_inspector(
           ~globals,
           ci,
-          switch (folded) {
-          | [_] => "1 hidden error"
-          | _ => Printf.sprintf("%d hidden errors", List.length(folded))
-          },
+          hidden_errors_message(List.length(folded)),
         ),
       ])
     | _ => bar_view([inspector_view(~globals, ci)])

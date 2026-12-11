@@ -178,7 +178,7 @@ let subject = (info: Info.t): token => List.hd_exn(inspect(info));
 let shadowed_foo = "type Foo = Int in type Foo = Foo(Int) + Bar in let v : Foo = Foo(3) in v";
 
 /* The inspector's bar with the caret at the ¦ in [code]. */
-let bar = (code: string): H.t => {
+let bar = (~projector_error: option(string)=?, code: string): H.t => {
   let z = Test_TabDispatch.padding_zipper(code);
   let statics =
     Haz3lcore.CachedStatics.init(
@@ -193,10 +193,31 @@ let bar = (code: string): H.t => {
       ~statics,
       Haz3lcore.Editor.Model.mk(~root=Exp, z),
     );
-  Web.Cursor.map_opt(
-    _ => None,
-    Web.CodeWithStatics.Model.get_cursor_info(model),
-  )
+  let cursor =
+    Web.Cursor.map_opt(
+      _ => None,
+      Web.CodeWithStatics.Model.get_cursor_info(model),
+    );
+  /* Pretend the indicated projector reports [projector_error]. */
+  let cursor =
+    switch (projector_error, cursor.indicated_piece, cursor.editor) {
+    | (Some(message), Some(Projector({id, _})), Some(editor)) =>
+      let projector_errors =
+        Id.Map.of_list([(id, {Haz3lcore.ProjectorBase.message: message})]);
+      {
+        ...cursor,
+        editor:
+          Some({
+            ...editor,
+            syntax: {
+              ...editor.syntax,
+              projector_errors,
+            },
+          }),
+      };
+    | _ => cursor
+    };
+  cursor
   |> Web.CursorInspector.view(
        ~globals=Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
      )
@@ -227,6 +248,56 @@ let tests = (
             H.inner_text(bar),
             ~substring="2 hidden errors",
           ),
+        );
+      },
+    ),
+    test_case(
+      "a fold that hides one error says so in the singular", `Quick, () =>
+      check(
+        bool,
+        "singular",
+        true,
+        String.is_substring(
+          H.inner_text(bar({|let a = ¦^^fold((1 + "s", 2)) in a|})),
+          ~substring="1 hidden error",
+        ),
+      )
+    ),
+    test_case(
+      "a fold with its own error does not count hidden ones",
+      `Quick,
+      () => {
+        let bar = bar({|let a = (¦^^fold(1 + "s"))(3) in a|});
+        check(bool, "marked as an error", true, is_error(bar));
+        check(
+          bool,
+          "no hidden count",
+          false,
+          String.is_substring(H.inner_text(bar), ~substring="hidden error"),
+        );
+      },
+    ),
+    test_case(
+      "a projector's own error takes priority over hidden errors",
+      `Quick,
+      () => {
+        let bar =
+          bar(
+            ~projector_error="boom",
+            {|let a = ¦^^fold((1 + "s", 2 + "t")) in a|},
+          );
+        let text = H.inner_text(bar);
+        check(
+          bool,
+          "shows the projector error",
+          true,
+          String.is_substring(text, ~substring="boom"),
+        );
+        check(
+          bool,
+          "not the hidden count",
+          false,
+          String.is_substring(text, ~substring="hidden error"),
         );
       },
     ),
