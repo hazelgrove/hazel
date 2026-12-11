@@ -16,6 +16,11 @@ type status =
 let get_status:
   (~settings: CoreSettings.t, Exp.t, Environment.t(Exp.t)) => status;
 
+/* Every step the expression can take, including those `get_status` would
+   take automatically. */
+let all_steps:
+  (~settings: CoreSettings.t, Exp.t, Environment.t(Exp.t)) => list(step);
+
 let refresh_step:
   (~settings: CoreSettings.t, Exp.t, Environment.t(Exp.t), persistent) =>
   option((FilterAction.action, step));

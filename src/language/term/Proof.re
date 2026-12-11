@@ -74,7 +74,7 @@ let children = (p: t): list(t) =>
   };
 
 /* Is any step of this proof a hole? Holes in a step's arguments don't
- * count. */
+ * count; see `args_have_hole`. */
 let rec has_hole = (p: t): bool =>
   switch (p.term) {
   | EmptyHole
@@ -87,3 +87,62 @@ let rec has_hole = (p: t): bool =>
   | Focus(_)
   | Forall(_) => List.exists(~f=has_hole, children(p))
   };
+
+/* Do the step's own arguments contain a hole? Unlike `has_hole`, this
+ * skips nested sub-proofs: the stepper shows a hole in a case body as its
+ * own "…" row, but a hole in an argument (a forall binder, a focus's
+ * selector) has no other indicator. */
+let rec args_have_hole = (p: t): bool => {
+  module M = {
+    exception Found_hole;
+  };
+  let is_exp_hole = (e: Exp.t) =>
+    switch (Exp.term_of(e)) {
+    | EmptyHole
+    | Invalid(_)
+    | MultiHole(_) => true
+    | _ => false
+    };
+  let is_pat_hole = (p: Pat.t) =>
+    switch (Pat.term_of(p)) {
+    | EmptyHole
+    | Invalid(_)
+    | MultiHole(_) => true
+    | _ => false
+    };
+  let raise_on_hole = (is_hole, cont, tm) =>
+    is_hole(tm) ? raise(M.Found_hole) : cont(tm);
+  let exp = (e: Exp.t): bool =>
+    switch (
+      Exp.map_term(
+        ~f_exp=raise_on_hole(is_exp_hole),
+        ~f_pat=raise_on_hole(is_pat_hole),
+        e,
+      )
+    ) {
+    | _ => false
+    | exception M.Found_hole => true
+    };
+  let pat = (p: Pat.t): bool =>
+    switch (Pat.map_term(~f_pat=raise_on_hole(is_pat_hole), p)) {
+    | _ => false
+    | exception M.Found_hole => true
+    };
+  let inst = (inst: option((Exp.t, Exp.t))): bool =>
+    switch (inst) {
+    | None => false
+    | Some((v, i)) => exp(v) || exp(i)
+    };
+  switch (p.term) {
+  | EmptyHole
+  | Invalid(_)
+  | MultiHole(_)
+  | Seq(_, _) => false
+  | Parens(p) => args_have_hole(p)
+  | AxiomStep({equality, instantiation, direction: _}) =>
+    exp(equality) || inst(instantiation)
+  | EvalStep => false
+  | Focus({selector, _}) => exp(selector)
+  | Forall(x, _) => pat(x)
+  };
+};

@@ -1209,7 +1209,15 @@ let proof_view = (~globals, ~proof_map: ProofMap.t, info: Info.proof) => {
     | None => [text(label), text("—")]
     };
   switch (ProofMap.lookup(info.id, proof_map)) {
-  | Some({incoming, outgoing, marks, obligations: _, ctx: _}) =>
+  | Some({
+      incoming,
+      auto_incoming: _,
+      auto_outgoing: _,
+      outgoing,
+      marks,
+      obligations: _,
+      ctx: _,
+    }) =>
     let body = opt_exp("in:", incoming) @ opt_exp("out:", outgoing);
     switch (ProofMark.highest(marks)) {
     | Some(m) => div_err(ProofMarkView.message(~globals, m) @ body)

@@ -11,6 +11,8 @@ open Util;
 [@deriving (show({with_path: false}), sexp, yojson)]
 type entry = {
   incoming: option(Exp.t),
+  auto_incoming: list((string, Exp.t)),
+  auto_outgoing: list((Exp.t, string)),
   outgoing: option(Exp.t),
   marks: list(ProofMark.t),
   /* Obligations incurred by this step (e.g. a cited rule's premises),

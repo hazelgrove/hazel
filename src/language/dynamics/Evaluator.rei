@@ -89,3 +89,29 @@ let yielding_step_count: yielding_evaluation => int;
 
 let drain_streaming_outbox:
   yielding_evaluation => IncrEval.outbox(EvaluatorState.t);
+
+/* Checking theorems' proofs. */
+module Proofs: {
+  /* The steps a `step` proof step passes through silently from an
+   * expression (auto-hidden steps and `VarLookup`s), each as (input,
+   * justification, output), and the expression they reach. None if there
+   * are more than `max_steps`. */
+  let advance_hidden:
+    (~max_steps: int=?, ~env: Environment.t(Exp.t), Exp.t) =>
+    option((list((Exp.t, string, Exp.t)), Exp.t));
+
+  /* One `step` proof step: the silent steps, one visible step, and the
+   * silent steps after it. The checker takes its evaluation steps with
+   * this. */
+  let step: ProofCheck.step_fn;
+
+  /* The proof map of `proof` checked against `goal` in `ctx`. */
+  let check_proof:
+    (
+      ~statics: ProofStatics.t,
+      ~ctx: NewSemanticCtx.t,
+      ~goal: Exp.t,
+      Proof.t
+    ) =>
+    ProofMap.t;
+};

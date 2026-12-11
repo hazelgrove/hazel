@@ -300,4 +300,19 @@ module Rewrite = {
     | Other(_) => (None, None)
     };
   };
+
+  /* The rewrites the checker accepts: those whose match assigned every
+   * binder. */
+  let apply =
+      (~statics, ~env, ~reverse=false, rule: t, exp: Exp.t)
+      : (option(Exp.t), option(Exp.t)) => {
+    let (l, r) = matches(~statics, ~env, ~reverse, rule, exp);
+    let determined = side =>
+      switch (side) {
+      | Some((w, mctx)) when !has_unassigned(mctx) => Some(w)
+      | Some(_)
+      | None => None
+      };
+    (determined(l), determined(r));
+  };
 };
