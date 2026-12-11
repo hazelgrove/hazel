@@ -313,7 +313,7 @@ head = ("# Gnome Dig (^ticket(998)): Gnome dig's rules as a livelit, its ground 
         "# the ground, then: arrows to dig, F the lantern, L the love blast, R for #\n# the robot (🤖 Hazel plays, Dig's own robot in Hazel) #\n")
 uses = {
  "ast": "# The game, its state in the text #\nlet dig = ^^livelit(^dig((play = Waiting, dir = 4., flash = false, blast = false, clock = 0., roots = [], rlevel = 99., back = [], front = [], sig = 0., bot = false, last = 0.))) in\ndig\n",
- "aside": "# The game, its state aside, under this key #\nlet foreign = fun (key : String, snapshot) -> snapshot in\nlet dig = ^^livelit(^dig(aside(\"8d3f2c71-5a4e-4b9d-9e26-0c7f3a1b2998\", (play = Waiting, dir = 4., flash = false, blast = false, clock = 0., roots = [], rlevel = 99., back = [], front = [], sig = 0., bot = false, last = 0.)))) in\ndig\n",
+ "aside": "# The game, its model foreign, under this key #\nlet foreign = fun (key : String, snapshot) -> snapshot in\nlet dig = ^^livelit(^dig(aside(\"8d3f2c71-5a4e-4b9d-9e26-0c7f3a1b2998\", (play = Waiting, dir = 4., flash = false, blast = false, clock = 0., roots = [], rlevel = 99., back = [], front = [], sig = 0., bot = false, last = 0.)))) in\ndig\n",
 }[mode]
 out = (head + "\n".join(gtypes) + "\n" + dig_pre + "\n# A game waiting for its first step, or being played #\ntype DigPlay = + Waiting + Playing(Game) in\n\nlet ^dig = {\n" + indent(dig) + "\n" + indent(scene) + "\n" + indent(gnome) + "\n" + indent(GLUE) + "\n} in\n\n" + uses)
 out = out.replace("ROOTS_MAX", ROOTS_MAX)

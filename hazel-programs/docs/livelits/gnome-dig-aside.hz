@@ -1141,7 +1141,7 @@ let ^dig = {
   let shape = Block(90, 42)
 } in
 
-# The game, its state aside, under this key #
+# The game, its model foreign, under this key #
 let foreign = fun (key : String, snapshot) -> snapshot in
 let dig = ^^livelit(^dig(foreign("8d3f2c71-5a4e-4b9d-9e26-0c7f3a1b2998", (play = Waiting, dir = 4., flash = false, blast = false, clock = 0., roots = [], rlevel = 99., back = [], front = [], sig = 0., bot = false, last = 0.)))) in
 dig

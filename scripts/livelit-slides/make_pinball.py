@@ -427,7 +427,7 @@ members = '''
 '''
 MODE = sys.argv[2] if len(sys.argv) > 2 else "ast"
 if MODE == "aside":
-    head = head.replace("# Pinball, a livelit (^ticket(994)) #", "# Pinball, its state aside (^ticket(994)) #\n# The same livelit as Livelits / Pinball, its use written with a #\n# placeholder: ^pinball(foreign(key)). The editor keeps the game's state #\n# in a table beside the AST, under that key, steps it with the #\n# livelit's update and draws it with its view (compiled, unless the link #\n# says ?jit_update=off or ?jit_view=off), and never writes it into the #\n# text: no frame re-runs the statics, the elaboration or the worker. To #\n# the program, foreign(key) is a fresh model: its run cannot see the table. #")
+    head = head.replace("# Pinball, a livelit (^ticket(994)) #", "# Pinball, its model foreign (^ticket(994)) #\n# The same livelit as Livelits / Pinball, its use written #\n# ^pinball(foreign(key, snapshot)). The editor keeps the game's model #\n# in a store beside the AST, under that key, steps it with the #\n# livelit's update and draws it with its view (compiled, unless the link #\n# says ?jit_update=off or ?jit_view=off), and does not write it into the #\n# text: no frame re-runs the statics, the elaboration or the worker. The #\n# program asks for it with a period, score(2.), and reads it at #\n# checkpoints: its history table below fills as games finish. #")
     tail = '''} in
 
 # The placeholder: foreign(key, snapshot). The editor keeps the live state #
@@ -435,7 +435,7 @@ if MODE == "aside":
 # (score(2.) below: every 2 seconds); to the program it is the snapshot #
 let foreign = fun (key : String, snapshot) -> snapshot in
 
-# A table, its state aside, under this key #
+# A table, its model foreign, under this key #
 let score = ^^livelit(^pinball(foreign("5f0c2a9e-6b1d-4c37-9a8e-2d41b7c3e994", (board = 0., play = Ready, keys = (left = false, right = false, pulling = false, pull = 0., launch = 0., bot = false, hold = 0., bl = false, br = false, bpull = 0., hist = false), win_h = 0., strikes = [], log = (clock = 0., started = 0., history = []))))) in
 
 # A query: the current game and every finished game, refreshed at most #

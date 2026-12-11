@@ -16,8 +16,8 @@ https://matthewhammer.org/hazel/reports/086/):
 | Gnome Dig (224 cells, boulders, ghosts) | 1.8 fps | 55.7 fps |
 | Gnome Dig with its roots (~106,000 numbers of drawing) | one frame in 17 s | 57.1 fps |
 
-The slides are *Livelits / Pinball, Foreign State* and *Livelits / Gnome Dig,
-Foreign State*, with *Pinball* and *Gnome Dig* as the same games with their
+The slides are *Livelits / Pinball, Foreign Model* and *Livelits / Gnome Dig,
+Foreign Model*, with *Pinball* and *Gnome Dig* as the same games with their
 state in the AST.
 
 ## The form
