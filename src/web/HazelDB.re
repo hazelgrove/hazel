@@ -76,8 +76,16 @@ let journaling = ref(false);
 let journaled: ref(Util.Maps.StringMap.t(unit)) =
   ref(Util.Maps.StringMap.empty);
 
+/* Reading window.localStorage throws where storage is blocked (e.g. a
+   SecurityError with site data disabled); journaling is then off. */
 let local_storage = () =>
-  Js_of_ocaml.Js.Optdef.to_option(Js_of_ocaml.Dom_html.window##.localStorage);
+  try(
+    Js_of_ocaml.Js.Optdef.to_option(
+      Js_of_ocaml.Dom_html.window##.localStorage,
+    )
+  ) {
+  | _ => None
+  };
 
 let journal_set = (key: string, value: string): unit =>
   switch (local_storage()) {
@@ -93,7 +101,9 @@ let journal_set = (key: string, value: string): unit =>
       /* Over quota: best effort, but don't leave an older journaled value
          to be replayed over newer data in the database. */
       journaled := Util.Maps.StringMap.remove(journaled^, key);
-      ls##removeItem(jk);
+      try(ls##removeItem(jk)) {
+      | _ => ()
+      };
     };
   | None => ()
   };
@@ -112,12 +122,15 @@ let kv_save = (key: string, value: string): unit =>
   if (saves_suspended^) {
     ();
   } else if (journaling^) {
-    if (!
-          Option.equal(
-            String.equal,
-            Util.Maps.StringMap.find(cache^, key),
-            Some(value),
-          )) {
+    /* Back at the saved value (e.g. an edit undone): an entry journaled
+       on an earlier leave would replay the undone edit. */
+    if (Option.equal(
+          String.equal,
+          Util.Maps.StringMap.find(cache^, key),
+          Some(value),
+        )) {
+      journal_drop(key);
+    } else {
       journal_set(key, value);
     };
   } else {

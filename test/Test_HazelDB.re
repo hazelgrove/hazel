@@ -31,14 +31,14 @@ let fake_storage = () =>
       (function () {
         var items = {};
         globalThis.__fail_set = false;
-        globalThis.localStorage = {
+        Object.defineProperty(globalThis, "localStorage", { configurable: true, writable: true, value: {
           get length() { return Object.keys(items).length; },
           key: function (i) { var k = Object.keys(items)[i]; return k === undefined ? null : k; },
           getItem: function (k) { return k in items ? items[k] : null; },
           setItem: function (k, v) { if (globalThis.__fail_set) throw new Error("quota"); items[k] = v; },
           removeItem: function (k) { delete items[k]; },
           clear: function () { items = {}; },
-        };
+        } });
       })()
       |},
     ),
@@ -66,6 +66,19 @@ let set_item = (k: string, v: string): unit =>
       Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.string(k)),
       Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.string(v)),
     |],
+  );
+
+/* Storage blocked: reading window.localStorage throws */
+let blocked_storage = () =>
+  ignore(
+    Js_of_ocaml.Js.Unsafe.eval_string(
+      {|
+      Object.defineProperty(globalThis, "localStorage", {
+        configurable: true,
+        get: function () { throw new Error("SecurityError"); },
+      })
+      |},
+    ),
   );
 
 let set_fail = (b: bool): unit =>
@@ -153,6 +166,91 @@ let journal_tests = [
         None,
         get_item(HazelDB.journal_prefix ++ "quota"),
       );
+    },
+  ),
+  test_case(
+    "a normal save drops the key's journal entry",
+    `Quick,
+    () => {
+      fake_storage();
+      HazelDB.kv_journal(() => HazelDB.kv_save("autosaved", "v1"));
+      HazelDB.kv_save("autosaved", "v1");
+      check(
+        option(string),
+        "dropped",
+        None,
+        get_item(HazelDB.journal_prefix ++ "autosaved"),
+      );
+    },
+  ),
+  test_case(
+    "an unchanged value is not journaled",
+    `Quick,
+    () => {
+      fake_storage();
+      HazelDB.kv_save("same", "v1");
+      HazelDB.kv_journal(() => HazelDB.kv_save("same", "v1"));
+      check(
+        option(string),
+        "nothing journaled",
+        None,
+        get_item(HazelDB.journal_prefix ++ "same"),
+      );
+    },
+  ),
+  test_case(
+    "a value reverted before the next autosave drops its entry",
+    `Quick,
+    () => {
+      fake_storage();
+      HazelDB.kv_save("undo", "v1");
+      /* leave with an edit, come back, undo it, leave again */
+      HazelDB.kv_journal(() => HazelDB.kv_save("undo", "v2"));
+      HazelDB.kv_journal(() => HazelDB.kv_save("undo", "v1"));
+      check(
+        option(string),
+        "stale edit not left to replay",
+        None,
+        get_item(HazelDB.journal_prefix ++ "undo"),
+      );
+      HazelDB.recover_journal();
+      check(
+        option(string),
+        "saved value",
+        Some("v1"),
+        HazelDB.kv_get("undo"),
+      );
+    },
+  ),
+  test_case(
+    "blocked storage turns journaling off instead of raising",
+    `Quick,
+    () => {
+      blocked_storage();
+      HazelDB.kv_journal(() => HazelDB.kv_save("blocked", "v1"));
+      HazelDB.recover_journal();
+      fake_storage();
+      check(
+        option(string),
+        "not journaled",
+        None,
+        get_item(HazelDB.journal_prefix ++ "blocked"),
+      );
+    },
+  ),
+  test_case(
+    "no saves after clear_all, which precedes a reload",
+    `Quick,
+    () => {
+      fake_storage();
+      HazelDB.clear_all();
+      HazelDB.kv_save("cleared", "v1");
+      HazelDB.kv_journal(() => HazelDB.kv_save("cleared", "v2"));
+      let cached = HazelDB.kv_get("cleared");
+      let journaled = get_item(HazelDB.journal_prefix ++ "cleared");
+      HazelDB.saves_suspended := false;
+      check(option(string), "not saved", None, cached);
+      check(option(string), "not journaled", None, journaled);
     },
   ),
 ];
