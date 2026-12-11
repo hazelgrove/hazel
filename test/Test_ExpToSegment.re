@@ -593,6 +593,9 @@ let tests = (
             ("let x = 1 2 in x", "let x = (1  2) in x"),
             ("let (a b) = 1 in a", "let (a  b) = 1 in a"),
             ("1 : (Int Int)", "1:(Int  Int)"),
+            ("f(1 2)", "f((1  2))"),
+            ("1 : (+A + B)", "1:(+ A + B)"),
+            ("1 : ((+A + B) -> Int)", "1:((+ A + B) -> Int)"),
           ],
         );
       },
