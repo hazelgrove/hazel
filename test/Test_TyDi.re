@@ -125,6 +125,17 @@ let entry_label_tests = (
       ~expect=Some("ad"),
     ),
     tydi_test(
+      ~name="A fully typed label in a pattern is not offered its =",
+      ~code=
+        "let (width¦, height) : (width=Int, height=Int) = (1, 2) in width",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="A fully typed label in an expression is not offered its =",
+      ~code="let p : (width=Int, height=Int) = (width¦",
+      ~expect=None,
+    ),
+    tydi_test(
       ~name="A label that needs backticks is not offered",
       ~code="let p : (`wi dth`=Int) = (wi¦",
       ~expect=None,
