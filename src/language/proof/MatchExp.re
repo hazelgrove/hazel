@@ -233,7 +233,8 @@ let rec match_exp =
     let* ctx = match_exp(alphas, ctx, e1, e3);
     match_exp(alphas, ctx, e2, e4);
   | (BinOp(_, _, _), _) => None
-  | (BuiltinFun(f1), BuiltinFun(f2)) when String.equal(f1, f2) => Some(ctx)
+  | (BuiltinFun(f1), BuiltinFun(f2)) when BuiltinFun.equal(f1, f2) =>
+    Some(ctx)
   | (BuiltinFun(_), _) => None
   | (Match(e1, rs1), Match(e2, rs2))
       when List.length(rs1) == List.length(rs2) =>

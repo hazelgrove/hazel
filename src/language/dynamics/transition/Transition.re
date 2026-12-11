@@ -114,7 +114,7 @@ type step_kind =
   | AscriptionTypAp
   | AscriptionAp
   | BuiltinWrap
-  | BuiltinAp(string)
+  | BuiltinAp(BuiltinFun.t)
   | UnOp(Operators.op_un)
   | BinOp(Operators.op_bin)
   | MarkIncomparable
@@ -269,7 +269,7 @@ module Transition = (EV: EV_MODE) => {
     | Fun(_, _, _, name) => name
     | TypFun(_, _, name) => name
     | DeferredAp(d3, _) => get_fn_name_from_expr(d3)
-    | BuiltinFun(name) => Some(name)
+    | BuiltinFun(name) => Some(BuiltinFun.to_string(name))
     | _ => Exp.get_fn_name(d)
     };
 
@@ -800,12 +800,16 @@ module Transition = (EV: EV_MODE) => {
           };
         | FunNoEnv(_) => Indet
         | BuiltinFun(ident) =>
-          if (String.equal(ident, "print")) {
+          if (BuiltinFun.equal(ident, Print)) {
             /* Println for probes study */
             Step({
               expr: tuple([]),
               side_effects: [
-                RecordStackFrame(Some(ident), Some(d2'), None),
+                RecordStackFrame(
+                  Some(BuiltinFun.to_string(ident)),
+                  Some(d2'),
+                  None,
+                ),
                 RecordPrint(d2'),
               ],
               kind: BuiltinAp(ident),
@@ -813,13 +817,16 @@ module Transition = (EV: EV_MODE) => {
             });
           } else {
             let builtin =
-              VarMap.lookup(Builtins.forms_init, ident)
+              Builtins.fn_of(ident)
+              |> Option.map(~f=(fn: BuiltinsUtil.fn) => fn.imp)
               |> OptUtil.get(() => {
                    /* This exception should never be raised because there is
                       no way for the user to create a BuiltinFun. They are all
                       inserted into the context before evaluation. */
                    raise(
-                     EvaluatorError.Exception(InvalidBuiltin(ident)),
+                     EvaluatorError.Exception(
+                       InvalidBuiltin(BuiltinFun.to_string(ident)),
+                     ),
                    )
                  });
             switch (builtin(d2')) {
@@ -827,7 +834,11 @@ module Transition = (EV: EV_MODE) => {
               Step({
                 expr,
                 side_effects: [
-                  RecordStackFrame(Some(ident), Some(d2'), None),
+                  RecordStackFrame(
+                    Some(BuiltinFun.to_string(ident)),
+                    Some(d2'),
+                    None,
+                  ),
                 ],
                 kind: BuiltinAp(ident),
                 is_value: false,
@@ -1384,7 +1395,7 @@ let stepper_justification: step_kind => string =
   | FunAp => "apply function"
   | DeferredAp => "deferred application"
   | BuiltinWrap => "wrap builtin"
-  | BuiltinAp(s) => "evaluate " ++ s
+  | BuiltinAp(f) => "evaluate " ++ BuiltinFun.to_string(f)
   | UnOp(Int(Minus) | Nat(Minus) | Float(Minus) | SInt(Minus))
   | BinOp(SInt(Plus | Minus | Times | Power | Divide))
   | BinOp(Nat(Plus | Minus | Times | Power | Divide))

@@ -186,7 +186,7 @@ filter@<(label=String, value=Bool)>(fun a,b ->b, lvs).label|};
             Exp.(
               ap(
                 Forward,
-                builtin_fun("from_lvs"),
+                builtin_fun(Labels(FromLvs)),
                 list_lit([
                   asc(
                     tuple([tup_label(label("x"), int(1))]),

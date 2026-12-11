@@ -244,44 +244,44 @@ let compare_of_cls: cls => option(compare_entry) =
   | String => Some(Cmp(String, String.compare))
   | Bool => None;
 
-let compare_builtin = (cls: cls): option(string) =>
-  compare_of_cls(cls)
-  |> Option.map(~f=_ => cls_string_lower(cls) ++ "_compare");
+/* Remainder per class, for the mod builtins; dividing by zero is an error.
+ * Exhaustive on cls, like compare_of_cls. Bool and String have no mod. */
+type mod_entry =
+  | Mod(kind('a), ('a, 'a) => result('a, InvalidOperationError.t))
+    : mod_entry;
 
-let compare_builtins: list((string, compare_entry)) =
-  all_of_cls
-  |> List.filter_map(~f=cls =>
-       compare_of_cls(cls)
-       |> Option.map(~f=entry =>
-            (cls_string_lower(cls) ++ "_compare", entry)
-          )
-     );
+let mod_of_cls: cls => option(mod_entry) = {
+  let by_nonzero = (is_zero, rem, m, n) =>
+    is_zero(n) ? Error(InvalidOperationError.DivideByZero) : Ok(rem(m, n));
+  fun
+  | Int =>
+    Some(Mod(Int, by_nonzero(Bigint.equal(Bigint.zero), Bigint.(%))))
+  | SInt => Some(Mod(SInt, by_nonzero(n => n == 0, (m, n) => m mod n)))
+  | Nat =>
+    Some(Mod(Nat, by_nonzero(Bigint.equal(Bigint.zero), Bigint.(%))))
+  | Float =>
+    Some(
+      Mod(
+        Float,
+        by_nonzero(Float.equal(0.0), (m, n) =>
+          (Stdlib.modf(m /. n) |> fst) *. n
+        ),
+      ),
+    )
+  | Bool
+  | String => None;
+};
 
-let conversions_from = (from_: cls): list((string, cls)) =>
-  all_of_cls
-  |> List.filter_map(~f=to_ =>
-       if (equal_cls(from_, to_)) {
-         None;
-       } else {
-         Some((
-           cls_string_lower(to_) ++ "_of_" ++ cls_string_lower(from_),
-           to_,
-         ));
-       }
-     );
+/* The classes a value of class from_ converts to. */
+let conversions_from = (from_: cls): list(cls) =>
+  all_of_cls |> List.filter(~f=to_ => !equal_cls(from_, to_));
 
-let converter_builtins =
-  all_of_cls
-  |> List.concat_map(~f=cls1 =>
-       conversions_from(cls1)
-       |> List.map(~f=((name, cls2)) =>
-            (
-              name,
-              {
-                let.cls W(cls1) = cls1;
-                let.cls W(cls2) = cls2;
-                OneFun(cls1, cls2, convert(cls1, cls2));
-              },
-            )
-          )
-     );
+/* The conversion from one class to another; None from a class to itself. */
+let converter = (from: cls, to_: cls): option(builtin) =>
+  if (equal_cls(from, to_)) {
+    None;
+  } else {
+    let.cls W(k1) = from;
+    let.cls W(k2) = to_;
+    Some(OneFun(k1, k2, convert(k1, k2)));
+  };

@@ -311,7 +311,14 @@ module rec Exp: {
         of_menhir_ast(e),
       )
     | Use(t, e) => use(Typ.of_menhir_ast(t), of_menhir_ast(e))
-    | BuiltinFun(s) => builtin_fun(s)
+    | BuiltinFun(s) =>
+      switch (
+        Language.BuiltinFun.of_string(s)
+        |> Option.filter(~f=f => Option.is_some(Language.Builtins.fn_of(f)))
+      ) {
+      | Some(f) => builtin_fun(f)
+      | None => invalid(s)
+      }
     | Fun(p, e, name_opt) =>
       switch (name_opt) {
       | Some(name_str) =>
@@ -435,7 +442,7 @@ module rec Exp: {
     | TyAlias(tp, ty, e) =>
       TyAlias(TPat.of_core(tp), Typ.of_core(ty), of_core(e))
     | Use(ty, e) => Use(Typ.of_core(ty), of_core(e))
-    | BuiltinFun(s) => BuiltinFun(s)
+    | BuiltinFun(f) => BuiltinFun(Language.BuiltinFun.to_string(f))
     | Ap(Forward, e1, e2) => ApExp(of_core(e1), of_core(e2))
     | BinOp(op, e1, e2) =>
       BinExp(of_core(e1), Operators.of_core_op_bin(op), of_core(e2))

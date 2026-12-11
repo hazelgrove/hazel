@@ -7,9 +7,9 @@ type const = {
   imp: DHExp.t,
 };
 
+/* A builtin implemented in OCaml; Builtins.fn_of gives each BuiltinFun.t's. */
 [@deriving (show({with_path: false}), sexp)]
 type fn = {
-  name: Var.t,
   arg: Typ.term,
   ret: Typ.term,
   imp: DHExp.t => option(DHExp.t),
@@ -28,15 +28,11 @@ type hazel_fn = {
 [@deriving (show({with_path: false}), sexp)]
 type builtin =
   | Const(const)
-  | Fn(fn)
+  | Fn(BuiltinFun.t, fn)
   | HazelFn(hazel_fn);
-
-[@deriving (show({with_path: false}), sexp)]
-type forms = VarMap.t_(DHExp.t => option(DHExp.t));
 
 module Fresh = IdTagged.FreshGrammar;
 
-let fn_builtin = x => Fn(x);
 let const_builtin = x => Const(x);
 let hazel_fn_builtin = x => HazelFn(x);
 
@@ -49,9 +45,9 @@ let ctx_entry_of_builtin: builtin => Ctx.entry =
       id: Id.invalid,
       custom_statics: None,
     })
-  | Fn({name, arg, ret, custom_statics, _}) =>
+  | Fn(name, {arg, ret, custom_statics, _}) =>
     Ctx.VarEntry({
-      name,
+      name: BuiltinFun.to_string(name),
       typ: Fresh.Typ.arrow(Typ.fresh(arg), Typ.fresh(ret)),
       id: Id.invalid,
       custom_statics,
@@ -64,24 +60,20 @@ let ctx_entry_of_builtin: builtin => Ctx.entry =
       custom_statics: None,
     });
 
-let form_of_builtin:
-  builtin => option((string, TermBase.exp_t => option(TermBase.exp_t))) =
-  fun
-  | Const(_) => None
-  | Fn({name, imp, _}) => Some((name, imp))
-  | HazelFn(_) => None;
-
 let imp_of_builtin: builtin => (string, TermBase.exp_t) =
   fun
   | Const({name, imp, _}) => (name, imp)
   | HazelFn({name, imp, _}) => (name, imp)
-  | Fn({name, _}) => (name, Fresh.Exp.builtin_fun(name));
+  | Fn(name, _) => (
+      BuiltinFun.to_string(name),
+      Fresh.Exp.builtin_fun(name),
+    );
 
 let name_of_builtin: builtin => string =
   fun
   | Const({name, _})
-  | Fn({name, _})
-  | HazelFn({name, _}) => name;
+  | HazelFn({name, _}) => name
+  | Fn(name, _) => BuiltinFun.to_string(name);
 
 exception BuiltinAlreadyDefined(Var.t);
 
@@ -124,11 +116,9 @@ let float_op = (fn, d) => {
   Some(Fresh.Exp.float(fn(f)));
 };
 
-let of_atom_builtin = ((name: string, b: Atom.builtin)): builtin => {
+let of_atom_builtin = (b: Atom.builtin): fn => {
   switch (b) {
-  | OneFun(k1, k2, f) =>
-    Fn({
-      name,
+  | OneFun(k1, k2, f) => {
       arg: Atom(k1 |> Atom.cls_of_kind),
       ret: Atom(k2 |> Atom.cls_of_kind),
       imp: (d: DHExp.t) => {
@@ -139,10 +129,8 @@ let of_atom_builtin = ((name: string, b: Atom.builtin)): builtin => {
         };
       },
       custom_statics: None,
-    })
-  | TwoFun(k1, k2, k3, f) =>
-    Fn({
-      name,
+    }
+  | TwoFun(k1, k2, k3, f) => {
       arg:
         Prod([
           Atom(k1 |> Atom.cls_of_kind) |> Typ.fresh,
@@ -163,6 +151,31 @@ let of_atom_builtin = ((name: string, b: Atom.builtin)): builtin => {
           }
         ),
       custom_statics: None,
-    })
+    }
   };
+};
+
+/* The mod builtin for one class, from Atom.mod_of_cls. Its DivideByZero hole
+   holds the whole call. */
+let of_atom_mod_builtin = (cls: Atom.cls, Atom.Mod(kind, rem)): fn => {
+  arg: Prod([Atom(cls) |> Typ.fresh, Atom(cls) |> Typ.fresh]),
+  ret: Atom(cls),
+  imp:
+    binary((d1, d2) => {
+      let-unbox m = (Atom(kind), d1);
+      let-unbox n = (Atom(kind), d2);
+      Some(
+        switch (rem(m, n)) {
+        | Ok(r) => Atom(Atom.repack(kind, r)) |> Exp.fresh
+        | Error(err) =>
+          Fresh.Exp.(
+            dynamic_error_hole(
+              ap(Forward, builtin_fun(Mod(cls)), tuple([d1, d2])),
+              err,
+            )
+          )
+        },
+      );
+    }),
+  custom_statics: None,
 };
