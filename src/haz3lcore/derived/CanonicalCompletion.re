@@ -66,7 +66,10 @@
  *   deleting the second `let` of a chain must not absorb the first
  *   definition), a SORT CLAMP (a clippable interior slot shrinks to
  *   a fitting span: `let a = 1 in let b = 2 in b` with the second
- *   `let` deleted restores at `b`), and unmatched-opener crossing.
+ *   `let` deleted restores at `b`), a CONTINUATION CLAMP (what
+ *   follows the closer must continue the sort at the opener's
+ *   position: `let map : Int, Int -> Int) -> Int` restores the `(`
+ *   after the `:`, not before `map`), and unmatched-opener crossing.
  * - RULE MACHINERY (the variadic-emulation family — dissolves if
  *   case ever becomes one n-ary form): a NAKED rule tile only exists
  *   once a case is broken, so rules wall placement for shards whose
@@ -738,6 +741,45 @@ let opener_schedule =
         }
       };
     };
+    /* Continuation clamp: a closer seals its form into an operand of
+       the sort at the opener's position, so the material after the
+       closer must continue THAT sort. The frontier set can't see
+       this (it only grows: past a `:` it admits Typ forever), so
+       check each operand start from the maximal one rightward, from
+       a fresh start sort, and take the first that fits:
+       `let map : Int, Int -> Int) -> Int` restores the `(` after the
+       `:` (a Pat paren before `map` leaves `-> Int` dangling), while
+       `let map : Int, Int -> Int) = 1` still wraps the whole
+       annotated pattern. Only clippable sorts have a frontier; no
+       fitting start keeps the maximal placement. */
+    let clamp_continuation = (t: Tile.t, at, idx) =>
+      switch (Tile.nibs(t)) {
+      | (_, {shape: Concave(_), _}) => at /* not a closer */
+      | (_, {shape: Convex, _}) =>
+        let after = ListUtil.split_n(idx + 1, subseg) |> snd;
+        /* the wrapped operand's sort: its first tile's current mold */
+        let fits = j =>
+          switch (
+            Segment.next_content(~skip=Segment.skip_secondary, subseg, j)
+          ) {
+          | Some((k, Piece.Tile(o))) when k < idx =>
+            let s = Tile.mold(o).out;
+            !clippable_sort(s) || span_fits_sort(after, s);
+          | _ => true /* no evidence: don't clamp */
+          };
+        let inner_starts =
+          List.init(max(idx - at - 1, 0), ~f=k => at + 1 + k)
+          |> List.filter(~f=j =>
+               switch (List.nth_exn(subseg, j)) {
+               | Piece.Tile(_) => !operand_to_left(subseg, j)
+               | _ => false
+               }
+             );
+        switch (List.find(~f=fits, [at, ...inner_starts])) {
+        | Some(j) => j
+        | None => at
+        };
+      };
     /* Leading junction drops: a CONCAVE-LEFT leading shard (rules —
        bin-molded tiles) is shape-qualified to fill an operator hole,
        so it takes a unique sort-legal junction within its span over
@@ -875,10 +917,14 @@ let opener_schedule =
          index_of(t)
          |> Option.map(~f=idx => {
               let at =
-                clamp_sort(
+                clamp_continuation(
                   t,
-                  clamp(
-                    clamp_lines(clamp_walls(t, at_of(idx), idx), idx),
+                  clamp_sort(
+                    t,
+                    clamp(
+                      clamp_lines(clamp_walls(t, at_of(idx), idx), idx),
+                      idx,
+                    ),
                     idx,
                   ),
                   idx,
