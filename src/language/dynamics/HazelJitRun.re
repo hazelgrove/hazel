@@ -634,7 +634,7 @@ let on_retire: ref(unit => unit) = ref(() => ());
 
 /* The page draws livelits from this program now. Compared or compiled soon after, off this frame, after the paint
    (run 42651798712: compared in the view, its 29 to 47 ms came before the paint) */
-let note_program = (~has_errors=Lazy.from_val(false), e: Exp.t): unit =>
+let note_program_compiled = (~has_errors, e: Exp.t): unit =>
   if (HazelJitValue.enabled^) {
     switch (program^) {
     | Some(p) when p === e => ()
@@ -665,6 +665,15 @@ let note_program = (~has_errors=Lazy.from_val(false), e: Exp.t): unit =>
     };
   };
 
+/* (^ticket(994)) the page's program, noted whether or not compiled views are on: a livelit whose state is kept aside
+   reads its queries' periods from it (LivelitProj.requested_period), and with compiled views off it was never noted, so no
+   checkpoint came and the history table stayed empty in Matthew's Firefox (2026-12-07) */
+let page_program: ref(option(Exp.t)) = ref(None);
+let note_program = (~has_errors=Lazy.from_val(false), e: Exp.t): unit => {
+  page_program := Some(e);
+  note_program_compiled(~has_errors, e);
+};
+
 /* (^report(50)'s next step 2) the livelit whose event the compiled run answered last, by projector id: cleared as an
    event begins (LivelitProj), so the event's commit knows the page can draw it before the edit */
 let answered_for: ref(option(string)) = ref(None);
@@ -682,7 +691,20 @@ let take_answered = (~ms: float): bool => {
 
 /* A livelit's event: its new model given to its parameter and the program run; every livelit's view answer kept.
    The number of answers, or why there are none. */
-let step = (~projector: Id.t, ~model: Exp.t): result(int, string) =>
+/* A step with the new model already in JS (^ticket(994): a state kept aside, given as the store holds it, so no number
+   passes through a Hazel value without its type), or as a Hazel value, carried into JS first */
+let rec step = (~projector: Id.t, ~model: Exp.t): result(int, string) =>
+  switch (HazelJitValue.to_js(model)) {
+  | exception exn =>
+    let why =
+      "a livelit's new model has no JS form: " ++ HazelJitValue.message(exn);
+    if (HazelJitValue.enabled^) {
+      warn(why);
+    };
+    Error(why);
+  | m => step_js(~projector, ~model=m)
+  }
+and step_js = (~projector: Id.t, ~model as m: U.any): result(int, string) =>
   if (! HazelJitValue.enabled^) {
     Error("compiled views are off");
   } else {
@@ -710,14 +732,8 @@ let step = (~projector: Id.t, ~model: Exp.t): result(int, string) =>
         warn(why);
         Error(why);
       | Some(mid) =>
-        switch (HazelJitValue.to_js(model)) {
-        | exception exn =>
-          let why =
-            "a livelit's new model has no JS form: "
-            ++ HazelJitValue.message(exn);
-          warn(why);
-          Error(why);
-        | m =>
+        switch () {
+        | () =>
           U.set(c.params, Js.string(mid), m);
           Hashtbl.replace(c.given, mid, print_js(m));
           let r = Lazy.force(HazelJitValue.runtime);

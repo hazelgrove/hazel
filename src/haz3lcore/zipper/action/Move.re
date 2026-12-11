@@ -566,22 +566,74 @@ let teleport_to_boundary =
   };
 };
 
+/* (^ticket(1002)) The leftmost piece that starts on [row], searched from a
+   segment down through the children of the piece spanning that row; not
+   whitespace, which a caret cannot indicate. A deep link to a line deep in
+   a large definition (a livelit's, 700 lines) jumped to the boundary of the
+   top-level piece holding it and walked from there a token at a time,
+   thousands of tokens: the page stayed on its loading screen. */
+let rec piece_starting_on_row =
+        (~measured: Measured.t, ~row: int, seg: list(Piece.t)): option(Id.t) =>
+  List.fold_left(
+    (found, p: Piece.t) =>
+      switch (found, p) {
+      | (Some(_), _)
+      | (None, Secondary(_)) => found
+      | (None, _) =>
+        switch (Measured.find_by_id(Piece.id(p), measured), p) {
+        | (Some(m), _) when m.origin.row == row => Some(Piece.id(p))
+        | (Some(m), Tile(t)) when m.origin.row < row && row <= m.last.row =>
+          List.fold_left(
+            (f, child) =>
+              f == None ? piece_starting_on_row(~measured, ~row, child) : f,
+            None,
+            t.children,
+          )
+        | _ => None
+        }
+      },
+    None,
+    seg,
+  );
+
 let to_point = (~measured: Measured.t, ~goal: Point.t, z: t): option(t) => {
   let init = Zipper.Caret.point(measured, z);
+  let far =
+    abs(init.row - goal.row) > teleport_row_threshold
+    && Selection.is_empty(z.selection)
+    && Zipper.splice_context(z) == None;
+  /* far: straight to the first piece on the goal's row, when there is one */
+  let jumped =
+    far
+      ? switch (
+          piece_starting_on_row(
+            ~measured,
+            ~row=goal.row,
+            Zipper.unselect_and_zip(z),
+          )
+        ) {
+        | Some(id) => jump_to_id_indicated(unselect(z), id)
+        | None => None
+        }
+      : None;
   let z =
-    /* not inside a splice: the rebuild is from the whole document, which
-       the splice's own (splice-local) measured map does not describe */
-    if (abs(init.row - goal.row) > teleport_row_threshold
-        && Selection.is_empty(z.selection)
-        && Zipper.splice_context(z) == None) {
-      teleport_to_boundary(
-        ~measured,
-        ~goal,
-        ~from_above=init.row < goal.row,
-        z,
-      );
-    } else {
-      z;
+    switch (jumped) {
+    | Some(z) => z
+    | None =>
+      /* not inside a splice: the rebuild is from the whole document, which
+         the splice's own (splice-local) measured map does not describe */
+      if (abs(init.row - goal.row) > teleport_row_threshold
+          && Selection.is_empty(z.selection)
+          && Zipper.splice_context(z) == None) {
+        teleport_to_boundary(
+          ~measured,
+          ~goal,
+          ~from_above=init.row < goal.row,
+          z,
+        );
+      } else {
+        z;
+      }
     };
   to_point_walk(~measured, ~goal, z);
 };

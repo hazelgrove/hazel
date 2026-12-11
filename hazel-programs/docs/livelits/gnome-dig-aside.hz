@@ -1,0 +1,1147 @@
+# Gnome Dig (^ticket(998)): Gnome dig's rules as a livelit, its ground and #
+# ghosts drawn by the slide, its gnome by Gnome world's own Hazel drawing, #
+# all on a canvas (a <hazel-canvas> replaying a list of numbers). Click #
+# the ground, then: arrows to dig, F the lantern, L the love blast, R for #
+# the robot (🤖 Hazel plays, Dig's own robot in Hazel) #
+type GnomeArgs = (x = Float, y = Float, u = Float, d = Int, ready = Bool, moving = Bool, now = Float, diving = Bool, loves = Bool, lamp = Bool, cheer = Bool, swim = Bool, stroke = Bool, poseT = Float, hasPose = Bool, tail = Bool, wag = Float, shod = Bool, finned = Bool, pi = Float) in
+type Look = (size = Float, cap = Float, capDk = Float, brim = Float, coat = Float, coatDk = Float, cuff = Float, legFar = Float, hair = Float, hair2 = Float, hairDk = Float, brow = Float, nose = Float, beard = Bool, dress = Bool, apron = Float, braids = Bool, pigtails = Bool, ponytail = Bool, fringe = Bool, lashes = Bool, freckles = Bool, striped = Bool, stripe = Float) in
+# Gnome dig's vocabulary, which the module sees #
+# (0.0.163) Its numbers are Floats, as JavaScript's are doubles: every one a whole number (a cell, a count, a step, a seed, a place in hundredths of a cell) far under 2^53, so exact #
+# The ground: 14 cells across and 16 down, row 0 the surface (open sky), a cell numbered row by row (row times 14 plus column); each cell 0 dug out, 1 earth, 2 a gem in the earth, (0.0.72) 3 bedrock, which nothing digs. A direction: 0 up, 1 right, 2 down, 3 left #
+# A boulder: its cell; the steps until it falls (-1 resting), and whether it is falling (then the steps to its next drop) #
+type Rock = (c = Float, r = Float, wob = Float, falling = Bool) in
+# A monster: its cell, and the steps it is still stunned #
+type Mon = (c = Float, r = Float, stun = Float) in
+# (0.0.68) An animal in the ground: its kind (as in the scene: 15 the mole, 17 the rabbit, 19 the badger), its cell, the steps to its next drop as it falls (-1 resting), and (0.0.69) the steps to its next move away from the sunlight in a hole (-1 none) #
+type Animal = (kind = Float, c = Float, r = Float, fall = Float, walk = Float) in
+# A game: you (your cell, the way you face, the steps to your next move), the ground, the boulders, the monsters, the gems left, the points, the lives, the level, the stream's seed, the steps until the lantern flashes again, the steps to the monsters' next move and how many between their moves, the steps you still wait after being caught, whether the game is over, what happened this step (0 nothing, 1 a gem, 2 you caught, 3 a level cleared, 4 a monster caught, 5 a monster squashed, 6 a boulder landed, 7 a flash; 0.0.68: 8 a boulder fell on an animal, the level lost, 9 out of breath under the water, 10 the diving gear found; 0.0.70: 11 a monster burnt up in the sunlight; 0.0.71: 12 the love shooter found; 0.0.73: 13 the lantern found; 0.0.74: 14 monsters won over by the love blast), and the steps; (0.0.68) the animals, the row the ground water starts at (16 none), the diving gear's cell (-1 none, or taken), whether you have it, and your breath (100 steps of it); (0.0.71) the love shooter's cell (-1 none, or taken), and whether you have it; (0.0.73) the lantern's cell (-1 none, or taken), and whether you have it; (0.0.74) the steps until the love blast can fire again, and how many cells its hearts flew this step (-1 none fired) #
+type Game = (px = Float, py = Float, pd = Float, pwait = Float, cells = [Float], rocks = [Rock], mons = [Mon], gems = Float, score = Float, lives = Float, level = Float, seed = Float, flash = Float, mwait = Float, mpace = Float, dead = Float, over = Bool, hit = Float, t = Float, animals = [Animal], wt = Float, gear = Float, diving = Bool, air = Float, lover = Float, loves = Bool, lamp = Float, lantern = Bool, blast = Float, beam = Float) in
+# The robot's choice for a step: a way to go (-1 none), whether to flash the lantern, and (0.0.74) whether to fire the love blast #
+type Choice = (dir = Float, flash = Bool, blast = Bool) in
+# (0.0.63) The scene the page draws behind the game, which the rules do not see (module Scene). A line of it (a root, a thread of mycelium, a tunnel of a burrow): from x0, y0 to x1, y1, and its width, all in hundredths of a cell (x 0 to 1400 across; y 100 the ground's surface, 1600 the bottom, the sky above 100) #
+type Line = (x0 = Float, y0 = Float, x1 = Float, y1 = Float, w = Float) in
+# A thing in it: its kind (on top, 0 an oak, 1 a pine, 2 a birch, 3 a bush, 4 grass, 5 a flower, 6 a fern, 7 a red-capped mushroom, 8 a brown one, 9 an anthill; below, 11 an ants' chamber, 12 a worm, 13 a grub, 14 a beetle, 15 a mole, 16 its chamber, 17 a rabbit, 18 its chamber, 19 a badger, 20 its sett's chamber), where it is, its size, and a number to vary it by #
+type Thing = (kind = Float, x = Float, y = Float, size = Float, v = Float) in
+# A level's scene: the things on top; the roots, the threads of mycelium, the burrows' tunnels, the ants' tunnels, the mole's run; the things below #
+type Scene = (above = [Thing], roots = [Line], threads = [Line], burrows = [Line], ants = [Line], run = [Line], below = [Thing]) in
+# A game waiting for its first step, or being played #
+type DigPlay = + Waiting + Playing(Game) in
+
+let ^dig = {
+  # Gnome dig (Deep dig until 0.0.61): a level's ground made by chance (earth, gems, boulders, monsters in their pockets), and one step of the game (1/60 of a second): you dig a cell at a time; a boulder dug under wobbles, then falls, squashing what it lands on; the monsters follow the tunnels toward you, now and then burrowing (never into a gem); your lantern's flash stuns every monster within three cells of you, and a stunned one is caught by walking into it; and a robot that plays it, for 🤖 Hazel plays. (0.0.60, Matthew: "if the AI cannot clear every level, that implies that the levels that are too challenging to clear need a redesign to be clearable": the lantern all around you, at most four monsters, never faster than you dig, burrowing half as often; the robot clears every level of 200 grounds each, the first twelve) #
+  # (0.0.163) Its numbers are Floats, under use Float in, as JavaScript's are doubles: every one a whole number far under 2^53, so exact (the largest, a seed times 48271 in next, about 1.0e14; exact for any seed under 1.8e11, and the page's are under 2.1e9). A division is the floor of its quotient, and md the remainder after it, where the number divided is never below zero (a seed, a cell, a level, the steps: so every md here), the same as an Int division's; and quot, the quotient truncated toward zero as an Int division's was, where it might be (not float_mod, which the interpreter works out inexactly) #
+  let w : Float = 14;
+  let h : Float = 16;
+  let md : (Float, Float) -> Float = fun (a, b) -> use Float in a - floor(a / b) * b;
+  let quot : (Float, Float) -> Float = fun (a, b) -> use Float in if a < 0 then 0 - floor((0 - a) / b) else floor(a / b);
+  let next : Float -> Float = fun s -> use Float in md(s * 48271, 2147483647);
+  let absi : Float -> Float = fun v -> use Float in if v < 0 then 0 - v else v;
+  let at : ([Float], Float) -> Float = fun (xs, i) -> use Float in case xs | [] => 1 | x :: rest => if i <= 0 then x else at(rest, i - 1) end;
+  let set_at : ([Float], Float, Float) -> [Float] = fun (xs, i, v) -> use Float in case xs | [] => [] | x :: rest => if i <= 0 then v :: rest else x :: set_at(rest, i - 1, v) end;
+  let dx : Float -> Float = fun d -> use Float in if d == 1 then 1 else if d == 3 then 0 - 1 else 0;
+  let dy : Float -> Float = fun d -> use Float in if d == 0 then 0 - 1 else if d == 2 then 1 else 0;
+  let inside : (Float, Float) -> Bool = fun (c, r) -> use Float in c >= 0 && c < w && r >= 0 && r < h;
+  let cell : ([Float], Float, Float) -> Float = fun (cs, c, r) -> use Float in if inside(c, r) then at(cs, r * w + c) else 1;
+  let rock_at : ([Rock], Float, Float) -> Bool = fun (rs, c, r) -> case rs | [] => false | x :: rest => (x.c == c && x.r == r) || rock_at(rest, c, r) end;
+  let mon_at : ([Mon], Float, Float) -> Bool = fun (ms, c, r) -> case ms | [] => false | m :: rest => (m.c == c && m.r == r) || mon_at(rest, c, r) end;
+  let awake_at : ([Mon], Float, Float) -> Bool = fun (ms, c, r) -> use Float in case ms | [] => false | m :: rest => (m.c == c && m.r == r && m.stun <= 0) || awake_at(rest, c, r) end;
+  # (0.0.68) an animal in a cell #
+  let animal_at : ([Animal], Float, Float) -> Bool = fun (ans, c, r) -> case ans | [] => false | a :: rest => (a.c == c && a.r == r) || animal_at(rest, c, r) end;
+  let count_gems : [Float] -> Float = fun cs -> use Float in case cs | [] => 0 | x :: rest => (if x == 2 then 1 else 0) + count_gems(rest) end;
+  # ---- A level's ground ---- #
+  let ground_from : Float -> [Float] = fun i -> use Float in if i >= w * h then [] else (if i < w then 0 else 1) :: ground_from(i + 1);
+  # n monsters by chance, each in a pocket of three dug cells (rows 5 to 14) #
+  let pockets : (Float, Float, [Float], [Mon]) -> ([Float], [Mon], Float) = fun (n, seed, cs, ms) -> use Float in
+    if n <= 0 then (cs, ms, seed) else
+    let s1 = next(seed) in
+    let c = 1 + md(floor(s1 / 7), w - 4) in let r = 5 + md(floor(s1 / 1000), 10) in
+    if cell(cs, c + 1, r) == 0 then pockets(n, s1, cs, ms) else
+    pockets(n - 1, s1, set_at(set_at(set_at(cs, r * w + c, 0), r * w + c + 1, 0), r * w + c + 2, 0), (c = c + 1, r = r, stun = 0) :: ms);
+  # n gems by chance in the earth (rows 2 to 15) #
+  let gems_in : (Float, Float, [Float]) -> ([Float], Float) = fun (n, seed, cs) -> use Float in
+    if n <= 0 then (cs, seed) else
+    let s1 = next(seed) in
+    let c = md(floor(s1 / 7), w) in let r = 2 + md(floor(s1 / 1000), h - 2) in
+    if cell(cs, c, r) != 1 then gems_in(n, s1, cs) else gems_in(n - 1, s1, set_at(cs, r * w + c, 2));
+  # n boulders by chance in the earth (rows 2 to 12), each resting in a cell of its own #
+  let rocks_in : (Float, Float, [Float], [Rock]) -> ([Float], [Rock], Float) = fun (n, seed, cs, rs) -> use Float in
+    if n <= 0 then (cs, rs, seed) else
+    let s1 = next(seed) in
+    let c = md(floor(s1 / 7), w) in let r = 2 + md(floor(s1 / 1000), 11) in
+    if cell(cs, c, r) != 1 || cell(cs, c, r + 1) != 1 || rock_at(rs, c, r) then rocks_in(n, s1, cs, rs) else
+    rocks_in(n - 1, s1, set_at(cs, r * w + c, 0), (c = c, r = r, wob = 0 - 1, falling = false) :: rs);
+  # (0.0.68; Matthew: "if a rock falls on an animal in the ground (not a ghost), we lose the level") the animals, each by chance in a cell of earth of its own: the rabbit in rows 2 to 4, the mole in rows 5 to 8, the badger in rows 12 to 14, or, with ground water at row wt, in the three rows just above it; never in the diving gear's column, gc #
+  let animals_in : ([Float], Float, [Float], Float, Float, [Animal]) -> ([Animal], Float) = fun (kinds, seed, cs, wt, gc, acc) -> use Float in
+    case kinds
+    | [] => (acc, seed)
+    | k :: rest =>
+      let s1 = next(seed) in
+      let c = md(floor(s1 / 7), w) in
+      let r = (if k == 17 then 2 + md(floor(s1 / 1000), 3) else if k == 15 then 5 + md(floor(s1 / 1000), 4) else if wt < h then wt - 3 + md(floor(s1 / 1000), 3) else 12 + md(floor(s1 / 1000), 3)) in
+      if cell(cs, c, r) != 1 || c == gc || animal_at(acc, c, r) then animals_in(kinds, s1, cs, wt, gc, acc)
+      else animals_in(rest, s1, cs, wt, gc, (kind = k, c = c, r = r, fall = 0 - 1, walk = 0 - 1) :: acc)
+    end;
+  # (0.0.72; Matthew: "let's also add, for more challenging levels (more so in later levels), some squares of 'bedrock' that cannot be dug --- preventing sunlight from reaching ghosts under them") a level's bedrock (cells of 3), over earth only: from the second level on, over each monster's pocket, by chance, a run of it in the row above, five long, as likely as the level is high in tens (on the tenth level and after, always); and then k runs more by chance, 2 to 4 long, in rows 3 to 14. Nothing digs it, the light does not pass it. A run is left out where it would touch bedrock already laid, even at a corner, so that no runs join into a wall that would cut some of the ground off #
+  let bedrock : ([Float], [Mon], Float, Float, Float) -> ([Float], Float) = fun (cs, ms, k, lv, seed) -> use Float in
+    let lay : ([Float], Float, Float, Float) -> [Float] = fun (l, c, r, n) -> if n <= 0 then l else lay((if inside(c, r) && cell(l, c, r) == 1 then set_at(l, r * w + c, 3) else l), c + 1, r, n - 1) in
+    let near : ([Float], Float, Float, Float) -> Bool = fun (l, c, r, n) -> if n < 0 - 1 then false else (cell(l, c + n, r - 1) == 3 || cell(l, c + n, r) == 3 || cell(l, c + n, r + 1) == 3 || near(l, c, r, n - 1)) in
+    let slab : ([Float], Float, Float, Float) -> [Float] = fun (l, c, r, n) -> if near(l, c, r, n) then l else lay(l, c, r, n) in
+    case ms
+    | m :: rest => (let s1 = next(seed) in bedrock((if lv >= 1 && md(floor(s1 / 7), 10) < lv then slab(cs, m.c - 2, m.r - 1, 5) else cs), rest, k, lv, s1))
+    | [] => if k <= 0 then (cs, seed) else (let s1 = next(seed) in bedrock(slab(cs, md(floor(s1 / 7), w), 3 + md(floor(s1 / 1000), 12), 2 + md(floor(s1 / 31), 3)), [], k - 1, lv, s1))
+    end;
+  # (0.0.72) the cells you can get to from the top (cell 7, row 0), round the bedrock and the boulders: a list as long as the ground, 1 for each, spreading from the frontier #
+  let reach : ([Float], [Rock], [Float], [Float]) -> [Float] = fun (cs, rs, frontier, got) -> use Float in
+    case frontier
+    | [] => got
+    | i :: rest =>
+      let c = md(i, w) in let r = floor(i / w) in
+      let add : ([Float], [Float], Float) -> ([Float], [Float]) = fun (f, gt, d) -> (let c1 = c + dx(d) in let r1 = r + dy(d) in let k = r1 * w + c1 in
+        if inside(c1, r1) && at(gt, k) == 0 && cell(cs, c1, r1) != 3 && !rock_at(rs, c1, r1) then (k :: f, set_at(gt, k, 1)) else (f, gt)) in
+      let (f0, g0) = add(rest, got, 0) in let (f1, g1) = add(f0, g0, 1) in let (f2, g2) = add(f1, g1, 2) in let (f3, g3) = add(f2, g2, 3) in
+      reach(cs, rs, f3, g3)
+    end;
+  # a level: the surface open, a shaft down from the middle, then monsters (2, one more every other level, up to 4), gems (10, two more a level, up to 18) and boulders (5, one more a level, up to 8); the monsters move a cell every 14 steps on the first level, 13 on the second, then 12 (as long as you take to dig a cell). (0.0.68; Matthew: "let's include a ground-water element on some levels -- not all of them. the ground water forces the gnome to need diving equipment that's set in that level, at place where the gnome can get it before drowning, by expert play") From the second level on, half the levels by chance have ground water from row 10 or 11 down: every dug cell there is under water. Their diving gear lies three or four cells under the water, in a column no boulder is in (and no bedrock: any there is earth again), so that from the cell above the water, digging straight down to it takes 36 or 48 steps of your 100 steps of breath. (0.0.73; Matthew: "let's have the lantern stun be another thing to get in the level -- not there by default, except in first 3 levels") On the first three levels you have your lantern from the start; from the fourth on, it lies in the earth near the top, rows 2 to 4, columns 3 to 11 (a short way from the shaft you start in, to get before the monsters come up), in a cell you can get to from the top round the bedrock and the boulders (not an animal's, not the gear's column, not the love shooter's), and you have it once you walk into it. (0.0.72) A gem that cannot be got to from the top, round the bedrock and the boulders, is earth again. Then the animals. (0.0.71; Matthew: "let's also have a love shooter --- another item in some levels") From the second level on, half the levels by chance have a love shooter, in a cell of earth in rows 3 to 8 (not an animal's, not the gear's column). hit: what to show as the level starts #
+  let level_of : (Float, Float, Float, Float, Float, Float) -> Game = fun (lv, seed, score, lives, t, hit) -> use Float in
+    let mini : (Float, Float) -> Float = fun (a, b) -> if a < b then a else b in
+    let cs0 = set_at(set_at(ground_from(0), w + 7, 0), 2 * w + 7, 0) in
+    let (cs1, ms, s1) = pockets(mini(2 + floor(lv / 2), 4), next(seed + 1), cs0, []) in
+    let (csb, sb) = bedrock(cs1, ms, mini(floor(lv / 2), 6), lv, s1) in
+    let (cs2, s2) = gems_in(mini(10 + 2 * lv, 18), sb, csb) in
+    let (cs3a, rs, s3) = rocks_in(mini(5 + lv, 8), s2, cs2, []) in
+    let zeros : Float -> [Float] = fun i -> if i >= w * h then [] else 0 :: zeros(i + 1) in
+    let prune : ([Float], [Float]) -> [Float] = fun (l, o) -> case l | [] => [] | v :: rest => (case o | [] => [] | x :: orest => (if v == 2 && x == 0 then 1 else v) :: prune(rest, orest) end) end in
+    let okmap = reach(cs3a, rs, [7], set_at(zeros(0), 7, 1)) in
+    let cs3 = (if lv >= 1 then prune(cs3a, okmap) else cs3a) in
+    let wt = (if lv >= 1 && md(floor(s3 / 13), 2) == 0 then 10 + md(floor(s3 / 17), 2) else h) in
+    let free_col : Float -> Float = fun c -> (let rocky : [Rock] -> Bool = fun l -> case l | [] => false | x :: more => x.c == md(c, w) || rocky(more) end in if rocky(rs) then free_col(c + 1) else md(c, w)) in
+    let gc = (if wt < h then free_col(md(floor(s3 / 19), w)) else 0 - 1) in
+    let unstone : ([Float], Float) -> [Float] = fun (l, r) -> if r >= h then l else unstone((if cell(l, gc, r) == 3 then set_at(l, r * w + gc, 1) else l), r + 1) in
+    let cs4 = (if gc >= 0 then unstone(cs3, 0) else cs3) in
+    let (ans, s4) = animals_in([17, 15, 19], next(s3 + 5), cs4, wt, gc, []) in
+    let spot : Float -> Float = fun s -> (let s1 = next(s) in let c = md(floor(s1 / 7), w) in let r = 3 + md(floor(s1 / 1000), 6) in
+      if cell(cs4, c, r) == 1 && !animal_at(ans, c, r) && c != gc then r * w + c else spot(s1)) in
+    let lamp_spot : (Float, Float) -> Float = fun (s, n) -> (let s1 = next(s) in let c = 3 + md(floor(s1 / 7), 9) in let r = 2 + md(floor(s1 / 1000), 3) in
+      if cell(cs4, c, r) == 1 && !animal_at(ans, c, r) && c != gc && (n > 400 || at(okmap, r * w + c) == 1) then r * w + c else lamp_spot(s1, n + 1)) in
+    let love = (if lv >= 1 && md(floor(s3 / 29), 2) == 0 then spot(s3 + 11) else 0 - 1) in
+    (px = 7, py = 0, pd = 2, pwait = 0, cells = cs4, rocks = rs, mons = ms, gems = count_gems(cs4), score = score, lives = lives, level = lv, seed = s4,
+     flash = 0, mwait = 30, mpace = (let p = 14 - lv in if p < 12 then 12 else p), dead = 0, over = false, hit = hit, t = t,
+     animals = ans, wt = wt, gear = (if wt < h then (wt + 2 + md(floor(s3 / 23), 2)) * w + gc else 0 - 1), diving = false, air = 100,
+     lover = love, loves = false,
+     lamp = (if lv < 3 then 0 - 1 else (let l = lamp_spot(s3 + 13, 0) in if l == love then lamp_spot(s3 + 17, 0) else l)), lantern = lv < 3, blast = 0, beam = 0 - 1);
+  let start : Float -> Game = fun seed -> use Float in level_of(0, seed, 0, 3, 0, 0);
+  # ---- The boulders ---- #
+  # each boulder a step on: resting over a dug cell (no boulder there), it wobbles 40 steps, then falls a cell every 4 steps ((0.0.74; Matthew: "things like rocks and creatures should fall slower in water") every 10 under the ground water, row wt and down); a monster it lands on is squashed (200 points); on you, you are caught; on an animal (0.0.68), the level is lost; where it cannot fall further it crumbles. The boulders, the monsters left, the points, whether you were caught, whether one squashed (5), landed (6) or fell on an animal (8) #
+  let roll : ([Rock], [Rock], [Float], [Mon], [Animal], Float, Float, Float, Float, Bool, Float) -> ([Rock], [Mon], Float, Bool, Float) = fun (rs, kept, cs, ms, ans, wt, px, py, score, hurt, ev) -> use Float in
+    case rs
+    | [] => (kept, ms, score, hurt, ev)
+    | x :: rest =>
+      let open = cell(cs, x.c, x.r + 1) == 0 && !rock_at(rest, x.c, x.r + 1) && !rock_at(kept, x.c, x.r + 1) in
+      if !x.falling then
+        (if !open then roll(rest, (c = x.c, r = x.r, wob = 0 - 1, falling = false) :: kept, cs, ms, ans, wt, px, py, score, hurt, ev)
+         else if x.wob < 0 then roll(rest, (c = x.c, r = x.r, wob = 40, falling = false) :: kept, cs, ms, ans, wt, px, py, score, hurt, ev)
+         else if x.wob <= 1 then roll(rest, (c = x.c, r = x.r, wob = (if x.r >= wt then 10 else 4), falling = true) :: kept, cs, ms, ans, wt, px, py, score, hurt, ev)
+         else roll(rest, (c = x.c, r = x.r, wob = x.wob - 1, falling = false) :: kept, cs, ms, ans, wt, px, py, score, hurt, ev))
+      else if x.wob > 1 then roll(rest, (c = x.c, r = x.r, wob = x.wob - 1, falling = true) :: kept, cs, ms, ans, wt, px, py, score, hurt, ev)
+      else if !open then roll(rest, kept, cs, ms, ans, wt, px, py, score, hurt, (if ev == 0 then 6 else ev))
+      else
+        (let r1 = x.r + 1 in
+         let squash = mon_at(ms, x.c, r1) in
+         let ms2 = (if squash then (let drop : [Mon] -> [Mon] = fun l -> case l | [] => [] | m :: more => if m.c == x.c && m.r == r1 then drop(more) else m :: drop(more) end in drop(ms)) else ms) in
+         roll(rest, (c = x.c, r = r1, wob = (if r1 >= wt then 10 else 4), falling = true) :: kept, cs, ms2, ans, wt, px, py, score + (if squash then 200 else 0), hurt || (px == x.c && py == r1),
+              (if ev == 8 || animal_at(ans, x.c, r1) then 8 else if squash then 5 else ev)))
+    end;
+  # (0.0.69; Matthew: "can we make shafts of light that come into the holes, from the actual position of the sun", "the animals move away from the light in the hole") whether the sun shines into a cell: a straight line from its middle to the sun (as the page draws it, 1220 across and 210 above the ground, in hundredths of a cell), in steps of a sixth of a cell or so, passing through nothing but dug cells with no boulder, until it is above the ground #
+  let sunlit : ([Float], [Rock], Float, Float) -> Bool = fun (cs, rs, c, r) -> use Float in
+    let x0 = c * 100 + 50 in let y0 = r * 100 + 50 in
+    let ex = 1220 - x0 in let ey = 0 - 210 - y0 in
+    let n = (let a = absi(ex) in let b = absi(ey) in floor((if a > b then a else b) / 16) + 1) in
+    let go : Float -> Bool = fun i -> if i > n then true else
+      (let qx = x0 + quot(ex * i, n) in let qy = y0 + quot(ey * i, n) in
+       if qy < 100 then true else if qx < 0 || qx >= 1400 then false else
+       if cell(cs, floor(qx / 100), floor(qy / 100)) != 0 || rock_at(rs, floor(qx / 100), floor(qy / 100)) then false else go(i + 1)) in
+    go(1);
+  # (0.0.68; Matthew: "when the dirt is removed, the worms and moles, etc, should drop down") the animals a step on: one whose own cell is dug out, over a dug cell (no boulder, no animal in it), drops into it, then a cell every 4 steps (0.0.74: every 10 under the ground water). (0.0.69) One lying in a hole in the sunlight gets up and, every 20 steps, walks a cell along to the side (0.0.72: never under a loose or falling boulder): to a dug cell in the shade, the one away from the sun first, or else, none in the shade, away from the sun; in the shade, or held by the earth, it rests #
+  let settle : ([Animal], [Animal], [Float], [Rock], Float) -> [Animal] = fun (ans, all, cs, rs, wt) -> use Float in
+    case ans
+    | [] => []
+    | a :: rest =>
+      let open = cell(cs, a.c, a.r) == 0 && cell(cs, a.c, a.r + 1) == 0 && !rock_at(rs, a.c, a.r + 1) && !animal_at(all, a.c, a.r + 1) in
+      let still : Float -> Animal = fun wk -> (kind = a.kind, c = a.c, r = a.r, fall = 0 - 1, walk = wk) in
+      (if open then (if a.fall > 1 then (kind = a.kind, c = a.c, r = a.r, fall = a.fall - 1, walk = 0 - 1) else (kind = a.kind, c = a.c, r = a.r + 1, fall = (if a.r + 1 >= wt then 10 else 4), walk = 0 - 1))
+       else if cell(cs, a.c, a.r) != 0 || !sunlit(cs, rs, a.c, a.r) then still(0 - 1)
+       else if a.walk > 1 then still(a.walk - 1)
+       else if a.walk < 0 then still(20)
+       else
+         (let loose : ([Rock], Float) -> Bool = fun (l, k) -> case l | [] => false | x :: more => (x.c == k && x.r < a.r && (x.falling || x.wob >= 0)) || loose(more, k) end in
+          let free : Float -> Bool = fun d -> (let k = a.c + d in inside(k, a.r) && cell(cs, k, a.r) == 0 && !rock_at(rs, k, a.r) && !animal_at(all, k, a.r) && !loose(rs, k)) in
+          let shade : Float -> Bool = fun d -> free(d) && !sunlit(cs, rs, a.c + d, a.r) in
+          let back = (if a.c * 100 + 50 < 1220 then 0 - 1 else 1) in
+          let d = (if shade(back) then back else if shade(0 - back) then 0 - back else if free(back) then back else if free(0 - back) then 0 - back else 0) in
+          (kind = a.kind, c = a.c + d, r = a.r, fall = 0 - 1, walk = 20))) :: settle(rest, all, cs, rs, wt)
+    end;
+  # ---- The monsters ---- #
+  # a monster's move: of the four ways, the dug cells (no boulder) nearer you, (0.0.70; Matthew: "let's have the ghosts run away from sunlight too", "or burn in it") but never into the sunlight, and (0.0.71; Matthew: "when the gnome has it, they automatically shoot love at the ghosts when they are nearby and they run away like sunlight") with your love shooter, within three cells of you, away from you, to the shaded cell farthest; now and then (an eighth of its moves, by chance) it burrows a cell through the earth toward you, digging it, but never into a gem, bedrock or an animal; a stunned one waits. One caught in the sunlight (the ground dug open round it) runs from it, to the cell in the shade nearest you; with none, or stunned, it burns up (true) #
+  let toward : (Mon, [Float], [Rock], [Animal], Float, Float, Float, Bool) -> (Mon, [Float], Bool) = fun (m, cs, rs, ans, px, py, luck, loves) -> use Float in
+    let dist : Float -> Float = fun d -> (let c = m.c + dx(d) in let r = m.r + dy(d) in absi(c - px) + absi(r - py)) in
+    let free : Float -> Bool = fun d -> (let c = m.c + dx(d) in let r = m.r + dy(d) in inside(c, r) && cell(cs, c, r) == 0 && !rock_at(rs, c, r)) in
+    let shade : Float -> Bool = fun d -> free(d) && !sunlit(cs, rs, m.c + dx(d), m.r + dy(d)) in
+    let best : (Float, Float, Float) -> Float = fun (d, bd, bv) -> if d > 3 then bd else (let v = dist(d) in if shade(d) && v < bv then best(d + 1, d, v) else best(d + 1, bd, bv)) in
+    if sunlit(cs, rs, m.c, m.r) then
+      (let d1 = best(0, 0 - 1, 1000) in
+       if m.stun <= 0 && d1 >= 0 then ((c = m.c + dx(d1), r = m.r + dy(d1), stun = 0), cs, false) else (m, cs, true)) else
+    if m.stun > 0 then (m, cs, false) else
+    let now = absi(m.c - px) + absi(m.r - py) in
+    if loves && now <= 3 then
+      (let far : (Float, Float, Float) -> Float = fun (d, bd, bv) -> if d > 3 then bd else (let v = dist(d) in if shade(d) && v > bv then far(d + 1, d, v) else far(d + 1, bd, bv)) in
+       let d3 = far(0, 0 - 1, now) in
+       if d3 >= 0 then ((c = m.c + dx(d3), r = m.r + dy(d3), stun = 0), cs, false) else (m, cs, false)) else
+    let d = best(0, 0 - 1, now + (if md(luck, 3) == 0 then 1 else 0)) in
+    if d >= 0 then ((c = m.c + dx(d), r = m.r + dy(d), stun = 0), cs, false) else
+    if md(floor(luck / 3), 8) == 0 then
+      (let dd = (if absi(m.c - px) > absi(m.r - py) then (if px > m.c then 1 else 3) else (if py > m.r then 2 else 0)) in
+       let c = m.c + dx(dd) in let r = m.r + dy(dd) in
+       if inside(c, r) && !rock_at(rs, c, r) && r > 0 && cell(cs, c, r) <= 1 && !animal_at(ans, c, r) then ((c = c, r = r, stun = 0), set_at(cs, r * w + c, 0), false) else (m, cs, false))
+    else (m, cs, false);
+  # (the monsters, each a move; those burnt up gone, and how many) #
+  let move_mons : ([Mon], [Float], [Rock], [Animal], Float, Float, Float, Bool) -> ([Mon], [Float], Float) = fun (ms, cs, rs, ans, px, py, seed, loves) -> use Float in
+    case ms | [] => ([], cs, 0) | m :: rest => (let (m2, cs2, burnt) = toward(m, cs, rs, ans, px, py, md(floor(seed / 11), 1000), loves) in let (more, cs3, n) = move_mons(rest, cs2, rs, ans, px, py, next(seed), loves) in ((if burnt then more else m2 :: more), cs3, n + (if burnt then 1 else 0))) end;
+  let tick_stun : [Mon] -> [Mon] = fun ms -> use Float in case ms | [] => [] | m :: rest => (c = m.c, r = m.r, stun = (if m.stun > 0 then m.stun - 1 else 0)) :: tick_stun(rest) end;
+  # the lantern's flash: every monster within three cells of you (across and down together), whatever is between, stunned for 180 steps #
+  let reach : (Mon, Float, Float) -> Float = fun (m, px, py) -> use Float in absi(m.c - px) + absi(m.r - py);
+  let stun_near : ([Mon], Float, Float) -> [Mon] = fun (ms, px, py) -> use Float in
+    case ms | [] => [] | m :: rest => (let d = reach(m, px, py) in (c = m.c, r = m.r, stun = (if d >= 1 && d <= 3 then 180 else m.stun))) :: stun_near(rest, px, py) end;
+  let catch_at : ([Mon], Float, Float) -> [Mon] = fun (ms, c, r) -> use Float in case ms | [] => [] | m :: rest => if m.c == c && m.r == r && m.stun > 0 then rest else m :: catch_at(rest, c, r) end;
+  # (0.0.74; Matthew, on making the love shooter "more powerful" than the lantern: yes to a blast) how far the love blast's hearts fly from cell (c, r) the way d: the dug cells, with no boulder, straight on from it, until earth, bedrock, a boulder or the edge #
+  let ray : ([Float], [Rock], Float, Float, Float) -> Float = fun (cs, rs, c, r, d) -> use Float in
+    let c1 = c + dx(d) in let r1 = r + dy(d) in
+    if inside(c1, r1) && cell(cs, c1, r1) == 0 && !rock_at(rs, c1, r1) then 1 + ray(cs, rs, c1, r1, d) else 0;
+  # ---- One step ---- #
+  # want: a way to go (-1 none): you turn to it, and every 8 steps move a cell, digging earth (12 steps) and taking a gem (50 points); not into a boulder or bedrock. A stunned monster walked into is caught (100 points). flash: the lantern, every 60 steps, (0.0.73) once you have it. Then the boulders, the animals, then the monsters (every mpace steps); an awake monster in your cell catches you: a life gone, 90 steps waiting, then back at the top; the last life ends the game. (0.0.68) Under the ground water without the diving gear you hold your breath, 100 steps of it, back again as soon as you are out; out of breath, you are caught as by a monster. Walking into the gear's cell, you have it for the rest of the level. A boulder falling on an animal loses the level: a life gone, and the level begins again, new. (0.0.70) A monster burnt up in the sunlight: 150 points. (0.0.71) Walking into the love shooter's cell, you have it for the rest of the level, with the diving gear too. (0.0.74) blast: with the love shooter, every 120 steps, a stream of hearts from your cell straight on the way you face, as far as the dug cells go (ray); every monster in them, stunned or not, is won over and leaves the level, 200 points each. Every gem taken: the next level, 300 points #
+  let step : (Game, Float, Bool, Bool) -> Game = fun (g, want, flash, blast) -> use Float in
+    if g.over then g else
+    if g.dead > 0 then
+      (px = (if g.dead == 1 then 7 else g.px), py = (if g.dead == 1 then 0 else g.py), pd = g.pd, pwait = 0, cells = g.cells, rocks = g.rocks, mons = g.mons, gems = g.gems,
+       score = g.score, lives = g.lives, level = g.level, seed = g.seed, flash = g.flash, mwait = g.mwait, mpace = g.mpace, dead = g.dead - 1, over = false, hit = 0, t = g.t + 1,
+       animals = settle(g.animals, g.animals, g.cells, g.rocks, g.wt), wt = g.wt, gear = g.gear, diving = g.diving, air = 100, lover = g.lover, loves = g.loves, lamp = g.lamp, lantern = g.lantern, blast = g.blast, beam = 0 - 1)
+    else
+    let pd = (if want >= 0 && want <= 3 then want else g.pd) in
+    let go = g.pwait <= 0 && want >= 0 && want <= 3 in
+    let nc = g.px + dx(pd) in let nr = g.py + dy(pd) in
+    let can = go && inside(nc, nr) && !rock_at(g.rocks, nc, nr) && cell(g.cells, nc, nr) != 3 in
+    let kind = (if can then cell(g.cells, nc, nr) else 0) in
+    let px = (if can then nc else g.px) in let py = (if can then nr else g.py) in
+    let cs0 = (if can && kind != 0 then set_at(g.cells, nr * w + nc, 0) else g.cells) in
+    let gem = can && kind == 2 in
+    let caught_mon = can && mon_at(g.mons, px, py) && !awake_at(g.mons, px, py) in
+    let ms0 = (if caught_mon then catch_at(g.mons, px, py) else g.mons) in
+    let pwait = (if can then (if kind != 0 then 12 else 8) else if g.pwait > 0 then g.pwait - 1 else 0) in
+    let got_lamp = g.lamp >= 0 && py * w + px == g.lamp in
+    let lantern = g.lantern || got_lamp in
+    let flashing = flash && g.flash <= 0 && lantern in
+    let firing = blast && g.loves && g.blast <= 0 in
+    let beam = (if firing then ray(cs0, g.rocks, px, py, pd) else 0 - 1) in
+    let struck : Mon -> Bool = fun m -> (let k = (m.c - px) * dx(pd) + (m.r - py) * dy(pd) in k >= 1 && k <= beam && (if dx(pd) == 0 then m.c == px else m.r == py)) in
+    let sift : [Mon] -> ([Mon], Float) = fun l -> case l | [] => ([], 0) | m :: more => (let (kept, n) = sift(more) in if struck(m) then (kept, n + 1) else (m :: kept, n)) end in
+    let (msw, won) = (if firing then sift(ms0) else (ms0, 0)) in
+    let ms1 = tick_stun(if flashing then stun_near(msw, px, py) else msw) in
+    let (rs, ms2, sc1, squashed_me, rev) = roll(g.rocks, [], cs0, ms1, g.animals, g.wt, px, py, g.score + (if gem then 50 else 0) + (if caught_mon then 100 else 0) + 200 * won, false, 0) in
+    let ans = settle(g.animals, g.animals, cs0, rs, g.wt) in
+    let moving = g.mwait <= 1 in
+    let s1 = next(g.seed) in
+    let got_love = g.lover >= 0 && py * w + px == g.lover in
+    let loves = g.loves || got_love in
+    let (ms3, cs1, burnt) = (if moving then move_mons(ms2, cs0, rs, ans, px, py, s1, loves) else (ms2, cs0, 0)) in
+    let sc2 = sc1 + 150 * burnt in
+    let got = g.gear >= 0 && py * w + px == g.gear in
+    let diving = g.diving || got in
+    let wet = py >= g.wt && !diving in
+    let air = (if wet then g.air - 1 else 100) in
+    let mon_caught = squashed_me || awake_at(ms3, px, py) in
+    let caught = mon_caught || (wet && air <= 0) in
+    let lost = rev == 8 in
+    let gems = count_gems(cs1) in
+    let lives = (if caught || lost then g.lives - 1 else g.lives) in
+    if lost && lives > 0 then level_of(g.level, s1, sc2, lives, g.t + 1, 8) else
+    if gems == 0 && !caught && !lost then level_of(g.level + 1, s1, sc2 + 300, lives, g.t + 1, 3) else
+    (px = px, py = py, pd = pd, pwait = pwait, cells = cs1, rocks = rs, mons = ms3, gems = gems, score = sc2, lives = lives, level = g.level, seed = s1,
+     flash = (if flashing then 60 else if g.flash > 0 then g.flash - 1 else 0), mwait = (if moving then g.mpace else g.mwait - 1), mpace = g.mpace,
+     dead = (if caught then 90 else 0), over = lives <= 0,
+     hit = (if lost then 8 else if mon_caught then 2 else if caught then 9 else if rev == 5 then 5 else if won > 0 then 14 else if burnt > 0 then 11 else if got then 10 else if got_love then 12 else if got_lamp then 13 else if caught_mon then 4 else if gem then 1 else if flashing then 7 else rev), t = g.t + 1,
+     animals = ans, wt = g.wt, gear = (if got then 0 - 1 else g.gear), diving = diving, air = air, lover = (if got_love then 0 - 1 else g.lover), loves = loves, lamp = (if got_lamp then 0 - 1 else g.lamp), lantern = lantern,
+     blast = (if firing then 120 else if g.blast > 0 then g.blast - 1 else 0), beam = beam);
+  # ---- The robot (🤖 Hazel plays) ---- #
+  let has : ([Float], Float) -> Bool = fun (l, v) -> case l | [] => false | x :: more => x == v || has(more, v) end;
+  # (0.0.73) the robot's danger: the cells an awake monster could get to in k moves, going round the bedrock and the boulders (digging through earth as it might), from every awake monster; k 2 while the lantern charges or with no lantern yet, else 1. (Counting cells straight across, a monster under a slab of bedrock seemed near to cells it could not come to, and the robot went to and fro for ever) #
+  let danger : (Game, [Mon], Float) -> [Float] = fun (g, ms, k) -> use Float in
+    let ok : (Float, Float) -> Bool = fun (c, r) -> inside(c, r) && cell(g.cells, c, r) != 3 && !rock_at(g.rocks, c, r) in
+    let more : ([Float], [Float]) -> [Float] = fun (src, acc) -> case src | [] => acc | x :: rest =>
+      (let c = md(x, w) in let r = floor(x / w) in
+       let add : ([Float], Float) -> [Float] = fun (a, d) -> (let c1 = c + dx(d) in let r1 = r + dy(d) in let k1 = r1 * w + c1 in if ok(c1, r1) && !has(a, k1) then k1 :: a else a) in
+       more(rest, add(add(add(add(acc, 0), 1), 2), 3))) end in
+    let grow : ([Float], Float) -> [Float] = fun (l, n) -> if n <= 0 then l else grow(more(l, l), n - 1) in
+    let cat : ([Float], [Float]) -> [Float] = fun (a, b) -> case a | [] => b | x :: rest => x :: cat(rest, b) end in
+    case ms | [] => [] | m :: rest => cat((if m.stun > 0 then [] else grow([m.r * w + m.c], k)), danger(g, rest, k)) end;
+  # a cell under a loose or falling boulder (the three cells below it) #
+  let under_loose : (Game, Float, Float) -> Bool = fun (g, c, r) -> use Float in
+    let under : [Rock] -> Bool = fun rs -> case rs | [] => false | x :: more => (x.c == c && r > x.r && r <= x.r + 3 && (x.falling || x.wob >= 0)) || under(more) end in under(g.rocks);
+  # (0.0.68) a cell the robot keeps out of, whatever the monsters: off the ground, a boulder, under a loose or falling boulder; an animal's cell of earth with a boulder anywhere above it (digging it would let the animal go, and the boulder might come down on it; 0.0.72: with none above, the robot may dig through); a cell under a resting boulder whose digging would let the boulder fall onto an animal; and, without the diving gear, the ground water, but for the gear's own column, down to the gear #
+  let blocked : (Game, Float, Float) -> Bool = fun (g, c, r) -> use Float in
+    let down : Float -> Bool = fun k -> if k >= h || (k > r && cell(g.cells, c, k) != 0) then false else animal_at(g.animals, c, k) || down(k + 1) in
+    !inside(c, r) || rock_at(g.rocks, c, r) || under_loose(g, c, r) || cell(g.cells, c, r) == 3
+    || (animal_at(g.animals, c, r) && cell(g.cells, c, r) != 0 && (let above : [Rock] -> Bool = fun l -> case l | [] => false | x :: more => (x.c == c && x.r < r) || above(more) end in above(g.rocks)))
+    || (rock_at(g.rocks, c, r - 1) && cell(g.cells, c, r) != 0 && down(r))
+    || (!g.diving && r >= g.wt && !(g.gear >= 0 && c == md(g.gear, w) && r <= floor(g.gear / w)));
+  # a cell the robot will not go into: a blocked one; an awake monster or beside one; while the lantern is still charging, or (0.0.73) with no lantern yet, within two cells of an awake monster #
+  let risky : (Game, [Float], Float, Float) -> Bool = fun (g, dz, c, r) -> use Float in blocked(g, c, r) || has(dz, r * w + c);
+  # the gems not beside an awake monster #
+  let gem_cells : (Game, [Float], [Float], Float) -> [Float] = fun (g, dz, cs, i) -> use Float in case cs | [] => [] | x :: rest => if x == 2 && !risky(g, dz, md(i, w), floor(i / w)) then i :: gem_cells(g, dz, rest, i + 1) else gem_cells(g, dz, rest, i + 1) end;
+  # a search spreading out from every cell of the frontier at once (the gems, the diving gear, or the monsters), a layer at a time, until it reaches your cell: the cell it came from, the next cell on the shortest way; -1 if none can be reached. It goes round the risky cells, or, plain, only round the blocked ones #
+  let spread : (Game, [Float], [Float], [Float], [Float], Bool) -> Float = fun (g, dz, frontier, seen, out, plain) -> use Float in
+    case frontier
+    | [] => (case out | [] => 0 - 1 | _ :: _ => spread(g, dz, out, seen, [], plain) end)
+    | x :: rest =>
+      let c = md(x, w) in let r = floor(x / w) in
+      let near : Float -> Bool = fun d -> (c + dx(d) == g.px && r + dy(d) == g.py) in
+      if near(0) || near(1) || near(2) || near(3) then x else
+      let add : ([Float], [Float], Float) -> ([Float], [Float]) = fun (sn, o, d) ->
+        (let c1 = c + dx(d) in let r1 = r + dy(d) in let k = r1 * w + c1 in
+         if !inside(c1, r1) || has(sn, k) || (if plain then blocked(g, c1, r1) else risky(g, dz, c1, r1)) then (sn, o) else (k :: sn, k :: o)) in
+      let (s0, o0) = add(seen, out, 0) in let (s1, o1) = add(s0, o0, 1) in let (s2, o2) = add(s1, o1, 2) in let (s3, o3) = add(s2, o2, 3) in
+      spread(g, dz, rest, s3, o3, plain)
+    end;
+  # the robot's choice: (0.0.74) with the love shooter and the blast ready, while it waits to move, turning to fire it along a straight tunnel with a monster in it; (0.0.73) with no lantern, first toward it (in the hunting stretch, past the monsters if it must), and no flash till then; a flash when an awake monster is within three cells; a stunned monster beside you, caught; (0.0.72) for one stretch of 300 steps in every 1800, the lantern charged, first toward the nearest awake monster, to stun it and catch it (a monster guarding the last gems, as it can behind bedrock, would else keep the robot going to and fro for ever); (0.0.68) under the water without the gear and short of the breath to dig on down to it, up; else a step toward the nearest gem it can reach without risk (or, 0.0.71, the love shooter, as if a gem) (and, turning straight back, now and then on ahead instead, where that is safe: no going round in circles); else toward the diving gear; (0.0.72) else toward a stunned monster, to catch it; else, the lantern charged, toward the nearest awake monster, to stun it; else away from the nearest awake monster #
+  let robot : Game -> Choice = fun g -> use Float in
+    if g.over || g.dead > 0 then (dir = 0 - 1, flash = false, blast = false) else
+    let way : (Game, Float) -> Float = fun (g, x) -> (let c = md(x, w) in let r = floor(x / w) in if c > g.px then 1 else if c < g.px then 3 else if r > g.py then 2 else 0) in
+    let awake_cells : [Mon] -> [Float] = fun ms -> case ms | [] => [] | m :: rest => if m.stun <= 0 then (m.r * w + m.c) :: awake_cells(rest) else awake_cells(rest) end in
+    let dz = danger(g, g.mons, (if g.flash > 0 || !g.lantern then 2 else 1)) in
+    let threat : [Mon] -> Bool = fun ms -> case ms | [] => false | m :: more => (m.stun <= 0 && reach(m, g.px, g.py) >= 1 && reach(m, g.px, g.py) <= 3) || threat(more) end in
+    let fl = g.lantern && g.flash <= 0 && threat(g.mons) in
+    let stunned_dir : Float -> Float = fun d -> if d > 3 then 0 - 1 else (if mon_at(g.mons, g.px + dx(d), g.py + dy(d)) && !awake_at(g.mons, g.px + dx(d), g.py + dy(d)) && !blocked(g, g.px + dx(d), g.py + dy(d)) then d else stunned_dir(d + 1)) in
+    let sd = stunned_dir(0) in
+    if sd >= 0 then (dir = sd, flash = fl, blast = false) else
+    let lined : (Float, Float) -> Bool = fun (d, n) -> (let on : [Mon] -> Bool = fun ms -> case ms | [] => false | m :: more => (let k = (m.c - g.px) * dx(d) + (m.r - g.py) * dy(d) in k >= 1 && k <= n && (if dx(d) == 0 then m.c == g.px else m.r == g.py)) || on(more) end in on(g.mons)) in
+    let aim : Float -> Float = fun d -> if d > 3 then 0 - 1 else (if lined(d, ray(g.cells, g.rocks, g.px, g.py, d)) then d else aim(d + 1)) in
+    let bd = (if g.loves && g.blast <= 0 && g.pwait > 0 then aim(0) else 0 - 1) in
+    if bd >= 0 then (dir = bd, flash = fl, blast = true) else
+    if g.pwait > 0 then (dir = 0 - 1, flash = fl, blast = false) else
+    if !g.diving && g.py >= g.wt && g.air < 12 * (quot(g.gear, w) - g.py + 1) + 16 && !rock_at(g.rocks, g.px, g.py - 1) then (dir = 0, flash = fl, blast = false) else
+    let am = awake_cells(g.mons) in
+    let y0 = (if md(floor(g.t / 300), 6) == 5 && g.lantern && g.flash <= 0 then (case am | [] => 0 - 1 | _ :: _ => spread(g, dz, am, am, [], true) end) else 0 - 1) in
+    if y0 >= 0 && !has(am, y0) then (dir = way(g, y0), flash = fl, blast = false) else
+    let xl = (if g.lamp >= 0 && !g.lantern then (let a = spread(g, dz, [g.lamp], [g.lamp], [], false) in if a >= 0 || md(floor(g.t / 300), 6) != 5 then a else spread(g, dz, [g.lamp], [g.lamp], [], true)) else 0 - 1) in
+    if xl >= 0 then (dir = way(g, xl), flash = fl, blast = false) else
+    let gs = (let gs0 = gem_cells(g, dz, g.cells, 0) in if g.lover >= 0 && !g.loves && !risky(g, dz, md(g.lover, w), floor(g.lover / w)) then g.lover :: gs0 else gs0) in
+    let x = spread(g, dz, gs, gs, [], false) in
+    if x >= 0 then
+      (let d0 = way(g, x) in
+       if d0 == md(g.pd + 2, 4) && md(floor(g.seed / 7), 3) == 0 && !risky(g, dz, g.px + dx(g.pd), g.py + dy(g.pd)) then (dir = g.pd, flash = fl, blast = false) else (dir = d0, flash = fl, blast = false)) else
+    let xg = (if g.gear >= 0 && !g.diving then spread(g, dz, [g.gear], [g.gear], [], false) else 0 - 1) in
+    if xg >= 0 then (dir = way(g, xg), flash = fl, blast = false) else
+    let stunned_cells : [Mon] -> [Float] = fun ms -> case ms | [] => [] | m :: rest => if m.stun > 0 then (m.r * w + m.c) :: stunned_cells(rest) else stunned_cells(rest) end in
+    let sm = stunned_cells(g.mons) in
+    let z = (case sm | [] => 0 - 1 | _ :: _ => spread(g, dz, sm, sm, [], false) end) in
+    if z >= 0 then (dir = way(g, z), flash = fl, blast = false) else
+    let y = (if g.lantern && g.flash <= 0 then (case am | [] => 0 - 1 | _ :: _ => spread(g, dz, am, am, [], true) end) else 0 - 1) in
+    if y >= 0 && !has(am, y) then (dir = way(g, y), flash = fl, blast = false) else
+    let far : Float -> Float = fun d -> (let c = g.px + dx(d) in let r = g.py + dy(d) in if blocked(g, c, r) || awake_at(g.mons, c, r) then 0 - 1 else
+      (let nearest : [Mon] -> Float = fun ms -> case ms | [] => 100 | m :: more => (let v = (if m.stun > 0 then 100 else absi(m.c - c) + absi(m.r - r)) in let u = nearest(more) in if v < u then v else u) end in nearest(g.mons))) in
+    let pick : (Float, Float, Float) -> Float = fun (d, bd, bv) -> if d > 3 then bd else (let v = far(d) in if v > bv then pick(d + 1, d, v) else pick(d + 1, bd, bv)) in
+    (dir = pick(0, 0 - 1, 0 - 1), flash = fl, blast = false);
+  # Gnome dig's scene (0.0.63; Matthew: "let's add trees and other veg on top. Let's add lots of realistic tree roots as background. let's generate that geometry for roots with more Hazel code. also add mushrooms and myclieum, and underground ants, and other burrowing inspects. also add burrowing animals"): a level's trees, bushes, plants and mushrooms on top; and below, each tree's roots, the mycelium spreading out from each mushroom, an ant nest, a rabbit's burrow, a mole's run, a badger's sett, and the worms, grubs and beetles in the earth; all from the level's seed. The page draws it behind the game; the game's rules (Dig) never see it #
+  # (0.0.163) Its numbers are Floats, under use Float in, as JavaScript's are doubles: every one a whole number far under 2^53, so exact (the largest, a seed times 48271 in next, about 1.0e14; exact for any seed under 1.8e11, and the page's are under 2.1e9). A division is the floor of its quotient where the number divided is never below zero (a seed, a length, a width, a count); quot, the quotient truncated toward zero as an Int division's was, where it might be (a cosine or a sine times a length, as a root or a tunnel heads up or to the left); and md the remainder after quot, with the sign of the number divided, as with Ints, since a direction may be below zero (not float_mod, which the interpreter works out inexactly) #
+  let quot : (Float, Float) -> Float = fun (a, b) -> use Float in if a < 0 then 0 - floor((0 - a) / b) else floor(a / b);
+  let md : (Float, Float) -> Float = fun (a, b) -> use Float in a - quot(a, b) * b;
+  let next : Float -> Float = fun s -> use Float in md(s * 48271, 2147483647);
+  let at : ([Float], Float) -> Float = fun (xs, i) -> use Float in case xs | [] => 0 | x :: rest => if i <= 0 then x else at(rest, i - 1) end;
+  # ---- Directions, every 10 degrees: 0 to the right, 9 straight down, 18 to the left (y grows downward); their cosines and sines, in thousandths ---- #
+  let cosines : [Float] = [1000., 985., 940., 866., 766., 643., 500., 342., 174., 0., 0. -. 174., 0. -. 342., 0. -. 500., 0. -. 643., 0. -. 766., 0. -. 866., 0. -. 940., 0. -. 985., 0. -. 1000., 0. -. 985., 0. -. 940., 0. -. 866., 0. -. 766., 0. -. 643., 0. -. 500., 0. -. 342., 0. -. 174., 0., 174., 342., 500., 643., 766., 866., 940., 985.];
+  let cosd : Float -> Float = fun a -> use Float in at(cosines, md(md(a, 36) + 36, 36));
+  let sind : Float -> Float = fun a -> use Float in cosd(a - 9);
+  # ---- Growing a root, or a thread of mycelium, a segment at a time ---- #
+  # from x, y heading a, segments len long and w wide (these two in hundredths of the scene's units, so that taking a little off each segment, in whole numbers, does not take off a whole unit: 0.0.65), n more of them; the lines onto acc. A root (kind 0) wanders a little, is drawn downward a third of the time, grows thinner and shorter, and 30 segments in 100 put out a side root, 30 to 50 degrees off, thinner; a taproot (kind 2) the same, but drawn downward two times in three, so it goes deep (0.0.65, Matthew: "the roots should go as deep as the screen"), its side roots ordinary roots; a thread (kind 1) wanders more, stays as fine all along, and 30 in 100 branch. Either stops at the edges, at the surface and at the bottom #
+  let grow : (Float, Float, Float, Float, Float, Float, Float, Float, [Line]) -> [Line] = fun (x, y, a, len, w, n, seed, kind, acc) -> use Float in
+    if n <= 0 || w < 200 || y > 1595 || y < 100 || x < 0 || x > 1400 then acc else
+    let s1 = next(seed) in
+    let wander = (if kind == 1 then md(floor(s1 / 11), 5) - 2 else md(floor(s1 / 11), 3) - 1) in
+    let pull = (if (kind == 0 && md(floor(s1 / 13), 3) == 0) || (kind == 2 && md(floor(s1 / 13), 3) != 0) then (if a < 9 then 1 else if a > 9 then 0 - 1 else 0) else 0) in
+    let a1 = (let b = a + wander + pull in if b < 1 then 1 else if b > 17 then 17 else b) in
+    let x1 = x + quot(cosd(a1) * len, 100000) in let y1 = y + quot(sind(a1) * len, 100000) in
+    let line = (x0 = x, y0 = y, x1 = x1, y1 = y1, w = floor(w / 100)) in
+    let side = (if md(floor(s1 / 211), 2) == 0 then 1 else 0 - 1) in
+    let acc1 = (if n > 2 && md(floor(s1 / 101), 100) < 30
+                then grow(x1, y1, a1 + side * (3 + md(floor(s1 / 307), 3)), floor(len * 8 / 10), (if kind == 1 then w else floor(w * 6 / 10)), floor(n / 2), next(s1 + 7), (if kind == 2 then 0 else kind), line :: acc)
+                else line :: acc) in
+    grow(x1, y1, a1, floor(len * (if kind == 1 then 970 else 985) / 1000), (if kind == 1 then w else floor(w * 965 / 1000)), n - 1, s1, kind, acc1);
+  # a tree's roots: a taproot straight down from the foot of its trunk, as deep as the ground goes, and six side roots spreading out and down from it, 10, 20 and 40 degrees below level either way; a bigger tree's thicker and longer #
+  let tree_roots : ([Thing], Float, [Line]) -> [Line] = fun (ts, seed, acc) -> use Float in
+    case ts
+    | [] => acc
+    | t :: rest =>
+      let k = t.size in
+      let side : (Float, Float, [Line]) -> [Line] = fun (a, s, l) -> grow(t.x, 100, a, 55 * k, 15 * k, 30, s, 0, l) in
+      let s1 = next(seed + t.x) in
+      let l0 = grow(t.x, 100, 9, 58 * k, 22 * k, 60, s1, 2, acc) in
+      let l1 = side(1, next(s1 + 1), side(17, next(s1 + 2), l0)) in
+      let l2 = side(2, next(s1 + 3), side(16, next(s1 + 4), l1)) in
+      tree_roots(rest, next(s1 + 9), side(4, next(s1 + 5), side(14, next(s1 + 6), l2)))
+    end;
+  # a mushroom's mycelium: seven fine threads spreading out under it, from straight across to straight down #
+  let mycelium : ([Thing], Float, [Line]) -> [Line] = fun (ms, seed, acc) -> use Float in
+    case ms
+    | [] => acc
+    | m :: rest =>
+      let one : (Float, Float, [Line]) -> [Line] = fun (a, s, l) -> grow(m.x, 104, a, 2400, 300, 14, s, 1, l) in
+      let s1 = next(seed + m.x) in
+      mycelium(rest, next(s1 + 9), one(1, next(s1 + 1), one(4, next(s1 + 2), one(7, next(s1 + 3), one(9, next(s1 + 4), one(11, next(s1 + 5), one(14, next(s1 + 6), one(17, next(s1 + 7), acc))))))))
+    end;
+  # ---- Things by chance ---- #
+  let append_things : ([Thing], [Thing]) -> [Thing] = fun (xs, ys) -> case xs | [] => ys | x :: rest => x :: append_things(rest, ys) end;
+  # n things of a kind, x from x0 up to x1 and y from y0 up to y1, sizes from 70 to 130; and the seed after them #
+  let scatter : (Float, Float, Float, Float, Float, Float, Float, [Thing]) -> ([Thing], Float) = fun (n, kind, x0, x1, y0, y1, seed, acc) -> use Float in
+    if n <= 0 then (acc, seed) else
+    let s1 = next(seed) in
+    scatter(n - 1, kind, x0, x1, y0, y1, s1, (kind = kind, x = x0 + md(floor(s1 / 7), x1 - x0), y = y0 + md(floor(s1 / 1000), y1 - y0), size = 70 + md(floor(s1 / 31), 61), v = md(floor(s1 / 97), 1000)) :: acc);
+  # the trees: of the places along the surface (none over the shaft in the middle), each one in two, an oak, a pine or a birch; at least two #
+  let trees : ([Float], Float, [Thing]) -> ([Thing], Float) = fun (xs, seed, acc) -> use Float in
+    case xs
+    | [] => (acc, seed)
+    | x :: rest =>
+      let s1 = next(seed) in
+      let have = (case acc | [] => 0 | _ :: more => (case more | [] => 1 | _ :: _ => 2 end) end) in
+      if md(floor(s1 / 7), 2) == 0 || (have < 2 && (case rest | [] => true | _ :: more => (case more | [] => true | _ :: _ => false end) end))
+      then trees(rest, s1, (kind = md(floor(s1 / 13), 3), x = x + md(floor(s1 / 101), 60) - 30, y = 100, size = 80 + md(floor(s1 / 31), 40), v = md(floor(s1 / 97), 1000)) :: acc)
+      else trees(rest, s1, acc)
+    end;
+  # ---- The burrows ---- #
+  # a tunnel from x, y heading a, n segments len long and w wide, wandering by up to a step either way within lo and hi; its lines onto acc, and where it ends #
+  let tunnel : (Float, Float, Float, Float, Float, Float, Float, Float, Float, [Line]) -> ([Line], Float, Float) = fun (x, y, a, lo, hi, len, w, n, seed, acc) -> use Float in
+    if n <= 0 then (acc, x, y) else
+    let s1 = next(seed) in
+    let a1 = (let b = a + md(floor(s1 / 11), 3) - 1 in if b < lo then lo else if b > hi then hi else b) in
+    let x1 = (let v = x + quot(cosd(a1) * len, 1000) in if v < 40 then 40 else if v > 1360 then 1360 else v) in
+    let y1 = y + quot(sind(a1) * len, 1000) in
+    tunnel(x1, y1, a1, lo, hi, len, w, n - 1, s1, (x0 = x, y0 = y, x1 = x1, y1 = y1, w = w) :: acc);
+  # the ants' nest: a gallery down from the anthill at x, a chamber off it every other segment, to one side and the other #
+  let nest : (Float, Float, Float, Float, Float, [Line], [Thing]) -> ([Line], [Thing]) = fun (x, y, k, n, seed, lines, rooms) -> use Float in
+    if k >= n then (lines, rooms) else
+    let s1 = next(seed) in
+    let (l1, x1, y1) = tunnel(x, y, 9, 7, 11, 60, 9, 1, s1, lines) in
+    if md(k, 2) == 1 then
+      (let dir = (if md(k, 4) == 1 then 1 else 0 - 1) in
+       let (l2, cx, cy) = tunnel(x1, y1, (if dir > 0 then 2 else 16), (if dir > 0 then 0 else 14), (if dir > 0 then 4 else 18), 45, 7, 2, next(s1 + 3), l1) in
+       nest(x1, y1, k + 1, n, s1, l2, (kind = 11, x = cx, y = cy, size = 60 + md(floor(s1 / 31), 30), v = md(floor(s1 / 97), 1000)) :: rooms))
+    else nest(x1, y1, k + 1, n, s1, l1, rooms);
+  # ---- The scene ---- #
+  # (0.0.68) where an animal of a kind is, in the scene's units (the middle of its cell, a little low), from the game's animals #
+  let spot : ([Animal], Float) -> (Float, Float) = fun (ans, k) -> use Float in case ans | [] => (700, 600) | a :: rest => if a.kind == k then (a.c * 100 + 50, a.r * 100 + 55) else spot(rest, k) end;
+  # a level's scene from its seed: the trees, the bushes, grass, flowers, ferns and mushrooms on top; the anthill and its nest; (0.0.68) the rabbit's burrow up from its chamber to the surface, the mole's run across from its chamber and the badger's sett from its, these three where the game's animals are (ans; the page draws the animals themselves, where the rules have them); the trees' roots and the mushrooms' mycelium; worms, grubs and beetles here and there #
+  let scene : (Float, Float, [Animal]) -> Scene = fun (seed, level, ans) -> use Float in
+    let s0 = next(seed + 17 + level * 101) in
+    let left = md(floor(s0 / 7), 2) == 0 in
+    let ax = (if left then 160 + md(floor(s0 / 11), 200) else 1040 + md(floor(s0 / 11), 200)) in
+    let (ts, s1) = trees([70, 230, 390, 530, 970, 1120, 1300], next(s0 + 1), []) in
+    let (bushes, s2) = scatter(2, 3, 40, 1360, 100, 101, s1, []) in
+    let (grass, s3) = scatter(22, 4, 10, 1390, 100, 101, s2, []) in
+    let (flowers, s4) = scatter(8, 5, 20, 1380, 100, 101, s3, []) in
+    let (ferns, s5) = scatter(3, 6, 30, 1370, 100, 101, s4, []) in
+    let (reds, s6) = scatter(2, 7, 40, 620, 100, 101, s5, []) in
+    let (browns, s7) = scatter(2, 8, 880, 1360, 100, 101, s6, []) in
+    let anthill = (kind = 9, x = ax, y = 100, size = 100, v = 0) in
+    let (ant_lines, chambers) = nest(ax, 100, 0, 6, next(s7 + 3), [], []) in
+    let (rcx, rcy) = spot(ans, 17) in
+    let (rab0, ex0, ey0) = tunnel(rcx, rcy, (if rcx < 700 then 30 else 24), (if rcx < 700 then 29 else 22), (if rcx < 700 then 32 else 25), 70, 40, (let n = quot(rcy - 130, 60) in if n < 1 then 1 else n), next(s7 + 5), []) in
+    let rab_lines = (if ey0 > 100 then (x0 = ex0, y0 = ey0, x1 = ex0, y1 = 100, w = 40) :: rab0 else rab0) in
+    let (mx, my) = spot(ans, 15) in
+    let (run_lines, ex, ey) = tunnel(mx, my, (if md(floor(s7 / 37), 2) == 0 then 0 else 18), (if md(floor(s7 / 37), 2) == 0 then 0 - 1 else 17), (if md(floor(s7 / 37), 2) == 0 then 1 else 19), 60, 30, 8, next(s7 + 7), []) in
+    let (bx, by) = spot(ans, 19) in
+    let (sett_lines, sx, sy) = tunnel(bx, by, (if bx < 700 then 0 else 18), (if bx < 700 then 0 - 1 else 17), (if bx < 700 then 1 else 19), 70, 46, 3, next(s7 + 9), rab_lines) in
+    let (worms, s8) = scatter(9, 12, 60, 1340, 230, 1560, next(s7 + 11), []) in
+    let (grubs, s9) = scatter(5, 13, 60, 1340, 300, 1500, s8, worms) in
+    let (beetles, s10) = scatter(4, 14, 60, 1340, 260, 1520, s9, grubs) in
+    let shrooms = (case reds | [] => browns | r :: more => r :: (case more | [] => browns | r2 :: _ => r2 :: browns end) end) in
+    (above = anthill :: append_things(ts, append_things(bushes, append_things(ferns, append_things(shrooms, append_things(flowers, grass))))), roots = tree_roots(ts, next(s10 + 1), []), threads = mycelium(shrooms, next(s10 + 2), []), burrows = sett_lines, ants = ant_lines, run = run_lines,
+     below = (kind = 16, x = mx, y = my, size = 100, v = 0) :: (kind = 18, x = rcx, y = rcy, size = 100, v = 0) :: (kind = 20, x = bx, y = by, size = 100, v = 0) :: append_things(chambers, beetles));
+  # ---- Where things fall (0.0.67; Matthew: "when the dirt is removed, the worms and moles, etc, should drop down") ---- #
+  # the first n of a list, and the rest after them #
+  let take : ([Float], Float) -> [Float] = fun (xs, n) -> use Float in if n <= 0 then [] else case xs | [] => [] | x :: rest => x :: take(rest, n - 1) end;
+  let drop : ([Float], Float) -> [Float] = fun (xs, n) -> use Float in if n <= 0 then xs else case xs | [] => [] | _ :: rest => drop(rest, n - 1) end;
+  let append_ints : ([Float], [Float]) -> [Float] = fun (xs, ys) -> case xs | [] => ys | x :: rest => x :: append_ints(rest, ys) end;
+  # one row's landings, r its number, from its cells, the cells of the row below and that row's landings: a cell of earth or a gem (or a boulder, as the page passes it) holds a thing in it where it is (-1); a dug cell lets it drop, to rest on its own floor if the cell below is solid, or on down to where a thing dropped in the cell below comes to rest #
+  let land_row : (Float, [Float], [Float], [Float]) -> [Float] = fun (r, row, under, lands) -> use Float in
+    case row
+    | [] => []
+    | v :: rest =>
+      case under
+      | [] => []
+      | u :: urest =>
+        case lands
+        | [] => []
+        | l :: lrest => (if v != 0 then 0 - 1 else if u != 0 then r else l) :: land_row(r, rest, urest, lrest)
+        end
+      end
+    end;
+  # below the bottom row, solid #
+  let solid : [Float] = [1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1.];
+  # the landings of rows r to the bottom, from their cells, worked out from the bottom row up #
+  let land_from : ([Float], Float) -> [Float] = fun (cs, r) -> use Float in
+    if r > 15 then [] else
+    let rest = drop(cs, 14) in
+    let below = land_from(rest, r + 1) in
+    append_ints(land_row(r, take(cs, 14), (if r == 15 then solid else take(rest, 14)), (if r == 15 then solid else take(below, 14))), below);
+  # the ground's landings: for each of its cells (14 by 16, row by row, as Dig's cells; 0 dug out), the row a thing let go in it comes to rest in, on that row's floor, or -1 if the earth there holds it. The page drops the creatures with these, as the gnome digs #
+  let landing : [Float] -> [Float] = fun cells -> use Float in land_from(cells, 0);
+  # The gnome, facing us, drawn in Hazel (^ticket(908), the twenty-fifth component of Gnome world's drawing ported from JavaScript, 0.0.206; Matthew, 2026-11-30, of the creatures: "Let's do this next, within our limits for 5 hour and week"): the hero, standing or climbing, facing us or with his back to us, as dad, mom, the girl or the boy: the boots stepping (red running shoes, swim flippers), the diving tank, the tunic and belt or the dress and apron, the arms and hands, the lantern lit when it is ready, the braids, pigtails or ponytail, the face with its ears or long hair, sideburns, the beard and its locks, eyes and brows, the mouth or a cheer, the moustache and round nose, the diving mask, the hair curling out under the tall cap, the fringe, the cap with its stripes and brim. As the page's gnome draws him, in its cell of 40 units, call for call. Its look (the hero's colours and marks), what he wears and does, are the page's, handed over with him; so are two things the page draws in the middle of him, its own: the cat tail, behind him (call 58), and the love shooter in his hand (empty for now: only its save, move and restore). Its calls: the shared ones, 27 a rounded rectangle, the transforms as pairs #
+  # the buffer's writers (as one binding: a module's top-level definitions nest, and Chrome's stack builds about 70 of them; bundled, the helpers count as two): a number at a time; a number as two 32-bit floats, its nearest and what is left over; negation #
+  # the writers, pure (^ticket(998), make_ops.py): each conses its numbers onto the list written so far, newest first; a number as a pair, itself and 0 #
+  let w1 : ([Float], Float, Float) -> [Float] = fun (buf, at, a) -> a :: buf;
+  let w2 : ([Float], Float, Float, Float) -> [Float] = fun (buf, at, a, b) -> b :: a :: buf;
+  let w3 : ([Float], Float, Float, Float, Float) -> [Float] = fun (buf, at, a, b, c) -> c :: b :: a :: buf;
+  let w5 : ([Float], Float, Float, Float, Float, Float, Float) -> [Float] = fun (buf, at, a, b, c, d, e) -> e :: d :: c :: b :: a :: buf;
+  let w6 : ([Float], Float, Float, Float, Float, Float, Float, Float) -> [Float] = fun (buf, at, a, b, c, d, e, f) -> f :: e :: d :: c :: b :: a :: buf;
+  let w7 : ([Float], Float, Float, Float, Float, Float, Float, Float, Float) -> [Float] = fun (buf, at, a, b, c, d, e, f, g) -> g :: f :: e :: d :: c :: b :: a :: buf;
+  let w8 : ([Float], Float, Float, Float, Float, Float, Float, Float, Float, Float) -> [Float] = fun (buf, at, a, b, c, d, e, f, g, h) -> h :: g :: f :: e :: d :: c :: b :: a :: buf;
+  let wp : ([Float], Float, Float) -> [Float] = fun (buf, at, x) -> 0. :: x :: buf;
+  let neg : Float -> Float = fun x -> use Float in 0 - x;
+  # the shapes and transforms the gnome is drawn with, and an ellipse filled (the page's E), packed or with an opacity #
+  let move : ([Float], Float, Float, Float) -> [Float] = fun (buf, at, x, y) -> let buf = w1(buf, at, 38.) in let buf = wp(buf, at, x) in wp(buf, at, y);
+  let turn : ([Float], Float, Float) -> [Float] = fun (buf, at, a) -> let buf = w1(buf, at, 39.) in wp(buf, at, a);
+  let scaleBy : ([Float], Float, Float, Float) -> [Float] = fun (buf, at, sx, sy) -> let buf = w1(buf, at, 43.) in let buf = wp(buf, at, sx) in wp(buf, at, sy);
+  let mv : ([Float], Float, Float, Float) -> [Float] = fun (buf, at, x, y) -> w3(buf, at, 7., x, y);
+  let ln : ([Float], Float, Float, Float) -> [Float] = fun (buf, at, x, y) -> w3(buf, at, 8., x, y);
+  let qd : ([Float], Float, Float, Float, Float, Float) -> [Float] = fun (buf, at, a, b, x, y) -> w5(buf, at, 19., a, b, x, y);
+  let arcTo : ([Float], Float, Float, Float, Float, Float, Float) -> [Float] = fun (buf, at, x, y, r, a0, a1) -> w6(buf, at, 28., x, y, r, a0, a1);
+  let fill : ([Float], Float, Float) -> [Float] = fun (buf, at, col) -> w3(buf, at, 1., col, 6.);
+  let rr : ([Float], Float, Float, Float, Float, Float, Float) -> [Float] = fun (buf, at, x, y, w, h, r) -> w6(buf, at, 27., x, y, w, h, r);
+  let rect : ([Float], Float, Float, Float, Float, Float) -> [Float] = fun (buf, at, x, y, w, h) -> w5(buf, at, 5., x, y, w, h);
+  let line : ([Float], Float, Float, Float) -> [Float] = fun (buf, at, col, lw) -> let buf = w2(buf, at, 24., col) in w3(buf, at, 4., lw, 6.);
+  let lineA : ([Float], Float, (Float, Float, Float, Float), Float) -> [Float] = fun (buf, at, rgba, lw) -> let (r, g, b, a) = rgba in let buf = w5(buf, at, 3., r, g, b, a) in w3(buf, at, 4., lw, 6.);
+  let el : ([Float], Float, Float, Float, Float, Float, Float, Float) -> [Float] = fun (buf, at, cx, cy, rx, ry, col, rot) ->
+    let buf = fill(buf, at, col) in let buf = w8(buf, at, 29., cx, cy, rx, ry, rot, 0., 7.) in w1(buf, at, 10.);
+  let elA : ([Float], Float, Float, Float, Float, Float, (Float, Float, Float, Float), Float) -> [Float] = fun (buf, at, cx, cy, rx, ry, rgba, rot) ->
+    let (r, g, b, a) = rgba in
+    let buf = w6(buf, at, 2., r, g, b, a, 6.) in let buf = w8(buf, at, 29., cx, cy, rx, ry, rot, 0., 7.) in w1(buf, at, 10.);
+  # ---- his boots, a step at a time, fur at the top; the running shoes, red, white-soled, a white stripe; in the water, the flippers #
+  let flipper : ([Float], Float, Float, Float) -> [Float] = fun (buf, at, bx, lift) ->
+    let buf = fill(buf, at, 1357990.) in let buf = mv(buf, at, (use Float in bx - 0.5), (use Float in 16.5 + lift)) in
+    let buf = ln(buf, at, (use Float in bx + 9.5), (use Float in 16.5 + lift)) in let buf = ln(buf, at, (use Float in bx + 13), (use Float in 25 + lift)) in
+    let buf = qd(buf, at, (use Float in bx + 4.5), (use Float in 27 + lift), (use Float in bx - 4), (use Float in 25 + lift)) in let buf = w2(buf, at, 9., 10.) in
+    let buf = lineA(buf, at, (255., 255., 255., 550.), 0.7) in
+    let buf = mv(buf, at, (use Float in bx + 4.5), (use Float in 17.5 + lift)) in let buf = ln(buf, at, (use Float in bx + 4.5 + neg(0.6) * 8), (use Float in 25.5 + lift)) in
+    let buf = mv(buf, at, (use Float in bx + 4.5), (use Float in 17.5 + lift)) in let buf = ln(buf, at, (use Float in bx + 4.5 + 0 * 8), (use Float in 25.5 + lift)) in
+    let buf = mv(buf, at, (use Float in bx + 4.5), (use Float in 17.5 + lift)) in let buf = ln(buf, at, (use Float in bx + 4.5 + 0.6 * 8), (use Float in 25.5 + lift)) in w1(buf, at, 11.);
+  let boot : ([Float], Float, GnomeArgs, Float, Float) -> [Float] = fun (buf, at, g, step, s2) ->
+    let lift = (use Float in if s2 * step > 0 then neg(2) * abs_float(step) else 0) in
+    let bx = (use Float in s2 * 6 - 4 + (if s2 > 0 then 1 else 0 - 1)) in
+    let buf = fill(buf, at, (if g.shod then 14427686. else 5913122.)) in let buf = rr(buf, at, bx, (use Float in 13 + lift), 9., 6., 2.5) in let buf = w1(buf, at, 10.) in
+    let buf = fill(buf, at, (if g.shod then 16317180. else 8017462.)) in let buf = rr(buf, at, (use Float in s2 * 6 - 4), (use Float in 11.5 + lift), 8., 3., 1.5) in let buf = w1(buf, at, 10.) in
+    let buf = (if g.shod then (let buf = w1(buf, at, 6.) in let buf = rr(buf, at, (use Float in bx - 0.3), (use Float in 17.3 + lift), 9.6, 1.9, 0.9) in let buf = w1(buf, at, 10.) in
+        rect(buf, at, (use Float in bx + 2.2), (use Float in 15 + lift), 4.6, 1.)) else buf) in
+    if g.finned then flipper(buf, at, bx, lift) else buf;
+  # the diving tank on his back: behind him, or, his back to us, on it #
+  let tank : ([Float], Float, Bool) -> [Float] = fun (buf, at, back) ->
+    let buf = fill(buf, at, 16436245.) in let buf = rr(buf, at, (if back then neg(5) else neg(15)), neg(7), (if back then 10. else 7.), 17., 3.5) in let buf = w1(buf, at, 10.) in
+    let buf = w2(buf, at, 1., 10576391.) in rect(buf, at, (if back then neg(1.5) else neg(13)), neg(9.5), 3., 3.);
+  # a ponytail, from (x0, y0) to (x1, y1), w wide, swinging by sw: its locks #
+  let ponytail : ([Float], Float, Look, Float, Float, Float, Float, Float, Float) -> [Float] = fun (buf, at, l, x0, y0, x1, y1, w, sw) ->
+    let (mx, my) = (use Float in ((x0 + x1) / 2 + sw, (y0 + y1) / 2)) in
+    let buf = fill(buf, at, l.hair2) in let buf = mv(buf, at, (use Float in x0 - w), y0) in
+    let buf = qd(buf, at, (use Float in mx - w * 1.1), my, x1, y1) in let buf = qd(buf, at, (use Float in mx + w * 1.1), my, (use Float in x0 + w), y0) in let buf = w2(buf, at, 9., 10.) in
+    let buf = line(buf, at, l.hairDk, 0.5) in
+    let buf = mv(buf, at, (use Float in x0 + neg(0.5) * w), (use Float in y0 + 0.5)) in let buf = qd(buf, at, (use Float in mx + neg(0.5) * w * 0.8), my, (use Float in x1 + neg(0.5) * 0.4), (use Float in y1 - 1)) in
+    let buf = mv(buf, at, (use Float in x0 + 0 * w), (use Float in y0 + 0.5)) in let buf = qd(buf, at, (use Float in mx + 0 * w * 0.8), my, (use Float in x1 + 0 * 0.4), (use Float in y1 - 1)) in
+    let buf = mv(buf, at, (use Float in x0 + 0.5 * w), (use Float in y0 + 0.5)) in let buf = qd(buf, at, (use Float in mx + 0.5 * w * 0.8), my, (use Float in x1 + 0.5 * 0.4), (use Float in y1 - 1)) in
+    w1(buf, at, 11.);
+  # ---- the tunic, its darker side and the belt; or the dress, longer and fuller, the apron over its front, or its bow at the back #
+  let apronLines : ([Float], Float, Look, Float) -> [Float] = fun (buf, at, l, hem) ->
+    let buf = lineA(buf, at, (120., 90., 60., 350.), 0.6) in
+    let buf = mv(buf, at, neg(3), 6.) in let buf = qd(buf, at, neg(3.5), 10., neg(3.2), (use Float in hem - 1)) in
+    let buf = mv(buf, at, 2.5, 6.) in let buf = qd(buf, at, 3., 10., 2.8, (use Float in hem - 1)) in let buf = w1(buf, at, 11.) in
+    let buf = w2(buf, at, 1., l.apron) in let buf = rect(buf, at, neg(10), 2.4, 20., 2.2) in
+    let buf = w5(buf, at, 2., 120., 90., 60., 250.) in rect(buf, at, neg(10), 4.2, 20., 0.5);
+  let apronFront : ([Float], Float, Look, Float) -> [Float] = fun (buf, at, l, hem) ->
+    let buf = fill(buf, at, l.apron) in let buf = mv(buf, at, neg(6.5), 3.) in let buf = ln(buf, at, 6.5, 3.) in
+    let buf = qd(buf, at, 8.5, 10., 7.5, (use Float in hem - 0.5)) in let buf = qd(buf, at, 0., (use Float in hem + 1.2), neg(7.5), (use Float in hem - 0.5)) in
+    let buf = qd(buf, at, neg(8.5), 10., neg(6.5), 3.) in let buf = w1(buf, at, 10.) in
+    apronLines(buf, at, l, hem);
+  let tunicShape : ([Float], Float, Look, Float, Float) -> [Float] = fun (buf, at, l, hem, flare) ->
+    let buf = fill(buf, at, l.coat) in let buf = mv(buf, at, neg(9), neg(3)) in let buf = ln(buf, at, 9., neg(3)) in let buf = ln(buf, at, flare, hem) in
+    let buf = qd(buf, at, 0., (use Float in hem + 2), neg(flare), hem) in let buf = w2(buf, at, 9., 10.) in
+    let buf = fill(buf, at, l.coatDk) in let buf = mv(buf, at, 3., neg(3)) in let buf = ln(buf, at, 9., neg(3)) in let buf = ln(buf, at, flare, hem) in
+    let buf = qd(buf, at, 7., (use Float in hem + 1.3), 4., (use Float in hem + 1.5)) in w2(buf, at, 9., 10.);
+  let tunic : ([Float], Float, GnomeArgs, Look, Bool) -> [Float] = fun (buf, at, g, l, back) ->
+    let (hem, flare) = (if l.dress then (16., 13.5) else (13., 12.)) in
+    let buf = tunicShape(buf, at, l, hem, flare) in
+    let buf = (if !l.dress then (let buf = w2(buf, at, 1., 6044186.) in rect(buf, at, neg(11.5), 4.6, 23., 5.))
+      else if !back then apronFront(buf, at, l, hem)
+      else (let buf = w2(buf, at, 1., l.apron) in let buf = rect(buf, at, neg(10), 2.4, 20., 2.2) in let buf = el(buf, at, 0., 3.5, 2.2, 1.6, l.apron, 0.) in
+        let buf = el(buf, at, neg(2.6), 6., 1., 2.6, l.apron, 0.3) in el(buf, at, 2.6, 6., 1., 2.6, l.apron, neg(0.3)))) in
+    let buf = (if g.diving && back then tank(buf, at, true) else buf) in
+    if !back && !l.dress then
+      (let buf = fill(buf, at, 14264634.) in let buf = rr(buf, at, neg(3.6), 3.9, 7.2, 6.4, 1.2) in let buf = w1(buf, at, 10.) in
+        let buf = w2(buf, at, 1., 6044186.) in let buf = rect(buf, at, neg(1.8), 5.6, 3.6, 3.) in let buf = w2(buf, at, 1., 15913594.) in rect(buf, at, neg(3.2), 4.2, 6.4, 0.9))
+    else buf;
+  # ---- a hand at a cuff of the sleeve: the cuff, darker, its edge; a palm, a thumb, four fingers curled #
+  let cuff : ([Float], Float, Look, GnomeArgs, Float, Float, Float) -> [Float] = fun (buf, at, l, g, x0, y0, s2) ->
+    let buf = el(buf, at, x0, y0, 2.9, 1.7, l.cuff, (use Float in s2 * 0.6)) in
+    let buf = lineA(buf, at, (0., 0., 0., 180.), 0.4) in
+    let buf = w8(buf, at, 29., x0, y0, 2.9, 1.7, (use Float in s2 * 0.6), 0.2, (use Float in g.pi - 0.2)) in w1(buf, at, 11.);
+  let finger : ([Float], Float, Float, Float, Float, Float) -> [Float] = fun (buf, at, x0, y0, s2, k) ->
+    let buf = mv(buf, at, (use Float in x0 - s2 * 2.1), (use Float in y0 + k)) in
+    qd(buf, at, (use Float in x0 - s2 * 0.8), (use Float in y0 + k + 0.35), (use Float in x0 + s2 * 0.7), (use Float in y0 + k * 1.05 + 0.25));
+  let hand : ([Float], Float, Float, Float, Float) -> [Float] = fun (buf, at, x0, y0, s2) ->
+    let buf = el(buf, at, x0, y0, 2.5, 2.3, 15911328., 0.) in
+    let buf = el(buf, at, (use Float in x0 + s2 * 1.7), (use Float in y0 - 1.1), 1.05, 1.45, 15449491., (use Float in s2 * neg(0.6))) in
+    let buf = w2(buf, at, 24., 13209452.) in let buf = w5(buf, at, 4., 0.42, 32., 1., 6.) in
+    let buf = finger(buf, at, x0, y0, s2, neg(0.8)) in let buf = finger(buf, at, x0, y0, s2, 0.1) in let buf = finger(buf, at, x0, y0, s2, 1.0) in
+    w3(buf, at, 11., 32., 0.);
+  # ---- the lantern: its glow when it is ready; its ring handle, a little roof and a knob on it, its glass lit, the flame on its wick, four posts and a crossbar, a glint, a base plate #
+  let lanternGlass : ([Float], Float, Float, Float, Bool) -> [Float] = fun (buf, at, cx, tp, ready) ->
+    let buf = w2(buf, at, 1., (if ready then 16707722. else 11569722.)) in let buf = rect(buf, at, (use Float in cx - 2.6), (use Float in tp + 1.7), 5.2, 7.6) in
+    if ready then
+      (let buf = fill(buf, at, 16096779.) in let buf = mv(buf, at, cx, (use Float in tp + 3.2)) in
+        let buf = qd(buf, at, (use Float in cx + 1.5), (use Float in tp + 5.8), cx, (use Float in tp + 7.2)) in let buf = qd(buf, at, (use Float in cx - 1.5), (use Float in tp + 5.8), cx, (use Float in tp + 3.2)) in let buf = w1(buf, at, 10.) in
+        let buf = fill(buf, at, 16776171.) in let buf = mv(buf, at, cx, (use Float in tp + 4.4)) in
+        let buf = qd(buf, at, (use Float in cx + 0.7), (use Float in tp + 6), cx, (use Float in tp + 6.9)) in let buf = qd(buf, at, (use Float in cx - 0.7), (use Float in tp + 6), cx, (use Float in tp + 4.4)) in w1(buf, at, 10.))
+    else buf;
+  let lanternBase : ([Float], Float, Float, Float) -> [Float] = fun (buf, at, cx, tp) ->
+    let buf = fill(buf, at, 2500134.) in let buf = mv(buf, at, (use Float in cx - 3.2), (use Float in tp + 9.3)) in let buf = ln(buf, at, (use Float in cx + 3.2), (use Float in tp + 9.3)) in
+    let buf = ln(buf, at, (use Float in cx + 3.6), (use Float in tp + 10.6)) in let buf = ln(buf, at, (use Float in cx - 3.6), (use Float in tp + 10.6)) in w2(buf, at, 9., 10.);
+  let lanternFrame : ([Float], Float, Float, Float) -> [Float] = fun (buf, at, cx, tp) ->
+    let buf = w2(buf, at, 1., 2500134.) in let buf = rect(buf, at, (use Float in cx - 0.5), (use Float in tp + 7.1), 1., 1.2) in
+    let buf = rect(buf, at, (use Float in cx - 3), (use Float in tp + 1.5), 0.75, 8.2) in let buf = rect(buf, at, (use Float in cx + 2.3), (use Float in tp + 1.5), 0.75, 8.2) in
+    let buf = rect(buf, at, (use Float in cx - 0.3), (use Float in tp + 1.7), 0.6, 7.6) in let buf = rect(buf, at, (use Float in cx - 2.9), (use Float in tp + 5.3), 5.8, 0.5) in
+    let buf = w5(buf, at, 2., 255., 255., 255., 550.) in let buf = rect(buf, at, (use Float in cx - 2.1), (use Float in tp + 2.3), 0.6, 2.4) in
+    lanternBase(buf, at, cx, tp);
+  let lanternGlow : ([Float], Float, GnomeArgs, Float, Float) -> [Float] = fun (buf, at, g, lx, ly) ->
+    if g.ready then (let buf = w1(buf, at, 41.) in let buf = wp(buf, at, (use Float in lx + 1)) in let buf = wp(buf, at, (use Float in ly + 7)) in let buf = wp(buf, at, 12.) in
+        let buf = w6(buf, at, 2., 0., 254., 240., 138., 750.) in let buf = w6(buf, at, 1000., 254., 240., 138., 0., 6.) in
+        let buf = arcTo(buf, at, (use Float in lx + 1), (use Float in ly + 7), 12., 0., 7.) in w1(buf, at, 10.)) else buf;
+  let lantern : ([Float], Float, GnomeArgs, Float, Float) -> [Float] = fun (buf, at, g, lx, ly) ->
+    let buf = lanternGlow(buf, at, g, lx, ly) in
+    let (cx, tp) = (use Float in (lx + 1, ly + 3)) in
+    let buf = line(buf, at, 2500134., 0.9) in let buf = mv(buf, at, (use Float in cx - 2.4), (use Float in tp + 0.6)) in
+    let buf = qd(buf, at, (use Float in cx - 2.2), (use Float in tp - 3.4), cx, (use Float in tp - 3.4)) in let buf = qd(buf, at, (use Float in cx + 2.2), (use Float in tp - 3.4), (use Float in cx + 2.4), (use Float in tp + 0.6)) in let buf = w1(buf, at, 11.) in
+    let buf = fill(buf, at, 2500134.) in let buf = mv(buf, at, (use Float in cx - 3.3), (use Float in tp + 1.7)) in let buf = ln(buf, at, (use Float in cx - 1.5), (use Float in tp - 0.1)) in
+    let buf = ln(buf, at, (use Float in cx + 1.5), (use Float in tp - 0.1)) in let buf = ln(buf, at, (use Float in cx + 3.3), (use Float in tp + 1.7)) in let buf = w2(buf, at, 9., 10.) in
+    let buf = el(buf, at, cx, (use Float in tp - 0.5), 0.8, 0.7, 3815994., 0.) in
+    let buf = lanternGlass(buf, at, cx, tp, g.ready) in lanternFrame(buf, at, cx, tp);
+  # ---- his arms: the sleeves out to the hands, one with the lantern; where the hands are, by what he does: cheering, both up; swimming the crawl, windmilling; treading at the surface, the lantern held up #
+  let arms : ([Float], Float, GnomeArgs, Look, Float) -> [Float] = fun (buf, at, g, l, wave) ->
+    let side = g.d == 1 || g.d == 3 in
+    let lx0 = (if g.cheer then 15. else if side then 14. else 13.) in
+    let ly0 = (if g.cheer then (use Float in neg(19) - wave) else if side then 2. else 5.) in
+    let hx0 = (if g.cheer then neg(14) else neg(11)) in
+    let hy0 = (if g.cheer then (use Float in neg(16) + wave) else 8.) in
+    let a = (use Float in g.poseT / 170) in
+    let (lx, ly, hx, hy) = (if g.swim && g.stroke then (use Float in (10 + 13 * cos(a), neg(1) + 13 * sin(a), neg(6) + 13 * cos(a + g.pi), neg(1) + 13 * sin(a + g.pi)))
+      else if g.swim then (use Float in (13, 0 - 16, neg(13) + 2.5 * sin(a * 2), 3 + 1.5 * cos(a * 2)))
+      else (lx0, ly0, hx0, hy0)) in
+    let buf = w2(buf, at, 24., l.coat) in let buf = w5(buf, at, 4., 4.5, 32., 1., 6.) in
+    let buf = mv(buf, at, neg(8), neg(1)) in let buf = ln(buf, at, hx, (use Float in hy - 1)) in let buf = mv(buf, at, 8., neg(1)) in let buf = ln(buf, at, (use Float in lx - 2), ly) in let buf = w1(buf, at, 11.) in
+    let buf = cuff(buf, at, l, g, (use Float in hx + 0.9), (use Float in hy - 1.6), neg(1)) in let buf = hand(buf, at, hx, hy, neg(1)) in
+    let buf = cuff(buf, at, l, g, (use Float in lx - 2.6), (use Float in ly - 1.0), 1.) in
+    let buf = (if g.loves && !(g.d == 0) then (let buf = w1(buf, at, 14.) in let buf = move(buf, at, (use Float in hx - 1), (use Float in hy + 1)) in w1(buf, at, 16.)) else buf) in
+    let buf = (if g.lamp then lantern(buf, at, g, lx, ly) else buf) in
+    hand(buf, at, (use Float in lx - 1.4), (use Float in ly + 0.2), 1.);
+  # ---- braids, pigtails: a plait of n lumps from (x0, y0) to (x1, y1), each smaller, alternately darker, a line round each #
+  let plait : ([Float], Float, Look, Float, Float, Float, Float, Int, Float, Int) -> [Float] = fun (buf, at, l, x0, y0, x1, y1, n, r0, i) ->
+    if i >= n then buf
+    else (let (fi, fn1) = (float_of_int(i), float_of_int(n - 1)) in
+      let t = (use Float in fi / fn1) in
+      let (px, py, r) = (use Float in (x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, r0 * (1 - 0.3 * t))) in
+      let buf = el(buf, at, px, py, r, (use Float in r * 0.8), (if i - (i / 2) * 2 == 1 then l.hair2 else l.hair), 0.) in
+      let buf = line(buf, at, l.hairDk, 0.45) in let buf = arcTo(buf, at, px, py, (use Float in r * 0.75), 0.4, 2.7) in let buf = w1(buf, at, 11.) in
+      plait(buf, at, l, x0, y0, x1, y1, n, r0, i + 1));
+  let pigtail : ([Float], Float, Look, Float, Float) -> [Float] = fun (buf, at, l, ox, s2) ->
+    let bx = (use Float in ox + s2 * 9.5) in
+    let buf = plait(buf, at, l, bx, neg(13), (use Float in bx + s2 * 4.5), neg(6), 4, 2.3, 0) in
+    let buf = el(buf, at, (use Float in bx + s2 * 5.2), neg(5), 1.4, 2.2, l.hair, (use Float in s2 * neg(0.5))) in
+    el(buf, at, (use Float in bx + s2 * 1.6), neg(11.2), 1.6, 1.1, l.cap, 0.);
+  let pigtails : ([Float], Float, Look, Bool) -> [Float] = fun (buf, at, l, side) ->
+    let ox = (if side then 1.5 else 0.) in let buf = pigtail(buf, at, l, ox, neg(1)) in pigtail(buf, at, l, ox, 1.);
+  let braid : ([Float], Float, Look, Float, Float) -> [Float] = fun (buf, at, l, ox, s2) ->
+    let bx = (use Float in ox + s2 * 7.2) in
+    let buf = plait(buf, at, l, bx, neg(8), (use Float in bx + s2 * 1.2), 4.5, 6, 2.1, 0) in
+    let buf = el(buf, at, (use Float in bx + s2 * 1.3), 6.2, 1.6, 1.1, l.capDk, 0.) in
+    el(buf, at, (use Float in bx + s2 * 1.4), 7.6, 1.1, 1.6, l.hair2, 0.);
+  let braids : ([Float], Float, Look, Bool) -> [Float] = fun (buf, at, l, side) ->
+    let ox = (if side then 1.5 else 0.) in let buf = braid(buf, at, l, ox, neg(1)) in braid(buf, at, l, ox, 1.);
+  # ---- his back: the beard at either side under the cap; her hair down her back, the braids or pigtails; the hair under the cap, its strands; the boy's ponytail #
+  let strandsBack : ([Float], Float, Look) -> [Float] = fun (buf, at, l) ->
+    let tip = (if l.braids then 0. else neg(4)) in
+    let buf = line(buf, at, l.hairDk, 0.8) in
+    let buf = mv(buf, at, neg(5), neg(14)) in let buf = qd(buf, at, neg(4), neg(9), neg(5), tip) in let buf = mv(buf, at, neg(2), neg(14)) in let buf = qd(buf, at, neg(1), neg(9), neg(2), tip) in
+    let buf = mv(buf, at, 1., neg(14)) in let buf = qd(buf, at, 2., neg(9), 1., tip) in let buf = mv(buf, at, 4., neg(14)) in let buf = qd(buf, at, 5., neg(9), 4., tip) in w1(buf, at, 11.);
+  let backTail : ([Float], Float, GnomeArgs, Look) -> [Float] = fun (buf, at, g, l) ->
+    let buf = (if l.pigtails then pigtails(buf, at, l, false) else buf) in
+    if l.ponytail then (let buf = ponytail(buf, at, l, 0., neg(6.5), 0.8, 7., 3.2, (use Float in sin(g.now / 300) * 0.6)) in el(buf, at, 0., neg(6.5), 2.6, 1.3, l.capDk, 0.)) else buf;
+  let backHead : ([Float], Float, GnomeArgs, Look) -> [Float] = fun (buf, at, g, l) ->
+    let buf = (if l.beard then (let buf = el(buf, at, neg(7.5), neg(6), 3.5, 6., l.hair, 0.3) in el(buf, at, 7.5, neg(6), 3.5, 6., l.hair, neg(0.3))) else buf) in
+    let buf = (if l.braids then (let buf = fill(buf, at, l.hair2) in let buf = mv(buf, at, neg(8), neg(14)) in let buf = qd(buf, at, neg(9.5), neg(4), neg(6), 1.) in
+        let buf = ln(buf, at, 6., 1.) in let buf = qd(buf, at, 9.5, neg(4), 8., neg(14)) in w2(buf, at, 9., 10.)) else buf) in
+    let buf = fill(buf, at, l.hair2) in let buf = w8(buf, at, 29., 0., neg(9.5), 8., 6.5, 0., 0., 7.) in let buf = w1(buf, at, 10.) in
+    let buf = strandsBack(buf, at, l) in
+    backTail(buf, at, g, l);
+  # ---- his face: long hair behind it (mom's, the girl's), else his ears; the face; his sideburns; rosy cheeks; freckles #
+  let ear : ([Float], Float, Bool, Float) -> [Float] = fun (buf, at, side, s2) ->
+    let ex3 = (use Float in (if side then 1.5 else 0) + s2 * (if side && s2 < 0 then 7.6 else 8.4)) in
+    let sc3 = (use Float in if side && s2 < 0 then 0.8 else 1) in
+    let buf = el(buf, at, ex3, neg(10.6), (use Float in 1.9 * sc3), 2.8, 15712148., (use Float in s2 * 0.15)) in
+    el(buf, at, (use Float in ex3 + s2 * 0.3), neg(10.4), (use Float in 0.9 * sc3), 1.6, 14260854., (use Float in s2 * 0.15));
+  let sideburn : ([Float], Float, Look, Bool, Float) -> [Float] = fun (buf, at, l, side, s2) ->
+    let sx = (use Float in (if side then 1.5 else 0) + s2 * (if side && s2 > 0 then 6.4 else 6.9)) in
+    let buf = fill(buf, at, l.hair) in let buf = mv(buf, at, (use Float in sx - 1.6), neg(15)) in
+    let buf = qd(buf, at, (use Float in sx - s2 * 0.4), neg(11), (use Float in sx - 1.4 * s2 + (if s2 < 0 then 0 else 0)), neg(6.5)) in
+    let buf = ln(buf, at, (use Float in sx + s2 * 1.8), neg(7)) in let buf = qd(buf, at, (use Float in sx + s2 * 2.2), neg(11), (use Float in sx + 1.6), neg(15)) in w2(buf, at, 9., 10.);
+  let freckles : ([Float], Float, Float) -> [Float] = fun (buf, at, ox) ->
+    let dot : (Float, Float) -> [Float] = fun (x, y) -> let buf = w1(buf, at, 6.) in let buf = arcTo(buf, at, (use Float in x + ox), y, 0.42, 0., 7.) in w1(buf, at, 10.) in
+    let buf = w5(buf, at, 2., 150., 85., 45., 550.) in
+    let buf = dot(neg(5.6), neg(8.6)) in let buf = dot(neg(4.2), neg(7.6)) in let buf = dot(neg(6.2), neg(7.4)) in
+    let buf = dot(4.6, neg(8.6)) in let buf = dot(6., neg(7.6)) in dot(3.8, neg(7.4));
+  let faceBase : ([Float], Float, Look, Bool) -> [Float] = fun (buf, at, l, side) ->
+    let ox = (if side then 1.5 else 0.) in
+    let buf = (if l.braids || l.pigtails then (let low = (if l.braids then neg(3) else neg(6)) in
+        let buf = fill(buf, at, l.hair2) in let buf = mv(buf, at, (use Float in ox - 9), neg(15)) in let buf = qd(buf, at, (use Float in ox - 10.5), neg(8), (use Float in ox - 8), low) in
+        let buf = ln(buf, at, (use Float in ox + 8), low) in let buf = qd(buf, at, (use Float in ox + 10.5), neg(8), (use Float in ox + 9), neg(15)) in w2(buf, at, 9., 10.))
+      else (let buf = ear(buf, at, side, neg(1)) in ear(buf, at, side, 1.))) in
+    let buf = fill(buf, at, 15911328.) in
+    let buf = w8(buf, at, 29., ox, (if l.beard then neg(10.5) else neg(10.1)), 7.5, (if l.beard then 6.5 else 7.), 0., 0., 7.) in let buf = w1(buf, at, 10.) in
+    let buf = (if l.beard then (let buf = sideburn(buf, at, l, side, neg(1)) in sideburn(buf, at, l, side, 1.)) else buf) in
+    let buf = elA(buf, at, (if side then neg(3) else neg(5)), neg(8), 2.2, 1.6, (244., 114., 114., 450.), 0.) in
+    let buf = elA(buf, at, (if side then 6. else 5.), neg(8), 2.2, 1.6, (244., 114., 114., 450.), 0.) in
+    if l.freckles then freckles(buf, at, ox) else buf;
+  # the beard: white, down over the tunic; its locks, wavy, down to curls along its hem #
+  let beardLocks : ([Float], Float, Float) -> [Float] = fun (buf, at, ox) ->
+    let lock : (Float, Float) -> [Float] = fun (bx, by) -> el(buf, at, (use Float in bx + ox), by, 1.7, 1.5, 15857145., (use Float in bx * 0.08)) in
+    let buf = lock(neg(6.6), 0.5) in let buf = lock(neg(4.6), 5.2) in let buf = lock(neg(2.2), 9.4) in let buf = lock(2.4, 9.4) in let buf = lock(4.8, 5.2) in lock(6.8, 0.5);
+  let strand : ([Float], Float, Float, Float) -> [Float] = fun (buf, at, ox, bx) ->
+    let buf = mv(buf, at, (use Float in bx * 0.9 + ox), neg(4)) in
+    w7(buf, at, 33., (use Float in bx * 0.9 + ox + 1), neg(1), (use Float in bx * 0.75 + ox - 1), 3., (use Float in bx * 0.55 + ox + 0.5), (use Float in 7 - abs_float(bx) * 0.6));
+  let curl : ([Float], Float, Float, Float, Float) -> [Float] = fun (buf, at, ox, bx, by) ->
+    let buf = mv(buf, at, (use Float in bx + ox + 0.9), (use Float in by - 0.5)) in arcTo(buf, at, (use Float in bx + ox), by, 0.9, neg(0.5), 2.6);
+  let beardLines : ([Float], Float, Float) -> [Float] = fun (buf, at, ox) ->
+    let buf = w2(buf, at, 24., 13358561.) in let buf = w5(buf, at, 4., 0.7, 32., 1., 6.) in
+    let buf = strand(buf, at, ox, neg(5)) in let buf = strand(buf, at, ox, neg(3)) in let buf = strand(buf, at, ox, neg(1)) in
+    let buf = strand(buf, at, ox, 1.) in let buf = strand(buf, at, ox, 3.) in let buf = strand(buf, at, ox, 5.) in
+    let buf = curl(buf, at, ox, neg(6.6), 0.5) in let buf = curl(buf, at, ox, neg(4.6), 5.2) in let buf = curl(buf, at, ox, neg(2.2), 9.4) in
+    let buf = curl(buf, at, ox, 2.4, 9.4) in let buf = curl(buf, at, ox, 4.8, 5.2) in let buf = curl(buf, at, ox, 6.8, 0.5) in
+    w3(buf, at, 11., 32., 0.);
+  let beard : ([Float], Float, Bool) -> [Float] = fun (buf, at, side) ->
+    let (o1, o2) = (if side then (1., 2.) else (0., 0.)) in
+    let ox = (if side then 1.5 else 0.) in
+    let buf = fill(buf, at, 16317180.) in let buf = mv(buf, at, (use Float in neg(8) + o1), neg(8)) in let buf = qd(buf, at, neg(10), 3., o2, 12.) in
+    let buf = qd(buf, at, 10., 3., (use Float in 8 + o2), neg(8)) in let buf = qd(buf, at, o2, neg(2), (use Float in neg(8) + o1), neg(8)) in let buf = w1(buf, at, 10.) in
+    let buf = beardLocks(buf, at, ox) in
+    beardLines(buf, at, ox);
+  # an eye with a glint (or shut, cheering), under a bushy brow (his) or a fine arch (hers), a lash flicked up at its corner #
+  let brow : ([Float], Float, GnomeArgs, Look, Float, Float) -> [Float] = fun (buf, at, g, l, ex2, s2) ->
+    if l.beard then
+      (let buf = fill(buf, at, l.brow) in let buf = w8(buf, at, 29., (use Float in ex2 + s2 * 0.5), (if g.cheer then neg(14.2) else neg(13.4)), 3., 1.4, (use Float in s2 * 0.3), 0., 7.) in let buf = w1(buf, at, 10.) in
+        let buf = line(buf, at, l.hairDk, 0.5) in let buf = mv(buf, at, (use Float in ex2 - 2), neg(13.2)) in let buf = ln(buf, at, (use Float in ex2 + 2.4), neg(13.8)) in w1(buf, at, 11.))
+    else (let buf = w2(buf, at, 24., l.brow) in let buf = w5(buf, at, 4., 0.55, 32., 1., 6.) in
+      let buf = arcTo(buf, at, (use Float in ex2 + s2 * 0.3), (if g.cheer then neg(11.4) else neg(10.8)), 3.2, (use Float in g.pi * 1.3), (use Float in g.pi * 1.7)) in let buf = w1(buf, at, 11.) in
+      let buf = (if l.lashes && !g.cheer then (let buf = line(buf, at, 2042167., 0.4) in let buf = mv(buf, at, (use Float in ex2 + s2 * 1.3), neg(12.4)) in
+          let buf = qd(buf, at, (use Float in ex2 + s2 * 2.1), neg(12.7), (use Float in ex2 + s2 * 2.5), neg(13.3)) in w1(buf, at, 11.)) else buf) in
+      w2(buf, at, 32., 0.));
+  let eye : ([Float], Float, GnomeArgs, Look, Float, Float) -> [Float] = fun (buf, at, g, l, fx, s2) ->
+    let ex2 = (use Float in fx + s2 * 3.2) in
+    let buf = (if g.cheer then (let buf = line(buf, at, 2042167., 1.1) in let buf = arcTo(buf, at, ex2, neg(10.4), 1.7, (use Float in g.pi * 1.12), (use Float in g.pi * 1.88)) in w1(buf, at, 11.))
+      else (let buf = el(buf, at, ex2, neg(11.2), 1.5, 1.7, 2042167., 0.) in el(buf, at, (use Float in ex2 + 0.5), neg(11.8), 0.5, 0.5, 16777215., 0.))) in
+    brow(buf, at, g, l, ex2, s2);
+  # the mouth: a cheer, open wide; else lips just showing under the moustache, or a smile under the nose #
+  let mouth : ([Float], Float, GnomeArgs, Look, Float) -> [Float] = fun (buf, at, g, l, fx) ->
+    if g.cheer then
+      (let buf = fill(buf, at, 8330525.) in let buf = arcTo(buf, at, fx, neg(5), 3.4, 0.08, (use Float in g.pi - 0.08)) in let buf = w2(buf, at, 9., 10.) in
+        el(buf, at, fx, neg(2.5), 1.9, 1., 16020150., 0.))
+    else if l.beard then
+      (let buf = el(buf, at, fx, neg(3.3), 1.7, 0.75, 14251882., 0.) in let buf = w2(buf, at, 24., 9120298.) in let buf = w5(buf, at, 4., 0.9, 32., 1., 6.) in
+        let buf = arcTo(buf, at, fx, neg(5.0), 2.0, 0.4, (use Float in g.pi - 0.4)) in w3(buf, at, 11., 32., 0.))
+    else (let buf = el(buf, at, fx, neg(4.7), 1.5, 0.6, 14251882., 0.) in let buf = w2(buf, at, 24., 9120298.) in let buf = w5(buf, at, 4., 0.75, 32., 1., 6.) in
+      let buf = arcTo(buf, at, fx, neg(6.6), 1.9, 0.45, (use Float in g.pi - 0.45)) in w3(buf, at, 11., 32., 0.));
+  # the moustache sweeping out from under the nose; the round nose and its shine; the diving mask over his eyes, its strap #
+  let diveMask : ([Float], Float, Float) -> [Float] = fun (buf, at, fx) ->
+      (let buf = line(buf, at, 988970., 1.3) in let buf = mv(buf, at, (use Float in fx - 7), neg(11.5)) in let buf = ln(buf, at, neg(9.5), neg(11)) in let buf = w1(buf, at, 11.) in
+        let buf = fill(buf, at, 165063.) in let buf = rr(buf, at, (use Float in fx - 7.5), neg(15.2), 15., 7.6, 3.) in let buf = w1(buf, at, 10.) in
+        let buf = w6(buf, at, 2., 224., 242., 254., 620., 6.) in let buf = rr(buf, at, (use Float in fx - 6), neg(14), 12., 5.2, 2.2) in let buf = w1(buf, at, 10.) in
+        elA(buf, at, (use Float in fx - 3.5), neg(13), 1.6, 0.7, (255., 255., 255., 850.), neg(0.3)));
+  let noseMask : ([Float], Float, GnomeArgs, Look, Float, Bool) -> [Float] = fun (buf, at, g, l, fx, side) ->
+    let buf = (if l.beard then (let buf = el(buf, at, (use Float in fx - 3.6), neg(6.4), 4.6, 2.2, l.hair, 0.35) in let buf = el(buf, at, (use Float in fx + 3.6), neg(6.4), 4.6, 2.2, l.hair, neg(0.35)) in
+        let buf = line(buf, at, l.hairDk, 0.6) in let buf = mv(buf, at, fx, neg(7)) in let buf = ln(buf, at, (use Float in fx - 6.5), neg(5.2)) in
+        let buf = mv(buf, at, fx, neg(7)) in let buf = ln(buf, at, (use Float in fx + 6.5), neg(5.2)) in w1(buf, at, 11.)) else buf) in
+    let nz = l.nose in
+    let ny = (if l.beard then neg(8.6) else neg(8.9)) in
+    let buf = el(buf, at, (use Float in fx + (if side then 1 else 0)), ny, nz, (use Float in nz * 0.9), 15767933., 0.) in
+    let buf = elA(buf, at, (use Float in fx + (if side then 0.2 else 0 - 0.8)), (use Float in ny - 0.8 * nz / 2.9), (use Float in 0.9 * nz / 2.9), (use Float in 0.7 * nz / 2.9), (255., 255., 255., 600.), 0.) in
+    if g.diving then diveMask(buf, at, fx) else buf;
+  let face : ([Float], Float, GnomeArgs, Look, Bool) -> [Float] = fun (buf, at, g, l, side) ->
+    let buf = faceBase(buf, at, l, side) in
+    let buf = (if l.beard then beard(buf, at, side) else buf) in
+    let buf = (if l.braids then braids(buf, at, l, side) else buf) in
+    let fx = (if side then 2.5 else 0.) in
+    let buf = eye(buf, at, g, l, fx, neg(1)) in let buf = eye(buf, at, g, l, fx, 1.) in
+    let buf = mouth(buf, at, g, l, fx) in
+    noseMask(buf, at, g, l, fx, side);
+  # ---- the hair curling out under the cap at each side; the boy's fringe, or her hair parted, under the cap #
+  let curls : ([Float], Float, Look, Bool, Float) -> [Float] = fun (buf, at, l, side, s2) ->
+    let hx2 = (use Float in (if side then 1.5 else 0) + s2 * 8.2) in
+    let buf = el(buf, at, (use Float in hx2 + 0), neg(14.2), 2.1, (use Float in 2.1 * 0.85), l.hair, 0.) in
+    let buf = el(buf, at, (use Float in hx2 + s2 * 1.1), neg(12.6), 1.7, (use Float in 1.7 * 0.85), l.hair, 0.) in
+    let buf = el(buf, at, (use Float in hx2 + neg(s2) * 1.4), neg(14.8), 1.6, (use Float in 1.6 * 0.85), l.hair, 0.) in
+    let buf = line(buf, at, l.hairDk, 0.5) in let buf = arcTo(buf, at, hx2, neg(14.2), 1.2, 0.3, 2.8) in
+    let buf = arcTo(buf, at, (use Float in hx2 + s2 * 1.1), neg(12.6), 0.9, 0.3, 2.8) in w1(buf, at, 11.);
+  let fringeFrom : ([Float], Float, Float, Int) -> [Float] = fun (buf, at, ox, i) ->
+    if i > 6 then buf
+    else (let xx = (use Float in ox - 7.5 + float_of_int(i) * 2.5) in
+      let more = (if i < 6 then 0.6 else 0.) in
+      let buf = qd(buf, at, (use Float in xx + 1.25), neg(15.4), (use Float in xx + 1.25 + more), (if i - (i / 2) * 2 == 1 then neg(12.4) else neg(12.9))) in
+      fringeFrom(buf, at, ox, i + 1));
+  let underCap : ([Float], Float, Look, Bool) -> [Float] = fun (buf, at, l, side) ->
+    let ox = (if side then 1.5 else 0.) in
+    let buf = fill(buf, at, l.hair) in
+    let buf = (if l.fringe then (let buf = mv(buf, at, (use Float in ox - 7.5), neg(14.6)) in let buf = fringeFrom(buf, at, ox, 0) in ln(buf, at, (use Float in ox + 7.5), neg(14.6)))
+      else (let buf = mv(buf, at, (use Float in ox - 7.6), neg(14.4)) in let buf = qd(buf, at, (use Float in ox - 3.5), neg(14.6), ox, neg(13.2)) in
+        let buf = qd(buf, at, (use Float in ox + 3.5), neg(14.6), (use Float in ox + 7.6), neg(14.4)) in
+        let buf = ln(buf, at, (use Float in ox + 7.6), neg(15.4)) in ln(buf, at, (use Float in ox - 7.6), neg(15.4)))) in
+    let buf = w2(buf, at, 9., 10.) in
+    if l.pigtails then pigtails(buf, at, l, side) else buf;
+  # ---- the tall cap, pulled down over the brows, its tip bending back; the girl's stripes round it; its darker side, a shine, its brim #
+  let capPath : ([Float], Float) -> [Float] = fun (buf, at) ->
+    let buf = mv(buf, at, neg(10), neg(14.5)) in let buf = qd(buf, at, neg(7), neg(25), neg(1), neg(34)) in let buf = qd(buf, at, 2., neg(36), 4., neg(32.5)) in
+    let buf = qd(buf, at, 7., neg(24), 10., neg(14.5)) in qd(buf, at, 0., neg(16), neg(10), neg(14.5));
+  let stripes : ([Float], Float, Int) -> [Float] = fun (buf, at, k) ->
+    if k >= 4 then buf
+    else (let y0 = (use Float in neg(18.5) - float_of_int(k) * 4.6) in
+      let buf = mv(buf, at, neg(12), (use Float in y0 + 1.6)) in let buf = qd(buf, at, 0., (use Float in y0 - 1.4), 12., (use Float in y0 - 2.4)) in stripes(buf, at, k + 1));
+  let capEdge : ([Float], Float, Look) -> [Float] = fun (buf, at, l) ->
+    let buf = fill(buf, at, l.capDk) in let buf = mv(buf, at, 3., neg(33)) in let buf = qd(buf, at, 7., neg(24), 10., neg(14.5)) in
+    let buf = qd(buf, at, 6., neg(15.3), 4., neg(15.5)) in let buf = qd(buf, at, 4., neg(24), 3., neg(33)) in let buf = w1(buf, at, 10.) in
+    let buf = lineA(buf, at, (255., 255., 255., 250.), 1.) in let buf = mv(buf, at, neg(6), neg(17.5)) in let buf = qd(buf, at, neg(4), neg(26), neg(0.5), neg(32)) in let buf = w1(buf, at, 11.) in
+    let buf = w2(buf, at, 24., l.brim) in let buf = w5(buf, at, 4., 2., 32., 1., 6.) in
+    let buf = mv(buf, at, neg(9.6), neg(15.3)) in let buf = qd(buf, at, 0., neg(16.8), 9.6, neg(15.3)) in w3(buf, at, 11., 32., 0.);
+  let cap : ([Float], Float, Look) -> [Float] = fun (buf, at, l) ->
+    let buf = fill(buf, at, l.cap) in let buf = capPath(buf, at) in let buf = w1(buf, at, 10.) in
+    let buf = (if l.striped then (let buf = w2(buf, at, 14., 6.) in let buf = capPath(buf, at) in let buf = w1(buf, at, 15.) in
+        let buf = line(buf, at, l.stripe, 2.4) in let buf = stripes(buf, at, 0) in w2(buf, at, 11., 16.)) else buf) in
+    capEdge(buf, at, l);
+  # ---- the gnome, facing us (d 2), his back to us (0), or to the side (1 right, 3 left: still drawn facing us, turned a little), in his cell of 40 units: placed, sized and bobbing as he steps; swimming the crawl, lying forward; his shadow; the cat tail (the page's) behind him; the boy's ponytail; his boots; the tank behind him; his tunic; his arms and the lantern; his head; the cap #
+  let gnomeBody : ([Float], Float, GnomeArgs, Look, Bool, Bool, Float, Float) -> [Float] = fun (buf, at, g, l, back, side, step, wave) ->
+    let g2 = g in
+    let buf = (if l.ponytail && !back then ponytail(buf, at, l, (if side then 6.5 else 7.), neg(10), (if side then 10.5 else 9.5), 3.5, 2.6, 1.5) else buf) in
+    let buf = boot(buf, at, g2, step, neg(1)) in let buf = boot(buf, at, g2, step, 1.) in
+    let buf = (if g.diving && !back then tank(buf, at, false) else buf) in
+    let buf = tunic(buf, at, g2, l, back) in
+    let buf = arms(buf, at, g2, l, wave) in
+    let buf = (if back then backHead(buf, at, g2, l) else face(buf, at, g2, l, side)) in
+    let buf = (if back && g.diving then (let buf = line(buf, at, 988970., 1.3) in let buf = mv(buf, at, neg(8), neg(11.5)) in let buf = ln(buf, at, 8., neg(11.5)) in w1(buf, at, 11.)) else buf) in
+    let buf = (if !back then (let buf = curls(buf, at, l, side, neg(1)) in curls(buf, at, l, side, 1.)) else buf) in
+    let buf = (if !back && !l.beard then underCap(buf, at, l, side) else buf) in
+    let buf = cap(buf, at, l) in
+    w1(buf, at, 16.);
+  let gnome : (GnomeArgs, Look, [Float], Float) -> [Float] = fun (g, l, buf, at) ->
+    let d = (if g.cheer then 2 else g.d) in
+    let moving = g.moving && !g.cheer in
+    let back = d == 0 in
+    let side = d == 1 || d == 3 in
+    let flip = (if d == 3 then neg(1) else 1.) in
+    let step = (if moving then (use Float in sin(g.now / 70)) else 0.) in
+    let bob = (if g.cheer then (use Float in neg(abs_float(sin(g.now / 150))) * 6) else if moving then (use Float in neg(abs_float(step)) * 1.4) else 0.) in
+    let wave = (if g.cheer then (use Float in sin(g.now / 110) * 2.5) else 0.) in
+    let g2 = (x = g.x, y = g.y, u = g.u, d = d, ready = g.ready, moving = moving, now = g.now, diving = g.diving, loves = g.loves, lamp = g.lamp, cheer = g.cheer, swim = g.swim, stroke = g.stroke, poseT = g.poseT, hasPose = g.hasPose, tail = g.tail, wag = g.wag, shod = g.shod, finned = g.finned, pi = g.pi) in
+    let buf = w1(buf, at, 14.) in let buf = move(buf, at, g.x, g.y) in let buf = scaleBy(buf, at, (use Float in flip * g.u / 40), (use Float in g.u / 40)) in let buf = move(buf, at, 0., bob) in
+    let buf = (if (use Float in l.size != 1) then (let buf = move(buf, at, 0., 19.) in let buf = scaleBy(buf, at, l.size, l.size) in move(buf, at, 0., neg(19))) else buf) in
+    let buf = (if g.swim && g.stroke then (let buf = move(buf, at, 0., 6.) in let buf = turn(buf, at, 1.0) in move(buf, at, 0., neg(6))) else buf) in
+    let buf = (if g.hasPose then buf else elA(buf, at, 0., (use Float in 19 - bob), 13., 3.4, (0., 0., 0., 320.), 0.)) in
+    let buf = (if g.tail then (let buf = w1(buf, at, 58.) in wp(buf, at, g.wag)) else buf) in
+    gnomeBody(buf, at, g2, l, back, side, step, wave);
+
+  # ---- The page's part, in Hazel: the clock, the keys, the drawing ---- #
+  # The keys held: the way to go (4 for none, a literal in the use's text, where -1 would be an expression), and the lantern and the love blast, each pressed once #
+  # the roots of the level being played (the scene's, made once a level: Scene.hz), and that level (99 for none yet) #
+  # and the drawing that changes only with the ground (made again when the ground's signature, sig, changes): the back layer (the ground, gems, roots in the cut face, the dug walls, the sun's shafts) and the front one (the roots crossing the holes), as the page keeps them on canvases of their own; 2,685 roots on level 1, too many to draw again each frame #
+  type Model = (play = DigPlay, dir = Float, flash = Bool, blast = Bool, clock = Float, roots = [Line], rlevel = Float, back = [[Float]], front = [[Float]], sig = Float, bot = Bool, last = Float);
+  type Action = + Tick(Float) + KeyDown(String) + KeyUp(String) + NewGame(Float) + Robot;
+  # The query's answer: the game now (score, gems left, lives, level, over) #
+  type Expansion = (score = Float, gems = Float, lives = Float, level = Float, over = Bool);
+  let init = Pure((play = Waiting, dir = 4., flash = false, blast = false, clock = 0., roots = [], rlevel = 99., back = [], front = [], sig = 0., bot = false, last = 0.));
+  # the game being played, or the first one, made from the clock, before the first step #
+  let game_of : Model -> Game = fun m -> case m.play | Waiting => start(7.) | Playing(g) => g end;
+  let way_of : String -> Float = fun k ->
+    if k == "ArrowUp" || k == "w" then 0. else if k == "ArrowRight" || k == "d" then 1.
+    else if k == "ArrowDown" || k == "s" then 2. else if k == "ArrowLeft" || k == "a" then 3. else 4.;
+  # the way to go as the rules take it, -1 for none #
+  let want : Float -> Float = fun d -> if d >=. 4. then 0. -. 1. else d;
+  let with_keys : (Model, Float, Bool, Bool) -> Model = fun (m, d, fl, bl) -> (play = m.play, dir = d, flash = fl, blast = bl, clock = m.clock, roots = m.roots, rlevel = m.rlevel, back = m.back, front = m.front, sig = m.sig, bot = m.bot, last = m.last);
+  # a level's roots, made again only when the level changes #
+  let take_lines : ([Line], Float) -> [Line] = fun (ls, n) -> if n <=. 0. then [] else (case ls | [] => [] | l :: rest => l :: take_lines(rest, n -. 1.) end);
+  let roots_for : (Model, Game) -> ([Line], Float) = fun (m, g) -> if g.level ==. m.rlevel then (m.roots, m.rlevel) else (take_lines((scene(7., g.level, g.animals)).roots, 100000.), g.level);
+  let subs = fun _m : Model -> Sub.animation_frame_clock(fun t -> Tick(t));
+  # a cell's size on the canvas, in pixels #
+  let u : Float = 40.;
+  # the ground's colours: the sky, earth by depth, a dug cell, bedrock, a gem #
+  let earth : Float -> Float = fun r -> if r <. 5. then 9136424. else if r <. 10. then 7562018. else 5987867.;
+  # a gem: a diamond, light blue, with a white glint #
+  let gem_ops : ([Float], Float, Float) -> [Float] = fun (buf, x, y) -> use Float in
+    let b = fill(buf, 0., 6737151.) in
+    let b = mv(b, 0., x, y - 9) in let b = ln(b, 0., x + 8, y) in let b = ln(b, 0., x, y + 9) in let b = ln(b, 0., x - 8, y) in
+    let b = w1(w1(b, 0., 9.), 0., 10.) in
+    rect(fill(b, 0., 16777215.), 0., x - 2, y - 5, 3, 3);
+  let cell_ops : ([Float], Float, Float) -> [Float] = fun (buf, i, v) -> use Float in
+    let c = md(i, w) in
+    let r = floor(i / w) in
+    let x = c * u in
+    let y = r * u in
+    if r == 0 then rect(fill(buf, 0., 8900331.), 0., x, y, u, u)
+    else if v == 0 then rect(fill(buf, 0., 2433049.), 0., x, y, u, u)
+    else if v == 3 then rect(fill(buf, 0., 6908265.), 0., x, y, u, u)
+    else
+      (let b1 = rect(fill(buf, 0., earth(r)), 0., x, y, u, u) in
+       if v == 2 then gem_ops(b1, x + u / 2, y + u / 2) else b1);
+  let cells_ops : ([Float], [Float], Float) -> [Float] = fun (buf, cs, i) ->
+    case cs | [] => buf | v :: rest => cells_ops(cell_ops(buf, i, v), rest, i +. 1.) end;
+  # a boulder, as Dig's page draws it: a grey stone with a lighter patch #
+  let rock_ops : ([Float], [Rock]) -> [Float] = fun (buf, rs) -> use Float in
+    case rs
+    | [] => buf
+    | k :: rest =>
+      let x = (k.c + 0.5) * u in
+      let y = (k.r + 0.5) * u in
+      let b = el(buf, 0., x, y, u * 0.44, u * 0.4, 7893356, 0) in
+      rock_ops(el(b, 0., x - u * 0.12, y - u * 0.12, u * 0.18, u * 0.12, 11051678, neg(0.4)), rest)
+    end;
+  # a disc, filled (an arc all the way round) #
+  let disc : ([Float], Float, Float, Float, Float) -> [Float] = fun (buf, col, x, y, r) ->
+    w1(arcTo(fill(buf, 0., col), 0., x, y, r, 0., 7.), 0., 10.);
+  # a short line, stroked #
+  let stroke_line : ([Float], Float, Float, Float, Float, Float, Float) -> [Float] = fun (buf, col, lw, x0, y0, x1, y1) ->
+    w1(ln(mv(line(buf, 0., col, lw), 0., x0, y0), 0., x1, y1), 0., 11.);
+  # a gold star, four points, going round over a stunned ghost #
+  let star : ([Float], Float, Float, Float) -> [Float] = fun (buf, sx, sy, z) -> use Float in
+    let b = fill(buf, 0., 16638023) in
+    let b = mv(b, 0., sx, sy - z) in let b = ln(b, 0., sx + z * 0.3, sy - z * 0.3) in let b = ln(b, 0., sx + z, sy) in
+    let b = ln(b, 0., sx + z * 0.3, sy + z * 0.3) in let b = ln(b, 0., sx, sy + z) in let b = ln(b, 0., sx - z * 0.3, sy + z * 0.3) in
+    let b = ln(b, 0., sx - z, sy) in let b = ln(b, 0., sx - z * 0.3, sy - z * 0.3) in
+    w1(w1(b, 0., 9.), 0., 10.);
+  # the ghosts, as Dig's page draws them (Matthew: "let's show the ghosts with a scared face when they run, and an exclamation point"): red, two dark eyes; stunned, violet, eyes crossed, three gold stars going round; scared (in the sun's reach, or near the love shooter), pale and trembling, eyes wide, mouth an O, brows up, a yellow bubble with a red ! over it #
+  let ghost_one : ([Float], Mon, Bool, Float) -> [Float] = fun (buf, m, scared, now) -> use Float in
+    let x = (m.c + 0.5) * u + (if scared then sin(now / 25) * u * 0.025 else 0) in
+    let y = (m.r + 0.5) * u in
+    let bob = sin(now / 160 + m.c) * u * 0.04 in
+    let col = (if m.stun > 0 then 12891645 else if scared then 16557477 else 15680580) in
+    let b = arcTo(fill(buf, 0., col), 0., x, y + bob, u * 0.38, 3.14159, 0) in
+    let b = ln(b, 0., x + u * 0.38, y + u * 0.36) in
+    let b = ln(b, 0., x + u * 0.33, y + u * 0.36) in let b = ln(b, 0., x + u * 0.11, y + u * 0.26) in
+    let b = ln(b, 0., x - u * 0.11, y + u * 0.36) in let b = ln(b, 0., x - u * 0.33, y + u * 0.26) in
+    let b = w1(w1(b, 0., 9.), 0., 10.) in
+    let ey = y - u * 0.05 + bob in
+    if m.stun > 0 then
+      (let b = disc(disc(b, 16777215, x - u * 0.13, ey, u * 0.1), 16777215, x + u * 0.13, ey, u * 0.1) in
+       let z = u * 0.05 in
+       let b = stroke_line(b, 1120295, u * 0.035, x - u * 0.13 - z, ey - z, x - u * 0.13 + z, ey + z) in
+       let b = stroke_line(b, 1120295, u * 0.035, x - u * 0.13 + z, ey - z, x - u * 0.13 - z, ey + z) in
+       let b = stroke_line(b, 1120295, u * 0.035, x + u * 0.13 - z, ey - z, x + u * 0.13 + z, ey + z) in
+       let b = stroke_line(b, 1120295, u * 0.035, x + u * 0.13 + z, ey - z, x + u * 0.13 - z, ey + z) in
+       let a0 = now / 260 in
+       let b = star(b, x + cos(a0) * u * 0.3, y - u * 0.52 + sin(a0) * u * 0.08, u * 0.08) in
+       let b = star(b, x + cos(a0 + 2.094) * u * 0.3, y - u * 0.52 + sin(a0 + 2.094) * u * 0.08, u * 0.08) in
+       star(b, x + cos(a0 + 4.189) * u * 0.3, y - u * 0.52 + sin(a0 + 4.189) * u * 0.08, u * 0.08))
+    else if scared then
+      (let sy = y - u * 0.07 + bob in
+       let b = disc(disc(b, 16777215, x - u * 0.13, sy, u * 0.12), 16777215, x + u * 0.13, sy, u * 0.12) in
+       let b = disc(disc(b, 1120295, x - u * 0.13, sy, u * 0.035), 1120295, x + u * 0.13, sy, u * 0.035) in
+       let b = el(b, 0., x, y + u * 0.13 + bob, u * 0.06, u * 0.08, 1120295, 0) in
+       let b = stroke_line(b, 8330525, u * 0.03, x - u * 0.24, y - u * 0.27 + bob, x - u * 0.06, y - u * 0.22 + bob) in
+       let b = stroke_line(b, 8330525, u * 0.03, x + u * 0.24, y - u * 0.27 + bob, x + u * 0.06, y - u * 0.22 + bob) in
+       let by = y - u * 0.72 + bob + sin(now / 90) * u * 0.03 in
+       let b = el(b, 0., x, by, u * 0.15, u * 0.2, 16707722, 0) in
+       let b = rect(fill(b, 0., 12131356), 0., x - u * 0.025, by - u * 0.12, u * 0.05, u * 0.15) in
+       disc(b, 12131356, x, by + u * 0.09, u * 0.03))
+    else
+      disc(disc(b, 1120295, x - u * 0.11, y - u * 0.04 + bob, u * 0.05), 1120295, x + u * 0.15, y - u * 0.04 + bob, u * 0.05);
+  let ghost_ops : ([Float], [Mon], Game, Float) -> [Float] = fun (buf, ms, g, now) -> use Float in
+    case ms
+    | [] => buf
+    | m :: rest =>
+      let scared = m.stun <= 0 && (sunlit(g.cells, g.rocks, m.c, m.r) || (g.loves && absi(m.c - g.px) + absi(m.r - g.py) <= 3)) in
+      ghost_ops(ghost_one(buf, m, scared, now), rest, g, now)
+    end;
+  # ---- the roots, the dug cells' walls, and the sun's shafts (as Dig's page draws them; hundredths of a cell to pixels: v * u / 100) #
+  let px : Float -> Float = fun v -> use Float in v * u / 100;
+  # a path of squares, the cells that pass a test, to clip to: earth (dug false) or dug out (dug true) #
+  let cell_rects : ([Float], [Float], Float, Bool) -> [Float] = fun (buf, cs, i, dug) -> use Float in
+    case cs
+    | [] => buf
+    | v :: rest =>
+      let r = floor(i / w) in
+      let c = md(i, w) in
+      let keep = r >= 1 && (if dug then v == 0 else v != 0) in
+      cell_rects((if keep then w5(buf, 0., 47., c * u, r * u, u + 0.5, u + 0.5) else buf), rest, i + 1, dug)
+    end;
+  let clip_cells : ([Float], [Float], Bool) -> [Float] = fun (buf, cs, dug) ->
+    w1(cell_rects(w1(w1(buf, 0., 14.), 0., 6.), cs, 0., dug), 0., 15.);
+  # one root, a stroke from end to end, moved by (dx, dy) #
+  let root_line : ([Float], Line, Float, Float) -> [Float] = fun (buf, l, dx, dy) -> use Float in
+    w1(ln(mv(buf, 0., px(l.x0) + dx, px(l.y0) + dy), 0., px(l.x1) + dx, px(l.y1) + dy), 0., 11.);
+  let roots_cut : ([Float], [Line]) -> [Float] = fun (buf, ls) -> use Float in
+    case ls
+    | [] => buf
+    | l :: rest =>
+      let lw = (if px(l.w) < 1 then 1 else px(l.w)) in
+      let b = root_line(line(buf, 0., 2364938, lw), l, 0, 0) in
+      let b = (if l.w >= 9 then root_line(line(b, 0., 4006932, (if px(l.w) * 0.35 < 0.6 then 0.6 else px(l.w) * 0.35)), l, neg(1), neg(1)) else b) in
+      roots_cut(b, rest)
+    end;
+  let roots_faint : ([Float], [Line]) -> [Float] = fun (buf, ls) -> use Float in
+    case ls | [] => buf | l :: rest => roots_faint(root_line(line(buf, 0., 11569763, (if px(l.w) < 1 then 1 else px(l.w))), l, 0, px(45)), rest) end;
+  # the roots that ran where a hole is, still crossing it, nearest of all, the gnome and the ghosts behind them (Matthew: "in the dug out holes, let's retain foreground roots too, to make multiple layers"): a shadow on the wall behind, the wood, a lighter top #
+  let roots_front : ([Float], [Line]) -> [Float] = fun (buf, ls) -> use Float in
+    case ls
+    | [] => buf
+    | l :: rest =>
+      if l.w < 5 then roots_front(buf, rest) else
+      let lw = px(l.w) in
+      let b = root_line(lineA(buf, 0., (5., 2., 1., 450.), lw * 1.05), l, u * 0.05, u * 0.07) in
+      let b = root_line(line(b, 0., 5978658, lw), l, 0, 0) in
+      let b = (if lw * 0.35 >= 0.8 then root_line(line(b, 0., 9069632, lw * 0.35), l, neg(u * 0.012), neg(u * 0.012)) else b) in
+      roots_front(b, rest)
+    end;
+  # each root's strokes a chunk of its own, newest first: a layer is a list of chunks, none long (a compiled view's argument is walked recursively at its entry, and one list 100,000 long overflows the stack; Attr.ops_rev_chunks flattens them) #
+  let chunks_of : ([[Float]], [Line], Line -> [Float]) -> [[Float]] = fun (acc, ls, f) ->
+    case ls | [] => acc | l :: rest => chunks_of(f(l) :: acc, rest, f) end;
+  let root_cut_one : Line -> [Float] = fun l -> roots_cut([], [l]);
+  let root_faint_one : Line -> [Float] = fun l -> roots_faint([], [l]);
+  let root_front_one : Line -> [Float] = fun l -> roots_front([], [l]);
+  # a dug cell's back wall: its depth's earth, darker #
+  let wall_ops : ([Float], [Float], Float) -> [Float] = fun (buf, cs, i) -> use Float in
+    case cs
+    | [] => buf
+    | v :: rest =>
+      let r = floor(i / w) in
+      wall_ops((if r >= 1 && v == 0 then rect(fill(buf, 0., (if r < 5 then 3746580 else if r < 10 then 3156240 else 2565652)), 0., md(i, w) * u, r * u, u + 0.5, u + 0.5) else buf), rest, i + 1)
+    end;
+  # the sun's shafts (the sun 12.2 cells across, 2.1 above the ground): into every dug cell the sun reaches (the rules' sunlit, at its middle), a beam from each open cell of the top row, a warm light fading down, three brighter rays in each #
+  let lit_rects : ([Float], Game, [Float], Float) -> [Float] = fun (buf, g, cs, i) -> use Float in
+    case cs
+    | [] => buf
+    | v :: rest =>
+      let r = floor(i / w) in
+      let c = md(i, w) in
+      lit_rects((if r >= 1 && v == 0 && !rock_at(g.rocks, c, r) && sunlit(g.cells, g.rocks, c, r) then w5(buf, 0., 47., c * u, r * u, u + 0.5, u + 0.5) else buf), g, rest, i + 1)
+    end;
+  let ray : ([Float], Float, Float, Float, Float, Float, Float) -> [Float] = fun (buf, k, f, wd, sx, t, far) -> use Float in
+    let ox = (k + f) * u in
+    w1(ln(mv(lineA(buf, 0., (255., 250., 225., 230.), u * wd), 0., ox, u), 0., sx + (ox - sx) * t, far), 0., 11.);
+  let beams : ([Float], Game, Float) -> [Float] = fun (buf, g, k) -> use Float in
+    if k >= w then buf else
+    if cell(g.cells, k, 1) != 0 || rock_at(g.rocks, k, 1) then beams(buf, g, k + 1) else
+    let sx = 12.2 * u in
+    let sy = neg(2.1) * u in
+    let far = h * u + u in
+    let t = (far - sy) / (u - sy) in
+    let ax = k * u in
+    let bx = (k + 1) * u in
+    let b = w8(w1(buf, 0., 6.), 0., 30., u, far, 255, 240, 190, 320, 60) in
+    let b = mv(b, 0., ax, u) in
+    let b = ln(b, 0., bx, u) in
+    let b = ln(b, 0., sx + (bx - sx) * t, far) in
+    let b = ln(b, 0., sx + (ax - sx) * t, far) in
+    let b = w1(w1(b, 0., 9.), 0., 10.) in
+    beams(ray(ray(ray(b, k, 0.2, 0.05, sx, t, far), k, 0.5, 0.09, sx, t, far), k, 0.8, 0.04, sx, t, far), g, k + 1);
+  let shafts_ops : ([Float], Game) -> [Float] = fun (buf, g) ->
+    let b = lit_rects(w1(w1(buf, 0., 14.), 0., 6.), g, g.cells, 0.) in
+    w1(beams(w1(b, 0., 15.), g, 0.), 0., 16.);
+  # the gnome, Gnome world's, in his cell, facing the way he faces #
+  let look : Look = (size = 1., cap = 13382451., capDk = 10027008., brim = 10027008., coat = 3368601., coatDk = 2236962., cuff = 15658734., legFar = 3355443., hair = 15658734., hair2 = 13421772., hairDk = 10066329., brow = 10066329., nose = 2.9, beard = true, dress = false, apron = 0., braids = false, pigtails = false, ponytail = false, fringe = false, lashes = false, freckles = false, striped = false, stripe = 0.);
+  let gnome_args : (Game, Float, Bool) -> GnomeArgs = fun (g, now, moving) -> use Float in
+    (x = (g.px + 0.5) * u, y = (g.py + 0.3) * u, u = u, d = (if g.pd == 0 then 0 else if g.pd == 1 then 1 else if g.pd == 3 then 3 else 2),
+     ready = g.flash <= 0, moving = moving, now = now, diving = g.diving, loves = g.loves, lamp = true, cheer = false, swim = false,
+     stroke = false, poseT = 0, hasPose = false, tail = false, wag = 0, shod = false, finned = false, pi = 3.14159);
+  let rev_onto : ([Float], [Float]) -> [Float] = fun (xs, acc) -> case xs | [] => acc | x :: r => rev_onto(r, x :: acc) end;
+  # the ground's signature: its cells (each weighted by its place) and the boulders' places; the back and front layers are made again only when it changes #
+  let sig_cells : ([Float], Float, Float) -> Float = fun (cs, i, acc) -> use Float in case cs | [] => acc | v :: rest => sig_cells(rest, i + 1, acc + v * (i + 1)) end;
+  # the boulders' places as a sum, the same in any order: a step gives the boulders back in reverse order (Dig's roll), and a sum that weighed their order changed at every step, so both layers, about 106,000 numbers, were made again each frame (^ticket(998)) #
+  let sig_rocks : ([Rock], Float) -> Float = fun (rs, acc) -> use Float in case rs | [] => acc | k :: rest => let p = k.r * 14 + k.c + 1 in sig_rocks(rest, acc + p * p) end;
+  let ground_sig : Game -> Float = fun g -> use Float in sig_cells(g.cells, 0, 0) + sig_rocks(g.rocks, 0) * 1000;
+  let back_ops : (Game, [Line]) -> [[Float]] = fun (g, rs) ->
+    let a1 = [cells_ops([], g.cells, 0.)] in
+    let a2 = w2(clip_cells([], g.cells, false), 0., 32., 1.) :: a1 in
+    let a3 = chunks_of(a2, rs, root_cut_one) in
+    let a4 = w1([], 0., 16.) :: a3 in
+    let a5 = wall_ops([], g.cells, 0.) :: a4 in
+    let a6 = w2(w2(clip_cells([], g.cells, true), 0., 20., 0.2), 0., 32., 1.) :: a5 in
+    let a7 = chunks_of(a6, rs, root_faint_one) in
+    let a8 = w1([], 0., 16.) :: a7 in
+    shafts_ops([], g) :: a8;
+  let front_ops : (Game, [Line]) -> [[Float]] = fun (g, rs) ->
+    let a1 = [w2(w2(clip_cells([], g.cells, true), 0., 20., 0.92), 0., 32., 1.)] in
+    w1([], 0., 16.) :: chunks_of(a1, rs, root_front_one);
+  # what moves, drawn each frame: the boulders, the ghosts, the gnome #
+  let mid_ops : Model -> [Float] = fun m ->
+    let g = game_of(m) in
+    let b = rock_ops([], g.rocks) in
+    let b = ghost_ops(b, g.mons, g, m.clock) in
+    gnome(gnome_args(g, m.clock, m.dir <. 4.), look, b, 0.);
+  let layer = fun ops : [Float] ->
+    Html.node("hazel-canvas", [Attr.create("width", "560"), Attr.create("height", "640"), Attr.style([("position", "absolute"), ("left", "0"), ("top", "0")]), Attr.ops_rev(ops)], []);
+  let layer_chunks = fun ops : [[Float]] ->
+    Html.node("hazel-canvas", [Attr.create("width", "560"), Attr.create("height", "640"), Attr.style([("position", "absolute"), ("left", "0"), ("top", "0")]), Attr.ops_rev_chunks(ops)], []);
+  # one game step (1/60 s); ticks, below, takes as many as the wall clock says #
+  let tick1 : (Model, Float) -> Model = fun (m, now) ->
+      let g = game_of(m) in
+    # (^ticket(1002)) 🤖 Hazel plays: Dig's own robot chooses the step's way, lantern and blast #
+    let c = (if m.bot then robot(g) else (dir = want(m.dir), flash = m.flash, blast = m.blast)) in
+    let g2 = step(g, c.dir, c.flash, c.blast) in
+    let (rs, rl) = roots_for(m, g2) in
+    let sg = ground_sig(g2) in
+    let (bk, fr) = (if sg ==. m.sig && rl ==. m.rlevel && m.rlevel <. 99. then (m.back, m.front) else (back_ops(g2, rs), front_ops(g2, rs))) in
+    (play = Playing(g2), dir = m.dir, flash = false, blast = false, clock = now, roots = rs, rlevel = rl, back = bk, front = fr, sig = sg, bot = m.bot, last = m.last);
+  let step_ms = 1000. /. 60.;
+  let with_last : (Model, Float) -> Model = fun (m, t) -> (play = m.play, dir = m.dir, flash = m.flash, blast = m.blast, clock = m.clock, roots = m.roots, rlevel = m.rlevel, back = m.back, front = m.front, sig = m.sig, bot = m.bot, last = t);
+  let run_ticks : (Model, Float, Float) -> Model = fun (m, now, n) -> if n <=. 0. then m else run_ticks(tick1(m, now), now, n -. 1.);
+  # A fixed step: a game step for each 1/60 s of the wall clock, at most 4 a frame, whatever the display's rate (one step a frame ran the game 2.75 times fast on a 165 Hz screen) #
+  let ticks : (Model, Float) -> Model = fun (m, now) ->
+    let gap = now -. m.last in
+    if m.last <=. 0. || gap >. 250. || gap <. 0. then with_last(tick1(m, now), now) else
+    let n = floor(gap /. step_ms) in
+    if n <. 1. then m else with_last(run_ticks(m, now, (if n >. 4. then 4. else n)), m.last +. n *. step_ms);
+  let update = fun m : Model -> fun a : Action ->
+    case a
+    | Tick(now) => Pure(ticks(m, now))
+    | KeyDown(k) =>
+      Pure(if k == "f" || k == " " then with_keys(m, m.dir, true, m.blast)
+           else if k == "l" then with_keys(m, m.dir, m.flash, true)
+           else if k == "r" then (play = m.play, dir = 4., flash = false, blast = false, clock = m.clock, roots = m.roots, rlevel = m.rlevel, back = m.back, front = m.front, sig = m.sig, bot = !m.bot, last = m.last)
+           else (let d = way_of(k) in if d <. 4. then with_keys(m, d, m.flash, m.blast) else m))
+    | KeyUp(k) => Pure(if way_of(k) ==. m.dir then with_keys(m, 4., m.flash, m.blast) else m)
+    | NewGame(seed) => Pure((play = Playing(start(seed)), dir = 4., flash = false, blast = false, clock = m.clock, roots = m.roots, rlevel = 99., back = [], front = [], sig = 0., bot = m.bot, last = m.last))
+    | Robot => Pure((play = m.play, dir = 4., flash = false, blast = false, clock = m.clock, roots = m.roots, rlevel = m.rlevel, back = m.back, front = m.front, sig = m.sig, bot = !m.bot, last = m.last))
+    end;
+  let num : Float -> String = fun x -> string_of_int(int_of_float(x));
+  let new_game_style : Bool -> [(String, String)] = fun over ->
+    if over then [("background", "#ffd166"), ("color", "#3b2a00"), ("font-weight", "700"), ("border", "2px solid #b8860b")] else [];
+  let view = fun m : Model -> Pure(
+    let g = game_of(m) in
+    Html.div([Attr.style([("display", "flex"), ("gap", "0.8em"), ("align-items", "flex-start"), ("font-family", "system-ui, sans-serif")])], [
+      Html.div([Attr.create("tabindex", "0"), Attr.title("click, then: arrows to dig, F the lantern, L the love blast, R the robot"),
+                Attr.on_key_down(fun (e : Attr.KeyEvent) -> KeyDown(e.key)),
+                Attr.on_key_up(fun (e : Attr.KeyEvent) -> KeyUp(e.key))], [
+        Html.div([Attr.style([("position", "relative"), ("width", "560px"), ("height", "640px")])], [layer_chunks(m.back), layer(mid_ops(m)), layer_chunks(m.front)])
+      ]),
+      Html.div([Attr.style([("display", "flex"), ("flex-direction", "column"), ("gap", "0.4em")])], [
+        Html.div([Attr.style([("font-weight", "600")])], [Html.text("Gnome Dig, level " ++ num(g.level +. 1.))]),
+        Html.div([], [Html.text("score " ++ num(g.score))]),
+        Html.div([], [Html.text("gems left " ++ num(g.gems))]),
+        Html.div([], [Html.text("lives " ++ num(g.lives) ++ (if g.over then ", game over" else ""))]),
+        Html.button([Attr.on_click(NewGame(m.clock)), Attr.style(new_game_style(g.over))], [Html.text("new game")]),
+        Html.button([Attr.on_click(Robot), Attr.title("Dig's robot, in Hazel, plays (R)")], [Html.text(if m.bot then "🤖 stop" else "🤖 Hazel plays")])
+      ])
+    ]));
+  let expand = Functional(fun m : Model -> let g = game_of(m) in (score = g.score, gems = g.gems, lives = g.lives, level = g.level, over = g.over));
+  let shape = Block(90, 42)
+} in
+
+# The game, its model foreign, under this key #
+let foreign = fun (key : String, snapshot) -> snapshot in
+let dig = ^^livelit(^dig(foreign("8d3f2c71-5a4e-4b9d-9e26-0c7f3a1b2998", (play = Waiting, dir = 4., flash = false, blast = false, clock = 0., roots = [], rlevel = 99., back = [], front = [], sig = 0., bot = false, last = 0.)))) in
+dig

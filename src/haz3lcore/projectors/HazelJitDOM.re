@@ -231,7 +231,14 @@ let attr = (mvu: HazelDOM.t, types, v: any): Attr.t => {
   | "OnKeyDown" =>
     state();
     let f = fn(body);
-    Attr.on_keydown(evt => payload(f, SubManager.key_event_of_js(evt)));
+    Attr.on_keydown(evt =>
+      SubManager.scrolls_page(evt)
+        ? Effect.Many([
+            Effect.Prevent_default,
+            payload(f, SubManager.key_event_of_js(evt)),
+          ])
+        : payload(f, SubManager.key_event_of_js(evt))
+    );
   | "OnKeyUp" =>
     state();
     let f = fn(body);
@@ -256,6 +263,47 @@ let attr = (mvu: HazelDOM.t, types, v: any): Attr.t => {
     let f = fn(body);
     Attr.on_change((_, s) => on_payload(mvu, types, f, V.jstr(s)));
   /* escape hatches */
+  /* (^ticket(998)) a display list, handed to the element as an array of
+     numbers, its `ops` property (a <hazel-canvas> replays it) */
+  | "Ops"
+  | "OpsRev"
+  | "OpsRevChunks" =>
+    let rev = name == "OpsRev" || name == "OpsRevChunks";
+    let chunks = name == "OpsRevChunks";
+    /* the same list (the same JS object: a layer the model keeps, unchanged)
+       gives the same array, from a WeakMap by the list, so the element sees
+       no change and does not draw again */
+    let memo =
+      Js.Unsafe.js_expr(
+        "(globalThis.hazelOpsMemo || (globalThis.hazelOpsMemo = new WeakMap()))",
+      );
+    let keyable = V.typeof(body) == "object" && !V.is_null(body);
+    let cached =
+      keyable
+        ? Js.Unsafe.meth_call(memo, "get", [|body|])
+        : Js.Unsafe.inject(Js.undefined);
+    let arr =
+      if (V.typeof(cached) != "undefined") {
+        cached;
+      } else {
+        /* a loop over the cons cells, in JS: a layer is about 100,000
+           numbers, past what List.map's recursion takes */
+        let a =
+          Js.Unsafe.fun_call(
+            Js.Unsafe.js_expr(
+              "(function (l, chunks) { const a = []; const cell = x => x !== null && x !== undefined && typeof x === 'object' && 'h' in x; while (cell(l)) { if (chunks) { let c = l.h; while (cell(c)) { a.push(+c.h); c = c.t; } } else a.push(+l.h); l = l.t; } return a; })",
+            ),
+            [|body, Js.Unsafe.inject(Js.bool(chunks))|],
+          );
+        if (rev) {
+          ignore(Js.Unsafe.meth_call(a, "reverse", [||]));
+        };
+        if (keyable) {
+          ignore(Js.Unsafe.meth_call(memo, "set", [|body, a|]));
+        };
+        a;
+      };
+    Attr.property("ops", Js.Unsafe.inject(Js.wrap_callback(() => arr)));
   | "Create" => Attr.create(str(at(body, 0)), str(at(body, 1)))
   | "BoolAttr" =>
     let k = str(at(body, 0));

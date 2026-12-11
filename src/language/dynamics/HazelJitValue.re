@@ -17,6 +17,11 @@
 /* The setting (Settings: Compiled views): on, a livelit's view runs as JS compiled from its Hazel */
 let enabled = ref(true);
 
+/* (^ticket(994)) The setting in two halves, for pinball's comparison: a livelit's view compiled, and its update
+   compiled, each only while the whole is on. A link sets them: ?jit_view=off, ?jit_update=off (DeepLink). */
+let view_on = ref(true);
+let update_on = ref(true);
+
 /* (^ticket(716)) What ran how, counted in the page (globalThis.hazelJit: counts by what, and the reasons a view or an
    update went to the interpreter or through Hazel), for a check in a browser to read; nothing else reads it */
 let note: Lazy.t(Js_of_ocaml.Js.Unsafe.any) =
@@ -225,12 +230,23 @@ let rec to_js = (v: Exp.t): Js.Unsafe.any =>
   | Constructor(name, _) => Js.Unsafe.obj([|("c", jstr(name))|])
   | Ap(Forward, {term: Constructor(name, _), _}, arg) =>
     Js.Unsafe.obj([|("c", jstr(name)), ("v", to_js(arg))|])
-  | _ =>
-    let s = Exp.show(v);
+  /* (^ticket(994)) a use whose state is aside: aside(key, snapshot) is the
+     snapshot (HazelJit.model_literal makes it a run parameter), so a program
+     that differs only there runs as the old one, not compiled again */
+  | Ap(Forward, {term: Var("foreign" | "aside"), _}, arg) =>
+    switch (Exp.term_of(arg)) {
+    | Tuple([_, snapshot])
+    | Parens({term: Tuple([_, snapshot]), _}) => to_js(snapshot)
+    | _ =>
+      unsupported("a value hazel-jit does not carry into JS: foreign(...)")
+    }
+  | t =>
+    /* (named by its form: printing a whole model, ~106,000 numbers for
+       Gnome Dig, to keep 80 characters of it cost more than the run) */
     unsupported(
       "a value hazel-jit does not carry into JS: "
-      ++ (String.length(s) > 80 ? String.sub(s, 0, 80) ++ "..." : s),
-    );
+      ++ Exp.show_cls(Exp.cls_of_term(t)),
+    )
   }
 and tuple = (vs: list(Exp.t)): Js.Unsafe.any => {
   let parts =
@@ -656,10 +672,11 @@ let runtime: Lazy.t(Js.Unsafe.any) =
   lazy(Js.Unsafe.eval_string("(" ++ HazelJit.Runtime.source ++ ")"));
 
 /* A compiled term's value: its source run as new Function("$R", src)(runtime) */
+/* each compiled program named (hazel-jit-N.js), so a profiler shows its functions */
 let instantiate = (src: string): Js.Unsafe.any =>
   Js.Unsafe.fun_call(
     Js.Unsafe.pure_js_expr(
-      "(function (src, R) { return new Function('$R', src)(R); })",
+      "(function (src, R) { const n = (globalThis.hazelJitScripts = (globalThis.hazelJitScripts || 0) + 1); return new Function('$R', src + '\\n//# sourceURL=hazel-jit-' + n + '.js')(R); })",
     ),
     [|jstr(src), Lazy.force(runtime)|],
   );

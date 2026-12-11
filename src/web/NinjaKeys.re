@@ -15,6 +15,10 @@ let open_command_palette = (): unit => {
   );
 };
 
+/* The actions the latest view gave, each handler's own looked up here when
+   it runs */
+let current: ref(list(ContextualAction.t)) = ref([]);
+
 let of_contextual_action =
     (action: ContextualAction.t)
     : {
@@ -35,7 +39,19 @@ let of_contextual_action =
      val section = Js.Optdef.option(action.section);
      val handler =
        () => {
-         switch (action.update_action) {
+         /* the action as the latest view made it, not as it was when the
+            palette's data was last set (initialize) */
+         let latest =
+           switch (
+             List.find_opt(
+               (a: ContextualAction.t) => a.label == action.label,
+               current^,
+             )
+           ) {
+           | Some(a) => a
+           | None => action
+           };
+         switch (latest.update_action) {
          | Some(effect) =>
            Virtual_dom.Vdom.Effect.Expert.handle_non_dom_event_exn(effect)
          | None => print_endline("Could not find action for " ++ action.label)
@@ -66,15 +82,33 @@ let apply_override =
   | None => action
   };
 
+let last_shown:
+  ref(
+    option(
+      list((string, option(string), option(string), option(string))),
+    ),
+  ) =
+  ref(None);
+
 let initialize =
     (
       ~overrides: list((string, option(string)))=[],
       actions: list(ContextualAction.t),
     ) => {
-  let opts =
-    actions
-    |> List.map(apply_override(~overrides))
-    |> List.map(of_contextual_action)
-    |> Array.of_list;
-  Js.Unsafe.set(elem(), "data", Js.array(opts));
+  let actions = List.map(apply_override(~overrides), actions);
+  current := actions;
+  /* (^ticket(998)) set the palette's data only when what it shows changes:
+     setting it makes ninja-keys flatten its data and unbind and bind every
+     hotkey again, and this runs at every page view, each frame of a livelit's
+     animation (Gnome Dig: about 2.5 ms a frame) */
+  let shown =
+    List.map(
+      (a: ContextualAction.t) => (a.label, a.hotkey, a.section, a.mdIcon),
+      actions,
+    );
+  if (last_shown^ != Some(shown)) {
+    last_shown := Some(shown);
+    let opts = actions |> List.map(of_contextual_action) |> Array.of_list;
+    Js.Unsafe.set(elem(), "data", Js.array(opts));
+  };
 };

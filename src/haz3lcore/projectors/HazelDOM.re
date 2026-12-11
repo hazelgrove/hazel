@@ -405,7 +405,12 @@ let render_attr = (mvu: t, d: DHExp.t): Attr.t => {
     | ("OnWheelAt", handler) => Attr.on_wheel(on_wheel_at(mvu, handler))
 
     // === Keyboard event handlers (payload: KeyEvent) ===
-    | ("OnKeyDown", handler) => Attr.on_keydown(on_key(mvu, handler))
+    | ("OnKeyDown", handler) =>
+      Attr.on_keydown(evt =>
+        SubManager.scrolls_page(evt)
+          ? Effect.Many([Effect.Prevent_default, on_key(mvu, handler, evt)])
+          : on_key(mvu, handler, evt)
+      )
     | ("OnKeyUp", handler) => Attr.on_keyup(on_key(mvu, handler))
     | ("OnKeyPress", handler) => Attr.on_keypress(on_key(mvu, handler))
 
@@ -427,6 +432,70 @@ let render_attr = (mvu: t, d: DHExp.t): Attr.t => {
       }
     | ("OnChange", handler) => Attr.on_change(on_input(mvu, handler))
 
+    // (^ticket(998)) a <hazel-canvas>'s display list, its `ops` property
+    | ("OpsRevChunks", {term: ListLit(cs), _}) =>
+      /* chunks, newest first, each newest first: flattened, then reversed */
+      let nums =
+        List.concat_map(
+          (c: DHExp.t) =>
+            switch (c.term) {
+            | ListLit(xs) =>
+              List.filter_map(
+                (x: DHExp.t) =>
+                  switch (x.term) {
+                  | Atom(Float(f)) => Some(f)
+                  | Atom(Int(n)) => Some(Bigint.to_float(n))
+                  | _ => None
+                  },
+                xs,
+              )
+            | _ => []
+            },
+          cs,
+        )
+        |> List.rev;
+      let arr =
+        Js_of_ocaml.Js.array(
+          Array.map(
+            f =>
+              Js_of_ocaml.Js.Unsafe.inject(
+                Js_of_ocaml.Js.number_of_float(f),
+              ),
+            Array.of_list(nums),
+          ),
+        );
+      Attr.property(
+        "ops",
+        Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.wrap_callback(() => arr)),
+      );
+    | (("Ops" | "OpsRev") as nm, {term: ListLit(xs), _}) =>
+      let nums =
+        List.filter_map(
+          (x: DHExp.t) =>
+            switch (x.term) {
+            | Atom(Float(f)) => Some(f)
+            | Atom(Int(n)) => Some(Bigint.to_float(n))
+            | _ => None
+            },
+          xs,
+        );
+      /* as a function returning the array (see HazelJitDOM's Ops) */
+      let nums = nm == "OpsRev" ? List.rev(nums) : nums;
+      /* by arrays, not List.map: a layer is about 100,000 numbers */
+      let arr =
+        Js_of_ocaml.Js.array(
+          Array.map(
+            f =>
+              Js_of_ocaml.Js.Unsafe.inject(
+                Js_of_ocaml.Js.number_of_float(f),
+              ),
+            Array.of_list(nums),
+          ),
+        );
+      Attr.property(
+        "ops",
+        Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.wrap_callback(() => arr)),
+      );
     // === Generic attributes (escape hatches) ===
     | ("Create", p) =>
       switch (of_pair(p)) {

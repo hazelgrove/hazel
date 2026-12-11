@@ -64,6 +64,21 @@ let all_slides: list((string, Haz3lcore.PersistentZipper.t)) =
     /* Livelits / Advanced: the least typical livelits, at the end of
        the deck (hazel-programs/docs/livelits/advanced). */
     ("Advanced / JavaScript", [%blob "javascript.hz"]),
+    /* (Cyrus, 2026-12-11: "aside" renamed "foreign") a minimal foreign use:
+       its data a Hazel value beside the program, read by ordinary Hazel
+       (a field, a component, nth, list functions) at checkpoints */
+    ("Foreign: Data Beside the Program", [%blob "foreign.hz"]),
+    /* (^ticket(994)) a game as a livelit: pinball's rules, its frame loop
+       and keys (a `subs` member) and its table drawn as SVG */
+    ("Pinball", [%blob "pinball.hz"]),
+    /* the same livelit, its use's model kept foreign (a placeholder,
+       aside(key), in the text; the state in LivelitProj's table) */
+    ("Pinball, Foreign Model", [%blob "pinball-aside.hz"]),
+    /* (^ticket(998)) Gnome Dig: its Hazel rules as a livelit, drawn on a
+       <hazel-canvas>, its gnome by Gnome world's own drawing made pure */
+    ("Gnome Dig", [%blob "gnome-dig.hz"]),
+    /* the same, its use's model kept foreign */
+    ("Gnome Dig, Foreign Model", [%blob "gnome-dig-aside.hz"]),
   ]
   |> List.map(((name, text)) =>
        (

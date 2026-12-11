@@ -369,6 +369,17 @@ module HTML = {
       ("OnInput", Some(arrow(string(), unknown(Internal)))),
       ("OnChange", Some(arrow(string(), unknown(Internal)))),
       // === Generic attribute escape hatches ===
+      /* (^ticket(998)) a <hazel-canvas>'s display list: the numbers Gnome
+         world's drawing writes, replayed onto its canvas (index.html) */
+      ("Ops", Some(list(float()))),
+      /* the same list newest first, as a pure drawing builds it by consing:
+         the page reverses it, which Hazel need not (a layer is about 100,000
+         numbers, and compiled code has no tail calls to reverse it with) */
+      ("OpsRev", Some(list(float()))),
+      /* the same in chunks, newest first, each chunk newest first: a list of
+         lists, none long, as a list a compiled view takes is walked
+         recursively at its entry, and one 100,000 long overflows the stack */
+      ("OpsRevChunks", Some(list(list(float())))),
       ("Create", Some(prod([string(), string()]))), // generic attr(name, value)
       ("BoolAttr", Some(prod([string(), bool()]))) // generic bool attr
     ]);
@@ -442,6 +453,10 @@ module Sub = {
         ),
         // AnimationFrame: Float -> msg
         ("AnimationFrame", Some(arrow(float(), unknown(Internal)))),
+        // (^ticket(994)) AnimationFrameClock: Float -> msg, each frame's wall-clock
+        // time, in milliseconds since the epoch (UTC): for timestamps a program
+        // keeps, where AnimationFrame's are milliseconds since the page loaded
+        ("AnimationFrameClock", Some(arrow(float(), unknown(Internal)))),
       ]),
     );
 };

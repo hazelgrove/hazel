@@ -1,0 +1,108 @@
+# Foreign: data beside the program, queried by ordinary Hazel #
+
+# A livelit's model is normally written in the program: each change #
+# rewrites the use's text, and Hazel checks and runs it again. A #
+# FOREIGN use keeps its data beside the program instead, in the #
+# editor's store, under a key the text names: #
+
+#     ^birds(foreign(key, snapshot)) #
+
+# The data is an ordinary Hazel value: here a labeled tuple holding a #
+# title and a list of pairs, a small database. The program reads it #
+# with ordinary Hazel: a labeled field (db.rows), a tuple's component #
+# (fst), a position in a list (nth), and list functions (filter, #
+# length; with the standard library, PR 2687, List.filter and so on). #
+# Later, when the data lives in another database or machine, the same #
+# forms can be translated to that system's queries; for now the #
+# database is a Hazel value. #
+
+# ---- The data: a title, and a list of sightings (bird, how many) ---- #
+
+type Db = (title = String, rows = [(String, Float)]) in
+
+# ---- The livelit: buttons that add a sighting, and the table ---- #
+
+let ^birds = {
+  type Model = Db;
+  type Action = + Saw(String);
+
+  # What a use means to the program: the data, asked for with how #
+  # stale an answer may be, in seconds #
+  type Expansion = Float -> Db;
+
+  # The store starts from init, not from the use's snapshot, so the two #
+  # agree here #
+  let init = Pure((title = "sightings", rows = [("wren", 1.), ("robin", 1.)]));
+
+  let update = fun m : Model -> fun a : Action ->
+    Pure(case a | Saw(b) => (title = m.title, rows = (b, 1.) :: m.rows) end);
+
+  let button = fun b : String -> Html.button([Attr.on_click(Saw(b))], [Html.text("saw a " ++ b)]);
+
+  let view = fun m : Model -> Pure(
+    Html.div([Attr.style([("display", "flex"), ("gap", "0.5em"), ("align-items", "center"), ("font-family", "system-ui, sans-serif")])], [
+      button("robin"), button("wren"), button("heron"),
+      Html.text(string_of_int(length(m.rows)) ++ " rows in the store")
+    ]));
+
+  let expand = Functional(fun m : Model -> fun (_stale : Float) -> m);
+
+  let shape = Inline(60)
+} in
+
+# ---- foreign: the slide's own function, not a builtin ---- #
+# To the program it is the identity on its snapshot, so the text stays #
+# a valid, checked program; the editor recognizes a use written with #
+# it, and keeps the live data under the key (a UUID written here) #
+
+let foreign = fun (key : String, snapshot) -> snapshot in
+
+# ---- A use: its data foreign, its snapshot two rows ---- #
+
+let sightings = ^^livelit(^birds(foreign("0b6f4c2e-9d1a-4e57-8c3b-5a7e2f1d1011", (title = "sightings", rows = [("wren", 1.), ("robin", 1.)])))) in
+
+# ---- Asking: how fresh ---- #
+# sightings(1.) asks for the data no more than 1 second old. The editor reads #
+# the number where the use's variable is applied (the shortest, if #
+# there are several). After a click whose last checkpoint is at least #
+# that old, it makes a CHECKPOINT: the program's compiled run with the #
+# store's data given to this use, a few milliseconds; the text is not #
+# written. Without any such number the data never leaves the store #
+
+let db = sightings(1.) in
+
+# ---- Querying: ordinary Hazel over the value ---- #
+
+let rows = db.rows in
+let newest = fst(nth(rows, 0)) in
+let robins = length(filter(rows, fun (b, _n) -> b == "robin")) in
+let summary = db.title ++ ": " ++ string_of_int(length(rows)) ++ " in all, " ++ string_of_int(robins) ++ " robins, the newest a " ++ newest in
+
+# ---- Seeing the answers as the data changes ---- #
+# A checkpoint redraws livelits, not the program's value at the bottom, #
+# so this one shows the summary: its value is a splice, (summary), the #
+# program's own expression, read again from each checkpoint's run #
+
+let ^answer = {
+  type Model = (value = SpliceRef);
+  type Action = + Nothing;
+  type Expansion = Float;
+
+  let init = do r <- new_splice((AnyT, None)) in Pure((value = r));
+
+  let update = fun m : Model -> fun _a : Action -> Pure(m);
+
+  let view = fun m : Model ->
+    do v <- eval_splice(m.value) in
+    Pure(Html.div([Attr.style([("font-family", "system-ui, sans-serif")])], [
+      Html.text(case v | Some(Val(s)) => s | _ => "no answer yet" end)
+    ]));
+
+  let expand = Functional(fun _m : Model -> 0.);
+
+  let shape = Inline(70)
+} in
+
+let _shown = ^^livelit(^answer(foreign("6e2a9c47-3f58-4b1d-a0c6-8d4e7b2f1012", (value = (summary))))) in
+
+summary

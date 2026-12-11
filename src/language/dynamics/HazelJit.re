@@ -178,6 +178,16 @@ module Runtime = {
     },
     string_of_int: n => String(n), string_of_sint: n => String(n), string_of_nat: n => String(n),
     string_of_bool: b => String(b),
+    /* OCaml's string_of_float as js_of_ocaml runs it (the interpreter in the browser): %.12g by caml_format_float's own steps
+       (JavaScript's toExponential and toFixed, so its roundings), the sign apart, then a dot if all is digits ("3." for 3) */
+    string_of_float: x0 => { let x = x0, s; const neg = x < 0 || (x === 0 && 1 / x === -Infinity); if (neg) x = -x;
+      if (Number.isNaN(x)) s = "nan"; else if (!Number.isFinite(x)) s = "inf";
+      else { const prec = 12; s = x.toExponential(prec - 1); const j = s.indexOf("e"), exp = +s.slice(j + 1);
+        if (exp < -4 || x >= 1e21 || x.toFixed(0).length > prec) { let i = j - 1; while (s.charAt(i) === "0") i--; if (s.charAt(i) === ".") i--;
+          s = s.slice(0, i + 1) + s.slice(j); i = s.length; if (s.charAt(i - 3) === "e") s = s.slice(0, i - 1) + "0" + s.slice(i - 1); }
+        else { let p = prec; if (exp < 0) { p -= exp + 1; s = x.toFixed(p); } else while ((s = x.toFixed(p)).length > prec + 1) p--;
+          if (p) { let i = s.length - 1; while (s.charAt(i) === "0") i--; if (s.charAt(i) === ".") i--; s = s.slice(0, i + 1); } } }
+      if (neg) s = "-" + s; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); if (!(c === 45 || (c >= 48 && c <= 57))) return s; } return s + "."; },
     float_of_int: n => Number(n), float_of_sint: n => Number(n), float_of_nat: n => Number(n),
     int_of_float: f => { if (!Number.isFinite(f)) throw new Error("hazel-jit: invalid operation: int_of_float"); const t = Math.trunc(f); return Number.isSafeInteger(t) ? t : BigInt(t); },
     /* (^ticket(758)) into an SInt only what fits in 64 bits, as Atom.convert: else IntegerTooBig. A Float is truncated toward
@@ -288,6 +298,7 @@ module Runtime = {
     "string_of_sint",
     "string_of_nat",
     "string_of_bool",
+    "string_of_float",
     "float_of_int",
     "float_of_sint",
     "float_of_nat",
@@ -659,6 +670,19 @@ let params_on: ref(bool) = ref(false);
    to give a projector's new model to the right parameter; a use whose model is not a literal has none */
 let param_of_projector: Hashtbl.t(string, string) = Hashtbl.create(64);
 let last_param: ref(option(string)) = ref(None);
+/* (^ticket(994)) whether the use's model holds a SpliceRef (a table's rows = (q.history)): then the run samples the model
+   too, under "<projector id>/model", so a use whose state is aside can take its splices' values from the latest run */
+let last_model_spliced: ref(bool) = ref(false);
+let rec has_splice_ref = (e: Exp.t): bool =>
+  switch (Exp.term_of(e)) {
+  | Constructor("SpliceRef", _) => true
+  | Ap(_, f, a) => has_splice_ref(f) || has_splice_ref(a)
+  | Tuple(es)
+  | ListLit(es) => List.exists(has_splice_ref, es)
+  | TupLabel(_, x)
+  | Parens(x) => has_splice_ref(x)
+  | _ => false
+  };
 
 let rec model_literal = (e: Exp.t): bool =>
   switch (Exp.term_of(e)) {
@@ -669,6 +693,24 @@ let rec model_literal = (e: Exp.t): bool =>
   | Tuple(es) => List.for_all(model_literal, es)
   | TupLabel(a, b) => model_literal(a) && model_literal(b)
   | Ap(Forward, {term: Constructor(_), _}, arg) => model_literal(arg)
+  /* (^ticket(994)) a foreign use, its state kept beside the AST: foreign(key, snapshot) (or aside, its first name), the
+     snapshot a literal. Its value is the snapshot, so a parameter in its place
+     takes the state the editor keeps, and a checkpoint is a step of the run
+     with that state, not an edit of the text */
+  | Ap(Forward, {term: Var("foreign" | "aside"), _}, arg) =>
+    let rec unparen = (e: Exp.t) =>
+      switch (Exp.term_of(e)) {
+      | Parens(e) => unparen(e)
+      | _ => e
+      };
+    switch (Exp.term_of(unparen(arg))) {
+    | Tuple([k, snapshot]) =>
+      switch (Exp.term_of(unparen(k))) {
+      | Atom(String(_)) => model_literal(snapshot)
+      | _ => false
+      }
+    | _ => false
+    };
   | Parens(e)
   | Asc(e, _) => model_literal(e)
   | _ => false
@@ -822,12 +864,22 @@ and exp_inner =
       | None => ()
       };
       last_param := None;
+      let spliced = last_model_spliced^;
+      last_model_spliced := false;
       "$R.sample("
       ++ js_string(Id.to_string(Exp.rep_id(e)))
       ++ ", ("
       ++ go(f)
       ++ ")("
-      ++ go(arg)
+      ++ (
+        spliced
+          ? "$R.sample("
+            ++ js_string(Id.to_string(Exp.rep_id(e)) ++ "/model")
+            ++ ", "
+            ++ go(arg)
+            ++ ")"
+          : go(arg)
+      )
       ++ "))";
     | _ => "(" ++ go(f) ++ ")(" ++ go(arg) ++ ")"
     }
@@ -938,18 +990,30 @@ and exp_inner =
     };
   | Let(p, e1, e2) =>
     let tmp = fresh(st, scope, "let");
-    let v1 =
-      switch (params_on^ && pat_is("%model", p), model_literal(e1)) {
-      | (true, true) =>
-        let mid = Id.to_string(Exp.rep_id(e1));
-        let v = "$R.param(" ++ js_string(mid) ++ ", " ++ go(e1) ++ ")";
-        last_param := Some(mid);
-        v;
-      | (true, false) =>
-        last_param := None;
-        go(e1);
-      | (false, _) => go(e1)
+    let v1 = {
+      /* (set after go(e1), as last_param is: a livelit use nested in the
+         model's splices compiles its own %model, and would leave the flag
+         as its own) */
+      let is_model = params_on^ && pat_is("%model", p);
+      let spliced = is_model && has_splice_ref(e1);
+      let v =
+        switch (is_model, model_literal(e1)) {
+        | (true, true) =>
+          let mid = Id.to_string(Exp.rep_id(e1));
+          let v = "$R.param(" ++ js_string(mid) ++ ", " ++ go(e1) ++ ")";
+          last_param := Some(mid);
+          v;
+        | (true, false) =>
+          let v = go(e1);
+          last_param := None;
+          v;
+        | (false, _) => go(e1)
+        };
+      if (is_model) {
+        last_model_spliced := spliced;
       };
+      v;
+    };
     let (tests, binds, lex') = pat(st, scope, lex, p, tmp);
     let check =
       tests == [] ? [] : ["(" ++ conj(tests) ++ ") || $R.nomatch(\"let\")"];

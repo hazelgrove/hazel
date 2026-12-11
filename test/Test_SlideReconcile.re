@@ -106,6 +106,51 @@ let tests = (
       },
     ),
     test_case(
+      "a default dropped or renamed in the source leaves the deck",
+      `Quick,
+      () => {
+        /* "old" was offered as a default and is one no longer (renamed
+           "b"); "mine" was never a default */
+        let m =
+          meta(
+            ~current=2,
+            ~known=["a", "old", "c", "d"],
+            ["a", "old", "c", "mine", "d"],
+          );
+        let r = P.reconcile_names(~default_names=defaults, m);
+        check_names(
+          "old gone, b in its place, mine kept",
+          ["a", "b", "c", "mine", "d"],
+          names(r),
+        );
+        check(
+          string,
+          "current still on c",
+          "c",
+          List.nth(names(r), r.current),
+        );
+        check(
+          bool,
+          "old is still remembered as a default",
+          true,
+          List.mem("old", r.known_defaults),
+        );
+      },
+    ),
+    test_case(
+      "a default lost before defaults were remembered leaves too",
+      `Quick,
+      () => {
+        let lost = "Livelits / Pinball, State Aside";
+        let m = meta(~known=defaults, ["a", "b", lost, "c", "d"]);
+        check_names(
+          "the State Aside slide is gone",
+          defaults,
+          P.reconcile_names(~default_names=defaults, m) |> names,
+        );
+      },
+    ),
+    test_case(
       "reconciling twice changes nothing",
       `Quick,
       () => {
