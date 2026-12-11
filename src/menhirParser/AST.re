@@ -73,122 +73,6 @@ type typ_provenance =
   | Internal
   | EmptyHole;
 
-[@deriving (show({with_path: false}), sexp, eq)]
-type tpat =
-  | InvalidTPat(string)
-  | EmptyHoleTPat
-  | BinHoleTPat(tpat, tpat) /* concave grout (the `⧖` marker) */
-  | VarTPat(string);
-
-[@deriving (show({with_path: false}), sexp, eq)]
-type typ =
-  | ParenTyp(typ)
-  | IntType
-  | SIntType
-  | StringType
-  | FloatType
-  | BoolType
-  | NatType
-  | VoidType
-  | SumTyp(sumtype)
-  | UnknownType(typ_provenance)
-  | TupleType(list(typ))
-  | ArrayType(typ)
-  | ArrowType(typ, typ)
-  | BinHoleTyp(typ, typ) /* concave grout (the `⧖` marker) */
-  | TypVar(string)
-  | InvalidTyp(string)
-  | PolyType(tpat, typ)
-  | RecType(tpat, typ)
-  | ProofOfType(exp)
-  | LabelType(string)
-  | ExplicitNonlabel
-  | TupLabelType(typ, typ)
-  | IndicationTyp(typ)
-  | ProdProjection(typ, typ)
-  | ProdExtension(typ, typ)
-  | Sig(list(sig_item))
-and sumterm =
-  | Variant(string, option(typ))
-  | BadEntry(typ)
-and sumtype = list(sumterm)
-
-and pat =
-  | ParenPat(pat)
-  | AscPat(pat, typ)
-  | EmptyHolePat
-  | BinHolePat(pat, pat) /* concave grout (the `⧖` marker) */
-  | WildPat
-  | AtomPat(Language.Atom.t)
-  | VarPat(string)
-  | ConstructorPat(string, option(option(typ)))
-  | TuplePat(list(pat))
-  | ConsPat(pat, pat)
-  | ListPat(list(pat))
-  | ApPat(pat, pat)
-  | InvalidPat(string) // Menhir parser doesn't actually support invalid pats
-  | TupLabelPat(pat, pat)
-  | LabelPat(string)
-  | IndicationPat(pat)
-  | ExplicitNonlabel
-
-and exp =
-  | ParenExp(exp)
-  | Atom(Language.Atom.t)
-  | Var(string)
-  | LivelitName(string) /* lexeme with the leading caret */
-  | Constructor(string, option(option(typ)))
-  | ListExp(list(exp))
-  | TupleExp(list(exp))
-  | BinExp(exp, bin_op, exp)
-  | UnOp(op_un, exp)
-  | Let(pat, exp, exp)
-  | Theorem(pat, exp, exp)
-  | ProofObject(exp)
-  | Fun(pat, exp, option(string))
-  | ForallExp(pat, exp)
-  | CaseExp(exp, list((pat, exp)))
-  | Label(string)
-  | ExplicitNonlabel
-  | TupLabel(exp, exp)
-  | Dot(exp, exp)
-  | ApExp(exp, exp)
-  | PipelineExp(exp, exp) /* e1 |> e2 == Ap(Reverse, e2, e1) */
-  | FixF(pat, exp)
-  | Asc(exp, typ)
-  | EmptyHole
-  | BinHole(exp, exp) /* concave grout: an operator hole (the `⧖` marker) */
-  | Filter(filter_action, exp, exp)
-  | BuiltinFun(string)
-  | Undefined
-  | Seq(exp, exp)
-  | Test(exp)
-  | HintedTest(exp, exp)
-  | Deferral
-  | TypFun(tpat, exp)
-  | Cons(exp, exp)
-  | ListConcat(exp, exp)
-  | If(exp, exp, exp)
-  | InvalidExp(string)
-  | TypAp(exp, typ)
-  | DynamicErrorHole(exp, string)
-  | TyAlias(tpat, typ, exp)
-  | Use(typ, exp)
-  | IndicationExp(exp)
-  | TupleExtension(exp, exp)
-  | Module(list(mod_item))
-  | ModuleExp(pat, exp, exp)
-
-and mod_item =
-  | ModItemLet(pat, exp)
-  | ModItemType(tpat, typ)
-  | ModItemExp(exp)
-  | ModItemModule(pat, exp)
-
-and sig_item =
-  | SigItemLet(pat)
-  | SigItemType(tpat, typ);
-
 /* Mixed into the generators so the MakeTerm/Menhir equivalence tests
  * exercise the name alphabet rather than only ASCII.
  *
@@ -232,7 +116,7 @@ let gen_constructor_ident: (~minimal_idents: bool) => QCheck.Gen.t(string) =
         let+ suffix = nonascii_name_suffix;
         let ident = String.make(1, leading) ++ tail ++ suffix;
         /* every capitalized token Lexer.mll reserves; a collision lexes
-           as a type keyword and fails the parse (seed-dependent flake) */
+           as a type keyword and fails the parse */
         let reserved = Language.Token.base_typs @ ["Unknown", "Internal"];
         if (List.mem(reserved, ident, ~equal=String.equal)) {
           "Keyword";
@@ -266,6 +150,436 @@ let gen_ident: (~minimal_idents: bool) => QCheck.Gen.t(string) =
         ]);
       }
     );
+
+/**
+ * Generates a string literal for use in the program.
+ * This generator produces strings that match the `string` pattern in the lexer.
+ */
+let gen_string_literal: QCheck.Gen.t(string) =
+  // TODO This should be anything printable other than `"`
+  QCheck.Gen.(
+    let* ascii = string_small_of(char_range('a', 'z'));
+    let+ extra = nonascii_name_suffix;
+    ascii ++ extra
+  );
+
+/* Payload generators for the [@deriving qcheck] annotations below, which
+ * derive generators covering every constructor of the grammar.
+ *
+ * String payloads stay lexically valid via [@gen ...]. List payloads are
+ * overridden because the ppx default can reach ~10k elements and explode
+ * recursive terms; they draw from a size budget (gen_ppx_list).
+ * The [@gen ...] payloads use names internal to ppx_deriving_qcheck: `n`
+ * (the fuel) and the derived `gen_<t>_sized`. If the ppx renames them, these
+ * stop compiling. */
+
+/* Names for the derived generators. At least half are one name and a sixth
+ * a second (a fresh name can also be one of them), so binders and their uses
+ * often meet; the rest are fresh. */
+let gen_name = (~first, ~second, fresh: QCheck.Gen.t(string)) =>
+  QCheck.Gen.(
+    frequency([(3, pure(first)), (1, pure(second)), (2, fresh)])
+  );
+
+module Var = {
+  let gen =
+    gen_name(~first="x", ~second="y", gen_ident(~minimal_idents=false));
+};
+
+module Constructor = {
+  let gen =
+    gen_name(
+      ~first="A",
+      ~second="B",
+      gen_constructor_ident(~minimal_idents=false),
+    );
+};
+
+/* The same names as variables, so labels pun with them (`(x=x)`). */
+module Label = {
+  let gen = Var.gen;
+};
+
+/* LivelitName stores the lexeme including its leading caret, so the generated
+ * name must match Lexer.livelit_ident: '^' ['a'-'z'] ['a'-'z' 'A'-'Z' '0'-'9' '_']*. */
+let gen_ppx_livelit_ident: QCheck.Gen.t(string) =
+  QCheck.Gen.map(name => "^" ++ name, Var.gen);
+
+/* Round-trip tests canonicalize Nat/SInt → Int (same digits, no distinct
+ * literal syntax). Crash PBTs should still see every atom kind. */
+let gen_ppx_atom: QCheck.Gen.t(Language.Atom.t) =
+  QCheck.Gen.(
+    oneof([
+      map(x => Language.Atom.Int(Bigint.of_int(x)), small_nat),
+      map(x => Language.Atom.SInt(x), small_nat),
+      map(x => Language.Atom.Nat(Bigint.of_int(x)), small_nat),
+      map(x => Language.Atom.Float(x), QCheck.pos_float.gen),
+      map(x => Language.Atom.Bool(x), bool),
+      map(x => Language.Atom.String(x), gen_string_literal),
+    ])
+  );
+
+/* DynamicErrorHole's payload must parse as an InvalidOperationError sexp:
+ * Conversion.Exp.of_menhir_ast feeds it to t_of_sexp. */
+let gen_ppx_error: QCheck.Gen.t(string) =
+  QCheck.Gen.map(
+    err =>
+      Sexplib.Sexp.to_string(Language.InvalidOperationError.sexp_of_t(err)),
+    QCheck.Gen.oneofl(Language.InvalidOperationError.all),
+  );
+
+/* Junk tokens MakeTerm classifies as Invalid: single operand-shaped tiles
+ * that aren't a real form. Operator-shaped junk (`!!!`) molds as an infix
+ * with holes instead. The lexer's invalid_face rule (added in #2884) reads
+ * exactly this set as INVALID, so print→parse round-trips. */
+let invalid_token_examples: list(string) = [
+  "^o^",
+  "^_^",
+  "^w^",
+  "o^o",
+  "?_?",
+  "$_$",
+];
+
+let gen_invalid_token: QCheck.Gen.t(string) =
+  QCheck.Gen.oneof(List.map(~f=QCheck.Gen.pure, invalid_token_examples));
+
+/* Size, separate from depth (proptest-style). The ppx's fuel `n` bounds
+ * depth: it halves at each level, and the derived generator is built
+ * eagerly, so it can't grow far. List-like positions (lists, tuples, case
+ * rules, sum entries, module and signature items) instead draw from a size
+ * budget: the most elements the whole generated term may have. A list takes
+ * its length out of the budget and splits what is left among its elements,
+ * so each element's own lists are bounded by its share. Consulted at
+ * generation time, so it costs nothing to build;
+ * suites set it per term (with_ppx_size, below). */
+let default_ppx_size = 50;
+let ppx_size_budget: ref(int) = ref(default_ppx_size);
+
+/* Half the time a short list (at most 3); otherwise one as long as the
+ * budget allows. */
+let gen_ppx_list = (~min=0, gen: QCheck.Gen.t('a)): QCheck.Gen.t(list('a)) =>
+  st => {
+    let avail = ppx_size_budget^;
+    let most = Stdlib.max(min, avail);
+    let most =
+      Stdlib.Random.State.int(st, 2) == 0
+        ? most : Stdlib.min(most, Stdlib.max(min, 3));
+    let len = min + Stdlib.Random.State.int(st, most - min + 1);
+    let rest = Stdlib.max(0, avail - len);
+    if (len == 0) {
+      ppx_size_budget := rest;
+      [];
+    } else {
+      /* Each element gets its share; what it leaves unused goes back. */
+      let (left, xs) =
+        QCheck.Gen.nat_split(~size=len, rest, st)
+        |> Array.fold(
+             ~f=
+               ((left, xs), share) => {
+                 ppx_size_budget := share;
+                 let x = gen(st);
+                 (left + ppx_size_budget^, [x, ...xs]);
+               },
+             ~init=(0, []),
+           );
+      ppx_size_budget := left;
+      List.rev(xs);
+    };
+  };
+
+/* Each generated term starts with a fresh size budget. */
+let with_ppx_size = (size: int, gen: QCheck.Gen.t('a)): QCheck.Gen.t('a) =>
+  st => {
+    let prev = ppx_size_budget^;
+    ppx_size_budget := size;
+    switch (gen(st)) {
+    | x =>
+      ppx_size_budget := prev;
+      x;
+    | exception e =>
+      ppx_size_budget := prev;
+      raise(e);
+    };
+  };
+
+/* Tuple fields: mostly plain, sometimes `lab=e` or `_=e`. */
+let gen_tuple_fields =
+    (
+      ~labeled: (string, 'a) => 'a,
+      ~unlabeled: 'a => 'a,
+      gen: QCheck.Gen.t('a),
+    )
+    : QCheck.Gen.t(list('a)) =>
+  QCheck.Gen.(
+    gen_ppx_list(
+      frequency([
+        (3, gen),
+        (
+          1,
+          {
+            let* l = Label.gen
+            and* x = gen;
+            return(labeled(l, x));
+          },
+        ),
+        (1, map(unlabeled, gen)),
+      ]),
+    )
+  );
+
+/* A TupLabel's left side must be a Label or ExplicitNonlabel — the only forms
+ * that print and parse as `lab=…` / `_=…`. */
+let gen_tup_label_lhs =
+    (~label: string => 'a, ~nonlabel: 'a): QCheck.Gen.t('a) =>
+  QCheck.Gen.(
+    frequency([(3, map(label, Label.gen)), (1, pure(nonlabel))])
+  );
+
+[@deriving (show({with_path: false}), sexp, qcheck, eq)]
+type tpat =
+  | InvalidTPat([@gen gen_invalid_token] string)
+  | EmptyHoleTPat
+  /* Concave grout isn't generated: see `gen_exp_sized`. */
+  | [@weight 0] BinHoleTPat(tpat, tpat) /* concave grout (the `⧖` marker) */
+  | VarTPat([@gen Var.gen] string);
+
+[@deriving (show({with_path: false}), sexp, qcheck, eq)]
+type typ =
+  | ParenTyp(typ)
+  | IntType
+  | SIntType
+  | StringType
+  | FloatType
+  | BoolType
+  | NatType
+  | VoidType
+  | SumTyp([@gen gen_ppx_list(~min=1, gen_sumterm_sized(n / 2))] sumtype)
+  | UnknownType(typ_provenance)
+  | TupleType(
+      [@gen
+        gen_tuple_fields(
+          ~labeled=(l, t) => TupLabelType(LabelType(l), t),
+          ~unlabeled=t => TupLabelType(ExplicitNonlabelType, t),
+          gen_typ_sized(n / 2),
+        )
+      ]
+      list(typ),
+    )
+  | ArrayType(typ)
+  | ArrowType(typ, typ)
+  /* Not generated, like `BinHoleTPat`. */
+  | [@weight 0] BinHoleTyp(typ, typ) /* concave grout (the `⧖` marker) */
+  | TypVar([@gen Var.gen] string)
+  | InvalidTyp([@gen gen_invalid_token] string)
+  | PolyType(tpat, typ)
+  | RecType(tpat, typ)
+  /* Not generated: a `proof_of` type quoting a term exposes term-level
+     differences no other type can (an inserted cast re-read as an
+     ascription turns `0` into `0.0` inside it).
+     TODO: generate once proofs are separate from expressions (#2753). */
+  | [@weight 0] ProofOfType(exp)
+  /* Also injected as tuple fields via TupleType above. */
+  | LabelType([@gen Label.gen] string)
+  | ExplicitNonlabelType
+  | TupLabelType(
+      [@gen
+        gen_tup_label_lhs(
+          ~label=l => LabelType(l),
+          ~nonlabel=ExplicitNonlabelType,
+        )
+      ] typ,
+      typ,
+    )
+  | IndicationTyp(typ)
+  | ProdProjection(typ, typ)
+  | ProdExtension(typ, typ)
+  | Sig([@gen gen_ppx_list(gen_sig_item_sized(n / 2))] list(sig_item))
+and sumterm =
+  | Variant([@gen Constructor.gen] string, option(typ))
+  /* No distinct surface syntax — prints as the inner typ. Menhir classifies
+     like MakeTerm: TypVar → Variant, anything else → BadEntry. */
+  | BadEntry(typ)
+and sumtype = list(sumterm)
+
+and pat =
+  | ParenPat(pat)
+  | AscPat(pat, typ)
+  | EmptyHolePat
+  /* Not generated, like `BinHoleTPat`. */
+  | [@weight 0] BinHolePat(pat, pat) /* concave grout (the `⧖` marker) */
+  | WildPat
+  | AtomPat([@gen gen_ppx_atom] Language.Atom.t)
+  | VarPat([@gen Var.gen] string)
+  /* Constructor type payloads are not printed. */
+  | ConstructorPat([@gen Constructor.gen] string, option(option(typ)))
+  | TuplePat(
+      [@gen
+        gen_tuple_fields(
+          ~labeled=(l, p) => TupLabelPat(LabelPat(l), p),
+          ~unlabeled=p => TupLabelPat(ExplicitNonlabelPat, p),
+          gen_pat_sized(n / 2),
+        )
+      ]
+      list(pat),
+    )
+  | ConsPat(pat, pat)
+  | ListPat([@gen gen_ppx_list(gen_pat_sized(n / 2))] list(pat))
+  | ApPat(pat, pat)
+  | InvalidPat([@gen gen_invalid_token] string)
+  /* Also injected as tuple fields via TuplePat above. */
+  | TupLabelPat(
+      [@gen
+        gen_tup_label_lhs(
+          ~label=l => LabelPat(l),
+          ~nonlabel=ExplicitNonlabelPat,
+        )
+      ] pat,
+      pat,
+    )
+  | LabelPat([@gen Label.gen] string)
+  | IndicationPat(pat)
+  | ExplicitNonlabelPat
+
+and exp =
+  | ParenExp(exp)
+  | Atom([@gen gen_ppx_atom] Language.Atom.t)
+  | Var([@gen Var.gen] string)
+  | LivelitName([@gen gen_ppx_livelit_ident] string) /* lexeme with the leading caret */
+  /* Constructor type payloads are not printed. */
+  | Constructor([@gen Constructor.gen] string, option(option(typ)))
+  | ListExp([@gen gen_ppx_list(gen_exp_sized(n / 2))] list(exp))
+  | TupleExp(
+      [@gen
+        gen_tuple_fields(
+          ~labeled=(l, e) => TupLabel(Label(l), e),
+          ~unlabeled=e => TupLabel(ExplicitNonlabel, e),
+          gen_exp_sized(n / 2),
+        )
+      ]
+      list(exp),
+    )
+  | BinExp(exp, bin_op, exp)
+  | UnOp(op_un, exp)
+  | Let(pat, exp, exp)
+  | Theorem(pat, exp, exp)
+  /* Not generated, for the same reason as `ProofOfType`. */
+  | [@weight 0] ProofObject(exp)
+  /* Named funs print as plain `fun`. */
+  | Fun(pat, exp, [@gen QCheck.Gen.option(Var.gen)] option(string))
+  | ForallExp(pat, exp)
+  | CaseExp(
+      exp,
+      [@gen
+        gen_ppx_list(
+          ~min=1,
+          QCheck.Gen.pair(gen_pat_sized(n / 2), gen_exp_sized(n / 2)),
+        )
+      ]
+      list((pat, exp)),
+    )
+  | Label([@gen Label.gen] string)
+  /* Prints as `_`. */
+  | ExplicitNonlabel
+  /* Also injected as tuple fields via TupleExp above. */
+  | TupLabel(
+      [@gen
+        gen_tup_label_lhs(~label=l => Label(l), ~nonlabel=ExplicitNonlabel)
+      ] exp,
+      exp,
+    )
+  | Dot(exp, exp)
+  | ApExp(exp, exp)
+  | PipelineExp(exp, exp) /* e1 |> e2 == Ap(Reverse, e2, e1) */
+  | FixF(pat, exp)
+  | Asc(exp, typ)
+  | EmptyHole
+  /* Not generated, like `BinHoleTPat`. */
+  | [@weight 0] BinHole(exp, exp) /* concave grout: an operator hole (the `⧖` marker) */
+  | Filter(filter_action, exp, exp)
+  /* Prints as a bare name. */
+  | BuiltinFun([@gen Var.gen] string)
+  | Undefined
+  | Seq(exp, exp)
+  | Test(exp)
+  | HintedTest(exp, exp)
+  | Deferral
+  | TypFun(tpat, exp)
+  | Cons(exp, exp)
+  | ListConcat(exp, exp)
+  | If(exp, exp, exp)
+  | InvalidExp([@gen gen_invalid_token] string)
+  | TypAp(exp, typ)
+  /* Stripped on print. */
+  | DynamicErrorHole(exp, [@gen gen_ppx_error] string)
+  | TyAlias(tpat, typ, exp)
+  | Use(typ, exp)
+  | IndicationExp(exp)
+  | TupleExtension(exp, exp)
+  | Module([@gen gen_ppx_list(gen_mod_item_sized(n / 2))] list(mod_item))
+  /* Menhir binders are IDENT/CTR (as VarPat), wild, or hole — keep to vars. */
+  | ModuleExp(
+      [@gen
+        QCheck.Gen.(
+          map(name => VarPat(name), oneof([Var.gen, Constructor.gen]))
+        )
+      ] pat,
+      exp,
+      exp,
+    )
+
+and mod_item =
+  | ModItemLet(pat, exp)
+  | ModItemType(tpat, typ)
+  | ModItemExp(exp)
+  /* Menhir only accepts `module name [=|: typ =] …` with IDENT/CTR binders. */
+  | ModItemModule(
+      [@gen
+        QCheck.Gen.(
+          map(name => VarPat(name), oneof([Var.gen, Constructor.gen]))
+        )
+      ] pat,
+      exp,
+    )
+
+and sig_item =
+  | SigItemLet(pat)
+  | SigItemType(tpat, typ);
+
+/* The derived generators build their whole frequency tree before the first
+ * draw, about positions^levels closures. Fuel halves at each level, so fuel
+ * 5 is three levels (5, 2, 1) and takes about 0.5 GB; 8 adds a fourth and
+ * runs out of memory. So the fuel is fixed, and each tree is built once, on
+ * first use. Bound here, before the curated generators below shadow the
+ * derived names. */
+let full_fuel = 5;
+let gen_typ_full: (~size: int=?, unit) => QCheck.Gen.t(typ) = {
+  let tree = lazy(gen_typ_sized(full_fuel));
+  (~size=default_ppx_size, ()) =>
+    with_ppx_size(size, st => Lazy.force(tree, st));
+};
+let gen_exp_full: (~size: int=?, unit) => QCheck.Gen.t(exp) = {
+  let tree = lazy(gen_exp_sized(full_fuel));
+  (~size=default_ppx_size, ()) =>
+    with_ppx_size(size, st => Lazy.force(tree, st));
+};
+
+/* The ppx also derives gen_<t> and arb_<t>, which take their fuel from
+ * QCheck's size and so run out of memory on the first draw. Shadow them so
+ * nothing calls them by accident: use arb_exp_full and arb_typ_full. */
+let gen_typ = ();
+let gen_sumterm = ();
+let gen_sumtype = ();
+let gen_pat = ();
+let gen_exp = ();
+let gen_mod_item = ();
+let gen_sig_item = ();
+let arb_tpat = ();
+let arb_sumterm = ();
+let arb_sumtype = ();
+let arb_pat = ();
+let arb_mod_item = ();
+let arb_sig_item = ();
 
 /**
  * Generates an array of natural numbers of a given size.
@@ -338,18 +652,6 @@ let gen_tpat: (~minimal_idents: bool) => QCheck.Gen.t(tpat) =
       // let gen_invalid = map(x => InvalidTPat(x), gen_ident); // Menhir parser doesn't actually support invalid tpat
       oneof([gen_var, gen_empty])
     );
-
-/**
- * Generates a string literal for use in the program.
- * This generator produces strings that match the `string` pattern in the lexer.
- */
-let gen_string_literal: QCheck.Gen.t(string) =
-  // TODO This should be anything printable other than `"`
-  QCheck.Gen.(
-    let* ascii = string_small_of(char_range('a', 'z'));
-    let+ extra = nonascii_name_suffix;
-    ascii ++ extra
-  );
 
 let gen_label: QCheck.Gen.t(string) = gen_ident(~minimal_idents=false);
 
@@ -1299,7 +1601,7 @@ and shrink_pat: QCheck.Shrink.t(pat) =
             return(TupLabelPat(p1, shrunk));
           }
         | LabelPat(l) => shrink_ident(l) >|= ((l: string) => LabelPat(l))
-        | ExplicitNonlabel
+        | ExplicitNonlabelPat
         | InvalidPat(_)
         | IndicationPat(_)
         | WildPat
@@ -1381,7 +1683,7 @@ and shrink_typ: QCheck.Shrink.t(typ) =
             let* shrunk = shrink_typ(t);
             return(RecType(tpat, shrunk));
           }
-        | ExplicitNonlabel => Iter.empty
+        | ExplicitNonlabelType => Iter.empty
         | ProofOfType(e) =>
           let* shrunk = shrink_exp(e);
           return(ProofOfType(shrunk));
@@ -1443,3 +1745,10 @@ let arb_exp = (~minimal_idents=false, size) =>
     ~shrink=shrink_exp,
     gen_exp_sized(~minimal_idents, size),
   );
+
+/* Every constructor, to a fixed depth (see full_fuel). `size` is the most
+   list-like elements the term may have (see gen_ppx_list). */
+let arb_typ_full = (~size=?, ()) =>
+  QCheck.make(~print=show_typ, ~shrink=shrink_typ, gen_typ_full(~size?, ()));
+let arb_exp_full = (~size=?, ()) =>
+  QCheck.make(~print=show_exp, ~shrink=shrink_exp, gen_exp_full(~size?, ()));
