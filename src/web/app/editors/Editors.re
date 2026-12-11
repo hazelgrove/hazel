@@ -307,10 +307,10 @@ module Update = {
     | (SwitchMode(Config), Config(_))
     | (SwitchMode(Exercises), Exercises(_)) => model |> return_quiet
     | (SwitchMode(Tutorial), Tutorial(_)) => model |> raise_invalid_action
-    /* Switching modes (and ShowConfig below) is navigation, like switching
-       slides within a mode, so it is not undoable: recording it would make
-       the first Cmd+Z after opening a slide restore the previous mode's
-       editor instead of undoing an edit. */
+    /* Switching modes is navigation, like switching slides within a mode,
+       so it is not undoable: recording it would make the first Cmd+Z after
+       opening a slide restore the previous mode's editor instead of undoing
+       an edit. The same goes for ShowConfig below. */
     | (SwitchMode(mode), _) =>
       WorkerClient.cancel();
       (

@@ -370,5 +370,38 @@ let tests = (
         };
       },
     ),
+    test_case(
+      "undo after an edit and a mode switch undoes the edit",
+      `Quick,
+      () => {
+        /* Navigation (mode switches, ShowConfig) pushes no undo entry, so
+           the only entry is the edit; undo from the new mode restores the
+           pre-edit state */
+        let m0 = mk_model();
+        let m1 = apply(m0, insert("x"));
+        let n1 = undo_len(m1);
+        List.iter(
+          [
+            ("Documentation", Editors.Update.SwitchMode(Documentation)),
+            ("Tutorial", SwitchMode(Tutorial)),
+            ("Exercises", SwitchMode(Exercises)),
+            ("Config", SwitchMode(Config)),
+            ("ShowConfig", ShowConfig(ColorScheme)),
+          ],
+          ~f=((name, action: Editors.Update.t)) => {
+            let m2 = apply(m1, Editors(action));
+            check(int, name ++ ": no undo entry pushed", n1, undo_len(m2));
+            let m3 = apply(m2, undo);
+            check(
+              string,
+              name ++ ": undo reverted the edit",
+              text_of(m0),
+              text_of(m3),
+            );
+            check(int, name ++ ": undo stack drained", n1 - 1, undo_len(m3));
+          },
+        );
+      },
+    ),
   ],
 );
