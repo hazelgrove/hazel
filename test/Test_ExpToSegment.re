@@ -757,6 +757,11 @@ let roundtrip_tests = (
       {|fun - 1 -> 1|},
       {|fun -1 -> 1|},
     ),
+    normalizes_text_test(
+      {|Negative pattern: gap after minus in list|},
+      {|fun [-1, - 2] -> 1|},
+      {|fun [-1, -2] -> 1|},
+    ),
     roundtrip_test(
       {|Negative folded pattern|},
       {|case 0 | -^^fold(1) => 1 | _ => 0 end|},
