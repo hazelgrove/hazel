@@ -20,14 +20,16 @@ How hazel.org and these previews are hosted (Cloudflare Pages and R2) is describ
 
 ### Short version
 
-If you already have `ocaml` version 5.2.0, at least version 2.0 of `opam`, and Node 22 or newer (with `npm`) installed, and you have your GitHub SSH keys set up, you can build Hazel by running the following commands.
+If you already have an opam switch with `ocaml` version 5.4.1, at least version 2.1 of `opam`, and Node 22 or newer (with `npm`) installed, and you have your GitHub SSH keys set up, you can build Hazel by running the following commands.
 
 - `git clone git@github.com:hazelgrove/hazel.git`
 - `cd hazel`
 - `make deps`
 - `make dev`
 
-`make deps` also installs a pre-commit git hook that auto-formats your staged code on every commit. See [CONTRIBUTING.md](CONTRIBUTING.md#git-hooks) for details.
+To make that switch: `opam switch create hazel ocaml-base-compiler.5.4.1`, then `eval $(opam env --switch=hazel)`.
+
+`make deps` adds two opam repositories to the current switch (only): Jane Street's, for the `v0.18~preview` Bonsai/virtual_dom packages that js_of_ocaml 6 needs, and this repository's `opam-overlay/` (see [opam-overlay/README.md](opam-overlay/README.md)). It also installs a pre-commit git hook that auto-formats your staged code on every commit. See [CONTRIBUTING.md](CONTRIBUTING.md#git-hooks) for details.
 
 We also recommend installing the [GitHub CLI](https://cli.github.com/) (`gh`) and logging in with `gh auth login`: the build uses it to link the build label in the top bar to your branch's open PR. See [INSTALL.md](INSTALL.md#install-and-set-up-the-github-cli-gh).
 

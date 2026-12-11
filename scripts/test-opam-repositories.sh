@@ -69,7 +69,8 @@ unset SKIP_OPAM_REPO_BUMP MAKEFLAGS MFLAGS MAKELEVEL
 mkdir -p "$tmp/make/scripts"
 cp "$scripts/../Makefile" "$tmp/make/"
 printf '#!/bin/sh\necho yes > bumped\n' > "$tmp/make/scripts/bump-opam-repositories.sh"
-chmod +x "$tmp/make/scripts/bump-opam-repositories.sh"
+printf '#!/bin/sh\n' > "$tmp/make/scripts/opam-repos.sh"
+chmod +x "$tmp/make/scripts/bump-opam-repositories.sh" "$tmp/make/scripts/opam-repos.sh"
 cd "$tmp/make"
 git init -q
 echo old > hazel.opam.locked
