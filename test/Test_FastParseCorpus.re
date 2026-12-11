@@ -55,8 +55,9 @@ let slide_keeps_indentation = () => {
 };
 
 /* Every editor of every bundled exercise (Exercises mode) and derivation
-   slide (Documentation › Derivations), as loaded. These ship as stored
-   zippers, so their indentation is whatever spaces were stored. */
+   slide (Documentation › Derivations), as loaded. Code and theorem
+   exercises load from .hzt text (hazel-programs/exercises/), while
+   derivation exercises and slides ship as stored zippers. */
 let bundled_exercise_editors = (): list((string, Zipper.t)) => {
   let drv = (title, s: Web.DerivationExercise.spec) => {
     let acc = ref([]);
@@ -72,7 +73,8 @@ let bundled_exercise_editors = (): list((string, Zipper.t)) => {
   };
   let named = (title, zs) =>
     List.mapi(zs, ~f=(i, z) => (title ++ " #" ++ Int.to_string(i), z));
-  List.concat_map(Web.ExerciseSettings_base.exercises, ~f=(e: Web.Exercise.t) =>
+  List.concat_map(
+    Web.ExerciseSettings_base.exercises(), ~f=(e: Web.Exercise.t) =>
     switch (e) {
     | Code(s) => named(s.title, Web.CodeExercise.editors(s))
     | Theorem(s) => named(s.title, [s.prelude, s.lemmas, s.theorem])
@@ -104,7 +106,7 @@ let exercises_keep_indentation = () => {
        )
      );
   let prelude =
-    switch (List.hd_exn(Web.ExerciseSettings_base.exercises)) {
+    switch (List.hd_exn(Web.ExerciseSettings_base.exercises())) {
     | Code(s) => s.prelude
     | _ => fail("expected Oddly Recursive first")
     };
