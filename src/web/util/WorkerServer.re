@@ -255,23 +255,79 @@ type evaluation_start =
  * recalculation and render, so one per slice (dozens a second, each
  * carrying the evaluator's accumulated state) made a large program's
  * keystroke several times slower than its evaluation. Updates are held and
- * posted when due: first stream_first_post_ms into the request, so a short
- * evaluation posts none and shows only its Result, then at doubling gaps,
- * so a long one shows its progress a few times. */
-type stream_pacing = {
-  /* drained updates of items finished before the request's Result */
-  held: list((key, Language.IncrEval.outbox(Language.EvaluatorState.t))),
-  due: float,
-  gap: float,
-};
+ * posted when due: first first_post_ms into the request, so a short
+ * evaluation posts none and shows only its Result, then at gaps doubling up
+ * to max_gap_ms. Pure (the caller supplies the clock and posts what is
+ * returned) so it can be tested. */
+module StreamPacing = {
+  type held('update) = {
+    key,
+    update: 'update,
+    /* the item ended in an error, so the Result carries none of its state */
+    failed: bool,
+  };
 
-let stream_first_post_ms = 500.;
-let stream_max_gap_ms = 4000.;
+  type t('update) = {
+    /* updates of items finished before the request's Result, newest first */
+    held: list(held('update)),
+    due: float,
+    gap: float,
+  };
 
-let start_stream_pacing = (): stream_pacing => {
-  held: [],
-  due: JsUtil.precise_timestamp() +. stream_first_post_ms,
-  gap: stream_first_post_ms,
+  let first_post_ms = 500.;
+  let max_gap_ms = 1000.;
+
+  let start = (~now: float): t('update) => {
+    held: [],
+    due: now +. first_post_ms,
+    gap: first_post_ms,
+  };
+
+  let post_all = (~now, posts, pacing: t('update)) => {
+    let gap = Float.min(2. *. pacing.gap, max_gap_ms);
+    (
+      List.rev_map(pacing.held, ~f=h => (h.key, h.update)) @ posts,
+      {
+        held: [],
+        due: now +. gap,
+        gap,
+      },
+    );
+  };
+
+  /* The running item yielded. If due: what is held, oldest first, then the
+     running item's updates, which `drain` takes only then. */
+  let yielded =
+      (~now: float, ~drain: unit => (key, 'update), pacing: t('update))
+      : (list((key, 'update)), t('update)) =>
+    Float.(now < pacing.due)
+      ? ([], pacing) : post_all(~now, [drain()], pacing);
+
+  /* An item finished; its updates are held with the rest. After the last
+     the Result follows at once, and it carries the state of every item that
+     succeeded, so only failed items' updates still need posting. */
+  let finished =
+      (~now: float, ~last: bool, held: held('update), pacing: t('update))
+      : (list((key, 'update)), t('update)) => {
+    let pacing = {
+      ...pacing,
+      held: [held, ...pacing.held],
+    };
+    if (last) {
+      (
+        List.rev(pacing.held)
+        |> List.filter_map(~f=h => h.failed ? Some((h.key, h.update)) : None),
+        {
+          ...pacing,
+          held: [],
+        },
+      );
+    } else if (Float.(now < pacing.due)) {
+      ([], pacing);
+    } else {
+      post_all(~now, [], pacing);
+    };
+  };
 };
 
 type running = {
@@ -280,7 +336,7 @@ type running = {
   remaining: Request.batch,
   completed: Response.t,
   evaluation: Language.Evaluator.yielding_evaluation,
-  pacing: stream_pacing,
+  pacing: StreamPacing.t(ServerMessage.stream_update),
 };
 
 type runtime =
@@ -453,38 +509,10 @@ let post_stream_update =
     );
   };
 
-let flush_stream_update = (model, request_id, key, evaluation) => {
-  let update = Language.Evaluator.drain_streaming_outbox(evaluation);
-  post_stream_update(model, request_id, key, update);
-};
-
-/* If due, post what is held, then what the running item has accumulated. */
-let post_streams_if_due =
-    (
-      model,
-      request_id,
-      ~running: option((key, Language.Evaluator.yielding_evaluation)),
-      pacing: stream_pacing,
-    )
-    : stream_pacing => {
-  let now = JsUtil.precise_timestamp();
-  if (Float.(now < pacing.due)) {
-    pacing;
-  } else {
-    List.iter(List.rev(pacing.held), ~f=((key, update)) =>
-      post_stream_update(model, request_id, key, update)
-    );
-    Option.iter(running, ~f=((key, evaluation)) =>
-      flush_stream_update(model, request_id, key, evaluation)
-    );
-    let gap = Float.min(2. *. pacing.gap, stream_max_gap_ms);
-    {
-      held: [],
-      due: now +. gap,
-      gap,
-    };
-  };
-};
+let post_stream_updates = (model, request_id, posts) =>
+  List.iter(posts, ~f=((key, update)) =>
+    post_stream_update(model, request_id, key, update)
+  );
 
 /* ACK must be cheap: the client treats missing ACK as a dead worker and will
  * terminate/respawn. ReusePass belongs in `ReusePlan`, not here. */
@@ -504,9 +532,11 @@ let post_reuse_plan = (model, request: Request.t) =>
 /* Yield between slices through a MessageChannel, not setTimeout(0): nested
  * timers are clamped to at least 4 ms, a slice runs in about 1 ms, and the
  * clamp made evaluation several times slower (Growth Plotter: 800 ms
- * against 130 ms of slices). A request that arrives meanwhile is queued
- * ahead of the next slice, as before. Made on first use: the page and the
- * test binary link this module too. A FIFO of closures is safe because at
+ * against 130 ms of slices). Browsers do not promise when a request's
+ * onmessage runs among these slices, but only latency depends on it: the
+ * request supersedes whatever runs, and the client restarts a worker that
+ * has not acknowledged in time. Made on first use: the page and the test
+ * binary link this module too. A FIFO of closures is safe because at
  * most one slice is ever in flight (`slice_already_scheduled`), so each
  * message dequeues the slice that was just posted. */
 let slice_queue: Queue.t(unit => unit) = Queue.create();
@@ -580,34 +610,24 @@ and begin_latest_batch = model =>
     evaluate_next_batch_item(
       model,
       request_id,
-      start_stream_pacing(),
+      StreamPacing.start(~now=JsUtil.precise_timestamp()),
       [],
       batch,
     )
   }
 and finish_current_item = (model, running, response) => {
-  /* The batch Result carries every item; until it is posted, a finished
-     item's updates wait with the rest. */
-  let pacing =
-    switch (running.remaining) {
-    | [] => running.pacing
-    | [_, ..._] =>
-      post_streams_if_due(
-        model,
-        running.request_id,
-        ~running=None,
-        {
-          ...running.pacing,
-          held: [
-            (
-              running.key,
-              Language.Evaluator.drain_streaming_outbox(running.evaluation),
-            ),
-            ...running.pacing.held,
-          ],
-        },
-      )
-    };
+  let (posts, pacing) =
+    StreamPacing.finished(
+      ~now=JsUtil.precise_timestamp(),
+      ~last=List.is_empty(running.remaining),
+      {
+        key: running.key,
+        update: Language.Evaluator.drain_streaming_outbox(running.evaluation),
+        failed: Result.is_error(response),
+      },
+      running.pacing,
+    );
+  post_stream_updates(model, running.request_id, posts);
   evaluate_next_batch_item(
     model,
     running.request_id,
@@ -654,16 +674,22 @@ and run_scheduled_slice = model => {
     | EvaluationCompleted(value) =>
       finish_current_item(model, running, Ok(value))
     | EvaluationYielded(evaluation) =>
+      let (posts, pacing) =
+        StreamPacing.yielded(
+          ~now=JsUtil.precise_timestamp(),
+          ~drain=
+            () =>
+              (
+                running.key,
+                Language.Evaluator.drain_streaming_outbox(evaluation),
+              ),
+          running.pacing,
+        );
+      post_stream_updates(model, running.request_id, posts);
       let running = {
         ...running,
         evaluation,
-        pacing:
-          post_streams_if_due(
-            model,
-            running.request_id,
-            ~running=Some((running.key, evaluation)),
-            running.pacing,
-          ),
+        pacing,
       };
       if (Language.Evaluator.yielding_step_count(evaluation)
           >= total_step_limit) {

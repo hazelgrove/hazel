@@ -571,6 +571,124 @@ let test_cheap_small_program_skips_prepass = (): test_case(_) =>
     },
   );
 
+module Pacing = WorkerServer.StreamPacing;
+
+/* Posts as "key:update" strings; updates are strings here. */
+let posted = (posts: list((string, string))) =>
+  List.map(posts, ~f=((key, update)) => key ++ ":" ++ update);
+
+let held = (~failed=false, key, update): Pacing.held(string) => {
+  key,
+  update,
+  failed,
+};
+
+let pacing_tests = [
+  test_case(
+    "Nothing is posted before the first post is due",
+    `Quick,
+    () => {
+      let p = Pacing.start(~now=0.);
+      let (posts, p) =
+        Pacing.yielded(~now=100., ~drain=() => fail("drained early"), p);
+      check(list(string), "first yield", [], posted(posts));
+      let (posts, _) =
+        Pacing.finished(~now=200., ~last=false, held("a", "1"), p);
+      check(list(string), "item finished", [], posted(posts));
+    },
+  ),
+  test_case(
+    "Held updates are posted oldest first, then the running item's",
+    `Quick,
+    () => {
+      let p = Pacing.start(~now=0.);
+      let (_, p) =
+        Pacing.finished(~now=100., ~last=false, held("a", "1"), p);
+      let (_, p) =
+        Pacing.finished(~now=200., ~last=false, held("b", "2"), p);
+      let (posts, _) =
+        Pacing.yielded(~now=600., ~drain=() => ("c", "3"), p);
+      check(list(string), "posts", ["a:1", "b:2", "c:3"], posted(posts));
+    },
+  ),
+  test_case(
+    "Gaps double up to the cap",
+    `Quick,
+    () => {
+      let rec post_times = (now, p, acc) =>
+        if (Float.(now > 4000.)) {
+          List.rev(acc);
+        } else {
+          let (posts, p) = Pacing.yielded(~now, ~drain=() => ("a", ""), p);
+          post_times(
+            now +. 100.,
+            p,
+            List.is_empty(posts) ? acc : [Float.to_int(now), ...acc],
+          );
+        };
+      check(
+        list(int),
+        "post times",
+        [500, 1500, 2500, 3500],
+        post_times(0., Pacing.start(~now=0.), []),
+      );
+    },
+  ),
+  /* The Result carries a successful item's state, not a failed one's. */
+  test_case(
+    "After the last item only failed items' updates are posted",
+    `Quick,
+    () => {
+      let p = Pacing.start(~now=0.);
+      let (_, p) =
+        Pacing.finished(
+          ~now=100.,
+          ~last=false,
+          held(~failed=true, "a", "1"),
+          p,
+        );
+      let (_, p) =
+        Pacing.finished(~now=200., ~last=false, held("b", "2"), p);
+      let (posts, _) =
+        Pacing.finished(~now=300., ~last=true, held("c", "3"), p);
+      check(list(string), "last succeeded", ["a:1"], posted(posts));
+      let (posts, _) =
+        Pacing.finished(
+          ~now=300.,
+          ~last=true,
+          held(~failed=true, "c", "3"),
+          p,
+        );
+      check(list(string), "last failed", ["a:1", "c:3"], posted(posts));
+    },
+  ),
+  /* The step limit ends the item right after a yield that may have
+     posted; what it streamed since still reaches the page. */
+  test_case(
+    "A step-limited last item posts what it streamed since",
+    `Quick,
+    () => {
+      let p = Pacing.start(~now=0.);
+      let (posts, p) =
+        Pacing.yielded(~now=600., ~drain=() => ("a", "1"), p);
+      check(list(string), "the yield posts", ["a:1"], posted(posts));
+      let (posts, _) =
+        Pacing.finished(
+          ~now=650.,
+          ~last=true,
+          held(~failed=true, "a", "2"),
+          p,
+        );
+      check(
+        list(string),
+        "the timeout posts the rest",
+        ["a:2"],
+        posted(posts),
+      );
+    },
+  ),
+];
+
 let tests = [
   (
     "WorkerClient",
@@ -589,6 +707,7 @@ let tests = [
       test_cheap_small_program_skips_prepass(),
     ],
   ),
+  ("WorkerServer stream pacing", pacing_tests),
   (
     "WorkerServer encodings",
     [
