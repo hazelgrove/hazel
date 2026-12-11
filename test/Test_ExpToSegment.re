@@ -1222,8 +1222,9 @@ let roundtrip_defensive_paren_tests = (
 
 /* Defensive printing must be idempotent: parse → print → parse → print
    reaches a fixed point after the first print. Otherwise every editor
-   round-trip adds a layer of parens, e.g. on an ascription that is
-   already parenthesized (`forall x:(([Int]))`). */
+   round-trip, such as an EditorTransform patch, adds a layer of parens,
+   e.g. on an ascription that is already parenthesized
+   (`forall x:(([Int]))`). Settings mirror EditorTransform.Splice.to_segment. */
 let editable_print = (exp: Exp.t): string =>
   print_seg(
     ExpToSegment.exp_to_segment(
