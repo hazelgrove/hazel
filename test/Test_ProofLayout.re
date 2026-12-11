@@ -800,6 +800,7 @@ module Edit = {
 module KeepText = {
   module Patches = Web.StepperPicker.Patches;
   module Terms = Web.StepperPicker.Terms;
+  module Exits = Web.Obligations.Exits;
   module Rewrite = Haz3lcore.EditorTransform.Rewrite;
   let serialize = Edit.serialize;
   let zipper_term = Edit.zipper_term;
@@ -1026,6 +1027,36 @@ in t|};
         Patches.remove(Util.ListUtil.last(case(1, z)))
       )
     ),
+    test_case("Case adds a case and keeps the others as written", `Quick, () =>
+      check_write(
+        ~expected=
+          Edit.replace_first(
+            ~before="  # last #\n  end",
+            ~after="  # last #\n  | ? => ?\n  end",
+            program,
+          ),
+        z =>
+        switch (Patches.add_case(induction(z))) {
+        | Some(patch) => patch
+        | None => Alcotest.fail("no case to add")
+        }
+      )
+    ),
+    test_case(
+      "a strategy written in place of a hole keeps the text around it",
+      `Quick,
+      () =>
+      check_write(
+        ~src="theorem t = 1 == 1 proof  # todo #\n  ?\nin t",
+        ~expected=
+          "theorem t = 1 == 1 proof  # todo #\n  induction ? end\nin t",
+        z =>
+        Patches.write(
+          row(Hole, Edit.proof_of("t", zipper_term(z))),
+          Proof.fresh(Terms.induction(~exp=Exp.fresh(EmptyHole))),
+        )
+      )
+    ),
     test_case("a second step turns a one-line proof into a block", `Quick, () =>
       check_write(
         ~src="theorem t = 1 == 1 proof  step # done # in t",
@@ -1073,6 +1104,19 @@ in t|};
         },
       )
     ),
+    test_case("a rebuilt node keeps its steps' literal spellings", `Quick, () =>
+      check_write(
+        ~src=
+          "theorem t = forall b: Bool -> 1 == 1 proof\n  induction b\n  | true => at 007 + 1 do step end\n  end\nin t",
+        ~expected=
+          "theorem t = forall b: Bool -> 1 == 1 proof\n  induction b\n  | true => at 007 + 1 do step end\n  | ? => ?\n  end\nin t",
+        z =>
+        switch (Patches.add_case(Edit.proof_of("t", zipper_term(z)))) {
+        | Some(patch) => patch
+        | None => Alcotest.fail("no case to add")
+        }
+      )
+    ),
     test_case(
       "the caret stays by the text it was at",
       `Quick,
@@ -1117,11 +1161,77 @@ in t|};
       },
     ),
   ];
+
+  // Side-condition exits
+
+  module ET = Test_EditorTransform;
+
+  let exits_program = {|let f = fun n ->
+  # the body #
+  8  /  n
+in
+theorem t = forall n: Int ->  # any n #
+  8 / n == 8 / n proof
+  # first #
+  at 8 / n do step end;  # one #
+  step
+in t|};
+
+  let first_eval_origin = z =>
+    switch (ET.find_proofs(ET.is_eval_step, ET.exits_ctx_of(z).proof)) {
+    | [first, ..._] => Proof.rep_id(first)
+    | [] => Alcotest.fail("no eval steps")
+    };
+
+  let exit_tests = [
+    test_case("the have exit wraps the steps and keeps their text", `Quick, () =>
+      check_write(
+        ~src=exits_program,
+        ~expected=
+          Edit.replace_first(
+            ~before=
+              "proof\n  # first #\n  at 8 / n do step end;  # one #\n  step\n",
+            ~after=
+              "proof\n  have h = n != 0 proof ? =>\n    # first #\n    at 8 / n do step end;  # one #\n    step\n",
+            exits_program,
+          ),
+        z =>
+        ET.require_patch(
+          "have",
+          Exits.have_patch(
+            ~ctx=ET.exits_ctx_of(z),
+            ET.mk_obligation(~origin=first_eval_origin(z), ~goal="n != 0"),
+          ),
+        )
+      )
+    ),
+    test_case(
+      "the split exit wraps the steps and keeps their text", `Quick, () =>
+      check_write(
+        ~src=exits_program,
+        ~expected=
+          Edit.replace_first(
+            ~before="  at 8 / n do step end;  # one #\n  step\n",
+            ~after=
+              "  cases n != 0\n  | true =>\n    at 8 / n do step end;  # one #\n    step\n  | false => ?\n  end\n",
+            exits_program,
+          ),
+        z =>
+        ET.require_patch(
+          "split",
+          Exits.split_patch(
+            ~ctx=ET.exits_ctx_of(z),
+            ET.mk_obligation(~origin=first_eval_origin(z), ~goal="n != 0"),
+          ),
+        )
+      )
+    ),
+  ];
 };
 
 let tests = [
   ("ProofLayout.Forms", form_tests),
   ("ProofLayout.Examples", examples_tests),
   ("ProofLayout.Edits", Edit.tests),
-  ("ProofLayout.KeepText", KeepText.tests),
+  ("ProofLayout.KeepText", KeepText.tests @ KeepText.exit_tests),
 ];
