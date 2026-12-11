@@ -57,6 +57,7 @@ let rec open_sum = (d: DHExp.t): option((Operators.op_bin, DHExp.t, Atom.t)) =>
   | Let(_)
   | Theorem(_)
   | Forall(_)
+  | Standard(_)
   | FixF(_)
   | TyAlias(_)
   | Use(_)
@@ -167,7 +168,8 @@ let match_pattern =
     List.map2_exn(ps, ds, ~f=recur)
     |> List.fold_left(~f=combine_result, ~init=Matches([]));
   | Parens(p)
-  | Projector(_, p) => recur(p, d)
+  | Projector(_, p)
+  | Standard(p, _) => recur(p, d)
   | Asc(p, t1) =>
     recur(p, Ascriptions.transition_multiple(Asc(d, t1) |> DHExp.fresh))
   };

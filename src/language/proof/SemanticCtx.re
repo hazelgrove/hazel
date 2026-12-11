@@ -31,6 +31,13 @@ type t = {
    * program, which `ctx` has no binder for, each with the rebound
    * variables it mentions. */
   captured: list((Id.t, list(Var.t))),
+  /* Variables that may stand for an unfinished computation rather than
+   * a value: those a `fun` of the goal binds, when a focus rewrites
+   * under it. β contracts a lambda at any argument, so its parameter can
+   * receive a diverging one, and a step that is sound only on values
+   * (an `algebra` unknown, a split, an instantiation) must refuse it.
+   * Rebinding a name removes it. */
+  unevaluated: list(Var.t),
 };
 
 let of_ctx_and_env = (~captured=[], ctx: Ctx.t, env: Environment.t(Exp.t)): t => {
@@ -38,6 +45,7 @@ let of_ctx_and_env = (~captured=[], ctx: Ctx.t, env: Environment.t(Exp.t)): t =>
   env,
   verdicts: [],
   captured,
+  unevaluated: [],
 };
 
 /* `t` with the types, constructors and variables of `typing` under its
@@ -167,7 +175,8 @@ let bind_pattern = (pat: Pat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) => {
     | Invalid(_)
     | MultiHole(_) => Some([])
     | Parens(p)
-    | Projector(_, p) => var_entries(p, unlabelled)
+    | Projector(_, p)
+    | Standard(p, _) => var_entries(p, unlabelled)
     | Atom(c) =>
       Typ.equal(unlabelled, Atom(Atom.cls_of_t(c)) |> Typ.temp)
         ? Some([]) : None
@@ -179,25 +188,51 @@ let bind_pattern = (pat: Pat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) => {
   List.fold_left(entries, ~init=ctx, ~f=Ctx.extend);
 };
 
+/* `t` with the variables `pattern` binds, as binders over standard
+ * values. */
 let add_from_pattern =
     ({ctx, env, _} as t: t, pattern: Pat.t, pat_typ: Typ.t) => {
+  let names = pattern |> Pat.bindings |> Binding.variable_names;
   let ctx =
     bind_pattern(pattern, pat_typ, ctx) |> Option.value(~default=ctx);
   let env =
     List.fold_left(
       ~f=Environment.extend,
       ~init=env,
-      List.map(
-        ~f=v => (v, Exp.fresh(Var(v))),
-        pattern |> Pat.bindings |> Binding.variable_names,
-      ),
+      List.map(~f=v => (v, Exp.fresh(Var(v))), names),
     );
   {
     ...t,
     ctx,
     env,
+    unevaluated:
+      List.filter(
+        ~f=x => !List.mem(names, x, ~equal=String.equal),
+        t.unevaluated,
+      ),
   };
 };
+
+/* Whether `x` is a binder over standard values: one bound to itself that
+ * isn't possibly unevaluated. A definition isn't a binder: the
+ * standardness routine judges it by its value. */
+let is_standard = (t: t, x: Var.t): bool =>
+  switch (Environment.lookup(t.env, x)) {
+  | Some({term: Var(y), _}) =>
+    String.equal(x, y) && !List.mem(t.unevaluated, x, ~equal=String.equal)
+  | Some(_)
+  | None => false
+  };
+
+/* `t` with `names` marked as possibly unevaluated (`unevaluated`). */
+let mark_unevaluated = (names: list(Var.t), t: t): t => {
+  ...t,
+  unevaluated: names @ t.unevaluated,
+};
+
+/* The first possibly-unevaluated variable free in `e`, if any. */
+let unevaluated_in = (t: t, e: Exp.t): option(Var.t) =>
+  List.find(~f=x => Exp.occurs_free_any([x], e), t.unevaluated);
 
 /* A hypothesis goes only in the theorem namespace: not in the variable
    namespace (no `Ctx.VarEntry`, so its name is free as far as the

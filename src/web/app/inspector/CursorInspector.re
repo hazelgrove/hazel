@@ -55,6 +55,65 @@ let ctx_toggle = (~globals: Globals.t): Node.t =>
     //[text("Γ")],
   );
 
+/* Whether the expression at the cursor is standard, by the proof
+ * checker's own routine, `Standardness.check`. It is shown where a proof
+ * can use it, as the built-in axioms are listed
+ * (`ContextInspector.lists_axioms`), and computed for the cursor only,
+ * since statics doesn't track standardness. The elaborated term is
+ * checked, where a recursive `let` is the `FixF` the routine looks for.
+ * A variable other than a builtin reads as standard: the checker treats
+ * variables as quantified binders. */
+let standardness_badge = (~proof_map: ProofMap.t, ci: Info.t): list(Node.t) =>
+  switch (ci) {
+  | InfoExp(info) when ContextInspector.lists_axioms(~proof_map, ci) =>
+    let (cls, icon, tooltip) =
+      switch (
+        Standardness.check(
+          ~ctx=info.ctx,
+          ~env=Builtins.env_init,
+          ~is_standard=
+            x => Option.is_none(Environment.lookup(Builtins.env_init, x)),
+          info.elab_term,
+        )
+      ) {
+      | Standard([]) => ("standard", Icons.circle_with_check, "standard")
+      | Standard(conditions) => (
+          "standard",
+          Icons.circle_with_check,
+          "standard where "
+          ++ String.concat(
+               ~sep=", ",
+               List.map(
+                 ~f=
+                   c =>
+                     Haz3lcore.ExpToSegment.exp_to_segment(
+                       ~settings=
+                         Haz3lcore.ExpToSegment.Settings.of_core(
+                           ~inline=true,
+                           CoreSettings.off,
+                         ),
+                       c,
+                     )
+                     |> Haz3lcore.Printer.of_segment(~holes="?"),
+                 conditions,
+               ),
+             ),
+        )
+      | Unknown(reason) => (
+          "not-standard",
+          Icons.circle_with_no_check,
+          reason,
+        )
+      };
+    [
+      div(
+        ~attrs=[clss(["standardness", cls]), Attr.title(tooltip)],
+        [icon],
+      ),
+    ];
+  | _ => []
+  };
+
 /* A proof step with checker marks is styled like a term with a type
  * error. */
 let has_proof_error = (ci: Info.t, proof_map: ProofMap.t): bool =>
@@ -98,6 +157,7 @@ let term_view =
       ),
     ],
     [ctx_toggle(~globals)]
+    @ standardness_badge(~proof_map, ci)
     @ [
       div(~attrs=[clss(["term-tag"])], [text(sort_text)]),
       div(~attrs=[clss(["divider"])], [text("/")]),
@@ -341,6 +401,11 @@ let core_mark_err_view =
       ]
     | AxiomSlotNotHypothesis(_) => [
         text("Axiom slot must be a hypothesis name"),
+      ]
+    | StandardFactOutsideForall => [
+        text(
+          "Only a proof's `forall` step can name its binder's standardness fact",
+        ),
       ]
     }
   )
@@ -871,6 +936,12 @@ let exp_mark_err_view =
     div_err([code(name), text(" is not a hypothesis in scope")])
   | AxiomSlotNotHypothesis(_) =>
     div_err([text("Axiom slot must be a hypothesis name")])
+  | StandardFactOutsideForall =>
+    div_err([
+      text(
+        "Only a proof's `forall` step can name its binder's standardness fact",
+      ),
+    ])
   };
 };
 

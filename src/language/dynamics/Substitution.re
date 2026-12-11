@@ -160,6 +160,7 @@ and go = (env: Environment.t(Exp.t), exp: Exp.t) =>
         | Cons(_)
         | ListConcat(_)
         | UnOp(_)
+        | Standard(_)
         | BinOp(_)
         | BuiltinFun(_)
         | Asc(_)
@@ -256,6 +257,9 @@ and in_pat =
     let t' = in_typ(env_outer, t);
     let (env', p1') = in_pat(env_outer, env_acc, p1);
     (env', Asc(p1', t') |> Pat.fresh);
+  | Standard(p1, fact) =>
+    let (env', p1') = in_pat(env_outer, env_acc, p1);
+    (env', Standard(p1', fact) |> Pat.fresh);
   };
 }
 
