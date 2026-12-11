@@ -596,6 +596,50 @@ let test_stitch_term_memo_bounded = () => {
   );
 };
 
+/* Issue #2278: the page keeps its selection across tree-shape edits, so after
+   deleting an abbreviation a selection on the goal (`Trees(2, Value)` with
+   two abbreviations) names a tree that no longer exists. Looking up its
+   cursor must yield no cursor rather than raising out of calculate. */
+let test_stale_selection_cursor_info = () => {
+  module Mode = Web.DerivationExerciseMode;
+  let settings = Web.Settings.Model.init;
+  let update = (f, model) =>
+    Mode.Update.update(
+      ~settings,
+      ~schedule_action=_ => (),
+      ~scratch_mode=true,
+      MapEditor(f),
+      model,
+    ).
+      model;
+  let model =
+    Web.DerivationExercise.blank_spec(~title="t", ~module_name="M")
+    |> Mode.Model.of_spec(~settings, ~instructor_mode=false)
+    |> update(Web.DerivationExercise.add_abbr(~index=0))
+    |> update(Web.DerivationExercise.add_abbr(~index=0));
+  let cursor_info = (pos, model) =>
+    Mode.Selection.get_cursor_info(
+      ~inject=_ => Ui_effect.Ignore,
+      ~selection=InCell(pos, MainEditor),
+      model,
+    ).
+      editor;
+  let goal = Web.DerivationExercise.Trees(2, Value);
+  check(
+    bool,
+    "the goal has a cursor before the delete",
+    true,
+    Option.is_some(cursor_info(goal, model)),
+  );
+  let model = update(Web.DerivationExercise.del_abbr(~index=0), model);
+  check(
+    bool,
+    "a selection past the last tree has no cursor",
+    false,
+    Option.is_some(cursor_info(goal, model)),
+  );
+};
+
 /* ----------------------- test registration ----------------------- */
 
 let tests = (
@@ -688,6 +732,11 @@ let tests = (
       "stitch_term memo is bounded",
       `Quick,
       test_stitch_term_memo_bounded,
+    ),
+    test_case(
+      "stale selection after del_abbr has no cursor",
+      `Quick,
+      test_stale_selection_cursor_info,
     ),
   ],
 );
