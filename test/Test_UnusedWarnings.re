@@ -104,22 +104,6 @@ let tests = (
         );
       },
     ),
-    test_case(
-      "theorem: binder's info has the proof type",
-      `Quick,
-      () => {
-        let t = theorem_binder("theorem t = true in t", "t");
-        check(
-          bool,
-          "t : ProofOf(...)",
-          true,
-          switch (Typ.term_of(t.ty)) {
-          | ProofOf(_) => true
-          | _ => false
-          },
-        );
-      },
-    ),
     check_unused("forall: used binder", "forall (x : Int) -> x == x", []),
     check_unused("forall: unused binder", "forall (x : Int) -> true", ["x"]),
     check_unused(

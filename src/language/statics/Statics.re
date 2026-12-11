@@ -2307,19 +2307,26 @@ and uexp_to_info_map =
           ]),
         m,
       );
-    | Theorem({term: Var(_), _} as p, e1, e2) =>
+    | Theorem({term: Var(x), _} as p, e1, e2) =>
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
       let (e1', e1_elab, m) =
         go(~ctx, ~in_theorem=true, ~ana=Atom(Bool) |> Typ.temp, e1, m);
+      /* `theorem t = ...` binds `t` in the theorem namespace only. The
+         pattern is walked for its info, but nothing it binds reaches the
+         body's variable context, so `t` in expression position is free
+         (or names some value `t`). */
       let (p', _, _) =
-        go_pat(
-          ~is_synswitch=false,
-          ~co_ctx=CoCtx.empty,
-          ~ana=Typ.fresh(ProofOf(e1)),
-          p,
-          m,
+        go_pat(~is_synswitch=false, ~co_ctx=CoCtx.empty, ~ana=syn, p, m);
+      let body_ctx =
+        Ctx.extend_theorem(
+          ctx,
+          {
+            name: x,
+            id: IdTagged.rep_id(p),
+            prop: e1_elab,
+          },
         );
-      let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, e2, m);
+      let (e2, e2_elab, m) = go(~ctx=body_ctx, ~ana, e2, m);
       let (p, p_elab, m) =
         go_pat(
           ~is_synswitch=false,
@@ -2333,13 +2340,9 @@ and uexp_to_info_map =
         ~elab_term=Theorem(p_elab, e1_elab, e2_elab) |> rewrap,
         ~elab_syn_ty=e2.elab_syn_ty,
         ~marks=[],
-        ~co_ctx=
-          CoCtx.union([
-            p'.co_ctx,
-            e1'.co_ctx,
-            CoCtx.mk(ctx, p.ctx, e2.co_ctx),
-            pat_typ_refs,
-          ]),
+        /* No `CoCtx.mk(ctx, p.ctx, ...)`: the theorem pattern binds no
+           variable, so the body's uses are not closed off here. */
+        ~co_ctx=CoCtx.union([p'.co_ctx, e1'.co_ctx, e2.co_ctx, pat_typ_refs]),
         ~probe_targets=
           SubexpProbeTargets.union_all([
             p.probe_targets,
@@ -2383,15 +2386,6 @@ and uexp_to_info_map =
           ]),
         m,
       );
-    | ProofObject(e) =>
-      let (_, e_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e, m);
-      add(
-        ~elab_term=ProofObject(e_elab) |> rewrap,
-        ~elab_syn_ty=Typ.temp(ProofOf(e)),
-        ~marks=[],
-        ~co_ctx=CoCtx.empty,
-        m,
-      ); // TODO[Matt]: do types need coctxs now?
     | FixF(p, e, env) =>
       let (p', _, _) =
         go_pat(~is_synswitch=false, ~co_ctx=CoCtx.empty, ~ana, p, m);
@@ -4133,16 +4127,6 @@ and resolved_utyp_to_info_map =
       |> snd;
     let m =
       utpat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utpat, m) |> snd;
-    add(m);
-  | ProofOf(e) =>
-    let (_, _, m) =
-      uexp_to_info_map(
-        ~ctx,
-        ~ancestors=ancestors_inclusive,
-        ~ana=Atom(Bool) |> Typ.temp,
-        e,
-        m,
-      );
     add(m);
   | Rec({term: Var(name), _} as utpat, tbody) =>
     let m =

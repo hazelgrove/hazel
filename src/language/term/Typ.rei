@@ -25,7 +25,6 @@ type cls =
   | Projector
   | Rec
   | Poly
-  | ProofOf
   | ProdProjection
   | ProdExtension
   | Sig;
@@ -151,8 +150,7 @@ let bind_named: (Ctx.t, ~name: TyVar.t, TPat.t, Ctx.kind) => Ctx.t;
    binding it refers to. A binder inside ty whose name is bound is renamed
    by `unshadow`, as statics binds it; a signature's type members keep
    their names, which are its labels. A name ctx does not bind is left as
-   written. The expression of a ProofOf type is resolved when statics
-   checks it. */
+   written. */
 let resolve_vars: (Ctx.t, t) => t;
 
 /* How a type variable in a type shown to the user reads. */

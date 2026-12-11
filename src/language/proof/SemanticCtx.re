@@ -15,7 +15,11 @@ type t = {
 let free_name = (t: t, base: Var.t): Var.t =>
   Var.free_name(
     base,
-    List.map(~f=(e: Ctx.var_entry) => e.name, Ctx.get_var_entries(t.ctx)),
+    List.map(~f=(e: Ctx.var_entry) => e.name, Ctx.get_var_entries(t.ctx))
+    @ List.map(
+        ~f=(e: Ctx.theorem_entry) => e.name,
+        Ctx.get_theorem_entries(t.ctx),
+      ),
   );
 
 let of_ctx_and_env: (Ctx.t, Environment.t(Exp.t)) => t =
@@ -78,11 +82,25 @@ let add_from_pattern = ({ctx, env}: t, pattern: Pat.t, pat_typ: Typ.t) => {
 };
 
 let add_hypothesis = (t: t, name: Var.t, hyp: Exp.t): (t, Binding.t) => {
-  add_entry_free_name(
-    t,
-    name,
-    Typ.fresh(ProofOf(hyp)),
-    Some(Exp.fresh(ProofObject(hyp))),
+  let name = free_name(t, name);
+  let id = Id.mk();
+  (
+    {
+      ...t,
+      ctx:
+        Ctx.extend_theorem(
+          t.ctx,
+          {
+            name,
+            id,
+            prop: hyp,
+          },
+        ),
+    },
+    {
+      id,
+      name,
+    },
   );
 };
 

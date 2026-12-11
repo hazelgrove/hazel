@@ -110,9 +110,9 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | FixF(p, e, None) =>
           let (env', p') = in_pat(avoid, env, env, p);
           FixF(p', go(avoid, env', e), None) |> rewrap;
+        // A theorem's name is in the theorem namespace and binds no variable
         | Theorem(p, e1, e2) =>
-          let (env', p') = in_pat(avoid, env, env, p);
-          Theorem(p', go(avoid, env, e1), go(avoid, env', e2)) |> rewrap;
+          Theorem(p, go(avoid, env, e1), go(avoid, env, e2)) |> rewrap
         | Forall(pat, e) =>
           let (env', pat') = in_pat(avoid, env, env, pat);
           Forall(pat', go(avoid, env', e)) |> rewrap;
@@ -153,7 +153,6 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | BuiltinFun(_)
         | Asc(_)
         | LivelitName(_)
-        | ProofObject(_)
         | Undefined
         | Module(_)
         | ModuleExp(_) => cont(e)
@@ -277,7 +276,6 @@ and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
         | Poly(_, _)
         | ProdProjection(_, _)
         | ProdExtension(_, _)
-        | ProofOf(_)
         | Sig(_)
         | DrvQuoteTy(_) => cont(t)
         };

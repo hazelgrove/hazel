@@ -956,7 +956,6 @@ let unshadow_tests = {
           | DrvQuoteTy(_)
           | ExplicitNonlabel
           | Label(_)
-          | ProofOf(_)
           | Var(_)
           | Rec(_)
           | Parens(_)
@@ -1148,7 +1147,6 @@ let references = (ty: Typ.t): list(reference) => {
     | DrvQuoteTy(_)
     | ExplicitNonlabel
     | Label(_)
-    | ProofOf(_)
     | Parens(_)
     | Projector(_)
     | List(_)
