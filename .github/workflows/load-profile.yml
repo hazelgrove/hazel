@@ -39,6 +39,14 @@ jobs:
           nohup python3 scripts/dev_serve.py --port 8111 > serve.log 2>&1 &
           for i in $(seq 1 60); do python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:8111/', timeout=2)" && break; sleep 1; done
 
+      - name: Pinball's history table in Firefox (^ticket(1014))
+        continue-on-error: true
+        run: |
+          firefox --version
+          python3 scripts/foreign_history_firefox.py --port 8111 --shot ff-history.png --out ff-history.json 2>&1 | tee ff-history.log
+          exit ${PIPESTATUS[0]}
+        timeout-minutes: 15
+
       - name: Profile the slides' loads
         run: |
           mkdir -p /tmp/lp && cd /tmp/lp && npm init -y > /dev/null && npm i --silent puppeteer-core@23.11.1 source-map-js@1.2.1
@@ -59,3 +67,4 @@ jobs:
             load-profile
             load-profile.log
             serve.log
+            ff-history.*
