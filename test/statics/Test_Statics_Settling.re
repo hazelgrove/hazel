@@ -224,6 +224,11 @@ let programs = [
   "module M : {let x : Int} = {let x = true} in M.x",
   "module M : {let x : Int; let y : Bool} = {let x = 1; let y = 2} in M.y",
   "let tm : (x=Int) = {let x = true} in tm",
+  "let x : Option(Int) = None in x",
+  "let x : Option(Int) = Some(1) in x",
+  "let x : Either(Int, Bool) = L(1) in x",
+  "let f = fun x -> Some(x) in f(1)",
+  "type MyInt = Int in (None : Option(MyInt))",
 ];
 
 let tests = (

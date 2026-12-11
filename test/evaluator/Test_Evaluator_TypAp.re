@@ -500,5 +500,43 @@ let g = fun (y : T) -> y in
       () =>
       steps_to("1", {|let f = fun (y : T) -> y in (typfun T -> f(1))@<Bool>|})
     ),
+    /* Regression (2254/F34): implicit polymorphic constructor instantiation
+       must normalize type arguments in elaboration so local type aliases
+       do not escape their TyAlias scope as unbound Var(...) references
+       and fool DHExp.ty_comparable. */
+    test_case(
+      "implicit polymorphic constructor instantiation normalizes local type aliases for dynamic comparability",
+      `Quick,
+      () => {
+        let check_matches_unaliased = (name, aliased_src, unaliased_src) => {
+          let aliased = parse_and_evaluate(aliased_src);
+          let unaliased = parse_and_evaluate(unaliased_src);
+          check(
+            testable_exp(~ignore_constructor_types=true, ()),
+            name ++ " matches unaliased Int -> Int",
+            unaliased,
+            aliased,
+          );
+          switch (aliased.term) {
+          | Atom(Bool(_)) =>
+            fail(
+              name
+              ++ ": unexpectedly reduced to a Bool instead of staying indeterminate",
+            )
+          | _ => ()
+          };
+        };
+        check_matches_unaliased(
+          "Option(MyFn)",
+          {|type MyFn = Int -> Int in let x : Option(MyFn) = None in (x : ?) == (None : ?)|},
+          {|let x : Option(Int -> Int) = None in (x : ?) == (None : ?)|},
+        );
+        check_matches_unaliased(
+          "Either(MyFn, Int)",
+          {|type MyFn = Int -> Int in let x : Either(MyFn, Int) = R(1) in (x : ?) == (R(1) : ?)|},
+          {|let x : Either(Int -> Int, Int) = R(1) in (x : ?) == (R(1) : ?)|},
+        );
+      },
+    ),
   ],
 );

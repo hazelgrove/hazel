@@ -204,7 +204,7 @@ let wrap_typ_param_aps =
   switch (args) {
   | [] => ctor
   | [arg] => TypAp(ctor, arg) |> rewrap
-  | _ => TypAp(ctor, TypTuple(args) |> Typ.fresh) |> rewrap
+  | _ => TypAp(ctor, TypTuple(args) |> Typ.temp) |> rewrap
   };
 
 /* Resolve surface wrappers and kind-`Type` aliases without unrolling
@@ -260,7 +260,7 @@ let instantiation_args_for =
       if (List.length(args) == arity) {
         args;
       } else {
-        List.init(arity, ~f=_ => Unknown(Internal) |> Typ.fresh);
+        List.init(arity, ~f=_ => Unknown(Internal) |> Typ.temp);
       };
     }
   | _ => []
