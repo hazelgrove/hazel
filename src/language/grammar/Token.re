@@ -253,12 +253,8 @@ let is_float = str =>
   && is_arbitary_float(str)
   && Option.is_some(float_of_string_opt(str));
 
-/* CASE. Hazel tells constructors from variables by capitalization, but most
- * of Unicode has no case at all. Caseless characters count as NON-uppercase,
- * so `日本語` and `😀foo` are variables while `Café` and `Foo😀` are
- * constructors (the rule Swift and Julia use). Titlecase letters (`ǅ`) count
- * as uppercase. */
-let uppercase_chars = {|\p{Lu}\p{Lt}|};
+/* CASE: see Var.uppercase_chars. */
+let uppercase_chars = Var.uppercase_chars;
 
 /* What may continue a name: every name character except the ASCII
  * modifier-ish ones, which only ever prefix or suffix a token. `'` is

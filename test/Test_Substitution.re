@@ -99,5 +99,59 @@ let tests = (
         check(exp, "x -> 1 in let x = (x, 2) in x", expected, result);
       },
     ),
+    /* A module elaborates to a let, so its capitalized name is a binder
+       that capture avoidance may rename. `'` can't appear in a capitalized
+       name, so the rename must not be `N'` (#2780). */
+    test_case(
+      "capture avoidance renames a capitalized binder to a valid name",
+      `Quick,
+      () => {
+        let env =
+          Environment.of_list([("N", Exp.var("N")), ("y", Exp.var("N"))]);
+        let expr = Exp.let_(Pat.var("N"), Exp.tuple([]), Exp.var("y"));
+        let result = Substitution.in_exp(env, expr);
+        let expected =
+          Exp.let_(Pat.var("N_"), Exp.tuple([]), Exp.var("N"));
+        check(exp, "N -> N, y -> N in let N = () in y", expected, result);
+        /* exp is alpha-equivalence, so check the binder's spelling too */
+        let binder =
+          switch (Language.Exp.term_of(result)) {
+          | Let(p, _, _) =>
+            switch (Language.Pat.term_of(p)) {
+            | Var(x) => x
+            | _ => fail("expected a variable binder")
+            }
+          | _ => fail("expected a let")
+          };
+        check(string, "renamed binder", "N_", binder);
+        check(bool, "a valid capitalized name", true, Token.is_ctr(binder));
+      },
+    ),
+    /* A second collision keeps appending `_`, never `'`. */
+    test_case(
+      "repeated capitalized collision yields N__",
+      `Quick,
+      () => {
+        let env =
+          Environment.of_list([
+            ("N", Exp.var("N")),
+            ("N_", Exp.var("N_")),
+            ("y", Exp.var("N")),
+          ]);
+        let expr = Exp.let_(Pat.var("N"), Exp.tuple([]), Exp.var("y"));
+        let result = Substitution.in_exp(env, expr);
+        let binder =
+          switch (Language.Exp.term_of(result)) {
+          | Let(p, _, _) =>
+            switch (Language.Pat.term_of(p)) {
+            | Var(x) => x
+            | _ => fail("expected a variable binder")
+            }
+          | _ => fail("expected a let")
+          };
+        check(string, "renamed binder", "N__", binder);
+        check(bool, "a valid capitalized name", true, Token.is_ctr(binder));
+      },
+    ),
   ],
 );
