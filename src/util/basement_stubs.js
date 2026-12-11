@@ -2,7 +2,7 @@
 // basement.v0.18~preview declares (with C stubs) but whose js_of_ocaml
 // runtime.js does not provide. Without them the generated JS calls dummy
 // primitives that throw, e.g. "runtime.basement_domain_self_index is not a
-// function" at module initialisation. See #1131 and opam-jsoo6/README.md.
+// function" at module initialisation. See #1131 and opam-overlay/README.md.
 // Stdlib_shim.Domain.self_index has a C stub but no JS one; there is one domain.
 //Provides: basement_domain_self_index
 function basement_domain_self_index(unit) {

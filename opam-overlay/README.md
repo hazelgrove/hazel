@@ -1,8 +1,10 @@
-# opam overlay for the js_of_ocaml 6 port (#1131)
+# Hazel's opam overlay
 
-A tiny opam repository that `scripts/jsoo6-switch.sh` ranks first in the
-`hazel-jsoo6` switch. Each entry shadows the same package version from the
-upstream repositories and adds one patch:
+A tiny opam repository that `scripts/opam-repos.sh` (run by `make deps` and
+`make change-deps`) selects for the current switch as `hazel-overlay`, ranked
+first. Each entry shadows the same package version from the upstream
+repositories (opam.ocaml.org, and Jane Street's repository for the
+`v0.18~preview` packages) and adds one patch:
 
 | package | patch | why |
 |---|---|---|
@@ -18,10 +20,14 @@ Not patched here but also needed:
   `caml_atomic_*_stub_loc`). Without them module initialisation throws
   `runtime.basement_domain_self_index is not a function`.
 
-Handled by the setup script:
+Handled elsewhere:
 
-- `bisect_ppx`: pinned to the branch of ocaml-ppx/bisect_ppx#448 (ppxlib 0.36+).
+- `bisect_ppx`: pinned (`pin-depends` in `hazel.opam.template`) to the branch of
+  ocaml-ppx/bisect_ppx#448 (ppxlib 0.36+).
 - `incremental`: its build runs `sed` over sources with non-UTF-8 bytes, which
-  macOS `sed` rejects under a UTF-8 locale; install with `LC_ALL=C`.
+  macOS `sed` rejects under a UTF-8 locale; the Makefile installs with `LC_ALL=C`.
 
-After editing a file here, run `opam update --switch=hazel-jsoo6 hazel-jsoo6-overlay`.
+After editing a file here, run `opam update hazel-overlay`. Each patch is tied
+to an exact package version: when the lock file moves to a newer version of one
+of these packages, check whether the patch is still needed and move or drop
+the entry.

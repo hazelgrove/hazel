@@ -12,16 +12,16 @@
 (rule
  (enabled_if %{bin-available:wasm_of_ocaml})
  (action
-  (copy ../worker.bc.wasm.js worker.bc.wasm.js)))
+  (copy ../../wasmWorker/worker.bc.wasm.js worker.bc.wasm.js)))
 
 (rule
  (enabled_if %{bin-available:wasm_of_ocaml})
  (targets
   (dir worker.bc.wasm.assets))
- (deps ../worker.bc.wasm.js)
+ (deps ../../wasmWorker/worker.bc.wasm.js)
  (action
   (bash
-   "mkdir worker.bc.wasm.assets && cp ../worker.bc.wasm.assets/*.wasm worker.bc.wasm.assets/")))
+   "mkdir worker.bc.wasm.assets && cp ../../wasmWorker/worker.bc.wasm.assets/*.wasm worker.bc.wasm.assets/")))
 
 (alias
  (name wasm-worker)

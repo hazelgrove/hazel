@@ -2,8 +2,13 @@
 
 ## Current version
 
-The most recent version that we use is Ocaml 5.2.0.
+The most recent version that we use is OCaml 5.4.1.
 If there are known issues with more recent version of OCaml, we will list them here.
+
+- The OCaml version is also named in `scripts/opam-repos.sh` (`OCAML_VERSION`,
+  which `make deps` checks) and in `.github/` (`ocaml-compiler`, and the
+  switch cache key).
+- Reason 3.18 supports OCaml < 5.6.
 
 ## How to update Hazel to use a new version of ocaml
 

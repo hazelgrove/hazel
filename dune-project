@@ -27,21 +27,25 @@
  ; (topics "to describe" your project))
  (depends
   (ocaml
-   (>= 5.2.0))
+   (>= 5.4.0))
   (menhir
    (>= 2.0))
   yojson
+  ; 3.16+ is needed for ppxlib 0.39 (and so the v0.18 packages); src/ppx_fuse_fun
+  ; works around reasonml/reason#2949, which those versions have. The code is
+  ; formatted with 3.18's refmt.
   (reason
-   (>= 3.12.0))
+   (>= 3.18.0))
   ppx_yojson_conv_lib
   ppx_yojson_conv
   ppx_blob
+  ; pinned in hazel.opam.template: the 2.8.3 release caps ppxlib < 0.36
   bisect_ppx
   (omd
    (>= 2.0.0~alpha4))
   ezjs_idb
   ; Jane Street v0.18 preview packages (janestreet/opam-repository), the first
-  ; Bonsai/virtual_dom to allow js_of_ocaml 6 (#1131). See opam-jsoo6/README.md.
+  ; Bonsai/virtual_dom to allow js_of_ocaml 6 (#1131). See opam-overlay/README.md.
   (bonsai
    (>= v0.18~preview))
   (bonsai_web
@@ -57,7 +61,10 @@
   (uuidm
    (>= 0.9.10))
   unionFind
-  ocamlformat
+  ; 0.29.0 is the version opam-overlay/ patches for the v0.18 packages (0.30.0
+  ; needs the same Comparator.t fix)
+  (ocamlformat
+   (= 0.29.0))
   (junit_alcotest
    (and
     (>= 2.2.0)
@@ -67,7 +74,9 @@
    (and
     (>= 1.10.0)
     :with-test))
-  ocaml-lsp-server
+  ; 1.26.1 is the version opam-overlay/ patches for the v0.18 packages
+  (ocaml-lsp-server
+   (>= 1.26.1))
   ocaml-index
   qcheck
   qcheck-alcotest

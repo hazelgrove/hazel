@@ -5,7 +5,7 @@
  (flags
   (:standard -open Core))
  (libraries core ppx_yojson_conv.expander haz3lcore web cmdliner unix)
- (modes js wasm)
+ (modes js)
  (preprocess
   (pps
    ppx_fuse_fun

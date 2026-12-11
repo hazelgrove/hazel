@@ -111,8 +111,8 @@
  (instrumentation
   (backend bisect_ppx))
  (libraries core workerServer)
- ; wasm: opt-in, built only for the wasm-worker alias in www/ (#1131)
- (modes js wasm)
+ ; The wasm_of_ocaml build is in src/wasmWorker (#1131).
+ (modes js)
  (preprocess
   (pps ppx_fuse_fun js_of_ocaml-ppx)))
 
