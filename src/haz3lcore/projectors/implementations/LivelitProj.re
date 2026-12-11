@@ -61,7 +61,9 @@ module Shape = {
       switch (replace_in_exp(updated_model_term, exp)) {
       | Some(exp) => Exp(exp)
       | None =>
-        print_endline("Warning - LivelitProj.replace_model_term: not an Ap");
+        print_endline(
+          "Warning - LivelitProj.replace_model_term: not a livelit application",
+        );
         start_term;
       }
     | Pat(_)
