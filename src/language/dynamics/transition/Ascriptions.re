@@ -22,9 +22,10 @@ open Util.OptUtil.Syntax;
    back the very same parts. Then the value already had the type -- plain
    data, well typed, no function to wrap -- and the push gives the value
    itself rather than a copy of it: no new nodes, and the same objects for
-   anything downstream that keeps values by identity. Only a recursive
-   push (transition_multiple) can give a part back unchanged; a stepwise
-   one wraps each part in a new ascription. */
+   anything downstream that keeps values by identity. A recursive push
+   (transition_multiple) gives a part back unchanged; a stepwise one wraps
+   each part in a new ascription, except a labeled field's or a cast's,
+   which it pushes on at once. */
 let unchanged = (ds: list(DHExp.t), ds': list(DHExp.t)): bool =>
   List.for_all2_exn(ds, ds', ~f=(d, d') => phys_equal(d, d'));
 
@@ -73,6 +74,67 @@ let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool => {
   };
 };
 
+/* Whether a value cast to, or matched against, a one-field labeled type
+   `(l=…)` is lifted into it: `1` at `(a=Int)` becomes `(a=1)`. Statics
+   lifts a value of known type by its type; one of unknown type is lifted
+   here, when the cast or the pattern meets it, by the same rule: anything
+   but a one-field tuple with that label or with none. Only a form that
+   already shows it can't become that record is lifted; one that may still
+   evaluate to anything (a variable, a call, a hole) waits. */
+let rec lifts_into = (l: LabeledTuple.label, d: DHExp.t): bool =>
+  switch (DHExp.term_of(d)) {
+  | Closure(_, d) => lifts_into(l, d)
+  | Tuple(es) => !LabeledTuple.is_singleton_of(Exp.match_tup_label, es, l)
+  | Constructor(c, _) => !String.is_prefix(c, ~prefix="$")
+  | Ap(_, {term: Constructor(c, _), _}, _) =>
+    !String.is_prefix(c, ~prefix="$")
+  | Atom(_)
+  | Fun(_)
+  | TypFun(_)
+  | BuiltinFun(_)
+  /* a function of its deferred arguments, whatever it applies */
+  | DeferredAp(_)
+  | ListLit(_)
+  | Cons(_) => true
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | DrvQuote(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | TupLabel(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Parens(_)
+  | Projector(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Module(_)
+  | ModuleExp(_) => false
+  };
+
 let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   let recur = (d: DHExp.t): DHExp.t =>
     if (recursive) {
@@ -98,6 +160,24 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
          everywhere here, and an e that already has the type comes back
          as itself. */
       transition(~recursive, Asc(e, t) |> DHExp.fresh)
+    /* Only at a written one-field labeled type, as statics: a recursive
+       type that unrolls to one would lift again at each unrolling. Before
+       the closure arm, so a function's whole closure becomes the field
+       rather than the record being stuck inside the closure. */
+    | (_, Prod([{term: TupLabel({term: Label(l), _}, field_ty), _}]))
+        when
+          lifts_into(l, e)
+          && (
+            switch (Typ.term_of(t)) {
+            | Rec(_) => false
+            | _ => true
+            }
+          ) =>
+      let label: DHExp.t = Label(l) |> DHExp.fresh;
+      let field: DHExp.t =
+        TupLabel(label, recur(Asc(e, field_ty) |> DHExp.fresh))
+        |> DHExp.fresh;
+      Some(Tuple([field]) |> DHExp.fresh);
     | (Closure(ce, d), t) =>
       transition(~recursive, Asc(d, t |> Typ.fresh) |> DHExp.fresh)
       |> Option.map(~f=d => Closure(ce, d) |> DHExp.fresh)
@@ -110,7 +190,20 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           ),
         ),
       )
-    | (TupLabel({term: ExplicitNonlabel, _}, inner), _) =>
+    /* A field marked `_=` gives its value to a cast. At a labeled entry
+       that leaves the value under the entry itself (`1 : (a=Int)` for a
+       field of `(_=1, _=2)` met by `(a=Int, b=Int)` at run time), stuck.
+       At an entry whose label is no label (a hole, in
+       `(_=x) : (? a = T)`) it is cast as a field is, below, and keeps
+       its `_=`.
+       TODO: decide which label, if any, a _= field takes at a labeled entry. */
+    | (TupLabel({term: ExplicitNonlabel, _}, inner), _)
+        when
+          switch (Typ.term_of(t_unrolled)) {
+          | TupLabel({term: Label(_), _}, _) => true
+          | TupLabel(_) => false
+          | _ => true
+          } =>
       Some(recur(Asc(inner, t) |> DHExp.fresh))
     | (TupLabel(l, inner), TupLabel(_l2, inner_ty)) =>
       // TODO Figure out what to do if the labels don't match
