@@ -255,25 +255,21 @@ let value_errors = (program: string): int =>
   |> Language.Statics.Map.error_ids
   |> List.length;
 
-/* `f`'s annotation names the first `B`, Int. Sealing rebinds the member
-   `B` by its written name ahead of `f`, capturing that mention, so the
-   sealed module no longer typechecks. Fixed on modules-ii/1-nameless-types
-   (https://github.com/hazelgrove/hazel/pull/3035), where a mention names
-   its definition's site. */
-let sealing_shadowed_type_program = {|({ type B = Int; let f = fun (y : B) -> y; type B = Bool } : { type B = Bool; let f : Int -> Int })|};
-
-let test_known_bug_sealing_captures_shadowed_type =
+/* `f`'s annotation names the first `B`, Int, by its site, so the member
+   `B` sealing rebinds ahead of `f` does not capture it. */
+let test_sealing_keeps_shadowed_type_mention =
   test_case(
-    "Known Bug: sealing captures a value's mention of a type the module redefines",
+    "Sealing keeps a value's mention of a type the module redefines",
     `Quick,
     () =>
-    switch (value_errors(sealing_shadowed_type_program)) {
-    | 0 =>
-      Alcotest.fail(
-        "Sealing no longer captures the mention: make it an ordinary test",
-      )
-    | _ => Alcotest.skip()
-    }
+    check(
+      int,
+      "errors in the sealed value",
+      0,
+      value_errors(
+        {|({ type B = Int; let f = fun (y : B) -> y; type B = Bool } : { type B = Bool; let f : Int -> Int })|},
+      ),
+    )
   );
 
 let test_member_rebound_after_stuck_item =
@@ -551,6 +547,6 @@ let tests = (
     test_sealing_nested,
     test_pattern_binding_sealed,
     test_sealing_hole_item,
-    test_known_bug_sealing_captures_shadowed_type,
+    test_sealing_keeps_shadowed_type_mention,
   ],
 );
