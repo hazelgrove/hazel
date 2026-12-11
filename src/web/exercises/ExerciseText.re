@@ -2,9 +2,9 @@
  * ExerciseText: Exercises-mode code and theorem exercises as .hzt text
  * (hazel-programs/exercises/, format in that directory's README.md). The
  * files are embedded at compile time (ppx_blob, listed in
- * ExerciseSettings_base) and parsed here at startup, as tutorial lessons
- * are (TutorialText); the section syntax is HztText's. `to_file` is the
- * inverse, behind "Export Exercise Module".
+ * ExerciseSettings_base) and parsed here lazily on first use; the section
+ * syntax is HztText's, shared with tutorial lessons (TutorialText).
+ * `to_file` is the inverse, behind "Export Exercise Module".
  */
 open Haz3lcore;
 

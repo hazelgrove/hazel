@@ -55,12 +55,14 @@ text form yet.
    field in the file matches your exercise module name (without the
    extension).
 
-2. Add your exercise to the `exercises` list in
+2. Add your exercise to `exercises_lazy` in
    `src/web/exercises/settings/ExerciseSettings_base.re`, e.g.
    ```reason
-   let exercises: list(Exercise.t) =
-     ...
-     @ [Ex_EvaluationDerivation.exercise, Ex_MyNewExercise.exercise];
+   let exercises_lazy: Lazy.t(list(Exercise.t)) =
+     lazy(
+       ...
+       @ [Ex_EvaluationDerivation.exercise, Ex_MyNewExercise.exercise]
+     );
    ```
 
 3. Compile and load Hazel (`make serve`), select your exercise, and make sure

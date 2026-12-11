@@ -3,8 +3,8 @@ let log_key = filename;
 
 /* Code and theorem exercises are the .hzt text in hazel-programs/exercises/
    (format in its README.md), copied next to src/web/dune and embedded here
-   as (filename, contents); ExerciseText parses them at startup. Adding an
-   exercise means adding its file and a line here. */
+   as (filename, contents); ExerciseText parses them lazily on first use.
+   Adding an exercise means adding its file and a line here. */
 let sources: list((string, string)) = [
   ("oddly-recursive.hzt", [%blob "../../oddly-recursive.hzt"]),
   ("recursive-fibonacci.hzt", [%blob "../../recursive-fibonacci.hzt"]),

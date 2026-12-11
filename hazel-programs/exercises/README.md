@@ -2,10 +2,10 @@
 
 These `.hzt` files ARE the bundled **code** and **theorem** exercises of
 Exercises mode. They are embedded at compile time (ppx_blob, listed in
-`src/web/exercises/settings/ExerciseSettings_base.re`) and parsed by
-`src/web/exercises/ExerciseText.re` at startup, the way the tutorial lessons
-in `../tutorial/` are. Editing an exercise means editing its file and
-rebuilding.
+`src/web/exercises/settings/ExerciseSettings_base.re`) and parsed lazily on
+first use by `src/web/exercises/ExerciseText.re` (sharing section syntax with
+the tutorial lessons in `../tutorial/`). Editing an exercise means editing its
+file and rebuilding.
 
 Exercise order is the order of the `sources` list in
 `ExerciseSettings_base.re`, so **adding, removing or renaming** an exercise
@@ -105,7 +105,8 @@ A file with `@lemmas` or `@theorem` is a **theorem** exercise instead:
   export is saved under) is not the one the filename gives:
   `oddly-recursive.hzt` is `Ex_OddlyRecursive`.
 - A source that is malformed (no `id=`, an unknown flag, a bad number or
-  predicate) fails at startup; the tests load every bundled exercise.
+  predicate) fails when exercises are loaded; the tests load every bundled
+  exercise.
 
 ## Authoring in the app
 

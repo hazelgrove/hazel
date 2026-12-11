@@ -21,7 +21,8 @@
 (copy_files ../../hazel-programs/config/*.hz)
 
 ; The bundled code and theorem exercises are committed .hzt text too,
-; embedded by ExerciseSettings_base and parsed by ExerciseText at startup.
+; embedded by ExerciseSettings_base and parsed lazily by ExerciseText on
+; first use.
 
 (copy_files ../../hazel-programs/exercises/*.hzt)
 

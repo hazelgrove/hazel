@@ -4,7 +4,7 @@ open Language;
 open Web;
 
 /* The bundled code and theorem exercises are .hzt text
-   (hazel-programs/exercises/), parsed by ExerciseText at startup. */
+   (hazel-programs/exercises/), parsed lazily by ExerciseText on first use. */
 
 let text = (z: Zipper.t): string => MarkerParse.to_text(z);
 
