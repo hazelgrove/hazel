@@ -183,6 +183,9 @@ let sole_hole_cases = [
   sole_hole_case(~name="sole parenthesized", "(¿)"),
   sole_hole_case(~name="sole argument", "f(¿)"),
   sole_hole_case(~name="list with hole and element", "[¿, 1]"),
+  /* the concave marker takes the same swap, as an operator hole */
+  sole_hole_case(~name="concave operator hole", "1 ⧖ 2"),
+  sole_hole_case(~name="concave hole in a let body", "let x = 1 in x ⧖ 2"),
 ];
 
 /* Render an arbitrary `Exp.t` to source text (same path
@@ -212,9 +215,457 @@ let arb_exp_roundtrip =
     },
   );
 
+/* Concave-grout marker (`⧖`): an operator hole. The fast parse must
+   accept it (that is the point of the marker — `1 ¿ 2` lexes as three
+   operands and rejects, poisoning every reload of a text-persisted
+   document that contains an infix hole), and the canonical print must
+   be a fast-parse fixed point. */
+let concave_fast_case = (~name, text) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      switch (FastParse.parsed_of_text(~root=Sort.Exp, text)) {
+      | Error(why) => fail("fast parse rejected: " ++ why)
+      | Ok(_) => ()
+      };
+      /* fast-parse fixed point via the persistence load path */
+      switch (
+        PersistentZipper.parse_text(~source="test", ~root=Sort.Exp, text)
+      ) {
+      | None => fail("parse_text returned None")
+      | Some(z) =>
+        let printed = MarkerParse.to_text(z);
+        check(string, "print is the input", text, printed);
+        switch (FastParse.parsed_of_text(~root=Sort.Exp, printed)) {
+        | Error(why) => fail("reprint not fast-parseable: " ++ why)
+        | Ok(_) => ()
+        };
+      };
+    },
+  );
+
+let concave_marker_cases = [
+  concave_fast_case(
+    ~name="infix hole",
+    "let x : Int = 1 \xe2\xa7\x96 2 in\nx",
+  ),
+  concave_fast_case(
+    ~name="infix hole chain",
+    "1 \xe2\xa7\x96 2 \xe2\xa7\x96 3",
+  ),
+  concave_fast_case(
+    ~name="infix hole among operators",
+    "1 + 2 \xe2\xa7\x96 3 * 4",
+  ),
+  /* NB `¿ ⧖ 2` standalone is NOT a legitimate case: load-time
+     normalization (parse_text remold_regrouts fast results) deletes
+     grout at fitting junctions, and no real zipper persists
+     non-normal text. The canonical operand-hole-at-misfit shape: */
+  concave_fast_case(~name="operand hole at misfit", "1 + \xc2\xbf * 2"),
+  concave_fast_case(
+    ~name="operator and operand holes in one program",
+    "let x : Int = \xc2\xbf in\n1 \xe2\xa7\x96 x",
+  ),
+  /* legacy `¿`-as-infix text (persisted before the concave marker):
+     still loads via the recovering parser and CANONICALIZES to the
+     new spelling — the reprint must fast-parse */
+  test_case("legacy infix ¿ canonicalizes to ⧖", `Quick, () =>
+    switch (MarkerParse.of_text(~root=Sort.Exp, "1 \xc2\xbf 2")) {
+    | None => fail("legacy parse failed")
+    | Some(z) =>
+      let printed = MarkerParse.to_text(z);
+      switch (FastParse.parsed_of_text(~root=Sort.Exp, printed)) {
+      | Error(why) =>
+        fail("canonicalized legacy text not fast-parseable: " ++ why)
+      | Ok(_) => ()
+      };
+    }
+  ),
+  /* slow-path parity: the marker also round-trips through the
+     recovering parser */
+  text_fixed_point_case(
+    ~name="infix hole (recovering parser)",
+    "1 \xe2\xa7\x96 2",
+  ),
+  /* the marker in every sort the editor molds it for: a document with
+     a pattern/type/type-pattern hole must load on the fast path too */
+  concave_fast_case(~name="pattern hole", "let x \xe2\xa7\x96 y = 1 in\n2"),
+  concave_fast_case(~name="fun parameter hole", "fun x \xe2\xa7\x96 y -> x"),
+  /* a hole right after a pattern's annotation is a TYPE hole, as the
+     editor molds it (`Foo` is a type); EditedGrout checks the sorts */
+  concave_fast_case(
+    ~name="type hole after a pattern annotation (constructor)",
+    "let x : Int \xe2\xa7\x96 Foo = 1 in\nx",
+  ),
+  concave_fast_case(
+    ~name="type hole in a parenthesized ascription",
+    "let x : (Int \xe2\xa7\x96 Bool) = 1 in\nx",
+  ),
+  concave_fast_case(
+    ~name="type hole beside an arrow",
+    "type t = Int -> Bool \xe2\xa7\x96 String in\n1",
+  ),
+  concave_fast_case(
+    ~name="type-pattern hole",
+    "let f : poly a \xe2\xa7\x96 b -> Int = 1 in\nf",
+  ),
+  concave_fast_case(
+    ~name="type hole after a pattern annotation",
+    "let x : Int \xe2\xa7\x96 y = 1 in\n2",
+  ),
+  concave_fast_case(
+    ~name="pattern hole after a parenthesized annotated fun parameter",
+    "fun (x : Int) \xe2\xa7\x96 y -> 1",
+  ),
+];
+
+/* The point of the marker, end to end: grout the EDITOR leaves behind
+   (simulated typing — two operands with nothing between them) must
+   persist as text that reloads on the fast path, keep its grout, and
+   reprint as a fixed point. Any bail here is a document that would hit
+   the recovering parser on every load. */
+let deep_concave_count = (seg: Segment.t): int => {
+  let rec go = (seg: Segment.t) =>
+    List.fold(
+      ~f=
+        (n, p: Piece.t) =>
+          switch (p) {
+          | Grout({shape: Concave, _}) => n + 1
+          | Tile(t) => n + List.sum((module Int), t.children, ~f=go)
+          | _ => n
+          },
+      ~init=0,
+      seg,
+    );
+  go(seg);
+};
+
+/* Every tile's tokens with the sort it is molded at, and every grout's
+   shape, in order: what the user sees (colours, which holes) and what
+   MakeTerm reads. With [~keyword_sorts=false], a base-type keyword
+   (`Int`, `Bool`, ...) prints without its sort: right of a type-level
+   hole the editor molds it as an exp or pat constructor (`Bool` in
+   `let x : (Int Bool)` is an exp), but text reloads it as a type, as
+   in every other type position. */
+let molds = (~keyword_sorts=true, seg: Segment.t): string => {
+  let rec go = (seg: Segment.t) =>
+    List.filter_map(
+      seg,
+      ~f=
+        fun
+        | Piece.Tile(t) => {
+            let label = Tile.label(t);
+            let sort =
+              !keyword_sorts
+              && List.length(label) == 1
+              && Token.is_base_typ(List.hd_exn(label))
+                ? "" : ":" ++ Sort.show(t.sort);
+            let children = List.map(t.children, ~f=c => "[" ++ go(c) ++ "]");
+            Some(String.concat(~sep=" ", label @ children) ++ sort);
+          }
+        | Grout({shape: Concave, _}) => Some("{op hole}")
+        | Grout({shape: Convex, _}) => Some("{hole}")
+        | Projector(_) => Some("{projector}")
+        | Secondary(_) => None,
+    )
+    |> String.concat(~sep=" ");
+  go(seg);
+};
+
+let sem_term = (z: Zipper.t) => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+
+let term_testable =
+  testable(
+    Fmt.using(
+      e =>
+        Language.Exp.show(
+          Language.Grammar.map_exp_annotation(
+            _ => Language.IdTagged.IdTag.temp,
+            e,
+          ),
+        ),
+      Fmt.string,
+    ),
+    Language.Equality.(equality(syntactic_settings)).exp,
+  );
+
+/* The fast load path and the recovering parser must agree on persisted
+   text: same term from both. */
+let check_fast_matches_slow = (text: string, fast: Zipper.t) =>
+  switch (MarkerParse.of_text(~root=Exp, text)) {
+  | None => fail("recovering parser returned None on: " ++ text)
+  | Some(slow) =>
+    check(
+      term_testable,
+      "fast load gives the slow-path term",
+      sem_term(slow),
+      sem_term(fast),
+    )
+  };
+
+let edited_grout_fast_case = (~name, ~keyword_sorts=true, typed) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let z = Option.value_exn(Parser.to_zipper(typed, ~root=Exp));
+      let concave = deep_concave_count(Zipper.unselect_and_zip(z));
+      check(bool, "typing left concave grout", true, concave > 0);
+      let persisted = PersistentZipper.persist(z);
+      let text = Util.StringUtil.strip_final_newline(persisted.backup_text);
+      switch (
+        FastParse.parsed_of_text(
+          ~materialize=Triggers.invoked_projector,
+          ~collect_refractors=true,
+          ~root=Sort.Exp,
+          text,
+        )
+      ) {
+      | Error(why) => fail("persisted text bailed to the slow path: " ++ why)
+      | Ok(_) => ()
+      };
+      switch (
+        PersistentZipper.parse_text(
+          ~source="test",
+          ~root=Exp,
+          persisted.backup_text,
+        )
+      ) {
+      | None => fail("parse_text returned None")
+      | Some(z') =>
+        check(
+          string,
+          "reprint is the persisted text",
+          text,
+          MarkerParse.to_text(z'),
+        );
+        check(
+          int,
+          "concave grout survives the reload",
+          concave,
+          deep_concave_count(Zipper.unselect_and_zip(z')),
+        );
+        check(
+          string,
+          "reload molds every tile at the sort the editor had",
+          molds(~keyword_sorts, Zipper.unselect_and_zip(z)),
+          molds(~keyword_sorts, Zipper.unselect_and_zip(z')),
+        );
+        check_fast_matches_slow(text, z');
+      };
+    },
+  );
+
+let edited_grout_cases = [
+  edited_grout_fast_case(~name="exp: let body", "let x = 1 in x 2"),
+  edited_grout_fast_case(~name="exp: among operators", "1 + 2 3 * 4"),
+  edited_grout_fast_case(
+    ~name="exp: beside a keyword constructor",
+    "let y = 1 in y Bool",
+  ),
+  edited_grout_fast_case(~name="exp: after an ascription", "1 : Int y"),
+  edited_grout_fast_case(~name="pat: let", "let x y = 1 in 2"),
+  /* A hole typed right after a pattern's annotation is a TYPE-level
+     hole, and the name after it a type variable: the reload must not
+     turn it into a pattern variable. */
+  edited_grout_fast_case(
+    ~name="typ: after a let annotation",
+    "let x : Int y = 1 in y",
+  ),
+  edited_grout_fast_case(
+    ~name="typ: after a fun-parameter annotation",
+    "fun x : Int y -> y",
+  ),
+  edited_grout_fast_case(
+    ~name="typ: after a fun-parameter annotation, two holes",
+    "fun x : Int y z -> y",
+  ),
+  edited_grout_fast_case(
+    ~name="typ: after an annotated unit parameter",
+    "fun () : Int y -> 1",
+  ),
+  edited_grout_fast_case(
+    ~name="typ: after the last of several fun parameters",
+    "fun x, y : Int z -> 1",
+  ),
+  edited_grout_fast_case(
+    ~name="typ: after a case-rule annotation",
+    "case 1 | y : Int z => 1 end",
+  ),
+  edited_grout_fast_case(
+    ~name="typ: after an annotation in parens",
+    "let (x : Int y) = 1 in x",
+  ),
+  edited_grout_fast_case(
+    ~name="typ: after a module annotation",
+    "module M : T y = {} in 1",
+  ),
+  edited_grout_fast_case(
+    ~name="typ: after an annotation, then an arrow",
+    "let x : Int y -> z = 1 in x",
+  ),
+  /* the editor molds a literal there as a pattern */
+  edited_grout_fast_case(
+    ~name="pat: literal after a let annotation",
+    "let x : Int 1 = 1 in x",
+  ),
+  edited_grout_fast_case(
+    ~name="pat: literal after a fun-parameter annotation",
+    "fun x : Int \"s\" -> 1",
+  ),
+  edited_grout_fast_case(
+    ~name="pat: type variable, then a literal",
+    "let x : Int y 1 = 1 in x",
+  ),
+  edited_grout_fast_case(
+    ~name="pat: after a parenthesized annotated fun parameter",
+    "fun (x : Int) y -> 1",
+  ),
+  edited_grout_fast_case(
+    ~name="pat: after a parenthesized annotated fun parameter, then more",
+    "fun (x : Int) y, z -> 1",
+  ),
+  edited_grout_fast_case(
+    ~name="pat: deleted arrow in an annotation",
+    ~keyword_sorts=false,
+    "let x : Int Bool = 1 in x",
+  ),
+  edited_grout_fast_case(~name="pat: fun parameter", "fun x y -> x"),
+  edited_grout_fast_case(
+    ~name="typ: alias",
+    ~keyword_sorts=false,
+    "type t = Int Bool in 1",
+  ),
+  edited_grout_fast_case(
+    ~name="typ: beside an arrow",
+    ~keyword_sorts=false,
+    "type t = Int -> Bool String in 1",
+  ),
+  edited_grout_fast_case(
+    ~name="typ: parenthesized annotation",
+    ~keyword_sorts=false,
+    "let x : (Int Bool) = 1 in x",
+  ),
+  edited_grout_fast_case(~name="tpat: alias binder", "type a b = Int in 1"),
+  edited_grout_fast_case(
+    ~name="all sorts in one program",
+    "let f = fun x y -> x 1 in f(2) 3",
+  ),
+];
+
+/* Fast and slow loads agree on everything the editor writes: programs
+   typed through the simulated-typing parser (operator holes in every
+   sort), saved as text, then loaded both ways. A few of these still
+   load on the slow path (an unparenthesized tuple type, an `->` molded
+   as Any), so this does not require the fast path; EditedGrout does. */
+let fast_slow_case = typed =>
+  test_case(
+    typed,
+    `Quick,
+    () => {
+      let z = Option.value_exn(Parser.to_zipper(typed, ~root=Exp));
+      let text =
+        Util.StringUtil.strip_final_newline(
+          PersistentZipper.persist(z).backup_text,
+        );
+      switch (PersistentZipper.parse_text(~source="test", ~root=Exp, text)) {
+      | None => fail("parse_text returned None")
+      | Some(z') => check_fast_matches_slow(text, z')
+      };
+    },
+  );
+
+let fast_slow_cases =
+  List.map(
+    ~f=fast_slow_case,
+    [
+      "1 2",
+      "1 2 3 4",
+      "1 + 2 3 * 4",
+      "true || false true",
+      "f(1 2)",
+      "(1 2, 3)",
+      "[1 2, 3]",
+      "[1, 2 3]",
+      "(a=1 2, b=3)",
+      "let t = (a=1, b=2 3) in t",
+      "case x | 1 => 2 3 end",
+      "case x | 1 2 => 3 end",
+      "case x | 1 => 2 | 3 => 4 5 end",
+      "let x = 1 2 in x",
+      "let x = 1 in x 2",
+      "fun x -> x 1",
+      "if true then 1 2 else 3",
+      "if true then 1 else 2 3",
+      "1; 2 3",
+      "1 2; 3",
+      "-1 2",
+      "!true false",
+      "1 :: 2 3",
+      "\"a\" \"b\"",
+      "1 2 : Int",
+      "1 : Int y",
+      "1 : Int 2",
+      "test 1 2 end",
+      "module M = {let a = 1 2; let b = 3} in M.a",
+      "module M = {let a = 1; let b = 3 4} in M.a",
+      "let x y = 1 in 2",
+      "let (x y, z) = 1 in 2",
+      "let [x y] = 1 in 2",
+      "let x :: y z = 1 in 2",
+      "let (a=x y, b=z) = 1 in 2",
+      "fun x y -> 1",
+      "fun (x y) -> 1",
+      "fun x y, z -> 1",
+      "fun x, y z -> 1",
+      "fun x : Int y -> 1",
+      "fun (x : Int) y -> 1",
+      "case 1 | x y => 2 end",
+      "let x : Int y = 1 in 2",
+      "let x : Int y :: z = 1 in x",
+      "let x : Int y : Bool = 1 in x",
+      "let x : Int 1.5 = 1 in x",
+      "let x : Int true = 1 in x",
+      "let x : Int Foo = 1 in x",
+      "let x : Int [y] = 1 in x",
+      "let x : Int ? = 1 in x",
+      "let x : Int () = 1 in x",
+      "let x : Int Bool = 1 in x",
+      "let x : Int poly a -> a = 1 in x",
+      "type t = Int Bool in 1",
+      "type t = Int -> Bool String in 1",
+      "type t = Int Bool -> String in 1",
+      "type t = (Int, Bool String) in 1",
+      "type t = Int, Bool String in 1",
+      "type t = [Int Bool] in 1",
+      "type t = + A + B C in 1",
+      "type t = A + B C in 1",
+      "type t = A(Int Bool) + B in 1",
+      "type t = poly a -> a Int in 1",
+      "type t = rec a -> a Int in 1",
+      "let x : Int Bool -> Int = 1 in x",
+      "let x : (Int Bool) = 1 in x",
+      "fun (x : Int Bool) -> x",
+      "fun x : Int Bool -> x",
+      "let f : poly a b -> Int = 1 in f",
+      "type t = (a=Int Bool, b=Int) in 1",
+      "type a b = Int in 1",
+      "typfun a b -> 1",
+      "type t = poly a b -> a in 1",
+      "let f = fun x y -> x 1 in f(2) 3",
+      "let x = in 1 2",
+      "1 +  2 3",
+      "1 2 +",
+    ],
+  );
+
 let tests = [
   ("TextRoundtrip.TextReproducers", text_reproducer_cases),
   ("TextRoundtrip.SoleHoles", sole_hole_cases),
+  ("TextRoundtrip.ConcaveMarker", concave_marker_cases),
+  ("TextRoundtrip.EditedGrout", edited_grout_cases),
+  ("TextRoundtrip.EditedGroutFastSlow", fast_slow_cases),
   ("TextRoundtrip.DocSlides", doc_slide_cases),
   ("TextRoundtrip.TutorialLessons", tutorial_lesson_cases),
   (

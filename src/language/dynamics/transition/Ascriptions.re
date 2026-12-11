@@ -37,7 +37,6 @@ open Util.OptUtil.Syntax;
    module-load time by Evaluator's top-level initializer and is
    constant afterwards — it contains only builtin type aliases. */
 let ctx_ref: ref(Ctx.t) = ref(Ctx.empty);
-let set_ctx = (ctx: Ctx.t) => ctx_ref := ctx;
 
 /* Whether pushing an ascription through a list's or tuple's parts gave
    back the very same parts. Then the value already had the type -- plain
@@ -56,6 +55,49 @@ let unrolled_consistent = (ctx: Ctx.t, ty_rec: Typ.t, ty: Typ.t): bool =>
   | Some(ty_rec) => Typ.is_consistent(ctx, ty_rec, ty)
   | None => false
   };
+
+/* Whether a constructor's own type [ty_con], unrolled, is consistent with
+   [ty], the type it is ascribed, unrolled: the question both constructor
+   arms of [transition] ask. Every constructor application the evaluator
+   ascribes asks it of two copies of the same sum type, a full meet each
+   time; the copies are fresh objects, so only their Merkle hashes (TypHash)
+   recognize them, and the answer is remembered by the two hashes. The
+   context is always the builtin one in ctx_ref, constant after load (set_ctx
+   drops the memo), and is_consistent ignores an Unknown's provenance, as the
+   hash does, so the answer depends only on the two hashes. The memo holds
+   answers to this one question, so the question is fixed here rather than
+   passed in. Past 4096 pairs the table is dropped
+   whole and refilled. */
+let consistent_memo: Stdlib.Hashtbl.t((TypHash.t, TypHash.t), bool) =
+  Stdlib.Hashtbl.create(64);
+let set_ctx = (ctx: Ctx.t) => {
+  ctx_ref := ctx;
+  Stdlib.Hashtbl.reset(consistent_memo);
+};
+let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool => {
+  let ctx = ctx_ref^;
+  let compute = () =>
+    switch (Typ.unroll(Typ.weak_head_normalize(ctx, ty))) {
+    | Some(ty) => unrolled_consistent(ctx, ty_con, ty)
+    | None => false
+    };
+  switch (TypHash.hash(ty_con), TypHash.hash(ty)) {
+  | (Some(ha), Some(hb)) =>
+    let key = (ha, hb);
+    switch (Stdlib.Hashtbl.find_opt(consistent_memo, key)) {
+    | Some(r) => r
+    | None =>
+      let r = compute();
+      if (Stdlib.Hashtbl.length(consistent_memo) > 4096) {
+        Stdlib.Hashtbl.reset(consistent_memo);
+      };
+      Stdlib.Hashtbl.replace(consistent_memo, key, r);
+      r;
+    };
+  | (None, _)
+  | (_, None) => compute()
+  };
+};
 
 let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   let ctx = ctx_ref^;
@@ -208,9 +250,9 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           {term: Constructor(c, Some(Some({term: Arrow(_, sumt), _}))), _} as con,
           payload,
         ),
-        Sum(m) as sumt',
+        Sum(m),
       )
-        when unrolled_consistent(ctx, sumt, sumt' |> Typ.temp) =>
+        when consistent_by_hash(sumt, t) =>
       let entry = ConstructorMap.get_entry(c, m);
       switch (entry) {
       | Some(Some(t')) =>
@@ -262,12 +304,12 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         )
       | _ => None
       }
-    | (Constructor(_, Some(Some(t))), t')
+    | (Constructor(_, Some(Some(ty_con))), _)
         /* the constructor's own type may be a compact alias of a
            recursive builtin sum (Null : JSON): resolve it the way
            the ascription's type was, or the unrolled target never
            reads as consistent and the cast sticks */
-        when unrolled_consistent(ctx, t, t' |> Typ.temp) =>
+        when consistent_by_hash(ty_con, t) =>
       Some(e)
     | (ProofObject(e1), ProofOf(e2)) when Exp.fast_equal(e1, e2) =>
       Some(

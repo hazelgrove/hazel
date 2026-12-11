@@ -74,6 +74,8 @@ let view = (~globals: Globals.t, ~editor: CodeWithStatics.Model.t): Node.t => {
       ~sample_focus=zipper.refractors.sample_focus,
       ~editor_active=true,
       ~elaborated=Some(editor.statics.elaborated),
+      ~error_ids=editor.statics.error_ids,
+      ~warning_ids=editor.statics.warning_ids,
     );
   let cards =
     ProjectorView.sidebar_views(
