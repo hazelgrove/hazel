@@ -341,15 +341,21 @@ let term =
     };
 
   if (is_module && is_semi) {
-    let msg = "Arms.term";
-    switch (TermData.root_tile(tile.id, term_data)) {
-    | Some(t) =>
+    let measured_root = {
+      open OptUtil.Syntax;
+      let* t = TermData.root_tile(tile.id, term_data);
+      /* not measured, e.g. inside a fold */
+      let+ shards = Id.Map.find(measured.tiles, t.id);
+      (t, shards);
+    };
+    switch (measured_root) {
+    | Some((t, tile_shards)) =>
       shards(
         ~refine_sort,
         ~attr?,
         ~font_metrics,
         ~base_clss=None,
-        [(tile.id, Tile.mold(t), Measured.find_shards(~msg, t, measured))],
+        [(tile.id, Tile.mold(t), tile_shards)],
       )
     | None => []
     };
@@ -746,7 +752,9 @@ module Refractors = {
           switch (t.root_piece) {
           | Tile(rt) =>
             apply_clip(completion_clip(~syntax, ~completion, rt), last)
-          | _ => last
+          | Grout(_)
+          | Projector(_)
+          | Secondary(_) => last
           };
         let range = (first, last);
         let sort = Piece.sort(t.root_piece) |> fst;
