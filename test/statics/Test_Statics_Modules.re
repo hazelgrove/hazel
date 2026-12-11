@@ -501,6 +501,50 @@ let test_error_module_keyword_sig_mismatch =
     {|module M : { let x : Int } = { let x = true } in M|} |> parse_exp,
   );
 
+/* A malformed module name is marked as the same malformed name in a let
+   pattern would be (#2966); an empty one is a hole, as in a let pattern. */
+let module_name_marks = (name, serialized, expected) =>
+  Alcotest.test_case(name, `Quick, () =>
+    Alcotest.check(
+      Alcotest.list(testable_issue),
+      "Static Errors",
+      List.map(~f=ms => Marks(ms), expected),
+      serialized
+      |> parse_exp
+      |> statics
+      |> errors
+      |> List.map(~f=((_, ms)) => Marks(ms)),
+    )
+  );
+
+let test_error_module_name_invalid =
+  module_name_marks(
+    "Invalid module name is a bad token",
+    {|module 1 = { let x = 1 } in 2|},
+    [[BadToken("1")]],
+  );
+
+let test_error_module_name_multihole =
+  module_name_marks(
+    "Broken module name is a multi-hole",
+    {|module A B = { let x = 1 } in 2|},
+    [[IsMulti]],
+  );
+
+let test_error_module_item_name_invalid =
+  module_name_marks(
+    "Invalid module item name is a bad token",
+    {|{ module 1 = { let x = 1 } }|},
+    [[BadToken("1")]],
+  );
+
+let test_module_name_empty_hole =
+  fully_consistent_typecheck(
+    "Empty module name is a hole, not an error",
+    {|module = { let x = 1 } in 2|},
+    Some(int()),
+  );
+
 /* ===== QUALIFIED TYPE ACCESS TESTS (Phase 1) ===== */
 /* Use `x + 0` etc. to force the result to a concrete type, since
    the annotation M.T stores as ProdProjection in the info map. */
@@ -1048,6 +1092,10 @@ let tests = (
     test_module_keyword_multi_annotation,
     test_error_module_keyword_annotation_mismatch,
     test_error_module_keyword_sig_mismatch,
+    test_error_module_name_invalid,
+    test_error_module_name_multihole,
+    test_error_module_item_name_invalid,
+    test_module_name_empty_hole,
     /* Qualified type access tests (Phase 1) */
     test_qualified_type_basic,
     test_qualified_type_multiple,
