@@ -48,34 +48,58 @@ let expansion = (sort: Sort.t, t: Token.t, z: t): (Label.t, Direction.t) => {
   };
 };
 
-/* Determine the effective sort for insertion, considering both local and parent sorts.
-   Default: local-first (try local sort, fall back to parent).
-   Special cases:
-   - Semicolon with Mod parent prefers Mod (for ModSeq over CellJoin)
-   - Mod context falls back to Exp since bare expressions are valid module items */
+/* The sort a new token is first molded in. The local sort is what the
+   left neighbor's right nib asks for; the parent sort is the enclosing
+   form's child sort.
+   - Semicolon under Mod/Sig is ModSeq/SigSeq, never CellJoin.
+   - A delimiter is expanded in the first of local/parent that knows it:
+     `let` typed after an ascription (local Typ) is still Exp's let-in.
+   - Mod has no operand forms (bare expressions are module items), so at
+     a Mod local sort a delimiter unknown there is tried in Exp, mirroring
+     remold_mod. Likewise at an Any local sort under Mod: a token split
+     in a bare-expression item (`{ f|oo }`) gets an interim Any mold, and
+     `(` typed after it must still pair. Not at other local sorts: after
+     a module-body type alias (local Typ), `if` stays a plain token, as
+     it does after an expression-level alias.
+   - Anything else (variables, literals, operators) takes the local sort,
+     which is what remold will pick anyway. Taking the parent sort instead
+     gave interim Any molds inside module bodies, and a `(` split into
+     a token against such a neighbor looked up its expansion in Mod,
+     i.e. never expanded (#2575).
+   - Otherwise, if the token has no mold at the local sort but has one at
+     the parent's, use the parent's (`*` typed at a Typ local sort). Mod
+     and Sig keep the local sort, as they have no operand forms by design;
+     an Any local sort always defers to the parent. */
 let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
   let local_sort = Relatives.sort(~root, z.relatives);
   let parent_sort = Ancestors.sort(root, z.relatives.ancestors);
-
-  /* Special case: semicolon inside module/sig context should be ModSeq/SigSeq, not CellJoin */
+  let expands_in = (s: Sort.t) =>
+    Option.is_some(Form.Expansion.try_get(s, t));
+  let molds_in = (s: Sort.t) =>
+    !List.is_empty(Form.remold_candidates([t], s));
   if (String.equal(t, ";")
       && (parent_sort == Sort.Mod || parent_sort == Sort.Sig)) {
     parent_sort;
+  } else if (expands_in(local_sort)) {
+    local_sort;
+  } else if (expands_in(parent_sort)) {
+    parent_sort;
   } else {
-    /* Default: local-first with parent fallback */
-    switch (Form.Expansion.try_get(local_sort, t)) {
-    | Some(_) => local_sort
-    | None =>
-      /* In Mod context, try Exp since bare expressions are valid module items.
-         This mirrors remold_mod which also falls back to Exp. */
-      if (local_sort == Sort.Mod) {
-        switch (Form.Expansion.try_get(Exp, t)) {
-        | Some(_) => Exp
-        | None => parent_sort
-        };
-      } else {
-        parent_sort;
-      }
+    switch (local_sort) {
+    | Mod when expands_in(Exp) => Exp
+    | Any when parent_sort == Mod && expands_in(Exp) => Exp
+    | Mod
+    | Sig => local_sort
+    | Any => parent_sort
+    | Exp
+    | Pat
+    | Typ
+    | TPat
+    | Rul
+    | MPat
+    | Drv(_) =>
+      molds_in(local_sort) || !molds_in(parent_sort)
+        ? local_sort : parent_sort
     };
   };
 };
