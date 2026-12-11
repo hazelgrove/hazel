@@ -1332,12 +1332,14 @@ module View = {
 
   /* A side condition: a circle on a line, which opens into a section
    * holding a read-only stepper from its goal to `true`. A closed one
-   * shows how the checker closed it. A step's circles sit on its line. */
+   * shows how the checker closed it; a pending one's `?` row holds the
+   * exits that discharge it. A step's circles sit on its line. */
   module Condition = {
     /* The circle's icon and the section's label. */
     let kind = (kind: Obligation.kind): (string, string) =>
       switch (kind) {
       | Premise => ("⇒", "premise")
+      | Citation => ("↗", "unfinished theorem")
       };
 
     let dot = (~toggle: Ui_effect.t(unit), ob: Obligation.t) => {
@@ -1345,7 +1347,11 @@ module View = {
       let unproven = Obligation.is_pending(ob);
       Node.div(
         ~attrs=[
-          Attr.classes(["condition-dot"] @ (unproven ? ["unproven"] : [])),
+          Attr.classes(
+            ["condition-dot"]
+            @ (unproven ? ["unproven"] : [])
+            @ (ob.kind == Citation ? ["citation"] : []),
+          ),
           Attr.title(
             "Side condition, "
             ++ label
