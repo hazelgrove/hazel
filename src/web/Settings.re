@@ -120,13 +120,13 @@ module Model = {
     !settings.quiver ? Hidden : settings.quiver_flagpole ? Flag : Quiver;
 
   /* Fields written only by non-undoable actions (see Update.kind_of):
-     panel and navigation state. Undo and redo restore a whole-page snapshot,
-     so without this a panel toggled after an edit would be rolled back when
-     the edit is undone. Returns `settings` itself when nothing differs, so
-     History's physical-equality checks still hold. autoprobe_mode is not
-     here: SetAutoprobe (undoable) and ApplyAutoprobe (not) both write it.
-     shortcut_overrides is not here: it is derived from the Shortcuts config
-     slide (which is undoable), so undo/redo must restore it with the slide. */
+     panel, navigation, and view state (including autoprobe_mode). Undo and
+     redo restore a whole-page snapshot, so without this a panel or view
+     setting toggled after an edit would be rolled back when the edit is
+     undone. Returns `settings` itself when nothing differs, so History's
+     physical-equality checks still hold. shortcut_overrides is not here:
+     it is derived from the Shortcuts config slide (which is undoable), so
+     undo/redo must restore it with the slide. */
   let keep_non_undoable = (~from: t, settings: t): t => {
     let same = (eq, a, b) => phys_equal(a, b) || eq(a, b);
     let show_settings_same =
@@ -144,6 +144,10 @@ module Model = {
     && Bool.equal(from.show_debug_panel, settings.show_debug_panel)
     && Bool.equal(from.benchmark, settings.benchmark)
     && Bool.equal(from.cap_undo_stack, settings.cap_undo_stack)
+    && Haz3lcore.AutoProbe.equal(
+         from.autoprobe_mode,
+         settings.autoprobe_mode,
+       )
     && show_settings_same
       ? settings
       : {
@@ -164,6 +168,7 @@ module Model = {
         show_debug_panel: from.show_debug_panel,
         benchmark: from.benchmark,
         cap_undo_stack: from.cap_undo_stack,
+        autoprobe_mode: from.autoprobe_mode,
       };
   };
 
@@ -222,8 +227,9 @@ module Update = {
     | CompletionDisplay(CompletionDisplay.t)
     | AutoprobeMode
     | SetAutoprobe(Haz3lcore.AutoProbe.t)
-    /* Same effect as SetAutoprobe, but applied on the user's behalf rather
-       than chosen by them, so it stays out of undo history. */
+    /* Same effect as SetAutoprobe, but applied on the user's behalf (lesson
+       entry/exit, Clear All) rather than chosen directly, so automatic
+       updates stay distinct from user toggles in the action log. */
     | ApplyAutoprobe(Haz3lcore.AutoProbe.t)
     | SampleStickyInPlace
     | ToggleLineNumbers
@@ -281,9 +287,6 @@ module Update = {
     | DisplayWarnings
     | FlipAnimations
     | CompletionDisplay(_)
-    | AutoprobeMode
-    /* The probe toolbar's Off/All segmented toggle (ProbeControls). */
-    | SetAutoprobe(_)
     | ToggleLineNumbers
     | ToggleRelativeLineNumbers
     | ShowRowLines
@@ -324,12 +327,13 @@ module Update = {
     | ExplainThis(ToggleShowFeedback | SetHighlight(Toggle))
     /* Toggling the undo cap should not itself occupy an undo slot. */
     | CapUndoStack
-    /* Sent on entering/leaving a Probes lesson (Page.update, via
-       TutorialSlideInit) and by the probe bar's Clear All (SampleFocusBar),
-       just before its historic Probe(RemoveAll). Known limitation: undoing
-       Clear All restores the probes but not auto-probe, since this update
-       lands before the RemoveAll snapshot; fixing that needs Clear All to
-       be one combined action. */
+    /* Auto-probe is a view setting, not a code edit: Cmd+P (AutoprobeMode),
+       the probe toolbar Off/All toggle (SetAutoprobe), and automatic updates
+       on entering/leaving a Probes lesson (Page.update, via TutorialSlideInit)
+       or Clear All (SampleFocusBar) are all non-undoable, and autoprobe_mode
+       is preserved across undo/redo in Model.keep_non_undoable. */
+    | AutoprobeMode
+    | SetAutoprobe(_)
     | ApplyAutoprobe(_)
     /* Re-sent after every evaluation of the Shortcuts config slide. */
     | SetShortcutOverrides(_)

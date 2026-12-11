@@ -289,21 +289,115 @@ let tests = (
       },
     ),
     test_case(
-      "the probe toolbar's auto-probe toggle is undoable",
+      "auto-probe toolbar toggle and Cmd+P are not undoable and survive undo/redo",
       `Quick,
       () => {
         let m0 = mk_model();
-        let before = m0.current.globals.settings.autoprobe_mode;
-        let m1 = apply(m0, set(SetAutoprobe(All)));
-        check(int, "toolbar toggle pushed an undo entry", 1, undo_len(m1));
-        let m2 = apply(m1, undo);
+        let t0 = text_of(m0);
+        let m1 = apply(m0, insert("1"));
+        let t1 = text_of(m1);
+        let m2 = apply(m1, set(SetAutoprobe(All)));
         check(
           bool,
-          "undo restores the previous auto-probe mode",
+          "toolbar toggle set auto-probe to All",
           true,
           Haz3lcore.AutoProbe.equal(
             m2.current.globals.settings.autoprobe_mode,
-            before,
+            All,
+          ),
+        );
+        check(
+          int,
+          "toolbar toggle did not push an undo entry",
+          1,
+          undo_len(m2),
+        );
+        let m3 = apply(m2, undo);
+        check(
+          string,
+          "undo reverts the code edit, not the toolbar toggle",
+          t0,
+          text_of(m3),
+        );
+        check(
+          bool,
+          "undo leaves auto-probe mode at All",
+          true,
+          Haz3lcore.AutoProbe.equal(
+            m3.current.globals.settings.autoprobe_mode,
+            All,
+          ),
+        );
+        check(int, "undo stack is empty", 0, undo_len(m3));
+        check(int, "redo stack holds the edit", 1, redo_len(m3));
+        /* Cmd+P (AutoprobeMode) is also non-undoable and preserves redo */
+        let m4 = apply(m3, set(AutoprobeMode));
+        check(
+          bool,
+          "Cmd+P toggled auto-probe to Off",
+          true,
+          Haz3lcore.AutoProbe.equal(
+            m4.current.globals.settings.autoprobe_mode,
+            Off,
+          ),
+        );
+        check(int, "Cmd+P did not push an undo entry", 0, undo_len(m4));
+        check(int, "Cmd+P preserved the redo stack", 1, redo_len(m4));
+        let m5 = apply(m4, redo);
+        check(string, "redo restores the code edit", t1, text_of(m5));
+        check(
+          bool,
+          "redo keeps auto-probe Off as toggled while undone",
+          true,
+          Haz3lcore.AutoProbe.equal(
+            m5.current.globals.settings.autoprobe_mode,
+            Off,
+          ),
+        );
+      },
+    ),
+    test_case(
+      "ApplyAutoprobe after an edit survives undo and redo",
+      `Quick,
+      () => {
+        /* Entering a Probes lesson dispatches ApplyAutoprobe(All). Undoing
+           an edit made before lesson entry must undo the edit without
+           rolling autoprobe_mode back to Off. */
+        let m0 = mk_model();
+        let t0 = text_of(m0);
+        let m1 = apply(m0, insert("1"));
+        let t1 = text_of(m1);
+        let m2 = apply(m1, set(ApplyAutoprobe(All)));
+        check(
+          bool,
+          "ApplyAutoprobe enabled auto-probe",
+          true,
+          Haz3lcore.AutoProbe.equal(
+            m2.current.globals.settings.autoprobe_mode,
+            All,
+          ),
+        );
+        check(int, "ApplyAutoprobe pushed no undo entry", 1, undo_len(m2));
+        let m3 = apply(m2, undo);
+        check(string, "undo reverts the edit", t0, text_of(m3));
+        check(
+          bool,
+          "undo leaves autoprobe_mode unchanged",
+          true,
+          Haz3lcore.AutoProbe.equal(
+            m3.current.globals.settings.autoprobe_mode,
+            All,
+          ),
+        );
+        let m4 = apply(apply(m3, set(ApplyAutoprobe(Off))), redo);
+        check(string, "redo restores the edit", t1, text_of(m4));
+        check(
+          bool,
+          "redo keeps autoprobe_mode changed while undone",
+          true,
+          Haz3lcore.AutoProbe.equal(
+            m4.current.globals.settings.autoprobe_mode,
+            Off,
           ),
         );
       },
@@ -563,6 +657,20 @@ let tests = (
         ignore(flags(set(SampleStickyInPlace)));
         check(bool, "sticky not historic", false, k.historic);
         check(bool, "sticky is an edit", true, k.is_edit);
+        List.iter(
+          ~f=
+            ((label, action)) => {
+              let u = flags(set(action));
+              check(bool, label ++ " not historic", false, u.historic);
+              check(bool, label ++ " autosaved", true, u.is_edit);
+              check(bool, label ++ " logged", true, u.logged);
+            },
+          [
+            ("SetAutoprobe", Settings.Update.SetAutoprobe(All)),
+            ("AutoprobeMode", AutoprobeMode),
+            ("ApplyAutoprobe", ApplyAutoprobe(All)),
+          ],
+        );
       },
     ),
     test_case(
