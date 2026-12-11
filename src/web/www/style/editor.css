@@ -47,8 +47,9 @@
   border-bottom: 2px solid var(--ui-bkg);
 }
 
-/* The default background color for Documentation and Scratch, when not selected, is still cell-active, not --ui-bkg */
-:is(#main.Documentation, #main.Scratch):not(.Derivations) .line-numbers {
+/* The default background color for Documentation, Scratch and Configuration, when not selected, is still cell-active, not --ui-bkg */
+:is(#main.Documentation, #main.Scratch, #main.Configuration):not(.Derivations)
+  .line-numbers {
   background-color: var(--cell-active);
   border-color: var(--cell-active);
 }
