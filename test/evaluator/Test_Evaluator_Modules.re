@@ -357,6 +357,27 @@ let test_sealing_keeps_exposed_type_name =
     )
   );
 
+/* With a hole item, sealing keeps the module's undeclared type members,
+   but only members: the last item of each name. The shadowed `C` is
+   dropped like any other, so `f`'s mention of it becomes Int rather than
+   the kept `C = Bool` placed ahead of it. */
+let test_sealing_with_hole_item_keeps_only_last_type_of_a_name =
+  test_case(
+    "Sealing with a hole item keeps only the last type item of a name",
+    `Quick,
+    () =>
+    check(
+      string,
+      "sealed module",
+      "{ type C = Bool; let f = fun (y:((Int))):((Int)):(Int) -> y:Int }",
+      printed_with_ascriptions(
+        parse_and_evaluate(
+          {|({ type C = Int; let f = fun (y : C) -> y; type C = Bool } : { let f : Int -> Int; ? })|},
+        ),
+      ),
+    )
+  );
+
 let test_member_rebound_after_stuck_item =
   test_case("A member rebound after a stuck item stays stuck", `Quick, () => {
     parse_and_evaluate_test(
@@ -636,5 +657,6 @@ let tests = (
     test_sealed_value_prints_shadowed_type_apart_from_member,
     test_sealing_inlines_chained_local_aliases,
     test_sealing_keeps_exposed_type_name,
+    test_sealing_with_hole_item_keeps_only_last_type_of_a_name,
   ],
 );
