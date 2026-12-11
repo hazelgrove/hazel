@@ -122,6 +122,17 @@ module PlainTests = {
     | None => Alcotest.fail("Failed to parse expression: " ++ s)
     };
   };
+
+  let statics_info = source => {
+    let (info, _) =
+      Statics.mk(
+        CoreSettings.on,
+        Builtins.ctx_init(Some(Int)),
+        parse_exp(source),
+      );
+    Id.Map.data(info);
+  };
+
   let u1: Exp.t = Exp.int(8);
   let single_integer = () =>
     alco_check("Integer literal 8", u1, dhexp_of_uexp(u1));
@@ -539,6 +550,87 @@ module PlainTests = {
       singleton_labeled_tuple_elaborates_labels,
     ),
     test_case("Singleton labeled tuple", `Quick, singleton_labeled_tuple),
+    test_case("Recursive singleton labeled tuples accept holes", `Quick, () => {
+      List.iter(
+        [
+          "let m : rec T -> (x = T) = ? in 1",
+          "type T = (x = T) in let m : T = ? in m",
+          "let m : rec T -> (x = T) = (x = ?) in m",
+        ],
+        ~f=source =>
+        check(
+          bool,
+          source,
+          false,
+          statics_info(source) |> List.exists(~f=Info.is_error),
+        )
+      )
+    }),
+    test_case(
+      "Recursive singleton labeled tuples report type mismatches", `Quick, () => {
+      List.iter(
+        [
+          "let m : rec T -> (x = T) = 1 in 1",
+          "type T = (x = T) in let m : T = (x = 1) in m",
+        ],
+        ~f=source =>
+        check(
+          bool,
+          source,
+          true,
+          statics_info(source)
+          |> List.concat_map(~f=Info.marks_of)
+          |> List.exists(
+               ~f=
+                 fun
+                 | Mark.ExpectationMismatch(_) => true
+                 | _ => false,
+             ),
+        )
+      )
+    }),
+    test_case(
+      "Implicit outer tuple wrapping survives an inner recursive cycle",
+      `Quick,
+      () =>
+      switch (
+        dhexp_of_uexp(parse_exp("let m : (a = rec T -> (x = T)) = ? in m.a")).
+          term
+      ) {
+      | Let(_, def, _) =>
+        alco_check(
+          "the definition keeps its outer label around the hole",
+          Exp.(tuple([tup_label(label("a"), empty_hole())])),
+          def,
+        )
+      | _ => fail("expected an elaborated let")
+      }
+    ),
+    test_case(
+      "Only wrappers inside a multi-step recursive cycle are discarded",
+      `Quick,
+      () => {
+        let cases =
+          Exp.[
+            ("let m : rec T -> (x = (y = T)) = ? in m", empty_hole()),
+            (
+              "let m : (a = (b = rec T -> (x = (y = T)))) = ? in m.a.b",
+              tuple([
+                tup_label(
+                  label("a"),
+                  tuple([tup_label(label("b"), empty_hole())]),
+                ),
+              ]),
+            ),
+          ];
+        List.iter(cases, ~f=((source, expected)) =>
+          switch (dhexp_of_uexp(parse_exp(source)).term) {
+          | Let(_, def, _) => alco_check(source, expected, def)
+          | _ => fail("expected an elaborated let: " ++ source)
+          }
+        );
+      },
+    ),
     test_case(
       "Singleton labeled tuple analysis adds label",
       `Quick,

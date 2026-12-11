@@ -486,7 +486,7 @@ let parens_tests = [
           ~settings,
           closed([Sig.item_of_member(Val("f", f_ty))]),
         )
-        |> Printer.of_segment(~holes="?", ~indent="", ~is_single_line=true),
+        |> Printer.of_segment(~holes="?"),
       );
     },
   ),
@@ -504,7 +504,7 @@ let parens_tests = [
           ~settings,
           closed([Sig.item_of_member(Val("m", inner))]),
         )
-        |> Printer.of_segment(~holes="?", ~indent="", ~is_single_line=true),
+        |> Printer.of_segment(~holes="?"),
       );
     },
   ),
