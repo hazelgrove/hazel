@@ -57,6 +57,16 @@ let with_db = (f): unit => {
 let cache: ref(Util.Maps.StringMap.t(string)) =
   ref(Util.Maps.StringMap.empty);
 
+/* What the database holds, as far as this tab knows: the values loaded,
+   then each write once its transaction commits. A write can still be lost
+   after `cache` has it (see the journal below). */
+let committed: ref(Util.Maps.StringMap.t(string)) =
+  ref(Util.Maps.StringMap.empty);
+
+let on_commit = (st: IDBStore.store, f: unit => unit): unit =>
+  st##.transaction##.oncomplete :=
+    Ezjs_min.AOpt.def(Js_of_ocaml.Js.wrap_callback(_ => f()));
+
 /* Set by clear_all, which every caller follows with a reload: a later
    save (the autosave alarm, the page-leave flush) would undo the reset. */
 let saves_suspended = ref(false);
@@ -70,13 +80,16 @@ let saves_suspended = ref(false);
    which a git branch name can't contain), so builds of other branches
    sharing this origin's localStorage never replay each other's state.
    Deletes are not journaled: only saves made since the last autosave.
-   Each entry records a digest of the key's value as this tab last loaded
-   or saved it (its base), and is replayed only if the database still holds
-   that base: another tab of this build may have saved a newer value since. */
+   Each entry records a digest of the key's last committed value (its
+   base), and is replayed only if the database still holds that base:
+   another tab of this build may have saved a newer value since. The base
+   is the committed value, not the cached one, because the autosave just
+   before a leave is the write most likely to be lost. */
 
 let journal_prefix = "hazel-unsaved:" ++ db_name ++ " ";
 let journaling = ref(false);
-let journaled: ref(Util.Maps.StringMap.t(unit)) =
+/* Journaled values by key */
+let journaled: ref(Util.Maps.StringMap.t(string)) =
   ref(Util.Maps.StringMap.empty);
 
 /* Reading window.localStorage throws where storage is blocked (e.g. a
@@ -106,11 +119,11 @@ let journal_set = (key: string, value: string): unit =>
   | Some(ls) =>
     let jk = Js_of_ocaml.Js.string(journal_prefix ++ key);
     let entry =
-      journal_entry(~base=Util.Maps.StringMap.find(cache^, key), value);
+      journal_entry(~base=Util.Maps.StringMap.find(committed^, key), value);
     try(
       {
         ls##setItem(jk, Js_of_ocaml.Js.string(entry));
-        journaled := Util.Maps.StringMap.set(journaled^, ~key, ~data=());
+        journaled := Util.Maps.StringMap.set(journaled^, ~key, ~data=value);
       }
     ) {
     | _ =>
@@ -132,19 +145,32 @@ let journal_drop = (key: string): unit =>
     );
   };
 
+/* A write of `key` committed: rebase its journal entry, if any, onto the
+   new value, or drop it once the database holds the journaled value. */
+let kv_committed = (key: string, value: string): unit => {
+  committed := Util.Maps.StringMap.set(committed^, ~key, ~data=value);
+  switch (Util.Maps.StringMap.find(journaled^, key)) {
+  | Some(v) when String.equal(v, value) => journal_drop(key)
+  | Some(v) => journal_set(key, v)
+  | None => ()
+  };
+};
+
 /* === KV operations === */
 
 let kv_save = (key: string, value: string): unit =>
   if (saves_suspended^) {
     ();
   } else if (journaling^) {
-    /* Back at the saved value (e.g. an edit undone): an entry journaled
-       on an earlier leave would replay the undone edit. */
-    if (Option.equal(
-          String.equal,
-          Util.Maps.StringMap.find(cache^, key),
-          Some(value),
-        )) {
+    let same = m =>
+      Option.equal(
+        String.equal,
+        Util.Maps.StringMap.find(m^, key),
+        Some(value),
+      );
+    /* Committed, with no other write pending: nothing to journal, and an
+       entry from an earlier leave would replay an undone edit. */
+    if (same(committed) && same(cache)) {
       journal_drop(key);
     } else {
       journal_set(key, value);
@@ -152,9 +178,11 @@ let kv_save = (key: string, value: string): unit =>
   } else {
     cache := Util.Maps.StringMap.set(cache^, ~key, ~data=value);
     journal_drop(key);
-    with_db(db =>
-      IDBStore.put(~key, ~callback=_ => (), kv_store(db), value)
-    );
+    with_db(db => {
+      let st = kv_store(db);
+      on_commit(st, () => kv_committed(key, value));
+      IDBStore.put(~key, ~callback=_ => (), st, value);
+    });
   };
 
 /* Runs `save` (which calls kv_save) with its writes going to the journal */
@@ -181,7 +209,7 @@ let recover_journal = (): unit =>
     |> List.iter(~f=k => {
          let jk = Js_of_ocaml.Js.string(k);
          let key = String.sub(k, ~pos=n, ~len=String.length(k) - n);
-         let base = journal_base(Util.Maps.StringMap.find(cache^, key));
+         let base = journal_base(Util.Maps.StringMap.find(committed^, key));
          Js_of_ocaml.Js.Opt.iter(ls##getItem(jk), entry =>
            switch (String.lsplit2(Js_of_ocaml.Js.to_string(entry), ~on='\n')) {
            | Some((entry_base, value)) when String.equal(entry_base, base) =>
@@ -207,7 +235,11 @@ let kv_clear = (~callback=() => (), ()): unit => {
   journaled := Util.Maps.StringMap.empty;
   cache := Util.Maps.StringMap.empty;
   let error = _ => print_endline("ERROR: HazelDB.kv_clear");
-  with_db(db => IDBStore.clear(~error, ~callback, kv_store(db)));
+  with_db(db => {
+    let st = kv_store(db);
+    on_commit(st, () => committed := Util.Maps.StringMap.empty);
+    IDBStore.clear(~error, ~callback, st);
+  });
 };
 
 /* Load all KV entries at once via cursor fold. Populates the cache
@@ -227,6 +259,7 @@ let kv_load_all = (callback: list((string, string)) => unit): unit =>
             ~init=Util.Maps.StringMap.empty,
             pairs,
           );
+        committed := cache^;
         recover_journal();
         /* Hand back the recovered view, not the pre-recovery `pairs`. */
         callback(Util.Maps.StringMap.to_alist(cache^));

@@ -88,6 +88,13 @@ let set_fail = (b: bool): unit =>
     Js_of_ocaml.Js.bool(b),
   );
 
+/* A save whose write commits. Node has no IndexedDB, so the commit is
+   simulated. */
+let saved = (k: string, v: string): unit => {
+  HazelDB.kv_save(k, v);
+  HazelDB.kv_committed(k, v);
+};
+
 let journal_tests = [
   test_case(
     "journal keys are scoped to this build's database",
@@ -153,7 +160,7 @@ let journal_tests = [
     `Quick,
     () => {
       fake_storage();
-      HazelDB.kv_save("reload", "v1");
+      saved("reload", "v1");
       HazelDB.kv_journal(() => HazelDB.kv_save("reload", "v2"));
       /* next load: the database still holds v1 */
       HazelDB.recover_journal();
@@ -170,12 +177,12 @@ let journal_tests = [
     `Quick,
     () => {
       fake_storage();
-      HazelDB.kv_save("tabs", "v1");
+      saved("tabs", "v1");
       /* tab A is hidden with an unsaved edit over v1 */
       HazelDB.kv_journal(() => HazelDB.kv_save("tabs", "a"));
       let entry_a = get_item(HazelDB.journal_prefix ++ "tabs");
       /* tab B saves v2; A's entry stays in the shared localStorage */
-      HazelDB.kv_save("tabs", "v2");
+      saved("tabs", "v2");
       Option.iter(entry_a, ~f=set_item(HazelDB.journal_prefix ++ "tabs"));
       /* next load: the database holds v2 */
       HazelDB.recover_journal();
@@ -190,6 +197,77 @@ let journal_tests = [
         "A's entry consumed",
         None,
         get_item(HazelDB.journal_prefix ++ "tabs"),
+      );
+    },
+  ),
+  test_case(
+    "an edit journaled after a lost autosave is replayed",
+    `Quick,
+    () => {
+      fake_storage();
+      saved("lost", "v1");
+      /* the autosave of v2 never commits */
+      HazelDB.kv_save("lost", "v2");
+      HazelDB.kv_journal(() => HazelDB.kv_save("lost", "v3"));
+      /* next load: the database still holds v1 */
+      HazelDB.recover_journal();
+      check(
+        option(string),
+        "replayed",
+        Some("v3"),
+        HazelDB.kv_get("lost"),
+      );
+    },
+  ),
+  test_case(
+    "a value whose autosave is pending is journaled",
+    `Quick,
+    () => {
+      fake_storage();
+      saved("pending", "v1");
+      HazelDB.kv_save("pending", "v2");
+      HazelDB.kv_journal(() => HazelDB.kv_save("pending", "v2"));
+      check(
+        option(string),
+        "journaled over the committed value",
+        Some(HazelDB.journal_entry(~base=Some("v1"), "v2")),
+        get_item(HazelDB.journal_prefix ++ "pending"),
+      );
+    },
+  ),
+  test_case(
+    "an autosave committing after a leave rebases the entry",
+    `Quick,
+    () => {
+      fake_storage();
+      saved("late", "v1");
+      HazelDB.kv_save("late", "v2");
+      HazelDB.kv_journal(() => HazelDB.kv_save("late", "v3"));
+      HazelDB.kv_committed("late", "v2");
+      /* next load: the database holds v2 */
+      HazelDB.recover_journal();
+      check(
+        option(string),
+        "replayed",
+        Some("v3"),
+        HazelDB.kv_get("late"),
+      );
+    },
+  ),
+  test_case(
+    "an autosave committing the journaled value drops the entry",
+    `Quick,
+    () => {
+      fake_storage();
+      saved("caught-up", "v1");
+      HazelDB.kv_save("caught-up", "v2");
+      HazelDB.kv_journal(() => HazelDB.kv_save("caught-up", "v2"));
+      HazelDB.kv_committed("caught-up", "v2");
+      check(
+        option(string),
+        "dropped",
+        None,
+        get_item(HazelDB.journal_prefix ++ "caught-up"),
       );
     },
   ),
@@ -253,7 +331,7 @@ let journal_tests = [
     `Quick,
     () => {
       fake_storage();
-      HazelDB.kv_save("same", "v1");
+      saved("same", "v1");
       HazelDB.kv_journal(() => HazelDB.kv_save("same", "v1"));
       check(
         option(string),
@@ -268,7 +346,7 @@ let journal_tests = [
     `Quick,
     () => {
       fake_storage();
-      HazelDB.kv_save("undo", "v1");
+      saved("undo", "v1");
       /* leave with an edit, come back, undo it, leave again */
       HazelDB.kv_journal(() => HazelDB.kv_save("undo", "v2"));
       HazelDB.kv_journal(() => HazelDB.kv_save("undo", "v1"));
