@@ -344,6 +344,50 @@
   background-color: var(--stepper-lozenge-bkg);
 }
 
+/* The Proof strategy tab's buttons sit on the panel, not on a code
+ * background: they aren't code. */
+.strategy-buttons {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.4em;
+  padding: 0.15em 0;
+}
+
+.strategy-button {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4em;
+  cursor: pointer;
+  font-family: var(--ui-font);
+  font-size: 0.85em;
+  padding: 0.2em 0.7em;
+  border: 1px solid var(--border-default);
+  border-radius: 4px;
+  background-color: var(--cell-result);
+  color: var(--stepper-condition-text);
+  white-space: nowrap;
+}
+
+.strategy-button:hover {
+  background-color: var(--stepper-lozenge-bkg);
+}
+
+/* The goal's own introduction comes first, dark. */
+.strategy-button.intro {
+  background-color: var(--stepper-arm);
+  border-color: var(--stepper-arm);
+  color: var(--stepper-arm-text);
+}
+
+.strategy-separator {
+  align-self: stretch;
+  width: 1px;
+  background-color: var(--cell-result-border);
+  margin: 0 0.2em;
+}
+
 /* A context menu opened inside a proof (in a case pattern, the induction
  * scrutinee or the write box) shares the proof's stacking context, so it
  * and its backdrop are raised above the proof's step panels. */
@@ -843,6 +887,12 @@
   color: var(--stepper-arm-text);
 }
 
+/* A split with cases missing: its bars and left edge tinted as an error,
+ * in the red a broken step's lozenge has, until the last case is written. */
+.step-section.arm.missing-cases {
+  background-color: var(--stepper-arm-missing);
+}
+
 .step-section.condition {
   background-color: var(--stepper-condition);
   color: var(--stepper-condition-text);
@@ -954,8 +1004,24 @@
   padding: 0 0.5em;
 }
 
+.step-section.arm .add-case-button {
+  color: var(--stepper-arm-text);
+  margin-top: 0.3em;
+  width: max-content;
+}
+
+/* While cases are missing it shows without a hover, unlike the other
+ * subtle buttons: it is what to do next. */
+.step-section.arm .add-case-button.missing {
+  opacity: 0.8;
+}
+
+.step-section.arm .add-case-button:hover {
+  opacity: 1;
+}
+
 /* A side condition left collapsed: a dot on the step's line, with its
- * kind's icon. Red while unproven. */
+ * kind's icon. Red while unproven; open, its `?` row holds the exits. */
 .condition-dot {
   width: 15px;
   height: 15px;
@@ -973,6 +1039,39 @@
   border-color: var(--border-error-strong);
   background-color: var(--border-error);
   color: var(--light-page-color);
+}
+
+.condition-exits {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3em;
+}
+
+/* Drawn like a step's lozenge. */
+.condition-exit {
+  font-family: inherit;
+  font-size: 0.8em;
+  padding: 0.1em 0.5em;
+  border: 1px solid var(--stepper-lozenge-border);
+  border-radius: 0.3em;
+  background-color: var(--stepper-lozenge-bkg);
+  color: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.condition-exit:hover:not(.disabled) {
+  background-color: var(--stepper-lozenge-border);
+  color: var(--light-page-color);
+}
+
+/* An exit that doesn't apply stays visible; its title says why. */
+.condition-exit.disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  text-decoration: line-through;
 }
 
 .condition-hint {
