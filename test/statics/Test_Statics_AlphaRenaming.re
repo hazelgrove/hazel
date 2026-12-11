@@ -498,13 +498,11 @@ module Shrink = {
    term it is on, in a canonical order. */
 let errors = (e: Exp.t): list(string) =>
   Id.Map.fold(
-    (_, info: Info.t, acc) =>
-      List.map(Info.marks_of(info), ~f=mark =>
-        Cls.show(Info.cls_of(info)) ++ ": " ++ Mark.Variants.to_name(mark)
-      )
-      @ acc,
-    statics(e),
-    [],
+    statics(e), ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+    List.map(Info.marks_of(info), ~f=mark =>
+      Cls.show(Info.cls_of(info)) ++ ": " ++ Mark.Variants.to_name(mark)
+    )
+    @ acc
   )
   |> List.sort(~compare=String.compare);
 

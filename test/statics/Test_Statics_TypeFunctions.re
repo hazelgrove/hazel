@@ -98,18 +98,16 @@ let y : PResult(String)(Bool) = E("no") in
           let (info_map, _) =
             Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
           let found = ref("not found");
-          Id.Map.iter(
-            (_, info) =>
-              switch (info) {
-              | Info.InfoExp({ctx, _}) =>
-                switch (Ctx.lookup_ctr(ctx, "D")) {
-                | Some({typ, _}) when String.equal(found^, "not found") =>
-                  found := Typ.pretty_print(typ)
-                | _ => ()
-                }
+          Id.Map.iter(info_map, ~f=info =>
+            switch (info) {
+            | Info.InfoExp({ctx, _}) =>
+              switch (Ctx.lookup_ctr(ctx, "D")) {
+              | Some({typ, _}) when String.equal(found^, "not found") =>
+                found := Typ.pretty_print(typ)
               | _ => ()
-              },
-            info_map,
+              }
+            | _ => ()
+            }
           );
           found^;
         },
@@ -533,19 +531,17 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
         let typ_kind_testable =
           testable(Fmt.using(TypKind.show, Fmt.string), TypKind.equal);
         let check_all_info_kinds = (name, info_map) =>
-          Id.Map.iter(
-            (_, info) =>
-              switch (info) {
-              | Info.InfoTyp(ti) =>
-                check(
-                  typ_kind_testable,
-                  name ++ ": " ++ Typ.pretty_print(ti.user_term),
-                  Kinding.kind_of_typ(ti.ctx, ti.user_term),
-                  ti.typ_kind,
-                )
-              | _ => ()
-              },
-            info_map,
+          Id.Map.iter(info_map, ~f=info =>
+            switch (info) {
+            | Info.InfoTyp(ti) =>
+              check(
+                typ_kind_testable,
+                name ++ ": " ++ Typ.pretty_print(ti.user_term),
+                Kinding.kind_of_typ(ti.ctx, ti.user_term),
+                ti.typ_kind,
+              )
+            | _ => ()
+            }
           );
         let programs = [
           (
@@ -617,14 +613,12 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
         let find_kind = (pred, label) => {
           let found = ref(None);
-          Id.Map.iter(
-            (_, info) =>
-              switch (info) {
-              | Info.InfoTyp(ti) when Option.is_none(found^) && pred(ti) =>
-                found := Some(ti.typ_kind)
-              | _ => ()
-              },
-            info_map,
+          Id.Map.iter(info_map, ~f=info =>
+            switch (info) {
+            | Info.InfoTyp(ti) when Option.is_none(found^) && pred(ti) =>
+              found := Some(ti.typ_kind)
+            | _ => ()
+            }
           );
           switch (found^) {
           | Some(k) => k

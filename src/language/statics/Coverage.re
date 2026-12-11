@@ -59,10 +59,7 @@ module Ctr = {
 
   include M;
   module Map = MapUtil.Make(M);
-  /* Still a Stdlib set, unlike the other `Seen` sets, which are Core's.
-     `Set.mem` here takes the element first (`Set.mem(ctr, set)`); on the
-     Core sets it takes the set first (`Set.mem(set, x)`). */
-  module Set = Stdlib.Set.Make(M);
+  module Set = Set.Make_using_comparator(M);
 
   let mk = (ctr, num_args) => {
     let string_key = string_of_int(num_args) ++ "~" ++ ctr;
@@ -187,9 +184,9 @@ module Ctr = {
     | Unknown => false
     | Infinite => false
     | Finite(all_ctrs) =>
-      Map.for_alli(all_ctrs, ~f=(~key, ~data as _) =>
-        Set.mem(key, seen_ctrs)
-      )
+      Map.for_alli(all_ctrs, ~f=(~key, ~data as _)
+        /* `Core.` because `Set` is shadowed by `Ctr.Set` above. */
+        => Core.Set.mem(seen_ctrs, key))
     };
   };
 };
@@ -228,6 +225,8 @@ module Matrix = {
   let rev = (m: t): t => List.rev(m);
 };
 
+/* Holds Core sets, which carry comparator closures: do not derive eq or
+   compare, or use `==` / `=`, on `Seen.t`. */
 module Seen = {
   // [@deriving (show({with_path: false}), sexp, yojson)]
   type t = {
@@ -474,7 +473,7 @@ module UnseenPatternList: UnseenPatternList = {
     seen_in_col.seen_all_ctrs
       ? Ctr.default_ctr
       : Ctr.Map.keys(all_ctrs)
-        |> List.find_exn(~f=ctr => !Ctr.Set.mem(ctr, seen_in_col.seen_ctrs));
+        |> List.find_exn(~f=ctr => !Set.mem(seen_in_col.seen_ctrs, ctr));
   };
 
   // add a sum type constructor to the unseen pattern list
@@ -764,7 +763,7 @@ module Submatrices = {
         }
       | [Tuple(elts), ..._] =>
         let ctr = Ctr.tuple_ctr(List.length(elts));
-        let seen_ctrs = Ctr.Set.add(ctr, seen.seen_ctrs);
+        let seen_ctrs = Set.add(seen.seen_ctrs, ctr);
         let seen_all_ctrs =
           seen.seen_all_ctrs || Ctr.seen_all_ctrs(seen_ctrs, all_ctrs);
         {
@@ -773,7 +772,7 @@ module Submatrices = {
           seen_all_ctrs,
           first_col_redundant_rows:
             add_redundant_row_if(
-              Ctr.Set.mem(ctr, seen.seen_ctrs) || seen.seen_truth,
+              Set.mem(seen.seen_ctrs, ctr) || seen.seen_truth,
               row.idx,
               seen.first_col_redundant_rows,
             ),
@@ -787,7 +786,7 @@ module Submatrices = {
             | None => 0
             },
           );
-        let seen_ctrs = Ctr.Set.add(ctr, seen.seen_ctrs);
+        let seen_ctrs = Set.add(seen.seen_ctrs, ctr);
         let seen_all_ctrs =
           seen.seen_all_ctrs || Ctr.seen_all_ctrs(seen_ctrs, all_ctrs);
         {
@@ -796,7 +795,7 @@ module Submatrices = {
           seen_all_ctrs,
           first_col_redundant_rows:
             add_redundant_row_if(
-              Ctr.Set.mem(ctr, seen.seen_ctrs) || seen.seen_truth,
+              Set.mem(seen.seen_ctrs, ctr) || seen.seen_truth,
               row.idx,
               seen.first_col_redundant_rows,
             ),
@@ -943,15 +942,15 @@ module Submatrices = {
           // holes act like truth for the purposes of exhaustiveness checking
           // update all submatrices for seen ctrs
           let update_ctrs_with_truth = (seen_ctrs, ctrs) =>
-            Ctr.Set.fold(
-              (ctr, ctrs) => {
+            Set.fold(
+              seen_ctrs,
+              ~init=ctrs,
+              ~f=(ctrs, ctr) => {
                 let num_args = Ctr.num_args_of(ctr);
                 let cols =
                   List.init(num_args, ~f=_ => Constraint.Truth) @ cols;
                 update_ctrs(ctr, row.idx, cols, ctrs);
               },
-              seen_ctrs,
-              ctrs,
             );
 
           // update seen ctrs, ints, sints, floats, and strings to be truths

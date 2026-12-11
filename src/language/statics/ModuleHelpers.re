@@ -357,8 +357,10 @@ let rec collect_type_exports =
      )
   |> (((_, _, acc)) => List.rev(acc));
 
-/* Funlet patterns are deliberately left unascribed: Asc(f(args), member_ty)
-   would be read by FunctionSugar.detect as a RETURN-type annotation. */
+/* Ascribe a module `let` pattern with its expected type from the signature
+   (`ana_labels`). For function shorthands (`f(x)`), annotate the function
+   name (`(f : T)(x)`) rather than the whole pattern, because `Asc(f(x), T)`
+   would be read by `FunctionSugar.detect` as a return-type annotation. */
 let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
   switch (Pat.strip_wrappers(pat).term) {
   | Var(name) =>
@@ -366,6 +368,33 @@ let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
     | Some(expected_type) => Pat.fresh(Asc(pat, expected_type))
     | None => pat
     }
+  | Ap(_) =>
+    let rec annotate_name = (p: Pat.t): option(Pat.t) => {
+      let (term, rewrap) = Pat.unwrap(p);
+      switch (term) {
+      | Ap(fn, arg) =>
+        annotate_name(fn) |> Option.map(~f=fn => Ap(fn, arg) |> rewrap)
+      | Var(name) =>
+        List.Assoc.find(ana_labels, name, ~equal=String.equal)
+        |> Option.map(~f=expected_type => Pat.fresh(Asc(p, expected_type)))
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | Wild
+      | ExplicitNonlabel
+      | Atom(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Cons(_)
+      | Tuple(_)
+      | Label(_)
+      | TupLabel(_)
+      | Parens(_)
+      | Projector(_)
+      | Asc(_) => None
+      };
+    };
+    annotate_name(pat) |> Option.value(~default=pat);
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -380,7 +409,6 @@ let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
   | TupLabel(_)
   | Parens(_)
   | Projector(_)
-  | Ap(_)
   | Asc(_) => pat
   };
 

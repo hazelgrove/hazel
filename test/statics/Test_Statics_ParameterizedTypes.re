@@ -1098,19 +1098,17 @@ A
             exp,
           );
         let ctr_schema = ref(None);
-        Id.Map.iter(
-          (_, info) =>
-            if (Option.is_none(ctr_schema^)) {
-              switch (info) {
-              | Info.InfoExp({ctx, _}) =>
-                switch (Ctx.lookup_ctr(ctx, "A")) {
-                | Some({typ, _}) => ctr_schema := Some(typ)
-                | None => ()
-                }
-              | _ => ()
-              };
-            },
-          info_map,
+        Id.Map.iter(info_map, ~f=info =>
+          if (Option.is_none(ctr_schema^)) {
+            switch (info) {
+            | Info.InfoExp({ctx, _}) =>
+              switch (Ctx.lookup_ctr(ctx, "A")) {
+              | Some({typ, _}) => ctr_schema := Some(typ)
+              | None => ()
+              }
+            | _ => ()
+            };
+          }
         );
         switch (ctr_schema^) {
         | None => Alcotest.fail("constructor A not found in ctx")
@@ -1178,20 +1176,18 @@ A
             exp,
           );
         let alias_ty = ref(None);
-        Id.Map.iter(
-          (_, info) =>
-            if (Option.is_none(alias_ty^)) {
-              switch (info) {
-              | Info.InfoExp({ctx, _}) =>
-                switch (Ctx.lookup_tvar(ctx, TyVar.of_written("MyEither"))) {
-                | Some(Singleton(t)) => alias_ty := Some(t)
-                | Some(Abstract)
-                | None => ()
-                }
-              | _ => ()
-              };
-            },
-          info_map,
+        Id.Map.iter(info_map, ~f=info =>
+          if (Option.is_none(alias_ty^)) {
+            switch (info) {
+            | Info.InfoExp({ctx, _}) =>
+              switch (Ctx.lookup_tvar(ctx, TyVar.of_written("MyEither"))) {
+              | Some(Singleton(t)) => alias_ty := Some(t)
+              | Some(Abstract)
+              | None => ()
+              }
+            | _ => ()
+            };
+          }
         );
         switch (alias_ty^) {
         | None => Alcotest.fail("MyEither alias not found in ctx")
@@ -1377,20 +1373,18 @@ let xs : List(Int) = Cons((1, Nil)) in xs
         /* Non-contractive warning still fires on rec (L) -> L */
         let info_map = statics(parse_exp({|type T = rec (L) -> L in ?|}));
         let has_non_contractive =
-          Id.Map.exists(
-            (_, info) =>
-              switch (info) {
-              | Info.InfoTyp({warnings, _}) =>
-                List.exists(
-                  ~f=
-                    fun
-                    | Warning.Typ(NonContractive("L")) => true
-                    | _ => false,
-                  warnings,
-                )
-              | _ => false
-              },
-            info_map,
+          Id.Map.exists(info_map, ~f=info =>
+            switch (info) {
+            | Info.InfoTyp({warnings, _}) =>
+              List.exists(
+                ~f=
+                  fun
+                  | Warning.Typ(NonContractive("L")) => true
+                  | _ => false,
+                warnings,
+              )
+            | _ => false
+            }
           );
         check(
           bool,

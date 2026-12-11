@@ -346,13 +346,11 @@ let x : List(Int) = Cons(3, Cons((4, 4), Cons((5, (6, 7)), Nil))) in x|};
           );
         let all_marks =
           Id.Map.fold(
-            (_, info, acc) =>
-              switch (info) {
-              | Info.InfoExp({marks, _}) => marks @ acc
-              | _ => acc
-              },
-            restatics_map,
-            [],
+            restatics_map, ~init=[], ~f=(~key as _, ~data as info, acc) =>
+            switch (info) {
+            | Info.InfoExp({marks, _}) => marks @ acc
+            | _ => acc
+            }
           );
         check(
           int,
@@ -386,13 +384,11 @@ let x : List(Int) = Cons(0, Cons(10, Nil)) in x|};
           );
         let all_marks =
           Id.Map.fold(
-            (_, info, acc) =>
-              switch (info) {
-              | Info.InfoExp({marks, _}) => marks @ acc
-              | _ => acc
-              },
-            restatics_map,
-            [],
+            restatics_map, ~init=[], ~f=(~key as _, ~data as info, acc) =>
+            switch (info) {
+            | Info.InfoExp({marks, _}) => marks @ acc
+            | _ => acc
+            }
           );
         check(
           int,
