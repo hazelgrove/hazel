@@ -1394,5 +1394,85 @@ let xs : List(Int) = Cons((1, Nil)) in xs
         );
       },
     ),
+    test_case(
+      "rec (L) binding site resolves to inner Var(L), not Parens",
+      `Quick,
+      () => {
+        let info_map =
+          statics(
+            parse_exp(
+              {|type T = rec (L) -> + Nil + Cons(Int, L) in let x : T = Cons(1, Nil) in x|},
+            ),
+          );
+        let id_opt_testable =
+          option(testable(Fmt.using(Id.to_string, Fmt.string), Id.equal));
+        let inner_var_ids =
+          Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
+            switch (info) {
+            | Info.InfoTPat({user_term: {term: Var(v), _}, _})
+                when
+                  Id.equal(id, Info.id_of(info))
+                  && String.equal(TyVar.written(v), "L") => [
+                id,
+                ...acc,
+              ]
+            | _ => acc
+            }
+          );
+        let parens_ids =
+          Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
+            switch (info) {
+            | Info.InfoTPat({
+                user_term: {term: Parens({term: Var(v), _}), _},
+                _,
+              })
+                when
+                  Id.equal(id, Info.id_of(info))
+                  && String.equal(TyVar.written(v), "L") => [
+                id,
+                ...acc,
+              ]
+            | _ => acc
+            }
+          );
+        let l_refs =
+          Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
+            switch (info) {
+            | Info.InfoTyp({user_term: {term: Var(v), _}, _})
+                when
+                  Id.equal(id, Info.id_of(info))
+                  && String.equal(TyVar.written(v), "L") => [
+                info,
+                ...acc,
+              ]
+            | _ => acc
+            }
+          );
+        check(int, "1 inner Var(L) binder", 1, List.length(inner_var_ids));
+        check(int, "1 Parens(Var(L)) binder", 1, List.length(parens_ids));
+        check(int, "1 Var(L) reference", 1, List.length(l_refs));
+        let inner_var_id = List.hd_exn(inner_var_ids);
+        let parens_id = List.hd_exn(parens_ids);
+        let l_ref = List.hd_exn(l_refs);
+        check(
+          bool,
+          "inner Var(L) id differs from Parens id",
+          false,
+          Id.equal(inner_var_id, parens_id),
+        );
+        check(
+          id_opt_testable,
+          "Info.get_binding_site resolves to inner Var(L)",
+          Some(inner_var_id),
+          Info.get_binding_site(l_ref),
+        );
+        check(
+          id_opt_testable,
+          "Statics.Map.binding_site_of resolves to inner Var(L)",
+          Some(inner_var_id),
+          Statics.Map.binding_site_of(info_map, l_ref),
+        );
+      },
+    ),
   ],
 );

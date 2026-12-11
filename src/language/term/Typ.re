@@ -1101,7 +1101,7 @@ and resolve_vars_in_sig =
                 ctx,
                 {
                   name,
-                  id: TPat.rep_id(tp),
+                  id: TPat.rep_id(TPat.unwrap_parens(tp)),
                   kind: Abstract,
                   typ_kind: TypKind.Type,
                 },

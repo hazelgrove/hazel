@@ -5006,7 +5006,13 @@ and resolved_utyp_to_info_map =
           m,
         )
         |> snd;
-      let body_ctx = Typ.bind_named(ctx, ~name, utpat, Singleton(utyp));
+      let body_ctx =
+        Typ.bind_named(
+          ctx,
+          ~name,
+          TPat.unwrap_parens(utpat),
+          Singleton(utyp),
+        );
       let (body_info, m) =
         resolved_utyp_to_info_map(
           tbody,
