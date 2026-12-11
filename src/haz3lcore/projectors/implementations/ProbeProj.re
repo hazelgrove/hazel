@@ -78,6 +78,30 @@ let model_string_auto_rich = (stored: option(string)): string => {
   |> Sexplib.Sexp.to_string;
 };
 
+/* Equal up to dropdown_redraw, which only forces a repaint: undo would
+   have nothing to show for a change in it alone. */
+let same_for_history = (a: string, b: string): bool => {
+  let key = s =>
+    switch (probe_model_of_sexp(Sexplib.Sexp.of_string(s))) {
+    | m =>
+      Some(
+        sexp_of_probe_model({
+          ...m,
+          dropdown_redraw: 0,
+        })
+        |> Sexplib.Sexp.to_string,
+      )
+    | exception _ => None
+    };
+  String.equal(a, b)
+  || (
+    switch (key(a), key(b)) {
+    | (Some(ka), Some(kb)) => String.equal(ka, kb)
+    | _ => false
+    }
+  );
+};
+
 let renderer_of_model_string = (model: string): option(string) =>
   switch (probe_model_of_sexp(Sexplib.Sexp.of_string(model))) {
   | {active_renderer: Some(PModel(rid, _, _)), _} => Some(rid)

@@ -39,6 +39,35 @@ module Update = {
     };
   };
 
+  /* A SetModel is an undo step only if undo would visibly restore
+   * something. Probe actions that change only global settings (held
+   * outside the undo snapshot) or a repaint counter return a model that
+   * is the same for history. */
+  let model_step =
+      (action: Action.t, before: Model.t, u: Updated.t(Model.t))
+      : Updated.t(Model.t) =>
+    switch (action) {
+    | Project(SetModel(idx, kind, new_model)) =>
+      let old_model =
+        ProjectorPerform.model_at(
+          ~projector_list=before.editor.syntax.projector_list,
+          ~projectors=before.editor.syntax.projectors,
+          before.editor.state.zipper,
+          kind,
+          idx,
+        );
+      switch (old_model) {
+      | Some(old_model)
+          when ProjectorInit.same_for_history(kind, old_model, new_model) => {
+          ...u,
+          historic: false,
+        }
+      | Some(_)
+      | None => u
+      };
+    | _ => u
+    };
+
   let update =
       (~settings: Settings.t, action: t, model: Model.t): Updated.t(Model.t) => {
     let perform = (action: Action.t, model: Model.t) =>
@@ -98,7 +127,8 @@ module Update = {
              };
            },
          )
-      |> pin_step(model);
+      |> pin_step(model)
+      |> model_step(action, model);
     switch (action) {
     | Perform(action) =>
       /* Rapid input snaps instead of gliding: every qualifying action

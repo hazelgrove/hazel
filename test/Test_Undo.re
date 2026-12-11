@@ -75,6 +75,53 @@ let focus_of = (model: History.Model.t): Language.Sample.Focus.t =>
 let pinned = (model: History.Model.t) =>
   Option.is_some(focus_of(model).pinned_stack);
 
+/* Probe UI actions */
+
+/* "1" with a manual probe on it; placing one needs statics. */
+let with_probe = (): History.Model.t => {
+  CodeWithStatics.StaticsDebounce.force_on_next := true;
+  let m =
+    apply(mk_model(), insert("1"))
+    |> History.Update.calculate(
+         ~schedule_action=_ => (),
+         ~is_edited=true,
+         ~dynamics=false,
+       );
+  apply(m, Globals(ActiveEditor(Probe(ToggleManual))));
+};
+let probe_model = (model: History.Model.t): string => {
+  let z = Page.Update.get_editor(model.current).editor.state.zipper;
+  snd(List.hd_exn(z.refractors.manuals)).model;
+};
+/* A probe-local action on the first manual probe, as ProjectorView sends it. */
+let probe_local =
+    (model: History.Model.t, a: Haz3lcore.ProbeProj.action): Page.Update.t => {
+  let z = Page.Update.get_editor(model.current).editor.state.zipper;
+  let (id, entry: Haz3lcore.Refractors.entry) =
+    List.hd_exn(z.refractors.manuals);
+  let (module P) = Haz3lcore.ProjectorInit.to_module(Probe);
+  let syntax: Haz3lcore.Base.piece =
+    Secondary({
+      id: Haz3lcore.Id.mk(),
+      content: Whitespace(" "),
+    });
+  let info =
+    Haz3lcore.ProjectorInfo.mk_info(
+      Haz3lcore.ProjectorCore.mk(~id, Probe, syntax, entry.model),
+      ~sample_focus=z.refractors.sample_focus,
+      ~statics=Language.Statics.Map.empty,
+      ~dynamics=Language.Dynamics.Map.empty,
+      ~elaborated=None,
+    );
+  let action =
+    Haz3lcore.ProbeProj.sexp_of_action(a) |> Sexplib.Sexp.to_string;
+  Globals(
+    ActiveEditor(
+      Project(SetModel(0, Probe, P.update(entry.model, info, action))),
+    ),
+  );
+};
+
 let tests = (
   "Undo",
   [
@@ -446,6 +493,64 @@ let tests = (
         let m5 = apply(m4, undo);
         check(bool, "undo unpins", false, pinned(m5));
         check(string, "and leaves the code alone", t1, text_of(m5));
+      },
+    ),
+    test_case(
+      "probe actions that only change global settings are not undo steps",
+      `Quick,
+      () => {
+        let m1 = with_probe();
+        let n = undo_len(m1);
+        let m2 = apply(m1, probe_local(m1, ChangeLength(0, 40)));
+        let m3 = apply(m2, probe_local(m2, ToggleWindowMode));
+        let m4 = apply(m3, probe_local(m3, ResetSettings));
+        check(int, "pushed nothing", n, undo_len(m4));
+      },
+    ),
+    test_case(
+      "Shift+Esc after unpinning leaves one undo step, which re-pins",
+      `Quick,
+      () => {
+        let m1 = with_probe();
+        let m2 = apply(m1, pin);
+        /* the Shift+Esc handler's two dispatches */
+        let m3 = apply(m2, probe_local(m2, ResetSettings));
+        let m4 = apply(m3, focus_action(Reset));
+        check(bool, "unpinned", false, pinned(m4));
+        check(int, "one step", undo_len(m2) + 1, undo_len(m4));
+        check(bool, "one undo re-pins", true, pinned(apply(m4, undo)));
+      },
+    ),
+    test_case(
+      "opening or closing a probe dropdown is not an undo step",
+      `Quick,
+      () => {
+        let m1 = with_probe();
+        let m2 = apply(m1, probe_local(m1, ToggleDropdown("d")));
+        check(
+          bool,
+          "the model changed (repaint counter)",
+          false,
+          String.equal(probe_model(m1), probe_model(m2)),
+        );
+        let m3 = apply(m2, probe_local(m2, SetDropdown(None)));
+        check(int, "pushed nothing", undo_len(m1), undo_len(m3));
+        Haz3lcore.ProbeProj.Settings.reset_mode();
+      },
+    ),
+    test_case(
+      "a probe action that changes the probe is an undo step",
+      `Quick,
+      () => {
+        let m1 = with_probe();
+        let m2 = apply(m1, probe_local(m1, ToggleAutoRich));
+        check(int, "pushed an entry", undo_len(m1) + 1, undo_len(m2));
+        check(
+          string,
+          "undo restores the probe",
+          probe_model(m1),
+          probe_model(apply(m2, undo)),
+        );
       },
     ),
   ],

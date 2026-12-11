@@ -98,6 +98,36 @@ let update =
     : ZipperBase.t =>
   ZipperBase.MapPiece.fast_local_seg(update_piece(f, id), id, z);
 
+/* The order refractor actions index into. */
+let refractor_list = (z: ZipperBase.t): list(Id.t) =>
+  List.map(~f=fst, z.refractors.manuals)
+  @ List.map(~f=fst, Id.Map.to_list(z.refractors.multis.ephemerals));
+
+/* The model that SetModel(idx, kind, _) would replace, resolved as `go`
+ * resolves it. */
+let model_at =
+    (
+      ~projector_list: list(Id.t),
+      ~projectors: Id.Map.t(Base.projector),
+      z: ZipperBase.t,
+      kind: ProjectorCore.Kind.t,
+      idx: int,
+    )
+    : option(string) =>
+  if (ProjectorCore.Kind.is_refractor(kind)) {
+    let* id = List.nth(refractor_list(z), idx);
+    switch (List.Assoc.find(z.refractors.manuals, ~equal=Id.equal, id)) {
+    | Some(entry) => Some(entry.model)
+    | None =>
+      Id.Map.find_opt(id, z.refractors.multis.ephemerals)
+      |> Option.map(~f=(entry: Refractors.entry) => entry.model)
+    };
+  } else {
+    let* id = List.nth(projector_list, idx);
+    let+ pr = Id.Map.find_opt(id, projectors);
+    pr.model;
+  };
+
 let go =
     (
       term_data: TermData.t,

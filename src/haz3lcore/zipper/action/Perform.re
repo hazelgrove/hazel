@@ -366,18 +366,15 @@ let rec go =
       Buffer.go(~ci=Indicated.ci_for_completion(z, statics.info_map), a, z)
     )
   | Project(a) =>
-    let refractor_list =
-      List.map(~f=fst, z.refractors.manuals)
-      @ List.map(~f=fst, Id.Map.to_list(z.refractors.multis.ephemerals));
     ProjectorPerform.go(
       syntax.term_data,
       a,
       z,
       syntax.projector_list,
-      refractor_list,
+      ProjectorPerform.refractor_list(z),
       ~elaborated=statics.elaborated,
       ~root,
-    );
+    )
   | AdjustIndent(d, gate) =>
     if (gate == Action.AtBoundary && !at_line_leading_whitespace(z)) {
       /* a held shift during ordinary corrections must not dedent:
