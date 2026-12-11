@@ -21,4 +21,390 @@ let name_tests =
        )
      );
 
-let tests = [("HazelDB.db_name_for_branch", name_tests)];
+/* The unload journal lives in localStorage, shared by every build on the
+   same origin. Node has none, so install a minimal fake whose setItem can
+   be made to fail (a full quota). */
+let fake_storage = () =>
+  ignore(
+    Js_of_ocaml.Js.Unsafe.eval_string(
+      {|
+      (function () {
+        var items = {};
+        globalThis.__fail_set = false;
+        Object.defineProperty(globalThis, "localStorage", { configurable: true, writable: true, value: {
+          get length() { return Object.keys(items).length; },
+          key: function (i) { var k = Object.keys(items)[i]; return k === undefined ? null : k; },
+          getItem: function (k) { return k in items ? items[k] : null; },
+          setItem: function (k, v) { if (globalThis.__fail_set) throw new Error("quota"); items[k] = v; },
+          removeItem: function (k) { delete items[k]; },
+          clear: function () { items = {}; },
+        } });
+      })()
+      |},
+    ),
+  );
+
+/* (This test library has no js_of_ocaml ppx, so no `##`.) */
+let storage = () =>
+  Js_of_ocaml.Js.Unsafe.get(Js_of_ocaml.Js.Unsafe.global, "localStorage");
+
+let get_item = (k: string): option(string) =>
+  Js_of_ocaml.Js.Opt.to_option(
+    Js_of_ocaml.Js.Unsafe.meth_call(
+      storage(),
+      "getItem",
+      [|Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.string(k))|],
+    ),
+  )
+  |> Option.map(~f=Js_of_ocaml.Js.to_string);
+
+let set_item = (k: string, v: string): unit =>
+  Js_of_ocaml.Js.Unsafe.meth_call(
+    storage(),
+    "setItem",
+    [|
+      Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.string(k)),
+      Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.string(v)),
+    |],
+  );
+
+/* Storage blocked: reading window.localStorage throws */
+let blocked_storage = () =>
+  ignore(
+    Js_of_ocaml.Js.Unsafe.eval_string(
+      {|
+      Object.defineProperty(globalThis, "localStorage", {
+        configurable: true,
+        get: function () { throw new Error("SecurityError"); },
+      })
+      |},
+    ),
+  );
+
+let set_fail = (b: bool): unit =>
+  Js_of_ocaml.Js.Unsafe.set(
+    Js_of_ocaml.Js.Unsafe.global,
+    "__fail_set",
+    Js_of_ocaml.Js.bool(b),
+  );
+
+/* A save whose write commits. Node has no IndexedDB, so the commit is
+   simulated. */
+let saved = (k: string, v: string): unit => {
+  HazelDB.kv_save(k, v);
+  HazelDB.kv_committed(k, v);
+};
+
+let journal_tests = [
+  test_case(
+    "journal keys are scoped to this build's database",
+    `Quick,
+    () => {
+      fake_storage();
+      HazelDB.kv_journal(() => HazelDB.kv_save("scoped", "v1"));
+      check(
+        option(string),
+        "scoped entry",
+        Some(HazelDB.journal_entry(~base=None, "v1")),
+        get_item(HazelDB.journal_prefix ++ "scoped"),
+      );
+      check(
+        option(string),
+        "no unscoped entry",
+        None,
+        get_item("hazel-unsaved:scoped"),
+      );
+    },
+  ),
+  test_case(
+    "recovery replays only this build's entries",
+    `Quick,
+    () => {
+      fake_storage();
+      set_item(
+        HazelDB.journal_prefix ++ "mine",
+        HazelDB.journal_entry(~base=None, "ours"),
+      );
+      set_item("hazel-unsaved:hazel:other/branch theirs", "foreign");
+      set_item("hazel-unsaved:SENTINEL", "legacy-unscoped");
+      HazelDB.recover_journal();
+      check(option(string), "own", Some("ours"), HazelDB.kv_get("mine"));
+      check(
+        option(string),
+        "consumed",
+        None,
+        get_item(HazelDB.journal_prefix ++ "mine"),
+      );
+      check(
+        option(string),
+        "foreign not replayed",
+        None,
+        HazelDB.kv_get("theirs"),
+      );
+      check(
+        option(string),
+        "SENTINEL not replayed",
+        None,
+        HazelDB.kv_get("SENTINEL"),
+      );
+      check(
+        option(string),
+        "foreign left in place",
+        Some("foreign"),
+        get_item("hazel-unsaved:hazel:other/branch theirs"),
+      );
+    },
+  ),
+  test_case(
+    "a journaled edit is replayed over the value it was based on",
+    `Quick,
+    () => {
+      fake_storage();
+      saved("reload", "v1");
+      HazelDB.kv_journal(() => HazelDB.kv_save("reload", "v2"));
+      /* next load: the database still holds v1 */
+      HazelDB.recover_journal();
+      check(
+        option(string),
+        "replayed",
+        Some("v2"),
+        HazelDB.kv_get("reload"),
+      );
+    },
+  ),
+  test_case(
+    "a journaled edit is not replayed over another tab's newer save",
+    `Quick,
+    () => {
+      fake_storage();
+      saved("tabs", "v1");
+      /* tab A is hidden with an unsaved edit over v1 */
+      HazelDB.kv_journal(() => HazelDB.kv_save("tabs", "a"));
+      let entry_a = get_item(HazelDB.journal_prefix ++ "tabs");
+      /* tab B saves v2; A's entry stays in the shared localStorage */
+      saved("tabs", "v2");
+      Option.iter(entry_a, ~f=set_item(HazelDB.journal_prefix ++ "tabs"));
+      /* next load: the database holds v2 */
+      HazelDB.recover_journal();
+      check(
+        option(string),
+        "B's save kept",
+        Some("v2"),
+        HazelDB.kv_get("tabs"),
+      );
+      check(
+        option(string),
+        "A's entry consumed",
+        None,
+        get_item(HazelDB.journal_prefix ++ "tabs"),
+      );
+    },
+  ),
+  test_case(
+    "an edit journaled after a lost autosave is replayed",
+    `Quick,
+    () => {
+      fake_storage();
+      saved("lost", "v1");
+      /* the autosave of v2 never commits */
+      HazelDB.kv_save("lost", "v2");
+      HazelDB.kv_journal(() => HazelDB.kv_save("lost", "v3"));
+      /* next load: the database still holds v1 */
+      HazelDB.recover_journal();
+      check(
+        option(string),
+        "replayed",
+        Some("v3"),
+        HazelDB.kv_get("lost"),
+      );
+    },
+  ),
+  test_case(
+    "a value whose autosave is pending is journaled",
+    `Quick,
+    () => {
+      fake_storage();
+      saved("pending", "v1");
+      HazelDB.kv_save("pending", "v2");
+      HazelDB.kv_journal(() => HazelDB.kv_save("pending", "v2"));
+      check(
+        option(string),
+        "journaled over the committed value",
+        Some(HazelDB.journal_entry(~base=Some("v1"), "v2")),
+        get_item(HazelDB.journal_prefix ++ "pending"),
+      );
+    },
+  ),
+  test_case(
+    "an autosave committing after a leave rebases the entry",
+    `Quick,
+    () => {
+      fake_storage();
+      saved("late", "v1");
+      HazelDB.kv_save("late", "v2");
+      HazelDB.kv_journal(() => HazelDB.kv_save("late", "v3"));
+      HazelDB.kv_committed("late", "v2");
+      /* next load: the database holds v2 */
+      HazelDB.recover_journal();
+      check(
+        option(string),
+        "replayed",
+        Some("v3"),
+        HazelDB.kv_get("late"),
+      );
+    },
+  ),
+  test_case(
+    "an autosave committing the journaled value drops the entry",
+    `Quick,
+    () => {
+      fake_storage();
+      saved("caught-up", "v1");
+      HazelDB.kv_save("caught-up", "v2");
+      HazelDB.kv_journal(() => HazelDB.kv_save("caught-up", "v2"));
+      HazelDB.kv_committed("caught-up", "v2");
+      check(
+        option(string),
+        "dropped",
+        None,
+        get_item(HazelDB.journal_prefix ++ "caught-up"),
+      );
+    },
+  ),
+  test_case(
+    "clearing the store drops pending journal entries",
+    `Quick,
+    () => {
+      fake_storage();
+      HazelDB.kv_journal(() => HazelDB.kv_save("reset", "v1"));
+      /* another tab's entry */
+      set_item(
+        HazelDB.journal_prefix ++ "other",
+        HazelDB.journal_entry(~base=None, "v1"),
+      );
+      HazelDB.kv_clear();
+      HazelDB.recover_journal();
+      check(option(string), "own", None, HazelDB.kv_get("reset"));
+      check(option(string), "other tab's", None, HazelDB.kv_get("other"));
+    },
+  ),
+  test_case(
+    "a journal write that fails drops the older journaled value",
+    `Quick,
+    () => {
+      fake_storage();
+      HazelDB.kv_journal(() => HazelDB.kv_save("quota", "old"));
+      check(
+        option(string),
+        "old journaled",
+        Some(HazelDB.journal_entry(~base=None, "old")),
+        get_item(HazelDB.journal_prefix ++ "quota"),
+      );
+      set_fail(true);
+      HazelDB.kv_journal(() => HazelDB.kv_save("quota", "new"));
+      set_fail(false);
+      check(
+        option(string),
+        "old value gone",
+        None,
+        get_item(HazelDB.journal_prefix ++ "quota"),
+      );
+    },
+  ),
+  test_case(
+    "a normal save drops the key's journal entry",
+    `Quick,
+    () => {
+      fake_storage();
+      HazelDB.kv_journal(() => HazelDB.kv_save("autosaved", "v1"));
+      HazelDB.kv_save("autosaved", "v1");
+      check(
+        option(string),
+        "dropped",
+        None,
+        get_item(HazelDB.journal_prefix ++ "autosaved"),
+      );
+    },
+  ),
+  test_case(
+    "an unchanged value is not journaled",
+    `Quick,
+    () => {
+      fake_storage();
+      saved("same", "v1");
+      HazelDB.kv_journal(() => HazelDB.kv_save("same", "v1"));
+      check(
+        option(string),
+        "nothing journaled",
+        None,
+        get_item(HazelDB.journal_prefix ++ "same"),
+      );
+    },
+  ),
+  test_case(
+    "a value reverted before the next autosave drops its entry",
+    `Quick,
+    () => {
+      fake_storage();
+      saved("undo", "v1");
+      /* leave with an edit, come back, undo it, leave again */
+      HazelDB.kv_journal(() => HazelDB.kv_save("undo", "v2"));
+      HazelDB.kv_journal(() => HazelDB.kv_save("undo", "v1"));
+      check(
+        option(string),
+        "stale edit not left to replay",
+        None,
+        get_item(HazelDB.journal_prefix ++ "undo"),
+      );
+      HazelDB.recover_journal();
+      check(
+        option(string),
+        "saved value",
+        Some("v1"),
+        HazelDB.kv_get("undo"),
+      );
+    },
+  ),
+  test_case(
+    "blocked storage turns journaling off instead of raising",
+    `Quick,
+    () => {
+      blocked_storage();
+      Fun.protect(
+        ~finally=fake_storage,
+        () => {
+          HazelDB.kv_journal(() => HazelDB.kv_save("blocked", "v1"));
+          HazelDB.recover_journal();
+        },
+      );
+      check(option(string), "not saved", None, HazelDB.kv_get("blocked"));
+    },
+  ),
+  test_case(
+    "no saves after clear_all, which precedes a reload",
+    `Quick,
+    () => {
+      fake_storage();
+      HazelDB.clear_all();
+      let (cached, journaled) =
+        Fun.protect(
+          ~finally=() => HazelDB.saves_suspended := false,
+          () => {
+            HazelDB.kv_save("cleared", "v1");
+            HazelDB.kv_journal(() => HazelDB.kv_save("cleared", "v2"));
+            (
+              HazelDB.kv_get("cleared"),
+              get_item(HazelDB.journal_prefix ++ "cleared"),
+            );
+          },
+        );
+      check(option(string), "not saved", None, cached);
+      check(option(string), "not journaled", None, journaled);
+    },
+  ),
+];
+
+let tests = [
+  ("HazelDB.db_name_for_branch", name_tests),
+  ("HazelDB.journal", journal_tests),
+];

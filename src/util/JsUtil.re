@@ -687,6 +687,33 @@ let on_dpr_change = (callback: unit => unit): unit => {
   listen();
 };
 
+/* Runs `f` when the page is hidden or unloaded (tab switch, close,
+   reload). */
+let on_page_leave = (f: unit => unit): unit => {
+  let listen = (target, event, run) =>
+    ignore(
+      Dom_html.addEventListener(
+        target,
+        Dom_html.Event.make(event),
+        Dom_html.handler(_ => {
+          run();
+          Js._true;
+        }),
+        Js._false,
+      ),
+    );
+  listen(Dom_html.window, "pagehide", f);
+  /* visibilityState is not in js_of_ocaml's Dom_html.document type */
+  listen(Dom_html.document, "visibilitychange", () =>
+    if (String.equal(
+          Js.to_string(Js.Unsafe.get(Dom_html.document, "visibilityState")),
+          "hidden",
+        )) {
+      f();
+    }
+  );
+};
+
 module QueryParams = {
   let get_arguments = (url: Url.url): list((string, string)) =>
     switch (url) {
