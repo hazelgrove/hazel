@@ -2887,10 +2887,13 @@ and uexp_to_info_map =
           m,
         ) =
           go(~ctx=a.ctx_scope, ~ana, body, m);
-        /* Make sure types don't escape their scope */
+        /* Make sure types don't escape their scope: elaboration drops the
+           alias, so neither its type nor its elaborated body may mention it.
+           Left in the body, a mention would read as whatever binds the name
+           where the body ends up, such as a sealed module's type member. */
         let ty_escape = Typ.subst(a.ty_def, a.bound, ty_body);
         add(
-          ~elab_term=body_elab,
+          ~elab_term=DHExp.ty_subst(a.ty_def, a.bound, body_elab),
           ~elab_syn_ty=ty_escape,
           ~syn_ty=Typ.subst(a.ty_def, a.bound, syn_ty_body),
           ~marks=[],

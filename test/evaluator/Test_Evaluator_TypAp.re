@@ -84,61 +84,47 @@ f@<Bool>(3)|},
         );
       },
     ),
-    /* The closure's `T` is the alias; the binder, renamed apart from it by
-       statics, must not print as `T` too. */
+    /* The closure's `T` was the alias, which elaboration replaces by its
+       definition, so the closure mentions `Int` and the binder named `T`
+       prints as written rather than renamed apart from it. */
     test_case(
-      "a result prints a renamed binder apart from the name it shadows",
+      "a result's closure over an alias names its definition, not the alias",
       `Quick,
       () =>
       check(
         string,
         "printed",
-        Haz3lcore.ExpToSegment.(
-          exp_to_segment(
-            ~settings=
-              Settings.of_core(~inline=true, Language.CoreSettings.off),
-            parse_exp({|typfun T1 -> (fun (x : Int) : T -> x, (? : T1))|}),
-          )
-        )
-        |> EditingPrelude.print_seg,
-        Haz3lcore.ExpToSegment.(
-          exp_to_segment(
-            ~settings=
-              Settings.of_core(~inline=true, Language.CoreSettings.off),
-            parse_and_evaluate(
-              {|type T = Int in let f = fun (x : T) -> x in typfun T -> (f, (? : T))|},
-            ),
-          )
-        )
-        |> EditingPrelude.print_seg,
+        "typfun T -> (fun (x:((Int))):(Int) -> x, (?:T))",
+        printed_with_ascriptions(
+          parse_and_evaluate(
+            {|type T = Int in let f = fun (x : T) -> x in typfun T -> (f, (? : T))|},
+          ),
+        ),
       )
     ),
-    /* Both aliases are bound outside the result, so each prints as written.
-       Printed apart by number, the second `T`, Bool, was `T1`: the name of
-       the String alias. That the two print alike is
-       https://github.com/hazelgrove/hazel/issues/2971 */
+    /* Both aliases are bound outside the result, which names each by its
+       definition: printed by name, both would read `T` (#2971), and printed
+       apart by number, the second `T`, Bool, was `T1`, the name of the
+       String alias. */
     test_case(
-      "a result prints a type bound outside it as written, not as another name the program binds",
+      "a result names each alias bound outside it by its definition",
       `Quick,
-      () => {
-        let printed =
-          printed_with_ascriptions(
-            parse_and_evaluate(
-              {|type T1 = String in
+      () =>
+      check(
+        string,
+        "printed",
+        "(fun (x:((Int))):(Int) -> x, fun (y:((Bool))):(Bool) -> y)",
+        printed_with_ascriptions(
+          parse_and_evaluate(
+            {|type T1 = String in
 type T = Int in
 let f = fun (x : T) -> x in
 type T = Bool in
 let g = fun (y : T) -> y in
 (f, g)|},
-            ),
-          );
-        check(
-          bool,
-          printed,
-          false,
-          String.is_substring(printed, ~substring="T1"),
-        );
-      },
+          ),
+        ),
+      )
     ),
     /* Elaboration makes a type name nothing binds the unknown type
        (Typ.normalize, through Ctx.lookup_alias), so no elaborated term

@@ -378,6 +378,63 @@ let test_sealing_with_hole_item_keeps_only_last_type_of_a_name =
     )
   );
 
+/* Errors in a sealed value as it prints: the printout names a type by its
+   written name alone, so a mention the printed member would capture shows
+   up as a type error when the printout is read back. */
+let printed_value_errors = (program: string): int =>
+  Language.Statics.mk(
+    Language.CoreSettings.on,
+    Language.Builtins.ctx_init(Some(Int)),
+    parse_exp(printed_with_ascriptions(parse_and_evaluate(program))),
+  )
+  |> fst
+  |> Language.Statics.Map.error_ids
+  |> List.length;
+
+/* Values mentioning a type named like a member the sealed module keeps:
+   the mention must not read as that member once it prints. */
+let test_sealed_value_reads_back_without_capture =
+  test_case(
+    "A sealed value's type mentions read back as the types they meant",
+    `Quick,
+    () =>
+    List.iter(
+      ~f=
+        ((what, program)) =>
+          check(int, what, 0, printed_value_errors(program)),
+      [
+        (
+          "two dropped items of the member's name",
+          {|({ type B = String; type B = Int; let f = fun (y : B) -> y; type B = Bool } : { type B = Bool; let f : Int -> Int })|},
+        ),
+        (
+          "a dropped item shadowing an outer alias",
+          {|type B = String in ({ type B = Int; let f = fun (y : B) -> y; type B = Bool } : { type B = Bool; let f : Int -> Int })|},
+        ),
+        (
+          "a value aliasing an earlier one",
+          {|({ type B = Int; let g = fun (z : B) -> z; type B = Bool; let f = g } : { type B = Bool; let g : Int -> Int; let f : Int -> Int })|},
+        ),
+        (
+          "an earlier item's value under a later dropped item",
+          {|({ type B = Int; let g = fun (z : B) -> z; type B = Bool; let f = g; type B = String } : { type B = String; let g : Int -> Int; let f : Int -> Int })|},
+        ),
+        (
+          "an outer alias in a value defined outside the module",
+          {|type B = String in let g = fun (z : B) -> z in ({ type B = Int; let f = g; type B = Bool } : { type B = Bool; let f : String -> String })|},
+        ),
+        (
+          "a dropped type in a closure's environment",
+          {|({ type B = Int; let g = fun (y : B) -> y; let f = fun (x : Int) -> (let h = g in h)(x); type B = Bool } : { type B = Bool; let g : Int -> Int; let f : Int -> Int })|},
+        ),
+        (
+          "an outer alias named like a kept member",
+          {|type B = Bool in ({ let f = fun (y : B) -> y; type B = Int } : { type B = Int; let f : Bool -> Bool })|},
+        ),
+      ],
+    )
+  );
+
 let test_member_rebound_after_stuck_item =
   test_case("A member rebound after a stuck item stays stuck", `Quick, () => {
     parse_and_evaluate_test(
@@ -658,5 +715,6 @@ let tests = (
     test_sealing_inlines_chained_local_aliases,
     test_sealing_keeps_exposed_type_name,
     test_sealing_with_hole_item_keeps_only_last_type_of_a_name,
+    test_sealed_value_reads_back_without_capture,
   ],
 );
