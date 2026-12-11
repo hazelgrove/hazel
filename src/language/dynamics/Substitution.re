@@ -160,6 +160,7 @@ and go = (env: Environment.t(Exp.t), exp: Exp.t) =>
         | Cons(_)
         | ListConcat(_)
         | UnOp(_)
+        | Standard(_)
         | BinOp(_)
         | BuiltinFun(_)
         | Asc(_)
@@ -240,6 +241,10 @@ and in_pat =
     let (env', p1') = in_pat(env_outer, env_acc, p1);
     let (env'', p2') = in_pat(env_outer, env', p2);
     (env'', Cons(p1', p2') |> Pat.fresh);
+  | Add(p1, p2) =>
+    let (env', p1') = in_pat(env_outer, env_acc, p1);
+    let (env'', p2') = in_pat(env_outer, env', p2);
+    (env'', Add(p1', p2') |> Pat.fresh);
   | Ap(p1, p2) =>
     let (env', p1') = in_pat(env_outer, env_acc, p1);
     let (env'', p2') = in_pat(env_outer, env', p2);
@@ -252,6 +257,9 @@ and in_pat =
     let t' = in_typ(env_outer, t);
     let (env', p1') = in_pat(env_outer, env_acc, p1);
     (env', Asc(p1', t') |> Pat.fresh);
+  | Standard(p1, fact) =>
+    let (env', p1') = in_pat(env_outer, env_acc, p1);
+    (env', Standard(p1', fact) |> Pat.fresh);
   };
 }
 

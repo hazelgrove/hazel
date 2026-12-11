@@ -1,8 +1,10 @@
 open Language;
 open Test_ProofMap.Harness;
 
-/* No function extensionality, and β at any argument. Function facts are
- * stated pointwise. */
+/* No function extensionality, and β at any argument. A `fun`'s
+ * parameter can then receive a diverging argument, so rewriting under
+ * the lambda may not treat it as a value: otherwise `0 == -1` is
+ * provable. Function facts are stated pointwise instead. */
 
 let status_of = (name, src): string => {
   let (pm, proof) = run_named(name, src);
@@ -24,16 +26,20 @@ let check_status = (~theorem="t", expected, src) => {
   );
 };
 
+/* A step that needs a term standard isn't refused: it leaves `!!e`
+ * pending, and the theorem then rests on it (`ProvenModulo`). */
 let check_not_proven = (~theorem="t", src) => {
   let (pm, proof) = run_named(theorem, src);
   let status = status_of(theorem, src);
   Alcotest.check(
     Alcotest.bool,
     "not proven, got " ++ status ++ "\n" ++ dump(pm, proof),
-    true,
-    String.equal(status, "Incomplete") || String.equal(status, "Refuted"),
+    false,
+    String.equal(status, "Proven"),
   );
 };
+
+let loop = "let loop = fun (x: Int) -> loop(x) + 1 in ";
 
 let lists = {|let len = fun (xs: [Int]) -> case xs | [] => 0 | _ :: t => 1 + len(t) end in
 let app = fun (xs: [Int], ys: [Int]) -> case xs | [] => ys | x :: t => x :: app(t, ys) end in
@@ -47,6 +53,61 @@ let size = fun (cs: [Crop]) -> case cs | [] => 0 | _ :: t => 1 + size(t) end in
 let tests = (
   "FullBeta",
   [
+    Alcotest.test_case(
+      "0 == -1 by rewriting under a lambda applied to a loop is refused",
+      `Quick,
+      () =>
+      check_not_proven(
+        loop
+        ++ {|theorem t = 0 == -1 proof
+  have m = (0 == -1) == ((fun (x: Int) -> x - x)(loop(0)) == (fun (x: Int) -> x - (x + 1))(loop(0))) proof
+    at x - x do algebra 0 end end;
+    at x - (x + 1) do algebra -1 end end;
+    at (fun (x: Int) -> 0)(loop(0)) do step end;
+    at (fun (x: Int) -> -1)(loop(0)) do step end;
+    rewrite refl end
+  =>
+  rewrite m end;
+  at (fun (x: Int) -> x - x)(loop(0)) do step end;
+  at (fun (x: Int) -> x - (x + 1))(loop(0)) do step end;
+  at loop(0) index 1 do step end;
+  rewrite refl end
+in t|},
+      )
+    ),
+    /* The half of the route above that doesn't rest on `refl` at a
+     * diverging term, which the 30 Nov decision ungates: two functions
+     * made equal by algebra on their bodies, then applied to `loop(0)`. */
+    Alcotest.test_case(
+      "functions equal by algebra under the lambda, applied to a loop",
+      `Quick,
+      () =>
+      check_not_proven(
+        loop
+        ++ {|theorem t = (0 == -1) == ((fun (x: Int) -> x - x)(loop(0)) == (fun (x: Int) -> x - (x + 1))(loop(0))) proof
+  at x - x do algebra 0 end end;
+  at x - (x + 1) do algebra -1 end end;
+  at (fun (x: Int) -> 0)(loop(0)) do step end;
+  at (fun (x: Int) -> -1)(loop(0)) do step end;
+  rewrite refl end
+in t|},
+      )
+    ),
+    Alcotest.test_case("algebra under a lambda is refused", `Quick, () =>
+      check_not_proven(
+        {|theorem t = (fun (x: Int) -> x - x) == (fun (x: Int) -> 0) proof
+  at x - x do algebra 0 end end; rewrite refl end
+in t|},
+      )
+    ),
+    Alcotest.test_case(
+      "a split on a lambda's parameter under the lambda is refused", `Quick, () =>
+      check_not_proven(
+        {|theorem t = (fun (b: Bool) -> b || !b) == (fun (b: Bool) -> true) proof
+  at b || !b do cases b | true => step | false => step end end; rewrite refl end
+in t|},
+      )
+    ),
     Alcotest.test_case(
       "algebra under a forall in the goal still works", `Quick, () =>
       check_status(
@@ -95,6 +156,23 @@ in t|},
         ++ {|let empty = fun (l: [Int]) -> case l | [] => true | _ => false end in
 theorem t = forall xs: [Int] -> forall ys: [Int] -> empty(app(xs, ys)) == false proof
   at empty(app(xs, ys)) do step end; rewrite refl end
+in t|},
+      )
+    ),
+    /* No inversion: β makes `(fun z -> 0)(loop(0))` provably `0`, but
+     * that says nothing about `loop(0)`, which a lemma still can't be
+     * instantiated at. */
+    Alcotest.test_case(
+      "a lemma can't be instantiated at a loop that β discarded", `Quick, () =>
+      check_not_proven(
+        loop
+        ++ {|theorem lem = forall n: Int -> n - n == 0 proof
+  at n - n do algebra 0 end end; rewrite refl end
+in
+theorem t = (fun (z: Int) -> 0)(loop(0)) == loop(0) - loop(0) proof
+  at (fun (z: Int) -> 0)(loop(0)) do step end;
+  at loop(0) - loop(0) do rewrite lem end end;
+  rewrite refl end
 in t|},
       )
     ),

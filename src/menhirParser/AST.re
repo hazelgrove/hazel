@@ -116,6 +116,7 @@ and sumtype = list(sumterm)
 and pat =
   | ParenPat(pat)
   | AscPat(pat, typ)
+  | StandardPat(pat, pat)
   | EmptyHolePat
   | BinHolePat(pat, pat) /* concave grout (the `⧖` marker) */
   | WildPat
@@ -124,6 +125,7 @@ and pat =
   | ConstructorPat(string, option(option(typ)))
   | TuplePat(list(pat))
   | ConsPat(pat, pat)
+  | AddPat(pat, pat)
   | ListPat(list(pat))
   | ApPat(pat, pat)
   | InvalidPat(string) // Menhir parser doesn't actually support invalid pats
@@ -142,6 +144,7 @@ and exp =
   | TupleExp(list(exp))
   | BinExp(exp, bin_op, exp)
   | UnOp(op_un, exp)
+  | Standard(exp)
   | Let(pat, exp, exp)
   | Theorem(pat, exp, proof, exp)
   | Fun(pat, exp, option(string))
@@ -758,6 +761,11 @@ and gen_pat_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(pat) =
                 ConsPat(p1, p2);
               },
               {
+                let* p1 = self((n - 1) / 2);
+                let+ p2 = self((n - 1) / 2);
+                AddPat(p1, p2);
+              },
+              {
                 let* sizes = gen_non_singleton_array(n - 1);
                 let+ pats =
                   flatten_a(
@@ -881,6 +889,12 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
           <+> {
             let* shrunk = shrink_exp(e);
             return(UnOp(op, shrunk));
+          }
+        | Standard(e) =>
+          return(e)
+          <+> {
+            let* shrunk = shrink_exp(e);
+            return(Standard(shrunk));
           }
         | Let(p, e1, e2) =>
           of_list([e1, e2])
@@ -1277,6 +1291,12 @@ and shrink_pat: QCheck.Shrink.t(pat) =
             let* shrunk = shrink_typ(t);
             return(AscPat(p, shrunk));
           }
+        | StandardPat(p, h) =>
+          return(p)
+          <+> {
+            let* shrunk = shrink_pat(p);
+            return(StandardPat(shrunk, h));
+          }
         | ApPat(p1, p2) =>
           {
             of_list([p1, p2]);
@@ -1307,6 +1327,18 @@ and shrink_pat: QCheck.Shrink.t(pat) =
           <+> {
             let* shrunk = shrink_pat(p2);
             return(ConsPat(p1, shrunk));
+          }
+        | AddPat(p1, p2) =>
+          {
+            of_list([p1, p2]);
+          }
+          <+> {
+            let* shrunk = shrink_pat(p1);
+            return(AddPat(shrunk, p2));
+          }
+          <+> {
+            let* shrunk = shrink_pat(p2);
+            return(AddPat(p1, shrunk));
           }
         | TupLabelPat(p1, p2) =>
           {

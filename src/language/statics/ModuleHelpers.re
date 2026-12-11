@@ -296,13 +296,15 @@ let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
   | ListLit(_)
   | Constructor(_)
   | Cons(_)
+  | Add(_)
   | Tuple(_)
   | Label(_)
   | TupLabel(_)
   | Parens(_)
   | Projector(_)
   | Ap(_)
-  | Asc(_) => pat
+  | Asc(_)
+  | Standard(_) => pat
   };
 
 let wrap_item =

@@ -48,7 +48,9 @@ let is_evaluated = (ob: Obligation.t): bool =>
 /* --- Section A: the six statements ------------------------------------- */
 
 /* Each is the corresponding `Axioms.re` entry transcribed into surface
- * syntax, identical up to binder names (a/b -> a1/b1). The Axioms.re
+ * syntax, identical up to binder names (a/b -> a1/b1) and their `Int`
+ * annotations: splitting on `a1 != 0` needs it standard, which the
+ * routine sees only when it knows `a1` isn't a function. The Axioms.re
  * builder is quoted above each one so the correspondence is checkable by
  * eye. `==>` is right-associative, and the nested antecedent is written
  * without parentheses, the shape `Axioms.foralls` builds.
@@ -57,22 +59,22 @@ let is_evaluated = (ob: Obligation.t): bool =>
  * (`ProofRule.BoolReading`). */
 
 /* forall("a", gt0(a) ==>> neq0(a)) */
-let stmt_nonzero_of_pos = "forall a1 -> a1 > 0 ==> a1 != 0";
+let stmt_nonzero_of_pos = "forall a1: Int -> a1 > 0 ==> a1 != 0";
 
 /* forall("a", lt0(a) ==>> neq0(a)) */
-let stmt_nonzero_of_neg = "forall a1 -> a1 < 0 ==> a1 != 0";
+let stmt_nonzero_of_neg = "forall a1: Int -> a1 < 0 ==> a1 != 0";
 
 /* foralls(["a","b"], neq0(a) ==>> (neq0(b) ==>> neq0(mul(a,b)))) */
-let stmt_nonzero_mul = "forall a1 -> forall b1 -> a1 != 0 ==> b1 != 0 ==> a1 * b1 != 0";
+let stmt_nonzero_mul = "forall a1: Int -> forall b1: Int -> a1 != 0 ==> b1 != 0 ==> a1 * b1 != 0";
 
 /* foralls(["a","b"], gt0(a) ==>> (gt0(b) ==>> gt0(mul(a,b)))) */
-let stmt_pos_mul = "forall a1 -> forall b1 -> a1 > 0 ==> b1 > 0 ==> a1 * b1 > 0";
+let stmt_pos_mul = "forall a1: Int -> forall b1: Int -> a1 > 0 ==> b1 > 0 ==> a1 * b1 > 0";
 
 /* foralls(["a","b"], gt0(a) ==>> (gt0(b) ==>> gt0(add(a,b)))) */
-let stmt_pos_add = "forall a1 -> forall b1 -> a1 > 0 ==> b1 > 0 ==> a1 + b1 > 0";
+let stmt_pos_add = "forall a1: Int -> forall b1: Int -> a1 > 0 ==> b1 > 0 ==> a1 + b1 > 0";
 
 /* foralls(["a","b"], gt0(a) ==>> (geq0(b) ==>> gt0(pow(a,b)))) */
-let stmt_pow_pos = "forall a1 -> forall b1 -> a1 > 0 ==> b1 >= 0 ==> a1 ** b1 > 0";
+let stmt_pow_pos = "forall a1: Int -> forall b1: Int -> a1 > 0 ==> b1 >= 0 ==> a1 ** b1 > 0";
 
 let theorem = (name: string, stmt: string, proof: string): string =>
   "theorem " ++ name ++ " = " ++ stmt ++ " proof " ++ proof ++ " in " ++ name;
@@ -107,9 +109,9 @@ let theorem = (name: string, stmt: string, proof: string): string =>
  *     `| 0 => | n =>` (a literal and a catch-all,
  *     `test_pin_no_numeric_induction_hypothesis`), so the catch-all
  *     branch reproduces the original goal with no inductive hypothesis.
- *   - Algebrite doesn't close it: a boolean comparison isn't arithmetic
- *     the CAS verifies, so the step's equation is left open
- *     (`test_algebrite_leaves_the_lemma_open`). */
+ *   - `algebra` doesn't close it: Z3 sees no facts in scope, and it
+ *     can't read `a1`, whose binder has no type, so the step is refused
+ *     (`test_algebra_leaves_the_lemma_open`). */
 let partial_proof = (antecedents: list(string), predicate: string): string =>
   List.fold_right(
     ~f=(a, rest) => "assume h = " ++ a ++ " => " ++ rest,
@@ -342,10 +344,10 @@ let test_pin_no_numeric_induction_hypothesis = () => {
   };
 };
 
-/* (C3) Algebrite can't prove a closure lemma. `algebra true` on
- * `a1 != 0` is a boolean comparison, not Int arithmetic the CAS
- * verifies, so the step is refused. */
-let test_algebrite_leaves_the_lemma_open = () => {
+/* (C3) `algebra` can't prove a closure lemma. `algebra true` on
+ * `a1 != 0` is refused: `a1`'s binder has no type, so Z3 can't read it,
+ * and Z3 doesn't see the hypothesis `a1 > 0` anyway. */
+let test_algebra_leaves_the_lemma_open = () => {
   let (pm, proof) =
     run_named(
       "t",
@@ -357,7 +359,7 @@ let test_algebrite_leaves_the_lemma_open = () => {
     );
   Alcotest.check(
     Alcotest.bool,
-    "an unverified Algebrite rewrite is refused",
+    "an unverified algebra rewrite is refused",
     true,
     has_mark_kind(
       pm,
@@ -372,7 +374,7 @@ let test_algebrite_leaves_the_lemma_open = () => {
 /* (C4) A nested antecedent in parentheses, as `Axioms.re`'s `==>>`
  * reads, is introduced as the bare one is. */
 let test_parens_nested_antecedent_introduced = () => {
-  let parenthesised = "forall a1 -> forall b1 -> a1 != 0 ==> (b1 != 0 ==> a1 * b1 != 0)";
+  let parenthesised = "forall a1: Int -> forall b1: Int -> a1 != 0 ==> (b1 != 0 ==> a1 * b1 != 0)";
   let (pm, proof) =
     run_named(
       "t",
@@ -618,9 +620,9 @@ let tests = (
       test_pin_no_numeric_induction_hypothesis,
     ),
     test_case(
-      "an unverified Algebrite rewrite leaves the lemma open",
+      "an unverified algebra rewrite is refused",
       `Quick,
-      test_algebrite_leaves_the_lemma_open,
+      test_algebra_leaves_the_lemma_open,
     ),
     test_case(
       "a nested antecedent in parentheses is introduced",

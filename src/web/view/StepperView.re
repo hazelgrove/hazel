@@ -308,11 +308,12 @@ module Update = {
     };
 
   /* The part of the goal selected, when it is less than all of it. */
-  let selected_part = (goal: Picker.Goal.t): option(Exp.t) =>
+  let selected_part = (goal: Picker.Goal.t): option(Occurrence.t) =>
     switch (Picker.Goal.selected(goal)) {
-    | Some(part) when !Id.equal(Exp.rep_id(part), Exp.rep_id(goal.written)) =>
-      Some(part)
-    | Some(_)
+    | Some(Node(node))
+        when Id.equal(Exp.rep_id(node), Exp.rep_id(goal.written)) =>
+      None
+    | Some(part) => Some(part)
     | None => None
     };
 
@@ -344,12 +345,16 @@ module Update = {
       | ([_, ..._], []) => false
       };
     let path_of = (node: Exp.t) => path(Exp.rep_id(node), goal.written);
+    let selected =
+      Option.bind(selected_part(goal), ~f=part =>
+        path_of(Occurrence.node(part))
+      );
     let acted =
       switch (acts_on) {
       | Some(node) => path_of(node)
       | None => Some([])
       };
-    switch (Option.bind(selected_part(goal), ~f=path_of), acted) {
+    switch (selected, acted) {
     | (Some(selected), Some(acted)) =>
       follow(is_prefix(acted, selected) ? acted : selected, result)
       |> Option.value(~default=result)
@@ -365,6 +370,12 @@ module Update = {
   let shown_ghost = (_goal: Picker.Goal.t, g: Picker.Ghost.t): Exp.t =>
     g.result;
 
+  /* A part as the goal editor marks it. */
+  let ends = (part: Occurrence.t): StepperEditor.Deco.part => {
+    let (first, last) = Occurrence.ends(part);
+    (Exp.rep_id(first), Exp.rep_id(last));
+  };
+
   /* What the box's text asks for against `goal`: a search for it as a
    * goal and the uses of every rule, or, when it names a rule, that
    * rule's uses alone. With part of the goal selected, the text is that
@@ -374,25 +385,30 @@ module Update = {
   let search =
       (~new_goal=false, goal: Picker.Goal.t, box: Model.box): Model.box => {
     let part = selected_part(goal);
-    let typed = wanted(box.editor);
-    let wanted =
+    let start = typed =>
       switch (part) {
-      | Some(part) =>
-        Option.map(
-          ~f=
-            typed =>
-              Exp.map_term(
-                ~f_exp=
-                  (cont, e) =>
-                    Id.equal(Exp.rep_id(e), Exp.rep_id(part))
-                      ? typed : cont(e),
-                goal.written,
-              ),
-          wanted(box.editor),
+      | Some(Node(node)) =>
+        Some(
+          StepSearch.start(
+            goal,
+            ~selected=Some((Exp.rep_id(node), typed)),
+            ~wanted=Occurrence.replace(Node(node), goal.written, typed),
+          ),
         )
-      | None => wanted(box.editor)
+      | Some(Run(_) as run) =>
+        Picker.Goal.target(goal, run)
+        |> Option.map(~f=at =>
+             StepSearch.start_within(goal, at, ~wanted=typed)
+           )
+      | None => Some(StepSearch.start(goal, ~selected=None, ~wanted=typed))
       };
-    let at = Option.map(~f=Exp.rep_id, part);
+    let same_part = (a, b) =>
+      switch (a, b) {
+      | (Some(a), Some(b)) => Occurrence.same(a, b)
+      | (None, None) => true
+      | (Some(_), None)
+      | (None, Some(_)) => false
+      };
     let rule =
       switch (typed_name(box.editor)) {
       | Some(name)
@@ -405,18 +421,7 @@ module Update = {
     {
       ...box,
       search:
-        rule == None
-          ? Option.map(
-              ~f=
-                wanted =>
-                  StepSearch.start(
-                    goal,
-                    ~selected=Option.both(at, typed),
-                    ~wanted,
-                  ),
-              wanted,
-            )
-          : None,
+        rule == None ? Option.bind(wanted(box.editor), ~f=start) : None,
       suggestions:
         switch (box.suggestions) {
         | _ when Model.is_empty(box) => None
@@ -424,10 +429,13 @@ module Update = {
          * the next step. */
         | _ when goal.settings.evaluation.write_out_steps => None
         | Some(suggestions)
-            when suggestions.rule == rule && suggestions.at == at && !new_goal =>
+            when
+              suggestions.rule == rule
+              && same_part(suggestions.at, part)
+              && !new_goal =>
           Some(suggestions)
         | Some(_)
-        | None => Some(StepSearch.Suggestions.start(~rule, ~at))
+        | None => Some(StepSearch.Suggestions.start(~rule, ~at=part))
         },
       chosen: None,
       generation: box.generation + 1,
@@ -558,7 +566,8 @@ module Update = {
     let goal = local.goal;
     let previewing =
       Option.bind(local.box, ~f=previewed(goal))
-      |> Option.bind(~f=Picker.Goal.drawn_id(goal));
+      |> Option.bind(~f=Picker.Goal.drawn_id(goal))
+      |> Option.map(~f=id => (id, id));
     let offers = !goal.settings.evaluation.write_out_steps;
     let deco =
       StepperEditor.Deco.update(
@@ -567,7 +576,7 @@ module Update = {
           next_steps: offers ? Picker.Goal.step_ids(goal) : [],
           refls: offers ? List.map(~f=Exp.rep_id, goal.refls) : [],
           acts_on,
-          selected: Option.map(~f=Exp.rep_id, selected_part(goal)),
+          selected: Option.map(~f=ends, selected_part(goal)),
           previewing,
         },
         local.deco,
@@ -616,7 +625,7 @@ module Update = {
           ...local.goal,
           editor,
         };
-        let part = goal => Option.map(~f=Exp.rep_id, selected_part(goal));
+        let part = goal => Option.map(~f=ends, selected_part(goal));
         set({
           ...local,
           goal,
@@ -720,7 +729,7 @@ module Update = {
           when generation == box.generation && Model.running(box) =>
         let deadline = JsUtil.precise_timestamp() +. slice_ms;
         let continue_ = () => JsUtil.precise_timestamp() < deadline;
-        set_box({
+        let ran = {
           ...box,
           search:
             Option.map(
@@ -741,6 +750,12 @@ module Update = {
               ~f=StepSearch.Suggestions.run(~continue_, local.goal),
               box.suggestions,
             ),
+        };
+        /* While Z3 is loading, an algebra check has no answer, so a slice
+         * may have passed over steps it would find with one. Its work is
+         * dropped, and the slice runs again. */
+        set_box({
+          ...Z3Js.Page.loading() ? box : ran,
           generation: generation + 1,
         })
         |> return_quiet;
@@ -1436,6 +1451,7 @@ module View = {
       | Definedness => ("÷", "definedness")
       | Premise => ("⇒", "premise")
       | Citation => ("↗", "unfinished theorem")
+      | Standardness => ("!!", "standardness")
       };
 
     let dot = (~toggle: Ui_effect.t(unit), ob: Obligation.t) => {
@@ -1446,7 +1462,14 @@ module View = {
           Attr.classes(
             ["condition-dot"]
             @ (unproven ? ["unproven"] : [])
-            @ (ob.kind == Citation ? ["citation"] : []),
+            @ (
+              switch (ob.kind) {
+              | Citation => ["citation"]
+              | Standardness => ["standardness"]
+              | Definedness
+              | Premise => []
+              }
+            ),
           ),
           Attr.title(
             "Side condition, "
@@ -1509,8 +1532,19 @@ module View = {
             @ [Attr.title(e.title)],
           [Node.text(e.label)],
         );
+      /* A `!!` closed by a quantified fact holds as an instance of it. */
+      let is_quantified = (fact: Exp.t) =>
+        switch (Exp.term_of(ProofSyntax.unwrap(fact))) {
+        | Forall(_) => true
+        | _ => false
+        };
       let rows =
         switch (ob.discharge, Obligation.remote_fact(ob)) {
+        | (Remote(_), Some((name, fact)))
+            when
+              Poly.equal(ob.kind, Obligation.Standardness)
+              && is_quantified(fact) =>
+          closed("an instance of " ++ name)
         | (Remote(_), Some((name, _))) => closed(name)
         | (Remote(_), None) => closed("a fact in scope")
         | (Evaluated, _) => closed("by evaluation")

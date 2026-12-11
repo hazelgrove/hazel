@@ -52,14 +52,19 @@ type t =
   /* Revert: a `with` clause was supplied but the in-scope fact has no
    * `forall` to eliminate. */
   | RevertFactNotQuantified({var: string})
-  /* Algebrite: Float-typed rewrites are refused, because the CAS's field
-   * laws are false for IEEE floats. */
+  /* Algebra: Float-typed rewrites are refused, because Z3's arithmetic
+   * isn't IEEE arithmetic. */
   | FloatAlgebrite
-  /* Algebrite: the CAS finds the goal and the replacement different. */
-  | AlgebraDiffers
-  /* Algebrite: the step is outside what the CAS verifies (Int or Nat
-   * arithmetic over variables of that type), so it is refused rather
-   * than taken on trust. */
+  /* Algebra: the goal mentions a function's parameter under the `fun`
+   * that binds it, which may stand for an unfinished computation
+   * (`SemanticCtx.unevaluated`). Z3's arithmetic holds only for values:
+   * `x - x == 0` is false when `x` diverges. */
+  | AlgebraUnevaluated({var: string})
+  /* Algebra: Z3 doesn't prove the goal equal to the replacement, so the
+   * step is refused rather than taken on trust. The step may be false,
+   * take more than Z3's work limit, or be outside what Z3 reads
+   * (`ProofCheck.Algebra`): there is no disproof, so these read the
+   * same. */
   | AlgebraUnverified
   /* Focus: the goal has no match of `selector` at `index`, counting
    * matches from 0, left to right. */

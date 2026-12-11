@@ -396,6 +396,7 @@ module rec Exp: {
     | TypAp(e, ty) => typ_ap(of_menhir_ast(e), Typ.of_menhir_ast(ty))
     | UnOp(op, e) =>
       un_op(Operators.op_un_of_menhir_ast(op), of_menhir_ast(e))
+    | Standard(e) => standard(of_menhir_ast(e))
     | DynamicErrorHole(e, s) =>
       dynamic_error_hole(
         of_menhir_ast(e),
@@ -461,6 +462,7 @@ module rec Exp: {
       Filter(FilterAction.of_core(act), of_core(pat), of_core(body))
     | TypAp(e, ty) => TypAp(of_core(e), Typ.of_core(ty))
     | UnOp(op, e) => UnOp(Operators.of_core_op_un(op), of_core(e))
+    | Standard(e) => Standard(of_core(e))
     | DynamicErrorHole(e, s) =>
       DynamicErrorHole(
         of_core(e),
@@ -877,6 +879,7 @@ and Pat: {
       |> multi_hole
     | AtomPat(c) => basic(c)
     | AscPat(p, t) => asc(of_menhir_ast(p), Typ.of_menhir_ast(t))
+    | StandardPat(p, h) => standard(of_menhir_ast(p), of_menhir_ast(h))
     | VarPat(x) => var(x)
     | ConstructorPat(x, ty) =>
       constructor(x, Option.map(~f=Option.map(~f=Typ.of_menhir_ast), ty))
@@ -884,6 +887,7 @@ and Pat: {
     | ParenPat(p) => parens(of_menhir_ast(p))
     | ApPat(pat1, pat2) => ap(of_menhir_ast(pat1), of_menhir_ast(pat2))
     | ConsPat(p1, p2) => cons(of_menhir_ast(p1), of_menhir_ast(p2))
+    | AddPat(p1, p2) => add(of_menhir_ast(p1), of_menhir_ast(p2))
     | EmptyHolePat => empty_hole()
     | WildPat => wild()
     | LabelPat(s) => label(s)
@@ -906,6 +910,7 @@ and Pat: {
       ConstructorPat(x, Option.map(~f=Option.map(~f=Typ.of_core), ty))
     | Tuple(l) => TuplePat(List.map(~f=of_core, l))
     | Cons(p1, p2) => ConsPat(of_core(p1), of_core(p2))
+    | Add(p1, p2) => AddPat(of_core(p1), of_core(p2))
     | ListLit(l) => ListPat(List.map(~f=of_core, l))
     | Ap(p1, p2) => ApPat(of_core(p1), of_core(p2))
     | EmptyHole => EmptyHolePat
@@ -921,6 +926,7 @@ and Pat: {
         ps,
       )
     | Asc(p, t) => AscPat(of_core(p), Typ.of_core(t))
+    | Standard(p, h) => StandardPat(of_core(p), of_core(h))
     | Parens(p) => ParenPat(of_core(p))
     | Label(s) => LabelPat(s)
     | ExplicitNonlabel => ExplicitNonlabel

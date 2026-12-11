@@ -682,6 +682,12 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
         )
 
       // Unary operations
+      | Standard(e) =>
+        handle_unary(
+          ~cost=2, // "!!"
+          ~make_term=e' => Standard(e'),
+          e,
+        )
       | UnOp(Bool(Not), e) =>
         handle_unary(
           ~cost=2, // "! " (op + space)
@@ -1372,6 +1378,17 @@ and abbreviate_pat = (pat: Pat.t): Pat.t => {
           };
         }
 
+      | Add(p1, p2) =>
+        if (available^ < 3) {
+          available := available^ - ellipsis_cost;
+          Invalid(flat_ellipses);
+        } else {
+          available := available^ - 3; // " + "
+          let p1' = abbreviate_pat(p1);
+          let p2' = abbreviate_pat(p2);
+          Add(p1', p2');
+        }
+
       | Ap(p1, p2) =>
         if (available^ < 3) {
           available := available^ - ellipsis_cost;
@@ -1396,6 +1413,7 @@ and abbreviate_pat = (pat: Pat.t): Pat.t => {
           };
         }
 
+      | Standard(p, h) => Standard(abbreviate_pat(p), h)
       | Asc(p, t1) =>
         if (available^ < 3) {
           available := available^ - ellipsis_cost;

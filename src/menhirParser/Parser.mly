@@ -93,6 +93,7 @@ open AST
 %token L_AND
 %token L_OR
 %token L_NOT
+%token STANDARD
 (*bitwise ops*)
 %token COMMA
 %token COLON
@@ -202,7 +203,7 @@ open AST
 %right  CONS
 
 %left PLUS MINUS PLUS_FLOAT MINUS_FLOAT TUPLE_EXTENSION
-%left DIVIDE TIMES TIMES_FLOAT DIVIDE_FLOAT L_NOT
+%left DIVIDE TIMES TIMES_FLOAT DIVIDE_FLOAT L_NOT STANDARD
 
 %right POWER POWER_FLOAT
 %nonassoc UMINUS   /* Unary minus (prefix) */
@@ -434,15 +435,15 @@ funAscAtom:
     | UNIT; COLON; t = ascTyp; { AscPat(TuplePat([]), t) } %prec PAT_ASC
     | UNIT; COLON; t = ascTyp; CONCAVE_HOLE; q = patOnlyAtom; { BinHolePat(AscPat(TuplePat([]), t), q) }
 
-(* KNOWN CONFLICT FAMILIES: 58 shift/reduce states and 2 reduce/reduce
+(* KNOWN CONFLICT FAMILIES: 58 shift/reduce states and 3 reduce/reduce
    states, all resolved by menhir's defaults and pinned by the
    MenhirParser/MenhirFuzz/MenhirCorpus differential suites.
-   1. Fun parameters (2 states). After `FUN nonAscriptingPat`, CONS
-      shifts (s/r), and COLON/CONCAVE_HOLE reduce to funConsPat rather
-      than to a generic `pat` (r/r: funConsPat comes first in the
-      grammar), so all three stay parameter-level. After `FUN UNIT`,
-      COLON shifts into the ascribed-unit parameter (s/r). MakeTerm
-      parity.
+   1. Fun parameters (3 states). After `FUN nonAscriptingPat` or a
+      parameter-level `p +`, PLUS/CONS/COLON/CONCAVE_HOLE reduce to
+      funAddPat/funConsPat rather than to a generic `pat` (r/r: those
+      come first in the grammar), so all four stay parameter-level.
+      After `FUN UNIT`, COLON shifts into the ascribed-unit parameter
+      (s/r). MakeTerm parity.
    2. 52 s/r states on UNIT after a complete exp or pat: `()` could be
       a nullary application of what came before. Shift continues the
       inner exp, which is MakeTerm parity. The `exp ⧖ exp` and
@@ -454,8 +455,13 @@ funAscAtom:
       either wins.
    Adding grammar rules? Rerun the three suites; do not trust silence. *)
 funConsPat:
+    | p = funAddPat; { p }
+    | p = funAddPat; CONS; rest = funConsPat; { ConsPat(p, rest) }
+
+(* `+` binds tighter than `::` and associates left, as in `pat`. *)
+funAddPat:
     | p = nonAscriptingPat; { p }
-    | p = nonAscriptingPat; CONS; rest = funConsPat; { ConsPat(p, rest) }
+    | p = funAddPat; PLUS; q = nonAscriptingPat; { AddPat(p, q) }
 
 funPat:
     | p = funAscElem; { p }
@@ -466,9 +472,11 @@ funPat:
 pat:
     | p1 = pat; COLON; t1 = typ;  { AscPat(p1, t1) } %prec PAT_ASC
     | p1 = pat; COLON; t1 = typ; CONCAVE_HOLE; q = patOnlyAtom { BinHolePat(AscPat(p1, t1), q) }
+    | p1 = pat; STANDARD; h = pat;  { StandardPat(p1, h) }
     (* | p1 = pat; AS; p2 = pat; { AsPat(p1, p2) } *)
     | p1 = pat; CONS; p2 = pat { ConsPat(p1, p2) } 
     | p1 = pat; CONCAVE_HOLE; p2 = pat { BinHolePat(p1, p2) }
+    | p1 = pat; PLUS; p2 = pat { AddPat(p1, p2) }
     | p = nonAscriptingPat; { p }
 
 
@@ -575,6 +583,7 @@ tpat:
 unExp:
     | MINUS; e = exp {UnOp(Int(Minus), e)} %prec UMINUS
     | L_NOT; e = exp {UnOp(Bool(Not), e)}
+    | STANDARD; e = exp {Standard(e)}
 
 tupExpEntry:
     | e = exp {e}

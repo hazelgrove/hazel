@@ -336,14 +336,14 @@ let tests = (
       },
     ),
     test_case(
-      "a rule that only wraps a part, as `rewriteleft not_not` turns b into !!b, isn't tried",
+      "a rule that only wraps a part, as `rewriteleft not_not` turns b into !(!b), isn't tried",
       `Quick,
       () =>
       check(
         steps,
         "steps",
         None,
-        found(search(goal(arithmetic), "!!((1 + 1) * 2 == 4)")),
+        found(search(goal(arithmetic), "!(!((1 + 1) * 2 == 4))")),
       )
     ),
     test_case(
@@ -766,6 +766,34 @@ let tests = (
       },
     ),
     test_case(
+      "with a run selected, the steps found go in a focus on the run",
+      `Quick,
+      () => {
+        let f = Fixture.mk("theorem t = 1 + 2 + 3 == 6 proof ? in t");
+        let row = first(f.rows);
+        let f = Test_StepperView.Runs.select(f, row, ~from="2", ~to_="3");
+        let f = Fixture.act(f, (row.key, BoxEditor(Perform(Paste("5")))));
+        let box = (f: Fixture.t) =>
+          switch (Fixture.local(f, row).box) {
+          | Some(box) => box
+          | None => Alcotest.fail("no box")
+          };
+        let rec slices = (n, f: Fixture.t) =>
+          Web.StepperView.Model.running(box(f)) && n < 100
+            ? slices(
+                n + 1,
+                Fixture.act(f, (row.key, SearchSlice(box(f).generation))),
+              )
+            : box(f);
+        check(
+          steps,
+          "found",
+          Some(["at 2 + $e do step end"]),
+          Option.bind(slices(0, f).search, ~f=s => found(s)),
+        );
+      },
+    ),
+    test_case(
       "run in slices, the search finds what it finds in one go",
       `Quick,
       () => {
@@ -798,6 +826,27 @@ let tests = (
       },
     ),
     test_case(
+      "typing stand completes to the rule closing !! goals",
+      `Quick,
+      () => {
+        let g =
+          goal("theorem t = forall (x : Int) -> !!(x + 1) proof ? in t");
+        check(
+          bool,
+          "standard is offered",
+          true,
+          Search.items(g, ~typed_name=Some("stand"), None)
+          |> List.exists(~f=(item: Search.item) =>
+               switch (item) {
+               | Complete(name) => String.equal(name, "standard")
+               | Use(_)
+               | Reach(_) => false
+               }
+             ),
+        );
+      },
+    ),
+    test_case(
       "typing nat_ completes to the Nat rules",
       `Quick,
       () => {
@@ -808,7 +857,12 @@ let tests = (
         check(
           list(string),
           "completions",
-          ["nat_add_sub", "nat_succ_ne_zero"],
+          [
+            "nat_mod_standard",
+            "nat_div_standard",
+            "nat_add_sub",
+            "nat_succ_ne_zero",
+          ],
           Search.items(g, ~typed_name=Some("nat_"), None)
           |> List.filter_map(~f=(item: Search.item) =>
                switch (item) {
@@ -835,6 +889,41 @@ theorem t = forall us: [Crop] -> size(Seed :: harvest(us)) == 1 + size(harvest(u
           "steps",
           Some(["at size(Seed:: harvest(us)) do step end"]),
           found(search(g, "1 + size(harvest(us)) == 1 + size(harvest(us))")),
+        );
+      },
+    ),
+    test_case(
+      "the algebra check that the stepper asks Z3",
+      `Quick,
+      () => {
+        let g =
+          goal("theorem t = forall (x : Int) -> x + x == 2 * x proof ? in t");
+        let equal = (a, b) =>
+          Web.RewriteChecker.check_rewrite(typed(g, a), typed(g, b));
+        check(
+          bool,
+          "a polynomial identity",
+          true,
+          equal("x * (x + 1)", "x * x + x"),
+        );
+        check(bool, "unequal polynomials", false, equal("x + 1", "x"));
+        check(
+          bool,
+          "where the divisor is nonzero",
+          true,
+          equal("x / x", "1"),
+        );
+        check(
+          steps,
+          "its step is found",
+          Some(["at x + x do algebra 2 * x end end"]),
+          found(
+            search(
+              ~algebra=Web.RewriteChecker.check_rewrite,
+              g,
+              "2 * x == 2 * x",
+            ),
+          ),
         );
       },
     ),

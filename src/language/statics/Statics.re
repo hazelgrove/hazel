@@ -829,6 +829,16 @@ and uexp_to_info_map =
         ~probe_targets=e.probe_targets,
         m,
       );
+    | Standard(e) =>
+      let (e, e_elab, m) = go(~ana=syn, e, m);
+      add(
+        ~elab_term=Standard(e_elab) |> rewrap,
+        ~elab_syn_ty=Atom(Bool) |> Typ.temp,
+        ~marks=[],
+        ~co_ctx=e.co_ctx,
+        ~probe_targets=e.probe_targets,
+        m,
+      );
     | UnOp(op, e) =>
       let op = Operators.replace_un_op(op, ctx.use_mode); // Replace op if necessary due to `use`
       /* Re-kind numeric negation by the analyzed class, else by the
@@ -2961,6 +2971,8 @@ and upat_to_info_map =
       ~under_ascription: bool=false,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       ~warn_unused: bool=true,
+      /* A proof's `forall` step, where `p !! h` may name a fact. */
+      ~in_forall_step: bool=false,
       upat: Pat.t,
       m: Map.t,
     )
@@ -3059,6 +3071,7 @@ and upat_to_info_map =
         ~duplicate_bindings=[],
         ~ana=ana,
         ~under_ascription=false,
+        ~in_forall_step=false,
         upat: Pat.t,
         m: Map.t,
       ) => {
@@ -3072,6 +3085,7 @@ and upat_to_info_map =
       ~under_ascription,
       ~probe_ids,
       ~warn_unused,
+      ~in_forall_step,
       upat,
       m: Map.t,
     );
@@ -3314,6 +3328,57 @@ and upat_to_info_map =
         ~probe_targets=
           SubexpProbeTargets.union_all([hd.probe_targets, tl.probe_targets]),
         ~constraint_=Coverage.Constraint.cons(hd.constraint_, tl.constraint_),
+        m,
+      );
+    | Add(p1, p2) =>
+      let cls: Atom.cls =
+        switch (Typ.is_ana_atom(ana), ctx.use_mode) {
+        | (Some((Int | Nat | SInt | Float) as cls), _) => cls
+        | (_, Some(Nat)) => Nat
+        | (_, Some(SInt)) => SInt
+        | (_, Some(Float)) => Float
+        | (_, Some(Int) | None) => Int
+        };
+      let num_ty = Atom(cls) |> Typ.temp;
+      let (p1, p1_elab, m) = go(~ctx, ~ana=num_ty, p1, m);
+      let (p2, p2_elab, m) = go(~ctx=p1.ctx, ~ana=num_ty, p2, m);
+      let consts = (
+        Pat.Addition.const(p1_elab),
+        Pat.Addition.const(p2_elab),
+      );
+      let marks: list(Mark.t) =
+        switch (cls, consts) {
+        | (Float, _) => [BadAddPattern(Float)]
+        | (_, (None, None)) => [BadAddPattern(NoConstant)]
+        | _ => []
+        };
+      /* Adding a constant is a bijection on Int and SInt, so `p + k`
+         covers what `p` does. */
+      let constraint_: Coverage.Constraint.t =
+        switch (consts) {
+        | (Some(c1), Some(c2)) =>
+          switch (Pat.Addition.plus(c1, c2)) {
+          | Some(Int(n) | Nat(n)) => BigInt(n)
+          | Some(SInt(n)) => SInt(n)
+          | Some(Float(_) | Bool(_) | String(_))
+          | None => Truth
+          }
+        | (Some(Nat(k)), None) =>
+          Coverage.Constraint.plus_nat(k, p2.constraint_)
+        | (None, Some(Nat(k))) =>
+          Coverage.Constraint.plus_nat(k, p1.constraint_)
+        | (Some(_), None) => p2.constraint_
+        | (None, Some(_)) => p1.constraint_
+        | (None, None) => Truth
+        };
+      add(
+        ~elab_term=Add(p1_elab, p2_elab) |> rewrap,
+        ~elab_syn_ty=num_ty,
+        ~marks,
+        ~ctx=p2.ctx,
+        ~probe_targets=
+          SubexpProbeTargets.union_all([p1.probe_targets, p2.probe_targets]),
+        ~constraint_,
         m,
       );
     | Wild =>
@@ -3747,7 +3812,8 @@ and upat_to_info_map =
         m,
       )
     | Parens(p) =>
-      let (p, p_elab, m) = go(~ctx, ~ana, p, ~duplicate_bindings, m);
+      let (p, p_elab, m) =
+        go(~ctx, ~ana, ~in_forall_step, p, ~duplicate_bindings, m);
       add(
         ~elab_term=Parens(p_elab) |> rewrap,
         ~elab_syn_ty=p.elab_syn_ty,
@@ -3830,6 +3896,29 @@ and upat_to_info_map =
         ~elab_term=Asc(p_elab, Typ.normalize(ctx, ann.user_term)) |> rewrap,
         ~elab_syn_ty=ann_ty,
         ~marks=[],
+        ~ctx=p.ctx,
+        ~probe_targets=p.probe_targets,
+        ~constraint_=p.constraint_,
+        m,
+      );
+    | Standard(p, h) =>
+      let (p, p_elab, m) = go(~ctx, ~ana, p, ~duplicate_bindings, m);
+      /* `h` names a fact, not a variable: it is walked for its info, and
+         its ctx is discarded. */
+      let (_, h_elab, m) =
+        upat_to_info_map(
+          ~is_synswitch,
+          ~ctx,
+          ~co_ctx=CoCtx.of_bindings(Pat.bindings(h)),
+          ~ancestors=ancestors_inclusive,
+          ~probe_ids,
+          h,
+          m,
+        );
+      add(
+        ~elab_term=Standard(p_elab, h_elab) |> rewrap,
+        ~elab_syn_ty=p.elab_syn_ty,
+        ~marks=in_forall_step ? [] : [Mark.StandardFactOutsideForall],
         ~ctx=p.ctx,
         ~probe_targets=p.probe_targets,
         ~constraint_=p.constraint_,
@@ -4616,12 +4705,14 @@ and proof_to_info_map =
       e,
       m,
     );
-  let go_pat = (~co_ctx=CoCtx.empty, ~ana=?, p: Pat.t, m: Map.t) =>
+  let go_pat =
+      (~co_ctx=CoCtx.empty, ~ana=?, ~in_forall_step=?, p: Pat.t, m: Map.t) =>
     upat_to_info_map(
       ~is_synswitch=false,
       ~ctx,
       ~co_ctx,
       ~ana?,
+      ~in_forall_step?,
       ~ancestors=ancestors_inclusive,
       p,
       m,
@@ -4631,8 +4722,14 @@ and proof_to_info_map =
      as often as by name, so they count as used. Fact names
      (`assume h = P`, `alias`) bind in the theorem namespace, not the variable one, so no
      unused-variable warning applies to them either. */
-  let go_binder = (~ana=?, p: Pat.t, m: Map.t) =>
-    go_pat(~co_ctx=CoCtx.of_bindings(Pat.bindings(p)), ~ana?, p, m);
+  let go_binder = (~ana=?, ~in_forall_step=?, p: Pat.t, m: Map.t) =>
+    go_pat(
+      ~co_ctx=CoCtx.of_bindings(Pat.bindings(p)),
+      ~ana?,
+      ~in_forall_step?,
+      p,
+      m,
+    );
   let go_prop = (e: Exp.t, m: Map.t): (Exp.t, Map.t) => {
     let (_, e, m) = go_exp(~ana=Atom(Bool) |> Typ.temp, e, m);
     (e, m);
@@ -5014,7 +5111,8 @@ and proof_to_info_map =
        the statement was walked. Without it the binder is `Unknown`, and
        so are the case patterns of an `induction` on it, which then has
        no inductive hypotheses (`Induction.hypotheses` reads their types
-       from here). */
+       from here). `p !! h` names the fact `!!p` for the body, as the
+       checker does. */
     let rec peel = (g: Exp.t) =>
       switch (Exp.term_of(g)) {
       | Parens(inner) => peel(inner)
@@ -5027,9 +5125,24 @@ and proof_to_info_map =
         Map.lookup_pat(IdTagged.rep_id(gp), m)
         |> Option.map(~f=(info: Info.pat) => info.ty)
       );
-    let (pat_info, pat, m) = go_binder(~ana?, pat, m);
+    let (pat_info, pat, m) = go_binder(~ana?, ~in_forall_step=true, pat, m);
+    let body_ctx =
+      switch (Pat.standard_fact(pat)) {
+      | Some((p, h)) =>
+        switch (fact_name(h)) {
+        | Some(h) =>
+          with_fact(
+            ~ctx=pat_info.ctx,
+            h,
+            ~id=IdTagged.rep_id(pat),
+            Exp.standard_fact(p),
+          )
+        | None => pat_info.ctx
+        }
+      | None => pat_info.ctx
+      };
     let (body, m) =
-      go(~ctx=pat_info.ctx, ~goal=?Option.map(~f=snd, peeled), body, m);
+      go(~ctx=body_ctx, ~goal=?Option.map(~f=snd, peeled), body, m);
     add(Forall(pat, body), m);
   | Assume(e, name, body) =>
     let (e_elab, m) = go_prop(e, m);
@@ -5119,12 +5232,13 @@ and proof_to_info_map =
 };
 
 /* The built-in axioms every program can cite. Their statements are rules
-   in `Axioms.axioms`, hence `prop: None`. The names are copied rather than
+   in `Axioms.v`, hence `prop: None`. The names are copied rather than
    read from there because `Axioms` depends on this module (through
    `ProofCtx` and `ProofRule`); keep the two in sync. */
 let initial_theorems: list(Ctx.theorem_entry) =
   [
     "refl",
+    "standard",
     "impl_def",
     "and_comm",
     "or_comm",
@@ -5150,6 +5264,18 @@ let initial_theorems: list(Ctx.theorem_entry) =
     /* Nat. */
     "nat_succ_ne_zero",
     "nat_add_sub",
+    /* Standardness of partial primitives (`Axioms.standard_primitives`). */
+    "div_standard",
+    "sint_div_standard",
+    "nat_div_standard",
+    "pow_standard",
+    "sint_pow_standard",
+    "int_mod_standard",
+    "sint_mod_standard",
+    "nat_mod_standard",
+    "float_mod_standard",
+    "int_of_float_standard",
+    "sint_of_float_standard",
   ]
   |> List.map(~f=name =>
        Ctx.{

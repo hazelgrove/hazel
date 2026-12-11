@@ -133,6 +133,7 @@ let exp_mark_to_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   | Free(name) => "Variable " ++ name ++ " is not bound"
   | FreeHypothesis(name) => "Hypothesis " ++ name ++ " is not in scope"
   | AxiomSlotNotHypothesis(_) => "Axiom slot must reference a hypothesis by name"
+  | StandardFactOutsideForall => "Only a proof's forall step can name its binder's standardness fact"
   | InexhaustiveMatch(_) => "Match is not exhaustive"
   | IsDeferral(InAp) => "(internal)"
   | IsDeferral(_) => "Unused deferral"
@@ -169,6 +170,8 @@ let exp_mark_to_string = (ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   | DotOperatorRequiresTuple => "Expected a tuple"
   | TupleExtensionRequiresTuples => "Expected tuples for both arguments"
   | BadOperator(_) => "Invalid operator"
+  | BadAddPattern(NoConstant) => "Addition pattern needs a number on one side"
+  | BadAddPattern(Float) => "Addition patterns match whole numbers, not floats"
   | BadLivelitModel(_) => "Bad internal livelit model"
   | BadTheorem(typ) =>
     prn("Theorem pattern is not of the form p : t, got %s", Print.typ(typ))

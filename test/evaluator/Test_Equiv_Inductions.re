@@ -65,7 +65,7 @@ let len_cons = {|theorem len_cons = forall h: Int -> forall t: [Int] -> len(h ::
 let fold_nil = {|theorem fold_nil = forall a: Int -> fold_left([], add1, a) == a proof at fold_left([], add1, a) do step end; at a == a do rewrite refl end end in |};
 let add1_step = {|theorem add1_step = forall a: Int -> forall b: Int -> add1((a, b)) == a + 1 proof at add1((a, b)) do step end; at a + 1 == a + 1 do rewrite refl end end in |};
 
-/* `shuffle` is pure arithmetic and closes by the Algebrite rewrite. */
+/* `shuffle` is pure arithmetic and closes by the `algebra` rewrite. */
 let shuffle = {|theorem shuffle = forall a: Int -> forall b: Int -> a + (1 + b) == (a + 1) + b proof at a + (1 + b) do algebra (a + 1) + b end end; at (a + 1) + b == (a + 1) + b do rewrite refl end end in |};
 
 /* `fold_cons` closes because:
@@ -131,7 +131,8 @@ let test_generalized_accumulator_proves = () => {
  * rewriting `(acc + 1) + len(xs')` into `fold_left(xs', add1, acc + 1)`,
  * so the residual goal is
  * `fold_left(xs', add1, acc + 1) == fold_left(xs', add1, acc + 1)` and
- * the closing move is a plain `rewrite refl`. */
+ * the closing move is a plain `rewrite refl`, which holds at every
+ * term. */
 let thm_a_fwd = {|theorem lenfoldf = forall xs: [Int] -> forall acc: Int -> acc + len(xs) == fold_left(xs, add1, acc) proof generalize acc => induction xs | [] => forall acc => at len([]) do rewrite len_nil end end; at fold_left([], add1, acc) do rewrite fold_nil end end; at acc + 0 do algebra acc end end; at acc == acc do rewrite refl end end | x :: xs' => forall acc => at len(x :: xs') do rewrite len_cons end end; at fold_left(x :: xs', add1, acc) do rewrite fold_cons end end; at acc + (1 + len(xs')) do rewrite shuffle end end; at (acc + 1) + len(xs') do rewrite ih_xs' end end; at $e == $e do rewrite refl end end end in |};
 
 let test_forward_ih_accumulator_proves = () => {
@@ -205,6 +206,24 @@ let test_naive_accumulator_is_incomplete = () => {
     has_pattern_not_found(pm, proof),
   );
   check_incomplete("the naive induction does not close", pm, proof);
+};
+
+/* `refl` is `forall x -> (x == x) == true`, and holds at every term, so
+ * `fold_left(t, add1, 0) == fold_left(t, add1, 0)` is Proven, like the
+ * `len` control. */
+let test_refl_eq_proves_on_fold_left_expression = () => {
+  let src =
+    prelude_a
+    ++ {|theorem w = forall t: [Int] -> fold_left(t, add1, 0) == fold_left(t, add1, 0) proof at fold_left(t, add1, 0) == fold_left(t, add1, 0) do rewrite refl end end in w|};
+  let (pm, proof) = run_named("w", src);
+  check_mark_free("and it leaves no marks", pm, proof);
+  check_proven("so X == X over fold_left closes", pm, proof);
+  /* Control: the same shape over `len` is Proven. */
+  let control =
+    prelude_a
+    ++ {|theorem w2 = forall t: [Int] -> len(t) == len(t) proof at len(t) == len(t) do rewrite refl end end in w2|};
+  let (pm', proof') = run_named("w2", control);
+  check_proven("control: refl over `len` closes", pm', proof');
 };
 
 /* Currying is not a barrier, but the left side's first redex is not its
@@ -373,7 +392,7 @@ let test_to_int_and_of_int_equations = () => {
   check_proven("of_int(0) == Z closes in three eval steps", pm, proof);
 };
 
-/* The Algebrite `rewrite` step locates its target up to the environment,
+/* The `algebra` step locates its target up to the environment,
  * like axiom steps, so it finds `1 + to_int(m) - 1` after an earlier axiom
  * step has left the environment-substituted `to_int` in the goal. */
 let test_rewrite_matches_through_the_environment = () => {
@@ -473,6 +492,11 @@ let tests = (
       "A: control -- the naive unaccumulated statement cannot close",
       `Quick,
       test_naive_accumulator_is_incomplete,
+    ),
+    test_case(
+      "A: refl proves an equation between fold_left expressions",
+      `Quick,
+      test_refl_eq_proves_on_fold_left_expression,
     ),
     test_case(
       "A: a curried accumulator's cons equation closes by focusing on its head",

@@ -118,10 +118,16 @@ let message =
   | FloatAlgebrite => [
       text("Algebraic rewrites are refused on float-typed expressions."),
     ]
-  | AlgebraDiffers => [text("Algebra finds these are not equal.")]
+  | AlgebraUnevaluated({var}) => [
+      text(
+        "`"
+        ++ var
+        ++ "` is a function's parameter here. It may stand for an unfinished computation, so algebra can't treat it as a number. State the fact for each argument instead, as `forall x -> f(x) == g(x)`.",
+      ),
+    ]
   | AlgebraUnverified => [
       text(
-        "Algebra can't check this: it checks Int and Nat arithmetic (+, -, *, and powers by a number) over variables of that type.",
+        "Algebra can't prove these equal. It proves equations between Int, Nat, Bool and String expressions (arithmetic, comparisons, &&, ||, !, if, ++ and some builtins) over variables of those types.",
       ),
     ]
   | PatternNotFound({selector, index: 0}) => [

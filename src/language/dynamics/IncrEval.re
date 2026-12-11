@@ -313,7 +313,8 @@ let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
         ),
       ]
     | Parens(p)
-    | Projector(_, p) => go(path, p)
+    | Projector(_, p)
+    | Standard(p, _) => go(path, p)
     | Asc(p, _) => go([Ascribed, ...path], p)
     | TupLabel(label, p) => go([TupleLabel(pat_label(label)), ...path], p)
     | Ap(ctr, p) =>
@@ -333,6 +334,9 @@ let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
       |> List.concat;
     | Cons(hd, tl) =>
       go([ConsHead, ...path], hd) @ go([ConsTail, ...path], tl)
+    /* `m` in `m + 1` is a number computed from the source, not a part of
+       it, so it has no provenance and isn't reused. */
+    | Add(_) => []
     };
   go([], pat) |> Maps.StringMap.of_list;
 };
@@ -340,8 +344,9 @@ let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
 let with_pat_provenance =
     (~source_id: Id.t, ~flag: flag, pat: Pat.t, reuse_map: reuse_map)
     : reuse_map =>
-  /* Domains are disjoint: remove_pat_bindings removes exactly the names
-   * pat_provenance produces. Prefer the pattern's entry regardless. */
+  /* Domains are disjoint: remove_pat_bindings removes every name the
+   * pattern binds, a superset of those pat_provenance produces. Prefer
+   * the pattern's entry regardless. */
   Maps.StringMap.add_all(
     remove_pat_bindings(pat, reuse_map),
     pat_provenance(~source_id, ~flag, pat),

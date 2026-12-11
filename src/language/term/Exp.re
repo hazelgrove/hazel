@@ -38,6 +38,7 @@ type cls =
   | Projector
   | Cons
   | UnOp(Operators.op_un)
+  | Standard
   | BinOp(Operators.op_bin)
   | BuiltinFun
   | Match
@@ -146,6 +147,7 @@ let rec strip_wrappers = (e: t): t =>
   | Cons(_)
   | ListConcat(_)
   | UnOp(_)
+  | Standard(_)
   | BinOp(_)
   | BuiltinFun(_)
   | Match(_)
@@ -202,6 +204,7 @@ let rec cls_of_term: type a. Grammar.exp_term(a) => cls =
   | Cons(_) => Cons
   | ListConcat(_) => ListConcat
   | UnOp(op, _) => UnOp(op)
+  | Standard(_) => Standard
   | BinOp(op, _, _) => BinOp(op)
   | BuiltinFun(_) => BuiltinFun
   | Match(_) => Match
@@ -256,6 +259,7 @@ let show_cls: cls => string =
   | ListConcat => "List Concatenation"
   | BinOp(op) => Operators.show_binop(op)
   | UnOp(op) => Operators.show_unop(op)
+  | Standard => "Standardness"
   | BuiltinFun => "Built-in Function"
   | Match => "Case expression"
   | LivelitName => "Livelit name"
@@ -312,6 +316,7 @@ let rec match_tup_label: t => option((LabeledTuple.label, t)) = {
     | Cons(_)
     | ListConcat(_)
     | UnOp(_)
+    | Standard(_)
     | BinOp(_)
     | BuiltinFun(_)
     | Match(_)
@@ -382,6 +387,7 @@ let rec is_fun = (e: t) => {
   | ListConcat(_)
   | Closure(_)
   | UnOp(_)
+  | Standard(_)
   | BinOp(_)
   | Match(_)
   | LivelitName(_)
@@ -439,6 +445,7 @@ let rec is_tuple_of_functions = (e: t) =>
     | Cons(_)
     | ListConcat(_)
     | UnOp(_)
+    | Standard(_)
     | BinOp(_)
     | Match(_)
     | LivelitName(_)
@@ -489,6 +496,7 @@ let rec ctr_name = (e: t): option(Constructor.t) =>
   | Cons(_)
   | ListConcat(_)
   | UnOp(_)
+  | Standard(_)
   | BinOp(_)
   | BuiltinFun(_)
   | Match(_)
@@ -549,6 +557,7 @@ let rec get_num_of_functions = (e: t) =>
     | Cons(_)
     | ListConcat(_)
     | UnOp(_)
+    | Standard(_)
     | BinOp(_)
     | Match(_)
     | LivelitName(_)
@@ -637,6 +646,7 @@ let rec get_fn_name = (e: t) => {
   | Cons(_)
   | ListConcat(_)
   | UnOp(_)
+  | Standard(_)
   | BinOp(_)
   | BuiltinFun(_)
   | Match(_)
@@ -692,6 +702,7 @@ let rec map_fn_name = (f: option(Var.t) => option(Var.t), e: t): t => {
   | Cons(_)
   | ListConcat(_)
   | UnOp(_)
+  | Standard(_)
   | BinOp(_)
   | BuiltinFun(_)
   | Match(_)
@@ -769,6 +780,7 @@ let tpat_binder = (exp: t): option(TPat.t) =>
   | Let(_)
   | Theorem(_)
   | Forall(_)
+  | Standard(_)
   | FixF(_)
   | Use(_)
   | Ap(_)
@@ -823,6 +835,15 @@ let rec of_pat = (pat: Pat.t): t => {
   | ListLit(xs) => rewrap(ListLit(List.map(~f=of_pat, xs)))
   | Constructor(c, t) => rewrap(Constructor(c, t))
   | Cons(e1, e2) => rewrap(Cons(of_pat(e1), of_pat(e2)))
+  | Add(p1, p2) =>
+    let op: Operators.op_bin =
+      switch (Pat.Addition.split(p1, p2)) {
+      | Some((_, Nat(_))) => Nat(Plus)
+      | Some((_, SInt(_))) => SInt(Plus)
+      | Some((_, Int(_) | Float(_) | Bool(_) | String(_)))
+      | None => Int(Plus)
+      };
+    rewrap(BinOp(op, of_pat(p1), of_pat(p2)));
   | Var(x) => rewrap(Var(x))
   | Tuple(xs) => rewrap(Tuple(List.map(~f=of_pat, xs)))
   | Parens(e) => rewrap(Parens(of_pat(e)))
@@ -832,7 +853,21 @@ let rec of_pat = (pat: Pat.t): t => {
   | Label(l) => rewrap(Label(l))
   | ExplicitNonlabel => rewrap(ExplicitNonlabel)
   | TupLabel(l, e) => rewrap(TupLabel(of_pat(l), of_pat(e)))
+  | Standard(p, _) => of_pat(p)
   };
+};
+
+/* `!!e`, the fact a binder `p !! h` names, with `e` the binder read as an
+ * expression without its ascriptions, as goals mention it. */
+let standard_fact = (p: Pat.t): t => {
+  let bare =
+    map_term(~f_exp=(continue, e) =>
+      switch (term_of(e)) {
+      | Asc(inner, _) => continue(inner)
+      | _ => continue(e)
+      }
+    );
+  fresh(Standard(bare(of_pat(p))));
 };
 
 /* Does any name in `vs` occur free in `e`, given `bound` already in scope?
@@ -926,6 +961,7 @@ let occurs_free_any = (~bound: list(Var.t)=[], vs: list(Var.t), e: t): bool => {
       | TupleExtension(_)
       | Asc(_)
       | Module(_)
+      | Standard(_)
       | ModuleExp(_) => ignore(cont(e))
       };
     };

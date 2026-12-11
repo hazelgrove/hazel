@@ -26,6 +26,17 @@ let rec hypotheses = (statics: ProofStatics.t, t, pat) => {
   | Constructor(_) => []
   | Cons(e1, e2) =>
     hypotheses_inner(statics, t, e1) @ hypotheses_inner(statics, t, e2)
+  /* `p + k` is smaller than the number it matches only for a Nat and
+     `k >= 1`: Int has no least element, and `p + 0` is the number itself.
+     The constant is never a hypothesis even though it has the
+     scrutinee's type: in `m + 1`, nothing says `1` is smaller. */
+  | Add(p1, p2) =>
+    switch (Pat.Addition.split(p1, p2)) {
+    | Some((p, Nat(k))) when Bigint.(k > zero) =>
+      hypotheses_inner(statics, t, p)
+    | Some(_)
+    | None => []
+    }
   | Var(_) => []
   | Tuple(xs) =>
     List.concat(List.map(~f=hypotheses_inner(statics, t, _), xs))
@@ -34,7 +45,8 @@ let rec hypotheses = (statics: ProofStatics.t, t, pat) => {
    * pattern in parens would be its own hypothesis: its goal. */
   | Parens(e)
   | Projector(_, e)
-  | Asc(e, _) => hypotheses(statics, t, e)
+  | Asc(e, _)
+  | Standard(e, _) => hypotheses(statics, t, e)
   | Ap(e1, e2) =>
     hypotheses_inner(statics, t, e1) @ hypotheses_inner(statics, t, e2)
   | Label(_) => []
@@ -56,7 +68,8 @@ and hypotheses_inner = (statics: ProofStatics.t, t, pat) =>
   switch (pat |> Pat.term_of) {
   | Parens(x)
   | Projector(_, x)
-  | Asc(x, _) => hypotheses_inner(statics, t, x)
+  | Asc(x, _)
+  | Standard(x, _) => hypotheses_inner(statics, t, x)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -66,6 +79,7 @@ and hypotheses_inner = (statics: ProofStatics.t, t, pat) =>
   | ListLit(_)
   | Constructor(_)
   | Cons(_)
+  | Add(_)
   | Var(_)
   | Tuple(_)
   | Label(_)
@@ -275,6 +289,7 @@ let replace =
           | Cons(_, _)
           | ListConcat(_, _)
           | UnOp(_, _)
+          | Standard(_)
           | BinOp(_, _, _)
           | BuiltinFun(_)
           | Asc(_, _)

@@ -1,6 +1,6 @@
 open Junit_alcotest;
 
-CasJs.install();
+Z3Js.install();
 
 Stdlib.Printexc.register_printer(exn => {
   switch (exn) {
@@ -53,6 +53,7 @@ let (suite, exit_with_test_status) =
     @ Test_WorkerServer.tests
     @ [Test_AgentPersist.tests, Test_AgentHardening.tests]
     @ Test_AgentTools.tests
+    @ Test_IdMatch.tests
     @ Test_AgentMultiTool.tests
     @ Test_AgentControlFlow.tests
     @ [Test_AgentUX.tests]
@@ -135,6 +136,7 @@ let (suite, exit_with_test_status) =
     @ Test_Color.tests
     @ [Test_ExplainThis.tests]
     @ [Test_SubEditor.tests]
+    @ [Test_SelectedPart.tests]
     @ [Test_ListCaseStep.tests]
     @ [Test_ProofContext.tests]
     @ [Test_ContextInspector.tests]

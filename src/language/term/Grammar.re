@@ -70,6 +70,10 @@ and exp_term('a) =
   | Cons(exp_t('a), exp_t('a))
   | ListConcat(exp_t('a), exp_t('a))
   | UnOp(Operators.op_un, exp_t('a))
+  /* `!!e`, "e is standard": e evaluates to a value whose parts are
+   * standard, and a function is standard when it gives a standard result
+   * on every standard argument. A Bool whatever e's type; never `false`. */
+  | Standard(exp_t('a))
   | BinOp(Operators.op_bin, exp_t('a), exp_t('a))
   | BuiltinFun(string)
   | Match(exp_t('a), list((pat_t('a), exp_t('a))))
@@ -88,6 +92,9 @@ and pat_term('a) =
   | ListLit(list(pat_t('a)))
   | Constructor(string, option(option(typ_t('a)))) // see comment on constructor expressions
   | Cons(pat_t('a), pat_t('a))
+  /* `p + 1` matches n when `p` matches n - 1, and for a Nat only when
+     n >= 1. One side must fold to a number literal: see `Pat.Addition`. */
+  | Add(pat_t('a), pat_t('a))
   | Var(Var.t)
   | Tuple(list(pat_t('a)))
   | Label(string)
@@ -96,6 +103,9 @@ and pat_term('a) =
   | Projector(projector_data, pat_t('a))
   | Ap(pat_t('a), pat_t('a))
   | Asc(pat_t('a), typ_t('a))
+  /* `p !! h`: in a proof's `forall` step, the binder `p` with `h` naming
+   * the fact that it is standard, `!!p`. */
+  | Standard(pat_t('a), pat_t('a))
 and pat_t('a) = Annotated.t(pat_term('a), 'a)
 and typ_term('a) =
   | Unknown(type_provenance('a))
@@ -179,8 +189,8 @@ and proof_term('a) =
       equality: exp_t('a),
       instantiation: option((exp_t('a), exp_t('a))),
     })
-  /* `algebra <replacement> end`: replace the goal with an expression the
-   * CAS finds equal to it. */
+  /* `algebra <replacement> end`: replace the goal with an expression Z3
+   * finds equal to it. */
   | AlgebriteStep(exp_t('a))
   /* `step`: one evaluation step at the root, a rewrite whose replacement
    * is computed. The checker takes the step function as a parameter. */
@@ -358,6 +368,7 @@ let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
         | ListConcat(e1, e2) =>
           ListConcat(map_exp_annotation(f, e1), map_exp_annotation(f, e2))
         | UnOp(op, e) => UnOp(op, map_exp_annotation(f, e))
+        | Standard(e) => Standard(map_exp_annotation(f, e))
         | BinOp(op, e1, e2) =>
           BinOp(op, map_exp_annotation(f, e1), map_exp_annotation(f, e2))
         | BuiltinFun(s) => BuiltinFun(s)
@@ -493,6 +504,8 @@ and map_pat_annotation: 'a 'b. ('a => 'b, pat_t('a)) => pat_t('b) =
           )
         | Cons(p1, p2) =>
           Cons(map_pat_annotation(f, p1), map_pat_annotation(f, p2))
+        | Add(p1, p2) =>
+          Add(map_pat_annotation(f, p1), map_pat_annotation(f, p2))
         | Var(v) => Var(v)
         | Tuple(l) => Tuple(List.map(~f=x => map_pat_annotation(f, x), l))
         | ExplicitNonlabel => ExplicitNonlabel
@@ -505,6 +518,8 @@ and map_pat_annotation: 'a 'b. ('a => 'b, pat_t('a)) => pat_t('b) =
           Ap(map_pat_annotation(f, p1), map_pat_annotation(f, p2))
         | Asc(p, t) =>
           Asc(map_pat_annotation(f, p), map_typ_annotation(f, t))
+        | Standard(p, h) =>
+          Standard(map_pat_annotation(f, p), map_pat_annotation(f, h))
         },
       annotation: new_annotation,
     };
@@ -929,6 +944,10 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       term: UnOp(op, e),
       annotation: default_annotation(ann),
     };
+    let standard = (~ann=?, e): exp_t(DefaultAnnotation.t) => {
+      term: Standard(e),
+      annotation: default_annotation(ann),
+    };
     let bin_op = (~ann=?, op, e1, e2): exp_t(DefaultAnnotation.t) => {
       term: BinOp(op, e1, e2),
       annotation: default_annotation(ann),
@@ -1013,6 +1032,10 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       term: Cons(p1, p2),
       annotation: default_annotation(ann),
     };
+    let add = (~ann=?, p1, p2): pat_t(DefaultAnnotation.t) => {
+      term: Add(p1, p2),
+      annotation: default_annotation(ann),
+    };
     let var = (~ann=?, v): pat_t(DefaultAnnotation.t) => {
       term: Var(v),
       annotation: default_annotation(ann),
@@ -1048,6 +1071,10 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
 
     let asc = (~ann=?, p, t): pat_t(DefaultAnnotation.t) => {
       term: Asc(p, t),
+      annotation: default_annotation(ann),
+    };
+    let standard = (~ann=?, p, h): pat_t(DefaultAnnotation.t) => {
+      term: Standard(p, h),
       annotation: default_annotation(ann),
     };
   };
