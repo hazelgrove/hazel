@@ -426,6 +426,30 @@ let tests = (
       )
     }),
     test_case(
+      "The coordinated choice is not reused for a path whose frames name other functions",
+      `Quick,
+      () => {
+        let ed = load(~unprobed_rows=[0, 1, 6], fact_let_1);
+        let z = click(ed, ed.z, 8, 0);
+        /* the same path with nameless frames, read first */
+        let nameless =
+          Haz3lcore.SampleFocusPerform.update(z, focus =>
+            {
+              ...focus,
+              call_stack:
+                List.map(focus.call_stack, ~f=(f: CallStack.frame) =>
+                  {
+                    ...f,
+                    fn_def_id: None,
+                  }
+                ),
+            }
+          );
+        ignore(shown(ed, nameless, 2));
+        shows(ed, z, 2, "⊖");
+      },
+    ),
+    test_case(
       "Editing a line that shows a sample leaves an enclosing-call focus alone",
       `Quick,
       () => {

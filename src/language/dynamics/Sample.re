@@ -1002,7 +1002,14 @@ module Selection = {
         when
           phys_equal(a, all)
           && CallStack.equal(r, root)
-          && CallStack.equal(p, path) => (
+          /* the choice also reads the path's functions */
+          && List.equal(
+               (f: CallStack.frame, g: CallStack.frame) =>
+                 CallStack.equal_frame(f, g)
+                 && Option.equal(Id.equal, f.fn_def_id, g.fn_def_id),
+               p,
+               path,
+             ) => (
         path,
         chosen,
       )
