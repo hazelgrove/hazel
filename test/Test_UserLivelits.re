@@ -751,17 +751,16 @@ shift(p0)";
     let probes = EvaluatorState.get_probes(state);
     /* a site typed Point whose sample is a P(..) application */
     let site =
-      Id.Map.fold(
-        (id, samples, acc) =>
-          switch (acc, Id.Map.find_opt(id, info_map)) {
+      Id.Map.fold(probes, ~init=None, ~f=(~key as id, ~data as samples, acc) =>
+switch (acc, Id.Map.find(info_map, id)) {
           /* a site OUTSIDE the livelit (its ctx binds ^point): the view's
              own parameter is Point-typed too, but ^point is not in scope
              there — and Id.Map order depends on the ids the suite has
              minted so far */
-          | (None, Some(Info.InfoExp({ty, ctx, _}) as info))
+          | (None, Some(Info.InfoExp({elab_syn_ty: ty, ctx, _}) as info))
               when Option.is_some(Ctx.lookup_livelit(ctx, "point")) =>
             switch (Typ.term_of(ty)) {
-            | Var("Point") =>
+            | Var(x) when String.equal(TyVar.written(x), "Point") =>
               switch (samples) {
               | [s, ..._] =>
                 let s: Sample.t = s;
@@ -775,10 +774,7 @@ shift(p0)";
             | _ => acc
             }
           | _ => acc
-          },
-        probes,
-        None,
-      );
+          });
     switch (site) {
     | None => fail("no Point-typed site with a P(..) sample")
     | Some((info, value)) =>
@@ -858,13 +854,12 @@ let point_sample =
         elaborated,
       );
     let site =
-      Id.Map.fold(
-        (id, samples, acc) =>
-          switch (acc, Id.Map.find_opt(id, info_map)) {
-          | (None, Some(Info.InfoExp({ty, ctx, _}) as info))
+      Id.Map.fold(EvaluatorState.get_probes(state), ~init=None, ~f=(~key as id, ~data as samples, acc) =>
+switch (acc, Id.Map.find(info_map, id)) {
+          | (None, Some(Info.InfoExp({elab_syn_ty: ty, ctx, _}) as info))
               when Option.is_some(Ctx.lookup_livelit(ctx, "point")) =>
             switch (Typ.term_of(ty), samples) {
-            | (Var("Point"), [s, ..._]) =>
+            | (Var(x), [s, ..._]) when String.equal(TyVar.written(x), "Point") =>
               let s: Sample.t = s;
               switch (Exp.term_of(s.value)) {
               | Ap(_, {term: Constructor("P", _), _}, _) =>
@@ -874,10 +869,7 @@ let point_sample =
             | _ => acc
             }
           | _ => acc
-          },
-        EvaluatorState.get_probes(state),
-        None,
-      );
+          });
     switch (site) {
     | None => fail("no Point-typed site with a P(..) sample")
     | Some((info, value)) =>
@@ -971,16 +963,12 @@ let structural_ctx_view = "let view = fun (p, ctx) : (Model, (editable=Bool, roo
 let lookup_point = (text: string): LivelitCtx.raw_livelit => {
   let (m, _) = statics(text);
   let found =
-    Id.Map.fold(
-      (_, info: Info.t, acc) =>
-        switch (acc, info) {
+    Id.Map.fold(m, ~init=None, ~f=(~key as _, ~data as (info: Info.t), acc) =>
+switch (acc, info) {
         | (Some(_), _) => acc
         | (None, InfoExp({ctx, _})) => Ctx.lookup_livelit(ctx, "point")
         | (None, _) => None
-        },
-      m,
-      None,
-    );
+        });
   switch (found) {
   | Some(ll) => ll
   | None => fail("^point is not in any context")
@@ -1058,9 +1046,8 @@ let view_context_in_probes = () => {
 
 /* the HTML texts the projectors' sample streams carry */
 let projector_texts = (projectors: Id.Map.t(_), probes): list(string) =>
-  Id.Map.fold(
-    (id, _, acc) =>
-      acc
+  Id.Map.fold(projectors, ~init=[], ~f=(~key as id, ~data as _, acc) =>
+acc
       @ (
         switch (Sample.Map.lookup(id, probes)) {
         | Some(samples) =>
@@ -1074,10 +1061,7 @@ let projector_texts = (projectors: Id.Map.t(_), probes): list(string) =>
           )
         | None => []
         }
-      ),
-    projectors,
-    [],
-  );
+      ));
 
 /* At its literal, a projected use's view (run in the main evaluation) is
    told it is editable, with Free room */
@@ -1167,9 +1151,8 @@ let var_sample = (text: string, var: string): (Info.t, Exp.t) =>
         elaborated,
       );
     let site =
-      Id.Map.fold(
-        (id, samples, acc) =>
-          switch (acc, Id.Map.find_opt(id, info_map), samples) {
+      Id.Map.fold(EvaluatorState.get_probes(state), ~init=None, ~f=(~key as id, ~data as samples, acc) =>
+switch (acc, Id.Map.find(info_map, id), samples) {
           | (
               None,
               Some(Info.InfoExp({user_term: {term: Var(x), _}, _}) as info),
@@ -1179,10 +1162,7 @@ let var_sample = (text: string, var: string): (Info.t, Exp.t) =>
             let s: Sample.t = s;
             Some((info, s.value));
           | _ => acc
-          },
-        EvaluatorState.get_probes(state),
-        None,
-      );
+          });
     switch (site) {
     | Some(found) => found
     | None => fail("no sample of " ++ var)

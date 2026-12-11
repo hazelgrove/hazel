@@ -94,7 +94,10 @@ let record_of = (def_elab: Exp.t): option(Exp.t) =>
    parameter well is a Pat probe whose samples are the bound values */
 let site = (statics: option(Info.t)): option((Ctx.t, Typ.t)) =>
   switch (statics) {
-  | Some(Info.InfoExp({ctx, ty, _}))
+  /* the expected type folded in, as an expression's ty did before dev
+     dropped it: a hole expected to be a Point is a Point site */
+  | Some(Info.InfoExp({ctx, ana, elab_syn_ty, _})) =>
+    Some((ctx, Statics.fixed_typ(ctx, ana, elab_syn_ty)))
   | Some(Info.InfoPat({ctx, ty, _})) => Some((ctx, ty))
   | _ => None
   };

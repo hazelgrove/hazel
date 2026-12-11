@@ -265,7 +265,7 @@ let takes_context = (view_ty: option(TermBase.Typ.t)): bool => {
     };
   let is_context = (ty: TermBase.Typ.t): bool =>
     switch (Typ.term_of(strip(ty))) {
-    | Var("ViewContext") => true
+    | Var(x) when TyVar.equal(x, TyVar.of_written("ViewContext")) => true
     | Prod(fields) =>
       List.equal(
         String.equal,

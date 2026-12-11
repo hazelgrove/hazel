@@ -324,8 +324,8 @@ let rec constructed_type = (ty: Typ.t): Typ.t =>
 
 let rec names_html = (ty: Typ.t): bool =>
   switch (Typ.term_of(ty)) {
-  | Var("HTML") => true
-  | Rec({term: Var("HTML"), _}, _) => true
+  | Var(x)
+  | Rec({term: Var(x), _}, _) => TyVar.equal(x, TyVar.of_written("HTML"))
   | Parens(t) => names_html(t)
   | _ => false
   };
