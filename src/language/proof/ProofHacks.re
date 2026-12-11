@@ -6,6 +6,12 @@ exception Found(Exp.t);
 // Find a subexpression by id (delegates to Exp.find_by_id)
 let find_exp_id = Exp.find_by_id;
 
+/* Occurrences of e1 in e2 are the subterms equal to e1 up to ascriptions,
+   in pre-order. They can nest: substitution can leave `e : t` around a
+   copy of e, and both equal e. So exp_idx and nth_exp keep descending past
+   an occurrence rather than stopping at it, otherwise a target inside such
+   a wrapper is never reached (#2790). */
+
 // Given an expression e1 that appears in e2, count how many
 // times e1 appears with a different id before e1 in e2.
 let exp_idx = (e1: Exp.t, e2: Exp.t) => {
@@ -18,7 +24,7 @@ let exp_idx = (e1: Exp.t, e2: Exp.t) => {
             raise(Found(exp));
           } else if (Equality.ignoring_ascriptions.exp(exp, e1)) {
             n := n^ + 1;
-            exp;
+            cont(exp);
           } else {
             cont(exp);
           },
@@ -47,7 +53,7 @@ let nth_exp = (e1: Exp.t, n: int, e2: Exp.t) => {
               raise(Found(exp));
             } else {
               count := count^ + 1;
-              exp;
+              cont(exp);
             };
           } else {
             cont(exp);
