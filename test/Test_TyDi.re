@@ -677,8 +677,27 @@ let renamed_type_name_tests = (
   ],
 );
 
+/* A hole in a binder's scope must not surface as a free variable to name
+   the binder after (#2927). */
+let pattern_tests = (
+  "TyDi.Pattern",
+  [
+    tydi_test(
+      ~name="Pattern completion does not offer a hole marker",
+      ~code="let $h¦ = 1 in ?",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="Pattern completion offers a free variable of the scope",
+      ~code="let fo¦ = 1 in foo + ?",
+      ~expect=Some("o"),
+    ),
+  ],
+);
+
 let tests = [
   renamed_type_name_tests,
+  pattern_tests,
   dot_label_tests,
   variable_tests,
   constructor_tests,

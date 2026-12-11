@@ -205,6 +205,11 @@ let tests = (
       "let x = 1 in 0 + ?",
       [],
     ),
+    check_unused(
+      "let: a free variable named $hole is not a hole",
+      "let x = 1 in $hole",
+      ["x"],
+    ),
     /* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
        LET: UNDERSCORE PREFIX IN PATTERNS
        ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */

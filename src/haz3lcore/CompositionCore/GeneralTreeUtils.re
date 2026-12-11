@@ -217,12 +217,17 @@ let get_refs_to = (curr: Info.t, info_map: Id.Map.t(Info.t)): CoCtx.t => {
           ),
         )
       };
-    // Find variables that appear in body_coctx but not in entire_coctx
-    // Effectively takes the set difference of body_coctx and entire_coctx
-    VarMap.filter(
-      ((var_name, _)) => !VarMap.contains(entire_coctx, var_name),
-      body_coctx,
-    );
+    {
+      // Find variables that appear in body_coctx but not in entire_coctx
+      // Effectively takes the set difference of body_coctx and entire_coctx
+
+      uses:
+        VarMap.filter(
+          ((var_name, _)) => !CoCtx.contains(entire_coctx, var_name),
+          body_coctx.uses,
+        ),
+      has_hole: false,
+    };
   | _ =>
     raise(
       Failure("Current node is not a let, type alias, or module expression"),
@@ -319,18 +324,27 @@ let get_refs_to_after_pattern_edit =
         | InfoExp({co_ctx, _}) =>
           VarMap.filter(
             ((n, _)) => List.mem(old_names, n, ~equal=Poly.equal),
-            co_ctx,
+            co_ctx.uses,
           )
         | _ => []
         };
       let body_refs =
-        VarMap.filter(((n, _)) => String.equal(n, head_name), body_coctx);
-      def_refs @ body_refs;
-    | _ =>
-      VarMap.filter(
-        ((var_name, _)) => !VarMap.contains(entire_coctx, var_name),
-        body_coctx,
-      )
+        VarMap.filter(
+          ((n, _)) => String.equal(n, head_name),
+          body_coctx.uses,
+        );
+      {
+        uses: def_refs @ body_refs,
+        has_hole: false,
+      };
+    | _ => {
+        uses:
+          VarMap.filter(
+            ((var_name, _)) => !CoCtx.contains(entire_coctx, var_name),
+            body_coctx.uses,
+          ),
+        has_hole: false,
+      }
     };
   | _ =>
     raise(
@@ -415,7 +429,7 @@ let update_use_sites_of_var =
           acc_z;
         },
     ~init=z,
-    co_ctx,
+    co_ctx.uses,
   );
 };
 
