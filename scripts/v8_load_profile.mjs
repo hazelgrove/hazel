@@ -100,7 +100,15 @@ for (const slug of slugs) {
     const tm0 = ticks[0].tm;
     // the load window ends at the draw, measured from navigation; the log starts with the isolate, about at navigation
     const cut = tReady == null ? Infinity : tReady * 1000;
-    const win = { load: { n: 0, phases: {}, fn: {} }, after: { n: 0, phases: {}, fn: {} } };
+    const win = { load: { n: 0, phases: {}, fn: {}, entry: {} }, after: { n: 0, phases: {}, fn: {}, entry: {} } };
+    // for a sample in evaluation or GC, the caller in the editor or the app: the first frame, leaf upward, in
+    // src/haz3lcore or src/web (with the two frames above it), which says who asked for the evaluation
+    const entryOf = (s) => {
+      const fr = [];
+      for (let i = 0; i < s.length; i += 2) { const c = pre.code[s[i]]; if (c && c.name) fr.push(where(c.name)); }
+      const k = fr.findIndex((l) => /^src\/(haz3lcore|web)\//.test(l.file) && !/MvuShape|IdentityMemo/.test(l.file));
+      return k < 0 ? null : fr.slice(k, k + 3).map((l) => `${l.file.replace(/^src\//, "")}:${l.fn}`).join(" < ");
+    };
     for (const t of ticks) {
       const w = t.tm - tm0 <= cut ? win.load : win.after;
       w.n++;
@@ -115,11 +123,12 @@ for (const slug of slugs) {
       }
       ph = ph || (VM[t.vm] && t.vm !== 0 ? VM[t.vm] : "other");
       w.phases[ph] = (w.phases[ph] || 0) + 1;
+      if (ph === "evaluation" || ph === "gc") { const e = entryOf(s); if (e) w.entry[`${ph}: ${e}`] = (w.entry[`${ph}: ${e}`] || 0) + 1; }
       if (leaf) w.fn[leaf] = (w.fn[leaf] || 0) + 1;
     }
     const top = (o, k) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, k).map(([name, n]) => ({ name, n }));
     res.isolates[who] = { ticks: ticks.length, span_ms: Math.round((ticks.at(-1).tm - tm0) / 1000),
-      load: { ticks: win.load.n, phases: top(win.load.phases, 20), fn: top(win.load.fn, 40) },
+      load: { ticks: win.load.n, phases: top(win.load.phases, 20), fn: top(win.load.fn, 40), entry: top(win.load.entry, 30) },
       after: { ticks: win.after.n, phases: top(win.after.phases, 20), fn: top(win.after.fn, 40) } };
   }
   results.push(res);
@@ -129,6 +138,7 @@ for (const slug of slugs) {
     for (const w of ["load", "after"]) {
       console.log(`  ${who} ${w} (${r[w].ticks} ticks): ${r[w].phases.map((x) => `${x.name} ${x.n}`).join(", ")}`);
       for (const x of r[w].fn.slice(0, 15)) console.log(`      ${String(x.n).padStart(6)}  ${x.name}`);
+      if (r[w].entry) { console.log("    who asked (evaluation, gc):"); for (const x of r[w].entry.slice(0, 20)) console.log(`      ${String(x.n).padStart(6)}  ${x.name}`); }
     }
   }
 }
