@@ -30,7 +30,15 @@ let evaluate_probes = (code: string): (Sample.Map.t, Statics.Map.t) => {
             | Some(InfoPat(_)) => Statics.Map.bound_in(info_map, id)
             | _ => []
             };
-          Id.Map.set(acc, ~key=id, ~data=Sample.{refs: refs});
+          Id.Map.set(
+            acc,
+            ~key=id,
+            ~data=
+              Sample.{
+                refs,
+                full: false,
+              },
+          );
         },
       );
     let (_, state) =
