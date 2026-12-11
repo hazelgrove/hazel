@@ -12,10 +12,41 @@ include TermBase.TPat;
 
 let fast_equal = Equality.syntactic.tpat;
 let equal = fast_equal;
+let fast_equal_with_annotations = Equality.syntactic_with_annotations.tpat;
 
 let rep_id: t => Id.t = IdTagged.rep_id;
 
 let fresh: term => t = IdTagged.fresh;
+
+/* The pattern with its variable named `x`; holes are unchanged. */
+let rec rename = (x: TyVar.t, tp: t): t => {
+  let (term, rewrap) = IdTagged.unwrap(tp);
+  switch (term) {
+  | Var(_) => (Var(x): term) |> rewrap
+  | Parens(inner) => (Parens(rename(x, inner)): term) |> rewrap
+  | Param(_)
+  | Tuple(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => tp
+  };
+};
+
+/* The pattern with every type variable restored to its written name. */
+let rec to_written = (tp: t): t => {
+  let (term, rewrap) = IdTagged.unwrap(tp);
+  switch (term) {
+  | Var(x) => (Var(TyVar.of_written(TyVar.written(x))): term) |> rewrap
+  | Parens(inner) => (Parens(to_written(inner)): term) |> rewrap
+  | Tuple(tps) => (Tuple(List.map(~f=to_written, tps)): term) |> rewrap
+  | Param(head, params) =>
+    (Param(to_written(head), List.map(~f=to_written, params)): term)
+    |> rewrap
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => tp
+  };
+};
 
 let hole = (tms: list(TermBase.Any.t)): TermBase.TPat.term =>
   switch (tms) {
@@ -53,7 +84,18 @@ let temp: term => t =
     annotation: IdTagged.IdTag.temp(),
   };
 
-let rec head_name_of = (tpat: t): option(string) =>
+let rec unwrap_parens = (tp: t): t =>
+  switch (tp.term) {
+  | Parens(inner) => unwrap_parens(inner)
+  | Var(_)
+  | Param(_, _)
+  | Tuple(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => tp
+  };
+
+let rec head_name_of = (tpat: t): option(TyVar.t) =>
   switch (tpat.term) {
   | Var(name) => Some(name)
   | Param(head, _) => head_name_of(head)
@@ -64,7 +106,7 @@ let rec head_name_of = (tpat: t): option(string) =>
   | Tuple(_) => None
   };
 
-let rec alias_head = (tpat: t): option((string, list(t))) =>
+let rec alias_head = (tpat: t): option((TyVar.t, list(t))) =>
   switch (tpat.term) {
   | Var(name) => Some((name, []))
   | Param(head, params) =>
@@ -94,13 +136,13 @@ let rec binders_of = (tpat: t): list(t) =>
   | Param(_, _) => [tpat]
   };
 
-let tyvars_of = (tpat: t): list(string) =>
+let tyvars_of = (tpat: t): list(TyVar.t) =>
   binders_of(tpat) |> List.filter_map(~f=tyvar_of_utpat);
 
 /* The names bound more than once among the single binders [tps] of a
    binder list (`poly a, a -> …`) or alias head (`type E(a, a) = …`). */
-let duplicate_binders = (tps: list(t)): list(string) => {
+let duplicate_binders = (tps: list(t)): list(TyVar.t) => {
   let names = List.filter_map(tps, ~f=tp => tyvar_of_utpat(tp));
-  List.filter(names, ~f=x => List.count(names, ~f=String.equal(x)) > 1)
-  |> List.dedup_and_sort(~compare=String.compare);
+  List.filter(names, ~f=x => List.count(names, ~f=TyVar.equal(x)) > 1)
+  |> List.dedup_and_sort(~compare=TyVar.compare);
 };

@@ -77,7 +77,7 @@ let ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
                binders. The `TypFun` binder here is on the expression
                side, not the type side, so it cannot capture free type
                variables in `s`. */
-            if (List.mem(TPat.tyvars_of(utpat), x, ~equal=String.equal)) {
+            if (List.mem(TPat.tyvars_of(utpat), x, ~equal=TyVar.equal)) {
               exp;
             } else {
               continue(exp);
@@ -150,21 +150,44 @@ let ty_subst_many = (args: list(Typ.t), binders: list(TPat.t), exp: t): t => {
         ~f=
           arg =>
             List.exists(
-              ~f=x => List.mem(names, x, ~equal=String.equal),
+              ~f=x => List.mem(names, x, ~equal=TyVar.equal),
               Typ.free_vars(arg),
             ),
         args,
       )) {
-    let renamed =
-      List.map(
-        ~f=
-          (b: TPat.t) =>
-            switch (TPat.tyvar_of_utpat(b)) {
-            | Some(x) => TPat.fresh(Var(Typ.fresh_var(x)))
-            | None => b
-            },
-        binders,
+    let exp_vars = ref([]);
+    let _ =
+      Exp.map_term(
+        ~f_typ=
+          (continue, ty) => {
+            Option.iter(Typ.var_of(ty), ~f=x =>
+              exp_vars := [x, ...exp_vars^]
+            );
+            continue(ty);
+          },
+        ~f_tpat=
+          (continue, tp) => {
+            Option.iter(TPat.tyvar_of_utpat(tp), ~f=x =>
+              exp_vars := [x, ...exp_vars^]
+            );
+            continue(tp);
+          },
+        exp,
       );
+    let taken_base =
+      names @ List.concat_map(args, ~f=Typ.free_vars) @ exp_vars^;
+    let (_, rev_renamed) =
+      List.fold_left(
+        binders, ~init=(taken_base, []), ~f=((taken, acc), b: TPat.t) =>
+        switch (TPat.tyvar_of_utpat(b)) {
+        | Some(x) =>
+          let x' =
+            TyVar.fresh(~taken=List.mem(taken, ~equal=TyVar.equal), x);
+          ([x', ...taken], [TPat.rename(x', b), ...acc]);
+        | None => (taken, [b, ...acc])
+        }
+      );
+    let renamed = List.rev(rev_renamed);
     let exp =
       List.fold2_exn(binders, renamed, ~init=exp, ~f=(exp, b, b') =>
         switch (TPat.tyvar_of_utpat(b')) {

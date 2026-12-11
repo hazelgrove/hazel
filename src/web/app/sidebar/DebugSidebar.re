@@ -246,9 +246,12 @@ let ctx_entry_node = (~globals, entry: Ctx.entry): Node.t =>
   | ConstructorEntry({name, typ, _}) =>
     ctx_row(text("ctor " ++ name ++ " :"), Some(typ_node(~globals, typ)))
   | TVarEntry({name, kind: Singleton(ty), _}) =>
-    ctx_row(text("type " ++ name ++ " ="), Some(typ_node(~globals, ty)))
+    ctx_row(
+      text("type " ++ TyVar.show(name) ++ " ="),
+      Some(typ_node(~globals, ty)),
+    )
   | TVarEntry({name, kind: Abstract, _}) =>
-    ctx_row(text("type " ++ name), None)
+    ctx_row(text("type " ++ TyVar.show(name)), None)
   | LivelitEntry(_) => ctx_row(text("livelit"), None)
   };
 
@@ -302,8 +305,11 @@ let ctx_entry_text = (entry: Ctx.entry): string =>
   | ConstructorEntry({name, typ, _}) =>
     "ctor " ++ name ++ " : " ++ typ_to_text(~settings=code_settings, typ)
   | TVarEntry({name, kind: Singleton(ty), _}) =>
-    "type " ++ name ++ " = " ++ typ_to_text(~settings=code_settings, ty)
-  | TVarEntry({name, kind: Abstract, _}) => "type " ++ name
+    "type "
+    ++ TyVar.show(name)
+    ++ " = "
+    ++ typ_to_text(~settings=code_settings, ty)
+  | TVarEntry({name, kind: Abstract, _}) => "type " ++ TyVar.show(name)
   | LivelitEntry(_) => "livelit"
   };
 
@@ -430,8 +436,8 @@ let exp_view = (~globals, ~raw, info: Info.exp): list(Node.t) =>
       field_any(~globals, ~raw, "user_term", Exp(info.user_term)),
       field_any(~globals, ~raw, "elab_term", Exp(info.elab_term)),
       field_typ(~globals, ~raw, "ana", info.ana),
+      field_typ(~globals, ~raw, "syn_ty", info.syn_ty),
       field_typ(~globals, ~raw, "elab_syn_ty", info.elab_syn_ty),
-      field_typ(~globals, ~raw, "ty (post-fix)", info.ty),
       field_str("marks", marks_str(info.marks)),
       field_str("warnings", warnings_str(info.warnings)),
       field_ctx(~globals, ~raw, "ctx", info.ctx),
@@ -461,6 +467,7 @@ let pat_view = (~globals, ~raw, info: Info.pat): list(Node.t) =>
       field_any(~globals, ~raw, "user_term", Pat(info.user_term)),
       field_any(~globals, ~raw, "elab_term", Pat(info.elab_term)),
       field_typ(~globals, ~raw, "ana", info.ana),
+      field_typ(~globals, ~raw, "syn_ty", info.syn_ty),
       field_typ(~globals, ~raw, "elab_syn_ty", info.elab_syn_ty),
       field_typ(~globals, ~raw, "ty (post-fix)", info.ty),
       field_str("marks", marks_str(info.marks)),
@@ -488,6 +495,7 @@ let typ_view = (~globals, ~raw, info: Info.typ): list(Node.t) =>
       field_str("ancestors", ancestors_str(info.ancestors)),
       field_typ(~globals, ~raw, "user_term", info.user_term),
       field_str("expects", TypExpectation.show(info.expects)),
+      field_str("typ_kind", TypKind.to_string(info.typ_kind)),
       field_str("marks", marks_str(info.marks)),
       field_str("warnings", warnings_str(info.warnings)),
       field_ctx(~globals, ~raw, "ctx", info.ctx),

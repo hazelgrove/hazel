@@ -535,7 +535,9 @@ let binder_names = (tpat: TPat.t): list((string, Id.t)) =>
   TPat.binders_of(tpat)
   |> List.map(~f=(b: TPat.t) =>
        (
-         Option.value(~default="?", TPat.tyvar_of_utpat(b)),
+         TPat.tyvar_of_utpat(b)
+         |> Option.map(~f=TyVar.written)
+         |> Option.value(~default="?"),
          IdTagged.rep_id(b),
        )
      );
@@ -670,10 +672,11 @@ let decide_deduction =
                            switch (Tile.mold(t).nibs) {
                            | ({shape: Convex, _}, {shape: Convex, _}) =>
                              true
-                           | _ => false
+                           | ({shape: Concave(_), _}, _)
+                           | (_, {shape: Concave(_), _}) => false
                            } =>
                        let label = Tile.label(t) |> List.hd_exn;
-                       let (_, syntax) = RuleVerify.Map.find(label, map);
+                       let (_, syntax) = Map.find_exn(map, label);
                        /* display-only markdown-link label swap; only
                         * to_string reads this tile downstream */
                        Tile({
@@ -687,7 +690,10 @@ let decide_deduction =
                              ),
                            ),
                        });
-                     | _ => cont(piece)
+                     | Tile(_)
+                     | Grout(_)
+                     | Secondary(_)
+                     | Projector(_) => cont(piece)
                      }
                    }),
                )
@@ -749,7 +755,10 @@ let narrow_color_map =
   switch (globals.settings.explainThis.highlight) {
   | All when globals.settings.sidebar.show => Some(harvest())
   | One(id) when globals.settings.sidebar.show =>
-    Some(Id.Map.filter((id', _) => id == id', harvest()))
+    Some(
+      Id.Map.find(harvest(), id)
+      |> Option.value_map(~default=Id.Map.empty, ~f=Id.Map.singleton(id)),
+    )
   | _ => None
   };
 
@@ -1322,10 +1331,10 @@ let decide =
           let color_deferred = List.nth_exn(ColorSteps.child_colors, 2);
           let add = (mapping, arg: Exp.t) => {
             let arg_id = IdTagged.rep_id(arg);
-            Haz3lcore.Id.Map.add(
-              arg_id,
-              Exp.is_deferral(arg) ? color_deferred : color_supplied,
+            Haz3lcore.Id.Map.set(
               mapping,
+              ~key=arg_id,
+              ~data=Exp.is_deferral(arg) ? color_deferred : color_supplied,
             );
           };
           let mapping = Haz3lcore.Id.Map.singleton(x_id, color_fn);
@@ -1591,7 +1600,7 @@ let decide =
         TypAbsTyp.typabs(
           ~binders=binder_names(tpat),
           ~tbody_id=IdTagged.rep_id(body),
-          ~kind=TypKind.to_string(Kinding.kind_of_typ(typ_info.ctx, typ)),
+          ~kind=TypKind.to_string(typ_info.typ_kind),
         ),
       )
     | TypParamAp(callee, arg) =>
@@ -1667,8 +1676,8 @@ let decide =
       | _ => basic(TupleTyp.tuple(~n))
       };
     | Var(c) when Info.typ_is_constructor_expected(typ_info) =>
-      get_message(SumTyp.sum_typ_nullary_constructor_defs(c))
-    | Var(v) => get_message(TerminalTyp.var(v))
+      get_message(SumTyp.sum_typ_nullary_constructor_defs(TyVar.written(c)))
+    | Var(v) => get_message(TerminalTyp.var(TyVar.written(v)))
     | Sum(_) => get_message(SumTyp.labelled_sum_typs)
     | Unknown(Hole(Invalid(_))) => Prose("Not a type or type operator")
     | ProdProjection(_) => get_message(DotTyp.dot)
@@ -1711,7 +1720,7 @@ let decide =
     | Invalid(_) => Prose("Type names must begin with a capital letter")
     | EmptyHole => get_message(HoleTPat.empty_hole_tpats)
     | MultiHole(_) => get_message(HoleTPat.multi_hole_tpats)
-    | Var(v) => get_message(VarTPat.var_typ_pats(v))
+    | Var(v) => get_message(VarTPat.var_typ_pats(TyVar.written(v)))
     | Param(head, params) =>
       get_message(
         ParamTPat.param_tpats(

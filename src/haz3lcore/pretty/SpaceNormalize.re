@@ -23,10 +23,20 @@ let self_delim = ["(", ")", "[", "]", ",", ";", "{", "}"];
 let is_symbolic = (t: Token.t): bool =>
   !Token.is_wordish(t) && !List.mem(self_delim, t, ~equal=String.equal);
 
+let sort_of_piece = (p: Piece.t): Sort.t =>
+  switch (p) {
+  | Tile({sort, _}) => sort
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => Sort.Exp
+  };
+
 /* Tokens that always deserve surrounding space when synthesized next
- * to something (keyword forms, rule delimiters) */
-let spaced = (t: Token.t): bool =>
-  Token.is_keyword(t) || List.mem(["|", "=>"], t, ~equal=String.equal);
+ * to something (keyword forms, rule delimiters). Type-position-only
+ * keywords (`poly`, `abs`, `rec`) are only spaced when on a `Typ` tile. */
+let spaced = (~sort: Sort.t=Sort.Exp, t: Token.t): bool =>
+  Token.is_keyword_for_sort(sort, t)
+  || List.mem(["|", "=>"], t, ~equal=String.equal);
 
 /* Junctions where canonicalization deletes spacing entirely */
 let tight_junction = (prev: Token.t, next: Token.t): bool =>
@@ -87,7 +97,8 @@ let canonical_sep =
     Some(false);
   } else if (is_list_separator(p1)) {
     Some(true);
-  } else if (spaced(a) || spaced(b)) {
+  } else if (spaced(~sort=sort_of_piece(p1), a)
+             || spaced(~sort=sort_of_piece(p2), b)) {
     Some(true);
   } else if (is_infix_op(p1) || is_infix_op(p2)) {
     Some(true);
@@ -95,11 +106,18 @@ let canonical_sep =
     None;
   };
 
-let needs_space = (prev: Token.t, next: Token.t): bool =>
+let needs_space =
+    (
+      ~sort_prev: Sort.t=Sort.Exp,
+      ~sort_next: Sort.t=Sort.Exp,
+      prev: Token.t,
+      next: Token.t,
+    )
+    : bool =>
   if (List.mem(tight_after, prev, ~equal=String.equal)
       || List.mem(tight_before, next, ~equal=String.equal)) {
     false;
-  } else if (spaced(prev) || spaced(next)) {
+  } else if (spaced(~sort=sort_prev, prev) || spaced(~sort=sort_next, next)) {
     true;
   } else if (Token.is_wordish(prev) && Token.is_wordish(next)) {
     true;
@@ -157,11 +175,24 @@ let rec go = (~canonicalize=false, seg: Segment.t): Segment.t =>
             | (Some(true), []) => [space()]
             | (Some(true), [first, ..._]) => [first]
             | (Some(false), _) => []
-            | (None, []) => needs_space(a, b) ? [space()] : []
+            | (None, []) =>
+              needs_space(
+                ~sort_prev=sort_of_piece(p1),
+                ~sort_next=sort_of_piece(p2),
+                a,
+                b,
+              )
+                ? [space()] : []
             | (None, [first, ..._]) => [first]
             };
           } else {
-            needs_space(a, b) ? [space()] : [];
+            needs_space(
+              ~sort_prev=sort_of_piece(p1),
+              ~sort_next=sort_of_piece(p2),
+              a,
+              b,
+            )
+              ? [space()] : [];
           };
         [p1] @ sep @ go(~canonicalize, rest);
       | None => [p1] @ run @ go(~canonicalize, rest)
@@ -197,9 +228,14 @@ and normalize_piece = (~canonicalize=false, p: Piece.t): Piece.t =>
              };
            let child =
              switch (child, left) {
-             | ([Piece.Tile(_), ..._], Some(l)) =>
-               switch (first_token(List.hd_exn(child))) {
-               | Some(b) when needs_space(l, b) => [space(), ...child]
+             | ([Piece.Tile(hd), ..._], Some(l)) =>
+               switch (first_token(Piece.Tile(hd))) {
+               | Some(b)
+                   when
+                     needs_space(~sort_prev=t.sort, ~sort_next=hd.sort, l, b) => [
+                   space(),
+                   ...child,
+                 ]
                | _ => child
                }
              | _ => child
@@ -226,10 +262,12 @@ and normalize_piece = (~canonicalize=false, p: Piece.t): Piece.t =>
                child;
              };
            switch (List.rev(child), right) {
-           | ([Piece.Tile(_) as lastp, ...revrest], Some(r)) =>
-             switch (last_token(lastp)) {
-             | Some(a) when needs_space(a, r) =>
-               List.rev([space(), lastp, ...revrest])
+           | ([Piece.Tile(lastp), ...revrest], Some(r)) =>
+             switch (last_token(Piece.Tile(lastp))) {
+             | Some(a)
+                 when
+                   needs_space(~sort_prev=lastp.sort, ~sort_next=t.sort, a, r) =>
+               List.rev([space(), Piece.Tile(lastp), ...revrest])
              | _ => child
              }
            | _ => child

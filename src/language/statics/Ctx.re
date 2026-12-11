@@ -24,7 +24,7 @@ type var_entry = {
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type tvar_entry = {
-  name: string,
+  name: TyVar.t,
   id: Id.t,
   kind,
   typ_kind: TypKind.t,
@@ -60,10 +60,14 @@ let extend = (ctx: t, entry): t => {
 let extend_tvar = (ctx: t, tvar_entry: tvar_entry): t =>
   extend(ctx, TVarEntry(tvar_entry));
 
+/* Raw: binds the name as given, so an alias bound here captures earlier
+   types' references to its name. Statics binds a written binder through
+   Typ.bind_tvar, which renames it apart first, and a module's name through
+   Typ.extend_alias. */
 let extend_alias =
     (
       ctx: t,
-      name: string,
+      name: TyVar.t,
       id: Id.t,
       ~typ_kind=TypKind.Type,
       ty: TermBase.Typ.t,
@@ -79,49 +83,29 @@ let extend_alias =
     },
   );
 
-let extend_dummy_tvar = (ctx: t, tvar: TPat.t) =>
-  /* `tvar` may be a single binder or a `TPat.Tuple` representing a
-     comma-separated list of binders; flatten and extend ctx with each
-     name. Non-name binders (e.g. holes) are ignored. */
-  List.fold_left(
-    ~f=
-      (ctx, name) =>
-        extend_tvar(
-          ctx,
-          {
-            kind: Abstract,
-            typ_kind: TypKind.Type,
-            name,
-            id: Id.invalid,
-          },
-        ),
-    ~init=ctx,
-    TPat.tyvars_of(tvar),
-  );
-
-let lookup_tvar = (ctx: t, name: string): option(kind) =>
+let lookup_tvar = (ctx: t, name: TyVar.t): option(kind) =>
   List.find_map(
     ~f=
       fun
-      | TVarEntry(v) when String.equal(v.name, name) => Some(v.kind)
+      | TVarEntry(v) when TyVar.equal(v.name, name) => Some(v.kind)
       | _ => None,
     ctx.entries,
   );
 
-let lookup_tvar_typ_kind = (ctx: t, name: string): option(TypKind.t) =>
+let lookup_tvar_typ_kind = (ctx: t, name: TyVar.t): option(TypKind.t) =>
   List.find_map(
     ~f=
       fun
-      | TVarEntry(v) when String.equal(v.name, name) => Some(v.typ_kind)
+      | TVarEntry(v) when TyVar.equal(v.name, name) => Some(v.typ_kind)
       | _ => None,
     ctx.entries,
   );
 
-let lookup_tvar_id = (ctx: t, name: string): option(Id.t) =>
+let lookup_tvar_id = (ctx: t, name: TyVar.t): option(Id.t) =>
   List.find_map(
     ~f=
       fun
-      | TVarEntry(v) when String.equal(v.name, name) => Some(v.id)
+      | TVarEntry(v) when TyVar.equal(v.name, name) => Some(v.id)
       | _ => None,
     ctx.entries,
   );
@@ -198,7 +182,7 @@ let lookup_ctrs = (ctx: t, name: string): list(var_entry) =>
    `Parens` to the leftmost type-alias name. Used to align a
    constructor schema's result-type head with an analysis target's
    head for type-directed disambiguation. */
-let rec result_head_name_of = (ty: TermBase.Typ.t): option(string) =>
+let rec result_head_name_of = (ty: TermBase.Typ.t): option(TyVar.t) =>
   switch (ty.term) {
   /* Look-through forms: walk towards the result-type's head. */
   | Poly(_, body) => result_head_name_of(body)
@@ -253,7 +237,7 @@ let lookup_ctr_for_ana =
         ~f=
           (e: var_entry) =>
             Option.equal(
-              String.equal,
+              TyVar.equal,
               result_head_name_of(e.typ),
               Some(target),
             ),
@@ -270,27 +254,28 @@ let lookup_ctr_for_ana =
   };
 };
 
-let is_alias = (ctx: t, name: string): bool =>
+let is_alias = (ctx: t, name: TyVar.t): bool =>
   switch (lookup_tvar(ctx, name)) {
   | Some(Singleton(_)) => true
   | Some(Abstract)
   | None => false
   };
 
-let is_abstract = (ctx: t, name: string): bool =>
+let is_abstract = (ctx: t, name: TyVar.t): bool =>
   switch (lookup_tvar(ctx, name)) {
   | Some(Abstract) => true
   | Some(Singleton(_))
   | None => false
   };
 
-let lookup_alias = (ctx: t, name: string): option(TermBase.Typ.t) =>
+let lookup_alias = (ctx: t, name: TyVar.t): option(TermBase.Typ.t) =>
   switch (lookup_tvar(ctx, name)) {
   | Some(Singleton(ty)) => Some(ty)
   | Some(Abstract) => None
   | None =>
     Some(
-      (Unknown(Hole(Invalid(name))): TermBase.Typ.term) |> IdTagged.fresh,
+      (Unknown(Hole(Invalid(TyVar.written(name)))): TermBase.Typ.term)
+      |> IdTagged.fresh,
     )
   };
 
@@ -300,7 +285,7 @@ let lookup_alias = (ctx: t, name: string): option(TermBase.Typ.t) =>
    `type R = abs e -> abs o -> …` gives `R(e)(o)`. A parameter
    that is not a name (a hole) is applied as an unknown type. */
 let result_type_for_params =
-    (name: string, param_groups: list(list(TermBase.TPat.t)))
+    (name: TyVar.t, param_groups: list(list(TermBase.TPat.t)))
     : TermBase.Typ.t => {
   let typ = (term: TermBase.Typ.term) => IdTagged.fresh(term);
   let arg = (param: TermBase.TPat.t) =>
@@ -338,7 +323,7 @@ let quantify_params = (params: list(TermBase.TPat.t), ty: TermBase.Typ.t) =>
 let add_ctrs_with_params =
     (
       ctx: t,
-      name: string,
+      name: TyVar.t,
       param_groups: list(list(TermBase.TPat.t)),
       ctrs: TermBase.Typ.sum_map,
     )
@@ -374,7 +359,7 @@ let add_ctrs_with_params =
   };
 };
 
-let add_ctrs = (ctx: t, name: string, ctrs: TermBase.Typ.sum_map): t =>
+let add_ctrs = (ctx: t, name: TyVar.t, ctrs: TermBase.Typ.sum_map): t =>
   add_ctrs_with_params(ctx, name, [], ctrs);
 
 let set_use_mode = (ctx: t, use_mode: option(Operators.mode)): t => {
@@ -418,9 +403,8 @@ let added_bindings = (ctx_after: t, ctx_before: t): t => {
   };
 };
 
-module VarSet = Stdlib.Set.Make(Var);
-
-/* Removes shadowed variables from the context */
+/* Removes shadowed variables from the context. A type variable is shadowed
+   by a later one with the same written name, renamed apart or not. */
 let filter_shadowed = (ctx: t): t => {
   ...ctx,
   entries:
@@ -431,20 +415,21 @@ let filter_shadowed = (ctx: t): t => {
              switch (entry) {
              | VarEntry({name, _})
              | ConstructorEntry({name, _}) =>
-               VarSet.mem(name, term_set)
+               Set.mem(term_set, name)
                  ? (ctx, term_set, typ_set)
-                 : ([entry, ...ctx], VarSet.add(name, term_set), typ_set)
+                 : ([entry, ...ctx], Set.add(term_set, name), typ_set)
              | TVarEntry({name, _}) =>
-               VarSet.mem(name, typ_set)
+               let written = TyVar.written(name);
+               Set.mem(typ_set, written)
                  ? (ctx, term_set, typ_set)
-                 : ([entry, ...ctx], term_set, VarSet.add(name, typ_set))
+                 : ([entry, ...ctx], term_set, Set.add(typ_set, written));
              | LivelitEntry({name, _}) =>
-               VarSet.mem(name, term_set)
+               Set.mem(term_set, name)
                  ? (ctx, term_set, typ_set)
-                 : ([entry, ...ctx], VarSet.add(name, term_set), typ_set)
+                 : ([entry, ...ctx], Set.add(term_set, name), typ_set)
              }
            },
-         ~init=([], VarSet.empty, VarSet.empty),
+         ~init=([], String.Set.empty, String.Set.empty),
        )
     |> (((ctx, _, _)) => List.rev(ctx)),
 };
@@ -456,25 +441,25 @@ let filter_stepper_filter_variables = (ctx: t): t => {
     |> List.fold_left(
          ~f=
            (ctx, entry) => {
-             switch (entry) {
-             | VarEntry({name, _})
-             | ConstructorEntry({name, _})
-             | LivelitEntry({name, _})
-             | TVarEntry({name, _}) =>
-               if (String.is_prefix(name, ~prefix="$")) {
-                 ctx;
-               } else {
-                 [entry, ...ctx];
-               }
-             }
+             let name =
+               switch (entry) {
+               | VarEntry({name, _})
+               | ConstructorEntry({name, _})
+               | LivelitEntry({name, _}) => name
+               | TVarEntry({name, _}) => TyVar.written(name)
+               };
+             String.is_prefix(name, ~prefix="$") ? ctx : [entry, ...ctx];
            },
          ~init=[],
        )
     |> List.rev,
 };
 
-let is_base_typ = (name: string): bool =>
-  List.exists(~f=String.equal(name), Token.base_typs);
+/* Whether a type variable is written as a base type's name. */
+let is_base_typ = (x: TyVar.t): bool =>
+  Option.exists(TyVar.as_written(x), ~f=name =>
+    List.exists(~f=String.equal(name), Token.base_typs)
+  );
 
 let empty_pre_elaboration = {
   use_mode: Some(Operators.default_mode),

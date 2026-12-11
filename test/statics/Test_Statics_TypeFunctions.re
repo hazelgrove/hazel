@@ -98,18 +98,16 @@ let y : PResult(String)(Bool) = E("no") in
           let (info_map, _) =
             Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
           let found = ref("not found");
-          Id.Map.iter(
-            (_, info) =>
-              switch (info) {
-              | Info.InfoExp({ctx, _}) =>
-                switch (Ctx.lookup_ctr(ctx, "D")) {
-                | Some({typ, _}) when String.equal(found^, "not found") =>
-                  found := Typ.pretty_print(typ)
-                | _ => ()
-                }
+          Id.Map.iter(info_map, ~f=info =>
+            switch (info) {
+            | Info.InfoExp({ctx, _}) =>
+              switch (Ctx.lookup_ctr(ctx, "D")) {
+              | Some({typ, _}) when String.equal(found^, "not found") =>
+                found := Typ.pretty_print(typ)
               | _ => ()
-              },
-            info_map,
+              }
+            | _ => ()
+            }
           );
           found^;
         },
@@ -257,7 +255,7 @@ f(Mk(1)) + g(Mk(1, 2))|},
       () => {
         let arity =
           Mark.TypParamApplyArityMismatch({
-            callee: Var("E") |> Typ.temp,
+            callee: Var(TyVar.of_written("E")) |> Typ.temp,
             callee_kind:
               TypKind.Arrow([TypKind.Type, TypKind.Type], TypKind.Type),
             expected: 2,
@@ -318,6 +316,460 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
         no_errors(
           "under a poly",
           {|let f : poly a -> ?(a) -> a = typfun a -> fun x -> ? in f@<Int>(3)|},
+        );
+      },
+    ),
+    /* Parameterized aliases, type parameters, and multi-binder forms
+       resolve names where written (#2732). */
+    test_case(
+      "resolve-at-entry for parameterized types and multi-binders",
+      `Quick,
+      () => {
+        no_errors(
+          "parameterized alias parameter shadows outer alias",
+          {|type T = Int in type Box(T) = (T, T) in let x : Box(Bool) = (true, false) in x|},
+        );
+        no_errors(
+          "outer alias inside parameterized alias survives later shadowing",
+          {|type T = Int in type PairWithT(a) = (T, a) in type T = Bool in let x : PairWithT(String) = (1, "hi") in x|},
+        );
+        no_errors(
+          "abs binder shadows outer alias",
+          {|type a = Int in type Box = abs a -> (a, a) in let x : Box(Bool) = (true, false) in x|},
+        );
+        no_errors(
+          "multi-binder typfun shadows outer alias",
+          {|type a = Int in let f : poly a, b -> a -> b -> (a, b) = typfun a, b -> fun (x : a) -> fun (y : b) -> (x, y) in f@<Bool, String>(true)("hi")|},
+        );
+        no_errors(
+          "recursive parameterized alias shadows outer alias of same name",
+          {|type L(a) = (a, a) in type L(a) = + Nil + Cons(a, L(a)) in let xs : L(Int) = Cons(1, Nil) in xs|},
+        );
+        no_errors(
+          "shadowed parameterized sums sharing a constructor resolve by ana",
+          {|type Box(a) = + Mk(a) in let f = fun (x : Box(Int)) -> case x | Mk(n) => n end in type Box(a, b) = + Mk(a, b) in let y : Box(Int, Bool) = Mk(1, true) in f(Mk(42))|},
+        );
+        check(
+          bool,
+          "shadowed parameterized alias is distinct from earlier one",
+          true,
+          !
+            List.is_empty(
+              static_errors(
+                {|type Box(a) = (a, a) in let mk : poly a -> a -> Box(a) = typfun a -> fun x -> (x, x) in type Box(a) = [a] in let b : Box(Int) = mk@<Int>(3) in b|},
+              ),
+            ),
+        );
+      },
+    ),
+    test_case(
+      "unapplied parameterized module export is a kind error",
+      `Quick,
+      () => {
+        check_marks(
+          "unapplied M.Box reports TypKindMismatch",
+          [kind_mismatch(type_to_type)],
+          {|module M = { type Box(a) = (a, a) } in let x : M.Box = 1 in x|},
+        );
+        check_marks(
+          "unapplied recursive M.L reports TypKindMismatch",
+          [kind_mismatch(type_to_type)],
+          {|module M = { type L(a) = + Nil + Cons(a, L(a)) } in let x : M.L = 1 in x|},
+        );
+        no_errors(
+          "aliasing a parameterized module export is fine",
+          {|module M = { type Box(a) = (a, a) } in type B = M.Box in let x : B(Int) = (1, 2) in x|},
+        );
+      },
+    ),
+    test_case(
+      "multi-hole poly binder enforces arity",
+      `Quick,
+      () => {
+        check(
+          bool,
+          "poly ?, ? -> Int rejects 3-binder typfun",
+          true,
+          !
+            List.is_empty(
+              static_errors(
+                {|let f : poly ?, ? -> Int = typfun a, b, c -> 1 in f|},
+              ),
+            ),
+        );
+        check(
+          bool,
+          "poly ?, ? -> Int rejects 1-binder typfun",
+          true,
+          !
+            List.is_empty(
+              static_errors(
+                {|let f : poly ?, ? -> Int = typfun a -> 1 in f|},
+              ),
+            ),
+        );
+        no_errors(
+          "poly ?, ? -> Int accepts 2-binder typfun",
+          {|let f : poly ?, ? -> Int = typfun a, b -> 1 in f|},
+        );
+        no_errors(
+          "single-hole poly ? -> Int accepts multi-binder typfun (TypAp wildcard)",
+          {|let f : poly ? -> Int = typfun a, b -> 1 in f|},
+        );
+      },
+    ),
+    test_case(
+      "parenthesized and projected type functions preserve kind expectation",
+      `Quick,
+      () => {
+        no_errors(
+          "parenthesized alias RHS: Option",
+          {|type B = (Option) in let x : B(Int) = Some(1) in x|},
+        );
+        no_errors(
+          "nested parens alias RHS: ((Option))",
+          {|type B = ((Option)) in let x : B(Int) = Some(1) in x|},
+        );
+        no_errors(
+          "parenthesized alias RHS: M.Box",
+          {|module M = { type Box(a) = (a, a) } in type B = (M.Box) in let x : B(Int) = (1, 2) in x|},
+        );
+        no_errors(
+          "parenthesized callee: (Option)(Int)",
+          {|let x : (Option)(Int) = Some(1) in x|},
+        );
+        no_errors(
+          "parenthesized abs callee: (abs a -> (a, a))(Int)",
+          {|let x : (abs a -> (a, a))(Int) = (1, 2) in x|},
+        );
+        no_errors(
+          "parenthesized module export callee: (M.Box)(Int)",
+          {|module M = { type Box(a) = (a, a) } in let x : (M.Box)(Int) = (1, 2) in x|},
+        );
+        no_errors(
+          "parenthesized partial application callee: (R(Int))(Bool)",
+          {|type R = abs a -> abs b -> (a, b) in let x : (R(Int))(Bool) = (1, true) in x|},
+        );
+        let check_editor_no_errors = (name, src) => {
+          let marks =
+            statics(parse_exp(src))
+            |> errors
+            |> List.map(~f=snd)
+            |> List.concat;
+          check(
+            list(testable_issue),
+            name,
+            [],
+            List.map(~f=m => Marks([m]), marks),
+          );
+        };
+        check_editor_no_errors(
+          "folded alias RHS: ^^fold(Option)",
+          {|type B = ^^fold(Option) in let x : B(Int) = Some(1) in x|},
+        );
+        check_editor_no_errors(
+          "folded alias RHS: ^^fold(M.Box)",
+          {|module M = { type Box(a) = (a, a) } in type B = ^^fold(M.Box) in let x : B(Int) = (1, 2) in x|},
+        );
+        check_editor_no_errors(
+          "folded callee: ^^fold(Option)(Int)",
+          {|let x : ^^fold(Option)(Int) = Some(1) in x|},
+        );
+      },
+    ),
+    test_case(
+      "parenthesized and folded sum variants report TypWantConstructorFoundType",
+      `Quick,
+      () => {
+        let editor_marks = (src: string): list(Mark.t) =>
+          statics(parse_exp(src))
+          |> errors
+          |> List.map(~f=snd)
+          |> List.concat;
+        let want_ctr_rank =
+          Mark.Variants.to_rank(
+            Mark.TypWantConstructorFoundType(Unknown(Internal) |> Typ.temp),
+          );
+        let has_want_ctr = (marks: list(Mark.t)): bool =>
+          List.exists(marks, ~f=m =>
+            Mark.Variants.to_rank(m) == want_ctr_rank
+          );
+        check(
+          bool,
+          "parenthesized sum variant: + (A) + B",
+          true,
+          has_want_ctr(editor_marks({|type T = + (A) + B in 1|})),
+        );
+        check(
+          bool,
+          "parenthesized sum variant naming alias in scope: type A = Int in + (A) + B",
+          true,
+          has_want_ctr(
+            editor_marks({|type A = Int in type T = + (A) + B in 1|}),
+          ),
+        );
+        check(
+          bool,
+          "folded sum variant: + ^^fold(A) + B",
+          true,
+          has_want_ctr(editor_marks({|type T = + ^^fold(A) + B in 1|})),
+        );
+        check(
+          bool,
+          "folded sum variant naming alias in scope: type A = Int in + ^^fold(A) + B",
+          true,
+          has_want_ctr(
+            editor_marks({|type A = Int in type T = + ^^fold(A) + B in 1|}),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "Info.typ stores typ_kind matching Kinding.kind_of_typ across type forms",
+      `Quick,
+      () => {
+        let typ_kind_testable =
+          testable(Fmt.using(TypKind.show, Fmt.string), TypKind.equal);
+        let check_all_info_kinds = (name, info_map) =>
+          Id.Map.iter(info_map, ~f=info =>
+            switch (info) {
+            | Info.InfoTyp(ti) =>
+              check(
+                typ_kind_testable,
+                name ++ ": " ++ Typ.pretty_print(ti.user_term),
+                Kinding.kind_of_typ(ti.ctx, ti.user_term),
+                ti.typ_kind,
+              )
+            | _ => ()
+            }
+          );
+        let programs = [
+          (
+            "curried abs and partial ap",
+            {|type C = abs a -> abs b -> (a, b) in
+type C1 = C(Int) in
+let c : C1(Bool) = (1, true) in c|},
+          ),
+          (
+            "multi-arg alias, parens, holes, unbound",
+            {|type P = (Option) in
+let a : (Option)(Int) = Some(1) in
+let b : Either(Int, Bool) = L(1) in
+let c : ?(Int) = 1 in
+let d : Foo = ? in
+let e : Option = ? in
+(a, b, c, d, e)|},
+          ),
+          (
+            "module parameterized and recursive exports",
+            {|module M = {
+  type Box(a) = (a, a);
+  type L(a) = + Nil + Cons(a, L(a))
+} in
+type B = (M.Box) in
+let x : (M.Box)(Int) = (1, 2) in
+let y : M.L(Bool) = Nil in
+(x, y)|},
+          ),
+          (
+            "recursive type and multi-binder abs",
+            {|type R = rec x -> + Z + S(x) in
+type F = abs a, b -> (a, b) in
+let x : F(R, Int) = (Z, 1) in x|},
+          ),
+        ];
+        List.iter(
+          programs,
+          ~f=((name, src)) => {
+            let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
+            let (info_map, _) =
+              Statics.mk(
+                CoreSettings.on,
+                Builtins.ctx_init(Some(Int)),
+                exp,
+              );
+            check_all_info_kinds(name, info_map);
+          },
+        );
+        /* Also check Projector(_, t) via editor parser */
+        check_all_info_kinds(
+          "folded type function",
+          statics(
+            parse_exp(
+              {|type B = ^^fold(Option) in let x : ^^fold(Option)(Int) = Some(1) in x|},
+            ),
+          ),
+        );
+        /* Spot-check exact stored typ_kind values directly on InfoTyp entries */
+        let exp =
+          Test_Statics_ParameterizedTypes.parse_menhir_exp(
+            {|type C = abs a -> abs b -> (a, b) in
+type C1 = C(Int) in
+module M = { type Box(a) = (a, a) } in
+type B = (M.Box) in
+let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
+          );
+        let (info_map, _) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+        let find_kind = (pred, label) => {
+          let found = ref(None);
+          Id.Map.iter(info_map, ~f=info =>
+            switch (info) {
+            | Info.InfoTyp(ti) when Option.is_none(found^) && pred(ti) =>
+              found := Some(ti.typ_kind)
+            | _ => ()
+            }
+          );
+          switch (found^) {
+          | Some(k) => k
+          | None => fail("missing InfoTyp for " ++ label)
+          };
+        };
+        check(
+          typ_kind_testable,
+          "curried abs",
+          TypKind.Arrow([TypKind.Type], type_to_type),
+          find_kind(
+            (ti: Info.typ) =>
+              switch (ti.user_term.term) {
+              | TypAbs(_, {term: TypAbs(_, _), _}) => true
+              | _ => false
+              },
+            "curried abs",
+          ),
+        );
+        check(
+          typ_kind_testable,
+          "partial ap C(Int)",
+          type_to_type,
+          find_kind(
+            (ti: Info.typ) =>
+              switch (ti.user_term.term) {
+              | TypParamAp({term: Var(v), _}, _) =>
+                String.equal(TyVar.written(v), "C")
+              | _ => false
+              },
+            "C(Int)",
+          ),
+        );
+        check(
+          typ_kind_testable,
+          "full ap C1(Bool)",
+          TypKind.Type,
+          find_kind(
+            (ti: Info.typ) =>
+              switch (ti.user_term.term) {
+              | TypParamAp({term: Var(v), _}, _) =>
+                String.equal(TyVar.written(v), "C1")
+              | _ => false
+              },
+            "C1(Bool)",
+          ),
+        );
+        check(
+          typ_kind_testable,
+          "parenthesized module export (M.Box)",
+          type_to_type,
+          find_kind(
+            (ti: Info.typ) =>
+              switch (ti.user_term.term) {
+              | Parens({
+                  term: ProdProjection(_, {term: Label("Box"), _}),
+                  _,
+                }) =>
+                true
+              | _ => false
+              },
+            "(M.Box)",
+          ),
+        );
+        check(
+          typ_kind_testable,
+          "applied hole ?(Int)",
+          TypKind.Unknown,
+          find_kind(
+            (ti: Info.typ) =>
+              switch (ti.user_term.term) {
+              | TypParamAp({term: Unknown(_), _}, _) => true
+              | _ => false
+              },
+            "?(Int)",
+          ),
+        );
+        check(
+          typ_kind_testable,
+          "unbound var Foo",
+          TypKind.Unknown,
+          find_kind(
+            (ti: Info.typ) =>
+              switch (ti.user_term.term) {
+              | Var(v) => String.equal(TyVar.written(v), "Foo")
+              | _ => false
+              },
+            "Foo",
+          ),
+        );
+      },
+    ),
+    test_case(
+      "ill-kinded type application argument is reported once (not duplicated on TypParamAp)",
+      `Quick,
+      () => {
+        let two_arg_kind =
+          TypKind.Arrow([TypKind.Type, TypKind.Type], TypKind.Type);
+        check_marks(
+          "Option(Option) reports a single TypKindMismatch",
+          [kind_mismatch(type_to_type)],
+          {|let x : Option(Option) = ? in x|},
+        );
+        check_marks(
+          "Option(Option) = 1 still erases kind error without cascading",
+          [kind_mismatch(type_to_type)],
+          {|let x : Option(Option) = 1 in x|},
+        );
+        check_marks(
+          "Either(Option, Int) reports a single TypKindMismatch on Option",
+          [kind_mismatch(type_to_type)],
+          {|let x : Either(Option, Int) = ? in x|},
+        );
+        let both_marks =
+          static_errors({|let x : Either(Option, Either) = ? in x|});
+        check(
+          int,
+          "Either(Option, Either) reports exactly 2 marks (once per bad arg)",
+          2,
+          List.length(both_marks),
+        );
+        check(
+          bool,
+          "Either(Option, Either) marks Option",
+          true,
+          List.exists(
+            both_marks,
+            ~f=
+              fun
+              | Mark.TypKindMismatch({expected: Type, actual}) =>
+                TypKind.equal(actual, type_to_type)
+              | _ => false,
+          ),
+        );
+        check(
+          bool,
+          "Either(Option, Either) marks Either",
+          true,
+          List.exists(
+            both_marks,
+            ~f=
+              fun
+              | Mark.TypKindMismatch({expected: Type, actual}) =>
+                TypKind.equal(actual, two_arg_kind)
+              | _ => false,
+          ),
+        );
+        check_marks(
+          "partially applied R(Option) still reports both bad arg and unapplied result",
+          [kind_mismatch(type_to_type), kind_mismatch(type_to_type)],
+          {|type R = abs e -> abs o -> + Err(e) + Ok(o) in let x : R(Option) = ? in x|},
         );
       },
     ),

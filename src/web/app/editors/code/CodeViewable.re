@@ -6,6 +6,7 @@ open Haz3lcore;
 
 let view =
     (
+      ~extras=?,
       ~globals: Globals.t,
       ~measured,
       ~term_data,
@@ -18,6 +19,7 @@ let view =
     : Node.t => {
   let code =
     Code.view(
+      ~extras?,
       ~measured,
       ~settings=globals.settings,
       ~shape_map,
@@ -31,11 +33,12 @@ let view =
   div_c("code", [span_c("code-text", code)]);
 };
 
-let view_segment = (~globals: Globals.t, segment: Segment.t) => {
+let view_segment = (~extras=?, ~globals: Globals.t, segment: Segment.t) => {
   let shape_map = ProjectorCore.Shape.Map.empty; // assume no projectors
   let refractor_rows = Id.Map.empty; //assume no refractors
   let term_data = TermData.empty; //assume no indication/selection decoratinos
   view(
+    ~extras?,
     ~globals,
     ~measured=Measured.of_segment(segment, shape_map, refractor_rows),
     ~term_data,
@@ -56,24 +59,25 @@ let view_segment = (~globals: Globals.t, segment: Segment.t) => {
      outermost one is shown dimmed, before the type as written;
    - nested ones are always shown, as ordinary `poly`s: hiding one would
      show a different type. */
-let view_typ =
+let view_typ_with =
     (
       ~globals: Globals.t,
-      ~settings: ExpToSegment.Settings.t,
       ~show_implicit=false,
+      ~plain:
+         (~implicit_tp: option(Language.TPat.t), Language.Typ.t) => Node.t,
       typ: Language.Typ.t,
-    ) => {
-  let settings = {
-    ...settings,
-    show_implicit_quantifiers: true,
-  };
-  let plain = typ =>
-    typ |> TypToSegment.typ_to_segment(~settings) |> view_segment(~globals);
+    )
+    : Node.t =>
   if (!show_implicit && !globals.settings.core.show_implicit_quantifiers) {
-    typ |> Language.ImplicitQuantification.strip_typ |> plain;
+    switch (Language.ImplicitQuantification.split_implicit_poly(typ)) {
+    | Some((tp, body)) => plain(~implicit_tp=Some(tp), body)
+    | None => plain(~implicit_tp=None, typ)
+    };
   } else {
     switch (Language.ImplicitQuantification.split_implicit_poly(typ)) {
-    | Some((names, body)) =>
+    | Some((tp, body)) =>
+      let names =
+        Language.TPat.tyvars_of(tp) |> List.map(~f=Language.TyVar.written);
       let binders = String.concat(~sep=", ", names);
       div_c(
         "implicit-poly",
@@ -89,12 +93,34 @@ let view_typ =
             ],
             [Virtual_dom.Vdom.Node.text("poly " ++ binders ++ " ->")],
           ),
-          plain(body),
+          plain(~implicit_tp=Some(tp), body),
         ],
       );
-    | None => plain(typ)
+    | None => plain(~implicit_tp=None, typ)
     };
   };
+
+let view_typ =
+    (
+      ~globals: Globals.t,
+      ~settings: ExpToSegment.Settings.t,
+      ~show_implicit=false,
+      typ: Language.Typ.t,
+    ) => {
+  let settings = {
+    ...settings,
+    show_implicit_quantifiers: true,
+  };
+  view_typ_with(
+    ~globals,
+    ~show_implicit,
+    ~plain=
+      (~implicit_tp as _, typ) =>
+        typ
+        |> TypToSegment.typ_to_segment(~settings)
+        |> view_segment(~globals),
+    typ,
+  );
 };
 
 let view_any = (~globals: Globals.t, ~settings, any: Language.Any.t) =>

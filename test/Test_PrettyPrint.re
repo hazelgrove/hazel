@@ -1357,6 +1357,18 @@ f(2)",
     ~expected="(-2, - 3)",
     (),
   ),
+  test_respace(
+    ~name="type-position keyword abs as expression callee hugs parens",
+    ~input="let abs = fun x -> x in abs (1)",
+    ~expected="let abs = fun x -> x in abs(1)",
+    (),
+  ),
+  test_respace(
+    ~name="type-position keyword abs in type keeps space before binder parens",
+    ~input="type F = abs  (a, b) -> (a, b) in 1",
+    ~expected="type F = abs (a, b) -> (a, b) in 1",
+    (),
+  ),
 ];
 
 let tests = [

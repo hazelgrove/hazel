@@ -47,22 +47,19 @@ let rec implicit_quantifier_texts = (node: H.t): list(string) =>
   };
 
 let exp_infos_of_map = (info_map: Statics.Map.t): list(Info.exp) =>
-  Id.Map.fold(
-    (id, info, acc) =>
-      switch (info) {
-      | Info.InfoExp(e) when Id.equal(id, Info.id_of(info)) => [e, ...acc]
-      | InfoExp(_)
-      | InfoPat(_)
-      | InfoTyp(_)
-      | InfoTPat(_)
-      | InfoMod(_)
-      | InfoSig(_)
-      | InfoMPat(_)
-      | InfoDrv(_)
-      | Secondary(_) => acc
-      },
-    info_map,
-    [],
+  Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
+    switch (info) {
+    | Info.InfoExp(e) when Id.equal(id, Info.id_of(info)) => [e, ...acc]
+    | InfoExp(_)
+    | InfoPat(_)
+    | InfoTyp(_)
+    | InfoTPat(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | InfoDrv(_)
+    | Secondary(_) => acc
+    }
   );
 
 let exp_infos = (code: string): list(Info.exp) =>
@@ -86,23 +83,22 @@ let probe_text_value = (code: string): string => {
     };
   let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
   let probe_ids =
-    Id.Map.union(
-      (_, _, _) => Some(),
-      Id.Map.map(_ => (), Id.Map.of_list(z.refractors.manuals)),
-      Id.Map.map(_ => (), z.refractors.multis.ephemerals),
+    Id.Map.merge_skewed(
+      Id.Map.map(Id.Map.of_list(z.refractors.manuals), ~f=_ => ()),
+      Id.Map.map(z.refractors.multis.ephemerals, ~f=_ => ()),
+      ~combine=(~key as _, (), ()) =>
+      ()
     );
   let (info_map, elaborated) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   let targets: Sample.targets =
     Id.Map.fold(
-      (id, (), acc) =>
-        Id.Map.add(
-          id,
-          Sample.{refs: Statics.Map.refs_in(info_map, id)},
-          acc,
-        ),
-      probe_ids,
-      Id.Map.empty,
+      probe_ids, ~init=Id.Map.empty, ~f=(~key as id, ~data as (), acc) =>
+      Id.Map.set(
+        acc,
+        ~key=id,
+        ~data=Sample.{refs: Statics.Map.refs_in(info_map, id)},
+      )
     );
   let (_, state) =
     Evaluator.evaluate(
@@ -388,7 +384,7 @@ let tests = (
         );
         let rows_off =
           Option.value_exn(
-            Id.Map.find_opt(probe_id, s_off.refractor_rows),
+            Id.Map.find(s_off.refractor_rows, probe_id),
             ~message="expected drawer refractor rows when hidden",
           );
         check(
@@ -431,7 +427,7 @@ let tests = (
         );
         let rows_on =
           Option.value_exn(
-            Id.Map.find_opt(probe_id, s_on.refractor_rows),
+            Id.Map.find(s_on.refractor_rows, probe_id),
             ~message="expected drawer refractor rows when shown",
           );
         check(
@@ -467,7 +463,7 @@ let tests = (
           option(int),
           "drawer rows shrink back",
           Some(rows_off),
-          Id.Map.find_opt(probe_id, s_back.refractor_rows),
+          Id.Map.find(s_back.refractor_rows, probe_id),
         );
         check(
           int,

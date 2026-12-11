@@ -109,7 +109,7 @@ let classify_regions =
       ~against=static_typ,
       dynamic_typ,
     );
-  let classes = id => Id.Set.mem(id, dynamic_ids) ? ["dynamic"] : [];
+  let classes = id => Id.Set.mem(dynamic_ids, id) ? ["dynamic"] : [];
   segment_fragments(classes, segment) |> group_regions;
 };
 
@@ -240,7 +240,7 @@ let alias_exact_match_test =
         Ctx.extend_tvar(
           Ctx.empty,
           {
-            name: "MyList",
+            name: TyVar.of_written("MyList"),
             id: Id.mk(),
             kind: Singleton(typ("[Int]")),
             typ_kind: TypKind.Type,
@@ -260,7 +260,7 @@ let alias_partial_diff_test =
         Ctx.extend_tvar(
           Ctx.empty,
           {
-            name: "Pair",
+            name: TyVar.of_written("Pair"),
             id: Id.mk(),
             typ_kind: TypKind.Type,
             kind: Singleton(typ("(Int, ?)")),
@@ -309,7 +309,7 @@ let alias_on_dynamic_side_test =
         Ctx.extend_tvar(
           Ctx.empty,
           {
-            name: "MyList",
+            name: TyVar.of_written("MyList"),
             id: Id.mk(),
             kind: Singleton(typ("[Int]")),
             typ_kind: TypKind.Type,
@@ -333,7 +333,7 @@ let tuple_argument_test =
       let ty =
         Typ.fresh(
           TypParamAp(
-            Typ.fresh(Var("List")),
+            Typ.fresh(Var(TyVar.of_written("List"))),
             Typ.normalize(Ctx.empty, typ("(Int, Bool)")),
           ),
         );
@@ -419,7 +419,7 @@ let qcheck_dynamic_ids_are_emitted =
     ((static_typ, dynamic_typ)) => {
       let {dynamic_ids, emitted, _} =
         dynamic_ids_and_printed(~static_typ, ~dynamic_typ);
-      Id.Set.subset(dynamic_ids, emitted);
+      Id.Set.is_subset(dynamic_ids, ~of_=emitted);
     },
   );
 
@@ -444,7 +444,7 @@ let qcheck_fully_dynamic_colours_everything =
           ~static_typ=Typ.fresh(Unknown(Internal)),
           ~dynamic_typ,
         );
-      Id.Set.subset(tiles, dynamic_ids);
+      Id.Set.is_subset(tiles, ~of_=dynamic_ids);
     },
   );
 
@@ -515,8 +515,141 @@ let count_tests =
       },
     ),
   ];
+/* The tiles of a segment that print one token, by id, with that token. */
+let rec token_tiles = (s: Segment.t): list((Id.t, string)) =>
+  List.concat_map(
+    s,
+    ~f=
+      fun
+      | Piece.Tile(t) =>
+        (
+          switch (Tile.label(t)) {
+          | [token] => [(t.id, token)]
+          | _ => []
+          }
+        )
+        @ token_tiles(List.concat(t.children))
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => [],
+  );
+
+/* Each token [typ], shown where [ctx] is in scope, prints for a type
+   variable, with the name it shows and then its tag, by
+   typ_to_segment_shown. */
+let printed_vars = (~ctx=?, typ: Typ.t): list((string, string)) => {
+  let (segment, shown) =
+    TypToSegment.typ_to_segment_shown(
+      ~settings,
+      ~show=Typ.show_vars_in(~ctx?, [typ]),
+      typ,
+    );
+  List.filter_map(token_tiles(segment), ~f=((id, token)) =>
+    Id.Map.find(shown, id)
+    |> Option.map(~f=({written, tag, _}: Typ.shown_var) =>
+         (token, written ++ Option.value(tag, ~default=""))
+       )
+  );
+};
+
+let shown_var_tests = [
+  test_case(
+    "each binder shown is the tile printing it, even when the type repeats it",
+    `Quick,
+    () => {
+      /* An alias expanded twice repeats its rec binder node, ids and all. */
+      let rec_e =
+        IdTagged.mk_internal(
+          [Id.mk()],
+          Rec(
+            IdTagged.mk_internal(
+              [Id.mk()],
+              Var(TyVar.of_written("E")): TPat.term,
+            ),
+            IdTagged.mk_internal(
+              [Id.mk()],
+              Var(TyVar.of_written("E")): Typ.term,
+            ),
+          ): Typ.term,
+        );
+      check(
+        list(pair(string, string)),
+        "each token printed for a type variable, and the name it shows",
+        List.init(4, ~f=_ => ("E", "E")),
+        printed_vars(Prod([rec_e, rec_e]) |> Typ.temp),
+      );
+    },
+  ),
+  test_case(
+    "a binder the type repeats shows by where each copy is",
+    `Quick,
+    () => {
+      /* `poly A -> poly X -> (A, X)` applied to an `X` in scope and to
+         `Int`: both instances keep the ids of the type they instantiate,
+         and the first's binder is renamed apart from its argument. */
+      let (outer, binder, use) = (Id.mk(), Id.mk(), Id.mk());
+      let x = TyVar.of_written("X");
+      let instance = (bound, arg) =>
+        Poly(
+          IdTagged.mk_internal([binder], Var(bound): TPat.term),
+          Prod([arg, IdTagged.mk_internal([use], Var(bound): Typ.term)])
+          |> Typ.temp,
+        )
+        |> Typ.temp;
+      check(
+        list(pair(string, string)),
+        "each token printed for a type variable, and how it shows",
+        [
+          ("X", "X"),
+          ("X", "X~" ++ Id.str3(outer)),
+          ("X", "X"),
+          ("X", "X"),
+          ("X", "X"),
+        ],
+        printed_vars(
+          ~ctx=
+            Ctx.extend_tvar(
+              Ctx.empty,
+              {
+                name: x,
+                id: outer,
+                kind: Abstract,
+                typ_kind: TypKind.Type,
+              },
+            ),
+          Prod([
+            instance(TyVar_Util.renamed("X", 1), Var(x) |> Typ.temp),
+            instance(x, Atom(Int) |> Typ.temp),
+          ])
+          |> Typ.temp,
+        ),
+      );
+    },
+  ),
+  test_case(
+    "each type variable shown is the tile printing it",
+    `Quick,
+    () => {
+      let var = x => Var(TyVar.of_written(x)) |> Typ.temp;
+      check(
+        list(pair(string, string)),
+        "each token printed for a type variable, and the name it shows",
+        [("T", "T"), ("U", "U"), ("T", "T")],
+        printed_vars(
+          Arrow(
+            var("T"),
+            Prod([var("U"), List(var("T")) |> Typ.temp]) |> Typ.temp,
+          )
+          |> Typ.temp,
+        ),
+      );
+    },
+  ),
+];
+
 let tests = [
   ("TypToSegment.Regions", region_tests),
+  ("TypToSegment.ShownVars", shown_var_tests),
   (
     "TypToSegment.Ids",
     count_tests

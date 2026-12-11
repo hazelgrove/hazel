@@ -79,13 +79,15 @@ let mk_refractor_rows =
     )
     : Id.Map.t(int) => {
   let entries =
-    Id.Map.union(
-      (_, _, b) => Some(b),
+    Id.Map.merge_skewed(
       z.refractors.manuals |> Id.Map.of_list,
       z.refractors.multis.ephemerals,
+      ~combine=(~key as _, _, b) =>
+      b
     );
-  Id.Map.filter_map(
-    (id, entry: Refractors.entry) => {
+  Id.Map.filter_mapi(
+    entries,
+    ~f=(~key as id, ~data as entry: Refractors.entry) => {
       let syntax_piece = refractor_syntax_piece(id, term_data);
       let p = Refractors.to_projector(syntax_piece, id, entry);
       let info =
@@ -107,7 +109,6 @@ let mk_refractor_rows =
       | Block(n) => Some(n)
       };
     },
-    entries,
   );
 };
 
@@ -135,7 +136,7 @@ let mk =
       ~elaborated,
     );
   let measured =
-    Measured.of_segment(segment, projector_shapes, refractor_rows);
+    Measured.of_program_segment(segment, projector_shapes, refractor_rows);
   {
     old: false,
     segment,
@@ -205,7 +206,8 @@ let refresh_shapes =
   let refractor_rows =
     Id.Map.equal((==), refractor_rows, old.refractor_rows)
       ? old.refractor_rows : refractor_rows;
-  let measured = Measured.of_segment(old.segment, shape_map, refractor_rows);
+  let measured =
+    Measured.of_program_segment(old.segment, shape_map, refractor_rows);
   {
     ...old,
     shape_map,

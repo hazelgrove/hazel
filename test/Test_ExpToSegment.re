@@ -1648,7 +1648,10 @@ let arb_segment_fixpoint =
         && List.equal(String.equal, tile_ids(seg), tile_ids(seg2))
         && Segment.equiv_mod_grout(seg, seg2)
         /* P3 closure: reparsing the print gives the same term */
-        && Language.Exp.fast_equal_with_lexemes(term, MakeTerm.go(seg2).term);
+        && Language.Exp.fast_equal_with_annotations(
+             term,
+             MakeTerm.go(seg2).term,
+           );
       };
     },
   );
@@ -1715,7 +1718,10 @@ let arb_perturbed_fixpoint =
         && List.equal(String.equal, tile_ids(seg), tile_ids(seg2))
         && Segment.equiv_mod_grout(seg, seg2)
         /* P3 closure: reparsing the print gives the same term */
-        && Language.Exp.fast_equal_with_lexemes(term, MakeTerm.go(seg2).term);
+        && Language.Exp.fast_equal_with_annotations(
+             term,
+             MakeTerm.go(seg2).term,
+           );
       };
     },
   );
@@ -1817,7 +1823,329 @@ let pad_ids_tests = (
   ],
 );
 
+/* A type binder statics renamed (Typ.unshadow) prints as the user wrote it,
+   so results and the stepper show the program's own names. */
+/* [text], parsed, with each type variable written as a key of
+   [renamings] renamed to its value. */
+let parse_renaming = (renamings, text) => {
+  let rename = x =>
+    List.Assoc.find(renamings, TyVar.written(x), ~equal=String.equal)
+    |> Option.value(~default=x);
+  switch (Parser.to_term(text, ~root=Exp)) {
+  | Some(exp) =>
+    Exp.map_term(
+      ~f_typ=
+        (continue, ty) =>
+          continue(
+            switch (Typ.var_of(ty)) {
+            | Some(x) => {
+                ...ty,
+                term: (Var(rename(x)): Typ.term),
+              }
+            | None => ty
+            },
+          ),
+      ~f_tpat=
+        (continue, tp) =>
+          continue(
+            Option.value_map(TPat.tyvar_of_utpat(tp), ~default=tp, ~f=x =>
+              TPat.rename(rename(x), tp)
+            ),
+          ),
+      exp,
+    )
+  | None => fail("parse failure: " ++ text)
+  };
+};
+
+let prints_as = (expected, exp) =>
+  check(
+    string,
+    expected,
+    print_seg(exp_to_segment(parse_renaming([], expected))),
+    print_seg(exp_to_segment(exp)),
+  );
+
+let renamed_binder_tests = (
+  "ExpToSegment.RenamedBinder",
+  [
+    test_case(
+      "renamed binders print as written where nothing in scope prints so",
+      `Quick,
+      () =>
+      prints_as(
+        "typfun T -> (? : T -> poly T -> T)",
+        parse_renaming(
+          [
+            ("Ta", TyVar_Util.renamed("T", 1)),
+            ("Tb", TyVar_Util.renamed("T", 2)),
+          ],
+          "typfun Ta -> (? : Ta -> poly Tb -> Tb)",
+        ),
+      )
+    ),
+    test_case(
+      "a renamed binder whose scope uses its written name prints apart",
+      `Quick,
+      () =>
+      prints_as(
+        "typfun T1 -> ((? : T), (? : T1))",
+        parse_renaming(
+          [("Ta", TyVar_Util.renamed("T", 1))],
+          "typfun Ta -> ((? : T), (? : Ta))",
+        ),
+      )
+    ),
+    /* The printer does not know what is in scope where the term is read,
+       so a number could make the name one bound there. */
+    test_case(
+      "a renaming bound outside the term prints as written", `Quick, () =>
+      prints_as(
+        "((? : T), (? : T))",
+        parse_renaming(
+          [("Ta", TyVar_Util.renamed("T", 1))],
+          "((? : T), (? : Ta))",
+        ),
+      )
+    ),
+    test_case(
+      "a renamed binder whose scope uses another renaming of its name prints apart",
+      `Quick,
+      () =>
+      prints_as(
+        "typfun T2 -> ((? : T), (? : T2))",
+        parse_renaming(
+          [
+            ("Ta", TyVar_Util.renamed("T", 1)),
+            ("Tb", TyVar_Util.renamed("T", 2)),
+          ],
+          "typfun Tb -> ((? : Ta), (? : Tb))",
+        ),
+      )
+    ),
+    /* A binder written where its name was free can end up, by substitution,
+       around a renaming of that name. Its whole scope is in the term, so
+       it is the one printed apart; the renaming keeps `T1` for where it
+       prints apart itself. */
+    test_case(
+      "a written binder under a renaming of its name that its scope uses prints apart",
+      `Quick,
+      () =>
+      prints_as(
+        "typfun T -> typfun T2 -> (? : T)",
+        parse_renaming(
+          [("Ta", TyVar_Util.renamed("T", 1))],
+          "typfun Ta -> typfun T -> (? : Ta)",
+        ),
+      )
+    ),
+    test_case(
+      "a written binder whose scope uses a renaming bound outside the term prints apart",
+      `Quick,
+      () =>
+      prints_as(
+        "typfun T2 -> (? : T)",
+        parse_renaming(
+          [("Ta", TyVar_Util.renamed("T", 1))],
+          "typfun T -> (? : Ta)",
+        ),
+      )
+    ),
+    /* A sum's constructor is not a type variable: it neither makes a binder
+       of its name print apart nor prints as one. */
+    test_case(
+      "a renamed binder whose scope holds a constructor of its name prints as written",
+      `Quick,
+      () =>
+      prints_as(
+        "typfun T -> fun (x : T(Int) + C(T)) -> x",
+        parse_renaming(
+          [("Ta", TyVar_Util.renamed("T", 1))],
+          "typfun Ta -> fun (x : T(Int) + C(Ta)) -> x",
+        ),
+      )
+    ),
+    test_case(
+      "a constructor named as a binder printed apart keeps its name",
+      `Quick,
+      () =>
+      prints_as(
+        "typfun T2 -> fun (x : T -> (T(Int) + C(T2))) -> x",
+        parse_renaming(
+          [("Ta", TyVar_Util.renamed("T", 1))],
+          "typfun T -> fun (x : Ta -> (T(Int) + C(T))) -> x",
+        ),
+      )
+    ),
+    test_case("a renaming apart takes no name the term writes", `Quick, () =>
+      prints_as(
+        "typfun T2 -> ((? : T), (? : T1), (? : T2))",
+        parse_renaming(
+          [("Ta", TyVar_Util.renamed("T", 1))],
+          "typfun Ta -> ((? : T), (? : T1), (? : Ta))",
+        ),
+      )
+    ),
+    test_case(
+      "a renamed type binder prints as written",
+      `Quick,
+      () => {
+        let written =
+          switch (Parser.to_term("typfun y -> (? : y)", ~root=Exp)) {
+          | Some(e) => e
+          | None => fail("parse failure")
+          };
+        let renamed =
+          switch (Exp.unwrap(written)) {
+          | (TypFun(tp, body, name), rewrap) =>
+            TypFun(
+              TPat.rename(TyVar_Util.renamed("y", 1), tp),
+              Exp.map_term(
+                ~f_typ=
+                  (_, ty) =>
+                    Typ.resolve_vars(
+                      Ctx.extend_tvar(
+                        Ctx.empty,
+                        {
+                          name: TyVar_Util.renamed("y", 1),
+                          id: TPat.rep_id(tp),
+                          kind: Abstract,
+                          typ_kind: TypKind.Type,
+                        },
+                      ),
+                      ty,
+                    ),
+                body,
+              ),
+              name,
+            )
+            |> rewrap
+          | _ => fail("expected a type function")
+          };
+        check(
+          string,
+          "printed",
+          print_seg(exp_to_segment(written)),
+          print_seg(exp_to_segment(renamed)),
+        );
+      },
+    ),
+    test_case(
+      "type-position keywords (abs, poly, rec) stay unquoted in exp labels and quoted in typ labels",
+      `Quick,
+      () => {
+        check(
+          bool,
+          "abs is not an Exp keyword",
+          false,
+          Token.is_keyword_for_sort(Sort.Exp, "abs"),
+        );
+        check(
+          bool,
+          "poly is not an Exp keyword",
+          false,
+          Token.is_keyword_for_sort(Sort.Exp, "poly"),
+        );
+        check(
+          bool,
+          "rec is not an Exp keyword",
+          false,
+          Token.is_keyword_for_sort(Sort.Exp, "rec"),
+        );
+        check(
+          bool,
+          "abs is a Typ keyword",
+          true,
+          Token.is_keyword_for_sort(Sort.Typ, "abs"),
+        );
+        check(
+          bool,
+          "poly is a Typ keyword",
+          true,
+          Token.is_keyword_for_sort(Sort.Typ, "poly"),
+        );
+        check(
+          bool,
+          "rec is a Typ keyword",
+          true,
+          Token.is_keyword_for_sort(Sort.Typ, "rec"),
+        );
+        check(
+          bool,
+          "typfun is an Exp keyword",
+          true,
+          Token.is_keyword_for_sort(Sort.Exp, "typfun"),
+        );
+        let exp_tuple =
+          IdTagged.FreshGrammar.Exp.(
+            tuple([
+              tup_label(label("abs"), int(1)),
+              tup_label(label("poly"), int(2)),
+              tup_label(label("rec"), int(3)),
+            ])
+          );
+        check(
+          string,
+          "exp record labels unquoted",
+          "(abs=1, poly=2, rec=3)",
+          print_seg(exp_to_segment(exp_tuple)),
+        );
+        let typ_tuple =
+          IdTagged.FreshGrammar.Typ.(
+            prod([
+              tup_label(label("abs"), int()),
+              tup_label(label("poly"), bool()),
+              tup_label(label("rec"), string()),
+            ])
+          );
+        check(
+          string,
+          "typ record labels quoted",
+          "(`abs`=Int, `poly`=Bool, `rec`=String)",
+          print_seg(
+            TypToSegment.typ_to_segment(
+              ~settings=exp_to_segment_settings,
+              typ_tuple,
+            ),
+          ),
+        );
+        /* Function application to `abs` has no space before `(`, while
+           parenthesized type-binder lists keep the space after `abs`/`poly`. */
+        let abs_call =
+          IdTagged.FreshGrammar.Exp.(ap(Forward, var("abs"), int(1)));
+        check(
+          string,
+          "abs(1) has no space before (",
+          "abs(1)",
+          print_seg(exp_to_segment(abs_call)),
+        );
+        let abs_parens_binder =
+          IdTagged.FreshGrammar.Typ.(
+            typ_abs(
+              IdTagged.FreshGrammar.TPat.(
+                parens(tuple([var("a"), var("b")]))
+              ),
+              var("a"),
+            )
+          );
+        check(
+          string,
+          "abs (a, b) -> a keeps space before (",
+          "abs (a, b) -> a",
+          print_seg(
+            TypToSegment.typ_to_segment(
+              ~settings=exp_to_segment_settings,
+              abs_parens_binder,
+            ),
+          ),
+        );
+      },
+    ),
+  ],
+);
+
 let all = [
+  renamed_binder_tests,
   tests,
   pad_ids_tests,
   roundtrip_tests,

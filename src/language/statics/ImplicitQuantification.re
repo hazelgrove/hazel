@@ -88,11 +88,16 @@ let free_tvars = (~ctx: Ctx.t, tys: list(Typ.t)): list(string) => {
   let rec go = (bound, ty: Typ.t) =>
     switch (ty.term) {
     | Var(a) =>
-      if (quantifiable(a)
-          && !mem(a, bound)
-          && !mem(a, found^)
-          && Option.is_none(Ctx.lookup_tvar(ctx, a))) {
-        found := [a, ...found^];
+      switch (TyVar.as_written(a)) {
+      | Some(name)
+          when
+            quantifiable(name)
+            && !mem(name, bound)
+            && !mem(name, found^)
+            && Option.is_none(Typ.lookup_written(ctx, a)) =>
+        found := [name, ...found^]
+      | Some(_)
+      | None => ()
       }
     | Unknown(_)
     | Atom(_)
@@ -128,7 +133,8 @@ let free_tvars = (~ctx: Ctx.t, tys: list(Typ.t)): list(string) => {
       )
     | Poly(tp, t)
     | TypAbs(tp, t)
-    | Rec(tp, t) => go(TPat.tyvars_of(tp) @ bound, t)
+    | Rec(tp, t) =>
+      go(List.map(~f=TyVar.written, TPat.tyvars_of(tp)) @ bound, t)
     };
   List.iter(~f=go([]), tys);
   List.rev(found^);
@@ -136,10 +142,12 @@ let free_tvars = (~ctx: Ctx.t, tys: list(Typ.t)): list(string) => {
 
 /* A binder list for [names], with implicit ids derived from [seed]: a
    single `Var` or a `Tuple` of them, as a written `poly a, b` parses. */
-let mk_tpat = (~seed: Id.t, names: list(string)): TPat.t => {
+let mk_tpat = (~seed: Id.t, names: list(TyVar.t)): TPat.t => {
   let var = name =>
     IdTagged.mk_internal(
-      [Id.derive_implicit(~salt="implicit-tvar-" ++ name, seed)],
+      [
+        Id.derive_implicit(~salt="implicit-tvar-" ++ TyVar.show(name), seed),
+      ],
       Var(name): TPat.term,
     );
   switch (names) {
@@ -190,7 +198,7 @@ let rec quantify_let_pat = (~ctx: Ctx.t, p: Pat.t): Pat.t =>
       let poly: Typ.t =
         IdTagged.mk_internal(
           [Id.derive_implicit(~salt="implicit-poly", seed)],
-          Poly(mk_tpat(~seed, names), t): Typ.term,
+          Poly(mk_tpat(~seed, List.map(~f=TyVar.of_written, names)), t): Typ.term,
         );
       {
         ...p,
@@ -422,7 +430,7 @@ let introduces = (e: Exp.t): bool =>
    already around [e] (a term checked against `poly a -> poly b -> t` is
    wrapped twice), so that each gets its own ids. They are derived from
    [e]'s id and [depth], and so are stable across re-runs of the statics. */
-let mk_typfun = (~depth: int, names: list(string), e: Exp.t): Exp.t => {
+let mk_typfun = (~depth: int, names: list(TyVar.t), e: Exp.t): Exp.t => {
   let seed =
     Id.derive(
       ~salt="implicit-depth-" ++ string_of_int(depth),
@@ -479,14 +487,15 @@ let wrap_exp =
   let named = (tp: TPat.t) => {
     let names = List.filter_map(~f=TPat.tyvar_of_utpat, TPat.binders_of(tp));
     List.length(names) == List.length(TPat.binders_of(tp))
-    && !List.contains_dup(names, ~compare=String.compare);
+    && !List.contains_dup(names, ~compare=TyVar.compare);
   };
   let rule1 = () =>
     switch (fun_of(e)) {
     | Some((p, body)) when generalize && is_unknown(ctx, ana) =>
       switch (free_tvars(~ctx, fun_signature(p, body))) {
       | [] => None
-      | names => Some(mk_typfun(~depth, names, e))
+      | names =>
+        Some(mk_typfun(~depth, List.map(~f=TyVar.of_written, names), e))
       }
     | Some(_)
     | None => None
@@ -508,13 +517,12 @@ let wrap_exp =
 };
 
 /* Display. An implicit `poly` that is outermost in a type (looking
-   through parentheses and projectors): its binder names, and its body. */
-let rec split_implicit_poly = (ty: Typ.t): option((list(string), Typ.t)) =>
+   through parentheses and projectors): its binder pattern, and its body. */
+let rec split_implicit_poly = (ty: Typ.t): option((TPat.t, Typ.t)) =>
   switch (ty.term) {
   | Parens(t)
   | Projector(_, t) => split_implicit_poly(t)
-  | Poly(tp, body) when is_implicit_tpat(tp) =>
-    Some((TPat.tyvars_of(tp), body))
+  | Poly(tp, body) when is_implicit_tpat(tp) => Some((tp, body))
   | Poly(_)
   | Unknown(_)
   | Atom(_)

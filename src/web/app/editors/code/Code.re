@@ -10,22 +10,26 @@ open Poly;
 let is_ref = (token: string, sort: Sort.t) =>
   !Poly.equal(sort, Pat)
   && !Poly.equal(sort, TPat)
-  && !Token.is_keyword(token)
+  && !Token.is_keyword_for_sort(sort, token)
   && !Token.is_base_typ(token)
   && Token.is_typ_var(token);
 
+/* One tuple argument, so the memo is keyed on all of it: memoizing the
+   curried version cached only its partial application on the token. */
 let of_delim' =
   Core.Memo.general(
     ~cache_size_bound=10000,
     (
-      token: string,
-      plurality: int,
-      sort: Sort.t,
-      is_consistent: bool,
-      is_in_buffer: bool,
-      is_complete: bool,
-      is_infix_var: bool,
-      font_metrics: FontMetrics.t,
+      (
+        token: string,
+        plurality: int,
+        sort: Sort.t,
+        is_consistent: bool,
+        is_in_buffer: bool,
+        is_complete: bool,
+        is_infix_var: bool,
+        font_metrics: FontMetrics.t,
+      ),
     ): t => {
       let base_cls =
         switch (token) {
@@ -43,7 +47,8 @@ let of_delim' =
       let plurality = plurality == 1 ? "mono" : "poly";
       let in_buffer = is_in_buffer ? ["in-parsed-buffer"] : [];
       let var_class = is_ref(token, sort) ? ["ref"] : [];
-      let keyword_class = Token.is_keyword(token) ? ["keyword"] : [];
+      let keyword_class =
+        Token.is_keyword_for_sort(sort, token) ? ["keyword"] : [];
       span(
         ~attrs=[
           Attr.classes(
@@ -62,10 +67,7 @@ let of_delim' =
     },
   );
 
-let secondary_text =
-  Core.Memo.general(~cache_size_bound=10000, (cls, str) =>
-    span_c(cls, [text(str)])
-  );
+let secondary_text = (cls, str) => span_c(cls, [text(str)]);
 
 /* Comments are measured in columns like any other text, so a comment with a
    wide cluster needs the same explicit cells as a token. */
@@ -74,17 +76,25 @@ let comment_text = (~font_metrics: FontMetrics.t, cls, str) =>
     ? secondary_text(cls, str)
     : span_c(cls, GraphemeView.render(~font_metrics, str));
 
-let whitespace_token =
-  Core.Memo.general(~cache_size_bound=10000, (row, col) =>
-    String.make(row, '\n') ++ String.make(col, ' ')
-  );
+let whitespace_token = (row, col) =>
+  String.make(row, '\n') ++ String.make(col, ' ');
 
 /* The extra classes a tile carries, by id. */
 let no_classes = (_: Id.t) => [];
 
+/* What a viewer adds to a tile: attributes on a span around it, and nodes
+   shown after it, in that span. */
+type extras = {
+  attrs: list(Attr.t),
+  after: list(t),
+};
+
+let no_extras = (_: Id.t): option(extras) => None;
+
 let view =
     (
       ~classes=no_classes,
+      ~extras=no_extras,
       ~measured: Measured.t,
       ~settings: Settings.Model.t,
       ~shape_map: ProjectorCore.Shape.Map.t,
@@ -101,8 +111,8 @@ let view =
     ) => {
   module DeferredLinebreaks = Measured.MkDeferredLinebreaks();
 
-  let g_convex = EmptyHoleDec.view(font_metrics, Convex);
-  let g_concave = EmptyHoleDec.view(font_metrics, Concave);
+  let g_convex = EmptyHoleDec.view((font_metrics, Convex));
+  let g_concave = EmptyHoleDec.view((font_metrics, Concave));
 
   let of_grout = (g: Grout.t): t => {
     switch (g.shape) {
@@ -117,7 +127,7 @@ let view =
   let sort = (t: Tile.t): Sort.t => refine_sort(t.id, Tile.mold(t).out);
 
   let is_consistent = (sort: Sort.t, t: Tile.t) =>
-    switch (Id.Map.find_opt(t.id, term_data)) {
+    switch (Id.Map.find(term_data, t.id)) {
     | None => true
     | Some(data) =>
       switch (sort, data.sort) {
@@ -137,7 +147,7 @@ let view =
 
   let of_delim = (t: Piece.tile, i: int): t => {
     let sort = sort(t);
-    of_delim'(
+    of_delim'((
       Tile.token(t, i),
       Tile.arity(t),
       sort,
@@ -146,7 +156,7 @@ let view =
       Tile.is_complete(t),
       Piece.is_infix_delimiter_op_prefix(Tile(t)),
       font_metrics,
-    );
+    ));
   };
 
   let measure_of = p => Measured.find_p(~msg="Text", p, measured);
@@ -197,15 +207,18 @@ let view =
                 Aba.mk(t.shards, t.children),
               );
             let _ =
-              switch (Id.Map.find_opt(t.id, refractor_rows)) {
+              switch (Id.Map.find(refractor_rows, t.id)) {
               | Some(n) =>
                 DeferredLinebreaks.update(n) |> ignore;
                 ();
               | None => ()
               };
-            switch (classes(t.id)) {
-            | [] => nodes
-            | clss => [span(~attrs=[Attr.classes(clss)], nodes)]
+            switch (classes(t.id), extras(t.id)) {
+            | ([], None) => nodes
+            | (clss, None) => [span(~attrs=[Attr.classes(clss)], nodes)]
+            | (clss, Some({attrs, after})) => [
+                span(~attrs=[Attr.classes(clss), ...attrs], nodes @ after),
+              ]
             };
           }
         | Grout(g) => [of_grout(g)]

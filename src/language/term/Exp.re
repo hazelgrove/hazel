@@ -51,53 +51,28 @@ type cls =
 
 include TermBase.Exp;
 
-let fast_equal =
+let fast_equal_eq =
   Equality.(
     equality({
       ...syntactic_settings,
       ignore_parens: true,
       ignore_projectors: true,
     })
-  ).
-    exp;
+  );
+let fast_equal = fast_equal_eq.exp;
 let equal = fast_equal;
 
-/* In-order trace of annotation lexemes. Paired with fast_equal (which
-   guarantees aligned structure), comparing traces detects lexeme-only
-   differences — e.g. editing an unknown operator @@ -> @@@ changes
-   display and stuck-application semantics but not term structure. */
-let lexeme_trace = (e: t): list(option(string)) => {
-  let acc = ref([]);
-  let f = (continue, t: IdTagged.t(_)) => {
-    acc := [t.annotation.lexeme, ...acc^];
-    continue(t);
-  };
-  let _ =
-    map_term(
-      ~f_exp=f,
-      ~f_pat=f,
-      ~f_typ=f,
-      ~f_tpat=f,
-      ~f_rul=f,
-      ~f_mod=f,
-      ~f_sig=f,
-      ~f_mpat=f,
-      e,
-    );
-  acc^;
-};
+type annotation_entry = IdTagged.annotation_entry;
+let equal_annotation_entry = IdTagged.equal_annotation_entry;
 
-/* fast_equal plus lexeme comparison. fast_equal ignores annotations, but
-   lexemes carry display and semantics (hole flavor, stuck unknown-op
-   applications), so recompute/caching gates must use this variant or
-   lexeme-only edits serve stale results (cf. IncrEval.reuse_check). */
-let fast_equal_with_lexemes = (a: t, b: t): bool =>
-  fast_equal(a, b)
-  && List.equal(
-       Option.equal(String.equal),
-       lexeme_trace(a),
-       lexeme_trace(b),
-     );
+let annotation_trace = (e: t): list(annotation_entry) =>
+  Equality.annotation_trace(Exp(e));
+
+/* fast_equal plus annotation_trace. Recompute/caching gates must use this
+   variant, or lexeme-only and completion-only edits serve stale results
+   (cf. IncrEval.reuse_check). */
+let fast_equal_with_annotations =
+  Equality.with_annotations(fast_equal_eq).exp;
 
 let temp: term => t =
   term => {
@@ -783,3 +758,65 @@ let find_by_id = (id: Id.t, exp: t): option(t) => {
 let add_name = (name: option(string), exp: t): t => {
   map_fn_name(_ => name, exp);
 };
+
+/* The type variable an expression binds, scoping over all of it (more
+   than its scope, for a type alias's definition: printing only needs a
+   scope no smaller than the real one). */
+let tpat_binder = (exp: t): option(TPat.t) =>
+  switch (exp.term) {
+  | TypFun(tp, _, _)
+  | TyAlias(tp, _, _) => Some(tp)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | Tuple(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | TupLabel(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Parens(_)
+  | Projector(_)
+  | Module(_)
+  | ModuleExp(_) => None
+  };
+
+/* The expression with the type variables in its types printed apart (see
+   Typ.written_apart_by). */
+let written_apart =
+  Typ.written_apart_by(
+    ~exp_binder=tpat_binder, (~f_exp, ~f_typ, ~f_tpat, exp) =>
+    map_term(~f_exp, ~f_typ, ~f_tpat, exp)
+  );

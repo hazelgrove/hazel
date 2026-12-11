@@ -632,7 +632,7 @@ and Typ: {
     | Atom(String) => StringType
     | Atom(Bool) => BoolType
     | Atom(Nat) => NatType
-    | Var(x) => TypVar(x)
+    | Var(x) => TypVar(Language.TyVar.written(x))
     | Prod(ts) => TupleType(List.map(~f=of_core, ts))
     | List(t) => ArrayType(of_core(t))
     | Arrow(t1, t2) => ArrowType(of_core(t1), of_core(t2))
@@ -714,11 +714,11 @@ and TPat: {
   let rec of_core = (tpat: IndicatedG.tpat): AST.tpat => {
     switch (tpat.term) {
     | EmptyHole => EmptyHoleTPat
-    | Var(x) => VarTPat(x)
+    | Var(x) => VarTPat(Language.TyVar.written(x))
     | Param(head, params) =>
       let name =
         switch (head.term) {
-        | Var(x) => x
+        | Var(x) => Language.TyVar.written(x)
         | Invalid(s) => s
         | _ => "?"
         };

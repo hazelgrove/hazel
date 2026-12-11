@@ -5,7 +5,7 @@ open Test_Evaluator_Prelude;
 open IdTagged.FreshGrammar;
 open Exp;
 
-/* Names carried by the Fun / TypAbs nodes of an evaluation result. */
+/* Names carried by the Fun / TypFun nodes of an evaluation result. */
 let fn_names = (d: Language.Exp.t): list(option(string)) => {
   let names = ref([]);
   let _ =
@@ -153,6 +153,12 @@ let tests = (
           ascribed@<Int>(1)|},
         );
       },
+    ),
+    test_case("Shadowed type function variable applied", `Quick, () =>
+      parse_and_evaluate_test(
+        "true",
+        {|(typfun T -> fun (t : T) -> (typfun T -> t)@<Int>)@<Bool>(true)|},
+      )
     ),
     test_case("ADT Buffer", `Quick, () =>
       parse_and_evaluate_test(

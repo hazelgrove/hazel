@@ -35,11 +35,11 @@ let qcheck_explainthis_does_not_crash =
     | exception _ => true
     | info_map =>
       Id.Map.iter(
-        (_id, info: Info.t) => {
+        info_map,
+        ~f=(info: Info.t) => {
           let _ = ET.color_map_of(~globals, ET.decide(~docs, Some(info)));
           ();
         },
-        info_map,
       );
       true;
     }
@@ -55,13 +55,11 @@ let unop_label = (program: string): option(string) => {
     | None => Alcotest.fail("Failed to parse expression: " ++ program)
     };
   Id.Map.fold(
-    (_id, info: Info.t, acc) =>
-      switch (acc, Info.cls_of(info)) {
-      | (None, Exp(UnOp(_))) => Some(Info.cls_label(info))
-      | _ => acc
-      },
-    statics(exp),
-    None,
+    statics(exp), ~init=None, ~f=(~key as _id, ~data as info: Info.t, acc) =>
+    switch (acc, Info.cls_of(info)) {
+    | (None, Exp(UnOp(_))) => Some(Info.cls_label(info))
+    | _ => acc
+    }
   );
 };
 
@@ -106,7 +104,7 @@ let print_any = (any: Any.t): string =>
   };
 
 let canonical_id = (info_map, id: Id.t): string =>
-  switch (Id.Map.find_opt(id, info_map)) {
+  switch (Id.Map.find(info_map, id)) {
   | Some(info) =>
     switch (Info.any_of(info)) {
     | Some(any) => print_any(any)
@@ -177,19 +175,17 @@ let info_map_of = (src: string) =>
 let doc_fingerprint = (src: string): string => {
   let info_map = info_map_of(src);
   Id.Map.fold(
-    (_id, info: Info.t, acc) =>
-      switch (Info.any_of(info)) {
-      | None => acc /* Secondary — no doc */
-      | Some(any) =>
-        let cursor = print_any(any);
-        List.map(
-          ~f=l => cursor ++ " => " ++ l,
-          fingerprint_of_info(info_map, info),
-        )
-        @ acc;
-      },
-    info_map,
-    [],
+    info_map, ~init=[], ~f=(~key as _id, ~data as info: Info.t, acc) =>
+    switch (Info.any_of(info)) {
+    | None => acc /* Secondary — no doc */
+    | Some(any) =>
+      let cursor = print_any(any);
+      List.map(
+        ~f=l => cursor ++ " => " ++ l,
+        fingerprint_of_info(info_map, info),
+      )
+      @ acc;
+    }
   )
   |> List.dedup_and_sort(~compare=Poly.compare)
   |> String.concat(~sep="\n");
@@ -679,10 +675,8 @@ let over_corpus_docs =
   |> List.concat_map(~f=((_name, src)) => {
        let info_map = info_map_of(src);
        Id.Map.fold(
-         (_id, info: Info.t, acc) =>
-           List.concat_map(~f=f(info_map), swept_docs(info)) @ acc,
-         info_map,
-         [],
+         info_map, ~init=[], ~f=(~key as _id, ~data as info: Info.t, acc) =>
+         List.concat_map(~f=f(info_map), swept_docs(info)) @ acc
        );
      });
 
@@ -858,15 +852,239 @@ let golden_case = ((name, src)) =>
     },
   );
 
+let parameterized_types_vdom_case =
+  Alcotest.test_case(
+    "ExplainThis Vdom renders typfun, abs, and poly entries cleanly",
+    `Quick,
+    () => {
+      module H = Virtual_dom_test_helpers.Node_helpers;
+      let render_info = (info: Info.t): string =>
+        switch (ET.decide(~docs, Some(info))) {
+        | ET.Doc({group, form, explanation, _}) =>
+          let (node, _color_map) =
+            ET.mk_explanation(
+              ~globals,
+              ~inject=_ => Ui_effect.Ignore,
+              group.id,
+              form.id,
+              explanation,
+              docs,
+            );
+          node |> H.unsafe_convert_exn |> H.inner_text;
+        | _ => Alcotest.fail("expected ExplainThis Doc decision")
+        };
+      let find_info = (src: string, pred: Info.t => bool): Info.t => {
+        let info_map = info_map_of(src);
+        let found =
+          Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
+            Id.equal(id, Info.id_of(info)) && pred(info)
+              ? [info, ...acc] : acc
+          );
+        switch (found) {
+        | [info] => info
+        | _ =>
+          Alcotest.failf(
+            "expected 1 matching info in %s, found %d",
+            src,
+            List.length(found),
+          )
+        };
+      };
+      let typfun_text =
+        render_info(
+          find_info(
+            "let swap : poly a, b -> (a, b) -> (b, a) = typfun a, b -> fun (x, y) -> (y, x) in swap@<Int, Bool>",
+            fun
+            | InfoExp({user_term: {term: TypFun(_), _}, _}) => true
+            | _ => false,
+          ),
+        );
+      Alcotest.(check(bool))(
+        "typfun explanation mentions type abstraction and poly: "
+        ++ typfun_text,
+        true,
+        String.is_substring(typfun_text, ~substring="type abstraction")
+        && String.is_substring(typfun_text, ~substring="poly"),
+      );
+      let abs_text =
+        render_info(
+          find_info(
+            "type F = abs a -> [a] in let x : F(Int) = [1] in x",
+            fun
+            | InfoTyp({user_term: {term: TypAbs(_), _}, _}) => true
+            | _ => false,
+          ),
+        );
+      Alcotest.(check(bool))(
+        "abs explanation mentions type function and kind Type -> Type: "
+        ++ abs_text,
+        true,
+        String.is_substring(abs_text, ~substring="type function")
+        && String.is_substring(abs_text, ~substring="Type -> Type"),
+      );
+      let poly_text =
+        render_info(
+          find_info(
+            "let f : poly a, b -> (a, b) -> a = typfun a, b -> fun (x, _) -> x in f@<Int, Bool>",
+            fun
+            | InfoTyp({user_term: {term: Poly(_), _}, _}) => true
+            | _ => false,
+          ),
+        );
+      Alcotest.(check(bool))(
+        "poly explanation mentions polymorphic type and typfun: " ++ poly_text,
+        true,
+        String.is_substring(poly_text, ~substring="polymorphic type")
+        && String.is_substring(poly_text, ~substring="typfun"),
+      );
+      /* Every embedded example on typfun/abs/poly forms analyzes error-free. */
+      let check_examples = (src: string, pred: Info.t => bool) => {
+        let info = find_info(src, pred);
+        switch (doc_of(~docs, info)) {
+        | None => Alcotest.fail("expected ExplainThis doc for " ++ src)
+        | Some(d) =>
+          List.iter(
+            d.form.examples,
+            ~f=(ex: Web.ExplainThisForm.example) => {
+              let exp = MakeTerm.go(Lazy.force(ex.term)).term;
+              let info_map = statics(exp);
+              let error_count =
+                Id.Map.fold(
+                  info_map, ~init=0, ~f=(~key as _, ~data as i, acc) =>
+                  Info.is_error(i) ? acc + 1 : acc
+                );
+              Alcotest.(check(int))(
+                "example has 0 static errors: " ++ ex.message,
+                0,
+                error_count,
+              );
+            },
+          )
+        };
+      };
+      check_examples(
+        "typfun a -> fun x : a -> x",
+        fun
+        | InfoExp({user_term: {term: TypFun(_), _}, _}) => true
+        | _ => false,
+      );
+      check_examples(
+        "type F = abs a -> [a] in 1",
+        fun
+        | InfoTyp({user_term: {term: TypAbs(_), _}, _}) => true
+        | _ => false,
+      );
+      check_examples(
+        "type T(a, b) = (a, b) in let x : T(Int, Bool) = (1, true) in x",
+        fun
+        | InfoExp({user_term: {term: TyAlias(_), _}, _}) => true
+        | _ => false,
+      );
+    },
+  );
+
+/* `narrow_color_map` keeps one id's entry (or none, for an absent id) when
+   the highlight setting names one, and harvests nothing when highlighting is
+   off or the sidebar is collapsed. */
+let narrow_with = (~highlight, ~sidebar_show) => {
+  let settings = Web.Settings.Model.init;
+  let globals =
+    Web.Globals.Model.init(
+      ~settings={
+        ...settings,
+        explainThis: {
+          ...settings.explainThis,
+          highlight,
+        },
+        sidebar: {
+          ...settings.sidebar,
+          show: sidebar_show,
+        },
+      },
+      (),
+    );
+  let id_a = Id.mk_str("a");
+  let id_b = Id.mk_str("b");
+  let harvested = ref(false);
+  let result =
+    ET.narrow_color_map(
+      ~globals,
+      () => {
+        harvested := true;
+        Id.Map.of_alist_exn([(id_a, "red"), (id_b, "blue")]);
+      },
+    );
+  (
+    harvested^,
+    Option.map(result, ~f=map =>
+      Id.Map.to_alist(map)
+      |> List.map(~f=((id, c)) => (Id.equal(id, id_a) ? "a" : "b", c))
+      |> List.sort(~compare=Poly.compare)
+    ),
+  );
+};
+
+let narrow_result =
+  Alcotest.(pair(bool, option(list(pair(string, string)))));
+
+let narrow_color_map_tests = [
+  Alcotest.test_case(
+    "narrow_color_map One(id) keeps only that entry", `Quick, () =>
+    Alcotest.check(
+      narrow_result,
+      "result",
+      (true, Some([("b", "blue")])),
+      narrow_with(~highlight=One(Id.mk_str("b")), ~sidebar_show=true),
+    )
+  ),
+  Alcotest.test_case(
+    "narrow_color_map One(absent id) is an empty map", `Quick, () =>
+    Alcotest.check(
+      narrow_result,
+      "result",
+      (true, Some([])),
+      narrow_with(~highlight=One(Id.mk_str("zzz")), ~sidebar_show=true),
+    )
+  ),
+  Alcotest.test_case("narrow_color_map All keeps every entry", `Quick, () =>
+    Alcotest.check(
+      narrow_result,
+      "result",
+      (true, Some([("a", "red"), ("b", "blue")])),
+      narrow_with(~highlight=All, ~sidebar_show=true),
+    )
+  ),
+  Alcotest.test_case(
+    "narrow_color_map does not harvest when off or collapsed",
+    `Quick,
+    () => {
+      Alcotest.check(
+        narrow_result,
+        "no highlight",
+        (false, None),
+        narrow_with(~highlight=NoHighlight, ~sidebar_show=true),
+      );
+      Alcotest.check(
+        narrow_result,
+        "sidebar collapsed",
+        (false, None),
+        narrow_with(~highlight=All, ~sidebar_show=false),
+      );
+    },
+  ),
+];
+
 let tests = (
   "ExplainThis",
-  [
+  narrow_color_map_tests
+  @ [
     QCheck_alcotest.to_alcotest(qcheck_explainthis_does_not_crash),
     Alcotest.test_case("negation labels re-kind by class", `Quick, () =>
       negation_labels()
     ),
     coverage_case,
     pairing_case,
+    parameterized_types_vdom_case,
     ...List.map(~f=golden_case, corpus),
   ],
 );

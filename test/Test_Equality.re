@@ -3,9 +3,251 @@ open Alcotest;
 open Language;
 open IdTagged.FreshGrammar;
 
+/* A module whose single item is `let <p> = 1`. */
+let mod_with = p => Exp.module_([Mod.mod_let(p, Exp.int(1))]);
+/* The pattern `(l=x)`. */
+let label_pat = (l, x) =>
+  Pat.tuple([Pat.tup_label(Pat.label(l), Pat.var(x))]);
+
 let tests = (
   "Equality",
   [
+    /* A module item's pattern compares form by form. Each case builds two
+       separate terms, so equality cannot come from sharing a value or an id. */
+    test_case(
+      "A module's labeled let binder equals an identical one",
+      `Quick,
+      () => {
+        let m = () => mod_with(label_pat("a", "x"));
+        check(bool, "syntactic", true, Equality.syntactic.exp(m(), m()));
+        check(bool, "semantic", true, Equality.semantic.exp(m(), m()));
+      },
+    ),
+    test_case(
+      "A module let binder compares labels and names literally",
+      `Quick,
+      () => {
+        let both = (msg, expected, p1, p2) => {
+          check(
+            bool,
+            msg ++ " (syntactic)",
+            expected,
+            Equality.syntactic.exp(mod_with(p1()), mod_with(p2())),
+          );
+          check(
+            bool,
+            msg ++ " (semantic)",
+            expected,
+            Equality.semantic.exp(mod_with(p1()), mod_with(p2())),
+          );
+        };
+        let nonlabel = () =>
+          Pat.tuple([
+            Pat.tup_label(Pat.explicit_non_label(), Pat.var("x")),
+          ]);
+        both(
+          "(a=x) vs (b=x)",
+          false,
+          () => label_pat("a", "x"),
+          () => label_pat("b", "x"),
+        );
+        both(
+          "(a=x) vs (a=y)",
+          false,
+          () => label_pat("a", "x"),
+          () => label_pat("a", "y"),
+        );
+        both("_=x vs _=x", true, nonlabel, nonlabel);
+        both("_=x vs (a=x)", false, nonlabel, () => label_pat("a", "x"));
+        both("hole vs hole", true, Pat.empty_hole, Pat.empty_hole);
+      },
+    ),
+    test_case(
+      "A module let binder's invalid tokens and multiholes",
+      `Quick,
+      () => {
+        let eq = (settings: Equality.equality, p1, p2) =>
+          settings.exp(mod_with(p1), mod_with(p2));
+        check(
+          bool,
+          "same invalid token, syntactic",
+          true,
+          eq(Equality.syntactic, Pat.invalid("1x"), Pat.invalid("1x")),
+        );
+        check(
+          bool,
+          "different invalid tokens, syntactic",
+          false,
+          eq(Equality.syntactic, Pat.invalid("1x"), Pat.invalid("2y")),
+        );
+        check(
+          bool,
+          "different invalid tokens, semantic (unknown provenance ignored)",
+          true,
+          eq(Equality.semantic, Pat.invalid("1x"), Pat.invalid("2y")),
+        );
+        check(
+          bool,
+          "hole vs invalid, syntactic",
+          false,
+          eq(Equality.syntactic, Pat.empty_hole(), Pat.invalid("1x")),
+        );
+        check(
+          bool,
+          "hole vs invalid, semantic",
+          true,
+          eq(Equality.semantic, Pat.empty_hole(), Pat.invalid("1x")),
+        );
+        let mh = n =>
+          Pat.multi_hole(List.init(n, ~f=_ => Grammar.Exp(Exp.int(1))));
+        check(
+          bool,
+          "same multihole, syntactic",
+          true,
+          eq(Equality.syntactic, mh(2), mh(2)),
+        );
+        check(
+          bool,
+          "multihole lengths differ, syntactic",
+          false,
+          eq(Equality.syntactic, mh(1), mh(2)),
+        );
+        check(
+          bool,
+          "multihole lengths differ, semantic (unknown provenance ignored)",
+          true,
+          eq(Equality.semantic, mh(1), mh(2)),
+        );
+      },
+    ),
+    test_case(
+      "A module let binder's projectors",
+      `Quick,
+      () => {
+        let proj = (model, p) =>
+          Pat.projector(
+            {
+              kind: ProjectorKind.Fold,
+              model,
+            },
+            p,
+          );
+        let eq = (settings: Equality.equality, p1, p2) =>
+          settings.exp(mod_with(p1), mod_with(p2));
+        check(
+          bool,
+          "same projector data, syntactic",
+          true,
+          eq(
+            Equality.syntactic,
+            proj("m", Pat.var("x")),
+            proj("m", Pat.var("x")),
+          ),
+        );
+        check(
+          bool,
+          "different projector data, syntactic",
+          false,
+          eq(
+            Equality.syntactic,
+            proj("m", Pat.var("x")),
+            proj("n", Pat.var("x")),
+          ),
+        );
+        check(
+          bool,
+          "projector vs bare pattern, syntactic",
+          false,
+          eq(Equality.syntactic, proj("m", Pat.var("x")), Pat.var("x")),
+        );
+        check(
+          bool,
+          "projector vs bare pattern, semantic (projectors ignored)",
+          true,
+          eq(Equality.semantic, proj("m", Pat.var("x")), Pat.var("x")),
+        );
+        check(
+          bool,
+          "different projector data, semantic (projectors ignored)",
+          true,
+          eq(
+            Equality.semantic,
+            proj("m", Pat.var("x")),
+            proj("n", Pat.var("x")),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "A signature's labeled let item compares like a module item",
+      `Quick,
+      () => {
+        let sig_ty = p =>
+          Language.Typ.temp(Sig([Language.Sig.temp(SigLet(p))]));
+        let eq = (settings: Equality.equality, p1, p2) =>
+          settings.typ(sig_ty(p1), sig_ty(p2));
+        check(
+          bool,
+          "(a=x) vs (a=x)",
+          true,
+          eq(Equality.semantic, label_pat("a", "x"), label_pat("a", "x")),
+        );
+        check(
+          bool,
+          "(a=x) vs (b=x)",
+          false,
+          eq(Equality.semantic, label_pat("a", "x"), label_pat("b", "x")),
+        );
+      },
+    ),
+    test_case(
+      "A module let binder's ascription is skipped when ascriptions are ignored",
+      `Quick,
+      () => {
+        let asc = () => Pat.asc(Pat.var("x"), Typ.int());
+        let bare = () => Pat.var("x");
+        check(
+          bool,
+          "x : Int vs x, ignoring ascriptions",
+          true,
+          Equality.ignoring_ascriptions.exp(
+            mod_with(asc()),
+            mod_with(bare()),
+          ),
+        );
+        check(
+          bool,
+          "x : Int vs x, semantic",
+          false,
+          Equality.semantic.exp(mod_with(asc()), mod_with(bare())),
+        );
+      },
+    ),
+    test_case(
+      "A module let binder's constructor argument types compare",
+      `Quick,
+      () => {
+        let c = t => Pat.constructor("C", Some(Some(t())));
+        check(
+          bool,
+          "C : Int vs C : Int",
+          true,
+          Equality.semantic.exp(
+            mod_with(c(Typ.int)),
+            mod_with(c(Typ.int)),
+          ),
+        );
+        check(
+          bool,
+          "C : Int vs C : String",
+          false,
+          Equality.semantic.exp(
+            mod_with(c(Typ.int)),
+            mod_with(c(Typ.string)),
+          ),
+        );
+      },
+    ),
     test_case(
       "let alpha equivalence",
       `Quick,
@@ -281,6 +523,380 @@ let tests = (
           "module M = {let x=1} in M.x === module M = {let x=1} in M.x",
           true,
           Equality.semantic.exp(e1, e2),
+        );
+      },
+    ),
+    test_case(
+      "annotation-aware equality across sorts (Exp, Pat, Typ, Mod, Sig, Any, Drv)",
+      `Quick,
+      () => {
+        let parse_completed = (src: string): Language.Exp.t =>
+          switch (Haz3lcore.Parser.to_segment(src, ~root=Exp)) {
+          | Some(seg) =>
+            let result =
+              Haz3lcore.CanonicalCompletion.complete_segment_deep(
+                ~sort=Sort.Exp,
+                seg,
+              );
+            let masks =
+              Haz3lcore.CanonicalCompletion.masks_of_records(
+                result.shard_records,
+              );
+            Haz3lcore.MakeTerm.go_impl(~masks, result.completed_seg).term;
+          | None => Alcotest.fail("parse failed: " ++ src)
+          };
+
+        let has_masks = (any: Language.Any.t): bool =>
+          !
+            Util.Id.Map.is_empty(
+              Haz3lcore.ExpToSegment.collect_shard_masks(any),
+            );
+
+        let check_completion_gate:
+          'a.
+          (
+            ~label: string,
+            ~blind_eq: ('a, 'a) => bool,
+            ~aware_eq: ('a, 'a) => bool,
+            ~to_any: 'a => Language.Any.t,
+            ~incomplete_1: 'a,
+            ~incomplete_2: 'a,
+            ~completed: 'a
+          ) =>
+          unit
+         =
+          (
+            ~label,
+            ~blind_eq,
+            ~aware_eq,
+            ~to_any,
+            ~incomplete_1,
+            ~incomplete_2,
+            ~completed,
+          ) => {
+            check(
+              bool,
+              label ++ ": incomplete carries a mask",
+              true,
+              has_masks(to_any(incomplete_1)),
+            );
+            check(
+              bool,
+              label ++ ": completed has no mask",
+              false,
+              has_masks(to_any(completed)),
+            );
+            check(
+              bool,
+              label ++ ": annotation-blind fast_equal misses completion",
+              true,
+              blind_eq(incomplete_1, completed),
+            );
+            check(
+              bool,
+              label ++ ": annotation-aware equality detects completion",
+              false,
+              aware_eq(incomplete_1, completed),
+            );
+            check(
+              bool,
+              label ++ ": unchanged incomplete term still compares equal",
+              true,
+              aware_eq(incomplete_1, incomplete_2),
+            );
+            check(
+              bool,
+              label ++ ": unchanged completed term still compares equal",
+              true,
+              aware_eq(completed, completed),
+            );
+            let saved = Util.Calc.Calculated(incomplete_1);
+            check(
+              bool,
+              label ++ ": Calc.set reuses unchanged term",
+              false,
+              Util.Calc.is_new(
+                Util.Calc.set(~eq=aware_eq, incomplete_2, saved),
+              ),
+            );
+            check(
+              bool,
+              label ++ ": Calc.set invalidates on tile completion",
+              true,
+              Util.Calc.is_new(
+                Util.Calc.set(~eq=aware_eq, completed, saved),
+              ),
+            );
+          };
+
+        let first_typ = (e: Language.Exp.t): Language.Typ.t => {
+          let found = ref(None);
+          let _ =
+            Language.Exp.map_term(
+              ~f_typ=
+                (continue, t) => {
+                  if (Option.is_none(found^)) {
+                    found := Some(t);
+                  };
+                  continue(t);
+                },
+              e,
+            );
+          Option.value_exn(found^);
+        };
+        let first_mod = (e: Language.Exp.t): Language.Mod.t => {
+          let found = ref(None);
+          let _ =
+            Language.Exp.map_term(
+              ~f_mod=
+                (continue, m) => {
+                  if (Option.is_none(found^)) {
+                    found := Some(m);
+                  };
+                  continue(m);
+                },
+              e,
+            );
+          Option.value_exn(found^);
+        };
+        let first_sig = (e: Language.Exp.t): Language.Sig.t => {
+          let found = ref(None);
+          let _ =
+            Language.Exp.map_term(
+              ~f_sig=
+                (continue, s) => {
+                  if (Option.is_none(found^)) {
+                    found := Some(s);
+                  };
+                  continue(s);
+                },
+              e,
+            );
+          Option.value_exn(found^);
+        };
+
+        /* Exp: completing `)` in `Water(5` and `(5` */
+        check_completion_gate(
+          ~label="Exp (Water(5 -> Water(5))",
+          ~blind_eq=Language.Exp.fast_equal,
+          ~aware_eq=Language.Exp.fast_equal_with_annotations,
+          ~to_any=e => Exp(e),
+          ~incomplete_1=parse_completed("Water(5"),
+          ~incomplete_2=parse_completed("Water(5"),
+          ~completed=parse_completed("Water(5)"),
+        );
+        check_completion_gate(
+          ~label="Exp ((5 -> (5))",
+          ~blind_eq=Language.Exp.fast_equal,
+          ~aware_eq=Language.Exp.fast_equal_with_annotations,
+          ~to_any=e => Exp(e),
+          ~incomplete_1=parse_completed("(5"),
+          ~incomplete_2=parse_completed("(5"),
+          ~completed=parse_completed("(5)"),
+        );
+
+        /* Pat: completing `)` in `Water(x` (exact InductionCase pipeline)
+           and `]` in `[x` */
+        let pat_ap_inc1 = ProofHacks.exp_to_pat(parse_completed("Water(x"));
+        let pat_ap_inc2 = ProofHacks.exp_to_pat(parse_completed("Water(x"));
+        let pat_ap_done = ProofHacks.exp_to_pat(parse_completed("Water(x)"));
+        check_completion_gate(
+          ~label="Pat (Water(x -> Water(x))",
+          ~blind_eq=Language.Pat.fast_equal,
+          ~aware_eq=Language.Pat.fast_equal_with_annotations,
+          ~to_any=p => Pat(p),
+          ~incomplete_1=pat_ap_inc1,
+          ~incomplete_2=pat_ap_inc2,
+          ~completed=pat_ap_done,
+        );
+        let pat_list_inc1 = ProofHacks.exp_to_pat(parse_completed("[x"));
+        let pat_list_inc2 = ProofHacks.exp_to_pat(parse_completed("[x"));
+        let pat_list_done = ProofHacks.exp_to_pat(parse_completed("[x]"));
+        check_completion_gate(
+          ~label="Pat ([x -> [x])",
+          ~blind_eq=Language.Pat.fast_equal,
+          ~aware_eq=Language.Pat.fast_equal_with_annotations,
+          ~to_any=p => Pat(p),
+          ~incomplete_1=pat_list_inc1,
+          ~incomplete_2=pat_list_inc2,
+          ~completed=pat_list_done,
+        );
+
+        /* Typ: completing `]` in `[Int` and `)` in `(Int` (InductionStep gate;
+           Typ.fast_equal has ignore_parens:true so `(Int` tests parens masks too) */
+        let typ_list_inc1 = first_typ(parse_completed("1 : [Int"));
+        let typ_list_inc2 = first_typ(parse_completed("1 : [Int"));
+        let typ_list_done = first_typ(parse_completed("1 : [Int]"));
+        check_completion_gate(
+          ~label="Typ ([Int -> [Int])",
+          ~blind_eq=Language.Typ.fast_equal,
+          ~aware_eq=Language.Typ.fast_equal_with_annotations,
+          ~to_any=t => Typ(t),
+          ~incomplete_1=typ_list_inc1,
+          ~incomplete_2=typ_list_inc2,
+          ~completed=typ_list_done,
+        );
+        let typ_paren_inc1 = first_typ(parse_completed("1 : (Int"));
+        let typ_paren_inc2 = first_typ(parse_completed("1 : (Int"));
+        let typ_paren_done = first_typ(parse_completed("1 : (Int)"));
+        check_completion_gate(
+          ~label="Typ ((Int -> (Int))",
+          ~blind_eq=Language.Typ.fast_equal,
+          ~aware_eq=Language.Typ.fast_equal_with_annotations,
+          ~to_any=t => Typ(t),
+          ~incomplete_1=typ_paren_inc1,
+          ~incomplete_2=typ_paren_inc2,
+          ~completed=typ_paren_done,
+        );
+
+        /* Mod: completing `]` in `{ let x = [1 }` */
+        let mod_inc1 = first_mod(parse_completed("{ let x = [1 }"));
+        let mod_inc2 = first_mod(parse_completed("{ let x = [1 }"));
+        let mod_done = first_mod(parse_completed("{ let x = [1] }"));
+        check_completion_gate(
+          ~label="Mod ({ let x = [1 } -> { let x = [1] })",
+          ~blind_eq=Language.Mod.fast_equal,
+          ~aware_eq=Language.Mod.fast_equal_with_annotations,
+          ~to_any=m => Mod(m),
+          ~incomplete_1=mod_inc1,
+          ~incomplete_2=mod_inc2,
+          ~completed=mod_done,
+        );
+
+        /* Sig: completing `]` in `module M : { let x : [Int } = ...` */
+        let sig_inc1 =
+          first_sig(
+            parse_completed(
+              "module M : { let x : [Int } = { let x = [] } in M",
+            ),
+          );
+        let sig_inc2 =
+          first_sig(
+            parse_completed(
+              "module M : { let x : [Int } = { let x = [] } in M",
+            ),
+          );
+        let sig_done =
+          first_sig(
+            parse_completed(
+              "module M : { let x : [Int] } = { let x = [] } in M",
+            ),
+          );
+        check_completion_gate(
+          ~label="Sig (let x : [Int -> let x : [Int])",
+          ~blind_eq=Language.Sig.fast_equal,
+          ~aware_eq=Language.Sig.fast_equal_with_annotations,
+          ~to_any=s => Sig(s),
+          ~incomplete_1=sig_inc1,
+          ~incomplete_2=sig_inc2,
+          ~completed=sig_done,
+        );
+
+        /* Any: generic entry point */
+        check(
+          bool,
+          "Any: detects Pat mask completion",
+          false,
+          Language.Any.fast_equal_with_annotations(
+            Pat(pat_ap_inc1),
+            Pat(pat_ap_done),
+          ),
+        );
+        check(
+          bool,
+          "Any: unchanged Pat still equal",
+          true,
+          Language.Any.fast_equal_with_annotations(
+            Pat(pat_ap_inc1),
+            Pat(pat_ap_inc2),
+          ),
+        );
+
+        /* Drv.Exp: derivation sort mask completion */
+        let drv_mask: IdTagged.IdTag.incomplete_mask = {
+          present: [0],
+          prefixes: [],
+        };
+        let mk_drv = (~incomplete): Drv.Exp.t => {
+          let inner: Drv.Exp.term = Var("x");
+          let term: Drv.Exp.term = Parens(Drv.Exp.fresh(inner));
+          IdTagged.mk(
+            ~incomplete,
+            [Util.Id.mk()],
+            IdTagged.IdTag.empty_secondary,
+            term,
+          );
+        };
+        let drv_inc1 = mk_drv(~incomplete=[(Util.Id.mk(), drv_mask)]);
+        let drv_inc2 = mk_drv(~incomplete=[(Util.Id.mk(), drv_mask)]);
+        let drv_done = mk_drv(~incomplete=[]);
+        check(
+          bool,
+          "Drv.Exp: annotation-blind eq misses completion",
+          true,
+          Drv.Exp.eq(~skip_hole=false, drv_inc1, drv_done),
+        );
+        check(
+          bool,
+          "Drv.Exp: eq_with_annotations detects completion",
+          false,
+          Drv.Exp.eq_with_annotations(~skip_hole=false, drv_inc1, drv_done),
+        );
+        check(
+          bool,
+          "Drv.Exp: unchanged incomplete term still compares equal",
+          true,
+          Drv.Exp.eq_with_annotations(~skip_hole=false, drv_inc1, drv_inc2),
+        );
+      },
+    ),
+    test_case(
+      "TPat.map_term forwards ~f_mod, ~f_sig, ~f_mpat through Param, Tuple, and Parens",
+      `Quick,
+      () => {
+        let mod_node = Mod.empty_hole();
+        let sig_node = Sig.empty_hole();
+        let mpat_node = MPat.empty_hole();
+        let hole_with_all =
+          TPat.multi_hole([Mod(mod_node), Sig(sig_node), MPat(mpat_node)]);
+        let check_callbacks = (label: string, tp: Language.TPat.t) => {
+          let saw_mod = ref(0);
+          let saw_sig = ref(0);
+          let saw_mpat = ref(0);
+          let _ =
+            Language.TPat.map_term(
+              ~f_mod=
+                (cont, m) => {
+                  incr(saw_mod);
+                  cont(m);
+                },
+              ~f_sig=
+                (cont, s) => {
+                  incr(saw_sig);
+                  cont(s);
+                },
+              ~f_mpat=
+                (cont, mp) => {
+                  incr(saw_mpat);
+                  cont(mp);
+                },
+              tp,
+            );
+          check(int, label ++ ": f_mod called", 1, saw_mod^);
+          check(int, label ++ ": f_sig called", 1, saw_sig^);
+          check(int, label ++ ": f_mpat called", 1, saw_mpat^);
+        };
+        check_callbacks(
+          "Param",
+          Language.TPat.fresh(Param(TPat.var("T"), [hole_with_all])),
+        );
+        check_callbacks(
+          "Tuple",
+          Language.TPat.fresh(Tuple([TPat.var("a"), hole_with_all])),
+        );
+        check_callbacks(
+          "Parens",
+          Language.TPat.fresh(Parens(hole_with_all)),
         );
       },
     ),

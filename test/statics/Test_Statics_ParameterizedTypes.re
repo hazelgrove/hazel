@@ -1098,19 +1098,17 @@ A
             exp,
           );
         let ctr_schema = ref(None);
-        Id.Map.iter(
-          (_, info) =>
-            if (Option.is_none(ctr_schema^)) {
-              switch (info) {
-              | Info.InfoExp({ctx, _}) =>
-                switch (Ctx.lookup_ctr(ctx, "A")) {
-                | Some({typ, _}) => ctr_schema := Some(typ)
-                | None => ()
-                }
-              | _ => ()
-              };
-            },
-          info_map,
+        Id.Map.iter(info_map, ~f=info =>
+          if (Option.is_none(ctr_schema^)) {
+            switch (info) {
+            | Info.InfoExp({ctx, _}) =>
+              switch (Ctx.lookup_ctr(ctx, "A")) {
+              | Some({typ, _}) => ctr_schema := Some(typ)
+              | None => ()
+              }
+            | _ => ()
+            };
+          }
         );
         switch (ctr_schema^) {
         | None => Alcotest.fail("constructor A not found in ctx")
@@ -1178,20 +1176,18 @@ A
             exp,
           );
         let alias_ty = ref(None);
-        Id.Map.iter(
-          (_, info) =>
-            if (Option.is_none(alias_ty^)) {
-              switch (info) {
-              | Info.InfoExp({ctx, _}) =>
-                switch (Ctx.lookup_tvar(ctx, "MyEither")) {
-                | Some(Singleton(t)) => alias_ty := Some(t)
-                | Some(Abstract)
-                | None => ()
-                }
-              | _ => ()
-              };
-            },
-          info_map,
+        Id.Map.iter(info_map, ~f=info =>
+          if (Option.is_none(alias_ty^)) {
+            switch (info) {
+            | Info.InfoExp({ctx, _}) =>
+              switch (Ctx.lookup_tvar(ctx, TyVar.of_written("MyEither"))) {
+              | Some(Singleton(t)) => alias_ty := Some(t)
+              | Some(Abstract)
+              | None => ()
+              }
+            | _ => ()
+            };
+          }
         );
         switch (alias_ty^) {
         | None => Alcotest.fail("MyEither alias not found in ctx")
@@ -1255,5 +1251,228 @@ let xs : List(Int) = Cons((1, Nil)) in xs
         |> List.map(~f=ms => Marks([ms])),
       )
     }),
+    test_case(
+      "sum type reusing prelude constructor names (None/Some/L/R)",
+      `Quick,
+      () => {
+        let no_errs = (label, src) =>
+          Alcotest.check(
+            list(testable_issue),
+            label,
+            [],
+            static_errors(src) |> List.map(~f=ms => Marks([ms])),
+          );
+        no_errs(
+          "anonymous sum reusing None",
+          {|let x : + None + Other = None in x|},
+        );
+        no_errs(
+          "anonymous sum reusing Some",
+          {|let x : + Some(Int) + Nada = Some(1) in x|},
+        );
+        no_errs(
+          "anonymous sum reusing L and R",
+          {|let x : + L(Int) + R(Bool) = L(1) in x|},
+        );
+        no_errs(
+          "module monomorphic sum reusing None",
+          {|module M = { type T = + None + Other } in let x : M.T = None in x|},
+        );
+        let no_errs_editor = (label, src) =>
+          Alcotest.check(
+            list(testable_issue),
+            label,
+            [],
+            statics(parse_exp(src))
+            |> errors
+            |> List.map(~f=snd)
+            |> List.concat
+            |> List.map(~f=ms => Marks([ms])),
+          );
+        no_errs_editor(
+          "module parameterized sum reusing None",
+          {|module M = { type T(a) = + None + Other(a) } in let x : M.T(Int) = None in x|},
+        );
+        no_errs(
+          "anonymous sum reusing None when multiple None entries exist in ctx",
+          {|type A(a) = + None + A1(a) in let x : + None + Other = None in x|},
+        );
+        no_errs(
+          "alias to arrow returning anonymous sum reusing Some",
+          {|type F = Int -> (+ Some(Int) + Nada) in let f : F = Some in f(1)|},
+        );
+        no_errs(
+          "prelude Option(Int) still resolves None when another None is in scope",
+          {|type A(a) = + None + A1(a) in let x : Option(Int) = None in x|},
+        );
+        /* Wrong constructor name for an anonymous sum still errors via prelude fallback */
+        check(
+          bool,
+          "wrong constructor None against + Some(Int) + Nada still errors",
+          true,
+          !
+            List.is_empty(
+              static_errors({|let x : + Some(Int) + Nada = None in x|}),
+            ),
+        );
+      },
+    ),
+    test_case(
+      "parenthesized type alias heads and rec binders bind transparently",
+      `Quick,
+      () => {
+        let editor_errors = src =>
+          statics(parse_exp(src))
+          |> errors
+          |> List.map(~f=snd)
+          |> List.concat;
+        let no_errs = (label, src) =>
+          Alcotest.check(
+            list(testable_issue),
+            label,
+            [],
+            editor_errors(src) |> List.map(~f=ms => Marks([ms])),
+          );
+        no_errs("type (T) = Int", {|type (T) = Int in let x : T = 1 in x|});
+        no_errs(
+          "type (T(a)) = a",
+          {|type (T(a)) = a in let x : T(Int) = 1 in x|},
+        );
+        no_errs(
+          "type ((T)(a)) = a",
+          {|type ((T)(a)) = a in let x : T(Int) = 1 in x|},
+        );
+        no_errs(
+          "recursive type (L(a)) = + Nil + Cons(a, L(a))",
+          {|type (L(a)) = + Nil + Cons(a, L(a)) in let x : L(Int) = Cons(1, Nil) in x|},
+        );
+        no_errs(
+          "rec (L) -> + Nil + Cons(Int, L)",
+          {|type T = rec (L) -> + Nil + Cons(Int, L) in let x : T = Cons(1, Nil) in x|},
+        );
+        no_errs(
+          "module M = { type (T) = Int }",
+          {|module M = { type (T) = Int } in let x : M.T = 1 in x|},
+        );
+        no_errs(
+          "module M = { type (T(a)) = (a, a) }",
+          {|module M = { type (T(a)) = (a, a) } in let x : M.T(Int) = (1, 2) in x|},
+        );
+        check(
+          bool,
+          "type (Int) = Bool still marks TPatShadowsType",
+          true,
+          List.exists(
+            ~f=
+              fun
+              | Mark.TPatShadowsType("Int", BaseTyp) => true
+              | _ => false,
+            editor_errors({|type (Int) = Bool in 1|}),
+          ),
+        );
+        /* Non-contractive warning still fires on rec (L) -> L */
+        let info_map = statics(parse_exp({|type T = rec (L) -> L in ?|}));
+        let has_non_contractive =
+          Id.Map.exists(info_map, ~f=info =>
+            switch (info) {
+            | Info.InfoTyp({warnings, _}) =>
+              List.exists(
+                ~f=
+                  fun
+                  | Warning.Typ(NonContractive("L")) => true
+                  | _ => false,
+                warnings,
+              )
+            | _ => false
+            }
+          );
+        check(
+          bool,
+          "rec (L) -> L still warns NonContractive",
+          true,
+          has_non_contractive,
+        );
+      },
+    ),
+    test_case(
+      "rec (L) binding site resolves to inner Var(L), not Parens",
+      `Quick,
+      () => {
+        let info_map =
+          statics(
+            parse_exp(
+              {|type T = rec (L) -> + Nil + Cons(Int, L) in let x : T = Cons(1, Nil) in x|},
+            ),
+          );
+        let id_opt_testable =
+          option(testable(Fmt.using(Id.to_string, Fmt.string), Id.equal));
+        let inner_var_ids =
+          Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
+            switch (info) {
+            | Info.InfoTPat({user_term: {term: Var(v), _}, _})
+                when
+                  Id.equal(id, Info.id_of(info))
+                  && String.equal(TyVar.written(v), "L") => [
+                id,
+                ...acc,
+              ]
+            | _ => acc
+            }
+          );
+        let parens_ids =
+          Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
+            switch (info) {
+            | Info.InfoTPat({
+                user_term: {term: Parens({term: Var(v), _}), _},
+                _,
+              })
+                when
+                  Id.equal(id, Info.id_of(info))
+                  && String.equal(TyVar.written(v), "L") => [
+                id,
+                ...acc,
+              ]
+            | _ => acc
+            }
+          );
+        let l_refs =
+          Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
+            switch (info) {
+            | Info.InfoTyp({user_term: {term: Var(v), _}, _})
+                when
+                  Id.equal(id, Info.id_of(info))
+                  && String.equal(TyVar.written(v), "L") => [
+                info,
+                ...acc,
+              ]
+            | _ => acc
+            }
+          );
+        check(int, "1 inner Var(L) binder", 1, List.length(inner_var_ids));
+        check(int, "1 Parens(Var(L)) binder", 1, List.length(parens_ids));
+        check(int, "1 Var(L) reference", 1, List.length(l_refs));
+        let inner_var_id = List.hd_exn(inner_var_ids);
+        let parens_id = List.hd_exn(parens_ids);
+        let l_ref = List.hd_exn(l_refs);
+        check(
+          bool,
+          "inner Var(L) id differs from Parens id",
+          false,
+          Id.equal(inner_var_id, parens_id),
+        );
+        check(
+          id_opt_testable,
+          "Info.get_binding_site resolves to inner Var(L)",
+          Some(inner_var_id),
+          Info.get_binding_site(l_ref),
+        );
+        check(
+          id_opt_testable,
+          "Statics.Map.binding_site_of resolves to inner Var(L)",
+          Some(inner_var_id),
+          Statics.Map.binding_site_of(info_map, l_ref),
+        );
+      },
+    ),
   ],
 );

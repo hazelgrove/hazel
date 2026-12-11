@@ -1331,6 +1331,44 @@ in f((a=5, b=6))|},
   ),
 ];
 
+let polymorphic_constructor_tests = [
+  probe_line_test(
+    "Probe on polymorphic nullary constructor (None)",
+    {|let x : Option(Int) = ^^probe(None) in x|},
+    [(0, ["None"])],
+  ),
+  probe_line_test(
+    "Probe on polymorphic payload constructor (Some)",
+    {|let x : Option(Int) = ^^probe(Some)(1) in x|},
+    [(0, ["Some"])],
+  ),
+  probe_line_test(
+    "Probe on polymorphic constructor application (Some(1))",
+    {|let x : Option(Int) = ^^probe(Some(1)) in x|},
+    [(0, ["Some(1)"])],
+  ),
+  probe_line_test(
+    "Probe on multi-parameter polymorphic constructor (L)",
+    {|let x : Either(Int, Bool) = ^^probe(L)(1) in x|},
+    [(0, ["L"])],
+  ),
+  probe_line_test(
+    "Probe on synthetic polymorphic constructor (None)",
+    {|let x = ^^probe(None) in x|},
+    [(0, ["None"])],
+  ),
+  probe_line_test(
+    "Probe on explicit type application of constructor (None@<Int>)",
+    {|let x : Option(Int) = ^^probe(None@<Int>) in x|},
+    [(0, ["None"])],
+  ),
+  probe_line_test(
+    "Probe on constructor before explicit type application (Some@<Int>)",
+    {|let x : Option(Int) = ^^probe(Some)@<Int>(1) in x|},
+    [(0, ["Some"])],
+  ),
+];
+
 let tests = [
   ("Evaluator.Probes.Basic", basic_tests),
   ("Evaluator.Probes.Operators", operator_tests),
@@ -1343,4 +1381,5 @@ let tests = [
   ("Evaluator.Probes.Modules", module_tests),
   ("Evaluator.Probes.Spread", spread_tests),
   ("Evaluator.Probes.CustomStaticsTupleOps", custom_statics_tuple_op_tests),
+  ("Evaluator.Probes.PolymorphicConstructors", polymorphic_constructor_tests),
 ];

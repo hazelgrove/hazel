@@ -65,7 +65,7 @@ let rec kind_of_typ = (ctx: Ctx.t, ty: Typ.t): TypKind.t => {
     type_
   | TypAbs(param, body) =>
     let n = List.length(TPat.binders_of(param));
-    let body_ctx = Ctx.extend_dummy_tvar(ctx, param);
+    let body_ctx = Typ.bind_apart(ctx, param);
     TypKind.arrows(List.init(n, ~f=_ => type_), kind_of_typ(body_ctx, body));
   | TypParamAp(fn, arg) =>
     let fn_kind = kind_of_typ(ctx, fn);
@@ -99,7 +99,7 @@ let rec kind_of_typ = (ctx: Ctx.t, ty: Typ.t): TypKind.t => {
     | None => type_
     };
   | Rec(param, body) =>
-    let body_ctx = Ctx.extend_dummy_tvar(ctx, param);
+    let body_ctx = Typ.bind_apart(ctx, param);
     kind_of_typ(body_ctx, body);
   };
 };
@@ -113,7 +113,27 @@ let well_kinded_ap =
   let arg_kinds =
     switch (arg.term) {
     | TypTuple(ts) => List.map(~f=kind_of_typ(ctx), ts)
-    | _ => [kind_of_typ(ctx, arg)]
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | Var(_)
+    | Parens(_)
+    | Projector(_)
+    | ProdProjection(_)
+    | List(_)
+    | Arrow(_)
+    | TupLabel(_)
+    | ProdExtension(_)
+    | Prod(_)
+    | Sum(_)
+    | Poly(_)
+    | ProofOf(_)
+    | Sig(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | Rec(_) => [kind_of_typ(ctx, arg)]
     };
   switch (kind_of_typ(ctx, fn)) {
   | TypKind.Unknown => true
@@ -163,11 +183,7 @@ let rec erase_kind_errors = (~any_kind=false, ctx: Ctx.t, ty: Typ.t): Typ.t => {
       rewrap(
         TypAbs(
           tp,
-          erase_kind_errors(
-            ~any_kind=true,
-            Ctx.extend_dummy_tvar(ctx, tp),
-            body,
-          ),
+          erase_kind_errors(~any_kind=true, Typ.bind_apart(ctx, tp), body),
         ),
       )
     | Arrow(t1, t2) => rewrap(Arrow(go(t1), go(t2)))
@@ -177,16 +193,15 @@ let rec erase_kind_errors = (~any_kind=false, ctx: Ctx.t, ty: Typ.t): Typ.t => {
     | Sum(variants) =>
       rewrap(Sum(ConstructorMap.map(Option.map(~f=go), variants)))
     | Poly(tp, body) =>
-      rewrap(
-        Poly(tp, erase_kind_errors(Ctx.extend_dummy_tvar(ctx, tp), body)),
-      )
+      rewrap(Poly(tp, erase_kind_errors(Typ.bind_apart(ctx, tp), body)))
     | Rec(tp, body) =>
       rewrap(
         Rec(
           tp,
-          erase_kind_errors(~any_kind, Ctx.extend_dummy_tvar(ctx, tp), body),
+          erase_kind_errors(~any_kind, Typ.bind_apart(ctx, tp), body),
         ),
       )
+    | TypTuple(ts) => rewrap(TypTuple(List.map(~f=go, ts)))
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
@@ -197,8 +212,7 @@ let rec erase_kind_errors = (~any_kind=false, ctx: Ctx.t, ty: Typ.t): Typ.t => {
     | ProdProjection(_)
     | ProdExtension(_)
     | ProofOf(_)
-    | Sig(_)
-    | TypTuple(_) => ty
+    | Sig(_) => ty
     }
   };
 };

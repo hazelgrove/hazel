@@ -699,7 +699,9 @@ module Transition = (EV: EV_MODE) => {
       };
       switch (DHExp.term_of(d')) {
       | Constructor(name, Some(Some({term: Poly(tpat, body), _}))) =>
-        /* A polymorphic constructor is specialized in place. */
+        /* A polymorphic constructor is specialized in place, keeping the
+           enclosing `TypAp`'s id (`rewrap`, not `fresh`) so probes on
+           constructors preserve their identity through specialization. */
         let (binders, args) = DHExp.type_args(tpat, tau);
         Step({
           expr:
@@ -707,7 +709,7 @@ module Transition = (EV: EV_MODE) => {
               name,
               Some(Some(Typ.subst_many(args, binders, body))),
             )
-            |> DHExp.fresh,
+            |> rewrap,
           side_effects: [],
           kind: TypFunAp,
           is_value: true,
@@ -953,8 +955,9 @@ module Transition = (EV: EV_MODE) => {
             // operator was successful
             generated(Atom(Atom.repack(out_ty, return_value)))
           | Error(error) =>
-            // e.g. divide by zero
-            dynamic_error_hole(UnOp(op, d1) |> rewrap, error)
+            // e.g. divide by zero; d1' is a final value, so the hole's
+            // contents are closed and never run again
+            dynamic_error_hole(UnOp(op, d1') |> rewrap, error)
           };
         Step({
           expr,
@@ -1259,13 +1262,13 @@ module Transition = (EV: EV_MODE) => {
     | EmptyHole
     | Invalid(_) =>
       let. _ = otherwise(env, d);
-      // let.wrap_closure _ = env;  // uncomment for hole closures
       Indet;
-    | DynamicErrorHole(d, err) =>
-      let. _ = otherwise(env, d => DynamicErrorHole(d, err) |> rewrap)
-      and. _ =
-        req_final(req(env), d1 => DynamicErrorHole(d1, err) |> wrap_ctx, d);
-      let.wrap_closure _ = (env, d);
+    /* A dynamic error is final, like the holes above. Its contents are the
+       operation or call that failed, built from already-computed values,
+       so nothing in it runs again (re-running it would only raise the same
+       error inside the hole). */
+    | DynamicErrorHole(_) =>
+      let. _ = otherwise(env, d);
       Indet;
     | Asc(d', t) =>
       switch (Ascriptions.transition(d)) {

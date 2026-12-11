@@ -238,7 +238,11 @@ let record_term_data = (sort: Sort.t, seg: Segment.t, skel: Skel.t): unit =>
     |> List.fold_left(
          ~f=
            (map, p) =>
-             Id.Map.add(Piece.id(p), TermData.mk(p, sort, skel, seg), map),
+             Id.Map.set(
+               map,
+               ~key=Piece.id(p),
+               ~data=TermData.mk(p, sort, skel, seg),
+             ),
          ~init=term_data^,
        );
 
@@ -254,7 +258,7 @@ let secondary_map: ref(Segment.SecondaryCollection.secondary_map) =
 let get_secondary = (ids: list(Id.t)): IdTagged.IdTag.secondary_runs =>
   switch (ids) {
   | [id, ..._] =>
-    switch (Id.Map.find_opt(id, secondary_map^)) {
+    switch (Id.Map.find(secondary_map^, id)) {
     | Some(sec) => sec
     | None => IdTagged.IdTag.empty_secondary
     }
@@ -264,8 +268,11 @@ let get_secondary = (ids: list(Id.t)): IdTagged.IdTag.secondary_runs =>
 /* Shard provenance from canonical completion: tile id -> shard mask
  * (physically present indices + partially-typed prefixes). Empty
  * unless parsing a canonically completed segment. OWNERSHIP: only
- * go_impl / from_zip_for_sem may write it (set before the descent,
- * reset after); everything else reads via get_incomplete. Not
+ * go_impl may write it (set before the descent and left in place until
+ * the next go_impl; it is not reset after, so for_projection, which does
+ * not call go_impl, sees whatever the last parse left, and a memo hit on
+ * of_semantic_source skips go_impl and leaves it from an earlier parse);
+ * everything else reads via get_incomplete. Not
  * exception-safe: a raise mid-descent leaks the mask into the next
  * parse, like the file's other accumulator refs. */
 let shard_masks: ref(Id.Map.t(IdTagged.IdTag.incomplete_mask)) =
@@ -278,8 +285,7 @@ let get_incomplete = (ids: list(Id.t)): IdTagged.IdTag.incomplete_tiles =>
     ? []
     : ids
       |> List.filter_map(~f=id =>
-           Id.Map.find_opt(id, shard_masks^)
-           |> Option.map(~f=mask => (id, mask))
+           Id.Map.find(shard_masks^, id) |> Option.map(~f=mask => (id, mask))
          );
 
 /* Surface spelling of the token a *_term branch just parsed, when its
@@ -309,7 +315,7 @@ let return = (wrap, ~lexeme=None, ids, term) => {
       get_secondary(ids),
       term,
     );
-  map := TermMap.add_all(ids, wrap(tm), map^);
+  map := TermMap.set_all(ids, wrap(tm), map^);
   tm;
 };
 
@@ -352,7 +358,7 @@ let adopted_ids: ref(list(Id.t)) = ref([]);
 
 /* Strip a projector from a segment and log it in the map */
 let log_projector = (pr: Base.projector): unit => {
-  projectors := Id.Map.add(pr.id, pr, projectors^);
+  projectors := Id.Map.set(projectors^, ~key=pr.id, ~data=pr);
   projector_list := [pr.id, ...projector_list^];
 };
 
@@ -365,7 +371,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
   fun
   | {term: Var(ctr), annotation: {ids, secondary, _}} =>
     Variant(
-      ctr,
+      TyVar.written(ctr),
       {
         ids,
         secondary: to_variant_secondary(secondary),
@@ -398,7 +404,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
         | _ => u
         };
       Variant(
-        ctr,
+        TyVar.written(ctr),
         {
           ids: ids_ctr @ ids_ap,
           secondary: (inner_before, outer_after),
@@ -428,7 +434,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
     /* For constructor applications, use the inner before (constructor's leading space)
        and outer after (trailing space on the whole application) for round-tripping */
     Variant(
-      ctr,
+      TyVar.written(ctr),
       {
         ids: ids_ctr @ ids_ap,
         secondary: (inner_before, outer_after),
@@ -579,7 +585,7 @@ let all_exp_only = (~host: Sort.t, tm: unsorted): bool =>
    potential sum-type constructor application) */
 let is_ctr_headed: Any.t => bool =
   fun
-  | Typ({term: Var(name), _}) => Token.is_ctr(name)
+  | Typ({term: Var(name), _}) => Token.is_ctr(TyVar.written(name))
   | _ => false;
 
 let is_exp_kid: Any.t => bool =
@@ -1546,7 +1552,8 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
         | (Some(term), _) => term
         | (_, (F(Tok("_")), [])) => ExplicitNonlabel
         | (_, (F(Compound(ProofOf)), [Exp(exp)])) => ProofOf(exp)
-        | (_, (F(Tok(t)), [])) when Token.is_typ_var(t) => Var(t)
+        | (_, (F(Tok(t)), [])) when Token.is_typ_var(t) =>
+          Var(TyVar.of_written(t))
         | (_, (F(Tok(t)), [])) when Token.is_quoted_label(t) =>
           set_lexeme(t);
           Label(Token.strip_quotes(~quote=Token.label_delim, t));
@@ -1674,7 +1681,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
             TupLabel(
               {
                 annotation: l.annotation,
-                term: Label(name),
+                term: Label(TyVar.written(name)),
               },
               r,
             ),
@@ -1689,7 +1696,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
               l,
               {
                 annotation: r.annotation,
-                term: Label(name),
+                term: Label(TyVar.written(name)),
               },
             ),
           )
@@ -1756,7 +1763,8 @@ and tpat_term: unsorted => TPat.term = {
     | ([(_id, tile)], []) =>
       ret(
         switch (tile) {
-        | (F(Tok(t)), []) when Token.is_typ_var(t) => Var(t)
+        | (F(Tok(t)), []) when Token.is_typ_var(t) =>
+          Var(TyVar.of_written(t))
         | (F(Tok(t)), []) when is_hole_label(t) =>
           set_lexeme(t);
           hole(tm);
@@ -2062,32 +2070,29 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
 let consolidate_adopted = (): unit => {
   adopted_ids^
   |> List.iter(~f=id => {
-       switch (Id.Map.find_opt(id, map^)) {
+       switch (Id.Map.find(map^, id)) {
        | None => ()
        | Some(term) =>
          let rep = Language.Any.rep_id(term);
-         switch (
-           Id.Map.find_opt(rep, term_data^),
-           Id.Map.find_opt(id, term_data^),
-         ) {
+         switch (Id.Map.find(term_data^, rep), Id.Map.find(term_data^, id)) {
          | (Some(rep_data), Some(old_data)) =>
            /* Preserve the original root_piece and sort while updating skel/base_seg.
               root_piece: identifies the actual tile for shard decoration.
               sort: the adopted tile's own sort context (e.g. Mod for semicolons
               inside a Module body), not the outer expression's sort. */
            term_data :=
-             Id.Map.add(
-               id,
-               {
+             Id.Map.set(
+               term_data^,
+               ~key=id,
+               ~data={
                  ...rep_data,
                  root_piece: old_data.root_piece,
                  sort: old_data.sort,
                },
-               term_data^,
              )
          | (Some(rep_data), None) =>
            /* Fallback: if no old entry, use rep_data as-is (shouldn't happen normally) */
-           term_data := Id.Map.add(id, rep_data, term_data^)
+           term_data := Id.Map.set(term_data^, ~key=id, ~data=rep_data)
          | (None, _) => ()
          };
        }
@@ -2198,26 +2203,53 @@ let semantic_source = (z: Zipper.t): Segment.t =>
   |> Zipper.clear_unparsed_buffer
   |> Zipper.unselect_and_zip(~erase_buffer=true);
 
+/* The semantic term depends on the caret-free source alone, so it is
+   memoized on that segment: a caret move or a selection changes the zipper
+   but not its source, and reuses the parse. (Tutorial mode restitches its
+   program on every calculate, caret moves included.) A hit returns the
+   earlier result as is, so ids minted during completion (grout) are stable
+   across caret moves rather than fresh on each call. */
+let of_semantic_source =
+  Core.Memo.general(
+    ~cache_size_bound=16,
+    (seg: Segment.t) => {
+      let result =
+        CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
+      let masks = CanonicalCompletion.masks_of_records(result.shard_records);
+      (
+        go_impl(~masks, result.completed_seg),
+        {
+          source: seg,
+          completed: result.completed_seg,
+        },
+      );
+    },
+  );
+
 let from_zip_for_sem_with_completion = (z: Zipper.t, ~root: Sort.t) => {
   /* Semantic terms come from the canonical completion of the visible
    * segment (caret-independent, provenance-recorded), replacing the
    * old caret-sensitive missing-shard dump. The ~root parameter matches the
    * dev signature; completion is invoked at Exp. */
   let _ = root;
-  let seg = semantic_source(z);
-  let result = CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
-  let masks = CanonicalCompletion.masks_of_records(result.shard_records);
-  (
-    go_impl(~masks, result.completed_seg),
-    {
-      source: seg,
-      completed: result.completed_seg,
-    },
-  );
+  of_semantic_source(semantic_source(z));
 };
 
-let from_zip_for_sem_with_completion =
-  Core.Memo.general(~cache_size_bound=1000, from_zip_for_sem_with_completion);
+/* Keyed on the (zipper, root) pair. Memoizing the curried function on the
+   zipper alone cached only its partial application, so every call reran
+   completion and MakeTerm (Tutorial's stitch does, on every calculate).
+   Results are whole-program terms and maps, hence the small bound. This
+   outer memo only saves a repeat semantic_source on an equal zipper; the
+   caret-move win comes from of_semantic_source. root is part of the key
+   but ignored by the body (completion is always at Exp), so different roots
+   hold separate entries with equal results. */
+let from_zip_for_sem_with_completion = {
+  let memo =
+    Core.Memo.general(~cache_size_bound=16, ((z, root)) =>
+      from_zip_for_sem_with_completion(z, ~root)
+    );
+  (z, ~root) => memo((z, root));
+};
 
 let from_zip_for_sem = (z, ~root) =>
   fst(from_zip_for_sem_with_completion(z, ~root));
