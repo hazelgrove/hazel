@@ -102,6 +102,19 @@ let rejected = (name, txt) =>
 let tests = (
   "FastParse",
   [
+    test_case(
+      "slow-parse note is a single line",
+      `Quick,
+      () => {
+        let note =
+          PersistentZipper.slow_parse_note(
+            ~source="cli",
+            ~why="menhir: (Failure\n  \"line 1\")",
+            "let x = f y in\nx\n",
+          );
+        check(bool, "no newline", false, String.contains(note, '\n'));
+      },
+    ),
     verbatim("simple binding", "let x = 1 in x + 1"),
     verbatim(
       "multiline with comment",

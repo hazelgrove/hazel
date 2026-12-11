@@ -41,6 +41,22 @@ let of_slide_text = (text: string): t =>
     |> StringUtil.replace(StringUtil.regexp("\r"), _, "\n"),
   );
 
+/* The console note for a fast-path bail. One line, escaped: the quoted input
+   and the parser's message may contain newlines, which would otherwise
+   read as further lines of output. Goes to stderr (see parse_text) so it
+   never mixes into what the CLI prints on stdout. */
+let slow_parse_note = (~source: string, ~why: string, text: string): string =>
+  "SLOW PARSE ("
+  ++ source
+  ++ ", "
+  ++ string_of_int(String.length(text))
+  ++ " chars): "
+  ++ String.escaped(why)
+  ++ " | head: "
+  ++ String.escaped(
+       String.sub(text, ~pos=0, ~len=min(60, String.length(text))),
+     );
+
 /* Fast-first text→zipper, shared by persistence load and the CLI:
    FastParse (linear, complete terms) with pin collection, then the
    marker-aware recovering parser. Persisted programs are complete, so the
@@ -76,17 +92,8 @@ let parse_text = (~source: string, ~root, text: string): option(Zipper.t) => {
     )
   | Error(why) =>
     /* MarkerParse subsumes the plain typing parse and also turns
-       `¿`/`⧖` markers back into Grout (fast-path bails land here). Console-visible: every slow parse names itself. */
-    print_endline(
-      "SLOW PARSE ("
-      ++ source
-      ++ ", "
-      ++ string_of_int(String.length(text))
-      ++ " chars): "
-      ++ why
-      ++ " | head: "
-      ++ String.sub(text, ~pos=0, ~len=min(60, String.length(text))),
-    );
+       `¿`/`⧖` markers back into Grout (fast-path bails land here). Console-visible (stderr): every slow parse names itself. */
+    prerr_endline(slow_parse_note(~source, ~why, text));
     switch (MarkerParse.of_text(~root, text)) {
     | None => None
     | Some(z) =>
