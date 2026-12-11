@@ -288,7 +288,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
             ),
           );
         } else {
-          Some(float((Stdlib.modf(m /. n) |> fst) *. n));
+          Some(float(Stdlib.Float.rem(m, n)));
         };
       }),
     custom_statics: None,
