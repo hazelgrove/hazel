@@ -116,7 +116,7 @@ let rows_of_segment =
           Some(shard_svg(~start_shape, find_g(g), p)) |> tag(Content),
         ]
       | Secondary(w) when Secondary.is_linebreak(w) =>
-        switch (Id.Map.find_opt(w.id, measured.secondary)) {
+        switch (Id.Map.find(measured.secondary, w.id)) {
         | Some({origin, _}) => [
             Some((
               (

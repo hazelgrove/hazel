@@ -153,18 +153,21 @@ Unit-test coverage can't see what a person exercises in the editor. To get cover
 
 ## Continuous Integration
 
-Four workflows run against `hazelgrove/hazel`. You can view them in the [Actions
+Five workflows run against `hazelgrove/hazel`. You can view them in the [Actions
 tab on Github](https://github.com/hazelgrove/hazel/actions).
 
-`.github/workflows/ci.yml` runs on **every branch push** and in the merge queue.
-It does no work itself; it calls `.github/workflows/checks.yml`, which is where
-the three checks live. They run in parallel:
+`.github/workflows/ci.yml` runs on **every branch push**, when a same-repo draft
+PR is marked ready for review, and in the merge queue. It calls
+`.github/workflows/checks.yml`, which defines three checks that run in parallel:
 
 - **Static checks** — formatting and the strict-warning gate (`make ci-check`).
+  Skipped on draft PRs and run when a PR is marked ready for review.
 - **Fast checks** — the suite under alcotest's `-q` filter, which skips the
-  `Slow`-tagged cases.
-- **Full tests** — the full suite including the `Slow` QCheck property tests,
-  plus the Codecov upload. This is the authoritative check.
+  `Slow`-tagged cases, plus the Codecov upload of that run's coverage. Always
+  runs, including on draft PRs.
+- **Full tests** — the full suite including the `Slow` QCheck property tests.
+  Runs only in the merge queue (`merge_group`) and on `dev` so active feature
+  branches do not saturate the runner limit.
 
 `Full tests` takes an order of magnitude longer than `Fast checks`, because the
 `Slow`-tagged cases are the large majority of the suite's runtime. If you want
@@ -191,6 +194,10 @@ the whole suite with QCheck's counts multiplied (see the [test
 README](test/README.md)) to shake out properties that fail only on rare seeds.
 It gates nothing, and a failure there reproduces from the seed printed in its
 job summary.
+
+`.github/workflows/perf-report.yml` runs on **ready-for-review pull requests
+into `dev`**: the advisory **Performance report** check, comparing the head
+with its merge base. See [docs/performance.md](docs/performance.md).
 
 All of them share `.github/actions/setup-hazel-toolchain`, which is where the
 OCaml version and the opam switch cache live.

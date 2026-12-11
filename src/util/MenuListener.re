@@ -14,7 +14,12 @@ open Js_of_ocaml;
  * window-level handler.
  *
  * Each instantiation owns its own private state cell — multiple menus can
- * be wired up independently without colliding. */
+ * be wired up independently without colliding.
+ *
+ * One instantiation can serve many renderings of the same kind of menu (a
+ * column menu per table on the page). Each passes an `owner`, and only the
+ * owner whose menu is open drives the listener: a rendering with its menu
+ * closed leaves another owner's open menu alone. */
 
 module Effect = Bonsai.Effect;
 
@@ -33,6 +38,22 @@ module type Config = {
    * dropdown) that would otherwise lag the content they're anchored to. */
   let close_on_scroll: bool;
 };
+
+/* What one `sync` call does, given the owner whose menu is active. */
+type transition =
+  | Activate
+  | Refresh
+  | Deactivate
+  | Ignore;
+
+let transition =
+    (~active: option(string), ~owner: string, ~menu_open: bool): transition =>
+  switch (menu_open, active) {
+  | (true, Some(a)) when String.equal(a, owner) => Refresh
+  | (true, _) => Activate
+  | (false, Some(a)) when String.equal(a, owner) => Deactivate
+  | (false, _) => Ignore
+  };
 
 let has_ancestor_with_class =
     (elem: Js.t(Dom_html.element), class_name: string): bool => {
@@ -58,7 +79,7 @@ module Make = (C: Config) => {
    * defer it to when the menu actually closes, not every sync. */
   let close_effect: ref(option(unit => Effect.t(unit))) = ref(None);
   let on_key: ref(option(string => option(Effect.t(unit)))) = ref(None);
-  let is_active: ref(bool) = ref(false);
+  let active_owner: ref(option(string)) = ref(None);
   /* Grace period after open so the same click that opened the menu
    * doesn't immediately close it via the document listener. */
   let opened_at: ref(float) = ref(0.0);
@@ -150,7 +171,7 @@ module Make = (C: Config) => {
       if (C.supports_keys) {
         let key_handler =
           Js.wrap_callback((evt: Js.t(Dom_html.keyboardEvent)) =>
-            if (is_active^) {
+            if (Option.is_some(active_owner^)) {
               let key =
                 evt##.key
                 |> Js.Optdef.to_option
@@ -198,6 +219,7 @@ module Make = (C: Config) => {
 
   let sync =
       (
+        ~owner: string="",
         ~menu_open: bool,
         ~on_close: unit => Effect.t(unit),
         ~handle_key: option(string => option(Effect.t(unit)))=?,
@@ -205,25 +227,27 @@ module Make = (C: Config) => {
       )
       : unit => {
     setup();
-    if (menu_open && ! is_active^) {
+    switch (transition(~active=active_owner^, ~owner, ~menu_open)) {
+    | Activate =>
       close_effect := Some(on_close);
       on_key := handle_key;
-      is_active := true;
+      active_owner := Some(owner);
       opened_at := Js.Unsafe.global##.performance##now();
       if (C.scroll_into_view) {
         scroll_selected_into_view();
       };
-    } else if (!menu_open && is_active^) {
+    | Deactivate =>
       close_effect := None;
       on_key := None;
-      is_active := false;
-    } else if (menu_open) {
+      active_owner := None;
+    | Refresh =>
       /* Still open — refresh closures in case inject changed. */
       close_effect := Some(on_close);
       on_key := handle_key;
       if (C.scroll_into_view) {
         scroll_selected_into_view();
       };
+    | Ignore => ()
     };
   };
 };
