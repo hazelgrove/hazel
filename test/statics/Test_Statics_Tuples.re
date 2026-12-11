@@ -1078,5 +1078,20 @@ let tests = (
       "A labeled pattern against a tuple whose label is a hole has no invalid label",
       "case (?=?) | (a=1) => ? end",
     ),
+    reports_errors(
+      0,
+      "A labeled expression against a tuple whose label is a hole has no invalid label",
+      "(a=1) : (?=?)",
+    ),
+    reports_errors(
+      0,
+      "A labeled pattern against a tuple with a label hole and a known label has no invalid label",
+      "case (?=?, b=2) | (a=1, b=2) => ? | _ => ? end",
+    ),
+    reports_errors(
+      0,
+      "A labeled expression against a tuple with a label hole and a known label has no invalid label",
+      "(a=1, b=2) : (?=?, b=Int)",
+    ),
   ],
 );
