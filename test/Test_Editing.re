@@ -1851,6 +1851,33 @@ else f|});
       |> printer,
     )
   ),
+  /* #2238: from inside the first token of a line, Home goes to the
+     line's start rather than staying put; selecting or deleting to the
+     line start takes the whole token, as it does mid-line */
+  test_from_parse(
+    ~name="Home from inside a line's first token goes to its start",
+    ~init="le¦t x = 1 in x",
+    ~acts=[Action.Move(Line(Left))],
+    ~goal="¦let x = 1 in x",
+  ),
+  test_from_parse(
+    ~name="Home from inside a later line's first token goes to its start",
+    ~init="1 +\nfo¦o",
+    ~acts=[Action.Move(Line(Left))],
+    ~goal="1 +\n¦foo",
+  ),
+  test_from_parse(
+    ~name="Select to line start from inside a line's first token",
+    ~init="le¦t x = 1 in x",
+    ~acts=[Action.Select(Resize(Line(Left)))],
+    ~goal="¦let§ x = 1 in x",
+  ),
+  test_from_parse(
+    ~name="Delete to line start from inside a line's first token",
+    ~init="1 +\nfo¦o",
+    ~acts=[Action.Destruct(Line(Left))],
+    ~goal="1 +\n¦?",
+  ),
   test_from_parse(
     ~name="End from the start of a whitespace-only line goes to its end",
     ~init="x +\n¦    \n  y",
