@@ -322,7 +322,7 @@ let pat_name = (p: Pat.t): option(string) =>
 /* Helper: get the tpat name from a TPat.t */
 let tpat_name = (tp: TPat.t): option(string) =>
   switch (tp.term) {
-  | Var(name) => Some(name)
+  | Var(name) => Some(TyVar.written(name))
   | _ => None
   };
 
@@ -355,7 +355,11 @@ let pat_head_matches = (name: string, pat: Pat.t): bool =>
    Preserves the ID from the TPat. */
 let tpat_to_pat = (tp: TPat.t): Pat.t =>
   switch (tp.term) {
-  | Var(name) => IdTagged.fast_copy(TPat.rep_id(tp), Pat.fresh(Var(name)))
+  | Var(name) =>
+    IdTagged.fast_copy(
+      TPat.rep_id(tp),
+      Pat.fresh(Var(TyVar.written(name))),
+    )
   | _ => IdTagged.fast_copy(TPat.rep_id(tp), Pat.fresh(Wild))
   };
 
@@ -3106,7 +3110,7 @@ let rec named_in_exp =
     | TyAlias(tpat, tdef, body) =>
       let tname =
         switch (tpat.term) {
-        | Var(n) => Some(n)
+        | Var(n) => Some(TyVar.written(n))
         | _ => None
         };
       switch (tname) {

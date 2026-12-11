@@ -2232,7 +2232,7 @@ module Local = {
      The selector and path-based read-dispatch handlers below depend on
      this; they may produce less detailed output than before. */
   let format_status_exp = (info: Info.exp): string => {
-    let ty_str = "Synthesized type: " ++ format_typ(info.ty);
+    let ty_str = "Synthesized type: " ++ format_typ(info.elab_syn_ty);
     switch (info.marks) {
     | [] => ty_str
     | marks =>
@@ -2316,7 +2316,7 @@ module Local = {
         Error(Composition_action_failure("Selector error: " ++ e))
       | Ok(m) =>
         let id = m.focused_id;
-        switch (Id.Map.find_opt(id, info_map)) {
+        switch (Id.Map.find(info_map, id)) {
         | None =>
           Error(
             Composition_action_failure(
@@ -2390,7 +2390,7 @@ module Local = {
         Error(Composition_action_failure("Selector error: " ++ e))
       | Ok(m) =>
         let id = m.focused_id;
-        switch (Id.Map.find_opt(id, info_map)) {
+        switch (Id.Map.find(info_map, id)) {
         | None =>
           Error(
             Composition_action_failure(
@@ -2427,8 +2427,9 @@ module Local = {
             "  " ++ ve.name ++ " : " ++ format_typ(ve.typ);
           let fmt_tvar = (te: Ctx.tvar_entry) =>
             switch (te.kind) {
-            | Singleton(ty) => "  " ++ te.name ++ " = " ++ format_typ(ty)
-            | Abstract => "  " ++ te.name ++ " (abstract)"
+            | Singleton(ty) =>
+              "  " ++ TyVar.written(te.name) ++ " = " ++ format_typ(ty)
+            | Abstract => "  " ++ TyVar.written(te.name) ++ " (abstract)"
             };
           let result = "Context at selector: " ++ selector_str;
           let result =
@@ -2574,8 +2575,9 @@ module Local = {
             "  " ++ ve.name ++ " : " ++ format_typ(ve.typ);
           let fmt_tvar = (te: Ctx.tvar_entry) =>
             switch (te.kind) {
-            | Singleton(ty) => "  " ++ te.name ++ " = " ++ format_typ(ty)
-            | Abstract => "  " ++ te.name ++ " (abstract)"
+            | Singleton(ty) =>
+              "  " ++ TyVar.written(te.name) ++ " = " ++ format_typ(ty)
+            | Abstract => "  " ++ TyVar.written(te.name) ++ " (abstract)"
             };
           let result = "Context at path: " ++ path;
           let result =

@@ -116,9 +116,9 @@ let llm_context_snapshot_text =
 let format_cursor_context =
     (z: Zipper.t, info_map: Language.StaticsBase.Map.t): string => {
   switch (Indicated.ci_of(z, info_map)) {
-  | Some(InfoExp({ana, ctx, ty, _})) =>
+  | Some(InfoExp({ana, ctx, elab_syn_ty, _})) =>
     let expected = ErrorPrint.Print.typ(ana);
-    let synthesized = ErrorPrint.Print.typ(ty);
+    let synthesized = ErrorPrint.Print.typ(elab_syn_ty);
     let ctx_entries =
       Language.Ctx.filter_shadowed(ctx).entries
       |> List.filter_map(~f=(entry: Language.Ctx.entry) =>

@@ -495,7 +495,7 @@ let init_node_named =
     sibling_idx: (-1),
     name,
   };
-  Id.Map.add(Info.id_of(info), node, node_map);
+  Id.Map.set(node_map, ~key=Info.id_of(info), ~data=node);
 };
 let rec build_children =
         (
