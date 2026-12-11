@@ -176,6 +176,16 @@ let tests = (
             proj("n", Pat.var("x")),
           ),
         );
+        /* fast_equal ignores projectors, here as at `let … in` */
+        check(
+          bool,
+          "projector vs bare pattern, fast_equal",
+          true,
+          Language.Exp.fast_equal(
+            mod_with(proj("m", Pat.var("x"))),
+            mod_with(Pat.var("x")),
+          ),
+        );
       },
     ),
     test_case(
