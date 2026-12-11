@@ -154,6 +154,46 @@ let tests = (
         ),
       )
     ),
+    /* `cond` is unbound, so each level is a stuck `if` holding functions. */
+    test_case("stuck result names stuck callees", `Quick, () =>
+      check_shown_small(
+        ~callee="f8",
+        "result",
+        parse_and_evaluate(
+          stuck_chain(
+            ~wrap=f => "if cond then " ++ f ++ " else fun x -> x",
+            ~call=f => f,
+            (),
+          ),
+        ),
+      )
+    ),
+    test_case("stuck result names mutually recursive callees", `Quick, () =>
+      parse_and_evaluate_test(
+        "render(fun x -> (fun x -> if x == 0 then 0 else g(g(x - 1)))(x))",
+        {|let (f, g) = (
+            fun x -> if x == 0 then 0 else g(g(x - 1)),
+            fun x -> if x == 0 then 0 else f(f(x - 1))
+          ) in
+          let h = fun x -> f(x) in
+          render(h)|},
+      )
+    ),
+    /* First-order data is still inlined inside a function; a stuck
+       computation, even of data, stays a name there. */
+    test_case("stuck result inlines data in callees", `Quick, () =>
+      parse_and_evaluate_test(
+        ~ignore_constructor_types=true,
+        "render(fun i -> (fun i -> ([1, 2], C(3), y))(i))",
+        {|type T = + C(Int) in
+          let xs = [1, 2] in
+          let c = C(3) in
+          let y = cond + 1 in
+          let g = fun i -> (xs, c, y) in
+          let f = fun i -> g(i) in
+          render(f)|},
+      )
+    ),
     /* The result's own function inlines its callees once; their callees
        stay names. */
     test_case("stuck result inlines callees once", `Quick, () =>

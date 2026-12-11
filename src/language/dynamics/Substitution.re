@@ -22,54 +22,55 @@
 
 /* How far to inline function values. A closed term needs them
    everywhere; a term only shown (a result, a probe sample) inlines
-   them once: inside an inlined function, the functions it calls (and
-   modules, records, constructor applications and lists holding
-   functions) stay names. Inlining them there copies each callee into
-   every call site at every level of calls, which for a stuck term over
-   a module grows exponentially.
+   them once: inside an inlined function, every callee and anything
+   else that is not first-order data stays a name. Inlining callees
+   there copies each one into every call site at every level of calls,
+   which for a stuck term over a module grows exponentially.
    Terms substituted with Shown or Named may mention names bound
-   nowhere in the term: they are for display only, never to be
-   evaluated or typechecked again. */
+   nowhere in the term, so they are never evaluated again. The result
+   view does typecheck them: with function bodies shown, such a name is
+   marked unbound. */
 type fns =
   | Inline
   | Shown
   | Named;
 
-/* Whether a value holds a function, and so is kept as a name inside an
-   inlined function (see fns). */
-let rec names_fn = (v: Exp.t): bool =>
+/* Whether a value is first-order data, and so is inlined even inside an
+   inlined function (see fns). Anything else, including stuck
+   computations, which may hold functions, stays a name there. */
+let rec first_order = (v: Exp.t): bool =>
   switch (v.term) {
-  | Fun(_)
-  | FixF(_)
-  | TypFun(_)
-  | BuiltinFun(_) => true
-  | Closure(_, v)
-  | TupLabel(_, v)
-  | Parens(v)
-  | Projector(_, v)
-  | Asc(v, _)
-  | TypAp(v, _) => names_fn(v)
-  // Data (and stuck applications) holding a function
-  | Ap(_, v1, v2)
-  | Cons(v1, v2)
-  | ListConcat(v1, v2) => names_fn(v1) || names_fn(v2)
-  | Tuple(vs)
-  | ListLit(vs) => List.exists(vs, ~f=names_fn)
-  | DeferredAp(v, vs) => List.exists([v, ...vs], ~f=names_fn)
   | Invalid(_)
   | EmptyHole
-  | MultiHole(_)
-  | DynamicErrorHole(_)
   | Deferral(_)
   | Undefined
   | Atom(_)
-  | DrvQuote(_)
   | Constructor(_)
   | Label(_)
   | ExplicitNonlabel
-  | Dot(_)
   | LivelitName(_)
-  | Var(_)
+  | Var(_) => true
+  | DynamicErrorHole(v, _)
+  | TupLabel(_, v)
+  | Parens(v)
+  | Projector(_, v)
+  | Asc(v, _) => first_order(v)
+  | Ap(_, {term: Constructor(_), _}, v) => first_order(v)
+  | Cons(v1, v2) => first_order(v1) && first_order(v2)
+  | Tuple(vs)
+  | ListLit(vs) => List.for_all(vs, ~f=first_order)
+  | Fun(_)
+  | FixF(_)
+  | TypFun(_)
+  | BuiltinFun(_)
+  | Closure(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | ListConcat(_)
+  | MultiHole(_)
+  | DrvQuote(_)
+  | Dot(_)
   | Let(_)
   | Theorem(_)
   | ProofObject(_)
@@ -105,8 +106,8 @@ let rec in_exp = (~fns=Inline, env: Environment.t(Exp.t), exp: Exp.t) =>
               v |> Exp.replace_all_ids |> in_exp(~fns, Environment.empty);
             switch (fns) {
             | Inline => inline(Inline)
-            | Shown => inline(names_fn(v) ? Named : Shown)
-            | Named => names_fn(v) ? e : inline(Named)
+            | Shown => inline(first_order(v) ? Shown : Named)
+            | Named => first_order(v) ? inline(Named) : e
             };
           | None => e
           }

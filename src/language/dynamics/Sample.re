@@ -62,6 +62,7 @@ module Env = {
     switch ((d |> DHExp.strip_ascriptions).term) {
     | Fun(_)
     | FixF(_)
+    | TypFun(_)
     | Closure(_)
     | BuiltinFun(_) => Opaque
     /* Everything else is kept, including any new function-like form:
