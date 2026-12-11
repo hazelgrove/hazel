@@ -380,19 +380,10 @@ let below_wrapper = (font_metrics: FontMetrics.t, origin_col: int, v: Node.t) =>
   );
 
 let simple_code =
-    (
-      ~background=false,
-      ~classes=?,
-      ~is_single_line=false,
-      font_metrics,
-      _sort,
-      segment,
-    )
-    : Node.t => {
+    (~background=false, ~classes=?, font_metrics, _sort, segment): Node.t => {
   let shape_map = ProjectorCore.Shape.Map.empty; /* Assume this doesn't contain projectors */
   let refractor_rows = Id.Map.empty; /* Assume this doesn't contain refractors (probes) */
-  let measured =
-    Measured.of_segment(~is_single_line, segment, shape_map, Id.Map.empty);
+  let measured = Measured.of_segment(segment, shape_map, Id.Map.empty);
   let code =
     Code.view(
       ~classes?,
@@ -438,16 +429,7 @@ let text_code = (segment): Node.t =>
         [
           div(
             ~attrs=[Attr.classes(["token", "Exp"])],
-            [
-              Node.text(
-                Printer.of_segment(
-                  ~holes="?",
-                  ~indent="",
-                  ~is_single_line=true,
-                  segment,
-                ),
-              ),
-            ],
+            [Node.text(Printer.of_segment(~holes="?", segment))],
           ),
         ],
       ),
@@ -457,7 +439,6 @@ let text_code = (segment): Node.t =>
 let flex_code =
     (
       ~font_metrics,
-      ~single_line=false, /* Perf optimization if you promise it's single-line */
       ~background=?,
       ~text_only=false,
       ~classes=?,
@@ -466,14 +447,7 @@ let flex_code =
     ) => {
   text_only
     ? text_code(segment)
-    : simple_code(
-        ~background?,
-        ~classes?,
-        ~is_single_line=single_line,
-        font_metrics,
-        sort,
-        segment,
-      );
+    : simple_code(~background?, ~classes?, font_metrics, sort, segment);
 };
 
 /* Route top-level metadata to the projector view function. */
@@ -538,18 +512,9 @@ let mk_view =
             };
           | a => inject(handle(idx, p.kind, a))
           },
-        view_seg:
-          (
-            ~single_line=?,
-            ~background=?,
-            ~classes=?,
-            ~text_only=?,
-            sort,
-            segment,
-          ) =>
+        view_seg: (~background=?, ~classes=?, ~text_only=?, sort, segment) =>
           flex_code(
             ~font_metrics,
-            ~single_line?,
             ~background?,
             ~classes?,
             ~text_only?,
