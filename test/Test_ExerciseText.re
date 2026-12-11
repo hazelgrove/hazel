@@ -324,6 +324,18 @@ let format_tests = [
       );
       check(
         string,
+        "sanitize_module_name collapses whitespace",
+        "My_Exercise_Name",
+        ExerciseText.sanitize_module_name("  My\tExercise\r\nName "),
+      );
+      check(
+        string,
+        "sanitize_module_name whitespace-only",
+        "",
+        ExerciseText.sanitize_module_name(" \t\r\n "),
+      );
+      check(
+        string,
         "filename_of",
         "oddly-recursive.hzt",
         ExerciseText.filename_of("Ex_OddlyRecursive"),

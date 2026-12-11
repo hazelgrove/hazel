@@ -134,10 +134,7 @@ module Model = {
 
   let module_name_or_default = (e: exercise): string => {
     let name =
-      get_exercise_module_name(e)
-      |> String.split_on_chars(~on=[' ', '\t', '\r', '\n'])
-      |> List.filter(~f=part => !String.is_empty(part))
-      |> String.concat(~sep="_");
+      ExerciseText.sanitize_module_name(get_exercise_module_name(e));
     String.is_empty(name) ? "UnnamedExerciseModule" : name;
   };
 

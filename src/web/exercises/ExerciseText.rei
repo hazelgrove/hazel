@@ -23,3 +23,6 @@ let to_file: Exercise.t => option((string, string));
 /* "oddly-recursive.hzt" -> "Ex_OddlyRecursive", and back. */
 let module_name_of: string => string;
 let filename_of: string => string;
+
+/* Normalize a module name so it is a single `@flags` token (no whitespace). */
+let sanitize_module_name: string => string;
