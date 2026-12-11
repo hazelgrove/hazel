@@ -28,7 +28,7 @@ let compare_fun_errors = (map: Statics.Map.t): int =>
      );
 
 /* What the stepper and result editors run: their terms may come from a
-   theorem's statement. */
+   theorem's statement or proof. */
 let statics_stepper = term =>
   fst(
     Statics.mk(
@@ -94,16 +94,16 @@ let tests = (
     ),
     warns(
       "forall in a theorem statement is quiet",
-      {|theorem t = forall x -> x == x in 0|},
+      {|theorem t = forall x -> x == x proof ? in 0|},
       0,
     ),
     no_errors(
       "forall in a theorem statement is not an error",
-      {|theorem t = forall x -> x == x in 0|},
+      {|theorem t = forall x -> x == x proof ? in 0|},
     ),
     warns(
       "forall after a theorem's `in` warns",
-      {|theorem t = true in forall x -> true|},
+      {|theorem t = true proof ? in forall x -> true|},
       1,
     ),
     compares_fun(
@@ -118,11 +118,11 @@ let tests = (
     ),
     no_errors(
       "function == in a theorem statement is not an error",
-      {|theorem t = (fun x -> x + 1) == (fun x -> 1 + x) in 0|},
+      {|theorem t = (fun x -> x + 1) == (fun x -> 1 + x) proof ? in 0|},
     ),
     warns(
       "nested theorem: only the outer forall warns",
-      {|let p = forall x -> x == x in theorem t = forall y -> y == y in 0|},
+      {|let p = forall x -> x == x in theorem t = forall y -> y == y proof ? in 0|},
       1,
     ),
     warns(

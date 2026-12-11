@@ -143,7 +143,7 @@ and exp =
   | BinExp(exp, bin_op, exp)
   | UnOp(op_un, exp)
   | Let(pat, exp, exp)
-  | Theorem(pat, exp, exp)
+  | Theorem(pat, exp, proof, exp)
   | Fun(pat, exp, option(string))
   | ForallExp(pat, exp)
   | CaseExp(exp, list((pat, exp)))
@@ -177,6 +177,12 @@ and exp =
   | TupleExtension(exp, exp)
   | Module(list(mod_item))
   | ModuleExp(pat, exp, exp)
+
+/* The proof sort (`proof_term` in Grammar.re). */
+and proof =
+  | EmptyHoleProof
+  | ProofSeq(proof, proof)
+  | ParenProof(proof)
 
 and mod_item =
   | ModItemLet(pat, exp)
@@ -861,7 +867,7 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
             let* shrunk = shrink_pat(p);
             return(Let(shrunk, e1, e2));
           }
-        | Theorem(p, e1, e2) =>
+        | Theorem(p, e1, pf, e2) =>
           of_list([e1, e2])
           <+> (
             switch (pat_typ_opt(p)) {
@@ -871,15 +877,15 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
           )
           <+> {
             let* shrunk = shrink_exp(e1);
-            return(Theorem(p, shrunk, e2));
+            return(Theorem(p, shrunk, pf, e2));
           }
           <+> {
             let* shrunk = shrink_exp(e2);
-            return(Theorem(p, e1, shrunk));
+            return(Theorem(p, e1, pf, shrunk));
           }
           <+> {
             let* shrunk = shrink_pat(p);
-            return(Theorem(shrunk, e1, e2));
+            return(Theorem(shrunk, e1, pf, e2));
           }
         | ForallExp(pat, e) =>
           return(e)
