@@ -194,7 +194,7 @@ let typ_context_entries = (ctx: Ctx.t): list(TyDiSuggestion.t) =>
       fun
       | Ctx.TVarEntry({kind: Singleton(_), name, _}) =>
         Some({
-          content: name,
+          content: TyVar.written(name),
           strategy: Typ(FromCtx),
           tail: [],
         })

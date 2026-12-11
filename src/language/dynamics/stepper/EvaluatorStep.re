@@ -187,9 +187,6 @@ let rec matches =
       | Asc(ctx, ty) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         Asc(ctx, ty) |> rewrap;
-      | DynamicErrorHole(ctx, error) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        DynamicErrorHole(ctx, error) |> rewrap;
       | MatchScrut(ctx, rs) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         MatchScrut(ctx, rs) |> rewrap;
@@ -336,18 +333,8 @@ module Decompose = {
   };
 
   module Decomp = Transition(DecomposeEVMode);
-  let rec decompose = (~in_closure=?, env, exp) => {
-    switch (exp) {
-    | _ =>
-      Decomp.transition(
-        decompose,
-        ~mode=`Substitution,
-        ~in_closure?,
-        env,
-        exp,
-      )
-    };
-  };
+  let rec decompose = (~in_closure=?, env, exp) =>
+    Decomp.transition(decompose, ~mode=`Substitution, ~in_closure?, env, exp);
 };
 
 module TakeStep = {

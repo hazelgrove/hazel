@@ -66,8 +66,7 @@ let probed_str = (z: Zipper.t): string => {
   | Some(id) =>
     let syntax = CachedSyntax.mk(~info_map, ~dyn_map=Id.Map.empty, z);
     switch (TermData.segment(id, syntax.term_data)) {
-    | Some(seg) =>
-      Printer.of_segment(~holes=" ", ~indent="", ~is_single_line=false, seg)
+    | Some(seg) => Printer.of_segment(~holes=" ", seg)
     | None => "<id not in term_data: " ++ Id.to_string(id) ++ ">"
     };
   };
@@ -103,13 +102,7 @@ let param_anchor_str = (z: Zipper.t): string => {
       ids
       |> List.map(~f=id =>
            switch (TermData.segment(id, syntax.term_data)) {
-           | Some(seg) =>
-             Printer.of_segment(
-               ~holes=" ",
-               ~indent="",
-               ~is_single_line=false,
-               seg,
-             )
+           | Some(seg) => Printer.of_segment(~holes=" ", seg)
            | None => "<id not in term_data>"
            }
          )
@@ -299,28 +292,24 @@ let step_into_resolution = (~fn: string, program: string): (string, string) => {
   let syntax = CachedSyntax.mk(~info_map, ~dyn_map=Id.Map.empty, zipper);
   let render = id =>
     switch (TermData.segment(id, syntax.term_data)) {
-    | Some(seg) =>
-      Printer.of_segment(~holes=" ", ~indent="", ~is_single_line=true, seg)
+    | Some(seg) => Printer.of_segment(~holes=" ", seg)
     | None => "<not-in-syntax>"
     };
   let binding_id =
-    Id.Map.fold(
-      (_id, info, acc) =>
-        switch (acc, info) {
-        | (Some(_), _) => acc
-        | (None, Info.InfoExp({user_term: {term: Ap(_, fexpr, _), _}, _})) =>
-          switch (IdTagged.term_of(fexpr)) {
-          | Var(n) when n == fn =>
-            switch (Statics.Map.lookup(IdTagged.rep_id(fexpr), info_map)) {
-            | Some(ci_var) => Info.get_binding_site(ci_var)
-            | None => None
-            }
-          | _ => None
+    Id.Map.fold(info_map, ~init=None, ~f=(~key as _id, ~data as info, acc) =>
+      switch (acc, info) {
+      | (Some(_), _) => acc
+      | (None, Info.InfoExp({user_term: {term: Ap(_, fexpr, _), _}, _})) =>
+        switch (IdTagged.term_of(fexpr)) {
+        | Var(n) when n == fn =>
+          switch (Statics.Map.lookup(IdTagged.rep_id(fexpr), info_map)) {
+          | Some(ci_var) => Info.get_binding_site(ci_var)
+          | None => None
           }
-        | _ => acc
-        },
-      info_map,
-      None,
+        | _ => None
+        }
+      | _ => acc
+      }
     );
   switch (binding_id) {
   | None => ("<no binding>", "<no binding>")
@@ -409,15 +398,7 @@ let all_probed_strs = (program: string): list(string) => {
     ProbeTargets.ids_from_term(~syntax, ~info_map, root_id)
     |> List.filter_map(~f=id =>
          switch (TermData.segment(id, syntax.term_data)) {
-         | Some(seg) =>
-           Some(
-             Printer.of_segment(
-               ~holes=" ",
-               ~indent="",
-               ~is_single_line=true,
-               seg,
-             ),
-           )
+         | Some(seg) => Some(Printer.of_segment(~holes=" ", seg))
          | None => None
          }
        )

@@ -372,6 +372,9 @@ and Exp: {
         ~f_typ,
         ~f_tpat,
         ~f_rul,
+        ~f_mod,
+        ~f_sig,
+        ~f_mpat,
         ~f_any,
       );
     let rec_call = ({term, _} as exp: t) => {
@@ -700,13 +703,13 @@ and Typ: {
                      * id renaming passes work. */
                     switch (
                       typ_map_term({
-                        term: Var(c),
+                        term: Var(TyVar.of_written(c)),
                         annotation: IdTagged.IdTag.mk_internal(ann.ids),
                       })
                     ) {
                     | {term: Var(c), annotation: {ids, _}} =>
                       ConstructorMap.Variant(
-                        c,
+                        TyVar.written(c),
                         {
                           ids,
                           secondary: ann.secondary,
@@ -772,7 +775,7 @@ and TPat: {
     ) =>
     t;
 
-  let tyvar_of_utpat: t => option(string);
+  let tyvar_of_utpat: t => option(TyVar.t);
 } = {
   [@deriving (show({with_path: false}), sexp, yojson)]
   type term = tpat_term;
