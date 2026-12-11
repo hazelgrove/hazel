@@ -1,0 +1,61 @@
+# Where a slide's load goes (^ticket(1006)): scripts/load_profile.mjs loads each slide cold in Chrome with a CPU
+# profile of the page and its workers, maps the samples through the build's source map to .re files and functions,
+# and totals them. The build is a release build with an inline source map added (the deployed build, plus the map).
+name: Slide load profile
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "trial/1006-load-profile"
+
+concurrency:
+  group: load-profile-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  Profile:
+    name: Slide load profile
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the hazel repo
+        uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup-hazel-toolchain
+
+      - name: Build Release, with an inline source map
+        run: |
+          export DUNE_CACHE=enabled
+          sed -i 's/(flags (:standard)))))/(flags (:standard --source-map-inline)))))/' src/web/dune
+          grep -n "source-map-inline" src/web/dune
+          dune build src --profile release
+          ls -la _build/default/src/web/www/
+
+      - name: Serve the build
+        run: |
+          nohup python3 scripts/dev_serve.py --port 8111 > serve.log 2>&1 &
+          for i in $(seq 1 60); do python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:8111/', timeout=2)" && break; sleep 1; done
+
+      - name: Profile the slides' loads
+        run: |
+          mkdir -p /tmp/lp && cd /tmp/lp && npm init -y > /dev/null && npm i --silent puppeteer-core@23.11.1 source-map-js@1.2.1
+          cp $GITHUB_WORKSPACE/scripts/load_profile.mjs /tmp/lp/
+          google-chrome --version
+          node --max-old-space-size=6000 /tmp/lp/load_profile.mjs http://localhost:8111 $GITHUB_WORKSPACE/_build/default/src/web/www $GITHUB_WORKSPACE/load-profile \
+            "" livelits-foreign-data-beside-the-program livelits-pinball-foreign-state livelits-pinball livelits-gnome-dig-foreign-state \
+            2>&1 | tee $GITHUB_WORKSPACE/load-profile.log
+          exit ${PIPESTATUS[0]}
+        timeout-minutes: 60
+
+      - name: Keep the profiles and the log
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: load-profile
+          path: |
+            load-profile
+            load-profile.log
+            serve.log
