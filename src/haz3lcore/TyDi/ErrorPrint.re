@@ -21,6 +21,14 @@ module Print = {
   let settings =
     ExpToSegment.Settings.of_core(~inline=false, CoreSettings.off);
 
+  /* Types in error messages show outermost implicit `poly` quantifiers so
+     mismatches like `id(1)` read `poly a -> a -> a` rather than `a -> a`,
+     matching `CursorInspector.core_mark_err_view`. */
+  let typ_settings = {
+    ...settings,
+    show_implicit_quantifiers: true,
+  };
+
   /* User-written terms: an empty hole is shown as nothing. */
   let term = (term: Any.t): string =>
     (
@@ -38,7 +46,7 @@ module Print = {
   let typ_among =
       (show: Typ.t => (Typ.t, Id.Map.t(Typ.shown_var)), ty: Typ.t) => {
     let (segment, shown) =
-      TypToSegment.typ_to_segment_shown(~settings, ~show, ty);
+      TypToSegment.typ_to_segment_shown(~settings=typ_settings, ~show, ty);
     let tagged: ZipperBase.MapPiece.updater =
       fun
       | Tile(t) as piece =>

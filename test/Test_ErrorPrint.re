@@ -311,6 +311,22 @@ let tests = [
           ++ "(Int)$",
         )
       ),
+      /* Regression (2955/F4): static error messages must show outermost
+         implicit `poly` quantifiers so the mismatch is intelligible. */
+      test_case(
+        "implicit poly is shown in type mismatch error messages",
+        `Quick,
+        () => {
+          check_has(
+            "let id : a -> a = fun x -> x in id(1)",
+            "Expecting type ? -> ? but got inconsistent type poly a -> a -> a",
+          );
+          check_has(
+            "let f : a -> a = fun x -> x in [f, fun (x : ?) -> x]",
+            "Expecting elements to have consistent types but got types: poly a -> a -> a, ? -> ?",
+          );
+        },
+      ),
     ],
   ),
 ];
