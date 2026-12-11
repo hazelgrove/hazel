@@ -591,6 +591,86 @@ let tests = (
       "let x : Int = (? : ^^fold(String)) in x",
       "Expecting type Int but got inconsistent type String",
     ),
+    one_mark_anywhere(
+      "A list type that does not fit is marked on its element type",
+      "let xs : [Int] = (? : [String]) in xs",
+      "Expecting type Int but got inconsistent type String",
+    ),
+    one_mark_anywhere(
+      "A sum type with one differing constructor argument is marked on that argument",
+      "let x : A + B(Int) = (? : (A + B(String))) in x",
+      "Expecting type Int but got inconsistent type String",
+    ),
+    one_mark_anywhere(
+      "A sum type with constructors in another order is still stepped into",
+      "let x : A + B(Int) = (? : (B(String) + A)) in x",
+      "Expecting type Int but got inconsistent type String",
+    ),
+    one_mark_anywhere(
+      "A sum type wrong in two constructor arguments is marked once, as a whole",
+      "let x : A(Int) + B(Int) = (? : (A(String) + B(Bool))) in x",
+      "Expecting type + A(Int) + B(Int) but got inconsistent type + A(String) + B(Bool)",
+    ),
+    one_mark_anywhere(
+      "A sum type with different constructors is marked whole",
+      "let x : A + B = (? : (A + C)) in x",
+      "Expecting type + A + B but got inconsistent type + A + C",
+    ),
+    one_mark_anywhere(
+      "A sum type where a constructor has an argument on only one side is marked whole",
+      "let x : A + B(Int) = (? : (A(Int) + B(Int))) in x",
+      "Expecting type + A + B(Int) but got inconsistent type + A(Int) + B(Int)",
+    ),
+    one_mark_anywhere(
+      "A recursive type is marked on the part of its body that does not fit",
+      "let x : rec t -> (Int, t) = (? : rec t -> (String, t)) in x",
+      "Expecting type Int but got inconsistent type String",
+    ),
+    one_mark_anywhere(
+      "A recursive sum type marks the recursive variable where an argument does not fit",
+      "let x : rec t -> A + B(Int) = (? : (rec t -> A + B(t))) in x",
+      "Expecting type Int but got inconsistent type t",
+    ),
+    one_mark_anywhere(
+      "A recursive type with a different binder name is alpha-renamed to find the misfit part",
+      "let x : rec u -> A + B(u) = (? : (rec t -> A + B(Int))) in x",
+      "Expecting type t but got inconsistent type Int",
+    ),
+    one_mark_anywhere(
+      "A recursive type alias that is expected is unfolded and alpha-renamed to find the misfit part",
+      "type L = A + B(L) in let x : L = (? : (rec t -> A + B(Int))) in x",
+      "Expecting type t but got inconsistent type Int",
+    ),
+    one_mark_anywhere(
+      "A polymorphic type is marked on the part of its body that does not fit",
+      "let f : poly a -> a -> Int = (? : poly a -> a -> String) in f",
+      "Expecting type Int but got inconsistent type String",
+    ),
+    one_mark_anywhere(
+      "A polymorphic type with a different binder name is alpha-renamed to find the misfit part",
+      "let f : poly a -> a -> a = (? : poly b -> b -> Int) in f",
+      "Expecting type b but got inconsistent type Int",
+    ),
+    one_mark_anywhere(
+      "A nested polymorphic type with swapped binder names avoids capture",
+      "let f : poly b -> poly a -> (b, a) = (? : poly a -> poly b -> (a, Int)) in f",
+      "Expecting type b but got inconsistent type Int",
+    ),
+    one_mark_anywhere(
+      "A written-side type alias that does not fit is marked whole",
+      "type F = String -> Int in let f : Int -> Int = (? : F) in f",
+      "Expecting type Int -> Int but got inconsistent type F",
+    ),
+    one_mark_anywhere(
+      "A written-side type variable that does not fit is marked whole",
+      "let f : poly a -> a -> Int = typfun a -> fun x -> (x : a) in f",
+      "Expecting type Int but got inconsistent type a",
+    ),
+    one_mark_anywhere(
+      "A type projection that does not fit is marked whole",
+      "let x : Int = (? : (a=String, b=Int).a) in x",
+      "Expecting type Int but got inconsistent type (a=String, b=Int).a",
+    ),
     marks_anywhere(
       "A tuple pattern with an unexpected entry is marked for its size, the entry for its label",
       "let f : (a=Int, b=Int) -> Int = fun (a=x, b=y, c=z) -> x in f",
