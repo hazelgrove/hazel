@@ -413,7 +413,6 @@ and Exp: {
           Let(pat_map_term(p), exp_map_term(e1), exp_map_term(e2))
         | Theorem(p, e1, e2) =>
           Theorem(pat_map_term(p), exp_map_term(e1), exp_map_term(e2))
-        | ProofObject(t) => ProofObject(exp_map_term(t))
         | Forall(p, e) => Forall(pat_map_term(p), exp_map_term(e))
         | FixF(p, e, env) => FixF(pat_map_term(p), exp_map_term(e), env)
         | TyAlias(tp, t, e) =>
@@ -658,18 +657,6 @@ and Typ: {
         ~f_mpat,
         ~f_any,
       );
-    let exp_map_term =
-      Exp.map_term(
-        ~f_exp,
-        ~f_pat,
-        ~f_typ,
-        ~f_tpat,
-        ~f_rul,
-        ~f_mod,
-        ~f_sig,
-        ~f_mpat,
-        ~f_any,
-      );
     let rec_call = ({term, _} as exp: t) => {
       ...exp,
       term:
@@ -730,7 +717,6 @@ and Typ: {
           ProdExtension(typ_map_term(t1), typ_map_term(t2))
         | Rec(tp, t) => Rec(tpat_map_term(tp), typ_map_term(t))
         | Poly(tp, t) => Poly(tpat_map_term(tp), typ_map_term(t))
-        | ProofOf(e) => ProofOf(exp_map_term(e))
         | Sig(items) =>
           Sig(
             List.map(
