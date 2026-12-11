@@ -2267,6 +2267,50 @@ module Structure = {
 
   let tests = [
     test_case(
+      "a step's side conditions are dots on its line until opened",
+      `Quick,
+      () => {
+        let f = Fixture.mk(inv);
+        let (x, y) =
+          switch (f.rows) {
+          | [x, y, ..._] => (x, y)
+          | _ => Alcotest.fail("two steps expected")
+          };
+        /* `inv` is unfinished, so citing it rests on its statement. */
+        check(
+          list(string),
+          "a premise and the citation each",
+          ["Premise", "Citation"],
+          kinds_of(x),
+        );
+        check(
+          list(bool),
+          "all open",
+          [true, true, true, true],
+          List.map(
+            ~f=Obligation.is_pending,
+            Rows.side_conditions(x) @ Rows.side_conditions(y),
+          ),
+        );
+        check(layout, "collapsed", Line, Rows.layout(x, ~expanded=[]));
+        check(
+          layout,
+          "opened",
+          Block({
+            conditions: [0],
+            arms: false,
+          }),
+          Rows.layout(x, ~expanded=[0]),
+        );
+        check(
+          layout,
+          "an index past the conditions opens nothing",
+          Line,
+          Rows.layout(x, ~expanded=[3]),
+        );
+      },
+    ),
+    test_case(
       "opening a condition is kept across passes, with its row",
       `Quick,
       () => {
@@ -3063,6 +3107,57 @@ module Writing = {
           "once paused",
           true,
           verdict(f) == Some(Web.StepSearch.NotFound),
+        );
+      },
+    ),
+    test_case(
+      "a typo above a theorem keeps its stepper and its state until it is fixed",
+      `Quick,
+      () => {
+        let w = mk("theorem t = (1 + 1) * (2 + 0) == 4 proof ? in t");
+        let w = {
+          ...w,
+          f: type_(w.f, "4"),
+        };
+        let edit = (actions, w: t) => {
+          let zipper = Test_Editing.perform(w.zipper, actions);
+          {
+            zipper,
+            f: check_zipper(zipper, w.f.cell),
+          };
+        };
+        let typo = [
+          Action.Move(Start),
+          ...List.map(
+               ~f=c => Action.Insert(c),
+               ["e", "t", " ", "z", " ", "=", " ", "1", " ", "i", "n", " "],
+             ),
+        ];
+        let broken = edit(typo, w);
+        check(bool, "stale", true, broken.f.theorem.stale != None);
+        check(
+          string,
+          "the box keeps its text",
+          "4",
+          Printer.of_zipper(
+            ~holes="?",
+            box(broken.f).editor.editor.state.zipper,
+          ),
+        );
+        let fixed =
+          edit(
+            List.init(12, ~f=_ => Action.Destruct(Local(Left, ByChar))),
+            broken,
+          );
+        check(bool, "not stale", true, fixed.f.theorem.stale == None);
+        check(
+          string,
+          "the box still has its text",
+          "4",
+          Printer.of_zipper(
+            ~holes="?",
+            box(fixed.f).editor.editor.state.zipper,
+          ),
         );
       },
     ),

@@ -188,11 +188,13 @@ module Proofs = {
     check_proof(~statics, ~ctx, ~goal, proof);
   };
 
-  /* The proofs of the theorems evaluation reached, and the checks to
-   * cache.
+  /* The proofs of the theorems evaluation reached, checked in the order it
+   * reached them, each knowing the verdicts of the theorems before it, so
+   * a proof that cites one can tell whether it rests on a refuted or
+   * unfinished statement. Returns the proof map and the checks to cache.
    *
    * A check in `prev` is reused while the theorem, its scope and the
-   * values it names are the same. `inputs` has
+   * verdicts in it, and the values it names are the same. `inputs` has
    * the provenance of the values each theorem names where evaluation
    * reached it. A theorem it lacks was replayed from a reused node, and
    * a node is reused only when the values its theorems name are the same
@@ -206,19 +208,32 @@ module Proofs = {
         theorems,
       )
       : (ProofMap.t, Id.Map.t(IncrEval.checked_proof)) => {
-    let check = ((proof_map, checks), (id, _, env, _)) =>
+    let check = ((proof_map, verdicts, checks), (id, _, env, _)) =>
       switch (Exp.find_by_id(id, elaborated)) {
-      | Some({term: Theorem(_, statement, proof, _), _} as theorem) =>
+      | Some({term: Theorem(p, statement, proof, _), _} as theorem) =>
         let namespace =
           statics.namespace(id)
           |> Option.value(~default=ProofStatics.empty_namespace);
+        let verdicts_in_scope =
+          List.filter_map(
+            ~f=
+              (entry: Ctx.theorem_entry) =>
+                List.Assoc.find(verdicts, entry.id, ~equal=Id.equal)
+                |> Option.map(~f=v => (entry.id, v)),
+            namespace.theorems,
+          );
         let input = Id.Map.find_opt(id, inputs);
-        let key = IncrEval.CheckedProofs.key(~namespace, theorem);
+        let key =
+          IncrEval.CheckedProofs.key(
+            ~namespace,
+            ~verdicts=verdicts_in_scope,
+            theorem,
+          );
         let checked =
           switch (IncrEval.CheckedProofs.find(~prev, ~input, id, key)) {
           | Some(proof_map) => proof_map
           | None =>
-            let scope = TheoremNamespace.scope(~env, namespace);
+            let scope = TheoremNamespace.scope(~env, ~verdicts, namespace);
             check_theorem(~statics, ~scope, ~statement, proof);
           };
         let checks =
@@ -228,14 +243,27 @@ module Proofs = {
           | Some(entry) => Id.Map.add(id, entry, checks)
           | None => checks
           };
-        (ProofMap.union(proof_map, checked), checks);
-      | _ => (proof_map, checks)
+        let verdict: SemanticCtx.verdict =
+          switch (ProofMap.full_status_of_proof(checked, proof)) {
+          | Proven => Proven
+          | Refuted => Refuted
+          | ProvenModulo(_)
+          | Incomplete => Unfinished
+          };
+        (
+          ProofMap.union(proof_map, checked),
+          [(Pat.rep_id(p), verdict), ...verdicts],
+          checks,
+        );
+      | _ => (proof_map, verdicts, checks)
       };
-    List.fold_left(
-      ~f=check,
-      ~init=(ProofMap.empty, Id.Map.empty),
-      List.rev(theorems),
-    );
+    let (proof_map, _, checks) =
+      List.fold_left(
+        ~f=check,
+        ~init=(ProofMap.empty, [], Id.Map.empty),
+        List.rev(theorems),
+      );
+    (proof_map, checks);
   };
 };
 

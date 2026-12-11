@@ -402,7 +402,7 @@ let test_progress_proven = () => {
   /* The three step-lemma applications each incur exactly their
    * instantiated antecedent, all discharged Remote against split case_eq
    * facts. Nothing is Pending. */
-  let obs = ProofMap.obligations_of_proof(pm, proof);
+  let obs = without_citations(ProofMap.obligations_of_proof(pm, proof));
   check_obligation_count(
     "progress: exactly the 3 lemma antecedents",
     3,
