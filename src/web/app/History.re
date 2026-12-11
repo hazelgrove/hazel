@@ -31,9 +31,70 @@ module Model = {
 module Update = {
   open Updated;
 
+  /* Undo and redo stay in the current mode, and on the current lesson
+     (tutorial or exercise slide). Scratch and documentation slides are
+     parts of one document: adding or deleting one stays undoable. */
+  let same_slide = (a: Model.state, b: Model.state): bool =>
+    switch (a.editors, b.editors) {
+    | (Tutorial(_), Tutorial(_))
+    | (Exercises(_), Exercises(_)) =>
+      String.equal(
+        Editors.Model.editor_key(a.editors),
+        Editors.Model.editor_key(b.editors),
+      )
+    | (Scratch(_), Scratch(_))
+    | (Documentation(_), Documentation(_))
+    | (Config(_), Config(_)) => true
+    /* Different modes: a mode's entries are never restored from another */
+    | (
+        Scratch(_) | Documentation(_) | Exercises(_) | Config(_) | Tutorial(_),
+        _,
+      ) =>
+      false
+    };
+
+  /* Entries are whole pages, so restoring one would also roll back the
+     other slides' carets and evaluation results (their ✔). Both states are
+     on the same slide (same_slide), so s.current is in range for f. */
+  let keep_other_slides =
+      (~from: Model.state, state: Model.state): Model.state =>
+    switch (from.editors, state.editors) {
+    | (Tutorial(f), Tutorial(s)) => {
+        ...state,
+        editors:
+          Tutorial({
+            ...s,
+            exercises:
+              ListUtil.put_nth(
+                s.current,
+                List.nth_exn(s.exercises, s.current),
+                f.exercises,
+              ),
+          }),
+      }
+    | (Exercises(f), Exercises(s)) => {
+        ...state,
+        editors:
+          Exercises({
+            ...s,
+            exercises:
+              ListUtil.put_nth(
+                s.current,
+                List.nth_exn(s.exercises, s.current),
+                f.exercises,
+              ),
+          }),
+      }
+    | (
+        Scratch(_) | Documentation(_) | Exercises(_) | Config(_) | Tutorial(_),
+        _,
+      ) => state
+    };
+
   /* Undo/redo keep the live environment (font metrics, held modifiers,
-     viewport) rather than the snapshot's: a snapshot from before the first
-     font measurement, or before a zoom, holds stale metrics. The culling
+     viewport, sidebar and its filter) rather than the snapshot's: a snapshot from before
+     the first font measurement, or before a zoom, holds stale metrics, and
+     sidebar changes are not undo steps (Settings.Update). The culling
      range belongs to the live editor, so it is kept only when the restored
      state shows the same editor; otherwise it is reset to None for
      Main.seed_visible_rows to re-measure, as Page.update_model does on a
@@ -49,6 +110,8 @@ module Update = {
     FontMetrics.equal(f.font_metrics, g.font_metrics)
     && Bool.equal(f.meta_down, g.meta_down)
     && Option.equal(Globals.VisibleRows.equal, visible_rows, g.visible_rows)
+    && phys_equal(f.settings.sidebar, g.settings.sidebar)
+    && String.equal(f.settings_filter, g.settings_filter)
       ? state
       : {
         ...state,
@@ -57,6 +120,11 @@ module Update = {
           font_metrics: f.font_metrics,
           meta_down: f.meta_down,
           visible_rows,
+          settings_filter: f.settings_filter,
+          settings: {
+            ...g.settings,
+            sidebar: f.settings.sidebar,
+          },
         },
       };
   };
@@ -77,13 +145,13 @@ module Update = {
     switch (action) {
     | Globals(Undo) =>
       switch (model.undo_stack) {
-      | [] =>
-        print_endline("Cannot undo");
-        model |> Updated.raise_invalid_action;
-      | [x, ...rest] => {
+      | [x, ...rest] when same_slide(x.model, model.current) => {
           ...x,
           model: {
-            current: keep_environment(~from=model.current, x.model),
+            current:
+              x.model
+              |> keep_other_slides(~from=model.current)
+              |> keep_environment(~from=model.current),
             undo_stack: rest,
             redo_stack: [
               {
@@ -94,16 +162,17 @@ module Update = {
             ],
           },
         }
+      | _ => model |> Updated.return_quiet
       }
     | Globals(Redo) =>
       switch (model.redo_stack) {
-      | [] =>
-        print_endline("Cannot redo");
-        model |> Updated.raise_invalid_action;
-      | [x, ...rest] => {
+      | [x, ...rest] when same_slide(x.model, model.current) => {
           ...x,
           model: {
-            current: keep_environment(~from=model.current, x.model),
+            current:
+              x.model
+              |> keep_other_slides(~from=model.current)
+              |> keep_environment(~from=model.current),
             undo_stack: [
               {
                 ...x,
@@ -114,6 +183,7 @@ module Update = {
             redo_stack: rest,
           },
         }
+      | _ => model |> Updated.return_quiet
       }
     | action =>
       let current =

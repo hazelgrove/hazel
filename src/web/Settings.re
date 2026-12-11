@@ -174,6 +174,9 @@ module Update = {
     | CompletionDisplay(CompletionDisplay.t)
     | AutoprobeMode
     | SetAutoprobe(Haz3lcore.AutoProbe.t)
+    /* SetAutoprobe without an undo entry: a Probes lesson's default on entry,
+       or the user's setting restored on leaving */
+    | SetAutoprobeQuiet(Haz3lcore.AutoProbe.t)
     | SampleStickyInPlace
     | ToggleLineNumbers
     | ToggleRelativeLineNumbers
@@ -495,7 +498,8 @@ module Update = {
               }
             ),
         }
-      | SetAutoprobe(mode) => {
+      | SetAutoprobe(mode)
+      | SetAutoprobeQuiet(mode) => {
           ...settings,
           autoprobe_mode: mode,
         }
@@ -541,7 +545,11 @@ module Update = {
          ~scroll=Never,
          ~historic=
            switch (action) {
-           | Evaluation(ShowSettings) => false
+           /* Sidebar panels are chrome, like the viewport: not undo steps
+              (History.keep_environment keeps them on undo) */
+           | Sidebar(_)
+           | Evaluation(ShowSettings)
+           | SetAutoprobeQuiet(_) => false
            | _ => true
            },
        );

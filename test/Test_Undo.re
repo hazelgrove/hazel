@@ -56,6 +56,155 @@ let text_of = (model: History.Model.t): string =>
 let undo_len = (model: History.Model.t) => List.length(model.undo_stack);
 let redo_len = (model: History.Model.t) => List.length(model.redo_stack);
 
+let rejected = (label, model, action) => {
+  let updated =
+    History.Update.update(
+      ~import_log=_ => (),
+      ~get_log_and=_ => (),
+      ~schedule_action=_ => (),
+      action,
+      model,
+    );
+  check(
+    bool,
+    label ++ " leaves model unchanged",
+    true,
+    phys_equal(updated.model, model),
+  );
+  check(bool, label ++ " is not an edit", false, updated.is_edit);
+  check(bool, label ++ " does not recalculate", false, updated.recalculate);
+  check(bool, label ++ " is not logged", false, updated.logged);
+  check(bool, label ++ " is not historic", false, updated.historic);
+  check(
+    bool,
+    label ++ " does not scroll",
+    true,
+    switch (updated.scroll) {
+    | Updated.Never => true
+    | Updated.Always
+    | Updated.IfCaretVisible => false
+    },
+  );
+};
+
+/* Slides: a tutorial of two Probes lessons, applying what each action
+   schedules (a slide's defaults on arrival) as the app does. */
+
+let lesson = title =>
+  List.find_exn(TutorialSettings.lessons, ~f=(s: Tutorial.spec) =>
+    String.equal(s.title, "Probes / " ++ title)
+  );
+
+let mk_tutorial = (): History.Model.t => {
+  let globals = Globals.Model.init();
+  let exercises =
+    List.map(["Environment Explorer", "Case Expressions"], ~f=title =>
+      TutorialMode.Model.of_spec(
+        ~settings=globals.settings.core,
+        ~instructor_mode=false,
+        lesson(title),
+      )
+    );
+  let editors: Editors.Model.t =
+    Tutorial({
+      current: 0,
+      exercises,
+    });
+  {
+    current: {
+      globals,
+      editors,
+      explain_this: ExplainThisModel.init,
+      selection: Editors.Selection.default_selection(editors),
+    },
+    undo_stack: [],
+    redo_stack: [],
+  };
+};
+
+/* Entering a Probes lesson sets the probe settings, which are global. */
+let restoring_probe_settings = f => {
+  let saved = Haz3lcore.ProbeProj.Settings.s^;
+  Fun.protect(
+    ~finally=
+      () => {
+        TutorialSlideInit.maybe_apply_on_change(
+          ~autoprobe=Haz3lcore.AutoProbe.Off,
+          ~set_autoprobe=_ => (),
+          None,
+        );
+        Haz3lcore.ProbeProj.Settings.s := saved;
+      },
+    f,
+  );
+};
+
+let step = (model: History.Model.t, action: Page.Update.t): History.Model.t => {
+  let scheduled = ref([]);
+  let model =
+    History.Update.update(
+      ~import_log=_ => (),
+      ~get_log_and=_ => (),
+      ~schedule_action=a => scheduled := scheduled^ @ [a],
+      action,
+      model,
+    ).
+      model;
+  List.fold(scheduled^, ~init=model, ~f=apply);
+};
+
+let go_to = (slide: int): Page.Update.t =>
+  Editors(Tutorial(SwitchExercise(slide)));
+let slide_of = (model: History.Model.t) =>
+  switch (model.current.editors) {
+  | Tutorial(m) => m.current
+  | _ => fail("not in the tutorial")
+  };
+let exercise = (model: History.Model.t, slide: int) =>
+  switch (model.current.editors) {
+  | Tutorial(m) => List.nth_exn(m.exercises, slide)
+  | _ => fail("not in the tutorial")
+  };
+
+/* Exercises: the first two code exercises. */
+let mk_exercises = (): History.Model.t => {
+  let globals = Globals.Model.init();
+  let specs =
+    ExerciseSettings.exercises
+    |> List.filter(~f=(s: ExercisesMode.Model.exercise_spec) =>
+         switch (s) {
+         | Code(_) => true
+         | Derivation(_)
+         | Theorem(_) => false
+         }
+       )
+    |> (l => List.take(l, 2));
+  let exercises =
+    List.map(
+      specs,
+      ~f=
+        ExercisesMode.Model.exercise_of_spec(
+          ~settings=globals.settings,
+          ~instructor_mode=false,
+        ),
+    );
+  let editors: Editors.Model.t =
+    Exercises({
+      current: 0,
+      exercises,
+    });
+  {
+    current: {
+      globals,
+      editors,
+      explain_this: ExplainThisModel.init,
+      selection: Exercises(Code(Cell(CodeExercise.YourImpl, MainEditor))),
+    },
+    undo_stack: [],
+    redo_stack: [],
+  };
+};
+
 let tests = (
   "Undo",
   [
@@ -120,10 +269,7 @@ let tests = (
       `Quick,
       () => {
         let m0 = mk_model();
-        switch (apply(m0, undo)) {
-        | _ => fail("undo on an empty stack should raise InvalidAction")
-        | exception Updated.InvalidAction => ()
-        };
+        rejected("undo on an empty stack", m0, undo);
       },
     ),
     test_case(
@@ -144,10 +290,7 @@ let tests = (
         );
         check(int, "redo moved the entry back to undo", 1, undo_len(m3));
         check(int, "redo stack is empty again", 0, redo_len(m3));
-        switch (apply(m3, redo)) {
-        | _ => fail("redo with nothing to redo should raise InvalidAction")
-        | exception Updated.InvalidAction => ()
-        };
+        rejected("redo with nothing to redo", m3, redo);
       },
     ),
     test_case(
@@ -181,6 +324,277 @@ let tests = (
           "redo still works after a non-historic action",
           t1,
           text_of(m4),
+        );
+      },
+    ),
+    test_case(
+      "adding a scratch slide stays undoable",
+      `Quick,
+      () => {
+        let m = mk_model();
+        let n = (m: History.Model.t) =>
+          switch (m.current.editors) {
+          | Scratch(s) => List.length(s.scratchpads)
+          | _ => (-1)
+          };
+        let added = apply(m, Editors(Scratch(AddSlide)));
+        check(int, "one more slide", n(m) + 1, n(added));
+        check(int, "undo removes it", n(m), n(apply(added, undo)));
+      },
+    ),
+    test_case("undo and redo never leave the slide", `Quick, () =>
+      restoring_probe_settings(() => {
+        let m1 = step(mk_tutorial(), insert("1"));
+        check(int, "arriving pushed no entry", 1, undo_len(m1));
+        let m2 = step(m1, go_to(1));
+        rejected("undo of the previous slide's edit", m2, undo);
+        let t2 = text_of(m2);
+        let m3 = step(m2, insert("2"));
+        let t3 = text_of(m3);
+        let m4 = apply(m3, undo);
+        check(string, "undo reverts this slide's edit", t2, text_of(m4));
+        rejected("undo past this slide's first entry", m4, undo);
+        let m5 = apply(m4, redo);
+        check(string, "redo restores it", t3, text_of(m5));
+        check(int, "still on the slide", 1, slide_of(m5));
+        rejected("redo on another slide", step(m4, go_to(0)), redo);
+      })
+    ),
+    test_case("redo survives a visit to another slide", `Quick, () =>
+      restoring_probe_settings(() => {
+        let m1 = step(mk_tutorial(), insert("1"));
+        let t1 = text_of(m1);
+        let m2 = apply(m1, undo);
+        let m3 = step(step(m2, go_to(1)), go_to(0));
+        check(int, "arrivals kept the redo stack", 1, redo_len(m3));
+        let m4 = apply(m3, redo);
+        check(string, "redo restores the edit", t1, text_of(m4));
+      })
+    ),
+    test_case("undo on one slide leaves the others as they are", `Quick, () =>
+      restoring_probe_settings(() => {
+        let m1 = step(mk_tutorial(), insert("1"));
+        let m2 = step(step(m1, go_to(1)), move_right);
+        let m3 = step(m2, go_to(0));
+        let m4 = apply(m3, undo);
+        check(int, "on the edited slide", 0, slide_of(m4));
+        check(
+          bool,
+          "the other slide is the one left behind, not the one in the entry",
+          true,
+          phys_equal(exercise(m4, 1), exercise(m3, 1)),
+        );
+      })
+    ),
+    test_case(
+      "an edit stays undoable after visiting another mode and coming back",
+      `Quick,
+      () => {
+        let m0 = mk_model();
+        let t0 = text_of(m0);
+        let m1 = apply(m0, insert("1"));
+        let m2 = apply(m1, Editors(SwitchMode(Documentation)));
+        let m3 = apply(m2, Editors(SwitchMode(Scratch)));
+        check(int, "mode switches pushed no entries", 1, undo_len(m3));
+        let m4 = apply(m3, undo);
+        check(int, "undo reached the edit", 0, undo_len(m4));
+        check(string, "undo reaches the earlier edit", t0, text_of(m4));
+        let m5 = apply(m4, Editors(ShowConfig(ColorScheme)));
+        check(int, "ShowConfig kept the redo stack", 1, redo_len(m5));
+        check(int, "ShowConfig pushed no entry", 0, undo_len(m5));
+      },
+    ),
+    test_case(
+      "an edit stays undoable after a Tutorial visit from the mode menu",
+      `Quick,
+      () =>
+      restoring_probe_settings(() => {
+        /* the menu's Tutorial item also switches the sidebar panel */
+        let m1 = apply(mk_model(), insert("1"));
+        let m2 = apply(m1, Editors(SwitchMode(Tutorial)));
+        let m3 =
+          apply(m2, Globals(Set(Sidebar(SwitchPanel(TaskReference)))));
+        let m4 = apply(m3, Editors(SwitchMode(Scratch)));
+        check(int, "the visit pushed no entries", 1, undo_len(m4));
+        let m5 = apply(m4, undo);
+        check(int, "undo reached the edit", 0, undo_len(m5));
+        check(int, "and it can be redone", 1, redo_len(m5));
+      })
+    ),
+    test_case(
+      "the sidebar and its filter are not undo steps and undo leaves them",
+      `Quick,
+      () => {
+        let sidebar = (m: History.Model.t) =>
+          m.current.globals.settings.sidebar;
+        let m1 = apply(mk_model(), insert("1"));
+        let panel: SidebarModel.Settings.panel =
+          Poly.equal(sidebar(m1).panel, Probes) ? Problems : Probes;
+        let m2 = apply(m1, Globals(Set(Sidebar(SwitchPanel(panel)))));
+        let m2 = apply(m2, Globals(SetSettingsFilter("line")));
+        check(int, "no entry for the sidebar", 1, undo_len(m2));
+        let m3 = apply(m2, undo);
+        check(int, "undo reverted the edit", 0, undo_len(m3));
+        check(
+          bool,
+          "the sidebar stays as it was before undo",
+          true,
+          phys_equal(sidebar(m3), sidebar(m2)),
+        );
+        check(
+          string,
+          "the filter stays as it was before undo",
+          "line",
+          m3.current.globals.settings_filter,
+        );
+      },
+    ),
+    test_case(
+      "undo after Probes, other lesson, Probes keeps the lesson's autoprobe",
+      `Quick,
+      () =>
+      restoring_probe_settings(() => {
+        let autoprobe = (m: History.Model.t) =>
+          m.current.globals.settings.autoprobe_mode;
+        let other =
+          List.find_exn(TutorialSettings.lessons, ~f=s =>
+            !Tutorial.is_probes_lesson(s)
+          );
+        let globals = Globals.Model.init();
+        let exercises =
+          List.map(
+            [lesson("Mapping over a List"), other],
+            ~f=
+              TutorialMode.Model.of_spec(
+                ~settings=globals.settings.core,
+                ~instructor_mode=false,
+              ),
+          );
+        let editors: Editors.Model.t =
+          Tutorial({
+            current: 0,
+            exercises,
+          });
+        let m0: History.Model.t = {
+          current: {
+            globals,
+            editors,
+            explain_this: ExplainThisModel.init,
+            selection: Editors.Selection.default_selection(editors),
+          },
+          undo_stack: [],
+          redo_stack: [],
+        };
+        let user = autoprobe(m0);
+        /* arriving applies the lesson's default */
+        let m1 = step(m0, move_right);
+        let lesson_default = autoprobe(m1);
+        check(
+          bool,
+          "the lesson's default differs from the user's setting",
+          false,
+          Poly.equal(lesson_default, user),
+        );
+        let m2 = step(m1, insert("1"));
+        let m3 = step(m2, go_to(1));
+        check(
+          bool,
+          "leaving restores the user's",
+          true,
+          Poly.equal(autoprobe(m3), user),
+        );
+        let m4 = step(m3, go_to(0));
+        let n = undo_len(m4);
+        let m5 = step(m4, undo);
+        check(int, "undo reverted the edit", n - 1, undo_len(m5));
+        check(
+          bool,
+          "undo kept the lesson's default",
+          true,
+          Poly.equal(autoprobe(m5), lesson_default),
+        );
+        let m6 = step(m5, go_to(1));
+        check(
+          bool,
+          "leaving again restores the user's",
+          true,
+          Poly.equal(autoprobe(m6), user),
+        );
+      })
+    ),
+    test_case(
+      "undo and redo work in Configuration mode",
+      `Quick,
+      () => {
+        let line_numbers = (m: History.Model.t) =>
+          m.current.globals.settings.line_numbers;
+        let m0 = apply(mk_model(), Editors(SwitchMode(Config)));
+        let m1 = apply(m0, Globals(Set(ToggleLineNumbers)));
+        check(bool, "toggle changed the setting", true, line_numbers(m1));
+        let m2 = apply(m1, undo);
+        check(bool, "undo restored the setting", false, line_numbers(m2));
+        let m3 = apply(m2, redo);
+        check(bool, "redo reapplied it", true, line_numbers(m3));
+      },
+    ),
+    test_case(
+      "edits on slide A stay behind slide B's edits (known limitation)",
+      `Quick,
+      () =>
+      restoring_probe_settings(() => {
+        let m1 = step(mk_tutorial(), insert("1"));
+        let m2 = step(step(m1, go_to(1)), insert("2"));
+        let m3 = step(m2, go_to(0));
+        rejected("undo of A's edit while B's is on top", m3, undo);
+        /* Undo B's edit from B, then A's becomes reachable */
+        let m4 = step(apply(step(m3, go_to(1)), undo), go_to(0));
+        check(int, "A's edit is on top again", 1, undo_len(m4));
+        ignore(apply(m4, undo));
+      })
+    ),
+    test_case(
+      "undo and redo stay on the current exercise",
+      `Quick,
+      () => {
+        let m0 = mk_exercises();
+        let m1 = apply(m0, insert("1"));
+        let t1 = text_of(m1);
+        let m2 = apply(m1, Editors(Exercises(SwitchExercise(1))));
+        rejected("undo of the other exercise's edit", m2, undo);
+        let m3 = apply(m2, Editors(Exercises(SwitchExercise(0))));
+        let m4 = apply(m3, undo);
+        check(
+          bool,
+          "undo changed the text",
+          false,
+          String.equal(text_of(m4), t1),
+        );
+        rejected(
+          "redo on another exercise",
+          apply(m4, Editors(Exercises(SwitchExercise(1)))),
+          redo,
+        );
+      },
+    ),
+    test_case(
+      "undo in Exercises keeps the other exercises as they are",
+      `Quick,
+      () => {
+        let nth = (m: History.Model.t, i) =>
+          switch (m.current.editors) {
+          | Exercises(e) => List.nth_exn(e.exercises, i)
+          | _ => fail("not in exercises")
+          };
+        let m1 = apply(mk_exercises(), insert("1"));
+        let m2 = apply(m1, Editors(Exercises(SwitchExercise(1))));
+        let m3 = apply(m2, move_right);
+        let m4 = apply(m3, Editors(Exercises(SwitchExercise(0))));
+        let m5 = apply(m4, undo);
+        check(
+          bool,
+          "the other exercise is the one left behind, not the one in the entry",
+          true,
+          phys_equal(nth(m5, 1), nth(m4, 1)),
         );
       },
     ),
