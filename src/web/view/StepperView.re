@@ -122,9 +122,15 @@ module Model = {
     };
 
   /* The box's tabs, its default first. A cell's stepper steps a program,
-   * so it has no Strategy tab, and starts on Step. */
-  let tabs = (~settings as _: CoreSettings.t, ~cell: bool): list(tab) =>
-    cell ? [Step, Write] : [Write, Step, Strategy];
+   * so it has no Strategy tab, and starts on Step. Writing out steps,
+   * there is no Step tab, whose marks hand over the next step. */
+  let tabs = (~settings: CoreSettings.t, ~cell: bool): list(tab) =>
+    switch (settings.evaluation.write_out_steps, cell) {
+    | (false, true) => [Step, Write]
+    | (false, false) => [Write, Step, Strategy]
+    | (true, true) => [Write]
+    | (true, false) => [Write, Strategy]
+    };
 
   /* Whether nothing is typed in the box. */
   let is_empty = (box: box): bool =>
@@ -255,7 +261,14 @@ module Update = {
   type t = (Rows.key, action);
 
   /* The box's text is an expression in the goal's scope. */
-  let box_settings = (_goal: Picker.Goal.t, settings: CoreSettings.t) => settings;
+  /* Writing out steps, the box's editor completes nothing either. */
+  let box_settings = (goal: Picker.Goal.t, settings: CoreSettings.t) =>
+    goal.settings.evaluation.write_out_steps
+      ? {
+        ...settings,
+        assist: false,
+      }
+      : settings;
 
   let calculate_box = (~settings, goal: Picker.Goal.t, editor) =>
     CodeEditable.Update.calculate(
@@ -269,7 +282,8 @@ module Update = {
     );
 
   let ghost = (goal: Picker.Goal.t) =>
-    Picker.Ghost.mk(goal, ~selected=Picker.Goal.selected(goal));
+    goal.settings.evaluation.write_out_steps
+      ? None : Picker.Ghost.mk(goal, ~selected=Picker.Goal.selected(goal));
 
   /* The goal typed into the box, or None while it is empty or
    * incomplete. */
@@ -406,6 +420,9 @@ module Update = {
       suggestions:
         switch (box.suggestions) {
         | _ when Model.is_empty(box) => None
+        /* Each use listed gives its goal, so the list would hand over
+         * the next step. */
+        | _ when goal.settings.evaluation.write_out_steps => None
         | Some(suggestions)
             when suggestions.rule == rule && suggestions.at == at && !new_goal =>
           Some(suggestions)
@@ -542,12 +559,13 @@ module Update = {
     let previewing =
       Option.bind(local.box, ~f=previewed(goal))
       |> Option.bind(~f=Picker.Goal.drawn_id(goal));
+    let offers = !goal.settings.evaluation.write_out_steps;
     let deco =
       StepperEditor.Deco.update(
         ~syntax=goal.editor.editor.syntax,
         {
-          next_steps: Picker.Goal.step_ids(goal),
-          refls: List.map(~f=Exp.rep_id, goal.refls),
+          next_steps: offers ? Picker.Goal.step_ids(goal) : [],
+          refls: offers ? List.map(~f=Exp.rep_id, goal.refls) : [],
           acts_on,
           selected: Option.map(~f=Exp.rep_id, selected_part(goal)),
           previewing,
@@ -1350,11 +1368,11 @@ module View = {
 
     /* The repairs a broken step offers beyond what its line has (the
      * line already deletes it): for an axiom that doesn't apply, trying
-     * the other direction; for a split whose cases miss a pattern, adding
-     * a case. */
+     * the other direction, unless steps are written out, as that is a step
+     * to take; for a split whose cases miss a pattern, adding a case. */
     let repairs =
         (
-          ~settings as _: CoreSettings.t,
+          ~settings: CoreSettings.t,
           ~edit_syntax: Picker.Patches.patch => Ui_effect.t(unit),
           /* The step's goal, which the repairs are checked from. */
           ~goal: option(Picker.Goal.t),
@@ -1371,7 +1389,7 @@ module View = {
       | Broken(mark) =>
         let flip =
           switch (mark) {
-          | RuleDoesNotApply(_) =>
+          | RuleDoesNotApply(_) when !settings.evaluation.write_out_steps =>
             Option.bind(goal, ~f=goal =>
               Picker.Patches.flip_direction(
                 ~statics=Picker.Goal.statics(goal),
@@ -1885,7 +1903,13 @@ module View = {
               [
                 div_c(
                   "box-hint-none",
-                  [Node.text("nothing proves this step")],
+                  [
+                    Node.text(
+                      globals.settings.core.evaluation.write_out_steps
+                        ? "not one step away: write the step between"
+                        : "nothing proves this step",
+                    ),
+                  ],
                 ),
               ],
             )
