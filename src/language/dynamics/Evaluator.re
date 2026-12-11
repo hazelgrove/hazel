@@ -95,29 +95,45 @@ let continues_delegation =
 /* Checking theorems' proofs. Their `step` steps reduce with the stepper
  * (`EvaluatorStep`), not with this module's trampoline. */
 module Proofs = {
-  /* The expression a `step` proof step reaches by the steps it passes
-   * through silently. One proof step is one meaningful reduction, so
-   * besides the stepper's auto-hidden steps it also passes through
-   * `VarLookup`s. */
-  let rec advance_hidden = (~env, e) =>
-    switch (EvaluatorStep.get_status(~settings=CoreSettings.on, e, env)) {
-    | AutoStep(s) => take_hidden(~env, s, e)
-    | AvailableSteps([s, ..._])
-        when Poly.equal(EvaluatorStep.get_step_kind(s), VarLookup) =>
-      take_hidden(~env, s, e)
-    | AvailableSteps(_) => e
-    }
-  and take_hidden = (~env, s, e) =>
-    switch (EvaluatorStep.take_step(s)) {
-    | Some(next) => advance_hidden(~env, next)
-    | None => e
-    };
+  /* The steps a `step` proof step passes through silently. One proof
+   * step is one meaningful reduction, so besides the stepper's auto-hidden
+   * steps it also passes through `VarLookup`s. */
+  let advance_hidden = (~max_steps=?, ~env, e) => {
+    let hidden_step = e =>
+      switch (EvaluatorStep.get_status(~settings=CoreSettings.on, e, env)) {
+      | AutoStep(s) => Some(s)
+      | AvailableSteps([s, ..._])
+          when Poly.equal(EvaluatorStep.get_step_kind(s), VarLookup) =>
+        Some(s)
+      | AvailableSteps(_) => None
+      };
+    let rec advance = (~taken, e) =>
+      switch (hidden_step(e), max_steps) {
+      | (None, _) => Some(([], e))
+      | (Some(_), Some(max)) when taken >= max => None
+      | (Some(s), _) =>
+        switch (EvaluatorStep.take_step(s)) {
+        | Some(next) =>
+          let justification =
+            s |> EvaluatorStep.get_step_kind |> stepper_justification;
+          advance(~taken=taken + 1, next)
+          |> Option.map(~f=((rest, outgoing)) =>
+               ([(e, justification, next), ...rest], outgoing)
+             );
+        | None => Some(([], e))
+        }
+      };
+    advance(~taken=0, e);
+  };
 
   /* One `step` proof step: the silent steps, the visible step, and the
    * silent steps after it. */
   let step: ProofCheck.step_fn =
     (~env, ~at, e) => {
-      let e = advance_hidden(~env, e);
+      /* Unbounded, so never None. */
+      let advance_hidden = e =>
+        advance_hidden(~env, e) |> Option.value(~default=([], e));
+      let (leading_auto_steps, e) = advance_hidden(e);
       let visible_step =
         switch (EvaluatorStep.get_status(~settings=CoreSettings.on, e, env)) {
         | AvailableSteps(steps) =>
@@ -129,7 +145,27 @@ module Proofs = {
         };
       switch (visible_step) {
       | Some(s) =>
-        EvaluatorStep.take_step(s) |> Option.map(~f=advance_hidden(~env))
+        switch (EvaluatorStep.take_step(s)) {
+        | Some(next) =>
+          let (trailing_auto_steps, outgoing) = advance_hidden(next);
+          Some(
+            ProofCheck.{
+              auto_incoming:
+                List.map(
+                  ~f=
+                    ((_, justification, output)) => (justification, output),
+                  leading_auto_steps,
+                ),
+              auto_outgoing:
+                List.map(
+                  ~f=((input, justification, _)) => (input, justification),
+                  trailing_auto_steps,
+                ),
+              outgoing,
+            },
+          );
+        | None => None
+        }
       | None => None
       };
     };

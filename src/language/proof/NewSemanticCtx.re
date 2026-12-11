@@ -25,6 +25,28 @@ let of_ctx_and_env = (~captured=[], ctx: Ctx.t, env: Environment.t(Exp.t)): t =>
   captured,
 };
 
+/* `t` with the types, constructors and variables of `typing` under its
+ * own entries, for typing an expression in its scope. The facts stay
+ * `t`'s. */
+let with_typing = (typing: Ctx.t, t: t): t => {
+  ...t,
+  ctx: {
+    ...t.ctx,
+    entries:
+      t.ctx.entries
+      @ List.filter(
+          ~f=
+            fun
+            | Ctx.TheoremEntry(_) => false
+            | VarEntry(_)
+            | ConstructorEntry(_)
+            | TVarEntry(_)
+            | LivelitEntry(_) => true,
+          typing.entries,
+        ),
+  },
+};
+
 let map_ctx = (f: Ctx.t => Ctx.t, t: t): t => {
   ...t,
   ctx: f(t.ctx),
