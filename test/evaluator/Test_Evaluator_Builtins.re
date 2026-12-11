@@ -51,6 +51,36 @@ let tests = (
         ),
       )
     ),
+    /* float_mod is the exact truncated remainder (C fmod): the result takes
+       the sign of the dividend, and no rounding error is introduced. */
+    test_case("float_mod exact", `Quick, () =>
+      evaluation_test(
+        "float_mod(7., 3.)",
+        float(1.),
+        elaborate(parse_exp("float_mod(7., 3.)")),
+      )
+    ),
+    test_case("float_mod negative dividend", `Quick, () =>
+      evaluation_test(
+        "float_mod(-7., 3.)",
+        float(-1.),
+        elaborate(parse_exp("float_mod(-7., 3.)")),
+      )
+    ),
+    test_case("float_mod negative divisor", `Quick, () =>
+      evaluation_test(
+        "float_mod(7., -3.)",
+        float(1.),
+        elaborate(parse_exp("float_mod(7., -3.)")),
+      )
+    ),
+    test_case("float_mod fractional", `Quick, () =>
+      evaluation_test(
+        "float_mod(5.5, 1.)",
+        float(0.5),
+        elaborate(parse_exp("float_mod(5.5, 1.)")),
+      )
+    ),
     test_case("string_escaped", `Quick, () =>
       parse_and_evaluate_test({|"\\hello"|}, {|string_escaped("\hello")|})
     ),
