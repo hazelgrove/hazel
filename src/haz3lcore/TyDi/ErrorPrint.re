@@ -28,14 +28,17 @@ module Print = {
     |> ExpToSegment.any_to_pretty(~settings)
     |> seg(~holes="");
 
-  /* [ty], shown among other types as [show] says (see Typ.show_vars_in): a
-     type variable's tag follows its name, as `T~3f2` or `T'`. Types in
-     messages go through the editor's own type printer (parenthesized
-     tuples, etc.); an unknown type or type hole is shown as "?". */
-  let typ_among =
-      (show: Typ.t => (Typ.t, Id.Map.t(Typ.shown_var)), ty: Typ.t) => {
+  /* [ty], shown among [together] where [ctx] is in scope (see
+     TypToSegment.typ_to_segment_shown): recursive types matching an alias in
+     scope are abbreviated to that alias, and a type variable's tag follows
+     its name, as `T~3f2` or `T'`. Types in messages go through the editor's
+     own type printer (parenthesized tuples, etc.); an unknown type or type
+     hole is shown as "?". */
+  let typ =
+      (~ctx: option(Ctx.t)=?, ~together: option(list(Typ.t))=?, ty: Typ.t)
+      : string => {
     let (segment, shown) =
-      TypToSegment.typ_to_segment_shown(~settings, ~show, ty);
+      TypToSegment.typ_to_segment_shown(~settings, ~ctx?, ~together?, ty);
     let tagged: ZipperBase.MapPiece.updater =
       fun
       | Tile(t) as piece =>
@@ -55,8 +58,6 @@ module Print = {
       | (Grout(_) | Secondary(_) | Projector(_)) as piece => [piece];
     segment |> ZipperBase.MapPiece.of_segment(tagged) |> seg(~holes="?");
   };
-
-  let typ = (ty: Typ.t): string => typ_among(Typ.show_vars_in([ty]), ty);
 };
 
 let prn = sprintf;
@@ -70,11 +71,11 @@ let core_mark_string =
     ) {
     | Some(message) => message
     | None =>
-      let shown = Typ.show_vars_in(~ctx, [ana, syn]);
+      let together = [ana, syn];
       prn(
         "Expecting type %s but got inconsistent type %s",
-        Print.typ_among(shown, ana),
-        Print.typ_among(shown, syn),
+        Print.typ(~ctx, ~together, ana),
+        Print.typ(~ctx, ~together, syn),
       );
     };
   switch (m) {
@@ -104,7 +105,7 @@ let core_mark_string =
   | BadToken(token) => prn("\"%s\" isn't a valid token", token)
   | IsMulti => "Broken expression"
   | CompareFun(ty) =>
-    prn("values of type %s cannot be compared", Print.typ(ty))
+    prn("values of type %s cannot be compared", Print.typ(~ctx, ty))
   | FreeConstructor(_name) => prn("Constructor is not defined")
   | ExpectationMismatch({ana, syn}) => expectation(ana, syn)
   | NoMeet(PolyEq, tys)
@@ -114,7 +115,7 @@ let core_mark_string =
       String.lowercase(Cls.elements_noun(cls)),
       {
         let tys = Typ.of_source(tys);
-        List.map(~f=Print.typ_among(Typ.show_vars_in(~ctx, tys)), tys)
+        List.map(~f=Print.typ(~ctx, ~together=tys), tys)
         |> String.concat(~sep=", ");
       },
     )
@@ -175,26 +176,32 @@ let exp_mark_to_string =
   | BuiltinError(ToLvsMissingLabelsOnTuple(ty)) =>
     prn(
       "All entries in the argument must have labels, but some were not provided: %s",
-      Print.typ(ty),
+      Print.typ(~ctx, ty),
     )
   | BuiltinError(AtLeast2Arguments) => "Must have 2 or more direct arguments"
   | BuiltinError(Exactly2Arguments) => "Must have exactly 2 direct arguments"
   | BuiltinError(ArgumentMustBeListOfTuples) => "Argument must be a list of labeled tuples"
   | BuiltinError(PivotLabelIsNotString(ty)) =>
-    prn("Pivot column must be a string, but got: %s", Print.typ(ty))
+    prn("Pivot column must be a string, but got: %s", Print.typ(~ctx, ty))
   | InvalidUseMode({bad_typ, _}) =>
     prn(
       "Cannot use type %s for number operators and literals.",
-      Print.typ(bad_typ),
+      Print.typ(~ctx, bad_typ),
     )
   | BadTrivAp(ty) =>
-    prn("Function argument type \"%s\" inconsistent with ()", Print.typ(ty))
+    prn(
+      "Function argument type \"%s\" inconsistent with ()",
+      Print.typ(~ctx, ty),
+    )
   | DotOperatorRequiresTuple => "Expected a tuple"
   | TupleExtensionRequiresTuples => "Expected tuples for both arguments"
   | BadOperator(_) => "Invalid operator"
   | BadLivelitModel(_) => "Bad internal livelit model"
   | BadTheorem(typ) =>
-    prn("Theorem pattern is not of the form p : t, got %s", Print.typ(typ))
+    prn(
+      "Theorem pattern is not of the form p : t, got %s",
+      Print.typ(~ctx, typ),
+    )
   | LabelNotFound(_, _) => "Label not found"
   | IsLivelitName({name, _}) =>
     switch (Ctx.lookup_livelit(ctx, name)) {
@@ -247,13 +254,13 @@ let pat_marks_to_string =
     }
   };
 
-let typ_mark_string: Mark.t => string =
+let typ_mark_string = (ctx: Ctx.t): (Mark.t => string) =>
   fun
   | TypFreeTypeVariable(name) => prn("Type variable %s is not bound", name)
   | BadToken(token) => prn("\"%s\" isn't a valid type token", token)
   | TypWantConstructorFoundAp => "Expected a constructor, found application"
   | TypWantConstructorFoundType(ty) =>
-    prn("Expected a constructor, found type %s", Print.typ(ty))
+    prn("Expected a constructor, found type %s", Print.typ(~ctx, ty))
   | TypWantTypeFoundAp => "Constructor application must be in sum"
   | TypDuplicateConstructor(name) =>
     prn("Constructor %s already used in this sum", name)
@@ -268,12 +275,12 @@ let typ_mark_string: Mark.t => string =
   | TypDuplicateLabels(labels, ty) =>
     prn(
       "Duplicate labels in type %s: %s",
-      Print.typ(ty),
+      Print.typ(~ctx, ty),
       String.concat(~sep=", ", labels),
     )
   | DuplicateLabel(name, _) => prn("Type %s is already defined", name)
   | TypWantProduct(ty) =>
-    prn("Expected a tuple type, found type %s", Print.typ(ty))
+    prn("Expected a tuple type, found type %s", Print.typ(~ctx, ty))
   | _ => "(static error)";
 
 let tpat_mark_string: Mark.t => string =
@@ -295,12 +302,12 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
     | None => "(static error)"
     }
   | InfoPat({ctx, ana, cls, _}) => pat_marks_to_string(~cls, ctx, ana, marks)
-  | InfoTyp(_) =>
+  | InfoTyp({ctx, _}) =>
     switch (marks) {
     | [] => "(static error)"
     | ms =>
       switch (Mark.highest(ms)) {
-      | Some(m) => typ_mark_string(m)
+      | Some(m) => typ_mark_string(ctx, m)
       | None => ""
       }
     }
