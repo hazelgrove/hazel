@@ -159,12 +159,12 @@ let value_exports = (items: list(Mod.t)): list(value_export) => {
   go(items);
 };
 
-/* The export record has no source position, so its ids are derived from
-   the module's: the same on every statics run, so the incremental cache
-   can hit them, and distinct from the module's own id. A later item's
-   binding of a name shadows the earlier export, but one item can bind a
-   name twice (`let (x, x) = …`), so each field's ids carry its position
-   as well as its name. */
+/* The export record has no source position, so its ids derive from the
+   module's, distinct from the module's own (module_body_with_id gives the
+   elaboration's record that one afterwards). A later item's binding of a
+   name shadows the earlier export, but one item can bind a name twice
+   (`let (x, x) = …`), so each field's ids carry its position as well as
+   its name. */
 let labeled_tuple_exp =
     (~module_id: Id.t, exports: list(value_export)): Exp.t => {
   let mk = (salt, term: Exp.term): Exp.t =>
@@ -291,6 +291,10 @@ let rec collect_type_exports =
      )
   |> (((_, _, acc)) => List.rev(acc));
 
+/* The salt of the ids of the ascriptions modlet_pat adds, by which
+   is_signature_ascription recognizes them. */
+let signature_ascription_salt = "module-item-signature";
+
 /* Ascribe a module `let` pattern with its expected type from the signature
    (`ana_labels`). For function shorthands (`f(x)`), annotate the function
    name (`(f : T)(x)`) rather than the whole pattern, because `Asc(f(x), T)`
@@ -301,7 +305,7 @@ let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
     switch (List.Assoc.find(ana_labels, name, ~equal=String.equal)) {
     | Some(expected_type) =>
       IdTagged.derived(
-        ~salt="module-item-signature",
+        ~salt=signature_ascription_salt,
         Pat.rep_id(pat),
         Asc(pat, expected_type): Pat.term,
       )
@@ -390,6 +394,22 @@ let wrap_item =
   };
 };
 
+/* Whether `pat` is an ascription modlet_pat added to `inner`. It checks the
+   item against the signature, but the module's elaboration leaves it out:
+   the user didn't write it. */
+let is_signature_ascription = (~inner: Pat.t, pat: Pat.t): bool => {
+  let id = Pat.rep_id(pat);
+  /* an ascription the user wrote has an id of its own, so only a derived
+     one is worth the hash */
+  Id.is_derived(id)
+  && Id.equal(
+       id,
+       Id.derive(~salt=signature_ascription_salt, Pat.rep_id(inner)),
+     );
+};
+
+/* TODO: lowering goes away when modules-ii (#2493) gives modules real
+   values. */
 let lower =
     (~ana: option(Typ.t)=?, ~module_id: Id.t, items: list(Mod.t)): lowered => {
   let ana_labels =
@@ -409,50 +429,16 @@ let lower =
   };
 };
 
-/* Recursively strip ascription annotations from module patterns
-   in let/tyalias expressions. */
-let rec strip_module_sig_pats = (exp: Exp.t): Exp.t => {
-  let (term, rewrap) = Exp.unwrap(exp);
-  switch (term) {
-  | Let({term: Asc(p, _), _}, def, body) =>
-    Let(
-      strip_module_sig_pats_in_pat(p),
-      strip_module_sig_pats(def),
-      strip_module_sig_pats(body),
-    )
-    |> rewrap
-  | Let(p, def, body) =>
-    Let(
-      strip_module_sig_pats_in_pat(p),
-      strip_module_sig_pats(def),
-      strip_module_sig_pats(body),
-    )
-    |> rewrap
-  | TyAlias(tpat, typ, body) =>
-    TyAlias(tpat, typ, strip_module_sig_pats(body)) |> rewrap
-  | Parens(inner) => Parens(strip_module_sig_pats(inner)) |> rewrap
-  | _ => exp
-  };
-}
-and strip_module_sig_pats_in_pat = (pat: Pat.t): Pat.t => {
-  let (term, rewrap) = Pat.unwrap(pat);
-  switch (term) {
-  | Asc(inner, _) => strip_module_sig_pats_in_pat(inner)
-  | Parens(inner) => Parens(strip_module_sig_pats_in_pat(inner)) |> rewrap
-  | _ => pat
-  };
-};
-
-/* Restores a module body's ID when it's been lost during tuple elaboration.
-   Walks nested Let/TyAlias/Parens until a Tuple is found, then copies the ID. */
-let rec restore_module_body_id = (~id, exp: Exp.t): Exp.t => {
+/* The module's elaboration, with the module's id on the export record it
+   evaluates to, so a probe or a cache keyed by the module's id finds it. */
+let rec module_body_with_id = (~id, exp: Exp.t): Exp.t => {
   let (term, rewrap) = Exp.unwrap(exp);
   switch (term) {
   | Let(p, def, body) =>
-    Let(p, def, restore_module_body_id(~id, body)) |> rewrap
+    Let(p, def, module_body_with_id(~id, body)) |> rewrap
   | TyAlias(tpat, typ, body) =>
-    TyAlias(tpat, typ, restore_module_body_id(~id, body)) |> rewrap
-  | Parens(inner) => Parens(restore_module_body_id(~id, inner)) |> rewrap
+    TyAlias(tpat, typ, module_body_with_id(~id, body)) |> rewrap
+  | Parens(inner) => Parens(module_body_with_id(~id, inner)) |> rewrap
   | Tuple(_) => IdTagged.fast_copy(id, exp)
   | _ => exp
   };
@@ -495,7 +481,15 @@ let module_actual_type =
          let ty =
            switch (StaticsBase.Map.lookup_pat(Pat.rep_id(pat), m)) {
            | Some({ty, ctx: pat_ctx, _}) =>
-             /* Scope escape: only module-LOCAL aliases must be inlined
+             /* The member's type is the one its name is bound at, which
+                is not always the pattern's: `let y = (y=1)` puns, binding
+                `y : Int`, and the lowered `let` does the same. */
+             let ty =
+               switch (Ctx.lookup_var(pat_ctx, name)) {
+               | Some({typ, _}) => typ
+               | None => ty
+               };
+             /* Scope escape: only module-local aliases must be inlined
                 (they are unbound outside the braces); globals/builtins
                 stay compact per the type-normalization invariant. */
              let local_names =
@@ -518,19 +512,12 @@ let module_actual_type =
   Prod(fields) |> Typ.temp;
 };
 
-/* Post-process expanded module elaboration to hide expansion-only wrappers. */
-let module_elab = (~module_exp_id: Id.t, expanded_elab: Exp.t): Exp.t =>
-  expanded_elab
-  |> strip_module_sig_pats
-  |> restore_module_body_id(~id=module_exp_id);
-
 /* Rebuild ModuleExp elaboration with direct def elaboration preserved. */
 let moduleexp_elab = (~def_elab_direct: Exp.t, expanded_elab: Exp.t): Exp.t => {
   let (expanded_term, expanded_rewrap) = Exp.unwrap(expanded_elab);
   switch (expanded_term) {
   | Let(p_elab, _, body_elab) =>
-    Let(strip_module_sig_pats_in_pat(p_elab), def_elab_direct, body_elab)
-    |> expanded_rewrap
-  | _ => strip_module_sig_pats(expanded_elab)
+    Let(p_elab, def_elab_direct, body_elab) |> expanded_rewrap
+  | _ => expanded_elab
   };
 };
