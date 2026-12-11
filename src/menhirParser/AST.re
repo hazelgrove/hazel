@@ -359,10 +359,9 @@ let gen_label: QCheck.Gen.t(string) = gen_ident(~minimal_idents=false);
  *
  * This function is currently used for property tests between MakeTerm and the Menhir parser,
  * so it's not currently set up to generate every possible expression.
- * It does not generate concave grout (BinHole and friends): ExpToSegment
- * parenthesizes a MultiHole's operands without regard to the hole's
- * precedence, so `(if a then b else c) ⧖ d` prints without its parens
- * and reparses with the hole in the else branch.
+ * It does not generate concave grout (BinHole and friends): most of the
+ * properties using it print concave grout as whitespace (Printer's
+ * default ~concave_holes), which does not reparse as an operator hole.
  */
 let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
   open QCheck.Gen;

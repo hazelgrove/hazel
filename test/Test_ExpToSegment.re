@@ -2030,7 +2030,94 @@ let renamed_binder_tests = (
   ],
 );
 
+/* The operands of an operator hole (concave grout, printed `⧖`) are
+   parenthesized at its precedence (#2953), so the printed text reparses
+   with the hole where it was rather than, e.g., inside an else branch. */
+let operator_hole_operand_tests = {
+  let unit = Exp.fresh(Tuple([]));
+  let hole = (xs: list(Any.t)) => Exp.fresh(MultiHole(xs));
+  let prints_with_hole_as = (name, expected, exp) =>
+    test_case(
+      name,
+      `Quick,
+      () => {
+        let printed =
+          Printer.of_segment(
+            ~holes="?",
+            ~concave_holes=Token.concave_hole_marker,
+            ~refractors=[],
+            exp_to_segment(exp),
+          );
+        check(string, "printed", expected, printed);
+      },
+    );
+  (
+    "ExpToSegment: operator hole operands",
+    [
+      prints_with_hole_as(
+        "if operand",
+        "(if () then ? else ()) ⧖()",
+        hole([
+          Exp(Exp.fresh(If(unit, Exp.fresh(EmptyHole), unit))),
+          Exp(unit),
+        ]),
+      ),
+      prints_with_hole_as(
+        "sequence operand",
+        "((); ()) ⧖()",
+        hole([Exp(Exp.fresh(Seq(unit, unit))), Exp(unit)]),
+      ),
+      prints_with_hole_as(
+        "nested pattern hole operand",
+        "fun ((x ⧖y) ⧖z) -> ()",
+        {
+          let var = x => Pat.fresh(Var(x));
+          let pat_hole = (xs: list(Any.t)) => Pat.fresh(MultiHole(xs));
+          Exp.fresh(
+            Fun(
+              pat_hole([
+                Pat(pat_hole([Pat(var("x")), Pat(var("y"))])),
+                Pat(var("z")),
+              ]),
+              unit,
+              None,
+              None,
+            ),
+          );
+        },
+      ),
+      prints_with_hole_as(
+        "forall type operand",
+        "():((poly a -> a) ⧖Bool)",
+        Exp.fresh(
+          Asc(
+            unit,
+            Typ.fresh(
+              Unknown(
+                Hole(
+                  MultiHole([
+                    Typ(
+                      Typ.fresh(
+                        Poly(
+                          TPat.fresh(Var(TyVar.of_written("a"))),
+                          Typ.fresh(Var(TyVar.of_written("a"))),
+                        ),
+                      ),
+                    ),
+                    Typ(Typ.fresh(Atom(Bool))),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ],
+  );
+};
+
 let all = [
+  operator_hole_operand_tests,
   renamed_binder_tests,
   tests,
   pad_ids_tests,
