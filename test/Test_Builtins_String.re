@@ -6,7 +6,7 @@ open IdTagged.FreshGrammar;
    down, and in particular that string_search's result is in the same unit
    string_sub consumes. */
 
-let imp_of = (name: string): (DHExp.t => option(DHExp.t)) => {
+let imp_of = (name: string): (DHExp.t => BuiltinsUtil.outcome) => {
   let named = (f: BuiltinsUtil.fn) => String.equal(f.name, name);
   switch (List.find(~f=named, BuiltinsBase.string_fns)) {
   | Some(f) => f.imp
@@ -17,53 +17,54 @@ let imp_of = (name: string): (DHExp.t => option(DHExp.t)) => {
 let call1 = (name: string, arg: string) => imp_of(name, Exp.string(arg));
 let call = (name: string, args) => imp_of(name, Exp.tuple(args));
 
-let as_string = (d: option(DHExp.t)): string =>
+let as_string = (d: BuiltinsUtil.outcome): string =>
   switch (d) {
-  | Some(d) =>
+  | Some(Ok(d)) =>
     switch (DHExp.term_of(d)) {
     | Atom(String(s)) => s
     | _ => failwith("expected a String result, got " ++ DHExp.show(d))
     }
+  | Some(Error(_)) => failwith("builtin raised a dynamic error")
   | None => failwith("builtin did not reduce")
   };
 
-let as_int = (d: option(DHExp.t)): int =>
+let as_int = (d: BuiltinsUtil.outcome): int =>
   switch (d) {
-  | Some(d) =>
+  | Some(Ok(d)) =>
     switch (DHExp.term_of(d)) {
     | Atom(Int(i)) => Bigint.to_int(i) |> Option.value_exn
     | _ => failwith("expected an Int result, got " ++ DHExp.show(d))
     }
+  | Some(Error(_)) => failwith("builtin raised a dynamic error")
   | None => failwith("builtin did not reduce")
   };
 
-let as_bool = (d: option(DHExp.t)): bool =>
+let as_bool = (d: BuiltinsUtil.outcome): bool =>
   switch (d) {
-  | Some(d) =>
+  | Some(Ok(d)) =>
     switch (DHExp.term_of(d)) {
     | Atom(Bool(b)) => b
     | _ => failwith("expected a Bool result, got " ++ DHExp.show(d))
     }
+  | Some(Error(_)) => failwith("builtin raised a dynamic error")
   | None => failwith("builtin did not reduce")
   };
 
-let as_strings = (d: option(DHExp.t)): list(string) =>
+let as_strings = (d: BuiltinsUtil.outcome): list(string) =>
   switch (d) {
-  | Some(d) =>
+  | Some(Ok(d)) =>
     switch (DHExp.term_of(d)) {
-    | ListLit(ds) => List.map(~f=d => as_string(Some(d)), ds)
+    | ListLit(ds) => List.map(~f=d => as_string(Some(Ok(d))), ds)
     | _ => failwith("expected a list result, got " ++ DHExp.show(d))
     }
+  | Some(Error(_)) => failwith("builtin raised a dynamic error")
   | None => failwith("builtin did not reduce")
   };
 
-let is_index_error = (d: option(DHExp.t)): bool =>
+let is_index_error = (d: BuiltinsUtil.outcome): bool =>
   switch (d) {
-  | Some(d) =>
-    switch (DHExp.term_of(d)) {
-    | DynamicErrorHole(_, IndexOutOfBounds) => true
-    | _ => false
-    }
+  | Some(Error(IndexOutOfBounds)) => true
+  | Some(Error(_) | Ok(_))
   | None => false
   };
 

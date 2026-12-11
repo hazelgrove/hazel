@@ -787,11 +787,13 @@ let of_atom_compare =
         let-unbox n1 = (Atom(kind), d1);
         let-unbox n2 = (Atom(kind), d2);
         Some(
-          switch (cmp(n1, n2)) {
-          | 0 => Ord.eq
-          | n when n < 0 => Ord.lt
-          | _ => Ord.gt
-          },
+          Ok(
+            switch (cmp(n1, n2)) {
+            | 0 => Ord.eq
+            | n when n < 0 => Ord.lt
+            | _ => Ord.gt
+            },
+          ),
         );
       }),
     custom_statics: None,
@@ -807,9 +809,9 @@ let invert_ord: BuiltinsUtil.fn =
     ret: Ord.t.term,
     imp: d =>
       switch (DHExp.term_of(d)) {
-      | Constructor("Lt", _) => Some(Ord.gt)
-      | Constructor("Gt", _) => Some(Ord.lt)
-      | Constructor("Eq", _) => Some(Ord.eq)
+      | Constructor("Lt", _) => Some(Ok(Ord.gt))
+      | Constructor("Gt", _) => Some(Ok(Ord.lt))
+      | Constructor("Eq", _) => Some(Ok(Ord.eq))
       | _ => None
       },
     custom_statics: None,

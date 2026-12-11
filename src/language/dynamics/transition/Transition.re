@@ -823,14 +823,21 @@ module Transition = (EV: EV_MODE) => {
                    )
                  });
             switch (builtin(d2')) {
-            | Some(expr) =>
+            | Some(result) =>
               Step({
-                expr,
+                expr:
+                  switch (result) {
+                  | Ok(expr) => expr
+                  | Error(error) =>
+                    // e.g. int_mod(7, 0): the hole wraps this call, as for BinOp
+                    dynamic_error_hole(Ap(dir, d1', d2') |> rewrap, error)
+                  },
                 side_effects: [
                   RecordStackFrame(Some(ident), Some(d2'), None),
                 ],
                 kind: BuiltinAp(ident),
-                is_value: false,
+                // an error hole is final, as for UnOp/BinOp
+                is_value: Result.is_error(result),
               })
             | None => Indet
             };
