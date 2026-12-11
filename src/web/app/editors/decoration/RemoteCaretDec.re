@@ -102,7 +102,7 @@ let find_shard_measurement =
   | None => Measured.find_by_id(piece_id, measured)
   | Some(idx) =>
     /* For tiles with shard_index, look up the specific shard */
-    switch (Id.Map.find_opt(piece_id, measured.tiles)) {
+    switch (Id.Map.find(measured.tiles, piece_id)) {
     | Some(shards) =>
       switch (List.Assoc.find(shards, idx, ~equal=Int.equal)) {
       | Some(m) => Some(m)

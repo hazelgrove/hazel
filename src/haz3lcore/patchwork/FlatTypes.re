@@ -35,16 +35,18 @@ module Doc = {
   type nonrec t = t(Flat.piece);
 
   let union_all = (docs: list(t)): t => {
-    List.fold(docs, ~init=empty, ~f=union((_, _, a) => Some(a)));
+    List.fold(docs, ~init=empty, ~f=(acc, doc) =>
+      add_all(acc, doc, ~combine=(~key as _, existing, _) => existing)
+    );
   };
 
   /* pp and show functions compatible with ppx_deriving_show */
   let pp = (fmt: Format.formatter, doc: t): unit => {
-    Format.fprintf(fmt, "<Doc: %d pieces>", cardinal(doc));
+    Format.fprintf(fmt, "<Doc: %d pieces>", length(doc));
   };
 
   let show = (doc: t): string => {
-    Format.asprintf("<Doc: %d pieces>", cardinal(doc));
+    Format.asprintf("<Doc: %d pieces>", length(doc));
   };
 
   /* sexp functions for ppx_sexp_conv */

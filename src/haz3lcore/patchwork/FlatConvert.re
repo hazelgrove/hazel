@@ -75,14 +75,16 @@ let seg_to_doc = (seg: Segment.t): Doc.t => {
       /* Flatten the wrapped syntax piece and add it to the doc,
          then add the projector entry referencing that piece by ID */
       go_piece(syntax)
-      |> Doc.add(
-           id,
-           Flat.Projector({
-             id,
-             kind: ProjectorCore.Kind.name(kind),
-             syntax: Piece.id(syntax),
-             model,
-           }),
+      |> Doc.set(
+           _,
+           ~key=id,
+           ~data=
+             Flat.Projector({
+               id,
+               kind: ProjectorCore.Kind.name(kind),
+               syntax: Piece.id(syntax),
+               model,
+             }),
          )
     | Secondary(secondary) =>
       Doc.singleton(secondary.id, Flat.Secondary(secondary))
@@ -93,8 +95,10 @@ let seg_to_doc = (seg: Segment.t): Doc.t => {
       children
       |> List.map(~f=go_seg)
       |> Doc.union_all
-      |> Doc.add(
-           id,
+      |> Doc.set(
+           _,
+           ~key=id,
+           ~data=
            Flat.Tile({
              id,
              label,
@@ -106,16 +110,17 @@ let seg_to_doc = (seg: Segment.t): Doc.t => {
     };
   };
   let result =
-    Doc.add(
-      Id.invalid,
-      Flat.Tile({
-        id: Id.invalid,
-        label: Form.label_of(root_form),
-        mold: Form.mold_of(root_form, Exp),
-        shards: [0, 1],
-        children: [List.map(seg, ~f=Piece.id)],
-      }),
+    Doc.set(
       go_seg(seg),
+      ~key=Id.invalid,
+      ~data=
+        Flat.Tile({
+          id: Id.invalid,
+          label: Form.label_of(root_form),
+          mold: Form.mold_of(root_form, Exp),
+          shards: [0, 1],
+          children: [List.map(seg, ~f=Piece.id)],
+        }),
     );
   // Log piece traversal count
   PerfLog.log(
@@ -127,7 +132,7 @@ let seg_to_doc = (seg: Segment.t): Doc.t => {
 let doc_to_seg = (doc: Doc.t): Segment.t => {
   let piece_count = ref(0);
   let root_seg_ids =
-    switch (Doc.find_opt(Id.invalid, doc)) {
+    switch (Doc.find(doc, Id.invalid)) {
     | Some(Tile({children: [children], _})) => children
     | _ => failwith("Root not found")
     };
@@ -136,7 +141,7 @@ let doc_to_seg = (doc: Doc.t): Segment.t => {
   }
   and go_piece = (piece_id: Id.t): Base.piece => {
     piece_count := piece_count^ + 1;
-    switch (Doc.find_opt(piece_id, doc)) {
+    switch (Doc.find(doc, piece_id)) {
     | Some(Tile({id, label, mold, shards, children})) =>
       validate_tile(~context="doc_to_seg", ~id, ~label, ~shards, ~children);
       let (form, sort) = form_of_label_mold(label, mold);

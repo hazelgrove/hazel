@@ -28,7 +28,7 @@ let remote_carets: ref(Maps.StringMap.t(remote_caret)) =
   ref(Maps.StringMap.empty);
 
 let get_remote_carets = (): list((string, remote_caret)) =>
-  Maps.StringMap.bindings(remote_carets^);
+  Maps.StringMap.to_alist(remote_carets^);
 
 module JsConvert = {
   let of_shape: Grout.shape => FlatDoc.Shape.t =
@@ -317,7 +317,7 @@ module JsConvert = {
     let pieces =
       FlatDoc.HazelDoc.AnonymousInterface2.Pieces4.t_of_js(pieces_obj);
     map
-    |> Id.Map.iter((id, piece) => {
+    |> Id.Map.iteri(_, ~f=(~key as id, ~data as piece) => {
          let id_str = Id.to_string(id);
          let js_piece = of_flat_piece(piece);
          FlatDoc.HazelDoc.AnonymousInterface2.Pieces4.set(
@@ -386,12 +386,12 @@ module JsConvert = {
     let deleted = ref([]);
 
     // Debug: log doc sizes and all piece IDs for small docs
-    let old_count = Id.Map.cardinal(old_doc);
-    let new_count = Id.Map.cardinal(new_doc);
+    let old_count = Id.Map.length(old_doc);
+    let new_count = Id.Map.length(new_doc);
     if (old_count <= 15 && new_count <= 15) {
       let id_list = (doc: FlatConvert.Doc.t): string =>
         doc
-        |> Id.Map.bindings
+        |> Id.Map.to_alist
         |> List.map(~f=((id, _)) => Id.to_string(id))
         |> String.concat(~sep=", ");
       Firebug.console##log(
@@ -442,11 +442,11 @@ module JsConvert = {
 
     // Find changed and added pieces
     new_doc
-    |> Id.Map.iter((id, new_piece) => {
-         switch (Id.Map.find_opt(id, old_doc)) {
+    |> Id.Map.iteri(_, ~f=(~key as id, ~data as new_piece) => {
+         switch (Id.Map.find(old_doc, id)) {
          | None =>
            // Piece is new
-           added := Id.Map.add(id, new_piece, added^)
+           added := Id.Map.set(added^, ~key=id, ~data=new_piece)
          | Some(old_piece) =>
            // Debug: log ALL pieces for small docs
            if (old_count <= 10 && new_count <= 10) {
@@ -471,16 +471,16 @@ module JsConvert = {
            };
            // Piece exists, check if changed using structural inequality
            if (!Poly.equal(old_piece, new_piece)) {
-             changed := Id.Map.add(id, new_piece, changed^);
-             changed_before := Id.Map.add(id, old_piece, changed_before^);
+             changed := Id.Map.set(changed^, ~key=id, ~data=new_piece);
+             changed_before := Id.Map.set(changed_before^, ~key=id, ~data=old_piece);
            };
          }
        });
 
     // Find deleted pieces
     old_doc
-    |> Id.Map.iter((id, _) => {
-         switch (Id.Map.find_opt(id, new_doc)) {
+    |> Id.Map.iter_keys(_, ~f=id => {
+         switch (Id.Map.find(new_doc, id)) {
          | None => deleted := [id, ...deleted^]
          | Some(_) => ()
          }
@@ -501,7 +501,7 @@ module JsConvert = {
       FlatDoc.HazelDoc.AnonymousInterface2.Pieces4.t_of_js(changed_obj);
 
     delta.changed
-    |> Id.Map.iter((id, piece) => {
+    |> Id.Map.iteri(_, ~f=(~key as id, ~data as piece) => {
          let id_str = Id.to_string(id);
          let js_piece = of_flat_piece(piece);
          FlatDoc.HazelDoc.AnonymousInterface2.Pieces4.set(
@@ -516,7 +516,7 @@ module JsConvert = {
       FlatDoc.HazelDoc.AnonymousInterface2.Pieces4.t_of_js(added_obj);
 
     delta.added
-    |> Id.Map.iter((id, piece) => {
+    |> Id.Map.iteri(_, ~f=(~key as id, ~data as piece) => {
          let id_str = Id.to_string(id);
          let js_piece = of_flat_piece(piece);
          FlatDoc.HazelDoc.AnonymousInterface2.Pieces4.set(
@@ -652,7 +652,7 @@ let listen = (schedule_action: Action.t => unit): unit => {
             shape,
             side,
           };
-          remote_carets := Maps.StringMap.add(user_id, caret, remote_carets^);
+          remote_carets := Maps.StringMap.set(remote_carets^, ~key=user_id, ~data=caret);
           schedule_action(UpdateRemoteCarets);
         | None =>
           // Firebug.console##log(
@@ -669,7 +669,7 @@ let listen = (schedule_action: Action.t => unit): unit => {
         //     "[CARET] iframe received remote-caret-remove: user=" ++ user_id,
         //   ),
         // );
-        remote_carets := Maps.StringMap.remove(user_id, remote_carets^);
+        remote_carets := Maps.StringMap.remove(remote_carets^, user_id);
         schedule_action(UpdateRemoteCarets);
       | `U_s8_state(state) =>
         let receive_log = PerfLog.start("receive_state_total");
@@ -681,7 +681,7 @@ let listen = (schedule_action: Action.t => unit): unit => {
             JsConvert.flatdoc_of_hazeldoc(js_state)
           );
 
-        let num_entries = FlatConvert.Doc.cardinal(delta_doc);
+        let num_entries = FlatConvert.Doc.length(delta_doc);
         PerfLog.log(
           "Received delta with " ++ string_of_int(num_entries) ++ " pieces",
         );
@@ -728,7 +728,7 @@ let listen = (schedule_action: Action.t => unit): unit => {
 
           Firebug.console##log(Js.string("[DELTA RECV] Received pieces:"));
           delta_doc
-          |> FlatConvert.Doc.iter((_, piece) => {
+          |> FlatConvert.Doc.iter(_, ~f=piece => {
                Firebug.console##log(Js.string("  " ++ piece_summary(piece)))
              });
         };
@@ -760,8 +760,8 @@ let send_state =
       JsConvert.compute_delta(old_doc, new_doc)
     );
 
-  let num_changed = Id.Map.cardinal(delta.changed);
-  let num_added = Id.Map.cardinal(delta.added);
+  let num_changed = Id.Map.length(delta.changed);
+  let num_added = Id.Map.length(delta.added);
   let num_deleted = List.length(delta.deleted);
   PerfLog.log(
     "Delta: "
@@ -817,7 +817,7 @@ let send_state =
     if (num_changed > 0) {
       Firebug.console##log(Js.string("[DELTA SEND] Changed pieces:"));
       delta.changed
-      |> Id.Map.iter((_, piece) => {
+      |> Id.Map.iter(_, ~f=piece => {
            Firebug.console##log(Js.string("  " ++ piece_summary(piece)))
          });
     };
@@ -825,7 +825,7 @@ let send_state =
     if (num_added > 0) {
       Firebug.console##log(Js.string("[DELTA SEND] Added pieces:"));
       delta.added
-      |> Id.Map.iter((_, piece) => {
+      |> Id.Map.iter(_, ~f=piece => {
            Firebug.console##log(Js.string("  " ++ piece_summary(piece)))
          });
     };
@@ -846,7 +846,9 @@ let send_state =
 
   // Combine changed and added pieces into a single map for sending
   let affected_pieces =
-    Id.Map.union((_, _, b) => Some(b), delta.changed, delta.added);
+    Id.Map.merge_skewed(delta.changed, delta.added, ~combine=(~key as _, _, b) =>
+      b
+    );
 
   // Only include before state if there are changed pieces (not just added)
   let before =

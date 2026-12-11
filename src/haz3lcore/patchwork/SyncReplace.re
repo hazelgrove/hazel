@@ -16,10 +16,9 @@ let sync_replace = (z: Zipper.t, delta_doc: FlatConvert.Doc.t): Zipper.t => {
 
         let merged_doc =
           PerfLog.measure("merge_docs", () =>
-            FlatConvert.Doc.union(
-              (_, _, delta_piece) => Some(delta_piece),
-              current_doc,
-              delta_doc,
+            FlatConvert.Doc.add_all(
+              current_doc, delta_doc, ~combine=(~key as _, _, delta_piece) =>
+              delta_piece
             )
           );
 
