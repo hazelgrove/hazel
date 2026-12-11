@@ -93,8 +93,14 @@ module F =
       |> Calc.map_saved(Option.some)
       |> {
         let.calc exp = exp;
-        let* e = ProofHacks.nth_exp(at_exp, at_idx, exp);
-        Some(ProofHacks.replace_exp_id(e |> DHExp.rep_id, exp, with_exp));
+        let* e = Occurrence.nth(at_exp, at_idx, exp);
+        Some(
+          Occurrence.replace_by_id(
+            e |> DHExp.rep_id,
+            exp,
+            Exp.replace_all_ids(with_exp),
+          ),
+        );
       }
       |> Calc.to_option;
     (
