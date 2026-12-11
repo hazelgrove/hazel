@@ -214,6 +214,21 @@ let missing_items =
      );
 };
 
+/* The items of [have] the analyzed signature declares. */
+let declared_items =
+    (~ana_items: list(Sig.t), have: list(Sig.t)): list(Sig.t) => {
+  let want = Sig.members(ana_items);
+  have
+  |> List.filter(~f=item =>
+       switch (Sig.member_of_item(item)) {
+       | Some(Val(x, _)) => Option.is_some(Sig.find_value(want, x))
+       | Some(TypeManifest(t, _)) =>
+         Option.is_some(Sig.find_type_def(want, t))
+       | None => false
+       }
+     );
+};
+
 /* Whether an item has a hole where a member could be bound: a hole item, a
    hole in a binding position of a `let` pattern, or a hole module or type
    name. Holes in definitions and annotations do not count. */

@@ -3392,9 +3392,9 @@ and uexp_to_info_map =
         };
       let (c, m) = go_items(~ctx, items, m);
       let have_items = ModuleHelpers.exports(c.members);
-      let (sig_items, marks) =
+      let (sig_items, marks, fits_without_marked) =
         switch (ana_items) {
-        | None => (have_items, [])
+        | None => (have_items, [], false)
         | Some(ana_items) =>
           /* A hole among the items may bind the missing members: assume
              them. */
@@ -3421,15 +3421,29 @@ and uexp_to_info_map =
             | [] => []
             | names => [Mark.ModuleExtraMembers(names)]
             };
-          (
+          let sealed =
             ModuleHelpers.sealed(
               ~ctx,
               ~expected,
               ~checked=c.checked,
               ~mismatched_types=c.mismatched_types,
               have_items,
-            ),
+            );
+          /* The module with its marked members put right: the extra ones
+             left out and the missing ones as the signature declares them. */
+          let without_marked =
+            ModuleHelpers.declared_items(~ana_items, sealed)
+            @ ModuleHelpers.missing_items(~ana_items, sealed);
+          (
+            sealed,
             missing_marks @ extra_marks,
+            Option.is_none(
+              expectation_mismatch_mark(
+                ctx,
+                ana,
+                Sig(Closed(ClosedSig.of_items(without_marked))) |> Typ.temp,
+              ),
+            ),
           );
         };
       /* Each member is typed outside the module (see [export]), and a
@@ -3440,9 +3454,9 @@ and uexp_to_info_map =
         ~elab_term=Module(c.items) |> rewrap,
         ~elab_syn_ty,
         ~marks,
-        /* Missing and extra members are marked as such; the module settles on
-           the signature all the same. */
-        ~mark_mismatch=List.is_empty(marks),
+        /* Its missing and extra members, each marked, may be all that keep
+           it from fitting. */
+        ~mark_mismatch=!fits_without_marked,
         ~co_ctx=c.co_ctx,
         ~probe_targets=c.probe_targets,
         m,
