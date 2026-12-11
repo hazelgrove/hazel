@@ -755,6 +755,71 @@ let golden_case = ((name, src)) =>
     },
   );
 
+/* Example messages are markdown, like explanations (issue #2302): a code span
+   renders as code rather than showing its backticks, and a message is one
+   paragraph, so indentation in a multi-line literal cannot turn it into a
+   code block. Checked over every example of every form the corpus reaches. */
+module H = Virtual_dom_test_helpers.Node_helpers;
+
+let rendered_message = (message: string) =>
+  H.unsafe_convert_exn(
+    ET.example_message_view(
+      ~globals,
+      ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
+      message,
+    ),
+  );
+
+let malformed_example_messages = (_info_map, d: ET.doc): list(string) =>
+  List.concat_map(d.group.forms, ~f=(form: Web.ExplainThisForm.form) =>
+    List.filter_map(
+      form.examples,
+      ~f=(ex: Web.ExplainThisForm.example) => {
+        let contents = rendered_message(ex.message);
+        let paragraphs = List.length(H.select(contents, ~selector="p"));
+        let raw_code = String.mem(H.inner_text(contents), '`');
+        paragraphs == 1 && !raw_code
+          ? None
+          : Some(
+              Web.ExplainThisForm.show_example_id(ex.sub_id)
+              ++ sprintf(
+                   ": %d paragraphs, raw backticks %b",
+                   paragraphs,
+                   raw_code,
+                 ),
+            );
+      },
+    )
+  );
+
+let example_markdown_cases = [
+  Alcotest.test_case("example messages render as markdown", `Quick, () =>
+    Alcotest.check(
+      Alcotest.list(Alcotest.string),
+      "example messages not rendered as a single markdown paragraph",
+      [],
+      over_corpus_docs(malformed_example_messages)
+      |> List.dedup_and_sort(~compare=Poly.compare),
+    )
+  ),
+  Alcotest.test_case(
+    "example code spans render as code",
+    `Quick,
+    () => {
+      let contents = rendered_message("Applies `f` to *each* element.");
+      Alcotest.check(
+        Alcotest.(pair(list(string), string)),
+        "code spans and text",
+        (["f"], "Applies f to each element."),
+        (
+          H.select(contents, ~selector=".code") |> List.map(~f=H.inner_text),
+          H.inner_text(contents),
+        ),
+      );
+    },
+  ),
+];
+
 /* `narrow_color_map` keeps one id's entry (or none, for an absent id) when
    the highlight setting names one, and harvests nothing when highlighting is
    off or the sidebar is collapsed. */
@@ -849,6 +914,7 @@ let narrow_color_map_tests = [
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
+  @ example_markdown_cases
   @ [
     QCheck_alcotest.to_alcotest(qcheck_explainthis_does_not_crash),
     Alcotest.test_case("negation labels re-kind by class", `Quick, () =>

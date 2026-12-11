@@ -38,9 +38,7 @@ let single = (~pat_id: Id.t, ~body_id: Id.t): Simple.t => {
         mk_example(
           "(fix f -> fun x -> \nif x == 0 then \n0 \nelse \nf(x-1) + 2\n) (5)",
         ),
-      message: {|
-             A recursive function that doubles a given number.
-              |},
+      message: "A recursive function that doubles a given number.",
     },
   ],
 };

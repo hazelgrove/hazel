@@ -432,6 +432,14 @@ let expander_deco =
   };
 };
 
+/* Example messages are markdown, like explanations, so code spans and
+   emphasis render rather than showing their raw syntax. */
+let example_message_view = (~globals, ~inject, message: string): Node.t =>
+  div(
+    ~attrs=[clss(["explanation-contents"])],
+    fst(mk_translation(~globals, ~inject, message)),
+  );
+
 let example_view =
     (
       ~globals: Globals.t,
@@ -486,7 +494,8 @@ let example_view =
                   ),
                   div(
                     ~attrs=[clss(["explanation"])],
-                    [text(message)] @ feedback,
+                    [example_message_view(~globals, ~inject, message)]
+                    @ feedback,
                   ),
                 ],
               );
