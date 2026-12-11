@@ -96,6 +96,43 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "a refuted theorem isn't offered as a rule, an unfinished one is",
+      `Quick,
+      () => {
+        let g =
+          goal(
+            "theorem refuted = 1 + 1 == 3 proof at 1 + 1 do step end; step in "
+            ++ "theorem unfinished = 2 * 2 == 5 proof ? in "
+            ++ "theorem t = (1 + 1) * (2 * 2) == 4 proof ? in t",
+          );
+        let names = List.map(~f=fst, Search.names(g));
+        check(
+          bool,
+          "refuted named",
+          false,
+          List.mem(names, "refuted", ~equal=String.equal),
+        );
+        check(
+          bool,
+          "unfinished named",
+          true,
+          List.mem(names, "unfinished", ~equal=String.equal),
+        );
+        check(
+          steps,
+          "refuted used",
+          None,
+          found(search(g, "3 * (2 * 2) == 4")),
+        );
+        check(
+          bool,
+          "unfinished used",
+          true,
+          found(search(g, "(1 + 1) * 5 == 4")) != None,
+        );
+      },
+    ),
     test_case("a typed negative number is the number a step gives", `Quick, () =>
       check(
         steps,
