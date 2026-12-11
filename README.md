@@ -40,13 +40,6 @@ If the above pre-requisites don't apply, please follow the step-by-step installa
 ### Build Warnings
 You may see the following harmless warnings when building.
 
-#### Ezjs_idb 
-```
-Warning 58 [no-cmx-file]: no cmx file was found in path for module Ezjs_idb, and its interface was not compiled with -opaque
-```
-
-This is due to an [upstream library issue](https://github.com/hazelgrove/hazel/issues/1104) and can be ignored.
-
 #### joo_global_object
 ```
 'joo_global_object' is being deprecated, please use `globalThis` instead
