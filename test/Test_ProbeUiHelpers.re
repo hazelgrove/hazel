@@ -154,26 +154,27 @@ let measured_with = (rows: list((Id.t, int, int))): Measured.t => {
   ...Measured.empty,
   secondary:
     List.fold(rows, ~init=Id.Map.empty, ~f=(acc, (id, first_row, last_row)) =>
-      Id.Map.add(
-        id,
-        Measured.mk_measurement(
-          {
-            row: first_row,
-            col: 0,
-          },
-          {
-            row: last_row,
-            col: 5,
-          },
-        ),
+      Id.Map.set(
         acc,
+        ~key=id,
+        ~data=
+          Measured.mk_measurement(
+            {
+              row: first_row,
+              col: 0,
+            },
+            {
+              row: last_row,
+              col: 5,
+            },
+          ),
       )
     ),
 };
 
 let rows_map = (l: list((Id.t, int))): Id.Map.t(int) =>
   List.fold(l, ~init=Id.Map.empty, ~f=(acc, (id, n)) =>
-    Id.Map.add(id, n, acc)
+    Id.Map.set(acc, ~key=id, ~data=n)
   );
 
 let delta = (~prev, ~curr, ~measured, ~locus_row) =>

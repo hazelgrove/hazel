@@ -16,7 +16,7 @@ type editor = {
 let ephemeral_on_row =
     (z: Haz3lcore.Zipper.t, syntax: Haz3lcore.CachedSyntax.t, row: int): Id.t =>
   switch (
-    Id.Map.bindings(z.refractors.multis.ephemerals)
+    Id.Map.to_alist(z.refractors.multis.ephemerals)
     |> List.map(~f=fst)
     |> List.filter(~f=id =>
          switch (
