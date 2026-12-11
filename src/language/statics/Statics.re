@@ -2829,13 +2829,13 @@ and uexp_to_info_map =
           @ List.map(~f=Info.exp_probe_targets, es),
         );
       let es_elabs =
-        List.map2_exn(es, es_elabs, ~f=(e: Info.exp, elab) =>
+        List.map2_exn(e_syn_tys, es_elabs, ~f=(e_syn_ty, elab) =>
           ascribe_branch(
             ctx,
             ~marks=marks_match,
             ~met=syn_ty_match,
             elab,
-            e.elab_syn_ty,
+            e_syn_ty,
           )
         );
       let elab_term =
@@ -2847,7 +2847,9 @@ and uexp_to_info_map =
           meet_syn_types(
             ctx,
             ~settled=syn_ty_match,
-            List.map(~f=(e: Info.exp) => e.syn_ty, es),
+            List.map2_exn(es, p_ctxs, ~f=(e: Info.exp, inner) =>
+              Typ.leave_scope(~inner, ~outer=ctx, e.syn_ty)
+            ),
           ),
         ~marks=marks_match',
         ~co_ctx,
