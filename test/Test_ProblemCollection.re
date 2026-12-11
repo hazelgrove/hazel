@@ -440,17 +440,34 @@ let error_arms_inside_fold = () => {
       Haz3lcore.Measured.find_by_id(id, editor.syntax.measured) == None
     ),
   );
-  let arms = (~simple_indication) =>
-    Web.Arms.Errors.of_ids(
-      ~simple_indication,
-      ~font_metrics=Web.FontMetrics.init,
-      ~syntax=editor.syntax,
-      ~completion=Web.Arms.lazy_completion(editor.state.zipper),
-      statics.error_ids,
+  /* every unmeasured error id draws nothing: the wrapper div is empty */
+  let unmeasured_ids =
+    List.filter(statics.error_ids, ~f=id =>
+      Haz3lcore.Measured.find_by_id(id, editor.syntax.measured) == None
+    );
+  let arms = (~is_warning, ~simple_indication) =>
+    List.map(unmeasured_ids, ~f=id =>
+      Web.Arms.Errors.nodes_of_id(
+        ~is_warning,
+        ~simple_indication,
+        ~font_metrics=Web.FontMetrics.init,
+        ~syntax=editor.syntax,
+        ~completion=Web.Arms.lazy_completion(editor.state.zipper),
+        id,
+      )
+    );
+  List.iter([false, true], ~f=is_warning =>
+    List.iter([false, true], ~f=simple_indication =>
+      List.iter(arms(~is_warning, ~simple_indication), ~f=nodes =>
+        check(
+          int,
+          "an unmeasured error draws no nodes",
+          0,
+          List.length(nodes),
+        )
+      )
     )
-    |> ignore;
-  arms(~simple_indication=false);
-  arms(~simple_indication=true);
+  );
 };
 
 /* a module's semicolon inside a fold has no measurements either */
@@ -859,7 +876,7 @@ let nearest_measured_id_cases = [
     ),
   ),
   test_case(
-    "error arms skip an error inside a fold (Simple Indication)",
+    "an error inside a fold draws no arm, with or without Simple Indication",
     `Quick,
     error_arms_inside_fold,
   ),
