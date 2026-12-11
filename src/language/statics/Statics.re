@@ -789,7 +789,7 @@ and uexp_to_info_map =
       let e_elab =
         switch (
           data.kind,
-          Id.Map.mem(Exp.rep_id(uexp), probe_ids),
+          Id.Map.mem(probe_ids, Exp.rep_id(uexp)),
           UserLivelit.use_parts(ctx, e.user_term),
         ) {
         | (Livelit, true, Some((name, model))) =>
@@ -2503,7 +2503,7 @@ and uexp_to_info_map =
               ~id=Pat.rep_id(p),
               ~def_user=def.user_term,
               ~def_elab,
-              ~def_ty=def.ty,
+              ~def_ty=def.elab_syn_ty,
             )
           ) {
           | Ok(ll) => (Ctx.extend(p_ana_ctx, Ctx.LivelitEntry(ll)), [])

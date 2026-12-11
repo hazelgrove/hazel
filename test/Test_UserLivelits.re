@@ -19,13 +19,11 @@ let run_test = (msg, expected_text, program) =>
   check(dhexp_typ, msg, run(expected_text), run(program));
 
 let has_mark = (pred: Mark.t => bool, m: Statics.Map.t): bool =>
-  Id.Map.exists(
-    (_, info) =>
-      switch ((info: Info.t)) {
-      | InfoExp({marks, _}) => List.exists(~f=pred, marks)
-      | _ => false
-      },
-    m,
+  Id.Map.exists(m, ~f=info =>
+    switch ((info: Info.t)) {
+    | InfoExp({marks, _}) => List.exists(~f=pred, marks)
+    | _ => false
+    }
   );
 
 let dbl_def = "(0, fun (m, a) -> a, fun m -> 0, fun m -> m * 2)";
@@ -441,9 +439,8 @@ let projector_gets_html_sample = () => {
   let (mtr, _, probes) =
     probe_run(view_probe_def ++ "^^livelit(^dbl(21)) + 1");
   let html_samples =
-    Id.Map.fold(
-      (id, _, acc) =>
-        acc
+    Id.Map.fold(mtr.projectors, ~init=0, ~f=(~key as id, ~data as _, acc) =>
+acc
         + (
           switch (Sample.Map.lookup(id, probes)) {
           | Some(samples) =>
@@ -459,10 +456,7 @@ let projector_gets_html_sample = () => {
             )
           | None => 0
           }
-        ),
-      mtr.projectors,
-      0,
-    );
+        ));
   check(int, "projector stream carries the live HTML", 1, html_samples);
 };
 
@@ -548,7 +542,7 @@ let redex_roundtrip = () => {
       },
       Exp(redex),
     );
-  let text = Haz3lcore.Printer.of_segment(~holes="?", ~indent="", seg);
+  let text = Haz3lcore.Printer.of_segment(~holes="?", seg);
   run_test(
     "committed transition text round-trips: " ++ text,
     "18",
@@ -571,9 +565,8 @@ let expand = fun m -> m
 } in ^^livelit(^pk(5))",
     );
   let html =
-    Id.Map.fold(
-      (id, _, acc) =>
-        switch (acc) {
+    Id.Map.fold(mtr.projectors, ~init=None, ~f=(~key as id, ~data as _, acc) =>
+switch (acc) {
         | Some(_) => acc
         | None =>
           Option.bind(Sample.Map.lookup(id, probes), ~f=samples =>
@@ -586,10 +579,7 @@ let expand = fun m -> m
               samples,
             )
           )
-        },
-      mtr.projectors,
-      None,
-    );
+        });
   switch (html) {
   | None => fail("no HTML sample recorded")
   | Some(html) =>
@@ -689,7 +679,7 @@ let literal_statics_reused = () =>
       bool,
       "targets reach past the probe pins",
       true,
-      Id.Map.cardinal(m.statics.targets) > Id.Map.cardinal(pins),
+      Id.Map.length(m.statics.targets) > Id.Map.length(pins),
     );
     /* every init of this (unstitched) editor is remembered here */
     Haz3lcore.CachedStatics.last_inits := [];

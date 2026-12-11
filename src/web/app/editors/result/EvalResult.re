@@ -439,10 +439,11 @@ module Update = {
                   fresh.Dynamics.test_results.test_map @ carried,
                 ),
               probe_map:
-                Id.Map.union(
-                  (_, fresh_samples, _old) => Some(fresh_samples),
+                Id.Map.merge_skewed(
                   fresh.Dynamics.probe_map,
                   old.Dynamics.probe_map,
+                  ~combine=(~key as _, fresh_samples, _old) =>
+                  fresh_samples
                 ),
             });
           | None => Some(fresh)
