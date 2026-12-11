@@ -60,7 +60,19 @@ let check_jumped = (editor: Editor.t) =>
     List.is_empty(editor.state.zipper.relatives.ancestors),
   );
 
-let code_exercise_prelude = () => {
+let insert_x: CellEditor.Update.t = MainEditor(Perform(Insert("x")));
+
+/* An edit in a read-only cell is ignored. */
+let check_unedited = (editor: Editor.t) =>
+  check(
+    string,
+    "read-only cell left unedited",
+    Editor.Model.to_string(prelude),
+    Editor.Model.to_string(editor),
+  );
+
+/* A student's code exercise, with the fixture as its prelude. */
+let code_exercise = () => {
   let spec =
     CodeExercise.blank_spec(
       ~title="test",
@@ -76,7 +88,7 @@ let code_exercise_prelude = () => {
     );
   let model =
     CodeExerciseMode.Model.of_spec(~settings, ~instructor_mode=false, spec);
-  let model = {
+  {
     ...model,
     editors: {
       ...model.editors,
@@ -87,17 +99,20 @@ let code_exercise_prelude = () => {
       prelude: prelude_cell,
     },
   };
-  let updated =
-    CodeExerciseMode.Update.update(
-      ~settings,
-      ~schedule_action=_ => (),
-      Editor(Prelude, go_to_definition),
-      model,
-    );
-  check_jumped(updated.model.editors.prelude);
 };
 
-let derivation_exercise_prelude = () => {
+let update_code_exercise = (pos, action) =>
+  CodeExerciseMode.Update.update(
+    ~settings,
+    ~schedule_action=_ => (),
+    Editor(pos, action),
+    code_exercise(),
+  ).
+    model;
+
+/* A student's derivation exercise, with the fixture as both its (read-only)
+   prelude and its (editable) setup. */
+let derivation_exercise = () => {
   let spec =
     DerivationExercise.blank_spec(~title="test", ~module_name="test");
   let model =
@@ -106,39 +121,88 @@ let derivation_exercise_prelude = () => {
       ~instructor_mode=false,
       spec,
     );
-  let model = {
+  {
     ...model,
     editors: {
       ...model.editors,
       prelude,
+      setup: prelude,
     },
+    cells: {
+      ...model.cells,
+      prelude: prelude_cell,
+      setup: prelude_cell,
+    },
+  };
+};
+
+let update_derivation_exercise = (pos, action) =>
+  DerivationExerciseMode.Update.update(
+    ~settings,
+    ~schedule_action=_ => (),
+    Editor(pos, action),
+    derivation_exercise(),
+  ).
+    model;
+
+/* A student's theorem exercise, with the fixture as its prelude. */
+let update_theorem_exercise = action => {
+  let model =
+    TheoremExerciseMode.Model.of_spec(
+      TheoremExercise.blank_spec(~title="test", ~module_name="test"),
+    );
+  let model = {
+    ...model,
     cells: {
       ...model.cells,
       prelude: prelude_cell,
     },
   };
-  let updated =
-    DerivationExerciseMode.Update.update(
-      ~settings,
-      ~schedule_action=_ => (),
-      Editor(Prelude, go_to_definition),
-      model,
-    );
-  check_jumped(updated.model.editors.prelude);
+  TheoremExerciseMode.Update.update(~settings, Prelude(action), model).model;
 };
 
 let tests = (
   "ReadOnlyCells",
   [
     test_case(
-      "go-to-definition in a student's code exercise prelude",
-      `Quick,
-      code_exercise_prelude,
+      "go-to-definition in a student's code exercise prelude", `Quick, () =>
+      check_jumped(
+        update_code_exercise(Prelude, go_to_definition).editors.prelude,
+      )
     ),
     test_case(
-      "go-to-definition in a student's derivation exercise prelude",
-      `Quick,
-      derivation_exercise_prelude,
+      "edit in a student's code exercise prelude is ignored", `Quick, () =>
+      check_unedited(update_code_exercise(Prelude, insert_x).editors.prelude)
+    ),
+    test_case(
+      "go-to-definition in a student's derivation exercise prelude", `Quick, () =>
+      check_jumped(
+        update_derivation_exercise(Prelude, go_to_definition).editors.prelude,
+      )
+    ),
+    test_case(
+      "go-to-definition in a student's derivation exercise setup", `Quick, () =>
+      check_jumped(
+        update_derivation_exercise(Setup, go_to_definition).editors.setup,
+      )
+    ),
+    test_case(
+      "edit in a student's derivation exercise prelude is ignored", `Quick, () =>
+      check_unedited(
+        update_derivation_exercise(Prelude, insert_x).editors.prelude,
+      )
+    ),
+    test_case(
+      "go-to-definition in a student's theorem exercise prelude", `Quick, () =>
+      check_jumped(
+        update_theorem_exercise(go_to_definition).cells.prelude.editor.editor,
+      )
+    ),
+    test_case(
+      "edit in a student's theorem exercise prelude is ignored", `Quick, () =>
+      check_unedited(
+        update_theorem_exercise(insert_x).cells.prelude.editor.editor,
+      )
     ),
   ],
 );
