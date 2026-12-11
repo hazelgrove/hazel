@@ -478,7 +478,10 @@ let module_actual_type =
                  ~f=
                    fun
                    | Ctx.TVarEntry({name, _}) => Some(name)
-                   | _ => None,
+                   | Ctx.VarEntry(_)
+                   | Ctx.ConstructorEntry(_)
+                   | Ctx.LivelitEntry(_)
+                   | Ctx.TheoremEntry(_) => None,
                  Ctx.added_bindings(pat_ctx, ctx).entries,
                );
              Typ.normalize(

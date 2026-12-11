@@ -187,6 +187,7 @@ let rec remold = (~shape=Nib.Shape.concave(), seg: t, s: Sort.t) =>
   | Mod => remold_mod(shape, seg)
   | Sig => remold_sig(shape, seg)
   | MPat => remold_mpat(shape, seg)
+  | Hyp => remold_hyp(shape, seg)
   }
 and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
   open OptUtil.Syntax;
@@ -809,6 +810,19 @@ and remold_mpat = (shape, seg: t): t =>
         | _ => [Tile(t), ...remold_mpat(snd(Tile.shapes(t)), tl)]
         }
       }
+    }
+  }
+and remold_hyp = (shape, seg: t): t =>
+  switch (seg) {
+  | [] => []
+  | [hd, ...tl] =>
+    switch (hd) {
+    | Secondary(_)
+    | Grout(_) => [hd, ...remold_hyp(shape, tl)]
+    | Projector(p) => [hd, ...remold_hyp(snd(ProjectorCore.shapes(p)), tl)]
+    | Tile(t) =>
+      let t = remold_tile(Hyp, shape, t) |> Option.value(~default=t);
+      [Tile(t), ...remold_hyp(snd(Tile.shapes(t)), tl)];
     }
   };
 

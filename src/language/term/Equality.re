@@ -285,13 +285,10 @@ let equality =
       | None => false
       }
     | (Let(_, _, _), _) => false
-    | (Theorem(p1, e1, e2), Theorem(p2, e3, e4)) =>
-      switch (pat'(p1, p2)) {
-      | Some(alphas_exp') =>
-        exp(alphas_exp, alphas_typ, e1, e3)
-        && exp(Alphas.combine(alphas_exp', alphas_exp), alphas_typ, e2, e4)
-      | None => false
-      }
+    | (Theorem(h1, e1, e2), Theorem(h2, e3, e4)) =>
+      hyp(alphas_exp, alphas_typ, h1, h2)
+      && exp(alphas_exp, alphas_typ, e1, e3)
+      && exp(alphas_exp, alphas_typ, e2, e4)
     | (Theorem(_, _, _), _) => false
 
     // Forms with type binders
@@ -427,8 +424,6 @@ let equality =
     | (ListConcat(e11, e12), ListConcat(e21, e22)) =>
       exp'(e11, e21) && exp'(e12, e22)
     | (ListConcat(_, _), _) => false
-    | (ProofObject(e1), ProofObject(e2)) => exp'(e1, e2)
-    | (ProofObject(_), _) => false
     | (Module(items1), Module(items2)) =>
       List.length(items1) == List.length(items2)
       && List.for_all2_exn(items1, items2, ~f=mod')
@@ -638,9 +633,7 @@ let equality =
         t2: Typ.t,
       )
       : bool => {
-    // This function takes alphas_exp for the theorem keyword branches which have expressions in types.
     let any' = any(alphas_exp, alphas_typ);
-    let exp' = exp(alphas_exp, alphas_typ);
     let typ' = typ(alphas_exp, alphas_typ);
     let tpat' = tpat;
     switch (t1 |> Annotated.term_of, t2 |> Annotated.term_of) {
@@ -731,8 +724,6 @@ let equality =
     | (ProdExtension(t1, t2), ProdExtension(t1', t2')) =>
       typ'(t1, t1') && typ'(t2, t2')
     | (ProdExtension(_), _) => false
-    | (ProofOf(e1), ProofOf(e2)) => exp'(e1, e2)
-    | (ProofOf(_), _) => false
     | (Sig(items1), Sig(items2)) =>
       List.length(items1) == List.length(items2)
       && List.for_all2_exn(items1, items2, ~f=sig_(alphas_exp, alphas_typ))
@@ -804,6 +795,28 @@ let equality =
     | (Asc(_, _), _) => None
     };
   }
+  /* Fact names bind in the theorem namespace, which has no alpha renaming,
+     so they compare by name. */
+  and hyp =
+      (
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        h1: TermBase.Hyp.t,
+        h2: TermBase.Hyp.t,
+      )
+      : bool =>
+    switch (h1 |> Annotated.term_of, h2 |> Annotated.term_of) {
+    | (EmptyHole, EmptyHole) => true
+    | (EmptyHole, _) => false
+    | (Invalid(s1), Invalid(s2)) => String.equal(s1, s2)
+    | (Invalid(_), _) => false
+    | (MultiHole(xs1), MultiHole(xs2)) =>
+      List.length(xs1) == List.length(xs2)
+      && List.for_all2_exn(xs1, xs2, ~f=any(alphas_exp, alphas_typ))
+    | (MultiHole(_), _) => false
+    | (Var(x1), Var(x2)) => String.equal(x1, x2)
+    | (Var(_), _) => false
+    }
   and tpat = (tp1: TPat.t, tp2: TPat.t): option(Alphas.t(TyVar.t)) => {
     switch (tp1 |> Annotated.term_of, tp2 |> Annotated.term_of) {
     // Variables: special case depending on alpha equivalence.
@@ -913,6 +926,8 @@ let equality =
     | (MPat(mp1), MPat(mp2)) =>
       mpat(alphas_exp, alphas_typ, mp1, mp2) |> Option.is_some
     | (MPat(_), _) => false
+    | (Hyp(h1), Hyp(h2)) => hyp(alphas_exp, alphas_typ, h1, h2)
+    | (Hyp(_), _) => false
     | (Any (), Any ()) => true
     | (Any (), _) => false
     | (Drv(d1), Drv(d2)) => d1 == d2
@@ -1015,6 +1030,7 @@ let annotation_trace = (any: Any.t): list(IdTagged.annotation_entry) => {
     | Mod(_)
     | Sig(_)
     | MPat(_)
+    | Hyp(_)
     | Any () => continue(a)
     };
   let _ =

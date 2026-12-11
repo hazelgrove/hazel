@@ -52,6 +52,7 @@ let rec any_to_info_map =
   | Sig(s_term) => sig_to_info_map(~ctx, ~ancestors, ~probe_ids, s_term, m)
   | MPat(mp_term) =>
     mpat_to_info_map(~ctx, ~ancestors, ~probe_ids, mp_term, m)
+  | Hyp(h) => hyp_to_info_map(~ctx, ~ancestors, ~probe_ids, h, m)
   | Any () => (CoCtx.empty, Any(), m)
   }
 and multi =
@@ -2368,6 +2369,7 @@ and uexp_to_info_map =
                 | InfoMod(_)
                 | InfoSig(_)
                 | InfoMPat(_)
+                | InfoHyp(_)
                 | Secondary(_) => Info.map_ctx(retail, info)
                 };
               Id.Map.set(m, ~key=id, ~data=info);
@@ -2570,6 +2572,7 @@ and uexp_to_info_map =
                 InfoMod(_) |
                 InfoSig(_) |
                 InfoMPat(_) |
+                InfoHyp(_) |
                 Secondary(_),
               )
             | None => m
@@ -2605,92 +2608,34 @@ and uexp_to_info_map =
           ]),
         m,
       );
-    | Theorem({term: Var(_), _} as p, e1, e2) =>
-      let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
+    | Theorem(name, e1, e2) =>
       let (e1', e1_elab, m) =
         go(~ctx, ~in_theorem=true, ~ana=Atom(Bool) |> Typ.temp, e1, m);
-      let (p', _, _) =
-        go_pat(
-          ~is_synswitch=false,
-          ~co_ctx=CoCtx.empty,
-          ~ana=Typ.fresh(ProofOf(e1)),
-          p,
-          m,
-        );
-      let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, e2, m);
-      let (p, p_elab, m) =
-        go_pat(
-          ~is_synswitch=false,
-          ~warn_unused=false,
-          ~co_ctx=e2.co_ctx,
-          ~ana=p'.ty,
-          p,
-          m,
-        );
+      let (name_co_ctx, _, m) =
+        hyp_to_info_map(~ctx, ~ancestors=ancestors_inclusive, name, m);
+      let body_ctx =
+        switch (Hyp.name(name)) {
+        | Some(x) =>
+          Ctx.extend_theorem(
+            ctx,
+            {
+              name: x,
+              id: Hyp.rep_id(name),
+              prop: e1_elab,
+            },
+          )
+        | None => ctx
+        };
+      let (e2, e2_elab, m) = go(~ctx=body_ctx, ~ana, e2, m);
       add(
-        ~elab_term=Theorem(p_elab, e1_elab, e2_elab) |> rewrap,
+        ~elab_term=Theorem(name, e1_elab, e2_elab) |> rewrap,
         ~elab_syn_ty=e2.elab_syn_ty,
         ~marks=[],
-        ~co_ctx=
-          CoCtx.union([
-            p'.co_ctx,
-            e1'.co_ctx,
-            CoCtx.mk(ctx, p.ctx, e2.co_ctx),
-            pat_typ_refs,
-          ]),
+        ~co_ctx=CoCtx.union([name_co_ctx, e1'.co_ctx, e2.co_ctx]),
         ~probe_targets=
-          SubexpProbeTargets.union_all([
-            p.probe_targets,
-            e1'.probe_targets,
-            e2.probe_targets,
-          ]),
+          SubexpProbeTargets.union_all([e1'.probe_targets, e2.probe_targets]),
         m,
       );
-    | Theorem(p, e1, e2) =>
-      let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
-      let (e1', e1_elab, m) =
-        go(~ctx, ~in_theorem=true, ~ana=Atom(Bool) |> Typ.temp, e1, m);
-      let (p', _, _) =
-        go_pat(~is_synswitch=false, ~co_ctx=CoCtx.empty, ~ana=syn, p, m);
-      let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, e2, m);
-      let (p, p_elab, m) =
-        go_pat(
-          ~is_synswitch=false,
-          ~warn_unused=false,
-          ~co_ctx=e2.co_ctx,
-          ~ana=syn,
-          p,
-          m,
-        );
-      add(
-        ~elab_term=Theorem(p_elab, e1_elab, e2_elab) |> rewrap,
-        ~elab_syn_ty=e2.elab_syn_ty,
-        ~marks=[BadTheorem(e2.elab_syn_ty)],
-        ~co_ctx=
-          CoCtx.union([
-            p'.co_ctx,
-            e1'.co_ctx,
-            CoCtx.mk(ctx, p.ctx, e2.co_ctx),
-            pat_typ_refs,
-          ]),
-        ~probe_targets=
-          SubexpProbeTargets.union_all([
-            p.probe_targets,
-            e1'.probe_targets,
-            e2.probe_targets,
-          ]),
-        m,
-      );
-    | ProofObject(e) =>
-      let (_, e_elab, m) =
-        go(~ctx, ~in_theorem=true, ~ana=Atom(Bool) |> Typ.temp, e, m);
-      add(
-        ~elab_term=ProofObject(e_elab) |> rewrap,
-        ~elab_syn_ty=Typ.temp(ProofOf(e)),
-        ~marks=[],
-        ~co_ctx=CoCtx.empty,
-        m,
-      ); // TODO[Matt]: do types need coctxs now?
     | FixF(p, e, env) =>
       let (p', _, _) =
         go_pat(~is_synswitch=false, ~co_ctx=CoCtx.empty, ~ana, p, m);
@@ -4454,17 +4399,6 @@ and resolved_utyp_to_info_map =
     let m =
       utpat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utpat, m) |> snd;
     add(m);
-  | ProofOf(e) =>
-    let (_, _, m) =
-      uexp_to_info_map(
-        ~ctx,
-        ~ancestors=ancestors_inclusive,
-        ~in_theorem=true,
-        ~ana=Atom(Bool) |> Typ.temp,
-        e,
-        m,
-      );
-    add(m);
   | Rec({term: Var(name), _} as utpat, tbody) =>
     let m =
       utpat_to_info_map(
@@ -4779,6 +4713,41 @@ and mpat_to_info_map =
     let (_, _, m) = any_to_info_map(~ctx, ~ancestors, Typ(typ), m);
     (CoCtx.empty, MPat(mp_term), add_mpat_info(m));
   };
+}
+and hyp_to_info_map =
+    (
+      ~ctx,
+      ~ancestors,
+      ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
+      h: Hyp.t,
+      m: Map.t,
+    )
+    : (CoCtx.t, Any.t, Map.t) => {
+  let (co_ctx, m) =
+    switch (h.term) {
+    | Invalid(_)
+    | EmptyHole
+    | Var(_) => (CoCtx.empty, m)
+    | MultiHole(tms) =>
+      let (co_ctxs, _, m) =
+        multi(
+          ~ctx,
+          ~ancestors=[Hyp.rep_id(h), ...ancestors],
+          ~probe_ids,
+          m,
+          tms,
+        );
+      (CoCtx.union(co_ctxs), m);
+    };
+  let info =
+    Info.InfoHyp({
+      id: Hyp.rep_id(h),
+      user_term: h,
+      cls: Hyp(Hyp.cls_of_term(h.term)),
+      ctx,
+      ancestors,
+    });
+  (co_ctx, Hyp(h), add_info(IdTagged.ids(h), info, m));
 };
 
 let mk =

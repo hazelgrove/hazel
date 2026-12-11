@@ -383,20 +383,16 @@ let flagged_tests = (
     Alcotest.test_case("labeled-tuple = has no entry", `Quick, () =>
       absent(of_infix_delim, "=")
     ),
-    /* "{" (module literal) and "proof_object" are deliberately
-     * untyped: their minimal-form types (Prod([]), ProofOf(<hole>))
-     * are inconsistent with the instances they are used to build */
+    /* "{" (module literal) is deliberately untyped: its minimal-form
+     * type, Prod([]), is inconsistent with the instances it builds */
     Alcotest.test_case("module-literal { has no entry", `Quick, () =>
       absent(of_leading_delim, "{ ")
-    ),
-    Alcotest.test_case("proof_object has no entry", `Quick, () =>
-      absent(of_leading_delim, "proof_object ")
     ),
     Alcotest.test_case("deliberately_untyped stays minimal", `Quick, () =>
       Alcotest.check(
         Alcotest.list(Alcotest.string),
         "deliberately_untyped",
-        ["=", "{ ", "proof_object "],
+        ["=", "{ "],
         TyDiForms.Typ.deliberately_untyped,
       )
     ),

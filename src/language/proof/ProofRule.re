@@ -55,7 +55,11 @@ let rec get_empty_bindings = (ctx: list(Ctx.entry)) =>
       (var_entry.name, (var_entry.typ, None)),
       ...get_empty_bindings(rs),
     ]
-  | [_, ...rs] => get_empty_bindings(rs)
+  | [
+      ConstructorEntry(_) | TVarEntry(_) | LivelitEntry(_) | TheoremEntry(_),
+      ...rs,
+    ] =>
+    get_empty_bindings(rs)
   };
 
 let can_eq =

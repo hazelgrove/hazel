@@ -131,6 +131,12 @@ let tests = (
       },
     ),
     named_case(
+      "a theorem's name binds no variable",
+      [("t", "5")],
+      "theorem t = 1 == 1 in t + 1",
+      "theorem t = 1 == 1 in 5 + 1",
+    ),
+    named_case(
       "an argument's free variable is not captured",
       [("x", "y")],
       "fun y -> x",
@@ -204,32 +210,6 @@ let tests = (
       [("y", "x")],
       "case y | x => (x, y) end",
       "case x | x' => (x', x) end",
-    ),
-    /* A theorem's name scopes over its body, not its statement. */
-    test_case(
-      "a theorem's binder is renamed, its statement is outside it",
-      `Quick,
-      () => {
-        let env = Environment.of_list([("y", Exp.var("x"))]);
-        let expr =
-          Exp.theorem(
-            Pat.var("x"),
-            Exp.var("y"),
-            Exp.tuple([Exp.var("x"), Exp.var("y")]),
-          );
-        let expected =
-          Exp.theorem(
-            Pat.var("x'"),
-            Exp.var("x"),
-            Exp.tuple([Exp.var("x'"), Exp.var("x")]),
-          );
-        check(
-          named,
-          "y -> x in theorem x = y in (x, y)",
-          expected,
-          Substitution.in_exp(env, expr),
-        );
-      },
     ),
     /* A FixF's own environment is substituted in, and its binder is
        renamed away from a name free in a value from that environment. */

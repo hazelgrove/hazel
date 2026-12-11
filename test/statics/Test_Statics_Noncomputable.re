@@ -152,24 +152,6 @@ let tests = (
       0,
     ),
     warns(
-      "forall in proof_of type is quiet",
-      {|let f = fun (p : proof_of forall x -> x == x end) -> 0 in f|},
-      0,
-    ),
-    no_errors(
-      "function == in proof_of ascription is not an error",
-      {|theorem t = (fun x -> x) == (fun x -> x) in (t : proof_of (fun x -> x) == (fun x -> x) end)|},
-    ),
-    warns(
-      "forall in proof_object is quiet",
-      {|proof_object forall x -> x == x end|},
-      0,
-    ),
-    no_errors(
-      "function == in proof_object is not an error",
-      {|proof_object (fun x -> x) == (fun x -> x) end|},
-    ),
-    warns(
       "autolabeled singleton tuple in theorem: forall is quiet",
       {|let f : (a=Bool) -> Bool = fun (a=b) -> b in theorem t = f(forall x -> x == x) in 0|},
       0,

@@ -102,7 +102,6 @@ module Utils = {
     | TyAlias(_)
     | ExplicitNonlabel
     | Theorem(_, _, _)
-    | ProofObject(_)
     | Forall(_, _)
     | Projector(_, _)
     | Var(_)

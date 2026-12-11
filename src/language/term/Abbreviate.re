@@ -889,7 +889,7 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
           let (p', _) =
             AbbrevBudget.with_budget(
               ~budget=List.nth_exn(budgets, 0), ~run=() =>
-              abbreviate_pat(p)
+              abbreviate_hyp(p)
             );
           let (e1', _) =
             AbbrevBudget.with_budget(
@@ -902,22 +902,6 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
               abbreviate_exp(e2)
             );
           Theorem(p', e1', e2');
-        }
-
-      | ProofObject(t) =>
-        if (available^ < 8) {
-          available := available^ - ellipsis_cost;
-          Invalid(flat_ellipses);
-        } else if (available^ <= 12) {
-          Invalid("proof_object");
-        } else if (available^ <= 13) {
-          Invalid("proof_object…");
-        } else if (available^ <= 18) {
-          Invalid("proof_object…end");
-        } else {
-          available := available^ - 16;
-          let t' = abbreviate_exp(t);
-          ProofObject(t');
         }
 
       | Use(t1, e1) =>
@@ -1312,6 +1296,16 @@ and abbreviate_mpat = (mp: MPat.t): MPat.t => {
     };
   rewrap(term);
 }
+and abbreviate_hyp = (h: Hyp.t): Hyp.t => {
+  ...h,
+  term:
+    switch (h.term) {
+    | Var(v) => Var(abbreviate_str(available^, v))
+    | EmptyHole => EmptyHole
+    | Invalid(s) => Invalid(abbreviate_str(available^, s))
+    | MultiHole(things) => MultiHole(List.map(~f=abbreviate_any, things))
+    },
+}
 and abbreviate_pat = (pat: Pat.t): Pat.t => {
   let initial = available^;
   if (initial <= 0) {
@@ -1534,16 +1528,6 @@ and abbreviate_typ = (typ: Typ.t): Typ.t => {
       };
     };
 
-    let handle_unary =
-        (~cost: int, ~make_term: Exp.t => Typ.term, t: Exp.t): Typ.term =>
-      if (available^ <= cost) {
-        available := available^ - 1;
-        indet_term_typ;
-      } else {
-        available := available^ - cost;
-        make_term(abbreviate_exp(t));
-      };
-
     let term: Typ.term =
       switch (typ |> Typ.term_of) {
       | Unknown(prov) => Unknown(prov)
@@ -1734,12 +1718,6 @@ and abbreviate_typ = (typ: Typ.t): Typ.t => {
             );
           };
         }
-      | ProofOf(e) =>
-        handle_unary(
-          ~cost=13, // "proof_of " + " end"
-          ~make_term=e' => ProofOf(e'),
-          e,
-        )
       | Projector(data, t) => Projector(data, abbreviate_typ(t))
       | Sig(items) =>
         if (available^ <= 2) {
@@ -1814,6 +1792,7 @@ and abbreviate_any = (any: Any.t): Any.t =>
   | Mod(m) => Mod(abbreviate_mod_item(m))
   | Sig(s) => Sig(abbreviate_sig_item(s))
   | MPat(mp) => MPat(abbreviate_mpat(mp))
+  | Hyp(h) => Hyp(abbreviate_hyp(h))
   | Any(_) => any
   };
 

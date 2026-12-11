@@ -302,8 +302,7 @@ module rec Exp: {
     | Let(p, e1, e2) =>
       let_(Pat.of_menhir_ast(p), of_menhir_ast(e1), of_menhir_ast(e2))
     | Theorem(p, e1, e2) =>
-      theorem(Pat.of_menhir_ast(p), of_menhir_ast(e1), of_menhir_ast(e2))
-    | ProofObject(t) => proof_object(Exp.of_menhir_ast(t))
+      theorem(Hyp.of_menhir_ast(p), of_menhir_ast(e1), of_menhir_ast(e2))
     | ForallExp(p, e) => forall(Pat.of_menhir_ast(p), of_menhir_ast(e))
     | FixF(p, e) => fix_f(Pat.of_menhir_ast(p), of_menhir_ast(e), None)
     | TypFun(t, e) =>
@@ -430,9 +429,8 @@ module rec Exp: {
     | Tuple(l) => TupleExp(List.map(~f=of_core, l))
     | TupleExtension(e1, e2) => TupleExp([of_core(e1), of_core(e2)])
     | Let(p, e1, e2) => Let(Pat.of_core(p), of_core(e1), of_core(e2))
-    | Theorem(p, e1, e2) =>
-      Theorem(Pat.of_core(p), of_core(e1), of_core(e2))
-    | ProofObject(t) => ProofObject(Exp.of_core(t))
+    | Theorem(h, e1, e2) =>
+      Theorem(Hyp.of_core(h), of_core(e1), of_core(e2))
     | Forall(p, e) => ForallExp(Pat.of_core(p), Exp.of_core(e))
     | FixF(p, e, _) => FixF(Pat.of_core(p), of_core(e))
     | TypFun(tp, e, _) => TypFun(TPat.of_core(tp), of_core(e))
@@ -605,7 +603,6 @@ and Typ: {
       sum(converted_terms);
     | PolyType(tp, t) => poly(TPat.of_menhir_ast(tp), of_menhir_ast(t))
     | RecType(tp, t) => rec_(TPat.of_menhir_ast(tp), of_menhir_ast(t))
-    | ProofOfType(e) => proof_of(Exp.of_menhir_ast(e))
     | Sig(items) => {
         annotation: false,
         term: Sig(List.map(~f=SigItem.of_menhir_ast, items)),
@@ -647,7 +644,6 @@ and Typ: {
     | Unknown(Hole(EmptyHole) | SynSwitch) => UnknownType(EmptyHole)
     | Poly(tp, t) => PolyType(TPat.of_core(tp), of_core(t))
     | Rec(tp, t) => RecType(TPat.of_core(tp), of_core(t))
-    | ProofOf(e) => ProofOfType(Exp.of_core(e))
     | Parens(t) => ParenTyp(of_core(t))
     | Label(s) => LabelType(s)
     | ExplicitNonlabel => (ExplicitNonlabel: AST.typ)
@@ -791,6 +787,54 @@ and Pat: {
     | Projector(_, p) => of_core(p)
     };
   };
+}
+/* The menhir grammar reads a fact's name as a pattern. Anything but a
+   name, a hole or an invalid token goes whole into a multi-hole. */
+and Hyp: {
+  let of_menhir_ast: AST.pat => IndicatedG.hyp;
+  let of_core: IndicatedG.hyp => AST.pat;
+} = {
+  open IndicatedG.Hyp;
+  let rec of_menhir_ast = (pat: AST.pat): IndicatedG.hyp =>
+    switch (pat) {
+    | VarPat(x) => var(x)
+    | EmptyHolePat => empty_hole()
+    | InvalidPat(s) => invalid(s)
+    | IndicationPat(p) => {
+        ...of_menhir_ast(p),
+        annotation: true,
+      }
+    | ParenPat(_)
+    | AscPat(_)
+    | BinHolePat(_)
+    | WildPat
+    | AtomPat(_)
+    | ConstructorPat(_)
+    | TuplePat(_)
+    | ConsPat(_)
+    | ListPat(_)
+    | ApPat(_)
+    | TupLabelPat(_)
+    | LabelPat(_)
+    | ExplicitNonlabel => multi_hole([Pat(Pat.of_menhir_ast(pat))])
+    };
+  let of_core = (h: IndicatedG.hyp): AST.pat =>
+    switch (h.term) {
+    | Var(x) => VarPat(x)
+    | EmptyHole => EmptyHolePat
+    | Invalid(s) => InvalidPat(s)
+    | MultiHole(items) =>
+      BinHoleChain.of_items(
+        ~project=
+          fun
+          | Language.Grammar.Pat(p) => Some(p)
+          | _ => None,
+        ~conv=Pat.of_core,
+        ~mk=(l, r) => AST.BinHolePat(l, r),
+        items,
+      )
+      |> Option.value_or_thunk(~default=BinHoleChain.unsupported)
+    };
 }
 and ModItem: {
   let of_menhir_ast: AST.mod_item => IndicatedG.mod_;

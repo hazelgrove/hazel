@@ -141,6 +141,7 @@ module Typ = {
             InfoDrv(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
             InfoSig(_) |
             InfoMPat(_) |
+            InfoHyp(_) |
             Secondary(_),
           )
         | None => None
@@ -155,13 +156,8 @@ module Typ = {
    * typed entry would suppress the suggestion exactly where it is
    * wanted. "=" (labeled-tuple element) and "{" (module literal)
    * derive singleton/empty products, inconsistent with the n-ary
-   * products in use; "proof_object" derives ProofOf(<hole>), and
-   * ProofOf consistency requires semantic exp equality. */
-  let deliberately_untyped: list(Token.t) = [
-    "=",
-    "{" ++ leading_expander,
-    "proof_object" ++ leading_expander,
-  ];
+   * products in use. */
+  let deliberately_untyped: list(Token.t) = ["=", "{" ++ leading_expander];
 
   let derive_table = (tokens: list(Token.t)): list((Token.t, Typ.t)) =>
     tokens

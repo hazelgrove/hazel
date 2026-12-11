@@ -183,7 +183,6 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
   | ProdProjection(a, b) => all(16, [a, b])
   | ProdExtension(a, b) => all(17, [a, b])
   | Projector(_)
-  | ProofOf(_)
   | Sig(_) => None
   };
 }

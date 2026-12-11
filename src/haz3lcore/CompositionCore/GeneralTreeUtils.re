@@ -374,6 +374,7 @@ let name_occurs_within =
       | InfoMod(_)
       | InfoSig(_)
       | InfoMPat(_)
+      | InfoHyp(_)
       | Secondary(_) => false
       }
     )
