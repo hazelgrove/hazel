@@ -11,6 +11,14 @@ open Poly;
 
 include Grading;
 
+let failed_test_footer = (~subject, err) =>
+  CellCommon.report_footer_view([
+    div(
+      ~attrs=[Attr.class_("test-summary")],
+      [text(EvalResult.View.test_failure_message(~subject, err))],
+    ),
+  ]);
+
 module TestValidationReport = {
   type t = {
     test_results: option(TestResults.t),
@@ -96,14 +104,23 @@ module TestValidationReport = {
         ~signal_textbox_active,
         ~editing_test_val_rep,
         ~eval_pending=false,
+        ~eval_error: option(ProgramResult.error),
         report: t,
         max_points: int,
         max_tests: int,
       ) => {
-    let score_node =
-      eval_pending
-        ? pending_score_view()
-        : score_view(score_of_percent(percentage(report), max_points));
+    let score_summary =
+      switch (eval_error) {
+      | Some(err) => [
+          text(EvalResult.View.test_failure_message(~subject="Tests", err)),
+        ]
+      | None =>
+        let score_node =
+          eval_pending
+            ? pending_score_view()
+            : score_view(score_of_percent(percentage(report), max_points));
+        [score_node] @ textual_summary(report);
+      };
     CellCommon.report_footer_view([
       div(
         ~attrs=[Attr.classes(["test-summary"])],
@@ -192,8 +209,7 @@ module TestValidationReport = {
                   )
                 : div(
                     ~attrs=[Attr.class_("test-text")],
-                    [score_node]
-                    @ textual_summary(report)
+                    score_summary
                     @ [
                       div(
                         ~attrs=[Attr.class_("edit-icon")],
@@ -205,13 +221,10 @@ module TestValidationReport = {
                       ),
                     ],
                   )
-            : div(
-                ~attrs=[Attr.class_("test-text")],
-                [score_node] @ textual_summary(report),
-              ),
+            : div(~attrs=[Attr.class_("test-text")], score_summary),
         ]
         @ (
-          eval_pending
+          eval_pending || Option.is_some(eval_error)
             ? []
             : Option.to_list(
                 report.test_results
@@ -585,6 +598,7 @@ module MutationTestingReport = {
         ~inject_update_mut_test_rep,
         ~select_textbox,
         ~eval_pending=false,
+        ~eval_error: option(ProgramResult.error),
         report: t,
         max_points: int,
       ) => {
@@ -595,19 +609,21 @@ module MutationTestingReport = {
     if (max_points < 0) {
       Node.div([]);
     } else {
-      CellCommon.panel(
-        ~classes=["test-panel"],
-        [
-          CellCommon.caption("Mutation Testing", ~rest=subcaption),
-          individual_reports(
-            report.results,
-            ~editing_mut_test_rep,
-            ~globals,
-            ~select_textbox,
-          ),
-        ],
-        ~footer=
-          Some(
+      let (details, footer) =
+        switch (eval_error) {
+        | Some(err) => (
+            [],
+            failed_test_footer(~subject="Mutation tests", err),
+          )
+        | None => (
+            [
+              individual_reports(
+                report.results,
+                ~editing_mut_test_rep,
+                ~globals,
+                ~select_textbox,
+              ),
+            ],
             summary(
               ~globals,
               ~editing_mut_test_rep,
@@ -618,7 +634,15 @@ module MutationTestingReport = {
               ~report,
               ~max_points,
             ),
-          ),
+          )
+        };
+      CellCommon.panel(
+        ~classes=["test-panel"],
+        [
+          CellCommon.caption("Mutation Testing", ~rest=subcaption),
+          ...details,
+        ],
+        ~footer=Some(footer),
       );
     };
   };
@@ -1052,14 +1076,14 @@ module ImplGradingReport = {
       ) => {
     let score_summary =
       switch (eval_error) {
-      | Some(Timeout) => [
-          text("Hidden tests did not finish. Evaluation timed out."),
+      | Some(err) => [
+          text(
+            EvalResult.View.test_failure_message(
+              ~subject="Hidden tests",
+              err,
+            ),
+          ),
         ]
-      | Some(UnknownException(message))
-          when String.equal(message, Exn.to_string(Stack_overflow)) => [
-          text("Hidden tests did not finish. Stack overflow."),
-        ]
-      | Some(_) => [text("Hidden tests could not finish.")]
       | None =>
         let score_node =
           eval_pending
