@@ -665,6 +665,14 @@ let tests = (
       ],
     ),
     marks_anywhere(
+      "An expected polymorphic type whose binder names a base type steps into its body under the written binder",
+      "let f : poly Int -> Int = (? : poly a -> a) in f",
+      [
+        "Can't shadow type Int",
+        "Expecting type Int but got inconsistent type a",
+      ],
+    ),
+    marks_anywhere(
       "A base-type binder renamed under another of that name is still marked whole",
       "let x : poly Int -> Bool = (? : poly Int -> proof_of let f : poly a -> a = (? : poly Int -> Int) in true end) in x",
       [
@@ -691,9 +699,107 @@ let tests = (
       "Expecting type poly a -> (a, Int) but got inconsistent type poly ? -> (Bool, String)",
     ),
     one_mark_anywhere(
+      "A polymorphic type with a ? binder is marked whole even for a single misfit entry when the expected binder is used",
+      "let f : poly a -> (a, Int) = (? : poly ? -> (Bool, Int)) in f",
+      "Expecting type poly a -> (a, Int) but got inconsistent type poly ? -> (Bool, Int)",
+    ),
+    one_mark_anywhere(
       "A recursive type with a ? binder is stepped into when the expected binder is unused",
       "let x : (rec t -> A + B(Int)) = (? : (rec ? -> A + B(String))) in x",
       "Expecting type Int but got inconsistent type String",
+    ),
+    one_mark_anywhere(
+      "A recursive type whose binder shadows an alias in scope is stepped into",
+      "type t = Int in let x : rec u -> (Int, u) = (? : rec t -> (String, t)) in x",
+      "Expecting type Int but got inconsistent type String",
+    ),
+    test_case(
+      "A recursive type whose binder shadows an alias referenced in the expected type marks the inner part",
+      `Quick,
+      () => {
+        let map =
+          statics(
+            parse_exp(
+              "type t = Int in let x : rec u -> (t, u) = (? : rec t -> (String, t)) in x",
+            ),
+          );
+        let marked =
+          Statics.Map.error_ids(map)
+          |> List.filter_map(~f=id => Statics.Map.lookup(id, map));
+        switch (marked) {
+        | [
+            InfoTyp({
+              user_term: {term: Atom(String), _},
+              marks:
+                [
+                  ExpectationMismatch({
+                    ana: {term: Var(ana_var), _},
+                    syn: {term: Atom(String), _},
+                  }),
+                ],
+              _,
+            }),
+          ] =>
+          check(string, "expected alias", "t", TyVar.written(ana_var))
+        | _ => fail("expected only String marked against t")
+        };
+      },
+    ),
+    one_mark_anywhere(
+      "A recursive type whose binder shadows an alias in scope on both sides is stepped into",
+      "type t = Int in let x : rec t -> (Int, t) = (? : rec t -> (String, t)) in x",
+      "Expecting type Int but got inconsistent type String",
+    ),
+    one_mark_anywhere(
+      "When an outer ? binder cannot absorb the expected binder, a nested polymorphic type is marked whole",
+      "let f : poly a -> poly b -> (a, Int) = (? : poly ? -> poly a -> (?, a)) in f",
+      "Expecting type poly a -> (poly b -> (a, Int)) but got inconsistent type poly ? -> (poly a -> (?, a))",
+    ),
+    one_mark_anywhere(
+      "Compound misfit under an outer ? binder with used expected binder stays in written scope",
+      "let f : poly a -> poly b -> (a, Int) = (? : poly ? -> poly a -> (?, [a])) in f",
+      "Expecting type poly a -> (poly b -> (a, Int)) but got inconsistent type poly ? -> (poly a -> (?, [a]))",
+    ),
+    one_mark_anywhere(
+      "Compound misfit under an outer ? binder with unused expected binder keeps inner written binder name",
+      "let f : poly a -> poly a -> (Int, String) = (? : poly ? -> poly a -> (Int, [a])) in f",
+      "Expecting type String but got inconsistent type [a]",
+    ),
+    one_mark_anywhere(
+      "Compound misfit under a recursive ? binder with used expected binder stays in written scope",
+      "let x : rec a -> rec b -> (a, Int) = (? : rec ? -> rec a -> (?, [a])) in x",
+      "Expecting type rec a -> (rec b -> (a, Int)) but got inconsistent type rec ? -> (rec a -> (?, [a]))",
+    ),
+    one_mark_anywhere(
+      "Nested polymorphic misfit inside a tuple marks the inner poly rather than the root tuple",
+      "let f : (Int, poly a -> poly b -> (a, Int)) = (? : (Int, poly ? -> poly a -> (?, a))) in f",
+      "Expecting type poly a -> (poly b -> (a, Int)) but got inconsistent type poly ? -> (poly a -> (?, a))",
+    ),
+    one_mark_anywhere(
+      "An inner written binder does not capture an outer expected binder under a ? binder",
+      "let f : poly a -> poly b -> (Int, a) = (? : poly ? -> poly a -> (Int, String)) in f",
+      "Expecting type poly a -> (poly b -> (Int, a)) but got inconsistent type poly ? -> (poly a -> (Int, String))",
+    ),
+    one_mark_anywhere(
+      "Compound misfit with an inner written binder matching an outer expected binder is marked whole",
+      "let f : poly a -> poly b -> (Int, (a, Bool)) = (? : poly ? -> poly a -> (Int, (a, String))) in f",
+      "Expecting type poly a -> (poly b -> (Int, (a, Bool))) but got inconsistent type poly ? -> (poly a -> (Int, (a, String)))",
+    ),
+    marks_anywhere(
+      "An expected inner base-type binder under a ? binder does not rename the written binder to a base type",
+      "let f : poly a -> poly Int -> (a, Int) = (? : poly ? -> poly a -> (?, [a])) in f",
+      [
+        "Can't shadow type Int",
+        "Expecting type poly a -> (poly Int -> (a, Int)) but got inconsistent type poly ? -> (poly a -> (?, [a]))",
+      ],
+    ),
+    marks_anywhere(
+      "An expected inner base-type binder with a compound misfit under a ? binder is marked whole",
+      "let f : poly a -> poly Int -> (a, (Int, Bool)) = (? : poly ? -> poly a -> (?, (a, String))) in f",
+      [
+        "Can't shadow type Int",
+        "Expecting type poly a -> (poly Int -> (a, (Int, Bool))) but got inconsistent type poly ? -> (poly a -> (?, (a, String)))",
+      ],
     ),
     marks_anywhere(
       "A sum with a repeated constructor is marked whole",
