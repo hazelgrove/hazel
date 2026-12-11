@@ -161,6 +161,9 @@ let user_type_tests = [
     {|type T = Leaf(Int) + Node(T, T)
 in let f = fun x -> ^^probe(Leaf(x))
 in f(1)|},
+    /* Defensive parenthesization brackets the sum body of a rec: it shares
+       low precedence with the `->` trailing delimiter (see the settings notes
+       in Test_ExpToSegment). Non-recursive sums above stay unparenthesized. */
     Some("rec T -> (+ Leaf(Int) + Node(T, T))"),
   ),
   dynamic_typ_test(
@@ -194,7 +197,7 @@ in [f(true), f(false)]|},
    Driven through segment_and_dynamic_ids with ProjectorInfo.utility, the
    composition the projector runs, because the ids that reach the printer
    come from statics -- which stamps every node with the same Id.invalid.
-   QCheck_Util.arb_typ mints a distinct id per node, so a generator cannot
+   QCheck_Util.arb_typ_full mints a distinct id per node, so a generator cannot
    reach this; it takes a real program. */
 let uncoloured_tiles_test = (name: string, code: string) =>
   test_case(
