@@ -287,19 +287,20 @@ module Update = {
           ~selection=pos,
           model.editors,
         );
-      let cell =
-        switch (DerivationExercise.get_stitched(pos, model.cells)) {
-        | cell_editor => cell_editor
-        | exception (Invalid_argument(_)) => CellEditor.Model.mk(editor)
-        };
+      let cell = DerivationExercise.get_stitched(pos, model.cells);
       let* new_cell =
-        CellEditor.Update.update_main_editor(
+        CellEditor.Update.update(
           ~settings,
           ~read_only=
             !Model.is_editable(pos, ~instructor_mode, ~scratch_mode, model),
-          ~editor,
-          action,
-          cell,
+          MainEditor(action),
+          {
+            ...cell,
+            editor: {
+              ...cell.editor,
+              editor,
+            },
+          },
         );
       {
         ...model,

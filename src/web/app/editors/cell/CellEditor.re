@@ -56,11 +56,25 @@ module Update = {
     | MainEditor(CodeEditable.Update.t)
     | ResultAction(EvalResult.Update.t);
 
-  let update = (~settings, action, model: Model.t) => {
+  /* A [read_only] cell takes only selection actions (see CodeSelectable)
+     on its main editor and quietly ignores edits. Either way the action runs
+     against the cell's calculated statics, so statics-driven moves (go to
+     definition, next problem) work. */
+  let update =
+      (~settings, ~read_only=false, action, model: Model.t)
+      : Updated.t(Model.t) => {
     switch (action) {
     | MainEditor(action) =>
       let* editor =
-        CodeEditable.Update.update(~settings, action, model.editor);
+        if (read_only) {
+          switch (CodeSelectable.Update.convert_action(action)) {
+          | Some(action) =>
+            CodeSelectable.Update.update(~settings, action, model.editor)
+          | None => Updated.return_quiet(model.editor)
+          };
+        } else {
+          CodeEditable.Update.update(~settings, action, model.editor);
+        };
       {
         ...model,
         editor,
@@ -92,34 +106,6 @@ module Update = {
           result: updated.model,
         },
       };
-    };
-  };
-
-  /* Apply a main-editor action to a cell of a mode that keeps each cell's
-     text in a separate [editor]. The action runs against the cell's
-     calculated statics, so statics-driven moves (go to definition, next
-     problem) work. A read-only cell takes only selection actions (see
-     CodeSelectable) and ignores the rest. */
-  let update_main_editor =
-      (~settings, ~read_only, ~editor, action, model: Model.t)
-      : Updated.t(Model.t) => {
-    let code = {
-      ...model.editor,
-      editor,
-    };
-    let* editor =
-      if (read_only) {
-        switch (CodeSelectable.Update.convert_action(action)) {
-        | Some(action) =>
-          CodeSelectable.Update.update(~settings, action, code)
-        | None => Updated.return_quiet(code)
-        };
-      } else {
-        CodeEditable.Update.update(~settings, action, code);
-      };
-    {
-      ...model,
-      editor,
     };
   };
 

@@ -330,18 +330,19 @@ module Update = {
     | Editor(pos, MainEditor(action)) =>
       let editor =
         CodeExercise.main_editor_of_state(~selection=pos, model.editors);
-      let cell =
-        switch (CodeExercise.get_stitched(pos, model.cells)) {
-        | cell_editor => cell_editor
-        | exception (Failure(_)) => CellEditor.Model.mk(editor)
-        };
+      let cell = CodeExercise.get_stitched(pos, model.cells);
       let* new_cell =
-        CellEditor.Update.update_main_editor(
+        CellEditor.Update.update(
           ~settings,
           ~read_only=!CodeExercise.is_editable(pos, ~instructor_mode),
-          ~editor,
-          action,
-          cell,
+          MainEditor(action),
+          {
+            ...cell,
+            editor: {
+              ...cell.editor,
+              editor,
+            },
+          },
         );
       {
         ...model,
