@@ -188,6 +188,70 @@ let sole_hole_cases = [
   sole_hole_case(~name="concave hole in a let body", "let x = 1 in x ⧖ 2"),
 ];
 
+/* Markers inside projector syntax used to survive the recovering parser
+   as literal marker tiles (#2455): the marker swap did not descend into
+   a projector, so `^^fold(¿)` loaded with a `¿` TILE where the program
+   had Grout. The text round-trip cannot see this (the tile prints as
+   `¿` too), so check the structure: the projector's syntax holds Grout
+   and no marker tile is left anywhere. */
+let projector_hole_case = (~name, text) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let rec pieces = (p: Piece.t): list(Piece.t) =>
+        switch (p) {
+        | Tile(t) => [
+            p,
+            ...List.concat_map(List.concat(t.children), ~f=pieces),
+          ]
+        | Projector(pr) => [p, ...pieces(pr.syntax)]
+        | Grout(_)
+        | Secondary(_) => [p]
+        };
+      let all =
+        Zipper.zip(parse_or_fail(text)) |> List.concat_map(~f=pieces);
+      let is_projector: Piece.t => bool =
+        fun
+        | Projector(_) => true
+        | Tile(_)
+        | Grout(_)
+        | Secondary(_) => false;
+      let is_marker_tile: Piece.t => bool =
+        fun
+        | Tile(t) =>
+          Tile.has_label(t, [MarkerParse.default_implicit_hole])
+          || Tile.has_label(t, [Token.concave_hole_marker])
+        | Projector(_)
+        | Grout(_)
+        | Secondary(_) => false;
+      check(
+        bool,
+        "projector reconstructed",
+        true,
+        List.exists(all, ~f=is_projector),
+      );
+      check(
+        bool,
+        "no marker tile left inside the projector",
+        false,
+        List.exists(all, ~f=is_marker_tile),
+      );
+    },
+  );
+
+let projector_hole_cases = [
+  projector_hole_case(~name="hole as projector syntax", "^^fold(¿)"),
+  projector_hole_case(
+    ~name="hole inside projector syntax",
+    "^^fold([1, ¿])",
+  ),
+  projector_hole_case(
+    ~name="concave hole inside projector syntax",
+    "^^fold((1 ⧖ 2))",
+  ),
+];
+
 /* Render an arbitrary `Exp.t` to source text (same path
  * `QCheck_Util.arb_exp` uses for `show`), then parse it. Going through
  * the parser canonicalizes the segment so the fixed-point check is
@@ -663,6 +727,7 @@ let fast_slow_cases =
 let tests = [
   ("TextRoundtrip.TextReproducers", text_reproducer_cases),
   ("TextRoundtrip.SoleHoles", sole_hole_cases),
+  ("TextRoundtrip.ProjectorHoles", projector_hole_cases),
   ("TextRoundtrip.ConcaveMarker", concave_marker_cases),
   ("TextRoundtrip.EditedGrout", edited_grout_cases),
   ("TextRoundtrip.EditedGroutFastSlow", fast_slow_cases),
