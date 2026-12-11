@@ -439,6 +439,24 @@ let tests = (
         );
       },
     ),
+    /* A form missing a delimiter prints no holes for that delimiter's
+       operands. */
+    test_case("An incomplete form reprints as typed", `Quick, () =>
+      List.iter(
+        ~f=
+          text => {
+            let squeeze = s => String.filter(s, ~f=c => !Char.equal(c, ' '));
+            let printed =
+              print_seg(
+                exp_to_segment(
+                  Option.value_exn(Parser.to_term(text, ~root=Exp)),
+                ),
+              );
+            check(string, text, squeeze(text), squeeze(printed));
+          },
+        ["let y", "if 1 then 2", "type t = Int"],
+      )
+    ),
     test_case("Unit type", `Quick, () => {
       check(
         string,
