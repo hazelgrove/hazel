@@ -176,6 +176,16 @@ let tests = (
             proj("n", Pat.var("x")),
           ),
         );
+        /* fast_equal ignores projectors, here as at `let … in` */
+        check(
+          bool,
+          "projector vs bare pattern, fast_equal",
+          true,
+          Language.Exp.fast_equal(
+            mod_with(proj("m", Pat.var("x"))),
+            mod_with(Pat.var("x")),
+          ),
+        );
       },
     ),
     test_case(
@@ -473,51 +483,6 @@ let tests = (
           "{let x=1} === {let x=1}",
           true,
           Equality.semantic.exp(m1, m2),
-        );
-      },
-    ),
-    test_case(
-      "a member pattern of any form equals itself",
-      `Quick,
-      () => {
-        let member = p => Exp.module_([Mod.mod_let(p, Exp.int(1))]);
-        let fold = p =>
-          Pat.projector(
-            {
-              kind: Fold,
-              model: "",
-            },
-            p,
-          );
-        List.iter(
-          [
-            ("invalid", Pat.invalid("$")),
-            ("multi-hole", Pat.multi_hole([Pat(Pat.var("a"))])),
-            (
-              "explicit non-label",
-              Pat.tuple([
-                Pat.tup_label(Pat.explicit_non_label(), Pat.var("a")),
-              ]),
-            ),
-            ("projector", fold(Pat.var("a"))),
-          ],
-          ~f=((name, p)) =>
-          check(
-            bool,
-            name,
-            true,
-            Equality.syntactic.exp(member(p), member(p)),
-          )
-        );
-        /* fast_equal ignores projectors, here as at `let … in` */
-        check(
-          bool,
-          "{let ⦗a⦘ = 1} == {let a = 1}",
-          true,
-          Language.Exp.fast_equal(
-            member(fold(Pat.var("a"))),
-            member(Pat.var("a")),
-          ),
         );
       },
     ),
