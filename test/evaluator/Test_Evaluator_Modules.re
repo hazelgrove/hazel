@@ -257,8 +257,9 @@ let value_errors = (program: string): int =>
 
 let sealing_shadowed_type_program = {|({ type B = Int; let f = fun (y : B) -> y; type B = Bool } : { type B = Bool; let f : Int -> Int })|};
 
-/* `f`'s annotation names the first `B`, Int, by its site, so the member
-   `B` sealing rebinds ahead of `f` does not capture it. */
+/* `f`'s annotation names the first `B`, Int. Sealing drops that item and
+   puts the member `B = Bool` ahead of `f`, so the mention must not stay a
+   `B` the member would capture. */
 let test_sealing_keeps_shadowed_type_mention =
   test_case(
     "Sealing keeps a value's mention of a type the module redefines",
@@ -317,6 +318,43 @@ let test_sealed_value_prints_shadowed_type_apart_from_member =
         ],
       );
     },
+  );
+
+/* A dropped alias defined by another dropped alias is replaced by what
+   that one means. */
+let test_sealing_inlines_chained_local_aliases =
+  test_case(
+    "Sealing replaces a chain of local aliases by what they mean", `Quick, () =>
+    check(
+      string,
+      "f's annotation",
+      "Int",
+      printed_annotation_of_f(
+        printed_with_ascriptions(
+          parse_and_evaluate(
+            {|({ type A = Int; type B = A; let f = fun (y : B) -> y } : { let f : Int -> Int })|},
+          ),
+        ),
+      ),
+    )
+  );
+
+/* A type the signature exposes is kept, and so is its name in values. */
+let test_sealing_keeps_exposed_type_name =
+  test_case(
+    "Sealing keeps the name of a type the signature exposes", `Quick, () =>
+    check(
+      string,
+      "f's annotation",
+      "T",
+      printed_annotation_of_f(
+        printed_with_ascriptions(
+          parse_and_evaluate(
+            {|({ type T = Int; let f = fun (y : T) -> y } : { type T = Int; let f : T -> T })|},
+          ),
+        ),
+      ),
+    )
   );
 
 let test_member_rebound_after_stuck_item =
@@ -596,5 +634,7 @@ let tests = (
     test_sealing_hole_item,
     test_sealing_keeps_shadowed_type_mention,
     test_sealed_value_prints_shadowed_type_apart_from_member,
+    test_sealing_inlines_chained_local_aliases,
+    test_sealing_keeps_exposed_type_name,
   ],
 );
