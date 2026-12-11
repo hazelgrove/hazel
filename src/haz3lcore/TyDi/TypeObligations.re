@@ -86,8 +86,8 @@ let present_of = (inner: Exp.t, info_map: Statics.Map.t): option(int) =>
   | Parens(_) => None
   | _ =>
     switch (Id.Map.find(info_map, Exp.rep_id(inner))) {
-    | Some(Info.InfoExp({elab_syn_ty, ctx, ana, _})) =>
-      let syn = Typ.weak_head_normalize(ctx, elab_syn_ty);
+    | Some(Info.InfoExp({syn_ty, ctx, ana, _})) =>
+      let syn = Typ.weak_head_normalize(ctx, syn_ty);
       switch (Typ.term_of(syn)) {
       | Unknown(_) => Some(1)
       | _ => Typ.is_consistent(ctx, syn, ana) ? None : Some(1)
@@ -119,8 +119,8 @@ let mk = (~commas_at=None, ~junctions=false, site, ~present as k, tys): t => {
 
 let syn_of = (e: Exp.t, info_map): option((Ctx.t, Typ.t)) =>
   switch (Id.Map.find(info_map, Exp.rep_id(e))) {
-  | Some(Info.InfoExp({elab_syn_ty, ctx, _})) =>
-    Some((ctx, Typ.weak_head_normalize(ctx, elab_syn_ty)))
+  | Some(Info.InfoExp({syn_ty, ctx, _})) =>
+    Some((ctx, Typ.weak_head_normalize(ctx, syn_ty)))
   | _ => None
   };
 
@@ -648,8 +648,7 @@ let synthesize_new_sites =
     switch (Tile.label(fn)) {
     | [name] =>
       switch (Id.Map.find(info_map, fn.id)) {
-      | Some(Info.InfoExp({elab_syn_ty, ctx, _})) =>
-        arrow_arg_tys(ctx, elab_syn_ty)
+      | Some(Info.InfoExp({syn_ty, ctx, _})) => arrow_arg_tys(ctx, syn_ty)
       | _ =>
         /* burst-typed name: its id postdates the pass — the BINDING
            doesn't; find it by name in any stale entry's ctx */

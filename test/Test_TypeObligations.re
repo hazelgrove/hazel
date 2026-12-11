@@ -116,14 +116,14 @@ let error_clses = (code, ~reify) =>
 
 let reify_tests = [
   /* the reified term errors exactly as the hand-typed equivalent
-     f(true, ?) would: precise element error + hazel's normal tuple
-     cascade — NOT the raw state's one vague arity error. Reified
+     f(true, ?) would: the precise element error (no tuple cascade
+     since #2849) — NOT the raw state's one vague arity error. Reified
      statics == statics of the materialized program. */
-  test_case("genuine error localizes to element + tuple cascade", `Quick, () =>
+  test_case("genuine error localizes to element", `Quick, () =>
     check(
       string_testable,
       "sites",
-      "Boolean literal | Tuple literal",
+      "Boolean literal",
       error_clses(f2 ++ "f(true¦", ~reify=true),
     )
   ),
@@ -137,7 +137,7 @@ let reify_tests = [
     ~name="genuine element type error survives reification",
     ~code=f2 ++ "f(true¦",
     ~raw=1,
-    ~reified=2,
+    ~reified=1,
   ),
   reify_case(
     ~name="three-arity two owed absorbed",
@@ -242,12 +242,12 @@ let junction_tests = [
     ~reified=0,
   ),
   /* ill-fitting juxtaposed element errors exactly as the hand-typed
-     g(1, 2, ?) would: element + tuple cascade */
+     g(1, 2, ?) would: the element error */
   reify_case(
     ~name="junction reify keeps genuine element error",
     ~code=g3 ++ "g(1  2¦",
     ~raw=1,
-    ~reified=2,
+    ~reified=1,
   ),
 ];
 

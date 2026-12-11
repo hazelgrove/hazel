@@ -1019,32 +1019,30 @@ let y = (1 + ¦?⟪)⟫ in y   CHIPS[]|},
           string_testable,
           "mg1",
           /* last line: end AND in both ghost at the caret, quiver
-             empty (was CHIPS[end]). The `⟪  end` doubled space is
-             the pre-existing indentation-seam pad jank, tracked in
-             the padding-oracle notes. JUDGED improvement, lines 3-4:
+             empty (was CHIPS[end]). JUDGED improvement, lines 3-4:
              `case in` single-spaced — a trailing-space remainder is
              self-separated, no extra pad. */
           {|let f(b : Bool) =
-  ¦  ⟪? in⟫ ?   CHIPS[]
+  ¦? ⟪in ?⟫   CHIPS[]
 let f(b : Bool) =
-   ¦ ⟪c in⟫ ?   CHIPS[]
+  c¦ ⟪in ?⟫   CHIPS[]
 let f(b : Bool) =
-    ¦⟪case in⟫ ?   CHIPS[]
+  ca¦⟪se in ?⟫   CHIPS[]
 let f(b : Bool) =
-    c¦⟪ase in⟫ ?   CHIPS[]
+  cas¦⟪e in ?⟫   CHIPS[]
 let f(b : Bool) =
-    ca¦se ⟪? end in⟫ ?   CHIPS[]
+  case¦ ? ⟪end in ?⟫   CHIPS[]
 let f(b : Bool) =
-    cas¦e ⟪? end in⟫ ?   CHIPS[]
+  case ¦? ⟪end in ?⟫   CHIPS[]
 let f(b : Bool) =
-    case¦ ⟪b end in⟫ ?   CHIPS[]
+  case b¦ ⟪end in ?⟫   CHIPS[]
 let f(b : Bool) =
-    case ¦b⟪a end in⟫ ?   CHIPS[]
+  case ba¦ ⟪end in ?⟫   CHIPS[]
 let f(b : Bool) =
-    case b¦a⟪r end in⟫ ?   CHIPS[]
+  case bar¦ ⟪end in ?⟫   CHIPS[]
 let f(b : Bool) =
-    case bar
-  ¦⟪  end in⟫ ?   CHIPS[]|},
+  case bar
+  ¦⟪end in ?⟫   CHIPS[]|},
           trajectory_in(~ctx="let f(b : Bool) =¦", "\ncase bar\n"),
         )
       ),
@@ -1061,42 +1059,39 @@ let f(b : Bool) =
           /* the space keystroke is TEXT-CONSTANT: the typed space
              splits the merged =>+end+in run, both halves slide to
              the caret, and the same-slid-ref tie resolves by
-             ORIGINAL material order (=> before end in). The en⟫d
-             bracket offset is a harness marker-rendering artifact
-             on multiline states (live styles by id, not string
-             position). */
+             ORIGINAL material order (=> before end in). */
           {|let new_fun(foo: Int, bar: Bool) =
-            case foo
-            | 1 => bar
-   ¦⟪   end i⟫n ?   CHIPS[]
+      case foo
+      | 1 => bar
+   ¦⟪end in ?⟫   CHIPS[]
 let new_fun(foo: Int, bar: Bool) =
-            case foo
-            | 1 => bar
-    ¦⟪    end ⟫in ?   CHIPS[]
+      case foo
+      | 1 => bar
+    ¦⟪end in ?⟫   CHIPS[]
 let new_fun(foo: Int, bar: Bool) =
-            case foo
-            | 1 => bar
-     ¦⟪     end⟫ in ?   CHIPS[]
+      case foo
+      | 1 => bar
+     ¦⟪end in ?⟫   CHIPS[]
 let new_fun(foo: Int, bar: Bool) =
-            case foo
-            | 1 => bar
-      ¦⟪      en⟫d in ?   CHIPS[]
+      case foo
+      | 1 => bar
+      ¦⟪end in ?⟫   CHIPS[]
 let new_fun(foo: Int, bar: Bool) =
-            case foo
-            | 1 => bar
-       ¦   ⟪  | ? => ? en⟫d in ?   CHIPS[]
+      case foo
+      | 1 => bar
+      |¦ ? ⟪=> ? end in ?⟫   CHIPS[]
 let new_fun(foo: Int, bar: Bool) =
-            case foo
-            | 1 => bar
-        ¦  ⟪  | ? => ? en⟫d in ?   CHIPS[]
+      case foo
+      | 1 => bar
+      | ¦? ⟪=> ? end in ?⟫   CHIPS[]
 let new_fun(foo: Int, bar: Bool) =
-            case foo
-            | 1 => bar
-         ¦ ⟪  | _ => ? en⟫d in ?   CHIPS[]
+      case foo
+      | 1 => bar
+      | _¦ ⟪=> ? end in ?⟫   CHIPS[]
 let new_fun(foo: Int, bar: Bool) =
-            case foo
-            | 1 => bar
-          ¦⟪  | _ => ? en⟫d in ?   CHIPS[]|},
+      case foo
+      | 1 => bar
+      | _ ¦⟪=> ? end in ?⟫   CHIPS[]|},
           trajectory_in(
             ~ctx=
               "let new_fun(foo: Int, bar: Bool) =\n    case foo\n    | 1 => bar\n¦",
