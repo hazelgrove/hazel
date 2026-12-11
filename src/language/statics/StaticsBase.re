@@ -416,6 +416,11 @@ let prepend_pat_mark =
   };
 };
 
+/* A type elaboration inserts: canonical, like every type embedded in an
+   elaboration (see Typ.canonicalize). */
+let elab_typ = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
+  Typ.canonicalize(ctx, ty) |> Typ.all_ids_temp;
+
 let elab_ascription_salt = "elab-ascription";
 
 /* `d`, of type `t`, cast to `ty` unless the two are equal up to aliases. The
@@ -428,7 +433,7 @@ let cast_unless_equal = (ctx: Ctx.t, d: Exp.t, t: Typ.t, ty: Typ.t): Exp.t =>
   if (Typ.fast_equal(ty, t) || Typ.equal_up_to_aliases(ctx, ty, t)) {
     d;
   } else {
-    let ty = Typ.canonicalize(ctx, ty) |> Typ.all_ids_temp;
+    let ty = elab_typ(ctx, ty);
     IdTagged.derived(
       ~salt=elab_ascription_salt,
       Exp.rep_id(d),

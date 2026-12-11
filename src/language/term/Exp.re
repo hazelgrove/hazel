@@ -74,6 +74,20 @@ let annotation_trace = (e: t): list(annotation_entry) =>
 let fast_equal_with_annotations =
   Equality.with_annotations(fast_equal_eq).exp;
 
+/* Whether two terms are the same term, one of them perhaps reached at
+   runtime: a list built along another path carries a different element
+   type, which is not part of the term. */
+let fast_equal_ignoring_list_types =
+  Equality.(
+    equality({
+      ...syntactic_settings,
+      ignore_parens: true,
+      ignore_projectors: true,
+      ignore_list_types: true,
+    })
+  ).
+    exp;
+
 let temp: term => t =
   term => {
     term,
