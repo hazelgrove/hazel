@@ -1,5 +1,12 @@
 /* The sidebar: its tab bar and whichever panel is open. */
 
+let active_panel:
+  (
+    ~sidebar: SidebarModel.Settings.t,
+    ~tutorial_reference: option(TutorialReferencePanel.context)
+  ) =>
+  option(SidebarModel.Settings.panel);
+
 let view:
   (
     ~globals: Globals.t,
