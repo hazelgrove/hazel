@@ -885,10 +885,12 @@ let decide =
       | Deferral(_) => get_message(TerminalExp.deferral_exps)
       | Wildcard(AnyExp) =>
         Markdown(
-          "In a stepper filter's pattern, `$e` matches any expression.",
+          "In a stepper filter's pattern or a focus selector, `$e` matches any expression.",
         )
       | Wildcard(AnyValue) =>
-        Markdown("In a stepper filter's pattern, `$v` matches any value.")
+        Markdown(
+          "In a stepper filter's pattern or a focus selector, `$v` matches any value.",
+        )
       | ExplicitNonlabel => Prose("Explicitly unlabeled entry")
       | Atom(Bool(b)) => get_message(TerminalExp.bool_exps(b))
       | Atom(Int(i)) => get_message(TerminalExp.int_exps(i))

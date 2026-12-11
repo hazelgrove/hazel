@@ -4,6 +4,10 @@ type cls =
   | EmptyHole
   | MultiHole
   | Seq
+  | AxiomStep
+  | EvalStep
+  | Focus
+  | Forall
   | Parens;
 
 include TermBase.Proof;
@@ -25,7 +29,11 @@ let rec cls_of_term: Grammar.proof_term('a) => cls =
   | MultiHole(_) => MultiHole
   | Seq(_, _) => Seq
   /* As `Exp.cls_of_term` does, report the form inside the parens. */
-  | Parens(p) => cls_of_term(p.term);
+  | Parens(p) => cls_of_term(p.term)
+  | AxiomStep(_) => AxiomStep
+  | Forall(_, _) => Forall
+  | EvalStep => EvalStep
+  | Focus(_) => Focus;
 
 /* The docs panel's title for a step: what the user types for it. */
 let show_cls: cls => string =
@@ -34,7 +42,11 @@ let show_cls: cls => string =
   | MultiHole => "Broken proof"
   | EmptyHole => "? (unfinished proof)"
   | Seq => "; (one step, then the next)"
-  | Parens => "Parenthesized proof";
+  | AxiomStep => "rewrite"
+  | Forall => "forall"
+  | Parens => "Parenthesized proof"
+  | EvalStep => "step"
+  | Focus => "at";
 
 /* Ignores parens and projectors, as `Exp.fast_equal` does. */
 let fast_equal =
@@ -52,9 +64,13 @@ let children = (p: t): list(t) =>
   switch (p.term) {
   | EmptyHole
   | Invalid(_)
-  | MultiHole(_) => []
+  | MultiHole(_)
+  | AxiomStep(_)
+  | EvalStep => []
   | Seq(p1, p2) => [p1, p2]
-  | Parens(body) => [body]
+  | Focus({body, _})
+  | Parens(body)
+  | Forall(_, body) => [body]
   };
 
 /* Is any step of this proof a hole? Holes in a step's arguments don't
@@ -65,5 +81,9 @@ let rec has_hole = (p: t): bool =>
   | Invalid(_)
   | MultiHole(_) => true
   | Seq(_)
-  | Parens(_) => List.exists(~f=has_hole, children(p))
+  | Parens(_)
+  | AxiomStep(_)
+  | EvalStep
+  | Focus(_)
+  | Forall(_) => List.exists(~f=has_hole, children(p))
   };

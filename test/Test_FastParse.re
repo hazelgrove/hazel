@@ -129,6 +129,15 @@ let rejected = (name, txt) =>
     )
   });
 
+/* The stepper writes `$e` metavariables into focus selectors. */
+let metavariable_selector = {|let rev = fun xs -> case xs | [] => [] | x :: t => rev(t) @ [x] end in
+
+theorem rev_nil = rev([]) == [] proof
+  at $e([]) do step end;
+  rewrite refl end
+in
+rev_nil|};
+
 let tests = (
   "FastParse",
   [
@@ -288,6 +297,8 @@ let tests = (
       "case {let b = a}",
     ),
     semantic("case with ctor pats", "case a | Down(x, y) => x | Up => 0 end"),
+    verbatim("focus selector with a metavariable", metavariable_selector),
+    semantic("focus selector with a metavariable", metavariable_selector),
     rejected("unbalanced brace", "let m = { let a = 1 in m"),
     test_case("projector trigger materializes", `Quick, () => {
       switch (

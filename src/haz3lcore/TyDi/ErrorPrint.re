@@ -156,11 +156,15 @@ let exp_mark_to_string =
   let common_from_core = () => core_mark_string(~cls, ctx, ana, m);
   switch (m) {
   | Free(name) => "Variable " ++ name ++ " is not bound"
+  | FreeHypothesis(name) => "Hypothesis " ++ name ++ " is not in scope"
+  | AxiomSlotNotHypothesis(_) => "Axiom slot must reference a hypothesis by name"
   | InexhaustiveMatch(_) => "Match is not exhaustive"
   | IsDeferral(InAp) => "(internal)"
   | IsDeferral(_) => "Unused deferral"
   | IsWildcard(w) =>
-    "Wildcard " ++ Exp.wildcard_token(w) ++ " is only allowed in a filter"
+    "Wildcard "
+    ++ Exp.wildcard_token(w)
+    ++ " is only allowed in a filter or selector"
   | IsBadPartialAp(NoDeferredArgs) => "Bad partial application"
   | IsBadPartialAp(ArityMismatch(_)) => "Bad partial application"
   | BuiltinError(ArgumentMustBeTuple) => "Argument must be a tuple"
