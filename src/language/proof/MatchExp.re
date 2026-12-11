@@ -474,3 +474,26 @@ let match_exp =
 let equal_modulo = (~defs: Environment.t(Exp.t), a: Exp.t, b: Exp.t): bool =>
   match_exp(~statics=ProofStatics.empty, ~defs, ~exp_r_ctx=[], a, b)
   |> Option.is_some;
+
+/* The equations `a == b` in `e` whose sides match, which reflexivity
+ * closes. */
+let find_refls = (~statics, ~defs, e) => {
+  let refls = ref([]);
+  let _ =
+    Exp.map_term(
+      ~f_exp=
+        (cont, exp) => {
+          switch (exp |> Exp.term_of) {
+          | BinOp(Poly(Equals), e1, e2)
+              when
+                match_exp(~statics, ~defs, ~exp_r_ctx=[], e1, e2)
+                |> Option.is_some =>
+            refls := [exp, ...refls^];
+            cont(exp);
+          | _ => cont(exp)
+          }
+        },
+      e,
+    );
+  refls^;
+};
