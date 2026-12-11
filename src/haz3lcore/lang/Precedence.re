@@ -53,71 +53,87 @@ let neg = 25;
 // _____ ** 2
 let power = 26 |> right_associative;
 // 2 ** _____
+// _____ << 2
+/* Bit operations sit between `**` and `*`, in Motoko's order: shifts
+   and rotations, then xor, and, or (Motoko's `^`, `&`, `|`). Motoko
+   makes the shifts non-associative; the tile grammar has no such
+   level, so they are left-associative, as in C and OCaml. */
+let shift = 27 |> left_associative;
+// 1 << _____
+// _____ ~ 1
+let bit_xor = 28 |> left_associative;
+// 1 ~ _____
+// _____ & 1
+let bit_and = 29 |> left_associative;
+// 1 & _____
+// _____ .|. 1
+let bit_or = 30 |> left_associative;
+// 1 .|. _____
 // 6 / _____
-let mult = 27 |> left_associative;
-let not_ = 27;
+let mult = 31 |> left_associative;
+let not_ = 31;
 // _____ / 6
 // 4 - _____
-let plus = 28 |> left_associative;
+let plus = 32 |> left_associative;
 // _____ - 4
 // _____ :: []
-let cons = 29 |> right_associative;
+let cons = 33 |> right_associative;
 // 1 :: _____
 // [1,2] @ _____
-let concat = 30 |> right_associative;
+let concat = 34 |> right_associative;
 // _____ @ [1,2]
 // x == _____
-let eqs = 31 |> left_associative;
+let eqs = 35 |> left_associative;
 // _____ == x
 // _____ && true
-let and_ = 32 |> right_associative;
+let and_ = 36 |> right_associative;
 // true && _____
 // _____ || false
-let or_ = 33 |> right_associative;
+let or_ = 37 |> right_associative;
 
 // Derivation Mode Only
 // A /\ B \/ C ==> D
 // ((A /\ B) \/ C) ==> D
-let impl = 34;
+let impl = 38;
 // false || _____
-let concave_grout = 34;
+let concave_grout = 38;
 
 // ===== SEMICOLON (tightest structural form) =====
 // Sequences naturally extend into bodies of let/fun/if/case
 // _____ ; ()
-let semi = 35 |> right_associative;
+let semi = 39 |> right_associative;
 // () ; _____
 
 // ===== STRUCTURAL FORMS =====
-let if_ = 36;
-let fun_ = 37;
+let if_ = 40;
+let fun_ = 41;
 // fun x -> _____
 
-let lab = 39;
+let lab = 43;
 
-let case_ = 42;
+let case_ = 46;
 
-let comma = 44;
+let comma = 48;
 
 /* Let looser than commas so can do `let x = 1 in x, x */
-let let_ = 45;
+let let_ = 49;
 // let x = 3 in _____
 
 /* Rules looser than commas so can do `case a,b | _ => ... */
-let rule_sep = 46;
+let rule_sep = 50;
 
 /* Module-level semicolon: looser than let/type so that
    `let x = 1; let y = 2` parses as two separate module items,
    not as `let x = (1; let y = 2)` */
-let mod_seq = 47;
+let mod_seq = 51;
 
 // Derivation Mode Only
 // Exp : Typ (HasType)
 // Exp => Typ (Synthesis)
 // Exp <= Typ (Analysis)
-let ann = 48;
+let ann = 52;
 
-let min = 49;
+let min = 53;
 
 let compare = (p1: t, p2: t): int =>
   (-1) * Int.compare((p1 :> int), (p2 :> int));
@@ -144,6 +160,13 @@ let of_bin_op: Language.Operators.op_bin => t =
     | LessThanOrEqual => eqs
     | GreaterThan => eqs
     | GreaterThanOrEqual => eqs
+    | BitAnd => bit_and
+    | BitOr => bit_or
+    | BitXor => bit_xor
+    | ShiftLeft
+    | ShiftRight
+    | RotateLeft
+    | RotateRight => shift
     }
   | Float(op) =>
     switch (op) {

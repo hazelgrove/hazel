@@ -215,8 +215,10 @@ let is_potential_token = t =>
   if (match(regexp("^>"), t)) {
     /* This case is necessary due to the ambiguity between operators
      * beginning with `>` and `>` as closing delimiter for type ap;.
-     * e.g. `map@<a>==1 has an ambiguous lex otherwise*/
+     * e.g. `map@<a>==1 has an ambiguous lex otherwise. `>>` is shift
+     * right, so `f@<T>>x` needs a space after the `>`. */
     String.equal(t, ">")
+    || String.equal(t, ">>")
     || String.equal(t, ">=")
     || String.equal(t, ">.")
     || String.equal(t, ">=.");
