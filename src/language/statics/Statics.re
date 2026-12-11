@@ -5121,7 +5121,26 @@ and proof_to_info_map =
    read from there because `NewAxioms` depends on this module; keep the
    two in sync. */
 let initial_theorems: list(Ctx.theorem_entry) =
-  ["refl", "impl_def", "and_comm"]
+  [
+    "refl",
+    "impl_def",
+    "and_comm",
+    "or_comm",
+    "and_assoc",
+    "or_assoc",
+    "demorgan_and",
+    "demorgan_or",
+    "and_true",
+    "and_false",
+    "or_true",
+    "or_false",
+    "not_not",
+    "impl_true",
+    "true_impl",
+    "false_impl",
+    "nil_app",
+    "cons_app",
+  ]
   |> List.map(~f=name =>
        Ctx.{
          name,

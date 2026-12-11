@@ -321,6 +321,16 @@ let proven = [
     {|theorem t = forall p -> forall q -> (p ==> q) == (!p || q) proof at p ==> q do rewrite impl_def end end; at (!p || q) == (!p || q) do rewrite refl end end in t|},
   ),
   (
+    "the built-in axiom nil_app",
+    "t",
+    {|theorem t = forall m: [Int] -> [] @ m == m proof at [] @ m do rewrite nil_app end end; rewrite refl end in t|},
+  ),
+  (
+    "the built-in axiom cons_app",
+    "t",
+    {|theorem t = forall x: Int -> forall l: [Int] -> forall m: [Int] -> (x :: l) @ m == x :: (l @ m) proof at (x :: l) @ m do rewrite cons_app end end; rewrite refl end in t|},
+  ),
+  (
     "a pattern target: $e == $e",
     "t",
     {|theorem t = 1 == 1 proof at $e == $e do rewrite refl end end in t|},
