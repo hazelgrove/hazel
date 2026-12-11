@@ -1984,21 +1984,19 @@ let sync =
             Float.round_down(s.down_at.x /. font_metrics.col_width),
           );
         Id.Map.fold(
-          measured.tiles,
-          ~init=None,
-          ~f=(~key as id, ~data as shards, found) =>
-            switch (found) {
-            | Some(_) => found
-            | None =>
-              shards
-              |> List.find_map(~f=((i, m: Measured.measurement)) =>
-                   m.origin.row == row
-                   && m.last.row == row
-                   && m.origin.col <= col
-                   && col < m.last.col
-                     ? Some((id, i)) : None
-                 )
-            },
+          measured.tiles, ~init=None, ~f=(~key as id, ~data as shards, found) =>
+          switch (found) {
+          | Some(_) => found
+          | None =>
+            shards
+            |> List.find_map(~f=((i, m: Measured.measurement)) =>
+                 m.origin.row == row
+                 && m.last.row == row
+                 && m.origin.col <= col
+                 && col < m.last.col
+                   ? Some((id, i)) : None
+               )
+          }
         );
       };
       let (grab_id, grab_shard) =

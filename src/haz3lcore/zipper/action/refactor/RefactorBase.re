@@ -1007,7 +1007,10 @@ let dedupe_ids = (e: Exp.t): Exp.t => {
           dedupe_healed := dedupe_healed^ + 1;
           refresh_ids(e);
         } else {
-          List.iter(~f=id => seen := Id.Map.set(seen^, ~key=id, ~data=()), ids);
+          List.iter(
+            ~f=id => seen := Id.Map.set(seen^, ~key=id, ~data=()),
+            ids,
+          );
           cont(e);
         };
       },

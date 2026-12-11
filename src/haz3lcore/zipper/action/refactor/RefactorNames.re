@@ -84,7 +84,8 @@ let mentions_typ_names = (names: list(string), e: Exp.t): bool => {
       ~f_typ=
         (cont, t: Typ.t) => {
           switch (IdTagged.term_of(t)) {
-          | Var(y) when List.mem(names, TyVar.written(y), ~equal=String.equal) =>
+          | Var(y)
+              when List.mem(names, TyVar.written(y), ~equal=String.equal) =>
             found := true
           | _ => ()
           };

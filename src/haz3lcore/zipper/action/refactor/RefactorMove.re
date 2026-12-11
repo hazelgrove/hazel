@@ -784,7 +784,11 @@ let absorb_lines =
       switch (head_var_pat(dissolved_head), head_var_pat(sp)) {
       | (Some(d), Some(s)) =>
         binder_redirect :=
-          Id.Map.set(binder_redirect^, ~key=Pat.rep_id(d), ~data=Pat.rep_id(s))
+          Id.Map.set(
+            binder_redirect^,
+            ~key=Pat.rep_id(d),
+            ~data=Pat.rep_id(s),
+          )
       | _ => ()
       };
       Some((scope', Pat.rep_id(sp)));

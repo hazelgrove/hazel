@@ -84,7 +84,7 @@ let inline_let_impl: impl = {
                     )
                   | _ => false
                   }
-                )
+                );
               | _ => false
               };
             };
@@ -490,7 +490,9 @@ let typ_mentions = (names: list(string), t: Typ.t): bool => {
       ~f_typ=
         (cont, t: Typ.t) => {
           switch (IdTagged.term_of(t)) {
-          | Var(y) when List.mem(names, TyVar.written(y), ~equal=String.equal) => found := true
+          | Var(y)
+              when List.mem(names, TyVar.written(y), ~equal=String.equal) =>
+            found := true
           | _ => ()
           };
           cont(t);
@@ -879,11 +881,13 @@ let annotation_unambiguous =
             if (List.exists(
                   ~f=
                     n =>
-                      List.exists(c.entries, ~f=
-                        fun
-                        | Ctx.TVarEntry({name, _}) =>
-                          String.equal(TyVar.written(name), n)
-                        | _ => false
+                      List.exists(
+                        c.entries,
+                        ~f=
+                          fun
+                          | Ctx.TVarEntry({name, _}) =>
+                            String.equal(TyVar.written(name), n)
+                          | _ => false,
                       ),
                   tpat_names(tp),
                 )) {
@@ -2065,7 +2069,8 @@ let rename_typ_pairs =
   /* names statics reports as unbound type references: a constructor
      inside a sum definition is not a type mention */
   let unbound =
-    Id.Map.fold(info_map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+    Id.Map.fold(
+      info_map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
       switch (info) {
       | InfoTyp({user_term: {term: Var(x), _}, ctx, _})
           when Ctx.lookup_tvar(ctx, x) == None && Info.is_error(info) => [
