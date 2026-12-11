@@ -6,6 +6,69 @@ open Util;
 let tests = (
   "Statics.Sums",
   [
+    Alcotest.test_case(
+      "constructor missing its argument in a let pattern",
+      `Quick,
+      () => {
+        let marks =
+          {|
+type T = +X(Int) in
+let X = fun x -> X(x) in
+?
+|}
+          |> parse_exp
+          |> statics
+          |> errors
+          |> List.concat_map(~f=snd);
+        Alcotest.(check(bool))(
+          "X is marked as missing its argument",
+          true,
+          List.mem(
+            marks,
+            Language.Mark.ConstructorMissingArg("X"),
+            ~equal=Poly.equal,
+          ),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "constructor missing its argument in a case pattern",
+      `Quick,
+      () => {
+        let marks =
+          {|
+type T = +X(Int)+Y in
+case (Y : T)
+| X => 1
+| Y => 2
+end
+|}
+          |> parse_exp
+          |> statics
+          |> errors
+          |> List.concat_map(~f=snd);
+        Alcotest.(check(bool))(
+          "X is marked as missing its argument",
+          true,
+          List.mem(
+            marks,
+            Language.Mark.ConstructorMissingArg("X"),
+            ~equal=Poly.equal,
+          ),
+        );
+      },
+    ),
+    fully_consistent_typecheck(
+      "constructor applied to its argument in a pattern",
+      {|
+type T = +X(Int)+Y in
+case (Y : T)
+| (X)(n) => n
+| Y => 2
+end
+|},
+      Some(int()),
+    ),
     fully_consistent_typecheck(
       "nested_sum_constructors",
       {|

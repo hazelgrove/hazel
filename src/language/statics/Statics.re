@@ -3061,6 +3061,8 @@ and upat_to_info_map =
       ~co_ctx,
       ~ancestors: Info.ancestors,
       ~duplicate_bindings: list(string)=[],
+      // whether the pattern is the head of an application
+      ~applied: bool=false,
       ~ana: Typ.t=Unknown(Internal) |> Typ.temp,
       ~under_ascription: bool=false,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
@@ -3163,6 +3165,7 @@ and upat_to_info_map =
         ~ctx=ctx,
         ~co_ctx=co_ctx,
         ~duplicate_bindings=[],
+        ~applied=false,
         ~ana=ana,
         ~under_ascription=false,
         upat: Pat.t,
@@ -3174,6 +3177,7 @@ and upat_to_info_map =
       ~co_ctx,
       ~ancestors=ancestors_inclusive,
       ~duplicate_bindings,
+      ~applied,
       ~ana,
       ~under_ascription,
       ~probe_ids,
@@ -3872,7 +3876,8 @@ and upat_to_info_map =
         m,
       )
     | Parens(p) =>
-      let (p, p_elab, m) = go(~ctx, ~ana, p, ~duplicate_bindings, m);
+      let (p, p_elab, m) =
+        go(~ctx, ~ana, p, ~duplicate_bindings, ~applied, m);
       add(
         ~elab_term=Parens(p_elab) |> rewrap,
         ~elab_syn_ty=p.elab_syn_ty,
@@ -3884,7 +3889,8 @@ and upat_to_info_map =
         m,
       );
     | Projector(data, p) =>
-      let (p, p_elab, m) = go(~ctx, ~ana, p, ~duplicate_bindings, m);
+      let (p, p_elab, m) =
+        go(~ctx, ~ana, p, ~duplicate_bindings, ~applied, m);
       add(
         ~elab_term=Projector(data, p_elab) |> rewrap,
         ~elab_syn_ty=p.elab_syn_ty,
@@ -3898,6 +3904,15 @@ and upat_to_info_map =
     | Constructor(ctr, ty) =>
       let (syn_ctr, cms_ctr) =
         ConstructorStaticsHelpers.syn_marks_ctr(ctx, ctr, ana, ty);
+      /* A constructor that takes an argument is only well-formed as the
+         head of an application. */
+      let cms_ctr =
+        switch (Typ.weak_head_normalize(ctx, syn_ctr).term) {
+        | Arrow(_) when !applied && List.is_empty(cms_ctr) => [
+            Mark.ConstructorMissingArg(ctr),
+          ]
+        | _ => cms_ctr
+        };
       let elab_ty =
         switch (
           ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, ctr),
@@ -3919,7 +3934,7 @@ and upat_to_info_map =
     | Ap(fn, arg) =>
       let ctr = Pat.ctr_name(fn);
       let fn_ana = Arrow(syn, ana) |> Typ.temp;
-      let (fn', fn_elab, m) = go(~ctx, ~ana=fn_ana, fn, m);
+      let (fn', fn_elab, m) = go(~ctx, ~ana=fn_ana, ~applied=true, fn, m);
       let m = {
         switch (ctr) {
         | Some(_) => m
