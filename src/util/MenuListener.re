@@ -55,6 +55,90 @@ let transition =
   | (false, _) => Ignore
   };
 
+/* The listener's state, apart from the DOM, so its life cycle can be tested.
+ * `'e` is the effect type. */
+module State = {
+  type t('e) = {
+    /* Whose menu is open, and the closures from its latest render. */
+    mutable owner: option(string),
+    /* A thunk, not a prebuilt effect: `local(action)` runs the update
+     * eagerly, so defer it to when the menu actually closes. */
+    mutable on_close: option(unit => 'e),
+    mutable on_key: option(string => option('e)),
+    mutable opened_at: float,
+  };
+
+  /* Grace period after open so the same click that opened the menu
+   * doesn't immediately close it via the document listener. */
+  let grace_ms = 50.0;
+
+  let create = (): t('e) => {
+    owner: None,
+    on_close: None,
+    on_key: None,
+    opened_at: 0.0,
+  };
+
+  let clear = (s: t('e)): unit => {
+    s.owner = None;
+    s.on_close = None;
+    s.on_key = None;
+  };
+
+  let sync =
+      (
+        s: t('e),
+        ~now: float,
+        ~owner: string,
+        ~menu_open: bool,
+        ~on_close: unit => 'e,
+        ~handle_key: option(string => option('e)),
+      )
+      : transition => {
+    let t = transition(~active=s.owner, ~owner, ~menu_open);
+    switch (t) {
+    | Activate =>
+      s.owner = Some(owner);
+      s.on_close = Some(on_close);
+      s.on_key = handle_key;
+      s.opened_at = now;
+    | Refresh =>
+      /* Still open: refresh closures in case inject changed. */
+      s.on_close = Some(on_close);
+      s.on_key = handle_key;
+    | Deactivate => clear(s)
+    | Ignore => ()
+    };
+    t;
+  };
+
+  /* An outside click or blur: the effect that closes the open menu. The
+   * listener lets go at once rather than waiting for the owner to render
+   * closed, as the owner may render under another key or not at all; if
+   * the menu stays open, its next sync activates it again. A menu that has
+   * left the DOM is dropped without its close effect. */
+  let close = (s: t('e), ~now: float, ~menu_in_dom: bool): option('e) =>
+    switch (s.on_close) {
+    | None => None
+    | Some(_) when Float.(now -. s.opened_at <= grace_ms) => None
+    | Some(on_close) =>
+      clear(s);
+      menu_in_dom ? Some(on_close()) : None;
+    };
+
+  /* A key press: the open menu's effect for it, if it handles the key. A
+   * menu that has left the DOM (its owner unmounted while open) is dropped
+   * and the key passes through. */
+  let key = (s: t('e), ~menu_in_dom: bool, key: string): option('e) =>
+    switch (s.on_key) {
+    | None => None
+    | Some(_) when !menu_in_dom =>
+      clear(s);
+      None;
+    | Some(handle) => handle(key)
+    };
+};
+
 let has_ancestor_with_class =
     (elem: Js.t(Dom_html.element), class_name: string): bool => {
   let class_js = Js.string(class_name);
@@ -75,24 +159,20 @@ let has_ancestor_with_class =
 };
 
 module Make = (C: Config) => {
-  /* Thunk, not a prebuilt effect: `local(action)` runs the update eagerly, so
-   * defer it to when the menu actually closes, not every sync. */
-  let close_effect: ref(option(unit => Effect.t(unit))) = ref(None);
-  let on_key: ref(option(string => option(Effect.t(unit)))) = ref(None);
-  let active_owner: ref(option(string)) = ref(None);
-  /* Grace period after open so the same click that opened the menu
-   * doesn't immediately close it via the document listener. */
-  let opened_at: ref(float) = ref(0.0);
+  let state: State.t(Effect.t(unit)) = State.create();
   let listener_attached: ref(bool) = ref(false);
 
+  let now = (): float => Js.Unsafe.global##.performance##now();
+
+  let menu_in_dom = (): bool =>
+    Js.Opt.test(
+      Dom_html.document##querySelector(Js.string("." ++ C.menu_class)),
+    );
+
   let execute_close = () =>
-    switch (close_effect^) {
+    switch (State.close(state, ~now=now(), ~menu_in_dom=menu_in_dom())) {
+    | Some(effect) => Effect.Expert.handle(effect)
     | None => ()
-    | Some(on_close) =>
-      let now = Js.Unsafe.global##.performance##now();
-      if (Float.(now -. opened_at^ > 50.0)) {
-        Effect.Expert.handle(on_close());
-      };
     };
 
   let scroll_selected_into_view = () => {
@@ -171,22 +251,18 @@ module Make = (C: Config) => {
       if (C.supports_keys) {
         let key_handler =
           Js.wrap_callback((evt: Js.t(Dom_html.keyboardEvent)) =>
-            if (Option.is_some(active_owner^)) {
-              let key =
-                evt##.key
-                |> Js.Optdef.to_option
-                |> Option.map(~f=Js.to_string);
-              switch (key, on_key^) {
-              | (Some(k), Some(handle)) =>
-                switch (handle(k)) {
-                | Some(effect) =>
-                  Dom.preventDefault(evt);
-                  Dom_html.stopPropagation(evt);
-                  Effect.Expert.handle(effect);
-                | None => ()
-                }
-              | _ => ()
-              };
+            switch (evt##.key |> Js.Optdef.to_option) {
+            | None => ()
+            | Some(k) =>
+              switch (
+                State.key(state, ~menu_in_dom=menu_in_dom(), Js.to_string(k))
+              ) {
+              | Some(effect) =>
+                Dom.preventDefault(evt);
+                Dom_html.stopPropagation(evt);
+                Effect.Expert.handle(effect);
+              | None => ()
+              }
             }
           );
         let _ =
@@ -227,26 +303,21 @@ module Make = (C: Config) => {
       )
       : unit => {
     setup();
-    switch (transition(~active=active_owner^, ~owner, ~menu_open)) {
-    | Activate =>
-      close_effect := Some(on_close);
-      on_key := handle_key;
-      active_owner := Some(owner);
-      opened_at := Js.Unsafe.global##.performance##now();
-      if (C.scroll_into_view) {
-        scroll_selected_into_view();
-      };
-    | Deactivate =>
-      close_effect := None;
-      on_key := None;
-      active_owner := None;
-    | Refresh =>
-      /* Still open — refresh closures in case inject changed. */
-      close_effect := Some(on_close);
-      on_key := handle_key;
-      if (C.scroll_into_view) {
-        scroll_selected_into_view();
-      };
+    switch (
+      State.sync(
+        state,
+        ~now=now(),
+        ~owner,
+        ~menu_open,
+        ~on_close,
+        ~handle_key,
+      )
+    ) {
+    | Activate
+    | Refresh when C.scroll_into_view => scroll_selected_into_view()
+    | Activate
+    | Refresh
+    | Deactivate
     | Ignore => ()
     };
   };

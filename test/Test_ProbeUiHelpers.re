@@ -1,9 +1,7 @@
 open Alcotest;
-open Haz3lcore;
 
-/* Pure helpers behind the probe drawer's menus and scroll compensation:
-   Menu.fit_direction, MenuListener.transition and
-   RefractorShift.above_locus_delta_rows. */
+/* Pure helpers behind the probe drawer's menus: Menu.fit_direction and
+   MenuListener's state. */
 
 /* --- Menu.fit_direction --- */
 
@@ -142,201 +140,7 @@ let fit_tests = [
   ),
 ];
 
-/* --- RefractorShift.above_locus_delta_rows --- */
-
-/* Probes whose terms span the given rows; the rule reads the term's LAST
-   row (a drawer follows it). */
-let id_a = Id.mk();
-let id_b = Id.mk();
-let id_c = Id.mk();
-let id_missing = Id.mk();
-
-let measured_with = (rows: list((Id.t, int, int))): Measured.t => {
-  ...Measured.empty,
-  secondary:
-    List.fold(rows, ~init=Id.Map.empty, ~f=(acc, (id, first_row, last_row)) =>
-      Id.Map.set(
-        acc,
-        ~key=id,
-        ~data=
-          Measured.mk_measurement(
-            {
-              row: first_row,
-              col: 0,
-            },
-            {
-              row: last_row,
-              col: 5,
-            },
-          ),
-      )
-    ),
-};
-
-let rows_map = (l: list((Id.t, int))): Id.Map.t(int) =>
-  List.fold(l, ~init=Id.Map.empty, ~f=(acc, (id, n)) =>
-    Id.Map.set(acc, ~key=id, ~data=n)
-  );
-
-let delta = (~prev, ~curr, ~measured, ~locus_row) =>
-  Web.RefractorShift.above_locus_delta_rows(
-    ~prev=rows_map(prev),
-    ~curr=rows_map(curr),
-    ~measured=measured_with(measured),
-    ~locus_row,
-  );
-
-let shift_tests = [
-  test_case("above_locus: no change is zero", `Quick, () =>
-    check(
-      int,
-      "unchanged",
-      0,
-      delta(
-        ~prev=[(id_a, 3)],
-        ~curr=[(id_a, 3)],
-        ~measured=[(id_a, 0, 1)],
-        ~locus_row=5,
-      ),
-    )
-  ),
-  test_case("above_locus: a drawer growing above counts", `Quick, () =>
-    check(
-      int,
-      "grew",
-      2,
-      delta(
-        ~prev=[(id_a, 3)],
-        ~curr=[(id_a, 5)],
-        ~measured=[(id_a, 0, 1)],
-        ~locus_row=5,
-      ),
-    )
-  ),
-  test_case("above_locus: a drawer shrinking above is negative", `Quick, () =>
-    check(
-      int,
-      "shrank",
-      -2,
-      delta(
-        ~prev=[(id_a, 5)],
-        ~curr=[(id_a, 3)],
-        ~measured=[(id_a, 0, 1)],
-        ~locus_row=5,
-      ),
-    )
-  ),
-  test_case("above_locus: a drawer below the locus is ignored", `Quick, () =>
-    check(
-      int,
-      "below",
-      0,
-      delta(
-        ~prev=[(id_a, 3)],
-        ~curr=[(id_a, 8)],
-        ~measured=[(id_a, 7, 9)],
-        ~locus_row=5,
-      ),
-    )
-  ),
-  test_case(
-    "above_locus: a drawer on the locus row is not above it", `Quick, () =>
-    check(
-      int,
-      "same row",
-      0,
-      delta(
-        ~prev=[],
-        ~curr=[(id_a, 4)],
-        ~measured=[(id_a, 5, 5)],
-        ~locus_row=5,
-      ),
-    )
-  ),
-  test_case(
-    "above_locus: the term's last row decides, not its first",
-    `Quick,
-    () => {
-      /* starts above the locus, ends at it */
-      check(
-        int,
-        "spans the locus",
-        0,
-        delta(
-          ~prev=[],
-          ~curr=[(id_a, 4)],
-          ~measured=[(id_a, 2, 5)],
-          ~locus_row=5,
-        ),
-      );
-      /* ends one row above the locus */
-      check(
-        int,
-        "ends just above",
-        4,
-        delta(
-          ~prev=[],
-          ~curr=[(id_a, 4)],
-          ~measured=[(id_a, 2, 4)],
-          ~locus_row=5,
-        ),
-      );
-    },
-  ),
-  test_case(
-    "above_locus: opening and closing drawers",
-    `Quick,
-    () => {
-      check(
-        int,
-        "opened (key appears)",
-        6,
-        delta(
-          ~prev=[],
-          ~curr=[(id_a, 6)],
-          ~measured=[(id_a, 0, 0)],
-          ~locus_row=5,
-        ),
-      );
-      check(
-        int,
-        "closed (key disappears)",
-        -6,
-        delta(
-          ~prev=[(id_a, 6)],
-          ~curr=[],
-          ~measured=[(id_a, 0, 0)],
-          ~locus_row=5,
-        ),
-      );
-    },
-  ),
-  test_case(
-    "above_locus: sums drawers above, skipping those below", `Quick, () =>
-    check(
-      int,
-      "sum",
-      1,
-      delta(
-        ~prev=[(id_a, 2), (id_b, 3)],
-        ~curr=[(id_a, 5), (id_b, 1), (id_c, 9)],
-        ~measured=[(id_a, 0, 1), (id_b, 2, 3), (id_c, 6, 6)],
-        ~locus_row=5,
-      ),
-    )
-  ),
-  test_case(
-    "above_locus: a drawer missing from the measurement is ignored", `Quick, () =>
-    check(
-      int,
-      "unmeasured",
-      0,
-      delta(~prev=[], ~curr=[(id_missing, 4)], ~measured=[], ~locus_row=5),
-    )
-  ),
-];
-
-/* --- MenuListener.transition --- */
+/* --- MenuListener.transition and State --- */
 
 let transition_str = (t: Util.MenuListener.transition): string =>
   switch (t) {
@@ -421,7 +225,109 @@ let listener_tests = [
   ),
 ];
 
+/* A table's column menu, opened at time 0, whose Enter runs its first
+   item (Drop Column). Effects are strings. */
+let open_column_menu = (~owner) => {
+  let s = Util.MenuListener.State.create();
+  let _: Util.MenuListener.transition =
+    Util.MenuListener.State.sync(
+      s,
+      ~now=0.0,
+      ~owner,
+      ~menu_open=true,
+      ~on_close=() => "close",
+      ~handle_key=Some(k => String.equal(k, "Enter") ? Some("drop") : None),
+    );
+  s;
+};
+
+let effect = option(string);
+
+let state_tests = [
+  /* Many mode keys the live table by sample; switching to One renders the
+     same table under the probe's key, which never deactivates the old one. */
+  test_case(
+    "menu listener: a click outside lets go even if the owner's key changes",
+    `Quick,
+    () => {
+      let s = open_column_menu(~owner="p-s0");
+      check(
+        effect,
+        "click outside closes",
+        Some("close"),
+        Util.MenuListener.State.close(s, ~now=100.0, ~menu_in_dom=true),
+      );
+      check_transition(
+        "renders as One",
+        ~active=s.owner,
+        ~owner="p",
+        ~menu_open=false,
+        "ignore",
+      );
+      check(
+        effect,
+        "Enter passes through",
+        None,
+        Util.MenuListener.State.key(s, ~menu_in_dom=false, "Enter"),
+      );
+    },
+  ),
+  test_case(
+    "menu listener: a menu that left the page is dropped on the next key",
+    `Quick,
+    () => {
+      let s = open_column_menu(~owner="p");
+      check(
+        effect,
+        "menu gone",
+        None,
+        Util.MenuListener.State.key(s, ~menu_in_dom=false, "Enter"),
+      );
+      check(option(string), "no owner", None, s.owner);
+      check(
+        effect,
+        "a later menu-shaped element doesn't revive it",
+        None,
+        Util.MenuListener.State.key(s, ~menu_in_dom=true, "Enter"),
+      );
+    },
+  ),
+  test_case(
+    "menu listener: the opening click doesn't close the menu",
+    `Quick,
+    () => {
+      let s = open_column_menu(~owner="p");
+      check(
+        effect,
+        "within grace",
+        None,
+        Util.MenuListener.State.close(s, ~now=10.0, ~menu_in_dom=true),
+      );
+      check(
+        effect,
+        "still handles keys",
+        Some("drop"),
+        Util.MenuListener.State.key(s, ~menu_in_dom=true, "Enter"),
+      );
+    },
+  ),
+  test_case(
+    "menu listener: an outside click after unmount skips the close effect",
+    `Quick,
+    () => {
+      let s = open_column_menu(~owner="p");
+      check(
+        effect,
+        "no close effect",
+        None,
+        Util.MenuListener.State.close(s, ~now=100.0, ~menu_in_dom=false),
+      );
+      check(option(string), "no owner", None, s.owner);
+    },
+  ),
+];
+
 let tests = (
   "ProbeUiHelpers",
-  List.concat([fit_tests, shift_tests, listener_tests]),
+  List.concat([fit_tests, listener_tests, state_tests]),
 );
