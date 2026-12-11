@@ -98,16 +98,20 @@ module Discharge = {
   /* The fact among `among` (by default the facts in scope,
    * `SemanticCtx.facts`) equal to `goal`, up to `strip_eq_true`: as
    * written, or else once the definitions they name are unfolded where
-   * they differ. */
+   * they differ. With `proven`, a theorem not proven is passed over: it
+   * can be reverted, but discharges nothing. */
   let lookup =
-      (~among=?, ctx: SemanticCtx.t, goal: Exp.t)
+      (~proven=false, ~among=?, ctx: SemanticCtx.t, goal: Exp.t)
       : option((Var.t, Id.t, Exp.t)) => {
     let among =
       Option.value_or_thunk(among, ~default=() => SemanticCtx.facts(ctx));
     let goal_nf = strip_eq_true(goal);
     let find = same =>
-      List.find(among, ~f=((_name, _id, fact)) =>
-        same(fact, goal) || same(strip_eq_true(fact), goal_nf)
+      List.find(among, ~f=((_name, id, fact)) =>
+        switch (proven, SemanticCtx.verdict(ctx, id)) {
+        | (true, Some(Unfinished | Refuted)) => false
+        | _ => same(fact, goal) || same(strip_eq_true(fact), goal_nf)
+        }
       );
     switch (find(Exp.fast_equal)) {
     | Some(_) as found => found
@@ -191,7 +195,7 @@ module Discharge = {
           },
         Lazy.force(substituted),
       );
-    switch (lookup(ctx, goal)) {
+    switch (lookup(~proven=true, ctx, goal)) {
     | Some((_, fact_id, _)) => Obligation.Remote(fact_id)
     | None when is_closed() && !has_fixpoint() =>
       is_true(Some(evaluate(~step, ~env=SemanticCtx.get_env(ctx), goal)))
@@ -479,6 +483,12 @@ module Axiom = {
       ProofSyntax.exp_to_name(equality)
       |> Result.of_option(~error=ProofMark.MalformedEqualityName);
     let* _ = cited_name(~ctx, equality);
+    let* () =
+      switch (SemanticCtx.cited_verdict(ctx, equality)) {
+      | Some(Refuted) => Error(ProofMark.CitesRefuted(equality))
+      | Some(Proven | Unfinished)
+      | None => Ok()
+      };
     /* A non-variable `with <var>` slot is reported like an unknown binder
      * name. */
     let* instantiation =
@@ -513,7 +523,22 @@ module Axiom = {
           ~f=Discharge.obligation(~step, ~ctx, ~origin, ~kind=Definedness),
           domain_conditions,
         );
-    Ok((rewritten(out), obligations));
+    let citation =
+      switch (Ctx.lookup_theorem(SemanticCtx.get_ctx(ctx), equality)) {
+      | Some({id, prop: Some(statement), _})
+          when Poly.equal(SemanticCtx.verdict(ctx, id), Some(Unfinished)) => [
+          Discharge.obligation(
+            ~step,
+            ~ctx,
+            ~origin,
+            ~kind=Citation,
+            statement,
+          ),
+        ]
+      | Some(_)
+      | None => []
+      };
+    Ok((rewritten(out), obligations @ citation));
   };
 };
 
