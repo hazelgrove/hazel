@@ -214,26 +214,37 @@ let destroy_line_selection = (z: t, ~root): t =>
 /* Delete from caret to start of line (Cmd+Backspace). Inside a multiline
  * comment, Select.to_linebreak steps by character and stops at the
  * comment's internal linebreak; normalizing keeps the rest of the comment.
- * Elsewhere select by token, stopping at a multiline comment that ends on
- * this row, then delete that comment's part of the row, keeping its
- * closing delimiter. */
+ * On the comment's first row, delete back to its opening delimiter; from
+ * just after it, continue as from before the comment. Elsewhere select
+ * by token, stopping at a multiline comment that ends on this row, then
+ * delete that comment's part of the row, keeping its closing delimiter. */
 let delete_to_line_start = (z: t, ~root): option(t) => {
-  let z = Zipper.unselect(z);
-  let on_continuation_row =
+  let z =
+    Selection.is_empty(z.selection) ? z : Move.pre_unselect(Line(Left), z);
+  let in_multiline_comment =
     switch (z.caret, Zipper.caret_token(z)) {
     | (Inner(idx), Some(token)) when Zipper.multiline_step(Left, z) =>
-      String.contains(fst(Token.split_nth(token, idx + 1)), '\n')
-    | (Inner(_) | Outer, _) => false
+      Some((idx, fst(Token.split_nth(token, idx + 1))))
+    | (Inner(_) | Outer, _) => None
     };
   let row_start = ((left, _) as neighbors) =>
     Zipper.linebreak_on(Left, neighbors) || is_multiline_comment(left);
+  let rec select_chars = (n, z) =>
+    n <= 0
+      ? Some(z)
+      : Option.bind(Select.local_by_char(Left, z), ~f=select_chars(n - 1));
   let* z =
-    if (on_continuation_row) {
-      Select.to_linebreak(Left, z);
-    } else if (row_start(Zipper.generalized_neighbors(z))) {
-      Some(z);
-    } else {
-      Zipper.do_until(Select.local(Left), row_start, z);
+    switch (in_multiline_comment) {
+    | Some((_, before)) when String.contains(before, '\n') =>
+      Select.to_linebreak(Left, z)
+    | Some((idx, _)) when idx > 0 => select_chars(idx, z)
+    | Some(_)
+    | None =>
+      let z =
+        Option.is_some(in_multiline_comment)
+          ? Zipper.Caret.set(Outer, z) : z;
+      row_start(Zipper.generalized_neighbors(z))
+        ? Some(z) : Zipper.do_until(Select.local(Left), row_start, z);
     };
   let z = destroy_line_selection(z, ~root);
   switch (z.caret, Zipper.generalized_neighbor(Left, z)) {

@@ -665,6 +665,91 @@ let tests = (
       Parser.set_segment_cache(None, "");
       check(string, "segment paste", expected, printed(pasted));
     }),
+    run("Cmd+/ on a mixed row ending inside a comment stays valid", () => {
+      /* the line selection stops at the comment's internal linebreak */
+      List.iter(
+        [
+          ("1 + # first\nsecond #\n2", 0),
+          ("1 + # first\nsecond #\n2", 6),
+          ("1 + # first\nsecond # + 2", 0),
+          ("1 + # first\nsecond #", 0),
+        ],
+        ~f=((text, col)) => {
+          let z = at(text, 0, col) |> perform(_, [ToggleLineComment]);
+          check(string, "unchanged", text, printed(z));
+          check_point(0, 11, z);
+          let z = perform(z, [Insert("x")]);
+          check_point(0, 12, z);
+        },
+      );
+      let text = "let x = 1 in # first\nsecond #\nx";
+      let z = at(text, 0, 0);
+      let z =
+        Select.to_point(
+          ~measured=measure(z),
+          ~goal=
+            Point.{
+              row: 0,
+              col: 3,
+            },
+          z,
+        )
+        |> Option.value_exn
+        |> perform(_, [ToggleLineComment]);
+      check(string, "selection", text, printed(z));
+      check_point(0, 20, z);
+    }),
+    run("Cmd+/ on a blank row inside a comment unwraps it", () => {
+      let unspaced = z =>
+        String.filter(printed(z), ~f=c => !Char.equal(c, ' '));
+      let z =
+        at("# first\n\nthird #", 1, 0) |> perform(_, [ToggleLineComment]);
+      check(string, "top level", "first\n\nthird", unspaced(z));
+      let z =
+        at("let f = fun x ->\n  #1 +\n\n  2# in f", 2, 0)
+        |> perform(_, [ToggleLineComment]);
+      check(string, "indented", "letf=funx->\n1+\n\n2inf", unspaced(z));
+    }),
+    run("Cmd+Backspace on a comment's first row keeps its opening #", () => {
+      let delete = (text, row, col) =>
+        at(text, row, col) |> perform(_, [Destruct(Line(Left))]);
+      let z = delete("1 +\n  # first\n  second #", 1, 6);
+      check(string, "indented", "1 +\n  #rst\n  second #", printed(z));
+      check_point(1, 3, z);
+      let z = perform(z, [Destruct(Line(Left))]);
+      check(string, "then the indent", "1 +\n#rst\n  second #", printed(z));
+      let z = delete("let x = 1 in # first\n  second #", 0, 17);
+      check(
+        string,
+        "after code",
+        "let x = 1 in #rst\n  second #",
+        printed(z),
+      );
+      /* `+` has no left operand here, so a hole precedes it: `# c` opens at
+         column 9 */
+      let text = "# a\n  b # + # c\n  d #";
+      let z = delete(text, 1, 11);
+      check(string, "chained", "# a\n  b # + #c\n  d #", printed(z));
+      let z = delete(text, 1, 10);
+      check(string, "just after #", "# a\n## c\n  d #", printed(z));
+    }),
+    run("Cmd+Backspace with a selection ending inside a comment", () => {
+      let z = at("1 + # first\nsecond #\n2", 0, 0);
+      let z =
+        Select.to_point(
+          ~measured=measure(z),
+          ~goal=
+            Point.{
+              row: 0,
+              col: 8,
+            },
+          z,
+        )
+        |> Option.value_exn
+        |> perform(_, [Destruct(Line(Left))]);
+      check(string, "from the focus", "1 + #rst\nsecond #\n2", printed(z));
+      check_point(0, 5, z);
+    }),
     Test_FastParse.verbatim(
       "fast parse keeps multiline comment",
       "let x = # a\n\n  b # 1 in x",
