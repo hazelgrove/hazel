@@ -6,8 +6,8 @@ description: >
 # Two paths. When the cached `_opam` switch was built from this lock file by
 # this recipe (almost every run), it is complete: restoring it and loading the
 # environment recorded with it is all a job needs, so the fast path skips
-# setup-ocaml (whose `opam init` alone took ~40 s), the archive repository
-# clone and the no-op `opam install` -- about 70 s per job. Anything else takes
+# setup-ocaml (whose `opam init` alone took ~40 s), the opam repository
+# setup and the no-op `opam install` -- about 70 s per job. Anything else takes
 # the slow path, the full install as before, and dev saves the result with its
 # environment recorded, so the next run is fast again.
 #
@@ -77,15 +77,14 @@ runs:
         # restored over this one.
         restore-keys: ${{ runner.os }}-opam-5.4.1-
 
-    # The opam archive, Jane Street's repository (v0.18 previews) and
-    # opam-overlay/, as in `make deps`.
+    # Jane Street's repository (v0.18 previews) and opam-overlay/, as in
+    # `make deps`.
     - name: Add Hazel's opam repositories
       if: steps.opam-cache-exact.outputs.cache-hit != 'true'
       shell: bash
       run: |
         eval $(opam env)
         export OPAMYES=1
-        opam repo add archive git+https://github.com/ocaml/opam-repository-archive
         scripts/opam-repos.sh
 
     - name: Install dependencies
