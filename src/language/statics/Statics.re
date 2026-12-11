@@ -1551,7 +1551,7 @@ and uexp_to_info_map =
                let add = add;
              }),
             m,
-            arg_values,
+            args,
           )
         | None =>
           let num_args = List.length(args);

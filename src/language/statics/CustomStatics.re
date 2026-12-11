@@ -695,11 +695,12 @@ let custom_statics_deferred_ap =
       kind: Ctx.custom_statics,
       module S: ExpressionStatics,
       m: Map.t,
-      args: list(Exp.t),
+      entries: list(TupleEntry.t(Exp.t)),
     ) => {
+  let args = List.map(~f=TupleEntry.value, entries);
   S.(
-    switch (kind, args) {
-    | (ProjectLabels | SelectLabels | OmitLabels, [tup, ...labels])
+    switch (kind, Util.OptUtil.traverse(TupleEntry.unlabeled_value, entries)) {
+    | (ProjectLabels | SelectLabels | OmitLabels, Some([tup, ...labels]))
         when !List.is_empty(labels) =>
       let (tup_info, _, m) = uexp_to_info_map(~ctx, ~ana=syn, tup, m);
       let (_, m) = validate_label_arguments((module S), ~ctx, labels, m);
@@ -711,7 +712,7 @@ let custom_statics_deferred_ap =
         m,
       );
 
-    | (GroupByLabel, [table, pivot_label]) =>
+    | (GroupByLabel, Some([table, pivot_label])) =>
       let (table_info, _, m) = uexp_to_info_map(~ctx, ~ana=syn, table, m);
       let (_, m) =
         validate_label_arguments((module S), ~ctx, [pivot_label], m);
@@ -723,7 +724,7 @@ let custom_statics_deferred_ap =
         m,
       );
 
-    | (ToLvs | OmitAllLabels, [arg]) =>
+    | (ToLvs | OmitAllLabels, Some([arg])) =>
       let (arg_info, _, m) = uexp_to_info_map(~ctx, ~ana=syn, arg, m);
 
       add(
@@ -734,8 +735,7 @@ let custom_statics_deferred_ap =
       );
 
     // Arity error cases
-    | (ProjectLabels | SelectLabels | OmitLabels, [])
-    | (ProjectLabels | SelectLabels | OmitLabels, [_]) =>
+    | (ProjectLabels | SelectLabels | OmitLabels, None | Some([] | [_])) =>
       let (args_info, m) = analyze_args_syn((module S), ~ctx, args, m);
       let combined_co_ctx =
         List.fold_left(
@@ -751,9 +751,7 @@ let custom_statics_deferred_ap =
         m,
       );
 
-    | (GroupByLabel, [])
-    | (GroupByLabel, [_])
-    | (GroupByLabel, [_, _, ..._]) =>
+    | (GroupByLabel, None | Some([] | [_] | [_, _, _, ..._])) =>
       let (args_info, m) = analyze_args_syn((module S), ~ctx, args, m);
       let combined_co_ctx =
         List.fold_left(
