@@ -126,7 +126,7 @@ module PlainTests = {
         Builtins.ctx_init(Some(Int)),
         parse_exp(source),
       );
-    Id.Map.bindings(info) |> List.map(~f=snd);
+    Id.Map.data(info);
   };
 
   let u1: Exp.t = Exp.int(8);
