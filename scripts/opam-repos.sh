@@ -4,13 +4,19 @@
 # run this; it only changes the current switch's repository selection
 # (--this-switch), never other switches, and is safe to re-run.
 #
-#  - hazel-overlay: opam-overlay/ in this repository, ranked first. It shadows
-#    a few package versions with small patches (see opam-overlay/README.md).
-#  - hazel-janestreet: Jane Street's own opam repository, which publishes the
-#    v0.18 preview packages (Bonsai/virtual_dom for js_of_ocaml 6) that are not
-#    on opam.ocaml.org yet. Pinned to a commit so `opam update` can't move it;
-#    bump JANESTREET_COMMIT (and regenerate the lock file) to take a newer
+#  - hazel-overlay-<checkout>: opam-overlay/ in this checkout, ranked first. It
+#    shadows a few package versions with small patches (see
+#    opam-overlay/README.md).
+#  - hazel-janestreet-<commit>: Jane Street's own opam repository, which publishes
+#    the v0.18 preview packages (Bonsai/virtual_dom for js_of_ocaml 6) that are
+#    not on opam.ocaml.org yet. Pinned to a commit so `opam update` can't move
+#    it; bump JANESTREET_COMMIT (and regenerate the lock file) to take a newer
 #    preview. Ranked last.
+#
+# opam repository names are global (shared by all switches), so each name
+# identifies its contents: the overlay's names the checkout it lives in and
+# Jane Street's names the commit. Two checkouts (or branches pinning different
+# previews) then never repoint each other's switches.
 set -eu
 
 OCAML_VERSION=5.4.1
@@ -26,17 +32,24 @@ if [ "$have" != "$OCAML_VERSION" ]; then
   exit 1
 fi
 
-# add_repo NAME URL RANK. Repository names are global to opam, so a name that
-# another checkout (or an older version of this script) registered is first
-# pointed at URL; `add` then selects it for this switch at RANK.
-add_repo() {
-  if opam repository list --all --short | grep -qx "$1"; then
-    opam repository set-url "$1" "$2"
-  fi
+# select_repo NAME URL RANK PREFIX: select repository NAME (at URL) for this
+# switch at RANK, first deselecting (for this switch only) any other
+# repository whose name starts with PREFIX, i.e. what this script selected
+# before for another checkout or Jane Street commit, or under the fixed names
+# it used to use.
+select_repo() {
+  for r in $(opam repository list --this-switch --short); do
+    case "$r" in
+      "$1") ;;
+      "$4"*) opam repository remove "$r" --this-switch ;;
+    esac
+  done
   opam repository add "$1" "$2" --this-switch --rank="$3"
 }
 
-add_repo hazel-overlay "$ROOT/opam-overlay" 1
-add_repo hazel-janestreet \
-  "git+https://github.com/janestreet/opam-repository.git#$JANESTREET_COMMIT" -1
+checkout_id="$(printf '%s' "$ROOT" | cksum | cut -d' ' -f1)"
+select_repo "hazel-overlay-$checkout_id" "$ROOT/opam-overlay" 1 hazel-overlay
+select_repo "hazel-janestreet-$(echo "$JANESTREET_COMMIT" | cut -c1-12)" \
+  "git+https://github.com/janestreet/opam-repository.git#$JANESTREET_COMMIT" \
+  -1 hazel-janestreet
 opam repository list --this-switch
