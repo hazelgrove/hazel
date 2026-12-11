@@ -43,16 +43,17 @@ open Grammar;
    literal. We replace that placeholder with a real deterministic id
    so each argument pattern is well-formed once it becomes a `Fun`
    parameter. */
+let argument = (fn: Pat.t, arg: Pat.t): Pat.t =>
+  Id.is_nullary_ap_flag(IdTagged.ids(arg))
+    ? (Tuple([]): Pat.term) |> IdTagged.fresh_deterministic(Pat.rep_id(fn))
+    : arg;
+
+let fun_id = (arg: Pat.t): Id.t => Id.next(Pat.rep_id(arg));
+
 let match_inner_binder = (pat: Pat.t): option((Pat.t, list(Pat.t))) => {
   let rec go = (pat, args) =>
     switch (IdTagged.term_of(pat)) {
-    | Ap(fn, arg) =>
-      let arg =
-        Id.is_nullary_ap_flag(IdTagged.ids(arg))
-          ? (Tuple([]): Pat.term)
-            |> IdTagged.fresh_deterministic(Pat.rep_id(fn))
-          : arg;
-      go(fn, [arg, ...args]);
+    | Ap(fn, arg) => go(fn, [argument(fn, arg), ...args])
     /* A name annotated with the function's type, as module lowering
        writes it for a member with a signature. */
     | Var(_)
@@ -112,7 +113,7 @@ let rewrite =
       ~f=
         (args, body) =>
           (Fun(args, body, None, None): Exp.term)
-          |> IdTagged.fresh_deterministic(Pat.rep_id(args)),
+          |> IdTagged.mk_internal([fun_id(args)]),
       ~init=def_in_fun,
     );
   let (_, rewrap) = Exp.unwrap(orig_let);
@@ -132,6 +133,24 @@ let rewrite =
    wrappers are tagged `Pat(ApFunc)` ("Function definition") so the
    inspector renders them with the same clean "var-like" shape
    regardless of whether the user wrote a return-type annotation. */
+let surface_of = (pat: Pat.t): list((Id.t, Id.t)) => {
+  let rec spine = (pat: Pat.t) =>
+    switch (IdTagged.term_of(pat)) {
+    | Ap(fn, written) =>
+      let arg = argument(fn, written);
+      let ap = Pat.rep_id(pat);
+      let unit =
+        Id.is_nullary_ap_flag(IdTagged.ids(written))
+          ? [(Pat.rep_id(arg), ap)] : [];
+      [(fun_id(arg), ap), ...unit] @ spine(fn);
+    | _ => []
+    };
+  switch (IdTagged.term_of(pat)) {
+  | Asc(inner, _) => spine(inner)
+  | _ => spine(pat)
+  };
+};
+
 let add_binder_infos =
     (m: StaticsBase.Map.t, ~user_pat: Pat.t, ~f_name: Pat.t)
     : StaticsBase.Map.t => {

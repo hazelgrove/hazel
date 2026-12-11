@@ -34,8 +34,18 @@ let parts = (ty: Typ.t): list(Typ.t) =>
   | Var(_)
   | ExplicitNonlabel
   | Label(_)
-  | ProofOf(_)
-  | Sig(_) => []
+  | ProofOf(_) => []
+  | Sig(items) =>
+    List.filter_map(items, ~f=(item: Sig.t) =>
+      switch (item.term) {
+      | SigType(_, t)
+      | SigLet({term: Asc(_, t), _}) => Some(t)
+      | SigLet(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) => None
+      }
+    )
   };
 
 let rec fully_stamped = (ty: Typ.t): bool =>
@@ -88,9 +98,26 @@ let sources = (map: StaticsBase.Map.t, ids: list(Id.t)): list(Id.t) => {
         Id.Map.set(acc, ~key=stamp_of(key), ~data=key)
       )
     );
+  let surface =
+    lazy(
+      Id.Map.fold(map, ~init=Id.Map.empty, ~f=(~key as _, ~data, acc) =>
+        switch (data) {
+        | InfoExp({user_term: {term: Let(p, _, _), _}, _})
+            when Option.is_some(FunctionSugar.detect(p)) =>
+          List.fold(
+            FunctionSugar.surface_of(p), ~init=acc, ~f=(acc, (id, ap)) =>
+            Id.Map.set(acc, ~key=id, ~data=ap)
+          )
+        | _ => acc
+        }
+      )
+    );
   List.filter_map(ids, ~f=id =>
     Id.Map.mem(map, id) ? Some(id) : Id.Map.find(Lazy.force(stamped), id)
   )
+  |> List.map(~f=id =>
+       Option.value(Id.Map.find(Lazy.force(surface), id), ~default=id)
+     )
   |> List.filter_map(~f=id =>
        Option.map(Id.Map.find(map, id), ~f=StaticsBase.Info.id_of)
      )
@@ -106,23 +133,38 @@ let marks = (sources: list(Id.t)): Id.Set.t =>
   );
 
 let rec mentions = (marked: Id.Set.t, ty: Typ.t): bool =>
-  List.exists(IdTagged.ids(ty), ~f=id => Id.Set.mem(marked, id))
-  || List.exists(parts(ty), ~f=mentions(marked));
-
-let is_source = (map: StaticsBase.Map.t, id: Id.t): bool =>
-  switch (Id.Map.find(map, id)) {
-  | Some(InfoTyp(_)) => true
-  | Some(InfoExp({syn_ty, elab_syn_ty, _})) =>
-    mentions(marks([id]), syn_ty) || mentions(marks([id]), elab_syn_ty)
-  | Some(InfoPat({ty, _})) => mentions(marks([id]), ty)
-  | _ => false
+  switch (Typ.term_of(ty)) {
+  | Parens(t)
+  | Projector(_, t) => mentions(marked, t)
+  | _ =>
+    List.exists(IdTagged.ids(ty), ~f=id => Id.Set.mem(marked, id))
+    || List.exists(parts(ty), ~f=mentions(marked))
   };
 
-let rec strip_parens = (e: Exp.t): Exp.t =>
-  switch (e.term) {
-  | Parens(e) => strip_parens(e)
-  | _ => e
-  };
+let recorded_types: Info.t => list(Typ.t) =
+  fun
+  | InfoExp({ana, syn_ty, elab_syn_ty, _}) => [ana, syn_ty, elab_syn_ty]
+  | InfoPat({ana, syn_ty, elab_syn_ty, ty, _}) => [
+      ana,
+      syn_ty,
+      elab_syn_ty,
+      ty,
+    ]
+  | InfoTyp(_)
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | InfoDrv(_)
+  | Secondary(_) => [];
+
+let is_source = (map: StaticsBase.Map.t, id: Id.t): bool => {
+  let marked = marks([id]);
+  Id.Map.mem(map, id)
+  && Id.Map.exists(map, ~f=info =>
+       List.exists(recorded_types(info), ~f=mentions(marked))
+     );
+};
 
 let binder_of = (map: StaticsBase.Map.t, id: Id.t): option(Id.t) =>
   switch (Id.Map.find(map, id)) {
@@ -134,16 +176,28 @@ let binder_of = (map: StaticsBase.Map.t, id: Id.t): option(Id.t) =>
   | _ => None
   };
 
+let rec bound_name = (p: Pat.t): Pat.t =>
+  switch (p.term) {
+  | Parens(p)
+  | Projector(_, p)
+  | Asc(p, _) => bound_name(p)
+  | _ => p
+  };
+
 let definition_of = (map: StaticsBase.Map.t, binder: Id.t): option(Id.t) =>
   switch (Id.Map.find(map, binder)) {
   | Some(InfoPat({ancestors, _})) =>
     switch (
-      List.find(ancestors, ~f=id => !Id.equal(id, binder))
-      |> Option.bind(~f=parent => Id.Map.find(map, parent))
+      List.find_map(ancestors, ~f=id =>
+        switch (Id.Map.find(map, id)) {
+        | Some(InfoExp(info)) => Some(info)
+        | _ => None
+        }
+      )
     ) {
-    | Some(InfoExp({user_term: {term: Let(p, def, _), _}, _}))
-        when Id.equal(Pat.rep_id(p), binder) =>
-      Some(Exp.rep_id(strip_parens(def)))
+    | Some({user_term: {term: Let(p, def, _), _}, _})
+        when Id.equal(Pat.rep_id(bound_name(p)), binder) =>
+      Some(Exp.rep_id(Exp.strip_wrappers(def)))
     | _ => None
     }
   | _ => None

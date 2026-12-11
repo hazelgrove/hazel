@@ -164,10 +164,10 @@ let lookup_alias = (ctx: t, name: TyVar.t): option(TermBase.Typ.t) =>
   | Some(Singleton(ty)) => Some(ty)
   | Some(Abstract) => None
   | None =>
-    Some(
-      (Unknown(Hole(Invalid(TyVar.written(name)))): TermBase.Typ.term)
-      |> IdTagged.fresh,
-    )
+    Some({
+      term: Unknown(Hole(Invalid(TyVar.written(name)))),
+      annotation: IdTagged.IdTag.temp(),
+    })
   };
 
 let add_ctrs = (ctx: t, name: TyVar.t, ctrs: TermBase.Typ.sum_map): t => {

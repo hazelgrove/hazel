@@ -4120,7 +4120,8 @@ and resolved_utyp_to_info_map =
         ok(
           Message.WHNormalizedTo({
             unnormalized: utyp,
-            whnormalized: Typ.product_extension(t1s, t2s) |> Typ.fresh,
+            whnormalized:
+              TypSource.descendant(utyp, Typ.product_extension(t1s, t2s)),
           }),
         )
       | (Prod(_), _) =>

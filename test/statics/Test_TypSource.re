@@ -256,6 +256,61 @@ let unit_tests = [
     },
   ),
   test_case(
+    "the binding chain looks through annotated and parenthesised binders",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        "let x = 1 in let y : Int = x in y",
+        "let x = 1 in let (y) = (x) in y",
+      ],
+      ~f=s => {
+        let (_, map) = check_exp(s);
+        let use = List.hd_exn(var_uses("y", map));
+        check(
+          list(
+            Alcotest.testable(Fmt.using(Id.to_string, Fmt.string), Id.equal),
+          ),
+          s,
+          binders_named("y", map) @ binders_named("x", map),
+          TypSource.binders(map, use),
+        );
+      },
+    )
+  ),
+  test_case(
+    "a mismatched pattern and an analysing form are sources",
+    `Quick,
+    () => {
+      let (e, map) = check_exp("case 1 | true => 2 end");
+      let pat =
+        switch (e.term) {
+        | Match(_, [(p, _)]) => Pat.rep_id(p)
+        | _ => Id.invalid
+        };
+      check(bool, "pattern", true, TypSource.is_source(map, pat));
+      let (e, map) = check_exp("if ? then 1 else 2");
+      check(bool, "if", true, TypSource.is_source(map, Exp.rep_id(e)));
+    },
+  ),
+  test_case(
+    "a type wrapper is not a source",
+    `Quick,
+    () => {
+      let (e, map) = check_exp("let x : (Int) = 1 in x");
+      let (parens, inner) =
+        switch (e.term) {
+        | Let({term: Asc(_, {term: Parens(t), _} as p), _}, _, _) => (
+            Typ.rep_id(p),
+            Typ.rep_id(t),
+          )
+        | _ => (Id.invalid, Id.invalid)
+        };
+      check(bool, "parens", false, TypSource.is_source(map, parens));
+      check(bool, "inner", true, TypSource.is_source(map, inner));
+    },
+  ),
+  test_case(
     "an annotation is the source of a parameter",
     `Quick,
     () => {
@@ -426,6 +481,13 @@ let corpus = [
   "type T = + A + B(Int) in A",
   "type T = + A + B(Int) in B(1)",
   "type T = + A + B(Int) in B",
+  "let f(x : Int) = x + 1 in f",
+  "let f() = 1 in f",
+  "let f(x)(y : Bool) = x in f",
+  "let x = 1 in let y : Int = x in y",
+  "let x = 1 in let (y) = x in y",
+  "case 1 | true => 2 end",
+  "if ? then 1 else 2",
 ];
 
 let exp_positions = map =>
@@ -505,6 +567,35 @@ let holed = (sources: list(Id.t), e: Exp.t): Exp.t => {
   Exp.map_term(~f_exp, ~f_pat, ~f_typ, e);
 };
 
+let written = (e: Exp.t): list(Id.t) => {
+  let seen = ref([]);
+  let note:
+    'a.
+    (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
+   =
+    (continue, x) => {
+      seen := IdTagged.ids(x) @ seen^;
+      continue(x);
+    };
+  ignore(
+    Exp.map_term(~f_exp=note, ~f_pat=note, ~f_typ=note, ~f_tpat=note, e): Exp.t,
+  );
+  seen^;
+};
+
+let annotated = (map, binder: Id.t): bool =>
+  switch (Id.Map.find(map, binder)) {
+  | Some(Info.InfoPat({ancestors, _})) =>
+    switch (
+      List.find(ancestors, ~f=id => !Id.equal(id, binder))
+      |> Option.bind(~f=Id.Map.find(map))
+    ) {
+    | Some(Info.InfoPat({user_term: {term: Asc(_), _}, _})) => true
+    | _ => false
+    }
+  | _ => false
+  };
+
 let recovers_free_constructor = map =>
   Id.Map.exists(map, ~f=info =>
     List.exists(
@@ -538,6 +629,18 @@ let describe = (s, id, path) =>
   );
 
 let property_tests = [
+  property("every source is written syntax", (s, e, map) =>
+    List.iter(exp_positions(map), ~f=((id, path, node)) =>
+      List.iter(sources_of(map, node), ~f=source =>
+        check(
+          bool,
+          describe(s, id, path),
+          true,
+          List.mem(written(e), source, ~equal=Id.equal),
+        )
+      )
+    )
+  ),
   property("every type position has a source", (s, _, map) =>
     List.iter(exp_positions(map), ~f=((id, path, node)) =>
       if (!is_synswitch(node)) {
@@ -568,7 +671,8 @@ let property_tests = [
          | InfoExp({user_term: {term: Var(_), _}, elab_syn_ty, _}) =>
            switch (
              Option.bind(
-               TypSource.binder_of(map, id),
+               TypSource.binder_of(map, id)
+               |> Option.filter(~f=binder => !annotated(map, binder)),
                ~f=TypSource.definition_of(map),
              )
            ) {
