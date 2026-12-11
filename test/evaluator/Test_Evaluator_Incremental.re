@@ -1762,6 +1762,10 @@ let test_annotation_edit_matches_cold_run = () => {
       "let r : Int = ? in r",
       "let y : ? = 9 in let r : Int = y in r",
       "case 9 | (x : Int) => x end",
+      "let (a : Int, b) = (9, 1) in a",
+      "let ((a : Int, b), c) = ((9, 1), 2) in a",
+      "type T = Int in let r : T = 9 in r",
+      "type T = Int in let (r : T, s) = (9, 1) in r",
     ],
   );
 };
