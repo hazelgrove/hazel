@@ -42,13 +42,13 @@ type t = Id.Map.t(Entry.t);
 
 /* Id.Map.pp only supports empty maps; summarize instead. */
 let pp = (fmt: Format.formatter, store: t): unit =>
-  Format.fprintf(fmt, "<AppStore: %d apps>", Id.Map.cardinal(store));
+  Format.fprintf(fmt, "<AppStore: %d apps>", Id.Map.length(store));
 let show = (store: t): string => Format.asprintf("%a", pp, store);
 
 let empty: t = Id.Map.empty;
 
 let lookup = (id: Id.t, store: t): option(Entry.t) =>
-  Id.Map.find_opt(id, store);
+  Id.Map.find(store, id);
 
 // === Evaluation helpers ===
 
@@ -137,9 +137,7 @@ let init =
     };
   let sub_handles =
     resubscribe(~schedule_msg, id, ~model, ~subs_fn, old_handles);
-  Id.Map.add(
-    id,
-    Entry.{
+  Id.Map.set(store, ~key=id, ~data=Entry.{
       source_result,
       model,
       update_fn,
@@ -147,9 +145,7 @@ let init =
       subs_fn,
       html,
       sub_handles,
-    },
-    store,
-  );
+    });
 };
 
 // Route a msg through the entry's update_fn: eval update(model, msg), accept
@@ -199,16 +195,12 @@ let dispatch =
           ~subs_fn=entry.subs_fn,
           entry.sub_handles,
         );
-      Id.Map.add(
-        id,
-        Entry.{
+      Id.Map.set(store, ~key=id, ~data=Entry.{
           ...entry,
           model: new_model,
           html,
           sub_handles,
-        },
-        store,
-      );
+        });
     }) {
     | exn =>
       Js_of_ocaml.Firebug.console##error(
@@ -234,13 +226,11 @@ let remove = (id: Id.t, store: t): t =>
   | None => store
   | Some(entry) =>
     Haz3lcore.SubManager.cleanup(entry.sub_handles);
-    Id.Map.remove(id, store);
+    Id.Map.remove(store, id);
   };
 
 // Drop every entry whose id fails the liveness predicate.
 let gc = (live: Id.t => bool, store: t): t =>
-  Id.Map.fold(
-    (id, _entry, acc) => live(id) ? acc : remove(id, acc),
-    store,
-    store,
+  Id.Map.fold(store, ~init=store, ~f=(~key as id, ~data as _, acc) =>
+    live(id) ? acc : remove(id, acc)
   );

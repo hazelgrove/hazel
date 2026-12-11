@@ -379,7 +379,7 @@ let tests = (
           switch (elaborated.term) {
           | Constructor(_, Some(Some(ty))) =>
             switch (Language.Typ.term_of(ty)) {
-            | Var("HTML") => true
+            | Var(x) => TyVar.equal(x, TyVar.of_written("HTML"))
             | _ => false
             }
           | _ => false
@@ -417,7 +417,7 @@ let tests = (
             switch (Language.Typ.term_of(ty)) {
             | Arrow(_, ret) =>
               switch (Language.Typ.term_of(ret)) {
-              | Var("HTML") => true
+              | Var(x) => TyVar.equal(x, TyVar.of_written("HTML"))
               | _ => false
               }
             | _ => false
@@ -445,7 +445,7 @@ let tests = (
           switch (evaluated.term) {
           | Constructor(_, Some(Some(ty))) =>
             switch (Language.Typ.term_of(ty)) {
-            | Var("HTML") => true
+            | Var(x) => TyVar.equal(x, TyVar.of_written("HTML"))
             | _ => false
             }
           | _ => false

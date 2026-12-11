@@ -92,9 +92,9 @@ let syn_marks_ctr =
    without it, statics on full HTML apps takes ~2s instead of ~4ms.
    Ascriptions.re resolves the Var lazily via weak_head_normalize. */
 let rec compact_builtin_recs = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
-  let is_builtin_alias = (name: string): bool =>
+  let is_builtin_alias = (name: TyVar.t): bool =>
     List.exists(BuiltinsADT.type_aliases, ~f=((n, _)) =>
-      String.equal(n, name)
+      Option.equal(String.equal, TyVar.as_written(name), Some(n))
     )
     && Option.equal(
          Id.equal,
@@ -163,7 +163,7 @@ let normalize_ctr_type = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
   | Some(name)
       when
         List.exists(BuiltinsADT.type_aliases, ~f=((n, _)) =>
-          String.equal(n, name)
+          Option.equal(String.equal, TyVar.as_written(name), Some(n))
         )
         && Option.equal(
              Id.equal,

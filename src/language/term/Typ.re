@@ -1934,11 +1934,11 @@ let rec meet =
      rest. Anything else falls through to the general Var expansion. */
   | (Var(name), Rec(tp2, _))
       when
-        Option.equal(String.equal, TPat.tyvar_of_utpat(tp2), Some(name))
+        Option.equal(TyVar.equal, TPat.tyvar_of_utpat(tp2), Some(name))
         && (
           switch (Ctx.lookup_alias(ctx, name)) {
           | Some({term: Rec(tp1, _), _} as ty_alias) =>
-            Option.equal(String.equal, TPat.tyvar_of_utpat(tp1), Some(name))
+            Option.equal(TyVar.equal, TPat.tyvar_of_utpat(tp1), Some(name))
             && (phys_equal(ty_alias, ty2) || equal(ty_alias, ty2))
           | _ => false
           }
@@ -1946,11 +1946,11 @@ let rec meet =
     Some(ty1)
   | (Rec(tp1, _), Var(name))
       when
-        Option.equal(String.equal, TPat.tyvar_of_utpat(tp1), Some(name))
+        Option.equal(TyVar.equal, TPat.tyvar_of_utpat(tp1), Some(name))
         && (
           switch (Ctx.lookup_alias(ctx, name)) {
           | Some({term: Rec(tp2, _), _} as ty_alias) =>
-            Option.equal(String.equal, TPat.tyvar_of_utpat(tp2), Some(name))
+            Option.equal(TyVar.equal, TPat.tyvar_of_utpat(tp2), Some(name))
             && (phys_equal(ty_alias, ty1) || equal(ty_alias, ty1))
           | _ => false
           }

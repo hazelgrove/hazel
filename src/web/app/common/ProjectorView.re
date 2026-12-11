@@ -478,7 +478,6 @@ let flex_code =
 let chip_syntax = (~font_metrics: FontMetrics.t, p: Base.projector): Node.t =>
   flex_code(
     ~font_metrics,
-    ~single_line=true,
     ~text_only=true,
     Language.Sort.Exp,
     ProjectorChip.segment(p),
