@@ -224,7 +224,10 @@ module Update = {
           },
         },
       }
-      |> Updated.return(~scroll=Never);
+      /* Agent settings are not program edits, so they stay out of undo
+         history (History.keep_environment also carries them across undo
+         and redo). Still an edit so the autosave persists them. */
+      |> Updated.return(~scroll=Never, ~historic=false);
     | JumpToTile(id) => jump_to_tile(id)
     | JumpToTileInActiveEditor(id) =>
       let cursor_info =
