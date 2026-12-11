@@ -1986,7 +1986,31 @@ let meet_all = (~empty: t, ctx: Ctx.t, ts: list(t)): option(t) =>
 let is_consistent = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
   Option.is_some(meet(ctx, ty1, ty2));
 
+/* Both are normalized first: `meet` returns a normalized type, which a raw
+   `ty1` (an alias, a `ProdProjection`, parens) would not equal. A `rec`
+   whose body never uses its binder is its body, but `meet` keeps the
+   binder, so both sides drop such binders. */
 let is_more_precise = (ctx: Ctx.t, ty1: t, ty2: t): bool => {
+  let drop_unused_recs = (ty: t): t =>
+    map_term(
+      ~f_typ=
+        (continue, ty) => {
+          let ty = continue(ty);
+          switch (term_of(ty)) {
+          | Rec(tp, body) =>
+            switch (TPat.tyvar_of_utpat(tp)) {
+            | Some(name)
+                when List.mem(free_vars(body), name, ~equal=TyVar.equal) => ty
+            | Some(_)
+            | None => body
+            }
+          | _ => ty
+          };
+        },
+      ty,
+    );
+  let ty1 = drop_unused_recs(normalize(ctx, ty1));
+  let ty2 = drop_unused_recs(normalize(ctx, ty2));
   let met = meet(ctx, ty1, ty2);
   switch (met) {
   | None => false
