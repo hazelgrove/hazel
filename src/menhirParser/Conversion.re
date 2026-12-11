@@ -640,6 +640,7 @@ and Typ: {
     | Atom(Bool) => BoolType
     | Atom(Nat) => NatType
     | Var(x) => TypVar(Language.TyVar.written(x))
+    | TypeMember(x) => TypVar(x)
     | Prod(ts) => TupleType(List.map(~f=of_core, ts))
     | List(t) => ArrayType(of_core(t))
     | Arrow(t1, t2) => ArrowType(of_core(t1), of_core(t2))
