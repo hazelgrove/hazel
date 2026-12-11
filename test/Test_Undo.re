@@ -397,11 +397,123 @@ let tests = (
         let m3 = apply(m2, Editors(SwitchMode(Scratch)));
         check(int, "mode switches pushed no entries", 1, undo_len(m3));
         let m4 = apply(m3, undo);
+        check(int, "undo reached the edit", 0, undo_len(m4));
         check(string, "undo reaches the earlier edit", t0, text_of(m4));
         let m5 = apply(m4, Editors(ShowConfig(ColorScheme)));
         check(int, "ShowConfig kept the redo stack", 1, redo_len(m5));
         check(int, "ShowConfig pushed no entry", 0, undo_len(m5));
       },
+    ),
+    test_case(
+      "an edit stays undoable after a Tutorial visit from the mode menu",
+      `Quick,
+      () =>
+      restoring_probe_settings(() => {
+        /* the menu's Tutorial item also switches the sidebar panel */
+        let m1 = apply(mk_model(), insert("1"));
+        let m2 = apply(m1, Editors(SwitchMode(Tutorial)));
+        let m3 =
+          apply(m2, Globals(Set(Sidebar(SwitchPanel(TaskReference)))));
+        let m4 = apply(m3, Editors(SwitchMode(Scratch)));
+        check(int, "the visit pushed no entries", 1, undo_len(m4));
+        let m5 = apply(m4, undo);
+        check(int, "undo reached the edit", 0, undo_len(m5));
+        check(int, "and it can be redone", 1, redo_len(m5));
+      })
+    ),
+    test_case(
+      "the sidebar is not an undo step and undo leaves it as it is",
+      `Quick,
+      () => {
+        let sidebar = (m: History.Model.t) =>
+          m.current.globals.settings.sidebar;
+        let m1 = apply(mk_model(), insert("1"));
+        let panel: SidebarModel.Settings.panel =
+          Poly.equal(sidebar(m1).panel, Probes) ? Problems : Probes;
+        let m2 = apply(m1, Globals(Set(Sidebar(SwitchPanel(panel)))));
+        check(int, "no entry for the sidebar", 1, undo_len(m2));
+        let m3 = apply(m2, undo);
+        check(int, "undo reverted the edit", 0, undo_len(m3));
+        check(
+          bool,
+          "the sidebar stays as it was before undo",
+          true,
+          phys_equal(sidebar(m3), sidebar(m2)),
+        );
+      },
+    ),
+    test_case(
+      "undo after Probes, other lesson, Probes keeps the lesson's autoprobe",
+      `Quick,
+      () =>
+      restoring_probe_settings(() => {
+        let autoprobe = (m: History.Model.t) =>
+          m.current.globals.settings.autoprobe_mode;
+        let other =
+          List.find_exn(TutorialSettings.lessons, ~f=s =>
+            !Tutorial.is_probes_lesson(s)
+          );
+        let globals = Globals.Model.init();
+        let exercises =
+          List.map(
+            [lesson("Mapping over a List"), other],
+            ~f=
+              TutorialMode.Model.of_spec(
+                ~settings=globals.settings.core,
+                ~instructor_mode=false,
+              ),
+          );
+        let editors: Editors.Model.t =
+          Tutorial({
+            current: 0,
+            exercises,
+          });
+        let m0: History.Model.t = {
+          current: {
+            globals,
+            editors,
+            explain_this: ExplainThisModel.init,
+            selection: Editors.Selection.default_selection(editors),
+          },
+          undo_stack: [],
+          redo_stack: [],
+        };
+        let user = autoprobe(m0);
+        /* arriving applies the lesson's default */
+        let m1 = step(m0, move_right);
+        let lesson_default = autoprobe(m1);
+        check(
+          bool,
+          "the lesson's default differs from the user's setting",
+          false,
+          Poly.equal(lesson_default, user),
+        );
+        let m2 = step(m1, insert("1"));
+        let m3 = step(m2, go_to(1));
+        check(
+          bool,
+          "leaving restores the user's",
+          true,
+          Poly.equal(autoprobe(m3), user),
+        );
+        let m4 = step(m3, go_to(0));
+        let n = undo_len(m4);
+        let m5 = step(m4, undo);
+        check(int, "undo reverted the edit", n - 1, undo_len(m5));
+        check(
+          bool,
+          "undo kept the lesson's default",
+          true,
+          Poly.equal(autoprobe(m5), lesson_default),
+        );
+        let m6 = step(m5, go_to(1));
+        check(
+          bool,
+          "leaving again restores the user's",
+          true,
+          Poly.equal(autoprobe(m6), user),
+        );
+      })
     ),
     test_case(
       "undo and redo work in Configuration mode",

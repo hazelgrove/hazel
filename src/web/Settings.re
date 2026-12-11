@@ -545,6 +545,9 @@ module Update = {
          ~scroll=Never,
          ~historic=
            switch (action) {
+           /* Sidebar panels are chrome, like the viewport: not undo steps
+              (History.keep_environment keeps them on undo) */
+           | Sidebar(_)
            | Evaluation(ShowSettings)
            | SetAutoprobeQuiet(_) => false
            | _ => true
