@@ -95,8 +95,11 @@ jobs:
       # dev (#3024): a PR gets its coverage report while it is being worked
       # on. The numbers are the quick suite's, on dev as on every PR, so a PR
       # is compared against a base measured the same way.
+      # Coverage is informational (codecov.yml), and Fast checks is required:
+      # a Codecov outage or rate limit must not fail the job.
       - name: Send coverage report to Codecov
         if: ${{ inputs.upload-coverage }}
+        continue-on-error: true
         run: bisect-ppx-report send-to Codecov --verbose
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}

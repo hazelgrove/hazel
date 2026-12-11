@@ -140,7 +140,7 @@ ci: setup-zarith
 # alcotest's -q filter, which skips the Slow-tagged QCheck tests that dominate
 # the suite's runtime. Instrumented: Fast checks uploads this run's coverage.
 ci-quick: setup-zarith
-	dune build @test-quick --profile dev --instrument-with bisect_ppx
+	dune build @test-quick --profile dev --instrument-with bisect_ppx --force
 
 # The strict-warning gate (issue #2456): release promotes warnings to errors,
 # and @check reaches test/ -- which no release build covers -- by type-checking
