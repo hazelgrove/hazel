@@ -32,7 +32,6 @@ module Os = Os;
 module Point = Point;
 module Strudel = Strudel;
 module Calc = Calc;
-module Sets = Sets;
 module Maps = Maps;
 module MerkleSet = MerkleSet;
 module Id = Id;

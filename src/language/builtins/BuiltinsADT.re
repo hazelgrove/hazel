@@ -13,6 +13,11 @@ let sum_type = (variants: list((string, option(Typ.t)))): Typ.t =>
      )
   |> sum;
 
+/* The binder of a builtin recursive type. Its temporary id says that no
+   program holds it, so the binder is never shown as a link to a site. */
+let builtin_binder = (name: string): TPat.t =>
+  Var(TyVar.of_written(name)) |> TPat.temp;
+
 let meta_type: Typ.t = sum_type([("$e", None), ("$v", None)]);
 
 // Sound type for Strudel audio integration
@@ -202,7 +207,7 @@ module JSON = {
      + Null */
   let t: Typ.t =
     rec_(
-      Fresh.TPat.var("JSON"),
+      builtin_binder("JSON"),
       sum_type([
         ("Assoc", Some(list(prod([string(), self])))),
         ("Bool", Some(bool())),
@@ -394,7 +399,7 @@ module Color = {
      + Transparent */
   let typ: Typ.t =
     rec_(
-      Fresh.TPat.var("ColorValue"),
+      builtin_binder("ColorValue"),
       sum_type([
         ("Oklch", Some(prod([float(), float(), float()]))),
         ("Fade", Some(prod([self, float()]))),
@@ -755,7 +760,7 @@ let type_aliases: list((string, Typ.t)) = [
 
 let create_type_alias = (name: string, typ: Typ.t): Ctx.entry =>
   Ctx.TVarEntry({
-    name,
+    name: TyVar.of_written(name),
     id: Id.invalid,
     kind: Ctx.Singleton(typ),
   });
@@ -779,7 +784,7 @@ let constructors: Ctx.t = {
             }
           | _ => failwith("Type alias must be a sum type")
           };
-        Ctx.add_ctrs(ctx, name, cons_map);
+        Ctx.add_ctrs(ctx, TyVar.of_written(name), cons_map);
       },
     ~init=Ctx.empty,
     type_aliases,
